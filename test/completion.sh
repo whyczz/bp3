@@ -175,7 +175,7 @@ fi
 # --- delivery: bp3 init copies _bp3, edits no rc file ---
 mkdir -p "$work/delivery" "$work/dest" "$work/home"
 cp -R "$root/bin" "$root/completions" "$root/skills" "$root/scripts" "$work/delivery/"
-out=$(HOME="$work/home" BP3_COMPLETIONS_DIR="$work/dest" "$work/delivery/bin/bp3" init --harness=muse)
+out=$(HOME="$work/home" BP3_Q_BIN="$work/repo/g-bin" BP3_COMPLETIONS_DIR="$work/dest" "$work/delivery/bin/bp3" init --harness=muse)
 echo "$out" | grep -q "installed _bp3 -> $work/dest/_bp3" || fail "delivery did not install _bp3: $out"
 cmp "$root/completions/_bp3" "$work/dest/_bp3" || fail "delivered _bp3 differs from source"
 [ ! -e "$work/home/.zshrc" ] || fail "delivery edited .zshrc"

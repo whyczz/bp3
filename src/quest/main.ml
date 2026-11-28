@@ -914,7 +914,7 @@ let refuse_major_ahead () =
   | _ -> ()
 
 let repo_config_warnings () =
-  match Backpack.load_opt root with
+  match Backpack.load_opt (current_root ()) with
   | Ok (Some _) -> []
   | Ok None -> [ ("warnings", `List [ Backpack.warning_no_repo_config () ]) ]
   | Error detail ->
@@ -922,92 +922,45 @@ let repo_config_warnings () =
         (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
-let rec run argv =
+let usage_text =
+  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info [--format json|table] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
+
+let drain_stdin_if_piped () =
+  if not (try Unix.isatty Unix.stdin with _ -> false) then
+    (try ignore (In_channel.input_all stdin) with _ -> ())
+
+let do_skills = function
+  | "install" :: rest -> Skills_io.run_install rest
+  | "check" :: rest -> Skills_io.run_check rest
+  | "prune-local" :: rest -> Skills_io.run_prune_local rest
+  | _ ->
+      prerr_endline usage_text;
+      2
+
+let run_q argv =
   let id = identity () in
   match argv with
   | "-h" :: _ | "--help" :: _ -> print_string help_q; 0
   | "--version" :: _ -> print_endline bp3_version; 0
-  | "q" :: (h :: _) when is_help h -> print_string help_q; 0
-  | "q" :: rest -> run rest
-  | "n" :: _ -> usage "bp3 n is retired; use bp3 q <quest> n <node> r"
-  | "harness" :: rest -> do_harness rest
-  | "config" :: (h :: _) when is_help h -> print_string help_config; 0
-  | "config" :: rest ->
-      let (source, fmt) = parse_config_flags rest in
-      print_verdict ~fmt (Config.view ~source); 0
-  | "warden" :: rest -> do_warden rest
-  | "release" :: rest -> Release_io.run rest id
-  | "db" :: rest -> Db_cli.run rest
-  | "repo" :: rest -> Repo_cli.run rest
-  | "ticket" :: rest -> Ticket_cli.run rest
-  | "e" :: _ -> usage "bp3 e is retired; use bp3 q <quest> n <node> e <edge>"
-  | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
+  | "hooks" :: _ ->
+      (* fail-open emitter: Hooks.handle never raises, always exit 0 *)
+      print_endline (Yojson.Safe.to_string (Hooks.handle ())); 0
   | "icebox" :: (h :: _) when is_help h -> print_string help_icebox; 0
   | "icebox" :: ("r" | "read") :: (h :: _) when is_help h -> print_string help_icebox; 0
+  | "icebox" :: rest -> Gitx.resolve_git_root (); do_icebox rest
   | first :: (h :: _) when is_verb first && is_help h -> print_string help_quest_door; 0
   | _quest :: (h :: _) when is_help h -> print_string help_node_door; 0
   | _quest :: verb_raw :: (h :: _) when is_verb verb_raw && is_help h ->
       print_string (if normalize_verb verb_raw = "u" then help_update else help_node_door); 0
-  | "worktree" :: rest ->
-      (* documented alias of harness desk (mvp.6): same store,
-         same verdicts; new callers use bp3 harness desk *)
-      print_verdict ~fmt:"json" (Worktree.run rest); 0
-  | "init-repo" :: _ ->
-      (* Node 6 + manifest.1: validate existing backpack.toml before mutating plans/;
-         scaffold plans/ and minimal backpack.toml into the caller's repo idempotently *)
-      let manifest_path = Filename.concat root Layout.manifest_file in
-      let manifest_exists = Sys.file_exists manifest_path in
-      if manifest_exists then
-        (match Backpack.load_opt root with
-         | Ok (Some _) | Ok None -> ()
-         | Error detail ->
-             err Names.e_invalid_config
-               (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
-               ("Existing " ^ Layout.manifest_file ^ " is invalid: " ^ detail) 1);
-      let plans = [("plans/default.yaml", "goal_type: default\nmax_cycles: 10\ngrade:\n  required: true\nland: auto\n");
-                   ("plans/direct.yaml", "goal_type: direct\nmax_cycles: 0\ngrade:\n  required: false\nland: auto\n")] in
-      (try Unix.mkdir (Filename.concat root "plans") 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-      List.iter (fun (rel, content) ->
-        let path = Filename.concat root rel in
-        if Sys.file_exists path then begin
-          let existing = let ic = open_in_bin path in
-            let s = really_input_string ic (in_channel_length ic) in close_in ic; s in
-          if existing <> content then
-            err Names.e_exists (`Assoc [("plan", json_str rel)])
-              "Plan already exists with different content; refusing to overwrite." 1
-        end else begin
-          let oc = open_out_bin path in output_string oc content; close_out oc
-        end) plans;
-      let manifest_created =
-        if manifest_exists then false
-        else begin
-          let repo_slug = Layout.sanitize_repo_slug (Filename.basename (Worktree.main_root ())) in
-          let target_br =
-            if ref_tip "refs/heads/master" <> None then "master"
-            else if ref_tip "refs/heads/main" <> None then "main"
-            else "master" in
-          let oc = open_out_bin manifest_path in
-          Fun.protect ~finally:(fun () -> close_out oc)
-            (fun () -> output_string oc (Backpack.render_default ~repo:repo_slug ~target:target_br));
-          true
-        end in
-      if Repo_store.is_git_repo root then
-        (try ignore (Repo_store.add ~path:root ())
-         with Db.Error (code, json) -> raise (Verdict (code, json)));
-      print_verdict ~fmt:"json" (`Assoc [("ok", `Bool true);
-        ("manifest", json_str Layout.manifest_file);
-        ("manifest_created", `Bool manifest_created);
-        ("plans", `List (List.map (fun (p, _) -> json_str p) plans))]); 0
-  | "hooks" :: _ ->
-      (* fail-open emitter: Hooks.handle never raises, always exit 0 *)
-      print_endline (Yojson.Safe.to_string (Hooks.handle ())); 0
-  | "icebox" :: rest -> do_icebox rest
   | [] -> usage "no command"
-  | first :: rest when is_verb first ->
-      let verb = normalize_verb first in
-      (match verb, rest with
-       | "c", quest :: tail ->
-           let (pos, fl) = split_flags tail in
+  | _ ->
+      Gitx.resolve_git_root ();
+      match argv with
+      | first :: rest when is_verb first ->
+          let verb = normalize_verb first in
+          (match verb, rest with
+           | "c", quest :: tail ->
+               let (pos, fl) = split_flags tail in
            if pos <> [] then usage "stray positional in quest create";
            let v = do_quest_create quest fl id in print_verdict ~fmt:fl.fmt v; 0
        | "c", [] -> usage "quest create needs a quest name"
@@ -1114,6 +1067,89 @@ let rec run argv =
        | "d", [] -> usage "node delete needs an node name"
        | _ -> usage "node door verbs are c, r, u, d")
   | _ -> usage "expected: bp3 q c|r|d ... or bp3 q <quest> c|r|u|d ... (see bp3 q -h)"
+
+let do_init_repo () =
+  Gitx.resolve_git_root ();
+  let r = current_root () in
+  let manifest_path = Filename.concat r Layout.manifest_file in
+  let manifest_exists = Sys.file_exists manifest_path in
+  if manifest_exists then
+    (match Backpack.load_opt r with
+     | Ok (Some _) | Ok None -> ()
+     | Error detail ->
+         err Names.e_invalid_config
+           (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
+           ("Existing " ^ Layout.manifest_file ^ " is invalid: " ^ detail) 1);
+  let plans = [("plans/default.yaml", "goal_type: default\nmax_cycles: 10\ngrade:\n  required: true\nland: auto\n");
+               ("plans/direct.yaml", "goal_type: direct\nmax_cycles: 0\ngrade:\n  required: false\nland: auto\n")] in
+  (try Unix.mkdir (Filename.concat r "plans") 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  List.iter (fun (rel, content) ->
+    let path = Filename.concat r rel in
+    if Sys.file_exists path then begin
+      let existing = let ic = open_in_bin path in
+        let s = really_input_string ic (in_channel_length ic) in close_in ic; s in
+      if existing <> content then
+        err Names.e_exists (`Assoc [("plan", json_str rel)])
+          "Plan already exists with different content; refusing to overwrite." 1
+    end else begin
+      let oc = open_out_bin path in output_string oc content; close_out oc
+    end) plans;
+  let manifest_created =
+    if manifest_exists then false
+    else begin
+      let repo_slug = Layout.sanitize_repo_slug (Filename.basename (Worktree.main_root ())) in
+      let target_br =
+        if ref_tip "refs/heads/master" <> None then "master"
+        else if ref_tip "refs/heads/main" <> None then "main"
+        else "master" in
+      let oc = open_out_bin manifest_path in
+      Fun.protect ~finally:(fun () -> close_out oc)
+        (fun () -> output_string oc (Backpack.render_default ~repo:repo_slug ~target:target_br));
+      true
+    end in
+  if Repo_store.is_git_repo r then
+    (try ignore (Repo_store.add ~path:r ())
+     with Db.Error (code, json) -> raise (Verdict (code, json)));
+  print_verdict ~fmt:"json" (`Assoc [("ok", `Bool true);
+    ("manifest", json_str Layout.manifest_file);
+    ("manifest_created", `Bool manifest_created);
+    ("plans", `List (List.map (fun (p, _) -> json_str p) plans))]); 0
+
+let run argv =
+  let id = identity () in
+  match argv with
+  | "-h" :: _ | "--help" :: _ ->
+      print_endline usage_text;
+      print_endline "  bp3 q -h for quest/node doors"; 0
+  | "--version" :: _ -> print_endline bp3_version; 0
+  | "g" :: "hooks" :: _ ->
+      drain_stdin_if_piped ();
+      prerr_endline "bp3 g was renamed to bp3 q; re-run bp3 skills install"; 0
+  | "g" :: _ ->
+      prerr_endline "bp3 g was renamed to bp3 q"; 2
+  | "q" :: rest -> run_q rest
+  | "n" :: _ -> usage "bp3 n is retired; use bp3 q <quest> n <node> r"
+  | "e" :: _ -> usage "bp3 e is retired; use bp3 q <quest> n <node> e <edge>"
+  | "init" :: rest -> Skills_io.run_install rest
+  | "skills" :: rest -> do_skills rest
+  | "db" :: rest -> Db_cli.run rest
+  | "repo" :: rest -> Repo_cli.run rest
+  | "ticket" :: rest -> Ticket_cli.run rest
+  | "harness" :: rest -> Gitx.resolve_git_root (); do_harness rest
+  | "config" :: (h :: _) when is_help h -> print_string help_config; 0
+  | "config" :: rest ->
+      Gitx.resolve_git_root ();
+      let (source, fmt) = parse_config_flags rest in
+      print_verdict ~fmt (Config.view ~source); 0
+  | "warden" :: rest -> Gitx.resolve_git_root (); do_warden rest
+  | "release" :: rest -> Gitx.resolve_git_root (); Release_io.run rest id
+  | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
+  | "worktree" :: rest ->
+      Gitx.resolve_git_root ();
+      print_verdict ~fmt:"json" (Worktree.run rest); 0
+  | "init-repo" :: _ -> do_init_repo ()
+  | _ ->
+      prerr_endline usage_text; 2
 
 let () =
   let argv = List.tl (Array.to_list Sys.argv) in

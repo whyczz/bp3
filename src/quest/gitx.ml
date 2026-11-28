@@ -143,6 +143,17 @@ let set_root dir =
   batch_broken := false;
   invalidate_ref_caches ()
 
+(* When invoked directly as the single installed binary without BP3_ROOT,
+   resolve the enclosing git repo toplevel so subdirectory calls work
+   identically to the retired bash wrapper's target_root. *)
+let resolve_git_root () =
+  match Sys.getenv_opt "BP3_ROOT" with
+  | Some r when r <> "" -> ()
+  | _ ->
+      let cwd = Sys.getcwd () in
+      let out, code = run_capture [ "git"; "-C"; cwd; "rev-parse"; "--show-toplevel" ] in
+      if code = 0 && out <> "" then set_root out
+
 let batch_query spec =
   (* One line is one request; a newline would desync replies. *)
   if String.contains spec '\n' then raise Batch_down;

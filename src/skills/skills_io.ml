@@ -89,10 +89,10 @@ let exe_root () =
   let dir = Filename.dirname real in
   if Filename.basename dir = "bin" then Filename.dirname dir
   else
-    (* _build/default/src/quest/main.exe -> walk up until skills/ is found *)
+    (* _build/default/src/quest/main.exe -> walk up until repo root (skills/ + scripts/check-skills) *)
     let rec walk d n =
       if n <= 0 then dir
-      else if is_dir (Filename.concat d "skills") then d
+      else if is_dir (Filename.concat d "skills") && file_exists (Filename.concat d "scripts/check-skills") then d
       else
         let parent = Filename.dirname d in
         if parent = d then dir else walk parent (n - 1) in

@@ -19,8 +19,17 @@ export BP3_COMPLETIONS_DIR="$work/completions"
 export BP3_GLOBAL_HOME="$work/home"
 
 # Every source skill is in exactly one set (fail-closed hosts).
-core=$(sed -n 's/^CORE_SKILLS="\(.*\)"/\1/p' "$repo/bin/bp3")
-dev=$(sed -n 's/^DEV_SKILLS="\(.*\)"/\1/p' "$repo/bin/bp3")
+core=$(sed -n '/^let core_skills/,/\]/p' "$repo/src/skills/skills.ml" | grep -oE '"[a-z0-9-]+"' | tr -d '"' | tr '\n' ' ')
+dev=$(sed -n '/^let dev_skills/,/\]/p' "$repo/src/skills/skills.ml" | grep -oE '"[a-z0-9-]+"' | tr -d '"' | tr '\n' ' ')
+# single-cli cli.1: ./bin/bp3 is a thin dev stub (<= 35 lines), --version works directly
+assert test "$(wc -l < "$repo/bin/bp3" | tr -d ' ')" -le 35
+ver_stub=$("$repo/bin/bp3" --version)
+ver_bin=$("$gbin" --version)
+assert test -n "$ver_stub"
+assert test "$ver_stub" = "$ver_bin"
+# Direct OCaml binary handles skills check without bash wrapper
+assert env BP3_GLOBAL_HOME="$work/home-direct" "$gbin" skills install --global --harness=agy >/dev/null
+assert env BP3_GLOBAL_HOME="$work/home-direct" "$gbin" skills check >/dev/null
 # warden-v0 skills.1: warden is in CORE_SKILLS and trial is retired from DEV_SKILLS
 case " $core " in *" warden "*) checks=$((checks + 1)) ;; *) echo "FAIL: warden missing from CORE_SKILLS" >&2; exit 1 ;; esac
 case " $dev " in *" trial "*) echo "FAIL: trial still in DEV_SKILLS" >&2; exit 1 ;; *) checks=$((checks + 1)) ;; esac

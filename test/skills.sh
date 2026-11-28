@@ -388,7 +388,7 @@ done
 # induct-yolo (promoted from induct-inline-yolo): runs one quest under
 # no-human rails; follows induct as written and carries no numbered
 # procedure of its own. Sources and every render.
-assert grep -Eq '^CORE_SKILLS="([^"]* )?induct-yolo( [^"]*)?"$' "$repo/bin/bp3"
+assert grep -q '"induct-yolo"' "$repo/src/skills/skills.ml"
 for dir in "${core_dirs[@]}"; do
   iy="$dir/induct-yolo/SKILL.md" ic="$dir/induct/SKILL.md"
   assert test -f "$iy"
