@@ -499,7 +499,7 @@ let emit_verdict ~fmt v =
   else Render.print_verdict ~fmt:"json" v
 
 let load_manifest () =
-  match Backpack.load_opt root with
+  match Backpack.load_opt (current_root ()) with
   | Ok opt -> opt
   | Error detail ->
       err Names.e_invalid_config
@@ -693,7 +693,7 @@ let run argv id =
         | None -> not_found "branch" target in
       let target_wts = worktrees_on_branch target_ref in
       if not opts.dry_run then begin
-        check_clean_dir root;
+        check_clean_dir (current_root ());
         List.iter check_clean_dir target_wts
       end;
 
@@ -873,7 +873,7 @@ let run argv id =
             (* Optional self-mode tag-gated local $PREFIX install (hook wired in sync.1) *)
             let installed_prefix =
               let env_skip = Sys.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
-              let install_root = match target_wts with wt :: _ -> wt | [] -> root in
+              let install_root = match target_wts with wt :: _ -> wt | [] -> current_root () in
               match repo_mode (), tag_opt, next_ver with
               | "self", Some t, Some nv when not opts.no_install && not env_skip ->
                   !self_install_hook ~install_root ~tag:t ~version:nv ~commit:new_tip

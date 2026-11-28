@@ -33,8 +33,8 @@ let main_root () =
   | Some common ->
       let c = canon common in
       if Filename.basename c = ".git" then canon (Filename.dirname c)
-      else canon root
-  | None -> canon root
+      else canon (current_root ())
+  | None -> canon (current_root ())
 
 let desks_base () =
   Layout.desks_base_of
@@ -44,7 +44,7 @@ let desks_base () =
 let repo_desks_dir () =
   let common = match git_common_dir () with
     | Some c -> canon c
-    | None -> canon root in
+    | None -> canon (current_root ()) in
   let mr = main_root () in
   let key = Layout.repo_key (Filename.basename mr) common in
   Layout.repo_desks_dir (desks_base ()) key

@@ -738,7 +738,7 @@ let parse_icebox_entry slug text =
     promoted; title; text }
 
 let list_icebox_entries () =
-  let dir = Filename.concat root Layout.icebox_dir in
+  let dir = Filename.concat (current_root ()) Layout.icebox_dir in
   let names = try Array.to_list (Sys.readdir dir) with _ -> [] in
   names
   |> List.filter (fun n -> n <> "README.md" && Filename.check_suffix n ".md"

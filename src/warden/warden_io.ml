@@ -22,13 +22,13 @@ let frontmatter_status text =
   | _ -> ""
 
 let quest_md_path q =
-  Filename.concat (Filename.concat (Filename.concat root Layout.quests_root) q) Layout.quest_file
+  Filename.concat (Filename.concat (Filename.concat (current_root ()) Layout.quests_root) q) Layout.quest_file
 
 let feedback_md_path q =
-  Filename.concat (Filename.concat (Filename.concat root Layout.quests_root) q) Layout.feedback_file
+  Filename.concat (Filename.concat (Filename.concat (current_root ()) Layout.quests_root) q) Layout.feedback_file
 
 let quest_dirs () =
-  let dir = Filename.concat root Layout.quests_root in
+  let dir = Filename.concat (current_root ()) Layout.quests_root in
   if not (Sys.file_exists dir && Sys.is_directory dir) then []
   else
     Sys.readdir dir |> Array.to_list
@@ -531,7 +531,7 @@ let load_quest q ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
 
 let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let (has_cfg, grade_wall_s) =
-    match Backpack.load_opt root with
+    match Backpack.load_opt (current_root ()) with
     | Ok (Some cfg) ->
         (true, float_of_int (Option.value cfg.warden_grade_wall_s ~default:300))
     | Ok None -> (false, 300.)

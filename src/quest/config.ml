@@ -45,7 +45,7 @@ let view ~source =
   | Some dir ->
       let t = load_thresholds dir in
       let (repo_cfg_json, warnings_field) =
-        match Backpack.load_opt root with
+        match Backpack.load_opt (current_root ()) with
         | Ok (Some cfg) -> (Backpack.to_json cfg, [])
         | Ok None -> (`Null, [("warnings", `List [ Backpack.warning_no_repo_config () ])])
         | Error detail ->

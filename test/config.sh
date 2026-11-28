@@ -90,6 +90,16 @@ printf 'version = 1\nrepo = "demo-repo"\n\n[grade]\ngate = "dune test"\n\n[warde
 out=$(c)
 echo "$out" | jq -e '.ok == true and .repo_config.version == 1 and .repo_config.repo == "demo-repo" and .repo_config.grade.gate == "dune test" and .repo_config.warden.grade_wall_s == 600 and .repo_config.release.target == "master" and (has("warnings") | not)' \
   >/dev/null || fail "valid backpack.toml view: $out"
+# single-cli cli.1: direct binary from a subdirectory without BP3_ROOT resolves git toplevel for config & icebox
+mkdir -p "$work/repo/sub/nested" "$work/repo/docs/icebox"
+printf -- '---\nstatus: frozen\ndate: 2026-11-27\n---\n# Subdir icebox\n' > "$work/repo/docs/icebox/2026-11-27-sub.md"
+sub_cfg=$(cd "$work/repo/sub/nested" && env -u BP3_ROOT "$work/repo/g-bin" config)
+echo "$sub_cfg" | jq -e '.ok == true and .repo_config.repo == "demo-repo" and (has("warnings") | not)' \
+  >/dev/null || fail "subdir config without BP3_ROOT: $sub_cfg"
+sub_ice=$(cd "$work/repo/sub/nested" && env -u BP3_ROOT "$work/repo/g-bin" q icebox r)
+echo "$sub_ice" | jq -e '.ok == true and ([.entries[].slug] | index("2026-11-27-sub") != null)' \
+  >/dev/null || fail "subdir icebox without BP3_ROOT: $sub_ice"
+rm -rf "$work/repo/sub" "$work/repo/docs/icebox"
 printf 'version = 99\nrepo = "demo-repo"\n' > "$work/repo/backpack.toml"
 if out=$(c 2>&1); then fail "invalid backpack.toml accepted"; fi
 echo "$out" | jq -e '.ok == false and .error.code == "E_INVALID_CONFIG"' >/dev/null || fail "invalid backpack.toml code: $out"

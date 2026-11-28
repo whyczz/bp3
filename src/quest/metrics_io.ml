@@ -68,7 +68,7 @@ let candidate_roots p =
 let main_root () =
   match git_common_dir () with
   | Some d when Filename.basename d = ".git" -> Filename.dirname d
-  | _ -> root
+  | _ -> current_root ()
 
 let default_dirs () =
   let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".claude/projects" in
