@@ -1,0 +1,6 @@
+; Single-CLI OCaml skills & hooks installer (single-cli skills.1):
+; pure rendering/JSON planning in Skills, filesystem/git/Repo_store IO in Skills_io.
+(library
+ (name bp3_skills)
+ (wrapped false)
+ (libraries bp3_quest bp3_repo yojson unix))
