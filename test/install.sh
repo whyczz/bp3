@@ -7,22 +7,31 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
 export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 
+# single-cli install.1: dead bp3-shim is removed and self stub carries zero bp3-q references
+[ ! -e "$root/scripts/bp3-shim" ] || fail "scripts/bp3-shim still exists"
+[ "$(grep -c 'bp3-q' "$root/bin/bp3")" -eq 0 ] || fail "bin/bp3 still references bp3-q"
+
 # simulate a release artifact from the built binary
 version=$(sed -n 's/.*bp3_version = "\(.*\)".*/\1/p' "$root/src/quest/gitx.ml" | head -1)
 os=$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$(uname -m)
 mkdir -p "$work/dist"
-art="$work/dist/bp3-q-v$version-$os-$arch"
+art="$work/dist/bp3-v$version-$os-$arch"
 cp "$root/_build/default/src/quest/main.exe" "$art"
 (cd "$work/dist" && shasum -a 256 "$(basename "$art")" > "$(basename "$art").sha256")
 
-mkdir -p "$work/agy" "$work/home"
+# pre-plant a legacy bp3-q binary + bash bp3 wrapper to verify upgrade cleanup
+mkdir -p "$work/agy" "$work/home" "$work/prefix/bin"
+printf '#!/usr/bin/env bash\necho 0.13.0\n' > "$work/prefix/bin/bp3-q"
+printf '#!/usr/bin/env bash\nexit 2\n' > "$work/prefix/bin/bp3"
+chmod +x "$work/prefix/bin/bp3-q" "$work/prefix/bin/bp3"
 printf '{"keepMe":true}\n' > "$work/agy/settings.json"
 out=$(PREFIX="$work/prefix" BP3_GLOBAL_HOME="$work/home" BP3_AGY_SETTINGS="$work/agy/settings.json" "$root/scripts/install-bp3.sh" "$art")
-echo "$out" | grep -q "installed bp3-q $version" || fail "install print: $out"
-echo "$out" | grep -q "(was: none)" || fail "install old: $out"
+echo "$out" | grep -q "installed bp3 $version" || fail "install print: $out"
+echo "$out" | grep -q "(was: 0.13.0)" || fail "install upgrade old: $out"
 echo "$out" | grep -q "installed global bp3 skills + hooks" || fail "install global print: $out"
-[ -x "$work/prefix/bin/bp3-q" ] || fail "bp3-q not installed"
-[ -x "$work/prefix/bin/bp3" ] || fail "bp3 shim not installed"
+[ -x "$work/prefix/bin/bp3" ] || fail "bp3 not installed"
+[ ! -e "$work/prefix/bin/bp3-q" ] || fail "stale bp3-q was not removed"
+if head -c 2 "$work/prefix/bin/bp3" | grep -q '^#!'; then fail "installed bp3 is a script, expected compiled binary"; fi
 [ -x "$work/prefix/share/bp3/scripts/agy-statusline" ] || fail "agy-statusline not installed"
 [ -f "$work/home/.gemini/config/skills/warden/SKILL.md" ] || fail "global agy warden skill not installed"
 [ -f "$work/home/.claude/skills/warden/SKILL.md" ] || fail "global claude warden skill not installed"
@@ -38,12 +47,14 @@ mkdir -p "$work/home-skip"
 PREFIX="$work/prefix" BP3_GLOBAL_HOME="$work/home-skip" BP3_SKIP_GLOBAL_SKILLS=1 BP3_AGY_SETTINGS="$work/agy/settings.json" "$root/scripts/install-bp3.sh" "$art" >/dev/null
 [ ! -e "$work/home-skip/.gemini" ] && [ ! -e "$work/home-skip/.claude" ] || fail "BP3_SKIP_GLOBAL_SKILLS=1 still wrote global dirs"
 
-# dogfood: full quest loop in a scratch repo on the installed binary only
+# dogfood: full quest loop in a scratch repo on the single installed bp3 binary only
 mkdir -p "$work/esc3" && cd "$work/esc3"
 git init -q -b master; git config user.email t@t.t; git config user.name t
 echo base > a.txt; git add .; git commit -qm base
 export PATH="$work/prefix/bin:$PATH"
-out=$(bp3-q init-repo) || fail "init-repo: $out"
+ver=$(bp3 --version) || fail "bp3 --version: $ver"
+[ "$ver" = "$version" ] || fail "bp3 --version mismatch: $ver != $version"
+out=$(bp3 init-repo) || fail "init-repo: $out"
 echo "$out" | jq -e '.ok == true and .manifest == "backpack.toml" and .manifest_created == true' >/dev/null || fail "init-repo verdict: $out"
 [ -f backpack.toml ] || fail "backpack.toml not scaffolded"
 grep -q '^version = 1$' backpack.toml || fail "backpack.toml version: $(cat backpack.toml)"
@@ -52,12 +63,12 @@ grep -q '^repo = "esc3"$' backpack.toml || fail "backpack.toml repo: $(cat backp
 # manifest.1: second init-repo preserves user edits to backpack.toml byte-for-byte
 printf 'version = 1\nrepo = "esc3"\n\n[warden]\ngrade_wall_s = 600\n' > backpack.toml
 cp backpack.toml "$work/backpack.want"
-out2=$(bp3-q init-repo) || fail "init-repo 2nd run: $out2"
+out2=$(bp3 init-repo) || fail "init-repo 2nd run: $out2"
 echo "$out2" | jq -e '.ok == true and .manifest_created == false' >/dev/null || fail "init-repo 2nd verdict: $out2"
 cmp -s backpack.toml "$work/backpack.want" || fail "init-repo modified backpack.toml"
 # malformed existing backpack.toml refuses E_INVALID_CONFIG before touching plans/
 printf 'version = 99\n' > backpack.toml
-if bad_out=$(bp3-q init-repo 2>&1); then fail "init-repo accepted malformed backpack.toml"; fi
+if bad_out=$(bp3 init-repo 2>&1); then fail "init-repo accepted malformed backpack.toml"; fi
 echo "$bad_out" | jq -e '.ok == false and .error.code == "E_INVALID_CONFIG"' >/dev/null || fail "bad manifest code: $bad_out"
 cp "$work/backpack.want" backpack.toml
 # init.1: a new host repo gets this repo's plans, byte for byte (max_cycles 10)
@@ -71,10 +82,13 @@ out=$(bp3 q dogfood u node-1 handoff --commit HEAD --reason "esc3 dogfood") || f
 echo "$out" | grep -q '"state":"handed_off"' || fail "esc3 handed_off: $out"
 out=$(bp3 q r dogfood) || fail "esc3 read: $out"
 git -C "$root" rev-parse -q --verify refs/heads/bp3/goal/dogfood >/dev/null 2>&1 && fail "dogfood quest leaked into home repo refs"
+# single-cli: bp3 skills check runs via executable-relative share/bp3 with zero bp3-q
+chk_out=$(BP3_GLOBAL_HOME="$work/home" bp3 skills check) || fail "bp3 skills check: $chk_out"
+echo "$chk_out" | jq -e '.ok == true and .skills_checked > 0' >/dev/null || fail "bp3 skills check json: $chk_out"
 
 # init-repo refuses differing plans
 echo "quest_type: mine" > plans/default.yaml
-if out=$(bp3-q init-repo 2>&1); then fail "init-repo clobbered differing plan"; fi
+if out=$(bp3 init-repo 2>&1); then fail "init-repo clobbered differing plan"; fi
 echo "$out" | grep -q "E_EXISTS" || fail "init-repo refusal: $out"
 
 echo "install tests: ok"

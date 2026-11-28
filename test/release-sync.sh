@@ -52,7 +52,7 @@ sha=$(git -C "$self_repo" rev-parse HEAD)
 prefix="$work/prefix"
 out=$(cd "$self_repo" && PREFIX="$prefix" BP3_RELEASE_ARTIFACT="$qbin" BP3_DECIDER=human BP3_ROOT="$self_repo" "$qbin" release q-sync --no-gh) || fail "self release install failed: $out"
 echo "$out" | jq -e --arg p "$prefix" '.ok == true and .tag == "v0.3.0" and .installed_prefix == $p' >/dev/null || fail "self release json: $out"
-[ -x "$prefix/bin/bp3" ] && [ -x "$prefix/bin/bp3-q" ] || fail "binaries not installed to $prefix"
+[ -x "$prefix/bin/bp3" ] && [ ! -e "$prefix/bin/bp3-q" ] || fail "single binary bp3 not installed (or stale bp3-q present) in $prefix"
 [ -f "$prefix/share/bp3/RELEASE" ] || fail "share/bp3/RELEASE missing"
 jq -e '.tag == "v0.3.0" and .version == "0.3.0"' "$prefix/share/bp3/RELEASE" >/dev/null || fail "bad RELEASE json: $(cat "$prefix/share/bp3/RELEASE")"
 # global.1: release install populates user-global CORE_SKILLS with (v0.3.0) stamp + global hooks
@@ -100,7 +100,7 @@ before_sha=$(git -C "$host" rev-parse HEAD)
 payload='{"hook_event_name":"SessionStart","session_id":"s1","cwd":"'"$host"'"}'
 # global.2: host SessionStart with legacy local generated skills emits read-only
 # W_LOCAL_SKILLS_LEGACY and creates ZERO git commits (even from cd /tmp without BP3_ROOT).
-out=$(cd /tmp && printf '%s\n' "$payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3-q" q hooks) || fail "SessionStart hook failed: $out"
+out=$(cd /tmp && printf '%s\n' "$payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3" q hooks) || fail "SessionStart hook failed: $out"
 echo "$out" | jq -e '
   .ok == true
   and .event_line == null
@@ -115,7 +115,7 @@ after_sha=$(git -C "$host" rev-parse HEAD)
 # --- 3. Dirty host repo WITH backpack.toml + legacy skills: emits W_LOCAL_SKILLS_LEGACY, zero commits ---
 printf 'version = 1\nrepo = "predictor-like"\n' > "$host/backpack.toml"
 echo dirty > "$host/dirty.txt"
-out=$(cd /tmp && printf '%s\n' "$payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3-q" q hooks) || fail "dirty SessionStart failed: $out"
+out=$(cd /tmp && printf '%s\n' "$payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3" q hooks) || fail "dirty SessionStart failed: $out"
 echo "$out" | jq -e '
   .ok == true
   and ([.warnings[]?.code] | index("W_LOCAL_SKILLS_LEGACY") != null)
@@ -126,13 +126,13 @@ rm -f "$host/dirty.txt"; ok
 
 # --- 3b. After bp3 skills prune-local, SessionStart emits 0 warnings and 0 commits ---
 BP3_TARGET="$host" "$prefix/bin/bp3" skills prune-local >/dev/null || fail "prune-local failed"
-out=$(cd /tmp && printf '%s\n' "$payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3-q" q hooks) || fail "post-prune SessionStart failed: $out"
+out=$(cd /tmp && printf '%s\n' "$payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3" q hooks) || fail "post-prune SessionStart failed: $out"
 echo "$out" | jq -e '.ok == true and (.warnings == null)' >/dev/null || fail "post-prune warnings remained: $out"
 [ "$(git -C "$host" rev-parse HEAD)" = "$after_sha" ] || fail "post-prune SessionStart committed"; ok
 
 # --- 4. agy SessionStart payload keeps valid JSON ({}) and never mutates host ---
 agy_payload='{"hookEventName":"SessionStart","conversationId":"c1","cwd":"'"$host"'"}'
-out=$(cd /tmp && printf '%s\n' "$agy_payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3-q" q hooks) || fail "agy SessionStart failed: $out"
+out=$(cd /tmp && printf '%s\n' "$agy_payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3" q hooks) || fail "agy SessionStart failed: $out"
 echo "$out" | jq -e '. == {}' >/dev/null || fail "agy stdout not {}: $out"
 [ "$(git -C "$host" rev-parse HEAD)" = "$after_sha" ] || fail "agy SessionStart committed"; ok
 
@@ -145,7 +145,7 @@ git -C "$plain" config user.name "Test User"
 echo hi > "$plain/README.md" && git -C "$plain" add . && git -C "$plain" commit -qm "init"
 plain_sha=$(git -C "$plain" rev-parse HEAD)
 plain_payload='{"hook_event_name":"SessionStart","session_id":"s9","cwd":"'"$plain"'"}'
-out=$(cd /tmp && printf '%s\n' "$plain_payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3-q" q hooks) || fail "plain SessionStart failed: $out"
+out=$(cd /tmp && printf '%s\n' "$plain_payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3" q hooks) || fail "plain SessionStart failed: $out"
 echo "$out" | jq -e '.ok == true and .event_line == null and .reason == "not a bp3 repo" and (.warnings == null)' >/dev/null || fail "plain json: $out"
 [ "$(git -C "$plain" rev-parse HEAD)" = "$plain_sha" ] || fail "plain repo modified"
 [ ! -d "$plain/.claude" ] && [ ! -d "$plain/.agents" ] || fail "plain repo got skills injected"; ok

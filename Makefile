@@ -46,7 +46,7 @@ check-changed:
 RELEASE_VERSION := $(shell sed -n 's/.*bp3_version = "\(.*\)".*/\1/p' src/quest/gitx.ml | head -1)
 RELEASE_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
 RELEASE_ARCH := $(shell uname -m)
-RELEASE_ARTIFACT := dist/bp3-q-v$(RELEASE_VERSION)-$(RELEASE_OS)-$(RELEASE_ARCH)
+RELEASE_ARTIFACT := dist/bp3-v$(RELEASE_VERSION)-$(RELEASE_OS)-$(RELEASE_ARCH)
 
 release:
 	@./scripts/release-check >/dev/null

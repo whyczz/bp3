@@ -157,13 +157,12 @@ out_wt="$(printf '%s' "$pay_wt" | NO_COLOR=1 "$script")"
 assert_contains "$out_wt" "bp3: q-alpha [████░░░░] 1/2 (50%)" "quest/<slug> worktree fallback for unbound session"
 git -C "$proj" worktree remove --force "$wt_q"
 
-# 6g. Host repo (no $host/bin/bp3, installed bp3 + bp3-q on PATH) resolves session binding cleanly
+# 6g. Host repo (no $host/bin/bp3, single installed bp3 binary on PATH) resolves session binding cleanly
 host="$work/host-repo"
 mkdir -p "$host/docs/quests/host-q" "$host/plans" "$work/bin"
-cp "$repo/bin/bp3" "$work/bin/bp3"
-cp "$repo/_build/default/src/quest/main.exe" "$work/bin/bp3-q"
+cp "$repo/_build/default/src/quest/main.exe" "$work/bin/bp3"
 cp "$repo/plans/default.yaml" "$host/plans/default.yaml"
-chmod +x "$work/bin/bp3" "$work/bin/bp3-q"
+chmod +x "$work/bin/bp3"
 git -C "$host" init -q -b master
 git -C "$host" config user.email test@bp3
 git -C "$host" config user.name test

@@ -19,9 +19,6 @@ exec_bin() {
 
 if [[ -x $gb ]]; then
   exec_bin "$gb" "$@"
-elif [[ -x "$root/bin/bp3-q" ]]; then
-  # Transitional sibling lookup until install.1 installs the binary directly as bin/bp3.
-  exec "$root/bin/bp3-q" "$@"
 elif [[ (${1:-} == q || ${1:-} == g) && ${2:-} == hooks ]]; then
   [[ -t 0 ]] || cat >/dev/null
   echo "bp3 ${1} hooks: no binary built; run: dune build src/quest/main.exe" >&2

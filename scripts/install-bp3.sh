@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# install-bp3.sh: install the release artifact as bp3-q, the bin/bp3
-# tool script as bp3, and the skills source under share/bp3 (the
-# packaging answer for host mode, dogfood.3: the installed tool
-# carries its skills; bin/bp3 renders them into the caller's repo).
+# install-bp3.sh: install the single compiled OCaml release binary as
+# $PREFIX/bin/bp3 (removing any legacy $PREFIX/bin/bp3-q), bundle skills,
+# helper scripts, and completions under $PREFIX/share/bp3, and refresh
+# user-global CORE_SKILLS + hooks in lockstep.
 # Usage: PREFIX=$HOME/.local scripts/install-bp3.sh [artifact]
-# Artifact defaults to dist/bp3-q-v<version>-<os>-<arch> in this
-# repo; if missing, tries `gh release download v<version>`.
+# Artifact defaults to dist/bp3-v<version>-<os>-<arch> in this repo;
+# if missing, tries `gh release download v<version>`.
 # The install is a copy, never a symlink into _build.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -13,12 +13,19 @@ prefix=${PREFIX:-"$HOME/.local"}
 version=$(sed -n 's/.*bp3_version = "\(.*\)".*/\1/p' "$root/src/quest/gitx.ml" | head -1)
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 arch=$(uname -m)
-artifact=${1:-"$root/dist/bp3-q-v$version-$os-$arch"}
+artifact=${1:-"$root/dist/bp3-v$version-$os-$arch"}
 if [ ! -f "$artifact" ]; then
   if command -v gh >/dev/null 2>&1; then
     mkdir -p "$root/dist"
-    gh release download "v$version" --repo "$(git -C "$root" remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]([^/]+/[^/.]+)(\.git)?#\1#')" \
-      --pattern "bp3-q-v$version-$os-$arch*" --dir "$root/dist" 2>/dev/null || true
+    gh_repo="$(git -C "$root" remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]([^/]+/[^/.]+)(\.git)?#\1#')"
+    gh release download "v$version" --repo "$gh_repo" \
+      --pattern "bp3-v$version-$os-$arch*" --dir "$root/dist" 2>/dev/null || true
+    if [ ! -f "$artifact" ] && [ -z "${1:-}" ]; then
+      legacy="$root/dist/bp3-q-v$version-$os-$arch"
+      gh release download "v$version" --repo "$gh_repo" \
+        --pattern "bp3-q-v$version-$os-$arch*" --dir "$root/dist" 2>/dev/null || true
+      [ -f "$legacy" ] && artifact="$legacy"
+    fi
   fi
 fi
 [ -f "$artifact" ] || { echo "install: no artifact $artifact; run make release first" >&2; exit 1; }
@@ -27,11 +34,14 @@ if [ -f "$artifact.sha256" ]; then
     || { echo "install: checksum mismatch for $artifact" >&2; exit 1; }
 fi
 old=none
-[ -x "$prefix/bin/bp3-q" ] && old=$("$prefix/bin/bp3-q" --version 2>/dev/null || echo none)
+if [ -x "$prefix/bin/bp3" ] && ! head -c 2 "$prefix/bin/bp3" 2>/dev/null | grep -q '^#!'; then
+  old=$("$prefix/bin/bp3" --version 2>/dev/null || echo none)
+elif [ -x "$prefix/bin/bp3-q" ]; then
+  old=$("$prefix/bin/bp3-q" --version 2>/dev/null || echo none)
+fi
 mkdir -p "$prefix/bin" "$prefix/share/bp3/scripts"
 rm -f "$prefix/bin/bp3-q" "$prefix/bin/bp3"
-cp "$artifact" "$prefix/bin/bp3-q"
-cp "$root/bin/bp3" "$prefix/bin/bp3"
+cp "$artifact" "$prefix/bin/bp3"
 rm -rf "$prefix/share/bp3/skills" "$prefix/share/bp3/completions"
 cp -R "$root/skills" "$prefix/share/bp3/skills"
 cp "$root/scripts/check-skills" "$prefix/share/bp3/scripts/check-skills"
@@ -39,7 +49,7 @@ cp "$root/scripts/agy-statusline" "$prefix/share/bp3/scripts/agy-statusline"
 if [ -d "$root/completions" ]; then
   cp -R "$root/completions" "$prefix/share/bp3/completions"
 fi
-chmod +x "$prefix/bin/bp3-q" "$prefix/bin/bp3" "$prefix/share/bp3/scripts/check-skills" "$prefix/share/bp3/scripts/agy-statusline"
+chmod +x "$prefix/bin/bp3" "$prefix/share/bp3/scripts/check-skills" "$prefix/share/bp3/scripts/agy-statusline"
 tag_commit=$(git -C "$root" rev-parse -q --verify "v$version^{commit}" 2>/dev/null || true)
 head_commit=$(git -C "$root" rev-parse HEAD 2>/dev/null || true)
 tag_type=$(git -C "$root" cat-file -t "v$version" 2>/dev/null || true)
@@ -59,15 +69,12 @@ if [ -n "$tag_commit" ] && [ "$tag_commit" = "$head_commit" ] && [ "$tag_type" =
 else
   rm -f "$prefix/share/bp3/RELEASE"
 fi
-echo "installed bp3-q $version -> $prefix/bin/bp3-q (was: $old)"
-echo "installed bp3 tool + skills -> $prefix/bin/bp3, $prefix/share/bp3/skills"
+echo "installed bp3 $version -> $prefix/bin/bp3 (was: $old)"
+echo "installed bp3 skills -> $prefix/share/bp3/skills"
 
-# Install user-global CORE_SKILLS + non-clobbering hooks in lockstep with bp3-q (global.1).
+# Install user-global CORE_SKILLS + non-clobbering hooks in lockstep with bp3 (global.1).
 if [ "${BP3_SKIP_GLOBAL_SKILLS:-}" != "1" ]; then
   BP3_SKIP_COMPLETIONS=1 \
-  BP3_SHARE_DIR="$prefix/share/bp3" \
-  BP3_SKILLS_DIR="$prefix/share/bp3/skills" \
-  BP3_CHECK_SKILLS="$prefix/share/bp3/scripts/check-skills" \
   "$prefix/bin/bp3" skills install --global --harness=all >/dev/null
   echo "installed global bp3 skills + hooks -> ${BP3_GLOBAL_HOME:-$HOME}"
 fi
