@@ -4,8 +4,8 @@ Audited: `2026-11-28` on `quest/2026-11-27-single-cli` (`347538bf`, 3/3 nodes la
 
 ## Human post-land feedback
 
-- Pending owner post-land check-in.
-- Release dry-run note: `master` advanced concurrently (`d0f53e41`, sibling quests) on `src/quest/main.ml` and `test/unit/dune`, so `bp3 release --dry-run` reports `E_MERGE_CONFLICT` on those 2 files — rebase `quest/2026-11-27-single-cli` onto `master` before promoting.
+- Owner disposed all 3 proposals (`"apply the proposals"`).
+- Release dry-run note: `master` (`d0f53e41`, `v0.14.0`) was merged into `quest/2026-11-27-single-cli` at `164378cd` (merge rather than rebase to keep graded node SHAs `eb4d7365`, `a8a62612`, `347538bf` intact); `bp3 release --dry-run` now reports `ok: true`, `strategy: fast_forward`, `conflicts: []`, `version: 0.15.0`.
 
 ## Warden deterministic summary
 
@@ -44,6 +44,6 @@ Command: `./bin/bp3 warden human-log 2026-11-27-single-cli --format table`
 
 | # | Decision | Ref |
 |---|---|---|
-| 1 | _pending owner disposal_ | — |
-| 2 | _pending owner disposal_ | — |
-| 3 | _pending owner disposal_ | — |
+| 1 | `applied` | `89b3fce8` |
+| 2 | `quest` | `docs/quests/2026-11-29-grade-active-seconds/QUEST.md` (`draft/quest-grade-active-seconds` `8f1554e8`) |
+| 3 | `applied` | `164378cd` (merged `master` `d0f53e41` to preserve graded node SHAs) |
