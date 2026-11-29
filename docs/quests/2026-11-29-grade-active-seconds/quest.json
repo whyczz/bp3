@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "quest": "2026-11-29-grade-active-seconds",
+  "title": "Grade Active Seconds: idle-gap-capped grade.active_s for Metrics and Warden",
+  "tldr": "Compute idle-gap-filtered grade.active_s (dropping non-tool inter-event gaps > 120s while preserving full paired tool_spans) across Claude, pi, and agy transcript parsers, emit it alongside grade.wall_s in metrics.jsonl and metrics r rollups, and have Warden's cycle_outlier and grade_inversion plugs prefer active_s with full legacy wall_s fallback.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "depends_on": [],
+  "nodes": [
+    {
+      "id": "node-metrics-1-emit-grade-active-seconds",
+      "node": "metrics.1",
+      "title": "emit-grade-active-seconds",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Add Tx.active_seconds (drop non-tool gaps > 120s, union paired tool_spans), populate Tx.cost.active_s in Claude_tx, Pi_tx, and Agy_tx, register grade.active_s in Metrics.registry, emit it in Metrics_io.grade_samples, and expose grade_active_s in Metrics.rollup_json without changing grade.wall_s.",
+      "output": "Pure Tx.active_seconds helper + active_s field on Tx.cost + grade.active_s emitted by Claude/pi/agy scrapers + grade_active_s stats in metrics r JSON + OUnit and QCheck2 laws in test/unit/test_metrics.ml and test/metrics.sh.",
+      "acceptance": {
+        "objective": "Scrape and rollup emit idle-gap-filtered grade.active_s alongside unchanged grade.wall_s for Claude, pi, and agy grade transcripts, keeping 0 <= tool_s <= active_s <= wall_s.",
+        "prove_by": [
+          "make check (test_metrics.ml unit cases for stalled vs steady Claude/pi/agy transcripts, long >120s tool_span preservation, grade_active_s rollup, and QCheck2 invariant 0 <= tool_s <= active_s <= wall_s)",
+          "bash test/metrics.sh (fixture scrape emits grade.active_s and metrics r exposes rollup.grade_active_s)"
+        ],
+        "done_when": "A synthetic grader transcript with 144s work + 2048s idle gap + 38s work records grade.wall_s = 2230.0 and grade.active_s = 182.0; a transcript with a single 180s paired tool_span preserves grade.active_s >= 180.0; make check and test/metrics.sh pass green."
+      }
+    },
+    {
+      "id": "node-warden-1-prefer-grade-active-seconds",
+      "node": "warden.1",
+      "title": "prefer-grade-active-seconds",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-metrics-1-emit-grade-active-seconds"
+      ],
+      "intent": "Update Warden.plug_cycle_outlier and Warden.plug_grade_inversion to prefer grade.active_s (and author.active_s for inversion) when present, falling back cleanly to grade.wall_s / author.wall_s on legacy samples, without rewriting historical metrics.jsonl.",
+      "output": "Updated plug_cycle_outlier and plug_grade_inversion in src/warden/warden.ml plus positive, negative, fallback, and QCheck2 cases in test/unit/test_warden.ml and test/warden.sh.",
+      "acceptance": {
+        "objective": "Warden suppresses false-positive cycle_outlier and grade_inversion findings when grade.wall_s is inflated by sleep/API stalls but grade.active_s is within bounds, still flags genuinely slow active grades, and preserves legacy wall_s fallback.",
+        "prove_by": [
+          "make check (test_warden.ml cases: stalled grade.wall_s=1312 with grade.active_s=95 produces 0 findings; active grade.active_s=340 fires cycle_outlier; active grade.active_s=240 vs author.active_s=100 fires grade_inversion; legacy wall_s-only samples preserve exact existing behavior)",
+          "make check-full (all suites including test/warden.sh pass)"
+        ],
+        "done_when": "Both plugs prefer active_s when present, fall back identically on wall_s-only fixtures, never false-fire on stalled grades with healthy active_s, and make check-full passes 100%."
+      }
+    }
+  ]
+}
