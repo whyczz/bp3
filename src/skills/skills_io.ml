@@ -318,13 +318,12 @@ let run_install argv =
             (* 4. Completions delivery (skipped on --global). *)
             if not global_only then deliver_completions paths;
             (* 5. Auto-register target git repo in bp3.sqlite (fail-fast, skipped on --global). *)
-            if (not global_only) && is_git_repo target then begin
-              try ignore (Repo_store.add ~path:target ())
+            if (not global_only) && is_git_repo target then
+              try ignore (Repo_store.add ~path:target ()); 0
               with Db.Error (code, json) ->
                 Printf.eprintf "%s\n%!" (Yojson.Safe.to_string json);
-                exit code
-            end;
-            0
+                code
+            else 0
 
 let run_check argv =
   match Skills.parse_no_args argv with
@@ -448,17 +447,20 @@ let run_prune_local argv =
       let pi_local = Filename.concat target ".pi/settings.json" in
       (if file_exists pi_local then
          match read_json_object_file pi_local with
-         | Ok obj ->
-             let drop_skills =
-               if mode = "self" then Skills.core_skills @ Skills.retired_skills
-               else Skills.core_skills @ Skills.dev_skills @ Skills.retired_skills in
-             (match Skills.plan_prune_pi_settings ~drop_skills obj with
-              | Ok None ->
-                  (try Unix.unlink pi_local with _ -> ());
-                  rmdir_if_empty (Filename.dirname pi_local)
-              | Ok (Some v) -> write_json_atomic pi_local v
-              | Error _ -> ())
-         | Error _ -> ());
+         | Ok (`Assoc kvs as obj) ->
+             (match List.assoc_opt "skills" kvs with
+              | Some (`List _) ->
+                  let drop_skills =
+                    if mode = "self" then Skills.core_skills @ Skills.retired_skills
+                    else Skills.core_skills @ Skills.dev_skills @ Skills.retired_skills in
+                  (match Skills.plan_prune_pi_settings ~drop_skills obj with
+                   | Ok None ->
+                       (try Unix.unlink pi_local with _ -> ());
+                       rmdir_if_empty (Filename.dirname pi_local)
+                   | Ok (Some v) -> write_json_atomic pi_local v
+                   | Error _ -> ())
+              | _ -> ())
+         | _ -> ());
       let verdict =
         Skills.prune_verdict_json ~mode
           ~pruned_skills:(List.rev !pruned_skills)

@@ -108,7 +108,9 @@ let case_plan_prune_json_surgery_preserves_user_entries_and_empties_cleanly _ =
    | Ok (Some v) ->
        let xs = List.map Yojson.Safe.Util.to_string (Yojson.Safe.Util.to_list (Yojson.Safe.Util.member "skills" v)) in
        assert_equal [ "/keep" ] xs
-   | _ -> assert_failure "expected partial pi settings")
+   | _ -> assert_failure "expected partial pi settings");
+  let pi_no_skills = j {|{"defaultModel": "keep"}|} in
+  assert_equal (Ok (Some pi_no_skills)) (Skills.plan_prune_pi_settings ~drop_skills:Skills.core_skills pi_no_skills)
 
 let case_cli_arg_parsing_and_skill_set_completeness _ =
   (match Skills.parse_install_args [ "--mode"; "host" ] with
