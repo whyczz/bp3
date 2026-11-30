@@ -307,4 +307,4 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
    bp3 map wave
    ```
 4. **Retire or replace `docs/ROADMAP.md`** (optional: delete it or replace with a 3-line pointer to `bp3 map diagram` so it cannot drift).
-5. **Run Wave 1:** Invoke `/induct-map` (or `/induct-map --yolo`), let each quest finish on its isolated desk, then promote Wave 1 sequentially via `bp3 release <slug>` to unlock Wave 2.
+5. **Run Wave 1:** Invoke `/induct-map` (or `/induct-map --yolo`). Each quest runs on its isolated desk, runs Stage A per-quest `/warden` (applying small `<= 2`-file proposals strictly inside its own `owns` surface + tests; parking governance/shared/multi-file proposals), and the wave ends with **one unified Stage B E2E Wave Warden** for the human (`<= 3` deduplicated wave proposals + sequential `bp3 release <slug>` list). Once you dispose proposals and promote Wave 1, invoke `/induct-map` again for Wave 2.

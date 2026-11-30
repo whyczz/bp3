@@ -76,16 +76,16 @@
       "depends_on": [
         "node-map-3-map-skill-and-hooks"
       ],
-      "intent": "Add dedicated /induct-map core skill at skills/induct-map/SKILL.md to start one verified ready wave of a map in parallel across isolated quest desks (hard-gated on bp3 map wave, serial desk prepare to avoid git worktree lock races, one subagent per launchable quest running /induct or /induct-yolo inside its own desk, excluding manual_ready quests, ending with a Wave Check-in Report and sequential bp3 release commands — never auto-promoting), register \"induct-map\" in Skills.core_skills, and update test/skills.sh and test/unit/test_skills.ml.",
+      "intent": "Add dedicated /induct-map core skill at skills/induct-map/SKILL.md to start one verified ready wave of a map across isolated quest desks with two-stage Warden: per-quest /warden after each quest's goal_fin applying bounded in-between proposals (<= 2 files strictly inside that quest's own owns globs/tests, verified with make check-full, plus cross-repo bp3 tickets; governance/protected/cross-cutting proposals parked), followed by one unified E2E Wave Warden report at the end for the human (deduplicated <= 3 wave-level proposals, bp3 release --dry-run per quest, sequential bp3 release commands — never auto-promoting), register \"induct-map\" in Skills.core_skills, and update test/skills.sh and test/unit/test_skills.ml.",
       "output": "skills/induct-map/SKILL.md, \"induct-map\" registered in src/skills/skills.ml (core_skills), and updated test/skills.sh and test/unit/test_skills.ml.",
       "acceptance": {
-        "objective": "/induct-map ships as a validated core skill installed user-globally across harnesses, enforces bp3 map wave gating, serial desk preparation, isolated per-quest subagent execution, manual-quest exclusion, and owner-gated promotion reporting, and all tests pass.",
+        "objective": "/induct-map ships as a validated core skill installed user-globally across harnesses, enforcing bp3 map wave gating, serial desk preparation, per-quest /warden with owns-scoped in-between proposal application, one unified E2E Wave Warden report for the human, manual-quest exclusion, and owner-gated promotion reporting.",
         "prove_by": [
           "make check (scripts/check-skills passes across all skill dirs, dune test passes test_skills.ml core_skills XOR dev_skills check)",
-          "bash test/skills.sh (installs induct-map globally and verifies its wave-gate, serial-desk-prepare, and no-auto-promote rails)",
+          "bash test/skills.sh (installs induct-map globally and verifies its wave-gate, serial-desk-prepare, per-quest warden + owns-scoped in-between apply rail, unified E2E wave warden report, and no-auto-promote rails)",
           "make check-full"
         ],
-        "done_when": "skills/induct-map/SKILL.md passes check-skills, Skills.core_skills includes \"induct-map\", test/skills.sh asserts global install and core safety rails, and make check-full passes 100%."
+        "done_when": "skills/induct-map/SKILL.md passes check-skills, Skills.core_skills includes \"induct-map\", test/skills.sh asserts global install and all wave/warden safety rails, and make check-full passes 100%."
       }
     }
   ]

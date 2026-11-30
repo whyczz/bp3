@@ -26,7 +26,7 @@ Owner decisions (2026-11-30):
 - JSON-only source of truth with inline `tldr` + `context` (no required `MAP.md`; diagrams rendered on demand).
 - Layout: `docs/maps/<slug>/map.json` (one folder per map, mirroring `docs/quests/<slug>/quest.json`).
 - `CONSTRAINTS.md` surface sign-off: `"yep go with the rec"` (approving top-level `bp3 map` in `CONSTRAINTS.md` Surfaces + folder layout `docs/maps/<slug>/map.json`).
-- Canonical spec + wave runner requested: `"land it, we also need a spec for this, so we can migrate the predictor quest chain onto maps and i want to start wave like a induct for a map"`.
+- Canonical spec + wave runner + two-stage Warden requested: `"land it, we also need a spec for this, so we can migrate the predictor quest chain onto maps and i want to start wave like a induct for a map"` + `"where we run warden, apply proposals inbetwen quests, and one e2e warden at the end for the human"`.
 
 ## Terms
 
@@ -105,7 +105,7 @@ None during build. Owner already signed off `CONSTRAINTS.md` surface addition (`
 | `node-map-1-core-map-engine` | `map.1 - core-map-engine` | `code` | `standard` | none | Pure `bp3_map` library (`src/map/quest_map.ml`): schema v1 parser/validator (`manual` flag), wave & starved evaluator, Wave 1 `wave_plan` partitioning, glob overlap + `shared_hotspots`, `check` diagnostics, ASCII/Mermaid/table renderers, OUnit2 + QCheck2 tests | [NODE.md](nodes/node-map-1-core-map-engine/NODE.md) |
 | `node-map-2-cli-and-live-join` | `map.2 - cli-and-live-join` | `code` | `standard` | `map.1 - core-map-engine` | Read-only `Quest_map_io` joining `docs/maps/`, `bp3 q r`, `docs/quests/`, `docs/icebox/`; wire `bp3 map list\|r\|diagram\|check\|wave` into `main.ml` & `completions/_bp3`; update `CONSTRAINTS.md` (with owner sign-off) & `AGENTS.md`; add `test/map.sh` in `test/suites.tsv` | [NODE.md](nodes/node-map-2-cli-and-live-join/NODE.md) |
 | `node-map-3-map-skill-and-hooks` | `map.3 - map-skill-and-hooks` | `code` | `standard` | `map.2 - cli-and-live-join` | Author `skills/map/SKILL.md` (with inline schema v1 + `ROADMAP.md` migration guide), register `"map"` in `Skills.core_skills`, add small hooks in `skills/quest/SKILL.md` & `skills/using-bp3/SKILL.md`, refresh dev skill renders, update `test_skills.ml` & `test/skills.sh` | [NODE.md](nodes/node-map-3-map-skill-and-hooks/NODE.md) |
-| `node-map-4-induct-map-wave-skill` | `map.4 - induct-map-wave-skill` | `code` | `standard` | `map.3 - map-skill-and-hooks` | Author `skills/induct-map/SKILL.md` to start one verified ready wave in parallel across isolated quest desks (hard-gated on `bp3 map wave`, serial desk prepare, per-quest subagents, manual-quest exclusion, Wave Check-in Report + sequential `bp3 release` commands), register `"induct-map"` in `Skills.core_skills`, update skill tests | [NODE.md](nodes/node-map-4-induct-map-wave-skill/NODE.md) |
+| `node-map-4-induct-map-wave-skill` | `map.4 - induct-map-wave-skill` | `code` | `standard` | `map.3 - map-skill-and-hooks` | Author `skills/induct-map/SKILL.md` to start one verified ready wave across isolated quest desks with two-stage Warden (per-quest `/warden` + bounded `owns`-scoped in-between proposal application after each quest, then one unified E2E Wave Warden report with `<= 3` deduplicated proposals & sequential `bp3 release` commands for the human), register `"induct-map"` in `Skills.core_skills`, update skill tests | [NODE.md](nodes/node-map-4-induct-map-wave-skill/NODE.md) |
 
 ## Scorecard
 
