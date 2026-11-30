@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "quest": "2026-11-30-quest-maps",
+  "title": "Quest Maps: Declarative Multi-Quest Chains, Parallel Waves, Conflict Checks, /map, and /induct-map",
+  "tldr": "Introduce first-class multi-quest maps at docs/maps/<slug>/map.json (version: 1, authored intent/context/topology only, zero duplicated live state, documented in docs/designs/map-spec-v1.md), ship pure OCaml library bp3_map (src/map/), expose top-level bp3 map list|r|diagram|check|wave joining live quest and icebox state (with CONSTRAINTS.md surface sign-off), add the /map authoring skill with /quest and using-bp3 hooks, and ship /induct-map to launch a verified parallel wave across isolated quest desks.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "depends_on": [],
+  "nodes": [
+    {
+      "id": "node-map-1-core-map-engine",
+      "node": "map.1",
+      "title": "core-map-engine",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Add pure OCaml library bp3_map (src/map/dune, src/map/quest_map.ml) implementing schema-v1 map.json parsing/validation (including optional manual flag), live quest/icebox wave evaluation, Wave 1 launch partitioning (launchable, manual_ready, in_flight, needs_framing, waiting_promotion, next_wave_preview), path-glob overlap detection respecting shared_hotspots, typed map check diagnostics, and ASCII/Mermaid/table renderers, proven by OUnit2 and QCheck2 tests in test/unit/test_map.ml.",
+      "output": "Pure library bp3_map (src/map/dune, src/map/quest_map.ml) linked into test/unit/dune with comprehensive unit, golden predictor-shaped 4-track fixture, and QCheck2 property tests in test/unit/test_map.ml.",
+      "acceptance": {
+        "objective": "Quest_map parses and validates map.json v1 specs, computes parallel waves, starved quests, and Wave 1 launch partitions (separating manual quests) from live quest states, detects same-wave owns path-glob overlaps while honoring shared_hotspots, and renders ASCII, Mermaid, and table outputs with zero I/O.",
+        "prove_by": [
+          "make check (test_map.ml: schema v1 valid/invalid parse cases, cycle detection, 4-track predictor-shaped wave scheduling with manual/icebox/blocked/ready_to_promote/landed/external-dep states, wave_plan partitioning, glob overlap positive/negative + shared_hotspots suppression, ASCII/Mermaid/table renderers, and QCheck2 laws for wave acyclicity/completeness and globs_overlap symmetry/reflexivity)"
+        ],
+        "done_when": "dune test passes every case_ and law_ test in test_map.ml, including predictor-shaped 4-track 8-quest + icebox scheduling and wave_plan partitioning, same-wave owns overlap detection with shared_hotspots suppression, and deterministic ASCII/Mermaid rendering."
+      }
+    },
+    {
+      "id": "node-map-2-cli-and-live-join",
+      "node": "map.2",
+      "title": "cli-and-live-join",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-map-1-core-map-engine"
+      ],
+      "intent": "Add read-only I/O adapter src/map/quest_map_io.ml joining docs/maps/<slug>/map.json with live bp3 q r state, docs/quests/<slug>/{QUEST.md,quest.json}, and docs/icebox/*.md; wire top-level bp3 map list|r|diagram|check|wave|-h into src/quest/main.ml and completions/_bp3; record owner-signed bp3 map surface in CONSTRAINTS.md and AGENTS.md; and add fixture suite test/map.sh registered in test/suites.tsv.",
+      "output": "src/map/quest_map_io.ml, bp3 map CLI dispatch in src/quest/main.ml, updated src/quest/dune, completions/_bp3, CONSTRAINTS.md (with owner Sign-off log row), AGENTS.md, test/map.sh, and test/suites.tsv entry.",
+      "acceptance": {
+        "objective": "bp3 map list, r, diagram (--format ascii|mermaid|json), check, and wave run against real git repos with docs/maps/<slug>/map.json, auto-selecting the sole active map, joining live quest/icebox state without mutating anything, exiting 1 on same-wave owns overlaps or broken refs (blocking wave launch), separating manual quests in wave output, and passing completion/constraints checks.",
+        "prove_by": [
+          "make check (lint including scripts/check-constraints, dune build, dune test)",
+          "bash test/map.sh (isolated git fixture testing list, auto-select active map, E_AMBIGUOUS_MAP with 2 active maps, live status transitions proposed -> active -> ready_to_promote -> landed and blocked -> starved, icebox exclusion & W_ICEBOX_PROMOTED warning, same-wave owns overlap exit 1 on both check and wave vs shared_hotspots opt-out exit 0, wave launchable/manual_ready/needs_framing/next_wave_preview output, and ascii/mermaid/json diagrams)",
+          "bash test/completion.sh and make check-full"
+        ],
+        "done_when": "bp3 map list|r|diagram|check|wave behave per docs/designs/map-spec-v1.md on real git fixtures, CONSTRAINTS.md carries the signed bp3 map surface and passes check-constraints, zsh completion includes bp3 map, and make check-full passes green."
+      }
+    },
+    {
+      "id": "node-map-3-map-skill-and-hooks",
+      "node": "map.3",
+      "title": "map-skill-and-hooks",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-map-2-cli-and-live-join"
+      ],
+      "intent": "Add dedicated /map core skill at skills/map/SKILL.md (carrying inline schema-v1 reference + ROADMAP.md migration steps for downstream repos) for authoring and replanning docs/maps/<slug>/map.json on a draft desk, register \"map\" in Skills.core_skills, add small repo-map hooks in skills/quest/SKILL.md and skills/using-bp3/SKILL.md, re-render local dev skills, and update skill tests in test/unit/test_skills.ml and test/skills.sh.",
+      "output": "skills/map/SKILL.md, \"map\" registered in src/skills/skills.ml (core_skills), hooks in skills/quest/SKILL.md and skills/using-bp3/SKILL.md, refreshed rendered dev skills, and updated test/unit/test_skills.ml and test/skills.sh.",
+      "acceptance": {
+        "objective": "/map is shipped as a validated core skill installed globally by bp3 skills install with inline map.json v1 schema and migration rules, /quest and using-bp3 document bp3 map integration without bloating single-quest framing, and all skill/lint/full suites pass.",
+        "prove_by": [
+          "make check (scripts/check-skills passes across all skill dirs, dune test including test_skills.ml core_skills XOR dev_skills invariant)",
+          "bash test/skills.sh (installs map into global harness skill dirs and verifies /quest and using-bp3 map hooks)",
+          "make check-full"
+        ],
+        "done_when": "skills/map/SKILL.md passes check-skills, Skills.core_skills includes \"map\", bp3 skills install renders map globally across harnesses, rendered dev skills are fresh, and make check-full passes 100%."
+      }
+    },
+    {
+      "id": "node-map-4-induct-map-wave-skill",
+      "node": "map.4",
+      "title": "induct-map-wave-skill",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-map-3-map-skill-and-hooks"
+      ],
+      "intent": "Add dedicated /induct-map core skill at skills/induct-map/SKILL.md to start one verified ready wave of a map in parallel across isolated quest desks (hard-gated on bp3 map wave, serial desk prepare to avoid git worktree lock races, one subagent per launchable quest running /induct or /induct-yolo inside its own desk, excluding manual_ready quests, ending with a Wave Check-in Report and sequential bp3 release commands — never auto-promoting), register \"induct-map\" in Skills.core_skills, and update test/skills.sh and test/unit/test_skills.ml.",
+      "output": "skills/induct-map/SKILL.md, \"induct-map\" registered in src/skills/skills.ml (core_skills), and updated test/skills.sh and test/unit/test_skills.ml.",
+      "acceptance": {
+        "objective": "/induct-map ships as a validated core skill installed user-globally across harnesses, enforces bp3 map wave gating, serial desk preparation, isolated per-quest subagent execution, manual-quest exclusion, and owner-gated promotion reporting, and all tests pass.",
+        "prove_by": [
+          "make check (scripts/check-skills passes across all skill dirs, dune test passes test_skills.ml core_skills XOR dev_skills check)",
+          "bash test/skills.sh (installs induct-map globally and verifies its wave-gate, serial-desk-prepare, and no-auto-promote rails)",
+          "make check-full"
+        ],
+        "done_when": "skills/induct-map/SKILL.md passes check-skills, Skills.core_skills includes \"induct-map\", test/skills.sh asserts global install and core safety rails, and make check-full passes 100%."
+      }
+    }
+  ]
+}
