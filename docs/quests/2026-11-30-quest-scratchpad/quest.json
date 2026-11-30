@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "quest": "2026-11-30-quest-scratchpad",
+  "title": "Quest Scratchpad: Non-Git Structured JSONL Sidecar for Compaction & Multi-Author Handoffs",
+  "tldr": "Add a quest-scoped, append-only, Unix.lockf-guarded JSONL scratchpad at <git-common-dir>/bp3/scratchpad/<quest>.jsonl exposed via top-level bp3 scratchpad add|resolve|read <quest> (owner-signed CONSTRAINTS.md surface), surface unresolved gotchas read-only in bp3 warden <quest>, prove strict cold-grader brief isolation, and document usage across skills and guides.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "depends_on": [],
+  "nodes": [
+    {
+      "id": "node-core-1-scratchpad-store-and-constraints",
+      "node": "core.1",
+      "title": "scratchpad-store-and-constraints",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Record the owner-signed bp3 scratchpad CLI surface in CONSTRAINTS.md, implement pure Scratchpad types/JSONL codec/latest-wins fold/filter/JSON+Markdown rendering in src/quest/scratchpad.ml, and implement Unix.lockf-locked storage at <git-common-dir>/bp3/scratchpad/<quest>.jsonl in src/quest/scratchpad_io.ml with unit and QCheck2 tests.",
+      "output": "Updated CONSTRAINTS.md (Surfaces row + Sign-off log row quoting owner's 2026-11-30 sign-off), Layout/Names scratchpad helpers, pure src/quest/scratchpad.ml, locked I/O src/quest/scratchpad_io.ml, and unit + QCheck2 suite test/unit/test_scratchpad.ml registered in test/unit/dune.",
+      "acceptance": {
+        "objective": "Pure Scratchpad fold/upsert/resolve/filter/render and Unix.lockf-guarded JSONL storage at <git-common-dir>/bp3/scratchpad/<quest>.jsonl pass all unit and property invariants, and CONSTRAINTS.md records the signed bp3 scratchpad surface.",
+        "prove_by": [
+          "make check (includes scripts/check-constraints and dune test running test_scratchpad.ml: JSONL roundtrip, keyed upsert latest-wins, resolve by --key and --id, E_NOT_FOUND on missing key/id, invalid slug rejection, malformed-line resilience, --active/--node/--kind filtering, markdown rendering, and QCheck2 fold/upsert idempotence law)"
+        ],
+        "done_when": "CONSTRAINTS.md lists bp3 scratchpad with the owner sign-off row, make lint/check-constraints passes, and all test_scratchpad.ml unit and QCheck2 laws pass green."
+      }
+    },
+    {
+      "id": "node-cli-1-scratchpad-cli-completions-and-isolation",
+      "node": "cli.1",
+      "title": "scratchpad-cli-completions-and-isolation",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-core-1-scratchpad-store-and-constraints"
+      ],
+      "intent": "Wire top-level bp3 scratchpad add|resolve|read <quest> in src/quest/main.ml, add bash and zsh completions in completions/bp3.bash and completions/_bp3, and add fixture suite test/scratchpad.sh (registered in test/suites.tsv) proving CLI behavior, 16-way parallel writer safety, clean git status, and byte-identical cold-grader briefs.",
+      "output": "Top-level bp3 scratchpad dispatch and help in src/quest/main.ml, updated completions/bp3.bash and completions/_bp3, test/completion.sh assertions, and test/scratchpad.sh registered in test/suites.tsv.",
+      "acceptance": {
+        "objective": "bp3 scratchpad add|resolve|read <quest> works end-to-end (flags, --json, --format json|md, --active, --node, --kind, --key/--id), survives 16 concurrent writers without corruption, never dirties git status, and never leaks into bp3 q <quest> n <node> brief.",
+        "prove_by": [
+          "make check",
+          "bash test/scratchpad.sh (happy path add/upsert/resolve/read json+md, --json input, E_USAGE on bad slug/kind/missing body, E_NOT_FOUND on unknown resolve key, 16 parallel writers produce 16 valid JSONL lines with unique sequential ids, git status --short stays empty, bp3 q <q> n <n> brief JSON is byte-identical before and after scratchpad writes)",
+          "bash test/completion.sh (bash and zsh complete bp3 scratchpad subcommands, quests, kinds, and flags)"
+        ],
+        "done_when": "test/scratchpad.sh and test/completion.sh pass 100%, cold-grader brief output is byte-for-byte unchanged when scratchpad entries exist for that node, 16 concurrent writers yield 16 intact entries, and git status remains clean."
+      }
+    },
+    {
+      "id": "node-warden-1-surface-scratchpad-gotchas-in-warden",
+      "node": "warden.1",
+      "title": "surface-scratchpad-gotchas-in-warden",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-core-1-scratchpad-store-and-constraints"
+      ],
+      "intent": "Expose unresolved scratchpad gotcha entries as read-only metadata (scratchpad_gotchas) in bp3 warden <quest> JSON and summary table without emitting defect findings or mutating scratchpad state.",
+      "output": "qe_scratchpad_gotchas on Warden.quest_evidence and scratchpad_gotchas field in Warden.to_json / Warden.to_table (src/warden/warden.ml), read-only loader in Warden_io.load_quest (src/warden/warden_io.ml), and unit + fixture tests in test/unit/test_warden.ml and test/warden.sh.",
+      "acceptance": {
+        "objective": "bp3 warden <quest> surfaces active (unresolved) scratchpad kind=gotcha entries in JSON scratchpad_gotchas[] and table header count while keeping findings/counts unaffected and resolving a gotcha removes it from scratchpad_gotchas.",
+        "prove_by": [
+          "make check (test_warden.ml cases: active gotchas appear in to_json scratchpad_gotchas and to_table header while counts.total stays 0; resolved gotchas and non-gotcha kinds are excluded)",
+          "bash test/warden.sh (fixture adds active gotcha + fact + resolved gotcha for a quest, verifies bp3 warden <q> JSON contains exactly the active gotcha in scratchpad_gotchas and counts.total is unchanged)"
+        ],
+        "done_when": "Warden JSON includes scratchpad_gotchas containing only active kind=gotcha entries for the audited quest(s), resolving the gotcha drops it from Warden output, findings counts remain untouched, and make check + test/warden.sh pass green."
+      }
+    },
+    {
+      "id": "node-skills-1-document-scratchpad-in-skills-and-guides",
+      "node": "skills.1",
+      "title": "document-scratchpad-in-skills-and-guides",
+      "kind": "code",
+      "lane": "micro",
+      "depends_on": [
+        "node-cli-1-scratchpad-cli-completions-and-isolation",
+        "node-warden-1-surface-scratchpad-gotchas-in-warden"
+      ],
+      "intent": "Document bp3 scratchpad add|resolve|read, its post-compaction reload workflow, its cold-grader isolation rail, and Warden scratchpad_gotchas surfacing across induct, induct-yolo, warden, using-bp3 skills plus AGENTS.md and CLAUDE.md, and cover with test/skills.sh.",
+      "output": "Updated skills/induct/SKILL.md, skills/induct-yolo/SKILL.md, skills/warden/SKILL.md, skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, and test/skills.sh assertions.",
+      "acceptance": {
+        "objective": "Authoring, yolo, warden, and operator skills plus AGENTS.md/CLAUDE.md accurately document bp3 scratchpad commands, compaction reload usage, and cold-grader isolation, and skill/full verification suites pass.",
+        "prove_by": [
+          "bash test/skills.sh (verifies scratchpad commands and isolation rule appear in skills and AGENTS.md/CLAUDE.md stay synced)",
+          "make check-full (all suites including skills, scratchpad, warden, completion, and check-constraints pass)"
+        ],
+        "done_when": "All named skills and guides document bp3 scratchpad accurately without bloat, test/skills.sh passes, and make check-full passes 100%."
+      }
+    }
+  ]
+}
