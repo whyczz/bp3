@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "quest": "2026-11-30-warden-accuracy-fixes",
+  "title": "Warden Accuracy Fixes: Turn-Grouped tool_retry_loop & Ledger-Windowed human-log",
+  "tldr": "Eliminate two Warden audit false-positive/truncation bugs from Tickets #11 (part 2) and #14: attach a planner-turn ordinal (te_turn) to Tx.tool_event across agy, Claude, and pi parsers so parallel batched tool errors count as one turn in plug_tool_retry_loop, and scope bp3 warden human-log <quest> (plus count_quest_human_turns_fast) to the quest's ledger timestamp window before the 200-row cap with --after-step pagination.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "depends_on": [],
+  "nodes": [
+    {
+      "id": "node-retry-1-group-parallel-tool-errors",
+      "node": "retry.1",
+      "title": "group-parallel-tool-errors",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Add planner-turn ordinal te_turn to Tx.tool_event, populate it per logical planner/assistant turn in Agy_tx, Claude_tx (subagent and main session), and Pi_tx, and group both consecutive error streaks and identical failing commands by turn in Warden.plug_tool_retry_loop so parallel batches in a single turn count as 1 turn instead of false-positive retry loops (Ticket #11 part 2).",
+      "output": "te_turn field on Tx.tool_event in src/quest/tx.ml, populated in src/quest/agy_tx.ml, src/quest/claude_tx.ml, and src/quest/pi_tx.ml; turn-grouped Warden.plug_tool_retry_loop in src/warden/warden.ml; unit and QCheck2 tests in test/unit/test_warden.ml, test/unit/test_agy_tx.ml, and test/unit/test_pi_tx.ml.",
+      "acceptance": {
+        "objective": "Parallel failing tool calls emitted in a single planner turn count as 1 failing turn (not N) for both consecutive error streaks and identical-command counts in Warden.plug_tool_retry_loop, while genuinely repeated failures across >= 3 distinct turns still fire.",
+        "prove_by": [
+          "make check (test_warden.ml cases: 4 parallel failing edit_file calls in 1 agy/claude/pi turn emit 0 tool_retry_loop findings; 3 parallel identical failing commands in 1 turn emit 0 findings; 3 distinct wholly-failing turns fire tool_retry_loop; 3 distinct turns repeating the same failing command fire tool_retry_loop; QCheck2 law that duplicating failing events inside a single turn never increases the turn-error streak)",
+          "bash test/warden.sh (existing planted 3-turn retry loop still fires tool_retry_loop)"
+        ],
+        "done_when": "A single planner turn containing 4 parallel failing edit_file calls produces 0 tool_retry_loop findings across agy, Claude (including streamed lines sharing message.id), and pi parsers; 3 distinct failing turns still emit tool_retry_loop with the first failing step ref; make check and test/warden.sh pass green.",
+        "trace": [
+          "agy PLANNER_RESPONSE step 2920 emits 4 parallel edit_file calls (all ERROR) -> all 4 get te_turn = 1",
+          "Warden.plug_tool_retry_loop groups by te_turn -> 1 failing turn (< 3) -> 0 tool_retry_loop findings",
+          "3 separate turns (te_turn = 1, 2, 3) each failing -> 3 consecutive failing turns -> emits tool_retry_loop at first failing step"
+        ]
+      }
+    },
+    {
+      "id": "node-humanlog-1-ledger-window-and-pagination",
+      "node": "humanlog.1",
+      "title": "ledger-window-and-pagination",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-retry-1-group-parallel-tool-errors"
+      ],
+      "intent": "Scope bp3 warden human-log <quest> (and count_quest_human_turns_fast) to the target quest's ledger timestamp window [first_edge_ts - pad, last_edge_ts + pad] before applying the 200-row cap while preserving pre-induct inspection for proposed quests and explicit --phase init|red-ink, and add --after-step <N> pagination to bp3 warden human-log plus bash/zsh completions (Ticket #14).",
+      "output": "Warden.filter_turns_in_window and ledger-window helpers in src/warden/warden.ml and src/warden/warden_io.ml; --after-step flag in src/quest/main.ml; completions/_bp3 and completions/bp3.bash updates; unit, QCheck2, completion, and multi-quest fixture tests in test/unit/test_warden.ml, test/warden.sh, and test/completion.sh.",
+      "acceptance": {
+        "objective": "In a shared multi-quest session with >200 earlier-quest turns and an early mention of the target quest, bp3 warden human-log <quest> filters to the target quest's ledger window before applying --limit so the target quest's real turns are returned instead of truncated earlier-quest turns, and --after-step <N> paginates cleanly.",
+        "prove_by": [
+          "make check (test_warden.ml cases for ledger-window lower/upper bounds, active open-ceiling vs terminal closed-ceiling, proposed/red-ink fallback, --after-step pre-limit filtering, and QCheck2 monotonicity/idempotence law)",
+          "bash test/warden.sh (shared multi-quest session fixture with 205 turns from earlier quests + early slug mention at step 5 + 3 turns during target quest ledger window returns the 3 target turns with truncated=false and matching human_turns_count; --after-step paginates)",
+          "bash test/completion.sh (warden human-log suggests --after-step in bash and zsh)",
+          "make check-full (all suites pass)"
+        ],
+        "done_when": "Shared multi-quest session fixture returns the target quest's turns (0 earlier-quest bleed, truncated=false), --after-step <N> filters strictly > N before --limit on both <quest> and --session, completions include --after-step, and make check-full passes 100%.",
+        "trace": [
+          "Shared session has 205 user turns (steps 1..205, ts 1000..2000) for Quests 1-3, mentioning quest-4 at step 5, then 3 user turns (steps 4100, 4120, 4150, ts 5000..5200) inside quest-4's ledger window [4990, 5210]",
+          "bp3 warden human-log quest-4 filters to [4990 - 120, 5210 + 120] BEFORE applying limit=200 -> returns steps [4100, 4120, 4150], truncated=false",
+          "bp3 warden human-log quest-4 --after-step 4100 --limit 1 -> returns [4120], truncated=true"
+        ]
+      }
+    }
+  ]
+}
