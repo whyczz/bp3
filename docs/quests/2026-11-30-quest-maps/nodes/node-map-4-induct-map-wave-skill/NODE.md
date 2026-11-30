@@ -10,45 +10,42 @@ depends_on:
 # map.4 - induct-map-wave-skill
 
 TL;DR
-Author the dedicated `/induct-map` core skill (`skills/induct-map/SKILL.md`) to start one verified ready wave of a map across isolated quest desks with **two-stage Warden**: run per-quest `/warden` and apply bounded, `owns`-scoped proposals in-between quests, then run **one unified E2E Wave Warden** at the end for the human (deduplicated `<= 3` wave-level proposals, `bp3 release --dry-run`, and sequential `bp3 release` commands — never auto-promoting). Register `"induct-map"` in `Skills.core_skills` (`src/skills/skills.ml`) and update `test/skills.sh` and `test/unit/test_skills.ml`.
+Turn `/induct` and `/induct-yolo` into thin (~25-line) umbrella routers that inspect the target (`docs/maps/<slug>/map.json` vs `docs/quests/<slug>/` / `bp3 q`) and dispatch cleanly to `induct-quest` / `induct-quest-yolo` (single quest) or `induct-map` / `induct-map-yolo` (one verified parallel map wave with **two-stage Warden**: Stage A per-quest `/warden` + bounded `owns`-scoped in-between proposal application under yolo, then Stage B **one unified E2E Wave Warden** at the end for the human). Register all 6 `induct*` skills in `Skills.core_skills` (`src/skills/skills.ml`) and update `test/skills.sh` and `test/unit/test_skills.ml`.
 
 ## Acceptance gates
 
 ### Design trace
 
-1. Author `skills/induct-map/SKILL.md` (valid YAML frontmatter `name: induct-map`, single-sentence `description`, concise house shape):
-   - Accepts `/induct-map [<map-slug>] [--yolo] [budget]`.
-   - **Step 1 (hard gate):** run `bp3 map wave [<map-slug>]`. If `ok == false` (any `E_OWNS_OVERLAP`, `E_CYCLE`, `E_INVALID_SPEC`, etc.), STOP immediately and report the errors — never launch an unchecked or colliding wave.
-   - **Step 2 (empty launchable):** if `launchable == []`, report `in_flight`, `waiting_promotion` (with exact `bp3 release <slug>` commands), `manual_ready`, and `needs_framing`, then stop.
-   - **Step 3 (owner confirm unless `--yolo`):** show the exact `launchable` wave quests, `manual_ready` exclusions, and `needs_framing` skips; proceed on confirm (or directly under `--yolo`).
-   - **Step 4 (serial desk prepare — zero git worktree lock race):** for each quest `q` in `launchable`, run `bp3 harness desk prepare <q>` **serially** in the coordinator BEFORE spawning subagents, capturing each quest's isolated desk path.
-   - **Step 5 (parallel wave fan-out + Stage A per-quest Warden & bounded in-between apply):** spawn one fresh subagent (`invoke_subagent`) per quest in `launchable`, each scoped strictly to its prepared desk path:
-     - Run `/induct-yolo <q> [budget]` (or `/induct <q>` if single-quest interactive) until `goal_fin` or parked.
-     - On `goal_fin`, run **Stage A per-quest `/warden <q>`** inside that quest's desk: diligence gate, `bp3 warden <q>`, `demo/demo.sh`, `FEEDBACK.md`, `<= 3` ranked proposals.
-     - **Bounded in-between proposal application:**
-       - *Auto-apply inside `quest/<q>` desk* ONLY when a proposal is small (`<= 2` files), deterministic, **strictly inside `<q>`'s own `owns` globs or tests** (never touching another wave quest's files or protected governance files), verified with `make check-full`, committed cleanly on `quest/<q>`, and recorded in `FEEDBACK.md` as `applied <sha> (wave-auto)`.
-       - *Cross-repo `bp3` bugs/features (host mode):* file immediately via `bp3 ticket add --to bp3 ...` and record `ticket #<id>` in `FEEDBACK.md`.
-       - *Strictly park for the end-of-wave human E2E Warden* (`pending-owner` in `FEEDBACK.md`): any edit to protected/governance files (`CONSTRAINTS.md`, `GRADING.md`, `AGENTS.md`, `CLAUDE.md`, `skills/*`), any file outside `<q>`'s `owns` globs (including `shared_hotspots`), or any multi-file / architectural change.
-   - **Step 6 (reactive wait, no polling):** wait for all wave subagents to finish and report back.
-   - **Step 7 (Stage B — one unified E2E Wave Warden for the human):** re-read `bp3 map r [<slug>]`, `bp3 map wave [<slug>]`, `bp3 map check [<slug>]`, and `bp3 harness desk list` (never memory), run `bp3 release <q> --dry-run` for each `ready_to_promote` quest, and present ONE unified **E2E Wave Warden Report**:
-     - Per-quest table: outcome (`ready_to_promote` / `blocked` / `active` / `parked`), diligence gate, `bp3 warden` counts, `yolo_approvals`, `demo.sh` result, and in-between `applied <sha> (wave-auto)` + filed tickets
-     - `manual_ready` and `needs_framing` quests untouched by the wave
-     - **At most 3 deduplicated wave-level proposals** (merging parked `pending-owner` / cross-cutting / governance proposals across all quests in the wave) for a single owner disposal pass
-     - Exact sequential promotion commands (`bp3 release <q1>`, `bp3 release <q2>`, ...) for the owner (iron rule: **never** set `BP3_DECIDER=human`, **never** promote or push, **never** auto-start Wave 2)
-     - `next_wave_preview` unlocked once Wave 1 is promoted.
-2. Add `"induct-map"` to `Skills.core_skills` in `src/skills/skills.ml`.
-3. Update `test/skills.sh` (`core` list + assertions checking `skills/induct-map/SKILL.md` enforces `bp3 map wave`, serial `bp3 harness desk prepare`, Stage A per-quest `/warden` + `owns`-scoped in-between proposal apply rail, Stage B unified E2E Wave Warden report, `manual_ready` exclusion, and no auto-promote) and verify `test/unit/test_skills.ml`.
-4. Run `./scripts/check-skills`, `make check`, `bash test/skills.sh`, and `make check-full` -> 100% green.
+1. **Move single-quest runners cleanly (zero procedure loss):**
+   - Move existing `skills/induct/SKILL.md` -> `skills/induct-quest/SKILL.md` (`name: induct-quest`, updating internal cross-references to `induct-quest-yolo`).
+   - Move existing `skills/induct-yolo/SKILL.md` -> `skills/induct-quest-yolo/SKILL.md` (`name: induct-quest-yolo`, overlay over `induct-quest`).
+2. **Author thin umbrella routers (~25 lines each, zero duplicated procedure):**
+   - `skills/induct/SKILL.md` (`name: induct`): resolve `[target]` -> if `docs/maps/<target>/map.json` exists (or no target and sole active map exists) load & follow `induct-map`; if `docs/quests/<target>/` or `bp3 q r <target>` exists load & follow `induct-quest`; if missing or ambiguous ask the human.
+   - `skills/induct-yolo/SKILL.md` (`name: induct-yolo`): identical target resolver routing to `induct-map-yolo` or `induct-quest-yolo` (forwarding optional `[budget]`).
+3. **Author `skills/induct-map/SKILL.md` (`name: induct-map`) and thin overlay `skills/induct-map-yolo/SKILL.md` (`name: induct-map-yolo`):**
+   - `induct-map` defines the full 7-step wave procedure (interactive: confirms launchable wave set with owner; Stage A per-quest `/warden <q>` audits each finished quest; Stage B unified E2E Wave Warden rolls up all quests, runs `bp3 release <q> --dry-run`, deduplicates proposals to `<= 3`, and emits sequential `bp3 release` commands — never auto-promoting).
+   - `induct-map-yolo` is a thin (~35-line) no-human overlay over `induct-map` (skip wave confirm, run per-quest subagents under `induct-quest-yolo`, enable bounded Stage A `owns`-scoped `<= 2`-file in-between proposal auto-apply verified by `make check-full`, park governance/shared/multi-file proposals for Stage B human E2E Wave Warden).
+   - Both enforce:
+     - **Step 1 (hard gate):** run `bp3 map wave [<map-slug>]`. If `ok == false` (any `E_OWNS_OVERLAP`, `E_CYCLE`, `E_INVALID_SPEC`, etc.), STOP immediately and report errors.
+     - **Step 2 (empty launchable):** if `launchable == []`, report `in_flight`, `waiting_promotion` (with exact `bp3 release <slug>` commands), `manual_ready`, and `needs_framing`, then stop.
+     - **Step 3 (confirm unless `induct-map-yolo`):** show `launchable`, `manual_ready`, and `needs_framing` sets.
+     - **Step 4 (serial desk prepare — zero git worktree lock race):** run `bp3 harness desk prepare <q>` **serially** for each quest in `launchable` BEFORE spawning subagents.
+     - **Step 5 (parallel wave fan-out + Stage A per-quest `/warden`):** spawn one fresh subagent per quest in `launchable`, scoped strictly to its prepared desk (`quest/<q>` branch at `~/.bp3/desks/<repo>/quests/<q>/`). Under `induct-map-yolo`, Stage A auto-applies ONLY small deterministic fixes (`<= 2` files strictly inside `q.owns` or tests, verified with `make check-full`, recorded as `applied <sha> (wave-auto)` in `FEEDBACK.md`) + files cross-repo `bp3` tickets; strictly parks governance (`CONSTRAINTS.md`, `GRADING.md`, `AGENTS.md`, `CLAUDE.md`, `skills/*`), `shared_hotspots`, outside-`owns`, and multi-file proposals as `pending-owner`.
+     - **Step 6 (reactive wait, no polling):** wait for all wave subagents to report back.
+     - **Step 7 (Stage B — one unified E2E Wave Warden for the human):** re-read `bp3 map r|check|wave` + `bp3 harness desk list` + `bp3 release <q> --dry-run`, aggregate per-quest diligence/`bp3 warden`/`yolo_approvals`/`demo.sh`/wave-auto SHAs, deduplicate parked proposals to `<= 3` wave-level items, and list sequential `bp3 release` commands + `next_wave_preview` (never auto-promote!).
+4. Register `"induct"`, `"induct-yolo"`, `"induct-quest"`, `"induct-quest-yolo"`, `"induct-map"`, `"induct-map-yolo"` in `Skills.core_skills` in `src/skills/skills.ml`.
+5. Update `test/skills.sh` (`core` list + move existing single-quest rail assertions onto `induct-quest`/`induct-quest-yolo` + assert `induct`/`induct-yolo` thin routers + assert `induct-map`/`induct-map-yolo` wave-gate, serial-desk, Stage A owns-scoped apply, Stage B E2E Wave Warden, `manual_ready` exclusion, and no-auto-promote rails) and verify `test/unit/test_skills.ml`.
+6. Run `./scripts/check-skills`, `make check`, `bash test/skills.sh`, and `make check-full` -> 100% green.
 
 ### Runnable goal block
 
-- **Objective:** `/induct-map` ships as a validated `bp3` core skill installed user-globally across all harnesses, enforcing `bp3 map wave` gating, serial desk preparation, parallel per-quest subagents with Stage A per-quest `/warden` + `owns`-scoped in-between proposal application, Stage B single E2E Wave Warden report for the human, manual-quest exclusion, and owner-gated promotion reporting.
+- **Objective:** The 6-skill `induct` umbrella (`induct` & `induct-yolo` thin routers + `induct-quest`, `induct-quest-yolo`, `induct-map`, `induct-map-yolo`) ships as validated core skills installed user-globally across all harnesses with zero duplicated procedures and full two-stage Warden wave rails.
 - **Prove by:**
   - `./scripts/check-skills skills .pi/skills .agents/skills .claude/skills`
   - `make check` (`dune test` including `test_skills.ml` `core_skills` XOR `dev_skills` check)
   - `bash test/skills.sh`
   - `make check-full`
-- **Done when:** `skills/induct-map/SKILL.md` passes `check-skills`, `Skills.core_skills` includes `"induct-map"`, `test/skills.sh` verifies global install and all wave/warden safety rails, and `make check-full` passes 100%.
+- **Done when:** All 6 `induct*` skills pass `check-skills`, `Skills.core_skills` includes all 6, `test/skills.sh` verifies global install and router/quest/map/warden rails, and `make check-full` passes 100%.
 
 ## Diagram
 

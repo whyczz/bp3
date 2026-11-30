@@ -105,7 +105,7 @@ None during build. Owner already signed off `CONSTRAINTS.md` surface addition (`
 | `node-map-1-core-map-engine` | `map.1 - core-map-engine` | `code` | `standard` | none | Pure `bp3_map` library (`src/map/quest_map.ml`): schema v1 parser/validator (`manual` flag), wave & starved evaluator, Wave 1 `wave_plan` partitioning, glob overlap + `shared_hotspots`, `check` diagnostics, ASCII/Mermaid/table renderers, OUnit2 + QCheck2 tests | [NODE.md](nodes/node-map-1-core-map-engine/NODE.md) |
 | `node-map-2-cli-and-live-join` | `map.2 - cli-and-live-join` | `code` | `standard` | `map.1 - core-map-engine` | Read-only `Quest_map_io` joining `docs/maps/`, `bp3 q r`, `docs/quests/`, `docs/icebox/`; wire `bp3 map list\|r\|diagram\|check\|wave` into `main.ml` & `completions/_bp3`; update `CONSTRAINTS.md` (with owner sign-off) & `AGENTS.md`; add `test/map.sh` in `test/suites.tsv` | [NODE.md](nodes/node-map-2-cli-and-live-join/NODE.md) |
 | `node-map-3-map-skill-and-hooks` | `map.3 - map-skill-and-hooks` | `code` | `standard` | `map.2 - cli-and-live-join` | Author `skills/map/SKILL.md` (with inline schema v1 + `ROADMAP.md` migration guide), register `"map"` in `Skills.core_skills`, add small hooks in `skills/quest/SKILL.md` & `skills/using-bp3/SKILL.md`, refresh dev skill renders, update `test_skills.ml` & `test/skills.sh` | [NODE.md](nodes/node-map-3-map-skill-and-hooks/NODE.md) |
-| `node-map-4-induct-map-wave-skill` | `map.4 - induct-map-wave-skill` | `code` | `standard` | `map.3 - map-skill-and-hooks` | Author `skills/induct-map/SKILL.md` to start one verified ready wave across isolated quest desks with two-stage Warden (per-quest `/warden` + bounded `owns`-scoped in-between proposal application after each quest, then one unified E2E Wave Warden report with `<= 3` deduplicated proposals & sequential `bp3 release` commands for the human), register `"induct-map"` in `Skills.core_skills`, update skill tests | [NODE.md](nodes/node-map-4-induct-map-wave-skill/NODE.md) |
+| `node-map-4-induct-map-wave-skill` | `map.4 - induct-map-wave-skill` | `code` | `standard` | `map.3 - map-skill-and-hooks` | Turn `induct` / `induct-yolo` into thin (~25-line) umbrella routers dispatching to `induct-quest` / `induct-quest-yolo` or `induct-map` / `induct-map-yolo` (with two-stage Warden: per-quest `/warden` + bounded `owns`-scoped in-between apply under yolo, then one unified E2E Wave Warden report & sequential `bp3 release` commands), register in `Skills.core_skills`, update skill tests | [NODE.md](nodes/node-map-4-induct-map-wave-skill/NODE.md) |
 
 ## Scorecard
 
@@ -115,7 +115,7 @@ None during build. Owner already signed off `CONSTRAINTS.md` surface addition (`
 | Same-wave `owns` overlap detection | Manual eyeball | Deterministic pure OCaml glob overlap check with `shared_hotspots` |
 | Unit & property coverage for `bp3_map` | 0 tests | OUnit2 cases + QCheck2 laws in `test/unit/test_map.ml` |
 | Fixture suite coverage | 25 suites in `test/suites.tsv` | 26 suites (`map` fixture suite green in `make check-full`) |
-| Core skill roster | 7 core skills | 9 core skills (`map` + `induct-map`, `check-skills` + `test/skills.sh` green) |
+| Core skill roster | 7 core skills | 12 core skills (`map` + 6-skill `induct` umbrella, `check-skills` + `test/skills.sh` green) |
 
 ## Risks and red chair
 

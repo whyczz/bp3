@@ -307,4 +307,19 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
    bp3 map wave
    ```
 4. **Retire or replace `docs/ROADMAP.md`** (optional: delete it or replace with a 3-line pointer to `bp3 map diagram` so it cannot drift).
-5. **Run Wave 1:** Invoke `/induct-map` (or `/induct-map --yolo`). Each quest runs on its isolated desk, runs Stage A per-quest `/warden` (applying small `<= 2`-file proposals strictly inside its own `owns` surface + tests; parking governance/shared/multi-file proposals), and the wave ends with **one unified Stage B E2E Wave Warden** for the human (`<= 3` deduplicated wave proposals + sequential `bp3 release <slug>` list). Once you dispose proposals and promote Wave 1, invoke `/induct-map` again for Wave 2.
+5. **Run Wave 1:** Invoke `/induct` or `/induct-yolo` (umbrella routers that dispatch to `/induct-map` / `/induct-map-yolo` when targeting a map). Each quest runs on its isolated desk, runs Stage A per-quest `/warden` (applying small `<= 2`-file proposals strictly inside its own `owns` surface + tests; parking governance/shared/multi-file proposals), and the wave ends with **one unified Stage B E2E Wave Warden** for the human (`<= 3` deduplicated wave proposals + sequential `bp3 release <slug>` list). Once you dispose proposals and promote Wave 1, invoke `/induct` / `/induct-yolo` again for Wave 2.
+
+---
+
+## 7. Parallel Wave Worktrees, Git Branching, and Promotion
+
+- **Main checkout (`master`) stays clean:** Wave runners never edit the main working tree.
+- **One branch + one worktree per Wave 1 quest:** The coordinator prepares desks **serially** before fanning out parallel subagents (`bp3 harness desk prepare <q>`):
+  - Branch `quest/<q1>` at `~/.bp3/desks/<repo>/quests/<q1>/` (branched off `master`)
+  - Branch `quest/<q2>` at `~/.bp3/desks/<repo>/quests/<q2>/` (branched off `master`)
+- **Isolated ledger refs & grader desks:** Each quest's ledger lives on its own git refs (`bp3/quest/<q>`, `bp3/node/<q>/*`), and cold graders run in detached read-only worktrees bound to exact node commit SHAs.
+- **Sequential promotion via `bp3 release` (Tiered CAS merge):**
+  - First quest (`bp3 release <q1>`): `fast_forward` onto `master`, tags `vX.Y.Z`, deletes `quest/<q1>` branch & desk.
+  - Subsequent Wave 1 quests (`bp3 release <q2>`): `bp3 release` runs in-memory `git merge-tree` against the updated `master`, verifies the merged tree (`verify_merged_tree`), creates a CAS merge commit, tags, and deletes `quest/<q2>` branch & desk.
+  - If a `shared_hotspot` conflicts (`E_MERGE_CONFLICT`), merge `master` into `quest/<q2>` (never `rebase` after grading, which would break ledger-bound SHAs), re-run `make check-full`, and retry `bp3 release <q2>`.
+- **Wave 2:** Once Wave 1 quests are promoted (`status: landed` on `master`), `bp3 map wave` unlocks Wave 2, whose desks branch off the updated `master`.
