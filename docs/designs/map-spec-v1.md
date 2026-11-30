@@ -244,7 +244,8 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
    - `rollup = "deleted"` -> **`canceled`**
    - `rollup = "blocked"` -> **`blocked`**
    - `rollup = "landed"`:
-     - if `QUEST.md` frontmatter is `active` or `proposed` (not yet promoted to `master`) -> **`ready_to_promote`**
+     - if a map integration branch `map/<map-slug>` (or explicit `--branch <ref>`) exists AND every landed node commit (or `quest/<slug>` tip) is an ancestor of that branch -> **`landed_in_map`** (unlocks downstream waves on `map/<map-slug>` without touching `master`!)
+     - else if `QUEST.md` frontmatter is `active` or `proposed` (not yet promoted to `master` or merged into `map/<map-slug>`) -> **`ready_to_promote`**
      - else -> **`landed`**
    - otherwise -> **`active`**
 4. `docs/quests/<slug>/quest.json` or `QUEST.md` exists on disk -> **`proposed`**
@@ -253,7 +254,7 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
 
 ### Wave & launch semantics
 
-- **Satisfied dependencies:** Only `landed` quests (internal or external) satisfy downstream `depends_on`. `ready_to_promote` holds Wave N+1 until the owner runs `bp3 release <slug>` onto `master`.
+- **Satisfied dependencies:** `landed` (on `master`) and `landed_in_map` (merged onto `map/<map-slug>`) both satisfy downstream `depends_on`. `ready_to_promote` holds Wave N+1 until merged into `map/<map-slug>` or promoted onto `master`.
 - **`waves`:** Topological parallel layers over unfinished runnable quests (`active`, `ready_to_promote`, `proposed`, `planned`). Keeping `active` and `ready_to_promote` in Wave 1 ensures `E_OWNS_OVERLAP` protects running desks against newly starting siblings.
 - **`ready`:** Wave 1 quests whose status is `proposed` or `planned`.
 - **`bp3 map wave` partitions Wave 1 into:**
@@ -261,6 +262,7 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
   - `manual_ready`: Wave 1 quests with `status = "proposed"` and `manual = true` (owner-driven).
   - `in_flight`: Wave 1 quests currently `active` / `blocked` / `ready_to_promote`.
   - `needs_framing`: Wave 1 quests with `status = "planned"` (need `/quest` before running).
+  - `landed_in_map`: quests already merged onto `map/<map-slug>`, awaiting final map promotion to `master`.
 
 ---
 
@@ -311,15 +313,13 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
 
 ---
 
-## 7. Parallel Wave Worktrees, Git Branching, and Promotion
+## 7. Integration Branch (`map/<slug>`), Worktrees, and Promotion
 
-- **Main checkout (`master`) stays clean:** Wave runners never edit the main working tree.
-- **One branch + one worktree per Wave 1 quest:** The coordinator prepares desks **serially** before fanning out parallel subagents (`bp3 harness desk prepare <q>`):
-  - Branch `quest/<q1>` at `~/.bp3/desks/<repo>/quests/<q1>/` (branched off `master`)
-  - Branch `quest/<q2>` at `~/.bp3/desks/<repo>/quests/<q2>/` (branched off `master`)
+- **Main checkout (`master`) stays untouched** for the entire multi-wave run.
+- **Map integration branch & desk:** Create `map/<slug>` off `master` via `bp3 harness desk prepare --map <slug>` (worktree at `~/.bp3/desks/<repo>/maps/<slug>/`).
+- **One branch + one worktree per Wave `k` quest:** Coordinator prepares desks **serially** off `map/<slug>` before fanning out parallel subagents:
+  - `bp3 harness desk prepare --quest <q1> --base map/<slug>` -> branch `quest/<q1>` at `~/.bp3/desks/<repo>/quests/<q1>/`
+  - `bp3 harness desk prepare --quest <q2> --base map/<slug>` -> branch `quest/<q2>` at `~/.bp3/desks/<repo>/quests/<q2>/`
 - **Isolated ledger refs & grader desks:** Each quest's ledger lives on its own git refs (`bp3/quest/<q>`, `bp3/node/<q>/*`), and cold graders run in detached read-only worktrees bound to exact node commit SHAs.
-- **Sequential promotion via `bp3 release` (Tiered CAS merge):**
-  - First quest (`bp3 release <q1>`): `fast_forward` onto `master`, tags `vX.Y.Z`, deletes `quest/<q1>` branch & desk.
-  - Subsequent Wave 1 quests (`bp3 release <q2>`): `bp3 release` runs in-memory `git merge-tree` against the updated `master`, verifies the merged tree (`verify_merged_tree`), creates a CAS merge commit, tags, and deletes `quest/<q2>` branch & desk.
-  - If a `shared_hotspot` conflicts (`E_MERGE_CONFLICT`), merge `master` into `quest/<q2>` (never `rebase` after grading, which would break ledger-bound SHAs), re-run `make check-full`, and retry `bp3 release <q2>`.
-- **Wave 2:** Once Wave 1 quests are promoted (`status: landed` on `master`), `bp3 map wave` unlocks Wave 2, whose desks branch off the updated `master`.
+- **Wave-to-wave chaining onto `map/<slug>`:** After Wave `k` quests reach `goal_fin` and complete Stage A per-quest `/warden` (applying bounded `<= 2`-file fixes strictly inside each quest's `owns` surface), merge each finished `quest/<q>` serially into `map/<slug>` using `git merge --no-ff quest/<q>` (NEVER `rebase`, preserving every ledger-bound graded SHA), run `make check-full` on `map/<slug>`, and release the merged quest desks. Those quests now resolve as `landed_in_map`, unlocking Wave `k+1` to branch off the updated `map/<slug>`!
+- **Final promotion to `master` (owner gate, ONCE at the end):** After all waves finish on `map/<slug>`, Stage B runs **one unified E2E Map Warden** over `map/<slug>` vs `master` (`<= 3` deduplicated proposals). On owner go, promote `map/<slug>` onto `master` via `BP3_DECIDER=human bp3 release --commit <map_tip> --bump <minor|patch>` (or sequentially promote per-wave onto `master` if running without a `map/<slug>` branch).

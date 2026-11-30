@@ -10,7 +10,7 @@ depends_on:
 # map.2 - cli-and-live-join
 
 TL;DR
-Implement the read-only I/O layer `src/map/quest_map_io.ml` (discovering `docs/maps/<slug>/map.json` and joining live `bp3 q r`, `docs/quests/`, and `docs/icebox/` state), wire top-level `bp3 map list|r|diagram|check|wave|-h` into `src/quest/main.ml`, `src/quest/dune`, and `completions/_bp3`, record the owner-signed `bp3 map` surface in `CONSTRAINTS.md` (and `AGENTS.md`), and add fixture suite `test/map.sh` registered in `test/suites.tsv`.
+Add map-branch desk primitives (`bp3 harness desk prepare --map <slug> [--base <ref>]` and optional `--base <ref>` on `bp3 harness desk prepare --quest <q>`) in `src/quest/{layout,worktree}.ml`, implement the read-only I/O layer `src/map/quest_map_io.ml` (discovering `docs/maps/<slug>/map.json`, auto-detecting `map/<slug>` integration branch or explicit `--branch <ref>` for `landed_in_map`, and joining live `bp3 q r`, `docs/quests/`, and `docs/icebox/` state), wire top-level `bp3 map list|r|diagram|check|wave|-h` into `src/quest/main.ml`, `src/quest/dune`, and `completions/_bp3`, record the owner-signed `bp3 map` surface in `CONSTRAINTS.md` (and `AGENTS.md`), and add fixture suite `test/map.sh` registered in `test/suites.tsv`.
 
 ## Acceptance gates
 

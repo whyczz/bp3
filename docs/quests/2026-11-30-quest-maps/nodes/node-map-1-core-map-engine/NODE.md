@@ -57,7 +57,8 @@ Create the pure OCaml library `bp3_map` (`src/map/dune`, `src/map/quest_map.ml`)
 ```python
 QuestStatus = Literal[
     "landed",           # promoted on master (satisfies downstream deps)
-    "ready_to_promote", # bp3 q rollup landed, QUEST.md not yet landed
+    "landed_in_map",    # ledger landed AND merged into map/<slug> (satisfies downstream deps on map branch!)
+    "ready_to_promote", # bp3 q rollup landed, not yet merged into map/<slug> or master
     "active",           # bp3 q in flight
     "blocked",          # bp3 q blocked (surfaces starved dependents)
     "proposed",         # docs/quests/<slug> exists, not yet inducted
