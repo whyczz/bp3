@@ -126,31 +126,61 @@ quest_ref_stamp() {
   printf '%s' "${stamp:-__NONE__}"
 }
 
+held_locks=()
+# shellcheck disable=SC2329 # invoked via EXIT trap
+cleanup_held_locks() {
+  local ldir
+  for ldir in "${held_locks[@]+${held_locks[@]}}"; do
+    [ -n "$ldir" ] || continue
+    rm -f "$ldir/ts" 2>/dev/null || true
+    rmdir "$ldir" 2>/dev/null || true
+  done
+}
+trap cleanup_held_locks EXIT
+
 acquire_lock() {
-  local ldir="$1" lts=""
+  local ldir="$1" lts="" stale=0
   if mkdir "$ldir" 2>/dev/null; then
     printf '%s\n' "$now_ep" > "$ldir/ts" 2>/dev/null || true
+    held_locks+=("$ldir")
     return 0
   fi
   if [ -f "$ldir/ts" ]; then
     IFS= read -r lts < "$ldir/ts" 2>/dev/null || true
     case "$lts" in ''|*[!0-9]*) lts="" ;; esac
     if [ -n "$lts" ] && [ $(( now_ep - lts )) -gt 10 ]; then
-      rm -f "$ldir/ts" 2>/dev/null || true
-      rmdir "$ldir" 2>/dev/null || true
-      if mkdir "$ldir" 2>/dev/null; then
-        printf '%s\n' "$now_ep" > "$ldir/ts" 2>/dev/null || true
-        return 0
-      fi
+      stale=1
+    elif [ -z "$lts" ]; then
+      sleep 0.05 2>/dev/null || true
+      IFS= read -r lts < "$ldir/ts" 2>/dev/null || true
+      case "$lts" in ''|*[!0-9]*) stale=1 ;; esac
+    fi
+  else
+    sleep 0.05 2>/dev/null || true
+    if [ ! -f "$ldir/ts" ]; then
+      stale=1
+    fi
+  fi
+  if [ "$stale" -eq 1 ]; then
+    rm -f "$ldir/ts" 2>/dev/null || true
+    rmdir "$ldir" 2>/dev/null || true
+    if mkdir "$ldir" 2>/dev/null; then
+      printf '%s\n' "$now_ep" > "$ldir/ts" 2>/dev/null || true
+      held_locks+=("$ldir")
+      return 0
     fi
   fi
   return 1
 }
 
 release_lock() {
-  local ldir="$1"
+  local ldir="$1" keep=() item
   rm -f "$ldir/ts" 2>/dev/null || true
   rmdir "$ldir" 2>/dev/null || true
+  for item in "${held_locks[@]+${held_locks[@]}}"; do
+    [ "$item" != "$ldir" ] && keep+=("$item")
+  done
+  held_locks=("${keep[@]+${keep[@]}}")
 }
 
 # Bounded stdin read (2s timeout, bash 3.2 integer-seconds compatible, 0 forks)
@@ -247,12 +277,13 @@ if [ -z "$root" ] || [ ! -d "$root/docs/quests" ]; then
   exit 0
 fi
 
-# Resolve canonical git common dir (shared across main checkout and central ~/.bp3/desks worktrees)
+# Resolve canonical git common dir (shared across main checkout and central ~/.bp3/desks worktrees).
+# Note: `git -C "$cwd" rev-parse --git-common-dir` returns a path relative to $cwd (not $root).
 common_dir=""
 if [ -n "$common_raw" ]; then
   case "$common_raw" in
-    /*) common_dir="$(cd "$common_raw" 2>/dev/null && pwd -P || printf '%s' "$common_raw")" ;;
-    *)  common_dir="$(cd "$root/$common_raw" 2>/dev/null && pwd -P || printf '%s' "$root/$common_raw")" ;;
+    /*) common_dir="$(cd "$common_raw" 2>/dev/null && pwd -P || true)" ;;
+    *)  common_dir="$(cd "$cwd/$common_raw" 2>/dev/null && pwd -P || true)" ;;
   esac
 fi
 
@@ -270,7 +301,7 @@ fi
 
 # Shared per-repo cache dir (shared across all parallel agy processes & worktrees -> O(1) work per TTL)
 cache_dir=""
-if [ "$cache_ttl" -gt 0 ] && [ -n "$common_dir" ]; then
+if [ "$cache_ttl" -gt 0 ] && [ -n "$common_dir" ] && [ -d "$common_dir" ]; then
   cache_dir="$common_dir/bp3/cache"
   [ -d "$cache_dir" ] || mkdir -p "$cache_dir" 2>/dev/null || cache_dir=""
 fi
@@ -431,6 +462,12 @@ if [ "$had_sid_input" -eq 1 ]; then
   fi
   if [ -z "$quest" ]; then
     print_idle
+  fi
+  # Drop to idle before scanning QUEST.md if the bound induct quest is already landed (0 forks).
+  if [ -n "$sid" ] && [ "$mode" = "induct" ] && [ -f "$root/docs/quests/$quest/QUEST.md" ]; then
+    case $'\n'"$(<"$root/docs/quests/$quest/QUEST.md")"$'\n' in
+      *$'\nstatus: landed\n'*) print_idle ;;
+    esac
   fi
   scan_active_quests
 else

@@ -8,7 +8,7 @@ Mode: `/induct-yolo 2026-12-01-fast-statusline`
 | Node | Wave | Lane | State | Cycles | Commit | Notes |
 |---|---|---|---|---|---|---|
 | `node-read-1-fast-quest-read` | 1 | standard | landed (`node_fin`) | 1 | `5d23663b` | c1 `ship` (0 findings, 2 minor follow-ups: `do_icebox` `--fast` forwarding, `test_render` real SHA; receipt 25/25, `red-first: red (ocaml)`, `brief_verbatim: 1`) |
-| `node-status-1-fast-agy-statusline` | 2 | standard | in-progress | 1 | — | Lean `scripts/agy-statusline` + shared per-repo cache (`<common_dir>/bp3/cache/`) + single-flight lock + loose-ref invalidation |
+| `node-status-1-fast-agy-statusline` | 2 | standard | in-progress | 2 | `d3917e01` (c1) | c1 mechanical `needs_fix`: resolve relative `--git-common-dir` against `$cwd` (not `$root`), require `[ -d "$common_dir" ]`, add nested-subdir test + minor follow-ups (`EXIT` trap / missing-ts reclaim, landed check before `scan_active_quests`, total `git <= 3` assertion) |
 
 ## Build notes
 

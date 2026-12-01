@@ -276,6 +276,7 @@ c_awk="$(count_lines "$tool_log" '^awk ')"
 c_date="$(count_lines "$tool_log" '^date ')"
 c_jq="$(count_lines "$tool_log" '^jq ')"
 c_git_rev="$(count_lines "$tool_log" '^git .*rev-parse')"
+c_git_all="$(count_lines "$tool_log" '^git ')"
 c_git_diff="$(count_lines "$tool_log" '^git .*diff-tree')"
 c_git_show="$(count_lines "$tool_log" '^git .*show ')"
 c_bp3="$(count_lines "$bp3_log" '^q r fast-q --fast$')"
@@ -285,10 +286,11 @@ c_bp3_all="$(count_lines "$bp3_log" '.')"
 [ "$c_date" -eq 0 ] || fail "50-quest cold miss date count expected 0, got $c_date"
 [ "$c_jq" -le 3 ] || fail "50-quest cold miss jq count expected <=3, got $c_jq"
 [ "$c_git_rev" -le 1 ] || fail "50-quest cold miss outer git rev-parse expected <=1, got $c_git_rev"
+[ "$c_git_all" -le 3 ] || fail "50-quest cold miss total git count expected <=3 (1 rev-parse + bp3 for-each-ref + cat-file), got $c_git_all"
 [ "$c_git_diff" -eq 0 ] || fail "50-quest cold miss git diff-tree expected 0, got $c_git_diff"
 [ "$c_git_show" -eq 0 ] || fail "50-quest cold miss git show expected 0, got $c_git_show"
 [ "$c_bp3" -eq 1 ] && [ "$c_bp3_all" -eq 1 ] || fail "50-quest cold miss expected 1 'q r fast-q --fast' call, got fast=$c_bp3 all=$c_bp3_all"
-checks=$((checks + 8))
+checks=$((checks + 9))
 
 # 8. Shared per-repo cache across 5 distinct agy sessions/processes -> O(1) bp3 & grep work (not per-process!)
 rm -f "$fast_common/bp3/cache"/*.tsv
@@ -425,5 +427,31 @@ wait "$bg_pid" 2>/dev/null || true
 t_elapsed=$(( t_end - t_start ))
 [ "$t_elapsed" -le 6 ] || fail "unclosed stdin pipe took ${t_elapsed}s (expected <= 6s bounded read)"
 checks=$((checks + 1))
+
+# 14. Nested subdirectory cwd resolves relative --git-common-dir against $cwd (not $root) and creates no spurious .git outside repo
+sub_outer="$work/outer/mid/subrepo"
+mkdir -p "$sub_outer/sub/deep" "$sub_outer/docs/quests/sub-q" "$sub_outer/plans" "$sub_outer/bin" "$sub_outer/_build/default/src/quest"
+cp "$repo/plans/default.yaml" "$sub_outer/plans/default.yaml"
+cp "$repo/bin/bp3" "$sub_outer/bin/bp3"
+chmod +x "$sub_outer/bin/bp3"
+cp "$repo/_build/default/src/quest/main.exe" "$sub_outer/_build/default/src/quest/main.exe"
+printf -- '---\nstatus: proposed\n---\n# sub-q\n' > "$sub_outer/docs/quests/sub-q/QUEST.md"
+git -C "$sub_outer" init -q -b master
+git -C "$sub_outer" config user.email test@bp3
+git -C "$sub_outer" config user.name test
+git -C "$sub_outer" add -A && git -C "$sub_outer" commit -qm "init nested subdir fixture"
+(cd "$sub_outer" && BP3_ROOT="$sub_outer" BP3_Q_BIN="$sub_outer/_build/default/src/quest/main.exe" ./bin/bp3 q c sub-q >/dev/null)
+(cd "$sub_outer" && BP3_ROOT="$sub_outer" BP3_Q_BIN="$sub_outer/_build/default/src/quest/main.exe" ./bin/bp3 q sub-q c node-1-first >/dev/null)
+sub_common="$(cd "$sub_outer" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+mkdir -p "$sub_common/bp3/sessions"
+printf '{"session_id":"sess-sub","quest":"sub-q","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$sub_common/bp3/sessions/sess-sub.json"
+pay_sub="$(printf '{"session_id":"sess-sub","cwd":"%s/sub/deep","context_window":{"context_window_size":1000000,"used_percentage":25.0}}' "$sub_outer")"
+out_sub="$(printf '%s' "$pay_sub" | NO_COLOR=1 "$script")"
+assert_contains "$out_sub" "bp3: sub-q [░░░░░░░░] 0/1 (0%)" "nested subdir session lookup progress"
+assert_contains "$out_sub" "1-first (todo c1)" "nested subdir session lookup node"
+[ ! -e "$work/outer/.git" ] || fail "spurious .git directory created at $work/outer/.git"
+[ ! -e "$work/outer/mid/.git" ] || fail "spurious .git directory created at $work/outer/mid/.git"
+[ -d "$sub_common/bp3/cache" ] || fail "expected cache under real common dir $sub_common/bp3/cache"
+checks=$((checks + 3))
 
 echo "agy-statusline tests: ok ($checks assertions)"
