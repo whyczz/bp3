@@ -163,7 +163,15 @@ let case_parse_invalid_and_reserved _ =
   let bad_status = {|{"version":1,"id":"m","title":"t","tldr":"x","context":"c","status":"archived","tracks":[{"id":"a","title":"A"}],"quests":[]}|} in
   (match Quest_map.parse_string bad_status with
    | Error _ -> ()
-   | Ok _ -> assert_failure "expected invalid status error for archived")
+   | Ok _ -> assert_failure "expected invalid status error for archived");
+  let brace_owns = {|{"version":1,"id":"m","title":"t","tldr":"x","context":"c","status":"active","tracks":[{"id":"a","title":"A"}],"quests":[{"slug":"q1","track":"a","summary":"s","owns":["libs/{a,b}/**"]}]}|} in
+  (match Quest_map.parse_string brace_owns with
+   | Error errs -> assert_bool "brace owns err" (List.exists (contains_sub ~sub:"brace expansion") errs)
+   | Ok _ -> assert_failure "expected brace expansion error in owns");
+  let brace_overlap = {|{"version":1,"id":"m","title":"t","tldr":"x","context":"c","status":"active","overlap_files":["docs/{a,b}.md"],"tracks":[{"id":"a","title":"A"}],"quests":[]}|} in
+  (match Quest_map.parse_string brace_overlap with
+   | Error errs -> assert_bool "brace overlap err" (List.exists (contains_sub ~sub:"brace expansion") errs)
+   | Ok _ -> assert_failure "expected brace expansion error in overlap_files")
 
 let case_rewrite_map_status_json _ =
   match Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed predictor_map_json with

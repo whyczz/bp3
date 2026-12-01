@@ -191,14 +191,20 @@ let do_create ?base path branch commit =
         ["worktree"; "add"; "--detach"; abs; full]
     | _ -> usage "worktree create needs exactly one of --branch or --commit" in
   Util.mkdir_p (Filename.dirname abs);
-  if run_status (git args) <> 0 then
-    (match branch with
-     | Some b when List.mem b (checked_out_branches ()) ->
-         err Names.e_branch_checked_out (`Assoc [("branch", json_str b)])
-           "Branch is already checked out in another worktree." 1
-     | _ ->
-         err Names.e_worktree (`Assoc [("path", json_str path)])
-           "git worktree add failed; check the path and ref and retry." 1);
+  let rec try_add attempts_left =
+    if run_status (git args) = 0 then ()
+    else
+      match branch with
+      | Some b when List.mem b (checked_out_branches ()) ->
+          err Names.e_branch_checked_out (`Assoc [("branch", json_str b)])
+            "Branch is already checked out in another worktree." 1
+      | _ when attempts_left > 1 ->
+          Unix.sleepf 0.05;
+          try_add (attempts_left - 1)
+      | _ ->
+          err Names.e_worktree (`Assoc [("path", json_str path)])
+            "git worktree add failed; check the path and ref and retry." 1 in
+  try_add 3;
   inspect_json (inspect_info path)
 
 (* Bounded upward rmdir from a removed desk path, stopping at stop_at

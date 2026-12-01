@@ -301,4 +301,41 @@ if git -C "$rrepo" rev-parse --verify -q refs/heads/map/rel-demo >/dev/null; the
 fi
 [ "$(cat "$rrepo/VERSION")" = "0.1.1" ] || fail "VERSION not bumped to 0.1.1"
 
+# 17. Warden follow-up edge cases: quest canceled only on map/<slug> + manually deleted map desk recovers cleanly
+mkdir -p "$rrepo/docs/maps/edge-demo" "$rrepo/docs/quests/eq1" "$rrepo/docs/quests/eq2"
+printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-12-01\nbump: patch\n---\n# eq1\n' > "$rrepo/docs/quests/eq1/QUEST.md"
+printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-12-01\nbump: patch\n---\n# eq2\n' > "$rrepo/docs/quests/eq2/QUEST.md"
+cat > "$rrepo/docs/maps/edge-demo/map.json" <<'EOF'
+{
+  "version": 1,
+  "id": "edge-demo",
+  "title": "Edge Demo Map",
+  "tldr": "Verifies map-branch canceled status and missing desk recovery.",
+  "context": "Warden proposal 2 coverage.",
+  "status": "active",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "eq1", "track": "core", "summary": "Completed quest", "depends_on": [], "owns": ["src/e1/**"]},
+    {"slug": "eq2", "track": "core", "summary": "Canceled on map branch", "depends_on": [], "owns": ["src/e2/**"]}
+  ]
+}
+EOF
+git -C "$rrepo" add -A && git -C "$rrepo" commit -qm "init edge-demo map"
+EMDESK=$(rbp3 harness desk prepare --map edge-demo | jq -r .path)
+rbp3 q c eq1 >/dev/null && rbp3 q eq1 c n1 --kind direct >/dev/null
+eq1desk=$(rbp3 harness desk prepare --quest eq1 --base map/edge-demo | jq -r .path)
+mkdir -p "$eq1desk/src/e1" && printf 'ok\n' > "$eq1desk/src/e1/f.txt"
+git -C "$eq1desk" add -A && git -C "$eq1desk" commit -qm "eq1 work"
+eq1sha=$(git -C "$eq1desk" rev-parse HEAD)
+(cd "$eq1desk" && BP3_ROOT="$eq1desk" BP3_DESKS_DIR="$rdesks" BP3_DB="$work/rel_bp3.sqlite" "$bin" q eq1 n n1 e handoff --commit "$eq1sha" --reason "done" >/dev/null)
+git -C "$EMDESK" merge --no-ff -qm "merge eq1" quest/eq1
+rbp3 harness desk release --quest eq1 >/dev/null
+# Flip eq2 to canceled ONLY on map/edge-demo (master still says proposed)
+printf -- '---\nstatus: canceled\nhome_repo: rel-map-fx\ndate: 2026-12-01\nbump: patch\n---\n# eq2\n' > "$EMDESK/docs/quests/eq2/QUEST.md"
+git -C "$EMDESK" add docs/quests/eq2/QUEST.md && git -C "$EMDESK" commit -qm "cancel eq2 on map branch"
+# Manually remove the map desk directory on disk to verify Desk_missing recovery instead of E_DIRTY_TREE
+rm -rf -- "$EMDESK"
+out=$(BP3_DECIDER=human rbp3 release --map edge-demo --no-gh)
+echo "$out" | jq -e '.ok == true and .map == "edge-demo" and .partial == false and .map_status == "landed" and .promoted_quests == ["eq1"] and .branch_deleted == true' >/dev/null || fail "edge-demo map release: $out"
+
 echo "map suite: ok"

@@ -272,6 +272,14 @@ let parse_track idx ~errs j =
       errs := (prefix ^ " must be an object") :: !errs;
       { tr_id = ""; tr_title = ""; tr_context = "" }
 
+let check_no_braces ~field ~errs globs =
+  List.iter (fun g ->
+    if String.contains g '{' || String.contains g '}' then
+      errs :=
+        (Printf.sprintf "%s does not support brace expansion ({a,b}); expand into flat entries: %s"
+           field g) :: !errs)
+    globs
+
 let parse_quest idx ~errs j =
   let prefix = Printf.sprintf "quests[%d]" idx in
   match j with
@@ -302,6 +310,7 @@ let parse_quest idx ~errs j =
       if q_slug <> "" && List.mem q_slug q_depends_on then
         errs := (label_prefix ^ " cannot depend on itself") :: !errs;
       let q_owns = dedup (parse_string_list ~field:"owns" ~allow_empty:true ~errs j) in
+      check_no_braces ~field:(label_prefix ^ ".owns") ~errs q_owns;
       let q_manual = parse_opt_bool ~field:"manual" ~default:false ~errs j in
       let q_icebox = dedup (parse_string_list ~field:"icebox" ~allow_empty:true ~errs j) in
       let q_trigger = parse_opt_string ~field:"trigger" ~errs j in
@@ -360,6 +369,7 @@ let parse_json j =
             errs := "status must be proposed, active, landed, or canceled" :: !errs;
             Map_active in
       let overlap_files = dedup (parse_string_list ~field:"overlap_files" ~allow_empty:true ~errs j) in
+      check_no_braces ~field:"overlap_files" ~errs overlap_files;
       let tracks = match assoc_opt "tracks" j with
         | Some (`List xs) when xs <> [] ->
             List.mapi (fun i item -> parse_track i ~errs item) xs

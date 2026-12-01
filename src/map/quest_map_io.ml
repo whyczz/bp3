@@ -137,16 +137,22 @@ let frontmatter_field key text =
 let read_quest_fm_status ~root ~map_branch slug =
   let rel = Layout.quest_dir slug ^ "/" ^ Layout.quest_file in
   let p = Filename.concat root rel in
-  let text_opt =
+  let disk_status =
     match read_file_opt p with
-    | Some _ as s -> s
-    | None ->
-        (match map_branch with
-         | Some br -> git_show_opt br rel
-         | None -> None) in
-  match text_opt with
-  | Some text -> frontmatter_field "status" text
-  | None -> None
+    | Some text -> frontmatter_field "status" text
+    | None -> None in
+  match disk_status with
+  | Some "landed" -> Some "landed"
+  | _ ->
+      (match map_branch with
+       | Some br ->
+           (match git_show_opt br rel with
+            | Some text ->
+                (match frontmatter_field "status" text with
+                 | Some _ as s -> s
+                 | None -> disk_status)
+            | None -> disk_status)
+       | None -> disk_status)
 
 let has_quest_json_file ~root slug =
   let p = Filename.concat root (Layout.quest_dir slug ^ "/quest.json") in

@@ -40,7 +40,9 @@ let quest_bump_at ~source_tip q =
              ("Invalid bump in " ^ q ^ ": " ^ b_str ^ "; pass --bump major|minor|patch|none.") 1)
 
 let map_desk_dirs ~slug map_ref =
-  let wts = Release_io.worktrees_on_branch map_ref in
+  let wts =
+    Release_io.worktrees_on_branch map_ref
+    |> List.filter (fun p -> Sys.file_exists p && Sys.is_directory p) in
   let default_desk = Layout.map_desk_dir (Worktree.repo_desks_dir ()) slug in
   if Sys.file_exists default_desk && Sys.is_directory default_desk
      && not (List.mem default_desk wts) then
