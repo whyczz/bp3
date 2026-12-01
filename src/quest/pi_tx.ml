@@ -50,6 +50,7 @@ let parse text =
   let session = ref "" and cwd = ref "" and first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
   let entries = ref [] and calls = ref [] and results = ref [] and skipped = ref 0 and bad = ref 0 in
   let seen_call = Hashtbl.create 64 and call_meta = Hashtbl.create 64 in
+  let turn_seq = ref 0 in
   let uses = ref [] and results_at = ref [] and events = ref [] and user_steps = ref [] and tool_errors = ref 0 in
   let add_usage ~assistant ~model j u_json =
     match usage_of u_json with
@@ -74,6 +75,8 @@ let parse text =
                        | Some at when String.trim txt <> "" -> user_steps := (line_idx + 1, at) :: !user_steps
                        | _ -> ())
                   | "assistant" ->
+                      incr turn_seq;
+                      let turn = !turn_seq in
                       (* an assistant message always carries usage: none is a bad read *)
                       add_usage ~assistant:true ~model:(str "model" m) j (member "usage" m);
                       (match member "content" m with
@@ -85,7 +88,7 @@ let parse text =
                                let name = str "name" b in
                                let cmd = str "command" (member "arguments" b) in
                                let start_s = Option.value (Tx.seconds ts) ~default:0. in
-                               Hashtbl.replace call_meta id (name, cmd, start_s, line_idx + 1);
+                               Hashtbl.replace call_meta id (name, cmd, start_s, line_idx + 1, turn);
                                (match Tx.seconds ts with Some at -> uses := (id, at) :: !uses | None -> ()) end) blocks
                        | _ -> ())
                   | "toolResult" ->
@@ -96,10 +99,11 @@ let parse text =
                       let end_at = Tx.seconds ts in
                       (match end_at with Some at -> results_at := (cid, at) :: !results_at | None -> ());
                       (match Hashtbl.find_opt call_meta cid with
-                       | Some (name, cmd, start_s, step) ->
+                       | Some (name, cmd, start_s, step, turn) ->
                            events := { Tx.te_name = name; te_cmd_head = Tx.cmd_head cmd;
                                        te_error = is_err; te_start = start_s;
-                                       te_end = Option.value end_at ~default:start_s; te_step = step } :: !events
+                                       te_end = Option.value end_at ~default:start_s;
+                                       te_step = step; te_turn = turn } :: !events
                        | None -> ());
                       if member "usage" m <> `Null then add_usage ~assistant:false ~model:"" j (member "usage" m)
                   | _ -> ())

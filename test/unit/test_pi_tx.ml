@@ -119,6 +119,25 @@ let case_pi_records_user_steps _ =
   assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
     [ 3; 8 ] (List.map fst tx.s_user_steps)
 
+let case_pi_parallel_tool_calls_share_te_turn _ =
+  let err_result ~ts call =
+    msg ~id:("r" ^ call) ~ts [ ("role", s "toolResult"); ("toolCallId", s call); ("toolName", s "bash");
+                               ("content", `List []); ("isError", `Bool true) ] in
+  let lines = [
+    header "g-par";
+    user ~ts:"2026-11-21T12:00:01.000Z" "work";
+    assistant ~id:"a1" ~ts:"2026-11-21T12:00:05.000Z" ~calls:[ "t1"; "t2"; "t3"; "t4" ] (100, 10, 0, 0);
+    err_result ~ts:"2026-11-21T12:00:06.000Z" "t1";
+    err_result ~ts:"2026-11-21T12:00:06.000Z" "t2";
+    err_result ~ts:"2026-11-21T12:00:06.000Z" "t3";
+    err_result ~ts:"2026-11-21T12:00:06.000Z" "t4";
+    assistant ~id:"a2" ~ts:"2026-11-21T12:00:07.000Z" ~calls:[ "t5" ] (120, 5, 0, 0);
+    result ~ts:"2026-11-21T12:00:08.000Z" "t5";
+  ] in
+  let tx = Pi_tx.parse (Gen.text lines) in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 1; 1; 1; 1; 2 ] (List.map (fun (e : Tx.tool_event) -> e.te_turn) tx.tool_events)
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
@@ -127,5 +146,6 @@ let () =
        "case_junk_lines_are_skipped_never_read_as_zero" >:: case_junk_lines_are_skipped_never_read_as_zero;
        "case_model_ok_knows_four_families_and_nothing_else" >:: case_model_ok_knows_four_families_and_nothing_else;
        "case_pi_records_user_steps" >:: case_pi_records_user_steps;
+       "case_pi_parallel_tool_calls_share_te_turn" >:: case_pi_parallel_tool_calls_share_te_turn;
        QCheck_ounit.to_ounit2_test law_cost_sums_the_lines_and_one_bad_total_fails_the_check;
      ])

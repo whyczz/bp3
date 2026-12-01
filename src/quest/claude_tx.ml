@@ -70,6 +70,12 @@ let is_human_user content j =
 let parse ?until text =
   let order = ref [] and by_id = Hashtbl.create 64 and tools = Hashtbl.create 64 in
   let call_meta = Hashtbl.create 64 and events = ref [] and user_steps = ref [] and tool_errors = ref 0 in
+  let turn_by_msg = Hashtbl.create 64 and next_turn = ref 0 in
+  let turn_of_msg id =
+    if id = "" then (incr next_turn; !next_turn)
+    else match Hashtbl.find_opt turn_by_msg id with
+      | Some t -> t
+      | None -> incr next_turn; Hashtbl.replace turn_by_msg id !next_turn; !next_turn in
   let tool_order = ref [] and skipped = ref 0 and bad_usage = ref 0 in
   let uses = ref [] and results = ref [] in
   let session = ref "" and agent = ref "" and prompt = ref None in
@@ -103,10 +109,10 @@ let parse ?until text =
                                     if is_err then incr tool_errors;
                                     results := (tid, at) :: !results;
                                     (match Hashtbl.find_opt call_meta tid with
-                                     | Some (name, cmd, start_s, step) ->
+                                     | Some (name, cmd, start_s, step, turn) ->
                                          events := { Tx.te_name = name; te_cmd_head = Tx.cmd_head cmd;
                                                      te_error = is_err; te_start = start_s;
-                                                     te_end = at; te_step = step } :: !events
+                                                     te_end = at; te_step = step; te_turn = turn } :: !events
                                      | None -> ()) end) blocks
                   | _ -> ())
              | "assistant" ->
@@ -115,6 +121,7 @@ let parse ?until text =
                  if id = "" then incr skipped
                  else if usage = None then begin incr skipped; incr bad_usage end
                  else begin
+                   let turn = turn_of_msg id in
                    if not (Hashtbl.mem by_id id) then order := id :: !order;
                    Hashtbl.replace by_id id
                      { id; ts; model = str "model" message; usage = Option.get usage;
@@ -129,7 +136,7 @@ let parse ?until text =
                                 let name = str "name" b in
                                 let cmd = str "command" (member "input" b) in
                                 let start_s = Option.value (seconds ts) ~default:0. in
-                                Hashtbl.replace call_meta tid (name, cmd, start_s, line_idx + 1);
+                                Hashtbl.replace call_meta tid (name, cmd, start_s, line_idx + 1, turn);
                                 (match seconds ts with Some at -> uses := (tid, at) :: !uses | None -> ()) end) blocks
                     | _ -> ())
                  end
@@ -281,6 +288,12 @@ let result_text content =
 let parse_session text =
   let order = ref [] and by_id = Hashtbl.create 256 and tools = Hashtbl.create 256 in
   let call_meta = Hashtbl.create 256 and events = ref [] and user_steps = ref [] in
+  let turn_by_msg = Hashtbl.create 256 and next_turn = ref 0 in
+  let turn_of_msg id =
+    if id = "" then (incr next_turn; !next_turn)
+    else match Hashtbl.find_opt turn_by_msg id with
+      | Some t -> t
+      | None -> incr next_turn; Hashtbl.replace turn_by_msg id !next_turn; !next_turn in
   let tool_order = ref [] and bash = ref [] and results = ref [] and bad = ref [] and sid = ref "" in
   let marks = ref [] and results_at = ref [] in
   List.iteri (fun line_idx line ->
@@ -295,6 +308,7 @@ let parse_session text =
             (match str "type" j with
              | "assistant" ->
                  let id = str "id" message in
+                 let turn = turn_of_msg id in
                  (match seconds ts with
                   | Some at -> marks := (at, str "stop_reason" message = "end_turn") :: !marks
                   | None -> ());
@@ -312,7 +326,7 @@ let parse_session text =
                        if tid <> "" && not (Hashtbl.mem tools tid) then begin
                          Hashtbl.replace tools tid (); tool_order := (tid, ts) :: !tool_order;
                          let start_s = Option.value (seconds ts) ~default:0. in
-                         Hashtbl.replace call_meta tid (name, cmd, start_s, line_idx + 1) end;
+                         Hashtbl.replace call_meta tid (name, cmd, start_s, line_idx + 1, turn) end;
                        if name = "Bash" then
                          bash := { call_id = tid; call_ts = ts; command = cmd } :: !bash
                      end) blocks
@@ -330,10 +344,10 @@ let parse_session text =
                         | Some a ->
                             marks := (a, false) :: !marks; results_at := (tid, a) :: !results_at;
                             (match Hashtbl.find_opt call_meta tid with
-                             | Some (name, cmd, start_s, step) ->
+                             | Some (name, cmd, start_s, step, turn) ->
                                  events := { Tx.te_name = name; te_cmd_head = Tx.cmd_head cmd;
                                              te_error = is_err; te_start = start_s;
-                                             te_end = a; te_step = step } :: !events
+                                             te_end = a; te_step = step; te_turn = turn } :: !events
                              | None -> ())
                         | None -> ());
                        let t = result_text (member "content" b) in

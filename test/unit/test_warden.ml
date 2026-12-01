@@ -44,9 +44,9 @@ let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
     ev_human_turns_count = human_turns_count }
 
-let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(step = 1) () =
+let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(step = 1) ?(turn = 0) () =
   { Tx.te_name = name; te_cmd_head = cmd; te_error = err;
-    te_start = 100.; te_end = 105.; te_step = step }
+    te_start = 100.; te_end = 105.; te_step = step; te_turn = turn }
 
 let mk_trace ?(node = "n1") ?(cycle = 1) ?(role = "author") ?(path = "/tmp/tx.jsonl")
     ?(run = "agy:s1") ?(ctx = 100_000) ?(turns = 10) ?(errs = 0) ?(events = []) ?(user_steps = []) () =
@@ -258,6 +258,65 @@ let case_plug_9_tool_retry_loop _ =
   let fs_same = Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:non_consec () ] () ]) in
   assert_bool "3x identical cmd fires" (has_rule "tool_retry_loop" fs_same);
   assert_equal ~printer:Fun.id "tx:/tmp/tx.jsonl#step:2" (find_rule "tool_retry_loop" fs_same).evidence_ref
+
+let case_plug_9_groups_same_turn_parallel_errors _ =
+  (* 4 parallel failing edit_file calls in ONE planner turn (Ticket #11 evidence) -> 0 findings *)
+  let batch4 = List.init 4 (fun _ ->
+      ev_tool ~name:"edit_file" ~cmd:"" ~err:true ~step:2920 ~turn:1 ()) in
+  assert_bool "4 parallel errors in 1 turn do not fire"
+    (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:batch4 () ] () ]))));
+  (* 3 parallel identical failing commands in ONE turn -> 1 distinct failing turn -> 0 findings *)
+  let same_turn_cmd = List.init 3 (fun _ ->
+      ev_tool ~name:"run_command" ~cmd:"pytest" ~err:true ~step:10 ~turn:5 ()) in
+  assert_bool "3 parallel identical failing cmds in 1 turn do not fire"
+    (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:same_turn_cmd () ] () ]))));
+  (* Mixed parallel turn (ok + errors) breaks consecutive failing-turn streak *)
+  let mixed_mid = [
+    ev_tool ~cmd:"a" ~err:true ~step:10 ~turn:1 ();
+    ev_tool ~cmd:"b" ~err:false ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"c" ~err:true ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"d" ~err:true ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"e" ~err:true ~step:30 ~turn:3 ();
+  ] in
+  assert_bool "mixed parallel turn resets streak"
+    (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:mixed_mid () ] () ]))));
+  (* 3 distinct wholly-failing turns (even with batched errors inside) still fire *)
+  let three_turns = [
+    ev_tool ~cmd:"a" ~err:true ~step:10 ~turn:1 ();
+    ev_tool ~cmd:"b1" ~err:true ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"b2" ~err:true ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"c" ~err:true ~step:30 ~turn:3 ();
+  ] in
+  let fs3 = Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:three_turns () ] () ]) in
+  assert_bool "3 distinct failing turns fire" (has_rule "tool_retry_loop" fs3);
+  assert_equal ~printer:Fun.id "tx:/tmp/tx.jsonl#step:10" (find_rule "tool_retry_loop" fs3).evidence_ref;
+  (* End-to-end Claude_tx streamed message.id grouping: 4 tool_use across 2 JSONL lines sharing message.id *)
+  let claude_streamed = String.concat "\n" [
+    {|{"type":"user","timestamp":"2026-11-30T10:00:00Z","sessionId":"s1","message":{"content":"go"}}|};
+    {|{"type":"assistant","timestamp":"2026-11-30T10:00:01Z","sessionId":"s1","message":{"id":"msg_batch","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{}},{"type":"tool_use","id":"t2","name":"Edit","input":{}}]}}|};
+    {|{"type":"assistant","timestamp":"2026-11-30T10:00:01Z","sessionId":"s1","message":{"id":"msg_batch","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":8,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"t3","name":"Edit","input":{}},{"type":"tool_use","id":"t4","name":"Edit","input":{}}]}}|};
+    {|{"type":"user","timestamp":"2026-11-30T10:00:02Z","sessionId":"s1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true},{"type":"tool_result","tool_use_id":"t2","is_error":true},{"type":"tool_result","tool_use_id":"t3","is_error":true},{"type":"tool_result","tool_use_id":"t4","is_error":true}]}}|};
+  ] in
+  let ctx = Claude_tx.parse claude_streamed in
+  assert_equal ~printer:string_of_int 4 (List.length ctx.tool_events);
+  assert_bool "claude streamed message.id shares 1 te_turn"
+    (List.for_all (fun (e : Tx.tool_event) -> e.te_turn = 1) ctx.tool_events);
+  assert_bool "claude streamed 4 parallel errs do not fire"
+    (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:ctx.tool_events () ] () ]))));
+  let csess = Claude_tx.parse_session claude_streamed in
+  assert_equal ~printer:string_of_int 4 (List.length csess.s_events);
+  assert_bool "claude parse_session shares 1 te_turn"
+    (List.for_all (fun (e : Tx.tool_event) -> e.te_turn = 1) csess.s_events)
+
+let law_parallel_duplication_within_turn_never_inflates_retry_loop =
+  let open QCheck2.Gen in
+  QCheck2.Test.make ~count:200 ~name:"law_parallel_duplication_within_turn_never_inflates_retry_loop"
+    (pair (int_range 1 6) (int_range 1 2))
+    (fun (fanout, n_turns) ->
+      let events = List.concat (List.init n_turns (fun t ->
+          List.init fanout (fun _ ->
+              ev_tool ~name:"edit_file" ~cmd:"same_cmd" ~err:true ~step:((t + 1) * 10) ~turn:(t + 1) ()))) in
+      not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events () ] () ]))))
 
 let case_plug_10_full_gate_in_author _ =
   let two_full = [
@@ -597,6 +656,7 @@ let suite =
     "case_plug_7_desk_leak" >:: case_plug_7_desk_leak;
     "case_plug_8_post_land_bugfix" >:: case_plug_8_post_land_bugfix;
     "case_plug_9_tool_retry_loop" >:: case_plug_9_tool_retry_loop;
+    "case_plug_9_groups_same_turn_parallel_errors" >:: case_plug_9_groups_same_turn_parallel_errors;
     "case_plug_10_full_gate_in_author" >:: case_plug_10_full_gate_in_author;
     "case_plug_11_context_bloat_harness_aware" >:: case_plug_11_context_bloat_harness_aware;
     "case_plug_12_human_steer" >:: case_plug_12_human_steer;
@@ -607,6 +667,7 @@ let suite =
     QCheck_ounit.to_ounit2_test law_counts_total_matches_findings_and_layers;
     QCheck_ounit.to_ounit2_test law_human_gate_never_steers_and_planned_gates_exact;
     QCheck_ounit.to_ounit2_test law_phase_assignment_and_human_log_dedupe_idempotent;
+    QCheck_ounit.to_ounit2_test law_parallel_duplication_within_turn_never_inflates_retry_loop;
   ]
 
 let () = run_test_tt_main suite
