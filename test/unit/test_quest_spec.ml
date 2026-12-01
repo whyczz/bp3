@@ -96,7 +96,14 @@ let case_parse_valid_spec_and_render_acceptance _ =
       let acc = Quest_spec.render_acceptance r1 in
       assert_bool "trace included" (has acc "Design trace:" && has acc "$ bp3 q demo n r1 e handoff -> landed");
       assert_bool "objective included" (has acc "- **objective:** Ground downstream spec");
-      assert_bool "done_when included" (has acc "- **done when:** report landed")
+      assert_bool "done_when included" (has acc "- **done when:** report landed");
+      let actor_json =
+        {|{"version":1,"quest":"2026-11-30-av","title":"AV","tldr":"t","bump":"none","nodes":[{"id":"av-1","title":"Run AV","kind":"human-actor","intent":"Run physical AV check","output":"checked","acceptance":{"objective":"Owner runs AV","prove_by":["manual"],"done_when":"approved"}}]}|} in
+      (match Quest_spec.parse_string actor_json with
+       | Error es -> assert_failure ("human-actor spec failed: " ^ String.concat "; " es)
+       | Ok aspec ->
+           let av = Option.get (Quest_spec.find_node aspec "av-1") in
+           assert_equal Store.Human_actor av.kind)
 
 let assert_invalid msg raw want_sub =
   match Quest_spec.parse_string raw with

@@ -709,6 +709,17 @@ out=$(BP3_DECIDER=human-approved-llm-yolo q kinds-demo n kg2 e approve --reason 
 echo "$out" | jq -e '.ok == true and .kind == "human-gate" and .state == "landed" and .fin == "node_fin" and .decider == "human-approved-llm-yolo"' >/dev/null || fail "yolo approve: $out"
 out=$(q r kinds-demo)
 echo "$out" | jq -e '.yolo_approvals == [{"node":"kg2","decider":"human-approved-llm-yolo","reason":"chose B: lower risk, reversible"}]' >/dev/null || fail "yolo_approvals rollup: $out"
+# Human-actor (quest-maps map.0): handoff illegal, bare & yolo approve refuse E_HUMAN_REQUIRED, BP3_DECIDER=human succeeds:
+out=$(q kinds-demo c ka1 --kind human-actor --depends-on kd)
+echo "$out" | jq -e '.kind == "human-actor" and .legal_edges == ["approve","block","delete"]' >/dev/null || fail "human-actor kind: $out"
+if out=$(q kinds-demo n ka1 e handoff --commit "$DIR_SHA" --reason "wrong edge" 2>&1); then fail "handoff on human-actor accepted"; fi
+echo "$out" | jq -e '.error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "handoff on human-actor code: $out"
+if out=$(q kinds-demo n ka1 e approve --reason "agent try" 2>&1); then fail "bare approve on human-actor accepted"; fi
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "bare approve on human-actor code: $out"
+if out=$(BP3_DECIDER=human-approved-llm-yolo q kinds-demo n ka1 e approve --reason "yolo try" 2>&1); then fail "yolo approve on human-actor accepted"; fi
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED" and .error.facts.kind == "human-actor"' >/dev/null || fail "yolo approve on human-actor code: $out"
+out=$(BP3_DECIDER=human q kinds-demo n ka1 e approve --reason "owner ran AV command")
+echo "$out" | jq -e '.ok == true and .kind == "human-actor" and .state == "landed" and .fin == "node_fin" and .decider == "human" and .commit == null' >/dev/null || fail "human-actor approve: $out"
 # Strictly scoped: resume on blocked node rejects BP3_DECIDER=human-approved-llm-yolo!
 q kinds-demo c kblk >/dev/null
 q kinds-demo n kblk e block --reason "stuck" >/dev/null

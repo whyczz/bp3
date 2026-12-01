@@ -9,7 +9,7 @@ _bp3_quest_verbs='c r d create read delete'
 _bp3_node_verbs='c r u d create read update delete dep diagram n'
 _bp3_format_values='json table tree'
 _bp3_verdict_values='ship needs_fix pass fail'
-_bp3_kind_values='code direct research explore human-gate'
+_bp3_kind_values='code direct research explore human-gate human-actor'
 _bp3_outcome_values='hit missed inconclusive'
 
 _bp3_words() {
@@ -56,6 +56,13 @@ _bp3_nodes() {
   "$cmd" q "$quest" r 2>/dev/null | jq -r '.nodes[]?.node // empty' 2>/dev/null || true
 }
 
+_bp3_maps() {
+  local cmd
+  cmd="$(_bp3_cmd)" || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  "$cmd" map list 2>/dev/null | jq -r '.maps[]?.id // empty' 2>/dev/null || true
+}
+
 _bp3_is_verb() {
   case "$1" in
     c|create|r|read|u|update|d|delete) return 0 ;;
@@ -74,7 +81,8 @@ _bp3_candidates() {
     --verdict) _bp3_words "$_bp3_verdict_values" | _bp3_filter "$cur"; return 0 ;;
     --kind) _bp3_words "$_bp3_kind_values" | _bp3_filter "$cur"; return 0 ;;
     --outcome) _bp3_words "$_bp3_outcome_values" | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file) return 0 ;;
+    --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
+    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base) return 0 ;;
   esac
 
   case "$cur" in
@@ -108,7 +116,14 @@ _bp3_candidates() {
 
   if [ "$has_g" -eq 0 ]; then
     if [ "${#a[@]}" -eq 0 ]; then
-      printf '%s\n' q warden release db repo ticket init skills harness worktree config | _bp3_filter "$cur"
+      printf '%s\n' q map warden release db repo ticket init skills harness worktree config | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'map' ]; then
+      printf '%s\n' list ls r read diagram check wave -h --help | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'map' ]; then
+      case "${a[1]}" in
+        list|ls) printf '%s\n' --format -h --help | _bp3_filter "$cur" ;;
+        r|read|diagram|check|wave) { _bp3_maps; printf '%s\n' --branch --format -h --help; } | _bp3_filter "$cur" ;;
+      esac
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'warden' ]; then
       { printf '%s\n' human-log query; _bp3_quests; printf '%s\n' --session --last --all --no-sessions --format -h --help; } | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'warden' ] && [ "${a[1]}" = 'human-log' ]; then
@@ -116,7 +131,7 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'warden' ] && [ "${a[1]}" = 'query' ]; then
       printf '%s\n' latest --around --window --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'release' ]; then
-      { _bp3_quests; printf '%s\n' --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-install --dry-run --publish-only --format -h --help; } | _bp3_filter "$cur"
+      { _bp3_quests; printf '%s\n' --map --partial --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-install --dry-run --publish-only --format -h --help; } | _bp3_filter "$cur"
     # SQLite control-plane doors: bp3 db, bp3 repo, bp3 ticket
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'db' ]; then
       printf '%s\n' info -h --help | _bp3_filter "$cur"

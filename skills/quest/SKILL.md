@@ -70,7 +70,7 @@ because a gate that starts green certifies nothing.
 |---|---|---|
 | 0 | Clean-runway guard: if already in a non-master worktree (`quest/*` or `draft/*`), proceed directly; if on `master`/`main`, run `bp3 harness desk prepare --draft quest-<slug>` before writing any file — never leave uncommitted multi-turn quest drafts on `master` | draft desk active (or non-master worktree); on approval, commit cleanly and run `bp3 harness desk land --draft quest-<slug>` |
 | 1 | Sync: play the intent back (iiuc) when it can be read two ways | human confirms the read |
-| 2 | Research the ground: MVP doc, home repo state, prior Quests in `docs/quests/`, and the root `CONSTRAINTS.md` (the owner-signed stack) and `CONTEXT.md` (how others build this, sourced and dated) | every claim traces to a file read this session |
+| 2 | Research the ground: MVP doc, home repo state, prior Quests in `docs/quests/`, any active repo map (`bp3 map r`), and the root `CONSTRAINTS.md` (the owner-signed stack) and `CONTEXT.md` (how others build this, sourced and dated) | every claim traces to a file read this session |
 | 3 | Ask questions whose answers change the shape: home repo, success picture, lane, first node | the rest become assumptions or open questions in the file |
 | 4 | Names first, under a Concepts/Terms header, with `naming` | every term defined in one line before any node spends it |
 | 5 | Draft `docs/quests/<date>-<slug>/quest.json` (`version: 1`, default single source of truth for quest metadata, `bump: major \| minor \| patch \| none` per `RELEASING.md`, `nodes[]`, kinds, deps, and structured `acceptance`) plus optional human-prose `QUEST.md` (or render views later with `--scaffold`); `scripts/check-bump` enforces `bump` in `make lint`. Leave git state branches uncreated (`proposed`) until `/induct` starts | one Quest folder per quest; `quest.json` validates cleanly with zero open questions |
@@ -175,7 +175,7 @@ hands-on demo is a different thing: that is `warden`'s job.
 | Field | Carries |
 |---|---|
 | Intent | the bounded contribution |
-| Kind | `code` (default) \| `direct` \| `research` \| `explore` \| `human-gate` |
+| Kind | `code` (default) \| `direct` \| `research` \| `explore` \| `human-gate` \| `human-actor` |
 | Lane | micro \| standard \| high-blast-radius |
 | Output | an artifact someone can inspect |
 | Acceptance | a check that fails today, with its expected observation |
@@ -190,6 +190,7 @@ Choose the node flavor (`--kind`) to match the work:
 | `research` | `todo -> landed` on docs-only `handoff` (`E_DOC_ONLY_NODE` outside `docs/`; may refine downstream `todo` `NODE.md`/`QUEST.md`, own/non-`todo` `NODE.md` locked) | External/codebase research that grounds downstream specs |
 | `explore` | `todo` -> `e iterate --note` (capped by `--max-iterations` -> `E_EXPLORE_BOUND`) -> `handoff --outcome hit\|missed\|inconclusive` (docs-only under `docs/quests/<q>/explores/<node>/`, may refine downstream `todo` specs) | Bounded hands-on prototypes or benchmarks aimed at `--target` |
 | `human-gate` | `todo -> landed` on `e approve --reason` (no commit; `BP3_DECIDER=human`, or `BP3_DECIDER=human-approved-llm-yolo` under `induct-yolo`) | Explicit decision checkpoints; convention: place a `human-gate` after `research` or `explore` nodes that refine downstream specs |
+| `human-actor` | `todo -> landed` on `e approve --reason` strictly under `BP3_DECIDER=human` (no commit; refuses `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`; Warden counts as `planned_gates`, `0` `human_steer`) | Irreducible physical, AV, hardware, secret, or money actions that no unattended agent may approve |
 
 ### Declarative `quest.json` (schema `version: 1`, default for new quests)
 

@@ -247,7 +247,7 @@ let do_node_create quest node fl id =
     | Some k ->
         (match node_kind_of_string k with
          | Some nk -> nk
-         | None -> usage ("invalid --kind: " ^ k ^ " (expected code, direct, research, explore, or human-gate)")) in
+         | None -> usage ("invalid --kind: " ^ k ^ " (expected code, direct, research, explore, human-gate, or human-actor)")) in
   let explore_target =
     if nkind = Explore then
       (match fl.target with
@@ -415,7 +415,7 @@ let do_update quest node edge fl id =
     end in
   match edge with
   | "handoff" ->
-      if s.st <> "todo" || s.node_kind = Human_gate then illegal_for s.node_kind s.st edge;
+      if s.st <> "todo" || s.node_kind = Human_gate || s.node_kind = Human_actor then illegal_for s.node_kind s.st edge;
       let raw = (match fl.commit with Some c -> c | None -> usage "--commit is required for handoff") in
       let full = (match resolve_commit raw with Some f -> f
         | None -> err Names.e_commit_mismatch (`Assoc [("commit", json_str raw)])
@@ -477,7 +477,7 @@ let do_update quest node edge fl id =
                     (`Assoc [("commit", json_str full);
                              ("paths", `List (List.map json_str bad_paths))])
                     "Research/Explore edits to quest.json may only modify non-self todo node entries; pass --allow-protected if intentional." 1)
-       | Code | Direct | Human_gate ->
+       | Code | Direct | Human_gate | Human_actor ->
            let bad_prot = protected_violations ~quest ~node ~allow_protected:fl.allow_protected touched in
            if bad_prot <> [] then
              err Names.e_protected_file
@@ -497,7 +497,7 @@ let do_update quest node edge fl id =
       let handoff_res_extra = if s.node_kind = Explore then [("explore", explore_json ns_base)] else [] in
       let skip_grade =
         (not knobs.grade_required) ||
-        (match s.node_kind with Direct | Research | Explore -> true | Code | Human_gate -> false) in
+        (match s.node_kind with Direct | Research | Explore -> true | Code | Human_gate | Human_actor -> false) in
       if skip_grade then begin
         if knobs.auto_land then
           land_and_advance ~from_state:s.st ~ns:ns_base ~edge ~verdict:None
@@ -536,13 +536,19 @@ let do_update quest node edge fl id =
         ("explore", explore_json ns);
         ("legal_edges", `List (List.map json_str (legal_edges_for ns.node_kind ns.st)))]
   | "approve" ->
-      if s.node_kind <> Human_gate || s.st <> "todo" then illegal_for s.node_kind s.st edge;
-      let decider_str = match id.decider with
-        | Human -> decider_to_string Human
-        | Human_approved_llm_yolo -> decider_to_string Human_approved_llm_yolo
-        | Agent ->
+      if (s.node_kind <> Human_gate && s.node_kind <> Human_actor) || s.st <> "todo" then
+        illegal_for s.node_kind s.st edge;
+      let decider_str = match s.node_kind, id.decider with
+        | (Human_gate | Human_actor), Human -> decider_to_string Human
+        | Human_gate, Human_approved_llm_yolo -> decider_to_string Human_approved_llm_yolo
+        | Human_actor, (Human_approved_llm_yolo | Agent) ->
+            err Names.e_human_required (`Assoc [("quest", json_str quest); ("node", json_str node); ("kind", json_str "human-actor")])
+              "Approving a human-actor requires BP3_DECIDER=human (human-approved-llm-yolo is refused)." 1
+        | Human_gate, Agent ->
             err Names.e_human_required (`Assoc [("quest", json_str quest); ("node", json_str node)])
-              "Approving a human-gate requires BP3_DECIDER=human (or BP3_DECIDER=human-approved-llm-yolo under /induct-yolo)." 1 in
+              "Approving a human-gate requires BP3_DECIDER=human (or BP3_DECIDER=human-approved-llm-yolo under /induct-yolo)." 1
+        | (Code | Direct | Research | Explore), _ ->
+            illegal_for s.node_kind s.st edge in
       let blocked_by = List.filter (fun d -> not (dep_satisfied d)) deps in
       if blocked_by <> [] then
         err Names.e_dependency (`Assoc [("blocked_by", `List (List.map json_str blocked_by))])
@@ -785,19 +791,21 @@ let help_update = "bp3 q <quest> u <node> <edge> - edges and their flags:\n\
   handoff --commit <sha> [--allow-protected] [--outcome hit|missed|inconclusive] --reason <why>    bind a clean commit (auto-lands direct/research/explore)\n\
   grade   --verdict ship|needs_fix [--verify-verdict pass|fail] [--mechanical] --reason <why>   auto-lands on ship (land: auto) or approves (land: manual)\n\
   land    --reason <why>                   land an approved node (land: manual plans)\n\
-  approve --reason <why>                   approve a human-gate (BP3_DECIDER=human or human-approved-llm-yolo)\n\
+  approve --reason <why>                   approve a human-gate (human or yolo) or human-actor (human only)\n\
   iterate --note <what>                    record one explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)\n\
   block   --reason <why>                   park for a human decision\n\
   resume  --reason <why>                   human only: unblock\n\
-Shared flags: --format json|table|tree, --target <name>, --kind code|direct|research|explore|human-gate, --max-iterations <n>.\n\
+Shared flags: --format json|table|tree, --target <name>, --kind code|direct|research|explore|human-gate|human-actor, --max-iterations <n>.\n\
 Example: bp3 q my-quest u node-1 handoff --commit abc123 --reason \"ready\"\n"
 
 let help_harness = "bp3 harness - machine-local desks:\n\
   bp3 harness desk <verb> ...   verbs: derive, create, inspect, remove, prepare, check, exit, release, land, list\n\
   bp3 harness desk prepare <quest> <node> --run <run-id> [--commit <sha>] [--path <dir>]\n\
-  bp3 harness desk prepare --quest <quest>\n\
+  bp3 harness desk prepare --quest <quest> [--base <ref>]\n\
+  bp3 harness desk prepare --map <slug> [--base <ref>]\n\
   bp3 harness desk prepare --draft <slug>\n\
   bp3 harness desk land --draft <slug> [--target <branch>]\n\
+  bp3 harness desk release --map <slug> [--force]\n\
   bp3 harness desk release --draft <slug> [--force]\n\
   bp3 harness desk list [--quest <quest>]\n\
 Example: bp3 harness desk prepare --quest my-quest\n"
@@ -1059,7 +1067,7 @@ let repo_config_warnings () =
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
 let usage_text =
-  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info [--format json|table] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
+  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info [--format json|table] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
 
 let drain_stdin_if_piped () =
   if not (try Unix.isatty Unix.stdin with _ -> false) then
@@ -1264,6 +1272,7 @@ let run argv =
   | "g" :: _ ->
       prerr_endline "bp3 g was renamed to bp3 q"; 2
   | "q" :: rest -> run_q rest
+  | "map" :: rest -> Gitx.resolve_git_root (); Quest_map_io.run rest
   | "n" :: _ -> usage "bp3 n is retired; use bp3 q <quest> n <node> r"
   | "e" :: _ -> usage "bp3 e is retired; use bp3 q <quest> n <node> e <edge>"
   | "init" :: rest -> Skills_io.run_install rest
@@ -1278,7 +1287,7 @@ let run argv =
       let (source, fmt) = parse_config_flags rest in
       print_verdict ~fmt (Config.view ~source); 0
   | "warden" :: rest -> Gitx.resolve_git_root (); do_warden rest
-  | "release" :: rest -> Gitx.resolve_git_root (); Release_io.run rest id
+  | "release" :: rest -> Gitx.resolve_git_root (); Release_io.run ~on_map:Map_release_io.run rest id
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
   | "worktree" :: rest ->
       Gitx.resolve_git_root ();
