@@ -77,7 +77,7 @@ other repos point at it.
 ./bin/bp3 q <quest> metrics scrape|r   # collect, then read, what grades and author cycles cost
 ./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic plug audit (read-only)
 ./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (read-only)
-./bin/bp3 release (<quest> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release
+./bin/bp3 release (<quest> | --map <slug> [--partial] | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land
 ./bin/bp3 harness desk prepare --map <slug> [--base <ref>]                          # isolated map/<slug> integration desk
 ./bin/bp3 harness desk prepare --quest <quest> [--base <ref>]                       # isolated quest/<quest> desk (optionally branched off map/<slug>)

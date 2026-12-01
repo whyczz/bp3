@@ -1285,7 +1285,7 @@ let run argv =
       let (source, fmt) = parse_config_flags rest in
       print_verdict ~fmt (Config.view ~source); 0
   | "warden" :: rest -> Gitx.resolve_git_root (); do_warden rest
-  | "release" :: rest -> Gitx.resolve_git_root (); Release_io.run rest id
+  | "release" :: rest -> Gitx.resolve_git_root (); Release_io.run ~on_map:Map_release_io.run rest id
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
   | "worktree" :: rest ->
       Gitx.resolve_git_root ();

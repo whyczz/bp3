@@ -8,6 +8,8 @@ open Store
 
 type opts = {
   quest : string option;
+  map : string option;
+  partial : bool;
   commit : string option;
   bump : string option;
   target : string option;
@@ -24,8 +26,9 @@ type opts = {
 }
 
 let help_release =
-  "bp3 release - atomic CAS quest promotion and semver release (GitHub Release or annotated git tag):\n\
+  "bp3 release - atomic CAS quest/map promotion and semver release (GitHub Release or annotated git tag):\n\
   \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
+  \  bp3 release --map <slug> [--partial] [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
   \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
   \  bp3 release (<quest> | --tag <vX.Y.Z>) --publish-only [--target <branch>] [--remote <name>] [--format json|table]\n\
   Requires BP3_DECIDER=human for any real release (--dry-run is read-only).\n\
@@ -33,7 +36,7 @@ let help_release =
 
 let parse_args args =
   let init = {
-    quest = None; commit = None; bump = None; target = None;
+    quest = None; map = None; partial = false; commit = None; bump = None; target = None;
     remote = "origin"; reason = None; tag = None;
     no_gh = false; no_install = false; ff_only = false;
     dry_run = false; publish_only = false;
@@ -43,6 +46,12 @@ let parse_args args =
   let rec loop acc = function
     | [] -> acc
     | ("-h" | "--help") :: _ -> { acc with help = true }
+    | "--map" :: v :: rest ->
+        if acc.map <> None then usage "duplicate flag --map";
+        loop { acc with map = Some v } rest
+    | "--partial" :: rest ->
+        if acc.partial then usage "duplicate flag --partial";
+        loop { acc with partial = true } rest
     | "--commit" :: v :: rest ->
         if acc.commit <> None then usage "duplicate flag --commit";
         loop { acc with commit = Some v } rest
@@ -82,7 +91,7 @@ let parse_args args =
     | "--publish-only" :: rest ->
         if acc.publish_only then usage "duplicate flag --publish-only";
         loop { acc with publish_only = true } rest
-    | ("--commit" | "--bump" | "--target" | "--remote" | "--reason" | "--tag" | "--format") :: [] ->
+    | ("--map" | "--commit" | "--bump" | "--target" | "--remote" | "--reason" | "--tag" | "--format") :: [] ->
         usage "flag needs a value"
     | f :: _ when String.length f >= 1 && f.[0] = '-' ->
         usage ("unknown flag: " ^ f)
@@ -481,12 +490,21 @@ let format_table_verdict v =
         | Some (`Bool b) -> string_of_bool b
         | Some `Null | None -> "-"
         | Some other -> Yojson.Safe.to_string other in
-      let keys = [ "mode"; "quest"; "target"; "strategy"; "drift_kind";
-                   "verified_merged"; "attempts"; "bump"; "previous_tag"; "tag";
-                   "commit"; "release_kind"; "repo"; "release_url";
-                   "installed_prefix"; "released_desks"; "kept_desks";
-                   "branch_deleted"; "dry_run" ] in
-      List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) keys;
+      let base_keys =
+        if get "mode" = "map" then
+          [ "mode"; "map"; "partial"; "map_status"; "promoted_quests";
+            "target"; "strategy"; "drift_kind";
+            "verified_merged"; "attempts"; "bump"; "previous_tag"; "tag";
+            "commit"; "release_kind"; "repo"; "release_url";
+            "installed_prefix"; "released_desks"; "kept_desks";
+            "branch_deleted"; "dry_run" ]
+        else
+          [ "mode"; "quest"; "target"; "strategy"; "drift_kind";
+            "verified_merged"; "attempts"; "bump"; "previous_tag"; "tag";
+            "commit"; "release_kind"; "repo"; "release_url";
+            "installed_prefix"; "released_desks"; "kept_desks";
+            "branch_deleted"; "dry_run" ] in
+      List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) base_keys;
       (match List.assoc_opt "notes" fs with
        | Some (`String n) when n <> "" ->
            Printf.printf "\n%s" n;
@@ -581,9 +599,20 @@ let release_commit_msg ~quest_opt ~tag_opt ~subject ~body_summary =
     | None, None -> "chore(release): " ^ subject in
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
-let run argv id =
+let run ?on_map argv id =
   let opts = parse_args argv in
   if opts.help then (print_string help_release; 0)
+  else if opts.partial && opts.map = None then
+    usage "--partial is only valid with --map <slug>"
+  else if opts.map <> None then begin
+    if opts.quest <> None || opts.commit <> None then
+      usage "--map cannot be combined with <quest> or --commit";
+    if opts.publish_only || opts.tag <> None then
+      usage "--map cannot be combined with --publish-only or --tag";
+    match on_map with
+    | Some f -> f opts id
+    | None -> usage "map release handler unavailable"
+  end
   else if opts.dry_run && opts.publish_only then
     usage "--dry-run and --publish-only cannot be combined"
   else if opts.publish_only then do_publish_only opts id
@@ -592,7 +621,7 @@ let run argv id =
   else if opts.quest <> None && opts.commit <> None then
     usage "pass either <quest> or --commit <sha>, not both"
   else if opts.quest = None && opts.commit = None then
-    usage "expected bp3 release <quest> or bp3 release --commit <sha>"
+    usage "expected bp3 release <quest>, bp3 release --map <slug>, or bp3 release --commit <sha>"
   else begin
     let mode = if opts.quest <> None then "quest" else "commit" in
     if not opts.dry_run && not id.decider_human then

@@ -171,4 +171,134 @@ git -C "$repo" checkout -- docs/icebox/2026-11-30-ice.md
 bp3_cmd harness desk release --quest q1 >/dev/null
 bp3_cmd harness desk release --map demo >/dev/null
 
+# 12. bp3 release --map <slug> [--partial] end-to-end fixture (map.3)
+rrepo="$work/rel_repo"
+rdesks="$work/rel_desks"
+mkdir -p "$rrepo/plans" "$rrepo/docs/maps/rel-demo" "$rrepo/docs/icebox" "$rdesks"
+cp "$root/plans/default.yaml" "$rrepo/plans/"
+printf 'version = 1\nrepo = "rel-map-fx"\n' > "$rrepo/backpack.toml"
+printf '0.0.0\n' > "$rrepo/VERSION"
+
+git -C "$rrepo" init -q -b master
+git -C "$rrepo" config user.email "t@example.com"
+git -C "$rrepo" config user.name "Tester"
+
+rbp3() {
+  (cd "$rrepo" && BP3_ROOT="$rrepo" BP3_DESKS_DIR="$rdesks" BP3_DB="$work/rel_bp3.sqlite" "$bin" "$@")
+}
+
+mkdir -p "$rrepo/docs/quests/w1a" "$rrepo/docs/quests/w1b" "$rrepo/docs/quests/w2" "$rrepo/docs/quests/q-can"
+printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-11-30\nbump: patch\n---\n# w1a\n' > "$rrepo/docs/quests/w1a/QUEST.md"
+printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-11-30\nbump: minor\n---\n# w1b\n' > "$rrepo/docs/quests/w1b/QUEST.md"
+printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-11-30\nbump: patch\n---\n# w2\n' > "$rrepo/docs/quests/w2/QUEST.md"
+printf -- '---\nstatus: canceled\nhome_repo: rel-map-fx\ndate: 2026-11-30\nbump: none\n---\n# q-can\n' > "$rrepo/docs/quests/q-can/QUEST.md"
+printf -- '---\nstatus: frozen\ndate: 2026-11-30\npromoted: null\n---\n# ice\n' > "$rrepo/docs/icebox/2026-11-30-rel-ice.md"
+
+cat > "$rrepo/docs/maps/rel-demo/map.json" <<'EOF'
+{
+  "version": 1,
+  "id": "rel-demo",
+  "title": "Release Demo Map",
+  "tldr": "Initial release map tldr.",
+  "context": "Verifies map release refusals, partial wave promotion, max-bump rollup, and full cleanup.",
+  "status": "active",
+  "tracks": [
+    {"id": "core", "title": "Core"}
+  ],
+  "quests": [
+    {"slug": "w1a", "label": "1.1", "track": "core", "summary": "Wave 1 patch quest", "depends_on": [], "owns": ["src/a/**"]},
+    {"slug": "w1b", "label": "1.2", "track": "core", "summary": "Wave 1 minor quest", "depends_on": [], "owns": ["src/b/**"]},
+    {"slug": "w2", "label": "2.1", "track": "core", "summary": "Wave 2 follow-on", "depends_on": ["w1a", "w1b"], "owns": ["src/c/**"]},
+    {"slug": "q-can", "label": "9.0", "track": "core", "summary": "Canceled slot", "depends_on": [], "owns": []},
+    {"slug": "q-ice", "label": "9.1", "track": "core", "summary": "Frozen backlog", "depends_on": ["w2"], "owns": [], "icebox": ["docs/icebox/2026-11-30-rel-ice.md"], "trigger": "later"}
+  ]
+}
+EOF
+git -C "$rrepo" add -A && git -C "$rrepo" commit -qm "init release map fixture"
+
+RMDESK=$(rbp3 harness desk prepare --map rel-demo | jq -r .path)
+[ -d "$RMDESK" ] || fail "rel-demo map desk missing"
+
+# 12a. Refuses without BP3_DECIDER=human (E_HUMAN_REQUIRED)
+rc=0; out=$(rbp3 release --map rel-demo --no-gh 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "release --map without human rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "release --map human code: $out"
+
+# 12b. Refuses dirty map/<slug> desk (E_DIRTY_TREE)
+printf 'untracked\n' > "$RMDESK/dirty.tmp"
+rc=0; out=$(BP3_DECIDER=human rbp3 release --map rel-demo --no-gh 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "dirty map desk rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_DIRTY_TREE"' >/dev/null || fail "dirty map desk code: $out"
+rm -f "$RMDESK/dirty.tmp"
+
+# 12c. Refuses 0 landed_in_map quests (E_NOT_READY)
+rc=0; out=$(BP3_DECIDER=human rbp3 release --map rel-demo --no-gh 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "0 landed_in_map rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_NOT_READY"' >/dev/null || fail "0 landed_in_map code: $out"
+
+# Complete Wave 1 (w1a patch + w1b minor) on quest desks off map/rel-demo and merge into map/rel-demo
+for q in w1a w1b; do
+  rbp3 q c "$q" >/dev/null
+  rbp3 q "$q" c n1 --kind direct >/dev/null
+  qdesk=$(rbp3 harness desk prepare --quest "$q" --base map/rel-demo | jq -r .path)
+  mkdir -p "$qdesk/src/$q"
+  printf '%s\n' "$q" > "$qdesk/src/$q/work.txt"
+  git -C "$qdesk" add -A && git -C "$qdesk" commit -qm "$q work"
+  qsha=$(git -C "$qdesk" rev-parse HEAD)
+  (cd "$qdesk" && BP3_ROOT="$qdesk" BP3_DESKS_DIR="$rdesks" BP3_DB="$work/rel_bp3.sqlite" "$bin" q "$q" n n1 e handoff --commit "$qsha" --reason "done" >/dev/null)
+  git -C "$RMDESK" merge --no-ff -qm "merge $q" "quest/$q"
+  rbp3 harness desk release --quest "$q" >/dev/null
+done
+
+# 13. Full release refused with E_MAP_INCOMPLETE while w2 is unfinished (ignores q-ice & q-can)
+rc=0; out=$(BP3_DECIDER=human rbp3 release --map rel-demo --no-gh 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "incomplete map rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_MAP_INCOMPLETE" and .error.facts.unfinished == ["w2"]' >/dev/null || fail "incomplete map facts: $out"
+
+# 14. --dry-run --partial --format table previews minor bump without mutating master
+tbl=$(rbp3 release --map rel-demo --partial --dry-run --no-gh --format table)
+echo "$tbl" | grep -q "v0.1.0" || fail "table dry-run missing v0.1.0: $tbl"
+echo "$tbl" | grep -q "rel-demo" || fail "table dry-run missing rel-demo: $tbl"
+[ -z "$(git -C "$rrepo" tag -l v0.1.0)" ] || fail "dry-run created tag"
+
+# 15. --partial release: max bump (patch + minor => minor -> v0.1.0), flips ONLY w1a/w1b QUEST.md + promote edges, keeps map.json active & map/rel-demo desk/branch
+out=$(BP3_DECIDER=human rbp3 release --map rel-demo --partial --no-gh)
+echo "$out" | jq -e '.ok == true and .mode == "map" and .map == "rel-demo" and .partial == true and .bump == "minor" and .tag == "v0.1.0" and .map_status == "active" and (.promoted_quests | sort) == ["w1a","w1b"] and .branch_deleted == false' >/dev/null || fail "partial map release: $out"
+grep -q '^status: landed$' "$rrepo/docs/quests/w1a/QUEST.md" || fail "w1a QUEST.md not landed"
+grep -q '^status: landed$' "$rrepo/docs/quests/w1b/QUEST.md" || fail "w1b QUEST.md not landed"
+grep -q '^status: proposed$' "$rrepo/docs/quests/w2/QUEST.md" || fail "w2 QUEST.md prematurely landed"
+jq -e '.status == "active"' "$rrepo/docs/maps/rel-demo/map.json" >/dev/null || fail "partial release flipped map.json status"
+[ -d "$RMDESK" ] || fail "partial release removed map desk"
+git -C "$rrepo" rev-parse --verify -q refs/heads/map/rel-demo >/dev/null || fail "partial release deleted map branch"
+git -C "$rrepo" show bp3/quest/w1a:docs/quests/w1a/ledger.jsonl | grep -q '"edge":"promote"' || fail "w1a missing ledger promote edge"
+git -C "$rrepo" show bp3/quest/w1b:docs/quests/w1b/ledger.jsonl | grep -q '"edge":"promote"' || fail "w1b missing ledger promote edge"
+
+# 16. Finish Wave 2 (w2 patch) + edit map.json on map/rel-demo -> full release flips w2 + map.json to landed, preserves map/rel-demo edit, tags v0.1.1, cleans desk & branch
+rbp3 q c w2 >/dev/null
+rbp3 q w2 c n1 --kind direct >/dev/null
+q2desk=$(rbp3 harness desk prepare --quest w2 --base map/rel-demo | jq -r .path)
+mkdir -p "$q2desk/src/c"
+printf 'w2\n' > "$q2desk/src/c/work.txt"
+git -C "$q2desk" add -A && git -C "$q2desk" commit -qm "w2 work"
+q2sha=$(git -C "$q2desk" rev-parse HEAD)
+(cd "$q2desk" && BP3_ROOT="$q2desk" BP3_DESKS_DIR="$rdesks" BP3_DB="$work/rel_bp3.sqlite" "$bin" q w2 n n1 e handoff --commit "$q2sha" --reason "done" >/dev/null)
+git -C "$RMDESK" merge --no-ff -qm "merge w2" quest/w2
+rbp3 harness desk release --quest w2 >/dev/null
+
+# Edit tldr in map.json on map/rel-demo to prove map/<slug>-sourced map.json is preserved
+jq '.tldr = "Updated on map branch."' "$RMDESK/docs/maps/rel-demo/map.json" > "$RMDESK/docs/maps/rel-demo/map.json.tmp"
+mv "$RMDESK/docs/maps/rel-demo/map.json.tmp" "$RMDESK/docs/maps/rel-demo/map.json"
+git -C "$RMDESK" add docs/maps/rel-demo/map.json && git -C "$RMDESK" commit -qm "update map tldr on map branch"
+
+out=$(BP3_DECIDER=human rbp3 release --map rel-demo --no-gh)
+echo "$out" | jq -e '.ok == true and .mode == "map" and .map == "rel-demo" and .partial == false and .bump == "patch" and .tag == "v0.1.1" and .map_status == "landed" and .promoted_quests == ["w2"] and .branch_deleted == true' >/dev/null || fail "full map release: $out"
+grep -q '^status: landed$' "$rrepo/docs/quests/w2/QUEST.md" || fail "w2 QUEST.md not landed"
+jq -e '.status == "landed" and .tldr == "Updated on map branch."' "$rrepo/docs/maps/rel-demo/map.json" >/dev/null || fail "full release map.json not landed or lost branch edit"
+git -C "$rrepo" show bp3/quest/w2:docs/quests/w2/ledger.jsonl | grep -q '"edge":"promote"' || fail "w2 missing ledger promote edge"
+[ ! -d "$RMDESK" ] || fail "full release did not remove map desk"
+if git -C "$rrepo" rev-parse --verify -q refs/heads/map/rel-demo >/dev/null; then
+  fail "full release did not delete map/rel-demo branch"
+fi
+[ "$(cat "$rrepo/VERSION")" = "0.1.1" ] || fail "VERSION not bumped to 0.1.1"
+
 echo "map suite: ok"

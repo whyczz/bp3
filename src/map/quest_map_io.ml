@@ -134,9 +134,17 @@ let frontmatter_field key text =
          | _ -> find r) in
   find fm_lines
 
-let read_quest_fm_status ~root slug =
-  let p = Filename.concat root (Layout.quest_dir slug ^ "/" ^ Layout.quest_file) in
-  match read_file_opt p with
+let read_quest_fm_status ~root ~map_branch slug =
+  let rel = Layout.quest_dir slug ^ "/" ^ Layout.quest_file in
+  let p = Filename.concat root rel in
+  let text_opt =
+    match read_file_opt p with
+    | Some _ as s -> s
+    | None ->
+        (match map_branch with
+         | Some br -> git_show_opt br rel
+         | None -> None) in
+  match text_opt with
   | Some text -> frontmatter_field "status" text
   | None -> None
 
@@ -152,12 +160,13 @@ type ledger_summary = {
   ls_rollup : string;
   ls_counts : Quest_map.node_counts;
   ls_landed_commits : string list;
+  ls_promoted : bool;
 }
 
 let read_quest_ledger slug =
   match Store.fold_quest slug with
   | None -> None
-  | Some (_, qs, _, _, _) ->
+  | Some (_, qs, _, _, qtext) ->
       let nodes = Store.list_nodes slug in
       let node_states = List.map (fun n ->
         match Store.ledger_read (Store.node_branch slug n)
@@ -178,14 +187,16 @@ let read_quest_ledger slug =
       let landed_commits =
         List.filter_map (fun s ->
           if s.Store.st = "landed" then s.Store.last_commit else None) node_states in
+      let promoted = Release_io.quest_promoted_info qtext <> None in
       Some {
         ls_rollup = rollup;
         ls_counts = { nc_total = total; nc_landed = landed; nc_active = active; nc_blocked = blocked };
         ls_landed_commits = landed_commits;
+        ls_promoted = promoted;
       }
 
 let resolve_quest_status ~root ~map_branch ~has_icebox slug =
-  let fm_status = read_quest_fm_status ~root slug in
+  let fm_status = read_quest_fm_status ~root ~map_branch slug in
   let has_files = has_quest_files ~root slug in
   let ledger = read_quest_ledger slug in
   let counts = Option.map (fun l -> l.ls_counts) ledger in
@@ -196,6 +207,8 @@ let resolve_quest_status ~root ~map_branch ~has_icebox slug =
     | _ ->
         (match ledger with
          | Some l ->
+             if l.ls_promoted then Quest_map.Landed
+             else
              (match l.ls_rollup with
               | "deleted" -> Quest_map.Canceled
               | "blocked" -> Quest_map.Blocked

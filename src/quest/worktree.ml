@@ -594,6 +594,63 @@ let cleanup_quest ~quest ~target ~source_tip ~dry_run =
       ~assume_merged ~branch:br ~target ~dry_run () in
   (List.rev !released, List.rev !kept, branch_deleted, List.rev !warnings)
 
+(* Post-release map cleanup (map.3): release clean or missing desk for
+   map/<slug>, preserve dirty desks with W_DESK_DIRTY_KEPT, prune stale git
+   worktree registrations after missing desks, and delete the merged local
+   map/<slug> branch. Fail-safe: never aborts a completed release. *)
+let cleanup_map ~slug ~target ~source_tip ~dry_run =
+  let run_id = map_run_id slug in
+  let records =
+    match load_record run_id with
+    | Some r -> [ r ]
+    | None -> [] in
+  let released = ref [] and released_paths = ref [] in
+  let kept = ref [] and warnings = ref [] in
+  let saw_missing = ref false in
+  let add_warn w = if not (List.mem w !warnings) then warnings := w :: !warnings in
+  List.iter (fun r ->
+    let ap = abs_path r.r_path in
+    let state =
+      if not (Sys.file_exists ap) then Release.Desk_missing
+      else
+        try if (inspect_info r.r_path).idirty then Release.Desk_dirty else Release.Desk_clean
+        with _ -> Release.Desk_corrupt in
+    match Release.classify_desk_cleanup state with
+    | Release.Keep_desk { reason; warning } ->
+        kept := (r.r_run, r.r_path, reason) :: !kept;
+        add_warn warning
+    | Release.Release_desk ->
+        if state = Release.Desk_missing then begin
+          saw_missing := true;
+          if not dry_run then
+            (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path) with _ -> ());
+          released := r.r_run :: !released;
+          released_paths := ap :: !released_paths
+        end else if dry_run then begin
+          released := r.r_run :: !released;
+          released_paths := ap :: !released_paths
+        end else begin
+          try
+            ignore (release_record r false);
+            released := r.r_run :: !released;
+            released_paths := ap :: !released_paths
+          with _ ->
+            kept := (r.r_run, r.r_path, "cleanup_failed") :: !kept;
+            add_warn "W_DESK_CLEANUP_FAILED"
+        end) records;
+  let mr = main_root () in
+  if !saw_missing && not dry_run then
+    ignore (git_in_ok mr [ "worktree"; "prune" ]);
+  let br = Layout.map_branch slug in
+  let assume_merged =
+    dry_run
+    && git_in_ok mr [ "merge-base"; "--is-ancestor"; "refs/heads/" ^ br; source_tip ] in
+  let branch_deleted =
+    delete_merged_branch
+      ~exclude_paths:(if dry_run then !released_paths else [])
+      ~assume_merged ~branch:br ~target ~dry_run () in
+  (List.rev !released, List.rev !kept, branch_deleted, List.rev !warnings)
+
 let do_release_quest quest =
   Store.check_slug quest;
   let run_id = quest_run_id quest in
@@ -1080,7 +1137,7 @@ let do_prune ~dry_run =
   let central_pruned =
     List.concat_map (fun sub ->
       prune_empty_subtree ~dry_run ~remove_root:true (Filename.concat repo_dir sub))
-      [ Layout.quests_desks_subdir; Layout.runs_desks_subdir; "drafts" ] in
+      [ Layout.quests_desks_subdir; Layout.maps_desks_subdir; Layout.runs_desks_subdir; "drafts" ] in
   let legacy_bp3 = Filename.concat mr ".bp3" in
   let legacy_pruned =
     let sub_pruned =
@@ -1131,7 +1188,9 @@ let parse_map_release_flags args =
         if slug <> None then usage "duplicate --map";
         loop (Some s) force rest
     | [ "--map" ] -> usage "--map needs one slug"
-    | "--force" :: rest -> loop slug true rest
+    | "--force" :: rest ->
+        if force then usage "duplicate --force";
+        loop slug true rest
     | other :: _ -> usage ("unexpected argument in worktree release --map: " ^ other) in
   loop None false args
 
