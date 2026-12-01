@@ -124,6 +124,16 @@ out=$(_bp3_candidates warden human-log "")
 has "$out" --phase; has "$out" --limit; has "$out" --session
 out=$(_bp3_candidates warden query "")
 has "$out" latest; has "$out" --around; has "$out" --window
+out=$(_bp3_candidates q toy-drive "")
+has "$out" scratchpad
+out=$(_bp3_candidates q toy-drive scratchpad "")
+has "$out" add; has "$out" resolve; has "$out" read
+out=$(_bp3_candidates q toy-drive scratchpad add --kind "")
+for k in fact gotcha handoff todo decision; do has "$out" "$k"; done
+out=$(_bp3_candidates q toy-drive scratchpad read --format "")
+has "$out" json; has "$out" md
+out=$(_bp3_candidates q toy-drive scratchpad add "--")
+has "$out" --body; has "$out" --json; has "$out" --key; has "$out" --refs
 
 # --- zsh traces (same candidate logic) ---
 if command -v zsh >/dev/null 2>&1; then
@@ -161,6 +171,14 @@ if command -v zsh >/dev/null 2>&1; then
   has "$out" --phase; has "$out" --limit
   out=$(zcand warden query "")
   has "$out" latest; has "$out" --around; has "$out" --window
+  out=$(zcand q toy-drive "")
+  has "$out" scratchpad
+  out=$(zcand q toy-drive scratchpad "")
+  has "$out" add; has "$out" resolve; has "$out" read
+  out=$(zcand q toy-drive scratchpad add --kind "")
+  for k in fact gotcha handoff todo decision; do has "$out" "$k"; done
+  out=$(zcand q toy-drive scratchpad read --format "")
+  has "$out" json; has "$out" md
 fi
 
 # --- silent failure: unbuilt binary / non-bp3 cwd says nothing ---

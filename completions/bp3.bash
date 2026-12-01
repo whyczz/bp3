@@ -6,10 +6,13 @@
 _bp3_flags='--format --reason --commit --verdict --verify-verdict --mechanical --target --type --kind --allow-protected --max-iterations --outcome --note --file --scaffold --depends-on --mode'
 _bp3_edges='handoff grade land approve iterate block resume'
 _bp3_quest_verbs='c r d create read delete'
-_bp3_node_verbs='c r u d create read update delete dep diagram n'
+_bp3_node_verbs='c r u d create read update delete dep diagram metrics scratchpad n'
 _bp3_format_values='json table tree'
+_bp3_sp_format_values='json md'
 _bp3_verdict_values='ship needs_fix pass fail'
 _bp3_kind_values='code direct research explore human-gate'
+_bp3_sp_kind_values='fact gotcha handoff todo decision'
+_bp3_sp_flags='--node --kind --key --id --refs --ref --author --body --json --reason --active --format -h --help'
 _bp3_outcome_values='hit missed inconclusive'
 
 _bp3_words() {
@@ -69,25 +72,41 @@ _bp3_candidates() {
   if [ "$n" -gt 0 ]; then cur="${words[$((n - 1))]}"; fi
   if [ "$n" -gt 1 ]; then prev_last="${words[$((n - 2))]}"; fi
 
+  local in_sp=0 w
+  for w in "${words[@]}"; do
+    if [ "$w" = 'scratchpad' ]; then in_sp=1; break; fi
+  done
+
   case "$prev_last" in
-    --format) _bp3_words "$_bp3_format_values" | _bp3_filter "$cur"; return 0 ;;
+    --format)
+      if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_format_values" | _bp3_filter "$cur"
+      else _bp3_words "$_bp3_format_values" | _bp3_filter "$cur"; fi
+      return 0 ;;
     --verdict) _bp3_words "$_bp3_verdict_values" | _bp3_filter "$cur"; return 0 ;;
-    --kind) _bp3_words "$_bp3_kind_values" | _bp3_filter "$cur"; return 0 ;;
+    --kind)
+      if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_kind_values" | _bp3_filter "$cur"
+      else _bp3_words "$_bp3_kind_values" | _bp3_filter "$cur"; fi
+      return 0 ;;
     --outcome) _bp3_words "$_bp3_outcome_values" | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file) return 0 ;;
+    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--key|--id|--refs|--ref|--author|--body|--json|--node) return 0 ;;
   esac
 
   case "$cur" in
     --format=*)
       local v
-      for v in $_bp3_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
+      if [ "$in_sp" -eq 1 ]; then
+        for v in $_bp3_sp_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
+      else
+        for v in $_bp3_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
+      fi
       return 0 ;;
     --verdict=*)
       local v
       for v in $_bp3_verdict_values; do printf '%s\n' "--verdict=$v"; done | _bp3_filter "$cur"
       return 0 ;;
     --*|-*)
-      _bp3_words "$_bp3_flags" | _bp3_filter "$cur"
+      if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_flags" | _bp3_filter "$cur"
+      else _bp3_words "$_bp3_flags" | _bp3_filter "$cur"; fi
       return 0 ;;
   esac
 
@@ -174,6 +193,20 @@ _bp3_candidates() {
   # a[0] is a quest name.
   if [ "${#a[@]}" -eq 1 ]; then
     _bp3_words "$_bp3_node_verbs" | _bp3_filter "$cur"
+    return 0
+  fi
+
+  if [ "${#a[@]}" -eq 2 ] && [ "${a[1]}" = 'scratchpad' ]; then
+    printf '%s\n' add resolve read -h --help | _bp3_filter "$cur"
+    return 0
+  fi
+
+  if [ "${#a[@]}" -ge 3 ] && [ "${a[1]}" = 'scratchpad' ]; then
+    case "${a[2]}" in
+      add) printf '%s\n' --node --kind --key --refs --ref --author --body --json -h --help | _bp3_filter "$cur" ;;
+      resolve) printf '%s\n' --key --id --reason --author -h --help | _bp3_filter "$cur" ;;
+      read) printf '%s\n' --active --node --kind --format -h --help | _bp3_filter "$cur" ;;
+    esac
     return 0
   fi
 

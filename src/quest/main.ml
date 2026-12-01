@@ -729,6 +729,7 @@ let help_node_door = "bp3 q <quest> <node door> - verbs:\n\
   bp3 q <quest> d <node> --reason <why>                         delete an node\n\
   bp3 q <quest> dep <node> --depends-on <a,b> --reason <why>    redeclare an node's deps (mutable-but-logged)\n\
   bp3 q <quest> diagram [--format ascii|mermaid|json]          generated diagram from the live rollup (see diagram -h)\n\
+  bp3 q <quest> scratchpad add|resolve|read [...]              non-git structured JSONL scratchpad (see scratchpad -h)\n\
 Long forms: create, read, update, delete. Example: bp3 q my-quest r node-1\n"
 
 let help_dep = "bp3 q <quest> dep <node> - redeclare an node's node deps (mvp.3):\n\
@@ -769,6 +770,150 @@ let help_metrics = "bp3 q <quest> metrics - what each grade and author cycle cos
   bp3 q <quest> metrics scrape [--claude-dir <dir>]... [--pi-dir <dir>]... [--agy-dir <dir>]...   collect from Claude Code, pi, and agy transcripts; idempotent\n\
   Samples live in metrics.jsonl on each node's state branch (GENERATED, written only here); a second scrape writes nothing new. Without --claude-dir, scrape reads ~/.claude/projects/<this repo's dir and its desks>; without --pi-dir, ~/.pi/agent/sessions/<the same, by pi's naming>; without --agy-dir, ~/.gemini/antigravity-cli/brain. A pi or agy grade has no harness report: one whose usage adds up counts as self_checked. Exit 1 when a number could not be checked and was not written: a grade transcript that disagrees with the harness report or fails its self-check (mismatched), or an author window holding a usage-less line (author_bad_usage).\n\
 Example: bp3 q my-quest metrics scrape && bp3 q my-quest metrics r\n"
+
+(* ---------- scratchpad door (quest-scratchpad cli.1, Ticket #13) ---------- *)
+let help_scratchpad = "bp3 q <quest> scratchpad - quest-scoped non-git JSONL scratchpad:\n\
+  bp3 q <quest> scratchpad add [--node <node>] [--kind fact|gotcha|handoff|todo|decision] [--key <k>]\n\
+    [--refs <a,b>] [--ref <p>]... [--author <id>] (--body <text> | --json <json|@->)\n\
+  bp3 q <quest> scratchpad resolve (--key <k> | --id <id>) [--reason <text>] [--author <id>]\n\
+  bp3 q <quest> scratchpad read [--active] [--node <node>] [--kind <kind>] [--format json|md]\n\
+  Stored at <git-common-dir>/bp3/scratchpad/<quest>.jsonl (shared across desks, never committed,\n\
+  never leaked into cold-grader briefs). Unresolved gotcha entries surface in bp3 warden.\n\
+Example: bp3 q my-quest scratchpad add --kind gotcha --key mac-symlink --body \"use canon_path_deep\"\n"
+
+let default_author_of (id : Store.identity) =
+  match id.run_id with
+  | Some r when r <> "" -> id.harness ^ ":" ^ r
+  | _ -> id.harness
+
+let split_refs_csv s =
+  String.split_on_char ',' s
+  |> List.filter_map (fun part ->
+         let t = String.trim part in
+         if t = "" then None else Some t)
+
+let handle_scratchpad_err = function
+  | `Usage msg -> usage msg
+  | `Not_found msg ->
+      err Names.e_not_found (`Assoc [("detail", json_str msg)]) msg 2
+  | `Io msg ->
+      err Names.e_io (`Assoc [("detail", json_str msg)]) ("Scratchpad I/O error: " ^ msg) 1
+
+let do_scratchpad quest tail id =
+  match tail with
+  | [] -> print_string help_scratchpad; 0
+  | h :: _ when is_help h -> print_string help_scratchpad; 0
+  | sub :: rest ->
+      if List.exists is_help rest then (print_string help_scratchpad; 0)
+      else begin
+        check_slug quest;
+        match sub with
+        | "add" ->
+            let rec parse node kind_opt key_opt refs author_opt body_opt json_opt = function
+              | [] -> (node, kind_opt, key_opt, List.rev refs, author_opt, body_opt, json_opt)
+              | "--node" :: v :: tl -> parse (Some v) kind_opt key_opt refs author_opt body_opt json_opt tl
+              | "--kind" :: v :: tl ->
+                  (match Scratchpad.kind_of_string v with
+                   | Some k -> parse node (Some k) key_opt refs author_opt body_opt json_opt tl
+                   | None -> usage ("--kind must be one of fact, gotcha, handoff, todo, decision: " ^ v))
+              | "--key" :: v :: tl -> parse node kind_opt (Some v) refs author_opt body_opt json_opt tl
+              | "--refs" :: v :: tl ->
+                  let added = List.rev_append (split_refs_csv v) refs in
+                  parse node kind_opt key_opt added author_opt body_opt json_opt tl
+              | "--ref" :: v :: tl ->
+                  let added = List.rev_append (split_refs_csv v) refs in
+                  parse node kind_opt key_opt added author_opt body_opt json_opt tl
+              | "--author" :: v :: tl -> parse node kind_opt key_opt refs (Some v) body_opt json_opt tl
+              | "--body" :: v :: tl ->
+                  if body_opt <> None then usage "duplicate flag --body";
+                  parse node kind_opt key_opt refs author_opt (Some v) json_opt tl
+              | "--json" :: v :: tl ->
+                  if json_opt <> None then usage "duplicate flag --json";
+                  parse node kind_opt key_opt refs author_opt body_opt (Some v) tl
+              | [ ("--node" | "--kind" | "--key" | "--refs" | "--ref" | "--author" | "--body" | "--json") as f ] ->
+                  usage (f ^ " needs a value")
+              | f :: _ -> usage ("unknown scratchpad add argument: " ^ f) in
+            let (node_opt, kind_opt, key_opt, refs, author_opt, body_opt, json_opt) =
+              parse None None None [] None None None rest in
+            let (kind, node, key, body, final_refs, author) =
+              match body_opt, json_opt with
+              | Some _, Some _ -> usage "pass either --body or --json, not both"
+              | None, None -> usage "scratchpad add requires --body <text> or --json <json|@->"
+              | Some b, None ->
+                  let k = Option.value kind_opt ~default:Scratchpad.Fact in
+                  let n = Option.value node_opt ~default:"" in
+                  let a = Option.value author_opt ~default:(default_author_of id) in
+                  (k, n, key_opt, b, refs, a)
+              | None, Some jarg ->
+                  let raw =
+                    if jarg = "@-" || jarg = "-" then In_channel.input_all stdin
+                    else jarg in
+                  (match Scratchpad.parse_add_json raw with
+                   | Error msg -> usage msg
+                   | Ok s ->
+                       let k = Option.value kind_opt ~default:s.as_kind in
+                       let n = Option.value node_opt ~default:s.as_node in
+                       let ky = match key_opt with Some _ as x -> x | None -> s.as_key in
+                       let a = match author_opt with
+                         | Some x -> x
+                         | None -> Option.value s.as_author ~default:(default_author_of id) in
+                       (k, n, ky, s.as_body, s.as_refs @ refs, a)) in
+            (match Scratchpad_io.add ~quest ~node ~author ~kind ~key ~body ~refs:final_refs with
+             | Error e -> handle_scratchpad_err e
+             | Ok entry ->
+                 print_verdict ~fmt:"json"
+                   (`Assoc [ ("ok", `Bool true); ("quest", json_str quest); ("entry", Scratchpad.entry_to_json entry) ]);
+                 0)
+        | "resolve" ->
+            let rec parse key_opt id_opt reason_opt author_opt = function
+              | [] -> (key_opt, id_opt, reason_opt, author_opt)
+              | "--key" :: v :: tl ->
+                  if key_opt <> None then usage "duplicate flag --key";
+                  parse (Some v) id_opt reason_opt author_opt tl
+              | "--id" :: v :: tl ->
+                  if id_opt <> None then usage "duplicate flag --id";
+                  parse key_opt (Some v) reason_opt author_opt tl
+              | "--reason" :: v :: tl ->
+                  if reason_opt <> None then usage "duplicate flag --reason";
+                  parse key_opt id_opt (Some v) author_opt tl
+              | "--author" :: v :: tl -> parse key_opt id_opt reason_opt (Some v) tl
+              | [ ("--key" | "--id" | "--reason" | "--author") as f ] -> usage (f ^ " needs a value")
+              | f :: _ -> usage ("unknown scratchpad resolve argument: " ^ f) in
+            let (key, target_id, reason, author_opt) = parse None None None None rest in
+            let author = Option.value author_opt ~default:(default_author_of id) in
+            (match Scratchpad_io.resolve ~quest ~key ~id:target_id ~author ~reason with
+             | Error e -> handle_scratchpad_err e
+             | Ok entry ->
+                 print_verdict ~fmt:"json"
+                   (`Assoc [ ("ok", `Bool true); ("quest", json_str quest); ("entry", Scratchpad.entry_to_json entry) ]);
+                 0)
+        | "read" ->
+            let rec parse active_only node_opt kind_opt fmt = function
+              | [] -> (active_only, node_opt, kind_opt, fmt)
+              | "--active" :: tl -> parse true node_opt kind_opt fmt tl
+              | "--node" :: v :: tl -> parse active_only (Some v) kind_opt fmt tl
+              | "--kind" :: v :: tl ->
+                  (match Scratchpad.kind_of_string v with
+                   | Some k -> parse active_only node_opt (Some k) fmt tl
+                   | None -> usage ("--kind must be one of fact, gotcha, handoff, todo, decision: " ^ v))
+              | "--format" :: f :: tl ->
+                  if f <> "json" && f <> "md" then usage ("--format must be json or md: " ^ f);
+                  parse active_only node_opt kind_opt f tl
+              | s :: tl when String.starts_with ~prefix:"--format=" s ->
+                  let f = String.sub s 9 (String.length s - 9) in
+                  if f <> "json" && f <> "md" then usage ("--format must be json or md: " ^ f);
+                  parse active_only node_opt kind_opt f tl
+              | [ ("--node" | "--kind" | "--format") as f ] -> usage (f ^ " needs a value")
+              | f :: _ -> usage ("unknown scratchpad read argument: " ^ f) in
+            let (active_only, node, kind, fmt) = parse false None None "json" rest in
+            let folded = Scratchpad_io.read_folded quest in
+            let active = if active_only then Some true else None in
+            let shown = Scratchpad.filter ?active ?node ?kind folded in
+            if fmt = "md" then print_string (Scratchpad.read_to_md ~quest ~entries:shown)
+            else print_verdict ~fmt:"json" (Scratchpad.read_to_json ~quest ~entries:shown);
+            0
+        | _ -> usage ("scratchpad subcommands are add, resolve, read (unknown: " ^ sub ^ ")")
+      end
 
 let help_update = "bp3 q <quest> u <node> <edge> - edges and their flags:\n\
   edges: handoff grade land approve iterate block resume\n\
@@ -1129,6 +1274,9 @@ let run_q argv =
   | _q :: "metrics" :: (h :: _) when is_help h -> print_string help_metrics; 0
   | _q :: "metrics" :: _ :: (h :: _) when is_help h -> print_string help_metrics; 0
   | quest :: "metrics" :: tail -> do_metrics quest tail
+  | _q :: "scratchpad" :: (h :: _) when is_help h -> print_string help_scratchpad; 0
+  | _q :: "scratchpad" :: _ :: (h :: _) when is_help h -> print_string help_scratchpad; 0
+  | quest :: "scratchpad" :: tail -> do_scratchpad quest tail id
   | _q :: "dep" :: (h :: _) when is_help h -> print_string help_dep; 0
   | quest :: "dep" :: node :: tail ->
       let (pos, fl) = split_flags tail in
