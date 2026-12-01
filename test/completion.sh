@@ -121,7 +121,7 @@ has "$out" land; has "$out" prune
 out=$(_bp3_candidates warden "")
 has "$out" human-log; has "$out" query; has "$out" --session
 out=$(_bp3_candidates warden human-log "")
-has "$out" --phase; has "$out" --limit; has "$out" --session
+has "$out" --phase; has "$out" --after-step; has "$out" --limit; has "$out" --session
 out=$(_bp3_candidates warden query "")
 has "$out" latest; has "$out" --around; has "$out" --window
 
@@ -158,7 +158,7 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand warden "")
   has "$out" human-log; has "$out" query; has "$out" --session
   out=$(zcand warden human-log "")
-  has "$out" --phase; has "$out" --limit
+  has "$out" --phase; has "$out" --after-step; has "$out" --limit
   out=$(zcand warden query "")
   has "$out" latest; has "$out" --around; has "$out" --window
 fi

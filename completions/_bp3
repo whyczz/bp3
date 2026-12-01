@@ -71,7 +71,7 @@ _bp3_candidates() {
     --verdict) _bp3_words "${_bp3_verdict_values[@]}" | _bp3_filter "$cur"; return 0 ;;
     --kind) _bp3_words "${_bp3_kind_values[@]}" | _bp3_filter "$cur"; return 0 ;;
     --outcome) _bp3_words "${_bp3_outcome_values[@]}" | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file) return 0 ;;
+    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--after-step) return 0 ;;
   esac
 
   case "$cur" in
@@ -108,7 +108,7 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[1]}" = 'warden' ]; then
       { printf '%s\n' human-log query; _bp3_quests; printf '%s\n' --session --last --all --no-sessions --format -h --help; } | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[1]}" = 'warden' ] && [ "${a[2]}" = 'human-log' ]; then
-      { _bp3_quests; printf '%s\n' --session --phase --limit --format -h --help; } | _bp3_filter "$cur"
+      { _bp3_quests; printf '%s\n' --session --phase --after-step --limit --format -h --help; } | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[1]}" = 'warden' ] && [ "${a[2]}" = 'query' ]; then
       printf '%s\n' latest --around --window --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[1]}" = 'release' ]; then

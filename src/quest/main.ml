@@ -818,7 +818,7 @@ let help_warden = "bp3 warden - two-layer deterministic plug audit & full-sessio
   bp3 warden [<quest> | --session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table]\n\
     [--dir <claude-dir>] [--pi-dir <pi-dir>] [--agy-dir <agy-dir>]\n\
   bp3 warden human-log (<quest> | --session <id|latest>) [--phase init|red-ink|induct|fin|standalone]\n\
-    [--limit N] [--format json|table] [--dir <claude-dir>] [--pi-dir <pi-dir>] [--agy-dir <agy-dir>]\n\
+    [--after-step N] [--limit N] [--format json|table] [--dir <claude-dir>] [--pi-dir <pi-dir>] [--agy-dir <agy-dir>]\n\
   bp3 warden query <session-id|latest> --around <step> [--window N] [--format json|table]\n\
     [--dir <claude-dir>] [--pi-dir <pi-dir>] [--agy-dir <agy-dir>]\n\
   With <quest>, audits that quest (including proposed quests with docs/quests/<q>/QUEST.md).\n\
@@ -832,42 +832,48 @@ let valid_phases = [ "init"; "red-ink"; "induct"; "fin"; "standalone" ]
 let do_warden_human_log rest =
   if List.exists is_help rest then (print_string help_warden; 0)
   else
-    let rec parse pos sid_opt phase_opt limit fmt dirs pi_dirs agy_dirs = function
-      | [] -> (List.rev pos, sid_opt, phase_opt, limit, fmt, List.rev dirs, List.rev pi_dirs, List.rev agy_dirs)
+    let rec parse pos sid_opt phase_opt after_step_opt limit fmt dirs pi_dirs agy_dirs = function
+      | [] -> (List.rev pos, sid_opt, phase_opt, after_step_opt, limit, fmt, List.rev dirs, List.rev pi_dirs, List.rev agy_dirs)
       | "--session" :: s :: tl ->
           if sid_opt <> None then usage "duplicate flag --session";
-          parse pos (Some s) phase_opt limit fmt dirs pi_dirs agy_dirs tl
+          parse pos (Some s) phase_opt after_step_opt limit fmt dirs pi_dirs agy_dirs tl
       | [ "--session" ] -> usage "--session needs a value"
       | "--phase" :: p :: tl ->
           if phase_opt <> None then usage "duplicate flag --phase";
           if not (List.mem p valid_phases) then
             usage ("--phase must be one of init, red-ink, induct, fin, standalone: " ^ p);
-          parse pos sid_opt (Some p) limit fmt dirs pi_dirs agy_dirs tl
+          parse pos sid_opt (Some p) after_step_opt limit fmt dirs pi_dirs agy_dirs tl
       | [ "--phase" ] -> usage "--phase needs a value"
+      | "--after-step" :: n :: tl ->
+          if after_step_opt <> None then usage "duplicate flag --after-step";
+          (match int_of_string_opt n with
+           | Some k when k >= 0 -> parse pos sid_opt phase_opt (Some k) limit fmt dirs pi_dirs agy_dirs tl
+           | _ -> usage ("--after-step must be a non-negative integer: " ^ n))
+      | [ "--after-step" ] -> usage "--after-step needs a value"
       | "--limit" :: n :: tl ->
           (match int_of_string_opt n with
-           | Some k when k >= 1 -> parse pos sid_opt phase_opt k fmt dirs pi_dirs agy_dirs tl
+           | Some k when k >= 1 -> parse pos sid_opt phase_opt after_step_opt k fmt dirs pi_dirs agy_dirs tl
            | _ -> usage ("--limit must be a positive integer: " ^ n))
       | [ "--limit" ] -> usage "--limit needs a value"
       | "--format" :: f :: tl ->
           if f <> "json" && f <> "table" then usage ("--format must be json or table: " ^ f);
-          parse pos sid_opt phase_opt limit f dirs pi_dirs agy_dirs tl
+          parse pos sid_opt phase_opt after_step_opt limit f dirs pi_dirs agy_dirs tl
       | [ "--format" ] -> usage "--format needs a value"
       | s :: tl when String.starts_with ~prefix:"--format=" s ->
           let f = String.sub s 9 (String.length s - 9) in
           if f <> "json" && f <> "table" then usage ("--format must be json or table: " ^ f);
-          parse pos sid_opt phase_opt limit f dirs pi_dirs agy_dirs tl
+          parse pos sid_opt phase_opt after_step_opt limit f dirs pi_dirs agy_dirs tl
       | ("--dir" | "--claude-dir") :: d :: tl ->
-          parse pos sid_opt phase_opt limit fmt (d :: dirs) pi_dirs agy_dirs tl
+          parse pos sid_opt phase_opt after_step_opt limit fmt (d :: dirs) pi_dirs agy_dirs tl
       | "--pi-dir" :: d :: tl ->
-          parse pos sid_opt phase_opt limit fmt dirs (d :: pi_dirs) agy_dirs tl
+          parse pos sid_opt phase_opt after_step_opt limit fmt dirs (d :: pi_dirs) agy_dirs tl
       | "--agy-dir" :: d :: tl ->
-          parse pos sid_opt phase_opt limit fmt dirs pi_dirs (d :: agy_dirs) tl
+          parse pos sid_opt phase_opt after_step_opt limit fmt dirs pi_dirs (d :: agy_dirs) tl
       | [ ("--dir" | "--claude-dir" | "--pi-dir" | "--agy-dir") as f ] -> usage (f ^ " needs a value")
       | f :: _ when String.length f > 0 && f.[0] = '-' -> usage ("unknown warden human-log flag: " ^ f)
-      | p :: tl -> parse (p :: pos) sid_opt phase_opt limit fmt dirs pi_dirs agy_dirs tl in
-    let (pos, sid_opt, phase_opt, limit, fmt, dirs, pi_dirs, agy_dirs) =
-      parse [] None None 200 "json" [] [] [] rest in
+      | p :: tl -> parse (p :: pos) sid_opt phase_opt after_step_opt limit fmt dirs pi_dirs agy_dirs tl in
+    let (pos, sid_opt, phase_opt, after_step, limit, fmt, dirs, pi_dirs, agy_dirs) =
+      parse [] None None None 200 "json" [] [] [] rest in
     let quest_opt = match pos with
       | [] -> None
       | [ q ] -> Some q
@@ -879,7 +885,7 @@ let do_warden_human_log rest =
         check_slug q;
         if fold_quest q = None && not (Warden_io.has_quest_md q) then not_found "quest" q;
         let (sessions, interactions, truncated) =
-          Warden_io.load_human_log_quest q ~phase:phase_opt ~limit ~dirs ~pi_dirs ~agy_dirs in
+          Warden_io.load_human_log_quest q ~phase:phase_opt ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs in
         if fmt = "table" then
           print_string (Warden.human_log_to_table ~scope:"quest" ~target:q ~interactions ~truncated)
         else
@@ -887,7 +893,7 @@ let do_warden_human_log rest =
             (Warden.human_log_to_json ~scope:"quest" ~target:q ~sessions ~interactions ~truncated));
         0
     | None, Some sid ->
-        (match Warden_io.load_human_log_session sid ~phase:phase_opt ~limit ~dirs ~pi_dirs ~agy_dirs with
+        (match Warden_io.load_human_log_session sid ~phase:phase_opt ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs with
          | None -> not_found "session" sid
          | Some (resolved_sid, sessions, interactions, truncated) ->
              if fmt = "table" then

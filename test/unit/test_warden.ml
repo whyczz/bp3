@@ -642,10 +642,84 @@ let case_session_turn_floor_and_filter_keep_earlier_mentions _ =
   assert_equal ~printer:string_of_int 4
     (List.length (Warden.filter_turns_from_floor ~min_ts:None turns))
 
+let case_quest_window_bounds_and_filter_turns_in_window _ =
+  let pair_s (a, b) =
+    let f = function None -> "None" | Some x -> Printf.sprintf "Some(%.1f)" x in
+    f a ^ "," ^ f b in
+  let lw_active = { Warden.lw_first_ts = 5000.; lw_last_ts = 5200.; lw_terminal = false } in
+  let lw_done = { Warden.lw_first_ts = 5000.; lw_last_ts = 5200.; lw_terminal = true } in
+  (* Proposed quest (no ledger) falls back to session_floor *)
+  assert_equal ~printer:pair_s (Some 400., None)
+    (Warden.quest_window_bounds ~ledger_window:None ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Explicit pre-induct phases fall back to session_floor even when ledger exists *)
+  assert_equal ~printer:pair_s (Some 400., None)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:(Some "red-ink") ());
+  assert_equal ~printer:pair_s (Some 400., None)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:(Some "init") ());
+  (* Active quest: ledger lower bound, open upper bound *)
+  assert_equal ~printer:pair_s (Some 4880., None)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_active) ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Terminal quest: closed window extended through fin_max_ts when later *)
+  assert_equal ~printer:pair_s (Some 4880., Some 5320.)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  assert_equal ~printer:pair_s (Some 4880., Some 5620.)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:(Some 5500.) ~session_floor:(Some 400.) ~phase:None ());
+  (* filter_turns_in_window drops both early quests and later quests, plus respects after_step *)
+  let mk step ts = {
+    Tx.ht_step = step; ht_ts = ts; ht_iso = ""; ht_source = "user_input";
+    ht_agent_asked = ""; ht_human_said = "msg"; ht_nearby_edges = [];
+  } in
+  let early = List.init 205 (fun i -> mk (i + 1) (1000. +. float_of_int i)) in
+  let target = [ mk 4100 5000.; mk 4120 5100.; mk 4150 5200. ] in
+  let later = [ mk 5001 9000.; mk 5002 9100. ] in
+  let all = early @ target @ later in
+  let (min_ts, max_ts) =
+    Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:None ~session_floor:(Some 880.) ~phase:None () in
+  let scoped = Warden.filter_turns_in_window ?min_ts ?max_ts all in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 4100; 4120; 4150 ] (List.map (fun (h : Tx.human_turn) -> h.ht_step) scoped);
+  let paged = Warden.filter_turns_in_window ?min_ts ?max_ts ~after_step:4100 all in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 4120; 4150 ] (List.map (fun (h : Tx.human_turn) -> h.ht_step) paged);
+  (* Truncated table hints --after-step <last_step> *)
+  let sample_it = {
+    Warden.i_phase = "induct"; i_session_id = "s1"; i_harness = "agy"; i_step = 4120;
+    i_ts = 5100.; i_iso = ""; i_source = "user_input"; i_agent_asked = ""; i_human_said = "ok";
+    i_nearby_edges = [];
+  } in
+  let tbl = Warden.human_log_to_table ~scope:"quest" ~target:"q4" ~interactions:[ sample_it ] ~truncated:true in
+  assert_bool "table hints --after-step 4120" (Tx.contains tbl "--after-step 4120")
+
+let law_filter_turns_in_window_and_after_step_pagination =
+  let open QCheck2.Gen in
+  QCheck2.Test.make ~count:200 ~name:"law_filter_turns_in_window_and_after_step_pagination"
+    (triple (list_size (int_range 1 30) (pair (int_range 1 500) (int_range 100 1000)))
+       (pair (int_range 200 600) (int_range 0 400))
+       (int_range 1 5))
+    (fun (pairs, (lo_i, span_i), page_sz) ->
+      let lo = float_of_int lo_i and hi = float_of_int (lo_i + span_i) in
+      let turns = List.map (fun (step, ts_i) ->
+          { Tx.ht_step = step; ht_ts = float_of_int ts_i; ht_iso = "";
+            ht_source = "user_input"; ht_agent_asked = ""; ht_human_said = "x";
+            ht_nearby_edges = [] }) pairs in
+      let win = Warden.filter_turns_in_window ~min_ts:lo ~max_ts:hi turns in
+      let bounds_ok = List.for_all (fun (h : Tx.human_turn) -> h.ht_ts >= lo && h.ht_ts <= hi) win in
+      let sorted_steps = List.sort_uniq compare (List.map (fun (h : Tx.human_turn) -> h.ht_step) win) in
+      let page_ok =
+        match sorted_steps with
+        | [] -> true
+        | _ ->
+            let cut_idx = min (page_sz - 1) (List.length sorted_steps - 1) in
+            let cut_step = List.nth sorted_steps cut_idx in
+            let rest = Warden.filter_turns_in_window ~min_ts:lo ~max_ts:hi ~after_step:cut_step turns in
+            List.for_all (fun (h : Tx.human_turn) -> h.ht_step > cut_step && h.ht_ts >= lo && h.ht_ts <= hi) rest in
+      bounds_ok && page_ok)
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
     "case_session_turn_floor_and_filter_keep_earlier_mentions" >:: case_session_turn_floor_and_filter_keep_earlier_mentions;
+    "case_quest_window_bounds_and_filter_turns_in_window" >:: case_quest_window_bounds_and_filter_turns_in_window;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
     "case_plug_missing_repo_config" >:: case_plug_missing_repo_config;
     "case_plug_2_cycle_outlier" >:: case_plug_2_cycle_outlier;
@@ -668,6 +742,7 @@ let suite =
     QCheck_ounit.to_ounit2_test law_human_gate_never_steers_and_planned_gates_exact;
     QCheck_ounit.to_ounit2_test law_phase_assignment_and_human_log_dedupe_idempotent;
     QCheck_ounit.to_ounit2_test law_parallel_duplication_within_turn_never_inflates_retry_loop;
+    QCheck_ounit.to_ounit2_test law_filter_turns_in_window_and_after_step_pagination;
   ]
 
 let () = run_test_tt_main suite

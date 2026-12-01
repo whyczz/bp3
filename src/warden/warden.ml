@@ -776,6 +776,12 @@ let assign_phase ~turn_ts ~events ~fallback =
               else best in
         go first.qse_phase sorted
 
+type ledger_window = {
+  lw_first_ts : float;
+  lw_last_ts : float;
+  lw_terminal : bool;
+}
+
 let session_turn_floor ?(pad_s = 120.) ~event_min_ts ~mention_min_ts () =
   match event_min_ts, mention_min_ts with
   | None, None -> None
@@ -783,11 +789,40 @@ let session_turn_floor ?(pad_s = 120.) ~event_min_ts ~mention_min_ts () =
   | None, Some b -> Some (b -. pad_s)
   | Some a, Some b -> Some (Float.min a b -. pad_s)
 
+(* Compute [min_ts, max_ts] bounds for a quest's human-log / human_turns_count.
+   Real quests with ledger entries scope to [first_edge_ts - pad, upper] so
+   shared multi-quest sessions never starve the 200-row cap on earlier quests
+   (Ticket #14). Proposed quests (no ledger) and explicit pre-induct phases
+   (init | red-ink) fall back to session_turn_floor. *)
+let quest_window_bounds ?(pad_s = 120.) ~ledger_window ~fin_max_ts ~session_floor ~phase () =
+  let pre_induct = match phase with Some ("init" | "red-ink") -> true | _ -> false in
+  match ledger_window with
+  | None -> (session_floor, None)
+  | Some _ when pre_induct -> (session_floor, None)
+  | Some lw ->
+      let min_ts = Some (lw.lw_first_ts -. pad_s) in
+      let max_ts =
+        if not lw.lw_terminal then None
+        else
+          let hi = match fin_max_ts with
+            | Some f -> Float.max lw.lw_last_ts f
+            | None -> lw.lw_last_ts in
+          Some (hi +. pad_s) in
+      (min_ts, max_ts)
+
+let filter_turns_in_window ?min_ts ?max_ts ?after_step turns =
+  List.filter (fun (ht : Tx.human_turn) ->
+      let step_ok = match after_step with
+        | None -> true
+        | Some s -> ht.ht_step > s in
+      let ts_ok =
+        ht.ht_ts = 0.
+        || ((match min_ts with None -> true | Some lo -> ht.ht_ts >= lo)
+            && (match max_ts with None -> true | Some hi -> ht.ht_ts <= hi)) in
+      step_ok && ts_ok) turns
+
 let filter_turns_from_floor ~min_ts turns =
-  match min_ts with
-  | None -> turns
-  | Some cutoff ->
-      List.filter (fun (ht : Tx.human_turn) -> ht.ht_ts = 0. || ht.ht_ts >= cutoff) turns
+  filter_turns_in_window ?min_ts turns
 
 let build_human_log ?phase ?(limit = 200) raw =
   let cap = max 1 limit in
@@ -856,7 +891,12 @@ let human_log_to_table ~scope ~target ~interactions ~truncated =
         (pad widths.(0) r.(0)) (pad widths.(1) r.(1)) (pad widths.(2) r.(2))
         (pad widths.(3) r.(3)) r.(4) in
     let body = String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n" in
-    if truncated then body ^ "(truncated; pass --limit N for more)\n" else body
+    if truncated then
+      let hint = match List.rev interactions with
+        | last :: _ -> Printf.sprintf "(truncated; pass --limit N or --after-step %d for more)\n" last.i_step
+        | [] -> "(truncated; pass --limit N for more)\n" in
+      body ^ hint
+    else body
 
 let query_step_to_json (qs : Tx.query_step) =
   `Assoc [
