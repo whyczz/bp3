@@ -31,11 +31,16 @@ fi
 
 fmt_tokens() {
   local n="${1:-0}"
-  awk -v n="$n" 'BEGIN {
-    if (n >= 1000000) printf "%.1fM", n / 1000000;
-    else if (n >= 1000) printf "%.0fk", n / 1000;
-    else printf "%d", n;
-  }'
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  if [ "$n" -ge 1000000 ]; then
+    local tenths
+    tenths=$(( (n * 10 + 500000) / 1000000 ))
+    printf '%d.%dM' $(( tenths / 10 )) $(( tenths % 10 ))
+  elif [ "$n" -ge 1000 ]; then
+    printf '%dk' $(( (n + 500) / 1000 ))
+  else
+    printf '%d' "$n"
+  fi
 }
 
 fmt_bar() {
@@ -63,14 +68,6 @@ fmt_wall() {
   fi
 }
 
-parse_iso_epoch() {
-  local ts="$1"
-  # macOS BSD date vs GNU date
-  date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$ts" "+%s" 2>/dev/null \
-    || date -u -d "$ts" "+%s" 2>/dev/null \
-    || echo ""
-}
-
 extract_sid_from_transcript() {
   local p="$1"
   [ -n "$p" ] || return 0
@@ -81,8 +78,7 @@ extract_sid_from_transcript() {
       return 0
       ;;
   esac
-  local base
-  base="$(basename "$p")"
+  local base="${p##*/}"
   case "$base" in
     *.jsonl) printf '%s' "${base%.jsonl}" ;;
   esac
@@ -100,49 +96,123 @@ valid_sid() {
   return 0
 }
 
+make_cache_key() {
+  local raw="$1" clean
+  clean="${raw//[^A-Za-z0-9._-]/_}"
+  if [ "${#clean}" -gt 160 ]; then
+    clean="${clean:${#clean}-160}"
+  fi
+  printf '%s_%s' "${#raw}" "$clean"
+}
+
+# Pure-bash fingerprint of a quest's loose refs under <common_dir>/refs/heads/bp3/.
+# Changes immediately on every `bp3 q` write (0ms staleness, 0 subprocess forks).
+quest_ref_stamp() {
+  local q="$1" stamp="" f="" tip="" qref=""
+  [ -n "$common_dir" ] || { printf '__NONE__'; return 0; }
+  qref="$common_dir/refs/heads/bp3/quest/$q"
+  if [ -f "$qref" ]; then
+    IFS= read -r tip < "$qref" 2>/dev/null || true
+    stamp="q=${tip}"
+  fi
+  for f in "$common_dir/refs/heads/bp3/node/$q"/* "$common_dir/refs/heads/bp3/exp/$q"/*; do
+    [ -f "$f" ] || continue
+    IFS= read -r tip < "$f" 2>/dev/null || true
+    stamp="${stamp}|${f##*/}=${tip}"
+  done
+  if [ -z "$stamp" ] && [ -f "$common_dir/packed-refs" ]; then
+    stamp="__PACKED__"
+  fi
+  printf '%s' "${stamp:-__NONE__}"
+}
+
+acquire_lock() {
+  local ldir="$1" lts=""
+  if mkdir "$ldir" 2>/dev/null; then
+    printf '%s\n' "$now_ep" > "$ldir/ts" 2>/dev/null || true
+    return 0
+  fi
+  if [ -f "$ldir/ts" ]; then
+    IFS= read -r lts < "$ldir/ts" 2>/dev/null || true
+    case "$lts" in ''|*[!0-9]*) lts="" ;; esac
+    if [ -n "$lts" ] && [ $(( now_ep - lts )) -gt 10 ]; then
+      rm -f "$ldir/ts" 2>/dev/null || true
+      rmdir "$ldir" 2>/dev/null || true
+      if mkdir "$ldir" 2>/dev/null; then
+        printf '%s\n' "$now_ep" > "$ldir/ts" 2>/dev/null || true
+        return 0
+      fi
+    fi
+  fi
+  return 1
+}
+
+release_lock() {
+  local ldir="$1"
+  rm -f "$ldir/ts" 2>/dev/null || true
+  rmdir "$ldir" 2>/dev/null || true
+}
+
+# Bounded stdin read (2s timeout, bash 3.2 integer-seconds compatible, 0 forks)
+# so an unclosed pipe never blocks until agy's 5s SIGKILL; detach stdin afterwards
+# so no child process (git/jq/grep/bp3) can inherit an open pipe.
 payload=""
 if [ ! -t 0 ]; then
-  payload="$(cat 2>/dev/null || true)"
+  IFS= read -r -t 2 -d '' payload || true
+  exec </dev/null
 fi
 
 cwd="."
 j_sid=""
 j_tx=""
+j_now=""
 ctx_str=""
-if [ -n "$payload" ] && command -v jq >/dev/null 2>&1; then
-  # Single jq pass over stdin JSON for speed (sentinels prevent bash IFS=$'\t' collapsing empty fields)
-  IFS=$'\t' read -r j_cwd j_sid j_tx j_pct j_size j_tin j_tout <<< "$(
+has_jq=0
+if command -v jq >/dev/null 2>&1; then
+  has_jq=1
+fi
+
+if [ -n "$payload" ] && [ "$has_jq" -eq 1 ]; then
+  # Single jq pass over stdin JSON: extracts paths, session id, rounded ctx integers, and unix epoch.
+  j_cwd="" j_pct="" j_size="" j_used="" j_tot=""
+  IFS=$'\t' read -r j_cwd j_sid j_tx j_pct j_size j_used j_tot j_now <<< "$(
     printf '%s' "$payload" | jq -r '[
       (if (.workspace.current_dir // .cwd // "") == "" then "." else (.workspace.current_dir // .cwd) end),
       (if (.session_id // .conversation_id // .conversationId // "") == "" then "__NONE__" else (.session_id // .conversation_id // .conversationId) end),
       (if (.transcript_path // "") == "" then "__NONE__" else .transcript_path end),
-      (.context_window.used_percentage // -1),
-      (.context_window.context_window_size // 0),
-      (.context_window.total_input_tokens // 0),
-      (.context_window.total_output_tokens // 0)
+      (if (.context_window.used_percentage // null) == null then -1 else ((.context_window.used_percentage + 0.5) | floor) end),
+      ((.context_window.context_window_size // 0) | floor),
+      (if (.context_window.used_percentage // null) == null or ((.context_window.context_window_size // 0) <= 0) then 0 else (((.context_window.context_window_size * .context_window.used_percentage / 100.0) + 0.5) | floor) end),
+      (((.context_window.total_input_tokens // 0) + (.context_window.total_output_tokens // 0)) | floor),
+      (now | floor)
     ] | @tsv' 2>/dev/null || true
   )"
   [ -n "${j_cwd:-}" ] && cwd="$j_cwd"
   [ "${j_sid:-}" = "__NONE__" ] && j_sid=""
   [ "${j_tx:-}" = "__NONE__" ] && j_tx=""
 
-  if [ -n "${j_pct:-}" ] && [ "$j_pct" != "-1" ]; then
-    pct_int="$(awk -v p="$j_pct" 'BEGIN { printf "%d", p + 0.5 }')"
+  case "${j_pct:-}" in ''|*[!0-9-]*) j_pct="-1" ;; esac
+  if [ "$j_pct" -ge 0 ] 2>/dev/null; then
     c_ctx="$C_GRN"
-    if [ "$pct_int" -ge 85 ]; then
+    if [ "$j_pct" -ge 85 ]; then
       c_ctx="$C_RED"
-    elif [ "$pct_int" -ge 60 ]; then
+    elif [ "$j_pct" -ge 60 ]; then
       c_ctx="$C_YLW"
     fi
-    if [ "${j_size:-0}" -gt 0 ] 2>/dev/null; then
-      used_tok="$(awk -v s="$j_size" -v p="$j_pct" 'BEGIN { printf "%.0f", s * p / 100.0 }')"
-      ctx_str="${c_ctx}ctx $(fmt_tokens "$used_tok")/$(fmt_tokens "$j_size") (${pct_int}%)${C_RST}"
+    case "${j_size:-0}" in ''|*[!0-9]*) j_size=0 ;; esac
+    if [ "$j_size" -gt 0 ]; then
+      ctx_str="${c_ctx}ctx $(fmt_tokens "${j_used:-0}")/$(fmt_tokens "$j_size") (${j_pct}%)${C_RST}"
     else
-      tot_tok=$(( ${j_tin:-0} + ${j_tout:-0} ))
-      ctx_str="${c_ctx}ctx $(fmt_tokens "$tot_tok") (${pct_int}%)${C_RST}"
+      ctx_str="${c_ctx}ctx $(fmt_tokens "${j_tot:-0}") (${j_pct}%)${C_RST}"
     fi
   fi
 fi
+
+now_ep="${j_now:-}"
+case "$now_ep" in ''|*[!0-9]*) now_ep="$(date -u +%s 2>/dev/null || echo 0)" ;; esac
+
+cache_ttl="${BP3_STATUSLINE_CACHE_TTL:-5}"
+case "$cache_ttl" in ''|*[!0-9]*) cache_ttl=5 ;; esac
 
 sid="${j_sid:-}"
 if [ -z "$sid" ] && [ -n "${j_tx:-}" ]; then
@@ -159,8 +229,19 @@ if [ -n "$sid" ]; then
   fi
 fi
 
-# Locate bp3 repo root
-root="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null || true)"
+# Single git call for repo root, canonical common dir, and current branch (works on unborn HEAD too).
+root=""
+common_raw=""
+branch=""
+git_info="$(git -C "$cwd" rev-parse --show-toplevel --git-common-dir --abbrev-ref HEAD 2>/dev/null || true)"
+if [ -n "$git_info" ]; then
+  {
+    IFS= read -r root || true
+    IFS= read -r common_raw || true
+    IFS= read -r branch || true
+  } <<< "$git_info"
+fi
+
 if [ -z "$root" ] || [ ! -d "$root/docs/quests" ]; then
   [ -n "$ctx_str" ] && printf '%s\n' "$ctx_str"
   exit 0
@@ -168,7 +249,6 @@ fi
 
 # Resolve canonical git common dir (shared across main checkout and central ~/.bp3/desks worktrees)
 common_dir=""
-common_raw="$(git -C "$root" rev-parse --git-common-dir 2>/dev/null || true)"
 if [ -n "$common_raw" ]; then
   case "$common_raw" in
     /*) common_dir="$(cd "$common_raw" 2>/dev/null && pwd -P || printf '%s' "$common_raw")" ;;
@@ -183,42 +263,147 @@ if [ -x "$root/bin/bp3" ]; then
 elif command -v bp3 >/dev/null 2>&1; then
   bp3_bin="$(command -v bp3)"
 fi
-if [ -z "$bp3_bin" ] || ! command -v jq >/dev/null 2>&1; then
+if [ -z "$bp3_bin" ] || [ "$has_jq" -ne 1 ]; then
   [ -n "$ctx_str" ] && printf '%s\n' "$ctx_str"
   exit 0
 fi
 
-# Count active quests on this branch (invariant: at most 1 active quest per branch)
+# Shared per-repo cache dir (shared across all parallel agy processes & worktrees -> O(1) work per TTL)
+cache_dir=""
+if [ "$cache_ttl" -gt 0 ] && [ -n "$common_dir" ]; then
+  cache_dir="$common_dir/bp3/cache"
+  [ -d "$cache_dir" ] || mkdir -p "$cache_dir" 2>/dev/null || cache_dir=""
+fi
+
+print_idle() {
+  if [ -n "$ctx_str" ]; then
+    printf '%sbp3:%s idle %s|%s %s\n' "$C_CYN" "$C_RST" "$C_DIM" "$C_RST" "$ctx_str"
+  else
+    printf '%sbp3:%s idle\n' "$C_CYN" "$C_RST"
+  fi
+  exit 0
+}
+
+# Scan docs/quests/*/QUEST.md for `status: active` using a single grep -l + shared cache.
 active_count=0
 active_quest=""
-for qf in "$root"/docs/quests/*/QUEST.md; do
-  [ -f "$qf" ] || continue
-  if grep -q '^status: active$' "$qf" 2>/dev/null; then
-    active_count=$((active_count + 1))
-    active_quest="$(basename "$(dirname "$qf")")"
-  fi
-done
 warn_part=""
-if [ "$active_count" -gt 1 ]; then
-  warn_part=" ${C_DIM}|${C_RST} ${C_RED}WARN: ${active_count} active quests${C_RST}"
-fi
+scan_active_quests() {
+  local qfiles=() qf="" qcount=0
+  for qf in "$root"/docs/quests/*/QUEST.md; do
+    [ -f "$qf" ] && qfiles+=("$qf")
+  done
+  qcount="${#qfiles[@]}"
+  if [ "$qcount" -eq 0 ]; then
+    active_count=0
+    active_quest=""
+    warn_part=""
+    return 0
+  fi
+
+  local rkey="" acache="" alock="" hit=0 c_ts="" c_qcnt="" c_acnt="" c_aq="" age=0
+  if [ -n "$cache_dir" ]; then
+    rkey="$(make_cache_key "$root")"
+    acache="$cache_dir/active-${rkey}.tsv"
+    alock="$cache_dir/.lock-active-${rkey}"
+    if [ -f "$acache" ]; then
+      IFS=$'\t' read -r c_ts c_qcnt c_acnt c_aq < "$acache" 2>/dev/null || true
+      [ "${c_aq:-}" = "__NONE__" ] && c_aq=""
+      case "${c_ts:-}" in ''|*[!0-9]*) c_ts="" ;; esac
+      case "${c_qcnt:-}" in ''|*[!0-9]*) c_qcnt="" ;; esac
+      if [ -n "$c_ts" ] && [ "$c_qcnt" = "$qcount" ]; then
+        age=$(( now_ep - c_ts ))
+        if [ "$age" -ge 0 ] && [ "$age" -lt "$cache_ttl" ]; then
+          hit=1
+          # Instant invalidation if cached active_quest was flipped out of active in-place (0 forks).
+          if [ -n "$c_aq" ]; then
+            if [ ! -f "$root/docs/quests/$c_aq/QUEST.md" ]; then
+              hit=0
+            else
+              case $'\n'"$(<"$root/docs/quests/$c_aq/QUEST.md")"$'\n' in
+                *$'\nstatus: active\n'*) ;;
+                *) hit=0 ;;
+              esac
+            fi
+          fi
+        fi
+      fi
+    fi
+  fi
+
+  if [ "$hit" -eq 1 ]; then
+    active_count="${c_acnt:-0}"
+    active_quest="${c_aq:-}"
+  else
+    local got_lock=0 serve_stale=0
+    if [ -n "$alock" ]; then
+      if acquire_lock "$alock"; then
+        got_lock=1
+      elif [ -f "$acache" ] && [ "$c_qcnt" = "$qcount" ]; then
+        active_count="${c_acnt:-0}"
+        active_quest="${c_aq:-}"
+        serve_stale=1
+      else
+        local _aw
+        for _aw in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+          sleep 0.05 2>/dev/null || break
+          if [ -f "$acache" ]; then
+            IFS=$'\t' read -r c_ts c_qcnt c_acnt c_aq < "$acache" 2>/dev/null || true
+            [ "${c_aq:-}" = "__NONE__" ] && c_aq=""
+            if [ "$c_qcnt" = "$qcount" ]; then
+              active_count="${c_acnt:-0}"
+              active_quest="${c_aq:-}"
+              serve_stale=1
+              break
+            fi
+          fi
+        done
+      fi
+    fi
+    if [ "$serve_stale" -eq 0 ]; then
+      active_count=0
+      active_quest=""
+      local match=""
+      while IFS= read -r match; do
+        [ -n "$match" ] || continue
+        active_count=$((active_count + 1))
+        match="${match%/QUEST.md}"
+        active_quest="${match##*/}"
+      done < <(grep -l '^status: active$' "${qfiles[@]}" 2>/dev/null || true)
+      if [ -n "$acache" ]; then
+        local aq_ser="${active_quest:-__NONE__}"
+        if printf '%s\t%s\t%s\t%s\n' "$now_ep" "$qcount" "$active_count" "$aq_ser" > "${acache}.$$" 2>/dev/null; then
+          mv -f "${acache}.$$" "$acache" 2>/dev/null || rm -f "${acache}.$$" 2>/dev/null || true
+        else
+          rm -f "${acache}.$$" 2>/dev/null || true
+        fi
+      fi
+    fi
+    [ "$got_lock" -eq 1 ] && release_lock "$alock"
+  fi
+
+  warn_part=""
+  if [ "$active_count" -gt 1 ]; then
+    warn_part=" ${C_DIM}|${C_RST} ${C_RED}WARN: ${active_count} active quests${C_RST}"
+  fi
+}
 
 # Detect active quest:
 # When a session ID is present:
 #   1. Per-session binding in <git-common-dir>/bp3/sessions/<sid>.json (verifying red_ink_path exists)
 #   2. Current quest/<slug> branch
-#   3. Else idle (never glob repo-global QUEST.red-ink.md / QUEST.2b-reviewed.md)
+#   3. Else idle (never glob repo-global QUEST.red-ink.md / QUEST.2b-reviewed.md; skips QUEST.md scan)
 # When no session ID is present (legacy session-less caller):
 #   1. Current quest/<slug> branch
 #   2. Local red-ink working copy
 #   3. Active QUEST.md on this branch
 quest=""
 mode=""
-branch="$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
 if [ "$had_sid_input" -eq 1 ]; then
   sfile=""
   [ -n "$sid" ] && [ -n "$common_dir" ] && sfile="$common_dir/bp3/sessions/${sid}.json"
   if [ -n "$sfile" ] && [ -f "$sfile" ]; then
+    s_quest="" s_mode="" s_rpath=""
     IFS=$'\t' read -r s_quest s_mode s_rpath <<< "$(
       jq -r '[
         (if (.quest // "") == "" then "__NONE__" else .quest end),
@@ -244,14 +429,20 @@ if [ "$had_sid_input" -eq 1 ]; then
       quest/*) quest="${branch#quest/}" ;;
     esac
   fi
+  if [ -z "$quest" ]; then
+    print_idle
+  fi
+  scan_active_quests
 else
+  scan_active_quests
   case "$branch" in
     quest/*) quest="${branch#quest/}" ;;
   esac
   if [ -z "$quest" ]; then
     for rf in "$root"/docs/quests/*/QUEST.red-ink.md "$root"/docs/quests/*/QUEST.2b-reviewed.md; do
       [ -f "$rf" ] || continue
-      quest="$(basename "$(dirname "$rf")")"
+      rf="${rf%/QUEST.*}"
+      quest="${rf##*/}"
       mode="red-ink"
     done
   fi
@@ -259,15 +450,6 @@ else
     quest="$active_quest"
   fi
 fi
-
-print_idle() {
-  if [ -n "$ctx_str" ]; then
-    printf '%sbp3:%s idle %s|%s %s\n' "$C_CYN" "$C_RST" "$C_DIM" "$C_RST" "$ctx_str"
-  else
-    printf '%sbp3:%s idle\n' "$C_CYN" "$C_RST"
-  fi
-  exit 0
-}
 
 if [ "$mode" = "red-ink" ]; then
   ctx_part=""
@@ -285,15 +467,145 @@ if [ -z "$quest" ]; then
   print_idle
 fi
 
-# In session-scoped induct mode, drop to idle if the bound quest is already promoted/landed.
+# In session-scoped induct mode, drop to idle immediately if the bound quest is already promoted/landed (0 forks).
 if [ -n "$sid" ] && [ "$mode" = "induct" ] && [ -f "$root/docs/quests/$quest/QUEST.md" ]; then
-  if grep -q '^status: landed$' "$root/docs/quests/$quest/QUEST.md" 2>/dev/null; then
-    print_idle
+  case $'\n'"$(<"$root/docs/quests/$quest/QUEST.md")"$'\n' in
+    *$'\nstatus: landed\n'*) print_idle ;;
+  esac
+fi
+
+# Fetch quest rollup via shared per-repo cache + loose-ref stamp + single-flight lock -> O(1) across parallel agy processes.
+r_ok=0
+q_state=""
+total=0
+landed=0
+cur_node=""
+cur_state=""
+cur_cycle=0
+created_ep=-1
+
+rcache=""
+rlock=""
+cur_stamp=""
+r_hit=0
+if [ -n "$cache_dir" ]; then
+  qkey="$(make_cache_key "$quest")"
+  rcache="$cache_dir/rollup-${qkey}.tsv"
+  rlock="$cache_dir/.lock-rollup-${qkey}"
+  cur_stamp="$(quest_ref_stamp "$quest")"
+  if [ -f "$rcache" ]; then
+    rc_ts="" rc_stamp="" rc_ok="" rc_qs="" rc_tot="" rc_land="" rc_cn="" rc_cs="" rc_cc="" rc_cep=""
+    IFS=$'\t' read -r rc_ts rc_stamp rc_ok rc_qs rc_tot rc_land rc_cn rc_cs rc_cc rc_cep < "$rcache" 2>/dev/null || true
+    case "${rc_ts:-}" in ''|*[!0-9]*) rc_ts="" ;; esac
+    if [ -n "$rc_ts" ] && [ "$rc_stamp" = "$cur_stamp" ] && [ "${rc_ok:-0}" = "1" ]; then
+      r_age=$(( now_ep - rc_ts ))
+      if [ "$r_age" -ge 0 ] && [ "$r_age" -lt "$cache_ttl" ]; then
+        r_hit=1
+        r_ok=1
+        q_state="${rc_qs:-}"
+        total="${rc_tot:-0}"
+        landed="${rc_land:-0}"
+        cur_node="${rc_cn:-}"
+        cur_state="${rc_cs:-}"
+        cur_cycle="${rc_cc:-0}"
+        created_ep="${rc_cep:--1}"
+      fi
+    fi
   fi
 fi
 
-rollup="$(cd "$root" && "$bp3_bin" q r "$quest" 2>/dev/null || true)"
-if [ -z "$rollup" ] || ! printf '%s' "$rollup" | jq -e '.ok == true' >/dev/null 2>&1; then
+if [ "$r_hit" -eq 0 ]; then
+  got_rlock=0
+  served_peer=0
+  if [ -n "$rlock" ]; then
+    if acquire_lock "$rlock"; then
+      got_rlock=1
+    else
+      # Another process is refreshing this quest right now: serve existing cache immediately
+      # (stale-while-revalidate), or wait briefly on cold start for its atomic mv to land.
+      if [ -f "$rcache" ] && [ "${rc_ok:-0}" = "1" ]; then
+        r_ok=1
+        q_state="${rc_qs:-}"
+        total="${rc_tot:-0}"
+        landed="${rc_land:-0}"
+        cur_node="${rc_cn:-}"
+        cur_state="${rc_cs:-}"
+        cur_cycle="${rc_cc:-0}"
+        created_ep="${rc_cep:--1}"
+        served_peer=1
+      else
+        for _w in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+          sleep 0.05 2>/dev/null || break
+          if [ -f "$rcache" ]; then
+            IFS=$'\t' read -r rc_ts rc_stamp rc_ok rc_qs rc_tot rc_land rc_cn rc_cs rc_cc rc_cep < "$rcache" 2>/dev/null || true
+            if [ "${rc_ok:-0}" = "1" ]; then
+              r_ok=1
+              q_state="${rc_qs:-}"
+              total="${rc_tot:-0}"
+              landed="${rc_land:-0}"
+              cur_node="${rc_cn:-}"
+              cur_state="${rc_cs:-}"
+              cur_cycle="${rc_cc:-0}"
+              created_ep="${rc_cep:--1}"
+              served_peer=1
+              break
+            fi
+          fi
+        done
+      fi
+    fi
+  fi
+
+  if [ "$served_peer" -eq 0 ]; then
+    rollup="$(cd "$root" && "$bp3_bin" q r "$quest" --fast 2>/dev/null || true)"
+    case "$rollup" in
+      ""|*'"E_USAGE"'*)
+        rollup="$(cd "$root" && "$bp3_bin" q r "$quest" 2>/dev/null || true)"
+        ;;
+    esac
+    if [ -n "$rollup" ]; then
+      IFS=$'\t' read -r r_ok q_state total landed cur_node cur_state cur_cycle created_ep <<< "$(
+        printf '%s' "$rollup" | jq -r '
+          (.nodes // []) as $ns |
+          ($ns | length) as $tot |
+          ([$ns[] | select(.state == "landed")] | length) as $land |
+          (
+            ([$ns[] | select(.state == "handed_off")][0]) //
+            ([$ns[] | select(.state == "blocked")][0]) //
+            ([(.ready // [])[0] as $r | $ns[] | select(.node == $r)][0]) //
+            null
+          ) as $cur |
+          [
+            (if .ok == true then 1 else 0 end),
+            (if (.state // "") == "" then "__NONE__" else .state end),
+            $tot,
+            $land,
+            (if ($cur.node // "") == "" then "__NONE__" else $cur.node end),
+            (if ($cur.state // "") == "" then "__NONE__" else $cur.state end),
+            ($cur.cycle // 0),
+            (try (.created_at | fromdateiso8601) catch -1)
+          ] | @tsv' 2>/dev/null || true
+      )"
+    fi
+    if [ "${r_ok:-0}" = "1" ] && [ -n "$rcache" ]; then
+      if printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$now_ep" "$cur_stamp" "1" "${q_state:-__NONE__}" "${total:-0}" "${landed:-0}" \
+        "${cur_node:-__NONE__}" "${cur_state:-__NONE__}" "${cur_cycle:-0}" "${created_ep:--1}" \
+        > "${rcache}.$$" 2>/dev/null; then
+        mv -f "${rcache}.$$" "$rcache" 2>/dev/null || rm -f "${rcache}.$$" 2>/dev/null || true
+      else
+        rm -f "${rcache}.$$" 2>/dev/null || true
+      fi
+    fi
+  fi
+  [ "$got_rlock" -eq 1 ] && release_lock "$rlock"
+fi
+
+[ "${q_state:-}" = "__NONE__" ] && q_state=""
+[ "${cur_node:-}" = "__NONE__" ] && cur_node=""
+[ "${cur_state:-}" = "__NONE__" ] && cur_state=""
+
+if [ "${r_ok:-0}" != "1" ]; then
   if [ -n "$ctx_str" ]; then
     printf '%sbp3:%s %s%s %s|%s %s\n' "$C_CYN" "$C_RST" "$quest" "$warn_part" "$C_DIM" "$C_RST" "$ctx_str"
   else
@@ -302,35 +614,12 @@ if [ -z "$rollup" ] || ! printf '%s' "$rollup" | jq -e '.ok == true' >/dev/null 
   exit 0
 fi
 
-if [ -n "$sid" ] && [ "$mode" = "induct" ]; then
-  if printf '%s' "$rollup" | jq -e '.state == "landed"' >/dev/null 2>&1; then
-    print_idle
-  fi
+if [ -n "$sid" ] && [ "$mode" = "induct" ] && [ "$q_state" = "landed" ]; then
+  print_idle
 fi
 
-IFS=$'\t' read -r total landed cur_node cur_state cur_cycle <<< "$(
-  printf '%s' "$rollup" | jq -r '
-    (.nodes | length) as $tot |
-    ([.nodes[] | select(.state == "landed")] | length) as $land |
-    (
-      ([.nodes[] | select(.state == "handed_off")][0]) //
-      ([.nodes[] | select(.state == "blocked")][0]) //
-      ([.ready[0] as $r | .nodes[] | select(.node == $r)][0]) //
-      null
-    ) as $cur |
-    [
-      $tot,
-      $land,
-      (if ($cur.node // "") == "" then "__NONE__" else $cur.node end),
-      (if ($cur.state // "") == "" then "__NONE__" else $cur.state end),
-      ($cur.cycle // 0)
-    ] | @tsv' 2>/dev/null || true
-)"
-[ "${cur_node:-}" = "__NONE__" ] && cur_node=""
-[ "${cur_state:-}" = "__NONE__" ] && cur_state=""
-
-total="${total:-0}"
-landed="${landed:-0}"
+case "${total:-0}" in ''|*[!0-9]*) total=0 ;; esac
+case "${landed:-0}" in ''|*[!0-9]*) landed=0 ;; esac
 pct=0
 [ "$total" -gt 0 ] && pct=$(( landed * 100 / total ))
 bar="$(fmt_bar "$landed" "$total")"
@@ -348,15 +637,11 @@ else
   node_part="${C_DIM}idle${C_RST}"
 fi
 
-# Wall time since quest creation from quest storage ref
+# Wall time since quest creation from rollup created_at epoch (0 forks)
 wall_part=""
-first_ts="$(git -C "$root" show "refs/heads/bp3/quest/${quest}:docs/quests/${quest}/ledger.jsonl" 2>/dev/null | head -n 1 | jq -r '.ts // empty' 2>/dev/null || true)"
-if [ -n "$first_ts" ]; then
-  start_ep="$(parse_iso_epoch "$first_ts")"
-  now_ep="$(date -u +%s)"
-  if [ -n "$start_ep" ] && [ "$now_ep" -ge "$start_ep" ]; then
-    wall_part=" ${C_DIM}|${C_RST} $(fmt_wall $(( now_ep - start_ep )))"
-  fi
+case "${created_ep:--1}" in ''|*[!0-9-]*) created_ep=-1 ;; esac
+if [ "$created_ep" -ge 0 ] && [ "$now_ep" -ge "$created_ep" ]; then
+  wall_part=" ${C_DIM}|${C_RST} $(fmt_wall $(( now_ep - created_ep )))"
 fi
 
 ctx_part=""
