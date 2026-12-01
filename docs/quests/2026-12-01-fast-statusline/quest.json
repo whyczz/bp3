@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "quest": "2026-12-01-fast-statusline",
+  "title": "Fast Statusline: O(quest) bp3 q r --fast & Lean agy-statusline",
+  "tldr": "Eliminate agy statusline SIGKILL timeouts by adding an O(quest) read-only --fast flag and created_at field to bp3 q r (skipping per-node git diff-tree and repo-wide version_ahead ledger scans), and refactoring scripts/agy-statusline from ~70 subprocess forks (~408 ms idle) down to <= 6 outer forks with bounded stdin reads and backwards-compatible fallback.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "depends_on": [],
+  "nodes": [
+    {
+      "id": "node-read-1-fast-quest-read",
+      "node": "read.1",
+      "title": "fast-quest-read",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Add a read-only --fast flag to bp3 q r [<quest>] / bp3 q <quest> r [<node>] / bp3 q <quest> n <node> r that skips per-node git diff-tree (emitting changes: null), scopes node ref discovery to the target quest's prefixes, and skips the repo-wide version_ahead() scan across unrelated quests; also expose created_at (first quest ledger timestamp or null) on quest_view rollups and add --fast to help text and bash/zsh completions.",
+      "output": "--fast flag in src/quest/cli.ml and src/quest/main.ml; created_at, ~include_changes, and ~skip_version_check in src/quest/render.ml; scoped list_nodes_direct in src/quest/store.ml; help text updates; completions/_bp3 and completions/bp3.bash updates; unit and fixture tests in test/unit/test_render.ml, test/unit/test_main.ml, test/g.sh, and test/completion.sh.",
+      "acceptance": {
+        "objective": "bp3 q r <quest> --fast returns the quest rollup with created_at, sets nodes[].changes to null without running git diff-tree, and skips the repo-wide version_ahead scan across unrelated quests while default bp3 q r <quest> remains backwards-compatible.",
+        "prove_by": [
+          "make check (test_render.ml cases for first_ts_of_text and ~include_changes:false; test_main.ml cases for --fast flag parsing and duplicate refusal)",
+          "bash test/g.sh (fixture with a committed node and a planted 99.0.0 bp3_version stamp on an unrelated quest: default bp3 q r demo emits non-null .nodes[0].changes and W_VERSION_AHEAD; bp3 q r demo --fast returns matching rollup fields + non-null created_at matching quest ledger first .ts, .nodes[0].changes == null, and no W_VERSION_AHEAD; --fast on write verbs refuses E_USAGE)",
+          "bash test/completion.sh (bash and zsh completions include --fast)"
+        ],
+        "done_when": "bp3 q r <quest> --fast and bp3 q <quest> r --fast emit created_at, null node changes, and skip repo-wide W_VERSION_AHEAD scans while default bp3 q r <quest> preserves changes and W_VERSION_AHEAD, --fast on write verbs refuses E_USAGE, completions include --fast, and make check + test/g.sh + test/completion.sh pass green.",
+        "trace": [
+          "Repo has quest demo (1 committed node) plus unrelated quest other with a 99.0.0 bp3_version ledger line",
+          "bp3 q r demo -> ok=true, created_at=<first quest ledger ts>, nodes[0].changes != null, warnings contains W_VERSION_AHEAD",
+          "bp3 q r demo --fast -> ok=true, created_at=<first quest ledger ts>, nodes[0].changes == null, warnings absent (no unrelated-quest scan)",
+          "bp3 q c bad-q --fast -> ok=false, error.code == E_USAGE (exit 2)"
+        ]
+      }
+    },
+    {
+      "id": "node-status-1-fast-agy-statusline",
+      "node": "status.1",
+      "title": "fast-agy-statusline",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-read-1-fast-quest-read"
+      ],
+      "intent": "Eliminate the ~70-fork storm and unbounded stdin cat in scripts/agy-statusline: bound stdin reading with a 2s bash read timeout, replace the per-quest sequential grep loop with a single grep -l (skipped on idle sessions), collapse 3 git rev-parse calls into 1, eliminate all 4 awk and 2 date forks (compute ctx rounding and created_at wall time in jq + bash arithmetic), query bp3 q r <quest> --fast with backwards-compatible fallback to bp3 q r <quest>, collapse the 3 rollup jq passes into 1, and lock fork bounds and fallback behavior with deterministic regression tests in test/agy-statusline.sh.",
+      "output": "Refactored scripts/agy-statusline and deterministic fork-count, fallback, and bounded-stdin regression tests in test/agy-statusline.sh.",
+      "acceptance": {
+        "objective": "scripts/agy-statusline renders identical output across all existing modes while using bounded stdin reads, bp3 q r <quest> --fast (with fallback for older binaries), and O(1) outer subprocesses independent of historical quest count.",
+        "prove_by": [
+          "bash test/agy-statusline.sh (all existing assertions plus: 50-quest repo PATH-shim counter proving grep <= 1, awk == 0, date == 0, outer git <= 1, jq <= 3; unrelated-quest 99.0.0 stamp does not trigger slow scan; mock older bp3 binary refusing --fast falls back cleanly to bp3 q r <quest>; unclosed stdin pipe completes within bounded timeout and exits 0)",
+          "make check-full (all suites including agy-statusline, install, g, completion pass green)"
+        ],
+        "done_when": "All existing and new test/agy-statusline.sh assertions pass including deterministic fork-count caps on a 50-quest fixture (grep <= 1, awk == 0, date == 0, outer git <= 1, jq <= 3), older-bp3 fallback, and bounded stdin timeout, and make check-full passes 100%.",
+        "trace": [
+          "50-quest fixture repo invokes scripts/agy-statusline for an active session via a counting PATH shim",
+          "scripts/agy-statusline reads stdin with bounded bash read -t 2 (0 forks), runs 1 jq (stdin+ctx), 1 git rev-parse, 1 jq (session), 1 grep -l (active count), 1 bp3 q r <quest> --fast, 1 jq (rollup+wall_s)",
+          "Output matches 'bp3: <quest> [...] | <node> | <wall> | ctx ...' with grep <= 1, awk == 0, date == 0, outer git <= 1, jq <= 3",
+          "Unclosed stdin pipe exits 0 within ~2s instead of hanging until agy's 5s SIGKILL"
+        ]
+      }
+    }
+  ]
+}
