@@ -149,6 +149,15 @@ General coding in this repo does not need this skill.
     - `./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss` — cross-repo
       ticket queue (`./bin/bp3 ticket list --to bp3` checks incoming tickets from
       host repos; host repos file via `bp3 ticket add --to bp3 ...`).
+11. Quest scratchpad (non-git JSONL sidecar at
+    `<git-common-dir>/bp3/scratchpad/<quest>.jsonl`):
+    - `./bin/bp3 q <quest> scratchpad add|resolve|read` (see `--help`) persists
+      live invariants, gotchas, and handoffs across worktrees without dirtying
+      git; reload right after compaction or worker handoff with
+      `./bin/bp3 q <quest> scratchpad read --active --format md`.
+    - Isolation rail: scratchpad entries are never committed and never enter
+      cold-grader briefs (`bp3 q <quest> n <node> brief`); unresolved `gotcha`
+      entries surface read-only in `bp3 warden <quest>` (`scratchpad_gotchas`).
 
 ## Rules
 

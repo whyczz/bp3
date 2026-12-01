@@ -61,6 +61,13 @@ safe with no human in the room.
   report says the budget stopped it.
 - **Grader runtime**: a fresh subagent per grade; pi only when the
   invocation names it.
+- **Quest scratchpad (compaction survival)**: persist live invariants,
+  gotchas, or handoffs with `bp3 q <quest> scratchpad add ...` (close
+  via `scratchpad resolve`) and reload right after compaction with
+  `bp3 q <quest> scratchpad read --active --format md` (see
+  `bp3 q <quest> scratchpad --help`). Stored at
+  `<git-common-dir>/bp3/scratchpad/<quest>.jsonl` (never committed),
+  it never enters cold-grader briefs (`bp3 q <quest> n <node> brief`).
 
 ## Check-in report
 

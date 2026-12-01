@@ -29,7 +29,15 @@ Scope: active in git repos with `backpack.toml` at root (or when explicitly invo
    (desks live centrally under `~/.bp3/desks/` in self and host modes).
    One session per quest: this session runs this quest and no other, and
    `LOG.md` / NODE.md build notes carry new findings, lessons,
-   and what a compaction would lose.
+   and what a compaction would lose. For live invariants, gotchas, or
+   worker handoffs that should survive compaction without dirtying git,
+   write `bp3 q <quest> scratchpad add ...` (close via `scratchpad resolve`)
+   and reload right after compaction with
+   `bp3 q <quest> scratchpad read --active --format md`; it lives in
+   `<git-common-dir>/bp3/scratchpad/<quest>.jsonl` (e.g.
+   `.git/bp3/scratchpad/<quest>.jsonl`, never committed) and never enters
+   cold-grader briefs (`bp3 q <quest> n <node> brief`; see
+   `bp3 q <quest> scratchpad --help`).
 2. On every read, in this order:
    - each `handed_off` node with no grader for its current attempt
      (running, or finished with its verdict not yet cast): start one

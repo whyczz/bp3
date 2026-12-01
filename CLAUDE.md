@@ -73,6 +73,7 @@ other repos point at it.
 ./bin/bp3 q <quest> n <node> e land --reason "..."                     # opt-in land: manual plans only
 ./bin/bp3 q <quest> n <node> brief [--desk <path>]   # the grader's cold brief, rendered from the bound commit (GRADING.md)
 ./bin/bp3 q <quest> metrics scrape|r   # collect, then read, what grades and author cycles cost
+./bin/bp3 q <quest> scratchpad add|resolve|read [...]  # quest-scoped non-git JSONL scratchpad (never committed, never in grader briefs; open gotchas surface in warden)
 ./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic plug audit (read-only)
 ./bin/bp3 release (<quest> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land

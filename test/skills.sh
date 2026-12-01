@@ -633,4 +633,26 @@ assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF -- '--file docs/quests/<quest>/quest.json [--scaffold]' "$repo/AGENTS.md"
 assert grep -qF 'E_INVALID_SPEC' "$repo/AGENTS.md"
 
+# quest-scratchpad skills.1: bp3 q <quest> scratchpad docs, compaction reload, cold-grader isolation, and Warden scratchpad_gotchas
+for dir in "${core_dirs[@]}"; do
+  ic="$dir/induct/SKILL.md" iy="$dir/induct-yolo/SKILL.md" wd="$dir/warden/SKILL.md"
+  assert grep -qF 'bp3 q <quest> scratchpad add' "$ic"
+  assert grep -qF 'bp3 q <quest> scratchpad read --active --format md' "$ic"
+  assert grep -qF 'cold-grader briefs' "$ic"
+  assert grep -qF 'never committed' "$ic"
+  assert grep -qF 'bp3 q <quest> scratchpad add' "$iy"
+  assert grep -qF 'bp3 q <quest> scratchpad read --active --format md' "$iy"
+  assert grep -qF 'never enters cold-grader briefs' "$iy"
+  assert grep -qF 'scratchpad_gotchas' "$wd"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'bp3 q <quest> scratchpad add|resolve|read' "$ub"
+  assert grep -qF 'scratchpad read --active --format md' "$ub"
+  assert grep -qF 'cold-grader briefs' "$ub"
+  assert grep -qF 'scratchpad_gotchas' "$ub"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert grep -qF 'bp3 q <quest> scratchpad add|resolve|read' "$repo/AGENTS.md"
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

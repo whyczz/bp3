@@ -64,6 +64,11 @@ copy, owner as gate) and settle it first.
      `planned_gates` (never as `Major human_steer`), keeping `human_steer`
      strictly for unplanned `e block`, cycle-cap escalations, and mid-code
      interruptions.
+   - `bp3 warden <quest>` also surfaces unresolved scratchpad
+     `kind=gotcha` entries read-only in `scratchpad_gotchas` (and as an
+     open-gotcha count suffix in table output, without adding defect
+     findings); fold recurring `scratchpad_gotchas` alongside `findings`
+     and `human-log` into the `<= 3` harness proposals.
    - Run `bp3 warden human-log <quest>` (or `--session latest` /
      `--phase red-ink`) across `init -> red-ink -> induct -> fin`,
      drilling in with `bp3 warden query <session-id|latest> --around
