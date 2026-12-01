@@ -9,7 +9,7 @@
   "depends_on": [],
   "nodes": [
     {
-      "id": "node-core-1-scratchpad-store",
+      "id": "node-core-1-scratchpad-store-and-constraints",
       "node": "core.1",
       "title": "scratchpad-store",
       "kind": "code",
@@ -32,7 +32,7 @@
       "kind": "code",
       "lane": "standard",
       "depends_on": [
-        "node-core-1-scratchpad-store"
+        "node-core-1-scratchpad-store-and-constraints"
       ],
       "intent": "Wire per-quest bp3 q <quest> scratchpad add|resolve|read in src/quest/main.ml, add bash and zsh completions in completions/bp3.bash and completions/_bp3, and add fixture suite test/scratchpad.sh (registered in test/suites.tsv) proving CLI behavior, 16-way parallel writer safety, worktree sharing, clean git status, and byte-identical cold-grader briefs.",
       "output": "bp3 q <quest> scratchpad dispatch and help in src/quest/main.ml, updated completions/bp3.bash and completions/_bp3, test/completion.sh assertions, and test/scratchpad.sh registered in test/suites.tsv.",
@@ -53,7 +53,7 @@
       "kind": "code",
       "lane": "standard",
       "depends_on": [
-        "node-core-1-scratchpad-store"
+        "node-core-1-scratchpad-store-and-constraints"
       ],
       "intent": "Expose unresolved scratchpad gotcha entries as read-only metadata (scratchpad_gotchas) in bp3 warden <quest> JSON and summary table without emitting defect findings or mutating scratchpad state.",
       "output": "qe_scratchpad_gotchas on Warden.quest_evidence and scratchpad_gotchas field in Warden.to_json / Warden.to_table (src/warden/warden.ml), read-only loader in Warden_io.load_quest (src/warden/warden_io.ml), and unit + fixture tests in test/unit/test_warden.ml and test/warden.sh.",

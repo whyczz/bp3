@@ -6,10 +6,10 @@ lane: standard
 status: proposed
 ---
 
-# `core.1 - scratchpad-store`
+# `core.1 - scratchpad-store` (node ID `node-core-1-scratchpad-store-and-constraints`)
 
 **TL;DR**
-Build the pure `Scratchpad` module (`src/quest/scratchpad.ml`) for typed JSONL codec, latest-wins key folding, filtering, and JSON/Markdown rendering, and `Scratchpad_io` (`src/quest/scratchpad_io.ml`) for `Unix.lockf`-serialized storage at `<git-common-dir>/bp3/scratchpad/<quest>.jsonl`, with full unit and QCheck2 coverage.
+Build the pure `Scratchpad` module (`src/quest/scratchpad.ml`) for typed JSONL codec, latest-wins key folding, filtering, and JSON/Markdown rendering, and `Scratchpad_io` (`src/quest/scratchpad_io.ml`) for `Unix.lockf`-serialized storage at `<git-common-dir>/bp3/scratchpad/<quest>.jsonl`, with full unit and QCheck2 coverage. *(Node slug preserved from initial registration; zero `CONSTRAINTS.md` edits needed since CLI mounts inside existing `bp3 q <quest> scratchpad`.)*
 
 ## Acceptance gates (design trace)
 
