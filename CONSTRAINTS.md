@@ -43,7 +43,7 @@ Why some lines look the way they do:
 
 | Surface | Allowed |
 |---|---|
-| bp3 CLI | `bin/bp3`, the `bp3 q` door, `bp3 harness`, `bp3 warden`, `bp3 release`, `bp3 db`, `bp3 repo`, `bp3 ticket` |
+| bp3 CLI | `bin/bp3`, the `bp3 q` door, `bp3 map`, `bp3 harness`, `bp3 warden`, `bp3 release`, `bp3 db`, `bp3 repo`, `bp3 ticket` |
 | skills | markdown, core skills installed user-globally (`~/.gemini/config/skills`, `~/.claude/skills`, `~/.pi/agent/skills`, `~/.codex/skills`, `~/.muse/skills`); bp3 dev skills rendered repo-locally (`.claude`, `.pi`, `.agents`) |
 | not without a quest and sign-off | web app, daemon or service, GUI, hosted database |
 
@@ -85,3 +85,4 @@ Removing something works the same way.
 | 2026-11-24 | owner | "yep, lgtm, lets /quest both" + "i'm leaning towards 2, but i don't want to call the repos, i want bp3 install to do it" + "im leaning towards ticket" (red-ink of `docs/quests/2026-11-23-sqlite-control-plane/`) | `sqlite3` added to OCaml `libs`; `bp3 db`, `bp3 repo`, `bp3 ticket` added to `bp3 CLI` in Surfaces |
 | 2026-11-24 | owner | "Drop test/pi-discovery.mjs too — remove lang node from CONSTRAINTS.md completely" + "Signed now — remove lang node (and pi-coding-agent) + harness extensions row from CONSTRAINTS.md" (red-ink of `docs/quests/2026-11-23-codebase-diet/`) | `lang node` (with `@earendil-works/pi-coding-agent`) and the `harness extensions` row (`extensions/bp3-pi`, workflow scripts) removed |
 | 2026-11-25 | owner | "Sign off adding .toml to CONSTRAINTS.md data ext (pure-OCaml parser, 0 new libs) + update Surfaces skills row" (framing of `docs/quests/2026-11-25-global-skills-and-backpack-toml/`) | `.toml` added to `data ext` (pure-OCaml stdlib parser, zero new libs); Surfaces `skills` row updated for user-global core skills + repo-local dev skills |
+| 2026-11-30 | owner | "yep go with the rec" (after `/teach` pitch for top-level `bp3 map` in `docs/quests/2026-11-30-quest-maps/QUEST.md`) | `bp3 map` added to `bp3 CLI` in Surfaces (pure OCaml `src/map/`, zero new libraries) |

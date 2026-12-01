@@ -157,7 +157,7 @@ let valid_branch b =
      i >= n || (let c = b.[i] in c <> ' ' && c <> '\t' && c <> '\n' && loop (i + 1)) in
    loop 0)
 
-let do_create path branch commit =
+let do_create ?base path branch commit =
   (match branch, commit with
    | Some _, Some _ | None, None ->
        usage "worktree create needs exactly one of --branch or --commit"
@@ -166,6 +166,13 @@ let do_create path branch commit =
   if Sys.file_exists abs then
     err Names.e_exists (`Assoc [("path", json_str path)])
       "Worktree path already exists." 1;
+  let resolved_base =
+    match base with
+    | None -> None
+    | Some b ->
+        (match resolve_commit b with
+         | Some full -> Some full
+         | None -> not_found "base ref" b) in
   let args = match branch, commit with
     | Some b, None ->
         if not (valid_branch b) then usage ("invalid branch: " ^ b);
@@ -174,7 +181,10 @@ let do_create path branch commit =
             "Branch is already checked out in another worktree." 1;
         (match ref_tip ("refs/heads/" ^ b) with
          | Some _ -> ["worktree"; "add"; abs; b]
-         | None -> ["worktree"; "add"; "-b"; b; abs])
+         | None ->
+             (match resolved_base with
+              | Some base_sha -> ["worktree"; "add"; "-b"; b; abs; base_sha]
+              | None -> ["worktree"; "add"; "-b"; b; abs]))
     | None, Some c ->
         let full = match resolve_commit c with
           | Some f -> f | None -> not_found "commit" c in
@@ -401,23 +411,54 @@ let do_prepare quest node run_id commit path_override =
    Record key is quest-<quest>; node field is "(quest)". *)
 let quest_run_id quest = "quest-" ^ quest
 let draft_run_id slug = "draft-" ^ slug
+let map_run_id slug = "map-" ^ slug
 
-let do_prepare_quest quest =
+let validate_base_opt = function
+  | None -> ()
+  | Some b ->
+      if resolve_commit b = None then not_found "base ref" b
+
+let do_prepare_quest ?base quest =
   Store.check_creatable quest;
+  validate_base_opt base;
   let run_id = quest_run_id quest in
   match load_record run_id with
   | Some r ->
       if Sys.file_exists (abs_path r.r_path) then prepare_verdict r true
       else begin
-        let _ = do_create r.r_path (Some r.r_ref) None in
+        let _ = do_create ?base r.r_path (Some r.r_ref) None in
         prepare_verdict r true
       end
   | None ->
       let path = Layout.quest_desk_dir (repo_desks_dir ()) quest in
       let branch = Layout.work_branch quest in
-      let _ = do_create path (Some branch) None in
+      let _ = do_create ?base path (Some branch) None in
       let i = inspect_info path in
       let r = { r_run = run_id; r_quest = quest; r_node = "(quest)";
+                r_path = path; r_ref = i.iref; r_detached = i.idetached;
+                r_created = now_s () } in
+      if save_record r then prepare_verdict r false
+      else (match load_record run_id with
+            | Some existing -> prepare_verdict existing true
+            | None -> prepare_verdict r false)
+
+let do_prepare_map ?base slug =
+  Store.check_creatable slug;
+  validate_base_opt base;
+  let run_id = map_run_id slug in
+  match load_record run_id with
+  | Some r ->
+      if Sys.file_exists (abs_path r.r_path) then prepare_verdict r true
+      else begin
+        let _ = do_create ?base r.r_path (Some r.r_ref) None in
+        prepare_verdict r true
+      end
+  | None ->
+      let path = Layout.map_desk_dir (repo_desks_dir ()) slug in
+      let branch = Layout.map_branch slug in
+      let _ = do_create ?base path (Some branch) None in
+      let i = inspect_info path in
+      let r = { r_run = run_id; r_quest = slug; r_node = "(map)";
                 r_path = path; r_ref = i.iref; r_detached = i.idetached;
                 r_created = now_s () } in
       if save_record r then prepare_verdict r false
@@ -559,6 +600,13 @@ let do_release_quest quest =
   let r = match load_record run_id with
     | Some r -> r | None -> not_found "quest worktree" quest in
   release_record r false
+
+let do_release_map slug force =
+  Store.check_slug slug;
+  let run_id = map_run_id slug in
+  let r = match load_record run_id with
+    | Some r -> r | None -> not_found "map worktree" slug in
+  release_record r force
 
 let do_release_draft slug force =
   Store.check_slug slug;
@@ -1065,11 +1113,43 @@ let do_prune ~dry_run =
     ("pruned_dirs", `List (List.map json_str (central_pruned @ legacy_pruned)));
   ]
 
+let parse_opt_base_flag ~label args =
+  let rec loop base = function
+    | [] -> base
+    | "--base" :: b :: rest ->
+        if base <> None then usage ("duplicate --base in worktree " ^ label);
+        loop (Some b) rest
+    | [ "--base" ] -> usage "--base needs a ref value"
+    | other :: _ -> usage ("unexpected argument in worktree " ^ label ^ ": " ^ other) in
+  loop None args
+
+let parse_map_release_flags args =
+  let rec loop slug force = function
+    | [] ->
+        (match slug with Some s -> (s, force) | None -> usage "worktree release --map needs one slug")
+    | "--map" :: s :: rest ->
+        if slug <> None then usage "duplicate --map";
+        loop (Some s) force rest
+    | [ "--map" ] -> usage "--map needs one slug"
+    | "--force" :: rest -> loop slug true rest
+    | other :: _ -> usage ("unexpected argument in worktree release --map: " ^ other) in
+  loop None false args
+
 let run = function
-  | "prepare" :: "--quest" :: [quest] -> do_prepare_quest quest
+  | "prepare" :: "--quest" :: quest :: rest ->
+      let base = parse_opt_base_flag ~label:"prepare --quest" rest in
+      do_prepare_quest ?base quest
+  | "prepare" :: "--quest" :: [] -> usage "worktree prepare --quest needs one quest slug"
+  | "prepare" :: "--map" :: slug :: rest ->
+      let base = parse_opt_base_flag ~label:"prepare --map" rest in
+      do_prepare_map ?base slug
+  | "prepare" :: "--map" :: [] -> usage "worktree prepare --map needs one map slug"
   | "prepare" :: "--draft" :: [slug] -> do_prepare_draft slug
   | "prepare" :: "--draft" :: _ -> usage "worktree prepare --draft needs one slug"
   | "release" :: "--quest" :: [quest] -> do_release_quest quest
+  | "release" :: rest when List.mem "--map" rest ->
+      let (slug, force) = parse_map_release_flags rest in
+      do_release_map slug force
   | "release" :: rest when List.mem "--draft" rest ->
       let (slug, force) = parse_draft_release_flags rest in
       do_release_draft slug force

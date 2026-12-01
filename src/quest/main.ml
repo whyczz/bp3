@@ -791,9 +791,11 @@ Example: bp3 q my-quest u node-1 handoff --commit abc123 --reason \"ready\"\n"
 let help_harness = "bp3 harness - machine-local desks:\n\
   bp3 harness desk <verb> ...   verbs: derive, create, inspect, remove, prepare, check, exit, release, land, list\n\
   bp3 harness desk prepare <quest> <node> --run <run-id> [--commit <sha>] [--path <dir>]\n\
-  bp3 harness desk prepare --quest <quest>\n\
+  bp3 harness desk prepare --quest <quest> [--base <ref>]\n\
+  bp3 harness desk prepare --map <slug> [--base <ref>]\n\
   bp3 harness desk prepare --draft <slug>\n\
   bp3 harness desk land --draft <slug> [--target <branch>]\n\
+  bp3 harness desk release --map <slug> [--force]\n\
   bp3 harness desk release --draft <slug> [--force]\n\
   bp3 harness desk list [--quest <quest>]\n\
 Example: bp3 harness desk prepare --quest my-quest\n"
@@ -1055,7 +1057,7 @@ let repo_config_warnings () =
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
 let usage_text =
-  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info [--format json|table] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
+  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info [--format json|table] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
 
 let drain_stdin_if_piped () =
   if not (try Unix.isatty Unix.stdin with _ -> false) then
@@ -1268,6 +1270,7 @@ let run argv =
   | "g" :: _ ->
       prerr_endline "bp3 g was renamed to bp3 q"; 2
   | "q" :: rest -> run_q rest
+  | "map" :: rest -> Gitx.resolve_git_root (); Quest_map_io.run rest
   | "n" :: _ -> usage "bp3 n is retired; use bp3 q <quest> n <node> r"
   | "e" :: _ -> usage "bp3 e is retired; use bp3 q <quest> n <node> e <edge>"
   | "init" :: rest -> Skills_io.run_install rest

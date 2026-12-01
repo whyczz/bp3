@@ -40,10 +40,12 @@ docs/quests/<quest>/     one folder per quest, flat, never moved
   runs/<id>/             tape.log (verbatim), notes.md (lessons)
 plans/<type>.yaml        goal_type plans (default: up to ten review rounds)
 src/quest/main.ml        the state engine (OCaml, yojson + unix)
+src/map/                 multi-quest Map engine (bp3_map: pure Quest_map + read-only Quest_map_io)
 src/warden/              two-layer deterministic Warden plug engine (bp3_warden)
 src/db/                  machine-local SQLite WAL store (bp3_db)
 src/repo/                machine-local git repo registry (bp3_repo)
 src/ticket/              cross-repo ticket queue (bp3_ticket)
+docs/maps/<slug>/        authored multi-quest map specs (map.json, version 1)
 docs/dossiers/           research records; they inform, never decide
 nodes/ inside each quest folder: one record per node, plus
   metrics.jsonl          GENERATED: grade and author cost samples (bp3 q <quest> metrics)
@@ -74,8 +76,11 @@ other repos point at it.
 ./bin/bp3 q <quest> n <node> brief [--desk <path>]   # the grader's cold brief, rendered from the bound commit (GRADING.md)
 ./bin/bp3 q <quest> metrics scrape|r   # collect, then read, what grades and author cycles cost
 ./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic plug audit (read-only)
+./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (read-only)
 ./bin/bp3 release (<quest> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land
+./bin/bp3 harness desk prepare --map <slug> [--base <ref>]                          # isolated map/<slug> integration desk
+./bin/bp3 harness desk prepare --quest <quest> [--base <ref>]                       # isolated quest/<quest> desk (optionally branched off map/<slug>)
 ./bin/bp3 db info [--format json|table]                                             # machine-local SQLite control plane status
 ./bin/bp3 repo add|list|remove [...]                                                # local repo registry (auto-registered on bp3 init)
 ./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss [...]                     # cross-repo ticket queue

@@ -96,8 +96,10 @@ has "$out" json; has "$out" table; has "$out" tree
 out=$(_bp3_candidates q toy-drive "")
 has "$out" r; has "$out" u
 out=$(_bp3_candidates "")
-has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
+has "$out" map; has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
 lacks "$out" n; lacks "$out" e
+out=$(_bp3_candidates map "")
+for v in list ls r read diagram check wave; do has "$out" "$v"; done
 out=$(_bp3_candidates db "")
 has "$out" info
 out=$(_bp3_candidates repo "")
@@ -146,7 +148,9 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q toy-drive r parser-fix "--f")
   has "$out" --format
   out=$(zcand "")
-  has "$out" db; has "$out" repo; has "$out" ticket
+  has "$out" map; has "$out" db; has "$out" repo; has "$out" ticket
+  out=$(zcand map "")
+  for v in list ls r read diagram check wave; do has "$out" "$v"; done
   out=$(zcand ticket "")
   for v in add list read claim unclaim "done" dismiss; do has "$out" "$v"; done
   out=$(zcand harness desk "")
