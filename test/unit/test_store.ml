@@ -554,13 +554,15 @@ let case_node_kind_roundtrip_and_legal_edges _ =
       assert_equal ~msg:s (Some k) (Store.node_kind_of_string s);
       assert_equal ~printer:Fun.id s (Store.node_kind_to_string k))
     [ ("code", Store.Code); ("direct", Store.Direct); ("research", Store.Research);
-      ("explore", Store.Explore); ("human-gate", Store.Human_gate) ];
+      ("explore", Store.Explore); ("human-gate", Store.Human_gate); ("human-actor", Store.Human_actor) ];
   assert_equal None (Store.node_kind_of_string "spike");
   assert_equal [ "approve"; "block"; "delete" ] (Store.legal_edges_for Store.Human_gate "todo");
+  assert_equal [ "approve"; "block"; "delete" ] (Store.legal_edges_for Store.Human_actor "todo");
   assert_equal [ "iterate"; "handoff"; "block"; "delete" ] (Store.legal_edges_for Store.Explore "todo");
   assert_equal [ "handoff"; "block"; "delete" ] (Store.legal_edges_for Store.Research "todo");
   assert_equal [ "handoff"; "block"; "delete" ] (Store.legal_edges_for Store.Direct "todo");
-  assert_equal [] (Store.legal_edges_for Store.Human_gate "landed")
+  assert_equal [] (Store.legal_edges_for Store.Human_gate "landed");
+  assert_equal [] (Store.legal_edges_for Store.Human_actor "landed")
 
 let case_decider_of_string_maps_human_and_yolo_and_defaults_agent _ =
   assert_equal Store.Human (Store.decider_of_string (Some "human"));

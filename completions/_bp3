@@ -9,7 +9,7 @@ _bp3_quest_verbs=(c r d create read delete)
 _bp3_node_verbs=(c r u d create read update delete dep diagram n)
 _bp3_format_values=(json table tree)
 _bp3_verdict_values=(ship needs_fix pass fail)
-_bp3_kind_values=(code direct research explore human-gate)
+_bp3_kind_values=(code direct research explore human-gate human-actor)
 _bp3_outcome_values=(hit missed inconclusive)
 
 _bp3_filter() {

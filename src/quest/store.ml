@@ -84,7 +84,7 @@ let rec version_cmp a b =
 let version_major v = match parse_version v with m :: _ -> m | [] -> 0
 
 (* ---------- node kinds & plans ---------- *)
-type node_kind = Code | Direct | Research | Explore | Human_gate
+type node_kind = Code | Direct | Research | Explore | Human_gate | Human_actor
 
 let node_kind_of_string = function
   | "code" -> Some Code
@@ -92,6 +92,7 @@ let node_kind_of_string = function
   | "research" -> Some Research
   | "explore" -> Some Explore
   | "human-gate" -> Some Human_gate
+  | "human-actor" -> Some Human_actor
   | _ -> None
 
 let node_kind_to_string = function
@@ -100,6 +101,7 @@ let node_kind_to_string = function
   | Research -> "research"
   | Explore -> "explore"
   | Human_gate -> "human-gate"
+  | Human_actor -> "human-actor"
 
 type knobs = { max_cycles : int; grade_required : bool; verify_required : bool; auto_land : bool }
 
@@ -458,7 +460,7 @@ let legal_edges_for kind st =
   | "blocked" -> ["resume"; "delete"]
   | _ ->
       (match kind with
-       | Human_gate -> if st = "todo" then ["approve"; "block"; "delete"] else []
+       | Human_gate | Human_actor -> if st = "todo" then ["approve"; "block"; "delete"] else []
        | Explore -> if st = "todo" then ["iterate"; "handoff"; "block"; "delete"] else []
        | Direct | Research -> if st = "todo" then ["handoff"; "block"; "delete"] else []
        | Code ->
