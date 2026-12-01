@@ -26,7 +26,7 @@ Canonical specification for first-class multi-quest chains (**Maps**) in `bp3`, 
     "docs/CONCEPTS.md"
   ],
   "status": "active",
-  "shared_hotspots": [
+  "overlap_files": [
     "README.md",
     "docs/CONCEPTS.md",
     "house/cmd/predictor/cli.ml",
@@ -213,13 +213,13 @@ Canonical specification for first-class multi-quest chains (**Maps**) in `bp3`, 
 | Level | Field | Type | Required | Rule |
 |---|---|---|---|---|
 | Root | `version` | `int` | yes | Must be `1`. |
-| Root | `id` | `string` | yes | Valid bp3 slug (`Store.valid_slug`); MUST match enclosing folder name `docs/maps/<id>/map.json`. |
+| Root | `id` | `string` | yes | Valid bp3 slug (`Store.valid_slug`, rejecting `Store.reserved_slugs` and `bp3 map` verbs `list\|ls\|r\|read\|diagram\|check\|wave`); MUST match enclosing folder name `docs/maps/<id>/map.json`. |
 | Root | `title` | `string` | yes | Non-empty human title. |
 | Root | `tldr` | `string` | yes | Non-empty 1–2 line summary. |
 | Root | `context` | `string` | yes | Non-empty strategic context, invariants, and non-goals. |
 | Root | `refs` | `string[]` | no (default `[]`) | Repo-relative paths to dossiers, ADRs, or design docs. |
-| Root | `status` | `"active" \| "archived"` | yes | Map-level lifecycle only. `bp3 map r/diagram/check/wave` with no `<slug>` auto-selects the sole `"active"` map. |
-| Root | `shared_hotspots` | `string[]` | no (default `[]`) | Landing-time shared paths/globs excluded from same-wave `E_OWNS_OVERLAP`. |
+| Root | `status` | `"proposed" \| "active" \| "landed" \| "canceled"` | yes | Map-level lifecycle (exact `QUEST.md` vocabulary). `bp3 map r\|read\|diagram\|check\|wave` with no `<slug>` auto-selects the sole `"active"` map. Full `bp3 release --map <slug>` flips `"active"` -> `"landed"` (`--partial` keeps `"active"`; `"canceled"` retires an abandoned map). |
+| Root | `overlap_files` | `string[]` | no (default `[]`) | Landing-time shared paths/globs excluded from same-wave `E_OWNS_OVERLAP`. |
 | Root | `tracks` | `Track[]` | yes (non-empty) | Each track has unique valid-slug `id`, non-empty `title`, optional `context` (default `""`). |
 | Root | `quests` | `MapQuest[]` | yes | Ordered list of quest/icebox entries in the map. |
 | Quest | `slug` | `string` | yes | Valid bp3 slug, unique in `quests[]`. Matches `docs/quests/<slug>/` once framed. |
@@ -254,6 +254,7 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
 
 ### Wave & launch semantics
 
+- **Explicit `--branch <ref>`:** fails loud with `E_NOT_FOUND` (exit `2`) if `<ref>` does not exist in git; omitted auto-detects `refs/heads/map/<slug>` when present, else `null`.
 - **Satisfied dependencies:** `landed` (on `master`) and `landed_in_map` (merged onto `map/<map-slug>`) both satisfy downstream `depends_on`. `ready_to_promote` holds Wave N+1 until merged into `map/<map-slug>` or promoted onto `master`.
 - **`waves`:** Topological parallel layers over unfinished runnable quests (`active`, `ready_to_promote`, `proposed`, `planned`). Keeping `active` and `ready_to_promote` in Wave 1 ensures `E_OWNS_OVERLAP` protects running desks against newly starting siblings.
 - **`ready`:** Wave 1 quests whose status is `proposed` or `planned`.
@@ -266,12 +267,12 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
 
 ---
 
-## 4. Path glob overlap & `shared_hotspots`
+## 4. Path glob overlap & `overlap_files`
 
 - **Normalization:** Trim whitespace, strip leading `./`, turn trailing `/` into `/**` (`libs/ui/discord/` == `libs/ui/discord/**`).
 - **Wildcards:** `*` and `?` match within a single path segment (never cross `/`); `**` matches 0 or more whole path segments.
 - **Same-wave check (`E_OWNS_OVERLAP`):** For every wave `w` and every pair of distinct quests `(A, B)` in `w`, check every non-hotspot glob pair `(ga in A.owns, gb in B.owns)`. If any path can match both `ga` and `gb`, `bp3 map check` and `bp3 map wave` fail with exit `1`.
-- **Hotspot suppression:** A glob `g` is suppressed by `shared_hotspots` iff `g` equals a hotspot pattern (after normalization) OR `g` is a concrete path (no `*`/`?`) matched by a hotspot glob. Broad wildcards like `**` are never silently suppressed by a single-file hotspot.
+- **Hotspot suppression:** A glob `g` is suppressed by `overlap_files` iff `g` equals a hotspot pattern (after normalization) OR `g` is a concrete path (no `*`/`?`) matched by a hotspot glob. Broad wildcards like `**` are never silently suppressed by a single-file hotspot.
 
 ---
 
@@ -279,11 +280,12 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
 
 | Command | Purpose | Exits |
 |---|---|---|
-| `bp3 map list [--format json\|table]` | List all maps under `docs/maps/*/map.json` with counts | `0` ok, `2` usage |
-| `bp3 map r [<slug>] [--format json\|table]` | Live rollup (auto-selects sole `active` map if `<slug>` omitted) | `0` ok, `1` `E_INVALID_SPEC`, `2` usage / `E_NOT_FOUND` / `E_AMBIGUOUS_MAP` |
-| `bp3 map diagram [<slug>] [--format ascii\|mermaid\|json]` | Generated DAG diagram with tracks, live status, waves, icebox | `0` ok, `1` `E_INVALID_SPEC`, `2` usage / not-found / ambiguous |
-| `bp3 map check [<slug>] [--format json\|table]` | Validate spec, acyclicity, refs, icebox sync, same-wave `owns` overlap | `0` clean, `1` check errors, `2` usage / not-found / ambiguous |
-| `bp3 map wave [<slug>] [--format json\|table]` | Hard-gated Wave 1 launch plan (`launchable`, `manual_ready`, `in_flight`, `needs_framing`, `waiting_promotion`, `next_wave_preview`) | `0` check clean, `1` check errors (refuses launch), `2` usage / not-found / ambiguous |
+| `bp3 map list\|ls [--format json\|table]` | List all maps under `docs/maps/*/map.json` with counts | `0` ok, `2` usage |
+| `bp3 map r\|read [<slug>] [--branch <ref>] [--format json\|table]` | Live rollup (auto-selects sole `active` map if `<slug>` omitted) | `0` ok, `1` `E_INVALID_SPEC`, `2` usage / `E_NOT_FOUND` / `E_AMBIGUOUS_MAP` |
+| `bp3 map diagram [<slug>] [--branch <ref>] [--format ascii\|mermaid\|json]` | Generated DAG diagram with tracks, live status, waves, icebox | `0` ok, `1` `E_INVALID_SPEC`, `2` usage / not-found / ambiguous |
+| `bp3 map check [<slug>] [--branch <ref>] [--format json\|table]` | Validate spec, acyclicity, refs, icebox sync, same-wave `owns` overlap | `0` clean, `1` check errors, `2` usage / not-found / ambiguous |
+| `bp3 map wave [<slug>] [--branch <ref>] [--format json\|table]` | Hard-gated Wave 1 launch plan (`launchable`, `manual_ready`, `in_flight`, `needs_framing`, `waiting_promotion`, `landed_in_map`, `next_wave_preview`) | `0` check clean, `1` check errors (refuses launch), `2` usage / not-found / ambiguous |
+| `bp3 release --map <slug> [--partial] [--bump ...] [--dry-run] [--no-gh]` | Atomic CAS merge `map/<slug>` -> `master`, flip every `landed_in_map` quest's `QUEST.md` to `status: landed` + ledger `promote`, auto-compute max bump (`major > minor > patch > none`, default `minor`), tag, delete `map/<slug>` desk & branch | `0` ok, `1` `E_HUMAN_REQUIRED` / `E_MAP_INCOMPLETE` / `E_NOT_READY` / `E_MERGE_CONFLICT` / `E_VERIFY_FAILED`, `2` usage / not-found |
 
 ---
 
@@ -300,7 +302,7 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
    - Quest table rows -> `quests[]` (`slug` = folder under `docs/quests/`, `label` = `"0.1"`, `depends_on` = full quest slugs including already-landed prereqs like `2026-11-24-kalshi-demo-courier`).
    - Manual/hardware quests (e.g. `1.0 mini-remote-ops`) -> set `"manual": true`.
    - `Primary Owned Surface` column -> expand brace syntax (`libs/strategies/{position,perp}/`) into flat `owns[]` entries (`"libs/strategies/position/**"`, `"libs/strategies/perp/**"`).
-   - `Shared landing-time hotspots` note -> root `shared_hotspots[]`.
+   - `Shared landing-time hotspots` note -> root `overlap_files[]`.
    - `Frozen Backlog` table -> `quests[]` entries with `"icebox": ["docs/icebox/..."]` and `"trigger": "..."`.
 3. **Validate & inspect:**
    ```sh
@@ -321,5 +323,9 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
   - `bp3 harness desk prepare --quest <q1> --base map/<slug>` -> branch `quest/<q1>` at `~/.bp3/desks/<repo>/quests/<q1>/`
   - `bp3 harness desk prepare --quest <q2> --base map/<slug>` -> branch `quest/<q2>` at `~/.bp3/desks/<repo>/quests/<q2>/`
 - **Isolated ledger refs & grader desks:** Each quest's ledger lives on its own git refs (`bp3/quest/<q>`, `bp3/node/<q>/*`), and cold graders run in detached read-only worktrees bound to exact node commit SHAs.
-- **Wave-to-wave chaining onto `map/<slug>`:** After Wave `k` quests reach `goal_fin` and complete Stage A per-quest `/warden` (applying bounded `<= 2`-file fixes strictly inside each quest's `owns` surface), merge each finished `quest/<q>` serially into `map/<slug>` using `git merge --no-ff quest/<q>` (NEVER `rebase`, preserving every ledger-bound graded SHA), run `make check-full` on `map/<slug>`, and release the merged quest desks. Those quests now resolve as `landed_in_map`, unlocking Wave `k+1` to branch off the updated `map/<slug>`!
-- **Final promotion to `master` (owner gate, ONCE at the end):** After all waves finish on `map/<slug>`, Stage B runs **one unified E2E Map Warden** over `map/<slug>` vs `master` (`<= 3` deduplicated proposals). On owner go, promote `map/<slug>` onto `master` via `BP3_DECIDER=human bp3 release --commit <map_tip> --bump <minor|patch>` (or sequentially promote per-wave onto `master` if running without a `map/<slug>` branch).
+- **Human gates vs. human actors inside a wave:**
+  - `human-gate` (judgment/design choice): under `/induct-map-yolo`, per-quest subagents inherit `induct-quest-yolo` (`BP3_DECIDER=human-approved-llm-yolo`, logged in `LOG.md` & surfaced in Stage B `yolo_approvals`).
+  - `human-actor` (irreducible physical/AV/secret/money action): enforced by `bp3 q` (`E_HUMAN_REQUIRED` on `human-approved-llm-yolo`); strictly requires `BP3_DECIDER=human`. Under `/induct-map-yolo`, the quest pauses/parks cleanly at `todo` (never `e block` — Warden counts it as `planned_gates`, `0` `human_steer`) while independent wave siblings keep moving, and Stage B surfaces the owed action for the owner.
+- **One wave at a time onto `map/<slug>` (batch wave barrier):** `/induct-map` and `/induct-map-yolo` **always run one wave per invocation** (no `--all-waves` multi-wave loop in v1). After all quests in the current wave finish (or park on block) and complete Stage A per-quest `/warden` (applying bounded `<= 2`-file fixes strictly inside each quest's `owns` surface under yolo), merge each finished `quest/<q>` serially into `map/<slug>` using `git merge --no-ff quest/<q>` (NEVER `rebase`, preserving every ledger-bound graded SHA), run `make check-full` once on `map/<slug>`, release merged quest desks, and stop with Stage B **E2E Wave Warden** for the human. Those quests now resolve as `landed_in_map`, so re-invoking `/induct` or `/induct-yolo` launches the next wave off the updated `map/<slug>` (inheriting any approved Warden fixes). Dynamic quest-by-quest relaxing without a wave barrier is frozen in `docs/icebox/2026-11-30-dynamic-map-relaxing.md`.
+- **Final promotion to `master` (owner gate, ONCE at the end):** After all waves finish on `map/<slug>`, Stage B runs **one unified E2E Map Warden** over `map/<slug>` vs `master` (`<= 3` deduplicated proposals). On owner go, promote the whole map atomically via `BP3_DECIDER=human bp3 release --map <slug> [--bump <minor|patch>]`: CAS-merges `map/<slug>` onto `master`, flips every `landed_in_map` quest's `QUEST.md` to `status: landed` and records its ledger `promote` edge, tags the release, and deletes the `map/<slug>` desk and branch.
+- **Partial failure inside a wave:** If one quest blocks, park its track and keep independent tracks moving — merge finished siblings into `map/<slug>`, continue unblocked tracks, and surface the blocked quest + its `starved` dependents in Stage B E2E Map Warden.
