@@ -31,6 +31,7 @@ let runs_desks_subdir = "runs"
 let desks_meta_subdir = ".meta"
 let context_file = ".bp3-context.json"
 let manifest_file = "backpack.toml"
+let scratchpad_subdir = "scratchpad"
 
 (* ---------- refs ---------- *)
 (* Storage branches live under refs/heads/bp3/<kind>/; work
@@ -111,6 +112,15 @@ let run_desk_dir repo_dir quest node run_id =
 
 let desks_meta_dir repo_dir =
   join_path repo_dir desks_meta_subdir
+
+let scratchpad_dir common_dir =
+  join_path (join_path common_dir "bp3") scratchpad_subdir
+
+let scratchpad_file common_dir quest =
+  join_path (scratchpad_dir common_dir) (quest ^ ".jsonl")
+
+let scratchpad_lock_file common_dir quest =
+  scratchpad_file common_dir quest ^ ".lock"
 
 (* Ordered ancestor directories strictly below [stop_at] from the parent
    of [path] upward. Never includes [stop_at] itself, "/", or anything

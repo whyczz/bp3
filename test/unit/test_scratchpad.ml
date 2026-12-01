@@ -1,0 +1,186 @@
+(* Unit & QCheck2 tests for Scratchpad & Scratchpad_io
+   (2026-11-30-quest-scratchpad core.1, Ticket #13). *)
+open OUnit2
+
+let mk ?(id = "sp-1") ?(ts = "2026-12-01T00:00:00Z") ?(node = "") ?(author = "agy:s1")
+    ?(kind = Scratchpad.Fact) ?key ?(refs = []) ?(active = true) ?resolved_at ?resolution ?resolves_id body =
+  { Scratchpad.id; ts; node; author; kind; key; body; refs; active;
+    resolved_at; resolution; resolves_id }
+
+let case_kind_codec_and_jsonl_roundtrip _ =
+  List.iter (fun s ->
+      match Scratchpad.kind_of_string s with
+      | Some k -> assert_equal ~printer:Fun.id s (Scratchpad.kind_to_string k)
+      | None -> assert_failure ("expected valid kind: " ^ s))
+    Scratchpad.valid_kinds;
+  assert_equal None (Scratchpad.kind_of_string "bogus");
+  let entries = [
+    mk ~id:"sp-1" ~node:"node-a-1" ~kind:Scratchpad.Gotcha ~key:"k1" ~refs:[ "src/a.ml"; "src/b.ml" ] "gotcha 1";
+    mk ~id:"sp-2" ~kind:Scratchpad.Handoff "handoff note";
+    mk ~id:"sp-3" ~kind:Scratchpad.Decision ~key:"k2" ~active:false
+      ~resolved_at:"2026-12-01T01:00:00Z" ~resolution:"settled" "decided";
+  ] in
+  let text = String.concat "" (List.map Scratchpad.serialize_line entries) in
+  assert_equal entries (Scratchpad.parse_jsonl text);
+  (* Malformed lines, blank lines, unknown kinds, missing body are skipped cleanly *)
+  let messy =
+    "\n  \nnot json\n{\"id\":\"sp-9\",\"kind\":\"bogus\",\"body\":\"x\"}\n{\"id\":\"sp-10\",\"kind\":\"fact\",\"body\":\"\"}\n"
+    ^ text ^ "{truncated" in
+  assert_equal entries (Scratchpad.parse_jsonl messy)
+
+let case_fold_upsert_resolve_reopen_and_unkeyed_id _ =
+  let e1 = mk ~id:"sp-1" ~node:"node-a-1" ~kind:Scratchpad.Gotcha ~key:"k1" ~refs:[ "src/a.ml" ] "v1" in
+  let e2 = mk ~id:"sp-2" ~node:"node-a-1" ~kind:Scratchpad.Gotcha ~key:"k1" ~refs:[ "src/a.ml" ] "v2" in
+  let e3 = mk ~id:"sp-3" ~node:"node-b-1" ~kind:Scratchpad.Fact "f1" in
+  let raw = [ e1; e2; e3 ] in
+  let f1 = Scratchpad.fold raw in
+  assert_equal ~printer:(fun xs -> String.concat "," xs) [ "sp-2"; "sp-3" ]
+    (List.map (fun (e : Scratchpad.entry) -> e.id) f1);
+  assert_equal ~printer:Fun.id "v2" (List.hd f1).body;
+  (* Resolve keyed entry k1 *)
+  let e4 = match Scratchpad.resolve_target ~entries:raw ~key:(Some "k1") ~id:None
+      ~ts:"2026-12-01T02:00:00Z" ~author:"agy:s1" ~reason:(Some "fixed") with
+    | Ok e -> e
+    | Error m -> assert_failure m in
+  assert_equal ~printer:Fun.id "sp-4" e4.id;
+  assert_bool "resolved active=false" (not e4.active);
+  assert_equal ~printer:Fun.id "v2" e4.body;
+  assert_equal (Some "fixed") e4.resolution;
+  assert_equal None e4.resolves_id;
+  let raw2 = raw @ [ e4 ] in
+  let f2 = Scratchpad.fold raw2 in
+  assert_equal ~printer:(fun xs -> String.concat "," xs) [ "sp-4"; "sp-3" ]
+    (List.map (fun (e : Scratchpad.entry) -> e.id) f2);
+  assert_equal ~printer:string_of_int 0 (List.length (Scratchpad.active_gotchas raw2));
+  assert_equal ~printer:string_of_int 1 (List.length (Scratchpad.filter ~active:true f2));
+  (* Re-open k1 with a new add *)
+  let e5 = mk ~id:"sp-5" ~node:"node-a-1" ~kind:Scratchpad.Gotcha ~key:"k1" "v3 reopened" in
+  let raw3 = raw2 @ [ e5 ] in
+  assert_equal ~printer:string_of_int 1 (List.length (Scratchpad.active_gotchas raw3));
+  assert_equal ~printer:Fun.id "v3 reopened" (List.hd (Scratchpad.active_gotchas raw3)).body;
+  (* Resolve unkeyed entry sp-3 by --id *)
+  let e6 = match Scratchpad.resolve_target ~entries:raw3 ~key:None ~id:(Some "sp-3")
+      ~ts:"2026-12-01T03:00:00Z" ~author:"agy:s1" ~reason:(Some "done") with
+    | Ok e -> e
+    | Error m -> assert_failure m in
+  assert_equal (Some "sp-3") e6.resolves_id;
+  assert_bool "sp-3 resolved active=false" (not e6.active);
+  let f4 = Scratchpad.fold (raw3 @ [ e6 ]) in
+  assert_equal ~printer:string_of_int 2 (List.length f4);
+  assert_equal ~printer:string_of_int 1 (List.length (Scratchpad.filter ~active:true f4));
+  (* Missing target fails *)
+  (match Scratchpad.resolve_target ~entries:raw3 ~key:(Some "missing") ~id:None
+      ~ts:"2026-12-01T03:00:00Z" ~author:"a" ~reason:None with
+   | Error _ -> ()
+   | Ok _ -> assert_failure "expected missing key error")
+
+let case_filters_json_parse_and_renderers _ =
+  let entries = [
+    mk ~id:"sp-1" ~node:"node-a-1" ~kind:Scratchpad.Gotcha ~key:"g1" ~refs:[ "src/x.ml" ] "watch out";
+    mk ~id:"sp-2" ~node:"node-b-1" ~kind:Scratchpad.Todo ~active:false ~resolution:"shipped" "todo item";
+  ] in
+  assert_equal ~printer:string_of_int 1
+    (List.length (Scratchpad.filter ~node:"node-a-1" entries));
+  assert_equal ~printer:string_of_int 1
+    (List.length (Scratchpad.filter ~kind:Scratchpad.Todo entries));
+  let j = Scratchpad.read_to_json ~quest:"q-demo" ~entries in
+  let open Yojson.Safe.Util in
+  assert_bool "ok" (to_bool (member "ok" j));
+  assert_equal ~printer:string_of_int 2 (to_int (member "count" j));
+  assert_equal ~printer:string_of_int 1 (to_int (member "active_count" j));
+  let md = Scratchpad.read_to_md ~quest:"q-demo" ~entries in
+  assert_bool "md has header" (Tx.contains md "# Scratchpad: q-demo");
+  assert_bool "md has gotcha" (Tx.contains md "**[gotcha]**");
+  assert_bool "md has refs" (Tx.contains md "src/x.ml");
+  assert_bool "md has resolution" (Tx.contains md "resolution: shipped");
+  let empty_md = Scratchpad.read_to_md ~quest:"q-demo" ~entries:[] in
+  assert_bool "empty md message" (Tx.contains empty_md "No scratchpad entries.");
+  (* parse_add_json *)
+  (match Scratchpad.parse_add_json {|{"kind":"handoff","node":"node-a-1","key":"h1","body":"next","refs":["Makefile"]}|} with
+   | Ok s ->
+       assert_equal Scratchpad.Handoff s.as_kind;
+       assert_equal ~printer:Fun.id "node-a-1" s.as_node;
+       assert_equal (Some "h1") s.as_key;
+       assert_equal ~printer:Fun.id "next" s.as_body;
+       assert_equal [ "Makefile" ] s.as_refs
+   | Error m -> assert_failure m);
+  assert_bool "missing body rejected" (Result.is_error (Scratchpad.parse_add_json {|{"kind":"fact"}|}));
+  assert_bool "bad kind rejected" (Result.is_error (Scratchpad.parse_add_json {|{"kind":"nope","body":"x"}|}));
+  assert_bool "bad json rejected" (Result.is_error (Scratchpad.parse_add_json "{not json"));
+  assert_bool "non-object rejected" (Result.is_error (Scratchpad.parse_add_json "[1,2]"))
+
+let case_scratchpad_io_locked_lifecycle_and_slug_guard _ =
+  let base = Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "bp3-sp-test-%d-%d" (Unix.getpid ()) (Random.int 1_000_000)) in
+  Unix.mkdir base 0o755;
+  let cleanup () =
+    let rec rm p =
+      if Sys.file_exists p then
+        if Sys.is_directory p then begin
+          Array.iter (fun n -> rm (Filename.concat p n)) (Sys.readdir p);
+          Unix.rmdir p
+        end else Unix.unlink p in
+    (try rm base with _ -> ()) in
+  Fun.protect ~finally:cleanup (fun () ->
+      (* Invalid slug rejected before touching disk *)
+      assert_bool "traversal slug rejected" (Result.is_error (Scratchpad_io.path_for_in ~common_dir:base "../evil"));
+      assert_bool "uppercase slug rejected" (Result.is_error (Scratchpad_io.path_for_in ~common_dir:base "Bad_Slug"));
+      (* Read on absent quest stays strictly read-only (no dir created) *)
+      (match Scratchpad_io.read_folded_in ~common_dir:base "q-demo" with
+       | Ok [] -> ()
+       | _ -> assert_failure "expected empty read");
+      assert_bool "read creates no bp3 dir" (not (Sys.file_exists (Filename.concat base "bp3")));
+      (* Add + upsert + resolve under fixed clock *)
+      Clock.with_fixed 1_796_100_000. (fun () ->
+          let e1 = match Scratchpad_io.add_in ~common_dir:base ~quest:"q-demo" ~node:"node-a-1"
+              ~author:"agy:test" ~kind:Scratchpad.Gotcha ~key:(Some "mac") ~body:"first" ~refs:[ "a.ml" ] with
+            | Ok e -> e
+            | Error _ -> assert_failure "add e1 failed" in
+          assert_equal ~printer:Fun.id "sp-1" e1.id;
+          let e2 = match Scratchpad_io.add_in ~common_dir:base ~quest:"q-demo" ~node:"node-a-1"
+              ~author:"agy:test" ~kind:Scratchpad.Gotcha ~key:(Some "mac") ~body:"second" ~refs:[ "a.ml" ] with
+            | Ok e -> e
+            | Error _ -> assert_failure "add e2 failed" in
+          assert_equal ~printer:Fun.id "sp-2" e2.id;
+          let folded = Result.get_ok (Scratchpad_io.read_folded_in ~common_dir:base "q-demo") in
+          assert_equal ~printer:string_of_int 1 (List.length folded);
+          assert_equal ~printer:Fun.id "second" (List.hd folded).body;
+          (match Scratchpad_io.resolve_in ~common_dir:base ~quest:"q-demo" ~key:(Some "mac") ~id:None
+              ~author:"agy:test" ~reason:(Some "resolved") with
+           | Ok r -> assert_equal ~printer:Fun.id "sp-3" r.id; assert_bool "inactive" (not r.active)
+           | Error _ -> assert_failure "resolve failed");
+          (match Scratchpad_io.resolve_in ~common_dir:base ~quest:"q-demo" ~key:(Some "nope") ~id:None
+              ~author:"agy:test" ~reason:None with
+           | Error (`Not_found _) -> ()
+           | _ -> assert_failure "expected Not_found")))
+
+let law_fold_idempotent_unique_keys_and_jsonl_roundtrip =
+  let open QCheck2.Gen in
+  let gen_kind = oneof_list [ Scratchpad.Fact; Gotcha; Handoff; Todo; Decision ] in
+  let gen_key = oneof_list [ None; None; Some "k1"; Some "k2"; Some "k3" ] in
+  let gen_item = triple gen_kind gen_key (pair bool (int_range 1 99)) in
+  QCheck2.Test.make ~count:250 ~name:"law_fold_idempotent_unique_keys_and_jsonl_roundtrip"
+    (list_size (int_range 0 20) gen_item)
+    (fun items ->
+      let entries = List.mapi (fun idx (kind, key, (active, n)) ->
+          mk ~id:(Printf.sprintf "sp-%d" (idx + 1)) ~kind ?key ~active
+            (Printf.sprintf "body-%d" n)) items in
+      let text = String.concat "" (List.map Scratchpad.serialize_line entries) in
+      let rt_ok = Scratchpad.parse_jsonl text = entries in
+      let folded = Scratchpad.fold entries in
+      let idem_ok = Scratchpad.fold folded = folded in
+      let keys = List.filter_map (fun (e : Scratchpad.entry) -> e.key) folded in
+      let unique_keys_ok = List.length keys = List.length (List.sort_uniq String.compare keys) in
+      let gotchas = Scratchpad.active_gotchas entries in
+      let gotchas_ok = List.for_all (fun (e : Scratchpad.entry) -> e.active && e.kind = Scratchpad.Gotcha) gotchas in
+      rt_ok && idem_ok && unique_keys_ok && gotchas_ok)
+
+let () =
+  run_test_tt_main
+    ("scratchpad" >::: [
+       "case_kind_codec_and_jsonl_roundtrip" >:: case_kind_codec_and_jsonl_roundtrip;
+       "case_fold_upsert_resolve_reopen_and_unkeyed_id" >:: case_fold_upsert_resolve_reopen_and_unkeyed_id;
+       "case_filters_json_parse_and_renderers" >:: case_filters_json_parse_and_renderers;
+       "case_scratchpad_io_locked_lifecycle_and_slug_guard" >:: case_scratchpad_io_locked_lifecycle_and_slug_guard;
+       QCheck_ounit.to_ounit2_test law_fold_idempotent_unique_keys_and_jsonl_roundtrip;
+     ])

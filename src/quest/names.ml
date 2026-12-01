@@ -47,13 +47,14 @@ let verb_land = "land"
 let verb_prune = "prune"
 let verb_human_log = "human-log"
 let verb_query = "query"
+let verb_scratchpad = "scratchpad"
 
 let all_verbs =
   [ verb_c; verb_create; verb_r; verb_read; verb_u; verb_update;
     verb_d; verb_delete; verb_dep; verb_diagram; verb_metrics;
     verb_brief; verb_desk; verb_derive; verb_inspect; verb_remove;
     verb_prepare; verb_check; verb_exit; verb_list; verb_land; verb_prune;
-    verb_human_log; verb_query ]
+    verb_human_log; verb_query; verb_scratchpad ]
 
 (* ---------- edges ---------- *)
 let edge_handoff = "handoff"
@@ -133,6 +134,7 @@ let e_bump_missing = "E_BUMP_MISSING"
 let e_merge_conflict = "E_MERGE_CONFLICT"
 let e_verify_failed = "E_VERIFY_FAILED"
 let e_invalid_config = "E_INVALID_CONFIG"
+let e_io = "E_IO"
 
 (* ---------- warning codes ---------- *)
 let w_no_repo_config = "W_NO_REPO_CONFIG"
