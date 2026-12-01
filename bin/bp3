@@ -4,16 +4,20 @@
 # this stub stays tracked in the bp3 repo so ./bin/bp3 runs _build/ and
 # hooks still fail open before `dune build`.
 set -euo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 gb="${BP3_Q_BIN:-$root/_build/default/src/quest/main.exe}"
 
 exec_bin() {
-  local bin="$1"; shift
+  local bin="$1" target; shift
   case "${1:-}" in
     db|repo|ticket|init|skills|-h|--help|--version)
       BP3_SELF_ROOT="$root" exec "$bin" "$@" ;;
     *)
-      BP3_SELF_ROOT="$root" BP3_ROOT="${BP3_ROOT:-$root}" exec "$bin" "$@" ;;
+      target="${BP3_ROOT:-}"
+      if [[ -z $target ]]; then
+        if [[ -e $root/.git ]] && target=$(git rev-parse --show-toplevel 2>/dev/null); then :; else target="$root"; fi
+      fi
+      BP3_SELF_ROOT="$root" BP3_ROOT="$target" exec "$bin" "$@" ;;
   esac
 }
 
