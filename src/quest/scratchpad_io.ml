@@ -59,13 +59,22 @@ let write_all fd s =
   let len = Bytes.length b in
   let rec go off =
     if off < len then
-      let n = Unix.write fd b off (len - off) in
-      go (off + n) in
+      match Unix.write fd b off (len - off) with
+      | n -> go (off + n)
+      | exception Unix.Unix_error (Unix.EINTR, _, _) -> go off in
   go 0
+
+let rec lockf_retry fd cmd len =
+  try Unix.lockf fd cmd len
+  with Unix.Unix_error (Unix.EINTR, _, _) -> lockf_retry fd cmd len
 
 let append_line path line =
   let fd = Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND ] 0o644 in
   Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> write_all fd line)
+
+let prefix_for_append = function
+  | Some text when text <> "" && text.[String.length text - 1] <> '\n' -> "\n"
+  | _ -> ""
 
 let with_lock ~common_dir quest f =
   match path_for_in ~common_dir quest, lock_path_for_in ~common_dir quest with
@@ -76,12 +85,17 @@ let with_lock ~common_dir quest f =
         let fd = Unix.openfile lock_path [ Unix.O_CREAT; Unix.O_RDWR ] 0o644 in
         Fun.protect
           ~finally:(fun () ->
-            (try Unix.lockf fd Unix.F_ULOCK 0 with _ -> ());
+            (try lockf_retry fd Unix.F_ULOCK 0 with _ -> ());
             Unix.close fd)
           (fun () ->
-            Unix.lockf fd Unix.F_LOCK 0;
+            lockf_retry fd Unix.F_LOCK 0;
             f data_path)
       with exn -> Error (`Io (Printexc.to_string exn))
+
+let clean_refs refs =
+  List.filter_map (fun r ->
+      let t = String.trim r in
+      if t = "" then None else Some t) refs
 
 let add_in ~common_dir ~quest ~node ~author ~kind ~key ~body ~refs =
   let body = String.trim body in
@@ -89,9 +103,11 @@ let add_in ~common_dir ~quest ~node ~author ~kind ~key ~body ~refs =
   else
     let key = match key with Some k when String.trim k <> "" -> Some (String.trim k) | _ -> None in
     let node = Scratchpad.norm_node node in
+    let refs = clean_refs refs in
     with_lock ~common_dir quest (fun data_path ->
+        let raw_opt = read_file_strict_opt data_path in
         let existing =
-          match read_file_strict_opt data_path with
+          match raw_opt with
           | None -> []
           | Some text -> Scratchpad.parse_jsonl text in
         let entry = {
@@ -108,24 +124,33 @@ let add_in ~common_dir ~quest ~node ~author ~kind ~key ~body ~refs =
           resolution = None;
           resolves_id = None;
         } in
-        append_line data_path (Scratchpad.serialize_line entry);
+        append_line data_path (prefix_for_append raw_opt ^ Scratchpad.serialize_line entry);
         Ok entry)
 
+let trim_target_opt = function
+  | None -> Ok None
+  | Some s ->
+      let t = String.trim s in
+      if t = "" then Error (`Usage "resolve target must be non-empty")
+      else Ok (Some t)
+
 let resolve_in ~common_dir ~quest ~key ~id ~author ~reason =
-  match key, id with
-  | None, None -> Error (`Usage "resolve requires --key <k> or --id <id>")
-  | Some _, Some _ -> Error (`Usage "pass either --key or --id, not both")
-  | _ ->
+  match trim_target_opt key, trim_target_opt id with
+  | Error _ as e, _ | _, (Error _ as e) -> e
+  | Ok None, Ok None -> Error (`Usage "resolve requires --key <k> or --id <id>")
+  | Ok (Some _), Ok (Some _) -> Error (`Usage "pass either --key or --id, not both")
+  | Ok key, Ok id ->
       with_lock ~common_dir quest (fun data_path ->
+          let raw_opt = read_file_strict_opt data_path in
           let existing =
-            match read_file_strict_opt data_path with
+            match raw_opt with
             | None -> []
             | Some text -> Scratchpad.parse_jsonl text in
           match Scratchpad.resolve_target ~entries:existing ~key ~id
                   ~ts:(Gitx.now_ts ()) ~author ~reason with
           | Error msg -> Error (`Not_found msg)
           | Ok entry ->
-              append_line data_path (Scratchpad.serialize_line entry);
+              append_line data_path (prefix_for_append raw_opt ^ Scratchpad.serialize_line entry);
               Ok entry)
 
 (* ---------- repo-rooted wrappers ---------- *)
