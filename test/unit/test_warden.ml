@@ -34,9 +34,10 @@ let clean_node ?(node = "n1") ?(kind = "code") ?(state = "landed") ?(entries = c
     ne_entries = entries; ne_samples = samples }
 
 let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
-    ?(post_land = []) ?(traces = []) () =
+    ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) () =
   { Warden.qe_quest = quest; qe_nodes = nodes; qe_open_desks = desks;
-    qe_post_land_commits = post_land; qe_traces = traces }
+    qe_post_land_commits = post_land; qe_traces = traces;
+    qe_scratchpad_gotchas = scratchpad_gotchas }
 
 let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
     ?(grade_wall_s = 300.) ?(human_turns_count = 0) quests =
@@ -583,10 +584,50 @@ let case_session_turn_floor_and_filter_keep_earlier_mentions _ =
   assert_equal ~printer:string_of_int 4
     (List.length (Warden.filter_turns_from_floor ~min_ts:None turns))
 
+let case_scratchpad_gotchas_surfaced_read_only _ =
+  let mk_sp id kind ?key active body =
+    { Scratchpad.id; ts = "2026-12-01T00:00:00Z"; node = "node-a-1"; author = "agy:s1";
+      kind; key; body; refs = [ "src/quest/hooks.ml" ]; active;
+      resolved_at = None; resolution = None; resolves_id = None } in
+  let sp = [
+    mk_sp "sp-1" Scratchpad.Gotcha ~key:"mac-sym" true "use canon_path_deep";
+    mk_sp "sp-2" Scratchpad.Gotcha ~key:"old-g" false "already fixed";
+    mk_sp "sp-3" Scratchpad.Fact true "just a fact";
+  ] in
+  let ev = mk_ev [ mk_quest ~quest:"q-sp" ~scratchpad_gotchas:sp () ] in
+  let fs = Warden.run ev in
+  assert_equal ~printer:string_of_int 0 (List.length fs);
+  let j = Warden.to_json ev fs in
+  let open Yojson.Safe.Util in
+  assert_equal ~printer:string_of_int 0 (to_int (member "counts" j |> member "total"));
+  let gs = to_list (member "scratchpad_gotchas" j) in
+  assert_equal ~printer:string_of_int 1 (List.length gs);
+  let g0 = List.hd gs in
+  assert_equal ~printer:Fun.id "q-sp" (to_string (member "quest" g0));
+  assert_equal ~printer:Fun.id "sp-1" (to_string (member "id" g0));
+  assert_equal ~printer:Fun.id "mac-sym" (to_string (member "key" g0));
+  assert_equal ~printer:Fun.id "use canon_path_deep" (to_string (member "body" g0));
+  let tbl = Warden.to_table ev fs in
+  assert_bool "table mentions 1 open gotcha" (Tx.contains tbl "(1 open gotcha)");
+  let ev2 = mk_ev [ mk_quest ~quest:"q-sp2"
+      ~scratchpad_gotchas:[
+        mk_sp "sp-1" Scratchpad.Gotcha true "g1";
+        mk_sp "sp-2" Scratchpad.Gotcha true "g2";
+      ] () ] in
+  let tbl2 = Warden.to_table ev2 [ {
+      Warden.rule = "cycle_outlier"; layer = Warden.Git; severity = Warden.Major;
+      quest = "q-sp2"; node = "n1"; cycle = 2; observed = "2"; threshold = "1";
+      evidence_ref = "ledger"; summary = "d" } ] in
+  assert_bool "non-empty findings table mentions plural open gotchas"
+    (Tx.contains tbl2 "(2 open gotchas)");
+  let empty_tbl = Warden.to_table (mk_ev [ mk_quest ~quest:"q-clean" () ]) [] in
+  assert_bool "0 gotchas emits no gotcha suffix" (not (Tx.contains empty_tbl "gotcha"))
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
     "case_session_turn_floor_and_filter_keep_earlier_mentions" >:: case_session_turn_floor_and_filter_keep_earlier_mentions;
+    "case_scratchpad_gotchas_surfaced_read_only" >:: case_scratchpad_gotchas_surfaced_read_only;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
     "case_plug_missing_repo_config" >:: case_plug_missing_repo_config;
     "case_plug_2_cycle_outlier" >:: case_plug_2_cycle_outlier;

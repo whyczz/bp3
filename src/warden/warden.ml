@@ -70,6 +70,7 @@ type quest_evidence = {
   qe_open_desks : desk_info list;
   qe_post_land_commits : post_land_commit list;
   qe_traces : Tx.joined_trace list;
+  qe_scratchpad_gotchas : Scratchpad.entry list;
 }
 
 type evidence = {
@@ -649,11 +650,32 @@ let planned_gate_to_json pg =
     ("reason", `String pg.pg_reason);
   ]
 
+(* Read-only active scratchpad gotchas surfaced alongside planned_gates
+   without inflating findings/counts (quest-scratchpad warden.1, Ticket #13). *)
+let scratchpad_gotchas_of ev =
+  List.concat_map (fun qe ->
+      qe.qe_scratchpad_gotchas
+      |> List.filter (fun (e : Scratchpad.entry) -> e.active && e.kind = Scratchpad.Gotcha)
+      |> List.map (fun e -> (qe.qe_quest, e))) ev.ev_quests
+
+let scratchpad_gotcha_to_json (quest, (e : Scratchpad.entry)) =
+  `Assoc [
+    ("quest", `String quest);
+    ("id", `String e.id);
+    ("node", `String e.node);
+    ("key", Scratchpad.opt_str_json e.key);
+    ("ts", `String e.ts);
+    ("author", `String e.author);
+    ("body", `String e.body);
+    ("refs", `List (List.map (fun r -> `String r) e.refs));
+  ]
+
 let to_json ev findings =
   let warnings_field =
     if ev.ev_has_repo_config then []
     else [ ("warnings", `List [ Backpack.warning_no_repo_config () ]) ] in
   let gates = planned_gates_of ev in
+  let gotchas = scratchpad_gotchas_of ev in
   let quest_names =
     if ev.ev_scope = "session" then []
     else List.map (fun q -> `String q.qe_quest) ev.ev_quests in
@@ -663,6 +685,7 @@ let to_json ev findings =
     ("quests", `List quest_names);
     ("sessions_scanned", `Int (sessions_scanned ev));
     ("planned_gates", `List (List.map planned_gate_to_json gates));
+    ("scratchpad_gotchas", `List (List.map scratchpad_gotcha_to_json gotchas));
     ("human_turns_count", `Int ev.ev_human_turns_count);
     ("findings", `List (List.map finding_to_json findings));
     ("counts", counts_json findings);
@@ -676,12 +699,16 @@ let to_table ev findings =
   let nq = List.length ev.ev_quests in
   let ns = sessions_scanned ev in
   let np = List.length (planned_gates_of ev) in
+  let ng = List.length (scratchpad_gotchas_of ev) in
   let gate_suffix =
     if np > 0 then Printf.sprintf " (%d planned gate%s)" np (if np = 1 then "" else "s")
     else "" in
+  let gotcha_suffix =
+    if ng > 0 then Printf.sprintf " (%d open gotcha%s)" ng (if ng = 1 then "" else "s")
+    else "" in
   if findings = [] then
-    Printf.sprintf "warden (%s): 0 findings across %d quest(s), %d session(s) scanned%s\n"
-      ev.ev_scope nq ns gate_suffix
+    Printf.sprintf "warden (%s): 0 findings across %d quest(s), %d session(s) scanned%s%s\n"
+      ev.ev_scope nq ns gate_suffix gotcha_suffix
   else
     let rows = List.map (fun f ->
         [| f.rule; layer_str f.layer; severity_str f.severity;
@@ -695,7 +722,10 @@ let to_table ev findings =
       Printf.sprintf "%s  %s  %s  %s  %s  %s  %s"
         (pad widths.(0) r.(0)) (pad widths.(1) r.(1)) (pad widths.(2) r.(2))
         (pad widths.(3) r.(3)) (pad widths.(4) r.(4)) (pad widths.(5) r.(5)) r.(6) in
-    String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n"
+    let body = String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n" in
+    if ng > 0 then
+      body ^ Printf.sprintf "(%d open gotcha%s)\n" ng (if ng = 1 then "" else "s")
+    else body
 
 (* ---------- human-log & query (warden-planned-gates session.2) ---------- *)
 

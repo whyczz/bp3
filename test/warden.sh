@@ -350,4 +350,22 @@ EOF
 out_mq=$(bp warden human-log 2026-11-26-qproposed --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$mq_agy")
 assert jq -e '(.interactions | length) == 1 and .interactions[0].human_said == "inspect docs/quests/2026-11-26-qproposed/QUEST.md"' <<< "$out_mq" >/dev/null
 
+# 13. quest-scratchpad warden.1: unresolved scratchpad gotchas surface read-only without inflating findings
+gcommon=$(git rev-parse --git-common-dir)
+assert test ! -e "$gcommon/bp3/scratchpad/2026-11-26-qgate.jsonl"
+assert test ! -e "$gcommon/bp3/scratchpad/2026-11-26-qgate.jsonl.lock"
+bp q 2026-11-26-qgate scratchpad add --node av-gate --kind gotcha --key mac-sym --refs src/quest/hooks.ml --body "use canon_path_deep" >/dev/null
+bp q 2026-11-26-qgate scratchpad add --kind gotcha --key old-g --body "fixed gotcha" >/dev/null
+bp q 2026-11-26-qgate scratchpad resolve --key old-g --reason "fixed" >/dev/null
+bp q 2026-11-26-qgate scratchpad add --kind fact --body "informational fact" >/dev/null
+out_sp_w=$(bp warden 2026-11-26-qgate --no-sessions)
+assert jq -e '.ok == true and .counts.total == 0 and (.scratchpad_gotchas | length) == 1 and .scratchpad_gotchas[0].quest == "2026-11-26-qgate" and .scratchpad_gotchas[0].key == "mac-sym" and .scratchpad_gotchas[0].body == "use canon_path_deep"' <<< "$out_sp_w" >/dev/null
+out_sp_last=$(bp warden --last 10 --no-sessions)
+assert jq -e '.ok == true and ([.scratchpad_gotchas[] | select(.quest == "2026-11-26-qgate" and .key == "mac-sym")] | length) == 1' <<< "$out_sp_last" >/dev/null
+tbl_sp_w=$(bp warden 2026-11-26-qgate --no-sessions --format table)
+assert grep -qF "(1 open gotcha)" <<< "$tbl_sp_w"
+bp q 2026-11-26-qgate scratchpad resolve --key mac-sym --reason "settled" >/dev/null
+out_sp_w2=$(bp warden 2026-11-26-qgate --no-sessions)
+assert jq -e '.ok == true and .counts.total == 0 and (.scratchpad_gotchas | length) == 0' <<< "$out_sp_w2" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

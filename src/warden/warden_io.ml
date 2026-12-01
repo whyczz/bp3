@@ -492,6 +492,7 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
       let qe = {
         Warden.qe_quest = ""; qe_nodes = []; qe_open_desks = [];
         qe_post_land_commits = []; qe_traces = [ tr ];
+        qe_scratchpad_gotchas = [];
       } in
       let ev = {
         Warden.ev_scope = "session"; ev_active_quests = []; ev_quests = [ qe ];
@@ -526,8 +527,11 @@ let load_quest q ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
       let pds = if pi_dirs = [] then Metrics_io.default_pi_dirs () else pi_dirs in
       let ads = if agy_dirs = [] then Metrics_io.default_agy_dirs () else agy_dirs in
       Metrics_io.joined_traces q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads in
+  let scratchpad_gotchas =
+    Scratchpad_io.read_folded q |> Scratchpad.active_gotchas in
   { Warden.qe_quest = q; qe_nodes = nodes; qe_open_desks = open_desks;
-    qe_post_land_commits = post_land; qe_traces = traces }
+    qe_post_land_commits = post_land; qe_traces = traces;
+    qe_scratchpad_gotchas = scratchpad_gotchas }
 
 let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let (has_cfg, grade_wall_s) =
