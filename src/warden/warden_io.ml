@@ -295,10 +295,11 @@ let group_events_by_sid events =
   tbl
 
 let file_mentions_quest q text =
-  Tx.contains text ("docs/quests/" ^ q ^ "/")
-  || Tx.contains text ("bp3 q " ^ q)
-  || Tx.contains text ("--quest " ^ q)
-  || Tx.contains text ("--quest=" ^ q)
+  Warden.retro_mentions_quest q text
+
+let retro_file_targets_quest q text =
+  file_mentions_quest q text
+  && List.exists (Warden.retro_line_targets_quest q) (String.split_on_char '\n' text)
 
 let infer_retro_phase text =
   if Tx.contains text "QUEST.red-ink.md" || Tx.contains text "QUEST.2b-reviewed.md" then "red-ink"
@@ -306,7 +307,7 @@ let infer_retro_phase text =
   else if Tx.contains text "FEEDBACK.md" || Tx.contains text "bp3 release" then "fin"
   else "init"
 
-let first_mention_ts q text =
+let first_mention_ts ?(retro = false) q text =
   let lines = String.split_on_char '\n' text in
   let ts_of_line line =
     try
@@ -320,10 +321,13 @@ let first_mention_ts q text =
              | _ -> "") in
       Tx.seconds raw
     with _ -> None in
+  let line_matches line =
+    if retro then Warden.retro_line_targets_quest q line
+    else file_mentions_quest q line in
   let rec scan = function
     | [] -> None
     | line :: rest ->
-        if file_mentions_quest q line then
+        if line_matches line then
           (match ts_of_line line with Some _ as hit -> hit | None -> scan rest)
         else scan rest in
   scan lines
@@ -361,11 +365,11 @@ let discover_quest_sessions ~allow_retro_scan q ~dirs ~pi_dirs ~agy_dirs =
     List.iter (fun sf ->
         if not (Hashtbl.mem seen sf.sf_sid) then
           match Metrics_io.read_file_opt sf.sf_path with
-          | Some text when file_mentions_quest q text ->
+          | Some text when retro_file_targets_quest q text ->
               Hashtbl.replace seen sf.sf_sid ();
               let min_ts =
                 Warden.session_turn_floor ~event_min_ts:None
-                  ~mention_min_ts:(first_mention_ts q text) () in
+                  ~mention_min_ts:(first_mention_ts ~retro:true q text) () in
               matched := (sf, [], infer_retro_phase text, min_ts) :: !matched
           | _ -> ()) all_files;
   List.rev !matched

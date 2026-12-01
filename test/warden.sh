@@ -412,4 +412,14 @@ err_hl_as=$(bp warden human-log 2026-11-29-qmulti --after-step -1 2>&1) || rc=$?
 expect_eq "human-log negative --after-step rc" "2" "$rc"
 assert jq -e '.ok == false and .error.code == "E_USAGE"' <<< "$err_hl_as" >/dev/null
 
+# 14. warden proposal 2: parallel session reading another quest's QUEST.md or printing its slug in tool stdout does NOT bleed into human-log
+mkdir -p "$cap_agy/conv-parallel-bystander/.system_generated/logs"
+cat > "$cap_agy/conv-parallel-bystander/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$now_iso","content":"<USER_REQUEST>\nwork on unrelated fast-statusline quest\n</USER_REQUEST>"}
+{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"$now_iso","tool_calls":[{"name":"read_file","args":{"Path":"\"docs/quests/2026-11-29-qmulti/QUEST.md\""}}]}
+{"step_index":3,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"$now_iso","content":"git log: docs/quests/2026-11-29-qmulti/QUEST.md bp3 q 2026-11-29-qmulti r"}
+EOF
+out_no_bleed=$(bp warden human-log 2026-11-29-qmulti --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$cap_agy")
+assert jq -e '.ok == true and (.sessions | index("conv-parallel-bystander") == null) and ([.interactions[].step] == [4100, 4120, 4150])' <<< "$out_no_bleed" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

@@ -824,6 +824,90 @@ let filter_turns_in_window ?min_ts ?max_ts ?after_step turns =
 let filter_turns_from_floor ~min_ts turns =
   filter_turns_in_window ?min_ts turns
 
+(* Retroactive session matching predicate (warden proposal 2):
+   avoid pulling unrelated parallel sessions that only read another quest's
+   QUEST.md as a style example (read_file) or printed its slug in raw tool
+   stdout (git log / bp3 q r). Match user prompts, write/edit tool calls to
+   docs/quests/<q>/, or shell commands targeting <q>. *)
+let retro_doc_targets_quest q s = Tx.contains s ("docs/quests/" ^ q ^ "/")
+
+let retro_cmd_targets_quest q s =
+  Tx.contains s ("bp3 q " ^ q)
+  || Tx.contains s ("bp3 warden " ^ q)
+  || Tx.contains s ("bp3 release " ^ q)
+  || Tx.contains s ("--quest " ^ q)
+  || Tx.contains s ("--quest=" ^ q)
+
+let retro_mentions_quest q s =
+  retro_doc_targets_quest q s || retro_cmd_targets_quest q s
+
+let retro_is_write_tool name =
+  match String.lowercase_ascii name with
+  | "write_file" | "edit_file" | "write" | "edit" | "multiedit"
+  | "notebookedit" | "replace_file_content" | "multi_replace_file_content"
+  | "write_to_file" -> true
+  | _ -> false
+
+let retro_is_shell_tool name =
+  match String.lowercase_ascii name with
+  | "run_command" | "bash" | "shell" -> true
+  | _ -> false
+
+let retro_tool_targets_quest q ~name ~args_text =
+  (retro_is_write_tool name && retro_doc_targets_quest q args_text)
+  || (retro_is_shell_tool name && retro_cmd_targets_quest q args_text)
+
+let retro_line_targets_quest q line =
+  if not (retro_mentions_quest q line) then false
+  else
+    let open Yojson.Safe.Util in
+    let str_opt j k = match member k j with `String s -> s | _ -> "" in
+    let list_of j k = match member k j with `List xs -> xs | _ -> [] in
+    let check_text_blocks blocks =
+      List.exists (fun b ->
+          str_opt b "type" = "text" && retro_mentions_quest q (str_opt b "text")) blocks in
+    try
+      let j = Yojson.Safe.from_string line in
+      match str_opt j "type" with
+      | "USER_INPUT" ->
+          retro_mentions_quest q (str_opt j "content")
+      | "PLANNER_RESPONSE" ->
+          List.exists (fun tc ->
+              let name = str_opt tc "name" in
+              let args_text = Yojson.Safe.to_string (member "args" tc) in
+              retro_tool_targets_quest q ~name ~args_text)
+            (list_of j "tool_calls")
+      | "user" ->
+          let msg = member "message" j in
+          (match member "content" msg with
+           | `String s -> retro_mentions_quest q s
+           | `List blocks -> check_text_blocks blocks
+           | _ -> false)
+      | "assistant" ->
+          let msg = member "message" j in
+          List.exists (fun b ->
+              str_opt b "type" = "tool_use"
+              && retro_tool_targets_quest q ~name:(str_opt b "name")
+                   ~args_text:(Yojson.Safe.to_string (member "input" b)))
+            (list_of msg "content")
+      | "message" ->
+          let msg = member "message" j in
+          (match str_opt msg "role" with
+           | "user" ->
+               (match member "content" msg with
+                | `String s -> retro_mentions_quest q s
+                | `List blocks -> check_text_blocks blocks
+                | _ -> false)
+           | "assistant" ->
+               List.exists (fun b ->
+                   str_opt b "type" = "toolCall"
+                   && retro_tool_targets_quest q ~name:(str_opt b "name")
+                        ~args_text:(Yojson.Safe.to_string (member "arguments" b)))
+                 (list_of msg "content")
+           | _ -> false)
+      | _ -> false
+    with _ -> false
+
 let build_human_log ?phase ?(limit = 200) raw =
   let cap = max 1 limit in
   let sorted =

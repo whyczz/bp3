@@ -690,6 +690,39 @@ let case_quest_window_bounds_and_filter_turns_in_window _ =
   let tbl = Warden.human_log_to_table ~scope:"quest" ~target:"q4" ~interactions:[ sample_it ] ~truncated:true in
   assert_bool "table hints --after-step 4120" (Tx.contains tbl "--after-step 4120")
 
+let case_retro_line_targets_quest_excludes_read_and_tool_stdout _ =
+  let q = "2026-11-30-warden-accuracy-fixes" in
+  let agy_read =
+    {|{"step_index":64,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"\"/repo/docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md\""}}]}|} in
+  let agy_stdout =
+    {|{"step_index":3128,"type":"GENERIC","source":"TOOL","content":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md\nbp3 q 2026-11-30-warden-accuracy-fixes r"}|} in
+  let agy_user =
+    {|{"step_index":1,"type":"USER_INPUT","content":"inspect docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}|} in
+  let agy_edit =
+    {|{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"edit_file","args":{"Path":"\"/repo/docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md\""}}]}|} in
+  let agy_cmd =
+    {|{"step_index":3,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"./bin/bp3 q 2026-11-30-warden-accuracy-fixes r\""}}]}|} in
+  let claude_tool_result =
+    {|{"type":"user","message":{"content":[{"type":"tool_result","content":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}]}}|} in
+  let claude_read =
+    {|{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}}]}}|} in
+  let claude_write =
+    {|{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}}]}}|} in
+  let pi_tool_result =
+    {|{"type":"message","message":{"role":"toolResult","content":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}}|} in
+  let pi_bash =
+    {|{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"bash","arguments":{"command":"bp3 warden 2026-11-30-warden-accuracy-fixes"}}]}}|} in
+  assert_bool "agy read_file excluded" (not (Warden.retro_line_targets_quest q agy_read));
+  assert_bool "agy GENERIC tool stdout excluded" (not (Warden.retro_line_targets_quest q agy_stdout));
+  assert_bool "claude tool_result excluded" (not (Warden.retro_line_targets_quest q claude_tool_result));
+  assert_bool "claude Read excluded" (not (Warden.retro_line_targets_quest q claude_read));
+  assert_bool "pi toolResult excluded" (not (Warden.retro_line_targets_quest q pi_tool_result));
+  assert_bool "agy USER_INPUT matched" (Warden.retro_line_targets_quest q agy_user);
+  assert_bool "agy edit_file matched" (Warden.retro_line_targets_quest q agy_edit);
+  assert_bool "agy run_command matched" (Warden.retro_line_targets_quest q agy_cmd);
+  assert_bool "claude Edit matched" (Warden.retro_line_targets_quest q claude_write);
+  assert_bool "pi bash warden matched" (Warden.retro_line_targets_quest q pi_bash)
+
 let law_filter_turns_in_window_and_after_step_pagination =
   let open QCheck2.Gen in
   QCheck2.Test.make ~count:200 ~name:"law_filter_turns_in_window_and_after_step_pagination"
@@ -720,6 +753,7 @@ let suite =
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
     "case_session_turn_floor_and_filter_keep_earlier_mentions" >:: case_session_turn_floor_and_filter_keep_earlier_mentions;
     "case_quest_window_bounds_and_filter_turns_in_window" >:: case_quest_window_bounds_and_filter_turns_in_window;
+    "case_retro_line_targets_quest_excludes_read_and_tool_stdout" >:: case_retro_line_targets_quest_excludes_read_and_tool_stdout;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
     "case_plug_missing_repo_config" >:: case_plug_missing_repo_config;
     "case_plug_2_cycle_outlier" >:: case_plug_2_cycle_outlier;
