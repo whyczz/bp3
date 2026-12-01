@@ -699,7 +699,7 @@ let do_icebox = function
       let entries = list_icebox_entries () in
       let print_list () =
         let hits = List.filter (fun e -> icebox_matches e terms) entries in
-        print_verdict ~fmt:fl.fmt (`Assoc [("ok", `Bool true);
+        print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast (`Assoc [("ok", `Bool true);
           ("entries", `List (List.map icebox_entry_json hits))]); 0 in
       (match terms with
        | [slug] ->

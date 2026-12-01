@@ -976,6 +976,12 @@ echo "$out_node_fast2" | jq -e '.ok == true and .changes == null and (((.warning
 out_all_fast=$(q r --fast) || fail "q r --fast: $out_all_fast"
 echo "$out_all_fast" | jq -e '.ok == true and (((.warnings // []) | index("W_VERSION_AHEAD")) == null) and ([.quests[].nodes[].changes] | all(. == null))' >/dev/null \
   || fail "q r --fast contract failed: $out_all_fast"
+out_ice_full=$(q icebox r) || fail "q icebox r: $out_ice_full"
+echo "$out_ice_full" | jq -e '.ok == true and ((.warnings // []) | index("W_VERSION_AHEAD") != null)' >/dev/null \
+  || fail "default q icebox r expected W_VERSION_AHEAD: $out_ice_full"
+out_ice_fast=$(q icebox r --fast) || fail "q icebox r --fast: $out_ice_fast"
+echo "$out_ice_fast" | jq -e '.ok == true and (((.warnings // []) | index("W_VERSION_AHEAD")) == null)' >/dev/null \
+  || fail "q icebox r --fast expected no W_VERSION_AHEAD: $out_ice_fast"
 refuse_fast_write() {
   local label=$1 out rc=0; shift
   out=$(q "$@" 2>&1) || rc=$?
