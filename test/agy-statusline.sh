@@ -312,7 +312,7 @@ p_date="$(count_lines "$tool_log" '^date ')"
 [ "$p_date" -eq 0 ] || fail "5 distinct sessions expected 0 date calls, got $p_date"
 checks=$((checks + 4))
 
-# 8b. 5 truly concurrent parallel processes racing a cold cache -> single-flight prevents thundering herd
+# 8b. 5 truly concurrent parallel processes racing a cold cache -> single-flight prevents thundering herd and leaks zero stderr
 rm -f "$fast_common/bp3/cache"/*.tsv
 : > "$tool_log"
 : > "$bp3_log"
@@ -321,7 +321,7 @@ mkdir -p "$par_dir"
 par_pids=()
 for psid in sess-p1 sess-p2 sess-p3 sess-p4 sess-p5; do
   pay_p="$(printf '{"session_id":"%s","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":30.0}}' "$psid" "$fast_repo")"
-  (printf '%s' "$pay_p" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=30 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" PATH="$shim_dir:$PATH" "$script" > "$par_dir/${psid}.out") &
+  (printf '%s' "$pay_p" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=30 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" PATH="$shim_dir:$PATH" "$script" > "$par_dir/${psid}.out" 2> "$par_dir/${psid}.err") &
   par_pids+=("$!")
 done
 for pid in "${par_pids[@]}"; do
@@ -329,13 +329,15 @@ for pid in "${par_pids[@]}"; do
 done
 for psid in sess-p1 sess-p2 sess-p3 sess-p4 sess-p5; do
   out_p="$(cat "$par_dir/${psid}.out")"
+  err_p="$(cat "$par_dir/${psid}.err")"
   assert_contains "$out_p" "bp3: fast-q [████░░░░] 1/2 (50%)" "parallel cold race $psid progress"
+  [ -z "$err_p" ] || fail "parallel cold race $psid leaked stderr: $err_p"
 done
 par_bp3="$(count_lines "$bp3_log" '.')"
 par_grep="$(count_lines "$tool_log" '^grep ')"
 [ "$par_bp3" -eq 1 ] || fail "5 concurrent cold processes expected 1 single-flight bp3 call, got $par_bp3"
 [ "$par_grep" -eq 1 ] || fail "5 concurrent cold processes expected 1 single-flight grep call, got $par_grep"
-checks=$((checks + 2))
+checks=$((checks + 7))
 
 # 9. Zero-ms invalidation on bp3 q ref move even under a long TTL (60s)
 # Remove the planted 99.0.0 fixture ref first so E_VERSION_AHEAD allows advancing fast-q

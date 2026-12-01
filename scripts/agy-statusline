@@ -146,18 +146,21 @@ acquire_lock() {
     return 0
   fi
   if [ -f "$ldir/ts" ]; then
-    IFS= read -r lts < "$ldir/ts" 2>/dev/null || true
+    { IFS= read -r lts < "$ldir/ts"; } 2>/dev/null || true
     case "$lts" in ''|*[!0-9]*) lts="" ;; esac
     if [ -n "$lts" ] && [ $(( now_ep - lts )) -gt 10 ]; then
       stale=1
     elif [ -z "$lts" ]; then
       sleep 0.05 2>/dev/null || true
-      IFS= read -r lts < "$ldir/ts" 2>/dev/null || true
-      case "$lts" in ''|*[!0-9]*) stale=1 ;; esac
+      # If the lock dir vanished, the peer released it normally — do not reclaim as stale.
+      if [ -d "$ldir" ]; then
+        { IFS= read -r lts < "$ldir/ts"; } 2>/dev/null || true
+        case "$lts" in ''|*[!0-9]*) stale=1 ;; esac
+      fi
     fi
   else
     sleep 0.05 2>/dev/null || true
-    if [ ! -f "$ldir/ts" ]; then
+    if [ -d "$ldir" ] && [ ! -f "$ldir/ts" ]; then
       stale=1
     fi
   fi
@@ -376,10 +379,10 @@ scan_active_quests() {
         serve_stale=1
       else
         local _aw
-        for _aw in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-          sleep 0.05 2>/dev/null || break
+        for _aw in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+          [ "$_aw" -gt 0 ] && { sleep 0.05 2>/dev/null || break; }
           if [ -f "$acache" ]; then
-            IFS=$'\t' read -r c_ts c_qcnt c_acnt c_aq < "$acache" 2>/dev/null || true
+            { IFS=$'\t' read -r c_ts c_qcnt c_acnt c_aq < "$acache"; } 2>/dev/null || true
             [ "${c_aq:-}" = "__NONE__" ] && c_aq=""
             if [ "$c_qcnt" = "$qcount" ]; then
               active_count="${c_acnt:-0}"
@@ -504,13 +507,6 @@ if [ -z "$quest" ]; then
   print_idle
 fi
 
-# In session-scoped induct mode, drop to idle immediately if the bound quest is already promoted/landed (0 forks).
-if [ -n "$sid" ] && [ "$mode" = "induct" ] && [ -f "$root/docs/quests/$quest/QUEST.md" ]; then
-  case $'\n'"$(<"$root/docs/quests/$quest/QUEST.md")"$'\n' in
-    *$'\nstatus: landed\n'*) print_idle ;;
-  esac
-fi
-
 # Fetch quest rollup via shared per-repo cache + loose-ref stamp + single-flight lock -> O(1) across parallel agy processes.
 r_ok=0
 q_state=""
@@ -571,10 +567,10 @@ if [ "$r_hit" -eq 0 ]; then
         created_ep="${rc_cep:--1}"
         served_peer=1
       else
-        for _w in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-          sleep 0.05 2>/dev/null || break
+        for _w in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+          [ "$_w" -gt 0 ] && { sleep 0.05 2>/dev/null || break; }
           if [ -f "$rcache" ]; then
-            IFS=$'\t' read -r rc_ts rc_stamp rc_ok rc_qs rc_tot rc_land rc_cn rc_cs rc_cc rc_cep < "$rcache" 2>/dev/null || true
+            { IFS=$'\t' read -r rc_ts rc_stamp rc_ok rc_qs rc_tot rc_land rc_cn rc_cs rc_cc rc_cep < "$rcache"; } 2>/dev/null || true
             if [ "${rc_ok:-0}" = "1" ]; then
               r_ok=1
               q_state="${rc_qs:-}"
