@@ -3,7 +3,7 @@
 
 (* Skill sets (dogfood.3, global.1): single source of truth. *)
 let core_skills =
-  [ "induct"; "induct-yolo"; "quest"; "icebox"; "naming"; "red-ink"; "warden" ]
+  [ "induct"; "induct-yolo"; "quest"; "map"; "icebox"; "naming"; "red-ink"; "warden" ]
 
 let dev_skills =
   [ "add-bp3-skill"; "add-yap-skill"; "using-bp3" ]

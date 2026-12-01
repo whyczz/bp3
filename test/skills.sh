@@ -24,7 +24,7 @@ for id in add-bp3-skill add-yap-skill using-bp3; do
     assert test -f "$repo/$d/$id/SKILL.md"
   done
 done
-for core in induct induct-yolo quest icebox naming red-ink warden; do
+for core in induct induct-yolo quest map icebox naming red-ink warden; do
   assert grep -qF 'backpack.toml' "$repo/skills/$core/SKILL.md"
   for d in .agents/skills .claude/skills .pi/skills; do
     assert test ! -e "$repo/$d/$core"
@@ -632,5 +632,27 @@ done
 assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF -- '--file docs/quests/<quest>/quest.json [--scaffold]' "$repo/AGENTS.md"
 assert grep -qF 'E_INVALID_SPEC' "$repo/AGENTS.md"
+
+# quest-maps map.4: /map core skill + quest & using-bp3 map/human-actor hooks
+for dir in "${core_dirs[@]}"; do
+  mp="$dir/map/SKILL.md" qf="$dir/quest/SKILL.md"
+  assert test -f "$mp"
+  assert grep -qF 'overlap_files' "$mp"
+  assert grep -qF 'proposed \| active \| landed \| canceled' "$mp"
+  assert grep -qF 'ROADMAP.md' "$mp"
+  assert grep -qF 'bp3 map check' "$mp"
+  assert grep -qF 'bp3 map diagram' "$mp"
+  assert grep -qF 'bp3 harness desk prepare --draft map-<slug>' "$mp"
+  assert grep -qF '`human-actor`' "$qf"
+  assert grep -qF 'E_HUMAN_REQUIRED' "$qf"
+  assert grep -qF 'bp3 map r' "$qf"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF '`human-actor`' "$ub"
+  assert grep -qF 'bp3 release --map <slug> [--partial]' "$ub"
+  assert grep -qF 'bp3 map list|ls' "$ub"
+  assert grep -qF 'bp3 map r|read|diagram|check|wave' "$ub"
+done
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"
