@@ -90,7 +90,7 @@ for k in code direct research explore human-gate; do has "$out" "$k"; done
 out=$(_bp3_candidates q toy-drive u parser-fix handoff --outcome "")
 for o in hit missed inconclusive; do has "$out" "$o"; done
 out=$(_bp3_candidates q toy-drive r parser-fix "--f")
-has "$out" --format; lacks "$out" --reason
+has "$out" --format; has "$out" --fast; lacks "$out" --reason
 out=$(_bp3_candidates q toy-drive r parser-fix --format "")
 has "$out" json; has "$out" table; has "$out" tree
 out=$(_bp3_candidates q toy-drive "")
@@ -144,7 +144,7 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q toy-drive u parser-fix handoff --outcome "")
   for o in hit missed inconclusive; do has "$out" "$o"; done
   out=$(zcand q toy-drive r parser-fix "--f")
-  has "$out" --format
+  has "$out" --format; has "$out" --fast
   out=$(zcand "")
   has "$out" db; has "$out" repo; has "$out" ticket
   out=$(zcand ticket "")

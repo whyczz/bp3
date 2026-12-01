@@ -407,6 +407,25 @@ let list_nodes q =
   let legacy = List.concat_map under Layout.legacy_node_ref_kinds |> List.map canon_node_id in
   dedup (canon @ legacy)
 
+(* Scoped O(nodes in q) ref scan used by --fast reads: queries git
+   for-each-ref only under refs/heads/bp3/{node,exp}/<q>/ instead of
+   enumerating every historical quest ref in refs/heads/bp3/. *)
+let list_nodes_direct q =
+  let prefixes =
+    Layout.node_ref_prefix_of Layout.node_ref_kind q
+    :: List.map (fun k -> Layout.node_ref_prefix_of k q) Layout.legacy_node_ref_kinds in
+  let out, code = git_out ("for-each-ref" :: "--format=%(refname)" :: prefixes) in
+  let refs = if code <> 0 then [] else
+    String.split_on_char '\n' out |> List.map String.trim |> List.filter (fun s -> s <> "") in
+  let strip p r = String.sub r (String.length p) (String.length r - String.length p) in
+  let dedup xs = List.fold_right (fun x acc -> if List.mem x acc then acc else x :: acc) xs [] in
+  let under k =
+    let p = Layout.node_ref_prefix_of k q in
+    List.filter (fun r -> starts_with r p) refs |> List.map (strip p) in
+  let canon = under Layout.node_ref_kind in
+  let legacy = List.concat_map under Layout.legacy_node_ref_kinds |> List.map canon_node_id in
+  dedup (canon @ legacy)
+
 (* newest bp3_version stamped in any quest/node ledger in this repo *)
 let newest_bp3_version () =
   let from_text acc text =

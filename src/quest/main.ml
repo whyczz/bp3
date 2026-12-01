@@ -9,6 +9,9 @@ include Cli
 let require_reason fl =
   match fl.reason with Some r when r <> "" -> r | _ -> usage "--reason is required"
 
+let reject_fast fl =
+  if fl.fast then usage "--fast is only valid on read verbs"
+
 (* ---------- config door (config.1) ---------- *)
 let parse_config_flags args =
   let rec loop source fmt fmt_set = function
@@ -43,6 +46,7 @@ let illegal state edge = illegal_for Code state edge
 
 (* ---------- operations ---------- *)
 let do_quest_create quest fl id =
+  reject_fast fl;
   check_creatable quest;
   let qtype = (match fl.typ with Some t -> t | None -> "default") in
   let _ = quest_knobs qtype in
@@ -76,6 +80,7 @@ let rec ensure_dir dir =
   end
 
 let do_quest_create_from_file quest_opt file_path fl id =
+  reject_fast fl;
   if not (Sys.file_exists file_path) then
     err Names.e_not_found (`Assoc [("file", json_str file_path)])
       ("Spec file not found: " ^ file_path) 1;
@@ -183,6 +188,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
   ]
 
 let do_quest_delete quest fl id =
+  reject_fast fl;
   check_slug quest;
   let reason = require_reason fl in
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
@@ -228,6 +234,7 @@ let validate_deps quest self deps =
   | None -> ()
 
 let do_node_create quest node fl id =
+  reject_fast fl;
   check_slug quest; check_creatable node;
   let qt = match fold_quest quest with
     | Some (_, _, qt, _, _) -> qt
@@ -279,6 +286,7 @@ let do_node_create quest node fl id =
     ("legal_edges", `List (List.map json_str (legal_edges_for nkind "todo")))] @ extra_res)
 
 let do_node_dep quest node fl id =
+  reject_fast fl;
   check_slug quest; check_slug node;
   let reason = require_reason fl in
   let deps = match fl.depends_on with
@@ -302,6 +310,7 @@ let do_node_dep quest node fl id =
    | None -> not_found "node" node)
 
 let do_node_delete quest node fl id =
+  reject_fast fl;
   check_slug quest; check_slug node;
   let reason = require_reason fl in
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
@@ -345,6 +354,7 @@ let do_brief quest node tail =
           ("brief", json_str (Brief.render ?desk i))]
 
 let do_update quest node edge fl id =
+  reject_fast fl;
   check_slug quest; check_slug node;
   if not (List.mem edge ["handoff"; "grade"; "land"; "approve"; "iterate"; "block"; "resume"]) then
     usage ("unknown edge: " ^ edge);
@@ -718,13 +728,13 @@ Run bp3 q <door> -h for that door's verbs, edges, and flags.\n"
 let help_quest_door = "bp3 q <quest door> - verbs:\n\
   bp3 q c <quest> [--type <goal_type>] [--depends-on <a,b>]    create a quest\n\
   bp3 q c [<quest>] --file <quest.json> [--scaffold]           atomically initialize quest + nodes from quest.json\n\
-  bp3 q r [<quest>] [--format json|table|tree]                 list quests, or read one\n\
+  bp3 q r [<quest>] [--format json|table|tree] [--fast]        list quests, or read one (--fast skips diff-tree & repo-wide version scan)\n\
   bp3 q d <quest> --reason <why>                               delete a quest\n\
 Long forms: create, read, delete. Example: bp3 q c my-quest --type default\n"
 
 let help_node_door = "bp3 q <quest> <node door> - verbs:\n\
   bp3 q <quest> c <node> [--type <node_type>] [--depends-on <a,b>]   create an node, deps name nodes in the same quest\n\
-  bp3 q <quest> r [<node>] [--format json|table|tree]           read the quest, or one node\n\
+  bp3 q <quest> r [<node>] [--format json|table|tree] [--fast]  read the quest, or one node (--fast skips diff-tree & repo-wide version scan)\n\
   bp3 q <quest> u <node> <edge> [flags]                         take an FSM edge (see u -h)\n\
   bp3 q <quest> d <node> --reason <why>                         delete an node\n\
   bp3 q <quest> dep <node> --depends-on <a,b> --reason <why>    redeclare an node's deps (mutable-but-logged)\n\
@@ -1098,25 +1108,19 @@ let run_q argv =
                     let v = do_quest_create quest fl id in print_verdict ~fmt:fl.fmt v; 0
                 | None, [] -> usage "quest create needs a quest name"
                 | None, _ -> usage "stray positional in quest create")
-       | "r", [] ->
-           let qs = List.map (fun q ->
-             let (view, _, _, _) = quest_view q in view) (list_quests ()) in
-           print_verdict ~fmt:"json" (`Assoc ([("ok", `Bool true); ("quests", `List qs)] @ repo_config_warnings ())); 0
-       | "r", [quest] ->
-           let (pos, fl) = ( [quest], { reason=None; commit=None; verdict=None; target=None; typ=None; kind=None; depends_on=None; fmt="json"; verify_verdict=None; mechanical=false; allow_protected=false; max_iterations=None; outcome=None; note=None; file=None; scaffold=false } ) in
-           ignore pos;
-           (* re-parse: quest may be followed by --format in original rest; handled below *)
-           ignore fl;
-           let (view, _, _, _) = quest_view quest in
-           print_verdict ~fmt:"json" (`Assoc (("ok", `Bool true) ::
-             (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
-       | "r", quest :: tail ->
-           let (pos, fl) = split_flags (quest :: tail) in
+       | "r", rest ->
+           let (pos, fl) = split_flags rest in
            (match pos with
+            | [] ->
+                let qs = List.map (fun q ->
+                  let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) q in view) (list_quests ()) in
+                print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                  (`Assoc ([("ok", `Bool true); ("quests", `List qs)] @ repo_config_warnings ())); 0
             | [q] ->
-                let (view, _, _, _) = quest_view q in
-                print_verdict ~fmt:fl.fmt (`Assoc (("ok", `Bool true) ::
-                  (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
+                let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) ~scoped_nodes:fl.fast q in
+                print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                  (`Assoc (("ok", `Bool true) ::
+                    (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
             | _ -> usage "quest read takes at most one quest")
        | "d", quest :: tail ->
            let (pos, fl) = split_flags tail in
@@ -1146,8 +1150,8 @@ let run_q argv =
       (match fold_node quest node with
        | None -> not_found "node" node
        | Some (_, s, text) ->
-           print_verdict ~fmt:fl.fmt
-             (node_verdict quest node s (deps_of_text text) (timing_of_text text)); 0)
+           print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+             (node_verdict ~include_changes:(not fl.fast) quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: "n" :: node :: v :: tail when v = Names.verb_brief ->
       print_verdict ~fmt:"json" (do_brief quest node tail); 0
   | quest :: "n" :: node :: "e" :: edge :: tail ->
@@ -1170,23 +1174,21 @@ let run_q argv =
            if pos <> [] then usage "stray positional in node create";
            let v = do_node_create quest node fl id in print_verdict ~fmt:fl.fmt v; 0
        | "c", [] -> usage "node create needs an node name"
-       | "r", [] ->
-           let (view, _, _, _) = quest_view quest in
-           print_verdict ~fmt:"json" (`Assoc (("ok", `Bool true) ::
-             (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
-       | "r", [node] ->
-           (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
-           (match fold_node quest node with
-            | None -> not_found "node" node
-            | Some (_, s, text) -> print_verdict ~fmt:"json" (node_verdict quest node s (deps_of_text text) (timing_of_text text)); 0)
-       | "r", node :: tail ->
-           let (pos, fl) = split_flags (node :: tail) in
+       | "r", rest ->
+           let (pos, fl) = split_flags rest in
            (match pos with
+            | [] ->
+                let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) ~scoped_nodes:fl.fast quest in
+                print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                  (`Assoc (("ok", `Bool true) ::
+                    (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
             | [e] ->
                 (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
                 (match fold_node quest e with
                  | None -> not_found "node" e
-                 | Some (_, s, text) -> print_verdict ~fmt:fl.fmt (node_verdict quest e s (deps_of_text text) (timing_of_text text)); 0)
+                 | Some (_, s, text) ->
+                     print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                       (node_verdict ~include_changes:(not fl.fast) quest e s (deps_of_text text) (timing_of_text text)); 0)
             | _ -> usage "node read takes at most one node")
        | "u", node :: edge :: tail ->
            let (pos, fl) = split_flags tail in
