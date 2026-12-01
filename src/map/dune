@@ -1,0 +1,7 @@
+; Multi-quest Map engine (quest-maps map.1/map.2): one-way dependency on
+; bp3_quest; pure rules in Quest_map (avoids shadowing Stdlib.Map), read-only
+; IO in Quest_map_io.
+(library
+ (name bp3_map)
+ (wrapped false)
+ (libraries bp3_quest yojson unix))
