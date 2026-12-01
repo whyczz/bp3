@@ -194,7 +194,12 @@ let non_empty_str = function
   | _ -> None
 
 let dedup xs =
-  List.fold_right (fun x acc -> if List.mem x acc then acc else x :: acc) xs []
+  let rec go seen acc = function
+    | [] -> List.rev acc
+    | x :: rest ->
+        if List.mem x seen then go seen acc rest
+        else go (x :: seen) (x :: acc) rest in
+  go [] [] xs
 
 let parse_string_list ~field ~allow_empty ~errs obj =
   match assoc_opt field obj with
@@ -645,7 +650,7 @@ let evaluate spec facts =
         let seen = ref [ b ] and frontier = ref [ b ] in
         while !frontier <> [] do
           let next = List.concat_map dependents !frontier in
-          frontier := List.filter (fun x -> not (List.mem x !seen)) next;
+          frontier := dedup (List.filter (fun x -> not (List.mem x !seen)) next);
           seen := !seen @ !frontier
         done;
         let waiting =
@@ -655,7 +660,7 @@ let evaluate spec facts =
                (match status_of id with
                 | Some st -> is_runnable st
                 | None -> false))
-          |> List.sort String.compare in
+          |> List.sort_uniq String.compare in
         if waiting = [] then None else Some (b, waiting))
       live_quests in
   {
@@ -841,12 +846,26 @@ let wave_plan spec facts =
         | Some lq when lq.lq_status = Proposed && lq.lq_spec.q_manual -> Some (mk_item lq)
         | _ -> None)
         w1 in
+    let satisfied_set =
+      List.filter_map (fun lq ->
+        if is_dep_satisfied lq.lq_status then Some lq.lq_spec.q_slug else None) ev.ev_quests
+      @ List.filter_map (fun (slug, st) ->
+          if is_dep_satisfied st then Some slug else None) facts.lf_external_states in
+    let w1_blocked =
+      List.filter_map (fun lq ->
+        if lq.lq_status = Blocked
+           && List.for_all (fun d -> List.mem d satisfied_set) lq.lq_spec.q_depends_on
+        then Some lq.lq_spec.q_slug
+        else None)
+        ev.ev_quests in
     let w1_in_flight =
-      List.filter (fun s ->
-        match List.assoc_opt s by_slug with
-        | Some lq -> (match lq.lq_status with Active | Blocked | Ready_to_promote -> true | _ -> false)
-        | None -> false)
-        w1 in
+      List.sort_uniq String.compare
+        (w1_blocked @
+         List.filter (fun s ->
+           match List.assoc_opt s by_slug with
+           | Some lq -> (match lq.lq_status with Active | Blocked | Ready_to_promote -> true | _ -> false)
+           | None -> false)
+           w1) in
     let needs_framing =
       List.filter (fun s ->
         match List.assoc_opt s by_slug with

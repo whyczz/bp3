@@ -230,6 +230,8 @@ let case_predictor_waves_and_lifecycle _ =
     (List.mem "q-foundation" (List.hd ev_rtp.ev_waves));
   assert_bool "q-data-packs held in wave 2"
     (not (List.mem "q-data-packs" ev_rtp.ev_ready));
+  let wp_rtp = Quest_map.wave_plan spec f_rtp in
+  assert_equal [ "q-foundation" ] wp_rtp.wp_waiting_promotion;
 
   let f_lim = {
     base_facts with
@@ -242,6 +244,8 @@ let case_predictor_waves_and_lifecycle _ =
   assert_equal
     [ "q-data-packs"; "q-journal"; "q-kill-switch"; "q-mini-manual"; "q-ops-alerts"; "q-traders" ]
     ev_lim.ev_ready;
+  let wp_lim = Quest_map.wave_plan spec f_lim in
+  assert_equal [ "q-foundation" ] wp_lim.wp_landed_in_map;
 
   let f_blk = {
     base_facts with
@@ -252,7 +256,49 @@ let case_predictor_waves_and_lifecycle _ =
   let ev_blk = Quest_map.evaluate spec f_blk in
   assert_equal
     [ ("q-foundation", [ "q-data-packs"; "q-kill-switch"; "q-prompt-strategy"; "q-traders" ]) ]
-    ev_blk.ev_starved
+    ev_blk.ev_starved;
+  let wp_blk = Quest_map.wave_plan spec f_blk in
+  assert_bool "wave_plan ok when blocked" wp_blk.wp_ok;
+  assert_bool "wave_plan includes Blocked Wave-1 quest in wp_in_flight"
+    (List.mem "q-foundation" wp_blk.wp_in_flight);
+
+  (* Diamond DAG: starved dependents deduplicated + Planned in wp_needs_framing + W_DEPENDENCY_CANCELED *)
+  let diamond_json = {|
+  {
+    "version": 1,
+    "id": "diam",
+    "title": "Diamond",
+    "tldr": "t",
+    "context": "c",
+    "status": "active",
+    "tracks": [{"id": "t1", "title": "T1"}],
+    "quests": [
+      {"slug": "qb", "track": "t1", "summary": "root", "owns": ["a/**"]},
+      {"slug": "qc1", "track": "t1", "summary": "l", "depends_on": ["qb"], "owns": ["b/**"]},
+      {"slug": "qc2", "track": "t1", "summary": "r", "depends_on": ["qb"], "owns": ["c/**"]},
+      {"slug": "qd", "track": "t1", "summary": "join", "depends_on": ["qc1", "qc2"], "owns": ["d/**"]},
+      {"slug": "qp", "track": "t1", "summary": "planned", "owns": ["e/**"]},
+      {"slug": "qcan", "track": "t1", "summary": "canceled", "owns": ["f/**"]},
+      {"slug": "qdep", "track": "t1", "summary": "depends on canceled", "depends_on": ["qcan"], "owns": ["g/**"]}
+    ]
+  }|} in
+  let dspec = must_parse diamond_json in
+  let dfacts = {
+    Quest_map.empty_facts with
+    lf_quest_states = [
+      ("qb", Quest_map.Blocked); ("qc1", Quest_map.Proposed); ("qc2", Quest_map.Proposed);
+      ("qd", Quest_map.Proposed); ("qp", Quest_map.Planned);
+      ("qcan", Quest_map.Canceled); ("qdep", Quest_map.Proposed);
+    ];
+  } in
+  let dev = Quest_map.evaluate dspec dfacts in
+  assert_equal [ ("qb", [ "qc1"; "qc2"; "qd" ]) ] dev.ev_starved;
+  let dck = Quest_map.check dspec dfacts in
+  assert_bool "W_DEPENDENCY_CANCELED emitted"
+    (List.exists (fun w -> w.Quest_map.d_code = "W_DEPENDENCY_CANCELED") dck.ck_warnings);
+  let dwp = Quest_map.wave_plan dspec dfacts in
+  assert_equal [ "qb" ] dwp.wp_in_flight;
+  assert_equal [ "qp" ] dwp.wp_needs_framing
 
 let case_globs_and_overlap_files _ =
   assert_bool "dir prefix overlaps file" (Quest_map.globs_overlap "src/map/" "src/map/quest_map.ml");
