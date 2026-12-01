@@ -5,7 +5,7 @@ repo = "bp3"
 gate = "make check-full"
 
 [warden]
-grade_wall_s = 300
+grade_wall_s = 600
 
 [release]
 target = "master"

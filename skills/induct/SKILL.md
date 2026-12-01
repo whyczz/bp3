@@ -129,7 +129,7 @@ it never words the grader's brief either.
   reused across commits. On `agy`, tier `invoke_subagent` `Model` by
   node `Lane` and cycle:
   - `micro` / docs / skill nodes -> `Model: "flash"`
-  - `standard` nodes -> `Model: "flash"` or `"inherit"`
+  - `standard` nodes -> `Model: "flash"`
   - `high-blast-radius` nodes -> `Model: "pro"` or `"inherit"`
   - `c2+` mechanical delta re-grades (following a `--mechanical`
     `needs_fix`) -> `Model: "flash"` (keeps `"inherit"` / `"pro"`

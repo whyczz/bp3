@@ -640,6 +640,7 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'bp3 q <quest> scratchpad read --active --format md' "$ic"
   assert grep -qF 'cold-grader briefs' "$ic"
   assert grep -qF 'never committed' "$ic"
+  assert grep -qE '^  - `standard` nodes -> `Model: "flash"`$' "$ic"
   assert grep -qF 'bp3 q <quest> scratchpad add' "$iy"
   assert grep -qF 'bp3 q <quest> scratchpad read --active --format md' "$iy"
   assert grep -qF 'never enters cold-grader briefs' "$iy"
