@@ -86,7 +86,7 @@ for fl in --kind --allow-protected --target --max-iterations --outcome --note --
 out=$(_bp3_candidates q c demo "--")
 for fl in --file --scaffold; do has "$out" "$fl"; done
 out=$(_bp3_candidates q toy-drive c new-node --kind "")
-for k in code direct research explore human-gate; do has "$out" "$k"; done
+for k in code direct research explore human-gate human-actor; do has "$out" "$k"; done
 out=$(_bp3_candidates q toy-drive u parser-fix handoff --outcome "")
 for o in hit missed inconclusive; do has "$out" "$o"; done
 out=$(_bp3_candidates q toy-drive r parser-fix "--f")
@@ -140,7 +140,7 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q c demo "--")
   for fl in --file --scaffold; do has "$out" "$fl"; done
   out=$(zcand q toy-drive c new-node --kind "")
-  for k in code direct research explore human-gate; do has "$out" "$k"; done
+  for k in code direct research explore human-gate human-actor; do has "$out" "$k"; done
   out=$(zcand q toy-drive u parser-fix handoff --outcome "")
   for o in hit missed inconclusive; do has "$out" "$o"; done
   out=$(zcand q toy-drive r parser-fix "--f")

@@ -350,6 +350,7 @@ let case_human_gate_clean_and_planned_gates _ =
   assert_bool "singular planned gate suffix" (Tx.contains tbl1 "(1 planned gate)");
   let gate_n2 = clean_node ~node:"smoke-gate" ~kind:"human-actor" ~samples:[] ~entries:[
       entry ~to_:"todo" "create";
+      entry ~cycle:1 ~to_:"blocked" ~reason:"waiting for AV" "block";
       entry ~cycle:1 ~to_:"landed" ~reason:"AV command approved" "approve";
     ] () in
   let actor_tr = mk_trace ~node:"smoke-gate" ~role:"author" ~user_steps:[ (8, 1795400100.) ] () in

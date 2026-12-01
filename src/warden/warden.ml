@@ -526,7 +526,7 @@ let plug_context_bloat ev =
       Hashtbl.fold (fun _ (_, f) acc -> f :: acc) best_by_run []) ev.ev_quests
 
 (* 12. human_steer (Layer 2 session side): > 0 mid-node USER_INPUT inside
-   author window on non-human-gate nodes. *)
+   author window on non-planned-gate nodes. *)
 let plug_human_steer_session ev =
   List.concat_map (fun qe ->
       let is_human_gate node =
