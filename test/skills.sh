@@ -832,4 +832,16 @@ assert grep -qF 'log.json' "$repo/AGENTS.md"
 assert grep -qF 'feedback.json' "$repo/AGENTS.md"
 assert grep -qF 'docs/icebox/YYYY-MM-DD-<slug>.json' "$repo/docs/icebox/README.md"
 
+# Ticket #22: induct-map and induct-map-yolo read grade.gate from bp3 config / backpack.json,
+# falling back to make check-full only when unset.
+for dir in "${core_dirs[@]}"; do
+  im="$dir/induct-map/SKILL.md" imy="$dir/induct-map-yolo/SKILL.md"
+  assert grep -qF 'repo_config.grade.gate' "$im"
+  assert grep -qF 'backpack.json` `grade.gate`' "$im"
+  assert grep -qF 'falling back to `make check-full` only when' "$im"
+  assert grep -qF '`grade.gate`' "$imy"
+  assert grep -qF 'backpack.json` `grade.gate`' "$imy"
+  assert grep -qF 'falling back to `make check-full` only when unset' "$imy"
+done
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

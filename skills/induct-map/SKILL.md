@@ -1,6 +1,6 @@
 ---
 name: induct-map
-description: "Run one wave of a bp3 quest map onto map/<slug> in parallel quest desks, merge serially with --no-ff and make check-full, and close with one unified E2E Wave Warden report."
+description: "Run one wave of a bp3 quest map onto map/<slug> in parallel quest desks, merge serially with --no-ff and the repo's grade.gate, and close with one unified E2E Wave Warden report."
 ---
 
 # Induct Map
@@ -49,9 +49,11 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    for all wave subagents to finish. For each quest now `ready_to_promote`,
    merge **serially** inside the `map/<slug>` desk with
    `git merge --no-ff quest/<q>` (**NEVER `rebase`**, so every ledger-bound
-   graded commit SHA stays preserved in git history). Run `make check-full`
-   once on `map/<slug>` after all wave merges land, then release the merged
-   quest desks (`bp3 harness desk release --quest <q>`).
+   graded commit SHA stays preserved in git history). Resolve the repo's
+   verification gate from `bp3 config` (`repo_config.grade.gate`, sourced from
+   `backpack.json` `grade.gate`, falling back to `make check-full` only when
+   unset), run it once on `map/<slug>` after all wave merges land, then release
+   the merged quest desks (`bp3 harness desk release --quest <q>`).
 7. **Stage B — ONE unified E2E Wave Warden for the human:** re-read
    `bp3 map r <slug>`, `bp3 map check <slug>`, `bp3 map wave <slug>`,
    `bp3 harness desk list`, and `bp3 release --map <slug> --dry-run` (or
