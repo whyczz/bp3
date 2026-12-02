@@ -250,6 +250,48 @@ let case_classify_desk_cleanup_covers_all_states _ =
     (Release.Keep_desk { reason = "cleanup_failed"; warning = "W_DESK_CLEANUP_FAILED" })
     (Release.classify_desk_cleanup Release.Desk_corrupt)
 
+let case_max_bump_and_render_map_what_changed _ =
+  assert_equal Release.Minor (Release.max_bump []);
+  assert_equal Release.Patch (Release.max_bump ~default:Release.Patch []);
+  assert_equal Release.None_bump (Release.max_bump [ Release.None_bump ]);
+  assert_equal Release.Patch (Release.max_bump [ Release.None_bump; Release.Patch ]);
+  assert_equal Release.Minor (Release.max_bump [ Release.Patch; Release.Minor; Release.None_bump ]);
+  assert_equal Release.Major (Release.max_bump [ Release.Patch; Release.Major; Release.Minor ]);
+  let notes =
+    Release.render_map_what_changed
+      ~map_id:"demo-map" ~map_title:"Demo Map" ~map_tldr:"Wave rollup."
+      ~map_path:"docs/maps/demo-map/map.json" ~partial:true
+      ~tag:"v0.4.0" ~prev_tag:(Some "v0.3.0")
+      ~promoted:[
+        { Release.mq_slug = "q1"; mq_label = Some "1.0"; mq_summary = "First quest" };
+        { Release.mq_slug = "q2"; mq_label = None; mq_summary = "Second quest" };
+      ]
+      ~commit_subjects:[] in
+  assert_equal "v0.4.0 — Demo Map" notes.Release.title;
+  assert_bool "has q1 bullet" (contains_sub notes.Release.body "- `q1` (1.0): First quest");
+  assert_bool "has q2 bullet" (contains_sub notes.Release.body "- `q2`: Second quest");
+  assert_bool "has partial note" (contains_sub notes.Release.body "Scope: partial wave promotion");
+  assert_bool "has map path" (contains_sub notes.Release.body "Map: `docs/maps/demo-map/map.json`")
+
+let gen_any_bump =
+  QCheck2.Gen.oneof_list [ Release.Major; Release.Minor; Release.Patch; Release.None_bump ]
+
+let law_max_bump_monotonic_and_commutative =
+  QCheck2.Test.make ~count:500 ~name:"law_max_bump_monotonic_and_commutative"
+    ~print:(fun (xs, extra) ->
+      String.concat "," (List.map Release.bump_to_string xs) ^ " + " ^ Release.bump_to_string extra)
+    QCheck2.Gen.(pair (list_size (int_range 1 8) gen_any_bump) gen_any_bump)
+    (fun (xs, extra) ->
+      let m = Release.max_bump xs in
+      let rev_m = Release.max_bump (List.rev xs) in
+      let m_ext = Release.max_bump (extra :: xs) in
+      let m_app = Release.max_bump (xs @ [ extra ]) in
+      m = rev_m
+      && m_ext = m_app
+      && Release.bump_rank m_ext >= Release.bump_rank m
+      && Release.bump_rank m_ext >= Release.bump_rank extra
+      && List.for_all (fun b -> Release.bump_rank m >= Release.bump_rank b) xs)
+
 let () =
   run_test_tt_main
     ("release" >::: [
@@ -264,9 +306,11 @@ let () =
        "case_render_what_changed_quest_and_commit" >:: case_render_what_changed_quest_and_commit;
        "case_is_doc_only_path_and_classify_drift" >:: case_is_doc_only_path_and_classify_drift;
        "case_classify_desk_cleanup_covers_all_states" >:: case_classify_desk_cleanup_covers_all_states;
+       "case_max_bump_and_render_map_what_changed" >:: case_max_bump_and_render_map_what_changed;
        QCheck_ounit.to_ounit2_test law_semver_tag_roundtrip;
        QCheck_ounit.to_ounit2_test law_next_semver_is_strictly_greater_and_obeys_reset_laws;
        QCheck_ounit.to_ounit2_test law_non_docs_prefix_never_doc_only;
        QCheck_ounit.to_ounit2_test law_dotdot_never_doc_only;
        QCheck_ounit.to_ounit2_test law_classify_drift_monotonic;
+       QCheck_ounit.to_ounit2_test law_max_bump_monotonic_and_commutative;
      ])

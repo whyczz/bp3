@@ -86,18 +86,20 @@ for fl in --kind --allow-protected --target --max-iterations --outcome --note --
 out=$(_bp3_candidates q c demo "--")
 for fl in --file --scaffold; do has "$out" "$fl"; done
 out=$(_bp3_candidates q toy-drive c new-node --kind "")
-for k in code direct research explore human-gate; do has "$out" "$k"; done
+for k in code direct research explore human-gate human-actor; do has "$out" "$k"; done
 out=$(_bp3_candidates q toy-drive u parser-fix handoff --outcome "")
 for o in hit missed inconclusive; do has "$out" "$o"; done
 out=$(_bp3_candidates q toy-drive r parser-fix "--f")
-has "$out" --format; lacks "$out" --reason
+has "$out" --format; has "$out" --fast; lacks "$out" --reason
 out=$(_bp3_candidates q toy-drive r parser-fix --format "")
 has "$out" json; has "$out" table; has "$out" tree
 out=$(_bp3_candidates q toy-drive "")
 has "$out" r; has "$out" u
 out=$(_bp3_candidates "")
-has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
+has "$out" map; has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
 lacks "$out" n; lacks "$out" e
+out=$(_bp3_candidates map "")
+for v in list ls r read diagram check wave; do has "$out" "$v"; done
 out=$(_bp3_candidates db "")
 has "$out" info
 out=$(_bp3_candidates repo "")
@@ -107,7 +109,7 @@ for v in add list read claim unclaim "done" dismiss; do has "$out" "$v"; done
 out=$(_bp3_candidates warden "")
 has "$out" toy-drive; has "$out" --no-sessions; has "$out" --all; has "$out" --last
 out=$(_bp3_candidates release "")
-has "$out" toy-drive; has "$out" --commit; has "$out" --bump; has "$out" --ff-only; has "$out" --no-gh; has "$out" --no-install; has "$out" --dry-run; has "$out" --publish-only
+has "$out" toy-drive; has "$out" --map; has "$out" --partial; has "$out" --commit; has "$out" --bump; has "$out" --ff-only; has "$out" --no-gh; has "$out" --no-install; has "$out" --dry-run; has "$out" --publish-only
 out=$(_bp3_candidates config "")
 has "$out" --source; has "$out" --format
 out=$(_bp3_candidates harness "")
@@ -121,7 +123,7 @@ has "$out" land; has "$out" prune
 out=$(_bp3_candidates warden "")
 has "$out" human-log; has "$out" query; has "$out" --session
 out=$(_bp3_candidates warden human-log "")
-has "$out" --phase; has "$out" --limit; has "$out" --session
+has "$out" --phase; has "$out" --after-step; has "$out" --limit; has "$out" --session
 out=$(_bp3_candidates warden query "")
 has "$out" latest; has "$out" --around; has "$out" --window
 out=$(_bp3_candidates q toy-drive "")
@@ -150,13 +152,15 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q c demo "--")
   for fl in --file --scaffold; do has "$out" "$fl"; done
   out=$(zcand q toy-drive c new-node --kind "")
-  for k in code direct research explore human-gate; do has "$out" "$k"; done
+  for k in code direct research explore human-gate human-actor; do has "$out" "$k"; done
   out=$(zcand q toy-drive u parser-fix handoff --outcome "")
   for o in hit missed inconclusive; do has "$out" "$o"; done
   out=$(zcand q toy-drive r parser-fix "--f")
-  has "$out" --format
+  has "$out" --format; has "$out" --fast
   out=$(zcand "")
-  has "$out" db; has "$out" repo; has "$out" ticket
+  has "$out" map; has "$out" db; has "$out" repo; has "$out" ticket
+  out=$(zcand map "")
+  for v in list ls r read diagram check wave; do has "$out" "$v"; done
   out=$(zcand ticket "")
   for v in add list read claim unclaim "done" dismiss; do has "$out" "$v"; done
   out=$(zcand harness desk "")
@@ -164,11 +168,11 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand worktree "")
   has "$out" land
   out=$(zcand release "")
-  has "$out" --ff-only
+  has "$out" --map; has "$out" --partial; has "$out" --ff-only
   out=$(zcand warden "")
   has "$out" human-log; has "$out" query; has "$out" --session
   out=$(zcand warden human-log "")
-  has "$out" --phase; has "$out" --limit
+  has "$out" --phase; has "$out" --after-step; has "$out" --limit
   out=$(zcand warden query "")
   has "$out" latest; has "$out" --around; has "$out" --window
   out=$(zcand q toy-drive "")

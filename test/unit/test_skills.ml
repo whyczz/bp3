@@ -129,7 +129,11 @@ let case_cli_arg_parsing_and_skill_set_completeness _ =
   let skills_dir = "../../skills" in
   let entries = Sys.readdir skills_dir |> Array.to_list |> List.filter (fun name ->
       Sys.file_exists (Filename.concat (Filename.concat skills_dir name) "SKILL.md")) in
-  assert_bool "found repo skills" (List.length entries >= 10);
+  assert_bool "found repo skills" (List.length entries >= 15);
+  List.iter (fun s ->
+      assert_bool (s ^ " is a core skill") (List.mem s Skills.core_skills))
+    [ "map"; "induct"; "induct-yolo"; "induct-quest"; "induct-quest-yolo";
+      "induct-map"; "induct-map-yolo" ];
   List.iter (fun id ->
       let in_core = List.mem id Skills.core_skills in
       let in_dev = List.mem id Skills.dev_skills in

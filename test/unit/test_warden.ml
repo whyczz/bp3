@@ -45,9 +45,9 @@ let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
     ev_human_turns_count = human_turns_count }
 
-let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(step = 1) () =
+let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(step = 1) ?(turn = 0) () =
   { Tx.te_name = name; te_cmd_head = cmd; te_error = err;
-    te_start = 100.; te_end = 105.; te_step = step }
+    te_start = 100.; te_end = 105.; te_step = step; te_turn = turn }
 
 let mk_trace ?(node = "n1") ?(cycle = 1) ?(role = "author") ?(path = "/tmp/tx.jsonl")
     ?(run = "agy:s1") ?(ctx = 100_000) ?(turns = 10) ?(errs = 0) ?(events = []) ?(user_steps = []) () =
@@ -260,6 +260,65 @@ let case_plug_9_tool_retry_loop _ =
   assert_bool "3x identical cmd fires" (has_rule "tool_retry_loop" fs_same);
   assert_equal ~printer:Fun.id "tx:/tmp/tx.jsonl#step:2" (find_rule "tool_retry_loop" fs_same).evidence_ref
 
+let case_plug_9_groups_same_turn_parallel_errors _ =
+  (* 4 parallel failing edit_file calls in ONE planner turn (Ticket #11 evidence) -> 0 findings *)
+  let batch4 = List.init 4 (fun _ ->
+      ev_tool ~name:"edit_file" ~cmd:"" ~err:true ~step:2920 ~turn:1 ()) in
+  assert_bool "4 parallel errors in 1 turn do not fire"
+    (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:batch4 () ] () ]))));
+  (* 3 parallel identical failing commands in ONE turn -> 1 distinct failing turn -> 0 findings *)
+  let same_turn_cmd = List.init 3 (fun _ ->
+      ev_tool ~name:"run_command" ~cmd:"pytest" ~err:true ~step:10 ~turn:5 ()) in
+  assert_bool "3 parallel identical failing cmds in 1 turn do not fire"
+    (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:same_turn_cmd () ] () ]))));
+  (* Mixed parallel turn (ok + errors) breaks consecutive failing-turn streak *)
+  let mixed_mid = [
+    ev_tool ~cmd:"a" ~err:true ~step:10 ~turn:1 ();
+    ev_tool ~cmd:"b" ~err:false ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"c" ~err:true ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"d" ~err:true ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"e" ~err:true ~step:30 ~turn:3 ();
+  ] in
+  assert_bool "mixed parallel turn resets streak"
+    (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:mixed_mid () ] () ]))));
+  (* 3 distinct wholly-failing turns (even with batched errors inside) still fire *)
+  let three_turns = [
+    ev_tool ~cmd:"a" ~err:true ~step:10 ~turn:1 ();
+    ev_tool ~cmd:"b1" ~err:true ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"b2" ~err:true ~step:20 ~turn:2 ();
+    ev_tool ~cmd:"c" ~err:true ~step:30 ~turn:3 ();
+  ] in
+  let fs3 = Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:three_turns () ] () ]) in
+  assert_bool "3 distinct failing turns fire" (has_rule "tool_retry_loop" fs3);
+  assert_equal ~printer:Fun.id "tx:/tmp/tx.jsonl#step:10" (find_rule "tool_retry_loop" fs3).evidence_ref;
+  (* End-to-end Claude_tx streamed message.id grouping: 4 tool_use across 2 JSONL lines sharing message.id *)
+  let claude_streamed = String.concat "\n" [
+    {|{"type":"user","timestamp":"2026-11-30T10:00:00Z","sessionId":"s1","message":{"content":"go"}}|};
+    {|{"type":"assistant","timestamp":"2026-11-30T10:00:01Z","sessionId":"s1","message":{"id":"msg_batch","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{}},{"type":"tool_use","id":"t2","name":"Edit","input":{}}]}}|};
+    {|{"type":"assistant","timestamp":"2026-11-30T10:00:01Z","sessionId":"s1","message":{"id":"msg_batch","model":"claude-sonnet-4-6","usage":{"input_tokens":10,"output_tokens":8,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","id":"t3","name":"Edit","input":{}},{"type":"tool_use","id":"t4","name":"Edit","input":{}}]}}|};
+    {|{"type":"user","timestamp":"2026-11-30T10:00:02Z","sessionId":"s1","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true},{"type":"tool_result","tool_use_id":"t2","is_error":true},{"type":"tool_result","tool_use_id":"t3","is_error":true},{"type":"tool_result","tool_use_id":"t4","is_error":true}]}}|};
+  ] in
+  let ctx = Claude_tx.parse claude_streamed in
+  assert_equal ~printer:string_of_int 4 (List.length ctx.tool_events);
+  assert_bool "claude streamed message.id shares 1 te_turn"
+    (List.for_all (fun (e : Tx.tool_event) -> e.te_turn = 1) ctx.tool_events);
+  assert_bool "claude streamed 4 parallel errs do not fire"
+    (not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events:ctx.tool_events () ] () ]))));
+  let csess = Claude_tx.parse_session claude_streamed in
+  assert_equal ~printer:string_of_int 4 (List.length csess.s_events);
+  assert_bool "claude parse_session shares 1 te_turn"
+    (List.for_all (fun (e : Tx.tool_event) -> e.te_turn = 1) csess.s_events)
+
+let law_parallel_duplication_within_turn_never_inflates_retry_loop =
+  let open QCheck2.Gen in
+  QCheck2.Test.make ~count:200 ~name:"law_parallel_duplication_within_turn_never_inflates_retry_loop"
+    (pair (int_range 1 6) (int_range 1 2))
+    (fun (fanout, n_turns) ->
+      let events = List.concat (List.init n_turns (fun t ->
+          List.init fanout (fun _ ->
+              ev_tool ~name:"edit_file" ~cmd:"same_cmd" ~err:true ~step:((t + 1) * 10) ~turn:(t + 1) ()))) in
+      not (has_rule "tool_retry_loop" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~events () ] () ]))))
+
 let case_plug_10_full_gate_in_author _ =
   let two_full = [
     ev_tool ~cmd:"make check-full" ~step:5 ();
@@ -349,12 +408,19 @@ let case_human_gate_clean_and_planned_gates _ =
   assert_equal ~printer:Fun.id "AV signed off" (List.hd j_pgs |> member "reason" |> to_string);
   let tbl1 = Warden.to_table ev fs in
   assert_bool "singular planned gate suffix" (Tx.contains tbl1 "(1 planned gate)");
-  let gate_n2 = clean_node ~node:"smoke-gate" ~kind:"human-gate" ~samples:[] ~entries:[
+  let gate_n2 = clean_node ~node:"smoke-gate" ~kind:"human-actor" ~samples:[] ~entries:[
       entry ~to_:"todo" "create";
-      entry ~cycle:1 ~to_:"landed" ~reason:"12h smoke green" "approve";
+      entry ~cycle:1 ~to_:"blocked" ~reason:"waiting for AV" "block";
+      entry ~cycle:1 ~to_:"landed" ~reason:"AV command approved" "approve";
     ] () in
-  let ev2 = mk_ev [ mk_quest ~nodes:[ gate_n; gate_n2 ] () ] in
-  let tbl2 = Warden.to_table ev2 (Warden.run ev2) in
+  let actor_tr = mk_trace ~node:"smoke-gate" ~role:"author" ~user_steps:[ (8, 1795400100.) ] () in
+  let ev2 = mk_ev [ mk_quest ~nodes:[ gate_n; gate_n2 ] ~traces:[ gate_tr; actor_tr ] () ] in
+  let fs2 = Warden.run ev2 in
+  assert_bool "human-actor suppresses L1 and L2 human_steer" (not (has_rule "human_steer" fs2));
+  let pgs2 = Warden.planned_gates_of ev2 in
+  assert_equal ~printer:string_of_int 2 (List.length pgs2);
+  assert_equal ~printer:Fun.id "human-actor" (List.nth pgs2 1).pg_kind;
+  let tbl2 = Warden.to_table ev2 fs2 in
   assert_bool "plural planned gates suffix" (Tx.contains tbl2 "(2 planned gates)")
 
 (* ---------- ledger entry parsing + JSON + table ---------- *)
@@ -623,11 +689,119 @@ let case_scratchpad_gotchas_surfaced_read_only _ =
   let empty_tbl = Warden.to_table (mk_ev [ mk_quest ~quest:"q-clean" () ]) [] in
   assert_bool "0 gotchas emits no gotcha suffix" (not (Tx.contains empty_tbl "gotcha"))
 
+let case_quest_window_bounds_and_filter_turns_in_window _ =
+  let pair_s (a, b) =
+    let f = function None -> "None" | Some x -> Printf.sprintf "Some(%.1f)" x in
+    f a ^ "," ^ f b in
+  let lw_active = { Warden.lw_first_ts = 5000.; lw_last_ts = 5200.; lw_terminal = false } in
+  let lw_done = { Warden.lw_first_ts = 5000.; lw_last_ts = 5200.; lw_terminal = true } in
+  (* Proposed quest (no ledger) falls back to session_floor *)
+  assert_equal ~printer:pair_s (Some 400., None)
+    (Warden.quest_window_bounds ~ledger_window:None ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Explicit pre-induct phases fall back to session_floor even when ledger exists *)
+  assert_equal ~printer:pair_s (Some 400., None)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:(Some "red-ink") ());
+  assert_equal ~printer:pair_s (Some 400., None)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:(Some "init") ());
+  (* Active quest: ledger lower bound, open upper bound *)
+  assert_equal ~printer:pair_s (Some 4880., None)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_active) ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Terminal quest: closed window extended through fin_max_ts when later *)
+  assert_equal ~printer:pair_s (Some 4880., Some 5320.)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  assert_equal ~printer:pair_s (Some 4880., Some 5620.)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:(Some 5500.) ~session_floor:(Some 400.) ~phase:None ());
+  (* filter_turns_in_window drops both early quests and later quests, plus respects after_step *)
+  let mk step ts = {
+    Tx.ht_step = step; ht_ts = ts; ht_iso = ""; ht_source = "user_input";
+    ht_agent_asked = ""; ht_human_said = "msg"; ht_nearby_edges = [];
+  } in
+  let early = List.init 205 (fun i -> mk (i + 1) (1000. +. float_of_int i)) in
+  let target = [ mk 4100 5000.; mk 4120 5100.; mk 4150 5200. ] in
+  let later = [ mk 5001 9000.; mk 5002 9100. ] in
+  let all = early @ target @ later in
+  let (min_ts, max_ts) =
+    Warden.quest_window_bounds ~ledger_window:(Some lw_done) ~fin_max_ts:None ~session_floor:(Some 880.) ~phase:None () in
+  let scoped = Warden.filter_turns_in_window ?min_ts ?max_ts all in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 4100; 4120; 4150 ] (List.map (fun (h : Tx.human_turn) -> h.ht_step) scoped);
+  let paged = Warden.filter_turns_in_window ?min_ts ?max_ts ~after_step:4100 all in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 4120; 4150 ] (List.map (fun (h : Tx.human_turn) -> h.ht_step) paged);
+  (* Truncated table hints --after-step <last_step> *)
+  let sample_it = {
+    Warden.i_phase = "induct"; i_session_id = "s1"; i_harness = "agy"; i_step = 4120;
+    i_ts = 5100.; i_iso = ""; i_source = "user_input"; i_agent_asked = ""; i_human_said = "ok";
+    i_nearby_edges = [];
+  } in
+  let tbl = Warden.human_log_to_table ~scope:"quest" ~target:"q4" ~interactions:[ sample_it ] ~truncated:true in
+  assert_bool "table hints --after-step 4120" (Tx.contains tbl "--after-step 4120")
+
+let case_retro_line_targets_quest_excludes_read_and_tool_stdout _ =
+  let q = "2026-11-30-warden-accuracy-fixes" in
+  let agy_read =
+    {|{"step_index":64,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"\"/repo/docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md\""}}]}|} in
+  let agy_stdout =
+    {|{"step_index":3128,"type":"GENERIC","source":"TOOL","content":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md\nbp3 q 2026-11-30-warden-accuracy-fixes r"}|} in
+  let agy_user =
+    {|{"step_index":1,"type":"USER_INPUT","content":"inspect docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}|} in
+  let agy_edit =
+    {|{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"edit_file","args":{"Path":"\"/repo/docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md\""}}]}|} in
+  let agy_cmd =
+    {|{"step_index":3,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"./bin/bp3 q 2026-11-30-warden-accuracy-fixes r\""}}]}|} in
+  let claude_tool_result =
+    {|{"type":"user","message":{"content":[{"type":"tool_result","content":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}]}}|} in
+  let claude_read =
+    {|{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}}]}}|} in
+  let claude_write =
+    {|{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}}]}}|} in
+  let pi_tool_result =
+    {|{"type":"message","message":{"role":"toolResult","content":"docs/quests/2026-11-30-warden-accuracy-fixes/QUEST.md"}}|} in
+  let pi_bash =
+    {|{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"bash","arguments":{"command":"bp3 warden 2026-11-30-warden-accuracy-fixes"}}]}}|} in
+  assert_bool "agy read_file excluded" (not (Warden.retro_line_targets_quest q agy_read));
+  assert_bool "agy GENERIC tool stdout excluded" (not (Warden.retro_line_targets_quest q agy_stdout));
+  assert_bool "claude tool_result excluded" (not (Warden.retro_line_targets_quest q claude_tool_result));
+  assert_bool "claude Read excluded" (not (Warden.retro_line_targets_quest q claude_read));
+  assert_bool "pi toolResult excluded" (not (Warden.retro_line_targets_quest q pi_tool_result));
+  assert_bool "agy USER_INPUT matched" (Warden.retro_line_targets_quest q agy_user);
+  assert_bool "agy edit_file matched" (Warden.retro_line_targets_quest q agy_edit);
+  assert_bool "agy run_command matched" (Warden.retro_line_targets_quest q agy_cmd);
+  assert_bool "claude Edit matched" (Warden.retro_line_targets_quest q claude_write);
+  assert_bool "pi bash warden matched" (Warden.retro_line_targets_quest q pi_bash)
+
+let law_filter_turns_in_window_and_after_step_pagination =
+  let open QCheck2.Gen in
+  QCheck2.Test.make ~count:200 ~name:"law_filter_turns_in_window_and_after_step_pagination"
+    (triple (list_size (int_range 1 30) (pair (int_range 1 500) (int_range 100 1000)))
+       (pair (int_range 200 600) (int_range 0 400))
+       (int_range 1 5))
+    (fun (pairs, (lo_i, span_i), page_sz) ->
+      let lo = float_of_int lo_i and hi = float_of_int (lo_i + span_i) in
+      let turns = List.map (fun (step, ts_i) ->
+          { Tx.ht_step = step; ht_ts = float_of_int ts_i; ht_iso = "";
+            ht_source = "user_input"; ht_agent_asked = ""; ht_human_said = "x";
+            ht_nearby_edges = [] }) pairs in
+      let win = Warden.filter_turns_in_window ~min_ts:lo ~max_ts:hi turns in
+      let bounds_ok = List.for_all (fun (h : Tx.human_turn) -> h.ht_ts >= lo && h.ht_ts <= hi) win in
+      let sorted_steps = List.sort_uniq compare (List.map (fun (h : Tx.human_turn) -> h.ht_step) win) in
+      let page_ok =
+        match sorted_steps with
+        | [] -> true
+        | _ ->
+            let cut_idx = min (page_sz - 1) (List.length sorted_steps - 1) in
+            let cut_step = List.nth sorted_steps cut_idx in
+            let rest = Warden.filter_turns_in_window ~min_ts:lo ~max_ts:hi ~after_step:cut_step turns in
+            List.for_all (fun (h : Tx.human_turn) -> h.ht_step > cut_step && h.ht_ts >= lo && h.ht_ts <= hi) rest in
+      bounds_ok && page_ok)
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
     "case_session_turn_floor_and_filter_keep_earlier_mentions" >:: case_session_turn_floor_and_filter_keep_earlier_mentions;
     "case_scratchpad_gotchas_surfaced_read_only" >:: case_scratchpad_gotchas_surfaced_read_only;
+    "case_quest_window_bounds_and_filter_turns_in_window" >:: case_quest_window_bounds_and_filter_turns_in_window;
+    "case_retro_line_targets_quest_excludes_read_and_tool_stdout" >:: case_retro_line_targets_quest_excludes_read_and_tool_stdout;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
     "case_plug_missing_repo_config" >:: case_plug_missing_repo_config;
     "case_plug_2_cycle_outlier" >:: case_plug_2_cycle_outlier;
@@ -638,6 +812,7 @@ let suite =
     "case_plug_7_desk_leak" >:: case_plug_7_desk_leak;
     "case_plug_8_post_land_bugfix" >:: case_plug_8_post_land_bugfix;
     "case_plug_9_tool_retry_loop" >:: case_plug_9_tool_retry_loop;
+    "case_plug_9_groups_same_turn_parallel_errors" >:: case_plug_9_groups_same_turn_parallel_errors;
     "case_plug_10_full_gate_in_author" >:: case_plug_10_full_gate_in_author;
     "case_plug_11_context_bloat_harness_aware" >:: case_plug_11_context_bloat_harness_aware;
     "case_plug_12_human_steer" >:: case_plug_12_human_steer;
@@ -648,6 +823,8 @@ let suite =
     QCheck_ounit.to_ounit2_test law_counts_total_matches_findings_and_layers;
     QCheck_ounit.to_ounit2_test law_human_gate_never_steers_and_planned_gates_exact;
     QCheck_ounit.to_ounit2_test law_phase_assignment_and_human_log_dedupe_idempotent;
+    QCheck_ounit.to_ounit2_test law_parallel_duplication_within_turn_never_inflates_retry_loop;
+    QCheck_ounit.to_ounit2_test law_filter_turns_in_window_and_after_step_pagination;
   ]
 
 let () = run_test_tt_main suite

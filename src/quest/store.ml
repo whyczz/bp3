@@ -84,7 +84,7 @@ let rec version_cmp a b =
 let version_major v = match parse_version v with m :: _ -> m | [] -> 0
 
 (* ---------- node kinds & plans ---------- *)
-type node_kind = Code | Direct | Research | Explore | Human_gate
+type node_kind = Code | Direct | Research | Explore | Human_gate | Human_actor
 
 let node_kind_of_string = function
   | "code" -> Some Code
@@ -92,6 +92,7 @@ let node_kind_of_string = function
   | "research" -> Some Research
   | "explore" -> Some Explore
   | "human-gate" -> Some Human_gate
+  | "human-actor" -> Some Human_actor
   | _ -> None
 
 let node_kind_to_string = function
@@ -100,6 +101,7 @@ let node_kind_to_string = function
   | Research -> "research"
   | Explore -> "explore"
   | Human_gate -> "human-gate"
+  | Human_actor -> "human-actor"
 
 type knobs = { max_cycles : int; grade_required : bool; verify_required : bool; auto_land : bool }
 
@@ -407,6 +409,25 @@ let list_nodes q =
   let legacy = List.concat_map under Layout.legacy_node_ref_kinds |> List.map canon_node_id in
   dedup (canon @ legacy)
 
+(* Scoped O(nodes in q) ref scan used by --fast reads: queries git
+   for-each-ref only under refs/heads/bp3/{node,exp}/<q>/ instead of
+   enumerating every historical quest ref in refs/heads/bp3/. *)
+let list_nodes_direct q =
+  let prefixes =
+    Layout.node_ref_prefix_of Layout.node_ref_kind q
+    :: List.map (fun k -> Layout.node_ref_prefix_of k q) Layout.legacy_node_ref_kinds in
+  let out, code = git_out ("for-each-ref" :: "--format=%(refname)" :: prefixes) in
+  let refs = if code <> 0 then [] else
+    String.split_on_char '\n' out |> List.map String.trim |> List.filter (fun s -> s <> "") in
+  let strip p r = String.sub r (String.length p) (String.length r - String.length p) in
+  let dedup xs = List.fold_right (fun x acc -> if List.mem x acc then acc else x :: acc) xs [] in
+  let under k =
+    let p = Layout.node_ref_prefix_of k q in
+    List.filter (fun r -> starts_with r p) refs |> List.map (strip p) in
+  let canon = under Layout.node_ref_kind in
+  let legacy = List.concat_map under Layout.legacy_node_ref_kinds |> List.map canon_node_id in
+  dedup (canon @ legacy)
+
 (* newest bp3_version stamped in any quest/node ledger in this repo *)
 let newest_bp3_version () =
   let from_text acc text =
@@ -458,7 +479,7 @@ let legal_edges_for kind st =
   | "blocked" -> ["resume"; "delete"]
   | _ ->
       (match kind with
-       | Human_gate -> if st = "todo" then ["approve"; "block"; "delete"] else []
+       | Human_gate | Human_actor -> if st = "todo" then ["approve"; "block"; "delete"] else []
        | Explore -> if st = "todo" then ["iterate"; "handoff"; "block"; "delete"] else []
        | Direct | Research -> if st = "todo" then ["handoff"; "block"; "delete"] else []
        | Code ->

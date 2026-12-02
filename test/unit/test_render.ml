@@ -114,6 +114,19 @@ let case_merge_warnings_preserves_structured_objects_under_version_ahead _ =
   let clean = Render.merge_warnings ~version_ahead_active:false (`Assoc [ ("ok", `Bool true) ]) in
   assert_equal `Null (Yojson.Safe.Util.member "warnings" clean)
 
+let case_first_ts_of_text_extracts_first_ledger_timestamp _ =
+  assert_equal (Some "2026-11-30T23:51:04Z")
+    (Render.first_ts_of_text "\n  {\"ts\":\"2026-11-30T23:51:04Z\",\"edge\":\"create\"}\n{\"ts\":\"2026-12-01T00:00:00Z\"}\n");
+  assert_equal None (Render.first_ts_of_text "");
+  assert_equal None (Render.first_ts_of_text "{\"edge\":\"create\"}\n");
+  assert_equal None (Render.first_ts_of_text "not-json\n")
+
+let case_node_json_include_changes_false_skips_git_diff_and_emits_null _ =
+  let s = { (Store.fresh_state ()) with Store.st = "handed_off"; last_commit = Some "deadbeefdeadbeef" } in
+  let j = Render.node_json ~include_changes:false "q1" "node-a" s [] (Store.timing_of_text "") in
+  assert_equal `Null (Yojson.Safe.Util.member "changes" j);
+  assert_equal (`String "deadbeefdeadbeef") (Yojson.Safe.Util.member "commit" j)
+
 let () =
   run_test_tt_main
     ("render" >::: [
@@ -130,4 +143,6 @@ let () =
        "case_render_table_node_prints_the_summary_line_and_change_rows" >:: case_render_table_node_prints_the_summary_line_and_change_rows;
        "case_render_table_node_marks_missing_fields_none_dash_and_unknown" >:: case_render_table_node_marks_missing_fields_none_dash_and_unknown;
        "case_merge_warnings_preserves_structured_objects_under_version_ahead" >:: case_merge_warnings_preserves_structured_objects_under_version_ahead;
+       "case_first_ts_of_text_extracts_first_ledger_timestamp" >:: case_first_ts_of_text_extracts_first_ledger_timestamp;
+       "case_node_json_include_changes_false_skips_git_diff_and_emits_null" >:: case_node_json_include_changes_false_skips_git_diff_and_emits_null;
      ])

@@ -295,10 +295,11 @@ let group_events_by_sid events =
   tbl
 
 let file_mentions_quest q text =
-  Tx.contains text ("docs/quests/" ^ q ^ "/")
-  || Tx.contains text ("bp3 q " ^ q)
-  || Tx.contains text ("--quest " ^ q)
-  || Tx.contains text ("--quest=" ^ q)
+  Warden.retro_mentions_quest q text
+
+let retro_file_targets_quest q text =
+  file_mentions_quest q text
+  && List.exists (Warden.retro_line_targets_quest q) (String.split_on_char '\n' text)
 
 let infer_retro_phase text =
   if Tx.contains text "QUEST.red-ink.md" || Tx.contains text "QUEST.2b-reviewed.md" then "red-ink"
@@ -306,7 +307,7 @@ let infer_retro_phase text =
   else if Tx.contains text "FEEDBACK.md" || Tx.contains text "bp3 release" then "fin"
   else "init"
 
-let first_mention_ts q text =
+let first_mention_ts ?(retro = false) q text =
   let lines = String.split_on_char '\n' text in
   let ts_of_line line =
     try
@@ -320,10 +321,13 @@ let first_mention_ts q text =
              | _ -> "") in
       Tx.seconds raw
     with _ -> None in
+  let line_matches line =
+    if retro then Warden.retro_line_targets_quest q line
+    else file_mentions_quest q line in
   let rec scan = function
     | [] -> None
     | line :: rest ->
-        if file_mentions_quest q line then
+        if line_matches line then
           (match ts_of_line line with Some _ as hit -> hit | None -> scan rest)
         else scan rest in
   scan lines
@@ -340,13 +344,6 @@ let strip_run_prefix run =
   match String.index_opt run ':' with
   | Some i when i + 1 < String.length run -> String.sub run (i + 1) (String.length run - i - 1)
   | _ -> run
-
-let earliest_mention_across quests text =
-  List.fold_left (fun acc q ->
-      match first_mention_ts q text with
-      | None -> acc
-      | Some t -> (match acc with None -> Some t | Some prev -> Some (Float.min prev t)))
-    None quests
 
 let discover_quest_sessions ~allow_retro_scan q ~dirs ~pi_dirs ~agy_dirs =
   let events = read_quest_session_events q in
@@ -368,70 +365,139 @@ let discover_quest_sessions ~allow_retro_scan q ~dirs ~pi_dirs ~agy_dirs =
     List.iter (fun sf ->
         if not (Hashtbl.mem seen sf.sf_sid) then
           match Metrics_io.read_file_opt sf.sf_path with
-          | Some text when file_mentions_quest q text ->
+          | Some text when retro_file_targets_quest q text ->
               Hashtbl.replace seen sf.sf_sid ();
               let min_ts =
                 Warden.session_turn_floor ~event_min_ts:None
-                  ~mention_min_ts:(first_mention_ts q text) () in
+                  ~mention_min_ts:(first_mention_ts ~retro:true q text) () in
               matched := (sf, [], infer_retro_phase text, min_ts) :: !matched
           | _ -> ()) all_files;
   List.rev !matched
 
+let latest_fin_event_ts (evs : Warden.quest_session_event list) =
+  List.fold_left (fun acc (e : Warden.quest_session_event) ->
+      if e.qse_phase = "fin" then
+        let t = float_of_int e.qse_ts in
+        match acc with None -> Some t | Some prev -> Some (Float.max prev t)
+      else acc) None evs
+
+let quest_ledger_window q =
+  match Store.fold_quest q with
+  | None -> None
+  | Some (_, _, _, _, q_text) ->
+      let nodes = Store.list_nodes q in
+      let all_entries =
+        Warden.entries_of_text q_text
+        @ List.concat_map (fun n -> Warden.entries_of_text (Metrics_io.node_text q n)) nodes in
+      let bounds =
+        List.fold_left (fun acc (e : Warden.ledger_entry) ->
+            match Tx.seconds e.le_ts with
+            | None -> acc
+            | Some t ->
+                match acc with
+                | None -> Some (t, t)
+                | Some (lo, hi) -> Some (Float.min lo t, Float.max hi t))
+          None all_entries in
+      match bounds with
+      | None -> None
+      | Some (first_ts, last_ts) ->
+          let st = frontmatter_status (read_file_or (quest_md_path q) "") in
+          let all_nodes_terminal =
+            nodes <> []
+            && List.for_all (fun n ->
+                   match Store.fold_node q n with
+                   | Some (_, ns, _) -> ns.st = "landed" || ns.st = "deleted"
+                   | None -> false) nodes in
+          let lw_terminal = st = "landed" || st = "canceled" || all_nodes_terminal in
+          Some { Warden.lw_first_ts = first_ts; lw_last_ts = last_ts; lw_terminal }
+
 (* O(1) count for default bp3 warden: reads ONLY quest-sessions/<q>.jsonl
    plus already-joined trace paths — never scans all transcripts on disk.
-   Applies the same per-session min_ts floor as human-log so multi-quest
-   sessions report matching turn counts. *)
+   Applies the same per-quest ledger window (or session_turn_floor fallback)
+   as human-log so multi-quest sessions report matching turn counts. *)
 let count_quest_human_turns_fast ~quests ~q_evs ~dirs ~pi_dirs ~agy_dirs =
-  let min_event_by_sid = Hashtbl.create 16 in
-  let joined_paths = Hashtbl.create 16 in
+  let events_by_q_sid = Hashtbl.create 16 in
+  let any_sids = Hashtbl.create 16 in
+  let joined_by_q = Hashtbl.create 16 in
   List.iter (fun q ->
-      List.iter (fun (e : Warden.quest_session_event) ->
-          let ts = float_of_int e.qse_ts in
-          match Hashtbl.find_opt min_event_by_sid e.qse_sid with
-          | None -> Hashtbl.replace min_event_by_sid e.qse_sid ts
-          | Some prev -> if ts < prev then Hashtbl.replace min_event_by_sid e.qse_sid ts)
-        (read_quest_session_events q)) quests;
+      let evs = read_quest_session_events q in
+      let by_sid = group_events_by_sid evs in
+      Hashtbl.iter (fun sid s_evs ->
+          Hashtbl.replace any_sids sid ();
+          Hashtbl.replace events_by_q_sid (q, sid) s_evs) by_sid) quests;
   List.iter (fun (qe : Warden.quest_evidence) ->
       List.iter (fun (tr : Tx.joined_trace) ->
-          if tr.jt_path <> "" then Hashtbl.replace joined_paths tr.jt_path tr.jt_run) qe.qe_traces) q_evs;
-  if Hashtbl.length min_event_by_sid = 0 && Hashtbl.length joined_paths = 0 then 0
+          if tr.jt_path <> "" then begin
+            let prev = Option.value (Hashtbl.find_opt joined_by_q qe.qe_quest) ~default:[] in
+            if not (List.exists (fun (p, _) -> p = tr.jt_path) prev) then
+              Hashtbl.replace joined_by_q qe.qe_quest ((tr.jt_path, tr.jt_run) :: prev)
+          end) qe.qe_traces) q_evs;
+  if Hashtbl.length any_sids = 0 && Hashtbl.length joined_by_q = 0 then 0
   else
-    let seen_paths = Hashtbl.create 16 in
-    let total = ref 0 in
-    let count_sf sf =
-      let event_min_ts = Hashtbl.find_opt min_event_by_sid sf.sf_sid in
-      let mention_min_ts =
-        Option.bind (Metrics_io.read_file_opt sf.sf_path) (earliest_mention_across quests) in
-      let min_ts = Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
-      let kept = Warden.filter_turns_from_floor ~min_ts (read_interactions_of_file sf) in
-      total := !total + List.length kept in
-    if Hashtbl.length min_event_by_sid > 0 then begin
+    let files_by_sid = Hashtbl.create 16 in
+    if Hashtbl.length any_sids > 0 then begin
       let files = list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
       List.iter (fun sf ->
-          if Hashtbl.mem min_event_by_sid sf.sf_sid && not (Hashtbl.mem seen_paths sf.sf_path) then begin
-            Hashtbl.replace seen_paths sf.sf_path ();
-            count_sf sf
-          end) files
+          if Hashtbl.mem any_sids sf.sf_sid then
+            let prev = Option.value (Hashtbl.find_opt files_by_sid sf.sf_sid) ~default:[] in
+            Hashtbl.replace files_by_sid sf.sf_sid (sf :: prev)) files
     end;
-    Hashtbl.iter (fun p run ->
-        if not (Hashtbl.mem seen_paths p) then begin
-          Hashtbl.replace seen_paths p ();
-          let harness =
-            if String.starts_with ~prefix:"agy:" run then "agy"
-            else if String.starts_with ~prefix:"pi:" run then "pi"
-            else "claude" in
-          let sf = { sf_sid = strip_run_prefix run; sf_harness = harness; sf_path = p; sf_mtime = 0. } in
-          count_sf sf
-        end) joined_paths;
-    !total
+    let parsed_cache = Hashtbl.create 16 in
+    let turns_of sf =
+      match Hashtbl.find_opt parsed_cache sf.sf_path with
+      | Some ts -> ts
+      | None ->
+          let ts = read_interactions_of_file sf in
+          Hashtbl.replace parsed_cache sf.sf_path ts;
+          ts in
+    let kept_keys = Hashtbl.create 64 in
+    List.iter (fun q ->
+        let lw = quest_ledger_window q in
+        let seen_paths = Hashtbl.create 8 in
+        let count_sf sf evs =
+          if not (Hashtbl.mem seen_paths sf.sf_path) then begin
+            Hashtbl.replace seen_paths sf.sf_path ();
+            let event_min_ts = earliest_event_ts evs in
+            let mention_min_ts =
+              Option.bind (Metrics_io.read_file_opt sf.sf_path) (first_mention_ts q) in
+            let session_floor = Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
+            let fin_max_ts = latest_fin_event_ts evs in
+            let (min_ts, max_ts) =
+              Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor ~phase:None () in
+            let kept = Warden.filter_turns_in_window ?min_ts ?max_ts (turns_of sf) in
+            List.iter (fun (ht : Tx.human_turn) ->
+                Hashtbl.replace kept_keys (sf.sf_sid, ht.ht_step, ht.ht_source) ()) kept
+          end in
+        Hashtbl.iter (fun (eq, sid) evs ->
+            if eq = q then
+              match Hashtbl.find_opt files_by_sid sid with
+              | Some sfs -> List.iter (fun sf -> count_sf sf evs) sfs
+              | None -> ()) events_by_q_sid;
+        (match Hashtbl.find_opt joined_by_q q with
+         | None -> ()
+         | Some pairs ->
+             List.iter (fun (p, run) ->
+                 let harness =
+                   if String.starts_with ~prefix:"agy:" run then "agy"
+                   else if String.starts_with ~prefix:"pi:" run then "pi"
+                   else "claude" in
+                 let sid = strip_run_prefix run in
+                 let evs = Option.value (Hashtbl.find_opt events_by_q_sid (q, sid)) ~default:[] in
+                 let sf = { sf_sid = sid; sf_harness = harness; sf_path = p; sf_mtime = 0. } in
+                 count_sf sf evs) pairs)) quests;
+    Hashtbl.length kept_keys
 
-let load_human_log_quest q ~phase ~limit ~dirs ~pi_dirs ~agy_dirs =
+let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
   let discovered = discover_quest_sessions ~allow_retro_scan:true q ~dirs ~pi_dirs ~agy_dirs in
+  let lw = quest_ledger_window q in
   let sessions = List.map (fun (sf, _, _, _) -> sf.sf_sid) discovered in
   let raw =
-    List.concat_map (fun (sf, evs, fallback, min_ts) ->
+    List.concat_map (fun (sf, evs, fallback, session_floor) ->
+        let fin_max_ts = latest_fin_event_ts evs in
+        let (min_ts, max_ts) =
+          Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor ~phase () in
         read_interactions_of_file sf
-        |> Warden.filter_turns_from_floor ~min_ts
+        |> Warden.filter_turns_in_window ?min_ts ?max_ts ?after_step
         |> List.map (fun (ht : Tx.human_turn) ->
                { Warden.i_phase = Warden.assign_phase ~turn_ts:ht.ht_ts ~events:evs ~fallback;
                  i_session_id = sf.sf_sid; i_harness = sf.sf_harness;
@@ -442,12 +508,13 @@ let load_human_log_quest q ~phase ~limit ~dirs ~pi_dirs ~agy_dirs =
   let (interactions, truncated) = Warden.build_human_log ?phase ~limit raw in
   (sessions, interactions, truncated)
 
-let load_human_log_session sid ~phase ~limit ~dirs ~pi_dirs ~agy_dirs =
+let load_human_log_session sid ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
   match find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs with
   | None -> None
   | Some sf ->
       let raw =
         read_interactions_of_file sf
+        |> Warden.filter_turns_in_window ?after_step
         |> List.map (fun (ht : Tx.human_turn) ->
                { Warden.i_phase = "standalone";
                  i_session_id = sf.sf_sid; i_harness = sf.sf_harness;

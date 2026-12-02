@@ -19,6 +19,8 @@ let state_file = "state.yaml"
 let metrics_file = "metrics.jsonl"
 let runs_dir = "runs"
 let icebox_dir = "docs/icebox"
+let maps_dir = "docs/maps"
+let map_file = "map.json"
 let legacy_desks_root = ".bp3/worktrees"
 let legacy_desks_meta_dir = ".bp3/desks"
 (* Kept as alias to legacy_desks_root until metrics_io.ml switches to dual-prefix. *)
@@ -27,6 +29,7 @@ let desks_env_var = "BP3_DESKS_DIR"
 let default_desks_rel = ".bp3/desks"
 let quests_desks_subdir = "quests"
 let drafts_desks_subdir = "drafts"
+let maps_desks_subdir = "maps"
 let runs_desks_subdir = "runs"
 let desks_meta_subdir = ".meta"
 let context_file = ".bp3-context.json"
@@ -43,6 +46,7 @@ let node_ref_kind = "node"
 let legacy_node_ref_kinds = ["exp"]
 let work_branch_kind = "quest"
 let draft_branch_kind = "draft"
+let map_branch_kind = "map"
 
 (* ---------- derived ---------- *)
 let quest_dir_in root q = root ^ "/" ^ q
@@ -54,6 +58,7 @@ let node_ref_prefix_of kind q = ref_root ^ kind ^ "/" ^ q ^ "/"
 let node_branch_short q node = "bp3/" ^ node_ref_kind ^ "/" ^ q ^ "/" ^ node
 let work_branch q = work_branch_kind ^ "/" ^ q
 let draft_branch slug = draft_branch_kind ^ "/" ^ slug
+let map_branch slug = map_branch_kind ^ "/" ^ slug
 
 (* ---------- central desks (pure) ---------- *)
 let strip_trailing_slashes s =
@@ -106,6 +111,9 @@ let quest_desk_dir repo_dir quest =
 
 let draft_desk_dir repo_dir slug =
   join_path repo_dir (drafts_desks_subdir ^ "/" ^ slug)
+
+let map_desk_dir repo_dir slug =
+  join_path repo_dir (maps_desks_subdir ^ "/" ^ slug)
 
 let run_desk_dir repo_dir quest node run_id =
   join_path repo_dir (String.concat "/" [ runs_desks_subdir; quest; node; run_id ])

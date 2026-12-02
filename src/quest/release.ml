@@ -77,6 +77,19 @@ let bump_to_string = function
   | Patch -> "patch"
   | None_bump -> "none"
 
+let bump_rank = function
+  | None_bump -> 0
+  | Patch -> 1
+  | Minor -> 2
+  | Major -> 3
+
+let max_bump ?(default = Minor) = function
+  | [] -> default
+  | first :: rest ->
+      List.fold_left
+        (fun acc b -> if bump_rank b > bump_rank acc then b else acc)
+        first rest
+
 let is_ascii_digit c = c >= '0' && c <= '9'
 
 let parse_strict_uint s =
@@ -346,6 +359,41 @@ let render_commit_what_changed ~sha ~subject ~body ~tag ~prev_tag ~commit_subjec
        let label = if subj <> "" then subj else "Release commit" in
        Printf.bprintf buf "- %s (%s)\n" label (short_sha sha));
   Printf.bprintf buf "\nCommit: `%s`\n" (short_sha sha);
+  Printf.bprintf buf "Previous tag: %s\n" (Option.value prev_tag ~default:"none");
+  { tag; title; body = Buffer.contents buf }
+
+type map_quest_summary = {
+  mq_slug : string;
+  mq_label : string option;
+  mq_summary : string;
+}
+
+let render_map_what_changed ~map_id ~map_title ~map_tldr ~map_path ~partial
+    ~tag ~prev_tag ~promoted ~commit_subjects =
+  let title =
+    if String.trim map_title <> "" then Printf.sprintf "%s — %s" tag (String.trim map_title)
+    else Printf.sprintf "%s — %s" tag map_id in
+  let buf = Buffer.create 256 in
+  Printf.bprintf buf "# %s\n\n" title;
+  if String.trim map_tldr <> "" then Printf.bprintf buf "%s\n\n" (String.trim map_tldr);
+  Buffer.add_string buf "## What changed\n";
+  (match promoted with
+   | _ :: _ ->
+       List.iter
+         (fun q ->
+           let lbl = match q.mq_label with
+             | Some l when String.trim l <> "" -> Printf.sprintf " (%s)" (String.trim l)
+             | _ -> "" in
+           let desc = if String.trim q.mq_summary <> "" then String.trim q.mq_summary else q.mq_slug in
+           Printf.bprintf buf "- `%s`%s: %s\n" q.mq_slug lbl desc)
+         promoted
+   | [] ->
+       (match commit_subjects with
+        | _ :: _ ->
+            List.iter (fun s -> Printf.bprintf buf "- %s\n" (String.trim s)) commit_subjects
+        | [] -> Printf.bprintf buf "- Promoted map `%s`\n" map_id));
+  Printf.bprintf buf "\nMap: `%s`\n" map_path;
+  if partial then Buffer.add_string buf "Scope: partial wave promotion\n";
   Printf.bprintf buf "Previous tag: %s\n" (Option.value prev_tag ~default:"none");
   { tag; title; body = Buffer.contents buf }
 

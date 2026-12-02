@@ -23,6 +23,7 @@ type tool_event = {
   te_start : float;
   te_end : float;
   te_step : int;
+  te_turn : int;
 }
 
 type joined_trace = {

@@ -350,7 +350,79 @@ EOF
 out_mq=$(bp warden human-log 2026-11-26-qproposed --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$mq_agy")
 assert jq -e '(.interactions | length) == 1 and .interactions[0].human_said == "inspect docs/quests/2026-11-26-qproposed/QUEST.md"' <<< "$out_mq" >/dev/null
 
-# 13. quest-scratchpad warden.1: unresolved scratchpad gotchas surface read-only without inflating findings
+# 13. Shared multi-quest session cap starvation + ledger window + --after-step pagination (Ticket #14)
+mkdir -p docs/quests/2026-11-29-qmulti
+cat > docs/quests/2026-11-29-qmulti/QUEST.md <<'EOF'
+---
+status: landed
+home_repo: toy
+date: 2026-11-29
+bump: patch
+---
+# qmulti
+EOF
+git add -A && git commit -qm "qmulti quest frame"
+bp q c 2026-11-29-qmulti --type default >/dev/null
+bp q 2026-11-29-qmulti c nm --target "nm" >/dev/null
+echo nm1 >> a.txt && git add a.txt && git commit -qm "qmulti nm"
+sha_nm=$(git rev-parse HEAD)
+bp q 2026-11-29-qmulti n nm e handoff --commit "$sha_nm" --reason "nm" >/dev/null
+bp q 2026-11-29-qmulti n nm e grade --verdict ship --reason "clean" >/dev/null
+now_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+now_epoch=$(date -u +%s)
+cap_agy="$work/cap-agy"
+mkdir -p "$cap_agy/conv-cap/.system_generated/logs"
+{
+  # 205 turns from earlier quests (hours earlier); step 5 mentions qmulti early!
+  for idx in $(seq 1 205); do
+    min=$(( (idx - 1) / 60 ))
+    sec=$(( (idx - 1) % 60 ))
+    if [ "$idx" -eq 5 ]; then
+      msg="plan docs/quests/2026-11-29-qmulti/QUEST.md later"
+    else
+      msg="earlier quest turn $idx"
+    fi
+    printf '{"step_index":%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-20T01:%02d:%02dZ","content":"<USER_REQUEST>\\n%s\\n</USER_REQUEST>"}\n' "$idx" "$min" "$sec" "$msg"
+  done
+  # 3 turns inside qmulti's real ledger window
+  printf '{"step_index":4100,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"%s","content":"<USER_REQUEST>\\nqmulti turn one\\n</USER_REQUEST>"}\n' "$now_iso"
+  printf '{"step_index":4120,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"%s","content":"<USER_REQUEST>\\nqmulti turn two\\n</USER_REQUEST>"}\n' "$now_iso"
+  printf '{"step_index":4150,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"%s","content":"<USER_REQUEST>\\nqmulti turn three\\n</USER_REQUEST>"}\n' "$now_iso"
+  # 2 turns far in the future (later quest 5) -> excluded by terminal ceiling
+  printf '{"step_index":5001,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2030-01-01T00:00:00Z","content":"<USER_REQUEST>\\nlater quest 5 turn 1\\n</USER_REQUEST>"}\n'
+  printf '{"step_index":5002,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2030-01-01T00:01:00Z","content":"<USER_REQUEST>\\nlater quest 5 turn 2\\n</USER_REQUEST>"}\n'
+} > "$cap_agy/conv-cap/.system_generated/logs/transcript.jsonl"
+printf '{"sid":"conv-cap","harness":"agy","phase":"induct","ts":%s}\n' "$now_epoch" > "$qs_dir/2026-11-29-qmulti.jsonl"
+
+out_cap=$(bp warden human-log 2026-11-29-qmulti --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$cap_agy")
+assert jq -e '.ok == true and .truncated == false and ([.interactions[].step] == [4100, 4120, 4150])' <<< "$out_cap" >/dev/null
+out_cap_w=$(bp warden 2026-11-29-qmulti --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$cap_agy")
+assert jq -e '.ok == true and .human_turns_count == 3' <<< "$out_cap_w" >/dev/null
+
+# --after-step pagination on quest and standalone session
+out_page=$(bp warden human-log 2026-11-29-qmulti --after-step 4100 --limit 1 --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$cap_agy")
+assert jq -e '.ok == true and .truncated == true and ([.interactions[].step] == [4120])' <<< "$out_page" >/dev/null
+tbl_page=$(bp warden human-log 2026-11-29-qmulti --after-step 4100 --limit 1 --format table --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$cap_agy")
+assert grep -qF -- "--after-step 4120" <<< "$tbl_page"
+out_spage=$(bp warden human-log --session conv-cap --after-step 204 --limit 10 --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$cap_agy")
+assert jq -e '.ok == true and .truncated == false and ([.interactions[].step] == [205, 4100, 4120, 4150, 5001, 5002])' <<< "$out_spage" >/dev/null
+
+rc=0
+err_hl_as=$(bp warden human-log 2026-11-29-qmulti --after-step -1 2>&1) || rc=$?
+expect_eq "human-log negative --after-step rc" "2" "$rc"
+assert jq -e '.ok == false and .error.code == "E_USAGE"' <<< "$err_hl_as" >/dev/null
+
+# 14. warden proposal 2: parallel session reading another quest's QUEST.md or printing its slug in tool stdout does NOT bleed into human-log
+mkdir -p "$cap_agy/conv-parallel-bystander/.system_generated/logs"
+cat > "$cap_agy/conv-parallel-bystander/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$now_iso","content":"<USER_REQUEST>\nwork on unrelated fast-statusline quest\n</USER_REQUEST>"}
+{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"$now_iso","tool_calls":[{"name":"read_file","args":{"Path":"\"docs/quests/2026-11-29-qmulti/QUEST.md\""}}]}
+{"step_index":3,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"$now_iso","content":"git log: docs/quests/2026-11-29-qmulti/QUEST.md bp3 q 2026-11-29-qmulti r"}
+EOF
+out_no_bleed=$(bp warden human-log 2026-11-29-qmulti --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$cap_agy")
+assert jq -e '.ok == true and (.sessions | index("conv-parallel-bystander") == null) and ([.interactions[].step] == [4100, 4120, 4150])' <<< "$out_no_bleed" >/dev/null
+
+# 15. quest-scratchpad warden.1: unresolved scratchpad gotchas surface read-only without inflating findings
 gcommon=$(git rev-parse --git-common-dir)
 assert test ! -e "$gcommon/bp3/scratchpad/2026-11-26-qgate.jsonl"
 assert test ! -e "$gcommon/bp3/scratchpad/2026-11-26-qgate.jsonl.lock"

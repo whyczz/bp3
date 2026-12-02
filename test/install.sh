@@ -91,4 +91,17 @@ echo "quest_type: mine" > plans/default.yaml
 if out=$(bp3 init-repo 2>&1); then fail "init-repo clobbered differing plan"; fi
 echo "$out" | grep -q "E_EXISTS" || fail "init-repo refusal: $out"
 
+# warden proposal 1: self-mode bin/bp3 invoked from another git repo targets cwd's repo, never $root
+mkdir -p "$work/other-repo"
+git -C "$work/other-repo" init -q -b master
+git -C "$work/other-repo" config user.email t@t.t
+git -C "$work/other-repo" config user.name t
+mkdir -p "$work/other-repo/plans"
+cp "$root/plans/default.yaml" "$work/other-repo/plans/default.yaml"
+echo hi > "$work/other-repo/README.md"
+git -C "$work/other-repo" add -A && git -C "$work/other-repo" commit -qm init
+(cd "$work/other-repo" && env -u BP3_ROOT "$root/bin/bp3" q c iso-stub-check >/dev/null) || fail "bin/bp3 from other git repo failed"
+git -C "$work/other-repo" rev-parse -q --verify refs/heads/bp3/quest/iso-stub-check >/dev/null 2>&1 || fail "bin/bp3 did not write quest ref to cwd repo"
+git -C "$root" rev-parse -q --verify refs/heads/bp3/quest/iso-stub-check >/dev/null 2>&1 && fail "bin/bp3 leaked quest ref into home repo"
+
 echo "install tests: ok"

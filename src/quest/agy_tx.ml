@@ -108,7 +108,8 @@ let parse ?(conv_id = "") ?full_text text =
   let tool_spans = ref [] and tool_events = ref [] and user_steps = ref [] and marks = ref [] in
   let bad_at = ref [] and skipped = ref 0 and bad_usage = ref 0 in
   (* pending tool batch from the most recent PLANNER_RESPONSE *)
-  let pending : (string * string * float * int) list ref = ref [] in
+  let turn_seq = ref 0 in
+  let pending : (string * string * float * int * int) list ref = ref [] in
   Array.iteri (fun idx raw_line ->
       if String.trim raw_line <> "" then
         let parsed = try Some (Yojson.Safe.from_string raw_line) with _ -> None in
@@ -139,6 +140,8 @@ let parse ?(conv_id = "") ?full_text text =
              | "SYSTEM_MESSAGE" ->
                  if !first_prompt = "" then first_prompt := unwrap_system_prompt (str "content" j)
              | "PLANNER_RESPONSE" ->
+                 incr turn_seq;
+                 let turn = !turn_seq in
                  let tcs = match member "tool_calls" j with `List xs -> xs | _ -> [] in
                  let has_tools = tcs <> [] in
                  (match Tx.seconds ts with
@@ -158,7 +161,7 @@ let parse ?(conv_id = "") ?full_text text =
                      let cmd = unquote_arg (str "CommandLine" args) in
                      calls := { c_step = step; c_ts = ts; c_name = name; c_cmd = cmd } :: !calls;
                      let start_s = Option.value (Tx.seconds ts) ~default:0. in
-                     pending := !pending @ [ (name, cmd, start_s, step) ]) tcs
+                     pending := !pending @ [ (name, cmd, start_s, step, turn) ]) tcs
              | "GENERIC" ->
                  let status = str "status" j in
                  let is_err = status = "ERROR" in
@@ -167,13 +170,13 @@ let parse ?(conv_id = "") ?full_text text =
                  (match at with Some a -> marks := (a, false) :: !marks | None -> ());
                  results := (step, content, is_err) :: !results;
                  (match !pending with
-                  | (name, cmd, start_s, pstep) :: rest ->
+                  | (name, cmd, start_s, pstep, pturn) :: rest ->
                       pending := rest;
                       let end_s = Option.value at ~default:start_s in
                       if end_s > start_s then tool_spans := (start_s, end_s) :: !tool_spans;
                       tool_events := { Tx.te_name = name; te_cmd_head = Tx.cmd_head cmd;
                                        te_error = is_err; te_start = start_s; te_end = end_s;
-                                       te_step = pstep } :: !tool_events
+                                       te_step = pstep; te_turn = pturn } :: !tool_events
                   | [] -> ())
              | _ -> ())
         | _ -> incr skipped)

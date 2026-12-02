@@ -383,26 +383,31 @@ let plug_post_land_bugfix ev =
                  summary = Printf.sprintf "%d non-status fix commit(s) after final node_fin (e.g. %s: %s)"
                              n sha first.plc_subject }) ev.ev_quests
 
-(* Intentional owner gates: approved --kind human-gate nodes surfaced cleanly
-   without inflating human_steer defects (warden-planned-gates gate.1). *)
+let is_planned_gate_kind = function
+  | "human-gate" | "human-actor" -> true
+  | _ -> false
+
+(* Intentional owner gates: approved --kind human-gate and human-actor nodes
+   surfaced cleanly without inflating human_steer defects (warden-planned-gates
+   gate.1, quest-maps map.0). *)
 let planned_gates_of ev =
   List.concat_map (fun qe ->
       List.concat_map (fun ne ->
-          if ne.ne_kind <> "human-gate" then []
+          if not (is_planned_gate_kind ne.ne_kind) then []
           else
             List.filter_map (fun e ->
                 if not e.le_refused && e.le_edge = "approve" && e.le_to = "landed" then
                   Some { pg_quest = qe.qe_quest; pg_node = ne.ne_node;
-                         pg_kind = "human-gate"; pg_cycle = e.le_cycle;
+                         pg_kind = ne.ne_kind; pg_cycle = e.le_cycle;
                          pg_reason = e.le_reason }
                 else None) ne.ne_entries) qe.qe_nodes) ev.ev_quests
 
 (* Layer-1 side of human_steer: explicit block edges / blocked escalations
-   on non-human-gate nodes. *)
+   on non-planned-gate nodes. *)
 let plug_human_steer_block ev =
   List.concat_map (fun qe ->
       List.concat_map (fun ne ->
-          if ne.ne_kind = "human-gate" then []
+          if is_planned_gate_kind ne.ne_kind then []
           else
             List.filter_map (fun e ->
                 if not e.le_refused && (e.le_edge = "block" || e.le_to = "blocked") then
@@ -417,28 +422,53 @@ let plug_human_steer_block ev =
 
 (* ---------- Layer 2 plugs (session-trace) ---------- *)
 
-(* 9. tool_retry_loop: >= 3 consecutive failing tool_events or >= 3 identical failing cmd_head *)
+(* 9. tool_retry_loop: >= 3 consecutive failing turns or >= 3 distinct turns
+   failing the same (tool, cmd_head). Parallel calls in one planner turn share
+   te_turn and count as 1 turn rather than N consecutive errors (Ticket #11). *)
+let tool_event_turn_key (e : Tx.tool_event) =
+  if e.te_turn > 0 then e.te_turn else e.te_step
+
+let group_events_by_turn (events : Tx.tool_event list) =
+  let rec flush cur_key cur_evs acc = function
+    | [] ->
+        let acc = if cur_evs = [] then acc else (cur_key, List.rev cur_evs) :: acc in
+        List.rev acc
+    | e :: rest ->
+        let k = tool_event_turn_key e in
+        if cur_evs = [] then flush k [ e ] acc rest
+        else if k = cur_key then flush cur_key (e :: cur_evs) acc rest
+        else flush k [ e ] ((cur_key, List.rev cur_evs) :: acc) rest in
+  flush 0 [] [] events
+
 let plug_tool_retry_loop ev =
   List.concat_map (fun qe ->
       List.filter_map (fun (tr : Tx.joined_trace) ->
+          let batches = group_events_by_turn tr.jt_events in
           let best_streak = ref (0, 0) in
           let cur_streak = ref (0, 0) in
-          let by_cmd = Hashtbl.create 8 in
-          List.iter (fun (e : Tx.tool_event) ->
-              if e.te_error then begin
-                let (cnt, st) = !cur_streak in
-                let next = if cnt = 0 then (1, e.te_step) else (cnt + 1, st) in
-                cur_streak := next;
-                if fst next > fst !best_streak then best_streak := next;
-                if e.te_cmd_head <> "" then begin
-                  let k = (e.te_name, e.te_cmd_head) in
-                  match Hashtbl.find_opt by_cmd k with
-                  | None -> Hashtbl.replace by_cmd k (1, e.te_step)
-                  | Some (c, fs) -> Hashtbl.replace by_cmd k (c + 1, fs)
-                end
-              end else
-                cur_streak := (0, 0)) tr.jt_events;
-          let best_cmd = Hashtbl.fold (fun (_, cmd) (c, fs) acc ->
+          let by_cmd : (string * string, int list * int) Hashtbl.t = Hashtbl.create 8 in
+          List.iter (fun (tk, batch) ->
+              let errs = List.filter (fun (e : Tx.tool_event) -> e.te_error) batch in
+              let has_ok = List.exists (fun (e : Tx.tool_event) -> not e.te_error) batch in
+              (match errs with
+               | first_err :: _ when not has_ok ->
+                   let (cnt, st) = !cur_streak in
+                   let next = if cnt = 0 then (1, first_err.te_step) else (cnt + 1, st) in
+                   cur_streak := next;
+                   if fst next > fst !best_streak then best_streak := next
+               | _ ->
+                   cur_streak := (0, 0));
+              List.iter (fun (e : Tx.tool_event) ->
+                  if e.te_cmd_head <> "" then begin
+                    let k = (e.te_name, e.te_cmd_head) in
+                    match Hashtbl.find_opt by_cmd k with
+                    | None -> Hashtbl.replace by_cmd k ([ tk ], e.te_step)
+                    | Some (turns, fs) ->
+                        if not (List.mem tk turns) then
+                          Hashtbl.replace by_cmd k (tk :: turns, fs)
+                  end) errs) batches;
+          let best_cmd = Hashtbl.fold (fun (_, cmd) (turns, fs) acc ->
+              let c = List.length turns in
               match acc with
               | None -> Some (c, fs, cmd)
               | Some (bc, _, _) -> if c > bc then Some (c, fs, cmd) else acc) by_cmd None in
@@ -447,18 +477,18 @@ let plug_tool_retry_loop ev =
           if streak_n >= 3 then
             Some { rule = "tool_retry_loop"; layer = Session; severity = Major;
                    quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
-                   observed = Printf.sprintf "%d consecutive errors" streak_n;
-                   threshold = ">= 3 failing retries";
+                   observed = Printf.sprintf "%d consecutive failing turns" streak_n;
+                   threshold = ">= 3 failing turns";
                    evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path streak_step;
-                   summary = Printf.sprintf "%s hit %d consecutive failing tool calls" tr.jt_role streak_n }
+                   summary = Printf.sprintf "%s hit %d consecutive failing turns" tr.jt_role streak_n }
           else match cmd_hit with
             | Some (c, fs, cmd) ->
                 Some { rule = "tool_retry_loop"; layer = Session; severity = Major;
                        quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                        observed = Printf.sprintf "%dx failing %S" c cmd;
-                       threshold = ">= 3 identical failing cmd";
+                       threshold = ">= 3 identical failing cmd turns";
                        evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path fs;
-                       summary = Printf.sprintf "%s repeated failing command %dx (%s)" tr.jt_role c cmd }
+                       summary = Printf.sprintf "%s repeated failing command across %d turns (%s)" tr.jt_role c cmd }
             | None -> None) qe.qe_traces) ev.ev_quests
 
 (* 10. full_gate_in_author: author window ran `make check-full` > 1x before handoff *)
@@ -522,11 +552,11 @@ let plug_context_bloat ev =
       Hashtbl.fold (fun _ (_, f) acc -> f :: acc) best_by_run []) ev.ev_quests
 
 (* 12. human_steer (Layer 2 session side): > 0 mid-node USER_INPUT inside
-   author window on non-human-gate nodes. *)
+   author window on non-planned-gate nodes. *)
 let plug_human_steer_session ev =
   List.concat_map (fun qe ->
       let is_human_gate node =
-        List.exists (fun ne -> ne.ne_node = node && ne.ne_kind = "human-gate") qe.qe_nodes in
+        List.exists (fun ne -> ne.ne_node = node && is_planned_gate_kind ne.ne_kind) qe.qe_nodes in
       List.filter_map (fun (tr : Tx.joined_trace) ->
           if tr.jt_role <> "author" || is_human_gate tr.jt_node then None
           else match tr.jt_user_steps with
@@ -781,6 +811,12 @@ let assign_phase ~turn_ts ~events ~fallback =
               else best in
         go first.qse_phase sorted
 
+type ledger_window = {
+  lw_first_ts : float;
+  lw_last_ts : float;
+  lw_terminal : bool;
+}
+
 let session_turn_floor ?(pad_s = 120.) ~event_min_ts ~mention_min_ts () =
   match event_min_ts, mention_min_ts with
   | None, None -> None
@@ -788,11 +824,124 @@ let session_turn_floor ?(pad_s = 120.) ~event_min_ts ~mention_min_ts () =
   | None, Some b -> Some (b -. pad_s)
   | Some a, Some b -> Some (Float.min a b -. pad_s)
 
+(* Compute [min_ts, max_ts] bounds for a quest's human-log / human_turns_count.
+   Real quests with ledger entries scope to [first_edge_ts - pad, upper] so
+   shared multi-quest sessions never starve the 200-row cap on earlier quests
+   (Ticket #14). Proposed quests (no ledger) and explicit pre-induct phases
+   (init | red-ink) fall back to session_turn_floor. *)
+let quest_window_bounds ?(pad_s = 120.) ~ledger_window ~fin_max_ts ~session_floor ~phase () =
+  let pre_induct = match phase with Some ("init" | "red-ink") -> true | _ -> false in
+  match ledger_window with
+  | None -> (session_floor, None)
+  | Some _ when pre_induct -> (session_floor, None)
+  | Some lw ->
+      let min_ts = Some (lw.lw_first_ts -. pad_s) in
+      let max_ts =
+        if not lw.lw_terminal then None
+        else
+          let hi = match fin_max_ts with
+            | Some f -> Float.max lw.lw_last_ts f
+            | None -> lw.lw_last_ts in
+          Some (hi +. pad_s) in
+      (min_ts, max_ts)
+
+let filter_turns_in_window ?min_ts ?max_ts ?after_step turns =
+  List.filter (fun (ht : Tx.human_turn) ->
+      let step_ok = match after_step with
+        | None -> true
+        | Some s -> ht.ht_step > s in
+      let ts_ok =
+        ht.ht_ts = 0.
+        || ((match min_ts with None -> true | Some lo -> ht.ht_ts >= lo)
+            && (match max_ts with None -> true | Some hi -> ht.ht_ts <= hi)) in
+      step_ok && ts_ok) turns
+
 let filter_turns_from_floor ~min_ts turns =
-  match min_ts with
-  | None -> turns
-  | Some cutoff ->
-      List.filter (fun (ht : Tx.human_turn) -> ht.ht_ts = 0. || ht.ht_ts >= cutoff) turns
+  filter_turns_in_window ?min_ts turns
+
+(* Retroactive session matching predicate (warden proposal 2):
+   avoid pulling unrelated parallel sessions that only read another quest's
+   QUEST.md as a style example (read_file) or printed its slug in raw tool
+   stdout (git log / bp3 q r). Match user prompts, write/edit tool calls to
+   docs/quests/<q>/, or shell commands targeting <q>. *)
+let retro_doc_targets_quest q s = Tx.contains s ("docs/quests/" ^ q ^ "/")
+
+let retro_cmd_targets_quest q s =
+  Tx.contains s ("bp3 q " ^ q)
+  || Tx.contains s ("bp3 warden " ^ q)
+  || Tx.contains s ("bp3 release " ^ q)
+  || Tx.contains s ("--quest " ^ q)
+  || Tx.contains s ("--quest=" ^ q)
+
+let retro_mentions_quest q s =
+  retro_doc_targets_quest q s || retro_cmd_targets_quest q s
+
+let retro_is_write_tool name =
+  match String.lowercase_ascii name with
+  | "write_file" | "edit_file" | "write" | "edit" | "multiedit"
+  | "notebookedit" | "replace_file_content" | "multi_replace_file_content"
+  | "write_to_file" -> true
+  | _ -> false
+
+let retro_is_shell_tool name =
+  match String.lowercase_ascii name with
+  | "run_command" | "bash" | "shell" -> true
+  | _ -> false
+
+let retro_tool_targets_quest q ~name ~args_text =
+  (retro_is_write_tool name && retro_doc_targets_quest q args_text)
+  || (retro_is_shell_tool name && retro_cmd_targets_quest q args_text)
+
+let retro_line_targets_quest q line =
+  if not (retro_mentions_quest q line) then false
+  else
+    let open Yojson.Safe.Util in
+    let str_opt j k = match member k j with `String s -> s | _ -> "" in
+    let list_of j k = match member k j with `List xs -> xs | _ -> [] in
+    let check_text_blocks blocks =
+      List.exists (fun b ->
+          str_opt b "type" = "text" && retro_mentions_quest q (str_opt b "text")) blocks in
+    try
+      let j = Yojson.Safe.from_string line in
+      match str_opt j "type" with
+      | "USER_INPUT" ->
+          retro_mentions_quest q (str_opt j "content")
+      | "PLANNER_RESPONSE" ->
+          List.exists (fun tc ->
+              let name = str_opt tc "name" in
+              let args_text = Yojson.Safe.to_string (member "args" tc) in
+              retro_tool_targets_quest q ~name ~args_text)
+            (list_of j "tool_calls")
+      | "user" ->
+          let msg = member "message" j in
+          (match member "content" msg with
+           | `String s -> retro_mentions_quest q s
+           | `List blocks -> check_text_blocks blocks
+           | _ -> false)
+      | "assistant" ->
+          let msg = member "message" j in
+          List.exists (fun b ->
+              str_opt b "type" = "tool_use"
+              && retro_tool_targets_quest q ~name:(str_opt b "name")
+                   ~args_text:(Yojson.Safe.to_string (member "input" b)))
+            (list_of msg "content")
+      | "message" ->
+          let msg = member "message" j in
+          (match str_opt msg "role" with
+           | "user" ->
+               (match member "content" msg with
+                | `String s -> retro_mentions_quest q s
+                | `List blocks -> check_text_blocks blocks
+                | _ -> false)
+           | "assistant" ->
+               List.exists (fun b ->
+                   str_opt b "type" = "toolCall"
+                   && retro_tool_targets_quest q ~name:(str_opt b "name")
+                        ~args_text:(Yojson.Safe.to_string (member "arguments" b)))
+                 (list_of msg "content")
+           | _ -> false)
+      | _ -> false
+    with _ -> false
 
 let build_human_log ?phase ?(limit = 200) raw =
   let cap = max 1 limit in
@@ -861,7 +1010,12 @@ let human_log_to_table ~scope ~target ~interactions ~truncated =
         (pad widths.(0) r.(0)) (pad widths.(1) r.(1)) (pad widths.(2) r.(2))
         (pad widths.(3) r.(3)) r.(4) in
     let body = String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n" in
-    if truncated then body ^ "(truncated; pass --limit N for more)\n" else body
+    if truncated then
+      let hint = match List.rev interactions with
+        | last :: _ -> Printf.sprintf "(truncated; pass --limit N or --after-step %d for more)\n" last.i_step
+        | [] -> "(truncated; pass --limit N for more)\n" in
+      body ^ hint
+    else body
 
 let query_step_to_json (qs : Tx.query_step) =
   `Assoc [

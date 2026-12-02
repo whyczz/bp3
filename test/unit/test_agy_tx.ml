@@ -251,6 +251,22 @@ let case_claude_and_pi_parse_interactions_and_query_window _ =
   let p_win = Pi_tx.query_window ~around:2 ~window:0 (Gen.text pi_lines) in
   assert_equal ~printer:string_of_int 1 (List.length p_win)
 
+let case_agy_batched_planner_response_assigns_shared_te_turn _ =
+  let lines = [
+    user_line ~step:0 ~ts:"2026-11-30T10:00:00Z" "work";
+    planner_line ~step:2920 ~ts:"2026-11-30T10:00:01Z"
+      ~calls:[ ("edit_file", ""); ("edit_file", ""); ("edit_file", ""); ("edit_file", "") ] (1000, 50, 0);
+    generic_line ~step:2925 ~status:"ERROR" ~ts:"2026-11-30T10:00:02Z" "err1";
+    generic_line ~step:2926 ~status:"ERROR" ~ts:"2026-11-30T10:00:02Z" "err2";
+    generic_line ~step:2927 ~status:"ERROR" ~ts:"2026-11-30T10:00:02Z" "err3";
+    generic_line ~step:2928 ~status:"ERROR" ~ts:"2026-11-30T10:00:02Z" "err4";
+    planner_line ~step:2929 ~ts:"2026-11-30T10:00:03Z" ~calls:[ ("run_command", "make check") ] (1200, 40, 0);
+    generic_line ~step:2930 ~status:"DONE" ~ts:"2026-11-30T10:00:04Z" "ok";
+  ] in
+  let tx = Agy_tx.parse ~conv_id:"c-batch" (Gen.text lines) in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 1; 1; 1; 1; 2 ] (List.map (fun (e : Tx.tool_event) -> e.te_turn) tx.tool_events)
+
 let law_clip_and_query_window_respect_bounds =
   let open QCheck2.Gen in
   QCheck2.Test.make ~count:200 ~name:"law_clip_and_query_window_respect_bounds"
@@ -276,6 +292,7 @@ let suite =
     "case_agy_parse_interactions_and_ask_question_and_query_window" >:: case_agy_parse_interactions_and_ask_question_and_query_window;
     "case_agy_unwraps_user_request_skips_wrapped_compact_and_classifies_output_assistant" >:: case_agy_unwraps_user_request_skips_wrapped_compact_and_classifies_output_assistant;
     "case_claude_and_pi_parse_interactions_and_query_window" >:: case_claude_and_pi_parse_interactions_and_query_window;
+    "case_agy_batched_planner_response_assigns_shared_te_turn" >:: case_agy_batched_planner_response_assigns_shared_te_turn;
     QCheck_ounit.to_ounit2_test law_clip_and_query_window_respect_bounds;
   ]
 
