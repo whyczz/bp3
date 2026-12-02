@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "quest": "2026-12-02-lifecycle-and-concepts",
+  "title": "Project Lifecycle, Blast-Radius Discipline, and Typed docs/concepts.json",
+  "tldr": "Make explicit lifecycle (alpha|beta|prod) first-class across backpack.toml, map.json, quest.json, bp3 q brief, bp3 release, and skills (/quest, /map, /red-ink, /using-bp3), gate blast_radius by stage, and ship typed docs/concepts.json with zero new top-level CLI verbs.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "lifecycle": "alpha",
+  "depends_on": [],
+  "nodes": [
+    {
+      "id": "node-core-1-backpack-lifecycle-and-init",
+      "node": "core.1",
+      "title": "backpack-lifecycle-and-init",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Require explicit lifecycle (alpha|beta|prod) and optional lifecycle_note in backpack.toml, require --lifecycle on bp3 init-repo creation, surface them in bp3 config, dogfood lifecycle = \"alpha\" in bp3's backpack.toml, and update completions + synthetic manifest fixtures.",
+      "output": "src/quest/backpack.ml, src/quest/main.ml, src/quest/config.ml, src/quest/names.ml, backpack.toml, completions/{_bp3,bp3.bash}, test/unit/test_backpack.ml, updated fixture manifests",
+      "acceptance": {
+        "objective": "Make explicit repo lifecycle mandatory in backpack.toml and bp3 init-repo with zero implicit defaults.",
+        "prove_by": [
+          "make check-full",
+          "dune test (test_backpack.ml covers alpha|beta|prod parsing, missing lifecycle rejection, lifecycle_note, <=15-line QCheck2 round-trip)",
+          "test/install.sh (bp3 init-repo without --lifecycle fails E_USAGE exit 2; --lifecycle alpha succeeds and second run is idempotent)",
+          "test/config.sh (bp3 config surfaces repo_config.lifecycle and repo_config.lifecycle_note; missing lifecycle fails E_INVALID_CONFIG)"
+        ],
+        "done_when": "make check-full exits 0, bp3's own backpack.toml declares lifecycle = \"alpha\" in <=15 lines, and both Backpack.parse and bp3 init-repo refuse missing lifecycle with zero silent defaults.",
+        "trace": [
+          "$ bp3 init-repo  # in fresh repo -> exit 2, E_USAGE (--lifecycle alpha|beta|prod required)",
+          "$ bp3 init-repo --lifecycle alpha  # -> exit 0, creates backpack.toml with lifecycle = \"alpha\"",
+          "$ bp3 config | jq '.repo_config.lifecycle'  # -> \"alpha\"",
+          "$ printf 'version = 1\\nrepo = \"x\"\\n' > backpack.toml && bp3 config  # -> exit 1, E_INVALID_CONFIG (missing required key: lifecycle)"
+        ]
+      }
+    },
+    {
+      "id": "node-concepts-1-typed-concepts-json-and-lint",
+      "node": "concepts.1",
+      "title": "typed-concepts-json-and-lint",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-core-1-backpack-lifecycle-and-init"
+      ],
+      "intent": "Implement pure OCaml Concepts parser/validator for docs/concepts.json (schema v1, single source of truth without duplicating lifecycle), expose concepts in bp3 config with E_INVALID_CONCEPTS + repo cross-check, wire scripts/check-concepts into Makefile lint + scripts/check-gates, and author bp3's own docs/concepts.json.",
+      "output": "src/quest/concepts.ml, src/quest/layout.ml, src/quest/names.ml, src/quest/config.ml, scripts/check-concepts, Makefile, scripts/check-gates, docs/concepts.json, test/unit/test_concepts.ml, test/config.sh, test/check-tiers.sh",
+      "acceptance": {
+        "objective": "Provide typed, validated docs/concepts.json surfaced via bp3 config and make lint with zero new top-level CLI verbs.",
+        "prove_by": [
+          "make check-full",
+          "dune test (test_concepts.ml covers valid schema v1, duplicate term/namespace/invariant rejection, forbidden lifecycle key rejection, repo mismatch)",
+          "./scripts/check-concepts (passes on bp3's own docs/concepts.json and fails on planted malformed JSON or repo mismatch)",
+          "test/config.sh (bp3 config returns concepts object when present, null when absent, E_INVALID_CONCEPTS exit 1 when malformed or repo != backpack.repo)"
+        ],
+        "done_when": "make check-full exits 0, bp3 config returns bp3's populated docs/concepts.json, and both OCaml Concepts.parse_string and scripts/check-concepts reject malformed or drifting concepts.json files.",
+        "trace": [
+          "$ bp3 config | jq '{lifecycle: .repo_config.lifecycle, terms: (.concepts.terms | length)}'  # -> {\"lifecycle\":\"alpha\",\"terms\":N}",
+          "$ echo '{\"version\":1,\"repo\":\"wrong\",\"summary\":\"s\",\"terms\":[]}' > docs/concepts.json && bp3 config  # -> exit 1, E_INVALID_CONCEPTS",
+          "$ ./scripts/check-concepts  # -> check-concepts: ok"
+        ]
+      }
+    },
+    {
+      "id": "node-spec-1-quest-map-lifecycle-blast-radius-and-brief",
+      "node": "spec.1",
+      "title": "quest-map-lifecycle-blast-radius-and-brief",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-concepts-1-typed-concepts-json-and-lint"
+      ],
+      "intent": "Add optional lifecycle override and typed blast_radius to quest.json, optional lifecycle override to map.json, deterministic quest > map > repo resolution (E_LIFECYCLE_MISSING / E_AMBIGUOUS_MAP, zero defaults), lifecycle-gated blast_radius enforcement in bp3 q c --file, bp3 map check, and forward-only scripts/check-bump (date > 2026-12-02), and surface effective lifecycle, blast_radius, and docs/concepts.json in bp3 q brief and bp3 map r|wave|diagram.",
+      "output": "src/quest/quest_spec.ml, src/quest/brief.ml, src/quest/main.ml, src/quest/names.ml, src/map/quest_map.ml, src/map/quest_map_io.ml, scripts/check-bump, test/unit/{test_quest_spec,test_brief,test_map}.ml, test/{g,map,release}.sh",
+      "acceptance": {
+        "objective": "Resolve effective lifecycle (quest > map > repo) with zero defaults, gate blast_radius by stage (alpha skip, beta surfaces+compat, prod +rollback), and surface lifecycle + blast_radius + docs/concepts.json in cold briefs and map rollups.",
+        "prove_by": [
+          "make check-full",
+          "dune test (test_quest_spec.ml, test_brief.ml including Brief.is_verbatim determinism at bound commit, test_map.ml)",
+          "test/g.sh (bp3 q c --file enforces blast_radius for beta/prod, skips for alpha, refuses E_LIFECYCLE_MISSING when unresolved; brief prints Lifecycle:, Blast radius:, and docs/concepts.json)",
+          "test/map.sh (map.json lifecycle override beats repo lifecycle; bp3 map check fails on beta/prod quest missing blast_radius; bp3 map r/wave/diagram surface effective_lifecycle)"
+        ],
+        "done_when": "make check-full exits 0, historical landed quest.json files still parse cleanly, new beta/prod quests without required blast_radius fail bp3 q c --file and bp3 map check, and Brief.is_verbatim stays deterministic strictly from bound commit trees.",
+        "trace": [
+          "$ bp3 q c --file beta-no-br.json  # in beta repo -> exit 1, E_INVALID_SPEC (blast_radius required for lifecycle beta)",
+          "$ bp3 q c --file alpha-override-no-br.json  # quest.lifecycle=alpha in prod repo -> exit 0",
+          "$ bp3 q c --file prod-no-rollback.json  # prod without rollback -> exit 1, E_INVALID_SPEC (blast_radius.rollback required for lifecycle prod)",
+          "$ bp3 q <q> n <n> brief | grep -E 'Lifecycle:|Blast radius:|docs/concepts.json'  # all present at bound commit"
+        ]
+      }
+    },
+    {
+      "id": "node-release-1-lifecycle-aware-semver-clamp",
+      "node": "release.1",
+      "title": "lifecycle-aware-semver-clamp",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-spec-1-quest-map-lifecycle-blast-radius-and-brief"
+      ],
+      "intent": "Implement pure Release.resolve_bump soft-clamping declared major -> minor with W_PRE_PROD_MAJOR_CLAMPED when effective lifecycle is alpha or beta unless explicit --bump major is passed, and wire it into both bp3 release <quest> and bp3 release --map <slug> JSON and table outputs.",
+      "output": "src/quest/release.ml, src/quest/release_io.ml, src/map/map_release_io.ml, src/quest/names.ml, test/unit/test_release.ml, test/release-door.sh, test/map.sh",
+      "acceptance": {
+        "objective": "Keep alpha and beta releases on minor cadence by soft-clamping declared major -> minor with W_PRE_PROD_MAJOR_CLAMPED while honoring explicit --bump major and prod major bumps.",
+        "prove_by": [
+          "make check-full",
+          "dune test (test_release.ml unit + QCheck2 tests over alpha|beta|prod x major|minor|patch|none x explicit override)",
+          "test/release-door.sh (alpha/beta quest with declared bump: major clamps to minor + W_PRE_PROD_MAJOR_CLAMPED; explicit --bump major cuts v1.0.0 with 0 clamp warnings; prod quest cuts M+1.0.0)",
+          "test/map.sh (bp3 release --map with alpha/beta map clamps declared major -> minor + W_PRE_PROD_MAJOR_CLAMPED; explicit --bump major overrides)"
+        ],
+        "done_when": "make check-full exits 0 and both quest and map release doors emit lifecycle, lifecycle_source, declared_bump, bump, and W_PRE_PROD_MAJOR_CLAMPED exactly per matrix.",
+        "trace": [
+          "$ bp3 release my-alpha-breaking-quest --dry-run  # declared major in alpha -> bump: minor, tag: v0.2.0, warnings: [W_PRE_PROD_MAJOR_CLAMPED]",
+          "$ bp3 release my-beta-launch --bump major --dry-run  # explicit --bump major -> bump: major, tag: v1.0.0, warnings: []",
+          "$ bp3 release my-prod-breaking-quest --dry-run  # prod repo -> bump: major, tag: v2.0.0, warnings: []"
+        ]
+      }
+    },
+    {
+      "id": "node-skills-1-lifecycle-and-concepts-skills",
+      "node": "skills.1",
+      "title": "lifecycle-and-concepts-skills",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-release-1-lifecycle-aware-semver-clamp"
+      ],
+      "intent": "Make /quest, /map, /red-ink, and /using-bp3 lifecycle- and concepts.json-aware, sync AGENTS.md, CLAUDE.md, RELEASING.md, and docs/designs/map-spec-v1.md, re-render repo-local DEV_SKILLS for using-bp3, and cover all contracts in test/skills.sh.",
+      "output": "skills/{quest,map,red-ink,using-bp3}/SKILL.md, .{agents,claude,pi}/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, RELEASING.md, docs/designs/map-spec-v1.md, test/skills.sh",
+      "acceptance": {
+        "objective": "Ensure every bp3 planning, design-review, and map skill reads bp3 config (lifecycle + docs/concepts.json), calibrates blast_radius and refactor appetite to effective lifecycle, and passes all skill lint & sync checks.",
+        "prove_by": [
+          "make check-full",
+          "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills",
+          "cmp -s AGENTS.md CLAUDE.md",
+          "./test/skills.sh"
+        ],
+        "done_when": "make check-full exits 0, AGENTS.md and CLAUDE.md are byte-identical, DEV_SKILLS renders match skills/using-bp3/SKILL.md, and test/skills.sh asserts lifecycle, blast_radius, docs/concepts.json, and W_PRE_PROD_MAJOR_CLAMPED across skills and docs.",
+        "trace": [
+          "$ ./test/skills.sh  # asserts /quest, /map, /red-ink, /using-bp3, AGENTS.md, CLAUDE.md, RELEASING.md carry lifecycle + blast_radius + docs/concepts.json",
+          "$ cmp -s AGENTS.md CLAUDE.md  # exit 0"
+        ]
+      }
+    }
+  ]
+}
