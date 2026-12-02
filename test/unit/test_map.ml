@@ -427,8 +427,180 @@ let case_renderers _ =
   assert_bool "mermaid dep edge" (contains_sub ~sub:"q_foundation -->|dep| q_data_packs" mmd);
   let tbl = Quest_map.render_table_rollup ev in
   assert_bool "table header" (contains_sub ~sub:"track" tbl);
+  assert_bool "table omits shared_context when absent" (not (contains_sub ~sub:"shared_context:" tbl));
+  assert_bool "ascii omits shared_diagrams when absent" (not (contains_sub ~sub:"shared_diagrams:" ascii));
+  assert_bool "mermaid omits shared_diagram comments when absent" (not (contains_sub ~sub:"shared_diagram" mmd));
+  let rj = Quest_map.rollup_json ~path:"docs/maps/2026-11-30-post-v050/map.json" ev (Quest_map.check spec facts) in
+  assert_equal `Null Yojson.Safe.Util.(rj |> member "map" |> member "shared_context");
+  assert_equal (`List []) (Quest_map.shared_diagrams_json spec);
   let wp_tbl = Quest_map.render_table_wave (Quest_map.wave_plan spec facts) in
   assert_bool "wave table launchable" (contains_sub ~sub:"launchable" wp_tbl)
+
+let shared_context_map_json = {|
+{
+  "version": 1,
+  "id": "sc-demo",
+  "title": "Shared Context Demo",
+  "tldr": "Tests first-class shared_context.",
+  "context": "Cross-track contracts.",
+  "refs": ["CONSTRAINTS.md"],
+  "status": "active",
+  "shared_context": {
+    "prose": "Lifecycle: alpha. Pure OSI pipelines over *_ports.",
+    "diagrams": [
+      {
+        "title": "Unified OSI-Stack Layered Pipeline",
+        "format": "ascii",
+        "lines": [
+          "Layer 3: Pure Domain Core",
+          "               ^",
+          "",
+          "  Layer 2: Typed Port Edge",
+          "               v",
+          "Layer 1: Thin Edge I/O"
+        ]
+      },
+      {
+        "title": "Track Flow",
+        "format": "mermaid",
+        "lines": [
+          "graph TD",
+          "  A[Foundation] --> B[Factory]"
+        ]
+      }
+    ],
+    "metadata": {
+      "lifecycle": "alpha",
+      "max_workers": 4,
+      "pipelines": [
+        {"track": "0.1", "module": "Desk.Fsm_stepper.Pipeline"},
+        {"track": "2.1", "module": "Feeds_ingest.Pipeline"}
+      ],
+      "datasets": [
+        {"address": "crypto/coinbase/bars_1h", "owner": "2.1"}
+      ],
+      "limits": {"max_overlap": 10, "strict": true}
+    }
+  },
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "q1", "label": "0.1", "track": "core", "summary": "Base", "owns": ["src/**"]}
+  ]
+}
+|}
+
+let case_shared_context_valid_and_renderers _ =
+  let spec = must_parse shared_context_map_json in
+  (match spec.shared_context with
+   | None -> assert_failure "expected Some shared_context"
+   | Some sc ->
+       assert_equal "Lifecycle: alpha. Pure OSI pipelines over *_ports." sc.sc_prose;
+       assert_equal 2 (List.length sc.sc_diagrams);
+       let d0 = List.hd sc.sc_diagrams in
+       assert_equal "Unified OSI-Stack Layered Pipeline" d0.md_title;
+       assert_equal Quest_map.Diagram_ascii d0.md_format;
+       (* Leading indentation and blank separator lines MUST survive verbatim. *)
+       assert_equal
+         [ "Layer 3: Pure Domain Core"; "               ^"; "";
+           "  Layer 2: Typed Port Edge"; "               v"; "Layer 1: Thin Edge I/O" ]
+         d0.md_lines;
+       let d1 = List.nth sc.sc_diagrams 1 in
+       assert_equal Quest_map.Diagram_mermaid d1.md_format;
+       assert_equal 5 (List.length sc.sc_metadata));
+
+  let facts = {
+    Quest_map.empty_facts with
+    lf_quest_states = [ ("q1", Quest_map.Proposed) ];
+  } in
+  let ev = Quest_map.evaluate spec facts in
+  let ck = Quest_map.check spec facts in
+  assert_bool "shared_context map check ok" ck.ck_ok;
+
+  (* JSON rollup preserves shared_context verbatim *)
+  let rj = Quest_map.rollup_json ~path:"docs/maps/sc-demo/map.json" ev ck in
+  let orig_sc = Yojson.Safe.Util.(Yojson.Safe.from_string shared_context_map_json |> member "shared_context") in
+  let got_sc = Yojson.Safe.Util.(rj |> member "map" |> member "shared_context") in
+  assert_bool "rollup shared_context exact JSON match" (Yojson.Safe.equal orig_sc got_sc);
+  let sds = Quest_map.shared_diagrams_json spec in
+  assert_bool "shared_diagrams_json matches diagrams"
+    (Yojson.Safe.equal (Yojson.Safe.Util.member "diagrams" orig_sc) sds);
+
+  (* Table renderer includes prose, verbatim indented diagram lines, and 1-line metadata summaries *)
+  let tbl = Quest_map.render_table_rollup ev in
+  assert_bool "table has shared_context:" (contains_sub ~sub:"shared_context:\n" tbl);
+  assert_bool "table has prose" (contains_sub ~sub:"  prose: Lifecycle: alpha." tbl);
+  assert_bool "table has ascii header" (contains_sub ~sub:"    [ascii] Unified OSI-Stack Layered Pipeline\n" tbl);
+  assert_bool "table preserves diagram indentation" (contains_sub ~sub:"        Layer 2: Typed Port Edge\n" tbl);
+  assert_bool "table preserves blank separator line" (contains_sub ~sub:"               ^\n\n        Layer 2" tbl);
+  assert_bool "table summarizes scalar metadata" (contains_sub ~sub:"    lifecycle: \"alpha\"\n" tbl);
+  assert_bool "table summarizes int metadata" (contains_sub ~sub:"    max_workers: 4\n" tbl);
+  assert_bool "table summarizes array metadata" (contains_sub ~sub:"    pipelines: [2 items]\n" tbl);
+  assert_bool "table summarizes 1-item array" (contains_sub ~sub:"    datasets: [1 items]\n" tbl);
+  assert_bool "table summarizes object metadata" (contains_sub ~sub:"    limits: {2 keys}\n" tbl);
+
+  (* ASCII diagram appends shared_diagrams section *)
+  let ascii = Quest_map.render_ascii ~generated_at:"2026-12-02T12:00:00Z" ev in
+  assert_bool "ascii has shared_diagrams:" (contains_sub ~sub:"shared_diagrams:\n" ascii);
+  assert_bool "ascii has indented line" (contains_sub ~sub:"      Layer 2: Typed Port Edge\n" ascii);
+
+  (* Mermaid diagram emits safe %% comments only (no raw ASCII / nested graph TD) *)
+  let mmd = Quest_map.render_mermaid ~generated_at:"2026-12-02T12:00:00Z" ev in
+  assert_bool "mermaid has ascii diagram comment"
+    (contains_sub ~sub:"  %% shared_diagram [ascii]: Unified OSI-Stack Layered Pipeline\n" mmd);
+  assert_bool "mermaid has mermaid diagram comment"
+    (contains_sub ~sub:"  %% shared_diagram [mermaid]: Track Flow\n" mmd);
+  assert_bool "mermaid does not embed raw ASCII box" (not (contains_sub ~sub:"Layer 3: Pure Domain Core" mmd));
+  assert_bool "mermaid does not embed nested graph TD" (not (contains_sub ~sub:"graph TD" mmd));
+
+  (* Empty shared_context: {} is valid and renders cleanly without empty chrome *)
+  let empty_sc_json = {|{"version":1,"id":"e","title":"E","tldr":"t","context":"c","status":"active","shared_context":{},"tracks":[{"id":"t","title":"T"}],"quests":[]}|} in
+  let espec = must_parse empty_sc_json in
+  assert_equal
+    (Some { Quest_map.sc_prose = ""; sc_diagrams = []; sc_metadata = [] })
+    espec.shared_context;
+  let eev = Quest_map.evaluate espec Quest_map.empty_facts in
+  assert_bool "empty shared_context omits table section"
+    (not (contains_sub ~sub:"shared_context:" (Quest_map.render_table_rollup eev)));
+  assert_bool "empty shared_context omits ascii shared_diagrams"
+    (not (contains_sub ~sub:"shared_diagrams:" (Quest_map.render_ascii ~generated_at:"2026-12-02T00:00:00Z" eev)));
+
+  (* rewrite_map_status_json preserves shared_context verbatim *)
+  match Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed shared_context_map_json with
+  | Error msg -> assert_failure ("rewrite failed: " ^ msg)
+  | Ok updated ->
+      let uspec = must_parse updated in
+      assert_equal Quest_map.Map_landed uspec.status;
+      let re_sc = Quest_map.shared_context_json uspec.shared_context in
+      assert_bool "rewrite_map_status_json preserves shared_context"
+        (Yojson.Safe.equal orig_sc re_sc)
+
+let case_shared_context_invalid _ =
+  let wrap sc_frag =
+    Printf.sprintf
+      {|{"version":1,"id":"m","title":"T","tldr":"t","context":"c","status":"active","shared_context":%s,"tracks":[{"id":"a","title":"A"}],"quests":[]}|}
+      sc_frag in
+  let cases = [
+    ("non-object shared_context", {|"str"|}, "must be an object or null");
+    ("unknown key in shared_context", {|{"diagram":[]}|}, "unknown field: diagram");
+    ("non-string prose", {|{"prose":123}|}, "prose must be a string");
+    ("non-array diagrams", {|{"diagrams":{}}|}, "diagrams must be an array");
+    ("non-object diagram item", {|{"diagrams":["bad"]}|}, "diagrams[0] must be an object");
+    ("unknown key in diagram", {|{"diagrams":[{"title":"T","format":"ascii","lines":["a"],"body":"x"}]}|}, "unknown field: body");
+    ("empty diagram title", {|{"diagrams":[{"title":"  ","format":"ascii","lines":["a"]}]}|}, "title must be a non-empty string");
+    ("bad diagram format", {|{"diagrams":[{"title":"T","format":"svg","lines":["a"]}]}|}, "format must be ascii or mermaid");
+    ("empty diagram lines", {|{"diagrams":[{"title":"T","format":"ascii","lines":[]}]}|}, "lines must be a non-empty array");
+    ("non-string line item", {|{"diagrams":[{"title":"T","format":"ascii","lines":["ok",42]}]}|}, "lines[1] must be a string");
+    ("whitespace-only diagram lines", {|{"diagrams":[{"title":"T","format":"ascii","lines":["","   ","\t"]}]}|}, "at least one non-whitespace line");
+    ("non-object metadata", {|{"metadata":[1,2]}|}, "metadata must be an object or null");
+  ] in
+  List.iter (fun (label, frag, expected_sub) ->
+    match Quest_map.parse_string (wrap frag) with
+    | Ok _ -> assert_failure ("expected error for: " ^ label)
+    | Error errs ->
+        assert_bool
+          (Printf.sprintf "%s: expected %S in [%s]" label expected_sub (String.concat "; " errs))
+          (List.exists (contains_sub ~sub:expected_sub) errs))
+    cases
 
 (* ---------- QCheck2 property laws ---------- *)
 
@@ -472,7 +644,7 @@ let gen_acyclic_quests =
 
 let mk_spec quests = {
   Quest_map.version = 1; id = "prop"; title = "Prop"; tldr = "t"; context = "c";
-  refs = []; status = Map_active; overlap_files = [];
+  refs = []; shared_context = None; status = Map_active; overlap_files = [];
   tracks = [ { tr_id = "t"; tr_title = "T"; tr_context = "" } ];
   quests;
 }
@@ -510,6 +682,60 @@ let law_cycle_detected =
       let ck = Quest_map.check (mk_spec qs) Quest_map.empty_facts in
       (not ck.ck_ok) && List.exists (fun e -> e.Quest_map.d_code = "E_CYCLE") ck.ck_errors)
 
+let gen_diagram_format =
+  QCheck2.Gen.(oneof [ pure Quest_map.Diagram_ascii; pure Quest_map.Diagram_mermaid ])
+
+let gen_diagram_line =
+  QCheck2.Gen.(oneof [
+    pure "Layer 3: Core";
+    pure "  indented -> node";
+    pure "    ^";
+    pure "";
+    pure "A --> B";
+  ])
+
+let gen_map_diagram =
+  QCheck2.Gen.(
+    oneof [ pure "Architecture"; pure "Pipeline"; pure "Data Flow" ] >>= fun md_title ->
+    gen_diagram_format >>= fun md_format ->
+    list_size (int_range 0 3) gen_diagram_line >>= fun extra ->
+    let md_lines = "  root -> leaf" :: extra in
+    pure { Quest_map.md_title; md_format; md_lines })
+
+let gen_shared_context =
+  QCheck2.Gen.(
+    oneof [ pure ""; pure "Shared alpha invariants"; pure "OSI layered core" ] >>= fun sc_prose ->
+    list_size (int_range 0 3) gen_map_diagram >>= fun sc_diagrams ->
+    bool >>= fun has_meta ->
+    let sc_metadata =
+      if has_meta then
+        [ ("lifecycle", `String "alpha");
+          ("count", `Int (List.length sc_diagrams));
+          ("items", `List [ `String "a"; `String "b" ]) ]
+      else [] in
+    pure { Quest_map.sc_prose; sc_diagrams; sc_metadata })
+
+let law_shared_context_roundtrip =
+  QCheck2.Test.make ~count:150 ~name:"law_shared_context_roundtrip"
+    gen_shared_context
+    (fun sc ->
+      let sc_json = Quest_map.shared_context_json (Some sc) in
+      let root = `Assoc [
+        ("version", `Int 1);
+        ("id", `String "rt");
+        ("title", `String "RT");
+        ("tldr", `String "t");
+        ("context", `String "c");
+        ("status", `String "active");
+        ("shared_context", sc_json);
+        ("tracks", `List [ `Assoc [ ("id", `String "t"); ("title", `String "T") ] ]);
+        ("quests", `List []);
+      ] in
+      match Quest_map.parse_json root with
+      | Error _ -> false
+      | Ok spec ->
+          Yojson.Safe.equal sc_json (Quest_map.shared_context_json spec.shared_context))
+
 let suite =
   "quest_map" >::: [
     "case_parse_valid_and_statuses" >:: case_parse_valid_and_statuses;
@@ -519,10 +745,13 @@ let suite =
     "case_globs_and_overlap_files" >:: case_globs_and_overlap_files;
     "case_check_overlap_and_cycle_and_warnings" >:: case_check_overlap_and_cycle_and_warnings;
     "case_renderers" >:: case_renderers;
+    "case_shared_context_valid_and_renderers" >:: case_shared_context_valid_and_renderers;
+    "case_shared_context_invalid" >:: case_shared_context_invalid;
     QCheck_ounit.to_ounit2_test law_globs_overlap_symmetric;
     QCheck_ounit.to_ounit2_test law_globs_overlap_reflexive;
     QCheck_ounit.to_ounit2_test law_waves_cover_acyclic_runnable;
     QCheck_ounit.to_ounit2_test law_cycle_detected;
+    QCheck_ounit.to_ounit2_test law_shared_context_roundtrip;
   ]
 
 let () = run_test_tt_main suite

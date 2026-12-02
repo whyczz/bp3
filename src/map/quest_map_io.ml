@@ -419,6 +419,7 @@ let do_diagram args =
         ("generated_at", `String generated_at);
         ("ascii", `String ascii);
         ("mermaid", `String mermaid);
+        ("shared_diagrams", Quest_map.shared_diagrams_json lm.lm_spec);
         ("rollup", Quest_map.rollup_json ~path:lm.lm_path ev ck);
       ] in
       Render.print_verdict ~fmt:"json" payload; 0
