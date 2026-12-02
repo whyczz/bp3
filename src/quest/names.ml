@@ -147,3 +147,4 @@ let e_map_incomplete = "E_MAP_INCOMPLETE"
 (* ---------- warning codes ---------- *)
 let w_no_repo_config = "W_NO_REPO_CONFIG"
 let w_local_skills_legacy = "W_LOCAL_SKILLS_LEGACY"
+let w_pre_prod_major_clamped = "W_PRE_PROD_MAJOR_CLAMPED"

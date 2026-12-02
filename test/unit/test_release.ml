@@ -292,6 +292,57 @@ let law_max_bump_monotonic_and_commutative =
       && Release.bump_rank m_ext >= Release.bump_rank extra
       && List.for_all (fun b -> Release.bump_rank m >= Release.bump_rank b) xs)
 
+let case_resolve_bump_pre_prod_soft_clamp _ =
+  (* Alpha/Beta declared Major without explicit override clamps to Minor + W_PRE_PROD_MAJOR_CLAMPED *)
+  List.iter (fun lc ->
+    let (eff, warn) =
+      Release.resolve_bump ~lifecycle:(Some (lc, Quest_spec.Repo_src))
+        ~declared_bump:Release.Major ~explicit_bump:None in
+    assert_equal Release.Minor eff;
+    (match warn with
+     | Some cw ->
+         assert_equal Names.w_pre_prod_major_clamped cw.cw_code;
+         assert_equal Release.Major cw.cw_declared_bump;
+         assert_equal Release.Minor cw.cw_effective_bump;
+         assert_equal lc cw.cw_lifecycle;
+         let j = Release.clamp_warning_to_json cw in
+         assert_equal (`String Names.w_pre_prod_major_clamped) (Yojson.Safe.Util.member "code" j)
+     | None -> assert_failure "expected clamp warning for pre-prod major"))
+    [ Backpack.Alpha; Backpack.Beta ];
+  (* Explicit --bump major always overrides clamp *)
+  let (eff_exp, w_exp) =
+    Release.resolve_bump ~lifecycle:(Some (Backpack.Beta, Quest_spec.Repo_src))
+      ~declared_bump:Release.Major ~explicit_bump:(Some Release.Major) in
+  assert_equal Release.Major eff_exp;
+  assert_equal None w_exp;
+  (* Prod declared Major passes through with 0 warnings *)
+  let (eff_prod, w_prod) =
+    Release.resolve_bump ~lifecycle:(Some (Backpack.Prod, Quest_spec.Repo_src))
+      ~declared_bump:Release.Major ~explicit_bump:None in
+  assert_equal Release.Major eff_prod;
+  assert_equal None w_prod;
+  (* Unresolved lifecycle (None) never invents a silent default clamp *)
+  let (eff_none, w_none) =
+    Release.resolve_bump ~lifecycle:None ~declared_bump:Release.Major ~explicit_bump:None in
+  assert_equal Release.Major eff_none;
+  assert_equal None w_none
+
+let law_resolve_bump_matrix =
+  let open QCheck2.Gen in
+  let gen_lc = option (pair (oneof_list [ Backpack.Alpha; Backpack.Beta; Backpack.Prod ])
+                         (oneof_list [ Quest_spec.Quest_src; Quest_spec.Map_src; Quest_spec.Repo_src ])) in
+  QCheck2.Test.make ~count:400 ~name:"law_resolve_bump_matrix"
+    (triple gen_lc gen_any_bump (option gen_any_bump))
+    (fun (lifecycle, declared_bump, explicit_bump) ->
+      let (eff, warn) = Release.resolve_bump ~lifecycle ~declared_bump ~explicit_bump in
+      match explicit_bump with
+      | Some b -> eff = b && warn = None
+      | None ->
+          (match lifecycle, declared_bump with
+           | Some ((Backpack.Alpha | Backpack.Beta), _), Release.Major ->
+               eff = Release.Minor && warn <> None
+           | _ -> eff = declared_bump && warn = None))
+
 let () =
   run_test_tt_main
     ("release" >::: [
@@ -307,10 +358,12 @@ let () =
        "case_is_doc_only_path_and_classify_drift" >:: case_is_doc_only_path_and_classify_drift;
        "case_classify_desk_cleanup_covers_all_states" >:: case_classify_desk_cleanup_covers_all_states;
        "case_max_bump_and_render_map_what_changed" >:: case_max_bump_and_render_map_what_changed;
+       "case_resolve_bump_pre_prod_soft_clamp" >:: case_resolve_bump_pre_prod_soft_clamp;
        QCheck_ounit.to_ounit2_test law_semver_tag_roundtrip;
        QCheck_ounit.to_ounit2_test law_next_semver_is_strictly_greater_and_obeys_reset_laws;
        QCheck_ounit.to_ounit2_test law_non_docs_prefix_never_doc_only;
        QCheck_ounit.to_ounit2_test law_dotdot_never_doc_only;
        QCheck_ounit.to_ounit2_test law_classify_drift_monotonic;
        QCheck_ounit.to_ounit2_test law_max_bump_monotonic_and_commutative;
+       QCheck_ounit.to_ounit2_test law_resolve_bump_matrix;
      ])

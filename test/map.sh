@@ -372,4 +372,29 @@ grep -qF "lifecycle:alpha(map)" <<< "$asc" || fail "lc-alpha diagram missing lif
 if out=$(lcbp3 map check lc-beta 2>&1); then fail "lc-beta map check accepted quest without blast_radius"; fi
 echo "$out" | jq -e '.ok == false and any(.errors[]; .code == "E_INVALID_SPEC")' >/dev/null || fail "lc-beta map check code: $out"
 
+# 15. release.1: bp3 release --map with alpha map inside prod repo clamps declared major -> minor + W_PRE_PROD_MAJOR_CLAMPED
+mkdir -p "$lcrepo/docs/quests/lq-maj"
+cat > "$lcrepo/docs/quests/lq-maj/quest.json" <<'EOF'
+{"version":1,"quest":"lq-maj","title":"LQ Major","tldr":"t","bump":"major","lifecycle":"alpha","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+EOF
+cat > "$lcrepo/docs/maps/lc-alpha/map.json" <<'EOF'
+{"version":1,"id":"lc-alpha","title":"Alpha feature in prod","tldr":"t","context":"c","status":"active","lifecycle":"alpha","tracks":[{"id":"c","title":"Core"}],"quests":[{"slug":"lq-maj","track":"c","summary":"breaking alpha"}]}
+EOF
+git -C "$lcrepo" add -A && git -C "$lcrepo" commit -qm "add lq-maj to lc-alpha"
+git -C "$lcrepo" tag -a v1.0.0 -m "v1.0.0"
+LMDESK=$(lcbp3 harness desk prepare --map lc-alpha | jq -r .path)
+lcbp3 q c --file docs/quests/lq-maj/quest.json >/dev/null
+lqdesk=$(lcbp3 harness desk prepare --quest lq-maj --base map/lc-alpha | jq -r .path)
+echo "work" > "$lqdesk/work.txt"
+git -C "$lqdesk" add work.txt && git -C "$lqdesk" commit -qm "lq-maj work"
+lqsha=$(git -C "$lqdesk" rev-parse HEAD)
+(cd "$lqdesk" && BP3_ROOT="$lqdesk" BP3_DESKS_DIR="$lcdesks" BP3_DB="$work/lc_bp3.sqlite" "$bin" q lq-maj n n1 e handoff --commit "$lqsha" --reason "done" >/dev/null)
+git -C "$LMDESK" merge --no-ff -qm "merge lq-maj" quest/lq-maj
+lcbp3 harness desk release --quest lq-maj >/dev/null
+out_mcl=$(lcbp3 release --map lc-alpha --dry-run)
+echo "$out_mcl" | jq -e '.ok == true and .lifecycle == "alpha" and .lifecycle_source == "map" and .declared_bump == "major" and .bump == "minor" and .tag == "v1.1.0" and any(.warnings[]; (type == "object") and .code == "W_PRE_PROD_MAJOR_CLAMPED")' >/dev/null || fail "map alpha clamp dry-run: $out_mcl"
+out_movr=$(lcbp3 release --map lc-alpha --bump major --dry-run)
+echo "$out_movr" | jq -e '.ok == true and .declared_bump == "major" and .bump == "major" and .tag == "v2.0.0" and (has("warnings") | not)' >/dev/null || fail "map explicit major dry-run: $out_movr"
+lcbp3 harness desk release --map lc-alpha >/dev/null
+
 echo "map suite: ok"

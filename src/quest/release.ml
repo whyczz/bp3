@@ -54,8 +54,18 @@ type node_summary = {
 type quest_meta = {
   status : string option;
   bump : string option;
+  lifecycle : string option;
   title : string;
   tldr : string;
+}
+
+type clamp_warning = {
+  cw_code : string;
+  cw_declared_bump : bump;
+  cw_effective_bump : bump;
+  cw_lifecycle : Backpack.lifecycle;
+  cw_lifecycle_source : Quest_spec.lifecycle_source;
+  cw_message : string;
 }
 
 type release_notes = {
@@ -89,6 +99,38 @@ let max_bump ?(default = Minor) = function
       List.fold_left
         (fun acc b -> if bump_rank b > bump_rank acc then b else acc)
         first rest
+
+let resolve_bump ~lifecycle ~declared_bump ~explicit_bump =
+  match explicit_bump with
+  | Some b -> (b, None)
+  | None ->
+      (match lifecycle, declared_bump with
+       | Some ((Backpack.Alpha | Backpack.Beta) as lc, src), Major ->
+           let lc_s = Backpack.lifecycle_to_string lc in
+           let src_s = Quest_spec.lifecycle_source_to_string src in
+           let warn = {
+             cw_code = Names.w_pre_prod_major_clamped;
+             cw_declared_bump = Major;
+             cw_effective_bump = Minor;
+             cw_lifecycle = lc;
+             cw_lifecycle_source = src;
+             cw_message =
+               Printf.sprintf
+                 "Clamped declared major bump to minor under lifecycle=%s (source=%s); pass --bump major to override."
+                 lc_s src_s;
+           } in
+           (Minor, Some warn)
+       | _ -> (declared_bump, None))
+
+let clamp_warning_to_json cw =
+  `Assoc [
+    ("code", `String cw.cw_code);
+    ("declared_bump", `String (bump_to_string cw.cw_declared_bump));
+    ("effective_bump", `String (bump_to_string cw.cw_effective_bump));
+    ("lifecycle", `String (Backpack.lifecycle_to_string cw.cw_lifecycle));
+    ("lifecycle_source", `String (Quest_spec.lifecycle_source_to_string cw.cw_lifecycle_source));
+    ("message", `String cw.cw_message);
+  ]
 
 let is_ascii_digit c = c >= '0' && c <= '9'
 
@@ -259,6 +301,7 @@ let parse_quest_md text =
   {
     status = fm_field fm "status";
     bump = fm_field fm "bump";
+    lifecycle = fm_field fm "lifecycle";
     title;
     tldr = extract_tldr body;
   }

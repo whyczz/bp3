@@ -100,15 +100,36 @@ let run (opts : Release_io.opts) id =
       ("Map " ^ slug ^ " has unfinished quests (" ^ String.concat ", " unfinished
        ^ "); finish them or pass --partial.") 1;
 
-  let bump =
+  let effective_lifecycle =
+    match lm.lm_spec.Quest_map.lifecycle with
+    | Some lc -> Some (lc, Quest_spec.Map_src)
+    | None ->
+        (match manifest_opt with
+         | Some cfg -> Some (cfg.Backpack.lifecycle, Quest_spec.Repo_src)
+         | None -> None) in
+  let bumps = List.filter_map (quest_bump_at ~source_tip) promoted in
+  let declared_bump = Release.max_bump ~default:Release.Minor bumps in
+  let explicit_bump =
     match opts.bump with
     | Some b_str ->
         (match Release.parse_bump b_str with
-         | Some b -> b
+         | Some b -> Some b
          | None -> usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch|none)"))
+    | None -> None in
+  let (bump, clamp_warn) =
+    Release.resolve_bump ~lifecycle:effective_lifecycle ~declared_bump ~explicit_bump in
+  let lc_fields =
+    match effective_lifecycle with
+    | Some (lc, src) ->
+        [ ("lifecycle", json_str (Backpack.lifecycle_to_string lc));
+          ("lifecycle_source", json_str (Quest_spec.lifecycle_source_to_string src)) ]
     | None ->
-        let bumps = List.filter_map (quest_bump_at ~source_tip) promoted in
-        Release.max_bump ~default:Release.Minor bumps in
+        [ ("lifecycle", `Null);
+          ("lifecycle_source", `Null) ] in
+  let clamp_warnings =
+    match clamp_warn with
+    | Some cw -> [ Release.clamp_warning_to_json cw ]
+    | None -> [] in
 
   let promoted_summaries =
     List.filter_map (fun (q : Quest_map.map_quest_spec) ->
@@ -200,7 +221,8 @@ let run (opts : Release_io.opts) id =
 
     if opts.dry_run then begin
       let extra_warnings =
-        if manifest_opt = None then [ Backpack.warning_no_repo_config () ] else [] in
+        (if manifest_opt = None then [ Backpack.warning_no_repo_config () ] else [])
+        @ clamp_warnings in
       let (released_desks, kept_desks, branch_deleted, warnings) =
         if opts.partial then ([], [], false, [])
         else Worktree.cleanup_map ~slug ~target ~source_tip ~dry_run:true in
@@ -212,6 +234,7 @@ let run (opts : Release_io.opts) id =
         ("map_status", json_str map_status_after);
         ("promoted_quests", `List (List.map json_str promoted));
         ("unfinished_quests", `List (List.map json_str unfinished));
+      ] @ lc_fields @ [
         ("target", json_str target);
         ("strategy", json_str strategy);
         ("drift_kind", json_str (Release.drift_kind_to_string drift));
@@ -221,6 +244,7 @@ let run (opts : Release_io.opts) id =
         ("previous_tag", Release_io.opt_json prev_tag);
         ("version", Release_io.opt_json next_ver);
         ("tag", Release_io.opt_json tag_opt);
+        ("declared_bump", json_str (Release.bump_to_string declared_bump));
         ("bump", json_str (Release.bump_to_string bump));
         ("commit", json_str source_tip);
         ("release_kind", json_str release_kind);
@@ -329,6 +353,7 @@ let run (opts : Release_io.opts) id =
             ("map_status", json_str map_status_after);
             ("promoted_quests", `List (List.map json_str promoted));
             ("unfinished_quests", `List (List.map json_str unfinished));
+          ] @ lc_fields @ [
             ("target", json_str target);
             ("strategy", json_str strategy);
             ("drift_kind", json_str (Release.drift_kind_to_string drift));
@@ -337,6 +362,7 @@ let run (opts : Release_io.opts) id =
             ("previous_tag", Release_io.opt_json prev_tag);
             ("version", Release_io.opt_json next_ver);
             ("tag", Release_io.opt_json tag_opt);
+            ("declared_bump", json_str (Release.bump_to_string declared_bump));
             ("bump", json_str (Release.bump_to_string bump));
             ("commit", json_str new_tip);
             ("release_kind", json_str release_kind);
@@ -345,7 +371,7 @@ let run (opts : Release_io.opts) id =
             ("installed_prefix", Release_io.opt_json installed_prefix);
             ("dry_run", `Bool false);
             ("notes", json_str notes.Release.body);
-          ] @ cleanup_fields released_desks kept_desks branch_deleted warnings) in
+          ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
           Release_io.emit_verdict ~fmt:opts.fmt v; 0
     end in
   try_release 1

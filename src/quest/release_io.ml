@@ -493,14 +493,16 @@ let format_table_verdict v =
       let base_keys =
         if get "mode" = "map" then
           [ "mode"; "map"; "partial"; "map_status"; "promoted_quests";
+            "lifecycle"; "lifecycle_source";
             "target"; "strategy"; "drift_kind";
-            "verified_merged"; "attempts"; "bump"; "previous_tag"; "tag";
+            "verified_merged"; "attempts"; "declared_bump"; "bump"; "previous_tag"; "tag";
             "commit"; "release_kind"; "repo"; "release_url";
             "installed_prefix"; "released_desks"; "kept_desks";
             "branch_deleted"; "dry_run" ]
         else
-          [ "mode"; "quest"; "target"; "strategy"; "drift_kind";
-            "verified_merged"; "attempts"; "bump"; "previous_tag"; "tag";
+          [ "mode"; "quest"; "lifecycle"; "lifecycle_source";
+            "target"; "strategy"; "drift_kind";
+            "verified_merged"; "attempts"; "declared_bump"; "bump"; "previous_tag"; "tag";
             "commit"; "release_kind"; "repo"; "release_url";
             "installed_prefix"; "released_desks"; "kept_desks";
             "branch_deleted"; "dry_run" ] in
@@ -679,9 +681,13 @@ let run ?on_map argv id =
                 (match Quest_spec.parse_string raw with
                  | Ok spec ->
                      let bump = match meta_md.Release.bump with Some _ as b -> b | None -> Some spec.Quest_spec.bump in
+                     let lifecycle =
+                       match spec.Quest_spec.lifecycle with
+                       | Some lc -> Some (Backpack.lifecycle_to_string lc)
+                       | None -> meta_md.Release.lifecycle in
                      let title = if meta_md.Release.title <> "" then meta_md.Release.title else spec.Quest_spec.title in
                      let tldr = if meta_md.Release.tldr <> "" then meta_md.Release.tldr else spec.Quest_spec.tldr in
-                     { meta_md with Release.title; tldr; bump }
+                     { meta_md with Release.title; tldr; bump; lifecycle }
                  | Error _ -> meta_md)
             | None -> meta_md in
           let summaries =
@@ -702,18 +708,49 @@ let run ?on_map argv id =
           (full, "", [], None, None, None)
       | _ -> usage "invalid release arguments" in
 
-    (* Bump resolution *)
-    let bump =
+    (* Effective lifecycle resolution (quest > map > repo; zero silent defaults) *)
+    let repo_lc = Option.map (fun (cfg : Backpack.t) -> cfg.lifecycle) manifest_opt in
+    let effective_lifecycle =
+      match mode, opts.quest with
+      | "quest", Some q ->
+          let quest_lc =
+            match meta_opt with
+            | Some m -> Option.bind m.Release.lifecycle Backpack.lifecycle_of_string
+            | None -> None in
+          let map_lcs =
+            match Brief.enclosing_maps_at_commit ~commit:source_tip ~quest:q with
+            | [] -> Brief.enclosing_maps_on_disk ~root:(current_root ()) ~quest:q
+            | xs -> xs in
+          (match Quest_spec.resolve_lifecycle ~quest_lc ~map_lcs ~repo_lc with
+           | Ok r -> r
+           | Error (`Ambiguous ids) ->
+               err Names.e_ambiguous_map
+                 (`Assoc [ ("quest", json_str q); ("maps", `List (List.map json_str ids)) ])
+                 ("Conflicting lifecycle across enclosing maps (" ^ String.concat ", " ids
+                  ^ "); set explicit lifecycle in quest.json.") 1)
+      | _ ->
+          Option.map (fun lc -> (lc, Quest_spec.Repo_src)) repo_lc in
+
+    (* Bump resolution with pre-prod soft-clamp (release.1) *)
+    let (declared_bump, explicit_bump) =
       match mode, opts.bump, meta_opt with
-      | "quest", Some b_str, _ ->
-          (match Release.parse_bump b_str with
-           | Some b -> b
-           | None -> usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch|none)"))
+      | "quest", Some b_str, m_opt ->
+          let expl = match Release.parse_bump b_str with
+            | Some b -> b
+            | None -> usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch|none)") in
+          let decl =
+            match m_opt with
+            | Some m ->
+                (match Option.bind m.Release.bump Release.parse_bump with
+                 | Some b -> b
+                 | None -> expl)
+            | None -> expl in
+          (decl, Some expl)
       | "quest", None, Some m ->
           (match m.Release.bump with
            | Some b_str ->
                (match Release.parse_bump b_str with
-                | Some b -> b
+                | Some b -> (b, None)
                 | None ->
                     err Names.e_bump_missing (`Assoc [ ("bump", json_str b_str) ])
                       ("Invalid QUEST.md bump: " ^ b_str ^ "; pass --bump major|minor|patch|none.") 1)
@@ -723,10 +760,24 @@ let run ?on_map argv id =
       | "commit", Some b_str, _ ->
           (match Release.parse_bump b_str with
            | Some Release.None_bump -> usage "--bump none is not valid for --commit releases"
-           | Some b -> b
+           | Some b -> (b, Some b)
            | None -> usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch)"))
-      | "commit", None, _ -> Release.Patch
+      | "commit", None, _ -> (Release.Patch, None)
       | _ -> usage "unable to resolve bump" in
+    let (bump, clamp_warn) =
+      Release.resolve_bump ~lifecycle:effective_lifecycle ~declared_bump ~explicit_bump in
+    let lc_fields =
+      match effective_lifecycle with
+      | Some (lc, src) ->
+          [ ("lifecycle", json_str (Backpack.lifecycle_to_string lc));
+            ("lifecycle_source", json_str (Quest_spec.lifecycle_source_to_string src)) ]
+      | None ->
+          [ ("lifecycle", `Null);
+            ("lifecycle_source", `Null) ] in
+    let clamp_warnings =
+      match clamp_warn with
+      | Some cw -> [ Release.clamp_warning_to_json cw ]
+      | None -> [] in
 
     let max_attempts = 3 in
     let rec try_release attempt =
@@ -815,7 +866,8 @@ let run ?on_map argv id =
 
       if opts.dry_run then begin
         let extra_warnings =
-          if manifest_opt = None then [ Backpack.warning_no_repo_config () ] else [] in
+          (if manifest_opt = None then [ Backpack.warning_no_repo_config () ] else [])
+          @ clamp_warnings in
         let (released_desks, kept_desks, branch_deleted, warnings) =
           match opts.quest with
           | Some q -> Worktree.cleanup_quest ~quest:q ~target ~source_tip ~dry_run:true
@@ -825,6 +877,7 @@ let run ?on_map argv id =
           ("mode", json_str mode);
           ("quest", opt_json opts.quest);
           ("state", (if opts.quest <> None then json_str "landed" else `Null));
+        ] @ lc_fields @ [
           ("target", json_str target);
           ("strategy", json_str strategy);
           ("drift_kind", json_str (Release.drift_kind_to_string drift));
@@ -834,6 +887,7 @@ let run ?on_map argv id =
           ("previous_tag", opt_json prev_tag);
           ("version", opt_json next_ver);
           ("tag", opt_json tag_opt);
+          ("declared_bump", json_str (Release.bump_to_string declared_bump));
           ("bump", json_str (Release.bump_to_string bump));
           ("commit", json_str source_tip);
           ("release_kind", json_str release_kind);
@@ -936,6 +990,7 @@ let run ?on_map argv id =
               ("mode", json_str mode);
               ("quest", opt_json opts.quest);
               ("state", (if opts.quest <> None then json_str "landed" else `Null));
+            ] @ lc_fields @ [
               ("target", json_str target);
               ("strategy", json_str strategy);
               ("drift_kind", json_str (Release.drift_kind_to_string drift));
@@ -944,6 +999,7 @@ let run ?on_map argv id =
               ("previous_tag", opt_json prev_tag);
               ("version", opt_json next_ver);
               ("tag", opt_json tag_opt);
+              ("declared_bump", json_str (Release.bump_to_string declared_bump));
               ("bump", json_str (Release.bump_to_string bump));
               ("commit", json_str new_tip);
               ("release_kind", json_str release_kind);
@@ -952,7 +1008,7 @@ let run ?on_map argv id =
               ("installed_prefix", opt_json installed_prefix);
               ("dry_run", `Bool false);
               ("notes", json_str notes.Release.body);
-            ] @ cleanup_fields released_desks kept_desks branch_deleted warnings) in
+            ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
             emit_verdict ~fmt:opts.fmt v; 0
       end in
     try_release 1
