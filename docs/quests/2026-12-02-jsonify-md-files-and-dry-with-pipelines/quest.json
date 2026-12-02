@@ -1,0 +1,204 @@
+{
+  "version": 1,
+  "quest": "2026-12-02-jsonify-md-files-and-dry-with-pipelines",
+  "status": "proposed",
+  "date": "2026-12-02",
+  "title": "JSONify Operational & Governance .md Files and DRY with Chapter Pipelines",
+  "tldr": "Unify all bp3-owned operational and governance docs onto two Chapter-based JSON books — Repo Book context.json (chapters: {terms, rules, grading, claims}, superseding CONSTRAINTS.md, CONTEXT.md, GRADING.md, and docs/concepts.json alongside tiny backpack.json) and Quest Book quest.json (chapters: {shape, scope, contract, design, decisions, red_chair} + nodes[]), plus log.json, feedback.json, quest.red-ink.json, and docs/icebox/*.json (keeping harness-owned AGENTS.md/CLAUDE.md/SKILL.md/readme.md and research docs as markdown, with legacy .md read-only fallback) — and DRY design-time `bp3 q check`, pre-grade filters/surgical briefs, and Warden audits onto one shared Chapter pipeline.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "depends_on": [
+    "2026-12-02-lifecycle-and-concepts",
+    "2026-12-02-statusline-red-ink-and-maps"
+  ],
+  "nodes": [
+    {
+      "id": "node-schema-1-quest-json-and-icebox-core",
+      "node": "schema.1",
+      "title": "quest-json-and-icebox-core",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Add all JSON artifact constants to Layout (quest.json, log.json, feedback.json, icebox.json, context.json), add JSON icebox support (docs/icebox/*.json with legacy *.md read-only fallback) to Store.parse_icebox_entry/list_icebox_entries, extend Quest_spec with additive optional status/date and nested chapters object (chapters: {shape, scope, contract, design, decisions, red_chair} + top-level nodes[] with optional design/pseudocode/notes) + pure status extraction/resolution/key-preserving rewriting/status-only diff, lock top-level header & chapters in json_diff_violations, and stop bp3 q c --file from synthesizing QUEST.md onto bp3/quest/<q>.",
+      "output": "src/quest/layout.ml, src/quest/store.ml, src/quest/quest_spec.ml, src/quest/main.ml, test/unit/test_layout.ml, test/unit/test_store.ml, test/unit/test_quest_spec.ml, test/g.sh",
+      "acceptance": {
+        "objective": "Establish typed JSON v1 schemas and pure helpers for quest.json (with nested chapters) and docs/icebox/*.json, and make bp3 q c --file cleanly JSON-only without breaking any existing hybrid or legacy .md files.",
+        "prove_by": [
+          "make check (test_layout.ml, test_store.ml covering JSON/MD icebox parsing & duplicate-stem precedence + malformed JSON degradation, test_quest_spec.ml covering status enum, additive nested chapters + red_chair.findings[] parsing, QCheck2 rewrite_quest_status_json preserving extra keys, resolve_status fallback when quest.json omits status, is_status_only_json_diff, and json_diff_violations refusing header/chapters edits)",
+          "bash test/g.sh (JSON-only quest initializes via bp3 q c --file with zero QUEST.md on bp3/quest/<q>; --scaffold honors spec.status; bp3 q icebox r lists/searches/prints docs/icebox/*.json alongside legacy *.md)"
+        ],
+        "done_when": "make check and test/g.sh pass green, all existing hybrid quest.json files without status/chapters still parse cleanly, rewrite_quest_status_json preserves arbitrary extra keys, and bp3 q c --file without --scaffold creates zero QUEST.md commits on the quest state branch.",
+        "trace": [
+          "$ bp3 q c --file docs/quests/json-demo/quest.json  # no QUEST.md -> exit 0, bp3/quest/json-demo holds quest.json + ledger.jsonl only",
+          "Quest_spec.resolve_status ~quest_json_raw:(Some legacy_no_status) ~quest_md_raw:(Some \"---\\nstatus: landed\\n---\") -> Some \"landed\"",
+          "Quest_spec.rewrite_quest_status_json ~new_status:\"landed\" raw -> updates/inserts status and preserves chapters/unknown keys",
+          "$ bp3 q icebox r json-idea  # reads docs/icebox/2026-12-02-json-idea.json alongside legacy *.md"
+        ]
+      }
+    },
+    {
+      "id": "node-gov-1-repo-context-json-and-lint",
+      "node": "gov.1",
+      "title": "repo-context-json-and-lint",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-schema-1-quest-json-and-icebox-core"
+      ],
+      "intent": "Implement pure OCaml Governance module (src/quest/governance.ml) for unified Repo Book context.json (version 1, repo, summary, chapters: {terms, rules, grading, claims}) with one shared Rule shape (id, severity, scope, enforcement, text, owner_class) across chapters.rules and chapters.grading, deterministic Brief grading rendering, pure 90-day stale-claim detection (stale_context_claims ~today ~max_age_days), and JSON section-level protection guard (context_diff_violations: allows edits to chapters.terms & chapters.claims while refusing edits to chapters.rules or chapters.grading with E_PROTECTED_FILE unless --allow-protected, wired into handoff in main.ml); update scripts/check-constraints to read context.json#chapters.rules via jq (falling back to legacy CONSTRAINTS.md) and structurally validate all 4 chapters of context.json (repo cross-check against backpack.json, non-empty signoffs[], unique term & claim ids, YYYY-MM-DD dates — never wall-clock CI time-bombs); migrate bp3's CONSTRAINTS.md, CONTEXT.md, GRADING.md, and docs/concepts.json into ONE root context.json preserving all 10 sign-off rows + owner migration sign-off and all claims/lessons/terms verbatim; update test/suites.tsv and test/check-constraints.sh.",
+      "output": "src/quest/governance.ml, src/quest/main.ml, scripts/check-constraints, context.json, test/suites.tsv, test/unit/test_governance.ml, test/check-constraints.sh, test/g.sh (removing CONSTRAINTS.md, CONTEXT.md, GRADING.md, docs/concepts.json)",
+      "acceptance": {
+        "objective": "Consolidate CONSTRAINTS.md, CONTEXT.md, GRADING.md, and docs/concepts.json into ONE validated root context.json (chapters: {terms, rules, grading, claims}) with section-level E_PROTECTED_FILE enforcement on chapters.rules and chapters.grading, jq-backed scripts/check-constraints (with legacy CONSTRAINTS.md fallback), and zero edits to scripts/check-gates.",
+        "prove_by": [
+          "make check (test_governance.ml covering context.json parsing across all 4 chapters, shared Rule shape, empty signoffs rejection, duplicate term/claim ID & date validation, 90-day stale_context_claims boundary math, grading Brief rendering, context_diff_violations allowing terms/claims edits and refusing rules/grading edits, QCheck2 round-trip; scripts/check-gates unchanged; shellcheck clean)",
+          "bash test/check-constraints.sh (all existing file/interpreter/library/Brewfile assertions pass on context.json#chapters.rules AND legacy CONSTRAINTS.md fallback; empty signoffs[], bad claims date/duplicate ID, repo mismatch vs backpack.json, and bad grading chapter fail exit 1; >90d checked date passes lint cleanly)",
+          "bash test/g.sh (handoff editing context.json#chapters.terms or chapters.claims succeeds; handoff editing context.json#chapters.rules or chapters.grading refuses E_PROTECTED_FILE unless --allow-protected)"
+        ],
+        "done_when": "make check, test/check-constraints.sh, and test/g.sh pass green, ONE root context.json replaces CONSTRAINTS.md/CONTEXT.md/GRADING.md/docs/concepts.json with all historical sign-offs, claims, lessons, and terms preserved verbatim, and scripts/check-gates requires zero edits.",
+        "trace": [
+          "$ ./scripts/check-constraints  # reads context.json#chapters.rules + validates all 4 chapters -> exit 0",
+          "$ jq '.chapters.rules.signoffs = []' context.json > t && mv t context.json && ./scripts/check-constraints  # -> exit 1",
+          "$ jq '.chapters.claims.claims[0].checked = \"2020-01-01\"' context.json > t && mv t context.json && ./scripts/check-constraints  # -> exit 0 (no wall-clock CI time-bomb)",
+          "handoff touching context.json#chapters.terms -> OK; handoff touching context.json#chapters.rules or chapters.grading -> E_PROTECTED_FILE"
+        ]
+      }
+    },
+    {
+      "id": "node-release-1-json-first-release-map-prune",
+      "node": "release.1",
+      "title": "json-first-release-map-prune",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-schema-1-quest-json-and-icebox-core"
+      ],
+      "intent": "Wire JSON-first quest metadata and status resolution (quest.json first, QUEST.md fallback when absent or omitting a field) and atomic status -> \"landed\" rewriting into bp3 release <quest> (release_io.ml), bp3 release --map <slug> (map_release_io.ml), bp3 map live evaluation (quest_map_io.ml), and bp3 harness desk prune terminal detection (worktree.ml), flipping both quest.json and QUEST.md whenever both exist.",
+      "output": "src/quest/release_io.ml, src/map/map_release_io.ml, src/map/quest_map_io.ml, src/quest/worktree.ml, test/unit/test_release.ml, test/release-door.sh, test/map.sh, test/worktree.sh",
+      "acceptance": {
+        "objective": "Make quest release, map release, map live-status evaluation, and desk pruning work end-to-end on JSON-only quests (no QUEST.md) while staying 100% compatible with hybrid and legacy QUEST.md-only quests.",
+        "prove_by": [
+          "make check (test_release.ml + unit tests)",
+          "bash test/release-door.sh (JSON-only quest release reads bump/title/tldr from quest.json, flips quest.json status -> \"landed\" preserving chapters/unknown keys, cites quest.json in notes; hybrid flips BOTH quest.json and QUEST.md; legacy QUEST.md-only unchanged)",
+          "bash test/map.sh (JSON-only quests in map read status from quest.json on map/<slug> & disk; bp3 release --map [--partial] reads max_bump from quest.json first and flips promoted quest.json -> \"landed\"; hybrid quest without quest.json status falls back to QUEST.md; W_ICEBOX_PROMOTED works on docs/icebox/*.json)",
+          "bash test/worktree.sh (bp3 harness desk prune detects JSON-only canceled/landed quest as terminal via quest.json)"
+        ],
+        "done_when": "make check, test/release-door.sh, test/map.sh, and test/worktree.sh all pass green across JSON-only, hybrid, and legacy quests.",
+        "trace": [
+          "$ BP3_DECIDER=human bp3 release json-only-q  # no QUEST.md -> exit 0, quest.json status == \"landed\", notes cite quest.json",
+          "$ bp3 map r demo  # JSON-only proposed/active/landed/canceled quests -> exact waves & statuses",
+          "$ BP3_DECIDER=human bp3 release --map demo --partial  # flips promoted quest.json -> \"landed\"",
+          "$ bp3 harness desk prune  # prunes clean desk of JSON-only canceled quest"
+        ]
+      }
+    },
+    {
+      "id": "node-status-1-hooks-statusline-check-bump",
+      "node": "status.1",
+      "title": "hooks-statusline-check-bump",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-schema-1-quest-json-and-icebox-core"
+      ],
+      "intent": "Support quest.red-ink.json, quest.2b-reviewed.json, log.json, and feedback.json in src/quest/hooks.ml (including draft-desk cp/write/edit capture), update scripts/agy-statusline to scan active/landed quest.json via a single multi-file jq invocation behind the existing TTL + single-flight cache (zero N-fork regression) plus legacy QUEST.md fallback, and extend scripts/check-bump to validate quest.json status enums and require status on JSON-only quests.",
+      "output": "src/quest/hooks.ml, scripts/agy-statusline, scripts/check-bump, test/unit/test_hooks.ml, test/hooks.sh, test/agy-statusline.sh, test/release.sh",
+      "acceptance": {
+        "objective": "Per-session red-ink/induct statusline tracking, hook phase attribution, and make lint bump+status checks work seamlessly for JSON-only and legacy QUEST.md quests while keeping agy-statusline O(1) in subprocesses.",
+        "prove_by": [
+          "make check (test_hooks.ml covering quest.red-ink.json, quest.2b-reviewed.json, draft-desk cp quest.json quest.red-ink.json, feedback.json -> fin, log.json -> init; shellcheck clean)",
+          "bash test/hooks.sh (draft-desk write_file/edit_file and compound cd+cp on quest.red-ink.json write session-to-statusline/<sid>.json with mode=red-ink)",
+          "bash test/agy-statusline.sh (active JSON-only quests scanned via <=1 jq call on cold scan, hybrid quest with status in quest.json not double-counted against QUEST.md, bound induct JSON-only quest drops to idle on status==\"landed\", draft-desk quest.red-ink.json renders [red-ink], legacy QUEST.md unchanged)",
+          "bash test/release.sh (scripts/check-bump rejects invalid quest.json status and JSON-only quest missing status; passes legacy hybrid quest.json without status when QUEST.md exists)"
+        ],
+        "done_when": "make check, test/hooks.sh, test/agy-statusline.sh, and test/release.sh pass green with shellcheck clean and <=1 jq subprocess on cold active-quest scan.",
+        "trace": [
+          "agy PostToolUse write_file <draft>/docs/quests/q1/quest.red-ink.json -> session-to-statusline/<sid>.json mode=red-ink",
+          "scripts/agy-statusline with 10 JSON-only quests (2 active) -> <=1 jq call, prints 'WARN: 2 active quests'",
+          "jq '.status=\"landed\"' docs/quests/q1/quest.json -> bound induct session drops to 'bp3: idle'",
+          "./scripts/check-bump on JSON-only quest missing status -> exit 1"
+        ]
+      }
+    },
+    {
+      "id": "node-chapters-1-chapter-pipeline-brief-check",
+      "node": "chapters.1",
+      "title": "chapter-pipeline-brief-check",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-gov-1-repo-context-json-and-lint"
+      ],
+      "intent": "Build the shared pure Chapter module (src/quest/chapter.ml: ChapterId = shape|scope|contract|design|decisions|red_chair|nodes, Repo_ctx loading backpack.json + context.json + quest.json + map.json + ledger, Finding, Chapter_spec registry, check_chapter, check_quest, check_pre_grade), expose lean `bp3 q check <quest> [--chapter <id>] [--format json|table]` under the existing bp3 q door (zero new top-level CLI surface) checking each chapter's lifecycle x lane requirements (alpha+micro minimal; standard adds scope.out, design.alternatives_considered, zero open_questions, zero open critical/major red_chair.findings; prod/high-blast-radius adds contract, design.failure_modes & rollback), cited >90d context.json#chapters.claims staleness, avoided aliases from context.json#chapters.terms, and step 6.6 skill-node isolation; wire check_pre_grade into handoff (0-token deterministic filter before cold LLM grade) and wire surgical JSON Brief rendering (context.json#chapters.grading + node slice + quest chapters.decisions[] + context.json ref, legacy GRADING.md/CONSTRAINTS.md/docs/concepts.json byte-identical fallback preserving Brief.is_verbatim) + bp3 config unified context summary + optional `--rule-ids` on `e grade` stamped onto ledger.jsonl.",
+      "output": "src/quest/chapter.ml, src/quest/brief.ml, src/quest/config.ml, src/quest/cli.ml, src/quest/main.ml, completions/{_bp3,bp3.bash}, test/unit/test_chapter.ml, test/unit/test_brief.ml, test/g.sh, test/config.sh, test/completion.sh",
+      "acceptance": {
+        "objective": "Ship one DRY Chapter pipeline powering design-time `bp3 q check <quest> [--chapter <id>]`, pre-grade `handoff` filtering, surgical JSON grader briefs sliced from context.json & quest.json (with historical Brief.is_verbatim compatibility), ledger `rule_ids` on `e grade`, and read-only `bp3 config` context summary.",
+        "prove_by": [
+          "make check (test_chapter.ml unit + QCheck2 laws over check_quest and check_pre_grade across alpha|beta|prod x micro|standard|high-blast-radius, unresolved critical/major red_chair finding blocking, cited >90d claim flagging while uncited >90d claim stays quiet, skill/src mixing detection; test_brief.ml verifying context.json#chapters.grading + quest decisions[] surgical brief and historical GRADING.md Brief.is_verbatim byte-identity)",
+          "bash test/g.sh (bp3 q check <quest> [--chapter <id>] exits 0 when clean and exits 1 with structured JSON/table findings on open critical/major red_chair finding, open_questions, or missing lifecycle chapter slots; bp3 q <q> n <n> e grade --rule-ids a,b records rule_ids on ledger.jsonl; bp3 q brief renders context.json#chapters.grading + chapters.decisions[])",
+          "bash test/config.sh (bp3 config surfaces context object from context.json with terms/rules/grading/claims counts + stale_context_claims, falling back cleanly to legacy docs/concepts.json when context.json absent)",
+          "bash test/completion.sh (bash and zsh complete `bp3 q check`, `--chapter`, and `--rule-ids`)"
+        ],
+        "done_when": "make check, test/g.sh, test/config.sh, and test/completion.sh pass green with zero new top-level CLI surfaces and 100% Brief.is_verbatim compatibility on legacy commits.",
+        "trace": [
+          "$ bp3 q check demo --chapter red_chair --format json  # open critical finding -> exit 1, findings[0].rule_id == \"chapter.unresolved_red_chair\"",
+          "$ bp3 q demo n n1 brief  # renders node acceptance + design + decisions[] + context.json#chapters.grading rules, cites context.json",
+          "$ bp3 q demo n n1 e grade --verdict needs_fix --rule-ids constraints-signoff --reason \"...\"  # stamps rule_ids on ledger.jsonl",
+          "$ bp3 config | jq '.context'  # -> {\"present\":true,\"terms\":N,\"rules\":M,\"grading_rules\":K,\"claims\":C,\"stale_claims\":[]}"
+        ]
+      }
+    },
+    {
+      "id": "node-warden-1-json-discovery-and-warden-chapters",
+      "node": "warden.1",
+      "title": "json-discovery-and-warden-chapters",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-chapters-1-chapter-pipeline-brief-check"
+      ],
+      "intent": "Wire JSON-only quest discovery, active-quest detection, feedback.json/log.json/quest.red-ink.json recognition, and status-only quest.json post-land diff filtering into Warden (warden_io.ml, warden.ml, main.ml), and add Warden Chapters built on the shared Chapter pipeline: design-vs-ledger diligence check (verifying every red_chair followup_node actually landed and zero open_questions survived to goal_fin) plus cross-quest feedback.json rollup & grade rule_ids telemetry against context.json#chapters.grading, keeping existing bp3 warden JSON output backward-compatible.",
+      "output": "src/warden/warden_io.ml, src/warden/warden.ml, src/quest/main.ml, test/unit/test_warden.ml, test/warden.sh",
+      "acceptance": {
+        "objective": "Warden discovers and audits JSON-only quests, recognizes feedback.json/log.json/quest.red-ink.json, filters status-only quest.json flips without masking node rewrites, and runs new Warden Chapters for design-vs-ledger red_chair diligence and cross-quest feedback.json rollups.",
+        "prove_by": [
+          "make check (test_warden.ml covering multi_active_quest with evidence_ref repo:docs/quests, unlanded red_chair followup_node finding, surviving open_questions finding, cross-quest feedback.json recurring rule rollup, and grade rule_ids aggregation)",
+          "bash test/warden.sh (JSON-only proposed quest passes bp3 warden <q> & human-log without QUEST.md; two active JSON quests trigger multi_active_quest; feedback.json marks quest reviewed in bare bp3 warden; post-land status-only quest.json flip & log.json/feedback.json commits emit 0 post_land_bugfix while post-land node edit in quest.json flags post_land_bugfix; infer_retro_phase recognizes quest.red-ink.json, quest.2b-reviewed.json, feedback.json; design-vs-ledger chapter catches unlanded red_chair followup_node)"
+        ],
+        "done_when": "make check and test/warden.sh pass green with zero false positives and full legacy FEEDBACK.md/QUEST.md backward compatibility.",
+        "trace": [
+          "$ bp3 warden json-only-proposed  # no QUEST.md, no ledger yet -> exit 0",
+          "$ bp3 warden  # skips quest once feedback.json exists; surfaces recurring feedback.json patterns",
+          "$ bp3 warden q-missing-followup  # quest.json chapters.red_chair lists followup_node that never landed -> flags design_followup_unlanded"
+        ]
+      }
+    },
+    {
+      "id": "node-skills-1-json-and-chapters-skills-docs",
+      "node": "skills.1",
+      "title": "json-and-chapters-skills-docs",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-release-1-json-first-release-map-prune",
+        "node-status-1-hooks-statusline-check-bump",
+        "node-warden-1-json-discovery-and-warden-chapters"
+      ],
+      "intent": "Perform ONE clean pass updating all bp3 skills (/quest, /red-ink, /warden, /using-bp3, /icebox, /map, /induct-quest, /induct-map, /induct-map-yolo), AGENTS.md, CLAUDE.md, docs/icebox/README.md, local DEV_SKILLS renders, and test/skills.sh for JSON-only authoring (Repo Book context.json with chapters {terms, rules, grading, claims}; Quest Book quest.json with chapters {shape, scope, contract, design, decisions, red_chair} + nodes[]; quest.red-ink.json, docs/icebox/*.json, log.json, feedback.json) and the unified Chapter pipeline — explicitly encoding the owner invariant that /red-ink runs `bp3 q check` as pre-flight ammunition and ALWAYS sanity-checks and red-chairs EVERY chapter no matter what.",
+      "output": "skills/{quest,red-ink,warden,using-bp3,icebox,map,induct-quest,induct-map,induct-map-yolo}/SKILL.md, .{agents,claude,pi}/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, docs/icebox/README.md, test/skills.sh",
+      "acceptance": {
+        "objective": "Every bp3 skill, repo doc, and local DEV_SKILLS render teaches the two-book JSON architecture (context.json + quest.json) and the unified Chapter pipeline (including mandatory per-chapter /red-ink sanity check + red chair regardless of green checks) and passes make check-full 100%.",
+        "prove_by": [
+          "make check-full (all unit tests, QCheck2 laws, lint, check-constraints, check-bump, check-skills, shellcheck, and every suite in test/suites.tsv pass 100%)",
+          "bash test/skills.sh (verifies context.json, quest.json, quest.red-ink.json, docs/icebox/*.json, log.json, feedback.json, `bp3 q check`, mandatory per-chapter /red-ink rule, and local DEV_SKILLS sync)"
+        ],
+        "done_when": "make check-full exits 0, all 9 skills and AGENTS.md/CLAUDE.md agree on the two-book JSON architecture and Chapter pipeline, and local DEV_SKILLS renders have zero drift.",
+        "trace": [
+          "$ ./scripts/check-skills skills .pi/skills .agents/skills .claude/skills  # -> skills check: ok",
+          "$ bash test/skills.sh  # -> all JSON + Chapter skill contract assertions pass",
+          "$ make check-full  # -> 100% green"
+        ]
+      }
+    }
+  ]
+}
