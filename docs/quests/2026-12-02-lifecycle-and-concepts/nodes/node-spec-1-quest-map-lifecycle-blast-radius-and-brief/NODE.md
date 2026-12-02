@@ -18,7 +18,7 @@ $ bp3 q c --file beta-no-br.json          # beta repo -> exit 1, E_INVALID_SPEC 
 $ bp3 q c --file prod-no-rollback.json    # prod repo -> exit 1, E_INVALID_SPEC (blast_radius.rollback required for lifecycle prod)
 $ bp3 q c --file alpha-override.json      # quest.lifecycle="alpha" in prod repo -> exit 0 (blast_radius skipped)
 $ bp3 q c --file map-alpha-quest.json     # quest in alpha map inside prod repo -> exit 0 (effective_lifecycle="alpha", source="map")
-$ bp3 q c --file unresolved.json          # no backpack.toml, no map/quest lifecycle -> exit 1, E_LIFECYCLE_MISSING
+$ bp3 q c --file unresolved.json          # no backpack.json, no map/quest lifecycle -> exit 1, E_LIFECYCLE_MISSING
 
 # Deterministic cold brief (read strictly from bound commit)
 $ bp3 q <q> n <n> brief | grep -E 'Lifecycle:|Blast radius:|docs/concepts.json'
@@ -45,7 +45,7 @@ quest.json.lifecycle ──(Some)──> (stage, "quest")
 enclosing map.json.lifecycle ──(Some)──> (stage, "map")   [>1 conflicting non-canceled maps -> E_AMBIGUOUS_MAP]
         | None
         v
-backpack.toml.lifecycle ──(Some)──> (stage, "repo")
+backpack.json.lifecycle ──(Some)──> (stage, "repo")
         | None
         v
      Unresolved ──> bp3 q c --file / map check: E_LIFECYCLE_MISSING
@@ -84,7 +84,7 @@ def resolve_lifecycle(
 
 def validate_for_lifecycle(lc: Lifecycle | None, br: BlastRadius | None) -> list[str]:
     if lc is None:
-        return ["explicit lifecycle required in quest.json, enclosing map.json, or backpack.toml"]
+        return ["explicit lifecycle required in quest.json, enclosing map.json, or backpack.json"]
     if lc == "alpha":
         return []
     if br is None:
@@ -115,6 +115,6 @@ def validate_for_lifecycle(lc: Lifecycle | None, br: BlastRadius | None) -> list
 - **Historical compatibility:** `Quest_spec.parse_string` parses `lifecycle` and `blast_radius` as optional fields (validating their shape whenever present), so already-landed `quest.json` files never break. `Quest_spec.validate_for_lifecycle` enforces the stage rules at `bp3 q c --file`, `bp3 map check`, and forward-only `scripts/check-bump` (quests with `status` in `proposed|active` and `date > 2026-12-02` so sibling quests framed earlier on `2026-12-02` remain unaffected).
 - **Research/Explore diff guard:** `Quest_spec.json_diff_violations` treats `lifecycle` and `blast_radius` as immutable quest-header fields (same as `bump` and `tldr`).
 - **Scaffolding:** `Quest_spec.render_quest_md` renders `lifecycle:` in frontmatter when set and a `## Blast radius` section (or *"Skipped (lifecycle: alpha)"* when `alpha`).
-- **`Brief.inputs` determinism:** `Brief.inputs` reads `backpack.toml`, `docs/maps/*/map.json` (via `git ls-tree --name-only <commit> docs/maps/` + `git_show commit`), `quest.json`, and `docs/concepts.json` exclusively at `commit` (never live disk), so `Brief.is_verbatim` produces identical bytes on later `metrics scrape` re-renders.
+- **`Brief.inputs` determinism:** `Brief.inputs` reads `backpack.json`, `docs/maps/*/map.json` (via `git ls-tree --name-only <commit> docs/maps/` + `git_show commit`), `quest.json`, and `docs/concepts.json` exclusively at `commit` (never live disk), so `Brief.is_verbatim` produces identical bytes on later `metrics scrape` re-renders.
 - **Map awareness:** `Quest_map.t` gains optional `lifecycle : Backpack.lifecycle option`. `bp3 map r`, `bp3 map wave`, and `bp3 map diagram` display `effective_lifecycle` and `lifecycle_source` at map level and per quest. `bp3 map check` validates each framed quest's `quest.json` against its resolved effective lifecycle (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`).
 - **Error code:** Add `Names.e_lifecycle_missing = "E_LIFECYCLE_MISSING"`.

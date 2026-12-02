@@ -1,8 +1,8 @@
 {
   "version": 1,
   "quest": "2026-12-02-lifecycle-and-concepts",
-  "title": "Project Lifecycle, Blast-Radius Discipline, and Typed docs/concepts.json",
-  "tldr": "Make explicit lifecycle (alpha|beta|prod) first-class across backpack.toml, map.json, quest.json, bp3 q brief, bp3 release, and skills (/quest, /map, /red-ink, /using-bp3), gate blast_radius by stage, and ship typed docs/concepts.json with zero new top-level CLI verbs.",
+  "title": "Project Lifecycle, Blast-Radius Discipline, backpack.json, and Typed docs/concepts.json",
+  "tldr": "Migrate backpack.toml -> backpack.json (unifying all bp3 specs on JSON), make explicit lifecycle (alpha|beta|prod) first-class across backpack.json, map.json, quest.json, bp3 q brief, bp3 release, and skills (/quest, /map, /red-ink, /using-bp3), gate blast_radius by stage, and ship typed docs/concepts.json with zero new top-level CLI verbs.",
   "goal_type": "default",
   "bump": "minor",
   "home_repo": "bp3",
@@ -10,28 +10,54 @@
   "depends_on": [],
   "nodes": [
     {
+      "id": "node-manifest-1-backpack-json-migration",
+      "node": "manifest.1",
+      "title": "backpack-json-migration",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Replace backpack.toml with backpack.json (Layout.manifest_file = \"backpack.json\"), rewrite src/quest/backpack.ml with Yojson.Safe, switch scripts/receipt from awk TOML parsing to jq, migrate bp3's own root manifest to backpack.json, and update OCaml/shell test fixtures.",
+      "output": "src/quest/layout.ml, src/quest/backpack.ml, src/quest/brief.ml, src/quest/hooks.ml, src/warden/warden.ml, scripts/receipt, backpack.json (replacing backpack.toml), test/unit/test_{backpack,brief,warden,hooks}.ml, updated shell fixtures",
+      "acceptance": {
+        "objective": "Unify the repo manifest on backpack.json using Yojson.Safe and jq, eliminating hand-rolled TOML parsers while keeping every gate green.",
+        "prove_by": [
+          "make check-full",
+          "dune test (test_backpack.ml JSON round-trip + strict unknown-key/type rejection, test_brief.ml, test_warden.ml, test_hooks.ml)",
+          "./test/receipt.sh && ./test/config.sh && ./test/install.sh && ./test/warden.sh && ./test/hooks.sh && ./test/skills.sh"
+        ],
+        "done_when": "make check-full exits 0, backpack.json replaces backpack.toml at repo root, src/quest/backpack.ml uses Yojson.Safe with zero hand-rolled TOML parsing, and scripts/receipt reads .grade.gate via jq.",
+        "trace": [
+          "$ test -f backpack.json && test ! -e backpack.toml  # -> exit 0",
+          "$ bp3 config | jq '{ok: .ok, repo: .repo_config.repo}'  # -> {\"ok\":true,\"repo\":\"bp3\"}",
+          "$ ./scripts/receipt --dry-run  # reads .grade.gate via jq from backpack.json"
+        ]
+      }
+    },
+    {
       "id": "node-core-1-backpack-lifecycle-and-init",
       "node": "core.1",
       "title": "backpack-lifecycle-and-init",
       "kind": "code",
       "lane": "standard",
-      "depends_on": [],
-      "intent": "Require explicit lifecycle (alpha|beta|prod) and optional lifecycle_note in backpack.toml, require --lifecycle on bp3 init-repo creation, surface them in bp3 config, dogfood lifecycle = \"alpha\" in bp3's backpack.toml, and update completions + synthetic manifest fixtures.",
-      "output": "src/quest/backpack.ml, src/quest/main.ml, src/quest/config.ml, src/quest/names.ml, backpack.toml, completions/{_bp3,bp3.bash}, test/unit/test_backpack.ml, updated fixture manifests",
+      "depends_on": [
+        "node-manifest-1-backpack-json-migration"
+      ],
+      "intent": "Require explicit lifecycle (alpha|beta|prod) and optional lifecycle_note in backpack.json, require --lifecycle on bp3 init-repo creation, surface them in bp3 config, dogfood lifecycle = \"alpha\" in bp3's backpack.json, and update completions + synthetic manifest fixtures.",
+      "output": "src/quest/backpack.ml, src/quest/main.ml, src/quest/config.ml, src/quest/names.ml, backpack.json, completions/{_bp3,bp3.bash}, test/unit/test_backpack.ml, updated fixture manifests",
       "acceptance": {
-        "objective": "Make explicit repo lifecycle mandatory in backpack.toml and bp3 init-repo with zero implicit defaults.",
+        "objective": "Make explicit repo lifecycle mandatory in backpack.json and bp3 init-repo with zero implicit defaults.",
         "prove_by": [
           "make check-full",
           "dune test (test_backpack.ml covers alpha|beta|prod parsing, missing lifecycle rejection, lifecycle_note, <=15-line QCheck2 round-trip)",
           "test/install.sh (bp3 init-repo without --lifecycle fails E_USAGE exit 2; --lifecycle alpha succeeds and second run is idempotent)",
           "test/config.sh (bp3 config surfaces repo_config.lifecycle and repo_config.lifecycle_note; missing lifecycle fails E_INVALID_CONFIG)"
         ],
-        "done_when": "make check-full exits 0, bp3's own backpack.toml declares lifecycle = \"alpha\" in <=15 lines, and both Backpack.parse and bp3 init-repo refuse missing lifecycle with zero silent defaults.",
+        "done_when": "make check-full exits 0, bp3's own backpack.json declares \"lifecycle\": \"alpha\" in <=15 lines, and both Backpack.parse and bp3 init-repo refuse missing lifecycle with zero silent defaults.",
         "trace": [
           "$ bp3 init-repo  # in fresh repo -> exit 2, E_USAGE (--lifecycle alpha|beta|prod required)",
-          "$ bp3 init-repo --lifecycle alpha  # -> exit 0, creates backpack.toml with lifecycle = \"alpha\"",
+          "$ bp3 init-repo --lifecycle alpha  # -> exit 0, creates backpack.json with \"lifecycle\": \"alpha\"",
           "$ bp3 config | jq '.repo_config.lifecycle'  # -> \"alpha\"",
-          "$ printf 'version = 1\\nrepo = \"x\"\\n' > backpack.toml && bp3 config  # -> exit 1, E_INVALID_CONFIG (missing required key: lifecycle)"
+          "$ printf '{\"version\":1,\"repo\":\"x\"}\\n' > backpack.json && bp3 config  # -> exit 1, E_INVALID_CONFIG (missing required key: lifecycle)"
         ]
       }
     },
@@ -44,14 +70,14 @@
       "depends_on": [
         "node-core-1-backpack-lifecycle-and-init"
       ],
-      "intent": "Implement pure OCaml Concepts parser/validator for docs/concepts.json (schema v1, single source of truth without duplicating lifecycle), expose concepts in bp3 config with E_INVALID_CONCEPTS + repo cross-check, wire scripts/check-concepts into Makefile lint + scripts/check-gates, and author bp3's own docs/concepts.json.",
+      "intent": "Implement pure OCaml Concepts parser/validator for docs/concepts.json (schema v1, single source of truth without duplicating lifecycle), expose concepts in bp3 config with E_INVALID_CONCEPTS + repo cross-check against backpack.json, wire scripts/check-concepts into Makefile lint + scripts/check-gates, and author bp3's own docs/concepts.json.",
       "output": "src/quest/concepts.ml, src/quest/layout.ml, src/quest/names.ml, src/quest/config.ml, scripts/check-concepts, Makefile, scripts/check-gates, docs/concepts.json, test/unit/test_concepts.ml, test/config.sh, test/check-tiers.sh",
       "acceptance": {
         "objective": "Provide typed, validated docs/concepts.json surfaced via bp3 config and make lint with zero new top-level CLI verbs.",
         "prove_by": [
           "make check-full",
           "dune test (test_concepts.ml covers valid schema v1, duplicate term/namespace/invariant rejection, forbidden lifecycle key rejection, repo mismatch)",
-          "./scripts/check-concepts (passes on bp3's own docs/concepts.json and fails on planted malformed JSON or repo mismatch)",
+          "./scripts/check-concepts (passes on bp3's own docs/concepts.json and fails on planted malformed JSON or repo mismatch against backpack.json)",
           "test/config.sh (bp3 config returns concepts object when present, null when absent, E_INVALID_CONCEPTS exit 1 when malformed or repo != backpack.repo)"
         ],
         "done_when": "make check-full exits 0, bp3 config returns bp3's populated docs/concepts.json, and both OCaml Concepts.parse_string and scripts/check-concepts reject malformed or drifting concepts.json files.",
@@ -126,19 +152,19 @@
       "depends_on": [
         "node-release-1-lifecycle-aware-semver-clamp"
       ],
-      "intent": "Make /quest, /map, /red-ink, and /using-bp3 lifecycle- and concepts.json-aware, sync AGENTS.md, CLAUDE.md, RELEASING.md, and docs/designs/map-spec-v1.md, re-render repo-local DEV_SKILLS for using-bp3, and cover all contracts in test/skills.sh.",
-      "output": "skills/{quest,map,red-ink,using-bp3}/SKILL.md, .{agents,claude,pi}/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, RELEASING.md, docs/designs/map-spec-v1.md, test/skills.sh",
+      "intent": "Migrate all core and dev skill references from backpack.toml to backpack.json, make /quest, /map, /red-ink, and /using-bp3 lifecycle- and concepts.json-aware, sync AGENTS.md, CLAUDE.md, RELEASING.md, and docs/designs/map-spec-v1.md, re-render repo-local DEV_SKILLS for using-bp3, and cover all contracts in test/skills.sh.",
+      "output": "skills/*/SKILL.md, .{agents,claude,pi}/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, RELEASING.md, docs/designs/map-spec-v1.md, test/skills.sh",
       "acceptance": {
-        "objective": "Ensure every bp3 planning, design-review, and map skill reads bp3 config (lifecycle + docs/concepts.json), calibrates blast_radius and refactor appetite to effective lifecycle, and passes all skill lint & sync checks.",
+        "objective": "Ensure every bp3 skill references backpack.json, reads bp3 config (lifecycle + docs/concepts.json), calibrates blast_radius and refactor appetite to effective lifecycle, and passes all skill lint & sync checks.",
         "prove_by": [
           "make check-full",
           "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills",
           "cmp -s AGENTS.md CLAUDE.md",
           "./test/skills.sh"
         ],
-        "done_when": "make check-full exits 0, AGENTS.md and CLAUDE.md are byte-identical, DEV_SKILLS renders match skills/using-bp3/SKILL.md, and test/skills.sh asserts lifecycle, blast_radius, docs/concepts.json, and W_PRE_PROD_MAJOR_CLAMPED across skills and docs.",
+        "done_when": "make check-full exits 0, AGENTS.md and CLAUDE.md are byte-identical, DEV_SKILLS renders match skills/using-bp3/SKILL.md, zero stale backpack.toml references remain in skills/ or guides, and test/skills.sh asserts backpack.json, lifecycle, blast_radius, docs/concepts.json, and W_PRE_PROD_MAJOR_CLAMPED.",
         "trace": [
-          "$ ./test/skills.sh  # asserts /quest, /map, /red-ink, /using-bp3, AGENTS.md, CLAUDE.md, RELEASING.md carry lifecycle + blast_radius + docs/concepts.json",
+          "$ ./test/skills.sh  # asserts all core/dev skills use backpack.json and /quest, /map, /red-ink, /using-bp3, AGENTS.md, CLAUDE.md, RELEASING.md carry lifecycle + blast_radius + docs/concepts.json",
           "$ cmp -s AGENTS.md CLAUDE.md  # exit 0"
         ]
       }

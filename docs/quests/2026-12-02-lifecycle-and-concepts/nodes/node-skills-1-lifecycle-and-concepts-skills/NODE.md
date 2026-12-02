@@ -6,7 +6,7 @@ node: skills.1
 
 ## TL;DR
 
-Wire lifecycle (`alpha | beta | prod`), `blast_radius`, `W_PRE_PROD_MAJOR_CLAMPED`, and `docs/concepts.json` into `/quest`, `/map`, `/red-ink`, and `/using-bp3` (re-rendering repo-local `DEV_SKILLS`), sync `AGENTS.md`, `CLAUDE.md` (byte-identical), `RELEASING.md`, and `docs/designs/map-spec-v1.md`, and add skill contract assertions in `test/skills.sh`.
+Migrate all core and dev skill references from `backpack.toml` to `backpack.json`, wire lifecycle (`alpha | beta | prod`), `blast_radius`, `W_PRE_PROD_MAJOR_CLAMPED`, and `docs/concepts.json` into `/quest`, `/map`, `/red-ink`, and `/using-bp3` (re-rendering repo-local `DEV_SKILLS`), sync `AGENTS.md`, `CLAUDE.md` (byte-identical), `RELEASING.md`, and `docs/designs/map-spec-v1.md`, and update `test/skills.sh` (including line 28 `backpack.json` check).
 
 ## Acceptance gates
 
@@ -55,7 +55,7 @@ def calibrate_posture(lifecycle: Lifecycle) -> Posture:
 | Intent | Update all relevant `bp3` skills, `DEV_SKILLS` renders, repo guides, and `test/skills.sh` for lifecycle, `blast_radius`, and `docs/concepts.json`. |
 | Kind | `code` |
 | Lane | `standard` |
-| Output | `skills/{quest,map,red-ink,using-bp3}/SKILL.md`, `.{agents,claude,pi}/skills/using-bp3/SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `RELEASING.md`, `docs/designs/map-spec-v1.md`, `test/skills.sh` |
+| Output | `skills/*/SKILL.md`, `.{agents,claude,pi}/skills/using-bp3/SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `RELEASING.md`, `docs/designs/map-spec-v1.md`, `test/skills.sh` |
 | Acceptance | `make check-full`, `check-skills`, `cmp -s AGENTS.md CLAUDE.md`, and `test/skills.sh` all pass. |
 | Depends on | `release.1 - lifecycle-aware-semver-clamp` |
 

@@ -102,6 +102,6 @@ def resolve_bump(
 ## Prose
 
 - **Why soft-clamp instead of hard refusal:** In `alpha` and `beta`, a quest may legitimately declare `bump: major` semantically (e.g. a rewrite), yet pre-1.0 releases stay on `0.x` (`minor`) until the owner intentionally cuts `v1.0.0` with `BP3_DECIDER=human bp3 release <quest> --bump major`. Soft-clamping prevents accidental `0.x -> 1.0.0` jumps while keeping the `v1.0.0` promotion path one flag away.
-- **Map release precedence:** `bp3 release --map <slug>` computes `declared_bump` via `Release.max_bump` across `promoted` quests, resolves effective lifecycle from `map.json.lifecycle` -> `backpack.toml.lifecycle` (never inventing a default if neither exists), and passes both into `Release.resolve_bump`.
-- **Uninitialized repos (no `backpack.toml` and no quest/map lifecycle):** `lifecycle` is `None` (`null` in JSON, `-` in table), `W_NO_REPO_CONFIG` is emitted as today, and no silent default is invented.
+- **Map release precedence:** `bp3 release --map <slug>` computes `declared_bump` via `Release.max_bump` across `promoted` quests, resolves effective lifecycle from `map.json.lifecycle` -> `backpack.json.lifecycle` (never inventing a default if neither exists), and passes both into `Release.resolve_bump`.
+- **Uninitialized repos (no `backpack.json` and no quest/map lifecycle):** `lifecycle` is `None` (`null` in JSON, `-` in table), `W_NO_REPO_CONFIG` is emitted as today, and no silent default is invented.
 - **Single-commit release (`bp3 release --commit <sha>`):** Already defaults to `--bump patch` or explicit `--bump`; still surfaces repo `lifecycle` in verdict output for consistency.
