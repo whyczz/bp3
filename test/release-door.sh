@@ -339,8 +339,8 @@ out=$(BP3_DECIDER=human run_bp3 "$r5" release q-ver) || fail "host VERSION relea
 r6="$work/host-target"
 make_host_repo "$r6"
 git -C "$r6" branch main
-printf 'version = 1\nrepo = "host-target"\n\n[release]\ntarget = "main"\n' > "$r6/backpack.toml"
-git -C "$r6" add backpack.toml && git -C "$r6" commit -qm "chore: backpack"
+printf '{"version":1,"repo":"host-target","release":{"target":"main"}}\n' > "$r6/backpack.json"
+git -C "$r6" add backpack.json && git -C "$r6" commit -qm "chore: backpack"
 land_one_node "$r6" q-tgt n1 "feat: manifest target" "minor"
 out=$(run_bp3 "$r6" release q-tgt --dry-run) || fail "manifest target dry-run failed: $out"
 echo "$out" | jq -e '.ok == true and .target == "main" and (has("warnings") | not)' >/dev/null || fail "manifest target json: $out"; ok

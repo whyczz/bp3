@@ -178,16 +178,16 @@ let plug_multi_active_quest ev =
         summary = Printf.sprintf "%d quests have status: active (%s)" n (String.concat ", " active) } ]
   else []
 
-(* 1b. missing_repo_config: backpack.toml absent at repo root (minor repo-hygiene) *)
+(* 1b. missing_repo_config: backpack.json absent at repo root (minor repo-hygiene) *)
 let plug_missing_repo_config ev =
   if ev.ev_has_repo_config then []
   else
     [ { rule = "missing_repo_config"; layer = Git; severity = Minor;
         quest = ""; node = ""; cycle = 0;
-        observed = "backpack.toml absent";
-        threshold = "backpack.toml present at repo root";
+        observed = Layout.manifest_file ^ " absent";
+        threshold = Layout.manifest_file ^ " present at repo root";
         evidence_ref = "repo:" ^ Layout.manifest_file;
-        summary = "backpack.toml missing at repo root; run bp3 init-repo" } ]
+        summary = Layout.manifest_file ^ " missing at repo root; run bp3 init-repo" } ]
 
 (* 2. cycle_outlier: max_cycle > 2 or any grade.wall_s > ev.ev_grade_wall_s (default 300s) *)
 let plug_cycle_outlier ev =

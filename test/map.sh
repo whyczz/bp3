@@ -17,7 +17,7 @@ repo="$work/repo"
 desks="$work/desks"
 mkdir -p "$repo/plans" "$repo/docs/maps/demo" "$repo/docs/icebox" "$desks"
 cp "$root/plans/default.yaml" "$repo/plans/"
-printf 'version = 1\nrepo = "map-fx"\n' > "$repo/backpack.toml"
+printf '{"version":1,"repo":"map-fx"}\n' > "$repo/backpack.json"
 
 git -C "$repo" init -q -b master
 git -C "$repo" config user.email "t@example.com"
@@ -176,7 +176,7 @@ rrepo="$work/rel_repo"
 rdesks="$work/rel_desks"
 mkdir -p "$rrepo/plans" "$rrepo/docs/maps/rel-demo" "$rrepo/docs/icebox" "$rdesks"
 cp "$root/plans/default.yaml" "$rrepo/plans/"
-printf 'version = 1\nrepo = "rel-map-fx"\n' > "$rrepo/backpack.toml"
+printf '{"version":1,"repo":"rel-map-fx"}\n' > "$rrepo/backpack.json"
 printf '0.0.0\n' > "$rrepo/VERSION"
 
 git -C "$rrepo" init -q -b master

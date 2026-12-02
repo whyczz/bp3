@@ -124,15 +124,15 @@ let case_plug_2_cycle_outlier _ =
 let case_plug_missing_repo_config _ =
   let ev_miss = mk_ev ~has_repo_config:false [ mk_quest () ] in
   let fs = Warden.run ev_miss in
-  assert_bool "fires when backpack.toml missing" (has_rule "missing_repo_config" fs);
+  assert_bool "fires when backpack.json missing" (has_rule "missing_repo_config" fs);
   let f = find_rule "missing_repo_config" fs in
   assert_equal Warden.Minor f.severity;
-  assert_equal ~printer:Fun.id "repo:backpack.toml" f.evidence_ref;
+  assert_equal ~printer:Fun.id "repo:backpack.json" f.evidence_ref;
   let j = Warden.to_json ev_miss fs in
   assert_equal (`String Names.w_no_repo_config)
     Yojson.Safe.Util.(j |> member "warnings" |> index 0 |> member "code");
   let ev_ok = mk_ev ~has_repo_config:true [ mk_quest () ] in
-  assert_bool "clears when backpack.toml present" (not (has_rule "missing_repo_config" (Warden.run ev_ok)));
+  assert_bool "clears when backpack.json present" (not (has_rule "missing_repo_config" (Warden.run ev_ok)));
   assert_equal `Null (Yojson.Safe.Util.member "warnings" (Warden.to_json ev_ok []))
 
 let case_plug_3_minor_only_bounce _ =

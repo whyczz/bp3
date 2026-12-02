@@ -14,7 +14,7 @@ type inputs = {
   node_md : string option;            (* NODE.md at commit *)
   quest_json : string option;         (* quest.json at commit, if declarative *)
   grading : string option;            (* GRADING.md at commit *)
-  gate : string option;               (* [grade].gate from backpack.toml at commit *)
+  gate : string option;               (* grade.gate from backpack.json at commit *)
   docs : string list;                 (* CLAUDE.md, AGENTS.md, CONSTRAINTS.md present at commit *)
   prev : string option;               (* commit the last needs_fix judged *)
   others : (string * string) list;    (* (commit, node): other nodes' bound commits in prev..commit *)

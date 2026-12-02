@@ -205,14 +205,11 @@ agy_stop=$(printf '{"hookEventName":"Stop","conversationId":"CONV1","cwd":"%s"}'
 out=$(hooks "$agy_stop")
 echo "$out" | jq -e '. == {}' >/dev/null || fail "agy Stop must reply {}: $out"
 
-# --- global.2: global hook from cd /tmp re-roots onto payload.cwd + backpack.toml gate ---
+# --- global.2: global hook from cd /tmp re-roots onto payload.cwd + backpack.json gate ---
 host_repo="$work/host-bp3"
 mkdir -p "$host_repo/plans"
 cp "$root"/plans/*.yaml "$host_repo/plans/"
-cat > "$host_repo/backpack.toml" <<'TOML'
-version = 1
-repo = "host-bp3"
-TOML
+printf '{"version":1,"repo":"host-bp3"}\n' > "$host_repo/backpack.json"
 git -C "$host_repo" init -q -b master
 git -C "$host_repo" config user.email t@t.t
 git -C "$host_repo" config user.name t

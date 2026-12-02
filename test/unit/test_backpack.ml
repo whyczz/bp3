@@ -1,5 +1,5 @@
 (* Unit & QCheck2 tests for src/quest/backpack.ml (manifest.1):
-   strict TOML subset parsing, escaping, comments, validation refusals,
+   strict backpack.json parsing, escaping, validation refusals,
    render_default line budget (<= 15), and serialize->parse round-trip law. *)
 open OUnit2
 
@@ -16,7 +16,7 @@ let expect_err substr = function
       assert_bool ("error " ^ e ^ " should contain " ^ substr) has
 
 let case_minimal_manifest _ =
-  let cfg = expect_ok (Backpack.parse "version = 1\nrepo = \"bp3\"\n") in
+  let cfg = expect_ok (Backpack.parse {|{"version":1,"repo":"bp3"}|}) in
   assert_equal 1 cfg.version;
   assert_equal "bp3" cfg.repo;
   assert_equal None cfg.grade_gate;
@@ -24,16 +24,13 @@ let case_minimal_manifest _ =
   assert_equal None cfg.release_target
 
 let case_predictor_full_manifest _ =
-  let txt =
-    "# predictor repo rules\n\
-     version = 1 # schema v1\n\
-     repo = \"predictor\"\n\n\
-     [grade]\n\
-     gate = \"dune build --root . @fmt && dune test --root . --force 4>&-\"\n\n\
-     [warden]\n\
-     grade_wall_s = 600 # cold OCaml build\n\n\
-     [release]\n\
-     target = \"master\"\n" in
+  let txt = {|{
+  "version": 1,
+  "repo": "predictor",
+  "grade": { "gate": "dune build --root . @fmt && dune test --root . --force 4>&-" },
+  "warden": { "grade_wall_s": 600 },
+  "release": { "target": "master" }
+}|} in
   let cfg = expect_ok (Backpack.parse txt) in
   assert_equal 1 cfg.version;
   assert_equal "predictor" cfg.repo;
@@ -41,12 +38,8 @@ let case_predictor_full_manifest _ =
   assert_equal (Some 600) cfg.warden_grade_wall_s;
   assert_equal (Some "master") cfg.release_target
 
-let case_hash_inside_quotes_and_escapes_preserved _ =
-  let txt =
-    "version = 1\r\n\
-     repo = \"demo-repo\"\r\n\
-     [grade]\r\n\
-     gate = \"sh -c \\\"echo ok # keep\\\" && echo \\\\done\" # strip this\r\n" in
+let case_escapes_and_special_chars_preserved _ =
+  let txt = {|{"version":1,"repo":"demo-repo","grade":{"gate":"sh -c \"echo ok # keep\" && echo \\done"}}|} in
   let cfg = expect_ok (Backpack.parse txt) in
   assert_equal (Some "sh -c \"echo ok # keep\" && echo \\done") cfg.grade_gate
 
@@ -61,21 +54,21 @@ let case_render_default_under_15_lines_and_parses _ =
   assert_equal (Some "master") cfg.release_target
 
 let case_validation_refusals _ =
-  expect_err "missing required key: version" (Backpack.parse "repo = \"bp3\"\n");
-  expect_err "missing required key: repo" (Backpack.parse "version = 1\n");
-  expect_err "unsupported version 2" (Backpack.parse "version = 2\nrepo = \"bp3\"\n");
-  expect_err "unknown section [extra]" (Backpack.parse "version = 1\nrepo = \"bp3\"\n[extra]\nx = 1\n");
-  expect_err "duplicate section [grade]" (Backpack.parse "version = 1\nrepo = \"bp3\"\n[grade]\ngate = \"a\"\n[grade]\n");
-  expect_err "unknown key warden.grade_wall" (Backpack.parse "version = 1\nrepo = \"bp3\"\n[warden]\ngrade_wall = 600\n");
-  expect_err "duplicate key repo" (Backpack.parse "version = 1\nrepo = \"a\"\nrepo = \"b\"\n");
-  expect_err "grade_wall_s must be > 0" (Backpack.parse "version = 1\nrepo = \"bp3\"\n[warden]\ngrade_wall_s = 0\n");
-  expect_err "grade_wall_s must be > 0" (Backpack.parse "version = 1\nrepo = \"bp3\"\n[warden]\ngrade_wall_s = -5\n");
-  expect_err "invalid integer" (Backpack.parse "version = 1\nrepo = \"bp3\"\n[warden]\ngrade_wall_s = \"600\"\n");
-  expect_err "unterminated string" (Backpack.parse "version = 1\nrepo = \"bp3\n");
-  expect_err "expected key = value" (Backpack.parse "version = 1\nnot-a-pair\n");
-  expect_err "non-empty slug" (Backpack.parse "version = 1\nrepo = \"has space\"\n");
-  expect_err "non-empty branch" (Backpack.parse "version = 1\nrepo = \"bp3\"\n[release]\ntarget = \"bad branch\"\n");
-  expect_err "must be non-empty" (Backpack.parse "version = 1\nrepo = \"bp3\"\n[grade]\ngate = \"   \"\n")
+  expect_err "missing required key: version" (Backpack.parse {|{"repo":"bp3"}|});
+  expect_err "missing required key: repo" (Backpack.parse {|{"version":1}|});
+  expect_err "unsupported version 2" (Backpack.parse {|{"version":2,"repo":"bp3"}|});
+  expect_err "unknown key extra" (Backpack.parse {|{"version":1,"repo":"bp3","extra":1}|});
+  expect_err "unknown key warden.grade_wall" (Backpack.parse {|{"version":1,"repo":"bp3","warden":{"grade_wall":600}}|});
+  expect_err "duplicate key repo" (Backpack.parse {|{"version":1,"repo":"a","repo":"b"}|});
+  expect_err "duplicate key grade.gate" (Backpack.parse {|{"version":1,"repo":"bp3","grade":{"gate":"a","gate":"b"}}|});
+  expect_err "grade_wall_s must be > 0" (Backpack.parse {|{"version":1,"repo":"bp3","warden":{"grade_wall_s":0}}|});
+  expect_err "grade_wall_s must be > 0" (Backpack.parse {|{"version":1,"repo":"bp3","warden":{"grade_wall_s":-5}}|});
+  expect_err "must be an integer" (Backpack.parse {|{"version":1,"repo":"bp3","warden":{"grade_wall_s":"600"}}|});
+  expect_err "malformed JSON" (Backpack.parse {|{"version":1,"repo":"bp3|});
+  expect_err "root must be a JSON object" (Backpack.parse "[1,2]");
+  expect_err "non-empty slug" (Backpack.parse {|{"version":1,"repo":"has space"}|});
+  expect_err "non-empty branch" (Backpack.parse {|{"version":1,"repo":"bp3","release":{"target":"bad branch"}}|});
+  expect_err "must be non-empty" (Backpack.parse {|{"version":1,"repo":"bp3","grade":{"gate":"   "}}|})
 
 let case_warning_and_json_shape _ =
   let w = Backpack.warning_no_repo_config () in
@@ -118,7 +111,7 @@ let () =
     ("backpack" >::: [
        "case_minimal_manifest" >:: case_minimal_manifest;
        "case_predictor_full_manifest" >:: case_predictor_full_manifest;
-       "case_hash_inside_quotes_and_escapes_preserved" >:: case_hash_inside_quotes_and_escapes_preserved;
+       "case_escapes_and_special_chars_preserved" >:: case_escapes_and_special_chars_preserved;
        "case_render_default_under_15_lines_and_parses" >:: case_render_default_under_15_lines_and_parses;
        "case_validation_refusals" >:: case_validation_refusals;
        "case_warning_and_json_shape" >:: case_warning_and_json_shape;

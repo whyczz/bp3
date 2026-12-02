@@ -133,7 +133,7 @@ status_before=$(git status --porcelain)
 out=$(bp warden 2026-11-23-q1 --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$work/agy")
 assert jq -e '.ok == true and .scope == "quest"' <<< "$out" >/dev/null
 assert jq -e '.warnings[0].code == "W_NO_REPO_CONFIG"' <<< "$out" >/dev/null
-assert jq -e 'any(.findings[]; .rule == "missing_repo_config" and .severity == "minor" and .evidence_ref == "repo:backpack.toml")' <<< "$out" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "missing_repo_config" and .severity == "minor" and .evidence_ref == "repo:backpack.json")' <<< "$out" >/dev/null
 assert jq -e '.sessions_scanned >= 2' <<< "$out" >/dev/null
 for rule in multi_active_quest cycle_outlier minor_only_bounce vacuous_test_bounce \
             grade_inversion coverage_gap desk_leak post_land_bugfix \
@@ -218,15 +218,15 @@ ns_tree=$(GIT_INDEX_FILE="$ns_idx" git write-tree)
 ns_new=$(git commit-tree "$ns_tree" -p "$ns_tip" -m "fixture: 450s grade.wall_s")
 git update-ref "refs/heads/$ns_br" "$ns_new" "$ns_tip"
 rm -f "$ns_idx"
-# Without backpack.toml (default 300s): 450s grade wall fires cycle_outlier
+# Without backpack.json (default 300s): 450s grade wall fires cycle_outlier
 out_def=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslow")' <<< "$out_def" >/dev/null
-# With backpack.toml grade_wall_s = 600: clears missing_repo_config, W_NO_REPO_CONFIG, and 450s cycle_outlier
-printf 'version = 1\nrepo = "warden-fx"\n\n[warden]\ngrade_wall_s = 600\n' > backpack.toml
+# With backpack.json grade_wall_s = 600: clears missing_repo_config, W_NO_REPO_CONFIG, and 450s cycle_outlier
+printf '{"version":1,"repo":"warden-fx","warden":{"grade_wall_s":600}}\n' > backpack.json
 out_cfg=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e '(has("warnings") | not) and all(.findings[]; .rule != "missing_repo_config" and .rule != "cycle_outlier")' <<< "$out_cfg" >/dev/null
 # With grade_wall_s = 400: 450s grade wall fires cycle_outlier with > 400s threshold
-printf 'version = 1\nrepo = "warden-fx"\n\n[warden]\ngrade_wall_s = 400\n' > backpack.toml
+printf '{"version":1,"repo":"warden-fx","warden":{"grade_wall_s":400}}\n' > backpack.json
 out_400=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslow" and .threshold == "> 400s grade wall")' <<< "$out_400" >/dev/null
 

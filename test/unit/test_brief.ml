@@ -137,9 +137,9 @@ let case_repo_gate_from_backpack_renders_and_passes_is_verbatim _ =
   let i = { base with gate = Some "dune build --root . @fmt && dune test --root . --force 4>&-" } in
   let b = Brief.render ~desk:"/d/grade" i in
   assert_bool "includes Repo gate line"
-    (has b "Repo gate (backpack.toml): dune build --root . @fmt && dune test --root . --force 4>&-");
+    (has b "Repo gate (backpack.json): dune build --root . @fmt && dune test --root . --force 4>&-");
   assert_bool "passes is_verbatim" (Brief.is_verbatim b i);
-  assert_bool "omitted when gate is None" (not (has (Brief.render base) "Repo gate (backpack.toml):"))
+  assert_bool "omitted when gate is None" (not (has (Brief.render base) "Repo gate (backpack.json):"))
 
 let case_extract_gates_falls_back_to_acceptance_test_and_prefers_acceptance_gates _ =
   let test_only = "## TL;DR\n\nsummary\n\n## Acceptance test\n\nrun test_a\n\n## Diagram\n\nboxes\n" in

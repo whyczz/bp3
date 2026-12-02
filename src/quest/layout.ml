@@ -33,7 +33,7 @@ let maps_desks_subdir = "maps"
 let runs_desks_subdir = "runs"
 let desks_meta_subdir = ".meta"
 let context_file = ".bp3-context.json"
-let manifest_file = "backpack.toml"
+let manifest_file = "backpack.json"
 let scratchpad_subdir = "scratchpad"
 
 (* ---------- refs ---------- *)

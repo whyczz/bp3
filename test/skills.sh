@@ -15,9 +15,9 @@ rejects() {
   if "$@" > "$work/out" 2> "$work/error"; then printf 'FAIL: expected rejection: %s\n' "$*" >&2; exit 1; fi
   checks=$((checks + 1))
 }
-# A fresh checkout must carry backpack.toml, DEV_SKILLS-only local renders,
+# A fresh checkout must carry backpack.json, DEV_SKILLS-only local renders,
 # zero local CORE_SKILLS/hooks, and DEV_SKILLS discovery exclusions.
-assert test -f "$repo/backpack.toml"
+assert test -f "$repo/backpack.json"
 for id in add-bp3-skill add-yap-skill using-bp3; do
   assert jq -e --arg pattern "!**/.agents/skills/$id/SKILL.md" '.skills | index($pattern) != null' "$repo/.pi/settings.json"
   for d in .agents/skills .claude/skills .pi/skills; do
