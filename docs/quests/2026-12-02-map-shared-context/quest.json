@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "quest": "2026-12-02-map-shared-context",
+  "title": "First-Class Map shared_context (prose, diagrams, metadata)",
+  "tldr": "Extend docs/maps/<slug>/map.json (schema v1, additive) with an optional typed shared_context block ({prose, diagrams[{title, format: ascii|mermaid, lines[]}], metadata{}}), validate it strictly in Quest_map.parse_json / bp3 map check, emit it in bp3 map r (json, table, and --fast) and bp3 map diagram (ascii, mermaid comments, json), document it in docs/designs/map-spec-v1.md, and update /map and /induct-map skills to author and inject shared_context into parallel wave briefs.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "depends_on": [],
+  "nodes": [
+    {
+      "id": "node-map-1-shared-context-schema-and-render",
+      "node": "map.1",
+      "title": "shared-context-schema-and-render",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Add optional typed shared_context ({prose, diagrams[{title, format: ascii|mermaid, lines[]}], metadata{}}) to Quest_map in src/map/quest_map.ml (strict validation with E_INVALID_SPEC on wrong types, unknown keys inside shared_context/diagrams[], bad format, or empty/whitespace-only diagram lines, while preserving exact line indentation and blank separator lines and allowing arbitrary JSON inside metadata), emit .map.shared_context in rollup_json (including --fast parity), render shared_context in render_table_rollup (prose, verbatim diagram lines, concise metadata key summary), render shared_diagrams in render_ascii, emit valid %% shared_diagram comments in render_mermaid, emit top-level shared_diagrams in Quest_map_io.do_diagram --format json (src/map/quest_map_io.ml), update docs/designs/map-spec-v1.md, and add OUnit2 + QCheck2 unit tests in test/unit/test_map.ml plus E2E fixtures in test/map.sh.",
+      "output": "Typed diagram_format/map_diagram/shared_context parser, validator, JSON serializer, and table/ASCII/Mermaid renderers in src/map/quest_map.ml; top-level shared_diagrams JSON output in src/map/quest_map_io.ml; updated docs/designs/map-spec-v1.md; OUnit2 + QCheck2 tests in test/unit/test_map.ml; E2E fixtures in test/map.sh.",
+      "acceptance": {
+        "objective": "docs/maps/<slug>/map.json accepts and strictly validates an optional shared_context block ({prose, diagrams, metadata}), surfaces it verbatim in bp3 map r --format json (default and --fast) and bp3 map diagram --format json, renders human-readable prose/diagrams/metadata summary in bp3 map r --format table and bp3 map diagram --format ascii without breaking Mermaid syntax or backwards compatibility for maps omitting shared_context, and preserves shared_context across bp3 release --map status rewrites.",
+        "prove_by": [
+          "make check (test_map.ml unit tests + QCheck2 shared_context round-trip law covering: maps without shared_context yield None / JSON null and unchanged table/ascii/mermaid output; predictor-shaped shared_context with prose + 2 ASCII diagrams + nested pipelines/datasets metadata parses and round-trips; leading indentation and blank separator lines inside diagrams[].lines are preserved verbatim; unknown keys inside shared_context or diagrams[i], bad format values, non-object metadata, empty title, empty lines[], and all-whitespace lines[] fail with E_INVALID_SPEC; rewrite_map_status_json preserves shared_context value verbatim; render_table_rollup prints prose, diagram lines, and 1-line metadata summaries; render_ascii appends shared_diagrams; render_mermaid emits %% shared_diagram comments and stays valid graph LR syntax)",
+          "bash test/map.sh (fixture map with shared_context: bp3 map check exits 0; bp3 map r --format json emits .map.shared_context verbatim and matches --fast modulo .warnings; bp3 map r --format table renders prose, diagram lines, and metadata key summary; bp3 map diagram --format ascii includes shared_diagrams lines; bp3 map diagram --format mermaid includes %% shared_diagram comments without raw ASCII corruption; bp3 map diagram --format json includes .shared_diagrams and .rollup.map.shared_context; malformed shared_context fails bp3 map check with exit 1 and E_INVALID_SPEC)",
+          "bash test/agy-statusline.sh (statusline fast map read remains green when map.json carries shared_context)"
+        ],
+        "done_when": "Quest_map parses, validates, serializes, and renders shared_context cleanly across r|read|diagram|check (including --fast parity and release status-rewrite preservation), docs/designs/map-spec-v1.md documents the additive schema, and make check + test/map.sh + test/agy-statusline.sh pass green.",
+        "trace": [
+          "Map without shared_context -> bp3 map r emits .map.shared_context == null; table/ascii/mermaid output unchanged",
+          "Map with predictor-shaped shared_context (prose, 2 ASCII diagrams with leading spaces, metadata.pipelines[] + metadata.datasets[]) -> bp3 map check exits 0; bp3 map r --format json (and --fast) preserves full shared_context under .map.shared_context",
+          "bp3 map r --format table -> appends shared_context section with prose, indented verbatim diagram lines, and compact metadata summary (lifecycle: \"alpha\", pipelines: [7 items], datasets: [10 items])",
+          "bp3 map diagram --format ascii -> appends shared_diagrams section; --format mermaid -> adds %% shared_diagram comments only; --format json -> emits .shared_diagrams and .rollup.map.shared_context",
+          "Map with shared_context containing unknown key \"diagram\" or format \"svg\" or non-object metadata -> bp3 map check exits 1 with E_INVALID_SPEC"
+        ]
+      }
+    },
+    {
+      "id": "node-skills-1-map-and-induct-map-shared-context",
+      "node": "skills.1",
+      "title": "map-and-induct-map-shared-context",
+      "kind": "code",
+      "lane": "micro",
+      "depends_on": [
+        "node-map-1-shared-context-schema-and-render"
+      ],
+      "intent": "Update skills/map/SKILL.md to document optional shared_context ({prose, diagrams[{title, format, lines}], metadata}) in Schema v1, Field rules, and ROADMAP.md migration, and update skills/induct-map/SKILL.md Step 5 so wave launches read bp3 map r <slug> once before fanning out and inject non-null map.shared_context (prose, diagrams, metadata) plus map.refs into every parallel quest subagent brief (automatically inherited by skills/induct-map-yolo/SKILL.md); add skill assertions in test/skills.sh and verify with ./scripts/check-skills, bash test/skills.sh, and make check-full.",
+      "output": "Updated skills/map/SKILL.md and skills/induct-map/SKILL.md; new skill contract assertions in test/skills.sh; verified against ./scripts/check-skills and make check-full.",
+      "acceptance": {
+        "objective": "/map teaches authoring and migrating cross-cutting architecture prose, diagrams[].lines, and typed metadata tables into map.json shared_context, and /induct-map (plus inherited /induct-map-yolo) instructs the wave coordinator to fetch bp3 map r <slug> and pass map.shared_context + map.refs into every wave quest subagent's brief.",
+        "prove_by": [
+          "./scripts/check-skills (validates YAML frontmatter and skill contracts across skills/)",
+          "bash test/skills.sh (asserts skills/map/SKILL.md documents shared_context + diagrams[].lines + metadata, skills/induct-map/SKILL.md injects map.shared_context into Step 5 wave briefs, and full global/local render + check pass cleanly)",
+          "make check-full (every unit, lint, shellcheck, completion, skills, statusline, and map suite passes 100%)"
+        ],
+        "done_when": "skills/map/SKILL.md and skills/induct-map/SKILL.md carry the shared_context authoring and wave-brief injection contracts, test/skills.sh locks both in, ./scripts/check-skills passes, and make check-full passes 100%.",
+        "trace": [
+          "Author runs /map to migrate docs/ROADMAP.md -> skills/map/SKILL.md maps cross-cutting architecture diagrams and shared tables into shared_context (prose, diagrams[].lines, metadata) inside docs/maps/<slug>/map.json",
+          "Coordinator runs /induct-map or /induct-map-yolo -> Step 5 fetches bp3 map r <slug>, sees non-null .map.shared_context, and includes prose, diagrams, metadata, and refs in every parallel Wave 1 quest subagent brief",
+          "./scripts/check-skills && bash test/skills.sh && make check-full -> 100% green"
+        ]
+      }
+    }
+  ]
+}
