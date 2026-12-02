@@ -1121,7 +1121,7 @@ let do_warden_human_log rest =
     | None, None -> usage "bp3 warden human-log requires <quest> or --session <id|latest>"
     | Some q, None ->
         check_slug q;
-        if fold_quest q = None && not (Warden_io.has_quest_md q) then not_found "quest" q;
+        if fold_quest q = None && not (Warden_io.has_quest_spec q) then not_found "quest" q;
         let (sessions, interactions, truncated) =
           Warden_io.load_human_log_quest q ~phase:phase_opt ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs in
         if fmt = "table" then
@@ -1254,7 +1254,7 @@ let do_warden rest =
         let (scope, quests) = match quest_opt with
           | Some q ->
               check_slug q;
-              if fold_quest q = None && not (Warden_io.has_quest_md q) then not_found "quest" q;
+              if fold_quest q = None && not (Warden_io.has_quest_spec q) then not_found "quest" q;
               ("quest", [ q ])
           | None ->
               let last = Option.value last_n ~default:5 in

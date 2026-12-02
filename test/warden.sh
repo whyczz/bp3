@@ -440,4 +440,80 @@ bp q 2026-11-26-qgate scratchpad resolve --key mac-sym --reason "settled" >/dev/
 out_sp_w2=$(bp warden 2026-11-26-qgate --no-sessions)
 assert jq -e '.ok == true and .counts.total == 0 and (.scratchpad_gotchas | length) == 0' <<< "$out_sp_w2" >/dev/null
 
+# 16. warden.1: JSON-only discovery, active-quest detection, feedback.json/log.json/quest.red-ink.json,
+# status-only quest.json diff filter, design_followup_unlanded, open_questions_survived, and rollups
+mkdir -p docs/quests/2026-12-02-jprop docs/quests/2026-12-02-jact1 docs/quests/2026-12-02-jact2
+printf '{"version":1,"quest":"2026-12-02-jprop","status":"proposed","title":"JP","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-12-02-jprop/quest.json
+git add docs/quests/2026-12-02-jprop/quest.json && git commit -qm "docs: frame jprop"
+# JSON-only proposed quest (no QUEST.md, no ledger) passes bp3 warden & human-log cleanly
+out_jp=$(bp warden 2026-12-02-jprop --no-sessions)
+assert jq -e '.ok == true and .scope == "quest" and .quests == ["2026-12-02-jprop"]' <<< "$out_jp" >/dev/null
+jri_agy="$work/jri-agy"
+mkdir -p "$jri_agy/conv-jri/.system_generated/logs"
+cat > "$jri_agy/conv-jri/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-02T10:00:00Z","content":"review docs/quests/2026-12-02-jprop/quest.red-ink.json"}
+EOF
+out_jhl=$(bp warden human-log 2026-12-02-jprop --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$jri_agy")
+assert jq -e '.ok == true and (.interactions | length) == 1 and .interactions[0].phase == "red-ink"' <<< "$out_jhl" >/dev/null
+
+# Two active JSON-only quests trigger multi_active_quest with evidence_ref repo:docs/quests
+printf '{"version":1,"quest":"2026-12-02-jact1","status":"active","title":"JA1","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-12-02-jact1/quest.json
+printf '{"version":1,"quest":"2026-12-02-jact2","status":"active","title":"JA2","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-12-02-jact2/quest.json
+out_jma=$(bp warden 2026-12-02-jprop --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "multi_active_quest" and .evidence_ref == "repo:docs/quests")' <<< "$out_jma" >/dev/null
+rm -rf docs/quests/2026-12-02-jact1 docs/quests/2026-12-02-jact2
+
+# JSON-only quest with unlanded red_chair followup_node, surviving open_questions, grade --rule-ids,
+# status-only quest.json + log.json + feedback.json post-land commits (0 post_land_bugfix),
+# and post-land node edit in quest.json (FLAGS post_land_bugfix!)
+mkdir -p docs/quests/2026-12-02-jfollow
+cat > docs/quests/2026-12-02-jfollow/quest.json <<'EOF'
+{
+  "version": 1,
+  "quest": "2026-12-02-jfollow",
+  "status": "active",
+  "title": "Followup Demo",
+  "tldr": "Tests warden chapters and status-only quest.json diff.",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "chapters": {
+    "red_chair": {
+      "findings": [
+        {"id": "RC-9", "rule_id": "r1", "layer": "llm", "severity": "major", "claim": "Need followup", "evidence": "src/a.ml", "disposition": "followup_node", "resolution": "node-missing"}
+      ],
+      "open_questions": [{"question": "Left open?", "owner": "owner"}]
+    }
+  },
+  "nodes": [
+    {"id": "node-j1", "title": "J1", "kind": "code", "intent": "i", "output": "a.txt", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+  ]
+}
+EOF
+git add docs/quests/2026-12-02-jfollow/quest.json && git commit -qm "docs: frame jfollow"
+bp q c 2026-12-02-jfollow --file docs/quests/2026-12-02-jfollow/quest.json >/dev/null
+echo j1 >> a.txt && git add a.txt && git commit -qm "feat: j1"
+sha_j1=$(git rev-parse HEAD)
+bp q 2026-12-02-jfollow n node-j1 e handoff --commit "$sha_j1" --reason "j1" >/dev/null
+bp q 2026-12-02-jfollow n node-j1 e grade --verdict ship --rule-ids constraints-signoff --reason "ok" >/dev/null
+# Post-land log.json + feedback.json + status-only quest.json flip -> 0 post_land_bugfix!
+printf '{"entries":[]}\n' > docs/quests/2026-12-02-jfollow/log.json
+printf '{"rule_ids":["constraints-signoff"],"findings":[{"rule_id":"cycle_outlier"}]}\n' > docs/quests/2026-12-02-jfollow/feedback.json
+git add docs/quests/2026-12-02-jfollow/log.json docs/quests/2026-12-02-jfollow/feedback.json && git commit -qm "docs: jfollow log and feedback"
+jq '.status = "landed"' docs/quests/2026-12-02-jfollow/quest.json > "$work/jf.tmp" && mv "$work/jf.tmp" docs/quests/2026-12-02-jfollow/quest.json
+git add docs/quests/2026-12-02-jfollow/quest.json && git commit -qm "docs: flip jfollow status to landed"
+out_jf=$(bp warden 2026-12-02-jfollow --no-sessions)
+assert jq -e 'all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_jf" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "design_followup_unlanded") and any(.findings[]; .rule == "open_questions_survived")' <<< "$out_jf" >/dev/null
+assert jq -e '.grade_rule_ids["constraints-signoff"] == 1 and any(.feedback_rollup[]; .rule_id == "cycle_outlier" and .count >= 1)' <<< "$out_jf" >/dev/null
+# feedback.json marks 2026-12-02-jfollow reviewed in bare bp3 warden!
+out_bare=$(bp warden --no-sessions)
+assert jq -e '(.quests | index("2026-12-02-jfollow")) == null' <<< "$out_bare" >/dev/null
+# Post-land node edit in quest.json on quest/<q> branch DOES flag post_land_bugfix!
+git checkout -qb quest/2026-12-02-jfollow
+jq '.nodes[0].intent = "rewritten after land"' docs/quests/2026-12-02-jfollow/quest.json > "$work/jf.tmp" && mv "$work/jf.tmp" docs/quests/2026-12-02-jfollow/quest.json
+git add docs/quests/2026-12-02-jfollow/quest.json && git commit -qm "chore: rewrite jfollow node after land"
+out_jf_mut=$(bp warden 2026-12-02-jfollow --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_bugfix")' <<< "$out_jf_mut" >/dev/null
+git checkout -q master
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

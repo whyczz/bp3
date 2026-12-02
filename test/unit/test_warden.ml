@@ -9,10 +9,10 @@ let sample ?(quest = "q1") ?(node = "n1") ?(cycle = 1) ?(run = "agy:c1")
   { Metrics.metric; quest; node; cycle; run; model; value; at; source }
 
 let entry ?(ts = "2026-11-23T12:00:00Z") ?(to_ = "") ?(cycle = 1) ?commit
-    ?(verdict = "") ?(reason = "") ?(refused = false) ?(err = "") edge =
+    ?(verdict = "") ?(reason = "") ?(refused = false) ?(err = "") ?(rule_ids = []) edge =
   { Warden.le_ts = ts; le_edge = edge; le_to = to_; le_cycle = cycle;
     le_commit = commit; le_verdict = verdict; le_reason = reason;
-    le_refused = refused; le_error_code = err }
+    le_refused = refused; le_error_code = err; le_rule_ids = rule_ids }
 
 let clean_entries ?(ts = "2026-11-23T12:00:00Z") () = [
   entry ~ts ~to_:"todo" "create";
@@ -34,16 +34,18 @@ let clean_node ?(node = "n1") ?(kind = "code") ?(state = "landed") ?(entries = c
     ne_entries = entries; ne_samples = samples }
 
 let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
-    ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) () =
+    ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) ?(quest_spec = None) () =
   { Warden.qe_quest = quest; qe_nodes = nodes; qe_open_desks = desks;
     qe_post_land_commits = post_land; qe_traces = traces;
-    qe_scratchpad_gotchas = scratchpad_gotchas }
+    qe_scratchpad_gotchas = scratchpad_gotchas;
+    qe_quest_spec = quest_spec }
 
 let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
-    ?(grade_wall_s = 300.) ?(human_turns_count = 0) quests =
+    ?(grade_wall_s = 300.) ?(human_turns_count = 0) ?(feedback_records = []) quests =
   { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = quests;
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
-    ev_human_turns_count = human_turns_count }
+    ev_human_turns_count = human_turns_count;
+    ev_feedback_records = feedback_records }
 
 let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(step = 1) ?(turn = 0) () =
   { Tx.te_name = name; te_cmd_head = cmd; te_error = err;
@@ -79,7 +81,7 @@ let case_plug_1_multi_active_quest _ =
   assert_bool "fires on 2 active" (has_rule "multi_active_quest" fs);
   let f = find_rule "multi_active_quest" fs in
   assert_equal ~printer:Fun.id "2 active quests" f.observed;
-  assert_equal ~printer:Fun.id "repo:QUEST.md" f.evidence_ref;
+  assert_equal ~printer:Fun.id "repo:docs/quests" f.evidence_ref;
   assert_equal Warden.Major f.severity
 
 let case_plug_2_cycle_outlier _ =
@@ -795,9 +797,58 @@ let law_filter_turns_in_window_and_after_step_pagination =
             List.for_all (fun (h : Tx.human_turn) -> h.ht_step > cut_step && h.ht_ts >= lo && h.ht_ts <= hi) rest in
       bounds_ok && page_ok)
 
+let case_warden_chapters_design_followup_open_questions_and_rollups _ =
+  let spec_raw = {|{
+    "version": 1,
+    "quest": "q-ch",
+    "status": "active",
+    "title": "Warden Chapter Demo",
+    "tldr": "t",
+    "bump": "minor",
+    "chapters": {
+      "red_chair": {
+        "findings": [
+          {"id": "RC-1", "rule_id": "r1", "layer": "llm", "severity": "major", "claim": "Add follow-up", "evidence": "src/a.ml", "disposition": "followup_node", "resolution": "n-follow"}
+        ],
+        "open_questions": [{"question": "Still unresolved?", "owner": "owner"}]
+      }
+    },
+    "nodes": [
+      {"id": "n1", "title": "N1", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}},
+      {"id": "n-follow", "title": "NF", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  }|} in
+  let spec = match Quest_spec.parse_string spec_raw with Ok s -> s | Error es -> assert_failure (String.concat "; " es) in
+  (* n1 landed, n-follow deleted/missing -> BOTH design_followup_unlanded AND open_questions_survived fire *)
+  let n1_with_rids = clean_node ~node:"n1" ~entries:[
+    entry ~to_:"todo" "create";
+    entry ~to_:"handed_off" ~commit:"aaaaaaa" "handoff";
+    entry ~to_:"todo" ~cycle:2 ~verdict:"needs_fix" ~rule_ids:[ "no-rm-rf-var"; "constraints-signoff" ] ~reason:"[major] rule hit" "grade";
+    entry ~to_:"handed_off" ~cycle:2 ~commit:"bbbbbbb" "handoff";
+    entry ~to_:"landed" ~cycle:2 ~verdict:"ship" ~rule_ids:[ "no-rm-rf-var" ] ~reason:"ok" "grade";
+  ] () in
+  let fb1 = Option.get (Warden.parse_feedback_json ~quest:"q-a" {|{"rule_ids":["no-rm-rf-var"],"findings":[{"rule_id":"cycle_outlier"}]}|}) in
+  let fb2 = Option.get (Warden.parse_feedback_json ~quest:"q-b" {|{"findings":[{"rule":"cycle_outlier"}]}|}) in
+  let ev = mk_ev ~feedback_records:[ fb1; fb2 ] [ mk_quest ~quest:"q-ch" ~nodes:[ n1_with_rids ] ~quest_spec:(Some spec) () ] in
+  let fs = Warden.run ev in
+  assert_bool "fires design_followup_unlanded" (has_rule "design_followup_unlanded" fs);
+  assert_bool "fires open_questions_survived" (has_rule "open_questions_survived" fs);
+  let j = Warden.to_json ev fs in
+  assert_equal (`Int 2) (Yojson.Safe.Util.(j |> member "grade_rule_ids" |> member "no-rm-rf-var"));
+  assert_equal (`Int 1) (Yojson.Safe.Util.(j |> member "grade_rule_ids" |> member "constraints-signoff"));
+  let roll = Yojson.Safe.Util.(j |> member "feedback_rollup" |> to_list) in
+  assert_equal (`String "cycle_outlier") (Yojson.Safe.Util.(List.hd roll |> member "rule_id"));
+  assert_equal (`Int 2) (Yojson.Safe.Util.(List.hd roll |> member "count"));
+  (* Once n-follow lands, design_followup_unlanded clears! *)
+  let ev_ok = mk_ev [ mk_quest ~quest:"q-ch" ~nodes:[ n1_with_rids; clean_node ~node:"n-follow" () ] ~quest_spec:(Some spec) () ] in
+  let fs_ok = Warden.run ev_ok in
+  assert_bool "clears design_followup_unlanded when followup_node landed"
+    (not (has_rule "design_followup_unlanded" fs_ok))
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
+    "case_warden_chapters_design_followup_open_questions_and_rollups" >:: case_warden_chapters_design_followup_open_questions_and_rollups;
     "case_session_turn_floor_and_filter_keep_earlier_mentions" >:: case_session_turn_floor_and_filter_keep_earlier_mentions;
     "case_scratchpad_gotchas_surfaced_read_only" >:: case_scratchpad_gotchas_surfaced_read_only;
     "case_quest_window_bounds_and_filter_turns_in_window" >:: case_quest_window_bounds_and_filter_turns_in_window;

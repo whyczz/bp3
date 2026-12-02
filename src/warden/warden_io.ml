@@ -24,8 +24,20 @@ let frontmatter_status text =
 let quest_md_path q =
   Filename.concat (Filename.concat (Filename.concat (current_root ()) Layout.quests_root) q) Layout.quest_file
 
+let quest_json_path q =
+  Filename.concat (Filename.concat (Filename.concat (current_root ()) Layout.quests_root) q) Layout.quest_json_file
+
 let feedback_md_path q =
   Filename.concat (Filename.concat (Filename.concat (current_root ()) Layout.quests_root) q) Layout.feedback_file
+
+let feedback_json_path q =
+  Filename.concat (Filename.concat (Filename.concat (current_root ()) Layout.quests_root) q) Layout.feedback_json_file
+
+let read_opt path =
+  if Sys.file_exists path && not (Sys.is_directory path) then
+    let s = read_file_or path "" in
+    if s = "" then None else Some s
+  else None
 
 let quest_dirs () =
   let dir = Filename.concat (current_root ()) Layout.quests_root in
@@ -35,16 +47,26 @@ let quest_dirs () =
     |> List.filter (fun q ->
            let sub = Filename.concat dir q in
            (try Sys.is_directory sub with _ -> false)
-           && Sys.file_exists (Filename.concat sub Layout.quest_file))
+           && (Sys.file_exists (Filename.concat sub Layout.quest_json_file)
+               || Sys.file_exists (Filename.concat sub Layout.quest_file)))
     |> List.sort String.compare
+
+let quest_status_on_disk q =
+  Quest_spec.resolve_status
+    ~quest_json_raw:(read_opt (quest_json_path q))
+    ~quest_md_raw:(read_opt (quest_md_path q))
 
 let active_quests () =
   quest_dirs ()
-  |> List.filter (fun q ->
-         frontmatter_status (read_file_or (quest_md_path q) "") = "active")
+  |> List.filter (fun q -> quest_status_on_disk q = Some "active")
 
-let has_feedback q = Sys.file_exists (feedback_md_path q)
-let has_quest_md q = Sys.file_exists (quest_md_path q)
+let has_feedback q =
+  Sys.file_exists (feedback_json_path q) || Sys.file_exists (feedback_md_path q)
+
+let has_quest_spec q =
+  Sys.file_exists (quest_json_path q) || Sys.file_exists (quest_md_path q)
+
+let has_quest_md q = has_quest_spec q
 
 (* Select real quests (those with docs/quests/<q>/QUEST.md AND bp3 state):
    newest first by quest slug, skipping quests with FEEDBACK.md unless ~all. *)
@@ -75,6 +97,17 @@ let open_desks_for q =
 
 (* ---------- post-land bugfix commits ---------- *)
 
+let is_quest_json_rel path =
+  let root_prefix = Layout.quests_root ^ "/" in
+  if not (String.starts_with ~prefix:root_prefix path) then false
+  else
+    let rest = String.sub path (String.length root_prefix) (String.length path - String.length root_prefix) in
+    match String.index_opt rest '/' with
+    | None -> false
+    | Some i ->
+        let rel = String.sub rest (i + 1) (String.length rest - i - 1) in
+        rel = Layout.quest_json_file
+
 let is_status_only_path q path =
   let root_prefix = Layout.quests_root ^ "/" in
   if not (String.starts_with ~prefix:root_prefix path) then false
@@ -85,7 +118,8 @@ let is_status_only_path q path =
     | Some i ->
         let slug = String.sub rest 0 i in
         let rel = String.sub rest (i + 1) (String.length rest - i - 1) in
-        rel = Layout.quest_file || rel = Layout.log_file || rel = Layout.feedback_file
+        rel = Layout.quest_file || rel = Layout.log_file || rel = Layout.log_json_file
+        || rel = Layout.feedback_file || rel = Layout.feedback_json_file
         || (slug = q && (String.starts_with ~prefix:"demo/" rel
                          || String.starts_with ~prefix:"trial/" rel))
 
@@ -97,8 +131,17 @@ let is_release_commit_subject sha =
 
 let is_release_only_path q path =
   is_status_only_path q path
+  || is_quest_json_rel path
   || path = "src/quest/gitx.ml"
   || path = "VERSION"
+
+let file_is_status_only_at ~q ~sha path =
+  if is_status_only_path q path then true
+  else if is_quest_json_rel path then
+    (match git_show (sha ^ "^") path, git_show sha path with
+     | Some before, Some after -> Quest_spec.is_status_only_json_diff ~before ~after
+     | _ -> false)
+  else false
 
 let commit_is_status_only q sha =
   let out, code = git_out [ "diff-tree"; "--no-commit-id"; "--name-only"; "-r"; sha ] in
@@ -109,7 +152,7 @@ let commit_is_status_only q sha =
       |> List.map String.trim
       |> List.filter (fun s -> s <> "") in
     files = []
-    || List.for_all (is_status_only_path q) files
+    || List.for_all (file_is_status_only_at ~q ~sha) files
     || (is_release_commit_subject sha && List.for_all (is_release_only_path q) files)
 
 let last_land_commit (nodes : Warden.node_evidence list) =
@@ -133,20 +176,21 @@ let last_land_commit (nodes : Warden.node_evidence list) =
 let is_ancestor anc desc =
   run_status (git [ "merge-base"; "--is-ancestor"; anc; desc ]) = 0
 
-(* Find the commit on HEAD that flipped docs/quests/<q>/QUEST.md to
-   status: landed, after last_land_sha (if any). *)
+(* Find the commit on HEAD that flipped docs/quests/<q>/{quest.json,QUEST.md}
+   to status: landed, after last_land_sha (if any). *)
 let landed_status_commit q last_sha =
-  let qpath = Layout.quests_root ^ "/" ^ q ^ "/" ^ Layout.quest_file in
-  let out, code = git_out [ "log"; "--format=%H"; "--reverse"; last_sha ^ "..HEAD"; "--"; qpath ] in
+  let qjpath = Layout.quests_root ^ "/" ^ q ^ "/" ^ Layout.quest_json_file in
+  let qmpath = Layout.quests_root ^ "/" ^ q ^ "/" ^ Layout.quest_file in
+  let out, code = git_out [ "log"; "--format=%H"; "--reverse"; last_sha ^ "..HEAD"; "--"; qjpath; qmpath ] in
   if code <> 0 || String.trim out = "" then None
   else
     String.split_on_char '\n' out
     |> List.map String.trim
     |> List.filter (fun s -> s <> "")
     |> List.find_opt (fun sha ->
-           match git_show sha qpath with
-           | Some text -> frontmatter_status text = "landed"
-           | None -> false)
+           Quest_spec.resolve_status
+             ~quest_json_raw:(git_show sha qjpath)
+             ~quest_md_raw:(git_show sha qmpath) = Some "landed")
 
 let post_land_commits_for q nodes =
   match last_land_commit nodes with
@@ -161,9 +205,9 @@ let post_land_commits_for q nodes =
               match landed_status_commit q last_sha with
               | Some landed_sha -> Some landed_sha
               | None ->
-                  let st = frontmatter_status (read_file_or (quest_md_path q) "") in
-                  if st = "landed" || st = "canceled" then None
-                  else Some "HEAD"
+                  (match quest_status_on_disk q with
+                   | Some ("landed" | "canceled") -> None
+                   | _ -> Some "HEAD")
             else None in
       match end_ref with
       | None -> []
@@ -302,9 +346,10 @@ let retro_file_targets_quest q text =
   && List.exists (Warden.retro_line_targets_quest q) (String.split_on_char '\n' text)
 
 let infer_retro_phase text =
-  if Tx.contains text "QUEST.red-ink.md" || Tx.contains text "QUEST.2b-reviewed.md" then "red-ink"
+  if Tx.contains text "QUEST.red-ink.md" || Tx.contains text "QUEST.2b-reviewed.md"
+     || Tx.contains text "quest.red-ink.json" || Tx.contains text "quest.2b-reviewed.json" then "red-ink"
   else if Tx.contains text "e handoff" || Tx.contains text "e grade" then "induct"
-  else if Tx.contains text "FEEDBACK.md" || Tx.contains text "bp3 release" then "fin"
+  else if Tx.contains text "FEEDBACK.md" || Tx.contains text "feedback.json" || Tx.contains text "bp3 release" then "fin"
   else "init"
 
 let first_mention_ts ?(retro = false) q text =
@@ -560,15 +605,31 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
         Warden.qe_quest = ""; qe_nodes = []; qe_open_desks = [];
         qe_post_land_commits = []; qe_traces = [ tr ];
         qe_scratchpad_gotchas = [];
+        qe_quest_spec = None;
       } in
       let ev = {
         Warden.ev_scope = "session"; ev_active_quests = []; ev_quests = [ qe ];
         ev_has_repo_config = true; ev_grade_wall_s = 300.;
         ev_human_turns_count = ht_count;
+        ev_feedback_records = [];
       } in
       Some (sf.sf_sid, ev)
 
 (* ---------- load quest & repo evidence ---------- *)
+
+let load_quest_spec_opt q =
+  let raw_opt =
+    match read_opt (quest_json_path q) with
+    | Some _ as hit -> hit
+    | None -> git_show (Store.quest_branch q) (Store.quest_json_path q) in
+  Option.bind raw_opt (fun raw -> Result.to_option (Quest_spec.parse_string raw))
+
+let load_feedback_records () =
+  quest_dirs ()
+  |> List.filter_map (fun q ->
+       match read_opt (feedback_json_path q) with
+       | Some text -> Warden.parse_feedback_json ~quest:q text
+       | None -> None)
 
 let load_quest q ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let has_ledger = Store.fold_quest q <> None in
@@ -596,9 +657,11 @@ let load_quest q ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
       Metrics_io.joined_traces q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads in
   let scratchpad_gotchas =
     Scratchpad_io.read_folded q |> Scratchpad.active_gotchas in
+  let quest_spec = load_quest_spec_opt q in
   { Warden.qe_quest = q; qe_nodes = nodes; qe_open_desks = open_desks;
     qe_post_land_commits = post_land; qe_traces = traces;
-    qe_scratchpad_gotchas = scratchpad_gotchas }
+    qe_scratchpad_gotchas = scratchpad_gotchas;
+    qe_quest_spec = quest_spec }
 
 let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let (has_cfg, grade_wall_s) =
@@ -615,6 +678,8 @@ let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let ht_count =
     if no_sessions then 0
     else count_quest_human_turns_fast ~quests ~q_evs ~dirs ~pi_dirs ~agy_dirs in
+  let fb_records = load_feedback_records () in
   { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = q_evs;
     ev_has_repo_config = has_cfg; ev_grade_wall_s = grade_wall_s;
-    ev_human_turns_count = ht_count }
+    ev_human_turns_count = ht_count;
+    ev_feedback_records = fb_records }

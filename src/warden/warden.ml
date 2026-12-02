@@ -33,6 +33,12 @@ type ledger_entry = {
   le_reason : string;
   le_refused : bool;
   le_error_code : string;
+  le_rule_ids : string list;
+}
+
+type feedback_record = {
+  fb_quest : string;
+  fb_rule_ids : string list;
 }
 
 type planned_gate = {
@@ -71,6 +77,7 @@ type quest_evidence = {
   qe_post_land_commits : post_land_commit list;
   qe_traces : Tx.joined_trace list;
   qe_scratchpad_gotchas : Scratchpad.entry list;
+  qe_quest_spec : Quest_spec.t option;
 }
 
 type evidence = {
@@ -80,6 +87,7 @@ type evidence = {
   ev_has_repo_config : bool;
   ev_grade_wall_s : float;
   ev_human_turns_count : int;
+  ev_feedback_records : feedback_record list;
 }
 
 (* ---------- ledger entry parsing ---------- *)
@@ -103,6 +111,36 @@ let bool_field k j =
   match j with
   | `Assoc fs -> (match List.assoc_opt k fs with Some (`Bool b) -> b | _ -> false)
   | _ -> false
+
+let str_list_field k j =
+  match j with
+  | `Assoc fs ->
+      (match List.assoc_opt k fs with
+       | Some (`List xs) ->
+           List.filter_map (function `String s when String.trim s <> "" -> Some (String.trim s) | _ -> None) xs
+       | _ -> [])
+  | _ -> []
+
+let parse_feedback_json ~quest text =
+  try
+    let j = Yojson.Safe.from_string text in
+    let top_ids = str_list_field "rule_ids" j in
+    let finding_ids =
+      match j with
+      | `Assoc fs ->
+          (match List.assoc_opt "findings" fs with
+           | Some (`List xs) ->
+               List.filter_map (fun item ->
+                 let r = str_field "rule_id" item in
+                 if r <> "" then Some r
+                 else
+                   let r2 = str_field "rule" item in
+                   if r2 <> "" then Some r2 else None) xs
+           | _ -> [])
+      | _ -> [] in
+    let all = List.sort_uniq String.compare (top_ids @ finding_ids) in
+    Some { fb_quest = quest; fb_rule_ids = all }
+  with _ -> None
 
 let extract_error_code j edge reason =
   let candidates = [ str_field "code" j; str_field "error_code" j; str_field "error" j ] in
@@ -141,6 +179,7 @@ let entries_of_text text =
                le_reason = reason;
                le_refused = refused;
                le_error_code = err_code;
+               le_rule_ids = str_list_field "rule_ids" j;
              }
            with _ -> None)
 
@@ -165,7 +204,7 @@ let short_sha s = String.sub s 0 (min 7 (String.length s))
 
 (* ---------- Layer 1 plugs (git/repo) ---------- *)
 
-(* 1. multi_active_quest: > 1 docs/quests/*/QUEST.md has status: active *)
+(* 1. multi_active_quest: > 1 docs/quests/*/{quest.json,QUEST.md} has status: active *)
 let plug_multi_active_quest ev =
   let active = List.sort_uniq compare ev.ev_active_quests in
   let n = List.length active in
@@ -174,7 +213,7 @@ let plug_multi_active_quest ev =
         quest = ""; node = ""; cycle = 0;
         observed = Printf.sprintf "%d active quests" n;
         threshold = "> 1 active quest";
-        evidence_ref = "repo:QUEST.md";
+        evidence_ref = "repo:docs/quests";
         summary = Printf.sprintf "%d quests have status: active (%s)" n (String.concat ", " active) } ]
   else []
 
@@ -571,6 +610,84 @@ let plug_human_steer_session ev =
                        summary = Printf.sprintf "human steered author %dx mid-node (first at step %d)" n first_step })
         qe.qe_traces) ev.ev_quests
 
+(* 13. design_followup_unlanded (warden.1): red_chair finding with
+   disposition="followup_node" whose target node never landed in ledger. *)
+let node_is_terminal (ne : node_evidence) =
+  ne.ne_state = "landed" || ne.ne_state = "deleted"
+
+let quest_is_goal_fin (qe : quest_evidence) =
+  qe.qe_nodes <> [] && List.for_all node_is_terminal qe.qe_nodes
+
+let resolve_followup_target (spec : Quest_spec.t) target =
+  let t = String.trim target in
+  match List.find_opt (fun (n : Quest_spec.node_spec) -> n.id = t || n.node = t) spec.nodes with
+  | Some n -> n.id
+  | None -> t
+
+let plug_design_followup_unlanded ev =
+  List.concat_map (fun qe ->
+      match Option.bind qe.qe_quest_spec (fun s -> Option.bind s.chapters (fun c -> c.ch_red_chair)) with
+      | None -> []
+      | Some rc ->
+          let spec = Option.get qe.qe_quest_spec in
+          let goal_fin = quest_is_goal_fin qe in
+          List.filter_map (fun (f : Quest_spec.red_chair_finding) ->
+              if f.rc_disposition <> "followup_node" then None
+              else
+                let raw_target = Option.value ~default:"" f.rc_resolution |> String.trim in
+                let target_id = resolve_followup_target spec raw_target in
+                let matched_opt =
+                  if target_id = "" then None
+                  else
+                    List.find_opt (fun ne ->
+                      ne.ne_node = target_id || ne.ne_node = raw_target) qe.qe_nodes in
+                let landed =
+                  match matched_opt with
+                  | Some ne -> ne.ne_state = "landed"
+                  | None -> false in
+                let missing_completely = qe.qe_nodes <> [] && matched_opt = None in
+                if (not landed) && (goal_fin || missing_completely) then
+                  let label = if raw_target = "" then "(unspecified)" else raw_target in
+                  Some {
+                    rule = "design_followup_unlanded";
+                    layer = Git;
+                    severity = Major;
+                    quest = qe.qe_quest;
+                    node = target_id;
+                    cycle = 0;
+                    observed = Printf.sprintf "followup_node %s not landed" label;
+                    threshold = "every red_chair followup_node landed";
+                    evidence_ref = Printf.sprintf "quest:%s#red_chair:%s" qe.qe_quest f.rc_id;
+                    summary = Printf.sprintf "red_chair finding %s designated followup_node %s which never landed" f.rc_id label;
+                  }
+                else None)
+            rc.rc_findings)
+    ev.ev_quests
+
+(* 14. open_questions_survived (warden.1): quest reached goal_fin with
+   non-empty chapters.red_chair.open_questions still recorded in quest.json. *)
+let plug_open_questions_survived ev =
+  List.concat_map (fun qe ->
+      if not (quest_is_goal_fin qe) then []
+      else
+        match Option.bind qe.qe_quest_spec (fun s -> Option.bind s.chapters (fun c -> c.ch_red_chair)) with
+        | Some rc when rc.rc_open_questions <> [] ->
+            let n = List.length rc.rc_open_questions in
+            [ {
+                rule = "open_questions_survived";
+                layer = Git;
+                severity = Major;
+                quest = qe.qe_quest;
+                node = "";
+                cycle = 0;
+                observed = Printf.sprintf "%d open questions at goal_fin" n;
+                threshold = "0 open_questions at goal_fin";
+                evidence_ref = Printf.sprintf "quest:%s#chapters.red_chair" qe.qe_quest;
+                summary = Printf.sprintf "%d red_chair open_questions survived to goal_fin" n;
+              } ]
+        | _ -> [])
+    ev.ev_quests
+
 (* ---------- pipeline & sorting ---------- *)
 
 let layer1_plugs = [
@@ -584,6 +701,8 @@ let layer1_plugs = [
   plug_desk_leak;
   plug_post_land_bugfix;
   plug_human_steer_block;
+  plug_design_followup_unlanded;
+  plug_open_questions_survived;
 ]
 
 let layer2_plugs = [
@@ -700,12 +819,42 @@ let scratchpad_gotcha_to_json (quest, (e : Scratchpad.entry)) =
     ("refs", `List (List.map (fun r -> `String r) e.refs));
   ]
 
+let grade_rule_ids_of ev =
+  let tbl = Hashtbl.create 16 in
+  List.iter (fun qe ->
+    List.iter (fun ne ->
+      List.iter (fun e ->
+        if (not e.le_refused) && e.le_edge = "grade" then
+          List.iter (fun rid ->
+            let prev = Option.value (Hashtbl.find_opt tbl rid) ~default:0 in
+            Hashtbl.replace tbl rid (prev + 1)) e.le_rule_ids)
+        ne.ne_entries)
+      qe.qe_nodes)
+    ev.ev_quests;
+  Hashtbl.fold (fun k v acc -> (k, v) :: acc) tbl []
+  |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+
+let feedback_rollup_of ev =
+  let tbl = Hashtbl.create 16 in
+  List.iter (fun fb ->
+    List.iter (fun rid ->
+      let prev = Option.value (Hashtbl.find_opt tbl rid) ~default:[] in
+      if not (List.mem fb.fb_quest prev) then
+        Hashtbl.replace tbl rid (fb.fb_quest :: prev)) fb.fb_rule_ids)
+    ev.ev_feedback_records;
+  Hashtbl.fold (fun rid qs acc -> (rid, List.sort String.compare qs) :: acc) tbl []
+  |> List.sort (fun (r1, q1) (r2, q2) ->
+       let c = Int.compare (List.length q2) (List.length q1) in
+       if c <> 0 then c else String.compare r1 r2)
+
 let to_json ev findings =
   let warnings_field =
     if ev.ev_has_repo_config then []
     else [ ("warnings", `List [ Backpack.warning_no_repo_config () ]) ] in
   let gates = planned_gates_of ev in
   let gotchas = scratchpad_gotchas_of ev in
+  let grade_rules = grade_rule_ids_of ev in
+  let fb_rollup = feedback_rollup_of ev in
   let quest_names =
     if ev.ev_scope = "session" then []
     else List.map (fun q -> `String q.qe_quest) ev.ev_quests in
@@ -719,6 +868,13 @@ let to_json ev findings =
     ("human_turns_count", `Int ev.ev_human_turns_count);
     ("findings", `List (List.map finding_to_json findings));
     ("counts", counts_json findings);
+    ("grade_rule_ids", `Assoc (List.map (fun (r, n) -> (r, `Int n)) grade_rules));
+    ("feedback_rollup", `List (List.map (fun (rid, qs) ->
+      `Assoc [
+        ("rule_id", `String rid);
+        ("count", `Int (List.length qs));
+        ("quests", `List (List.map (fun q -> `String q) qs));
+      ]) fb_rollup));
   ] @ warnings_field)
 
 let pad w s =
