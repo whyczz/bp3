@@ -34,10 +34,14 @@ General coding in this repo does not need this skill.
    `--max-iterations <n>`), **or** initialize the whole quest and all
    nodes atomically from a declarative schema-v1 `quest.json` with
    `./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--scaffold]`
-   (pre-validates the full DAG before writing any ref, refusing
-   `E_INVALID_SPEC` with zero partial refs; when `quest.json` is
-   committed, `bp3 q ... brief` renders structured acceptance straight
-   from JSON and `handoff` protects `quest.json` under
+   (pre-validates the full DAG and stage-gated `blast_radius` under
+   explicit `quest > map > repo` lifecycle resolution — refusing
+   `E_INVALID_SPEC` or `E_LIFECYCLE_MISSING` with zero partial refs;
+   `alpha` skips `blast_radius`, `beta` requires `surfaces` +
+   `backwards_compat`, `prod` requires `+ rollback`; when `quest.json` is
+   committed, `bp3 q ... brief` renders structured acceptance,
+   `Lifecycle:`, `Blast radius:`, and `docs/concepts.json` straight
+   from the bound commit and `handoff` protects `quest.json` under
    `E_PROTECTED_FILE`, with `Research`/`Explore` allowed to edit only
    non-self `todo` node entries). State is
    written to bp3's state branches (`bp3/quest/<quest>`,
@@ -129,14 +133,19 @@ General coding in this repo does not need this skill.
      (preview anytime with `--dry-run`, override level with
      `--bump major|minor|patch|none`, force local tag with `--no-gh`,
      skip `$PREFIX` install with `--no-install`, or recover failed
-     GitHub publishing with `--publish-only`); after promotion,
+     GitHub publishing with `--publish-only`); in `alpha` or `beta`
+     effective lifecycle, declared `bump: major` is soft-clamped to
+     `minor` with `W_PRE_PROD_MAJOR_CLAMPED` unless explicit `--bump
+     major` is passed. After promotion,
      release auto-releases clean quest/grade desks and deletes merged
      local `quest/<slug>` branches (skipping dirty desks).
    - Sweep leftover desks/branches anytime with
      `./bin/bp3 harness desk prune [--dry-run]`.
    - Map promotion: `BP3_DECIDER=human ./bin/bp3 release --map <slug> [--partial]`
      atomically CAS-merges `map/<slug>` onto `master`, rolls up max semver
-     bump across promoted `landed_in_map` quests, rewrites promoted
+     bump across promoted `landed_in_map` quests (soft-clamping declared
+     `major -> minor` with `W_PRE_PROD_MAJOR_CLAMPED` under `alpha`/`beta`
+     map/repo lifecycle unless `--bump major` is passed), rewrites promoted
      `QUEST.md`s (and `map.json` on full release) to `landed`, appends
      ledger `promote` edges, tags, and deletes `map/<slug>` desk & branch
      (`--partial` keeps `map/<slug>` and `map.json` `active`).
@@ -145,11 +154,13 @@ General coding in this repo does not need this skill.
    - In self mode, tagged releases refresh `$PREFIX` (`share/bp3/RELEASE`)
      and user-global `CORE_SKILLS` + hooks in `~/` (`~/.claude`,
      `~/.gemini/config`, `~/.pi/agent`, `~/.codex`, `~/.muse`). Host repos
-     activate via `backpack.toml` (`bp3 init-repo`, inspect with `bp3 config`)
+     activate via `backpack.json` (`bp3 init-repo --lifecycle alpha|beta|prod`,
+     inspect with `bp3 config` — which also loads typed `docs/concepts.json`
+     when present, linted by `scripts/check-concepts` / `make lint`)
      and remove legacy local skill copies with `bp3 skills prune-local`
      (`SessionStart` emits read-only `W_LOCAL_SKILLS_LEGACY` instead of
      auto-committing). `bp3 warden` flags `missing_repo_config` when
-     `backpack.toml` is absent, surfaces `human-gate` approvals in
+     `backpack.json` is absent, surfaces `human-gate` approvals in
      `planned_gates`, and exposes `bp3 warden human-log (<quest> |
      --session <id|latest>)` and `bp3 warden query <session-id|latest>
      --around <step>` for full-session human involvement auditing. See

@@ -5,7 +5,7 @@ description: "Route /induct to one bp3 quest (induct-quest) or one wave of a bp3
 
 # Induct (router)
 
-Scope: active in git repos with `backpack.toml` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
+Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
 Dispatch `/induct [target]` without duplicating either procedure:
 

@@ -5,7 +5,7 @@ description: "Route /induct-yolo to unattended single-quest execution (induct-qu
 
 # Induct, no human (router)
 
-Scope: active in git repos with `backpack.toml` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
+Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
 Dispatch `/induct-yolo [target] [budget]` without duplicating either procedure:
 

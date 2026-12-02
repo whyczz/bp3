@@ -9,7 +9,7 @@ Use when routed from `/induct <map>` or invoked directly (`/induct-map [<slug>]`
 
 Use `induct-map-yolo` to run one wave unattended with no human present, `induct-quest` to run a single quest, and `map` to author or migrate `docs/maps/<slug>/map.json`.
 
-Scope: active in git repos with `backpack.toml` at root; stay dormant in non-bp3 repos.
+Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3 repos.
 
 ## Procedure (always one wave at a time)
 

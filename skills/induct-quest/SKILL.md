@@ -9,7 +9,7 @@ Use when routed from `/induct <quest>` or invoked directly (`/induct-quest <ques
 
 Use `induct-quest-yolo` to run one quest this way with no human present, `induct-map` to run one wave of a quest map, `warden` once the quest reaches `goal_fin` to run the diligence gate and post-quest audit, and `using-bp3` for one hand-cast edge.
 
-Scope: active in git repos with `backpack.toml` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
+Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
 ## Procedure
 

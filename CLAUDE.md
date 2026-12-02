@@ -28,7 +28,8 @@ citing it.
 ## Layout
 
 ```text
-backpack.toml            authored: repo manifest (version, repo, [grade], [warden], [release])
+backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, grade, warden, release)
+docs/concepts.json       authored (optional): typed schema-v1 concept registry (terms, namespaces, invariants; checked by make lint)
 docs/quests/<quest>/     one folder per quest, flat, never moved
   QUEST.md              authored: plan of record (goal, scope, gates, status)
   quest.json            authored (optional): declarative schema-v1 quest + nodes + structured acceptance gates
@@ -59,12 +60,12 @@ other repos point at it.
 ## Commands
 
 ```sh
-./bin/bp3 init   # one-time repo setup: global CORE_SKILLS/hooks (+ local DEV_SKILLS in self mode), backpack.toml & plans/
-./bin/bp3 init-repo                      # scaffold backpack.toml & plans/ in current repo
-./bin/bp3 config                         # show resolved mode, backpack.toml, and global paths
+./bin/bp3 init   # one-time repo setup: global CORE_SKILLS/hooks (+ local DEV_SKILLS in self mode), backpack.json & plans/
+./bin/bp3 init-repo --lifecycle alpha|beta|prod   # scaffold backpack.json (explicit lifecycle, zero default) & plans/ in current repo
+./bin/bp3 config                         # show resolved mode, backpack.json (lifecycle), docs/concepts.json, and global paths
 ./bin/bp3 skills prune-local             # remove legacy repo-local generated skills & hooks
 ./bin/bp3 q c <quest> --type default   # create a quest
-./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--scaffold]   # atomic declarative quest + nodes init (E_INVALID_SPEC on invalid graph)
+./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--scaffold]   # atomic declarative quest + nodes init (E_INVALID_SPEC / E_LIFECYCLE_MISSING on invalid graph or missing blast_radius)
 ./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate] [--target "..."] [--max-iterations N]
 ./bin/bp3 q r <quest>                  # rollup JSON: nodes, states, legal edges, yolo_approvals
 ./bin/bp3 q <quest> n <node> r         # read one node

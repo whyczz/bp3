@@ -32,7 +32,7 @@ def map_skill(direction: str) -> str:
 
 One output: a validated `docs/maps/<slug>/map.json` governing multi-quest waves. Wave execution lives in `/induct-map` (or `/induct` / `/induct-yolo`).
 
-Scope: active in git repos with `backpack.toml` at root; stay dormant in non-bp3 repos.
+Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3 repos.
 
 ## When this fires
 
@@ -48,12 +48,12 @@ Scope: active in git repos with `backpack.toml` at root; stay dormant in non-bp3
 | # | Step | Gate before moving on |
 |---|---|---|
 | 0 | Clean-runway guard: if on `master`/`main`, run `bp3 harness desk prepare --draft map-<slug>` before writing any file (skip if already in a non-master worktree) | draft desk active; on owner approval, commit cleanly and run `bp3 harness desk land --draft map-<slug>` |
-| 1 | Ground the repo: inspect existing `docs/quests/`, `docs/icebox/`, `docs/maps/`, `bp3 ticket list`, `CONSTRAINTS.md`, and any existing `docs/ROADMAP.md` | every referenced slug, external prereq, and icebox path exists or is explicitly planned |
-| 2 | Partition tracks & quests: group quests into tracks, declare `depends_on` (map-local or external landed quests), expand every owned surface into flat `owns` globs (`*`, `?`, `**`; no `{a,b}` braces), list landing-time shared files in `overlap_files`, and set `"manual": true` on owner/hardware quests | zero brace globs; every quest slug is a valid bp3 slug (not a `bp3 map` verb) |
+| 1 | Ground the repo: inspect `bp3 config` (`lifecycle` + `docs/concepts.json`), existing `docs/quests/`, `docs/icebox/`, `docs/maps/`, `bp3 ticket list`, `CONSTRAINTS.md`, and any existing `docs/ROADMAP.md` | every referenced slug, external prereq, and icebox path exists or is explicitly planned; repo lifecycle is known |
+| 2 | Partition tracks & quests: group quests into tracks, declare `depends_on` (map-local or external landed quests), set optional root `"lifecycle": "alpha" \| "beta" \| "prod"` when the map overrides the repo stage (e.g. an `"alpha"` feature map inside a `"prod"` repo, paving the road to feature flags), expand every owned surface into flat `owns` globs (`*`, `?`, `**`; no `{a,b}` braces), list landing-time shared files in `overlap_files`, and set `"manual": true` on owner/hardware quests | zero brace globs; every quest slug is a valid bp3 slug (not a `bp3 map` verb) |
 | 3 | Red-chair wave coupling: attack same-wave hidden conflicts (shared registries, barrel files, lockfiles, tests) and unnecessary serial dependencies before writing JSON | every critical/major overlap resolved via `depends_on`, split `owns`, or `overlap_files` |
 | 4 | Write `docs/maps/<slug>/map.json` (schema `version: 1` below) with `id == <slug>` and `status: "proposed"` (or `"active"` when approved as the sole active map) | valid JSON matching folder slug |
-| 5 | Validate & visualize: run `bp3 map check <slug>`, `bp3 map diagram <slug> --format ascii`, and `bp3 map wave <slug>` | `bp3 map check` exits `0` with zero errors (`E_CYCLE`, `E_UNKNOWN_DEP`, `E_OWNS_OVERLAP`) |
-| 6 | Hand to owner for approval with the ASCII diagram, Wave 1 launch plan (`launchable`, `manual_ready`, `needs_framing`), and `overlap_files` rationale; on approval, land the draft desk onto `master` | owner LGTM; wave execution starts only on `/induct` / `/induct-yolo` |
+| 5 | Validate & visualize: run `bp3 map check <slug>`, `bp3 map diagram <slug> --format ascii`, and `bp3 map wave <slug>` | `bp3 map check` exits `0` with zero errors (`E_CYCLE`, `E_UNKNOWN_DEP`, `E_OWNS_OVERLAP`, `E_LIFECYCLE_MISSING`, or `E_INVALID_SPEC` when a quest omits required `blast_radius` under its resolved `quest > map > repo` lifecycle) |
+| 6 | Hand to owner for approval with the ASCII diagram, effective lifecycle (`map` vs `repo`, plus any quest overrides), Wave 1 launch plan (`launchable`, `manual_ready`, `needs_framing`), and `overlap_files` rationale; on approval, land the draft desk onto `master` | owner LGTM; wave execution starts only on `/induct` / `/induct-yolo` |
 
 ## Schema v1 (`docs/maps/<slug>/map.json`)
 
@@ -66,6 +66,7 @@ Scope: active in git repos with `backpack.toml` at root; stay dormant in non-bp3
   "context": "Invariants, architecture boundaries, and non-goals.",
   "refs": ["docs/dossiers/example.md"],
   "status": "proposed",
+  "lifecycle": "alpha",
   "overlap_files": ["README.md", "test/suites.tsv"],
   "tracks": [
     {"id": "core", "title": "Track 0: Core", "context": "Foundational contracts"}
@@ -110,6 +111,7 @@ Scope: active in git repos with `backpack.toml` at root; stay dormant in non-bp3
 | `version` | Must be `1`. |
 | `id` | Valid bp3 slug (cannot be `list\|ls\|r\|read\|diagram\|check\|wave`); must match folder `docs/maps/<id>/map.json`. |
 | `status` | `proposed \| active \| landed \| canceled` (exact `QUEST.md` vocabulary). Omitting `<slug>` on `bp3 map r\|diagram\|check\|wave` auto-selects the sole `"active"` map (`E_AMBIGUOUS_MAP` if >1). Full `bp3 release --map <slug>` flips `"active"` -> `"landed"` (`--partial` keeps `"active"`). |
+| `lifecycle` | Optional `"alpha" \| "beta" \| "prod"` override (inherits `backpack.json` `lifecycle` when omitted; zero implicit defaults). Lets an `"alpha"` feature map live inside a `"prod"` repo (paving the road to feature flags); `bp3 map check` enforces quest `blast_radius` against each quest's resolved `quest > map > repo` lifecycle, and `bp3 release --map` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless explicit `--bump major` is passed. |
 | `overlap_files` | Shared landing-time paths/globs excluded from same-wave `E_OWNS_OVERLAP`. Never use broad `**` here. |
 | `owns` | Flat repo-relative globs (`*`, `?`, `**`; trailing `/` normalizes to `/**`; no `{a,b}` brace expansion). |
 | `manual` | `true` routes Wave 1 ready quests to `manual_ready` instead of unattended `launchable`. |

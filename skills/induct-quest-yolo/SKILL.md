@@ -7,7 +7,7 @@ description: "Run one bp3 quest with no human present — induct-quest's procedu
 
 Use when routed from `/induct-yolo <quest>` or invoked directly (`/induct-quest-yolo <quest> [budget]`) to run one quest unattended, "yolo", or without stopping to ask. One quest. One output: the check-in report (below). For one quest with a human present, use `induct-quest`.
 
-Scope: active in git repos with `backpack.toml` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
+Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
 `/induct-quest-yolo <quest>` means `/induct-quest <quest>` under the no-human rails below. Follow the `induct-quest` skill (`skills/induct-quest/SKILL.md`) procedure and rules as written there: author here, verify with `make check-full` before handoff, grade each commit with a fresh grader in the background from the brief bp3 renders, scrape `metrics.jsonl` samples and move no edge, cast at the cast boundary, re-read. This file carries no step procedure of its own, so the two cannot drift; it adds only the rails that make the loop safe with no human in the room.
 

@@ -7,7 +7,7 @@ description: "Run one wave of a bp3 quest map unattended — induct-map under no
 
 Use when routed from `/induct-yolo <map>` or invoked directly (`/induct-map-yolo [<slug>] [budget]`) to execute **one wave at a time** unattended onto `map/<slug>`. For interactive wave execution with a human present, use `induct-map`.
 
-Scope: active in git repos with `backpack.toml` at root; stay dormant in non-bp3 repos.
+Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3 repos.
 
 Follow the `induct-map` skill (`skills/induct-map/SKILL.md`) procedure and rules as written there (always one wave at a time onto `map/<slug>`, hard-gated on `bp3 map wave`, serial `bp3 harness desk prepare --quest <q> --base map/<slug>`, serial `git merge --no-ff` + `make check-full`, and Stage B unified E2E Wave Warden). This file carries no numbered procedure of its own; it adds only the no-human rails:
 

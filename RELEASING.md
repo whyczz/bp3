@@ -13,6 +13,14 @@ Releases are cut **at release time** via `bp3 release`, never pre-baked onto que
 | `patch` | Bug fix or internal improvement with no contract change (`M.m.p+1`; default for `bp3 release --commit <sha>`) | small bugfix commit, performance, help/table polish |
 | `none` | Docs, tests, or quest frames only — promotes quest branch and marks `QUEST.md` `landed` with no tag or GitHub Release (quest mode only) | quest frame, typo fix, test-only refactor |
 
+## Lifecycle-aware semver clamping (`W_PRE_PROD_MAJOR_CLAMPED`)
+
+Effective lifecycle resolves via `quest > map > repo` (`backpack.json` `lifecycle: "alpha" | "beta" | "prod"`, zero implicit defaults):
+
+- **`alpha` / `beta` (pre-prod):** a declared `bump: major` (in a quest or rolled up across a map) is soft-clamped to `minor` and emits `W_PRE_PROD_MAJOR_CLAMPED` in both JSON and `--format table` verdicts (`declared_bump: "major"`, `bump: "minor"`). Breaking changes and hard rewrites stay on minor cadence (`0.x`) without accidentally cutting `v1.0.0`.
+- **Explicit override (`--bump major`):** passing `--bump major` explicitly always bypasses the clamp (0 clamp warnings) — e.g. when launching `v1.0.0` from `beta`.
+- **`prod`:** declared `bump: major` cuts `M+1.0.0` directly with 0 clamp warnings.
+
 ## Forward-only rule
 
 `bp3 release` reads the highest valid `vX.Y.Z` tag in the repository (`0.0.0` if
@@ -81,7 +89,7 @@ BP3_DECIDER=human bp3 release --tag vX.Y.Z --publish-only
   `~/.gemini/config`, `~/.pi/agent`, `~/.codex`, `~/.muse`). Untagged commits
   never touch `$PREFIX`.
 - Downstream host repos stay in lockstep automatically via user-global skills and
-  hooks and opt in via `backpack.toml` (`bp3 init-repo`). Host `SessionStart`
+  hooks and opt in via `backpack.json` (`bp3 init-repo --lifecycle alpha|beta|prod`). Host `SessionStart`
   auto-commit sync is retired; if legacy repo-local generated skill copies remain
   in a host repo, `bp3 q hooks` emits a read-only `W_LOCAL_SKILLS_LEGACY` warning
   pointing to `bp3 skills prune-local` and never commits to host git branches.

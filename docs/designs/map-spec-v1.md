@@ -23,9 +23,10 @@ Canonical specification for first-class multi-quest chains (**Maps**) in `bp3`, 
   "tldr": "Four parallel tracks from v0.5.0 strategy foundation through micro-live ramp.",
   "context": "Track 0 lands shared strategy primitives first so Tracks 2 and 3 fan out with disjoint owned surfaces. Track 1 ops runs concurrently from day one. Shared landing-time files (cli.ml, README.md) are serialized at bp3 release time.",
   "refs": [
-    "docs/CONCEPTS.md"
+    "docs/concepts.json"
   ],
   "status": "active",
+  "lifecycle": "alpha",
   "overlap_files": [
     "README.md",
     "docs/CONCEPTS.md",
@@ -219,6 +220,7 @@ Canonical specification for first-class multi-quest chains (**Maps**) in `bp3`, 
 | Root | `context` | `string` | yes | Non-empty strategic context, invariants, and non-goals. |
 | Root | `refs` | `string[]` | no (default `[]`) | Repo-relative paths to dossiers, ADRs, or design docs. |
 | Root | `status` | `"proposed" \| "active" \| "landed" \| "canceled"` | yes | Map-level lifecycle (exact `QUEST.md` vocabulary). `bp3 map r\|read\|diagram\|check\|wave` with no `<slug>` auto-selects the sole `"active"` map. Full `bp3 release --map <slug>` flips `"active"` -> `"landed"` (`--partial` keeps `"active"`; `"canceled"` retires an abandoned map). |
+| Root | `lifecycle` | `"alpha" \| "beta" \| "prod"` | no (inherits `backpack.json`) | Optional product lifecycle override for the map (e.g. an `"alpha"` feature map inside a `"prod"` repo, paving the road to feature flags). Resolves via `quest > map > repo` with zero implicit defaults. `bp3 map r\|wave\|diagram` surface `effective_lifecycle`, `bp3 map check` enforces each quest's stage-gated `blast_radius` (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`), and `bp3 release --map` soft-clamps pre-prod declared `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless explicit `--bump major` is passed. |
 | Root | `overlap_files` | `string[]` | no (default `[]`) | Landing-time shared paths/globs excluded from same-wave `E_OWNS_OVERLAP`. |
 | Root | `tracks` | `Track[]` | yes (non-empty) | Each track has unique valid-slug `id`, non-empty `title`, optional `context` (default `""`). |
 | Root | `quests` | `MapQuest[]` | yes | Ordered list of quest/icebox entries in the map. |

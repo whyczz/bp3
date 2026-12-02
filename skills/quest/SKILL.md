@@ -34,7 +34,7 @@ def quest(intent):
 
 One output: a Quest file a build can run against.
 
-Scope: active in git repos with `backpack.toml` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
+Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo --lifecycle alpha|beta|prod`); stay dormant in non-bp3 repos.
 
 ## Context
 
@@ -70,10 +70,10 @@ because a gate that starts green certifies nothing.
 |---|---|---|
 | 0 | Clean-runway guard: if already in a non-master worktree (`quest/*` or `draft/*`), proceed directly; if on `master`/`main`, run `bp3 harness desk prepare --draft quest-<slug>` before writing any file — never leave uncommitted multi-turn quest drafts on `master` | draft desk active (or non-master worktree); on approval, commit cleanly and run `bp3 harness desk land --draft quest-<slug>` |
 | 1 | Sync: play the intent back (iiuc) when it can be read two ways | human confirms the read |
-| 2 | Research the ground: MVP doc, home repo state, prior Quests in `docs/quests/`, any active repo map (`bp3 map r`), and the root `CONSTRAINTS.md` (the owner-signed stack) and `CONTEXT.md` (how others build this, sourced and dated) | every claim traces to a file read this session |
+| 2 | Research the ground: `bp3 config` (`lifecycle`, `lifecycle_note`, and `docs/concepts.json`), MVP doc, home repo state, prior Quests in `docs/quests/`, any active repo map (`bp3 map r`), and the root `CONSTRAINTS.md` (the owner-signed stack) and `CONTEXT.md` (how others build this, sourced and dated) | every claim traces to a file read this session; effective lifecycle (`quest > map > repo`, zero implicit defaults) is known |
 | 3 | Ask questions whose answers change the shape: home repo, success picture, lane, first node | the rest become assumptions or open questions in the file |
-| 4 | Names first, under a Concepts/Terms header, with `naming` | every term defined in one line before any node spends it |
-| 5 | Draft `docs/quests/<date>-<slug>/quest.json` (`version: 1`, default single source of truth for quest metadata, `bump: major \| minor \| patch \| none` per `RELEASING.md`, `nodes[]`, kinds, deps, and structured `acceptance`) plus optional human-prose `QUEST.md` (or render views later with `--scaffold`); `scripts/check-bump` enforces `bump` in `make lint`. Leave git state branches uncreated (`proposed`) until `/induct` starts | one Quest folder per quest; `quest.json` validates cleanly with zero open questions |
+| 4 | Names first, under a Concepts/Terms header, with `naming` (reconciled against `docs/concepts.json` when present) | every term defined in one line before any node spends it |
+| 5 | Draft `docs/quests/<date>-<slug>/quest.json` (`version: 1`, default single source of truth for quest metadata, `bump: major \| minor \| patch \| none` per `RELEASING.md`, optional `lifecycle: alpha \| beta \| prod`, stage-gated `blast_radius`, `nodes[]`, kinds, deps, and structured `acceptance`) plus optional human-prose `QUEST.md` (or render views later with `--scaffold`). Resolve lifecycle via `quest > map > repo` (never invent a default — refuse `E_LIFECYCLE_MISSING` if unresolved): in `alpha` skip `blast_radius` (free renames/hard rewrites); in `beta` require `blast_radius.surfaces` + `backwards_compat`; in `prod` require `+ rollback`. `scripts/check-bump` enforces `bump` and forward-only `blast_radius` in `make lint`; `bp3 release` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless explicit `--bump major` is passed. Leave git state branches uncreated (`proposed`) until `/induct` starts | one Quest folder per quest; `quest.json` validates cleanly with zero open questions |
 | 6 | Break into nodes with failing-today acceptance | a check that cannot fail gets rewritten |
 | 6.5 | Diligence gate per node: design settled (no open questions), acceptance fails today, acceptance gates defined up front | an node with open design questions is not ready for `induct`; settle it with `red-ink` first — Node 4 of the MVP quest shipped unsettled design and the landing review caught it late |
 | 6.6 | Skill changes ride as their own node | if the Quest's changes touch any skill (bp3 `skills/`, yap skills, installed copies), name a skill-change node with its own acceptance (skill tests, render/install assertions); never edit a skill inline during framing, and never fold a skill change into a code node — skills are how children behave, so they get the same gate as code |
@@ -194,13 +194,13 @@ Choose the node flavor (`--kind`) to match the work:
 
 ### Declarative `quest.json` (schema `version: 1`, default for new quests)
 
-**Default for new quests:** encode the full quest graph (metadata, `bump`, `nodes[]`, `kind`, `depends_on`, `target`, `max_iterations`, and structured `acceptance: {objective, prove_by, done_when, trace}`) in `docs/quests/<quest>/quest.json` during `/quest` (do not run `bp3 q c` yet — land the proposed spec on `master`, and let `/induct` step 1 populate the quest and all node branches atomically when building starts):
+**Default for new quests:** encode the full quest graph (metadata, `bump`, optional `lifecycle: "alpha" | "beta" | "prod"`, stage-gated `blast_radius: {surfaces, backwards_compat, rollback}`, `nodes[]`, `kind`, `depends_on`, `target`, `max_iterations`, and structured `acceptance: {objective, prove_by, done_when, trace}`) in `docs/quests/<quest>/quest.json` during `/quest` (do not run `bp3 q c` yet — land the proposed spec on `master`, and let `/induct` step 1 populate the quest and all node branches atomically when building starts):
 
 ```sh
 bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--scaffold]
 ```
 
-`bp3 q c --file` validates the entire spec up front (`E_INVALID_SPEC`, zero partial refs on error), creates the quest and every node in topological order, and optionally scaffolds readable `QUEST.md` / `NODE.md` views with `--scaffold`. When `quest.json` is committed, `Brief.render` renders cold-grader acceptance directly from JSON (immune to markdown heading drift) and `handoff` protects `quest.json` under `E_PROTECTED_FILE` (`Research`/`Explore` may edit only non-self `todo` node entries). Legacy markdown-only quests remain supported.
+`bp3 q c --file` validates the entire spec up front (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`, zero partial refs on error) — resolving effective lifecycle by `quest > map > repo` with zero silent defaults (skipping `blast_radius` in `alpha`, requiring `surfaces` + `backwards_compat` in `beta`, and `+ rollback` in `prod`) — creates the quest and every node in topological order, and optionally scaffolds readable `QUEST.md` / `NODE.md` views with `--scaffold`. When `quest.json` is committed, `Brief.render` renders cold-grader acceptance, `Lifecycle:`, `Blast radius:` (for `beta`/`prod`), and `docs/concepts.json` directly from the bound commit (immune to markdown heading drift), and `handoff` protects `quest.json` under `E_PROTECTED_FILE` (`Research`/`Explore` may edit only non-self `todo` node entries). Legacy markdown-only quests remain supported.
 
 ## File shape
 
@@ -210,6 +210,7 @@ status: proposed | active | landed | canceled
 home_repo: <repo>
 date: <YYYY-MM-DD>
 bump: major | minor | patch | none
+lifecycle: alpha | beta | prod   # optional override (else inherits map > repo)
 ---
 
 # <Quest name>
@@ -259,6 +260,7 @@ human -> resume -> fresh node worker continues.
 ## Goal and why
 ## Success picture
 ## Scope            (In: / Out: as a table)
+## Blast radius     (skip in alpha; required in beta: surfaces + backwards_compat; required in prod: + rollback)
 ## Human touchpoints  (only what needs a human: an approval, a secret, money, a judgment; step 6.7)
 ## Nodes
 ### Milestone: <milestone>

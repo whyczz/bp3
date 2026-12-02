@@ -45,7 +45,7 @@ def red_ink(artifact, expert=None):
     return exit_pack(decisions, open_questions, nodes, chair)
 ```
 
-Scope: active in git repos with `backpack.toml` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
+Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo --lifecycle alpha|beta|prod`); stay dormant in non-bp3 repos.
 
 ## Context
 
@@ -104,10 +104,14 @@ entry frozen.
 
 ## The walk
 
-Before drilling into schemas or flags, start with the **10,000-foot
-Shape gate** (`Shape` is slice 1, before `Output`):
+Before drilling into schemas or flags, ground Round 1 Observe in `bp3 config` (`lifecycle`, `lifecycle_note`, and `docs/concepts.json`) and resolve the artifact's effective lifecycle (`quest > map > repo`, zero implicit defaults) so the review's posture matches the stage from sentence one:
+- **`alpha`**: cheapest code — encourage clean renames, hard rewrites, and zero backwards-compat ceremony (`blast_radius` skipped; breaking changes ride `minor` under `W_PRE_PROD_MAJOR_CLAMPED`).
+- **`beta`**: dogfooding / trailing versions — weigh `blast_radius` (`surfaces` + `backwards_compat`); rewrites are fine without hard backwards compat, and breaking changes clamp to `minor` unless explicit `--bump major`.
+- **`prod`**: live stability — drill into `blast_radius` (`surfaces`, `backwards_compat`, migrations, and `rollback`); breaking changes cut `major`.
+
+Start with the **10,000-foot Shape gate** (`Shape` is slice 1, before `Output`):
 1. **Context & Why (greentext TL;DR opener):** why this exists,
-   what pain it kills, and how it fits the rest of the system.
+   what pain it kills, effective lifecycle posture, and how it fits the rest of the system.
 2. **PRFAQ-style Demo (already built):** present the feature as if
    it already shipped — 2–4 concrete day-to-day use cases showing
    what you type, what you see, and what action happens at the end
@@ -130,7 +134,7 @@ Shape gate** (`Shape` is slice 1, before `Output`):
 | Internals: functions | edges, who does what |
 | Internals: layout | repo file/directory layout (authored configs, libraries, CLIs, runtime data paths — `before -> after` directory tree) |
 | Internals: names | every variable and term, one line each |
-| Internals: concepts | the coined vocabulary a newcomer must learn |
+| Internals: concepts | the coined vocabulary a newcomer must learn (reconciled against `docs/concepts.json` when present) |
 | Plan (nodes) | how to get there: node breakdown, dependency railway, per-node acceptance & test split (with optional zoom-in on any node the owner wants to inspect before settling) |
 
 Domain experts supply slice definitions where one exists

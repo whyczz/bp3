@@ -25,7 +25,7 @@ for id in add-bp3-skill add-yap-skill using-bp3; do
   done
 done
 for core in induct induct-yolo induct-quest induct-quest-yolo induct-map induct-map-yolo quest map icebox naming red-ink warden; do
-  assert grep -qF 'backpack.toml' "$repo/skills/$core/SKILL.md"
+  assert grep -qF 'backpack.json' "$repo/skills/$core/SKILL.md"
   for d in .agents/skills .claude/skills .pi/skills; do
     assert test ! -e "$repo/$d/$core"
   done
@@ -721,5 +721,50 @@ for dir in "${dev_dirs[@]}"; do
 done
 assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF 'bp3 q <quest> scratchpad add|resolve|read' "$repo/AGENTS.md"
+
+# lifecycle-and-concepts skills.1: backpack.json, explicit lifecycle (quest > map > repo),
+# stage-gated blast_radius, docs/concepts.json, and W_PRE_PROD_MAJOR_CLAMPED across skills & docs
+for dir in "${core_dirs[@]}"; do
+  qf="$dir/quest/SKILL.md" mp="$dir/map/SKILL.md" ri="$dir/red-ink/SKILL.md" wd="$dir/warden/SKILL.md"
+  assert test -z "$(grep -n 'backpack\.toml' "$dir"/*/SKILL.md || true)"
+  assert grep -qF 'bp3 config' "$qf"
+  assert grep -qF 'docs/concepts.json' "$qf"
+  assert grep -qF 'blast_radius' "$qf"
+  assert grep -qF 'quest > map > repo' "$qf"
+  assert grep -qF 'E_LIFECYCLE_MISSING' "$qf"
+  assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$qf"
+  assert grep -qF '"lifecycle": "alpha"' "$mp"
+  assert grep -qF 'docs/concepts.json' "$mp"
+  assert grep -qF 'blast_radius' "$mp"
+  assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$mp"
+  assert grep -qF 'bp3 config' "$ri"
+  assert grep -qF 'docs/concepts.json' "$ri"
+  assert grep -qF 'blast_radius' "$ri"
+  assert grep -qF 'quest > map > repo' "$ri"
+  assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$ri"
+  assert grep -qF 'backpack.json' "$wd"
+  assert grep -qF 'bp3 init-repo --lifecycle alpha|beta|prod' "$wd"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert test -z "$(grep -n 'backpack\.toml' "$ub" || true)"
+  assert grep -qF 'backpack.json' "$ub"
+  assert grep -qF 'bp3 init-repo --lifecycle alpha|beta|prod' "$ub"
+  assert grep -qF 'docs/concepts.json' "$ub"
+  assert grep -qF 'blast_radius' "$ub"
+  assert grep -qF 'E_LIFECYCLE_MISSING' "$ub"
+  assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$ub"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert test -z "$(grep -n 'backpack\.toml' "$repo/AGENTS.md" "$repo/CLAUDE.md" "$repo/RELEASING.md" || true)"
+assert grep -qF 'backpack.json' "$repo/AGENTS.md"
+assert grep -qF 'docs/concepts.json' "$repo/AGENTS.md"
+assert grep -qF 'init-repo --lifecycle alpha|beta|prod' "$repo/AGENTS.md"
+assert grep -qF 'E_LIFECYCLE_MISSING' "$repo/AGENTS.md"
+assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$repo/RELEASING.md"
+assert grep -qF 'backpack.json' "$repo/RELEASING.md"
+assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$repo/docs/designs/map-spec-v1.md"
+assert grep -qF 'blast_radius' "$repo/docs/designs/map-spec-v1.md"
+assert grep -qF 'docs/concepts.json' "$repo/docs/designs/map-spec-v1.md"
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"
