@@ -50,15 +50,19 @@ let case_bp3_real_concepts_and_backpack_agree _ =
     | Ok (Some c) -> c
     | Ok None -> assert_failure "bp3 backpack.json missing"
     | Error e -> assert_failure ("bp3 backpack.json invalid: " ^ e) in
-  let doc =
-    match Concepts.load_opt ~expected_repo:bcfg.repo "../.." with
-    | Ok (Some d) -> d
-    | Ok None -> assert_failure "bp3 docs/concepts.json missing"
-    | Error es -> assert_failure ("bp3 docs/concepts.json invalid: " ^ String.concat "; " es) in
-  assert_equal "bp3" doc.repo;
-  assert_bool "has canonical terms" (List.length doc.terms >= 5);
-  assert_bool "has namespaces" (List.length doc.namespaces >= 4);
-  assert_bool "has invariants" (List.length doc.invariants >= 3)
+  let (repo, terms, namespaces, invariants) =
+    match Governance.load_opt ~expected_repo:bcfg.repo "../.." with
+    | Ok (Some g) -> (g.repo, g.terms.tc_terms, g.terms.tc_namespaces, g.terms.tc_invariants)
+    | Ok None ->
+        (match Concepts.load_opt ~expected_repo:bcfg.repo "../.." with
+         | Ok (Some d) -> (d.repo, d.terms, d.namespaces, d.invariants)
+         | Ok None -> assert_failure "bp3 context.json and docs/concepts.json both missing"
+         | Error es -> assert_failure ("bp3 docs/concepts.json invalid: " ^ String.concat "; " es))
+    | Error es -> assert_failure ("bp3 context.json invalid: " ^ String.concat "; " es) in
+  assert_equal "bp3" repo;
+  assert_bool "has canonical terms" (List.length terms >= 5);
+  assert_bool "has namespaces" (List.length namespaces >= 4);
+  assert_bool "has invariants" (List.length invariants >= 3)
 
 let case_validation_refusals _ =
   expect_err "malformed JSON" (Concepts.parse_string "{broken");

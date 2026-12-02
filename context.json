@@ -1,0 +1,514 @@
+{
+  "version": 1,
+  "repo": "bp3",
+  "summary": "Quest state engine where work moves as clean git commits through a small OCaml CLI door and append-only ledger branches.",
+  "chapters": {
+    "terms": {
+      "terms": [
+        {
+          "name": "quest",
+          "definition": "A DAG of nodes planned under docs/quests/<slug>/quest.json and tracked on refs/heads/bp3/quest/<slug>.",
+          "code_ref": "src/quest/store.ml",
+          "aliases": ["graph", "goal"]
+        },
+        {
+          "name": "node",
+          "definition": "A bounded unit of work inside a quest with a kind (code, direct, research, explore, human-gate, human-actor) and its own ledger branch.",
+          "code_ref": "src/quest/store.ml",
+          "aliases": ["exp", "experiment"]
+        },
+        {
+          "name": "chapter",
+          "definition": "A named typed section of a Repo Book (context.json: terms, rules, grading, claims) or Quest Book (quest.json: shape, scope, contract, design, decisions, red_chair, nodes).",
+          "code_ref": "src/quest/quest_spec.ml",
+          "aliases": ["plug"]
+        },
+        {
+          "name": "ledger",
+          "definition": "Append-only ledger.jsonl on bp3 storage branches; the sole source of truth from which state.yaml is folded.",
+          "code_ref": "src/quest/store.ml",
+          "aliases": []
+        },
+        {
+          "name": "desk",
+          "definition": "Isolated git worktree managed under ~/.bp3/desks/ for quests, drafts, maps, or detached read-only grade runs.",
+          "code_ref": "src/quest/worktree.ml",
+          "aliases": ["worktree"]
+        },
+        {
+          "name": "map",
+          "definition": "Multi-quest DAG spec at docs/maps/<slug>/map.json grouping quests into tracks, parallel waves, and flat owns globs.",
+          "code_ref": "src/map/quest_map.ml",
+          "aliases": []
+        },
+        {
+          "name": "warden",
+          "definition": "Two-layer deterministic read-only audit scanning git/ledger invariants and session transcripts for harness waste.",
+          "code_ref": "src/warden/warden.ml",
+          "aliases": []
+        },
+        {
+          "name": "scratchpad",
+          "definition": "Quest-scoped non-git append-only JSONL working memory under <git-common-dir>/bp3/scratchpad/<quest>.jsonl, isolated from cold-grader briefs.",
+          "code_ref": "src/quest/scratchpad.ml",
+          "aliases": []
+        },
+        {
+          "name": "lifecycle",
+          "definition": "Explicit stage (alpha, beta, or prod) declared in backpack.json and optionally overridden by map.json or quest.json with zero silent defaults.",
+          "code_ref": "src/quest/backpack.ml",
+          "aliases": []
+        },
+        {
+          "name": "blast_radius",
+          "definition": "Stage-gated impact declaration on quest.json (skipped in alpha, surfaces+backwards_compat in beta, plus rollback in prod).",
+          "code_ref": "src/quest/quest_spec.ml",
+          "aliases": []
+        }
+      ],
+      "namespaces": [
+        {
+          "name": "bp3_quest",
+          "path": "src/quest/",
+          "owns": "Core state engine, ledger fold, brief renderer, backpack.json manifest, context.json governance/concepts parsers, scratchpad, metrics, worktrees, and release plumbing."
+        },
+        {
+          "name": "bp3_map",
+          "path": "src/map/",
+          "owns": "Multi-quest Map DAG parser, wave planner, owns-overlap detector, diagram renderer, and atomic map release."
+        },
+        {
+          "name": "bp3_warden",
+          "path": "src/warden/",
+          "owns": "Two-layer deterministic Warden engine, human-log windowing, and transcript query."
+        },
+        {
+          "name": "bp3_db",
+          "path": "src/db/",
+          "owns": "Machine-local SQLite WAL control plane store."
+        },
+        {
+          "name": "bp3_repo",
+          "path": "src/repo/",
+          "owns": "Machine-local git repository registry backed by SQLite."
+        },
+        {
+          "name": "bp3_ticket",
+          "path": "src/ticket/",
+          "owns": "Cross-repo ticket queue backed by SQLite."
+        },
+        {
+          "name": "bp3_skills",
+          "path": "src/skills/",
+          "owns": "Skill installer, validator, and legacy local skill pruner."
+        }
+      ],
+      "invariants": [
+        {
+          "id": "ledger-is-truth",
+          "rule": "Never hand-edit state.yaml, ledger.jsonl, or metrics.jsonl; all quest state moves exclusively through bp3 q.",
+          "enforced_by": "src/quest/store.ml"
+        },
+        {
+          "id": "clean-commits-only",
+          "rule": "Dirty working trees are never quest state; handoff refuses dirty trees and binds verdicts to exact commit SHAs.",
+          "enforced_by": "src/quest/store.ml"
+        },
+        {
+          "id": "constraints-signed",
+          "rule": "Every language, library, and top-level CLI surface must be signed by the owner in context.json#chapters.rules.",
+          "enforced_by": "scripts/check-constraints"
+        },
+        {
+          "id": "cold-grader-verbatim",
+          "rule": "Cold graders run in detached read-only desks from the verbatim brief rendered by bp3 from the bound commit tree.",
+          "enforced_by": "src/quest/brief.ml"
+        },
+        {
+          "id": "lifecycle-single-source",
+          "rule": "Repo lifecycle lives exclusively in backpack.json (never duplicated in context.json) with zero implicit defaults.",
+          "enforced_by": "src/quest/governance.ml"
+        }
+      ]
+    },
+    "rules": {
+      "languages": [
+        {
+          "name": "ocaml",
+          "ext": [".ml", ".mli"],
+          "files": ["dune", "dune-project"],
+          "shebang": [],
+          "runs_in": [],
+          "libs": ["stdlib", "unix", "str", "yojson", "sqlite3", "ounit2", "qcheck-core", "qcheck-ounit"]
+        },
+        {
+          "name": "bash",
+          "ext": [".sh", ".bash"],
+          "files": [],
+          "shebang": ["bash", "sh"],
+          "runs_in": [],
+          "libs": ["posix", "git", "jq", "yq", "sed", "awk", "find", "mktemp", "make", "gh", "shellcheck", "yamllint"]
+        },
+        {
+          "name": "zsh",
+          "ext": [],
+          "files": ["completions/_bp3"],
+          "shebang": [],
+          "runs_in": ["test/completion.sh"],
+          "libs": []
+        }
+      ],
+      "data": {
+        "ext": [".md", ".json", ".jsonl", ".yaml", ".toml", ".tsv", ".txt", ".mmd", ".conf"],
+        "files": ["Makefile", "Brewfile", ".gitignore"]
+      },
+      "surfaces": {
+        "bp3_cli": ["bin/bp3", "bp3 q", "bp3 map", "bp3 harness", "bp3 warden", "bp3 release", "bp3 db", "bp3 repo", "bp3 ticket"],
+        "skills": "markdown, core skills installed user-globally (~/.gemini/config/skills, ~/.claude/skills, ~/.pi/agent/skills, ~/.codex/skills, ~/.muse/skills); bp3 dev skills rendered repo-locally (.claude, .pi, .agents)",
+        "driven_harnesses": ["claude", "pi", "codex", "agy"],
+        "forbidden_without_signoff": ["web app", "daemon or service", "GUI", "hosted database"]
+      },
+      "rules": [
+        {
+          "id": "constraints-signoff",
+          "severity": "critical",
+          "scope": "stack",
+          "enforcement": "owner_signoff",
+          "text": "Adding or removing any language, library, or top-level CLI surface requires a /teach pitch and a new dated owner-words entry in context.json#chapters.rules.signoffs[].",
+          "owner_class": true
+        },
+        {
+          "id": "no-unlisted-language",
+          "severity": "critical",
+          "scope": "stack",
+          "enforcement": "deterministic",
+          "text": "Every tracked non-doc file, interpreter in command position, OCaml library, and Brewfile tool must appear in context.json#chapters.rules.languages/data.",
+          "owner_class": true
+        },
+        {
+          "id": "zsh-grandfathered-only",
+          "severity": "major",
+          "scope": "stack",
+          "enforcement": "deterministic",
+          "text": "zsh is grandfathered solely for completions/_bp3 and test/completion.sh; never write zsh elsewhere.",
+          "owner_class": true
+        }
+      ],
+      "signoffs": [
+        {
+          "date": "2026-11-20",
+          "who": "owner",
+          "owner_words": "\"Approve as-is\" (approval of docs/quests/2026-11-19-constraints-context/)",
+          "signed": "the Languages block and the Surfaces table as written; zsh grandfathered for completions/_bp3"
+        },
+        {
+          "date": "2026-11-20",
+          "who": "owner",
+          "owner_words": "\"Add a `posix` word\" (asked whether base-system utilities need listing one by one)",
+          "signed": "posix in the bash libs line: POSIX and macOS base-system utilities"
+        },
+        {
+          "date": "2026-11-20",
+          "who": "owner",
+          "owner_words": "\"The file and its test\" (asked what zsh's grandfathering covers)",
+          "signed": "runs-in test/completion.sh on the zsh line: zsh runs there and nowhere else"
+        },
+        {
+          "date": "2026-11-23",
+          "who": "owner",
+          "owner_words": "\"okay, let's implement the first quest\" (approval of docs/quests/2026-11-23-fast-agy-induct/)",
+          "signed": "agy added to driven harness CLIs in Surfaces"
+        },
+        {
+          "date": "2026-11-23",
+          "who": "owner",
+          "owner_words": "\"Should Warden be its own top-level command — bp3 warden ... lock\" (red-ink Round 2 of docs/quests/2026-11-23-warden-v0/)",
+          "signed": "bp3 warden added to bp3 CLI in Surfaces"
+        },
+        {
+          "date": "2026-11-23",
+          "who": "owner",
+          "owner_words": "\"Top-level `bp3 release <quest>` AND `bp3 release --commit <sha>` (defaults to patch bump; sign off adding `bp3 release` to CONSTRAINTS.md)\" (framing of docs/quests/2026-11-23-quest-promote-release/)",
+          "signed": "bp3 release added to bp3 CLI in Surfaces"
+        },
+        {
+          "date": "2026-11-24",
+          "who": "owner",
+          "owner_words": "\"yep, lgtm, lets /quest both\" + \"i'm leaning towards 2, but i don't want to call the repos, i want bp3 install to do it\" + \"im leaning towards ticket\" (red-ink of docs/quests/2026-11-23-sqlite-control-plane/)",
+          "signed": "sqlite3 added to OCaml libs; bp3 db, bp3 repo, bp3 ticket added to bp3 CLI in Surfaces"
+        },
+        {
+          "date": "2026-11-24",
+          "who": "owner",
+          "owner_words": "\"Drop test/pi-discovery.mjs too — remove lang node from CONSTRAINTS.md completely\" + \"Signed now — remove lang node (and pi-coding-agent) + harness extensions row from CONSTRAINTS.md\" (red-ink of docs/quests/2026-11-23-codebase-diet/)",
+          "signed": "lang node (with @earendil-works/pi-coding-agent) and the harness extensions row (extensions/bp3-pi, workflow scripts) removed"
+        },
+        {
+          "date": "2026-11-25",
+          "who": "owner",
+          "owner_words": "\"Sign off adding .toml to CONSTRAINTS.md data ext (pure-OCaml parser, 0 new libs) + update Surfaces skills row\" (framing of docs/quests/2026-11-25-global-skills-and-backpack-toml/)",
+          "signed": ".toml added to data ext (pure-OCaml stdlib parser, zero new libs); Surfaces skills row updated for user-global core skills + repo-local dev skills"
+        },
+        {
+          "date": "2026-11-30",
+          "who": "owner",
+          "owner_words": "\"yep go with the rec\" (after /teach pitch for top-level bp3 map in docs/quests/2026-11-30-quest-maps/QUEST.md)",
+          "signed": "bp3 map added to bp3 CLI in Surfaces (pure OCaml src/map/, zero new libraries)"
+        },
+        {
+          "date": "2026-12-02",
+          "who": "owner",
+          "owner_words": "\"check now , and approved for  CONSTRAINTS.md -> context.json#chapters.rules\" (approval of docs/quests/2026-12-02-jsonify-md-files-and-dry-with-pipelines/)",
+          "signed": "Migrated CONSTRAINTS.md into unified root context.json#chapters.rules (exact signed stack and all 10 historical sign-off rows preserved verbatim; zero new languages, libraries, or top-level CLI surfaces)"
+        }
+      ]
+    },
+    "grading": {
+      "title": "Grading bp3",
+      "gate": {
+        "command": "./scripts/receipt",
+        "notes": "Run from the desk alone (runs make check-full, scripts/red-first, and the test/ line delta). Quote its exit code and all 4 receipt lines. A grade that ran only make check has not run the gate; never run bp3 skills install or dune concurrently with it."
+      },
+      "severity_policy": {
+        "needs_fix_on": ["critical", "major"],
+        "ship_with_followups_on": ["minor"],
+        "deterministic_first": "scripts/red-first proves changed tests fail on parent code (BASE_FAIL_HEAD_PASS). Do NOT hand-plant mutants per check in scratch copies; run one targeted adversarial probe on the single edge case the tests most likely miss.",
+        "docs_only_commits": "When red-first is n/a, verify the gate (make check-full, check-skills, check-retired-terms) and the node's acceptance criteria directly; do not demand regex-pinning of every prose sentence."
+      },
+      "rules": [
+        {
+          "id": "build-root",
+          "severity": "major",
+          "scope": "grade",
+          "enforcement": "grader",
+          "text": "Build with `dune build --root .` when you need the binary."
+        },
+        {
+          "id": "no-rm-rf-var",
+          "severity": "critical",
+          "scope": "code",
+          "enforcement": "grader",
+          "text": "Never `rm -rf` a path held in a variable."
+        },
+        {
+          "id": "completions-scratch",
+          "severity": "major",
+          "scope": "grade",
+          "enforcement": "grader",
+          "text": "Never run `bp3 init` or `bp3 skills install` unless `BP3_COMPLETIONS_DIR` points at a fresh scratch directory. Without it, they write the owner's global zsh completion."
+        },
+        {
+          "id": "metrics-scratch",
+          "severity": "major",
+          "scope": "grade",
+          "enforcement": "grader",
+          "text": "Never run `bp3 q <quest> metrics scrape` against a real quest. Use a scratch clone."
+        },
+        {
+          "id": "constraints-signoff",
+          "severity": "critical",
+          "scope": "stack",
+          "enforcement": "owner_signoff",
+          "text": "`context.json#chapters.rules` is the owner-signed stack. A commit adding a language, library, or surface outside it — or editing `context.json#chapters.rules` without a new dated owner-words entry in `signoffs[]` — is `needs_fix` (owner class).",
+          "owner_class": true
+        }
+      ]
+    },
+    "claims": {
+      "refresh_days": 90,
+      "dossier": "docs/dossiers/agent-harness-landscape.md",
+      "claims": [
+        {
+          "id": "orchestration.single-coordinator",
+          "topic": "orchestration",
+          "claim": "Teams that coordinate agents use one coordinator over workers in their own contexts, not a swarm of peers.",
+          "bp3_diff": "the induct conductor over one child per step",
+          "sources": [
+            {"label": "Gas Town", "url": "https://github.com/gastownhall/gastown"},
+            {"label": "Claude Code sub-agents", "url": "https://code.claude.com/docs/en/sub-agents"},
+            {"label": "Cognition", "url": "https://cognition.com/blog/devin-can-now-manage-devins"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "orchestration.context-firewalls",
+          "topic": "orchestration",
+          "claim": "Subagents earn their keep as context firewalls for search, test or review; role-play subagents failed.",
+          "sources": [
+            {"label": "HumanLayer", "url": "https://humanlayer.dev/blog/skill-issue-harness-engineering-for-coding-agents"},
+            {"label": "Replit", "url": "https://frontier.replit.com/automated-self-testing/"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "orchestration.one-writer",
+          "topic": "orchestration",
+          "claim": "Several writers on one feature is widely called an anti-pattern, because they make conflicting decisions.",
+          "bp3_diff": "one writer per node; parallel only across independent nodes",
+          "sources": [
+            {"label": "Cognition", "url": "https://cognition.com/blog/dont-build-multi-agents"},
+            {"label": "pi", "url": "https://www.mariozechner.at/posts/2025-11-30-pi-coding-agent/"},
+            {"label": "Anthropic multi-agent", "url": "https://www.anthropic.com/engineering/multi-agent-research-system"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "orchestration.deterministic-vs-judgment",
+          "topic": "orchestration",
+          "claim": "Exact work lives in deterministic scripts and judgment in the agent, and the two never mix.",
+          "sources": [
+            {"label": "firstmate VISION.md", "url": "https://github.com/kunchenguid/firstmate"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "storage.json-over-md",
+          "topic": "storage",
+          "claim": "Agents are less likely to inappropriately change or overwrite JSON files compared to Markdown files.",
+          "bp3_diff": "state is generated YAML and JSONL; operational and governance specs use typed JSON",
+          "sources": [
+            {"label": "Anthropic long-running harnesses", "url": "https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "storage.no-daemon",
+          "topic": "storage",
+          "claim": "Daemons that sync state draw complaints (Beads' daemon was syncing the wrong things).",
+          "bp3_diff": "no daemon",
+          "sources": [
+            {"label": "HN on ticket", "url": "https://news.ycombinator.com/item?id=46487580"},
+            {"label": "Beads", "url": "https://github.com/gastownhall/beads"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "scaling.worktree-isolation",
+          "topic": "scaling",
+          "claim": "A git worktree per agent or task is the mainstream isolation.",
+          "bp3_diff": "desks",
+          "sources": [
+            {"label": "Claude Code sub-agents", "url": "https://code.claude.com/docs/en/sub-agents"},
+            {"label": "worktrunk", "url": "https://github.com/max-sixty/worktrunk"},
+            {"label": "Gas Town", "url": "https://github.com/gastownhall/gastown"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "scaling.human-attention-cap",
+          "topic": "scaling",
+          "claim": "Human attention is the cap, not compute: people top out at about 3-6 sessions, limited by how fast they can review results.",
+          "sources": [
+            {"label": "HN setup thread", "url": "https://news.ycombinator.com/item?id=50366117"},
+            {"label": "Willison", "url": "https://simonwillison.net/2025/Oct/5/parallel-coding-agents/"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "interaction.owner-words-verbatim",
+          "topic": "interaction",
+          "claim": "The owner's words are kept verbatim, apart from the agent's spec, as acceptance.",
+          "bp3_diff": "owner quotes live in quest.json chapters.decisions[] and context.json#chapters.rules.signoffs[]",
+          "sources": [
+            {"label": "firstmate", "url": "https://github.com/kunchenguid/firstmate"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "learning.prune-rules",
+          "topic": "learning",
+          "claim": "Rules need pruning too, and any incidents are now an eval.",
+          "sources": [
+            {"label": "Claude Code team", "url": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification"},
+            {"label": "Anthropic code review", "url": "https://claude.dev/blog/solving-code-review-at-anthropic"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "learning.lint-not-prose",
+          "topic": "learning",
+          "claim": "Instruction files are weak levers for taste; what must hold goes in a deterministic lint, not prose.",
+          "bp3_diff": "context.json#chapters.rules + scripts/check-constraints + bp3 q check",
+          "sources": [
+            {"label": "Worley", "url": "https://www.lesswrong.com/posts/pcFSo5hEzzGTZEXEd"},
+            {"label": "tinygrad AGENTS.md", "url": "https://github.com/tinygrad/tinygrad/blob/master/AGENTS.md"}
+          ],
+          "checked": "2026-11-20"
+        },
+        {
+          "id": "canon.dry-knowledge",
+          "topic": "canon",
+          "claim": "DRY amplifies with agents (4x more code cloning): DRY the knowledge (plans, schemas), not every line.",
+          "sources": [
+            {"label": "GitClear", "url": "https://www.gitclear.com/ai_assistant_code_quality_2025_research"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "canon.goodhart-amplifies",
+          "topic": "canon",
+          "claim": "Goodhart's law amplifies: agents optimize the check literally, so authors cannot edit the tests that judge them.",
+          "sources": [
+            {"label": "METR reward hacking", "url": "https://metr.org/blog/2025-06-05-recent-reward-hacking/"},
+            {"label": "ImpossibleBench", "url": "https://arxiv.org/abs/2510.20270"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "review.separate-judge",
+          "topic": "review",
+          "claim": "Judges favor their own outputs, so the worker and the judge are separate.",
+          "bp3_diff": "a fresh cold grader per commit from verbatim brief",
+          "sources": [
+            {"label": "Panickssery et al.", "url": "https://arxiv.org/abs/2404.13076"},
+            {"label": "Anthropic harness design", "url": "https://www.anthropic.com/engineering/harness-design-long-running-apps"}
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "review.commit-bound-verdict",
+          "topic": "review",
+          "claim": "An approval covers one specific commit, and reviewers report only gaps affecting correctness.",
+          "bp3_diff": "E_COMMIT_MISMATCH binding with max_cycles: 10",
+          "sources": [
+            {"label": "Anthropic code review", "url": "https://claude.dev/blog/solving-code-review-at-anthropic"},
+            {"label": "Google review standard", "url": "https://google.github.io/eng-practices/review/reviewer/standard.html"}
+          ],
+          "checked": "2026-11-19"
+        }
+      ],
+      "lessons": [
+        {
+          "date": "2026-11-18",
+          "lesson": "make check took 170.40s because every test launched bp3 against a temp git repo; there was no unit layer. Measure before you plan.",
+          "record": "docs/quests/2026-11-18-test-pyramid/QUEST.md (Context)"
+        },
+        {
+          "date": "2026-11-18",
+          "lesson": "A check that cannot fail certifies nothing: vacuous assertions passed with a dead pid.",
+          "record": "docs/quests/2026-11-18-test-pyramid/QUEST.md (red-chair findings)"
+        },
+        {
+          "date": "2026-11-19",
+          "lesson": "tier.1's runner was bash 3.2 plus perl one-liners that nobody signed off on. It took six grading rounds on signal edge cases and was rewritten in OCaml (d6a711f). Write the stack down and lint it.",
+          "record": "docs/quests/2026-11-19-constraints-context/ICEBOX.md"
+        },
+        {
+          "date": "2026-11-19",
+          "lesson": "A census by file extension misses languages hiding in heredocs and -e strings: python and perl did not show up.",
+          "record": "docs/quests/2026-11-19-constraints-context/ICEBOX.md"
+        },
+        {
+          "date": "2026-11-19",
+          "lesson": "Grades were the slow loop, not gates: 25 grades, median about 11 min at 78k-198k tokens each, 16 of them re-grades, while make check ran in seconds.",
+          "record": "docs/quests/2026-11-19-fast-grader/QUEST.md (Context)"
+        },
+        {
+          "date": "2026-11-19",
+          "lesson": "Check the field before calling bp3 unique: 'nobody binds a verdict to a commit or caps rounds' was wrong, because Anthropic does both.",
+          "record": "docs/dossiers/agent-harness-landscape.md (Review loops)"
+        }
+      ]
+    }
+  }
+}

@@ -1,39 +1,148 @@
 #!/usr/bin/env bash
-# check-constraints (constraints-context rules.2, rules.4): the tracked
-# files against the ```constraints block in CONSTRAINTS.md, the
-# owner-signed stack. Fails, naming the file, on:
-#   - a file in an unlisted language (files entry, else extension, else
-#     shebang, `env -S` flags skipped)
-#   - an unlisted interpreter in command position, in bash files and the
-#     Makefile: line start, after | ; && || & $( ` ( and a case arm's
-#     pattern, past VAR=value words, reserved words (if then do ! { ...),
-#     wrappers (env exec command xargs nohup) and make's @ - + prefixes.
-#     Only shebang words run as interpreters anywhere; a lang may run
-#     where its line says runs-in (zsh: its completion test). Comments
-#     and strings closed on their line are skipped; no line is skipped
-#   - a declared library its language does not list: dune (libraries
-#     ...) and (pps ...), node imports and package.json deps, Brewfile
-# docs/ and *.md are prose, never code. Not caught, by design: a bash
-# tool with no Brewfile entry, `bash -c "..."` strings, node execSync,
-# dune (action (run ...)), nested Makefiles, interpreter names off the
-# fixed list. Those are the grader's.
+# check-constraints (constraints-context rules.2/rules.4, jsonify gov.1):
+# Check tracked files against the owner-signed stack in context.json#chapters.rules
+# (or legacy CONSTRAINTS.md ```constraints block in older host repos), and
+# structurally validate all 4 chapters of context.json when present (never
+# wall-clock failing on >90d claims).
 #   scripts/check-constraints     checks the git repo it runs in
-# Exit 0 ok, 1 on any FAIL, 2 when CONSTRAINTS.md has no block.
+# Exit 0 ok, 1 on any FAIL, 2 when neither context.json nor CONSTRAINTS.md exists.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-# shellcheck disable=SC2016  # backticks fence the block; nothing expands
-block=$({ sed -n '/^```constraints$/,/^```$/p' CONSTRAINTS.md 2>/dev/null || true; } | sed '1d;$d')
-[ -n "$block" ] || { echo "check-constraints: no constraints block in CONSTRAINTS.md" >&2; exit 2; }
-# the block as "key word lang" rows: ext .ml ocaml, lib yojson ocaml, ...
-rows=$(awk '{
-  lang = ($1 == "data") ? "data" : $2; key = ""
-  for (i = 1; i <= NF; i++) {
-    if ($i ~ /^(lang|data|ext|files|shebang|libs|runs-in)$/) { key = $i; continue }
-    if (key == "ext" || key == "files" || key == "shebang" || key == "runs-in") print key, $i, lang
-    if (key == "libs") print "lib", $i, lang
-  }
-}' <<< "$block")
-langs=$(awk '$1 == "lang" { print $2 }' <<< "$block")
+
+fails=0
+source_file=""
+rows=""
+langs=""
+
+if [ -f context.json ]; then
+  source_file="context.json"
+  if ! jq empty context.json >/dev/null 2>&1; then
+    echo "check-constraints: FAIL context.json: malformed JSON" >&2
+    exit 1
+  fi
+  expected_repo=""
+  if [ -f backpack.json ]; then
+    expected_repo=$(jq -r 'if (type == "object" and (.repo | type == "string")) then .repo else "" end' backpack.json 2>/dev/null || echo "")
+  fi
+  # Structural validation of all 4 chapters of context.json (never fails on claim age >90d).
+  # shellcheck disable=SC2016  # jq variables, not shell expansions
+  ctx_errs=$(jq -r --arg exp "$expected_repo" '
+    def non_empty_str: (type == "string") and (gsub("^[ \t\r\n]+|[ \t\r\n]+$"; "") | length > 0);
+    def valid_date: (type == "string") and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    def dup_items(arr): (arr | group_by(.) | map(select(length > 1) | .[0]));
+    if type != "object" then
+      ["root must be a JSON object"]
+    else
+      [
+        (if .version != 1 then "version must be integer 1" else empty end),
+        (if has("lifecycle") or has("lifecycle_note") then "lifecycle must live in backpack.json, not context.json" else empty end),
+        (if (.repo | non_empty_str) | not then "repo must be a non-empty string"
+         elif ($exp != "" and .repo != $exp) then "context.repo (\(.repo)) does not match backpack.json repo (\($exp))"
+         else empty end),
+        (if (.summary | non_empty_str) | not then "summary must be a non-empty string" else empty end),
+        (if (.chapters | type) != "object" then "chapters must be an object"
+         else
+           (if (.chapters.terms | type) != "object" or (.chapters.terms.terms | type) != "array" or (.chapters.terms.terms | length) == 0 then
+              "chapters.terms.terms must be a non-empty array"
+            else
+              (dup_items([.chapters.terms.terms[] | select(type == "object" and (.name | non_empty_str)) | .name])[] | "duplicate term name: \(.)")
+            end),
+           (if (.chapters.rules | type) != "object" then
+              "chapters.rules must be an object"
+            else
+              (if (.chapters.rules.languages | type) != "array" or (.chapters.rules.languages | length) == 0 then
+                 "chapters.rules.languages must be a non-empty array"
+               else empty end),
+              (if (.chapters.rules.signoffs | type) != "array" or (.chapters.rules.signoffs | length) == 0 then
+                 "chapters.rules.signoffs must be a non-empty array"
+               else
+                 (.chapters.rules.signoffs | to_entries[] |
+                   if (.value | type) != "object" then "chapters.rules.signoffs[\(.key)] must be an object"
+                   else
+                     (if (.value.date | valid_date) | not then "chapters.rules.signoffs[\(.key)].date must be YYYY-MM-DD" else empty end),
+                     (if (.value.who | non_empty_str) | not then "chapters.rules.signoffs[\(.key)].who must be non-empty" else empty end),
+                     (if (.value.owner_words | non_empty_str) | not then "chapters.rules.signoffs[\(.key)].owner_words must be non-empty" else empty end),
+                     (if (.value.signed | non_empty_str) | not then "chapters.rules.signoffs[\(.key)].signed must be non-empty" else empty end)
+                   end)
+               end),
+              (if (.chapters.rules | has("rules")) and (.chapters.rules.rules != null) then
+                 if (.chapters.rules.rules | type) != "array" then "chapters.rules.rules must be an array"
+                 else (dup_items([.chapters.rules.rules[] | select(type == "object" and (.id | non_empty_str)) | .id])[] | "duplicate rules id: \(.)")
+                 end
+               else empty end)
+            end),
+           (if (.chapters | has("grading")) and (.chapters.grading != null) then
+              if (.chapters.grading | type) != "object" then "chapters.grading must be an object"
+              else
+                (if (.chapters.grading.gate | type) != "object" or ((.chapters.grading.gate.command | non_empty_str) | not) then
+                   "chapters.grading.gate.command must be a non-empty string"
+                 else empty end),
+                (if (.chapters.grading.rules | type) != "array" or (.chapters.grading.rules | length) == 0 then
+                   "chapters.grading.rules must be a non-empty array"
+                 else
+                   (dup_items([.chapters.grading.rules[] | select(type == "object" and (.id | non_empty_str)) | .id])[] | "duplicate grading rule id: \(.)")
+                 end)
+              end
+            else empty end),
+           (if (.chapters | has("claims")) and (.chapters.claims != null) then
+              if (.chapters.claims | type) != "object" then "chapters.claims must be an object"
+              else
+                (if (.chapters.claims.claims | type) != "array" then "chapters.claims.claims must be an array"
+                 else
+                   (.chapters.claims.claims | to_entries[] |
+                     if (.value | type) != "object" then "chapters.claims.claims[\(.key)] must be an object"
+                     else
+                       (if (.value.id | non_empty_str) | not then "chapters.claims.claims[\(.key)].id must be non-empty" else empty end),
+                       (if (.value.checked | valid_date) | not then "chapters.claims.claims[\(.key)].checked must be YYYY-MM-DD" else empty end),
+                       (if (.value.sources | type) != "array" or (.value.sources | length) == 0 then "chapters.claims.claims[\(.key)].sources must be a non-empty array" else empty end)
+                     end),
+                   (dup_items([.chapters.claims.claims[] | select(type == "object" and (.id | non_empty_str)) | .id])[] | "duplicate claim id: \(.)")
+                 end)
+              end
+            else empty end)
+         end)
+      ]
+    end | .[]
+  ' context.json)
+  if [ -n "$ctx_errs" ]; then
+    while IFS= read -r ce; do
+      echo "check-constraints: FAIL context.json: $ce"
+      fails=$((fails + 1))
+    done <<< "$ctx_errs"
+    exit 1
+  fi
+  # shellcheck disable=SC2016  # jq variables, not shell expansions
+  rows=$(jq -r '
+    (.chapters.rules.languages[]? |
+      .name as $l |
+      ((.ext // [])[] | "ext \(.) \($l)"),
+      ((.files // [])[] | "files \(.) \($l)"),
+      ((.shebang // [])[] | "shebang \(.) \($l)"),
+      ((.runs_in // [])[] | "runs-in \(.) \($l)"),
+      ((.libs // [])[] | "lib \(.) \($l)")),
+    ((.chapters.rules.data.ext // [])[] | "ext \(.) data"),
+    ((.chapters.rules.data.files // [])[] | "files \(.) data")
+  ' context.json)
+  langs=$(jq -r '.chapters.rules.languages[]?.name' context.json)
+elif [ -f CONSTRAINTS.md ]; then
+  source_file="CONSTRAINTS.md"
+  # shellcheck disable=SC2016  # backticks fence the block; nothing expands
+  block=$({ sed -n '/^```constraints$/,/^```$/p' CONSTRAINTS.md 2>/dev/null || true; } | sed '1d;$d')
+  [ -n "$block" ] || { echo "check-constraints: no constraints block in CONSTRAINTS.md" >&2; exit 2; }
+  rows=$(awk '{
+    lang = ($1 == "data") ? "data" : $2; key = ""
+    for (i = 1; i <= NF; i++) {
+      if ($i ~ /^(lang|data|ext|files|shebang|libs|runs-in)$/) { key = $i; continue }
+      if (key == "ext" || key == "files" || key == "shebang" || key == "runs-in") print key, $i, lang
+      if (key == "libs") print "lib", $i, lang
+    }
+  }' <<< "$block")
+  langs=$(awk '$1 == "lang" { print $2 }' <<< "$block")
+else
+  echo "check-constraints: no context.json or CONSTRAINTS.md found" >&2
+  exit 2
+fi
+
 libs() { awk -v l="$1" '$1 == "lib" && $3 == l { print $2 }' <<< "$rows"; }
 libs_ocaml=$(libs ocaml) libs_node=$(libs node) libs_bash=$(libs bash)
 lib_ok() { # lang name: a libs word matches it exactly or as a glob (node:*)
@@ -45,8 +154,7 @@ lib_ok() { # lang name: a libs word matches it exactly or as a glob (node:*)
   done <<< "$list"
   return 1
 }
-fails=0
-fail() { echo "check-constraints: FAIL $1: $2 not in CONSTRAINTS.md"; fails=$((fails + 1)); }
+fail() { echo "check-constraints: FAIL $1: $2 not in $source_file"; fails=$((fails + 1)); }
 # tracked code; docs/ and *.md are prose. A path that is not a file on
 # disk (deleted and unstaged, a symlink to a directory) is skipped.
 files=$(git -c core.quotePath=false ls-files | grep -v -E '^docs/|\.md$' | while IFS= read -r f; do if [ -f "$f" ]; then echo "$f"; fi; done)
@@ -75,9 +183,7 @@ while IFS=$'\t' read -r lang f; do
   if [ "$f" = Makefile ]; then shells+=("$f"); fi
 done <<< "$(grep -v '^?' <<< "$langmap" || true)"
 # interpreters in command position. Every line is read on its own and no
-# line is ever skipped (owner, 2026-11-20: "Never skip a line"): a line
-# inside a heredoc or a multi-line string is read as code, which can cry
-# wolf but never goes blind. A scan that cannot read a file fails.
+# line is ever skipped (owner, 2026-11-20: "Never skip a line").
 allowed=$(awk '$1 == "shebang" { print $2 }' <<< "$rows" | tr '\n' ' ')
 runs_in=$(awk '$1 == "runs-in" { print $2 ":" $3 }' <<< "$rows" | tr '\n' ' ')
 known="python python2 python3 perl ruby php lua tclsh osascript Rscript deno bun fish zsh node bash sh ocaml"

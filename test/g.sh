@@ -705,6 +705,32 @@ echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths |
 # --allow-protected bypasses E_PROTECTED_FILE explicitly:
 out=$(q kinds-demo n kc e handoff --commit "$PROT_SHA" --allow-protected --reason "intentional rule update")
 echo "$out" | jq -e '.ok == true and .state == "handed_off"' >/dev/null || fail "allow-protected handoff: $out"
+# gov.1: section-level E_PROTECTED_FILE on context.json (chapters.terms/claims writable; chapters.rules/grading locked)
+cat > context.json <<'JSON'
+{"version":1,"repo":"g-fx","summary":"fx","chapters":{"terms":{"terms":[{"name":"q","definition":"d1"}]},"rules":{"languages":[{"name":"bash","libs":["posix"]}],"data":{"ext":[".json"],"files":[]},"surfaces":{"bp3_cli":["bp3 q"],"skills":"md","driven_harnesses":["agy"],"forbidden_without_signoff":[]},"rules":[],"signoffs":[{"date":"2026-12-02","who":"owner","owner_words":"ok","signed":"init"}]},"grading":{"title":"G","gate":{"command":"make check","notes":""},"severity_policy":{"needs_fix_on":["critical"],"ship_with_followups_on":["minor"]},"rules":[{"id":"r1","severity":"major","scope":"grade","enforcement":"grader","text":"t1"}]},"claims":{"refresh_days":90,"dossier":"","claims":[{"id":"c1","topic":"t","claim":"c","sources":[{"label":"s","url":"https://x"}],"checked":"2026-12-01"}],"lessons":[]}}}
+JSON
+git add context.json && git commit -qm "add context.json"
+q kinds-demo c kctx1 --kind direct >/dev/null
+q kinds-demo c kctx2 --kind direct >/dev/null
+jq '.chapters.terms.terms[0].definition = "d2" | .chapters.claims.claims[0].checked = "2026-12-02"' context.json > "$work/ctx.tmp" && mv "$work/ctx.tmp" context.json
+git add context.json && git commit -qm "edit terms and claims in context.json"
+C_CTX_OK=$(git rev-parse HEAD)
+out=$(q kinds-demo n kctx1 e handoff --commit "$C_CTX_OK" --reason "terms + claims update")
+echo "$out" | jq -e '.ok == true and .state == "landed"' >/dev/null || fail "context.json terms/claims edit refused: $out"
+jq '.chapters.rules.languages[0].libs += ["python3"]' context.json > "$work/ctx.tmp" && mv "$work/ctx.tmp" context.json
+git add context.json && git commit -qm "sneak lib into chapters.rules"
+C_CTX_RULES=$(git rev-parse HEAD)
+if out=$(q kinds-demo n kctx2 e handoff --commit "$C_CTX_RULES" --reason "sneak rules" 2>&1); then fail "context.json chapters.rules edit accepted"; fi
+echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("context.json#chapters.rules") != null)' >/dev/null || fail "context.json rules code: $out"
+git reset -q --hard HEAD~1
+jq '.chapters.grading.rules[0].text = "weaken gate"' context.json > "$work/ctx.tmp" && mv "$work/ctx.tmp" context.json
+git add context.json && git commit -qm "sneak edit into chapters.grading"
+C_CTX_GRADE=$(git rev-parse HEAD)
+if out=$(q kinds-demo n kctx2 e handoff --commit "$C_CTX_GRADE" --reason "sneak grading" 2>&1); then fail "context.json chapters.grading edit accepted"; fi
+echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("context.json#chapters.grading") != null)' >/dev/null || fail "context.json grading code: $out"
+out=$(q kinds-demo n kctx2 e handoff --commit "$C_CTX_GRADE" --allow-protected --reason "owner approved grading")
+echo "$out" | jq -e '.ok == true and .state == "landed"' >/dev/null || fail "context.json allow-protected: $out"
+git rm -qf context.json && git commit -qm "clean context.json fixture"
 # Direct kind auto-lands on handoff without AI grade:
 echo direct-work > direct-w.txt && git add direct-w.txt && git commit -qm "direct work"
 DIR_SHA=$(git rev-parse HEAD)

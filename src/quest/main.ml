@@ -512,10 +512,19 @@ let do_update quest node edge fl id =
                     "Research/Explore edits to quest.json may only modify non-self todo node entries; pass --allow-protected if intentional." 1)
        | Code | Direct | Human_gate | Human_actor ->
            let bad_prot = protected_violations ~quest ~node ~allow_protected:fl.allow_protected touched in
-           if bad_prot <> [] then
+           let bad_ctx =
+             if (not fl.allow_protected) && List.mem Layout.repo_context_file touched then
+               (match Governance.context_diff_violations
+                  ~before_json:(git_show (full ^ "^") Layout.repo_context_file)
+                  ~after_json:(git_show full Layout.repo_context_file) with
+                | Ok () -> []
+                | Error paths -> paths)
+             else [] in
+           let all_bad = bad_prot @ bad_ctx in
+           if all_bad <> [] then
              err Names.e_protected_file
                (`Assoc [("commit", json_str full);
-                        ("paths", `List (List.map json_str bad_prot))])
+                        ("paths", `List (List.map json_str all_bad))])
                "Commit edits protected file(s); pass --allow-protected if intentional." 1);
       let outcome_opt =
         if s.node_kind = Explore then

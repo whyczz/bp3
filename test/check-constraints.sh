@@ -107,7 +107,7 @@ want tomlok 0 'check-constraints: ok (4 languages, 13 files)'
 plant noblock;   printf '# no block here\n' > "$work/noblock/CONSTRAINTS.md"
 want noblock 2 'check-constraints: no constraints block in CONSTRAINTS.md'
 plant nofile;    rm "$work/nofile/CONSTRAINTS.md"
-want nofile 2 'check-constraints: no constraints block in CONSTRAINTS.md'
+want nofile 2 'check-constraints: no context.json or CONSTRAINTS.md found'
 # rules.4: command positions past reserved words, wrappers and make prefixes
 plant ifthen;    printf 'if python3 x; then :; fi\n' >> "$work/ifthen/scripts/tool"
 want ifthen 1 'check-constraints: FAIL scripts/tool:5: interpreter python3 not in CONSTRAINTS.md'
@@ -195,6 +195,61 @@ checks=$((checks + 2))
 # deleting one library from the block names its use
 plant dropped;   sed 's/ libs unix yojson$/ libs unix/' "$clean/CONSTRAINTS.md" > "$work/dropped/CONSTRAINTS.md"
 want dropped 1 'check-constraints: FAIL src/dune: library yojson (ocaml) not in CONSTRAINTS.md'
+# gov.1: context.json Repo Book mode (valid stack + 4-chapter validation + no wall-clock CI time-bomb)
+ctx_base="$work/ctx_clean"
+cp -R "$clean" "$ctx_base"
+rm -f "$ctx_base/CONSTRAINTS.md"
+printf '{"version":1,"repo":"ctx-fx","lifecycle":"alpha"}\n' > "$ctx_base/backpack.json"
+cat > "$ctx_base/context.json" <<'EOF'
+{
+  "version": 1,
+  "repo": "ctx-fx",
+  "summary": "Fixture repo book",
+  "chapters": {
+    "terms": {"terms": [{"name": "quest", "definition": "DAG"}]},
+    "rules": {
+      "languages": [
+        {"name": "ocaml", "ext": [".ml"], "files": ["dune"], "shebang": [], "runs_in": [], "libs": ["unix", "yojson"]},
+        {"name": "bash", "ext": [".sh"], "files": [], "shebang": ["bash", "sh"], "runs_in": [], "libs": ["git", "jq"]},
+        {"name": "node", "ext": [".mjs"], "files": [], "shebang": ["node"], "runs_in": [], "libs": ["node:*", "@scope/pkg"]},
+        {"name": "zsh", "ext": [], "files": ["completions/_x"], "shebang": [], "runs_in": ["scripts/zt"], "libs": []}
+      ],
+      "data": {"ext": [".md", ".json", ".txt"], "files": ["Brewfile", "Makefile"]},
+      "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+      "rules": [{"id": "r1", "severity": "critical", "scope": "stack", "enforcement": "owner_signoff", "text": "Sign off"}],
+      "signoffs": [{"date": "2026-12-02", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+    },
+    "grading": {
+      "title": "Grade",
+      "gate": {"command": "./scripts/receipt", "notes": "run"},
+      "severity_policy": {"needs_fix_on": ["critical", "major"], "ship_with_followups_on": ["minor"]},
+      "rules": [{"id": "g1", "severity": "major", "scope": "grade", "enforcement": "grader", "text": "Check"}]
+    },
+    "claims": {
+      "refresh_days": 90,
+      "dossier": "docs/dossiers/x.md",
+      "claims": [{"id": "c1", "topic": "storage", "claim": "Old claim >90d passes lint", "sources": [{"label": "S", "url": "https://x"}], "checked": "2020-01-01"}],
+      "lessons": []
+    }
+  }
+}
+EOF
+(cd "$ctx_base" && git add -A)
+[ "$(run "$ctx_base")" = 0 ] || fail "ctx_clean failed: $(cat "$ctx_base.out")"
+checks=$((checks + 1))
+plant_ctx() { rm -rf "${work:?}/$1"; cp -R "$ctx_base" "$work/$1"; }
+plant_ctx ctx_py;       mkdir -p "$work/ctx_py/tools" && printf 'x=1\n' > "$work/ctx_py/tools/x.py"
+want ctx_py 1 'check-constraints: FAIL tools/x.py: language .py not in context.json'
+plant_ctx ctx_nosign;   jq '.chapters.rules.signoffs = []' "$ctx_base/context.json" > "$work/ctx_nosign/context.json"
+want ctx_nosign 1 'check-constraints: FAIL context.json: chapters.rules.signoffs must be a non-empty array'
+plant_ctx ctx_badrepo;  jq '.repo = "wrong"' "$ctx_base/context.json" > "$work/ctx_badrepo/context.json"
+want ctx_badrepo 1 'check-constraints: FAIL context.json: context.repo (wrong) does not match backpack.json repo (ctx-fx)'
+plant_ctx ctx_baddate;  jq '.chapters.claims.claims[0].checked = "bad-date"' "$ctx_base/context.json" > "$work/ctx_baddate/context.json"
+want ctx_baddate 1 'check-constraints: FAIL context.json: chapters.claims.claims[0].checked must be YYYY-MM-DD'
+plant_ctx ctx_dupclaim; jq '.chapters.claims.claims += [.chapters.claims.claims[0]]' "$ctx_base/context.json" > "$work/ctx_dupclaim/context.json"
+want ctx_dupclaim 1 'check-constraints: FAIL context.json: duplicate claim id: c1'
+plant_ctx ctx_badgrade; jq '.chapters.grading.rules = []' "$ctx_base/context.json" > "$work/ctx_badgrade/context.json"
+want ctx_badgrade 1 'check-constraints: FAIL context.json: chapters.grading.rules must be a non-empty array'
 # the real repo passes its own lint
 (cd "$root" && "$lint") > "$work/repo.out" 2>&1 || fail "the repo fails its own lint: $(cat "$work/repo.out")"
 checks=$((checks + 1))
