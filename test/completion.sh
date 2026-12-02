@@ -136,6 +136,12 @@ out=$(_bp3_candidates q toy-drive scratchpad read --format "")
 has "$out" json; has "$out" md
 out=$(_bp3_candidates q toy-drive scratchpad add "--")
 has "$out" --body; has "$out" --json; has "$out" --key; has "$out" --refs
+out=$(_bp3_candidates "")
+has "$out" init-repo
+out=$(_bp3_candidates init-repo "--")
+has "$out" --lifecycle; has "$out" --lifecycle-note
+out=$(_bp3_candidates init-repo --lifecycle "")
+for lc in alpha beta prod; do has "$out" "$lc"; done
 
 # --- zsh traces (same candidate logic) ---
 if command -v zsh >/dev/null 2>&1; then
@@ -158,7 +164,11 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q toy-drive r parser-fix "--f")
   has "$out" --format; has "$out" --fast
   out=$(zcand "")
-  has "$out" map; has "$out" db; has "$out" repo; has "$out" ticket
+  has "$out" map; has "$out" db; has "$out" repo; has "$out" ticket; has "$out" init-repo
+  out=$(zcand init-repo "--")
+  has "$out" --lifecycle; has "$out" --lifecycle-note
+  out=$(zcand init-repo --lifecycle "")
+  for lc in alpha beta prod; do has "$out" "$lc"; done
   out=$(zcand map "")
   for v in list ls r read diagram check wave; do has "$out" "$v"; done
   out=$(zcand ticket "")

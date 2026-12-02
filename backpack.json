@@ -1,6 +1,8 @@
 {
   "version": 1,
   "repo": "bp3",
+  "lifecycle": "alpha",
+  "lifecycle_note": "Wright Brothers phase — free renames, hard rewrites, breaking changes ride minor.",
   "grade": { "gate": "make check-full" },
   "warden": { "grade_wall_s": 600 },
   "release": { "target": "master" }

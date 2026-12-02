@@ -101,6 +101,8 @@ let flag_depends_on = "--depends-on"
 let flag_format = "--format"
 let flag_desk = "--desk"
 let flag_mode = "--mode"
+let flag_lifecycle = "--lifecycle"
+let flag_lifecycle_note = "--lifecycle-note"
 
 (* ---------- error codes ---------- *)
 let e_usage = "E_USAGE"

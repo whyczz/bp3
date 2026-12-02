@@ -81,7 +81,7 @@ assert jq -e '.ok == true and ([.repos[].name] | index("esc3") != null)' <<< "$l
 
 app4="$work/app4"
 mk_repo "$app4"
-(cd "$app4" && BP3_ROOT="$app4" "$BP3_Q_BIN" init-repo >/dev/null)
+(cd "$app4" && BP3_ROOT="$app4" "$BP3_Q_BIN" init-repo --lifecycle alpha >/dev/null)
 list_json2=$("$repo/bin/bp3" repo list)
 assert jq -e '([.repos[].name] | index("app4") != null)' <<< "$list_json2" >/dev/null
 

@@ -76,7 +76,7 @@ echo "$out" | grep -q "^check-full: rc=1 boom$" || { echo "FAIL: gate fail line:
 n=$((n + 1))
 
 # Case E (manifest.1): grade.gate in backpack.json used when BP3_RECEIPT_GATE unset; env overrides manifest
-printf '{"version":1,"repo":"fx","grade":{"gate":"echo backpack-gate"}}\n' > "$fx/backpack.json"
+printf '{"version":1,"repo":"fx","lifecycle":"alpha","grade":{"gate":"echo backpack-gate"}}\n' > "$fx/backpack.json"
 printf 'v4\n' > "$fx/app.txt"
 printf '#!/usr/bin/env bash\nset -e\ngrep -q v4 app.txt\n' > "$fx/test/app.sh"
 chmod +x "$fx/test/app.sh"

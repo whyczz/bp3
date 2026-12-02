@@ -54,19 +54,27 @@ echo base > a.txt; git add .; git commit -qm base
 export PATH="$work/prefix/bin:$PATH"
 ver=$(bp3 --version) || fail "bp3 --version: $ver"
 [ "$ver" = "$version" ] || fail "bp3 --version mismatch: $ver != $version"
-out=$(bp3 init-repo) || fail "init-repo: $out"
-echo "$out" | jq -e '.ok == true and .manifest == "backpack.json" and .manifest_created == true' >/dev/null || fail "init-repo verdict: $out"
+# core.1: init-repo requires explicit --lifecycle when creating backpack.json (zero defaults)
+rc=0; no_lc_out=$(bp3 init-repo 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "init-repo without --lifecycle expected rc=2, got $rc: $no_lc_out"
+echo "$no_lc_out" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "no-lifecycle code: $no_lc_out"
+[ ! -e backpack.json ] || fail "init-repo created backpack.json despite missing --lifecycle"
+out=$(bp3 init-repo --lifecycle alpha --lifecycle-note "dogfood alpha") || fail "init-repo: $out"
+echo "$out" | jq -e '.ok == true and .manifest == "backpack.json" and .manifest_created == true and .lifecycle == "alpha"' >/dev/null || fail "init-repo verdict: $out"
 [ -f backpack.json ] || fail "backpack.json not scaffolded"
-jq -e '.version == 1 and .repo == "esc3"' backpack.json >/dev/null || fail "backpack.json contents: $(cat backpack.json)"
+jq -e '.version == 1 and .repo == "esc3" and .lifecycle == "alpha" and .lifecycle_note == "dogfood alpha"' backpack.json >/dev/null || fail "backpack.json contents: $(cat backpack.json)"
 [ -f plans/default.yaml ] && [ -f plans/direct.yaml ] || fail "plans not scaffolded"
-# manifest.1: second init-repo preserves user edits to backpack.json byte-for-byte
-printf '{"version":1,"repo":"esc3","warden":{"grade_wall_s":600}}\n' > backpack.json
+# manifest.1 + core.1: second init-repo (without --lifecycle) preserves valid backpack.json byte-for-byte
+printf '{"version":1,"repo":"esc3","lifecycle":"beta","warden":{"grade_wall_s":600}}\n' > backpack.json
 cp backpack.json "$work/backpack.want"
 out2=$(bp3 init-repo) || fail "init-repo 2nd run: $out2"
-echo "$out2" | jq -e '.ok == true and .manifest_created == false' >/dev/null || fail "init-repo 2nd verdict: $out2"
+echo "$out2" | jq -e '.ok == true and .manifest_created == false and .lifecycle == "beta"' >/dev/null || fail "init-repo 2nd verdict: $out2"
 cmp -s backpack.json "$work/backpack.want" || fail "init-repo modified backpack.json"
-# malformed existing backpack.json refuses E_INVALID_CONFIG before touching plans/
-printf '{"version":99}\n' > backpack.json
+# malformed existing backpack.json (including missing lifecycle) refuses E_INVALID_CONFIG before touching plans/
+printf '{"version":1,"repo":"esc3"}\n' > backpack.json
+if bad_out=$(bp3 init-repo 2>&1); then fail "init-repo accepted backpack.json missing lifecycle"; fi
+echo "$bad_out" | jq -e '.ok == false and .error.code == "E_INVALID_CONFIG"' >/dev/null || fail "missing lifecycle manifest code: $bad_out"
+printf '{"version":99,"repo":"esc3","lifecycle":"alpha"}\n' > backpack.json
 if bad_out=$(bp3 init-repo 2>&1); then fail "init-repo accepted malformed backpack.json"; fi
 echo "$bad_out" | jq -e '.ok == false and .error.code == "E_INVALID_CONFIG"' >/dev/null || fail "bad manifest code: $bad_out"
 cp "$work/backpack.want" backpack.json

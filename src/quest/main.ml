@@ -1218,7 +1218,7 @@ let repo_config_warnings () =
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
 let usage_text =
-  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info [--format json|table] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
+  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info [--format json|table] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
 
 let drain_stdin_if_piped () =
   if not (try Unix.isatty Unix.stdin with _ -> false) then
@@ -1366,52 +1366,96 @@ let run_q argv =
        | _ -> usage "node door verbs are c, r, u, d")
   | _ -> usage "expected: bp3 q c|r|d ... or bp3 q <quest> c|r|u|d ... (see bp3 q -h)"
 
-let do_init_repo () =
-  Gitx.resolve_git_root ();
-  let r = current_root () in
-  let manifest_path = Filename.concat r Layout.manifest_file in
-  let manifest_exists = Sys.file_exists manifest_path in
-  if manifest_exists then
-    (match Backpack.load_opt r with
-     | Ok (Some _) | Ok None -> ()
-     | Error detail ->
-         err Names.e_invalid_config
-           (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
-           ("Existing " ^ Layout.manifest_file ^ " is invalid: " ^ detail) 1);
-  let plans = [("plans/default.yaml", "goal_type: default\nmax_cycles: 10\ngrade:\n  required: true\nland: auto\n");
-               ("plans/direct.yaml", "goal_type: direct\nmax_cycles: 0\ngrade:\n  required: false\nland: auto\n")] in
-  (try Unix.mkdir (Filename.concat r "plans") 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  List.iter (fun (rel, content) ->
-    let path = Filename.concat r rel in
-    if Sys.file_exists path then begin
-      let existing = let ic = open_in_bin path in
-        let s = really_input_string ic (in_channel_length ic) in close_in ic; s in
-      if existing <> content then
-        err Names.e_exists (`Assoc [("plan", json_str rel)])
-          "Plan already exists with different content; refusing to overwrite." 1
-    end else begin
-      let oc = open_out_bin path in output_string oc content; close_out oc
-    end) plans;
-  let manifest_created =
-    if manifest_exists then false
-    else begin
-      let repo_slug = Layout.sanitize_repo_slug (Filename.basename (Worktree.main_root ())) in
-      let target_br =
-        if ref_tip "refs/heads/master" <> None then "master"
-        else if ref_tip "refs/heads/main" <> None then "main"
-        else "master" in
-      let oc = open_out_bin manifest_path in
-      Fun.protect ~finally:(fun () -> close_out oc)
-        (fun () -> output_string oc (Backpack.render_default ~repo:repo_slug ~target:target_br));
-      true
-    end in
-  if Repo_store.is_git_repo r then
-    (try ignore (Repo_store.add ~path:r ())
-     with Db.Error (code, json) -> raise (Verdict (code, json)));
-  print_verdict ~fmt:"json" (`Assoc [("ok", `Bool true);
-    ("manifest", json_str Layout.manifest_file);
-    ("manifest_created", `Bool manifest_created);
-    ("plans", `List (List.map (fun (p, _) -> json_str p) plans))]); 0
+let help_init_repo =
+  "bp3 init-repo - scaffold backpack.json & plans/ and register repo:\n\
+   \  bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>]\n\
+   Explicit --lifecycle is required when creating backpack.json (zero silent defaults).\n\
+   Re-running in a repo with a valid backpack.json is idempotent and preserves it byte-for-byte.\n"
+
+let parse_init_repo_flags args =
+  let rec go lc note = function
+    | [] -> (lc, note)
+    | ("--lifecycle") :: v :: rest ->
+        if lc <> None then usage "duplicate flag --lifecycle";
+        (match Backpack.lifecycle_of_string v with
+         | Some parsed -> go (Some parsed) note rest
+         | None -> usage ("invalid --lifecycle: " ^ v ^ " (expected alpha|beta|prod)"))
+    | "--lifecycle" :: [] -> usage "--lifecycle requires alpha|beta|prod"
+    | "--lifecycle-note" :: v :: rest ->
+        if note <> None then usage "duplicate flag --lifecycle-note";
+        if String.trim v = "" then usage "--lifecycle-note must be non-empty";
+        go lc (Some v) rest
+    | "--lifecycle-note" :: [] -> usage "--lifecycle-note requires a value"
+    | a :: _ -> usage ("unknown argument for init-repo: " ^ a) in
+  go None None args
+
+let do_init_repo args =
+  match args with
+  | h :: _ when is_help h -> print_string help_init_repo; 0
+  | _ ->
+      let (flag_lc, flag_note) = parse_init_repo_flags args in
+      Gitx.resolve_git_root ();
+      let r = current_root () in
+      let manifest_path = Filename.concat r Layout.manifest_file in
+      let manifest_exists = Sys.file_exists manifest_path in
+      let existing_lc =
+        if manifest_exists then
+          match Backpack.load_opt r with
+          | Ok (Some cfg) -> Some cfg.Backpack.lifecycle
+          | Ok None -> None
+          | Error detail ->
+              err Names.e_invalid_config
+                (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
+                ("Existing " ^ Layout.manifest_file ^ " is invalid: " ^ detail) 1
+        else None in
+      let lc_for_create =
+        if manifest_exists then None
+        else
+          match flag_lc with
+          | Some lc -> Some lc
+          | None ->
+              usage ("--lifecycle alpha|beta|prod is required when creating " ^ Layout.manifest_file) in
+      let plans = [("plans/default.yaml", "goal_type: default\nmax_cycles: 10\ngrade:\n  required: true\nland: auto\n");
+                   ("plans/direct.yaml", "goal_type: direct\nmax_cycles: 0\ngrade:\n  required: false\nland: auto\n")] in
+      (try Unix.mkdir (Filename.concat r "plans") 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+      List.iter (fun (rel, content) ->
+        let path = Filename.concat r rel in
+        if Sys.file_exists path then begin
+          let existing = let ic = open_in_bin path in
+            let s = really_input_string ic (in_channel_length ic) in close_in ic; s in
+          if existing <> content then
+            err Names.e_exists (`Assoc [("plan", json_str rel)])
+              "Plan already exists with different content; refusing to overwrite." 1
+        end else begin
+          let oc = open_out_bin path in output_string oc content; close_out oc
+        end) plans;
+      let (manifest_created, effective_lc) =
+        if manifest_exists then (false, existing_lc)
+        else begin
+          let lc = Option.get lc_for_create in
+          let repo_slug = Layout.sanitize_repo_slug (Filename.basename (Worktree.main_root ())) in
+          let target_br =
+            if ref_tip "refs/heads/master" <> None then "master"
+            else if ref_tip "refs/heads/main" <> None then "main"
+            else "master" in
+          let oc = open_out_bin manifest_path in
+          Fun.protect ~finally:(fun () -> close_out oc)
+            (fun () ->
+               output_string oc
+                 (Backpack.render_default ~repo:repo_slug ~target:target_br ~lifecycle:lc ?lifecycle_note:flag_note ()));
+          (true, Some lc)
+        end in
+      if Repo_store.is_git_repo r then
+        (try ignore (Repo_store.add ~path:r ())
+         with Db.Error (code, json) -> raise (Verdict (code, json)));
+      let lc_json = match effective_lc with
+        | Some lc -> json_str (Backpack.lifecycle_to_string lc)
+        | None -> `Null in
+      print_verdict ~fmt:"json" (`Assoc [("ok", `Bool true);
+        ("manifest", json_str Layout.manifest_file);
+        ("manifest_created", `Bool manifest_created);
+        ("lifecycle", lc_json);
+        ("plans", `List (List.map (fun (p, _) -> json_str p) plans))]); 0
 
 let run argv =
   let id = identity () in
@@ -1446,7 +1490,7 @@ let run argv =
   | "worktree" :: rest ->
       Gitx.resolve_git_root ();
       print_verdict ~fmt:"json" (Worktree.run rest); 0
-  | "init-repo" :: _ -> do_init_repo ()
+  | "init-repo" :: rest -> do_init_repo rest
   | _ ->
       prerr_endline usage_text; 2
 

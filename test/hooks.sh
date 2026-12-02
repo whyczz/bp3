@@ -209,7 +209,7 @@ echo "$out" | jq -e '. == {}' >/dev/null || fail "agy Stop must reply {}: $out"
 host_repo="$work/host-bp3"
 mkdir -p "$host_repo/plans"
 cp "$root"/plans/*.yaml "$host_repo/plans/"
-printf '{"version":1,"repo":"host-bp3"}\n' > "$host_repo/backpack.json"
+printf '{"version":1,"repo":"host-bp3","lifecycle":"alpha"}\n' > "$host_repo/backpack.json"
 git -C "$host_repo" init -q -b master
 git -C "$host_repo" config user.email t@t.t
 git -C "$host_repo" config user.name t

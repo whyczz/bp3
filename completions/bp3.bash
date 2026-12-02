@@ -14,6 +14,7 @@ _bp3_kind_values='code direct research explore human-gate human-actor'
 _bp3_sp_kind_values='fact gotcha handoff todo decision'
 _bp3_sp_flags='--node --kind --key --id --refs --ref --author --body --json --reason --active --format -h --help'
 _bp3_outcome_values='hit missed inconclusive'
+_bp3_lifecycle_values='alpha beta prod'
 
 _bp3_words() {
   # Print the words of a space-separated list, one per line.
@@ -95,8 +96,9 @@ _bp3_candidates() {
       else _bp3_words "$_bp3_kind_values" | _bp3_filter "$cur"; fi
       return 0 ;;
     --outcome) _bp3_words "$_bp3_outcome_values" | _bp3_filter "$cur"; return 0 ;;
+    --lifecycle) _bp3_words "$_bp3_lifecycle_values" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node) return 0 ;;
+    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note) return 0 ;;
   esac
 
   case "$cur" in
@@ -113,7 +115,8 @@ _bp3_candidates() {
       for v in $_bp3_verdict_values; do printf '%s\n' "--verdict=$v"; done | _bp3_filter "$cur"
       return 0 ;;
     --*|-*)
-      if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_flags" | _bp3_filter "$cur"
+      if [ "${words[0]}" = 'init-repo' ]; then printf '%s\n' --lifecycle --lifecycle-note -h --help | _bp3_filter "$cur"
+      elif [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_flags" | _bp3_filter "$cur"
       else _bp3_words "$_bp3_flags" | _bp3_filter "$cur"; fi
       return 0 ;;
   esac
@@ -135,7 +138,9 @@ _bp3_candidates() {
 
   if [ "$has_g" -eq 0 ]; then
     if [ "${#a[@]}" -eq 0 ]; then
-      printf '%s\n' q map warden release db repo ticket init skills harness worktree config | _bp3_filter "$cur"
+      printf '%s\n' q map warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -ge 1 ] && [ "${a[0]}" = 'init-repo' ]; then
+      printf '%s\n' --lifecycle --lifecycle-note -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'map' ]; then
       printf '%s\n' list ls r read diagram check wave -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'map' ]; then

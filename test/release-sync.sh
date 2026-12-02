@@ -113,7 +113,7 @@ after_sha=$(git -C "$host" rev-parse HEAD)
 [ -z "$(git -C "$host" status --short)" ] || fail "host tree dirty after SessionStart: $(git -C "$host" status --short)"; ok
 
 # --- 3. Dirty host repo WITH backpack.json + legacy skills: emits W_LOCAL_SKILLS_LEGACY, zero commits ---
-printf '{"version":1,"repo":"predictor-like"}\n' > "$host/backpack.json"
+printf '{"version":1,"repo":"predictor-like","lifecycle":"alpha"}\n' > "$host/backpack.json"
 echo dirty > "$host/dirty.txt"
 out=$(cd /tmp && printf '%s\n' "$payload" | env -u BP3_ROOT PATH="$prefix/bin:$PATH" "$prefix/bin/bp3" q hooks) || fail "dirty SessionStart failed: $out"
 echo "$out" | jq -e '

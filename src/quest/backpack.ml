@@ -1,10 +1,32 @@
 (* backpack — pure OCaml parser, validator, and serializer for committed
-   per-repo backpack.json manifests (lifecycle-and-concepts manifest.1).
+   per-repo backpack.json manifests (lifecycle-and-concepts manifest.1 + core.1).
    Uses Yojson.Safe (already in CONSTRAINTS.md; zero custom TOML parser). *)
+
+type lifecycle = Alpha | Beta | Prod
+
+let valid_lifecycles = [ "alpha"; "beta"; "prod" ]
+
+let lifecycle_of_string = function
+  | "alpha" -> Some Alpha
+  | "beta" -> Some Beta
+  | "prod" -> Some Prod
+  | _ -> None
+
+let lifecycle_to_string = function
+  | Alpha -> "alpha"
+  | Beta -> "beta"
+  | Prod -> "prod"
+
+let lifecycle_posture = function
+  | Alpha -> "cheapest code: free renames and hard rewrites, no backwards compat required, blast_radius skipped"
+  | Beta -> "dogfooding: rewrites allowed, no strict backwards compat (trailing version may matter), blast_radius required"
+  | Prod -> "live users/capital: strict backwards compat, migrations, and rollback required; blast_radius emphasized"
 
 type t = {
   version : int;
   repo : string;
+  lifecycle : lifecycle;
+  lifecycle_note : string option;
   grade_gate : string option;
   warden_grade_wall_s : int option;
   release_target : string option;
@@ -91,18 +113,23 @@ let parse_json = function
        | Ok () ->
            let version = ref None in
            let repo = ref None in
+           let lifecycle = ref None in
+           let lifecycle_note = ref None in
            let grade_gate = ref None in
            let warden_grade_wall_s = ref None in
            let release_target = ref None in
            let rec go = function
              | [] ->
-                 (match !version, !repo with
-                  | None, _ -> Error "missing required key: version"
-                  | _, None -> Error "missing required key: repo"
-                  | Some v, Some r ->
+                 (match !version, !repo, !lifecycle with
+                  | None, _, _ -> Error "missing required key: version"
+                  | _, None, _ -> Error "missing required key: repo"
+                  | _, _, None -> Error "missing required key: lifecycle"
+                  | Some v, Some r, Some lc ->
                       Ok {
                         version = v;
                         repo = r;
+                        lifecycle = lc;
+                        lifecycle_note = !lifecycle_note;
                         grade_gate = !grade_gate;
                         warden_grade_wall_s = !warden_grade_wall_s;
                         release_target = !release_target;
@@ -116,6 +143,17 @@ let parse_json = function
                    Error "repo must be a non-empty slug without spaces"
                  else (repo := Some s; go rest)
              | ("repo", _) :: _ -> Error "repo must be a string"
+             | ("lifecycle", `String s) :: rest ->
+                 (match lifecycle_of_string s with
+                  | Some lc -> lifecycle := Some lc; go rest
+                  | None ->
+                      Error (Printf.sprintf "invalid lifecycle %S (expected alpha|beta|prod)" s))
+             | ("lifecycle", _) :: _ -> Error "lifecycle must be a string (alpha|beta|prod)"
+             | ("lifecycle_note", `Null) :: rest -> go rest
+             | ("lifecycle_note", `String s) :: rest ->
+                 if String.trim s = "" then Error "lifecycle_note must be non-empty"
+                 else (lifecycle_note := Some s; go rest)
+             | ("lifecycle_note", _) :: _ -> Error "lifecycle_note must be a string"
              | ("grade", v) :: rest ->
                  (match parse_grade_obj v with
                   | Error e -> Error e
@@ -142,7 +180,11 @@ let render t =
   let lines = ref [
     Printf.sprintf "  \"version\": %d" t.version;
     Printf.sprintf "  \"repo\": %s" (json_str t.repo);
+    Printf.sprintf "  \"lifecycle\": %s" (json_str (lifecycle_to_string t.lifecycle));
   ] in
+  (match t.lifecycle_note with
+   | Some note -> lines := !lines @ [ Printf.sprintf "  \"lifecycle_note\": %s" (json_str note) ]
+   | None -> ());
   (match t.grade_gate with
    | Some g -> lines := !lines @ [ Printf.sprintf "  \"grade\": { \"gate\": %s }" (json_str g) ]
    | None -> ());
@@ -154,17 +196,19 @@ let render t =
    | None -> ());
   "{\n" ^ String.concat ",\n" !lines ^ "\n}\n"
 
-let default_config ~repo ~target =
+let default_config ~repo ~target ~lifecycle ?lifecycle_note () =
   {
     version = 1;
     repo;
+    lifecycle;
+    lifecycle_note;
     grade_gate = Some "make check-full";
     warden_grade_wall_s = Some 300;
     release_target = Some target;
   }
 
-let render_default ~repo ~target =
-  render (default_config ~repo ~target)
+let render_default ~repo ~target ~lifecycle ?lifecycle_note () =
+  render (default_config ~repo ~target ~lifecycle ?lifecycle_note ())
 
 let opt_str = function Some s -> `String s | None -> `Null
 let opt_int = function Some n -> `Int n | None -> `Null
@@ -173,6 +217,8 @@ let to_json t =
   `Assoc [
     ("version", `Int t.version);
     ("repo", `String t.repo);
+    ("lifecycle", `String (lifecycle_to_string t.lifecycle));
+    ("lifecycle_note", opt_str t.lifecycle_note);
     ("grade", `Assoc [ ("gate", opt_str t.grade_gate) ]);
     ("warden", `Assoc [ ("grade_wall_s", opt_int t.warden_grade_wall_s) ]);
     ("release", `Assoc [ ("target", opt_str t.release_target) ]);
@@ -181,7 +227,7 @@ let to_json t =
 let warning_no_repo_config () =
   `Assoc [
     ("code", `String Names.w_no_repo_config);
-    ("message", `String (Layout.manifest_file ^ " not found; run bp3 init-repo to create " ^ Layout.manifest_file));
+    ("message", `String (Layout.manifest_file ^ " not found; run bp3 init-repo --lifecycle <alpha|beta|prod> to create " ^ Layout.manifest_file));
   ]
 
 let load_opt repo_root =

@@ -222,11 +222,11 @@ rm -f "$ns_idx"
 out_def=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslow")' <<< "$out_def" >/dev/null
 # With backpack.json grade_wall_s = 600: clears missing_repo_config, W_NO_REPO_CONFIG, and 450s cycle_outlier
-printf '{"version":1,"repo":"warden-fx","warden":{"grade_wall_s":600}}\n' > backpack.json
+printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha","warden":{"grade_wall_s":600}}\n' > backpack.json
 out_cfg=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e '(has("warnings") | not) and all(.findings[]; .rule != "missing_repo_config" and .rule != "cycle_outlier")' <<< "$out_cfg" >/dev/null
 # With grade_wall_s = 400: 450s grade wall fires cycle_outlier with > 400s threshold
-printf '{"version":1,"repo":"warden-fx","warden":{"grade_wall_s":400}}\n' > backpack.json
+printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha","warden":{"grade_wall_s":400}}\n' > backpack.json
 out_400=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslow" and .threshold == "> 400s grade wall")' <<< "$out_400" >/dev/null
 
