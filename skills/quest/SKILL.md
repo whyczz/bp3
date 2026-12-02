@@ -1,6 +1,6 @@
 ---
 name: quest
-description: Turn a known intent into a bp3 Quest file at docs/quests/<date>-<slug>.md with nodes, acceptance checks, and human touchpoints.
+description: Turn a known intent into a bp3 Quest Book at docs/quests/<date>-<slug>/quest.json with chapters, nodes, acceptance checks, and human touchpoints.
 ---
 
 # Quest
@@ -9,9 +9,9 @@ description: Turn a known intent into a bp3 Quest file at docs/quests/<date>-<sl
 known intent
     |
     v
- sync -> research -> names -> nodes -> red chair
-    |                                   |
-    +-------> docs/quests/<date>-<slug>.md
+ sync -> research (context.json) -> names -> chapters + nodes -> red chair -> bp3 q check
+    |                                                                              |
+    +-------> docs/quests/<date>-<slug>/quest.json <-------------------------------+
                         |
                  human approves
                         |
@@ -22,17 +22,19 @@ known intent
 def quest(intent):
     assert known(intent)                 # fuzzy goal -> ask()
     play_back(intent)                    # iiuc, when two reads exist
-    ground = research(mvp_doc, repo, prior_quests)
-    names = define_terms(intent)         # spellings synced with code/data
+    ground = research("context.json", repo, prior_quests)
+    names = define_terms(intent)         # spellings synced with context.json#chapters.terms
     nodes = break_down(intent, acceptance="fails today")
-    attack(goal, scope, node_order)       # red chair, recorded
+    attack(goal, scope, node_order)       # red chair, recorded in chapters.red_chair
     attack(source)                       # the icebox/prompt itself
     for c in concerns if c.severity in (critical, major):
         settle(c) or append_followup_node(c)   # proof owed, not prose
-    return write_quest_file(names, nodes)  # governs after human approval
+    write_quest_book(names, chapters, nodes)   # docs/quests/<date>-<slug>/quest.json
+    assert run("bp3 q check <quest>").ok       # deterministic Chapter pipeline gate
+    return quest_book                          # governs after human approval
 ```
 
-One output: a Quest file a build can run against.
+One output: a validated Quest Book (`docs/quests/<date>-<slug>/quest.json`) a build can run against.
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo --lifecycle alpha|beta|prod`); stay dormant in non-bp3 repos.
 
@@ -70,15 +72,15 @@ because a gate that starts green certifies nothing.
 |---|---|---|
 | 0 | Clean-runway guard: if already in a non-master worktree (`quest/*` or `draft/*`), proceed directly; if on `master`/`main`, run `bp3 harness desk prepare --draft quest-<slug>` before writing any file — never leave uncommitted multi-turn quest drafts on `master` | draft desk active (or non-master worktree); on approval, commit cleanly and run `bp3 harness desk land --draft quest-<slug>` |
 | 1 | Sync: play the intent back (iiuc) when it can be read two ways | human confirms the read |
-| 2 | Research the ground: `bp3 config` (`lifecycle`, `lifecycle_note`, and `docs/concepts.json`), MVP doc, home repo state, prior Quests in `docs/quests/`, any active repo map (`bp3 map r`), and the root `CONSTRAINTS.md` (the owner-signed stack) and `CONTEXT.md` (how others build this, sourced and dated) | every claim traces to a file read this session; effective lifecycle (`quest > map > repo`, zero implicit defaults) is known |
+| 2 | Research the ground: `bp3 config` (`lifecycle`, `lifecycle_note`, and Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.claims`; legacy `CONSTRAINTS.md`, `CONTEXT.md`, `GRADING.md`, and `docs/concepts.json` stay read-only compatible), home repo state, prior Quests in `docs/quests/`, and any active repo map (`bp3 map r`) | every claim traces to a file read this session; effective lifecycle (`quest > map > repo`, zero implicit defaults) is known |
 | 3 | Ask questions whose answers change the shape: home repo, success picture, lane, first node | the rest become assumptions or open questions in the file |
-| 4 | Names first, under a Concepts/Terms header, with `naming` (reconciled against `docs/concepts.json` when present) | every term defined in one line before any node spends it |
-| 5 | Draft `docs/quests/<date>-<slug>/quest.json` (`version: 1`, default single source of truth for quest metadata, `bump: major \| minor \| patch \| none` per `RELEASING.md`, optional `lifecycle: alpha \| beta \| prod`, stage-gated `blast_radius`, `nodes[]`, kinds, deps, and structured `acceptance`) plus optional human-prose `QUEST.md` (or render views later with `--scaffold`). Resolve lifecycle via `quest > map > repo` (never invent a default — refuse `E_LIFECYCLE_MISSING` if unresolved): in `alpha` skip `blast_radius` (free renames/hard rewrites); in `beta` require `blast_radius.surfaces` + `backwards_compat`; in `prod` require `+ rollback`. `scripts/check-bump` enforces `bump` and forward-only `blast_radius` in `make lint`; `bp3 release` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless explicit `--bump major` is passed. Leave git state branches uncreated (`proposed`) until `/induct` starts | one Quest folder per quest; `quest.json` validates cleanly with zero open questions |
+| 4 | Names first, under `chapters.shape` / Terms, with `naming` (reconciled against `context.json#chapters.terms`, or legacy `docs/concepts.json` when present) | every term defined in one line before any node spends it |
+| 5 | Draft the Quest Book `docs/quests/<date>-<slug>/quest.json` (`version: 1`, JSON-only default single source of truth: `status: "proposed"`, `date`, `bump: major \| minor \| patch \| none` per `RELEASING.md`, optional `lifecycle: alpha \| beta \| prod`, stage-gated `blast_radius`, `chapters: { shape, scope, contract, design, decisions, red_chair }`, and `nodes[]` with kinds, deps, and structured `acceptance`) — zero `QUEST.md`/`NODE.md` prose required (legacy markdown stays read-only compatible, or render views later with `--scaffold`). Resolve lifecycle via `quest > map > repo` (never invent a default — refuse `E_LIFECYCLE_MISSING` if unresolved): in `alpha` skip `blast_radius` (free renames/hard rewrites); in `beta` require `blast_radius.surfaces` + `backwards_compat`; in `prod` require `+ rollback`. `scripts/check-bump` enforces `bump` and forward-only `blast_radius` in `make lint`; `bp3 release` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless explicit `--bump major` is passed. Leave git state branches uncreated (`proposed`) until `/induct` starts | one Quest folder per quest; `quest.json` passes `bp3 q check <quest>` cleanly with zero open questions |
 | 6 | Break into nodes with failing-today acceptance | a check that cannot fail gets rewritten |
 | 6.5 | Diligence gate per node: design settled (no open questions), acceptance fails today, acceptance gates defined up front | an node with open design questions is not ready for `induct`; settle it with `red-ink` first — Node 4 of the MVP quest shipped unsettled design and the landing review caught it late |
 | 6.6 | Skill changes ride as their own node | if the Quest's changes touch any skill (bp3 `skills/`, yap skills, installed copies), name a skill-change node with its own acceptance (skill tests, render/install assertions); never edit a skill inline during framing, and never fold a skill change into a code node — skills are how children behave, so they get the same gate as code |
 | 6.7 | Human touchpoints are irreducible: each names the one thing only a human can give — an approval (AV, a sign-off), a secret, money, a judgment call | everything a machine can do or observe — running commands, attaching and closing terminals, reading logs, answering what the record already proves — is in the node's scripts, so a live run is one command the human starts and the approval they give; a gate that asks the human to type, click or confirm what a script could check gets rewritten (owner, 2026-11-23: "idk why you're expecting the human to do low value things") |
-| 7 | Red-chair passes on goal, scope, node order, plus two fixed passes. The **constraints pass**: does the plan add a language, library or surface outside `CONSTRAINTS.md`? Each addition needs a `/teach` pitch and the owner's words before approval. The **common-sense pass**: how would another team build this (`CONTEXT.md`), and why do we differ? Re-run a claim's saved search first when it is older than 90 days | strongest attack + what it changed, recorded; both passes recorded, "none" allowed |
+| 7 | Red-chair passes on every chapter (goal, scope, node order) plus two fixed passes, recorded in `chapters.red_chair` and checked with `bp3 q check <quest>`. The **constraints pass**: does the plan add a language, library or surface outside `context.json#chapters.rules` (legacy `CONSTRAINTS.md`)? Each addition needs a `/teach` pitch and the owner's words before approval. The **common-sense pass**: how would another team build this (`context.json#chapters.claims`, legacy `CONTEXT.md`), and why do we differ? Re-run a claim's saved search first when it is older than 90 days | strongest attack + what it changed, recorded; both passes recorded, "none" allowed; `bp3 q check <quest>` exits 0 |
 | 7.5 | Red-chair the source itself: the icebox entry or the owner's prompt (its assumptions, wrong problem, boring alternative), before approving the draft built on it | every **critical or major** concern ends in exactly one of two places: settled by a recorded change to the design it attacked, or appended as a **follow-up node** (next numbers on the railway, labeled `(follow-up)`) whose acceptance proves the design addressed it. A critical/major concern left as prose in Risks, or with neither settlement nor node, blocks approval |
 | 8 | Stage fat nodes as substeps inside their milestone (`mvp.1.1`, `mvp.1.2`, ...) | each substep passes on its own |
 
@@ -98,8 +100,8 @@ only at formal promotion:
 | Trigger check | the entry's stated promotion trigger has observably fired; the owner names the entry |
 | Transcription, not adoption | the entry is research input to step 2, nothing more. This skill's whole procedure still runs: sync, research, names, nodes, red chair. Every assumption the entry made is re-decided here; entry text is never copied in as settled design |
 | Link both ways | the Quest file names the entry in its Context; the entry gains one field (below) |
-| Context copy & delete | whenever a Quest is framed from an entry, copy the entry **verbatim** to `ICEBOX.md` in the Quest folder (a straight-up copy, never transcribed into prose) and **delete the original entry from `docs/icebox/` right away** (owner rule, 2026-11-23): the frozen context travels with the Quest, no duplicate stays in `docs/icebox/`, and git history is the fossil of the day the idea was shelved. The Quest file links `ICEBOX.md` wherever it would have linked the entry |
-| Marking | record the promoted entry's original path in `QUEST.md` Context (and `promoted:` if updating an existing entry before deletion); the Quest file is now the living record |
+| Context copy & delete | whenever a Quest is framed from an icebox entry (`docs/icebox/<date>-<slug>.json`, or legacy `.md`), copy the entry **verbatim** to `icebox.json` (or `ICEBOX.md` for legacy `.md` entries) in the Quest folder (a straight-up copy, never transcribed into prose) and **delete the original entry from `docs/icebox/` right away** (owner rule, 2026-11-23): the frozen context travels with the Quest, no duplicate stays in `docs/icebox/`, and git history is the fossil of the day the idea was shelved |
+| Marking | record the promoted entry's original path in `quest.json` `chapters.shape` (or legacy `QUEST.md` Context, and `promoted` before deletion); `quest.json` is now the living record |
 | Thaw that dies | if the framed Quest is canceled before landing, restore the entry from git history with `promoted:` still set: it records that the thaw happened and where it went |
 
 An entry without a fired trigger is not promotable; a
@@ -192,15 +194,16 @@ Choose the node flavor (`--kind`) to match the work:
 | `human-gate` | `todo -> landed` on `e approve --reason` (no commit; `BP3_DECIDER=human`, or `BP3_DECIDER=human-approved-llm-yolo` under `induct-yolo`) | Explicit decision checkpoints; convention: place a `human-gate` after `research` or `explore` nodes that refine downstream specs |
 | `human-actor` | `todo -> landed` on `e approve --reason` strictly under `BP3_DECIDER=human` (no commit; refuses `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`; Warden counts as `planned_gates`, `0` `human_steer`) | Irreducible physical, AV, hardware, secret, or money actions that no unattended agent may approve |
 
-### Declarative `quest.json` (schema `version: 1`, default for new quests)
+### Declarative `quest.json` (Quest Book, schema `version: 1`, default for new quests)
 
-**Default for new quests:** encode the full quest graph (metadata, `bump`, optional `lifecycle: "alpha" | "beta" | "prod"`, stage-gated `blast_radius: {surfaces, backwards_compat, rollback}`, `nodes[]`, `kind`, `depends_on`, `target`, `max_iterations`, and structured `acceptance: {objective, prove_by, done_when, trace}`) in `docs/quests/<quest>/quest.json` during `/quest` (do not run `bp3 q c` yet — land the proposed spec on `master`, and let `/induct` step 1 populate the quest and all node branches atomically when building starts):
+**Default for new quests:** encode the full Quest Book (metadata: `version`, `quest`, `status`, `date`, `title`, `tldr`, `bump`, optional `lifecycle: "alpha" | "beta" | "prod"`, stage-gated `blast_radius: {surfaces, backwards_compat, rollback}`; structured `chapters: { shape, scope, contract, design, decisions, red_chair }`; and `nodes[]` with `kind`, `depends_on`, `target`, `max_iterations`, and structured `acceptance: {objective, prove_by, done_when, trace}`) in `docs/quests/<quest>/quest.json` during `/quest`, validate it with `bp3 q check <quest>`, and leave git state branches uncreated until `/induct` runs:
 
 ```sh
+bp3 q check <quest> [--chapter <id>] [--format json|table]
 bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--scaffold]
 ```
 
-`bp3 q c --file` validates the entire spec up front (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`, zero partial refs on error) — resolving effective lifecycle by `quest > map > repo` with zero silent defaults (skipping `blast_radius` in `alpha`, requiring `surfaces` + `backwards_compat` in `beta`, and `+ rollback` in `prod`) — creates the quest and every node in topological order, and optionally scaffolds readable `QUEST.md` / `NODE.md` views with `--scaffold`. When `quest.json` is committed, `Brief.render` renders cold-grader acceptance, `Lifecycle:`, `Blast radius:` (for `beta`/`prod`), and `docs/concepts.json` directly from the bound commit (immune to markdown heading drift), and `handoff` protects `quest.json` under `E_PROTECTED_FILE` (`Research`/`Explore` may edit only non-self `todo` node entries). Legacy markdown-only quests remain supported.
+`bp3 q check` runs the shared Chapter pipeline over `quest.json` and Repo Book `context.json` (`chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.claims`), checking lifecycle-required chapter slots, cited `>90d` claim staleness, avoided aliases, skill-node isolation (step 6.6), and unresolved critical/major `chapters.red_chair` findings. `bp3 q c --file` validates the entire spec up front (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`, zero partial refs on error) — resolving effective lifecycle by `quest > map > repo` with zero silent defaults (skipping `blast_radius` in `alpha`, requiring `surfaces` + `backwards_compat` in `beta`, and `+ rollback` in `prod`) — creates the quest and every node in topological order, and optionally scaffolds readable `QUEST.md` / `NODE.md` views with `--scaffold`. When `quest.json` is committed, `Brief.render` renders cold-grader acceptance, `Lifecycle:`, `Blast radius:` (for `beta`/`prod`), `chapters.decisions[]`, and `context.json#chapters.grading` (legacy `GRADING.md`/`docs/concepts.json` read-only compatible) directly from the bound commit, and `handoff` protects `quest.json` under `E_PROTECTED_FILE` (`Research`/`Explore` may edit only non-self `todo` node entries). Keep the living run log in `log.json` (legacy `LOG.md`) and post-quest review in `feedback.json` (legacy `FEEDBACK.md`). Legacy markdown-only quests remain read-only compatible.
 
 ## File shape
 
@@ -279,11 +282,11 @@ The Quest file ends with the Node diagram: after reading
 every node's prose, the reader gets the whole railway —
 nodes, dependencies, cohorts — in one ASCII picture.
 
-Keep the living run record in a companion `LOG.md` beside
-`QUEST.md` (same quest folder; never named `LEDGER.md`, which
-would collide with generated `ledger.jsonl`): `LOG.md` holds the
+Keep the living run record in a companion `log.json` (legacy `LOG.md`) beside
+`quest.json` (same quest folder; never named `LEDGER.md`, which
+would collide with generated `ledger.jsonl`): `log.json` holds the
 node status/cycles table, build notes, measured scorecard, new
-findings, follow-ups, and lessons learned while `QUEST.md` stays
+findings, follow-ups, and lessons learned while `quest.json` stays
 the clean plan of record.
 
 ## Lifecycle
@@ -298,7 +301,7 @@ the clean plan of record.
 Transitions: `proposed -> active -> landed`; `proposed | active -> canceled`.
 Files stay in `docs/quests/` for life — node records point at them.
 
-At `landed`, run `warden` to record `FEEDBACK.md` and the Landing IIUC
+At `landed`, run `warden` to record `feedback.json` (legacy `FEEDBACK.md`) and the Landing IIUC
 (decision record, the demo run, verification, open items)
 under Success picture.
 

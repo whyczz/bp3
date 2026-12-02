@@ -12,9 +12,9 @@ waste. Replaces `/trial` as the single landing and self-improvement
 skill.
 
 One output:
-- With `<quest>` (landed or proposed after `/red-ink`): diligence gate (when landing), Landing IIUC + runnable demo (when landing), `bp3 warden <quest>` findings + `planned_gates` table, full-lifecycle `bp3 warden human-log <quest>` insights, standalone `docs/quests/<quest>/FEEDBACK.md` (when landing), and at most **3** concrete proposals for owner disposal.
+- With `<quest>` (landed or proposed after `/red-ink`): diligence gate (when landing), Landing IIUC + runnable demo (when landing), `bp3 warden <quest>` findings + `planned_gates` + Warden Chapters (`design_followup_unlanded`, `open_questions_survived`, `grade_rule_ids`, `feedback_rollup`), full-lifecycle `bp3 warden human-log <quest>` insights, standalone `docs/quests/<quest>/feedback.json` (primary; legacy `FEEDBACK.md` read-only compatible) when landing, and at most **3** concrete proposals for owner disposal.
 - With `--session <id|latest>` (standalone post-`/red-ink` or ad-hoc review): `bp3 warden --session <id|latest>` + `bp3 warden human-log --session <id|latest>` (drilling in with `bp3 warden query`) and at most **3** concrete proposals in chat.
-- With no `<quest>`: repo-wide `bp3 warden` sweep (repo invariants + last 5 unreviewed quests without `FEEDBACK.md`) and at most **3** concrete proposals.
+- With no `<quest>`: repo-wide `bp3 warden` sweep (repo invariants + last 5 unreviewed quests without `feedback.json` / legacy `FEEDBACK.md`) and at most **3** concrete proposals.
 
 Use `quest` to frame a new quest, `red-ink` while a design is still
 being settled, `induct` to run nodes, `using-bp3` for a
@@ -29,7 +29,7 @@ Before any playback or audit, check each node:
 
 | Check | Pass evidence |
 |---|---|
-| Design settled | no open questions in the node; no unadopted `*.red-ink.md` working copy |
+| Design settled | no open questions in `quest.json` (or legacy `NODE.md`); no unadopted `quest.red-ink.json` / `quest.2b-reviewed.json` (or legacy `*.red-ink.md`) working copy |
 | Acceptance met | every Acceptance case has `observed` evidence (run output, ledger line, test), not prose |
 | Review judged the node | the grade verdict binds the bound commit AND the node's acceptance cases |
 
@@ -57,9 +57,21 @@ copy, owner as gate) and settle it first.
      its observed output.
 2. **Deterministic audit (`bp3 warden`) & full-session human involvement (`human-log` / `query`):**
    - Run `./bin/bp3 warden <quest>` (or `bp3 warden <quest>` in host
-     mode; works on proposed quests with `QUEST.md` too; use
-     `--session latest` for standalone post-`/red-ink` sessions, or omit
-     `<quest>` for a repo sweep).
+     mode; discovers JSON-only quests with `quest.json` as well as legacy
+     `QUEST.md` quests, including proposed quests; use `--session latest`
+     for standalone post-`/red-ink` sessions, or omit `<quest>` for a repo
+     sweep).
+   - `bp3 warden` runs Warden Chapters alongside the git/session checks:
+     - `design_followup_unlanded` (verifies every `chapters.red_chair`
+       `followup_node` in `quest.json` actually landed) and
+       `open_questions_survived` (catches `chapters.red_chair.open_questions`
+       still open at `goal_fin`);
+     - `grade_rule_ids` and cross-quest `feedback_rollup` telemetry
+       aggregated from ledger `e grade --rule-ids` and `feedback.json`
+       records against `context.json#chapters.grading`;
+     - status-only `quest.json` flips plus `log.json` / `feedback.json`
+       post-land commits are filtered without masking post-land node
+       rewrites in `quest.json`.
    - `bp3 warden` reports intentional `--kind human-gate` approvals in
      `planned_gates` (never as `Major human_steer`), keeping `human_steer`
      strictly for unplanned `e block`, cycle-cap escalations, and mid-code
@@ -70,10 +82,11 @@ copy, owner as gate) and settle it first.
      findings); fold recurring `scratchpad_gotchas` alongside `findings`
      and `human-log` into the `<= 3` harness proposals.
    - Run `bp3 warden human-log <quest>` (or `--session latest` /
-     `--phase red-ink`) across `init -> red-ink -> induct -> fin`,
-     drilling in with `bp3 warden query <session-id|latest> --around
-     <step> [--window 5]`, and fold recurring friction into `<= 3`
-     proposals.
+     `--phase red-ink`; recognizes `quest.red-ink.json`,
+     `quest.2b-reviewed.json`, and `feedback.json`) across
+     `init -> red-ink -> induct -> fin`, drilling in with
+     `bp3 warden query <session-id|latest> --around <step> [--window 5]`,
+     and fold recurring friction into `<= 3` proposals.
    - `bp3 warden` reads `backpack.json` (`warden.grade_wall_s`,
      default `300`) and emits `missing_repo_config` (`minor`) when
      `backpack.json` is absent at the repo root — bootstrap it with
@@ -84,16 +97,17 @@ copy, owner as gate) and settle it first.
      `tx:*`, `desk:*`, `repo:*`).
    - Inspect each cited `evidence_ref` and group findings by root
      cause.
-3. **Write standalone `docs/quests/<quest>/FEEDBACK.md` (when auditing `<quest>`):**
-   - Keep `QUEST.md` as the plan of record and `LOG.md` as the build
-     log; write post-quest review state only to `FEEDBACK.md` (its
-     presence marks `<quest>` reviewed for bare `bp3 warden`).
-   - Sections in `FEEDBACK.md`:
+3. **Write standalone `docs/quests/<quest>/feedback.json` (when auditing `<quest>`; legacy `FEEDBACK.md` read-only compatible):**
+   - Keep `quest.json` as the plan of record and `log.json` (legacy
+     `LOG.md`) as the build log; write post-quest review state only to
+     `feedback.json` (its presence marks `<quest>` reviewed for bare
+     `bp3 warden` and feeds cross-quest `feedback_rollup`).
+   - Fields in `feedback.json` (or sections in legacy `FEEDBACK.md`):
      - **Human post-land feedback**: bugs, steering friction, or
        surprises reported by the owner after `node_fin`.
      - **Warden deterministic summary**: exact `bp3 warden <quest>`
-       counts (`by_layer`, `by_rule`, `sessions_scanned`) and audited
-       findings table (TP / FP classification when backtesting).
+       counts (`by_layer`, `by_rule`, `sessions_scanned`), `grade_rule_ids`,
+       and audited findings (with `rule_id` and TP/FP classification).
      - **Human-involvement patterns**: short digest from `bp3 warden
        human-log` / `query` (recurring friction, jargon gaps, preferences).
      - **Proposals (`<= 3`)**: ranked by ROI, citing exact finding
@@ -106,10 +120,10 @@ copy, owner as gate) and settle it first.
    - **Deterministic first:** prefer a lint check, script, or test
      over a prose rule. Only propose prose when no deterministic
      check can express the invariant.
-   - **Pruning check:** whenever proposing an addition to prose
-     (`GRADING.md`, `AGENTS.md`, `CLAUDE.md`, or a skill), inspect
-     the target file for stale or redundant lines to prune — name
-     what to delete, or state plainly why nothing can be cut.
+   - **Pruning check:** whenever proposing an addition to governance or
+     prose (`context.json`, `AGENTS.md`, `CLAUDE.md`, legacy `GRADING.md`,
+     or a skill), inspect the target file for stale or redundant lines to
+     prune — name what to delete, or state plainly why nothing can be cut.
 5. **Present for tiered owner disposal (warden proposes, owner disposes):**
    - Stop and ask the owner to dispose each proposal (plus promote or
      another pass when landing):
@@ -137,12 +151,12 @@ copy, owner as gate) and settle it first.
 ## Rules
 
 - **Warden proposes, owner disposes:** never auto-commit fixes,
-  never auto-edit `GRADING.md`/`AGENTS.md`/skills, never promote, and
+  never auto-edit `context.json`/`GRADING.md`/`AGENTS.md`/skills, never promote, and
   never push without explicit owner approval.
 - **Deterministic findings only:** every finding traces back to
   `bp3 warden` output or a cited git/ledger/transcript artifact —
   never fabricated prose complaints.
 - **Read-only on bp3 state:** never hand-edit `state.yaml`,
   `ledger.jsonl`, or `metrics.jsonl`, and take no `bp3 q` state moves.
-- **Keep `FEEDBACK.md` concise:** short tables, exact counts and
-  refs, readable in one sitting.
+- **Keep `feedback.json` concise:** structured counts, exact `rule_id`s
+  and refs, readable in one sitting.

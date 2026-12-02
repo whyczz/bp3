@@ -22,8 +22,9 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    (`bp3 harness desk prepare --quest <quest>`) and author only there
    (desks live centrally under `~/.bp3/desks/` in self and host modes).
    One session per quest: this session runs this quest and no other, and
-   `LOG.md` / NODE.md build notes carry new findings, lessons,
-   and what a compaction would lose. For live invariants, gotchas, or
+   `log.json` (or legacy `LOG.md` / `NODE.md`) build notes carry new findings, lessons,
+   and what a compaction would lose. Run `bp3 q check <quest>` up front when
+   the quest uses `quest.json` chapters to verify zero blocking chapter gaps. For live invariants, gotchas, or
    worker handoffs that should survive compaction without dirtying git,
    write `bp3 q <quest> scratchpad add ...` (close via `scratchpad resolve`)
    and reload right after compaction with
@@ -84,7 +85,8 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        under `planned_gates` with `0` `human_steer`);
    - at the **cast boundary** (right after that handoff, or when
      nothing is left to author), cast each finished verdict in
-     handoff order (below) — `grade --verdict ship` auto-lands directly
+     handoff order (below; pass `--rule-ids <a,b>` on `e grade` when
+     findings cite `context.json#chapters.grading` rule IDs) — `grade --verdict ship` auto-lands directly
      on default `land: auto` plans (only cast `e land --reason "..."`
      if a `land: manual` plan stopped in `approved`) — and release its
      grade desk;
@@ -118,9 +120,9 @@ it never words the grader's brief either.
   its `brief` text verbatim, adding nothing and leaving nothing
   out (extract with `jq -j .brief`, not `jq -r`, so trailing newlines
   stay intact). The scrape renders it again and counts any difference as
-  `brief_edited`. The brief carries the join line, the NODE.md
-  acceptance gates, the previous round's commit and diff range,
-  and `GRADING.md`, which names the grade gate (`make check-full`
+  `brief_edited`. The brief carries the join line, the `quest.json` (or legacy `NODE.md`)
+  acceptance gates and `chapters.decisions[]`, the previous round's commit and diff range,
+  and `context.json#chapters.grading` (legacy `GRADING.md` read-only compatible), which names the grade gate (`make check-full`
   in this repo); no author rationale.
 - **Subagent available** (Claude Code's Agent tool, Antigravity's
   `invoke_subagent`): spawn one fresh grader in the background with
@@ -137,7 +139,7 @@ it never words the grader's brief either.
 - **Severity gate (read-only grader)**: the grader never edits
   code and casts `needs_fix` ONLY for `[critical]` or `[major]`
   findings (broken gate, proven bug, unjustified test deletion or
-  weakening, vacuous test, or `CONSTRAINTS.md` violation).
+  weakening, vacuous test, or `context.json#chapters.rules` / legacy `CONSTRAINTS.md` violation).
   `[minor]` findings ship with follow-ups logged under `FOLLOW-UPS`
   rather than bouncing the node.
 - **pi grader** (when the owner names pi as the grader runtime):
@@ -175,12 +177,12 @@ it never words the grader's brief either.
   to `blocked`; never take a scope change autonomously, and note
   that human attestation comes only from actual human words.
 - **Constraints are the owner's.** The grader brief names
-  `CONSTRAINTS.md`. A commit that adds a language, library
+  `context.json` (`chapters.rules` is the owner-signed stack; legacy `CONSTRAINTS.md` read-only compatible). A commit that adds a language, library
   or surface outside it is `needs_fix`, **owner class**: never
   a mechanical fix. This session does not fix it; it stops and
   pitches the addition to the owner (`/teach`), and
-  `induct-quest-yolo` parks it. A diff to `CONSTRAINTS.md` without a
-  new dated **owner-words row** in its Sign-off log is
+  `induct-quest-yolo` parks it. A diff to `context.json#chapters.rules` (or legacy `CONSTRAINTS.md`) without a
+  new dated **owner-words row** in its Sign-off log (`signoffs[]`) is
   `needs_fix`.
 
 ## Rules

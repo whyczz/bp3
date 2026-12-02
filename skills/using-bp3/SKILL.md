@@ -13,7 +13,7 @@ a human, Controller, or Worker by name (`/using-bp3`,
 `bp3 q`, with state read from its JSON verdicts.
 
 Use `quest` instead to frame a new quest's intent and shape,
-including its QUEST.md and node records. To run a whole quest,
+including its Quest Book `quest.json` (chapters + nodes; legacy `QUEST.md` read-only compatible). To run a whole quest,
 use `induct`, the default: this session authors each
 node, and fresh graders judge each commit in the background
 from the brief `bp3 q <quest> n <node> brief` renders. Use
@@ -24,7 +24,9 @@ General coding in this repo does not need this skill.
 
 1. Read state first: `./bin/bp3 q r <quest>` (the rollup),
    `./bin/bp3 q r` (every quest), `./bin/bp3 q <quest> n <node> r`
-   (one node). Never read `state.yaml` or `ledger.jsonl` by hand
+   (one node), and `./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]`
+   (deterministic Chapter pipeline over `quest.json` + Repo Book `context.json`).
+   Never read `state.yaml` or `ledger.jsonl` by hand
    to decide anything.
 2. Start a quest with `./bin/bp3 q c <quest> --type <goal_type>`,
    then each node with
@@ -39,13 +41,16 @@ General coding in this repo does not need this skill.
    `alpha` skips `blast_radius`, `beta` requires `surfaces` +
    `backwards_compat`, `prod` requires `+ rollback`; when `quest.json` is
    committed, `bp3 q ... brief` renders structured acceptance,
-   `Lifecycle:`, `Blast radius:`, and `docs/concepts.json` straight
+   `Lifecycle:`, `Blast radius:`, `chapters.decisions[]`, and
+   `context.json#chapters.grading` — with legacy `GRADING.md` / `docs/concepts.json`
+   read-only compatible — straight
    from the bound commit and `handoff` protects `quest.json` under
    `E_PROTECTED_FILE`, with `Research`/`Explore` allowed to edit only
    non-self `todo` node entries). State is
    written to bp3's state branches (`bp3/quest/<quest>`,
-   `bp3/node/<quest>/<node>`), never to the working tree; QUEST.md
-   and the node records are authored. `goal_type` is the plan in
+   `bp3/node/<quest>/<node>`), never to the working tree; `quest.json`,
+   `log.json`, and `feedback.json` (plus legacy `QUEST.md`/`LOG.md`/`FEEDBACK.md`)
+   are authored. `goal_type` is the plan in
    `plans/` (default: up to ten review rounds). Who executes (the
    engine) is not a `bp3 q` flag.
 3. Dependencies are set at create with `--depends-on` (quest
@@ -62,11 +67,11 @@ General coding in this repo does not need this skill.
    lists them, cast as `./bin/bp3 q <quest> n <node> e <edge>`.
    Default happy path for `code` nodes is two edges (`land: auto`):
    from `todo`, `handoff --commit <sha>` -> `handed_off`; from
-   `handed_off`, `grade --verdict ship|needs_fix` -> `landed` directly
+   `handed_off`, `grade --verdict ship|needs_fix [--rule-ids <a,b>]` -> `landed` directly
    on `ship` (or `approved` -> `land` under opt-in `land: manual`
    plans; standalone `verify` is retired and refuses `E_USAGE`);
    `block` from any of the three. `handoff` refuses edits to protected
-   governance paths (`GRADING.md`, `CONSTRAINTS.md`, `scripts/receipt`,
+   governance paths (`context.json`, `GRADING.md`, `CONSTRAINTS.md`, `scripts/receipt`,
    `scripts/red-first`, or the node's own `NODE.md`) with
    `E_PROTECTED_FILE` unless `--allow-protected` is passed.
    Non-`code` node flavors:
@@ -154,8 +159,10 @@ General coding in this repo does not need this skill.
      and user-global `CORE_SKILLS` + hooks in `~/` (`~/.claude`,
      `~/.gemini/config`, `~/.pi/agent`, `~/.codex`, `~/.muse`). Host repos
      activate via `backpack.json` (`bp3 init-repo --lifecycle alpha|beta|prod`,
-     inspect with `bp3 config` — which also loads typed `docs/concepts.json`
-     when present, linted by `scripts/check-concepts` / `make lint`)
+     inspect with `bp3 config` — which surfaces Repo Book `context.json`
+     (`chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.claims`)
+     and falls back to legacy `docs/concepts.json`, linted by `scripts/check-constraints`
+     and `scripts/check-concepts` / `make lint`)
      and remove legacy local skill copies with `bp3 skills prune-local`
      (`SessionStart` emits read-only `W_LOCAL_SKILLS_LEGACY` instead of
      auto-committing). `bp3 warden` flags `missing_repo_config` when
@@ -193,7 +200,7 @@ General coding in this repo does not need this skill.
 
 - Never hand-edit `state.yaml` or `ledger.jsonl`. If a move was
   not taken through `bp3 q`, it did not happen.
-- Status is a frontmatter field in `QUEST.md`
+- Status is a field in `quest.json` (or legacy `QUEST.md` frontmatter)
   (`proposed | active | landed | canceled`), never a folder.
   Quest paths never move; links and node records point at them.
 - A reviewer who refactors produces a new commit; it needs its

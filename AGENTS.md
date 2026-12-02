@@ -14,35 +14,38 @@ folder, are written only through `bp3 q`. Never parse them by
 hand to decide anything either:
 run `bp3 q r <quest>` and read its JSON verdict.
 
-## Constraints and context
+## Repo Book (`context.json`)
 
-[CONSTRAINTS.md](CONSTRAINTS.md) is the owner-signed stack: the
-languages bp3 is written in, the libraries each may use, and the
-surfaces it ships. Adding any of them takes a `/teach` pitch and the
-owner's words in its Sign-off log; `make lint` checks the files
-against it. [CONTEXT.md](CONTEXT.md) is how others build agent
-harnesses, one sourced and dated claim per line. Read both before
-planning or grading; re-check a claim older than 90 days before
-citing it.
+[context.json](context.json) is the single Repo Book with four
+chapters: `terms` (typed glossary and avoided aliases), `rules`
+(the owner-signed stack — languages, libraries, and CLI surfaces;
+adding any takes a `/teach` pitch and a new dated owner-words entry
+in `signoffs[]`; `make lint` enforces it), `grading` (deterministic
+gate, severity policy, and rule IDs rendered into cold briefs),
+and `claims` (sourced and dated external harness facts; re-check any
+claim older than 90 days before citing it). Legacy `CONSTRAINTS.md`,
+`CONTEXT.md`, `GRADING.md`, and `docs/concepts.json` remain
+read-only compatible for older repos and historical commits.
 
 ## Layout
 
 ```text
 backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, grade, warden, release)
-docs/concepts.json       authored (optional): typed schema-v1 concept registry (terms, namespaces, invariants; checked by make lint)
+context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, claims }; checked by make lint)
+docs/icebox/*.json       authored: frozen future-quest sketches (legacy *.md read-only compatible)
 docs/quests/<quest>/     one folder per quest, flat, never moved
-  QUEST.md              authored: plan of record (goal, scope, gates, status)
-  quest.json            authored (optional): declarative schema-v1 quest + nodes + structured acceptance gates
-  LOG.md                authored: living run log (nodes, build notes, findings, lessons)
-  FEEDBACK.md           authored: post-quest human feedback, Warden audit, proposals, disposition
+  quest.json            authored: Quest Book (version 1; status, date, bump, chapters: { shape, scope, contract, design, decisions, red_chair }, nodes[])
+  log.json              authored: living run log (legacy LOG.md read-only compatible)
+  feedback.json         authored: post-quest human feedback, Warden audit, proposals, disposition (legacy FEEDBACK.md read-only compatible)
+  QUEST.md              legacy/optional: markdown view (read-only compatible or generated via --scaffold)
   fsm.yaml               authored: the plan (from plans/ at init)
   state.yaml             GENERATED: stage, commit, cycle (a cache)
   ledger.jsonl           GENERATED: every move, append-only (truth)
   runs/<id>/             tape.log (verbatim), notes.md (lessons)
 plans/<type>.yaml        goal_type plans (default: up to ten review rounds)
-src/quest/main.ml        the state engine (OCaml, yojson + unix)
+src/quest/main.ml        the state engine + shared Chapter pipeline (OCaml, yojson + unix)
 src/map/                 multi-quest Map engine (bp3_map: pure Quest_map + read-only Quest_map_io)
-src/warden/              two-layer deterministic Warden plug engine (bp3_warden)
+src/warden/              two-layer deterministic Warden engine + Warden Chapters (bp3_warden)
 src/db/                  machine-local SQLite WAL store (bp3_db)
 src/repo/                machine-local git repo registry (bp3_repo)
 src/ticket/              cross-repo ticket queue (bp3_ticket)
@@ -52,7 +55,7 @@ nodes/ inside each quest folder: one record per node, plus
   metrics.jsonl          GENERATED: grade and author cost samples (bp3 q <quest> metrics)
 ```
 
-Status is a frontmatter field in `QUEST.md`
+Status is a field in `quest.json` (or legacy `QUEST.md` frontmatter)
 (`proposed | active | landed | canceled`), never a folder.
 A quest's path must survive its whole life: node records and
 other repos point at it.
@@ -62,22 +65,23 @@ other repos point at it.
 ```sh
 ./bin/bp3 init   # one-time repo setup: global CORE_SKILLS/hooks (+ local DEV_SKILLS in self mode), backpack.json & plans/
 ./bin/bp3 init-repo --lifecycle alpha|beta|prod   # scaffold backpack.json (explicit lifecycle, zero default) & plans/ in current repo
-./bin/bp3 config                         # show resolved mode, backpack.json (lifecycle), docs/concepts.json, and global paths
+./bin/bp3 config                         # show resolved mode, backpack.json (lifecycle), context.json (or legacy docs/concepts.json), and global paths
 ./bin/bp3 skills prune-local             # remove legacy repo-local generated skills & hooks
 ./bin/bp3 q c <quest> --type default   # create a quest
 ./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--scaffold]   # atomic declarative quest + nodes init (E_INVALID_SPEC / E_LIFECYCLE_MISSING on invalid graph or missing blast_radius)
+./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]   # shared Chapter pipeline check over quest.json + context.json
 ./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate] [--target "..."] [--max-iterations N]
 ./bin/bp3 q r <quest>                  # rollup JSON: nodes, states, legal edges, yolo_approvals
 ./bin/bp3 q <quest> n <node> r         # read one node
 ./bin/bp3 q <quest> n <node> e handoff --commit <sha> [--allow-protected] [--outcome hit|missed|inconclusive] --reason "..."   # checks clean tree, dep ancestry (E_MISSING_ANCESTOR), protected/docs-only (E_PROTECTED_FILE / E_DOC_ONLY_NODE)
 ./bin/bp3 q <quest> n <node> e iterate --note "..."                    # explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)
 ./bin/bp3 q <quest> n <node> e approve --reason "..."                  # human-gate approval (BP3_DECIDER=human or human-approved-llm-yolo)
-./bin/bp3 q <quest> n <node> e grade --verdict ship|needs_fix --reason "..."   # auto-lands on ship under default land: auto
+./bin/bp3 q <quest> n <node> e grade --verdict ship|needs_fix [--rule-ids a,b] --reason "..."   # auto-lands on ship under default land: auto
 ./bin/bp3 q <quest> n <node> e land --reason "..."                     # opt-in land: manual plans only
-./bin/bp3 q <quest> n <node> brief [--desk <path>]   # the grader's cold brief, rendered from the bound commit (GRADING.md)
+./bin/bp3 q <quest> n <node> brief [--desk <path>]   # the grader's cold brief, rendered from the bound commit (context.json#chapters.grading + quest.json)
 ./bin/bp3 q <quest> metrics scrape|r   # collect, then read, what grades and author cycles cost
 ./bin/bp3 q <quest> scratchpad add|resolve|read [...]  # quest-scoped non-git JSONL scratchpad (never committed, never in grader briefs; open gotchas surface in warden)
-./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic plug audit (read-only)
+./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic audit + Warden Chapters (read-only)
 ./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (read-only)
 ./bin/bp3 release (<quest> | --map <slug> [--partial] | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land

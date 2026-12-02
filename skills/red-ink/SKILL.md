@@ -23,10 +23,11 @@ existing artifact
 
 ```python
 def red_ink(artifact, expert=None):
-    copy = duplicate(artifact)             # original never edited
-    icebox_hits = search_icebox(artifact)  # where we want to get to
+    copy = duplicate(artifact)             # quest.red-ink.json (or *.red-ink.md); original never edited
+    preflight = run("bp3 q check <quest>") # Layer 1 ammunition for Observe; NEVER skips any chapter
+    icebox_hits = search_icebox(artifact)  # docs/icebox/*.json (legacy .md compat): where we want to get to
     for slice in [shape, output, inputs, data, state, fn, layout, names, concepts, plan]:
-        teach(slice)                       # Observe: ground in artifact + codebase first
+        teach(slice, preflight)            # Observe: ALWAYS sanity-check & red-chair EVERY chapter no matter what
         while not (confident_100pct(slice) and owner.model_clear(slice)):
             orient(slice)                  # remaining tensions, edge cases, blind spots
             decisions = ask(owner)         # 0 Qs if airtight; 1..N rounds if ambiguous or owner probes
@@ -81,13 +82,12 @@ arrives right after the read, not three slices later.
 ## Icebox awareness
 
 Deferred direction is context, and it already lives somewhere:
-before round one, search the icebox (`docs/icebox/` where the
-repo has one) for entries naming this artifact, its quest or
+before round one, search the icebox (`docs/icebox/*.json`, with legacy `.md` read-only compatible) for entries naming this artifact, its quest or
 node, or its concepts. Present hits in round one's Observe as
 "where we want to get to" — frozen sketches with promotion
 triggers, read for direction, never treated as settled design.
 When a round defers something, the deferral lands as an
-icebox entry (written with `/icebox` discipline, linked from
+icebox entry (`docs/icebox/<date>-<slug>.json` written with `/icebox` discipline, linked from
 the working copy), not as a prose line that evaporates at
 settle. The exit pack names every entry consulted and every
 entry frozen.
@@ -104,7 +104,12 @@ entry frozen.
 
 ## The walk
 
-Before drilling into schemas or flags, ground Round 1 Observe in `bp3 config` (`lifecycle`, `lifecycle_note`, and `docs/concepts.json`) and resolve the artifact's effective lifecycle (`quest > map > repo`, zero implicit defaults) so the review's posture matches the stage from sentence one:
+Before drilling into schemas or flags, ground Round 1 Observe in:
+1. `bp3 config` (`lifecycle`, `lifecycle_note`, and Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.claims`; legacy `docs/concepts.json` read-only compatible), resolving the artifact's effective lifecycle (`quest > map > repo`, zero implicit defaults).
+2. `bp3 q check <quest>` (for quest artifacts): runs the deterministic Chapter pipeline (`chapters: { shape, scope, contract, design, decisions, red_chair }` + `nodes[]`) to seed Layer 1 findings (missing lifecycle chapter slots, cited `>90d` stale claims, avoided aliases, open `red_chair` findings, `open_questions`, skill-node isolation) into Observe as pre-flight ammunition.
+   - **Mandatory per-chapter invariant (owner rule):** NEVER skip a chapter even when `bp3 q check <quest>` exits `0` with zero findings. Always sanity-check and red-chair EVERY chapter no matter what so the owner genuinely inspects and understands every section before implementation.
+
+Match the review's posture to the effective lifecycle from sentence one:
 - **`alpha`**: cheapest code — encourage clean renames, hard rewrites, and zero backwards-compat ceremony (`blast_radius` skipped; breaking changes ride `minor` under `W_PRE_PROD_MAJOR_CLAMPED`).
 - **`beta`**: dogfooding / trailing versions — weigh `blast_radius` (`surfaces` + `backwards_compat`); rewrites are fine without hard backwards compat, and breaking changes clamp to `minor` unless explicit `--bump major`.
 - **`prod`**: live stability — drill into `blast_radius` (`surfaces`, `backwards_compat`, migrations, and `rollback`); breaking changes cut `major`.
@@ -134,7 +139,7 @@ Start with the **10,000-foot Shape gate** (`Shape` is slice 1, before `Output`):
 | Internals: functions | edges, who does what |
 | Internals: layout | repo file/directory layout (authored configs, libraries, CLIs, runtime data paths — `before -> after` directory tree) |
 | Internals: names | every variable and term, one line each |
-| Internals: concepts | the coined vocabulary a newcomer must learn (reconciled against `docs/concepts.json` when present) |
+| Internals: concepts | the coined vocabulary a newcomer must learn (reconciled against `context.json#chapters.terms`, or legacy `docs/concepts.json` when present) |
 | Plan (nodes) | how to get there: node breakdown, dependency railway, per-node acceptance & test split (with optional zoom-in on any node the owner wants to inspect before settling) |
 
 Domain experts supply slice definitions where one exists
@@ -276,10 +281,10 @@ walk itself is the middle):
   blocks the exit pack: do not present a clean settle
   over it. The closing red chair always runs `quest`
   step 7's two fixed passes: the **constraints pass**
-  against `CONSTRAINTS.md` (an addition outside it is
+  against `context.json#chapters.rules` (legacy `CONSTRAINTS.md`; an addition outside it is
   at least major, and only the owner's words settle
   it) and the **common-sense pass** against
-  `CONTEXT.md`.
+  `context.json#chapters.claims` (legacy `CONTEXT.md`), recording findings in `chapters.red_chair` and settled decisions in `chapters.decisions`, and verifying `bp3 q check <quest>` exits `0`.
 
 ## Nodes
 
@@ -349,8 +354,9 @@ A quest proposing only design traces must say so plainly.
 
 | Rule | Why it exists |
 |---|---|
-| clean-runway guard: if on `master`/`main`, run `bp3 harness desk prepare --draft red-ink-<slug>` before creating the working copy; on settle/adopt, commit and run `bp3 harness desk land --draft red-ink-<slug>` | multi-turn reviews and `*.red-ink.md` working copies never dirty `master` (`E_DIRTY_TREE`); already-isolated `quest/*` or `draft/*` worktrees proceed directly |
-| copy first; name both paths in round one | the original never takes an edit |
+| clean-runway guard: if on `master`/`main`, run `bp3 harness desk prepare --draft red-ink-<slug>` before creating the working copy; on settle/adopt, commit and run `bp3 harness desk land --draft red-ink-<slug>` | multi-turn reviews and `quest.red-ink.json` (or legacy `*.red-ink.md`) working copies never dirty `master` (`E_DIRTY_TREE`); already-isolated `quest/*` or `draft/*` worktrees proceed directly |
+| copy first; name both paths in round one (`quest.json` + `quest.red-ink.json`, or legacy `*.red-ink.md`) | the original never takes an edit |
+| pre-flight `bp3 q check <quest>` + mandatory per-chapter sanity check and red chair | `bp3 q check` surfaces deterministic Layer 1 gaps up front, and NEVER skips a chapter: every chapter is sanity-checked and red-chaired no matter what |
 | define new jargon inline on first use | whenever introducing a new or insider term, define it plainly inline before using it in options or questions so the owner never has to ask "what is X?" |
 | research before asking | never ask a question the artifact or codebase already answers |
 | non-obvious questions, options + recommendation | the owner corrects concrete bets instead of answering trivia or blank pages; use the harness's ask tool when available |

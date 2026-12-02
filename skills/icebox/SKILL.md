@@ -43,11 +43,12 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 4. Name the promotion trigger: the observable signal that says
    thaw this now. No trigger, no entry — an idea that can never
    ripen is a note, not an icebox entry.
-5. Write `docs/icebox/YYYY-MM-DD-<slug>.md` (today's date,
+5. Write `docs/icebox/YYYY-MM-DD-<slug>.json` (today's date,
    short kebab slug, chosen with `naming` if the slug is not
-   obvious) with frontmatter `status: frozen`, `date`, and
-   `promoted: null`, and sections Context, Sketch, Blockers,
-   Promotion trigger, matching `docs/icebox/README.md`.
+   obvious; legacy `.md` entries stay read-only compatible) with
+   schema `version: 1`, `status: "frozen"`, `date`, `title`,
+   `tldr`, `context`, `sketch`, `blockers`, `promotion_trigger`,
+   and `promoted: null`, matching `docs/icebox/README.md`.
 6. If the idea was deferred inside a live design, record the
    deferral where the design lives (one line: deferred to the
    icebox entry, with its path). The design keeps no shadow
@@ -58,8 +59,9 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 Promotion is defined in the `quest` skill (section
 "Promotion from the icebox"): trigger fires, owner names the
 entry, the Quest procedure re-decides everything, and at
-owner approval the entry is copied verbatim to `ICEBOX.md`
-in the Quest folder, gains a `promoted:` field pointing
+owner approval the entry is copied verbatim to `icebox.json`
+(or `ICEBOX.md` for legacy `.md` entries)
+in the Quest folder, gains a `promoted` field pointing
 at the Quest, and is then **deleted** — git history is the
 fossil. This skill never edits an entry beyond that field
 before the delete.
@@ -69,14 +71,14 @@ before the delete.
 - An icebox entry is not a quest, not state, and never a
   decision record. It freezes a sketch; promotion re-decides
   anything the entry merely assumed.
-- Quick means quick: one short file. If the sketch needs node
+- Quick means quick: one short JSON file (`docs/icebox/*.json`). If the sketch needs node
   breakdowns and acceptance checks, it is ready for `/quest`.
-- On promotion, set `promoted:` to the quest path, then
+- On promotion, set `promoted` to the quest path, then
   delete the entry (owner rule, 2026-11-15). Git history is
   the fossil record; an unpromoted entry is never deleted.
-- Whenever a `/quest` or `/quest` is written from an entry,
-  copy the entry **verbatim** to `ICEBOX.md` in the
-  quest/quest folder before any delete — never transcribed
+- Whenever a `/quest` is written from an entry,
+  copy the entry **verbatim** to `icebox.json` (or `ICEBOX.md`
+  for legacy `.md` entries) in the quest folder before any delete — never transcribed
   into prose (owner rule, 2026-11-17).
 - Instructions only: this skill writes docs (and commits cleanly per
   the clean-runway guard). It creates no ledger lines or Board records.

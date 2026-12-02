@@ -236,8 +236,8 @@ assert grep -q 'Human touchpoints are irreducible' "$repo/skills/quest/SKILL.md"
 assert grep -q 'one command the human starts' "$repo/skills/quest/SKILL.md"
 # Icebox copy & delete: delete original docs/icebox/ entry right after copying to ICEBOX.md.
 assert grep -q 'delete the original entry from `docs/icebox/` right away' "$repo/skills/quest/SKILL.md"
-# Living run log split: LOG.md beside QUEST.md (never colliding with generated ledger.jsonl).
-assert grep -qF 'companion `LOG.md` beside' "$repo/skills/quest/SKILL.md"
+# Living run log split: log.json (legacy LOG.md) beside quest.json (never colliding with generated ledger.jsonl).
+assert grep -qF 'companion `log.json` (legacy `LOG.md`) beside' "$repo/skills/quest/SKILL.md"
 # Red-ink round 1 opener, per-slice 0-to-N 100%-confidence interview loop, before->after slice TL;DR, & closing plan slice.
 assert grep -qF 'PRFAQ-style Demo' "$repo/skills/red-ink/SKILL.md"
 assert grep -qF 'Shape (10k-ft)' "$repo/skills/red-ink/SKILL.md"
@@ -280,21 +280,21 @@ done
 core_dirs=("$repo/skills" "$work/home/.claude/skills" "$work/home/.pi/agent/skills" "$work/home/.gemini/config/skills")
 dev_dirs=("$repo/skills" "$repo/.claude/skills" "$repo/.pi/skills" "$repo/.agents/skills")
 
-# constraints-context read.1: plans and grades read CONSTRAINTS.md and
-# CONTEXT.md, in the sources and in every harness render. One rule each.
+# constraints-context read.1 + jsonify-md-files skills.1: plans and grades read
+# Repo Book context.json (chapters.rules + chapters.claims; legacy CONSTRAINTS.md / CONTEXT.md compat),
+# in the sources and in every harness render.
 for dir in "${core_dirs[@]}"; do
   q="$dir/quest/SKILL.md" r="$dir/red-ink/SKILL.md" i="$dir/induct-quest/SKILL.md"
-  assert grep -q '^| 2 | Research the ground.*`CONSTRAINTS.md`.*`CONTEXT.md`' "$q"
+  assert grep -q '^| 2 | Research the ground.*`context\.json`' "$q"
   assert grep -q '^| 7 | .*\*\*constraints pass\*\*.*`/teach` pitch and the owner.s words before approval' "$q"
   assert grep -q '^| 7 | .*\*\*common-sense pass\*\*.*older than 90 days' "$q"
   assert grep -q 'step 7.s two fixed passes: the \*\*constraints pass\*\*' "$r"
   assert grep -q 'is `needs_fix`, \*\*owner class\*\*: never' "$i"
-  assert grep -q 'new dated \*\*owner-words row\*\* in its Sign-off log is' "$i"
+  assert grep -q 'new dated \*\*owner-words row\*\* in its Sign-off log' "$i"
 done
-# CLAUDE.md and AGENTS.md stay identical and link both files.
+# CLAUDE.md and AGENTS.md stay identical and link Repo Book context.json.
 assert cmp -s "$repo/CLAUDE.md" "$repo/AGENTS.md"
-assert grep -q '\[CONSTRAINTS.md\](CONSTRAINTS.md)' "$repo/CLAUDE.md"
-assert grep -q '\[CONTEXT.md\](CONTEXT.md)' "$repo/CLAUDE.md"
+assert grep -q '\[context.json\](context.json)' "$repo/CLAUDE.md"
 
 # metric-collectors read.1: conductors measure every grade, as evidence
 # and never as a gate; the docs name the metrics door and its GENERATED
@@ -778,5 +778,58 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'map.shared_context' "$im"
   assert grep -qF 'map.refs' "$im"
 done
+
+# jsonify-md-files-and-dry-with-pipelines skills.1: two-book JSON architecture
+# (context.json + quest.json), Chapter pipeline (bp3 q check, e grade --rule-ids),
+# quest.red-ink.json, docs/icebox/*.json, log.json, feedback.json, and mandatory
+# per-chapter /red-ink sanity-check + red-chair invariant across sources and renders.
+for dir in "${core_dirs[@]}"; do
+  qf="$dir/quest/SKILL.md" ri="$dir/red-ink/SKILL.md" wd="$dir/warden/SKILL.md"
+  ib="$dir/icebox/SKILL.md" mp="$dir/map/SKILL.md"
+  iq="$dir/induct-quest/SKILL.md" im="$dir/induct-map/SKILL.md" imy="$dir/induct-map-yolo/SKILL.md"
+  assert grep -qF 'context.json' "$qf"
+  assert grep -qF 'bp3 q check <quest>' "$qf"
+  assert grep -qF 'log.json' "$qf"
+  assert grep -qF 'feedback.json' "$qf"
+  assert grep -qF 'docs/icebox/<date>-<slug>.json' "$qf"
+  assert grep -qF 'quest.red-ink.json' "$ri"
+  assert grep -qF 'bp3 q check <quest>' "$ri"
+  assert grep -qF 'NEVER skip a chapter' "$ri"
+  assert grep -qF 'sanity-check and red-chair EVERY chapter no matter what' "$ri"
+  assert grep -qF 'context.json#chapters.rules' "$ri"
+  assert grep -qF 'feedback.json' "$wd"
+  assert grep -qF 'log.json' "$wd"
+  assert grep -qF 'quest.red-ink.json' "$wd"
+  assert grep -qF 'design_followup_unlanded' "$wd"
+  assert grep -qF 'open_questions_survived' "$wd"
+  assert grep -qF 'feedback_rollup' "$wd"
+  assert grep -qF 'grade_rule_ids' "$wd"
+  assert grep -qF 'docs/icebox/YYYY-MM-DD-<slug>.json' "$ib"
+  assert grep -qF 'icebox.json' "$ib"
+  assert grep -qF 'context.json' "$mp"
+  assert grep -qF 'docs/icebox/*.json' "$mp"
+  assert grep -qF 'bp3 q check <quest>' "$iq"
+  assert grep -qF -- '--rule-ids' "$iq"
+  assert grep -qF 'context.json#chapters.grading' "$iq"
+  assert grep -qF 'log.json' "$iq"
+  assert grep -qF 'feedback.json' "$im"
+  assert grep -qF 'context.json' "$imy"
+  assert grep -qF 'feedback.json' "$imy"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'context.json' "$ub"
+  assert grep -qF 'bp3 q check <quest>' "$ub"
+  assert grep -qF -- '--rule-ids' "$ub"
+  assert grep -qF 'log.json' "$ub"
+  assert grep -qF 'feedback.json' "$ub"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert grep -qF 'context.json' "$repo/AGENTS.md"
+assert grep -qF 'bp3 q check <quest>' "$repo/AGENTS.md"
+assert grep -qF -- '--rule-ids' "$repo/AGENTS.md"
+assert grep -qF 'log.json' "$repo/AGENTS.md"
+assert grep -qF 'feedback.json' "$repo/AGENTS.md"
+assert grep -qF 'docs/icebox/YYYY-MM-DD-<slug>.json' "$repo/docs/icebox/README.md"
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"
