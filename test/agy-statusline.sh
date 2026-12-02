@@ -648,4 +648,41 @@ pay_mo="$(printf '{"session_id":"mo-S","cwd":"%s","context_window":{"context_win
 out_mo="$(printf '%s' "$pay_mo" | NO_COLOR=1 "$script")"
 assert_contains "$out_mo" "bp3: map:solo [░░░░░░░░] 0/1 (0%) | W1: 1 ready | ctx 100k/1.0M (10%)" "map-only repo + older bp3 map --fast fallback"
 
+# 15g. Map with shared_context.metadata carrying nested "status": "active" BEFORE root "status":
+# in-place active -> landed root flip (same byte length) still busts map_ref_stamp immediately!
+cat > "$map_only/docs/maps/solo/map.json" <<'SCJSON'
+{
+  "version": 1,
+  "id": "solo",
+  "title": "Solo Map",
+  "tldr": "Map with shared_context before root status.",
+  "context": "Verifies root status matching ignores nested metadata status.",
+  "shared_context": {
+    "prose": "Shared invariants.",
+    "diagrams": [
+      {"title": "Stack", "format": "ascii", "lines": ["A -> B"]}
+    ],
+    "metadata": {
+      "nested_items": [
+        {
+          "name": "keep-active",
+          "status": "active"
+        }
+      ]
+    }
+  },
+  "status": "active",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "sq1", "track": "core", "summary": "First", "depends_on": [], "owns": ["src/**"]}
+  ]
+}
+SCJSON
+out_sc_active="$(printf '%s' "$pay_mo" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 "$script")"
+assert_contains "$out_sc_active" "bp3: map:solo [░░░░░░░░] 0/1 (0%) | W1: 1 ready" "shared_context map active renders"
+sed 's/^  "status": "active",/  "status": "landed",/' "$map_only/docs/maps/solo/map.json" > "$map_only/docs/maps/solo/map.json.tmp"
+mv "$map_only/docs/maps/solo/map.json.tmp" "$map_only/docs/maps/solo/map.json"
+out_sc_landed="$(printf '%s' "$pay_mo" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 "$script")"
+assert_contains "$out_sc_landed" "bp3: idle" "shared_context nested status does not mask root active->landed flip"
+
 echo "agy-statusline tests: ok ($checks assertions)"

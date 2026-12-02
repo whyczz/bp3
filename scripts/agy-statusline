@@ -156,11 +156,23 @@ map_ref_stamp() {
   fi
   mjson="$root/docs/maps/$m/map.json"
   if [ -f "$mjson" ]; then
+    local root_re='^[[:space:]]{0,2}"status"[[:space:]]*:[[:space:]]*"(landed|canceled|active|proposed)"'
     local st_re='"status"[[:space:]]*:[[:space:]]*"(landed|canceled|active|proposed)"'
+    local mline=""
     mtext="$(<"$mjson")" 2>/dev/null || mtext=""
-    mst="other"
-    if [[ "$mtext" =~ $st_re ]]; then
-      mst="${BASH_REMATCH[1]}"
+    mst=""
+    while IFS= read -r mline || [ -n "$mline" ]; do
+      if [[ "$mline" =~ $root_re ]]; then
+        mst="${BASH_REMATCH[1]}"
+        break
+      fi
+    done < "$mjson"
+    if [ -z "$mst" ]; then
+      if [[ "$mtext" =~ $st_re ]]; then
+        mst="${BASH_REMATCH[1]}"
+      else
+        mst="other"
+      fi
     fi
     stamp="${stamp}|mj=${#mtext}:${mst}"
   fi
