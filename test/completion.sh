@@ -71,7 +71,15 @@ source "$root/completions/bp3.bash"
 out=$(_bp3_candidates q "toy-")
 has "$out" toy-drive; lacks "$out" demo
 out=$(_bp3_candidates q "")
-has "$out" toy-drive; has "$out" demo; lacks "$out" r
+has "$out" toy-drive; has "$out" demo; has "$out" check; lacks "$out" r
+out=$(_bp3_candidates q check "")
+has "$out" toy-drive; has "$out" demo
+out=$(_bp3_candidates q check toy-drive "")
+has "$out" --chapter; has "$out" --format
+out=$(_bp3_candidates q check toy-drive --chapter "")
+for ch in shape scope contract design decisions red_chair nodes; do has "$out" "$ch"; done
+out=$(_bp3_candidates q toy-drive u parser-fix grade "--r")
+has "$out" --rule-ids; has "$out" --reason
 out=$(_bp3_candidates q r "")
 has "$out" toy-drive
 out=$(_bp3_candidates q toy-drive r "")
@@ -201,6 +209,14 @@ if command -v zsh >/dev/null 2>&1; then
   for k in fact gotcha handoff todo decision; do has "$out" "$k"; done
   out=$(zcand q toy-drive scratchpad read --format "")
   has "$out" json; has "$out" md
+  out=$(zcand q "")
+  has "$out" check; has "$out" toy-drive
+  out=$(zcand q check "")
+  has "$out" toy-drive; has "$out" demo
+  out=$(zcand q check toy-drive --chapter "")
+  for ch in shape scope contract design decisions red_chair nodes; do has "$out" "$ch"; done
+  out=$(zcand q toy-drive u parser-fix grade "--r")
+  has "$out" --rule-ids
 fi
 
 # --- silent failure: unbuilt binary / non-bp3 cwd says nothing ---

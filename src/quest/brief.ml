@@ -13,6 +13,7 @@ type inputs = {
   commit : string;                    (* full sha, the bound commit *)
   node_md : string option;            (* NODE.md at commit *)
   quest_json : string option;         (* quest.json at commit, if declarative *)
+  context_json : string option;       (* root context.json at commit, if unified Repo Book *)
   grading : string option;            (* GRADING.md at commit *)
   gate : string option;               (* grade.gate from backpack.json at commit *)
   lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
@@ -80,18 +81,37 @@ let extract_gates md =
 
 let desk_line desk commit = "Desk: " ^ desk ^ " (check that `git rev-parse HEAD` prints " ^ commit ^ ")"
 
+let render_node_design (n : Quest_spec.node_spec) =
+  let parts = ref [] in
+  (match n.design with
+   | Some d when String.trim d <> "" -> parts := String.trim d :: !parts
+   | _ -> ());
+  (if n.pseudocode <> [] then
+     let block = "```python\n" ^ String.concat "\n" n.pseudocode ^ "\n```" in
+     parts := block :: !parts);
+  match List.rev !parts with
+  | [] -> None
+  | xs -> Some (String.concat "\n\n" xs)
+
+let render_decisions (decs : Quest_spec.decision_entry list) =
+  match decs with
+  | [] -> None
+  | xs ->
+      let lines =
+        List.map
+          (fun (d : Quest_spec.decision_entry) ->
+            Printf.sprintf "- %s: %s -> %s (owner, %s: %s)"
+              d.dc_topic d.dc_before d.dc_after d.dc_date d.dc_owner_words)
+          xs in
+      Some (String.concat "\n" lines)
+
 let render ?desk i =
   let c7 = short i.commit in
-  let json_gates =
-    match i.quest_json with
-    | Some raw ->
-        (match Quest_spec.parse_string raw with
-         | Ok spec ->
-             (match Quest_spec.find_node spec i.node with
-              | Some n -> Some (Quest_spec.render_acceptance n)
-              | None -> None)
-         | Error _ -> None)
-    | None -> None in
+  let parsed_spec =
+    Option.bind i.quest_json (fun raw -> Result.to_option (Quest_spec.parse_string raw)) in
+  let spec_node =
+    Option.bind parsed_spec (fun spec -> Quest_spec.find_node spec i.node) in
+  let json_gates = Option.map Quest_spec.render_acceptance spec_node in
   let gates_heading, gates = match json_gates with
     | Some g -> ("Acceptance gates (quest.json at " ^ c7 ^ "):", g)
     | None ->
@@ -101,6 +121,18 @@ let render ?desk i =
               | Some s -> s
               | None -> "(NODE.md at " ^ c7 ^ " has no Acceptance gates section: that is a finding)") in
         ("Acceptance gates (NODE.md at " ^ c7 ^ "):", body) in
+  let node_design_para =
+    match Option.bind spec_node render_node_design with
+    | Some d -> [ "Node design (quest.json at " ^ c7 ^ "):\n\n" ^ d ]
+    | None -> [] in
+  let decisions_para =
+    let decs =
+      match Option.bind parsed_spec (fun s -> s.Quest_spec.chapters) with
+      | Some ch -> ch.Quest_spec.ch_decisions
+      | None -> [] in
+    match render_decisions decs with
+    | Some d -> [ "Quest decisions (quest.json at " ^ c7 ^ "):\n\n" ^ d ]
+    | None -> [] in
   let spec_line =
     match i.quest_json, i.node_md with
     | Some _, None -> "- " ^ Store.quest_json_path i.quest
@@ -142,13 +174,24 @@ let render ?desk i =
     | _ -> [] in
   let grading = match i.grading with
     | Some g -> "Repo grading rules (GRADING.md at " ^ c7 ^ "):\n\n" ^ String.trim g
-    | None -> "No GRADING.md at " ^ c7 ^ ": run the repo's documented test gate and name it." in
+    | None ->
+        (match Option.bind i.context_json (fun raw ->
+                 match Governance.parse_string raw with
+                 | Ok { grading = Some gc; _ } -> Some gc
+                 | _ -> None) with
+         | Some gc ->
+             "Repo grading rules (context.json#chapters.grading at " ^ c7 ^ "):\n\n"
+             ^ Governance.render_grading_for_brief gc
+         | None ->
+             "No GRADING.md at " ^ c7 ^ ": run the repo's documented test gate and name it.") in
   String.concat "\n\n"
     ([ "Grade " ^ i.node ^ " at " ^ c7 ^ " (full SHA " ^ i.commit ^ ") in quest " ^ i.quest
        ^ ", cycle " ^ string_of_int i.cycle ^ ".";
        preamble; rules ]
      @ (match desk with Some d -> [ desk_line d i.commit ] | None -> [])
      @ [ read_first; gates_heading ^ "\n\n" ^ gates ]
+     @ node_design_para
+     @ decisions_para
      @ previous
      @ gate_para
      @ lifecycle_para
@@ -286,13 +329,21 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     match Quest_spec.resolve_lifecycle ~quest_lc ~map_lcs ~repo_lc with
     | Ok resolved -> resolved
     | Error (`Ambiguous _) -> None in
+  let context_json = show Layout.repo_context_file in
+  let docs =
+    match context_json with
+    | Some _ ->
+        List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; Layout.repo_context_file ]
+    | None ->
+        List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; "CONSTRAINTS.md"; Layout.concepts_file ] in
   { quest; node; cycle; commit;
     node_md = show (node_md_path quest node);
     quest_json;
+    context_json;
     grading = show "GRADING.md";
     gate;
     lifecycle;
     lifecycle_note;
     blast_radius;
-    docs = List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; "CONSTRAINTS.md"; Layout.concepts_file ];
+    docs;
     prev; others }

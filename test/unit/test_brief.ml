@@ -8,6 +8,7 @@ let node_md = "---\nnode: x.1\n---\n\n# x.1\n\n## TL;DR\n\nsummary\n\n## Accepta
 
 let base = { Brief.quest = "q1"; node = "nd"; cycle = 1; commit = sha; node_md = Some node_md;
              quest_json = None;
+             context_json = None;
              grading = Some "# Grading\n\nRun `make check-full`.\n"; gate = None;
              lifecycle = None; lifecycle_note = None; blast_radius = None;
              docs = [ "CLAUDE.md"; "CONSTRAINTS.md" ];
@@ -207,6 +208,74 @@ let case_lifecycle_blast_radius_and_concepts_render_verbatim _ =
   assert_bool "alpha skips Blast radius" (not (has b_alpha "Blast radius:"));
   assert_bool "alpha passes is_verbatim" (Brief.is_verbatim b_alpha i_alpha)
 
+let case_context_json_grading_node_design_and_decisions_render_and_legacy_is_verbatim _ =
+  let ctx_json = {|{
+    "version": 1,
+    "repo": "bp3",
+    "summary": "Repo book",
+    "chapters": {
+      "terms": {"terms": [{"name": "chapter", "definition": "Section"}]},
+      "rules": {
+        "languages": [{"name": "ocaml", "ext": [".ml"], "files": [], "shebang": [], "runs_in": [], "libs": []}],
+        "data": {"ext": [".json"], "files": []},
+        "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+        "signoffs": [{"date": "2026-12-02", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+      },
+      "grading": {
+        "title": "Grading rules",
+        "gate": {"command": "./scripts/receipt", "notes": "Run alone."},
+        "severity_policy": {"needs_fix_on": ["critical", "major"], "ship_with_followups_on": ["minor"]},
+        "rules": [{"id": "no-rm-rf-var", "severity": "critical", "scope": "code", "enforcement": "grader", "text": "Never rm -rf a var."}]
+      }
+    }
+  }|} in
+  let qjson = {|{
+    "version": 1,
+    "quest": "q1",
+    "status": "active",
+    "title": "Demo",
+    "tldr": "t",
+    "bump": "minor",
+    "chapters": {
+      "decisions": [
+        {"topic": "Terminology", "before": "plug", "after": "chapter", "owner_words": "use chapter", "date": "2026-12-02"}
+      ]
+    },
+    "nodes": [
+      {
+        "id": "nd",
+        "title": "ND",
+        "intent": "build",
+        "output": "src/a.ml",
+        "design": "Keep it pure and deterministic.",
+        "pseudocode": ["def check(ctx) -> list[Finding]:", "    return []"],
+        "acceptance": {"objective": "ship", "prove_by": ["make check"], "done_when": "green"}
+      }
+    ]
+  }|} in
+  let i_new = {
+    base with
+    node_md = None;
+    quest_json = Some qjson;
+    context_json = Some ctx_json;
+    grading = None;
+    docs = [ "CLAUDE.md"; "AGENTS.md"; "context.json" ];
+  } in
+  let b_new = Brief.render ~desk:"/d/g" i_new in
+  assert_bool "cites context.json#chapters.grading" (has b_new "Repo grading rules (context.json#chapters.grading at abc1234):");
+  assert_bool "includes grading rule id" (has b_new "`[no-rm-rf-var]`");
+  assert_bool "includes Node design" (has b_new "Node design (quest.json at abc1234):");
+  assert_bool "includes node design prose" (has b_new "Keep it pure and deterministic.");
+  assert_bool "includes pseudocode" (has b_new "def check(ctx) -> list[Finding]:");
+  assert_bool "includes Quest decisions" (has b_new "Quest decisions (quest.json at abc1234):");
+  assert_bool "includes decision row" (has b_new "Terminology: plug -> chapter");
+  assert_bool "lists context.json in Read first" (has b_new "- CLAUDE.md, AGENTS.md, context.json");
+  assert_bool "new brief passes is_verbatim" (Brief.is_verbatim b_new i_new);
+  (* Legacy commit with GRADING.md stays byte-identical even if context_json is None *)
+  let b_old = Brief.render ~desk:"/d/g" base in
+  assert_bool "legacy brief uses GRADING.md" (has b_old "Repo grading rules (GRADING.md at abc1234):");
+  assert_bool "legacy brief passes is_verbatim" (Brief.is_verbatim b_old base)
+
 let () =
   run_test_tt_main
     ("brief" >::: [
@@ -219,6 +288,7 @@ let () =
        "case_extract_gates_falls_back_to_acceptance_test_and_prefers_acceptance_gates" >:: case_extract_gates_falls_back_to_acceptance_test_and_prefers_acceptance_gates;
        "case_quest_json_gates_take_precedence_and_pass_is_verbatim" >:: case_quest_json_gates_take_precedence_and_pass_is_verbatim;
        "case_lifecycle_blast_radius_and_concepts_render_verbatim" >:: case_lifecycle_blast_radius_and_concepts_render_verbatim;
+       "case_context_json_grading_node_design_and_decisions_render_and_legacy_is_verbatim" >:: case_context_json_grading_node_design_and_decisions_render_and_legacy_is_verbatim;
        QCheck_ounit.to_ounit2_test law_acceptance_test_fallback_inlines_verbatim;
        QCheck_ounit.to_ounit2_test law_gates_verbatim_and_join_line;
        "case_is_verbatim_takes_the_render_and_nothing_else" >:: case_is_verbatim_takes_the_render_and_nothing_else;

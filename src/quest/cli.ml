@@ -11,6 +11,7 @@ type flags = {
   mechanical : bool; allow_protected : bool;
   max_iterations : int option; outcome : string option; note : string option;
   file : string option; scaffold : bool; fast : bool;
+  chapter : string option; rule_ids : string list;
 }
 
 let parse_flags args =
@@ -29,6 +30,8 @@ let parse_flags args =
     | "--outcome" :: v :: rest -> add acc "outcome" v rest
     | "--note" :: v :: rest -> add acc "note" v rest
     | "--file" :: v :: rest -> add acc "file" v rest
+    | "--chapter" :: v :: rest -> add acc "chapter" v rest
+    | "--rule-ids" :: v :: rest -> add acc "rule-ids" v rest
     | "--mechanical" :: rest ->
         if acc.mechanical then usage "duplicate flag --mechanical"
         else loop { acc with mechanical = true } rest
@@ -44,7 +47,7 @@ let parse_flags args =
     | "--reason" :: [] | "--commit" :: [] | "--verdict" :: [] | "--target" :: []
     | "--type" :: [] | "--kind" :: [] | "--depends-on" :: [] | "--format" :: []
     | "--verify-verdict" :: [] | "--max-iterations" :: [] | "--outcome" :: []
-    | "--note" :: [] | "--file" :: [] ->
+    | "--note" :: [] | "--file" :: [] | "--chapter" :: [] | "--rule-ids" :: [] ->
         usage "flag needs a value"
     | "--mode" :: _ -> usage mode_flag_usage
     | f :: _ when String.length f >= 7 && String.sub f 0 7 = "--mode=" ->
@@ -66,6 +69,16 @@ let parse_flags args =
     | "verify-verdict" -> if acc.verify_verdict <> None then usage "duplicate flag --verify-verdict" else loop { acc with verify_verdict = Some v } rest
     | "note" -> if acc.note <> None then usage "duplicate flag --note" else loop { acc with note = Some v } rest
     | "file" -> if acc.file <> None then usage "duplicate flag --file" else loop { acc with file = Some v } rest
+    | "chapter" -> if acc.chapter <> None then usage "duplicate flag --chapter" else loop { acc with chapter = Some v } rest
+    | "rule-ids" ->
+        if acc.rule_ids <> [] then usage "duplicate flag --rule-ids"
+        else
+          let ids =
+            String.split_on_char ',' v
+            |> List.map String.trim
+            |> List.filter (fun s -> s <> "") in
+          if ids = [] then usage "--rule-ids needs at least one non-empty rule id"
+          else loop { acc with rule_ids = ids } rest
     | "max-iterations" ->
         if acc.max_iterations <> None then usage "duplicate flag --max-iterations"
         else
@@ -90,7 +103,8 @@ let parse_flags args =
          typ = None; kind = None; depends_on = None; fmt = "json";
          verify_verdict = None; mechanical = false; allow_protected = false;
          max_iterations = None; outcome = None; note = None;
-         file = None; scaffold = false; fast = false } args
+         file = None; scaffold = false; fast = false;
+         chapter = None; rule_ids = [] } args
 
 let split_flags args =
   (* separate positionals (before first --flag) from flags; any positional

@@ -262,7 +262,7 @@ let is_bp3_bin tok =
   || (let n = String.length tok in n > 4 && String.sub tok (n - 4) 4 = "/bp3")
 
 let reserved_q_verbs =
-  [ "c"; "create"; "r"; "read"; "hooks"; "metrics"; "help"; "-h"; "--help"; "version"; "--version" ]
+  [ "c"; "create"; "r"; "read"; "check"; "hooks"; "metrics"; "help"; "-h"; "--help"; "version"; "--version" ]
 
 let rec find_flag_value flag = function
   | f :: v :: _ when f = flag -> Some v

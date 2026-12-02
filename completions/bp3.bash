@@ -3,9 +3,10 @@
 # current one); completion fails silently on any error.
 # shellcheck shell=bash
 
-_bp3_flags='--format --reason --commit --verdict --verify-verdict --mechanical --target --type --kind --allow-protected --max-iterations --outcome --note --file --scaffold --fast --depends-on --mode'
+_bp3_flags='--format --reason --commit --verdict --verify-verdict --mechanical --target --type --kind --allow-protected --max-iterations --outcome --note --file --scaffold --fast --depends-on --mode --chapter --rule-ids'
 _bp3_edges='handoff grade land approve iterate block resume'
-_bp3_quest_verbs='c r d create read delete'
+_bp3_quest_verbs='c r d create read delete check'
+_bp3_chapter_values='shape scope contract design decisions red_chair nodes'
 _bp3_node_verbs='c r u d create read update delete dep diagram metrics scratchpad n'
 _bp3_format_values='json table tree'
 _bp3_sp_format_values='json md'
@@ -97,8 +98,9 @@ _bp3_candidates() {
       return 0 ;;
     --outcome) _bp3_words "$_bp3_outcome_values" | _bp3_filter "$cur"; return 0 ;;
     --lifecycle) _bp3_words "$_bp3_lifecycle_values" | _bp3_filter "$cur"; return 0 ;;
+    --chapter) _bp3_words "$_bp3_chapter_values" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note) return 0 ;;
+    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids) return 0 ;;
   esac
 
   case "$cur" in
@@ -197,7 +199,16 @@ _bp3_candidates() {
   _bp3_cmd >/dev/null 2>&1 || return 0
 
   if [ "${#a[@]}" -eq 0 ]; then
-    _bp3_quests | _bp3_filter "$cur"
+    { _bp3_quests; printf '%s\n' check; } | _bp3_filter "$cur"
+    return 0
+  fi
+
+  if [ "${a[0]}" = 'check' ]; then
+    if [ "${#a[@]}" -eq 1 ]; then
+      _bp3_quests | _bp3_filter "$cur"
+    else
+      printf '%s\n' --chapter --format -h --help | _bp3_filter "$cur"
+    fi
     return 0
   fi
 

@@ -525,7 +525,39 @@ let do_update quest node edge fl id =
              err Names.e_protected_file
                (`Assoc [("commit", json_str full);
                         ("paths", `List (List.map json_str all_bad))])
-               "Commit edits protected file(s); pass --allow-protected if intentional." 1);
+               "Commit edits protected file(s); pass --allow-protected if intentional." 1;
+           (* chapters.1: 0-token deterministic pre-grade filter on handoff *)
+           if s.node_kind = Code && not fl.allow_protected then
+             (match git_show full (quest_json_path quest) with
+              | Some raw ->
+                  (match Quest_spec.parse_string raw with
+                   | Ok spec ->
+                       (match Quest_spec.find_node spec node with
+                        | Some node_spec ->
+                            let ctx_opt =
+                              match git_show full Layout.repo_context_file with
+                              | Some craw -> Result.to_option (Governance.parse_string craw)
+                              | None -> None in
+                            let ctx = {
+                              Chapter.rc_today = Config.today_ymd ();
+                              rc_lifecycle = None;
+                              rc_context = ctx_opt;
+                              rc_quest = spec;
+                              rc_map_owns = [];
+                              rc_landed_nodes = [];
+                            } in
+                            let pre_findings =
+                              Chapter.check_pre_grade ~changed_files:touched ~node_spec ~ctx in
+                            if Chapter.has_blocking pre_findings then
+                              err Names.e_invalid_spec
+                                (`Assoc [
+                                  ("commit", json_str full);
+                                  ("findings", `List (List.map Chapter.finding_to_json pre_findings));
+                                ])
+                                "Pre-grade chapter check failed; resolve blocking findings (or pass --allow-protected if intentional) before handoff." 1
+                        | None -> ())
+                   | Error _ -> ())
+              | None -> ()));
       let outcome_opt =
         if s.node_kind = Explore then
           (match fl.outcome with
@@ -630,7 +662,8 @@ let do_update quest node edge fl id =
       let positive = (v = "ship") && not verify_negative in
       let cast_extra =
         (match fl.verify_verdict with Some vv -> [("verify_verdict", json_str vv)] | None -> []) @
-        (if fl.mechanical then [("fix_class", json_str "mechanical")] else []) in
+        (if fl.mechanical then [("fix_class", json_str "mechanical")] else []) @
+        (if fl.rule_ids <> [] then [("rule_ids", `List (List.map json_str fl.rule_ids))] else []) in
       if not positive then begin
         (* Pure-grade (followup.5): a named mechanical fix never
            blocks; the cycle cap counts disagreement cycles only,
@@ -1274,6 +1307,95 @@ let do_skills = function
       prerr_endline usage_text;
       2
 
+let help_q_check = "bp3 q check - run deterministic Chapter checks on a quest's quest.json (read-only):\n\
+  bp3 q check <quest> [--chapter shape|scope|contract|design|decisions|red_chair|nodes] [--format json|table]\n\
+  Exits 0 when 0 critical/major findings exist (minor findings are advisory); exits 1 on blocking findings.\n\
+Example: bp3 q check my-quest --chapter red_chair --format json\n"
+
+let do_q_check argv =
+  match argv with
+  | [] -> usage "bp3 q check needs a quest slug"
+  | h :: _ when is_help h -> print_string help_q_check; 0
+  | quest :: tail ->
+      if List.exists is_help tail then (print_string help_q_check; 0)
+      else begin
+        check_slug quest;
+        let (pos, fl) = split_flags tail in
+        if pos <> [] then usage "stray positional in bp3 q check";
+        if fl.fmt <> "json" && fl.fmt <> "table" then
+          usage "--format must be json or table for bp3 q check";
+        let chapter_opt =
+          match fl.chapter with
+          | None -> None
+          | Some raw ->
+              (match Chapter.chapter_id_of_string raw with
+               | Some cid -> Some cid
+               | None ->
+                   usage ("unknown --chapter: " ^ raw
+                          ^ " (expected shape|scope|contract|design|decisions|red_chair|nodes)")) in
+        let root = current_root () in
+        let qj_rel = quest_json_path quest in
+        let qj_abs = Filename.concat root qj_rel in
+        let raw_opt =
+          if Sys.file_exists qj_abs && not (Sys.is_directory qj_abs) then
+            Some (read_file_or qj_abs "")
+          else
+            git_show (quest_branch quest) qj_rel in
+        let raw =
+          match raw_opt with
+          | Some s when String.trim s <> "" -> s
+          | _ -> not_found "quest" quest in
+        let spec =
+          match Quest_spec.parse_string raw with
+          | Ok s -> s
+          | Error errs ->
+              err Names.e_invalid_spec
+                (`Assoc [ ("file", json_str qj_rel);
+                          ("errors", `List (List.map json_str errs)) ])
+                ("Invalid quest spec " ^ qj_rel ^ ": " ^ String.concat "; " errs) 1 in
+        let repo_cfg_opt =
+          match Backpack.load_opt root with
+          | Ok opt -> opt
+          | Error detail ->
+              err Names.e_invalid_config
+                (`Assoc [ ("file", json_str Layout.manifest_file); ("detail", json_str detail) ])
+                ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
+        let repo_lc = Option.map (fun (c : Backpack.t) -> c.lifecycle) repo_cfg_opt in
+        let expected_repo = Option.map (fun (c : Backpack.t) -> c.repo) repo_cfg_opt in
+        let map_lcs = Brief.enclosing_maps_on_disk ~root ~quest in
+        let lifecycle =
+          match Quest_spec.resolve_lifecycle ~quest_lc:spec.lifecycle ~map_lcs ~repo_lc with
+          | Ok lc -> lc
+          | Error (`Ambiguous _) -> None in
+        let context_opt =
+          match Governance.load_opt ?expected_repo root with
+          | Ok opt -> opt
+          | Error errs ->
+              err Names.e_invalid_concepts
+                (`Assoc [ ("file", json_str Layout.repo_context_file);
+                          ("errors", `List (List.map json_str errs)) ])
+                ("Invalid " ^ Layout.repo_context_file ^ ": " ^ String.concat "; " errs) 1 in
+        let landed_nodes =
+          List.filter_map (fun n ->
+            match fold_node quest n with
+            | Some (_, ns, _) when ns.st = "landed" -> Some n
+            | _ -> None) (list_nodes quest) in
+        let ctx = {
+          Chapter.rc_today = Config.today_ymd ();
+          rc_lifecycle = lifecycle;
+          rc_context = context_opt;
+          rc_quest = spec;
+          rc_map_owns = [];
+          rc_landed_nodes = landed_nodes;
+        } in
+        let findings = Chapter.check_quest ?chapter:chapter_opt ctx in
+        if fl.fmt = "table" then
+          print_string (Chapter.render_table ~quest ~chapter_opt ~lifecycle findings)
+        else
+          print_endline (Yojson.Safe.to_string (Chapter.render_json ~quest ~chapter_opt ~lifecycle findings));
+        if Chapter.has_blocking findings then 1 else 0
+      end
+
 let run_q argv =
   let id = identity () in
   match argv with
@@ -1282,6 +1404,7 @@ let run_q argv =
   | "hooks" :: _ ->
       (* fail-open emitter: Hooks.handle never raises, always exit 0 *)
       print_endline (Yojson.Safe.to_string (Hooks.handle ())); 0
+  | "check" :: rest -> Gitx.resolve_git_root (); do_q_check rest
   | "icebox" :: (h :: _) when is_help h -> print_string help_icebox; 0
   | "icebox" :: ("r" | "read") :: (h :: _) when is_help h -> print_string help_icebox; 0
   | "icebox" :: rest -> Gitx.resolve_git_root (); do_icebox rest

@@ -1019,6 +1019,112 @@ out=$(q c --file "$work/alpha-ovr.json")
 echo "$out" | jq -e '.ok == true and .lifecycle == "alpha" and .lifecycle_source == "quest"' >/dev/null || fail "alpha override create: $out"
 git rm -qf backpack.json docs/concepts.json docs/quests/prod-ok/quest.json prod.txt && git commit -qm "chore: clean spec.1 temp files"
 
+# --- chapters.1: bp3 q check, pre-grade handoff filter, --rule-ids on grade, and context.json brief ---
+mkdir -p docs/quests/ch-demo
+cat > context.json <<'JSON'
+{
+  "version": 1,
+  "repo": "bp3",
+  "summary": "Test repo book",
+  "chapters": {
+    "terms": {"terms": [{"name": "chapter", "definition": "Section", "aliases": ["plug"]}]},
+    "rules": {
+      "languages": [{"name": "ocaml", "ext": [".ml"], "files": [], "shebang": [], "runs_in": [], "libs": []}],
+      "data": {"ext": [".json"], "files": []},
+      "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+      "rules": [{"id": "constraints-signoff", "severity": "critical", "scope": "stack", "enforcement": "owner_signoff", "text": "Sign off"}],
+      "signoffs": [{"date": "2026-12-02", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+    },
+    "grading": {
+      "title": "Test Grading Rules",
+      "gate": {"command": "./scripts/receipt", "notes": "Run alone."},
+      "severity_policy": {"needs_fix_on": ["critical", "major"], "ship_with_followups_on": ["minor"]},
+      "rules": [{"id": "no-rm-rf-var", "severity": "critical", "scope": "code", "enforcement": "grader", "text": "Never rm -rf a var."}]
+    },
+    "claims": {
+      "refresh_days": 90,
+      "dossier": "docs/dossiers/d.md",
+      "claims": [
+        {"id": "c-stale", "topic": "storage", "claim": "Old claim", "sources": [{"label": "Ref", "url": "https://x"}], "checked": "2020-01-01"}
+      ],
+      "lessons": []
+    }
+  }
+}
+JSON
+cat > docs/quests/ch-demo/quest.json <<'JSON'
+{
+  "version": 1,
+  "quest": "ch-demo",
+  "status": "proposed",
+  "title": "Chapter Demo",
+  "tldr": "Verify bp3 q check and brief.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "scope": {"in": ["core"], "out": ["gui"]},
+    "design": {"alternatives_considered": [{"option": "alt", "why_rejected": "too big"}]},
+    "decisions": [{"topic": "Term", "before": "plug", "after": "chapter", "owner_words": "use chapter", "date": "2026-12-02"}],
+    "red_chair": {
+      "findings": [
+        {"id": "RC-1", "rule_id": "r1", "layer": "llm", "severity": "critical", "claim": "Fix me", "evidence": "src/a.ml", "disposition": "open"}
+      ],
+      "open_questions": [{"question": "Ship now?", "owner": "owner"}],
+      "context_citations": ["c-stale"]
+    }
+  },
+  "nodes": [
+    {
+      "id": "node-ch-1",
+      "title": "Ch1",
+      "kind": "code",
+      "lane": "standard",
+      "intent": "build",
+      "output": "src/a.ml",
+      "design": "Pure chapter engine.",
+      "pseudocode": ["def check() -> list[Finding]: ..."],
+      "acceptance": {"objective": "ship", "prove_by": ["make check"], "done_when": "green"}
+    }
+  ]
+}
+JSON
+# Open critical red_chair finding + open_questions + stale citation -> exit 1
+rc=0; out=$(q check ch-demo --chapter red_chair --format json 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "q check red_chair open rc=$rc: $out"
+echo "$out" | jq -e '.ok == false and .chapter == "red_chair" and any(.findings[]; .rule_id == "chapter.unresolved_red_chair") and any(.findings[]; .rule_id == "chapter.open_questions") and any(.findings[]; .rule_id == "chapter.stale_context_claim")' >/dev/null || fail "q check red_chair json: $out"
+rc=0; tbl=$(q check ch-demo --format table 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "q check table open rc=$rc: $tbl"
+echo "$tbl" | grep -q "FAIL" || fail "q check table missing FAIL: $tbl"
+# Clear red_chair issues -> exit 0 (uncited stale claim stays quiet!)
+jq '.chapters.red_chair.findings[0].disposition = "settled" | .chapters.red_chair.open_questions = [] | .chapters.red_chair.context_citations = []' docs/quests/ch-demo/quest.json > "$work/ch.tmp" && mv "$work/ch.tmp" docs/quests/ch-demo/quest.json
+out=$(q check ch-demo --format json) || fail "q check clean failed: $out"
+echo "$out" | jq -e '.ok == true and .counts.critical == 0 and .counts.major == 0' >/dev/null || fail "q check clean json: $out"
+# Commit context.json + quest.json, test pre-grade skill+src mix refusal, clean handoff, context.json brief, and --rule-ids on grade
+git rm -qf --ignore-unmatch GRADING.md
+git add context.json docs/quests/ch-demo/quest.json && git commit -qm "docs: frame ch-demo with context.json"
+q c ch-demo --file docs/quests/ch-demo/quest.json >/dev/null
+mkdir -p skills/demo src
+echo "skill" > skills/demo/SKILL.md
+echo "code" > src/ch_mix.ml
+git add skills/demo/SKILL.md src/ch_mix.ml && git commit -qm "feat: mixed skill and src"
+C_MIX=$(git rev-parse HEAD)
+if out=$(q ch-demo n node-ch-1 e handoff --commit "$C_MIX" --reason "mixed" 2>&1); then fail "pre-grade accepted mixed skill+src commit"; fi
+echo "$out" | jq -e '.error.code == "E_INVALID_SPEC" and any(.error.facts.findings[]; .rule_id == "chapter.skill_node_mixed")' >/dev/null || fail "pre-grade mix code: $out"
+git reset -q --hard HEAD~1
+mkdir -p src
+echo "clean code" > src/ch_clean.ml
+git add src/ch_clean.ml && git commit -qm "feat: clean ch-1"
+C_CH_CLEAN=$(git rev-parse HEAD)
+q ch-demo n node-ch-1 e handoff --commit "$C_CH_CLEAN" --reason "ready" >/dev/null
+out_br=$(q ch-demo n node-ch-1 brief)
+echo "$out_br" | jq -r '.brief' | grep -qF "Repo grading rules (context.json#chapters.grading at" || fail "brief missing context.json grading: $out_br"
+echo "$out_br" | jq -r '.brief' | grep -qF '[no-rm-rf-var]' || fail "brief missing grading rule id: $out_br"
+echo "$out_br" | jq -r '.brief' | grep -qF "Pure chapter engine." || fail "brief missing node design: $out_br"
+echo "$out_br" | jq -r '.brief' | grep -qF "Term: plug -> chapter" || fail "brief missing decisions[]: $out_br"
+q ch-demo n node-ch-1 e grade --verdict needs_fix --rule-ids constraints-signoff,no-rm-rf-var --reason "needs fix" >/dev/null
+git show bp3/node/ch-demo/node-ch-1:docs/quests/ch-demo/nodes/node-ch-1/ledger.jsonl | tail -n 1 | jq -e '.rule_ids == ["constraints-signoff","no-rm-rf-var"]' >/dev/null || fail "grade --rule-ids not stamped on ledger.jsonl"
+git rm -qf context.json docs/quests/ch-demo/quest.json src/ch_clean.ml && git commit -qm "chore: clean ch-demo temp files"
+
 # --- version guard: minor-ahead warns and writes; major-ahead refuses writes ---
 stamp_ledger() { # $1 quest $2 node $3 version
   local br="bp3/node/$1/$2" path="docs/quests/$1/nodes/$2/ledger.jsonl" tip idx led blob tree nt
