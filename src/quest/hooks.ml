@@ -559,6 +559,14 @@ let extract_quest_phase_detail ~command ~file_path =
 let extract_quest_phase ~command ~file_path =
   Option.map (fun (q, p, _, _) -> (q, p)) (extract_quest_phase_detail ~command ~file_path)
 
+let merge_segment_action prev nxt =
+  match prev, nxt with
+  | Some (Session_bind p), Session_bind n
+    when p.target_kind = "quest" && n.target_kind = "quest"
+         && p.quest <> None && p.quest = n.quest && n.map = None ->
+      Session_bind { n with map = p.map }
+  | _ -> nxt
+
 let extract_session_action_in ~base_dir ~command ~file_path =
   match extract_path_action file_path with
   | Some _ as act -> act
@@ -588,7 +596,7 @@ let extract_session_action_in ~base_dir ~command ~file_path =
             | _ ->
                 let next_acc =
                   match extract_bp3_action toks with
-                  | Some _ as bp3_act -> bp3_act
+                  | Some bp3_act -> Some (merge_segment_action acc bp3_act)
                   | None -> acc in
                 (cur_dir, next_acc))
             (base_dir, None) (split_shell_segments command) in

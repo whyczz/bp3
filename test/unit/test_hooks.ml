@@ -158,6 +158,8 @@ let case_extract_session_action_matches_explicit_quest_commands_and_red_ink_edit
     ("bp3 harness desk prepare --quest q1", "", qbind "q1");
     ("bp3 harness d prepare --quest q1 --base map/demo", "", qbind ~map:"demo" "q1");
     ("bp3 harness desk prepare --quest q1 --base=map/demo-2", "", qbind ~map:"demo-2" "q1");
+    ("bp3 harness desk prepare --quest q1 --base map/demo && bp3 q q1 r", "", qbind ~map:"demo" "q1");
+    ("bp3 harness desk prepare --quest q1 --base map/demo && bp3 q q2 r", "", qbind "q2");
     ("./bin/bp3 worktree prepare --quest=q-alpha --base master", "", qbind "q-alpha");
     ("./bin/bp3 q q1 n node-1 e handoff --commit abc", "", qbind "q1");
     ("./bin/bp3 q c q1 --type default", "", qbind "q1");
