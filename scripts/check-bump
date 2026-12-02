@@ -148,7 +148,19 @@ if [ -d "$quests_dir" ]; then
   for jf in "$quests_dir"/*/quest.json; do
     [ -f "$jf" ] || continue
     rel="${jf#"$root"/}"
-    bump=$(jq -r '.bump // ""' "$jf" 2>/dev/null || echo "__invalid_json__")
+    if ! jq empty "$jf" >/dev/null 2>&1; then
+      echo "check-bump: FAIL $rel: invalid JSON in quest.json" >&2
+      fails=$((fails + 1))
+      continue
+    fi
+    IFS=$'\t' read -r bump qstatus qdate_json <<< "$(jq -r '[
+      (if (.bump | type) == "string" then .bump else "" end),
+      (if (.status | type) == "string" then .status elif has("status") and .status != null then "__bad_type__" else "" end),
+      (if (.date | type) == "string" then .date else "" end)
+    ] | map(if . == "" then "__EMPTY__" else . end) | @tsv' "$jf")"
+    [ "$bump" = "__EMPTY__" ] && bump=""
+    [ "$qstatus" = "__EMPTY__" ] && qstatus=""
+    [ "$qdate_json" = "__EMPTY__" ] && qdate_json=""
     case "$bump" in
       major|minor|patch|none) ;;
       "")
@@ -158,15 +170,30 @@ if [ -d "$quests_dir" ]; then
         echo "check-bump: FAIL $rel: invalid bump: $bump (expected major|minor|patch|none)" >&2
         fails=$((fails + 1)) ;;
     esac
-    # If there is no sibling QUEST.md, derive date prefix YYYY-MM-DD from quest folder name
+    if [ -n "$qstatus" ]; then
+      case "$qstatus" in
+        proposed|active|landed|canceled) ;;
+        *)
+          echo "check-bump: FAIL $rel: invalid status: $qstatus (expected proposed|active|landed|canceled)" >&2
+          fails=$((fails + 1)) ;;
+      esac
+    elif [ ! -f "$(dirname "$jf")/QUEST.md" ]; then
+      echo "check-bump: FAIL $rel: JSON-only quest.json needs status: proposed|active|landed|canceled" >&2
+      fails=$((fails + 1))
+    fi
+    # If there is no sibling QUEST.md, check forward-only lifecycle/blast_radius on proposed|active quests
     if [ ! -f "$(dirname "$jf")/QUEST.md" ]; then
-      slug=$(basename "$(dirname "$jf")")
-      if [[ "$slug" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})- ]]; then
-        qdate="${BASH_REMATCH[1]}"
-        if [[ "$qdate" > "$br_cutoff" ]]; then
-          check_quest_json_lifecycle "$jf" "$rel" "$slug"
-        fi
-      fi
+      case "$qstatus" in
+        proposed|active)
+          slug=$(basename "$(dirname "$jf")")
+          qdate="$qdate_json"
+          if [ -z "$qdate" ] && [[ "$slug" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})- ]]; then
+            qdate="${BASH_REMATCH[1]}"
+          fi
+          if [ -n "$qdate" ] && [[ "$qdate" > "$br_cutoff" ]]; then
+            check_quest_json_lifecycle "$jf" "$rel" "$slug"
+          fi ;;
+      esac
     fi
   done
 fi

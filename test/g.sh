@@ -859,6 +859,7 @@ cat > docs/quests/json-demo/quest.json <<'JSON'
 {
   "version": 1,
   "quest": "json-demo",
+  "status": "proposed",
   "title": "JSON Demo",
   "tldr": "Declarative quest test",
   "bump": "minor",

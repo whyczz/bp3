@@ -441,4 +441,27 @@ hooks "$s_fin_b" >/dev/null
 hooks "$s_ind_b" >/dev/null
 [ "$(wc -l < "$qs_dir/q-beta.jsonl" | tr -d ' ')" = "3" ] || fail "read-only bp3 q r downgraded fin back to induct"
 
+# 7. status.1: draft-desk quest.red-ink.json / quest.2b-reviewed.json (write_file, edit_file, cd && cp) + feedback.json/log.json phase
+jdraft_wt="$work/desks/drafts/red-ink-q-json"
+mkdir -p "$(dirname "$jdraft_wt")"
+git -C "$repo" worktree add -q -b draft/red-ink-q-json "$jdraft_wt"
+jdraft_wt_real="$(cd "$jdraft_wt" && pwd -P)"
+
+sj_wf=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-J1","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/quests/q-json/quest.red-ink.json"}}}' "$repo" "$jdraft_wt")
+hooks "$sj_wf" >/dev/null
+[ -f "$sess_dir/conv-J1.json" ] || fail "draft quest.red-ink.json write_file did not write conv-J1.json"
+jq -e --arg d "$jdraft_wt_real" '.target_kind == "quest" and .quest == "q-json" and .mode == "red-ink" and .desk == $d and .red_ink_path == "docs/quests/q-json/quest.red-ink.json"' "$sess_dir/conv-J1.json" >/dev/null || fail "conv-J1.json: $(cat "$sess_dir/conv-J1.json")"
+
+sj_ef=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-J2","cwd":"%s","toolCall":{"name":"edit_file","args":{"Path":"%s/docs/quests/q-json/quest.2b-reviewed.json"}}}' "$repo" "$jdraft_wt")
+hooks "$sj_ef" >/dev/null
+[ -f "$sess_dir/conv-J2.json" ] || fail "draft quest.2b-reviewed.json edit_file did not write conv-J2.json"
+jq -e --arg d "$jdraft_wt_real" '.target_kind == "quest" and .quest == "q-json" and .mode == "red-ink" and .desk == $d and .red_ink_path == "docs/quests/q-json/quest.2b-reviewed.json"' "$sess_dir/conv-J2.json" >/dev/null || fail "conv-J2.json: $(cat "$sess_dir/conv-J2.json")"
+
+sj_cp=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-J3","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"cd %s && cp docs/quests/q-json/quest.json docs/quests/q-json/quest.red-ink.json"}}}' "$repo" "$jdraft_wt")
+hooks "$sj_cp" >/dev/null
+[ -f "$sess_dir/conv-J3.json" ] || fail "draft cd && cp quest.red-ink.json did not write conv-J3.json"
+jq -e --arg d "$jdraft_wt_real" '.target_kind == "quest" and .quest == "q-json" and .mode == "red-ink" and .desk == $d and .red_ink_path == "docs/quests/q-json/quest.red-ink.json"' "$sess_dir/conv-J3.json" >/dev/null || fail "conv-J3.json: $(cat "$sess_dir/conv-J3.json")"
+
+git -C "$repo" worktree remove --force "$jdraft_wt"
+
 echo "hooks tests: ok"

@@ -685,4 +685,63 @@ mv "$map_only/docs/maps/solo/map.json.tmp" "$map_only/docs/maps/solo/map.json"
 out_sc_landed="$(printf '%s' "$pay_mo" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 "$script")"
 assert_contains "$out_sc_landed" "bp3: idle" "shared_context nested status does not mask root active->landed flip"
 
+# 16. status.1: JSON-only quests (<=1 jq cold scan, no hybrid double-counting, bound induct drop-to-idle on status=="landed", draft-desk quest.red-ink.json)
+j_repo="$work/json-quests-repo"
+mkdir -p "$j_repo/plans" "$j_repo/bin" "$j_repo/_build/default/src/quest"
+cp "$repo/plans/default.yaml" "$j_repo/plans/default.yaml"
+cp "$repo/_build/default/src/quest/main.exe" "$j_repo/_build/default/src/quest/main.exe"
+cp "$repo/bin/bp3" "$j_repo/bin/bp3"
+# 10 JSON-only quests (2 active: jq-01, jq-02; 8 proposed) + 1 hybrid quest (both quest.json & QUEST.md active -> counted ONCE!)
+for idx in 01 02 03 04 05 06 07 08 09 10; do
+  mkdir -p "$j_repo/docs/quests/jq-$idx"
+  jst="proposed"
+  [ "$idx" = "01" ] || [ "$idx" = "02" ] && jst="active"
+  printf '{"version":1,"quest":"jq-%s","status":"%s","title":"JQ %s","tldr":"t","bump":"minor","nodes":[]}\n' "$idx" "$jst" "$idx" > "$j_repo/docs/quests/jq-$idx/quest.json"
+done
+mkdir -p "$j_repo/docs/quests/jq-hyb"
+printf '{"version":1,"quest":"jq-hyb","status":"active","title":"Hyb","tldr":"t","bump":"minor","nodes":[]}\n' > "$j_repo/docs/quests/jq-hyb/quest.json"
+printf -- '---\nstatus: active\n---\n# jq-hyb\n' > "$j_repo/docs/quests/jq-hyb/QUEST.md"
+git -C "$j_repo" init -q -b master
+git -C "$j_repo" config user.email test@bp3
+git -C "$j_repo" config user.name test
+git -C "$j_repo" add -A && git -C "$j_repo" commit -qm "init json quests"
+echo "work" > "$j_repo/work.txt"
+git -C "$j_repo" add work.txt && git -C "$j_repo" commit -qm "feat: jq-01 work"
+j_sha="$(git -C "$j_repo" rev-parse HEAD)"
+(cd "$j_repo" && BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c jq-01 >/dev/null)
+(cd "$j_repo" && BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" ./bin/bp3 q jq-01 c n1 >/dev/null)
+(cd "$j_repo" && BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" ./bin/bp3 q jq-01 n n1 e handoff --commit "$j_sha" --reason "ok" >/dev/null)
+j_common="$(cd "$j_repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+mkdir -p "$j_common/bp3/session-to-statusline"
+printf '{"session_id":"jsess-1","target_kind":"quest","quest":"jq-01","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$j_common/bp3/session-to-statusline/jsess-1.json"
+
+: > "$tool_log"
+pay_j1="$(printf '{"session_id":"jsess-1","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$j_repo")"
+out_j1="$(printf '%s' "$pay_j1" | NO_COLOR=1 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" PATH="$shim_dir:$PATH" "$script")"
+assert_contains "$out_j1" "bp3: jq-01" "json-only bound quest renders"
+assert_contains "$out_j1" "WARN: 3 active quests" "10 json-only (2 active) + 1 hybrid active -> exactly 3 (no double-counting)"
+# Count jq invocations on cold scan: 1 stdin + 1 session file + 1 multi-file quest.json scan + 1 rollup = <= 4 total, and specifically <=1 scanning quest.json!
+j_scan_jq="$(count_lines "$tool_log" '^jq .*quest\.json')"
+j_scan_grep="$(count_lines "$tool_log" '^grep ')"
+[ "$j_scan_jq" -eq 1 ] || fail "expected exactly 1 jq call scanning quest.json across 11 files, got $j_scan_jq"
+[ "$j_scan_grep" -eq 0 ] || fail "expected 0 grep calls when all QUEST.md dirs have quest.json status, got $j_scan_grep"
+checks=$((checks + 2))
+
+# Bound induct JSON-only quest drops immediately to bp3: idle when quest.json status flips to "landed"
+jq '.status = "landed"' "$j_repo/docs/quests/jq-01/quest.json" > "$j_repo/docs/quests/jq-01/quest.json.tmp"
+mv "$j_repo/docs/quests/jq-01/quest.json.tmp" "$j_repo/docs/quests/jq-01/quest.json"
+out_jland="$(printf '%s' "$pay_j1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" "$script")"
+assert_contains "$out_jland" "bp3: idle" "json-only bound induct quest drops to idle on status==landed"
+
+# Draft-desk quest.red-ink.json renders [red-ink]
+j_draft="$work/j-draft-wt"
+git -C "$j_repo" worktree add -q -b draft/ri-jq-02 "$j_draft"
+cp "$j_draft/docs/quests/jq-02/quest.json" "$j_draft/docs/quests/jq-02/quest.red-ink.json"
+j_draft_real="$(cd "$j_draft" && pwd -P)"
+printf '{"session_id":"jsess-ri","target_kind":"quest","quest":"jq-02","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"docs/quests/jq-02/quest.red-ink.json","updated_ts":1796100000}\n' "$j_draft_real" > "$j_common/bp3/session-to-statusline/jsess-ri.json"
+pay_jri="$(printf '{"session_id":"jsess-ri","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":15.0}}' "$j_repo")"
+out_jri="$(printf '%s' "$pay_jri" | NO_COLOR=1 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" "$script")"
+assert_contains "$out_jri" "bp3: jq-02 [red-ink]" "draft-desk quest.red-ink.json renders [red-ink]"
+git -C "$j_repo" worktree remove --force "$j_draft"
+
 echo "agy-statusline tests: ok ($checks assertions)"

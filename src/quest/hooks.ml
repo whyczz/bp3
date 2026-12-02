@@ -491,9 +491,10 @@ let extract_quest_phase_from_path file_path =
   | Some tail ->
       (match String.split_on_char '/' tail with
        | q :: fname :: _ when valid_slug q ->
-           if fname = "QUEST.red-ink.md" || fname = "QUEST.2b-reviewed.md" then Some (q, "red-ink")
-           else if fname = "FEEDBACK.md" || fname = "demo" then Some (q, "fin")
-           else if fname = "QUEST.md" || fname = "quest.json" || fname = "LOG.md" || fname = "nodes" then Some (q, "init")
+           if fname = "QUEST.red-ink.md" || fname = "QUEST.2b-reviewed.md"
+              || fname = "quest.red-ink.json" || fname = "quest.2b-reviewed.json" then Some (q, "red-ink")
+           else if fname = "FEEDBACK.md" || fname = "feedback.json" || fname = "demo" then Some (q, "fin")
+           else if fname = "QUEST.md" || fname = "quest.json" || fname = "LOG.md" || fname = "log.json" || fname = "nodes" then Some (q, "init")
            else None
        | _ -> None)
 

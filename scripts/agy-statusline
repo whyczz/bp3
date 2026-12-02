@@ -379,16 +379,52 @@ print_idle() {
   exit 0
 }
 
-# Scan docs/quests/*/QUEST.md for `status: active` using a single grep -l + shared cache.
+# Pure-bash root status lookup for one quest (0 forks): quest.json first, QUEST.md fallback.
+quest_root_status() {
+  local q="$1" qj="$root/docs/quests/$1/quest.json" qm="$root/docs/quests/$1/QUEST.md"
+  if [ -f "$qj" ]; then
+    local root_re='^[[:space:]]{0,2}"status"[[:space:]]*:[[:space:]]*"(landed|canceled|active|proposed)"'
+    local any_re='"status"[[:space:]]*:[[:space:]]*"(landed|canceled|active|proposed)"'
+    local line="" line_cnt=0 first_line=""
+    while IFS= read -r line || [ -n "$line" ]; do
+      line_cnt=$((line_cnt + 1))
+      [ "$line_cnt" -eq 1 ] && first_line="$line"
+      if [[ "$line" =~ $root_re ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+        return 0
+      fi
+    done < "$qj"
+    if [ "$line_cnt" -le 1 ] && [[ "$first_line" =~ $any_re ]]; then
+      printf '%s' "${BASH_REMATCH[1]}"
+      return 0
+    fi
+  fi
+  if [ -f "$qm" ]; then
+    local qmtext=""
+    qmtext="$(<"$qm")" 2>/dev/null || qmtext=""
+    case $'\n'"$qmtext"$'\n' in
+      *$'\nstatus: active\n'*)   printf 'active'; return 0 ;;
+      *$'\nstatus: landed\n'*)   printf 'landed'; return 0 ;;
+      *$'\nstatus: proposed\n'*) printf 'proposed'; return 0 ;;
+      *$'\nstatus: canceled\n'*) printf 'canceled'; return 0 ;;
+    esac
+  fi
+}
+
+# Scan docs/quests/*/{quest.json,QUEST.md} for active quests using <=1 jq over quest.json
+# + <=1 grep -l over legacy QUEST.md dirs without quest.json status, behind the shared TTL cache.
 active_count=0
 active_quest=""
 warn_part=""
 scan_active_quests() {
-  local qfiles=() qf="" qcount=0
-  for qf in "$root"/docs/quests/*/QUEST.md; do
-    [ -f "$qf" ] && qfiles+=("$qf")
+  local qjfiles=() qmfiles=() qf="" qcount=0
+  for qf in "$root"/docs/quests/*/quest.json; do
+    [ -f "$qf" ] && qjfiles+=("$qf")
   done
-  qcount="${#qfiles[@]}"
+  for qf in "$root"/docs/quests/*/QUEST.md; do
+    [ -f "$qf" ] && qmfiles+=("$qf")
+  done
+  qcount=$(( ${#qjfiles[@]} * 100000 + ${#qmfiles[@]} ))
   if [ "$qcount" -eq 0 ]; then
     active_count=0
     active_quest=""
@@ -412,13 +448,8 @@ scan_active_quests() {
           hit=1
           # Instant invalidation if cached active_quest was flipped out of active in-place (0 forks).
           if [ -n "$c_aq" ]; then
-            if [ ! -f "$root/docs/quests/$c_aq/QUEST.md" ]; then
+            if [ "$(quest_root_status "$c_aq")" != "active" ]; then
               hit=0
-            else
-              case $'\n'"$(<"$root/docs/quests/$c_aq/QUEST.md")"$'\n' in
-                *$'\nstatus: active\n'*) ;;
-                *) hit=0 ;;
-              esac
             fi
           fi
         fi
@@ -458,13 +489,40 @@ scan_active_quests() {
     if [ "$serve_stale" -eq 0 ]; then
       active_count=0
       active_quest=""
-      local match=""
-      while IFS= read -r match; do
-        [ -n "$match" ] || continue
-        active_count=$((active_count + 1))
-        match="${match%/QUEST.md}"
-        active_quest="${match##*/}"
-      done < <(grep -l '^status: active$' "${qfiles[@]}" 2>/dev/null || true)
+      local json_has_status=" "
+      if [ "${#qjfiles[@]}" -gt 0 ]; then
+        local jq_q="" jq_hs="" jq_act=""
+        # shellcheck disable=SC2016  # jq variables, not shell expansions
+        while IFS=$'\t' read -r jq_q jq_hs jq_act; do
+          [ -n "$jq_q" ] || continue
+          if [ "$jq_hs" = "1" ]; then
+            json_has_status="${json_has_status}${jq_q} "
+            if [ "$jq_act" = "1" ]; then
+              active_count=$((active_count + 1))
+              active_quest="$jq_q"
+            fi
+          fi
+        done < <(jq -r '(input_filename | split("/") | .[-2]) as $q | if (type == "object" and (.status | type) == "string" and (.status != "")) then "\($q)\t1\t\(if .status == "active" then 1 else 0 end)" else "\($q)\t0\t0" end' "${qjfiles[@]}" 2>/dev/null || true)
+      fi
+      local md_fallback=() qm="" qslug=""
+      for qm in "${qmfiles[@]+${qmfiles[@]}}"; do
+        [ -n "$qm" ] || continue
+        qslug="${qm%/QUEST.md}"
+        qslug="${qslug##*/}"
+        case "$json_has_status" in
+          *" ${qslug} "*) continue ;;
+        esac
+        md_fallback+=("$qm")
+      done
+      if [ "${#md_fallback[@]}" -gt 0 ]; then
+        local match=""
+        while IFS= read -r match; do
+          [ -n "$match" ] || continue
+          active_count=$((active_count + 1))
+          match="${match%/QUEST.md}"
+          active_quest="${match##*/}"
+        done < <(grep -l '^status: active$' "${md_fallback[@]}" 2>/dev/null || true)
+      fi
       if [ -n "$acache" ]; then
         local aq_ser="${active_quest:-__NONE__}"
         if printf '%s\t%s\t%s\t%s\n' "$now_ep" "$qcount" "$active_count" "$aq_ser" > "${acache}.$$" 2>/dev/null; then
@@ -551,11 +609,11 @@ if [ "$had_sid_input" -eq 1 ]; then
     print_idle
   fi
   if [ "$target_kind" = "quest" ]; then
-    # Drop to idle before scanning QUEST.md if the bound induct quest is already landed (0 forks).
-    if [ -n "$sid" ] && [ "$mode" = "induct" ] && [ -f "$root/docs/quests/$quest/QUEST.md" ]; then
-      case $'\n'"$(<"$root/docs/quests/$quest/QUEST.md")"$'\n' in
-        *$'\nstatus: landed\n'*) print_idle ;;
-      esac
+    # Drop to idle before scanning active quests if the bound induct quest is already landed (0 forks).
+    if [ -n "$sid" ] && [ "$mode" = "induct" ]; then
+      if [ "$(quest_root_status "$quest")" = "landed" ]; then
+        print_idle
+      fi
     fi
     scan_active_quests
   fi
