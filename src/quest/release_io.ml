@@ -512,9 +512,16 @@ let format_table_verdict v =
            let render_w = function
              | `String s -> s
              | `Assoc wfs -> (
-                 match List.assoc_opt "code" wfs, List.assoc_opt "reason" wfs with
-                 | Some (`String c), Some (`String r) -> Printf.sprintf "%s (%s)" c r
-                 | Some (`String c), _ -> c
+                 let detail =
+                   match List.assoc_opt "message" wfs with
+                   | Some (`String m) when m <> "" -> Some m
+                   | _ -> (
+                       match List.assoc_opt "reason" wfs with
+                       | Some (`String r) when r <> "" -> Some r
+                       | _ -> None) in
+                 match List.assoc_opt "code" wfs, detail with
+                 | Some (`String c), Some d -> Printf.sprintf "%s (%s)" c d
+                 | Some (`String c), None -> c
                  | _ -> Yojson.Safe.to_string (`Assoc wfs))
              | other -> Yojson.Safe.to_string other in
            Printf.printf "%-18s %s\n" "warnings"

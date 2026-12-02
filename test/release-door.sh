@@ -413,7 +413,8 @@ echo "$out_cl" | jq -e '.ok == true and .lifecycle == "alpha" and .lifecycle_sou
 tbl_cl=$(run_bp3 "$r8" release q-alpha-maj --dry-run --format table) || fail "alpha clamp table failed"
 grep -qF "lifecycle" <<< "$tbl_cl" || fail "table missing lifecycle: $tbl_cl"
 grep -qF "declared_bump" <<< "$tbl_cl" || fail "table missing declared_bump: $tbl_cl"
-grep -qF "W_PRE_PROD_MAJOR_CLAMPED" <<< "$tbl_cl" || fail "table missing W_PRE_PROD_MAJOR_CLAMPED: $tbl_cl"; ok
+grep -qF "W_PRE_PROD_MAJOR_CLAMPED" <<< "$tbl_cl" || fail "table missing W_PRE_PROD_MAJOR_CLAMPED: $tbl_cl"
+grep -qF "Clamped declared major bump to minor" <<< "$tbl_cl" || fail "table missing clamp message: $tbl_cl"; ok
 # Explicit --bump major bypasses clamp (cuts v1.0.0 with 0 clamp warnings)
 out_ovr=$(run_bp3 "$r8" release q-alpha-maj --bump major --dry-run) || fail "explicit major dry-run failed: $out_ovr"
 echo "$out_ovr" | jq -e '.ok == true and .declared_bump == "major" and .bump == "major" and .tag == "v1.0.0" and (has("warnings") | not)' >/dev/null || fail "explicit major override json: $out_ovr"; ok
