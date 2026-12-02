@@ -9,6 +9,7 @@ let node_md = "---\nnode: x.1\n---\n\n# x.1\n\n## TL;DR\n\nsummary\n\n## Accepta
 let base = { Brief.quest = "q1"; node = "nd"; cycle = 1; commit = sha; node_md = Some node_md;
              quest_json = None;
              grading = Some "# Grading\n\nRun `make check-full`.\n"; gate = None;
+             lifecycle = None; lifecycle_note = None; blast_radius = None;
              docs = [ "CLAUDE.md"; "CONSTRAINTS.md" ];
              prev = None; others = [] }
 
@@ -185,6 +186,27 @@ let case_quest_json_gates_take_precedence_and_pass_is_verbatim _ =
   assert_bool "overrides NODE.md" (has both "Acceptance gates (quest.json at abc1234):" && has both "ship json gates");
   assert_bool "markdown gate not used" (not (has both "gate line one"))
 
+let case_lifecycle_blast_radius_and_concepts_render_verbatim _ =
+  let br = { Quest_spec.br_surfaces = [ "cli"; "schema" ]; br_backwards_compat = "dual-read"; br_rollback = Some "revert commit" } in
+  let i_prod = { base with
+    lifecycle = Some (Backpack.Prod, Quest_spec.Repo_src);
+    lifecycle_note = Some "live users";
+    blast_radius = Some br;
+    docs = [ "CLAUDE.md"; "CONSTRAINTS.md"; Layout.concepts_file ];
+  } in
+  let b = Brief.render ~desk:"/d/g" i_prod in
+  assert_bool "renders Lifecycle line" (has b "Lifecycle: prod (source: repo) —");
+  assert_bool "renders lifecycle_note" (has b "(note: live users)");
+  assert_bool "renders Blast radius line" (has b "Blast radius: surfaces=cli, schema; backwards_compat=dual-read; rollback=revert commit");
+  assert_bool "lists docs/concepts.json" (has b "docs/concepts.json");
+  assert_bool "passes is_verbatim" (Brief.is_verbatim b i_prod);
+  (* Alpha skips Blast radius line even if blast_radius field is set *)
+  let i_alpha = { i_prod with lifecycle = Some (Backpack.Alpha, Quest_spec.Quest_src) } in
+  let b_alpha = Brief.render ~desk:"/d/g" i_alpha in
+  assert_bool "alpha renders Lifecycle" (has b_alpha "Lifecycle: alpha (source: quest) —");
+  assert_bool "alpha skips Blast radius" (not (has b_alpha "Blast radius:"));
+  assert_bool "alpha passes is_verbatim" (Brief.is_verbatim b_alpha i_alpha)
+
 let () =
   run_test_tt_main
     ("brief" >::: [
@@ -196,6 +218,7 @@ let () =
        "case_repo_gate_from_backpack_renders_and_passes_is_verbatim" >:: case_repo_gate_from_backpack_renders_and_passes_is_verbatim;
        "case_extract_gates_falls_back_to_acceptance_test_and_prefers_acceptance_gates" >:: case_extract_gates_falls_back_to_acceptance_test_and_prefers_acceptance_gates;
        "case_quest_json_gates_take_precedence_and_pass_is_verbatim" >:: case_quest_json_gates_take_precedence_and_pass_is_verbatim;
+       "case_lifecycle_blast_radius_and_concepts_render_verbatim" >:: case_lifecycle_blast_radius_and_concepts_render_verbatim;
        QCheck_ounit.to_ounit2_test law_acceptance_test_fallback_inlines_verbatim;
        QCheck_ounit.to_ounit2_test law_gates_verbatim_and_join_line;
        "case_is_verbatim_takes_the_render_and_nothing_else" >:: case_is_verbatim_takes_the_render_and_nothing_else;

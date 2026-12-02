@@ -338,4 +338,38 @@ rm -rf -- "$EMDESK"
 out=$(BP3_DECIDER=human rbp3 release --map edge-demo --no-gh)
 echo "$out" | jq -e '.ok == true and .map == "edge-demo" and .partial == false and .map_status == "landed" and .promoted_quests == ["eq1"] and .branch_deleted == true' >/dev/null || fail "edge-demo map release: $out"
 
+# 14. spec.1: map.json lifecycle override beats repo lifecycle; bp3 map check enforces blast_radius
+lcrepo="$work/lc_map_repo"
+lcdesks="$work/lc_map_desks"
+mkdir -p "$lcrepo/plans" "$lcrepo/docs/maps/lc-alpha" "$lcrepo/docs/maps/lc-beta" "$lcrepo/docs/quests/lq1" "$lcdesks"
+cp "$root/plans/default.yaml" "$lcrepo/plans/"
+printf '{"version":1,"repo":"lc-fx","lifecycle":"prod"}\n' > "$lcrepo/backpack.json"
+cat > "$lcrepo/docs/quests/lq1/quest.json" <<'EOF'
+{"version":1,"quest":"lq1","title":"LQ1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+EOF
+cat > "$lcrepo/docs/maps/lc-alpha/map.json" <<'EOF'
+{"version":1,"id":"lc-alpha","title":"Alpha feature in prod","tldr":"t","context":"c","status":"proposed","lifecycle":"alpha","tracks":[{"id":"c","title":"Core"}],"quests":[{"slug":"lq1","track":"c","summary":"s"}]}
+EOF
+cat > "$lcrepo/docs/maps/lc-beta/map.json" <<'EOF'
+{"version":1,"id":"lc-beta","title":"Beta feature in prod","tldr":"t","context":"c","status":"proposed","lifecycle":"beta","tracks":[{"id":"c","title":"Core"}],"quests":[{"slug":"lq1","track":"c","summary":"s"}]}
+EOF
+git -C "$lcrepo" init -q -b master
+git -C "$lcrepo" config user.email "t@example.com"
+git -C "$lcrepo" config user.name "Tester"
+git -C "$lcrepo" add -A && git -C "$lcrepo" commit -qm "init lc maps"
+lcbp3() {
+  (cd "$lcrepo" && BP3_ROOT="$lcrepo" BP3_DESKS_DIR="$lcdesks" BP3_DB="$work/lc_bp3.sqlite" "$bin" "$@")
+}
+out=$(lcbp3 map r lc-alpha)
+echo "$out" | jq -e '.ok == true and .effective_lifecycle == "alpha" and .lifecycle_source == "map" and .quests[0].effective_lifecycle == "alpha"' >/dev/null || fail "lc-alpha map r: $out"
+out=$(lcbp3 map check lc-alpha)
+echo "$out" | jq -e '.ok == true' >/dev/null || fail "lc-alpha map check: $out"
+out=$(lcbp3 map wave lc-alpha)
+echo "$out" | jq -e '.ok == true and .effective_lifecycle == "alpha" and .launchable[0].effective_lifecycle == "alpha"' >/dev/null || fail "lc-alpha map wave: $out"
+asc=$(lcbp3 map diagram lc-alpha --format ascii)
+grep -qF "lifecycle:alpha(map)" <<< "$asc" || fail "lc-alpha diagram missing lifecycle tag: $asc"
+# lc-beta map check fails E_INVALID_SPEC because lq1 has no blast_radius
+if out=$(lcbp3 map check lc-beta 2>&1); then fail "lc-beta map check accepted quest without blast_radius"; fi
+echo "$out" | jq -e '.ok == false and any(.errors[]; .code == "E_INVALID_SPEC")' >/dev/null || fail "lc-beta map check code: $out"
+
 echo "map suite: ok"

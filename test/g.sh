@@ -824,6 +824,7 @@ cat > docs/quests/json-demo/quest.json <<'JSON'
   "title": "JSON Demo",
   "tldr": "Declarative quest test",
   "bump": "minor",
+  "lifecycle": "alpha",
   "nodes": [
     {
       "id": "node-c-1",
@@ -903,12 +904,12 @@ echo "$out" | jq -r '.brief' | grep -qF "Acceptance gates (quest.json at" || fai
 echo "$out" | jq -r '.brief' | grep -qF "Ship JSON-gated feature" || fail "brief missing JSON objective: $out"
 # Omit positional quest name + pass --scaffold to generate QUEST.md and NODE.md views:
 cat > "$work/scaf.json" <<'JSON'
-{"version":1,"quest":"scaf-demo","title":"Scaffold Demo","tldr":"Auto-scaffold views","bump":"patch","nodes":[
+{"version":1,"quest":"scaf-demo","title":"Scaffold Demo","tldr":"Auto-scaffold views","bump":"patch","lifecycle":"alpha","nodes":[
   {"id":"node-s-1","node":"s.1","title":"Step one","intent":"Do thing","output":"out.txt","acceptance":{"objective":"Work","prove_by":["make check"],"done_when":"green"}}
 ]}
 JSON
 out=$(q c --file "$work/scaf.json" --scaffold)
-echo "$out" | jq -e '.ok == true and .quest == "scaf-demo" and (.scaffolded | length) == 2' >/dev/null || fail "scaffold create: $out"
+echo "$out" | jq -e '.ok == true and .quest == "scaf-demo" and .lifecycle == "alpha" and .lifecycle_source == "quest" and (.scaffolded | length) == 2' >/dev/null || fail "scaffold create: $out"
 grep -qF "## Acceptance gates" docs/quests/scaf-demo/nodes/node-s-1/NODE.md || fail "scaffold NODE.md missing Acceptance gates"
 "$root/scripts/check-bump" --root "$work/repo" >/dev/null || fail "check-bump rejected valid quest.json"
 # Q2-3: authored QUEST.md omitting bump: falls back to sibling quest.json
@@ -916,6 +917,61 @@ printf '%s\n' '---' 'status: active' 'date: 2026-11-27' '---' '# json-demo' > do
 "$root/scripts/check-bump" --root "$work/repo" >/dev/null || fail "check-bump did not fall back to sibling quest.json"
 rm -f docs/quests/json-demo/QUEST.md
 rm -rf docs/quests/scaf-demo && git checkout -q -- .
+
+# --- spec.1: explicit lifecycle precedence (quest > map > repo), stage-gated blast_radius, and deterministic brief ---
+cat > "$work/no-lc.json" <<'JSON'
+{"version":1,"quest":"no-lc-demo","title":"No LC","tldr":"missing lifecycle","bump":"patch","nodes":[
+  {"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}
+]}
+JSON
+if out=$(q c --file "$work/no-lc.json" 2>&1); then fail "unresolved lifecycle quest.json accepted"; fi
+echo "$out" | jq -e '.error.code == "E_LIFECYCLE_MISSING"' >/dev/null || fail "unresolved lifecycle code: $out"
+
+printf '{"version":1,"repo":"g-fx","lifecycle":"prod","lifecycle_note":"live capital"}\n' > backpack.json
+mkdir -p docs
+printf '{"version":1,"repo":"g-fx","summary":"Concepts","terms":[{"name":"quest","definition":"DAG"}]}\n' > docs/concepts.json
+git add backpack.json docs/concepts.json && git commit -qm "chore: prod backpack + concepts"
+
+# In prod repo, quest without blast_radius fails E_INVALID_SPEC
+if out=$(q c --file "$work/no-lc.json" 2>&1); then fail "prod quest without blast_radius accepted"; fi
+echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "prod missing blast_radius code: $out"
+
+# In prod repo, quest with beta-level blast_radius (missing rollback) fails E_INVALID_SPEC
+cat > "$work/prod-no-rb.json" <<'JSON'
+{"version":1,"quest":"prod-no-rb","title":"No RB","tldr":"missing rollback","bump":"major","blast_radius":{"surfaces":["db"],"backwards_compat":"dual-read"},"nodes":[
+  {"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}
+]}
+JSON
+if out=$(q c --file "$work/prod-no-rb.json" 2>&1); then fail "prod quest without rollback accepted"; fi
+echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "prod missing rollback code: $out"
+
+# Quest with full prod blast_radius succeeds and renders Lifecycle, Blast radius, and docs/concepts.json in cold brief
+mkdir -p docs/quests/prod-ok
+cat > docs/quests/prod-ok/quest.json <<'JSON'
+{"version":1,"quest":"prod-ok","title":"Prod OK","tldr":"prod with rollback","bump":"major","blast_radius":{"surfaces":["db","api"],"backwards_compat":"dual-read","rollback":"revert schema"},"nodes":[
+  {"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"ship safely","prove_by":["make check"],"done_when":"green"}}
+]}
+JSON
+git add docs/quests/prod-ok/quest.json && git commit -qm "add prod-ok quest.json"
+out=$(q c --file docs/quests/prod-ok/quest.json)
+echo "$out" | jq -e '.ok == true and .lifecycle == "prod" and .lifecycle_source == "repo"' >/dev/null || fail "prod-ok create: $out"
+echo "prod" > prod.txt && git add prod.txt && git commit -qm "feat: prod-ok n1"
+C_PROD=$(git rev-parse HEAD)
+q prod-ok n n1 e handoff --commit "$C_PROD" --reason "h" >/dev/null
+out=$(q prod-ok n n1 brief)
+echo "$out" | jq -r '.brief' | grep -qF "Lifecycle: prod (source: repo)" || fail "brief missing Lifecycle: $out"
+echo "$out" | jq -r '.brief' | grep -qF "Blast radius: surfaces=db, api; backwards_compat=dual-read; rollback=revert schema" || fail "brief missing Blast radius: $out"
+echo "$out" | jq -r '.brief' | grep -qF "docs/concepts.json" || fail "brief missing docs/concepts.json: $out"
+
+# Quest overriding lifecycle to alpha inside prod repo succeeds with no blast_radius
+cat > "$work/alpha-ovr.json" <<'JSON'
+{"version":1,"quest":"alpha-ovr","title":"Alpha Override","tldr":"alpha in prod","bump":"minor","lifecycle":"alpha","nodes":[
+  {"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}
+]}
+JSON
+out=$(q c --file "$work/alpha-ovr.json")
+echo "$out" | jq -e '.ok == true and .lifecycle == "alpha" and .lifecycle_source == "quest"' >/dev/null || fail "alpha override create: $out"
+git rm -qf backpack.json docs/concepts.json docs/quests/prod-ok/quest.json prod.txt && git commit -qm "chore: clean spec.1 temp files"
 
 # --- version guard: minor-ahead warns and writes; major-ahead refuses writes ---
 stamp_ledger() { # $1 quest $2 node $3 version

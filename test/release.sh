@@ -88,3 +88,17 @@ echo "$out" | grep -q "invalid bump: big" || fail "check-bump invalid msg: $out"
 
 # check-bump passes on the real repo
 "$root/scripts/check-bump" >/dev/null || fail "check-bump failed on real repo"
+
+# spec.1: forward-only check-bump (date > 2026-12-02) enforces lifecycle + blast_radius on quest.json
+cb_fx="$work/cb-fx"
+mkdir -p "$cb_fx/docs/quests/2026-12-03-future"
+printf '{"version":1,"repo":"cb-fx","lifecycle":"beta"}\n' > "$cb_fx/backpack.json"
+printf -- '---\nstatus: proposed\ndate: 2026-12-03\nbump: minor\n---\n# Future\n' > "$cb_fx/docs/quests/2026-12-03-future/QUEST.md"
+printf '{"version":1,"quest":"2026-12-03-future","title":"F","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' > "$cb_fx/docs/quests/2026-12-03-future/quest.json"
+if "$root/scripts/check-bump" --root "$cb_fx" >/dev/null 2>&1; then fail "check-bump accepted 2026-12-03 beta quest missing blast_radius"; fi
+printf '{"version":1,"quest":"2026-12-03-future","title":"F","tldr":"t","bump":"minor","blast_radius":{"surfaces":["cli"],"backwards_compat":"beta minor"},"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' > "$cb_fx/docs/quests/2026-12-03-future/quest.json"
+"$root/scripts/check-bump" --root "$cb_fx" >/dev/null || fail "check-bump rejected valid 2026-12-03 beta quest with blast_radius"
+printf '{"version":1,"repo":"cb-fx","lifecycle":"prod"}\n' > "$cb_fx/backpack.json"
+if "$root/scripts/check-bump" --root "$cb_fx" >/dev/null 2>&1; then fail "check-bump accepted 2026-12-03 prod quest missing rollback"; fi
+printf '{"version":1,"quest":"2026-12-03-future","title":"F","tldr":"t","bump":"minor","lifecycle":"alpha","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' > "$cb_fx/docs/quests/2026-12-03-future/quest.json"
+"$root/scripts/check-bump" --root "$cb_fx" >/dev/null || fail "check-bump rejected 2026-12-03 alpha override quest"

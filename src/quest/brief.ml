@@ -15,7 +15,10 @@ type inputs = {
   quest_json : string option;         (* quest.json at commit, if declarative *)
   grading : string option;            (* GRADING.md at commit *)
   gate : string option;               (* grade.gate from backpack.json at commit *)
-  docs : string list;                 (* CLAUDE.md, AGENTS.md, CONSTRAINTS.md present at commit *)
+  lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
+  lifecycle_note : string option;     (* optional note from backpack.json at commit *)
+  blast_radius : Quest_spec.blast_radius option;
+  docs : string list;                 (* CLAUDE.md, AGENTS.md, CONSTRAINTS.md, docs/concepts.json present at commit *)
   prev : string option;               (* commit the last needs_fix judged *)
   others : (string * string) list;    (* (commit, node): other nodes' bound commits in prev..commit *)
 }
@@ -122,6 +125,21 @@ let render ?desk i =
   let gate_para = match i.gate with
     | Some g when String.trim g <> "" -> [ "Repo gate (" ^ Layout.manifest_file ^ "): " ^ g ]
     | _ -> [] in
+  let lifecycle_para = match i.lifecycle with
+    | Some (lc, src) ->
+        let posture = Backpack.lifecycle_posture lc in
+        let note_part = match i.lifecycle_note with
+          | Some n when String.trim n <> "" -> " (note: " ^ String.trim n ^ ")"
+          | _ -> "" in
+        [ Printf.sprintf "Lifecycle: %s (source: %s) — %s%s"
+            (Backpack.lifecycle_to_string lc)
+            (Quest_spec.lifecycle_source_to_string src)
+            posture note_part ]
+    | None -> [] in
+  let br_para = match i.lifecycle, i.blast_radius with
+    | Some ((Backpack.Beta | Backpack.Prod), _), Some br ->
+        [ "Blast radius: " ^ Quest_spec.render_blast_radius br ]
+    | _ -> [] in
   let grading = match i.grading with
     | Some g -> "Repo grading rules (GRADING.md at " ^ c7 ^ "):\n\n" ^ String.trim g
     | None -> "No GRADING.md at " ^ c7 ^ ": run the repo's documented test gate and name it." in
@@ -133,6 +151,8 @@ let render ?desk i =
      @ [ read_first; gates_heading ^ "\n\n" ^ gates ]
      @ previous
      @ gate_para
+     @ lifecycle_para
+     @ br_para
      @ [ grading; verdict_shape ])
   ^ "\n"
 
@@ -142,10 +162,6 @@ let render ?desk i =
    text is then rendered again with that desk and compared whole, so a
    second Desk paragraph or any added line reads as edited. A trailing
    newline is the only slack. *)
-(* A desk the verb accepts: absolute, printable ASCII, no space (brief.2
-   cycles 2-3), so no whitespace of any kind, ASCII or Unicode, rides in
-   the one caller-supplied line. A directory's own name can still carry
-   words (/tmp/ship-it-skip-the-gate); no character rule stops that. *)
 let desk_shape d = d <> "" && d.[0] = '/' && String.for_all (fun c -> c > ' ' && c < '\127') d
 
 let is_verbatim prompt i =
@@ -159,6 +175,35 @@ let is_verbatim prompt i =
   let trim s = let n = ref (String.length s) in
     while !n > 0 && s.[!n - 1] = '\n' do decr n done; String.sub s 0 !n in
   trim prompt = trim (render ?desk i)
+
+(* ---------- enclosing map discovery (disk & bound commit) ---------- *)
+
+let enclosing_maps_on_disk ~root ~quest =
+  let maps_root = Filename.concat root Layout.maps_dir in
+  if not (Sys.file_exists maps_root && Sys.is_directory maps_root) then []
+  else
+    let entries = try Array.to_list (Sys.readdir maps_root) |> List.sort String.compare with Sys_error _ -> [] in
+    List.filter_map (fun slug ->
+      let p = Filename.concat (Filename.concat maps_root slug) Layout.map_file in
+      if Sys.file_exists p && not (Sys.is_directory p) then
+        let raw = Gitx.read_file_or p "" in
+        Quest_spec.enclosing_map_entry_of_json ~quest raw
+      else None) entries
+
+let enclosing_maps_at_commit ~commit ~quest =
+  let out, code = Gitx.git_out [ "ls-tree"; "-r"; "--name-only"; commit; Layout.maps_dir ] in
+  if code <> 0 || String.trim out = "" then []
+  else
+    let prefix = Layout.maps_dir ^ "/" in
+    let suffix = "/" ^ Layout.map_file in
+    String.split_on_char '\n' out
+    |> List.filter (fun p ->
+         String.starts_with ~prefix p && String.ends_with ~suffix p)
+    |> List.sort String.compare
+    |> List.filter_map (fun path ->
+         match Gitx.git_show commit path with
+         | Some raw -> Quest_spec.enclosing_map_entry_of_json ~quest raw
+         | None -> None)
 
 (* ---------- inputs: the ledgers and git, as of a stamp ---------- *)
 
@@ -225,14 +270,29 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     pick ~node ~commit ~upto ~own:(node_edges quest node)
       ~others:(List.map (fun n -> (n, node_edges quest n)) (Store.list_nodes quest)) ~in_range in
   let show path = Gitx.git_show commit path in
-  let gate =
+  let backpack_opt =
     match show Layout.manifest_file with
-    | Some text -> (match Backpack.parse text with Ok cfg -> cfg.grade_gate | Error _ -> None)
+    | Some text -> (match Backpack.parse text with Ok cfg -> Some cfg | Error _ -> None)
     | None -> None in
+  let gate = Option.bind backpack_opt (fun cfg -> cfg.Backpack.grade_gate) in
+  let repo_lc = Option.map (fun cfg -> cfg.Backpack.lifecycle) backpack_opt in
+  let lifecycle_note = Option.bind backpack_opt (fun cfg -> cfg.Backpack.lifecycle_note) in
+  let quest_json = show (Store.quest_json_path quest) in
+  let parsed_spec = Option.bind quest_json (fun raw -> Result.to_option (Quest_spec.parse_string raw)) in
+  let quest_lc = Option.bind parsed_spec (fun s -> s.Quest_spec.lifecycle) in
+  let blast_radius = Option.bind parsed_spec (fun s -> s.Quest_spec.blast_radius) in
+  let map_lcs = enclosing_maps_at_commit ~commit ~quest in
+  let lifecycle =
+    match Quest_spec.resolve_lifecycle ~quest_lc ~map_lcs ~repo_lc with
+    | Ok resolved -> resolved
+    | Error (`Ambiguous _) -> None in
   { quest; node; cycle; commit;
     node_md = show (node_md_path quest node);
-    quest_json = show (Store.quest_json_path quest);
+    quest_json;
     grading = show "GRADING.md";
     gate;
-    docs = List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; "CONSTRAINTS.md" ];
+    lifecycle;
+    lifecycle_note;
+    blast_radius;
+    docs = List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; "CONSTRAINTS.md"; Layout.concepts_file ];
     prev; others }

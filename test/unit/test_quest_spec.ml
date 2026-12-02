@@ -215,6 +215,51 @@ let law_topo_sort_places_every_dep_before_dependent =
            && List.for_all (fun (n : Quest_spec.node_spec) ->
                 List.for_all (fun d -> idx d >= 0 && idx d < idx n.id) n.depends_on) ordered)
 
+let case_lifecycle_resolution_and_blast_radius_gate _ =
+  (* Precedence: quest > map > repo; zero silent defaults *)
+  assert_equal (Ok (Some (Backpack.Alpha, Quest_spec.Quest_src)))
+    (Quest_spec.resolve_lifecycle ~quest_lc:(Some Backpack.Alpha)
+       ~map_lcs:[ ("m1", true, Some Backpack.Prod) ] ~repo_lc:(Some Backpack.Beta));
+  assert_equal (Ok (Some (Backpack.Alpha, Quest_spec.Map_src)))
+    (Quest_spec.resolve_lifecycle ~quest_lc:None
+       ~map_lcs:[ ("m1", true, Some Backpack.Alpha) ] ~repo_lc:(Some Backpack.Prod));
+  assert_equal (Ok (Some (Backpack.Prod, Quest_spec.Repo_src)))
+    (Quest_spec.resolve_lifecycle ~quest_lc:None
+       ~map_lcs:[ ("m1", true, None) ] ~repo_lc:(Some Backpack.Prod));
+  assert_equal (Ok None)
+    (Quest_spec.resolve_lifecycle ~quest_lc:None ~map_lcs:[] ~repo_lc:None);
+  (* Conflicting lifecycles across active enclosing maps fail ambiguous *)
+  assert_equal (Error (`Ambiguous [ "m1"; "m2" ]))
+    (Quest_spec.resolve_lifecycle ~quest_lc:None
+       ~map_lcs:[ ("m1", true, Some Backpack.Alpha); ("m2", true, Some Backpack.Prod) ]
+       ~repo_lc:(Some Backpack.Beta));
+  (* Stage-gated blast_radius: alpha skip, beta surfaces+compat, prod +rollback *)
+  let no_br = Result.get_ok (Quest_spec.parse_string sample_valid) in
+  assert_equal (Error `Missing_lifecycle)
+    (Quest_spec.validate_for_lifecycle ~effective_lifecycle:None no_br);
+  assert_equal (Ok ())
+    (Quest_spec.validate_for_lifecycle ~effective_lifecycle:(Some Backpack.Alpha) no_br);
+  (match Quest_spec.validate_for_lifecycle ~effective_lifecycle:(Some Backpack.Beta) no_br with
+   | Error (`Invalid _) -> ()
+   | _ -> assert_failure "beta without blast_radius should fail");
+  let beta_br_json =
+    {|{"version":1,"quest":"q-br","title":"BR","tldr":"t","bump":"minor","lifecycle":"beta","blast_radius":{"surfaces":["cli"],"backwards_compat":"pre-1.0 minor"},"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|} in
+  let beta_spec = Result.get_ok (Quest_spec.parse_string beta_br_json) in
+  assert_equal (Ok ()) (Quest_spec.validate_for_lifecycle ~effective_lifecycle:(Some Backpack.Beta) beta_spec);
+  (match Quest_spec.validate_for_lifecycle ~effective_lifecycle:(Some Backpack.Prod) beta_spec with
+   | Error (`Invalid es) -> assert_bool "mentions rollback" (has (String.concat ";" es) "rollback")
+   | _ -> assert_failure "prod without rollback should fail");
+  let prod_br_json =
+    {|{"version":1,"quest":"q-prod","title":"PR","tldr":"t","bump":"major","lifecycle":"prod","blast_radius":{"surfaces":["db"],"backwards_compat":"dual-read","rollback":"revert migration"},"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|} in
+  let prod_spec = Result.get_ok (Quest_spec.parse_string prod_br_json) in
+  assert_equal (Ok ()) (Quest_spec.validate_for_lifecycle ~effective_lifecycle:(Some Backpack.Prod) prod_spec);
+  (* Research diff guard refuses editing lifecycle or blast_radius *)
+  let changed_lc = Str.global_replace (Str.regexp_string {|"lifecycle":"beta"|}) {|"lifecycle":"alpha"|} beta_br_json in
+  let st _ = Some "todo" in
+  assert_equal (Error ["docs/quests/q-br/quest.json"])
+    (Quest_spec.json_diff_violations ~quest:"q-br" ~self_node:"n2" ~node_state_of:st
+       ~before_json:(Some beta_br_json) ~after_json:(Some changed_lc))
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
@@ -222,5 +267,6 @@ let () =
        "case_parse_rejects_malformed_and_invalid_specs" >:: case_parse_rejects_malformed_and_invalid_specs;
        "case_topo_sort_handles_exp_prefixed_ids" >:: case_topo_sort_handles_exp_prefixed_ids;
        "case_json_diff_violations_allows_only_non_self_todo_node_edits" >:: case_json_diff_violations_allows_only_non_self_todo_node_edits;
+       "case_lifecycle_resolution_and_blast_radius_gate" >:: case_lifecycle_resolution_and_blast_radius_gate;
        QCheck_ounit.to_ounit2_test law_topo_sort_places_every_dep_before_dependent;
      ])

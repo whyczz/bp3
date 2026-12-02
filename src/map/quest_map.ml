@@ -46,6 +46,7 @@ type t = {
   context : string;
   refs : string list;
   status : map_status;
+  lifecycle : Backpack.lifecycle option;
   overlap_files : string list;
   tracks : track_spec list;
   quests : map_quest_spec list;
@@ -63,6 +64,8 @@ type live_facts = {
   lf_external_states : (string * quest_status) list;
   lf_node_counts : (string * node_counts) list;
   lf_has_quest_json : (string * bool) list;
+  lf_quest_specs : (string * Quest_spec.t) list;
+  lf_repo_lifecycle : Backpack.lifecycle option;
   lf_missing_icebox : (string * string list) list;
   lf_promoted_icebox : (string * string list) list;
   lf_map_branch : string option;
@@ -73,6 +76,8 @@ let empty_facts = {
   lf_external_states = [];
   lf_node_counts = [];
   lf_has_quest_json = [];
+  lf_quest_specs = [];
+  lf_repo_lifecycle = None;
   lf_missing_icebox = [];
   lf_promoted_icebox = [];
   lf_map_branch = None;
@@ -83,11 +88,13 @@ type live_quest = {
   lq_status : quest_status;
   lq_node_counts : node_counts option;
   lq_has_quest_json : bool;
+  lq_effective_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
 }
 
 type eval_result = {
   ev_spec : t;
   ev_map_branch : string option;
+  ev_effective_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   ev_quests : live_quest list;
   ev_waves : string list list;
   ev_ready : string list;
@@ -122,6 +129,7 @@ type wave_launch_item = {
   wl_track : string;
   wl_owns : string list;
   wl_has_quest_json : bool;
+  wl_effective_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   wl_desk_cmd : string;
 }
 
@@ -129,6 +137,7 @@ type wave_plan_result = {
   wp_ok : bool;
   wp_map_id : string;
   wp_map_branch : string option;
+  wp_effective_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   wp_wave : int;
   wp_launchable : wave_launch_item list;
   wp_manual_ready : wave_launch_item list;
@@ -368,6 +377,17 @@ let parse_json j =
         | None ->
             errs := "status must be proposed, active, landed, or canceled" :: !errs;
             Map_active in
+      let lifecycle = match assoc_opt "lifecycle" j with
+        | None | Some `Null -> None
+        | Some (`String s) ->
+            (match Backpack.lifecycle_of_string (String.trim s) with
+             | Some lc -> Some lc
+             | None ->
+                 errs := ("invalid lifecycle: " ^ s ^ " (expected alpha|beta|prod)") :: !errs;
+                 None)
+        | Some _ ->
+            errs := "lifecycle must be a string (alpha|beta|prod)" :: !errs;
+            None in
       let overlap_files = dedup (parse_string_list ~field:"overlap_files" ~allow_empty:true ~errs j) in
       check_no_braces ~field:"overlap_files" ~errs overlap_files;
       let tracks = match assoc_opt "tracks" j with
@@ -400,7 +420,7 @@ let parse_json j =
           else Hashtbl.add seen_q q.q_slug ()
         end) quests;
       if !errs <> [] then Error (List.rev !errs)
-      else Ok { version; id; title; tldr; context; refs; status; overlap_files; tracks; quests }
+      else Ok { version; id; title; tldr; context; refs; status; lifecycle; overlap_files; tracks; quests }
   | _ -> Error [ "map.json root must be a JSON object" ]
 
 let parse_string text =
@@ -586,6 +606,13 @@ let default_status_of_spec q =
   if q.q_icebox <> [] then Icebox else Planned
 
 let evaluate spec facts =
+  let map_eff_lc =
+    match spec.lifecycle with
+    | Some lc -> Some (lc, Quest_spec.Map_src)
+    | None ->
+        (match facts.lf_repo_lifecycle with
+         | Some lc -> Some (lc, Quest_spec.Repo_src)
+         | None -> None) in
   let live_quests =
     List.map (fun q ->
       let st = match List.assoc_opt q.q_slug facts.lf_quest_states with
@@ -595,7 +622,16 @@ let evaluate spec facts =
       let has_qj = match List.assoc_opt q.q_slug facts.lf_has_quest_json with
         | Some b -> b
         | None -> false in
-      { lq_spec = q; lq_status = st; lq_node_counts = nc; lq_has_quest_json = has_qj })
+      let quest_lc =
+        match List.assoc_opt q.q_slug facts.lf_quest_specs with
+        | Some qs -> qs.Quest_spec.lifecycle
+        | None -> None in
+      let lq_eff_lc =
+        match quest_lc with
+        | Some lc -> Some (lc, Quest_spec.Quest_src)
+        | None -> map_eff_lc in
+      { lq_spec = q; lq_status = st; lq_node_counts = nc;
+        lq_has_quest_json = has_qj; lq_effective_lifecycle = lq_eff_lc })
       spec.quests in
   let status_of slug =
     match List.find_opt (fun lq -> lq.lq_spec.q_slug = slug) live_quests with
@@ -676,6 +712,7 @@ let evaluate spec facts =
   {
     ev_spec = spec;
     ev_map_branch = facts.lf_map_branch;
+    ev_effective_lifecycle = map_eff_lc;
     ev_quests = live_quests;
     ev_waves = waves;
     ev_ready = ready;
@@ -801,6 +838,28 @@ let check spec facts =
       check_pairs wave
     end)
     ev.ev_waves;
+  List.iter (fun lq ->
+    let q = lq.lq_spec in
+    if is_runnable lq.lq_status then begin
+      match List.assoc_opt q.q_slug facts.lf_quest_specs with
+      | Some qspec ->
+          (match Quest_spec.validate_for_lifecycle
+                   ~effective_lifecycle:(Option.map fst lq.lq_effective_lifecycle) qspec with
+           | Ok () -> ()
+           | Error `Missing_lifecycle ->
+               add_err Names.e_lifecycle_missing
+                 (Printf.sprintf "quest %s has no explicit lifecycle in quest.json, map.json, or %s"
+                    q.q_slug Layout.manifest_file)
+                 [ ("quest", `String q.q_slug) ]
+           | Error (`Invalid es) ->
+               add_err Names.e_invalid_spec
+                 (Printf.sprintf "quest %s failed lifecycle validation: %s"
+                    q.q_slug (String.concat "; " es))
+                 [ ("quest", `String q.q_slug);
+                   ("errors", `List (List.map (fun s -> `String s) es)) ])
+      | None -> ()
+    end)
+    ev.ev_quests;
   let errors = List.rev !errs in
   let warnings = List.rev !warns in
   { ck_ok = (errors = []); ck_errors = errors; ck_warnings = warnings; ck_waves = ev.ev_waves }
@@ -820,6 +879,7 @@ let wave_plan spec facts =
       wp_ok = false;
       wp_map_id = spec.id;
       wp_map_branch = ev.ev_map_branch;
+      wp_effective_lifecycle = ev.ev_effective_lifecycle;
       wp_wave = 1;
       wp_launchable = [];
       wp_manual_ready = [];
@@ -842,6 +902,7 @@ let wave_plan spec facts =
         wl_track = lq.lq_spec.q_track;
         wl_owns = lq.lq_spec.q_owns;
         wl_has_quest_json = lq.lq_has_quest_json;
+        wl_effective_lifecycle = lq.lq_effective_lifecycle;
         wl_desk_cmd = desk_cmd_for ~map_branch:ev.ev_map_branch lq.lq_spec.q_slug;
       } in
     let launchable =
@@ -886,6 +947,7 @@ let wave_plan spec facts =
       wp_ok = true;
       wp_map_id = spec.id;
       wp_map_branch = ev.ev_map_branch;
+      wp_effective_lifecycle = ev.ev_effective_lifecycle;
       wp_wave = 1;
       wp_launchable = launchable;
       wp_manual_ready = manual_ready;
@@ -901,6 +963,21 @@ let wave_plan spec facts =
 (* ---------- JSON serializers ---------- *)
 
 let opt_str_json = function Some s -> `String s | None -> `Null
+
+let eff_lc_fields = function
+  | Some (lc, src) ->
+      [ ("effective_lifecycle", `String (Backpack.lifecycle_to_string lc));
+        ("lifecycle_source", `String (Quest_spec.lifecycle_source_to_string src)) ]
+  | None ->
+      [ ("effective_lifecycle", `Null);
+        ("lifecycle_source", `Null) ]
+
+let eff_lc_tag = function
+  | Some (lc, src) ->
+      Printf.sprintf " lifecycle:%s(%s)"
+        (Backpack.lifecycle_to_string lc)
+        (Quest_spec.lifecycle_source_to_string src)
+  | None -> ""
 
 let diag_json d =
   `Assoc [
@@ -922,7 +999,7 @@ let node_counts_json = function
 
 let live_quest_json lq =
   let q = lq.lq_spec in
-  `Assoc [
+  `Assoc ([
     ("slug", `String q.q_slug);
     ("label", opt_str_json q.q_label);
     ("track", `String q.q_track);
@@ -935,13 +1012,13 @@ let live_quest_json lq =
     ("trigger", opt_str_json q.q_trigger);
     ("has_quest_json", `Bool lq.lq_has_quest_json);
     ("node_counts", node_counts_json lq.lq_node_counts);
-  ]
+  ] @ eff_lc_fields lq.lq_effective_lifecycle)
 
 let rollup_json ~path ev (ck : check_result) =
   let s = ev.ev_spec in
-  `Assoc [
+  `Assoc ([
     ("ok", `Bool true);
-    ("map", `Assoc [
+    ("map", `Assoc ([
       ("id", `String s.id);
       ("version", `Int s.version);
       ("title", `String s.title);
@@ -949,10 +1026,12 @@ let rollup_json ~path ev (ck : check_result) =
       ("context", `String s.context);
       ("refs", `List (List.map (fun r -> `String r) s.refs));
       ("status", `String (map_status_to_string s.status));
+      ("lifecycle", opt_str_json (Option.map Backpack.lifecycle_to_string s.lifecycle));
       ("path", `String path);
       ("map_branch", opt_str_json ev.ev_map_branch);
       ("overlap_files", `List (List.map (fun h -> `String h) s.overlap_files));
-    ]);
+    ] @ eff_lc_fields ev.ev_effective_lifecycle));
+  ] @ eff_lc_fields ev.ev_effective_lifecycle @ [
     ("tracks", `List (List.map (fun tr ->
       `Assoc [
         ("id", `String tr.tr_id);
@@ -981,7 +1060,7 @@ let rollup_json ~path ev (ck : check_result) =
         ("trigger", opt_str_json lq.lq_spec.q_trigger);
       ]) ev.ev_icebox));
     ("warnings", `List (List.map diag_json ck.ck_warnings));
-  ]
+  ])
 
 let check_json ~map_id ck =
   `Assoc [
@@ -993,21 +1072,22 @@ let check_json ~map_id ck =
   ]
 
 let wave_item_json it =
-  `Assoc [
+  `Assoc ([
     ("slug", `String it.wl_slug);
     ("label", opt_str_json it.wl_label);
     ("track", `String it.wl_track);
     ("owns", `List (List.map (fun g -> `String g) it.wl_owns));
     ("has_quest_json", `Bool it.wl_has_quest_json);
     ("desk_cmd", `String it.wl_desk_cmd);
-  ]
+  ] @ eff_lc_fields it.wl_effective_lifecycle)
 
 let wave_plan_json wp =
-  `Assoc [
+  `Assoc ([
     ("ok", `Bool wp.wp_ok);
     ("map", `String wp.wp_map_id);
     ("map_branch", opt_str_json wp.wp_map_branch);
     ("wave", `Int wp.wp_wave);
+  ] @ eff_lc_fields wp.wp_effective_lifecycle @ [
     ("launchable", `List (List.map wave_item_json wp.wp_launchable));
     ("manual_ready", `List (List.map wave_item_json wp.wp_manual_ready));
     ("in_flight", `List (List.map (fun s -> `String s) wp.wp_in_flight));
@@ -1017,7 +1097,7 @@ let wave_plan_json wp =
     ("next_wave_preview", `List (List.map (fun s -> `String s) wp.wp_next_wave_preview));
     ("errors", `List (List.map diag_json wp.wp_errors));
     ("warnings", `List (List.map diag_json wp.wp_warnings));
-  ]
+  ])
 
 (* ---------- human renderers (ASCII, Mermaid, tables) ---------- *)
 
@@ -1030,7 +1110,8 @@ let render_ascii ~generated_at ev =
   let s = ev.ev_spec in
   let b = Buffer.create 512 in
   Printf.bprintf b "map %s diagram (generated from live state at %s)\n" s.id generated_at;
-  Printf.bprintf b "title: %s [%s]%s\n" s.title (map_status_to_string s.status)
+  Printf.bprintf b "title: %s [%s]%s%s\n" s.title (map_status_to_string s.status)
+    (eff_lc_tag ev.ev_effective_lifecycle)
     (match ev.ev_map_branch with Some br -> " branch: " ^ br | None -> "");
   Buffer.add_string b "tracks:\n";
   List.iter (fun tr ->
@@ -1131,7 +1212,8 @@ let format_rows headers rows =
 let render_table_rollup ev =
   let s = ev.ev_spec in
   let b = Buffer.create 512 in
-  Printf.bprintf b "map %s [%s]%s — %s\n" s.id (map_status_to_string s.status)
+  Printf.bprintf b "map %s [%s]%s%s — %s\n" s.id (map_status_to_string s.status)
+    (eff_lc_tag ev.ev_effective_lifecycle)
     (match ev.ev_map_branch with Some br -> " branch:" ^ br | None -> "")
     s.title;
   if ev.ev_ready <> [] then
@@ -1166,9 +1248,10 @@ let render_table_check ~map_id ck =
 
 let render_table_wave wp =
   let b = Buffer.create 256 in
-  Printf.bprintf b "map %s wave %d: %s%s\n"
+  Printf.bprintf b "map %s wave %d: %s%s%s\n"
     wp.wp_map_id wp.wp_wave
     (if wp.wp_ok then "ready" else "BLOCKED")
+    (eff_lc_tag wp.wp_effective_lifecycle)
     (match wp.wp_map_branch with Some br -> " branch:" ^ br | None -> "");
   if not wp.wp_ok then begin
     let rows = List.map (fun d -> [ d.d_code; d.d_message ]) wp.wp_errors in

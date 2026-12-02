@@ -472,10 +472,39 @@ let gen_acyclic_quests =
 
 let mk_spec quests = {
   Quest_map.version = 1; id = "prop"; title = "Prop"; tldr = "t"; context = "c";
-  refs = []; status = Map_active; overlap_files = [];
+  refs = []; status = Map_active; lifecycle = None; overlap_files = [];
   tracks = [ { tr_id = "t"; tr_title = "T"; tr_context = "" } ];
   quests;
 }
+
+let case_map_lifecycle_override_and_blast_radius_check _ =
+  let m_alpha_json = {|{"version":1,"id":"m-alpha","title":"Alpha Map","tldr":"t","context":"c","status":"active","lifecycle":"alpha","tracks":[{"id":"a","title":"A"}],"quests":[{"slug":"q1","track":"a","summary":"s"}]}|} in
+  let m_alpha = must_parse m_alpha_json in
+  assert_equal (Some Backpack.Alpha) m_alpha.lifecycle;
+  let q_no_br = Result.get_ok (Quest_spec.parse_string {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}) in
+  let facts_prod_repo = {
+    Quest_map.empty_facts with
+    lf_quest_states = [ ("q1", Quest_map.Proposed) ];
+    lf_has_quest_json = [ ("q1", true) ];
+    lf_quest_specs = [ ("q1", q_no_br) ];
+    lf_repo_lifecycle = Some Backpack.Prod;
+  } in
+  (* Alpha map overrides prod repo -> check passes with no blast_radius *)
+  let ev_a = Quest_map.evaluate m_alpha facts_prod_repo in
+  assert_equal (Some (Backpack.Alpha, Quest_spec.Map_src)) ev_a.ev_effective_lifecycle;
+  let ck_a = Quest_map.check m_alpha facts_prod_repo in
+  assert_bool "alpha map check ok" ck_a.ck_ok;
+  (* Map without lifecycle inherits prod repo -> check fails E_INVALID_SPEC on missing blast_radius *)
+  let m_inherit = { m_alpha with lifecycle = None } in
+  let ev_p = Quest_map.evaluate m_inherit facts_prod_repo in
+  assert_equal (Some (Backpack.Prod, Quest_spec.Repo_src)) ev_p.ev_effective_lifecycle;
+  let ck_p = Quest_map.check m_inherit facts_prod_repo in
+  assert_bool "prod check fails missing blast_radius"
+    ((not ck_p.ck_ok) && List.exists (fun e -> e.Quest_map.d_code = Names.e_invalid_spec) ck_p.ck_errors);
+  (* Unresolved lifecycle fails E_LIFECYCLE_MISSING *)
+  let ck_none = Quest_map.check m_inherit { facts_prod_repo with lf_repo_lifecycle = None } in
+  assert_bool "missing lifecycle check fails E_LIFECYCLE_MISSING"
+    ((not ck_none.ck_ok) && List.exists (fun e -> e.Quest_map.d_code = Names.e_lifecycle_missing) ck_none.ck_errors)
 
 let law_waves_cover_acyclic_runnable =
   QCheck2.Test.make ~count:150 ~name:"law_waves_cover_acyclic_runnable"
@@ -519,6 +548,7 @@ let suite =
     "case_globs_and_overlap_files" >:: case_globs_and_overlap_files;
     "case_check_overlap_and_cycle_and_warnings" >:: case_check_overlap_and_cycle_and_warnings;
     "case_renderers" >:: case_renderers;
+    "case_map_lifecycle_override_and_blast_radius_check" >:: case_map_lifecycle_override_and_blast_radius_check;
     QCheck_ounit.to_ounit2_test law_globs_overlap_symmetric;
     QCheck_ounit.to_ounit2_test law_globs_overlap_reflexive;
     QCheck_ounit.to_ounit2_test law_waves_cover_acyclic_runnable;

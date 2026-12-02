@@ -1,6 +1,6 @@
 (* quest_spec — pure parser, validator, topological sorter, brief renderer,
-   markdown scaffolder, and Research/Explore JSON diff guard for declarative
-   quest.json v1 specs (declarative-json-quest-init spec.1, Ticket #12). *)
+   markdown scaffolder, lifecycle/blast_radius gate, and Research/Explore JSON
+   diff guard for declarative quest.json v1 specs (Ticket #12, Ticket #16). *)
 
 type acceptance = {
   objective : string;
@@ -8,6 +8,19 @@ type acceptance = {
   done_when : string;
   trace : string list;
 }
+
+type blast_radius = {
+  br_surfaces : string list;
+  br_backwards_compat : string;
+  br_rollback : string option;
+}
+
+type lifecycle_source = Quest_src | Map_src | Repo_src
+
+let lifecycle_source_to_string = function
+  | Quest_src -> "quest"
+  | Map_src -> "map"
+  | Repo_src -> "repo"
 
 type node_spec = {
   id : string;
@@ -31,6 +44,8 @@ type t = {
   goal_type : string;
   bump : string;
   home_repo : string;
+  lifecycle : Backpack.lifecycle option;
+  blast_radius : blast_radius option;
   depends_on : string list;
   nodes : node_spec list;
 }
@@ -83,6 +98,43 @@ let parse_optional_trace ~errs obj =
   | Some _ ->
       errs := "acceptance.trace must be an array of strings" :: !errs;
       []
+
+let parse_optional_lifecycle ~errs obj =
+  match assoc_opt "lifecycle" obj with
+  | None | Some `Null -> None
+  | Some (`String s) ->
+      (match Backpack.lifecycle_of_string (String.trim s) with
+       | Some lc -> Some lc
+       | None ->
+           errs := ("invalid lifecycle: " ^ s ^ " (expected alpha|beta|prod)") :: !errs;
+           None)
+  | Some _ ->
+      errs := "lifecycle must be a string (alpha|beta|prod)" :: !errs;
+      None
+
+let parse_optional_blast_radius ~errs obj =
+  match assoc_opt "blast_radius" obj with
+  | None | Some `Null -> None
+  | Some (`Assoc fs as b) ->
+      List.iter (fun (k, _) ->
+        if k <> "surfaces" && k <> "backwards_compat" && k <> "rollback" then
+          errs := ("unknown key blast_radius." ^ k) :: !errs) fs;
+      let br_surfaces = parse_string_list ~field:"surfaces" ~allow_empty:false ~errs b in
+      let br_backwards_compat = match non_empty_str (assoc_opt "backwards_compat" b) with
+        | Some s -> s
+        | None ->
+            errs := "blast_radius.backwards_compat must be a non-empty string" :: !errs;
+            "" in
+      let br_rollback = match assoc_opt "rollback" b with
+        | None | Some `Null -> None
+        | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
+        | Some _ ->
+            errs := "blast_radius.rollback must be a non-empty string or null" :: !errs;
+            None in
+      Some { br_surfaces; br_backwards_compat; br_rollback }
+  | Some _ ->
+      errs := "blast_radius must be an object or null" :: !errs;
+      None
 
 let parse_acceptance ~prefix ~errs obj =
   match assoc_opt "acceptance" obj with
@@ -209,6 +261,8 @@ let parse_json j =
         | None | Some `Null -> ""
         | Some (`String s) -> String.trim s
         | Some _ -> errs := "home_repo must be a string" :: !errs; "" in
+      let lifecycle = parse_optional_lifecycle ~errs j in
+      let blast_radius = parse_optional_blast_radius ~errs j in
       let depends_on =
         parse_string_list ~field:"depends_on" ~allow_empty:true ~errs j |> dedup in
       List.iter (fun d ->
@@ -249,12 +303,101 @@ let parse_json j =
         check_cycles nodes
       end;
       if !errs <> [] then Error (List.rev !errs)
-      else Ok { version; quest; title; tldr; goal_type; bump; home_repo; depends_on; nodes }
+      else Ok { version; quest; title; tldr; goal_type; bump; home_repo;
+                lifecycle; blast_radius; depends_on; nodes }
   | _ -> Error [ "quest.json root must be a JSON object" ]
 
 let parse_string raw =
   try parse_json (Yojson.Safe.from_string raw)
   with Yojson.Json_error msg -> Error [ "malformed JSON: " ^ msg ]
+
+(* ---------- Scoped lifecycle resolution & stage-gated blast_radius ---------- *)
+
+(* Extract (map_id, is_active, map_lifecycle) from a map.json string if it is
+   non-canceled and lists [quest] in its quests[] array. Pure, zero bp3_map dep. *)
+let enclosing_map_entry_of_json ~quest raw =
+  try
+    let j = Yojson.Safe.from_string raw in
+    match assoc_opt "status" j with
+    | Some (`String "canceled") -> None
+    | Some (`String st) ->
+        let is_active = (st = "active") in
+        let map_id = match non_empty_str (assoc_opt "id" j) with Some s -> s | None -> "" in
+        let has_quest = match assoc_opt "quests" j with
+          | Some (`List qs) ->
+              List.exists (fun q ->
+                match non_empty_str (assoc_opt "slug" q) with
+                | Some s -> s = quest
+                | None -> false) qs
+          | _ -> false in
+        if not has_quest then None
+        else
+          let lc = match assoc_opt "lifecycle" j with
+            | Some (`String s) -> Backpack.lifecycle_of_string (String.trim s)
+            | _ -> None in
+          Some (map_id, is_active, lc)
+    | _ -> None
+  with Yojson.Json_error _ -> None
+
+(* Strict precedence: quest.lifecycle > enclosing map.lifecycle > repo.lifecycle.
+   Zero silent defaults: returns Ok None when unresolved, or Error (`Ambiguous ids)
+   when multiple non-canceled maps containing this quest declare conflicting lifecycles. *)
+let resolve_lifecycle ~quest_lc ~map_lcs ~repo_lc =
+  match quest_lc with
+  | Some lc -> Ok (Some (lc, Quest_src))
+  | None ->
+      let active_maps = List.filter (fun (_, act, _) -> act) map_lcs in
+      let pool = if active_maps <> [] then active_maps else map_lcs in
+      let with_lc =
+        List.filter_map (fun (id, _, lc_opt) ->
+          match lc_opt with Some lc -> Some (id, lc) | None -> None) pool in
+      let distinct_lcs =
+        List.fold_left (fun acc (_, lc) -> if List.mem lc acc then acc else lc :: acc) [] with_lc in
+      (match distinct_lcs with
+       | _ :: _ :: _ ->
+           let ids = List.map fst with_lc |> List.sort_uniq String.compare in
+           Error (`Ambiguous ids)
+       | [ lc ] -> Ok (Some (lc, Map_src))
+       | [] ->
+           (match repo_lc with
+            | Some lc -> Ok (Some (lc, Repo_src))
+            | None -> Ok None))
+
+let validate_for_lifecycle ~effective_lifecycle (spec : t) =
+  match effective_lifecycle with
+  | None -> Error `Missing_lifecycle
+  | Some Backpack.Alpha -> Ok ()
+  | Some Backpack.Beta ->
+      (match spec.blast_radius with
+       | None -> Error (`Invalid [ "blast_radius is required for lifecycle beta" ])
+       | Some br ->
+           let errs = ref [] in
+           if br.br_surfaces = [] then
+             errs := "blast_radius.surfaces must be non-empty" :: !errs;
+           if String.trim br.br_backwards_compat = "" then
+             errs := "blast_radius.backwards_compat must be non-empty" :: !errs;
+           if !errs = [] then Ok () else Error (`Invalid (List.rev !errs)))
+  | Some Backpack.Prod ->
+      (match spec.blast_radius with
+       | None -> Error (`Invalid [ "blast_radius is required for lifecycle prod" ])
+       | Some br ->
+           let errs = ref [] in
+           if br.br_surfaces = [] then
+             errs := "blast_radius.surfaces must be non-empty" :: !errs;
+           if String.trim br.br_backwards_compat = "" then
+             errs := "blast_radius.backwards_compat must be non-empty" :: !errs;
+           (match br.br_rollback with
+            | Some r when String.trim r <> "" -> ()
+            | _ -> errs := "blast_radius.rollback is required for lifecycle prod" :: !errs);
+           if !errs = [] then Ok () else Error (`Invalid (List.rev !errs)))
+
+let render_blast_radius br =
+  let base =
+    Printf.sprintf "surfaces=%s; backwards_compat=%s"
+      (String.concat ", " br.br_surfaces) br.br_backwards_compat in
+  match br.br_rollback with
+  | Some r when String.trim r <> "" -> base ^ "; rollback=" ^ r
+  | _ -> base
 
 (* Deterministic topological order preserving input order among ready nodes. *)
 let topo_sort (nodes : node_spec list) =
@@ -302,7 +445,8 @@ let json_diff_violations ~quest ~self_node ~node_state_of ~before_json ~after_js
            let header_same =
              b.version = a.version && b.quest = a.quest && b.title = a.title
              && b.tldr = a.tldr && b.goal_type = a.goal_type && b.bump = a.bump
-             && b.home_repo = a.home_repo && b.depends_on = a.depends_on in
+             && b.home_repo = a.home_repo && b.lifecycle = a.lifecycle
+             && b.blast_radius = a.blast_radius && b.depends_on = a.depends_on in
            if not header_same then Error [ qpath ]
            else
              let to_map ns =
@@ -341,11 +485,18 @@ let render_node_md (spec : t) (n : node_spec) =
 
 let render_quest_md (spec : t) =
   let repo_line = if spec.home_repo = "" then "" else "home_repo: " ^ spec.home_repo ^ "\n" in
+  let lc_line = match spec.lifecycle with
+    | Some lc -> "lifecycle: " ^ Backpack.lifecycle_to_string lc ^ "\n"
+    | None -> "" in
+  let br_section = match spec.lifecycle, spec.blast_radius with
+    | Some Backpack.Alpha, None -> "\n## Blast radius\n\nSkipped (lifecycle: alpha).\n"
+    | _, Some br -> "\n## Blast radius\n\n" ^ render_blast_radius br ^ "\n"
+    | _, None -> "" in
   let rows =
     List.map (fun (n : node_spec) ->
       Printf.sprintf "| [%s - %s](nodes/%s/NODE.md) | `%s` | %s |"
         n.node n.title n.id (Store.node_kind_to_string n.kind) n.intent) spec.nodes
     |> String.concat "\n" in
   Printf.sprintf
-    "---\nstatus: proposed\n%sgoal_type: %s\nbump: %s\n---\n\n<!-- GENERATED view from docs/quests/%s/quest.json (single source of truth). -->\n\n# %s\n\nTL;DR\n%s\n\n## Nodes\n\n| Node | Kind | Intent |\n|---|---|---|\n%s\n"
-    repo_line spec.goal_type spec.bump spec.quest spec.title spec.tldr rows
+    "---\nstatus: proposed\n%sgoal_type: %s\nbump: %s\n%s---\n\n<!-- GENERATED view from docs/quests/%s/quest.json (single source of truth). -->\n\n# %s\n\nTL;DR\n%s\n%s\n## Nodes\n\n| Node | Kind | Intent |\n|---|---|---|\n%s\n"
+    repo_line spec.goal_type spec.bump lc_line spec.quest spec.title spec.tldr br_section rows

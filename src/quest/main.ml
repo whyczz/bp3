@@ -100,6 +100,34 @@ let do_quest_create_from_file quest_opt file_path fl id =
    | _ -> ());
   let quest = spec.Quest_spec.quest in
   check_creatable quest;
+  let repo_lc =
+    match Backpack.load_opt (current_root ()) with
+    | Ok (Some cfg) -> Some cfg.Backpack.lifecycle
+    | Ok None -> None
+    | Error detail ->
+        err Names.e_invalid_config
+          (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
+          ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
+  let map_lcs = Brief.enclosing_maps_on_disk ~root:(current_root ()) ~quest in
+  let resolved_lc =
+    match Quest_spec.resolve_lifecycle ~quest_lc:spec.lifecycle ~map_lcs ~repo_lc with
+    | Ok r -> r
+    | Error (`Ambiguous ids) ->
+        err Names.e_ambiguous_map
+          (`Assoc [("quest", json_str quest); ("maps", `List (List.map json_str ids))])
+          ("Conflicting lifecycle across enclosing maps (" ^ String.concat ", " ids
+           ^ "); set explicit lifecycle in quest.json.") 1 in
+  (match Quest_spec.validate_for_lifecycle ~effective_lifecycle:(Option.map fst resolved_lc) spec with
+   | Ok () -> ()
+   | Error `Missing_lifecycle ->
+       err Names.e_lifecycle_missing
+         (`Assoc [("quest", json_str quest); ("file", json_str file_path)])
+         ("Explicit lifecycle (alpha|beta|prod) is required in quest.json, enclosing map.json, or "
+          ^ Layout.manifest_file ^ ".") 1
+   | Error (`Invalid errs) ->
+       err Names.e_invalid_spec
+         (`Assoc [("file", json_str file_path); ("errors", `List (List.map json_str errs))])
+         ("Invalid quest.json: " ^ String.concat "; " errs) 1);
   let qtype = match fl.typ with Some t -> t | None -> spec.goal_type in
   ignore (quest_knobs qtype);
   let extra_deps = match fl.depends_on with
@@ -181,11 +209,16 @@ let do_quest_create_from_file quest_opt file_path fl id =
       List.iter (fun (n : Quest_spec.node_spec) ->
         write_if_absent (node_dir quest n.id ^ "/NODE.md") (Quest_spec.render_node_md spec n)) ordered;
       List.rev !wrote in
-  with_warnings id true [
+  let lc_fields = match resolved_lc with
+    | Some (lc, src) ->
+        [ ("lifecycle", json_str (Backpack.lifecycle_to_string lc));
+          ("lifecycle_source", json_str (Quest_spec.lifecycle_source_to_string src)) ]
+    | None -> [] in
+  with_warnings id true ([
     ("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed");
     ("spec", json_str file_path); ("nodes", `List node_summaries);
     ("scaffolded", `List (List.map json_str scaffolded));
-  ]
+  ] @ lc_fields)
 
 let do_quest_delete quest fl id =
   reject_fast fl;

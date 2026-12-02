@@ -233,12 +233,29 @@ let resolve_quest_status ~root ~map_branch ~has_icebox slug =
              else Quest_map.Planned) in
   (st, counts)
 
+let read_quest_spec_opt ~root ~map_branch slug =
+  let rel = Store.quest_json_path slug in
+  let raw_opt =
+    match read_file_opt (Filename.concat root rel) with
+    | Some _ as hit -> hit
+    | None -> Option.bind map_branch (fun br -> git_show_opt br rel) in
+  Option.bind raw_opt (fun raw -> Result.to_option (Quest_spec.parse_string raw))
+
 let collect_facts ~root ~spec ~map_branch =
   let q_states = ref [] in
   let n_counts = ref [] in
   let has_qj = ref [] in
+  let q_specs = ref [] in
   let missing_ib = ref [] in
   let promoted_ib = ref [] in
+  let repo_lc =
+    match Backpack.load_opt root with
+    | Ok (Some cfg) -> Some cfg.Backpack.lifecycle
+    | Ok None -> None
+    | Error detail ->
+        err Names.e_invalid_config
+          (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
+          ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
   let internal_slugs = List.map (fun q -> q.Quest_map.q_slug) spec.Quest_map.quests in
   let ext_deps = ref [] in
   List.iter (fun q ->
@@ -246,7 +263,11 @@ let collect_facts ~root ~spec ~map_branch =
     let (st, counts) = resolve_quest_status ~root ~map_branch ~has_icebox:(q.q_icebox <> []) slug in
     q_states := (slug, st) :: !q_states;
     (match counts with Some nc -> n_counts := (slug, nc) :: !n_counts | None -> ());
-    has_qj := (slug, has_quest_json_file ~root slug) :: !has_qj;
+    let has_j = has_quest_json_file ~root slug in
+    has_qj := (slug, has_j) :: !has_qj;
+    (match read_quest_spec_opt ~root ~map_branch slug with
+     | Some qs -> q_specs := (slug, qs) :: !q_specs
+     | None -> ());
     if q.q_icebox <> [] then begin
       let miss = ref [] and prom = ref [] in
       List.iter (fun rel_p ->
@@ -275,6 +296,8 @@ let collect_facts ~root ~spec ~map_branch =
     lf_external_states = ext_states;
     lf_node_counts = List.rev !n_counts;
     lf_has_quest_json = List.rev !has_qj;
+    lf_quest_specs = List.rev !q_specs;
+    lf_repo_lifecycle = repo_lc;
     lf_missing_icebox = List.rev !missing_ib;
     lf_promoted_icebox = List.rev !promoted_ib;
     lf_map_branch = map_branch;
