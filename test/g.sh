@@ -564,6 +564,18 @@ echo "$itbl" | grep -Eq '^2026-01-01-alpha-idea +2026-01-01 +frozen +- +Alpha id
 echo "$itbl" | grep -q 'docs/quests/some-quest/QUEST.md' || fail "icebox table promoted: $itbl"
 if out=$(q icebox c nope 2>&1); then fail "icebox write verb accepted"; fi
 echo "$out" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "icebox write verb code: $out"
+# schema.1: JSON icebox entries alongside legacy .md, with .json winning on duplicate stem
+cat > docs/icebox/2026-01-04-json-idea.json <<'EOF'
+{"version":1,"slug":"2026-01-04-json-idea","date":"2026-01-04","status":"frozen","promoted":null,"title":"JSON Idea","context":"why","sketch":"tiny json tables","blockers":["none"],"promotion_trigger":"now"}
+EOF
+cat > docs/icebox/2026-01-02-beta-idea.json <<'EOF'
+{"version":1,"slug":"2026-01-02-beta-idea","date":"2026-01-02","status":"frozen","promoted":"docs/quests/some-quest/quest.json","title":"Beta JSON Override"}
+EOF
+out=$(q icebox r)
+echo "$out" | jq -e '.ok == true and (.entries | length == 4) and ([.entries[] | select(.slug == "2026-01-04-json-idea")][0].title == "JSON Idea") and ([.entries[] | select(.slug == "2026-01-02-beta-idea")][0].title == "Beta JSON Override") and ([.entries[] | select(.slug == "2026-01-02-beta-idea")][0].promoted == "docs/quests/some-quest/quest.json")' >/dev/null || fail "icebox json + dedup: $out"
+q icebox r 2026-01-04-json-idea > "$work/icebox-json-out.txt"
+cmp docs/icebox/2026-01-04-json-idea.json "$work/icebox-json-out.txt" || fail "icebox json slug verbatim"
+rm -f docs/icebox/2026-01-04-json-idea.json docs/icebox/2026-01-02-beta-idea.json
 [ "$(git status --porcelain)" = "$icebox_status_before" ] || fail "icebox command wrote to worktree"
 
 # --- brief (induct-inline-as-default brief.1): the grader's cold brief, from the bound commit ---
@@ -879,6 +891,11 @@ if out=$(q c wrong-name --file docs/quests/json-demo/quest.json 2>&1); then fail
 echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "mismatched quest arg code: $out"
 out=$(q c json-demo --file docs/quests/json-demo/quest.json)
 echo "$out" | jq -e '.ok == true and .quest == "json-demo" and (.nodes | length) == 3 and .nodes[0].node == "node-r-1" and .nodes[2].node == "node-c-1"' >/dev/null || fail "atomic json create: $out"
+# schema.1: JSON-only bp3 q c --file without QUEST.md commits zero synthetic QUEST.md onto bp3/quest/<q>
+if git ls-tree --name-only bp3/quest/json-demo docs/quests/json-demo/ | grep -qxF 'docs/quests/json-demo/QUEST.md'; then
+  fail "bp3 q c --file synthesized QUEST.md on bp3/quest/json-demo"
+fi
+git ls-tree --name-only bp3/quest/json-demo docs/quests/json-demo/ | grep -qxF 'docs/quests/json-demo/quest.json' || fail "quest.json missing on bp3/quest/json-demo"
 if out=$(q c json-demo --file docs/quests/json-demo/quest.json 2>&1); then fail "duplicate json create accepted"; fi
 echo "$out" | jq -e '.error.code == "E_EXISTS"' >/dev/null || fail "duplicate json create code: $out"
 out=$(q json-demo n node-ex-1 r)
@@ -904,12 +921,14 @@ echo "$out" | jq -r '.brief' | grep -qF "Acceptance gates (quest.json at" || fai
 echo "$out" | jq -r '.brief' | grep -qF "Ship JSON-gated feature" || fail "brief missing JSON objective: $out"
 # Omit positional quest name + pass --scaffold to generate QUEST.md and NODE.md views:
 cat > "$work/scaf.json" <<'JSON'
-{"version":1,"quest":"scaf-demo","title":"Scaffold Demo","tldr":"Auto-scaffold views","bump":"patch","lifecycle":"alpha","nodes":[
+{"version":1,"quest":"scaf-demo","status":"active","date":"2026-12-02","title":"Scaffold Demo","tldr":"Auto-scaffold views","bump":"patch","lifecycle":"alpha","nodes":[
   {"id":"node-s-1","node":"s.1","title":"Step one","intent":"Do thing","output":"out.txt","acceptance":{"objective":"Work","prove_by":["make check"],"done_when":"green"}}
 ]}
 JSON
 out=$(q c --file "$work/scaf.json" --scaffold)
 echo "$out" | jq -e '.ok == true and .quest == "scaf-demo" and .lifecycle == "alpha" and .lifecycle_source == "quest" and (.scaffolded | length) == 2' >/dev/null || fail "scaffold create: $out"
+grep -qxF "status: active" docs/quests/scaf-demo/QUEST.md || fail "scaffold QUEST.md did not honor spec.status"
+grep -qxF "date: 2026-12-02" docs/quests/scaf-demo/QUEST.md || fail "scaffold QUEST.md did not honor spec.date"
 grep -qF "## Acceptance gates" docs/quests/scaf-demo/nodes/node-s-1/NODE.md || fail "scaffold NODE.md missing Acceptance gates"
 "$root/scripts/check-bump" --root "$work/repo" >/dev/null || fail "check-bump rejected valid quest.json"
 # Q2-3: authored QUEST.md omitting bump: falls back to sibling quest.json

@@ -494,6 +494,30 @@ let case_icebox_matches_needs_every_term_case_insensitively _ =
   assert_bool "both terms" (Store.icebox_matches e [ "sqlite"; "JSON" ]);
   assert_bool "one missing" (not (Store.icebox_matches e [ "sqlite"; "postgres" ]))
 
+let case_parse_icebox_json_and_select_dedup_prefers_json _ =
+  let raw = {|{"version":1,"slug":"2026-12-02-idea","date":"2026-12-02","status":"frozen","promoted":null,"title":"JSON Idea","context":"why","sketch":"small","blockers":["none"],"promotion_trigger":"now"}|} in
+  let e = Store.parse_icebox_entry "2026-12-02-idea" raw in
+  assert_equal ~printer:Fun.id "2026-12-02" e.Store.date;
+  assert_equal ~printer:Fun.id "frozen" e.Store.status;
+  assert_equal None e.Store.promoted;
+  assert_equal ~printer:Fun.id "JSON Idea" e.Store.title;
+  assert_bool "matches json body" (Store.icebox_matches e [ "idea"; "small" ]);
+  let prom = Store.parse_icebox_entry "p" {|{"date":"2026-12-02","status":"frozen","promoted":"docs/quests/q1/quest.json","title":"P"}|} in
+  assert_equal (Some "docs/quests/q1/quest.json") prom.Store.promoted;
+  let broken = Store.parse_icebox_entry "b" "{not valid json" in
+  assert_equal ~printer:Fun.id "-" broken.Store.date;
+  assert_equal ~printer:Fun.id "-" broken.Store.status;
+  assert_equal ~printer:Fun.id "-" broken.Store.title;
+  assert_equal None broken.Store.promoted;
+  let picked = Store.select_icebox_files
+      [ "README.md"; "2026-12-02-dup.md"; "2026-12-02-dup.json";
+        "2026-11-01-old.md"; "2026-12-03-new.json"; "notes.txt" ] in
+  assert_equal
+    [ ("2026-11-01-old", "2026-11-01-old.md");
+      ("2026-12-02-dup", "2026-12-02-dup.json");
+      ("2026-12-03-new", "2026-12-03-new.json") ]
+    picked
+
 let default_plan = "goal_type: default\nmax_cycles: 1\ngrade:\n  required: true\nverify: required\n"
 
 let case_plan_knobs_read_the_default_plan_as_one_round_grade_and_verify_required _ =
@@ -734,6 +758,7 @@ let () =
        "case_timing_of_text_counts_the_first_handoff_and_reads_a_legacy_submit_as_one" >:: case_timing_of_text_counts_the_first_handoff_and_reads_a_legacy_submit_as_one;
        "case_parse_icebox_entry_reads_frontmatter_title_and_treats_null_promoted_as_none" >:: case_parse_icebox_entry_reads_frontmatter_title_and_treats_null_promoted_as_none;
        "case_icebox_matches_needs_every_term_case_insensitively" >:: case_icebox_matches_needs_every_term_case_insensitively;
+       "case_parse_icebox_json_and_select_dedup_prefers_json" >:: case_parse_icebox_json_and_select_dedup_prefers_json;
        "case_plan_knobs_read_the_default_plan_as_one_round_grade_and_verify_required" >:: case_plan_knobs_read_the_default_plan_as_one_round_grade_and_verify_required;
        "case_plan_knobs_refuse_stages_and_edges_keys_with_E_INVALID_PLAN" >:: case_plan_knobs_refuse_stages_and_edges_keys_with_E_INVALID_PLAN;
        "case_plan_knobs_default_to_one_round_and_read_verify_none_as_optional" >:: case_plan_knobs_default_to_one_round_and_read_verify_none_as_optional;

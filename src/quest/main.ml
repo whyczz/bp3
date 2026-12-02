@@ -152,9 +152,6 @@ let do_quest_create_from_file quest_opt file_path fl id =
   let head = head_sha () in
   let qpath = quest_dir quest ^ "/" ^ Layout.quest_file in
   let qjpath = quest_json_path quest in
-  let quest_md = match git_show head qpath with
-    | Some c -> c
-    | None -> Quest_spec.render_quest_md spec in
   let qline = ledger_line ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:None ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
@@ -162,8 +159,11 @@ let do_quest_create_from_file quest_opt file_path fl id =
             ("depends_on", `List (List.map json_str qdeps))] () in
   let existing_ledger = git_show head (quest_ledger_path quest) in
   let qledger = (match existing_ledger with Some t when String.trim t <> "" -> t ^ (if t.[String.length t-1] = '\n' then "" else "\n") | _ -> "") ^ qline ^ "\n" in
+  let quest_files =
+    (match git_show head qpath with Some c -> [(qpath, c)] | None -> [])
+    @ [(qjpath, raw); (quest_ledger_path quest, qledger)] in
   let qtip = create_branch_commit ~branch:(quest_branch quest) ~base_tip:head
-    ~files:[(qpath, quest_md); (qjpath, raw); (quest_ledger_path quest, qledger)]
+    ~files:quest_files
     ~msg:("bp3: create quest " ^ quest) in
   let node_summaries = List.map (fun (n : Quest_spec.node_spec) ->
     let st = { (fresh_state ()) with

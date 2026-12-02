@@ -188,7 +188,7 @@ let law_topo_sort_places_every_dep_before_dependent =
     { Quest_spec.id; node = id; title = id; kind = Store.Code; lane = "standard";
       depends_on = deps; intent = "i"; output = "o";
       acceptance = { objective = "o"; prove_by = ["p"]; done_when = "d"; trace = [] };
-      target = None; max_iterations = None } in
+      target = None; max_iterations = None; design = None; pseudocode = []; notes = [] } in
   let dag_gen =
     int_range 1 6 >>= fun n ->
     let ids = List.init n (fun i -> Printf.sprintf "n%d" i) in
@@ -260,6 +260,109 @@ let case_lifecycle_resolution_and_blast_radius_gate _ =
     (Quest_spec.json_diff_violations ~quest:"q-br" ~self_node:"n2" ~node_state_of:st
        ~before_json:(Some beta_br_json) ~after_json:(Some changed_lc))
 
+let case_status_chapters_and_rewriter _ =
+  let rich = {|{
+    "version": 1,
+    "quest": "2026-12-02-rich",
+    "status": "proposed",
+    "date": "2026-12-02",
+    "title": "Rich chapters",
+    "tldr": "Nested chapters test",
+    "bump": "minor",
+    "extra_custom": {"keep": 42},
+    "chapters": {
+      "shape": {"problem": "dup md", "goal": "json", "success_picture": ["1 file"]},
+      "scope": {"in": ["quest.json"], "out": ["AGENTS.md"]},
+      "contract": {"inputs": ["quest.json"], "outputs": ["verdict"], "error_codes": ["E_INVALID_SPEC"]},
+      "design": {
+        "data_models": ["QuestSpec"],
+        "diagrams": [{"title": "flow", "format": "ascii", "lines": ["a -> b"]}],
+        "alternatives_considered": [{"option": "keep md", "why_rejected": "drift"}],
+        "failure_modes": [{"scenario": "stale", "mitigation": "fallback"}]
+      },
+      "decisions": [{"topic": "layout", "before": "flat", "after": "nested", "owner_words": "nested chapters", "date": "2026-12-02"}],
+      "red_chair": {
+        "findings": [{"id": "rc.1", "rule_id": "llm:eng", "layer": "llm", "severity": "major", "claim": "missing status", "evidence": "quest_spec.ml", "disposition": "settled", "resolution": "added status"}],
+        "open_questions": [{"question": "any?", "owner": "owner"}],
+        "context_citations": ["storage.json-over-md"]
+      }
+    },
+    "nodes": [{
+      "id": "n1", "title": "N1", "intent": "do", "output": "src/a.ml",
+      "design": "pure", "pseudocode": ["def f(): pass"], "notes": ["keep small"],
+      "acceptance": {"objective": "o", "prove_by": ["make check"], "done_when": "green"}
+    }]
+  }|} in
+  let spec = Result.get_ok (Quest_spec.parse_string rich) in
+  assert_equal (Some "proposed") spec.status;
+  assert_equal (Some "2026-12-02") spec.date;
+  let ch = Option.get spec.chapters in
+  assert_equal [ "AGENTS.md" ] (Option.get ch.ch_scope).sc_out;
+  assert_equal 1 (List.length ch.ch_decisions);
+  assert_equal 1 (List.length (Option.get ch.ch_red_chair).rc_findings);
+  let n1 = Option.get (Quest_spec.find_node spec "n1") in
+  assert_equal (Some "pure") n1.design;
+  assert_equal [ "def f(): pass" ] n1.pseudocode;
+  assert_equal [ "keep small" ] n1.notes;
+  (* Invalid status & date rejected *)
+  assert_invalid "bad status"
+    {|{"version":1,"quest":"q","status":"wip","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+    "invalid status";
+  assert_invalid "bad date"
+    {|{"version":1,"quest":"q","date":"2026/12/02","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+    "invalid date";
+  (* resolve_status: JSON status > QUEST.md status; falls through when hybrid quest.json omits status *)
+  assert_equal (Some "landed")
+    (Quest_spec.resolve_status ~quest_json_raw:(Some sample_valid)
+       ~quest_md_raw:(Some "---\nstatus: landed\n---\n# Demo\n"));
+  assert_equal (Some "active")
+    (Quest_spec.resolve_status ~quest_json_raw:(Some {|{"status":"active"}|})
+       ~quest_md_raw:(Some "---\nstatus: proposed\n---\n"));
+  (* rewrite_quest_status_json preserves chapters & extra_custom *)
+  let landed = Result.get_ok (Quest_spec.rewrite_quest_status_json ~new_status:"landed" rich) in
+  assert_equal (Some "landed") (Quest_spec.extract_status_from_raw landed);
+  assert_bool "extra_custom preserved" (has landed "\"extra_custom\"");
+  assert_bool "chapters preserved" (has landed "\"alternatives_considered\"");
+  assert_bool "is_status_only_json_diff true" (Quest_spec.is_status_only_json_diff ~before:rich ~after:landed);
+  let edited_node = Str.global_replace (Str.regexp_string {|"intent": "do"|}) {|"intent": "mutated"|} landed in
+  assert_bool "is_status_only_json_diff false on node edit" (not (Quest_spec.is_status_only_json_diff ~before:rich ~after:edited_node));
+  (* json_diff_violations refuses editing status or chapters *)
+  let st _ = Some "todo" in
+  assert_equal (Error ["docs/quests/2026-12-02-rich/quest.json"])
+    (Quest_spec.json_diff_violations ~quest:"2026-12-02-rich" ~self_node:"n2" ~node_state_of:st
+       ~before_json:(Some rich) ~after_json:(Some landed));
+  let edited_ch = Str.global_replace (Str.regexp_string "AGENTS.md") "README.md" rich in
+  assert_equal (Error ["docs/quests/2026-12-02-rich/quest.json"])
+    (Quest_spec.json_diff_violations ~quest:"2026-12-02-rich" ~self_node:"n2" ~node_state_of:st
+       ~before_json:(Some rich) ~after_json:(Some edited_ch));
+  (* render_quest_md honors spec.status and spec.date *)
+  let active_spec = Result.get_ok (Quest_spec.parse_string (Result.get_ok (Quest_spec.rewrite_quest_status_json ~new_status:"active" rich))) in
+  let md = Quest_spec.render_quest_md active_spec in
+  assert_bool "scaffold honors status" (has md "status: active\n");
+  assert_bool "scaffold honors date" (has md "date: 2026-12-02\n")
+
+let law_rewrite_status_preserves_extra_keys =
+  let open QCheck2.Gen in
+  let status_gen = oneof_list [ "proposed"; "active"; "landed"; "canceled" ] in
+  let extra_gen = pair (int_range 0 999) (oneof_list [ "alpha"; "beta"; "gamma" ]) in
+  QCheck2.Test.make ~count:150 ~name:"law_rewrite_status_preserves_extra_keys"
+    (triple (option status_gen) status_gen extra_gen)
+    (fun (init_st, target_st, (knum, kval)) ->
+       let st_field = match init_st with Some s -> Printf.sprintf {|"status":%S,|} s | None -> "" in
+       let raw = Printf.sprintf
+         {|{"version":1,"quest":"q-law",%s"title":"T","tldr":"x","bump":"patch","custom_num":%d,"custom_tag":%S,"nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+         st_field knum kval in
+       match Quest_spec.rewrite_quest_status_json ~new_status:target_st raw with
+       | Error _ -> false
+       | Ok updated ->
+           let j = Yojson.Safe.from_string updated in
+           let open Yojson.Safe.Util in
+           member "status" j = `String target_st
+           && member "custom_num" j = `Int knum
+           && member "custom_tag" j = `String kval
+           && Result.is_ok (Quest_spec.parse_string updated)
+           && (init_st = Some target_st || Quest_spec.is_status_only_json_diff ~before:raw ~after:updated))
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
@@ -268,5 +371,7 @@ let () =
        "case_topo_sort_handles_exp_prefixed_ids" >:: case_topo_sort_handles_exp_prefixed_ids;
        "case_json_diff_violations_allows_only_non_self_todo_node_edits" >:: case_json_diff_violations_allows_only_non_self_todo_node_edits;
        "case_lifecycle_resolution_and_blast_radius_gate" >:: case_lifecycle_resolution_and_blast_radius_gate;
+       "case_status_chapters_and_rewriter" >:: case_status_chapters_and_rewriter;
        QCheck_ounit.to_ounit2_test law_topo_sort_places_every_dep_before_dependent;
+       QCheck_ounit.to_ounit2_test law_rewrite_status_preserves_extra_keys;
      ])

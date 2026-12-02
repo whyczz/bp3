@@ -727,7 +727,33 @@ type icebox_entry = {
   promoted : string option; title : string; text : string;
 }
 
-let parse_icebox_entry slug text =
+let parse_icebox_json slug text =
+  let fallback = { slug; date = "-"; status = "-"; promoted = None; title = "-"; text } in
+  try
+    match Yojson.Safe.from_string text with
+    | `Assoc fs ->
+        let str_or_dash k =
+          match List.assoc_opt k fs with
+          | Some (`String s) ->
+              let t = String.trim s in
+              if t = "" then "-" else t
+          | _ -> "-" in
+        let promoted =
+          match List.assoc_opt "promoted" fs with
+          | Some (`String s) ->
+              let t = String.trim s in
+              if t = "" || t = "null" then None else Some t
+          | _ -> None in
+        { slug;
+          date = str_or_dash "date";
+          status = str_or_dash "status";
+          promoted;
+          title = str_or_dash "title";
+          text }
+    | _ -> fallback
+  with Yojson.Json_error _ -> fallback
+
+let parse_icebox_md slug text =
   let lines = String.split_on_char '\n' text in
   let fm_lines = match lines with
     | first :: rest when String.trim first = "---" ->
@@ -760,16 +786,40 @@ let parse_icebox_entry slug text =
   { slug; date = or_dash (field "date"); status = or_dash (field "status");
     promoted; title; text }
 
+let parse_icebox_entry slug text =
+  let trimmed = String.trim text in
+  if String.length trimmed > 0 && trimmed.[0] = '{' then
+    parse_icebox_json slug text
+  else
+    parse_icebox_md slug text
+
+(* Pure selector: keep *.json and *.md (excluding README.md), dedup by stem
+   with .json taking precedence over legacy .md, sorted by stem. *)
+let select_icebox_files names =
+  let tbl = Hashtbl.create 16 in
+  List.iter (fun n ->
+    if n <> "README.md" then
+      let is_json = Filename.check_suffix n ".json" in
+      let is_md = Filename.check_suffix n ".md" in
+      if is_json || is_md then begin
+        let stem = Filename.remove_extension n in
+        match Hashtbl.find_opt tbl stem with
+        | None -> Hashtbl.replace tbl stem (n, is_json)
+        | Some (_, prev_json) ->
+            if is_json && not prev_json then Hashtbl.replace tbl stem (n, true)
+      end) names;
+  Hashtbl.fold (fun stem (fname, _) acc -> (stem, fname) :: acc) tbl []
+  |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+
 let list_icebox_entries () =
   let dir = Filename.concat (current_root ()) Layout.icebox_dir in
   let names = try Array.to_list (Sys.readdir dir) with _ -> [] in
   names
-  |> List.filter (fun n -> n <> "README.md" && Filename.check_suffix n ".md"
-      && not (try Sys.is_directory (Filename.concat dir n) with _ -> false))
-  |> List.sort String.compare
-  |> List.map (fun n ->
-       parse_icebox_entry (Filename.remove_extension n)
-         (read_file_or (Filename.concat dir n) ""))
+  |> List.filter (fun n ->
+      not (try Sys.is_directory (Filename.concat dir n) with _ -> false))
+  |> select_icebox_files
+  |> List.map (fun (stem, fname) ->
+       parse_icebox_entry stem (read_file_or (Filename.concat dir fname) ""))
 
 let icebox_matches e terms =
   let hay = String.lowercase_ascii (e.slug ^ "\n" ^ e.title ^ "\n" ^ e.text) in
