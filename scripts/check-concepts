@@ -53,25 +53,25 @@ errs=$(jq -r --arg exp "$expected_repo" '
           "unknown key \(.)"
         end),
       (if .version != 1 then "version must be integer 1" else empty end),
-      (if ((.repo | non_empty_str) | not) or (.repo | test("[ \t\r\n]")) then
+      (if ((.repo | non_empty_str) | not) or ((.repo | gsub("^[ \t\r\n]+|[ \t\r\n]+$"; "")) | test("[ \t\r\n]")) then
          "repo must be a non-empty slug without spaces"
-       elif ($exp != "" and .repo != $exp) then
+       elif ($exp != "" and (.repo | gsub("^[ \t\r\n]+|[ \t\r\n]+$"; "")) != $exp) then
          "concepts.repo (\(.repo)) does not match backpack.json repo (\($exp))"
        else empty end),
       (if (.summary | non_empty_str) | not then "summary must be a non-empty string" else empty end),
       (if (.terms | type) != "array" or (.terms | length) == 0 then
          "terms must be a non-empty array"
        else
-         (.terms | to_entries[] |
-           if (.value | type) != "object" then "terms[\(.key)] must be an object"
+         (.terms | to_entries[] | .key as $ti |
+           if (.value | type) != "object" then "terms[\($ti)] must be an object"
            else
-             ((.value | keys_unsorted[] | select(. != "name" and . != "definition" and . != "code_ref" and . != "aliases") | "unknown key terms[\(.key)].\(.)")),
-             (if (.value.name | non_empty_str) | not then "terms[\(.key)].name must be a non-empty string" else empty end),
-             (if (.value.definition | non_empty_str) | not then "terms[\(.key)].definition must be a non-empty string" else empty end),
-             (if (.value | has("code_ref")) and (.value.code_ref != null) and ((.value.code_ref | non_empty_str) | not) then "terms[\(.key)].code_ref must be a non-empty string or null" else empty end),
+             ((.value | keys_unsorted[] | select(. != "name" and . != "definition" and . != "code_ref" and . != "aliases") | "unknown key terms[\($ti)].\(.)")),
+             (if (.value.name | non_empty_str) | not then "terms[\($ti)].name must be a non-empty string" else empty end),
+             (if (.value.definition | non_empty_str) | not then "terms[\($ti)].definition must be a non-empty string" else empty end),
+             (if (.value | has("code_ref")) and (.value.code_ref != null) and ((.value.code_ref | non_empty_str) | not) then "terms[\($ti)].code_ref must be a non-empty string or null" else empty end),
              (if (.value | has("aliases")) and (.value.aliases != null) then
-                if (.value.aliases | type) != "array" then "terms[\(.key)].aliases must be an array of strings"
-                else (.value.aliases | to_entries[] | select((.value | non_empty_str) | not) | "terms[\(.key)].aliases[\(.key)] must be a non-empty string")
+                if (.value.aliases | type) != "array" then "terms[\($ti)].aliases must be an array of strings"
+                else (.value.aliases | to_entries[] | select((.value | non_empty_str) | not) | "terms[\($ti)].aliases[\(.key)] must be a non-empty string")
                 end
               else empty end)
            end),
