@@ -65,6 +65,24 @@ Scope: active in git repos with `backpack.toml` at root; stay dormant in non-bp3
   "tldr": "One-line strategic outcome for this map.",
   "context": "Invariants, architecture boundaries, and non-goals.",
   "refs": ["docs/dossiers/example.md"],
+  "shared_context": {
+    "prose": "Shared cross-track architecture invariants and lifecycle posture.",
+    "diagrams": [
+      {
+        "title": "Layered Architecture",
+        "format": "ascii",
+        "lines": [
+          "Layer 2: Pure Domain Core",
+          "         ^",
+          "Layer 1: Thin Edge I/O"
+        ]
+      }
+    ],
+    "metadata": {
+      "lifecycle": "alpha",
+      "pipelines": [{"track": "0.1", "module": "Core.Pipeline"}]
+    }
+  },
   "status": "proposed",
   "overlap_files": ["README.md", "test/suites.tsv"],
   "tracks": [
@@ -110,6 +128,7 @@ Scope: active in git repos with `backpack.toml` at root; stay dormant in non-bp3
 | `version` | Must be `1`. |
 | `id` | Valid bp3 slug (cannot be `list\|ls\|r\|read\|diagram\|check\|wave`); must match folder `docs/maps/<id>/map.json`. |
 | `status` | `proposed \| active \| landed \| canceled` (exact `QUEST.md` vocabulary). Omitting `<slug>` on `bp3 map r\|diagram\|check\|wave` auto-selects the sole `"active"` map (`E_AMBIGUOUS_MAP` if >1). Full `bp3 release --map <slug>` flips `"active"` -> `"landed"` (`--partial` keeps `"active"`). |
+| `shared_context` | Optional structured cross-track context object (only keys `prose`, `diagrams`, `metadata`; unknown keys fail `E_INVALID_SPEC`). Each `diagrams[]` entry accepts only `title` (non-empty), `format` (`"ascii" \| "mermaid"`), and `lines` (non-empty `string[]` preserving indentation/blank lines, `>= 1` non-whitespace line). `metadata` is an open JSON object for typed registries/tables. Surfaced in `bp3 map r`, `bp3 map diagram`, and `/induct-map` wave briefs. |
 | `overlap_files` | Shared landing-time paths/globs excluded from same-wave `E_OWNS_OVERLAP`. Never use broad `**` here. |
 | `owns` | Flat repo-relative globs (`*`, `?`, `**`; trailing `/` normalizes to `/**`; no `{a,b}` brace expansion). |
 | `manual` | `true` routes Wave 1 ready quests to `manual_ready` instead of unattended `launchable`. |
@@ -120,6 +139,7 @@ Scope: active in git repos with `backpack.toml` at root; stay dormant in non-bp3
 1. Open a draft desk: `bp3 harness desk prepare --draft map-<slug>` and `mkdir -p docs/maps/<slug>`.
 2. Translate 1:1:
    - Overview & invariants -> root `tldr`, `context`, `refs`.
+   - Cross-cutting architecture prose, ASCII/Mermaid diagrams, and shared contract tables (pipelines, datasets, registries) -> root `shared_context` (`prose`, `diagrams[].lines`, `metadata`) inside `map.json` (no separate `CONTEXT.md` needed; external long-form docs stay in `refs[]`).
    - Track sections -> `tracks[]`.
    - Quest rows -> `quests[]` (`slug` = `docs/quests/<slug>` folder, `depends_on` includes landed external prereqs).
    - Manual/hardware quests -> `"manual": true`.

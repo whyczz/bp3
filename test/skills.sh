@@ -722,4 +722,16 @@ done
 assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF 'bp3 q <quest> scratchpad add|resolve|read' "$repo/AGENTS.md"
 
+# map-shared-context skills.1: /map shared_context authoring & /induct-map wave-brief injection
+for dir in "${core_dirs[@]}"; do
+  mp="$dir/map/SKILL.md" im="$dir/induct-map/SKILL.md"
+  assert grep -qF 'shared_context' "$mp"
+  assert grep -qF 'diagrams[].lines' "$mp"
+  assert grep -qF 'metadata' "$mp"
+  assert grep -qF 'E_INVALID_SPEC' "$mp"
+  assert grep -qF 'bp3 map r <slug>' "$im"
+  assert grep -qF 'map.shared_context' "$im"
+  assert grep -qF 'map.refs' "$im"
+done
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"
