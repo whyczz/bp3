@@ -35,6 +35,7 @@ let desks_meta_subdir = ".meta"
 let context_file = ".bp3-context.json"
 let manifest_file = "backpack.toml"
 let scratchpad_subdir = "scratchpad"
+let session_to_statusline_subdir = "session-to-statusline"
 
 (* ---------- refs ---------- *)
 (* Storage branches live under refs/heads/bp3/<kind>/; work

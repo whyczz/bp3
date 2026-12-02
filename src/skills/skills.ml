@@ -182,7 +182,7 @@ let plan_agy_hooks_merge ~hook_cmd existing_json =
   | `Assoc root_kvs ->
       let cmd_obj = `Assoc [ ("type", `String "command"); ("command", `String hook_cmd) ] in
       let matcher_obj =
-        `Assoc [ ("matcher", `String "run_command"); ("hooks", `List [ cmd_obj ]) ] in
+        `Assoc [ ("matcher", `String "run_command|write_file|edit_file"); ("hooks", `List [ cmd_obj ]) ] in
       let bp3_block = `Assoc [
         ("SessionStart", `List [ cmd_obj ]);
         ("PreToolUse", `List [ matcher_obj ]);
