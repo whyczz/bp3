@@ -180,7 +180,7 @@ assert jq -e '.keepMe == true and (.hooks.SessionStart | length) == 2 and .hooks
 "$root/bin/bp3" skills install --harness=claude > /dev/null
 assert jq -e '(.hooks.SessionStart | length) == 2 and .hooks.SessionStart[0].hooks[0].command == "echo custom-claude-hook" and .hooks.SessionStart[1].hooks[0].command == "bp3 q hooks || true"' "$work/home/.claude/settings.json"
 assert test -f "$work/home/.gemini/config/hooks.json"
-assert jq -e '."my-custom-hook".Stop[0].command == "echo custom-agy-stop" and .bp3.SessionStart[0].command == "bp3 q hooks || true" and .bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true" and .bp3.PostToolUse[0].hooks[0].command == "bp3 q hooks || true" and .bp3.Stop[0].command == "bp3 q hooks || true"' "$work/home/.gemini/config/hooks.json"
+assert jq -e '."my-custom-hook".Stop[0].command == "echo custom-agy-stop" and .bp3.SessionStart[0].command == "bp3 q hooks || true" and .bp3.PreToolUse[0].matcher == "run_command|write_file|edit_file" and .bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true" and .bp3.PostToolUse[0].matcher == "run_command|write_file|edit_file" and .bp3.PostToolUse[0].hooks[0].command == "bp3 q hooks || true" and .bp3.Stop[0].command == "bp3 q hooks || true"' "$work/home/.gemini/config/hooks.json"
 assert test -f "$work/home/.muse/hooks.json"
 assert jq -e '.hooks.SessionStart[0].hooks[0].command == "bp3 q hooks || true" and (.hooks | has("PostLLMCall"))' "$work/home/.muse/hooks.json"
 
@@ -429,7 +429,7 @@ assert test -f "$agy_home/.gemini/config/skills/induct/SKILL.md"
 assert test -f "$agy_self/.agents/skills/using-bp3/SKILL.md"
 assert test ! -e "$agy_self/.agents/skills/induct"
 assert test ! -e "$agy_self/.agents/hooks.json"
-assert jq -e '.bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true"' "$agy_home/.gemini/config/hooks.json"
+assert jq -e '.bp3.PreToolUse[0].matcher == "run_command|write_file|edit_file" and .bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true"' "$agy_home/.gemini/config/hooks.json"
 assert jq -e '.bp3.SessionStart[0].command == "bp3 q hooks || true"' "$agy_home/.gemini/config/hooks.json"
 agy_host="$work/agy-host"
 mkdir -p "$agy_host"
@@ -438,7 +438,7 @@ touch "$agy_host/README.md"
 git -C "$agy_host" add -A && git -C "$agy_host" commit -qm init
 BP3_GLOBAL_HOME="$agy_home" BP3_TARGET="$agy_host" BP3_COMPLETIONS_DIR="$work/comp-agy" "$repo/bin/bp3" skills install --harness=agy >/dev/null
 assert test ! -e "$agy_host/.agents"
-assert jq -e '.bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true"' "$agy_home/.gemini/config/hooks.json"
+assert jq -e '.bp3.PreToolUse[0].matcher == "run_command|write_file|edit_file" and .bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true"' "$agy_home/.gemini/config/hooks.json"
 
 # fast-agy-induct skills.1 + predictor-tickets-bundle skills.1 (#9, #11a):
 # induct-quest semantic invariants (receipt, severity gate, agy invoke_subagent

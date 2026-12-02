@@ -100,6 +100,10 @@ has "$out" map; has "$out" harness; has "$out" worktree; has "$out" config; has 
 lacks "$out" n; lacks "$out" e
 out=$(_bp3_candidates map "")
 for v in list ls r read diagram check wave; do has "$out" "$v"; done
+out=$(_bp3_candidates map r "")
+has "$out" --fast; has "$out" --branch; has "$out" --format
+out=$(_bp3_candidates map check "")
+lacks "$out" --fast; has "$out" --branch; has "$out" --format
 out=$(_bp3_candidates db "")
 has "$out" info
 out=$(_bp3_candidates repo "")
@@ -161,6 +165,10 @@ if command -v zsh >/dev/null 2>&1; then
   has "$out" map; has "$out" db; has "$out" repo; has "$out" ticket
   out=$(zcand map "")
   for v in list ls r read diagram check wave; do has "$out" "$v"; done
+  out=$(zcand map r "")
+  has "$out" --fast; has "$out" --branch; has "$out" --format
+  out=$(zcand map check "")
+  lacks "$out" --fast; has "$out" --branch; has "$out" --format
   out=$(zcand ticket "")
   for v in add list read claim unclaim "done" dismiss; do has "$out" "$v"; done
   out=$(zcand harness desk "")

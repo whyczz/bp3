@@ -162,6 +162,45 @@ bp3_cmd map diagram demo --format json | jq -e '.ok == true and .map == "demo" a
 # 10. W_ICEBOX_PROMOTED warning when icebox file has promoted: set
 printf -- '---\nstatus: promoted\ndate: 2026-11-30\npromoted: docs/quests/q-ice\n---\n# ice\n' > "$repo/docs/icebox/2026-11-30-ice.md"
 bp3_cmd map check demo | jq -e '.ok == true and any(.warnings[]; .code == "W_ICEBOX_PROMOTED")' >/dev/null || fail "W_ICEBOX_PROMOTED"
+
+# 10b. bp3 map r|read --fast: skips W_VERSION_AHEAD + Quest_map.check warnings while matching evaluate rollup; non-read verbs refuse E_USAGE
+bp3_cmd q c unrelated-v99 >/dev/null
+bp3_cmd q unrelated-v99 c n1 >/dev/null
+v99_br="bp3/node/unrelated-v99/n1"
+v99_path="docs/quests/unrelated-v99/nodes/n1/ledger.jsonl"
+v99_tip=$(git -C "$repo" rev-parse "$v99_br")
+v99_led=$(git -C "$repo" show "$v99_br:$v99_path")
+v99_idx=$(mktemp)
+GIT_INDEX_FILE="$v99_idx" git -C "$repo" read-tree "$v99_tip"
+v99_blob=$(printf '%s\n{"ts":"2026-01-01T00:00:00Z","edge":"note","from":"todo","to":"todo","cycle":1,"commit":null,"verdict":null,"reason":"v99 stamp","harness":"t","model":"t","bp3_version":"99.0.0"}\n' "$v99_led" | git -C "$repo" hash-object -w --stdin)
+GIT_INDEX_FILE="$v99_idx" git -C "$repo" update-index --add --cacheinfo "100644,$v99_blob,$v99_path"
+v99_tree=$(GIT_INDEX_FILE="$v99_idx" git -C "$repo" write-tree)
+v99_nt=$(git -C "$repo" commit-tree "$v99_tree" -p "$v99_tip" -m "stamp 99.0.0")
+git -C "$repo" update-ref "refs/heads/$v99_br" "$v99_nt" "$v99_tip"
+rm -f "$v99_idx"
+
+slow_json=$(bp3_cmd map r demo)
+echo "$slow_json" | jq -e '.ok == true and any(.warnings[]; (.code? // "") == "W_ICEBOX_PROMOTED") and any(.warnings[]; . == "W_VERSION_AHEAD")' >/dev/null || fail "default map r missing W_ICEBOX_PROMOTED or W_VERSION_AHEAD: $slow_json"
+
+fast_json=$(bp3_cmd map r demo --fast)
+echo "$fast_json" | jq -e '.ok == true and .warnings == []' >/dev/null || fail "map r --fast must emit empty warnings: $fast_json"
+jq -en --argjson slow "$slow_json" --argjson fast "$fast_json" '($slow | del(.warnings)) == ($fast | del(.warnings))' >/dev/null || fail "map r --fast rollup diverged from default map r"
+
+bp3_cmd map read --fast | jq -e '.ok == true and .map.id == "demo" and .warnings == []' >/dev/null || fail "auto-selected map read --fast"
+tbl_slow=$(bp3_cmd map r demo --format table)
+tbl_fast=$(bp3_cmd map r demo --format table --fast)
+[ "$tbl_slow" = "$tbl_fast" ] || fail "map r --format table --fast diverged"
+
+for bad_args in "r demo --fast --fast" "check demo --fast" "wave demo --fast" "diagram demo --fast" "list --fast"; do
+  rc=0
+  # shellcheck disable=SC2086 # intentional word splitting of fixed fixture subcommand args
+  out=$(bp3_cmd map $bad_args 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "bp3 map $bad_args rc=$rc: $out"
+  echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "bp3 map $bad_args code: $out"
+done
+
+git -C "$repo" update-ref -d "refs/heads/$v99_br"
+git -C "$repo" update-ref -d "refs/heads/bp3/quest/unrelated-v99"
 git -C "$repo" checkout -- docs/icebox/2026-11-30-ice.md
 
 # 11. Read-only guarantee on main repo checkout

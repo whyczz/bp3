@@ -81,17 +81,80 @@ let file_path_of j =
                if p <> "" then p
                else
                  let p2 = member_str args "TargetFile" in
-                 if p2 <> "" then p2 else member_str args "path"
+                 if p2 <> "" then p2
+                 else
+                   let p3 = member_str args "AbsolutePath" in
+                   if p3 <> "" then p3 else member_str args "path"
            | _ -> "")
       | _ -> ""
     with _ -> ""
 
-(* ---------- per-session quest binding (<git-common-dir>/bp3/sessions/<sid>.json) ---------- *)
+(* ---------- per-session statusline record (<git-common-dir>/bp3/session-to-statusline/<sid>.json) ---------- *)
 let session_ttl_s = 86400
 
+type session_to_statusline = {
+  sts_session_id : string;
+  sts_target_kind : string;         (* "quest" | "map" *)
+  sts_quest : string option;
+  sts_map : string option;
+  sts_mode : string;                (* "induct" | "red-ink" | "map" *)
+  sts_desk : string option;
+  sts_red_ink_path : string option;
+  sts_updated_ts : int;
+}
+
+let opt_str_json = function Some s -> json_str s | None -> `Null
+
+let opt_str_of_json j key =
+  match Yojson.Safe.Util.member key j with
+  | `String s when s <> "" -> Some s
+  | _ -> None
+
+let session_to_statusline_to_json r =
+  `Assoc [
+    ("session_id", json_str r.sts_session_id);
+    ("target_kind", json_str r.sts_target_kind);
+    ("quest", opt_str_json r.sts_quest);
+    ("map", opt_str_json r.sts_map);
+    ("mode", json_str r.sts_mode);
+    ("desk", opt_str_json r.sts_desk);
+    ("red_ink_path", opt_str_json r.sts_red_ink_path);
+    ("updated_ts", `Int r.sts_updated_ts);
+  ]
+
+let session_to_statusline_of_json j =
+  match j with
+  | `Assoc _ ->
+      let sid = member_str j "session_id" in
+      let tk = member_str j "target_kind" in
+      let mode = member_str j "mode" in
+      if sid = "" || tk = "" || mode = "" then None
+      else
+        Some {
+          sts_session_id = sid;
+          sts_target_kind = tk;
+          sts_quest = opt_str_of_json j "quest";
+          sts_map = opt_str_of_json j "map";
+          sts_mode = mode;
+          sts_desk = opt_str_of_json j "desk";
+          sts_red_ink_path = opt_str_of_json j "red_ink_path";
+          sts_updated_ts = member_int j "updated_ts";
+        }
+  | _ -> None
+
 type session_action =
-  | Session_bind of { quest : string; mode : string; red_ink_path : string option }
-  | Session_clear of string
+  | Session_bind of {
+      target_kind : string;
+      quest : string option;
+      map : string option;
+      mode : string;
+      desk : string option;
+      red_ink_path : string option;
+    }
+  | Session_bind_sole_active_map
+  | Session_clear_quest of string
+  | Session_clear_map of string
+  | Session_clear_draft of string
 
 let sanitize_session_id sid =
   let n = String.length sid in
@@ -201,71 +264,217 @@ let is_bp3_bin tok =
 let reserved_q_verbs =
   [ "c"; "create"; "r"; "read"; "hooks"; "metrics"; "help"; "-h"; "--help"; "version"; "--version" ]
 
-let rec find_quest_flag = function
-  | "--quest" :: q :: _ -> Some q
+let rec find_flag_value flag = function
+  | f :: v :: _ when f = flag -> Some v
   | tok :: rest ->
-      (match strip_prefix ~prefix:"--quest=" tok with
-       | Some q -> Some q
-       | None -> find_quest_flag rest)
+      (match strip_prefix ~prefix:(flag ^ "=") tok with
+       | Some v -> Some v
+       | None -> find_flag_value flag rest)
   | [] -> None
 
-let extract_release_quest args =
+let find_quest_flag args = find_flag_value "--quest" args
+
+let extract_base_map args =
+  match find_flag_value "--base" args with
+  | Some b ->
+      (match strip_prefix ~prefix:"map/" b with
+       | Some m when valid_slug m -> Some m
+       | _ -> None)
+  | None -> None
+
+let extract_release_action args =
   if List.exists (fun a -> a = "--dry-run" || a = "--commit" || starts_with a "--commit=") args
   then None
   else
-    let rec go = function
-      | [] -> None
-      | "--bump" :: _ :: rest -> go rest
-      | tok :: rest when starts_with tok "-" -> go rest
-      | q :: _ -> if valid_slug q then Some q else None in
-    go args
+    match find_flag_value "--map" args with
+    | Some m ->
+        if List.mem "--partial" args then None
+        else if valid_slug m then Some (Session_clear_map m)
+        else None
+    | None ->
+        let rec go = function
+          | [] -> None
+          | ("--bump" | "--target" | "--remote" | "--reason" | "--tag" | "--format") :: _ :: rest ->
+              go rest
+          | tok :: rest when starts_with tok "-" -> go rest
+          | q :: _ -> if valid_slug q then Some (Session_clear_quest q) else None in
+        go args
 
-let extract_action_from_segment seg =
-  match drop_env_prefix (tokenize_segment seg) with
+let extract_map_read_action args =
+  let rec go = function
+    | [] -> Some Session_bind_sole_active_map
+    | ("--branch" | "--format") :: _ :: rest -> go rest
+    | tok :: rest when starts_with tok "-" -> go rest
+    | m :: _ ->
+        if valid_slug m then
+          Some (Session_bind {
+            target_kind = "map";
+            quest = None;
+            map = Some m;
+            mode = "map";
+            desk = None;
+            red_ink_path = None;
+          })
+        else None in
+  go args
+
+let extract_bp3_action = function
   | cmd :: rest when is_bp3_bin cmd ->
       (match rest with
-       | "release" :: args ->
-           (match extract_release_quest args with
-            | Some q -> Some (Session_clear q)
-            | None -> None)
-       | "harness" :: "desk" :: "prepare" :: args
+       | "release" :: args -> extract_release_action args
+       | "map" :: ("r" | "read" | "wave" | "check" | "diagram") :: args ->
+           extract_map_read_action args
+       | "harness" :: ("desk" | "d") :: "prepare" :: args
        | "worktree" :: "prepare" :: args ->
-           (match find_quest_flag args with
-            | Some q when valid_slug q ->
-                Some (Session_bind { quest = q; mode = "induct"; red_ink_path = None })
+           (match find_flag_value "--map" args with
+            | Some m when valid_slug m ->
+                Some (Session_bind {
+                  target_kind = "map";
+                  quest = None;
+                  map = Some m;
+                  mode = "map";
+                  desk = None;
+                  red_ink_path = None;
+                })
+            | _ ->
+                (match find_quest_flag args with
+                 | Some q when valid_slug q ->
+                     Some (Session_bind {
+                       target_kind = "quest";
+                       quest = Some q;
+                       map = extract_base_map args;
+                       mode = "induct";
+                       desk = None;
+                       red_ink_path = None;
+                     })
+                 | _ -> None))
+       | "harness" :: ("desk" | "d") :: "land" :: args
+       | "worktree" :: "land" :: args ->
+           (match find_flag_value "--draft" args with
+            | Some d when valid_slug d -> Some (Session_clear_draft d)
             | _ -> None)
+       | "harness" :: ("desk" | "d") :: "release" :: args
+       | "worktree" :: "release" :: args ->
+           (match find_flag_value "--draft" args with
+            | Some d when valid_slug d -> Some (Session_clear_draft d)
+            | _ ->
+                (match find_flag_value "--map" args with
+                 | Some m when valid_slug m -> Some (Session_clear_map m)
+                 | _ -> None))
        | "q" :: q_args ->
            (match q_args with
             | ("c" | "create" | "r" | "read") :: q :: _ when valid_slug q && not (List.mem q reserved_q_verbs) ->
-                Some (Session_bind { quest = q; mode = "induct"; red_ink_path = None })
+                Some (Session_bind {
+                  target_kind = "quest";
+                  quest = Some q;
+                  map = None;
+                  mode = "induct";
+                  desk = None;
+                  red_ink_path = None;
+                })
             | q :: _sub :: _ when valid_slug q && not (List.mem q reserved_q_verbs) ->
-                Some (Session_bind { quest = q; mode = "induct"; red_ink_path = None })
+                Some (Session_bind {
+                  target_kind = "quest";
+                  quest = Some q;
+                  map = None;
+                  mode = "induct";
+                  desk = None;
+                  red_ink_path = None;
+                })
             | _ -> None)
        | _ -> None)
   | _ -> None
 
-let extract_red_ink_from_path file_path =
-  let norm = String.map (fun c -> if c = '\\' then '/' else c) (String.trim file_path) in
-  let marker = "docs/quests/" in
+let split_marker_path norm marker =
   let mlen = String.length marker in
   let n = String.length norm in
   let rec find_marker i =
     if i + mlen > n then None
     else if String.sub norm i mlen = marker && (i = 0 || norm.[i - 1] = '/') then
-      Some (String.sub norm (i + mlen) (n - i - mlen))
+      let desk_opt =
+        if i = 0 then None
+        else
+          let prefix = Layout.strip_trailing_slashes (String.sub norm 0 (i - 1)) in
+          if prefix <> "" && prefix.[0] = '/' then Some prefix else None in
+      Some (desk_opt, String.sub norm (i + mlen) (n - i - mlen))
     else find_marker (i + 1) in
-  match find_marker 0 with
-  | None -> None
-  | Some tail ->
-      (match String.split_on_char '/' tail with
-       | [ q; fname ]
-         when valid_slug q && (fname = "QUEST.red-ink.md" || fname = "QUEST.2b-reviewed.md") ->
-           Some (Session_bind {
-             quest = q;
-             mode = "red-ink";
-             red_ink_path = Some (marker ^ q ^ "/" ^ fname);
-           })
-       | _ -> None)
+  find_marker 0
+
+let extract_path_action file_path =
+  let norm = String.map (fun c -> if c = '\\' then '/' else c) (String.trim file_path) in
+  if norm = "" then None
+  else
+    match split_marker_path norm "docs/quests/" with
+    | Some (desk, tail) ->
+        (match String.split_on_char '/' tail with
+         | [ q; fname ]
+           when valid_slug q &&
+                (fname = "QUEST.red-ink.md" || fname = "QUEST.2b-reviewed.md"
+                 || fname = "quest.red-ink.json" || fname = "quest.2b-reviewed.json") ->
+             Some (Session_bind {
+               target_kind = "quest";
+               quest = Some q;
+               map = None;
+               mode = "red-ink";
+               desk;
+               red_ink_path = Some ("docs/quests/" ^ q ^ "/" ^ fname);
+             })
+         | _ -> None)
+    | None ->
+        (match split_marker_path norm "docs/maps/" with
+         | Some (desk, tail) ->
+             (match String.split_on_char '/' tail with
+              | [ m; fname ]
+                when valid_slug m &&
+                     (fname = "map.red-ink.json" || fname = "map.2b-reviewed.json") ->
+                  Some (Session_bind {
+                    target_kind = "map";
+                    quest = None;
+                    map = Some m;
+                    mode = "red-ink";
+                    desk;
+                    red_ink_path = Some ("docs/maps/" ^ m ^ "/" ^ fname);
+                  })
+              | [ m; "map.json" ] when valid_slug m ->
+                  Some (Session_bind {
+                    target_kind = "map";
+                    quest = None;
+                    map = Some m;
+                    mode = "map";
+                    desk;
+                    red_ink_path = None;
+                  })
+              | _ -> None)
+         | None -> None)
+
+let is_cp_bin tok =
+  tok = "cp"
+  || (let n = String.length tok in n > 3 && String.sub tok (n - 3) 3 = "/cp")
+
+let extract_cd_dir args =
+  let rec go = function
+    | [] -> None
+    | "--" :: d :: _ -> if d = "" || d = "-" then None else Some d
+    | tok :: rest when starts_with tok "-" -> go rest
+    | d :: _ -> if d = "" || d = "-" then None else Some d in
+  go args
+
+let extract_cp_dest args =
+  let rec collect after_dd acc = function
+    | [] -> List.rev acc
+    | "--" :: rest when not after_dd -> collect true acc rest
+    | tok :: rest when (not after_dd) && starts_with tok "-" -> collect false acc rest
+    | tok :: rest -> collect after_dd (tok :: acc) rest in
+  match collect false [] args with
+  | _ :: _ :: _ as pos -> Some (List.hd (List.rev pos))
+  | _ -> None
+
+let resolve_rel_path ~cur_dir p =
+  let p = String.trim p in
+  if p = "" then ""
+  else if p.[0] = '/' then p
+  else if cur_dir <> "" then Layout.join_path cur_dir p
+  else p
 
 let extract_quest_phase_from_path file_path =
   let norm = String.map (fun c -> if c = '\\' then '/' else c) (String.trim file_path) in
@@ -350,16 +559,51 @@ let extract_quest_phase_detail ~command ~file_path =
 let extract_quest_phase ~command ~file_path =
   Option.map (fun (q, p, _, _) -> (q, p)) (extract_quest_phase_detail ~command ~file_path)
 
-let extract_session_action ~command ~file_path =
-  match extract_red_ink_from_path file_path with
+let merge_segment_action prev nxt =
+  match prev, nxt with
+  | Some (Session_bind p), Session_bind n
+    when p.target_kind = "quest" && n.target_kind = "quest"
+         && p.quest <> None && p.quest = n.quest && n.map = None ->
+      Session_bind { n with map = p.map }
+  | _ -> nxt
+
+let extract_session_action_in ~base_dir ~command ~file_path =
+  match extract_path_action file_path with
   | Some _ as act -> act
   | None ->
       if String.trim command = "" then None
       else
-        List.fold_left (fun acc seg ->
-          match extract_action_from_segment seg with
-          | Some _ as act -> act
-          | None -> acc) None (split_shell_segments command)
+        let (_, act) =
+          List.fold_left (fun (cur_dir, acc) seg ->
+            let toks = drop_env_prefix (tokenize_segment seg) in
+            match toks with
+            | "cd" :: args ->
+                let next_dir =
+                  match extract_cd_dir args with
+                  | Some d -> resolve_rel_path ~cur_dir d
+                  | None -> cur_dir in
+                (next_dir, acc)
+            | cmd :: args when is_cp_bin cmd ->
+                let next_acc =
+                  match extract_cp_dest args with
+                  | Some dst ->
+                      let full_dst = resolve_rel_path ~cur_dir dst in
+                      (match extract_path_action full_dst with
+                       | Some (Session_bind { mode = "red-ink"; _ } as cp_act) -> Some cp_act
+                       | _ -> acc)
+                  | None -> acc in
+                (cur_dir, next_acc)
+            | _ ->
+                let next_acc =
+                  match extract_bp3_action toks with
+                  | Some bp3_act -> Some (merge_segment_action acc bp3_act)
+                  | None -> acc in
+                (cur_dir, next_acc))
+            (base_dir, None) (split_shell_segments command) in
+        act
+
+let extract_session_action ~command ~file_path =
+  extract_session_action_in ~base_dir:"" ~command ~file_path
 
 let canon_path p = try Unix.realpath p with _ -> p
 
@@ -371,8 +615,8 @@ let bp3_common_dir_of gate_root =
       Some (Filename.concat (canon_path abs) "bp3")
   | _ -> None
 
-let session_dir_of gate_root =
-  Option.map (fun d -> Filename.concat d "sessions") (bp3_common_dir_of gate_root)
+let session_to_statusline_dir_of gate_root =
+  Option.map (fun d -> Filename.concat d Layout.session_to_statusline_subdir) (bp3_common_dir_of gate_root)
 
 let quest_sessions_dir_of gate_root =
   Option.map (fun d -> Filename.concat d "quest-sessions") (bp3_common_dir_of gate_root)
@@ -453,6 +697,30 @@ let has_quests_dir gate_root =
     try Sys.is_directory (Filename.concat gate_root r) with _ -> false)
     (Layout.quests_root :: Layout.legacy_quests_roots)
 
+let has_maps_dir gate_root =
+  try Sys.is_directory (Filename.concat gate_root Layout.maps_dir) with _ -> false
+
+let sole_active_map_in_root gate_root =
+  let base = Filename.concat gate_root Layout.maps_dir in
+  if not (try Sys.is_directory base with _ -> false) then None
+  else
+    let entries = try Array.to_list (Sys.readdir base) |> List.sort String.compare with _ -> [] in
+    let active =
+      List.filter_map (fun slug ->
+        if not (valid_slug slug) then None
+        else
+          let p = Filename.concat (Filename.concat base slug) Layout.map_file in
+          if not (Sys.file_exists p) || Sys.is_directory p then None
+          else
+            try
+              match Yojson.Safe.from_file p with
+              | `Assoc _ as j when member_str j "status" = "active" -> Some slug
+              | _ -> None
+            with _ -> None) entries in
+    match active with
+    | [ m ] -> Some m
+    | _ -> None
+
 let prune_stale_sessions ~sdir ~now ~ttl_s =
   if Sys.file_exists sdir && Sys.is_directory sdir then
     let entries = try Array.to_list (Sys.readdir sdir) with _ -> [] in
@@ -477,59 +745,125 @@ let prune_stale_sessions ~sdir ~now ~ttl_s =
           if stale then (try Unix.unlink path with _ -> ())
         with _ -> ()) entries
 
-let unlink_session_if_quest path quest =
-  if Sys.file_exists path then
+let read_session_to_statusline path =
+  if not (Sys.file_exists path) then None
+  else
     try
       let txt = read_file_or path "" in
-      match Yojson.Safe.from_string txt with
-      | `Assoc _ as j when member_str j "quest" = quest ->
-          (try Unix.unlink path with _ -> ())
-      | _ -> ()
-    with _ -> ()
+      session_to_statusline_of_json (Yojson.Safe.from_string txt)
+    with _ -> None
+
+let unlink_session_if pred path =
+  match read_session_to_statusline path with
+  | Some r when pred r -> (try Unix.unlink path with _ -> ())
+  | _ -> ()
+
+let draft_desk_matches ~slug desk =
+  let d = Layout.strip_trailing_slashes desk in
+  Filename.basename d = slug
+  && Filename.basename (Filename.dirname d) = Layout.drafts_desks_subdir
+
+let resolve_verified_desk ~gate_root ~bp3_common = function
+  | None -> Some None
+  | Some d ->
+      let canon_root = canon_path_deep gate_root in
+      let canon_d = canon_path_deep d in
+      if canon_d = canon_root then Some None
+      else if bp3_common_dir_of canon_d = Some bp3_common then Some (Some canon_d)
+      else None
+
+let path_within_repo ~gate_root ~bp3_common file_path =
+  if path_within_root ~gate_root file_path then true
+  else
+    let norm = String.map (fun c -> if c = '\\' then '/' else c) (String.trim file_path) in
+    match split_marker_path norm "docs/quests/" with
+    | Some (Some d, _) -> bp3_common_dir_of (canon_path_deep d) = Some bp3_common
+    | _ -> false
 
 let update_session_binding ~harness ~gate_root ~sid ~event ~command ~file_path ~is_failure ~has_refusal =
   try
     match sanitize_session_id sid with
     | None -> ()
     | Some clean_sid ->
-        if not (has_quests_dir gate_root) then ()
+        if not (has_quests_dir gate_root || has_maps_dir gate_root) then ()
         else
-          (match session_dir_of gate_root with
+          (match bp3_common_dir_of gate_root with
            | None -> ()
-           | Some sdir ->
+           | Some bp3_common ->
+               let sdir = Filename.concat bp3_common Layout.session_to_statusline_subdir in
+               let qdir = Filename.concat bp3_common "quest-sessions" in
                let now = int_of_float (Clock.time ()) in
                match event with
                | "SessionStart" ->
                    prune_stale_sessions ~sdir ~now ~ttl_s:session_ttl_s
                | "PreToolUse" | "PostToolUse" ->
                    let spath = Filename.concat sdir (clean_sid ^ ".json") in
-                   (match extract_session_action ~command ~file_path with
-                    | None -> ()
-                    | Some (Session_clear q) ->
+                   let raw_action =
+                     extract_session_action_in ~base_dir:gate_root ~command ~file_path in
+                   let resolved_action =
+                     match raw_action with
+                     | Some Session_bind_sole_active_map ->
+                         (match sole_active_map_in_root gate_root with
+                          | Some m ->
+                              Some (Session_bind {
+                                target_kind = "map";
+                                quest = None;
+                                map = Some m;
+                                mode = "map";
+                                desk = None;
+                                red_ink_path = None;
+                              })
+                          | None -> None)
+                     | other -> other in
+                   (match resolved_action with
+                    | None | Some Session_bind_sole_active_map -> ()
+                    | Some (Session_clear_quest q) ->
                         if event = "PostToolUse" && not is_failure && not has_refusal then
-                          unlink_session_if_quest spath q
-                    | Some (Session_bind { quest; mode; red_ink_path }) ->
-                        if not is_failure then begin
-                          Util.mkdir_p sdir;
-                          let j = `Assoc [
-                            ("session_id", json_str clean_sid);
-                            ("quest", json_str quest);
-                            ("mode", json_str mode);
-                            ("desk", `Null);
-                            ("red_ink_path", (match red_ink_path with Some p -> json_str p | None -> `Null));
-                            ("updated_ts", `Int now);
-                          ] in
-                          Util.write_file_atomic spath (Yojson.Safe.to_string j ^ "\n")
-                        end);
+                          unlink_session_if (fun r -> r.sts_target_kind = "quest" && r.sts_quest = Some q) spath
+                    | Some (Session_clear_map m) ->
+                        if event = "PostToolUse" && not is_failure && not has_refusal then
+                          unlink_session_if (fun r -> r.sts_target_kind = "map" && r.sts_map = Some m) spath
+                    | Some (Session_clear_draft dslug) ->
+                        if event = "PostToolUse" && not is_failure && not has_refusal then
+                          unlink_session_if (fun r ->
+                            r.sts_mode = "red-ink"
+                            && (match r.sts_desk with
+                                | Some d -> draft_desk_matches ~slug:dslug d
+                                | None -> false)) spath
+                    | Some (Session_bind { target_kind; quest; map; mode; desk; red_ink_path }) ->
+                        if not is_failure then
+                          (match resolve_verified_desk ~gate_root ~bp3_common desk with
+                           | None -> ()
+                           | Some verified_desk ->
+                               let map_final =
+                                 if target_kind = "quest" && map = None && quest <> None then
+                                   match read_session_to_statusline spath with
+                                   | Some prev when prev.sts_target_kind = "quest" && prev.sts_quest = quest ->
+                                       prev.sts_map
+                                   | _ -> None
+                                 else map in
+                               Util.mkdir_p sdir;
+                               let rec_val = {
+                                 sts_session_id = clean_sid;
+                                 sts_target_kind = target_kind;
+                                 sts_quest = quest;
+                                 sts_map = map_final;
+                                 sts_mode = mode;
+                                 sts_desk = verified_desk;
+                                 sts_red_ink_path = red_ink_path;
+                                 sts_updated_ts = now;
+                               } in
+                               let j = session_to_statusline_to_json rec_val in
+                               Util.write_file_atomic spath (Yojson.Safe.to_string j ^ "\n")));
                    if event = "PostToolUse" && not is_failure then
-                     (match extract_quest_phase_detail ~command ~file_path, quest_sessions_dir_of gate_root with
-                      | Some (q, phase, from_path, readonly), Some qdir ->
+                     (match extract_quest_phase_detail ~command ~file_path with
+                      | Some (q, phase, from_path, readonly) ->
                           let allowed =
-                            if from_path then path_within_root ~gate_root file_path
+                            if from_path then path_within_repo ~gate_root ~bp3_common file_path
                             else quest_known_in_repo ~gate_root ~qdir q in
                           if allowed then
                             append_quest_session ~qdir ~quest:q ~sid:clean_sid ~harness ~phase ~readonly ~ts:now ()
-                      | _ -> ())
+                      | None -> ())
                | _ -> ())
   with _ -> ()
 
