@@ -108,7 +108,8 @@ safe_rel_path() {
 verify_red_ink_copy() {
   local d="$1" rp="$2" base="$root"
   safe_rel_path "$rp" || return 1
-  if [ -n "$d" ] && [ "${d#/}" != "$d" ] && [ -d "$d" ]; then
+  if [ -n "$d" ]; then
+    [ "${d#/}" != "$d" ] && [ -d "$d" ] || return 1
     base="$d"
   fi
   [ -f "$base/$rp" ]
@@ -155,14 +156,12 @@ map_ref_stamp() {
   fi
   mjson="$root/docs/maps/$m/map.json"
   if [ -f "$mjson" ]; then
+    local st_re='"status"[[:space:]]*:[[:space:]]*"(landed|canceled|active|proposed)"'
     mtext="$(<"$mjson")" 2>/dev/null || mtext=""
-    case "$mtext" in
-      *'"status"'*'"landed"'*) mst="landed" ;;
-      *'"status"'*'"canceled"'*) mst="canceled" ;;
-      *'"status"'*'"active"'*) mst="active" ;;
-      *'"status"'*'"proposed"'*) mst="proposed" ;;
-      *) mst="other" ;;
-    esac
+    mst="other"
+    if [[ "$mtext" =~ $st_re ]]; then
+      mst="${BASH_REMATCH[1]}"
+    fi
     stamp="${stamp}|mj=${#mtext}:${mst}"
   fi
   if [ -n "$qcsv" ] && [ "$qcsv" != "__NONE__" ]; then

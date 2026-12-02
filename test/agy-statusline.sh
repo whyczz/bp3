@@ -484,6 +484,14 @@ rm -f "$draft_wt/docs/quests/q-beta/QUEST.red-ink.md"
 out_dq_gone="$(printf '%s' "$pay_dq" | NO_COLOR=1 "$script")"
 assert_contains "$out_dq_gone" "bp3: idle" "draft-desk quest red-ink drops to idle when copy deleted"
 
+# Missing/deleted s_desk must fail closed even if a stale in-repo copy exists under $root
+touch "$proj/docs/quests/q-beta/QUEST.red-ink.md"
+printf '{"session_id":"sess-gone-desk","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s/no-such-draft-desk","red_ink_path":"docs/quests/q-beta/QUEST.red-ink.md","updated_ts":1796100000}\n' "$work" > "$sess_dir/sess-gone-desk.json"
+pay_gd="$(printf '{"session_id":"sess-gone-desk","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
+out_gd="$(printf '%s' "$pay_gd" | NO_COLOR=1 "$script")"
+assert_contains "$out_gd" "bp3: idle" "missing s_desk fails closed instead of falling back to root"
+rm -f "$proj/docs/quests/q-beta/QUEST.red-ink.md"
+
 # Traversal red_ink_path must be rejected
 printf '{"session_id":"sess-trav","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"../../etc/hosts","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-trav.json"
 pay_trav="$(printf '{"session_id":"sess-trav","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
@@ -525,7 +533,7 @@ cat > "$map_repo/docs/maps/demo-map/map.json" <<'MJSON'
   "version": 1,
   "id": "demo-map",
   "title": "Demo Map",
-  "tldr": "Statusline map fixture.",
+  "tldr": "Statusline map fixture mentioning \"landed\" in prose.",
   "context": "Tests map progress bar, wave counts, and caching.",
   "status": "active",
   "tracks": [{"id": "core", "title": "Core"}],
