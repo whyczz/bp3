@@ -14,20 +14,20 @@ let map_release_commit_msg ~slug ~partial ~tag_opt ~body_summary =
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
 let quest_bump_at ~source_tip q =
-  let qpath = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
-  let qmd_bump =
-    match git_show source_tip qpath with
-    | Some txt -> (Release.parse_quest_md txt).Release.bump
+  let qjson_bump =
+    match git_show source_tip (Store.quest_json_path q) with
+    | Some raw ->
+        (match Quest_spec.parse_string raw with
+         | Ok spec when String.trim spec.Quest_spec.bump <> "" -> Some spec.Quest_spec.bump
+         | _ -> None)
     | None -> None in
   let raw_opt =
-    match qmd_bump with
+    match qjson_bump with
     | Some _ as b -> b
     | None ->
-        (match git_show source_tip (Store.quest_json_path q) with
-         | Some raw ->
-             (match Quest_spec.parse_string raw with
-              | Ok spec -> Some spec.Quest_spec.bump
-              | Error _ -> None)
+        let qpath = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
+        (match git_show source_tip qpath with
+         | Some txt -> (Release.parse_quest_md txt).Release.bump
          | None -> None) in
   match raw_opt with
   | None -> None
@@ -258,6 +258,13 @@ let run (opts : Release_io.opts) id =
     end else begin
       let files = ref [] in
       List.iter (fun q ->
+        let qj_path = Store.quest_json_path q in
+        (match git_show base_tree qj_path with
+         | Some raw ->
+             (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
+              | Ok updated when updated <> raw -> files := (qj_path, updated) :: !files
+              | _ -> ())
+         | None -> ());
         let qpath = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
         match git_show base_tree qpath with
         | Some txt ->

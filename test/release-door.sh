@@ -432,4 +432,67 @@ land_one_node "$r8" q-prod-maj n1 "feat: prod breaking" "major"
 out_prod=$(run_bp3 "$r8" release q-prod-maj --dry-run) || fail "prod major dry-run failed: $out_prod"
 echo "$out_prod" | jq -e '.ok == true and .lifecycle == "prod" and .lifecycle_source == "repo" and .declared_bump == "major" and .bump == "major" and .tag == "v2.0.0" and (has("warnings") | not)' >/dev/null || fail "prod major json: $out_prod"; ok
 
+# --- 12. JSON-first quest release: JSON-only, hybrid (flips both), and legacy QUEST.md ---
+r9="$work/json-release"
+make_host_repo "$r9"
+printf '{"version":1,"repo":"json-release","lifecycle":"alpha"}\n' > "$r9/backpack.json"
+git -C "$r9" add backpack.json && git -C "$r9" commit -qm "chore: alpha backpack"
+
+# 12a. JSON-only quest (no QUEST.md): reads bump/title/tldr from quest.json, flips quest.json -> landed preserving chapters/extra keys, cites quest.json
+mkdir -p "$r9/docs/quests/q-json-only"
+cat > "$r9/docs/quests/q-json-only/quest.json" <<'EOF'
+{
+  "version": 1,
+  "quest": "q-json-only",
+  "status": "active",
+  "title": "Pure JSON Quest",
+  "tldr": "JSON-only release summary.",
+  "bump": "minor",
+  "chapters": {"shape": {"problem": "keep this intact"}},
+  "custom_meta": 42,
+  "nodes": [
+    {"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
+     "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+  ]
+}
+EOF
+git -C "$r9" add docs/quests/q-json-only/quest.json && git -C "$r9" commit -qm "docs: frame q-json-only"
+run_bp3 "$r9" q c --file docs/quests/q-json-only/quest.json >/dev/null
+echo "json work" > "$r9/json-work.txt"
+git -C "$r9" add json-work.txt && git -C "$r9" commit -qm "feat: json only work"
+jsha=$(git -C "$r9" rev-parse HEAD)
+run_bp3 "$r9" q q-json-only n n1 e handoff --commit "$jsha" --reason "done" >/dev/null
+out_jo=$(BP3_DECIDER=human run_bp3 "$r9" release q-json-only --no-gh --no-install) || fail "json-only release failed: $out_jo"
+echo "$out_jo" | jq -e '.ok == true and .bump == "minor" and .tag == "v0.1.0" and (.notes | contains("Pure JSON Quest")) and (.notes | contains("JSON-only release summary.")) and (.notes | contains("Quest: `docs/quests/q-json-only/quest.json`"))' >/dev/null || fail "json-only release json: $out_jo"
+jq -e '.status == "landed" and .chapters.shape.problem == "keep this intact" and .custom_meta == 42' "$r9/docs/quests/q-json-only/quest.json" >/dev/null || fail "json-only quest.json not flipped cleanly"
+[ ! -e "$r9/docs/quests/q-json-only/QUEST.md" ] || fail "json-only release created QUEST.md"; ok
+
+# 12b. Hybrid quest (both quest.json and QUEST.md): quest.json bump/title/tldr win over QUEST.md AND both files flip to landed
+mkdir -p "$r9/docs/quests/q-hybrid"
+cat > "$r9/docs/quests/q-hybrid/quest.json" <<'EOF'
+{
+  "version": 1,
+  "quest": "q-hybrid",
+  "status": "active",
+  "title": "Hybrid JSON Title",
+  "tldr": "Hybrid JSON tldr.",
+  "bump": "minor",
+  "nodes": [
+    {"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
+     "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+  ]
+}
+EOF
+printf -- '---\nstatus: active\ndate: 2026-12-02\nbump: patch\n---\n\n# Old MD Title\n\nTL;DR\nOld MD tldr.\n' > "$r9/docs/quests/q-hybrid/QUEST.md"
+git -C "$r9" add docs/quests/q-hybrid/ && git -C "$r9" commit -qm "docs: frame q-hybrid"
+run_bp3 "$r9" q c --file docs/quests/q-hybrid/quest.json >/dev/null
+echo "hybrid work" > "$r9/hybrid-work.txt"
+git -C "$r9" add hybrid-work.txt && git -C "$r9" commit -qm "feat: hybrid work"
+hsha2=$(git -C "$r9" rev-parse HEAD)
+run_bp3 "$r9" q q-hybrid n n1 e handoff --commit "$hsha2" --reason "done" >/dev/null
+out_hy=$(BP3_DECIDER=human run_bp3 "$r9" release q-hybrid --no-gh --no-install) || fail "hybrid release failed: $out_hy"
+echo "$out_hy" | jq -e '.ok == true and .bump == "minor" and .tag == "v0.2.0" and (.notes | contains("Hybrid JSON Title")) and (.notes | contains("Hybrid JSON tldr.")) and (.notes | contains("Quest: `docs/quests/q-hybrid/quest.json`"))' >/dev/null || fail "hybrid release json: $out_hy"
+jq -e '.status == "landed"' "$r9/docs/quests/q-hybrid/quest.json" >/dev/null || fail "hybrid quest.json not landed"
+grep -q '^status: landed$' "$r9/docs/quests/q-hybrid/QUEST.md" || fail "hybrid QUEST.md not landed"; ok
+
 echo "release-door tests: ok ($checks checks)"

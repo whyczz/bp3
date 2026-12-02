@@ -468,4 +468,26 @@ rm "$dirty_desk/unsaved.txt"
 hdesk release --quest dirtyq >/dev/null
 : "$SHA2"
 
+# --- JSON-only quest.json terminal detection in bp3 harness desk prune (release.1) ---
+mkdir -p "$work/repo/docs/quests/json-can" "$work/repo/docs/quests/json-land" "$work/repo/docs/quests/json-act"
+printf '{"version":1,"quest":"json-can","status":"canceled","title":"C","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/json-can/quest.json"
+printf '{"version":1,"quest":"json-land","status":"landed","title":"L","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/json-land/quest.json"
+printf '{"version":1,"quest":"json-act","status":"active","title":"A","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/json-act/quest.json"
+git add docs/quests/json-can/quest.json docs/quests/json-land/quest.json docs/quests/json-act/quest.json && git commit -qm "docs: json prune fixtures"
+jcan_desk=$(hdesk prepare --quest json-can | jq -r '.path')
+echo "unmerged commit on canceled json quest" > "$jcan_desk/can.txt"
+git -C "$jcan_desk" add can.txt && git -C "$jcan_desk" commit -qm "wip on canceled"
+jland_desk=$(hdesk prepare --quest json-land | jq -r '.path')
+echo "unmerged commit on landed json quest" > "$jland_desk/land.txt"
+git -C "$jland_desk" add land.txt && git -C "$jland_desk" commit -qm "wip on landed"
+jact_desk=$(hdesk prepare --quest json-act | jq -r '.path')
+echo "active commit" > "$jact_desk/act.txt"
+git -C "$jact_desk" add act.txt && git -C "$jact_desk" commit -qm "wip on active"
+jdry=$(hdesk prune --dry-run)
+echo "$jdry" | jq -e '.ok == true and (.released | sort) == ["quest-json-can","quest-json-land"] and ([.kept[] | select(.run_id == "quest-json-act" and .reason == "active")] | length) == 1' >/dev/null || fail "json prune dry-run: $jdry"
+jout=$(hdesk prune)
+echo "$jout" | jq -e '.ok == true and (.released | sort) == ["quest-json-can","quest-json-land"]' >/dev/null || fail "json prune real: $jout"
+[ ! -e "$jcan_desk" ] && [ ! -e "$jland_desk" ] && [ -d "$jact_desk" ] || fail "json prune disk mismatch"
+hdesk release --quest json-act >/dev/null
+
 echo "worktree tests: ok"

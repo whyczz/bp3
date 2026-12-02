@@ -700,14 +700,24 @@ let run ?on_map argv id =
             | Some raw ->
                 (match Quest_spec.parse_string raw with
                  | Ok spec ->
-                     let bump = match meta_md.Release.bump with Some _ as b -> b | None -> Some spec.Quest_spec.bump in
+                     let bump =
+                       if String.trim spec.Quest_spec.bump <> "" then Some spec.Quest_spec.bump
+                       else meta_md.Release.bump in
+                     let status =
+                       match spec.Quest_spec.status with
+                       | Some _ as s -> s
+                       | None -> meta_md.Release.status in
                      let lifecycle =
                        match spec.Quest_spec.lifecycle with
                        | Some lc -> Some (Backpack.lifecycle_to_string lc)
                        | None -> meta_md.Release.lifecycle in
-                     let title = if meta_md.Release.title <> "" then meta_md.Release.title else spec.Quest_spec.title in
-                     let tldr = if meta_md.Release.tldr <> "" then meta_md.Release.tldr else spec.Quest_spec.tldr in
-                     { meta_md with Release.title; tldr; bump; lifecycle }
+                     let title =
+                       if String.trim spec.Quest_spec.title <> "" then spec.Quest_spec.title
+                       else meta_md.Release.title in
+                     let tldr =
+                       if String.trim spec.Quest_spec.tldr <> "" then spec.Quest_spec.tldr
+                       else meta_md.Release.tldr in
+                     { Release.status; bump; lifecycle; title; tldr }
                  | Error _ -> meta_md)
             | None -> meta_md in
           let summaries =
@@ -717,7 +727,7 @@ let run ?on_map argv id =
                 let subj = match s.last_commit with Some c -> commit_subject c | None -> "" in
                 Some { Release.node_id = n; state = s.st; commit = s.last_commit; subject = subj })
               folded in
-          let notes_qpath = if qmd = "" && qjson_opt <> None then qjson_path else qpath in
+          let notes_qpath = if qjson_opt <> None then qjson_path else qpath in
           (src, qs.st, summaries, Some notes_qpath, (if qmd = "" then None else Some qmd), Some meta)
       | None, Some raw_sha ->
           let full = match resolve_commit raw_sha with
@@ -773,10 +783,10 @@ let run ?on_map argv id =
                 | Some b -> (b, None)
                 | None ->
                     err Names.e_bump_missing (`Assoc [ ("bump", json_str b_str) ])
-                      ("Invalid QUEST.md bump: " ^ b_str ^ "; pass --bump major|minor|patch|none.") 1)
+                      ("Invalid quest.json / QUEST.md bump: " ^ b_str ^ "; pass --bump major|minor|patch|none.") 1)
            | None ->
                err Names.e_bump_missing (`Assoc [ ("quest", opt_json opts.quest) ])
-                 "No bump: in QUEST.md frontmatter; add bump: or pass --bump major|minor|patch|none." 1)
+                 "No bump in quest.json or QUEST.md frontmatter; add bump or pass --bump major|minor|patch|none." 1)
       | "commit", Some b_str, _ ->
           (match Release.parse_bump b_str with
            | Some Release.None_bump -> usage "--bump none is not valid for --commit releases"
@@ -921,15 +931,23 @@ let run ?on_map argv id =
       end else begin
         (* Assemble files for plumbing release commit, reading from base_tree *)
         let files = ref [] in
-        (match quest_md_path_opt, quest_md_text_opt with
-         | Some p, Some _ ->
-             let cur_txt = match git_show base_tree p with Some t -> Some t | None -> quest_md_text_opt in
+        (match opts.quest with
+         | Some q ->
+             let qj_path = Store.quest_json_path q in
+             (match git_show base_tree qj_path with
+              | Some raw ->
+                  (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
+                   | Ok updated when updated <> raw -> files := (qj_path, updated) :: !files
+                   | _ -> ())
+              | None -> ());
+             let qmd_path = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
+             let cur_txt = match git_show base_tree qmd_path with Some t -> Some t | None -> quest_md_text_opt in
              (match cur_txt with
               | Some txt ->
                   let updated = Release.set_quest_status_landed txt in
-                  if updated <> txt then files := (p, updated) :: !files
+                  if updated <> txt then files := (qmd_path, updated) :: !files
               | None -> ())
-         | _ -> ());
+         | None -> ());
         (match next_ver with
          | Some nv ->
              if repo_mode () = "self" then begin

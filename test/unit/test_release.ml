@@ -343,6 +343,29 @@ let law_resolve_bump_matrix =
                eff = Release.Minor && warn <> None
            | _ -> eff = declared_bump && warn = None))
 
+let case_render_what_changed_for_quest_json_and_doc_only_json _ =
+  let meta = {
+    Release.status = Some "active";
+    bump = Some "minor";
+    lifecycle = Some "alpha";
+    title = "JSON Quest Title";
+    tldr = "JSON-first release summary.";
+  } in
+  let notes =
+    Release.render_what_changed_for
+      ~quest_path:"docs/quests/demo-json/quest.json"
+      ~quest:"demo-json" ~tag:"v0.3.0" ~prev_tag:(Some "v0.2.0")
+      ~meta ~nodes:[] ~commit_subjects:[ "feat: json quest" ] in
+  assert_equal "v0.3.0 — JSON Quest Title" notes.Release.title;
+  assert_bool "cites quest.json" (contains_sub notes.Release.body "Quest: `docs/quests/demo-json/quest.json`");
+  assert_bool "includes tldr" (contains_sub notes.Release.body "JSON-first release summary.");
+  assert_bool "docs/icebox/*.json is doc_only"
+    (Release.is_doc_only_path ~quest:(Some "q1") "docs/icebox/2026-12-02-idea.json");
+  assert_bool "other quest.json is doc_only"
+    (Release.is_doc_only_path ~quest:(Some "q1") "docs/quests/q2/quest.json");
+  assert_bool "same quest.json is NOT doc_only"
+    (not (Release.is_doc_only_path ~quest:(Some "q1") "docs/quests/q1/quest.json"))
+
 let () =
   run_test_tt_main
     ("release" >::: [
@@ -359,6 +382,7 @@ let () =
        "case_classify_desk_cleanup_covers_all_states" >:: case_classify_desk_cleanup_covers_all_states;
        "case_max_bump_and_render_map_what_changed" >:: case_max_bump_and_render_map_what_changed;
        "case_resolve_bump_pre_prod_soft_clamp" >:: case_resolve_bump_pre_prod_soft_clamp;
+       "case_render_what_changed_for_quest_json_and_doc_only_json" >:: case_render_what_changed_for_quest_json_and_doc_only_json;
        QCheck_ounit.to_ounit2_test law_semver_tag_roundtrip;
        QCheck_ounit.to_ounit2_test law_next_semver_is_strictly_greater_and_obeys_reset_laws;
        QCheck_ounit.to_ounit2_test law_non_docs_prefix_never_doc_only;

@@ -518,4 +518,94 @@ for bad_sc in \
 done
 rm -rf "$repo/docs/maps/sc-demo"
 
+# 19. JSON-only map quests, hybrid status fallback, JSON icebox W_ICEBOX_PROMOTED, and JSON-first map release
+jrepo="$work/json_map_repo"
+jdesks="$work/json_map_desks"
+mkdir -p "$jrepo/plans" "$jrepo/docs/maps/json-demo" "$jrepo/docs/quests/jq1" "$jrepo/docs/quests/jq2" "$jrepo/docs/quests/jq3" "$jrepo/docs/quests/jq-hyb" "$jrepo/docs/icebox" "$jdesks"
+cp "$root/plans/default.yaml" "$root/plans/direct.yaml" "$jrepo/plans/"
+printf '{"version":1,"repo":"json-map-fx","lifecycle":"alpha"}\n' > "$jrepo/backpack.json"
+printf '0.0.0\n' > "$jrepo/VERSION"
+cat > "$jrepo/docs/quests/jq1/quest.json" <<'EOF'
+{"version":1,"quest":"jq1","status":"proposed","title":"JQ1","tldr":"t1","bump":"minor","chapters":{"shape":{"problem":"keep-jq1"}},"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+EOF
+cat > "$jrepo/docs/quests/jq2/quest.json" <<'EOF'
+{"version":1,"quest":"jq2","status":"proposed","title":"JQ2","tldr":"t2","bump":"patch","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+EOF
+cat > "$jrepo/docs/quests/jq3/quest.json" <<'EOF'
+{"version":1,"quest":"jq3","status":"proposed","title":"JQ3","tldr":"t3","bump":"patch","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+EOF
+# Hybrid quest: quest.json omits status -> falls back to QUEST.md status: canceled
+cat > "$jrepo/docs/quests/jq-hyb/quest.json" <<'EOF'
+{"version":1,"quest":"jq-hyb","title":"Hybrid","tldr":"th","bump":"patch","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+EOF
+printf -- '---\nstatus: canceled\ndate: 2026-12-02\nbump: patch\n---\n# jq-hyb\n' > "$jrepo/docs/quests/jq-hyb/QUEST.md"
+# JSON icebox entry already promoted -> must emit W_ICEBOX_PROMOTED
+cat > "$jrepo/docs/icebox/2026-12-02-promoted.json" <<'EOF'
+{"version":1,"slug":"2026-12-02-promoted","title":"Promoted idea","date":"2026-12-02","promoted":"jq1","problem":"p","trigger":"t"}
+EOF
+cat > "$jrepo/docs/maps/json-demo/map.json" <<'EOF'
+{
+  "version": 1,
+  "id": "json-demo",
+  "title": "JSON Map Demo",
+  "tldr": "Verifies JSON-only map quests and map release.",
+  "context": "release.1 coverage",
+  "status": "active",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "jq1", "track": "core", "summary": "Wave 1 JSON quest", "depends_on": [], "owns": ["src/j1/**"]},
+    {"slug": "jq2", "track": "core", "summary": "Wave 2 JSON quest", "depends_on": ["jq1"], "owns": ["src/j2/**"]},
+    {"slug": "jq3", "track": "core", "summary": "Canceled on map branch via quest.json", "depends_on": [], "owns": ["src/j3/**"]},
+    {"slug": "jq-hyb", "track": "core", "summary": "Hybrid QUEST.md fallback", "depends_on": [], "owns": []},
+    {"slug": "jq-ice", "track": "core", "summary": "Promoted JSON icebox", "depends_on": ["jq2"], "owns": [], "icebox": ["docs/icebox/2026-12-02-promoted.json"], "trigger": "later"}
+  ]
+}
+EOF
+git -C "$jrepo" init -q -b master
+git -C "$jrepo" config user.email "t@example.com"
+git -C "$jrepo" config user.name "Tester"
+git -C "$jrepo" add -A && git -C "$jrepo" commit -qm "init json map fixture"
+jbp3() {
+  (cd "$jrepo" && BP3_ROOT="$jrepo" BP3_DESKS_DIR="$jdesks" BP3_DB="$work/json_bp3.sqlite" "$bin" "$@")
+}
+
+# Verify map r reads JSON-only proposed, hybrid QUEST.md canceled fallback, and JSON icebox W_ICEBOX_PROMOTED
+jout=$(jbp3 map r json-demo)
+echo "$jout" | jq -e '.ok == true and (.quests[] | select(.slug=="jq1") | .status) == "proposed" and (.quests[] | select(.slug=="jq-hyb") | .status) == "canceled" and any(.warnings[]; .code == "W_ICEBOX_PROMOTED" and .facts.quest == "jq-ice")' >/dev/null || fail "json-demo map r: $jout"
+
+JMDESK=$(jbp3 harness desk prepare --map json-demo | jq -r .path)
+# Cancel jq3 ONLY on map/json-demo via quest.json
+jq '.status = "canceled"' "$JMDESK/docs/quests/jq3/quest.json" > "$JMDESK/docs/quests/jq3/quest.json.tmp"
+mv "$JMDESK/docs/quests/jq3/quest.json.tmp" "$JMDESK/docs/quests/jq3/quest.json"
+git -C "$JMDESK" add docs/quests/jq3/quest.json && git -C "$JMDESK" commit -qm "cancel jq3 on map branch"
+jout2=$(jbp3 map r json-demo)
+echo "$jout2" | jq -e '(.quests[] | select(.slug=="jq3") | .status) == "canceled"' >/dev/null || fail "json-demo map-branch cancel: $jout2"
+
+# Complete jq1 (minor) and partial-release -> reads bump from quest.json, flips jq1/quest.json -> landed preserving chapters
+jbp3 q c --file docs/quests/jq1/quest.json >/dev/null
+jq1desk=$(jbp3 harness desk prepare --quest jq1 --base map/json-demo | jq -r .path)
+mkdir -p "$jq1desk/src/j1" && printf 'j1\n' > "$jq1desk/src/j1/a.txt"
+git -C "$jq1desk" add -A && git -C "$jq1desk" commit -qm "jq1 work"
+jq1sha=$(git -C "$jq1desk" rev-parse HEAD)
+(cd "$jq1desk" && BP3_ROOT="$jq1desk" BP3_DESKS_DIR="$jdesks" BP3_DB="$work/json_bp3.sqlite" "$bin" q jq1 n n1 e handoff --commit "$jq1sha" --reason "done" >/dev/null)
+git -C "$JMDESK" merge --no-ff -qm "merge jq1" quest/jq1
+jbp3 harness desk release --quest jq1 >/dev/null
+pout=$(BP3_DECIDER=human jbp3 release --map json-demo --partial --no-gh)
+echo "$pout" | jq -e '.ok == true and .bump == "minor" and .tag == "v0.1.0" and .promoted_quests == ["jq1"] and .map_status == "active"' >/dev/null || fail "json-demo partial release: $pout"
+jq -e '.status == "landed" and .chapters.shape.problem == "keep-jq1"' "$jrepo/docs/quests/jq1/quest.json" >/dev/null || fail "jq1 quest.json not landed cleanly"
+jq -e '.status == "proposed"' "$jrepo/docs/quests/jq2/quest.json" >/dev/null || fail "jq2 quest.json prematurely landed"
+
+# Complete jq2 (patch) and full-release -> flips jq2/quest.json & map.json to landed
+jbp3 q c --file docs/quests/jq2/quest.json >/dev/null
+jq2desk=$(jbp3 harness desk prepare --quest jq2 --base map/json-demo | jq -r .path)
+mkdir -p "$jq2desk/src/j2" && printf 'j2\n' > "$jq2desk/src/j2/b.txt"
+git -C "$jq2desk" add -A && git -C "$jq2desk" commit -qm "jq2 work"
+jq2sha=$(git -C "$jq2desk" rev-parse HEAD)
+(cd "$jq2desk" && BP3_ROOT="$jq2desk" BP3_DESKS_DIR="$jdesks" BP3_DB="$work/json_bp3.sqlite" "$bin" q jq2 n n1 e handoff --commit "$jq2sha" --reason "done" >/dev/null)
+git -C "$JMDESK" merge --no-ff -qm "merge jq2" quest/jq2
+jbp3 harness desk release --quest jq2 >/dev/null
+fout=$(BP3_DECIDER=human jbp3 release --map json-demo --no-gh)
+echo "$fout" | jq -e '.ok == true and .bump == "patch" and .tag == "v0.1.1" and .promoted_quests == ["jq2"] and .map_status == "landed" and .branch_deleted == true' >/dev/null || fail "json-demo full release: $fout"
+jq -e '.status == "landed"' "$jrepo/docs/quests/jq2/quest.json" >/dev/null || fail "jq2 quest.json not landed"
+
 echo "map suite: ok"

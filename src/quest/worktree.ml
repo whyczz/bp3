@@ -1043,15 +1043,22 @@ let quest_is_terminal ~quest ~target =
     | Some (_, qs, _, _, _) when qs.st = Names.st_landed || qs.st = Names.st_deleted -> true
     | _ ->
         let mr = main_root () in
-        let rel = Layout.quest_dir quest ^ "/" ^ Layout.quest_file in
-        let txt =
+        let read_at rel =
           match git_in mr [ "show"; "refs/heads/" ^ target ^ ":" ^ rel ] with
-          | (out, 0) when out <> "" -> out
-          | _ -> read_file_or (Filename.concat mr rel) "" in
-        if txt = "" then false
-        else
-          let meta = Release.parse_quest_md txt in
-          meta.status = Some Names.st_landed || meta.status = Some "canceled"
+          | (out, 0) when out <> "" -> Some out
+          | _ ->
+              let p = Filename.concat mr rel in
+              if Sys.file_exists p && not (Sys.is_directory p) then
+                let s = read_file_or p "" in
+                if s = "" then None else Some s
+              else None in
+        let rel_json = Layout.quest_dir quest ^ "/" ^ Layout.quest_json_file in
+        let rel_md = Layout.quest_dir quest ^ "/" ^ Layout.quest_file in
+        match Quest_spec.resolve_status
+                ~quest_json_raw:(read_at rel_json)
+                ~quest_md_raw:(read_at rel_md) with
+        | Some s -> s = Names.st_landed || s = "canceled"
+        | None -> false
 
 let desk_branch_merged ~r ~target =
   if r.r_detached || r.r_ref = "" || r.r_ref = target then false
