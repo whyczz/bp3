@@ -393,6 +393,10 @@ git -C "$LMDESK" merge --no-ff -qm "merge lq-maj" quest/lq-maj
 lcbp3 harness desk release --quest lq-maj >/dev/null
 out_mcl=$(lcbp3 release --map lc-alpha --dry-run)
 echo "$out_mcl" | jq -e '.ok == true and .lifecycle == "alpha" and .lifecycle_source == "map" and .declared_bump == "major" and .bump == "minor" and .tag == "v1.1.0" and any(.warnings[]; (type == "object") and .code == "W_PRE_PROD_MAJOR_CLAMPED")' >/dev/null || fail "map alpha clamp dry-run: $out_mcl"
+tbl_mcl=$(lcbp3 release --map lc-alpha --dry-run --format table)
+grep -qF "lifecycle" <<< "$tbl_mcl" || fail "map clamp table missing lifecycle: $tbl_mcl"
+grep -qF "declared_bump" <<< "$tbl_mcl" || fail "map clamp table missing declared_bump: $tbl_mcl"
+grep -qF "W_PRE_PROD_MAJOR_CLAMPED" <<< "$tbl_mcl" || fail "map clamp table missing W_PRE_PROD_MAJOR_CLAMPED: $tbl_mcl"
 out_movr=$(lcbp3 release --map lc-alpha --bump major --dry-run)
 echo "$out_movr" | jq -e '.ok == true and .declared_bump == "major" and .bump == "major" and .tag == "v2.0.0" and (has("warnings") | not)' >/dev/null || fail "map explicit major dry-run: $out_movr"
 lcbp3 harness desk release --map lc-alpha >/dev/null

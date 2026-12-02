@@ -409,16 +409,22 @@ land_one_node "$r8" q-alpha-maj n1 "feat: alpha rewrite" "major"
 # Dry-run clamps major -> minor with W_PRE_PROD_MAJOR_CLAMPED
 out_cl=$(run_bp3 "$r8" release q-alpha-maj --dry-run) || fail "alpha clamp dry-run failed: $out_cl"
 echo "$out_cl" | jq -e '.ok == true and .lifecycle == "alpha" and .lifecycle_source == "repo" and .declared_bump == "major" and .bump == "minor" and .tag == "v0.2.0" and any(.warnings[]; (type == "object") and .code == "W_PRE_PROD_MAJOR_CLAMPED")' >/dev/null || fail "alpha clamp json: $out_cl"; ok
-# Table output shows lifecycle and declared_bump
+# Table output shows lifecycle, declared_bump, and W_PRE_PROD_MAJOR_CLAMPED
 tbl_cl=$(run_bp3 "$r8" release q-alpha-maj --dry-run --format table) || fail "alpha clamp table failed"
 grep -qF "lifecycle" <<< "$tbl_cl" || fail "table missing lifecycle: $tbl_cl"
-grep -qF "declared_bump" <<< "$tbl_cl" || fail "table missing declared_bump: $tbl_cl"; ok
+grep -qF "declared_bump" <<< "$tbl_cl" || fail "table missing declared_bump: $tbl_cl"
+grep -qF "W_PRE_PROD_MAJOR_CLAMPED" <<< "$tbl_cl" || fail "table missing W_PRE_PROD_MAJOR_CLAMPED: $tbl_cl"; ok
 # Explicit --bump major bypasses clamp (cuts v1.0.0 with 0 clamp warnings)
 out_ovr=$(run_bp3 "$r8" release q-alpha-maj --bump major --dry-run) || fail "explicit major dry-run failed: $out_ovr"
 echo "$out_ovr" | jq -e '.ok == true and .declared_bump == "major" and .bump == "major" and .tag == "v1.0.0" and (has("warnings") | not)' >/dev/null || fail "explicit major override json: $out_ovr"; ok
-# Real release under prod cuts v2.0.0 with zero clamp warnings
+# Real explicit --bump major cuts v1.0.0; beta still clamps major -> minor; prod cuts v2.0.0
 out_real=$(BP3_DECIDER=human run_bp3 "$r8" release q-alpha-maj --bump major --no-gh --no-install) || fail "real v1.0.0 release failed: $out_real"
 echo "$out_real" | jq -e '.ok == true and .tag == "v1.0.0"' >/dev/null || fail "real v1.0.0 tag: $out_real"; ok
+printf '{"version":1,"repo":"lc-release","lifecycle":"beta"}\n' > "$r8/backpack.json"
+git -C "$r8" add backpack.json && git -C "$r8" commit -qm "chore: flip to beta"
+land_one_node "$r8" q-beta-maj n1 "feat: beta rewrite" "major"
+out_beta=$(run_bp3 "$r8" release q-beta-maj --dry-run) || fail "beta clamp dry-run failed: $out_beta"
+echo "$out_beta" | jq -e '.ok == true and .lifecycle == "beta" and .lifecycle_source == "repo" and .declared_bump == "major" and .bump == "minor" and .tag == "v1.1.0" and any(.warnings[]; (type == "object") and .code == "W_PRE_PROD_MAJOR_CLAMPED")' >/dev/null || fail "beta clamp json: $out_beta"; ok
 printf '{"version":1,"repo":"lc-release","lifecycle":"prod"}\n' > "$r8/backpack.json"
 git -C "$r8" add backpack.json && git -C "$r8" commit -qm "chore: flip to prod"
 land_one_node "$r8" q-prod-maj n1 "feat: prod breaking" "major"

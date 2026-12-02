@@ -507,6 +507,19 @@ let format_table_verdict v =
             "installed_prefix"; "released_desks"; "kept_desks";
             "branch_deleted"; "dry_run" ] in
       List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) base_keys;
+      (match List.assoc_opt "warnings" fs with
+       | Some (`List ws) when ws <> [] ->
+           let render_w = function
+             | `String s -> s
+             | `Assoc wfs -> (
+                 match List.assoc_opt "code" wfs, List.assoc_opt "reason" wfs with
+                 | Some (`String c), Some (`String r) -> Printf.sprintf "%s (%s)" c r
+                 | Some (`String c), _ -> c
+                 | _ -> Yojson.Safe.to_string (`Assoc wfs))
+             | other -> Yojson.Safe.to_string other in
+           Printf.printf "%-18s %s\n" "warnings"
+             (String.concat "; " (List.map render_w ws))
+       | _ -> ());
       (match List.assoc_opt "notes" fs with
        | Some (`String n) when n <> "" ->
            Printf.printf "\n%s" n;
