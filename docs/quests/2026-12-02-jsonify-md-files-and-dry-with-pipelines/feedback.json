@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "quest": "2026-12-02-jsonify-md-files-and-dry-with-pipelines",
+  "date": "2026-12-02",
+  "human_feedback": [
+    "Owner settled terminology on 'Chapter' (not Phoenix 'plug'), unified constraints + concepts + grading + claims into root context.json, and mandated that /red-ink always sanity-checks and red-chairs every chapter even when bp3 q check is green.",
+    "Owner explicitly signed off CONSTRAINTS.md -> context.json#chapters.rules (recorded in scratchpad sp-1 and context.json signoffs[])."
+  ],
+  "warden_summary": {
+    "sessions_scanned": 9,
+    "human_turns_count": 1,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_layer": {
+        "git": 2,
+        "session": 1
+      },
+      "by_rule": {
+        "context_bloat": 1,
+        "coverage_gap": 1,
+        "grade_inversion": 1
+      },
+      "total": 3
+    },
+    "grade_rule_ids": {}
+  },
+  "rule_ids": [
+    "context_bloat",
+    "coverage_gap",
+    "grade_inversion"
+  ],
+  "findings": [
+    {
+      "rule_id": "grade_inversion",
+      "layer": "git",
+      "severity": "major",
+      "node": "node-warden-1-json-discovery-and-warden-chapters",
+      "evidence_ref": "metrics:node-warden-1-json-discovery-and-warden-chapters",
+      "classification": "FP",
+      "note": "Author wall collapsed to 20s because parent chapters.1 grade cast ran right before warden.1 handoff while warden.1 was authored in the background."
+    },
+    {
+      "rule_id": "coverage_gap",
+      "layer": "git",
+      "severity": "minor",
+      "node": "node-skills-1-json-and-chapters-skills-docs",
+      "evidence_ref": "metrics:node-skills-1-json-and-chapters-skills-docs",
+      "classification": "FP",
+      "note": "Same root cause as grade_inversion: parent warden.1 grade cast and skills.1 handoff executed back-to-back, collapsing the author window to 0 turns."
+    },
+    {
+      "rule_id": "context_bloat",
+      "layer": "session",
+      "severity": "minor",
+      "node": "node-gov-1-repo-context-json-and-lint",
+      "cycle": 1,
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/661e5fe6-6755-40e1-9f05-f4b4cab29c4a/.system_generated/logs/transcript.jsonl#step:3465",
+      "classification": "TP",
+      "note": "Chaining /red-ink directly into /induct-yolo in one session hit 497k tokens during gov.1 c1, correlating with the single needs_fix bounce (53/68 CONTEXT.md claims omitted on c1, fully recovered on c2)."
+    }
+  ],
+  "human_involvement_patterns": [
+    "Only 1 human turn inside the induct ledger window (step 3358: explicit owner sign-off for CONSTRAINTS.md -> context.json#chapters.rules); 0 unplanned mid-code steers across all 7 nodes."
+  ],
+  "proposals": [
+    {
+      "id": "P1",
+      "rank": 1,
+      "kind": "deterministic",
+      "title": "Anchor node author windows at prior handoff (not sibling/parent grade casts)",
+      "evidence_refs": [
+        "metrics:node-warden-1-json-discovery-and-warden-chapters",
+        "metrics:node-skills-1-json-and-chapters-skills-docs"
+      ],
+      "target_files": [
+        "src/quest/metrics_io.ml",
+        "test/unit/test_metrics.ml"
+      ],
+      "summary": "Ignore other nodes' grade/land casts when computing a node's author window start so pipelined dependent nodes do not trigger false-positive grade_inversion and coverage_gap findings.",
+      "disposition": "applied b98aa8bd"
+    },
+    {
+      "id": "P2",
+      "rank": 2,
+      "kind": "deterministic",
+      "title": "Use quest_status_on_disk in Warden_io.quest_ledger_window and cover retro-phase JSON branches",
+      "evidence_refs": [
+        "git:bbc01b124329d7e9c1fe6fa655a0fb4e69b9545f"
+      ],
+      "target_files": [
+        "src/warden/warden_io.ml",
+        "test/warden.sh"
+      ],
+      "summary": "Switch Warden_io.quest_ledger_window from QUEST.md frontmatter to quest_status_on_disk for canceled JSON-only quests, and add test/warden.sh coverage for quest.2b-reviewed.json and feedback.json retro phases.",
+      "disposition": "applied b98aa8bd"
+    },
+    {
+      "id": "P3",
+      "rank": 3,
+      "kind": "hygiene",
+      "title": "Nudge /compact or fresh session before /induct when chaining after /red-ink",
+      "evidence_refs": [
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/661e5fe6-6755-40e1-9f05-f4b4cab29c4a/.system_generated/logs/transcript.jsonl#step:3465"
+      ],
+      "target_files": [
+        "skills/induct-quest/SKILL.md"
+      ],
+      "pruning_check": "Trim redundant legacy LOG.md/NODE.md phrasing in step 1 while adding the 1-line pre-induct compaction nudge (net ~0 lines).",
+      "summary": "Prevent 400k+ context_bloat on c1 nodes when /induct starts immediately after a long /red-ink session.",
+      "disposition": "applied b98aa8bd"
+    }
+  ],
+  "demo": {
+    "script": "docs/quests/2026-12-02-jsonify-md-files-and-dry-with-pipelines/demo/demo.sh",
+    "cast": "docs/quests/2026-12-02-jsonify-md-files-and-dry-with-pipelines/demo/demo.cast",
+    "verified": true
+  },
+  "release_blocker": {
+    "code": "E_MERGE_CONFLICT",
+    "target": "master",
+    "target_tip": "5b6235cf248afab5934b4c55f467e20aa887dcca",
+    "conflicts": [
+      "test/agy-statusline.sh"
+    ],
+    "next_tag": "v0.23.0"
+  }
+}
