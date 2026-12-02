@@ -1,0 +1,13 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1796236633,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.318, "o", "=== 1. Happy path: bp3 map check & bp3 map r --format table ===\r\n"]
+[0.016, "o", "map demo-map check: ok (0 errors, 0 warnings)\r\n"]
+[0.010, "o", "map demo-map [active] — Shared Context Demo Map\r\nready: q1\r\ntrack  label  quest  status    manual  depends_on\r\ncore   0.1    q1     proposed  -       -\r\nshared_context:\r\n  prose: Lifecycle: alpha. Pure layered core over injected typed *_ports.\r\n  diagrams:\r\n    [ascii] Layered Architecture\r\n      Layer 3: Pure Domain Core\r\n                     ^\r\n\r\n        Layer 2: Typed Port Edge\r\n"]
+[0.000, "o", "                     v\r\n      Layer 1: Thin Edge I/O\r\n  metadata:\r\n    lifecycle: \"alpha\"\r\n    pipelines: [2 items]\r\n    datasets: [1 items]\r\n"]
+[0.008, "o", "\r\n=== 2. JSON & --fast parity + diagram ascii/mermaid/json ===\r\n"]
+[0.064, "o", "json/--fast parity & ascii/mermaid/json diagrams: ok\r\n\r\n"]
+[0.000, "o", "=== 3. Refusal path: unknown key inside shared_context -> E_INVALID_SPEC (exit 1) ===\r\n"]
+[0.009, "o", "exit=1 output={\"ok\":false,\"error\":{\"code\":\"E_INVALID_SPEC\",\"facts\":{\"file\":\"docs/maps/demo-map/map.json\",\"errors\":[\"shared_context has unknown field: diagram\"]},\"guidance\":\"Invalid map spec docs/maps/demo-map/map.json: shared_context has unknown field: diagram\"}}\r\n"]
+[0.004, "o", "\r\n=== 4. Recovery: restore valid map.json -> exit 0 ===\r\n"]
+[0.013, "o", "map demo-map check: ok (0 errors, 0 warnings)\r\n"]
+[0.000, "o", "\r\ndemo ok: all assertions passed\r\n"]
+[0.007, "x", "0"]
