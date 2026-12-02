@@ -446,7 +446,7 @@ let quest_ledger_window q =
       match bounds with
       | None -> None
       | Some (first_ts, last_ts) ->
-          let st = frontmatter_status (read_file_or (quest_md_path q) "") in
+          let st = Option.value (quest_status_on_disk q) ~default:"" in
           let all_nodes_terminal =
             nodes <> []
             && List.for_all (fun n ->

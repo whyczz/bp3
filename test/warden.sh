@@ -449,12 +449,33 @@ git add docs/quests/2026-12-02-jprop/quest.json && git commit -qm "docs: frame j
 out_jp=$(bp warden 2026-12-02-jprop --no-sessions)
 assert jq -e '.ok == true and .scope == "quest" and .quests == ["2026-12-02-jprop"]' <<< "$out_jp" >/dev/null
 jri_agy="$work/jri-agy"
-mkdir -p "$jri_agy/conv-jri/.system_generated/logs"
+mkdir -p "$jri_agy/conv-jri/.system_generated/logs" "$jri_agy/conv-j2b/.system_generated/logs" "$jri_agy/conv-jfin/.system_generated/logs"
 cat > "$jri_agy/conv-jri/.system_generated/logs/transcript.jsonl" <<'EOF'
 {"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-02T10:00:00Z","content":"review docs/quests/2026-12-02-jprop/quest.red-ink.json"}
 EOF
+cat > "$jri_agy/conv-j2b/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-02T10:01:00Z","content":"diff docs/quests/2026-12-02-jprop/quest.2b-reviewed.json"}
+EOF
+cat > "$jri_agy/conv-jfin/.system_generated/logs/transcript.jsonl" <<'EOF'
+{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-02T10:02:00Z","content":"inspect docs/quests/2026-12-02-jprop/feedback.json"}
+EOF
 out_jhl=$(bp warden human-log 2026-12-02-jprop --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$jri_agy")
-assert jq -e '.ok == true and (.interactions | length) == 1 and .interactions[0].phase == "red-ink"' <<< "$out_jhl" >/dev/null
+assert jq -e '.ok == true and (.interactions | length) == 3 and ([.interactions[].phase] == ["red-ink", "red-ink", "fin"])' <<< "$out_jhl" >/dev/null
+
+# Canceled JSON-only quest with unlanded node sets lw_terminal=true (future turns excluded from human-log)
+mkdir -p docs/quests/2026-12-02-jcancel
+printf '{"version":1,"quest":"2026-12-02-jcancel","status":"canceled","title":"JC","tldr":"t","bump":"patch","lifecycle":"alpha","nodes":[{"id":"node-jc1","title":"JC1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' > docs/quests/2026-12-02-jcancel/quest.json
+git add docs/quests/2026-12-02-jcancel/quest.json && git commit -qm "docs: frame canceled json quest"
+bp q c 2026-12-02-jcancel --file docs/quests/2026-12-02-jcancel/quest.json >/dev/null
+jcan_agy="$work/jcan-agy"
+mkdir -p "$jcan_agy/conv-jcan/.system_generated/logs"
+cat > "$jcan_agy/conv-jcan/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$now_iso","content":"cancel docs/quests/2026-12-02-jcancel/quest.json"}
+{"step_index":11,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2030-01-01T00:00:00Z","content":"unrelated future turn after cancel"}
+EOF
+printf '{"sid":"conv-jcan","harness":"agy","phase":"induct","ts":%s}\n' "$now_epoch" > "$qs_dir/2026-12-02-jcancel.jsonl"
+out_jcan=$(bp warden human-log 2026-12-02-jcancel --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$jcan_agy")
+assert jq -e '.ok == true and ([.interactions[].step] == [10])' <<< "$out_jcan" >/dev/null
 
 # Two active JSON-only quests trigger multi_active_quest with evidence_ref repo:docs/quests
 printf '{"version":1,"quest":"2026-12-02-jact1","status":"active","title":"JA1","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-12-02-jact1/quest.json

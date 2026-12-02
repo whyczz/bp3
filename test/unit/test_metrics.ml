@@ -274,9 +274,10 @@ let case_an_off_shape_model_is_recorded_as_other _ =
 
 (* ---------- author windows (scrape.2) ---------- *)
 
-(* Two nodes worked one at a time: b was created with a, so b's first
-   window must start at a's land, not at b's create; a's cycle 2 window
-   starts at the grade, not at the owner's resume after the block. *)
+(* Two nodes: b was created with a, so b's first window starts at a's
+   handoff (skipping a's grade/land casts so pipelined authoring during
+   background grading is captured); a's cycle 2 window starts at a's own
+   needs_fix grade, not at the owner's resume after the block. *)
 let two_nodes = [
   ("a", Gen.edge ~ts:"2026-11-21T10:00:00Z" "create" "" "todo");
   ("b", Gen.edge ~ts:"2026-11-21T10:00:01Z" ~deps:[ "a" ] "create" "" "todo");
@@ -295,7 +296,7 @@ let case_author_spans_start_at_the_previous_quest_edge_but_never_a_resume _ =
   assert_equal ~printer:(fun l -> String.concat " " (List.map p l))
     [ (1, "2026-11-21T10:00:01Z", "2026-11-21T11:00:00Z"); (2, "2026-11-21T11:10:00Z", "2026-11-21T12:00:30Z") ] (span "a");
   assert_equal ~printer:(fun l -> String.concat " " (List.map p l))
-    [ (1, "2026-11-21T12:10:05Z", "2026-11-21T13:00:00Z") ] (span "b")
+    [ (1, "2026-11-21T12:00:30Z", "2026-11-21T13:00:00Z") ] (span "b")
 
 let session_line ?(side = false) ?(tools = []) ~ts ~id (i, o, cr, cw) =
   jline [ ("type", `String "assistant"); ("timestamp", `String ts); ("isSidechain", `Bool side);

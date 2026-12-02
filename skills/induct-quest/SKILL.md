@@ -21,10 +21,12 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    JSON, or stop. Prepare the quest desk
    (`bp3 harness desk prepare --quest <quest>`) and author only there
    (desks live centrally under `~/.bp3/desks/` in self and host modes).
-   One session per quest: this session runs this quest and no other, and
-   `log.json` (or legacy `LOG.md` / `NODE.md`) build notes carry new findings, lessons,
-   and what a compaction would lose. Run `bp3 q check <quest>` up front when
-   the quest uses `quest.json` chapters to verify zero blocking chapter gaps. For live invariants, gotchas, or
+   One session per quest: this session runs this quest and no other (if
+   chaining right after a long `/red-ink`, `/compact` or open a fresh session
+   first to avoid `context_bloat`), and `log.json` (legacy `LOG.md`) carries
+   new findings, lessons, and what a compaction would lose. Run
+   `bp3 q check <quest>` up front when the quest uses `quest.json` chapters
+   to verify zero blocking chapter gaps. For live invariants, gotchas, or
    worker handoffs that should survive compaction without dirtying git,
    write `bp3 q <quest> scratchpad add ...` (close via `scratchpad resolve`)
    and reload right after compaction with

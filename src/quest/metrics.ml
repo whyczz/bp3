@@ -158,18 +158,23 @@ let grade_spans edges =
     | _ :: rest -> go last acc rest in
   go None [] edges
 
-(* One handoff's author window (scrape.2): from the quest's previous
-   edge to the handoff. A resume is skipped as a start: it is the
-   owner's gate, and the author's work for that cycle began at the
-   edge before it. Edges are compared as ledger stamps (one format). *)
+(* One handoff's author window (scrape.2 + warden P1): from the quest's
+   previous authoring boundary to the handoff. A resume is skipped as a
+   start (owner gate), and other nodes' grade/land casts are skipped so
+   pipelined authoring while a prior node grades in the background is not
+   sliced off when the prior node's verdict is cast right before handoff.
+   Same-node grade edges (needs_fix bounces) remain boundaries. *)
 type author_span = { a_cycle : int; a_commit : string; a_from : string; a_upto : string }
 
 let author_spans ~node all =
   List.filter_map (fun (n, e) ->
       if n <> node || e.e_edge <> "handoff" then None
       else
-        let from = List.fold_left (fun acc (_, x) ->
-            if x.e_edge <> "resume" && x.e_ts < e.e_ts && x.e_ts > acc then x.e_ts else acc) "" all in
+        let from = List.fold_left (fun acc (m, x) ->
+            let skip =
+              x.e_edge = "resume"
+              || (m <> node && (x.e_edge = "grade" || x.e_edge = "land")) in
+            if (not skip) && x.e_ts < e.e_ts && x.e_ts > acc then x.e_ts else acc) "" all in
         Some { a_cycle = e.e_cycle; a_commit = Option.value e.e_commit ~default:"";
                a_from = (if from = "" then e.e_ts else from); a_upto = e.e_ts }) all
 

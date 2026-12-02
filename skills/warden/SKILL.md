@@ -24,7 +24,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 
 ## Diligence gate (runs first when landing a quest)
 
-Landing is a claim: every node did what its `NODE.md` promised.
+Landing is a claim: every node did what its `quest.json#nodes[]` (or legacy `NODE.md`) entry promised.
 Before any playback or audit, check each node:
 
 | Check | Pass evidence |

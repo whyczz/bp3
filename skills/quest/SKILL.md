@@ -142,10 +142,10 @@ restarts inside each milestone; never use a bare global
 `Node N` for a new quest. Dependencies name display names,
 not bare numbers.
 
-Full Output, Acceptance, and Substeps live in
-`nodes/node-<milestone>-<number>-<slug>/NODE.md`
-inside the quest folder — the same folder that later holds
-the node's generated ledger, state, and runs.
+Full Output, Acceptance, and Substeps live inside `quest.json#nodes[]`
+(one Quest Book per quest — no separate `NODE.md` or `node.json` files;
+legacy markdown quests keep `nodes/node-<milestone>-<number>-<slug>/NODE.md`
+read-only compatible).
 
 Every node record is written in this shape, in this order:
 
