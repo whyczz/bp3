@@ -74,9 +74,9 @@ out_ls=$(bp3_cmd map ls)
 echo "$out_ls" | jq -e '.ok == true and .maps[0].id == "demo"' >/dev/null || fail "map ls: $out_ls"
 bp3_cmd map list --format table | grep -q "demo" || fail "map list table"
 
-# 2. r & read aliases (auto-select sole active map)
+# 2. r & read aliases (auto-select sole active map; omitted shared_context -> null)
 out=$(bp3_cmd map r)
-echo "$out" | jq -e '.ok == true and .map.id == "demo" and (.waves[0] | index("q1") != null) and (.waves[1] == ["q3"]) and (.icebox | length == 1)' >/dev/null || fail "map r: $out"
+echo "$out" | jq -e '.ok == true and .map.id == "demo" and .map.shared_context == null and (.waves[0] | index("q1") != null) and (.waves[1] == ["q3"]) and (.icebox | length == 1)' >/dev/null || fail "map r: $out"
 out_read=$(bp3_cmd map read)
 echo "$out_read" | jq -e '.ok == true and .map.id == "demo"' >/dev/null || fail "map read: $out_read"
 bp3_cmd map r --format table | grep -q "q1" || fail "map r table"
@@ -154,14 +154,53 @@ BP3_DECIDER=human bp3_cmd q q-human n av1 e approve --reason "ran AV" >/dev/null
 bp3_cmd map r demo | jq -e '(.landed_in_map | sort) == ["q-human","q1"] and (.ready | index("q3") != null)' >/dev/null || fail "q-human landed_in_map unlocks q3"
 bp3_cmd map wave demo | jq -e '.ok == true and (.launchable[] | select(.slug=="q3") | .desk_cmd == "bp3 harness desk prepare --quest q3 --base map/demo")' >/dev/null || fail "wave desk_cmd includes --base map/demo"
 
-# 9. Diagrams: ascii, mermaid, json
+# 9. Diagrams: ascii, mermaid, json (no shared_context -> empty shared_diagrams)
 bp3_cmd map diagram demo --format ascii | grep -q "map demo diagram" || fail "diagram ascii"
 bp3_cmd map diagram demo --format mermaid | grep -q "graph LR" || fail "diagram mermaid"
-bp3_cmd map diagram demo --format json | jq -e '.ok == true and .map == "demo" and (.ascii | length > 0) and (.mermaid | length > 0)' >/dev/null || fail "diagram json"
+bp3_cmd map diagram demo --format json | jq -e '.ok == true and .map == "demo" and (.ascii | length > 0) and (.mermaid | length > 0) and .shared_diagrams == [] and .rollup.map.shared_context == null' >/dev/null || fail "diagram json"
 
 # 10. W_ICEBOX_PROMOTED warning when icebox file has promoted: set
 printf -- '---\nstatus: promoted\ndate: 2026-11-30\npromoted: docs/quests/q-ice\n---\n# ice\n' > "$repo/docs/icebox/2026-11-30-ice.md"
 bp3_cmd map check demo | jq -e '.ok == true and any(.warnings[]; .code == "W_ICEBOX_PROMOTED")' >/dev/null || fail "W_ICEBOX_PROMOTED"
+
+# 10b. bp3 map r|read --fast: skips W_VERSION_AHEAD + Quest_map.check warnings while matching evaluate rollup; non-read verbs refuse E_USAGE
+bp3_cmd q c unrelated-v99 >/dev/null
+bp3_cmd q unrelated-v99 c n1 >/dev/null
+v99_br="bp3/node/unrelated-v99/n1"
+v99_path="docs/quests/unrelated-v99/nodes/n1/ledger.jsonl"
+v99_tip=$(git -C "$repo" rev-parse "$v99_br")
+v99_led=$(git -C "$repo" show "$v99_br:$v99_path")
+v99_idx=$(mktemp)
+GIT_INDEX_FILE="$v99_idx" git -C "$repo" read-tree "$v99_tip"
+v99_blob=$(printf '%s\n{"ts":"2026-01-01T00:00:00Z","edge":"note","from":"todo","to":"todo","cycle":1,"commit":null,"verdict":null,"reason":"v99 stamp","harness":"t","model":"t","bp3_version":"99.0.0"}\n' "$v99_led" | git -C "$repo" hash-object -w --stdin)
+GIT_INDEX_FILE="$v99_idx" git -C "$repo" update-index --add --cacheinfo "100644,$v99_blob,$v99_path"
+v99_tree=$(GIT_INDEX_FILE="$v99_idx" git -C "$repo" write-tree)
+v99_nt=$(git -C "$repo" commit-tree "$v99_tree" -p "$v99_tip" -m "stamp 99.0.0")
+git -C "$repo" update-ref "refs/heads/$v99_br" "$v99_nt" "$v99_tip"
+rm -f "$v99_idx"
+
+slow_json=$(bp3_cmd map r demo)
+echo "$slow_json" | jq -e '.ok == true and any(.warnings[]; (.code? // "") == "W_ICEBOX_PROMOTED") and any(.warnings[]; . == "W_VERSION_AHEAD")' >/dev/null || fail "default map r missing W_ICEBOX_PROMOTED or W_VERSION_AHEAD: $slow_json"
+
+fast_json=$(bp3_cmd map r demo --fast)
+echo "$fast_json" | jq -e '.ok == true and .warnings == []' >/dev/null || fail "map r --fast must emit empty warnings: $fast_json"
+jq -en --argjson slow "$slow_json" --argjson fast "$fast_json" '($slow | del(.warnings)) == ($fast | del(.warnings))' >/dev/null || fail "map r --fast rollup diverged from default map r"
+
+bp3_cmd map read --fast | jq -e '.ok == true and .map.id == "demo" and .warnings == []' >/dev/null || fail "auto-selected map read --fast"
+tbl_slow=$(bp3_cmd map r demo --format table)
+tbl_fast=$(bp3_cmd map r demo --format table --fast)
+[ "$tbl_slow" = "$tbl_fast" ] || fail "map r --format table --fast diverged"
+
+for bad_args in "r demo --fast --fast" "check demo --fast" "wave demo --fast" "diagram demo --fast" "list --fast"; do
+  rc=0
+  # shellcheck disable=SC2086 # intentional word splitting of fixed fixture subcommand args
+  out=$(bp3_cmd map $bad_args 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "bp3 map $bad_args rc=$rc: $out"
+  echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "bp3 map $bad_args code: $out"
+done
+
+git -C "$repo" update-ref -d "refs/heads/$v99_br"
+git -C "$repo" update-ref -d "refs/heads/bp3/quest/unrelated-v99"
 git -C "$repo" checkout -- docs/icebox/2026-11-30-ice.md
 
 # 11. Read-only guarantee on main repo checkout
@@ -400,5 +439,83 @@ grep -qF "W_PRE_PROD_MAJOR_CLAMPED" <<< "$tbl_mcl" || fail "map clamp table miss
 out_movr=$(lcbp3 release --map lc-alpha --bump major --dry-run)
 echo "$out_movr" | jq -e '.ok == true and .declared_bump == "major" and .bump == "major" and .tag == "v2.0.0" and (has("warnings") | not)' >/dev/null || fail "map explicit major dry-run: $out_movr"
 lcbp3 harness desk release --map lc-alpha >/dev/null
+
+# 18. First-class shared_context (prose, diagrams[].lines, metadata) — valid, --fast parity, renderers, and strict refusal
+mkdir -p "$repo/docs/maps/sc-demo"
+cat > "$repo/docs/maps/sc-demo/map.json" <<'EOF'
+{
+  "version": 1,
+  "id": "sc-demo",
+  "title": "Shared Context Fixture",
+  "tldr": "Verifies first-class shared_context parsing, rendering, and validation.",
+  "context": "Cross-track contracts live in shared_context.",
+  "refs": ["CONSTRAINTS.md"],
+  "status": "proposed",
+  "shared_context": {
+    "prose": "Lifecycle: alpha. Unified OSI layered pipelines.",
+    "diagrams": [
+      {
+        "title": "OSI Stack",
+        "format": "ascii",
+        "lines": [
+          "Layer 3: Pure Core",
+          "         ^",
+          "",
+          "  Layer 2: Typed Ports",
+          "         v",
+          "Layer 1: Edge I/O"
+        ]
+      }
+    ],
+    "metadata": {
+      "lifecycle": "alpha",
+      "pipelines": [
+        {"track": "0.1", "module": "Desk.Pipeline"},
+        {"track": "2.1", "module": "Feeds.Pipeline"}
+      ],
+      "datasets": [
+        {"address": "crypto/coinbase/bars_1h", "owner": "2.1"}
+      ]
+    }
+  },
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "q1", "label": "0.1", "track": "core", "summary": "Core base", "depends_on": ["q-ext"], "owns": ["src/core/**"]}
+  ]
+}
+EOF
+bp3_cmd map check sc-demo | jq -e '.ok == true and (.errors | length) == 0' >/dev/null || fail "sc-demo check failed"
+sc_slow=$(bp3_cmd map r sc-demo)
+sc_fast=$(bp3_cmd map r sc-demo --fast)
+echo "$sc_slow" | jq -e '.ok == true and .map.shared_context.prose == "Lifecycle: alpha. Unified OSI layered pipelines." and (.map.shared_context.diagrams | length) == 1 and .map.shared_context.diagrams[0].lines[3] == "  Layer 2: Typed Ports" and .map.shared_context.metadata.lifecycle == "alpha" and (.map.shared_context.metadata.pipelines | length) == 2' >/dev/null || fail "sc-demo map r json: $sc_slow"
+jq -en --argjson a "$sc_slow" --argjson b "$sc_fast" '($a | del(.warnings)) == ($b | del(.warnings))' >/dev/null || fail "sc-demo --fast diverged from default map r"
+sc_tbl=$(bp3_cmd map r sc-demo --format table)
+printf '%s\n' "$sc_tbl" | grep -qF 'shared_context:' || fail "sc-demo table missing shared_context: $sc_tbl"
+printf '%s\n' "$sc_tbl" | grep -qF '  prose: Lifecycle: alpha. Unified OSI layered pipelines.' || fail "sc-demo table missing prose: $sc_tbl"
+printf '%s\n' "$sc_tbl" | grep -qF '        Layer 2: Typed Ports' || fail "sc-demo table lost diagram indentation: $sc_tbl"
+printf '%s\n' "$sc_tbl" | grep -qF '    pipelines: [2 items]' || fail "sc-demo table missing metadata summary: $sc_tbl"
+sc_ascii=$(bp3_cmd map diagram sc-demo --format ascii)
+printf '%s\n' "$sc_ascii" | grep -qF 'shared_diagrams:' || fail "sc-demo ascii missing shared_diagrams: $sc_ascii"
+printf '%s\n' "$sc_ascii" | grep -qF '      Layer 2: Typed Ports' || fail "sc-demo ascii lost diagram line: $sc_ascii"
+sc_mmd=$(bp3_cmd map diagram sc-demo --format mermaid)
+printf '%s\n' "$sc_mmd" | grep -qF '%% shared_diagram [ascii]: OSI Stack' || fail "sc-demo mermaid missing comment: $sc_mmd"
+if printf '%s\n' "$sc_mmd" | grep -qF 'Layer 3: Pure Core'; then
+  fail "sc-demo mermaid leaked raw ASCII into graph LR: $sc_mmd"
+fi
+bp3_cmd map diagram sc-demo --format json | jq -e '.ok == true and (.shared_diagrams | length) == 1 and .shared_diagrams[0].title == "OSI Stack" and .rollup.map.shared_context.metadata.lifecycle == "alpha"' >/dev/null || fail "sc-demo diagram json"
+
+# Invalid shared_context shapes fail bp3 map check with exit 1 and E_INVALID_SPEC
+for bad_sc in \
+  '{"diagram":[]}' \
+  '{"diagrams":[{"title":"Bad","format":"svg","lines":["a"]}]}' \
+  '{"diagrams":[{"title":"Bad","format":"ascii","lines":["   "]}]}' \
+  '{"metadata":["not-an-object"]}'; do
+  jq --argjson sc "$bad_sc" '.shared_context = $sc' "$repo/docs/maps/sc-demo/map.json" > "$work/bad-sc.json"
+  mv "$work/bad-sc.json" "$repo/docs/maps/sc-demo/map.json"
+  rc=0; out=$(bp3_cmd map check sc-demo 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] || fail "bad shared_context ($bad_sc) rc=$rc: $out"
+  echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "bad shared_context ($bad_sc) code: $out"
+done
+rm -rf "$repo/docs/maps/sc-demo"
 
 echo "map suite: ok"

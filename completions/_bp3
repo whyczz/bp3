@@ -142,7 +142,8 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[1]}" = 'map' ]; then
       case "${a[2]}" in
         list|ls) printf '%s\n' --format -h --help | _bp3_filter "$cur" ;;
-        r|read|diagram|check|wave) { _bp3_maps; printf '%s\n' --branch --format -h --help; } | _bp3_filter "$cur" ;;
+        r|read) { _bp3_maps; printf '%s\n' --branch --format --fast -h --help; } | _bp3_filter "$cur" ;;
+        diagram|check|wave) { _bp3_maps; printf '%s\n' --branch --format -h --help; } | _bp3_filter "$cur" ;;
       esac
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[1]}" = 'warden' ]; then
       { printf '%s\n' human-log query; _bp3_quests; printf '%s\n' --session --last --all --no-sessions --format -h --help; } | _bp3_filter "$cur"

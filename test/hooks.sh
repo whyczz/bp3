@@ -260,21 +260,22 @@ echo "$out" | jq -e '.ok == true and .event_line == null and .reason == "not a b
 [ "$(git -C "$non_bp3" rev-parse HEAD)" = "$non_before" ] || fail "non-bp3 git repo HEAD changed"
 [ ! -e "$non_bp3/.git/bp3-run-registry.json" ] || fail "non-bp3 git repo created registry"
 
-# --- session-scoped-statusline session.1: per-session quest binding (self + host) ---
-sess_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/sessions"
+# --- session-scoped-statusline + statusline-red-ink-and-maps hooks.1: per-session session-to-statusline ---
+bp3_common="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3"
+sess_dir="$bp3_common/session-to-statusline"
 
 # 1. Self repo: parallel sessions conv-A (induct) and conv-B (red-ink) isolated, zero repo dirt
 s_pre_a=$(printf '{"hookEventName":"PreToolUse","conversationId":"conv-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 harness desk prepare --quest q-alpha"}}}' "$repo")
 out=$(hooks "$s_pre_a")
 echo "$out" | jq -e '.decision == "allow"' >/dev/null || fail "session PreToolUse agy reply: $out"
 [ -f "$sess_dir/conv-A.json" ] || fail "conv-A.json not written"
-jq -e '.session_id == "conv-A" and .quest == "q-alpha" and .mode == "induct" and .red_ink_path == null and (.updated_ts | type == "number")' "$sess_dir/conv-A.json" >/dev/null || fail "conv-A.json content: $(cat "$sess_dir/conv-A.json")"
+jq -e '.session_id == "conv-A" and .target_kind == "quest" and .quest == "q-alpha" and .map == null and .mode == "induct" and .desk == null and .red_ink_path == null and (.updated_ts | type == "number")' "$sess_dir/conv-A.json" >/dev/null || fail "conv-A.json content: $(cat "$sess_dir/conv-A.json")"
 
 s_post_b=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"edit_file","args":{"Path":"%s/docs/quests/q-beta/QUEST.red-ink.md"}}}' "$repo" "$repo")
 out=$(hooks "$s_post_b")
 echo "$out" | jq -e '. == {}' >/dev/null || fail "session PostToolUse agy reply: $out"
 [ -f "$sess_dir/conv-B.json" ] || fail "conv-B.json not written"
-jq -e '.session_id == "conv-B" and .quest == "q-beta" and .mode == "red-ink" and .red_ink_path == "docs/quests/q-beta/QUEST.red-ink.md"' "$sess_dir/conv-B.json" >/dev/null || fail "conv-B.json content: $(cat "$sess_dir/conv-B.json")"
+jq -e '.session_id == "conv-B" and .target_kind == "quest" and .quest == "q-beta" and .map == null and .mode == "red-ink" and .desk == null and .red_ink_path == "docs/quests/q-beta/QUEST.red-ink.md"' "$sess_dir/conv-B.json" >/dev/null || fail "conv-B.json content: $(cat "$sess_dir/conv-B.json")"
 # conv-A must remain intact
 jq -e '.quest == "q-alpha" and .mode == "induct"' "$sess_dir/conv-A.json" >/dev/null || fail "conv-A clobbered by conv-B"
 
@@ -296,17 +297,73 @@ hooks "$s_rel" >/dev/null
 [ ! -e "$sess_dir/conv-A.json" ] || fail "successful PostToolUse bp3 release did not clear conv-A.json"
 [ -f "$sess_dir/conv-B.json" ] || fail "clearing conv-A touched conv-B.json"
 
-# 3. Path traversal session_id is rejected safely (no file written outside sessions/)
+# 3. Path traversal session_id is rejected safely (no file written outside session-to-statusline/)
 s_bad=$(printf '{"hookEventName":"PostToolUse","conversationId":"../escape","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q q-alpha r"}}}' "$repo")
 hooks "$s_bad" >/dev/null
-[ ! -e "$(dirname "$sess_dir")/escape.json" ] || fail "traversal session_id wrote outside sessions/"
+[ ! -e "$(dirname "$sess_dir")/escape.json" ] || fail "traversal session_id wrote outside session-to-statusline/"
 
 # 4. SessionStart prunes >24h stale session JSON while preserving fresh session JSON
-printf '{"session_id":"stale-old","quest":"old-q","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1000}\n' > "$sess_dir/stale-old.json"
+printf '{"session_id":"stale-old","target_kind":"quest","quest":"old-q","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1000}\n' > "$sess_dir/stale-old.json"
 s_start=$(printf '{"hookEventName":"SessionStart","conversationId":"conv-C","cwd":"%s"}' "$repo")
 hooks "$s_start" >/dev/null
 [ ! -e "$sess_dir/stale-old.json" ] || fail "SessionStart did not prune stale >24h session file"
 [ -f "$sess_dir/conv-B.json" ] || fail "SessionStart pruned fresh conv-B.json"
+
+# 4b. Draft worktree red-ink (write_file + compound cd && cp), cross-repo rejection, and desk land --draft clear
+draft_wt="$work/desks/drafts/red-ink-q-draft"
+mkdir -p "$(dirname "$draft_wt")"
+git -C "$repo" worktree add -q -b draft/red-ink-q-draft "$draft_wt"
+draft_wt_real="$(cd "$draft_wt" && pwd -P)"
+
+s_draft_wf=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-D1","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/quests/q-draft/QUEST.red-ink.md"}}}' "$repo" "$draft_wt")
+hooks "$s_draft_wf" >/dev/null
+[ -f "$sess_dir/conv-D1.json" ] || fail "draft write_file did not write conv-D1.json"
+jq -e --arg d "$draft_wt_real" '.target_kind == "quest" and .quest == "q-draft" and .mode == "red-ink" and .desk == $d and .red_ink_path == "docs/quests/q-draft/QUEST.red-ink.md"' "$sess_dir/conv-D1.json" >/dev/null || fail "conv-D1.json content: $(cat "$sess_dir/conv-D1.json")"
+
+s_draft_cp=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-D2","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"cd %s && cp docs/quests/q-draft/QUEST.md docs/quests/q-draft/QUEST.red-ink.md"}}}' "$repo" "$draft_wt")
+hooks "$s_draft_cp" >/dev/null
+[ -f "$sess_dir/conv-D2.json" ] || fail "draft cd && cp did not write conv-D2.json"
+jq -e --arg d "$draft_wt_real" '.target_kind == "quest" and .quest == "q-draft" and .mode == "red-ink" and .desk == $d and .red_ink_path == "docs/quests/q-draft/QUEST.red-ink.md"' "$sess_dir/conv-D2.json" >/dev/null || fail "conv-D2.json content: $(cat "$sess_dir/conv-D2.json")"
+
+# Cross-repo path must be rejected (no pollution into $repo's session-to-statusline/)
+s_foreign_edit=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-FOREIGN","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/quests/q-evil/QUEST.red-ink.md"}}}' "$repo" "$host_repo")
+hooks "$s_foreign_edit" >/dev/null
+[ ! -e "$sess_dir/conv-FOREIGN.json" ] || fail "cross-repo file edit polluted repo session-to-statusline/"
+
+# desk land --draft clears matching draft red-ink session without touching unrelated sessions
+s_land_draft=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-D1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 harness desk land --draft red-ink-q-draft"}}}' "$repo")
+hooks "$s_land_draft" >/dev/null
+[ ! -e "$sess_dir/conv-D1.json" ] || fail "desk land --draft did not clear conv-D1.json"
+[ -f "$sess_dir/conv-D2.json" ] || fail "clearing conv-D1 touched conv-D2.json"
+git -C "$repo" worktree remove --force "$draft_wt"
+
+# 4c. Map-backed quest (--base map/<m>) preserves parent map across subsequent bp3 q calls, drops on quest switch
+s_qmap_prep=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-QM","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 harness desk prepare --quest q-alpha --base map/demo-map"}}}' "$repo")
+hooks "$s_qmap_prep" >/dev/null
+jq -e '.target_kind == "quest" and .quest == "q-alpha" and .map == "demo-map" and .mode == "induct"' "$sess_dir/conv-QM.json" >/dev/null || fail "conv-QM prep: $(cat "$sess_dir/conv-QM.json")"
+s_qmap_next=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-QM","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q q-alpha n n1 e handoff --commit abc --reason ok"}}}' "$repo")
+hooks "$s_qmap_next" >/dev/null
+jq -e '.target_kind == "quest" and .quest == "q-alpha" and .map == "demo-map" and .mode == "induct"' "$sess_dir/conv-QM.json" >/dev/null || fail "conv-QM lost parent map on bp3 q: $(cat "$sess_dir/conv-QM.json")"
+s_qmap_switch=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-QM","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q q-other r"}}}' "$repo")
+hooks "$s_qmap_switch" >/dev/null
+jq -e '.target_kind == "quest" and .quest == "q-other" and .map == null and .mode == "induct"' "$sess_dir/conv-QM.json" >/dev/null || fail "conv-QM kept stale map on quest switch: $(cat "$sess_dir/conv-QM.json")"
+
+# 4d. Map sessions: explicit bp3 map wave, sole-active zero-arg bp3 map r, partial vs full release --map
+mkdir -p "$repo/docs/maps/demo-map"
+printf '{"version":1,"id":"demo-map","status":"active","title":"Demo","tldr":"t","context":"c","tracks":[],"quests":[]}\n' > "$repo/docs/maps/demo-map/map.json"
+s_map_zero=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-M1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 map r"}}}' "$repo")
+hooks "$s_map_zero" >/dev/null
+jq -e '.target_kind == "map" and .quest == null and .map == "demo-map" and .mode == "map"' "$sess_dir/conv-M1.json" >/dev/null || fail "zero-arg bp3 map r: $(cat "$sess_dir/conv-M1.json")"
+s_map_part=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-M1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release --map demo-map --partial --no-gh"}}}' "$repo")
+hooks "$s_map_part" >/dev/null
+[ -f "$sess_dir/conv-M1.json" ] || fail "release --map --partial must keep conv-M1.json"
+s_map_full=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-M1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release --map demo-map --no-gh"}}}' "$repo")
+hooks "$s_map_full" >/dev/null
+[ ! -e "$sess_dir/conv-M1.json" ] || fail "full release --map did not clear conv-M1.json"
+rm -rf "$repo/docs/maps/demo-map"
+
+# Clean-cut guarantee: legacy sessions/ directory is never created
+[ ! -e "$bp3_common/sessions" ] || fail "legacy sessions/ directory must not be created"
 
 # 5. Host repo (docs/quests present, NO bin/bp3): session binding, clear, and 24h GC all work identically
 host="$work/host-repo"
@@ -316,30 +373,48 @@ git -C "$host" config user.email t@t.t; git -C "$host" config user.name t
 echo hi > "$host/README.md"
 git -C "$host" add README.md
 git -C "$host" commit -qm init
-host_sess="$(cd "$host" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/sessions"
+host_state="$(cd "$host" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3"
+host_sess="$host_state/session-to-statusline"
 
 h_bind=$(printf '{"hookEventName":"PreToolUse","conversationId":"host-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 harness desk prepare --quest host-q"}}}' "$host")
 out=$(hooks "$h_bind")
 echo "$out" | jq -e '.decision == "allow"' >/dev/null || fail "host PreToolUse agy reply: $out"
 [ -f "$host_sess/host-A.json" ] || fail "host repo did not write host-A.json"
-jq -e '.quest == "host-q" and .mode == "induct"' "$host_sess/host-A.json" >/dev/null || fail "host-A.json content"
+jq -e '.target_kind == "quest" and .quest == "host-q" and .mode == "induct"' "$host_sess/host-A.json" >/dev/null || fail "host-A.json content"
 
 h_red=$(printf '{"hookEventName":"PostToolUse","conversationId":"host-B","cwd":"%s","toolCall":{"name":"edit_file","args":{"Path":"%s/docs/quests/host-q/QUEST.2b-reviewed.md"}}}' "$host" "$host")
 out=$(hooks "$h_red")
 echo "$out" | jq -e '. == {}' >/dev/null || fail "host PostToolUse agy reply: $out"
-jq -e '.quest == "host-q" and .mode == "red-ink" and .red_ink_path == "docs/quests/host-q/QUEST.2b-reviewed.md"' "$host_sess/host-B.json" >/dev/null || fail "host-B.json content"
+jq -e '.target_kind == "quest" and .quest == "host-q" and .mode == "red-ink" and .red_ink_path == "docs/quests/host-q/QUEST.2b-reviewed.md"' "$host_sess/host-B.json" >/dev/null || fail "host-B.json content"
 
 h_rel=$(printf '{"hookEventName":"PostToolUse","conversationId":"host-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release host-q"}}}' "$host")
 hooks "$h_rel" >/dev/null
 [ ! -e "$host_sess/host-A.json" ] || fail "host release did not clear host-A.json"
 [ -f "$host_sess/host-B.json" ] || fail "host release touched host-B.json"
 
-printf '{"session_id":"host-stale","quest":"old","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1000}\n' > "$host_sess/host-stale.json"
+printf '{"session_id":"host-stale","target_kind":"quest","quest":"old","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1000}\n' > "$host_sess/host-stale.json"
 h_start=$(printf '{"hookEventName":"SessionStart","conversationId":"host-C","cwd":"%s"}' "$host")
 hooks "$h_start" >/dev/null
 [ ! -e "$host_sess/host-stale.json" ] || fail "host SessionStart did not prune stale session"
 [ -f "$host_sess/host-B.json" ] || fail "host SessionStart pruned fresh host-B.json"
+[ ! -e "$host_state/sessions" ] || fail "host repo created legacy sessions/"
 [ -z "$(git -C "$host" status --porcelain)" ] || fail "host repo dirtied by session binding"
+
+# 5b. Map-only repo (docs/maps/ present, NO docs/quests/): map red-ink & map commands bind cleanly
+map_only="$work/map-only-repo"
+mkdir -p "$map_only/docs/maps/only-map"
+printf '{"version":1,"id":"only-map","status":"active","title":"Only","tldr":"t","context":"c","tracks":[],"quests":[]}\n' > "$map_only/docs/maps/only-map/map.json"
+git -C "$map_only" init -q -b master
+git -C "$map_only" config user.email t@t.t; git -C "$map_only" config user.name t
+git -C "$map_only" add -A && git -C "$map_only" commit -qm init
+mo_state="$(cd "$map_only" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3"
+mo_sess="$mo_state/session-to-statusline"
+
+mo_red=$(printf '{"hookEventName":"PostToolUse","conversationId":"mo-1","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/maps/only-map/map.red-ink.json"}}}' "$map_only" "$map_only")
+hooks "$mo_red" >/dev/null
+[ -f "$mo_sess/mo-1.json" ] || fail "map-only repo did not write mo-1.json"
+jq -e '.target_kind == "map" and .map == "only-map" and .mode == "red-ink" and .red_ink_path == "docs/maps/only-map/map.red-ink.json"' "$mo_sess/mo-1.json" >/dev/null || fail "mo-1.json: $(cat "$mo_sess/mo-1.json")"
+[ ! -e "$mo_state/sessions" ] || fail "map-only repo created legacy sessions/"
 
 # 6. warden-planned-gates session.1: durable quest-sessions/<q>.jsonl survives SessionStart TTL & dedupes consecutive (sid, phase)
 qs_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/quest-sessions"

@@ -124,39 +124,89 @@ let case_legacy_skills_warning_shape_and_verdict_attachment _ =
 
 let session_action_printer = function
   | None -> "None"
-  | Some (Hooks.Session_clear q) -> "Clear(" ^ q ^ ")"
-  | Some (Hooks.Session_bind { quest; mode; red_ink_path }) ->
-      Printf.sprintf "Bind(%s,%s,%s)" quest mode (match red_ink_path with Some p -> p | None -> "null")
+  | Some Hooks.Session_bind_sole_active_map -> "BindSoleActiveMap"
+  | Some (Hooks.Session_clear_quest q) -> "ClearQuest(" ^ q ^ ")"
+  | Some (Hooks.Session_clear_map m) -> "ClearMap(" ^ m ^ ")"
+  | Some (Hooks.Session_clear_draft d) -> "ClearDraft(" ^ d ^ ")"
+  | Some (Hooks.Session_bind { target_kind; quest; map; mode; desk; red_ink_path }) ->
+      let o = function Some s -> s | None -> "null" in
+      Printf.sprintf "Bind(%s,q=%s,m=%s,%s,desk=%s,rp=%s)"
+        target_kind (o quest) (o map) mode (o desk) (o red_ink_path)
 
 let case_extract_session_action_matches_explicit_quest_commands_and_red_ink_edits _ =
+  let qbind ?map q =
+    Some (Hooks.Session_bind {
+      target_kind = "quest"; quest = Some q; map; mode = "induct";
+      desk = None; red_ink_path = None;
+    }) in
+  let mbind ?desk m =
+    Some (Hooks.Session_bind {
+      target_kind = "map"; quest = None; map = Some m; mode = "map";
+      desk; red_ink_path = None;
+    }) in
+  let qred ?desk q rp =
+    Some (Hooks.Session_bind {
+      target_kind = "quest"; quest = Some q; map = None; mode = "red-ink";
+      desk; red_ink_path = Some rp;
+    }) in
+  let mred ?desk m rp =
+    Some (Hooks.Session_bind {
+      target_kind = "map"; quest = None; map = Some m; mode = "red-ink";
+      desk; red_ink_path = Some rp;
+    }) in
   let cases = [
-    ("bp3 harness desk prepare --quest q1", "",
-     Some (Hooks.Session_bind { quest = "q1"; mode = "induct"; red_ink_path = None }));
-    ("./bin/bp3 worktree prepare --quest=q-alpha", "",
-     Some (Hooks.Session_bind { quest = "q-alpha"; mode = "induct"; red_ink_path = None }));
-    ("./bin/bp3 q q1 n node-1 e handoff --commit abc", "",
-     Some (Hooks.Session_bind { quest = "q1"; mode = "induct"; red_ink_path = None }));
-    ("./bin/bp3 q c q1 --type default", "",
-     Some (Hooks.Session_bind { quest = "q1"; mode = "induct"; red_ink_path = None }));
-    ("./bin/bp3 q r q1", "",
-     Some (Hooks.Session_bind { quest = "q1"; mode = "induct"; red_ink_path = None }));
-    ("cd /tmp/desk && ./bin/bp3 q q-compound metrics r", "",
-     Some (Hooks.Session_bind { quest = "q-compound"; mode = "induct"; red_ink_path = None }));
+    ("bp3 harness desk prepare --quest q1", "", qbind "q1");
+    ("bp3 harness d prepare --quest q1 --base map/demo", "", qbind ~map:"demo" "q1");
+    ("bp3 harness desk prepare --quest q1 --base=map/demo-2", "", qbind ~map:"demo-2" "q1");
+    ("bp3 harness desk prepare --quest q1 --base map/demo && bp3 q q1 r", "", qbind ~map:"demo" "q1");
+    ("bp3 harness desk prepare --quest q1 --base map/demo && bp3 q q2 r", "", qbind "q2");
+    ("./bin/bp3 worktree prepare --quest=q-alpha --base master", "", qbind "q-alpha");
+    ("./bin/bp3 q q1 n node-1 e handoff --commit abc", "", qbind "q1");
+    ("./bin/bp3 q c q1 --type default", "", qbind "q1");
+    ("./bin/bp3 q r q1", "", qbind "q1");
+    ("cd /tmp/desk && ./bin/bp3 q q-compound metrics r", "", qbind "q-compound");
     ("./bin/bp3 q r", "", None);
     ("./bin/bp3 q hooks", "", None);
     ("./bin/bp3 warden q1", "", None);
-    ("BP3_DECIDER=human ./bin/bp3 release q1", "",
-     Some (Hooks.Session_clear "q1"));
-    ("BP3_DECIDER=human bp3 release --bump minor q1 --no-gh", "",
-     Some (Hooks.Session_clear "q1"));
+    ("BP3_DECIDER=human ./bin/bp3 release q1", "", Some (Hooks.Session_clear_quest "q1"));
+    ("BP3_DECIDER=human bp3 release --bump minor --reason 'ship' q1 --no-gh", "", Some (Hooks.Session_clear_quest "q1"));
     ("bp3 release q1 --dry-run", "", None);
     ("BP3_DECIDER=human bp3 release --commit abc1234", "", None);
+    ("BP3_DECIDER=human bp3 release --map demo --no-gh", "", Some (Hooks.Session_clear_map "demo"));
+    ("BP3_DECIDER=human bp3 release --map=demo --partial --no-gh", "", None);
+    ("bp3 release --map demo --dry-run", "", None);
+    ("bp3 harness desk prepare --map demo", "", mbind "demo");
+    ("bp3 harness d prepare --map=demo-2", "", mbind "demo-2");
+    ("bp3 harness desk release --map demo", "", Some (Hooks.Session_clear_map "demo"));
+    ("bp3 harness desk land --draft red-ink-q1", "", Some (Hooks.Session_clear_draft "red-ink-q1"));
+    ("bp3 harness d release --draft=red-ink-q1 --force", "", Some (Hooks.Session_clear_draft "red-ink-q1"));
+    ("bp3 map r demo", "", mbind "demo");
+    ("bp3 map read --format json --fast demo", "", mbind "demo");
+    ("bp3 map wave --branch map/demo demo", "", mbind "demo");
+    ("bp3 map check demo", "", mbind "demo");
+    ("bp3 map diagram demo --format ascii", "", mbind "demo");
+    ("bp3 map r", "", Some Hooks.Session_bind_sole_active_map);
+    ("bp3 map wave --format json", "", Some Hooks.Session_bind_sole_active_map);
+    ("bp3 map list", "", None);
+    ("bp3 map ls --format table", "", None);
     ("", "/repo/docs/quests/q1/QUEST.red-ink.md",
-     Some (Hooks.Session_bind { quest = "q1"; mode = "red-ink"; red_ink_path = Some "docs/quests/q1/QUEST.red-ink.md" }));
+     qred ~desk:"/repo" "q1" "docs/quests/q1/QUEST.red-ink.md");
     ("", "docs/quests/q-beta/QUEST.2b-reviewed.md",
-     Some (Hooks.Session_bind { quest = "q-beta"; mode = "red-ink"; red_ink_path = Some "docs/quests/q-beta/QUEST.2b-reviewed.md" }));
+     qred "q-beta" "docs/quests/q-beta/QUEST.2b-reviewed.md");
+    ("", "/desks/drafts/red-ink-q1/docs/quests/q1/quest.red-ink.json",
+     qred ~desk:"/desks/drafts/red-ink-q1" "q1" "docs/quests/q1/quest.red-ink.json");
+    ("", "/desks/drafts/red-ink-m1/docs/maps/m1/map.red-ink.json",
+     mred ~desk:"/desks/drafts/red-ink-m1" "m1" "docs/maps/m1/map.red-ink.json");
+    ("", "/repo/docs/maps/m1/map.json", mbind ~desk:"/repo" "m1");
     ("", "/repo/docs/quests/q1/QUEST.md", None);
     ("", "/repo/my_docs/quests/q1/QUEST.red-ink.md", None);
+    ("cp docs/quests/q1/QUEST.md docs/quests/q1/QUEST.red-ink.md", "",
+     qred "q1" "docs/quests/q1/QUEST.red-ink.md");
+    ("cd /desks/drafts/red-ink-q1 && cp -p docs/quests/q1/QUEST.md docs/quests/q1/QUEST.red-ink.md", "",
+     qred ~desk:"/desks/drafts/red-ink-q1" "q1" "docs/quests/q1/QUEST.red-ink.md");
+    ("cd /desks/drafts/red-ink-m1 && /bin/cp docs/maps/m1/map.json docs/maps/m1/map.2b-reviewed.json", "",
+     mred ~desk:"/desks/drafts/red-ink-m1" "m1" "docs/maps/m1/map.2b-reviewed.json");
+    ("cp README.md docs/quests/q1/QUEST.md", "", None);
   ] in
   List.iter (fun (command, file_path, want) ->
     assert_equal ~msg:(command ^ " | " ^ file_path) ~printer:session_action_printer
@@ -169,8 +219,37 @@ let case_file_path_of_reads_claude_and_agy_file_arguments _ =
     ({|{"tool_input": {"path": "/b/QUEST.2b-reviewed.md"}}|}, "/b/QUEST.2b-reviewed.md");
     ({|{"toolCall": {"name": "edit_file", "args": {"Path": "/c/QUEST.red-ink.md"}}}|}, "/c/QUEST.red-ink.md");
     ({|{"toolCall": {"name": "write_file", "args": {"TargetFile": "/d/QUEST.red-ink.md"}}}|}, "/d/QUEST.red-ink.md");
+    ({|{"toolCall": {"name": "write_file", "args": {"AbsolutePath": "/e/QUEST.red-ink.md"}}}|}, "/e/QUEST.red-ink.md");
     ({|{"tool_input": {"command": "ls"}}|}, "") ]
     (fun s -> Hooks.file_path_of (j s)) Fun.id
+
+let law_session_to_statusline_json_round_trips =
+  let open QCheck2.Gen in
+  let slug = string_size ~gen:(oneof [ char_range 'a' 'z'; char_range '0' '9'; return '-' ]) (int_range 1 16) in
+  let opt_slug = oneof [ return None; map Option.some slug ] in
+  let opt_path = oneof [ return None; map (fun s -> Some ("/desks/" ^ s)) slug ] in
+  let gen_sts =
+    map (fun (sid, tk, q, m, mode, desk, rpath, ts) ->
+      { Hooks.sts_session_id = sid;
+        sts_target_kind = tk;
+        sts_quest = q;
+        sts_map = m;
+        sts_mode = mode;
+        sts_desk = desk;
+        sts_red_ink_path = rpath;
+        sts_updated_ts = ts })
+      (tup8 slug
+         (oneof_list [ "quest"; "map" ])
+         opt_slug
+         opt_slug
+         (oneof_list [ "induct"; "red-ink"; "map" ])
+         opt_path
+         opt_path
+         (int_range 0 2_000_000_000)) in
+  QCheck2.Test.make ~count:300 ~name:"law_session_to_statusline_json_round_trips" gen_sts
+    (fun r ->
+      let text = Yojson.Safe.to_string (Hooks.session_to_statusline_to_json r) in
+      Hooks.session_to_statusline_of_json (Yojson.Safe.from_string text) = Some r)
 
 let law_sanitize_session_id_prevents_path_traversal =
   let gen_sid =
@@ -289,6 +368,7 @@ let () =
        "case_file_path_of_reads_claude_and_agy_file_arguments" >:: case_file_path_of_reads_claude_and_agy_file_arguments;
        "case_extract_quest_phase_tracks_init_red_ink_induct_and_fin" >:: case_extract_quest_phase_tracks_init_red_ink_induct_and_fin;
        QCheck_ounit.to_ounit2_test law_binding_json_round_trips;
+       QCheck_ounit.to_ounit2_test law_session_to_statusline_json_round_trips;
        QCheck_ounit.to_ounit2_test law_parse_edge_cycle_reads_the_cycle_from_any_generated_run_id;
        QCheck_ounit.to_ounit2_test law_sanitize_session_id_prevents_path_traversal;
      ])

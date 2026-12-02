@@ -64,6 +64,12 @@ let case_plan_agy_hooks_and_pi_settings_merge _ =
   assert_bool "custom key kept" (member "my-custom-hook" merged <> `Null);
   assert_bool "bp3 key added" (member "bp3" merged <> `Null);
   assert_bool "bp3 PreToolUse present" (member "PreToolUse" (member "bp3" merged) <> `Null);
+  let pre_matcher =
+    merged |> member "bp3" |> member "PreToolUse" |> to_list |> List.hd |> member "matcher" |> to_string in
+  let post_matcher =
+    merged |> member "bp3" |> member "PostToolUse" |> to_list |> List.hd |> member "matcher" |> to_string in
+  assert_equal ~printer:Fun.id "run_command|write_file|edit_file" pre_matcher;
+  assert_equal ~printer:Fun.id "run_command|write_file|edit_file" post_matcher;
   let pi_in = j {|{"defaultModel": "keep", "skills": ["/extra", "!**/.agents/skills/quest/SKILL.md", "!**/.agents/skills/bp3g/SKILL.md"]}|} in
   let pi_out = match Skills.plan_pi_settings_merge ~dev_skills:Skills.dev_skills
       ~drop_skills:(Skills.core_skills @ Skills.retired_skills) pi_in with

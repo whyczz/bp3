@@ -241,7 +241,7 @@ let read_quest_spec_opt ~root ~map_branch slug =
     | None -> Option.bind map_branch (fun br -> git_show_opt br rel) in
   Option.bind raw_opt (fun raw -> Result.to_option (Quest_spec.parse_string raw))
 
-let collect_facts ~root ~spec ~map_branch =
+let collect_facts_with ~fast ~root ~spec ~map_branch =
   let q_states = ref [] in
   let n_counts = ref [] in
   let has_qj = ref [] in
@@ -268,7 +268,7 @@ let collect_facts ~root ~spec ~map_branch =
     (match read_quest_spec_opt ~root ~map_branch slug with
      | Some qs -> q_specs := (slug, qs) :: !q_specs
      | None -> ());
-    if q.q_icebox <> [] then begin
+    if (not fast) && q.q_icebox <> [] then begin
       let miss = ref [] and prom = ref [] in
       List.iter (fun rel_p ->
         let abs_p = Filename.concat root rel_p in
@@ -303,15 +303,21 @@ let collect_facts ~root ~spec ~map_branch =
     lf_map_branch = map_branch;
   }
 
-let load_and_evaluate ~root ?ref_override ~slug_opt ~branch_opt () =
+let collect_facts ~root ~spec ~map_branch =
+  collect_facts_with ~fast:false ~root ~spec ~map_branch
+
+let load_and_evaluate ~root ?ref_override ?(fast = false) ~slug_opt ~branch_opt () =
   let lm =
     match slug_opt, ref_override with
     | Some s, Some r -> load_map_from_ref ~root ~slug:s (Some r)
     | _ -> resolve_map ~root slug_opt in
   let map_branch = resolve_map_branch ~slug:lm.lm_slug branch_opt in
-  let facts = collect_facts ~root ~spec:lm.lm_spec ~map_branch in
+  let facts = collect_facts_with ~fast ~root ~spec:lm.lm_spec ~map_branch in
   let ev = Quest_map.evaluate lm.lm_spec facts in
-  let ck = Quest_map.check lm.lm_spec facts in
+  let ck =
+    if fast then
+      { Quest_map.ck_ok = true; ck_errors = []; ck_warnings = []; ck_waves = ev.Quest_map.ev_waves }
+    else Quest_map.check lm.lm_spec facts in
   (lm, facts, ev, ck)
 
 (* ---------- CLI dispatch ---------- *)
@@ -319,7 +325,7 @@ let load_and_evaluate ~root ?ref_override ~slug_opt ~branch_opt () =
 let help_map =
   "bp3 map - multi-quest chains, parallel waves, and conflict checks (read-only):\n\
   bp3 map list|ls [--format json|table]                                list all maps under docs/maps/\n\
-  bp3 map r|read [<slug>] [--branch <ref>] [--format json|table]       live rollup + waves (auto-picks sole active map)\n\
+  bp3 map r|read [<slug>] [--branch <ref>] [--format json|table] [--fast]  live rollup + waves (auto-picks sole active map; --fast skips version_ahead & check DP)\n\
   bp3 map diagram [<slug>] [--branch <ref>] [--format ascii|mermaid|json]  generated DAG diagram\n\
   bp3 map check [<slug>] [--branch <ref>] [--format json|table]        validate acyclicity, refs, and same-wave owns overlaps\n\
   bp3 map wave [<slug>] [--branch <ref>] [--format json|table]         hard-gated Wave 1 launch plan\n\
@@ -342,25 +348,29 @@ let parse_list_flags args =
     | other :: _ -> usage ("unexpected argument in bp3 map list: " ^ other) in
   loop "json" false args
 
-let parse_target_flags ~allowed_fmts ~default_fmt ~cmd args =
-  let rec loop slug branch fmt fmt_set = function
-    | [] -> (slug, branch, fmt)
+let parse_target_flags ?(allow_fast = false) ~allowed_fmts ~default_fmt ~cmd args =
+  let rec loop slug branch fmt fmt_set fast = function
+    | [] -> (slug, branch, fmt, fast)
+    | "--fast" :: rest ->
+        if not allow_fast then usage ("--fast is only supported on bp3 map r|read (not " ^ cmd ^ ")");
+        if fast then usage "duplicate flag --fast";
+        loop slug branch fmt fmt_set true rest
     | "--format" :: v :: rest ->
         if fmt_set then usage "duplicate flag --format";
         if not (List.mem v allowed_fmts) then
           usage ("--format must be one of " ^ String.concat "|" allowed_fmts);
-        loop slug branch v true rest
+        loop slug branch v true fast rest
     | [ "--format" ] -> usage "--format needs a value"
     | "--branch" :: b :: rest ->
         if branch <> None then usage "duplicate flag --branch";
-        loop slug (Some b) fmt fmt_set rest
+        loop slug (Some b) fmt fmt_set fast rest
     | [ "--branch" ] -> usage "--branch needs a value"
     | f :: _ when String.length f > 0 && f.[0] = '-' ->
         usage ("unknown flag in bp3 map " ^ cmd ^ ": " ^ f)
     | pos :: rest ->
         if slug <> None then usage ("unexpected extra positional in bp3 map " ^ cmd ^ ": " ^ pos);
-        loop (Some pos) branch fmt fmt_set rest in
-  loop None None default_fmt false args
+        loop (Some pos) branch fmt fmt_set fast rest in
+  loop None None default_fmt false false args
 
 let do_list args =
   let fmt = parse_list_flags args in
@@ -407,15 +417,15 @@ let do_list args =
   end
 
 let do_read args =
-  let (slug_opt, branch_opt, fmt) =
-    parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"r" args in
+  let (slug_opt, branch_opt, fmt, fast) =
+    parse_target_flags ~allow_fast:true ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"r" args in
   let root = current_root () in
-  let (lm, _, ev, ck) = load_and_evaluate ~root ~slug_opt ~branch_opt () in
+  let (lm, _, ev, ck) = load_and_evaluate ~root ~fast ~slug_opt ~branch_opt () in
   if fmt = "table" then (print_string (Quest_map.render_table_rollup ev); 0)
-  else (Render.print_verdict ~fmt:"json" (Quest_map.rollup_json ~path:lm.lm_path ev ck); 0)
+  else (Render.print_verdict ~skip_version_check:fast ~fmt:"json" (Quest_map.rollup_json ~path:lm.lm_path ev ck); 0)
 
 let do_diagram args =
-  let (slug_opt, branch_opt, fmt) =
+  let (slug_opt, branch_opt, fmt, _) =
     parse_target_flags ~allowed_fmts:[ "ascii"; "mermaid"; "json" ] ~default_fmt:"ascii" ~cmd:"diagram" args in
   let root = current_root () in
   let (lm, _, ev, ck) = load_and_evaluate ~root ~slug_opt ~branch_opt () in
@@ -432,12 +442,13 @@ let do_diagram args =
         ("generated_at", `String generated_at);
         ("ascii", `String ascii);
         ("mermaid", `String mermaid);
+        ("shared_diagrams", Quest_map.shared_diagrams_json lm.lm_spec);
         ("rollup", Quest_map.rollup_json ~path:lm.lm_path ev ck);
       ] in
       Render.print_verdict ~fmt:"json" payload; 0
 
 let do_check args =
-  let (slug_opt, branch_opt, fmt) =
+  let (slug_opt, branch_opt, fmt, _) =
     parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"check" args in
   let root = current_root () in
   let (lm, _, _, ck) = load_and_evaluate ~root ~slug_opt ~branch_opt () in
@@ -446,7 +457,7 @@ let do_check args =
   if ck.ck_ok then 0 else 1
 
 let do_wave args =
-  let (slug_opt, branch_opt, fmt) =
+  let (slug_opt, branch_opt, fmt, _) =
     parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"wave" args in
   let root = current_root () in
   let (lm, facts, _, _) = load_and_evaluate ~root ~slug_opt ~branch_opt () in

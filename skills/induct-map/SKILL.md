@@ -32,7 +32,12 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    worktree metadata never races:
    `bp3 harness desk prepare --quest <q> --base map/<slug>`.
 5. **Fan out parallel quest subagents (build + Stage A per-quest Warden):**
-   spawn one fresh subagent per `launchable` quest in its own desk to run
+   read `bp3 map r <slug>` once before fanning out. When `.map.shared_context`
+   is non-null, include `map.shared_context` (`prose`, `diagrams`, `metadata`)
+   alongside `map.context` and `map.refs` (if non-empty) in every wave quest
+   subagent's brief so parallel quest desks stay aligned on shared contracts
+   from one self-contained `map.json`. Spawn one fresh subagent per
+   `launchable` quest in its own desk to run
    `induct-quest` (or `induct-quest-yolo`) through all ready nodes,
    followed immediately by **Stage A per-quest `/warden <q>`** (recording
    `FEEDBACK.md` and filing any cross-repo `bp3` tickets via

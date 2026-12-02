@@ -38,6 +38,22 @@ type map_quest_spec = {
   q_trigger : string option;
 }
 
+type diagram_format =
+  | Diagram_ascii
+  | Diagram_mermaid
+
+type map_diagram = {
+  md_title : string;
+  md_format : diagram_format;
+  md_lines : string list;
+}
+
+type shared_context = {
+  sc_prose : string;
+  sc_diagrams : map_diagram list;
+  sc_metadata : (string * Yojson.Safe.t) list;
+}
+
 type t = {
   version : int;
   id : string;
@@ -45,6 +61,7 @@ type t = {
   tldr : string;
   context : string;
   refs : string list;
+  shared_context : shared_context option;
   status : map_status;
   lifecycle : Backpack.lifecycle option;
   overlap_files : string list;
@@ -180,6 +197,15 @@ let map_status_of_string = function
   | "active" -> Some Map_active
   | "landed" -> Some Map_landed
   | "canceled" -> Some Map_canceled
+  | _ -> None
+
+let diagram_format_to_string = function
+  | Diagram_ascii -> "ascii"
+  | Diagram_mermaid -> "mermaid"
+
+let diagram_format_of_string = function
+  | "ascii" -> Some Diagram_ascii
+  | "mermaid" -> Some Diagram_mermaid
   | _ -> None
 
 let is_dep_satisfied = function
@@ -329,6 +355,88 @@ let parse_quest idx ~errs j =
       { q_slug = ""; q_label = None; q_track = ""; q_summary = "";
         q_depends_on = []; q_owns = []; q_manual = false; q_icebox = []; q_trigger = None }
 
+let check_allowed_keys ~prefix ~allowed ~errs fs =
+  List.iter (fun (k, _) ->
+    if not (List.mem k allowed) then
+      errs := (Printf.sprintf "%s has unknown field: %s" prefix k) :: !errs)
+    fs
+
+let parse_diagram_lines ~field ~errs j =
+  match assoc_opt "lines" j with
+  | Some (`List xs) when xs <> [] ->
+      let out = ref [] in
+      let all_strings = ref true in
+      List.iteri (fun idx item ->
+        match item with
+        | `String s -> out := s :: !out
+        | _ ->
+            all_strings := false;
+            errs := (Printf.sprintf "%s[%d] must be a string" field idx) :: !errs)
+        xs;
+      let lines = List.rev !out in
+      if !all_strings && not (List.exists (fun s -> String.trim s <> "") lines) then
+        errs := (field ^ " must contain at least one non-whitespace line") :: !errs;
+      lines
+  | _ ->
+      errs := (field ^ " must be a non-empty array of strings") :: !errs;
+      []
+
+let parse_map_diagram idx ~errs j =
+  let prefix = Printf.sprintf "shared_context.diagrams[%d]" idx in
+  match j with
+  | `Assoc fs ->
+      check_allowed_keys ~prefix ~allowed:[ "title"; "format"; "lines" ] ~errs fs;
+      let md_title = match non_empty_str (assoc_opt "title" j) with
+        | Some s -> s
+        | None ->
+            errs := (prefix ^ ".title must be a non-empty string") :: !errs;
+            "" in
+      let md_format = match non_empty_str (assoc_opt "format" j) with
+        | Some s ->
+            (match diagram_format_of_string s with
+             | Some f -> f
+             | None ->
+                 errs := (Printf.sprintf "%s.format must be ascii or mermaid, got: %s" prefix s) :: !errs;
+                 Diagram_ascii)
+        | None ->
+            errs := (prefix ^ ".format must be ascii or mermaid") :: !errs;
+            Diagram_ascii in
+      let md_lines = parse_diagram_lines ~field:(prefix ^ ".lines") ~errs j in
+      { md_title; md_format; md_lines }
+  | _ ->
+      errs := (prefix ^ " must be an object") :: !errs;
+      { md_title = ""; md_format = Diagram_ascii; md_lines = [] }
+
+let parse_shared_context ~errs j =
+  match assoc_opt "shared_context" j with
+  | None | Some `Null -> None
+  | Some (`Assoc fs as sc_j) ->
+      check_allowed_keys ~prefix:"shared_context"
+        ~allowed:[ "prose"; "diagrams"; "metadata" ] ~errs fs;
+      let sc_prose = match assoc_opt "prose" sc_j with
+        | None | Some `Null -> ""
+        | Some (`String s) -> String.trim s
+        | Some _ ->
+            errs := "shared_context.prose must be a string or null" :: !errs;
+            "" in
+      let sc_diagrams = match assoc_opt "diagrams" sc_j with
+        | None | Some `Null -> []
+        | Some (`List xs) ->
+            List.mapi (fun i item -> parse_map_diagram i ~errs item) xs
+        | Some _ ->
+            errs := "shared_context.diagrams must be an array" :: !errs;
+            [] in
+      let sc_metadata = match assoc_opt "metadata" sc_j with
+        | None | Some `Null -> []
+        | Some (`Assoc mfs) -> mfs
+        | Some _ ->
+            errs := "shared_context.metadata must be an object or null" :: !errs;
+            [] in
+      Some { sc_prose; sc_diagrams; sc_metadata }
+  | Some _ ->
+      errs := "shared_context must be an object or null" :: !errs;
+      None
+
 let parse_json j =
   match j with
   | `Assoc _ ->
@@ -367,6 +475,7 @@ let parse_json j =
             errs := "context must be a non-empty string" :: !errs;
             "" in
       let refs = dedup (parse_string_list ~field:"refs" ~allow_empty:true ~errs j) in
+      let shared_context = parse_shared_context ~errs j in
       let status = match non_empty_str (assoc_opt "status" j) with
         | Some s ->
             (match map_status_of_string s with
@@ -420,7 +529,7 @@ let parse_json j =
           else Hashtbl.add seen_q q.q_slug ()
         end) quests;
       if !errs <> [] then Error (List.rev !errs)
-      else Ok { version; id; title; tldr; context; refs; status; lifecycle; overlap_files; tracks; quests }
+      else Ok { version; id; title; tldr; context; refs; shared_context; status; lifecycle; overlap_files; tracks; quests }
   | _ -> Error [ "map.json root must be a JSON object" ]
 
 let parse_string text =
@@ -1014,6 +1123,27 @@ let live_quest_json lq =
     ("node_counts", node_counts_json lq.lq_node_counts);
   ] @ eff_lc_fields lq.lq_effective_lifecycle)
 
+let map_diagram_json d =
+  `Assoc [
+    ("title", `String d.md_title);
+    ("format", `String (diagram_format_to_string d.md_format));
+    ("lines", `List (List.map (fun l -> `String l) d.md_lines));
+  ]
+
+let shared_context_json = function
+  | None -> `Null
+  | Some sc ->
+      `Assoc [
+        ("prose", `String sc.sc_prose);
+        ("diagrams", `List (List.map map_diagram_json sc.sc_diagrams));
+        ("metadata", `Assoc sc.sc_metadata);
+      ]
+
+let shared_diagrams_json spec =
+  match spec.shared_context with
+  | None -> `List []
+  | Some sc -> `List (List.map map_diagram_json sc.sc_diagrams)
+
 let rollup_json ~path ev (ck : check_result) =
   let s = ev.ev_spec in
   `Assoc ([
@@ -1025,6 +1155,7 @@ let rollup_json ~path ev (ck : check_result) =
       ("tldr", `String s.tldr);
       ("context", `String s.context);
       ("refs", `List (List.map (fun r -> `String r) s.refs));
+      ("shared_context", shared_context_json s.shared_context);
       ("status", `String (map_status_to_string s.status));
       ("lifecycle", opt_str_json (Option.map Backpack.lifecycle_to_string s.lifecycle));
       ("path", `String path);
@@ -1148,6 +1279,16 @@ let render_ascii ~generated_at ev =
    | _ -> List.iter (fun lq ->
        let trig = match lq.lq_spec.q_trigger with Some t -> t | None -> "-" in
        Printf.bprintf b "  %s (trigger: %s)\n" (quest_display_name lq) trig) ev.ev_icebox);
+  (match s.shared_context with
+   | Some sc when sc.sc_diagrams <> [] ->
+       Buffer.add_string b "shared_diagrams:\n";
+       List.iter (fun d ->
+         Printf.bprintf b "  [%s] %s\n" (diagram_format_to_string d.md_format) d.md_title;
+         List.iter (fun l ->
+           if l = "" then Buffer.add_char b '\n'
+           else Printf.bprintf b "    %s\n" l) d.md_lines)
+         sc.sc_diagrams
+   | _ -> ());
   Buffer.contents b
 
 let mermaid_id s =
@@ -1192,6 +1333,15 @@ let render_mermaid ~generated_at ev =
   List.iter (fun (bl, ws) ->
     Printf.bprintf b "  %%%% %s starves: %s\n" bl (String.concat ", " ws))
     ev.ev_starved;
+  (match s.shared_context with
+   | Some sc when sc.sc_diagrams <> [] ->
+       let sanitize_comment str =
+         String.map (fun c -> if c = '\n' || c = '\r' then ' ' else c) str in
+       List.iter (fun d ->
+         Printf.bprintf b "  %%%% shared_diagram [%s]: %s\n"
+           (diagram_format_to_string d.md_format) (sanitize_comment d.md_title))
+         sc.sc_diagrams
+   | _ -> ());
   Buffer.contents b
 
 let format_rows headers rows =
@@ -1208,6 +1358,11 @@ let format_rows headers rows =
       if i = last then c
       else match List.nth_opt widths i with Some w -> pad w c | None -> c) cells) in
   String.concat "\n" (fmt_line headers :: List.map fmt_line rows) ^ "\n"
+
+let summarize_metadata_value = function
+  | `List xs -> Printf.sprintf "[%d items]" (List.length xs)
+  | `Assoc fs -> Printf.sprintf "{%d keys}" (List.length fs)
+  | v -> Yojson.Safe.to_string v
 
 let render_table_rollup ev =
   let s = ev.ev_spec in
@@ -1231,6 +1386,27 @@ let render_table_rollup ev =
       (if lq.lq_spec.q_depends_on = [] then "-" else String.concat "," lq.lq_spec.q_depends_on) ])
     ev.ev_quests in
   Buffer.add_string b (format_rows [ "track"; "label"; "quest"; "status"; "manual"; "depends_on" ] rows);
+  (match s.shared_context with
+   | Some sc when sc.sc_prose <> "" || sc.sc_diagrams <> [] || sc.sc_metadata <> [] ->
+       Buffer.add_string b "shared_context:\n";
+       if sc.sc_prose <> "" then
+         Printf.bprintf b "  prose: %s\n" sc.sc_prose;
+       if sc.sc_diagrams <> [] then begin
+         Buffer.add_string b "  diagrams:\n";
+         List.iter (fun d ->
+           Printf.bprintf b "    [%s] %s\n" (diagram_format_to_string d.md_format) d.md_title;
+           List.iter (fun l ->
+             if l = "" then Buffer.add_char b '\n'
+             else Printf.bprintf b "      %s\n" l) d.md_lines)
+           sc.sc_diagrams
+       end;
+       if sc.sc_metadata <> [] then begin
+         Buffer.add_string b "  metadata:\n";
+         List.iter (fun (k, v) ->
+           Printf.bprintf b "    %s: %s\n" k (summarize_metadata_value v))
+           sc.sc_metadata
+       end
+   | _ -> ());
   Buffer.contents b
 
 let render_table_check ~map_id ck =

@@ -7,7 +7,7 @@ Canonical specification for first-class multi-quest chains (**Maps**) in `bp3`, 
 ## 1. Design contract
 
 1. **One folder per map:** `docs/maps/<slug>/map.json` (mirrors `docs/quests/<slug>/quest.json`).
-2. **JSON-only source of truth:** `tldr`, `context`, and `refs` live inline in `map.json` — no separate `MAP.md` required. Human diagrams and tables render on demand via `bp3 map diagram` and `bp3 map r --format table`.
+2. **JSON-only source of truth:** `tldr`, `context`, `refs`, and optional structured `shared_context` (`prose`, `diagrams[]`, `metadata`) live inline in `map.json` — no separate `MAP.md` or `CONTEXT.md` required. Human diagrams and tables render on demand via `bp3 map diagram` and `bp3 map r --format table`.
 3. **Authored intent only — zero live status:** `map.json` NEVER stores quest runtime state (`proposed`, `active`, `blocked`, `ready_to_promote`, `landed`, `canceled`). `bp3 map` derives live status at read time from `docs/quests/<slug>/`, `bp3 q` state branches, and `docs/icebox/`.
 4. **Read-only CLI:** `bp3 map list|r|diagram|check|wave` never mutates git refs, SQLite, or the working tree.
 
@@ -25,6 +25,28 @@ Canonical specification for first-class multi-quest chains (**Maps**) in `bp3`, 
   "refs": [
     "docs/concepts.json"
   ],
+  "shared_context": {
+    "prose": "Shared cross-track architecture invariants and lifecycle posture.",
+    "diagrams": [
+      {
+        "title": "Layered Pipeline Pattern",
+        "format": "ascii",
+        "lines": [
+          "Layer 3: Pure Domain Core",
+          "               ^",
+          "Layer 2: Typed Port Edge",
+          "               v",
+          "Layer 1: Thin Edge I/O"
+        ]
+      }
+    ],
+    "metadata": {
+      "lifecycle": "alpha",
+      "pipelines": [
+        {"track": "0.1", "module": "Desk.Fsm_stepper.Pipeline"}
+      ]
+    }
+  },
   "status": "active",
   "lifecycle": "alpha",
   "overlap_files": [
@@ -219,6 +241,10 @@ Canonical specification for first-class multi-quest chains (**Maps**) in `bp3`, 
 | Root | `tldr` | `string` | yes | Non-empty 1–2 line summary. |
 | Root | `context` | `string` | yes | Non-empty strategic context, invariants, and non-goals. |
 | Root | `refs` | `string[]` | no (default `[]`) | Repo-relative paths to dossiers, ADRs, or design docs. |
+| Root | `shared_context` | `SharedContext \| null` | no (default `null`) | Optional structured cross-track context object accepting ONLY keys `prose` (optional `string`, default `""`), `diagrams` (optional `MapDiagram[]`, default `[]`), and `metadata` (optional open JSON object `{}`, default `{}`). Unknown keys or bad field types fail `bp3 map check` with `E_INVALID_SPEC`. |
+| Diagram | `title` | `string` | yes (per item) | Non-empty human title for a diagram inside `shared_context.diagrams[]`. Unknown diagram keys fail `E_INVALID_SPEC`. |
+| Diagram | `format` | `"ascii" \| "mermaid"` | yes (per item) | Closed diagram format (`ascii` or `mermaid`). |
+| Diagram | `lines` | `string[]` | yes (non-empty) | Ordered array of diagram lines preserved verbatim (leading indentation and blank separator lines kept intact; requires at least one non-whitespace line) so diagrams need zero `\n` escaping. |
 | Root | `status` | `"proposed" \| "active" \| "landed" \| "canceled"` | yes | Map-level lifecycle (exact `QUEST.md` vocabulary). `bp3 map r\|read\|diagram\|check\|wave` with no `<slug>` auto-selects the sole `"active"` map. Full `bp3 release --map <slug>` flips `"active"` -> `"landed"` (`--partial` keeps `"active"`; `"canceled"` retires an abandoned map). |
 | Root | `lifecycle` | `"alpha" \| "beta" \| "prod"` | no (inherits `backpack.json`) | Optional product lifecycle override for the map (e.g. an `"alpha"` feature map inside a `"prod"` repo, paving the road to feature flags). Resolves via `quest > map > repo` with zero implicit defaults. `bp3 map r\|wave\|diagram` surface `effective_lifecycle`, `bp3 map check` enforces each quest's stage-gated `blast_radius` (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`), and `bp3 release --map` soft-clamps pre-prod declared `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless explicit `--bump major` is passed. |
 | Root | `overlap_files` | `string[]` | no (default `[]`) | Landing-time shared paths/globs excluded from same-wave `E_OWNS_OVERLAP`. |
@@ -283,8 +309,8 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
 | Command | Purpose | Exits |
 |---|---|---|
 | `bp3 map list\|ls [--format json\|table]` | List all maps under `docs/maps/*/map.json` with counts | `0` ok, `2` usage |
-| `bp3 map r\|read [<slug>] [--branch <ref>] [--format json\|table]` | Live rollup (auto-selects sole `active` map if `<slug>` omitted) | `0` ok, `1` `E_INVALID_SPEC`, `2` usage / `E_NOT_FOUND` / `E_AMBIGUOUS_MAP` |
-| `bp3 map diagram [<slug>] [--branch <ref>] [--format ascii\|mermaid\|json]` | Generated DAG diagram with tracks, live status, waves, icebox | `0` ok, `1` `E_INVALID_SPEC`, `2` usage / not-found / ambiguous |
+| `bp3 map r\|read [<slug>] [--branch <ref>] [--format json\|table] [--fast]` | Live rollup including `.map.shared_context` (`null` when omitted; `--format table` renders prose, verbatim diagram lines, and 1-line metadata key summaries; `--fast` preserves identical rollup JSON modulo `.warnings`) | `0` ok, `1` `E_INVALID_SPEC`, `2` usage / `E_NOT_FOUND` / `E_AMBIGUOUS_MAP` |
+| `bp3 map diagram [<slug>] [--branch <ref>] [--format ascii\|mermaid\|json]` | Generated DAG diagram with tracks, live status, waves, icebox (`--format ascii` appends `shared_diagrams:` when present; `--format mermaid` emits safe `%% shared_diagram` comments; `--format json` includes `.shared_diagrams` and `.rollup.map.shared_context`) | `0` ok, `1` `E_INVALID_SPEC`, `2` usage / not-found / ambiguous |
 | `bp3 map check [<slug>] [--branch <ref>] [--format json\|table]` | Validate spec, acyclicity, refs, icebox sync, same-wave `owns` overlap | `0` clean, `1` check errors, `2` usage / not-found / ambiguous |
 | `bp3 map wave [<slug>] [--branch <ref>] [--format json\|table]` | Hard-gated Wave 1 launch plan (`launchable`, `manual_ready`, `in_flight`, `needs_framing`, `waiting_promotion`, `landed_in_map`, `next_wave_preview`) | `0` check clean, `1` check errors (refuses launch), `2` usage / not-found / ambiguous |
 | `bp3 release --map <slug> [--partial] [--bump ...] [--dry-run] [--no-gh]` | Atomic CAS merge `map/<slug>` -> `master`, flip every `landed_in_map` quest's `QUEST.md` to `status: landed` + ledger `promote`, auto-compute max bump (`major > minor > patch > none`, default `minor`), tag, delete `map/<slug>` desk & branch | `0` ok, `1` `E_HUMAN_REQUIRED` / `E_MAP_INCOMPLETE` / `E_NOT_READY` / `E_MERGE_CONFLICT` / `E_VERIFY_FAILED`, `2` usage / not-found |
@@ -300,6 +326,7 @@ For each `quest` in `map.json`, `bp3 map` computes live status in strict precede
    ```
 2. **Translate sections 1:1:**
    - Roadmap overview / invariants -> root `tldr`, `context`, `refs`.
+   - Cross-cutting architecture prose, ASCII/Mermaid diagrams, and shared contract tables (pipelines, canonical datasets, registries) -> root `shared_context` (`prose`, `diagrams[].lines`, `metadata`).
    - Track headers -> `tracks[]`.
    - Quest table rows -> `quests[]` (`slug` = folder under `docs/quests/`, `label` = `"0.1"`, `depends_on` = full quest slugs including already-landed prereqs like `2026-11-24-kalshi-demo-courier`).
    - Manual/hardware quests (e.g. `1.0 mini-remote-ops`) -> set `"manual": true`.
