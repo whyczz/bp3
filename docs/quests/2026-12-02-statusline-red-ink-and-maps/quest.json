@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "quest": "2026-12-02-statusline-red-ink-and-maps",
+  "title": "Per-Session Statusline for Red-Ink and Maps (session_to_statusline)",
+  "tldr": "Fix missing /red-ink statusbar tracking on agy (including draft desks and bash cp working copies) and add per-session Map tracking and rendering on scripts/agy-statusline, backed by a clean-cut session_to_statusline record at <git-common-dir>/bp3/session-to-statusline/<sid>.json (no legacy bp3/sessions/ fallback) and an O(map) bp3 map r --fast mode with single-flight caching.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "depends_on": [],
+  "nodes": [
+    {
+      "id": "node-map-1-fast-map-read",
+      "node": "map.1",
+      "title": "fast-map-read",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Add a read-only --fast flag to bp3 map r|read [<slug>] [--branch <ref>] [--format json|table] [--fast] in src/map/quest_map_io.ml that skips the repo-wide version_ahead() scan (~skip_version_check:true), skips Quest_map.check glob-overlap DP and icebox file reads, and keeps Quest_map.evaluate rollup counts/waves identical to default bp3 map r; refuse --fast on other bp3 map verbs and duplicate --fast with E_USAGE; update help_map, completions/_bp3, completions/bp3.bash, test/map.sh, and test/completion.sh.",
+      "output": "--fast support in src/map/quest_map_io.ml (parse_target_flags, collect_facts, load_and_evaluate, do_read, help_map); completion updates in completions/_bp3 and completions/bp3.bash; deterministic fixture and completion tests in test/map.sh and test/completion.sh.",
+      "acceptance": {
+        "objective": "bp3 map r <slug> --fast returns the exact live map rollup (quests, waves, ready, in_flight, ready_to_promote, landed_in_map, landed, canceled, starved, icebox) without running repo-wide version_ahead() scans or Quest_map.check glob-overlap/icebox checks, while default bp3 map r remains backwards-compatible and non-read bp3 map verbs refuse --fast with E_USAGE.",
+        "prove_by": [
+          "make check (dune build + unit tests green)",
+          "bash test/map.sh (fixture with a planted 99.0.0 bp3_version stamp on an unrelated quest and a W_ICEBOX_PROMOTED icebox file: default bp3 map r demo emits both W_ICEBOX_PROMOTED in .warnings and W_VERSION_AHEAD; bp3 map r demo --fast returns matching .map/.quests/.waves/.ready/.in_flight/.ready_to_promote/.landed_in_map/.landed/.canceled/.starved/.icebox with .warnings == [] and no W_VERSION_AHEAD; duplicate --fast and bp3 map check|wave|diagram|list --fast refuse E_USAGE with exit 2)",
+          "bash test/completion.sh (bash and zsh complete --fast for bp3 map r|read and omit --fast for bp3 map check)"
+        ],
+        "done_when": "bp3 map r|read [<slug>] --fast matches default bp3 map r rollup state while skipping W_VERSION_AHEAD and Quest_map.check warnings/DP, non-read bp3 map verbs and duplicate --fast refuse E_USAGE (exit 2), bash/zsh completions match, and make check + test/map.sh + test/completion.sh pass green.",
+        "trace": [
+          "Fixture repo has map demo (with promoted icebox warning) plus unrelated quest other carrying a 99.0.0 bp3_version ledger line",
+          "bp3 map r demo -> ok=true, waves/counts populated, warnings contains W_ICEBOX_PROMOTED and W_VERSION_AHEAD",
+          "bp3 map r demo --fast -> ok=true, identical waves/counts/quests/status, warnings == [] (no unrelated-quest scan, no glob-overlap DP)",
+          "bp3 map check demo --fast -> ok=false, error.code == E_USAGE (exit 2)"
+        ]
+      }
+    },
+    {
+      "id": "node-hooks-1-session-to-statusline",
+      "node": "hooks.1",
+      "title": "session-to-statusline",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Replace the ad-hoc bp3/sessions/<sid>.json writer in src/quest/hooks.ml with a typed session_to_statusline record stored strictly at <git-common-dir>/bp3/session-to-statusline/<sid>.json (zero legacy bp3/sessions/ fallback), expand plan_agy_hooks_merge in src/skills/skills.ml so agy PreToolUse/PostToolUse match \"run_command|write_file|edit_file\", capture draft-desk red-ink edits (write_file/edit_file and compound cd+cp shell commands) for quests and maps with same-repo desk verification, capture map commands/edits and --base map/<m> parent-map preservation across subsequent bp3 q commands, clear bindings on full release / map desk release / draft desk land or release, prune >24h entries on SessionStart, and support map-only repos.",
+      "output": "Typed session_to_statusline record, JSON codec, pure action/path/cp/map extractors, and persistence in src/quest/hooks.ml; updated agy matcher in src/skills/skills.ml; unit + QCheck2 tests in test/unit/test_hooks.ml and test/unit/test_skills.ml; fixture tests in test/hooks.sh and test/skills.sh.",
+      "acceptance": {
+        "objective": "bp3 q hooks writes typed session_to_statusline JSON strictly under <git-common-dir>/bp3/session-to-statusline/<sid>.json (zero bp3/sessions/ reads or writes) across run_command, write_file, and edit_file on agy/claude/pi for quest induct, quest/map draft-desk red-ink, map sessions, and map-backed quest sessions, while plan_agy_hooks_merge wires \"run_command|write_file|edit_file\".",
+        "prove_by": [
+          "make check (test_hooks.ml unit cases + QCheck2 session_to_statusline JSON round-trip law covering quest induct, quest/map red-ink with draft desk, compound cd+cp, bp3 map r|wave|check|diagram, desk prepare --map, desk prepare --quest --base map/<m>, release --map vs --partial, desk land|release --draft, cross-repo desk rejection; test_skills.ml asserting plan_agy_hooks_merge PreToolUse/PostToolUse matcher == \"run_command|write_file|edit_file\")",
+          "bash test/hooks.sh (end-to-end fixtures for self, host, and map-only repos: agy write_file/edit_file and compound cd+cp inside a draft worktree write session-to-statusline/<sid>.json with exact desk + red_ink_path; cross-repo path is ignored; desk prepare --quest q1 --base map/demo followed by bp3 q q1 r preserves map=\"demo\"; desk land --draft and full release --map clear bindings while release --map --partial keeps binding; zero files written under bp3/sessions/)",
+          "bash test/skills.sh (global ~/.gemini/config/hooks.json installs matcher == \"run_command|write_file|edit_file\" cleanly and idempotently)"
+        ],
+        "done_when": "All src/quest/hooks.ml and src/skills/skills.ml changes, unit + QCheck2 laws, test/hooks.sh, and test/skills.sh pass with zero references to bp3/sessions/ in src/.",
+        "trace": [
+          "agy PostToolUse write_file Path=<draft-desk>/docs/quests/q1/QUEST.red-ink.md (cwd=<main-repo>) -> writes <common_dir>/bp3/session-to-statusline/<sid>.json with target_kind=quest, quest=q1, mode=red-ink, desk=<draft-desk>, red_ink_path=docs/quests/q1/QUEST.red-ink.md",
+          "agy PostToolUse run_command 'cd <draft-desk> && cp docs/quests/q1/QUEST.md docs/quests/q1/QUEST.red-ink.md' -> writes identical session_to_statusline record",
+          "agy PostToolUse run_command 'bp3 harness desk prepare --quest q1 --base map/demo' then 'bp3 q q1 r' -> preserves target_kind=quest, quest=q1, map=demo, mode=induct",
+          "agy PostToolUse run_command 'bp3 harness desk land --draft red-ink-q1' -> unlinks session-to-statusline/<sid>.json",
+          "agy PostToolUse run_command 'bp3 map r demo' -> writes target_kind=map, map=demo, mode=map; 'BP3_DECIDER=human bp3 release --map demo --partial' keeps binding; full 'BP3_DECIDER=human bp3 release --map demo' unlinks it"
+        ]
+      }
+    },
+    {
+      "id": "node-status-1-red-ink-and-map-render",
+      "node": "status.1",
+      "title": "red-ink-and-map-render",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-map-1-fast-map-read",
+        "node-hooks-1-session-to-statusline"
+      ],
+      "intent": "Update scripts/agy-statusline to read strictly from <git-common-dir>/bp3/session-to-statusline/<sid>.json (no legacy bp3/sessions/ fallback), support map-only repos (docs/maps/ without docs/quests/), verify red-ink working copies against ${s_desk:-$root}/$s_rpath (with path-traversal rejection) for both quests and maps, render parent-map breadcrumbs (bp3: map:<m> > <quest> [...]) for map-backed quest sessions, render per-session and map/<slug>-branch map progress bars using bp3 map r <m> --fast (with fallback to bp3 map r <m>) behind a shared single-flight cache <common_dir>/bp3/cache/map-<key>.tsv + pure-bash map_ref_stamp, and update/expand test/agy-statusline.sh.",
+      "output": "Updated scripts/agy-statusline and updated + expanded deterministic fixture tests in test/agy-statusline.sh covering clean-cut session-to-statusline lookup (ignoring legacy bp3/sessions/), draft-desk quest/map red-ink, map mode + map/<slug> branch fallback, map:<m> > <quest> breadcrumb, 5-way concurrent cold map cache sharing, older-bp3 --fast fallback, and full make check-full verification.",
+      "acceptance": {
+        "objective": "scripts/agy-statusline renders per-session quest induct, quest/map draft-desk red-ink, map progress bars, and map-backed quest breadcrumbs strictly from session-to-statusline/<sid>.json (ignoring legacy bp3/sessions/) while maintaining O(1) subprocess bounds and zero-stderr concurrent map cache sharing.",
+        "prove_by": [
+          "bash test/agy-statusline.sh (all migrated assertions use bp3/session-to-statusline/ plus new assertions: legacy file planted only in bp3/sessions/<sid>.json is ignored -> bp3: idle; draft-desk quest red-ink renders 'bp3: <q> [red-ink]' from master cwd and drops to idle when draft copy is removed; map red-ink renders 'bp3: map:<m> [red-ink]'; map session and map/<slug> worktree fallback render 'bp3: map:<m> [bar] <done>/<total> (<pct>%) | ...' and drop to idle when map status is landed; quest session with parent map renders 'bp3: map:<m> > <quest> [...]'; map-only repo without docs/quests/ renders map mode; 5-way concurrent cold map statusline storm runs bp3 == 1 with 0 stderr bytes; mock older bp3 refusing --fast falls back to bp3 map r <m>)",
+          "git grep -n 'bp3/sessions' -- src/ scripts/ test/ (returns 0 matches across all live code and tests)",
+          "make check-full (every unit, lint, shellcheck, and fixture suite passes 100%)"
+        ],
+        "done_when": "Zero bp3/sessions references remain in src/, scripts/, or test/, all new and existing test/agy-statusline.sh assertions pass including 5-way concurrent map cache sharing (bp3 == 1, 0 stderr) and older-bp3 fallback, and make check-full passes 100%.",
+        "trace": [
+          "Session A on master cwd has session-to-statusline/sess-A.json pointing to draft desk QUEST.red-ink.md -> prints 'bp3: q1 [red-ink] | ctx ...'",
+          "Session B on master cwd has session-to-statusline/sess-B.json with target_kind=map, map=demo -> prints 'bp3: map:demo [███░░░░░] 2/5 (40%) | W1: 1 active, 2 in-map | ctx ...'",
+          "Session C on master cwd has session-to-statusline/sess-C.json with target_kind=quest, quest=q1, map=demo -> prints 'bp3: map:demo > q1 [████░░░░] 1/2 (50%) | ...'",
+          "Session D has ONLY a legacy file in bp3/sessions/sess-D.json -> ignored, prints 'bp3: idle | ctx ...'",
+          "5 parallel agy-statusline invocations on cold map cache -> all 5 print identical map bar, bp3 invoked exactly 1 time, 0 bytes stderr"
+        ]
+      }
+    }
+  ]
+}
