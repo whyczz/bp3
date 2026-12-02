@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "repo": "bp3",
+  "summary": "Quest state engine where work moves as clean git commits through a small OCaml CLI door and append-only ledger branches.",
+  "terms": [
+    {
+      "name": "quest",
+      "definition": "A DAG of nodes planned under docs/quests/<slug>/ and tracked on refs/heads/bp3/quest/<slug>.",
+      "code_ref": "src/quest/store.ml",
+      "aliases": ["graph", "goal"]
+    },
+    {
+      "name": "node",
+      "definition": "A bounded unit of work inside a quest with a kind (code, direct, research, explore, human-gate, human-actor) and its own ledger branch.",
+      "code_ref": "src/quest/store.ml",
+      "aliases": ["exp", "experiment"]
+    },
+    {
+      "name": "ledger",
+      "definition": "Append-only ledger.jsonl on bp3 storage branches; the sole source of truth from which state.yaml is folded.",
+      "code_ref": "src/quest/store.ml",
+      "aliases": []
+    },
+    {
+      "name": "desk",
+      "definition": "Isolated git worktree managed under ~/.bp3/desks/ for quests, drafts, maps, or detached read-only grade runs.",
+      "code_ref": "src/quest/worktree.ml",
+      "aliases": ["worktree"]
+    },
+    {
+      "name": "map",
+      "definition": "Multi-quest DAG spec at docs/maps/<slug>/map.json grouping quests into tracks, parallel waves, and flat owns globs.",
+      "code_ref": "src/map/quest_map.ml",
+      "aliases": []
+    },
+    {
+      "name": "warden",
+      "definition": "Two-layer deterministic read-only audit scanning git/ledger invariants and session transcripts for harness waste.",
+      "code_ref": "src/warden/warden.ml",
+      "aliases": []
+    },
+    {
+      "name": "scratchpad",
+      "definition": "Quest-scoped non-git append-only JSONL working memory under <git-common-dir>/bp3/scratchpad/<quest>.jsonl, isolated from cold-grader briefs.",
+      "code_ref": "src/quest/scratchpad.ml",
+      "aliases": []
+    },
+    {
+      "name": "lifecycle",
+      "definition": "Explicit stage (alpha, beta, or prod) declared in backpack.json and optionally overridden by map.json or quest.json with zero silent defaults.",
+      "code_ref": "src/quest/backpack.ml",
+      "aliases": []
+    },
+    {
+      "name": "blast_radius",
+      "definition": "Stage-gated impact declaration on quest.json (skipped in alpha, surfaces+backwards_compat in beta, plus rollback in prod).",
+      "code_ref": "src/quest/quest_spec.ml",
+      "aliases": []
+    }
+  ],
+  "namespaces": [
+    {
+      "name": "bp3_quest",
+      "path": "src/quest/",
+      "owns": "Core state engine, ledger fold, brief renderer, backpack.json manifest, docs/concepts.json parser, scratchpad, metrics, worktrees, and release plumbing."
+    },
+    {
+      "name": "bp3_map",
+      "path": "src/map/",
+      "owns": "Multi-quest Map DAG parser, wave planner, owns-overlap detector, diagram renderer, and atomic map release."
+    },
+    {
+      "name": "bp3_warden",
+      "path": "src/warden/",
+      "owns": "Two-layer deterministic Warden plug engine, human-log windowing, and transcript query."
+    },
+    {
+      "name": "bp3_db",
+      "path": "src/db/",
+      "owns": "Machine-local SQLite WAL control plane store."
+    },
+    {
+      "name": "bp3_repo",
+      "path": "src/repo/",
+      "owns": "Machine-local git repository registry backed by SQLite."
+    },
+    {
+      "name": "bp3_ticket",
+      "path": "src/ticket/",
+      "owns": "Cross-repo ticket queue backed by SQLite."
+    },
+    {
+      "name": "bp3_skills",
+      "path": "src/skills/",
+      "owns": "Skill installer, validator, and legacy local skill pruner."
+    }
+  ],
+  "invariants": [
+    {
+      "id": "ledger-is-truth",
+      "rule": "Never hand-edit state.yaml, ledger.jsonl, or metrics.jsonl; all quest state moves exclusively through bp3 q.",
+      "enforced_by": "src/quest/store.ml"
+    },
+    {
+      "id": "clean-commits-only",
+      "rule": "Dirty working trees are never quest state; handoff refuses dirty trees and binds verdicts to exact commit SHAs.",
+      "enforced_by": "src/quest/store.ml"
+    },
+    {
+      "id": "constraints-signed",
+      "rule": "Every language, library, and top-level CLI surface must be signed by the owner in CONSTRAINTS.md.",
+      "enforced_by": "scripts/check-constraints"
+    },
+    {
+      "id": "cold-grader-verbatim",
+      "rule": "Cold graders run in detached read-only desks from the verbatim brief rendered by bp3 from the bound commit tree.",
+      "enforced_by": "src/quest/brief.ml"
+    },
+    {
+      "id": "lifecycle-single-source",
+      "rule": "Repo lifecycle lives exclusively in backpack.json (never duplicated in docs/concepts.json) with zero implicit defaults.",
+      "enforced_by": "src/quest/concepts.ml"
+    }
+  ]
+}

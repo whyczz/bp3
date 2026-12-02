@@ -44,18 +44,29 @@ let view ~source =
         "No bp3 config store: not inside a git repository." 1
   | Some dir ->
       let t = load_thresholds dir in
-      let (repo_cfg_json, warnings_field) =
+      let (repo_cfg_opt, repo_cfg_json, warnings_field) =
         match Backpack.load_opt (current_root ()) with
-        | Ok (Some cfg) -> (Backpack.to_json cfg, [])
-        | Ok None -> (`Null, [("warnings", `List [ Backpack.warning_no_repo_config () ])])
+        | Ok (Some cfg) -> (Some cfg, Backpack.to_json cfg, [])
+        | Ok None -> (None, `Null, [("warnings", `List [ Backpack.warning_no_repo_config () ])])
         | Error detail ->
             err Names.e_invalid_config
               (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
               ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
+      let expected_repo = Option.map (fun (c : Backpack.t) -> c.repo) repo_cfg_opt in
+      let concepts_json =
+        match Concepts.load_opt ?expected_repo (current_root ()) with
+        | Ok (Some doc) -> Concepts.to_json doc
+        | Ok None -> `Null
+        | Error errs ->
+            err Names.e_invalid_concepts
+              (`Assoc [("file", json_str Layout.concepts_file);
+                       ("errors", `List (List.map json_str errs))])
+              ("Invalid " ^ Layout.concepts_file ^ ": " ^ String.concat "; " errs) 1 in
       `Assoc ([ ("ok", `Bool true);
                 ("config_dir", json_str dir);
                 ("mode", json_str (repo_mode ()));
                 ("thresholds", thresholds_json t);
                 ("desks", `List (list_desks ()));
-                ("repo_config", repo_cfg_json) ]
+                ("repo_config", repo_cfg_json);
+                ("concepts", concepts_json) ]
               @ warnings_field)

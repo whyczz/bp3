@@ -88,8 +88,21 @@ wt_cfg=$(cd "$work/wt2" && env -u BP3_ROOT "$work/repo/g-bin" config)
 # --- valid backpack.json populates repo_config with lifecycle & 0 warnings; missing lifecycle or invalid fails E_INVALID_CONFIG ---
 printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","lifecycle_note":"early alpha","grade":{"gate":"dune test"},"warden":{"grade_wall_s":600},"release":{"target":"master"}}\n' > "$work/repo/backpack.json"
 out=$(c)
-echo "$out" | jq -e '.ok == true and .repo_config.version == 1 and .repo_config.repo == "demo-repo" and .repo_config.lifecycle == "alpha" and .repo_config.lifecycle_note == "early alpha" and .repo_config.grade.gate == "dune test" and .repo_config.warden.grade_wall_s == 600 and .repo_config.release.target == "master" and (has("warnings") | not)' \
+echo "$out" | jq -e '.ok == true and .repo_config.version == 1 and .repo_config.repo == "demo-repo" and .repo_config.lifecycle == "alpha" and .repo_config.lifecycle_note == "early alpha" and .repo_config.grade.gate == "dune test" and .repo_config.warden.grade_wall_s == 600 and .repo_config.release.target == "master" and .concepts == null and (has("warnings") | not)' \
   >/dev/null || fail "valid backpack.json view: $out"
+# concepts.1: valid docs/concepts.json populates .concepts; forbidden lifecycle or repo mismatch fails E_INVALID_CONCEPTS
+mkdir -p "$work/repo/docs"
+printf '{"version":1,"repo":"demo-repo","summary":"Demo concepts","terms":[{"name":"quest","definition":"A DAG"}],"namespaces":[{"name":"core","path":"src/","owns":"Core"}],"invariants":[{"id":"no-drift","rule":"Stay typed"}]}\n' > "$work/repo/docs/concepts.json"
+out_c=$(c)
+echo "$out_c" | jq -e '.ok == true and .concepts.repo == "demo-repo" and (.concepts.terms | length) == 1 and .concepts.terms[0].name == "quest"' \
+  >/dev/null || fail "valid concepts.json view: $out_c"
+printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","summary":"Bad","terms":[{"name":"q","definition":"d"}]}\n' > "$work/repo/docs/concepts.json"
+if out_badc=$(c 2>&1); then fail "concepts.json with forbidden lifecycle accepted"; fi
+echo "$out_badc" | jq -e '.ok == false and .error.code == "E_INVALID_CONCEPTS"' >/dev/null || fail "forbidden lifecycle concepts code: $out_badc"
+printf '{"version":1,"repo":"other-repo","summary":"Bad","terms":[{"name":"q","definition":"d"}]}\n' > "$work/repo/docs/concepts.json"
+if out_badc=$(c 2>&1); then fail "concepts.json with repo mismatch accepted"; fi
+echo "$out_badc" | jq -e '.ok == false and .error.code == "E_INVALID_CONCEPTS"' >/dev/null || fail "repo mismatch concepts code: $out_badc"
+rm -f "$work/repo/docs/concepts.json"
 # single-cli cli.1: direct binary from a subdirectory without BP3_ROOT resolves git toplevel for config & icebox
 mkdir -p "$work/repo/sub/nested" "$work/repo/docs/icebox"
 printf -- '---\nstatus: frozen\ndate: 2026-11-27\n---\n# Subdir icebox\n' > "$work/repo/docs/icebox/2026-11-27-sub.md"

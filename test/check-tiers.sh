@@ -51,8 +51,10 @@ lint_plan=$(make -C "$repo" -s -n lint)
 grep -qx './scripts/check-gates' <<< "$lint_plan" || fail "make lint does not run scripts/check-gates"
 grep -qx './scripts/check-constraints' <<< "$lint_plan" || fail "make lint does not run scripts/check-constraints"
 grep -qx './scripts/check-bump' <<< "$lint_plan" || fail "make lint does not run scripts/check-bump"
+grep -qx './scripts/check-concepts' <<< "$lint_plan" || fail "make lint does not run scripts/check-concepts"
 "$repo/scripts/check-gates" > /dev/null || fail "check-gates fails on the real Makefile"
-checks=$((checks + 4))
+"$repo/scripts/check-concepts" > /dev/null || fail "check-concepts fails on the real repo"
+checks=$((checks + 6))
 # Planted Makefiles, built with awk (no sed newline quirks): each break
 # must fail check-gates, naming the reason.
 plant_swap()   { awk -v o="$2" -v n="$3" '{ if ($0 == o) print n; else print }' "$repo/Makefile" > "$work/Makefile.$1"; }
@@ -67,19 +69,33 @@ gates_fail() { # name expected-message
 }
 every=$'\t./scripts/run-suites'
 dune_test=$'\t$(DUNE_TEST)'
-plant_drop no-dune-test "$dune_test";                         gates_fail no-dune-test 'make check stops after 6 of 7 steps'
+plant_drop no-dune-test "$dune_test";                         gates_fail no-dune-test 'make check stops after 7 of 8 steps'
 plant_swap dune-or-true "$dune_test" "$dune_test || true";    gates_fail dune-or-true 'the Makefile ignores errors'
 plant_swap full-ignore "$every" $'\t-./scripts/run-suites';  gates_fail full-ignore "ignores errors ('-' prefix)"
 plant_append dot-ignore '.IGNORE:';                           gates_fail dot-ignore 'the Makefile ignores errors'
-plant_swap full-one-tier "$every" "$every --tier slow";       gates_fail full-one-tier 'make check-full step 8 is not the'
+plant_swap full-one-tier "$every" "$every --tier slow";       gates_fail full-one-tier 'make check-full step 9 is not the'
 plant_swap full-no-lint 'check-full: lint ocaml' 'check-full: ocaml';  gates_fail full-no-lint 'make check-full step 1 is not the'
-plant_swap full-no-dune 'check-full: lint ocaml' 'check-full: lint';   gates_fail full-no-dune 'make check-full step 6 is not the'
+plant_swap full-no-dune 'check-full: lint ocaml' 'check-full: lint';   gates_fail full-no-dune 'make check-full step 7 is not the'
 plant_swap fast-differs 'check-fast: check' 'check-fast: lint';        gates_fail fast-differs 'make check-fast is not make check'
 plant_after suite-bash 'check: lint ocaml' $'\tbash test/g.sh';        gates_fail suite-bash 'make check has an extra step: bash test/g.sh'
 plant_after suite-dot 'check: lint ocaml' $'\t./test/./g.sh';          gates_fail suite-dot 'make check has an extra step: ./test/./g.sh'
 plant_after check-only 'check: lint ocaml' $'\t./scripts/check-retired-terms.sh'; gates_fail check-only 'make check has an extra step: ./scripts/check-retired-terms.sh'
 plant_drop no-stack $'\t./scripts/check-constraints';           gates_fail no-stack 'make check step 2 is not the'
 plant_drop no-bump $'\t./scripts/check-bump';                   gates_fail no-bump 'make check step 3 is not the'
+plant_drop no-concepts $'\t./scripts/check-concepts';           gates_fail no-concepts 'make check step 4 is not the'
+
+# 4b. check-concepts fixtures: absent passes, valid passes, forbidden lifecycle or repo mismatch fails
+cc_fx="$work/cc-fx"
+mkdir -p "$cc_fx/docs"
+"$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null || fail "check-concepts failed when docs/concepts.json absent"
+printf '{"version":1,"repo":"cc-demo","lifecycle":"alpha"}\n' > "$cc_fx/backpack.json"
+printf '{"version":1,"repo":"cc-demo","summary":"ok","terms":[{"name":"q","definition":"d"}]}\n' > "$cc_fx/docs/concepts.json"
+"$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null || fail "check-concepts failed on valid docs/concepts.json"
+printf '{"version":1,"repo":"cc-demo","lifecycle":"alpha","summary":"bad","terms":[{"name":"q","definition":"d"}]}\n' > "$cc_fx/docs/concepts.json"
+if "$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null 2>&1; then fail "check-concepts accepted forbidden lifecycle key"; fi
+printf '{"version":1,"repo":"wrong-repo","summary":"bad","terms":[{"name":"q","definition":"d"}]}\n' > "$cc_fx/docs/concepts.json"
+if "$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null 2>&1; then fail "check-concepts accepted repo mismatch"; fi
+checks=$((checks + 4))
 plant_swap dune-root-hack $'\t$(DUNE_BUILD) src/quest/main.exe src/quest/run_suites.exe' $'\t$(DUNE_BUILD) --root=. src/quest/main.exe src/quest/run_suites.exe'; gates_fail dune-root-hack 'the Makefile carries a --root workaround'
 plant_swap dune-test-root-hack "$dune_test" "$dune_test --root=."; gates_fail dune-test-root-hack 'the Makefile carries a --root workaround'
 # shellcheck disable=SC2016  # literal Makefile $(...) syntax

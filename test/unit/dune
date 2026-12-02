@@ -3,10 +3,12 @@
 ; pending_<node>_ (an OUnit skip: spec a node has not built yet).
 ; gen.ml is shared by every test; samples/ holds frozen real ledgers.
 (tests
- (names test_smoke test_util test_names test_clock test_store test_layout test_backpack test_hooks test_render test_main test_suites test_metrics test_pi_tx test_agy_tx test_brief test_quest_spec test_warden test_release test_db test_repo test_ticket test_skills test_map test_scratchpad)
+ (names test_smoke test_util test_names test_clock test_store test_layout test_backpack test_concepts test_hooks test_render test_main test_suites test_metrics test_pi_tx test_agy_tx test_brief test_quest_spec test_warden test_release test_db test_repo test_ticket test_skills test_map test_scratchpad)
  (deps
   (glob_files samples/*.jsonl)
   (glob_files golden/*)
   (glob_files ../../src/quest/*.ml)
+  ../../docs/concepts.json
+  ../../backpack.json
   (source_tree ../../skills))
  (libraries bp3_quest bp3_warden bp3_db bp3_repo bp3_ticket bp3_skills bp3_map sqlite3 ounit2 qcheck-core qcheck-ounit yojson str))

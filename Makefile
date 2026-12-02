@@ -31,6 +31,7 @@ lint:
 	./scripts/check-gates
 	./scripts/check-constraints
 	./scripts/check-bump
+	./scripts/check-concepts
 	files=$$(./scripts/shell-files) && [ -n "$$files" ] && shellcheck $$files
 	./scripts/check-skills skills .pi/skills .agents/skills .claude/skills
 
