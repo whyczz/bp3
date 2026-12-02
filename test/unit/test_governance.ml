@@ -147,7 +147,19 @@ let case_bp3_real_context_json_matches_backpack _ =
   assert_bool "preserves all 11 signoffs" (List.length doc.rules.rc_signoffs >= 11);
   assert_bool "has terms" (List.length doc.terms.tc_terms >= 9);
   assert_bool "has grading chapter" (doc.grading <> None);
-  assert_bool "has claims chapter" (doc.claims <> None)
+  (match doc.claims with
+   | None -> assert_failure "bp3 context.json missing claims chapter"
+   | Some cl ->
+       assert_bool
+         (Printf.sprintf "preserves all 68 historical claims (got %d)" (List.length cl.cc_claims))
+         (List.length cl.cc_claims >= 68);
+       assert_bool "preserves all 6 historical lessons" (List.length cl.cc_lessons >= 6);
+       assert_bool "lesson[2] preserves verbatim quote"
+         (List.exists (fun l -> has l.Governance.ln_lesson {|after "why can't we use ocaml for this?"|}) cl.cc_lessons);
+       assert_bool "preserves geohot tiny corp claim verbatim"
+         (List.exists (fun c -> has c.Governance.cl_claim "isn't learning, it's costuming") cl.cc_claims);
+       assert_bool "preserves three-round commit binding claim verbatim"
+         (List.exists (fun c -> has c.Governance.cl_claim "after three rounds") cl.cc_claims))
 
 let law_governance_json_roundtrip =
   let open QCheck2.Gen in

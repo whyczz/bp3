@@ -246,6 +246,10 @@ plant_ctx ctx_badrepo;  jq '.repo = "wrong"' "$ctx_base/context.json" > "$work/c
 want ctx_badrepo 1 'check-constraints: FAIL context.json: context.repo (wrong) does not match backpack.json repo (ctx-fx)'
 plant_ctx ctx_baddate;  jq '.chapters.claims.claims[0].checked = "bad-date"' "$ctx_base/context.json" > "$work/ctx_baddate/context.json"
 want ctx_baddate 1 'check-constraints: FAIL context.json: chapters.claims.claims[0].checked must be YYYY-MM-DD'
+plant_ctx ctx_imposs;   jq '.chapters.claims.claims[0].checked = "2026-13-45"' "$ctx_base/context.json" > "$work/ctx_imposs/context.json"
+want ctx_imposs 1 'check-constraints: FAIL context.json: chapters.claims.claims[0].checked must be YYYY-MM-DD'
+plant_ctx ctx_badsev;   jq '.chapters.grading.rules[0].severity = "bogus"' "$ctx_base/context.json" > "$work/ctx_badsev/context.json"
+want ctx_badsev 1 'check-constraints: FAIL context.json: chapters.grading.rules[0].severity must be critical|major|minor'
 plant_ctx ctx_dupclaim; jq '.chapters.claims.claims += [.chapters.claims.claims[0]]' "$ctx_base/context.json" > "$work/ctx_dupclaim/context.json"
 want ctx_dupclaim 1 'check-constraints: FAIL context.json: duplicate claim id: c1'
 plant_ctx ctx_badgrade; jq '.chapters.grading.rules = []' "$ctx_base/context.json" > "$work/ctx_badgrade/context.json"

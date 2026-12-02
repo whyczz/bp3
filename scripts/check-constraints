@@ -28,7 +28,25 @@ if [ -f context.json ]; then
   # shellcheck disable=SC2016  # jq variables, not shell expansions
   ctx_errs=$(jq -r --arg exp "$expected_repo" '
     def non_empty_str: (type == "string") and (gsub("^[ \t\r\n]+|[ \t\r\n]+$"; "") | length > 0);
-    def valid_date: (type == "string") and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    def valid_date:
+      (type == "string") and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") and
+      ((split("-") | map(tonumber)) as [$y, $m, $d] |
+       ($m >= 1 and $m <= 12) and
+       ($d >= 1) and
+       ($d <= (
+         if ($m == 1 or $m == 3 or $m == 5 or $m == 7 or $m == 8 or $m == 10 or $m == 12) then 31
+         elif ($m == 4 or $m == 6 or $m == 9 or $m == 11) then 30
+         elif (($y % 4 == 0 and $y % 100 != 0) or ($y % 400 == 0)) then 29
+         else 28 end)));
+    def check_rule($pfx):
+      if type != "object" then "\($pfx) must be an object"
+      else
+        (if (.id | non_empty_str) | not then "\($pfx).id must be non-empty" else empty end),
+        (if ((.severity == "critical") or (.severity == "major") or (.severity == "minor")) | not then "\($pfx).severity must be critical|major|minor" else empty end),
+        (if (.scope | non_empty_str) | not then "\($pfx).scope must be non-empty" else empty end),
+        (if (.enforcement | non_empty_str) | not then "\($pfx).enforcement must be non-empty" else empty end),
+        (if (.text | non_empty_str) | not then "\($pfx).text must be non-empty" else empty end)
+      end;
     def dup_items(arr): (arr | group_by(.) | map(select(length > 1) | .[0]));
     if type != "object" then
       ["root must be a JSON object"]
@@ -67,19 +85,28 @@ if [ -f context.json ]; then
                end),
               (if (.chapters.rules | has("rules")) and (.chapters.rules.rules != null) then
                  if (.chapters.rules.rules | type) != "array" then "chapters.rules.rules must be an array"
-                 else (dup_items([.chapters.rules.rules[] | select(type == "object" and (.id | non_empty_str)) | .id])[] | "duplicate rules id: \(.)")
+                 else
+                   (.chapters.rules.rules | to_entries[] | .key as $k | .value | check_rule("chapters.rules.rules[\($k)]")),
+                   (dup_items([.chapters.rules.rules[] | select(type == "object" and (.id | non_empty_str)) | .id])[] | "duplicate rules id: \(.)")
                  end
                else empty end)
             end),
            (if (.chapters | has("grading")) and (.chapters.grading != null) then
               if (.chapters.grading | type) != "object" then "chapters.grading must be an object"
               else
+                (if (.chapters.grading.title | non_empty_str) | not then
+                   "chapters.grading.title must be a non-empty string"
+                 else empty end),
                 (if (.chapters.grading.gate | type) != "object" or ((.chapters.grading.gate.command | non_empty_str) | not) then
                    "chapters.grading.gate.command must be a non-empty string"
+                 else empty end),
+                (if (.chapters.grading.severity_policy | type) != "object" then
+                   "chapters.grading.severity_policy must be an object"
                  else empty end),
                 (if (.chapters.grading.rules | type) != "array" or (.chapters.grading.rules | length) == 0 then
                    "chapters.grading.rules must be a non-empty array"
                  else
+                   (.chapters.grading.rules | to_entries[] | .key as $k | .value | check_rule("chapters.grading.rules[\($k)]")),
                    (dup_items([.chapters.grading.rules[] | select(type == "object" and (.id | non_empty_str)) | .id])[] | "duplicate grading rule id: \(.)")
                  end)
               end

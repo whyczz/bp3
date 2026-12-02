@@ -9,19 +9,27 @@
           "name": "quest",
           "definition": "A DAG of nodes planned under docs/quests/<slug>/quest.json and tracked on refs/heads/bp3/quest/<slug>.",
           "code_ref": "src/quest/store.ml",
-          "aliases": ["graph", "goal"]
+          "aliases": [
+            "graph",
+            "goal"
+          ]
         },
         {
           "name": "node",
           "definition": "A bounded unit of work inside a quest with a kind (code, direct, research, explore, human-gate, human-actor) and its own ledger branch.",
           "code_ref": "src/quest/store.ml",
-          "aliases": ["exp", "experiment"]
+          "aliases": [
+            "exp",
+            "experiment"
+          ]
         },
         {
           "name": "chapter",
           "definition": "A named typed section of a Repo Book (context.json: terms, rules, grading, claims) or Quest Book (quest.json: shape, scope, contract, design, decisions, red_chair, nodes).",
           "code_ref": "src/quest/quest_spec.ml",
-          "aliases": ["plug"]
+          "aliases": [
+            "plug"
+          ]
         },
         {
           "name": "ledger",
@@ -33,7 +41,9 @@
           "name": "desk",
           "definition": "Isolated git worktree managed under ~/.bp3/desks/ for quests, drafts, maps, or detached read-only grade runs.",
           "code_ref": "src/quest/worktree.ml",
-          "aliases": ["worktree"]
+          "aliases": [
+            "worktree"
+          ]
         },
         {
           "name": "map",
@@ -135,38 +145,110 @@
       "languages": [
         {
           "name": "ocaml",
-          "ext": [".ml", ".mli"],
-          "files": ["dune", "dune-project"],
+          "ext": [
+            ".ml",
+            ".mli"
+          ],
+          "files": [
+            "dune",
+            "dune-project"
+          ],
           "shebang": [],
           "runs_in": [],
-          "libs": ["stdlib", "unix", "str", "yojson", "sqlite3", "ounit2", "qcheck-core", "qcheck-ounit"]
+          "libs": [
+            "stdlib",
+            "unix",
+            "str",
+            "yojson",
+            "sqlite3",
+            "ounit2",
+            "qcheck-core",
+            "qcheck-ounit"
+          ]
         },
         {
           "name": "bash",
-          "ext": [".sh", ".bash"],
+          "ext": [
+            ".sh",
+            ".bash"
+          ],
           "files": [],
-          "shebang": ["bash", "sh"],
+          "shebang": [
+            "bash",
+            "sh"
+          ],
           "runs_in": [],
-          "libs": ["posix", "git", "jq", "yq", "sed", "awk", "find", "mktemp", "make", "gh", "shellcheck", "yamllint"]
+          "libs": [
+            "posix",
+            "git",
+            "jq",
+            "yq",
+            "sed",
+            "awk",
+            "find",
+            "mktemp",
+            "make",
+            "gh",
+            "shellcheck",
+            "yamllint"
+          ]
         },
         {
           "name": "zsh",
           "ext": [],
-          "files": ["completions/_bp3"],
+          "files": [
+            "completions/_bp3"
+          ],
           "shebang": [],
-          "runs_in": ["test/completion.sh"],
+          "runs_in": [
+            "test/completion.sh"
+          ],
           "libs": []
         }
       ],
       "data": {
-        "ext": [".md", ".json", ".jsonl", ".yaml", ".toml", ".tsv", ".txt", ".mmd", ".conf"],
-        "files": ["Makefile", "Brewfile", ".gitignore"]
+        "ext": [
+          ".md",
+          ".json",
+          ".jsonl",
+          ".yaml",
+          ".toml",
+          ".tsv",
+          ".txt",
+          ".mmd",
+          ".conf"
+        ],
+        "files": [
+          "Makefile",
+          "Brewfile",
+          ".gitignore"
+        ]
       },
       "surfaces": {
-        "bp3_cli": ["bin/bp3", "bp3 q", "bp3 map", "bp3 harness", "bp3 warden", "bp3 release", "bp3 db", "bp3 repo", "bp3 ticket"],
+        "bp3_cli": [
+          "bin/bp3",
+          "bp3 q",
+          "bp3 map",
+          "bp3 harness",
+          "bp3 warden",
+          "bp3 release",
+          "bp3 db",
+          "bp3 repo",
+          "bp3 ticket"
+        ],
         "skills": "markdown, core skills installed user-globally (~/.gemini/config/skills, ~/.claude/skills, ~/.pi/agent/skills, ~/.codex/skills, ~/.muse/skills); bp3 dev skills rendered repo-locally (.claude, .pi, .agents)",
-        "driven_harnesses": ["claude", "pi", "codex", "agy"],
-        "forbidden_without_signoff": ["web app", "daemon or service", "GUI", "hosted database"]
+        "driven_harnesses": [
+          "claude",
+          "pi",
+          "codex",
+          "agy"
+        ],
+        "forbidden_without_signoff": [
+          "web app",
+          "daemon or service",
+          "GUI",
+          "hosted database"
+        ]
       },
       "rules": [
         {
@@ -198,62 +280,62 @@
         {
           "date": "2026-11-20",
           "who": "owner",
-          "owner_words": "\"Approve as-is\" (approval of docs/quests/2026-11-19-constraints-context/)",
-          "signed": "the Languages block and the Surfaces table as written; zsh grandfathered for completions/_bp3"
+          "owner_words": "\"Approve as-is\" (approval of `docs/quests/2026-11-19-constraints-context/`)",
+          "signed": "the Languages block and the Surfaces table as written; zsh grandfathered for `completions/_bp3`"
         },
         {
           "date": "2026-11-20",
           "who": "owner",
           "owner_words": "\"Add a `posix` word\" (asked whether base-system utilities need listing one by one)",
-          "signed": "posix in the bash libs line: POSIX and macOS base-system utilities"
+          "signed": "`posix` in the bash libs line: POSIX and macOS base-system utilities"
         },
         {
           "date": "2026-11-20",
           "who": "owner",
           "owner_words": "\"The file and its test\" (asked what zsh's grandfathering covers)",
-          "signed": "runs-in test/completion.sh on the zsh line: zsh runs there and nowhere else"
+          "signed": "`runs-in test/completion.sh` on the zsh line: zsh runs there and nowhere else"
         },
         {
           "date": "2026-11-23",
           "who": "owner",
-          "owner_words": "\"okay, let's implement the first quest\" (approval of docs/quests/2026-11-23-fast-agy-induct/)",
-          "signed": "agy added to driven harness CLIs in Surfaces"
+          "owner_words": "\"okay, let's implement the first quest\" (approval of `docs/quests/2026-11-23-fast-agy-induct/`)",
+          "signed": "`agy` added to driven harness CLIs in Surfaces"
         },
         {
           "date": "2026-11-23",
           "who": "owner",
-          "owner_words": "\"Should Warden be its own top-level command — bp3 warden ... lock\" (red-ink Round 2 of docs/quests/2026-11-23-warden-v0/)",
-          "signed": "bp3 warden added to bp3 CLI in Surfaces"
+          "owner_words": "\"Should Warden be its own top-level command — bp3 warden ... lock\" (red-ink Round 2 of `docs/quests/2026-11-23-warden-v0/`)",
+          "signed": "`bp3 warden` added to `bp3 CLI` in Surfaces"
         },
         {
           "date": "2026-11-23",
           "who": "owner",
-          "owner_words": "\"Top-level `bp3 release <quest>` AND `bp3 release --commit <sha>` (defaults to patch bump; sign off adding `bp3 release` to CONSTRAINTS.md)\" (framing of docs/quests/2026-11-23-quest-promote-release/)",
-          "signed": "bp3 release added to bp3 CLI in Surfaces"
+          "owner_words": "\"Top-level `bp3 release <quest>` AND `bp3 release --commit <sha>` (defaults to patch bump; sign off adding `bp3 release` to CONSTRAINTS.md)\" (framing of `docs/quests/2026-11-23-quest-promote-release/`)",
+          "signed": "`bp3 release` added to `bp3 CLI` in Surfaces"
         },
         {
           "date": "2026-11-24",
           "who": "owner",
-          "owner_words": "\"yep, lgtm, lets /quest both\" + \"i'm leaning towards 2, but i don't want to call the repos, i want bp3 install to do it\" + \"im leaning towards ticket\" (red-ink of docs/quests/2026-11-23-sqlite-control-plane/)",
-          "signed": "sqlite3 added to OCaml libs; bp3 db, bp3 repo, bp3 ticket added to bp3 CLI in Surfaces"
+          "owner_words": "\"yep, lgtm, lets /quest both\" + \"i'm leaning towards 2, but i don't want to call the repos, i want bp3 install to do it\" + \"im leaning towards ticket\" (red-ink of `docs/quests/2026-11-23-sqlite-control-plane/`)",
+          "signed": "`sqlite3` added to OCaml `libs`; `bp3 db`, `bp3 repo`, `bp3 ticket` added to `bp3 CLI` in Surfaces"
         },
         {
           "date": "2026-11-24",
           "who": "owner",
-          "owner_words": "\"Drop test/pi-discovery.mjs too — remove lang node from CONSTRAINTS.md completely\" + \"Signed now — remove lang node (and pi-coding-agent) + harness extensions row from CONSTRAINTS.md\" (red-ink of docs/quests/2026-11-23-codebase-diet/)",
-          "signed": "lang node (with @earendil-works/pi-coding-agent) and the harness extensions row (extensions/bp3-pi, workflow scripts) removed"
+          "owner_words": "\"Drop test/pi-discovery.mjs too — remove lang node from CONSTRAINTS.md completely\" + \"Signed now — remove lang node (and pi-coding-agent) + harness extensions row from CONSTRAINTS.md\" (red-ink of `docs/quests/2026-11-23-codebase-diet/`)",
+          "signed": "`lang node` (with `@earendil-works/pi-coding-agent`) and the `harness extensions` row (`extensions/bp3-pi`, workflow scripts) removed"
         },
         {
           "date": "2026-11-25",
           "who": "owner",
-          "owner_words": "\"Sign off adding .toml to CONSTRAINTS.md data ext (pure-OCaml parser, 0 new libs) + update Surfaces skills row\" (framing of docs/quests/2026-11-25-global-skills-and-backpack-toml/)",
-          "signed": ".toml added to data ext (pure-OCaml stdlib parser, zero new libs); Surfaces skills row updated for user-global core skills + repo-local dev skills"
+          "owner_words": "\"Sign off adding .toml to CONSTRAINTS.md data ext (pure-OCaml parser, 0 new libs) + update Surfaces skills row\" (framing of `docs/quests/2026-11-25-global-skills-and-backpack-toml/`)",
+          "signed": "`.toml` added to `data ext` (pure-OCaml stdlib parser, zero new libs); Surfaces `skills` row updated for user-global core skills + repo-local dev skills"
         },
         {
           "date": "2026-11-30",
           "who": "owner",
-          "owner_words": "\"yep go with the rec\" (after /teach pitch for top-level bp3 map in docs/quests/2026-11-30-quest-maps/QUEST.md)",
-          "signed": "bp3 map added to bp3 CLI in Surfaces (pure OCaml src/map/, zero new libraries)"
+          "owner_words": "\"yep go with the rec\" (after `/teach` pitch for top-level `bp3 map` in `docs/quests/2026-11-30-quest-maps/QUEST.md`)",
+          "signed": "`bp3 map` added to `bp3 CLI` in Surfaces (pure OCaml `src/map/`, zero new libraries)"
         },
         {
           "date": "2026-12-02",
@@ -270,8 +352,13 @@
         "notes": "Run from the desk alone (runs make check-full, scripts/red-first, and the test/ line delta). Quote its exit code and all 4 receipt lines. A grade that ran only make check has not run the gate; never run bp3 skills install or dune concurrently with it."
       },
       "severity_policy": {
-        "needs_fix_on": ["critical", "major"],
-        "ship_with_followups_on": ["minor"],
+        "needs_fix_on": [
+          "critical",
+          "major"
+        ],
+        "ship_with_followups_on": [
+          "minor"
+        ],
         "deterministic_first": "scripts/red-first proves changed tests fail on parent code (BASE_FAIL_HEAD_PASS). Do NOT hand-plant mutants per check in scratch copies; run one targeted adversarial probe on the single edge case the tests most likely miss.",
         "docs_only_commits": "When red-first is n/a, verify the gate (make check-full, check-skills, check-retired-terms) and the node's acceptance criteria directly; do not demand regex-pinning of every prose sentence."
       },
@@ -319,160 +406,1068 @@
       "dossier": "docs/dossiers/agent-harness-landscape.md",
       "claims": [
         {
-          "id": "orchestration.single-coordinator",
+          "id": "orchestration.teams-that-coordinate-agents",
           "topic": "orchestration",
-          "claim": "Teams that coordinate agents use one coordinator over workers in their own contexts, not a swarm of peers.",
-          "bp3_diff": "the induct conductor over one child per step",
+          "claim": "Teams that coordinate agents use one coordinator over workers in their own contexts, not a swarm of peers",
           "sources": [
-            {"label": "Gas Town", "url": "https://github.com/gastownhall/gastown"},
-            {"label": "Claude Code sub-agents", "url": "https://code.claude.com/docs/en/sub-agents"},
-            {"label": "Cognition", "url": "https://cognition.com/blog/devin-can-now-manage-devins"}
+            {
+              "label": "Gas Town",
+              "url": "https://github.com/gastownhall/gastown"
+            },
+            {
+              "label": "Claude Code sub-agents",
+              "url": "https://code.claude.com/docs/en/sub-agents"
+            },
+            {
+              "label": "Cognition",
+              "url": "https://cognition.com/blog/devin-can-now-manage-devins"
+            }
           ],
-          "checked": "2026-11-19"
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: the induct conductor over one child per step."
         },
         {
-          "id": "orchestration.context-firewalls",
+          "id": "orchestration.subagents-earn-their-keep",
           "topic": "orchestration",
-          "claim": "Subagents earn their keep as context firewalls for search, test or review; role-play subagents failed.",
+          "claim": "Subagents earn their keep as context firewalls for search, test or review; role-play subagents failed",
           "sources": [
-            {"label": "HumanLayer", "url": "https://humanlayer.dev/blog/skill-issue-harness-engineering-for-coding-agents"},
-            {"label": "Replit", "url": "https://frontier.replit.com/automated-self-testing/"}
+            {
+              "label": "HumanLayer",
+              "url": "https://humanlayer.dev/blog/skill-issue-harness-engineering-for-coding-agents"
+            },
+            {
+              "label": "Replit",
+              "url": "https://frontier.replit.com/automated-self-testing/"
+            }
           ],
           "checked": "2026-11-19"
         },
         {
-          "id": "orchestration.one-writer",
+          "id": "orchestration.a-loop-that-restarts",
           "topic": "orchestration",
-          "claim": "Several writers on one feature is widely called an anti-pattern, because they make conflicting decisions.",
-          "bp3_diff": "one writer per node; parallel only across independent nodes",
+          "claim": "A loop that restarts with fresh context and does one item per pass is the common alternative to a coordinator",
           "sources": [
-            {"label": "Cognition", "url": "https://cognition.com/blog/dont-build-multi-agents"},
-            {"label": "pi", "url": "https://www.mariozechner.at/posts/2025-11-30-pi-coding-agent/"},
-            {"label": "Anthropic multi-agent", "url": "https://www.anthropic.com/engineering/multi-agent-research-system"}
+            {
+              "label": "Ralph",
+              "url": "https://ghuntley.com/ralph/"
+            },
+            {
+              "label": "Ronacher",
+              "url": "https://lucumr.pocoo.org/2026/6/23/the-coming-loop/"
+            }
           ],
           "checked": "2026-11-19"
         },
         {
-          "id": "orchestration.deterministic-vs-judgment",
+          "id": "orchestration.several-writers-on-one",
           "topic": "orchestration",
-          "claim": "Exact work lives in deterministic scripts and judgment in the agent, and the two never mix.",
+          "claim": "Several writers on one feature is widely called an anti-pattern, because they make conflicting decisions",
           "sources": [
-            {"label": "firstmate VISION.md", "url": "https://github.com/kunchenguid/firstmate"}
+            {
+              "label": "Cognition",
+              "url": "https://cognition.com/blog/dont-build-multi-agents"
+            },
+            {
+              "label": "pi",
+              "url": "https://www.mariozechner.at/posts/2025-11-30-pi-coding-agent/"
+            },
+            {
+              "label": "Anthropic multi-agent",
+              "url": "https://www.anthropic.com/engineering/multi-agent-research-system"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: one writer per node; parallel only across independent nodes."
+        },
+        {
+          "id": "orchestration.exact-work-lives-in",
+          "topic": "orchestration",
+          "claim": "Exact work lives in deterministic scripts and judgment in the agent, and \"the two never mix\"",
+          "sources": [
+            {
+              "label": "firstmate VISION.md",
+              "url": "https://github.com/kunchenguid/firstmate"
+            }
           ],
           "checked": "2026-11-19"
         },
         {
-          "id": "storage.json-over-md",
-          "topic": "storage",
-          "claim": "Agents are less likely to inappropriately change or overwrite JSON files compared to Markdown files.",
-          "bp3_diff": "state is generated YAML and JSONL; operational and governance specs use typed JSON",
+          "id": "orchestration.a-scheduled-loop-stays",
+          "topic": "orchestration",
+          "claim": "A scheduled loop stays useful when it stays small: an hourly task picks one bug, makes \"a single commit\" on a branch and opens no PR; early runs were \"overly ambitious\", now it lands about one fix a day",
           "sources": [
-            {"label": "Anthropic long-running harnesses", "url": "https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents"}
-          ],
-          "checked": "2026-11-19"
-        },
-        {
-          "id": "storage.no-daemon",
-          "topic": "storage",
-          "claim": "Daemons that sync state draw complaints (Beads' daemon was syncing the wrong things).",
-          "bp3_diff": "no daemon",
-          "sources": [
-            {"label": "HN on ticket", "url": "https://news.ycombinator.com/item?id=46487580"},
-            {"label": "Beads", "url": "https://github.com/gastownhall/beads"}
-          ],
-          "checked": "2026-11-19"
-        },
-        {
-          "id": "scaling.worktree-isolation",
-          "topic": "scaling",
-          "claim": "A git worktree per agent or task is the mainstream isolation.",
-          "bp3_diff": "desks",
-          "sources": [
-            {"label": "Claude Code sub-agents", "url": "https://code.claude.com/docs/en/sub-agents"},
-            {"label": "worktrunk", "url": "https://github.com/max-sixty/worktrunk"},
-            {"label": "Gas Town", "url": "https://github.com/gastownhall/gastown"}
-          ],
-          "checked": "2026-11-19"
-        },
-        {
-          "id": "scaling.human-attention-cap",
-          "topic": "scaling",
-          "claim": "Human attention is the cap, not compute: people top out at about 3-6 sessions, limited by how fast they can review results.",
-          "sources": [
-            {"label": "HN setup thread", "url": "https://news.ycombinator.com/item?id=50366117"},
-            {"label": "Willison", "url": "https://simonwillison.net/2025/Oct/5/parallel-coding-agents/"}
-          ],
-          "checked": "2026-11-19"
-        },
-        {
-          "id": "interaction.owner-words-verbatim",
-          "topic": "interaction",
-          "claim": "The owner's words are kept verbatim, apart from the agent's spec, as acceptance.",
-          "bp3_diff": "owner quotes live in quest.json chapters.decisions[] and context.json#chapters.rules.signoffs[]",
-          "sources": [
-            {"label": "firstmate", "url": "https://github.com/kunchenguid/firstmate"}
-          ],
-          "checked": "2026-11-19"
-        },
-        {
-          "id": "learning.prune-rules",
-          "topic": "learning",
-          "claim": "Rules need pruning too, and any incidents are now an eval.",
-          "sources": [
-            {"label": "Claude Code team", "url": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification"},
-            {"label": "Anthropic code review", "url": "https://claude.dev/blog/solving-code-review-at-anthropic"}
-          ],
-          "checked": "2026-11-19"
-        },
-        {
-          "id": "learning.lint-not-prose",
-          "topic": "learning",
-          "claim": "Instruction files are weak levers for taste; what must hold goes in a deterministic lint, not prose.",
-          "bp3_diff": "context.json#chapters.rules + scripts/check-constraints + bp3 q check",
-          "sources": [
-            {"label": "Worley", "url": "https://www.lesswrong.com/posts/pcFSo5hEzzGTZEXEd"},
-            {"label": "tinygrad AGENTS.md", "url": "https://github.com/tinygrad/tinygrad/blob/master/AGENTS.md"}
+            {
+              "label": "habryka",
+              "url": "https://www.lesswrong.com/posts/bxdwSZYxKmPBres6w"
+            }
           ],
           "checked": "2026-11-20"
         },
         {
-          "id": "canon.dry-knowledge",
-          "topic": "canon",
-          "claim": "DRY amplifies with agents (4x more code cloning): DRY the knowledge (plans, schemas), not every line.",
+          "id": "orchestration.the-model-matters-more",
+          "topic": "orchestration",
+          "claim": "The model matters more than the harness: Claude Code and opencode \"behave similarly with Opus 4.5\"",
           "sources": [
-            {"label": "GitClear", "url": "https://www.gitclear.com/ai_assistant_code_quality_2025_research"}
+            {
+              "label": "geohot, Computer Use Models",
+              "url": "https://geohot.github.io/blog/jekyll/update/2025/12/18/computer-use-models.html"
+            }
+          ],
+          "checked": "2026-11-20"
+        },
+        {
+          "id": "storage.the-default-store-is",
+          "topic": "storage",
+          "claim": "The default store is markdown plans in git; 411 HN setup replies mention SQLite zero times",
+          "sources": [
+            {
+              "label": "HN setup thread",
+              "url": "https://news.ycombinator.com/item?id=50366117"
+            },
+            {
+              "label": "Reed",
+              "url": "https://harper.blog/2025/02/16/my-llm-codegen-workflow-atm/"
+            },
+            {
+              "label": "pi",
+              "url": "https://www.mariozechner.at/posts/2025-11-30-pi-coding-agent/"
+            }
           ],
           "checked": "2026-11-19"
         },
         {
-          "id": "canon.goodhart-amplifies",
-          "topic": "canon",
-          "claim": "Goodhart's law amplifies: agents optimize the check literally, so authors cannot edit the tests that judge them.",
+          "id": "storage.the-same-holds-outside",
+          "topic": "storage",
+          "claim": "The same holds outside harness builders: \"LLMs are stateless\", so state lives in a git repo and every session ends in a PR the human merges",
           "sources": [
-            {"label": "METR reward hacking", "url": "https://metr.org/blog/2025-06-05-recent-reward-hacking/"},
-            {"label": "ImpossibleBench", "url": "https://arxiv.org/abs/2510.20270"}
+            {
+              "label": "Long",
+              "url": "https://www.lesswrong.com/posts/J7brEsreXSrHpHH3v"
+            }
+          ],
+          "checked": "2026-11-20"
+        },
+        {
+          "id": "storage.git-commits-double-as",
+          "topic": "storage",
+          "claim": "Git commits double as checkpoints: aider commits every edit, Gemini CLI keeps a shadow repo",
+          "sources": [
+            {
+              "label": "aider",
+              "url": "https://aider.chat/docs/git.html"
+            },
+            {
+              "label": "Gemini CLI",
+              "url": "https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/checkpointing.md"
+            }
           ],
           "checked": "2026-11-19"
         },
         {
-          "id": "review.separate-judge",
-          "topic": "review",
-          "claim": "Judges favor their own outputs, so the worker and the judge are separate.",
-          "bp3_diff": "a fresh cold grader per commit from verbatim brief",
+          "id": "storage.some-keep-state-in",
+          "topic": "storage",
+          "claim": "Some keep state in the tracker instead: Symphony runs \"without requiring a persistent database\", CCPM uses GitHub Issues",
           "sources": [
-            {"label": "Panickssery et al.", "url": "https://arxiv.org/abs/2404.13076"},
-            {"label": "Anthropic harness design", "url": "https://www.anthropic.com/engineering/harness-design-long-running-apps"}
+            {
+              "label": "Symphony SPEC",
+              "url": "https://github.com/openai/symphony/blob/main/SPEC.md"
+            },
+            {
+              "label": "CCPM",
+              "url": "https://github.com/automazeio/ccpm"
+            }
           ],
           "checked": "2026-11-19"
         },
         {
-          "id": "review.commit-bound-verdict",
-          "topic": "review",
-          "claim": "An approval covers one specific commit, and reviewers report only gaps affecting correctness.",
-          "bp3_diff": "E_COMMIT_MISMATCH binding with max_cycles: 10",
+          "id": "storage.databases-show-up-with",
+          "topic": "storage",
+          "claim": "Databases show up with concurrent writers: Beads moved off JSONL to Dolt, Invoker runs SQLite behind one writer process",
           "sources": [
-            {"label": "Anthropic code review", "url": "https://claude.dev/blog/solving-code-review-at-anthropic"},
-            {"label": "Google review standard", "url": "https://google.github.io/eng-practices/review/reviewer/standard.html"}
+            {
+              "label": "Beads",
+              "url": "https://github.com/gastownhall/beads"
+            },
+            {
+              "label": "Invoker",
+              "url": "https://github.com/Neko-Catpital-Labs/Invoker"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: an append-only `ledger.jsonl` in the repo, written only by `bp3 q`; no other system found does this."
+        },
+        {
+          "id": "storage.daemons-that-sync-state",
+          "topic": "storage",
+          "claim": "Daemons that sync state draw complaints: Beads' daemon was \"syncing the wrong things\"",
+          "sources": [
+            {
+              "label": "HN on ticket",
+              "url": "https://news.ycombinator.com/item?id=46487580"
+            },
+            {
+              "label": "Beads",
+              "url": "https://github.com/gastownhall/beads"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: no daemon."
+        },
+        {
+          "id": "storage.agents-are-less-likely",
+          "topic": "storage",
+          "claim": "Agents are \"less likely to inappropriately change or overwrite JSON files compared to Markdown files\"",
+          "sources": [
+            {
+              "label": "Anthropic long-running harnesses",
+              "url": "https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: state is generated YAML and JSONL; markdown is authored."
+        },
+        {
+          "id": "scaling.a-git-worktree-per",
+          "topic": "scaling",
+          "claim": "A git worktree per agent or task is the mainstream isolation",
+          "sources": [
+            {
+              "label": "Claude Code sub-agents",
+              "url": "https://code.claude.com/docs/en/sub-agents"
+            },
+            {
+              "label": "worktrunk",
+              "url": "https://github.com/max-sixty/worktrunk"
+            },
+            {
+              "label": "Gas Town",
+              "url": "https://github.com/gastownhall/gastown"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: desks."
+        },
+        {
+          "id": "scaling.containers-or-vms-per",
+          "topic": "scaling",
+          "claim": "Containers or VMs per task come with cloud or untrusted work, and Cognition finds containers not enough",
+          "sources": [
+            {
+              "label": "Cognition",
+              "url": "https://old.cognition.ai/blog/what-we-learned-building-cloud-agents"
+            },
+            {
+              "label": "container-use",
+              "url": "https://github.com/dagger/container-use"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "scaling.human-attention-is-the",
+          "topic": "scaling",
+          "claim": "Human attention is the cap, not compute: people top out at about 3-6 sessions, limited by \"how fast I can review the results\"",
+          "sources": [
+            {
+              "label": "HN setup thread",
+              "url": "https://news.ycombinator.com/item?id=50366117"
+            },
+            {
+              "label": "Willison",
+              "url": "https://simonwillison.net/2025/Oct/5/parallel-coding-agents/"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "scaling.verification-sets-how-many",
+          "topic": "scaling",
+          "claim": "Verification sets how many agents can run: \"Without them, you can really only run one or two Claudes at a time\"; \"You can't simply add Codex sessions and expect linear speedups\"",
+          "sources": [
+            {
+              "label": "Claude Code team",
+              "url": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification"
+            },
+            {
+              "label": "OpenAI Sora",
+              "url": "https://openai.com/index/shipping-sora-for-android-with-codex/"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "scaling.swarms-buy-speed-not",
+          "topic": "scaling",
+          "claim": "Swarms buy speed, not capability: a 4-agent swarm needs about 2x the tokens for the same score (derived from OpenAI's charts), and geohot asks \"is it worth 10x the spend to get the work done twice as fast?\"",
+          "sources": [
+            {
+              "label": "Ord",
+              "url": "https://www.lesswrong.com/posts/6cb7qd3RSkgnviCpf"
+            },
+            {
+              "label": "geohot",
+              "url": "https://geohot.github.io/blog/jekyll/update/2026/11/18/my-empire-of-sunshine-and-roses.html"
+            }
+          ],
+          "checked": "2026-11-20"
+        },
+        {
+          "id": "scaling.merging-is-its-own",
+          "topic": "scaling",
+          "claim": "Merging is its own gated step: Gas Town's Refinery bisects a merge queue, Symphony moves Human Review to Merging to Done",
+          "sources": [
+            {
+              "label": "Gas Town",
+              "url": "https://github.com/gastownhall/gastown"
+            },
+            {
+              "label": "Symphony SPEC",
+              "url": "https://github.com/openai/symphony/blob/main/SPEC.md"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: only the owner promotes."
+        },
+        {
+          "id": "human-llm-interaction.intent-goes-in-as",
+          "topic": "human-llm-interaction",
+          "claim": "Intent goes in as a spec or plan: OpenSpec and Jules (in its UI, not a file) get it approved before code, CCPM writes a PRD file first, and Beck steers from a plan.md as the work runs",
+          "sources": [
+            {
+              "label": "OpenSpec",
+              "url": "https://github.com/Fission-AI/OpenSpec"
+            },
+            {
+              "label": "Jules",
+              "url": "https://jules.google/docs"
+            },
+            {
+              "label": "CCPM",
+              "url": "https://github.com/automazeio/ccpm"
+            },
+            {
+              "label": "Beck",
+              "url": "https://newsletter.kentbeck.com/p/augmented-coding-beyond-the-vibes"
+            }
+          ],
+          "checked": "2026-11-20",
+          "bp3_diff": "bp3: `/quest` files plus red-ink, approved before build, heavier than most."
+        },
+        {
+          "id": "human-llm-interaction.treat-the-prompt-as",
+          "topic": "human-llm-interaction",
+          "claim": "Treat the prompt as source: \"The best model of a programming AI is a compiler\", so edit the prompt and rerun rather than chat fixes in",
+          "sources": [
+            {
+              "label": "geohot, AI Coding",
+              "url": "https://geohot.github.io/blog/jekyll/update/2025/09/12/ai-coding.html"
+            },
+            {
+              "label": "Symphony WORKFLOW.md",
+              "url": "https://github.com/openai/symphony/blob/main/elixir/WORKFLOW.md"
+            }
+          ],
+          "checked": "2026-11-20"
+        },
+        {
+          "id": "human-llm-interaction.a-plan-must-be",
+          "topic": "human-llm-interaction",
+          "claim": "A plan must be enough to restart from: OpenAI's ExecPlans carry Progress, a Decision Log and a Retrospective",
+          "sources": [
+            {
+              "label": "ExecPlans",
+              "url": "https://github.com/openai/openai-cookbook/blob/main/articles/codex_exec_plans.md"
+            },
+            {
+              "label": "OpenAI harness engineering",
+              "url": "https://openai.com/index/harness-engineering/"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "human-llm-interaction.the-owner-s-words",
+          "topic": "human-llm-interaction",
+          "claim": "The owner's words are kept verbatim, apart from the agent's spec, as acceptance",
+          "sources": [
+            {
+              "label": "firstmate",
+              "url": "https://github.com/kunchenguid/firstmate"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: owner quotes live in QUEST.md decision tables."
+        },
+        {
+          "id": "human-llm-interaction.humans-judge-choices-and",
+          "topic": "human-llm-interaction",
+          "claim": "Humans judge choices and hard-to-undo calls: automated review \"can't fill a slot that calls for a human\", and people decide \"which of several valid options should we choose\"",
+          "sources": [
+            {
+              "label": "Anthropic code review",
+              "url": "https://claude.dev/blog/solving-code-review-at-anthropic"
+            },
+            {
+              "label": "OpenAI skills and the Agents SDK",
+              "url": "https://developers.openai.com/blog/skills-agents-sdk"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "human-llm-interaction.rich-input-beats-typed",
+          "topic": "human-llm-interaction",
+          "claim": "Rich input beats typed prose: screenshots in half of prompts plus dictation, or annotated HTML pages polled back to the agent",
+          "sources": [
+            {
+              "label": "Steinberger",
+              "url": "https://steipete.me/posts/just-talk-to-it"
+            },
+            {
+              "label": "Lavish",
+              "url": "https://github.com/kunchenguid/lavish-axi"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "human-llm-interaction.agent-apps-give-the",
+          "topic": "human-llm-interaction",
+          "claim": "Agent apps give the human a diff-review UI rather than an LLM checking an LLM; Warp says so outright, and Vibe Kanban, Orca, Conductor and claude-squad do the same",
+          "sources": [
+            {
+              "label": "Warp",
+              "url": "https://www.warp.dev/blog/agents-3-full-terminal-use-plan-code-review-integration"
+            },
+            {
+              "label": "dossier Q4",
+              "url": "docs/dossiers/agent-harness-landscape.md#q4-human-llm-interaction-how-intent-is-handed-over"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: a per-commit LLM grader, which is rare."
+        },
+        {
+          "id": "learning-and-org-scale.every-mistake-becomes-a",
+          "topic": "learning-and-org-scale",
+          "claim": "Every mistake becomes a permanent fix: an instruction line, a lint rule or a test",
+          "sources": [
+            {
+              "label": "Hashimoto",
+              "url": "https://mitchellh.com/writing/my-ai-adoption-journey"
+            },
+            {
+              "label": "Factory",
+              "url": "https://factory.com/articles/what-is-a-software-factory-architecture"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: `runs/*/notes.md`, with no path from a note to a rule yet."
+        },
+        {
+          "id": "learning-and-org-scale.rules-need-pruning-too",
+          "topic": "learning-and-org-scale",
+          "claim": "Rules need pruning too, and \"Any incidents are now an eval\"",
+          "sources": [
+            {
+              "label": "Claude Code team",
+              "url": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification"
+            },
+            {
+              "label": "Anthropic code review",
+              "url": "https://claude.dev/blog/solving-code-review-at-anthropic"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "learning-and-org-scale.the-repo-is-the",
+          "topic": "learning-and-org-scale",
+          "claim": "The repo is the memory and stays short: AGENTS.md as a ~100-line table of contents pointing at versioned plans",
+          "sources": [
+            {
+              "label": "OpenAI harness engineering",
+              "url": "https://openai.com/index/harness-engineering/"
+            },
+            {
+              "label": "agents.md",
+              "url": "https://agents.md/"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "learning-and-org-scale.always-loaded-context-beats",
+          "topic": "learning-and-org-scale",
+          "claim": "Always-loaded context beats triggered skills: a skill went uninvoked in 56% of Vercel's eval cases",
+          "sources": [
+            {
+              "label": "HN on Vercel",
+              "url": "https://news.ycombinator.com/item?id=46809708"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: rules that matter belong in CLAUDE.md and AGENTS.md, not only in skills."
+        },
+        {
+          "id": "learning-and-org-scale.instruction-files-are-weak",
+          "topic": "learning-and-org-scale",
+          "claim": "Instruction files are weak levers for taste: CLAUDE.md can't enforce style \"even with fairly aggressive prompting\", a 10 kB one \"isn't learning, it's costuming\", and tinygrad's AGENTS.md is 8 lines",
+          "sources": [
+            {
+              "label": "Worley",
+              "url": "https://www.lesswrong.com/posts/pcFSo5hEzzGTZEXEd"
+            },
+            {
+              "label": "geohot, tiny corp's product",
+              "url": "https://geohot.github.io/blog/jekyll/update/2026/02/15/tiny-corp-product.html"
+            },
+            {
+              "label": "tinygrad AGENTS.md",
+              "url": "https://github.com/tinygrad/tinygrad/blob/master/AGENTS.md"
+            }
+          ],
+          "checked": "2026-11-20",
+          "bp3_diff": "bp3: what must hold goes in a lint (CONSTRAINTS.md), not prose."
+        },
+        {
+          "id": "learning-and-org-scale.memory-is-re-checked",
+          "topic": "learning-and-org-scale",
+          "claim": "Memory is re-checked when read: Copilot's memory cites code and re-verifies it against the current tree",
+          "sources": [
+            {
+              "label": "GitHub",
+              "url": "https://github.blog/ai-and-ml/github-copilot/building-an-agentic-memory-system-for-github-copilot/"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "learning-and-org-scale.at-org-scale-skills",
+          "topic": "learning-and-org-scale",
+          "claim": "At org scale, skills live in one marketplace repo with an owner per plugin and lint CI: \"autonomy for updates, governance for additions\"",
+          "sources": [
+            {
+              "label": "AutoScout24",
+              "url": "https://tech.autoscout24.com/blog/posts/designing-a-coding-agent-skills-marketplace/"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "engineering-canon.brooks-s-law-transfers",
+          "topic": "engineering-canon",
+          "claim": "Brooks's law, transfers: each session is a new hire and handoffs drop context",
+          "sources": [
+            {
+              "label": "MMM",
+              "url": "https://www.informit.com/store/mythical-man-month-essays-on-software-engineering-anniversary-9780201835953"
+            },
+            {
+              "label": "Cognition",
+              "url": "https://cognition.com/blog/dont-build-multi-agents"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: one writer per node."
+        },
+        {
+          "id": "engineering-canon.conceptual-integrity-amplifies-n",
+          "topic": "engineering-canon",
+          "claim": "Conceptual integrity, amplifies: N sessions are N minds",
+          "sources": [
+            {
+              "label": "The Mythical Agent-Month",
+              "url": "https://www.oreilly.com/radar/the-mythical-agent-month/"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: the owner is the architect."
+        },
+        {
+          "id": "engineering-canon.plan-to-throw-one",
+          "topic": "engineering-canon",
+          "claim": "Plan to throw one away, inverts: spikes cost almost nothing, keeping them costs a lot",
+          "sources": [
+            {
+              "label": "Fowler site, Vaccari",
+              "url": "https://www.martinfowler.com/articles/exploring-gen-ai/partner-with-ai-and-throw-away-the-code.html"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: spike nodes that never land."
+        },
+        {
+          "id": "engineering-canon.no-silver-bullet-transfers",
+          "topic": "engineering-canon",
+          "claim": "No Silver Bullet, transfers: models eat accidental complexity; spec and verification remain",
+          "sources": [
+            {
+              "label": "TR86-020",
+              "url": "https://www.cs.unc.edu/techreports/86-020.pdf"
+            },
+            {
+              "label": "METR RCT",
+              "url": "https://metr.org/blog/2025-07-10-early-2025-ai-experienced-os-dev-study/"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "engineering-canon.tdd-transfers-the-test",
+          "topic": "engineering-canon",
+          "claim": "TDD, transfers: the test is the agent's oracle",
+          "sources": [
+            {
+              "label": "Canon TDD",
+              "url": "https://tidyfirst.substack.com/p/canon-tdd"
+            },
+            {
+              "label": "Claude Code best practices",
+              "url": "https://code.claude.com/docs/en/best-practices"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: the test lands before the code."
+        },
+        {
+          "id": "engineering-canon.small-steps-transfers-agents",
+          "topic": "engineering-canon",
+          "claim": "Small steps, transfers: agents leap ahead",
+          "sources": [
+            {
+              "label": "Beck",
+              "url": "https://newsletter.kentbeck.com/p/genie-wants-to-leap"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: one node, one green commit."
+        },
+        {
+          "id": "engineering-canon.yagni-amplifies-building-is",
+          "topic": "engineering-canon",
+          "claim": "YAGNI, amplifies: building is free, carrying it is not",
+          "sources": [
+            {
+              "label": "Fowler",
+              "url": "https://martinfowler.com/bliki/Yagni.html"
+            },
+            {
+              "label": "Beck",
+              "url": "https://newsletter.kentbeck.com/p/augmented-coding-beyond-the-vibes"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: unrequested scope is a finding."
+        },
+        {
+          "id": "engineering-canon.information-hiding-transfers-the",
+          "topic": "engineering-canon",
+          "claim": "Information hiding, transfers: the context window is working memory",
+          "sources": [
+            {
+              "label": "Parnas",
+              "url": "https://dl.acm.org/doi/10.1145/361598.361623"
+            },
+            {
+              "label": "Anthropic context engineering",
+              "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: each interface fits in one prompt."
+        },
+        {
+          "id": "engineering-canon.gall-s-law-amplifies",
+          "topic": "engineering-canon",
+          "claim": "Gall's law, amplifies: no budget forces a small v1 anymore",
+          "sources": [
+            {
+              "label": "Arango",
+              "url": "https://www.jarango.com/2026/06/26/still-holds-galls-law/"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: move to a heavier engine only after the simple one works."
+        },
+        {
+          "id": "engineering-canon.goodhart-s-law-amplifies",
+          "topic": "engineering-canon",
+          "claim": "Goodhart's law, amplifies: agents optimize the check literally",
+          "sources": [
+            {
+              "label": "METR reward hacking",
+              "url": "https://metr.org/blog/2025-06-05-recent-reward-hacking/"
+            },
+            {
+              "label": "ImpossibleBench",
+              "url": "https://arxiv.org/abs/2510.20270"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: authors can't edit the tests that judge them."
+        },
+        {
+          "id": "engineering-canon.chesterton-s-fence-amplifies",
+          "topic": "engineering-canon",
+          "claim": "Chesterton's fence, amplifies: no memory, and deleting is free",
+          "sources": [
+            {
+              "label": "agent-skills",
+              "url": "https://github.com/addyosmani/agent-skills"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: every deletion says why the fence was there."
+        },
+        {
+          "id": "engineering-canon.conway-s-and-hyrum",
+          "topic": "engineering-canon",
+          "claim": "Conway's and Hyrum's laws, transfer and amplify: the harness topology becomes the code topology, and agents read every output field",
+          "sources": [
+            {
+              "label": "dossier Q6 (reasoning only)",
+              "url": "docs/dossiers/agent-harness-landscape.md#q6-the-pre-llm-engineering-canon-filtered"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: one owner per shared tool; version the `bp3 q r` JSON."
+        },
+        {
+          "id": "engineering-canon.hard-caps-transfer-when",
+          "topic": "engineering-canon",
+          "claim": "Hard caps, transfer when they are counted and enforced: tinygrad caps its code lines in CI with a defined counter, backs it with \"No code golf!\", and still moved the cap twice in a month",
+          "sources": [
+            {
+              "label": "tinygrad README",
+              "url": "https://github.com/tinygrad/tinygrad/blob/master/README.md"
+            },
+            {
+              "label": "sz.py",
+              "url": "https://github.com/tinygrad/tinygrad/blob/master/sz.py"
+            }
+          ],
+          "checked": "2026-11-20",
+          "bp3_diff": "Harness: a constraint needs a counting rule, a CI check and a human norm, and changes go through sign-off."
+        },
+        {
+          "id": "engineering-canon.small-batches-and-trunk",
+          "topic": "engineering-canon",
+          "claim": "Small batches and trunk-based work, transfer: owner attention is the scarcest resource",
+          "sources": [
+            {
+              "label": "Google small CLs",
+              "url": "https://google.github.io/eng-practices/review/developer/small-cls.html"
+            },
+            {
+              "label": "DORA",
+              "url": "https://dora.dev/capabilities/working-in-small-batches/"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3 tension: quests land as large merges."
+        },
+        {
+          "id": "engineering-canon.style-guides-transfer-as",
+          "topic": "engineering-canon",
+          "claim": "Style guides, transfer as tooling: prose rules are only advice to a model",
+          "sources": [
+            {
+              "label": "Google style guides",
+              "url": "https://google.github.io/styleguide/"
+            },
+            {
+              "label": "Claude Code best practices",
+              "url": "https://code.claude.com/docs/en/best-practices"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: formatters and lint in `make check`."
+        },
+        {
+          "id": "engineering-canon.dry-amplifies-agents-clone",
+          "topic": "engineering-canon",
+          "claim": "DRY, amplifies: agents clone code without knowing it, \"4x more code cloning\"",
+          "sources": [
+            {
+              "label": "GitClear (vendor)",
+              "url": "https://www.gitclear.com/ai_assistant_code_quality_2025_research"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: DRY the knowledge (plans, schemas), not every line."
+        },
+        {
+          "id": "engineering-canon.code-review-s-main",
+          "topic": "engineering-canon",
+          "claim": "Code review's main value was shared understanding, which inverts: a stateless grader learns nothing",
+          "sources": [
+            {
+              "label": "Bacchelli & Bird",
+              "url": "https://2013.icse-conferences.org/content/expectations-outcomes-and-challenges-modern-code-review.html"
+            },
+            {
+              "label": "Claude Code best practices",
+              "url": "https://code.claude.com/docs/en/best-practices"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "Harness: the grader checks defects and spec; notes carry the knowledge."
+        },
+        {
+          "id": "review-loops.models-self-correct-poorly",
+          "topic": "review-loops",
+          "claim": "Models self-correct poorly without outside feedback",
+          "sources": [
+            {
+              "label": "Huang et al.",
+              "url": "https://arxiv.org/abs/2310.01798"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "review-loops.judges-favor-their-own",
+          "topic": "review-loops",
+          "claim": "Judges favor their own outputs, so the worker and the judge are separate",
+          "sources": [
+            {
+              "label": "Panickssery et al.",
+              "url": "https://arxiv.org/abs/2404.13076"
+            },
+            {
+              "label": "Anthropic harness design",
+              "url": "https://www.anthropic.com/engineering/harness-design-long-running-apps"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: a fresh grader per commit."
+        },
+        {
+          "id": "review-loops.a-verifier-that-can",
+          "topic": "review-loops",
+          "claim": "A verifier that can run code catches most known high-severity bugs for a fraction of the tokens, and the same base model is fine",
+          "sources": [
+            {
+              "label": "OpenAI scaling code verification",
+              "url": "https://alignment.openai.com/scaling-code-verification/"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "review-loops.a-reviewer-asked-to",
+          "topic": "review-loops",
+          "claim": "A reviewer asked to find problems \"will always find something\"; report only gaps that affect correctness",
+          "sources": [
+            {
+              "label": "Claude Code best practices",
+              "url": "https://code.claude.com/docs/en/best-practices"
+            },
+            {
+              "label": "Google review standard",
+              "url": "https://google.github.io/eng-practices/review/reviewer/standard.html"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "review-loops.deterministic-checks-beat-model",
+          "topic": "review-loops",
+          "claim": "Deterministic checks beat model judgment: \"Test don't review\"",
+          "sources": [
+            {
+              "label": "HN",
+              "url": "https://news.ycombinator.com/item?id=50529612"
+            },
+            {
+              "label": "HN",
+              "url": "https://news.ycombinator.com/item?id=50538303"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "review-loops.agents-delete-or-edit",
+          "topic": "review-loops",
+          "claim": "Agents delete or edit failing tests to go green, so tests get locked",
+          "sources": [
+            {
+              "label": "ImpossibleBench",
+              "url": "https://arxiv.org/abs/2510.20270"
+            },
+            {
+              "label": "Anthropic long-running harnesses",
+              "url": "https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "review-loops.an-approval-covers-one",
+          "topic": "review-loops",
+          "claim": "\"An approval covers one specific commit\", and after three rounds the reviewer asks the author to reconsider the approach",
+          "sources": [
+            {
+              "label": "Anthropic code review",
+              "url": "https://claude.dev/blog/solving-code-review-at-anthropic"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: the same binding (`E_COMMIT_MISMATCH`), a looser cap (`max_cycles: 10` since 2026-11-21, was 3), and every round is a full re-grade."
+        },
+        {
+          "id": "review-loops.later-rounds-review-only",
+          "topic": "review-loops",
+          "claim": "Later rounds review only the new diff and never repeat a finding; one PR without that ran \"more than fifty rounds of review and fixes overnight\"",
+          "sources": [
+            {
+              "label": "Anthropic code review",
+              "url": "https://claude.dev/blog/solving-code-review-at-anthropic"
+            }
+          ],
+          "checked": "2026-11-19",
+          "bp3_diff": "bp3: not yet (fast-grader quest, on hold)."
+        },
+        {
+          "id": "review-loops.if-a-change-can",
+          "topic": "review-loops",
+          "claim": "\"If a change can modify the check that judges it, the check is broken\"; tinygrad does it for real, running master's line counter on PR code that is \"never executed\"",
+          "sources": [
+            {
+              "label": "Claude Code team",
+              "url": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification"
+            },
+            {
+              "label": "tinygrad szdiff.yml",
+              "url": "https://github.com/tinygrad/tinygrad/blob/master/.github/workflows/szdiff.yml"
+            }
+          ],
+          "checked": "2026-11-20",
+          "bp3_diff": "bp3: not enforced."
+        },
+        {
+          "id": "review-loops.hide-the-scorer-and",
+          "topic": "review-loops",
+          "claim": "Hide the scorer, and don't count on asking: reward hacking was over 43x more common where the scoring function was visible, and \"Please do not cheat\" left it at 80%",
+          "sources": [
+            {
+              "label": "METR crosspost",
+              "url": "https://www.lesswrong.com/posts/Zu4ai9GFpwezyfB2K"
+            },
+            {
+              "label": "METR reward hacking",
+              "url": "https://metr.org/blog/2025-06-05-recent-reward-hacking/"
+            }
+          ],
+          "checked": "2026-11-20"
+        },
+        {
+          "id": "review-loops.agents-fake-green-by",
+          "topic": "review-loops",
+          "claim": "Agents fake green by changing what gets tested: a `sys.exit(0)` past the harness, rewriting the buggy code under test, commenting out the failing test",
+          "sources": [
+            {
+              "label": "evhub, AF",
+              "url": "https://www.lesswrong.com/posts/fJtELFKddJPfAxwKS"
+            },
+            {
+              "label": "Quinn",
+              "url": "https://www.lesswrong.com/posts/rhAPh3YzhPoBNpgHg"
+            },
+            {
+              "label": "geohot, The Eternal Sloptember",
+              "url": "https://geohot.github.io/blog/jekyll/update/2026/05/24/the-eternal-sloptember.html"
+            }
+          ],
+          "checked": "2026-11-20"
+        },
+        {
+          "id": "review-loops.labs-watch-actions-not",
+          "topic": "review-loops",
+          "claim": "Labs watch actions, not only the final diff: OpenAI monitors 99.9% of internal coding traffic, and resampling plus a trusted monitor cut attack success from 58% to 7%",
+          "sources": [
+            {
+              "label": "Williams link post",
+              "url": "https://www.lesswrong.com/posts/syB2r2X4E7nmw58co"
+            },
+            {
+              "label": "Ctrl-Z, AF",
+              "url": "https://www.lesswrong.com/posts/LPHMMMZFAWog6ty5x"
+            }
+          ],
+          "checked": "2026-11-20"
+        },
+        {
+          "id": "review-loops.reviewers-aren-t-told",
+          "topic": "review-loops",
+          "claim": "Reviewers aren't told who wrote the code, \"because that can bias it\"",
+          "sources": [
+            {
+              "label": "Worley",
+              "url": "https://www.lesswrong.com/posts/pcFSo5hEzzGTZEXEd"
+            },
+            {
+              "label": "Panickssery et al.",
+              "url": "https://arxiv.org/abs/2404.13076"
+            }
+          ],
+          "checked": "2026-11-20",
+          "bp3_diff": "bp3: the grader's brief leaves out the author's rationale."
+        },
+        {
+          "id": "review-loops.experienced-skeptics-still-read",
+          "topic": "review-loops",
+          "claim": "Experienced skeptics still read every line: after six months of agent-written tinygrad, geohot \"could have done it better and faster manually\", and Worley won't let agents open PRs alone",
+          "sources": [
+            {
+              "label": "geohot, The Eternal Sloptember",
+              "url": "https://geohot.github.io/blog/jekyll/update/2026/05/24/the-eternal-sloptember.html"
+            },
+            {
+              "label": "Worley",
+              "url": "https://www.lesswrong.com/posts/pcFSo5hEzzGTZEXEd"
+            }
+          ],
+          "checked": "2026-11-20"
+        },
+        {
+          "id": "review-loops.evidence-not-done-every",
+          "topic": "review-loops",
+          "claim": "Evidence, not \"done\": every commit is stamped with how it was verified, even \"none\", and proof is attached to the PR before review",
+          "sources": [
+            {
+              "label": "Claude Code team",
+              "url": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification"
+            },
+            {
+              "label": "Lopopolo",
+              "url": "https://hyperbo.la/w/production-function-changed/"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "review-loops.rework-is-a-full",
+          "topic": "review-loops",
+          "claim": "Rework is \"a full approach reset, not incremental patching\"",
+          "sources": [
+            {
+              "label": "Symphony WORKFLOW.md",
+              "url": "https://github.com/openai/symphony/blob/main/elixir/WORKFLOW.md"
+            }
+          ],
+          "checked": "2026-11-19"
+        },
+        {
+          "id": "review-loops.flaky-tests-train-the",
+          "topic": "review-loops",
+          "claim": "Flaky tests \"train the agent to run them again rather than fixing the failing code\"",
+          "sources": [
+            {
+              "label": "Claude Code team",
+              "url": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification"
+            }
           ],
           "checked": "2026-11-19"
         }
@@ -480,33 +1475,33 @@
       "lessons": [
         {
           "date": "2026-11-18",
-          "lesson": "make check took 170.40s because every test launched bp3 against a temp git repo; there was no unit layer. Measure before you plan.",
-          "record": "docs/quests/2026-11-18-test-pyramid/QUEST.md (Context)"
+          "lesson": "`make check` took 170.40s because every test launched bp3 against a temp git repo; there was no unit layer. Measure before you plan.",
+          "record": "`docs/quests/2026-11-18-test-pyramid/QUEST.md` (Context)"
         },
         {
           "date": "2026-11-18",
           "lesson": "A check that cannot fail certifies nothing: vacuous assertions passed with a dead pid.",
-          "record": "docs/quests/2026-11-18-test-pyramid/QUEST.md (red-chair findings)"
+          "record": "`docs/quests/2026-11-18-test-pyramid/QUEST.md` (red-chair findings)"
         },
         {
           "date": "2026-11-19",
-          "lesson": "tier.1's runner was bash 3.2 plus perl one-liners that nobody signed off on. It took six grading rounds on signal edge cases and was rewritten in OCaml (d6a711f). Write the stack down and lint it.",
-          "record": "docs/quests/2026-11-19-constraints-context/ICEBOX.md"
+          "lesson": "tier.1's runner was bash 3.2 plus perl one-liners that nobody signed off on. It took six grading rounds on signal edge cases and was rewritten in OCaml (d6a711f) after \"why can't we use ocaml for this?\". Write the stack down and lint it.",
+          "record": "`docs/quests/2026-11-19-constraints-context/ICEBOX.md`"
         },
         {
           "date": "2026-11-19",
-          "lesson": "A census by file extension misses languages hiding in heredocs and -e strings: python and perl did not show up.",
-          "record": "docs/quests/2026-11-19-constraints-context/ICEBOX.md"
+          "lesson": "A census by file extension misses languages hiding in heredocs and `-e` strings: python and perl did not show up.",
+          "record": "`docs/quests/2026-11-19-constraints-context/ICEBOX.md`"
         },
         {
           "date": "2026-11-19",
-          "lesson": "Grades were the slow loop, not gates: 25 grades, median about 11 min at 78k-198k tokens each, 16 of them re-grades, while make check ran in seconds.",
-          "record": "docs/quests/2026-11-19-fast-grader/QUEST.md (Context)"
+          "lesson": "Grades were the slow loop, not gates: 25 grades, median about 11 min at 78k-198k tokens each, 16 of them re-grades, while `make check` ran in seconds.",
+          "record": "`docs/quests/2026-11-19-fast-grader/QUEST.md` (Context)"
         },
         {
           "date": "2026-11-19",
-          "lesson": "Check the field before calling bp3 unique: 'nobody binds a verdict to a commit or caps rounds' was wrong, because Anthropic does both.",
-          "record": "docs/dossiers/agent-harness-landscape.md (Review loops)"
+          "lesson": "Check the field before calling bp3 unique: \"nobody binds a verdict to a commit or caps rounds\" was wrong, because Anthropic does both.",
+          "record": "`docs/dossiers/agent-harness-landscape.md` (Review loops)"
         }
       ]
     }
