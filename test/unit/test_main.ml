@@ -36,13 +36,14 @@ let case_split_flags_returns_every_positional_in_order_when_no_flag_follows _ =
 
 let case_parse_flags_stores_each_flag_in_its_own_field _ =
   let fl = Cli.parse_flags [ "--reason"; "r"; "--commit"; "c"; "--verdict"; "ship"; "--target"; "t"; "--type"; "spike";
-                             "--kind"; "human-gate"; "--allow-protected"; "--file"; "quest.json"; "--scaffold";
+                             "--kind"; "human-gate"; "--allow-protected"; "--file"; "quest.json"; "--scaffold"; "--fast";
                              "--max-iterations"; "3"; "--outcome"; "inconclusive"; "--note"; "run 1";
                              "--depends-on"; "a,b"; "--format"; "tree"; "--verify-verdict"; "pass"; "--mechanical" ] in
   assert_equal (Some "r") fl.Cli.reason; assert_equal (Some "c") fl.Cli.commit;
   assert_equal (Some "ship") fl.Cli.verdict; assert_equal (Some "t") fl.Cli.target;
   assert_equal (Some "spike") fl.Cli.typ; assert_equal (Some "human-gate") fl.Cli.kind;
   assert_equal (Some "quest.json") fl.Cli.file; assert_bool "scaffold" fl.Cli.scaffold;
+  assert_bool "fast" fl.Cli.fast;
   assert_equal (Some 3) fl.Cli.max_iterations;
   assert_equal (Some "inconclusive") fl.Cli.outcome;
   assert_equal (Some "run 1") fl.Cli.note;
@@ -66,6 +67,7 @@ let case_parse_flags_names_what_is_wrong_in_each_refusal _ =
       ([ "--mechanical"; "--mechanical" ], "duplicate flag --mechanical");
       ([ "--allow-protected"; "--allow-protected" ], "duplicate flag --allow-protected");
       ([ "--scaffold"; "--scaffold" ], "duplicate flag --scaffold");
+      ([ "--fast"; "--fast" ], "duplicate flag --fast");
       ([ "--max-iterations"; "0" ], "--max-iterations must be a positive integer");
       ([ "--max-iterations"; "abc" ], "--max-iterations must be a positive integer");
       ([ "--max-iterations"; "2"; "--max-iterations"; "3" ], "duplicate flag --max-iterations");
@@ -84,7 +86,8 @@ let case_parse_flags_refuses_each_bad_form_with_E_USAGE _ =
       assert_equal ~msg:(String.concat " " args) ~printer:Fun.id "E_USAGE" (code (fun () -> Cli.parse_flags args)))
     [ [ "--reason" ]; [ "--reason"; "a"; "--reason"; "b" ]; [ "--bogus"; "x" ]; [ "--reason=a" ];
       [ "stray" ]; [ "--mode"; "self" ]; [ "--mode=self" ]; [ "--format"; "yaml" ];
-      [ "--format"; "json"; "--format"; "json" ]; [ "--mechanical"; "--mechanical" ] ]
+      [ "--format"; "json"; "--format"; "json" ]; [ "--mechanical"; "--mechanical" ];
+      [ "--fast"; "--fast" ] ]
 
 let case_parse_dep_list_trims_names_and_drops_blanks _ =
   assert_equal [ "a"; "node-1" ] (Cli.parse_dep_list (Some " a ,, node-1 ,"));

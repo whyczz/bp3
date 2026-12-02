@@ -28,7 +28,7 @@ General coding in this repo does not need this skill.
    to decide anything.
 2. Start a quest with `./bin/bp3 q c <quest> --type <goal_type>`,
    then each node with
-   `./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate]`
+   `./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate|human-actor]`
    (`explore` nodes require `--target "<goal>"` and accept
    `--max-iterations <n>`), **or** initialize the whole quest and all
    nodes atomically from a declarative schema-v1 `quest.json` with
@@ -84,6 +84,11 @@ General coding in this repo does not need this skill.
      `--kind human-gate` nodes (surfaced in `bp3 warden`
      `planned_gates`, `0` `human_steer`); reserve `e block` strictly
      for unplanned mid-node blockers (`Major human_steer`).
+   - `human-actor`: `e approve --reason "<why>"` lands with no commit
+     strictly under `BP3_DECIDER=human` (refuses
+     `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`; counted in
+     `bp3 warden` `planned_gates` with `0` `human_steer`) for
+     irreducible physical, hardware, AV, secret, or money actions.
    `resume` is strictly human-only (`BP3_DECIDER=human`), and
    `delete` (`./bin/bp3 q <quest> d <node>`) is the owner's
    call (the engine requires a human only to delete a blocked
@@ -128,6 +133,12 @@ General coding in this repo does not need this skill.
      local `quest/<slug>` branches (skipping dirty desks).
    - Sweep leftover desks/branches anytime with
      `./bin/bp3 harness desk prune [--dry-run]`.
+   - Map promotion: `BP3_DECIDER=human ./bin/bp3 release --map <slug> [--partial]`
+     atomically CAS-merges `map/<slug>` onto `master`, rolls up max semver
+     bump across promoted `landed_in_map` quests, rewrites promoted
+     `QUEST.md`s (and `map.json` on full release) to `landed`, appends
+     ledger `promote` edges, tags, and deletes `map/<slug>` desk & branch
+     (`--partial` keeps `map/<slug>` and `map.json` `active`).
    - Small bugfix release (no quest): `BP3_DECIDER=human ./bin/bp3
      release --commit <sha>` (defaults to `--bump patch`).
    - In self mode, tagged releases refresh `$PREFIX` (`share/bp3/RELEASE`)
@@ -149,6 +160,14 @@ General coding in this repo does not need this skill.
     - `./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss` — cross-repo
       ticket queue (`./bin/bp3 ticket list --to bp3` checks incoming tickets from
       host repos; host repos file via `bp3 ticket add --to bp3 ...`).
+11. Multi-quest maps (`docs/maps/<slug>/map.json`, read-only CLI):
+    - `./bin/bp3 map list|ls [--format json|table]` — list all repo maps.
+    - `./bin/bp3 map r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]` —
+      auto-selects the sole `"active"` map, validates cycles/deps/same-wave
+      `owns` overlaps (`overlap_files`), and computes the Wave 1 launch plan.
+    - `./bin/bp3 harness desk prepare --map <slug> [--base <ref>]`,
+      `--quest <q> --base map/<slug>`, and `release --map <slug> [--force]` —
+      stage multi-wave work on `map/<slug>` without touching `master`.
 
 ## Rules
 

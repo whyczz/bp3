@@ -124,7 +124,7 @@ None during build — all three design decisions were locked by the owner on 202
 
 | Node | Kind | Lane | Intent | Depends on | Record |
 |---|---|---|---|---|---|
-| `core.1 - scratchpad-store` | `code` | `standard` | Build pure `Scratchpad` codec/fold/render (`src/quest/scratchpad.ml`), `Unix.lockf` store (`src/quest/scratchpad_io.ml`), and unit/QCheck2 tests. | none | [NODE.md](nodes/node-core-1-scratchpad-store/NODE.md) |
+| `core.1 - scratchpad-store` | `code` | `standard` | Build pure `Scratchpad` codec/fold/render (`src/quest/scratchpad.ml`), `Unix.lockf` store (`src/quest/scratchpad_io.ml`), and unit/QCheck2 tests. | none | [NODE.md](nodes/node-core-1-scratchpad-store-and-constraints/NODE.md) |
 
 ### Milestone: cli
 

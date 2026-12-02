@@ -382,26 +382,31 @@ let plug_post_land_bugfix ev =
                  summary = Printf.sprintf "%d non-status fix commit(s) after final node_fin (e.g. %s: %s)"
                              n sha first.plc_subject }) ev.ev_quests
 
-(* Intentional owner gates: approved --kind human-gate nodes surfaced cleanly
-   without inflating human_steer defects (warden-planned-gates gate.1). *)
+let is_planned_gate_kind = function
+  | "human-gate" | "human-actor" -> true
+  | _ -> false
+
+(* Intentional owner gates: approved --kind human-gate and human-actor nodes
+   surfaced cleanly without inflating human_steer defects (warden-planned-gates
+   gate.1, quest-maps map.0). *)
 let planned_gates_of ev =
   List.concat_map (fun qe ->
       List.concat_map (fun ne ->
-          if ne.ne_kind <> "human-gate" then []
+          if not (is_planned_gate_kind ne.ne_kind) then []
           else
             List.filter_map (fun e ->
                 if not e.le_refused && e.le_edge = "approve" && e.le_to = "landed" then
                   Some { pg_quest = qe.qe_quest; pg_node = ne.ne_node;
-                         pg_kind = "human-gate"; pg_cycle = e.le_cycle;
+                         pg_kind = ne.ne_kind; pg_cycle = e.le_cycle;
                          pg_reason = e.le_reason }
                 else None) ne.ne_entries) qe.qe_nodes) ev.ev_quests
 
 (* Layer-1 side of human_steer: explicit block edges / blocked escalations
-   on non-human-gate nodes. *)
+   on non-planned-gate nodes. *)
 let plug_human_steer_block ev =
   List.concat_map (fun qe ->
       List.concat_map (fun ne ->
-          if ne.ne_kind = "human-gate" then []
+          if is_planned_gate_kind ne.ne_kind then []
           else
             List.filter_map (fun e ->
                 if not e.le_refused && (e.le_edge = "block" || e.le_to = "blocked") then
@@ -546,11 +551,11 @@ let plug_context_bloat ev =
       Hashtbl.fold (fun _ (_, f) acc -> f :: acc) best_by_run []) ev.ev_quests
 
 (* 12. human_steer (Layer 2 session side): > 0 mid-node USER_INPUT inside
-   author window on non-human-gate nodes. *)
+   author window on non-planned-gate nodes. *)
 let plug_human_steer_session ev =
   List.concat_map (fun qe ->
       let is_human_gate node =
-        List.exists (fun ne -> ne.ne_node = node && ne.ne_kind = "human-gate") qe.qe_nodes in
+        List.exists (fun ne -> ne.ne_node = node && is_planned_gate_kind ne.ne_kind) qe.qe_nodes in
       List.filter_map (fun (tr : Tx.joined_trace) ->
           if tr.jt_role <> "author" || is_human_gate tr.jt_node then None
           else match tr.jt_user_steps with

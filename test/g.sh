@@ -709,6 +709,17 @@ out=$(BP3_DECIDER=human-approved-llm-yolo q kinds-demo n kg2 e approve --reason 
 echo "$out" | jq -e '.ok == true and .kind == "human-gate" and .state == "landed" and .fin == "node_fin" and .decider == "human-approved-llm-yolo"' >/dev/null || fail "yolo approve: $out"
 out=$(q r kinds-demo)
 echo "$out" | jq -e '.yolo_approvals == [{"node":"kg2","decider":"human-approved-llm-yolo","reason":"chose B: lower risk, reversible"}]' >/dev/null || fail "yolo_approvals rollup: $out"
+# Human-actor (quest-maps map.0): handoff illegal, bare & yolo approve refuse E_HUMAN_REQUIRED, BP3_DECIDER=human succeeds:
+out=$(q kinds-demo c ka1 --kind human-actor --depends-on kd)
+echo "$out" | jq -e '.kind == "human-actor" and .legal_edges == ["approve","block","delete"]' >/dev/null || fail "human-actor kind: $out"
+if out=$(q kinds-demo n ka1 e handoff --commit "$DIR_SHA" --reason "wrong edge" 2>&1); then fail "handoff on human-actor accepted"; fi
+echo "$out" | jq -e '.error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "handoff on human-actor code: $out"
+if out=$(q kinds-demo n ka1 e approve --reason "agent try" 2>&1); then fail "bare approve on human-actor accepted"; fi
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "bare approve on human-actor code: $out"
+if out=$(BP3_DECIDER=human-approved-llm-yolo q kinds-demo n ka1 e approve --reason "yolo try" 2>&1); then fail "yolo approve on human-actor accepted"; fi
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED" and .error.facts.kind == "human-actor"' >/dev/null || fail "yolo approve on human-actor code: $out"
+out=$(BP3_DECIDER=human q kinds-demo n ka1 e approve --reason "owner ran AV command")
+echo "$out" | jq -e '.ok == true and .kind == "human-actor" and .state == "landed" and .fin == "node_fin" and .decider == "human" and .commit == null' >/dev/null || fail "human-actor approve: $out"
 # Strictly scoped: resume on blocked node rejects BP3_DECIDER=human-approved-llm-yolo!
 q kinds-demo c kblk >/dev/null
 q kinds-demo n kblk e block --reason "stuck" >/dev/null
@@ -951,6 +962,50 @@ out=$(q r demo) || fail "major-ahead rollup read: $out"
 echo "$out" | jq -e '.warnings | index("W_VERSION_AHEAD") != null' >/dev/null || fail "major-ahead rollup warning: $out"
 out=$(q demo n parser-fix r) || fail "major-ahead node read: $out"
 
+# --- fast-statusline read.1: --fast O(quest) read, created_at, skip changes + version_ahead, E_USAGE on writes ---
+chg_first_ts=$(git show refs/heads/bp3/quest/chg:docs/quests/chg/ledger.jsonl | head -n 1 | jq -r '.ts')
+[ -n "$chg_first_ts" ] || fail "chg ledger missing first ts"
+chg_node=$(q r chg | jq -r '.nodes[0].node')
+out_full=$(q r chg) || fail "default q r chg: $out_full"
+echo "$out_full" | jq -e --arg ts "$chg_first_ts" \
+  '.ok == true and .created_at == $ts and (.nodes[0].changes != null) and ((.warnings // []) | index("W_VERSION_AHEAD") != null)' >/dev/null \
+  || fail "default q r chg expected created_at, changes, and W_VERSION_AHEAD: $out_full"
+out_fast=$(q r chg --fast) || fail "q r chg --fast: $out_fast"
+echo "$out_fast" | jq -e --arg ts "$chg_first_ts" \
+  '.ok == true and .quest == "chg" and .created_at == $ts and (.nodes | length > 0) and (.nodes | all(.changes == null)) and (((.warnings // []) | index("W_VERSION_AHEAD")) == null)' >/dev/null \
+  || fail "q r chg --fast contract failed: $out_fast"
+out_fast2=$(q chg r --fast) || fail "q chg r --fast: $out_fast2"
+echo "$out_fast2" | jq -e --arg ts "$chg_first_ts" \
+  '.ok == true and .quest == "chg" and .created_at == $ts and (.nodes | all(.changes == null)) and (((.warnings // []) | index("W_VERSION_AHEAD")) == null)' >/dev/null \
+  || fail "q chg r --fast contract failed: $out_fast2"
+out_node_fast=$(q chg n "$chg_node" r --fast) || fail "q chg n <node> r --fast: $out_node_fast"
+echo "$out_node_fast" | jq -e '.ok == true and .changes == null and (((.warnings // []) | index("W_VERSION_AHEAD")) == null)' >/dev/null \
+  || fail "q chg n <node> r --fast contract failed: $out_node_fast"
+out_node_fast2=$(q chg r "$chg_node" --fast) || fail "q chg r <node> --fast: $out_node_fast2"
+echo "$out_node_fast2" | jq -e '.ok == true and .changes == null and (((.warnings // []) | index("W_VERSION_AHEAD")) == null)' >/dev/null \
+  || fail "q chg r <node> --fast contract failed: $out_node_fast2"
+out_all_fast=$(q r --fast) || fail "q r --fast: $out_all_fast"
+echo "$out_all_fast" | jq -e '.ok == true and (((.warnings // []) | index("W_VERSION_AHEAD")) == null) and ([.quests[].nodes[].changes] | all(. == null))' >/dev/null \
+  || fail "q r --fast contract failed: $out_all_fast"
+out_ice_full=$(q icebox r) || fail "q icebox r: $out_ice_full"
+echo "$out_ice_full" | jq -e '.ok == true and ((.warnings // []) | index("W_VERSION_AHEAD") != null)' >/dev/null \
+  || fail "default q icebox r expected W_VERSION_AHEAD: $out_ice_full"
+out_ice_fast=$(q icebox r --fast) || fail "q icebox r --fast: $out_ice_fast"
+echo "$out_ice_fast" | jq -e '.ok == true and (((.warnings // []) | index("W_VERSION_AHEAD")) == null)' >/dev/null \
+  || fail "q icebox r --fast expected no W_VERSION_AHEAD: $out_ice_fast"
+refuse_fast_write() {
+  local label=$1 out rc=0; shift
+  out=$(q "$@" 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "--fast on $label expected exit 2, got $rc: $out"
+  echo "$out" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "--fast on $label expected E_USAGE: $out"
+}
+refuse_fast_write "quest c" c fast-bad --fast
+refuse_fast_write "quest d" d chg --reason x --fast
+refuse_fast_write "node c" chg c fast-n --fast
+refuse_fast_write "node d" chg d "$chg_node" --reason x --fast
+refuse_fast_write "node dep" chg dep "$chg_node" --depends-on "" --reason x --fast
+refuse_fast_write "node e" chg n "$chg_node" e block --reason x --fast
+
 # --- help: -h/--help at every door, stdout, exit 0, no state read ---
 out=$(q -h) || fail "q -h exit"
 echo "$out" | grep -q "bp3 q c|r|d" || fail "q -h doors: $out"
@@ -958,9 +1013,10 @@ echo "$out" | grep -q "icebox" || fail "q -h icebox: $out"
 out=$(q --help) || fail "q --help exit"
 echo "$out" | grep -q "quest door" || fail "q --help text: $out"
 out=$(q c -h) || fail "quest door -h exit"
-for w in --type --depends-on --format --reason; do echo "$out" | grep -q -- "$w" || fail "quest door help missing $w: $out"; done
+for w in --type --depends-on --format --reason --fast; do echo "$out" | grep -q -- "$w" || fail "quest door help missing $w: $out"; done
 out=$(q demo -h) || fail "node door -h exit"
 echo "$out" | grep -q "node door" || fail "node door help: $out"
+echo "$out" | grep -q -- "--fast" || fail "node door help missing --fast: $out"
 out=$(q demo u -h) || fail "update -h exit"
 for w in handoff grade land block resume --verdict --commit --reason --target; do echo "$out" | grep -qw -- "$w" || fail "update help missing $w: $out"; done
 out=$(q icebox -h) || fail "icebox -h exit"

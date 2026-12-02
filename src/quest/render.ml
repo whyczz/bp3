@@ -52,7 +52,28 @@ let explore_json s =
     ("outcome", (match s.explore_outcome with Some o -> json_str o | None -> `Null));
   ]
 
-let node_json _q e s deps (t : timing) =
+let first_ts_of_text text =
+  let rec loop = function
+    | [] -> None
+    | raw :: rest ->
+        let line = String.trim raw in
+        if line = "" then loop rest
+        else
+          (try
+             match Yojson.Safe.from_string line with
+             | `Assoc fs ->
+                 (match List.assoc_opt "ts" fs with
+                  | Some (`String s) when s <> "" -> Some s
+                  | _ -> None)
+             | _ -> None
+           with _ -> None) in
+  loop (String.split_on_char '\n' text)
+
+let node_json ?(include_changes = true) _q e s deps (t : timing) =
+  let changes =
+    if include_changes then
+      (match commit_changes s.last_commit with Some xs -> `List xs | None -> `Null)
+    else `Null in
   let base = [
     ("node", json_str e); ("kind", json_str (node_kind_to_string s.node_kind));
     ("state", json_str s.st); ("fin", node_fin s); ("cycle", `Int s.cycle);
@@ -71,24 +92,24 @@ let node_json _q e s deps (t : timing) =
        ("reason", json_str s.blocked_reason);
        ("checkpoint", (match s.blocked_checkpoint with Some c -> json_str c | None -> `Null));
        ("since", json_str s.blocked_since)] else `Null));
-    ("changes", (match commit_changes s.last_commit with
-       | Some xs -> `List xs | None -> `Null)); (* null = unsure *)
+    ("changes", changes); (* null = unsure or skipped under --fast *)
   ] in
   let fields =
     if s.node_kind = Explore then base @ [("explore", explore_json s)]
     else base in
   `Assoc fields
 
-let node_verdict quest e s deps t =
-  match node_json quest e s deps t with
+let node_verdict ?(include_changes = true) quest e s deps t =
+  match node_json ~include_changes quest e s deps t with
   | `Assoc fs -> `Assoc (("ok", `Bool true) :: ("quest", json_str quest) :: fs)
   | other -> other
 
-let quest_view q =
+let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =
   match fold_quest q with
   | None -> not_found "quest" q
-  | Some (_, qs, _qt, _deps, _) ->
-      let nodes = list_nodes q in
+  | Some (_, qs, _qt, _deps, qtext) ->
+      let created_at = first_ts_of_text qtext in
+      let nodes = if scoped_nodes then list_nodes_direct q else list_nodes q in
       let node_infos = List.map (fun e ->
         match ledger_read (node_branch q e) (node_ledger_path q e) (legacy_node_ledger_paths q e) with
         | Some (_, text, _) ->
@@ -126,7 +147,8 @@ let quest_view q =
       let fin = if rollup = "landed" then `String "goal_fin" else `Null in
       (`Assoc [
         ("quest", json_str q); ("state", json_str qs.st);
-        ("nodes", `List (List.map (fun (e, s, deps, t) -> node_json q e s deps t) node_infos));
+        ("created_at", (match created_at with Some ts -> json_str ts | None -> `Null));
+        ("nodes", `List (List.map (fun (e, s, deps, t) -> node_json ~include_changes q e s deps t) node_infos));
         ("ready_set_waves", `List (List.map (fun w -> `List (List.map json_str w)) waves));
         ("ready", `List (List.map json_str ready));
         ("starved", `List (List.map (fun (b, ids) ->
@@ -474,11 +496,12 @@ let merge_warnings ~version_ahead_active v =
                    @ [("warnings", `List merged)])
   | _ -> v
 
-let print_verdict ~fmt v =
+let print_verdict ~fmt ?(skip_version_check = false) v =
   let v = stamp_run_id v in
   (* Warnings merge once, in order: the verdict's own (string or structured
      object), then Node 5's version warning. No warnings keeps the field absent. *)
-  let v = merge_warnings ~version_ahead_active:(version_ahead () <> None) v in
+  let version_ahead_active = if skip_version_check then false else version_ahead () <> None in
+  let v = merge_warnings ~version_ahead_active v in
   match fmt, v with
   | "tree", `Assoc fields when List.mem_assoc "nodes" fields ->
       render_tree fields

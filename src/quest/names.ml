@@ -16,11 +16,12 @@ let door_release = "release"
 let door_db = "db"
 let door_repo = "repo"
 let door_ticket = "ticket"
+let door_map = "map"
 
 let all_doors =
   [ door_q; door_g_legacy; door_harness; door_worktree; door_config;
     door_init_repo; door_hooks; door_icebox; door_warden; door_release;
-    door_db; door_repo; door_ticket ]
+    door_db; door_repo; door_ticket; door_map ]
 
 (* ---------- verbs ---------- *)
 let verb_c = "c"
@@ -47,13 +48,14 @@ let verb_land = "land"
 let verb_prune = "prune"
 let verb_human_log = "human-log"
 let verb_query = "query"
+let verb_wave = "wave"
 
 let all_verbs =
   [ verb_c; verb_create; verb_r; verb_read; verb_u; verb_update;
     verb_d; verb_delete; verb_dep; verb_diagram; verb_metrics;
     verb_brief; verb_desk; verb_derive; verb_inspect; verb_remove;
     verb_prepare; verb_check; verb_exit; verb_list; verb_land; verb_prune;
-    verb_human_log; verb_query ]
+    verb_human_log; verb_query; verb_wave ]
 
 (* ---------- edges ---------- *)
 let edge_handoff = "handoff"
@@ -133,6 +135,8 @@ let e_bump_missing = "E_BUMP_MISSING"
 let e_merge_conflict = "E_MERGE_CONFLICT"
 let e_verify_failed = "E_VERIFY_FAILED"
 let e_invalid_config = "E_INVALID_CONFIG"
+let e_ambiguous_map = "E_AMBIGUOUS_MAP"
+let e_map_incomplete = "E_MAP_INCOMPLETE"
 
 (* ---------- warning codes ---------- *)
 let w_no_repo_config = "W_NO_REPO_CONFIG"

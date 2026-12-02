@@ -407,12 +407,19 @@ let case_human_gate_clean_and_planned_gates _ =
   assert_equal ~printer:Fun.id "AV signed off" (List.hd j_pgs |> member "reason" |> to_string);
   let tbl1 = Warden.to_table ev fs in
   assert_bool "singular planned gate suffix" (Tx.contains tbl1 "(1 planned gate)");
-  let gate_n2 = clean_node ~node:"smoke-gate" ~kind:"human-gate" ~samples:[] ~entries:[
+  let gate_n2 = clean_node ~node:"smoke-gate" ~kind:"human-actor" ~samples:[] ~entries:[
       entry ~to_:"todo" "create";
-      entry ~cycle:1 ~to_:"landed" ~reason:"12h smoke green" "approve";
+      entry ~cycle:1 ~to_:"blocked" ~reason:"waiting for AV" "block";
+      entry ~cycle:1 ~to_:"landed" ~reason:"AV command approved" "approve";
     ] () in
-  let ev2 = mk_ev [ mk_quest ~nodes:[ gate_n; gate_n2 ] () ] in
-  let tbl2 = Warden.to_table ev2 (Warden.run ev2) in
+  let actor_tr = mk_trace ~node:"smoke-gate" ~role:"author" ~user_steps:[ (8, 1795400100.) ] () in
+  let ev2 = mk_ev [ mk_quest ~nodes:[ gate_n; gate_n2 ] ~traces:[ gate_tr; actor_tr ] () ] in
+  let fs2 = Warden.run ev2 in
+  assert_bool "human-actor suppresses L1 and L2 human_steer" (not (has_rule "human_steer" fs2));
+  let pgs2 = Warden.planned_gates_of ev2 in
+  assert_equal ~printer:string_of_int 2 (List.length pgs2);
+  assert_equal ~printer:Fun.id "human-actor" (List.nth pgs2 1).pg_kind;
+  let tbl2 = Warden.to_table ev2 fs2 in
   assert_bool "plural planned gates suffix" (Tx.contains tbl2 "(2 planned gates)")
 
 (* ---------- ledger entry parsing + JSON + table ---------- *)

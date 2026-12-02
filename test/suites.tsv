@@ -41,3 +41,4 @@ release-door	fixture	./test/release-door.sh	60	0	-	src/*,bin/bp3,test/release-do
 release-sync	fixture	./test/release-sync.sh	60	0	-	src/*,bin/bp3,scripts/install-bp3.sh,test/release-sync.sh
 repo	fixture	./test/repo.sh	60	0	-	src/repo/*,src/db/*,bin/bp3,test/repo.sh
 ticket	fixture	./test/ticket.sh	60	0	-	src/ticket/*,src/repo/*,src/db/*,bin/bp3,test/ticket.sh
+map	fixture	./test/map.sh	60	0	-	src/map/*,src/quest/main.ml,src/quest/worktree.ml,src/quest/layout.ml,src/quest/release.ml,src/quest/release_io.ml,bin/bp3,test/map.sh
