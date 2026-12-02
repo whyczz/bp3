@@ -105,10 +105,10 @@ touch "$proj/docs/quests/q-beta/QUEST.red-ink.md"
 # Plant an abandoned QUEST.2b-reviewed.md that used to hijack every terminal
 touch "$proj/docs/quests/stale-q/QUEST.2b-reviewed.md"
 
-sess_dir="$(cd "$proj" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/sessions"
+sess_dir="$(cd "$proj" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/session-to-statusline"
 mkdir -p "$sess_dir"
-printf '{"session_id":"sess-A","quest":"q-alpha","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1795640000}\n' > "$sess_dir/sess-A.json"
-printf '{"session_id":"sess-B","quest":"q-beta","mode":"red-ink","desk":null,"red_ink_path":"docs/quests/q-beta/QUEST.red-ink.md","updated_ts":1795640000}\n' > "$sess_dir/sess-B.json"
+printf '{"session_id":"sess-A","target_kind":"quest","quest":"q-alpha","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1795640000}\n' > "$sess_dir/sess-A.json"
+printf '{"session_id":"sess-B","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":null,"red_ink_path":"docs/quests/q-beta/QUEST.red-ink.md","updated_ts":1795640000}\n' > "$sess_dir/sess-B.json"
 
 # 6a. Parallel sessions sess-A (session_id) and sess-B (conversationId) show distinct quests simultaneously
 pay_a="$(printf '{"session_id":"sess-A","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
@@ -170,9 +170,9 @@ printf -- '---\nstatus: proposed\n---\n# host-q\n' > "$host/docs/quests/host-q/Q
 git -C "$host" add -A && git -C "$host" commit -qm init
 (cd "$host" && env -u BP3_Q_BIN PATH="$work/bin:$PATH" bp3 q c host-q >/dev/null)
 (cd "$host" && env -u BP3_Q_BIN PATH="$work/bin:$PATH" bp3 q host-q c node-1-one >/dev/null)
-host_sess="$(cd "$host" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/sessions"
+host_sess="$(cd "$host" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/session-to-statusline"
 mkdir -p "$host_sess"
-printf '{"session_id":"host-S","quest":"host-q","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1795640000}\n' > "$host_sess/host-S.json"
+printf '{"session_id":"host-S","target_kind":"quest","quest":"host-q","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1795640000}\n' > "$host_sess/host-S.json"
 pay_host="$(printf '{"conversation_id":"host-S","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":15.0}}' "$host")"
 out_host="$(printf '%s' "$pay_host" | NO_COLOR=1 env -u BP3_Q_BIN PATH="$work/bin:$PATH" "$script")"
 assert_contains "$out_host" "bp3: host-q [░░░░░░░░] 0/1 (0%)" "host repo session lookup"
@@ -241,9 +241,9 @@ git -C "$fast_repo" update-ref "refs/heads/$o1_br" "$o1_nt" "$o1_tip"
 rm -f "$o1_idx"
 
 fast_common="$(cd "$fast_repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
-mkdir -p "$fast_common/bp3/sessions"
+mkdir -p "$fast_common/bp3/session-to-statusline"
 for psid in sess-fast sess-p1 sess-p2 sess-p3 sess-p4 sess-p5; do
-  printf '{"session_id":"%s","quest":"fast-q","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' "$psid" > "$fast_common/bp3/sessions/${psid}.json"
+  printf '{"session_id":"%s","target_kind":"quest","quest":"fast-q","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' "$psid" > "$fast_common/bp3/session-to-statusline/${psid}.json"
 done
 
 # Build deterministic PATH counting shim for grep, awk, date, jq, git
@@ -445,8 +445,8 @@ git -C "$sub_outer" add -A && git -C "$sub_outer" commit -qm "init nested subdir
 (cd "$sub_outer" && BP3_ROOT="$sub_outer" BP3_Q_BIN="$sub_outer/_build/default/src/quest/main.exe" ./bin/bp3 q c sub-q >/dev/null)
 (cd "$sub_outer" && BP3_ROOT="$sub_outer" BP3_Q_BIN="$sub_outer/_build/default/src/quest/main.exe" ./bin/bp3 q sub-q c node-1-first >/dev/null)
 sub_common="$(cd "$sub_outer" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
-mkdir -p "$sub_common/bp3/sessions"
-printf '{"session_id":"sess-sub","quest":"sub-q","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$sub_common/bp3/sessions/sess-sub.json"
+mkdir -p "$sub_common/bp3/session-to-statusline"
+printf '{"session_id":"sess-sub","target_kind":"quest","quest":"sub-q","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$sub_common/bp3/session-to-statusline/sess-sub.json"
 pay_sub="$(printf '{"session_id":"sess-sub","cwd":"%s/sub/deep","context_window":{"context_window_size":1000000,"used_percentage":25.0}}' "$sub_outer")"
 out_sub="$(printf '%s' "$pay_sub" | NO_COLOR=1 "$script")"
 assert_contains "$out_sub" "bp3: sub-q [░░░░░░░░] 0/1 (0%)" "nested subdir session lookup progress"
@@ -455,5 +455,189 @@ assert_contains "$out_sub" "1-first (todo c1)" "nested subdir session lookup nod
 [ ! -e "$work/outer/mid/.git" ] || fail "spurious .git directory created at $work/outer/mid/.git"
 [ -d "$sub_common/bp3/cache" ] || fail "expected cache under real common dir $sub_common/bp3/cache"
 checks=$((checks + 3))
+
+# --- statusline-red-ink-and-maps status.1: clean cut, draft red-ink, map render, parent-map breadcrumb, concurrent map cache ---
+# 15a. Legacy sessions/<sid>.json is strictly ignored (no fallback)
+proj_state="$(cd "$proj" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3"
+legacy_sess_dir="$proj_state/sessions"
+mkdir -p "$legacy_sess_dir"
+printf '{"session_id":"sess-legacy-only","quest":"q-alpha","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$legacy_sess_dir/sess-legacy-only.json"
+pay_leg_only="$(printf '{"session_id":"sess-legacy-only","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
+out_leg_only="$(printf '%s' "$pay_leg_only" | NO_COLOR=1 "$script")"
+assert_contains "$out_leg_only" "bp3: idle" "legacy sessions/ directory strictly ignored"
+rm -rf "$legacy_sess_dir"
+
+# 15b. Draft-desk quest red-ink renders from master cwd; deleting copy drops to idle; traversal red_ink_path rejected
+draft_wt="$work/wt-draft-red-ink"
+git -C "$proj" worktree add -q -b draft/red-ink-q-beta "$draft_wt"
+draft_wt_real="$(cd "$draft_wt" && pwd -P)"
+mkdir -p "$draft_wt/docs/quests/q-beta" "$draft_wt/docs/maps/demo-map"
+touch "$draft_wt/docs/quests/q-beta/QUEST.red-ink.md"
+touch "$draft_wt/docs/maps/demo-map/map.red-ink.json"
+
+printf '{"session_id":"sess-draft-q","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"docs/quests/q-beta/QUEST.red-ink.md","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-draft-q.json"
+pay_dq="$(printf '{"session_id":"sess-draft-q","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
+out_dq="$(printf '%s' "$pay_dq" | NO_COLOR=1 "$script")"
+assert_contains "$out_dq" "bp3: q-beta [red-ink]" "draft-desk quest red-ink from master cwd"
+
+rm -f "$draft_wt/docs/quests/q-beta/QUEST.red-ink.md"
+out_dq_gone="$(printf '%s' "$pay_dq" | NO_COLOR=1 "$script")"
+assert_contains "$out_dq_gone" "bp3: idle" "draft-desk quest red-ink drops to idle when copy deleted"
+
+# Traversal red_ink_path must be rejected
+printf '{"session_id":"sess-trav","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"../../etc/hosts","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-trav.json"
+pay_trav="$(printf '{"session_id":"sess-trav","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
+out_trav="$(printf '%s' "$pay_trav" | NO_COLOR=1 "$script")"
+assert_contains "$out_trav" "bp3: idle" "traversal red_ink_path rejected"
+
+# 15c. Draft-desk map red-ink renders map:<m> [red-ink]
+printf '{"session_id":"sess-draft-m","target_kind":"map","quest":null,"map":"demo-map","mode":"red-ink","desk":"%s","red_ink_path":"docs/maps/demo-map/map.red-ink.json","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-draft-m.json"
+pay_dm="$(printf '{"session_id":"sess-draft-m","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
+out_dm="$(printf '%s' "$pay_dm" | NO_COLOR=1 "$script")"
+assert_contains "$out_dm" "bp3: map:demo-map [red-ink]" "draft-desk map red-ink from master cwd"
+git -C "$proj" worktree remove --force "$draft_wt"
+
+# 15d. Map-backed quest session renders parent map breadcrumb (map:<m> > <quest>)
+printf '{"session_id":"sess-qm","target_kind":"quest","quest":"q-alpha","map":"demo-map","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$sess_dir/sess-qm.json"
+pay_qm="$(printf '{"session_id":"sess-qm","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
+out_qm="$(printf '%s' "$pay_qm" | NO_COLOR=1 "$script")"
+assert_contains "$out_qm" "bp3: map:demo-map > q-alpha [████░░░░] 1/2 (50%)" "map-backed quest breadcrumb"
+
+# 15e. Map progress bar, blocked state, all-merged state, map/<slug> worktree fallback, 0ms landed invalidation, 5-way concurrent cold map cache, and older-bp3 fallback
+map_repo="$work/map-repo"
+mkdir -p "$map_repo/docs/maps/demo-map" "$map_repo/docs/quests/mq1" "$map_repo/docs/quests/mq2" "$map_repo/docs/quests/mq3" "$map_repo/docs/quests/mq-can" "$map_repo/plans" "$map_repo/bin" "$map_repo/_build/default/src/quest"
+cp "$repo/plans/default.yaml" "$map_repo/plans/default.yaml"
+cp "$repo/_build/default/src/quest/main.exe" "$map_repo/_build/default/src/quest/main.exe"
+map_bp3_log="$work/map-bp3.log"
+cat > "$map_repo/bin/bp3" <<MWRAP
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$map_bp3_log"
+exec "$repo/bin/bp3" "\$@"
+MWRAP
+chmod +x "$map_repo/bin/bp3"
+
+printf -- '---\nstatus: proposed\n---\n# mq1\n' > "$map_repo/docs/quests/mq1/QUEST.md"
+printf -- '---\nstatus: proposed\n---\n# mq2\n' > "$map_repo/docs/quests/mq2/QUEST.md"
+printf -- '---\nstatus: proposed\n---\n# mq3\n' > "$map_repo/docs/quests/mq3/QUEST.md"
+printf -- '---\nstatus: canceled\n---\n# mq-can\n' > "$map_repo/docs/quests/mq-can/QUEST.md"
+cat > "$map_repo/docs/maps/demo-map/map.json" <<'MJSON'
+{
+  "version": 1,
+  "id": "demo-map",
+  "title": "Demo Map",
+  "tldr": "Statusline map fixture.",
+  "context": "Tests map progress bar, wave counts, and caching.",
+  "status": "active",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "mq1", "track": "core", "summary": "First", "depends_on": [], "owns": ["src/a/**"]},
+    {"slug": "mq2", "track": "core", "summary": "Second", "depends_on": [], "owns": ["src/b/**"]},
+    {"slug": "mq3", "track": "core", "summary": "Third", "depends_on": ["mq1"], "owns": ["src/c/**"]},
+    {"slug": "mq-can", "track": "core", "summary": "Canceled", "depends_on": [], "owns": []},
+    {"slug": "mq-ice", "track": "core", "summary": "Frozen", "depends_on": ["mq3"], "owns": [], "icebox": ["docs/icebox/x.md"], "trigger": "later"}
+  ]
+}
+MJSON
+git -C "$map_repo" init -q -b master
+git -C "$map_repo" config user.email test@bp3
+git -C "$map_repo" config user.name test
+git -C "$map_repo" add -A && git -C "$map_repo" commit -qm "init map fixture"
+m_sha="$(git -C "$map_repo" rev-parse HEAD)"
+
+# Prepare map/demo-map worktree + finish mq1 (landed_in_map) + start mq2 (active)
+map_wt="$work/wt-map-demo"
+git -C "$map_repo" worktree add -q -b map/demo-map "$map_wt"
+(cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c mq1 >/dev/null)
+(cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q mq1 c n1 --kind direct >/dev/null)
+(cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q mq1 n n1 e handoff --commit "$m_sha" --reason "ok" >/dev/null)
+(cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c mq2 >/dev/null)
+(cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q mq2 c n1 >/dev/null)
+
+map_common="$(cd "$map_repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+mkdir -p "$map_common/bp3/session-to-statusline"
+for msid in ms1 ms2 ms3 ms4 ms5; do
+  printf '{"session_id":"%s","target_kind":"map","quest":null,"map":"demo-map","mode":"map","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' "$msid" > "$map_common/bp3/session-to-statusline/${msid}.json"
+done
+
+# 5-way concurrent cold map cache -> bp3 called exactly once (map r demo-map --fast), 0 stderr!
+: > "$map_bp3_log"
+mpar_dir="$work/mpar-out"
+mkdir -p "$mpar_dir"
+mpar_pids=()
+for msid in ms1 ms2 ms3 ms4 ms5; do
+  pay_m="$(printf '{"session_id":"%s","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":25.0}}' "$msid" "$map_repo")"
+  (printf '%s' "$pay_m" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=30 BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" "$script" > "$mpar_dir/${msid}.out" 2> "$mpar_dir/${msid}.err") &
+  mpar_pids+=("$!")
+done
+for pid in "${mpar_pids[@]}"; do wait "$pid"; done
+for msid in ms1 ms2 ms3 ms4 ms5; do
+  out_m="$(cat "$mpar_dir/${msid}.out")"
+  err_m="$(cat "$mpar_dir/${msid}.err")"
+  assert_contains "$out_m" "bp3: map:demo-map [███░░░░░] 1/3 (33%) | W1: 1 active, 1 in-map | ctx 250k/1.0M (25%)" "concurrent map $msid output"
+  [ -z "$err_m" ] || fail "concurrent map $msid leaked stderr: $err_m"
+done
+mpar_bp3="$(count_lines "$map_bp3_log" '^map r demo-map --fast$')"
+mpar_bp3_all="$(count_lines "$map_bp3_log" '.')"
+[ "$mpar_bp3" -eq 1 ] && [ "$mpar_bp3_all" -eq 1 ] || fail "5 concurrent cold map processes expected 1 'map r demo-map --fast', got fast=$mpar_bp3 all=$mpar_bp3_all"
+checks=$((checks + 6))
+
+# Unbound session in map/<slug> worktree falls back to map mode
+pay_mwt="$(printf '{"session_id":"sess-map-wt-unbound","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":25.0}}' "$map_wt")"
+out_mwt="$(printf '%s' "$pay_mwt" | NO_COLOR=1 BP3_ROOT="$map_wt" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" "$script")"
+assert_contains "$out_mwt" "bp3: map:demo-map [███░░░░░] 1/3 (33%) | W1: 1 active, 1 in-map" "map/<slug> worktree fallback"
+
+# Blocking mq2 invalidates cache immediately (0ms via loose-ref stamp) under 60s TTL -> shows blocked
+(cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q mq2 n n1 e block --reason "wait" >/dev/null)
+pay_ms1="$(printf '{"session_id":"ms1","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":25.0}}' "$map_repo")"
+out_mblk="$(printf '%s' "$pay_ms1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" "$script")"
+assert_contains "$out_mblk" "bp3: map:demo-map [███░░░░░] 1/3 (33%) | W1: 1 blocked, 1 in-map" "blocked map quest instant invalidation"
+
+# Flipping map.json status active -> landed invalidates cache immediately (same byte length!) -> bp3: idle
+sed 's/"status": "active"/"status": "landed"/' "$map_repo/docs/maps/demo-map/map.json" > "$map_repo/docs/maps/demo-map/map.json.tmp"
+mv "$map_repo/docs/maps/demo-map/map.json.tmp" "$map_repo/docs/maps/demo-map/map.json"
+out_mland="$(printf '%s' "$pay_ms1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" "$script")"
+assert_contains "$out_mland" "bp3: idle" "landed map drops session to idle immediately"
+git -C "$map_repo" checkout -- docs/maps/demo-map/map.json
+git -C "$map_repo" worktree remove --force "$map_wt"
+
+# 15f. Map-only repo (docs/maps/ without docs/quests/) + older bp3 binary refusing --fast on bp3 map r
+map_only="$work/map-only"
+mkdir -p "$map_only/docs/maps/solo" "$map_only/plans" "$map_only/bin"
+cp "$repo/plans/default.yaml" "$map_only/plans/default.yaml"
+cat > "$map_only/bin/bp3" <<OLEG
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [ "\$arg" = "--fast" ]; then
+    printf '{"ok":false,"error":{"code":"E_USAGE","facts":{"detail":"unknown flag: --fast"},"guidance":"Fix the call"}}\n'
+    exit 2
+  fi
+done
+exec "$repo/_build/default/src/quest/main.exe" "\$@"
+OLEG
+chmod +x "$map_only/bin/bp3"
+cat > "$map_only/docs/maps/solo/map.json" <<'SJSON'
+{
+  "version": 1,
+  "id": "solo",
+  "title": "Solo Map",
+  "tldr": "Map-only repo test.",
+  "context": "No docs/quests dir.",
+  "status": "active",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "sq1", "track": "core", "summary": "First", "depends_on": [], "owns": ["src/**"]}
+  ]
+}
+SJSON
+git -C "$map_only" init -q -b master
+git -C "$map_only" config user.email test@bp3
+git -C "$map_only" config user.name test
+git -C "$map_only" add -A && git -C "$map_only" commit -qm "init map-only"
+mo_common="$(cd "$map_only" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+mkdir -p "$mo_common/bp3/session-to-statusline"
+printf '{"session_id":"mo-S","target_kind":"map","quest":null,"map":"solo","mode":"map","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$mo_common/bp3/session-to-statusline/mo-S.json"
+pay_mo="$(printf '{"session_id":"mo-S","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":10.0}}' "$map_only")"
+out_mo="$(printf '%s' "$pay_mo" | NO_COLOR=1 "$script")"
+assert_contains "$out_mo" "bp3: map:solo [░░░░░░░░] 0/1 (0%) | W1: 1 ready | ctx 100k/1.0M (10%)" "map-only repo + older bp3 map --fast fallback"
 
 echo "agy-statusline tests: ok ($checks assertions)"

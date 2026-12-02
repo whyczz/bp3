@@ -365,8 +365,8 @@ hooks "$s_map_full" >/dev/null
 [ ! -e "$sess_dir/conv-M1.json" ] || fail "full release --map did not clear conv-M1.json"
 rm -rf "$repo/docs/maps/demo-map"
 
-# Clean-cut guarantee: legacy bp3/sessions/ directory is never created
-[ ! -e "$bp3_common/sessions" ] || fail "legacy bp3/sessions/ directory must not be created"
+# Clean-cut guarantee: legacy sessions/ directory is never created
+[ ! -e "$bp3_common/sessions" ] || fail "legacy sessions/ directory must not be created"
 
 # 5. Host repo (docs/quests present, NO bin/bp3): session binding, clear, and 24h GC all work identically
 host="$work/host-repo"
@@ -376,8 +376,8 @@ git -C "$host" config user.email t@t.t; git -C "$host" config user.name t
 echo hi > "$host/README.md"
 git -C "$host" add README.md
 git -C "$host" commit -qm init
-host_bp3="$(cd "$host" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3"
-host_sess="$host_bp3/session-to-statusline"
+host_state="$(cd "$host" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3"
+host_sess="$host_state/session-to-statusline"
 
 h_bind=$(printf '{"hookEventName":"PreToolUse","conversationId":"host-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 harness desk prepare --quest host-q"}}}' "$host")
 out=$(hooks "$h_bind")
@@ -400,7 +400,7 @@ h_start=$(printf '{"hookEventName":"SessionStart","conversationId":"host-C","cwd
 hooks "$h_start" >/dev/null
 [ ! -e "$host_sess/host-stale.json" ] || fail "host SessionStart did not prune stale session"
 [ -f "$host_sess/host-B.json" ] || fail "host SessionStart pruned fresh host-B.json"
-[ ! -e "$host_bp3/sessions" ] || fail "host repo created legacy bp3/sessions/"
+[ ! -e "$host_state/sessions" ] || fail "host repo created legacy sessions/"
 [ -z "$(git -C "$host" status --porcelain)" ] || fail "host repo dirtied by session binding"
 
 # 5b. Map-only repo (docs/maps/ present, NO docs/quests/): map red-ink & map commands bind cleanly
@@ -410,14 +410,14 @@ printf '{"version":1,"id":"only-map","status":"active","title":"Only","tldr":"t"
 git -C "$map_only" init -q -b master
 git -C "$map_only" config user.email t@t.t; git -C "$map_only" config user.name t
 git -C "$map_only" add -A && git -C "$map_only" commit -qm init
-mo_bp3="$(cd "$map_only" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3"
-mo_sess="$mo_bp3/session-to-statusline"
+mo_state="$(cd "$map_only" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3"
+mo_sess="$mo_state/session-to-statusline"
 
 mo_red=$(printf '{"hookEventName":"PostToolUse","conversationId":"mo-1","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/maps/only-map/map.red-ink.json"}}}' "$map_only" "$map_only")
 hooks "$mo_red" >/dev/null
 [ -f "$mo_sess/mo-1.json" ] || fail "map-only repo did not write mo-1.json"
 jq -e '.target_kind == "map" and .map == "only-map" and .mode == "red-ink" and .red_ink_path == "docs/maps/only-map/map.red-ink.json"' "$mo_sess/mo-1.json" >/dev/null || fail "mo-1.json: $(cat "$mo_sess/mo-1.json")"
-[ ! -e "$mo_bp3/sessions" ] || fail "map-only repo created legacy bp3/sessions/"
+[ ! -e "$mo_state/sessions" ] || fail "map-only repo created legacy sessions/"
 
 # 6. warden-planned-gates session.1: durable quest-sessions/<q>.jsonl survives SessionStart TTL & dedupes consecutive (sid, phase)
 qs_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/quest-sessions"
