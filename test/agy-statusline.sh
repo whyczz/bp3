@@ -2,6 +2,7 @@
 # Fixture tests for scripts/agy-statusline.
 set -euo pipefail
 unset AGY_CONVERSATION_ID CLAUDE_SESSION_ID
+export BP3_STATUSLINE_WIDTH=0
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 script="$repo/scripts/agy-statusline"
@@ -685,7 +686,95 @@ mv "$map_only/docs/maps/solo/map.json.tmp" "$map_only/docs/maps/solo/map.json"
 out_sc_landed="$(printf '%s' "$pay_mo" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 "$script")"
 assert_contains "$out_sc_landed" "bp3: idle" "shared_context nested status does not mask root active->landed flip"
 
-# 16. status.1: JSON-only quests (<=1 jq cold scan, no hybrid double-counting, bound induct drop-to-idle on status=="landed", draft-desk quest.red-ink.json)
+# 16. Horizontal width awareness (narrow tiled Ghostty/AeroSpace panes never clip mid-bar)
+assert_max_cols() {
+  local line="$1" limit="$2" label="$3"
+  checks=$((checks + 1))
+  [ "${#line}" -le "$limit" ] || fail "$label: len=${#line} > max=$limit ('$line')"
+}
+
+long_q="2026-12-02-jsonify-md-files-and-dry-with-pipelines"
+mkdir -p "$proj/docs/quests/$long_q"
+printf -- '---\nstatus: proposed\n---\n# %s\n' "$long_q" > "$proj/docs/quests/$long_q/QUEST.md"
+git -C "$proj" add -A && git -C "$proj" commit -qm "add long-slug quest fixture"
+sha_l="$(git -C "$proj" rev-parse HEAD)"
+(cd "$proj" && ./bin/bp3 q c "$long_q" >/dev/null)
+(cd "$proj" && ./bin/bp3 q "$long_q" c node-schema-1-quest-json-and-icebox-core >/dev/null)
+(cd "$proj" && ./bin/bp3 q "$long_q" c node-chapters-1-chapter-pipeline-brief-check >/dev/null)
+(cd "$proj" && ./bin/bp3 q "$long_q" n node-schema-1-quest-json-and-icebox-core e handoff --commit "$sha_l" --reason "ok" >/dev/null)
+(cd "$proj" && ./bin/bp3 q "$long_q" n node-schema-1-quest-json-and-icebox-core e grade --verdict ship --reason "ok" >/dev/null)
+(cd "$proj" && ./bin/bp3 q "$long_q" n node-chapters-1-chapter-pipeline-brief-check e handoff --commit "$sha_l" --reason "wip" >/dev/null)
+
+printf '{"session_id":"sess-W","target_kind":"quest","quest":"%s","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796200000}\n' "$long_q" > "$sess_dir/sess-W.json"
+pay_w="$(printf '{"session_id":"sess-W","cwd":"%s","context_window":{"context_window_size":1048576,"used_percentage":25.0}}' "$proj")"
+
+# 16a. Wide (200 cols): full untruncated format
+out_w200="$(printf '%s' "$pay_w" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=200 "$script")"
+assert_contains "$out_w200" "bp3: ${long_q} [████░░░░] 1/2 (50%)" "width=200 keeps full slug + bar + pct"
+assert_contains "$out_w200" "chapters-1-chapter-pipeline-brief-check (handed_off c1)" "width=200 keeps full node"
+assert_max_cols "$out_w200" 200 "width=200 fits"
+
+# 16b. Narrow 58 cols (3 tiled Ghostty panes): drops progress bar in favor of numbers (1/2) so slug + node + ctx stay readable
+out_w58="$(printf '%s' "$pay_w" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=58 "$script")"
+assert_max_cols "$out_w58" 58 "width=58 fits"
+assert_contains "$out_w58" "1/2" "width=58 keeps numeric progress"
+assert_contains "$out_w58" "(ho c1)" "width=58 keeps node state+cycle"
+assert_contains "$out_w58" "ctx 25%" "width=58 keeps compact ctx"
+assert_contains "$out_w58" "…" "width=58 truncates long slug with ellipsis"
+case "$out_w58" in
+  *'['*|*']'*) fail "width=58 should drop ASCII bar in favor of numbers: $out_w58" ;;
+esac
+checks=$((checks + 1))
+
+# 16c. Very narrow 42 cols: drops node + bar, keeps truncated slug + 1/2 + ctx 25%
+out_w42="$(printf '%s' "$pay_w" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=42 "$script")"
+assert_max_cols "$out_w42" 42 "width=42 fits"
+assert_contains "$out_w42" "1/2" "width=42 keeps numeric progress"
+assert_contains "$out_w42" "ctx 25%" "width=42 keeps compact ctx"
+
+# 16d. Ultra-narrow 28 cols: keeps slug… + 1/2 + ctx 25%
+out_w28="$(printf '%s' "$pay_w" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=28 "$script")"
+assert_max_cols "$out_w28" 28 "width=28 fits"
+assert_contains "$out_w28" "1/2" "width=28 keeps numeric progress"
+
+# 16e. JSON terminal_width auto-detection (with 2-col frame safety margin when BP3_STATUSLINE_WIDTH unset)
+pay_jw="$(printf '{"session_id":"sess-W","terminal_width":60,"cwd":"%s","context_window":{"context_window_size":1048576,"used_percentage":25.0}}' "$proj")"
+out_jw="$(printf '%s' "$pay_jw" | env -u BP3_STATUSLINE_WIDTH NO_COLOR=1 "$script")"
+assert_max_cols "$out_jw" 58 "json terminal_width=60 reserves 2-col frame margin"
+assert_contains "$out_jw" "1/2" "json terminal_width keeps numeric progress"
+
+# 16f. Narrow red-ink mode keeps [red-ink] + ctx visible
+touch "$proj/docs/quests/$long_q/QUEST.red-ink.md"
+printf '{"session_id":"sess-WRI","target_kind":"quest","quest":"%s","map":null,"mode":"red-ink","desk":null,"red_ink_path":"docs/quests/%s/QUEST.red-ink.md","updated_ts":1796200000}\n' "$long_q" "$long_q" > "$sess_dir/sess-WRI.json"
+pay_wri="$(printf '{"session_id":"sess-WRI","cwd":"%s","context_window":{"context_window_size":1048576,"used_percentage":25.0}}' "$proj")"
+out_wri="$(printf '%s' "$pay_wri" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=45 "$script")"
+assert_max_cols "$out_wri" 45 "red-ink width=45 fits"
+assert_contains "$out_wri" "[red-ink]" "red-ink width=45 keeps badge"
+assert_contains "$out_wri" "ctx 25%" "red-ink width=45 keeps compact ctx"
+rm -f "$proj/docs/quests/$long_q/QUEST.red-ink.md"
+
+# 16g. Narrow map mode drops bar -> numbers (0/1) so map:<slug…> + detail/ctx stay readable
+long_m="2026-12-02-multi-track-long-roadmap-feature-chain"
+mkdir -p "$map_only/docs/maps/$long_m"
+cat > "$map_only/docs/maps/$long_m/map.json" <<MJSON
+{"version":1,"id":"$long_m","title":"Long Map","tldr":"t","context":"c","status":"active","tracks":[{"id":"core","title":"Core"}],"quests":[{"slug":"sq1","track":"core","summary":"First","depends_on":[],"owns":["src/**"]}]}
+MJSON
+printf '{"session_id":"mo-WL","target_kind":"map","quest":null,"map":"%s","mode":"map","desk":null,"red_ink_path":null,"updated_ts":1796200000}\n' "$long_m" > "$mo_common/bp3/session-to-statusline/mo-WL.json"
+pay_mwl="$(printf '{"session_id":"mo-WL","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":10.0}}' "$map_only")"
+out_mwl="$(printf '%s' "$pay_mwl" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=48 "$script")"
+assert_max_cols "$out_mwl" 48 "map width=48 fits"
+assert_contains "$out_mwl" "bp3: map:" "map width=48 keeps map prefix"
+assert_contains "$out_mwl" "0/1" "map width=48 keeps numeric progress"
+assert_contains "$out_mwl" "W1: 1 ready" "map width=48 keeps detail after dropping bar"
+assert_contains "$out_mwl" "ctx 10%" "map width=48 keeps compact ctx"
+
+# 16h. Narrow idle mode compacts ctx
+pay_idw="$(printf '{"session_id":"sess-idle-w","cwd":"%s","context_window":{"context_window_size":1048576,"used_percentage":25.0}}' "$proj")"
+out_idw="$(printf '%s' "$pay_idw" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=24 "$script")"
+assert_max_cols "$out_idw" 24 "idle width=24 fits"
+assert_contains "$out_idw" "bp3: idle | ctx 25%" "idle width=24 uses compact ctx"
+
+# 17. status.1: JSON-only quests (<=1 jq cold scan, no hybrid double-counting, bound induct drop-to-idle on status=="landed", draft-desk quest.red-ink.json)
 j_repo="$work/json-quests-repo"
 mkdir -p "$j_repo/plans" "$j_repo/bin" "$j_repo/_build/default/src/quest"
 cp "$repo/plans/default.yaml" "$j_repo/plans/default.yaml"

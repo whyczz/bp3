@@ -8,6 +8,9 @@
 # Or in ~/.gemini/antigravity-cli/settings.json:
 #   "statusLine": {"type":"command","command":"/path/to/bp3/scripts/agy-statusline","enabled":true,"stack_with_default":true}
 #
+# Horizontal width awareness: auto-detects JSON width, live /dev/tty columns, or $COLUMNS
+# (override with BP3_STATUSLINE_WIDTH=<cols>, or 0 to disable compaction) so narrow panes
+# keep progress bars and context visible instead of clipping mid-bar.
 # Fail-open: always exits 0 (agy disables statusLine after 30 consecutive failures).
 set -uo pipefail
 
@@ -44,8 +47,8 @@ fmt_tokens() {
 }
 
 fmt_bar() {
-  local done="$1" total="$2" width=8
-  local filled=0 empty=8 i bar=""
+  local done="$1" total="$2" width="${3:-8}"
+  local filled=0 empty="$width" i bar=""
   if [ "$total" -gt 0 ]; then
     filled=$(( (done * width + total / 2) / total ))
     [ "$filled" -gt "$width" ] && filled="$width"
@@ -55,6 +58,72 @@ fmt_bar() {
   for ((i = 0; i < filled; i++)); do bar="${bar}█"; done
   for ((i = 0; i < empty; i++)); do bar="${bar}░"; done
   printf '[%s]' "$bar"
+}
+
+trunc_plain() {
+  local s="$1" max="$2"
+  [ "$max" -le 0 ] && return 0
+  if [ "${#s}" -le "$max" ]; then
+    printf '%s' "$s"
+  elif [ "$max" -eq 1 ]; then
+    printf '…'
+  else
+    printf '%s…' "${s:0:$((max - 1))}"
+  fi
+}
+
+strip_date_prefix() {
+  local s="$1"
+  if [[ "$s" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-(.+)$ ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  else
+    printf '%s' "$s"
+  fi
+}
+
+compact_state_tag() {
+  case "$1" in
+    handed_off) printf 'ho' ;;
+    blocked)    printf 'blk' ;;
+    *)          printf '%s' "$1" ;;
+  esac
+}
+
+# Resolve target horizontal column budget (0 = unlimited).
+# Precedence: BP3_STATUSLINE_WIDTH > JSON width field > live /dev/tty > $COLUMNS.
+resolve_max_cols() {
+  local j_w="${1:-0}" raw=0 explicit=0 tty_sz="" tty_c=""
+  if [ "${BP3_STATUSLINE_WIDTH+x}" = "x" ]; then
+    explicit=1
+    raw="${BP3_STATUSLINE_WIDTH:-0}"
+    case "$raw" in ''|*[!0-9]*) raw=0 ;; esac
+  else
+    case "$j_w" in ''|*[!0-9]*) j_w=0 ;; esac
+    if [ "$j_w" -gt 0 ]; then
+      raw="$j_w"
+    else
+      tty_sz="$( (stty size </dev/tty) 2>/dev/null || true )"
+      tty_c="${tty_sz#* }"
+      case "$tty_c" in ''|*[!0-9]*) tty_c=0 ;; esac
+      if [ "$tty_c" -gt 0 ]; then
+        raw="$tty_c"
+      else
+        case "${COLUMNS:-0}" in
+          ''|*[!0-9]*) raw=0 ;;
+          *) raw="${COLUMNS:-0}" ;;
+        esac
+      fi
+    fi
+  fi
+  if [ "$raw" -le 0 ]; then
+    printf '0'
+  elif [ "$explicit" -eq 1 ]; then
+    printf '%d' "$raw"
+  elif [ "$raw" -gt 22 ]; then
+    printf '%d' $(( raw - 2 ))
+  else
+    printf '%d' "$raw"
+  fi
 }
 
 fmt_wall() {
@@ -260,16 +329,21 @@ cwd="."
 j_sid=""
 j_tx=""
 j_now=""
+j_cols=0
+c_ctx=""
+ctx_plain=""
 ctx_str=""
+ctx_short_plain=""
+ctx_short_str=""
 has_jq=0
 if command -v jq >/dev/null 2>&1; then
   has_jq=1
 fi
 
 if [ -n "$payload" ] && [ "$has_jq" -eq 1 ]; then
-  # Single jq pass over stdin JSON: extracts paths, session id, rounded ctx integers, and unix epoch.
+  # Single jq pass over stdin JSON: extracts paths, session id, rounded ctx integers, unix epoch, and optional width.
   j_cwd="" j_pct="" j_size="" j_used="" j_tot=""
-  IFS=$'\t' read -r j_cwd j_sid j_tx j_pct j_size j_used j_tot j_now <<< "$(
+  IFS=$'\t' read -r j_cwd j_sid j_tx j_pct j_size j_used j_tot j_now j_cols <<< "$(
     printf '%s' "$payload" | jq -r '[
       (if (.workspace.current_dir // .cwd // "") == "" then "." else (.workspace.current_dir // .cwd) end),
       (if (.session_id // .conversation_id // .conversationId // "") == "" then "__NONE__" else (.session_id // .conversation_id // .conversationId) end),
@@ -278,7 +352,8 @@ if [ -n "$payload" ] && [ "$has_jq" -eq 1 ]; then
       ((.context_window.context_window_size // 0) | floor),
       (if (.context_window.used_percentage // null) == null or ((.context_window.context_window_size // 0) <= 0) then 0 else (((.context_window.context_window_size * .context_window.used_percentage / 100.0) + 0.5) | floor) end),
       (((.context_window.total_input_tokens // 0) + (.context_window.total_output_tokens // 0)) | floor),
-      (now | floor)
+      (now | floor),
+      ((.terminal_width // .terminal.width // .columns // .width // 0) | floor)
     ] | @tsv' 2>/dev/null || true
   )"
   [ -n "${j_cwd:-}" ] && cwd="$j_cwd"
@@ -295,12 +370,17 @@ if [ -n "$payload" ] && [ "$has_jq" -eq 1 ]; then
     fi
     case "${j_size:-0}" in ''|*[!0-9]*) j_size=0 ;; esac
     if [ "$j_size" -gt 0 ]; then
-      ctx_str="${c_ctx}ctx $(fmt_tokens "${j_used:-0}")/$(fmt_tokens "$j_size") (${j_pct}%)${C_RST}"
+      ctx_plain="ctx $(fmt_tokens "${j_used:-0}")/$(fmt_tokens "$j_size") (${j_pct}%)"
     else
-      ctx_str="${c_ctx}ctx $(fmt_tokens "${j_tot:-0}") (${j_pct}%)${C_RST}"
+      ctx_plain="ctx $(fmt_tokens "${j_tot:-0}") (${j_pct}%)"
     fi
+    ctx_str="${c_ctx}${ctx_plain}${C_RST}"
+    ctx_short_plain="ctx ${j_pct}%"
+    ctx_short_str="${c_ctx}${ctx_short_plain}${C_RST}"
   fi
 fi
+
+max_cols="$(resolve_max_cols "${j_cols:-0}")"
 
 now_ep="${j_now:-}"
 case "$now_ep" in ''|*[!0-9]*) now_ep="$(date -u +%s 2>/dev/null || echo 0)" ;; esac
@@ -372,9 +452,25 @@ fi
 
 print_idle() {
   if [ -n "$ctx_str" ]; then
-    printf '%sbp3:%s idle %s|%s %s\n' "$C_CYN" "$C_RST" "$C_DIM" "$C_RST" "$ctx_str"
+    local full_p="bp3: idle | ${ctx_plain}"
+    if [ "$max_cols" -le 0 ] || [ "${#full_p}" -le "$max_cols" ]; then
+      printf '%sbp3:%s idle %s|%s %s\n' "$C_CYN" "$C_RST" "$C_DIM" "$C_RST" "$ctx_str"
+    else
+      local short_p="bp3: idle | ${ctx_short_plain}"
+      if [ "${#short_p}" -le "$max_cols" ]; then
+        printf '%sbp3:%s idle %s|%s %s\n' "$C_CYN" "$C_RST" "$C_DIM" "$C_RST" "$ctx_short_str"
+      elif [ "$max_cols" -ge 9 ]; then
+        printf '%sbp3:%s idle\n' "$C_CYN" "$C_RST"
+      else
+        printf '%s\n' "$(trunc_plain "bp3: idle" "$max_cols")"
+      fi
+    fi
   else
-    printf '%sbp3:%s idle\n' "$C_CYN" "$C_RST"
+    if [ "$max_cols" -le 0 ] || [ "$max_cols" -ge 9 ]; then
+      printf '%sbp3:%s idle\n' "$C_CYN" "$C_RST"
+    else
+      printf '%s\n' "$(trunc_plain "bp3: idle" "$max_cols")"
+    fi
   fi
   exit 0
 }
@@ -416,6 +512,7 @@ quest_root_status() {
 active_count=0
 active_quest=""
 warn_part=""
+warn_plain=""
 scan_active_quests() {
   local qjfiles=() qmfiles=() qf="" qcount=0
   for qf in "$root"/docs/quests/*/quest.json; do
@@ -536,8 +633,10 @@ scan_active_quests() {
   fi
 
   warn_part=""
+  warn_plain=""
   if [ "$active_count" -gt 1 ]; then
-    warn_part=" ${C_DIM}|${C_RST} ${C_RED}WARN: ${active_count} active quests${C_RST}"
+    warn_plain="WARN: ${active_count} active quests"
+    warn_part=" ${C_DIM}|${C_RST} ${C_RED}${warn_plain}${C_RST}"
   fi
 }
 
@@ -654,12 +753,66 @@ if [ "$mode" = "red-ink" ]; then
   [ -n "$ctx_str" ] && ctx_part=" ${C_DIM}|${C_RST} ${ctx_str}"
   ri_label="$quest"
   [ "$target_kind" = "map" ] && ri_label="map:${map_slug}"
+  ri_warn_p=""
+  [ -n "$warn_plain" ] && ri_warn_p=" | ${warn_plain}"
+  ri_ctx_p=""
+  [ -n "$ctx_plain" ] && ri_ctx_p=" | ${ctx_plain}"
+  ri_full_p="bp3: ${ri_label} [red-ink]${ri_warn_p}${ri_ctx_p}"
+  if [ "$max_cols" -le 0 ] || [ "${#ri_full_p}" -le "$max_cols" ]; then
+    printf '%s%sbp3:%s %s %s[red-ink]%s%s%s\n' \
+      "$C_BLD" "$C_CYN" "$C_RST" \
+      "$ri_label" \
+      "$C_YLW" "$C_RST" \
+      "$warn_part" \
+      "$ctx_part"
+    exit 0
+  fi
+  # Compact red-ink: strip date prefix, shorten ctx if needed, truncate slug so [red-ink] stays visible.
+  ri_short="$quest"
+  ri_short="$(strip_date_prefix "$ri_short")"
+  [ "$target_kind" = "map" ] && ri_short="map:$(strip_date_prefix "$map_slug")"
+  use_ctx_p="$ri_ctx_p"
+  use_ctx_s="$ctx_part"
+  use_warn_p="$ri_warn_p"
+  use_warn_s="$warn_part"
+  cand="bp3: ${ri_short} [red-ink]${use_warn_p}${use_ctx_p}"
+  if [ "${#cand}" -gt "$max_cols" ] && [ -n "$ctx_short_plain" ]; then
+    use_ctx_p=" | ${ctx_short_plain}"
+    use_ctx_s=" ${C_DIM}|${C_RST} ${ctx_short_str}"
+    cand="bp3: ${ri_short} [red-ink]${use_warn_p}${use_ctx_p}"
+  fi
+  if [ "${#cand}" -gt "$max_cols" ]; then
+    fixed_len=$(( 5 + 10 + ${#use_warn_p} + ${#use_ctx_p} ))
+    avail=$(( max_cols - fixed_len ))
+    if [ "$avail" -lt 6 ] && [ -n "$use_warn_p" ]; then
+      use_warn_p=""; use_warn_s=""
+      fixed_len=$(( 5 + 10 + ${#use_ctx_p} ))
+      avail=$(( max_cols - fixed_len ))
+    fi
+    if [ "$avail" -lt 6 ] && [ -n "$use_ctx_p" ]; then
+      use_ctx_p=""; use_ctx_s=""
+      fixed_len=15
+      avail=$(( max_cols - fixed_len ))
+    fi
+    if [ "$avail" -ge 2 ]; then
+      ri_short="$(trunc_plain "$ri_short" "$avail")"
+      printf '%s%sbp3:%s %s %s[red-ink]%s%s%s\n' \
+        "$C_BLD" "$C_CYN" "$C_RST" \
+        "$ri_short" \
+        "$C_YLW" "$C_RST" \
+        "$use_warn_s" \
+        "$use_ctx_s"
+    else
+      printf '%s\n' "$(trunc_plain "bp3: ${ri_short} [red-ink]" "$max_cols")"
+    fi
+    exit 0
+  fi
   printf '%s%sbp3:%s %s %s[red-ink]%s%s%s\n' \
     "$C_BLD" "$C_CYN" "$C_RST" \
-    "$ri_label" \
+    "$ri_short" \
     "$C_YLW" "$C_RST" \
-    "$warn_part" \
-    "$ctx_part"
+    "$use_warn_s" \
+    "$use_ctx_s"
   exit 0
 fi
 
@@ -810,10 +963,27 @@ if [ "$target_kind" = "map" ] && [ -n "$map_slug" ]; then
   [ "${m_status:-}" = "__NONE__" ] && m_status=""
 
   if [ "${m_ok:-0}" != "1" ]; then
-    if [ -n "$ctx_str" ]; then
-      printf '%sbp3:%s map:%s %s|%s %s\n' "$C_CYN" "$C_RST" "$map_slug" "$C_DIM" "$C_RST" "$ctx_str"
+    m_fb_label="map:${map_slug}"
+    m_fb_ctx_p="" m_fb_ctx_s=""
+    [ -n "$ctx_plain" ] && { m_fb_ctx_p=" | ${ctx_plain}"; m_fb_ctx_s=" ${C_DIM}|${C_RST} ${ctx_str}"; }
+    m_fb_full="bp3: ${m_fb_label}${m_fb_ctx_p}"
+    if [ "$max_cols" -le 0 ] || [ "${#m_fb_full}" -le "$max_cols" ]; then
+      printf '%sbp3:%s %s%s\n' "$C_CYN" "$C_RST" "$m_fb_label" "$m_fb_ctx_s"
+      exit 0
+    fi
+    m_fb_label="map:$(strip_date_prefix "$map_slug")"
+    if [ -n "$ctx_short_plain" ]; then
+      m_fb_ctx_p=" | ${ctx_short_plain}"; m_fb_ctx_s=" ${C_DIM}|${C_RST} ${ctx_short_str}"
+    fi
+    avail=$(( max_cols - 5 - ${#m_fb_ctx_p} ))
+    if [ "$avail" -lt 6 ] && [ -n "$m_fb_ctx_p" ]; then
+      m_fb_ctx_p=""; m_fb_ctx_s=""
+      avail=$(( max_cols - 5 ))
+    fi
+    if [ "$avail" -ge 2 ]; then
+      printf '%sbp3:%s %s%s\n' "$C_CYN" "$C_RST" "$(trunc_plain "$m_fb_label" "$avail")" "$m_fb_ctx_s"
     else
-      printf '%sbp3:%s map:%s\n' "$C_CYN" "$C_RST" "$map_slug"
+      printf '%s\n' "$(trunc_plain "bp3: ${m_fb_label}" "$max_cols")"
     fi
     exit 0
   fi
@@ -834,47 +1004,97 @@ if [ "$target_kind" = "map" ] && [ -n "$map_slug" ]; then
 
   m_pct=0
   [ "$m_tot" -gt 0 ] && m_pct=$(( m_done * 100 / m_tot ))
-  m_bar="$(fmt_bar "$m_done" "$m_tot")"
+  m_bar="$(fmt_bar "$m_done" "$m_tot" 8)"
 
   m_detail=""
+  m_detail_plain=""
   if [ "$m_tot" -gt 0 ] && [ "$m_done" -eq "$m_tot" ] && [ "$m_inmap" -gt 0 ]; then
-    m_detail="${C_GRN}${m_inmap} in-map (release ready)${C_RST}"
+    m_detail_plain="${m_inmap} in-map (release ready)"
+    m_detail="${C_GRN}${m_detail_plain}${C_RST}"
   elif [ "$m_tot" -gt 0 ] && [ "$m_land" -eq "$m_tot" ]; then
-    m_detail="${C_GRN}landed${C_RST}"
+    m_detail_plain="landed"
+    m_detail="${C_GRN}${m_detail_plain}${C_RST}"
   else
     m_bits=()
-    [ "$m_blk" -gt 0 ] && m_bits+=("${C_RED}${m_blk} blocked${C_RST}")
-    [ "$m_act" -gt 0 ] && m_bits+=("${C_YLW}${m_act} active${C_RST}")
-    [ "$m_rtp" -gt 0 ] && m_bits+=("${C_CYN}${m_rtp} to-merge${C_RST}")
-    [ "$m_inmap" -gt 0 ] && m_bits+=("${C_GRN}${m_inmap} in-map${C_RST}")
+    m_bits_p=()
+    [ "$m_blk" -gt 0 ] && { m_bits+=("${C_RED}${m_blk} blocked${C_RST}"); m_bits_p+=("${m_blk} blocked"); }
+    [ "$m_act" -gt 0 ] && { m_bits+=("${C_YLW}${m_act} active${C_RST}"); m_bits_p+=("${m_act} active"); }
+    [ "$m_rtp" -gt 0 ] && { m_bits+=("${C_CYN}${m_rtp} to-merge${C_RST}"); m_bits_p+=("${m_rtp} to-merge"); }
+    [ "$m_inmap" -gt 0 ] && { m_bits+=("${C_GRN}${m_inmap} in-map${C_RST}"); m_bits_p+=("${m_inmap} in-map"); }
     if [ "${#m_bits[@]}" -eq 0 ] && [ "$m_rdy" -gt 0 ]; then
       m_bits+=("${C_CYN}${m_rdy} ready${C_RST}")
+      m_bits_p+=("${m_rdy} ready")
     fi
     if [ "${#m_bits[@]}" -eq 0 ]; then
-      m_detail="${C_DIM}idle${C_RST}"
+      m_detail_plain="idle"
+      m_detail="${C_DIM}${m_detail_plain}${C_RST}"
     else
       m_joined=""
+      m_joined_p=""
       for mb in "${m_bits[@]}"; do
         if [ -n "$m_joined" ]; then m_joined="${m_joined}, ${mb}"; else m_joined="$mb"; fi
       done
+      for mbp in "${m_bits_p[@]}"; do
+        if [ -n "$m_joined_p" ]; then m_joined_p="${m_joined_p}, ${mbp}"; else m_joined_p="$mbp"; fi
+      done
       if [ "$m_wrem" -gt 0 ]; then
         m_detail="W1: ${m_joined}"
+        m_detail_plain="W1: ${m_joined_p}"
       else
         m_detail="$m_joined"
+        m_detail_plain="$m_joined_p"
       fi
     fi
   fi
 
   ctx_part=""
-  [ -n "$ctx_str" ] && ctx_part=" ${C_DIM}|${C_RST} ${ctx_str}"
-  printf '%s%sbp3:%s map:%s %s%s%s %d/%d (%d%%) %s|%s %s%s\n' \
-    "$C_BLD" "$C_CYN" "$C_RST" \
-    "$map_slug" \
-    "$C_GRN" "$m_bar" "$C_RST" \
-    "$m_done" "$m_tot" "$m_pct" \
-    "$C_DIM" "$C_RST" \
-    "$m_detail" \
-    "$ctx_part"
+  ctx_part_p=""
+  [ -n "$ctx_str" ] && { ctx_part=" ${C_DIM}|${C_RST} ${ctx_str}"; ctx_part_p=" | ${ctx_plain}"; }
+  m_full_p="bp3: map:${map_slug} ${m_bar} ${m_done}/${m_tot} (${m_pct}%) | ${m_detail_plain}${ctx_part_p}"
+  if [ "$max_cols" -le 0 ] || [ "${#m_full_p}" -le "$max_cols" ]; then
+    printf '%s%sbp3:%s map:%s %s%s%s %d/%d (%d%%) %s|%s %s%s\n' \
+      "$C_BLD" "$C_CYN" "$C_RST" \
+      "$map_slug" \
+      "$C_GRN" "$m_bar" "$C_RST" \
+      "$m_done" "$m_tot" "$m_pct" \
+      "$C_DIM" "$C_RST" \
+      "$m_detail" \
+      "$ctx_part"
+    exit 0
+  fi
+
+  # Horizontal compaction for narrow panes: drop bar to numbers (done/tot) first so slug & detail stay readable.
+  m_short_slug="$(strip_date_prefix "$map_slug")"
+  m_ctx_p="$ctx_part_p" m_ctx_s="$ctx_part"
+  if [ -n "$ctx_short_plain" ]; then
+    m_ctx_p=" | ${ctx_short_plain}"
+    m_ctx_s=" ${C_DIM}|${C_RST} ${ctx_short_str}"
+  fi
+  m_frac="${m_done}/${m_tot}"
+  # Tier 1: strip date prefix, keep bar if it fits
+  m_cand="bp3: map:${m_short_slug} ${m_bar} ${m_frac} (${m_pct}%) | ${m_detail_plain}${ctx_part_p}"
+  if [ "${#m_cand}" -le "$max_cols" ]; then
+    printf '%s%sbp3:%s map:%s %s%s%s %s (%d%%) %s|%s %s%s\n' \
+      "$C_BLD" "$C_CYN" "$C_RST" "$m_short_slug" "$C_GRN" "$m_bar" "$C_RST" "$m_frac" "$m_pct" "$C_DIM" "$C_RST" "$m_detail" "$ctx_part"
+    exit 0
+  fi
+  # Tier 2: drop progress bar -> numbers (done/tot) + detail + compact ctx, truncating map_slug if needed
+  m_fixed=$(( 9 + 1 + ${#m_frac} + 3 + ${#m_detail_plain} + ${#m_ctx_p} ))
+  m_avail=$(( max_cols - m_fixed ))
+  if [ "$m_avail" -ge 8 ]; then
+    printf '%s%sbp3:%s map:%s %s%s%s %s|%s %s%s\n' \
+      "$C_BLD" "$C_CYN" "$C_RST" "$(trunc_plain "$m_short_slug" "$m_avail")" "$C_GRN" "$m_frac" "$C_RST" "$C_DIM" "$C_RST" "$m_detail" "$m_ctx_s"
+    exit 0
+  fi
+  # Tier 3: drop detail, keep map:<slug…> done/tot | ctx pct%
+  m_fixed=$(( 9 + 1 + ${#m_frac} + ${#m_ctx_p} ))
+  m_avail=$(( max_cols - m_fixed ))
+  if [ "$m_avail" -ge 4 ]; then
+    printf '%s%sbp3:%s map:%s %s%s%s%s\n' \
+      "$C_BLD" "$C_CYN" "$C_RST" "$(trunc_plain "$m_short_slug" "$m_avail")" "$C_GRN" "$m_frac" "$C_RST" "$m_ctx_s"
+  else
+    printf '%s\n' "$(trunc_plain "bp3: map:${m_short_slug} ${m_frac}" "$max_cols")"
+  fi
   exit 0
 fi
 
@@ -1017,10 +1237,26 @@ q_label="$quest"
 [ -n "$parent_map" ] && q_label="map:${parent_map} > ${quest}"
 
 if [ "${r_ok:-0}" != "1" ]; then
-  if [ -n "$ctx_str" ]; then
-    printf '%sbp3:%s %s%s %s|%s %s\n' "$C_CYN" "$C_RST" "$q_label" "$warn_part" "$C_DIM" "$C_RST" "$ctx_str"
+  q_fb_warn_p=""
+  [ -n "$warn_plain" ] && q_fb_warn_p=" | ${warn_plain}"
+  q_fb_ctx_p="" q_fb_ctx_s=""
+  [ -n "$ctx_str" ] && { q_fb_ctx_p=" | ${ctx_plain}"; q_fb_ctx_s=" ${C_DIM}|${C_RST} ${ctx_str}"; }
+  q_fb_full="bp3: ${q_label}${q_fb_warn_p}${q_fb_ctx_p}"
+  if [ "$max_cols" -le 0 ] || [ "${#q_fb_full}" -le "$max_cols" ]; then
+    printf '%sbp3:%s %s%s%s\n' "$C_CYN" "$C_RST" "$q_label" "$warn_part" "$q_fb_ctx_s"
+    exit 0
+  fi
+  q_fb_short="$(strip_date_prefix "$quest")"
+  [ -n "$ctx_short_plain" ] && { q_fb_ctx_p=" | ${ctx_short_plain}"; q_fb_ctx_s=" ${C_DIM}|${C_RST} ${ctx_short_str}"; }
+  q_fb_avail=$(( max_cols - 5 - ${#q_fb_ctx_p} ))
+  if [ "$q_fb_avail" -lt 6 ] && [ -n "$q_fb_ctx_p" ]; then
+    q_fb_ctx_p=""; q_fb_ctx_s=""
+    q_fb_avail=$(( max_cols - 5 ))
+  fi
+  if [ "$q_fb_avail" -ge 2 ]; then
+    printf '%sbp3:%s %s%s\n' "$C_CYN" "$C_RST" "$(trunc_plain "$q_fb_short" "$q_fb_avail")" "$q_fb_ctx_s"
   else
-    printf '%sbp3:%s %s%s\n' "$C_CYN" "$C_RST" "$q_label" "$warn_part"
+    printf '%s\n' "$(trunc_plain "bp3: ${q_fb_short}" "$max_cols")"
   fi
   exit 0
 fi
@@ -1033,39 +1269,167 @@ case "${total:-0}" in ''|*[!0-9]*) total=0 ;; esac
 case "${landed:-0}" in ''|*[!0-9]*) landed=0 ;; esac
 pct=0
 [ "$total" -gt 0 ] && pct=$(( landed * 100 / total ))
-bar="$(fmt_bar "$landed" "$total")"
+bar="$(fmt_bar "$landed" "$total" 8)"
 
 # Shorten node slug: strip leading "node-" for compact display
 short_node="${cur_node#node-}"
+node_color="$C_DIM"
+node_plain=""
 if [ -n "$short_node" ]; then
   node_color="$C_CYN"
   [ "$cur_state" = "blocked" ] && node_color="$C_RED"
   [ "$cur_state" = "handed_off" ] && node_color="$C_YLW"
-  node_part="${node_color}${short_node} (${cur_state} c${cur_cycle})${C_RST}"
+  node_plain="${short_node} (${cur_state} c${cur_cycle})"
+  node_part="${node_color}${node_plain}${C_RST}"
 elif [ "$total" -gt 0 ] && [ "$landed" -eq "$total" ]; then
-  node_part="${C_GRN}finished (goal_fin)${C_RST}"
+  node_color="$C_GRN"
+  node_plain="finished (goal_fin)"
+  node_part="${node_color}${node_plain}${C_RST}"
 else
-  node_part="${C_DIM}idle${C_RST}"
+  node_plain="idle"
+  node_part="${node_color}${node_plain}${C_RST}"
 fi
 
 # Wall time since quest creation from rollup created_at epoch (0 forks)
 wall_part=""
+wall_plain=""
 case "${created_ep:--1}" in ''|*[!0-9-]*) created_ep=-1 ;; esac
 if [ "$created_ep" -ge 0 ] && [ "$now_ep" -ge "$created_ep" ]; then
+  wall_plain=" | $(fmt_wall $(( now_ep - created_ep )))"
   wall_part=" ${C_DIM}|${C_RST} $(fmt_wall $(( now_ep - created_ep )))"
 fi
 
+warn_p=""
+[ -n "$warn_plain" ] && warn_p=" | ${warn_plain}"
 ctx_part=""
-[ -n "$ctx_str" ] && ctx_part=" ${C_DIM}|${C_RST} ${ctx_str}"
+ctx_part_p=""
+[ -n "$ctx_str" ] && { ctx_part=" ${C_DIM}|${C_RST} ${ctx_str}"; ctx_part_p=" | ${ctx_plain}"; }
 
-printf '%s%sbp3:%s %s %s%s%s %d/%d (%d%%) %s|%s %s%s%s%s\n' \
-  "$C_BLD" "$C_CYN" "$C_RST" \
-  "$q_label" \
-  "$C_GRN" "$bar" "$C_RST" \
-  "$landed" "$total" "$pct" \
-  "$C_DIM" "$C_RST" \
-  "$node_part" \
-  "$wall_part" \
-  "$warn_part" \
-  "$ctx_part"
+# Tier 0: full line unchanged when max_cols == 0 or it fits natively.
+full_plain="bp3: ${q_label} ${bar} ${landed}/${total} (${pct}%) | ${node_plain}${wall_plain}${warn_p}${ctx_part_p}"
+if [ "$max_cols" -le 0 ] || [ "${#full_plain}" -le "$max_cols" ]; then
+  printf '%s%sbp3:%s %s %s%s%s %d/%d (%d%%) %s|%s %s%s%s%s\n' \
+    "$C_BLD" "$C_CYN" "$C_RST" \
+    "$q_label" \
+    "$C_GRN" "$bar" "$C_RST" \
+    "$landed" "$total" "$pct" \
+    "$C_DIM" "$C_RST" \
+    "$node_part" \
+    "$wall_part" \
+    "$warn_part" \
+    "$ctx_part"
+  exit 0
+fi
+
+# Progressive horizontal compaction so narrow panes (e.g. tiled Ghostty/AeroSpace) never clip mid-bar.
+q_nodate="$(strip_date_prefix "$quest")"
+q_short="$q_nodate"
+if [ -n "$parent_map" ]; then
+  q_short="map:$(strip_date_prefix "$parent_map") > ${q_nodate}"
+fi
+
+# Tier 1: strip date prefix (and drop wall if needed), keep bar8 + pct + full node + full ctx.
+cand1="bp3: ${q_short} ${bar} ${landed}/${total} (${pct}%) | ${node_plain}${wall_plain}${warn_p}${ctx_part_p}"
+if [ "${#cand1}" -le "$max_cols" ]; then
+  printf '%s%sbp3:%s %s %s%s%s %d/%d (%d%%) %s|%s %s%s%s%s\n' \
+    "$C_BLD" "$C_CYN" "$C_RST" "$q_short" "$C_GRN" "$bar" "$C_RST" \
+    "$landed" "$total" "$pct" "$C_DIM" "$C_RST" "$node_part" "$wall_part" "$warn_part" "$ctx_part"
+  exit 0
+fi
+cand1b="bp3: ${q_short} ${bar} ${landed}/${total} (${pct}%) | ${node_plain}${warn_p}${ctx_part_p}"
+if [ "${#cand1b}" -le "$max_cols" ]; then
+  printf '%s%sbp3:%s %s %s%s%s %d/%d (%d%%) %s|%s %s%s%s\n' \
+    "$C_BLD" "$C_CYN" "$C_RST" "$q_short" "$C_GRN" "$bar" "$C_RST" \
+    "$landed" "$total" "$pct" "$C_DIM" "$C_RST" "$node_part" "$warn_part" "$ctx_part"
+  exit 0
+fi
+
+# Compact context & node pieces for Tiers 2-4 (drop parent_map prefix if quest alone saves space).
+q_slug="$q_nodate"
+q_frac="${landed}/${total}"
+q_ctx_p="$ctx_part_p" q_ctx_s="$ctx_part"
+if [ -n "$ctx_short_plain" ]; then
+  q_ctx_p=" | ${ctx_short_plain}"
+  q_ctx_s=" ${C_DIM}|${C_RST} ${ctx_short_str}"
+fi
+
+# Build compact node string with suffix preserved (e.g. "chapters… (ho c1)").
+fit_node_text() {
+  local budget="$1"
+  if [ -n "$short_node" ]; then
+    local st_tag suf name_budget
+    st_tag="$(compact_state_tag "$cur_state")"
+    suf=" (${st_tag} c${cur_cycle})"
+    name_budget=$(( budget - ${#suf} ))
+    if [ "$name_budget" -lt 6 ]; then
+      return 1
+    fi
+    printf '%s%s' "$(trunc_plain "$short_node" "$name_budget")" "$suf"
+    return 0
+  elif [ "$total" -gt 0 ] && [ "$landed" -eq "$total" ]; then
+    if [ "$budget" -ge 19 ]; then
+      printf 'finished (goal_fin)'
+    elif [ "$budget" -ge 8 ]; then
+      printf 'goal_fin'
+    else
+      return 1
+    fi
+    return 0
+  else
+    [ "$budget" -ge 4 ] || return 1
+    printf 'idle'
+    return 0
+  fi
+}
+
+# Tier 2: drop progress bar -> numbers (landed/total) so slug + node + compact ctx fit cleanly.
+# Fixed overhead: "bp3: " (5) + " " (1) + frac + " | " (3) + ctx
+fixed_with_node=$(( 5 + 1 + ${#q_frac} + 3 + ${#q_ctx_p} ))
+avail=$(( max_cols - fixed_with_node ))
+if [ "$avail" -ge 20 ]; then
+  slug_cap=$(( avail / 2 ))
+  [ "$slug_cap" -lt 10 ] && slug_cap=10
+  [ "${#q_slug}" -lt "$slug_cap" ] && slug_cap="${#q_slug}"
+  node_cap=$(( avail - slug_cap ))
+  if fitted_node="$(fit_node_text "$node_cap")"; then
+    # Reclaim any unused node budget back to slug so we never over-truncate the quest name.
+    if [ "${#fitted_node}" -lt "$node_cap" ]; then
+      slug_cap=$(( avail - ${#fitted_node} ))
+    fi
+    fitted_slug="$(trunc_plain "$q_slug" "$slug_cap")"
+    printf '%s%sbp3:%s %s %s%s%s %s|%s %s%s%s%s\n' \
+      "$C_BLD" "$C_CYN" "$C_RST" \
+      "$fitted_slug" \
+      "$C_GRN" "$q_frac" "$C_RST" \
+      "$C_DIM" "$C_RST" \
+      "$node_color" "$fitted_node" "$C_RST" \
+      "$q_ctx_s"
+    exit 0
+  fi
+fi
+
+# Tier 3: drop node, keep truncated slug + numbers (landed/total) + compact ctx.
+fixed_frac=$(( 5 + 1 + ${#q_frac} + ${#q_ctx_p} ))
+avail=$(( max_cols - fixed_frac ))
+if [ "$avail" -ge 4 ]; then
+  fitted_slug="$(trunc_plain "$q_slug" "$avail")"
+  printf '%s%sbp3:%s %s %s%s%s%s\n' \
+    "$C_BLD" "$C_CYN" "$C_RST" \
+    "$fitted_slug" \
+    "$C_GRN" "$q_frac" "$C_RST" \
+    "$q_ctx_s"
+  exit 0
+fi
+
+# Tier 4: ultra-narrow — drop ctx, keep truncated slug + numbers.
+fixed_min=$(( 5 + 1 + ${#q_frac} ))
+avail=$(( max_cols - fixed_min ))
+if [ "$avail" -ge 2 ]; then
+  fitted_slug="$(trunc_plain "$q_slug" "$avail")"
+  printf '%s%sbp3:%s %s %s%s%s\n' \
+    "$C_BLD" "$C_CYN" "$C_RST" \
+    "$fitted_slug" "$C_GRN" "$q_frac" "$C_RST"
+else
+  printf '%s\n' "$(trunc_plain "bp3: ${q_slug} ${q_frac}" "$max_cols")"
+fi
 exit 0
