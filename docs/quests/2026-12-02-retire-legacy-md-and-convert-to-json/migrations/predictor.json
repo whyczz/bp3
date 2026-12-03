@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "repo": "predictor",
+  "path": "/Users/whycz/m/predictor",
+  "branch": "master",
+  "pre_commit": "8b84965faddf8f5782c3b17da43f063c395811b9",
+  "post_commit": "9dda7a1a8ccdb2010548bbcdd8354c7818857e5b",
+  "counts": {
+    "quests_converted": 12,
+    "quests_merged": 9,
+    "quests_unchanged": 0,
+    "logs_converted": 5,
+    "feedbacks_converted": 5,
+    "quest_iceboxes_converted": 9,
+    "icebox_entries_converted": 16,
+    "root_context_converted": 1,
+    "files_written": 57,
+    "files_deleted": 162
+  },
+  "verified": {
+    "legacy_quest_md": 0,
+    "legacy_icebox_md": 0,
+    "context_json_present": true,
+    "bp3_config_ok": true,
+    "bp3_q_r_ok": true,
+    "bp3_warden_ok": true,
+    "idempotent_second_run": true
+  }
+}
