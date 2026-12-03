@@ -1,0 +1,390 @@
+{
+  "version": 1,
+  "quest": "2026-12-02-craft-chapter-and-specialist-graders",
+  "status": "proposed",
+  "date": "2026-12-02",
+  "title": "Craft Chapter, Configurable Specialist Grader Fan-Out, and Railway/Applicative OCaml Hygiene",
+  "tldr": "Add a typed 5th Repo Book chapter (context.json#chapters.craft), configurable lane-to-role specialist grader fan-out (backpack.json#grade.roles + brief --role correctness|craft|red-chair + multi-role metrics aggregation), design-first craft ordering in /quest and /red-ink, and a proof-by-dogfood OCaml hygiene pass using shared stdlib Applicative Json_decode and Result let*/let+ pipelines.",
+  "bump": "minor",
+  "blast_radius": {
+    "surfaces": [
+      "context.json#chapters.craft (typed 5th Repo Book chapter, protected by E_PROTECTED_FILE)",
+      "backpack.json#grade.roles (optional lane -> {role: model_tier} grader fan-out map)",
+      "bp3 q <q> n <n> brief --role correctness|craft|red-chair, bp3 q check, bp3 config, Metrics_io.claimants",
+      "bp3 OCaml core modules (src/quest/syntax.ml, src/quest/json_decode.ml, 5 JSON parsers, I/O workflows, exception handlers)",
+      "skills/{quest,red-ink,induct-quest,induct-quest-yolo,using-bp3}/SKILL.md, AGENTS.md, CLAUDE.md, and cross-repo bp3-yap-skills/skills/code-writer/SKILL.md"
+    ],
+    "backwards_compat": "Strictly additive on context.json (chapters.craft optional for older repos), backpack.json (grade.roles optional with sensible defaults), brief (--role defaults to correctness), and Metrics_io (legacy untagged grade transcripts join as correctness).",
+    "rollback": "Revert quest release commit on master (or reinstall v0.23.2 from git tag v0.23.2 via make install); optional chapters.craft and grade.roles fields are ignored or removed cleanly."
+  },
+  "chapters": {
+    "shape": {
+      "problem": "Ticket #24 (evolved from #23 after /red-chair): coding defaults and cold graders focus on correctness gates while letting duplicated imperative JSON parsers (errs := refs across 5 modules), mid-workflow raise(Verdict) control flow, and blind catch-all exception handlers accumulate. Repos also lack a typed place to declare craft standards and fan out specialist static reviewers in parallel with correctness grading.",
+      "goal": "Raise default code quality across bp3 and downstream repos by declaring typed craft rules in context.json#chapters.craft, applying them design-first in /quest and /red-ink before naming hardens bad abstractions, enforcing them via parallel configurable specialist graders (backpack.json#grade.roles + brief --role) with clean multi-role metrics summing, and proving the pattern by dogfooding shared stdlib Json_decode + Result railway pipelines across bp3 itself.",
+      "success_picture": [
+        "context.json#chapters.craft parses, validates, protects against unauthorized edits (E_PROTECTED_FILE), surfaces in bp3 config, and checks cleanly in bp3 q check.",
+        "bp3 q <q> n <n> brief --role correctness|craft|red-chair renders role-scoped verbatim briefs with distinct [<role>] join lines; Metrics_io aggregates multi-role spend cleanly with 0 ambiguous false positives.",
+        "bp3's 5 JSON parsers, multi-step I/O workflows, and blind catch-all handlers are refactored onto shared ~60-line stdlib Json_decode + Syntax (let*/let+) with zero new external libraries and 100% green make check-full.",
+        "/quest, /red-ink, /induct-quest, /induct-quest-yolo, /using-bp3, and AGENTS.md/CLAUDE.md teach design-first craft ordering and parallel specialist grader fan-out, with bp3-yap-skills /code-writer tracked at the explicit cross-repo checkpoint."
+      ]
+    },
+    "scope": {
+      "in": [
+        "Shared pure stdlib modules src/quest/syntax.ml (Result/Option let*, let+) and src/quest/json_decode.ml (Applicative error-accumulating JSON decoder, zero new libraries)",
+        "Typed 5th Repo Book chapter context.json#chapters.craft (CraftRule { id, scope, when, prefer, avoid, severity, enforcement, example? }), E_PROTECTED_FILE diff guard, bp3 q check validation, bp3 config surfacing, and bp3's initial 5 OCaml craft rules",
+        "Optional backpack.json#grade.roles (lane -> {role: model_tier}) with sensible defaults, surfaced in bp3 config",
+        "bp3 q <q> n <n> brief --role correctness|craft|red-chair (default correctness), Brief.is_verbatim role-aware check, Tx join-line [<role>] parser with legacy untagged fallback, and Metrics_io multi-role claimants partitioning + spend aggregation",
+        "Proof-by-dogfood OCaml hygiene pass refactoring 5 JSON parsers (quest_spec, governance, quest_map, concepts, backpack), multi-step I/O workflows (release_io, desk manager, map_release_io), and blind catch-all exception handlers (hooks, skills_io, desk manager, store)",
+        "Dedicated bp3 skill and docs node updating skills/{quest,red-ink,induct-quest,induct-quest-yolo,using-bp3}/SKILL.md, local DEV_SKILLS renders, AGENTS.md/CLAUDE.md, and test/skills.sh",
+        "Cross-repo human-gate checkpoint for updating /code-writer in bp3-yap-skills"
+      ],
+      "out": [
+        "Adding any third-party OCaml library (e.g., ppx_deriving_yojson, angstrom, lwt) or new top-level bin/bp3 CLI command outside context.json#chapters.rules",
+        "Mutating /Users/whycz/m/bp3-yap-skills directly inside a bp3 quest desk commit (cross-repo update runs outside the bp3 desk and lands at the human-gate checkpoint)",
+        "Running builds or tests inside craft or red-chair specialist graders (only correctness executes ./scripts/receipt)",
+        "Splitting ledger grade edges per role (the cast boundary always writes ONE combined ledger grade edge with combined --rule-ids)"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "context.json#chapters.craft: { rules: CraftRule[] } where CraftRule = { id, scope: data|state|functions|errors|modules, when, prefer, avoid, severity: major|minor, enforcement: design|grader|deterministic, example? }",
+        "backpack.json#grade.roles: optional map of lane (micro|standard|high-blast-radius|mechanical_delta) -> map of role (correctness|craft|red-chair) -> model_tier (flash_lite|flash|pro)",
+        "CLI: bp3 q <quest> n <node> brief [--desk <path>] [--role correctness|craft|red-chair]"
+      ],
+      "outputs": [
+        "bp3 config JSON: exposes context.craft_rules count, craft rule summaries, and repo_config.grade.roles (resolved with defaults)",
+        "bp3 q <quest> n <node> brief --role <r>: deterministic verbatim brief with first-line join marker 'Grade <node> [<role>] at <c7> (full SHA <sha>) in quest <q>, cycle <c>.'",
+        "bp3 q <quest> metrics scrape: multi-role grade aggregation per (node, cycle) summing tokens/tool_calls/turns/errors, taking max wall_s and max context_end, preserving per-role traces for Warden, and reporting ambiguous only on same-role collisions",
+        "Single ledger grade edge at cast boundary: bp3 q <q> n <n> e grade --verdict ship|needs_fix --rule-ids <combined-ids>"
+      ],
+      "error_codes": [
+        "E_INVALID_SPEC (exit 1): malformed chapters.craft rules, duplicate craft rule IDs, invalid scope/severity/enforcement, or invalid backpack.json#grade.roles lane/role/tier",
+        "E_PROTECTED_FILE (exit 1): unauthorized edit to context.json#chapters.craft without --allow-protected",
+        "E_USAGE (exit 2): unknown --role value on bp3 q brief"
+      ]
+    },
+    "design": {
+      "data_models": [
+        "CraftRule: { cr_id: string; cr_scope: data|state|functions|errors|modules; cr_when: string; cr_prefer: string; cr_avoid: string; cr_severity: major|minor; cr_enforcement: design|grader|deterministic; cr_example: string option }",
+        "GradeRole = Correctness | Craft | Red_chair; ModelTier = Flash_lite | Flash | Pro; RoleMap = (grade_role * model_tier) list; LaneRoles = { lr_micro; lr_standard; lr_high_blast_radius; lr_mechanical_delta }",
+        "Json_decode.t ('a): Yojson.Safe.t -> ('a, string list) result with Applicative (map, apply, both, let+, and+) accumulating all field errors without mutable errs := refs"
+      ],
+      "state_machine": [
+        "Ledger FSM is unchanged: todo -> handed_off -> (ship -> landed | needs_fix -> todo/blocked). Parallel specialist graders run off the single handed_off commit and collapse into ONE e grade edge at the cast boundary.",
+        "Cast aggregation rule: verdict = needs_fix iff ANY configured role returns [critical] or [major] findings; verdict = ship iff ALL configured roles return ship (with [minor] items recorded as FOLLOW-UPS); --rule-ids is the deduplicated union of cited context.json rule IDs across roles."
+      ],
+      "functions": [
+        "Syntax.Result.(let*, let+) and Syntax.Option.(let*, let+): linear railway composition across multi-step workflows",
+        "Json_decode.(field, opt_field, string, non_empty_string, int, bool, list, one_of, strict_object, run): pure Applicative decoding with full error accumulation",
+        "Brief.render ~role ?desk inputs -> string and Brief.is_verbatim prompt inputs -> bool (auto-detects [correctness]|[craft]|[red-chair] or legacy untagged as correctness)",
+        "Metrics_io.claimants_by_role graders ~node sp -> (grade_role * grader list) list + aggregate_grade_costs -> Tx.cost"
+      ],
+      "diagrams": [
+        {
+          "title": "Quest railway and specialist grader fan-out",
+          "format": "ascii",
+          "lines": [
+            "  [craft.1] Syntax + Json_decode + context.json#chapters.craft + bp3 q check + bp3 config",
+            "       |",
+            "       v",
+            "  [roles.1] backpack.json#grade.roles + brief --role + Metrics_io multi-role + Warden rollup",
+            "       |",
+            "       +------------------------------+",
+            "       v                              v",
+            "  [hygiene.1] OCaml dogfood      [skills.1] /quest, /red-ink, /induct-quest*,",
+            "   (5 parsers, I/O railways,      /using-bp3, AGENTS.md/CLAUDE.md + test/skills.sh",
+            "    explicit exceptions)              |",
+            "                                      v",
+            "                                 [yap.1] (human-gate) bp3-yap-skills /code-writer",
+            "",
+            "  At grade time (single handed_off commit, parallel read-only fan-out):",
+            "    handoff <sha> --+--> [correctness] (runs ./scripts/receipt + acceptance) --+",
+            "                    +--> [craft]       (static review vs chapters.craft)     --+--> 1 e grade edge",
+            "                    +--> [red-chair]   (static adversarial attack, high-br)  --+"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add ppx_deriving_yojson or a third-party combinator library for JSON decoding",
+          "why_rejected": "Violates context.json#chapters.rules signed stack and adds build/ppx complexity; a ~60-line pure stdlib Applicative Json_decode gives better accumulated error messages with zero external dependencies."
+        },
+        {
+          "option": "Record one separate ledger grade edge per specialist role",
+          "why_rejected": "Complicates FSM cycle counting, max_cycles escalation, and Warden cycle_outlier math; aggregating parallel role verdicts into ONE ledger grade edge with combined --rule-ids keeps the ledger FSM simple and preserves all per-role telemetry in metrics/traces."
+        },
+        {
+          "option": "Run craft and red-chair sequentially after correctness passes",
+          "why_rejected": "Adds avoidable serial wall latency; because craft and red-chair are pure read-only static reviewers that never execute builds or tests, running them in parallel with correctness adds ~0 extra wall time."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Multiple parallel specialist graders on the same (node, cycle) collide in Metrics_io.claimants and mark ambiguous: 1",
+          "mitigation": "Emit distinct 'Grade <node> [<role>] at <c7>...' join lines, parse role in Tx.join_line_names, and partition claimants per role so ambiguous triggers only when two transcripts claim the same role."
+        },
+        {
+          "scenario": "A craft or red-chair grader runs dune build / make check-full concurrently with correctness in the same detached desk, racing on _build or lock files",
+          "mitigation": "Craft and red-chair briefs explicitly forbid running builds, tests, or ./scripts/receipt; only correctness runs the verification gate, and roles share a read-only detached checkout cleanly."
+        },
+        {
+          "scenario": "Author edits context.json#chapters.craft during a code node to weaken or delete a craft rule before grading",
+          "mitigation": "Governance.context_diff_violations guards chapters.craft alongside chapters.rules and chapters.grading under E_PROTECTED_FILE unless --allow-protected is explicitly passed."
+        },
+        {
+          "scenario": "OCaml hygiene refactor subtly alters error messages, exit codes, or JSON key ordering in parsers or I/O workflows",
+          "mitigation": "Every refactored module is locked by existing OUnit2/QCheck2 unit suites and all 27 shell integration suites in make check-full before handoff."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Quality vs token/time tradeoff for parallel specialist graders",
+        "before": "Single generalist flash grader per node checking both correctness and code quality",
+        "after": "Configurable lane-to-role specialist fan-out (backpack.json#grade.roles) running correctness + static craft (+ red-chair on high-blast-radius) in parallel and collapsing into one ledger grade edge",
+        "owner_words": "owner 2026-12-02 (Ticket #24): willing to trade time/tokens for higher code quality and zero hacky glue",
+        "date": "2026-12-02"
+      },
+      {
+        "topic": "Design-first ordering of craft rules in /quest and /red-ink",
+        "before": "Craft/style checked only late at implementation or review time",
+        "after": "/quest and /red-ink read context.json#chapters.craft right after Inputs & Outputs and before Data -> State -> Functions -> Layout -> Names -> Concepts -> Plan so clean FP/railway shapes are chosen before naming hardens bad abstractions",
+        "owner_words": "Ticket #24 Part 2 after /red-chair (2026-12-02)",
+        "date": "2026-12-02"
+      },
+      {
+        "topic": "Zero new libraries for Applicative Json_decode and Result let*/let+",
+        "before": "5 duplicated JSON parsers with mutable errs := refs and imperative nested matches",
+        "after": "Shared ~60-line stdlib Json_decode + Syntax (let*/let+) modules inside src/quest/ with zero new dependencies in context.json#chapters.rules",
+        "owner_words": "Ticket #24 Part 4 (zero new libraries in context.json#chapters.rules)",
+        "date": "2026-12-02"
+      }
+    ],
+    "red_chair": {
+      "constraints_pass": "Zero new languages (OCaml + Bash only), zero new libraries (stdlib + yojson + unix + str + ounit2 + qcheck already signed in context.json#chapters.rules), and zero new top-level CLI surfaces (--role extends existing bp3 q brief; chapters.craft extends context.json; grade.roles extends backpack.json).",
+      "common_sense_pass": "Follows the mainstream context-firewall pattern (orchestration.subagents-earn-their-keep: specialist subagents for review, never parallel writers) and separates deterministic verification (correctness running ./scripts/receipt) from pure static judgment (craft, red-chair) with explicit typed rules in JSON (storage.agents-are-less-likely).",
+      "context_citations": [
+        "orchestration.subagents-earn-their-keep",
+        "orchestration.exact-work-lives-in",
+        "storage.agents-are-less-likely"
+      ],
+      "findings": [
+        {
+          "id": "RC-1",
+          "rule_id": "cross-repo-yap-boundary",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Ticket #24 Part 2 updates /code-writer in bp3-yap-skills, which lives in a separate git repo outside bp3's quest desk.",
+          "evidence": "/Users/whycz/m/bp3-yap-skills/skills/code-writer/SKILL.md is a separate git repository.",
+          "disposition": "followup_node",
+          "resolution": "node-yap-1-code-writer-craft-and-fp-default"
+        },
+        {
+          "id": "RC-2",
+          "rule_id": "multi-role-claimant-collision",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Running 2-3 specialist grader subagents on the same (node, cycle) currently causes Metrics_io.claimants to flag ambiguous: 1 and Brief.is_verbatim to fail on role-customized briefs.",
+          "evidence": "src/quest/metrics_io.ml:247-298 and src/quest/brief.ml:210-220 assume exactly 1 untagged brief per (node, cycle).",
+          "disposition": "settled",
+          "resolution": "node-roles-1-specialist-grader-fanout-and-metrics adds [<role>] join lines, role-aware Brief.is_verbatim (keeping legacy untagged transcripts compatible as correctness), and per-role claimant partitioning with summed spend and max concurrent wall_s."
+        },
+        {
+          "id": "RC-3",
+          "rule_id": "backpack-file-contention",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Running roles.1 and hygiene.1 in parallel would contend on src/quest/backpack.ml (roles.1 adds grade.roles while hygiene.1 refactors backpack.ml onto Json_decode).",
+          "evidence": "Both roles.1 and hygiene.1 modify src/quest/backpack.ml.",
+          "disposition": "settled",
+          "resolution": "Ordered hygiene.1 after roles.1 so hygiene.1 refactors the finalized backpack.ml (including grade.roles) onto Json_decode in one pass and can dogfood bp3 q brief --role craft immediately."
+        },
+        {
+          "id": "RC-4",
+          "rule_id": "craft-chapter-tampering",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Without E_PROTECTED_FILE coverage on context.json#chapters.craft, an author could delete or weaken a craft rule in the same commit to bypass the craft grader.",
+          "evidence": "src/quest/governance.ml:619-622 currently guards only chapters.rules and chapters.grading.",
+          "disposition": "settled",
+          "resolution": "node-craft-1-json-decode-syntax-and-craft-chapter adds chapters.craft to Governance.context_diff_violations under E_PROTECTED_FILE unless --allow-protected is passed."
+        }
+      ],
+      "open_questions": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "node-craft-1-json-decode-syntax-and-craft-chapter",
+      "node": "craft.1",
+      "title": "json-decode-syntax-and-craft-chapter",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Introduce pure stdlib src/quest/syntax.ml (Result/Option let*, let+) and src/quest/json_decode.ml (Applicative error-accumulating JSON decoder, zero new libs), add the typed 5th Repo Book chapter context.json#chapters.craft (CraftRule { id, scope, when, prefer, avoid, severity, enforcement, example? }) to Governance with E_PROTECTED_FILE diff protection, validate craft rules in Chapter (bp3 q check), surface craft rules in bp3 config, and seed bp3's root context.json#chapters.craft with its 5 initial OCaml craft rules.",
+      "output": "src/quest/syntax.ml, src/quest/json_decode.ml, src/quest/governance.ml, src/quest/chapter.ml, src/quest/main.ml, context.json, test/unit/test_json_decode.ml, test/unit/test_governance.ml, test/unit/test_chapter.ml, test/unit/dune, test/config.sh",
+      "design": "Build Syntax and Json_decode as leaf modules in bp3_quest (only stdlib + yojson) and decode chapters.craft directly with Json_decode to prove the combinators on day one. Protect context.json#chapters.craft in Governance.context_diff_violations alongside rules and grading; seed bp3's own context.json#chapters.craft with 5 rules (craft.applicative-json-decode, craft.railway-result-pipelines, craft.explicit-exception-matching, craft.pipeline-over-imperative-loop, craft.small-cohesive-units) using --allow-protected on handoff.",
+      "pseudocode": [
+        "@dataclass(frozen=True)",
+        "class CraftRule:",
+        "    id: str                                            # unique slug, e.g. craft.applicative-json-decode",
+        "    scope: Literal['data', 'state', 'functions', 'errors', 'modules']",
+        "    when: str                                          # trigger condition",
+        "    prefer: str                                        # target pattern",
+        "    avoid: str                                         # anti-pattern",
+        "    severity: Literal['major', 'minor']",
+        "    enforcement: Literal['design', 'grader', 'deterministic']",
+        "    example: str | None = None",
+        "",
+        "def decode_craft_chapter(j: Json) -> Result[list[CraftRule], list[str]]:",
+        "    # Applicative accumulation: reports ALL invalid rules/fields in one pass",
+        "    return strict_object({'rules': non_empty_list(decode_craft_rule)})(j)"
+      ],
+      "acceptance": {
+        "objective": "Ship pure stdlib Syntax + Applicative Json_decode modules and typed context.json#chapters.craft validation, E_PROTECTED_FILE guard, bp3 q check integration, bp3 config surfacing, and bp3's 5 seeded OCaml craft rules.",
+        "prove_by": [
+          "make check (test_json_decode.ml OUnit2 + QCheck2 error-accumulation laws; test_governance.ml chapters.craft valid/invalid/duplicate-id/E_PROTECTED_FILE tests; test_chapter.ml craft check tests)",
+          "./bin/bp3 config | jq -e '.context.craft_rules == 5'",
+          "./bin/bp3 q check 2026-12-02-craft-chapter-and-specialist-graders --format json | jq -e '.ok == true'",
+          "make check-full"
+        ],
+        "done_when": "context.json#chapters.craft parses via Json_decode with all 5 bp3 OCaml rules, rejects malformed rules and unauthorized edits (E_PROTECTED_FILE), surfaces in bp3 config, and make check-full passes 100%.",
+        "trace": [
+          "$ ./bin/bp3 config | jq '.context | {present, craft_rules}'  # -> {\"present\":true,\"craft_rules\":5}",
+          "$ ./bin/bp3 q check 2026-12-02-craft-chapter-and-specialist-graders --format json | jq '.ok'  # -> true",
+          "$ make check-full  # -> 100% green"
+        ]
+      }
+    },
+    {
+      "id": "node-roles-1-specialist-grader-fanout-and-metrics",
+      "node": "roles.1",
+      "title": "specialist-grader-fanout-and-metrics",
+      "kind": "code",
+      "lane": "high-blast-radius",
+      "depends_on": [
+        "node-craft-1-json-decode-syntax-and-craft-chapter"
+      ],
+      "intent": "Add optional backpack.json#grade.roles (lane -> {role: model_tier}) with sensible defaults surfaced in bp3 config, add --role correctness|craft|red-chair to bp3 q <q> n <n> brief with distinct [<role>] join lines and role-scoped static/execution rules, update Brief.is_verbatim and Tx join-line parsing (retaining legacy untagged compat as correctness), and update Metrics_io.claimants/grade_pass to partition and aggregate parallel multi-role graders per (node, cycle) without false ambiguous counts while Warden rolls up combined craft/red-chair rule_ids.",
+      "output": "src/quest/backpack.ml, src/quest/tx.ml, src/quest/brief.ml, src/quest/metrics_io.ml, src/quest/main.ml, backpack.json, completions/_bp3, completions/bp3.bash, test/unit/test_backpack.ml, test/unit/test_brief.ml, test/unit/test_metrics.ml, test/unit/test_warden.ml, test/config.sh, test/metrics.sh, test/g.sh",
+      "design": "Default grade.roles when omitted: micro -> {correctness: flash}, standard -> {correctness: flash, craft: flash}, high-blast-radius -> {correctness: flash, craft: pro, red-chair: pro}, mechanical_delta -> {correctness: flash_lite}. Only correctness runs ./scripts/receipt and acceptance probes; craft cites only context.json#chapters.craft rule_ids and never runs builds/tests; red-chair runs static adversarial design/edge-case review and never runs builds/tests. Metrics_io groups claimants by role (legacy untagged -> correctness), marks ambiguous ONLY if >= 2 transcripts claim the same role, sums token/tool/turn/error spend across roles, and takes max wall_s and max context_end.",
+      "pseudocode": [
+        "GradeRole = Literal['correctness', 'craft', 'red-chair']",
+        "ModelTier = Literal['flash_lite', 'flash', 'pro']",
+        "",
+        "def join_line(node: str, role: GradeRole, c7: str, sha: str, quest: str, cycle: int) -> str:",
+        "    return f'Grade {node} [{role}] at {c7} (full SHA {sha}) in quest {quest}, cycle {cycle}.'",
+        "",
+        "def aggregate_role_claimants(by_role: dict[GradeRole, list[Grader]]) -> GradeMetrics | Ambiguous:",
+        "    if any(len(gs) > 1 for gs in by_role.values()): return Ambiguous",
+        "    costs = [cost_of(gs[0]) for gs in by_role.values() if gs]",
+        "    return GradeMetrics(",
+        "        tokens_in=sum(c.tokens_in for c in costs), tokens_out=sum(c.tokens_out for c in costs),",
+        "        wall_s=max(c.wall_s for c in costs), context_end=max(c.context_end for c in costs),",
+        "    )"
+      ],
+      "acceptance": {
+        "objective": "Ship configurable backpack.json#grade.roles, role-scoped bp3 q brief --role correctness|craft|red-chair with verbatim verification, and multi-role Metrics_io aggregation with zero false ambiguity.",
+        "prove_by": [
+          "make check (test_backpack.ml grade.roles parse/defaults/invalid rejection; test_brief.ml --role correctness|craft|red-chair rendering + is_verbatim + legacy untagged compat; test_metrics.ml multi-role claimant partitioning, spend sum, max wall_s, and same-role ambiguity; test_warden.ml craft/red-chair rule_id rollup)",
+          "bash test/metrics.sh && bash test/config.sh && bash test/g.sh",
+          "make check-full"
+        ],
+        "done_when": "bp3 config exposes grade.roles, bp3 q brief --role renders all 3 distinct role briefs with verbatim matching, Metrics_io sums parallel multi-role graders cleanly (ambiguous == 0), and make check-full passes 100%.",
+        "trace": [
+          "$ ./bin/bp3 config | jq '.repo_config.grade.roles.standard'  # -> {\"correctness\":\"flash\",\"craft\":\"flash\"}",
+          "$ ./bin/bp3 q <q> n <n> brief --role craft | jq -r '.brief' | head -n 1  # -> Grade <n> [craft] at <sha7> ...",
+          "$ ./bin/bp3 q <q> metrics scrape  # parallel correctness+craft+red-chair transcripts -> ambiguous: 0, tokens summed, wall_s = max",
+          "$ make check-full  # -> 100% green"
+        ]
+      }
+    },
+    {
+      "id": "node-hygiene-1-ocaml-parsers-railways-and-exceptions",
+      "node": "hygiene.1",
+      "title": "ocaml-parsers-railways-and-exceptions",
+      "kind": "code",
+      "lane": "high-blast-radius",
+      "depends_on": [
+        "node-roles-1-specialist-grader-fanout-and-metrics"
+      ],
+      "intent": "Dogfood the new craft rules across bp3's highest-ROI OCaml glue hotspots: (1) refactor all 5 JSON parsers (quest_spec.ml, governance.ml, quest_map.ml, concepts.ml, backpack.ml) onto shared Applicative Json_decode removing mutable errs := refs and duplicated field helpers; (2) refactor multi-step I/O workflows (release_io.ml, desk manager, map_release_io.ml) into linear ('a, err) result + Syntax.Result.let* pipelines rendering Verdict once at the CLI edge; and (3) replace blind catch-all exception handlers in hooks.ml, skills_io.ml, desk manager, and store.ml with explicit exception matches.",
+      "output": "src/quest/quest_spec.ml, src/quest/governance.ml, src/quest/concepts.ml, src/quest/backpack.ml, src/map/quest_map.ml, src/quest/release_io.ml, src/quest/worktree.ml, src/map/map_release_io.ml, src/quest/hooks.ml, src/skills/skills_io.ml, src/quest/store.ml, test/unit/test_quest_spec.ml, test/unit/test_governance.ml, test/unit/test_map.ml, test/unit/test_backpack.ml",
+      "design": "Refactor strictly inside each owning module without changing public CLI JSON schemas, error codes, or exit codes. Keep pure decoding in Json_decode with accumulated errors; convert mid-workflow Verdict raises in release_io, desk management, and map_release_io into typed ('a, cli_err) result pipelines converted to Verdict once at the top-level CLI dispatch; narrow every blind catch-all in hooks, skills_io, desk manager, and store to explicit Sys_error / Unix.Unix_error / Yojson.Json_error / Failure / Not_found clauses.",
+      "pseudocode": [
+        "# Multi-step I/O railway (renders Verdict ONCE at CLI edge):",
+        "def run_release(req: ReleaseReq) -> Result[ReleaseOk, CliErr]:",
+        "    # OCaml: let* plan = validate req in let* cas = apply_cas plan in publish cas",
+        "    ...",
+        "# Explicit exception handling (zero blind `with _ ->`):",
+        "# try Unix.unlink p with Unix.Unix_error (Unix.ENOENT, _, _) -> ()"
+      ],
+      "acceptance": {
+        "objective": "Eliminate duplicated errs := JSON parser boilerplate across all 5 parsers, convert the 3 multi-step I/O workflows to Result let* railways, and eliminate blind catch-all exception handlers in the 4 target modules with zero behavioral regressions.",
+        "prove_by": [
+          "git grep -n 'errs :=' src/quest/quest_spec.ml src/quest/governance.ml src/quest/concepts.ml src/quest/backpack.ml src/map/quest_map.ml | wc -l  # == 0",
+          "git grep -n 'with _ ->' src/quest/hooks.ml src/skills/skills_io.ml src/quest/worktree.ml src/quest/store.ml | wc -l  # == 0",
+          "make check-full"
+        ],
+        "done_when": "All 5 JSON parsers decode via shared Json_decode (0 errs := refs), release_io/desk-manager/map_release_io use Result let* railways, 0 blind catch-all handlers remain in hooks/skills_io/desk-manager/store, and make check-full passes 100%.",
+        "trace": [
+          "$ git grep -c 'errs :=' src/quest/{quest_spec,governance,concepts,backpack}.ml src/map/quest_map.ml  # -> 0 matches",
+          "$ git grep -c 'with _ ->' src/quest/{hooks,worktree,store}.ml src/skills/skills_io.ml  # -> 0 matches",
+          "$ make check-full  # -> 27/27 suites + all unit/QCheck2 tests green"
+        ]
+      }
+    },
+    {
+      "id": "node-skills-1-craft-ordering-and-parallel-grader-skills",
+      "node": "skills.1",
+      "title": "craft-ordering-and-parallel-grader-skills",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-roles-1-specialist-grader-fanout-and-metrics"
+      ],
+      "intent": "Update bp3's skills and docs in their own dedicated skill node (step 6.6): teach /quest and /red-ink to read context.json#chapters.craft right after Inputs & Outputs and before Data -> State -> Functions -> Layout -> Names -> Concepts -> Plan; teach /induct-quest and /induct-quest-yolo to read backpack.json#grade.roles via bp3 config, fan out parallel specialist graders (--role correctness|craft|red-chair), and aggregate verdicts into one e grade --rule-ids edge at the cast boundary; sync using-bp3 (source + local DEV_SKILLS renders), AGENTS.md/CLAUDE.md, and test/skills.sh assertions.",
+      "output": "skills/quest/SKILL.md, skills/red-ink/SKILL.md, skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh",
+      "design": "Keep skills/induct-quest-yolo/SKILL.md a thin no-human overlay (zero numbered steps) referencing induct-quest's specialist fan-out procedure; keep AGENTS.md and CLAUDE.md byte-identical; add rendered-target assertions in test/skills.sh covering chapters.craft design-first ordering, grade.roles fan-out, and --role correctness|craft|red-chair.",
+      "acceptance": {
+        "objective": "All bp3 planning and execution skills, local DEV_SKILLS renders, AGENTS.md/CLAUDE.md, and test/skills.sh enforce design-first chapters.craft ordering and parallel specialist grader fan-out.",
+        "prove_by": [
+          "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills",
+          "cmp -s AGENTS.md CLAUDE.md",
+          "bash test/skills.sh",
+          "make check-full"
+        ],
+        "done_when": "check-skills, cmp AGENTS.md CLAUDE.md, test/skills.sh (with new craft & grade.roles assertions across all rendered harness targets), and make check-full pass 100%.",
+        "trace": [
+          "$ ./scripts/check-skills skills .pi/skills .agents/skills .claude/skills  # -> skills check: ok",
+          "$ bash test/skills.sh  # -> all craft-ordering & specialist-grader assertions green",
+          "$ make check-full  # -> 100% green"
+        ]
+      }
+    },
+    {
+      "id": "node-yap-1-code-writer-craft-and-fp-default",
+      "node": "yap.1",
+      "title": "code-writer-craft-and-fp-default",
+      "kind": "human-gate",
+      "lane": "micro",
+      "depends_on": [
+        "node-craft-1-json-decode-syntax-and-craft-chapter",
+        "node-skills-1-craft-ordering-and-parallel-grader-skills"
+      ],
+      "intent": "Cross-repo checkpoint for /Users/whycz/m/bp3-yap-skills/skills/code-writer/SKILL.md: confirm the companion bp3-yap-skills update (read context.json#chapters.craft first, default to railway Result/Option and functional pipeline patterns when absent, retire stale raise(Verdict) and mutable exp_state OCaml examples, verify with make check, and sync globally) is landed or explicitly filed as a bp3-yap-skills ticket before quest promotion.",
+      "output": "Cross-repo approval record (bp3-yap-skills commit SHA or ticket ID recorded in approve --reason)",
+      "acceptance": {
+        "objective": "Ensure bp3-yap-skills/skills/code-writer/SKILL.md is aligned with context.json#chapters.craft and railway/FP defaults without mutating a foreign repo inside bp3's quest desk.",
+        "prove_by": [
+          "Verify bp3-yap-skills commit or filed ticket covers chapters.craft, railway/FP defaults, and removal of stale raise(Verdict) / mutable exp_state snippets",
+          "Approve gate via bp3 q 2026-12-02-craft-chapter-and-specialist-graders n node-yap-1-code-writer-craft-and-fp-default e approve --reason \"...\""
+        ],
+        "done_when": "node-yap-1-code-writer-craft-and-fp-default reaches landed via e approve with the bp3-yap-skills commit SHA or ticket reference recorded.",
+        "trace": [
+          "$ BP3_DECIDER=human ./bin/bp3 q 2026-12-02-craft-chapter-and-specialist-graders n node-yap-1-code-writer-craft-and-fp-default e approve --reason \"bp3-yap-skills code-writer updated in <sha>\"  # -> state: landed"
+        ]
+      }
+    }
+  ]
+}
