@@ -88,7 +88,7 @@ wt_cfg=$(cd "$work/wt2" && env -u BP3_ROOT "$work/repo/g-bin" config)
 # --- valid backpack.json populates repo_config with lifecycle & 0 warnings; missing lifecycle or invalid fails E_INVALID_CONFIG ---
 printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","lifecycle_note":"early alpha","grade":{"gate":"dune test"},"warden":{"grade_wall_s":600},"release":{"target":"master"}}\n' > "$work/repo/backpack.json"
 out=$(c)
-echo "$out" | jq -e '.ok == true and .repo_config.version == 1 and .repo_config.repo == "demo-repo" and .repo_config.lifecycle == "alpha" and .repo_config.lifecycle_note == "early alpha" and .repo_config.grade.gate == "dune test" and .repo_config.warden.grade_wall_s == 600 and .repo_config.release.target == "master" and .context.present == false and .concepts == null and (has("warnings") | not)' \
+echo "$out" | jq -e '.ok == true and .repo_config.version == 1 and .repo_config.repo == "demo-repo" and .repo_config.lifecycle == "alpha" and .repo_config.lifecycle_note == "early alpha" and .repo_config.grade.gate == "dune test" and .repo_config.grade.roles.standard == {"correctness":"flash","craft":"flash"} and .repo_config.grade.roles["high-blast-radius"] == {"correctness":"flash","craft":"pro","red-chair":"pro"} and .repo_config.warden.grade_wall_s == 600 and .repo_config.release.target == "master" and .context.present == false and .concepts == null and (has("warnings") | not)' \
   >/dev/null || fail "valid backpack.json view: $out"
 # chapters.1: root context.json populates .context summary (terms, rules, grading_rules, claims, stale_claims)
 cat > "$work/repo/context.json" <<'JSON'

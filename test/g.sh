@@ -588,9 +588,17 @@ git add -A; git commit -qm "bn: setup spec and grading"
 echo bn-code > bn-code.txt; git add bn-code.txt; git commit -qm "bn: work"; A1=$(git rev-parse HEAD)
 q brief-demo n bn e handoff --commit "$A1" --reason "work" >/dev/null
 out=$(q brief-demo n bn brief)
-echo "$out" | jq -e --arg c "$A1" '.ok == true and .quest == "brief-demo" and .node == "bn" and .cycle == 1 and .commit == $c and (.brief | type == "string")' >/dev/null || fail "brief shape: $out"
+echo "$out" | jq -e --arg c "$A1" '.ok == true and .quest == "brief-demo" and .node == "bn" and .cycle == 1 and .commit == $c and .role == "correctness" and (.brief | type == "string")' >/dev/null || fail "brief shape: $out"
 b=$(echo "$out" | jq -r .brief)
-[ "$(echo "$b" | head -1)" = "Grade bn at ${A1:0:7} (full SHA $A1) in quest brief-demo, cycle 1." ] || fail "brief join line: $b"
+[ "$(echo "$b" | head -1)" = "Grade bn [correctness] at ${A1:0:7} (full SHA $A1) in quest brief-demo, cycle 1." ] || fail "brief join line: $b"
+out_craft=$(q brief-demo n bn brief --role craft --desk "$work")
+echo "$out_craft" | jq -e '.ok == true and .role == "craft"' >/dev/null || fail "brief --role craft: $out_craft"
+[ "$(echo "$out_craft" | jq -r .brief | head -1)" = "Grade bn [craft] at ${A1:0:7} (full SHA $A1) in quest brief-demo, cycle 1." ] || fail "brief craft join line: $out_craft"
+out_rc=$(q brief-demo n bn brief --desk "$work" --role red-chair)
+echo "$out_rc" | jq -e '.ok == true and .role == "red-chair"' >/dev/null || fail "brief --role red-chair: $out_rc"
+[ "$(echo "$out_rc" | jq -r .brief | head -1)" = "Grade bn [red-chair] at ${A1:0:7} (full SHA $A1) in quest brief-demo, cycle 1." ] || fail "brief red-chair join line: $out_rc"
+if out_bad_role=$(q brief-demo n bn brief --role bogus 2>&1); then fail "bad --role accepted"; fi
+echo "$out_bad_role" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "bad --role code: $out_bad_role"
 echo "$b" | grep -q '^GATE-ROW-ONE$' || fail "brief gates: $b"
 echo "$b" | grep -q 'DIAGRAM-TEXT' && fail "brief leaks the next section: $b"
 echo "$b" | grep -q '^RUN-THE-GATE$' || fail "brief GRADING.md: $b"

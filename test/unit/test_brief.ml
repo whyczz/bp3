@@ -26,8 +26,8 @@ let case_section_is_the_body_up_to_the_next_h2 _ =
 
 let case_cycle_one_brief_holds_every_part_in_order _ =
   let b = Brief.render base in
-  assert_equal ~printer:Fun.id ("Grade nd at abc1234 (full SHA " ^ sha ^ ") in quest q1, cycle 1.") (List.hd (lines b));
-  let order = [ "You are a fresh, independent grader"; "Rules:"; "Severity gate:"; "Read first:";
+  assert_equal ~printer:Fun.id ("Grade nd [correctness] at abc1234 (full SHA " ^ sha ^ ") in quest q1, cycle 1.") (List.hd (lines b));
+  let order = [ "You are a fresh, independent grader (role: correctness)"; "Rules:"; "Severity gate:"; "Read first:";
                 "- docs/quests/q1/nodes/nd/NODE.md and docs/quests/q1/QUEST.md"; "- CLAUDE.md, CONSTRAINTS.md";
                 "- `git show abc1234`"; "Acceptance gates (NODE.md at abc1234):\n\ngate line one";
                 "Repo grading rules (GRADING.md at abc1234):\n\n# Grading\n\nRun `make check-full`.";
@@ -276,6 +276,50 @@ let case_context_json_grading_node_design_and_decisions_render_and_legacy_is_ver
   assert_bool "legacy brief uses GRADING.md" (has b_old "Repo grading rules (GRADING.md at abc1234):");
   assert_bool "legacy brief passes is_verbatim" (Brief.is_verbatim b_old base)
 
+let case_specialist_roles_render_and_verbatim_with_legacy_compat _ =
+  let ctx_json = {|{
+    "version": 1, "repo": "demo", "summary": "Demo",
+    "chapters": {
+      "terms": {"terms": [{"name": "quest", "definition": "DAG"}]},
+      "rules": {
+        "languages": [{"name": "ocaml", "ext": [".ml"], "files": [], "shebang": [], "runs_in": [], "libs": []}],
+        "data": {"ext": [".json"], "files": []},
+        "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+        "rules": [{"id": "r1", "severity": "critical", "scope": "stack", "enforcement": "owner_signoff", "text": "Sign off"}],
+        "signoffs": [{"date": "2026-12-02", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+      },
+      "craft": {
+        "rules": [{"id": "craft.railway", "scope": "errors", "when": "IO", "prefer": "Result let*", "avoid": "raise", "severity": "major", "enforcement": "grader"}]
+      }
+    }
+  }|} in
+  let inp = { base with context_json = Some ctx_json; grading = None;
+              blast_radius = Some { br_surfaces = [ "src/quest/" ]; br_backwards_compat = "additive"; br_rollback = Some "revert" } } in
+  let b_craft = Brief.render ~role:Backpack.Craft ~desk:"/d/g" inp in
+  assert_equal ~printer:Fun.id
+    ("Grade nd [craft] at abc1234 (full SHA " ^ sha ^ ") in quest q1, cycle 1.")
+    (List.hd (lines b_craft));
+  assert_bool "craft forbids builds/tests" (has b_craft "do NOT run builds, tests");
+  assert_bool "craft renders chapters.craft rule" (has b_craft "`[craft.railway]`");
+  assert_bool "craft omits Repo gate" (not (has b_craft "Repo gate"));
+  assert_bool "craft is_verbatim" (Brief.is_verbatim b_craft inp);
+  let b_rc = Brief.render ~role:Backpack.Red_chair ~desk:"/d/g" inp in
+  assert_equal ~printer:Fun.id
+    ("Grade nd [red-chair] at abc1234 (full SHA " ^ sha ^ ") in quest q1, cycle 1.")
+    (List.hd (lines b_rc));
+  assert_bool "red-chair forbids builds/tests" (has b_rc "do NOT run builds, tests");
+  assert_bool "red-chair includes blast_radius" (has b_rc "Blast radius:");
+  assert_bool "red-chair is_verbatim" (Brief.is_verbatim b_rc inp);
+  (* Legacy untagged correctness brief stays verbatim *)
+  let legacy = Brief.render_legacy_untagged ~desk:"/d/g" base in
+  assert_equal ~printer:Fun.id
+    ("Grade nd at abc1234 (full SHA " ^ sha ^ ") in quest q1, cycle 1.")
+    (List.hd (lines legacy));
+  assert_bool "legacy untagged is_verbatim" (Brief.is_verbatim legacy base);
+  assert_equal (Some "craft") (Tx.extract_grade_role b_craft);
+  assert_equal (Some "red-chair") (Tx.extract_grade_role b_rc);
+  assert_equal None (Tx.extract_grade_role legacy)
+
 let () =
   run_test_tt_main
     ("brief" >::: [
@@ -289,6 +333,7 @@ let () =
        "case_quest_json_gates_take_precedence_and_pass_is_verbatim" >:: case_quest_json_gates_take_precedence_and_pass_is_verbatim;
        "case_lifecycle_blast_radius_and_concepts_render_verbatim" >:: case_lifecycle_blast_radius_and_concepts_render_verbatim;
        "case_context_json_grading_node_design_and_decisions_render_and_legacy_is_verbatim" >:: case_context_json_grading_node_design_and_decisions_render_and_legacy_is_verbatim;
+       "case_specialist_roles_render_and_verbatim_with_legacy_compat" >:: case_specialist_roles_render_and_verbatim_with_legacy_compat;
        QCheck_ounit.to_ounit2_test law_acceptance_test_fallback_inlines_verbatim;
        QCheck_ounit.to_ounit2_test law_gates_verbatim_and_join_line;
        "case_is_verbatim_takes_the_render_and_nothing_else" >:: case_is_verbatim_takes_the_render_and_nothing_else;

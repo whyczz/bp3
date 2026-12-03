@@ -23,8 +23,38 @@ let case_minimal_manifest _ =
   assert_equal Backpack.Alpha cfg.lifecycle;
   assert_equal None cfg.lifecycle_note;
   assert_equal None cfg.grade_gate;
+  assert_equal Backpack.default_grade_roles cfg.grade_roles;
   assert_equal None cfg.warden_grade_wall_s;
   assert_equal None cfg.release_target
+
+let case_grade_roles_overrides_and_refusals _ =
+  let txt = {|{
+  "version": 1,
+  "repo": "bp3",
+  "lifecycle": "alpha",
+  "grade": {
+    "gate": "make check-full",
+    "roles": {
+      "standard": { "correctness": "flash", "craft": "pro" },
+      "high-blast-radius": { "correctness": "flash", "craft": "pro", "red-chair": "pro" }
+    }
+  }
+}|} in
+  let cfg = expect_ok (Backpack.parse txt) in
+  assert_equal [ (Backpack.Correctness, Backpack.Flash) ] cfg.grade_roles.gr_micro;
+  assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Pro) ] cfg.grade_roles.gr_standard;
+  assert_equal [ (Backpack.Correctness, Backpack.Flash_lite) ] cfg.grade_roles.gr_mechanical_delta;
+  let j = Backpack.to_json cfg in
+  assert_equal (`String "pro")
+    (Yojson.Safe.Util.(j |> member "grade" |> member "roles" |> member "standard" |> member "craft"));
+  expect_err "unknown key grade.roles.bogus"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"bogus":{"correctness":"flash"}}}}|});
+  expect_err "unknown key grade.roles.standard.style"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"standard":{"style":"flash"}}}}|});
+  expect_err "invalid model tier"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"standard":{"craft":"ultra"}}}}|});
+  expect_err "must be a non-empty object"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"micro":{}}}}|})
 
 let case_predictor_full_manifest _ =
   let txt = {|{
@@ -123,7 +153,8 @@ let gen_cfg =
   let* grade_gate = option gen_gate in
   let* warden_grade_wall_s = option (int_range 1 3600) in
   let* release_target = option gen_slug in
-  return { Backpack.version = 1; repo; lifecycle; lifecycle_note; grade_gate; warden_grade_wall_s; release_target }
+  return { Backpack.version = 1; repo; lifecycle; lifecycle_note; grade_gate;
+           grade_roles = Backpack.default_grade_roles; warden_grade_wall_s; release_target }
 
 let law_render_parse_roundtrip_and_line_cap =
   QCheck2.Test.make ~count:300 ~name:"law_render_parse_roundtrip_and_line_cap"
@@ -137,6 +168,7 @@ let () =
   run_test_tt_main
     ("backpack" >::: [
        "case_minimal_manifest" >:: case_minimal_manifest;
+       "case_grade_roles_overrides_and_refusals" >:: case_grade_roles_overrides_and_refusals;
        "case_predictor_full_manifest" >:: case_predictor_full_manifest;
        "case_all_lifecycles_and_escapes_preserved" >:: case_all_lifecycles_and_escapes_preserved;
        "case_render_default_under_15_lines_and_parses" >:: case_render_default_under_15_lines_and_parses;

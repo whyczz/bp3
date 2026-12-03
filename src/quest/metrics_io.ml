@@ -227,6 +227,14 @@ let grade_samples q node (sp : Metrics.grade_span) ~run ~at (c : Tx.cost) =
 (* A grade transcript from any harness the scrape reads: Claude, pi, or agy. *)
 type grader = Claude of string * Claude_tx.tx | Pi of string * Pi_tx.tx | Agy of string * Agy_tx.tx
 
+let grader_prompt = function
+  | Claude (_, tx) -> tx.first_prompt
+  | Pi (_, tx) -> tx.first_prompt
+  | Agy (_, tx) -> tx.first_prompt
+
+let grader_role g =
+  Option.value (Tx.extract_grade_role (grader_prompt g)) ~default:"correctness"
+
 let joins g ~node (sp : Metrics.grade_span) =
   let prompt, first_ts, last_ts = match g with
     | Claude (_, tx) -> (tx.first_prompt, tx.first_ts, tx.last_ts)
@@ -236,66 +244,141 @@ let joins g ~node (sp : Metrics.grade_span) =
   && Tx.span_in_window ~first_ts ~last_ts ~handed_at:sp.handed_at ~graded_at:sp.graded_at
 
 let join_line g ~node (sp : Metrics.grade_span) =
-  let prompt = match g with
-    | Claude (_, tx) -> tx.first_prompt
-    | Pi (_, tx) -> tx.first_prompt
-    | Agy (_, tx) -> tx.first_prompt in
-  Tx.join_line_names prompt ~node ~commit:sp.g_commit
+  Tx.join_line_names (grader_prompt g) ~node ~commit:sp.g_commit
 
-(* Several claimants: the single one whose first line is the join line
-   wins; otherwise the grade stays ambiguous. *)
-let claimants graders ~node sp =
-  match List.filter (fun g -> joins g ~node sp) graders with
-  | (_ :: _ :: _) as cs -> (match List.filter (fun g -> join_line g ~node sp) cs with [ g ] -> [ g ] | _ -> cs)
-  | cs -> cs
+(* Partition claimants by specialist role (correctness | craft | red-chair;
+   legacy untagged defaults to correctness). When multiple claimants exist,
+   prefer those whose first line is the join line; ambiguous only when >= 2
+   claimants share the same role. *)
+let claimants_by_role graders ~node sp =
+  let matched = List.filter (fun g -> joins g ~node sp) graders in
+  let preferred =
+    match matched with
+    | (_ :: _ :: _) ->
+        (match List.filter (fun g -> join_line g ~node sp) matched with
+         | (_ :: _) as jl -> jl
+         | [] -> matched)
+    | _ -> matched in
+  let tbl = Hashtbl.create 4 and order = ref [] in
+  List.iter (fun g ->
+      let r = grader_role g in
+      if not (Hashtbl.mem tbl r) then order := r :: !order;
+      let prev = Option.value (Hashtbl.find_opt tbl r) ~default:[] in
+      Hashtbl.replace tbl r (prev @ [ g ])) preferred;
+  List.rev_map (fun r -> (r, Hashtbl.find tbl r)) !order
 
 let brief_check q node (sp : Metrics.grade_span) prompt (t : Metrics.tally) =
   let i = Brief.inputs ~quest:q ~node ~cycle:sp.g_cycle ~commit:sp.g_commit ~upto:(Some sp.handed_at) in
   if Brief.is_verbatim prompt i then { t with brief_verbatim = t.brief_verbatim + 1 }
   else { t with brief_edited = t.brief_edited + 1 }
 
+type verified_role = {
+  vr_role : string;
+  vr_cost : Tx.cost;
+  vr_run : string;
+  vr_at : string;
+  vr_prompt : string;
+  vr_trace : Tx.joined_trace;
+  vr_kind : [ `Checked | `Unchecked | `Self_checked ];
+  vr_skipped_lines : int;
+}
+
+let verify_one_grader ~role node (sp : Metrics.grade_span) = function
+  | Claude (path, tx) ->
+      let c = Claude_tx.cost tx in
+      let run = run_of_path path tx in
+      let tr = { Tx.jt_node = node; jt_cycle = sp.g_cycle; jt_role = "grade"; jt_path = path;
+                 jt_run = run; jt_context_end = c.context_end; jt_turns = c.turns;
+                 jt_tool_errors = c.tool_errors; jt_events = tx.tool_events; jt_user_steps = [] } in
+      let covered r = Claude_tx.parse ?until:(Tx.seconds r.Claude_tx.r_at) (read_file path) in
+      (match report_for path tx with
+       | Some r when not (Claude_tx.checks (covered r) r) -> Error tx.skipped_lines
+       | Some _ ->
+           Ok { vr_role = role; vr_cost = c; vr_run = run; vr_at = tx.last_ts; vr_prompt = tx.first_prompt;
+                vr_trace = tr; vr_kind = `Checked; vr_skipped_lines = tx.skipped_lines }
+       | None ->
+           Ok { vr_role = role; vr_cost = c; vr_run = run; vr_at = tx.last_ts; vr_prompt = tx.first_prompt;
+                vr_trace = tr; vr_kind = `Unchecked; vr_skipped_lines = tx.skipped_lines })
+  | Pi (path, tx) ->
+      if Pi_tx.self_checks tx then
+        let c = Pi_tx.cost tx and run = pi_run_of_path path tx in
+        let tr = { Tx.jt_node = node; jt_cycle = sp.g_cycle; jt_role = "grade"; jt_path = path;
+                   jt_run = run; jt_context_end = c.context_end; jt_turns = c.turns;
+                   jt_tool_errors = c.tool_errors; jt_events = tx.tool_events; jt_user_steps = [] } in
+        Ok { vr_role = role; vr_cost = c; vr_run = run; vr_at = tx.last_ts; vr_prompt = tx.first_prompt;
+             vr_trace = tr; vr_kind = `Self_checked; vr_skipped_lines = tx.skipped_lines }
+      else Error tx.skipped_lines
+  | Agy (path, tx) ->
+      if Agy_tx.self_checks tx then
+        let c = Agy_tx.cost tx and run = "agy:" ^ tx.conv_id in
+        let tr = { Tx.jt_node = node; jt_cycle = sp.g_cycle; jt_role = "grade"; jt_path = path;
+                   jt_run = run; jt_context_end = c.context_end; jt_turns = c.turns;
+                   jt_tool_errors = c.tool_errors; jt_events = tx.tool_events; jt_user_steps = [] } in
+        Ok { vr_role = role; vr_cost = c; vr_run = run; vr_at = tx.last_ts; vr_prompt = tx.first_prompt;
+             vr_trace = tr; vr_kind = `Self_checked; vr_skipped_lines = tx.skipped_lines }
+      else Error tx.skipped_lines
+
+(* Aggregate parallel multi-role specialist grader costs for one (node, cycle):
+   tokens, tool_calls, turns, and tool_errors sum across roles; concurrent wall_s,
+   tool_s, and peak context_end take max across roles. *)
+let aggregate_role_costs (vrs : verified_role list) =
+  match vrs with
+  | [] -> invalid_arg "aggregate_role_costs: empty"
+  | first :: rest ->
+      let primary =
+        match List.find_opt (fun v -> v.vr_role = "correctness") vrs with
+        | Some v -> v
+        | None -> first in
+      let sum_int f = List.fold_left (fun acc v -> acc + f v.vr_cost) 0 vrs in
+      let max_f f = List.fold_left (fun acc v -> Float.max acc (f v.vr_cost)) (f first.vr_cost) rest in
+      let max_i f = List.fold_left (fun acc v -> max acc (f v.vr_cost)) (f first.vr_cost) rest in
+      let latest_at = List.fold_left (fun acc v -> if v.vr_at > acc then v.vr_at else acc) first.vr_at rest in
+      let run = primary.vr_run in
+      let cost = {
+        Tx.wall_s = max_f (fun c -> c.wall_s);
+        tool_calls = sum_int (fun c -> c.tool_calls);
+        context_end = max_i (fun c -> c.context_end);
+        tokens_in = sum_int (fun c -> c.tokens_in);
+        tokens_out = sum_int (fun c -> c.tokens_out);
+        tokens_cache_read = sum_int (fun c -> c.tokens_cache_read);
+        tokens_cache_write = sum_int (fun c -> c.tokens_cache_write);
+        model = primary.vr_cost.model;
+        tool_s = max_f (fun c -> c.tool_s);
+        tool_errors = sum_int (fun c -> c.tool_errors);
+        turns = sum_int (fun c -> c.turns);
+      } in
+      (cost, run, latest_at)
+
 let grade_pass q node edges graders =
   let spans = Metrics.grade_spans edges in
   List.fold_left (fun (batch, traces, (t : Metrics.tally)) (sp : Metrics.grade_span) ->
       let t = { t with grades = t.grades + 1 } in
-      match claimants (Lazy.force graders) ~node sp with
+      match claimants_by_role (Lazy.force graders) ~node sp with
       | [] -> (batch, traces, { t with owner_graded = t.owner_graded + 1 })
-      | [ Claude (path, tx) ] ->
-          let c = Claude_tx.cost tx in
-          let run = run_of_path path tx in
-          let t = { t with skipped_lines = t.skipped_lines + tx.skipped_lines } in
-          let samples () = grade_samples q node sp ~run ~at:tx.last_ts c in
-          let tr = { Tx.jt_node = node; jt_cycle = sp.g_cycle; jt_role = "grade"; jt_path = path;
-                     jt_run = run; jt_context_end = c.context_end; jt_turns = c.turns;
-                     jt_tool_errors = c.tool_errors; jt_events = tx.tool_events; jt_user_steps = [] } in
-          let covered r = Claude_tx.parse ?until:(Tx.seconds r.Claude_tx.r_at) (read_file path) in
-          (match report_for path tx with
-           | Some r when not (Claude_tx.checks (covered r) r) -> (batch, traces, { t with mismatched = t.mismatched + 1 })
-           | Some _ -> (batch @ samples (), tr :: traces, brief_check q node sp tx.first_prompt { t with checked = t.checked + 1 })
-           | None -> (batch @ samples (), tr :: traces, brief_check q node sp tx.first_prompt { t with unchecked = t.unchecked + 1 }))
-      | [ Pi (path, tx) ] ->
-          let t = { t with skipped_lines = t.skipped_lines + tx.skipped_lines } in
-          if Pi_tx.self_checks tx then
-            let c = Pi_tx.cost tx and run = pi_run_of_path path tx in
-            let tr = { Tx.jt_node = node; jt_cycle = sp.g_cycle; jt_role = "grade"; jt_path = path;
-                       jt_run = run; jt_context_end = c.context_end; jt_turns = c.turns;
-                       jt_tool_errors = c.tool_errors; jt_events = tx.tool_events; jt_user_steps = [] } in
-            (batch @ grade_samples q node sp ~run ~at:tx.last_ts c,
-             tr :: traces,
-             brief_check q node sp tx.first_prompt { t with self_checked = t.self_checked + 1 })
-          else (batch, traces, { t with mismatched = t.mismatched + 1 })
-      | [ Agy (path, tx) ] ->
-          let t = { t with skipped_lines = t.skipped_lines + tx.skipped_lines } in
-          if Agy_tx.self_checks tx then
-            let c = Agy_tx.cost tx and run = "agy:" ^ tx.conv_id in
-            let tr = { Tx.jt_node = node; jt_cycle = sp.g_cycle; jt_role = "grade"; jt_path = path;
-                       jt_run = run; jt_context_end = c.context_end; jt_turns = c.turns;
-                       jt_tool_errors = c.tool_errors; jt_events = tx.tool_events; jt_user_steps = [] } in
-            (batch @ grade_samples q node sp ~run ~at:tx.last_ts c,
-             tr :: traces,
-             brief_check q node sp tx.first_prompt { t with self_checked = t.self_checked + 1 })
-          else (batch, traces, { t with mismatched = t.mismatched + 1 })
-      | _ -> (batch, traces, { t with ambiguous = t.ambiguous + 1 })) ([], [], Metrics.zero) spans
+      | by_role ->
+          if List.exists (fun (_, gs) -> List.length gs > 1) by_role then
+            (batch, traces, { t with ambiguous = t.ambiguous + 1 })
+          else
+            let results =
+              List.map (fun (role, gs) -> verify_one_grader ~role node sp (List.hd gs)) by_role in
+            let skipped_delta =
+              List.fold_left (fun acc -> function Ok v -> acc + v.vr_skipped_lines | Error sl -> acc + sl) 0 results in
+            let t = { t with skipped_lines = t.skipped_lines + skipped_delta } in
+            if List.exists Result.is_error results then
+              (batch, traces, { t with mismatched = t.mismatched + 1 })
+            else
+              let vrs = List.filter_map Result.to_option results in
+              let (cost, run, at) = aggregate_role_costs vrs in
+              let t =
+                if List.for_all (fun v -> v.vr_kind = `Checked) vrs then { t with checked = t.checked + 1 }
+                else if List.exists (fun v -> v.vr_kind = `Unchecked) vrs then { t with unchecked = t.unchecked + 1 }
+                else { t with self_checked = t.self_checked + 1 } in
+              let t =
+                List.fold_left (fun acc v -> brief_check q node sp v.vr_prompt acc) t vrs in
+              let new_traces = List.map (fun v -> v.vr_trace) vrs in
+              (batch @ grade_samples q node sp ~run ~at cost,
+               List.rev_append new_traces traces,
+               t)) ([], [], Metrics.zero) spans
 
 (* ---------- author windows (scrape.2 + agy.1) ---------- *)
 
