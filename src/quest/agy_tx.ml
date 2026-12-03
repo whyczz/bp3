@@ -107,6 +107,14 @@ let parse ?(conv_id = "") ?full_text text =
   let msgs = ref [] and calls = ref [] and results = ref [] in
   let tool_spans = ref [] and tool_events = ref [] and user_steps = ref [] and marks = ref [] in
   let bad_at = ref [] and skipped = ref 0 and bad_usage = ref 0 in
+  (* Monotonic server/runtime clock floor: a USER_INPUT at step S cannot have
+     been delivered earlier than a non-user step < S (guards queued UI inputs
+     and backwards wall-clock skew from leaking into earlier node windows). *)
+  let max_clock = ref Float.neg_infinity in
+  let bump_clock ts =
+    match Tx.seconds ts with
+    | Some at when at > !max_clock -> max_clock := at
+    | _ -> () in
   (* pending tool batch from the most recent PLANNER_RESPONSE *)
   let turn_seq = ref 0 in
   let pending : (string * string * float * int * int) list ref = ref [] in
@@ -135,11 +143,14 @@ let parse ?(conv_id = "") ?full_text text =
                  let trimmed = unwrap_user_request content in
                  (match Tx.seconds ts with
                   | Some at when trimmed <> "" && not (String.starts_with ~prefix:"/compact" trimmed) ->
-                      user_steps := (step, at) :: !user_steps
+                      let eff_at = Float.max at !max_clock in
+                      user_steps := (step, eff_at) :: !user_steps
                   | _ -> ())
              | "SYSTEM_MESSAGE" ->
+                 bump_clock ts;
                  if !first_prompt = "" then first_prompt := unwrap_system_prompt (str "content" j)
              | "PLANNER_RESPONSE" ->
+                 bump_clock ts;
                  incr turn_seq;
                  let turn = !turn_seq in
                  let tcs = match member "tool_calls" j with `List xs -> xs | _ -> [] in
@@ -163,6 +174,7 @@ let parse ?(conv_id = "") ?full_text text =
                      let start_s = Option.value (Tx.seconds ts) ~default:0. in
                      pending := !pending @ [ (name, cmd, start_s, step, turn) ]) tcs
              | "GENERIC" ->
+                 bump_clock ts;
                  let status = str "status" j in
                  let is_err = status = "ERROR" in
                  let content = str "content" j in
@@ -244,16 +256,38 @@ let assign tx windows =
   let inside_f (_, from, upto) t = t >= from && t < upto +. 1. in
   let take k = not (Hashtbl.mem taken k) && (Hashtbl.replace taken k (); true) in
   let non_kickoff = match tx.s_user_steps with [] -> [] | _ :: rest -> rest in
-  List.map (fun ((key, _, _) as w) ->
-      let msgs = List.filter (fun (m : msg) -> inside w m.m_ts && take ("m" ^ string_of_int m.m_step)) tx.msgs in
-      let calls = List.filteri (fun i (c : call) -> inside w c.c_ts && take ("c" ^ string_of_int i)) tx.calls in
-      let events = List.filteri (fun i (e : Tx.tool_event) -> inside_f w e.te_start && take ("e" ^ string_of_int i)) tx.tool_events in
-      let usteps = List.filteri (fun i (_, at) -> inside_f w at && take ("u" ^ string_of_int i)) non_kickoff in
-      let errors = List.length (List.filter (fun (e : Tx.tool_event) -> e.te_error) events) in
-      let bad = List.filteri (fun i ts -> inside w ts && take ("b" ^ string_of_int i)) tx.bad_at in
+  let first_pass =
+    List.map (fun ((key, _, _) as w) ->
+        let msgs = List.filter (fun (m : msg) -> inside w m.m_ts && take ("m" ^ string_of_int m.m_step)) tx.msgs in
+        let calls = List.filteri (fun i (c : call) -> inside w c.c_ts && take ("c" ^ string_of_int i)) tx.calls in
+        let events = List.filteri (fun i (e : Tx.tool_event) -> inside_f w e.te_start && take ("e" ^ string_of_int i)) tx.tool_events in
+        let errors = List.length (List.filter (fun (e : Tx.tool_event) -> e.te_error) events) in
+        let bad = List.filteri (fun i ts -> inside w ts && take ("b" ^ string_of_int i)) tx.bad_at in
+        let min_step =
+          Tx.min_int_opt
+            (List.map (fun (m : msg) -> m.m_step) msgs
+             @ List.map (fun (c : call) -> c.c_step) calls
+             @ List.map (fun (e : Tx.tool_event) -> e.te_step) events) in
+        let handoff_step =
+          Tx.max_int_opt
+            (List.filter_map (fun (c : call) ->
+                 if c.c_name = "run_command" && Tx.extract_edge_tag c.c_cmd = Some "handoff" then
+                   Some c.c_step
+                 else None) calls) in
+        (w, key, msgs, calls, events, errors, bad, min_step, handoff_step))
+      windows in
+  let next_los =
+    Tx.next_min_steps (List.map (fun (_, _, _, _, _, _, _, min_step, _) -> min_step) first_pass) in
+  List.map2 (fun (w, key, msgs, calls, events, errors, bad, min_step, handoff_step) next_min_step ->
+      let usteps =
+        List.filteri (fun i (step, at) ->
+            inside_f w at
+            && Tx.step_in_bounds ~min_step ~handoff_step ~next_min_step step
+            && take ("u" ^ string_of_int i))
+          non_kickoff in
       { w_key = key; w_msgs = msgs; w_tools = List.length calls; w_errors = errors;
         w_bad = List.length bad; w_events = events; w_user_steps = usteps })
-    windows
+    first_pass next_los
 
 let author_cost msgs tool_calls tool_errors =
   let sum f = List.fold_left (fun acc m -> acc + f m.m_usage) 0 msgs in

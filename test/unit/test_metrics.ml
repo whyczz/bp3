@@ -670,6 +670,33 @@ let case_claude_session_tracks_human_user_steps_and_drops_kickoff _ =
   assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
     [ 6 ] (List.map fst (List.hd ws).w_user_steps)
 
+let case_claude_clock_skew_post_handoff_user_turn_does_not_leak _ =
+  let u_prompt ~ts txt =
+    jl [ ("type", `String "user"); ("timestamp", `String ts); ("isSidechain", `Bool false);
+         ("sessionId", `String "s2");
+         ("message", `Assoc [ ("role", `String "user"); ("content", `String txt) ]) ] in
+  let bash_line ~id ~tid ~cmd ts =
+    jl [ ("type", `String "assistant"); ("timestamp", `String ts); ("isSidechain", `Bool false);
+         ("sessionId", `String "s2");
+         ("message", `Assoc [
+           ("id", `String id); ("model", `String "claude-opus-4-7");
+           ("usage", `Assoc [ ("input_tokens", `Int 10); ("output_tokens", `Int 5);
+                              ("cache_read_input_tokens", `Int 0); ("cache_creation_input_tokens", `Int 0) ]);
+           ("content", `List [ `Assoc [ ("type", `String "tool_use"); ("id", `String tid);
+                                        ("name", `String "Bash");
+                                        ("input", `Assoc [ ("command", `String cmd) ]) ] ]) ]) ] in
+  let s = Claude_tx.parse_session (String.concat "\n" [
+      u_prompt ~ts:(at "10:00:00") "kickoff";
+      bash_line ~id:"m1" ~tid:"t1" ~cmd:"bp3 q q1 n n1 e handoff --commit abc1234 --reason ok" (at "10:01:00");
+      r_line ~tool:"t1" "10:01:02";
+      a_line ~id:"m2" ~tools:[] "10:15:00";
+      (* post-check-in user turn whose timestamp skewed backwards into n1's window *)
+      u_prompt ~ts:(at "10:00:30") "post check-in reply";
+    ]) in
+  let ws = Claude_tx.assign s [ ("n1|1", secs "10:00:00", secs "10:01:02") ] in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [] (List.map fst (List.hd ws).w_user_steps)
+
 let () =
   run_test_tt_main
     ("metrics" >::: [
@@ -708,5 +735,6 @@ let () =
        "case_grade_tool_time_is_the_union_of_paired_calls" >:: case_grade_tool_time_is_the_union_of_paired_calls;
        "case_author_pass_writes_the_window_times" >:: case_author_pass_writes_the_window_times;
        "case_claude_session_tracks_human_user_steps_and_drops_kickoff" >:: case_claude_session_tracks_human_user_steps_and_drops_kickoff;
+       "case_claude_clock_skew_post_handoff_user_turn_does_not_leak" >:: case_claude_clock_skew_post_handoff_user_turn_does_not_leak;
        QCheck_ounit.to_ounit2_test law_author_times_are_ordered;
      ] @ pending_tests)

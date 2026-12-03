@@ -242,3 +242,33 @@ let casts_node command ~quest ~node =
         let q = group 2 and n = (match group 4 with Some n -> Some n | None -> group 6) in
         (match q, n with Some q, Some n -> names quest q && names node n | _ -> false) || from (k + 1) in
   from 0
+
+(* ---------- monotonic step-window bounds for mid-node steer attribution ---------- *)
+
+let min_int_opt = function
+  | [] -> None
+  | x :: rest -> Some (List.fold_left min x rest)
+
+let max_int_opt = function
+  | [] -> None
+  | x :: rest -> Some (List.fold_left max x rest)
+
+(* Given each chronological window's optional starting step, return the optional
+   starting step of the next non-empty window after it. *)
+let next_min_steps (min_steps : int option list) : int option list =
+  let rec go = function
+    | [] -> []
+    | s :: rest ->
+        let tail = go rest in
+        let next_lo =
+          match tail with
+          | [] -> None
+          | (child_self, child_next) :: _ ->
+              (match child_self with Some _ as x -> x | None -> child_next) in
+        (s, next_lo) :: tail in
+  List.map snd (go min_steps)
+
+let step_in_bounds ~min_step ~handoff_step ~next_min_step step =
+  (match min_step with Some lo -> step >= lo | None -> true)
+  && (match handoff_step with Some hi -> step <= hi | None -> true)
+  && (match next_min_step with Some nlo -> step < nlo | None -> true)

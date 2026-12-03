@@ -267,6 +267,44 @@ let case_agy_batched_planner_response_assigns_shared_te_turn _ =
   assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
     [ 1; 1; 1; 1; 2 ] (List.map (fun (e : Tx.tool_event) -> e.te_turn) tx.tool_events)
 
+let case_agy_clock_skew_and_post_handoff_user_turns_never_leak_into_earlier_nodes _ =
+  (* Ticket #25: a post-check-in queued USER_INPUT whose created_at skewed
+     backwards into node-1's window must not fire human_steer on node-1 or node-2;
+     a queued input actually delivered mid-node-2 attributes to node-2, not node-1;
+     and a post-handoff input right after node-2's handoff is blocked by handoff_step. *)
+  let sec ts = Option.get (Tx.seconds ts) in
+  let p_ints xs = String.concat "," (List.map string_of_int xs) in
+  let lines = [
+    user_line ~step:1457 ~ts:"2026-12-02T21:48:31Z" "kickoff induct-yolo";
+    (* node-1: steps 1458..1501, [21:48:31Z .. 22:20:00Z] *)
+    planner_line ~step:1458 ~ts:"2026-12-02T21:49:00Z" ~calls:[ ("run_command", "dune build") ] (800, 40, 100);
+    generic_line ~step:1459 ~ts:"2026-12-02T21:49:10Z" "ok";
+    planner_line ~step:1500 ~ts:"2026-12-02T22:19:55Z"
+      ~calls:[ ("run_command", "bp3 q q1 n n1 e handoff --commit aaa1111 --reason ok") ] (900, 30, 100);
+    generic_line ~step:1501 ~ts:"2026-12-02T22:20:00Z" "{\"ok\":true,\"state\":\"handed_off\"}";
+    (* node-2: steps 2000..2011, [22:30:00Z .. 22:50:00Z] *)
+    planner_line ~step:2000 ~ts:"2026-12-02T22:35:00Z" ~calls:[ ("run_command", "dune test") ] (800, 40, 100);
+    generic_line ~step:2001 ~ts:"2026-12-02T22:35:10Z" "ok";
+    (* queued during node-1 (21:50:06Z) but delivered mid-node-2 at step 2005 -> belongs to node-2 *)
+    user_line ~step:2005 ~ts:"2026-12-02T21:50:06Z" "queued steer delivered mid-node-2";
+    planner_line ~step:2010 ~ts:"2026-12-02T22:49:55Z"
+      ~calls:[ ("run_command", "bp3 q q1 n n2 e handoff --commit bbb2222 --reason ok") ] (900, 30, 100);
+    generic_line ~step:2011 ~ts:"2026-12-02T22:50:00Z" "{\"ok\":true,\"state\":\"handed_off\"}";
+    (* post-handoff immediate turn at step 2012 with sub-second ts still < upto+1 -> blocked by handoff_step *)
+    user_line ~step:2012 ~ts:"2026-12-02T22:50:00.200Z" "immediate post-handoff note";
+    (* check-in report at step 2617, then post-check-in turn at step 2618 with skewed ts inside node-1 *)
+    planner_line ~step:2617 ~ts:"2026-12-02T23:52:11Z" ~calls:[] (1000, 200, 100);
+    user_line ~step:2618 ~ts:"2026-12-02T21:50:06Z" "this should be the one where we build the pipeline -";
+  ] in
+  let tx = Agy_tx.parse ~conv_id:"b2802c8a-repro" (Gen.text lines) in
+  let ws = Agy_tx.assign tx [
+      ("n1|1", sec "2026-12-02T21:48:31Z", sec "2026-12-02T22:20:00Z");
+      ("n2|1", sec "2026-12-02T22:30:00Z", sec "2026-12-02T22:50:00Z");
+    ] in
+  let w1 = List.nth ws 0 and w2 = List.nth ws 1 in
+  assert_equal ~msg:"n1 gets zero leaked steers" ~printer:p_ints [] (List.map fst w1.w_user_steps);
+  assert_equal ~msg:"n2 gets only mid-node step 2005 (not 2012 or 2618)" ~printer:p_ints [ 2005 ] (List.map fst w2.w_user_steps)
+
 let law_clip_and_query_window_respect_bounds =
   let open QCheck2.Gen in
   QCheck2.Test.make ~count:200 ~name:"law_clip_and_query_window_respect_bounds"
@@ -293,6 +331,7 @@ let suite =
     "case_agy_unwraps_user_request_skips_wrapped_compact_and_classifies_output_assistant" >:: case_agy_unwraps_user_request_skips_wrapped_compact_and_classifies_output_assistant;
     "case_claude_and_pi_parse_interactions_and_query_window" >:: case_claude_and_pi_parse_interactions_and_query_window;
     "case_agy_batched_planner_response_assigns_shared_te_turn" >:: case_agy_batched_planner_response_assigns_shared_te_turn;
+    "case_agy_clock_skew_and_post_handoff_user_turns_never_leak_into_earlier_nodes" >:: case_agy_clock_skew_and_post_handoff_user_turns_never_leak_into_earlier_nodes;
     QCheck_ounit.to_ounit2_test law_clip_and_query_window_respect_bounds;
   ]
 

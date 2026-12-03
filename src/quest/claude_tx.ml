@@ -264,7 +264,7 @@ let checks (cut : tx) r = cut.bad_usage = 0 && agrees (cost cut) r
    subagent's: those live in their own files), the Bash calls it made,
    and the results of calls that moved a node to handed_off. Only
    assistant lines and tool results are parsed; the file is tens of MB. *)
-type call = { call_id : string; call_ts : string; command : string }
+type call = { call_id : string; call_ts : string; command : string; call_step : int }
 type session = {
   s_id : string;
   s_msgs : msg list;                  (* one per message.id, last snapshot; main thread only *)
@@ -296,6 +296,11 @@ let parse_session text =
       | None -> incr next_turn; Hashtbl.replace turn_by_msg id !next_turn; !next_turn in
   let tool_order = ref [] and bash = ref [] and results = ref [] and bad = ref [] and sid = ref "" in
   let marks = ref [] and results_at = ref [] in
+  let max_clock = ref Float.neg_infinity in
+  let bump_clock ts =
+    match seconds ts with
+    | Some at when at > !max_clock -> max_clock := at
+    | _ -> () in
   List.iteri (fun line_idx line ->
       if contains line "\"type\":\"assistant\"" || contains line "\"tool_result\"" || contains line "\"type\":\"user\"" then
         match (try Some (Yojson.Safe.from_string line) with _ -> None) with
@@ -307,6 +312,7 @@ let parse_session text =
             let blocks = match member "content" message with `List bs -> bs | _ -> [] in
             (match str "type" j with
              | "assistant" ->
+                 bump_clock ts;
                  let id = str "id" message in
                  let turn = turn_of_msg id in
                  (match seconds ts with
@@ -328,13 +334,18 @@ let parse_session text =
                          let start_s = Option.value (seconds ts) ~default:0. in
                          Hashtbl.replace call_meta tid (name, cmd, start_s, line_idx + 1, turn) end;
                        if name = "Bash" then
-                         bash := { call_id = tid; call_ts = ts; command = cmd } :: !bash
+                         bash := { call_id = tid; call_ts = ts; command = cmd; call_step = line_idx + 1 } :: !bash
                      end) blocks
              | "user" ->
                  let at = seconds ts in
                  let content = member "content" message in
+                 let has_tool_result =
+                   List.exists (fun b -> str "type" b = "tool_result") blocks in
+                 if has_tool_result then bump_clock ts;
                  (match at with
-                  | Some a when is_human_user content j -> user_steps := (line_idx + 1, a) :: !user_steps
+                  | Some a when is_human_user content j ->
+                      let eff_at = Float.max a !max_clock in
+                      user_steps := (line_idx + 1, eff_at) :: !user_steps
                   | _ -> ());
                  List.iter (fun b ->
                      if str "type" b = "tool_result" then begin
@@ -410,16 +421,37 @@ let assign s windows =
   let inside_f (_, from, upto) t = t >= from && t < upto +. 1. in
   let take k = not (Hashtbl.mem taken k) && (Hashtbl.replace taken k (); true) in
   let non_kickoff = match s.s_user_steps with [] -> [] | _ :: rest -> rest in
-  List.map (fun ((key, _, _) as w) ->
-      let msgs = List.filter (fun (m : msg) -> inside w m.ts && take ("m" ^ m.id)) s.s_msgs in
-      let tools = List.filter (fun (id, ts) -> inside w ts && take ("t" ^ id)) s.s_tools in
-      let events = List.filteri (fun i (e : Tx.tool_event) -> inside_f w e.te_start && take ("e" ^ string_of_int i)) s.s_events in
-      let usteps = List.filteri (fun i (_, at) -> inside_f w at && take ("u" ^ string_of_int i)) non_kickoff in
-      let errors = List.length (List.filter (fun (e : Tx.tool_event) -> e.te_error) events) in
-      let bad = List.filteri (fun i ts -> inside w ts && take ("b" ^ string_of_int i)) s.s_bad_at in
+  let first_pass =
+    List.map (fun ((key, _, _) as w) ->
+        let msgs = List.filter (fun (m : msg) -> inside w m.ts && take ("m" ^ m.id)) s.s_msgs in
+        let tools = List.filter (fun (id, ts) -> inside w ts && take ("t" ^ id)) s.s_tools in
+        let events = List.filteri (fun i (e : Tx.tool_event) -> inside_f w e.te_start && take ("e" ^ string_of_int i)) s.s_events in
+        let bash_in_w = List.filter (fun (c : call) -> inside w c.call_ts) s.s_bash in
+        let errors = List.length (List.filter (fun (e : Tx.tool_event) -> e.te_error) events) in
+        let bad = List.filteri (fun i ts -> inside w ts && take ("b" ^ string_of_int i)) s.s_bad_at in
+        let min_step =
+          Tx.min_int_opt
+            (List.map (fun (e : Tx.tool_event) -> e.te_step) events
+             @ List.map (fun (c : call) -> c.call_step) bash_in_w) in
+        let handoff_step =
+          Tx.max_int_opt
+            (List.filter_map (fun (c : call) ->
+                 if Tx.extract_edge_tag c.command = Some "handoff" then Some c.call_step else None)
+               bash_in_w) in
+        (w, key, msgs, tools, events, errors, bad, min_step, handoff_step))
+      windows in
+  let next_los =
+    Tx.next_min_steps (List.map (fun (_, _, _, _, _, _, _, min_step, _) -> min_step) first_pass) in
+  List.map2 (fun (w, key, msgs, tools, events, errors, bad, min_step, handoff_step) next_min_step ->
+      let usteps =
+        List.filteri (fun i (step, at) ->
+            inside_f w at
+            && Tx.step_in_bounds ~min_step ~handoff_step ~next_min_step step
+            && take ("u" ^ string_of_int i))
+          non_kickoff in
       { w_key = key; w_msgs = msgs; w_tools = List.length tools; w_errors = errors;
         w_bad = List.length bad; w_events = events; w_user_steps = usteps })
-    windows
+    first_pass next_los
 
 let author_cost ?(tool_errors = 0) msgs tool_calls =
   let tx = { session = ""; agent = ""; first_prompt = ""; first_ts = ""; last_ts = ""; msgs;
