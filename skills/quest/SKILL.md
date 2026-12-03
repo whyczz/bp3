@@ -136,8 +136,8 @@ Node names are grouped by milestone. The display name is
 `mvp.1 - supervisor-cli`, `backtest.1 - muse`,
 `dogfood.1 - muse-toy-quest`). Because bp3 slugs cannot
 contain dots, the folder and bp3 node ID use the dotless
-spelling `node-<milestone>-<number>-<slug>`, and the record
-frontmatter carries `node: <milestone>.<number>`. Numbering
+spelling `node-<milestone>-<number>-<slug>`, and the node entry
+carries `"node": "<milestone>.<number>"`. Numbering
 restarts inside each milestone; never use a bare global
 `Node N` for a new quest. Dependencies name display names,
 not bare numbers.
@@ -203,82 +203,48 @@ bp3 q c [<quest>] --file docs/quests/<quest>/quest.json
 
 `bp3 q check` runs the shared Chapter pipeline over `quest.json` and Repo Book `context.json` (`chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.claims`), checking lifecycle-required chapter slots, cited `>90d` claim staleness, avoided aliases, skill-node isolation (step 6.6), and unresolved critical/major `chapters.red_chair` findings. `bp3 q c --file` validates the entire spec up front (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`, zero partial refs on error) — resolving effective lifecycle by `quest > map > repo` with zero silent defaults (skipping `blast_radius` in `alpha`, requiring `surfaces` + `backwards_compat` in `beta`, and `+ rollback` in `prod`) — and creates the quest and every node in topological order. When `quest.json` is committed, `Brief.render` renders cold-grader acceptance, `Lifecycle:`, `Blast radius:` (for `beta`/`prod`), `chapters.decisions[]`, and `context.json#chapters.grading` directly from the bound commit, and `handoff` protects `quest.json` under `E_PROTECTED_FILE` (`Research`/`Explore` may edit only non-self `todo` node entries). Keep the living run log in `log.json` and post-quest review in `feedback.json`.
 
-## File shape
+## File shape (`docs/quests/<date>-<slug>/quest.json`, schema `version: 1`)
 
-```markdown
----
-status: proposed | active | landed | canceled
-home_repo: <repo>
-date: <YYYY-MM-DD>
-bump: major | minor | patch | none
-lifecycle: alpha | beta | prod   # optional override (else inherits map > repo)
----
-
-# <Quest name>
-
-TL;DR
-<what will be true when this Quest lands; the one decision made>
-
-ELI5
-<the whole Quest in plain words>
-
-## Terms
-<every name and term, one line each; spellings match the code
-and data structures they name, exactly>
-
-## Inputs
-<what the quest takes in: calls, flags, env, config, files —
-one row each, with source and precedence where they compete>
-
-## Outputs
-<what the quest emits: verdicts, artifacts, files, error
-codes, exits — one row each>
-
-## Acceptance gates
-<one worked trace of the whole quest running end to end, right
-after Inputs/Outputs, labeled observed or design trace, then the
-checks that prove it>
-
-Worked example (miniature — voice and scale, not a template):
-
-```markdown
-## Inputs
-| Input | Source |
-|---|---|
-| link token | one-line brief from the conductor |
-
-## Outputs
-| Output | Shape |
-|---|---|
-| edge verdict | `{state, run_id, source}` stamped from the claim |
-
-## Acceptance gates (design trace)
-root: mint link -> node claims -> edge claims -> handoff -> landed;
-blocked sibling: edge fails typed -> node blocks, exits -> root pages
-human -> resume -> fresh node worker continues.
+```json
+{
+  "version": 1,
+  "quest": "YYYY-MM-DD-<slug>",
+  "status": "proposed",
+  "date": "YYYY-MM-DD",
+  "title": "<Quest name>",
+  "tldr": "<what will be true when this Quest lands; the one decision made>",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "blast_radius": {
+    "surfaces": ["<skip in alpha; required in beta/prod>"],
+    "backwards_compat": "<required in beta/prod>",
+    "rollback": "<required in prod>"
+  },
+  "chapters": {
+    "shape": { "problem": "...", "goal": "...", "success_picture": ["..."], "terms": {} },
+    "scope": { "in": ["..."], "out": ["..."] },
+    "contract": { "inputs": ["..."], "outputs": ["..."], "error_codes": ["..."] },
+    "design": { "architecture": "...", "alternatives_considered": [{ "option": "...", "why_rejected": "..." }] },
+    "decisions": [{ "topic": "...", "before": "...", "after": "...", "owner_words": "...", "date": "YYYY-MM-DD" }],
+    "red_chair": { "findings": [], "open_questions": [], "context_citations": [] }
+  },
+  "nodes": [
+    {
+      "id": "node-<milestone>-<number>-<slug>",
+      "node": "<milestone>.<number>",
+      "title": "<slug>",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "<bounded contribution>",
+      "output": "<inspectable paths>",
+      "acceptance": { "objective": "...", "prove_by": ["..."], "done_when": "...", "trace": ["..."] }
+    }
+  ]
+}
 ```
 
-## Goal and why
-## Success picture
-## Scope            (In: / Out: as a table)
-## Blast radius     (skip in alpha; required in beta: surfaces + backwards_compat; required in prod: + rollback)
-## Human touchpoints  (only what needs a human: an approval, a secret, money, a judgment; step 6.7)
-## Nodes
-### Milestone: <milestone>
-### <milestone>.1 - <slug>   (one TL;DR row + relative link;
-the record carries diagram, pseudocode, tables, and prose
-per the Nodes section above)
-## Scorecard
-## Risks and red chair
-## Open questions    (ranked, each with an owner)
-## Node diagram
-<closing ASCII diagram: every node as a node, dep arrows,
-cohort layers — the railway in one picture, at the end>
-```
-
-The Quest file ends with the Node diagram: after reading
-every node's prose, the reader gets the whole railway —
-nodes, dependencies, cohorts — in one ASCII picture.
+Required top-level fields: `version: 1`, `quest`, `status: proposed | active | landed | canceled`, `date`, `title`, `tldr`, `bump: major | minor | patch | none` (plus optional `lifecycle: alpha | beta | prod`).
 
 Keep the living run record in a companion `log.json` beside
 `quest.json` (same quest folder; never named `LEDGER.md`, which

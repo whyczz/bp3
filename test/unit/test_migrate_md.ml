@@ -186,6 +186,28 @@ let law_hybrid_merge_idempotent =
       Migrate_md.pretty_json first = Migrate_md.pretty_json second
       && match Quest_spec.parse_json first with Ok _ -> true | Error _ -> false)
 
+let case_rewrite_map_icebox_paths _ =
+  let raw = {|{
+    "version": 1,
+    "id": "demo-map",
+    "status": "active",
+    "quests": [
+      {"slug": "q1", "icebox": ["docs/icebox/2026-11-24-a.md", "docs/icebox/2026-11-24-missing.md"]},
+      {"slug": "q2", "icebox": ["docs/icebox/2026-11-24-already.json"]}
+    ]
+  }|} in
+  let j = Yojson.Safe.from_string raw in
+  let icebox_exists p = p = "docs/icebox/2026-11-24-a.json" in
+  let (j', n) = Migrate_md.rewrite_map_icebox_paths ~icebox_exists j in
+  assert_equal ~printer:string_of_int 1 n;
+  let open Yojson.Safe.Util in
+  let qs = j' |> member "quests" |> to_list in
+  let q1_ib = List.nth qs 0 |> member "icebox" |> to_list |> List.map to_string in
+  assert_equal [ "docs/icebox/2026-11-24-a.json"; "docs/icebox/2026-11-24-missing.md" ] q1_ib;
+  let (j'', n2) = Migrate_md.rewrite_map_icebox_paths ~icebox_exists j' in
+  assert_equal ~printer:string_of_int 0 n2;
+  assert_equal (Migrate_md.pretty_json j') (Migrate_md.pretty_json j'')
+
 let () =
   run_test_tt_main
     ("migrate_md" >::: [
@@ -196,5 +218,6 @@ let () =
        "case_hybrid_merge_non_destructive" >:: case_hybrid_merge_non_destructive;
        "case_log_feedback_icebox" >:: case_log_feedback_icebox;
        "case_root_governance_to_context" >:: case_root_governance_to_context;
+       "case_rewrite_map_icebox_paths" >:: case_rewrite_map_icebox_paths;
        QCheck_ounit.to_ounit2_test law_hybrid_merge_idempotent;
      ])

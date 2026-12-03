@@ -767,6 +767,39 @@ let context_of_legacy_root ~repo ~default_gate ~today
   | Ok _ -> Ok doc
   | Error errs -> Error errs
 
+(* Rewrite docs/icebox/<slug>.md -> docs/icebox/<slug>.json in a parsed map.json
+   whenever the target .json exists (or is scheduled for conversion). *)
+let rewrite_map_icebox_paths ~icebox_exists json =
+  let rewritten = ref 0 in
+  let rewrite_path = function
+    | `String p when String.starts_with ~prefix:(Layout.icebox_dir ^ "/") p
+                     && Filename.check_suffix p ".md" ->
+        let json_p = Filename.chop_suffix p ".md" ^ ".json" in
+        if icebox_exists json_p then begin
+          incr rewritten;
+          `String json_p
+        end else `String p
+    | other -> other in
+  let rewrite_quest = function
+    | `Assoc qfs ->
+        let qfs' =
+          List.map (fun (k, v) ->
+            match k, v with
+            | "icebox", `List ps -> ("icebox", `List (List.map rewrite_path ps))
+            | _ -> (k, v)) qfs in
+        `Assoc qfs'
+    | other -> other in
+  let out = match json with
+    | `Assoc fs ->
+        let fs' =
+          List.map (fun (k, v) ->
+            match k, v with
+            | "quests", `List qs -> ("quests", `List (List.map rewrite_quest qs))
+            | _ -> (k, v)) fs in
+        `Assoc fs'
+    | other -> other in
+  (out, !rewritten)
+
 (* ---------- Filesystem / repo runner (I/O) ---------- *)
 
 type counts = {
@@ -777,6 +810,7 @@ type counts = {
   mutable feedbacks_converted : int;
   mutable quest_iceboxes_converted : int;
   mutable icebox_entries_converted : int;
+  mutable maps_updated : int;
   mutable root_context_converted : int;
   mutable files_written : int;
   mutable files_deleted : int;
@@ -785,7 +819,7 @@ type counts = {
 let empty_counts () = {
   quests_converted = 0; quests_merged = 0; quests_unchanged = 0;
   logs_converted = 0; feedbacks_converted = 0; quest_iceboxes_converted = 0;
-  icebox_entries_converted = 0; root_context_converted = 0;
+  icebox_entries_converted = 0; maps_updated = 0; root_context_converted = 0;
   files_written = 0; files_deleted = 0;
 }
 
@@ -941,6 +975,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
     end) (sorted_entries quests_dir);
   (* 2. docs/icebox/*.md -> docs/icebox/*.json (excluding README.md) *)
   let icebox_dir = Filename.concat root Layout.icebox_dir in
+  let converted_icebox_rel = ref [] in
   List.iter (fun fname ->
     if Filename.check_suffix fname ".md" && String.lowercase_ascii fname <> "readme.md" then begin
       let md_path = Filename.concat icebox_dir fname in
@@ -948,6 +983,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
       | Some raw ->
           let slug = Filename.chop_suffix fname ".md" in
           let json_path = Filename.concat icebox_dir (slug ^ ".json") in
+          converted_icebox_rel := (Layout.icebox_dir ^ "/" ^ slug ^ ".json") :: !converted_icebox_rel;
           let existing = Option.bind (read_file_opt json_path) (fun s ->
             try Some (Yojson.Safe.from_string s) with _ -> None) in
           let doc = icebox_entry_of_md ~slug ~raw_md:raw ~existing in
@@ -956,6 +992,24 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
           delete_if_flag ~dry_run ~delete_md ~counts ~actions md_path
       | None -> ()
     end) (sorted_entries icebox_dir);
+  (* 2b. Rewrite docs/maps/*/map.json icebox[] .md -> .json pointers when target .json exists *)
+  let maps_dir = Filename.concat root Layout.maps_dir in
+  let icebox_exists rel =
+    List.mem rel !converted_icebox_rel || Sys.file_exists (Filename.concat root rel) in
+  List.iter (fun slug ->
+    let mdir = Filename.concat maps_dir slug in
+    if Sys.is_directory mdir then begin
+      let mpath = Filename.concat mdir Layout.map_file in
+      match read_file_opt mpath with
+      | Some raw ->
+          (match (try Some (Yojson.Safe.from_string raw) with _ -> None) with
+           | Some mj ->
+               let (mj', n_rewritten) = rewrite_map_icebox_paths ~icebox_exists mj in
+               if n_rewritten > 0 && write_if_changed ~dry_run ~counts ~actions mpath mj' then
+                 counts.maps_updated <- counts.maps_updated + 1
+           | None -> ())
+      | None -> ()
+    end) (sorted_entries maps_dir);
   (* 3. Optional root governance (--include-root) -> context.json *)
   if include_root then begin
     let ctx_path = Filename.concat root Layout.repo_context_file in
@@ -1019,6 +1073,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
       ("feedbacks_converted", `Int counts.feedbacks_converted);
       ("quest_iceboxes_converted", `Int counts.quest_iceboxes_converted);
       ("icebox_entries_converted", `Int counts.icebox_entries_converted);
+      ("maps_updated", `Int counts.maps_updated);
       ("root_context_converted", `Int counts.root_context_converted);
       ("files_written", `Int counts.files_written);
       ("files_deleted", `Int counts.files_deleted);

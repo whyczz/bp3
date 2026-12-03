@@ -554,7 +554,7 @@ cat > "$jrepo/docs/maps/json-demo/map.json" <<'EOF'
     {"slug": "jq1", "track": "core", "summary": "Wave 1 JSON quest", "depends_on": [], "owns": ["src/j1/**"]},
     {"slug": "jq2", "track": "core", "summary": "Wave 2 JSON quest", "depends_on": ["jq1"], "owns": ["src/j2/**"]},
     {"slug": "jq3", "track": "core", "summary": "Canceled on map branch via quest.json", "depends_on": [], "owns": ["src/j3/**"]},
-    {"slug": "jq-hyb", "track": "core", "summary": "Hybrid QUEST.md fallback", "depends_on": [], "owns": []},
+    {"slug": "jq-hyb", "track": "core", "summary": "Canceled JSON quest", "depends_on": [], "owns": []},
     {"slug": "jq-ice", "track": "core", "summary": "Promoted JSON icebox", "depends_on": ["jq2"], "owns": [], "icebox": ["docs/icebox/2026-12-02-promoted.json"], "trigger": "later"}
   ]
 }
@@ -567,7 +567,7 @@ jbp3() {
   (cd "$jrepo" && BP3_ROOT="$jrepo" BP3_DESKS_DIR="$jdesks" BP3_DB="$work/json_bp3.sqlite" "$bin" "$@")
 }
 
-# Verify map r reads JSON-only proposed, hybrid QUEST.md canceled fallback, and JSON icebox W_ICEBOX_PROMOTED
+# Verify map r reads JSON-only proposed, JSON-only canceled, and JSON icebox W_ICEBOX_PROMOTED
 jout=$(jbp3 map r json-demo)
 echo "$jout" | jq -e '.ok == true and (.quests[] | select(.slug=="jq1") | .status) == "proposed" and (.quests[] | select(.slug=="jq-hyb") | .status) == "canceled" and any(.warnings[]; .code == "W_ICEBOX_PROMOTED" and .facts.quest == "jq-ice")' >/dev/null || fail "json-demo map r: $jout"
 

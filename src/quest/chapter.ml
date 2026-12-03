@@ -335,6 +335,27 @@ let check_red_chair (ctx : repo_ctx) =
               rc.rc_context_citations in
       unresolved @ open_qs @ stale_cites
 
+let is_path_like_token p =
+  String.contains p '/' || String.contains p '.'
+
+let path_subsystem p =
+  match String.index_opt p '/' with
+  | Some i when i > 0 -> Some (String.sub p 0 i)
+  | _ -> None
+
+let fanout_metrics paths =
+  let ptoks =
+    List.filter is_path_like_token paths
+    |> List.sort_uniq String.compare in
+  let subs =
+    List.filter_map path_subsystem ptoks
+    |> List.sort_uniq String.compare in
+  (List.length ptoks, List.length subs)
+
+let is_high_fanout_output paths =
+  let (n_paths, n_subs) = fanout_metrics paths in
+  n_paths > 8 && n_subs > 2
+
 let check_nodes (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let mix_fs =
@@ -349,13 +370,28 @@ let check_nodes (ctx : repo_ctx) =
                   n.id))
         else None)
       q.nodes in
+  let fanout_fs =
+    List.filter_map
+      (fun (n : Quest_spec.node_spec) ->
+        if n.kind <> Store.Code then None
+        else
+          let paths = tokenize_paths n.output in
+          if is_high_fanout_output paths then
+            let (n_paths, n_subs) = fanout_metrics paths in
+            Some
+              (mk ~evidence:n.id Nodes "chapter.node_fanout_large" Minor
+                 (Printf.sprintf
+                    "Code node %s spans %d output path patterns across %d top-level subsystems; consider splitting into smaller nodes to avoid context_bloat and grade cycle_outlier."
+                    n.id n_paths n_subs))
+          else None)
+      q.nodes in
   let alias_fs =
     check_avoided_aliases ~chapter:Nodes ctx
       (List.concat_map
          (fun (n : Quest_spec.node_spec) ->
            [ n.title; n.intent ] @ Option.to_list n.design @ n.notes)
          q.nodes) in
-  mix_fs @ alias_fs
+  mix_fs @ fanout_fs @ alias_fs
 
 (* ---------- chapter registry & runners ---------- *)
 

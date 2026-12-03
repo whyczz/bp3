@@ -214,12 +214,29 @@ let law_pre_grade_blocks_iff_skill_code_mix_or_open_critical =
       let want_block = (has_skill && has_src) || (sev = "critical" && disp = "open") in
       Chapter.has_blocking fs = want_block)
 
+let case_node_fanout_large_emits_minor_hint _ =
+  let big_out =
+    "src/quest/*.ml, src/map/*.ml, src/warden/*.ml, scripts/a, scripts/b, scripts/c, completions/_bp3, test/unit/*.ml, test/*.sh" in
+  let q_big = mk_quest [ mk_node ~id:"node-big" ~output:big_out () ] in
+  let fs_big = Chapter.check_quest (mk_ctx q_big) in
+  assert_bool "large fanout emits chapter.node_fanout_large minor hint"
+    (List.exists (fun (f : Chapter.finding) ->
+       f.f_rule_id = "chapter.node_fanout_large"
+       && f.f_severity = Chapter.Minor
+       && f.f_evidence = Some "node-big") fs_big);
+  assert_bool "fanout hint is non-blocking" (not (Chapter.has_blocking fs_big));
+  let q_small = mk_quest [ mk_node ~id:"node-small" ~output:"src/quest/a.ml, test/unit/test_a.ml" () ] in
+  let fs_small = Chapter.check_quest (mk_ctx q_small) in
+  assert_bool "small node stays quiet on fanout"
+    (not (List.mem "chapter.node_fanout_large" (rule_ids fs_small)))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
        "case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet" >:: case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet;
        "case_standard_and_prod_lifecycle_chapter_requirements" >:: case_standard_and_prod_lifecycle_chapter_requirements;
        "case_red_chair_findings_open_questions_stale_citations_and_aliases" >:: case_red_chair_findings_open_questions_stale_citations_and_aliases;
+       "case_node_fanout_large_emits_minor_hint" >:: case_node_fanout_large_emits_minor_hint;
        QCheck_ounit.to_ounit2_test law_check_quest_equals_concat_of_check_chapter;
        QCheck_ounit.to_ounit2_test law_pre_grade_blocks_iff_skill_code_mix_or_open_critical;
      ])
