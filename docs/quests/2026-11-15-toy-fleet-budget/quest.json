@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "quest": "2026-11-15-toy-fleet-budget",
+  "status": "landed",
+  "date": "2026-11-15",
+  "title": "Toy fleet-budget",
+  "tldr": "Scope: docs/quests/2026-11-15-toy-fleet-budget/c.txt",
+  "goal_type": "default",
+  "bump": "none",
+  "chapters": {
+    "shape": {
+      "legacy_markdown": "# Toy fleet-budget\n\nScope: docs/quests/2026-11-15-toy-fleet-budget/c.txt\n"
+    }
+  },
+  "nodes": [
+    {
+      "id": "node-1-hello",
+      "node": "node-1-hello",
+      "title": "Exp 1 — hello (fleet budget toy)",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "| Output | `docs/quests/2026-11-15-toy-fleet-budget/c.txt` with exact line `hello from fleet budget` |",
+      "output": "See legacy_markdown for historical node deliverables.",
+      "acceptance": {
+        "objective": "Exp 1 — hello (fleet budget toy)",
+        "prove_by": [
+          "| Case | Expected |\n|---|---|\n| hello file | exists with the exact line above |"
+        ],
+        "done_when": "Historical node migrated from NODE.md (see legacy_markdown).",
+        "trace": []
+      },
+      "legacy_markdown": "# Exp 1 — hello (fleet budget toy)\n\n| Output | `docs/quests/2026-11-15-toy-fleet-budget/c.txt` with exact line `hello from fleet budget` |\n\n## Acceptance\n\n| Case | Expected |\n|---|---|\n| hello file | exists with the exact line above |\n"
+    }
+  ]
+}

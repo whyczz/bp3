@@ -68,6 +68,17 @@ let case_quest_of_md_zero_nodes_synthesizes_archive _ =
       assert_equal (Some "2026-11-05") spec.date
   | Error es -> assert_failure ("Quest_spec failed on 0-node quest: " ^ String.concat "; " es)
 
+let case_quest_of_md_missing_status_defaults_landed _ =
+  let j = Migrate_md.quest_of_md
+    ~quest:"2026-11-15-toy-fleet-a"
+    ~quest_md:"# Toy fleet-a\n\nScope: toy.\n"
+    ~node_mds:[("node-1-hello", "# hello\n")]
+    ~stub_node_ids:[] in
+  match Quest_spec.parse_json j with
+  | Ok spec ->
+      assert_equal (Some "landed") spec.status
+  | Error es -> assert_failure ("Quest_spec failed on statusless quest: " ^ String.concat "; " es)
+
 let case_hybrid_merge_non_destructive _ =
   let existing = Yojson.Safe.from_string {|{
     "version": 1,
@@ -181,6 +192,7 @@ let () =
        "case_parse_frontmatter" >:: case_parse_frontmatter;
        "case_quest_of_md_valid_and_lossless" >:: case_quest_of_md_valid_and_lossless;
        "case_quest_of_md_zero_nodes_synthesizes_archive" >:: case_quest_of_md_zero_nodes_synthesizes_archive;
+       "case_quest_of_md_missing_status_defaults_landed" >:: case_quest_of_md_missing_status_defaults_landed;
        "case_hybrid_merge_non_destructive" >:: case_hybrid_merge_non_destructive;
        "case_log_feedback_icebox" >:: case_log_feedback_icebox;
        "case_root_governance_to_context" >:: case_root_governance_to_context;

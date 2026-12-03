@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "quest": "2026-11-15-toy-fleet-a",
+  "status": "landed",
+  "date": "2026-11-15",
+  "title": "Toy fleet-a",
+  "tldr": "Scope: docs/quests/2026-11-15-toy-fleet-a/a.txt",
+  "goal_type": "default",
+  "bump": "none",
+  "chapters": {
+    "shape": {
+      "legacy_markdown": "# Toy fleet-a\n\nScope: docs/quests/2026-11-15-toy-fleet-a/a.txt\n"
+    }
+  },
+  "nodes": [
+    {
+      "id": "node-1-hello",
+      "node": "node-1-hello",
+      "title": "Exp 1 — hello (fleet toy a)",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "| Output | `docs/quests/2026-11-15-toy-fleet-a/a.txt` with exact line `hello from fleet a` |",
+      "output": "See legacy_markdown for historical node deliverables.",
+      "acceptance": {
+        "objective": "Exp 1 — hello (fleet toy a)",
+        "prove_by": [
+          "| Case | Expected |\n|---|---|\n| hello file | exists with the exact line above |"
+        ],
+        "done_when": "Historical node migrated from NODE.md (see legacy_markdown).",
+        "trace": []
+      },
+      "legacy_markdown": "# Exp 1 — hello (fleet toy a)\n\n| Output | `docs/quests/2026-11-15-toy-fleet-a/a.txt` with exact line `hello from fleet a` |\n\n## Acceptance\n\n| Case | Expected |\n|---|---|\n| hello file | exists with the exact line above |\n"
+    }
+  ]
+}

@@ -383,7 +383,9 @@ let filter_valid_deps nodes =
 
 let quest_of_md ~quest ~quest_md ~node_mds ~stub_node_ids =
   let (fm, body) = parse_frontmatter quest_md in
-  let status_opt = normalize_status (fm_get fm "status") in
+  let status = match normalize_status (fm_get fm "status") with
+    | Some s -> s
+    | None -> "landed" in
   let date_opt =
     match fm_get fm "date" with
     | Some d when Quest_spec.valid_date_yyyy_mm_dd d -> Some d
@@ -435,8 +437,8 @@ let quest_of_md ~quest ~quest_md ~node_mds ~stub_node_ids =
         ] ] in
   let fields =
     [ ("version", `Int 1);
-      ("quest", `String quest) ]
-    @ (match status_opt with Some s -> [("status", `String s)] | None -> [])
+      ("quest", `String quest);
+      ("status", `String status) ]
     @ (match date_opt with Some d -> [("date", `String d)] | None -> [])
     @ [ ("title", `String title);
         ("tldr", `String tldr);
@@ -884,21 +886,22 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
            end else
              counts.quests_unchanged <- counts.quests_unchanged + 1
        | None ->
-           (match q_md_opt with
-            | None -> ()
-            | Some q_md ->
-                let doc = quest_of_md ~quest:q ~quest_md:q_md ~node_mds:node_mds_list ~stub_node_ids:stub_ids_list in
-                (match Quest_spec.parse_json doc with
-                 | Error es ->
-                     errors := (q_json_path ^ ": " ^ String.concat "; " es) :: !errors
-                 | Ok _ ->
-                     ignore (write_if_changed ~dry_run ~counts ~actions q_json_path doc);
-                     counts.quests_converted <- counts.quests_converted + 1;
-                     delete_if_flag ~dry_run ~delete_md ~counts ~actions q_md_path;
-                     List.iter (fun (ndir, p) ->
-                       delete_if_flag ~dry_run ~delete_md ~counts ~actions p;
-                       if delete_md then rmdir_if_empty ~dry_run ndir) !node_md_paths;
-                     if delete_md then rmdir_if_empty ~dry_run nodes_dir)));
+           let has_md_input = q_md_opt <> None || node_mds_list <> [] in
+           if has_md_input then begin
+             let q_md = Option.value ~default:"" q_md_opt in
+             let doc = quest_of_md ~quest:q ~quest_md:q_md ~node_mds:node_mds_list ~stub_node_ids:stub_ids_list in
+             match Quest_spec.parse_json doc with
+             | Error es ->
+                 errors := (q_json_path ^ ": " ^ String.concat "; " es) :: !errors
+             | Ok _ ->
+                 ignore (write_if_changed ~dry_run ~counts ~actions q_json_path doc);
+                 counts.quests_converted <- counts.quests_converted + 1;
+                 if q_md_opt <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions q_md_path;
+                 List.iter (fun (ndir, p) ->
+                   delete_if_flag ~dry_run ~delete_md ~counts ~actions p;
+                   if delete_md then rmdir_if_empty ~dry_run ndir) !node_md_paths;
+                 if delete_md then rmdir_if_empty ~dry_run nodes_dir
+           end);
       (* LOG.md -> log.json *)
       let log_md_path = Filename.concat qdir Layout.log_file in
       (match read_file_opt log_md_path with

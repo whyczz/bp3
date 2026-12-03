@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "quest": "2026-11-15-toy-nohuman-clean",
+  "status": "landed",
+  "date": "2026-11-15",
+  "title": "2026-11-15-toy-nohuman-clean",
+  "tldr": "2026-11-15-toy-nohuman-clean",
+  "goal_type": "default",
+  "bump": "none",
+  "chapters": { "shape": { "legacy_markdown": "" } },
+  "nodes": [
+    {
+      "id": "node-1-hello",
+      "node": "node-1-hello",
+      "title": "Exp 1 — hello (no-human clean toy)",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "| Output | `docs/quests/2026-11-15-toy-nohuman-clean/hello.txt` with exact line `hello from no-human clean` |",
+      "output": "See legacy_markdown for historical node deliverables.",
+      "acceptance": {
+        "objective": "Exp 1 — hello (no-human clean toy)",
+        "prove_by": [
+          "| Case | Expected |\n|---|---|\n| hello file | exists with the exact line above |"
+        ],
+        "done_when": "Historical node migrated from NODE.md (see legacy_markdown).",
+        "trace": []
+      },
+      "legacy_markdown": "# Exp 1 — hello (no-human clean toy)\n\n| Output | `docs/quests/2026-11-15-toy-nohuman-clean/hello.txt` with exact line `hello from no-human clean` |\n\n## Acceptance\n\n| Case | Expected |\n|---|---|\n| hello file | exists with the exact line above |\n\n## Tests\n\nknown cases: the Acceptance table.\n"
+    }
+  ]
+}

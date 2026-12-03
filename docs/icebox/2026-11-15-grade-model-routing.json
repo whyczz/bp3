@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "slug": "2026-11-15-grade-model-routing",
+  "title": "Grade on a different model than build",
+  "status": "frozen",
+  "date": "2026-11-15",
+  "promoted": null,
+  "legacy_markdown": "---\nstatus: frozen\ndate: 2026-11-15\npromoted: null\n---\n\n# Grade on a different model than build\n\n## Context\n\nTODO frozen from the bp3-workflows-v2 red-ink walk\n(2026-11-15), where the owner ruled it out of that\nquest's scope. The question: may `induct-grade` children\nrun under a different model (or effort) than the build\nchildren — a stronger judge, or a cheaper one — instead\nof inheriting the launching session's model?\n\nToday every workflow child inherits the parent session's\nmodel; per-call model routing in the workflow host API\nexists in the tool spec but is unprobed on this build\nfor our saved workflows.\n\n## Sketch\n\n- Probe: one `induct-grade` run with an explicit\n  per-child model override on the audit child only;\n  record in the Run's ledger/notes which model actually\n  served (identity env / hook `usage_recorded` lines are\n  the evidence, not the config's claim).\n- If routing works: a quest-level knob\n  (`grade_model` in workflow args; build stays default),\n  conductor passes it only to the grade step.\n- If routing silently ignores the override, record that\n  as the answer and delete the knob idea.\n\n## Blockers\n\n- Unverified whether the saved-workflow host honors\n  per-call `model` for `host.agent` children here.\n- No cost/quality data yet comparing same-model vs\n  split-model grading on our exps; without it the knob\n  is decoration.\n\n## Promotion trigger\n\nThaw when a grade visibly rubber-stamps (a landed exp a\nhuman later finds wanting) or when grade cost dominates\na quest scorecard — either direction argues for routing\nthe judge differently from the builder.\n"
+}
