@@ -1,0 +1,477 @@
+{
+  "version": 1,
+  "quest": "2026-12-03-quest-chapters-and-node-ledger",
+  "status": "proposed",
+  "date": "2026-12-03",
+  "title": "Unify Quest Book chapters.nodes[], Depth-2 node.chapters, and Ledger-Projected Runtime View",
+  "tldr": "Unify quest.json with context.json under one Book+Chapters model by moving nodes[] into mandatory chapters.nodes[], adding optional depth-2 node.chapters (contract/design/decisions, folding legacy flat node.design/pseudocode), and projecting read-only revisions[] and grades[] from bp3 node ledgers on bp3 q read.",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "blast_radius": {
+    "surfaces": [
+      "docs/quests/*/quest.json (bp3, predictor, esc3)",
+      "bp3 q c --file / bp3 q check / bp3 q r / bp3 q <q> n <n> r / bp3 q <q> n <n> brief",
+      "scripts/migrate-md-to-json and scripts/agy-statusline",
+      "context.json#chapters.terms and skills/*"
+    ],
+    "backwards_compat": "Alpha repo (Wright Brothers phase); two-phase cutover keeps every intermediate commit green (schema.1 dual-accepts -> convert.1/2/3 convert all 80 quest.json files across bp3, predictor, esc3 -> enforce.1 drops top-level nodes and flat node.design/pseudocode with explicit diagnostics).",
+    "rollback": "Revert the quest merge commit on bp3 master and revert the local conversion commits on predictor and esc3 master; node ledger branches are append-only and read-only projected so zero ledger migration is needed."
+  },
+  "chapters": {
+    "shape": {
+      "problem": "In quest.json, nodes[] sits at the top level while bp3 q check --chapter nodes and context.json#chapters.terms list nodes as a chapter (and context.json:28 also omits craft). Meanwhile, Quest_spec.decode_optional_chapters silently drops unknown chapter keys (including misplaced chapters.nodes), nodes carry raw flat design/pseudocode fields instead of structured chapters, and bp3 q read hides per-node handoff revisions and grade history that already live on ledger.jsonl.",
+      "goal": "Establish one uniform Book law across bp3 (Repo Book and Quest Book both hold mandatory + risk-gated + optional chapters), add bounded depth-2 node.chapters (flat DAG, no nested sub-nodes), and project per-node revisions[] and grades[] live from bp3/node/<quest>/<node> ledger.jsonl without ever writing runtime state into quest.json.",
+      "success_picture": [
+        "Every quest.json in bp3, predictor, and esc3 places nodes[] under chapters.nodes[] and folds any node design/pseudocode into node.chapters.design, with zero legacy top-level nodes remaining.",
+        "Quest_spec strictly validates quest.json#chapters (requiring chapters.nodes[], rejecting unknown keys, and giving an explicit hint if top-level nodes or nested node.chapters.nodes appears).",
+        "Cold grader briefs render optional node.chapters (contract, design, decisions) alongside quest chapters, and bp3 q check --chapter <id> maps 1:1 to quest.json#chapters.<id>.",
+        "bp3 q <quest> n <node> r and bp3 q r <quest> project chronological revisions[] (handoff commits) and grades[] (verdicts, rule_ids, mechanical, bound SHA) directly from ledger.jsonl with zero mutations to quest.json.",
+        "context.json#chapters.terms, AGENTS.md, CLAUDE.md, and bp3 skills teach the unified chapters model and pass make check-full 28/28."
+      ]
+    },
+    "scope": {
+      "in": [
+        "Pure ledger history projection (Store.history_of_text -> revisions[] and grades[]) surfaced in Render.node_json (bp3 q <q> n <n> r and bp3 q r <q>).",
+        "Quest_spec schema v1 alpha cutover: mandatory chapters.nodes[], strict unknown-key rejection on chapters and node.chapters, optional depth-2 node.chapters.{contract, design, decisions}, design_chapter.{summary, pseudocode}, and strip_chapter_key \"nodes\" Research/Explore diff guard.",
+        "Brief.render and Chapter.check_nodes support for optional node.chapters.",
+        "Idempotent quest.json chapters upgrader inside src/quest/migrate_md.ml (scripts/migrate-md-to-json) plus updates to scripts/agy-statusline, context.json:28, main.ml help_q_check, and tests.",
+        "Full conversion of all quest.json specs in bp3 (58 including this quest), predictor (21), and esc3 (2).",
+        "Rename src/quest/governance.ml -> src/quest/context_spec.ml (Governance -> Context_spec) and test/unit/test_governance.ml -> test_context_spec.ml for 1:1 naming symmetry with quest_spec.ml.",
+        "Isolated skills.1 node updating AGENTS.md, CLAUDE.md, skills/{quest,red-ink,using-bp3,induct-quest}/SKILL.md, local DEV_SKILLS, and test/skills.sh."
+      ],
+      "out": [
+        "Arbitrary recursive sub-nodes (node.chapters.nodes is explicitly forbidden; execution DAG and bp3/node/* branches stay flat).",
+        "Storing grades, revisions, or metrics inside committed quest.json (violates commit-SHA binding and E_PROTECTED_FILE).",
+        "Pushing predictor or esc3 to remote (both stay clean on local master until owner approves push).",
+        "Renaming the --chapter CLI flag (stays --chapter because it now maps 1:1 to quest.json#chapters.<id>).",
+        "Adding any new language, OCaml library, or top-level CLI script."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "docs/quests/<slug>/quest.json (version 1): mandatory chapters.nodes[] + optional/risk-gated chapters.{shape, scope, contract, design, decisions, red_chair}; each node accepts optional chapters.{contract, design, decisions}.",
+        "refs/heads/bp3/node/<quest>/<node> ledger.jsonl (existing append-only handoff and grade JSONL lines).",
+        "bp3 q check <quest> [--chapter shape|scope|contract|design|decisions|red_chair|nodes] [--format json|table]",
+        "scripts/migrate-md-to-json <repo-root> [--dry-run] [--delete-md]"
+      ],
+      "outputs": [
+        "bp3 q <quest> n <node> r and bp3 q r <quest> JSON node objects gain derived revisions[] ({cycle, commit, ts, reason, outcome}) and grades[] ({cycle, commit, verdict, mechanical, rule_ids, ts, reason, run_id}).",
+        "bp3 q <quest> n <node> brief renders node.chapters.contract, node.chapters.design (summary, data_models, state_machine, functions, pseudocode, diagrams, alternatives_considered, failure_modes), and node.chapters.decisions from the bound commit.",
+        "bp3 q c --file and bp3 q check exit non-zero with E_INVALID_SPEC on top-level nodes[], unknown chapters.* keys, flat node.design/node.pseudocode, or nested node.chapters.nodes."
+      ],
+      "error_codes": [
+        "E_INVALID_SPEC (top-level nodes[], unknown key under chapters or node.chapters, legacy flat node.design/node.pseudocode, nested node.chapters.nodes, empty chapters.nodes)",
+        "E_PROTECTED_FILE (Research/Explore quest.json edits outside non-self todo entries inside chapters.nodes)"
+      ]
+    },
+    "design": {
+      "data_models": [
+        "Quest_spec.chapters: { ch_nodes : node_spec list; ch_shape; ch_scope; ch_contract; ch_design; ch_decisions; ch_red_chair } (ch_nodes mandatory non-empty; top-level t.nodes accessor retained or derived from chapters.ch_nodes to keep callers cohesive).",
+        "Quest_spec.design_chapter: add optional ds_summary : string option and ds_pseudocode : string list alongside ds_data_models, ds_state_machine, ds_functions, ds_diagrams, ds_alternatives, ds_failure_modes.",
+        "Quest_spec.node_chapters: { nc_contract : contract_chapter option; nc_design : design_chapter option; nc_decisions : decision_entry list }.",
+        "Quest_spec.node_spec: replace flat design and pseudocode fields with chapters : node_chapters option.",
+        "Store.revision_entry = { rev_cycle : int; rev_commit : string; rev_ts : string; rev_reason : string; rev_outcome : string option }.",
+        "Store.grade_entry = { gr_cycle : int; gr_commit : string option; gr_verdict : string; gr_mechanical : bool; gr_rule_ids : string list; gr_ts : string; gr_reason : string; gr_run_id : string option }.",
+        "Store.node_history = { revisions : revision_entry list; grades : grade_entry list }."
+      ],
+      "state_machine": [
+        "No new FSM states or edges; existing ledger.jsonl lines (edge=handoff|submit and edge=grade|review) fold purely into Store.node_history via List.fold_left.",
+        "Two-phase schema cutover across nodes: schema.1 accepts both chapters.nodes (preferred) and legacy top-level nodes / flat node.design+pseudocode -> convert.1/2/3 convert all 3 repos -> enforce.1 removes legacy fallback and activates strict error diagnostics."
+      ],
+      "functions": [
+        "Store.history_of_text : string -> node_history (pure List.fold_left over ledger JSONL lines with explicit Yojson.Json_error / Yojson.Safe.Util.Type_error matching; obeys craft.pipeline-over-imperative-loop and craft.explicit-exception-matching).",
+        "Render.node_json : adds revisions and grades arrays folded from already-loaded ledger text (zero extra git calls).",
+        "Quest_spec.decode_chapters : Json_decode.strict_object over allowed keys [nodes; shape; scope; contract; design; decisions; red_chair] using Applicative let+/and+ (craft.applicative-json-decode).",
+        "Quest_spec.decode_node_chapters : Json_decode.strict_object over [contract; design; decisions] with explicit rejection of nested nodes.",
+        "Quest_spec.strip_chapter_key : string -> Yojson.Safe.t -> Yojson.Safe.t (canonicalizes root object with chapters.<key> removed for Research/Explore diff guard).",
+        "Migrate_md.upgrade_quest_chapters : pure Yojson.Safe.t -> Yojson.Safe.t * bool moving top-level nodes[] into chapters.nodes[] and folding flat node.design/pseudocode into node.chapters.design idempotently."
+      ],
+      "diagrams": [
+        {
+          "title": "Two-plane Book + Ledger architecture and 8-node cutover DAG",
+          "format": "ascii",
+          "lines": [
+            "Plane 1 (authored, git branch):  quest.json -> Header + chapters.{nodes[], shape?, scope?, contract?, design?, decisions?, red_chair?}",
+            "                                 each node  -> Header + acceptance + chapters?.{contract?, design?, decisions?}  (depth=2, flat DAG)",
+            "Plane 2 (generated, bp3/* ref):  ledger.jsonl -> append-only handoff + grade lines -> projected read-only as revisions[] + grades[]",
+            "",
+            "Cutover DAG:",
+            "  ledger.1 ──────────────────────────────────────────────────┐",
+            "  schema.1 ──▶ convert.1 (bp3 + tests) ──┐                   ├──▶ skills.1",
+            "           ├──▶ convert.2 (predictor) ───┼──▶ enforce.1 ─────┼──▶ rename.1 (governance -> context_spec)",
+            "           └──▶ convert.3 (esc3) ────────┘                   │"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Keep nodes[] top-level and only edit context.json:28 + bp3 q check --help (original Ticket #27)",
+          "why_rejected": "Preserves the structural asymmetry between context.json (which already mixes mandatory and optional chapters) and quest.json, leaves --chapter nodes contradicting the docs, and misses depth-2 node chapters."
+        },
+        {
+          "option": "Store grades and revisions inside committed quest.json as a node chapter",
+          "why_rejected": "Creates a commit-SHA self-reference paradox (committing a grade changes the graded SHA), trips E_PROTECTED_FILE, and causes dirty-tree conflicts across parallel background graders."
+        },
+        {
+          "option": "Allow arbitrary recursive node.chapters.nodes (nested sub-nodes)",
+          "why_rejected": "Conflicts with bp3's flat DAG and bp3/node/<quest>/<node> branch model; flat milestone prefixes (mvp.1.1, mvp.1.2) + depends_on already express substeps without nested FSM rollup complexity."
+        },
+        {
+          "option": "One-shot breaking cutover in a single commit",
+          "why_rejected": "Would fail make check-full before all 80 quest.json files and shell fixtures are updated and create a huge cross-subsystem diff violating small-cohesive-units."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A Research or Explore node edits quest-level chapters.shape or adds a node inside chapters.nodes",
+          "mitigation": "strip_chapter_key \"nodes\" freezes all root keys and all sibling keys inside chapters, while per-node comparison enforces identical node ID sets and edits only on non-self todo nodes."
+        },
+        {
+          "scenario": "An author or LLM writes top-level nodes[] or nested node.chapters.nodes from muscle memory",
+          "mitigation": "enforce.1 emits explicit actionable E_INVALID_SPEC diagnostics naming the exact target path (chapters.nodes and flat DAG rule) instead of silently dropping keys."
+        },
+        {
+          "scenario": "Malformed or legacy pre-rename ledger lines (submit/review edges without rule_ids or mechanical)",
+          "mitigation": "Store.history_of_text reuses fold_edge (submit->handoff, review->grade), defaults optional fields cleanly (mechanical=false, rule_ids=[], outcome=null), and uses explicit Yojson exception matching."
+        },
+        {
+          "scenario": "Lossy folding of predictor's 27 existing node.design / node.pseudocode entries during migration",
+          "mitigation": "Migrate_md.upgrade_quest_chapters maps design -> chapters.design.summary and pseudocode -> chapters.design.pseudocode without dropping any field, verified by round-trip Quest_spec.parse_string and bp3 q check across all 80 quests."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Unified Quest Book chapters.nodes[] + depth-2 node.chapters + ledger projection",
+        "before": "Ticket #27 proposed keeping nodes[] top-level and editing docs/help only.",
+        "after": "Supersede Ticket #27 with Ticket #28: move nodes[] into mandatory chapters.nodes[], add optional depth-2 node.chapters (contract/design/decisions, folding flat node.design and node.pseudocode), and project revisions[]/grades[] read-only from bp3 node ledgers.",
+        "owner_words": "makes sense, we should put that in ledger then. let's update ticket 27, then /quest (confirmed A1: all three, A2: fold design/pseudocode cleanly, A3: migrate bp3 + predictor + esc3)",
+        "date": "2026-12-03"
+      },
+      {
+        "topic": "Rename governance.ml to context_spec.ml",
+        "before": "context.json parser lived in src/quest/governance.ml (Governance) alongside src/quest/quest_spec.ml (Quest_spec).",
+        "after": "Rename src/quest/governance.ml -> src/quest/context_spec.ml (Context_spec) and test_governance.ml -> test_context_spec.ml as a dedicated micro node (rename.1).",
+        "owner_words": "can we call governance.ml context_spec.ml? ... nice fold it into the quest",
+        "date": "2026-12-03"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "red-chair.constraints-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Constraints pass: verify zero new languages, libraries, or top-level CLI surfaces are added.",
+          "evidence": "All changes stay within OCaml (yojson, unix), Bash, and jq; JSON upgrade logic rides inside existing src/quest/migrate_md.ml (scripts/migrate-md-to-json).",
+          "disposition": "settled",
+          "resolution": "No new signoff required in context.json#chapters.rules."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "red-chair.common-sense-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Common-sense pass: why nest nodes under chapters instead of keeping a flat top-level array like typical workflow YAMLs?",
+          "evidence": "context.json already mixes mandatory (terms, rules) and optional (grading, craft, claims) chapters under chapters.*; unifying quest.json eliminates the sole asymmetry and makes bp3 q check --chapter <id> map 1:1 to chapters.<id>.",
+          "disposition": "settled",
+          "resolution": "One Book law across both Repo Book and Quest Book; execution history stays in append-only ledger refs."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "red-chair.source-sha-paradox",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Source attack: attaching live grades and revisions inside committed quest.json would invalidate the graded commit SHA and break parallel background graders.",
+          "evidence": "AGENTS.md ledger-is-truth invariant and src/quest/store.ml commit binding.",
+          "disposition": "settled",
+          "resolution": "Settled in design: grades and revisions remain exclusively on bp3/node/<quest>/<node> ledger.jsonl and are projected read-only in ledger.1."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.source-recursive-dag",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Source attack: unbounded recursive node.chapters.nodes would break bp3's flat DAG and bloat micro quests.",
+          "evidence": "src/quest/store.ml flat node_branch naming (bp3/node/<q>/<n>) and Render.quest_view ready-set waves.",
+          "disposition": "settled",
+          "resolution": "Settled in design: depth-2 cap (node.chapters allows only optional contract, design, decisions) with explicit E_INVALID_SPEC rejection of nested nodes."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.cutover-atomicity",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Order attack: switching Quest_spec to reject top-level nodes before converting 80 quest.json specs would break make check-full mid-quest.",
+          "evidence": "57 quest.json files in bp3 + 21 in predictor + 2 in esc3 + test/*.sh fixtures currently use top-level nodes[].",
+          "disposition": "settled",
+          "resolution": "Settled in node order: schema.1 dual-accepts -> convert.1/2/3 convert all 3 repos -> enforce.1 removes dual-accept and enforces strict chapters.nodes."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "node-ledger-1-project-revisions-and-grades",
+      "node": "ledger.1",
+      "title": "project-revisions-and-grades",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Project chronological per-node handoff revisions[] and grade verdicts[] purely from ledger.jsonl onto bp3 q <quest> n <node> r and bp3 q r <quest> JSON output with zero extra git calls and zero quest.json mutations.",
+      "output": "src/quest/store.ml, src/quest/render.ml, src/quest/main.ml, test/unit/test_store.ml, test/unit/test_render.ml, test/g.sh",
+      "design": "Add pure Store.history_of_text (using List.fold_left and explicit Yojson exception matching, reusing fold_edge for legacy submit/review lines) returning { revisions; grades }. Thread ledger text into Render.node_json (already loaded in Render.quest_view and main.ml node read) to emit revisions[] ({cycle, commit, ts, reason, outcome}) and grades[] ({cycle, commit, verdict, mechanical, rule_ids, ts, reason, run_id}).",
+      "pseudocode": [
+        "@dataclass(frozen=True)",
+        "class RevisionEntry:",
+        "    cycle: int; commit: str; ts: str; reason: str; outcome: str | None",
+        "",
+        "@dataclass(frozen=True)",
+        "class GradeEntry:",
+        "    cycle: int; commit: str | None; verdict: str; mechanical: bool",
+        "    rule_ids: list[str]; ts: str; reason: str; run_id: str | None",
+        "",
+        "def history_of_text(ledger_jsonl: str) -> tuple[list[RevisionEntry], list[GradeEntry]]:",
+        "    # pure single-pass fold_left over JSONL lines; explicit Yojson error handling",
+        "    ..."
+      ],
+      "acceptance": {
+        "objective": "bp3 q <quest> n <node> r and bp3 q r <quest> return accurate chronological revisions[] and grades[] arrays folded purely from ledger.jsonl.",
+        "prove_by": [
+          "make check-full",
+          "unit tests in test_store.ml and test_render.ml covering multi-cycle handoff -> needs_fix (--mechanical --rule-ids) -> handoff -> ship and pre-rename submit/review lines",
+          "integration assertions in test/g.sh verifying bp3 q <q> n <n> r and bp3 q r <q> expose revisions[] and grades[] without modifying quest.json"
+        ],
+        "done_when": "make check-full exits 0 (28/28), and bp3 q <q> n <n> r returns both cycle 1 needs_fix (with mechanical + rule_ids) and cycle 2 ship in grades[] plus both commit SHAs in revisions[].",
+        "trace": [
+          "design trace:",
+          "bp3 q demo n n1 e handoff --commit <sha1> --reason 'c1' -> revisions=[{cycle:1,commit:<sha1>,...}]",
+          "bp3 q demo n n1 e grade --verdict needs_fix --mechanical --rule-ids craft.railway --reason 'fix' -> grades=[{cycle:1,verdict:'needs_fix',mechanical:true,rule_ids:['craft.railway'],...}]",
+          "bp3 q demo n n1 e handoff --commit <sha2> --reason 'c2' -> revisions has 2 entries",
+          "bp3 q demo n n1 e grade --verdict ship --reason 'ok' -> grades has 2 entries; quest.json untouched"
+        ]
+      }
+    },
+    {
+      "id": "node-schema-1-chapters-nodes-and-node-chapters",
+      "node": "schema.1",
+      "title": "chapters-nodes-and-node-chapters",
+      "kind": "code",
+      "lane": "high-blast-radius",
+      "depends_on": [],
+      "intent": "Add chapters.nodes[] and optional depth-2 node.chapters ({contract, design, decisions}; design adds summary and pseudocode) to Quest_spec, wire node.chapters into Brief.render and Chapter.check_nodes, add strip_chapter_key diff guard support, and add idempotent quest.json chapters upgrade to Migrate_md while keeping temporary dual-accept for top-level nodes until enforce.1.",
+      "output": "src/quest/quest_spec.ml, src/quest/brief.ml, src/quest/chapter.ml, src/quest/migrate_md.ml, test/unit/test_quest_spec.ml, test/unit/test_brief.ml, test/unit/test_chapter.ml, test/unit/test_migrate_md.ml",
+      "design": "Extend Quest_spec with node_chapters ({nc_contract; nc_design; nc_decisions}) and design_chapter.{ds_summary; ds_pseudocode}. Decode chapters.nodes (preferred) with temporary fallback to top-level nodes (rejecting when BOTH are present), and decode node.chapters via strict_object ~allowed:[\"contract\";\"design\";\"decisions\"] (explicitly rejecting nested node.chapters.nodes). Update Brief.render to render node.chapters.{contract, design, decisions} cleanly, Chapter.check_nodes to scan node.chapters for avoided aliases, json_diff_violations to guard chapters.nodes via strip_chapter_key when chapters.nodes is used, and Migrate_md to emit chapters.nodes + upgrade existing v1 quest.json files idempotently.",
+      "pseudocode": [
+        "def decode_quest_chapters(root: dict) -> Result[Chapters, list[str]]:",
+        "    # strict_object over [nodes, shape, scope, contract, design, decisions, red_chair]",
+        "    # during schema.1: accept chapters.nodes OR legacy top-level nodes (never both)",
+        "    ...",
+        "",
+        "def decode_node_chapters(obj: dict) -> Result[NodeChapters | None, list[str]]:",
+        "    # strict_object over [contract, design, decisions]",
+        "    # if 'nodes' in obj: return Error(['nested chapters.nodes inside a node is forbidden'])",
+        "    ...",
+        "",
+        "def upgrade_quest_chapters(raw_json: dict) -> tuple[dict, bool]:",
+        "    # move top-level nodes[] -> chapters.nodes[], fold node.design/pseudocode -> node.chapters.design",
+        "    ..."
+      ],
+      "acceptance": {
+        "objective": "Quest_spec, Brief, Chapter, and Migrate_md support chapters.nodes[] and optional depth-2 node.chapters cleanly while keeping all existing tests green during two-phase cutover.",
+        "prove_by": [
+          "make check-full",
+          "unit tests in test_quest_spec.ml covering chapters.nodes[], optional node.chapters.{contract,design,decisions}, rejection of nested node.chapters.nodes and unknown chapters.* keys, and strip_chapter_key Research/Explore diff guard",
+          "unit tests in test_brief.ml verifying node.chapters.contract, node.chapters.design, and node.chapters.decisions render in cold briefs",
+          "unit tests in test_migrate_md.ml verifying idempotent upgrade of top-level nodes[] + flat node.design/pseudocode into chapters.nodes[] + node.chapters.design"
+        ],
+        "done_when": "make check-full exits 0 (28/28), and all new unit tests in test_quest_spec.ml, test_brief.ml, test_chapter.ml, and test_migrate_md.ml pass.",
+        "trace": [
+          "design trace:",
+          "Quest_spec.parse_string with chapters.nodes + node.chapters.{contract,design,decisions} -> Ok spec",
+          "Quest_spec.parse_string with node.chapters.nodes -> Error ['nested chapters.nodes inside a node is forbidden; keep the execution DAG flat']",
+          "Brief.render renders Node contract, Node design, and Node decisions sections",
+          "Migrate_md.upgrade_quest_chapters applied twice -> second run reports changed=false"
+        ]
+      }
+    },
+    {
+      "id": "node-convert-1-convert-bp3-quests-and-fixtures",
+      "node": "convert.1",
+      "title": "convert-bp3-quests-and-fixtures",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-schema-1-chapters-nodes-and-node-chapters"
+      ],
+      "intent": "Upgrade all quest.json specs in bp3 to chapters.nodes[] (folding flat node.design/pseudocode into node.chapters.design), update context.json:28 (adding craft + unified Quest Book chapters), scripts/agy-statusline, and shell test fixtures.",
+      "output": "docs/quests/*/quest.json, context.json, scripts/agy-statusline, test/g.sh, test/map.sh, test/warden.sh, test/metrics.sh",
+      "design": "Run scripts/migrate-md-to-json on bp3 to upgrade every docs/quests/*/quest.json idempotently (including this quest's own quest.json, using --allow-protected on handoff since quest.json and context.json are intentionally migrated). Update context.json#chapters.terms definition of 'chapter' (listing Repo Book terms, rules, grading, craft, claims and Quest Book shape, scope, contract, design, decisions, red_chair, nodes), update scripts/agy-statusline jq selector to read .chapters.nodes, and migrate test/*.sh inline quest.json fixtures to chapters.nodes.",
+      "acceptance": {
+        "objective": "Zero quest.json files or shell test fixtures in bp3 retain top-level nodes[] or flat node.design/node.pseudocode, and context.json:28 + agy-statusline reflect chapters.nodes[].",
+        "prove_by": [
+          "make check-full",
+          "jq -e 'has(\"nodes\") | not' docs/quests/*/quest.json >/dev/null",
+          "jq -e '.chapters.nodes | type == \"array\" and length > 0' docs/quests/*/quest.json >/dev/null",
+          "jq -e 'all(.chapters.nodes[]; (has(\"design\") | not) and (has(\"pseudocode\") | not))' docs/quests/*/quest.json >/dev/null",
+          "jq -e '.chapters.terms.terms[] | select(.name == \"chapter\") | .definition | contains(\"craft\") and contains(\"nodes\")' context.json >/dev/null"
+        ],
+        "done_when": "All 58 bp3 quest.json files pass every jq assertion, scripts/migrate-md-to-json --dry-run reports 0 changes, and make check-full exits 0 (28/28).",
+        "trace": [
+          "design trace:",
+          "./scripts/migrate-md-to-json . -> upgrades all bp3 quest.json files",
+          "./scripts/migrate-md-to-json . --dry-run -> files_written: 0",
+          "make check-full -> 28/28 ok"
+        ]
+      }
+    },
+    {
+      "id": "node-convert-2-convert-predictor-quests",
+      "node": "convert.2",
+      "title": "convert-predictor-quests",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-schema-1-chapters-nodes-and-node-chapters"
+      ],
+      "intent": "Upgrade all 21 quest.json specs in /Users/whycz/m/predictor to chapters.nodes[] (folding all 27 nodes' design/pseudocode into node.chapters.design), commit locally on predictor master (do not push), and record a verification receipt in bp3.",
+      "output": "docs/quests/2026-12-03-quest-chapters-and-node-ledger/migrations/predictor-receipt.json",
+      "design": "Run bp3's scripts/migrate-md-to-json against /Users/whycz/m/predictor, verify zero top-level nodes[] or flat node.design/pseudocode remain, verify every quest passes bp3 q check / Quest_spec parsing and bp3 map check 2026-11-30-post-v050 returns ok:true, commit locally on predictor master (no git push), and commit the JSON receipt in bp3.",
+      "acceptance": {
+        "objective": "All 21 quest.json files in /Users/whycz/m/predictor use chapters.nodes[] with all 27 node design/pseudocode entries losslessly folded into node.chapters.design, committed cleanly on local master.",
+        "prove_by": [
+          "jq -e 'has(\"nodes\") | not' /Users/whycz/m/predictor/docs/quests/*/quest.json >/dev/null",
+          "jq -e '.chapters.nodes | type == \"array\" and length > 0' /Users/whycz/m/predictor/docs/quests/*/quest.json >/dev/null",
+          "jq -e 'all(.chapters.nodes[]; (has(\"design\") | not) and (has(\"pseudocode\") | not))' /Users/whycz/m/predictor/docs/quests/*/quest.json >/dev/null",
+          "cd /Users/whycz/m/predictor && git status --short | test -z \"$(cat)\" && bp3 map check 2026-11-30-post-v050 | jq -e '.ok == true'",
+          "make check-full"
+        ],
+        "done_when": "predictor working tree is clean on local master with all 21 quest.json files converted and verified, receipt JSON is committed in bp3, and make check-full exits 0.",
+        "trace": [
+          "design trace:",
+          "./scripts/migrate-md-to-json /Users/whycz/m/predictor -> 21 quests upgraded, 27 node design/pseudocode folded",
+          "git -C /Users/whycz/m/predictor commit -> local SHA recorded in predictor-receipt.json (unpushed)"
+        ]
+      }
+    },
+    {
+      "id": "node-convert-3-convert-esc3-quests",
+      "node": "convert.3",
+      "title": "convert-esc3-quests",
+      "kind": "code",
+      "lane": "micro",
+      "depends_on": [
+        "node-schema-1-chapters-nodes-and-node-chapters"
+      ],
+      "intent": "Upgrade all 2 quest.json specs in /Users/whycz/m/esc3 to chapters.nodes[], commit locally on esc3 master (do not push), and record a verification receipt in bp3.",
+      "output": "docs/quests/2026-12-03-quest-chapters-and-node-ledger/migrations/esc3-receipt.json",
+      "design": "Run bp3's scripts/migrate-md-to-json against /Users/whycz/m/esc3, verify zero top-level nodes[] remain and both quests parse cleanly under bp3, commit locally on esc3 master (no git push), and commit the JSON receipt in bp3.",
+      "acceptance": {
+        "objective": "Both quest.json files in /Users/whycz/m/esc3 use chapters.nodes[] and are committed cleanly on local master.",
+        "prove_by": [
+          "jq -e 'has(\"nodes\") | not' /Users/whycz/m/esc3/docs/quests/*/quest.json >/dev/null",
+          "jq -e '.chapters.nodes | type == \"array\" and length > 0' /Users/whycz/m/esc3/docs/quests/*/quest.json >/dev/null",
+          "cd /Users/whycz/m/esc3 && git status --short | test -z \"$(cat)\"",
+          "make check-full"
+        ],
+        "done_when": "esc3 working tree is clean on local master with both quest.json files converted, receipt JSON is committed in bp3, and make check-full exits 0.",
+        "trace": [
+          "design trace:",
+          "./scripts/migrate-md-to-json /Users/whycz/m/esc3 -> 2 quests upgraded",
+          "git -C /Users/whycz/m/esc3 commit -> local SHA recorded in esc3-receipt.json (unpushed)"
+        ]
+      }
+    },
+    {
+      "id": "node-enforce-1-strict-chapters-nodes-only",
+      "node": "enforce.1",
+      "title": "strict-chapters-nodes-only",
+      "kind": "code",
+      "lane": "high-blast-radius",
+      "depends_on": [
+        "node-convert-1-convert-bp3-quests-and-fixtures",
+        "node-convert-2-convert-predictor-quests",
+        "node-convert-3-convert-esc3-quests"
+      ],
+      "intent": "Remove temporary dual-accept for top-level nodes[] and flat node.design/node.pseudocode from Quest_spec, enforce strict chapters.nodes[] with explicit actionable diagnostics, simplify strip_chapter_key diff guard, and update main.ml help_q_check.",
+      "output": "src/quest/quest_spec.ml, src/quest/main.ml, test/unit/test_quest_spec.ml, test/unit/test_brief.ml, test/unit/test_chapter.ml, test/g.sh",
+      "design": "Make chapters required in Quest_spec.decode_spec with strict_object ~allowed:[\"nodes\";\"shape\";\"scope\";\"contract\";\"design\";\"decisions\";\"red_chair\"]. Explicitly emit 'nodes must live inside chapters.nodes, not at the top level of quest.json' if top-level nodes appears, and 'node.design and node.pseudocode moved into node.chapters.design' if flat node.design or node.pseudocode appears. Simplify json_diff_violations to always use strip_chapter_key \"nodes\" (no legacy top-level fallback). Update main.ml help_q_check to state that --chapter filters quest.json#chapters.<id>.",
+      "acceptance": {
+        "objective": "Quest_spec strictly requires chapters.nodes[] and rejects top-level nodes[], unknown chapters.* keys, flat node.design/pseudocode, and nested node.chapters.nodes with explicit diagnostics, while all 28 suites pass.",
+        "prove_by": [
+          "make check-full",
+          "unit tests in test_quest_spec.ml proving E_INVALID_SPEC error messages for top-level nodes[], unknown chapters.bogus, flat node.design, flat node.pseudocode, and nested node.chapters.nodes",
+          "bp3 q check --help mentions quest.json#chapters.<id>",
+          "verify predictor and esc3 quests still parse with zero errors under the strict binary"
+        ],
+        "done_when": "make check-full exits 0 (28/28), strict rejection unit tests pass, and zero top-level nodes[] fallback branches remain in src/quest/quest_spec.ml.",
+        "trace": [
+          "design trace:",
+          "Quest_spec.parse_string with top-level nodes -> Error ['nodes must live inside chapters.nodes, not at the top level of quest.json']",
+          "Quest_spec.parse_string with flat node.design -> Error ['node n1: node.design and node.pseudocode moved into node.chapters.design']",
+          "make check-full -> 28/28 ok"
+        ]
+      }
+    },
+    {
+      "id": "node-rename-1-governance-to-context-spec",
+      "node": "rename.1",
+      "title": "governance-to-context-spec",
+      "kind": "code",
+      "lane": "micro",
+      "depends_on": [
+        "node-enforce-1-strict-chapters-nodes-only"
+      ],
+      "intent": "Rename src/quest/governance.ml -> src/quest/context_spec.ml (Governance -> Context_spec) and test/unit/test_governance.ml -> test/unit/test_context_spec.ml for 1:1 naming symmetry with quest_spec.ml, updating its header comment to include craft and updating context.json enforced_by.",
+      "output": "src/quest/context_spec.ml, src/quest/main.ml, src/quest/config.ml, src/quest/chapter.ml, src/quest/brief.ml, src/quest/migrate_md.ml, test/unit/test_context_spec.ml, test/unit/dune, context.json",
+      "design": "Pure mechanical alpha rename: git mv src/quest/governance.ml src/quest/context_spec.ml (updating header comment to list all 5 Repo Book chapters including craft), git mv test/unit/test_governance.ml test/unit/test_context_spec.ml, update test/unit/dune and all OCaml callers (main.ml, config.ml, chapter.ml, brief.ml, migrate_md.ml, store.ml comment, test_chapter.ml, test_concepts.ml, test_migrate_md.ml), and update context.json enforced_by from src/quest/governance.ml to src/quest/context_spec.ml.",
+      "acceptance": {
+        "objective": "Governance is completely renamed to Context_spec (src/quest/context_spec.ml and test/unit/test_context_spec.ml) with zero leftover Governance/governance.ml references and all 28 suites green.",
+        "prove_by": [
+          "test ! -e src/quest/governance.ml && test -f src/quest/context_spec.ml",
+          "test -z \"$(grep -rn 'Governance\\|governance\\.ml\\|test_governance' src/ test/ context.json || true)\"",
+          "make check-full"
+        ],
+        "done_when": "Zero references to Governance, governance.ml, or test_governance remain in src/, test/, or context.json, and make check-full exits 0 (28/28).",
+        "trace": [
+          "design trace:",
+          "git mv src/quest/governance.ml src/quest/context_spec.ml",
+          "git mv test/unit/test_governance.ml test/unit/test_context_spec.ml",
+          "make check-full -> 28/28 ok"
+        ]
+      }
+    },
+    {
+      "id": "node-skills-1-update-skills-and-docs-for-unified-chapters",
+      "node": "skills.1",
+      "title": "update-skills-and-docs-for-unified-chapters",
+      "kind": "code",
+      "lane": "micro",
+      "depends_on": [
+        "node-enforce-1-strict-chapters-nodes-only",
+        "node-ledger-1-project-revisions-and-grades"
+      ],
+      "intent": "Update AGENTS.md, CLAUDE.md, bp3 skills, local DEV_SKILLS, and test/skills.sh to document unified quest.json#chapters.nodes[], optional depth-2 node.chapters (flat DAG, no nested nodes), and ledger-projected revisions[]/grades[] on bp3 q read.",
+      "output": "AGENTS.md, CLAUDE.md, skills/quest/SKILL.md, skills/red-ink/SKILL.md, skills/using-bp3/SKILL.md, skills/induct-quest/SKILL.md, .agents/skills/using-bp3/SKILL.md, test/skills.sh",
+      "design": "Isolated skill-change node (step 6.6): update the quest.json template and chapter descriptions in skills/quest/SKILL.md, skills/red-ink/SKILL.md, skills/using-bp3/SKILL.md, skills/induct-quest/SKILL.md, AGENTS.md, and CLAUDE.md (synced identically), refresh .agents/.claude/.pi local DEV_SKILLS using isolated HOME/BP3_GLOBAL_HOME/BP3_COMPLETIONS_DIR, and add positive/negative assertions to test/skills.sh verifying chapters.nodes[], node.chapters, and ledger-projected revisions[]/grades[].",
+      "acceptance": {
+        "objective": "All bp3 skills, AGENTS.md, CLAUDE.md, and local DEV_SKILLS accurately document chapters.nodes[], depth-2 node.chapters, and ledger-projected revisions[]/grades[], verified by test/skills.sh and make check-full.",
+        "prove_by": [
+          "bash test/skills.sh",
+          "cmp -s AGENTS.md CLAUDE.md",
+          "make check-full"
+        ],
+        "done_when": "bash test/skills.sh passes all new unified-chapters assertions, AGENTS.md == CLAUDE.md, and make check-full exits 0 (28/28).",
+        "trace": [
+          "design trace:",
+          "skills/quest/SKILL.md example JSON shows chapters.nodes[] and optional node.chapters.{contract,design,decisions}",
+          "skills/using-bp3/SKILL.md documents revisions[] and grades[] projected from ledger.jsonl on bp3 q read",
+          "bash test/skills.sh -> ok"
+        ]
+      }
+    }
+  ]
+}
