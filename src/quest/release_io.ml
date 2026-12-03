@@ -2,7 +2,7 @@
    - `bp3 release <quest> [flags]`       promote & release a goal_fin quest
    - `bp3 release --commit <sha> [flags]` cut a bugfix release from a commit
    - `bp3 release (<quest> | --tag <v>) --publish-only`  recover GitHub publish
-   All pure version/URL/frontmatter/notes logic lives in Release. *)
+   All pure version/URL/quest-meta/notes logic lives in Release. *)
 open Gitx
 open Store
 

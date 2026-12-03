@@ -138,11 +138,56 @@ assert jq -e '.count == 2' <<< "$out_wt_sub" >/dev/null
 gs=$(git status --short)
 expect_eq "git status clean after scratchpad ops" "" "$gs"
 
-# 7. Hard cold-grader brief isolation: brief JSON is byte-identical before and after scratchpad writes
-mkdir -p docs/quests/q-iso/nodes/node-a-1
-printf -- '---\nstatus: active\n---\n# q-iso\n' > docs/quests/q-iso/QUEST.md
-printf '# node-a-1\n\n## Acceptance gates\n- works\n' > docs/quests/q-iso/nodes/node-a-1/NODE.md
-git add docs/quests/q-iso
+# 7. Hard cold-grader brief isolation: brief JSON renders quest.json + context.json and is byte-identical before and after scratchpad writes
+mkdir -p docs/quests/q-iso
+cat > docs/quests/q-iso/quest.json <<'JSON'
+{
+  "version": 1,
+  "quest": "q-iso",
+  "status": "active",
+  "title": "Scratchpad Isolation",
+  "tldr": "Prove cold-grader briefs never include scratchpad entries.",
+  "bump": "patch",
+  "nodes": [
+    {
+      "id": "node-a-1",
+      "title": "iso",
+      "intent": "Verify isolation",
+      "output": "a.txt",
+      "acceptance": {
+        "objective": "Verify scratchpad isolation",
+        "prove_by": ["make check-full"],
+        "done_when": "brief unchanged"
+      }
+    }
+  ]
+}
+JSON
+cat > context.json <<'JSON'
+{
+  "version": 1,
+  "repo": "scratchpad-fx",
+  "summary": "Scratchpad fixture repo book",
+  "chapters": {
+    "terms": {"terms": [{"name": "quest", "definition": "DAG of nodes"}]},
+    "rules": {
+      "languages": [{"name": "ocaml", "ext": [".ml"], "files": [], "shebang": [], "runs_in": [], "libs": []}],
+      "data": {"ext": [".json"], "files": []},
+      "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+      "rules": [],
+      "signoffs": [{"date": "2026-12-02", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+    },
+    "grading": {
+      "title": "Grading",
+      "gate": {"command": "make check-full", "notes": "Run full gate."},
+      "severity_policy": {"needs_fix_on": ["critical", "major"], "ship_with_followups_on": ["minor"]},
+      "rules": [{"id": "run-gate", "severity": "critical", "scope": "code", "enforcement": "grader", "text": "Run full gate."}]
+    },
+    "claims": {"refresh_days": 90, "dossier": "docs/dossiers/d.md", "claims": [], "lessons": []}
+  }
+}
+JSON
+git add docs/quests/q-iso/quest.json context.json
 git commit -qm "docs: frame q-iso"
 bp q c q-iso --type default >/dev/null
 bp q q-iso c node-a-1 --target "iso" >/dev/null
@@ -152,6 +197,7 @@ git commit -qm "feat: node-a-1 work"
 sha_iso=$(git rev-parse HEAD)
 bp q q-iso n node-a-1 e handoff --commit "$sha_iso" --reason "ready" >/dev/null
 bp q q-iso n node-a-1 brief > "$work/brief-before.json"
+assert jq -e '(.brief | contains("Verify scratchpad isolation")) and (.brief | contains("Repo grading rules (context.json#chapters.grading at"))' "$work/brief-before.json" >/dev/null
 bp q q-iso scratchpad add --node node-a-1 --kind gotcha --key g-iso --body "SECRET_AUTHOR_HINT_NEVER_LEAK" >/dev/null
 bp q q-iso scratchpad add --node node-a-1 --kind handoff --body "SECOND_SECRET_NOTE_FOR_AUTHOR" >/dev/null
 bp q q-iso scratchpad add --kind fact --body "QUEST_WIDE_SECRET_FACT" >/dev/null

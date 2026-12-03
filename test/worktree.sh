@@ -414,12 +414,14 @@ wt release --run PB1 >/dev/null
 mkdir -p "$work/repo/.bp3/desks" "$work/repo/.bp3/worktrees/old-stub/exp-1"
 printf '{"run_id":"MISSING1","quest":"oldq","node":"(quest)","path":".bp3/worktrees/oldq","ref":"quest/oldq","detached":false,"created_ts":1700000000}\n' \
   > "$work/repo/.bp3/desks/MISSING1.json"
-# 2. Clean landed desk (QUEST.md status: landed on master)
+# 2. Clean landed desk (quest.json status: landed on master, with an unmerged commit so quest_is_terminal is genuinely exercised)
 mkdir -p "$work/repo/docs/quests/landedq"
-printf -- '---\nstatus: landed\n---\n# landedq\n' > "$work/repo/docs/quests/landedq/QUEST.md"
-git add docs/quests/landedq/QUEST.md && git commit -qm "docs: landedq"
+printf '{"version":1,"quest":"landedq","status":"landed","title":"landedq","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/landedq/quest.json"
+git add docs/quests/landedq/quest.json && git commit -qm "docs: landedq"
 SHA2=$(git rev-parse HEAD)
 landed_desk=$(hdesk prepare --quest landedq | jq -r '.path')
+echo "unmerged on landedq" > "$landed_desk/landed-wip.txt"
+git -C "$landed_desk" add landed-wip.txt && git -C "$landed_desk" commit -qm "wip on landedq"
 # 3. Clean merged desk (branch quest/mergedq is ancestor of master)
 merged_desk=$(hdesk prepare --quest mergedq | jq -r '.path')
 # 4. Active unmerged quest desk + active detached grade desk (MUST KEEP both)
@@ -430,8 +432,8 @@ active_sha=$(git -C "$active_desk" rev-parse HEAD)
 grade_active=$(hdesk prepare activeq node-a --run grade-active-c1-a1 --commit "$active_sha" | jq -r '.path')
 # 5. Dirty landed desk (MUST KEEP)
 mkdir -p "$work/repo/docs/quests/dirtyq"
-printf -- '---\nstatus: landed\n---\n# dirtyq\n' > "$work/repo/docs/quests/dirtyq/QUEST.md"
-git add docs/quests/dirtyq/QUEST.md && git commit -qm "docs: dirtyq"
+printf '{"version":1,"quest":"dirtyq","status":"landed","title":"dirtyq","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/dirtyq/quest.json"
+git add docs/quests/dirtyq/quest.json && git commit -qm "docs: dirtyq"
 dirty_desk=$(hdesk prepare --quest dirtyq | jq -r '.path')
 echo "uncommitted" > "$dirty_desk/unsaved.txt"
 # 6. Empty central stub dir
@@ -447,18 +449,18 @@ echo "$dry" | jq -e '.ok == true and .dry_run == true and (.released | sort) == 
 echo "$dry" | jq -e '([.kept[] | select(.run_id == "quest-dirtyq" and .reason == "dirty")] | length) == 1' >/dev/null || fail "prune dry-run kept dirty: $dry"
 echo "$dry" | jq -e '([.kept[] | select(.run_id == "quest-activeq" and .reason == "active")] | length) == 1' >/dev/null || fail "prune dry-run kept active: $dry"
 echo "$dry" | jq -e '([.kept[] | select(.run_id == "grade-active-c1-a1" and .reason == "active")] | length) == 1' >/dev/null || fail "prune dry-run kept active grade: $dry"
-echo "$dry" | jq -e '(.deleted_branches | sort) == ["quest/landedq","quest/mergedq"]' >/dev/null || fail "prune dry-run deleted_branches: $dry"
+echo "$dry" | jq -e '(.deleted_branches | sort) == ["quest/mergedq"]' >/dev/null || fail "prune dry-run deleted_branches: $dry"
 [ -f "$work/repo/.bp3/desks/MISSING1.json" ] && [ -d "$landed_desk" ] && [ -d "$merged_desk" ] || fail "prune --dry-run mutated disk"
 [ -d "$repo_dir/runs/emptyq/node-x" ] || fail "prune --dry-run deleted empty stub dir"
 
 # Real prune cleans dead/landed/merged desks, merged branches, and empty central + legacy .bp3/ dirs
 out=$(hdesk prune)
-echo "$out" | jq -e '.ok == true and .dry_run == false and (.released | sort) == ["MISSING1","quest-landedq","quest-mergedq"] and (.deleted_branches | sort) == ["quest/landedq","quest/mergedq"]' >/dev/null || fail "prune real: $out"
+echo "$out" | jq -e '.ok == true and .dry_run == false and (.released | sort) == ["MISSING1","quest-landedq","quest-mergedq"] and (.deleted_branches | sort) == ["quest/mergedq"]' >/dev/null || fail "prune real: $out"
 [ ! -e "$work/repo/.bp3" ] || fail "prune left empty legacy .bp3/ behind"
 [ ! -e "$landed_desk" ] && [ ! -e "$merged_desk" ] || fail "prune left terminal desks on disk"
 [ ! -e "$repo_dir/runs/emptyq" ] || fail "prune left empty central stub dir"
-if git show-ref --verify --quiet refs/heads/quest/landedq; then fail "prune left quest/landedq branch"; fi
 if git show-ref --verify --quiet refs/heads/quest/mergedq; then fail "prune left quest/mergedq branch"; fi
+git show-ref --verify --quiet refs/heads/quest/landedq || fail "prune deleted unmerged quest/landedq branch"
 # Active quest, active grade desk, and dirty desk MUST remain intact
 [ -d "$active_desk" ] && [ -d "$grade_active" ] && [ -f "$dirty_desk/unsaved.txt" ] || fail "prune harmed active or dirty desk"
 # Clean up remaining fixture desks

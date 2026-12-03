@@ -114,26 +114,6 @@ let resolve_map_branch ~slug branch_opt =
 
 (* ---------- live quest & icebox readers ---------- *)
 
-let frontmatter_field key text =
-  let lines = String.split_on_char '\n' text in
-  let fm_lines = match lines with
-    | first :: rest when String.trim first = "---" ->
-        let rec take acc = function
-          | [] -> []
-          | l :: _ when String.trim l = "---" -> List.rev acc
-          | l :: r -> take (l :: acc) r in
-        take [] rest
-    | _ -> [] in
-  let rec find = function
-    | [] -> None
-    | l :: r ->
-        (match String.index_opt l ':' with
-         | Some i when String.trim (String.sub l 0 i) = key ->
-             let v = String.trim (String.sub l (i + 1) (String.length l - i - 1)) in
-             if v = "" then None else Some v
-         | _ -> find r) in
-  find fm_lines
-
 let read_quest_fm_status ~root ~map_branch slug =
   let rel_json = Layout.quest_dir slug ^ "/" ^ Layout.quest_json_file in
   let disk_status =

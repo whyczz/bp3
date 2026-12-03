@@ -339,15 +339,61 @@ pi_brief() { # $1 dir $2 id $3 second $4 prompt (raw text; jq escapes it)
 }
 pi4="$work/pi4"
 q c q4 >/dev/null
-for node in va vb vc vd ve vf vg vh; do q q4 c "$node" >/dev/null; mkdir -p "docs/quests/q4/nodes/$node"
-  printf '# %s\n\n## Acceptance gates\n\nGATE %s\n\n## Diagram\n\nx\n' "$node" "$node" > "docs/quests/q4/nodes/$node/NODE.md"; done
-printf '# Grading\n\nRun the gate.\n' > GRADING.md
-git add -A; git commit -qm "q4 nodes"
+mkdir -p docs/quests/q4
+cat > docs/quests/q4/quest.json <<'JSON'
+{
+  "version": 1,
+  "quest": "q4",
+  "status": "active",
+  "title": "Q4 Brief Metrics",
+  "tldr": "Verify verbatim vs edited brief detection on JSON quest books.",
+  "bump": "patch",
+  "nodes": [
+    {"id": "va", "title": "va", "intent": "va", "output": "a", "acceptance": {"objective": "GATE va", "prove_by": ["make check-full"], "done_when": "ok"}},
+    {"id": "vb", "title": "vb", "intent": "vb", "output": "b", "acceptance": {"objective": "GATE vb", "prove_by": ["make check-full"], "done_when": "ok"}},
+    {"id": "vc", "title": "vc", "intent": "vc", "output": "c", "acceptance": {"objective": "GATE vc", "prove_by": ["make check-full"], "done_when": "ok"}},
+    {"id": "vd", "title": "vd", "intent": "vd", "output": "d", "acceptance": {"objective": "GATE vd", "prove_by": ["make check-full"], "done_when": "ok"}},
+    {"id": "ve", "title": "ve", "intent": "ve", "output": "e", "acceptance": {"objective": "GATE ve", "prove_by": ["make check-full"], "done_when": "ok"}},
+    {"id": "vf", "title": "vf", "intent": "vf", "output": "f", "acceptance": {"objective": "GATE vf", "prove_by": ["make check-full"], "done_when": "ok"}},
+    {"id": "vg", "title": "vg", "intent": "vg", "output": "g", "acceptance": {"objective": "GATE vg", "prove_by": ["make check-full"], "done_when": "ok"}},
+    {"id": "vh", "title": "vh", "intent": "vh", "output": "h", "acceptance": {"objective": "GATE vh", "prove_by": ["make check-full"], "done_when": "ok"}}
+  ]
+}
+JSON
+cat > context.json <<'JSON'
+{
+  "version": 1,
+  "repo": "metrics-fx",
+  "summary": "Metrics fixture repo book",
+  "chapters": {
+    "terms": {"terms": [{"name": "quest", "definition": "DAG of nodes"}]},
+    "rules": {
+      "languages": [{"name": "ocaml", "ext": [".ml"], "files": [], "shebang": [], "runs_in": [], "libs": []}],
+      "data": {"ext": [".json"], "files": []},
+      "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+      "rules": [],
+      "signoffs": [{"date": "2026-12-02", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+    },
+    "grading": {
+      "title": "Grading",
+      "gate": {"command": "make check-full", "notes": "Run the gate."},
+      "severity_policy": {"needs_fix_on": ["critical", "major"], "ship_with_followups_on": ["minor"]},
+      "rules": [{"id": "run-gate", "severity": "critical", "scope": "code", "enforcement": "grader", "text": "Run the gate."}]
+    },
+    "claims": {"refresh_days": 90, "dossier": "docs/dossiers/d.md", "claims": [], "lessons": []}
+  }
+}
+JSON
+for node in va vb vc vd ve vf vg vh; do q q4 c "$node" >/dev/null; done
+git add docs/quests/q4/quest.json context.json; git commit -qm "q4 nodes"
 echo q4-work > q4-work.txt; git add q4-work.txt; git commit -qm "q4 work"; c4=$(git rev-parse HEAD)
 brief4() { q q4 n "$1" brief --desk /tmp | jq -r .brief; }   # a fixed desk: a random mktemp path can hold "vd"
 for node in va vb vc vd ve vg vh; do q q4 u "$node" handoff --commit "$c4" --reason work >/dev/null; done
+b_va=$(brief4 va)
+expect "va brief renders JSON acceptance objective" 1 "$(grep -cF 'GATE va' <<< "$b_va" || true)"
+expect "va brief renders context.json grading rules" 1 "$(grep -cF 'Repo grading rules (context.json#chapters.grading at' <<< "$b_va" || true)"
 sec=$(date -u +%Y-%m-%dT%H:%M:%S)
-pi_brief "$pi4" grade-va-1 "$sec" "$(brief4 va)"
+pi_brief "$pi4" grade-va-1 "$sec" "$b_va"
 pi_brief "$pi4" grade-vb-1 "$sec" "$(brief4 vb)
 Focus on parse.ml only."
 pi_brief "$pi4" grade-vc-1 "$sec" "$(brief4 vc)"   # vc's first round: graded, then sent back

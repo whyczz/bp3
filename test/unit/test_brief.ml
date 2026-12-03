@@ -204,7 +204,11 @@ let case_context_json_grading_node_design_and_decisions_render_verbatim _ =
   assert_bool "includes Quest decisions" (has b_new "Quest decisions (quest.json at abc1234):");
   assert_bool "includes decision row" (has b_new "Terminology: plug -> chapter");
   assert_bool "lists context.json in Read first" (has b_new "- CLAUDE.md, AGENTS.md, context.json");
-  assert_bool "new brief passes is_verbatim" (Brief.is_verbatim b_new i_new)
+  assert_bool "new brief passes is_verbatim" (Brief.is_verbatim b_new i_new);
+  let i_bad = { base with quest_json = Some "{not valid json" } in
+  let b_bad = Brief.render i_bad in
+  assert_bool "malformed quest.json named as invalid, not missing node"
+    (has b_bad "(invalid quest.json at abc1234: that is a finding)")
 
 let () =
   run_test_tt_main

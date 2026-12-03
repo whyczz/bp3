@@ -1,6 +1,6 @@
 (* Unit tests for src/quest/concepts.ml (concepts.1):
    schema v1 parsing, duplicate detection, forbidden lifecycle key,
-   repo cross-check against backpack.json, and real bp3 docs/concepts.json. *)
+   repo cross-check against backpack.json, and real bp3 context.json#chapters.terms. *)
 open OUnit2
 
 let has s sub =

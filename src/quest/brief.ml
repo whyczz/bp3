@@ -86,10 +86,13 @@ let render ?desk i =
   let gates = match Option.map Quest_spec.render_acceptance spec_node with
     | Some g -> g
     | None ->
-        if i.quest_json = None then
-          "(no quest.json at " ^ c7 ^ ": that is a finding)"
-        else
-          "(node " ^ i.node ^ " not found in quest.json at " ^ c7 ^ ": that is a finding)" in
+        match i.quest_json, parsed_spec with
+        | None, _ ->
+            "(no quest.json at " ^ c7 ^ ": that is a finding)"
+        | Some _, None ->
+            "(invalid quest.json at " ^ c7 ^ ": that is a finding)"
+        | Some _, Some _ ->
+            "(node " ^ i.node ^ " not found in quest.json at " ^ c7 ^ ": that is a finding)" in
   let gates_heading = "Acceptance gates (quest.json at " ^ c7 ^ "):" in
   let node_design_para =
     match Option.bind spec_node render_node_design with

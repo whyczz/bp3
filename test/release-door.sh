@@ -469,7 +469,7 @@ echo "$out_jo" | jq -e '.ok == true and .bump == "minor" and .tag == "v0.1.0" an
 jq -e '.status == "landed" and .chapters.shape.problem == "keep this intact" and .custom_meta == 42' "$r9/docs/quests/q-json-only/quest.json" >/dev/null || fail "json-only quest.json not flipped cleanly"
 [ ! -e "$r9/docs/quests/q-json-only/QUEST.md" ] || fail "json-only release created QUEST.md"; ok
 
-# 12b. Hybrid quest (both quest.json and QUEST.md): quest.json bump/title/tldr win over QUEST.md AND both files flip to landed
+# 12b. Stray legacy QUEST.md beside quest.json: quest.json wins and flips to landed while QUEST.md is ignored/untouched
 mkdir -p "$r9/docs/quests/q-hybrid"
 cat > "$r9/docs/quests/q-hybrid/quest.json" <<'EOF'
 {
@@ -494,6 +494,7 @@ hsha2=$(git -C "$r9" rev-parse HEAD)
 run_bp3 "$r9" q q-hybrid n n1 e handoff --commit "$hsha2" --reason "done" >/dev/null
 out_hy=$(BP3_DECIDER=human run_bp3 "$r9" release q-hybrid --no-gh --no-install) || fail "hybrid release failed: $out_hy"
 echo "$out_hy" | jq -e '.ok == true and .bump == "minor" and .tag == "v0.2.0" and (.notes | contains("Hybrid JSON Title")) and (.notes | contains("Hybrid JSON tldr.")) and (.notes | contains("Quest: `docs/quests/q-hybrid/quest.json`"))' >/dev/null || fail "hybrid release json: $out_hy"
-jq -e '.status == "landed"' "$r9/docs/quests/q-hybrid/quest.json" >/dev/null || fail "hybrid quest.json not landed"; ok
+jq -e '.status == "landed"' "$r9/docs/quests/q-hybrid/quest.json" >/dev/null || fail "hybrid quest.json not landed"
+grep -q '^status: active$' "$r9/docs/quests/q-hybrid/QUEST.md" || fail "stray legacy QUEST.md should be ignored and untouched"; ok
 
 echo "release-door tests: ok ($checks checks)"
