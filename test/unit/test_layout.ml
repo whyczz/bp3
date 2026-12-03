@@ -52,9 +52,9 @@ let case_layout_names_the_legacy_ref_kinds_and_the_per_quest_files _ =
   List.iter (fun (got, want) -> assert_equal ~printer:Fun.id want got)
     [ (Layout.state_file, "state.yaml"); (Layout.runs_dir, "runs"); (Layout.context_file, ".bp3-context.json");
       (Layout.repo_context_file, "context.json");
-      (Layout.quest_file, "QUEST.md"); (Layout.quest_json_file, "quest.json");
-      (Layout.log_file, "LOG.md"); (Layout.log_json_file, "log.json");
-      (Layout.feedback_file, "FEEDBACK.md"); (Layout.feedback_json_file, "feedback.json");
+      (Layout.quest_json_file, "quest.json");
+      (Layout.log_json_file, "log.json");
+      (Layout.feedback_json_file, "feedback.json");
       (Layout.icebox_json_file, "icebox.json"); (Layout.ledger_file, "ledger.jsonl") ]
 
 let case_legacy_quest_ledger_paths_cover_the_graphs_and_goals_roots_only _ =

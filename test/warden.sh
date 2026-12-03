@@ -37,8 +37,8 @@ expect_eq() {
 
 # Create two active quests so multi_active_quest fires.
 mkdir -p docs/quests/2026-11-23-q1 docs/quests/2026-11-23-q2
-printf -- '---\nstatus: active\n---\n# q1\n' > docs/quests/2026-11-23-q1/QUEST.md
-printf -- '---\nstatus: active\n---\n# q2\n' > docs/quests/2026-11-23-q2/QUEST.md
+printf '{"version":1,"quest":"2026-11-23-q1","status":"active","title":"q1","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q1/quest.json
+printf '{"version":1,"quest":"2026-11-23-q2","status":"active","title":"q2","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q2/quest.json
 git add docs/quests
 git commit -qm "docs: seed active quests"
 
@@ -161,10 +161,10 @@ assert grep -qF "RULE" <<< "$tbl"
 assert grep -qF "OBSERVED" <<< "$tbl"
 assert grep -qF "cycle_outlier" <<< "$tbl"
 
-# 5. FEEDBACK.md skip on bare bp3 warden vs --all vs explicit <quest> vs --last N
-printf '# Feedback\n' > docs/quests/2026-11-23-q1/FEEDBACK.md
+# 5. feedback.json skip on bare bp3 warden vs --all vs explicit <quest> vs --last N
+printf '{"version":1,"quest":"2026-11-23-q1","date":"2026-11-23"}\n' > docs/quests/2026-11-23-q1/feedback.json
 mkdir -p docs/quests/2026-11-23-q3
-printf -- '---\nstatus: landed\n---\n# q3\n' > docs/quests/2026-11-23-q3/QUEST.md
+printf '{"version":1,"quest":"2026-11-23-q3","status":"landed","title":"q3","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q3/quest.json
 bp q c 2026-11-23-q3 --type default >/dev/null
 
 out_bare=$(bp warden --no-sessions)
@@ -201,9 +201,10 @@ help_out=$(bp warden -h)
 assert grep -qF "bp3 warden" <<< "$help_out"
 assert grep -qF -- "--no-sessions" <<< "$help_out"
 
-# 8. manifest.2: adding backpack.toml clears missing_repo_config & W_NO_REPO_CONFIG and honors [warden].grade_wall_s
+# 8. manifest.2: adding backpack.json clears missing_repo_config & W_NO_REPO_CONFIG and honors warden.grade_wall_s
+git add docs/quests && git commit -qm "docs: frame q3 and q1 feedback"
 bp q 2026-11-23-q3 c nslow >/dev/null
-echo slow1 >> a.txt && git add docs/quests a.txt && git commit -qm "nslow c1"
+echo slow1 >> a.txt && git add a.txt && git commit -qm "nslow c1"
 sha_ns=$(git rev-parse HEAD)
 bp q 2026-11-23-q3 n nslow e handoff --commit "$sha_ns" --reason "nslow" >/dev/null
 bp q 2026-11-23-q3 n nslow e grade --verdict ship --reason "clean" >/dev/null
@@ -239,20 +240,20 @@ assert jq -e 'any(.planned_gates[]; .quest == "2026-11-23-q3" and .node == "ngat
 
 # Clean quest with only an approved human-gate -> 0 findings and table shows "(1 planned gate)"
 mkdir -p docs/quests/2026-11-26-qgate
-printf -- '---\nstatus: proposed\n---\n# qgate\n' > docs/quests/2026-11-26-qgate/QUEST.md
+printf '{"version":1,"quest":"2026-11-26-qgate","status":"proposed","title":"qgate","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-26-qgate/quest.json
 bp q c 2026-11-26-qgate --type default >/dev/null
 bp q 2026-11-26-qgate c av-gate --kind human-gate >/dev/null
 BP3_DECIDER=human bp q 2026-11-26-qgate n av-gate e approve --reason "AV approved" >/dev/null
-printf -- '---\nstatus: landed\n---\n# q1\n' > docs/quests/2026-11-23-q1/QUEST.md
-printf -- '---\nstatus: landed\n---\n# q2\n' > docs/quests/2026-11-23-q2/QUEST.md
+printf '{"version":1,"quest":"2026-11-23-q1","status":"landed","title":"q1","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q1/quest.json
+printf '{"version":1,"quest":"2026-11-23-q2","status":"landed","title":"q2","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q2/quest.json
 out_qgate=$(bp warden 2026-11-26-qgate --no-sessions)
 assert jq -e '.ok == true and (.findings | length) == 0 and (.planned_gates | length) == 1 and .planned_gates[0].node == "av-gate" and .planned_gates[0].reason == "AV approved"' <<< "$out_qgate" >/dev/null
 tbl_qgate=$(bp warden 2026-11-26-qgate --no-sessions --format table)
 assert grep -qF "(1 planned gate)" <<< "$tbl_qgate"
 
-# 10. gate.1: proposed quest with QUEST.md only (no bp3 q c yet) succeeds cleanly
+# 10. gate.1: proposed quest with quest.json only (no bp3 q c yet) succeeds cleanly
 mkdir -p docs/quests/2026-11-26-qproposed
-printf -- '---\nstatus: proposed\n---\n# qproposed\n' > docs/quests/2026-11-26-qproposed/QUEST.md
+printf '{"version":1,"quest":"2026-11-26-qproposed","status":"proposed","title":"qproposed","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-26-qproposed/quest.json
 out_prop=$(bp warden 2026-11-26-qproposed --no-sessions)
 assert jq -e '.ok == true and .scope == "quest" and .quests == ["2026-11-26-qproposed"] and (.findings | length) == 0 and (.planned_gates | length) == 0 and .human_turns_count == 0' <<< "$out_prop" >/dev/null
 
@@ -352,15 +353,7 @@ assert jq -e '(.interactions | length) == 1 and .interactions[0].human_said == "
 
 # 13. Shared multi-quest session cap starvation + ledger window + --after-step pagination (Ticket #14)
 mkdir -p docs/quests/2026-11-29-qmulti
-cat > docs/quests/2026-11-29-qmulti/QUEST.md <<'EOF'
----
-status: landed
-home_repo: toy
-date: 2026-11-29
-bump: patch
----
-# qmulti
-EOF
+printf '{"version":1,"quest":"2026-11-29-qmulti","status":"landed","date":"2026-11-29","title":"qmulti","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-29-qmulti/quest.json
 git add -A && git commit -qm "qmulti quest frame"
 bp q c 2026-11-29-qmulti --type default >/dev/null
 bp q 2026-11-29-qmulti c nm --target "nm" >/dev/null

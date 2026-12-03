@@ -53,11 +53,7 @@ let case_bp3_real_concepts_and_backpack_agree _ =
   let (repo, terms, namespaces, invariants) =
     match Governance.load_opt ~expected_repo:bcfg.repo "../.." with
     | Ok (Some g) -> (g.repo, g.terms.tc_terms, g.terms.tc_namespaces, g.terms.tc_invariants)
-    | Ok None ->
-        (match Concepts.load_opt ~expected_repo:bcfg.repo "../.." with
-         | Ok (Some d) -> (d.repo, d.terms, d.namespaces, d.invariants)
-         | Ok None -> assert_failure "bp3 context.json and docs/concepts.json both missing"
-         | Error es -> assert_failure ("bp3 docs/concepts.json invalid: " ^ String.concat "; " es))
+    | Ok None -> assert_failure "bp3 context.json missing"
     | Error es -> assert_failure ("bp3 context.json invalid: " ^ String.concat "; " es) in
   assert_equal "bp3" repo;
   assert_bool "has canonical terms" (List.length terms >= 5);
@@ -66,7 +62,7 @@ let case_bp3_real_concepts_and_backpack_agree _ =
 
 let case_validation_refusals _ =
   expect_err "malformed JSON" (Concepts.parse_string "{broken");
-  expect_err "root must be a JSON object" (Concepts.parse_string "[]");
+  expect_err "must be a JSON object" (Concepts.parse_string "[]");
   expect_err "unsupported version 2" (Concepts.parse_string {|{"version":2,"repo":"r","summary":"s","terms":[{"name":"a","definition":"b"}]}|});
   expect_err "lifecycle must live in backpack.json" (Concepts.parse_string {|{"version":1,"repo":"r","lifecycle":"alpha","summary":"s","terms":[{"name":"a","definition":"b"}]}|});
   expect_err "lifecycle_note must live in backpack.json" (Concepts.parse_string {|{"version":1,"repo":"r","lifecycle_note":"x","summary":"s","terms":[{"name":"a","definition":"b"}]}|});

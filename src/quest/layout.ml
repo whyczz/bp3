@@ -9,11 +9,8 @@ let quests_root = "docs/quests"
 (* Storage-branch trees were never rewritten by earlier renames:
    a tip may hold its ledgers under any of these, in any era. *)
 let legacy_quests_roots = ["docs/graphs"; "docs/goals"]
-let quest_file = "QUEST.md"
 let quest_json_file = "quest.json"
-let log_file = "LOG.md"
 let log_json_file = "log.json"
-let feedback_file = "FEEDBACK.md"
 let feedback_json_file = "feedback.json"
 let icebox_json_file = "icebox.json"
 let nodes_dir = "nodes"
@@ -39,7 +36,6 @@ let desks_meta_subdir = ".meta"
 let context_file = ".bp3-context.json"
 let repo_context_file = "context.json"
 let manifest_file = "backpack.json"
-let concepts_file = "docs/concepts.json"
 let scratchpad_subdir = "scratchpad"
 let session_to_statusline_subdir = "session-to-statusline"
 

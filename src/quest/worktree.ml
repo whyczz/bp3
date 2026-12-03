@@ -1053,10 +1053,7 @@ let quest_is_terminal ~quest ~target =
                 if s = "" then None else Some s
               else None in
         let rel_json = Layout.quest_dir quest ^ "/" ^ Layout.quest_json_file in
-        let rel_md = Layout.quest_dir quest ^ "/" ^ Layout.quest_file in
-        match Quest_spec.resolve_status
-                ~quest_json_raw:(read_at rel_json)
-                ~quest_md_raw:(read_at rel_md) with
+        match Quest_spec.resolve_status_json (read_at rel_json) with
         | Some s -> s = Names.st_landed || s = "canceled"
         | None -> false
 

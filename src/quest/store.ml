@@ -492,14 +492,15 @@ let legal_edges_for kind st =
 let legal_edges st = legal_edges_for Code st
 
 (* Built-in protected governance/gate paths (dag-contracts kinds.1):
-   handoff refuses edits to these paths unless --allow-protected is set. *)
+   handoff refuses edits to these paths unless --allow-protected is set.
+   context.json is checked at section-level via Governance.context_diff_violations. *)
 let default_protected_files =
-  [ "GRADING.md"; "CONSTRAINTS.md"; "scripts/receipt"; "scripts/red-first" ]
+  [ "scripts/receipt"; "scripts/red-first" ]
 
-let quest_json_path quest = quest_dir quest ^ "/quest.json"
+let quest_json_path quest = quest_dir quest ^ "/" ^ Layout.quest_json_file
 
-let protected_files_for ~quest ~node =
-  default_protected_files @ [ node_dir quest node ^ "/NODE.md"; quest_json_path quest ]
+let protected_files_for ~quest ~node:_ =
+  default_protected_files @ [ quest_json_path quest ]
 
 let protected_violations ~quest ~node ~allow_protected changed_paths =
   if allow_protected then []
@@ -508,42 +509,15 @@ let protected_violations ~quest ~node ~allow_protected changed_paths =
     List.filter (fun p -> List.mem p locked) changed_paths
     |> List.sort_uniq String.compare
 
-(* Extract <other> from "docs/quests/<quest>/nodes/<other>/NODE.md". *)
-let node_md_owner ~quest path =
-  let prefix = quest_dir quest ^ "/" ^ Layout.nodes_dir ^ "/" in
-  let suffix = "/NODE.md" in
-  if starts_with path prefix && Filename.check_suffix path suffix then
-    let start = String.length prefix in
-    let len = String.length path - start - String.length suffix in
-    if len > 0 then
-      let other = String.sub path start len in
-      if not (String.contains other '/') then Some other else None
-    else None
-  else None
-
-(* Shared docs-only + downstream-todo NODE.md check for Research and
-   Explore nodes (dag-contracts research.1):
-   1. Any path outside docs/ is refused with E_DOC_ONLY_NODE (even with --allow-protected).
-   2. Edits to own NODE.md or any non-todo node's NODE.md are refused with E_PROTECTED_FILE
-      unless --allow-protected is set; edits to downstream todo NODE.md / QUEST.md are allowed. *)
-let doc_only_violations ~quest ~self_node ~node_state_of ~allow_protected changed_paths =
+(* Shared docs-only check for Research and Explore nodes:
+   Any path outside docs/ is refused with E_DOC_ONLY_NODE (even with --allow-protected).
+   quest.json edits are checked at node-level via Quest_spec.json_diff_violations. *)
+let doc_only_violations ~quest:_ ~self_node:_ ~node_state_of:_ ~allow_protected:_ changed_paths =
   let non_docs =
     List.filter (fun p -> not (starts_with p "docs/")) changed_paths
     |> List.sort_uniq String.compare in
   if non_docs <> [] then Error (Names.e_doc_only_node, non_docs)
-  else if allow_protected then Ok ()
-  else
-    let self_canon = canon_node_id self_node in
-    let bad_nodes =
-      List.filter (fun p ->
-        match node_md_owner ~quest p with
-        | None -> false
-        | Some other ->
-            canon_node_id other = self_canon ||
-            node_state_of other <> Some "todo") changed_paths
-      |> List.sort_uniq String.compare in
-    if bad_nodes <> [] then Error (Names.e_protected_file, bad_nodes)
-    else Ok ()
+  else Ok ()
 
 let state_yaml q e s =
   Printf.sprintf "quest: %s\nnode: %s\nstate: %s\ncycle: %d\ncommit: %s\n"
@@ -753,62 +727,13 @@ let parse_icebox_json slug text =
     | _ -> fallback
   with Yojson.Json_error _ -> fallback
 
-let parse_icebox_md slug text =
-  let lines = String.split_on_char '\n' text in
-  let fm_lines = match lines with
-    | first :: rest when String.trim first = "---" ->
-        let rec take acc = function
-          | [] -> []
-          | l :: _ when String.trim l = "---" -> List.rev acc
-          | l :: r -> take (l :: acc) r in
-        take [] rest
-    | _ -> [] in
-  let field k =
-    let rec go = function
-      | [] -> None
-      | l :: r ->
-          (match String.index_opt l ':' with
-           | Some i when String.trim (String.sub l 0 i) = k ->
-               let v = String.trim (String.sub l (i + 1) (String.length l - i - 1)) in
-               if v = "" then None else Some v
-           | _ -> go r) in
-    go fm_lines in
-  let or_dash = function Some v -> v | None -> "-" in
-  let promoted = match field "promoted" with Some "null" -> None | other -> other in
-  let title =
-    let rec go = function
-      | [] -> "-"
-      | l :: r when String.length l >= 2 && String.sub l 0 2 = "# " ->
-          let t = String.trim (String.sub l 2 (String.length l - 2)) in
-          if t = "" then go r else t
-      | _ :: r -> go r in
-    go lines in
-  { slug; date = or_dash (field "date"); status = or_dash (field "status");
-    promoted; title; text }
+let parse_icebox_entry slug text = parse_icebox_json slug text
 
-let parse_icebox_entry slug text =
-  let trimmed = String.trim text in
-  if String.length trimmed > 0 && trimmed.[0] = '{' then
-    parse_icebox_json slug text
-  else
-    parse_icebox_md slug text
-
-(* Pure selector: keep *.json and *.md (excluding README.md), dedup by stem
-   with .json taking precedence over legacy .md, sorted by stem. *)
+(* Pure selector: keep *.json only, sorted by stem. *)
 let select_icebox_files names =
-  let tbl = Hashtbl.create 16 in
-  List.iter (fun n ->
-    if n <> "README.md" then
-      let is_json = Filename.check_suffix n ".json" in
-      let is_md = Filename.check_suffix n ".md" in
-      if is_json || is_md then begin
-        let stem = Filename.remove_extension n in
-        match Hashtbl.find_opt tbl stem with
-        | None -> Hashtbl.replace tbl stem (n, is_json)
-        | Some (_, prev_json) ->
-            if is_json && not prev_json then Hashtbl.replace tbl stem (n, true)
-      end) names;
-  Hashtbl.fold (fun stem (fname, _) acc -> (stem, fname) :: acc) tbl []
+  names
+  |> List.filter (fun n -> Filename.check_suffix n ".json")
+  |> List.map (fun n -> (Filename.remove_extension n, n))
   |> List.sort (fun (a, _) (b, _) -> String.compare a b)
 
 let list_icebox_entries () =

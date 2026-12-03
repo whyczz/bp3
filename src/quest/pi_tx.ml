@@ -119,7 +119,7 @@ let parse text =
     skipped_lines = !skipped; bad_usage = !bad }
 
 (* The read agrees with itself: every usage line added up, and every
-   tool call has its result. Wall time has no check (QUEST.md). *)
+   tool call has its result. Wall time has no check (quest.json). *)
 let self_checks tx =
   tx.bad_usage = 0 && List.for_all (fun c -> List.mem c tx.tool_results) tx.tool_calls
 

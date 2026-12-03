@@ -1,7 +1,7 @@
 (* concepts — pure OCaml schema-v1 parser, validator, and serializer for
-   optional committed docs/concepts.json (lifecycle-and-concepts concepts.1).
+   the Repo Book terms chapter (context.json#chapters.terms).
    Single source of truth: lifecycle lives ONLY in backpack.json and is
-   explicitly forbidden inside docs/concepts.json so the two never drift. *)
+   explicitly forbidden inside context.json so the two never drift. *)
 
 type term = {
   t_name : string;
@@ -145,7 +145,7 @@ let parse_json ?expected_repo = function
         match k with
         | "version" | "repo" | "summary" | "terms" | "namespaces" | "invariants" -> ()
         | "lifecycle" | "lifecycle_note" ->
-            errs := (k ^ " must live in " ^ Layout.manifest_file ^ ", not " ^ Layout.concepts_file) :: !errs
+            errs := (k ^ " must live in " ^ Layout.manifest_file ^ ", not " ^ Layout.repo_context_file) :: !errs
         | _ -> errs := ("unknown key " ^ k) :: !errs) fs;
       let version = match assoc_opt "version" fs with
         | Some (`Int 1) -> 1
@@ -186,7 +186,7 @@ let parse_json ?expected_repo = function
       check_unique ~kind:"invariant id" ~errs (List.map (fun i -> i.inv_id) invariants);
       if !errs <> [] then Error (List.rev !errs)
       else Ok { version; repo; summary; terms; namespaces; invariants }
-  | _ -> Error [ Layout.concepts_file ^ " root must be a JSON object" ]
+  | _ -> Error [ Layout.repo_context_file ^ " terms chapter must be a JSON object" ]
 
 let parse_string ?expected_repo raw =
   try parse_json ?expected_repo (Yojson.Safe.from_string raw)
@@ -225,16 +225,3 @@ let to_json c =
     ("namespaces", `List (List.map namespace_to_json c.namespaces));
     ("invariants", `List (List.map invariant_to_json c.invariants));
   ]
-
-let load_opt ?expected_repo repo_root =
-  let path = Filename.concat repo_root Layout.concepts_file in
-  if not (Sys.file_exists path) then Ok None
-  else
-    try
-      let ic = open_in_bin path in
-      let text = Fun.protect ~finally:(fun () -> close_in ic)
-        (fun () -> really_input_string ic (in_channel_length ic)) in
-      match parse_string ?expected_repo text with
-      | Ok doc -> Ok (Some doc)
-      | Error errs -> Error errs
-    with Sys_error msg -> Error [ msg ]

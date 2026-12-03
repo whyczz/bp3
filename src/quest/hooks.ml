@@ -409,8 +409,7 @@ let extract_path_action file_path =
         (match String.split_on_char '/' tail with
          | [ q; fname ]
            when valid_slug q &&
-                (fname = "QUEST.red-ink.md" || fname = "QUEST.2b-reviewed.md"
-                 || fname = "quest.red-ink.json" || fname = "quest.2b-reviewed.json") ->
+                (fname = "quest.red-ink.json" || fname = "quest.2b-reviewed.json") ->
              Some (Session_bind {
                target_kind = "quest";
                quest = Some q;
@@ -491,10 +490,9 @@ let extract_quest_phase_from_path file_path =
   | Some tail ->
       (match String.split_on_char '/' tail with
        | q :: fname :: _ when valid_slug q ->
-           if fname = "QUEST.red-ink.md" || fname = "QUEST.2b-reviewed.md"
-              || fname = "quest.red-ink.json" || fname = "quest.2b-reviewed.json" then Some (q, "red-ink")
-           else if fname = "FEEDBACK.md" || fname = "feedback.json" || fname = "demo" then Some (q, "fin")
-           else if fname = "QUEST.md" || fname = "quest.json" || fname = "LOG.md" || fname = "log.json" || fname = "nodes" then Some (q, "init")
+           if fname = "quest.red-ink.json" || fname = "quest.2b-reviewed.json" then Some (q, "red-ink")
+           else if fname = "feedback.json" || fname = "demo" then Some (q, "fin")
+           else if fname = "quest.json" || fname = "log.json" || fname = "nodes" then Some (q, "init")
            else None
        | _ -> None)
 

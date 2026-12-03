@@ -135,20 +135,15 @@ let frontmatter_field key text =
   find fm_lines
 
 let read_quest_fm_status ~root ~map_branch slug =
-  let rel_md = Layout.quest_dir slug ^ "/" ^ Layout.quest_file in
   let rel_json = Layout.quest_dir slug ^ "/" ^ Layout.quest_json_file in
   let disk_status =
-    Quest_spec.resolve_status
-      ~quest_json_raw:(read_file_opt (Filename.concat root rel_json))
-      ~quest_md_raw:(read_file_opt (Filename.concat root rel_md)) in
+    Quest_spec.resolve_status_json (read_file_opt (Filename.concat root rel_json)) in
   match disk_status with
   | Some "landed" -> Some "landed"
   | _ ->
       (match map_branch with
        | Some br ->
-           (match Quest_spec.resolve_status
-                    ~quest_json_raw:(git_show_opt br rel_json)
-                    ~quest_md_raw:(git_show_opt br rel_md) with
+           (match Quest_spec.resolve_status_json (git_show_opt br rel_json) with
             | Some _ as s -> s
             | None -> disk_status)
        | None -> disk_status)
@@ -157,9 +152,7 @@ let has_quest_json_file ~root slug =
   let p = Filename.concat root (Layout.quest_dir slug ^ "/" ^ Layout.quest_json_file) in
   Sys.file_exists p && not (Sys.is_directory p)
 
-let has_quest_files ~root slug =
-  let qm = Filename.concat root (Layout.quest_dir slug ^ "/" ^ Layout.quest_file) in
-  has_quest_json_file ~root slug || (Sys.file_exists qm && not (Sys.is_directory qm))
+let has_quest_files ~root slug = has_quest_json_file ~root slug
 
 type ledger_summary = {
   ls_rollup : string;

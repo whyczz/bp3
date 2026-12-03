@@ -481,16 +481,17 @@ let case_timing_of_text_derives_wall_wait_and_dwell_from_timestamps _ =
 
 let case_parse_icebox_entry_reads_frontmatter_title_and_treats_null_promoted_as_none _ =
   let e = Store.parse_icebox_entry "2026-11-18-x"
-      "---\ndate: 2026-11-18\nstatus: frozen\npromoted: null\n---\n\n# A frozen idea\n\nbody\n" in
+      {|{"version":1,"slug":"2026-11-18-x","date":"2026-11-18","status":"frozen","promoted":null,"title":"A frozen idea"}|} in
   assert_equal ~printer:Fun.id "2026-11-18" e.Store.date;
   assert_equal ~printer:Fun.id "frozen" e.Store.status;
   assert_equal None e.Store.promoted;
   assert_equal ~printer:Fun.id "A frozen idea" e.Store.title;
-  let bare = Store.parse_icebox_entry "s" "no frontmatter" in
+  let bare = Store.parse_icebox_entry "s" "not json" in
   assert_equal ~printer:Fun.id "-" bare.Store.date
 
 let case_icebox_matches_needs_every_term_case_insensitively _ =
-  let e = Store.parse_icebox_entry "2026-11-18-sqlite-store" "---\n---\n# SQLite store\nruntime state off JSON\n" in
+  let e = Store.parse_icebox_entry "2026-11-18-sqlite-store"
+      {|{"version":1,"slug":"2026-11-18-sqlite-store","title":"SQLite store","context":"runtime state off JSON"}|} in
   assert_bool "both terms" (Store.icebox_matches e [ "sqlite"; "JSON" ]);
   assert_bool "one missing" (not (Store.icebox_matches e [ "sqlite"; "postgres" ]))
 
@@ -513,8 +514,7 @@ let case_parse_icebox_json_and_select_dedup_prefers_json _ =
       [ "README.md"; "2026-12-02-dup.md"; "2026-12-02-dup.json";
         "2026-11-01-old.md"; "2026-12-03-new.json"; "notes.txt" ] in
   assert_equal
-    [ ("2026-11-01-old", "2026-11-01-old.md");
-      ("2026-12-02-dup", "2026-12-02-dup.json");
+    [ ("2026-12-02-dup", "2026-12-02-dup.json");
       ("2026-12-03-new", "2026-12-03-new.json") ]
     picked
 
@@ -596,13 +596,13 @@ let case_decider_of_string_maps_human_and_yolo_and_defaults_agent _ =
 
 let case_protected_violations_blocks_locked_paths_unless_allowed _ =
   let bad = Store.protected_violations ~quest:"q1" ~node:"n1" ~allow_protected:false
-    [ "src/quest/main.ml"; "GRADING.md"; "docs/quests/q1/nodes/n1/NODE.md"; "docs/quests/q1/quest.json"; "scripts/receipt" ] in
-  assert_equal [ "GRADING.md"; "docs/quests/q1/nodes/n1/NODE.md"; "docs/quests/q1/quest.json"; "scripts/receipt" ] bad;
+    [ "src/quest/main.ml"; "docs/quests/q1/quest.json"; "scripts/receipt"; "scripts/red-first" ] in
+  assert_equal [ "docs/quests/q1/quest.json"; "scripts/receipt"; "scripts/red-first" ] bad;
   let ok = Store.protected_violations ~quest:"q1" ~node:"n1" ~allow_protected:true
-    [ "GRADING.md"; "CONSTRAINTS.md" ] in
+    [ "docs/quests/q1/quest.json"; "scripts/receipt" ] in
   assert_equal [] ok;
   let clean = Store.protected_violations ~quest:"q1" ~node:"n1" ~allow_protected:false
-    [ "src/quest/main.ml"; "docs/quests/q1/nodes/n2/NODE.md" ] in
+    [ "src/quest/main.ml"; "docs/quests/q2/quest.json" ] in
   assert_equal [] clean
 
 let case_fold_reads_node_kind_and_human_gate_yolo_approval _ =
@@ -626,26 +626,13 @@ let case_doc_only_violations_enforces_docs_prefix_and_todo_node_md _ =
   assert_equal (Error (Names.e_doc_only_node, ["src/quest/main.ml"]))
     (Store.doc_only_violations ~quest:"demo" ~self_node:"r1" ~node_state_of:states
        ~allow_protected:true ["docs/quests/demo/research/r1/REPORT.md"; "src/quest/main.ml"]);
-  assert_equal (Error (Names.e_doc_only_node, ["GRADING.md"]))
+  assert_equal (Error (Names.e_doc_only_node, ["context.json"]))
     (Store.doc_only_violations ~quest:"demo" ~self_node:"r1" ~node_state_of:states
-       ~allow_protected:false ["GRADING.md"]);
-  assert_equal (Error (Names.e_protected_file, ["docs/quests/demo/nodes/r1/NODE.md"]))
-    (Store.doc_only_violations ~quest:"demo" ~self_node:"r1" ~node_state_of:states
-       ~allow_protected:false ["docs/quests/demo/nodes/r1/NODE.md"]);
-  assert_equal (Error (Names.e_protected_file, ["docs/quests/demo/nodes/d1/NODE.md"]))
-    (Store.doc_only_violations ~quest:"demo" ~self_node:"r1" ~node_state_of:states
-       ~allow_protected:false ["docs/quests/demo/nodes/d1/NODE.md"]);
-  assert_equal (Error (Names.e_protected_file, ["docs/quests/demo/nodes/unknown/NODE.md"]))
-    (Store.doc_only_violations ~quest:"demo" ~self_node:"r1" ~node_state_of:states
-       ~allow_protected:false ["docs/quests/demo/nodes/unknown/NODE.md"]);
+       ~allow_protected:false ["context.json"]);
   assert_equal (Ok ())
     (Store.doc_only_violations ~quest:"demo" ~self_node:"r1" ~node_state_of:states
        ~allow_protected:false
-       ["docs/quests/demo/research/r1/REPORT.md"; "docs/quests/demo/QUEST.md";
-        "docs/quests/demo/nodes/c2/NODE.md"]);
-  assert_equal (Ok ())
-    (Store.doc_only_violations ~quest:"demo" ~self_node:"r1" ~node_state_of:states
-       ~allow_protected:true ["docs/quests/demo/nodes/d1/NODE.md"])
+       ["docs/quests/demo/research/r1/REPORT.md"; "docs/quests/demo/quest.json"])
 
 let case_fold_reads_explore_target_max_iterations_iterate_count_and_outcome _ =
   let (s, _, _) = Store.fold_ledger (text [

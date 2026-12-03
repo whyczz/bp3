@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # check-constraints (constraints-context rules.2/rules.4, jsonify gov.1):
 # Check tracked files against the owner-signed stack in context.json#chapters.rules
-# (or legacy CONSTRAINTS.md ```constraints block in older host repos), and
-# structurally validate all 4 chapters of context.json when present (never
+# and structurally validate all 4 chapters of context.json (never
 # wall-clock failing on >90d claims).
 #   scripts/check-constraints     checks the git repo it runs in
-# Exit 0 ok, 1 on any FAIL, 2 when neither context.json nor CONSTRAINTS.md exists.
+# Exit 0 ok, 1 on any FAIL, 2 when context.json does not exist.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -151,22 +150,8 @@ if [ -f context.json ]; then
     ((.chapters.rules.data.files // [])[] | "files \(.) data")
   ' context.json)
   langs=$(jq -r '.chapters.rules.languages[]?.name' context.json)
-elif [ -f CONSTRAINTS.md ]; then
-  source_file="CONSTRAINTS.md"
-  # shellcheck disable=SC2016  # backticks fence the block; nothing expands
-  block=$({ sed -n '/^```constraints$/,/^```$/p' CONSTRAINTS.md 2>/dev/null || true; } | sed '1d;$d')
-  [ -n "$block" ] || { echo "check-constraints: no constraints block in CONSTRAINTS.md" >&2; exit 2; }
-  rows=$(awk '{
-    lang = ($1 == "data") ? "data" : $2; key = ""
-    for (i = 1; i <= NF; i++) {
-      if ($i ~ /^(lang|data|ext|files|shebang|libs|runs-in)$/) { key = $i; continue }
-      if (key == "ext" || key == "files" || key == "shebang" || key == "runs-in") print key, $i, lang
-      if (key == "libs") print "lib", $i, lang
-    }
-  }' <<< "$block")
-  langs=$(awk '$1 == "lang" { print $2 }' <<< "$block")
 else
-  echo "check-constraints: no context.json or CONSTRAINTS.md found" >&2
+  echo "check-constraints: no context.json found" >&2
   exit 2
 fi
 

@@ -35,7 +35,7 @@ let registry =
 let find name = List.find_opt (fun r -> r.name = name) registry
 
 (* One number about one thing. No free-text field: transcripts hold
-   prompts, and node state branches get pushed (QUEST.md R4). *)
+   prompts, and node state branches get pushed (quest.json R4). *)
 type sample = {
   metric : string; quest : string; node : string; cycle : int;
   run : string;     (* claude:<sessionId>/<agentId> | claude:<sessionId> *)
@@ -59,7 +59,7 @@ let ts_ok s = Str.string_match ts_re s 0 && Str.match_end () = String.length s
 
 (* A model is a closed shape, not an id: a known family's prefix then
    lowercase [a-z0-9.-], or the scraper's own "unknown" / "other".
-   Anything else could be text riding in a model field (QUEST.md R4);
+   Anything else could be text riding in a model field (quest.json R4);
    pi-metrics reader.1 added the families pi reports beside claude-. *)
 let model_families = [ "claude-"; "gpt-"; "gemini-"; "grok-" ]
 let model_ok m =

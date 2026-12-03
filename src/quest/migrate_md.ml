@@ -844,7 +844,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
     let qdir = Filename.concat quests_dir q in
     if Sys.is_directory qdir then begin
       let q_json_path = Filename.concat qdir Layout.quest_json_file in
-      let q_md_path = Filename.concat qdir Layout.quest_file in
+      let q_md_path = Filename.concat qdir "QUEST.md" in
       let q_md_opt = read_file_opt q_md_path in
       let nodes_dir = Filename.concat qdir Layout.nodes_dir in
       let node_mds = ref [] in
@@ -903,7 +903,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
                  if delete_md then rmdir_if_empty ~dry_run nodes_dir
            end);
       (* LOG.md -> log.json *)
-      let log_md_path = Filename.concat qdir Layout.log_file in
+      let log_md_path = Filename.concat qdir "LOG.md" in
       (match read_file_opt log_md_path with
        | Some raw ->
            let log_json_path = Filename.concat qdir Layout.log_json_file in
@@ -915,7 +915,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
            delete_if_flag ~dry_run ~delete_md ~counts ~actions log_md_path
        | None -> ());
       (* FEEDBACK.md -> feedback.json *)
-      let fb_md_path = Filename.concat qdir Layout.feedback_file in
+      let fb_md_path = Filename.concat qdir "FEEDBACK.md" in
       (match read_file_opt fb_md_path with
        | Some raw ->
            let fb_json_path = Filename.concat qdir Layout.feedback_json_file in
@@ -962,7 +962,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
     let constraints_path = Filename.concat root "CONSTRAINTS.md" in
     let grading_path = Filename.concat root "GRADING.md" in
     let context_md_path = Filename.concat root "CONTEXT.md" in
-    let concepts_path = Filename.concat root Layout.concepts_file in
+    let concepts_path = Filename.concat root "docs/concepts.json" in
     let constraints_md = read_file_opt constraints_path in
     let grading_md = read_file_opt grading_path in
     let context_md = read_file_opt context_md_path in

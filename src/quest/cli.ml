@@ -10,7 +10,7 @@ type flags = {
   depends_on : string option; fmt : string; verify_verdict : string option;
   mechanical : bool; allow_protected : bool;
   max_iterations : int option; outcome : string option; note : string option;
-  file : string option; scaffold : bool; fast : bool;
+  file : string option; fast : bool;
   chapter : string option; rule_ids : string list;
 }
 
@@ -38,9 +38,6 @@ let parse_flags args =
     | "--allow-protected" :: rest ->
         if acc.allow_protected then usage "duplicate flag --allow-protected"
         else loop { acc with allow_protected = true } rest
-    | "--scaffold" :: rest ->
-        if acc.scaffold then usage "duplicate flag --scaffold"
-        else loop { acc with scaffold = true } rest
     | "--fast" :: rest ->
         if acc.fast then usage "duplicate flag --fast"
         else loop { acc with fast = true } rest
@@ -103,7 +100,7 @@ let parse_flags args =
          typ = None; kind = None; depends_on = None; fmt = "json";
          verify_verdict = None; mechanical = false; allow_protected = false;
          max_iterations = None; outcome = None; note = None;
-         file = None; scaffold = false; fast = false;
+         file = None; fast = false;
          chapter = None; rule_ids = [] } args
 
 let split_flags args =

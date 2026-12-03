@@ -656,7 +656,7 @@ let run ?on_map argv id =
     let target_ref = "refs/heads/" ^ target in
 
     (* Mode-specific validation and source resolution *)
-    let (source_tip, qs_from_st, node_summaries, quest_md_path_opt, quest_md_text_opt, meta_opt) =
+    let (source_tip, qs_from_st, node_summaries, quest_path_opt, meta_opt) =
       match opts.quest, opts.commit with
       | Some q, None ->
           check_slug q;
@@ -690,36 +690,11 @@ let run ?on_map argv id =
             match ref_tip work_ref with
             | Some s -> s
             | None -> head_sha () in
-          let qpath = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
-          let qmd = match git_show src qpath with Some t -> t | None -> "" in
-          let meta_md = Release.parse_quest_md qmd in
           let qjson_path = Store.quest_json_path q in
-          let qjson_opt = git_show src qjson_path in
           let meta =
-            match qjson_opt with
-            | Some raw ->
-                (match Quest_spec.parse_string raw with
-                 | Ok spec ->
-                     let bump =
-                       if String.trim spec.Quest_spec.bump <> "" then Some spec.Quest_spec.bump
-                       else meta_md.Release.bump in
-                     let status =
-                       match spec.Quest_spec.status with
-                       | Some _ as s -> s
-                       | None -> meta_md.Release.status in
-                     let lifecycle =
-                       match spec.Quest_spec.lifecycle with
-                       | Some lc -> Some (Backpack.lifecycle_to_string lc)
-                       | None -> meta_md.Release.lifecycle in
-                     let title =
-                       if String.trim spec.Quest_spec.title <> "" then spec.Quest_spec.title
-                       else meta_md.Release.title in
-                     let tldr =
-                       if String.trim spec.Quest_spec.tldr <> "" then spec.Quest_spec.tldr
-                       else meta_md.Release.tldr in
-                     { Release.status; bump; lifecycle; title; tldr }
-                 | Error _ -> meta_md)
-            | None -> meta_md in
+            match git_show src qjson_path with
+            | Some raw -> Release.parse_quest_json raw
+            | None -> Release.empty_quest_meta in
           let summaries =
             List.filter_map (fun (n, s) ->
               if s.st = "deleted" then None
@@ -727,15 +702,14 @@ let run ?on_map argv id =
                 let subj = match s.last_commit with Some c -> commit_subject c | None -> "" in
                 Some { Release.node_id = n; state = s.st; commit = s.last_commit; subject = subj })
               folded in
-          let notes_qpath = if qjson_opt <> None then qjson_path else qpath in
-          (src, qs.st, summaries, Some notes_qpath, (if qmd = "" then None else Some qmd), Some meta)
+          (src, qs.st, summaries, Some qjson_path, Some meta)
       | None, Some raw_sha ->
           let full = match resolve_commit raw_sha with
             | Some f -> f
             | None ->
                 err Names.e_commit_mismatch (`Assoc [ ("commit", json_str raw_sha) ])
                   "Commit does not exist; pass a valid commit SHA." 1 in
-          (full, "", [], None, None, None)
+          (full, "", [], None, None)
       | _ -> usage "invalid release arguments" in
 
     (* Effective lifecycle resolution (quest > map > repo; zero silent defaults) *)
@@ -783,10 +757,10 @@ let run ?on_map argv id =
                 | Some b -> (b, None)
                 | None ->
                     err Names.e_bump_missing (`Assoc [ ("bump", json_str b_str) ])
-                      ("Invalid quest.json / QUEST.md bump: " ^ b_str ^ "; pass --bump major|minor|patch|none.") 1)
+                      ("Invalid quest.json bump: " ^ b_str ^ "; pass --bump major|minor|patch|none.") 1)
            | None ->
                err Names.e_bump_missing (`Assoc [ ("quest", opt_json opts.quest) ])
-                 "No bump in quest.json or QUEST.md frontmatter; add bump or pass --bump major|minor|patch|none." 1)
+                 "No bump in quest.json; add bump or pass --bump major|minor|patch|none." 1)
       | "commit", Some b_str, _ ->
           (match Release.parse_bump b_str with
            | Some Release.None_bump -> usage "--bump none is not valid for --commit releases"
@@ -873,7 +847,7 @@ let run ?on_map argv id =
         match opts.quest, meta_opt with
         | Some q, Some meta ->
             let quest_path =
-              Option.value quest_md_path_opt ~default:(Printf.sprintf "docs/quests/%s/QUEST.md" q) in
+              Option.value quest_path_opt ~default:(Store.quest_json_path q) in
             Release.render_what_changed_for ~quest_path ~quest:q
               ~tag:(Option.value tag_opt ~default:q) ~prev_tag ~meta
               ~nodes:node_summaries ~commit_subjects:commits
@@ -939,13 +913,6 @@ let run ?on_map argv id =
                   (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
                    | Ok updated when updated <> raw -> files := (qj_path, updated) :: !files
                    | _ -> ())
-              | None -> ());
-             let qmd_path = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
-             let cur_txt = match git_show base_tree qmd_path with Some t -> Some t | None -> quest_md_text_opt in
-             (match cur_txt with
-              | Some txt ->
-                  let updated = Release.set_quest_status_landed txt in
-                  if updated <> txt then files := (qmd_path, updated) :: !files
               | None -> ())
          | None -> ());
         (match next_ver with

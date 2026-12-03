@@ -14,21 +14,10 @@ let map_release_commit_msg ~slug ~partial ~tag_opt ~body_summary =
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
 let quest_bump_at ~source_tip q =
-  let qjson_bump =
-    match git_show source_tip (Store.quest_json_path q) with
-    | Some raw ->
-        (match Quest_spec.parse_string raw with
-         | Ok spec when String.trim spec.Quest_spec.bump <> "" -> Some spec.Quest_spec.bump
-         | _ -> None)
-    | None -> None in
   let raw_opt =
-    match qjson_bump with
-    | Some _ as b -> b
-    | None ->
-        let qpath = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
-        (match git_show source_tip qpath with
-         | Some txt -> (Release.parse_quest_md txt).Release.bump
-         | None -> None) in
+    match git_show source_tip (Store.quest_json_path q) with
+    | Some raw -> (Release.parse_quest_json raw).Release.bump
+    | None -> None in
   match raw_opt with
   | None -> None
   | Some b_str ->
@@ -259,17 +248,11 @@ let run (opts : Release_io.opts) id =
       let files = ref [] in
       List.iter (fun q ->
         let qj_path = Store.quest_json_path q in
-        (match git_show base_tree qj_path with
-         | Some raw ->
-             (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
-              | Ok updated when updated <> raw -> files := (qj_path, updated) :: !files
-              | _ -> ())
-         | None -> ());
-        let qpath = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
-        match git_show base_tree qpath with
-        | Some txt ->
-            let updated = Release.set_quest_status_landed txt in
-            if updated <> txt then files := (qpath, updated) :: !files
+        match git_show base_tree qj_path with
+        | Some raw ->
+            (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
+             | Ok updated when updated <> raw -> files := (qj_path, updated) :: !files
+             | _ -> ())
         | None -> ()) promoted;
       if not opts.partial then begin
         let cur_map_raw =

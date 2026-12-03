@@ -1,5 +1,5 @@
 (* quest_spec — pure parser, validator, topological sorter, brief renderer,
-   markdown scaffolder, lifecycle/blast_radius gate, status helpers/rewriter,
+   lifecycle/blast_radius gate, status helpers/rewriter,
    nested Quest Chapters, and Research/Explore JSON diff guard for declarative
    quest.json v1 specs (Ticket #12, Ticket #16, Ticket #18). *)
 
@@ -696,35 +696,9 @@ let extract_status_from_raw raw =
     | _ -> None
   with Yojson.Json_error _ -> None
 
-let extract_md_frontmatter_status text =
-  let lines = String.split_on_char '\n' text in
-  match lines with
-  | first :: rest when String.trim first = "---" ->
-      let rec go = function
-        | [] -> None
-        | l :: _ when String.trim l = "---" -> None
-        | l :: r ->
-            (match String.index_opt l ':' with
-             | Some i when String.trim (String.sub l 0 i) = "status" ->
-                 let v = String.trim (String.sub l (i + 1) (String.length l - i - 1)) in
-                 if v = "" then None else Some v
-             | _ -> go r) in
-      go rest
-  | _ -> None
-
-(* Strict precedence: quest.json .status (when present & valid) > QUEST.md frontmatter status.
-   Falls through when an older hybrid quest.json omits "status". *)
-let resolve_status ~quest_json_raw ~quest_md_raw =
-  let from_json =
-    match quest_json_raw with
-    | Some raw -> extract_status_from_raw raw
-    | None -> None in
-  match from_json with
-  | Some _ as hit -> hit
-  | None ->
-      (match quest_md_raw with
-       | Some md -> extract_md_frontmatter_status md
-       | None -> None)
+let resolve_status_json = function
+  | Some raw -> extract_status_from_raw raw
+  | None -> None
 
 (* Key-preserving top-level "status" rewrite (parallel to Quest_map.rewrite_map_status_json). *)
 let rewrite_quest_status_json ~new_status raw =
@@ -945,38 +919,3 @@ let json_diff_violations ~quest ~self_node ~node_state_of ~before_json ~after_js
                else Error [ qpath ]
          | _ -> Error [ qpath ])
   | _ -> Error [ qpath ]
-
-let render_node_md (spec : t) (n : node_spec) =
-  let deps_str = match n.depends_on with [] -> "none" | ds -> String.concat ", " ds in
-  let target_row = match n.target with
-    | Some t -> Printf.sprintf "| Target | %s |\n" t
-    | None -> "" in
-  let max_iter_row = match n.max_iterations with
-    | Some m -> Printf.sprintf "| Max iterations | %d |\n" m
-    | None -> "" in
-  Printf.sprintf
-    "---\nnode: %s\n---\n\n<!-- GENERATED view from docs/quests/%s/quest.json (single source of truth). -->\n\n# %s - %s\n\nTL;DR\n%s\n\n## Acceptance gates\n\n%s\n\n## Tables\n\n| Field | Value |\n|---|---|\n| Intent | %s |\n| Kind | `%s` |\n| Lane | `%s` |\n| Output | %s |\n%s%s| Depends on | %s |\n"
-    n.node spec.quest n.node n.title n.intent
-    (render_acceptance n)
-    n.intent (Store.node_kind_to_string n.kind) n.lane n.output
-    target_row max_iter_row deps_str
-
-let render_quest_md (spec : t) =
-  let status_str = Option.value spec.status ~default:"proposed" in
-  let date_line = match spec.date with Some d -> "date: " ^ d ^ "\n" | None -> "" in
-  let repo_line = if spec.home_repo = "" then "" else "home_repo: " ^ spec.home_repo ^ "\n" in
-  let lc_line = match spec.lifecycle with
-    | Some lc -> "lifecycle: " ^ Backpack.lifecycle_to_string lc ^ "\n"
-    | None -> "" in
-  let br_section = match spec.lifecycle, spec.blast_radius with
-    | Some Backpack.Alpha, None -> "\n## Blast radius\n\nSkipped (lifecycle: alpha).\n"
-    | _, Some br -> "\n## Blast radius\n\n" ^ render_blast_radius br ^ "\n"
-    | _, None -> "" in
-  let rows =
-    List.map (fun (n : node_spec) ->
-      Printf.sprintf "| [%s - %s](nodes/%s/NODE.md) | `%s` | %s |"
-        n.node n.title n.id (Store.node_kind_to_string n.kind) n.intent) spec.nodes
-    |> String.concat "\n" in
-  Printf.sprintf
-    "---\nstatus: %s\n%s%sgoal_type: %s\nbump: %s\n%s---\n\n<!-- GENERATED view from docs/quests/%s/quest.json (single source of truth). -->\n\n# %s\n\nTL;DR\n%s\n%s\n## Nodes\n\n| Node | Kind | Intent |\n|---|---|---|\n%s\n"
-    status_str date_line repo_line spec.goal_type spec.bump lc_line spec.quest spec.title spec.tldr br_section rows

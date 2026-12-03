@@ -271,11 +271,11 @@ echo "$out" | jq -e '.decision == "allow"' >/dev/null || fail "session PreToolUs
 [ -f "$sess_dir/conv-A.json" ] || fail "conv-A.json not written"
 jq -e '.session_id == "conv-A" and .target_kind == "quest" and .quest == "q-alpha" and .map == null and .mode == "induct" and .desk == null and .red_ink_path == null and (.updated_ts | type == "number")' "$sess_dir/conv-A.json" >/dev/null || fail "conv-A.json content: $(cat "$sess_dir/conv-A.json")"
 
-s_post_b=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"edit_file","args":{"Path":"%s/docs/quests/q-beta/QUEST.red-ink.md"}}}' "$repo" "$repo")
+s_post_b=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"edit_file","args":{"Path":"%s/docs/quests/q-beta/quest.red-ink.json"}}}' "$repo" "$repo")
 out=$(hooks "$s_post_b")
 echo "$out" | jq -e '. == {}' >/dev/null || fail "session PostToolUse agy reply: $out"
 [ -f "$sess_dir/conv-B.json" ] || fail "conv-B.json not written"
-jq -e '.session_id == "conv-B" and .target_kind == "quest" and .quest == "q-beta" and .map == null and .mode == "red-ink" and .desk == null and .red_ink_path == "docs/quests/q-beta/QUEST.red-ink.md"' "$sess_dir/conv-B.json" >/dev/null || fail "conv-B.json content: $(cat "$sess_dir/conv-B.json")"
+jq -e '.session_id == "conv-B" and .target_kind == "quest" and .quest == "q-beta" and .map == null and .mode == "red-ink" and .desk == null and .red_ink_path == "docs/quests/q-beta/quest.red-ink.json"' "$sess_dir/conv-B.json" >/dev/null || fail "conv-B.json content: $(cat "$sess_dir/conv-B.json")"
 # conv-A must remain intact
 jq -e '.quest == "q-alpha" and .mode == "induct"' "$sess_dir/conv-A.json" >/dev/null || fail "conv-A clobbered by conv-B"
 
@@ -315,18 +315,18 @@ mkdir -p "$(dirname "$draft_wt")"
 git -C "$repo" worktree add -q -b draft/red-ink-q-draft "$draft_wt"
 draft_wt_real="$(cd "$draft_wt" && pwd -P)"
 
-s_draft_wf=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-D1","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/quests/q-draft/QUEST.red-ink.md"}}}' "$repo" "$draft_wt")
+s_draft_wf=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-D1","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/quests/q-draft/quest.red-ink.json"}}}' "$repo" "$draft_wt")
 hooks "$s_draft_wf" >/dev/null
 [ -f "$sess_dir/conv-D1.json" ] || fail "draft write_file did not write conv-D1.json"
-jq -e --arg d "$draft_wt_real" '.target_kind == "quest" and .quest == "q-draft" and .mode == "red-ink" and .desk == $d and .red_ink_path == "docs/quests/q-draft/QUEST.red-ink.md"' "$sess_dir/conv-D1.json" >/dev/null || fail "conv-D1.json content: $(cat "$sess_dir/conv-D1.json")"
+jq -e --arg d "$draft_wt_real" '.target_kind == "quest" and .quest == "q-draft" and .mode == "red-ink" and .desk == $d and .red_ink_path == "docs/quests/q-draft/quest.red-ink.json"' "$sess_dir/conv-D1.json" >/dev/null || fail "conv-D1.json content: $(cat "$sess_dir/conv-D1.json")"
 
-s_draft_cp=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-D2","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"cd %s && cp docs/quests/q-draft/QUEST.md docs/quests/q-draft/QUEST.red-ink.md"}}}' "$repo" "$draft_wt")
+s_draft_cp=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-D2","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"cd %s && cp docs/quests/q-draft/quest.json docs/quests/q-draft/quest.red-ink.json"}}}' "$repo" "$draft_wt")
 hooks "$s_draft_cp" >/dev/null
 [ -f "$sess_dir/conv-D2.json" ] || fail "draft cd && cp did not write conv-D2.json"
-jq -e --arg d "$draft_wt_real" '.target_kind == "quest" and .quest == "q-draft" and .mode == "red-ink" and .desk == $d and .red_ink_path == "docs/quests/q-draft/QUEST.red-ink.md"' "$sess_dir/conv-D2.json" >/dev/null || fail "conv-D2.json content: $(cat "$sess_dir/conv-D2.json")"
+jq -e --arg d "$draft_wt_real" '.target_kind == "quest" and .quest == "q-draft" and .mode == "red-ink" and .desk == $d and .red_ink_path == "docs/quests/q-draft/quest.red-ink.json"' "$sess_dir/conv-D2.json" >/dev/null || fail "conv-D2.json content: $(cat "$sess_dir/conv-D2.json")"
 
 # Cross-repo path must be rejected (no pollution into $repo's session-to-statusline/)
-s_foreign_edit=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-FOREIGN","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/quests/q-evil/QUEST.red-ink.md"}}}' "$repo" "$host_repo")
+s_foreign_edit=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-FOREIGN","cwd":"%s","toolCall":{"name":"write_file","args":{"Path":"%s/docs/quests/q-evil/quest.red-ink.json"}}}' "$repo" "$host_repo")
 hooks "$s_foreign_edit" >/dev/null
 [ ! -e "$sess_dir/conv-FOREIGN.json" ] || fail "cross-repo file edit polluted repo session-to-statusline/"
 
@@ -382,10 +382,10 @@ echo "$out" | jq -e '.decision == "allow"' >/dev/null || fail "host PreToolUse a
 [ -f "$host_sess/host-A.json" ] || fail "host repo did not write host-A.json"
 jq -e '.target_kind == "quest" and .quest == "host-q" and .mode == "induct"' "$host_sess/host-A.json" >/dev/null || fail "host-A.json content"
 
-h_red=$(printf '{"hookEventName":"PostToolUse","conversationId":"host-B","cwd":"%s","toolCall":{"name":"edit_file","args":{"Path":"%s/docs/quests/host-q/QUEST.2b-reviewed.md"}}}' "$host" "$host")
+h_red=$(printf '{"hookEventName":"PostToolUse","conversationId":"host-B","cwd":"%s","toolCall":{"name":"edit_file","args":{"Path":"%s/docs/quests/host-q/quest.2b-reviewed.json"}}}' "$host" "$host")
 out=$(hooks "$h_red")
 echo "$out" | jq -e '. == {}' >/dev/null || fail "host PostToolUse agy reply: $out"
-jq -e '.target_kind == "quest" and .quest == "host-q" and .mode == "red-ink" and .red_ink_path == "docs/quests/host-q/QUEST.2b-reviewed.md"' "$host_sess/host-B.json" >/dev/null || fail "host-B.json content"
+jq -e '.target_kind == "quest" and .quest == "host-q" and .mode == "red-ink" and .red_ink_path == "docs/quests/host-q/quest.2b-reviewed.json"' "$host_sess/host-B.json" >/dev/null || fail "host-B.json content"
 
 h_rel=$(printf '{"hookEventName":"PostToolUse","conversationId":"host-A","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release host-q"}}}' "$host")
 hooks "$h_rel" >/dev/null

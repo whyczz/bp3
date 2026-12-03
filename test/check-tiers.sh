@@ -84,16 +84,16 @@ plant_drop no-stack $'\t./scripts/check-constraints';           gates_fail no-st
 plant_drop no-bump $'\t./scripts/check-bump';                   gates_fail no-bump 'make check step 3 is not the'
 plant_drop no-concepts $'\t./scripts/check-concepts';           gates_fail no-concepts 'make check step 4 is not the'
 
-# 4b. check-concepts fixtures: absent passes, valid passes, forbidden lifecycle or repo mismatch fails
+# 4b. check-concepts fixtures: absent passes, valid context.json#chapters.terms passes, forbidden lifecycle or repo mismatch fails
 cc_fx="$work/cc-fx"
-mkdir -p "$cc_fx/docs"
-"$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null || fail "check-concepts failed when docs/concepts.json absent"
+mkdir -p "$cc_fx"
+"$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null || fail "check-concepts failed when context.json absent"
 printf '{"version":1,"repo":"cc-demo","lifecycle":"alpha"}\n' > "$cc_fx/backpack.json"
-printf '{"version":1,"repo":"cc-demo","summary":"ok","terms":[{"name":"q","definition":"d"}]}\n' > "$cc_fx/docs/concepts.json"
-"$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null || fail "check-concepts failed on valid docs/concepts.json"
-printf '{"version":1,"repo":"cc-demo","lifecycle":"alpha","summary":"bad","terms":[{"name":"q","definition":"d"}]}\n' > "$cc_fx/docs/concepts.json"
+printf '{"version":1,"repo":"cc-demo","summary":"ok","chapters":{"terms":{"terms":[{"name":"q","definition":"d"}]}}}\n' > "$cc_fx/context.json"
+"$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null || fail "check-concepts failed on valid context.json"
+printf '{"version":1,"repo":"cc-demo","lifecycle":"alpha","summary":"bad","chapters":{"terms":{"terms":[{"name":"q","definition":"d"}]}}}\n' > "$cc_fx/context.json"
 if "$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null 2>&1; then fail "check-concepts accepted forbidden lifecycle key"; fi
-printf '{"version":1,"repo":"wrong-repo","summary":"bad","terms":[{"name":"q","definition":"d"}]}\n' > "$cc_fx/docs/concepts.json"
+printf '{"version":1,"repo":"wrong-repo","summary":"bad","chapters":{"terms":{"terms":[{"name":"q","definition":"d"}]}}}\n' > "$cc_fx/context.json"
 if "$repo/scripts/check-concepts" --root "$cc_fx" >/dev/null 2>&1; then fail "check-concepts accepted repo mismatch"; fi
 checks=$((checks + 4))
 plant_swap dune-root-hack $'\t$(DUNE_BUILD) src/quest/main.exe src/quest/run_suites.exe' $'\t$(DUNE_BUILD) --root=. src/quest/main.exe src/quest/run_suites.exe'; gates_fail dune-root-hack 'the Makefile carries a --root workaround'

@@ -45,10 +45,12 @@ land_one_node() { # dir quest node commit_msg [bump]
   run_bp3 "$d" q "$q" c "$n" >/dev/null
   mkdir -p "$d/docs/quests/$q"
   if [ "$bump" = "MISSING" ]; then
-    printf -- '---\nstatus: active\ndate: 2026-11-23\n---\n\n# %s title\n\nTL;DR\nSummary for %s.\n' "$q" "$q" > "$d/docs/quests/$q/QUEST.md"
+    printf '{"version":1,"quest":"%s","status":"active","date":"2026-11-23","title":"%s title","tldr":"Summary for %s.","nodes":[{"id":"%s","title":"N","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' "$q" "$q" "$q" "$n" > "$d/docs/quests/$q/quest.json"
   else
-    printf -- '---\nstatus: active\ndate: 2026-11-23\nbump: %s\n---\n\n# %s title\n\nTL;DR\nSummary for %s.\n' "$bump" "$q" "$q" > "$d/docs/quests/$q/QUEST.md"
+    printf '{"version":1,"quest":"%s","status":"active","date":"2026-11-23","title":"%s title","tldr":"Summary for %s.","bump":"%s","nodes":[{"id":"%s","title":"N","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' "$q" "$q" "$q" "$bump" "$n" > "$d/docs/quests/$q/quest.json"
   fi
+  git -C "$d" add "docs/quests/$q/quest.json"
+  git -C "$d" commit -qm "docs: frame $q"
   echo "$msg" >> "$d/work-$q.txt"
   git -C "$d" add .
   git -C "$d" commit -qm "$msg"
@@ -119,7 +121,7 @@ echo "$out" | jq -e '.ok == true and .mode == "quest" and .version == "0.1.0" an
 [ "$(git -C "$r1" cat-file -t v0.1.0)" = "tag" ] || fail "v0.1.0 not annotated"
 [ "$(git -C "$r1" rev-parse 'v0.1.0^{commit}')" = "$(git -C "$r1" rev-parse master)" ] || fail "v0.1.0 != master"
 [ -z "$(git -C "$r1" status --short)" ] || fail "tree dirty after release: $(git -C "$r1" status --short)"
-grep -q '^status: landed$' "$r1/docs/quests/q-nobump/QUEST.md" || fail "QUEST.md not flipped to landed"
+jq -e '.status == "landed"' "$r1/docs/quests/q-nobump/quest.json" >/dev/null || fail "quest.json not flipped to landed"
 git -C "$r1" tag -l --format='%(contents)' v0.1.0 | grep -q 'Summary for q-nobump.' || fail "tag missing TL;DR"
 git -C "$r1" tag -l --format='%(contents)' v0.1.0 | grep -q 'feat: nobump' || fail "tag missing node bullet"; ok
 
@@ -492,7 +494,6 @@ hsha2=$(git -C "$r9" rev-parse HEAD)
 run_bp3 "$r9" q q-hybrid n n1 e handoff --commit "$hsha2" --reason "done" >/dev/null
 out_hy=$(BP3_DECIDER=human run_bp3 "$r9" release q-hybrid --no-gh --no-install) || fail "hybrid release failed: $out_hy"
 echo "$out_hy" | jq -e '.ok == true and .bump == "minor" and .tag == "v0.2.0" and (.notes | contains("Hybrid JSON Title")) and (.notes | contains("Hybrid JSON tldr.")) and (.notes | contains("Quest: `docs/quests/q-hybrid/quest.json`"))' >/dev/null || fail "hybrid release json: $out_hy"
-jq -e '.status == "landed"' "$r9/docs/quests/q-hybrid/quest.json" >/dev/null || fail "hybrid quest.json not landed"
-grep -q '^status: landed$' "$r9/docs/quests/q-hybrid/QUEST.md" || fail "hybrid QUEST.md not landed"; ok
+jq -e '.status == "landed"' "$r9/docs/quests/q-hybrid/quest.json" >/dev/null || fail "hybrid quest.json not landed"; ok
 
 echo "release-door tests: ok ($checks checks)"

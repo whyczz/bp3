@@ -19,6 +19,11 @@ assert_contains() {
   printf '%s' "$hay" | grep -qF -- "$needle" || fail "$label: expected '$needle' in '$hay'"
 }
 
+write_quest_json() {
+  local path="$1" slug="$2" status="$3"
+  printf '{"version":1,"quest":"%s","status":"%s","title":"%s","tldr":"t","bump":"minor","nodes":[]}\n' "$slug" "$status" "$slug" > "$path"
+}
+
 work="$(mktemp -d "${TMPDIR:-/tmp}/bp3-agy-statusline.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 
@@ -37,9 +42,11 @@ cp "$repo/_build/default/src/quest/main.exe" "$proj/_build/default/src/quest/mai
 git -C "$proj" init -q
 git -C "$proj" config user.email test@bp3
 git -C "$proj" config user.name test
-printf -- '---\nstatus: active\n---\n# demo-q\n' > "$proj/docs/quests/demo-q/QUEST.md"
+write_quest_json "$proj/docs/quests/demo-q/quest.json" "demo-q" "active"
 touch "$proj/src/quest/main.ml"
 git -C "$proj" add -A && git -C "$proj" commit -qm init
+echo work > "$proj/work.txt"
+git -C "$proj" add work.txt && git -C "$proj" commit -qm "demo-q work"
 
 (cd "$proj" && ./bin/bp3 q c demo-q >/dev/null)
 (cd "$proj" && ./bin/bp3 q demo-q c node-1-first >/dev/null)
@@ -56,22 +63,22 @@ assert_contains "$out" "[████░░░░] 1/2 (50%)" "progress bar and 
 assert_contains "$out" "2-second (handed_off c1)" "active node and state"
 assert_contains "$out" "ctx 262k/1.0M (25%)" "context token usage"
 
-# 3. Red-ink working copy takes precedence over active/landed QUEST.md
-touch "$proj/docs/quests/demo-q/QUEST.red-ink.md"
+# 3. Red-ink working copy takes precedence over active/landed quest.json
+touch "$proj/docs/quests/demo-q/quest.red-ink.json"
 out="$(printf '%s' "$payload" | NO_COLOR=1 "$script")"
 assert_contains "$out" "bp3: demo-q [red-ink]" "red-ink mode"
 assert_contains "$out" "ctx 262k/1.0M (25%)" "context tokens in red-ink mode"
-rm -f "$proj/docs/quests/demo-q/QUEST.red-ink.md"
+rm -f "$proj/docs/quests/demo-q/quest.red-ink.json"
 
 # 3b. Multiple active quests on one branch emits WARN
 mkdir -p "$proj/docs/quests/second-q"
-printf -- '---\nstatus: active\n---\n# second-q\n' > "$proj/docs/quests/second-q/QUEST.md"
+write_quest_json "$proj/docs/quests/second-q/quest.json" "second-q" "active"
 out="$(printf '%s' "$payload" | NO_COLOR=1 "$script")"
 assert_contains "$out" "WARN: 2 active quests" "multi-active warning"
 rm -rf "$proj/docs/quests/second-q"
 
 # 4. Idle bp3 repo (no active quest) still prints context tokens and exits 0
-printf -- '---\nstatus: landed\n---\n# demo-q\n' > "$proj/docs/quests/demo-q/QUEST.md"
+write_quest_json "$proj/docs/quests/demo-q/quest.json" "demo-q" "landed"
 out="$(printf '%s' "$payload" | NO_COLOR=1 "$script")"
 assert_contains "$out" "bp3: idle" "idle state"
 assert_contains "$out" "ctx 262k/1.0M (25%)" "context tokens in idle state"
@@ -89,10 +96,12 @@ checks=$((checks + 1))
 
 # --- session-scoped-statusline session.2: parallel session isolation & anti-hijack ---
 mkdir -p "$proj/docs/quests/q-alpha" "$proj/docs/quests/q-beta" "$proj/docs/quests/stale-q"
-printf -- '---\nstatus: proposed\n---\n# q-alpha\n' > "$proj/docs/quests/q-alpha/QUEST.md"
-printf -- '---\nstatus: proposed\n---\n# q-beta\n' > "$proj/docs/quests/q-beta/QUEST.md"
-printf -- '---\nstatus: proposed\n---\n# stale-q\n' > "$proj/docs/quests/stale-q/QUEST.md"
+write_quest_json "$proj/docs/quests/q-alpha/quest.json" "q-alpha" "proposed"
+write_quest_json "$proj/docs/quests/q-beta/quest.json" "q-beta" "proposed"
+write_quest_json "$proj/docs/quests/stale-q/quest.json" "stale-q" "proposed"
 git -C "$proj" add -A && git -C "$proj" commit -qm "add parallel quest fixtures"
+echo alpha >> "$proj/work.txt"
+git -C "$proj" add work.txt && git -C "$proj" commit -qm "q-alpha work"
 sha2="$(git -C "$proj" rev-parse HEAD)"
 
 (cd "$proj" && ./bin/bp3 q c q-alpha >/dev/null)
@@ -102,14 +111,14 @@ sha2="$(git -C "$proj" rev-parse HEAD)"
 (cd "$proj" && ./bin/bp3 q q-alpha n node-1-first e grade --verdict ship --reason "ok" >/dev/null)
 (cd "$proj" && ./bin/bp3 q q-alpha n node-2-second e handoff --commit "$sha2" --reason "wip" >/dev/null)
 
-touch "$proj/docs/quests/q-beta/QUEST.red-ink.md"
-# Plant an abandoned QUEST.2b-reviewed.md that used to hijack every terminal
-touch "$proj/docs/quests/stale-q/QUEST.2b-reviewed.md"
+touch "$proj/docs/quests/q-beta/quest.red-ink.json"
+# Plant an abandoned quest.2b-reviewed.json that used to hijack every terminal
+touch "$proj/docs/quests/stale-q/quest.2b-reviewed.json"
 
 sess_dir="$(cd "$proj" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/session-to-statusline"
 mkdir -p "$sess_dir"
 printf '{"session_id":"sess-A","target_kind":"quest","quest":"q-alpha","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1795640000}\n' > "$sess_dir/sess-A.json"
-printf '{"session_id":"sess-B","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":null,"red_ink_path":"docs/quests/q-beta/QUEST.red-ink.md","updated_ts":1795640000}\n' > "$sess_dir/sess-B.json"
+printf '{"session_id":"sess-B","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":null,"red_ink_path":"docs/quests/q-beta/quest.red-ink.json","updated_ts":1795640000}\n' > "$sess_dir/sess-B.json"
 
 # 6a. Parallel sessions sess-A (session_id) and sess-B (conversationId) show distinct quests simultaneously
 pay_a="$(printf '{"session_id":"sess-A","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
@@ -123,7 +132,7 @@ out_b="$(printf '%s' "$pay_b" | NO_COLOR=1 "$script")"
 assert_contains "$out_b" "bp3: q-beta [red-ink]" "sess-B red-ink mode"
 assert_contains "$out_b" "ctx 200k/1.0M (20%)" "sess-B ctx"
 
-# 6b. Unbound session sess-C shows bp3: idle even with stale-q/QUEST.2b-reviewed.md on disk
+# 6b. Unbound session sess-C shows bp3: idle even with stale-q/quest.2b-reviewed.json on disk
 pay_c="$(printf '{"session_id":"sess-C","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_c="$(printf '%s' "$pay_c" | NO_COLOR=1 "$script")"
 assert_contains "$out_c" "bp3: idle" "unbound sess-C not hijacked by stale 2b-reviewed"
@@ -134,8 +143,8 @@ pay_bad="$(printf '{"session_id":"../evil","cwd":"%s","context_window":{"context
 out_bad="$(printf '%s' "$pay_bad" | NO_COLOR=1 "$script")"
 assert_contains "$out_bad" "bp3: idle" "invalid session_id fails safe to idle"
 
-# 6c. Deleting q-beta/QUEST.red-ink.md immediately unfreezes sess-B -> bp3: idle
-rm -f "$proj/docs/quests/q-beta/QUEST.red-ink.md"
+# 6c. Deleting q-beta/quest.red-ink.json immediately unfreezes sess-B -> bp3: idle
+rm -f "$proj/docs/quests/q-beta/quest.red-ink.json"
 out_b2="$(printf '%s' "$pay_b" | NO_COLOR=1 "$script")"
 assert_contains "$out_b2" "bp3: idle" "sess-B drops red-ink when working copy removed"
 
@@ -145,10 +154,10 @@ out_tx="$(printf '%s' "$pay_tx" | NO_COLOR=1 "$script")"
 assert_contains "$out_tx" "bp3: q-alpha [████░░░░] 1/2 (50%)" "transcript_path fallback resolves sess-A"
 
 # 6e. Promoted/landed bound quest drops session to bp3: idle
-printf -- '---\nstatus: landed\n---\n# q-alpha\n' > "$proj/docs/quests/q-alpha/QUEST.md"
+write_quest_json "$proj/docs/quests/q-alpha/quest.json" "q-alpha" "landed"
 out_a_landed="$(printf '%s' "$pay_a" | NO_COLOR=1 "$script")"
 assert_contains "$out_a_landed" "bp3: idle" "landed bound quest drops to idle"
-printf -- '---\nstatus: proposed\n---\n# q-alpha\n' > "$proj/docs/quests/q-alpha/QUEST.md"
+write_quest_json "$proj/docs/quests/q-alpha/quest.json" "q-alpha" "proposed"
 
 # 6f. Worktree on quest/<slug> branch falls back to quest/<slug> for an unbound session
 wt_q="$work/wt-q-alpha"
@@ -167,7 +176,7 @@ chmod +x "$work/bin/bp3"
 git -C "$host" init -q -b master
 git -C "$host" config user.email test@bp3
 git -C "$host" config user.name test
-printf -- '---\nstatus: proposed\n---\n# host-q\n' > "$host/docs/quests/host-q/QUEST.md"
+write_quest_json "$host/docs/quests/host-q/quest.json" "host-q" "proposed"
 git -C "$host" add -A && git -C "$host" commit -qm init
 (cd "$host" && env -u BP3_Q_BIN PATH="$work/bin:$PATH" bp3 q c host-q >/dev/null)
 (cd "$host" && env -u BP3_Q_BIN PATH="$work/bin:$PATH" bp3 q host-q c node-1-one >/dev/null)
@@ -192,16 +201,16 @@ fast_repo="$work/fast-repo"
 mkdir -p "$fast_repo/docs/quests/fast-q" "$fast_repo/docs/quests/old-99" "$fast_repo/plans" "$fast_repo/bin" "$fast_repo/_build/default/src/quest"
 cp "$repo/plans/default.yaml" "$fast_repo/plans/default.yaml"
 cp "$repo/_build/default/src/quest/main.exe" "$fast_repo/_build/default/src/quest/main.exe"
-# Plant 50 historical QUEST.md files to prove O(1) outer grep count
+# Plant 50 historical quest.json files to prove O(1) outer scan count
 i=1
 while [ "$i" -le 50 ]; do
   qslug="$(printf 'hist-%02d' "$i")"
   mkdir -p "$fast_repo/docs/quests/$qslug"
-  printf -- '---\nstatus: landed\n---\n# %s\n' "$qslug" > "$fast_repo/docs/quests/$qslug/QUEST.md"
+  write_quest_json "$fast_repo/docs/quests/$qslug/quest.json" "$qslug" "landed"
   i=$((i + 1))
 done
-printf -- '---\nstatus: proposed\n---\n# fast-q\n' > "$fast_repo/docs/quests/fast-q/QUEST.md"
-printf -- '---\nstatus: landed\n---\n# old-99\n' > "$fast_repo/docs/quests/old-99/QUEST.md"
+write_quest_json "$fast_repo/docs/quests/fast-q/quest.json" "fast-q" "proposed"
+write_quest_json "$fast_repo/docs/quests/old-99/quest.json" "old-99" "landed"
 
 # Counting bp3 wrapper in fast_repo/bin/bp3
 bp3_log="$work/bp3-calls.log"
@@ -216,6 +225,8 @@ git -C "$fast_repo" init -q -b master
 git -C "$fast_repo" config user.email test@bp3
 git -C "$fast_repo" config user.name test
 git -C "$fast_repo" add -A && git -C "$fast_repo" commit -qm "init 50-quest fixture"
+echo fast > "$fast_repo/work.txt"
+git -C "$fast_repo" add work.txt && git -C "$fast_repo" commit -qm "fast-q work"
 fast_sha="$(git -C "$fast_repo" rev-parse HEAD)"
 
 (cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c fast-q >/dev/null)
@@ -276,24 +287,26 @@ c_grep="$(count_lines "$tool_log" '^grep ')"
 c_awk="$(count_lines "$tool_log" '^awk ')"
 c_date="$(count_lines "$tool_log" '^date ')"
 c_jq="$(count_lines "$tool_log" '^jq ')"
+c_jq_scan="$(count_lines "$tool_log" '^jq .*quest\.json')"
 c_git_rev="$(count_lines "$tool_log" '^git .*rev-parse')"
 c_git_all="$(count_lines "$tool_log" '^git ')"
 c_git_diff="$(count_lines "$tool_log" '^git .*diff-tree')"
 c_git_show="$(count_lines "$tool_log" '^git .*show ')"
 c_bp3="$(count_lines "$bp3_log" '^q r fast-q --fast$')"
 c_bp3_all="$(count_lines "$bp3_log" '.')"
-[ "$c_grep" -le 1 ] || fail "50-quest cold miss grep count expected <=1, got $c_grep"
+[ "$c_grep" -eq 0 ] || fail "50-quest cold miss grep count expected 0, got $c_grep"
 [ "$c_awk" -eq 0 ] || fail "50-quest cold miss awk count expected 0, got $c_awk"
 [ "$c_date" -eq 0 ] || fail "50-quest cold miss date count expected 0, got $c_date"
-[ "$c_jq" -le 3 ] || fail "50-quest cold miss jq count expected <=3, got $c_jq"
+[ "$c_jq" -le 4 ] || fail "50-quest cold miss jq count expected <=4, got $c_jq"
+[ "$c_jq_scan" -eq 1 ] || fail "50-quest cold miss jq quest.json scan expected 1, got $c_jq_scan"
 [ "$c_git_rev" -le 1 ] || fail "50-quest cold miss outer git rev-parse expected <=1, got $c_git_rev"
 [ "$c_git_all" -le 3 ] || fail "50-quest cold miss total git count expected <=3 (1 rev-parse + bp3 for-each-ref + cat-file), got $c_git_all"
 [ "$c_git_diff" -eq 0 ] || fail "50-quest cold miss git diff-tree expected 0, got $c_git_diff"
 [ "$c_git_show" -eq 0 ] || fail "50-quest cold miss git show expected 0, got $c_git_show"
 [ "$c_bp3" -eq 1 ] && [ "$c_bp3_all" -eq 1 ] || fail "50-quest cold miss expected 1 'q r fast-q --fast' call, got fast=$c_bp3 all=$c_bp3_all"
-checks=$((checks + 9))
+checks=$((checks + 10))
 
-# 8. Shared per-repo cache across 5 distinct agy sessions/processes -> O(1) bp3 & grep work (not per-process!)
+# 8. Shared per-repo cache across 5 distinct agy sessions/processes -> O(1) bp3 & jq scan work (not per-process!)
 rm -f "$fast_common/bp3/cache"/*.tsv
 : > "$tool_log"
 : > "$bp3_log"
@@ -304,14 +317,16 @@ for psid in sess-p1 sess-p2 sess-p3 sess-p4 sess-p5; do
   assert_contains "$out_p" "2-second (handed_off c1)" "shared cache $psid node"
 done
 p_bp3="$(count_lines "$bp3_log" '.')"
+p_jq_scan="$(count_lines "$tool_log" '^jq .*quest\.json')"
 p_grep="$(count_lines "$tool_log" '^grep ')"
 p_awk="$(count_lines "$tool_log" '^awk ')"
 p_date="$(count_lines "$tool_log" '^date ')"
 [ "$p_bp3" -eq 1 ] || fail "5 distinct sessions expected 1 shared bp3 call (not per-process), got $p_bp3"
-[ "$p_grep" -eq 1 ] || fail "5 distinct sessions expected 1 shared grep call (not per-process), got $p_grep"
+[ "$p_jq_scan" -eq 1 ] || fail "5 distinct sessions expected 1 shared jq quest.json scan (not per-process), got $p_jq_scan"
+[ "$p_grep" -eq 0 ] || fail "5 distinct sessions expected 0 grep calls, got $p_grep"
 [ "$p_awk" -eq 0 ] || fail "5 distinct sessions expected 0 awk calls, got $p_awk"
 [ "$p_date" -eq 0 ] || fail "5 distinct sessions expected 0 date calls, got $p_date"
-checks=$((checks + 4))
+checks=$((checks + 5))
 
 # 8b. 5 truly concurrent parallel processes racing a cold cache -> single-flight prevents thundering herd and leaks zero stderr
 rm -f "$fast_common/bp3/cache"/*.tsv
@@ -335,10 +350,12 @@ for psid in sess-p1 sess-p2 sess-p3 sess-p4 sess-p5; do
   [ -z "$err_p" ] || fail "parallel cold race $psid leaked stderr: $err_p"
 done
 par_bp3="$(count_lines "$bp3_log" '.')"
+par_jq_scan="$(count_lines "$tool_log" '^jq .*quest\.json')"
 par_grep="$(count_lines "$tool_log" '^grep ')"
 [ "$par_bp3" -eq 1 ] || fail "5 concurrent cold processes expected 1 single-flight bp3 call, got $par_bp3"
-[ "$par_grep" -eq 1 ] || fail "5 concurrent cold processes expected 1 single-flight grep call, got $par_grep"
-checks=$((checks + 7))
+[ "$par_jq_scan" -eq 1 ] || fail "5 concurrent cold processes expected 1 single-flight jq quest.json scan, got $par_jq_scan"
+[ "$par_grep" -eq 0 ] || fail "5 concurrent cold processes expected 0 grep calls, got $par_grep"
+checks=$((checks + 8))
 
 # 9. Zero-ms invalidation on bp3 q ref move even under a long TTL (60s)
 # Remove the planted 99.0.0 fixture ref first so E_VERSION_AHEAD allows advancing fast-q
@@ -403,8 +420,10 @@ chmod +x "$legacy_repo/bin/bp3"
 git -C "$legacy_repo" init -q -b master
 git -C "$legacy_repo" config user.email test@bp3
 git -C "$legacy_repo" config user.name test
-printf -- '---\nstatus: active\n---\n# legacy-q\n' > "$legacy_repo/docs/quests/legacy-q/QUEST.md"
+write_quest_json "$legacy_repo/docs/quests/legacy-q/quest.json" "legacy-q" "active"
 git -C "$legacy_repo" add -A && git -C "$legacy_repo" commit -qm "init legacy"
+echo leg > "$legacy_repo/work.txt"
+git -C "$legacy_repo" add work.txt && git -C "$legacy_repo" commit -qm "legacy work"
 leg_sha="$(git -C "$legacy_repo" rev-parse HEAD)"
 (cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q c legacy-q >/dev/null)
 (cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q legacy-q c node-1-first >/dev/null)
@@ -438,7 +457,7 @@ cp "$repo/plans/default.yaml" "$sub_outer/plans/default.yaml"
 cp "$repo/bin/bp3" "$sub_outer/bin/bp3"
 chmod +x "$sub_outer/bin/bp3"
 cp "$repo/_build/default/src/quest/main.exe" "$sub_outer/_build/default/src/quest/main.exe"
-printf -- '---\nstatus: proposed\n---\n# sub-q\n' > "$sub_outer/docs/quests/sub-q/QUEST.md"
+write_quest_json "$sub_outer/docs/quests/sub-q/quest.json" "sub-q" "proposed"
 git -C "$sub_outer" init -q -b master
 git -C "$sub_outer" config user.email test@bp3
 git -C "$sub_outer" config user.name test
@@ -473,25 +492,25 @@ draft_wt="$work/wt-draft-red-ink"
 git -C "$proj" worktree add -q -b draft/red-ink-q-beta "$draft_wt"
 draft_wt_real="$(cd "$draft_wt" && pwd -P)"
 mkdir -p "$draft_wt/docs/quests/q-beta" "$draft_wt/docs/maps/demo-map"
-touch "$draft_wt/docs/quests/q-beta/QUEST.red-ink.md"
+touch "$draft_wt/docs/quests/q-beta/quest.red-ink.json"
 touch "$draft_wt/docs/maps/demo-map/map.red-ink.json"
 
-printf '{"session_id":"sess-draft-q","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"docs/quests/q-beta/QUEST.red-ink.md","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-draft-q.json"
+printf '{"session_id":"sess-draft-q","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"docs/quests/q-beta/quest.red-ink.json","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-draft-q.json"
 pay_dq="$(printf '{"session_id":"sess-draft-q","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_dq="$(printf '%s' "$pay_dq" | NO_COLOR=1 "$script")"
 assert_contains "$out_dq" "bp3: q-beta [red-ink]" "draft-desk quest red-ink from master cwd"
 
-rm -f "$draft_wt/docs/quests/q-beta/QUEST.red-ink.md"
+rm -f "$draft_wt/docs/quests/q-beta/quest.red-ink.json"
 out_dq_gone="$(printf '%s' "$pay_dq" | NO_COLOR=1 "$script")"
 assert_contains "$out_dq_gone" "bp3: idle" "draft-desk quest red-ink drops to idle when copy deleted"
 
 # Missing/deleted s_desk must fail closed even if a stale in-repo copy exists under $root
-touch "$proj/docs/quests/q-beta/QUEST.red-ink.md"
-printf '{"session_id":"sess-gone-desk","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s/no-such-draft-desk","red_ink_path":"docs/quests/q-beta/QUEST.red-ink.md","updated_ts":1796100000}\n' "$work" > "$sess_dir/sess-gone-desk.json"
+touch "$proj/docs/quests/q-beta/quest.red-ink.json"
+printf '{"session_id":"sess-gone-desk","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s/no-such-draft-desk","red_ink_path":"docs/quests/q-beta/quest.red-ink.json","updated_ts":1796100000}\n' "$work" > "$sess_dir/sess-gone-desk.json"
 pay_gd="$(printf '{"session_id":"sess-gone-desk","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_gd="$(printf '%s' "$pay_gd" | NO_COLOR=1 "$script")"
 assert_contains "$out_gd" "bp3: idle" "missing s_desk fails closed instead of falling back to root"
-rm -f "$proj/docs/quests/q-beta/QUEST.red-ink.md"
+rm -f "$proj/docs/quests/q-beta/quest.red-ink.json"
 
 # Traversal red_ink_path must be rejected
 printf '{"session_id":"sess-trav","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"../../etc/hosts","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-trav.json"
@@ -525,10 +544,10 @@ exec "$repo/bin/bp3" "\$@"
 MWRAP
 chmod +x "$map_repo/bin/bp3"
 
-printf -- '---\nstatus: proposed\n---\n# mq1\n' > "$map_repo/docs/quests/mq1/QUEST.md"
-printf -- '---\nstatus: proposed\n---\n# mq2\n' > "$map_repo/docs/quests/mq2/QUEST.md"
-printf -- '---\nstatus: proposed\n---\n# mq3\n' > "$map_repo/docs/quests/mq3/QUEST.md"
-printf -- '---\nstatus: canceled\n---\n# mq-can\n' > "$map_repo/docs/quests/mq-can/QUEST.md"
+write_quest_json "$map_repo/docs/quests/mq1/quest.json" "mq1" "proposed"
+write_quest_json "$map_repo/docs/quests/mq2/quest.json" "mq2" "proposed"
+write_quest_json "$map_repo/docs/quests/mq3/quest.json" "mq3" "proposed"
+write_quest_json "$map_repo/docs/quests/mq-can/quest.json" "mq-can" "canceled"
 cat > "$map_repo/docs/maps/demo-map/map.json" <<'MJSON'
 {
   "version": 1,
@@ -551,6 +570,8 @@ git -C "$map_repo" init -q -b master
 git -C "$map_repo" config user.email test@bp3
 git -C "$map_repo" config user.name test
 git -C "$map_repo" add -A && git -C "$map_repo" commit -qm "init map fixture"
+echo map > "$map_repo/work.txt"
+git -C "$map_repo" add work.txt && git -C "$map_repo" commit -qm "mq1 work"
 m_sha="$(git -C "$map_repo" rev-parse HEAD)"
 
 # Prepare map/demo-map worktree + finish mq1 (landed_in_map) + start mq2 (active)
@@ -695,8 +716,10 @@ assert_max_cols() {
 
 long_q="2026-12-02-jsonify-md-files-and-dry-with-pipelines"
 mkdir -p "$proj/docs/quests/$long_q"
-printf -- '---\nstatus: proposed\n---\n# %s\n' "$long_q" > "$proj/docs/quests/$long_q/QUEST.md"
+write_quest_json "$proj/docs/quests/$long_q/quest.json" "$long_q" "proposed"
 git -C "$proj" add -A && git -C "$proj" commit -qm "add long-slug quest fixture"
+echo long >> "$proj/work.txt"
+git -C "$proj" add work.txt && git -C "$proj" commit -qm "long-slug work"
 sha_l="$(git -C "$proj" rev-parse HEAD)"
 (cd "$proj" && ./bin/bp3 q c "$long_q" >/dev/null)
 (cd "$proj" && ./bin/bp3 q "$long_q" c node-schema-1-quest-json-and-icebox-core >/dev/null)
@@ -744,14 +767,14 @@ assert_max_cols "$out_jw" 58 "json terminal_width=60 reserves 2-col frame margin
 assert_contains "$out_jw" "1/2" "json terminal_width keeps numeric progress"
 
 # 16f. Narrow red-ink mode keeps [red-ink] + ctx visible
-touch "$proj/docs/quests/$long_q/QUEST.red-ink.md"
-printf '{"session_id":"sess-WRI","target_kind":"quest","quest":"%s","map":null,"mode":"red-ink","desk":null,"red_ink_path":"docs/quests/%s/QUEST.red-ink.md","updated_ts":1796200000}\n' "$long_q" "$long_q" > "$sess_dir/sess-WRI.json"
+touch "$proj/docs/quests/$long_q/quest.red-ink.json"
+printf '{"session_id":"sess-WRI","target_kind":"quest","quest":"%s","map":null,"mode":"red-ink","desk":null,"red_ink_path":"docs/quests/%s/quest.red-ink.json","updated_ts":1796200000}\n' "$long_q" "$long_q" > "$sess_dir/sess-WRI.json"
 pay_wri="$(printf '{"session_id":"sess-WRI","cwd":"%s","context_window":{"context_window_size":1048576,"used_percentage":25.0}}' "$proj")"
 out_wri="$(printf '%s' "$pay_wri" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=45 "$script")"
 assert_max_cols "$out_wri" 45 "red-ink width=45 fits"
 assert_contains "$out_wri" "[red-ink]" "red-ink width=45 keeps badge"
 assert_contains "$out_wri" "ctx 25%" "red-ink width=45 keeps compact ctx"
-rm -f "$proj/docs/quests/$long_q/QUEST.red-ink.md"
+rm -f "$proj/docs/quests/$long_q/quest.red-ink.json"
 
 # 16g. Narrow map mode drops bar -> numbers (0/1) so map:<slug…> + detail/ctx stay readable
 long_m="2026-12-02-multi-track-long-roadmap-feature-chain"
@@ -780,16 +803,16 @@ mkdir -p "$j_repo/plans" "$j_repo/bin" "$j_repo/_build/default/src/quest"
 cp "$repo/plans/default.yaml" "$j_repo/plans/default.yaml"
 cp "$repo/_build/default/src/quest/main.exe" "$j_repo/_build/default/src/quest/main.exe"
 cp "$repo/bin/bp3" "$j_repo/bin/bp3"
-# 10 JSON-only quests (2 active: jq-01, jq-02; 8 proposed) + 1 hybrid quest (both quest.json & QUEST.md active -> counted ONCE!)
+# 10 JSON-only quests (2 active: jq-01, jq-02; 8 proposed) + 1 quest.json active + 1 legacy QUEST.md-only dir (ignored!)
 for idx in 01 02 03 04 05 06 07 08 09 10; do
   mkdir -p "$j_repo/docs/quests/jq-$idx"
   jst="proposed"
   [ "$idx" = "01" ] || [ "$idx" = "02" ] && jst="active"
   printf '{"version":1,"quest":"jq-%s","status":"%s","title":"JQ %s","tldr":"t","bump":"minor","nodes":[]}\n' "$idx" "$jst" "$idx" > "$j_repo/docs/quests/jq-$idx/quest.json"
 done
-mkdir -p "$j_repo/docs/quests/jq-hyb"
+mkdir -p "$j_repo/docs/quests/jq-hyb" "$j_repo/docs/quests/jq-legacy-ignored"
 printf '{"version":1,"quest":"jq-hyb","status":"active","title":"Hyb","tldr":"t","bump":"minor","nodes":[]}\n' > "$j_repo/docs/quests/jq-hyb/quest.json"
-printf -- '---\nstatus: active\n---\n# jq-hyb\n' > "$j_repo/docs/quests/jq-hyb/QUEST.md"
+printf -- '---\nstatus: active\n---\n# jq-legacy-ignored\n' > "$j_repo/docs/quests/jq-legacy-ignored/QUEST.md"
 git -C "$j_repo" init -q -b master
 git -C "$j_repo" config user.email test@bp3
 git -C "$j_repo" config user.name test

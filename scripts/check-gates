@@ -4,7 +4,7 @@
 # itself rather than silently proving less. An allowlist, not a
 # denylist: `make -n check` must be exactly these steps, in order,
 #   ./scripts/check-gates
-#   ./scripts/check-constraints (the owner-signed stack, CONSTRAINTS.md)
+#   ./scripts/check-constraints (the owner-signed stack, context.json#chapters.rules)
 #   ./scripts/check-bump (forward-only bump: frontmatter on proposed/active quests)
 #   the shellcheck run over scripts/shell-files (refusing an empty list)
 #   ./scripts/check-skills over the four skill trees

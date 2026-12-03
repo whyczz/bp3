@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # check-bump (quest-promote-release lint.1 + lifecycle-and-concepts spec.1):
-# 1. Require a legal bump: frontmatter field on every proposed or active
-#    QUEST.md dated >= 2026-11-22 (forward-only) and every quest.json.
-# 2. Forward-only (date > 2026-12-02) for proposed/active quests with
-#    quest.json: validate resolved lifecycle (quest > map > backpack.json)
+# 1. Require a legal bump and status on every docs/quests/*/quest.json.
+# 2. Forward-only (date > 2026-12-02) for proposed/active quests:
+#    validate resolved lifecycle (quest > map > backpack.json)
 #    and stage-gated blast_radius (alpha skip, beta surfaces+compat, prod +rollback).
 #   scripts/check-bump [--root <dir>]
 # Exit 0 ok, 1 on any violation, 2 on usage error.
@@ -20,7 +19,6 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-cutoff="2026-11-22"
 br_cutoff="2026-12-02"
 fails=0
 quests_dir="$root/docs/quests"
@@ -109,42 +107,6 @@ check_quest_json_lifecycle() {
 }
 
 if [ -d "$quests_dir" ]; then
-  for f in "$quests_dir"/*/QUEST.md; do
-    [ -f "$f" ] || continue
-    rel="${f#"$root"/}"
-    # Extract frontmatter fields only when line 1 opens a --- block.
-    fm=$(awk 'NR == 1 && !/^---$/ { exit } /^---$/ { n++; next } n == 1 { print } n >= 2 { exit }' "$f")
-    status=$(printf '%s\n' "$fm" | awk -F: '$1 ~ /^[[:space:]]*status[[:space:]]*$/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/[[:space:]]*$/, ""); print; exit }')
-    date=$(printf '%s\n' "$fm" | awk -F: '$1 ~ /^[[:space:]]*date[[:space:]]*$/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/[[:space:]]*$/, ""); print; exit }')
-    bump=$(printf '%s\n' "$fm" | awk -F: '$1 ~ /^[[:space:]]*bump[[:space:]]*$/ { sub(/^[^:]*:[[:space:]]*/, ""); sub(/[[:space:]]*$/, ""); print; exit }')
-    case "$status" in
-      proposed|active) ;;
-      *) continue ;;
-    esac
-    if [ -n "$date" ] && [[ "$date" < "$cutoff" ]]; then
-      continue
-    fi
-    if [ -z "$bump" ] && [ -f "$(dirname "$f")/quest.json" ]; then
-      bump=$(jq -r '.bump // ""' "$(dirname "$f")/quest.json" 2>/dev/null || echo "")
-    fi
-    case "$bump" in
-      major|minor|patch|none) ;;
-      "")
-        echo "check-bump: FAIL $rel: status $status needs bump: major|minor|patch|none" >&2
-        fails=$((fails + 1)) ;;
-      *)
-        echo "check-bump: FAIL $rel: invalid bump: $bump (expected major|minor|patch|none)" >&2
-        fails=$((fails + 1)) ;;
-    esac
-    slug=$(basename "$(dirname "$f")")
-    eff_date="$date"
-    if [ -z "$eff_date" ] && [[ "$slug" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})- ]]; then
-      eff_date="${BASH_REMATCH[1]}"
-    fi
-    if [ -n "$eff_date" ] && [[ "$eff_date" > "$br_cutoff" ]] && [ -f "$(dirname "$f")/quest.json" ]; then
-      check_quest_json_lifecycle "$(dirname "$f")/quest.json" "docs/quests/$slug/quest.json" "$slug"
-    fi
-  done
   for jf in "$quests_dir"/*/quest.json; do
     [ -f "$jf" ] || continue
     rel="${jf#"$root"/}"
@@ -177,24 +139,21 @@ if [ -d "$quests_dir" ]; then
           echo "check-bump: FAIL $rel: invalid status: $qstatus (expected proposed|active|landed|canceled)" >&2
           fails=$((fails + 1)) ;;
       esac
-    elif [ ! -f "$(dirname "$jf")/QUEST.md" ]; then
-      echo "check-bump: FAIL $rel: JSON-only quest.json needs status: proposed|active|landed|canceled" >&2
+    else
+      echo "check-bump: FAIL $rel: quest.json needs status: proposed|active|landed|canceled" >&2
       fails=$((fails + 1))
     fi
-    # If there is no sibling QUEST.md, check forward-only lifecycle/blast_radius on proposed|active quests
-    if [ ! -f "$(dirname "$jf")/QUEST.md" ]; then
-      case "$qstatus" in
-        proposed|active)
-          slug=$(basename "$(dirname "$jf")")
-          qdate="$qdate_json"
-          if [ -z "$qdate" ] && [[ "$slug" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})- ]]; then
-            qdate="${BASH_REMATCH[1]}"
-          fi
-          if [ -n "$qdate" ] && [[ "$qdate" > "$br_cutoff" ]]; then
-            check_quest_json_lifecycle "$jf" "$rel" "$slug"
-          fi ;;
-      esac
-    fi
+    case "$qstatus" in
+      proposed|active)
+        slug=$(basename "$(dirname "$jf")")
+        qdate="$qdate_json"
+        if [ -z "$qdate" ] && [[ "$slug" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})- ]]; then
+          qdate="${BASH_REMATCH[1]}"
+        fi
+        if [ -n "$qdate" ] && [[ "$qdate" > "$br_cutoff" ]]; then
+          check_quest_json_lifecycle "$jf" "$rel" "$slug"
+        fi ;;
+    esac
   done
 fi
 

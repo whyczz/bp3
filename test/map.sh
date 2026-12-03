@@ -30,15 +30,14 @@ bp3_cmd() {
 # Create quests: q-ext (landed external prereq), q1, q2, q-manual, q-human, q3
 mkdir -p "$repo/docs/quests/q-ext" "$repo/docs/quests/q1" "$repo/docs/quests/q2" \
          "$repo/docs/quests/q-manual" "$repo/docs/quests/q-human" "$repo/docs/quests/q3"
-printf -- '---\nstatus: landed\nhome_repo: map-fx\ndate: 2026-11-29\nbump: minor\n---\n# q-ext\n' > "$repo/docs/quests/q-ext/QUEST.md"
-printf -- '---\nstatus: proposed\nhome_repo: map-fx\ndate: 2026-11-30\nbump: minor\n---\n# q1\n' > "$repo/docs/quests/q1/QUEST.md"
-printf '{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q1/quest.json"
-printf -- '---\nstatus: proposed\nhome_repo: map-fx\ndate: 2026-11-30\nbump: patch\n---\n# q2\n' > "$repo/docs/quests/q2/QUEST.md"
-printf -- '---\nstatus: proposed\nhome_repo: map-fx\ndate: 2026-11-30\nbump: none\n---\n# q-manual\n' > "$repo/docs/quests/q-manual/QUEST.md"
-printf -- '---\nstatus: proposed\nhome_repo: map-fx\ndate: 2026-11-30\nbump: none\n---\n# q-human\n' > "$repo/docs/quests/q-human/QUEST.md"
-printf -- '---\nstatus: proposed\nhome_repo: map-fx\ndate: 2026-11-30\nbump: minor\n---\n# q3\n' > "$repo/docs/quests/q3/QUEST.md"
+printf '{"version":1,"quest":"q-ext","status":"landed","date":"2026-11-29","title":"q-ext","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q-ext/quest.json"
+printf '{"version":1,"quest":"q1","status":"proposed","date":"2026-11-30","title":"Q1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q1/quest.json"
+printf '{"version":1,"quest":"q2","status":"proposed","date":"2026-11-30","title":"Q2","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q2/quest.json"
+printf '{"version":1,"quest":"q-manual","status":"proposed","date":"2026-11-30","title":"M","tldr":"t","bump":"none","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q-manual/quest.json"
+printf '{"version":1,"quest":"q-human","status":"proposed","date":"2026-11-30","title":"H","tldr":"t","bump":"none","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q-human/quest.json"
+printf '{"version":1,"quest":"q3","status":"proposed","date":"2026-11-30","title":"Q3","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q3/quest.json"
 
-printf -- '---\nstatus: frozen\ndate: 2026-11-30\npromoted: null\n---\n# ice\n' > "$repo/docs/icebox/2026-11-30-ice.md"
+printf '{"version":1,"slug":"2026-11-30-ice","status":"frozen","date":"2026-11-30","promoted":null,"title":"ice"}\n' > "$repo/docs/icebox/2026-11-30-ice.json"
 
 cat > "$repo/docs/maps/demo/map.json" <<'EOF'
 {
@@ -60,7 +59,7 @@ cat > "$repo/docs/maps/demo/map.json" <<'EOF'
     {"slug": "q-human", "label": "1.2", "track": "ops", "summary": "AV checkoff", "depends_on": [], "owns": ["AV.md"]},
     {"slug": "q-planned", "label": "1.3", "track": "ops", "summary": "Unframed future quest", "depends_on": [], "owns": ["src/future/**"]},
     {"slug": "q3", "label": "0.2", "track": "core", "summary": "Follow-on", "depends_on": ["q1", "q-human"], "owns": ["src/app/**"]},
-    {"slug": "q-ice", "label": "2.0", "track": "ops", "summary": "Frozen item", "depends_on": ["q3"], "owns": [], "icebox": ["docs/icebox/2026-11-30-ice.md"], "trigger": "disk > 10GB"}
+    {"slug": "q-ice", "label": "2.0", "track": "ops", "summary": "Frozen item", "depends_on": ["q3"], "owns": [], "icebox": ["docs/icebox/2026-11-30-ice.json"], "trigger": "disk > 10GB"}
   ]
 }
 EOF
@@ -160,7 +159,7 @@ bp3_cmd map diagram demo --format mermaid | grep -q "graph LR" || fail "diagram 
 bp3_cmd map diagram demo --format json | jq -e '.ok == true and .map == "demo" and (.ascii | length > 0) and (.mermaid | length > 0) and .shared_diagrams == [] and .rollup.map.shared_context == null' >/dev/null || fail "diagram json"
 
 # 10. W_ICEBOX_PROMOTED warning when icebox file has promoted: set
-printf -- '---\nstatus: promoted\ndate: 2026-11-30\npromoted: docs/quests/q-ice\n---\n# ice\n' > "$repo/docs/icebox/2026-11-30-ice.md"
+printf '{"version":1,"slug":"2026-11-30-ice","status":"promoted","date":"2026-11-30","promoted":"docs/quests/q-ice/quest.json","title":"ice"}\n' > "$repo/docs/icebox/2026-11-30-ice.json"
 bp3_cmd map check demo | jq -e '.ok == true and any(.warnings[]; .code == "W_ICEBOX_PROMOTED")' >/dev/null || fail "W_ICEBOX_PROMOTED"
 
 # 10b. bp3 map r|read --fast: skips W_VERSION_AHEAD + Quest_map.check warnings while matching evaluate rollup; non-read verbs refuse E_USAGE
@@ -201,7 +200,7 @@ done
 
 git -C "$repo" update-ref -d "refs/heads/$v99_br"
 git -C "$repo" update-ref -d "refs/heads/bp3/quest/unrelated-v99"
-git -C "$repo" checkout -- docs/icebox/2026-11-30-ice.md
+git -C "$repo" checkout -- docs/icebox/2026-11-30-ice.json
 
 # 11. Read-only guarantee on main repo checkout
 [ -z "$(git -C "$repo" status --porcelain)" ] || fail "bp3 map mutated main working tree"
@@ -227,11 +226,11 @@ rbp3() {
 }
 
 mkdir -p "$rrepo/docs/quests/w1a" "$rrepo/docs/quests/w1b" "$rrepo/docs/quests/w2" "$rrepo/docs/quests/q-can"
-printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-11-30\nbump: patch\n---\n# w1a\n' > "$rrepo/docs/quests/w1a/QUEST.md"
-printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-11-30\nbump: minor\n---\n# w1b\n' > "$rrepo/docs/quests/w1b/QUEST.md"
-printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-11-30\nbump: patch\n---\n# w2\n' > "$rrepo/docs/quests/w2/QUEST.md"
-printf -- '---\nstatus: canceled\nhome_repo: rel-map-fx\ndate: 2026-11-30\nbump: none\n---\n# q-can\n' > "$rrepo/docs/quests/q-can/QUEST.md"
-printf -- '---\nstatus: frozen\ndate: 2026-11-30\npromoted: null\n---\n# ice\n' > "$rrepo/docs/icebox/2026-11-30-rel-ice.md"
+printf '{"version":1,"quest":"w1a","status":"proposed","date":"2026-11-30","title":"w1a","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/w1a/quest.json"
+printf '{"version":1,"quest":"w1b","status":"proposed","date":"2026-11-30","title":"w1b","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/w1b/quest.json"
+printf '{"version":1,"quest":"w2","status":"proposed","date":"2026-11-30","title":"w2","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/w2/quest.json"
+printf '{"version":1,"quest":"q-can","status":"canceled","date":"2026-11-30","title":"q-can","tldr":"t","bump":"none","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/q-can/quest.json"
+printf '{"version":1,"slug":"2026-11-30-rel-ice","status":"frozen","date":"2026-11-30","promoted":null,"title":"ice"}\n' > "$rrepo/docs/icebox/2026-11-30-rel-ice.json"
 
 cat > "$rrepo/docs/maps/rel-demo/map.json" <<'EOF'
 {
@@ -249,7 +248,7 @@ cat > "$rrepo/docs/maps/rel-demo/map.json" <<'EOF'
     {"slug": "w1b", "label": "1.2", "track": "core", "summary": "Wave 1 minor quest", "depends_on": [], "owns": ["src/b/**"]},
     {"slug": "w2", "label": "2.1", "track": "core", "summary": "Wave 2 follow-on", "depends_on": ["w1a", "w1b"], "owns": ["src/c/**"]},
     {"slug": "q-can", "label": "9.0", "track": "core", "summary": "Canceled slot", "depends_on": [], "owns": []},
-    {"slug": "q-ice", "label": "9.1", "track": "core", "summary": "Frozen backlog", "depends_on": ["w2"], "owns": [], "icebox": ["docs/icebox/2026-11-30-rel-ice.md"], "trigger": "later"}
+    {"slug": "q-ice", "label": "9.1", "track": "core", "summary": "Frozen backlog", "depends_on": ["w2"], "owns": [], "icebox": ["docs/icebox/2026-11-30-rel-ice.json"], "trigger": "later"}
   ]
 }
 EOF
@@ -303,9 +302,9 @@ echo "$tbl" | grep -q "rel-demo" || fail "table dry-run missing rel-demo: $tbl"
 # 15. --partial release: max bump (patch + minor => minor -> v0.1.0), flips ONLY w1a/w1b QUEST.md + promote edges, keeps map.json active & map/rel-demo desk/branch
 out=$(BP3_DECIDER=human rbp3 release --map rel-demo --partial --no-gh)
 echo "$out" | jq -e '.ok == true and .mode == "map" and .map == "rel-demo" and .partial == true and .bump == "minor" and .tag == "v0.1.0" and .map_status == "active" and (.promoted_quests | sort) == ["w1a","w1b"] and .branch_deleted == false' >/dev/null || fail "partial map release: $out"
-grep -q '^status: landed$' "$rrepo/docs/quests/w1a/QUEST.md" || fail "w1a QUEST.md not landed"
-grep -q '^status: landed$' "$rrepo/docs/quests/w1b/QUEST.md" || fail "w1b QUEST.md not landed"
-grep -q '^status: proposed$' "$rrepo/docs/quests/w2/QUEST.md" || fail "w2 QUEST.md prematurely landed"
+jq -e '.status == "landed"' "$rrepo/docs/quests/w1a/quest.json" >/dev/null || fail "w1a quest.json not landed"
+jq -e '.status == "landed"' "$rrepo/docs/quests/w1b/quest.json" >/dev/null || fail "w1b quest.json not landed"
+jq -e '.status == "proposed"' "$rrepo/docs/quests/w2/quest.json" >/dev/null || fail "w2 quest.json prematurely landed"
 jq -e '.status == "active"' "$rrepo/docs/maps/rel-demo/map.json" >/dev/null || fail "partial release flipped map.json status"
 [ -d "$RMDESK" ] || fail "partial release removed map desk"
 git -C "$rrepo" rev-parse --verify -q refs/heads/map/rel-demo >/dev/null || fail "partial release deleted map branch"
@@ -331,7 +330,7 @@ git -C "$RMDESK" add docs/maps/rel-demo/map.json && git -C "$RMDESK" commit -qm 
 
 out=$(BP3_DECIDER=human rbp3 release --map rel-demo --no-gh)
 echo "$out" | jq -e '.ok == true and .mode == "map" and .map == "rel-demo" and .partial == false and .bump == "patch" and .tag == "v0.1.1" and .map_status == "landed" and .promoted_quests == ["w2"] and .branch_deleted == true' >/dev/null || fail "full map release: $out"
-grep -q '^status: landed$' "$rrepo/docs/quests/w2/QUEST.md" || fail "w2 QUEST.md not landed"
+jq -e '.status == "landed"' "$rrepo/docs/quests/w2/quest.json" >/dev/null || fail "w2 quest.json not landed"
 jq -e '.status == "landed" and .tldr == "Updated on map branch."' "$rrepo/docs/maps/rel-demo/map.json" >/dev/null || fail "full release map.json not landed or lost branch edit"
 git -C "$rrepo" show bp3/quest/w2:docs/quests/w2/ledger.jsonl | grep -q '"edge":"promote"' || fail "w2 missing ledger promote edge"
 [ ! -d "$RMDESK" ] || fail "full release did not remove map desk"
@@ -342,8 +341,8 @@ fi
 
 # 17. Warden follow-up edge cases: quest canceled only on map/<slug> + manually deleted map desk recovers cleanly
 mkdir -p "$rrepo/docs/maps/edge-demo" "$rrepo/docs/quests/eq1" "$rrepo/docs/quests/eq2"
-printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-12-01\nbump: patch\n---\n# eq1\n' > "$rrepo/docs/quests/eq1/QUEST.md"
-printf -- '---\nstatus: proposed\nhome_repo: rel-map-fx\ndate: 2026-12-01\nbump: patch\n---\n# eq2\n' > "$rrepo/docs/quests/eq2/QUEST.md"
+printf '{"version":1,"quest":"eq1","status":"proposed","date":"2026-12-01","title":"eq1","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/eq1/quest.json"
+printf '{"version":1,"quest":"eq2","status":"proposed","date":"2026-12-01","title":"eq2","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/eq2/quest.json"
 cat > "$rrepo/docs/maps/edge-demo/map.json" <<'EOF'
 {
   "version": 1,
@@ -370,8 +369,8 @@ eq1sha=$(git -C "$eq1desk" rev-parse HEAD)
 git -C "$EMDESK" merge --no-ff -qm "merge eq1" quest/eq1
 rbp3 harness desk release --quest eq1 >/dev/null
 # Flip eq2 to canceled ONLY on map/edge-demo (master still says proposed)
-printf -- '---\nstatus: canceled\nhome_repo: rel-map-fx\ndate: 2026-12-01\nbump: patch\n---\n# eq2\n' > "$EMDESK/docs/quests/eq2/QUEST.md"
-git -C "$EMDESK" add docs/quests/eq2/QUEST.md && git -C "$EMDESK" commit -qm "cancel eq2 on map branch"
+jq '.status = "canceled"' "$EMDESK/docs/quests/eq2/quest.json" > "$EMDESK/docs/quests/eq2/quest.json.tmp" && mv "$EMDESK/docs/quests/eq2/quest.json.tmp" "$EMDESK/docs/quests/eq2/quest.json"
+git -C "$EMDESK" add docs/quests/eq2/quest.json && git -C "$EMDESK" commit -qm "cancel eq2 on map branch"
 # Manually remove the map desk directory on disk to verify Desk_missing recovery instead of E_DIRTY_TREE
 rm -rf -- "$EMDESK"
 out=$(BP3_DECIDER=human rbp3 release --map edge-demo --no-gh)
@@ -534,11 +533,10 @@ EOF
 cat > "$jrepo/docs/quests/jq3/quest.json" <<'EOF'
 {"version":1,"quest":"jq3","status":"proposed","title":"JQ3","tldr":"t3","bump":"patch","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
 EOF
-# Hybrid quest: quest.json omits status -> falls back to QUEST.md status: canceled
+# Canceled JSON quest
 cat > "$jrepo/docs/quests/jq-hyb/quest.json" <<'EOF'
-{"version":1,"quest":"jq-hyb","title":"Hybrid","tldr":"th","bump":"patch","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+{"version":1,"quest":"jq-hyb","status":"canceled","title":"Canceled JSON","tldr":"th","bump":"patch","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
 EOF
-printf -- '---\nstatus: canceled\ndate: 2026-12-02\nbump: patch\n---\n# jq-hyb\n' > "$jrepo/docs/quests/jq-hyb/QUEST.md"
 # JSON icebox entry already promoted -> must emit W_ICEBOX_PROMOTED
 cat > "$jrepo/docs/icebox/2026-12-02-promoted.json" <<'EOF'
 {"version":1,"slug":"2026-12-02-promoted","title":"Promoted idea","date":"2026-12-02","promoted":"jq1","problem":"p","trigger":"t"}

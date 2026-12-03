@@ -1,7 +1,7 @@
 (* Warden deterministic plug engine (warden-v0 plugs.1):
    12 composable, pure OCaml plugs across two layers:
    - Layer 1 (Git, 8 plugs + block-edge human_steer): always runs over
-     ledger entries, metrics samples, QUEST.md active statuses, open desks,
+     ledger entries, metrics samples, quest.json active statuses, open desks,
      and post-land commits.
    - Layer 2 (Session, 4 plugs): runs automatically when joined Tx session
      traces are present (or skipped when traces = []).
@@ -204,7 +204,7 @@ let short_sha s = String.sub s 0 (min 7 (String.length s))
 
 (* ---------- Layer 1 plugs (git/repo) ---------- *)
 
-(* 1. multi_active_quest: > 1 docs/quests/*/{quest.json,QUEST.md} has status: active *)
+(* 1. multi_active_quest: > 1 docs/quests/*/quest.json has status: active *)
 let plug_multi_active_quest ev =
   let active = List.sort_uniq compare ev.ev_active_quests in
   let n = List.length active in
@@ -1017,7 +1017,7 @@ let filter_turns_from_floor ~min_ts turns =
 
 (* Retroactive session matching predicate (warden proposal 2):
    avoid pulling unrelated parallel sessions that only read another quest's
-   QUEST.md as a style example (read_file) or printed its slug in raw tool
+   quest.json as a style example (read_file) or printed its slug in raw tool
    stdout (git log / bp3 q r). Match user prompts, write/edit tool calls to
    docs/quests/<q>/, or shell commands targeting <q>. *)
 let retro_doc_targets_quest q s = Tx.contains s ("docs/quests/" ^ q ^ "/")

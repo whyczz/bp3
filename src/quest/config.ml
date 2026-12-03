@@ -92,14 +92,17 @@ let view ~source =
                        ("errors", `List (List.map json_str errs))])
               ("Invalid " ^ Layout.repo_context_file ^ ": " ^ String.concat "; " errs) 1 in
       let concepts_json =
-        match Concepts.load_opt ?expected_repo (current_root ()) with
-        | Ok (Some doc) -> Concepts.to_json doc
-        | Ok None -> `Null
-        | Error errs ->
-            err Names.e_invalid_concepts
-              (`Assoc [("file", json_str Layout.concepts_file);
-                       ("errors", `List (List.map json_str errs))])
-              ("Invalid " ^ Layout.concepts_file ^ ": " ^ String.concat "; " errs) 1 in
+        match context_doc_opt with
+        | Some doc ->
+            Concepts.to_json {
+              Concepts.version = doc.version;
+              repo = doc.repo;
+              summary = doc.summary;
+              terms = doc.terms.tc_terms;
+              namespaces = doc.terms.tc_namespaces;
+              invariants = doc.terms.tc_invariants;
+            }
+        | None -> `Null in
       let today = today_ymd () in
       `Assoc ([ ("ok", `Bool true);
                 ("config_dir", json_str dir);

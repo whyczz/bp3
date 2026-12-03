@@ -519,35 +519,20 @@ echo "$ftree" | grep -q "? changes unknown" || fail "unsure changes marker: $ftr
 out=$(q chg r fresh)
 echo "$out" | jq -e '.changes == null' >/dev/null || fail "unsure changes json: $out"
 
-# --- icebox door: read-only list/search/slug over docs/icebox ---
+# --- icebox door: read-only list/search/slug over docs/icebox/*.json ---
 mkdir -p docs/icebox
-cat > docs/icebox/2026-01-01-alpha-idea.md <<'EOF'
----
-status: frozen
-date: 2026-01-01
-promoted: null
----
-
-# Alpha idea
-
-Body mentions Tables and completion.
+cat > docs/icebox/2026-01-01-alpha-idea.json <<'EOF'
+{"version":1,"slug":"2026-01-01-alpha-idea","date":"2026-01-01","status":"frozen","promoted":null,"title":"Alpha idea","context":"Body mentions Tables and completion."}
 EOF
-cat > docs/icebox/2026-01-02-beta-idea.md <<'EOF'
----
-status: frozen
-date: 2026-01-02
-promoted: docs/quests/some-quest/QUEST.md
----
-
-# Beta idea
-
-Plain body.
+cat > docs/icebox/2026-01-02-beta-idea.json <<'EOF'
+{"version":1,"slug":"2026-01-02-beta-idea","date":"2026-01-02","status":"frozen","promoted":"docs/quests/some-quest/quest.json","title":"Beta idea","context":"Plain body."}
 EOF
-printf 'no frontmatter here\njust text about tables\n' > docs/icebox/2026-01-03-broken.md
+printf '{not valid json about tables\n' > docs/icebox/2026-01-03-broken.json
 printf '# Icebox\n\nnot an entry\n' > docs/icebox/README.md
+printf -- '---\nstatus: frozen\n---\n# Legacy MD Ignored\n' > docs/icebox/2026-01-00-legacy.md
 icebox_status_before=$(git status --porcelain)
 out=$(q icebox r)
-echo "$out" | jq -e '.ok == true and (.entries | length == 3) and .entries[0].slug == "2026-01-01-alpha-idea" and .entries[0].date == "2026-01-01" and .entries[0].status == "frozen" and .entries[0].promoted == null and .entries[0].title == "Alpha idea" and .entries[1].promoted == "docs/quests/some-quest/QUEST.md" and .entries[2].slug == "2026-01-03-broken" and .entries[2].date == "-" and .entries[2].status == "-" and .entries[2].title == "-"' >/dev/null || fail "icebox list: $out"
+echo "$out" | jq -e '.ok == true and (.entries | length == 3) and .entries[0].slug == "2026-01-01-alpha-idea" and .entries[0].date == "2026-01-01" and .entries[0].status == "frozen" and .entries[0].promoted == null and .entries[0].title == "Alpha idea" and .entries[1].promoted == "docs/quests/some-quest/quest.json" and .entries[2].slug == "2026-01-03-broken" and .entries[2].date == "-" and .entries[2].status == "-" and .entries[2].title == "-"' >/dev/null || fail "icebox list: $out"
 out=$(q icebox read)
 echo "$out" | jq -e '.ok == true and (.entries | length == 3)' >/dev/null || fail "icebox read alias: $out"
 out=$(q icebox r TABLE)
@@ -557,33 +542,29 @@ echo "$out" | jq -e '.ok == true and (.entries | length == 1) and .entries[0].sl
 out=$(q icebox r zzz-no-hit)
 echo "$out" | jq -e '.ok == true and (.entries | length == 0)' >/dev/null || fail "icebox no hits empty: $out"
 q icebox r 2026-01-01-alpha-idea > "$work/icebox-out.txt"
-cmp docs/icebox/2026-01-01-alpha-idea.md "$work/icebox-out.txt" || fail "icebox slug verbatim"
+cmp docs/icebox/2026-01-01-alpha-idea.json "$work/icebox-out.txt" || fail "icebox slug verbatim"
 itbl=$(q icebox r --format table)
 echo "$itbl" | sed -n 1p | grep -Eq '^slug +date +status +promoted +title$' || fail "icebox table header: $itbl"
 echo "$itbl" | grep -Eq '^2026-01-01-alpha-idea +2026-01-01 +frozen +- +Alpha idea$' || fail "icebox table alpha row: $itbl"
-echo "$itbl" | grep -q 'docs/quests/some-quest/QUEST.md' || fail "icebox table promoted: $itbl"
+echo "$itbl" | grep -q 'docs/quests/some-quest/quest.json' || fail "icebox table promoted: $itbl"
 if out=$(q icebox c nope 2>&1); then fail "icebox write verb accepted"; fi
 echo "$out" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "icebox write verb code: $out"
-# schema.1: JSON icebox entries alongside legacy .md, with .json winning on duplicate stem
-cat > docs/icebox/2026-01-04-json-idea.json <<'EOF'
-{"version":1,"slug":"2026-01-04-json-idea","date":"2026-01-04","status":"frozen","promoted":null,"title":"JSON Idea","context":"why","sketch":"tiny json tables","blockers":["none"],"promotion_trigger":"now"}
-EOF
-cat > docs/icebox/2026-01-02-beta-idea.json <<'EOF'
-{"version":1,"slug":"2026-01-02-beta-idea","date":"2026-01-02","status":"frozen","promoted":"docs/quests/some-quest/quest.json","title":"Beta JSON Override"}
-EOF
-out=$(q icebox r)
-echo "$out" | jq -e '.ok == true and (.entries | length == 4) and ([.entries[] | select(.slug == "2026-01-04-json-idea")][0].title == "JSON Idea") and ([.entries[] | select(.slug == "2026-01-02-beta-idea")][0].title == "Beta JSON Override") and ([.entries[] | select(.slug == "2026-01-02-beta-idea")][0].promoted == "docs/quests/some-quest/quest.json")' >/dev/null || fail "icebox json + dedup: $out"
-q icebox r 2026-01-04-json-idea > "$work/icebox-json-out.txt"
-cmp docs/icebox/2026-01-04-json-idea.json "$work/icebox-json-out.txt" || fail "icebox json slug verbatim"
-rm -f docs/icebox/2026-01-04-json-idea.json docs/icebox/2026-01-02-beta-idea.json
 [ "$(git status --porcelain)" = "$icebox_status_before" ] || fail "icebox command wrote to worktree"
 
 # --- brief (induct-inline-as-default brief.1): the grader's cold brief, from the bound commit ---
 q c brief-demo >/dev/null
 q brief-demo c bn >/dev/null; q brief-demo c bn2 >/dev/null; q brief-demo c bn3 >/dev/null
-mkdir -p docs/quests/brief-demo/nodes/bn
-printf '# bn\n\n## TL;DR\n\nt\n\n## Acceptance gates\n\nGATE-ROW-ONE\n\n## Diagram\n\nDIAGRAM-TEXT\n' > docs/quests/brief-demo/nodes/bn/NODE.md
-printf '# Grading\n\nRUN-THE-GATE\n' > GRADING.md
+mkdir -p docs/quests/brief-demo
+cat > docs/quests/brief-demo/quest.json <<'JSON'
+{"version":1,"quest":"brief-demo","status":"active","title":"Brief Demo","tldr":"t","bump":"patch","nodes":[
+  {"id":"bn","node":"x.1","title":"bn","kind":"code","lane":"standard","depends_on":[],"intent":"t","output":"bn-code.txt","acceptance":{"objective":"GATE-ROW-ONE","prove_by":["make check"],"done_when":"green"}},
+  {"id":"bn2","node":"x.2","title":"bn2","kind":"code","lane":"standard","depends_on":[],"intent":"t","output":"b2.txt","acceptance":{"objective":"B2-GATE","prove_by":["make check"],"done_when":"green"}},
+  {"id":"bn3","node":"x.3","title":"bn3","kind":"code","lane":"standard","depends_on":[],"intent":"t","output":"b3.txt","acceptance":{"objective":"B3-GATE","prove_by":["make check"],"done_when":"green"}}
+]}
+JSON
+cat > context.json <<'JSON'
+{"version":1,"repo":"g-fx","summary":"fx","chapters":{"terms":{"terms":[{"name":"q","definition":"d"}]},"rules":{"languages":[{"name":"bash","libs":["posix"]}],"data":{"ext":[".json"],"files":[]},"surfaces":{"bp3_cli":["bp3 q"],"skills":"md","driven_harnesses":["agy"],"forbidden_without_signoff":[]},"rules":[],"signoffs":[{"date":"2026-12-02","who":"owner","owner_words":"ok","signed":"init"}]},"grading":{"title":"Grading","gate":{"command":"RUN-THE-GATE","notes":""},"severity_policy":{"needs_fix_on":["critical","major"],"ship_with_followups_on":["minor"]},"rules":[{"id":"r1","severity":"major","scope":"grade","enforcement":"grader","text":"RUN-RULE-ONE"}]}}}
+JSON
 git add -A; git commit -qm "bn: setup spec and grading"
 echo bn-code > bn-code.txt; git add bn-code.txt; git commit -qm "bn: work"; A1=$(git rev-parse HEAD)
 q brief-demo n bn e handoff --commit "$A1" --reason "work" >/dev/null
@@ -591,9 +572,8 @@ out=$(q brief-demo n bn brief)
 echo "$out" | jq -e --arg c "$A1" '.ok == true and .quest == "brief-demo" and .node == "bn" and .cycle == 1 and .commit == $c and (.brief | type == "string")' >/dev/null || fail "brief shape: $out"
 b=$(echo "$out" | jq -r .brief)
 [ "$(echo "$b" | head -1)" = "Grade bn at ${A1:0:7} (full SHA $A1) in quest brief-demo, cycle 1." ] || fail "brief join line: $b"
-echo "$b" | grep -q '^GATE-ROW-ONE$' || fail "brief gates: $b"
-echo "$b" | grep -q 'DIAGRAM-TEXT' && fail "brief leaks the next section: $b"
-echo "$b" | grep -q '^RUN-THE-GATE$' || fail "brief GRADING.md: $b"
+echo "$b" | grep -qF 'GATE-ROW-ONE' || fail "brief gates: $b"
+echo "$b" | grep -qF 'RUN-THE-GATE' || fail "brief context grading: $b"
 echo "$b" | grep -qF 'Severity gate:' || fail "brief severity gate: $b"
 echo "$b" | grep -q '^FOLLOW-UPS:' || fail "brief FOLLOW-UPS: $b"
 echo "$b" | grep -q '^Desk:' && fail "brief Desk line without --desk: $b"
@@ -609,11 +589,11 @@ for d in rel /no/such/dir "$nl" "$cr" "$sp" "$nb" "$ff"; do
   echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "bad --desk code: $out"
 done
 # reads the commit, never the working tree
-printf '# bn\n\n## TL;DR\n\nt\n\n## Acceptance gates\n\nGATE-ROW-ONE\nEDITED-AFTER-HANDOFF\n\n## Diagram\n\nDIAGRAM-TEXT\n' > docs/quests/brief-demo/nodes/bn/NODE.md
-b=$(q brief-demo n bn brief | jq -r .brief); echo "$b" | grep -q '^GATE-ROW-ONE$' || fail "brief (working-tree probe) empty: $b"; echo "$b" | grep -q EDITED-AFTER-HANDOFF && fail "brief read the working tree"
-printf 'GRADING-EDITED-AFTER-HANDOFF\n' >> GRADING.md
-b=$(q brief-demo n bn brief | jq -r .brief); echo "$b" | grep -q '^RUN-THE-GATE$' || fail "brief (working-tree probe) lost GRADING.md: $b"; echo "$b" | grep -q GRADING-EDITED-AFTER-HANDOFF && fail "brief read GRADING.md from the working tree"
-git checkout -q -- docs/quests/brief-demo/nodes/bn/NODE.md GRADING.md
+jq '.nodes[0].acceptance.objective = "EDITED-AFTER-HANDOFF"' docs/quests/brief-demo/quest.json > "$work/qj.tmp" && mv "$work/qj.tmp" docs/quests/brief-demo/quest.json
+b=$(q brief-demo n bn brief | jq -r .brief); echo "$b" | grep -qF 'GATE-ROW-ONE' || fail "brief (working-tree probe) empty: $b"; echo "$b" | grep -q EDITED-AFTER-HANDOFF && fail "brief read the working tree"
+jq '.chapters.grading.gate.command = "GRADING-EDITED-AFTER-HANDOFF"' context.json > "$work/cg.tmp" && mv "$work/cg.tmp" context.json
+b=$(q brief-demo n bn brief | jq -r .brief); echo "$b" | grep -qF 'RUN-THE-GATE' || fail "brief (working-tree probe) lost context grading: $b"; echo "$b" | grep -q GRADING-EDITED-AFTER-HANDOFF && fail "brief read context.json from the working tree"
+git checkout -q -- docs/quests/brief-demo/quest.json context.json
 # todo and approved refuse with the state's legal edges
 if out=$(q brief-demo n bn3 brief 2>&1); then fail "brief in todo accepted"; fi
 echo "$out" | jq -e '.error.code == "E_NOT_HANDED_OFF" and .error.facts.state == "todo" and (.error.facts.legal_edges | index("handoff"))' >/dev/null || fail "brief todo code: $out"
@@ -682,26 +662,27 @@ out=$(q kinds-demo c kg2 --kind human-gate --depends-on kg1)
 if out=$(q kinds-demo c kbad --kind bogus 2>&1); then fail "invalid --kind accepted"; fi
 echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "invalid --kind code: $out"
 # Protected file edit (and rename!) refused unless --allow-protected:
-printf 'rule v1\n' > GRADING.md && git add GRADING.md && git commit -qm "add grading"
-printf 'rule v2\n' > GRADING.md && git add GRADING.md && git commit -qm "edit grading"
+mkdir -p scripts
+printf 'rule v1\n' > scripts/receipt && git add scripts/receipt && git commit -qm "add receipt"
+printf 'rule v2\n' > scripts/receipt && git add scripts/receipt && git commit -qm "edit receipt"
 PROT_SHA=$(git rev-parse HEAD)
 if out=$(q kinds-demo n kc e handoff --commit "$PROT_SHA" --reason "sneaky" 2>&1); then fail "protected edit accepted"; fi
-echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("GRADING.md") != null)' >/dev/null || fail "protected edit code: $out"
+echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("scripts/receipt") != null)' >/dev/null || fail "protected edit code: $out"
 # Renaming a protected file is also blocked:
-git mv GRADING.md GRADING.moved.md && git commit -qm "rename grading"
+git mv scripts/receipt scripts/receipt.moved && git commit -qm "rename receipt"
 RENAME_PROT=$(git rev-parse HEAD)
 if out=$(q kinds-demo n kc e handoff --commit "$RENAME_PROT" --reason "rename sneak" 2>&1); then fail "protected rename accepted"; fi
-echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("GRADING.md") != null)' >/dev/null || fail "protected rename code: $out"
-git mv GRADING.moved.md GRADING.md && git commit -qm "restore grading"
+echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("scripts/receipt") != null)' >/dev/null || fail "protected rename code: $out"
+git mv scripts/receipt.moved scripts/receipt && git commit -qm "restore receipt"
 # Merge commit (--no-ff) modifying a protected file is also caught (diff-tree -m --first-parent):
 git checkout -qb prot-merge-branch
-printf 'rule v3\n' > GRADING.md && git add GRADING.md && git commit -qm "branch edit grading"
+printf 'rule v3\n' > scripts/receipt && git add scripts/receipt && git commit -qm "branch edit receipt"
 git checkout -q master
-git merge -q --no-ff prot-merge-branch -m "merge grading edit"
+git merge -q --no-ff prot-merge-branch -m "merge receipt edit"
 MERGE_PROT=$(git rev-parse HEAD)
 git branch -qD prot-merge-branch
 if out=$(q kinds-demo n kc e handoff --commit "$MERGE_PROT" --reason "merge sneak" 2>&1); then fail "protected merge commit accepted"; fi
-echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("GRADING.md") != null)' >/dev/null || fail "protected merge code: $out"
+echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("scripts/receipt") != null)' >/dev/null || fail "protected merge code: $out"
 # --allow-protected bypasses E_PROTECTED_FILE explicitly:
 out=$(q kinds-demo n kc e handoff --commit "$PROT_SHA" --allow-protected --reason "intentional rule update")
 echo "$out" | jq -e '.ok == true and .state == "handed_off"' >/dev/null || fail "allow-protected handoff: $out"
@@ -774,22 +755,11 @@ printf 'let x = 1\n' > src/quest/leak.ml && git add src/quest/leak.ml && git com
 C_SRC=$(git rev-parse HEAD)
 if out=$(q kinds-demo n r1 e handoff --commit "$C_SRC" --allow-protected --reason "oops" 2>&1); then fail "research src accepted"; fi
 echo "$out" | jq -e '.error.code == "E_DOC_ONLY_NODE" and (.error.facts.paths | index("src/quest/leak.ml") != null)' >/dev/null || fail "research src code: $out"
-# Research refuses landed node's NODE.md and own NODE.md:
-mkdir -p docs/quests/kinds-demo/nodes/kd docs/quests/kinds-demo/nodes/r1 docs/quests/kinds-demo/nodes/c2 docs/quests/kinds-demo/research/r1
-printf 'rewrite landed\n' > docs/quests/kinds-demo/nodes/kd/NODE.md && git add docs/quests/kinds-demo/nodes/kd/NODE.md && git commit -qm "touch landed node md"
-C_LANDED_MD=$(git rev-parse HEAD)
-if out=$(q kinds-demo n r1 e handoff --commit "$C_LANDED_MD" --reason "rewrite history" 2>&1); then fail "research landed NODE.md accepted"; fi
-echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("docs/quests/kinds-demo/nodes/kd/NODE.md") != null)' >/dev/null || fail "research landed NODE.md code: $out"
-printf 'edit self\n' > docs/quests/kinds-demo/nodes/r1/NODE.md && git add docs/quests/kinds-demo/nodes/r1/NODE.md && git commit -qm "touch own node md"
-C_SELF_MD=$(git rev-parse HEAD)
-if out=$(q kinds-demo n r1 e handoff --commit "$C_SELF_MD" --reason "edit own spec" 2>&1); then fail "research own NODE.md accepted"; fi
-echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE" and (.error.facts.paths | index("docs/quests/kinds-demo/nodes/r1/NODE.md") != null)' >/dev/null || fail "research own NODE.md code: $out"
-# Research allows report + QUEST.md + downstream todo c2/NODE.md and auto-lands:
+# Research allows docs/ report and auto-lands (quest.json node-level guard is covered in json-demo below):
+mkdir -p docs/quests/kinds-demo/research/r1
 printf '# Research Report\n' > docs/quests/kinds-demo/research/r1/REPORT.md
-printf '# Updated c2 spec\n' > docs/quests/kinds-demo/nodes/c2/NODE.md
-printf '# Updated quest\n' > docs/quests/kinds-demo/QUEST.md
-git add docs/quests/kinds-demo/research/r1/REPORT.md docs/quests/kinds-demo/nodes/c2/NODE.md docs/quests/kinds-demo/QUEST.md
-git commit -qm "research report and c2 spec"
+git add docs/quests/kinds-demo/research/r1/REPORT.md
+git commit -qm "research report"
 C_RES_OK=$(git rev-parse HEAD)
 out=$(q kinds-demo n r1 e handoff --commit "$C_RES_OK" --reason "grounded c2 spec")
 echo "$out" | jq -e '.ok == true and .kind == "research" and .state == "landed" and .fin == "node_fin"' >/dev/null || fail "research handoff auto-land: $out"
@@ -813,9 +783,8 @@ if out=$(q kinds-demo n ex1 e handoff --commit "$C_SRC" --outcome hit --reason "
 echo "$out" | jq -e '.error.code == "E_DOC_ONLY_NODE"' >/dev/null || fail "explore src code: $out"
 mkdir -p docs/quests/kinds-demo/explores/ex1
 printf '# Explore Report\n8.7s achieved\n' > docs/quests/kinds-demo/explores/ex1/REPORT.md
-printf '# Sharpened c2 spec after explore\n' > docs/quests/kinds-demo/nodes/c2/NODE.md
-git add docs/quests/kinds-demo/explores/ex1/REPORT.md docs/quests/kinds-demo/nodes/c2/NODE.md
-git commit -qm "explore report and c2 update"
+git add docs/quests/kinds-demo/explores/ex1/REPORT.md
+git commit -qm "explore report"
 C_EX_OK=$(git rev-parse HEAD)
 if out=$(q kinds-demo n ex1 e handoff --commit "$C_EX_OK" --reason "missing outcome" 2>&1); then fail "explore handoff without outcome accepted"; fi
 echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "explore missing outcome code: $out"
@@ -946,23 +915,19 @@ q json-demo n node-c-1 e handoff --commit "$C_JSON_CODE" --reason "ready" >/dev/
 out=$(q json-demo n node-c-1 brief)
 echo "$out" | jq -r '.brief' | grep -qF "Acceptance gates (quest.json at" || fail "brief missing quest.json heading: $out"
 echo "$out" | jq -r '.brief' | grep -qF "Ship JSON-gated feature" || fail "brief missing JSON objective: $out"
-# Omit positional quest name + pass --scaffold to generate QUEST.md and NODE.md views:
+# Omit positional quest name: JSON-only init succeeds with zero markdown files, and --scaffold is refused (E_USAGE):
 cat > "$work/scaf.json" <<'JSON'
-{"version":1,"quest":"scaf-demo","status":"active","date":"2026-12-02","title":"Scaffold Demo","tldr":"Auto-scaffold views","bump":"patch","lifecycle":"alpha","nodes":[
+{"version":1,"quest":"scaf-demo","status":"active","date":"2026-12-02","title":"JSON Init Demo","tldr":"Pure JSON init","bump":"patch","lifecycle":"alpha","nodes":[
   {"id":"node-s-1","node":"s.1","title":"Step one","intent":"Do thing","output":"out.txt","acceptance":{"objective":"Work","prove_by":["make check"],"done_when":"green"}}
 ]}
 JSON
-out=$(q c --file "$work/scaf.json" --scaffold)
-echo "$out" | jq -e '.ok == true and .quest == "scaf-demo" and .lifecycle == "alpha" and .lifecycle_source == "quest" and (.scaffolded | length) == 2' >/dev/null || fail "scaffold create: $out"
-grep -qxF "status: active" docs/quests/scaf-demo/QUEST.md || fail "scaffold QUEST.md did not honor spec.status"
-grep -qxF "date: 2026-12-02" docs/quests/scaf-demo/QUEST.md || fail "scaffold QUEST.md did not honor spec.date"
-grep -qF "## Acceptance gates" docs/quests/scaf-demo/nodes/node-s-1/NODE.md || fail "scaffold NODE.md missing Acceptance gates"
+if out=$(q c --file "$work/scaf.json" --scaffold 2>&1); then fail "--scaffold unexpectedly accepted"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "--scaffold refusal code: $out"
+out=$(q c --file "$work/scaf.json")
+echo "$out" | jq -e '.ok == true and .quest == "scaf-demo" and .lifecycle == "alpha" and .lifecycle_source == "quest"' >/dev/null || fail "json-only create: $out"
+[ ! -e docs/quests/scaf-demo/QUEST.md ] || fail "json-only create wrote QUEST.md"
 "$root/scripts/check-bump" --root "$work/repo" >/dev/null || fail "check-bump rejected valid quest.json"
-# Q2-3: authored QUEST.md omitting bump: falls back to sibling quest.json
-printf '%s\n' '---' 'status: active' 'date: 2026-11-27' '---' '# json-demo' > docs/quests/json-demo/QUEST.md
-"$root/scripts/check-bump" --root "$work/repo" >/dev/null || fail "check-bump did not fall back to sibling quest.json"
-rm -f docs/quests/json-demo/QUEST.md
-rm -rf docs/quests/scaf-demo && git checkout -q -- .
+git checkout -q -- .
 
 # --- spec.1: explicit lifecycle precedence (quest > map > repo), stage-gated blast_radius, and deterministic brief ---
 cat > "$work/no-lc.json" <<'JSON'
@@ -974,9 +939,8 @@ if out=$(q c --file "$work/no-lc.json" 2>&1); then fail "unresolved lifecycle qu
 echo "$out" | jq -e '.error.code == "E_LIFECYCLE_MISSING"' >/dev/null || fail "unresolved lifecycle code: $out"
 
 printf '{"version":1,"repo":"g-fx","lifecycle":"prod","lifecycle_note":"live capital"}\n' > backpack.json
-mkdir -p docs
-printf '{"version":1,"repo":"g-fx","summary":"Concepts","terms":[{"name":"quest","definition":"DAG"}]}\n' > docs/concepts.json
-git add backpack.json docs/concepts.json && git commit -qm "chore: prod backpack + concepts"
+printf '{"version":1,"repo":"g-fx","summary":"Concepts","chapters":{"terms":{"terms":[{"name":"quest","definition":"DAG"}]}}}\n' > context.json
+git add backpack.json context.json && git commit -qm "chore: prod backpack + context"
 
 # In prod repo, quest without blast_radius fails E_INVALID_SPEC
 if out=$(q c --file "$work/no-lc.json" 2>&1); then fail "prod quest without blast_radius accepted"; fi
@@ -991,7 +955,7 @@ JSON
 if out=$(q c --file "$work/prod-no-rb.json" 2>&1); then fail "prod quest without rollback accepted"; fi
 echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "prod missing rollback code: $out"
 
-# Quest with full prod blast_radius succeeds and renders Lifecycle, Blast radius, and docs/concepts.json in cold brief
+# Quest with full prod blast_radius succeeds and renders Lifecycle, Blast radius, and context.json in cold brief
 mkdir -p docs/quests/prod-ok
 cat > docs/quests/prod-ok/quest.json <<'JSON'
 {"version":1,"quest":"prod-ok","title":"Prod OK","tldr":"prod with rollback","bump":"major","blast_radius":{"surfaces":["db","api"],"backwards_compat":"dual-read","rollback":"revert schema"},"nodes":[
@@ -1007,7 +971,7 @@ q prod-ok n n1 e handoff --commit "$C_PROD" --reason "h" >/dev/null
 out=$(q prod-ok n n1 brief)
 echo "$out" | jq -r '.brief' | grep -qF "Lifecycle: prod (source: repo)" || fail "brief missing Lifecycle: $out"
 echo "$out" | jq -r '.brief' | grep -qF "Blast radius: surfaces=db, api; backwards_compat=dual-read; rollback=revert schema" || fail "brief missing Blast radius: $out"
-echo "$out" | jq -r '.brief' | grep -qF "docs/concepts.json" || fail "brief missing docs/concepts.json: $out"
+echo "$out" | jq -r '.brief' | grep -qF "context.json" || fail "brief missing context.json: $out"
 
 # Quest overriding lifecycle to alpha inside prod repo succeeds with no blast_radius
 cat > "$work/alpha-ovr.json" <<'JSON'
@@ -1017,7 +981,7 @@ cat > "$work/alpha-ovr.json" <<'JSON'
 JSON
 out=$(q c --file "$work/alpha-ovr.json")
 echo "$out" | jq -e '.ok == true and .lifecycle == "alpha" and .lifecycle_source == "quest"' >/dev/null || fail "alpha override create: $out"
-git rm -qf backpack.json docs/concepts.json docs/quests/prod-ok/quest.json prod.txt && git commit -qm "chore: clean spec.1 temp files"
+git rm -qf backpack.json context.json docs/quests/prod-ok/quest.json prod.txt && git commit -qm "chore: clean spec.1 temp files"
 
 # --- chapters.1: bp3 q check, pre-grade handoff filter, --rule-ids on grade, and context.json brief ---
 mkdir -p docs/quests/ch-demo

@@ -311,13 +311,11 @@ let case_status_chapters_and_rewriter _ =
   assert_invalid "bad date"
     {|{"version":1,"quest":"q","date":"2026/12/02","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
     "invalid date";
-  (* resolve_status: JSON status > QUEST.md status; falls through when hybrid quest.json omits status *)
-  assert_equal (Some "landed")
-    (Quest_spec.resolve_status ~quest_json_raw:(Some sample_valid)
-       ~quest_md_raw:(Some "---\nstatus: landed\n---\n# Demo\n"));
+  (* resolve_status_json: reads valid status from quest.json strictly *)
+  assert_equal None (Quest_spec.resolve_status_json (Some sample_valid));
   assert_equal (Some "active")
-    (Quest_spec.resolve_status ~quest_json_raw:(Some {|{"status":"active"}|})
-       ~quest_md_raw:(Some "---\nstatus: proposed\n---\n"));
+    (Quest_spec.resolve_status_json (Some {|{"status":"active"}|}));
+  assert_equal None (Quest_spec.resolve_status_json None);
   (* rewrite_quest_status_json preserves chapters & extra_custom *)
   let landed = Result.get_ok (Quest_spec.rewrite_quest_status_json ~new_status:"landed" rich) in
   assert_equal (Some "landed") (Quest_spec.extract_status_from_raw landed);
@@ -335,11 +333,9 @@ let case_status_chapters_and_rewriter _ =
   assert_equal (Error ["docs/quests/2026-12-02-rich/quest.json"])
     (Quest_spec.json_diff_violations ~quest:"2026-12-02-rich" ~self_node:"n2" ~node_state_of:st
        ~before_json:(Some rich) ~after_json:(Some edited_ch));
-  (* render_quest_md honors spec.status and spec.date *)
   let active_spec = Result.get_ok (Quest_spec.parse_string (Result.get_ok (Quest_spec.rewrite_quest_status_json ~new_status:"active" rich))) in
-  let md = Quest_spec.render_quest_md active_spec in
-  assert_bool "scaffold honors status" (has md "status: active\n");
-  assert_bool "scaffold honors date" (has md "date: 2026-12-02\n")
+  assert_equal (Some "active") active_spec.status;
+  assert_equal (Some "2026-12-02") active_spec.date
 
 let law_rewrite_status_preserves_extra_keys =
   let open QCheck2.Gen in

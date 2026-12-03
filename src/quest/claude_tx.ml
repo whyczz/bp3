@@ -2,7 +2,7 @@
    JSONL file per session or subagent, read into the few facts the
    scrapers count. The format is the harness's, not a published
    contract, so a count is cross-checked against the harness report
-   before it is trusted (QUEST.md R1). Pure: text in, facts out. *)
+   before it is trusted (quest.json R1). Pure: text in, facts out. *)
 
 type usage = Tx.usage = { input : int; output : int; cache_read : int; cache_write : int }
 type msg = { id : string; ts : string; model : string; usage : usage; sidechain : bool }
@@ -33,7 +33,7 @@ let member = Tx.member
 let str = Tx.str
 
 (* All four counts or nothing: a renamed or missing key is never read
-   as 0, or a format change would pass as a cheap grade (QUEST.md R1). *)
+   as 0, or a format change would pass as a cheap grade (quest.json R1). *)
 let usage_of j =
   let int_of k = match j with
     | `Assoc fields -> (match List.assoc_opt k fields with Some (`Int i) -> Some i | _ -> None)

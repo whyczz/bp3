@@ -1,7 +1,7 @@
 (* Metrics sink and scrape (metric-collectors sink.1, scrape.1): the
    only writer of metrics.jsonl, a GENERATED file on each node's state
    branch beside its ledger. One append is one commit per node
-   (QUEST.md R5). Scrape joins ledger grade spans to Claude Code
+   (quest.json R5). Scrape joins ledger grade spans to Claude Code
    subagent transcripts; the pure parts live in Metrics and Claude_tx. *)
 open Gitx
 

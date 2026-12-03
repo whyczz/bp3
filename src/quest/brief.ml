@@ -11,34 +11,18 @@ type inputs = {
   node : string;
   cycle : int;
   commit : string;                    (* full sha, the bound commit *)
-  node_md : string option;            (* NODE.md at commit *)
-  quest_json : string option;         (* quest.json at commit, if declarative *)
-  context_json : string option;       (* root context.json at commit, if unified Repo Book *)
-  grading : string option;            (* GRADING.md at commit *)
+  quest_json : string option;         (* quest.json at commit *)
+  context_json : string option;       (* root context.json at commit *)
   gate : string option;               (* grade.gate from backpack.json at commit *)
   lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   lifecycle_note : string option;     (* optional note from backpack.json at commit *)
   blast_radius : Quest_spec.blast_radius option;
-  docs : string list;                 (* CLAUDE.md, AGENTS.md, CONSTRAINTS.md, docs/concepts.json present at commit *)
+  docs : string list;                 (* CLAUDE.md, AGENTS.md, context.json present at commit *)
   prev : string option;               (* commit the last needs_fix judged *)
   others : (string * string) list;    (* (commit, node): other nodes' bound commits in prev..commit *)
 }
 
 let short c = if String.length c > 7 then String.sub c 0 7 else c
-
-(* The body under a "## <heading>" line, up to the next "## " line; the
-   heading itself and trailing blank lines are left out. *)
-let section heading md =
-  let is_h2 l = String.length l >= 3 && String.sub l 0 3 = "## " in
-  let rec find = function
-    | [] -> None
-    | l :: rest when String.trim l = "## " ^ heading -> Some rest
-    | _ :: rest -> find rest in
-  let rec until_h2 = function l :: rest when not (is_h2 l) -> l :: until_h2 rest | _ -> [] in
-  let rec drop_blank = function l :: rest when String.trim l = "" -> drop_blank rest | xs -> xs in
-  Option.map (fun rest ->
-      until_h2 rest |> drop_blank |> List.rev |> drop_blank |> List.rev |> String.concat "\n")
-    (find (String.split_on_char '\n' md))
 
 let preamble =
   "You are a fresh, independent grader. You did not write this commit. Judge it only \
@@ -50,8 +34,8 @@ let rules =
     [ "Rules:";
       "- Make no edits to tracked files, no commits, and no `bp3 q` calls.";
       "- Put any scratch probe in a fresh `mktemp -d` directory. Before you finish, `git status --short` must print nothing.";
-      "- Severity gate: cast `needs_fix` ONLY for [critical] or [major] findings (broken gate, proven bug, unjustified deletion or weakening of existing tests, vacuous test, or CONSTRAINTS.md violation). [minor] nits go under FOLLOW-UPS and the verdict is `ship`.";
-      "- An edit to GRADING.md, CONSTRAINTS.md, or this node's Acceptance gates is an owner-class finding, unless the node's Output names the file." ]
+      "- Severity gate: cast `needs_fix` ONLY for [critical] or [major] findings (broken gate, proven bug, unjustified deletion or weakening of existing tests, vacuous test, or context.json#chapters.rules violation). [minor] nits go under FOLLOW-UPS and the verdict is `ship`.";
+      "- An edit to context.json#chapters.rules, context.json#chapters.grading, or this node's Acceptance gates is an owner-class finding, unless the node's Output names the file." ]
 
 let verdict_shape =
   String.concat "\n"
@@ -66,18 +50,6 @@ let verdict_shape =
       "FOLLOW-UPS: <non-blocking minors, or none>";
       "CHECKED: <one line each>";
       "NOT CHECKED: <what and why>" ]
-
-let node_md_path q n = Store.node_dir q n ^ "/NODE.md"
-let quest_md_path q = Store.quest_dir q ^ "/QUEST.md"
-
-let extract_gates md =
-  let non_empty h =
-    match section h md with
-    | Some s when String.trim s <> "" -> Some s
-    | _ -> None in
-  match non_empty "Acceptance gates" with
-  | Some _ as hit -> hit
-  | None -> non_empty "Acceptance test"
 
 let desk_line desk commit = "Desk: " ^ desk ^ " (check that `git rev-parse HEAD` prints " ^ commit ^ ")"
 
@@ -111,16 +83,14 @@ let render ?desk i =
     Option.bind i.quest_json (fun raw -> Result.to_option (Quest_spec.parse_string raw)) in
   let spec_node =
     Option.bind parsed_spec (fun spec -> Quest_spec.find_node spec i.node) in
-  let json_gates = Option.map Quest_spec.render_acceptance spec_node in
-  let gates_heading, gates = match json_gates with
-    | Some g -> ("Acceptance gates (quest.json at " ^ c7 ^ "):", g)
+  let gates = match Option.map Quest_spec.render_acceptance spec_node with
+    | Some g -> g
     | None ->
-        let body = match i.node_md with
-          | None -> "(no NODE.md at " ^ c7 ^ ": that is a finding)"
-          | Some md -> (match extract_gates md with
-              | Some s -> s
-              | None -> "(NODE.md at " ^ c7 ^ " has no Acceptance gates section: that is a finding)") in
-        ("Acceptance gates (NODE.md at " ^ c7 ^ "):", body) in
+        if i.quest_json = None then
+          "(no quest.json at " ^ c7 ^ ": that is a finding)"
+        else
+          "(node " ^ i.node ^ " not found in quest.json at " ^ c7 ^ ": that is a finding)" in
+  let gates_heading = "Acceptance gates (quest.json at " ^ c7 ^ "):" in
   let node_design_para =
     match Option.bind spec_node render_node_design with
     | Some d -> [ "Node design (quest.json at " ^ c7 ^ "):\n\n" ^ d ]
@@ -133,11 +103,7 @@ let render ?desk i =
     match render_decisions decs with
     | Some d -> [ "Quest decisions (quest.json at " ^ c7 ^ "):\n\n" ^ d ]
     | None -> [] in
-  let spec_line =
-    match i.quest_json, i.node_md with
-    | Some _, None -> "- " ^ Store.quest_json_path i.quest
-    | Some _, Some _ -> "- " ^ Store.quest_json_path i.quest ^ ", " ^ node_md_path i.quest i.node ^ " and " ^ quest_md_path i.quest
-    | None, _ -> "- " ^ node_md_path i.quest i.node ^ " and " ^ quest_md_path i.quest in
+  let spec_line = "- " ^ Store.quest_json_path i.quest in
   let read_first =
     String.concat "\n"
       ([ "Read first:"; spec_line ]
@@ -172,18 +138,16 @@ let render ?desk i =
     | Some ((Backpack.Beta | Backpack.Prod), _), Some br ->
         [ "Blast radius: " ^ Quest_spec.render_blast_radius br ]
     | _ -> [] in
-  let grading = match i.grading with
-    | Some g -> "Repo grading rules (GRADING.md at " ^ c7 ^ "):\n\n" ^ String.trim g
+  let grading =
+    match Option.bind i.context_json (fun raw ->
+            match Governance.parse_string raw with
+            | Ok { grading = Some gc; _ } -> Some gc
+            | _ -> None) with
+    | Some gc ->
+        "Repo grading rules (context.json#chapters.grading at " ^ c7 ^ "):\n\n"
+        ^ Governance.render_grading_for_brief gc
     | None ->
-        (match Option.bind i.context_json (fun raw ->
-                 match Governance.parse_string raw with
-                 | Ok { grading = Some gc; _ } -> Some gc
-                 | _ -> None) with
-         | Some gc ->
-             "Repo grading rules (context.json#chapters.grading at " ^ c7 ^ "):\n\n"
-             ^ Governance.render_grading_for_brief gc
-         | None ->
-             "No GRADING.md at " ^ c7 ^ ": run the repo's documented test gate and name it.") in
+        "No context.json#chapters.grading at " ^ c7 ^ ": run the repo's documented test gate and name it." in
   String.concat "\n\n"
     ([ "Grade " ^ i.node ^ " at " ^ c7 ^ " (full SHA " ^ i.commit ^ ") in quest " ^ i.quest
        ^ ", cycle " ^ string_of_int i.cycle ^ ".";
@@ -331,16 +295,10 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     | Error (`Ambiguous _) -> None in
   let context_json = show Layout.repo_context_file in
   let docs =
-    match context_json with
-    | Some _ ->
-        List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; Layout.repo_context_file ]
-    | None ->
-        List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; "CONSTRAINTS.md"; Layout.concepts_file ] in
+    List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; Layout.repo_context_file ] in
   { quest; node; cycle; commit;
-    node_md = show (node_md_path quest node);
     quest_json;
     context_json;
-    grading = show "GRADING.md";
     gate;
     lifecycle;
     lifecycle_note;

@@ -57,27 +57,19 @@ let do_quest_create quest fl id =
     | _ -> [] in
   List.iter check_slug deps;
   let head = head_sha () in
-  let qpath = quest_dir quest ^ "/" ^ Layout.quest_file in
-  let existing_quest_md = git_show head qpath in
-  let quest_md = match existing_quest_md with
-    | Some c -> c
-    | None -> Printf.sprintf "---\nstatus: proposed\ngoal_type: %s\n---\n\n# %s\n\n## Success picture\n\nTODO\n" qtype quest in
+  let qjpath = quest_json_path quest in
   let line = ledger_line ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:None ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
             ("depends_on", `List (List.map json_str deps))] () in
   let existing_ledger = git_show head (quest_ledger_path quest) in
   let ledger = (match existing_ledger with Some t when String.trim t <> "" -> t ^ (if t.[String.length t-1] = '\n' then "" else "\n") | _ -> "") ^ line ^ "\n" in
+  let files =
+    (match git_show head qjpath with Some c -> [(qjpath, c)] | None -> [])
+    @ [(quest_ledger_path quest, ledger)] in
   let _new_tip = create_branch_commit ~branch:(quest_branch quest) ~base_tip:head
-    ~files:[(qpath, quest_md); (quest_ledger_path quest, ledger)] ~msg:("bp3: create quest " ^ quest) in
+    ~files ~msg:("bp3: create quest " ^ quest) in
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed")]
-
-let rec ensure_dir dir =
-  if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
-  else begin
-    ensure_dir (Filename.dirname dir);
-    try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
-  end
 
 let do_quest_create_from_file quest_opt file_path fl id =
   reject_fast fl;
@@ -150,7 +142,6 @@ let do_quest_create_from_file quest_opt file_path fl id =
           (`Assoc [("file", json_str file_path); ("errors", `List (List.map json_str errs))])
           ("Invalid quest.json: " ^ String.concat "; " errs) 1 in
   let head = head_sha () in
-  let qpath = quest_dir quest ^ "/" ^ Layout.quest_file in
   let qjpath = quest_json_path quest in
   let qline = ledger_line ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:None ~verdict:None ~reason:"" ~id
@@ -159,9 +150,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
             ("depends_on", `List (List.map json_str qdeps))] () in
   let existing_ledger = git_show head (quest_ledger_path quest) in
   let qledger = (match existing_ledger with Some t when String.trim t <> "" -> t ^ (if t.[String.length t-1] = '\n' then "" else "\n") | _ -> "") ^ qline ^ "\n" in
-  let quest_files =
-    (match git_show head qpath with Some c -> [(qpath, c)] | None -> [])
-    @ [(qjpath, raw); (quest_ledger_path quest, qledger)] in
+  let quest_files = [(qjpath, raw); (quest_ledger_path quest, qledger)] in
   let qtip = create_branch_commit ~branch:(quest_branch quest) ~base_tip:head
     ~files:quest_files
     ~msg:("bp3: create quest " ^ quest) in
@@ -193,22 +182,6 @@ let do_quest_create_from_file quest_opt file_path fl id =
     ] in
     let extra = if n.kind = Explore then [("explore", explore_json st)] else [] in
     `Assoc (base @ extra)) ordered in
-  let scaffolded =
-    if not fl.scaffold then []
-    else
-      let wrote = ref [] in
-      let write_if_absent rel content =
-        let full = Filename.concat (current_root ()) rel in
-        if not (Sys.file_exists full) then begin
-          ensure_dir (Filename.dirname full);
-          let oc = open_out_bin full in
-          Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc content);
-          wrote := rel :: !wrote
-        end in
-      write_if_absent qpath (Quest_spec.render_quest_md spec);
-      List.iter (fun (n : Quest_spec.node_spec) ->
-        write_if_absent (node_dir quest n.id ^ "/NODE.md") (Quest_spec.render_node_md spec n)) ordered;
-      List.rev !wrote in
   let lc_fields = match resolved_lc with
     | Some (lc, src) ->
         [ ("lifecycle", json_str (Backpack.lifecycle_to_string lc));
@@ -217,7 +190,6 @@ let do_quest_create_from_file quest_opt file_path fl id =
   with_warnings id true ([
     ("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed");
     ("spec", json_str file_path); ("nodes", `List node_summaries);
-    ("scaffolded", `List (List.map json_str scaffolded));
   ] @ lc_fields)
 
 let do_quest_delete quest fl id =
@@ -498,7 +470,7 @@ let do_update quest node edge fl id =
                 err Names.e_protected_file
                   (`Assoc [("commit", json_str full);
                            ("paths", `List (List.map json_str bad_paths))])
-                  "Commit edits own or non-todo NODE.md; pass --allow-protected if intentional." 1);
+                  "Commit edits protected file(s); pass --allow-protected if intentional." 1);
            let qj_path = quest_json_path quest in
            if (not fl.allow_protected) && List.mem qj_path touched then
              (match Quest_spec.json_diff_violations ~quest ~self_node:node ~node_state_of
@@ -808,7 +780,7 @@ Run bp3 q <door> -h for that door's verbs, edges, and flags.\n"
 
 let help_quest_door = "bp3 q <quest door> - verbs:\n\
   bp3 q c <quest> [--type <goal_type>] [--depends-on <a,b>]    create a quest\n\
-  bp3 q c [<quest>] --file <quest.json> [--scaffold]           atomically initialize quest + nodes from quest.json\n\
+  bp3 q c [<quest>] --file <quest.json>                        atomically initialize quest + nodes from quest.json\n\
   bp3 q r [<quest>] [--format json|table|tree] [--fast]        list quests, or read one (--fast skips diff-tree & repo-wide version scan)\n\
   bp3 q d <quest> --reason <why>                               delete a quest\n\
 Long forms: create, read, delete. Example: bp3 q c my-quest --type default\n"
@@ -1059,7 +1031,7 @@ let help_warden = "bp3 warden - two-layer deterministic plug audit & full-sessio
     [--after-step N] [--limit N] [--format json|table] [--dir <claude-dir>] [--pi-dir <pi-dir>] [--agy-dir <agy-dir>]\n\
   bp3 warden query <session-id|latest> --around <step> [--window N] [--format json|table]\n\
     [--dir <claude-dir>] [--pi-dir <pi-dir>] [--agy-dir <agy-dir>]\n\
-  With <quest>, audits that quest (including proposed quests with docs/quests/<q>/QUEST.md).\n\
+  With <quest>, audits that quest (including proposed quests with docs/quests/<q>/quest.json).\n\
   With --session <id|latest>, audits one standalone session (tool_retry_loop + context_bloat only).\n\
   With no <quest>, runs repo checks plus the last N (default 5) unreviewed real quests; --all sweeps all.\n\
   Always read-only; exit 0 on clean read, exit 2 on usage/not-found.\n\
@@ -1428,7 +1400,6 @@ let run_q argv =
                     let v = do_quest_create_from_file (Some quest) fpath fl id in print_verdict ~fmt:fl.fmt v; 0
                 | Some _, _ -> usage "stray positional in quest create"
                 | None, [quest] ->
-                    if fl.scaffold then usage "--scaffold requires --file <path>";
                     let v = do_quest_create quest fl id in print_verdict ~fmt:fl.fmt v; 0
                 | None, [] -> usage "quest create needs a quest name"
                 | None, _ -> usage "stray positional in quest create")

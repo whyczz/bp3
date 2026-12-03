@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# check-concepts (lifecycle-and-concepts concepts.1): validate optional
-# docs/concepts.json (schema v1) and cross-check its repo slug against
-# backpack.json when present.
+# check-concepts: validate context.json#chapters.terms (schema v1) and
+# cross-check its repo slug against backpack.json when present.
 #   scripts/check-concepts [--root <dir>]
 # Exit 0 ok (or absent), 1 on any violation, 2 on usage error.
 set -euo pipefail
@@ -17,14 +16,14 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-cfile="$root/docs/concepts.json"
+cfile="$root/context.json"
 if [ ! -f "$cfile" ]; then
-  echo "check-concepts: ok (no docs/concepts.json)"
+  echo "check-concepts: ok (no context.json)"
   exit 0
 fi
 
 if ! jq empty "$cfile" >/dev/null 2>&1; then
-  echo "check-concepts: FAIL docs/concepts.json: malformed JSON" >&2
+  echo "check-concepts: FAIL context.json: malformed JSON" >&2
   exit 1
 fi
 
@@ -41,79 +40,83 @@ errs=$(jq -r --arg exp "$expected_repo" '
   def dup_items(arr):
     (arr | group_by(.) | map(select(length > 1) | .[0]));
   if type != "object" then
-    ["docs/concepts.json root must be a JSON object"]
+    ["context.json root must be a JSON object"]
   else
     [
-      (keys_unsorted[] |
-        if . == "lifecycle" or . == "lifecycle_note" then
-          "\(.) must live in backpack.json, not docs/concepts.json"
-        elif . == "version" or . == "repo" or . == "summary" or . == "terms" or . == "namespaces" or . == "invariants" then
-          empty
-        else
-          "unknown key \(.)"
-        end),
+      (if has("lifecycle") or has("lifecycle_note") then
+         "lifecycle must live in backpack.json, not context.json"
+       else empty end),
       (if .version != 1 then "version must be integer 1" else empty end),
       (if ((.repo | non_empty_str) | not) or ((.repo | gsub("^[ \t\r\n]+|[ \t\r\n]+$"; "")) | test("[ \t\r\n]")) then
          "repo must be a non-empty slug without spaces"
        elif ($exp != "" and (.repo | gsub("^[ \t\r\n]+|[ \t\r\n]+$"; "")) != $exp) then
-         "concepts.repo (\(.repo)) does not match backpack.json repo (\($exp))"
+         "context.repo (\(.repo)) does not match backpack.json repo (\($exp))"
        else empty end),
       (if (.summary | non_empty_str) | not then "summary must be a non-empty string" else empty end),
-      (if (.terms | type) != "array" or (.terms | length) == 0 then
-         "terms must be a non-empty array"
+      (if (.chapters | type) != "object" or (.chapters.terms | type) != "object" then
+         "chapters.terms must be an object"
        else
-         (.terms | to_entries[] | .key as $ti |
-           if (.value | type) != "object" then "terms[\($ti)] must be an object"
-           else
-             ((.value | keys_unsorted[] | select(. != "name" and . != "definition" and . != "code_ref" and . != "aliases") | "unknown key terms[\($ti)].\(.)")),
-             (if (.value.name | non_empty_str) | not then "terms[\($ti)].name must be a non-empty string" else empty end),
-             (if (.value.definition | non_empty_str) | not then "terms[\($ti)].definition must be a non-empty string" else empty end),
-             (if (.value | has("code_ref")) and (.value.code_ref != null) and ((.value.code_ref | non_empty_str) | not) then "terms[\($ti)].code_ref must be a non-empty string or null" else empty end),
-             (if (.value | has("aliases")) and (.value.aliases != null) then
-                if (.value.aliases | type) != "array" then "terms[\($ti)].aliases must be an array of strings"
-                else (.value.aliases | to_entries[] | select((.value | non_empty_str) | not) | "terms[\($ti)].aliases[\(.key)] must be a non-empty string")
-                end
-              else empty end)
+         .chapters.terms |
+         (keys_unsorted[] |
+           if . == "terms" or . == "namespaces" or . == "invariants" then empty
+           else "unknown key chapters.terms.\(.)"
            end),
-         (dup_items([.terms[] | select(type == "object" and (.name | non_empty_str)) | .name])[] | "duplicate term name: \(.)")
-       end),
-      (if (has("namespaces") and .namespaces != null) then
-         if (.namespaces | type) != "array" then "namespaces must be an array"
-         else
-           (.namespaces | to_entries[] |
-             if (.value | type) != "object" then "namespaces[\(.key)] must be an object"
-             else
-               ((.value | keys_unsorted[] | select(. != "name" and . != "path" and . != "owns") | "unknown key namespaces[\(.key)].\(.)")),
-               (if (.value.name | non_empty_str) | not then "namespaces[\(.key)].name must be a non-empty string" else empty end),
-               (if (.value.path | non_empty_str) | not then "namespaces[\(.key)].path must be a non-empty string" else empty end),
-               (if (.value.owns | non_empty_str) | not then "namespaces[\(.key)].owns must be a non-empty string" else empty end)
-             end),
-           (dup_items([.namespaces[] | select(type == "object" and (.name | non_empty_str)) | .name])[] | "duplicate namespace name: \(.)")
-         end
-       else empty end),
-      (if (has("invariants") and .invariants != null) then
-         if (.invariants | type) != "array" then "invariants must be an array"
-         else
-           (.invariants | to_entries[] |
-             if (.value | type) != "object" then "invariants[\(.key)] must be an object"
-             else
-               ((.value | keys_unsorted[] | select(. != "id" and . != "rule" and . != "enforced_by") | "unknown key invariants[\(.key)].\(.)")),
-               (if (.value.id | non_empty_str) | not then "invariants[\(.key)].id must be a non-empty string"
-                elif (.value.id | valid_slug) | not then "invariants[\(.key)].id is not a valid slug: \(.value.id)"
-                else empty end),
-               (if (.value.rule | non_empty_str) | not then "invariants[\(.key)].rule must be a non-empty string" else empty end),
-               (if (.value | has("enforced_by")) and (.value.enforced_by != null) and ((.value.enforced_by | non_empty_str) | not) then "invariants[\(.key)].enforced_by must be a non-empty string or null" else empty end)
-             end),
-           (dup_items([.invariants[] | select(type == "object" and (.id | non_empty_str)) | .id])[] | "duplicate invariant id: \(.)")
-         end
-       else empty end)
+         (if (.terms | type) != "array" or (.terms | length) == 0 then
+            "terms must be a non-empty array"
+          else
+            (.terms | to_entries[] | .key as $ti |
+              if (.value | type) != "object" then "terms[\($ti)] must be an object"
+              else
+                ((.value | keys_unsorted[] | select(. != "name" and . != "definition" and . != "code_ref" and . != "aliases") | "unknown key terms[\($ti)].\(.)")),
+                (if (.value.name | non_empty_str) | not then "terms[\($ti)].name must be a non-empty string" else empty end),
+                (if (.value.definition | non_empty_str) | not then "terms[\($ti)].definition must be a non-empty string" else empty end),
+                (if (.value | has("code_ref")) and (.value.code_ref != null) and ((.value.code_ref | non_empty_str) | not) then "terms[\($ti)].code_ref must be a non-empty string or null" else empty end),
+                (if (.value | has("aliases")) and (.value.aliases != null) then
+                   if (.value.aliases | type) != "array" then "terms[\($ti)].aliases must be an array of strings"
+                   else (.value.aliases | to_entries[] | select((.value | non_empty_str) | not) | "terms[\($ti)].aliases[\(.key)] must be a non-empty string")
+                   end
+                 else empty end)
+              end),
+            (dup_items([.terms[] | select(type == "object" and (.name | non_empty_str)) | .name])[] | "duplicate term name: \(.)")
+          end),
+         (if (has("namespaces") and .namespaces != null) then
+            if (.namespaces | type) != "array" then "namespaces must be an array"
+            else
+              (.namespaces | to_entries[] |
+                if (.value | type) != "object" then "namespaces[\(.key)] must be an object"
+                else
+                  ((.value | keys_unsorted[] | select(. != "name" and . != "path" and . != "owns") | "unknown key namespaces[\(.key)].\(.)")),
+                  (if (.value.name | non_empty_str) | not then "namespaces[\(.key)].name must be a non-empty string" else empty end),
+                  (if (.value.path | non_empty_str) | not then "namespaces[\(.key)].path must be a non-empty string" else empty end),
+                  (if (.value.owns | non_empty_str) | not then "namespaces[\(.key)].owns must be a non-empty string" else empty end)
+                end),
+              (dup_items([.namespaces[] | select(type == "object" and (.name | non_empty_str)) | .name])[] | "duplicate namespace name: \(.)")
+            end
+          else empty end),
+         (if (has("invariants") and .invariants != null) then
+            if (.invariants | type) != "array" then "invariants must be an array"
+            else
+              (.invariants | to_entries[] |
+                if (.value | type) != "object" then "invariants[\(.key)] must be an object"
+                else
+                  ((.value | keys_unsorted[] | select(. != "id" and . != "rule" and . != "enforced_by") | "unknown key invariants[\(.key)].\(.)")),
+                  (if (.value.id | non_empty_str) | not then "invariants[\(.key)].id must be a non-empty string"
+                   elif (.value.id | valid_slug) | not then "invariants[\(.key)].id is not a valid slug: \(.value.id)"
+                   else empty end),
+                  (if (.value.rule | non_empty_str) | not then "invariants[\(.key)].rule must be a non-empty string" else empty end),
+                  (if (.value | has("enforced_by")) and (.value.enforced_by != null) and ((.value.enforced_by | non_empty_str) | not) then "invariants[\(.key)].enforced_by must be a non-empty string or null" else empty end)
+                end),
+              (dup_items([.invariants[] | select(type == "object" and (.id | non_empty_str)) | .id])[] | "duplicate invariant id: \(.)")
+            end
+          else empty end)
+       end)
     ]
   end | .[]
 ' "$cfile")
 
 if [ -n "$errs" ]; then
   while IFS= read -r e; do
-    echo "check-concepts: FAIL docs/concepts.json: $e" >&2
+    echo "check-concepts: FAIL context.json: $e" >&2
   done <<< "$errs"
   exit 1
 fi

@@ -189,28 +189,24 @@ let case_extract_session_action_matches_explicit_quest_commands_and_red_ink_edit
     ("bp3 map wave --format json", "", Some Hooks.Session_bind_sole_active_map);
     ("bp3 map list", "", None);
     ("bp3 map ls --format table", "", None);
-    ("", "/repo/docs/quests/q1/QUEST.red-ink.md",
-     qred ~desk:"/repo" "q1" "docs/quests/q1/QUEST.red-ink.md");
-    ("", "docs/quests/q-beta/QUEST.2b-reviewed.md",
-     qred "q-beta" "docs/quests/q-beta/QUEST.2b-reviewed.md");
     ("", "/desks/drafts/red-ink-q1/docs/quests/q1/quest.red-ink.json",
      qred ~desk:"/desks/drafts/red-ink-q1" "q1" "docs/quests/q1/quest.red-ink.json");
+    ("", "docs/quests/q-beta/quest.2b-reviewed.json",
+     qred "q-beta" "docs/quests/q-beta/quest.2b-reviewed.json");
     ("", "/desks/drafts/red-ink-m1/docs/maps/m1/map.red-ink.json",
      mred ~desk:"/desks/drafts/red-ink-m1" "m1" "docs/maps/m1/map.red-ink.json");
     ("", "/repo/docs/maps/m1/map.json", mbind ~desk:"/repo" "m1");
-    ("", "/repo/docs/quests/q1/QUEST.md", None);
-    ("", "/repo/my_docs/quests/q1/QUEST.red-ink.md", None);
-    ("cp docs/quests/q1/QUEST.md docs/quests/q1/QUEST.red-ink.md", "",
-     qred "q1" "docs/quests/q1/QUEST.red-ink.md");
-    ("cd /desks/drafts/red-ink-q1 && cp -p docs/quests/q1/QUEST.md docs/quests/q1/QUEST.red-ink.md", "",
-     qred ~desk:"/desks/drafts/red-ink-q1" "q1" "docs/quests/q1/QUEST.red-ink.md");
-    ("cd /desks/drafts/red-ink-q1 && cp docs/quests/q1/quest.json docs/quests/q1/quest.red-ink.json", "",
+    ("", "/repo/docs/quests/q1/quest.json", None);
+    ("", "/repo/my_docs/quests/q1/quest.red-ink.json", None);
+    ("cp docs/quests/q1/quest.json docs/quests/q1/quest.red-ink.json", "",
+     qred "q1" "docs/quests/q1/quest.red-ink.json");
+    ("cd /desks/drafts/red-ink-q1 && cp -p docs/quests/q1/quest.json docs/quests/q1/quest.red-ink.json", "",
      qred ~desk:"/desks/drafts/red-ink-q1" "q1" "docs/quests/q1/quest.red-ink.json");
     ("", "/desks/drafts/red-ink-q1/docs/quests/q1/quest.2b-reviewed.json",
      qred ~desk:"/desks/drafts/red-ink-q1" "q1" "docs/quests/q1/quest.2b-reviewed.json");
     ("cd /desks/drafts/red-ink-m1 && /bin/cp docs/maps/m1/map.json docs/maps/m1/map.2b-reviewed.json", "",
      mred ~desk:"/desks/drafts/red-ink-m1" "m1" "docs/maps/m1/map.2b-reviewed.json");
-    ("cp README.md docs/quests/q1/QUEST.md", "", None);
+    ("cp README.md docs/quests/q1/quest.json", "", None);
   ] in
   List.iter (fun (command, file_path, want) ->
     assert_equal ~msg:(command ^ " | " ^ file_path) ~printer:session_action_printer
@@ -328,16 +324,13 @@ let case_extract_quest_phase_tracks_init_red_ink_induct_and_fin _ =
     let pr = function None -> "None" | Some (q, p) -> Printf.sprintf "Some(%s,%s)" q p in
     assert_equal ~msg:(cmd ^ "|" ^ fp) ~printer:pr want got in
   List.iter check [
-    ("", "/repo/docs/quests/q1/QUEST.md", Some ("q1", "init"));
     ("", "/repo/docs/quests/q1/quest.json", Some ("q1", "init"));
     ("", "/repo/docs/quests/q1/log.json", Some ("q1", "init"));
-    ("", "/repo/docs/quests/q1/nodes/n1/NODE.md", Some ("q1", "init"));
-    ("", "/repo/docs/quests/q1/QUEST.red-ink.md", Some ("q1", "red-ink"));
-    ("", "/repo/docs/quests/q1/QUEST.2b-reviewed.md", Some ("q1", "red-ink"));
+    ("", "/repo/docs/quests/q1/nodes/n1/metrics.jsonl", Some ("q1", "init"));
     ("", "/repo/docs/quests/q1/quest.red-ink.json", Some ("q1", "red-ink"));
     ("", "/repo/docs/quests/q1/quest.2b-reviewed.json", Some ("q1", "red-ink"));
-    ("", "/repo/docs/quests/q1/FEEDBACK.md", Some ("q1", "fin"));
     ("", "/repo/docs/quests/q1/feedback.json", Some ("q1", "fin"));
+    ("", "/repo/docs/quests/q1/demo/demo.sh", Some ("q1", "fin"));
     ("./bin/bp3 q q1 n n1 e handoff --commit abc", "", Some ("q1", "induct"));
     ("./bin/bp3 harness desk prepare --quest q1", "", Some ("q1", "induct"));
     ("./bin/bp3 warden q1 --format json", "", Some ("q1", "fin"));

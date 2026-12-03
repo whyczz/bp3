@@ -64,7 +64,7 @@ let find_rule r fs = List.find (fun (f : Warden.finding) -> f.rule = r) fs
 (* ---------- clean & layout ---------- *)
 
 let case_clean_quest_produces_no_findings_and_layout_has_feedback _ =
-  assert_equal ~printer:Fun.id "FEEDBACK.md" Layout.feedback_file;
+  assert_equal ~printer:Fun.id "feedback.json" Layout.feedback_json_file;
   let tr = mk_trace ~events:[ ev_tool ~cmd:"make check" ~step:2 (); ev_tool ~cmd:"make check-full" ~step:4 () ] () in
   let ev = mk_ev [ mk_quest ~traces:[ tr ] () ] in
   assert_equal ~printer:(String.concat ",") [] (rules (Warden.run ev));

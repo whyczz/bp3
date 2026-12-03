@@ -1,4 +1,4 @@
-(* release — pure semver, remote URL, QUEST.md frontmatter, version-file,
+(* release — pure semver, remote URL, version-file,
    and "What changed" release-notes engine. Zero I/O, zero git subprocesses;
    I/O lives in Release_io. *)
 
@@ -73,6 +73,36 @@ type release_notes = {
   title : string;
   body : string;
 }
+
+let empty_quest_meta = {
+  status = None;
+  bump = None;
+  lifecycle = None;
+  title = "";
+  tldr = "";
+}
+
+(* Leniently extract release metadata from quest.json even if optional or
+   CLI-overridable fields like bump are absent. *)
+let parse_quest_json raw =
+  try
+    match Yojson.Safe.from_string raw with
+    | `Assoc fs ->
+        let str_opt k =
+          match List.assoc_opt k fs with
+          | Some (`String s) ->
+              let t = String.trim s in
+              if t = "" then None else Some t
+          | _ -> None in
+        {
+          status = str_opt "status";
+          bump = str_opt "bump";
+          lifecycle = str_opt "lifecycle";
+          title = Option.value (str_opt "title") ~default:"";
+          tldr = Option.value (str_opt "tldr") ~default:"";
+        }
+    | _ -> empty_quest_meta
+  with Yojson.Json_error _ -> empty_quest_meta
 
 let parse_bump = function
   | "major" -> Some Major
@@ -235,98 +265,6 @@ let classify_remote = function
        | None -> Local_tag)
   | None -> Local_tag
 
-(* ---------- QUEST.md parsing & status update ---------- *)
-
-let parse_frontmatter_lines lines =
-  match lines with
-  | first :: rest when String.trim first = "---" ->
-      let rec take acc = function
-        | [] -> ([], [])
-        | l :: tl when String.trim l = "---" -> (List.rev acc, tl)
-        | l :: tl -> take (l :: acc) tl in
-      take [] rest
-  | _ -> ([], lines)
-
-let fm_field fm key =
-  let rec go = function
-    | [] -> None
-    | l :: rest ->
-        (match String.index_opt l ':' with
-         | Some i when String.trim (String.sub l 0 i) = key ->
-             let v = String.trim (String.sub l (i + 1) (String.length l - i - 1)) in
-             if v = "" then None else Some v
-         | _ -> go rest) in
-  go fm
-
-let extract_tldr body_lines =
-  let is_tldr_header t =
-    t = "TL;DR" || t = "## TL;DR" || t = "TL;DR:"
-    || (String.length t > 6 && String.sub t 0 6 = "TL;DR:") in
-  let is_stop_line t =
-    t = "ELI5" || t = "## ELI5"
-    || (String.length t >= 2 && t.[0] = '#' && t.[1] = '#') in
-  let rec find = function
-    | [] -> ""
-    | l :: rest ->
-        let t = String.trim l in
-        if is_tldr_header t then
-          let inline =
-            if String.length t > 6 && String.sub t 0 6 = "TL;DR:" then
-              [ String.trim (String.sub t 6 (String.length t - 6)) ]
-            else [] in
-          let rec collect acc seen_nonempty = function
-            | [] -> List.rev acc
-            | ln :: tl ->
-                let lt = String.trim ln in
-                if lt = "" then
-                  if seen_nonempty then List.rev acc else collect acc false tl
-                else if is_stop_line lt then List.rev acc
-                else collect (lt :: acc) true tl in
-          let collected = collect (List.rev inline) (inline <> []) rest in
-          String.concat " " (List.filter (fun s -> s <> "") collected)
-        else find rest in
-  find body_lines
-
-let parse_quest_md text =
-  let lines = String.split_on_char '\n' text in
-  let fm, body = parse_frontmatter_lines lines in
-  let title =
-    let rec go = function
-      | [] -> ""
-      | l :: rest ->
-          if String.length l >= 2 && l.[0] = '#' && l.[1] = ' ' then
-            String.trim (String.sub l 2 (String.length l - 2))
-          else go rest in
-    go body in
-  {
-    status = fm_field fm "status";
-    bump = fm_field fm "bump";
-    lifecycle = fm_field fm "lifecycle";
-    title;
-    tldr = extract_tldr body;
-  }
-
-let set_quest_status_landed text =
-  let lines = String.split_on_char '\n' text in
-  match lines with
-  | first :: rest when String.trim first = "---" ->
-      let rec rewrite_fm acc found = function
-        | [] -> None
-        | l :: tl when String.trim l = "---" ->
-            let fm_done =
-              if found then List.rev acc
-              else List.rev ("status: landed" :: acc) in
-            Some (first :: fm_done @ (l :: tl))
-        | l :: tl ->
-            (match String.index_opt l ':' with
-             | Some i when String.trim (String.sub l 0 i) = "status" ->
-                 rewrite_fm ("status: landed" :: acc) true tl
-             | _ -> rewrite_fm (l :: acc) found tl) in
-      (match rewrite_fm [] false rest with
-       | Some updated -> String.concat "\n" updated
-       | None -> text)
-  | _ -> text
-
 (* ---------- version file rewriting ---------- *)
 
 let is_bp3_version_line l =
@@ -384,7 +322,7 @@ let render_what_changed_for ~quest_path ~quest ~tag ~prev_tag ~(meta : quest_met
   { tag; title; body = Buffer.contents buf }
 
 let render_what_changed ~quest ~tag ~prev_tag ~(meta : quest_meta) ~nodes ~commit_subjects =
-  render_what_changed_for ~quest_path:(Printf.sprintf "docs/quests/%s/QUEST.md" quest)
+  render_what_changed_for ~quest_path:(Printf.sprintf "docs/quests/%s/quest.json" quest)
     ~quest ~tag ~prev_tag ~meta ~nodes ~commit_subjects
 
 let render_commit_what_changed ~sha ~subject ~body ~tag ~prev_tag ~commit_subjects =

@@ -74,44 +74,13 @@ let case_parse_github_repo_handles_ssh_https_and_rejects_non_github _ =
   assert_equal Release.Local_tag (Release.classify_remote (Some "/tmp/bare.git"));
   assert_equal Release.Local_tag (Release.classify_remote None)
 
-(* ---------- QUEST.md frontmatter & status ---------- *)
-
-let sample_quest_md =
-  "---\n\
-   status: active\n\
-   home_repo: bp3\n\
-   date: 2026-11-23\n\
-   bump: minor\n\
-   ---\n\n\
-   # quest-promote-release: atomic CAS\n\n\
-   TL;DR\n\
-   Tie quest promotion to a semver tag\n\
-   and cut a GitHub Release automatically.\n\n\
-   ELI5\n\
-   Plain words.\n\n\
-   ## Notes\n\
-   status: active stays untouched in body.\n"
-
-let case_parse_quest_md_and_set_status_landed _ =
-  let m = Release.parse_quest_md sample_quest_md in
-  assert_equal (Some "active") m.Release.status;
-  assert_equal (Some "minor") m.Release.bump;
-  assert_equal "quest-promote-release: atomic CAS" m.Release.title;
-  assert_equal "Tie quest promotion to a semver tag and cut a GitHub Release automatically."
-    m.Release.tldr;
-  let updated = Release.set_quest_status_landed sample_quest_md in
-  assert_equal (Some "landed") (Release.parse_quest_md updated).Release.status;
-  assert_bool "body status untouched"
-    (contains_sub updated "status: active stays untouched in body.");
-  assert_equal updated (Release.set_quest_status_landed updated)
-
-let case_parse_minimal_quest_md_degrades_tldr_cleanly _ =
-  let minimal = "---\nstatus: proposed\ngoal_type: default\n---\n\n# demo\n" in
-  let m = Release.parse_quest_md minimal in
-  assert_equal (Some "proposed") m.Release.status;
-  assert_equal None m.Release.bump;
-  assert_equal "demo" m.Release.title;
-  assert_equal "" m.Release.tldr
+let sample_meta = {
+  Release.status = Some "active";
+  bump = Some "minor";
+  lifecycle = None;
+  title = "quest-promote-release: atomic CAS";
+  tldr = "Tie quest promotion to a semver tag and cut a GitHub Release automatically.";
+}
 
 (* ---------- gitx.ml version sync ---------- *)
 
@@ -132,7 +101,7 @@ let case_sync_bp3_version_replaces_exact_line_and_fails_closed _ =
 (* ---------- What changed renderers ---------- *)
 
 let case_render_what_changed_quest_and_commit _ =
-  let meta = Release.parse_quest_md sample_quest_md in
+  let meta = sample_meta in
   let nodes = [
     { Release.node_id = "node-core-1-release-engine"; state = "landed";
       commit = Some "abcdef1234567890"; subject = "feat(core.1): pure release engine" };
@@ -364,7 +333,15 @@ let case_render_what_changed_for_quest_json_and_doc_only_json _ =
   assert_bool "other quest.json is doc_only"
     (Release.is_doc_only_path ~quest:(Some "q1") "docs/quests/q2/quest.json");
   assert_bool "same quest.json is NOT doc_only"
-    (not (Release.is_doc_only_path ~quest:(Some "q1") "docs/quests/q1/quest.json"))
+    (not (Release.is_doc_only_path ~quest:(Some "q1") "docs/quests/q1/quest.json"));
+  let parsed = Release.parse_quest_json
+      {|{"version":1,"quest":"q-nobump","status":"active","title":"No Bump","tldr":"Summary kept even without bump."}|} in
+  assert_equal (Some "active") parsed.Release.status;
+  assert_equal None parsed.Release.bump;
+  assert_equal "No Bump" parsed.Release.title;
+  assert_equal "Summary kept even without bump." parsed.Release.tldr;
+  let bad = Release.parse_quest_json "{invalid" in
+  assert_equal Release.empty_quest_meta bad
 
 let () =
   run_test_tt_main
@@ -374,8 +351,6 @@ let () =
        "case_latest_semver_tag_uses_numeric_order_and_ignores_noise" >:: case_latest_semver_tag_uses_numeric_order_and_ignores_noise;
        "case_next_semver_covers_all_bumps_from_none_and_some" >:: case_next_semver_covers_all_bumps_from_none_and_some;
        "case_parse_github_repo_handles_ssh_https_and_rejects_non_github" >:: case_parse_github_repo_handles_ssh_https_and_rejects_non_github;
-       "case_parse_quest_md_and_set_status_landed" >:: case_parse_quest_md_and_set_status_landed;
-       "case_parse_minimal_quest_md_degrades_tldr_cleanly" >:: case_parse_minimal_quest_md_degrades_tldr_cleanly;
        "case_sync_bp3_version_replaces_exact_line_and_fails_closed" >:: case_sync_bp3_version_replaces_exact_line_and_fails_closed;
        "case_render_what_changed_quest_and_commit" >:: case_render_what_changed_quest_and_commit;
        "case_is_doc_only_path_and_classify_drift" >:: case_is_doc_only_path_and_classify_drift;

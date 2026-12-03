@@ -475,9 +475,9 @@ print_idle() {
   exit 0
 }
 
-# Pure-bash root status lookup for one quest (0 forks): quest.json first, QUEST.md fallback.
+# Pure-bash root status lookup for one quest (0 forks): quest.json only.
 quest_root_status() {
-  local q="$1" qj="$root/docs/quests/$1/quest.json" qm="$root/docs/quests/$1/QUEST.md"
+  local q="$1" qj="$root/docs/quests/$1/quest.json"
   if [ -f "$qj" ]; then
     local root_re='^[[:space:]]{0,2}"status"[[:space:]]*:[[:space:]]*"(landed|canceled|active|proposed)"'
     local any_re='"status"[[:space:]]*:[[:space:]]*"(landed|canceled|active|proposed)"'
@@ -495,33 +495,19 @@ quest_root_status() {
       return 0
     fi
   fi
-  if [ -f "$qm" ]; then
-    local qmtext=""
-    qmtext="$(<"$qm")" 2>/dev/null || qmtext=""
-    case $'\n'"$qmtext"$'\n' in
-      *$'\nstatus: active\n'*)   printf 'active'; return 0 ;;
-      *$'\nstatus: landed\n'*)   printf 'landed'; return 0 ;;
-      *$'\nstatus: proposed\n'*) printf 'proposed'; return 0 ;;
-      *$'\nstatus: canceled\n'*) printf 'canceled'; return 0 ;;
-    esac
-  fi
 }
 
-# Scan docs/quests/*/{quest.json,QUEST.md} for active quests using <=1 jq over quest.json
-# + <=1 grep -l over legacy QUEST.md dirs without quest.json status, behind the shared TTL cache.
+# Scan docs/quests/*/quest.json for active quests using <=1 jq behind the shared TTL cache.
 active_count=0
 active_quest=""
 warn_part=""
 warn_plain=""
 scan_active_quests() {
-  local qjfiles=() qmfiles=() qf="" qcount=0
+  local qjfiles=() qf="" qcount=0
   for qf in "$root"/docs/quests/*/quest.json; do
     [ -f "$qf" ] && qjfiles+=("$qf")
   done
-  for qf in "$root"/docs/quests/*/QUEST.md; do
-    [ -f "$qf" ] && qmfiles+=("$qf")
-  done
-  qcount=$(( ${#qjfiles[@]} * 100000 + ${#qmfiles[@]} ))
+  qcount="${#qjfiles[@]}"
   if [ "$qcount" -eq 0 ]; then
     active_count=0
     active_quest=""
@@ -586,39 +572,16 @@ scan_active_quests() {
     if [ "$serve_stale" -eq 0 ]; then
       active_count=0
       active_quest=""
-      local json_has_status=" "
       if [ "${#qjfiles[@]}" -gt 0 ]; then
-        local jq_q="" jq_hs="" jq_act=""
+        local jq_q="" jq_act=""
         # shellcheck disable=SC2016  # jq variables, not shell expansions
-        while IFS=$'\t' read -r jq_q jq_hs jq_act; do
+        while IFS=$'\t' read -r jq_q jq_act; do
           [ -n "$jq_q" ] || continue
-          if [ "$jq_hs" = "1" ]; then
-            json_has_status="${json_has_status}${jq_q} "
-            if [ "$jq_act" = "1" ]; then
-              active_count=$((active_count + 1))
-              active_quest="$jq_q"
-            fi
+          if [ "$jq_act" = "1" ]; then
+            active_count=$((active_count + 1))
+            active_quest="$jq_q"
           fi
-        done < <(jq -r '(input_filename | split("/") | .[-2]) as $q | if (type == "object" and (.status | type) == "string" and (.status != "")) then "\($q)\t1\t\(if .status == "active" then 1 else 0 end)" else "\($q)\t0\t0" end' "${qjfiles[@]}" 2>/dev/null || true)
-      fi
-      local md_fallback=() qm="" qslug=""
-      for qm in "${qmfiles[@]+${qmfiles[@]}}"; do
-        [ -n "$qm" ] || continue
-        qslug="${qm%/QUEST.md}"
-        qslug="${qslug##*/}"
-        case "$json_has_status" in
-          *" ${qslug} "*) continue ;;
-        esac
-        md_fallback+=("$qm")
-      done
-      if [ "${#md_fallback[@]}" -gt 0 ]; then
-        local match=""
-        while IFS= read -r match; do
-          [ -n "$match" ] || continue
-          active_count=$((active_count + 1))
-          match="${match%/QUEST.md}"
-          active_quest="${match##*/}"
-        done < <(grep -l '^status: active$' "${md_fallback[@]}" 2>/dev/null || true)
+        done < <(jq -r '(input_filename | split("/") | .[-2]) as $q | if (type == "object" and .status == "active") then "\($q)\t1" else empty end' "${qjfiles[@]}" 2>/dev/null || true)
       fi
       if [ -n "$acache" ]; then
         local aq_ser="${active_quest:-__NONE__}"
@@ -644,11 +607,11 @@ scan_active_quests() {
 # When a session ID is present:
 #   1. Per-session record strictly in <git-common-dir>/bp3/session-to-statusline/<sid>.json (no legacy fallback)
 #   2. Current quest/<slug> or map/<slug> branch
-#   3. Else idle (never glob repo-global working copies; skips QUEST.md scan)
+#   3. Else idle (never glob repo-global working copies; skips quest.json scan)
 # When no session ID is present (legacy session-less caller):
 #   1. Current quest/<slug> or map/<slug> branch
 #   2. Local quest/map red-ink working copy
-#   3. Active QUEST.md on this branch
+#   3. Active quest.json on this branch
 target_kind=""
 quest=""
 map_slug=""
@@ -725,7 +688,7 @@ else
     scan_active_quests
   fi
   if [ -z "$target_kind" ]; then
-    for rf in "$root"/docs/quests/*/QUEST.red-ink.md "$root"/docs/quests/*/QUEST.2b-reviewed.md "$root"/docs/quests/*/quest.red-ink.json "$root"/docs/quests/*/quest.2b-reviewed.json; do
+    for rf in "$root"/docs/quests/*/quest.red-ink.json "$root"/docs/quests/*/quest.2b-reviewed.json; do
       [ -f "$rf" ] || continue
       rf="${rf%/*}"
       target_kind="quest"

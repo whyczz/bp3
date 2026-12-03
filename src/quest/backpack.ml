@@ -1,6 +1,6 @@
 (* backpack — pure OCaml parser, validator, and serializer for committed
    per-repo backpack.json manifests (lifecycle-and-concepts manifest.1 + core.1).
-   Uses Yojson.Safe (already in CONSTRAINTS.md; zero custom TOML parser). *)
+   Uses Yojson.Safe (already in context.json#chapters.rules; zero custom TOML parser). *)
 
 type lifecycle = Alpha | Beta | Prod
 

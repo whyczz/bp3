@@ -44,8 +44,10 @@ git -C "$self_repo" tag -a v0.2.0 -m "bp3 v0.2.0"
 (cd "$self_repo" && BP3_ROOT="$self_repo" "$qbin" q c q-sync --type direct >/dev/null)
 (cd "$self_repo" && BP3_ROOT="$self_repo" "$qbin" q q-sync c n1 >/dev/null)
 mkdir -p "$self_repo/docs/quests/q-sync"
-printf -- '---\nstatus: active\ndate: 2026-11-23\nbump: minor\n---\n\n# sync release\n\nTL;DR\nShips v0.3.0.\n' > "$self_repo/docs/quests/q-sync/QUEST.md"
-git -C "$self_repo" add . && git -C "$self_repo" commit -qm "feat: sync release"
+printf '{"version":1,"quest":"q-sync","status":"active","date":"2026-11-23","title":"sync release","tldr":"Ships v0.3.0.","bump":"minor","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' > "$self_repo/docs/quests/q-sync/quest.json"
+git -C "$self_repo" add docs/quests/q-sync/quest.json && git -C "$self_repo" commit -qm "docs: frame q-sync"
+echo sync > "$self_repo/work.txt"
+git -C "$self_repo" add work.txt && git -C "$self_repo" commit -qm "feat: sync release"
 sha=$(git -C "$self_repo" rev-parse HEAD)
 (cd "$self_repo" && BP3_ROOT="$self_repo" "$qbin" q q-sync n n1 e handoff --commit "$sha" --reason "h" >/dev/null)
 
