@@ -10,7 +10,7 @@ existing artifact
     |
     +-- copy --> working copy        (original stays untouched)
                      |
-    walk:  shape (10k-ft) -> output -> inputs -> data -> state -> fn -> layout -> names -> concepts -> plan (nodes)
+    walk:  shape (10k-ft) -> output -> inputs -> [read context.json#chapters.craft] -> data -> state -> fn -> layout -> names -> concepts -> plan (nodes)
                      |
     per slice: Observe -> [Orient -> Decide -> Act -> IIUC]*  (loop until 100% confident in slice)
                      |
@@ -27,6 +27,8 @@ def red_ink(artifact, expert=None):
     preflight = run("bp3 q check <quest>") # Layer 1 ammunition for Observe; NEVER skips any chapter
     icebox_hits = search_icebox(artifact)  # docs/icebox/*.json: where we want to get to
     for slice in [shape, output, inputs, data, state, fn, layout, names, concepts, plan]:
+        if slice == data:
+            load_craft_rules("context.json#chapters.craft")  # right after Inputs & Outputs, before Internals -> Plan
         teach(slice, preflight)            # Observe: ALWAYS sanity-check & red-chair EVERY chapter no matter what
         while not (confident_100pct(slice) and owner.model_clear(slice)):
             orient(slice)                  # remaining tensions, edge cases, blind spots
@@ -105,9 +107,10 @@ entry frozen.
 ## The walk
 
 Before drilling into schemas or flags, ground Round 1 Observe in:
-1. `bp3 config` (`lifecycle`, `lifecycle_note`, and Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.claims`), resolving the artifact's effective lifecycle (`quest > map > repo`, zero implicit defaults).
+1. `bp3 config` (`lifecycle`, `lifecycle_note`, `repo_config.grade.roles`, and Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), resolving the artifact's effective lifecycle (`quest > map > repo`, zero implicit defaults).
 2. `bp3 q check <quest>` (for quest artifacts): runs the deterministic Chapter pipeline (`chapters: { shape, scope, contract, design, decisions, red_chair }` + `nodes[]`) to seed Layer 1 findings (missing lifecycle chapter slots, cited `>90d` stale claims, avoided aliases, open `red_chair` findings, `open_questions`, skill-node isolation) into Observe as pre-flight ammunition.
    - **Mandatory per-chapter invariant (owner rule):** NEVER skip a chapter even when `bp3 q check <quest>` exits `0` with zero findings. Always sanity-check and red-chair EVERY chapter no matter what so the owner genuinely inspects and understands every section before implementation.
+3. **Design-first craft gate (`context.json#chapters.craft`):** right after `Output` and `Inputs` settle and BEFORE walking `Internals: data -> state -> functions -> layout -> names -> concepts -> Plan (nodes)`, read `context.json#chapters.craft` (when present) and hold every internals slice against those repo craft rules so clean FP/railway shapes are chosen before naming hardens bad abstractions.
 
 Match the review's posture to the effective lifecycle from sentence one:
 - **`alpha`**: cheapest code — encourage clean renames, hard rewrites, and zero backwards-compat ceremony (`blast_radius` skipped; breaking changes ride `minor` under `W_PRE_PROD_MAJOR_CLAMPED`).

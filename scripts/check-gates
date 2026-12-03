@@ -76,4 +76,27 @@ match_plan check-full '\./scripts/run-suites'
 if grep -n 'test/' "$root/scripts/check-changed.sh" | grep -v 'test/suites\.tsv' > /dev/null; then
   fail "check-changed.sh names a test path besides the table: $(grep -n 'test/' "$root/scripts/check-changed.sh" | grep -v 'test/suites\.tsv' | head -1)"
 fi
+# craft invariants: zero mutable errs := accumulators in JSON decoders and zero blind 'with _ ->' in cleaned I/O modules
+json_parsers=(
+  "$root/src/quest/quest_spec.ml"
+  "$root/src/quest/governance.ml"
+  "$root/src/quest/concepts.ml"
+  "$root/src/quest/backpack.ml"
+  "$root/src/map/quest_map.ml"
+)
+if grep -n 'errs :=' "${json_parsers[@]}" > /dev/null 2>&1; then
+  fail "mutable errs := accumulator in JSON parser: $(grep -n 'errs :=' "${json_parsers[@]}" | head -1)"
+fi
+clean_io_mods=(
+  "$root/src/quest/hooks.ml"
+  "$root/src/skills/skills_io.ml"
+  "$root/src/quest/worktree.ml"
+  "$root/src/quest/store.ml"
+  "$root/src/quest/gitx.ml"
+  "$root/src/quest/release_io.ml"
+  "$root/src/map/map_release_io.ml"
+)
+if grep -n 'with _ ->' "${clean_io_mods[@]}" > /dev/null 2>&1; then
+  fail "blind catch-all 'with _ ->' in cleaned I/O module: $(grep -n 'with _ ->' "${clean_io_mods[@]}" | head -1)"
+fi
 echo "check-gates: ok"

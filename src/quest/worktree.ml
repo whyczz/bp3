@@ -11,9 +11,10 @@
    prepare/check/exit/release/list. Dirty and stale stay
    derived, never stored. *)
 open Gitx
+open Syntax.Result_syntax
 
 (* ---------- canonical repo & central desk paths ---------- *)
-let canon p = try Unix.realpath p with _ -> p
+let canon p = try Unix.realpath p with Unix.Unix_error _ -> p
 
 (* Canonicalize even when the leaf was just removed by walking up to
    the longest existing ancestor first. *)
@@ -69,10 +70,10 @@ let valid_run_id s =
    s.[0] <> '.' && s.[0] <> '-' && loop 0)
 
 let derive_path quest node run_id =
-  Store.check_slug quest;
-  Store.check_slug node;
-  if not (valid_run_id run_id) then usage ("invalid run id: " ^ run_id);
-  Layout.run_desk_dir (repo_desks_dir ()) quest node run_id
+  let* () = Store.check_slug_r quest in
+  let* () = Store.check_slug_r node in
+  if not (valid_run_id run_id) then cli_usage ("invalid run id: " ^ run_id)
+  else Ok (Layout.run_desk_dir (repo_desks_dir ()) quest node run_id)
 
 (* ---------- git in a worktree ---------- *)
 let abs_path p =
@@ -119,30 +120,32 @@ type inspection = {
   idirty : bool; ichanged : int;
 }
 
-let inspect_info path =
+let inspect_info path : (inspection, cli_err) result =
   let abs = abs_path path in
-  if not (Sys.file_exists abs) then not_found "worktree" path;
+  let* () = if Sys.file_exists abs then Ok () else cli_not_found "worktree" path in
   let top, code = git_in abs ["rev-parse"; "--show-toplevel"] in
-  if code <> 0 || top = "" then
-    err Names.e_not_found (`Assoc [("worktree", json_str path)])
-      "Path is not a git worktree." 2;
-  if canon top <> canon abs then
-    err Names.e_not_found (`Assoc [("worktree", json_str path)])
-      "Path is not a worktree root." 2;
+  let* () =
+    if code = 0 && top <> "" then Ok ()
+    else cli_error Names.e_not_found (`Assoc [("worktree", json_str path)])
+           "Path is not a git worktree." 2 in
+  let* () =
+    if canon top = canon abs then Ok ()
+    else cli_error Names.e_not_found (`Assoc [("worktree", json_str path)])
+           "Path is not a worktree root." 2 in
   let br, bcode = git_in abs ["symbolic-ref"; "--quiet"; "--short"; "HEAD"] in
-  let (ref_, detached) =
-    if bcode = 0 && br <> "" then (br, false)
+  let* (ref_, detached) =
+    if bcode = 0 && br <> "" then Ok (br, false)
     else
       let sha, scode = git_in abs ["rev-parse"; "HEAD"] in
       if scode <> 0 || sha = "" then
-        err Names.e_not_found (`Assoc [("worktree", json_str path)])
-          "Worktree has no readable HEAD." 2;
-      (sha, true) in
+        cli_error Names.e_not_found (`Assoc [("worktree", json_str path)])
+          "Worktree has no readable HEAD." 2
+      else Ok (sha, true) in
   let status, _ = git_in abs ["status"; "--porcelain"] in
   let lines = List.filter (fun l -> String.trim l <> "")
     (String.split_on_char '\n' status) in
-  { ipath = path; iref = ref_; idetached = detached;
-    idirty = lines <> []; ichanged = List.length lines }
+  Ok { ipath = path; iref = ref_; idetached = detached;
+       idirty = lines <> []; ichanged = List.length lines }
 
 let inspect_json i =
   `Assoc [("ok", `Bool true); ("path", json_str i.ipath);
@@ -157,55 +160,61 @@ let valid_branch b =
      i >= n || (let c = b.[i] in c <> ' ' && c <> '\t' && c <> '\n' && loop (i + 1)) in
    loop 0)
 
-let do_create ?base path branch commit =
-  (match branch, commit with
-   | Some _, Some _ | None, None ->
-       usage "worktree create needs exactly one of --branch or --commit"
-   | _ -> ());
+let do_create ?base path branch commit : (Yojson.Safe.t, cli_err) result =
+  let* () =
+    match branch, commit with
+    | Some _, Some _ | None, None ->
+        cli_usage "worktree create needs exactly one of --branch or --commit"
+    | _ -> Ok () in
   let abs = abs_path path in
-  if Sys.file_exists abs then
-    err Names.e_exists (`Assoc [("path", json_str path)])
-      "Worktree path already exists." 1;
-  let resolved_base =
+  let* () =
+    if Sys.file_exists abs then
+      cli_error Names.e_exists (`Assoc [("path", json_str path)])
+        "Worktree path already exists." 1
+    else Ok () in
+  let* resolved_base =
     match base with
-    | None -> None
+    | None -> Ok None
     | Some b ->
         (match resolve_commit b with
-         | Some full -> Some full
-         | None -> not_found "base ref" b) in
-  let args = match branch, commit with
+         | Some full -> Ok (Some full)
+         | None -> cli_not_found "base ref" b) in
+  let* args =
+    match branch, commit with
     | Some b, None ->
-        if not (valid_branch b) then usage ("invalid branch: " ^ b);
-        if List.mem b (checked_out_branches ()) then
-          err Names.e_branch_checked_out (`Assoc [("branch", json_str b)])
-            "Branch is already checked out in another worktree." 1;
-        (match ref_tip ("refs/heads/" ^ b) with
-         | Some _ -> ["worktree"; "add"; abs; b]
-         | None ->
-             (match resolved_base with
-              | Some base_sha -> ["worktree"; "add"; "-b"; b; abs; base_sha]
-              | None -> ["worktree"; "add"; "-b"; b; abs]))
+        let* () = if valid_branch b then Ok () else cli_usage ("invalid branch: " ^ b) in
+        let* () =
+          if List.mem b (checked_out_branches ()) then
+            cli_error Names.e_branch_checked_out (`Assoc [("branch", json_str b)])
+              "Branch is already checked out in another worktree." 1
+          else Ok () in
+        Ok (match ref_tip ("refs/heads/" ^ b) with
+            | Some _ -> ["worktree"; "add"; abs; b]
+            | None ->
+                (match resolved_base with
+                 | Some base_sha -> ["worktree"; "add"; "-b"; b; abs; base_sha]
+                 | None -> ["worktree"; "add"; "-b"; b; abs]))
     | None, Some c ->
-        let full = match resolve_commit c with
-          | Some f -> f | None -> not_found "commit" c in
+        let+ full = match resolve_commit c with Some f -> Ok f | None -> cli_not_found "commit" c in
         ["worktree"; "add"; "--detach"; abs; full]
-    | _ -> usage "worktree create needs exactly one of --branch or --commit" in
+    | _ -> cli_usage "worktree create needs exactly one of --branch or --commit" in
   Util.mkdir_p (Filename.dirname abs);
   let rec try_add attempts_left =
-    if run_status (git args) = 0 then ()
+    if run_status (git args) = 0 then Ok ()
     else
       match branch with
       | Some b when List.mem b (checked_out_branches ()) ->
-          err Names.e_branch_checked_out (`Assoc [("branch", json_str b)])
+          cli_error Names.e_branch_checked_out (`Assoc [("branch", json_str b)])
             "Branch is already checked out in another worktree." 1
       | _ when attempts_left > 1 ->
           Unix.sleepf 0.05;
           try_add (attempts_left - 1)
       | _ ->
-          err Names.e_worktree (`Assoc [("path", json_str path)])
+          cli_error Names.e_worktree (`Assoc [("path", json_str path)])
             "git worktree add failed; check the path and ref and retry." 1 in
-  try_add 3;
-  inspect_json (inspect_info path)
+  let* () = try_add 3 in
+  let+ i = inspect_info path in
+  inspect_json i
 
 (* Bounded upward rmdir from a removed desk path, stopping at stop_at
    (never removing stop_at itself or anything outside stop_at/). *)
@@ -231,29 +240,35 @@ let prune_desk_empty_parents path =
   else []
 
 (* ---------- remove: the dirty refusal lives here ---------- *)
-let do_remove path force =
-  let info = inspect_info path in
-  if info.idirty && not force then
-    err Names.e_dirty_tree
-      (`Assoc [("path", json_str path); ("changed_count", `Int info.ichanged)])
-      "Worktree is dirty; commit the work or remove with --force." 1;
+let do_remove path force : (Yojson.Safe.t, cli_err) result =
+  let* info = inspect_info path in
+  let* () =
+    if info.idirty && not force then
+      cli_error Names.e_dirty_tree
+        (`Assoc [("path", json_str path); ("changed_count", `Int info.ichanged)])
+        "Worktree is dirty; commit the work or remove with --force." 1
+    else Ok () in
   let abs = abs_path path in
   let mr = main_root () in
-  if mr <> "" && mr = canon abs then
-    err Names.e_main_worktree (`Assoc [("path", json_str path)])
-      "Refusing to remove the main worktree." 1;
+  let* () =
+    if mr <> "" && mr = canon abs then
+      cli_error Names.e_main_worktree (`Assoc [("path", json_str path)])
+        "Refusing to remove the main worktree." 1
+    else Ok () in
   let args = ["worktree"; "remove"] @ (if force then ["--force"] else []) @ [abs] in
-  if run_status ("git" :: "-C" :: mr :: args) <> 0 then
-    (let again = inspect_info path in
-     if again.idirty && not force then
-       err Names.e_dirty_tree
-         (`Assoc [("path", json_str path); ("changed_count", `Int again.ichanged)])
-         "Worktree is dirty; commit the work or remove with --force." 1
-     else
-       err Names.e_worktree (`Assoc [("path", json_str path)])
-         "git worktree remove failed; inspect the worktree and retry." 1);
+  let* () =
+    if run_status ("git" :: "-C" :: mr :: args) = 0 then Ok ()
+    else
+      let* again = inspect_info path in
+      if again.idirty && not force then
+        cli_error Names.e_dirty_tree
+          (`Assoc [("path", json_str path); ("changed_count", `Int again.ichanged)])
+          "Worktree is dirty; commit the work or remove with --force." 1
+      else
+        cli_error Names.e_worktree (`Assoc [("path", json_str path)])
+          "git worktree remove failed; inspect the worktree and retry." 1 in
   ignore (prune_desk_empty_parents path);
-  `Assoc [("ok", `Bool true); ("path", json_str path); ("removed", `Bool true)]
+  Ok (`Assoc [("ok", `Bool true); ("path", json_str path); ("removed", `Bool true)])
 
 (* ---------- bookkeeping: one file per run_id ---------- *)
 (* One record per Run, stored as one file per key at
@@ -294,7 +309,7 @@ let load_record_file file =
   if not (Sys.file_exists file) then None
   else
     try record_of_json (Yojson.Safe.from_string (read_file_or file ""))
-    with _ -> None
+    with Sys_error _ | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None
 
 let load_record run_id =
   if not (valid_run_id run_id) then None
@@ -313,7 +328,7 @@ let json_run_ids_in dir =
            if n > 5 && String.sub name (n - 5) 5 = ".json" then
              Some (String.sub name 0 (n - 5))
            else None)
-    with _ -> []
+    with Sys_error _ -> []
 
 let load_records () =
   let seen = Hashtbl.create 16 in
@@ -351,11 +366,11 @@ let save_record r =
   close_out oc;
   try Unix.link tmp final; Unix.unlink tmp; true
   with Unix.Unix_error (Unix.EEXIST, _, _) ->
-    (try Unix.unlink tmp with _ -> ()); false
+    (try Unix.unlink tmp with Unix.Unix_error _ -> ()); false
 
 let delete_record run_id =
-  (try Unix.unlink (desk_file run_id) with _ -> ());
-  (try Unix.unlink (legacy_desk_file run_id) with _ -> ())
+  (try Unix.unlink (desk_file run_id) with Unix.Unix_error _ -> ());
+  (try Unix.unlink (legacy_desk_file run_id) with Unix.Unix_error _ -> ())
 
 let now_s () = int_of_float (Clock.time ())
 let stale_s r = max 0 (now_s () - r.r_created)
@@ -371,40 +386,41 @@ let live_json r =
   if not (Sys.file_exists (abs_path r.r_path)) then
     base @ [("missing", `Bool true); ("orphan", `Bool false)]
   else
-    (try
-       let i = inspect_info r.r_path in
-       let base = List.filter (fun (k, _) -> k <> "ref" && k <> "detached") base in
-       base @ [("ref", json_str i.iref); ("detached", `Bool i.idetached);
-               ("dirty", `Bool i.idirty); ("changed_count", `Int i.ichanged);
-               ("stale_s", `Int (stale_s r)); ("missing", `Bool false);
-               ("orphan", `Bool false)]
-     with Verdict _ ->
-       base @ [("missing", `Bool true); ("orphan", `Bool false)])
+    match inspect_info r.r_path with
+    | Ok i ->
+        let base = List.filter (fun (k, _) -> k <> "ref" && k <> "detached") base in
+        base @ [("ref", json_str i.iref); ("detached", `Bool i.idetached);
+                ("dirty", `Bool i.idirty); ("changed_count", `Int i.ichanged);
+                ("stale_s", `Int (stale_s r)); ("missing", `Bool false);
+                ("orphan", `Bool false)]
+    | Error _ ->
+        base @ [("missing", `Bool true); ("orphan", `Bool false)]
 
 let prepare_verdict r existing =
   let fields = [("ok", `Bool true)] @ record_json r in
   `Assoc (if existing then fields @ [("existing", `Bool true)] else fields)
 
 let do_prepare quest node run_id commit path_override =
-  Store.check_creatable quest;
-  Store.check_creatable node;
-  let default_path = derive_path quest node run_id in
+  let* () = Store.check_creatable_r quest in
+  let* () = Store.check_creatable_r node in
+  let* default_path = derive_path quest node run_id in
   match load_record run_id with
   | Some r ->
-      if Sys.file_exists (abs_path r.r_path) then prepare_verdict r true
-      else begin
+      if Sys.file_exists (abs_path r.r_path) then Ok (prepare_verdict r true)
+      else
         (* record outlived its worktree: rebuild it in place *)
-        let _ = if r.r_detached then do_create r.r_path None (Some r.r_ref)
-                else do_create r.r_path (Some r.r_ref) None in
+        let+ _ =
+          if r.r_detached then do_create r.r_path None (Some r.r_ref)
+          else do_create r.r_path (Some r.r_ref) None in
         prepare_verdict r true
-      end
   | None ->
       let path = match path_override with Some p -> p | None -> default_path in
       let branch = Layout.node_branch_short quest (Store.canon_node_id node) in
-      let _ = (match commit with
-               | Some c -> do_create path None (Some c)
-               | None -> do_create path (Some branch) None) in
-      let i = inspect_info path in
+      let* _ =
+        match commit with
+        | Some c -> do_create path None (Some c)
+        | None -> do_create path (Some branch) None in
+      let+ i = inspect_info path in
       let r = { r_run = run_id; r_quest = quest; r_node = node; r_path = path;
                 r_ref = i.iref; r_detached = i.idetached;
                 r_created = now_s () } in
@@ -420,89 +436,61 @@ let draft_run_id slug = "draft-" ^ slug
 let map_run_id slug = "map-" ^ slug
 
 let validate_base_opt = function
-  | None -> ()
+  | None -> Ok ()
   | Some b ->
-      if resolve_commit b = None then not_found "base ref" b
+      if resolve_commit b = None then cli_not_found "base ref" b
+      else Ok ()
+
+let do_prepare_named ?base ~slug ~run_id ~node_label ~path ~branch () =
+  let* () = Store.check_creatable_r slug in
+  let* () = validate_base_opt base in
+  match load_record run_id with
+  | Some r ->
+      if Sys.file_exists (abs_path r.r_path) then Ok (prepare_verdict r true)
+      else
+        let+ _ = do_create ?base r.r_path (Some r.r_ref) None in
+        prepare_verdict r true
+  | None ->
+      let* _ = do_create ?base path (Some branch) None in
+      let+ i = inspect_info path in
+      let r = { r_run = run_id; r_quest = slug; r_node = node_label;
+                r_path = path; r_ref = i.iref; r_detached = i.idetached;
+                r_created = now_s () } in
+      if save_record r then prepare_verdict r false
+      else (match load_record run_id with
+            | Some existing -> prepare_verdict existing true
+            | None -> prepare_verdict r false)
 
 let do_prepare_quest ?base quest =
-  Store.check_creatable quest;
-  validate_base_opt base;
-  let run_id = quest_run_id quest in
-  match load_record run_id with
-  | Some r ->
-      if Sys.file_exists (abs_path r.r_path) then prepare_verdict r true
-      else begin
-        let _ = do_create ?base r.r_path (Some r.r_ref) None in
-        prepare_verdict r true
-      end
-  | None ->
-      let path = Layout.quest_desk_dir (repo_desks_dir ()) quest in
-      let branch = Layout.work_branch quest in
-      let _ = do_create ?base path (Some branch) None in
-      let i = inspect_info path in
-      let r = { r_run = run_id; r_quest = quest; r_node = "(quest)";
-                r_path = path; r_ref = i.iref; r_detached = i.idetached;
-                r_created = now_s () } in
-      if save_record r then prepare_verdict r false
-      else (match load_record run_id with
-            | Some existing -> prepare_verdict existing true
-            | None -> prepare_verdict r false)
+  do_prepare_named ?base ~slug:quest ~run_id:(quest_run_id quest)
+    ~node_label:"(quest)"
+    ~path:(Layout.quest_desk_dir (repo_desks_dir ()) quest)
+    ~branch:(Layout.work_branch quest) ()
 
 let do_prepare_map ?base slug =
-  Store.check_creatable slug;
-  validate_base_opt base;
-  let run_id = map_run_id slug in
-  match load_record run_id with
-  | Some r ->
-      if Sys.file_exists (abs_path r.r_path) then prepare_verdict r true
-      else begin
-        let _ = do_create ?base r.r_path (Some r.r_ref) None in
-        prepare_verdict r true
-      end
-  | None ->
-      let path = Layout.map_desk_dir (repo_desks_dir ()) slug in
-      let branch = Layout.map_branch slug in
-      let _ = do_create ?base path (Some branch) None in
-      let i = inspect_info path in
-      let r = { r_run = run_id; r_quest = slug; r_node = "(map)";
-                r_path = path; r_ref = i.iref; r_detached = i.idetached;
-                r_created = now_s () } in
-      if save_record r then prepare_verdict r false
-      else (match load_record run_id with
-            | Some existing -> prepare_verdict existing true
-            | None -> prepare_verdict r false)
+  do_prepare_named ?base ~slug ~run_id:(map_run_id slug)
+    ~node_label:"(map)"
+    ~path:(Layout.map_desk_dir (repo_desks_dir ()) slug)
+    ~branch:(Layout.map_branch slug) ()
 
 let do_prepare_draft slug =
-  Store.check_creatable slug;
-  let run_id = draft_run_id slug in
-  match load_record run_id with
-  | Some r ->
-      if Sys.file_exists (abs_path r.r_path) then prepare_verdict r true
-      else begin
-        let _ = do_create r.r_path (Some r.r_ref) None in
-        prepare_verdict r true
-      end
-  | None ->
-      let path = Layout.draft_desk_dir (repo_desks_dir ()) slug in
-      let branch = Layout.draft_branch slug in
-      let _ = do_create path (Some branch) None in
-      let i = inspect_info path in
-      let r = { r_run = run_id; r_quest = slug; r_node = "(draft)";
-                r_path = path; r_ref = i.iref; r_detached = i.idetached;
-                r_created = now_s () } in
-      if save_record r then prepare_verdict r false
-      else (match load_record run_id with
-            | Some existing -> prepare_verdict existing true
-            | None -> prepare_verdict r false)
+  do_prepare_named ~slug ~run_id:(draft_run_id slug)
+    ~node_label:"(draft)"
+    ~path:(Layout.draft_desk_dir (repo_desks_dir ()) slug)
+    ~branch:(Layout.draft_branch slug) ()
 
 let do_check run_id =
-  let r = match load_record run_id with
-    | Some r -> r | None -> not_found "run" run_id in
-  if not (Sys.file_exists (abs_path r.r_path)) then
-    err Names.e_not_found
-      (`Assoc [("run_id", json_str run_id); ("path", json_str r.r_path)])
-      "Recorded worktree is missing on disk." 2;
-  let i = inspect_info r.r_path in
+  let* r =
+    match load_record run_id with
+    | Some r -> Ok r
+    | None -> cli_not_found "run" run_id in
+  let* () =
+    if not (Sys.file_exists (abs_path r.r_path)) then
+      cli_error Names.e_not_found
+        (`Assoc [("run_id", json_str run_id); ("path", json_str r.r_path)])
+        "Recorded worktree is missing on disk." 2
+    else Ok () in
+  let+ i = inspect_info r.r_path in
   let stored = List.filter (fun (k, _) -> k <> "ref" && k <> "detached")
     (record_json r) in
   `Assoc ([("ok", `Bool true)] @ stored @
@@ -511,17 +499,17 @@ let do_check run_id =
            ("stale_s", `Int (stale_s r))])
 
 let release_record r force =
-  if Sys.file_exists (abs_path r.r_path) then begin
-    let _ = do_remove r.r_path force in
+  if Sys.file_exists (abs_path r.r_path) then
+    let+ _ = do_remove r.r_path force in
     delete_record r.r_run;
     `Assoc ([("ok", `Bool true); ("released", `Bool true);
              ("removed", `Bool true)] @ record_json r)
-  end else begin
+  else begin
     delete_record r.r_run;
     ignore (prune_desk_empty_parents r.r_path);
-    `Assoc ([("ok", `Bool true); ("released", `Bool true);
-             ("removed", `Bool false); ("missing", `Bool true)]
-            @ record_json r)
+    Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
+                 ("removed", `Bool false); ("missing", `Bool true)]
+                @ record_json r))
   end
 
 (* Delete local [branch] via `git branch -d` (never -D) only when it exists,
@@ -546,136 +534,113 @@ let delete_merged_branch ?(exclude_paths = []) ?(assume_merged = false)
     else if dry_run then true
     else git_in_ok mr [ "branch"; "-d"; branch ]
 
-(* Post-release quest cleanup (clean.1): release clean or missing desks for
-   [quest], preserve dirty desks with W_DESK_DIRTY_KEPT, prune stale git
-   worktree registrations after missing desks, and delete the merged local
-   quest/<quest> branch. Fail-safe: never aborts a completed release. *)
+type cleanup_acc = {
+  c_released : string list;
+  c_released_paths : string list;
+  c_kept : (string * string * string) list;
+  c_warnings : string list;
+  c_saw_missing : bool;
+}
+
+let add_warn_unique w ws = if List.mem w ws then ws else w :: ws
+
+let inspect_desk_state path =
+  let ap = abs_path path in
+  if not (Sys.file_exists ap) then Release.Desk_missing
+  else
+    match inspect_info path with
+    | Ok i -> if i.idirty then Release.Desk_dirty else Release.Desk_clean
+    | Error _ -> Release.Desk_corrupt
+
+(* Shared fail-safe post-release desk cleanup: release clean or missing desks,
+   preserve dirty desks with W_DESK_DIRTY_KEPT, prune stale git worktree
+   registrations after missing desks, and delete the merged local branch. *)
+let cleanup_records ~records ~branch ~target ~source_tip ~dry_run =
+  let init = {
+    c_released = []; c_released_paths = [];
+    c_kept = []; c_warnings = []; c_saw_missing = false;
+  } in
+  let acc =
+    List.fold_left (fun acc r ->
+      let ap = abs_path r.r_path in
+      let state = inspect_desk_state r.r_path in
+      match Release.classify_desk_cleanup state with
+      | Release.Keep_desk { reason; warning } ->
+          { acc with
+            c_kept = (r.r_run, r.r_path, reason) :: acc.c_kept;
+            c_warnings = add_warn_unique warning acc.c_warnings }
+      | Release.Release_desk ->
+          if state = Release.Desk_missing then begin
+            if not dry_run then
+              (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path)
+               with Sys_error _ | Unix.Unix_error _ -> ());
+            { acc with
+              c_saw_missing = true;
+              c_released = r.r_run :: acc.c_released;
+              c_released_paths = ap :: acc.c_released_paths }
+          end else if dry_run then
+            { acc with
+              c_released = r.r_run :: acc.c_released;
+              c_released_paths = ap :: acc.c_released_paths }
+          else
+            match release_record r false with
+            | Ok _ ->
+                { acc with
+                  c_released = r.r_run :: acc.c_released;
+                  c_released_paths = ap :: acc.c_released_paths }
+            | Error _ ->
+                { acc with
+                  c_kept = (r.r_run, r.r_path, "cleanup_failed") :: acc.c_kept;
+                  c_warnings = add_warn_unique "W_DESK_CLEANUP_FAILED" acc.c_warnings })
+      init records in
+  let mr = main_root () in
+  if acc.c_saw_missing && not dry_run then
+    ignore (git_in_ok mr [ "worktree"; "prune" ]);
+  let assume_merged =
+    dry_run
+    && git_in_ok mr [ "merge-base"; "--is-ancestor"; "refs/heads/" ^ branch; source_tip ] in
+  let branch_deleted =
+    delete_merged_branch
+      ~exclude_paths:(if dry_run then acc.c_released_paths else [])
+      ~assume_merged ~branch ~target ~dry_run () in
+  (List.rev acc.c_released, List.rev acc.c_kept, branch_deleted, List.rev acc.c_warnings)
+
+(* Post-release quest cleanup (clean.1). *)
 let cleanup_quest ~quest ~target ~source_tip ~dry_run =
   let records =
     load_records () |> List.filter (fun r -> r.r_quest = quest) in
-  let released = ref [] and released_paths = ref [] in
-  let kept = ref [] and warnings = ref [] in
-  let saw_missing = ref false in
-  let add_warn w = if not (List.mem w !warnings) then warnings := w :: !warnings in
-  List.iter (fun r ->
-    let ap = abs_path r.r_path in
-    let state =
-      if not (Sys.file_exists ap) then Release.Desk_missing
-      else
-        try if (inspect_info r.r_path).idirty then Release.Desk_dirty else Release.Desk_clean
-        with _ -> Release.Desk_corrupt in
-    match Release.classify_desk_cleanup state with
-    | Release.Keep_desk { reason; warning } ->
-        kept := (r.r_run, r.r_path, reason) :: !kept;
-        add_warn warning
-    | Release.Release_desk ->
-        if state = Release.Desk_missing then begin
-          saw_missing := true;
-          if not dry_run then
-            (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path) with _ -> ());
-          released := r.r_run :: !released;
-          released_paths := ap :: !released_paths
-        end else if dry_run then begin
-          released := r.r_run :: !released;
-          released_paths := ap :: !released_paths
-        end else begin
-          try
-            ignore (release_record r false);
-            released := r.r_run :: !released;
-            released_paths := ap :: !released_paths
-          with _ ->
-            kept := (r.r_run, r.r_path, "cleanup_failed") :: !kept;
-            add_warn "W_DESK_CLEANUP_FAILED"
-        end) records;
-  let mr = main_root () in
-  if !saw_missing && not dry_run then
-    ignore (git_in_ok mr [ "worktree"; "prune" ]);
-  let br = Layout.work_branch quest in
-  let assume_merged =
-    dry_run
-    && git_in_ok mr [ "merge-base"; "--is-ancestor"; "refs/heads/" ^ br; source_tip ] in
-  let branch_deleted =
-    delete_merged_branch
-      ~exclude_paths:(if dry_run then !released_paths else [])
-      ~assume_merged ~branch:br ~target ~dry_run () in
-  (List.rev !released, List.rev !kept, branch_deleted, List.rev !warnings)
+  cleanup_records ~records ~branch:(Layout.work_branch quest) ~target ~source_tip ~dry_run
 
-(* Post-release map cleanup (map.3): release clean or missing desk for
-   map/<slug>, preserve dirty desks with W_DESK_DIRTY_KEPT, prune stale git
-   worktree registrations after missing desks, and delete the merged local
-   map/<slug> branch. Fail-safe: never aborts a completed release. *)
+(* Post-release map cleanup (map.3). *)
 let cleanup_map ~slug ~target ~source_tip ~dry_run =
-  let run_id = map_run_id slug in
   let records =
-    match load_record run_id with
+    match load_record (map_run_id slug) with
     | Some r -> [ r ]
     | None -> [] in
-  let released = ref [] and released_paths = ref [] in
-  let kept = ref [] and warnings = ref [] in
-  let saw_missing = ref false in
-  let add_warn w = if not (List.mem w !warnings) then warnings := w :: !warnings in
-  List.iter (fun r ->
-    let ap = abs_path r.r_path in
-    let state =
-      if not (Sys.file_exists ap) then Release.Desk_missing
-      else
-        try if (inspect_info r.r_path).idirty then Release.Desk_dirty else Release.Desk_clean
-        with _ -> Release.Desk_corrupt in
-    match Release.classify_desk_cleanup state with
-    | Release.Keep_desk { reason; warning } ->
-        kept := (r.r_run, r.r_path, reason) :: !kept;
-        add_warn warning
-    | Release.Release_desk ->
-        if state = Release.Desk_missing then begin
-          saw_missing := true;
-          if not dry_run then
-            (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path) with _ -> ());
-          released := r.r_run :: !released;
-          released_paths := ap :: !released_paths
-        end else if dry_run then begin
-          released := r.r_run :: !released;
-          released_paths := ap :: !released_paths
-        end else begin
-          try
-            ignore (release_record r false);
-            released := r.r_run :: !released;
-            released_paths := ap :: !released_paths
-          with _ ->
-            kept := (r.r_run, r.r_path, "cleanup_failed") :: !kept;
-            add_warn "W_DESK_CLEANUP_FAILED"
-        end) records;
-  let mr = main_root () in
-  if !saw_missing && not dry_run then
-    ignore (git_in_ok mr [ "worktree"; "prune" ]);
-  let br = Layout.map_branch slug in
-  let assume_merged =
-    dry_run
-    && git_in_ok mr [ "merge-base"; "--is-ancestor"; "refs/heads/" ^ br; source_tip ] in
-  let branch_deleted =
-    delete_merged_branch
-      ~exclude_paths:(if dry_run then !released_paths else [])
-      ~assume_merged ~branch:br ~target ~dry_run () in
-  (List.rev !released, List.rev !kept, branch_deleted, List.rev !warnings)
+  cleanup_records ~records ~branch:(Layout.map_branch slug) ~target ~source_tip ~dry_run
 
 let do_release_quest quest =
-  Store.check_slug quest;
-  let run_id = quest_run_id quest in
-  let r = match load_record run_id with
-    | Some r -> r | None -> not_found "quest worktree" quest in
+  let* () = Store.check_slug_r quest in
+  let* r =
+    match load_record (quest_run_id quest) with
+    | Some r -> Ok r
+    | None -> cli_not_found "quest worktree" quest in
   release_record r false
 
 let do_release_map slug force =
-  Store.check_slug slug;
-  let run_id = map_run_id slug in
-  let r = match load_record run_id with
-    | Some r -> r | None -> not_found "map worktree" slug in
+  let* () = Store.check_slug_r slug in
+  let* r =
+    match load_record (map_run_id slug) with
+    | Some r -> Ok r
+    | None -> cli_not_found "map worktree" slug in
   release_record r force
 
 let do_release_draft slug force =
-  Store.check_slug slug;
-  let run_id = draft_run_id slug in
-  let r = match load_record run_id with
-    | Some r -> r | None -> not_found "draft worktree" slug in
+  let* () = Store.check_slug_r slug in
+  let* r =
+    match load_record (draft_run_id slug) with
+    | Some r -> Ok r
+    | None -> cli_not_found "draft worktree" slug in
   release_record r force
 
 let worktrees_with_branches () =
@@ -706,15 +671,16 @@ let worktrees_with_branches () =
 
 let detect_target_branch = function
   | Some b ->
-      if ref_tip ("refs/heads/" ^ b) = None then not_found "branch" b
-      else Some b
+      if ref_tip ("refs/heads/" ^ b) = None then cli_not_found "branch" b
+      else Ok (Some b)
   | None ->
-      if ref_tip "refs/heads/master" <> None then Some "master"
-      else if ref_tip "refs/heads/main" <> None then Some "main"
-      else None
+      if ref_tip "refs/heads/master" <> None then Ok (Some "master")
+      else if ref_tip "refs/heads/main" <> None then Ok (Some "main")
+      else Ok None
 
 let target_status target_opt =
-  match detect_target_branch target_opt with
+  let+ detected = detect_target_branch target_opt in
+  match detected with
   | None -> (None, [], None)
   | Some target ->
       let wts =
@@ -725,102 +691,144 @@ let target_status target_opt =
              | _ -> None) in
       let dirty_wt =
         List.find_opt (fun p ->
-          try (inspect_info p).idirty with Verdict _ -> false) wts in
+          match inspect_info p with
+          | Ok i -> i.idirty
+          | Error _ -> false) wts in
       (Some target, wts, dirty_wt)
 
+let finalize_land_draft ~slug ~branch ~target ~landed_tip ~rebased ~attempts
+    ~conductor_path ~delete_branch release_res =
+  match release_res with
+  | Ok _ ->
+      let branch_deleted = delete_branch () in
+      Ok (`Assoc [("ok", `Bool true);
+                  ("draft", json_str slug);
+                  ("branch", json_str branch);
+                  ("target", json_str target);
+                  ("commit", json_str landed_tip);
+                  ("rebased", `Bool rebased);
+                  ("attempts", `Int attempts);
+                  ("landed", `Bool true);
+                  ("released", `Bool true);
+                  ("branch_deleted", `Bool branch_deleted);
+                  ("conductor_path", json_str conductor_path)])
+  | Error e ->
+      cli_error e.ce_code
+        (`Assoc [("draft", json_str slug);
+                 ("branch", json_str branch);
+                 ("target", json_str target);
+                 ("commit", json_str landed_tip);
+                 ("rebased", `Bool rebased);
+                 ("attempts", `Int attempts);
+                 ("landed", `Bool true);
+                 ("released", `Bool false);
+                 ("branch_deleted", `Bool false);
+                 ("conductor_path", json_str conductor_path);
+                 ("detail", json_str e.ce_guidance)])
+        ("Draft landed on " ^ target ^ " at " ^ landed_tip ^
+         ", but desk cleanup failed; run bp3 harness desk release --draft " ^
+         slug ^ " --force.") 1
+
 let do_land_draft slug target_opt =
-  Store.check_slug slug;
+  let* () = Store.check_slug_r slug in
   let run_id = draft_run_id slug in
-  let r = match load_record run_id with
-    | Some r -> r | None -> not_found "draft worktree" slug in
+  let* r =
+    match load_record run_id with
+    | Some r -> Ok r
+    | None -> cli_not_found "draft worktree" slug in
   let draft_path = abs_path r.r_path in
-  if not (Sys.file_exists draft_path) then
-    err Names.e_not_found (`Assoc [("draft", json_str slug); ("path", json_str r.r_path)])
-      "Recorded draft worktree is missing on disk." 2;
-  let dinfo = inspect_info r.r_path in
-  if dinfo.idirty then
-    err Names.e_dirty_tree
-      (`Assoc [("path", json_str r.r_path); ("changed_count", `Int dinfo.ichanged)])
-      "Draft worktree is dirty; commit your draft before landing." 1;
+  let* () =
+    if not (Sys.file_exists draft_path) then
+      cli_error Names.e_not_found (`Assoc [("draft", json_str slug); ("path", json_str r.r_path)])
+        "Recorded draft worktree is missing on disk." 2
+    else Ok () in
+  let* dinfo = inspect_info r.r_path in
+  let* () =
+    if dinfo.idirty then
+      cli_error Names.e_dirty_tree
+        (`Assoc [("path", json_str r.r_path); ("changed_count", `Int dinfo.ichanged)])
+        "Draft worktree is dirty; commit your draft before landing." 1
+    else Ok () in
   let branch = Layout.draft_branch slug in
-  if dinfo.idetached || dinfo.iref <> branch then
-    err Names.e_not_ready
-      (`Assoc [("draft", json_str slug); ("expected_branch", json_str branch);
-               ("actual_ref", json_str dinfo.iref)])
-      ("Draft desk is on " ^ dinfo.iref ^ ", expected " ^ branch ^ ".") 1;
+  let* () =
+    if dinfo.idetached || dinfo.iref <> branch then
+      cli_error Names.e_not_ready
+        (`Assoc [("draft", json_str slug); ("expected_branch", json_str branch);
+                 ("actual_ref", json_str dinfo.iref)])
+        ("Draft desk is on " ^ dinfo.iref ^ ", expected " ^ branch ^ ".") 1
+    else Ok () in
   let mr = main_root () in
-  let rebased = ref false in
   let max_attempts = 3 in
-  let rec try_cas attempt =
-    let (target_res, target_wts, dirty_wt) = target_status target_opt in
-    let target = match target_res with
-      | Some b -> b
-      | None -> not_found "branch" (Option.value target_opt ~default:"master") in
-    (match dirty_wt with
-     | Some dw ->
-         err Names.e_dirty_tree (`Assoc [("path", json_str dw)])
-           ("Target worktree is dirty (" ^ dw ^ "); commit or clean it before landing.") 1
-     | None -> ());
+  let rec try_cas attempt rebased =
+    let* (target_res, target_wts, dirty_wt) = target_status target_opt in
+    let* target =
+      match target_res with
+      | Some b -> Ok b
+      | None -> cli_not_found "branch" (Option.value target_opt ~default:"master") in
+    let* () =
+      match dirty_wt with
+      | Some dw ->
+          cli_error Names.e_dirty_tree (`Assoc [("path", json_str dw)])
+            ("Target worktree is dirty (" ^ dw ^ "); commit or clean it before landing.") 1
+      | None -> Ok () in
     let target_ref = "refs/heads/" ^ target in
-    let old_target = match ref_tip target_ref with
-      | Some s -> s | None -> not_found "branch" target in
+    let* old_target =
+      match ref_tip target_ref with
+      | Some s -> Ok s
+      | None -> cli_not_found "branch" target in
     let draft_ref = "refs/heads/" ^ branch in
-    let draft_tip = match ref_tip draft_ref with
-      | Some s -> s | None -> not_found "branch" branch in
+    let* draft_tip =
+      match ref_tip draft_ref with
+      | Some s -> Ok s
+      | None -> cli_not_found "branch" branch in
     let ahead_s, ahead_code = git_in mr ["rev-list"; "--count"; old_target ^ ".." ^ draft_tip] in
     let ahead = if ahead_code = 0 then Option.value (int_of_string_opt (String.trim ahead_s)) ~default:0 else 0 in
-    if ahead <= 0 then
-      err Names.e_not_ready
-        (`Assoc [("draft", json_str slug); ("target", json_str target); ("commits_ahead", `Int 0)])
-        ("Draft branch " ^ branch ^ " has no commits ahead of " ^ target ^ "; commit your draft or release it.") 1;
-    let draft_tip =
-      if is_ancestor old_target draft_tip then draft_tip
-      else begin
-        if run_status ["git"; "-C"; draft_path; "rebase"; old_target] <> 0 then begin
-          ignore (run_status ["git"; "-C"; draft_path; "rebase"; "--abort"]);
-          invalidate_ref_caches ();
-          err Names.e_merge_conflict
-            (`Assoc [("draft", json_str slug); ("branch", json_str branch); ("target", json_str target)])
-            ("Rebase of " ^ branch ^ " onto " ^ target ^ " conflicted (aborted cleanly); resolve conflicts in " ^ r.r_path ^ " and retry.") 1
-        end;
+    let* () =
+      if ahead <= 0 then
+        cli_error Names.e_not_ready
+          (`Assoc [("draft", json_str slug); ("target", json_str target); ("commits_ahead", `Int 0)])
+          ("Draft branch " ^ branch ^ " has no commits ahead of " ^ target ^ "; commit your draft or release it.") 1
+      else Ok () in
+    let* (draft_tip, rebased) =
+      if is_ancestor old_target draft_tip then Ok (draft_tip, rebased)
+      else
+        let* () =
+          if run_status ["git"; "-C"; draft_path; "rebase"; old_target] <> 0 then begin
+            ignore (run_status ["git"; "-C"; draft_path; "rebase"; "--abort"]);
+            invalidate_ref_caches ();
+            cli_error Names.e_merge_conflict
+              (`Assoc [("draft", json_str slug); ("branch", json_str branch); ("target", json_str target)])
+              ("Rebase of " ^ branch ^ " onto " ^ target ^ " conflicted (aborted cleanly); resolve conflicts in " ^ r.r_path ^ " and retry.") 1
+          end else Ok () in
         invalidate_ref_caches ();
-        rebased := true;
         match ref_tip draft_ref with
-        | Some s -> s | None -> not_found "branch" branch
-      end in
+        | Some s -> Ok (s, true)
+        | None -> cli_not_found "branch" branch in
     if move_ref ~branch:target_ref ~new_tip:draft_tip ~expect_tip:old_target then begin
       List.iter (fun wt ->
         ignore (run_status ["git"; "-C"; wt; "reset"; "--hard"; "--quiet"; "HEAD"])
       ) target_wts;
-      (target, draft_tip, attempt)
+      Ok (target, draft_tip, attempt, rebased)
     end else begin
       invalidate_ref_caches ();
       if attempt >= max_attempts then
-        err Names.e_stale_world
+        cli_error Names.e_stale_world
           (`Assoc [("draft", json_str slug); ("target", json_str target); ("attempts", `Int attempt)])
           ("Target branch " ^ target ^ " moved concurrently across " ^ string_of_int attempt ^ " CAS attempts; retry.") 1
-      else try_cas (attempt + 1)
+      else try_cas (attempt + 1) rebased
     end in
-  let (target, landed_tip, attempts) = try_cas 1 in
-  ignore (do_remove r.r_path false);
-  delete_record r.r_run;
-  let branch_deleted =
-    run_status ["git"; "-C"; mr; "update-ref"; "-d"; "refs/heads/" ^ branch; landed_tip] = 0 in
-  `Assoc [("ok", `Bool true);
-          ("draft", json_str slug);
-          ("branch", json_str branch);
-          ("target", json_str target);
-          ("commit", json_str landed_tip);
-          ("rebased", `Bool !rebased);
-          ("attempts", `Int attempts);
-          ("landed", `Bool true);
-          ("released", `Bool true);
-          ("branch_deleted", `Bool branch_deleted);
-          ("conductor_path", json_str mr)]
+  let* (target, landed_tip, attempts, rebased) = try_cas 1 false in
+  finalize_land_draft ~slug ~branch ~target ~landed_tip ~rebased ~attempts
+    ~conductor_path:mr
+    ~delete_branch:(fun () ->
+      run_status ["git"; "-C"; mr; "update-ref"; "-d"; "refs/heads/" ^ branch; landed_tip] = 0)
+    (release_record r false)
 
 let do_release run_id force =
-  let r = match load_record run_id with
-    | Some r -> r | None -> not_found "run" run_id in
+  let* r =
+    match load_record run_id with
+    | Some r -> Ok r
+    | None -> cli_not_found "run" run_id in
   release_record r force
 
 let do_exit force =
@@ -832,10 +840,10 @@ let do_exit force =
                 && String.sub cwd 0 (String.length p + 1) = p ^ "/") in
   match List.find_opt inside records with
   | None ->
-      err Names.e_not_found (`Assoc [("cwd", json_str cwd)])
+      cli_error Names.e_not_found (`Assoc [("cwd", json_str cwd)])
         "Current directory is not inside a registered worktree." 2
   | Some r ->
-      let v = release_record r force in
+      let+ v = release_record r force in
       (match v with
        | `Assoc fs ->
            `Assoc ((List.filter (fun (k, _) -> k <> "ok") fs)
@@ -848,11 +856,11 @@ let do_exit force =
    from the derived path. *)
 let build_orphan ~run_id ~quest ~node ~shown ~inspect_target =
   let live =
-    (try
-       let i = inspect_info inspect_target in
-       [("ref", json_str i.iref); ("detached", `Bool i.idetached);
-        ("dirty", `Bool i.idirty); ("changed_count", `Int i.ichanged)]
-     with Verdict _ -> [("missing", `Bool true)]) in
+    match inspect_info inspect_target with
+    | Ok i ->
+        [("ref", json_str i.iref); ("detached", `Bool i.idetached);
+         ("dirty", `Bool i.idirty); ("changed_count", `Int i.ichanged)]
+    | Error _ -> [("missing", `Bool true)] in
   Some (quest, `Assoc ([("run_id", json_str run_id); ("quest", json_str quest);
                         ("node", json_str node); ("path", json_str shown);
                         ("orphan", `Bool true); ("missing", `Bool false);
@@ -910,7 +918,7 @@ let do_list quest_filter =
           (match quest_filter with
            | Some f when f <> q -> None | _ -> Some j)
       | None -> None) wt_paths in
-  let (t_opt, _, dirty_opt) = target_status None in
+  let+ (t_opt, _, dirty_opt) = target_status None in
   `Assoc [("ok", `Bool true);
           ("worktrees", `List (List.map (fun r -> `Assoc (live_json r))
                                  shown_records @ orphans));
@@ -920,24 +928,24 @@ let do_list quest_filter =
 (* ---------- dispatch ---------- *)
 let parse_create_flags args =
   let rec loop branch commit = function
-    | [] -> (branch, commit)
+    | [] -> Ok (branch, commit)
     | "--branch" :: v :: rest ->
-        if branch <> None then usage "duplicate flag --branch";
-        loop (Some v) commit rest
+        if branch <> None then cli_usage "duplicate flag --branch"
+        else loop (Some v) commit rest
     | "--commit" :: v :: rest ->
-        if commit <> None then usage "duplicate flag --commit";
-        loop branch (Some v) rest
-    | ["--branch"] | ["--commit"] -> usage "flag needs a value"
-    | f :: _ -> usage ("unknown flag: " ^ f) in
+        if commit <> None then cli_usage "duplicate flag --commit"
+        else loop branch (Some v) rest
+    | ["--branch"] | ["--commit"] -> cli_usage "flag needs a value"
+    | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop None None args
 
 let parse_force args =
   let rec loop force = function
-    | [] -> force
+    | [] -> Ok force
     | "--force" :: rest ->
-        if force then usage "duplicate flag --force";
-        loop true rest
-    | f :: _ -> usage ("unknown flag: " ^ f) in
+        if force then cli_usage "duplicate flag --force"
+        else loop true rest
+    | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop false args
 
 (* Bookkeeping verbs address worktrees by Run ID only;
@@ -945,92 +953,92 @@ let parse_force args =
    single positional Run ID are the same handle. *)
 let parse_run_flag args =
   let rec loop run force = function
-    | [] -> (run, force)
+    | [] -> Ok (run, force)
     | "--run" :: v :: rest ->
-        if run <> None then usage "duplicate flag --run";
-        loop (Some v) force rest
+        if run <> None then cli_usage "duplicate flag --run"
+        else loop (Some v) force rest
     | "--force" :: rest ->
-        if force then usage "duplicate flag --force";
-        loop run true rest
-    | ["--run"] -> usage "--run needs a value"
+        if force then cli_usage "duplicate flag --force"
+        else loop run true rest
+    | ["--run"] -> cli_usage "--run needs a value"
     | v :: rest when String.length v < 2 || v.[0] <> '-' ->
-        if run <> None then usage "worktree verb takes one Run ID";
-        loop (Some v) force rest
-    | f :: _ -> usage ("unknown flag: " ^ f) in
+        if run <> None then cli_usage "worktree verb takes one Run ID"
+        else loop (Some v) force rest
+    | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop None false args
 
 let parse_prepare_flags args =
   let rec loop run commit path = function
-    | [] -> (run, commit, path)
+    | [] -> Ok (run, commit, path)
     | "--run" :: v :: rest ->
-        if run <> None then usage "duplicate flag --run";
-        loop (Some v) commit path rest
+        if run <> None then cli_usage "duplicate flag --run"
+        else loop (Some v) commit path rest
     | "--commit" :: v :: rest ->
-        if commit <> None then usage "duplicate flag --commit";
-        loop run (Some v) path rest
+        if commit <> None then cli_usage "duplicate flag --commit"
+        else loop run (Some v) path rest
     | "--path" :: v :: rest ->
-        if path <> None then usage "duplicate flag --path";
-        loop run commit (Some v) rest
-    | ["--run"] | ["--commit"] | ["--path"] -> usage "flag needs a value"
+        if path <> None then cli_usage "duplicate flag --path"
+        else loop run commit (Some v) rest
+    | ["--run"] | ["--commit"] | ["--path"] -> cli_usage "flag needs a value"
     | v :: rest when String.length v < 2 || v.[0] <> '-' ->
-        if run <> None then usage "worktree prepare takes one Run ID";
-        loop (Some v) commit path rest
-    | f :: _ -> usage ("unknown flag: " ^ f) in
+        if run <> None then cli_usage "worktree prepare takes one Run ID"
+        else loop (Some v) commit path rest
+    | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop None None None args
 
 let parse_quest_flag args =
   let rec loop quest = function
-    | [] -> quest
+    | [] -> Ok quest
     | "--quest" :: v :: rest ->
-        if quest <> None then usage "duplicate flag --quest";
-        loop (Some v) rest
-    | ["--quest"] -> usage "--quest needs a value"
-    | f :: _ -> usage ("unknown flag: " ^ f) in
+        if quest <> None then cli_usage "duplicate flag --quest"
+        else loop (Some v) rest
+    | ["--quest"] -> cli_usage "--quest needs a value"
+    | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop None args
 
 let parse_draft_release_flags args =
   let rec loop draft force = function
     | [] ->
         (match draft with
-         | Some s -> (s, force)
-         | None -> usage "worktree release --draft needs a slug")
+         | Some s -> Ok (s, force)
+         | None -> cli_usage "worktree release --draft needs a slug")
     | "--draft" :: v :: rest ->
-        if draft <> None then usage "duplicate flag --draft";
-        loop (Some v) force rest
-    | ["--draft"] -> usage "--draft needs a value"
+        if draft <> None then cli_usage "duplicate flag --draft"
+        else loop (Some v) force rest
+    | ["--draft"] -> cli_usage "--draft needs a value"
     | "--force" :: rest ->
-        if force then usage "duplicate flag --force";
-        loop draft true rest
-    | f :: _ -> usage ("unknown flag: " ^ f) in
+        if force then cli_usage "duplicate flag --force"
+        else loop draft true rest
+    | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop None false args
 
 let parse_draft_land_flags args =
   let rec loop draft target = function
     | [] ->
         (match draft with
-         | Some s -> (s, target)
-         | None -> usage "worktree land needs --draft <slug>")
+         | Some s -> Ok (s, target)
+         | None -> cli_usage "worktree land needs --draft <slug>")
     | "--draft" :: v :: rest ->
-        if draft <> None then usage "duplicate flag --draft";
-        loop (Some v) target rest
-    | ["--draft"] -> usage "--draft needs a value"
+        if draft <> None then cli_usage "duplicate flag --draft"
+        else loop (Some v) target rest
+    | ["--draft"] -> cli_usage "--draft needs a value"
     | "--target" :: v :: rest ->
-        if target <> None then usage "duplicate flag --target";
-        loop draft (Some v) rest
-    | ["--target"] -> usage "--target needs a value"
-    | f :: _ -> usage ("unknown flag: " ^ f) in
+        if target <> None then cli_usage "duplicate flag --target"
+        else loop draft (Some v) rest
+    | ["--target"] -> cli_usage "--target needs a value"
+    | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop None None args
 
 let parse_prune_flags args =
   let rec loop dry_run = function
-    | [] -> dry_run
+    | [] -> Ok dry_run
     | "--dry-run" :: rest ->
-        if dry_run then usage "duplicate flag --dry-run";
-        loop true rest
-    | f :: _ -> usage ("unknown flag: " ^ f) in
+        if dry_run then cli_usage "duplicate flag --dry-run"
+        else loop true rest
+    | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop false args
 
-let detect_target_branch () =
+let default_target_branch () =
   let mr = main_root () in
   if git_in_ok mr [ "rev-parse"; "--verify"; "-q"; "refs/heads/master^{commit}" ] then "master"
   else if git_in_ok mr [ "rev-parse"; "--verify"; "-q"; "refs/heads/main^{commit}" ] then "main"
@@ -1067,81 +1075,89 @@ let desk_branch_merged ~r ~target =
     && git_in_ok mr [ "merge-base"; "--is-ancestor"; br_ref; tgt_ref ]
 
 let is_real_dir p =
-  try (Unix.lstat p).Unix.st_kind = Unix.S_DIR with _ -> false
+  try (Unix.lstat p).Unix.st_kind = Unix.S_DIR with Unix.Unix_error _ -> false
 
 (* Bottom-up empty directory prune; never follows symlinks and never deletes
    non-empty directories. Returns pruned paths in removal order. *)
 let prune_empty_subtree ~dry_run ~remove_root dir =
-  let pruned = ref [] in
-  let rec visit is_root p =
-    if not (is_real_dir p) then false
+  let rec visit is_root p acc =
+    if not (is_real_dir p) then (false, acc)
     else
-      let entries = try Array.to_list (Sys.readdir p) with _ -> [ "err" ] in
-      let all_gone =
-        List.fold_left (fun acc name ->
+      let entries = try Array.to_list (Sys.readdir p) with Sys_error _ -> [ "err" ] in
+      let (all_gone, acc) =
+        List.fold_left (fun (all_ok, acc) name ->
           let child = Filename.concat p name in
           if is_real_dir child then
-            let gone = visit false child in
-            acc && gone
-          else false) true entries in
-      if all_gone && (not is_root || remove_root) then begin
+            let (gone, acc') = visit false child acc in
+            (all_ok && gone, acc')
+          else (false, acc)) (true, acc) entries in
+      if all_gone && (not is_root || remove_root) then
         let removed =
           if dry_run then true
           else (try Unix.rmdir p; true with Unix.Unix_error _ -> false) in
-        if removed then pruned := p :: !pruned;
-        removed
-      end else false in
-  ignore (visit true dir);
-  List.rev !pruned
+        (removed, if removed then p :: acc else acc)
+      else (false, acc) in
+  let (_, pruned) = visit true dir [] in
+  List.rev pruned
+
+type prune_acc = {
+  p_released : string list;
+  p_released_paths : string list;
+  p_kept : (string * string * string) list;
+  p_cand_branches : string list;
+}
+
+let add_work_branch b acc =
+  if b <> "" && String.starts_with ~prefix:(Layout.work_branch_kind ^ "/") b
+     && not (List.mem b acc) then b :: acc
+  else acc
 
 let do_prune ~dry_run =
   let mr = main_root () in
-  let target = detect_target_branch () in
+  let target = default_target_branch () in
   let records = load_records () in
-  let released = ref [] and released_paths = ref [] in
-  let kept = ref [] and cand_branches = ref [] in
-  let add_br b =
-    if b <> "" && String.starts_with ~prefix:(Layout.work_branch_kind ^ "/") b
-       && not (List.mem b !cand_branches) then
-      cand_branches := b :: !cand_branches in
-  List.iter (fun r ->
-    let ap = abs_path r.r_path in
-    let mark_released () =
-      released := r.r_run :: !released;
-      released_paths := ap :: !released_paths;
-      if r.r_quest <> "" then add_br (Layout.work_branch r.r_quest);
-      if not r.r_detached then add_br r.r_ref in
-    if not (Sys.file_exists ap) then begin
-      if not dry_run then
-        (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path) with _ -> ());
-      mark_released ()
-    end else begin
-      let state =
-        try if (inspect_info r.r_path).idirty then `Dirty else `Clean
-        with _ -> `Corrupt in
-      match state with
-      | `Dirty -> kept := (r.r_run, r.r_path, "dirty") :: !kept
-      | `Corrupt -> kept := (r.r_run, r.r_path, "cleanup_failed") :: !kept
-      | `Clean ->
-          if quest_is_terminal ~quest:r.r_quest ~target || desk_branch_merged ~r ~target then begin
-            if dry_run then mark_released ()
-            else begin
-              try
-                ignore (release_record r false);
-                mark_released ()
-              with _ ->
-                kept := (r.r_run, r.r_path, "cleanup_failed") :: !kept
-            end
-          end else
-            kept := (r.r_run, r.r_path, "active") :: !kept
-    end) records;
+  let mark_released acc r ap =
+    let cands =
+      acc.p_cand_branches
+      |> (fun bs -> if r.r_quest <> "" then add_work_branch (Layout.work_branch r.r_quest) bs else bs)
+      |> (fun bs -> if not r.r_detached then add_work_branch r.r_ref bs else bs) in
+    { acc with
+      p_released = r.r_run :: acc.p_released;
+      p_released_paths = ap :: acc.p_released_paths;
+      p_cand_branches = cands } in
+  let init = { p_released = []; p_released_paths = []; p_kept = []; p_cand_branches = [] } in
+  let acc =
+    List.fold_left (fun acc r ->
+      let ap = abs_path r.r_path in
+      if not (Sys.file_exists ap) then begin
+        if not dry_run then
+          (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path)
+           with Sys_error _ | Unix.Unix_error _ -> ());
+        mark_released acc r ap
+      end else
+        match inspect_info r.r_path with
+        | Error _ ->
+            { acc with p_kept = (r.r_run, r.r_path, "cleanup_failed") :: acc.p_kept }
+        | Ok i when i.idirty ->
+            { acc with p_kept = (r.r_run, r.r_path, "dirty") :: acc.p_kept }
+        | Ok _ ->
+            if quest_is_terminal ~quest:r.r_quest ~target || desk_branch_merged ~r ~target then
+              if dry_run then mark_released acc r ap
+              else
+                match release_record r false with
+                | Ok _ -> mark_released acc r ap
+                | Error _ ->
+                    { acc with p_kept = (r.r_run, r.r_path, "cleanup_failed") :: acc.p_kept }
+            else
+              { acc with p_kept = (r.r_run, r.r_path, "active") :: acc.p_kept })
+      init records in
   if not dry_run then
     ignore (git_in_ok mr [ "worktree"; "prune" ]);
   let deleted_branches =
-    List.sort_uniq String.compare !cand_branches
+    List.sort_uniq String.compare acc.p_cand_branches
     |> List.filter (fun br ->
          delete_merged_branch
-           ~exclude_paths:(if dry_run then !released_paths else [])
+           ~exclude_paths:(if dry_run then acc.p_released_paths else [])
            ~branch:br ~target ~dry_run ()) in
   let repo_dir = repo_desks_dir () in
   let central_pruned =
@@ -1156,7 +1172,7 @@ let do_prune ~dry_run =
         [ "worktrees"; "desks" ] in
     let root_pruned =
       if is_real_dir legacy_bp3 then
-        let entries = try Array.to_list (Sys.readdir legacy_bp3) with _ -> [ "err" ] in
+        let entries = try Array.to_list (Sys.readdir legacy_bp3) with Sys_error _ -> [ "err" ] in
         let remaining =
           List.filter (fun e ->
             let full = Filename.concat legacy_bp3 e in
@@ -1171,89 +1187,110 @@ let do_prune ~dry_run =
   let kept_json (run_id, path, reason) =
     `Assoc [ ("run_id", json_str run_id); ("path", json_str path);
              ("reason", json_str reason) ] in
-  `Assoc [
+  Ok (`Assoc [
     ("ok", `Bool true);
     ("dry_run", `Bool dry_run);
-    ("released", `List (List.map json_str (List.rev !released)));
-    ("kept", `List (List.map kept_json (List.rev !kept)));
+    ("released", `List (List.map json_str (List.rev acc.p_released)));
+    ("kept", `List (List.map kept_json (List.rev acc.p_kept)));
     ("deleted_branches", `List (List.map json_str deleted_branches));
     ("pruned_dirs", `List (List.map json_str (central_pruned @ legacy_pruned)));
-  ]
+  ])
 
 let parse_opt_base_flag ~label args =
   let rec loop base = function
-    | [] -> base
+    | [] -> Ok base
     | "--base" :: b :: rest ->
-        if base <> None then usage ("duplicate --base in worktree " ^ label);
-        loop (Some b) rest
-    | [ "--base" ] -> usage "--base needs a ref value"
-    | other :: _ -> usage ("unexpected argument in worktree " ^ label ^ ": " ^ other) in
+        if base <> None then cli_usage ("duplicate --base in worktree " ^ label)
+        else loop (Some b) rest
+    | [ "--base" ] -> cli_usage "--base needs a ref value"
+    | other :: _ -> cli_usage ("unexpected argument in worktree " ^ label ^ ": " ^ other) in
   loop None args
 
 let parse_map_release_flags args =
   let rec loop slug force = function
     | [] ->
-        (match slug with Some s -> (s, force) | None -> usage "worktree release --map needs one slug")
+        (match slug with
+         | Some s -> Ok (s, force)
+         | None -> cli_usage "worktree release --map needs one slug")
     | "--map" :: s :: rest ->
-        if slug <> None then usage "duplicate --map";
-        loop (Some s) force rest
-    | [ "--map" ] -> usage "--map needs one slug"
+        if slug <> None then cli_usage "duplicate --map"
+        else loop (Some s) force rest
+    | [ "--map" ] -> cli_usage "--map needs one slug"
     | "--force" :: rest ->
-        if force then usage "duplicate --force";
-        loop slug true rest
-    | other :: _ -> usage ("unexpected argument in worktree release --map: " ^ other) in
+        if force then cli_usage "duplicate --force"
+        else loop slug true rest
+    | other :: _ -> cli_usage ("unexpected argument in worktree release --map: " ^ other) in
   loop None false args
 
-let run = function
+let run_result = function
   | "prepare" :: "--quest" :: quest :: rest ->
-      let base = parse_opt_base_flag ~label:"prepare --quest" rest in
+      let* base = parse_opt_base_flag ~label:"prepare --quest" rest in
       do_prepare_quest ?base quest
-  | "prepare" :: "--quest" :: [] -> usage "worktree prepare --quest needs one quest slug"
+  | "prepare" :: "--quest" :: [] -> cli_usage "worktree prepare --quest needs one quest slug"
   | "prepare" :: "--map" :: slug :: rest ->
-      let base = parse_opt_base_flag ~label:"prepare --map" rest in
+      let* base = parse_opt_base_flag ~label:"prepare --map" rest in
       do_prepare_map ?base slug
-  | "prepare" :: "--map" :: [] -> usage "worktree prepare --map needs one map slug"
+  | "prepare" :: "--map" :: [] -> cli_usage "worktree prepare --map needs one map slug"
   | "prepare" :: "--draft" :: [slug] -> do_prepare_draft slug
-  | "prepare" :: "--draft" :: _ -> usage "worktree prepare --draft needs one slug"
+  | "prepare" :: "--draft" :: _ -> cli_usage "worktree prepare --draft needs one slug"
   | "release" :: "--quest" :: [quest] -> do_release_quest quest
   | "release" :: rest when List.mem "--map" rest ->
-      let (slug, force) = parse_map_release_flags rest in
+      let* (slug, force) = parse_map_release_flags rest in
       do_release_map slug force
   | "release" :: rest when List.mem "--draft" rest ->
-      let (slug, force) = parse_draft_release_flags rest in
+      let* (slug, force) = parse_draft_release_flags rest in
       do_release_draft slug force
   | "land" :: rest ->
-      let (slug, target) = parse_draft_land_flags rest in
+      let* (slug, target) = parse_draft_land_flags rest in
       do_land_draft slug target
   | "prepare" :: quest :: node :: rest ->
-      let (run_id, commit, path) = parse_prepare_flags rest in
-      let run_id = (match run_id with
-        | Some r -> r | None -> usage "worktree prepare needs --run <run-id>") in
+      let* (run_id, commit, path) = parse_prepare_flags rest in
+      let* run_id =
+        match run_id with
+        | Some r -> Ok r
+        | None -> cli_usage "worktree prepare needs --run <run-id>" in
       do_prepare quest node run_id commit path
-  | "prepare" :: _ -> usage "worktree prepare needs <quest> <node> --run <run-id>"
+  | "prepare" :: _ -> cli_usage "worktree prepare needs <quest> <node> --run <run-id>"
   | "check" :: rest ->
-      let (run_id, _) = parse_run_flag rest in
-      let run_id = (match run_id with
-        | Some r -> r | None -> usage "worktree check needs --run <run-id>") in
+      let* (run_id, _) = parse_run_flag rest in
+      let* run_id =
+        match run_id with
+        | Some r -> Ok r
+        | None -> cli_usage "worktree check needs --run <run-id>" in
       do_check run_id
   | "release" :: rest ->
-      let (run_id, force) = parse_run_flag rest in
-      let run_id = (match run_id with
-        | Some r -> r | None -> usage "worktree release needs --run <run-id>") in
+      let* (run_id, force) = parse_run_flag rest in
+      let* run_id =
+        match run_id with
+        | Some r -> Ok r
+        | None -> cli_usage "worktree release needs --run <run-id>" in
       do_release run_id force
-  | "exit" :: rest -> do_exit (parse_force rest)
-  | "list" :: rest -> do_list (parse_quest_flag rest)
-  | v :: rest when v = Names.verb_prune -> do_prune ~dry_run:(parse_prune_flags rest)
+  | "exit" :: rest ->
+      let* force = parse_force rest in
+      do_exit force
+  | "list" :: rest ->
+      let* quest_filter = parse_quest_flag rest in
+      do_list quest_filter
+  | v :: rest when v = Names.verb_prune ->
+      let* dry_run = parse_prune_flags rest in
+      do_prune ~dry_run
   | "derive" :: [quest; node; run_id] ->
-      `Assoc [("ok", `Bool true); ("path", json_str (derive_path quest node run_id))]
-  | "derive" :: _ -> usage "worktree derive needs <quest> <node> <run-id>"
+      let+ p = derive_path quest node run_id in
+      `Assoc [("ok", `Bool true); ("path", json_str p)]
+  | "derive" :: _ -> cli_usage "worktree derive needs <quest> <node> <run-id>"
   | "create" :: path :: rest ->
-      let (branch, commit) = parse_create_flags rest in
+      let* (branch, commit) = parse_create_flags rest in
       do_create path branch commit
-  | ["create"] -> usage "worktree create needs a path and --branch or --commit"
-  | "inspect" :: [path] -> inspect_json (inspect_info path)
-  | "inspect" :: _ -> usage "worktree inspect needs exactly one path"
-  | "remove" :: path :: rest -> do_remove path (parse_force rest)
-  | ["remove"] -> usage "worktree remove needs a path"
-  | verb :: _ -> usage ("unknown worktree verb: " ^ verb)
-  | [] -> usage "worktree needs a verb: derive, create, inspect, remove, prepare, check, exit, release, land, list, or prune"
+  | ["create"] -> cli_usage "worktree create needs a path and --branch or --commit"
+  | "inspect" :: [path] ->
+      let+ info = inspect_info path in
+      inspect_json info
+  | "inspect" :: _ -> cli_usage "worktree inspect needs exactly one path"
+  | "remove" :: path :: rest ->
+      let* force = parse_force rest in
+      do_remove path force
+  | ["remove"] -> cli_usage "worktree remove needs a path"
+  | verb :: _ -> cli_usage ("unknown worktree verb: " ^ verb)
+  | [] -> cli_usage "worktree needs a verb: derive, create, inspect, remove, prepare, check, exit, release, land, list, or prune"
+
+let run args = unwrap_cli_result (run_result args)

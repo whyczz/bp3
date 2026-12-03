@@ -9,7 +9,7 @@ Use when routed from `/induct-yolo <quest>` or invoked directly (`/induct-quest-
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
-`/induct-quest-yolo <quest>` means `/induct-quest <quest>` under the no-human rails below. Follow the `induct-quest` skill (`skills/induct-quest/SKILL.md`) procedure and rules as written there: author here, verify with `make check-full` before handoff, grade each commit with a fresh grader in the background from the brief bp3 renders, scrape `metrics.jsonl` samples and move no edge, cast at the cast boundary, re-read. This file carries no step procedure of its own, so the two cannot drift; it adds only the rails that make the loop safe with no human in the room.
+`/induct-quest-yolo <quest>` means `/induct-quest <quest>` under the no-human rails below. Follow the `induct-quest` skill (`skills/induct-quest/SKILL.md`) procedure and rules as written there: author here, verify with `make check-full` before handoff, read `repo_config.grade.roles` (`backpack.json#grade.roles`) via `bp3 config`, fan out parallel specialist graders (`bp3 q <quest> n <node> brief --role correctness|craft|red-chair --desk <grade desk path>`) verbatim in the background, collapse all role verdicts into one aggregated `e grade --rule-ids` edge at the cast boundary, scrape `metrics.jsonl` samples and move no edge, re-read. This file carries no step procedure of its own, so the two cannot drift; it adds only the rails that make the loop safe with no human in the room.
 
 ## No-human rails
 

@@ -706,7 +706,7 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'bp3 q <quest> scratchpad read --active --format md' "$ic"
   assert grep -qF 'cold-grader briefs' "$ic"
   assert grep -qF 'never committed' "$ic"
-  assert grep -qE '^  - `standard` nodes -> `Model: "flash"`$' "$ic"
+  assert grep -qE '^  - `standard` nodes -> `Model: "flash"`' "$ic"
   assert grep -qF 'bp3 q <quest> scratchpad add' "$iy"
   assert grep -qF 'bp3 q <quest> scratchpad read --active --format md' "$iy"
   assert grep -qF 'never enters cold-grader briefs' "$iy"
@@ -853,5 +853,40 @@ for dir in "${dev_dirs[@]}"; do
   assert test -z "$(grep -rnE "$legacy_pat" "$dir/using-bp3/SKILL.md" || true)"
 done
 assert test -z "$(grep -nE "$legacy_pat" "$repo/AGENTS.md" "$repo/CLAUDE.md" "$repo/docs/icebox/README.md" || true)"
+
+# craft-chapter-and-specialist-graders skills.1: design-first chapters.craft ordering in
+# /quest and /red-ink, configurable grade.roles parallel specialist fan-out in /induct-quest
+# and /induct-quest-yolo, and brief --role across using-bp3 + AGENTS.md/CLAUDE.md.
+for dir in "${core_dirs[@]}"; do
+  qf="$dir/quest/SKILL.md" ri="$dir/red-ink/SKILL.md"
+  iq="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md"
+  assert grep -qF 'context.json#chapters.craft' "$qf"
+  assert grep -qF 'Inputs & Outputs and BEFORE Data -> State -> Functions -> Layout -> Names -> Concepts -> Plan' "$qf"
+  assert grep -qF 'repo_config.grade.roles' "$qf"
+  assert grep -qF 'context.json#chapters.craft' "$ri"
+  assert grep -qF 'Design-first craft gate' "$ri"
+  assert grep -qF 'Internals: data -> state -> functions -> layout -> names -> concepts -> Plan (nodes)' "$ri"
+  assert grep -qF 'repo_config.grade.roles' "$iq"
+  assert grep -qF 'backpack.json#grade.roles' "$iq"
+  assert grep -qF 'brief --role <role> --desk <grade desk path>' "$iq"
+  assert grep -qF '`correctness` | `craft` | `red-chair`' "$iq"
+  assert grep -qF 'Parallel specialist fan-out' "$iq"
+  assert grep -qF 'Single aggregated cast' "$iq"
+  assert grep -qF 'context.json#chapters.craft' "$iq"
+  assert grep -qF 'repo_config.grade.roles' "$iy"
+  assert grep -qF 'backpack.json#grade.roles' "$iy"
+  assert grep -qF -- '--role correctness|craft|red-chair' "$iy"
+  assert grep -qF 'one aggregated `e grade --rule-ids`' "$iy"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'context.json#chapters.craft' "$ub"
+  assert grep -qF 'backpack.json#grade.roles' "$ub"
+  assert grep -qF -- '--role correctness|craft|red-chair' "$ub"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert grep -qF 'chapters: { terms, rules, grading, craft, claims }' "$repo/AGENTS.md"
+assert grep -qF 'grade.roles' "$repo/AGENTS.md"
+assert grep -qF -- 'brief [--role correctness|craft|red-chair]' "$repo/AGENTS.md"
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"

@@ -493,4 +493,41 @@ v5=$(q q5 metrics r)
 expect "agy grade run, model, tool_errors, turns" "agy:conv-grade gemini-4-neon-medium 1 2" "$(jq -r '.nodes.aa.cycles."1".grade | "\(.run) \(.model) \(.tool_errors) \(.turns)"' <<< "$v5")"
 expect "agy author run, model, turns" "agy:conv-auth gemini-4-neon-medium 1" "$(jq -r '.nodes.aa.cycles."1".author | "\(.run) \(.model) \(.turns)"' <<< "$v5")"
 
+# --- roles.1: parallel specialist graders (correctness + craft + red-chair) aggregate cleanly without ambiguity; same-role collision still marks ambiguous ---
+agy6="$work/agy6"
+q c q6 >/dev/null
+q q6 c mr >/dev/null
+q q6 c mrdup >/dev/null
+sha6=$(new_commit q6 mr)
+q q6 u mr handoff --commit "$sha6" --reason work >/dev/null
+sec6=$(date -u +%Y-%m-%dT%H:%M:%S)
+mkdir -p "$agy6/c-corr/.system_generated/logs" "$agy6/c-craft/.system_generated/logs" "$agy6/c-rc/.system_generated/logs"
+{
+  printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade mr [correctness] at %s in quest q6, cycle 1."}\n' "$sec6" "${sha6:0:7}"
+  printf '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.400Z","model":"gemini-4-neon-medium","input_tokens":500,"cache_read_tokens":100,"output_tokens":30,"tool_calls":[]}\n' "$sec6"
+} > "$agy6/c-corr/.system_generated/logs/transcript.jsonl"
+{
+  printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade mr [craft] at %s in quest q6, cycle 1."}\n' "$sec6" "${sha6:0:7}"
+  printf '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.800Z","model":"gemini-4-neon-high","input_tokens":700,"cache_read_tokens":200,"output_tokens":40,"tool_calls":[]}\n' "$sec6"
+} > "$agy6/c-craft/.system_generated/logs/transcript.jsonl"
+{
+  printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade mr [red-chair] at %s in quest q6, cycle 1."}\n' "$sec6" "${sha6:0:7}"
+  printf '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.200Z","model":"gemini-4-neon-high","input_tokens":300,"cache_read_tokens":50,"output_tokens":20,"tool_calls":[]}\n' "$sec6"
+} > "$agy6/c-rc/.system_generated/logs/transcript.jsonl"
+q q6 u mr grade --verdict ship --verify-verdict pass --rule-ids craft.railway,red-chair.edge --reason ok >/dev/null
+# Same-role collision (two [craft] transcripts) -> ambiguous: 1
+sha6b=$(new_commit q6 mrdup)
+q q6 u mrdup handoff --commit "$sha6b" --reason work >/dev/null
+sec6b=$(date -u +%Y-%m-%dT%H:%M:%S)
+mkdir -p "$agy6/c-dup1/.system_generated/logs" "$agy6/c-dup2/.system_generated/logs"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade mrdup [craft] at %s in quest q6, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.200Z","model":"gemini-4-neon-medium","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec6b" "${sha6b:0:7}" "$sec6b" > "$agy6/c-dup1/.system_generated/logs/transcript.jsonl"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade mrdup [craft] at %s in quest q6, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.200Z","model":"gemini-4-neon-medium","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec6b" "${sha6b:0:7}" "$sec6b" > "$agy6/c-dup2/.system_generated/logs/transcript.jsonl"
+q q6 u mrdup grade --verdict ship --verify-verdict pass --reason ok >/dev/null
+rc6=0; out6=$(q q6 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy6") || rc6=$?
+expect "multi-role scrape ok" 0 "$rc6"
+expect "multi-role mr zero ambiguity" "1 0" "$(jq -r '.nodes.mr | "\(.self_checked) \(.ambiguous)"' <<< "$out6")"
+expect "same-role mrdup ambiguous" "0 1" "$(jq -r '.nodes.mrdup | "\(.self_checked) \(.ambiguous)"' <<< "$out6")"
+v6=$(q q6 metrics r)
+expect "multi-role tokens summed and wall max" "1500 90 350 0.8 3" "$(jq -r '.nodes.mr.cycles."1".grade | "\(.tokens_in) \(.tokens_out) \(.tokens_cache_read) \(.wall_s) \(.turns)"' <<< "$v6")"
+
 echo "metrics tests: ok ($n assertions)"

@@ -697,6 +697,161 @@ let case_claude_clock_skew_post_handoff_user_turn_does_not_leak _ =
   assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
     [] (List.map fst (List.hd ws).w_user_steps)
 
+let mk_agy_grader ~conv_id ~prompt ~first_ts ~last_ts ?(tokens_in = 100) ?(tokens_out = 20)
+    ?(cache_read = 10) ?(cache_write = 5) ?(tool_calls = 1) ?(tool_err = false)
+    ?(tool_span = (0., 1.)) ?(model = "gemini-4-flash") ?(bad_usage = 0) () =
+  let msg : Agy_tx.msg = {
+    m_step = 1; m_ts = last_ts; m_model = model;
+    m_usage = { Tx.input = tokens_in; output = tokens_out;
+                cache_read; cache_write };
+    m_has_tools = tool_calls > 0;
+  } in
+  let calls =
+    List.init tool_calls (fun i ->
+      { Agy_tx.c_step = i + 2; c_ts = last_ts; c_name = "read_file"; c_cmd = "" }) in
+  let results = if tool_err then [ (2, "err", true) ] else [] in
+  let tool_events =
+    if tool_err then
+      [ { Tx.te_name = "read_file"; te_cmd_head = ""; te_error = true;
+          te_start = fst tool_span; te_end = snd tool_span; te_step = 2; te_turn = 1 } ]
+    else [] in
+  let tx : Agy_tx.tx = {
+    conv_id; first_prompt = prompt; first_ts; last_ts;
+    msgs = [ msg ]; calls; results;
+    tool_spans = [ tool_span ]; tool_events; s_user_steps = []; marks = [];
+    bad_at = []; skipped_lines = 0; bad_usage;
+  } in
+  Metrics_io.Agy ("/tmp/" ^ conv_id ^ ".jsonl", tx)
+
+let case_extract_grade_role_and_claimants_by_role _ =
+  let sha = "abcdef1234567890abcdef1234567890abcdef12" in
+  let sp : Metrics.grade_span = {
+    g_cycle = 1; g_commit = sha; handed_at = at "10:00:00"; graded_at = at "10:05:00";
+  } in
+  assert_equal (Some "correctness") (Tx.extract_grade_role "Grade n1 [correctness] at abcdef1 (full SHA ...)\nbody");
+  assert_equal (Some "craft") (Tx.extract_grade_role "Grade n1 [craft] at abcdef1 (full SHA ...)\nbody");
+  assert_equal (Some "red-chair") (Tx.extract_grade_role "Grade n1 [red-chair] at abcdef1 (full SHA ...)\nbody");
+  assert_equal None (Tx.extract_grade_role "Grade n1 at abcdef1 (full SHA ...)\nbody mentions [craft] at abcdef1");
+  let g_corr = mk_agy_grader ~conv_id:"c1" ~prompt:"Grade n1 [correctness] at abcdef1 in quest q1, cycle 1."
+                 ~first_ts:(at "10:00:10") ~last_ts:(at "10:02:00") () in
+  let g_craft = mk_agy_grader ~conv_id:"c2" ~prompt:"Grade n1 [craft] at abcdef1 in quest q1, cycle 1."
+                  ~first_ts:(at "10:00:12") ~last_ts:(at "10:01:30") () in
+  let g_rc = mk_agy_grader ~conv_id:"c3" ~prompt:"Grade n1 [red-chair] at abcdef1 in quest q1, cycle 1."
+               ~first_ts:(at "10:00:15") ~last_ts:(at "10:01:40") () in
+  let g_body_mention = mk_agy_grader ~conv_id:"c_noise" ~prompt:"Not a join line\nmentions n1 and abcdef1"
+                         ~first_ts:(at "10:00:20") ~last_ts:(at "10:01:00") () in
+  (* Line-1 join_line preference drops body-only mention across parallel roles *)
+  let by_role = Metrics_io.claimants_by_role [ g_corr; g_craft; g_rc; g_body_mention ] ~node:"n1" sp in
+  assert_equal [ ("correctness", 1); ("craft", 1); ("red-chair", 1) ]
+    (List.map (fun (r, gs) -> (r, List.length gs)) by_role);
+  (* Legacy untagged joins as correctness; two craft claimants trigger same-role grouping (>1) *)
+  let g_legacy = mk_agy_grader ~conv_id:"c_leg" ~prompt:"Grade n1 at abcdef1 in quest q1, cycle 1."
+                   ~first_ts:(at "10:00:10") ~last_ts:(at "10:01:00") () in
+  let g_craft2 = mk_agy_grader ~conv_id:"c2b" ~prompt:"Grade n1 [craft] at abcdef1 in quest q1, cycle 1."
+                   ~first_ts:(at "10:00:14") ~last_ts:(at "10:01:50") () in
+  let by_role2 = Metrics_io.claimants_by_role [ g_legacy; g_craft; g_craft2 ] ~node:"n1" sp in
+  assert_equal [ ("correctness", 1); ("craft", 2) ]
+    (List.map (fun (r, gs) -> (r, List.length gs)) by_role2)
+
+let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
+  let mk_vr ~role ~run ~at_ts ~model ~wall_s ~tool_s ~ctx ~tin ~tout ~cr ~cw ~calls ~errs ~turns : Metrics_io.verified_role =
+    let cost : Tx.cost = {
+      wall_s; tool_calls = calls; context_end = ctx;
+      tokens_in = tin; tokens_out = tout; tokens_cache_read = cr; tokens_cache_write = cw;
+      model; tool_s; tool_errors = errs; turns;
+    } in
+    let tr : Tx.joined_trace = {
+      jt_node = "n1"; jt_cycle = 1; jt_role = "grade"; jt_path = ""; jt_run = run;
+      jt_context_end = ctx; jt_turns = turns; jt_tool_errors = errs; jt_events = []; jt_user_steps = [];
+    } in
+    { vr_role = role; vr_cost = cost; vr_run = run; vr_at = at_ts; vr_prompt = "";
+      vr_trace = tr; vr_kind = `Self_checked; vr_skipped_lines = 0 } in
+  let v_craft = mk_vr ~role:"craft" ~run:"agy:craft" ~at_ts:(at "10:02:00") ~model:"gemini-4-pro"
+                  ~wall_s:40. ~tool_s:12. ~ctx:8000 ~tin:200 ~tout:50 ~cr:30 ~cw:10 ~calls:3 ~errs:1 ~turns:2 in
+  let v_corr = mk_vr ~role:"correctness" ~run:"agy:corr" ~at_ts:(at "10:03:00") ~model:"gemini-4-flash"
+                 ~wall_s:90. ~tool_s:25. ~ctx:5000 ~tin:300 ~tout:40 ~cr:20 ~cw:5 ~calls:4 ~errs:0 ~turns:3 in
+  let v_rc = mk_vr ~role:"red-chair" ~run:"agy:rc" ~at_ts:(at "10:02:30") ~model:"gemini-4-pro"
+               ~wall_s:55. ~tool_s:18. ~ctx:12000 ~tin:250 ~tout:60 ~cr:40 ~cw:15 ~calls:2 ~errs:2 ~turns:4 in
+  (* correctness is chosen as primary even when listed second *)
+  let (cost, run, latest_at) = Metrics_io.aggregate_role_costs v_craft [ v_corr; v_rc ] in
+  assert_equal "agy:corr" run;
+  assert_equal "gemini-4-flash" cost.model;
+  assert_equal (at "10:03:00") latest_at;
+  assert_equal 90. cost.wall_s;
+  assert_equal 25. cost.tool_s;
+  assert_equal 12000 cost.context_end;
+  assert_equal 750 cost.tokens_in;
+  assert_equal 150 cost.tokens_out;
+  assert_equal 90 cost.tokens_cache_read;
+  assert_equal 30 cost.tokens_cache_write;
+  assert_equal 9 cost.tool_calls;
+  assert_equal 3 cost.tool_errors;
+  assert_equal 9 cost.turns;
+  (* When correctness is absent, primary falls back to first *)
+  let (cost2, run2, _) = Metrics_io.aggregate_role_costs v_craft [ v_rc ] in
+  assert_equal "agy:craft" run2;
+  assert_equal "gemini-4-pro" cost2.model;
+  assert_equal 55. cost2.wall_s;
+  assert_equal 12000 cost2.context_end
+
+let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
+  let sha = "abcdef1234567890abcdef1234567890abcdef12" in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = "" } in
+  let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
+  let bi : Brief.inputs = {
+    quest = "q1"; node = "n1"; cycle = 1; commit = sha;
+    quest_json = None; context_json = None; docs = [];
+    prev = None; others = []; gate = Some "make check-full";
+    lifecycle = None; lifecycle_note = None; blast_radius = None;
+  } in
+  let p_corr = Brief.render ~role:Backpack.Correctness bi in
+  let p_craft = Brief.render ~role:Backpack.Craft bi in
+  let p_rc = Brief.render ~role:Backpack.Red_chair bi in
+  let g_corr = mk_agy_grader ~conv_id:"c1" ~prompt:p_corr ~first_ts:(at "10:00:10") ~last_ts:(at "10:01:40")
+                 ~tokens_in:300 ~tokens_out:30 ~tool_calls:2 ~tool_span:(10., 30.) () in
+  let g_craft = mk_agy_grader ~conv_id:"c2" ~prompt:p_craft ~first_ts:(at "10:00:12") ~last_ts:(at "10:01:00")
+                  ~tokens_in:200 ~tokens_out:40 ~tool_calls:3 ~tool_span:(12., 20.) () in
+  let g_rc = mk_agy_grader ~conv_id:"c3" ~prompt:p_rc ~first_ts:(at "10:00:15") ~last_ts:(at "10:01:20")
+               ~tokens_in:100 ~tokens_out:50 ~tool_calls:1 ~tool_err:true ~tool_span:(15., 25.) () in
+  let samples, traces, t =
+    Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft; g_rc ]) in
+  assert_equal 1 t.grades;
+  assert_equal 1 t.self_checked;
+  assert_equal 0 t.ambiguous;
+  assert_equal 0 t.mismatched;
+  assert_equal 3 t.brief_verbatim;
+  assert_equal 0 t.brief_edited;
+  assert_equal 3 (List.length traces);
+  let metric_val m = (List.find (fun (s : Metrics.sample) -> s.metric = m) samples).value in
+  assert_equal 600. (metric_val "grade.tokens_in");
+  assert_equal 120. (metric_val "grade.tokens_out");
+  assert_equal 90. (metric_val "grade.wall_s");
+  assert_equal 6. (metric_val "grade.tool_calls");
+  assert_equal 1. (metric_val "grade.tool_errors");
+  (* Single role bad_usage -> whole span mismatched *)
+  let g_bad = mk_agy_grader ~conv_id:"c_bad" ~prompt:p_craft ~first_ts:(at "10:00:12") ~last_ts:(at "10:01:00") ~bad_usage:1 () in
+  let _, _, t_mis =
+    Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_bad ]) in
+  assert_equal 1 t_mis.mismatched;
+  assert_equal 0 t_mis.self_checked;
+  (* Duplicate same-role claimant -> ambiguous *)
+  let g_craft_dup = mk_agy_grader ~conv_id:"c2_dup" ~prompt:p_craft ~first_ts:(at "10:00:16") ~last_ts:(at "10:01:10") () in
+  let _, _, t_amb =
+    Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft; g_craft_dup ]) in
+  assert_equal 1 t_amb.ambiguous;
+  (* Mixed harness: unchecked Claude + self_checked Agy -> unchecked; edited brief counted *)
+  let claude_tx = Claude_tx.parse (String.concat "\n" [
+      jl [ ("type", `String "user"); ("timestamp", `String (at "10:00:10"));
+           ("message", `Assoc [ ("role", `String "user"); ("content", `String (p_corr ^ "\nEXTRA EDIT")) ]) ];
+      a_line ~id:"m1" ~stop:"end_turn" "10:01:00" ]) in
+  let g_claude = Metrics_io.Claude ("/tmp/nonexistent-claude.jsonl", claude_tx) in
+  let _, _, t_mix =
+    Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_claude; g_craft ]) in
+  assert_equal 1 t_mix.unchecked;
+  assert_equal 0 t_mix.self_checked;
+  assert_equal 1 t_mix.brief_verbatim;
+  assert_equal 1 t_mix.brief_edited
+
 let () =
   run_test_tt_main
     ("metrics" >::: [
@@ -736,5 +891,8 @@ let () =
        "case_author_pass_writes_the_window_times" >:: case_author_pass_writes_the_window_times;
        "case_claude_session_tracks_human_user_steps_and_drops_kickoff" >:: case_claude_session_tracks_human_user_steps_and_drops_kickoff;
        "case_claude_clock_skew_post_handoff_user_turn_does_not_leak" >:: case_claude_clock_skew_post_handoff_user_turn_does_not_leak;
+       "case_extract_grade_role_and_claimants_by_role" >:: case_extract_grade_role_and_claimants_by_role;
+       "case_aggregate_role_costs_sums_spend_and_maxes_concurrency" >:: case_aggregate_role_costs_sums_spend_and_maxes_concurrency;
+       "case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch" >:: case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch;
        QCheck_ounit.to_ounit2_test law_author_times_are_ordered;
      ] @ pending_tests)

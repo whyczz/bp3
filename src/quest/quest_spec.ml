@@ -160,527 +160,411 @@ let valid_date_yyyy_mm_dd s =
         let d = int_of_string (String.sub s 8 2) in
         m >= 1 && m <= 12 && d >= 1 && d <= 31
 
-let assoc_opt k = function
-  | `Assoc fs -> List.assoc_opt k fs
-  | _ -> None
-
-let non_empty_str = function
-  | Some (`String s) ->
-      let t = String.trim s in
-      if t = "" then None else Some t
-  | _ -> None
-
 let dedup xs =
   List.fold_right (fun x acc -> if List.mem x acc then acc else x :: acc) xs []
 
-let parse_string_list ~field ~allow_empty ~errs obj =
-  match assoc_opt field obj with
-  | None | Some `Null ->
-      if allow_empty then []
-      else (errs := (field ^ " is required") :: !errs; [])
-  | Some (`List xs) ->
-      let out = ref [] in
-      List.iteri (fun idx item ->
-        match item with
-        | `String s when String.trim s <> "" -> out := String.trim s :: !out
-        | _ -> errs := (Printf.sprintf "%s[%d] must be a non-empty string" field idx) :: !errs) xs;
-      let res = List.rev !out in
-      if (not allow_empty) && res = [] then
-        errs := (field ^ " must be a non-empty array") :: !errs;
-      res
-  | Some _ ->
-      errs := (field ^ " must be an array of strings") :: !errs;
-      []
+let decode_raw_lines_field ~field:name : string list Json_decode.t =
+  let open Json_decode in
+  opt_field_default name []
+    (function
+      | `List _ as l ->
+          list_items ~field:name
+            (fun idx -> function
+              | `String s -> Ok s
+              | _ -> Error [ Printf.sprintf "%s[%d] must be a string" name idx ])
+            l
+      | _ -> Error [ name ^ " must be an array of strings" ])
 
-let parse_raw_lines ~field ~errs obj =
-  match assoc_opt field obj with
-  | None | Some `Null -> []
-  | Some (`List xs) ->
-      let out = ref [] in
-      List.iteri (fun idx item ->
-        match item with
-        | `String s -> out := s :: !out
-        | _ -> errs := (Printf.sprintf "%s[%d] must be a string" field idx) :: !errs) xs;
-      List.rev !out
-  | Some _ ->
-      errs := (field ^ " must be an array of strings") :: !errs;
-      []
+let decode_optional_str ~field:name : string option Json_decode.t =
+  let open Json_decode in
+  opt_field name (non_empty_string ~field:name)
 
-let parse_optional_str ~field ~errs obj =
-  match assoc_opt field obj with
-  | None | Some `Null -> None
-  | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
-  | Some _ ->
-      errs := (field ^ " must be a non-empty string") :: !errs;
-      None
+let decode_optional_status : string option Json_decode.t =
+  let open Json_decode in
+  opt_field "status" (function
+    | `String s ->
+        let t = String.trim s in
+        if valid_status t then Ok t
+        else Error [ "invalid status: " ^ s ^ " (expected proposed|active|landed|canceled)" ]
+    | _ -> Error [ "status must be a string (proposed|active|landed|canceled)" ])
 
-let parse_optional_trace ~errs obj =
-  parse_raw_lines ~field:"trace" ~errs obj
+let decode_optional_date : string option Json_decode.t =
+  let open Json_decode in
+  opt_field "date" (function
+    | `String s ->
+        let t = String.trim s in
+        if valid_date_yyyy_mm_dd t then Ok t
+        else Error [ "invalid date: " ^ s ^ " (expected YYYY-MM-DD)" ]
+    | _ -> Error [ "date must be a YYYY-MM-DD string" ])
 
-let parse_optional_status ~errs obj =
-  match assoc_opt "status" obj with
-  | None | Some `Null -> None
-  | Some (`String s) ->
-      let t = String.trim s in
-      if valid_status t then Some t
-      else (
-        errs := ("invalid status: " ^ s ^ " (expected proposed|active|landed|canceled)") :: !errs;
-        None)
-  | Some _ ->
-      errs := "status must be a string (proposed|active|landed|canceled)" :: !errs;
-      None
+let decode_optional_lifecycle : Backpack.lifecycle option Json_decode.t =
+  let open Json_decode in
+  opt_field "lifecycle" (function
+    | `String s ->
+        (match Backpack.lifecycle_of_string (String.trim s) with
+         | Some lc -> Ok lc
+         | None -> Error [ "invalid lifecycle: " ^ s ^ " (expected alpha|beta|prod)" ])
+    | _ -> Error [ "lifecycle must be a string (alpha|beta|prod)" ])
 
-let parse_optional_date ~errs obj =
-  match assoc_opt "date" obj with
-  | None | Some `Null -> None
-  | Some (`String s) ->
-      let t = String.trim s in
-      if valid_date_yyyy_mm_dd t then Some t
-      else (
-        errs := ("invalid date: " ^ s ^ " (expected YYYY-MM-DD)") :: !errs;
-        None)
-  | Some _ ->
-      errs := "date must be a YYYY-MM-DD string" :: !errs;
-      None
+let decode_optional_blast_radius : blast_radius option Json_decode.t =
+  let open Json_decode in
+  opt_field "blast_radius" (function
+    | `Assoc _ as b ->
+        (let+ () = check_allowed_keys ~scope:"blast_radius" ~allowed:[ "surfaces"; "backwards_compat"; "rollback" ]
+         and+ br_surfaces = string_list_field ~allow_empty:false "surfaces"
+         and+ br_backwards_compat = req_non_empty_string ~scope:"blast_radius" "backwards_compat"
+         and+ br_rollback =
+           opt_field "rollback" (function
+             | `String s when String.trim s <> "" -> Ok (String.trim s)
+             | _ -> Error [ "blast_radius.rollback must be a non-empty string or null" ]) in
+         { br_surfaces; br_backwards_compat; br_rollback }) b
+    | _ -> Error [ "blast_radius must be an object or null" ])
 
-let parse_optional_lifecycle ~errs obj =
-  match assoc_opt "lifecycle" obj with
-  | None | Some `Null -> None
-  | Some (`String s) ->
-      (match Backpack.lifecycle_of_string (String.trim s) with
-       | Some lc -> Some lc
-       | None ->
-           errs := ("invalid lifecycle: " ^ s ^ " (expected alpha|beta|prod)") :: !errs;
-           None)
-  | Some _ ->
-      errs := "lifecycle must be a string (alpha|beta|prod)" :: !errs;
-      None
+(* ---------- Chapters decoders ---------- *)
 
-let parse_optional_blast_radius ~errs obj =
-  match assoc_opt "blast_radius" obj with
-  | None | Some `Null -> None
-  | Some (`Assoc fs as b) ->
-      List.iter (fun (k, _) ->
-        if k <> "surfaces" && k <> "backwards_compat" && k <> "rollback" then
-          errs := ("unknown key blast_radius." ^ k) :: !errs) fs;
-      let br_surfaces = parse_string_list ~field:"surfaces" ~allow_empty:false ~errs b in
-      let br_backwards_compat = match non_empty_str (assoc_opt "backwards_compat" b) with
-        | Some s -> s
-        | None ->
-            errs := "blast_radius.backwards_compat must be a non-empty string" :: !errs;
-            "" in
-      let br_rollback = match assoc_opt "rollback" b with
-        | None | Some `Null -> None
-        | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
-        | Some _ ->
-            errs := "blast_radius.rollback must be a non-empty string or null" :: !errs;
-            None in
-      Some { br_surfaces; br_backwards_compat; br_rollback }
-  | Some _ ->
-      errs := "blast_radius must be an object or null" :: !errs;
-      None
+let decode_shape_chapter : shape_chapter Json_decode.t =
+  let open Json_decode in
+  object_ ~scope:"chapters.shape"
+    (let+ sh_problem = decode_optional_str ~field:"problem"
+     and+ sh_goal = decode_optional_str ~field:"goal"
+     and+ sh_success_picture = string_list_field ~allow_empty:true "success_picture" in
+     { sh_problem; sh_goal; sh_success_picture })
 
-(* ---------- Chapters parsers ---------- *)
+let decode_scope_chapter : scope_chapter Json_decode.t =
+  let open Json_decode in
+  object_ ~scope:"chapters.scope"
+    (let+ sc_in = string_list_field ~allow_empty:true "in"
+     and+ sc_out = string_list_field ~allow_empty:true "out" in
+     { sc_in; sc_out })
 
-let parse_shape_chapter ~errs = function
-  | `Assoc _ as o ->
-      let sh_problem = parse_optional_str ~field:"problem" ~errs o in
-      let sh_goal = parse_optional_str ~field:"goal" ~errs o in
-      let sh_success_picture = parse_string_list ~field:"success_picture" ~allow_empty:true ~errs o in
-      Some { sh_problem; sh_goal; sh_success_picture }
-  | _ ->
-      errs := "chapters.shape must be an object" :: !errs;
-      None
+let decode_contract_chapter : contract_chapter Json_decode.t =
+  let open Json_decode in
+  object_ ~scope:"chapters.contract"
+    (let+ ct_inputs = string_list_field ~allow_empty:true "inputs"
+     and+ ct_outputs = string_list_field ~allow_empty:true "outputs"
+     and+ ct_error_codes = string_list_field ~allow_empty:true "error_codes" in
+     { ct_inputs; ct_outputs; ct_error_codes })
 
-let parse_scope_chapter ~errs = function
-  | `Assoc _ as o ->
-      let sc_in = parse_string_list ~field:"in" ~allow_empty:true ~errs o in
-      let sc_out = parse_string_list ~field:"out" ~allow_empty:true ~errs o in
-      Some { sc_in; sc_out }
-  | _ ->
-      errs := "chapters.scope must be an object" :: !errs;
-      None
-
-let parse_contract_chapter ~errs = function
-  | `Assoc _ as o ->
-      let ct_inputs = parse_string_list ~field:"inputs" ~allow_empty:true ~errs o in
-      let ct_outputs = parse_string_list ~field:"outputs" ~allow_empty:true ~errs o in
-      let ct_error_codes = parse_string_list ~field:"error_codes" ~allow_empty:true ~errs o in
-      Some { ct_inputs; ct_outputs; ct_error_codes }
-  | _ ->
-      errs := "chapters.contract must be an object" :: !errs;
-      None
-
-let parse_diagram_spec idx ~errs j =
+let decode_diagram_spec idx : diagram_spec Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "chapters.design.diagrams[%d]" idx in
-  match j with
-  | `Assoc _ ->
-      let dg_title = match non_empty_str (assoc_opt "title" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".title must be a non-empty string") :: !errs; "" in
-      let dg_format = match non_empty_str (assoc_opt "format" j) with
-        | Some f when List.mem f valid_diagram_formats -> f
-        | Some f -> errs := (prefix ^ ".format invalid: " ^ f ^ " (expected ascii|mermaid)") :: !errs; f
-        | None -> "ascii" in
-      let dg_lines = parse_raw_lines ~field:"lines" ~errs j in
-      if dg_lines = [] then
-        errs := (prefix ^ ".lines must be a non-empty array") :: !errs;
-      Some { dg_title; dg_format; dg_lines }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      None
+  object_ ~scope:prefix
+    (let+ dg_title = req_non_empty_string ~scope:prefix "title"
+     and+ dg_format =
+       (fun j ->
+         match assoc_opt "format" j with
+         | Some (`String f) when String.trim f <> "" ->
+             let t = String.trim f in
+             if List.mem t valid_diagram_formats then Ok t
+             else Error [ prefix ^ ".format invalid: " ^ t ^ " (expected ascii|mermaid)" ]
+         | _ -> Ok "ascii")
+     and+ dg_lines =
+       decode_raw_lines_field ~field:"lines"
+       |> with_check (fun ls -> ls <> []) (fun _ -> prefix ^ ".lines must be a non-empty array") in
+     { dg_title; dg_format; dg_lines })
 
-let parse_alternative_spec idx ~errs j =
+let decode_alternative_spec idx : alternative_spec Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "chapters.design.alternatives_considered[%d]" idx in
-  match j with
-  | `Assoc _ ->
-      let alt_option = match non_empty_str (assoc_opt "option" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".option must be a non-empty string") :: !errs; "" in
-      let alt_why_rejected = match non_empty_str (assoc_opt "why_rejected" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".why_rejected must be a non-empty string") :: !errs; "" in
-      Some { alt_option; alt_why_rejected }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      None
+  object_ ~scope:prefix
+    (let+ alt_option = req_non_empty_string ~scope:prefix "option"
+     and+ alt_why_rejected = req_non_empty_string ~scope:prefix "why_rejected" in
+     { alt_option; alt_why_rejected })
 
-let parse_failure_mode_spec idx ~errs j =
+let decode_failure_mode_spec idx : failure_mode_spec Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "chapters.design.failure_modes[%d]" idx in
-  match j with
-  | `Assoc _ ->
-      let fm_scenario = match non_empty_str (assoc_opt "scenario" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".scenario must be a non-empty string") :: !errs; "" in
-      let fm_mitigation = match non_empty_str (assoc_opt "mitigation" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".mitigation must be a non-empty string") :: !errs; "" in
-      Some { fm_scenario; fm_mitigation }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      None
+  object_ ~scope:prefix
+    (let+ fm_scenario = req_non_empty_string ~scope:prefix "scenario"
+     and+ fm_mitigation = req_non_empty_string ~scope:prefix "mitigation" in
+     { fm_scenario; fm_mitigation })
 
-let parse_obj_list ~field ~errs parse_one obj =
-  match assoc_opt field obj with
-  | None | Some `Null -> []
-  | Some (`List xs) ->
-      List.mapi (fun i x -> parse_one i ~errs x) xs |> List.filter_map Fun.id
-  | Some _ ->
-      errs := (field ^ " must be an array") :: !errs;
-      []
+let decode_obj_list ~field:name item_dec : 'a list Json_decode.t =
+  let open Json_decode in
+  opt_field_default name [] (list_items ~field:name item_dec)
 
-let parse_design_chapter ~errs = function
-  | `Assoc _ as o ->
-      let ds_data_models = parse_string_list ~field:"data_models" ~allow_empty:true ~errs o in
-      let ds_state_machine = parse_string_list ~field:"state_machine" ~allow_empty:true ~errs o in
-      let ds_functions = parse_string_list ~field:"functions" ~allow_empty:true ~errs o in
-      let ds_diagrams = parse_obj_list ~field:"diagrams" ~errs parse_diagram_spec o in
-      let ds_alternatives = parse_obj_list ~field:"alternatives_considered" ~errs parse_alternative_spec o in
-      let ds_failure_modes = parse_obj_list ~field:"failure_modes" ~errs parse_failure_mode_spec o in
-      Some { ds_data_models; ds_state_machine; ds_functions;
-             ds_diagrams; ds_alternatives; ds_failure_modes }
-  | _ ->
-      errs := "chapters.design must be an object" :: !errs;
-      None
+let decode_design_chapter : design_chapter Json_decode.t =
+  let open Json_decode in
+  object_ ~scope:"chapters.design"
+    (let+ ds_data_models = string_list_field ~allow_empty:true "data_models"
+     and+ ds_state_machine = string_list_field ~allow_empty:true "state_machine"
+     and+ ds_functions = string_list_field ~allow_empty:true "functions"
+     and+ ds_diagrams = decode_obj_list ~field:"diagrams" decode_diagram_spec
+     and+ ds_alternatives = decode_obj_list ~field:"alternatives_considered" decode_alternative_spec
+     and+ ds_failure_modes = decode_obj_list ~field:"failure_modes" decode_failure_mode_spec in
+     { ds_data_models; ds_state_machine; ds_functions;
+       ds_diagrams; ds_alternatives; ds_failure_modes })
 
-let parse_decision_entry idx ~errs j =
+let decode_decision_entry idx : decision_entry Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "chapters.decisions[%d]" idx in
-  match j with
-  | `Assoc _ ->
-      let dc_topic = match non_empty_str (assoc_opt "topic" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".topic must be a non-empty string") :: !errs; "" in
-      let dc_before = match assoc_opt "before" j with
-        | Some (`String s) -> String.trim s
-        | None | Some `Null -> ""
-        | Some _ -> errs := (prefix ^ ".before must be a string") :: !errs; "" in
-      let dc_after = match non_empty_str (assoc_opt "after" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".after must be a non-empty string") :: !errs; "" in
-      let dc_owner_words = match assoc_opt "owner_words" j with
-        | Some (`String s) -> String.trim s
-        | None | Some `Null -> ""
-        | Some _ -> errs := (prefix ^ ".owner_words must be a string") :: !errs; "" in
-      let dc_date = match assoc_opt "date" j with
-        | None | Some `Null -> ""
-        | Some (`String s) ->
-            let t = String.trim s in
-            if t = "" || valid_date_yyyy_mm_dd t then t
-            else (errs := (prefix ^ ".date invalid: " ^ s) :: !errs; t)
-        | Some _ -> errs := (prefix ^ ".date must be a YYYY-MM-DD string") :: !errs; "" in
-      Some { dc_topic; dc_before; dc_after; dc_owner_words; dc_date }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      None
+  let opt_trimmed name =
+    opt_field_default name "" (function
+      | `String s -> Ok (String.trim s)
+      | _ -> Error [ prefix ^ "." ^ name ^ " must be a string" ]) in
+  let decode_date =
+    opt_field_default "date" "" (function
+      | `String s ->
+          let t = String.trim s in
+          if t = "" || valid_date_yyyy_mm_dd t then Ok t
+          else Error [ prefix ^ ".date invalid: " ^ s ]
+      | _ -> Error [ prefix ^ ".date must be a YYYY-MM-DD string" ]) in
+  object_ ~scope:prefix
+    (let+ dc_topic = req_non_empty_string ~scope:prefix "topic"
+     and+ dc_before = opt_trimmed "before"
+     and+ dc_after = req_non_empty_string ~scope:prefix "after"
+     and+ dc_owner_words = opt_trimmed "owner_words"
+     and+ dc_date = decode_date in
+     { dc_topic; dc_before; dc_after; dc_owner_words; dc_date })
 
-let parse_rc_finding idx ~errs j =
+let decode_rc_finding idx : red_chair_finding Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "chapters.red_chair.findings[%d]" idx in
-  match j with
-  | `Assoc _ ->
-      let rc_id = match non_empty_str (assoc_opt "id" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".id must be a non-empty string") :: !errs; "" in
-      let rc_rule_id = match non_empty_str (assoc_opt "rule_id" j) with
-        | Some s -> s
-        | None ->
-            (match non_empty_str (assoc_opt "chapter" j) with
-             | Some s -> s
-             | None -> errs := (prefix ^ ".rule_id must be a non-empty string") :: !errs; "") in
-      let rc_layer = match non_empty_str (assoc_opt "layer" j) with
-        | Some s when List.mem s valid_rc_layers -> s
-        | Some s -> errs := (prefix ^ ".layer invalid: " ^ s) :: !errs; s
-        | None -> errs := (prefix ^ ".layer must be deterministic|llm") :: !errs; "" in
-      let rc_severity = match non_empty_str (assoc_opt "severity" j) with
-        | Some s when List.mem s valid_rc_severities -> s
-        | Some s -> errs := (prefix ^ ".severity invalid: " ^ s) :: !errs; s
-        | None -> errs := (prefix ^ ".severity must be critical|major|minor") :: !errs; "" in
-      let rc_claim = match non_empty_str (assoc_opt "claim" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".claim must be a non-empty string") :: !errs; "" in
-      let rc_evidence = match non_empty_str (assoc_opt "evidence" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".evidence must be a non-empty string") :: !errs; "" in
-      let rc_disposition = match non_empty_str (assoc_opt "disposition" j) with
-        | Some s when List.mem s valid_rc_dispositions -> s
-        | Some s -> errs := (prefix ^ ".disposition invalid: " ^ s) :: !errs; s
-        | None -> errs := (prefix ^ ".disposition must be open|settled|followup_node|deferred") :: !errs; "" in
-      let rc_resolution = parse_optional_str ~field:"resolution" ~errs j in
-      Some { rc_id; rc_rule_id; rc_layer; rc_severity; rc_claim;
-             rc_evidence; rc_disposition; rc_resolution }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      None
+  let decode_enum key ~valid ~missing_msg =
+    fun j ->
+      match assoc_opt key j with
+      | Some (`String s) when String.trim s <> "" ->
+          let t = String.trim s in
+          if List.mem t valid then Ok t
+          else Error [ prefix ^ "." ^ key ^ " invalid: " ^ t ]
+      | _ -> Error [ prefix ^ "." ^ key ^ " " ^ missing_msg ] in
+  let decode_rule_id j =
+    match assoc_opt "rule_id" j with
+    | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
+    | _ ->
+        (match assoc_opt "chapter" j with
+         | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
+         | _ -> Error [ prefix ^ ".rule_id must be a non-empty string" ]) in
+  object_ ~scope:prefix
+    (let+ rc_id = req_non_empty_string ~scope:prefix "id"
+     and+ rc_rule_id = decode_rule_id
+     and+ rc_layer = decode_enum "layer" ~valid:valid_rc_layers ~missing_msg:"must be deterministic|llm"
+     and+ rc_severity = decode_enum "severity" ~valid:valid_rc_severities ~missing_msg:"must be critical|major|minor"
+     and+ rc_claim = req_non_empty_string ~scope:prefix "claim"
+     and+ rc_evidence = req_non_empty_string ~scope:prefix "evidence"
+     and+ rc_disposition =
+       decode_enum "disposition" ~valid:valid_rc_dispositions
+         ~missing_msg:"must be open|settled|followup_node|deferred"
+     and+ rc_resolution = decode_optional_str ~field:"resolution" in
+     { rc_id; rc_rule_id; rc_layer; rc_severity; rc_claim;
+       rc_evidence; rc_disposition; rc_resolution })
 
-let parse_open_question idx ~errs j =
+let decode_open_question idx : open_question Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "chapters.red_chair.open_questions[%d]" idx in
-  match j with
-  | `Assoc _ ->
-      let oq_question = match non_empty_str (assoc_opt "question" j) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".question must be a non-empty string") :: !errs; "" in
-      let oq_owner = match non_empty_str (assoc_opt "owner" j) with
-        | Some s -> s
-        | None -> "owner" in
-      Some { oq_question; oq_owner }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      None
+  object_ ~scope:prefix
+    (let+ oq_question = req_non_empty_string ~scope:prefix "question"
+     and+ oq_owner =
+       (fun j ->
+         match assoc_opt "owner" j with
+         | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
+         | _ -> Ok "owner") in
+     { oq_question; oq_owner })
 
-let parse_red_chair_chapter ~errs = function
-  | `Assoc _ as o ->
-      let rc_findings = parse_obj_list ~field:"findings" ~errs parse_rc_finding o in
-      let rc_open_questions = parse_obj_list ~field:"open_questions" ~errs parse_open_question o in
-      let rc_context_citations = parse_string_list ~field:"context_citations" ~allow_empty:true ~errs o in
-      Some { rc_findings; rc_open_questions; rc_context_citations }
-  | _ ->
-      errs := "chapters.red_chair must be an object" :: !errs;
-      None
+let decode_red_chair_chapter : red_chair_chapter Json_decode.t =
+  let open Json_decode in
+  object_ ~scope:"chapters.red_chair"
+    (let+ rc_findings = decode_obj_list ~field:"findings" decode_rc_finding
+     and+ rc_open_questions = decode_obj_list ~field:"open_questions" decode_open_question
+     and+ rc_context_citations = string_list_field ~allow_empty:true "context_citations" in
+     { rc_findings; rc_open_questions; rc_context_citations })
 
-let parse_optional_chapters ~errs obj =
-  match assoc_opt "chapters" obj with
-  | None | Some `Null -> None
-  | Some (`Assoc _ as c) ->
-      let ch_shape = match assoc_opt "shape" c with
-        | None | Some `Null -> None
-        | Some x -> parse_shape_chapter ~errs x in
-      let ch_scope = match assoc_opt "scope" c with
-        | None | Some `Null -> None
-        | Some x -> parse_scope_chapter ~errs x in
-      let ch_contract = match assoc_opt "contract" c with
-        | None | Some `Null -> None
-        | Some x -> parse_contract_chapter ~errs x in
-      let ch_design = match assoc_opt "design" c with
-        | None | Some `Null -> None
-        | Some x -> parse_design_chapter ~errs x in
-      let ch_decisions = parse_obj_list ~field:"decisions" ~errs parse_decision_entry c in
-      let ch_red_chair = match assoc_opt "red_chair" c with
-        | None | Some `Null -> None
-        | Some x -> parse_red_chair_chapter ~errs x in
-      Some { ch_shape; ch_scope; ch_contract; ch_design; ch_decisions; ch_red_chair }
-  | Some _ ->
-      errs := "chapters must be an object or null" :: !errs;
-      None
+let decode_optional_chapters : chapters option Json_decode.t =
+  let open Json_decode in
+  opt_field "chapters" (function
+    | `Assoc _ as c ->
+        (let+ ch_shape = opt_field "shape" decode_shape_chapter
+         and+ ch_scope = opt_field "scope" decode_scope_chapter
+         and+ ch_contract = opt_field "contract" decode_contract_chapter
+         and+ ch_design = opt_field "design" decode_design_chapter
+         and+ ch_decisions = decode_obj_list ~field:"decisions" decode_decision_entry
+         and+ ch_red_chair = opt_field "red_chair" decode_red_chair_chapter in
+         { ch_shape; ch_scope; ch_contract; ch_design; ch_decisions; ch_red_chair }) c
+    | _ -> Error [ "chapters must be an object or null" ])
 
-let parse_acceptance ~prefix ~errs obj =
-  match assoc_opt "acceptance" obj with
-  | Some (`Assoc _ as a) ->
-      let objective = match non_empty_str (assoc_opt "objective" a) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".acceptance.objective must be a non-empty string") :: !errs; "" in
-      let prove_by = parse_string_list ~field:"prove_by" ~allow_empty:false ~errs a in
-      let done_when = match non_empty_str (assoc_opt "done_when" a) with
-        | Some s -> s
-        | None -> errs := (prefix ^ ".acceptance.done_when must be a non-empty string") :: !errs; "" in
-      let trace = parse_optional_trace ~errs a in
-      { objective; prove_by; done_when; trace }
-  | _ ->
-      errs := (prefix ^ ".acceptance must be an object") :: !errs;
-      { objective = ""; prove_by = []; done_when = ""; trace = [] }
+let decode_acceptance ~prefix : acceptance Json_decode.t =
+  let open Json_decode in
+  fun obj ->
+    match assoc_opt "acceptance" obj with
+    | Some (`Assoc _ as a) ->
+        (let+ objective = req_non_empty_string ~scope:(prefix ^ ".acceptance") "objective"
+         and+ prove_by = string_list_field ~allow_empty:false "prove_by"
+         and+ done_when = req_non_empty_string ~scope:(prefix ^ ".acceptance") "done_when"
+         and+ trace = decode_raw_lines_field ~field:"trace" in
+         { objective; prove_by; done_when; trace }) a
+    | _ -> Error [ prefix ^ ".acceptance must be an object" ]
 
-let parse_node idx ~errs j =
+let decode_node idx : node_spec Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "nodes[%d]" idx in
-  match j with
-  | `Assoc _ ->
-      let id = match non_empty_str (assoc_opt "id" j) with
-        | Some s ->
-            if not (Store.valid_slug s) then
-              errs := (prefix ^ ".id is not a valid slug: " ^ s) :: !errs
-            else if List.mem s Store.reserved_slugs then
-              errs := (prefix ^ ".id uses reserved slug: " ^ s) :: !errs;
-            s
-        | None -> errs := (prefix ^ ".id must be a non-empty string") :: !errs; "" in
-      let label = if id <> "" then "node " ^ id else prefix in
-      let node = match assoc_opt "node" j with
-        | None | Some `Null -> id
+  function
+  | `Assoc _ as j ->
+      let raw_id =
+        match assoc_opt "id" j with
         | Some (`String s) when String.trim s <> "" -> String.trim s
-        | Some _ -> errs := (label ^ ".node must be a non-empty string") :: !errs; id in
-      let title = match non_empty_str (assoc_opt "title" j) with
-        | Some s -> s
-        | None -> errs := (label ^ ".title must be a non-empty string") :: !errs; "" in
-      let kind = match assoc_opt "kind" j with
-        | None | Some `Null -> Store.Code
-        | Some (`String k) ->
-            (match Store.node_kind_of_string k with
-             | Some nk -> nk
-             | None ->
-                 errs := (label ^ " has invalid kind: " ^ k) :: !errs;
-                 Store.Code)
-        | Some _ ->
-            errs := (label ^ ".kind must be a string") :: !errs;
-            Store.Code in
-      let lane = match assoc_opt "lane" j with
-        | None | Some `Null -> "standard"
-        | Some (`String l) when List.mem l valid_lanes -> l
-        | Some (`String l) ->
-            errs := (label ^ " has invalid lane: " ^ l) :: !errs;
-            "standard"
-        | Some _ ->
-            errs := (label ^ ".lane must be a string") :: !errs;
-            "standard" in
-      let depends_on =
-        parse_string_list ~field:"depends_on" ~allow_empty:true ~errs j
-        |> List.map Store.canon_node_id |> dedup in
-      List.iter (fun d ->
-        if not (Store.valid_slug d) then
-          errs := (label ^ " has invalid dep slug: " ^ d) :: !errs) depends_on;
-      let intent = match non_empty_str (assoc_opt "intent" j) with
-        | Some s -> s
-        | None -> errs := (label ^ ".intent must be a non-empty string") :: !errs; "" in
-      let output = match non_empty_str (assoc_opt "output" j) with
-        | Some s -> s
-        | None -> errs := (label ^ ".output must be a non-empty string") :: !errs; "" in
-      let target = match assoc_opt "target" j with
-        | None | Some `Null -> None
-        | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
-        | Some _ ->
-            errs := (label ^ ".target must be a non-empty string") :: !errs;
-            None in
-      if kind = Store.Explore && target = None then
-        errs := (label ^ " (explore) requires non-empty target") :: !errs;
-      let max_iterations = match assoc_opt "max_iterations" j with
-        | None | Some `Null -> None
-        | Some (`Int n) when n >= 1 -> Some n
-        | Some _ ->
-            errs := (label ^ ".max_iterations must be a positive integer") :: !errs;
-            None in
-      let design = parse_optional_str ~field:"design" ~errs j in
-      let pseudocode = parse_raw_lines ~field:"pseudocode" ~errs j in
-      let notes = parse_string_list ~field:"notes" ~allow_empty:true ~errs j in
-      let acceptance = parse_acceptance ~prefix:label ~errs j in
-      Some { id; node; title; kind; lane; depends_on; intent; output;
-             acceptance; target; max_iterations; design; pseudocode; notes }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      None
+        | _ -> "" in
+      let label = if raw_id <> "" then "node " ^ raw_id else prefix in
+      let decode_id _ =
+        if raw_id = "" then Error [ prefix ^ ".id must be a non-empty string" ]
+        else if not (Store.valid_slug raw_id) then Error [ prefix ^ ".id is not a valid slug: " ^ raw_id ]
+        else if List.mem raw_id Store.reserved_slugs then Error [ prefix ^ ".id uses reserved slug: " ^ raw_id ]
+        else Ok raw_id in
+      let decode_node_num =
+        opt_field_default "node" raw_id (function
+          | `String s when String.trim s <> "" -> Ok (String.trim s)
+          | _ -> Error [ label ^ ".node must be a non-empty string" ]) in
+      let decode_kind =
+        opt_field_default "kind" Store.Code (function
+          | `String k ->
+              (match Store.node_kind_of_string k with
+               | Some nk -> Ok nk
+               | None -> Error [ label ^ " has invalid kind: " ^ k ])
+          | _ -> Error [ label ^ ".kind must be a string" ]) in
+      let decode_lane =
+        opt_field_default "lane" "standard" (function
+          | `String l when List.mem l valid_lanes -> Ok l
+          | `String l -> Error [ label ^ " has invalid lane: " ^ l ]
+          | _ -> Error [ label ^ ".lane must be a string" ]) in
+      let decode_deps obj =
+        match string_list_field ~allow_empty:true "depends_on" obj with
+        | Error _ as e -> e
+        | Ok xs ->
+            let deps = xs |> List.map Store.canon_node_id |> dedup in
+            let bad =
+              List.filter_map (fun d ->
+                if Store.valid_slug d then None else Some (label ^ " has invalid dep slug: " ^ d)) deps in
+            if bad = [] then Ok deps else Error bad in
+      let decode_target =
+        opt_field "target" (function
+          | `String s when String.trim s <> "" -> Ok (String.trim s)
+          | _ -> Error [ label ^ ".target must be a non-empty string" ]) in
+      let decode_max_iter =
+        opt_field "max_iterations" (function
+          | `Int n when n >= 1 -> Ok n
+          | _ -> Error [ label ^ ".max_iterations must be a positive integer" ]) in
+      let check_explore kind target =
+        if kind = Store.Explore && target = None then
+          Error [ label ^ " (explore) requires non-empty target" ]
+        else Ok () in
+      (let* (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, design, pseudocode, notes, acceptance) =
+         let+ id = decode_id
+         and+ node = decode_node_num
+         and+ title = req_non_empty_string ~scope:label "title"
+         and+ kind = decode_kind
+         and+ lane = decode_lane
+         and+ depends_on = decode_deps
+         and+ intent = req_non_empty_string ~scope:label "intent"
+         and+ output = req_non_empty_string ~scope:label "output"
+         and+ target = decode_target
+         and+ max_iterations = decode_max_iter
+         and+ design = decode_optional_str ~field:"design"
+         and+ pseudocode = decode_raw_lines_field ~field:"pseudocode"
+         and+ notes = string_list_field ~allow_empty:true "notes"
+         and+ acceptance = decode_acceptance ~prefix:label in
+         (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, design, pseudocode, notes, acceptance) in
+       fun _ ->
+         Result.map
+           (fun () ->
+             { id; node; title; kind; lane; depends_on; intent; output;
+               acceptance; target; max_iterations; design; pseudocode; notes })
+           (check_explore kind target)) j
+  | _ -> Error [ prefix ^ " must be an object" ]
 
-let parse_json j =
-  match j with
-  | `Assoc _ ->
-      let errs = ref [] in
-      let version = match assoc_opt "version" j with
-        | Some (`Int 1) -> 1
-        | Some (`Int v) ->
-            errs := (Printf.sprintf "unsupported spec version: %d (expected 1)" v) :: !errs;
-            v
-        | _ -> errs := "version must be integer 1" :: !errs; 0 in
-      let quest = match non_empty_str (assoc_opt "quest" j) with
-        | Some s ->
-            if not (Store.valid_slug s) then
-              errs := ("quest is not a valid slug: " ^ s) :: !errs
-            else if List.mem s Store.reserved_slugs then
-              errs := ("quest uses reserved slug: " ^ s) :: !errs;
-            s
-        | None -> errs := "quest must be a non-empty string" :: !errs; "" in
-      let status = parse_optional_status ~errs j in
-      let date = parse_optional_date ~errs j in
-      let title = match non_empty_str (assoc_opt "title" j) with
-        | Some s -> s
-        | None -> errs := "title must be a non-empty string" :: !errs; "" in
-      let tldr = match non_empty_str (assoc_opt "tldr" j) with
-        | Some s -> s
-        | None -> errs := "tldr must be a non-empty string" :: !errs; "" in
-      let goal_type = match assoc_opt "goal_type" j with
-        | None | Some `Null -> "default"
-        | Some (`String s) when String.trim s <> "" -> String.trim s
-        | Some _ -> errs := "goal_type must be a non-empty string" :: !errs; "default" in
-      let bump = match non_empty_str (assoc_opt "bump" j) with
-        | Some b when List.mem b valid_bumps -> b
-        | Some b -> errs := ("invalid bump: " ^ b ^ " (expected major|minor|patch|none)") :: !errs; b
-        | None -> errs := "bump must be one of major, minor, patch, none" :: !errs; "" in
-      let home_repo = match assoc_opt "home_repo" j with
-        | None | Some `Null -> ""
-        | Some (`String s) -> String.trim s
-        | Some _ -> errs := "home_repo must be a string" :: !errs; "" in
-      let lifecycle = parse_optional_lifecycle ~errs j in
-      let blast_radius = parse_optional_blast_radius ~errs j in
-      let depends_on =
-        parse_string_list ~field:"depends_on" ~allow_empty:true ~errs j |> dedup in
-      List.iter (fun d ->
-        if not (Store.valid_slug d) then
-          errs := ("quest depends_on has invalid slug: " ^ d) :: !errs) depends_on;
-      let chapters = parse_optional_chapters ~errs j in
-      let nodes = match assoc_opt "nodes" j with
-        | Some (`List ([])) ->
-            errs := "nodes must be a non-empty array" :: !errs; []
-        | Some (`List xs) ->
-            List.mapi (fun i x -> parse_node i ~errs x) xs
-            |> List.filter_map Fun.id
-        | _ -> errs := "nodes must be a non-empty array" :: !errs; [] in
-      (* Duplicate IDs *)
-      let seen = Hashtbl.create 16 in
-      List.iter (fun n ->
-        if n.id <> "" then begin
-          let c = Store.canon_node_id n.id in
-          if Hashtbl.mem seen c then
-            errs := ("duplicate node id: " ^ n.id) :: !errs
-          else Hashtbl.add seen c ()
-        end) nodes;
-      (* Unknown deps *)
-      List.iter (fun n ->
-        List.iter (fun d ->
-          if not (Hashtbl.mem seen (Store.canon_node_id d)) then
-            errs := (Printf.sprintf "node %s depends on unknown node %s" n.id d) :: !errs)
-          n.depends_on) nodes;
-      (* Cycles via Store.dep_cycle_through *)
-      if !errs = [] then begin
-        let dgraph = List.map (fun (n : node_spec) -> (Store.canon_node_id n.id, n.depends_on)) nodes in
-        let rec check_cycles = function
-          | [] -> ()
-          | (n : node_spec) :: rest ->
-              (match Store.dep_cycle_through dgraph (Store.canon_node_id n.id) with
-               | Some cyc ->
-                   errs := ("dependency cycle: " ^ String.concat " -> " cyc) :: !errs
-               | None -> check_cycles rest) in
-        check_cycles nodes
-      end;
-      if !errs <> [] then Error (List.rev !errs)
-      else Ok { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
-                lifecycle; blast_radius; depends_on; chapters; nodes }
+let validate_nodes_graph (nodes : node_spec list) =
+  let seen = Hashtbl.create (List.length nodes) in
+  let dup_errs =
+    List.filter_map (fun (n : node_spec) ->
+      if n.id = "" then None
+      else
+        let c = Store.canon_node_id n.id in
+        if Hashtbl.mem seen c then Some ("duplicate node id: " ^ n.id)
+        else (Hashtbl.add seen c (); None)) nodes in
+  let unknown_errs =
+    List.concat_map (fun (n : node_spec) ->
+      List.filter_map (fun d ->
+        if Hashtbl.mem seen (Store.canon_node_id d) then None
+        else Some (Printf.sprintf "node %s depends on unknown node %s" n.id d)) n.depends_on) nodes in
+  match dup_errs @ unknown_errs with
+  | (_ :: _) as es -> Error es
+  | [] ->
+      let dgraph = List.map (fun (n : node_spec) -> (Store.canon_node_id n.id, n.depends_on)) nodes in
+      let rec check_cycles = function
+        | [] -> Ok nodes
+        | (n : node_spec) :: rest ->
+            (match Store.dep_cycle_through dgraph (Store.canon_node_id n.id) with
+             | Some cyc -> Error [ "dependency cycle: " ^ String.concat " -> " cyc ]
+             | None -> check_cycles rest) in
+      check_cycles nodes
+
+let decode_spec : t Json_decode.t =
+  let open Json_decode in
+  let decode_version j =
+    match assoc_opt "version" j with
+    | Some (`Int 1) -> Ok 1
+    | Some (`Int v) -> Error [ Printf.sprintf "unsupported spec version: %d (expected 1)" v ]
+    | _ -> Error [ "version must be integer 1" ] in
+  let decode_quest j =
+    match assoc_opt "quest" j with
+    | Some (`String s) when String.trim s <> "" ->
+        let t = String.trim s in
+        if not (Store.valid_slug t) then Error [ "quest is not a valid slug: " ^ t ]
+        else if List.mem t Store.reserved_slugs then Error [ "quest uses reserved slug: " ^ t ]
+        else Ok t
+    | _ -> Error [ "quest must be a non-empty string" ] in
+  let decode_goal_type =
+    opt_field_default "goal_type" "default" (function
+      | `String s when String.trim s <> "" -> Ok (String.trim s)
+      | _ -> Error [ "goal_type must be a non-empty string" ]) in
+  let decode_bump j =
+    match assoc_opt "bump" j with
+    | Some (`String s) when String.trim s <> "" ->
+        let b = String.trim s in
+        if List.mem b valid_bumps then Ok b
+        else Error [ "invalid bump: " ^ b ^ " (expected major|minor|patch|none)" ]
+    | _ -> Error [ "bump must be one of major, minor, patch, none" ] in
+  let decode_home_repo =
+    opt_field_default "home_repo" "" (function
+      | `String s -> Ok (String.trim s)
+      | _ -> Error [ "home_repo must be a string" ]) in
+  let decode_quest_deps j =
+    match string_list_field ~allow_empty:true "depends_on" j with
+    | Error _ as e -> e
+    | Ok xs ->
+        let deps = dedup xs in
+        let bad =
+          List.filter_map (fun d ->
+            if Store.valid_slug d then None else Some ("quest depends_on has invalid slug: " ^ d)) deps in
+        if bad = [] then Ok deps else Error bad in
+  let decode_nodes j =
+    match assoc_opt "nodes" j with
+    | Some (`List _ as l) ->
+        (match non_empty_list ~field:"nodes" decode_node l with
+         | Ok ns -> validate_nodes_graph ns
+         | Error _ as e -> e)
+    | _ -> Error [ "nodes must be a non-empty array" ] in
+  function
+  | `Assoc _ as root ->
+      (let+ version = decode_version
+       and+ quest = decode_quest
+       and+ status = decode_optional_status
+       and+ date = decode_optional_date
+       and+ title = req_non_empty_string ~scope:"" "title"
+       and+ tldr = req_non_empty_string ~scope:"" "tldr"
+       and+ goal_type = decode_goal_type
+       and+ bump = decode_bump
+       and+ home_repo = decode_home_repo
+       and+ lifecycle = decode_optional_lifecycle
+       and+ blast_radius = decode_optional_blast_radius
+       and+ depends_on = decode_quest_deps
+       and+ chapters = decode_optional_chapters
+       and+ nodes = decode_nodes in
+       { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
+         lifecycle; blast_radius; depends_on; chapters; nodes }) root
   | _ -> Error [ "quest.json root must be a JSON object" ]
 
-let parse_string raw =
-  try parse_json (Yojson.Safe.from_string raw)
-  with Yojson.Json_error msg -> Error [ "malformed JSON: " ^ msg ]
+let parse_json j = Json_decode.run decode_spec j
+
+let parse_string raw = Json_decode.run_string decode_spec raw
 
 (* ---------- Pure status extraction, resolution, rewriting & diffing ---------- *)
 
@@ -758,23 +642,24 @@ let is_status_only_json_diff ~before ~after =
 (* Extract (map_id, is_active, map_lifecycle) from a map.json string if it is
    non-canceled and lists [quest] in its quests[] array. Pure, zero bp3_map dep. *)
 let enclosing_map_entry_of_json ~quest raw =
+  let non_empty_field k obj =
+    match Json_decode.assoc_opt k obj with
+    | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
+    | _ -> None in
   try
     let j = Yojson.Safe.from_string raw in
-    match assoc_opt "status" j with
+    match Json_decode.assoc_opt "status" j with
     | Some (`String "canceled") -> None
     | Some (`String st) ->
         let is_active = (st = "active") in
-        let map_id = match non_empty_str (assoc_opt "id" j) with Some s -> s | None -> "" in
-        let has_quest = match assoc_opt "quests" j with
+        let map_id = Option.value (non_empty_field "id" j) ~default:"" in
+        let has_quest = match Json_decode.assoc_opt "quests" j with
           | Some (`List qs) ->
-              List.exists (fun q ->
-                match non_empty_str (assoc_opt "slug" q) with
-                | Some s -> s = quest
-                | None -> false) qs
+              List.exists (fun q -> non_empty_field "slug" q = Some quest) qs
           | _ -> false in
         if not has_quest then None
         else
-          let lc = match assoc_opt "lifecycle" j with
+          let lc = match Json_decode.assoc_opt "lifecycle" j with
             | Some (`String s) -> Backpack.lifecycle_of_string (String.trim s)
             | _ -> None in
           Some (map_id, is_active, lc)
@@ -806,32 +691,30 @@ let resolve_lifecycle ~quest_lc ~map_lcs ~repo_lc =
             | None -> Ok None))
 
 let validate_for_lifecycle ~effective_lifecycle (spec : t) =
+  let check_br ~require_rollback br =
+    let es =
+      List.filter_map Fun.id
+        [
+          (if br.br_surfaces = [] then Some "blast_radius.surfaces must be non-empty" else None);
+          (if String.trim br.br_backwards_compat = "" then Some "blast_radius.backwards_compat must be non-empty" else None);
+          (if require_rollback then
+             match br.br_rollback with
+             | Some r when String.trim r <> "" -> None
+             | _ -> Some "blast_radius.rollback is required for lifecycle prod"
+           else None);
+        ] in
+    if es = [] then Ok () else Error (`Invalid es) in
   match effective_lifecycle with
   | None -> Error `Missing_lifecycle
   | Some Backpack.Alpha -> Ok ()
   | Some Backpack.Beta ->
       (match spec.blast_radius with
        | None -> Error (`Invalid [ "blast_radius is required for lifecycle beta" ])
-       | Some br ->
-           let errs = ref [] in
-           if br.br_surfaces = [] then
-             errs := "blast_radius.surfaces must be non-empty" :: !errs;
-           if String.trim br.br_backwards_compat = "" then
-             errs := "blast_radius.backwards_compat must be non-empty" :: !errs;
-           if !errs = [] then Ok () else Error (`Invalid (List.rev !errs)))
+       | Some br -> check_br ~require_rollback:false br)
   | Some Backpack.Prod ->
       (match spec.blast_radius with
        | None -> Error (`Invalid [ "blast_radius is required for lifecycle prod" ])
-       | Some br ->
-           let errs = ref [] in
-           if br.br_surfaces = [] then
-             errs := "blast_radius.surfaces must be non-empty" :: !errs;
-           if String.trim br.br_backwards_compat = "" then
-             errs := "blast_radius.backwards_compat must be non-empty" :: !errs;
-           (match br.br_rollback with
-            | Some r when String.trim r <> "" -> ()
-            | _ -> errs := "blast_radius.rollback is required for lifecycle prod" :: !errs);
-           if !errs = [] then Ok () else Error (`Invalid (List.rev !errs)))
+       | Some br -> check_br ~require_rollback:true br)
 
 let render_blast_radius br =
   let base =

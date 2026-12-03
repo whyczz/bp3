@@ -580,6 +580,7 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
       let ev = {
         Warden.ev_scope = "session"; ev_active_quests = []; ev_quests = [ qe ];
         ev_has_repo_config = true; ev_grade_wall_s = 300.;
+        ev_grade_roles = Backpack.default_grade_roles;
         ev_human_turns_count = ht_count;
         ev_feedback_records = [];
       } in
@@ -634,11 +635,11 @@ let load_quest q ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
     qe_quest_spec = quest_spec }
 
 let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
-  let (has_cfg, grade_wall_s) =
+  let (has_cfg, grade_wall_s, grade_roles) =
     match Backpack.load_opt (current_root ()) with
     | Ok (Some cfg) ->
-        (true, float_of_int (Option.value cfg.warden_grade_wall_s ~default:300))
-    | Ok None -> (false, 300.)
+        (true, float_of_int (Option.value cfg.warden_grade_wall_s ~default:300), cfg.grade_roles)
+    | Ok None -> (false, 300., Backpack.default_grade_roles)
     | Error detail ->
         err Names.e_invalid_config
           (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
@@ -651,5 +652,6 @@ let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let fb_records = load_feedback_records () in
   { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = q_evs;
     ev_has_repo_config = has_cfg; ev_grade_wall_s = grade_wall_s;
+    ev_grade_roles = grade_roles;
     ev_human_turns_count = ht_count;
     ev_feedback_records = fb_records }

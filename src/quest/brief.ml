@@ -24,44 +24,90 @@ type inputs = {
 
 let short c = if String.length c > 7 then String.sub c 0 7 else c
 
-let preamble =
-  "You are a fresh, independent grader. You did not write this commit. Judge it only \
-   against its acceptance gates and the repo's rules, and return the verdict as data \
-   in your final message."
+let preamble_for = function
+  | Backpack.Correctness ->
+      "You are a fresh, independent grader (role: correctness). You did not write this commit. Judge it only \
+       against its acceptance gates and the repo's rules, and return the verdict as data \
+       in your final message."
+  | Backpack.Craft ->
+      "You are a fresh, independent static code-craft reviewer (role: craft). You did not write this commit. \
+       Judge it strictly against context.json#chapters.craft rules by reading the diff and touched files — \
+       do NOT run builds, tests, or ./scripts/receipt (the parallel correctness grader owns gate execution)."
+  | Backpack.Red_chair ->
+      "You are a fresh, independent static adversarial reviewer (role: red-chair). You did not write this commit. \
+       Attack the change's design, invariants, edge cases, concurrency/failure modes, and blast radius by reading \
+       the diff and touched files — do NOT run builds, tests, or ./scripts/receipt (the parallel correctness grader owns gate execution)."
 
-let rules =
-  String.concat "\n"
-    [ "Rules:";
-      "- Make no edits to tracked files, no commits, and no `bp3 q` calls.";
-      "- Put any scratch probe in a fresh `mktemp -d` directory. Before you finish, `git status --short` must print nothing.";
-      "- Severity gate: cast `needs_fix` ONLY for [critical] or [major] findings (broken gate, proven bug, unjustified deletion or weakening of existing tests, vacuous test, or context.json#chapters.rules violation). [minor] nits go under FOLLOW-UPS and the verdict is `ship`.";
-      "- An edit to context.json#chapters.rules, context.json#chapters.grading, or this node's Acceptance gates is an owner-class finding, unless the node's Output names the file." ]
+let legacy_correctness_preamble =
+  "You are a fresh, independent grader. You did not write this commit. \
+   Judge it only against its acceptance gates and the repo's rules, and \
+   return the verdict as data in your final message."
 
-let verdict_shape =
-  String.concat "\n"
-    [ "Final message, exactly this shape:";
-      "";
-      "VERDICT: ship | needs_fix";
-      "MECHANICAL: yes | no";
-      "GATE: <the gate's exit code and receipt lines>";
-      "FINDINGS:";
-      "1. [critical|major] <claim> — <evidence>";
-      "   FIX: <the exact change, for needs_fix>";
-      "FOLLOW-UPS: <non-blocking minors, or none>";
-      "CHECKED: <one line each>";
-      "NOT CHECKED: <what and why>" ]
+let rules_for ~has_craft = function
+  | Backpack.Correctness ->
+      String.concat "\n"
+        [ "Rules:";
+          "- Make no edits to tracked files, no commits, and no `bp3 q` calls.";
+          "- Put any scratch probe in a fresh `mktemp -d` directory. Before you finish, `git status --short` must print nothing.";
+          "- Severity gate: cast `needs_fix` ONLY for [critical] or [major] findings (broken gate, proven bug, unjustified deletion or weakening of existing tests, vacuous test, or context.json#chapters.rules violation). [minor] nits go under FOLLOW-UPS and the verdict is `ship`.";
+          "- An edit to context.json#chapters.rules, context.json#chapters.grading, or this node's Acceptance gates is an owner-class finding, unless the node's Output names the file." ]
+  | Backpack.Craft ->
+      let cite_rule =
+        if has_craft then
+          "- Cite ONLY `context.json#chapters.craft` rule IDs (disjoint from `chapters.grading`)."
+        else
+          "- Prefix every finding with a concrete `craft.<slug>` rule ID (disjoint from `chapters.grading`)." in
+      String.concat "\n"
+        [ "Rules:";
+          "- Pure read-only static review: make no edits, no commits, no `bp3 q` calls, and do NOT run builds, tests, `dune`, `make`, or `./scripts/receipt`.";
+          cite_rule;
+          "- Severity gate: cast `needs_fix` ONLY for [critical] or [major] craft rule violations with exact file:line evidence. [minor] nits go under FOLLOW-UPS and the verdict is `ship`.";
+          "- Before you finish, `git status --short` must print nothing." ]
+  | Backpack.Red_chair ->
+      String.concat "\n"
+        [ "Rules:";
+          "- Pure read-only static adversarial review: make no edits, no commits, no `bp3 q` calls, and do NOT run builds, tests, `dune`, `make`, or `./scripts/receipt`.";
+          "- Prefix every finding with a concrete `red-chair.<slug>` rule ID and file:line evidence.";
+          "- Severity gate: cast `needs_fix` ONLY for [critical] or [major] proven defects, broken invariants, or unhandled failure modes. [minor] nits go under FOLLOW-UPS and the verdict is `ship`.";
+          "- Before you finish, `git status --short` must print nothing." ]
+
+let verdict_shape_for = function
+  | Backpack.Correctness ->
+      String.concat "\n"
+        [ "Final message, exactly this shape:";
+          "";
+          "VERDICT: ship | needs_fix";
+          "MECHANICAL: yes | no";
+          "GATE: <the gate's exit code and receipt lines>";
+          "FINDINGS:";
+          "1. [critical|major] <claim> — <evidence>";
+          "   FIX: <the exact change, for needs_fix>";
+          "FOLLOW-UPS: <non-blocking minors, or none>";
+          "CHECKED: <one line each>";
+          "NOT CHECKED: <what and why>" ]
+  | Backpack.Craft | Backpack.Red_chair ->
+      String.concat "\n"
+        [ "Final message, exactly this shape:";
+          "";
+          "VERDICT: ship | needs_fix";
+          "MECHANICAL: yes | no";
+          "RULE_IDS: <comma-separated cited rule_ids, or none>";
+          "FINDINGS:";
+          "1. [critical|major] [rule_id] <claim> — <file:line evidence>";
+          "   FIX: <the exact change, for needs_fix>";
+          "FOLLOW-UPS: <non-blocking minors, or none>";
+          "CHECKED: <one line each>";
+          "NOT CHECKED: <what and why>" ]
 
 let desk_line desk commit = "Desk: " ^ desk ^ " (check that `git rev-parse HEAD` prints " ^ commit ^ ")"
 
 let render_node_design (n : Quest_spec.node_spec) =
-  let parts = ref [] in
-  (match n.design with
-   | Some d when String.trim d <> "" -> parts := String.trim d :: !parts
-   | _ -> ());
-  (if n.pseudocode <> [] then
-     let block = "```python\n" ^ String.concat "\n" n.pseudocode ^ "\n```" in
-     parts := block :: !parts);
-  match List.rev !parts with
+  let design_opt =
+    Option.bind n.design (fun d -> let t = String.trim d in if t = "" then None else Some t) in
+  let pseudo_opt =
+    if n.pseudocode = [] then None
+    else Some ("```python\n" ^ String.concat "\n" n.pseudocode ^ "\n```") in
+  match List.filter_map Fun.id [ design_opt; pseudo_opt ] with
   | [] -> None
   | xs -> Some (String.concat "\n\n" xs)
 
@@ -77,7 +123,7 @@ let render_decisions (decs : Quest_spec.decision_entry list) =
           xs in
       Some (String.concat "\n" lines)
 
-let render ?desk i =
+let render_body ~join_line ?preamble ~role ?desk i =
   let c7 = short i.commit in
   let parsed_spec =
     Option.bind i.quest_json (fun raw -> Result.to_option (Quest_spec.parse_string raw)) in
@@ -107,24 +153,35 @@ let render ?desk i =
     | Some d -> [ "Quest decisions (quest.json at " ^ c7 ^ "):\n\n" ^ d ]
     | None -> [] in
   let spec_line = "- " ^ Store.quest_json_path i.quest in
+  let diff_cmd =
+    match i.prev with
+    | None -> "- `git show " ^ c7 ^ "`"
+    | Some p -> "- `git diff " ^ short p ^ ".." ^ c7 ^ "`" in
   let read_first =
     String.concat "\n"
       ([ "Read first:"; spec_line ]
        @ (if i.docs = [] then [] else [ "- " ^ String.concat ", " i.docs ])
-       @ [ "- `git show " ^ c7 ^ "`" ]) in
-  let previous = match i.prev with
-    | None -> []
-    | Some p ->
+       @ [ diff_cmd ]) in
+  let others_line =
+    "Other nodes' commits in that range: "
+    ^ (match i.others with
+       | [] -> "none."
+       | xs -> String.concat ", " (List.map (fun (c, n) -> short c ^ " (" ^ n ^ ")") xs) ^ ".") in
+  let previous = match i.prev, role with
+    | None, _ -> []
+    | Some p, Backpack.Correctness ->
         let p7 = short p in
         [ "Previous round: " ^ p7 ^ " was graded needs_fix. Delta re-grade: run `./scripts/receipt`, \
            review `git diff " ^ p7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below), \
-           and re-verify only the Acceptance gates touched by that diff plus any test deletions.\n\
-           Other nodes' commits in that range: "
-          ^ (match i.others with
-             | [] -> "none."
-             | xs -> String.concat ", " (List.map (fun (c, n) -> short c ^ " (" ^ n ^ ")") xs) ^ ".") ] in
-  let gate_para = match i.gate with
-    | Some g when String.trim g <> "" -> [ "Repo gate (" ^ Layout.manifest_file ^ "): " ^ g ]
+           and re-verify only the Acceptance gates touched by that diff plus any test deletions.\n"
+          ^ others_line ]
+    | Some p, (Backpack.Craft | Backpack.Red_chair) ->
+        let p7 = short p in
+        [ "Previous round: " ^ p7 ^ " was graded needs_fix. Static delta review: inspect `git diff "
+          ^ p7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below) and only directly touched functions — do not re-read full untouched files or run builds/tests.\n"
+          ^ others_line ] in
+  let gate_para = match role, i.gate with
+    | Backpack.Correctness, Some g when String.trim g <> "" -> [ "Repo gate (" ^ Layout.manifest_file ^ "): " ^ g ]
     | _ -> [] in
   let lifecycle_para = match i.lifecycle with
     | Some (lc, src) ->
@@ -140,21 +197,38 @@ let render ?desk i =
   let br_para = match i.lifecycle, i.blast_radius with
     | Some ((Backpack.Beta | Backpack.Prod), _), Some br ->
         [ "Blast radius: " ^ Quest_spec.render_blast_radius br ]
+    | _, Some br when role = Backpack.Red_chair ->
+        [ "Blast radius: " ^ Quest_spec.render_blast_radius br ]
     | _ -> [] in
-  let grading =
-    match Option.bind i.context_json (fun raw ->
-            match Governance.parse_string raw with
-            | Ok { grading = Some gc; _ } -> Some gc
-            | _ -> None) with
-    | Some gc ->
-        "Repo grading rules (context.json#chapters.grading at " ^ c7 ^ "):\n\n"
-        ^ Governance.render_grading_for_brief gc
-    | None ->
-        "No context.json#chapters.grading at " ^ c7 ^ ": run the repo's documented test gate and name it." in
+  let parsed_gov = lazy (
+    Option.bind i.context_json (fun raw -> Result.to_option (Governance.parse_string raw))
+  ) in
+  let has_craft, role_rules_section =
+    match role with
+    | Backpack.Correctness ->
+        let section =
+          match Option.bind (Lazy.force parsed_gov) (fun g -> g.Governance.grading) with
+          | Some gc ->
+              "Repo grading rules (context.json#chapters.grading at " ^ c7 ^ "):\n\n"
+              ^ Governance.render_grading_for_brief gc
+          | None ->
+              "No context.json#chapters.grading at " ^ c7 ^ ": run the repo's documented test gate and name it." in
+        (false, section)
+    | Backpack.Craft ->
+        (match Option.bind (Lazy.force parsed_gov) (fun g -> g.Governance.craft) with
+         | Some crc ->
+             (true,
+              "Repo craft rules (context.json#chapters.craft at " ^ c7 ^ "):\n\n"
+              ^ Governance.render_craft_for_brief crc)
+         | None ->
+             (false,
+              "No context.json#chapters.craft at " ^ c7 ^ ": judge general railway/FP clarity and flag only critical/major maintainability defects."))
+    | Backpack.Red_chair ->
+        (false,
+         "Adversarial review focus: attack assumptions, state/concurrency invariants, error boundaries, and rollback/failure paths across the diff and quest decisions.") in
+  let preamble_text = Option.value preamble ~default:(preamble_for role) in
   String.concat "\n\n"
-    ([ "Grade " ^ i.node ^ " at " ^ c7 ^ " (full SHA " ^ i.commit ^ ") in quest " ^ i.quest
-       ^ ", cycle " ^ string_of_int i.cycle ^ ".";
-       preamble; rules ]
+    ([ join_line; preamble_text; rules_for ~has_craft role ]
      @ (match desk with Some d -> [ desk_line d i.commit ] | None -> [])
      @ [ read_first; gates_heading ^ "\n\n" ^ gates ]
      @ node_design_para
@@ -163,8 +237,23 @@ let render ?desk i =
      @ gate_para
      @ lifecycle_para
      @ br_para
-     @ [ grading; verdict_shape ])
+     @ [ role_rules_section; verdict_shape_for role ])
   ^ "\n"
+
+let render ?(role = Backpack.Correctness) ?desk i =
+  let c7 = short i.commit in
+  let join_line =
+    Printf.sprintf "Grade %s [%s] at %s (full SHA %s) in quest %s, cycle %d."
+      i.node (Backpack.grade_role_to_string role) c7 i.commit i.quest i.cycle in
+  render_body ~join_line ~role ?desk i
+
+(* Legacy pre-roles.1 untagged correctness brief shape for historical metrics scrape parity. *)
+let render_legacy_untagged ?desk i =
+  let c7 = short i.commit in
+  let join_line =
+    "Grade " ^ i.node ^ " at " ^ c7 ^ " (full SHA " ^ i.commit ^ ") in quest " ^ i.quest
+    ^ ", cycle " ^ string_of_int i.cycle ^ "." in
+  render_body ~join_line ~preamble:legacy_correctness_preamble ~role:Backpack.Correctness ?desk i
 
 (* brief.2: the prompt a grader got is the brief bp3 rendered, exactly.
    The one part the caller supplies, the Desk paragraph, is read back
@@ -184,7 +273,10 @@ let is_verbatim prompt i =
     | _ -> None in
   let trim s = let n = ref (String.length s) in
     while !n > 0 && s.[!n - 1] = '\n' do decr n done; String.sub s 0 !n in
-  trim prompt = trim (render ?desk i)
+  let p = trim prompt in
+  match Option.bind (Tx.extract_grade_role prompt) Backpack.grade_role_of_string with
+  | Some role -> p = trim (render ~role ?desk i)
+  | None -> p = trim (render_legacy_untagged ?desk i)
 
 (* ---------- enclosing map discovery (disk & bound commit) ---------- *)
 
@@ -297,8 +389,11 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     | Ok resolved -> resolved
     | Error (`Ambiguous _) -> None in
   let context_json = show Layout.repo_context_file in
-  let docs =
-    List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; Layout.repo_context_file ] in
+  let agent_doc =
+    if show "AGENTS.md" <> None then [ "AGENTS.md" ]
+    else if show "CLAUDE.md" <> None then [ "CLAUDE.md" ]
+    else [] in
+  let docs = agent_doc in
   { quest; node; cycle; commit;
     quest_json;
     context_json;

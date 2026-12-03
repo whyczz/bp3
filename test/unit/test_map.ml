@@ -765,6 +765,35 @@ let law_shared_context_roundtrip =
       | Ok spec ->
           Yojson.Safe.equal sc_json (Quest_map.shared_context_json spec.shared_context))
 
+let case_applicative_multi_error_accumulation _ =
+  let bad_multi = {|{
+    "version": 5,
+    "id": "bad id",
+    "title": "",
+    "tldr": "t",
+    "context": "c",
+    "status": "paused",
+    "shared_context": {
+      "prose": 123,
+      "diagrams": [{ "title": "", "format": "svg", "lines": [] }]
+    },
+    "tracks": [{ "id": "", "title": "" }],
+    "quests": [{ "slug": "bad slug", "track": "", "summary": "" }]
+  }|} in
+  match Quest_map.parse_string bad_multi with
+  | Ok _ -> assert_failure "expected multi-error Error, got Ok"
+  | Error errs ->
+      let check sub =
+        assert_bool
+          (Printf.sprintf "expected %S in [%s]" sub (String.concat "; " errs))
+          (List.exists (contains_sub ~sub) errs) in
+      check "unsupported map version 5";
+      check "status must be proposed, active, landed, or canceled";
+      check "prose must be a string";
+      check "format must be ascii or mermaid";
+      check "tracks[0]";
+      check "quests[0]"
+
 let suite =
   "quest_map" >::: [
     "case_parse_valid_and_statuses" >:: case_parse_valid_and_statuses;
@@ -777,6 +806,7 @@ let suite =
     "case_map_lifecycle_override_and_blast_radius_check" >:: case_map_lifecycle_override_and_blast_radius_check;
     "case_shared_context_valid_and_renderers" >:: case_shared_context_valid_and_renderers;
     "case_shared_context_invalid" >:: case_shared_context_invalid;
+    "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
     QCheck_ounit.to_ounit2_test law_globs_overlap_symmetric;
     QCheck_ounit.to_ounit2_test law_globs_overlap_reflexive;
     QCheck_ounit.to_ounit2_test law_waves_cover_acyclic_runnable;

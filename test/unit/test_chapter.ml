@@ -230,6 +230,46 @@ let case_node_fanout_large_emits_minor_hint _ =
   assert_bool "small node stays quiet on fanout"
     (not (List.mem "chapter.node_fanout_large" (rule_ids fs_small)))
 
+let case_craft_rule_id_check_in_red_chair _ =
+  let gctx_with_craft =
+    expect_ok
+      (Governance.parse_string ~expected_repo:"demo"
+         {|{
+           "version": 1,
+           "repo": "demo",
+           "summary": "Demo repo book",
+           "chapters": {
+             "terms": {"terms": [{"name": "quest", "definition": "DAG"}]},
+             "rules": {
+               "languages": [{"name": "ocaml", "ext": [".ml"], "files": [], "shebang": [], "runs_in": [], "libs": []}],
+               "data": {"ext": [".json"], "files": []},
+               "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+               "rules": [{"id": "r1", "severity": "critical", "scope": "stack", "enforcement": "owner_signoff", "text": "Sign off"}],
+               "signoffs": [{"date": "2026-12-02", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+             },
+             "craft": {
+               "rules": [{"id": "craft.railway", "scope": "errors", "when": "IO", "prefer": "let*", "avoid": "raise", "severity": "major", "enforcement": "grader"}]
+             }
+           }
+         }|}) in
+  let mk_rc rid =
+    Some {
+      Quest_spec.ch_shape = None; ch_scope = None; ch_contract = None; ch_design = None;
+      ch_decisions = [];
+      ch_red_chair = Some {
+        rc_findings = [
+          { rc_id = "RC-1"; rc_rule_id = rid; rc_layer = "llm"; rc_severity = "major";
+            rc_claim = "c"; rc_evidence = "e"; rc_disposition = "settled"; rc_resolution = Some "done" }
+        ];
+        rc_open_questions = []; rc_context_citations = [];
+      };
+    } in
+  let q_ok = mk_quest ~chapters:(mk_rc "craft.railway") [ mk_node () ] in
+  assert_equal [] (Chapter.check_chapter ~chapter_id:Chapter.Red_chair (mk_ctx ~context:(Some gctx_with_craft) q_ok));
+  let q_bad = mk_quest ~chapters:(mk_rc "craft.nonexistent") [ mk_node () ] in
+  let fs = Chapter.check_chapter ~chapter_id:Chapter.Red_chair (mk_ctx ~context:(Some gctx_with_craft) q_bad) in
+  assert_equal [ "chapter.unknown_craft_rule_id" ] (rule_ids fs)
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
@@ -237,6 +277,7 @@ let () =
        "case_standard_and_prod_lifecycle_chapter_requirements" >:: case_standard_and_prod_lifecycle_chapter_requirements;
        "case_red_chair_findings_open_questions_stale_citations_and_aliases" >:: case_red_chair_findings_open_questions_stale_citations_and_aliases;
        "case_node_fanout_large_emits_minor_hint" >:: case_node_fanout_large_emits_minor_hint;
+       "case_craft_rule_id_check_in_red_chair" >:: case_craft_rule_id_check_in_red_chair;
        QCheck_ounit.to_ounit2_test law_check_quest_equals_concat_of_check_chapter;
        QCheck_ounit.to_ounit2_test law_pre_grade_blocks_iff_skill_code_mix_or_open_critical;
      ])

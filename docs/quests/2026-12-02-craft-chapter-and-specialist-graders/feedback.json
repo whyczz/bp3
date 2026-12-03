@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "quest": "2026-12-02-craft-chapter-and-specialist-graders",
+  "date": "2026-12-02",
+  "human_feedback": [
+    "Owner approved Ticket #24 plan directly ('lgtm, land on master, then /induct-yolo') with explicit sign-off to trade extra grader tokens/time for parallel 3-role quality (correctness + craft + red-chair) and zero new libraries in context.json#chapters.rules.",
+    "Companion cross-repo /code-writer update in /Users/whycz/m/bp3-yap-skills tracked cleanly as Ticket #26 via yap.1 human-approved-llm-yolo approval."
+  ],
+  "warden_summary": {
+    "sessions_scanned": 19,
+    "human_turns_count": 1,
+    "planned_gates": 1,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_layer": {
+        "git": 3,
+        "session": 6
+      },
+      "by_rule": {
+        "context_bloat": 6,
+        "cycle_outlier": 1,
+        "grade_inversion": 2
+      },
+      "total": 9
+    },
+    "grade_rule_ids": {
+      "craft.applicative-json-decode": 2,
+      "red-chair.missing-acceptance-tests": 1,
+      "red-chair.post-cas-cleanup-failure-mode": 1,
+      "red-chair.swallowed-result-on-ignore": 1
+    }
+  },
+  "rule_ids": [
+    "context_bloat",
+    "cycle_outlier",
+    "grade_inversion"
+  ],
+  "findings": [
+    {
+      "rule_id": "grade_inversion",
+      "layer": "git",
+      "severity": "major",
+      "node": "node-roles-1-specialist-grader-fanout-and-metrics",
+      "evidence_ref": "metrics:node-roles-1-specialist-grader-fanout-and-metrics",
+      "classification": "FP",
+      "note": "High-blast-radius node ran 3 parallel specialist graders per cycle (6 total grader runs across 2 cycles); Metrics_io summed grade.tokens_out (248,911) across all 3 roles while Warden compared against single-grader 1x author.tokens_out (81,554)."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "layer": "git",
+      "severity": "major",
+      "node": "node-hygiene-1-ocaml-parsers-railways-and-exceptions",
+      "evidence_ref": "metrics:node-hygiene-1-ocaml-parsers-railways-and-exceptions",
+      "classification": "FP",
+      "note": "Same multi-role fan-out root cause: 3 parallel specialist graders x 3 cycles (9 grader runs) summed to 335,323 grade tok_out vs 196,646 author tok_out."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "layer": "git",
+      "severity": "major",
+      "node": "node-hygiene-1-ocaml-parsers-railways-and-exceptions",
+      "cycle": 3,
+      "evidence_ref": "ledger:node-hygiene-1-ocaml-parsers-railways-and-exceptions:c3",
+      "classification": "TP",
+      "note": "Cycle 1 bounced on scripts/red-first (refactor(ocaml): prefix vs upgraded Backpack multi-error tests) + duplicated Json_decode helpers + swallowed do_remove result; Cycle 2 bounced on post-CAS do_land_draft cleanup failure mode; Cycle 3 shipped 3/3 unanimous."
+    },
+    {
+      "rule_id": "context_bloat",
+      "layer": "session",
+      "severity": "minor",
+      "node": "node-roles-1-specialist-grader-fanout-and-metrics",
+      "cycle": 1,
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/ae030a39-0110-4249-bd61-0d6b7a6761a9/.system_generated/logs/transcript.jsonl#step:1598",
+      "classification": "TP",
+      "note": "Author session hit 503k tokens after chaining earlier ad-hoc ticket work + /quest + craft.1 + roles.1 before /compact."
+    },
+    {
+      "rule_id": "context_bloat",
+      "layer": "session",
+      "severity": "minor",
+      "node": "node-roles-1-specialist-grader-fanout-and-metrics",
+      "cycle": 1,
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/ec0f37de-b33f-43c5-b375-1769c547686d/.system_generated/logs/transcript.jsonl#step:95",
+      "classification": "TP",
+      "note": "All 5 grader context_bloat findings (ec0f37de 510k, d2c40b87 471k, 1f4816b0 484k, d613f428 506k, f0fe3a8c 51 turns) were red-chair static graders instructed by Brief.render 'Read first:' to read both CLAUDE.md + AGENTS.md + all 1,561 lines of context.json alongside full untouched source files."
+    }
+  ],
+  "human_involvement_patterns": [
+    "1 human turn in quest window (step 1406: 'lgtm, land on master, then /induct-yolo'); 0 unplanned mid-code steers; 1 planned human-gate (yap.1 approved via human-approved-llm-yolo with Ticket #26)."
+  ],
+  "proposals": [
+    {
+      "id": "P1",
+      "rank": 1,
+      "kind": "deterministic",
+      "title": "Make Warden grade_inversion role-count-aware under multi-role fan-out",
+      "evidence_refs": [
+        "metrics:node-roles-1-specialist-grader-fanout-and-metrics",
+        "metrics:node-hygiene-1-ocaml-parsers-railways-and-exceptions"
+      ],
+      "target_files": [
+        "src/warden/warden.ml",
+        "test/unit/test_warden.ml"
+      ],
+      "summary": "Scale or normalize grade_inversion by the lane's configured specialist role count (from backpack.json#grade.roles) so intentional 3-role parallel grading does not emit false-positive major grade_inversion findings while single-role inversions still fire.",
+      "disposition": "applied df3977dd"
+    },
+    {
+      "id": "P2",
+      "rank": 2,
+      "kind": "deterministic",
+      "title": "Trim Brief.render Read-first list and scope delta red-chair reads",
+      "evidence_refs": [
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/1f4816b0-e936-45b9-b3f3-ae4d1eb73ac1/.system_generated/logs/transcript.jsonl#step:115",
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/f0fe3a8c-b135-4895-8fa6-36d5b03c9206/.system_generated/logs/transcript.jsonl#step:206"
+      ],
+      "target_files": [
+        "src/quest/brief.ml",
+        "test/unit/test_brief.ml"
+      ],
+      "pruning_check": "Prune redundant 'CLAUDE.md, AGENTS.md, context.json' from Brief.render Read-first (since grading/craft rules are already embedded verbatim in the brief and CLAUDE.md/AGENTS.md are byte-identical); keep only 'AGENTS.md' + 'git show <sha>' (or 'git diff <prev>..<curr>' on delta cycles).",
+      "summary": "Stop every specialist grader from loading all 1,561 lines of context.json + duplicate AGENTS/CLAUDE instructions, directly addressing all 5 red-chair grader context_bloat findings.",
+      "disposition": "applied df3977dd"
+    },
+    {
+      "id": "P3",
+      "rank": 3,
+      "kind": "deterministic",
+      "title": "Add deterministic craft lint gate (errs := / with _ ->) and pre-handoff red-first check",
+      "evidence_refs": [
+        "ledger:node-hygiene-1-ocaml-parsers-railways-and-exceptions:c3",
+        "metrics:node-roles-1-specialist-grader-fanout-and-metrics"
+      ],
+      "target_files": [
+        "scripts/check-gates",
+        "skills/induct-quest/SKILL.md"
+      ],
+      "pruning_check": "In skills/induct-quest/SKILL.md, replace prose 'run make check-full before handoff' with 'run make check-full (and ./scripts/red-first after commit)' — net 0 extra bullets.",
+      "summary": "Catch 'errs :=' in JSON decoders and blind 'with _ ->' deterministically in make lint (preventing recurring craft.applicative-json-decode bounces) and catch commit-prefix / red-first mismatches before handoff.",
+      "disposition": "applied df3977dd"
+    }
+  ],
+  "demo": {
+    "script": "docs/quests/2026-12-02-craft-chapter-and-specialist-graders/demo/demo.sh",
+    "cast": "docs/quests/2026-12-02-craft-chapter-and-specialist-graders/demo/demo.cast",
+    "verified": true
+  }
+}

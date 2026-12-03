@@ -218,16 +218,6 @@ let is_runnable = function
 
 (* ---------- JSON helpers ---------- *)
 
-let assoc_opt k = function
-  | `Assoc fs -> List.assoc_opt k fs
-  | _ -> None
-
-let non_empty_str = function
-  | Some (`String s) ->
-      let t = String.trim s in
-      if t = "" then None else Some t
-  | _ -> None
-
 let dedup xs =
   let rec go seen acc = function
     | [] -> List.rev acc
@@ -236,301 +226,220 @@ let dedup xs =
         else go (x :: seen) (x :: acc) rest in
   go [] [] xs
 
-let parse_string_list ~field ~allow_empty ~errs obj =
-  match assoc_opt field obj with
-  | None | Some `Null ->
-      if allow_empty then []
-      else (errs := (field ^ " is required") :: !errs; [])
-  | Some (`List xs) ->
-      let out = ref [] in
-      List.iteri (fun idx item ->
-        match item with
-        | `String s when String.trim s <> "" -> out := String.trim s :: !out
-        | _ ->
-            errs :=
-              (Printf.sprintf "%s[%d] must be a non-empty string" field idx) :: !errs)
-        xs;
-      let res = List.rev !out in
-      if (not allow_empty) && res = [] then
-        errs := (field ^ " must be a non-empty array") :: !errs;
-      res
-  | Some _ ->
-      errs := (field ^ " must be an array of strings") :: !errs;
-      []
+let decode_opt_string ~field:name : string option Json_decode.t =
+  let open Json_decode in
+  fun obj ->
+    match assoc_opt name obj with
+    | None | Some `Null -> Ok None
+    | Some (`String s) ->
+        let t = String.trim s in
+        Ok (if t = "" then None else Some t)
+    | Some _ -> Error [ name ^ " must be a string or null" ]
 
-let parse_opt_string ~field ~errs obj =
-  match assoc_opt field obj with
-  | None | Some `Null -> None
-  | Some (`String s) ->
-      let t = String.trim s in
-      if t = "" then None else Some t
-  | Some _ ->
-      errs := (field ^ " must be a string or null") :: !errs;
-      None
+let decode_opt_bool ~field:name ~default : bool Json_decode.t =
+  let open Json_decode in
+  opt_field_default name default (bool ~field:name)
 
-let parse_opt_bool ~field ~default ~errs obj =
-  match assoc_opt field obj with
-  | None | Some `Null -> default
-  | Some (`Bool b) -> b
-  | Some _ ->
-      errs := (field ^ " must be a boolean") :: !errs;
-      default
+let check_no_braces_res ~field:name globs =
+  let bad =
+    List.filter_map (fun g ->
+      if String.contains g '{' || String.contains g '}' then
+        Some (Printf.sprintf "%s does not support brace expansion ({a,b}); expand into flat entries: %s"
+                name g)
+      else None) globs in
+  if bad = [] then Ok globs else Error bad
+
+let check_allowed_fields ~prefix ~allowed = function
+  | `Assoc fs ->
+      let bad =
+        List.filter_map (fun (k, _) ->
+          if List.mem k allowed then None
+          else Some (Printf.sprintf "%s has unknown field: %s" prefix k)) fs in
+      if bad = [] then Ok () else Error bad
+  | _ -> Error [ prefix ^ " must be an object" ]
 
 (* ---------- parser ---------- *)
 
-let parse_track idx ~errs j =
+let decode_track idx : track_spec Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "tracks[%d]" idx in
-  match j with
-  | `Assoc _ ->
-      let tr_id = match non_empty_str (assoc_opt "id" j) with
-        | Some s ->
-            if not (Store.valid_slug s) then
-              errs := (prefix ^ ".id is not a valid slug: " ^ s) :: !errs;
-            s
-        | None ->
-            errs := (prefix ^ ".id must be a non-empty string") :: !errs;
-            "" in
-      let tr_title = match non_empty_str (assoc_opt "title" j) with
-        | Some s -> s
-        | None ->
-            errs := (prefix ^ ".title must be a non-empty string") :: !errs;
-            "" in
-      let tr_context =
-        match assoc_opt "context" j with
-        | None | Some `Null -> ""
-        | Some (`String s) -> String.trim s
-        | Some _ ->
-            errs := (prefix ^ ".context must be a string") :: !errs;
-            "" in
-      { tr_id; tr_title; tr_context }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      { tr_id = ""; tr_title = ""; tr_context = "" }
+  let decode_id j =
+    match assoc_opt "id" j with
+    | Some (`String s) when String.trim s <> "" ->
+        let t = String.trim s in
+        if Store.valid_slug t then Ok t
+        else Error [ prefix ^ ".id is not a valid slug: " ^ t ]
+    | _ -> Error [ prefix ^ ".id must be a non-empty string" ] in
+  let decode_context =
+    opt_field_default "context" "" (function
+      | `String s -> Ok (String.trim s)
+      | _ -> Error [ prefix ^ ".context must be a string" ]) in
+  object_ ~scope:prefix
+    (let+ tr_id = decode_id
+     and+ tr_title = req_non_empty_string ~scope:prefix "title"
+     and+ tr_context = decode_context in
+     { tr_id; tr_title; tr_context })
 
-let check_no_braces ~field ~errs globs =
-  List.iter (fun g ->
-    if String.contains g '{' || String.contains g '}' then
-      errs :=
-        (Printf.sprintf "%s does not support brace expansion ({a,b}); expand into flat entries: %s"
-           field g) :: !errs)
-    globs
-
-let parse_quest idx ~errs j =
+let decode_quest idx : map_quest_spec Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "quests[%d]" idx in
-  match j with
-  | `Assoc _ ->
-      let q_slug = match non_empty_str (assoc_opt "slug" j) with
-        | Some s ->
-            if not (Store.valid_slug s) then
-              errs := (prefix ^ ".slug is not a valid slug: " ^ s) :: !errs
-            else if is_reserved_slug s then
-              errs := (prefix ^ ".slug uses reserved slug: " ^ s) :: !errs;
-            s
-        | None ->
-            errs := (prefix ^ ".slug must be a non-empty string") :: !errs;
-            "" in
-      let label_prefix = if q_slug <> "" then "quest " ^ q_slug else prefix in
-      let q_label = parse_opt_string ~field:"label" ~errs j in
-      let q_track = match non_empty_str (assoc_opt "track" j) with
-        | Some s -> s
-        | None ->
-            errs := (label_prefix ^ ".track must be a non-empty string") :: !errs;
-            "" in
-      let q_summary = match non_empty_str (assoc_opt "summary" j) with
-        | Some s -> s
-        | None ->
-            errs := (label_prefix ^ ".summary must be a non-empty string") :: !errs;
-            "" in
-      let q_depends_on = dedup (parse_string_list ~field:"depends_on" ~allow_empty:true ~errs j) in
-      if q_slug <> "" && List.mem q_slug q_depends_on then
-        errs := (label_prefix ^ " cannot depend on itself") :: !errs;
-      let q_owns = dedup (parse_string_list ~field:"owns" ~allow_empty:true ~errs j) in
-      check_no_braces ~field:(label_prefix ^ ".owns") ~errs q_owns;
-      let q_manual = parse_opt_bool ~field:"manual" ~default:false ~errs j in
-      let q_icebox = dedup (parse_string_list ~field:"icebox" ~allow_empty:true ~errs j) in
-      let q_trigger = parse_opt_string ~field:"trigger" ~errs j in
-      { q_slug; q_label; q_track; q_summary; q_depends_on; q_owns; q_manual; q_icebox; q_trigger }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      { q_slug = ""; q_label = None; q_track = ""; q_summary = "";
-        q_depends_on = []; q_owns = []; q_manual = false; q_icebox = []; q_trigger = None }
+  function
+  | `Assoc _ as j ->
+      let raw_slug =
+        match assoc_opt "slug" j with
+        | Some (`String s) when String.trim s <> "" -> String.trim s
+        | _ -> "" in
+      let label_prefix = if raw_slug <> "" then "quest " ^ raw_slug else prefix in
+      let decode_slug _ =
+        if raw_slug = "" then Error [ prefix ^ ".slug must be a non-empty string" ]
+        else if not (Store.valid_slug raw_slug) then Error [ prefix ^ ".slug is not a valid slug: " ^ raw_slug ]
+        else if is_reserved_slug raw_slug then Error [ prefix ^ ".slug uses reserved slug: " ^ raw_slug ]
+        else Ok raw_slug in
+      let decode_deps obj =
+        match string_list_field ~allow_empty:true "depends_on" obj with
+        | Error _ as e -> e
+        | Ok xs ->
+            let ds = dedup xs in
+            if raw_slug <> "" && List.mem raw_slug ds then
+              Error [ label_prefix ^ " cannot depend on itself" ]
+            else Ok ds in
+      let decode_owns obj =
+        match string_list_field ~allow_empty:true "owns" obj with
+        | Error _ as e -> e
+        | Ok xs -> check_no_braces_res ~field:(label_prefix ^ ".owns") (dedup xs) in
+      (let+ q_slug = decode_slug
+       and+ q_label = decode_opt_string ~field:"label"
+       and+ q_track = req_non_empty_string ~scope:label_prefix "track"
+       and+ q_summary = req_non_empty_string ~scope:label_prefix "summary"
+       and+ q_depends_on = decode_deps
+       and+ q_owns = decode_owns
+       and+ q_manual = decode_opt_bool ~field:"manual" ~default:false
+       and+ q_icebox = map dedup (string_list_field ~allow_empty:true "icebox")
+       and+ q_trigger = decode_opt_string ~field:"trigger" in
+       { q_slug; q_label; q_track; q_summary; q_depends_on; q_owns; q_manual; q_icebox; q_trigger }) j
+  | _ -> Error [ prefix ^ " must be an object" ]
 
-let check_allowed_keys ~prefix ~allowed ~errs fs =
-  List.iter (fun (k, _) ->
-    if not (List.mem k allowed) then
-      errs := (Printf.sprintf "%s has unknown field: %s" prefix k) :: !errs)
-    fs
+let decode_diagram_lines ~field:name : string list Json_decode.t =
+  let open Json_decode in
+  fun j ->
+    match assoc_opt "lines" j with
+    | Some (`List (_ :: _) as l) ->
+        (match list_items ~field:name
+                 (fun idx -> function
+                   | `String s -> Ok s
+                   | _ -> Error [ Printf.sprintf "%s[%d] must be a string" name idx ]) l with
+         | Ok lines ->
+             if List.exists (fun s -> String.trim s <> "") lines then Ok lines
+             else Error [ name ^ " must contain at least one non-whitespace line" ]
+         | Error _ as e -> e)
+    | _ -> Error [ name ^ " must be a non-empty array of strings" ]
 
-let parse_diagram_lines ~field ~errs j =
-  match assoc_opt "lines" j with
-  | Some (`List xs) when xs <> [] ->
-      let out = ref [] in
-      let all_strings = ref true in
-      List.iteri (fun idx item ->
-        match item with
-        | `String s -> out := s :: !out
-        | _ ->
-            all_strings := false;
-            errs := (Printf.sprintf "%s[%d] must be a string" field idx) :: !errs)
-        xs;
-      let lines = List.rev !out in
-      if !all_strings && not (List.exists (fun s -> String.trim s <> "") lines) then
-        errs := (field ^ " must contain at least one non-whitespace line") :: !errs;
-      lines
-  | _ ->
-      errs := (field ^ " must be a non-empty array of strings") :: !errs;
-      []
-
-let parse_map_diagram idx ~errs j =
+let decode_map_diagram idx : map_diagram Json_decode.t =
+  let open Json_decode in
   let prefix = Printf.sprintf "shared_context.diagrams[%d]" idx in
-  match j with
-  | `Assoc fs ->
-      check_allowed_keys ~prefix ~allowed:[ "title"; "format"; "lines" ] ~errs fs;
-      let md_title = match non_empty_str (assoc_opt "title" j) with
-        | Some s -> s
-        | None ->
-            errs := (prefix ^ ".title must be a non-empty string") :: !errs;
-            "" in
-      let md_format = match non_empty_str (assoc_opt "format" j) with
-        | Some s ->
-            (match diagram_format_of_string s with
-             | Some f -> f
-             | None ->
-                 errs := (Printf.sprintf "%s.format must be ascii or mermaid, got: %s" prefix s) :: !errs;
-                 Diagram_ascii)
-        | None ->
-            errs := (prefix ^ ".format must be ascii or mermaid") :: !errs;
-            Diagram_ascii in
-      let md_lines = parse_diagram_lines ~field:(prefix ^ ".lines") ~errs j in
-      { md_title; md_format; md_lines }
-  | _ ->
-      errs := (prefix ^ " must be an object") :: !errs;
-      { md_title = ""; md_format = Diagram_ascii; md_lines = [] }
+  let decode_format j =
+    match assoc_opt "format" j with
+    | Some (`String s) when String.trim s <> "" ->
+        let t = String.trim s in
+        (match diagram_format_of_string t with
+         | Some f -> Ok f
+         | None -> Error [ Printf.sprintf "%s.format must be ascii or mermaid, got: %s" prefix t ])
+    | _ -> Error [ prefix ^ ".format must be ascii or mermaid" ] in
+  object_ ~scope:prefix
+    (let+ () = check_allowed_fields ~prefix ~allowed:[ "title"; "format"; "lines" ]
+     and+ md_title = req_non_empty_string ~scope:prefix "title"
+     and+ md_format = decode_format
+     and+ md_lines = decode_diagram_lines ~field:(prefix ^ ".lines") in
+     { md_title; md_format; md_lines })
 
-let parse_shared_context ~errs j =
-  match assoc_opt "shared_context" j with
-  | None | Some `Null -> None
-  | Some (`Assoc fs as sc_j) ->
-      check_allowed_keys ~prefix:"shared_context"
-        ~allowed:[ "prose"; "diagrams"; "metadata" ] ~errs fs;
-      let sc_prose = match assoc_opt "prose" sc_j with
-        | None | Some `Null -> ""
-        | Some (`String s) -> String.trim s
-        | Some _ ->
-            errs := "shared_context.prose must be a string or null" :: !errs;
-            "" in
-      let sc_diagrams = match assoc_opt "diagrams" sc_j with
-        | None | Some `Null -> []
-        | Some (`List xs) ->
-            List.mapi (fun i item -> parse_map_diagram i ~errs item) xs
-        | Some _ ->
-            errs := "shared_context.diagrams must be an array" :: !errs;
-            [] in
-      let sc_metadata = match assoc_opt "metadata" sc_j with
-        | None | Some `Null -> []
-        | Some (`Assoc mfs) -> mfs
-        | Some _ ->
-            errs := "shared_context.metadata must be an object or null" :: !errs;
-            [] in
-      Some { sc_prose; sc_diagrams; sc_metadata }
-  | Some _ ->
-      errs := "shared_context must be an object or null" :: !errs;
-      None
+let decode_shared_context : shared_context option Json_decode.t =
+  let open Json_decode in
+  opt_field "shared_context" (function
+    | `Assoc _ as sc_j ->
+        let decode_prose =
+          opt_field_default "prose" "" (function
+            | `String s -> Ok (String.trim s)
+            | _ -> Error [ "shared_context.prose must be a string or null" ]) in
+        let decode_diagrams =
+          opt_field_default "diagrams" []
+            (list_items ~field:"shared_context.diagrams" decode_map_diagram) in
+        let decode_metadata =
+          opt_field_default "metadata" [] (function
+            | `Assoc mfs -> Ok mfs
+            | _ -> Error [ "shared_context.metadata must be an object or null" ]) in
+        (let+ () = check_allowed_fields ~prefix:"shared_context" ~allowed:[ "prose"; "diagrams"; "metadata" ]
+         and+ sc_prose = decode_prose
+         and+ sc_diagrams = decode_diagrams
+         and+ sc_metadata = decode_metadata in
+         { sc_prose; sc_diagrams; sc_metadata }) sc_j
+    | _ -> Error [ "shared_context must be an object or null" ])
 
-let parse_json j =
-  match j with
-  | `Assoc _ ->
-      let errs = ref [] in
-      let version = match assoc_opt "version" j with
-        | Some (`Int 1) -> 1
-        | Some (`Int n) ->
-            errs := (Printf.sprintf "unsupported map version %d (expected 1)" n) :: !errs;
-            n
-        | _ ->
-            errs := "version must be integer 1" :: !errs;
-            0 in
-      let id = match non_empty_str (assoc_opt "id" j) with
-        | Some s ->
-            if not (Store.valid_slug s) then
-              errs := ("id is not a valid slug: " ^ s) :: !errs
-            else if is_reserved_slug s then
-              errs := ("id uses reserved slug: " ^ s) :: !errs;
-            s
-        | None ->
-            errs := "id must be a non-empty string" :: !errs;
-            "" in
-      let title = match non_empty_str (assoc_opt "title" j) with
-        | Some s -> s
-        | None ->
-            errs := "title must be a non-empty string" :: !errs;
-            "" in
-      let tldr = match non_empty_str (assoc_opt "tldr" j) with
-        | Some s -> s
-        | None ->
-            errs := "tldr must be a non-empty string" :: !errs;
-            "" in
-      let context = match non_empty_str (assoc_opt "context" j) with
-        | Some s -> s
-        | None ->
-            errs := "context must be a non-empty string" :: !errs;
-            "" in
-      let refs = dedup (parse_string_list ~field:"refs" ~allow_empty:true ~errs j) in
-      let shared_context = parse_shared_context ~errs j in
-      let status = match non_empty_str (assoc_opt "status" j) with
-        | Some s ->
-            (match map_status_of_string s with
-             | Some st -> st
-             | None ->
-                 errs := ("status must be proposed, active, landed, or canceled, got: " ^ s) :: !errs;
-                 Map_active)
-        | None ->
-            errs := "status must be proposed, active, landed, or canceled" :: !errs;
-            Map_active in
-      let lifecycle = match assoc_opt "lifecycle" j with
-        | None | Some `Null -> None
-        | Some (`String s) ->
-            (match Backpack.lifecycle_of_string (String.trim s) with
-             | Some lc -> Some lc
-             | None ->
-                 errs := ("invalid lifecycle: " ^ s ^ " (expected alpha|beta|prod)") :: !errs;
-                 None)
-        | Some _ ->
-            errs := "lifecycle must be a string (alpha|beta|prod)" :: !errs;
-            None in
-      let overlap_files = dedup (parse_string_list ~field:"overlap_files" ~allow_empty:true ~errs j) in
-      check_no_braces ~field:"overlap_files" ~errs overlap_files;
-      let tracks = match assoc_opt "tracks" j with
-        | Some (`List xs) when xs <> [] ->
-            List.mapi (fun i item -> parse_track i ~errs item) xs
-        | Some (`List []) ->
-            errs := "tracks must be a non-empty array" :: !errs;
-            []
-        | _ ->
-            errs := "tracks must be a non-empty array" :: !errs;
-            [] in
-      let seen_tr = Hashtbl.create 16 in
-      List.iter (fun tr ->
-        if tr.tr_id <> "" then begin
-          if Hashtbl.mem seen_tr tr.tr_id then
-            errs := ("duplicate track id: " ^ tr.tr_id) :: !errs
-          else Hashtbl.add seen_tr tr.tr_id ()
-        end) tracks;
-      let quests = match assoc_opt "quests" j with
-        | Some (`List xs) ->
-            List.mapi (fun i item -> parse_quest i ~errs item) xs
-        | _ ->
-            errs := "quests must be an array" :: !errs;
-            [] in
-      let seen_q = Hashtbl.create 32 in
-      List.iter (fun q ->
-        if q.q_slug <> "" then begin
-          if Hashtbl.mem seen_q q.q_slug then
-            errs := ("duplicate quest slug: " ^ q.q_slug) :: !errs
-          else Hashtbl.add seen_q q.q_slug ()
-        end) quests;
-      if !errs <> [] then Error (List.rev !errs)
-      else Ok { version; id; title; tldr; context; refs; shared_context; status; lifecycle; overlap_files; tracks; quests }
+let decode_map : t Json_decode.t =
+  let open Json_decode in
+  let decode_version j =
+    match assoc_opt "version" j with
+    | Some (`Int 1) -> Ok 1
+    | Some (`Int n) -> Error [ Printf.sprintf "unsupported map version %d (expected 1)" n ]
+    | _ -> Error [ "version must be integer 1" ] in
+  let decode_id j =
+    match assoc_opt "id" j with
+    | Some (`String s) when String.trim s <> "" ->
+        let t = String.trim s in
+        if not (Store.valid_slug t) then Error [ "id is not a valid slug: " ^ t ]
+        else if is_reserved_slug t then Error [ "id uses reserved slug: " ^ t ]
+        else Ok t
+    | _ -> Error [ "id must be a non-empty string" ] in
+  let decode_status j =
+    match assoc_opt "status" j with
+    | Some (`String s) when String.trim s <> "" ->
+        let t = String.trim s in
+        (match map_status_of_string t with
+         | Some st -> Ok st
+         | None -> Error [ "status must be proposed, active, landed, or canceled, got: " ^ t ])
+    | _ -> Error [ "status must be proposed, active, landed, or canceled" ] in
+  let decode_lifecycle =
+    opt_field "lifecycle" (function
+      | `String s ->
+          (match Backpack.lifecycle_of_string (String.trim s) with
+           | Some lc -> Ok lc
+           | None -> Error [ "invalid lifecycle: " ^ s ^ " (expected alpha|beta|prod)" ])
+      | _ -> Error [ "lifecycle must be a string (alpha|beta|prod)" ]) in
+  let decode_overlap j =
+    match string_list_field ~allow_empty:true "overlap_files" j with
+    | Error _ as e -> e
+    | Ok xs -> check_no_braces_res ~field:"overlap_files" (dedup xs) in
+  let decode_tracks j =
+    match assoc_opt "tracks" j with
+    | Some (`List _ as l) ->
+        (match non_empty_list ~field:"tracks" decode_track l with
+         | Ok trs -> check_unique ~kind:"track id" (fun tr -> tr.tr_id) trs
+         | Error _ as e -> e)
+    | _ -> Error [ "tracks must be a non-empty array" ] in
+  let decode_quests j =
+    match assoc_opt "quests" j with
+    | Some (`List _ as l) ->
+        (match list_items ~field:"quests" decode_quest l with
+         | Ok qs -> check_unique ~kind:"quest slug" (fun q -> q.q_slug) qs
+         | Error _ as e -> e)
+    | _ -> Error [ "quests must be an array" ] in
+  function
+  | `Assoc _ as root ->
+      (let+ version = decode_version
+       and+ id = decode_id
+       and+ title = req_non_empty_string ~scope:"" "title"
+       and+ tldr = req_non_empty_string ~scope:"" "tldr"
+       and+ context = req_non_empty_string ~scope:"" "context"
+       and+ refs = map dedup (string_list_field ~allow_empty:true "refs")
+       and+ shared_context = decode_shared_context
+       and+ status = decode_status
+       and+ lifecycle = decode_lifecycle
+       and+ overlap_files = decode_overlap
+       and+ tracks = decode_tracks
+       and+ quests = decode_quests in
+       { version; id; title; tldr; context; refs; shared_context; status; lifecycle; overlap_files; tracks; quests }) root
   | _ -> Error [ "map.json root must be a JSON object" ]
+
+let parse_json j = Json_decode.run decode_map j
 
 let parse_string text =
   try parse_json (Yojson.Safe.from_string text)
@@ -838,139 +747,140 @@ let evaluate spec facts =
 
 let check spec facts =
   let ev = evaluate spec facts in
-  let errs = ref [] in
-  let warns = ref [] in
-  let add_err code msg f =
-    errs := { d_level = Err; d_code = code; d_message = msg; d_facts = f } :: !errs in
-  let add_warn code msg f =
-    warns := { d_level = Warn; d_code = code; d_message = msg; d_facts = f } :: !warns in
+  let mk_err code msg f = { d_level = Err; d_code = code; d_message = msg; d_facts = f } in
+  let mk_warn code msg f = { d_level = Warn; d_code = code; d_message = msg; d_facts = f } in
   let track_ids = List.map (fun tr -> tr.tr_id) spec.tracks in
   let quest_map = List.map (fun lq -> (lq.lq_spec.q_slug, lq)) ev.ev_quests in
-  List.iter (fun q ->
-    if not (List.mem q.q_track track_ids) then
-      add_err "E_UNKNOWN_TRACK"
-        (Printf.sprintf "quest %s references unknown track %s" q.q_slug q.q_track)
-        [ ("quest", `String q.q_slug); ("track", `String q.q_track) ])
-    spec.quests;
-  List.iter (fun lq ->
-    let q = lq.lq_spec in
-    List.iter (fun dep ->
-      match List.assoc_opt dep quest_map with
-      | Some dep_lq ->
-          if lq.lq_status <> Canceled && dep_lq.lq_status = Canceled then
-            add_warn "W_DEPENDENCY_CANCELED"
-              (Printf.sprintf "quest %s depends on canceled quest %s" q.q_slug dep)
-              [ ("quest", `String q.q_slug); ("dependency", `String dep) ]
-      | None ->
-          (match List.assoc_opt dep facts.lf_external_states with
-           | Some Canceled when lq.lq_status <> Canceled ->
-               add_warn "W_DEPENDENCY_CANCELED"
-                 (Printf.sprintf "quest %s depends on canceled external quest %s" q.q_slug dep)
-                 [ ("quest", `String q.q_slug); ("dependency", `String dep) ]
-           | Some _ -> ()
-           | None ->
-               add_err "E_UNKNOWN_DEP"
-                 (Printf.sprintf "quest %s depends on unknown quest %s" q.q_slug dep)
-                 [ ("quest", `String q.q_slug); ("dependency", `String dep) ]))
-      q.q_depends_on)
-    ev.ev_quests;
-  (match find_cycle spec with
-   | Some cyc ->
-       add_err "E_CYCLE"
-         ("dependency cycle: " ^ String.concat " -> " cyc)
-         [ ("cycle", `List (List.map (fun s -> `String s) cyc)) ]
-   | None -> ());
-  List.iter (fun lq ->
-    let q = lq.lq_spec in
-    if lq.lq_status = Icebox then begin
-      let missing = match List.assoc_opt q.q_slug facts.lf_missing_icebox with
-        | Some ms -> ms | None -> [] in
-      List.iter (fun p ->
-        add_err "E_MISSING_ICEBOX"
-          (Printf.sprintf "icebox quest %s references missing file %s" q.q_slug p)
-          [ ("quest", `String q.q_slug); ("path", `String p) ])
-        missing
-    end;
-    if q.q_icebox <> [] then begin
-      let promoted_files = match List.assoc_opt q.q_slug facts.lf_promoted_icebox with
-        | Some ps -> ps | None -> [] in
-      if lq.lq_status <> Icebox || promoted_files <> [] then
-        add_warn "W_ICEBOX_PROMOTED"
-          (Printf.sprintf "quest %s still lists icebox path(s) after promotion/framing" q.q_slug)
-          [ ("quest", `String q.q_slug);
-            ("status", `String (quest_status_to_string lq.lq_status));
-            ("icebox", `List (List.map (fun p -> `String p) q.q_icebox)) ]
-    end)
-    ev.ev_quests;
+  let track_errs =
+    List.filter_map (fun q ->
+      if List.mem q.q_track track_ids then None
+      else
+        Some (mk_err "E_UNKNOWN_TRACK"
+                (Printf.sprintf "quest %s references unknown track %s" q.q_slug q.q_track)
+                [ ("quest", `String q.q_slug); ("track", `String q.q_track) ]))
+      spec.quests in
+  let dep_diags =
+    List.concat_map (fun lq ->
+      let q = lq.lq_spec in
+      List.filter_map (fun dep ->
+        match List.assoc_opt dep quest_map with
+        | Some dep_lq ->
+            if lq.lq_status <> Canceled && dep_lq.lq_status = Canceled then
+              Some (mk_warn "W_DEPENDENCY_CANCELED"
+                      (Printf.sprintf "quest %s depends on canceled quest %s" q.q_slug dep)
+                      [ ("quest", `String q.q_slug); ("dependency", `String dep) ])
+            else None
+        | None ->
+            (match List.assoc_opt dep facts.lf_external_states with
+             | Some Canceled when lq.lq_status <> Canceled ->
+                 Some (mk_warn "W_DEPENDENCY_CANCELED"
+                         (Printf.sprintf "quest %s depends on canceled external quest %s" q.q_slug dep)
+                         [ ("quest", `String q.q_slug); ("dependency", `String dep) ])
+             | Some _ -> None
+             | None ->
+                 Some (mk_err "E_UNKNOWN_DEP"
+                         (Printf.sprintf "quest %s depends on unknown quest %s" q.q_slug dep)
+                         [ ("quest", `String q.q_slug); ("dependency", `String dep) ])))
+        q.q_depends_on)
+      ev.ev_quests in
+  let cycle_errs =
+    match find_cycle spec with
+    | Some cyc ->
+        [ mk_err "E_CYCLE"
+            ("dependency cycle: " ^ String.concat " -> " cyc)
+            [ ("cycle", `List (List.map (fun s -> `String s) cyc)) ] ]
+    | None -> [] in
+  let icebox_diags =
+    List.concat_map (fun lq ->
+      let q = lq.lq_spec in
+      let missing_errs =
+        if lq.lq_status <> Icebox then []
+        else
+          Option.value (List.assoc_opt q.q_slug facts.lf_missing_icebox) ~default:[]
+          |> List.map (fun p ->
+               mk_err "E_MISSING_ICEBOX"
+                 (Printf.sprintf "icebox quest %s references missing file %s" q.q_slug p)
+                 [ ("quest", `String q.q_slug); ("path", `String p) ]) in
+      let promoted_warns =
+        if q.q_icebox = [] then []
+        else
+          let promoted_files = Option.value (List.assoc_opt q.q_slug facts.lf_promoted_icebox) ~default:[] in
+          if lq.lq_status <> Icebox || promoted_files <> [] then
+            [ mk_warn "W_ICEBOX_PROMOTED"
+                (Printf.sprintf "quest %s still lists icebox path(s) after promotion/framing" q.q_slug)
+                [ ("quest", `String q.q_slug);
+                  ("status", `String (quest_status_to_string lq.lq_status));
+                  ("icebox", `List (List.map (fun p -> `String p) q.q_icebox)) ] ]
+          else [] in
+      missing_errs @ promoted_warns)
+      ev.ev_quests in
   let overlap_files = spec.overlap_files in
-  List.iteri (fun idx wave ->
-    let wave_num = idx + 1 in
-    if List.length wave >= 2 then begin
-      List.iter (fun slug ->
-        match List.assoc_opt slug quest_map with
-        | Some lq when lq.lq_spec.q_owns = [] ->
-            add_warn "W_EMPTY_OWNS"
-              (Printf.sprintf "wave %d parallel quest %s has empty owns[]" wave_num slug)
-              [ ("wave", `Int wave_num); ("quest", `String slug) ]
-        | _ -> ())
-        wave;
-      let rec check_pairs = function
-        | [] -> ()
-        | a :: rest ->
-            List.iter (fun b ->
-              match List.assoc_opt a quest_map, List.assoc_opt b quest_map with
-              | Some lqa, Some lqb ->
-                  let (qa, qb) = if a <= b then (lqa.lq_spec, lqb.lq_spec) else (lqb.lq_spec, lqa.lq_spec) in
-                  let seen_pair = Hashtbl.create 8 in
-                  List.iter (fun ga ->
-                    if not (is_overlap_file ~overlap_files ga) then
-                      List.iter (fun gb ->
-                        if not (is_overlap_file ~overlap_files gb) && globs_overlap ga gb then begin
-                          let key = (qa.q_slug, qb.q_slug, ga, gb) in
-                          if not (Hashtbl.mem seen_pair key) then begin
-                            Hashtbl.add seen_pair key ();
-                            add_err "E_OWNS_OVERLAP"
-                              (Printf.sprintf "wave %d owns overlap between %s (%s) and %s (%s)"
-                                 wave_num qa.q_slug ga qb.q_slug gb)
-                              [ ("wave", `Int wave_num);
-                                ("quest_a", `String qa.q_slug);
-                                ("quest_b", `String qb.q_slug);
-                                ("glob_a", `String ga);
-                                ("glob_b", `String gb) ]
-                          end
-                        end)
-                        qb.q_owns)
-                    qa.q_owns
-              | _ -> ())
-              rest;
-            check_pairs rest in
-      check_pairs wave
-    end)
-    ev.ev_waves;
-  List.iter (fun lq ->
-    let q = lq.lq_spec in
-    if is_runnable lq.lq_status then begin
-      match List.assoc_opt q.q_slug facts.lf_quest_specs with
-      | Some qspec ->
-          (match Quest_spec.validate_for_lifecycle
-                   ~effective_lifecycle:(Option.map fst lq.lq_effective_lifecycle) qspec with
-           | Ok () -> ()
-           | Error `Missing_lifecycle ->
-               add_err Names.e_lifecycle_missing
-                 (Printf.sprintf "quest %s has no explicit lifecycle in quest.json, map.json, or %s"
-                    q.q_slug Layout.manifest_file)
-                 [ ("quest", `String q.q_slug) ]
-           | Error (`Invalid es) ->
-               add_err Names.e_invalid_spec
-                 (Printf.sprintf "quest %s failed lifecycle validation: %s"
-                    q.q_slug (String.concat "; " es))
-                 [ ("quest", `String q.q_slug);
-                   ("errors", `List (List.map (fun s -> `String s) es)) ])
-      | None -> ()
-    end)
-    ev.ev_quests;
-  let errors = List.rev !errs in
-  let warnings = List.rev !warns in
+  let wave_diags =
+    ev.ev_waves
+    |> List.mapi (fun idx wave ->
+         let wave_num = idx + 1 in
+         if List.length wave < 2 then []
+         else
+           let empty_warns =
+             List.filter_map (fun slug ->
+               match List.assoc_opt slug quest_map with
+               | Some lq when lq.lq_spec.q_owns = [] ->
+                   Some (mk_warn "W_EMPTY_OWNS"
+                           (Printf.sprintf "wave %d parallel quest %s has empty owns[]" wave_num slug)
+                           [ ("wave", `Int wave_num); ("quest", `String slug) ])
+               | _ -> None) wave in
+           let rec pairs = function
+             | [] -> []
+             | a :: rest -> List.map (fun b -> (a, b)) rest @ pairs rest in
+           let overlap_errs =
+             pairs wave
+             |> List.concat_map (fun (a, b) ->
+                  match List.assoc_opt a quest_map, List.assoc_opt b quest_map with
+                  | Some lqa, Some lqb ->
+                      let (qa, qb) = if a <= b then (lqa.lq_spec, lqb.lq_spec) else (lqb.lq_spec, lqa.lq_spec) in
+                      let ga_list = List.filter (fun g -> not (is_overlap_file ~overlap_files g)) qa.q_owns in
+                      let gb_list = List.filter (fun g -> not (is_overlap_file ~overlap_files g)) qb.q_owns in
+                      List.concat_map (fun ga ->
+                        List.filter_map (fun gb ->
+                          if globs_overlap ga gb then Some (qa.q_slug, qb.q_slug, ga, gb) else None)
+                          gb_list) ga_list
+                      |> dedup
+                      |> List.map (fun (sa, sb, ga, gb) ->
+                           mk_err "E_OWNS_OVERLAP"
+                             (Printf.sprintf "wave %d owns overlap between %s (%s) and %s (%s)"
+                                wave_num sa ga sb gb)
+                             [ ("wave", `Int wave_num);
+                               ("quest_a", `String sa); ("quest_b", `String sb);
+                               ("glob_a", `String ga); ("glob_b", `String gb) ])
+                  | _ -> []) in
+           empty_warns @ overlap_errs)
+    |> List.concat in
+  let lifecycle_errs =
+    List.filter_map (fun lq ->
+      let q = lq.lq_spec in
+      if not (is_runnable lq.lq_status) then None
+      else
+        match List.assoc_opt q.q_slug facts.lf_quest_specs with
+        | None -> None
+        | Some qspec ->
+            (match Quest_spec.validate_for_lifecycle
+                     ~effective_lifecycle:(Option.map fst lq.lq_effective_lifecycle) qspec with
+             | Ok () -> None
+             | Error `Missing_lifecycle ->
+                 Some (mk_err Names.e_lifecycle_missing
+                         (Printf.sprintf "quest %s has no explicit lifecycle in quest.json, map.json, or %s"
+                            q.q_slug Layout.manifest_file)
+                         [ ("quest", `String q.q_slug) ])
+             | Error (`Invalid es) ->
+                 Some (mk_err Names.e_invalid_spec
+                         (Printf.sprintf "quest %s failed lifecycle validation: %s"
+                            q.q_slug (String.concat "; " es))
+                         [ ("quest", `String q.q_slug);
+                           ("errors", `List (List.map (fun s -> `String s) es)) ])))
+      ev.ev_quests in
+  let all = track_errs @ dep_diags @ cycle_errs @ icebox_diags @ wave_diags @ lifecycle_errs in
+  let errors = List.filter (fun d -> d.d_level = Err) all in
+  let warnings = List.filter (fun d -> d.d_level = Warn) all in
   { ck_ok = (errors = []); ck_errors = errors; ck_warnings = warnings; ck_waves = ev.ev_waves }
 
 (* ---------- Wave 1 launch planner ---------- *)

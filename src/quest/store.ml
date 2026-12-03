@@ -10,7 +10,9 @@ let valid_slug s =
    let rec loop i = i >= n || (ok s.[i] && loop (i + 1)) in
    ((s.[0] >= 'a' && s.[0] <= 'z') || (s.[0] >= '0' && s.[0] <= '9')) && loop 1)
 
-let check_slug s = if not (valid_slug s) then usage ("invalid slug: " ^ s)
+let check_slug_r s = if valid_slug s then Ok () else cli_usage ("invalid slug: " ^ s)
+
+let check_slug s = unwrap_cli_result (check_slug_r s)
 
 (* Door and verb spellings across every bp3 door. A created
    quest or node carrying one of these slugs could never be
@@ -18,10 +20,14 @@ let check_slug s = if not (valid_slug s) then usage ("invalid slug: " ^ s)
    verb instead), so creation refuses it; reads stay total. *)
 let reserved_slugs = Names.all_doors @ Names.all_verbs
 
-let check_creatable s =
-  check_slug s;
+let check_creatable_r s =
+  let open Syntax.Result_syntax in
+  let* () = check_slug_r s in
   if List.mem s reserved_slugs then
-    usage ("reserved slug: " ^ s ^ " names a bp3 door or verb")
+    cli_usage ("reserved slug: " ^ s ^ " names a bp3 door or verb")
+  else Ok ()
+
+let check_creatable s = unwrap_cli_result (check_creatable_r s)
 
 type decider = Agent | Human | Human_approved_llm_yolo
 
@@ -72,7 +78,8 @@ let identity () =
   { harness; model; decider; decider_human; incomplete; run_id = run_id_of_env () }
 
 let parse_version s =
-  try List.map int_of_string (String.split_on_char '.' s) with _ -> [0]
+  try List.map int_of_string (String.split_on_char '.' s)
+  with Failure _ -> [0]
 
 let rec version_cmp a b =
   match a, b with
@@ -272,7 +279,8 @@ let fold_ledger text =
           end;
           (try match Yojson.Safe.Util.member "depends_on" j with
              | `List xs -> depends_on := List.map (function `String x -> canon_node_id x | _ -> "") xs
-             | _ -> () with _ -> ())
+             | _ -> ()
+           with Yojson.Safe.Util.Type_error _ -> ())
         end;
         if to_ <> "" then s.st <- to_;
         s.cycle <- cyc;
@@ -302,7 +310,7 @@ let fold_ledger text =
           s.blocked_checkpoint <- get_opt j "checkpoint";
           s.blocked_since <- get_str j "ts" ""
         end
-      with _ ->
+      with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ ->
         err Names.e_invalid_plan (`Assoc []) "Malformed ledger line." 1
   );
   (s, !quest_type, !depends_on)
@@ -442,7 +450,7 @@ let newest_bp3_version () =
                   | _ -> Some v)
              | _ -> acc)
         | _ -> acc
-      with _ -> acc) acc (String.split_on_char '\n' text) in
+      with Yojson.Json_error _ -> acc) acc (String.split_on_char '\n' text) in
   List.fold_left (fun acc q ->
     let acc = match ledger_read (quest_branch q) (quest_ledger_path q) (legacy_quest_ledger_paths q) with
       | Some (_, t, _) -> from_text acc t | None -> acc in
@@ -562,7 +570,7 @@ let make_checkpoint () =
   ignore (run_status ~env (git ["add"; "-A"]));
   let tree, _ = git_out ~env ["write-tree"] in
   let ckpt, _ = git_out ~input:"bp3 checkpoint" ["commit-tree"; tree; "-p"; head] in
-  (try Unix.unlink idx with _ -> ());
+  (try Unix.unlink idx with Unix.Unix_error _ -> ());
   ckpt
 
 let dep_satisfied dep =
@@ -607,7 +615,7 @@ let ts_epoch s =
       let num a b = int_of_string (String.sub s a b) in
       let days = days_from_civil (num 0 4) (num 5 2) (num 8 2) in
       Some (days * 86400 + (num 11 2) * 3600 + (num 14 2) * 60 + (num 17 2))
-  with _ -> None
+  with Failure _ | Invalid_argument _ -> None
 
 let deps_of_text text = let (_, _, deps) = fold_ledger text in deps
 
@@ -621,7 +629,7 @@ let timing_of_text text =
   let cur = ref "" and since = ref None in
   let add_dwell st secs =
     if not (Hashtbl.mem dwell st) then order := !order @ [st];
-    Hashtbl.replace dwell st ((try Hashtbl.find dwell st with _ -> 0) + secs) in
+    Hashtbl.replace dwell st (Option.value (Hashtbl.find_opt dwell st) ~default:0 + secs) in
   String.split_on_char '\n' text |> List.iter (fun ln ->
     let ln = String.trim ln in
     if ln <> "" then
@@ -641,7 +649,7 @@ let timing_of_text text =
                 | _ -> ());
                cur := to_; since := Some t
              end)
-      with _ -> ());
+      with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> ());
   let sub a b = match a, b with Some x, Some y -> Some (x - y) | _ -> None in
   { t_wall = sub !landed !first_handoff; t_wait = sub !first_handoff !created;
     t_dwell = List.sort compare
@@ -738,10 +746,10 @@ let select_icebox_files names =
 
 let list_icebox_entries () =
   let dir = Filename.concat (current_root ()) Layout.icebox_dir in
-  let names = try Array.to_list (Sys.readdir dir) with _ -> [] in
+  let names = try Array.to_list (Sys.readdir dir) with Sys_error _ -> [] in
   names
   |> List.filter (fun n ->
-      not (try Sys.is_directory (Filename.concat dir n) with _ -> false))
+      not (try Sys.is_directory (Filename.concat dir n) with Sys_error _ -> false))
   |> select_icebox_files
   |> List.map (fun (stem, fname) ->
        parse_icebox_entry stem (read_file_or (Filename.concat dir fname) ""))

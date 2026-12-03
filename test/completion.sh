@@ -80,6 +80,12 @@ out=$(_bp3_candidates q check toy-drive --chapter "")
 for ch in shape scope contract design decisions red_chair nodes; do has "$out" "$ch"; done
 out=$(_bp3_candidates q toy-drive u parser-fix grade "--r")
 has "$out" --rule-ids; has "$out" --reason
+out=$(_bp3_candidates q toy-drive n parser-fix "")
+has "$out" r; has "$out" e; has "$out" brief
+out=$(_bp3_candidates q toy-drive n parser-fix brief "")
+has "$out" --role; has "$out" --desk
+out=$(_bp3_candidates q toy-drive n parser-fix brief --role "")
+for r in correctness craft red-chair; do has "$out" "$r"; done
 out=$(_bp3_candidates q r "")
 has "$out" toy-drive
 out=$(_bp3_candidates q toy-drive r "")

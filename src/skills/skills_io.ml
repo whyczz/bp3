@@ -6,10 +6,20 @@ let getenv_nonempty name =
   | _ -> None
 
 let is_dir p =
-  try Sys.is_directory p with _ -> false
+  try Sys.is_directory p with Sys_error _ -> false
 
 let file_exists p =
   Sys.file_exists p && not (is_dir p)
+
+let unlink_best_effort path =
+  try Unix.unlink path with Unix.Unix_error _ -> ()
+
+let rmdir_if_empty path =
+  try Unix.rmdir path with Unix.Unix_error _ -> ()
+
+let readdir_sorted dir =
+  try Array.to_list (Sys.readdir dir) |> List.sort String.compare
+  with Sys_error _ -> []
 
 let rec mkdir_p path =
   if path = "" || path = "/" || path = "." || is_dir path then ()
@@ -22,22 +32,25 @@ let rec rm_rf path =
   if not (Sys.file_exists path) then ()
   else
     let is_d =
-      try (Unix.lstat path).Unix.st_kind = Unix.S_DIR with _ -> false in
+      try (Unix.lstat path).Unix.st_kind = Unix.S_DIR
+      with Unix.Unix_error _ -> false in
     if is_d then begin
-      (try Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path) with _ -> ());
-      (try Unix.rmdir path with _ -> ())
+      (try Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path)
+       with Sys_error _ -> ());
+      rmdir_if_empty path
     end else
-      (try Unix.unlink path with _ -> ())
-
-let rmdir_if_empty path =
-  try Unix.rmdir path with _ -> ()
+      unlink_best_effort path
 
 let read_file path =
   let ic = open_in_bin path in
-  let n = in_channel_length ic in
-  let s = really_input_string ic n in
-  close_in ic;
-  s
+  Fun.protect
+    ~finally:(fun () -> close_in_noerr ic)
+    (fun () ->
+      let n = in_channel_length ic in
+      really_input_string ic n)
+
+let read_file_or_empty path =
+  try read_file path with Sys_error _ | End_of_file -> ""
 
 let write_file path content =
   mkdir_p (Filename.dirname path);
@@ -63,7 +76,7 @@ let read_json_object_file path =
       match Yojson.Safe.from_string raw with
       | `Assoc _ as obj -> Ok obj
       | _ -> Error ("invalid JSON object in " ^ path)
-    with _ -> Error ("invalid JSON object in " ^ path)
+    with Sys_error _ | Yojson.Json_error _ -> Error ("invalid JSON object in " ^ path)
 
 let git_toplevel dir =
   let (out, code) = Gitx.run_capture [ "git"; "-C"; dir; "rev-parse"; "--show-toplevel" ] in
@@ -85,7 +98,7 @@ let global_home () =
   | None -> Option.value (getenv_nonempty "HOME") ~default:"."
 
 let exe_root () =
-  let real = try Unix.realpath Sys.executable_name with _ -> Sys.executable_name in
+  let real = try Unix.realpath Sys.executable_name with Unix.Unix_error _ -> Sys.executable_name in
   let dir = Filename.dirname real in
   if Filename.basename dir = "bin" then Filename.dirname dir
   else
@@ -155,7 +168,7 @@ let current_release_tag paths =
            | Some (`String t) when t <> "" -> Some t
            | _ -> None)
       | _ -> None
-    with _ -> None
+    with Sys_error _ | Yojson.Json_error _ -> None
 
 let run_check_skills bin src_dir =
   try
@@ -181,12 +194,12 @@ let prune_stale_in ~base ~target_dir ~keep_skills =
   let parent = Filename.concat base target_dir in
   if not (is_dir parent) then ()
   else
-    let entries = try Array.to_list (Sys.readdir parent) |> List.sort String.compare with _ -> [] in
+    let entries = readdir_sorted parent in
     List.iter (fun name ->
         let dir = Filename.concat parent name in
         let smd = Filename.concat dir "SKILL.md" in
         if is_dir dir && file_exists smd && not (List.mem name keep_skills) then begin
-          let text = try read_file smd with _ -> "" in
+          let text = read_file_or_empty smd in
           if Skills.has_generated_notice text then begin
             rm_rf dir;
             Printf.printf "pruned %s -> %s/%s (no longer in the skill set)\n%!" name target_dir name
@@ -310,7 +323,7 @@ let run_install argv =
               List.iter (fun wf ->
                   let wf_path = Filename.concat (Filename.concat target Skills.workflows_dir) (wf ^ ".js") in
                   if file_exists wf_path then begin
-                    (try Unix.unlink wf_path with _ -> ());
+                    unlink_best_effort wf_path;
                     Printf.printf "pruned %s -> %s/%s.js (retired workflow)\n%!" wf Skills.workflows_dir wf
                   end) Skills.retired_workflows;
               rmdir_if_empty (Filename.concat target Skills.workflows_dir)
@@ -391,12 +404,12 @@ let run_prune_local argv =
       List.iter (fun d ->
           let parent = Filename.concat target d in
           if is_dir parent then begin
-            let entries = try Array.to_list (Sys.readdir parent) |> List.sort String.compare with _ -> [] in
+            let entries = readdir_sorted parent in
             List.iter (fun name ->
                 let dir = Filename.concat parent name in
                 let smd = Filename.concat dir "SKILL.md" in
                 if is_dir dir && file_exists smd && not (List.mem name keep_skills) then begin
-                  let text = try read_file smd with _ -> "" in
+                  let text = read_file_or_empty smd in
                   if Skills.has_generated_notice text then begin
                     rm_rf dir;
                     pruned_skills := (d ^ "/" ^ name) :: !pruned_skills
@@ -406,13 +419,13 @@ let run_prune_local argv =
           end) Skills.local_skill_dirs;
       List.iter (fun wf ->
           let p = Filename.concat (Filename.concat target Skills.workflows_dir) (wf ^ ".js") in
-          if file_exists p then (try Unix.unlink p with _ -> ()))
+          if file_exists p then unlink_best_effort p)
         Skills.retired_workflows;
       rmdir_if_empty (Filename.concat target Skills.workflows_dir);
       List.iter (fun hf ->
           let p = Filename.concat target hf in
-          if file_exists p && Util.contains_sub (try read_file p with _ -> "") "bp3 q hooks" then begin
-            (try Unix.unlink p with _ -> ());
+          if file_exists p && Util.contains_sub (read_file_or_empty p) "bp3 q hooks" then begin
+            unlink_best_effort p;
             pruned_hooks := hf :: !pruned_hooks;
             rmdir_if_empty (Filename.dirname p)
           end) [ ".claude/hooks.json"; ".muse/hooks.json" ];
@@ -422,7 +435,7 @@ let run_prune_local argv =
          | Ok (`Assoc kvs as obj) when List.mem_assoc "bp3" kvs ->
              (match Skills.plan_prune_agy_hooks obj with
               | Ok None ->
-                  (try Unix.unlink agy_local with _ -> ());
+                  unlink_best_effort agy_local;
                   rmdir_if_empty (Filename.dirname agy_local);
                   pruned_hooks := ".agents/hooks.json" :: !pruned_hooks
               | Ok (Some v) ->
@@ -431,12 +444,12 @@ let run_prune_local argv =
               | Error _ -> ())
          | _ -> ());
       let claude_local = Filename.concat target ".claude/settings.json" in
-      (if file_exists claude_local && Util.contains_sub (try read_file claude_local with _ -> "") "bp3 q hooks" then
+      (if file_exists claude_local && Util.contains_sub (read_file_or_empty claude_local) "bp3 q hooks" then
          match read_json_object_file claude_local with
          | Ok obj ->
              (match Skills.plan_prune_claude_settings obj with
               | Ok None ->
-                  (try Unix.unlink claude_local with _ -> ());
+                  unlink_best_effort claude_local;
                   rmdir_if_empty (Filename.dirname claude_local);
                   pruned_hooks := ".claude/settings.json" :: !pruned_hooks
               | Ok (Some v) ->
@@ -455,7 +468,7 @@ let run_prune_local argv =
                     else Skills.core_skills @ Skills.dev_skills @ Skills.retired_skills in
                   (match Skills.plan_prune_pi_settings ~drop_skills obj with
                    | Ok None ->
-                       (try Unix.unlink pi_local with _ -> ());
+                       unlink_best_effort pi_local;
                        rmdir_if_empty (Filename.dirname pi_local)
                    | Ok (Some v) -> write_json_atomic pi_local v
                    | Error _ -> ())

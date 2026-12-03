@@ -44,7 +44,8 @@ let rec collect_strings acc = function
 
 let payload_strings j =
   List.concat (List.map (fun k ->
-    try collect_strings [] (Yojson.Safe.Util.member k j) with _ -> [])
+    try collect_strings [] (Yojson.Safe.Util.member k j)
+    with Yojson.Safe.Util.Type_error _ -> [])
     ["tool_response"; "tool_output"; "output"; "response"; "result"; "error"])
 
 let command_of j =
@@ -52,7 +53,7 @@ let command_of j =
     try match Yojson.Safe.Util.member "tool_input" j with
       | `Assoc _ as ti -> member_str ti "command"
       | _ -> ""
-    with _ -> "" in
+    with Yojson.Safe.Util.Type_error _ -> "" in
   if claude_cmd <> "" then claude_cmd
   else
     try match Yojson.Safe.Util.member "toolCall" j with
@@ -61,7 +62,7 @@ let command_of j =
            | `Assoc _ as args -> member_str args "CommandLine"
            | _ -> "")
       | _ -> ""
-    with _ -> ""
+    with Yojson.Safe.Util.Type_error _ -> ""
 
 let file_path_of j =
   let claude_path =
@@ -70,7 +71,7 @@ let file_path_of j =
           let p = member_str ti "file_path" in
           if p <> "" then p else member_str ti "path"
       | _ -> ""
-    with _ -> "" in
+    with Yojson.Safe.Util.Type_error _ -> "" in
   if claude_path <> "" then claude_path
   else
     try match Yojson.Safe.Util.member "toolCall" j with
@@ -87,7 +88,7 @@ let file_path_of j =
                    if p3 <> "" then p3 else member_str args "path"
            | _ -> "")
       | _ -> ""
-    with _ -> ""
+    with Yojson.Safe.Util.Type_error _ -> ""
 
 (* ---------- per-session statusline record (<git-common-dir>/bp3/session-to-statusline/<sid>.json) ---------- *)
 let session_ttl_s = 86400
@@ -604,7 +605,7 @@ let extract_session_action_in ~base_dir ~command ~file_path =
 let extract_session_action ~command ~file_path =
   extract_session_action_in ~base_dir:"" ~command ~file_path
 
-let canon_path p = try Unix.realpath p with _ -> p
+let canon_path p = try Unix.realpath p with Unix.Unix_error _ -> p
 
 let bp3_common_dir_of gate_root =
   match run_capture [ "git"; "-C"; gate_root; "rev-parse"; "--git-common-dir" ] with
@@ -678,7 +679,7 @@ let append_quest_session ~qdir ~quest ~sid ~harness ~phase ?(readonly = false) ~
                        ~last_phase:(member_str j "phase")
                        ~sid:clean_sid ~phase ~readonly
                  | _ -> false
-               with _ -> false) in
+               with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> false) in
         if not skip then begin
           Util.mkdir_p qdir;
           let line = Yojson.Safe.to_string (`Assoc [
@@ -693,17 +694,17 @@ let append_quest_session ~qdir ~quest ~sid ~harness ~phase ?(readonly = false) ~
 
 let has_quests_dir gate_root =
   List.exists (fun r ->
-    try Sys.is_directory (Filename.concat gate_root r) with _ -> false)
+    try Sys.is_directory (Filename.concat gate_root r) with Sys_error _ -> false)
     (Layout.quests_root :: Layout.legacy_quests_roots)
 
 let has_maps_dir gate_root =
-  try Sys.is_directory (Filename.concat gate_root Layout.maps_dir) with _ -> false
+  try Sys.is_directory (Filename.concat gate_root Layout.maps_dir) with Sys_error _ -> false
 
 let sole_active_map_in_root gate_root =
   let base = Filename.concat gate_root Layout.maps_dir in
-  if not (try Sys.is_directory base with _ -> false) then None
+  if not (try Sys.is_directory base with Sys_error _ -> false) then None
   else
-    let entries = try Array.to_list (Sys.readdir base) |> List.sort String.compare with _ -> [] in
+    let entries = try Array.to_list (Sys.readdir base) |> List.sort String.compare with Sys_error _ -> [] in
     let active =
       List.filter_map (fun slug ->
         if not (valid_slug slug) then None
@@ -715,14 +716,14 @@ let sole_active_map_in_root gate_root =
               match Yojson.Safe.from_file p with
               | `Assoc _ as j when member_str j "status" = "active" -> Some slug
               | _ -> None
-            with _ -> None) entries in
+            with Sys_error _ | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None) entries in
     match active with
     | [ m ] -> Some m
     | _ -> None
 
 let prune_stale_sessions ~sdir ~now ~ttl_s =
   if Sys.file_exists sdir && Sys.is_directory sdir then
-    let entries = try Array.to_list (Sys.readdir sdir) with _ -> [] in
+    let entries = try Array.to_list (Sys.readdir sdir) with Sys_error _ -> [] in
     List.iter (fun name ->
       let len = String.length name in
       if len > 5 && String.sub name (len - 5) 5 = ".json" then
@@ -734,15 +735,15 @@ let prune_stale_sessions ~sdir ~now ~ttl_s =
               match Yojson.Safe.from_string txt with
               | `Assoc _ as j -> Util.get_int_opt j "updated_ts"
               | _ -> None
-            with _ -> None in
+            with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None in
           let stale =
             match ts_opt with
             | Some ts -> now - ts > ttl_s
             | None ->
                 let st = Unix.stat path in
                 float_of_int now -. st.Unix.st_mtime > float_of_int ttl_s in
-          if stale then (try Unix.unlink path with _ -> ())
-        with _ -> ()) entries
+          if stale then (try Unix.unlink path with Unix.Unix_error _ -> ())
+        with Sys_error _ | Unix.Unix_error _ -> ()) entries
 
 let read_session_to_statusline path =
   if not (Sys.file_exists path) then None
@@ -750,11 +751,11 @@ let read_session_to_statusline path =
     try
       let txt = read_file_or path "" in
       session_to_statusline_of_json (Yojson.Safe.from_string txt)
-    with _ -> None
+    with Sys_error _ | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None
 
 let unlink_session_if pred path =
   match read_session_to_statusline path with
-  | Some r when pred r -> (try Unix.unlink path with _ -> ())
+  | Some r when pred r -> (try Unix.unlink path with Unix.Unix_error _ -> ())
   | _ -> ()
 
 let draft_desk_matches ~slug desk =
@@ -864,14 +865,14 @@ let update_session_binding ~harness ~gate_root ~sid ~event ~command ~file_path ~
                             append_quest_session ~qdir ~quest:q ~sid:clean_sid ~harness ~phase ~readonly ~ts:now ()
                       | None -> ())
                | _ -> ())
-  with _ -> ()
+  with Sys_error _ | Unix.Unix_error _ | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ | Failure _ -> ()
 
 let extract_preset command key =
   try
     let re = Str.regexp (key ^ "=\\([^ \t\"']+\\)") in
     ignore (Str.search_forward re command 0);
     Some (Str.matched_group 1 command)
-  with _ -> None
+  with Not_found -> None
 
 let parse_edge_cycle run_id =
   let parts = String.split_on_char '-' run_id in
@@ -913,7 +914,7 @@ let refusal_code j =
     let re = Str.regexp "\"code\"[ \t]*:[ \t]*\"\\(E_[A-Z_]+\\)\"" in
     ignore (Str.search_forward re text 0);
     Some (Str.matched_group 1 text)
-  with _ -> None
+  with Not_found -> None
 
 (* ---------- run registry (in the git dir, never the worktree,
    so witnessing a Run never dirties the tree it observes) ---------- *)
@@ -948,8 +949,12 @@ let binding_to_json b =
     ("llm_calls", `Int b.llm_calls)])
 
 let binding_of_json sid j =
-  let f key = try match Yojson.Safe.Util.member key j with `Float x -> x | `Int n -> float_of_int n | _ -> 0. with _ -> 0. in
-  let bl key = try match Yojson.Safe.Util.member key j with `Bool x -> x | _ -> false with _ -> false in
+  let f key =
+    try match Yojson.Safe.Util.member key j with `Float x -> x | `Int n -> float_of_int n | _ -> 0.
+    with Yojson.Safe.Util.Type_error _ -> 0. in
+  let bl key =
+    try match Yojson.Safe.Util.member key j with `Bool x -> x | _ -> false
+    with Yojson.Safe.Util.Type_error _ -> false in
   { quest = (let v = member_str j "quest" in if v <> "" then v else member_str j "graph"); node = member_str j "node";
     run_id = member_str j "run_id"; session_id = sid;
     started_ts = member_str j "started_ts"; started_epoch = f "started_epoch";
@@ -959,7 +964,7 @@ let binding_of_json sid j =
     settled = bl "settled"; unsettled = bl "unsettled";
     emitted = (try match Yojson.Safe.Util.member "emitted" j with
       | `List xs -> List.filter_map (function `String s -> Some s | _ -> None) xs
-      | _ -> [] with _ -> []);
+      | _ -> [] with Yojson.Safe.Util.Type_error _ -> []);
     in_tok = member_int j "input_tokens"; out_tok = member_int j "output_tokens";
     cached_tok = member_int j "cached_tokens";
     reasoning_tok = member_int j "reasoning_tokens";
@@ -975,7 +980,7 @@ let load_registry () =
          | Some (`Assoc ss) -> List.map (fun (sid, j) -> binding_of_json sid j) ss
          | _ -> [])
     | _ -> []
-  with _ -> []
+  with Sys_error _ | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> []
 
 let save_registry bindings =
   try
@@ -983,7 +988,7 @@ let save_registry bindings =
     Util.write_file_atomic path
       (Yojson.Safe.to_string
          (`Assoc [("sessions", `Assoc (List.map binding_to_json bindings))]))
-  with _ -> ()
+  with Sys_error _ | Unix.Unix_error _ -> ()
 
 (* A binding is stale only when nothing has touched it for this
    long: a SessionStart from a new session proves nothing about a
@@ -1010,7 +1015,7 @@ let append_event quest node line =
            ~expect_tip:tip ~files:[(lpath, new_text)]
            ~msg:"bp3: hooks");
          true
-       with _ -> false)
+       with Verdict _ | Sys_error _ | Unix.Unix_error _ | Failure _ -> false)
 
 let emit bindings b kind fields dedupe_key =
   ignore bindings;
@@ -1040,7 +1045,7 @@ let payload_cwd ?(fallback = "") j =
         | `List xs ->
             List.find_map (function `String s when s <> "" -> Some s | _ -> None) xs
         | _ -> None
-      with _ -> None in
+      with Yojson.Safe.Util.Type_error _ -> None in
     match from_ws with
     | Some p -> p
     | None -> fallback
@@ -1057,7 +1062,7 @@ let is_bp3_repo gate_root =
     Sys.file_exists (Filename.concat gate_root Layout.manifest_file)
     || (Sys.file_exists (Filename.concat gate_root "bin/bp3")
         && List.exists (fun r ->
-             try Sys.is_directory (Filename.concat gate_root r) with _ -> false)
+             try Sys.is_directory (Filename.concat gate_root r) with Sys_error _ -> false)
            (Layout.quests_root :: Layout.legacy_quests_roots)))
 
 let is_host_git_repo gate_root =
@@ -1077,7 +1082,7 @@ let detect_legacy_local_skills gate_root =
       else
         let entries =
           try Array.to_list (Sys.readdir base) |> List.sort String.compare
-          with _ -> [] in
+          with Sys_error _ -> [] in
         List.filter_map (fun name ->
           let rel_path = rel ^ "/" ^ name ^ "/SKILL.md" in
           let skill_md = Filename.concat gate_root rel_path in
@@ -1104,8 +1109,8 @@ let handle () =
     let payload =
       try match Yojson.Safe.from_string raw with
         | `Assoc _ as j -> j
-        | _ -> raise Not_found
-      with _ -> `Assoc [] in
+        | _ -> `Assoc []
+      with Yojson.Json_error _ -> `Assoc [] in
     if payload = `Assoc [] then no_write "unparseable payload"
     else
       let is_agy = member_str payload "conversationId" <> "" in
@@ -1162,7 +1167,7 @@ let handle () =
                           let run_dir = Filename.concat (current_root ())
                             (Filename.concat (node_dir q e)
                                (Filename.concat Layout.runs_dir run_id)) in
-                          if not (try Sys.is_directory run_dir with _ -> false)
+                          if not (try Sys.is_directory run_dir with Sys_error _ -> false)
                           then finish (no_write "no matching run folder")
                           else begin
                             let (_edge, cycle) = parse_edge_cycle run_id in
@@ -1212,7 +1217,8 @@ let handle () =
                  | None -> wrap (no_write "no binding witnessed for session")
                  | Some b ->
                      let usage =
-                       try Yojson.Safe.Util.member "usage" payload with _ -> `Null in
+                       try Yojson.Safe.Util.member "usage" payload
+                       with Yojson.Safe.Util.Type_error _ -> `Null in
                      b.in_tok <- b.in_tok + member_int usage "input_tokens";
                      b.out_tok <- b.out_tok + member_int usage "output_tokens";
                      b.cached_tok <- b.cached_tok +
@@ -1302,4 +1308,6 @@ let handle () =
             | _ -> wrap (no_write "unhandled event")
           end
         end
-  with _ -> no_write "emitter error"
+  with Verdict _ | Sys_error _ | Unix.Unix_error _ | Yojson.Json_error _
+     | Yojson.Safe.Util.Type_error _ | Failure _ | Invalid_argument _ ->
+       no_write "emitter error"

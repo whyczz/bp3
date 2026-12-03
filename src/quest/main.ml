@@ -338,13 +338,23 @@ let do_node_delete quest node fl id =
    caller input is a desk path, checked so it can carry nothing else. *)
 let do_brief quest node tail =
   check_slug quest; check_slug node;
-  let desk = match tail with
-    | [] -> None
-    | [ f; d ] when f = Names.flag_desk ->
+  let rec parse_args desk role = function
+    | [] -> (desk, Option.value role ~default:Backpack.Correctness)
+    | f :: d :: rest when f = Names.flag_desk ->
+        if desk <> None then usage ("duplicate " ^ Names.flag_desk);
         if not (Brief.desk_shape d) || not (Sys.file_exists d && Sys.is_directory d)
         then usage (Names.flag_desk ^ " needs an absolute path to an existing directory, printable ASCII with no space")
-        else Some d
-    | _ -> usage (Names.verb_brief ^ " takes only " ^ Names.flag_desk ^ " <path>") in
+        else parse_args (Some d) role rest
+    | f :: r :: rest when f = Names.flag_role ->
+        if role <> None then usage ("duplicate " ^ Names.flag_role);
+        (match Backpack.grade_role_of_string r with
+         | Some gr -> parse_args desk (Some gr) rest
+         | None ->
+             usage (Names.flag_role ^ " must be " ^ String.concat "|" Backpack.valid_grade_roles))
+    | _ ->
+        usage (Names.verb_brief ^ " takes only " ^ Names.flag_desk ^ " <path> and "
+               ^ Names.flag_role ^ " <" ^ String.concat "|" Backpack.valid_grade_roles ^ ">") in
+  let (desk, role) = parse_args None None tail in
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
   let (_, s, _) = (match fold_node quest node with Some v -> v | None -> not_found "node" node) in
   let commit = (match s.st, s.bound with
@@ -356,7 +366,8 @@ let do_brief quest node tail =
   let i = Brief.inputs ~quest ~node ~cycle:s.cycle ~commit ~upto:None in
   `Assoc [("ok", `Bool true); ("quest", json_str quest); ("node", json_str node);
           ("cycle", `Int s.cycle); ("commit", json_str commit);
-          ("brief", json_str (Brief.render ?desk i))]
+          ("role", json_str (Backpack.grade_role_to_string role));
+          ("brief", json_str (Brief.render ~role ?desk i))]
 
 let do_update quest node edge fl id =
   reject_fast fl;
@@ -768,7 +779,7 @@ let help_q = "bp3 q - quest/node state. Doors:\n\
   bp3 q <quest> c|r|u|d ...    node door for one quest\n\
   bp3 q <quest> n <node> r     read one node (canonical nested address)\n\
   bp3 q <quest> n <node> e <edge> [flags]   take one node's edge (canonical nested address)\n\
-  bp3 q <quest> n <node> " ^ Names.verb_brief ^ " [" ^ Names.flag_desk ^ " <path>]   the grader's cold brief for a handed_off node, rendered from the bound commit\n\
+  bp3 q <quest> n <node> " ^ Names.verb_brief ^ " [" ^ Names.flag_desk ^ " <path>] [" ^ Names.flag_role ^ " correctness|craft|red-chair]   the grader's cold brief for a handed_off node, rendered from the bound commit\n\
   bp3 q <quest> diagram ...    generated quest diagram from the live rollup (mvp.4)\n\
   bp3 q <quest> metrics r|scrape   what each grade and author cycle cost (metric-collectors)\n\
   bp3 q icebox r [term...]     search frozen icebox entries (read-only)\n\

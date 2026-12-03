@@ -41,9 +41,11 @@ let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
     qe_quest_spec = quest_spec }
 
 let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
-    ?(grade_wall_s = 300.) ?(human_turns_count = 0) ?(feedback_records = []) quests =
+    ?(grade_wall_s = 300.) ?(grade_roles = Backpack.default_grade_roles)
+    ?(human_turns_count = 0) ?(feedback_records = []) quests =
   { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = quests;
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
+    ev_grade_roles = grade_roles;
     ev_human_turns_count = human_turns_count;
     ev_feedback_records = feedback_records }
 
@@ -203,7 +205,24 @@ let case_plug_5_grade_inversion _ =
   (* missing author metrics (0.) must NOT false-fire *)
   let no_author = clean_node ~samples:[ sample "grade.wall_s" 250.; sample "grade.tokens_out" 900. ] () in
   assert_bool "missing author does not invert"
-    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ no_author ] () ]))))
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ no_author ] () ]))));
+  (* 3-role high-blast-radius scales token threshold by 3x (> 75k & > 3x author) *)
+  let hbr_spec =
+    Result.get_ok
+      (Quest_spec.parse_string
+         {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"N1","lane":"high-blast-radius","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}) in
+  let hbr_within = clean_node ~samples:[
+      sample "grade.wall_s" 100.; sample "author.wall_s" 120.;
+      sample "grade.tokens_out" 55_000.; sample "author.tokens_out" 20_000.;
+    ] () in
+  assert_bool "3-role within 3x does not invert"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ hbr_within ] () ]))));
+  let hbr_over = clean_node ~samples:[
+      sample "grade.wall_s" 100.; sample "author.wall_s" 120.;
+      sample "grade.tokens_out" 80_000.; sample "author.tokens_out" 20_000.;
+    ] () in
+  assert_bool "3-role > 75k & > 3x still inverts"
+    (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ hbr_over ] () ])))
 
 let case_plug_6_coverage_gap _ =
   (* modern quest with 0 samples fires *)
@@ -823,12 +842,12 @@ let case_warden_chapters_design_followup_open_questions_and_rollups _ =
   let n1_with_rids = clean_node ~node:"n1" ~entries:[
     entry ~to_:"todo" "create";
     entry ~to_:"handed_off" ~commit:"aaaaaaa" "handoff";
-    entry ~to_:"todo" ~cycle:2 ~verdict:"needs_fix" ~rule_ids:[ "no-rm-rf-var"; "constraints-signoff" ] ~reason:"[major] rule hit" "grade";
+    entry ~to_:"todo" ~cycle:2 ~verdict:"needs_fix" ~rule_ids:[ "no-rm-rf-var"; "constraints-signoff"; "craft.railway-result-pipelines"; "red-chair.edge-case" ] ~reason:"[major] rule hit" "grade";
     entry ~to_:"handed_off" ~cycle:2 ~commit:"bbbbbbb" "handoff";
-    entry ~to_:"landed" ~cycle:2 ~verdict:"ship" ~rule_ids:[ "no-rm-rf-var" ] ~reason:"ok" "grade";
+    entry ~to_:"landed" ~cycle:2 ~verdict:"ship" ~rule_ids:[ "no-rm-rf-var"; "craft.railway-result-pipelines" ] ~reason:"ok" "grade";
   ] () in
-  let fb1 = Option.get (Warden.parse_feedback_json ~quest:"q-a" {|{"rule_ids":["no-rm-rf-var"],"findings":[{"rule_id":"cycle_outlier"}]}|}) in
-  let fb2 = Option.get (Warden.parse_feedback_json ~quest:"q-b" {|{"findings":[{"rule":"cycle_outlier"}]}|}) in
+  let fb1 = Option.get (Warden.parse_feedback_json ~quest:"q-a" {|{"rule_ids":["no-rm-rf-var","craft.railway-result-pipelines"],"findings":[{"rule_id":"cycle_outlier"},{"rule_id":"red-chair.edge-case"}]}|}) in
+  let fb2 = Option.get (Warden.parse_feedback_json ~quest:"q-b" {|{"findings":[{"rule":"cycle_outlier"},{"rule":"craft.railway-result-pipelines"}]}|}) in
   let ev = mk_ev ~feedback_records:[ fb1; fb2 ] [ mk_quest ~quest:"q-ch" ~nodes:[ n1_with_rids ] ~quest_spec:(Some spec) () ] in
   let fs = Warden.run ev in
   assert_bool "fires design_followup_unlanded" (has_rule "design_followup_unlanded" fs);
@@ -836,9 +855,16 @@ let case_warden_chapters_design_followup_open_questions_and_rollups _ =
   let j = Warden.to_json ev fs in
   assert_equal (`Int 2) (Yojson.Safe.Util.(j |> member "grade_rule_ids" |> member "no-rm-rf-var"));
   assert_equal (`Int 1) (Yojson.Safe.Util.(j |> member "grade_rule_ids" |> member "constraints-signoff"));
+  assert_equal (`Int 2) (Yojson.Safe.Util.(j |> member "grade_rule_ids" |> member "craft.railway-result-pipelines"));
+  assert_equal (`Int 1) (Yojson.Safe.Util.(j |> member "grade_rule_ids" |> member "red-chair.edge-case"));
   let roll = Yojson.Safe.Util.(j |> member "feedback_rollup" |> to_list) in
-  assert_equal (`String "cycle_outlier") (Yojson.Safe.Util.(List.hd roll |> member "rule_id"));
-  assert_equal (`Int 2) (Yojson.Safe.Util.(List.hd roll |> member "count"));
+  let rollup_count rid =
+    match List.find_opt (fun r -> Yojson.Safe.Util.(r |> member "rule_id") = `String rid) roll with
+    | Some r -> Yojson.Safe.Util.(r |> member "count" |> to_int)
+    | None -> 0 in
+  assert_equal 2 (rollup_count "cycle_outlier");
+  assert_equal 2 (rollup_count "craft.railway-result-pipelines");
+  assert_equal 1 (rollup_count "red-chair.edge-case");
   (* Once n-follow lands, design_followup_unlanded clears! *)
   let ev_ok = mk_ev [ mk_quest ~quest:"q-ch" ~nodes:[ n1_with_rids; clean_node ~node:"n-follow" () ] ~quest_spec:(Some spec) () ] in
   let fs_ok = Warden.run ev_ok in

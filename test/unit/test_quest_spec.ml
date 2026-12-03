@@ -337,6 +337,39 @@ let case_status_chapters_and_rewriter _ =
   assert_equal (Some "active") active_spec.status;
   assert_equal (Some "2026-12-02") active_spec.date
 
+let case_applicative_multi_error_accumulation _ =
+  let bad_multi = {|{
+    "version": 7,
+    "quest": "bad quest",
+    "status": "wip",
+    "date": "2026/12/02",
+    "title": "",
+    "tldr": "",
+    "bump": "huge",
+    "blast_radius": "not-an-object",
+    "nodes": [
+      { "id": "n1", "kind": "bogus", "title": "", "intent": "i", "output": "o",
+        "acceptance": { "objective": "", "prove_by": [], "done_when": "" } },
+      { "id": "n2", "title": "T", "intent": "", "output": "",
+        "acceptance": { "objective": "o", "prove_by": ["ok"], "done_when": "d" } }
+    ]
+  }|} in
+  match Quest_spec.parse_string bad_multi with
+  | Ok _ -> assert_failure "expected multi-error Error, got Ok"
+  | Error errs ->
+      let check sub =
+        assert_bool
+          (Printf.sprintf "expected %S in [%s]" sub (String.concat "; " errs))
+          (List.exists (fun e -> has e sub) errs) in
+      check "unsupported spec version: 7";
+      check "invalid status";
+      check "invalid date";
+      check "invalid bump";
+      check "blast_radius must be an object or null";
+      check "invalid kind";
+      check "node n2.intent must be a non-empty string";
+      check "node n2.output must be a non-empty string"
+
 let law_rewrite_status_preserves_extra_keys =
   let open QCheck2.Gen in
   let status_gen = oneof_list [ "proposed"; "active"; "landed"; "canceled" ] in
@@ -368,6 +401,7 @@ let () =
        "case_json_diff_violations_allows_only_non_self_todo_node_edits" >:: case_json_diff_violations_allows_only_non_self_todo_node_edits;
        "case_lifecycle_resolution_and_blast_radius_gate" >:: case_lifecycle_resolution_and_blast_radius_gate;
        "case_status_chapters_and_rewriter" >:: case_status_chapters_and_rewriter;
+       "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
        QCheck_ounit.to_ounit2_test law_topo_sort_places_every_dep_before_dependent;
        QCheck_ounit.to_ounit2_test law_rewrite_status_preserves_extra_keys;
      ])

@@ -195,6 +195,14 @@ let join_line_names prompt ~node ~commit =
   let first = match String.index_opt prompt '\n' with Some i -> String.sub prompt 0 i | None -> prompt in
   prompt_names_grade first ~node ~commit
 
+(* Extract optional [<role>] marker from the first line of a specialist grader brief,
+   e.g. "Grade <node> [craft] at <sha7> ..." -> Some "craft"; legacy untagged -> None. *)
+let extract_grade_role prompt =
+  let first = match String.index_opt prompt '\n' with Some i -> String.sub prompt 0 i | None -> prompt in
+  List.find_map
+    (fun r -> if contains first (" [" ^ r ^ "] at ") then Some r else None)
+    [ "correctness"; "craft"; "red-chair" ]
+
 (* w stands as its own word in s: no id character on either side. *)
 let has_word s w =
   let id_char c = match c with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' -> true | _ -> false in

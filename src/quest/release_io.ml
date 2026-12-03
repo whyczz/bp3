@@ -5,6 +5,7 @@
    All pure version/URL/quest-meta/notes logic lives in Release. *)
 open Gitx
 open Store
+open Syntax.Result_syntax
 
 type opts = {
   quest : string option;
@@ -34,7 +35,7 @@ let help_release =
   Requires BP3_DECIDER=human for any real release (--dry-run is read-only).\n\
   Example: BP3_DECIDER=human bp3 release 2026-11-23-quest-promote-release\n"
 
-let parse_args args =
+let parse_args args : (opts, cli_err) result =
   let init = {
     quest = None; map = None; partial = false; commit = None; bump = None; target = None;
     remote = "origin"; reason = None; tag = None;
@@ -42,63 +43,60 @@ let parse_args args =
     dry_run = false; publish_only = false;
     fmt = "json"; help = false;
   } in
-  let seen_remote = ref false and seen_fmt = ref false in
-  let rec loop acc = function
-    | [] -> acc
-    | ("-h" | "--help") :: _ -> { acc with help = true }
+  let rec loop seen_remote seen_fmt acc = function
+    | [] -> Ok acc
+    | ("-h" | "--help") :: _ -> Ok { acc with help = true }
     | "--map" :: v :: rest ->
-        if acc.map <> None then usage "duplicate flag --map";
-        loop { acc with map = Some v } rest
+        if acc.map <> None then cli_usage "duplicate flag --map"
+        else loop seen_remote seen_fmt { acc with map = Some v } rest
     | "--partial" :: rest ->
-        if acc.partial then usage "duplicate flag --partial";
-        loop { acc with partial = true } rest
+        if acc.partial then cli_usage "duplicate flag --partial"
+        else loop seen_remote seen_fmt { acc with partial = true } rest
     | "--commit" :: v :: rest ->
-        if acc.commit <> None then usage "duplicate flag --commit";
-        loop { acc with commit = Some v } rest
+        if acc.commit <> None then cli_usage "duplicate flag --commit"
+        else loop seen_remote seen_fmt { acc with commit = Some v } rest
     | "--bump" :: v :: rest ->
-        if acc.bump <> None then usage "duplicate flag --bump";
-        loop { acc with bump = Some v } rest
+        if acc.bump <> None then cli_usage "duplicate flag --bump"
+        else loop seen_remote seen_fmt { acc with bump = Some v } rest
     | "--target" :: v :: rest ->
-        if acc.target <> None then usage "duplicate flag --target";
-        loop { acc with target = Some v } rest
+        if acc.target <> None then cli_usage "duplicate flag --target"
+        else loop seen_remote seen_fmt { acc with target = Some v } rest
     | "--remote" :: v :: rest ->
-        if !seen_remote then usage "duplicate flag --remote";
-        seen_remote := true;
-        loop { acc with remote = v } rest
+        if seen_remote then cli_usage "duplicate flag --remote"
+        else loop true seen_fmt { acc with remote = v } rest
     | "--reason" :: v :: rest ->
-        if acc.reason <> None then usage "duplicate flag --reason";
-        loop { acc with reason = Some v } rest
+        if acc.reason <> None then cli_usage "duplicate flag --reason"
+        else loop seen_remote seen_fmt { acc with reason = Some v } rest
     | "--tag" :: v :: rest ->
-        if acc.tag <> None then usage "duplicate flag --tag";
-        loop { acc with tag = Some v } rest
+        if acc.tag <> None then cli_usage "duplicate flag --tag"
+        else loop seen_remote seen_fmt { acc with tag = Some v } rest
     | "--format" :: v :: rest ->
-        if !seen_fmt then usage "duplicate flag --format";
-        if v <> "json" && v <> "table" then usage "--format must be json or table";
-        seen_fmt := true;
-        loop { acc with fmt = v } rest
+        if seen_fmt then cli_usage "duplicate flag --format"
+        else if v <> "json" && v <> "table" then cli_usage "--format must be json or table"
+        else loop seen_remote true { acc with fmt = v } rest
     | "--no-gh" :: rest ->
-        if acc.no_gh then usage "duplicate flag --no-gh";
-        loop { acc with no_gh = true } rest
+        if acc.no_gh then cli_usage "duplicate flag --no-gh"
+        else loop seen_remote seen_fmt { acc with no_gh = true } rest
     | "--no-install" :: rest ->
-        if acc.no_install then usage "duplicate flag --no-install";
-        loop { acc with no_install = true } rest
+        if acc.no_install then cli_usage "duplicate flag --no-install"
+        else loop seen_remote seen_fmt { acc with no_install = true } rest
     | "--ff-only" :: rest ->
-        if acc.ff_only then usage "duplicate flag --ff-only";
-        loop { acc with ff_only = true } rest
+        if acc.ff_only then cli_usage "duplicate flag --ff-only"
+        else loop seen_remote seen_fmt { acc with ff_only = true } rest
     | "--dry-run" :: rest ->
-        if acc.dry_run then usage "duplicate flag --dry-run";
-        loop { acc with dry_run = true } rest
+        if acc.dry_run then cli_usage "duplicate flag --dry-run"
+        else loop seen_remote seen_fmt { acc with dry_run = true } rest
     | "--publish-only" :: rest ->
-        if acc.publish_only then usage "duplicate flag --publish-only";
-        loop { acc with publish_only = true } rest
+        if acc.publish_only then cli_usage "duplicate flag --publish-only"
+        else loop seen_remote seen_fmt { acc with publish_only = true } rest
     | ("--map" | "--commit" | "--bump" | "--target" | "--remote" | "--reason" | "--tag" | "--format") :: [] ->
-        usage "flag needs a value"
+        cli_usage "flag needs a value"
     | f :: _ when String.length f >= 1 && f.[0] = '-' ->
-        usage ("unknown flag: " ^ f)
+        cli_usage ("unknown flag: " ^ f)
     | pos :: rest ->
-        if acc.quest <> None then usage ("unexpected extra positional: " ^ pos);
-        loop { acc with quest = Some pos } rest in
-  loop init args
+        if acc.quest <> None then cli_usage ("unexpected extra positional: " ^ pos)
+        else loop seen_remote seen_fmt { acc with quest = Some pos } rest in
+  loop false false init args
 
 (* Capture both stdout and stderr without going through a shell. *)
 let run_capture_both ?(env = []) ?input args =
@@ -160,7 +158,7 @@ let opt_json = function Some s -> json_str s | None -> `Null
    Runs only on tagged releases in self mode (never on untagged commits),
    building/installing from install_root (the synced target worktree when
    checked out, else root) so bp3 release works from either master or a desk. *)
-let default_self_install ~install_root ~tag ~version ~commit =
+let default_self_install ~install_root ~tag ~version ~commit : (string option, cli_err) result =
   let prefix =
     match Sys.getenv_opt "PREFIX" with
     | Some p when p <> "" -> p
@@ -170,28 +168,26 @@ let default_self_install ~install_root ~tag ~version ~commit =
   let install_script = Filename.concat install_root "scripts/install-bp3.sh" in
   let env = [ "PREFIX=" ^ prefix ] in
   let fail detail =
-    err Names.e_install_failed
+    cli_error Names.e_install_failed
       (`Assoc [ ("tag", json_str tag); ("version", json_str version);
                 ("commit", json_str commit); ("prefix", json_str prefix);
                 ("local_tagged", `Bool true); ("detail", json_str detail) ])
       "Local release tag succeeded, but local install to PREFIX failed; run make release && make install." 1 in
   match Sys.getenv_opt "BP3_RELEASE_ARTIFACT" with
   | Some art when art <> "" ->
-      let out, err_s, code =
-        run_capture_both ~env [ install_script; art ] in
-      if code <> 0 then fail (if err_s <> "" then err_s else out);
-      Some prefix
+      let out, err_s, code = run_capture_both ~env [ install_script; art ] in
+      if code <> 0 then fail (if err_s <> "" then err_s else out)
+      else Ok (Some prefix)
   | _ ->
-      let mout, merr, mcode =
-        run_capture_both ~env [ "make"; "-C"; install_root; "release" ] in
-      if mcode <> 0 then fail (if merr <> "" then merr else mout);
-      let iout, ierr, icode =
-        run_capture_both ~env [ install_script ] in
-      if icode <> 0 then fail (if ierr <> "" then ierr else iout);
-      Some prefix
+      let mout, merr, mcode = run_capture_both ~env [ "make"; "-C"; install_root; "release" ] in
+      if mcode <> 0 then fail (if merr <> "" then merr else mout)
+      else
+        let iout, ierr, icode = run_capture_both ~env [ install_script ] in
+        if icode <> 0 then fail (if ierr <> "" then ierr else iout)
+        else Ok (Some prefix)
 
 let self_install_hook :
-    (install_root:string -> tag:string -> version:string -> commit:string -> string option) ref =
+    (install_root:string -> tag:string -> version:string -> commit:string -> (string option, cli_err) result) ref =
   ref default_self_install
 
 let list_v_tags () =
@@ -201,11 +197,11 @@ let list_v_tags () =
 
 let detect_target_branch = function
   | Some b ->
-      if ref_tip ("refs/heads/" ^ b) = None then not_found "branch" b else b
+      if ref_tip ("refs/heads/" ^ b) = None then cli_not_found "branch" b else Ok b
   | None ->
-      if ref_tip "refs/heads/master" <> None then "master"
-      else if ref_tip "refs/heads/main" <> None then "main"
-      else not_found "branch" "master"
+      if ref_tip "refs/heads/master" <> None then Ok "master"
+      else if ref_tip "refs/heads/main" <> None then Ok "main"
+      else cli_not_found "branch" "master"
 
 let worktrees_on_branch branch_ref =
   let out, code = git_out [ "worktree"; "list"; "--porcelain" ] in
@@ -233,23 +229,23 @@ let worktrees_on_branch branch_ref =
 let check_clean_dir dir =
   let out, code = run_capture [ "git"; "-C"; dir; "status"; "--porcelain" ] in
   if code <> 0 || String.trim out <> "" then
-    err Names.e_dirty_tree (`Assoc [ ("path", json_str dir) ])
+    cli_error Names.e_dirty_tree (`Assoc [ ("path", json_str dir) ])
       ("Worktree is dirty (" ^ dir ^ "); commit or clean it before releasing.") 1
+  else Ok ()
 
 let quest_promoted_info text =
-  let found = ref None in
-  String.split_on_char '\n' text |> List.iter (fun ln ->
-    let ln = String.trim ln in
-    if ln <> "" then
-      try
-        let j = Yojson.Safe.from_string ln in
-        if Util.get_str j "edge" "" = "promote" then
-          let tag = get_opt j "tag" in
-          let commit = get_opt j "commit" in
-          let target = get_opt j "target" in
-          found := Some (tag, commit, target)
-      with _ -> ());
-  !found
+  String.split_on_char '\n' text
+  |> List.fold_left (fun acc ln ->
+       let ln = String.trim ln in
+       if ln = "" then acc
+       else
+         try
+           let j = Yojson.Safe.from_string ln in
+           if Util.get_str j "edge" "" = "promote" then
+             Some (get_opt j "tag", get_opt j "commit", get_opt j "target")
+           else acc
+         with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> acc)
+       None
 
 let remote_url remote =
   let out, code = git_out [ "remote"; "get-url"; remote ] in
@@ -281,26 +277,27 @@ let plumbing_commit ~base_tree ~parents ~files ~msg =
   !Gitx.write_guard ();
   let idx = tmp_path "rel-index" in
   let env = [ "GIT_INDEX_FILE=" ^ idx ] in
-  let cleanup () = try Unix.unlink idx with _ -> () in
+  let cleanup () = try Unix.unlink idx with Unix.Unix_error _ -> () in
   let fail detail =
-    cleanup ();
-    err Names.e_stale_world (`Assoc [ ("detail", json_str detail) ])
+    cli_error Names.e_stale_world (`Assoc [ ("detail", json_str detail) ])
       "Failed to assemble release commit in plumbing." 1 in
-  if run_status ~env (git [ "read-tree"; base_tree ]) <> 0 then fail "read-tree";
-  List.iter (fun (path, content) ->
-    let blob, code = git_out ~input:content [ "hash-object"; "-w"; "--stdin" ] in
-    if code <> 0 || blob = "" then fail ("hash-object " ^ path);
-    if run_status ~env (git [ "update-index"; "--add"; "--cacheinfo";
-                              "100644," ^ blob ^ "," ^ path ]) <> 0 then
-      fail ("update-index " ^ path)
-  ) files;
-  let tree, code = git_out ~env [ "write-tree" ] in
-  if code <> 0 || tree = "" then fail "write-tree";
-  let parent_args = List.concat_map (fun p -> [ "-p"; p ]) parents in
-  let new_tip, code = git_out ~input:msg (("commit-tree" :: tree :: parent_args)) in
-  cleanup ();
-  if code <> 0 || new_tip = "" then fail "commit-tree";
-  new_tip
+  Fun.protect ~finally:cleanup (fun () ->
+    let* () =
+      if run_status ~env (git [ "read-tree"; base_tree ]) = 0 then Ok ()
+      else fail "read-tree" in
+    let* () =
+      result_iter (fun (path, content) ->
+        let blob, code = git_out ~input:content [ "hash-object"; "-w"; "--stdin" ] in
+        if code <> 0 || blob = "" then fail ("hash-object " ^ path)
+        else if run_status ~env (git [ "update-index"; "--add"; "--cacheinfo";
+                                       "100644," ^ blob ^ "," ^ path ]) <> 0 then
+          fail ("update-index " ^ path)
+        else Ok ()) files in
+    let tree, code = git_out ~env [ "write-tree" ] in
+    let* () = if code = 0 && tree <> "" then Ok () else fail "write-tree" in
+    let parent_args = List.concat_map (fun p -> [ "-p"; p ]) parents in
+    let new_tip, code = git_out ~input:msg ("commit-tree" :: tree :: parent_args) in
+    if code = 0 && new_tip <> "" then Ok new_tip else fail "commit-tree")
 
 let git_merge_tree ~ours ~theirs =
   let out, err_s, code =
@@ -349,18 +346,22 @@ let verify_merged_tree ~merged_tree ~parents ~drift ~attempt =
               | Some mk when Release.makefile_has_target ~target:"check-full" mk ->
                   ("full", Some (`Make "check-full"))
               | _ -> ("skipped_no_gate", None))) in
+  let verify_err detail guidance =
+    cli_error Names.e_verify_failed
+      (`Assoc [ ("drift_kind", json_str (Release.drift_kind_to_string drift));
+                ("verify_mode", json_str label);
+                ("detail", json_str detail) ])
+      guidance 1 in
   match cmd_opt with
-  | None -> label
+  | None -> Ok label
   | Some spec ->
       let parent_args = List.concat_map (fun p -> [ "-p"; p ]) parents in
       let tmp_commit, ccode =
         git_out ~input:"bp3: ephemeral release verify" ("commit-tree" :: merged_tree :: parent_args) in
-      if ccode <> 0 || tmp_commit = "" then
-        err Names.e_verify_failed
-          (`Assoc [ ("drift_kind", json_str (Release.drift_kind_to_string drift));
-                    ("verify_mode", json_str label);
-                    ("detail", json_str "failed to create ephemeral verification commit") ])
-          "Merged tree verification setup failed; target branch untouched." 1;
+      let* () =
+        if ccode = 0 && tmp_commit <> "" then Ok ()
+        else verify_err "failed to create ephemeral verification commit"
+               "Merged tree verification setup failed; target branch untouched." in
       let mr = Worktree.main_root () in
       let ephem =
         Layout.run_desk_dir (Worktree.repo_desks_dir ())
@@ -369,12 +370,9 @@ let verify_merged_tree ~merged_tree ~parents ~drift ~attempt =
       Util.mkdir_p (Filename.dirname ephem);
       let _wout, werr, wcode =
         run_capture_both [ "git"; "-C"; mr; "worktree"; "add"; "--detach"; ephem; tmp_commit ] in
-      if wcode <> 0 then
-        err Names.e_verify_failed
-          (`Assoc [ ("drift_kind", json_str (Release.drift_kind_to_string drift));
-                    ("verify_mode", json_str label);
-                    ("detail", json_str werr) ])
-          "Failed to check out ephemeral verification worktree; target branch untouched." 1;
+      let* () =
+        if wcode = 0 then Ok ()
+        else verify_err werr "Failed to check out ephemeral verification worktree; target branch untouched." in
       let cleanup () =
         ignore (run_status [ "git"; "-C"; mr; "worktree"; "remove"; "--force"; ephem ]) in
       Fun.protect ~finally:cleanup (fun () ->
@@ -382,13 +380,9 @@ let verify_merged_tree ~merged_tree ~parents ~drift ~attempt =
           | `Make tgt -> [ "make"; "-C"; ephem; tgt ]
           | `Shell c -> [ "sh"; "-c"; "cd \"$1\" && sh -c \"$2\""; "_"; ephem; c ] in
         let out, code = run_capture_merged ~env:[ "BP3_ROOT=" ^ ephem ] argv in
-        if code <> 0 then begin
-          err Names.e_verify_failed
-            (`Assoc [ ("drift_kind", json_str (Release.drift_kind_to_string drift));
-                      ("verify_mode", json_str label);
-                      ("detail", json_str out) ])
-            "Merged tree failed verification gate; target branch untouched." 1
-        end else label)
+        if code <> 0 then
+          verify_err out "Merged tree failed verification gate; target branch untouched."
+        else Ok label)
 
 let plumbing_mktag ~commit ~tag ~message =
   let name =
@@ -403,9 +397,9 @@ let plumbing_mktag ~commit ~tag ~message =
       commit tag name email epoch message in
   let out, err_s, code = run_capture_both ~input:payload (git [ "mktag" ]) in
   if code <> 0 || out = "" then
-    err Names.e_stale_world (`Assoc [ ("tag", json_str tag); ("detail", json_str err_s) ])
-      "Failed to create annotated tag object via git mktag." 1;
-  out
+    cli_error Names.e_stale_world (`Assoc [ ("tag", json_str tag); ("detail", json_str err_s) ])
+      "Failed to create annotated tag object via git mktag." 1
+  else Ok out
 
 let try_atomic_cas_update ~target ~new_tip ~old_target_tip ~tag_opt ~tag_obj_opt =
   !Gitx.write_guard ();
@@ -429,7 +423,7 @@ let sync_clean_worktrees wts =
 let append_quest_promote_line ~quest ~from_st ~commit ~tag ~bump_str ~target
     ~release_kind ~reason ~id =
   match ledger_read (quest_branch quest) (quest_ledger_path quest) (legacy_quest_ledger_paths quest) with
-  | None -> not_found "quest" quest
+  | None -> cli_not_found "quest" quest
   | Some (tip, text, lpath) ->
       let line =
         ledger_line ~edge:"promote" ~from:from_st ~to_:"landed" ~cycle:1
@@ -442,33 +436,39 @@ let append_quest_promote_line ~quest ~from_st ~commit ~tag ~bump_str ~target
         (if String.trim text = "" then "" else
            if text.[String.length text - 1] = '\n' then text else text ^ "\n")
         ^ line ^ "\n" in
-      ignore (commit_files ~branch:(quest_branch quest) ~base_tip:tip ~expect_tip:tip
-        ~files:[ (lpath, new_text) ] ~msg:("bp3: promote quest " ^ quest))
+      let+ _ =
+        commit_files_r ~branch:(quest_branch quest) ~base_tip:tip ~expect_tip:tip
+          ~files:[ (lpath, new_text) ] ~msg:("bp3: promote quest " ^ quest) in
+      ()
 
 let push_and_create_gh_release ~remote ~target ~tag ~repo ~title ~body ~commit =
   let _pout, perr, pcode =
     run_capture_both (git [ "push"; remote; "refs/heads/" ^ target; "refs/tags/" ^ tag ]) in
-  if pcode <> 0 then
-    err Names.e_remote_rejected
-      (`Assoc [ ("remote", json_str remote); ("target", json_str target);
-                ("tag", json_str tag); ("commit", json_str commit);
-                ("local_tagged", `Bool true); ("detail", json_str perr) ])
-      "Local tag succeeded, but non-force git push was rejected. Reconcile remote and re-run with --publish-only." 1;
-  if run_status [ "gh"; "release"; "view"; tag; "--repo"; repo ] = 0 then
-    err Names.e_release_exists
-      (`Assoc [ ("tag", json_str tag); ("repo", json_str repo);
-                ("local_tagged", `Bool true) ])
-      ("GitHub Release " ^ tag ^ " already exists on " ^ repo ^ "; refusing to overwrite.") 1;
+  let* () =
+    if pcode = 0 then Ok ()
+    else
+      cli_error Names.e_remote_rejected
+        (`Assoc [ ("remote", json_str remote); ("target", json_str target);
+                  ("tag", json_str tag); ("commit", json_str commit);
+                  ("local_tagged", `Bool true); ("detail", json_str perr) ])
+        "Local tag succeeded, but non-force git push was rejected. Reconcile remote and re-run with --publish-only." 1 in
+  let* () =
+    if run_status [ "gh"; "release"; "view"; tag; "--repo"; repo ] <> 0 then Ok ()
+    else
+      cli_error Names.e_release_exists
+        (`Assoc [ ("tag", json_str tag); ("repo", json_str repo);
+                  ("local_tagged", `Bool true) ])
+        ("GitHub Release " ^ tag ^ " already exists on " ^ repo ^ "; refusing to overwrite.") 1 in
   let gout, gerr, gcode =
     run_capture_both [ "gh"; "release"; "create"; tag; "--repo"; repo;
                        "--title"; title; "--notes"; body ] in
   if gcode <> 0 then
-    err Names.e_gh_failed
+    cli_error Names.e_gh_failed
       (`Assoc [ ("tag", json_str tag); ("repo", json_str repo);
                 ("commit", json_str commit); ("local_tagged", `Bool true);
                 ("detail", json_str (if gerr <> "" then gerr else gout)) ])
-      "Local tag succeeded, but gh release create failed. Fix gh auth/network and re-run with --publish-only." 1;
-  if gout <> "" then Some gout else None
+      "Local tag succeeded, but gh release create failed. Fix gh auth/network and re-run with --publish-only." 1
+  else Ok (if gout <> "" then Some gout else None)
 
 let title_from_tag_body tag body =
   let lines = String.split_on_char '\n' body in
@@ -540,53 +540,56 @@ let emit_verdict ~fmt v =
 
 let load_manifest () =
   match Backpack.load_opt (current_root ()) with
-  | Ok opt -> opt
+  | Ok opt -> Ok opt
   | Error detail ->
-      err Names.e_invalid_config
+      cli_error Names.e_invalid_config
         (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
 let first_some a b = match a with Some _ -> a | None -> b
 
 let do_publish_only opts id =
-  if not id.decider_human then
-    err Names.e_human_required (`Assoc [])
-      "Publishing a release requires a human decision (BP3_DECIDER=human)." 1;
+  let* () =
+    if id.decider_human then Ok ()
+    else cli_error Names.e_human_required (`Assoc [])
+           "Publishing a release requires a human decision (BP3_DECIDER=human)." 1 in
+  let* manifest_opt = load_manifest () in
   let manifest_target =
-    match load_manifest () with Some cfg -> cfg.Backpack.release_target | None -> None in
-  let (mode, quest_opt, tag, target, commit) =
+    match manifest_opt with Some cfg -> cfg.Backpack.release_target | None -> None in
+  let* (mode, quest_opt, tag, target, commit) =
     match opts.tag, opts.quest with
     | Some t, None ->
         let ttype, c1 = git_out [ "cat-file"; "-t"; t ] in
-        if c1 <> 0 then not_found "tag" t;
-        if ttype <> "tag" then
-          err Names.e_illegal_edge (`Assoc [ ("tag", json_str t) ])
-            ("Tag " ^ t ^ " is not an annotated tag.") 1;
-        let sha = match ref_tip t with Some s -> s | None -> not_found "tag" t in
-        let tgt = detect_target_branch (first_some opts.target manifest_target) in
-        ("commit", None, t, tgt, sha)
+        let* () = if c1 = 0 then Ok () else cli_not_found "tag" t in
+        let* () =
+          if ttype = "tag" then Ok ()
+          else cli_error Names.e_illegal_edge (`Assoc [ ("tag", json_str t) ])
+                 ("Tag " ^ t ^ " is not an annotated tag.") 1 in
+        let* sha = match ref_tip t with Some s -> Ok s | None -> cli_not_found "tag" t in
+        let* tgt = detect_target_branch (first_some opts.target manifest_target) in
+        Ok ("commit", None, t, tgt, sha)
     | None, Some q ->
-        check_slug q;
+        let* () = check_slug_r q in
         (match fold_quest q with
-         | None -> not_found "quest" q
+         | None -> cli_not_found "quest" q
          | Some (_, _, _, _, text) ->
              (match quest_promoted_info text with
               | Some (Some t, Some c, tgt_opt) ->
-                  let tgt = detect_target_branch (first_some opts.target (first_some tgt_opt manifest_target)) in
-                  ("quest", Some q, t, tgt, c)
+                  let* tgt = detect_target_branch (first_some opts.target (first_some tgt_opt manifest_target)) in
+                  Ok ("quest", Some q, t, tgt, c)
               | _ ->
-                  err Names.e_illegal_edge (`Assoc [ ("quest", json_str q) ])
+                  cli_error Names.e_illegal_edge (`Assoc [ ("quest", json_str q) ])
                     "Quest has no local release tag to publish." 1))
-    | Some _, Some _ -> usage "pass either <quest> or --tag with --publish-only, not both"
-    | None, None -> usage "--publish-only requires <quest> or --tag <vX.Y.Z>" in
-  let gh_repo =
+    | Some _, Some _ -> cli_usage "pass either <quest> or --tag with --publish-only, not both"
+    | None, None -> cli_usage "--publish-only requires <quest> or --tag <vX.Y.Z>" in
+  let* gh_repo =
     match Release.classify_remote (remote_url opts.remote) with
-    | Release.GitHub r -> r
+    | Release.GitHub r -> Ok r
     | Release.Local_tag ->
-        usage ("--publish-only requires a GitHub remote on " ^ opts.remote) in
+        cli_usage ("--publish-only requires a GitHub remote on " ^ opts.remote) in
   let body, _ = git_out [ "for-each-ref"; "--format=%(contents)"; "refs/tags/" ^ tag ] in
   let title = title_from_tag_body tag body in
-  let url =
+  let* url =
     push_and_create_gh_release ~remote:opts.remote ~target ~tag ~repo:gh_repo
       ~title ~body ~commit in
   let ver = match Release.parse_semver_tag tag with
@@ -610,7 +613,8 @@ let do_publish_only opts id =
     ("publish_only", `Bool true);
     ("notes", json_str body);
   ] in
-  emit_verdict ~fmt:opts.fmt v; 0
+  emit_verdict ~fmt:opts.fmt v;
+  Ok 0
 
 let release_commit_msg ~quest_opt ~tag_opt ~subject ~body_summary =
   let subj =
@@ -621,57 +625,65 @@ let release_commit_msg ~quest_opt ~tag_opt ~subject ~body_summary =
     | None, None -> "chore(release): " ^ subject in
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
-let run ?on_map argv id =
-  let opts = parse_args argv in
-  if opts.help then (print_string help_release; 0)
+let run_result ?on_map argv id : (int, cli_err) result =
+  let* opts = parse_args argv in
+  if opts.help then (print_string help_release; Ok 0)
   else if opts.partial && opts.map = None then
-    usage "--partial is only valid with --map <slug>"
-  else if opts.map <> None then begin
-    if opts.quest <> None || opts.commit <> None then
-      usage "--map cannot be combined with <quest> or --commit";
-    if opts.publish_only || opts.tag <> None then
-      usage "--map cannot be combined with --publish-only or --tag";
-    match on_map with
-    | Some f -> f opts id
-    | None -> usage "map release handler unavailable"
-  end
+    cli_usage "--partial is only valid with --map <slug>"
+  else if opts.map <> None then
+    let* () =
+      if opts.quest <> None || opts.commit <> None then
+        cli_usage "--map cannot be combined with <quest> or --commit"
+      else Ok () in
+    let* () =
+      if opts.publish_only || opts.tag <> None then
+        cli_usage "--map cannot be combined with --publish-only or --tag"
+      else Ok () in
+    (match on_map with
+     | Some f -> f opts id
+     | None -> cli_usage "map release handler unavailable")
   else if opts.dry_run && opts.publish_only then
-    usage "--dry-run and --publish-only cannot be combined"
+    cli_usage "--dry-run and --publish-only cannot be combined"
   else if opts.publish_only then do_publish_only opts id
   else if opts.tag <> None then
-    usage "--tag is only valid with --publish-only"
+    cli_usage "--tag is only valid with --publish-only"
   else if opts.quest <> None && opts.commit <> None then
-    usage "pass either <quest> or --commit <sha>, not both"
+    cli_usage "pass either <quest> or --commit <sha>, not both"
   else if opts.quest = None && opts.commit = None then
-    usage "expected bp3 release <quest>, bp3 release --map <slug>, or bp3 release --commit <sha>"
-  else begin
+    cli_usage "expected bp3 release <quest>, bp3 release --map <slug>, or bp3 release --commit <sha>"
+  else
     let mode = if opts.quest <> None then "quest" else "commit" in
-    if not opts.dry_run && not id.decider_human then
-      err Names.e_human_required (`Assoc [ ("mode", json_str mode) ])
-        "Releasing requires a human decision (BP3_DECIDER=human); use --dry-run to preview." 1;
-    let manifest_opt = load_manifest () in
+    let* () =
+      if not opts.dry_run && not id.decider_human then
+        cli_error Names.e_human_required (`Assoc [ ("mode", json_str mode) ])
+          "Releasing requires a human decision (BP3_DECIDER=human); use --dry-run to preview." 1
+      else Ok () in
+    let* manifest_opt = load_manifest () in
     let manifest_target =
       match manifest_opt with Some cfg -> cfg.Backpack.release_target | None -> None in
-    let target = detect_target_branch (first_some opts.target manifest_target) in
+    let* target = detect_target_branch (first_some opts.target manifest_target) in
     let target_ref = "refs/heads/" ^ target in
 
     (* Mode-specific validation and source resolution *)
-    let (source_tip, qs_from_st, node_summaries, quest_path_opt, meta_opt) =
+    let* (source_tip, qs_from_st, node_summaries, quest_path_opt, meta_opt) =
       match opts.quest, opts.commit with
       | Some q, None ->
-          check_slug q;
-          let (_, qs, _, _, qtext) =
-            match fold_quest q with Some v -> v | None -> not_found "quest" q in
-          if qs.st = "deleted" then
-            err Names.e_illegal_edge (`Assoc [ ("quest", json_str q); ("state", json_str "deleted") ])
-              "Cannot release a deleted quest." 1;
-          (match quest_promoted_info qtext with
-           | Some (ptag, pcommit, _) ->
-               err Names.e_already_promoted
-                 (`Assoc [ ("quest", json_str q); ("tag", opt_json ptag);
-                           ("commit", opt_json pcommit) ])
-                 "Quest was already released; use --publish-only to retry GitHub publishing." 1
-           | None -> ());
+          let* () = check_slug_r q in
+          let* (_, qs, _, _, qtext) =
+            match fold_quest q with Some v -> Ok v | None -> cli_not_found "quest" q in
+          let* () =
+            if qs.st = "deleted" then
+              cli_error Names.e_illegal_edge (`Assoc [ ("quest", json_str q); ("state", json_str "deleted") ])
+                "Cannot release a deleted quest." 1
+            else Ok () in
+          let* () =
+            match quest_promoted_info qtext with
+            | Some (ptag, pcommit, _) ->
+                cli_error Names.e_already_promoted
+                  (`Assoc [ ("quest", json_str q); ("tag", opt_json ptag);
+                            ("commit", opt_json pcommit) ])
+                  "Quest was already released; use --publish-only to retry GitHub publishing." 1
+            | None -> Ok () in
           let nodes = list_nodes q in
           let folded = List.map (fun n ->
             match fold_node q n with
@@ -680,16 +692,18 @@ let run ?on_map argv id =
           let pending =
             List.filter_map (fun (n, s) ->
               if s.st <> "landed" && s.st <> "deleted" then Some n else None) folded in
-          if folded = [] || pending <> [] then
-            err Names.e_not_ready
-              (`Assoc [ ("quest", json_str q);
-                        ("pending_nodes", `List (List.map json_str pending)) ])
-              "All quest nodes must be landed or deleted (goal_fin) before releasing." 1;
+          let* () =
+            if folded = [] || pending <> [] then
+              cli_error Names.e_not_ready
+                (`Assoc [ ("quest", json_str q);
+                          ("pending_nodes", `List (List.map json_str pending)) ])
+                "All quest nodes must be landed or deleted (goal_fin) before releasing." 1
+            else Ok () in
           let work_ref = "refs/heads/" ^ Layout.work_branch q in
-          let src =
+          let* src =
             match ref_tip work_ref with
-            | Some s -> s
-            | None -> head_sha () in
+            | Some s -> Ok s
+            | None -> head_sha_r () in
           let qjson_path = Store.quest_json_path q in
           let meta =
             match git_show src qjson_path with
@@ -702,19 +716,19 @@ let run ?on_map argv id =
                 let subj = match s.last_commit with Some c -> commit_subject c | None -> "" in
                 Some { Release.node_id = n; state = s.st; commit = s.last_commit; subject = subj })
               folded in
-          (src, qs.st, summaries, Some qjson_path, Some meta)
+          Ok (src, qs.st, summaries, Some qjson_path, Some meta)
       | None, Some raw_sha ->
-          let full = match resolve_commit raw_sha with
-            | Some f -> f
+          let* full = match resolve_commit raw_sha with
+            | Some f -> Ok f
             | None ->
-                err Names.e_commit_mismatch (`Assoc [ ("commit", json_str raw_sha) ])
+                cli_error Names.e_commit_mismatch (`Assoc [ ("commit", json_str raw_sha) ])
                   "Commit does not exist; pass a valid commit SHA." 1 in
-          (full, "", [], None, None)
-      | _ -> usage "invalid release arguments" in
+          Ok (full, "", [], None, None)
+      | _ -> cli_usage "invalid release arguments" in
 
     (* Effective lifecycle resolution (quest > map > repo; zero silent defaults) *)
     let repo_lc = Option.map (fun (cfg : Backpack.t) -> cfg.lifecycle) manifest_opt in
-    let effective_lifecycle =
+    let* effective_lifecycle =
       match mode, opts.quest with
       | "quest", Some q ->
           let quest_lc =
@@ -726,22 +740,22 @@ let run ?on_map argv id =
             | [] -> Brief.enclosing_maps_on_disk ~root:(current_root ()) ~quest:q
             | xs -> xs in
           (match Quest_spec.resolve_lifecycle ~quest_lc ~map_lcs ~repo_lc with
-           | Ok r -> r
+           | Ok r -> Ok r
            | Error (`Ambiguous ids) ->
-               err Names.e_ambiguous_map
+               cli_error Names.e_ambiguous_map
                  (`Assoc [ ("quest", json_str q); ("maps", `List (List.map json_str ids)) ])
                  ("Conflicting lifecycle across enclosing maps (" ^ String.concat ", " ids
                   ^ "); set explicit lifecycle in quest.json.") 1)
       | _ ->
-          Option.map (fun lc -> (lc, Quest_spec.Repo_src)) repo_lc in
+          Ok (Option.map (fun lc -> (lc, Quest_spec.Repo_src)) repo_lc) in
 
     (* Bump resolution with pre-prod soft-clamp (release.1) *)
-    let (declared_bump, explicit_bump) =
+    let* (declared_bump, explicit_bump) =
       match mode, opts.bump, meta_opt with
       | "quest", Some b_str, m_opt ->
-          let expl = match Release.parse_bump b_str with
-            | Some b -> b
-            | None -> usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch|none)") in
+          let* expl = match Release.parse_bump b_str with
+            | Some b -> Ok b
+            | None -> cli_usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch|none)") in
           let decl =
             match m_opt with
             | Some m ->
@@ -749,25 +763,25 @@ let run ?on_map argv id =
                  | Some b -> b
                  | None -> expl)
             | None -> expl in
-          (decl, Some expl)
+          Ok (decl, Some expl)
       | "quest", None, Some m ->
           (match m.Release.bump with
            | Some b_str ->
                (match Release.parse_bump b_str with
-                | Some b -> (b, None)
+                | Some b -> Ok (b, None)
                 | None ->
-                    err Names.e_bump_missing (`Assoc [ ("bump", json_str b_str) ])
+                    cli_error Names.e_bump_missing (`Assoc [ ("bump", json_str b_str) ])
                       ("Invalid quest.json bump: " ^ b_str ^ "; pass --bump major|minor|patch|none.") 1)
            | None ->
-               err Names.e_bump_missing (`Assoc [ ("quest", opt_json opts.quest) ])
+               cli_error Names.e_bump_missing (`Assoc [ ("quest", opt_json opts.quest) ])
                  "No bump in quest.json; add bump or pass --bump major|minor|patch|none." 1)
       | "commit", Some b_str, _ ->
           (match Release.parse_bump b_str with
-           | Some Release.None_bump -> usage "--bump none is not valid for --commit releases"
-           | Some b -> (b, Some b)
-           | None -> usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch)"))
-      | "commit", None, _ -> (Release.Patch, None)
-      | _ -> usage "unable to resolve bump" in
+           | Some Release.None_bump -> cli_usage "--bump none is not valid for --commit releases"
+           | Some b -> Ok (b, Some b)
+           | None -> cli_usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch)"))
+      | "commit", None, _ -> Ok (Release.Patch, None)
+      | _ -> cli_usage "unable to resolve bump" in
     let (bump, clamp_warn) =
       Release.resolve_bump ~lifecycle:effective_lifecycle ~declared_bump ~explicit_bump in
     let lc_fields =
@@ -785,46 +799,48 @@ let run ?on_map argv id =
 
     let max_attempts = 3 in
     let rec try_release attempt =
-      let target_tip =
+      let* target_tip =
         match ref_tip target_ref with
-        | Some s -> s
-        | None -> not_found "branch" target in
+        | Some s -> Ok s
+        | None -> cli_not_found "branch" target in
       let target_wts = worktrees_on_branch target_ref in
-      if not opts.dry_run then begin
-        check_clean_dir (current_root ());
-        List.iter check_clean_dir target_wts
-      end;
+      let* () =
+        if opts.dry_run then Ok ()
+        else
+          let* () = check_clean_dir (current_root ()) in
+          result_iter check_clean_dir target_wts in
 
-      let (strategy, drift, base_tree, parents, verified_merged) =
+      let* (strategy, drift, base_tree, parents, verified_merged) =
         if is_ancestor target_tip source_tip then
-          ("fast_forward", Release.None_drift, source_tip, [ source_tip ], "none")
-        else begin
-          if opts.ff_only then
-            err Names.e_not_fast_forward
-              (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
-                        ("source_tip", json_str source_tip) ])
-              ("Target branch " ^ target ^ " moved ahead of source commit (--ff-only). Rebase onto "
-               ^ target ^ ", re-verify, and retry.") 1;
+          Ok ("fast_forward", Release.None_drift, source_tip, [ source_tip ], "none")
+        else
+          let* () =
+            if opts.ff_only then
+              cli_error Names.e_not_fast_forward
+                (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
+                          ("source_tip", json_str source_tip) ])
+                ("Target branch " ^ target ^ " moved ahead of source commit (--ff-only). Rebase onto "
+                 ^ target ^ ", re-verify, and retry.") 1
+            else Ok () in
           match git_merge_tree ~ours:target_tip ~theirs:source_tip with
           | Error (`Conflict cs) ->
-              err Names.e_merge_conflict
+              cli_error Names.e_merge_conflict
                 (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
                           ("source_tip", json_str source_tip);
                           ("conflicts", `List (List.map json_str cs)) ])
                 ("In-memory merge with " ^ target ^ " conflicted; resolve conflicts and retry.") 1
           | Error (`Git_error detail) ->
-              err Names.e_stale_world
+              cli_error Names.e_stale_world
                 (`Assoc [ ("target", json_str target); ("detail", json_str detail) ])
                 "git merge-tree failed while preparing CAS merge." 1
           | Ok merged_tree ->
               let d = match git_drifted_files ~source_tip ~target_tip with
                 | Ok drifted -> Release.classify_drift ~quest:opts.quest drifted
                 | Error () -> Release.Code in
-              let verified =
-                if opts.dry_run then "none"
+              let* verified =
+                if opts.dry_run then Ok "none"
                 else verify_merged_tree ~merged_tree ~parents:[ target_tip; source_tip ] ~drift:d ~attempt in
-              ("merge", d, merged_tree, [ target_tip; source_tip ], verified)
-        end in
+              Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified) in
 
       let prev_sv = Release.latest_semver_tag (list_v_tags ()) in
       let prev_tag = Option.map Release.format_tag prev_sv in
@@ -901,95 +917,87 @@ let run ?on_map argv id =
           ("dry_run", `Bool true);
           ("notes", json_str notes.Release.body);
         ] @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
-        emit_verdict ~fmt:opts.fmt v; 0
+        emit_verdict ~fmt:opts.fmt v;
+        Ok 0
       end else begin
-        (* Assemble files for plumbing release commit, reading from base_tree *)
-        let files = ref [] in
-        (match opts.quest with
-         | Some q ->
-             let qj_path = Store.quest_json_path q in
-             (match git_show base_tree qj_path with
-              | Some raw ->
-                  (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
-                   | Ok updated when updated <> raw -> files := (qj_path, updated) :: !files
-                   | _ -> ())
-              | None -> ())
-         | None -> ());
-        (match next_ver with
-         | Some nv ->
-             if repo_mode () = "self" then begin
-               match git_show base_tree "src/quest/gitx.ml" with
-               | Some gitx_txt ->
-                   (match Release.sync_bp3_version ~new_version:nv gitx_txt with
-                    | Ok updated -> files := ("src/quest/gitx.ml", updated) :: !files
-                    | Error msg ->
-                        err Names.e_stale_world (`Assoc [ ("detail", json_str msg) ]) msg 1)
-               | None -> ()
-             end else begin
-               match git_show base_tree "VERSION" with
-               | Some _ -> files := ("VERSION", nv ^ "\n") :: !files
-               | None -> ()
-             end
-         | None -> ());
-        let files = List.rev !files in
-        let new_tip =
-          if strategy = "fast_forward" && files = [] then source_tip
+        let quest_files =
+          match opts.quest with
+          | None -> []
+          | Some q ->
+              let qj_path = Store.quest_json_path q in
+              (match git_show base_tree qj_path with
+               | Some raw ->
+                   (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
+                    | Ok updated when updated <> raw -> [ (qj_path, updated) ]
+                    | _ -> [])
+               | None -> []) in
+        let* ver_files =
+          match next_ver with
+          | None -> Ok []
+          | Some nv ->
+              if repo_mode () = "self" then
+                match git_show base_tree "src/quest/gitx.ml" with
+                | Some gitx_txt ->
+                    (match Release.sync_bp3_version ~new_version:nv gitx_txt with
+                     | Ok updated -> Ok [ ("src/quest/gitx.ml", updated) ]
+                     | Error msg -> cli_error Names.e_stale_world (`Assoc [ ("detail", json_str msg) ]) msg 1)
+                | None -> Ok []
+              else
+                match git_show base_tree "VERSION" with
+                | Some _ -> Ok [ ("VERSION", nv ^ "\n") ]
+                | None -> Ok [] in
+        let files = quest_files @ ver_files in
+        let* new_tip =
+          if strategy = "fast_forward" && files = [] then Ok source_tip
           else
             let msg =
               release_commit_msg ~quest_opt:opts.quest ~tag_opt
                 ~subject:(commit_subject source_tip) ~body_summary:notes.Release.body in
             plumbing_commit ~base_tree ~parents ~files ~msg in
-        let tag_obj_opt =
+        let* tag_obj_opt =
           match tag_opt with
-          | Some t -> Some (plumbing_mktag ~commit:new_tip ~tag:t ~message:notes.Release.body)
-          | None -> None in
+          | Some t ->
+              let+ obj = plumbing_mktag ~commit:new_tip ~tag:t ~message:notes.Release.body in
+              Some obj
+          | None -> Ok None in
 
         match try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
         | Error err_s ->
             if attempt >= max_attempts then
-              err Names.e_stale_world
+              cli_error Names.e_stale_world
                 (`Assoc [ ("target", json_str target); ("tag", opt_json tag_opt);
                           ("attempts", `Int attempt); ("detail", json_str err_s) ])
                 "Target branch moved or release tag already exists; re-read and retry." 1
             else try_release (attempt + 1)
         | Ok () ->
             sync_clean_worktrees target_wts;
-
-            (* Record quest ledger promote line *)
-            (match opts.quest with
-             | Some q ->
-                 let reason = match opts.reason with
-                   | Some r when r <> "" -> r
-                   | _ -> "release " ^ q in
-                 append_quest_promote_line ~quest:q ~from_st:qs_from_st ~commit:new_tip
-                   ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
-                   ~release_kind ~reason ~id
-             | None -> ());
-
-            (* Optional GitHub push + release *)
-            let release_url =
+            let* () =
+              match opts.quest with
+              | Some q ->
+                  let reason = match opts.reason with
+                    | Some r when r <> "" -> r
+                    | _ -> "release " ^ q in
+                  append_quest_promote_line ~quest:q ~from_st:qs_from_st ~commit:new_tip
+                    ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
+                    ~release_kind ~reason ~id
+              | None -> Ok () in
+            let* release_url =
               match tag_opt, gh_repo with
               | Some t, Some r ->
                   push_and_create_gh_release ~remote:opts.remote ~target ~tag:t ~repo:r
                     ~title:notes.Release.title ~body:notes.Release.body ~commit:new_tip
-              | _ -> None in
-
-            (* Optional self-mode tag-gated local $PREFIX install (hook wired in sync.1) *)
-            let installed_prefix =
+              | _ -> Ok None in
+            let* installed_prefix =
               let env_skip = Sys.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
               let install_root = match target_wts with wt :: _ -> wt | [] -> current_root () in
               match repo_mode (), tag_opt, next_ver with
               | "self", Some t, Some nv when not opts.no_install && not env_skip ->
                   !self_install_hook ~install_root ~tag:t ~version:nv ~commit:new_tip
-              | _ -> None in
-
-            (* Post-release quest desk & merged-branch cleanup (clean.1):
-               runs last so release/publish/install finish before any desk is removed. *)
+              | _ -> Ok None in
             let (released_desks, kept_desks, branch_deleted, warnings) =
               match opts.quest with
               | Some q -> Worktree.cleanup_quest ~quest:q ~target ~source_tip:new_tip ~dry_run:false
               | None -> ([], [], false, []) in
-
             let v = `Assoc ([
               ("ok", `Bool true);
               ("mode", json_str mode);
@@ -1014,7 +1022,10 @@ let run ?on_map argv id =
               ("dry_run", `Bool false);
               ("notes", json_str notes.Release.body);
             ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
-            emit_verdict ~fmt:opts.fmt v; 0
+            emit_verdict ~fmt:opts.fmt v;
+            Ok 0
       end in
     try_release 1
-  end
+
+let run ?on_map argv id =
+  unwrap_cli_result (run_result ?on_map argv id)
