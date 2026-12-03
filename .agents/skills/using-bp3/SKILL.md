@@ -41,13 +41,17 @@ General coding in this repo does not need this skill.
    `E_INVALID_SPEC` or `E_LIFECYCLE_MISSING` with zero partial refs;
    `alpha` skips `blast_radius`, `beta` requires `surfaces` +
    `backwards_compat`, `prod` requires `+ rollback`; when `quest.json` is
-   committed, `bp3 q ... brief` renders structured acceptance,
+   committed, `bp3 q ... brief [--role correctness|craft|red-chair]` renders structured acceptance,
    `Lifecycle:`, `Blast radius:`, `chapters.decisions[]`, and
-   `context.json#chapters.grading` — with legacy `GRADING.md` / `docs/concepts.json`
+   `context.json#chapters.grading` (for `correctness`) or `context.json#chapters.craft` (for `craft`) — with legacy `GRADING.md` / `docs/concepts.json`
    read-only compatible — straight
-   from the bound commit and `handoff` protects `quest.json` under
+   from the bound commit and `handoff` protects `quest.json` and `context.json` under
    `E_PROTECTED_FILE`, with `Research`/`Explore` allowed to edit only
-   non-self `todo` node entries). State is
+   non-self `todo` node entries). `backpack.json#grade.roles` (exposed via
+   `bp3 config` `.repo_config.grade.roles`) configures parallel specialist
+   grader roles (`correctness`, `craft`, `red-chair`) per lane, collapsing
+   verdicts into one `e grade --rule-ids` edge (`chapters.grading`,
+   `chapters.craft`, `red-chair.*`). State is
    written to bp3's state branches (`bp3/quest/<quest>`,
    `bp3/node/<quest>/<node>`), never to the working tree; `quest.json`,
    `log.json`, and `feedback.json` (plus legacy `QUEST.md`/`LOG.md`/`FEEDBACK.md`)

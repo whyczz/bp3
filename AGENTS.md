@@ -16,12 +16,14 @@ run `bp3 q r <quest>` and read its JSON verdict.
 
 ## Repo Book (`context.json`)
 
-[context.json](context.json) is the single Repo Book with four
+[context.json](context.json) is the single Repo Book with five
 chapters: `terms` (typed glossary and avoided aliases), `rules`
 (the owner-signed stack — languages, libraries, and CLI surfaces;
 adding any takes a `/teach` pitch and a new dated owner-words entry
 in `signoffs[]`; `make lint` enforces it), `grading` (deterministic
-gate, severity policy, and rule IDs rendered into cold briefs),
+gate, severity policy, and rule IDs rendered into `correctness` briefs),
+`craft` (repo-specific code-craft rules read design-first in `/quest`
+and `/red-ink` before internals and enforced by static `craft` graders),
 and `claims` (sourced and dated external harness facts; re-check any
 claim older than 90 days before citing it). Legacy `CONSTRAINTS.md`,
 `CONTEXT.md`, `GRADING.md`, and `docs/concepts.json` remain
@@ -30,8 +32,8 @@ read-only compatible for older repos and historical commits.
 ## Layout
 
 ```text
-backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, grade, warden, release)
-context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, claims }; checked by make lint)
+backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, grade.gate, grade.roles, warden, release)
+context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, craft, claims }; checked by make lint)
 docs/icebox/*.json       authored: frozen future-quest sketches (legacy *.md read-only compatible)
 docs/quests/<quest>/     one folder per quest, flat, never moved
   quest.json            authored: Quest Book (version 1; status, date, bump, chapters: { shape, scope, contract, design, decisions, red_chair }, nodes[])
@@ -78,7 +80,7 @@ other repos point at it.
 ./bin/bp3 q <quest> n <node> e approve --reason "..."                  # human-gate approval (BP3_DECIDER=human or human-approved-llm-yolo)
 ./bin/bp3 q <quest> n <node> e grade --verdict ship|needs_fix [--rule-ids a,b] --reason "..."   # auto-lands on ship under default land: auto
 ./bin/bp3 q <quest> n <node> e land --reason "..."                     # opt-in land: manual plans only
-./bin/bp3 q <quest> n <node> brief [--desk <path>]   # the grader's cold brief, rendered from the bound commit (context.json#chapters.grading + quest.json)
+./bin/bp3 q <quest> n <node> brief [--role correctness|craft|red-chair] [--desk <path>]   # role-scoped cold brief from the bound commit (context.json#chapters.grading / chapters.craft + quest.json)
 ./bin/bp3 q <quest> metrics scrape|r   # collect, then read, what grades and author cycles cost
 ./bin/bp3 q <quest> scratchpad add|resolve|read [...]  # quest-scoped non-git JSONL scratchpad (never committed, never in grader briefs; open gotchas surface in warden)
 ./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic audit + Warden Chapters (read-only)
