@@ -23,7 +23,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    (desks live centrally under `~/.bp3/desks/` in self and host modes).
    One session per quest: this session runs this quest and no other (if
    chaining right after a long `/red-ink`, `/compact` or open a fresh session
-   first to avoid `context_bloat`), and `log.json` (legacy `LOG.md`) carries
+   first to avoid `context_bloat`), and `log.json` carries
    new findings, lessons, and what a compaction would lose. Run
    `bp3 q check <quest>` up front when the quest uses `quest.json` chapters
    to verify zero blocking chapter gaps. For live invariants, gotchas, or
@@ -41,8 +41,8 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
      in the background (Grade, below);
    - when nothing is being authored, take the first `todo` node in
      `ready` order and follow its `kind`:
-     - `code` (default): read its acceptance gates from `quest.json`
-       (or `NODE.md` on legacy quests), make the
+     - `code` (default): read its acceptance gates from `quest.json`,
+       make the
        change, run the node's `prove by` checks (`make check-full`
        before handoff), commit clean, run `./scripts/receipt` on the
        clean commit (when present in the repo), and cast
@@ -56,8 +56,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        (auto-lands directly without a cold grader; `E_PROTECTED_FILE`
        still applies);
      - `research`: write the sourced report under `docs/` and sharpen
-       downstream `todo` entries in `quest.json` (or `NODE.md` /
-       `QUEST.md`) as needed
+       downstream `todo` entries in `quest.json` as needed
        (never touch non-`docs/` paths -> `E_DOC_ONLY_NODE`, nor quest
        metadata / own or non-`todo` entries -> `E_PROTECTED_FILE`),
        commit clean, and
@@ -67,7 +66,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        `docs/quests/<q>/explores/<node>/` toward `--target`, logging
        attempts with `e iterate --note "..."` (stops at
        `--max-iterations` with `E_EXPLORE_BOUND`), optionally sharpen
-       downstream `todo` entries in `quest.json` (or `NODE.md`),
+       downstream `todo` entries in `quest.json`,
        commit clean (`docs/` only ->
        `E_DOC_ONLY_NODE`), and close with
        `e handoff --commit <sha> --outcome hit|missed|inconclusive --reason "..."`
@@ -122,9 +121,9 @@ it never words the grader's brief either.
   its `brief` text verbatim, adding nothing and leaving nothing
   out (extract with `jq -j .brief`, not `jq -r`, so trailing newlines
   stay intact). The scrape renders it again and counts any difference as
-  `brief_edited`. The brief carries the join line, the `quest.json` (or legacy `NODE.md`)
+  `brief_edited`. The brief carries the join line, the `quest.json`
   acceptance gates and `chapters.decisions[]`, the previous round's commit and diff range,
-  and `context.json#chapters.grading` (legacy `GRADING.md` read-only compatible), which names the grade gate (`make check-full`
+  and `context.json#chapters.grading`, which names the grade gate (`make check-full`
   in this repo); no author rationale.
 - **Subagent available** (Claude Code's Agent tool, Antigravity's
   `invoke_subagent`): spawn one fresh grader in the background with
@@ -141,7 +140,7 @@ it never words the grader's brief either.
 - **Severity gate (read-only grader)**: the grader never edits
   code and casts `needs_fix` ONLY for `[critical]` or `[major]`
   findings (broken gate, proven bug, unjustified test deletion or
-  weakening, vacuous test, or `context.json#chapters.rules` / legacy `CONSTRAINTS.md` violation).
+  weakening, vacuous test, or `context.json#chapters.rules` violation).
   `[minor]` findings ship with follow-ups logged under `FOLLOW-UPS`
   rather than bouncing the node.
 - **pi grader** (when the owner names pi as the grader runtime):
@@ -179,11 +178,11 @@ it never words the grader's brief either.
   to `blocked`; never take a scope change autonomously, and note
   that human attestation comes only from actual human words.
 - **Constraints are the owner's.** The grader brief names
-  `context.json` (`chapters.rules` is the owner-signed stack; legacy `CONSTRAINTS.md` read-only compatible). A commit that adds a language, library
+  `context.json` (`chapters.rules` is the owner-signed stack). A commit that adds a language, library
   or surface outside it is `needs_fix`, **owner class**: never
   a mechanical fix. This session does not fix it; it stops and
   pitches the addition to the owner (`/teach`), and
-  `induct-quest-yolo` parks it. A diff to `context.json#chapters.rules` (or legacy `CONSTRAINTS.md`) without a
+  `induct-quest-yolo` parks it. A diff to `context.json#chapters.rules` without a
   new dated **owner-words row** in its Sign-off log (`signoffs[]`) is
   `needs_fix`.
 

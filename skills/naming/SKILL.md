@@ -36,11 +36,11 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
   `verify` is retired). A dep links
   nodes; a dep is not an edge. Stages: author, grade, fix,
   ready, landed, blocked, canceled.
-- Goal and quest: the container of work is a **goal** (`docs/quests/<goal>/QUEST.md`, `goal/<slug>` branch, finish word `goal_fin`); its DAG of nodes is the **quest** (`bp3 q` unchanged). Quest id/slug unchanged by the goal rename.
+- Goal and quest: the container of work is a **goal** (`docs/quests/<goal>/quest.json`, `goal/<slug>` branch, finish word `goal_fin`); its DAG of nodes is the **quest** (`bp3 q` unchanged). Quest id/slug unchanged by the goal rename.
 - Dimensions: `goal_type` (the plan: default is implemented;
   design, mvp, refactor, frontend, backend are proposed), `engine` (who executes: single,
   master-subagents, panes, workflows).
-- Artifacts: QUEST.md, state.yaml, ledger.jsonl,
+- Artifacts: quest.json, log.json, feedback.json, state.yaml, ledger.jsonl,
   tape.log, notes.md, runs/. Storage paths and ledger history
   keep their frozen spellings (landed ledger text, `bp3/quest/` legacy refs, `quest_type` legacy key); only the fold maps them.
 - Ceremony lanes: micro, standard, high-blast-radius.

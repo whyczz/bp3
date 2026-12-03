@@ -40,7 +40,7 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    `launchable` quest in its own desk to run
    `induct-quest` (or `induct-quest-yolo`) through all ready nodes,
    followed immediately by **Stage A per-quest `/warden <q>`** (recording
-   `feedback.json` — or legacy `FEEDBACK.md` — and filing any cross-repo `bp3` tickets via
+   `feedback.json` and filing any cross-repo `bp3` tickets via
    `bp3 ticket add --to bp3`; see `skills/induct-map-yolo/SKILL.md` for
    bounded Stage A auto-apply under yolo). If a quest blocks or reaches a
    `human-actor` node, park that track cleanly (leaving `human-actor` in

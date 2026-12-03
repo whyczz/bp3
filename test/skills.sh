@@ -234,10 +234,10 @@ assert grep -q 'appended as a \*\*follow-up node\*\*' "$repo/skills/quest/SKILL.
 # Human touchpoints are irreducible: what a machine can do or observe is scripted.
 assert grep -q 'Human touchpoints are irreducible' "$repo/skills/quest/SKILL.md"
 assert grep -q 'one command the human starts' "$repo/skills/quest/SKILL.md"
-# Icebox copy & delete: delete original docs/icebox/ entry right after copying to ICEBOX.md.
+# Icebox copy & delete: delete original docs/icebox/ entry right after copying to icebox.json.
 assert grep -q 'delete the original entry from `docs/icebox/` right away' "$repo/skills/quest/SKILL.md"
-# Living run log split: log.json (legacy LOG.md) beside quest.json (never colliding with generated ledger.jsonl).
-assert grep -qF 'companion `log.json` (legacy `LOG.md`) beside' "$repo/skills/quest/SKILL.md"
+# Living run log split: log.json beside quest.json (never colliding with generated ledger.jsonl).
+assert grep -qF 'companion `log.json` beside' "$repo/skills/quest/SKILL.md"
 # Red-ink round 1 opener, per-slice 0-to-N 100%-confidence interview loop, before->after slice TL;DR, & closing plan slice.
 assert grep -qF 'PRFAQ-style Demo' "$repo/skills/red-ink/SKILL.md"
 assert grep -qF 'Shape (10k-ft)' "$repo/skills/red-ink/SKILL.md"
@@ -462,7 +462,7 @@ for dir in "${core_dirs[@]}"; do
   w="$dir/warden/SKILL.md"
   assert test -f "$w"
   assert test ! -e "$dir/trial"
-  assert grep -qF 'FEEDBACK.md' "$w"
+  assert grep -qF 'feedback.json' "$w"
   assert grep -qF '<= 3' "$w"
   assert grep -qF 'Deterministic first' "$w"
   assert grep -qF 'Pruning check' "$w"
@@ -559,7 +559,7 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'BP3_DECIDER=human-approved-llm-yolo' "$iy"
   assert grep -qF 'yolo_approvals' "$iy"
   assert grep -qF 'reversibility' "$iy"
-  assert grep -qF 'LOG.md' "$iy"
+  assert grep -qF 'log.json' "$iy"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
@@ -611,25 +611,25 @@ for dir in "${dev_dirs[@]}"; do
   assert grep -qF 'bp3 warden query' "$ub"
 done
 
-# declarative-json-quest-init skills.1: quest.json schema v1 default, bp3 q c --file [--scaffold], induct-quest auto-init, and E_INVALID_SPEC
+# declarative-json-quest-init skills.1: quest.json schema v1 default, bp3 q c --file, induct-quest auto-init, and E_INVALID_SPEC
 for dir in "${core_dirs[@]}"; do
   assert grep -qF 'quest.json' "$dir/quest/SKILL.md"
   assert grep -qF 'Default for new quests:' "$dir/quest/SKILL.md"
-  assert grep -qF -- '--file docs/quests/<quest>/quest.json [--scaffold]' "$dir/quest/SKILL.md"
+  assert grep -qF -- '--file docs/quests/<quest>/quest.json' "$dir/quest/SKILL.md"
   assert grep -qF 'E_INVALID_SPEC' "$dir/quest/SKILL.md"
   assert grep -qF 'quest.json' "$dir/red-ink/SKILL.md"
   assert grep -qF 'by default' "$dir/red-ink/SKILL.md"
-  assert grep -qF -- '--file <path> [--scaffold]' "$dir/red-ink/SKILL.md"
+  assert grep -qF -- '--file <path>' "$dir/red-ink/SKILL.md"
   assert grep -qF 'E_NOT_FOUND' "$dir/induct-quest/SKILL.md"
   assert grep -qF -- '--file docs/quests/<quest>/quest.json' "$dir/induct-quest/SKILL.md"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
-  assert grep -qF -- '--file docs/quests/<quest>/quest.json [--scaffold]' "$ub"
+  assert grep -qF -- '--file docs/quests/<quest>/quest.json' "$ub"
   assert grep -qF 'E_INVALID_SPEC' "$ub"
 done
 assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
-assert grep -qF -- '--file docs/quests/<quest>/quest.json [--scaffold]' "$repo/AGENTS.md"
+assert grep -qF -- '--file docs/quests/<quest>/quest.json' "$repo/AGENTS.md"
 assert grep -qF 'E_INVALID_SPEC' "$repo/AGENTS.md"
 
 # quest-maps map.4: /map core skill + quest & using-bp3 map/human-actor hooks
@@ -723,22 +723,22 @@ assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF 'bp3 q <quest> scratchpad add|resolve|read' "$repo/AGENTS.md"
 
 # lifecycle-and-concepts skills.1: backpack.json, explicit lifecycle (quest > map > repo),
-# stage-gated blast_radius, docs/concepts.json, and W_PRE_PROD_MAJOR_CLAMPED across skills & docs
+# stage-gated blast_radius, context.json#chapters.terms, and W_PRE_PROD_MAJOR_CLAMPED across skills & docs
 for dir in "${core_dirs[@]}"; do
   qf="$dir/quest/SKILL.md" mp="$dir/map/SKILL.md" ri="$dir/red-ink/SKILL.md" wd="$dir/warden/SKILL.md"
   assert test -z "$(grep -n 'backpack\.toml' "$dir"/*/SKILL.md || true)"
   assert grep -qF 'bp3 config' "$qf"
-  assert grep -qF 'docs/concepts.json' "$qf"
+  assert grep -qF 'context.json#chapters.terms' "$qf"
   assert grep -qF 'blast_radius' "$qf"
   assert grep -qF 'quest > map > repo' "$qf"
   assert grep -qF 'E_LIFECYCLE_MISSING' "$qf"
   assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$qf"
   assert grep -qF '"lifecycle": "alpha"' "$mp"
-  assert grep -qF 'docs/concepts.json' "$mp"
+  assert grep -qF 'context.json' "$mp"
   assert grep -qF 'blast_radius' "$mp"
   assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$mp"
   assert grep -qF 'bp3 config' "$ri"
-  assert grep -qF 'docs/concepts.json' "$ri"
+  assert grep -qF 'context.json#chapters.terms' "$ri"
   assert grep -qF 'blast_radius' "$ri"
   assert grep -qF 'quest > map > repo' "$ri"
   assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$ri"
@@ -750,7 +750,7 @@ for dir in "${dev_dirs[@]}"; do
   assert test -z "$(grep -n 'backpack\.toml' "$ub" || true)"
   assert grep -qF 'backpack.json' "$ub"
   assert grep -qF 'bp3 init-repo --lifecycle alpha|beta|prod' "$ub"
-  assert grep -qF 'docs/concepts.json' "$ub"
+  assert grep -qF 'context.json' "$ub"
   assert grep -qF 'blast_radius' "$ub"
   assert grep -qF 'E_LIFECYCLE_MISSING' "$ub"
   assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$ub"
@@ -758,7 +758,7 @@ done
 assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert test -z "$(grep -n 'backpack\.toml' "$repo/AGENTS.md" "$repo/CLAUDE.md" "$repo/RELEASING.md" || true)"
 assert grep -qF 'backpack.json' "$repo/AGENTS.md"
-assert grep -qF 'docs/concepts.json' "$repo/AGENTS.md"
+assert grep -qF 'context.json' "$repo/AGENTS.md"
 assert grep -qF 'init-repo --lifecycle alpha|beta|prod' "$repo/AGENTS.md"
 assert grep -qF 'E_LIFECYCLE_MISSING' "$repo/AGENTS.md"
 assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$repo/RELEASING.md"
@@ -843,5 +843,15 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'backpack.json` `grade.gate`' "$imy"
   assert grep -qF 'falling back to `make check-full` only when unset' "$imy"
 done
+
+# retire-legacy-md-and-convert-to-json skills.1: strictly JSON-only bp3 books with zero legacy .md compat or --scaffold drift
+legacy_pat='QUEST\.md|NODE\.md|LOG\.md|FEEDBACK\.md|ICEBOX\.md|GRADING\.md|CONSTRAINTS\.md|CONTEXT\.md|docs/concepts\.json|--scaffold|red-ink\.md'
+for dir in "${core_dirs[@]}"; do
+  assert test -z "$(grep -rnE "$legacy_pat" "$dir"/*/SKILL.md || true)"
+done
+for dir in "${dev_dirs[@]}"; do
+  assert test -z "$(grep -rnE "$legacy_pat" "$dir/using-bp3/SKILL.md" || true)"
+done
+assert test -z "$(grep -nE "$legacy_pat" "$repo/AGENTS.md" "$repo/CLAUDE.md" "$repo/docs/icebox/README.md" || true)"
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"

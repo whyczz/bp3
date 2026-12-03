@@ -1,6 +1,6 @@
 ---
 name: warden
-description: Land a bp3 quest and run the self-improving audit — diligence gate, Landing IIUC + runnable demo, deterministic bp3 warden audit, standalone FEEDBACK.md, and <= 3 tiered harness proposals for owner disposal.
+description: Land a bp3 quest and run the self-improving audit — diligence gate, Landing IIUC + runnable demo, deterministic bp3 warden audit, standalone feedback.json, and <= 3 tiered harness proposals for owner disposal.
 ---
 
 # Warden
@@ -12,9 +12,9 @@ waste. Replaces `/trial` as the single landing and self-improvement
 skill.
 
 One output:
-- With `<quest>` (landed or proposed after `/red-ink`): diligence gate (when landing), Landing IIUC + runnable demo (when landing), `bp3 warden <quest>` findings + `planned_gates` + Warden Chapters (`design_followup_unlanded`, `open_questions_survived`, `grade_rule_ids`, `feedback_rollup`), full-lifecycle `bp3 warden human-log <quest>` insights, standalone `docs/quests/<quest>/feedback.json` (primary; legacy `FEEDBACK.md` read-only compatible) when landing, and at most **3** concrete proposals for owner disposal.
+- With `<quest>` (landed or proposed after `/red-ink`): diligence gate (when landing), Landing IIUC + runnable demo (when landing), `bp3 warden <quest>` findings + `planned_gates` + Warden Chapters (`design_followup_unlanded`, `open_questions_survived`, `grade_rule_ids`, `feedback_rollup`), full-lifecycle `bp3 warden human-log <quest>` insights, standalone `docs/quests/<quest>/feedback.json` when landing, and at most **3** concrete proposals for owner disposal.
 - With `--session <id|latest>` (standalone post-`/red-ink` or ad-hoc review): `bp3 warden --session <id|latest>` + `bp3 warden human-log --session <id|latest>` (drilling in with `bp3 warden query`) and at most **3** concrete proposals in chat.
-- With no `<quest>`: repo-wide `bp3 warden` sweep (repo invariants + last 5 unreviewed quests without `feedback.json` / legacy `FEEDBACK.md`) and at most **3** concrete proposals.
+- With no `<quest>`: repo-wide `bp3 warden` sweep (repo invariants + last 5 unreviewed quests without `feedback.json`) and at most **3** concrete proposals.
 
 Use `quest` to frame a new quest, `red-ink` while a design is still
 being settled, `induct` to run nodes, `using-bp3` for a
@@ -24,12 +24,12 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 
 ## Diligence gate (runs first when landing a quest)
 
-Landing is a claim: every node did what its `quest.json#nodes[]` (or legacy `NODE.md`) entry promised.
+Landing is a claim: every node did what its `quest.json#nodes[]` entry promised.
 Before any playback or audit, check each node:
 
 | Check | Pass evidence |
 |---|---|
-| Design settled | no open questions in `quest.json` (or legacy `NODE.md`); no unadopted `quest.red-ink.json` / `quest.2b-reviewed.json` (or legacy `*.red-ink.md`) working copy |
+| Design settled | no open questions in `quest.json`; no unadopted `quest.red-ink.json` / `quest.2b-reviewed.json` working copy |
 | Acceptance met | every Acceptance case has `observed` evidence (run output, ledger line, test), not prose |
 | Review judged the node | the grade verdict binds the bound commit AND the node's acceptance cases |
 
@@ -57,8 +57,8 @@ copy, owner as gate) and settle it first.
      its observed output.
 2. **Deterministic audit (`bp3 warden`) & full-session human involvement (`human-log` / `query`):**
    - Run `./bin/bp3 warden <quest>` (or `bp3 warden <quest>` in host
-     mode; discovers JSON-only quests with `quest.json` as well as legacy
-     `QUEST.md` quests, including proposed quests; use `--session latest`
+     mode; discovers quests via `quest.json`, including proposed quests;
+     use `--session latest`
      for standalone post-`/red-ink` sessions, or omit `<quest>` for a repo
      sweep).
    - `bp3 warden` runs Warden Chapters alongside the git/session checks:
@@ -97,12 +97,12 @@ copy, owner as gate) and settle it first.
      `tx:*`, `desk:*`, `repo:*`).
    - Inspect each cited `evidence_ref` and group findings by root
      cause.
-3. **Write standalone `docs/quests/<quest>/feedback.json` (when auditing `<quest>`; legacy `FEEDBACK.md` read-only compatible):**
-   - Keep `quest.json` as the plan of record and `log.json` (legacy
-     `LOG.md`) as the build log; write post-quest review state only to
+3. **Write standalone `docs/quests/<quest>/feedback.json` (when auditing `<quest>`):**
+   - Keep `quest.json` as the plan of record and `log.json` as the build log;
+     write post-quest review state only to
      `feedback.json` (its presence marks `<quest>` reviewed for bare
      `bp3 warden` and feeds cross-quest `feedback_rollup`).
-   - Fields in `feedback.json` (or sections in legacy `FEEDBACK.md`):
+   - Fields in `feedback.json`:
      - **Human post-land feedback**: bugs, steering friction, or
        surprises reported by the owner after `node_fin`.
      - **Warden deterministic summary**: exact `bp3 warden <quest>`
@@ -121,7 +121,7 @@ copy, owner as gate) and settle it first.
      over a prose rule. Only propose prose when no deterministic
      check can express the invariant.
    - **Pruning check:** whenever proposing an addition to governance or
-     prose (`context.json`, `AGENTS.md`, `CLAUDE.md`, legacy `GRADING.md`,
+     prose (`context.json`, `AGENTS.md`, `CLAUDE.md`,
      or a skill), inspect the target file for stale or redundant lines to
      prune — name what to delete, or state plainly why nothing can be cut.
 5. **Present for tiered owner disposal (warden proposes, owner disposes):**
@@ -129,11 +129,11 @@ copy, owner as gate) and settle it first.
      another pass when landing):
      - **Small harness fix (1–2 files):** on owner go, apply directly
        as one clean bp3 commit, verify with `make check`, and record
-       its SHA in `FEEDBACK.md`.
+       its SHA in `feedback.json`.
      - **Larger / multi-file fix:** freeze to `docs/icebox/` via
        `/icebox` or frame as a follow-up quest via `/quest`, and
-       record the path in `FEEDBACK.md`.
-     - **Skip / defer:** mark `skipped` in `FEEDBACK.md`.
+       record the path in `feedback.json`.
+     - **Skip / defer:** mark `skipped` in `feedback.json`.
      - **Cross-repo `bp3` bug or feature (host mode):** never edit
        `bp3`'s checkout from a downstream repo — file it via
        `bp3 ticket add --to bp3 --kind bug|feature --title "..." --body "..."`
@@ -151,7 +151,7 @@ copy, owner as gate) and settle it first.
 ## Rules
 
 - **Warden proposes, owner disposes:** never auto-commit fixes,
-  never auto-edit `context.json`/`GRADING.md`/`AGENTS.md`/skills, never promote, and
+  never auto-edit `context.json`/`AGENTS.md`/`CLAUDE.md`/skills, never promote, and
   never push without explicit owner approval.
 - **Deterministic findings only:** every finding traces back to
   `bp3 warden` output or a cited git/ledger/transcript artifact —

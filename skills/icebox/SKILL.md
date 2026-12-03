@@ -45,7 +45,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    ripen is a note, not an icebox entry.
 5. Write `docs/icebox/YYYY-MM-DD-<slug>.json` (today's date,
    short kebab slug, chosen with `naming` if the slug is not
-   obvious; legacy `.md` entries stay read-only compatible) with
+   obvious) with
    schema `version: 1`, `status: "frozen"`, `date`, `title`,
    `tldr`, `context`, `sketch`, `blockers`, `promotion_trigger`,
    and `promoted: null`, matching `docs/icebox/README.md`.
@@ -60,7 +60,6 @@ Promotion is defined in the `quest` skill (section
 "Promotion from the icebox"): trigger fires, owner names the
 entry, the Quest procedure re-decides everything, and at
 owner approval the entry is copied verbatim to `icebox.json`
-(or `ICEBOX.md` for legacy `.md` entries)
 in the Quest folder, gains a `promoted` field pointing
 at the Quest, and is then **deleted** — git history is the
 fossil. This skill never edits an entry beyond that field
@@ -77,8 +76,8 @@ before the delete.
   delete the entry (owner rule, 2026-11-15). Git history is
   the fossil record; an unpromoted entry is never deleted.
 - Whenever a `/quest` is written from an entry,
-  copy the entry **verbatim** to `icebox.json` (or `ICEBOX.md`
-  for legacy `.md` entries) in the quest folder before any delete — never transcribed
+  copy the entry **verbatim** to `icebox.json`
+  in the quest folder before any delete — never transcribed
   into prose (owner rule, 2026-11-17).
 - Instructions only: this skill writes docs (and commits cleanly per
   the clean-runway guard). It creates no ledger lines or Board records.

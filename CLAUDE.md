@@ -23,21 +23,18 @@ adding any takes a `/teach` pitch and a new dated owner-words entry
 in `signoffs[]`; `make lint` enforces it), `grading` (deterministic
 gate, severity policy, and rule IDs rendered into cold briefs),
 and `claims` (sourced and dated external harness facts; re-check any
-claim older than 90 days before citing it). Legacy `CONSTRAINTS.md`,
-`CONTEXT.md`, `GRADING.md`, and `docs/concepts.json` remain
-read-only compatible for older repos and historical commits.
+claim older than 90 days before citing it).
 
 ## Layout
 
 ```text
 backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, grade, warden, release)
 context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, claims }; checked by make lint)
-docs/icebox/*.json       authored: frozen future-quest sketches (legacy *.md read-only compatible)
+docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
   quest.json            authored: Quest Book (version 1; status, date, bump, chapters: { shape, scope, contract, design, decisions, red_chair }, nodes[])
-  log.json              authored: living run log (legacy LOG.md read-only compatible)
-  feedback.json         authored: post-quest human feedback, Warden audit, proposals, disposition (legacy FEEDBACK.md read-only compatible)
-  QUEST.md              legacy/optional: markdown view (read-only compatible or generated via --scaffold)
+  log.json              authored: living run log
+  feedback.json         authored: post-quest human feedback, Warden audit, proposals, disposition
   fsm.yaml               authored: the plan (from plans/ at init)
   state.yaml             GENERATED: stage, commit, cycle (a cache)
   ledger.jsonl           GENERATED: every move, append-only (truth)
@@ -55,7 +52,7 @@ nodes/ inside each quest folder: one record per node, plus
   metrics.jsonl          GENERATED: grade and author cost samples (bp3 q <quest> metrics)
 ```
 
-Status is a field in `quest.json` (or legacy `QUEST.md` frontmatter)
+Status is a field in `quest.json`
 (`proposed | active | landed | canceled`), never a folder.
 A quest's path must survive its whole life: node records and
 other repos point at it.
@@ -65,10 +62,10 @@ other repos point at it.
 ```sh
 ./bin/bp3 init   # one-time repo setup: global CORE_SKILLS/hooks (+ local DEV_SKILLS in self mode), backpack.json & plans/
 ./bin/bp3 init-repo --lifecycle alpha|beta|prod   # scaffold backpack.json (explicit lifecycle, zero default) & plans/ in current repo
-./bin/bp3 config                         # show resolved mode, backpack.json (lifecycle), context.json (or legacy docs/concepts.json), and global paths
+./bin/bp3 config                         # show resolved mode, backpack.json (lifecycle), context.json, and global paths
 ./bin/bp3 skills prune-local             # remove legacy repo-local generated skills & hooks
 ./bin/bp3 q c <quest> --type default   # create a quest
-./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--scaffold]   # atomic declarative quest + nodes init (E_INVALID_SPEC / E_LIFECYCLE_MISSING on invalid graph or missing blast_radius)
+./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json   # atomic declarative quest + nodes init (E_INVALID_SPEC / E_LIFECYCLE_MISSING on invalid graph or missing blast_radius)
 ./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]   # shared Chapter pipeline check over quest.json + context.json
 ./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate] [--target "..."] [--max-iterations N]
 ./bin/bp3 q r <quest>                  # rollup JSON: nodes, states, legal edges, yolo_approvals
