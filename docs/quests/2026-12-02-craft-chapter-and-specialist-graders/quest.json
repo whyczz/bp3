@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-02-craft-chapter-and-specialist-graders",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-02",
   "title": "Craft Chapter, Configurable Specialist Grader Fan-Out, and Railway/Applicative OCaml Hygiene",
   "tldr": "Add a typed 5th Repo Book chapter (context.json#chapters.craft), configurable lane-to-role specialist grader fan-out (backpack.json#grade.roles + brief --role correctness|craft|red-chair + multi-role metrics aggregation), design-first craft ordering in /quest and /red-ink, and a proof-by-dogfood OCaml hygiene pass using shared stdlib Applicative Json_decode and Result let*/let+ pipelines.",
@@ -85,11 +85,9 @@
           "format": "ascii",
           "lines": [
             "  [craft.1] Syntax + Json_decode + context.json#chapters.craft + bp3 q check + bp3 config",
-            "       |",
-            "       v",
+            "       |", "       v",
             "  [roles.1] backpack.json#grade.roles + brief --role + Metrics_io multi-role + Warden rollup",
-            "       |",
-            "       +------------------------------+",
+            "       |", "       +------------------------------+",
             "       v                              v",
             "  [hygiene.1] OCaml dogfood      [skills.1] /quest, /red-ink, /induct-quest*,",
             "   (5 parsers, I/O railways,      /using-bp3, AGENTS.md/CLAUDE.md + test/skills.sh",
@@ -165,8 +163,7 @@
       "common_sense_pass": "Follows the mainstream context-firewall pattern (orchestration.subagents-earn-their-keep: specialist subagents for review, never parallel writers) and separates deterministic verification (correctness running ./scripts/receipt) from pure static judgment (craft, red-chair) with explicit typed rules in JSON (storage.agents-are-less-likely).",
       "context_citations": [
         "orchestration.subagents-earn-their-keep",
-        "orchestration.exact-work-lives-in",
-        "storage.agents-are-less-likely"
+        "orchestration.exact-work-lives-in", "storage.agents-are-less-likely"
       ],
       "findings": [
         {
@@ -225,8 +222,7 @@
       "output": "src/quest/syntax.ml, src/quest/json_decode.ml, src/quest/governance.ml, src/quest/chapter.ml, src/quest/main.ml, context.json, test/unit/test_json_decode.ml, test/unit/test_governance.ml, test/unit/test_chapter.ml, test/unit/dune, test/config.sh",
       "design": "Build Syntax and Json_decode as leaf modules in bp3_quest (only stdlib + yojson) and decode chapters.craft directly with Json_decode to prove the combinators on day one. Protect context.json#chapters.craft in Governance.context_diff_violations alongside rules and grading; seed bp3's own context.json#chapters.craft with 5 rules (craft.applicative-json-decode, craft.railway-result-pipelines, craft.explicit-exception-matching, craft.pipeline-over-imperative-loop, craft.small-cohesive-units) using --allow-protected on handoff.",
       "pseudocode": [
-        "@dataclass(frozen=True)",
-        "class CraftRule:",
+        "@dataclass(frozen=True)", "class CraftRule:",
         "    id: str                                            # unique slug, e.g. craft.applicative-json-decode",
         "    scope: Literal['data', 'state', 'functions', 'errors', 'modules']",
         "    when: str                                          # trigger condition",
@@ -234,8 +230,7 @@
         "    avoid: str                                         # anti-pattern",
         "    severity: Literal['major', 'minor']",
         "    enforcement: Literal['design', 'grader', 'deterministic']",
-        "    example: str | None = None",
-        "",
+        "    example: str | None = None", "",
         "def decode_craft_chapter(j: Json) -> Result[list[CraftRule], list[str]]:",
         "    # Applicative accumulation: reports ALL invalid rules/fields in one pass",
         "    return strict_object({'rules': non_empty_list(decode_craft_rule)})(j)"
@@ -262,16 +257,13 @@
       "title": "specialist-grader-fanout-and-metrics",
       "kind": "code",
       "lane": "high-blast-radius",
-      "depends_on": [
-        "node-craft-1-json-decode-syntax-and-craft-chapter"
-      ],
+      "depends_on": [ "node-craft-1-json-decode-syntax-and-craft-chapter" ],
       "intent": "Add optional backpack.json#grade.roles (lane -> {role: model_tier}) with sensible defaults surfaced in bp3 config, add --role correctness|craft|red-chair to bp3 q <q> n <n> brief with distinct [<role>] join lines and role-scoped static/execution rules, update Brief.is_verbatim and Tx join-line parsing (retaining legacy untagged compat as correctness), and update Metrics_io.claimants/grade_pass to partition and aggregate parallel multi-role graders per (node, cycle) without false ambiguous counts while Warden rolls up combined craft/red-chair rule_ids.",
       "output": "src/quest/backpack.ml, src/quest/tx.ml, src/quest/brief.ml, src/quest/metrics_io.ml, src/quest/main.ml, backpack.json, completions/_bp3, completions/bp3.bash, test/unit/test_backpack.ml, test/unit/test_brief.ml, test/unit/test_metrics.ml, test/unit/test_warden.ml, test/config.sh, test/metrics.sh, test/g.sh",
       "design": "Default grade.roles when omitted: micro -> {correctness: flash}, standard -> {correctness: flash, craft: flash}, high-blast-radius -> {correctness: flash, craft: pro, red-chair: pro}, mechanical_delta -> {correctness: flash_lite}. Only correctness runs ./scripts/receipt and acceptance probes; craft cites only context.json#chapters.craft rule_ids and never runs builds/tests; red-chair runs static adversarial design/edge-case review and never runs builds/tests. Metrics_io groups claimants by role (legacy untagged -> correctness), marks ambiguous ONLY if >= 2 transcripts claim the same role, sums token/tool/turn/error spend across roles, and takes max wall_s and max context_end.",
       "pseudocode": [
         "GradeRole = Literal['correctness', 'craft', 'red-chair']",
-        "ModelTier = Literal['flash_lite', 'flash', 'pro']",
-        "",
+        "ModelTier = Literal['flash_lite', 'flash', 'pro']", "",
         "def join_line(node: str, role: GradeRole, c7: str, sha: str, quest: str, cycle: int) -> str:",
         "    return f'Grade {node} [{role}] at {c7} (full SHA {sha}) in quest {quest}, cycle {cycle}.'",
         "",
@@ -305,9 +297,7 @@
       "title": "ocaml-parsers-railways-and-exceptions",
       "kind": "code",
       "lane": "high-blast-radius",
-      "depends_on": [
-        "node-roles-1-specialist-grader-fanout-and-metrics"
-      ],
+      "depends_on": [ "node-roles-1-specialist-grader-fanout-and-metrics" ],
       "intent": "Dogfood the new craft rules across bp3's highest-ROI OCaml glue hotspots: (1) refactor all 5 JSON parsers (quest_spec.ml, governance.ml, quest_map.ml, concepts.ml, backpack.ml) onto shared Applicative Json_decode removing mutable errs := refs and duplicated field helpers; (2) refactor multi-step I/O workflows (release_io.ml, desk manager, map_release_io.ml) into linear ('a, err) result + Syntax.Result.let* pipelines rendering Verdict once at the CLI edge; and (3) replace blind catch-all exception handlers in hooks.ml, skills_io.ml, desk manager, and store.ml with explicit exception matches.",
       "output": "src/quest/quest_spec.ml, src/quest/governance.ml, src/quest/concepts.ml, src/quest/backpack.ml, src/map/quest_map.ml, src/quest/release_io.ml, src/quest/worktree.ml, src/map/map_release_io.ml, src/quest/hooks.ml, src/skills/skills_io.ml, src/quest/store.ml, test/unit/test_quest_spec.ml, test/unit/test_governance.ml, test/unit/test_map.ml, test/unit/test_backpack.ml",
       "design": "Refactor strictly inside each owning module without changing public CLI JSON schemas, error codes, or exit codes. Keep pure decoding in Json_decode with accumulated errors; convert mid-workflow Verdict raises in release_io, desk management, and map_release_io into typed ('a, cli_err) result pipelines converted to Verdict once at the top-level CLI dispatch; narrow every blind catch-all in hooks, skills_io, desk manager, and store to explicit Sys_error / Unix.Unix_error / Yojson.Json_error / Failure / Not_found clauses.",
@@ -315,8 +305,7 @@
         "# Multi-step I/O railway (renders Verdict ONCE at CLI edge):",
         "def run_release(req: ReleaseReq) -> Result[ReleaseOk, CliErr]:",
         "    # OCaml: let* plan = validate req in let* cas = apply_cas plan in publish cas",
-        "    ...",
-        "# Explicit exception handling (zero blind `with _ ->`):",
+        "    ...", "# Explicit exception handling (zero blind `with _ ->`):",
         "# try Unix.unlink p with Unix.Unix_error (Unix.ENOENT, _, _) -> ()"
       ],
       "acceptance": {
@@ -340,9 +329,7 @@
       "title": "craft-ordering-and-parallel-grader-skills",
       "kind": "code",
       "lane": "standard",
-      "depends_on": [
-        "node-roles-1-specialist-grader-fanout-and-metrics"
-      ],
+      "depends_on": [ "node-roles-1-specialist-grader-fanout-and-metrics" ],
       "intent": "Update bp3's skills and docs in their own dedicated skill node (step 6.6): teach /quest and /red-ink to read context.json#chapters.craft right after Inputs & Outputs and before Data -> State -> Functions -> Layout -> Names -> Concepts -> Plan; teach /induct-quest and /induct-quest-yolo to read backpack.json#grade.roles via bp3 config, fan out parallel specialist graders (--role correctness|craft|red-chair), and aggregate verdicts into one e grade --rule-ids edge at the cast boundary; sync using-bp3 (source + local DEV_SKILLS renders), AGENTS.md/CLAUDE.md, and test/skills.sh assertions.",
       "output": "skills/quest/SKILL.md, skills/red-ink/SKILL.md, skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh",
       "design": "Keep skills/induct-quest-yolo/SKILL.md a thin no-human overlay (zero numbered steps) referencing induct-quest's specialist fan-out procedure; keep AGENTS.md and CLAUDE.md byte-identical; add rendered-target assertions in test/skills.sh covering chapters.craft design-first ordering, grade.roles fan-out, and --role correctness|craft|red-chair.",
@@ -350,8 +337,7 @@
         "objective": "All bp3 planning and execution skills, local DEV_SKILLS renders, AGENTS.md/CLAUDE.md, and test/skills.sh enforce design-first chapters.craft ordering and parallel specialist grader fan-out.",
         "prove_by": [
           "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills",
-          "cmp -s AGENTS.md CLAUDE.md",
-          "bash test/skills.sh",
+          "cmp -s AGENTS.md CLAUDE.md", "bash test/skills.sh",
           "make check-full"
         ],
         "done_when": "check-skills, cmp AGENTS.md CLAUDE.md, test/skills.sh (with new craft & grade.roles assertions across all rendered harness targets), and make check-full pass 100%.",
