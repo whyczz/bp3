@@ -1,0 +1,162 @@
+{
+  "version": 1,
+  "quest": "2026-11-14-bp3-workflows-v2",
+  "status": "landed",
+  "date": "2026-11-14",
+  "title": "bp3-workflows-v2: one workflow per state transition",
+  "tldr": "TL;DR The fat bootstrap workflow splits into step functions: `induct-exp` builds only, a new `induct-grade` judges only, the `induct` conductor owns the loop, and every step Runs from a prepared worktree desk. Promoted from the workflows-v2 icebox entry (promoted with this quest and deleted at promotion, per owner rule 2026-11-15; preserved in git history); promotion per the `quest` skill — transcription, not adoption. Depends on [bp3-worktrees](../2026-11-14-bp3-worktrees/QUEST.md) for the desk verbs.",
+  "goal_type": "default",
+  "bump": "none",
+  "home_repo": "bp3",
+  "chapters": {
+    "shape": {
+      "legacy_markdown": "---\nstatus: landed\nhome_repo: bp3\ndate: 2026-11-14\n---\n\n# bp3-workflows-v2: one workflow per state transition\n\nTL;DR\nThe fat bootstrap workflow splits into step functions:\n`induct-exp` builds only, a new `induct-grade` judges\nonly, the `induct` conductor owns the loop, and every step\nRuns from a prepared worktree desk. Promoted from\nthe workflows-v2 icebox entry (promoted with this quest and deleted at promotion, per owner rule 2026-11-15; preserved in git history);\npromotion per the `quest` skill — transcription, not\nadoption. Depends on [bp3-worktrees](../2026-11-14-bp3-worktrees/QUEST.md)\nfor the desk verbs.\n\nELI5\nOne worker used to build the thing, grade it, and stamp\nit, all in one long shift. Now the builder builds, a\nseparate judge grades against the checklist, the foreman\ndecides what's next, and everybody works at their own\ndesk so nobody's papers blow into anyone else's pile.\n\n## Terms\n\n| Term | One line |\n|---|---|\n| Step function | a workflow that reads state once, does exactly one stage, returns; owns nothing between invocations |\n| Conductor | the `induct` skill in the main session: loops `bp3 q r` → dispatch step → re-read |\n| Grade | judge-only verdict work on a bound commit: evidence audit, review, check; never edits |\n| Evidence audit | one row per acceptance case with its observed artifact or `missing`; missing required evidence = not pass |\n| Grade return | what `induct-grade` hands the conductor (owner, Round 1): the outcome word **plus the evidence matrix** — `{case, evidence, verdict}` per case, acceptance and adherence rows alike — in the workflow return and in the grade Run's `notes.md`. The conductor quotes it verbatim; nothing is re-judged downstream |\n| Step inputs | every step workflow takes `{quest, exp, ts, harness, model}` from the conductor; `induct-grade` additionally takes `commit` (owner, Round 2): the conductor reads state and hands over exactly the commit to judge. Staleness stays the FSM's problem (`E_COMMIT_MISMATCH`), not the grade's |\n| Matrix row | `{case, evidence: {kind: file\\|command\\|ledger\\|grep, ref, quote}, verdict: pass\\|fail\\|missing}` (owner, Round 3). `missing` is first-class: a row without typed evidence cannot be `pass`, and a free-string evidence field is not a row |\n| Grade replay | re-dispatching `induct-grade` on the same commit is always safe (owner, Round 4): the audit is read-only, re-cast verdicts bind the same commit, and the FSM absorbing or refusing them is information either way. No conductor-side attempt bookkeeping |\n| Matrix rows, two families | the matrix carries **acceptance rows** (the exp's cases) and **adherence rows** (owner, Round 4): did the build Run follow the workflow contract — edge called by the child directly, env preset on the first command, clean commit, tape + notes present, no hand-edited state, worktree exited — or did it skip, substitute, or stay silent? Adherence is not a separate audit layer; it is rows, with the same typed evidence and `pass\\|fail\\|missing` verdicts |\n| Edge guard | the adherence checker inside `bp3 q u` itself (owner, Rounds 5+8, simplified): before applying an edge for a Run, the binary verifies that Run's adherence rows (run folder + tape present, worktree state sane, evidence the verdict binds to) and refuses with the failing rows when incomplete. Two placements only: the guard makes cheating fail at the state move; the grade re-derives the same rows and makes everything visible in the matrix. A `Stop` hook placement was considered and dropped entirely (owner, 2026-11-15) — guards live in `bp3 q u` plus grade reporting, nowhere else |\n| `E_ADHERENCE` | the edge guard's refusal code (owner, Round 6): one family code for \"the workflow did not follow its contract,\" failing rows in `facts`, guidance naming the first fix. Per-row codes (`E_DIRTY_TREE`, …) still exist underneath; `E_ADHERENCE` is what a conductor greps for |\n| Desk | a prepared worktree (`bp3 worktree`, bp3-worktrees quest) |\n| `exp_fin` | an exp has landed (its `land` edge taken, state `landed`); the exp-level finish line, named in reports |\n| `goal_fin` | the quest is done and merging back to master (promotion); the quest-level finish line, and the only owner-gated one |\n\n## Demos\n\n### Observed — the monolith (MVP, 2026-11-13/14)\n\n```text\ninduct-exp one invocation: author 66 tool calls -> review -> check -> land\nusage_recorded per Run (exp-7 c2): 6.85M / 1.58M / 537K / 426K input tokens\ngrade cannot rerun without re-entering the implementation workflow\n```\n\n### Observed — the pieces already exist (2026-11-14)\n\nWorktree verbs, live in this repo (DEMO-show run):\n\n```text\n$ ./bin/bp3 worktree prepare <q> <e> --run DEMO-show\n{\"ok\":true,\"path\":\".bp3/worktrees/<q>/<e>/DEMO-show\",\"ref\":\"bp3/exp/<q>/<e>\", ...}\n$ (stray edit) ./bin/bp3 worktree release --run DEMO-show\n{\"ok\":false,\"error\":{\"code\":\"E_DIRTY_TREE\",\"facts\":{\"changed_count\":1},\n \"guidance\":\"Worktree is dirty; commit the work or remove with --force.\"}}\n$ (edit reverted) release -> {\"ok\":true,\"released\":true}; list -> []\n```\n\nHook facts, live (exp-7 of the MVP quest): ledgers carry\n`run_started` / `usage_recorded` / `run_settled` written\nby `bp3 q hooks` — the adherence checker's raw material\nalready flows.\n\n### Design traces — v2 (nothing here has run yet)\n\n**Grade with a typed matrix:**\n\n```text\nbp3 q r -> submitted (commit abc1234)\ninduct-grade {quest, exp, ts, harness, model, commit: abc1234}\n  audit child -> matrix:\n    {case:\"acceptance: dirty desk refuses release\", verdict:\"pass\",\n     evidence:{kind:\"command\", ref:\"test/worktree.sh\", quote:\"worktree tests: ok\"}}\n    {case:\"adherence: submit edge called by the child\", verdict:\"pass\",\n     evidence:{kind:\"ledger\", ref:\"submit line\", quote:\"run_id matches, muse-code\"}}\n    {case:\"adherence: worktree exited at settle\", verdict:\"missing\",\n     evidence:{kind:\"command\", ref:\"bp3 worktree list\", quote:\"1 still open\"}}\n  reviewer || checker (parallel, worktrees detached at abc1234)\n-> needs_fix (missing row named) — conductor quotes the matrix verbatim\n```\n\n**The cheat, caught mechanically:**\n\n```text\nchild returns a verdict JSON but never calls bp3 q u\n  -> conductor re-reads state: nothing moved; the Run is wasted, never believed\nchild calls bp3 q u submit with no tape / dirty worktree\n  -> {\"ok\":false,\"error\":{\"code\":\"E_ADHERENCE\", facts:{rows:[...]}, guidance:\"...\"}}\n```\n\n**Grade replay:** conductor re-dispatches `induct-grade`\non the same commit after a killed checker — audit\nre-runs read-only, verdicts re-cast against the same\ncommit, same matrix out. No attempt bookkeeping.\n\n## Goal and why\n\nThe monolith worked — it dogfooded a quest to landed —\nbut it concentrates trust: one driver builds and judges,\nits JS re-derives the FSM that `bp3 q` already owns, and\na grade cannot be rerun against the same commit without\nre-entering the whole machine. Exp 4/6 showed where that\nleads: motion mistaken for proof. Splitting by state\ntransition makes each piece small, separately rerunnable,\nand honest about what it cannot prove.\n\n## Success picture\n\nA quest driven end to end by the conductor with the split\nworkflows: build Runs and grade Runs as distinct ledger\ncitizens, a grade rerun on an unchanged commit producing\nthe same verdict without touching implementation, graders\nin detached desks, and the monolith deleted.\n\n**Landed 2026-11-15 (owner gate) — `goal_fin`.** All five exps reached `exp_fin` and landed\nthrough `bp3 q` (exp-1 `b415f4a3`, exp-2 `546a4b3f` c3,\nexp-3 `e5e09bea` c3, exp-4 `caf880e1`, owner-ruled\nfollow-up exp-5 `4460ea7c` c2); rollup `landed`, inbox\nempty, `bp3 worktree list` empty, `make check` green.\nThe live drive and token comparison rode the toy quest\n`2026-11-15-toy-conductor-drive` (also landed).\n\n## Scope\n\n| In | Out |\n|---|---|\n| `induct-grade` workflow (new), `induct-exp` slimmed to build-only, `induct` conductor loop | quest-level E2E (stays in the landing pass) |\n| desk adoption in every step (via bp3-worktrees) | changing `bp3 q` or the FSM |\n| skill changes as their own exp (Exp 3, per /quest step 6.6) | folding skill text into the workflow-code exps |\n\n## Human touchpoints\n\nQuest approval (this file); blocked-exps inbox as today;\nlanding gate. Grade verdicts remain child-cast edges\nbound to exact commits, as today.\n\n## Exps\n\n### Exp 1 — [induct-grade](experiments/exp-1-induct-grade/NODE.md)\nNew judge-only workflow: evidence audit, then review +\ncheck in parallel on the bound commit. Depends on: none\n(consumes today's `submitted` state). Lane: standard.\n\n### Exp 2 — [induct-exp slimmed](experiments/exp-2-induct-exp-slim/NODE.md)\n`induct-exp` keeps only author + submit; grading stages\ndeleted; conductor dispatches by state instead.\nDepends on: Exp 1 (grade must exist before the monolith\nstops grading). Lane: standard.\n\n### Exp 3 — [Conductor](experiments/exp-3-conductor/NODE.md)\nSkill-change exp: `induct` SKILL.md rewritten as the\nstate loop over step functions (build / grade / land /\ninbox). Includes the QoL alias (owner, Round 2):\n`induct-goal`, a second name meaning exactly `/induct`\n— one canonical skill body, the alias a thin pointer,\nnever a forked copy that can drift. Depends on:\nExp 1 + 2. Lane: standard.\n\n### Exp 4 — [Desks](experiments/exp-4-desks/NODE.md)\nEvery step Runs from a prepared `bp3 worktree` desk\n(author on branch, graders detached). Depends on: Exp 2\n+ bp3-worktrees Exp 1. Lane: standard.\n\n## Scorecard\n\n| Field | Value |\n|---|---|\n| Wall time / context tokens | measured 2026-11-15 on the same toy (one hello file, toy quest `2026-11-15-toy-conductor-drive`): step dispatches (`exp-1-hello`: induct-exp + induct-grade + quest-land, separate workflows) 12,523,838 input / 108,592 output tokens, 17 LLM calls, 4 registered Runs vs monolith (`exp-2-hello-monolith`, monolith recovered from `31f82b2`, one workflow) 16,417,835 input / 157,726 output, 33 calls, 4 Runs — the split is cheaper on this toy even before caching effects; per-Run `usage_recorded` sums from `.git/bp3-run-registry.json` |\n| Exp 2 file-weight proxy (2026-11-15) | monolith `induct-exp.js` 296 lines / 12349 B at `b415f4a` -> slim `induct-exp.js` 213 lines / 8039 B plus `quest-land.js` 197 lines / 7320 B; the build step alone sheds ~35% of its bytes. The live `usage_recorded` per-Run token comparison on a re-driven toy exp is NOT gated by Exp 2 — explicitly deferred to Exp 3 (cycle-2 amendment after cycle-1 review); the proxy above is all Exp 2 records. |\n| Human-active minutes | approval + inbox + landing |\n\n## Risks and red chair\n\n| Attack | What it changed |\n|---|---|\n| Split is ceremony: same children, more files | grade gets a different contract (evidence audit, missing = not pass), not just a new folder; without that, this quest is pointless and should not start |\n| Conductor loop in a skill = prose FSM duplicating `bp3 q` | conductor only dispatches on state `bp3 q` reports; it decides nothing about legality |\n| More invocations, more overhead | measured in Scorecard against the monolith on the same toy exp; if overhead dominates, the split is revisited at Exp 2's gate |\n| Two workflows drift apart in run/tape conventions | run-id, env preset, and tape derivation stay shared and pinned by the same contract test family |\n\n## Open questions\n\n| # | Question | Owner |\n|---|---|---|\n| 1 | Land: mini-workflow, or single conductor-spawned child? | human, at Exp 2 |\n| 2 | ~~Grade on a different model~~ — not this quest (owner, 2026-11-15): TODO frozen in [grade-model-routing icebox](../../icebox/2026-11-15-grade-model-routing.md) | icebox |\n"
+    }
+  },
+  "nodes": [
+    {
+      "id": "node-1-induct-grade",
+      "node": "node-1-induct-grade",
+      "title": "node-1-induct-grade",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Historical node record without NODE.md.",
+      "output": "Historical node record.",
+      "acceptance": {
+        "objective": "Historical node node-1-induct-grade",
+        "prove_by": [ "Historical node migrated without NODE.md." ],
+        "done_when": "Historical node.",
+        "trace": []
+      }
+    },
+    {
+      "id": "node-2-induct-exp-slim",
+      "node": "node-2-induct-exp-slim",
+      "title": "node-2-induct-exp-slim",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Historical node record without NODE.md.",
+      "output": "Historical node record.",
+      "acceptance": {
+        "objective": "Historical node node-2-induct-exp-slim",
+        "prove_by": [ "Historical node migrated without NODE.md." ],
+        "done_when": "Historical node.",
+        "trace": []
+      }
+    },
+    {
+      "id": "node-3-conductor",
+      "node": "node-3-conductor",
+      "title": "node-3-conductor",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Historical node record without NODE.md.",
+      "output": "Historical node record.",
+      "acceptance": {
+        "objective": "Historical node node-3-conductor",
+        "prove_by": [ "Historical node migrated without NODE.md." ],
+        "done_when": "Historical node.",
+        "trace": []
+      }
+    },
+    {
+      "id": "node-4-desks",
+      "node": "node-4-desks",
+      "title": "node-4-desks",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Historical node record without NODE.md.",
+      "output": "Historical node record.",
+      "acceptance": {
+        "objective": "Historical node node-4-desks",
+        "prove_by": [ "Historical node migrated without NODE.md." ],
+        "done_when": "Historical node.",
+        "trace": []
+      }
+    },
+    {
+      "id": "node-5-grade-matrix-fix",
+      "node": "node-5-grade-matrix-fix",
+      "title": "node-5-grade-matrix-fix",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Historical node record without NODE.md.",
+      "output": "Historical node record.",
+      "acceptance": {
+        "objective": "Historical node node-5-grade-matrix-fix",
+        "prove_by": [ "Historical node migrated without NODE.md." ],
+        "done_when": "Historical node.",
+        "trace": []
+      }
+    },
+    {
+      "id": "node-6-cycle-autonomy",
+      "node": "node-6-cycle-autonomy",
+      "title": "node-6-cycle-autonomy",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Historical node record without NODE.md.",
+      "output": "Historical node record.",
+      "acceptance": {
+        "objective": "Historical node node-6-cycle-autonomy",
+        "prove_by": [ "Historical node migrated without NODE.md." ],
+        "done_when": "Historical node.",
+        "trace": []
+      }
+    },
+    {
+      "id": "node-7-landing-vocabulary",
+      "node": "node-7-landing-vocabulary",
+      "title": "node-7-landing-vocabulary",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Historical node record without NODE.md.",
+      "output": "Historical node record.",
+      "acceptance": {
+        "objective": "Historical node node-7-landing-vocabulary",
+        "prove_by": [ "Historical node migrated without NODE.md." ],
+        "done_when": "Historical node.",
+        "trace": []
+      }
+    },
+    {
+      "id": "node-8-induct-solo",
+      "node": "node-8-induct-solo",
+      "title": "node-8-induct-solo",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Historical node record without NODE.md.",
+      "output": "Historical node record.",
+      "acceptance": {
+        "objective": "Historical node node-8-induct-solo",
+        "prove_by": [ "Historical node migrated without NODE.md." ],
+        "done_when": "Historical node.",
+        "trace": []
+      }
+    },
+    {
+      "id": "node-9-parallel-quests",
+      "node": "node-9-parallel-quests",
+      "title": "node-9-parallel-quests",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Historical node record without NODE.md.",
+      "output": "Historical node record.",
+      "acceptance": {
+        "objective": "Historical node node-9-parallel-quests",
+        "prove_by": [ "Historical node migrated without NODE.md." ],
+        "done_when": "Historical node.",
+        "trace": []
+      }
+    }
+  ]
+}
