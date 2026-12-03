@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "repo": "esc3",
+  "path": "/Users/whycz/m/esc3",
+  "branch": "master",
+  "pre_commit": "6fdec81c66cca9cc0a384ee9aea0e9aff1ff4cf1",
+  "post_commit": "f7b2399155b481bac78984029845893baa3d8157",
+  "backpack_migrated": true,
+  "counts": {
+    "quests_converted": 0,
+    "quests_merged": 2,
+    "quests_unchanged": 0,
+    "logs_converted": 0,
+    "feedbacks_converted": 0,
+    "quest_iceboxes_converted": 1,
+    "icebox_entries_converted": 8,
+    "root_context_converted": 0,
+    "files_written": 11,
+    "files_deleted": 20
+  },
+  "verified": {
+    "legacy_quest_md": 0,
+    "legacy_icebox_md": 0,
+    "backpack_json_present": true,
+    "bp3_config_ok": true,
+    "bp3_q_r_ok": true,
+    "idempotent_second_run": true
+  }
+}
