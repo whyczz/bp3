@@ -1,0 +1,278 @@
+{
+  "version": 1,
+  "quest": "2026-12-02-retire-legacy-md-and-convert-to-json",
+  "status": "proposed",
+  "date": "2026-12-02",
+  "title": "Convert All Legacy .md Operational Files to JSON and Retire Dual-Format Fallbacks",
+  "tldr": "Build a reusable lossless OCaml converter (scripts/migrate-md-to-json), convert all 55 historical bp3 quests and 17 icebox .md entries to JSON with zero lost prose, rip out all ~90 legacy markdown fallback paths across src/ and scripts/, strip legacy compatibility prose from skills and AGENTS.md/CLAUDE.md, and gate global release behind a human-actor checkpoint until predictor's live induct lands and migrates.",
+  "bump": "minor",
+  "blast_radius": {
+    "surfaces": [
+      "docs/quests/*/quest.json (replaces QUEST.md/NODE.md/LOG.md/FEEDBACK.md/ICEBOX.md)",
+      "docs/icebox/*.json (replaces docs/icebox/*.md)",
+      "bp3 q, bp3 map, bp3 warden, bp3 release, bp3 config, scripts/agy-statusline, scripts/check-bump, scripts/check-constraints"
+    ],
+    "backwards_compat": "Intentional alpha breaking cutover: drops all legacy .md runtime fallbacks; ships reusable scripts/migrate-md-to-json for host repos (predictor, esc3) gated behind human-actor node-gate-1-host-repos-migrated-before-release.",
+    "rollback": "Revert quest release commit on master (or re-install v0.23.0 from git tag v0.23.0 via make install); git history retains every pre-conversion .md file verbatim."
+  },
+  "chapters": {
+    "shape": {
+      "problem": "v0.23.0 shipped JSON books (context.json, quest.json, log.json, feedback.json, docs/icebox/*.json), but bp3 still carries 51 QUEST.md, 224 NODE.md, 14 LOG.md, 22 FEEDBACK.md, 12 ICEBOX.md, 17 docs/icebox/*.md files, and ~90 dual-format markdown fallback branches across 23 files in src/ and scripts/.",
+      "goal": "Make bp3 strictly JSON-only (single codepath, zero markdown frontmatter/heading parsers) while preserving 100% of historical prose losslessly in JSON and giving downstream host repos (predictor, esc3) a reusable converter before cutting the breaking alpha release.",
+      "demo": [
+        "$ ./scripts/migrate-md-to-json /Users/whycz/m/bp3 --dry-run  # prints exact counts (55 quests, 17 icebox entries), zero writes",
+        "$ ./scripts/migrate-md-to-json /Users/whycz/m/bp3 --delete-md  # losslessly converts all .md -> .json and deletes legacy .md files",
+        "$ ./scripts/migrate-md-to-json /Users/whycz/m/predictor --delete-md  # reusable one-shot migration for host repos after live induct finishes",
+        "$ make check-full  # 100% JSON-only engine and test suites pass green with zero QUEST.md/NODE.md/GRADING.md fallbacks"
+      ]
+    },
+    "scope": {
+      "in": [
+        "Reusable lossless OCaml converter (src/quest/migrate_md.ml + scripts/migrate-md-to-json) supporting --dry-run, --delete-md, and --include-root for bp3 and host repos (predictor, esc3)",
+        "Lossless conversion of all 55 bp3 quest folders (QUEST.md, NODE.md, LOG.md, FEEDBACK.md, ICEBOX.md -> quest.json, log.json, feedback.json, icebox.json) and 17 docs/icebox/*.md -> docs/icebox/*.json",
+        "Deletion of all ~90 legacy markdown fallback paths across src/quest/, src/map/, src/warden/, scripts/, and migration of test fixtures to JSON-only",
+        "Dedicated skill/docs pass stripping legacy .md read-only compatibility prose from skills/*/SKILL.md, local DEV_SKILLS renders, AGENTS.md/CLAUDE.md, docs/icebox/README.md, and test/skills.sh",
+        "Irreducible human-actor gate blocking global release/install until predictor's live induct finishes and predictor + esc3 migrate"
+      ],
+      "out": [
+        "Converting harness-owned markdown files (AGENTS.md, CLAUDE.md, skills/*/SKILL.md, readme.md, RELEASING.md, docs/icebox/README.md) or research/design docs (docs/dossiers/, docs/designs/, research_notes/)",
+        "Mutating predictor or esc3 checkouts directly inside this bp3 quest (cross-repo edits happen after predictor's live induct lands using scripts/migrate-md-to-json)",
+        "Rewriting historical git commits or historical metrics.jsonl samples from pre-v0.23.0 commits",
+        "Adding any new top-level CLI door under bin/bp3"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "scripts/migrate-md-to-json <repo-root> [--dry-run] [--delete-md] [--include-root]",
+        "Existing docs/quests/<q>/{QUEST.md,nodes/<n>/NODE.md,LOG.md,FEEDBACK.md,ICEBOX.md}, docs/icebox/*.md, and optional legacy root governance files"
+      ],
+      "outputs": [
+        "Lossless schema-v1 quest.json (preserving chapters.shape.legacy_markdown and node.legacy_markdown), log.json, feedback.json, icebox.json, docs/icebox/*.json",
+        "Pure JSON-only bp3 binary and scripts with zero legacy .md frontmatter/heading fallback branches"
+      ],
+      "invariants": [
+        "Converter is idempotent: running twice produces byte-identical JSON",
+        "Every converted JSON file parses with jq empty and preserves original markdown prose inside legacy_markdown fields",
+        "Zero new languages, libraries, or top-level CLI surfaces outside context.json#chapters.rules",
+        "predictor's live induct stays untouched until human-actor gate node-gate-1-host-repos-migrated-before-release is approved"
+      ]
+    },
+    "design": {
+      "architecture": "Pure OCaml markdown-to-JSON converter (src/quest/migrate_md.ml) reusing Quest_spec + Yojson, wrapped by scripts/migrate-md-to-json (Bash), followed by in-repo data conversion (convert.1), dual-format engine/script deletion (diet.1), dedicated skill/doc cleanup (skills.1), and a human-actor release gate (gate.1).",
+      "alternatives_considered": [
+        {
+          "option": "Keep dual .md + .json read-only fallbacks indefinitely",
+          "why_rejected": "bp3 is in alpha (Wright Brothers phase); carrying 90 fallback sites across 23 files doubles parser/test surface and invites drift."
+        },
+        {
+          "option": "Write the one-shot converter in Python",
+          "why_rejected": "Violates context.json#chapters.rules (stack is OCaml + Bash + Zsh only); pure OCaml reuses Quest_spec/Yojson and gets OUnit2/QCheck2 tests."
+        },
+        {
+          "option": "Lean metadata-only conversion relying solely on git history for old prose",
+          "why_rejected": "Owner chose lossless JSON conversion so historical QUEST.md/NODE.md/LOG.md/FEEDBACK.md prose stays inspectable directly in JSON without git archaeology."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Hybrid quest folder with both quest.json and QUEST.md (9 quests in bp3)",
+          "mitigation": "node-migrate-1 merges missing status/date/legacy_markdown into existing quest.json without overwriting existing JSON fields, proven by unit + idempotency tests."
+        },
+        {
+          "scenario": "Global release of JSON-only bp3 while predictor is mid-induct on legacy QUEST.md",
+          "mitigation": "node-gate-1-host-repos-migrated-before-release (kind=human-actor) blocks release until predictor's live induct lands and predictor + esc3 migrate."
+        },
+        {
+          "scenario": "Pre-v0.23.0 historical commits lack quest.json/context.json",
+          "mitigation": "Historical metrics.jsonl is already written on state branches; re-scraping ancient commits is explicitly out of scope in alpha."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "id": "D-1",
+        "date": "2026-12-02",
+        "owner": "owner",
+        "topic": "quest scope vs predictor live induct",
+        "before": "Two separate quests (convert now, retire fallbacks later)",
+        "after": "Single quest converting bp3 and ripping out .md fallbacks immediately, while holding off global promote/install until predictor's live induct finishes and runs scripts/migrate-md-to-json."
+      },
+      {
+        "id": "D-2",
+        "date": "2026-12-02",
+        "owner": "owner",
+        "topic": "conversion fidelity",
+        "before": "Metadata-only extraction vs lossless preservation",
+        "after": "Lossless JSON conversion: extract structured schema-v1 fields AND preserve original markdown prose sections inside JSON legacy_markdown fields."
+      }
+    ],
+    "red_chair": {
+      "constraints_pass": "Zero new languages (OCaml + Bash only), zero new libraries (yojson + unix already signed), zero new top-level bin/bp3 CLI surfaces (scripts/migrate-md-to-json is a standalone repo migration script).",
+      "common_sense_pass": "Standard schema cutover pattern: ship an idempotent converter first, migrate repo data in its own reviewable commit, then delete legacy codepaths and update tests/skills in subsequent isolated commits.",
+      "findings": [
+        {
+          "id": "RC-1",
+          "rule_id": "host-repo-breakage",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Deleting legacy .md fallbacks from bp3 and releasing to ~/.local/bin/bp3 while predictor has a live induct running on legacy QUEST.md will break predictor mid-run.",
+          "evidence": "Owner report (2026-12-02) + bp3 repo list showing predictor and esc3.",
+          "disposition": "followup_node",
+          "resolution": "node-gate-1-host-repos-migrated-before-release"
+        },
+        {
+          "id": "RC-2",
+          "rule_id": "hybrid-quest-clobber",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "9 quests in bp3 already have both quest.json and QUEST.md; a naive overwrite converter would destroy hand-authored chapters in quest.json.",
+          "evidence": "docs/quests/ inventory: 55 quests, 51 QUEST.md, 9 quest.json.",
+          "disposition": "settled",
+          "resolution": "node-migrate-1-lossless-md-to-json-converter merges missing fields/legacy_markdown into existing quest.json without overwriting existing JSON fields, proven by unit + idempotency tests."
+        },
+        {
+          "id": "RC-3",
+          "rule_id": "skill-node-isolation",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Mixing skill prose deletions into diet.1 violates quest step 6.6 (skill changes must ride as their own node).",
+          "evidence": "skills/quest/SKILL.md step 6.6 + bp3 q check skill isolation check.",
+          "disposition": "settled",
+          "resolution": "Isolated all skill, local DEV_SKILLS, AGENTS.md/CLAUDE.md, and test/skills.sh updates into dedicated node-skills-1-strip-legacy-md-from-skills-and-docs."
+        }
+      ],
+      "open_questions": []
+    }
+  },
+  "nodes": [
+    {
+      "id": "node-migrate-1-lossless-md-to-json-converter",
+      "node": "migrate.1",
+      "title": "lossless-md-to-json-converter",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [],
+      "intent": "Build a reusable, idempotent, lossless OCaml markdown-to-JSON converter (src/quest/migrate_md.ml + dune executable + thin Bash entrypoint scripts/migrate-md-to-json <repo-root> [--dry-run] [--delete-md] [--include-root]) that converts QUEST.md + nodes/*/NODE.md -> quest.json (merging non-destructively when quest.json already exists), LOG.md -> log.json, FEEDBACK.md -> feedback.json, ICEBOX.md -> icebox.json, docs/icebox/*.md -> docs/icebox/*.json, and optional legacy root governance files -> context.json while preserving full legacy prose in legacy_markdown fields.",
+      "output": "src/quest/migrate_md.ml, src/quest/dune, scripts/migrate-md-to-json, test/unit/test_migrate_md.ml, test/unit/dune, test/migrate-md.sh, test/suites.tsv",
+      "acceptance": {
+        "objective": "Ship a reusable lossless OCaml converter executable + Bash wrapper that converts any bp3 repo's legacy .md quest/icebox/governance files to valid JSON idempotently with zero prose loss.",
+        "prove_by": [
+          "make check (test_migrate_md.ml unit + QCheck2 laws covering frontmatter parsing, NODE.md acceptance extraction, hybrid quest.json non-destructive merge, LOG/FEEDBACK/ICEBOX/icebox/*.md conversion, and double-run byte-identity)",
+          "bash test/migrate-md.sh (--dry-run makes zero writes; --delete-md converts legacy QUEST.md/NODE.md/LOG.md/FEEDBACK.md/ICEBOX.md/docs/icebox/*.md + --include-root CONSTRAINTS.md/GRADING.md/CONTEXT.md/docs/concepts.json cleanly, passes jq validation, and preserves legacy_markdown verbatim)"
+        ],
+        "done_when": "make check and bash test/migrate-md.sh pass green with zero new top-level bin/bp3 CLI surfaces and idempotent output on repeated runs.",
+        "trace": [
+          "$ ./scripts/migrate-md-to-json /tmp/sample-repo --dry-run  # reports planned conversions, modifies 0 files",
+          "$ ./scripts/migrate-md-to-json /tmp/sample-repo --delete-md  # writes valid JSON with legacy_markdown preserved, removes converted .md files",
+          "$ ./scripts/migrate-md-to-json /tmp/sample-repo --delete-md  # second run is a byte-identical no-op"
+        ]
+      }
+    },
+    {
+      "id": "node-convert-1-convert-bp3-docs-to-json",
+      "node": "convert.1",
+      "title": "convert-bp3-docs-to-json",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-migrate-1-lossless-md-to-json-converter"
+      ],
+      "intent": "Run scripts/migrate-md-to-json . --delete-md across bp3 itself to losslessly convert all 55 quest folders (51 QUEST.md, 224 NODE.md, 14 LOG.md, 22 FEEDBACK.md, 12 ICEBOX.md -> quest.json, log.json, feedback.json, icebox.json) and all 17 docs/icebox/*.md entries (-> docs/icebox/*.json), delete the converted .md files (keeping docs/icebox/README.md and all non-bp3 docs untouched), and verify every quest and icebox JSON file parses cleanly and passes bp3 q r, bp3 warden, scripts/check-bump, and make check-full.",
+      "output": "docs/quests/**, docs/icebox/**",
+      "acceptance": {
+        "objective": "Zero legacy QUEST.md, NODE.md, LOG.md, FEEDBACK.md, ICEBOX.md, or docs/icebox/*.md (other than README.md) remain in bp3, and every converted JSON file is valid, lossless, and passes all live bp3 checks.",
+        "prove_by": [
+          "find docs/quests -name QUEST.md -o -name NODE.md -o -name LOG.md -o -name FEEDBACK.md -o -name ICEBOX.md | wc -l  # == 0",
+          "find docs/icebox -name '*.md' ! -name README.md | wc -l  # == 0",
+          "jq empty docs/quests/*/quest.json docs/icebox/*.json",
+          "make check-full"
+        ],
+        "done_when": "All 55 bp3 quests and 17 icebox entries live solely as valid JSON with legacy_markdown preserved and make check-full passes 100%.",
+        "trace": [
+          "$ ./scripts/migrate-md-to-json . --delete-md  # converts 55 quests + 17 icebox entries",
+          "$ ./bin/bp3 q r | jq '.ok'  # -> true",
+          "$ ./bin/bp3 warden --all --no-sessions | jq '.ok'  # -> true",
+          "$ make check-full  # -> 100% green"
+        ]
+      }
+    },
+    {
+      "id": "node-diet-1-drop-legacy-md-engine-fallbacks",
+      "node": "diet.1",
+      "title": "drop-legacy-md-engine-fallbacks",
+      "kind": "code",
+      "lane": "high-blast-radius",
+      "depends_on": [
+        "node-convert-1-convert-bp3-docs-to-json"
+      ],
+      "intent": "Delete all ~90 legacy markdown fallback paths across src/quest/*.ml (layout, quest_spec, store, brief, concepts, config, release, release_io, hooks, desk management, main), src/map/{quest_map_io,map_release_io}.ml, src/warden/{warden,warden_io}.ml, scripts/{agy-statusline,check-bump,check-constraints,check-concepts}, Makefile, and completions so bp3 operates strictly JSON-only (quest.json, log.json, feedback.json, quest.red-ink.json, quest.2b-reviewed.json, context.json, docs/icebox/*.json), remove --scaffold markdown generation, and migrate all unit and shell test fixtures to JSON-only.",
+      "output": "src/quest/*.ml, src/map/*.ml, src/warden/*.ml, scripts/agy-statusline, scripts/check-bump, scripts/check-constraints, scripts/check-concepts, Makefile, completions/{_bp3,bp3.bash}, test/unit/*.ml, test/*.sh",
+      "acceptance": {
+        "objective": "bp3 has a single strictly JSON-only codepath across OCaml engines, scripts, and tests with zero legacy QUEST.md, NODE.md, LOG.md, FEEDBACK.md, GRADING.md, CONSTRAINTS.md, CONTEXT.md, or docs/concepts.json runtime fallback branches (outside migrate_md.ml).",
+        "prove_by": [
+          "grep -rn 'QUEST\\.md\\|NODE\\.md\\|LOG\\.md\\|FEEDBACK\\.md\\|GRADING\\.md\\|CONSTRAINTS\\.md\\|CONTEXT\\.md\\|docs/concepts\\.json' src/ scripts/ | grep -v 'migrate_md\\|migrate-md-to-json\\|migrate-graph-rename\\|check-retired-terms'  # == 0 runtime fallback hits",
+          "make check-full"
+        ],
+        "done_when": "Zero legacy markdown fallback branches remain outside migration/lint history scripts, and make check-full passes 100% on pure JSON fixtures.",
+        "trace": [
+          "$ ./bin/bp3 q c demo --file docs/quests/demo/quest.json  # JSON-only init succeeds (--scaffold removed)",
+          "$ ./scripts/agy-statusline  # zero grep fallback, pure quest.json scan",
+          "$ ./scripts/check-constraints  # validates context.json only (exits 2 if missing)",
+          "$ make check-full  # -> 100% green"
+        ]
+      }
+    },
+    {
+      "id": "node-skills-1-strip-legacy-md-from-skills-and-docs",
+      "node": "skills.1",
+      "title": "strip-legacy-md-from-skills-and-docs",
+      "kind": "code",
+      "lane": "standard",
+      "depends_on": [
+        "node-diet-1-drop-legacy-md-engine-fallbacks"
+      ],
+      "intent": "Strip all legacy .md read-only compatibility prose and --scaffold references from skills/{quest,red-ink,warden,using-bp3,icebox,map,induct-quest,induct-quest-yolo,induct-map,induct-map-yolo}/SKILL.md, re-render .{agents,claude,pi}/skills/using-bp3/SKILL.md, update AGENTS.md and CLAUDE.md (byte-identical) plus docs/icebox/README.md for strictly JSON-only books, and update test/skills.sh to enforce zero legacy markdown compatibility clutter.",
+      "output": "skills/*/SKILL.md, .{agents,claude,pi}/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, docs/icebox/README.md, test/skills.sh",
+      "acceptance": {
+        "objective": "All bp3 skills, local DEV_SKILLS renders, AGENTS.md/CLAUDE.md, and docs/icebox/README.md teach strictly JSON-only bp3 books with zero legacy .md fallback or --scaffold references.",
+        "prove_by": [
+          "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills",
+          "cmp -s AGENTS.md CLAUDE.md",
+          "bash test/skills.sh",
+          "make check-full"
+        ],
+        "done_when": "make check-full and test/skills.sh pass 100% with zero legacy .md compatibility prose or --scaffold drift across skills and docs.",
+        "trace": [
+          "$ ./scripts/check-skills skills .pi/skills .agents/skills .claude/skills  # -> skills check: ok",
+          "$ bash test/skills.sh  # -> all JSON-only skill contract assertions pass",
+          "$ make check-full  # -> 100% green"
+        ]
+      }
+    },
+    {
+      "id": "node-gate-1-host-repos-migrated-before-release",
+      "node": "gate.1",
+      "title": "host-repos-migrated-before-release",
+      "kind": "human-actor",
+      "lane": "micro",
+      "depends_on": [
+        "node-skills-1-strip-legacy-md-from-skills-and-docs"
+      ],
+      "intent": "Owner checkpoint before promoting and installing JSON-only bp3 globally to ~/.local/bin/bp3: confirm predictor's live induct has completed and run scripts/migrate-md-to-json on predictor and esc3 so no active host repo breaks when global bp3 drops legacy .md fallbacks.",
+      "output": "Owner approval via BP3_DECIDER=human bp3 q 2026-12-02-retire-legacy-md-and-convert-to-json n node-gate-1-host-repos-migrated-before-release e approve",
+      "acceptance": {
+        "objective": "Ensure predictor's live induct is finished and downstream host repos (predictor, esc3) are migrated to JSON before global release.",
+        "prove_by": [
+          "Owner confirms predictor's live induct finished and scripts/migrate-md-to-json ran on predictor and esc3",
+          "BP3_DECIDER=human ./bin/bp3 q 2026-12-02-retire-legacy-md-and-convert-to-json n node-gate-1-host-repos-migrated-before-release e approve --reason \"predictor & esc3 migrated\""
+        ],
+        "done_when": "node-gate-1-host-repos-migrated-before-release reaches landed via BP3_DECIDER=human.",
+        "trace": [
+          "$ ./scripts/migrate-md-to-json /Users/whycz/m/predictor --include-root --delete-md",
+          "$ ./scripts/migrate-md-to-json /Users/whycz/m/esc3 --include-root --delete-md",
+          "$ BP3_DECIDER=human ./bin/bp3 q 2026-12-02-retire-legacy-md-and-convert-to-json n node-gate-1-host-repos-migrated-before-release e approve --reason \"host repos migrated\""
+        ]
+      }
+    }
+  ]
+}
