@@ -35,7 +35,7 @@ cat > "$repo/CONSTRAINTS.md" <<'EOF'
 
 OCaml and Bash only for sample repo.
 
-| 2026-11-20 | owner | keep stack small | ocaml + bash |
+| 2026-11-20 | owner | keep stack small | stack: OCaml + Bash |
 EOF
 
 cat > "$repo/GRADING.md" <<'EOF'
@@ -229,5 +229,23 @@ jq -e '.repo == "sample" and .chapters.terms.terms[0].name == "widget" and (.cha
 # 3. Second run is a byte-identical no-op
 run2_out=$("$script" "$repo" --include-root --delete-md)
 printf '%s\n' "$run2_out" | jq -e '.ok == true and .counts.files_written == 0 and .counts.files_deleted == 0' >/dev/null
+
+# 4. Two-step --include-root (write) followed by --include-root --delete-md (clean legacy root)
+repo2="$tmp/two-step"
+mkdir -p "$repo2"
+cat > "$repo2/backpack.json" <<'EOF'
+{ "version": 1, "repo": "twostep", "lifecycle": "alpha" }
+EOF
+cat > "$repo2/CONSTRAINTS.md" <<'EOF'
+# Constraints
+Two-step root migration fixture.
+EOF
+step1_out=$("$script" "$repo2" --include-root)
+printf '%s\n' "$step1_out" | jq -e '.ok == true and .counts.root_context_converted == 1 and .counts.files_deleted == 0' >/dev/null
+test -f "$repo2/context.json"
+test -f "$repo2/CONSTRAINTS.md"
+step2_out=$("$script" "$repo2" --include-root --delete-md)
+printf '%s\n' "$step2_out" | jq -e '.ok == true and .counts.files_written == 0 and .counts.files_deleted == 1' >/dev/null
+test ! -e "$repo2/CONSTRAINTS.md"
 
 echo "migrate-md: PASS"

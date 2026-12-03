@@ -907,8 +907,8 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
            let existing = Option.bind (read_file_opt log_json_path) (fun s ->
              try Some (Yojson.Safe.from_string s) with _ -> None) in
            let doc = log_of_md ~quest:q ~raw_md:raw ~existing in
-           ignore (write_if_changed ~dry_run ~counts ~actions log_json_path doc);
-           counts.logs_converted <- counts.logs_converted + 1;
+           if write_if_changed ~dry_run ~counts ~actions log_json_path doc then
+             counts.logs_converted <- counts.logs_converted + 1;
            delete_if_flag ~dry_run ~delete_md ~counts ~actions log_md_path
        | None -> ());
       (* FEEDBACK.md -> feedback.json *)
@@ -919,8 +919,8 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
            let existing = Option.bind (read_file_opt fb_json_path) (fun s ->
              try Some (Yojson.Safe.from_string s) with _ -> None) in
            let doc = feedback_of_md ~quest:q ~raw_md:raw ~existing in
-           ignore (write_if_changed ~dry_run ~counts ~actions fb_json_path doc);
-           counts.feedbacks_converted <- counts.feedbacks_converted + 1;
+           if write_if_changed ~dry_run ~counts ~actions fb_json_path doc then
+             counts.feedbacks_converted <- counts.feedbacks_converted + 1;
            delete_if_flag ~dry_run ~delete_md ~counts ~actions fb_md_path
        | None -> ());
       (* ICEBOX.md -> icebox.json *)
@@ -931,8 +931,8 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
            let existing = Option.bind (read_file_opt ib_json_path) (fun s ->
              try Some (Yojson.Safe.from_string s) with _ -> None) in
            let doc = quest_icebox_of_md ~quest:q ~raw_md:raw ~existing in
-           ignore (write_if_changed ~dry_run ~counts ~actions ib_json_path doc);
-           counts.quest_iceboxes_converted <- counts.quest_iceboxes_converted + 1;
+           if write_if_changed ~dry_run ~counts ~actions ib_json_path doc then
+             counts.quest_iceboxes_converted <- counts.quest_iceboxes_converted + 1;
            delete_if_flag ~dry_run ~delete_md ~counts ~actions ib_md_path
        | None -> ())
     end) (sorted_entries quests_dir);
@@ -948,8 +948,8 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
           let existing = Option.bind (read_file_opt json_path) (fun s ->
             try Some (Yojson.Safe.from_string s) with _ -> None) in
           let doc = icebox_entry_of_md ~slug ~raw_md:raw ~existing in
-          ignore (write_if_changed ~dry_run ~counts ~actions json_path doc);
-          counts.icebox_entries_converted <- counts.icebox_entries_converted + 1;
+          if write_if_changed ~dry_run ~counts ~actions json_path doc then
+            counts.icebox_entries_converted <- counts.icebox_entries_converted + 1;
           delete_if_flag ~dry_run ~delete_md ~counts ~actions md_path
       | None -> ()
     end) (sorted_entries icebox_dir);
@@ -968,22 +968,37 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
         try Some (Yojson.Safe.from_string s) with _ -> None) in
     let has_any_legacy =
       constraints_md <> None || grading_md <> None || context_md <> None || concepts_json <> None in
-    if has_any_legacy && not (Sys.file_exists ctx_path) then begin
+    if has_any_legacy then begin
       let (repo, default_gate) =
         match Backpack.load_opt root with
         | Ok (Some bp) -> (bp.repo, Option.value ~default:"make check-full" bp.grade_gate)
         | _ -> (Filename.basename (try Unix.realpath root with _ -> root), "make check-full") in
-      match context_of_legacy_root ~repo ~default_gate ~today:(today_ymd ())
-              ~constraints_md ~grading_md ~context_md ~concepts_json with
-      | Error es ->
-          errors := (ctx_path ^ ": " ^ String.concat "; " es) :: !errors
-      | Ok doc ->
-          ignore (write_if_changed ~dry_run ~counts ~actions ctx_path doc);
-          counts.root_context_converted <- counts.root_context_converted + 1;
-          if constraints_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions constraints_path;
-          if grading_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions grading_path;
-          if context_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions context_md_path;
-          if concepts_json <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions concepts_path
+      if not (Sys.file_exists ctx_path) then begin
+        match context_of_legacy_root ~repo ~default_gate ~today:(today_ymd ())
+                ~constraints_md ~grading_md ~context_md ~concepts_json with
+        | Error es ->
+            errors := (ctx_path ^ ": " ^ String.concat "; " es) :: !errors
+        | Ok doc ->
+            if write_if_changed ~dry_run ~counts ~actions ctx_path doc then
+              counts.root_context_converted <- counts.root_context_converted + 1;
+            if constraints_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions constraints_path;
+            if grading_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions grading_path;
+            if context_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions context_md_path;
+            if concepts_json <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions concepts_path
+      end else if delete_md then begin
+        (* Two-step flow: context.json already exists; verify it before deleting legacy root files *)
+        match read_file_opt ctx_path with
+        | Some raw ->
+            (match Governance.parse_string ~expected_repo:repo raw with
+             | Ok _ ->
+                 if constraints_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions constraints_path;
+                 if grading_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions grading_path;
+                 if context_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions context_md_path;
+                 if concepts_json <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions concepts_path
+             | Error es ->
+                 errors := (ctx_path ^ ": existing context.json invalid, refusing delete: " ^ String.concat "; " es) :: !errors)
+        | None -> ()
+      end
     end
   end;
   let ok = !errors = [] in
