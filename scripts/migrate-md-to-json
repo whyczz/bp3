@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# migrate-md-to-json — reusable lossless converter from legacy bp3
+# markdown operational files (QUEST.md, NODE.md, LOG.md, FEEDBACK.md,
+# ICEBOX.md, docs/icebox/*.md, and optional root governance files) to
+# schema-v1 JSON books. Pure OCaml core in src/quest/migrate_md.ml.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+exe="$root/_build/default/src/quest/migrate_md_cli.exe"
+if [ ! -x "$exe" ] || [ "$root/src/quest/migrate_md.ml" -nt "$exe" ] || [ "$root/src/quest/migrate_md_cli.ml" -nt "$exe" ]; then
+  if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then
+    (cd "$root" && SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk dune build src/quest/migrate_md_cli.exe >&2)
+  else
+    (cd "$root" && dune build src/quest/migrate_md_cli.exe >&2)
+  fi
+fi
+exec "$exe" "$@"

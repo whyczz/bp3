@@ -3,7 +3,7 @@
 (library
  (name bp3_quest)
  (wrapped false)
- (modules :standard \ main run_suites)
+ (modules :standard \ main run_suites migrate_md_cli)
  (libraries yojson unix str))
 
 (executable
@@ -17,3 +17,10 @@
  (name run_suites)
  (modules run_suites)
  (libraries bp3_quest unix))
+
+; Reusable lossless .md -> .json converter; scripts/migrate-md-to-json
+; execs it. Its pure core is Migrate_md in bp3_quest.
+(executable
+ (name migrate_md_cli)
+ (modules migrate_md_cli)
+ (libraries bp3_quest yojson unix))
