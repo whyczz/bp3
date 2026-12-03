@@ -98,69 +98,68 @@ let check_no_dup_keys ~scope fields =
         else (Hashtbl.add seen k (); go rest) in
   go fields
 
-let parse_role_map ~lane = function
-  | `Assoc fs ->
-      let scope = "grade.roles." ^ lane in
-      (match check_no_dup_keys ~scope fs with
-       | Error e -> Error e
-       | Ok () ->
-           if fs = [] then Error (scope ^ " must be a non-empty object")
-           else
-             let rec go acc = function
-               | [] -> Ok (List.rev acc)
-               | (rk, `String tv) :: rest ->
-                   (match grade_role_of_string rk, model_tier_of_string tv with
-                    | None, _ ->
-                        Error (Printf.sprintf "unknown key %s.%s (expected %s)"
-                                 scope rk (String.concat "|" valid_grade_roles))
-                    | _, None ->
-                        Error (Printf.sprintf "invalid model tier %S at %s.%s (expected %s)"
-                                 tv scope rk (String.concat "|" valid_model_tiers))
-                    | Some r, Some t -> go ((r, t) :: acc) rest)
-               | (rk, _) :: _ ->
-                   Error (Printf.sprintf "%s.%s must be a string (%s)"
-                            scope rk (String.concat "|" valid_model_tiers)) in
-             go [] fs)
-  | _ -> Error ("grade.roles." ^ lane ^ " must be an object")
+let decode_role_entry ~scope (rk, v) =
+  let role_res =
+    match grade_role_of_string rk with
+    | Some r -> Ok r
+    | None ->
+        Error
+          [ Printf.sprintf "unknown key %s.%s (expected %s)"
+              scope rk (String.concat "|" valid_grade_roles) ] in
+  let tier_res =
+    match v with
+    | `String tv ->
+        (match model_tier_of_string tv with
+         | Some t -> Ok t
+         | None ->
+             Error
+               [ Printf.sprintf "invalid model tier %S at %s.%s (expected %s)"
+                   tv scope rk (String.concat "|" valid_model_tiers) ])
+    | _ ->
+        Error
+          [ Printf.sprintf "%s.%s must be a string (%s)"
+              scope rk (String.concat "|" valid_model_tiers) ] in
+  let open Syntax.Result_syntax in
+  let+ r = role_res and+ t = tier_res in
+  (r, t)
+
+let decode_role_map ~lane : role_map Json_decode.t =
+  let open Json_decode in
+  let scope = "grade.roles." ^ lane in
+  let decode_entries = function
+    | `Assoc [] -> Error [ scope ^ " must be a non-empty object" ]
+    | `Assoc fs ->
+        List.fold_right
+          (fun entry acc ->
+            let open Syntax.Result_syntax in
+            let+ x = decode_role_entry ~scope entry and+ xs = acc in
+            x :: xs)
+          fs (Ok [])
+    | _ -> Error [ scope ^ " must be an object" ] in
+  object_ ~scope
+    (let+ () = check_no_dup_keys ~scope
+     and+ entries = decode_entries in
+     entries)
+
+let decode_grade_roles : grade_roles Json_decode.t =
+  let open Json_decode in
+  strict_object ~scope:"grade.roles"
+    ~allowed:[ "micro"; "standard"; "high-blast-radius"; "mechanical_delta" ]
+    (let+ gr_micro =
+       opt_field_default "micro" default_grade_roles.gr_micro (decode_role_map ~lane:"micro")
+     and+ gr_standard =
+       opt_field_default "standard" default_grade_roles.gr_standard (decode_role_map ~lane:"standard")
+     and+ gr_high_blast_radius =
+       opt_field_default "high-blast-radius" default_grade_roles.gr_high_blast_radius
+         (decode_role_map ~lane:"high-blast-radius")
+     and+ gr_mechanical_delta =
+       opt_field_default "mechanical_delta" default_grade_roles.gr_mechanical_delta
+         (decode_role_map ~lane:"mechanical_delta") in
+     { gr_micro; gr_standard; gr_high_blast_radius; gr_mechanical_delta })
 
 let parse_grade_roles_obj = function
   | `Null -> Ok default_grade_roles
-  | `Assoc fs ->
-      (match check_no_dup_keys ~scope:"grade.roles" fs with
-       | Error e -> Error e
-       | Ok () ->
-           let micro = ref default_grade_roles.gr_micro in
-           let standard = ref default_grade_roles.gr_standard in
-           let high = ref default_grade_roles.gr_high_blast_radius in
-           let delta = ref default_grade_roles.gr_mechanical_delta in
-           let rec go = function
-             | [] ->
-                 Ok {
-                   gr_micro = !micro;
-                   gr_standard = !standard;
-                   gr_high_blast_radius = !high;
-                   gr_mechanical_delta = !delta;
-                 }
-             | ("micro", v) :: rest ->
-                 (match parse_role_map ~lane:"micro" v with
-                  | Error e -> Error e
-                  | Ok m -> micro := m; go rest)
-             | ("standard", v) :: rest ->
-                 (match parse_role_map ~lane:"standard" v with
-                  | Error e -> Error e
-                  | Ok m -> standard := m; go rest)
-             | ("high-blast-radius", v) :: rest ->
-                 (match parse_role_map ~lane:"high-blast-radius" v with
-                  | Error e -> Error e
-                  | Ok m -> high := m; go rest)
-             | ("mechanical_delta", v) :: rest ->
-                 (match parse_role_map ~lane:"mechanical_delta" v with
-                  | Error e -> Error e
-                  | Ok m -> delta := m; go rest)
-             | (k, _) :: _ ->
-                 Error ("unknown key grade.roles." ^ k ^ " (expected micro|standard|high-blast-radius|mechanical_delta)") in
-           go fs)
-  | _ -> Error "grade.roles must be an object"
+  | j -> Json_decode.run decode_grade_roles j |> Result.map_error (String.concat "; ")
 
 let parse_grade_obj = function
   | `Null -> Ok (None, default_grade_roles)
@@ -305,33 +304,45 @@ let grade_roles_to_json (gr : grade_roles) =
     ("mechanical_delta", role_map_to_json gr.gr_mechanical_delta);
   ]
 
+let role_order = function
+  | Correctness -> 0
+  | Craft -> 1
+  | Red_chair -> 2
+
+let normalize_role_map (rm : role_map) =
+  List.sort (fun (a, _) (b, _) -> compare (role_order a) (role_order b)) rm
+
+let grade_roles_equal a b =
+  normalize_role_map a.gr_micro = normalize_role_map b.gr_micro
+  && normalize_role_map a.gr_standard = normalize_role_map b.gr_standard
+  && normalize_role_map a.gr_high_blast_radius = normalize_role_map b.gr_high_blast_radius
+  && normalize_role_map a.gr_mechanical_delta = normalize_role_map b.gr_mechanical_delta
+
 let render t =
-  let lines = ref [
-    Printf.sprintf "  \"version\": %d" t.version;
-    Printf.sprintf "  \"repo\": %s" (json_str t.repo);
-    Printf.sprintf "  \"lifecycle\": %s" (json_str (lifecycle_to_string t.lifecycle));
-  ] in
-  (match t.lifecycle_note with
-   | Some note -> lines := !lines @ [ Printf.sprintf "  \"lifecycle_note\": %s" (json_str note) ]
-   | None -> ());
-  let custom_roles = t.grade_roles <> default_grade_roles in
-  (match t.grade_gate, custom_roles with
-   | Some g, false ->
-       lines := !lines @ [ Printf.sprintf "  \"grade\": { \"gate\": %s }" (json_str g) ]
-   | Some g, true ->
-       lines := !lines @ [ Printf.sprintf "  \"grade\": { \"gate\": %s, \"roles\": %s }"
-                             (json_str g) (Yojson.Safe.to_string (grade_roles_to_json t.grade_roles)) ]
-   | None, true ->
-       lines := !lines @ [ Printf.sprintf "  \"grade\": { \"roles\": %s }"
-                             (Yojson.Safe.to_string (grade_roles_to_json t.grade_roles)) ]
-   | None, false -> ());
-  (match t.warden_grade_wall_s with
-   | Some n -> lines := !lines @ [ Printf.sprintf "  \"warden\": { \"grade_wall_s\": %d }" n ]
-   | None -> ());
-  (match t.release_target with
-   | Some tgt -> lines := !lines @ [ Printf.sprintf "  \"release\": { \"target\": %s }" (json_str tgt) ]
-   | None -> ());
-  "{\n" ^ String.concat ",\n" !lines ^ "\n}\n"
+  let custom_roles = not (grade_roles_equal t.grade_roles default_grade_roles) in
+  let grade_line =
+    match t.grade_gate, custom_roles with
+    | Some g, false ->
+        Some (Printf.sprintf "  \"grade\": { \"gate\": %s }" (json_str g))
+    | Some g, true ->
+        Some (Printf.sprintf "  \"grade\": { \"gate\": %s, \"roles\": %s }"
+                (json_str g) (Yojson.Safe.to_string (grade_roles_to_json t.grade_roles)))
+    | None, true ->
+        Some (Printf.sprintf "  \"grade\": { \"roles\": %s }"
+                (Yojson.Safe.to_string (grade_roles_to_json t.grade_roles)))
+    | None, false -> None in
+  let lines =
+    [
+      Some (Printf.sprintf "  \"version\": %d" t.version);
+      Some (Printf.sprintf "  \"repo\": %s" (json_str t.repo));
+      Some (Printf.sprintf "  \"lifecycle\": %s" (json_str (lifecycle_to_string t.lifecycle)));
+      Option.map (fun note -> Printf.sprintf "  \"lifecycle_note\": %s" (json_str note)) t.lifecycle_note;
+      grade_line;
+      Option.map (fun n -> Printf.sprintf "  \"warden\": { \"grade_wall_s\": %d }" n) t.warden_grade_wall_s;
+      Option.map (fun tgt -> Printf.sprintf "  \"release\": { \"target\": %s }" (json_str tgt)) t.release_target;
+    ]
+    |> List.filter_map Fun.id in
+  "{\n" ^ String.concat ",\n" lines ^ "\n}\n"
 
 let default_config ~repo ~target ~lifecycle ?lifecycle_note () =
   {

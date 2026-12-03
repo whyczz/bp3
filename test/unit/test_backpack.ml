@@ -54,7 +54,18 @@ let case_grade_roles_overrides_and_refusals _ =
   expect_err "invalid model tier"
     (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"standard":{"craft":"ultra"}}}}|});
   expect_err "must be a non-empty object"
-    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"micro":{}}}}|})
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"micro":{}}}}|});
+  (* Applicative accumulation: invalid role AND invalid tier in one pass report BOTH errors *)
+  let multi =
+    Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"micro":{"style":"ultra"},"standard":{"craft":"mega"}}}}|} in
+  expect_err "unknown key grade.roles.micro.style" multi;
+  expect_err "invalid model tier \"ultra\"" multi;
+  expect_err "invalid model tier \"mega\"" multi;
+  (* Order-insensitive default comparison: reordered default keys do not emit redundant "roles" *)
+  let reordered =
+    expect_ok (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"standard":{"craft":"flash","correctness":"flash"}}}}|}) in
+  assert_bool "reordered default roles should not serialize roles"
+    (not (try ignore (Str.search_forward (Str.regexp_string "\"roles\"") (Backpack.render reordered) 0); true with Not_found -> false))
 
 let case_predictor_full_manifest _ =
   let txt = {|{
@@ -145,16 +156,43 @@ let gen_gate =
 let gen_lifecycle =
   QCheck2.Gen.oneof_list [ Backpack.Alpha; Backpack.Beta; Backpack.Prod ]
 
+let gen_tier =
+  QCheck2.Gen.oneof_list [ Backpack.Flash_lite; Backpack.Flash; Backpack.Pro ]
+
+let gen_role_map =
+  let open QCheck2.Gen in
+  let* t1 = gen_tier in
+  let* has_craft = bool in
+  let* t2 = gen_tier in
+  let* has_rc = bool in
+  let* t3 = gen_tier in
+  return
+    ([ (Backpack.Correctness, t1) ]
+     @ (if has_craft then [ (Backpack.Craft, t2) ] else [])
+     @ (if has_rc then [ (Backpack.Red_chair, t3) ] else []))
+
+let gen_grade_roles =
+  let open QCheck2.Gen in
+  let* use_default = bool in
+  if use_default then return Backpack.default_grade_roles
+  else
+    let* gr_micro = gen_role_map in
+    let* gr_standard = gen_role_map in
+    let* gr_high_blast_radius = gen_role_map in
+    let* gr_mechanical_delta = gen_role_map in
+    return { Backpack.gr_micro; gr_standard; gr_high_blast_radius; gr_mechanical_delta }
+
 let gen_cfg =
   let open QCheck2.Gen in
   let* repo = gen_slug in
   let* lifecycle = gen_lifecycle in
   let* lifecycle_note = option gen_gate in
   let* grade_gate = option gen_gate in
+  let* grade_roles = gen_grade_roles in
   let* warden_grade_wall_s = option (int_range 1 3600) in
   let* release_target = option gen_slug in
   return { Backpack.version = 1; repo; lifecycle; lifecycle_note; grade_gate;
-           grade_roles = Backpack.default_grade_roles; warden_grade_wall_s; release_target }
+           grade_roles; warden_grade_wall_s; release_target }
 
 let law_render_parse_roundtrip_and_line_cap =
   QCheck2.Test.make ~count:300 ~name:"law_render_parse_roundtrip_and_line_cap"
@@ -162,7 +200,13 @@ let law_render_parse_roundtrip_and_line_cap =
     (fun cfg ->
        let rendered = Backpack.render cfg in
        let nlines = List.length (String.split_on_char '\n' (String.trim rendered)) in
-       nlines <= 15 && Backpack.parse rendered = Ok cfg)
+       match Backpack.parse rendered with
+       | Ok parsed ->
+           nlines <= 15
+           && { parsed with grade_roles = Backpack.default_grade_roles }
+              = { cfg with grade_roles = Backpack.default_grade_roles }
+           && Backpack.grade_roles_equal parsed.grade_roles cfg.grade_roles
+       | Error _ -> false)
 
 let () =
   run_test_tt_main

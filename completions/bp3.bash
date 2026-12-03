@@ -16,6 +16,8 @@ _bp3_sp_kind_values='fact gotcha handoff todo decision'
 _bp3_sp_flags='--node --kind --key --id --refs --ref --author --body --json --reason --active --format -h --help'
 _bp3_outcome_values='hit missed inconclusive'
 _bp3_lifecycle_values='alpha beta prod'
+_bp3_role_values='correctness craft red-chair'
+_bp3_brief_flags='--role --desk -h --help'
 
 _bp3_words() {
   # Print the words of a space-separated list, one per line.
@@ -81,9 +83,10 @@ _bp3_candidates() {
   if [ "$n" -gt 0 ]; then cur="${words[$((n - 1))]}"; fi
   if [ "$n" -gt 1 ]; then prev_last="${words[$((n - 2))]}"; fi
 
-  local in_sp=0 w
+  local in_sp=0 in_brief=0 w
   for w in "${words[@]}"; do
-    if [ "$w" = 'scratchpad' ]; then in_sp=1; break; fi
+    if [ "$w" = 'scratchpad' ]; then in_sp=1; fi
+    if [ "$w" = 'brief' ]; then in_brief=1; fi
   done
 
   case "$prev_last" in
@@ -99,8 +102,9 @@ _bp3_candidates() {
     --outcome) _bp3_words "$_bp3_outcome_values" | _bp3_filter "$cur"; return 0 ;;
     --lifecycle) _bp3_words "$_bp3_lifecycle_values" | _bp3_filter "$cur"; return 0 ;;
     --chapter) _bp3_words "$_bp3_chapter_values" | _bp3_filter "$cur"; return 0 ;;
+    --role) _bp3_words "$_bp3_role_values" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids) return 0 ;;
+    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk) return 0 ;;
   esac
 
   case "$cur" in
@@ -116,9 +120,14 @@ _bp3_candidates() {
       local v
       for v in $_bp3_verdict_values; do printf '%s\n' "--verdict=$v"; done | _bp3_filter "$cur"
       return 0 ;;
+    --role=*)
+      local v
+      for v in $_bp3_role_values; do printf '%s\n' "--role=$v"; done | _bp3_filter "$cur"
+      return 0 ;;
     --*|-*)
       if [ "${words[0]}" = 'init-repo' ]; then printf '%s\n' --lifecycle --lifecycle-note -h --help | _bp3_filter "$cur"
       elif [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_flags" | _bp3_filter "$cur"
+      elif [ "$in_brief" -eq 1 ]; then _bp3_words "$_bp3_brief_flags" | _bp3_filter "$cur"
       else _bp3_words "$_bp3_flags" | _bp3_filter "$cur"; fi
       return 0 ;;
   esac
@@ -248,7 +257,12 @@ _bp3_candidates() {
   fi
 
   if [ "${#a[@]}" -eq 3 ] && [ "${a[1]}" = 'n' ]; then
-    printf '%s\n' r e | _bp3_filter "$cur"
+    printf '%s\n' r e brief | _bp3_filter "$cur"
+    return 0
+  fi
+
+  if [ "${#a[@]}" -ge 4 ] && [ "${a[1]}" = 'n' ] && [ "${a[3]}" = 'brief' ]; then
+    _bp3_words "$_bp3_brief_flags" | _bp3_filter "$cur"
     return 0
   fi
 

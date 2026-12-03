@@ -199,13 +199,9 @@ let join_line_names prompt ~node ~commit =
    e.g. "Grade <node> [craft] at <sha7> ..." -> Some "craft"; legacy untagged -> None. *)
 let extract_grade_role prompt =
   let first = match String.index_opt prompt '\n' with Some i -> String.sub prompt 0 i | None -> prompt in
-  let check r = if contains first (" [" ^ r ^ "] at ") then Some r else None in
-  match check "correctness" with
-  | Some _ as hit -> hit
-  | None ->
-      (match check "craft" with
-       | Some _ as hit -> hit
-       | None -> check "red-chair")
+  List.find_map
+    (fun r -> if contains first (" [" ^ r ^ "] at ") then Some r else None)
+    [ "correctness"; "craft"; "red-chair" ]
 
 (* w stands as its own word in s: no id character on either side. *)
 let has_word s w =
