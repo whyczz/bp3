@@ -1504,6 +1504,58 @@
           "record": "`docs/dossiers/agent-harness-landscape.md` (Review loops)"
         }
       ]
+    },
+    "craft": {
+      "rules": [
+        {
+          "id": "craft.applicative-json-decode",
+          "scope": "data",
+          "when": "Parsing JSON books, manifests, or structured specs in OCaml",
+          "prefer": "Shared pure Applicative Json_decode combinators (let+/and+) that accumulate all field validation errors in one pass",
+          "avoid": "Mutable errs := [] ref accumulators and duplicated assoc_opt / non_empty_str helpers across parser modules",
+          "severity": "major",
+          "enforcement": "grader",
+          "example": "let open Json_decode in strict_object ~scope ~allowed (let+ a = field \"a\" (non_empty_string ~field:\"a\") and+ b = field \"b\" (int ~field:\"b\") in { a; b })"
+        },
+        {
+          "id": "craft.railway-result-pipelines",
+          "scope": "errors",
+          "when": "Authoring multi-step I/O workflows (release, desk management, state transitions)",
+          "prefer": "Linear ('a, err) result pipelines with Syntax.Result.(let*, let+) that render Verdict once at the CLI dispatch edge",
+          "avoid": "Raising Verdict mid-workflow or nesting deep imperative match pyramids for step-by-step error propagation",
+          "severity": "major",
+          "enforcement": "grader",
+          "example": "let open Syntax.Result_syntax in let* plan = validate req in let* res = apply plan in Ok res"
+        },
+        {
+          "id": "craft.explicit-exception-matching",
+          "scope": "errors",
+          "when": "Catching exceptions from filesystem, Unix, JSON, or parsing calls",
+          "prefer": "Explicit exception constructors (Sys_error _, Unix.Unix_error _, Yojson.Json_error _, Failure _, Not_found)",
+          "avoid": "Blind catch-all `with _ ->` handlers that silently swallow unrelated bugs or cancellation",
+          "severity": "major",
+          "enforcement": "grader",
+          "example": "try Unix.unlink p with Unix.Unix_error (Unix.ENOENT, _, _) -> ()"
+        },
+        {
+          "id": "craft.pipeline-over-imperative-loop",
+          "scope": "functions",
+          "when": "Transforming, filtering, or aggregating collections where micro-allocation is not a bottleneck",
+          "prefer": "Linear |> pipelines with List.map, List.filter, List.filter_map, List.fold_left, and pure helper functions",
+          "avoid": "Mutable ref lists populated via imperative List.iter loops when a pure expression is clearer",
+          "severity": "minor",
+          "enforcement": "grader"
+        },
+        {
+          "id": "craft.small-cohesive-units",
+          "scope": "modules",
+          "when": "Structuring new modules, parsers, and CLI handlers",
+          "prefer": "Pure core separated from thin I/O shell with small single-purpose functions and one-directional module dependencies",
+          "avoid": "Monolithic functions mixing argv parsing, git I/O, JSON encoding, and domain validation in one block",
+          "severity": "minor",
+          "enforcement": "design"
+        }
+      ]
     }
   }
 }

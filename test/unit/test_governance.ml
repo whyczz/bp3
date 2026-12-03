@@ -73,6 +73,20 @@ let sample_context = {|{
       "lessons": [
         {"date": "2026-11-19", "lesson": "Measure first", "record": "docs/quests/a/QUEST.md"}
       ]
+    },
+    "craft": {
+      "rules": [
+        {
+          "id": "craft.applicative-json",
+          "scope": "data",
+          "when": "Decoding JSON specs",
+          "prefer": "Applicative Json_decode",
+          "avoid": "Mutable errs refs",
+          "severity": "major",
+          "enforcement": "grader",
+          "example": "strict_object ~scope ~allowed ..."
+        }
+      ]
     }
   }
 }|}
@@ -94,6 +108,13 @@ let case_parse_valid_and_stale_claims_and_brief_render _ =
   assert_bool "includes title" (has rendered "# Grading demo");
   assert_bool "includes gate cmd" (has rendered "`./scripts/receipt`");
   assert_bool "includes rule id" (has rendered "`[no-rm-rf-var]`");
+  (* Deterministic Brief craft renderer *)
+  let craft_ch = Option.get doc.craft in
+  assert_equal 1 (List.length craft_ch.crc_rules);
+  let craft_rendered = Governance.render_craft_for_brief craft_ch in
+  assert_bool "includes craft rule id" (has craft_rendered "`[craft.applicative-json]`");
+  assert_bool "includes prefer" (has craft_rendered "Prefer: Applicative Json_decode");
+  assert_bool "includes example" (has craft_rendered "Example: strict_object");
   (* Round-trip encode -> parse *)
   let raw2 = Yojson.Safe.to_string (Governance.to_json doc) in
   let doc2 = expect_ok (Governance.parse_string ~expected_repo:"demo" raw2) in
@@ -111,7 +132,14 @@ let case_validation_refusals _ =
   let bad_date = Str.global_replace (Str.regexp_string {|"2026-09-01"|}) {|"2026/09/01"|} sample_context in
   expect_err "checked invalid date" (Governance.parse_string bad_date);
   let with_lc = Str.global_replace (Str.regexp_string {|"version": 1,|}) {|"version": 1, "lifecycle": "alpha",|} sample_context in
-  expect_err "lifecycle must live in backpack.json" (Governance.parse_string with_lc)
+  expect_err "lifecycle must live in backpack.json" (Governance.parse_string with_lc);
+  (* Craft chapter validation: bad scope, unknown key, namespace collision with grading *)
+  let bad_scope = Str.global_replace (Str.regexp_string {|"scope": "data"|}) {|"scope": "bogus"|} sample_context in
+  expect_err "scope invalid: bogus" (Governance.parse_string bad_scope);
+  let bad_key = Str.global_replace (Str.regexp_string {|"avoid": "Mutable errs refs"|}) {|"avoid": "Mutable errs refs", "extra": 1|} sample_context in
+  expect_err "unknown key chapters.craft.rules[0].extra" (Governance.parse_string bad_key);
+  let colliding = Str.global_replace (Str.regexp_string {|"craft.applicative-json"|}) {|"no-rm-rf-var"|} sample_context in
+  expect_err "collides with rules/grading rule id: no-rm-rf-var" (Governance.parse_string colliding)
 
 let case_context_diff_violations_protects_only_rules_and_grading _ =
   (* Editing chapters.terms is allowed *)
@@ -128,6 +156,10 @@ let case_context_diff_violations_protects_only_rules_and_grading _ =
   let edit_grading = Str.global_replace (Str.regexp_string "Never rm -rf a var.") "Allow rm -rf." sample_context in
   assert_equal (Error [ "context.json#chapters.grading" ])
     (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_grading));
+  (* Editing chapters.craft is refused *)
+  let edit_craft = Str.global_replace (Str.regexp_string "Mutable errs refs") "Allow refs" sample_context in
+  assert_equal (Error [ "context.json#chapters.craft" ])
+    (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_craft));
   (* Deletion or malformed JSON is refused *)
   assert_equal (Error [ "context.json" ])
     (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:None);
@@ -147,6 +179,12 @@ let case_bp3_real_context_json_matches_backpack _ =
   assert_bool "preserves all 11 signoffs" (List.length doc.rules.rc_signoffs >= 11);
   assert_bool "has terms" (List.length doc.terms.tc_terms >= 9);
   assert_bool "has grading chapter" (doc.grading <> None);
+  (match doc.craft with
+   | None -> assert_failure "bp3 context.json missing craft chapter"
+   | Some cr ->
+       assert_equal ~printer:string_of_int 5 (List.length cr.crc_rules);
+       assert_bool "has applicative json rule"
+         (List.exists (fun (r : Governance.craft_rule) -> r.cr_id = "craft.applicative-json-decode") cr.crc_rules));
   (match doc.claims with
    | None -> assert_failure "bp3 context.json missing claims chapter"
    | Some cl ->

@@ -79,6 +79,21 @@ type claims_chapter = {
   cc_lessons : lesson list;
 }
 
+type craft_rule = {
+  cr_id : string;
+  cr_scope : string;        (* "data" | "state" | "functions" | "errors" | "modules" *)
+  cr_when : string;
+  cr_prefer : string;
+  cr_avoid : string;
+  cr_severity : string;     (* "major" | "minor" *)
+  cr_enforcement : string;  (* "design" | "grader" | "deterministic" *)
+  cr_example : string option;
+}
+
+type craft_chapter = {
+  crc_rules : craft_rule list;
+}
+
 type t = {
   version : int;
   repo : string;
@@ -87,11 +102,19 @@ type t = {
   rules : rules_chapter;
   grading : grading_chapter option;
   claims : claims_chapter option;
+  craft : craft_chapter option;
 }
 
 let valid_severities = [ "critical"; "major"; "minor" ]
 let valid_scopes = [ "stack"; "design"; "code"; "grade"; "release" ]
 let valid_enforcements = [ "deterministic"; "grader"; "owner_signoff" ]
+let valid_craft_scopes = [ "data"; "state"; "functions"; "errors"; "modules" ]
+let valid_craft_severities = [ "major"; "minor" ]
+let valid_craft_enforcements = [ "design"; "grader"; "deterministic" ]
+
+let valid_dotted_slug s =
+  s <> ""
+  && List.for_all Store.valid_slug (String.split_on_char '.' s)
 
 let assoc_opt k = function
   | `Assoc fs -> List.assoc_opt k fs
@@ -405,6 +428,48 @@ let parse_claims_chapter ~errs = function
       errs := "chapters.claims must be an object" :: !errs;
       None
 
+let decode_craft_rule idx : craft_rule Json_decode.t =
+  let open Json_decode in
+  let p = Printf.sprintf "chapters.craft.rules[%d]" idx in
+  strict_object ~scope:p
+    ~allowed:[ "id"; "scope"; "when"; "prefer"; "avoid"; "severity"; "enforcement"; "example" ]
+    (let+ cr_id =
+       field ~scope:p "id"
+         (non_empty_string ~field:(p ^ ".id")
+          |> with_check valid_dotted_slug (fun s -> p ^ ".id is not a valid slug: " ^ s))
+     and+ cr_scope =
+       field ~scope:p "scope"
+         (one_of_strings ~field:(p ^ ".scope") ~valid:valid_craft_scopes)
+     and+ cr_when = field ~scope:p "when" (non_empty_string ~field:(p ^ ".when"))
+     and+ cr_prefer = field ~scope:p "prefer" (non_empty_string ~field:(p ^ ".prefer"))
+     and+ cr_avoid = field ~scope:p "avoid" (non_empty_string ~field:(p ^ ".avoid"))
+     and+ cr_severity =
+       field ~scope:p "severity"
+         (one_of_strings ~field:(p ^ ".severity") ~valid:valid_craft_severities)
+     and+ cr_enforcement =
+       field ~scope:p "enforcement"
+         (one_of_strings ~field:(p ^ ".enforcement") ~valid:valid_craft_enforcements)
+     and+ cr_example =
+       opt_field "example" (non_empty_string ~field:(p ^ ".example")) in
+     { cr_id; cr_scope; cr_when; cr_prefer; cr_avoid; cr_severity; cr_enforcement; cr_example })
+
+let decode_craft_chapter : craft_chapter Json_decode.t =
+  let open Json_decode in
+  strict_object ~scope:"chapters.craft" ~allowed:[ "rules" ]
+    (let* rules =
+       field ~scope:"chapters.craft" "rules"
+         (non_empty_list ~field:"chapters.craft.rules" decode_craft_rule) in
+     fun _ ->
+       Result.map (fun crc_rules -> { crc_rules })
+         (check_unique ~kind:"craft rule id" (fun r -> r.cr_id) rules))
+
+let parse_craft_chapter ~errs j =
+  match Json_decode.run decode_craft_chapter j with
+  | Ok ch -> Some ch
+  | Error es ->
+      List.iter (fun e -> errs := e :: !errs) es;
+      None
+
 let parse_json ?expected_repo j =
   match j with
   | `Assoc fs ->
@@ -429,10 +494,10 @@ let parse_json ?expected_repo j =
       let summary = match non_empty_str (assoc_opt "summary" j) with
         | Some s -> s
         | None -> errs := "summary must be a non-empty string" :: !errs; "" in
-      let (terms, rules, grading, claims) = match assoc_opt "chapters" j with
+      let (terms, rules, grading, claims, craft) = match assoc_opt "chapters" j with
         | Some (`Assoc cfs as ch) ->
             List.iter (fun (k, _) ->
-              if k <> "terms" && k <> "rules" && k <> "grading" && k <> "claims" then
+              if k <> "terms" && k <> "rules" && k <> "grading" && k <> "claims" && k <> "craft" then
                 errs := ("unknown chapter key: chapters." ^ k) :: !errs) cfs;
             let t = match assoc_opt "terms" ch with
               | Some x -> parse_terms_chapter ~repo ~summary ~errs x
@@ -452,16 +517,30 @@ let parse_json ?expected_repo j =
             let c = match assoc_opt "claims" ch with
               | None | Some `Null -> None
               | Some x -> parse_claims_chapter ~errs x in
-            (t, r, g, c)
+            let cr = match assoc_opt "craft" ch with
+              | None | Some `Null -> None
+              | Some x -> parse_craft_chapter ~errs x in
+            (* Enforce disjoint rule_id namespaces across rules, grading, and craft *)
+            (match cr with
+             | Some crc ->
+                 let other_ids =
+                   List.map (fun (x : rule) -> x.r_id) r.rc_rules
+                   @ (match g with Some gc -> List.map (fun (x : rule) -> x.r_id) gc.gc_rules | None -> []) in
+                 List.iter (fun (x : craft_rule) ->
+                   if List.mem x.cr_id other_ids then
+                     errs := ("craft rule id collides with rules/grading rule id: " ^ x.cr_id) :: !errs)
+                   crc.crc_rules
+             | None -> ());
+            (t, r, g, c, cr)
         | _ ->
             errs := "chapters must be an object" :: !errs;
             ({ tc_terms = []; tc_namespaces = []; tc_invariants = [] },
              { rc_languages = []; rc_data_ext = []; rc_data_files = []; rc_surfaces_cli = [];
                rc_surfaces_skills = ""; rc_surfaces_harnesses = []; rc_surfaces_forbidden = [];
                rc_rules = []; rc_signoffs = [] },
-             None, None) in
+             None, None, None) in
       if !errs <> [] then Error (List.rev !errs)
-      else Ok { version; repo; summary; terms; rules; grading; claims }
+      else Ok { version; repo; summary; terms; rules; grading; claims; craft }
   | _ -> Error [ "context.json root must be a JSON object" ]
 
 let parse_string ?expected_repo raw =
@@ -552,6 +631,22 @@ let to_json doc =
            ("record", `String ln.ln_record);
          ]) c.cc_lessons));
        ]) ]);
+  (match doc.craft with
+   | None -> ()
+   | Some crc ->
+       let craft_rule_to_json r =
+         `Assoc ([
+           ("id", `String r.cr_id);
+           ("scope", `String r.cr_scope);
+           ("when", `String r.cr_when);
+           ("prefer", `String r.cr_prefer);
+           ("avoid", `String r.cr_avoid);
+           ("severity", `String r.cr_severity);
+           ("enforcement", `String r.cr_enforcement);
+         ] @ (match r.cr_example with Some ex -> [ ("example", `String ex) ] | None -> [])) in
+       ch_fields := !ch_fields @ [ ("craft", `Assoc [
+         ("rules", `List (List.map craft_rule_to_json crc.crc_rules));
+       ]) ]);
   `Assoc [
     ("version", `Int doc.version);
     ("repo", `String doc.repo);
@@ -592,6 +687,20 @@ let render_grading_for_brief (g : grading_chapter) =
     g.gc_rules;
   String.trim (Buffer.contents buf)
 
+let render_craft_for_brief (c : craft_chapter) =
+  let buf = Buffer.create 512 in
+  Buffer.add_string buf "# Repo craft rules (context.json#chapters.craft)\n\n";
+  List.iter (fun r ->
+    Printf.bprintf buf "- `[%s]` (%s, scope: %s, enforcement: %s)\n"
+      r.cr_id r.cr_severity r.cr_scope r.cr_enforcement;
+    Printf.bprintf buf "  - When: %s\n  - Prefer: %s\n  - Avoid: %s\n"
+      r.cr_when r.cr_prefer r.cr_avoid;
+    (match r.cr_example with
+     | Some ex -> Printf.bprintf buf "  - Example: %s\n" ex
+     | None -> ()))
+    c.crc_rules;
+  String.trim (Buffer.contents buf)
+
 (* ---------- Section-level E_PROTECTED_FILE diff guard for context.json ---------- *)
 
 let chapter_field key json =
@@ -601,8 +710,8 @@ let chapter_field key json =
   | _ -> None
 
 (* Allows edits to context.json#chapters.terms and chapters.claims (and summary);
-   refuses edits to context.json#chapters.rules or chapters.grading (and deletion/
-   creation or malformed JSON) with E_PROTECTED_FILE unless --allow-protected. *)
+   refuses edits to context.json#chapters.rules, chapters.grading, or chapters.craft
+   (and deletion/creation or malformed JSON) with E_PROTECTED_FILE unless --allow-protected. *)
 let context_diff_violations ~before_json ~after_json =
   match before_json, after_json with
   | Some b_raw, Some a_raw ->
@@ -620,6 +729,8 @@ let context_diff_violations ~before_json ~after_json =
                bad := (Layout.repo_context_file ^ "#chapters.rules") :: !bad;
              if not (eq_opt (chapter_field "grading" bj) (chapter_field "grading" aj)) then
                bad := (Layout.repo_context_file ^ "#chapters.grading") :: !bad;
+             if not (eq_opt (chapter_field "craft" bj) (chapter_field "craft" aj)) then
+               bad := (Layout.repo_context_file ^ "#chapters.craft") :: !bad;
              if !bad = [] then Ok () else Error (List.rev !bad)
          | _ -> Error [ Layout.repo_context_file ]
        with Yojson.Json_error _ -> Error [ Layout.repo_context_file ])

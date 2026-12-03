@@ -118,12 +118,17 @@ cat > "$work/repo/context.json" <<'JSON'
         {"id": "c-old", "topic": "storage", "claim": "Old", "sources": [{"label": "R", "url": "https://x"}], "checked": "2020-01-01"}
       ],
       "lessons": []
+    },
+    "craft": {
+      "rules": [
+        {"id": "craft.railway", "scope": "errors", "when": "IO", "prefer": "Result let*", "avoid": "raise", "severity": "major", "enforcement": "grader"}
+      ]
     }
   }
 }
 JSON
 out_ctx=$(c)
-echo "$out_ctx" | jq -e '.ok == true and .context.present == true and .context.repo == "demo-repo" and .context.terms == 2 and .context.rules == 1 and .context.grading_rules == 1 and .context.claims == 1 and .context.stale_claims == ["c-old"]' \
+echo "$out_ctx" | jq -e '.ok == true and .context.present == true and .context.repo == "demo-repo" and .context.terms == 2 and .context.rules == 1 and .context.grading_rules == 1 and .context.craft_rules == 1 and .context.craft_rule_ids == ["craft.railway"] and .context.claims == 1 and .context.stale_claims == ["c-old"]' \
   >/dev/null || fail "valid context.json config view: $out_ctx"
 rm -f "$work/repo/context.json"
 # concepts.1: valid docs/concepts.json populates .concepts; forbidden lifecycle or repo mismatch fails E_INVALID_CONCEPTS

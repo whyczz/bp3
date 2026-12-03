@@ -333,7 +333,24 @@ let check_red_chair (ctx : repo_ctx) =
                           cid))
                 else None)
               rc.rc_context_citations in
-      unresolved @ open_qs @ stale_cites
+      let unknown_craft =
+        match Option.bind ctx.rc_context (fun g -> g.Governance.craft) with
+        | None -> []
+        | Some crc ->
+            let valid_ids = List.map (fun (r : Governance.craft_rule) -> r.cr_id) crc.crc_rules in
+            List.filter_map
+              (fun (f : Quest_spec.red_chair_finding) ->
+                if String.starts_with ~prefix:"craft." f.rc_rule_id
+                   && not (List.mem f.rc_rule_id valid_ids)
+                then
+                  Some
+                    (mk ~evidence:f.rc_rule_id Red_chair "chapter.unknown_craft_rule_id" Minor
+                       (Printf.sprintf
+                          "red_chair finding %s cites %S which is not defined in context.json#chapters.craft."
+                          f.rc_id f.rc_rule_id))
+                else None)
+              rc.rc_findings in
+      unresolved @ open_qs @ stale_cites @ unknown_craft
 
 let check_nodes (ctx : repo_ctx) =
   let q = ctx.rc_quest in

@@ -44,6 +44,10 @@ let context_summary_json ~today = function
   | Some (doc : Governance.t) ->
       let grading_rules =
         match doc.grading with Some g -> List.length g.gc_rules | None -> 0 in
+      let craft_rule_ids =
+        match doc.craft with
+        | Some c -> List.map (fun (r : Governance.craft_rule) -> r.cr_id) c.crc_rules
+        | None -> [] in
       let claims_cnt =
         match doc.claims with Some c -> List.length c.cc_claims | None -> 0 in
       let stale = Governance.stale_context_claims ~today doc in
@@ -53,6 +57,8 @@ let context_summary_json ~today = function
         ("terms", `Int (List.length doc.terms.tc_terms));
         ("rules", `Int (List.length doc.rules.rc_rules));
         ("grading_rules", `Int grading_rules);
+        ("craft_rules", `Int (List.length craft_rule_ids));
+        ("craft_rule_ids", `List (List.map json_str craft_rule_ids));
         ("claims", `Int claims_cnt);
         ("stale_claims", `List (List.map json_str stale));
       ]
@@ -62,6 +68,8 @@ let context_summary_json ~today = function
         ("terms", `Int 0);
         ("rules", `Int 0);
         ("grading_rules", `Int 0);
+        ("craft_rules", `Int 0);
+        ("craft_rule_ids", `List []);
         ("claims", `Int 0);
         ("stale_claims", `List []);
       ]
