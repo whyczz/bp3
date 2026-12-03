@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "quest": "2026-12-02-retire-legacy-md-and-convert-to-json",
+  "date": "2026-12-02",
+  "human_feedback": [
+    "Owner expanded scope on launch (D-3): replaced the human-actor release gate with dedicated migration nodes convert.2 (predictor) and convert.3 (esc3) ahead of diet.1 since both host repos were at rest."
+  ],
+  "warden_summary": {
+    "sessions_scanned": 10,
+    "human_turns_count": 0,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_layer": {
+        "git": 2,
+        "session": 2
+      },
+      "by_rule": {
+        "context_bloat": 2,
+        "cycle_outlier": 1,
+        "grade_inversion": 1
+      },
+      "total": 4
+    },
+    "grade_rule_ids": {}
+  },
+  "rule_ids": [
+    "context_bloat",
+    "cycle_outlier",
+    "grade_inversion"
+  ],
+  "findings": [
+    {
+      "rule_id": "grade_inversion",
+      "layer": "git",
+      "severity": "major",
+      "node": "node-convert-1-convert-bp3-docs-to-json",
+      "cycle": 0,
+      "evidence_ref": "metrics:node-convert-1-convert-bp3-docs-to-json",
+      "classification": "FP",
+      "note": "Expected on a bulk-conversion node: a single CLI invocation (scripts/migrate-md-to-json) converted 119 files (low author tok_out = 11589), while two independent cold graders verified lossless parity across 56 quests and caught the .git/info/exclude omission on c1 (grade tok_out = 33506)."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "layer": "git",
+      "severity": "major",
+      "node": "node-diet-1-drop-legacy-md-engine-fallbacks",
+      "cycle": 1,
+      "evidence_ref": "metrics:node-diet-1-drop-legacy-md-engine-fallbacks:c1",
+      "classification": "TP",
+      "note": "Borderline (+3s over 600s threshold: 603s grade wall) on a 51-file high-blast-radius monolith node graded on pro; grader caught 3 real unmigrated shell test suites (metrics.sh, scratchpad.sh, worktree.sh)."
+    },
+    {
+      "rule_id": "context_bloat",
+      "layer": "session",
+      "severity": "minor",
+      "node": "node-diet-1-drop-legacy-md-engine-fallbacks",
+      "cycle": 1,
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/661e5fe6-6755-40e1-9f05-f4b4cab29c4a/.system_generated/logs/transcript.jsonl#step:4918",
+      "classification": "TP",
+      "note": "Author took 113 turns (212k tok, >30 turn threshold) ripping out fallbacks across 51 files in src/, scripts/, completions/, and test/ in one node."
+    },
+    {
+      "rule_id": "context_bloat",
+      "layer": "session",
+      "severity": "minor",
+      "node": "node-diet-1-drop-legacy-md-engine-fallbacks",
+      "cycle": 1,
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/ea626a12-54b1-4ce0-9f05-f4b4cab29c4a/.system_generated/logs/transcript.jsonl#step:150",
+      "classification": "TP",
+      "note": "Cold grader reached 470k tok (39 turns, >400k agy limit) auditing the 51-file git show + smoke probes in one pass. Same root cause as cycle_outlier and author context_bloat: diet.1 bundled OCaml engines, bash scripts, and 12+ test suites into one node."
+    }
+  ],
+  "human_involvement_patterns": [
+    "0 human turns inside the induct ledger window (human_turns_count == 0, interactions == []) — full unattended /induct-yolo run across all 6 nodes with zero unplanned human steers."
+  ],
+  "proposals": [
+    {
+      "id": "P1",
+      "rank": 1,
+      "kind": "deterministic",
+      "title": "Rewrite docs/maps/*/map.json icebox[] .md -> .json paths in migrate_md.ml (+ update predictor map.json)",
+      "evidence_refs": [
+        "git:9b3aa73a142d0dd5193490a843a36bf06d837559"
+      ],
+      "target_files": [
+        "src/quest/migrate_md.ml",
+        "test/unit/test_migrate_md.ml"
+      ],
+      "summary": "When scripts/migrate-md-to-json converts docs/icebox/<slug>.md -> .json, also rewrite matching icebox[] paths in docs/maps/*/map.json so bp3 map check never regresses with E_MISSING_ICEBOX (fixes the 8 stale .md paths in /Users/whycz/m/predictor/docs/maps/2026-11-30-post-v050/map.json).",
+      "disposition": "applied 2bb28926 (predictor: 994b009)"
+    },
+    {
+      "id": "P2",
+      "rank": 2,
+      "kind": "deterministic",
+      "title": "Warn in bp3 q check when a single code node spans >8 file patterns or >2 top-level subsystems",
+      "evidence_refs": [
+        "metrics:node-diet-1-drop-legacy-md-engine-fallbacks:c1",
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/661e5fe6-6755-40e1-9f05-f4b4cab29c4a/.system_generated/logs/transcript.jsonl#step:4918",
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/ea626a12-54b1-4ce0-9f05-f4b4cab29c4a/.system_generated/logs/transcript.jsonl#step:150"
+      ],
+      "target_files": [
+        "src/quest/chapter.ml",
+        "test/unit/test_chapter.ml"
+      ],
+      "summary": "Emit a minor node_fanout_large hint in bp3 q check during /quest and /red-ink when a single code node bundles src/, scripts/, and test/ across >8 patterns, nudging a split before induct to prevent recurring context_bloat (seen here and in 2026-12-02-jsonify-md-files-and-dry-with-pipelines) and 600s+ grade cycle_outliers.",
+      "disposition": "applied 2bb28926"
+    },
+    {
+      "id": "P3",
+      "rank": 3,
+      "kind": "hygiene",
+      "title": "Replace retired markdown ## File shape skeleton in skills/quest/SKILL.md and stale comments in test/map.sh",
+      "evidence_refs": [
+        "git:68d3c40bfc1b8236f5005a2516996a625df56f17",
+        "git:cd3208bef34869768c8162c972758d46f5045a17"
+      ],
+      "target_files": [
+        "skills/quest/SKILL.md",
+        "test/map.sh"
+      ],
+      "pruning_check": "Prunes ~36 net lines of retired YAML-frontmatter + markdown-heading skeleton in skills/quest/SKILL.md:139-140,206-282, replacing it with a compact quest.json v1 outline (net deletion).",
+      "summary": "Closes the two minor follow-ups raised by the diet.1 c2 and skills.1 c1 cold graders so skills/quest/SKILL.md no longer shows a markdown skeleton and test/map.sh:557,570 comments reflect pure JSON fixtures.",
+      "disposition": "applied 2bb28926"
+    }
+  ],
+  "demo": {
+    "script": "docs/quests/2026-12-02-retire-legacy-md-and-convert-to-json/demo/demo.sh",
+    "cast": "docs/quests/2026-12-02-retire-legacy-md-and-convert-to-json/demo/demo.cast",
+    "verified": true
+  }
+}
