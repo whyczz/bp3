@@ -785,7 +785,7 @@ let do_land_draft slug target_opt =
       else try_cas (attempt + 1) rebased
     end in
   let* (target, landed_tip, attempts, rebased) = try_cas 1 false in
-  ignore (do_remove r.r_path false);
+  let* _ = do_remove r.r_path false in
   delete_record r.r_run;
   let branch_deleted =
     run_status ["git"; "-C"; mr; "update-ref"; "-d"; "refs/heads/" ^ branch; landed_tip] = 0 in

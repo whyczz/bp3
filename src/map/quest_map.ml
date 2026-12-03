@@ -218,10 +218,6 @@ let is_runnable = function
 
 (* ---------- JSON helpers ---------- *)
 
-let assoc_opt k = function
-  | `Assoc fs -> List.assoc_opt k fs
-  | _ -> None
-
 let dedup xs =
   let rec go seen acc = function
     | [] -> List.rev acc
@@ -229,15 +225,6 @@ let dedup xs =
         if List.mem x seen then go seen acc rest
         else go (x :: seen) (x :: acc) rest in
   go [] [] xs
-
-let decode_string_list_field ~field:name ~allow_empty : string list Json_decode.t =
-  let open Json_decode in
-  fun obj ->
-    match assoc_opt name obj with
-    | None | Some `Null ->
-        if allow_empty then Ok []
-        else Error [ name ^ " is required" ]
-    | Some v -> string_list ~field:name ~allow_empty v
 
 let decode_opt_string ~field:name : string option Json_decode.t =
   let open Json_decode in
@@ -252,14 +239,6 @@ let decode_opt_string ~field:name : string option Json_decode.t =
 let decode_opt_bool ~field:name ~default : bool Json_decode.t =
   let open Json_decode in
   opt_field_default name default (bool ~field:name)
-
-let decode_req_non_empty ~prefix name : string Json_decode.t =
-  let open Json_decode in
-  let full = if prefix = "" then name else prefix ^ "." ^ name in
-  fun j ->
-    match assoc_opt name j with
-    | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
-    | _ -> Error [ full ^ " must be a non-empty string" ]
 
 let check_no_braces_res ~field:name globs =
   let bad =
@@ -297,7 +276,7 @@ let decode_track idx : track_spec Json_decode.t =
       | _ -> Error [ prefix ^ ".context must be a string" ]) in
   object_ ~scope:prefix
     (let+ tr_id = decode_id
-     and+ tr_title = decode_req_non_empty ~prefix "title"
+     and+ tr_title = req_non_empty_string ~scope:prefix "title"
      and+ tr_context = decode_context in
      { tr_id; tr_title; tr_context })
 
@@ -317,7 +296,7 @@ let decode_quest idx : map_quest_spec Json_decode.t =
         else if is_reserved_slug raw_slug then Error [ prefix ^ ".slug uses reserved slug: " ^ raw_slug ]
         else Ok raw_slug in
       let decode_deps obj =
-        match decode_string_list_field ~field:"depends_on" ~allow_empty:true obj with
+        match string_list_field ~allow_empty:true "depends_on" obj with
         | Error _ as e -> e
         | Ok xs ->
             let ds = dedup xs in
@@ -325,17 +304,17 @@ let decode_quest idx : map_quest_spec Json_decode.t =
               Error [ label_prefix ^ " cannot depend on itself" ]
             else Ok ds in
       let decode_owns obj =
-        match decode_string_list_field ~field:"owns" ~allow_empty:true obj with
+        match string_list_field ~allow_empty:true "owns" obj with
         | Error _ as e -> e
         | Ok xs -> check_no_braces_res ~field:(label_prefix ^ ".owns") (dedup xs) in
       (let+ q_slug = decode_slug
        and+ q_label = decode_opt_string ~field:"label"
-       and+ q_track = decode_req_non_empty ~prefix:label_prefix "track"
-       and+ q_summary = decode_req_non_empty ~prefix:label_prefix "summary"
+       and+ q_track = req_non_empty_string ~scope:label_prefix "track"
+       and+ q_summary = req_non_empty_string ~scope:label_prefix "summary"
        and+ q_depends_on = decode_deps
        and+ q_owns = decode_owns
        and+ q_manual = decode_opt_bool ~field:"manual" ~default:false
-       and+ q_icebox = map dedup (decode_string_list_field ~field:"icebox" ~allow_empty:true)
+       and+ q_icebox = map dedup (string_list_field ~allow_empty:true "icebox")
        and+ q_trigger = decode_opt_string ~field:"trigger" in
        { q_slug; q_label; q_track; q_summary; q_depends_on; q_owns; q_manual; q_icebox; q_trigger }) j
   | _ -> Error [ prefix ^ " must be an object" ]
@@ -368,7 +347,7 @@ let decode_map_diagram idx : map_diagram Json_decode.t =
     | _ -> Error [ prefix ^ ".format must be ascii or mermaid" ] in
   object_ ~scope:prefix
     (let+ () = check_allowed_fields ~prefix ~allowed:[ "title"; "format"; "lines" ]
-     and+ md_title = decode_req_non_empty ~prefix "title"
+     and+ md_title = req_non_empty_string ~scope:prefix "title"
      and+ md_format = decode_format
      and+ md_lines = decode_diagram_lines ~field:(prefix ^ ".lines") in
      { md_title; md_format; md_lines })
@@ -426,7 +405,7 @@ let decode_map : t Json_decode.t =
            | None -> Error [ "invalid lifecycle: " ^ s ^ " (expected alpha|beta|prod)" ])
       | _ -> Error [ "lifecycle must be a string (alpha|beta|prod)" ]) in
   let decode_overlap j =
-    match decode_string_list_field ~field:"overlap_files" ~allow_empty:true j with
+    match string_list_field ~allow_empty:true "overlap_files" j with
     | Error _ as e -> e
     | Ok xs -> check_no_braces_res ~field:"overlap_files" (dedup xs) in
   let decode_tracks j =
@@ -447,10 +426,10 @@ let decode_map : t Json_decode.t =
   | `Assoc _ as root ->
       (let+ version = decode_version
        and+ id = decode_id
-       and+ title = decode_req_non_empty ~prefix:"" "title"
-       and+ tldr = decode_req_non_empty ~prefix:"" "tldr"
-       and+ context = decode_req_non_empty ~prefix:"" "context"
-       and+ refs = map dedup (decode_string_list_field ~field:"refs" ~allow_empty:true)
+       and+ title = req_non_empty_string ~scope:"" "title"
+       and+ tldr = req_non_empty_string ~scope:"" "tldr"
+       and+ context = req_non_empty_string ~scope:"" "context"
+       and+ refs = map dedup (string_list_field ~allow_empty:true "refs")
        and+ shared_context = decode_shared_context
        and+ status = decode_status
        and+ lifecycle = decode_lifecycle

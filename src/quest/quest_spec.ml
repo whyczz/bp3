@@ -163,15 +163,6 @@ let valid_date_yyyy_mm_dd s =
 let dedup xs =
   List.fold_right (fun x acc -> if List.mem x acc then acc else x :: acc) xs []
 
-let decode_string_list_field ~field:name ~allow_empty : string list Json_decode.t =
-  let open Json_decode in
-  fun obj ->
-    match assoc_opt name obj with
-    | None | Some `Null ->
-        if allow_empty then Ok []
-        else Error [ name ^ " is required" ]
-    | Some v -> string_list ~field:name ~allow_empty v
-
 let decode_raw_lines_field ~field:name : string list Json_decode.t =
   let open Json_decode in
   opt_field_default name []
@@ -187,14 +178,6 @@ let decode_raw_lines_field ~field:name : string list Json_decode.t =
 let decode_optional_str ~field:name : string option Json_decode.t =
   let open Json_decode in
   opt_field name (non_empty_string ~field:name)
-
-let decode_req_non_empty ~label key : string Json_decode.t =
-  let open Json_decode in
-  let full = if label = "" then key else label ^ "." ^ key in
-  fun j ->
-    match assoc_opt key j with
-    | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
-    | _ -> Error [ full ^ " must be a non-empty string" ]
 
 let decode_optional_status : string option Json_decode.t =
   let open Json_decode in
@@ -228,8 +211,8 @@ let decode_optional_blast_radius : blast_radius option Json_decode.t =
   opt_field "blast_radius" (function
     | `Assoc _ as b ->
         (let+ () = check_allowed_keys ~scope:"blast_radius" ~allowed:[ "surfaces"; "backwards_compat"; "rollback" ]
-         and+ br_surfaces = decode_string_list_field ~field:"surfaces" ~allow_empty:false
-         and+ br_backwards_compat = decode_req_non_empty ~label:"blast_radius" "backwards_compat"
+         and+ br_surfaces = string_list_field ~allow_empty:false "surfaces"
+         and+ br_backwards_compat = req_non_empty_string ~scope:"blast_radius" "backwards_compat"
          and+ br_rollback =
            opt_field "rollback" (function
              | `String s when String.trim s <> "" -> Ok (String.trim s)
@@ -244,29 +227,29 @@ let decode_shape_chapter : shape_chapter Json_decode.t =
   object_ ~scope:"chapters.shape"
     (let+ sh_problem = decode_optional_str ~field:"problem"
      and+ sh_goal = decode_optional_str ~field:"goal"
-     and+ sh_success_picture = decode_string_list_field ~field:"success_picture" ~allow_empty:true in
+     and+ sh_success_picture = string_list_field ~allow_empty:true "success_picture" in
      { sh_problem; sh_goal; sh_success_picture })
 
 let decode_scope_chapter : scope_chapter Json_decode.t =
   let open Json_decode in
   object_ ~scope:"chapters.scope"
-    (let+ sc_in = decode_string_list_field ~field:"in" ~allow_empty:true
-     and+ sc_out = decode_string_list_field ~field:"out" ~allow_empty:true in
+    (let+ sc_in = string_list_field ~allow_empty:true "in"
+     and+ sc_out = string_list_field ~allow_empty:true "out" in
      { sc_in; sc_out })
 
 let decode_contract_chapter : contract_chapter Json_decode.t =
   let open Json_decode in
   object_ ~scope:"chapters.contract"
-    (let+ ct_inputs = decode_string_list_field ~field:"inputs" ~allow_empty:true
-     and+ ct_outputs = decode_string_list_field ~field:"outputs" ~allow_empty:true
-     and+ ct_error_codes = decode_string_list_field ~field:"error_codes" ~allow_empty:true in
+    (let+ ct_inputs = string_list_field ~allow_empty:true "inputs"
+     and+ ct_outputs = string_list_field ~allow_empty:true "outputs"
+     and+ ct_error_codes = string_list_field ~allow_empty:true "error_codes" in
      { ct_inputs; ct_outputs; ct_error_codes })
 
 let decode_diagram_spec idx : diagram_spec Json_decode.t =
   let open Json_decode in
   let prefix = Printf.sprintf "chapters.design.diagrams[%d]" idx in
   object_ ~scope:prefix
-    (let+ dg_title = decode_req_non_empty ~label:prefix "title"
+    (let+ dg_title = req_non_empty_string ~scope:prefix "title"
      and+ dg_format =
        (fun j ->
          match assoc_opt "format" j with
@@ -284,16 +267,16 @@ let decode_alternative_spec idx : alternative_spec Json_decode.t =
   let open Json_decode in
   let prefix = Printf.sprintf "chapters.design.alternatives_considered[%d]" idx in
   object_ ~scope:prefix
-    (let+ alt_option = decode_req_non_empty ~label:prefix "option"
-     and+ alt_why_rejected = decode_req_non_empty ~label:prefix "why_rejected" in
+    (let+ alt_option = req_non_empty_string ~scope:prefix "option"
+     and+ alt_why_rejected = req_non_empty_string ~scope:prefix "why_rejected" in
      { alt_option; alt_why_rejected })
 
 let decode_failure_mode_spec idx : failure_mode_spec Json_decode.t =
   let open Json_decode in
   let prefix = Printf.sprintf "chapters.design.failure_modes[%d]" idx in
   object_ ~scope:prefix
-    (let+ fm_scenario = decode_req_non_empty ~label:prefix "scenario"
-     and+ fm_mitigation = decode_req_non_empty ~label:prefix "mitigation" in
+    (let+ fm_scenario = req_non_empty_string ~scope:prefix "scenario"
+     and+ fm_mitigation = req_non_empty_string ~scope:prefix "mitigation" in
      { fm_scenario; fm_mitigation })
 
 let decode_obj_list ~field:name item_dec : 'a list Json_decode.t =
@@ -303,9 +286,9 @@ let decode_obj_list ~field:name item_dec : 'a list Json_decode.t =
 let decode_design_chapter : design_chapter Json_decode.t =
   let open Json_decode in
   object_ ~scope:"chapters.design"
-    (let+ ds_data_models = decode_string_list_field ~field:"data_models" ~allow_empty:true
-     and+ ds_state_machine = decode_string_list_field ~field:"state_machine" ~allow_empty:true
-     and+ ds_functions = decode_string_list_field ~field:"functions" ~allow_empty:true
+    (let+ ds_data_models = string_list_field ~allow_empty:true "data_models"
+     and+ ds_state_machine = string_list_field ~allow_empty:true "state_machine"
+     and+ ds_functions = string_list_field ~allow_empty:true "functions"
      and+ ds_diagrams = decode_obj_list ~field:"diagrams" decode_diagram_spec
      and+ ds_alternatives = decode_obj_list ~field:"alternatives_considered" decode_alternative_spec
      and+ ds_failure_modes = decode_obj_list ~field:"failure_modes" decode_failure_mode_spec in
@@ -327,9 +310,9 @@ let decode_decision_entry idx : decision_entry Json_decode.t =
           else Error [ prefix ^ ".date invalid: " ^ s ]
       | _ -> Error [ prefix ^ ".date must be a YYYY-MM-DD string" ]) in
   object_ ~scope:prefix
-    (let+ dc_topic = decode_req_non_empty ~label:prefix "topic"
+    (let+ dc_topic = req_non_empty_string ~scope:prefix "topic"
      and+ dc_before = opt_trimmed "before"
-     and+ dc_after = decode_req_non_empty ~label:prefix "after"
+     and+ dc_after = req_non_empty_string ~scope:prefix "after"
      and+ dc_owner_words = opt_trimmed "owner_words"
      and+ dc_date = decode_date in
      { dc_topic; dc_before; dc_after; dc_owner_words; dc_date })
@@ -353,12 +336,12 @@ let decode_rc_finding idx : red_chair_finding Json_decode.t =
          | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
          | _ -> Error [ prefix ^ ".rule_id must be a non-empty string" ]) in
   object_ ~scope:prefix
-    (let+ rc_id = decode_req_non_empty ~label:prefix "id"
+    (let+ rc_id = req_non_empty_string ~scope:prefix "id"
      and+ rc_rule_id = decode_rule_id
      and+ rc_layer = decode_enum "layer" ~valid:valid_rc_layers ~missing_msg:"must be deterministic|llm"
      and+ rc_severity = decode_enum "severity" ~valid:valid_rc_severities ~missing_msg:"must be critical|major|minor"
-     and+ rc_claim = decode_req_non_empty ~label:prefix "claim"
-     and+ rc_evidence = decode_req_non_empty ~label:prefix "evidence"
+     and+ rc_claim = req_non_empty_string ~scope:prefix "claim"
+     and+ rc_evidence = req_non_empty_string ~scope:prefix "evidence"
      and+ rc_disposition =
        decode_enum "disposition" ~valid:valid_rc_dispositions
          ~missing_msg:"must be open|settled|followup_node|deferred"
@@ -370,7 +353,7 @@ let decode_open_question idx : open_question Json_decode.t =
   let open Json_decode in
   let prefix = Printf.sprintf "chapters.red_chair.open_questions[%d]" idx in
   object_ ~scope:prefix
-    (let+ oq_question = decode_req_non_empty ~label:prefix "question"
+    (let+ oq_question = req_non_empty_string ~scope:prefix "question"
      and+ oq_owner =
        (fun j ->
          match assoc_opt "owner" j with
@@ -383,7 +366,7 @@ let decode_red_chair_chapter : red_chair_chapter Json_decode.t =
   object_ ~scope:"chapters.red_chair"
     (let+ rc_findings = decode_obj_list ~field:"findings" decode_rc_finding
      and+ rc_open_questions = decode_obj_list ~field:"open_questions" decode_open_question
-     and+ rc_context_citations = decode_string_list_field ~field:"context_citations" ~allow_empty:true in
+     and+ rc_context_citations = string_list_field ~allow_empty:true "context_citations" in
      { rc_findings; rc_open_questions; rc_context_citations })
 
 let decode_optional_chapters : chapters option Json_decode.t =
@@ -404,9 +387,9 @@ let decode_acceptance ~prefix : acceptance Json_decode.t =
   fun obj ->
     match assoc_opt "acceptance" obj with
     | Some (`Assoc _ as a) ->
-        (let+ objective = decode_req_non_empty ~label:(prefix ^ ".acceptance") "objective"
-         and+ prove_by = decode_string_list_field ~field:"prove_by" ~allow_empty:false
-         and+ done_when = decode_req_non_empty ~label:(prefix ^ ".acceptance") "done_when"
+        (let+ objective = req_non_empty_string ~scope:(prefix ^ ".acceptance") "objective"
+         and+ prove_by = string_list_field ~allow_empty:false "prove_by"
+         and+ done_when = req_non_empty_string ~scope:(prefix ^ ".acceptance") "done_when"
          and+ trace = decode_raw_lines_field ~field:"trace" in
          { objective; prove_by; done_when; trace }) a
     | _ -> Error [ prefix ^ ".acceptance must be an object" ]
@@ -443,7 +426,7 @@ let decode_node idx : node_spec Json_decode.t =
           | `String l -> Error [ label ^ " has invalid lane: " ^ l ]
           | _ -> Error [ label ^ ".lane must be a string" ]) in
       let decode_deps obj =
-        match decode_string_list_field ~field:"depends_on" ~allow_empty:true obj with
+        match string_list_field ~allow_empty:true "depends_on" obj with
         | Error _ as e -> e
         | Ok xs ->
             let deps = xs |> List.map Store.canon_node_id |> dedup in
@@ -466,17 +449,17 @@ let decode_node idx : node_spec Json_decode.t =
       (let* (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, design, pseudocode, notes, acceptance) =
          let+ id = decode_id
          and+ node = decode_node_num
-         and+ title = decode_req_non_empty ~label "title"
+         and+ title = req_non_empty_string ~scope:label "title"
          and+ kind = decode_kind
          and+ lane = decode_lane
          and+ depends_on = decode_deps
-         and+ intent = decode_req_non_empty ~label "intent"
-         and+ output = decode_req_non_empty ~label "output"
+         and+ intent = req_non_empty_string ~scope:label "intent"
+         and+ output = req_non_empty_string ~scope:label "output"
          and+ target = decode_target
          and+ max_iterations = decode_max_iter
          and+ design = decode_optional_str ~field:"design"
          and+ pseudocode = decode_raw_lines_field ~field:"pseudocode"
-         and+ notes = decode_string_list_field ~field:"notes" ~allow_empty:true
+         and+ notes = string_list_field ~allow_empty:true "notes"
          and+ acceptance = decode_acceptance ~prefix:label in
          (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, design, pseudocode, notes, acceptance) in
        fun _ ->
@@ -544,7 +527,7 @@ let decode_spec : t Json_decode.t =
       | `String s -> Ok (String.trim s)
       | _ -> Error [ "home_repo must be a string" ]) in
   let decode_quest_deps j =
-    match decode_string_list_field ~field:"depends_on" ~allow_empty:true j with
+    match string_list_field ~allow_empty:true "depends_on" j with
     | Error _ as e -> e
     | Ok xs ->
         let deps = dedup xs in
@@ -565,8 +548,8 @@ let decode_spec : t Json_decode.t =
        and+ quest = decode_quest
        and+ status = decode_optional_status
        and+ date = decode_optional_date
-       and+ title = decode_req_non_empty ~label:"" "title"
-       and+ tldr = decode_req_non_empty ~label:"" "tldr"
+       and+ title = req_non_empty_string ~scope:"" "title"
+       and+ tldr = req_non_empty_string ~scope:"" "tldr"
        and+ goal_type = decode_goal_type
        and+ bump = decode_bump
        and+ home_repo = decode_home_repo
@@ -581,9 +564,7 @@ let decode_spec : t Json_decode.t =
 
 let parse_json j = Json_decode.run decode_spec j
 
-let parse_string raw =
-  try parse_json (Yojson.Safe.from_string raw)
-  with Yojson.Json_error msg -> Error [ "malformed JSON: " ^ msg ]
+let parse_string raw = Json_decode.run_string decode_spec raw
 
 (* ---------- Pure status extraction, resolution, rewriting & diffing ---------- *)
 

@@ -436,9 +436,10 @@ let append_quest_promote_line ~quest ~from_st ~commit ~tag ~bump_str ~target
         (if String.trim text = "" then "" else
            if text.[String.length text - 1] = '\n' then text else text ^ "\n")
         ^ line ^ "\n" in
-      ignore (commit_files ~branch:(quest_branch quest) ~base_tip:tip ~expect_tip:tip
-        ~files:[ (lpath, new_text) ] ~msg:("bp3: promote quest " ^ quest));
-      Ok ()
+      let+ _ =
+        commit_files_r ~branch:(quest_branch quest) ~base_tip:tip ~expect_tip:tip
+          ~files:[ (lpath, new_text) ] ~msg:("bp3: promote quest " ^ quest) in
+      ()
 
 let push_and_create_gh_release ~remote ~target ~tag ~repo ~title ~body ~commit =
   let _pout, perr, pcode =
@@ -699,10 +700,10 @@ let run_result ?on_map argv id : (int, cli_err) result =
                 "All quest nodes must be landed or deleted (goal_fin) before releasing." 1
             else Ok () in
           let work_ref = "refs/heads/" ^ Layout.work_branch q in
-          let src =
+          let* src =
             match ref_tip work_ref with
-            | Some s -> s
-            | None -> head_sha () in
+            | Some s -> Ok s
+            | None -> head_sha_r () in
           let qpath = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
           let qmd = match git_show src qpath with Some t -> t | None -> "" in
           let meta_md = Release.parse_quest_md qmd in

@@ -68,6 +68,26 @@ let case_json_decode_dup_keys_and_unique_items _ =
    | Error es -> assert_bool "dup key" (has (String.concat "; " es) "duplicate key box.ids")
    | Ok _ -> assert_failure "expected duplicate key error")
 
+let case_shared_field_combinators _ =
+  let open Json_decode in
+  let dec =
+    let+ title = req_non_empty_string ~scope:"doc" "title"
+    and+ tags = string_list_field ~allow_empty:true "tags"
+    and+ req_items =
+      string_list_field ~missing:"items must be a non-empty array of strings"
+        ~allow_empty:false "items" in
+    (title, tags, req_items) in
+  assert_equal (Ok ("hello", [], [ "a"; "b" ]))
+    (run_string dec {|{"title":" hello ","items":["a"," b "]}|});
+  match run_string dec {|{"title":"  ","tags":"bad"}|} with
+  | Ok _ -> assert_failure "expected Error"
+  | Error es ->
+      let joined = String.concat "; " es in
+      assert_bool "req_non_empty_string" (has joined "doc.title must be a non-empty string");
+      assert_bool "tags type" (has joined "tags must be an array of strings");
+      assert_bool "items custom missing" (has joined "items must be a non-empty array of strings");
+      assert_equal ~printer:string_of_int 3 (List.length es)
+
 let law_applicative_accumulates_exact_error_count =
   let gen = QCheck2.Gen.(quad bool bool bool bool) in
   let open Json_decode in
@@ -98,5 +118,6 @@ let () =
        "case_syntax_result_and_option_pipelines" >:: case_syntax_result_and_option_pipelines;
        "case_json_decode_accumulates_all_field_errors" >:: case_json_decode_accumulates_all_field_errors;
        "case_json_decode_dup_keys_and_unique_items" >:: case_json_decode_dup_keys_and_unique_items;
+       "case_shared_field_combinators" >:: case_shared_field_combinators;
        QCheck_ounit.to_ounit2_test law_applicative_accumulates_exact_error_count;
      ])

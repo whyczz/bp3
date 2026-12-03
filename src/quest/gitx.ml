@@ -64,10 +64,12 @@ let tmp_path tag =
 let read_file_or path default =
   try
     let ic = open_in_bin path in
-    let n = in_channel_length ic in
-    let s = really_input_string ic n in
-    close_in ic; s
-  with Sys_error _ -> default
+    Fun.protect
+      ~finally:(fun () -> close_in_noerr ic)
+      (fun () ->
+        let n = in_channel_length ic in
+        really_input_string ic n)
+  with Sys_error _ | End_of_file -> default
 
 (* env: "KEY=value" overrides for the child only; never putenv. *)
 let child_env env =
@@ -150,7 +152,10 @@ let batch_broken = ref false
    for its lifetime, so the batch must not outlive our writes. *)
 let batch_close () =
   match !batch with
-  | Some io -> batch := None; (try ignore (Unix.close_process_full io) with _ -> ())
+  | Some io ->
+      batch := None;
+      (try ignore (Unix.close_process_full io)
+       with Unix.Unix_error _ | Sys_error _ -> ())
   | None -> ()
 
 let cache_epoch = ref 0
@@ -192,7 +197,7 @@ let batch_query spec =
            let io = Unix.open_process_args_full "git"
              [|"git"; "-C"; !root_ref; "cat-file"; "--batch"|] (Unix.environment ()) in
            batch := Some io; io
-         with _ -> batch_broken := true; raise Batch_down) in
+         with Unix.Unix_error _ | Sys_error _ -> batch_broken := true; raise Batch_down) in
   try
     (* A dead batch must fail the write (EPIPE), not kill us. *)
     let prev = Sys.signal Sys.sigpipe Sys.Signal_ignore in
@@ -207,7 +212,8 @@ let batch_query spec =
     | _ -> raise Batch_down
   with
   | Batch_down -> raise Batch_down
-  | _ -> batch := None; batch_broken := true; raise Batch_down
+  | Sys_error _ | Unix.Unix_error _ | End_of_file | Failure _ | Invalid_argument _ ->
+      batch := None; batch_broken := true; raise Batch_down
 
 let git_show ref_ path =
   let key = ref_ ^ ":" ^ path in
@@ -237,8 +243,12 @@ let worktree_dirty () =
   let out, _ = git_out ["status"; "--porcelain"] in
   String.trim out <> ""
 
-let head_sha () =
-  match ref_tip "HEAD" with Some s -> s | None -> usage "repository has no HEAD commit"
+let head_sha_r () =
+  match ref_tip "HEAD" with
+  | Some s -> Ok s
+  | None -> cli_usage "repository has no HEAD commit"
+
+let head_sha () = unwrap_cli_result (head_sha_r ())
 
 let is_ancestor a b = git_ok ["merge-base"; "--is-ancestor"; a; b]
 
@@ -268,30 +278,35 @@ let write_guard : (unit -> unit) ref = ref (fun () -> ())
 
 (* Write files into a branch via plumbing; CAS on old tip.
    files: (path, content) list. Returns new tip or E_STALE_WORLD. *)
-let commit_files ~branch ~base_tip ~expect_tip ~files ~msg =
+let commit_files_r ~branch ~base_tip ~expect_tip ~files ~msg =
+  let open Syntax.Result_syntax in
   !write_guard ();
   let idx = tmp_path "index" in
   let env = ["GIT_INDEX_FILE=" ^ idx] in
-  let cleanup () = try Unix.unlink idx with _ -> () in
-  let fail () = cleanup (); err Names.e_stale_world (`Assoc [("branch", json_str branch)])
-    "Branch tip moved; re-read and retry." 1 in
-  if run_status ~env (git ["read-tree"; base_tip]) <> 0 then fail ();
-  List.iter (fun (path, content) ->
-    let blob, code = git_out ~input:content ["hash-object"; "-w"; "--stdin"] in
-    if code <> 0 then fail ();
-    if run_status ~env (git ["update-index"; "--add"; "--cacheinfo";
-                             "100644," ^ blob ^ "," ^ path]) <> 0 then fail ()
-  ) files;
-  let tree, code = git_out ~env ["write-tree"] in
-  if code <> 0 then fail ();
-  let new_tip, code = git_out ~input:msg ["commit-tree"; tree; "-p"; base_tip] in
-  if code <> 0 then fail ();
-  cleanup ();
-  let code = run_status (git ["update-ref"; branch; new_tip; expect_tip]) in
-  if code <> 0 then err Names.e_stale_world (`Assoc [("branch", json_str branch)])
-    "Branch tip moved; re-read and retry." 1;
-  invalidate_ref_caches ();
-  new_tip
+  let cleanup () = try Unix.unlink idx with Unix.Unix_error _ -> () in
+  let stale () =
+    cli_error Names.e_stale_world (`Assoc [("branch", json_str branch)])
+      "Branch tip moved; re-read and retry." 1 in
+  Fun.protect ~finally:cleanup (fun () ->
+    let* () = if run_status ~env (git ["read-tree"; base_tip]) = 0 then Ok () else stale () in
+    let* () =
+      result_iter (fun (path, content) ->
+        let blob, code = git_out ~input:content ["hash-object"; "-w"; "--stdin"] in
+        if code <> 0 then stale ()
+        else if run_status ~env (git ["update-index"; "--add"; "--cacheinfo";
+                                      "100644," ^ blob ^ "," ^ path]) <> 0 then stale ()
+        else Ok ()) files in
+    let tree, code = git_out ~env ["write-tree"] in
+    let* () = if code = 0 then Ok () else stale () in
+    let new_tip, code = git_out ~input:msg ["commit-tree"; tree; "-p"; base_tip] in
+    let* () = if code = 0 then Ok () else stale () in
+    cleanup ();
+    let code = run_status (git ["update-ref"; branch; new_tip; expect_tip]) in
+    if code <> 0 then stale ()
+    else (invalidate_ref_caches (); Ok new_tip))
+
+let commit_files ~branch ~base_tip ~expect_tip ~files ~msg =
+  unwrap_cli_result (commit_files_r ~branch ~base_tip ~expect_tip ~files ~msg)
 
 (* Move a ref to an existing commit, CAS on its old tip, guarded like
    commit_files. false when the tip moved. *)

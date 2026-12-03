@@ -126,15 +126,6 @@ let days_from_civil_str s =
     let d = int_of_string (String.sub s 8 2) in
     Some (Store.days_from_civil y m d)
 
-let decode_str_list_field ~field:name ~allow_empty : string list Json_decode.t =
-  let open Json_decode in
-  fun obj ->
-    match assoc_opt name obj with
-    | None | Some `Null ->
-        if allow_empty then Ok []
-        else Error [ name ^ " must be a non-empty array of strings" ]
-    | Some v -> string_list ~field:name ~allow_empty v
-
 let decode_rule prefix idx : rule Json_decode.t =
   let open Json_decode in
   let p = Printf.sprintf "%s[%d]" prefix idx in
@@ -204,11 +195,11 @@ let decode_lang_spec idx : lang_spec Json_decode.t =
          match assoc_opt "name" j with
          | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
          | _ -> Error [ p ^ ".name must be a non-empty string" ])
-     and+ ls_ext = decode_str_list_field ~field:"ext" ~allow_empty:true
-     and+ ls_files = decode_str_list_field ~field:"files" ~allow_empty:true
-     and+ ls_shebang = decode_str_list_field ~field:"shebang" ~allow_empty:true
-     and+ ls_runs_in = decode_str_list_field ~field:"runs_in" ~allow_empty:true
-     and+ ls_libs = decode_str_list_field ~field:"libs" ~allow_empty:true in
+     and+ ls_ext = string_list_field ~allow_empty:true "ext"
+     and+ ls_files = string_list_field ~allow_empty:true "files"
+     and+ ls_shebang = string_list_field ~allow_empty:true "shebang"
+     and+ ls_runs_in = string_list_field ~allow_empty:true "runs_in"
+     and+ ls_libs = string_list_field ~allow_empty:true "libs" in
      { ls_name; ls_ext; ls_files; ls_shebang; ls_runs_in; ls_libs })
 
 let decode_date_field ~scope ~field:name ~invalid_msg : string Json_decode.t =
@@ -220,21 +211,14 @@ let decode_date_field ~scope ~field:name ~invalid_msg : string Json_decode.t =
         if valid_date t then Ok t else Error [ invalid_msg t ]
     | _ -> Error [ scope ^ "." ^ name ^ " must be YYYY-MM-DD" ]
 
-let decode_req_non_empty ~scope name : string Json_decode.t =
-  let open Json_decode in
-  fun j ->
-    match assoc_opt name j with
-    | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
-    | _ -> Error [ scope ^ "." ^ name ^ " must be a non-empty string" ]
-
 let decode_signoff idx : signoff Json_decode.t =
   let open Json_decode in
   let p = Printf.sprintf "chapters.rules.signoffs[%d]" idx in
   object_ ~scope:p
     (let+ so_date = decode_date_field ~scope:p ~field:"date" ~invalid_msg:(fun s -> p ^ ".date invalid: " ^ s)
-     and+ so_who = decode_req_non_empty ~scope:p "who"
-     and+ so_owner_words = decode_req_non_empty ~scope:p "owner_words"
-     and+ so_signed = decode_req_non_empty ~scope:p "signed" in
+     and+ so_who = req_non_empty_string ~scope:p "who"
+     and+ so_owner_words = req_non_empty_string ~scope:p "owner_words"
+     and+ so_signed = req_non_empty_string ~scope:p "signed" in
      { so_date; so_who; so_owner_words; so_signed })
 
 let decode_terms_chapter ~repo ~summary : terms_chapter Json_decode.t = function
@@ -259,19 +243,19 @@ let decode_rules_chapter : rules_chapter Json_decode.t =
     | _ -> Error [ "chapters.rules.languages must be a non-empty array" ] in
   let decode_data =
     object_ ~scope:"chapters.rules.data"
-      (let+ ext = decode_str_list_field ~field:"ext" ~allow_empty:true
-       and+ files = decode_str_list_field ~field:"files" ~allow_empty:true in
+      (let+ ext = string_list_field ~allow_empty:true "ext"
+       and+ files = string_list_field ~allow_empty:true "files" in
        (ext, files)) in
   let decode_surfaces =
     object_ ~scope:"chapters.rules.surfaces"
-      (let+ cli = decode_str_list_field ~field:"bp3_cli" ~allow_empty:true
+      (let+ cli = string_list_field ~allow_empty:true "bp3_cli"
        and+ sk =
          (fun s ->
            match assoc_opt "skills" s with
            | Some (`String v) when String.trim v <> "" -> Ok (String.trim v)
            | _ -> Ok "")
-       and+ hr = decode_str_list_field ~field:"driven_harnesses" ~allow_empty:true
-       and+ fb = decode_str_list_field ~field:"forbidden_without_signoff" ~allow_empty:true in
+       and+ hr = string_list_field ~allow_empty:true "driven_harnesses"
+       and+ fb = string_list_field ~allow_empty:true "forbidden_without_signoff" in
        (cli, sk, hr, fb)) in
   let decode_signoffs j =
     match assoc_opt "signoffs" j with
@@ -299,7 +283,7 @@ let decode_grading_chapter : grading_chapter Json_decode.t =
   let open Json_decode in
   let decode_gate =
     object_ ~scope:"chapters.grading.gate"
-      (let+ cmd = decode_req_non_empty ~scope:"chapters.grading.gate" "command"
+      (let+ cmd = req_non_empty_string ~scope:"chapters.grading.gate" "command"
        and+ notes =
          opt_field_default "notes" ""
            (function
@@ -308,8 +292,8 @@ let decode_grading_chapter : grading_chapter Json_decode.t =
        (cmd, notes)) in
   let decode_sp =
     object_ ~scope:"chapters.grading.severity_policy"
-      (let+ nf = decode_str_list_field ~field:"needs_fix_on" ~allow_empty:false
-       and+ sf = decode_str_list_field ~field:"ship_with_followups_on" ~allow_empty:true
+      (let+ nf = string_list_field ~missing:"needs_fix_on must be a non-empty array of strings" ~allow_empty:false "needs_fix_on"
+       and+ sf = string_list_field ~allow_empty:true "ship_with_followups_on"
        and+ df =
          (fun sp ->
            match assoc_opt "deterministic_first" sp with
@@ -322,7 +306,7 @@ let decode_grading_chapter : grading_chapter Json_decode.t =
            | _ -> Ok "") in
        (nf, sf, df, dc)) in
   object_ ~scope:"chapters.grading"
-    (let+ gc_title = decode_req_non_empty ~scope:"chapters.grading" "title"
+    (let+ gc_title = req_non_empty_string ~scope:"chapters.grading" "title"
      and+ (gc_gate_command, gc_gate_notes) =
        (fun o ->
          match assoc_opt "gate" o with
@@ -341,8 +325,8 @@ let decode_source p idx : (string * string) Json_decode.t =
   let open Json_decode in
   let scope = Printf.sprintf "%s.sources[%d]" p idx in
   object_ ~scope
-    (let+ lbl = decode_req_non_empty ~scope "label"
-     and+ url = decode_req_non_empty ~scope "url" in
+    (let+ lbl = req_non_empty_string ~scope "label"
+     and+ url = req_non_empty_string ~scope "url" in
      (lbl, url))
 
 let decode_claim idx : claim Json_decode.t =
@@ -357,9 +341,9 @@ let decode_claim idx : claim Json_decode.t =
     | Some (`List _ as l) -> non_empty_list ~field:(p ^ ".sources") (decode_source p) l
     | _ -> Error [ p ^ ".sources must be a non-empty array" ] in
   object_ ~scope:p
-    (let+ cl_id = decode_req_non_empty ~scope:p "id"
-     and+ cl_topic = decode_req_non_empty ~scope:p "topic"
-     and+ cl_claim = decode_req_non_empty ~scope:p "claim"
+    (let+ cl_id = req_non_empty_string ~scope:p "id"
+     and+ cl_topic = req_non_empty_string ~scope:p "topic"
+     and+ cl_claim = req_non_empty_string ~scope:p "claim"
      and+ cl_bp3_diff = decode_bp3_diff
      and+ cl_sources = decode_sources
      and+ cl_checked =
@@ -371,8 +355,8 @@ let decode_lesson idx : lesson Json_decode.t =
   let p = Printf.sprintf "chapters.claims.lessons[%d]" idx in
   object_ ~scope:p
     (let+ ln_date = decode_date_field ~scope:p ~field:"date" ~invalid_msg:(fun s -> p ^ ".date invalid: " ^ s)
-     and+ ln_lesson = decode_req_non_empty ~scope:p "lesson"
-     and+ ln_record = decode_req_non_empty ~scope:p "record" in
+     and+ ln_lesson = req_non_empty_string ~scope:p "lesson"
+     and+ ln_record = req_non_empty_string ~scope:p "record" in
      { ln_date; ln_lesson; ln_record })
 
 let decode_claims_chapter : claims_chapter Json_decode.t =
@@ -580,63 +564,62 @@ let to_json doc =
       ("signed", `String s.so_signed);
     ]) doc.rules.rc_signoffs));
   ] in
-  let ch_fields = ref [ ("terms", terms_j); ("rules", rules_j) ] in
-  (match doc.grading with
-   | None -> ()
-   | Some g ->
-       ch_fields := !ch_fields @ [ ("grading", `Assoc [
-         ("title", `String g.gc_title);
-         ("gate", `Assoc [ ("command", `String g.gc_gate_command); ("notes", `String g.gc_gate_notes) ]);
-         ("severity_policy", `Assoc [
-           ("needs_fix_on", str_list g.gc_needs_fix_on);
-           ("ship_with_followups_on", str_list g.gc_ship_with_followups_on);
-           ("deterministic_first", `String g.gc_deterministic_first);
-           ("docs_only_commits", `String g.gc_docs_only_commits);
-         ]);
-         ("rules", `List (List.map rule_to_json g.gc_rules));
-       ]) ]);
-  (match doc.claims with
-   | None -> ()
-   | Some c ->
-       ch_fields := !ch_fields @ [ ("claims", `Assoc [
-         ("refresh_days", `Int c.cc_refresh_days);
-         ("dossier", `String c.cc_dossier);
-         ("claims", `List (List.map (fun cl -> `Assoc ([
-           ("id", `String cl.cl_id);
-           ("topic", `String cl.cl_topic);
-           ("claim", `String cl.cl_claim);
-         ] @ (match cl.cl_bp3_diff with Some d -> [ ("bp3_diff", `String d) ] | None -> [])
-           @ [
-             ("sources", `List (List.map (fun (l, u) -> `Assoc [ ("label", `String l); ("url", `String u) ]) cl.cl_sources));
-             ("checked", `String cl.cl_checked);
-           ])) c.cc_claims));
-         ("lessons", `List (List.map (fun ln -> `Assoc [
-           ("date", `String ln.ln_date);
-           ("lesson", `String ln.ln_lesson);
-           ("record", `String ln.ln_record);
-         ]) c.cc_lessons));
-       ]) ]);
-  (match doc.craft with
-   | None -> ()
-   | Some crc ->
-       let craft_rule_to_json r =
-         `Assoc ([
-           ("id", `String r.cr_id);
-           ("scope", `String r.cr_scope);
-           ("when", `String r.cr_when);
-           ("prefer", `String r.cr_prefer);
-           ("avoid", `String r.cr_avoid);
-           ("severity", `String r.cr_severity);
-           ("enforcement", `String r.cr_enforcement);
-         ] @ (match r.cr_example with Some ex -> [ ("example", `String ex) ] | None -> [])) in
-       ch_fields := !ch_fields @ [ ("craft", `Assoc [
-         ("rules", `List (List.map craft_rule_to_json crc.crc_rules));
-       ]) ]);
+  let grading_opt =
+    Option.map (fun g ->
+      ("grading", `Assoc [
+        ("title", `String g.gc_title);
+        ("gate", `Assoc [ ("command", `String g.gc_gate_command); ("notes", `String g.gc_gate_notes) ]);
+        ("severity_policy", `Assoc [
+          ("needs_fix_on", str_list g.gc_needs_fix_on);
+          ("ship_with_followups_on", str_list g.gc_ship_with_followups_on);
+          ("deterministic_first", `String g.gc_deterministic_first);
+          ("docs_only_commits", `String g.gc_docs_only_commits);
+        ]);
+        ("rules", `List (List.map rule_to_json g.gc_rules));
+      ])) doc.grading in
+  let claims_opt =
+    Option.map (fun c ->
+      ("claims", `Assoc [
+        ("refresh_days", `Int c.cc_refresh_days);
+        ("dossier", `String c.cc_dossier);
+        ("claims", `List (List.map (fun cl -> `Assoc ([
+          ("id", `String cl.cl_id);
+          ("topic", `String cl.cl_topic);
+          ("claim", `String cl.cl_claim);
+        ] @ (match cl.cl_bp3_diff with Some d -> [ ("bp3_diff", `String d) ] | None -> [])
+          @ [
+            ("sources", `List (List.map (fun (l, u) -> `Assoc [ ("label", `String l); ("url", `String u) ]) cl.cl_sources));
+            ("checked", `String cl.cl_checked);
+          ])) c.cc_claims));
+        ("lessons", `List (List.map (fun ln -> `Assoc [
+          ("date", `String ln.ln_date);
+          ("lesson", `String ln.ln_lesson);
+          ("record", `String ln.ln_record);
+        ]) c.cc_lessons));
+      ])) doc.claims in
+  let craft_opt =
+    Option.map (fun crc ->
+      let craft_rule_to_json r =
+        `Assoc ([
+          ("id", `String r.cr_id);
+          ("scope", `String r.cr_scope);
+          ("when", `String r.cr_when);
+          ("prefer", `String r.cr_prefer);
+          ("avoid", `String r.cr_avoid);
+          ("severity", `String r.cr_severity);
+          ("enforcement", `String r.cr_enforcement);
+        ] @ (match r.cr_example with Some ex -> [ ("example", `String ex) ] | None -> [])) in
+      ("craft", `Assoc [
+        ("rules", `List (List.map craft_rule_to_json crc.crc_rules));
+      ])) doc.craft in
+  let ch_fields =
+    [ ("terms", terms_j); ("rules", rules_j) ]
+    @ List.filter_map Fun.id [ grading_opt; claims_opt; craft_opt ] in
   `Assoc [
     ("version", `Int doc.version);
     ("repo", `String doc.repo);
     ("summary", `String doc.summary);
-    ("chapters", `Assoc !ch_fields);
+    ("chapters", `Assoc ch_fields);
   ]
 
 (* ---------- Pure 90-day staleness detection (never fails make lint) ---------- *)

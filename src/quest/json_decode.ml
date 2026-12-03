@@ -133,6 +133,13 @@ let opt_field_default name default dec j =
   | None | Some `Null -> Ok default
   | Some v -> dec v
 
+let req_non_empty_string ?(scope = "") name : string t =
+  let full = if scope = "" then name else scope ^ "." ^ name in
+  fun j ->
+    match assoc_opt name j with
+    | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
+    | _ -> Error [ full ^ " must be a non-empty string" ]
+
 let list_items ~field item_dec = function
   | `List xs ->
       let rec go idx acc_ok acc_err = function
@@ -163,6 +170,19 @@ let string_list ~field ~allow_empty = function
        | Ok [] when not allow_empty -> Error [ field ^ " must be a non-empty array" ]
        | other -> other)
   | _ -> Error [ field ^ " must be an array of strings" ]
+
+let string_list_field ?missing ~allow_empty name : string list t =
+  fun obj ->
+    match assoc_opt name obj with
+    | None | Some `Null ->
+        if allow_empty then Ok []
+        else
+          let msg =
+            match missing with
+            | Some m -> m
+            | None -> name ^ " is required" in
+          Error [ msg ]
+    | Some v -> string_list ~field:name ~allow_empty v
 
 let check_unique ~kind key_of xs =
   let seen = Hashtbl.create (List.length xs) in

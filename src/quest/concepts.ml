@@ -46,20 +46,12 @@ let decode_opt_non_empty ~label key =
     | `String s when String.trim s <> "" -> Ok (String.trim s)
     | _ -> Error [ label ^ "." ^ key ^ " must be a non-empty string or null" ])
 
-let decode_req_non_empty ~label key =
-  let open Json_decode in
-  let f = label ^ "." ^ key in
-  fun j ->
-    match assoc_opt key j with
-    | Some (`String s) when String.trim s <> "" -> Ok (String.trim s)
-    | _ -> Error [ f ^ " must be a non-empty string" ]
-
 let decode_term idx : term Json_decode.t =
   let open Json_decode in
   let scope = Printf.sprintf "terms[%d]" idx in
   strict_object ~scope ~allowed:[ "name"; "definition"; "code_ref"; "aliases" ]
-    (let+ t_name = decode_req_non_empty ~label:scope "name"
-     and+ t_definition = decode_req_non_empty ~label:scope "definition"
+    (let+ t_name = req_non_empty_string ~scope "name"
+     and+ t_definition = req_non_empty_string ~scope "definition"
      and+ t_code_ref = decode_opt_non_empty ~label:scope "code_ref"
      and+ t_aliases =
        opt_field_default "aliases" [] (string_list ~field:(scope ^ ".aliases") ~allow_empty:true) in
@@ -69,20 +61,20 @@ let decode_namespace idx : namespace Json_decode.t =
   let open Json_decode in
   let scope = Printf.sprintf "namespaces[%d]" idx in
   strict_object ~scope ~allowed:[ "name"; "path"; "owns" ]
-    (let+ ns_name = decode_req_non_empty ~label:scope "name"
-     and+ ns_path = decode_req_non_empty ~label:scope "path"
-     and+ ns_owns = decode_req_non_empty ~label:scope "owns" in
+    (let+ ns_name = req_non_empty_string ~scope "name"
+     and+ ns_path = req_non_empty_string ~scope "path"
+     and+ ns_owns = req_non_empty_string ~scope "owns" in
      { ns_name; ns_path; ns_owns })
 
 let decode_invariant idx : invariant Json_decode.t =
   let open Json_decode in
   let scope = Printf.sprintf "invariants[%d]" idx in
   let decode_id =
-    decode_req_non_empty ~label:scope "id"
+    req_non_empty_string ~scope "id"
     |> with_check Store.valid_slug (fun s -> scope ^ ".id is not a valid slug: " ^ s) in
   strict_object ~scope ~allowed:[ "id"; "rule"; "enforced_by" ]
     (let+ inv_id = decode_id
-     and+ inv_rule = decode_req_non_empty ~label:scope "rule"
+     and+ inv_rule = req_non_empty_string ~scope "rule"
      and+ inv_enforced_by = decode_opt_non_empty ~label:scope "enforced_by" in
      { inv_id; inv_rule; inv_enforced_by })
 
