@@ -88,16 +88,6 @@ let has_whitespace s =
       | _ -> go (i + 1) in
   go 0
 
-let check_no_dup_keys ~scope fields =
-  let seen = Hashtbl.create (List.length fields) in
-  let rec go = function
-    | [] -> Ok ()
-    | (k, _) :: rest ->
-        let full = if scope = "" then k else scope ^ "." ^ k in
-        if Hashtbl.mem seen k then Error ("duplicate key " ^ full)
-        else (Hashtbl.add seen k (); go rest) in
-  go fields
-
 let decode_role_entry ~scope (rk, v) =
   let role_res =
     match grade_role_of_string rk with
@@ -157,139 +147,86 @@ let decode_grade_roles : grade_roles Json_decode.t =
          (decode_role_map ~lane:"mechanical_delta") in
      { gr_micro; gr_standard; gr_high_blast_radius; gr_mechanical_delta })
 
-let parse_grade_roles_obj = function
-  | `Null -> Ok default_grade_roles
-  | j -> Json_decode.run decode_grade_roles j |> Result.map_error (String.concat "; ")
+let decode_grade : (string option * grade_roles) Json_decode.t =
+  let open Json_decode in
+  strict_object ~scope:"grade" ~allowed:[ "gate"; "roles" ]
+    (let+ gate =
+       opt_field "gate" (function
+         | `String s ->
+             if String.trim s = "" then Error [ "grade.gate must be non-empty" ] else Ok s
+         | _ -> Error [ "grade.gate must be a string" ])
+     and+ roles = opt_field_default "roles" default_grade_roles decode_grade_roles in
+     (gate, roles))
 
-let parse_grade_obj = function
-  | `Null -> Ok (None, default_grade_roles)
-  | `Assoc fs ->
-      (match check_no_dup_keys ~scope:"grade" fs with
-       | Error e -> Error e
-       | Ok () ->
-           let gate = ref None in
-           let roles = ref default_grade_roles in
-           let rec go = function
-             | [] -> Ok (!gate, !roles)
-             | ("gate", `Null) :: rest -> go rest
-             | ("gate", `String s) :: rest ->
-                 if String.trim s = "" then Error "grade.gate must be non-empty"
-                 else (gate := Some s; go rest)
-             | ("gate", _) :: _ -> Error "grade.gate must be a string"
-             | ("roles", v) :: rest ->
-                 (match parse_grade_roles_obj v with
-                  | Error e -> Error e
-                  | Ok r -> roles := r; go rest)
-             | (k, _) :: _ -> Error ("unknown key grade." ^ k) in
-           go fs)
-  | _ -> Error "grade must be an object"
+let decode_warden : int option Json_decode.t =
+  let open Json_decode in
+  strict_object ~scope:"warden" ~allowed:[ "grade_wall_s" ]
+    (opt_field "grade_wall_s" (function
+       | `Int n when n > 0 -> Ok n
+       | `Int _ -> Error [ "warden.grade_wall_s must be > 0" ]
+       | _ -> Error [ "warden.grade_wall_s must be an integer" ]))
 
-let parse_warden_obj = function
-  | `Null -> Ok None
-  | `Assoc fs ->
-      (match check_no_dup_keys ~scope:"warden" fs with
-       | Error e -> Error e
-       | Ok () ->
-           let wall = ref None in
-           let rec go = function
-             | [] -> Ok !wall
-             | ("grade_wall_s", `Null) :: rest -> go rest
-             | ("grade_wall_s", `Int n) :: rest ->
-                 if n <= 0 then Error "warden.grade_wall_s must be > 0"
-                 else (wall := Some n; go rest)
-             | ("grade_wall_s", _) :: _ -> Error "warden.grade_wall_s must be an integer"
-             | (k, _) :: _ -> Error ("unknown key warden." ^ k) in
-           go fs)
-  | _ -> Error "warden must be an object"
+let decode_release : string option Json_decode.t =
+  let open Json_decode in
+  strict_object ~scope:"release" ~allowed:[ "target" ]
+    (opt_field "target" (function
+       | `String s ->
+           if String.trim s = "" || has_whitespace s then
+             Error [ "release.target must be a non-empty branch name" ]
+           else Ok s
+       | _ -> Error [ "release.target must be a string" ]))
 
-let parse_release_obj = function
-  | `Null -> Ok None
-  | `Assoc fs ->
-      (match check_no_dup_keys ~scope:"release" fs with
-       | Error e -> Error e
-       | Ok () ->
-           let target = ref None in
-           let rec go = function
-             | [] -> Ok !target
-             | ("target", `Null) :: rest -> go rest
-             | ("target", `String s) :: rest ->
-                 if String.trim s = "" || has_whitespace s then
-                   Error "release.target must be a non-empty branch name"
-                 else (target := Some s; go rest)
-             | ("target", _) :: _ -> Error "release.target must be a string"
-             | (k, _) :: _ -> Error ("unknown key release." ^ k) in
-           go fs)
-  | _ -> Error "release must be an object"
+let decode_manifest : t Json_decode.t =
+  let open Json_decode in
+  let decode_version j =
+    match assoc_opt "version" j with
+    | None -> Error [ "missing required key: version" ]
+    | Some (`Int 1) -> Ok 1
+    | Some (`Int v) -> Error [ Printf.sprintf "unsupported version %d (expected 1)" v ]
+    | Some _ -> Error [ "version must be integer 1" ] in
+  let decode_repo j =
+    match assoc_opt "repo" j with
+    | None -> Error [ "missing required key: repo" ]
+    | Some (`String s) ->
+        if String.trim s = "" || has_whitespace s then
+          Error [ "repo must be a non-empty slug without spaces" ]
+        else Ok s
+    | Some _ -> Error [ "repo must be a string" ] in
+  let decode_lifecycle j =
+    match assoc_opt "lifecycle" j with
+    | None -> Error [ "missing required key: lifecycle" ]
+    | Some (`String s) ->
+        (match lifecycle_of_string s with
+         | Some lc -> Ok lc
+         | None -> Error [ Printf.sprintf "invalid lifecycle %S (expected alpha|beta|prod)" s ])
+    | Some _ -> Error [ "lifecycle must be a string (alpha|beta|prod)" ] in
+  let decode_lifecycle_note =
+    opt_field "lifecycle_note" (function
+      | `String s ->
+          if String.trim s = "" then Error [ "lifecycle_note must be non-empty" ] else Ok s
+      | _ -> Error [ "lifecycle_note must be a string" ]) in
+  function
+  | `Assoc _ as root ->
+      (let+ () = check_no_dup_keys ~scope:""
+       and+ () =
+         check_allowed_keys ~scope:""
+           ~allowed:[ "version"; "repo"; "lifecycle"; "lifecycle_note"; "grade"; "warden"; "release" ]
+       and+ version = decode_version
+       and+ repo = decode_repo
+       and+ lifecycle = decode_lifecycle
+       and+ lifecycle_note = decode_lifecycle_note
+       and+ (grade_gate, grade_roles) = opt_field_default "grade" (None, default_grade_roles) decode_grade
+       and+ warden_grade_wall_s = opt_field_default "warden" None decode_warden
+       and+ release_target = opt_field_default "release" None decode_release in
+       { version; repo; lifecycle; lifecycle_note; grade_gate; grade_roles;
+         warden_grade_wall_s; release_target }) root
+  | _ -> Error [ "backpack.json root must be a JSON object" ]
 
-let parse_json = function
-  | `Assoc fs ->
-      (match check_no_dup_keys ~scope:"" fs with
-       | Error e -> Error e
-       | Ok () ->
-           let version = ref None in
-           let repo = ref None in
-           let lifecycle = ref None in
-           let lifecycle_note = ref None in
-           let grade_gate = ref None in
-           let grade_roles = ref default_grade_roles in
-           let warden_grade_wall_s = ref None in
-           let release_target = ref None in
-           let rec go = function
-             | [] ->
-                 (match !version, !repo, !lifecycle with
-                  | None, _, _ -> Error "missing required key: version"
-                  | _, None, _ -> Error "missing required key: repo"
-                  | _, _, None -> Error "missing required key: lifecycle"
-                  | Some v, Some r, Some lc ->
-                      Ok {
-                        version = v;
-                        repo = r;
-                        lifecycle = lc;
-                        lifecycle_note = !lifecycle_note;
-                        grade_gate = !grade_gate;
-                        grade_roles = !grade_roles;
-                        warden_grade_wall_s = !warden_grade_wall_s;
-                        release_target = !release_target;
-                      })
-             | ("version", `Int 1) :: rest -> version := Some 1; go rest
-             | ("version", `Int v) :: _ ->
-                 Error (Printf.sprintf "unsupported version %d (expected 1)" v)
-             | ("version", _) :: _ -> Error "version must be integer 1"
-             | ("repo", `String s) :: rest ->
-                 if String.trim s = "" || has_whitespace s then
-                   Error "repo must be a non-empty slug without spaces"
-                 else (repo := Some s; go rest)
-             | ("repo", _) :: _ -> Error "repo must be a string"
-             | ("lifecycle", `String s) :: rest ->
-                 (match lifecycle_of_string s with
-                  | Some lc -> lifecycle := Some lc; go rest
-                  | None ->
-                      Error (Printf.sprintf "invalid lifecycle %S (expected alpha|beta|prod)" s))
-             | ("lifecycle", _) :: _ -> Error "lifecycle must be a string (alpha|beta|prod)"
-             | ("lifecycle_note", `Null) :: rest -> go rest
-             | ("lifecycle_note", `String s) :: rest ->
-                 if String.trim s = "" then Error "lifecycle_note must be non-empty"
-                 else (lifecycle_note := Some s; go rest)
-             | ("lifecycle_note", _) :: _ -> Error "lifecycle_note must be a string"
-             | ("grade", v) :: rest ->
-                 (match parse_grade_obj v with
-                  | Error e -> Error e
-                  | Ok (g, r) -> grade_gate := g; grade_roles := r; go rest)
-             | ("warden", v) :: rest ->
-                 (match parse_warden_obj v with
-                  | Error e -> Error e
-                  | Ok w -> warden_grade_wall_s := w; go rest)
-             | ("release", v) :: rest ->
-                 (match parse_release_obj v with
-                  | Error e -> Error e
-                  | Ok r -> release_target := r; go rest)
-             | (k, _) :: _ -> Error ("unknown key " ^ k) in
-           go fs)
-  | _ -> Error "backpack.json root must be a JSON object"
+let parse_json j =
+  Json_decode.run decode_manifest j |> Result.map_error (String.concat "; ")
 
 let parse text =
-  try parse_json (Yojson.Safe.from_string text)
-  with Yojson.Json_error msg -> Error ("malformed JSON: " ^ msg)
+  Json_decode.run_string decode_manifest text |> Result.map_error (String.concat "; ")
 
 let json_str s = Yojson.Safe.to_string (`String s)
 

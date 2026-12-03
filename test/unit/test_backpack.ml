@@ -131,6 +131,21 @@ let case_validation_refusals _ =
   expect_err "non-empty branch" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","release":{"target":"bad branch"}}|});
   expect_err "must be non-empty" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"gate":"   "}}|})
 
+let case_applicative_multi_error_accumulation _ =
+  let res =
+    Backpack.parse {|{
+      "version": 9,
+      "repo": "has space",
+      "lifecycle": "staging",
+      "warden": { "grade_wall_s": 0 },
+      "release": { "target": "bad branch" }
+    }|} in
+  expect_err "unsupported version 9" res;
+  expect_err "non-empty slug" res;
+  expect_err "invalid lifecycle" res;
+  expect_err "grade_wall_s must be > 0" res;
+  expect_err "non-empty branch" res
+
 let case_warning_and_json_shape _ =
   let w = Backpack.warning_no_repo_config () in
   assert_equal (`String Names.w_no_repo_config) (Yojson.Safe.Util.member "code" w);
@@ -217,6 +232,7 @@ let () =
        "case_all_lifecycles_and_escapes_preserved" >:: case_all_lifecycles_and_escapes_preserved;
        "case_render_default_under_15_lines_and_parses" >:: case_render_default_under_15_lines_and_parses;
        "case_validation_refusals" >:: case_validation_refusals;
+       "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
        "case_warning_and_json_shape" >:: case_warning_and_json_shape;
        QCheck_ounit.to_ounit2_test law_render_parse_roundtrip_and_line_cap;
      ])

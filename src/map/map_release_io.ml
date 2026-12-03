@@ -4,6 +4,7 @@
 
 open Gitx
 open Store
+open Syntax.Result_syntax
 
 let map_release_commit_msg ~slug ~partial ~tag_opt ~body_summary =
   let scope = if partial then " (partial)" else "" in
@@ -30,12 +31,12 @@ let quest_bump_at ~source_tip q =
          | Some txt -> (Release.parse_quest_md txt).Release.bump
          | None -> None) in
   match raw_opt with
-  | None -> None
+  | None -> Ok None
   | Some b_str ->
       (match Release.parse_bump b_str with
-       | Some b -> Some b
+       | Some b -> Ok (Some b)
        | None ->
-           err Names.e_bump_missing
+           cli_error Names.e_bump_missing
              (`Assoc [ ("quest", json_str q); ("bump", json_str b_str) ])
              ("Invalid bump in " ^ q ^ ": " ^ b_str ^ "; pass --bump major|minor|patch|none.") 1)
 
@@ -49,32 +50,35 @@ let map_desk_dirs ~slug map_ref =
     default_desk :: wts
   else wts
 
-let run (opts : Release_io.opts) id =
-  let slug = match opts.map with Some s -> s | None -> usage "--map needs a map slug" in
-  check_slug slug;
-  if not opts.dry_run && not id.decider_human then
-    err Names.e_human_required
-      (`Assoc [ ("mode", json_str "map"); ("map", json_str slug) ])
-      "Releasing a map requires a human decision (BP3_DECIDER=human); use --dry-run to preview." 1;
+let run (opts : Release_io.opts) id : (int, cli_err) result =
+  let* slug = match opts.map with Some s -> Ok s | None -> cli_usage "--map needs a map slug" in
+  let* () = check_slug_r slug in
+  let* () =
+    if not opts.dry_run && not id.decider_human then
+      cli_error Names.e_human_required
+        (`Assoc [ ("mode", json_str "map"); ("map", json_str slug) ])
+        "Releasing a map requires a human decision (BP3_DECIDER=human); use --dry-run to preview." 1
+    else Ok () in
 
-  let manifest_opt = Release_io.load_manifest () in
+  let* manifest_opt = Release_io.load_manifest () in
   let manifest_target =
     match manifest_opt with Some cfg -> cfg.Backpack.release_target | None -> None in
-  let target = Release_io.detect_target_branch (Release_io.first_some opts.target manifest_target) in
+  let* target = Release_io.detect_target_branch (Release_io.first_some opts.target manifest_target) in
   let target_ref = "refs/heads/" ^ target in
   let map_branch = Layout.map_branch slug in
   let map_ref = "refs/heads/" ^ map_branch in
 
-  let source_tip =
+  let* source_tip =
     match ref_tip map_ref with
-    | Some s -> s
-    | None -> not_found "branch" map_branch in
+    | Some s -> Ok s
+    | None -> cli_not_found "branch" map_branch in
 
   let map_wts = map_desk_dirs ~slug map_ref in
-  if not opts.dry_run then begin
-    Release_io.check_clean_dir (current_root ());
-    List.iter Release_io.check_clean_dir map_wts
-  end;
+  let* () =
+    if opts.dry_run then Ok ()
+    else
+      let* () = Release_io.check_clean_dir (current_root ()) in
+      result_iter Release_io.check_clean_dir map_wts in
 
   let root = current_root () in
   let lm = Quest_map_io.load_map_from_ref ~root ~slug (Some map_branch) in
@@ -82,23 +86,27 @@ let run (opts : Release_io.opts) id =
   let ev = Quest_map.evaluate lm.lm_spec facts in
 
   let promoted = ev.ev_landed_in_map in
-  if promoted = [] then
-    err Names.e_not_ready
-      (`Assoc [ ("map", json_str slug); ("branch", json_str map_branch) ])
-      ("No landed_in_map quests ready to release on " ^ map_branch ^ ".") 1;
+  let* () =
+    if promoted = [] then
+      cli_error Names.e_not_ready
+        (`Assoc [ ("map", json_str slug); ("branch", json_str map_branch) ])
+        ("No landed_in_map quests ready to release on " ^ map_branch ^ ".") 1
+    else Ok () in
 
   let unfinished =
     List.filter_map (fun (lq : Quest_map.live_quest) ->
       match lq.lq_status with
       | Quest_map.Landed | Landed_in_map | Icebox | Canceled -> None
       | _ -> Some lq.lq_spec.q_slug) ev.ev_quests in
-  if unfinished <> [] && not opts.partial then
-    err Names.e_map_incomplete
-      (`Assoc [ ("map", json_str slug);
-                ("unfinished", `List (List.map json_str unfinished));
-                ("landed_in_map", `List (List.map json_str promoted)) ])
-      ("Map " ^ slug ^ " has unfinished quests (" ^ String.concat ", " unfinished
-       ^ "); finish them or pass --partial.") 1;
+  let* () =
+    if unfinished <> [] && not opts.partial then
+      cli_error Names.e_map_incomplete
+        (`Assoc [ ("map", json_str slug);
+                  ("unfinished", `List (List.map json_str unfinished));
+                  ("landed_in_map", `List (List.map json_str promoted)) ])
+        ("Map " ^ slug ^ " has unfinished quests (" ^ String.concat ", " unfinished
+         ^ "); finish them or pass --partial.") 1
+    else Ok () in
 
   let effective_lifecycle =
     match lm.lm_spec.Quest_map.lifecycle with
@@ -107,15 +115,20 @@ let run (opts : Release_io.opts) id =
         (match manifest_opt with
          | Some cfg -> Some (cfg.Backpack.lifecycle, Quest_spec.Repo_src)
          | None -> None) in
-  let bumps = List.filter_map (quest_bump_at ~source_tip) promoted in
+  let* bump_opts =
+    List.fold_right (fun q acc ->
+      let* b = quest_bump_at ~source_tip q in
+      let+ bs = acc in
+      b :: bs) promoted (Ok []) in
+  let bumps = List.filter_map Fun.id bump_opts in
   let declared_bump = Release.max_bump ~default:Release.Minor bumps in
-  let explicit_bump =
+  let* explicit_bump =
     match opts.bump with
     | Some b_str ->
         (match Release.parse_bump b_str with
-         | Some b -> Some b
-         | None -> usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch|none)"))
-    | None -> None in
+         | Some b -> Ok (Some b)
+         | None -> cli_usage ("invalid --bump: " ^ b_str ^ " (expected major|minor|patch|none)"))
+    | None -> Ok None in
   let (bump, clamp_warn) =
     Release.resolve_bump ~lifecycle:effective_lifecycle ~declared_bump ~explicit_bump in
   let lc_fields =
@@ -143,46 +156,48 @@ let run (opts : Release_io.opts) id =
 
   let max_attempts = 3 in
   let rec try_release attempt =
-    let target_tip =
+    let* target_tip =
       match ref_tip target_ref with
-      | Some s -> s
-      | None -> not_found "branch" target in
+      | Some s -> Ok s
+      | None -> cli_not_found "branch" target in
     let target_wts = Release_io.worktrees_on_branch target_ref in
-    if not opts.dry_run then begin
-      Release_io.check_clean_dir (current_root ());
-      List.iter Release_io.check_clean_dir target_wts;
-      List.iter Release_io.check_clean_dir map_wts
-    end;
+    let* () =
+      if opts.dry_run then Ok ()
+      else
+        let* () = Release_io.check_clean_dir (current_root ()) in
+        let* () = result_iter Release_io.check_clean_dir target_wts in
+        result_iter Release_io.check_clean_dir map_wts in
 
-    let (strategy, drift, base_tree, parents, verified_merged) =
+    let* (strategy, drift, base_tree, parents, verified_merged) =
       if is_ancestor target_tip source_tip then
-        ("fast_forward", Release.None_drift, source_tip, [ source_tip ], "none")
-      else begin
-        if opts.ff_only then
-          err Names.e_not_fast_forward
-            (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
-                      ("source_tip", json_str source_tip) ])
-            ("Target branch " ^ target ^ " moved ahead of " ^ map_branch ^ " (--ff-only).") 1;
+        Ok ("fast_forward", Release.None_drift, source_tip, [ source_tip ], "none")
+      else
+        let* () =
+          if opts.ff_only then
+            cli_error Names.e_not_fast_forward
+              (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
+                        ("source_tip", json_str source_tip) ])
+              ("Target branch " ^ target ^ " moved ahead of " ^ map_branch ^ " (--ff-only).") 1
+          else Ok () in
         match Release_io.git_merge_tree ~ours:target_tip ~theirs:source_tip with
         | Error (`Conflict cs) ->
-            err Names.e_merge_conflict
+            cli_error Names.e_merge_conflict
               (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
                         ("source_tip", json_str source_tip);
                         ("conflicts", `List (List.map json_str cs)) ])
               ("In-memory merge of " ^ map_branch ^ " into " ^ target ^ " conflicted; resolve conflicts and retry.") 1
         | Error (`Git_error detail) ->
-            err Names.e_stale_world
+            cli_error Names.e_stale_world
               (`Assoc [ ("target", json_str target); ("detail", json_str detail) ])
               "git merge-tree failed while preparing map CAS merge." 1
         | Ok merged_tree ->
             let d = match Release_io.git_drifted_files ~source_tip ~target_tip with
               | Ok drifted -> Release.classify_drift ~quest:None drifted
               | Error () -> Release.Code in
-            let verified =
-              if opts.dry_run then "none"
+            let* verified =
+              if opts.dry_run then Ok "none"
               else Release_io.verify_merged_tree ~merged_tree ~parents:[ target_tip; source_tip ] ~drift:d ~attempt in
-            ("merge", d, merged_tree, [ target_tip; source_tip ], verified)
-      end in
+            Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified) in
 
     let prev_sv = Release.latest_semver_tag (Release_io.list_v_tags ()) in
     let prev_tag = Option.map Release.format_tag prev_sv in
@@ -254,104 +269,103 @@ let run (opts : Release_io.opts) id =
         ("dry_run", `Bool true);
         ("notes", json_str notes.Release.body);
       ] @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
-      Release_io.emit_verdict ~fmt:opts.fmt v; 0
+      Release_io.emit_verdict ~fmt:opts.fmt v;
+      Ok 0
     end else begin
-      let files = ref [] in
-      List.iter (fun q ->
-        let qj_path = Store.quest_json_path q in
-        (match git_show base_tree qj_path with
-         | Some raw ->
-             (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
-              | Ok updated when updated <> raw -> files := (qj_path, updated) :: !files
-              | _ -> ())
-         | None -> ());
-        let qpath = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
-        match git_show base_tree qpath with
-        | Some txt ->
-            let updated = Release.set_quest_status_landed txt in
-            if updated <> txt then files := (qpath, updated) :: !files
-        | None -> ()) promoted;
-      if not opts.partial then begin
-        let cur_map_raw =
-          match git_show base_tree lm.lm_path with
-          | Some t -> t
-          | None -> lm.lm_raw in
-        match Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed cur_map_raw with
-        | Ok updated_map ->
-            if updated_map <> cur_map_raw then files := (lm.lm_path, updated_map) :: !files
-        | Error msg ->
-            err Names.e_invalid_spec
-              (`Assoc [ ("file", json_str lm.lm_path); ("detail", json_str msg) ])
-              ("Failed to rewrite map status to landed in " ^ lm.lm_path ^ ": " ^ msg) 1
-      end;
-      (match next_ver with
-       | Some nv ->
-           if repo_mode () = "self" then begin
-             match git_show base_tree "src/quest/gitx.ml" with
-             | Some gitx_txt ->
-                 (match Release.sync_bp3_version ~new_version:nv gitx_txt with
-                  | Ok updated -> files := ("src/quest/gitx.ml", updated) :: !files
-                  | Error msg ->
-                      err Names.e_stale_world (`Assoc [ ("detail", json_str msg) ]) msg 1)
-             | None -> ()
-           end else begin
-             match git_show base_tree "VERSION" with
-             | Some _ -> files := ("VERSION", nv ^ "\n") :: !files
-             | None -> ()
-           end
-       | None -> ());
-      let files = List.rev !files in
-      let new_tip =
-        if strategy = "fast_forward" && files = [] then source_tip
+      let quest_files =
+        List.concat_map (fun q ->
+          let qj_path = Store.quest_json_path q in
+          let qj_upd =
+            match git_show base_tree qj_path with
+            | Some raw ->
+                (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
+                 | Ok updated when updated <> raw -> Some (qj_path, updated)
+                 | _ -> None)
+            | None -> None in
+          let qpath = Layout.quest_dir q ^ "/" ^ Layout.quest_file in
+          let qmd_upd =
+            match git_show base_tree qpath with
+            | Some txt ->
+                let updated = Release.set_quest_status_landed txt in
+                if updated <> txt then Some (qpath, updated) else None
+            | None -> None in
+          List.filter_map Fun.id [ qj_upd; qmd_upd ]) promoted in
+      let* map_files =
+        if opts.partial then Ok []
+        else
+          let cur_map_raw = Option.value (git_show base_tree lm.lm_path) ~default:lm.lm_raw in
+          match Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed cur_map_raw with
+          | Ok updated_map ->
+              Ok (if updated_map <> cur_map_raw then [ (lm.lm_path, updated_map) ] else [])
+          | Error msg ->
+              cli_error Names.e_invalid_spec
+                (`Assoc [ ("file", json_str lm.lm_path); ("detail", json_str msg) ])
+                ("Failed to rewrite map status to landed in " ^ lm.lm_path ^ ": " ^ msg) 1 in
+      let* ver_files =
+        match next_ver with
+        | None -> Ok []
+        | Some nv ->
+            if repo_mode () = "self" then
+              match git_show base_tree "src/quest/gitx.ml" with
+              | Some gitx_txt ->
+                  (match Release.sync_bp3_version ~new_version:nv gitx_txt with
+                   | Ok updated -> Ok [ ("src/quest/gitx.ml", updated) ]
+                   | Error msg -> cli_error Names.e_stale_world (`Assoc [ ("detail", json_str msg) ]) msg 1)
+              | None -> Ok []
+            else
+              match git_show base_tree "VERSION" with
+              | Some _ -> Ok [ ("VERSION", nv ^ "\n") ]
+              | None -> Ok [] in
+      let files = quest_files @ map_files @ ver_files in
+      let* new_tip =
+        if strategy = "fast_forward" && files = [] then Ok source_tip
         else
           let msg = map_release_commit_msg ~slug ~partial:opts.partial ~tag_opt ~body_summary:notes.Release.body in
           Release_io.plumbing_commit ~base_tree ~parents ~files ~msg in
-      let tag_obj_opt =
+      let* tag_obj_opt =
         match tag_opt with
-        | Some t -> Some (Release_io.plumbing_mktag ~commit:new_tip ~tag:t ~message:notes.Release.body)
-        | None -> None in
+        | Some t ->
+            let+ obj = Release_io.plumbing_mktag ~commit:new_tip ~tag:t ~message:notes.Release.body in
+            Some obj
+        | None -> Ok None in
 
       match Release_io.try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
       | Error err_s ->
           if attempt >= max_attempts then
-            err Names.e_stale_world
+            cli_error Names.e_stale_world
               (`Assoc [ ("target", json_str target); ("tag", Release_io.opt_json tag_opt);
                         ("attempts", `Int attempt); ("detail", json_str err_s) ])
               "Target branch moved or release tag already exists; re-read and retry." 1
           else try_release (attempt + 1)
       | Ok () ->
           Release_io.sync_clean_worktrees target_wts;
-
           let reason = match opts.reason with
             | Some r when r <> "" -> r
             | _ -> "release map " ^ slug ^ (if opts.partial then " (partial)" else "") in
-          List.iter (fun q ->
-            match fold_quest q with
-            | Some (_, qs, _, _, qtext) when Release_io.quest_promoted_info qtext = None ->
-                Release_io.append_quest_promote_line ~quest:q ~from_st:qs.st ~commit:new_tip
-                  ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
-                  ~release_kind ~reason ~id
-            | _ -> ()) promoted;
-
-          let release_url =
+          let* () =
+            result_iter (fun q ->
+              match fold_quest q with
+              | Some (_, qs, _, _, qtext) when Release_io.quest_promoted_info qtext = None ->
+                  Release_io.append_quest_promote_line ~quest:q ~from_st:qs.st ~commit:new_tip
+                    ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
+                    ~release_kind ~reason ~id
+              | _ -> Ok ()) promoted in
+          let* release_url =
             match tag_opt, gh_repo with
             | Some t, Some r ->
                 Release_io.push_and_create_gh_release ~remote:opts.remote ~target ~tag:t ~repo:r
                   ~title:notes.Release.title ~body:notes.Release.body ~commit:new_tip
-            | _ -> None in
-
-          let installed_prefix =
+            | _ -> Ok None in
+          let* installed_prefix =
             let env_skip = Sys.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
             let install_root = match target_wts with wt :: _ -> wt | [] -> current_root () in
             match repo_mode (), tag_opt, next_ver with
             | "self", Some t, Some nv when not opts.no_install && not env_skip ->
                 !Release_io.self_install_hook ~install_root ~tag:t ~version:nv ~commit:new_tip
-            | _ -> None in
-
+            | _ -> Ok None in
           let (released_desks, kept_desks, branch_deleted, warnings) =
             if opts.partial then ([], [], false, [])
             else Worktree.cleanup_map ~slug ~target ~source_tip:new_tip ~dry_run:false in
-
           let v = `Assoc ([
             ("ok", `Bool true);
             ("mode", json_str "map");
@@ -379,6 +393,7 @@ let run (opts : Release_io.opts) id =
             ("dry_run", `Bool false);
             ("notes", json_str notes.Release.body);
           ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
-          Release_io.emit_verdict ~fmt:opts.fmt v; 0
+          Release_io.emit_verdict ~fmt:opts.fmt v;
+          Ok 0
     end in
   try_release 1

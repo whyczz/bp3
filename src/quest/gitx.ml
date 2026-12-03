@@ -15,6 +15,33 @@ let err code facts guidance exit_code =
     ]);
   ]))
 
+type cli_err = {
+  ce_code : string;
+  ce_facts : Yojson.Safe.t;
+  ce_guidance : string;
+  ce_exit : int;
+}
+
+let cli_error code facts guidance exit_code =
+  Error { ce_code = code; ce_facts = facts; ce_guidance = guidance; ce_exit = exit_code }
+
+let cli_usage msg =
+  cli_error Names.e_usage (`Assoc [ ("detail", json_str msg) ]) ("Fix the call: " ^ msg) 2
+
+let cli_not_found what name =
+  cli_error Names.e_not_found (`Assoc [ (what, json_str name) ]) (what ^ " not found: " ^ name) 2
+
+let unwrap_cli_result = function
+  | Ok v -> v
+  | Error (e : cli_err) -> err e.ce_code e.ce_facts e.ce_guidance e.ce_exit
+
+let rec result_iter f = function
+  | [] -> Ok ()
+  | x :: rest ->
+      (match f x with
+       | Ok () -> result_iter f rest
+       | Error _ as e -> e)
+
 let usage msg = err Names.e_usage (`Assoc [("detail", json_str msg)]) ("Fix the call: " ^ msg) 2
 let not_found what name =
   err Names.e_not_found (`Assoc [(what, json_str name)]) (what ^ " not found: " ^ name) 2
@@ -40,7 +67,7 @@ let read_file_or path default =
     let n = in_channel_length ic in
     let s = really_input_string ic n in
     close_in ic; s
-  with _ -> default
+  with Sys_error _ -> default
 
 (* env: "KEY=value" overrides for the child only; never putenv. *)
 let child_env env =

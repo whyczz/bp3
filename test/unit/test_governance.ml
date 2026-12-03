@@ -199,6 +199,55 @@ let case_bp3_real_context_json_matches_backpack _ =
        assert_bool "preserves three-round commit binding claim verbatim"
          (List.exists (fun c -> has c.Governance.cl_claim "after three rounds") cl.cc_claims))
 
+let case_applicative_multi_error_accumulation _ =
+  let bad_multi = {|{
+    "version": 99,
+    "repo": "bad repo!",
+    "summary": "",
+    "chapters": {
+      "terms": { "terms": [ { "name": "", "definition": "" } ] },
+      "rules": {
+        "rules": [ { "id": "r1", "severity": "bogus", "scope": "nope", "enforcement": "magic", "text": "" } ],
+        "signoffs": []
+      },
+      "grading": {
+        "title": "",
+        "gate": "not-an-object",
+        "severity_policy": "not-an-object",
+        "rules": [ { "id": "g1", "severity": "bad", "scope": "nope", "enforcement": "nope", "text": "" } ]
+      },
+      "craft": {
+        "rules": [
+          { "id": "craft.bad", "scope": "ocaml", "when": "", "prefer": "x", "avoid": "", "severity": "bogus", "enforcement": "nope" }
+        ]
+      }
+    }
+  }|} in
+  (match Governance.parse_string bad_multi with
+   | Ok _ -> assert_failure "expected multi-error Error, got Ok"
+   | Error errs ->
+       let check sub =
+         assert_bool
+           (Printf.sprintf "expected %S in [%s]" sub (String.concat "; " errs))
+           (List.exists (fun e -> has e sub) errs) in
+       check "unsupported version 99";
+       check "summary must be a non-empty string";
+       check "chapters.terms: terms[0].name must be a non-empty string";
+       check "chapters.rules.rules[0].severity invalid: bogus";
+       check "chapters.grading.gate must be an object";
+       check "chapters.craft.rules[0].when must be a non-empty string";
+       check "chapters.craft.rules[0].severity invalid: bogus");
+  let dup_craft =
+    Str.global_replace
+      (Str.regexp_string {|"craft": {
+      "rules": [|})
+      {|"craft": {
+      "rules": [
+        { "id": "craft.dup", "scope": "data", "when": "w", "prefer": "p", "avoid": "a", "severity": "major", "enforcement": "grader" },
+        { "id": "craft.dup", "scope": "data", "when": "w2", "prefer": "p2", "avoid": "a2", "severity": "minor", "enforcement": "grader" },|}
+      sample_context in
+  expect_err "duplicate craft rule id: craft.dup" (Governance.parse_string dup_craft)
+
 let law_governance_json_roundtrip =
   let open QCheck2.Gen in
   let sev_gen = oneof_list [ "critical"; "major"; "minor" ] in
@@ -221,6 +270,7 @@ let () =
     ("governance" >::: [
        "case_parse_valid_and_stale_claims_and_brief_render" >:: case_parse_valid_and_stale_claims_and_brief_render;
        "case_validation_refusals" >:: case_validation_refusals;
+       "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
        "case_context_diff_violations_protects_only_rules_and_grading" >:: case_context_diff_violations_protects_only_rules_and_grading;
        "case_bp3_real_context_json_matches_backpack" >:: case_bp3_real_context_json_matches_backpack;
        QCheck_ounit.to_ounit2_test law_governance_json_roundtrip;
