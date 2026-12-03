@@ -696,6 +696,39 @@ let target_status target_opt =
           | Error _ -> false) wts in
       (Some target, wts, dirty_wt)
 
+let finalize_land_draft ~slug ~branch ~target ~landed_tip ~rebased ~attempts
+    ~conductor_path ~delete_branch release_res =
+  match release_res with
+  | Ok _ ->
+      let branch_deleted = delete_branch () in
+      Ok (`Assoc [("ok", `Bool true);
+                  ("draft", json_str slug);
+                  ("branch", json_str branch);
+                  ("target", json_str target);
+                  ("commit", json_str landed_tip);
+                  ("rebased", `Bool rebased);
+                  ("attempts", `Int attempts);
+                  ("landed", `Bool true);
+                  ("released", `Bool true);
+                  ("branch_deleted", `Bool branch_deleted);
+                  ("conductor_path", json_str conductor_path)])
+  | Error e ->
+      cli_error e.ce_code
+        (`Assoc [("draft", json_str slug);
+                 ("branch", json_str branch);
+                 ("target", json_str target);
+                 ("commit", json_str landed_tip);
+                 ("rebased", `Bool rebased);
+                 ("attempts", `Int attempts);
+                 ("landed", `Bool true);
+                 ("released", `Bool false);
+                 ("branch_deleted", `Bool false);
+                 ("conductor_path", json_str conductor_path);
+                 ("detail", json_str e.ce_guidance)])
+        ("Draft landed on " ^ target ^ " at " ^ landed_tip ^
+         ", but desk cleanup failed; run bp3 harness desk release --draft " ^
+         slug ^ " --force.") 1
+
 let do_land_draft slug target_opt =
   let* () = Store.check_slug_r slug in
   let run_id = draft_run_id slug in
@@ -785,21 +818,11 @@ let do_land_draft slug target_opt =
       else try_cas (attempt + 1) rebased
     end in
   let* (target, landed_tip, attempts, rebased) = try_cas 1 false in
-  let* _ = do_remove r.r_path false in
-  delete_record r.r_run;
-  let branch_deleted =
-    run_status ["git"; "-C"; mr; "update-ref"; "-d"; "refs/heads/" ^ branch; landed_tip] = 0 in
-  Ok (`Assoc [("ok", `Bool true);
-              ("draft", json_str slug);
-              ("branch", json_str branch);
-              ("target", json_str target);
-              ("commit", json_str landed_tip);
-              ("rebased", `Bool rebased);
-              ("attempts", `Int attempts);
-              ("landed", `Bool true);
-              ("released", `Bool true);
-              ("branch_deleted", `Bool branch_deleted);
-              ("conductor_path", json_str mr)])
+  finalize_land_draft ~slug ~branch ~target ~landed_tip ~rebased ~attempts
+    ~conductor_path:mr
+    ~delete_branch:(fun () ->
+      run_status ["git"; "-C"; mr; "update-ref"; "-d"; "refs/heads/" ^ branch; landed_tip] = 0)
+    (release_record r false)
 
 let do_release run_id force =
   let* r =

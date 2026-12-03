@@ -300,7 +300,6 @@ let commit_files_r ~branch ~base_tip ~expect_tip ~files ~msg =
     let* () = if code = 0 then Ok () else stale () in
     let new_tip, code = git_out ~input:msg ["commit-tree"; tree; "-p"; base_tip] in
     let* () = if code = 0 then Ok () else stale () in
-    cleanup ();
     let code = run_status (git ["update-ref"; branch; new_tip; expect_tip]) in
     if code <> 0 then stale ()
     else (invalidate_ref_caches (); Ok new_tip))

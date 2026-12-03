@@ -43,13 +43,14 @@ let rec rm_rf path =
 
 let read_file path =
   let ic = open_in_bin path in
-  let n = in_channel_length ic in
-  let s = really_input_string ic n in
-  close_in ic;
-  s
+  Fun.protect
+    ~finally:(fun () -> close_in_noerr ic)
+    (fun () ->
+      let n = in_channel_length ic in
+      really_input_string ic n)
 
 let read_file_or_empty path =
-  try read_file path with Sys_error _ -> ""
+  try read_file path with Sys_error _ | End_of_file -> ""
 
 let write_file path content =
   mkdir_p (Filename.dirname path);

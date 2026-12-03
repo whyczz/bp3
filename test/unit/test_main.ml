@@ -112,6 +112,43 @@ let case_verbs_normalize_long_and_short_spellings_and_help_flags _ =
   assert_bool "dep is not a verb" (not (Cli.is_verb "dep"));
   assert_bool "-h" (Cli.is_help "-h"); assert_bool "--help" (Cli.is_help "--help"); assert_bool "help" (not (Cli.is_help "help"))
 
+let case_finalize_land_draft_preserves_landed_state_on_cleanup_failure _ =
+  let deleted = ref false in
+  let ok_res =
+    Worktree.finalize_land_draft ~slug:"demo" ~branch:"draft/demo" ~target:"master"
+      ~landed_tip:"abc1234" ~rebased:true ~attempts:2 ~conductor_path:"/repo"
+      ~delete_branch:(fun () -> deleted := true; true)
+      (Ok (`Assoc [ ("released", `Bool true) ])) in
+  assert_bool "delete_branch called on Ok" !deleted;
+  (match ok_res with
+   | Ok j ->
+       let open Yojson.Safe.Util in
+       assert_equal true (j |> member "landed" |> to_bool);
+       assert_equal true (j |> member "released" |> to_bool);
+       assert_equal true (j |> member "branch_deleted" |> to_bool)
+   | Error _ -> assert_failure "expected Ok on clean release");
+  let deleted_on_err = ref false in
+  let err_res =
+    Worktree.finalize_land_draft ~slug:"demo" ~branch:"draft/demo" ~target:"master"
+      ~landed_tip:"abc1234" ~rebased:false ~attempts:1 ~conductor_path:"/repo"
+      ~delete_branch:(fun () -> deleted_on_err := true; true)
+      (Gitx.cli_error Names.e_dirty_tree (`Assoc [ ("path", `String "/desk") ])
+         "Worktree is dirty; commit the work or remove with --force." 1) in
+  assert_bool "delete_branch NOT called on cleanup Error" (not !deleted_on_err);
+  match err_res with
+  | Ok _ -> assert_failure "expected Error on post-CAS cleanup failure"
+  | Error e ->
+      let open Yojson.Safe.Util in
+      assert_equal ~printer:Fun.id Names.e_dirty_tree e.Gitx.ce_code;
+      assert_equal 1 e.Gitx.ce_exit;
+      assert_equal true (e.Gitx.ce_facts |> member "landed" |> to_bool);
+      assert_equal false (e.Gitx.ce_facts |> member "released" |> to_bool);
+      assert_equal false (e.Gitx.ce_facts |> member "branch_deleted" |> to_bool);
+      assert_equal "abc1234" (e.Gitx.ce_facts |> member "commit" |> to_string);
+      assert_bool "guidance mentions force release recovery"
+        (try ignore (Str.search_forward (Str.regexp_string "release --draft demo --force") e.Gitx.ce_guidance 0); true
+         with Not_found -> false)
+
 let () =
   run_test_tt_main
     ("main" >::: [
@@ -126,4 +163,5 @@ let () =
        "char_parse_dep_list_keeps_each_duplicate_at_its_last_position" >:: char_parse_dep_list_keeps_each_duplicate_at_its_last_position;
        QCheck_ounit.to_ounit2_test law_parse_dep_list_has_no_blanks_or_duplicates;
        "case_verbs_normalize_long_and_short_spellings_and_help_flags" >:: case_verbs_normalize_long_and_short_spellings_and_help_flags;
+       "case_finalize_land_draft_preserves_landed_state_on_cleanup_failure" >:: case_finalize_land_draft_preserves_landed_state_on_cleanup_failure;
      ])
