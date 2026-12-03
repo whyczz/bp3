@@ -44,8 +44,9 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
      - `code` (default): read its acceptance gates from `quest.json`
        (or `NODE.md` on legacy quests), make the
        change, run the node's `prove by` checks (`make check-full`
-       before handoff), commit clean, run `./scripts/receipt` on the
-       clean commit (when present in the repo), and cast
+       before handoff), commit clean, run `./scripts/red-first` (or
+       `./scripts/receipt` when present in the repo) on the clean
+       commit so commit-prefix/test red-first rules pass, and cast
        `bp3 q <quest> n <node> e handoff --commit <sha> --reason "..."`
        (pass `--allow-protected` only when the node intentionally
        updates a protected governance path; otherwise `E_PROTECTED_FILE`

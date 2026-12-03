@@ -259,7 +259,7 @@ let case_context_json_grading_node_design_and_decisions_render_and_legacy_is_ver
     quest_json = Some qjson;
     context_json = Some ctx_json;
     grading = None;
-    docs = [ "CLAUDE.md"; "AGENTS.md"; "context.json" ];
+    docs = [ "AGENTS.md" ];
   } in
   let b_new = Brief.render ~desk:"/d/g" i_new in
   assert_bool "cites context.json#chapters.grading" (has b_new "Repo grading rules (context.json#chapters.grading at abc1234):");
@@ -269,7 +269,14 @@ let case_context_json_grading_node_design_and_decisions_render_and_legacy_is_ver
   assert_bool "includes pseudocode" (has b_new "def check(ctx) -> list[Finding]:");
   assert_bool "includes Quest decisions" (has b_new "Quest decisions (quest.json at abc1234):");
   assert_bool "includes decision row" (has b_new "Terminology: plug -> chapter");
-  assert_bool "lists context.json in Read first" (has b_new "- CLAUDE.md, AGENTS.md, context.json");
+  assert_bool "lists slim AGENTS.md in Read first without full context.json"
+    (has b_new "- AGENTS.md" && not (has b_new "- CLAUDE.md, AGENTS.md, context.json"));
+  let b_delta_rc =
+    Brief.render ~role:Backpack.Red_chair ~desk:"/d/g"
+      { i_new with cycle = 2; prev = Some "1111111aaaa" } in
+  assert_bool "delta Read first uses git diff range" (has b_delta_rc "- `git diff 1111111..abc1234`");
+  assert_bool "delta red-chair scopes to touched functions"
+    (has b_delta_rc "do not re-read full untouched files");
   assert_bool "new brief passes is_verbatim" (Brief.is_verbatim b_new i_new);
   (* Legacy commit with GRADING.md stays byte-identical even if context_json is None *)
   let b_old = Brief.render ~desk:"/d/g" base in

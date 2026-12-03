@@ -86,6 +86,7 @@ type evidence = {
   ev_quests : quest_evidence list;
   ev_has_repo_config : bool;
   ev_grade_wall_s : float;
+  ev_grade_roles : Backpack.grade_roles;
   ev_human_turns_count : int;
   ev_feedback_records : feedback_record list;
 }
@@ -302,7 +303,21 @@ let plug_vacuous_test_bounce ev =
               else None) (grade_entries_with_cycle ne.ne_entries)) qe.qe_nodes) ev.ev_quests
 
 (* 5. grade_inversion: sum(grade.wall_s) > 180s && > 1.5x sum(author.wall_s),
-      or sum(grade.tokens_out) > 25k && > sum(author.tokens_out) when both > 0 *)
+      or sum(grade.tokens_out) > 25k * n_roles && > n_roles * sum(author.tokens_out)
+      when both > 0 (where n_roles is the configured parallel specialist role count
+      for the node's lane, defaulting to 1 when quest.json spec is absent). *)
+let roles_for_lane (roles : Backpack.grade_roles) = function
+  | "micro" -> roles.gr_micro
+  | "high-blast-radius" -> roles.gr_high_blast_radius
+  | "mechanical_delta" -> roles.gr_mechanical_delta
+  | _ -> roles.gr_standard
+
+let node_role_count ~roles (qe : quest_evidence) node =
+  match Option.bind qe.qe_quest_spec (fun spec -> Quest_spec.find_node spec node) with
+  | None -> 1
+  | Some ns ->
+      max 1 (List.length (roles_for_lane roles ns.Quest_spec.lane))
+
 let plug_grade_inversion ev =
   List.concat_map (fun qe ->
       List.filter_map (fun ne ->
@@ -310,8 +325,11 @@ let plug_grade_inversion ev =
           let aw = Metrics.sum_metric ne.ne_samples "author.wall_s" in
           let go = Metrics.sum_metric ne.ne_samples "grade.tokens_out" in
           let ao = Metrics.sum_metric ne.ne_samples "author.tokens_out" in
+          let n_roles = node_role_count ~roles:ev.ev_grade_roles qe ne.ne_node in
+          let role_mult = float_of_int n_roles in
           let wall_inv = gw > 180. && aw > 0. && gw > 1.5 *. aw in
-          let tok_inv = go > 25_000. && ao > 0. && go > ao in
+          let tok_inv =
+            go > 25_000. *. role_mult && ao > 0. && go > ao *. role_mult in
           if wall_inv then
             let ratio = gw /. aw in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
@@ -321,12 +339,18 @@ let plug_grade_inversion ev =
                    evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
                    summary = Printf.sprintf "grading wall (%.0fs) exceeded 1.5x author wall (%.0fs)" gw aw }
           else if tok_inv then
+            let threshold =
+              if n_roles > 1 then
+                Printf.sprintf "> %.0fk & grade.tokens_out > %dx author (%d roles)"
+                  (25. *. role_mult) n_roles n_roles
+              else "> 25k & grade.tokens_out > author.tokens_out" in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
                    observed = Printf.sprintf "grade %.0f vs author %.0f tok_out" go ao;
-                   threshold = "> 25k & grade.tokens_out > author.tokens_out";
+                   threshold;
                    evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
-                   summary = Printf.sprintf "grader output tokens (%.0f) exceeded author output tokens (%.0f)" go ao }
+                   summary = Printf.sprintf "grader output tokens (%.0f) exceeded %sauthor output tokens (%.0f)"
+                     go (if n_roles > 1 then Printf.sprintf "%dx " n_roles else "") ao }
           else None) qe.qe_nodes) ev.ev_quests
 
 (* 6. coverage_gap: grade/handoff edges > 0 with 0 samples; skips legacy pre-metrics quests *)

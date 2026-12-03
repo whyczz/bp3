@@ -41,9 +41,11 @@ let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
     qe_quest_spec = quest_spec }
 
 let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
-    ?(grade_wall_s = 300.) ?(human_turns_count = 0) ?(feedback_records = []) quests =
+    ?(grade_wall_s = 300.) ?(grade_roles = Backpack.default_grade_roles)
+    ?(human_turns_count = 0) ?(feedback_records = []) quests =
   { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = quests;
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
+    ev_grade_roles = grade_roles;
     ev_human_turns_count = human_turns_count;
     ev_feedback_records = feedback_records }
 
@@ -203,7 +205,24 @@ let case_plug_5_grade_inversion _ =
   (* missing author metrics (0.) must NOT false-fire *)
   let no_author = clean_node ~samples:[ sample "grade.wall_s" 250.; sample "grade.tokens_out" 900. ] () in
   assert_bool "missing author does not invert"
-    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ no_author ] () ]))))
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ no_author ] () ]))));
+  (* 3-role high-blast-radius scales token threshold by 3x (> 75k & > 3x author) *)
+  let hbr_spec =
+    Result.get_ok
+      (Quest_spec.parse_string
+         {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"N1","lane":"high-blast-radius","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}) in
+  let hbr_within = clean_node ~samples:[
+      sample "grade.wall_s" 100.; sample "author.wall_s" 120.;
+      sample "grade.tokens_out" 55_000.; sample "author.tokens_out" 20_000.;
+    ] () in
+  assert_bool "3-role within 3x does not invert"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ hbr_within ] () ]))));
+  let hbr_over = clean_node ~samples:[
+      sample "grade.wall_s" 100.; sample "author.wall_s" 120.;
+      sample "grade.tokens_out" 80_000.; sample "author.tokens_out" 20_000.;
+    ] () in
+  assert_bool "3-role > 75k & > 3x still inverts"
+    (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ hbr_over ] () ])))
 
 let case_plug_6_coverage_gap _ =
   (* modern quest with 0 samples fires *)

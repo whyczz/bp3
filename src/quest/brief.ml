@@ -184,11 +184,15 @@ let render_body ~join_line ?preamble ~role ?desk i =
     | Some _, None -> "- " ^ Store.quest_json_path i.quest
     | Some _, Some _ -> "- " ^ Store.quest_json_path i.quest ^ ", " ^ node_md_path i.quest i.node ^ " and " ^ quest_md_path i.quest
     | None, _ -> "- " ^ node_md_path i.quest i.node ^ " and " ^ quest_md_path i.quest in
+  let diff_cmd =
+    match i.prev with
+    | None -> "- `git show " ^ c7 ^ "`"
+    | Some p -> "- `git diff " ^ short p ^ ".." ^ c7 ^ "`" in
   let read_first =
     String.concat "\n"
       ([ "Read first:"; spec_line ]
        @ (if i.docs = [] then [] else [ "- " ^ String.concat ", " i.docs ])
-       @ [ "- `git show " ^ c7 ^ "`" ]) in
+       @ [ diff_cmd ]) in
   let others_line =
     "Other nodes' commits in that range: "
     ^ (match i.others with
@@ -205,7 +209,7 @@ let render_body ~join_line ?preamble ~role ?desk i =
     | Some p, (Backpack.Craft | Backpack.Red_chair) ->
         let p7 = short p in
         [ "Previous round: " ^ p7 ^ " was graded needs_fix. Static delta review: inspect `git diff "
-          ^ p7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below) without running builds or tests.\n"
+          ^ p7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below) and only directly touched functions — do not re-read full untouched files or run builds/tests.\n"
           ^ others_line ] in
   let gate_para = match role, i.gate with
     | Backpack.Correctness, Some g when String.trim g <> "" -> [ "Repo gate (" ^ Layout.manifest_file ^ "): " ^ g ]
@@ -419,12 +423,15 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     | Ok resolved -> resolved
     | Error (`Ambiguous _) -> None in
   let context_json = show Layout.repo_context_file in
+  let agent_doc =
+    if show "AGENTS.md" <> None then [ "AGENTS.md" ]
+    else if show "CLAUDE.md" <> None then [ "CLAUDE.md" ]
+    else [] in
   let docs =
     match context_json with
-    | Some _ ->
-        List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; Layout.repo_context_file ]
+    | Some _ -> agent_doc
     | None ->
-        List.filter (fun d -> show d <> None) [ "CLAUDE.md"; "AGENTS.md"; "CONSTRAINTS.md"; Layout.concepts_file ] in
+        agent_doc @ List.filter (fun d -> show d <> None) [ "CONSTRAINTS.md"; Layout.concepts_file ] in
   { quest; node; cycle; commit;
     node_md = show (node_md_path quest node);
     quest_json;
