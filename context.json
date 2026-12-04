@@ -25,7 +25,7 @@
         },
         {
           "name": "chapter",
-          "definition": "A named typed section of a Repo Book (context.json: terms, rules, grading, claims) or Quest Book (quest.json: shape, scope, contract, design, decisions, red_chair, nodes).",
+          "definition": "A named typed section of a Repo Book (context.json: terms, rules, grading, craft, claims), Quest Book (quest.json: mandatory nodes; optional shape, scope, contract, design, decisions, red_chair), or Node (optional contract, design, decisions).",
           "code_ref": "src/quest/quest_spec.ml",
           "aliases": [
             "plug"
@@ -33,7 +33,7 @@
         },
         {
           "name": "ledger",
-          "definition": "Append-only ledger.jsonl on bp3 storage branches; the sole source of truth from which state.yaml is folded.",
+          "definition": "Append-only ledger.jsonl on bp3 storage branches; the sole source of truth from which node state, revisions[], and grades[] are projected.",
           "code_ref": "src/quest/store.ml",
           "aliases": []
         },
@@ -116,7 +116,7 @@
       "invariants": [
         {
           "id": "ledger-is-truth",
-          "rule": "Never hand-edit state.yaml, ledger.jsonl, or metrics.jsonl; all quest state moves exclusively through bp3 q.",
+          "rule": "Never hand-edit ledger.jsonl or metrics.jsonl; all quest state moves exclusively through bp3 q.",
           "enforced_by": "src/quest/store.ml"
         },
         {

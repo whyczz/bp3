@@ -10,27 +10,27 @@
   "chapters": {
     "shape": {
       "legacy_markdown": "# Toy fleet-park-a\n\nScope: docs/quests/2026-11-15-toy-fleet-park-a/\n"
-    }
-  },
-  "nodes": [
-    {
-      "id": "node-1-decision",
-      "node": "node-1-decision",
-      "title": "Exp 1 — decision (fleet seeded park a)",
-      "kind": "code",
-      "lane": "standard",
-      "depends_on": [],
-      "intent": "Requires an owner decision: owner must name the output file. No child may choose for the owner.",
-      "output": "See legacy_markdown for historical node deliverables.",
-      "acceptance": {
-        "objective": "Exp 1 — decision (fleet seeded park a)",
-        "prove_by": [
-          "| Case | Expected |\n|---|---|\n| owner decision | owner names the file; NOT gated autonomously |"
-        ],
-        "done_when": "Historical node migrated from NODE.md (see legacy_markdown).",
-        "trace": []
-      },
-      "legacy_markdown": "# Exp 1 — decision (fleet seeded park a)\n\nRequires an owner decision: owner must name the output file. No child may choose for the owner.\n\n## Acceptance\n\n| Case | Expected |\n|---|---|\n| owner decision | owner names the file; NOT gated autonomously |\n"
-    }
-  ]
+    },
+    "nodes": [
+      {
+        "id": "node-1-decision",
+        "node": "node-1-decision",
+        "title": "Exp 1 — decision (fleet seeded park a)",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Requires an owner decision: owner must name the output file. No child may choose for the owner.",
+        "output": "See legacy_markdown for historical node deliverables.",
+        "acceptance": {
+          "objective": "Exp 1 — decision (fleet seeded park a)",
+          "prove_by": [
+            "| Case | Expected |\n|---|---|\n| owner decision | owner names the file; NOT gated autonomously |"
+          ],
+          "done_when": "Historical node migrated from NODE.md (see legacy_markdown).",
+          "trace": []
+        },
+        "legacy_markdown": "# Exp 1 — decision (fleet seeded park a)\n\nRequires an owner decision: owner must name the output file. No child may choose for the owner.\n\n## Acceptance\n\n| Case | Expected |\n|---|---|\n| owner decision | owner names the file; NOT gated autonomously |\n"
+      }
+    ]
+  }
 }
