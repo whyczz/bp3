@@ -258,25 +258,25 @@ let render_body ~join_line ?preamble ~role ?desk i =
         [ "Blast radius: " ^ Quest_spec.render_blast_radius br ]
     | _ -> [] in
   let parsed_gov = lazy (
-    Option.bind i.context_json (fun raw -> Result.to_option (Governance.parse_string raw))
+    Option.bind i.context_json (fun raw -> Result.to_option (Context_spec.parse_string raw))
   ) in
   let has_craft, role_rules_section =
     match role with
     | Backpack.Correctness ->
         let section =
-          match Option.bind (Lazy.force parsed_gov) (fun g -> g.Governance.grading) with
+          match Option.bind (Lazy.force parsed_gov) (fun g -> g.Context_spec.grading) with
           | Some gc ->
               "Repo grading rules (context.json#chapters.grading at " ^ c7 ^ "):\n\n"
-              ^ Governance.render_grading_for_brief gc
+              ^ Context_spec.render_grading_for_brief gc
           | None ->
               "No context.json#chapters.grading at " ^ c7 ^ ": run the repo's documented test gate and name it." in
         (false, section)
     | Backpack.Craft ->
-        (match Option.bind (Lazy.force parsed_gov) (fun g -> g.Governance.craft) with
+        (match Option.bind (Lazy.force parsed_gov) (fun g -> g.Context_spec.craft) with
          | Some crc ->
              (true,
               "Repo craft rules (context.json#chapters.craft at " ^ c7 ^ "):\n\n"
-              ^ Governance.render_craft_for_brief crc)
+              ^ Context_spec.render_craft_for_brief crc)
          | None ->
              (false,
               "No context.json#chapters.craft at " ^ c7 ^ ": judge general railway/FP clarity and flag only critical/major maintainability defects."))

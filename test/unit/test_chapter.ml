@@ -14,7 +14,7 @@ let expect_ok = function
 
 let sample_gctx =
   expect_ok
-    (Governance.parse_string ~expected_repo:"demo"
+    (Context_spec.parse_string ~expected_repo:"demo"
        {|{
          "version": 1,
          "repo": "demo",
@@ -248,7 +248,7 @@ let case_node_fanout_large_emits_minor_hint _ =
 let case_craft_rule_id_check_in_red_chair _ =
   let gctx_with_craft =
     expect_ok
-      (Governance.parse_string ~expected_repo:"demo"
+      (Context_spec.parse_string ~expected_repo:"demo"
          {|{
            "version": 1,
            "repo": "demo",

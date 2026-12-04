@@ -1,7 +1,7 @@
-(* governance — pure OCaml parser, validator, JSON codec, Brief grading
+(* context_spec — pure OCaml parser, validator, JSON codec, Brief grading/craft
    renderer, 90-day context staleness detector, and section-level
    E_PROTECTED_FILE diff guard for the unified Repo Book context.json
-   (chapters: {terms, rules, grading, claims}; Ticket #18 gov.1). *)
+   (chapters: {terms, rules, grading, craft, claims}; Ticket #18 gov.1, #28 rename.1). *)
 
 type rule = {
   r_id : string;

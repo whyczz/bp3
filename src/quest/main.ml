@@ -493,7 +493,7 @@ let do_update quest node edge fl id =
            let bad_prot = protected_violations ~quest ~node ~allow_protected:fl.allow_protected touched in
            let bad_ctx =
              if (not fl.allow_protected) && List.mem Layout.repo_context_file touched then
-               (match Governance.context_diff_violations
+               (match Context_spec.context_diff_violations
                   ~before_json:(git_show (full ^ "^") Layout.repo_context_file)
                   ~after_json:(git_show full Layout.repo_context_file) with
                 | Ok () -> []
@@ -515,7 +515,7 @@ let do_update quest node edge fl id =
                         | Some node_spec ->
                             let ctx_opt =
                               match git_show full Layout.repo_context_file with
-                              | Some craw -> Result.to_option (Governance.parse_string craw)
+                              | Some craw -> Result.to_option (Context_spec.parse_string craw)
                               | None -> None in
                             let ctx = {
                               Chapter.rc_today = Config.today_ymd ();
@@ -1348,7 +1348,7 @@ let do_q_check argv =
           | Ok lc -> lc
           | Error (`Ambiguous _) -> None in
         let context_opt =
-          match Governance.load_opt ?expected_repo root with
+          match Context_spec.load_opt ?expected_repo root with
           | Ok opt -> opt
           | Error errs ->
               err Names.e_invalid_concepts

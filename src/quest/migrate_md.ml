@@ -839,7 +839,7 @@ let context_of_legacy_root ~repo ~default_gate ~today
       [ ("terms", terms_chapter); ("rules", rules_chapter) ]
       @ grading_field @ claims_field));
   ] in
-  match Governance.parse_json ~expected_repo:repo doc with
+  match Context_spec.parse_json ~expected_repo:repo doc with
   | Ok _ -> Ok doc
   | Error errs -> Error errs
 
@@ -1139,7 +1139,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
         (* Two-step flow: context.json already exists; verify it before deleting legacy root files *)
         match read_file_opt ctx_path with
         | Some raw ->
-            (match Governance.parse_string ~expected_repo:repo raw with
+            (match Context_spec.parse_string ~expected_repo:repo raw with
              | Ok _ ->
                  if constraints_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions constraints_path;
                  if grading_md <> None then delete_if_flag ~dry_run ~delete_md ~counts ~actions grading_path;

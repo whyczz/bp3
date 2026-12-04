@@ -51,7 +51,7 @@ let case_bp3_real_concepts_and_backpack_agree _ =
     | Ok None -> assert_failure "bp3 backpack.json missing"
     | Error e -> assert_failure ("bp3 backpack.json invalid: " ^ e) in
   let (repo, terms, namespaces, invariants) =
-    match Governance.load_opt ~expected_repo:bcfg.repo "../.." with
+    match Context_spec.load_opt ~expected_repo:bcfg.repo "../.." with
     | Ok (Some g) -> (g.repo, g.terms.tc_terms, g.terms.tc_namespaces, g.terms.tc_invariants)
     | Ok None -> assert_failure "bp3 context.json missing"
     | Error es -> assert_failure ("bp3 context.json invalid: " ^ String.concat "; " es) in

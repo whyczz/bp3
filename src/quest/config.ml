@@ -41,16 +41,16 @@ let today_ymd () =
   Printf.sprintf "%04d-%02d-%02d" (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
 
 let context_summary_json ~today = function
-  | Some (doc : Governance.t) ->
+  | Some (doc : Context_spec.t) ->
       let grading_rules =
         match doc.grading with Some g -> List.length g.gc_rules | None -> 0 in
       let craft_rule_ids =
         match doc.craft with
-        | Some c -> List.map (fun (r : Governance.craft_rule) -> r.cr_id) c.crc_rules
+        | Some c -> List.map (fun (r : Context_spec.craft_rule) -> r.cr_id) c.crc_rules
         | None -> [] in
       let claims_cnt =
         match doc.claims with Some c -> List.length c.cc_claims | None -> 0 in
-      let stale = Governance.stale_context_claims ~today doc in
+      let stale = Context_spec.stale_context_claims ~today doc in
       `Assoc [
         ("present", `Bool true);
         ("repo", json_str doc.repo);
@@ -92,7 +92,7 @@ let view ~source =
               ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
       let expected_repo = Option.map (fun (c : Backpack.t) -> c.repo) repo_cfg_opt in
       let context_doc_opt =
-        match Governance.load_opt ?expected_repo (current_root ()) with
+        match Context_spec.load_opt ?expected_repo (current_root ()) with
         | Ok opt -> opt
         | Error errs ->
             err Names.e_invalid_concepts

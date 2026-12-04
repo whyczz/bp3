@@ -57,7 +57,7 @@ type finding = {
 type repo_ctx = {
   rc_today : string;
   rc_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
-  rc_context : Governance.t option;
+  rc_context : Context_spec.t option;
   rc_quest : Quest_spec.t;
   rc_map_owns : string list;
   rc_landed_nodes : string list;
@@ -338,7 +338,7 @@ let check_red_chair (ctx : repo_ctx) =
         match ctx.rc_context with
         | None -> []
         | Some gctx ->
-            let stale_ids = Governance.stale_context_claims ~today:ctx.rc_today gctx in
+            let stale_ids = Context_spec.stale_context_claims ~today:ctx.rc_today gctx in
             List.filter_map
               (fun cid ->
                 if List.mem cid stale_ids then
@@ -350,10 +350,10 @@ let check_red_chair (ctx : repo_ctx) =
                 else None)
               rc.rc_context_citations in
       let unknown_craft =
-        match Option.bind ctx.rc_context (fun g -> g.Governance.craft) with
+        match Option.bind ctx.rc_context (fun g -> g.Context_spec.craft) with
         | None -> []
         | Some crc ->
-            let valid_ids = List.map (fun (r : Governance.craft_rule) -> r.cr_id) crc.crc_rules in
+            let valid_ids = List.map (fun (r : Context_spec.craft_rule) -> r.cr_id) crc.crc_rules in
             List.filter_map
               (fun (f : Quest_spec.red_chair_finding) ->
                 if String.starts_with ~prefix:"craft." f.rc_rule_id

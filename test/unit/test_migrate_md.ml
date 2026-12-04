@@ -163,8 +163,8 @@ let case_root_governance_to_context _ =
     ~concepts_json:None with
   | Error es -> assert_failure ("context_of_legacy_root failed: " ^ String.concat "; " es)
   | Ok j ->
-      (match Governance.parse_json ~expected_repo:"predictor" j with
-       | Error es -> assert_failure ("Governance.parse_json failed: " ^ String.concat "; " es)
+      (match Context_spec.parse_json ~expected_repo:"predictor" j with
+       | Error es -> assert_failure ("Context_spec.parse_json failed: " ^ String.concat "; " es)
        | Ok doc ->
            assert_equal "predictor" doc.repo;
            assert_bool "has grading" (doc.grading <> None);

@@ -500,7 +500,7 @@ let legal_edges st = legal_edges_for Code st
 
 (* Built-in protected governance/gate paths (dag-contracts kinds.1):
    handoff refuses edits to these paths unless --allow-protected is set.
-   context.json is checked at section-level via Governance.context_diff_violations. *)
+   context.json is checked at section-level via Context_spec.context_diff_violations. *)
 let default_protected_files =
   [ "scripts/receipt"; "scripts/red-first" ]
 

@@ -137,7 +137,7 @@
         {
           "id": "lifecycle-single-source",
           "rule": "Repo lifecycle lives exclusively in backpack.json (never duplicated in context.json) with zero implicit defaults.",
-          "enforced_by": "src/quest/governance.ml"
+          "enforced_by": "src/quest/context_spec.ml"
         }
       ]
     },

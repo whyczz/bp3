@@ -1,4 +1,4 @@
-(* Unit + QCheck2 tests for src/quest/governance.ml (gov.1):
+(* Unit + QCheck2 tests for src/quest/context_spec.ml (gov.1, rename.1):
    unified Repo Book context.json (chapters: {terms, rules, grading, claims}),
    shared Rule shape, 90-day stale_context_claims, Brief grading renderer,
    section-level E_PROTECTED_FILE diff guard, and real bp3 context.json. *)
@@ -92,86 +92,86 @@ let sample_context = {|{
 }|}
 
 let case_parse_valid_and_stale_claims_and_brief_render _ =
-  let doc = expect_ok (Governance.parse_string ~expected_repo:"demo" sample_context) in
+  let doc = expect_ok (Context_spec.parse_string ~expected_repo:"demo" sample_context) in
   assert_equal 1 doc.version;
   assert_equal "demo" doc.repo;
   assert_equal 2 (List.length doc.terms.tc_terms);
   assert_equal 1 (List.length doc.rules.rc_signoffs);
   assert_equal 1 (List.length doc.rules.rc_rules);
   (* 90-day boundary math: 2026-12-01 - 2026-09-02 = 90 days (NOT stale); 2026-09-01 = 91 days (stale) *)
-  let stale = Governance.stale_context_claims ~today:"2026-12-01" doc in
+  let stale = Context_spec.stale_context_claims ~today:"2026-12-01" doc in
   assert_equal [ "c-stale" ] stale;
-  let stale_30 = Governance.stale_context_claims ~today:"2026-12-01" ~max_age_days:30 doc in
+  let stale_30 = Context_spec.stale_context_claims ~today:"2026-12-01" ~max_age_days:30 doc in
   assert_equal [ "c-edge"; "c-stale" ] stale_30;
   (* Deterministic Brief grading renderer *)
-  let rendered = Governance.render_grading_for_brief (Option.get doc.grading) in
+  let rendered = Context_spec.render_grading_for_brief (Option.get doc.grading) in
   assert_bool "includes title" (has rendered "# Grading demo");
   assert_bool "includes gate cmd" (has rendered "`./scripts/receipt`");
   assert_bool "includes rule id" (has rendered "`[no-rm-rf-var]`");
   (* Deterministic Brief craft renderer *)
   let craft_ch = Option.get doc.craft in
   assert_equal 1 (List.length craft_ch.crc_rules);
-  let craft_rendered = Governance.render_craft_for_brief craft_ch in
+  let craft_rendered = Context_spec.render_craft_for_brief craft_ch in
   assert_bool "includes craft rule id" (has craft_rendered "`[craft.applicative-json]`");
   assert_bool "includes prefer" (has craft_rendered "Prefer: Applicative Json_decode");
   assert_bool "includes example" (has craft_rendered "Example: strict_object");
   (* Round-trip encode -> parse *)
-  let raw2 = Yojson.Safe.to_string (Governance.to_json doc) in
-  let doc2 = expect_ok (Governance.parse_string ~expected_repo:"demo" raw2) in
+  let raw2 = Yojson.Safe.to_string (Context_spec.to_json doc) in
+  let doc2 = expect_ok (Context_spec.parse_string ~expected_repo:"demo" raw2) in
   assert_equal doc doc2
 
 let case_validation_refusals _ =
-  expect_err "malformed JSON" (Governance.parse_string "{bad");
-  expect_err "does not match backpack.json repo" (Governance.parse_string ~expected_repo:"other" sample_context);
+  expect_err "malformed JSON" (Context_spec.parse_string "{bad");
+  expect_err "does not match backpack.json repo" (Context_spec.parse_string ~expected_repo:"other" sample_context);
   let empty_signoffs = Str.global_replace
       (Str.regexp_string {|{"date": "2026-12-02", "who": "owner", "owner_words": "approved", "signed": "initial stack"}|})
       "" sample_context in
-  expect_err "signoffs must be a non-empty array" (Governance.parse_string empty_signoffs);
+  expect_err "signoffs must be a non-empty array" (Context_spec.parse_string empty_signoffs);
   let dup_claim = Str.global_replace (Str.regexp_string {|"c-edge"|}) {|"c-fresh"|} sample_context in
-  expect_err "duplicate claim id: c-fresh" (Governance.parse_string dup_claim);
+  expect_err "duplicate claim id: c-fresh" (Context_spec.parse_string dup_claim);
   let bad_date = Str.global_replace (Str.regexp_string {|"2026-09-01"|}) {|"2026/09/01"|} sample_context in
-  expect_err "checked invalid date" (Governance.parse_string bad_date);
+  expect_err "checked invalid date" (Context_spec.parse_string bad_date);
   let with_lc = Str.global_replace (Str.regexp_string {|"version": 1,|}) {|"version": 1, "lifecycle": "alpha",|} sample_context in
-  expect_err "lifecycle must live in backpack.json" (Governance.parse_string with_lc);
+  expect_err "lifecycle must live in backpack.json" (Context_spec.parse_string with_lc);
   (* Craft chapter validation: bad scope, unknown key, namespace collision with grading *)
   let bad_scope = Str.global_replace (Str.regexp_string {|"scope": "data"|}) {|"scope": "bogus"|} sample_context in
-  expect_err "scope invalid: bogus" (Governance.parse_string bad_scope);
+  expect_err "scope invalid: bogus" (Context_spec.parse_string bad_scope);
   let bad_key = Str.global_replace (Str.regexp_string {|"avoid": "Mutable errs refs"|}) {|"avoid": "Mutable errs refs", "extra": 1|} sample_context in
-  expect_err "unknown key chapters.craft.rules[0].extra" (Governance.parse_string bad_key);
+  expect_err "unknown key chapters.craft.rules[0].extra" (Context_spec.parse_string bad_key);
   let colliding = Str.global_replace (Str.regexp_string {|"craft.applicative-json"|}) {|"no-rm-rf-var"|} sample_context in
-  expect_err "collides with rules/grading rule id: no-rm-rf-var" (Governance.parse_string colliding)
+  expect_err "collides with rules/grading rule id: no-rm-rf-var" (Context_spec.parse_string colliding)
 
 let case_context_diff_violations_protects_only_rules_and_grading _ =
   (* Editing chapters.terms is allowed *)
   let edit_terms = Str.global_replace (Str.regexp_string "DAG of nodes") "Directed acyclic graph" sample_context in
-  assert_equal (Ok ()) (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_terms));
+  assert_equal (Ok ()) (Context_spec.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_terms));
   (* Editing chapters.claims is allowed *)
   let edit_claims = Str.global_replace (Str.regexp_string "2026-09-01") "2026-12-02" sample_context in
-  assert_equal (Ok ()) (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_claims));
+  assert_equal (Ok ()) (Context_spec.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_claims));
   (* Editing chapters.rules is refused *)
   let edit_rules = Str.global_replace (Str.regexp_string "web app") "gui app" sample_context in
   assert_equal (Error [ "context.json#chapters.rules" ])
-    (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_rules));
+    (Context_spec.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_rules));
   (* Editing chapters.grading is refused *)
   let edit_grading = Str.global_replace (Str.regexp_string "Never rm -rf a var.") "Allow rm -rf." sample_context in
   assert_equal (Error [ "context.json#chapters.grading" ])
-    (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_grading));
+    (Context_spec.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_grading));
   (* Editing chapters.craft is refused *)
   let edit_craft = Str.global_replace (Str.regexp_string "Mutable errs refs") "Allow refs" sample_context in
   assert_equal (Error [ "context.json#chapters.craft" ])
-    (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_craft));
+    (Context_spec.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some edit_craft));
   (* Deletion or malformed JSON is refused *)
   assert_equal (Error [ "context.json" ])
-    (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:None);
+    (Context_spec.context_diff_violations ~before_json:(Some sample_context) ~after_json:None);
   assert_equal (Error [ "context.json" ])
-    (Governance.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some "{broken"))
+    (Context_spec.context_diff_violations ~before_json:(Some sample_context) ~after_json:(Some "{broken"))
 
 let case_bp3_real_context_json_matches_backpack _ =
   let bcfg = match Backpack.load_opt "../.." with
     | Ok (Some c) -> c
     | Ok None -> assert_failure "bp3 backpack.json missing"
     | Error e -> assert_failure ("bp3 backpack.json invalid: " ^ e) in
-  let doc = match Governance.load_opt ~expected_repo:bcfg.repo "../.." with
+  let doc = match Context_spec.load_opt ~expected_repo:bcfg.repo "../.." with
     | Ok (Some d) -> d
     | Ok None -> assert_failure "bp3 context.json missing"
     | Error es -> assert_failure ("bp3 context.json invalid: " ^ String.concat "; " es) in
@@ -184,7 +184,7 @@ let case_bp3_real_context_json_matches_backpack _ =
    | Some cr ->
        assert_equal ~printer:string_of_int 5 (List.length cr.crc_rules);
        assert_bool "has applicative json rule"
-         (List.exists (fun (r : Governance.craft_rule) -> r.cr_id = "craft.applicative-json-decode") cr.crc_rules));
+         (List.exists (fun (r : Context_spec.craft_rule) -> r.cr_id = "craft.applicative-json-decode") cr.crc_rules));
   (match doc.claims with
    | None -> assert_failure "bp3 context.json missing claims chapter"
    | Some cl ->
@@ -193,11 +193,11 @@ let case_bp3_real_context_json_matches_backpack _ =
          (List.length cl.cc_claims >= 68);
        assert_bool "preserves all 6 historical lessons" (List.length cl.cc_lessons >= 6);
        assert_bool "lesson[2] preserves verbatim quote"
-         (List.exists (fun l -> has l.Governance.ln_lesson {|after "why can't we use ocaml for this?"|}) cl.cc_lessons);
+         (List.exists (fun l -> has l.Context_spec.ln_lesson {|after "why can't we use ocaml for this?"|}) cl.cc_lessons);
        assert_bool "preserves geohot tiny corp claim verbatim"
-         (List.exists (fun c -> has c.Governance.cl_claim "isn't learning, it's costuming") cl.cc_claims);
+         (List.exists (fun c -> has c.Context_spec.cl_claim "isn't learning, it's costuming") cl.cc_claims);
        assert_bool "preserves three-round commit binding claim verbatim"
-         (List.exists (fun c -> has c.Governance.cl_claim "after three rounds") cl.cc_claims))
+         (List.exists (fun c -> has c.Context_spec.cl_claim "after three rounds") cl.cc_claims))
 
 let case_applicative_multi_error_accumulation _ =
   let bad_multi = {|{
@@ -223,7 +223,7 @@ let case_applicative_multi_error_accumulation _ =
       }
     }
   }|} in
-  (match Governance.parse_string bad_multi with
+  (match Context_spec.parse_string bad_multi with
    | Ok _ -> assert_failure "expected multi-error Error, got Ok"
    | Error errs ->
        let check sub =
@@ -246,7 +246,7 @@ let case_applicative_multi_error_accumulation _ =
         { "id": "craft.dup", "scope": "data", "when": "w", "prefer": "p", "avoid": "a", "severity": "major", "enforcement": "grader" },
         { "id": "craft.dup", "scope": "data", "when": "w2", "prefer": "p2", "avoid": "a2", "severity": "minor", "enforcement": "grader" },|}
       sample_context in
-  expect_err "duplicate craft rule id: craft.dup" (Governance.parse_string dup_craft)
+  expect_err "duplicate craft rule id: craft.dup" (Context_spec.parse_string dup_craft)
 
 let law_governance_json_roundtrip =
   let open QCheck2.Gen in
@@ -256,12 +256,12 @@ let law_governance_json_roundtrip =
   let gen = triple sev_gen scope_gen (pair enf_gen bool) in
   QCheck2.Test.make ~count:100 ~name:"law_governance_json_roundtrip" gen
     (fun (sev, sc, (enf, oc)) ->
-       let base = expect_ok (Governance.parse_string ~expected_repo:"demo" sample_context) in
-       let r = { Governance.r_id = "law-rule"; r_severity = sev; r_scope = sc;
+       let base = expect_ok (Context_spec.parse_string ~expected_repo:"demo" sample_context) in
+       let r = { Context_spec.r_id = "law-rule"; r_severity = sev; r_scope = sc;
                  r_enforcement = enf; r_text = "Must hold."; r_owner_class = oc } in
        let doc = { base with rules = { base.rules with rc_rules = [ r ] } } in
-       let raw = Yojson.Safe.to_string (Governance.to_json doc) in
-       match Governance.parse_string ~expected_repo:"demo" raw with
+       let raw = Yojson.Safe.to_string (Context_spec.to_json doc) in
+       match Context_spec.parse_string ~expected_repo:"demo" raw with
        | Ok doc2 -> doc = doc2
        | Error _ -> false)
 
