@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-03-quest-chapters-and-node-ledger",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-03",
   "title": "Unify Quest Book chapters.nodes[], Depth-2 node.chapters, and Ledger-Projected Runtime View",
   "tldr": "Unify quest.json with context.json under one Book+Chapters model by moving nodes[] into mandatory chapters.nodes[], adding optional depth-2 node.chapters (contract/design/decisions, folding legacy flat node.design/pseudocode), and projecting read-only revisions[] and grades[] from bp3 node ledgers on bp3 q read.",
