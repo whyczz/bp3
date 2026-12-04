@@ -59,9 +59,11 @@ type failure_mode_spec = {
 }
 
 type design_chapter = {
+  ds_summary : string option;
   ds_data_models : string list;
   ds_state_machine : string list;
   ds_functions : string list;
+  ds_pseudocode : string list;
   ds_diagrams : diagram_spec list;
   ds_alternatives : alternative_spec list;
   ds_failure_modes : failure_mode_spec list;
@@ -97,13 +99,10 @@ type red_chair_chapter = {
   rc_context_citations : string list;
 }
 
-type chapters = {
-  ch_shape : shape_chapter option;
-  ch_scope : scope_chapter option;
-  ch_contract : contract_chapter option;
-  ch_design : design_chapter option;
-  ch_decisions : decision_entry list;
-  ch_red_chair : red_chair_chapter option;
+type node_chapters = {
+  nc_contract : contract_chapter option;
+  nc_design : design_chapter option;
+  nc_decisions : decision_entry list;
 }
 
 type node_spec = {
@@ -118,9 +117,18 @@ type node_spec = {
   acceptance : acceptance;
   target : string option;
   max_iterations : int option;
-  design : string option;
-  pseudocode : string list;
   notes : string list;
+  chapters : node_chapters option;
+}
+
+type chapters = {
+  ch_nodes : node_spec list;
+  ch_shape : shape_chapter option;
+  ch_scope : scope_chapter option;
+  ch_contract : contract_chapter option;
+  ch_design : design_chapter option;
+  ch_decisions : decision_entry list;
+  ch_red_chair : red_chair_chapter option;
 }
 
 type t = {
@@ -286,13 +294,15 @@ let decode_obj_list ~field:name item_dec : 'a list Json_decode.t =
 let decode_design_chapter : design_chapter Json_decode.t =
   let open Json_decode in
   object_ ~scope:"chapters.design"
-    (let+ ds_data_models = string_list_field ~allow_empty:true "data_models"
+    (let+ ds_summary = decode_optional_str ~field:"summary"
+     and+ ds_data_models = string_list_field ~allow_empty:true "data_models"
      and+ ds_state_machine = string_list_field ~allow_empty:true "state_machine"
      and+ ds_functions = string_list_field ~allow_empty:true "functions"
+     and+ ds_pseudocode = decode_raw_lines_field ~field:"pseudocode"
      and+ ds_diagrams = decode_obj_list ~field:"diagrams" decode_diagram_spec
      and+ ds_alternatives = decode_obj_list ~field:"alternatives_considered" decode_alternative_spec
      and+ ds_failure_modes = decode_obj_list ~field:"failure_modes" decode_failure_mode_spec in
-     { ds_data_models; ds_state_machine; ds_functions;
+     { ds_summary; ds_data_models; ds_state_machine; ds_functions; ds_pseudocode;
        ds_diagrams; ds_alternatives; ds_failure_modes })
 
 let decode_decision_entry idx : decision_entry Json_decode.t =
@@ -369,18 +379,53 @@ let decode_red_chair_chapter : red_chair_chapter Json_decode.t =
      and+ rc_context_citations = string_list_field ~allow_empty:true "context_citations" in
      { rc_findings; rc_open_questions; rc_context_citations })
 
-let decode_optional_chapters : chapters option Json_decode.t =
+let empty_design_chapter = {
+  ds_summary = None;
+  ds_data_models = [];
+  ds_state_machine = [];
+  ds_functions = [];
+  ds_pseudocode = [];
+  ds_diagrams = [];
+  ds_alternatives = [];
+  ds_failure_modes = [];
+}
+
+let decode_node_chapters ~label : node_chapters option Json_decode.t =
   let open Json_decode in
+  let scope = label ^ ".chapters" in
+  let check_node_chapter_keys = function
+    | `Assoc fs ->
+        let bad =
+          List.filter_map (fun (k, _) ->
+            if k = "nodes" then
+              Some (label ^ ": nested chapters.nodes inside a node is forbidden; keep the execution DAG flat")
+            else if List.mem k [ "contract"; "design"; "decisions" ] then None
+            else Some ("unknown key " ^ scope ^ "." ^ k)) fs in
+        if bad = [] then Ok () else Error bad
+    | _ -> Error [ scope ^ " must be an object or null" ] in
   opt_field "chapters" (function
     | `Assoc _ as c ->
-        (let+ ch_shape = opt_field "shape" decode_shape_chapter
-         and+ ch_scope = opt_field "scope" decode_scope_chapter
-         and+ ch_contract = opt_field "contract" decode_contract_chapter
-         and+ ch_design = opt_field "design" decode_design_chapter
-         and+ ch_decisions = decode_obj_list ~field:"decisions" decode_decision_entry
-         and+ ch_red_chair = opt_field "red_chair" decode_red_chair_chapter in
-         { ch_shape; ch_scope; ch_contract; ch_design; ch_decisions; ch_red_chair }) c
-    | _ -> Error [ "chapters must be an object or null" ])
+        (let+ () = check_no_dup_keys ~scope
+         and+ () = check_node_chapter_keys
+         and+ nc_contract = opt_field "contract" decode_contract_chapter
+         and+ nc_design = opt_field "design" decode_design_chapter
+         and+ nc_decisions = decode_obj_list ~field:"decisions" decode_decision_entry in
+         { nc_contract; nc_design; nc_decisions }) c
+    | _ -> Error [ scope ^ " must be an object or null" ])
+
+let merge_legacy_node_design node_ch legacy_design legacy_pseudo =
+  if legacy_design = None && legacy_pseudo = [] then node_ch
+  else
+    let nc =
+      Option.value node_ch
+        ~default:{ nc_contract = None; nc_design = None; nc_decisions = [] } in
+    let base_ds = Option.value nc.nc_design ~default:empty_design_chapter in
+    let ds = {
+      base_ds with
+      ds_summary = (match base_ds.ds_summary with Some _ -> base_ds.ds_summary | None -> legacy_design);
+      ds_pseudocode = (if base_ds.ds_pseudocode <> [] then base_ds.ds_pseudocode else legacy_pseudo);
+    } in
+    Some { nc with nc_design = Some ds }
 
 let decode_acceptance ~prefix : acceptance Json_decode.t =
   let open Json_decode in
@@ -446,7 +491,7 @@ let decode_node idx : node_spec Json_decode.t =
         if kind = Store.Explore && target = None then
           Error [ label ^ " (explore) requires non-empty target" ]
         else Ok () in
-      (let* (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, design, pseudocode, notes, acceptance) =
+      (let* (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, legacy_design, legacy_pseudo, notes, node_ch, acceptance) =
          let+ id = decode_id
          and+ node = decode_node_num
          and+ title = req_non_empty_string ~scope:label "title"
@@ -457,16 +502,18 @@ let decode_node idx : node_spec Json_decode.t =
          and+ output = req_non_empty_string ~scope:label "output"
          and+ target = decode_target
          and+ max_iterations = decode_max_iter
-         and+ design = decode_optional_str ~field:"design"
-         and+ pseudocode = decode_raw_lines_field ~field:"pseudocode"
+         and+ legacy_design = decode_optional_str ~field:"design"
+         and+ legacy_pseudo = decode_raw_lines_field ~field:"pseudocode"
          and+ notes = string_list_field ~allow_empty:true "notes"
+         and+ node_ch = decode_node_chapters ~label
          and+ acceptance = decode_acceptance ~prefix:label in
-         (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, design, pseudocode, notes, acceptance) in
+         (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, legacy_design, legacy_pseudo, notes, node_ch, acceptance) in
        fun _ ->
          Result.map
            (fun () ->
+             let chapters = merge_legacy_node_design node_ch legacy_design legacy_pseudo in
              { id; node; title; kind; lane; depends_on; intent; output;
-               acceptance; target; max_iterations; design; pseudocode; notes })
+               acceptance; target; max_iterations; notes; chapters })
            (check_explore kind target)) j
   | _ -> Error [ prefix ^ " must be an object" ]
 
@@ -495,6 +542,31 @@ let validate_nodes_graph (nodes : node_spec list) =
              | Some cyc -> Error [ "dependency cycle: " ^ String.concat " -> " cyc ]
              | None -> check_cycles rest) in
       check_cycles nodes
+
+let decode_nodes_array ~field = function
+  | `List _ as l ->
+      (match Json_decode.non_empty_list ~field decode_node l with
+       | Ok ns -> validate_nodes_graph ns
+       | Error _ as e -> e)
+  | _ -> Error [ field ^ " must be a non-empty array" ]
+
+let decode_optional_chapters : (chapters * node_spec list option) option Json_decode.t =
+  let open Json_decode in
+  opt_field "chapters" (function
+    | `Assoc _ as c ->
+        (strict_object ~scope:"chapters"
+           ~allowed:[ "nodes"; "shape"; "scope"; "contract"; "design"; "decisions"; "red_chair" ]
+           (let+ ch_nodes_opt = opt_field "nodes" (decode_nodes_array ~field:"chapters.nodes")
+            and+ ch_shape = opt_field "shape" decode_shape_chapter
+            and+ ch_scope = opt_field "scope" decode_scope_chapter
+            and+ ch_contract = opt_field "contract" decode_contract_chapter
+            and+ ch_design = opt_field "design" decode_design_chapter
+            and+ ch_decisions = decode_obj_list ~field:"decisions" decode_decision_entry
+            and+ ch_red_chair = opt_field "red_chair" decode_red_chair_chapter in
+            ({ ch_nodes = Option.value ~default:[] ch_nodes_opt;
+               ch_shape; ch_scope; ch_contract; ch_design; ch_decisions; ch_red_chair },
+             ch_nodes_opt))) c
+    | _ -> Error [ "chapters must be an object or null" ])
 
 let decode_spec : t Json_decode.t =
   let open Json_decode in
@@ -535,32 +607,48 @@ let decode_spec : t Json_decode.t =
           List.filter_map (fun d ->
             if Store.valid_slug d then None else Some ("quest depends_on has invalid slug: " ^ d)) deps in
         if bad = [] then Ok deps else Error bad in
-  let decode_nodes j =
+  let decode_top_nodes j =
     match assoc_opt "nodes" j with
-    | Some (`List _ as l) ->
-        (match non_empty_list ~field:"nodes" decode_node l with
-         | Ok ns -> validate_nodes_graph ns
-         | Error _ as e -> e)
-    | _ -> Error [ "nodes must be a non-empty array" ] in
+    | None | Some `Null -> Ok None
+    | Some v -> Result.map (fun ns -> Some ns) (decode_nodes_array ~field:"nodes" v) in
+  let resolve_nodes chapters_opt top_nodes_opt =
+    let ch_nodes_opt = Option.bind chapters_opt snd in
+    match ch_nodes_opt, top_nodes_opt with
+    | Some _, Some _ ->
+        Error [ "specify nodes either under chapters.nodes or top-level nodes, not both" ]
+    | Some ns, None -> Ok ns
+    | None, Some ns -> Ok ns
+    | None, None -> Error [ "chapters.nodes must be a non-empty array" ] in
   function
   | `Assoc _ as root ->
-      (let+ version = decode_version
-       and+ quest = decode_quest
-       and+ status = decode_optional_status
-       and+ date = decode_optional_date
-       and+ title = req_non_empty_string ~scope:"" "title"
-       and+ tldr = req_non_empty_string ~scope:"" "tldr"
-       and+ goal_type = decode_goal_type
-       and+ bump = decode_bump
-       and+ home_repo = decode_home_repo
-       and+ lifecycle = decode_optional_lifecycle
-       and+ blast_radius = decode_optional_blast_radius
-       and+ depends_on = decode_quest_deps
-       and+ chapters = decode_optional_chapters
-       and+ nodes = decode_nodes in
-       { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
-         lifecycle; blast_radius; depends_on; chapters; nodes }) root
+      (let* (version, quest, status, date, title, tldr, goal_type, bump, home_repo,
+             lifecycle, blast_radius, depends_on, chapters_pair, top_nodes_opt) =
+         let+ version = decode_version
+         and+ quest = decode_quest
+         and+ status = decode_optional_status
+         and+ date = decode_optional_date
+         and+ title = req_non_empty_string ~scope:"" "title"
+         and+ tldr = req_non_empty_string ~scope:"" "tldr"
+         and+ goal_type = decode_goal_type
+         and+ bump = decode_bump
+         and+ home_repo = decode_home_repo
+         and+ lifecycle = decode_optional_lifecycle
+         and+ blast_radius = decode_optional_blast_radius
+         and+ depends_on = decode_quest_deps
+         and+ chapters_pair = decode_optional_chapters
+         and+ top_nodes_opt = decode_top_nodes in
+         (version, quest, status, date, title, tldr, goal_type, bump, home_repo,
+          lifecycle, blast_radius, depends_on, chapters_pair, top_nodes_opt) in
+       fun _ ->
+         Result.map
+           (fun nodes ->
+             let chapters = Option.map fst chapters_pair in
+             { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
+               lifecycle; blast_radius; depends_on; chapters; nodes })
+           (resolve_nodes chapters_pair top_nodes_opt)) root
   | _ -> Error [ "quest.json root must be a JSON object" ]
+
+let nodes spec = spec.nodes
 
 let parse_json j = Json_decode.run decode_spec j
 
@@ -622,6 +710,18 @@ let rec canonicalize_json = function
 let strip_top_key key = function
   | `Assoc fs ->
       canonicalize_json (`Assoc (List.filter (fun (k, _) -> k <> key) fs))
+  | other -> canonicalize_json other
+
+let strip_chapter_key key = function
+  | `Assoc fs ->
+      let fs' =
+        List.map (fun (k, v) ->
+          if k = "chapters" then
+            match v with
+            | `Assoc cfs -> (k, `Assoc (List.filter (fun (ck, _) -> ck <> key) cfs))
+            | other -> (k, other)
+          else (k, v)) fs in
+      canonicalize_json (`Assoc fs')
   | other -> canonicalize_json other
 
 (* True iff both are valid JSON objects, top-level "status" changed,
@@ -763,13 +863,24 @@ let render_acceptance n =
    specs, or edits to own or non-todo nodes. *)
 let json_diff_violations ~quest ~self_node ~node_state_of ~before_json ~after_json =
   let qpath = Store.quest_json_path quest in
+  let has_chapters_nodes j =
+    match Json_decode.assoc_opt "chapters" j with
+    | Some (`Assoc _ as ch) -> Json_decode.assoc_opt "nodes" ch <> None
+    | _ -> false in
+  let chapters_without_nodes =
+    Option.map (fun c -> { c with ch_nodes = [] }) in
   match before_json, after_json with
   | Some b_raw, Some a_raw ->
       let raw_header_same =
         try
           let bj = Yojson.Safe.from_string b_raw in
           let aj = Yojson.Safe.from_string a_raw in
-          Yojson.Safe.equal (strip_top_key "nodes" bj) (strip_top_key "nodes" aj)
+          match has_chapters_nodes bj, has_chapters_nodes aj with
+          | true, true ->
+              Yojson.Safe.equal (strip_chapter_key "nodes" bj) (strip_chapter_key "nodes" aj)
+          | false, false ->
+              Yojson.Safe.equal (strip_top_key "nodes" bj) (strip_top_key "nodes" aj)
+          | _ -> false
         with Yojson.Json_error _ -> false in
       if not raw_header_same then Error [ qpath ]
       else
@@ -781,7 +892,7 @@ let json_diff_violations ~quest ~self_node ~node_state_of ~before_json ~after_js
                && b.goal_type = a.goal_type && b.bump = a.bump
                && b.home_repo = a.home_repo && b.lifecycle = a.lifecycle
                && b.blast_radius = a.blast_radius && b.depends_on = a.depends_on
-               && b.chapters = a.chapters in
+               && chapters_without_nodes b.chapters = chapters_without_nodes a.chapters in
              if not header_same then Error [ qpath ]
              else
                let to_map ns =

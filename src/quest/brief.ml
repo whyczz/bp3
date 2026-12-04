@@ -101,15 +101,60 @@ let verdict_shape_for = function
 
 let desk_line desk commit = "Desk: " ^ desk ^ " (check that `git rev-parse HEAD` prints " ^ commit ^ ")"
 
-let render_node_design (n : Quest_spec.node_spec) =
-  let design_opt =
-    Option.bind n.design (fun d -> let t = String.trim d in if t = "" then None else Some t) in
-  let pseudo_opt =
-    if n.pseudocode = [] then None
-    else Some ("```python\n" ^ String.concat "\n" n.pseudocode ^ "\n```") in
-  match List.filter_map Fun.id [ design_opt; pseudo_opt ] with
+let render_node_contract (c : Quest_spec.contract_chapter) =
+  let sec label xs =
+    if xs = [] then None
+    else Some (label ^ ":\n" ^ String.concat "\n" (List.map (fun s -> "- " ^ s) xs)) in
+  match List.filter_map Fun.id
+          [ sec "Inputs" c.ct_inputs; sec "Outputs" c.ct_outputs; sec "Error codes" c.ct_error_codes ] with
   | [] -> None
   | xs -> Some (String.concat "\n\n" xs)
+
+let render_design_chapter (d : Quest_spec.design_chapter) =
+  let summary_opt =
+    Option.bind d.ds_summary (fun s -> let t = String.trim s in if t = "" then None else Some t) in
+  let list_sec label xs =
+    if xs = [] then None
+    else Some (label ^ ":\n" ^ String.concat "\n" (List.map (fun s -> "- " ^ s) xs)) in
+  let pseudo_opt =
+    if d.ds_pseudocode = [] then None
+    else Some ("```python\n" ^ String.concat "\n" d.ds_pseudocode ^ "\n```") in
+  let diagrams_opt =
+    if d.ds_diagrams = [] then None
+    else
+      let blocks =
+        List.map (fun (dg : Quest_spec.diagram_spec) ->
+          let lang = if dg.dg_format = "mermaid" then "mermaid" else "text" in
+          Printf.sprintf "%s:\n```%s\n%s\n```" dg.dg_title lang (String.concat "\n" dg.dg_lines))
+          d.ds_diagrams in
+      Some (String.concat "\n\n" blocks) in
+  let alts_opt =
+    if d.ds_alternatives = [] then None
+    else
+      Some ("Alternatives considered:\n"
+            ^ String.concat "\n"
+                (List.map (fun (a : Quest_spec.alternative_spec) ->
+                   Printf.sprintf "- %s (rejected: %s)" a.alt_option a.alt_why_rejected)
+                   d.ds_alternatives)) in
+  let fms_opt =
+    if d.ds_failure_modes = [] then None
+    else
+      Some ("Failure modes:\n"
+            ^ String.concat "\n"
+                (List.map (fun (f : Quest_spec.failure_mode_spec) ->
+                   Printf.sprintf "- %s -> %s" f.fm_scenario f.fm_mitigation)
+                   d.ds_failure_modes)) in
+  match List.filter_map Fun.id
+          [ summary_opt;
+            list_sec "Data models" d.ds_data_models;
+            list_sec "State machine" d.ds_state_machine;
+            list_sec "Functions" d.ds_functions;
+            pseudo_opt; diagrams_opt; alts_opt; fms_opt ] with
+  | [] -> None
+  | xs -> Some (String.concat "\n\n" xs)
+
+let render_node_design (n : Quest_spec.node_spec) =
+  Option.bind n.chapters (fun nc -> Option.bind nc.nc_design render_design_chapter)
 
 let render_decisions (decs : Quest_spec.decision_entry list) =
   match decs with
@@ -140,9 +185,21 @@ let render_body ~join_line ?preamble ~role ?desk i =
         | Some _, Some _ ->
             "(node " ^ i.node ^ " not found in quest.json at " ^ c7 ^ ": that is a finding)" in
   let gates_heading = "Acceptance gates (quest.json at " ^ c7 ^ "):" in
+  let node_contract_para =
+    match Option.bind spec_node (fun n -> Option.bind n.chapters (fun nc -> Option.bind nc.nc_contract render_node_contract)) with
+    | Some c -> [ "Node contract (quest.json at " ^ c7 ^ "):\n\n" ^ c ]
+    | None -> [] in
   let node_design_para =
     match Option.bind spec_node render_node_design with
     | Some d -> [ "Node design (quest.json at " ^ c7 ^ "):\n\n" ^ d ]
+    | None -> [] in
+  let node_decisions_para =
+    let decs =
+      match Option.bind spec_node (fun n -> n.Quest_spec.chapters) with
+      | Some nc -> nc.Quest_spec.nc_decisions
+      | None -> [] in
+    match render_decisions decs with
+    | Some d -> [ "Node decisions (quest.json at " ^ c7 ^ "):\n\n" ^ d ]
     | None -> [] in
   let decisions_para =
     let decs =
@@ -231,7 +288,9 @@ let render_body ~join_line ?preamble ~role ?desk i =
     ([ join_line; preamble_text; rules_for ~has_craft role ]
      @ (match desk with Some d -> [ desk_line d i.commit ] | None -> [])
      @ [ read_first; gates_heading ^ "\n\n" ^ gates ]
+     @ node_contract_para
      @ node_design_para
+     @ node_decisions_para
      @ decisions_para
      @ previous
      @ gate_para

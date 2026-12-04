@@ -452,11 +452,84 @@ let quest_of_md ~quest ~quest_md ~node_mds ~stub_node_ids =
           ("shape", `Assoc [
             ("legacy_markdown", `String quest_md);
           ]);
-        ]);
-        ("nodes", `List nodes) ] in
+          ("nodes", `List nodes);
+        ]) ] in
   `Assoc fields
 
+let assoc_remove k = function
+  | `Assoc fs -> `Assoc (List.filter (fun (k', _) -> k' <> k) fs)
+  | other -> other
+
+let upgrade_node_chapters node =
+  match node with
+  | `Assoc _ ->
+      let design_opt =
+        match assoc_opt "design" node with
+        | Some (`String s) when trim s <> "" -> Some (trim s)
+        | _ -> None in
+      let pseudo_opt =
+        match assoc_opt "pseudocode" node with
+        | Some (`List xs) when xs <> [] -> Some (`List xs)
+        | _ -> None in
+      let has_flat_design = assoc_opt "design" node <> None in
+      let has_flat_pseudo = assoc_opt "pseudocode" node <> None in
+      if not has_flat_design && not has_flat_pseudo then (node, false)
+      else
+        let base_node = node |> assoc_remove "design" |> assoc_remove "pseudocode" in
+        if design_opt = None && pseudo_opt = None then (base_node, true)
+        else
+          let ch = match assoc_opt "chapters" base_node with
+            | Some (`Assoc _ as c) -> c
+            | _ -> `Assoc [] in
+          let ds = match assoc_opt "design" ch with
+            | Some (`Assoc _ as d) -> d
+            | _ -> `Assoc [] in
+          let ds = match design_opt with
+            | Some s -> assoc_set_if_missing "summary" (`String s) ds
+            | None -> ds in
+          let ds = match pseudo_opt with
+            | Some p ->
+                (match assoc_opt "pseudocode" ds with
+                 | Some (`List (_ :: _)) -> ds
+                 | _ -> assoc_set "pseudocode" p ds)
+            | None -> ds in
+          let ch' = assoc_set "design" ds ch in
+          (assoc_set "chapters" ch' base_node, true)
+  | other -> (other, false)
+
+(* Pure idempotent upgrade (schema.1): moves top-level nodes[] into chapters.nodes[]
+   and folds legacy flat node.design / node.pseudocode into node.chapters.design. *)
+let upgrade_quest_chapters json =
+  match json with
+  | `Assoc _ ->
+      let top_nodes_opt = assoc_opt "nodes" json in
+      let ch = match assoc_opt "chapters" json with
+        | Some (`Assoc _ as c) -> c
+        | _ -> `Assoc [] in
+      let (moved_top, raw_nodes_opt, base_root) =
+        match top_nodes_opt, assoc_opt "nodes" ch with
+        | Some (`List _ as l), None ->
+            (true, Some l, assoc_remove "nodes" json)
+        | Some _, Some (`List _ as l) ->
+            (true, Some l, assoc_remove "nodes" json)
+        | None, Some (`List _ as l) ->
+            (false, Some l, json)
+        | _ ->
+            (false, None, json) in
+      (match raw_nodes_opt with
+       | Some (`List ns) ->
+           let upgraded = List.map upgrade_node_chapters ns in
+           let nodes_changed = List.exists snd upgraded in
+           let ns' = List.map fst upgraded in
+           if not moved_top && not nodes_changed then (json, false)
+           else
+             let ch' = assoc_set "nodes" (`List ns') ch in
+             (assoc_set "chapters" ch' base_root, true)
+       | _ -> (json, false))
+  | other -> (other, false)
+
 let merge_hybrid_quest ~existing ~quest_md ~node_mds =
+  let (existing, _) = upgrade_quest_chapters existing in
   let obj = match quest_md with
     | None -> existing
     | Some md ->
@@ -495,7 +568,10 @@ let merge_hybrid_quest ~existing ~quest_md ~node_mds =
   else
     let by_canon = Hashtbl.create (List.length node_mds) in
     List.iter (fun (nid, md) -> Hashtbl.replace by_canon (Store.canon_node_id nid) md) node_mds;
-    match assoc_opt "nodes" obj with
+    let chapters = match assoc_opt "chapters" obj with
+      | Some (`Assoc _ as c) -> c
+      | _ -> `Assoc [] in
+    match assoc_opt "nodes" chapters with
     | Some (`List ns) ->
         let ns' = List.map (fun n ->
           match assoc_opt "id" n with
@@ -504,7 +580,7 @@ let merge_hybrid_quest ~existing ~quest_md ~node_mds =
                | Some md -> assoc_set_if_missing "legacy_markdown" (`String md) n
                | None -> n)
           | _ -> n) ns in
-        assoc_set "nodes" (`List ns') obj
+        assoc_set "chapters" (assoc_set "nodes" (`List ns') chapters) obj
     | _ -> obj
 
 let log_of_md ~quest ~raw_md ~existing =
@@ -805,6 +881,7 @@ let rewrite_map_icebox_paths ~icebox_exists json =
 type counts = {
   mutable quests_converted : int;
   mutable quests_merged : int;
+  mutable quests_upgraded : int;
   mutable quests_unchanged : int;
   mutable logs_converted : int;
   mutable feedbacks_converted : int;
@@ -817,7 +894,7 @@ type counts = {
 }
 
 let empty_counts () = {
-  quests_converted = 0; quests_merged = 0; quests_unchanged = 0;
+  quests_converted = 0; quests_merged = 0; quests_upgraded = 0; quests_unchanged = 0;
   logs_converted = 0; feedbacks_converted = 0; quest_iceboxes_converted = 0;
   icebox_entries_converted = 0; maps_updated = 0; root_context_converted = 0;
   files_written = 0; files_deleted = 0;
@@ -917,8 +994,24 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
                         delete_if_flag ~dry_run ~delete_md ~counts ~actions p;
                         if delete_md then rmdir_if_empty ~dry_run ndir) !node_md_paths;
                       if delete_md then rmdir_if_empty ~dry_run nodes_dir)
-           end else
-             counts.quests_unchanged <- counts.quests_unchanged + 1
+           end else begin
+             match (try Ok (Yojson.Safe.from_string existing_raw) with Yojson.Json_error m -> Error m) with
+             | Error msg ->
+                 errors := (q_json_path ^ ": invalid JSON: " ^ msg) :: !errors
+             | Ok existing ->
+                 let (upgraded, did_upgrade) = upgrade_quest_chapters existing in
+                 if did_upgrade then
+                   (match Quest_spec.parse_json upgraded with
+                    | Error es ->
+                        errors := (q_json_path ^ ": " ^ String.concat "; " es) :: !errors
+                    | Ok _ ->
+                        if write_if_changed ~dry_run ~counts ~actions q_json_path upgraded then
+                          counts.quests_upgraded <- counts.quests_upgraded + 1
+                        else
+                          counts.quests_unchanged <- counts.quests_unchanged + 1)
+                 else
+                   counts.quests_unchanged <- counts.quests_unchanged + 1
+           end
        | None ->
            let has_md_input = q_md_opt <> None || node_mds_list <> [] in
            if has_md_input then begin
@@ -1068,6 +1161,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
     ("counts", `Assoc [
       ("quests_converted", `Int counts.quests_converted);
       ("quests_merged", `Int counts.quests_merged);
+      ("quests_upgraded", `Int counts.quests_upgraded);
       ("quests_unchanged", `Int counts.quests_unchanged);
       ("logs_converted", `Int counts.logs_converted);
       ("feedbacks_converted", `Int counts.feedbacks_converted);

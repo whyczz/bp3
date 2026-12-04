@@ -53,7 +53,7 @@ let case_quest_of_md_valid_and_lossless _ =
   (* Verbatim legacy_markdown preserved *)
   let open Yojson.Safe.Util in
   assert_equal sample_quest_md (j |> member "chapters" |> member "shape" |> member "legacy_markdown" |> to_string);
-  let n0 = j |> member "nodes" |> index 0 in
+  let n0 = j |> member "chapters" |> member "nodes" |> index 0 in
   assert_equal sample_node_md (n0 |> member "legacy_markdown" |> to_string)
 
 let case_quest_of_md_zero_nodes_synthesizes_archive _ =
@@ -127,7 +127,7 @@ let case_hybrid_merge_non_destructive _ =
   assert_equal sample_quest_md
     (merged |> member "chapters" |> member "shape" |> member "legacy_markdown" |> to_string);
   assert_equal sample_node_md
-    (merged |> member "nodes" |> index 0 |> member "legacy_markdown" |> to_string);
+    (merged |> member "chapters" |> member "nodes" |> index 0 |> member "legacy_markdown" |> to_string);
   (* Idempotency: merging a second time is byte-identical *)
   let merged2 = Migrate_md.merge_hybrid_quest
     ~existing:merged ~quest_md:(Some sample_quest_md)
@@ -208,6 +208,65 @@ let case_rewrite_map_icebox_paths _ =
   assert_equal ~printer:string_of_int 0 n2;
   assert_equal (Migrate_md.pretty_json j') (Migrate_md.pretty_json j'')
 
+let case_upgrade_quest_chapters_moves_nodes_and_folds_design _ =
+  let raw = {|{
+    "version": 1,
+    "quest": "2026-12-01-old",
+    "status": "proposed",
+    "title": "Old",
+    "tldr": "Top-level nodes",
+    "bump": "minor",
+    "chapters": {"shape": {"problem": "p"}},
+    "nodes": [
+      {
+        "id": "n1",
+        "title": "N1",
+        "intent": "i",
+        "output": "src/a.ml",
+        "design": "flat summary",
+        "pseudocode": ["def f(): pass"],
+        "legacy_markdown": "# keep me",
+        "acceptance": {"objective": "o", "prove_by": ["make check"], "done_when": "ok"}
+      }
+    ]
+  }|} in
+  let j = Yojson.Safe.from_string raw in
+  let (j1, changed1) = Migrate_md.upgrade_quest_chapters j in
+  assert_bool "first pass changed" changed1;
+  let open Yojson.Safe.Util in
+  assert_equal `Null (member "nodes" j1);
+  let ns = j1 |> member "chapters" |> member "nodes" |> to_list in
+  assert_equal 1 (List.length ns);
+  let n0 = List.hd ns in
+  assert_equal `Null (member "design" n0);
+  assert_equal `Null (member "pseudocode" n0);
+  assert_equal "# keep me" (n0 |> member "legacy_markdown" |> to_string);
+  assert_equal "flat summary" (n0 |> member "chapters" |> member "design" |> member "summary" |> to_string);
+  assert_equal [ "def f(): pass" ] (n0 |> member "chapters" |> member "design" |> member "pseudocode" |> to_list |> List.map to_string);
+  assert_bool "upgraded spec parses" (Result.is_ok (Quest_spec.parse_json j1));
+  let (j2, changed2) = Migrate_md.upgrade_quest_chapters j1 in
+  assert_bool "second pass is no-op" (not changed2);
+  assert_equal (Migrate_md.pretty_json j1) (Migrate_md.pretty_json j2)
+
+let law_upgrade_quest_chapters_idempotent =
+  QCheck2.Test.make ~count:50 ~name:"law_upgrade_quest_chapters_idempotent"
+    QCheck2.Gen.(pair (option (string_size ~gen:printable (int_range 1 30))) (list_size (int_range 0 3) (string_size ~gen:printable (int_range 1 20))))
+    (fun (design_opt, pseudo) ->
+      let design_f = match design_opt with Some s when String.trim s <> "" -> [("design", `String s)] | _ -> [] in
+      let pseudo_f = if pseudo <> [] then [("pseudocode", `List (List.map (fun s -> `String s) pseudo))] else [] in
+      let node = `Assoc ([
+        ("id", `String "n1"); ("title", `String "N1"); ("intent", `String "i"); ("output", `String "src/a.ml");
+        ("acceptance", `Assoc [("objective", `String "o"); ("prove_by", `List [`String "p"]); ("done_when", `String "d")]);
+      ] @ design_f @ pseudo_f) in
+      let doc = `Assoc [
+        ("version", `Int 1); ("quest", `String "q-law"); ("title", `String "T");
+        ("tldr", `String "x"); ("bump", `String "patch"); ("nodes", `List [node]);
+      ] in
+      let (j1, c1) = Migrate_md.upgrade_quest_chapters doc in
+      let (j2, c2) = Migrate_md.upgrade_quest_chapters j1 in
+      c1 && (not c2) && Migrate_md.pretty_json j1 = Migrate_md.pretty_json j2
+      && Result.is_ok (Quest_spec.parse_json j1))
+
 let () =
   run_test_tt_main
     ("migrate_md" >::: [
@@ -219,5 +278,7 @@ let () =
        "case_log_feedback_icebox" >:: case_log_feedback_icebox;
        "case_root_governance_to_context" >:: case_root_governance_to_context;
        "case_rewrite_map_icebox_paths" >:: case_rewrite_map_icebox_paths;
+       "case_upgrade_quest_chapters_moves_nodes_and_folds_design" >:: case_upgrade_quest_chapters_moves_nodes_and_folds_design;
        QCheck_ounit.to_ounit2_test law_hybrid_merge_idempotent;
+       QCheck_ounit.to_ounit2_test law_upgrade_quest_chapters_idempotent;
      ])

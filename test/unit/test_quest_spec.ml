@@ -188,7 +188,7 @@ let law_topo_sort_places_every_dep_before_dependent =
     { Quest_spec.id; node = id; title = id; kind = Store.Code; lane = "standard";
       depends_on = deps; intent = "i"; output = "o";
       acceptance = { objective = "o"; prove_by = ["p"]; done_when = "d"; trace = [] };
-      target = None; max_iterations = None; design = None; pseudocode = []; notes = [] } in
+      target = None; max_iterations = None; notes = []; chapters = None } in
   let dag_gen =
     int_range 1 6 >>= fun n ->
     let ids = List.init n (fun i -> Printf.sprintf "n%d" i) in
@@ -301,8 +301,9 @@ let case_status_chapters_and_rewriter _ =
   assert_equal 1 (List.length ch.ch_decisions);
   assert_equal 1 (List.length (Option.get ch.ch_red_chair).rc_findings);
   let n1 = Option.get (Quest_spec.find_node spec "n1") in
-  assert_equal (Some "pure") n1.design;
-  assert_equal [ "def f(): pass" ] n1.pseudocode;
+  let n1_ds = Option.get (Option.get n1.chapters).nc_design in
+  assert_equal (Some "pure") n1_ds.ds_summary;
+  assert_equal [ "def f(): pass" ] n1_ds.ds_pseudocode;
   assert_equal [ "keep small" ] n1.notes;
   (* Invalid status & date rejected *)
   assert_invalid "bad status"
@@ -392,6 +393,79 @@ let law_rewrite_status_preserves_extra_keys =
            && Result.is_ok (Quest_spec.parse_string updated)
            && (init_st = Some target_st || Quest_spec.is_status_only_json_diff ~before:raw ~after:updated))
 
+let case_chapters_nodes_depth2_node_chapters_and_strip_chapter_guard _ =
+  let unified = {|{
+    "version": 1,
+    "quest": "2026-12-03-unified",
+    "status": "proposed",
+    "date": "2026-12-03",
+    "title": "Unified Chapters",
+    "tldr": "Nodes inside chapters + depth-2 node chapters",
+    "bump": "minor",
+    "chapters": {
+      "shape": {"problem": "asymmetry", "goal": "unified"},
+      "nodes": [
+        {
+          "id": "n1",
+          "title": "N1",
+          "kind": "code",
+          "lane": "standard",
+          "depends_on": [],
+          "intent": "build",
+          "output": "src/a.ml",
+          "legacy_markdown": "# old prose preserved",
+          "chapters": {
+            "contract": {"inputs": ["quest.json"], "outputs": ["ok"], "error_codes": ["E_INVALID_SPEC"]},
+            "design": {"summary": "pure decoder", "data_models": ["node_chapters"], "pseudocode": ["def f(): pass"]},
+            "decisions": [{"topic": "depth", "before": "flat", "after": "depth2", "owner_words": "ok", "date": "2026-12-03"}]
+          },
+          "acceptance": {"objective": "o", "prove_by": ["make check"], "done_when": "green"}
+        },
+        {
+          "id": "n2",
+          "title": "N2",
+          "kind": "code",
+          "lane": "micro",
+          "depends_on": ["n1"],
+          "intent": "follow",
+          "output": "src/b.ml",
+          "acceptance": {"objective": "o2", "prove_by": ["make check"], "done_when": "green2"}
+        }
+      ]
+    }
+  }|} in
+  let spec = Result.get_ok (Quest_spec.parse_string unified) in
+  assert_equal 2 (List.length (Quest_spec.nodes spec));
+  let n1 = Option.get (Quest_spec.find_node spec "n1") in
+  let nc = Option.get n1.chapters in
+  assert_equal [ "quest.json" ] (Option.get nc.nc_contract).ct_inputs;
+  assert_equal (Some "pure decoder") (Option.get nc.nc_design).ds_summary;
+  assert_equal [ "def f(): pass" ] (Option.get nc.nc_design).ds_pseudocode;
+  assert_equal 1 (List.length nc.nc_decisions);
+  let n2 = Option.get (Quest_spec.find_node spec "n2") in
+  assert_equal None n2.chapters;
+  (* Reject nested node.chapters.nodes *)
+  let nested_nodes = {|{"version":1,"quest":"q-nest","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","chapters":{"nodes":[]},"acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
+  assert_invalid "nested node.chapters.nodes" nested_nodes "nested chapters.nodes inside a node is forbidden";
+  (* Reject unknown chapter key in quest.chapters and node.chapters *)
+  let bad_qch = {|{"version":1,"quest":"q-bad1","title":"t","tldr":"x","bump":"patch","chapters":{"bogus":{},"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
+  assert_invalid "unknown chapters key" bad_qch "unknown key chapters.bogus";
+  let bad_nch = {|{"version":1,"quest":"q-bad2","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","chapters":{"scope":{}},"acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
+  assert_invalid "unknown node.chapters key" bad_nch "unknown key node n1.chapters.scope";
+  (* Reject dual nodes + chapters.nodes *)
+  let both = {|{"version":1,"quest":"q-both","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}],"chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
+  assert_invalid "both nodes and chapters.nodes" both "not both";
+  (* strip_chapter_key Research/Explore diff guard allows editing non-self todo node in chapters.nodes, refuses editing sibling chapters.shape *)
+  let st = function "n1" -> Some "landed" | "n2" -> Some "todo" | _ -> None in
+  let ok_edit = Str.global_replace (Str.regexp_string {|"intent": "follow"|}) {|"intent": "refined"|} unified in
+  assert_equal (Ok ())
+    (Quest_spec.json_diff_violations ~quest:"2026-12-03-unified" ~self_node:"n1" ~node_state_of:st
+       ~before_json:(Some unified) ~after_json:(Some ok_edit));
+  let bad_shape = Str.global_replace (Str.regexp_string {|"asymmetry"|}) {|"tampered"|} unified in
+  assert_equal (Error [ "docs/quests/2026-12-03-unified/quest.json" ])
+    (Quest_spec.json_diff_violations ~quest:"2026-12-03-unified" ~self_node:"n1" ~node_state_of:st
+       ~before_json:(Some unified) ~after_json:(Some bad_shape))
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
@@ -402,6 +476,7 @@ let () =
        "case_lifecycle_resolution_and_blast_radius_gate" >:: case_lifecycle_resolution_and_blast_radius_gate;
        "case_status_chapters_and_rewriter" >:: case_status_chapters_and_rewriter;
        "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
+       "case_chapters_nodes_depth2_node_chapters_and_strip_chapter_guard" >:: case_chapters_nodes_depth2_node_chapters_and_strip_chapter_guard;
        QCheck_ounit.to_ounit2_test law_topo_sort_places_every_dep_before_dependent;
        QCheck_ounit.to_ounit2_test law_rewrite_status_preserves_extra_keys;
      ])

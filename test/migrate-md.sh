@@ -220,7 +220,7 @@ jq empty \
   "$repo/docs/icebox/2026-11-18-future.json"
 
 jq -e '.chapters.shape.legacy_markdown | contains("Preserved verbatim prose.")' "$repo/docs/quests/2026-11-20-alpha/quest.json" >/dev/null
-jq -e '.title == "Hybrid JSON Title" and .status == "proposed" and (.chapters.shape.legacy_markdown | contains("Legacy prose to keep.")) and (.nodes[0].legacy_markdown | contains("Legacy node prose."))' "$repo/docs/quests/2026-11-25-hybrid/quest.json" >/dev/null
+jq -e '.title == "Hybrid JSON Title" and .status == "proposed" and (.chapters.shape.legacy_markdown | contains("Legacy prose to keep.")) and (.chapters.nodes[0].legacy_markdown | contains("Legacy node prose."))' "$repo/docs/quests/2026-11-25-hybrid/quest.json" >/dev/null
 jq -e '.repo == "sample" and .chapters.terms.terms[0].name == "widget" and (.chapters.rules.legacy_markdown | contains("OCaml and Bash only")) and (.chapters.grading.legacy_markdown | contains("Zero flaky tests")) and (.chapters.claims.legacy_markdown | contains("Dated external notes"))' "$repo/context.json" >/dev/null
 
 # Verify bp3 config validates the migrated context.json cleanly

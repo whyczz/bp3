@@ -44,7 +44,7 @@ let sample_gctx =
          }
        }|})
 
-let mk_node ?(id = "n1") ?(lane = "micro") ?(output = "src/a.ml") ?(intent = "do work") () =
+let mk_node ?(id = "n1") ?(lane = "micro") ?(output = "src/a.ml") ?(intent = "do work") ?(chapters = None) () =
   {
     Quest_spec.id;
     node = id;
@@ -57,9 +57,8 @@ let mk_node ?(id = "n1") ?(lane = "micro") ?(output = "src/a.ml") ?(intent = "do
     acceptance = { objective = "obj"; prove_by = [ "make check" ]; done_when = "green"; trace = [] };
     target = None;
     max_iterations = None;
-    design = None;
-    pseudocode = [];
     notes = [];
+    chapters;
   }
 
 let mk_quest ?(title = "Demo") ?(tldr = "Summary") ?(chapters = None) ?(blast_radius = None) nodes =
@@ -117,11 +116,14 @@ let case_standard_and_prod_lifecycle_chapter_requirements _ =
   assert_bool "prod needs rollback" (List.mem "chapter.missing_rollback" ids_prod);
   (* Filling all required chapters clears every blocking finding *)
   let full_ch = Some {
-    Quest_spec.ch_shape = Some { sh_problem = Some "p"; sh_goal = Some "g"; sh_success_picture = [ "ok" ] };
+    Quest_spec.ch_nodes = [];
+    ch_shape = Some { sh_problem = Some "p"; sh_goal = Some "g"; sh_success_picture = [ "ok" ] };
     ch_scope = Some { sc_in = [ "in1" ]; sc_out = [ "out1" ] };
     ch_contract = Some { ct_inputs = [ "in" ]; ct_outputs = [ "out" ]; ct_error_codes = [ "E_USAGE" ] };
     ch_design = Some {
+      ds_summary = Some "clean";
       ds_data_models = [ "t" ]; ds_state_machine = []; ds_functions = [ "f" ];
+      ds_pseudocode = [];
       ds_diagrams = [];
       ds_alternatives = [ { alt_option = "alt"; alt_why_rejected = "no" } ];
       ds_failure_modes = [ { fm_scenario = "fail"; fm_mitigation = "retry" } ];
@@ -136,7 +138,8 @@ let case_standard_and_prod_lifecycle_chapter_requirements _ =
 
 let case_red_chair_findings_open_questions_stale_citations_and_aliases _ =
   let ch = Some {
-    Quest_spec.ch_shape = None;
+    Quest_spec.ch_nodes = [];
+    ch_shape = None;
     ch_scope = None;
     ch_contract = None;
     ch_design = None;
@@ -198,7 +201,7 @@ let law_pre_grade_blocks_iff_skill_code_mix_or_open_critical =
         (if has_skill then [ "skills/quest/SKILL.md" ] else [])
         @ (if has_src then [ "src/quest/main.ml" ] else [ "docs/notes.md" ]) in
       let ch = Some {
-        Quest_spec.ch_shape = None; ch_scope = None; ch_contract = None; ch_design = None;
+        Quest_spec.ch_nodes = []; ch_shape = None; ch_scope = None; ch_contract = None; ch_design = None;
         ch_decisions = [];
         ch_red_chair = Some {
           rc_findings = [
@@ -254,7 +257,7 @@ let case_craft_rule_id_check_in_red_chair _ =
          }|}) in
   let mk_rc rid =
     Some {
-      Quest_spec.ch_shape = None; ch_scope = None; ch_contract = None; ch_design = None;
+      Quest_spec.ch_nodes = []; ch_shape = None; ch_scope = None; ch_contract = None; ch_design = None;
       ch_decisions = [];
       ch_red_chair = Some {
         rc_findings = [
@@ -270,6 +273,21 @@ let case_craft_rule_id_check_in_red_chair _ =
   let fs = Chapter.check_chapter ~chapter_id:Chapter.Red_chair (mk_ctx ~context:(Some gctx_with_craft) q_bad) in
   assert_equal [ "chapter.unknown_craft_rule_id" ] (rule_ids fs)
 
+let case_node_chapters_avoided_aliases_checked _ =
+  let nc : Quest_spec.node_chapters = {
+    nc_contract = Some { ct_inputs = [ "plug input" ]; ct_outputs = []; ct_error_codes = [] };
+    nc_design = Some {
+      ds_summary = Some "clean summary"; ds_data_models = []; ds_state_machine = [];
+      ds_functions = []; ds_pseudocode = []; ds_diagrams = [];
+      ds_alternatives = []; ds_failure_modes = [];
+    };
+    nc_decisions = [];
+  } in
+  let q = mk_quest [ mk_node ~id:"node-nc" ~chapters:(Some nc) () ] in
+  let fs = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx q) in
+  assert_bool "detects avoided alias inside node.chapters.contract"
+    (List.mem "chapter.avoided_term_alias" (rule_ids fs))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
@@ -278,6 +296,7 @@ let () =
        "case_red_chair_findings_open_questions_stale_citations_and_aliases" >:: case_red_chair_findings_open_questions_stale_citations_and_aliases;
        "case_node_fanout_large_emits_minor_hint" >:: case_node_fanout_large_emits_minor_hint;
        "case_craft_rule_id_check_in_red_chair" >:: case_craft_rule_id_check_in_red_chair;
+       "case_node_chapters_avoided_aliases_checked" >:: case_node_chapters_avoided_aliases_checked;
        QCheck_ounit.to_ounit2_test law_check_quest_equals_concat_of_check_chapter;
        QCheck_ounit.to_ounit2_test law_pre_grade_blocks_iff_skill_code_mix_or_open_critical;
      ])

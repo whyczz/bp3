@@ -265,6 +265,37 @@ let case_specialist_roles_render_and_verbatim_with_legacy_compat _ =
   assert_equal (Some "red-chair") (Tx.extract_grade_role b_rc);
   assert_equal None (Tx.extract_grade_role legacy)
 
+let case_node_chapters_render_contract_design_and_decisions_across_roles _ =
+  let q_json = {|{
+    "version": 1, "quest": "q1", "status": "active", "date": "2026-12-03",
+    "title": "Unified", "tldr": "Test depth-2 brief", "bump": "minor",
+    "chapters": {
+      "decisions": [{"topic": "Book", "before": "flat", "after": "chapters.nodes", "owner_words": "unified", "date": "2026-12-03"}],
+      "nodes": [{
+        "id": "nd", "title": "Node", "intent": "do", "output": "src/a.ml",
+        "chapters": {
+          "contract": {"inputs": ["quest.json"], "outputs": ["NodeHistory"], "error_codes": ["E_INVALID_SPEC"]},
+          "design": {
+            "summary": "Pure depth-2 design.",
+            "data_models": ["node_chapters"],
+            "pseudocode": ["def decode(x): ..."]
+          },
+          "decisions": [{"topic": "NodeLocal", "before": "raw", "after": "typed", "owner_words": "fold it", "date": "2026-12-03"}]
+        },
+        "acceptance": {"objective": "pass", "prove_by": ["make check"], "done_when": "ok"}
+      }]
+    }
+  }|} in
+  let inp = { base with quest_json = Some q_json } in
+  List.iter (fun role ->
+    let b = Brief.render ~role ~desk:"/d/g" inp in
+    assert_bool "renders Node contract" (has b "Node contract (quest.json at abc1234):" && has b "- E_INVALID_SPEC");
+    assert_bool "renders Node design" (has b "Node design (quest.json at abc1234):" && has b "Pure depth-2 design." && has b "def decode(x): ...");
+    assert_bool "renders Node decisions" (has b "Node decisions (quest.json at abc1234):" && has b "NodeLocal: raw -> typed");
+    assert_bool "renders Quest decisions" (has b "Quest decisions (quest.json at abc1234):" && has b "Book: flat -> chapters.nodes");
+    assert_bool "is_verbatim" (Brief.is_verbatim b inp))
+    [ Backpack.Correctness; Backpack.Craft; Backpack.Red_chair ]
+
 let () =
   run_test_tt_main
     ("brief" >::: [
@@ -276,6 +307,7 @@ let () =
        "case_lifecycle_blast_radius_and_context_render_verbatim" >:: case_lifecycle_blast_radius_and_context_render_verbatim;
        "case_context_json_grading_node_design_and_decisions_render_verbatim" >:: case_context_json_grading_node_design_and_decisions_render_verbatim;
        "case_specialist_roles_render_and_verbatim_with_legacy_compat" >:: case_specialist_roles_render_and_verbatim_with_legacy_compat;
+       "case_node_chapters_render_contract_design_and_decisions_across_roles" >:: case_node_chapters_render_contract_design_and_decisions_across_roles;
        QCheck_ounit.to_ounit2_test law_gates_verbatim_and_join_line;
        "case_is_verbatim_takes_the_render_and_nothing_else" >:: case_is_verbatim_takes_the_render_and_nothing_else;
        QCheck_ounit.to_ounit2_test law_is_verbatim_exact;

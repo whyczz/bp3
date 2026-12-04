@@ -246,6 +246,27 @@ let check_contract (ctx : repo_ctx) =
     | None -> [] in
   missing_ct @ check_avoided_aliases ~chapter:Contract ctx texts
 
+let design_chapter_texts (ds : Quest_spec.design_chapter) =
+  Option.to_list ds.ds_summary
+  @ ds.ds_data_models @ ds.ds_state_machine @ ds.ds_functions
+  @ List.concat_map (fun (a : Quest_spec.alternative_spec) -> [ a.alt_option; a.alt_why_rejected ]) ds.ds_alternatives
+  @ List.concat_map (fun (f : Quest_spec.failure_mode_spec) -> [ f.fm_scenario; f.fm_mitigation ]) ds.ds_failure_modes
+
+let node_chapter_texts (nc : Quest_spec.node_chapters) =
+  let ct_ts =
+    match nc.nc_contract with
+    | Some ct -> ct.ct_inputs @ ct.ct_outputs @ ct.ct_error_codes
+    | None -> [] in
+  let ds_ts =
+    match nc.nc_design with
+    | Some ds -> design_chapter_texts ds
+    | None -> [] in
+  let dec_ts =
+    List.concat_map
+      (fun (d : Quest_spec.decision_entry) -> [ d.dc_topic; d.dc_before; d.dc_after ])
+      nc.nc_decisions in
+  ct_ts @ ds_ts @ dec_ts
+
 let check_design (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let ds_opt = Option.bind q.chapters (fun c -> c.ch_design) in
@@ -273,13 +294,7 @@ let check_design (ctx : repo_ctx) =
           [ mk Design "chapter.missing_rollback" Major
               "Prod / high-blast-radius quests must declare blast_radius.rollback." ]
     else [] in
-  let texts =
-    match ds_opt with
-    | None -> []
-    | Some ds ->
-        ds.ds_data_models @ ds.ds_state_machine @ ds.ds_functions
-        @ List.concat_map (fun (a : Quest_spec.alternative_spec) -> [ a.alt_option; a.alt_why_rejected ]) ds.ds_alternatives
-        @ List.concat_map (fun (f : Quest_spec.failure_mode_spec) -> [ f.fm_scenario; f.fm_mitigation ]) ds.ds_failure_modes in
+  let texts = match ds_opt with None -> [] | Some ds -> design_chapter_texts ds in
   missing_alt @ missing_fm @ missing_rb @ check_avoided_aliases ~chapter:Design ctx texts
 
 let check_decisions (ctx : repo_ctx) =
@@ -406,7 +421,8 @@ let check_nodes (ctx : repo_ctx) =
     check_avoided_aliases ~chapter:Nodes ctx
       (List.concat_map
          (fun (n : Quest_spec.node_spec) ->
-           [ n.title; n.intent ] @ Option.to_list n.design @ n.notes)
+           let ch_ts = match n.chapters with Some nc -> node_chapter_texts nc | None -> [] in
+           [ n.title; n.intent ] @ n.notes @ ch_ts)
          q.nodes) in
   mix_fs @ fanout_fs @ alias_fs
 
