@@ -599,7 +599,7 @@ for d in rel /no/such/dir "$nl" "$cr" "$sp" "$nb" "$ff"; do
   echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "bad --desk code: $out"
 done
 # reads the commit, never the working tree
-jq '.nodes[0].acceptance.objective = "EDITED-AFTER-HANDOFF"' docs/quests/brief-demo/quest.json > "$work/qj.tmp" && mv "$work/qj.tmp" docs/quests/brief-demo/quest.json
+jq '.chapters.nodes[0].acceptance.objective = "EDITED-AFTER-HANDOFF"' docs/quests/brief-demo/quest.json > "$work/qj.tmp" && mv "$work/qj.tmp" docs/quests/brief-demo/quest.json
 b=$(q brief-demo n bn brief | jq -r .brief); echo "$b" | grep -qF 'GATE-ROW-ONE' || fail "brief (working-tree probe) empty: $b"; echo "$b" | grep -q EDITED-AFTER-HANDOFF && fail "brief read the working tree"
 jq '.chapters.grading.gate.command = "GRADING-EDITED-AFTER-HANDOFF"' context.json > "$work/cg.tmp" && mv "$work/cg.tmp" context.json
 b=$(q brief-demo n bn brief | jq -r .brief); echo "$b" | grep -qF 'RUN-THE-GATE' || fail "brief (working-tree probe) lost context grading: $b"; echo "$b" | grep -q GRADING-EDITED-AFTER-HANDOFF && fail "brief read context.json from the working tree"
