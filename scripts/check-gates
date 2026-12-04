@@ -79,11 +79,14 @@ fi
 # craft invariants: zero mutable errs := accumulators in JSON decoders and zero blind 'with _ ->' in cleaned I/O modules
 json_parsers=(
   "$root/src/quest/quest_spec.ml"
-  "$root/src/quest/governance.ml"
+  "$root/src/quest/context_spec.ml"
   "$root/src/quest/concepts.ml"
   "$root/src/quest/backpack.ml"
   "$root/src/map/quest_map.ml"
 )
+for p in "${json_parsers[@]}"; do
+  [ -f "$p" ] || fail "check-gates json_parsers target missing: $p"
+done
 if grep -n 'errs :=' "${json_parsers[@]}" > /dev/null 2>&1; then
   fail "mutable errs := accumulator in JSON parser: $(grep -n 'errs :=' "${json_parsers[@]}" | head -1)"
 fi
@@ -96,6 +99,9 @@ clean_io_mods=(
   "$root/src/quest/release_io.ml"
   "$root/src/map/map_release_io.ml"
 )
+for p in "${clean_io_mods[@]}"; do
+  [ -f "$p" ] || fail "check-gates clean_io_mods target missing: $p"
+done
 if grep -n 'with _ ->' "${clean_io_mods[@]}" > /dev/null 2>&1; then
   fail "blind catch-all 'with _ ->' in cleaned I/O module: $(grep -n 'with _ ->' "${clean_io_mods[@]}" | head -1)"
 fi
