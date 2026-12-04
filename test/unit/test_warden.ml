@@ -869,7 +869,17 @@ let case_warden_chapters_design_followup_open_questions_and_rollups _ =
   let ev_ok = mk_ev [ mk_quest ~quest:"q-ch" ~nodes:[ n1_with_rids; clean_node ~node:"n-follow" () ] ~quest_spec:(Some spec) () ] in
   let fs_ok = Warden.run ev_ok in
   assert_bool "clears design_followup_unlanded when followup_node landed"
-    (not (has_rule "design_followup_unlanded" fs_ok))
+    (not (has_rule "design_followup_unlanded" fs_ok));
+  (* Descriptive prose rc_resolution naming n-follow also resolves cleanly without false positive *)
+  let spec_prose =
+    Result.get_ok
+      (Quest_spec.parse_string
+         (Str.global_replace (Str.regexp_string {|"resolution": "n-follow"|})
+            {|"resolution": "Appended concern node n-follow (blocking enforce.1) to cover fixtures."|}
+            spec_raw)) in
+  let ev_prose_ok = mk_ev [ mk_quest ~quest:"q-ch" ~nodes:[ n1_with_rids; clean_node ~node:"n-follow" () ] ~quest_spec:(Some spec_prose) () ] in
+  assert_bool "clears design_followup_unlanded for prose resolution naming landed node"
+    (not (has_rule "design_followup_unlanded" (Warden.run ev_prose_ok)))
 
 let suite =
   "warden" >::: [

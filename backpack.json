@@ -9,7 +9,7 @@
       "micro": { "correctness": "flash" },
       "standard": { "correctness": "flash", "craft": "flash" },
       "high-blast-radius": { "correctness": "flash", "craft": "pro", "red-chair": "pro" },
-      "mechanical_delta": { "correctness": "flash_lite" }
+      "mechanical_delta": { "correctness": "flash" }
     }
   },
   "warden": { "grade_wall_s": 600 },

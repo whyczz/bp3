@@ -6,7 +6,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 exe="$root/_build/default/src/quest/migrate_md_cli.exe"
-if [ ! -x "$exe" ] || [ "$root/src/quest/migrate_md.ml" -nt "$exe" ] || [ "$root/src/quest/migrate_md_cli.ml" -nt "$exe" ]; then
+if [ ! -x "$exe" ] || [ -n "$(find "$root/src/quest" -maxdepth 1 -name '*.ml' -newer "$exe" 2>/dev/null)" ]; then
   if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then
     (cd "$root" && SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk dune build src/quest/migrate_md_cli.exe >&2)
   else

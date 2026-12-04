@@ -642,11 +642,37 @@ let node_is_terminal (ne : node_evidence) =
 let quest_is_goal_fin (qe : quest_evidence) =
   qe.qe_nodes <> [] && List.for_all node_is_terminal qe.qe_nodes
 
+let contains_token ~haystack ~needle =
+  let hn = String.length haystack and nn = String.length needle in
+  if nn = 0 || nn > hn then false
+  else
+    let is_id_char c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9') || c = '_' || c = '-' || c = '.' in
+    let rec at i =
+      if i + nn > hn then false
+      else if String.sub haystack i nn = needle then
+        let left_ok = i = 0 || not (is_id_char haystack.[i - 1]) in
+        let right_ok = i + nn = hn || not (is_id_char haystack.[i + nn]) in
+        if left_ok && right_ok then true else at (i + 1)
+      else at (i + 1) in
+    at 0
+
 let resolve_followup_target (spec : Quest_spec.t) target =
   let t = String.trim target in
-  match List.find_opt (fun (n : Quest_spec.node_spec) -> n.id = t || n.node = t) (Quest_spec.nodes spec) with
+  let ns = Quest_spec.nodes spec in
+  match List.find_opt (fun (n : Quest_spec.node_spec) -> n.id = t || n.node = t) ns with
   | Some n -> n.id
-  | None -> t
+  | None ->
+      (match
+         List.find_opt
+           (fun (n : Quest_spec.node_spec) ->
+             contains_token ~haystack:t ~needle:n.id
+             || contains_token ~haystack:t ~needle:n.node)
+           ns
+       with
+       | Some n -> n.id
+       | None -> t)
 
 let plug_design_followup_unlanded ev =
   List.concat_map (fun qe ->
