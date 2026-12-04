@@ -81,11 +81,12 @@ let mk ?evidence chapter rule_id severity message =
 (* ---------- lifecycle x lane classification ---------- *)
 
 let is_micro_quest (q : Quest_spec.t) =
-  q.nodes <> []
+  let ns = Quest_spec.nodes q in
+  ns <> []
   && List.for_all
        (fun (n : Quest_spec.node_spec) ->
          String.lowercase_ascii (String.trim n.lane) = "micro")
-       q.nodes
+       ns
 
 let is_high_risk (ctx : repo_ctx) =
   (match ctx.rc_lifecycle with
@@ -95,7 +96,7 @@ let is_high_risk (ctx : repo_ctx) =
        (fun (n : Quest_spec.node_spec) ->
          let l = String.lowercase_ascii (String.trim n.lane) in
          l = "high" || l = "high-blast-radius")
-       ctx.rc_quest.nodes
+       (Quest_spec.nodes ctx.rc_quest)
   || (match ctx.rc_quest.blast_radius with
       | Some br -> List.length br.br_surfaces >= 3
       | None -> false)
@@ -197,7 +198,7 @@ let has_skill_code_mix paths =
 let check_shape (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let sh_texts =
-    match Option.bind q.chapters (fun c -> c.ch_shape) with
+    match q.chapters.ch_shape with
     | None -> []
     | Some sh ->
         (Option.to_list sh.sh_problem)
@@ -205,8 +206,8 @@ let check_shape (ctx : repo_ctx) =
         @ sh.sh_success_picture in
   let alias_fs = check_avoided_aliases ~chapter:Shape ctx ([ q.title; q.tldr ] @ sh_texts) in
   let shape_fs =
-    match q.chapters with
-    | Some { ch_shape = Some sh; _ } when is_standard_or_higher ctx ->
+    match q.chapters.ch_shape with
+    | Some sh when is_standard_or_higher ctx ->
         if sh.sh_problem = None && sh.sh_goal = None then
           [ mk Shape "chapter.missing_shape" Major
               "chapters.shape is present on a standard/high quest but omits both problem and goal." ]
@@ -218,14 +219,14 @@ let check_scope (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let missing_out =
     if is_standard_or_higher ctx then
-      match Option.bind q.chapters (fun c -> c.ch_scope) with
+      match q.chapters.ch_scope with
       | Some sc when sc.sc_out <> [] -> []
       | _ ->
           [ mk Scope "chapter.missing_scope_out" Major
               "Standard/high-risk quests must declare non-goals in chapters.scope.out." ]
     else [] in
   let texts =
-    match Option.bind q.chapters (fun c -> c.ch_scope) with
+    match q.chapters.ch_scope with
     | Some sc -> sc.sc_in @ sc.sc_out
     | None -> [] in
   missing_out @ check_avoided_aliases ~chapter:Scope ctx texts
@@ -234,14 +235,14 @@ let check_contract (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let missing_ct =
     if is_high_risk ctx then
-      match Option.bind q.chapters (fun c -> c.ch_contract) with
+      match q.chapters.ch_contract with
       | Some ct when ct.ct_inputs <> [] || ct.ct_outputs <> [] -> []
       | _ ->
           [ mk Contract "chapter.missing_contract" Major
               "Prod / high-blast-radius quests must declare chapters.contract (inputs/outputs)." ]
     else [] in
   let texts =
-    match Option.bind q.chapters (fun c -> c.ch_contract) with
+    match q.chapters.ch_contract with
     | Some ct -> ct.ct_inputs @ ct.ct_outputs @ ct.ct_error_codes
     | None -> [] in
   missing_ct @ check_avoided_aliases ~chapter:Contract ctx texts
@@ -269,7 +270,7 @@ let node_chapter_texts (nc : Quest_spec.node_chapters) =
 
 let check_design (ctx : repo_ctx) =
   let q = ctx.rc_quest in
-  let ds_opt = Option.bind q.chapters (fun c -> c.ch_design) in
+  let ds_opt = q.chapters.ch_design in
   let missing_alt =
     if is_standard_or_higher ctx then
       match ds_opt with
@@ -299,7 +300,7 @@ let check_design (ctx : repo_ctx) =
 
 let check_decisions (ctx : repo_ctx) =
   let q = ctx.rc_quest in
-  let decs = match q.chapters with Some c -> c.ch_decisions | None -> [] in
+  let decs = q.chapters.ch_decisions in
   let texts =
     List.concat_map
       (fun (d : Quest_spec.decision_entry) -> [ d.dc_topic; d.dc_before; d.dc_after ])
@@ -308,7 +309,7 @@ let check_decisions (ctx : repo_ctx) =
 
 let check_red_chair (ctx : repo_ctx) =
   let q = ctx.rc_quest in
-  match Option.bind q.chapters (fun c -> c.ch_red_chair) with
+  match q.chapters.ch_red_chair with
   | None -> []
   | Some rc ->
       let unresolved =
@@ -390,6 +391,7 @@ let is_high_fanout_output paths =
 
 let check_nodes (ctx : repo_ctx) =
   let q = ctx.rc_quest in
+  let ns = Quest_spec.nodes q in
   let mix_fs =
     List.filter_map
       (fun (n : Quest_spec.node_spec) ->
@@ -401,7 +403,7 @@ let check_nodes (ctx : repo_ctx) =
                   "Node %s mixes skill paths (skills/) and code paths (src/|scripts/) in output; isolate skill updates in their own node (step 6.6)."
                   n.id))
         else None)
-      q.nodes in
+      ns in
   let fanout_fs =
     List.filter_map
       (fun (n : Quest_spec.node_spec) ->
@@ -416,14 +418,14 @@ let check_nodes (ctx : repo_ctx) =
                     "Code node %s spans %d output path patterns across %d top-level subsystems; consider splitting into smaller nodes to avoid context_bloat and grade cycle_outlier."
                     n.id n_paths n_subs))
           else None)
-      q.nodes in
+      ns in
   let alias_fs =
     check_avoided_aliases ~chapter:Nodes ctx
       (List.concat_map
          (fun (n : Quest_spec.node_spec) ->
            let ch_ts = match n.chapters with Some nc -> node_chapter_texts nc | None -> [] in
            [ n.title; n.intent ] @ n.notes @ ch_ts)
-         q.nodes) in
+         ns) in
   mix_fs @ fanout_fs @ alias_fs
 
 (* ---------- chapter registry & runners ---------- *)

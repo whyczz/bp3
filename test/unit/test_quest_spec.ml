@@ -12,69 +12,71 @@ let sample_valid = {|
   "bump": "minor",
   "home_repo": "bp3",
   "depends_on": ["2026-11-23-dag-contracts"],
-  "nodes": [
-    {
-      "id": "node-r-1-research",
-      "node": "r.1",
-      "title": "Research phase",
-      "kind": "research",
-      "lane": "micro",
-      "depends_on": [],
-      "intent": "Gather facts",
-      "output": "docs/quests/2026-11-27-demo/research/r1/REPORT.md",
-      "acceptance": {
-        "objective": "Ground downstream spec",
-        "prove_by": ["make check-full"],
-        "done_when": "report landed",
-        "trace": ["$ bp3 q demo n r1 e handoff -> landed"]
+  "chapters": {
+    "nodes": [
+      {
+        "id": "node-r-1-research",
+        "node": "r.1",
+        "title": "Research phase",
+        "kind": "research",
+        "lane": "micro",
+        "depends_on": [],
+        "intent": "Gather facts",
+        "output": "docs/quests/2026-11-27-demo/research/r1/REPORT.md",
+        "acceptance": {
+          "objective": "Ground downstream spec",
+          "prove_by": ["make check-full"],
+          "done_when": "report landed",
+          "trace": ["$ bp3 q demo n r1 e handoff -> landed"]
+        }
+      },
+      {
+        "id": "node-ex-1-probe",
+        "node": "ex.1",
+        "title": "Explore perf",
+        "kind": "explore",
+        "lane": "standard",
+        "depends_on": ["node-r-1-research"],
+        "target": "p99 < 50ms",
+        "max_iterations": 2,
+        "intent": "Benchmark prototype",
+        "output": "docs/quests/2026-11-27-demo/explores/ex1/REPORT.md",
+        "acceptance": {
+          "objective": "Prove latency bound",
+          "prove_by": ["bench.sh", "make check-full"],
+          "done_when": "p99 < 50ms or missed reported"
+        }
+      },
+      {
+        "id": "node-g-1-gate",
+        "node": "g.1",
+        "title": "Pick approach",
+        "kind": "human-gate",
+        "depends_on": ["node-ex-1-probe"],
+        "intent": "Owner picks A or B",
+        "output": "ledger approval",
+        "acceptance": {
+          "objective": "Record choice",
+          "prove_by": ["bp3 q r"],
+          "done_when": "approved"
+        }
+      },
+      {
+        "id": "node-c-1-build",
+        "node": "c.1",
+        "title": "Build feature",
+        "kind": "code",
+        "depends_on": ["node-g-1-gate"],
+        "intent": "Implement chosen approach",
+        "output": "src/quest/feature.ml",
+        "acceptance": {
+          "objective": "Ship feature",
+          "prove_by": ["make check-full"],
+          "done_when": "all tests green"
+        }
       }
-    },
-    {
-      "id": "node-ex-1-probe",
-      "node": "ex.1",
-      "title": "Explore perf",
-      "kind": "explore",
-      "lane": "standard",
-      "depends_on": ["node-r-1-research"],
-      "target": "p99 < 50ms",
-      "max_iterations": 2,
-      "intent": "Benchmark prototype",
-      "output": "docs/quests/2026-11-27-demo/explores/ex1/REPORT.md",
-      "acceptance": {
-        "objective": "Prove latency bound",
-        "prove_by": ["bench.sh", "make check-full"],
-        "done_when": "p99 < 50ms or missed reported"
-      }
-    },
-    {
-      "id": "node-g-1-gate",
-      "node": "g.1",
-      "title": "Pick approach",
-      "kind": "human-gate",
-      "depends_on": ["node-ex-1-probe"],
-      "intent": "Owner picks A or B",
-      "output": "ledger approval",
-      "acceptance": {
-        "objective": "Record choice",
-        "prove_by": ["bp3 q r"],
-        "done_when": "approved"
-      }
-    },
-    {
-      "id": "node-c-1-build",
-      "node": "c.1",
-      "title": "Build feature",
-      "kind": "code",
-      "depends_on": ["node-g-1-gate"],
-      "intent": "Implement chosen approach",
-      "output": "src/quest/feature.ml",
-      "acceptance": {
-        "objective": "Ship feature",
-        "prove_by": ["make check-full"],
-        "done_when": "all tests green"
-      }
-    }
-  ]
+    ]
+  }
 }
 |}
 
@@ -87,7 +89,7 @@ let case_parse_valid_spec_and_render_acceptance _ =
       assert_equal 1 spec.version;
       assert_equal "2026-11-27-demo" spec.quest;
       assert_equal "minor" spec.bump;
-      assert_equal 4 (List.length spec.nodes);
+      assert_equal 4 (List.length (Quest_spec.nodes spec));
       let ex = Option.get (Quest_spec.find_node spec "node-ex-1-probe") in
       assert_equal Store.Explore ex.kind;
       assert_equal (Some "p99 < 50ms") ex.target;
@@ -98,7 +100,7 @@ let case_parse_valid_spec_and_render_acceptance _ =
       assert_bool "objective included" (has acc "- **objective:** Ground downstream spec");
       assert_bool "done_when included" (has acc "- **done when:** report landed");
       let actor_json =
-        {|{"version":1,"quest":"2026-11-30-av","title":"AV","tldr":"t","bump":"none","nodes":[{"id":"av-1","title":"Run AV","kind":"human-actor","intent":"Run physical AV check","output":"checked","acceptance":{"objective":"Owner runs AV","prove_by":["manual"],"done_when":"approved"}}]}|} in
+        {|{"version":1,"quest":"2026-11-30-av","title":"AV","tldr":"t","bump":"none","chapters":{"nodes":[{"id":"av-1","title":"Run AV","kind":"human-actor","intent":"Run physical AV check","output":"checked","acceptance":{"objective":"Owner runs AV","prove_by":["manual"],"done_when":"approved"}}]}}|} in
       (match Quest_spec.parse_string actor_json with
        | Error es -> assert_failure ("human-actor spec failed: " ^ String.concat "; " es)
        | Ok aspec ->
@@ -114,44 +116,44 @@ let assert_invalid msg raw want_sub =
 
 let case_parse_rejects_malformed_and_invalid_specs _ =
   assert_invalid "malformed" "{broken" "malformed JSON";
-  assert_invalid "bad version" {|{"version":2,"quest":"a","title":"t","tldr":"x","bump":"patch","nodes":[]}|} "unsupported spec version";
-  assert_invalid "empty nodes" {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","nodes":[]}|} "non-empty array";
-  assert_invalid "bad bump" {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"huge","nodes":[]}|} "invalid bump";
-  assert_invalid "reserved slug" {|{"version":1,"quest":"warden","title":"t","tldr":"x","bump":"patch","nodes":[]}|} "reserved slug";
+  assert_invalid "bad version" {|{"version":2,"quest":"a","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[]}}|} "unsupported spec version";
+  assert_invalid "empty nodes" {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[]}}|} "non-empty array";
+  assert_invalid "bad bump" {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"huge","chapters":{"nodes":[]}}|} "invalid bump";
+  assert_invalid "reserved slug" {|{"version":1,"quest":"warden","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[]}}|} "reserved slug";
   assert_invalid "explore missing target"
-    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"ex1","title":"e","kind":"explore","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[{"id":"ex1","title":"e","kind":"explore","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     "requires non-empty target";
   assert_invalid "explore bad max_iterations"
-    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"ex1","title":"e","kind":"explore","target":"fast","max_iterations":0,"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[{"id":"ex1","title":"e","kind":"explore","target":"fast","max_iterations":0,"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     "positive integer";
   assert_invalid "duplicate id"
-    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","nodes":[
+    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[
        {"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},
-       {"id":"n1","title":"2","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+       {"id":"n1","title":"2","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     "duplicate node id";
   assert_invalid "unknown dep"
-    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","nodes":[
-       {"id":"n1","title":"1","depends_on":["ghost"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[
+       {"id":"n1","title":"1","depends_on":["ghost"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     "unknown node ghost";
   assert_invalid "cycle"
-    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","nodes":[
+    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[
        {"id":"n1","title":"1","depends_on":["n2"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},
-       {"id":"n2","title":"2","depends_on":["n1"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+       {"id":"n2","title":"2","depends_on":["n1"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     "dependency cycle";
   assert_invalid "exp-prefixed cycle"
-    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","nodes":[
+    {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[
        {"id":"exp-a","title":"1","depends_on":["exp-b"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},
-       {"id":"exp-b","title":"2","depends_on":["exp-a"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+       {"id":"exp-b","title":"2","depends_on":["exp-a"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     "dependency cycle"
 
 let case_topo_sort_handles_exp_prefixed_ids _ =
-  let raw = {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","nodes":[
+  let raw = {|{"version":1,"quest":"a","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[
     {"id":"node-b","title":"2","depends_on":["exp-a"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},
-    {"id":"exp-a","title":"1","depends_on":[],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|} in
+    {"id":"exp-a","title":"1","depends_on":[],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
   match Quest_spec.parse_string raw with
   | Error es -> assert_failure ("unexpected parse error: " ^ String.concat "; " es)
   | Ok spec ->
-      (match Quest_spec.topo_sort spec.nodes with
+      (match Quest_spec.topo_sort (Quest_spec.nodes spec) with
        | Error es -> assert_failure ("unexpected topo error: " ^ String.concat "; " es)
        | Ok ordered ->
            assert_equal [ "exp-a"; "node-b" ] (List.map (fun (n : Quest_spec.node_spec) -> n.id) ordered))
@@ -243,14 +245,14 @@ let case_lifecycle_resolution_and_blast_radius_gate _ =
    | Error (`Invalid _) -> ()
    | _ -> assert_failure "beta without blast_radius should fail");
   let beta_br_json =
-    {|{"version":1,"quest":"q-br","title":"BR","tldr":"t","bump":"minor","lifecycle":"beta","blast_radius":{"surfaces":["cli"],"backwards_compat":"pre-1.0 minor"},"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|} in
+    {|{"version":1,"quest":"q-br","title":"BR","tldr":"t","bump":"minor","lifecycle":"beta","blast_radius":{"surfaces":["cli"],"backwards_compat":"pre-1.0 minor"},"chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
   let beta_spec = Result.get_ok (Quest_spec.parse_string beta_br_json) in
   assert_equal (Ok ()) (Quest_spec.validate_for_lifecycle ~effective_lifecycle:(Some Backpack.Beta) beta_spec);
   (match Quest_spec.validate_for_lifecycle ~effective_lifecycle:(Some Backpack.Prod) beta_spec with
    | Error (`Invalid es) -> assert_bool "mentions rollback" (has (String.concat ";" es) "rollback")
    | _ -> assert_failure "prod without rollback should fail");
   let prod_br_json =
-    {|{"version":1,"quest":"q-prod","title":"PR","tldr":"t","bump":"major","lifecycle":"prod","blast_radius":{"surfaces":["db"],"backwards_compat":"dual-read","rollback":"revert migration"},"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|} in
+    {|{"version":1,"quest":"q-prod","title":"PR","tldr":"t","bump":"major","lifecycle":"prod","blast_radius":{"surfaces":["db"],"backwards_compat":"dual-read","rollback":"revert migration"},"chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
   let prod_spec = Result.get_ok (Quest_spec.parse_string prod_br_json) in
   assert_equal (Ok ()) (Quest_spec.validate_for_lifecycle ~effective_lifecycle:(Some Backpack.Prod) prod_spec);
   (* Research diff guard refuses editing lifecycle or blast_radius *)
@@ -285,18 +287,19 @@ let case_status_chapters_and_rewriter _ =
         "findings": [{"id": "rc.1", "rule_id": "llm:eng", "layer": "llm", "severity": "major", "claim": "missing status", "evidence": "quest_spec.ml", "disposition": "settled", "resolution": "added status"}],
         "open_questions": [{"question": "any?", "owner": "owner"}],
         "context_citations": ["storage.json-over-md"]
-      }
-    },
-    "nodes": [{
-      "id": "n1", "title": "N1", "intent": "do", "output": "src/a.ml",
-      "design": "pure", "pseudocode": ["def f(): pass"], "notes": ["keep small"],
-      "acceptance": {"objective": "o", "prove_by": ["make check"], "done_when": "green"}
-    }]
+      },
+      "nodes": [{
+        "id": "n1", "title": "N1", "intent": "do", "output": "src/a.ml",
+        "chapters": {"design": {"summary": "pure", "pseudocode": ["def f(): pass"]}},
+        "notes": ["keep small"],
+        "acceptance": {"objective": "o", "prove_by": ["make check"], "done_when": "green"}
+      }]
+    }
   }|} in
   let spec = Result.get_ok (Quest_spec.parse_string rich) in
   assert_equal (Some "proposed") spec.status;
   assert_equal (Some "2026-12-02") spec.date;
-  let ch = Option.get spec.chapters in
+  let ch = spec.chapters in
   assert_equal [ "AGENTS.md" ] (Option.get ch.ch_scope).sc_out;
   assert_equal 1 (List.length ch.ch_decisions);
   assert_equal 1 (List.length (Option.get ch.ch_red_chair).rc_findings);
@@ -307,10 +310,10 @@ let case_status_chapters_and_rewriter _ =
   assert_equal [ "keep small" ] n1.notes;
   (* Invalid status & date rejected *)
   assert_invalid "bad status"
-    {|{"version":1,"quest":"q","status":"wip","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+    {|{"version":1,"quest":"q-st","status":"wip","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     "invalid status";
   assert_invalid "bad date"
-    {|{"version":1,"quest":"q","date":"2026/12/02","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+    {|{"version":1,"quest":"q-dt","date":"2026/12/02","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     "invalid date";
   (* resolve_status_json: reads valid status from quest.json strictly *)
   assert_equal None (Quest_spec.resolve_status_json (Some sample_valid));
@@ -348,12 +351,14 @@ let case_applicative_multi_error_accumulation _ =
     "tldr": "",
     "bump": "huge",
     "blast_radius": "not-an-object",
-    "nodes": [
-      { "id": "n1", "kind": "bogus", "title": "", "intent": "i", "output": "o",
-        "acceptance": { "objective": "", "prove_by": [], "done_when": "" } },
-      { "id": "n2", "title": "T", "intent": "", "output": "",
-        "acceptance": { "objective": "o", "prove_by": ["ok"], "done_when": "d" } }
-    ]
+    "chapters": {
+      "nodes": [
+        { "id": "n1", "kind": "bogus", "title": "", "intent": "i", "output": "o",
+          "acceptance": { "objective": "", "prove_by": [], "done_when": "" } },
+        { "id": "n2", "title": "T", "intent": "", "output": "",
+          "acceptance": { "objective": "o", "prove_by": ["ok"], "done_when": "d" } }
+      ]
+    }
   }|} in
   match Quest_spec.parse_string bad_multi with
   | Ok _ -> assert_failure "expected multi-error Error, got Ok"
@@ -380,7 +385,7 @@ let law_rewrite_status_preserves_extra_keys =
     (fun (init_st, target_st, (knum, kval)) ->
        let st_field = match init_st with Some s -> Printf.sprintf {|"status":%S,|} s | None -> "" in
        let raw = Printf.sprintf
-         {|{"version":1,"quest":"q-law",%s"title":"T","tldr":"x","bump":"patch","custom_num":%d,"custom_tag":%S,"nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}
+         {|{"version":1,"quest":"q-law",%s"title":"T","tldr":"x","bump":"patch","custom_num":%d,"custom_tag":%S,"chapters":{"nodes":[{"id":"n1","title":"1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
          st_field knum kval in
        match Quest_spec.rewrite_quest_status_json ~new_status:target_st raw with
        | Error _ -> false
@@ -452,9 +457,22 @@ let case_chapters_nodes_depth2_node_chapters_and_strip_chapter_guard _ =
   assert_invalid "unknown chapters key" bad_qch "unknown key chapters.bogus";
   let bad_nch = {|{"version":1,"quest":"q-bad2","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","chapters":{"scope":{}},"acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
   assert_invalid "unknown node.chapters key" bad_nch "unknown key node n1.chapters.scope";
-  (* Reject dual nodes + chapters.nodes *)
+  (* Strict enforce.1 rejections: top-level nodes[], missing chapters, flat node.design, flat node.pseudocode *)
+  let top_nodes = {|{"version":1,"quest":"q-top","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|} in
+  assert_invalid "top-level nodes rejected" top_nodes
+    "nodes must live inside chapters.nodes, not at the top level of quest.json (run scripts/migrate-md-to-json)";
   let both = {|{"version":1,"quest":"q-both","title":"t","tldr":"x","bump":"patch","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}],"chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
-  assert_invalid "both nodes and chapters.nodes" both "not both";
+  assert_invalid "both nodes and chapters.nodes" both
+    "nodes must live inside chapters.nodes, not at the top level of quest.json";
+  let flat_design = {|{"version":1,"quest":"q-fd","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","design":"old flat","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
+  assert_invalid "flat node.design rejected" flat_design
+    "node n1: node.design and node.pseudocode moved into node.chapters.design";
+  let flat_pseudo = {|{"version":1,"quest":"q-fp","title":"t","tldr":"x","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","pseudocode":["def x(): pass"],"acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} in
+  assert_invalid "flat node.pseudocode rejected" flat_pseudo
+    "node n1: node.design and node.pseudocode moved into node.chapters.design";
+  let missing_ch = {|{"version":1,"quest":"q-noch","title":"t","tldr":"x","bump":"patch"}|} in
+  assert_invalid "missing chapters rejected" missing_ch
+    "chapters must be an object containing chapters.nodes";
   (* strip_chapter_key Research/Explore diff guard allows editing non-self todo node in chapters.nodes, refuses editing sibling chapters.shape *)
   let st = function "n1" -> Some "landed" | "n2" -> Some "todo" | _ -> None in
   let ok_edit = Str.global_replace (Str.regexp_string {|"intent": "follow"|}) {|"intent": "refined"|} unified in

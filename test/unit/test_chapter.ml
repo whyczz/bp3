@@ -62,6 +62,19 @@ let mk_node ?(id = "n1") ?(lane = "micro") ?(output = "src/a.ml") ?(intent = "do
   }
 
 let mk_quest ?(title = "Demo") ?(tldr = "Summary") ?(chapters = None) ?(blast_radius = None) nodes =
+  let ch =
+    match chapters with
+    | Some c -> { c with Quest_spec.ch_nodes = nodes }
+    | None ->
+        {
+          Quest_spec.ch_nodes = nodes;
+          ch_shape = None;
+          ch_scope = None;
+          ch_contract = None;
+          ch_design = None;
+          ch_decisions = [];
+          ch_red_chair = None;
+        } in
   {
     Quest_spec.version = 1;
     quest = "demo";
@@ -75,8 +88,7 @@ let mk_quest ?(title = "Demo") ?(tldr = "Summary") ?(chapters = None) ?(blast_ra
     lifecycle = Some Backpack.Alpha;
     blast_radius;
     depends_on = [];
-    chapters;
-    nodes;
+    chapters = ch;
   }
 
 let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spec.Repo_src))

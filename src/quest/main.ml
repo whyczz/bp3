@@ -131,11 +131,12 @@ let do_quest_create_from_file quest_opt file_path fl id =
   List.iter check_slug qdeps;
   if ref_tip (quest_branch quest) <> None then
     err Names.e_exists (`Assoc [("quest", json_str quest)]) "Quest already exists." 1;
+  let spec_nodes = Quest_spec.nodes spec in
   List.iter (fun (n : Quest_spec.node_spec) ->
     if ref_tip (node_branch quest n.id) <> None then
       err Names.e_exists (`Assoc [("quest", json_str quest); ("node", json_str n.id)])
-        "Node already exists." 1) spec.nodes;
-  let ordered = match Quest_spec.topo_sort spec.nodes with
+        "Node already exists." 1) spec_nodes;
+  let ordered = match Quest_spec.topo_sort spec_nodes with
     | Ok xs -> xs
     | Error errs ->
         err Names.e_invalid_spec
@@ -1287,6 +1288,7 @@ let do_skills = function
 
 let help_q_check = "bp3 q check - run deterministic Chapter checks on a quest's quest.json (read-only):\n\
   bp3 q check <quest> [--chapter shape|scope|contract|design|decisions|red_chair|nodes] [--format json|table]\n\
+  --chapter filters quest.json#chapters.<id> (every check maps 1:1 to a chapter key).\n\
   Exits 0 when 0 critical/major findings exist (minor findings are advisory); exits 1 on blocking findings.\n\
 Example: bp3 q check my-quest --chapter red_chair --format json\n"
 

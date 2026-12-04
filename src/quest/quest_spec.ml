@@ -144,8 +144,7 @@ type t = {
   lifecycle : Backpack.lifecycle option;
   blast_radius : blast_radius option;
   depends_on : string list;
-  chapters : chapters option;
-  nodes : node_spec list;
+  chapters : chapters;
 }
 
 let valid_bumps = [ "major"; "minor"; "patch"; "none" ]
@@ -379,17 +378,6 @@ let decode_red_chair_chapter : red_chair_chapter Json_decode.t =
      and+ rc_context_citations = string_list_field ~allow_empty:true "context_citations" in
      { rc_findings; rc_open_questions; rc_context_citations })
 
-let empty_design_chapter = {
-  ds_summary = None;
-  ds_data_models = [];
-  ds_state_machine = [];
-  ds_functions = [];
-  ds_pseudocode = [];
-  ds_diagrams = [];
-  ds_alternatives = [];
-  ds_failure_modes = [];
-}
-
 let decode_node_chapters ~label : node_chapters option Json_decode.t =
   let open Json_decode in
   let scope = label ^ ".chapters" in
@@ -412,20 +400,6 @@ let decode_node_chapters ~label : node_chapters option Json_decode.t =
          and+ nc_decisions = decode_obj_list ~field:"decisions" decode_decision_entry in
          { nc_contract; nc_design; nc_decisions }) c
     | _ -> Error [ scope ^ " must be an object or null" ])
-
-let merge_legacy_node_design node_ch legacy_design legacy_pseudo =
-  if legacy_design = None && legacy_pseudo = [] then node_ch
-  else
-    let nc =
-      Option.value node_ch
-        ~default:{ nc_contract = None; nc_design = None; nc_decisions = [] } in
-    let base_ds = Option.value nc.nc_design ~default:empty_design_chapter in
-    let ds = {
-      base_ds with
-      ds_summary = (match base_ds.ds_summary with Some _ -> base_ds.ds_summary | None -> legacy_design);
-      ds_pseudocode = (if base_ds.ds_pseudocode <> [] then base_ds.ds_pseudocode else legacy_pseudo);
-    } in
-    Some { nc with nc_design = Some ds }
 
 let decode_acceptance ~prefix : acceptance Json_decode.t =
   let open Json_decode in
@@ -491,7 +465,11 @@ let decode_node idx : node_spec Json_decode.t =
         if kind = Store.Explore && target = None then
           Error [ label ^ " (explore) requires non-empty target" ]
         else Ok () in
-      (let* (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, legacy_design, legacy_pseudo, notes, node_ch, acceptance) =
+      let check_no_legacy_node_design obj =
+        if assoc_opt "design" obj <> None || assoc_opt "pseudocode" obj <> None then
+          Error [ label ^ ": node.design and node.pseudocode moved into node.chapters.design" ]
+        else Ok () in
+      (let* (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) =
          let+ id = decode_id
          and+ node = decode_node_num
          and+ title = req_non_empty_string ~scope:label "title"
@@ -502,16 +480,14 @@ let decode_node idx : node_spec Json_decode.t =
          and+ output = req_non_empty_string ~scope:label "output"
          and+ target = decode_target
          and+ max_iterations = decode_max_iter
-         and+ legacy_design = decode_optional_str ~field:"design"
-         and+ legacy_pseudo = decode_raw_lines_field ~field:"pseudocode"
+         and+ () = check_no_legacy_node_design
          and+ notes = string_list_field ~allow_empty:true "notes"
-         and+ node_ch = decode_node_chapters ~label
+         and+ chapters = decode_node_chapters ~label
          and+ acceptance = decode_acceptance ~prefix:label in
-         (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, legacy_design, legacy_pseudo, notes, node_ch, acceptance) in
+         (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) in
        fun _ ->
          Result.map
            (fun () ->
-             let chapters = merge_legacy_node_design node_ch legacy_design legacy_pseudo in
              { id; node; title; kind; lane; depends_on; intent; output;
                acceptance; target; max_iterations; notes; chapters })
            (check_explore kind target)) j
@@ -550,23 +526,27 @@ let decode_nodes_array ~field = function
        | Error _ as e -> e)
   | _ -> Error [ field ^ " must be a non-empty array" ]
 
-let decode_optional_chapters : (chapters * node_spec list option) option Json_decode.t =
+let decode_chapters : chapters Json_decode.t =
   let open Json_decode in
-  opt_field "chapters" (function
-    | `Assoc _ as c ->
+  let decode_ch_nodes obj =
+    match assoc_opt "nodes" obj with
+    | Some v -> decode_nodes_array ~field:"chapters.nodes" v
+    | None -> Error [ "chapters.nodes must be a non-empty array" ] in
+  fun j ->
+    match assoc_opt "chapters" j with
+    | Some (`Assoc _ as c) ->
         (strict_object ~scope:"chapters"
            ~allowed:[ "nodes"; "shape"; "scope"; "contract"; "design"; "decisions"; "red_chair" ]
-           (let+ ch_nodes_opt = opt_field "nodes" (decode_nodes_array ~field:"chapters.nodes")
+           (let+ ch_nodes = decode_ch_nodes
             and+ ch_shape = opt_field "shape" decode_shape_chapter
             and+ ch_scope = opt_field "scope" decode_scope_chapter
             and+ ch_contract = opt_field "contract" decode_contract_chapter
             and+ ch_design = opt_field "design" decode_design_chapter
             and+ ch_decisions = decode_obj_list ~field:"decisions" decode_decision_entry
             and+ ch_red_chair = opt_field "red_chair" decode_red_chair_chapter in
-            ({ ch_nodes = Option.value ~default:[] ch_nodes_opt;
-               ch_shape; ch_scope; ch_contract; ch_design; ch_decisions; ch_red_chair },
-             ch_nodes_opt))) c
-    | _ -> Error [ "chapters must be an object or null" ])
+            { ch_nodes; ch_shape; ch_scope; ch_contract; ch_design; ch_decisions; ch_red_chair })) c
+    | None -> Error [ "chapters must be an object containing chapters.nodes" ]
+    | Some _ -> Error [ "chapters must be a JSON object" ]
 
 let decode_spec : t Json_decode.t =
   let open Json_decode in
@@ -607,48 +587,32 @@ let decode_spec : t Json_decode.t =
           List.filter_map (fun d ->
             if Store.valid_slug d then None else Some ("quest depends_on has invalid slug: " ^ d)) deps in
         if bad = [] then Ok deps else Error bad in
-  let decode_top_nodes j =
+  let check_no_top_nodes j =
     match assoc_opt "nodes" j with
-    | None | Some `Null -> Ok None
-    | Some v -> Result.map (fun ns -> Some ns) (decode_nodes_array ~field:"nodes" v) in
-  let resolve_nodes chapters_opt top_nodes_opt =
-    let ch_nodes_opt = Option.bind chapters_opt snd in
-    match ch_nodes_opt, top_nodes_opt with
-    | Some _, Some _ ->
-        Error [ "specify nodes either under chapters.nodes or top-level nodes, not both" ]
-    | Some ns, None -> Ok ns
-    | None, Some ns -> Ok ns
-    | None, None -> Error [ "chapters.nodes must be a non-empty array" ] in
+    | None -> Ok ()
+    | Some _ ->
+        Error [ "nodes must live inside chapters.nodes, not at the top level of quest.json (run scripts/migrate-md-to-json)" ] in
   function
   | `Assoc _ as root ->
-      (let* (version, quest, status, date, title, tldr, goal_type, bump, home_repo,
-             lifecycle, blast_radius, depends_on, chapters_pair, top_nodes_opt) =
-         let+ version = decode_version
-         and+ quest = decode_quest
-         and+ status = decode_optional_status
-         and+ date = decode_optional_date
-         and+ title = req_non_empty_string ~scope:"" "title"
-         and+ tldr = req_non_empty_string ~scope:"" "tldr"
-         and+ goal_type = decode_goal_type
-         and+ bump = decode_bump
-         and+ home_repo = decode_home_repo
-         and+ lifecycle = decode_optional_lifecycle
-         and+ blast_radius = decode_optional_blast_radius
-         and+ depends_on = decode_quest_deps
-         and+ chapters_pair = decode_optional_chapters
-         and+ top_nodes_opt = decode_top_nodes in
-         (version, quest, status, date, title, tldr, goal_type, bump, home_repo,
-          lifecycle, blast_radius, depends_on, chapters_pair, top_nodes_opt) in
-       fun _ ->
-         Result.map
-           (fun nodes ->
-             let chapters = Option.map fst chapters_pair in
-             { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
-               lifecycle; blast_radius; depends_on; chapters; nodes })
-           (resolve_nodes chapters_pair top_nodes_opt)) root
+      (let+ version = decode_version
+       and+ quest = decode_quest
+       and+ status = decode_optional_status
+       and+ date = decode_optional_date
+       and+ title = req_non_empty_string ~scope:"" "title"
+       and+ tldr = req_non_empty_string ~scope:"" "tldr"
+       and+ goal_type = decode_goal_type
+       and+ bump = decode_bump
+       and+ home_repo = decode_home_repo
+       and+ lifecycle = decode_optional_lifecycle
+       and+ blast_radius = decode_optional_blast_radius
+       and+ depends_on = decode_quest_deps
+       and+ () = check_no_top_nodes
+       and+ chapters = decode_chapters in
+       { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
+         lifecycle; blast_radius; depends_on; chapters }) root
   | _ -> Error [ "quest.json root must be a JSON object" ]
 
-let nodes spec = spec.nodes
+let nodes spec = spec.chapters.ch_nodes
 
 let parse_json j = Json_decode.run decode_spec j
 
@@ -843,7 +807,7 @@ let topo_sort (nodes : node_spec list) =
 
 let find_node spec node_id =
   let want = Store.canon_node_id node_id in
-  List.find_opt (fun n -> Store.canon_node_id n.id = want) spec.nodes
+  List.find_opt (fun n -> Store.canon_node_id n.id = want) spec.chapters.ch_nodes
 
 let render_acceptance n =
   let a = n.acceptance in
@@ -863,24 +827,14 @@ let render_acceptance n =
    specs, or edits to own or non-todo nodes. *)
 let json_diff_violations ~quest ~self_node ~node_state_of ~before_json ~after_json =
   let qpath = Store.quest_json_path quest in
-  let has_chapters_nodes j =
-    match Json_decode.assoc_opt "chapters" j with
-    | Some (`Assoc _ as ch) -> Json_decode.assoc_opt "nodes" ch <> None
-    | _ -> false in
-  let chapters_without_nodes =
-    Option.map (fun c -> { c with ch_nodes = [] }) in
+  let chapters_without_nodes c = { c with ch_nodes = [] } in
   match before_json, after_json with
   | Some b_raw, Some a_raw ->
       let raw_header_same =
         try
           let bj = Yojson.Safe.from_string b_raw in
           let aj = Yojson.Safe.from_string a_raw in
-          match has_chapters_nodes bj, has_chapters_nodes aj with
-          | true, true ->
-              Yojson.Safe.equal (strip_chapter_key "nodes" bj) (strip_chapter_key "nodes" aj)
-          | false, false ->
-              Yojson.Safe.equal (strip_top_key "nodes" bj) (strip_top_key "nodes" aj)
-          | _ -> false
+          Yojson.Safe.equal (strip_chapter_key "nodes" bj) (strip_chapter_key "nodes" aj)
         with Yojson.Json_error _ -> false in
       if not raw_header_same then Error [ qpath ]
       else
@@ -895,13 +849,14 @@ let json_diff_violations ~quest ~self_node ~node_state_of ~before_json ~after_js
                && chapters_without_nodes b.chapters = chapters_without_nodes a.chapters in
              if not header_same then Error [ qpath ]
              else
+               let b_nodes = nodes b and a_nodes = nodes a in
                let to_map ns =
                  let tbl = Hashtbl.create (List.length ns) in
                  List.iter (fun n -> Hashtbl.replace tbl (Store.canon_node_id n.id) n) ns;
                  tbl in
-               let bm = to_map b.nodes and am = to_map a.nodes in
+               let bm = to_map b_nodes and am = to_map a_nodes in
                let all_ids =
-                 dedup (List.map (fun n -> Store.canon_node_id n.id) (b.nodes @ a.nodes)) in
+                 dedup (List.map (fun n -> Store.canon_node_id n.id) (b_nodes @ a_nodes)) in
                let self_canon = Store.canon_node_id self_node in
                let ok_node id =
                  match Hashtbl.find_opt bm id, Hashtbl.find_opt am id with

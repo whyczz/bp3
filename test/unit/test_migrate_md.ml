@@ -44,8 +44,9 @@ let case_quest_of_md_valid_and_lossless _ =
        assert_equal (Some "landed") spec.status;
        assert_equal (Some "2026-11-23") spec.date;
        assert_equal "minor" spec.bump;
-       assert_equal 1 (List.length spec.nodes);
-       let n = List.hd spec.nodes in
+       let ns = Quest_spec.nodes spec in
+       assert_equal 1 (List.length ns);
+       let n = List.hd ns in
        assert_equal "node-core-1-build-core" n.id;
        assert_equal "core.1" n.node;
        assert_equal 2 (List.length n.acceptance.prove_by)
@@ -64,7 +65,7 @@ let case_quest_of_md_zero_nodes_synthesizes_archive _ =
     ~stub_node_ids:[] in
   match Quest_spec.parse_json j with
   | Ok spec ->
-      assert_equal 1 (List.length spec.nodes);
+      assert_equal 1 (List.length (Quest_spec.nodes spec));
       assert_equal (Some "2026-11-05") spec.date
   | Error es -> assert_failure ("Quest_spec failed on 0-node quest: " ^ String.concat "; " es)
 

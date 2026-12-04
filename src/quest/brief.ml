@@ -203,8 +203,8 @@ let render_body ~join_line ?preamble ~role ?desk i =
     | None -> [] in
   let decisions_para =
     let decs =
-      match Option.bind parsed_spec (fun s -> s.Quest_spec.chapters) with
-      | Some ch -> ch.Quest_spec.ch_decisions
+      match parsed_spec with
+      | Some s -> s.Quest_spec.chapters.Quest_spec.ch_decisions
       | None -> [] in
     match render_decisions decs with
     | Some d -> [ "Quest decisions (quest.json at " ^ c7 ^ "):\n\n" ^ d ]

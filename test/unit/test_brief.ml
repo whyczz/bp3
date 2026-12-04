@@ -6,7 +6,7 @@ open OUnit2
 let sha = "abc1234def5678abc1234def5678abc1234def56"
 
 let sample_qjson =
-  {|{"version":1,"quest":"q1","status":"active","title":"Q1","tldr":"summary","bump":"minor","nodes":[{"id":"nd","node":"x.1","title":"Nd","intent":"build","output":"src/x.ml","acceptance":{"objective":"ship json gates","prove_by":["make check-full"],"done_when":"all green","trace":["$ run it"]}}]}|}
+  {|{"version":1,"quest":"q1","status":"active","title":"Q1","tldr":"summary","bump":"minor","chapters":{"nodes":[{"id":"nd","node":"x.1","title":"Nd","intent":"build","output":"src/x.ml","acceptance":{"objective":"ship json gates","prove_by":["make check-full"],"done_when":"all green","trace":["$ run it"]}}]}}|}
 
 let sample_ctx_json = {|{
   "version": 1,
@@ -133,7 +133,7 @@ let law_gates_verbatim_and_join_line =
     (fun (obj, raw_node, commit) ->
        let node = "node-" ^ raw_node in
        let qj = Printf.sprintf
-         {|{"version":1,"quest":"q1","status":"active","title":"T","tldr":"x","bump":"minor","nodes":[{"id":%S,"title":"N","intent":"i","output":"o","acceptance":{"objective":%S,"prove_by":["make check"],"done_when":"green"}}]}|}
+         {|{"version":1,"quest":"q1","status":"active","title":"T","tldr":"x","bump":"minor","chapters":{"nodes":[{"id":%S,"title":"N","intent":"i","output":"o","acceptance":{"objective":%S,"prove_by":["make check"],"done_when":"green"}}]}}|}
          node obj in
        let b = Brief.render { base with node; commit; quest_json = Some qj } in
        let first = List.hd (lines b) in
@@ -180,19 +180,23 @@ let case_context_json_grading_node_design_and_decisions_render_verbatim _ =
     "chapters": {
       "decisions": [
         {"topic": "Terminology", "before": "plug", "after": "chapter", "owner_words": "use chapter", "date": "2026-12-02"}
+      ],
+      "nodes": [
+        {
+          "id": "nd",
+          "title": "ND",
+          "intent": "build",
+          "output": "src/a.ml",
+          "chapters": {
+            "design": {
+              "summary": "Keep it pure and deterministic.",
+              "pseudocode": ["def check(ctx) -> list[Finding]:", "    return []"]
+            }
+          },
+          "acceptance": {"objective": "ship", "prove_by": ["make check"], "done_when": "green"}
+        }
       ]
-    },
-    "nodes": [
-      {
-        "id": "nd",
-        "title": "ND",
-        "intent": "build",
-        "output": "src/a.ml",
-        "design": "Keep it pure and deterministic.",
-        "pseudocode": ["def check(ctx) -> list[Finding]:", "    return []"],
-        "acceptance": {"objective": "ship", "prove_by": ["make check"], "done_when": "green"}
-      }
-    ]
+    }
   }|} in
   let i_new = {
     base with

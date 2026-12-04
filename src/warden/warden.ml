@@ -644,13 +644,13 @@ let quest_is_goal_fin (qe : quest_evidence) =
 
 let resolve_followup_target (spec : Quest_spec.t) target =
   let t = String.trim target in
-  match List.find_opt (fun (n : Quest_spec.node_spec) -> n.id = t || n.node = t) spec.nodes with
+  match List.find_opt (fun (n : Quest_spec.node_spec) -> n.id = t || n.node = t) (Quest_spec.nodes spec) with
   | Some n -> n.id
   | None -> t
 
 let plug_design_followup_unlanded ev =
   List.concat_map (fun qe ->
-      match Option.bind qe.qe_quest_spec (fun s -> Option.bind s.chapters (fun c -> c.ch_red_chair)) with
+      match Option.bind qe.qe_quest_spec (fun s -> s.chapters.ch_red_chair) with
       | None -> []
       | Some rc ->
           let spec = Option.get qe.qe_quest_spec in
@@ -694,7 +694,7 @@ let plug_open_questions_survived ev =
   List.concat_map (fun qe ->
       if not (quest_is_goal_fin qe) then []
       else
-        match Option.bind qe.qe_quest_spec (fun s -> Option.bind s.chapters (fun c -> c.ch_red_chair)) with
+        match Option.bind qe.qe_quest_spec (fun s -> s.chapters.ch_red_chair) with
         | Some rc when rc.rc_open_questions <> [] ->
             let n = List.length rc.rc_open_questions in
             [ {

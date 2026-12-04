@@ -1079,6 +1079,13 @@ echo "$tbl" | grep -q "FAIL" || fail "q check table missing FAIL: $tbl"
 jq '.chapters.red_chair.findings[0].disposition = "settled" | .chapters.red_chair.open_questions = [] | .chapters.red_chair.context_citations = []' docs/quests/ch-demo/quest.json > "$work/ch.tmp" && mv "$work/ch.tmp" docs/quests/ch-demo/quest.json
 out=$(q check ch-demo --format json) || fail "q check clean failed: $out"
 echo "$out" | jq -e '.ok == true and .counts.critical == 0 and .counts.major == 0' >/dev/null || fail "q check clean json: $out"
+# enforce.1: q check --help documents quest.json#chapters.<id>, and q c --file strictly rejects top-level nodes[]
+q check --help | grep -qF "quest.json#chapters.<id>" || fail "q check --help missing quest.json#chapters.<id>"
+cat > "$work/legacy-top-nodes.json" <<'JSON'
+{"version":1,"quest":"legacy-top","title":"Legacy","tldr":"t","bump":"patch","lifecycle":"alpha","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+JSON
+if out=$(q c --file "$work/legacy-top-nodes.json" 2>&1); then fail "strict enforce.1 accepted legacy top-level nodes[]"; fi
+echo "$out" | jq -e '.error.code == "E_INVALID_SPEC" and (.error.guidance | contains("chapters.nodes"))' >/dev/null || fail "strict enforce.1 error: $out"
 # Commit context.json + quest.json, test pre-grade skill+src mix refusal, clean handoff, context.json brief, and --rule-ids on grade
 git rm -qf --ignore-unmatch GRADING.md
 git add context.json docs/quests/ch-demo/quest.json && git commit -qm "docs: frame ch-demo with context.json"
