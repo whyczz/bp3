@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "quest": "2026-12-03-quest-chapters-and-node-ledger",
+  "node": "node-convert-3-convert-esc3-quests",
+  "repo": "/Users/whycz/m/esc3",
+  "branch": "master",
+  "pushed": false,
+  "base_commit": "f7b2399",
+  "commit": "45279ce010b9d3f321ad2a09201fa29968352cb1",
+  "quests_upgraded": 2,
+  "dry_run_files_written": 0,
+  "checks": {
+    "no_top_level_nodes": true,
+    "chapters_nodes_non_empty_array": true,
+    "no_flat_node_design_or_pseudocode": true,
+    "worktree_clean": true
+  }
+}
