@@ -695,6 +695,73 @@ let case_fold_reads_the_quest_era_sample_as_landed_in_cycle_1 _ =
   assert_equal 1 s.Store.cycle;
   assert_equal (Some "e9c2ce3cb4ef0134be55a97156b2024712f9a13b") s.Store.bound
 
+let case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges _ =
+  let text = String.concat "\n" [
+    {|{"ts":"2026-12-03T01:00:00Z","edge":"create","from":"","to":"todo","cycle":1,"commit":null,"verdict":null,"reason":""}|};
+    {|{"ts":"2026-12-03T01:05:00Z","edge":"handoff","from":"todo","to":"handed_off","cycle":1,"commit":"aaaa111","verdict":null,"reason":"c1 handoff"}|};
+    {|{"ts":"2026-12-03T01:06:00Z","edge":"grade","from":"handed_off","to":"todo","cycle":2,"commit":"aaaa111","verdict":"needs_fix","reason":"fix typo","fix_class":"mechanical","rule_ids":["craft.railway","no-rm-rf"],"run_id":"run-1"}|};
+    {|{"ts":"2026-12-03T01:10:00Z","edge":"handoff","from":"todo","to":"handed_off","cycle":2,"commit":"bbbb222","verdict":null,"reason":"c2 handoff"}|};
+    {|{"ts":"2026-12-03T01:11:00Z","edge":"grade","from":"handed_off","to":"blocked","cycle":2,"commit":"bbbb222","verdict":"needs_fix","reason":"cap hit"}|};
+    {|{"ts":"2026-12-03T01:12:00Z","edge":"resume","from":"blocked","to":"todo","cycle":3,"commit":null,"verdict":null,"reason":"owner resume"}|};
+    {|{"ts":"2026-12-03T01:15:00Z","edge":"submit","from":"todo","to":"submitted","cycle":3,"commit":"cccc333","verdict":null,"reason":"legacy submit","outcome":"hit"}|};
+    {|{"ts":"2026-12-03T01:16:00Z","edge":"review","from":"submitted","to":"landed","cycle":3,"commit":"cccc333","verdict":"ship","reason":"legacy ship"}|};
+    {|{"ts":"2026-12-03T01:17:00Z","edge":"event","kind":"hook","cycle":99}|};
+    "not-json-line";
+  ] in
+  let h = Store.history_of_text text in
+  assert_equal ~printer:string_of_int 3 (List.length h.revisions);
+  assert_equal ~printer:string_of_int 3 (List.length h.grades);
+  let r1 = List.nth h.revisions 0 and r2 = List.nth h.revisions 1 and r3 = List.nth h.revisions 2 in
+  assert_equal 1 r1.rev_cycle; assert_equal "aaaa111" r1.rev_commit; assert_equal None r1.rev_outcome;
+  assert_equal 2 r2.rev_cycle; assert_equal "bbbb222" r2.rev_commit;
+  assert_equal 3 r3.rev_cycle; assert_equal "cccc333" r3.rev_commit; assert_equal (Some "hit") r3.rev_outcome;
+  let g1 = List.nth h.grades 0 and g2 = List.nth h.grades 1 and g3 = List.nth h.grades 2 in
+  assert_equal ~msg:"c1 needs_fix reports graded cycle 1, not post-bump 2" 1 g1.gr_cycle;
+  assert_equal "needs_fix" g1.gr_verdict;
+  assert_equal true g1.gr_mechanical;
+  assert_equal [ "craft.railway"; "no-rm-rf" ] g1.gr_rule_ids;
+  assert_equal (Some "run-1") g1.gr_run_id;
+  assert_equal 2 g2.gr_cycle;
+  assert_equal false g2.gr_mechanical;
+  assert_equal [] g2.gr_rule_ids;
+  assert_equal 3 g3.gr_cycle;
+  assert_equal "ship" g3.gr_verdict;
+  assert_equal (Some "cccc333") g3.gr_commit
+
+let law_history_of_text_preserves_order_and_graded_cycles =
+  QCheck2.Test.make ~count:150 ~name:"law_history_of_text_preserves_order_and_graded_cycles"
+    QCheck2.Gen.(list_size (int_range 1 8) bool)
+    (fun mech_flags ->
+      let n = List.length mech_flags in
+      let lines =
+        List.mapi (fun i mech ->
+          let c = i + 1 in
+          let is_last = (i = n - 1) in
+          let sha = Printf.sprintf "sha%04d" c in
+          let h_ln = Printf.sprintf
+            {|{"ts":"2026-12-03T01:%02d:00Z","edge":"handoff","from":"todo","to":"handed_off","cycle":%d,"commit":"%s","verdict":null,"reason":"r%d"}|}
+            c c sha c in
+          let g_ln =
+            if is_last then
+              Printf.sprintf
+                {|{"ts":"2026-12-03T01:%02d:30Z","edge":"grade","from":"handed_off","to":"landed","cycle":%d,"commit":"%s","verdict":"ship","reason":"ok"}|}
+                c c sha
+            else
+              let fc = if mech then {|,"fix_class":"mechanical"|} else "" in
+              Printf.sprintf
+                {|{"ts":"2026-12-03T01:%02d:30Z","edge":"grade","from":"handed_off","to":"todo","cycle":%d,"commit":"%s","verdict":"needs_fix","reason":"fix"%s}|}
+                c (c + 1) sha fc in
+          [ h_ln; g_ln ]) mech_flags
+        |> List.flatten in
+      let h = Store.history_of_text (String.concat "\n" lines) in
+      let expected_cycles = List.init n (fun i -> i + 1) in
+      List.map (fun (r : Store.revision_entry) -> r.rev_cycle) h.revisions = expected_cycles
+      && List.map (fun (g : Store.grade_entry) -> g.gr_cycle) h.grades = expected_cycles
+      && List.mapi (fun i (g : Store.grade_entry) ->
+           if i = n - 1 then g.gr_verdict = "ship" && not g.gr_mechanical
+           else g.gr_verdict = "needs_fix" && g.gr_mechanical = List.nth mech_flags i) h.grades
+         |> List.for_all Fun.id)
+
 let () =
   run_test_tt_main
     ("store" >::: [
@@ -766,4 +833,6 @@ let () =
        "case_fold_reads_the_exp_era_sample_with_submitted_edges_as_landed_in_cycle_1" >:: case_fold_reads_the_exp_era_sample_with_submitted_edges_as_landed_in_cycle_1;
        "case_fold_reads_the_graph_era_sample_as_landed_after_four_cycles" >:: case_fold_reads_the_graph_era_sample_as_landed_after_four_cycles;
        "case_fold_reads_the_quest_era_sample_as_landed_in_cycle_1" >:: case_fold_reads_the_quest_era_sample_as_landed_in_cycle_1;
+       "case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges" >:: case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges;
+       QCheck_ounit.to_ounit2_test law_history_of_text_preserves_order_and_graded_cycles;
      ])

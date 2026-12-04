@@ -50,7 +50,7 @@ let case_layout_names_the_legacy_ref_kinds_and_the_per_quest_files _ =
   assert_equal [ "exp" ] Layout.legacy_node_ref_kinds;
   assert_equal [ "experiments" ] Layout.legacy_nodes_dirs;
   List.iter (fun (got, want) -> assert_equal ~printer:Fun.id want got)
-    [ (Layout.state_file, "state.yaml"); (Layout.runs_dir, "runs"); (Layout.context_file, ".bp3-context.json");
+    [ (Layout.runs_dir, "runs"); (Layout.context_file, ".bp3-context.json");
       (Layout.repo_context_file, "context.json");
       (Layout.quest_json_file, "quest.json");
       (Layout.log_json_file, "log.json");

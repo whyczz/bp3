@@ -170,8 +170,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
                ("node_kind", json_str (node_kind_to_string n.kind));
                ("depends_on", `List (List.map json_str n.depends_on))] @ explore_extra) () in
     ignore (create_branch_commit ~branch:(node_branch quest n.id) ~base_tip:qtip
-      ~files:[(node_ledger_path quest n.id, nline ^ "\n");
-              (node_state_path quest n.id, state_yaml quest n.id st)]
+      ~files:[(node_ledger_path quest n.id, nline ^ "\n")]
       ~msg:("bp3: create node " ^ n.id));
     let base = [
       ("node", json_str n.id);
@@ -280,8 +279,7 @@ let do_node_create quest node fl id =
              ("node_kind", json_str (node_kind_to_string nkind));
              ("depends_on", `List (List.map json_str deps))] @ explore_extra) () in
   let _ = create_branch_commit ~branch:(node_branch quest node) ~base_tip:qtip
-    ~files:[(node_ledger_path quest node, line ^ "\n");
-            (node_state_path quest node, state_yaml quest node st)]
+    ~files:[(node_ledger_path quest node, line ^ "\n")]
     ~msg:("bp3: create node " ^ node) in
   let extra_res = if nkind = Explore then [("explore", explore_json st)] else [] in
   with_warnings id true ([("ok", `Bool true); ("quest", json_str quest);
@@ -305,7 +303,7 @@ let do_node_dep quest node fl id =
        let line = ledger_line ~edge:"dep" ~from:s.st ~to_:s.st ~cycle:s.cycle
          ~commit:s.last_commit ~verdict:None ~reason ~id
          ~extra:[("depends_on", `List (List.map json_str deps))] () in
-       ignore (append_node_line quest node line s));
+       ignore (append_node_line quest node line));
   (match fold_node quest node with
    | Some (_, s, text) ->
        with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
@@ -326,10 +324,9 @@ let do_node_delete quest node fl id =
        if s.st = "blocked" && not id.decider_human then
          err Names.e_human_required (`Assoc [("quest", json_str quest); ("node", json_str node)])
            "Deleting a blocked node requires a human (BP3_DECIDER=human)." 1;
-       let ns = { s with st = "deleted" } in
        let line = ledger_line ~edge:"delete" ~from:s.st ~to_:"deleted" ~cycle:s.cycle
          ~commit:s.last_commit ~verdict:None ~reason ~id () in
-       ignore (append_node_line quest node line ns));
+       ignore (append_node_line quest node line));
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
     ("node", json_str node); ("state", json_str "deleted")]
 
@@ -385,17 +382,16 @@ let do_update quest node edge fl id =
   let (_, qt, deps) = (match fold_quest quest with Some (_, _, a, b, _) -> ((), a, b) | None -> not_found "quest" quest) in
   let knobs = effective_knobs ~quest_type:qt ~node_type:s.node_type in
   let finish ns line =
-    ignore (append_node_line quest node line ns);
+    ignore (append_node_line quest node line);
     with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
       ("node", json_str node); ("kind", json_str (node_kind_to_string ns.node_kind));
       ("state", json_str ns.st); ("cycle", `Int ns.cycle);
       ("commit", (match ns.last_commit with Some c -> json_str c | None -> `Null));
       ("legal_edges", `List (List.map json_str (legal_edges_for ns.node_kind ns.st)))] in
   let land_and_advance ~from_state ~ns ~edge ~verdict ?extra ?(result_extra = []) () =
-    let ns_landed = { ns with st = "landed" } in
     let line = ledger_line ~edge ~from:from_state ~to_:"landed" ~cycle:ns.cycle
       ~commit:ns.last_commit ~verdict ~reason ~id ?extra () in
-    ignore (append_node_line quest node line ns_landed);
+    ignore (append_node_line quest node line);
     let node_tip = (match ref_tip (node_branch quest node) with Some t -> t | None -> "") in
     let qbranch = quest_branch quest in
     let qtip = (match ref_tip qbranch with Some t -> t | None -> "") in
@@ -413,10 +409,9 @@ let do_update quest node edge fl id =
       let tree_out, code = git_out ["merge-tree"; "--write-tree"; qtip; node_tip] in
       let tree = (match String.split_on_char '\n' tree_out with t :: _ -> String.trim t | [] -> "") in
       if code <> 0 || tree = "" then begin
-        let ns2 = { ns with st = "todo"; grade_ok = false; verify_ok = false } in
         let line2 = ledger_line ~edge:"land" ~from:"landed" ~to_:"todo" ~cycle:ns.cycle
           ~commit:ns.last_commit ~verdict:None ~reason ~id () in
-        ignore (append_node_line quest node line2 ns2);
+        ignore (append_node_line quest node line2);
         `Assoc [("ok", `Bool true); ("quest", json_str quest); ("node", json_str node);
           ("state", json_str "todo"); ("cycle", `Int ns.cycle);
           ("facts", `Assoc [("land_conflict", `Bool true)]);
@@ -586,7 +581,7 @@ let do_update quest node edge fl id =
       let ns = { s with explore_iterations = s.explore_iterations + 1 } in
       let line = ledger_line ~edge ~from:s.st ~to_:s.st ~cycle:s.cycle
         ~commit:s.last_commit ~verdict:None ~reason ~id () in
-      ignore (append_node_line quest node line ns);
+      ignore (append_node_line quest node line);
       with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
         ("node", json_str node); ("kind", json_str (node_kind_to_string ns.node_kind));
         ("state", json_str ns.st); ("cycle", `Int ns.cycle);
@@ -1460,7 +1455,8 @@ let run_q argv =
        | None -> not_found "node" node
        | Some (_, s, text) ->
            print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
-             (node_verdict ~include_changes:(not fl.fast) quest node s (deps_of_text text) (timing_of_text text)); 0)
+             (node_verdict ~include_changes:(not fl.fast) ~history:(history_of_text text)
+                quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: "n" :: node :: v :: tail when v = Names.verb_brief ->
       print_verdict ~fmt:"json" (do_brief quest node tail); 0
   | quest :: "n" :: node :: "e" :: edge :: tail ->
@@ -1474,7 +1470,7 @@ let run_q argv =
        | None -> not_found "node" node
        | Some (_, s, text) ->
            print_verdict ~fmt:"json"
-             (node_verdict quest node s (deps_of_text text) (timing_of_text text)); 0)
+             (node_verdict ~history:(history_of_text text) quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: verb_raw :: rest when is_verb verb_raw ->
       let verb = normalize_verb verb_raw in
       (match verb, rest with
@@ -1497,7 +1493,8 @@ let run_q argv =
                  | None -> not_found "node" e
                  | Some (_, s, text) ->
                      print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
-                       (node_verdict ~include_changes:(not fl.fast) quest e s (deps_of_text text) (timing_of_text text)); 0)
+                       (node_verdict ~include_changes:(not fl.fast) ~history:(history_of_text text)
+                          quest e s (deps_of_text text) (timing_of_text text)); 0)
             | _ -> usage "node read takes at most one node")
        | "u", node :: edge :: tail ->
            let (pos, fl) = split_flags tail in

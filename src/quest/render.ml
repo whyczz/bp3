@@ -99,9 +99,40 @@ let node_json ?(include_changes = true) _q e s deps (t : timing) =
     else base in
   `Assoc fields
 
-let node_verdict ?(include_changes = true) quest e s deps t =
+let opt_str = function Some s -> json_str s | None -> `Null
+
+let revision_json (r : revision_entry) =
+  `Assoc [
+    ("cycle", `Int r.rev_cycle);
+    ("commit", json_str r.rev_commit);
+    ("ts", json_str r.rev_ts);
+    ("reason", json_str r.rev_reason);
+    ("outcome", opt_str r.rev_outcome);
+  ]
+
+let grade_json (g : grade_entry) =
+  `Assoc [
+    ("cycle", `Int g.gr_cycle);
+    ("commit", opt_str g.gr_commit);
+    ("verdict", json_str g.gr_verdict);
+    ("mechanical", `Bool g.gr_mechanical);
+    ("rule_ids", `List (List.map json_str g.gr_rule_ids));
+    ("ts", json_str g.gr_ts);
+    ("reason", json_str g.gr_reason);
+    ("run_id", opt_str g.gr_run_id);
+  ]
+
+let history_fields (h : node_history) =
+  [
+    ("revisions", `List (List.map revision_json h.revisions));
+    ("grades", `List (List.map grade_json h.grades));
+  ]
+
+let node_verdict ?(include_changes = true) ?history quest e s deps t =
   match node_json ~include_changes quest e s deps t with
-  | `Assoc fs -> `Assoc (("ok", `Bool true) :: ("quest", json_str quest) :: fs)
+  | `Assoc fs ->
+      let extra = match history with Some h -> history_fields h | None -> [] in
+      `Assoc (("ok", `Bool true) :: ("quest", json_str quest) :: fs @ extra)
   | other -> other
 
 let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =

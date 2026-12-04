@@ -1001,8 +1001,7 @@ let touch b =
   b.last_seen_epoch <- Clock.time ()
 
 (* ---------- fact writer: appends one event line to the node
-   ledger on its branch. The only ledger door hooks may use;
-   it writes no state.yaml because event lines change no state. ---------- *)
+   ledger on its branch. The only ledger door hooks may use. ---------- *)
 let append_event quest node line =
   match ledger_read (node_branch quest node) (node_ledger_path quest node) (legacy_node_ledger_paths quest node) with
   | None -> false

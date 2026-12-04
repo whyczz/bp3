@@ -477,6 +477,8 @@ cd "$work/clone"
 git config user.email t@t.t; git config user.name t
 git fetch -q origin '+refs/heads/bp3/*:refs/heads/bp3/*'
 test ! -f docs/quests/demo/nodes/clone-blocked/state.yaml || fail "clone worktree carries state.yaml; branch-tip proof unclear"
+git ls-tree -r --name-only refs/heads/bp3/node/demo/clone-blocked | grep -qx 'docs/quests/demo/nodes/clone-blocked/ledger.jsonl' || fail "node ref missing ledger.jsonl"
+if git ls-tree -r --name-only refs/heads/bp3/node/demo/clone-blocked | grep -q 'state\.yaml'; then fail "node ref should no longer write state.yaml"; fi
 clone_q() { BP3_Q_BIN="$work/clone/g-bin" ./bin/bp3 q "$@"; }
 after_clone=$(clone_q r demo | jq -S -c '{quest, state, rollup, nodes: (.nodes | sort_by(.node) | map({node, state, cycle, commit})), inbox: (.inbox | sort_by(.node))}')
 [ "$before_clone" = "$after_clone" ] || fail "clone reconstruction differs: $before_clone vs $after_clone"
@@ -1096,6 +1098,33 @@ echo "$out_br" | jq -r '.brief' | grep -qF "Term: plug -> chapter" || fail "brie
 q ch-demo n node-ch-1 e grade --verdict needs_fix --rule-ids constraints-signoff,no-rm-rf-var --reason "needs fix" >/dev/null
 git show bp3/node/ch-demo/node-ch-1:docs/quests/ch-demo/nodes/node-ch-1/ledger.jsonl | tail -n 1 | jq -e '.rule_ids == ["constraints-signoff","no-rm-rf-var"]' >/dev/null || fail "grade --rule-ids not stamped on ledger.jsonl"
 git rm -qf context.json docs/quests/ch-demo/quest.json src/ch_clean.ml && git commit -qm "chore: clean ch-demo temp files"
+
+# --- ledger.1: single-node read projects revisions[] + grades[], quest rollup stays slim, no state.yaml ---
+q c hist-demo >/dev/null
+q hist-demo c h1 >/dev/null
+echo h1-c1 > h1.txt; git add h1.txt; git commit -qm h1-c1
+H1_C1=$(git rev-parse HEAD)
+q hist-demo n h1 e handoff --commit "$H1_C1" --reason "c1 work" >/dev/null
+q hist-demo n h1 e grade --verdict needs_fix --mechanical --rule-ids craft.railway --reason "fix c1" >/dev/null
+echo h1-c2 >> h1.txt; git add h1.txt; git commit -qm h1-c2
+H1_C2=$(git rev-parse HEAD)
+q hist-demo n h1 e handoff --commit "$H1_C2" --reason "c2 work" >/dev/null
+q hist-demo n h1 e grade --verdict ship --reason "ship c2" >/dev/null
+out_n=$(q hist-demo n h1 r) || fail "hist-demo node read: $out_n"
+echo "$out_n" | jq -e --arg c1 "$H1_C1" --arg c2 "$H1_C2" '
+  (.revisions | length == 2)
+  and .revisions[0].cycle == 1 and .revisions[0].commit == $c1 and .revisions[0].reason == "c1 work"
+  and .revisions[1].cycle == 2 and .revisions[1].commit == $c2 and .revisions[1].reason == "c2 work"
+  and (.grades | length == 2)
+  and .grades[0].cycle == 1 and .grades[0].verdict == "needs_fix" and .grades[0].mechanical == true and .grades[0].rule_ids == ["craft.railway"]
+  and .grades[1].cycle == 2 and .grades[1].verdict == "ship" and .grades[1].mechanical == false
+' >/dev/null || fail "hist-demo node revisions/grades: $out_n"
+out_q=$(q r hist-demo) || fail "hist-demo quest rollup: $out_q"
+echo "$out_q" | jq -e 'all(.nodes[]; (has("revisions") | not) and (has("grades") | not))' >/dev/null \
+  || fail "quest rollup should stay slim without revisions/grades: $out_q"
+if git ls-tree -r --name-only refs/heads/bp3/node/hist-demo/h1 | grep -q 'state\.yaml'; then
+  fail "hist-demo/h1 ref should not contain state.yaml"
+fi
 
 # --- version guard: minor-ahead warns and writes; major-ahead refuses writes ---
 stamp_ledger() { # $1 quest $2 node $3 version

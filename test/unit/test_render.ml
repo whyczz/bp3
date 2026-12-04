@@ -127,6 +127,32 @@ let case_node_json_include_changes_false_skips_git_diff_and_emits_null _ =
   assert_equal `Null (Yojson.Safe.Util.member "changes" j);
   assert_equal (`String "deadbeefdeadbeef") (Yojson.Safe.Util.member "commit" j)
 
+let case_node_verdict_emits_history_while_node_json_stays_slim _ =
+  let s = { (Store.fresh_state ()) with Store.st = "landed"; cycle = 2; last_commit = Some "bbbb222" } in
+  let h : Store.node_history = {
+    revisions = [
+      { rev_cycle = 1; rev_commit = "aaaa111"; rev_ts = "2026-12-03T01:00:00Z"; rev_reason = "c1"; rev_outcome = None };
+      { rev_cycle = 2; rev_commit = "bbbb222"; rev_ts = "2026-12-03T01:10:00Z"; rev_reason = "c2"; rev_outcome = None };
+    ];
+    grades = [
+      { gr_cycle = 1; gr_commit = Some "aaaa111"; gr_verdict = "needs_fix"; gr_mechanical = true;
+        gr_rule_ids = [ "craft.railway" ]; gr_ts = "2026-12-03T01:05:00Z"; gr_reason = "fix"; gr_run_id = Some "r1" };
+      { gr_cycle = 2; gr_commit = Some "bbbb222"; gr_verdict = "ship"; gr_mechanical = false;
+        gr_rule_ids = []; gr_ts = "2026-12-03T01:12:00Z"; gr_reason = "ok"; gr_run_id = None };
+    ];
+  } in
+  let slim = Render.node_json ~include_changes:false "q1" "node-a" s [] (Store.timing_of_text "") in
+  assert_equal `Null (Yojson.Safe.Util.member "revisions" slim);
+  assert_equal `Null (Yojson.Safe.Util.member "grades" slim);
+  let full = Render.node_verdict ~include_changes:false ~history:h "q1" "node-a" s [] (Store.timing_of_text "") in
+  let open Yojson.Safe.Util in
+  assert_equal 2 (List.length (full |> member "revisions" |> to_list));
+  assert_equal 2 (List.length (full |> member "grades" |> to_list));
+  let g0 = List.hd (full |> member "grades" |> to_list) in
+  assert_equal 1 (g0 |> member "cycle" |> to_int);
+  assert_equal true (g0 |> member "mechanical" |> to_bool);
+  assert_equal [ "craft.railway" ] (g0 |> member "rule_ids" |> to_list |> List.map to_string)
+
 let () =
   run_test_tt_main
     ("render" >::: [
@@ -145,4 +171,5 @@ let () =
        "case_merge_warnings_preserves_structured_objects_under_version_ahead" >:: case_merge_warnings_preserves_structured_objects_under_version_ahead;
        "case_first_ts_of_text_extracts_first_ledger_timestamp" >:: case_first_ts_of_text_extracts_first_ledger_timestamp;
        "case_node_json_include_changes_false_skips_git_diff_and_emits_null" >:: case_node_json_include_changes_false_skips_git_diff_and_emits_null;
+       "case_node_verdict_emits_history_while_node_json_stays_slim" >:: case_node_verdict_emits_history_while_node_json_stays_slim;
      ])

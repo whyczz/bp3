@@ -343,7 +343,6 @@ let node_dir_in root q id = node_dir_under root Layout.nodes_dir q id
 let quest_ledger_path q = ledger_in (quest_dir q)
 let node_dir q e = node_dir_in Layout.quests_root q (canon_node_id e)
 let node_ledger_path q e = ledger_in (node_dir q e)
-let node_state_path q e = node_dir q e ^ "/" ^ Layout.state_file
 
 (* Pre-rename ledger paths on the same branch: every legacy root x
    node folder name x node id spelling; canonical path excluded. *)
@@ -527,10 +526,6 @@ let doc_only_violations ~quest:_ ~self_node:_ ~node_state_of:_ ~allow_protected:
   if non_docs <> [] then Error (Names.e_doc_only_node, non_docs)
   else Ok ()
 
-let state_yaml q e s =
-  Printf.sprintf "quest: %s\nnode: %s\nstate: %s\ncycle: %d\ncommit: %s\n"
-    q (canon_node_id e) s.st s.cycle (match s.last_commit with Some c -> c | None -> "none")
-
 let ledger_line ~edge ~from ~to_ ~cycle ~commit ~verdict ~reason ~id
     ?checkpoint ?extra () =
   let base = [
@@ -551,7 +546,7 @@ let ledger_line ~edge ~from ~to_ ~cycle ~commit ~verdict ~reason ~id
   let base = base @ (match extra with Some xs -> xs | None -> []) in
   Yojson.Safe.to_string (`Assoc base)
 
-let append_node_line q e line new_state =
+let append_node_line q e line =
   let branch = node_branch q e in
   match ledger_read branch (node_ledger_path q e) (legacy_node_ledger_paths q e) with
   | None -> not_found "node" e
@@ -559,7 +554,7 @@ let append_node_line q e line new_state =
       let new_text = (if String.trim text = "" then "" else
         (if text.[String.length text - 1] = '\n' then text else text ^ "\n")) ^ line ^ "\n" in
       commit_files ~branch ~base_tip:tip ~expect_tip:tip
-        ~files:[(lpath, new_text); (node_state_path q e, state_yaml q e new_state)]
+        ~files:[(lpath, new_text)]
         ~msg:("bp3: " ^ canon_node_id e)
 
 let make_checkpoint () =
@@ -618,6 +613,82 @@ let ts_epoch s =
   with Failure _ | Invalid_argument _ -> None
 
 let deps_of_text text = let (_, _, deps) = fold_ledger text in deps
+
+type revision_entry = {
+  rev_cycle : int;
+  rev_commit : string;
+  rev_ts : string;
+  rev_reason : string;
+  rev_outcome : string option;
+}
+
+type grade_entry = {
+  gr_cycle : int;
+  gr_commit : string option;
+  gr_verdict : string;
+  gr_mechanical : bool;
+  gr_rule_ids : string list;
+  gr_ts : string;
+  gr_reason : string;
+  gr_run_id : string option;
+}
+
+type node_history = {
+  revisions : revision_entry list;
+  grades : grade_entry list;
+}
+
+(* Pure single-pass ledger history fold (ledger.1): extracts chronological
+   handoff revisions and grade verdicts without mutating quest.json.
+   Tracks pre-transition graded_cycle so needs_fix grades report the cycle
+   they judged rather than main.ml's post-bump ncyc. *)
+let history_of_text text =
+  let get_str_list j k =
+    match Yojson.Safe.Util.member k j with
+    | `List xs -> List.filter_map (function `String s -> Some s | _ -> None) xs
+    | _ -> [] in
+  let step ((cur_cycle, rev_revs, rev_grades) as acc) raw_ln =
+    let ln = String.trim raw_ln in
+    if ln = "" then acc
+    else
+      try
+        let j = Yojson.Safe.from_string ln in
+        let edge = fold_edge (get_str j "edge" "") in
+        let line_cycle = get_int j "cycle" cur_cycle in
+        if edge = "handoff" then
+          match get_opt j "commit" with
+          | Some c ->
+              let entry = {
+                rev_cycle = line_cycle;
+                rev_commit = c;
+                rev_ts = get_str j "ts" "";
+                rev_reason = get_str j "reason" "";
+                rev_outcome = get_opt j "outcome";
+              } in
+              (line_cycle, entry :: rev_revs, rev_grades)
+          | None -> (line_cycle, rev_revs, rev_grades)
+        else if edge = "grade" then
+          match get_opt j "verdict" with
+          | Some v ->
+              let entry = {
+                gr_cycle = cur_cycle;
+                gr_commit = get_opt j "commit";
+                gr_verdict = v;
+                gr_mechanical = (get_opt j "fix_class" = Some "mechanical");
+                gr_rule_ids = get_str_list j "rule_ids";
+                gr_ts = get_str j "ts" "";
+                gr_reason = get_str j "reason" "";
+                gr_run_id = get_opt j "run_id";
+              } in
+              (line_cycle, rev_revs, entry :: rev_grades)
+          | None -> (line_cycle, rev_revs, rev_grades)
+        else if edge = "resume" then
+          (line_cycle, rev_revs, rev_grades)
+        else acc
+      with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> acc in
+  let (_, rev_revs, rev_grades) =
+    String.split_on_char '\n' text |> List.fold_left step (1, [], []) in
+  { revisions = List.rev rev_revs; grades = List.rev rev_grades }
 
 type timing = { t_wall : int option; t_wait : int option;
                 t_dwell : (string * int) list }
