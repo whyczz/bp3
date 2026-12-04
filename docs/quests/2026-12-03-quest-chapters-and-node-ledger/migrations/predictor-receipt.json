@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "quest": "2026-12-03-quest-chapters-and-node-ledger",
+  "node": "node-convert-2-convert-predictor-quests",
+  "repo": "/Users/whycz/m/predictor",
+  "branch": "master",
+  "pushed": false,
+  "base_commit": "b7c4d9b",
+  "commit": "026b25b3baeca08fc955858fa3ffd41c9bd5029f",
+  "quests_upgraded": 21,
+  "dry_run_files_written": 0,
+  "folded_node_design_count": 28,
+  "checks": {
+    "no_top_level_nodes": true,
+    "chapters_nodes_non_empty_array": true,
+    "no_flat_node_design_or_pseudocode": true,
+    "map_check_2026_11_30_post_v050": true,
+    "tracked_worktree_clean": true
+  },
+  "pre_existing_untracked_preserved": [
+    "docs/quests/2026-12-02-mini-setup-scripts/quest.red-ink.json"
+  ]
+}
