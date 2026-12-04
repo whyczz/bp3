@@ -889,4 +889,31 @@ assert grep -qF 'chapters: { terms, rules, grading, craft, claims }' "$repo/AGEN
 assert grep -qF 'grade.roles' "$repo/AGENTS.md"
 assert grep -qF -- 'brief [--role correctness|craft|red-chair]' "$repo/AGENTS.md"
 
+# quest-chapters-and-node-ledger skills.1: unified chapters.nodes[], depth-2 node.chapters
+# (no nested nodes), ledger-projected revisions[]/grades[], and retired state.yaml.
+for dir in "${core_dirs[@]}"; do
+  assert test -z "$(grep -rn 'state\.yaml' "$dir"/*/SKILL.md || true)"
+  qf="$dir/quest/SKILL.md" ri="$dir/red-ink/SKILL.md" wd="$dir/warden/SKILL.md"
+  assert grep -qF 'chapters.nodes[]' "$qf"
+  assert grep -qF 'node.chapters' "$qf"
+  assert grep -qF 'nested `node.chapters.nodes` is forbidden' "$qf"
+  assert grep -qF '"data_models"' "$qf"
+  assert grep -qF '"failure_modes"' "$qf"
+  assert grep -qF 'revisions[]' "$qf"
+  assert grep -qF 'chapters: { nodes, shape, scope, contract, design, decisions, red_chair }' "$ri"
+  assert grep -qF 'quest.json#chapters.nodes[]' "$wd"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert test -z "$(grep -n 'state\.yaml' "$ub" || true)"
+  assert grep -qF 'chapters.nodes[]' "$ub"
+  assert grep -qF 'node.chapters' "$ub"
+  assert grep -qF 'revisions[]' "$ub"
+  assert grep -qF 'grades[]' "$ub"
+done
+assert test -z "$(grep -rn 'state\.yaml' "$repo/skills" "$repo/AGENTS.md" "$repo/CLAUDE.md" || true)"
+assert grep -qF 'chapters: { nodes, shape, scope, contract, design, decisions, red_chair }' "$repo/AGENTS.md"
+assert grep -qF 'revisions[]' "$repo/AGENTS.md"
+assert grep -qF 'grades[]' "$repo/AGENTS.md"
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

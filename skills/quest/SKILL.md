@@ -76,7 +76,7 @@ because a gate that starts green certifies nothing.
 | 3 | Ask questions whose answers change the shape: home repo, success picture, lane, first node | the rest become assumptions or open questions in the file |
 | 3.5 | Craft rules before internals: read `context.json#chapters.craft` right after settling Inputs & Outputs and BEFORE Data -> State -> Functions -> Layout -> Names -> Concepts -> Plan so clean FP/railway shapes, Applicative decoding, and explicit error boundaries are chosen before naming hardens bad abstractions | proposed data, state, function, and module designs conform to `context.json#chapters.craft` (when present) |
 | 4 | Names first, under `chapters.shape` / Terms, with `naming` (reconciled against `context.json#chapters.terms`) | every term defined in one line before any node spends it |
-| 5 | Draft the Quest Book `docs/quests/<date>-<slug>/quest.json` (`version: 1`, single source of truth: `status: "proposed"`, `date`, `bump: major \| minor \| patch \| none` per `RELEASING.md`, optional `lifecycle: alpha \| beta \| prod`, stage-gated `blast_radius`, `chapters: { shape, scope, contract, design, decisions, red_chair }`, and `nodes[]` with kinds, deps, and structured `acceptance`) — strictly JSON-only. Resolve lifecycle via `quest > map > repo` (never invent a default — refuse `E_LIFECYCLE_MISSING` if unresolved): in `alpha` skip `blast_radius` (free renames/hard rewrites); in `beta` require `blast_radius.surfaces` + `backwards_compat`; in `prod` require `+ rollback`. `scripts/check-bump` enforces `bump` and forward-only `blast_radius` in `make lint`; `bp3 release` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless explicit `--bump major` is passed. Leave git state branches uncreated (`proposed`) until `/induct` starts | one Quest folder per quest; `quest.json` passes `bp3 q check <quest>` cleanly with zero open questions |
+| 5 | Draft the Quest Book `docs/quests/<date>-<slug>/quest.json` (`version: 1`, single source of truth: `status: "proposed"`, `date`, `bump: major \| minor \| patch \| none` per `RELEASING.md`, optional `lifecycle: alpha \| beta \| prod`, stage-gated `blast_radius`, and `chapters: { nodes, shape, scope, contract, design, decisions, red_chair }` where `chapters.nodes[]` holds the flat node DAG with kinds, deps, structured `acceptance`, and optional depth-2 `node.chapters: { contract, design, decisions }`; nested `node.chapters.nodes` is forbidden) — strictly JSON-only. Resolve lifecycle via `quest > map > repo` (never invent a default — refuse `E_LIFECYCLE_MISSING` if unresolved): in `alpha` skip `blast_radius` (free renames/hard rewrites); in `beta` require `blast_radius.surfaces` + `backwards_compat`; in `prod` require `+ rollback`. `scripts/check-bump` enforces `bump` and forward-only `blast_radius` in `make lint`; `bp3 release` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless explicit `--bump major` is passed. Leave git state branches uncreated (`proposed`) until `/induct` starts | one Quest folder per quest; `quest.json` passes `bp3 q check <quest>` cleanly with zero open questions |
 | 6 | Break into nodes with failing-today acceptance | a check that cannot fail gets rewritten |
 | 6.5 | Diligence gate per node: design settled (no open questions), acceptance fails today, acceptance gates defined up front | an node with open design questions is not ready for `induct`; settle it with `red-ink` first — Node 4 of the MVP quest shipped unsettled design and the landing review caught it late |
 | 6.6 | Skill changes ride as their own node | if the Quest's changes touch any skill (bp3 `skills/`, yap skills, installed copies), name a skill-change node with its own acceptance (skill tests, render/install assertions); never edit a skill inline during framing, and never fold a skill change into a code node — skills are how children behave, so they get the same gate as code |
@@ -143,7 +143,7 @@ restarts inside each milestone; never use a bare global
 `Node N` for a new quest. Dependencies name display names,
 not bare numbers.
 
-Full Output, Acceptance, and Substeps live inside `quest.json#nodes[]`
+Full Output, Acceptance, and optional depth-2 `node.chapters` (`{ contract, design, decisions }`, flat DAG — never nested `node.chapters.nodes`) live inside `quest.json#chapters.nodes[]`
 (one Quest Book per quest — no separate per-node markdown or `node.json` files).
 
 Every node record is written in this shape, in this order:
@@ -195,14 +195,14 @@ Choose the node flavor (`--kind`) to match the work:
 
 ### Declarative `quest.json` (Quest Book, schema `version: 1`, default for new quests)
 
-**Default for new quests:** encode the full Quest Book (metadata: `version`, `quest`, `status`, `date`, `title`, `tldr`, `bump`, optional `lifecycle: "alpha" | "beta" | "prod"`, stage-gated `blast_radius: {surfaces, backwards_compat, rollback}`; structured `chapters: { shape, scope, contract, design, decisions, red_chair }`; and `nodes[]` with `kind`, `depends_on`, `target`, `max_iterations`, and structured `acceptance: {objective, prove_by, done_when, trace}`) in `docs/quests/<quest>/quest.json` during `/quest`, validate it with `bp3 q check <quest>`, and leave git state branches uncreated until `/induct` runs:
+**Default for new quests:** encode the full Quest Book (metadata: `version`, `quest`, `status`, `date`, `title`, `tldr`, `bump`, optional `lifecycle: "alpha" | "beta" | "prod"`, stage-gated `blast_radius: {surfaces, backwards_compat, rollback}`; and unified `chapters: { nodes, shape, scope, contract, design, decisions, red_chair }` with mandatory `chapters.nodes[]` carrying `kind`, `depends_on`, `target`, `max_iterations`, structured `acceptance: {objective, prove_by, done_when, trace}`, and optional depth-2 `node.chapters: {contract, design, decisions}` — flat DAG, nested `node.chapters.nodes` is forbidden) in `docs/quests/<quest>/quest.json` during `/quest`, validate it with `bp3 q check <quest>`, and leave git state branches uncreated until `/induct` runs:
 
 ```sh
 bp3 q check <quest> [--chapter <id>] [--format json|table]
 bp3 q c [<quest>] --file docs/quests/<quest>/quest.json
 ```
 
-`bp3 q check` runs the shared Chapter pipeline over `quest.json` and Repo Book `context.json` (`chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.claims`), checking lifecycle-required chapter slots, cited `>90d` claim staleness, avoided aliases, skill-node isolation (step 6.6), and unresolved critical/major `chapters.red_chair` findings. `bp3 q c --file` validates the entire spec up front (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`, zero partial refs on error) — resolving effective lifecycle by `quest > map > repo` with zero silent defaults (skipping `blast_radius` in `alpha`, requiring `surfaces` + `backwards_compat` in `beta`, and `+ rollback` in `prod`) — and creates the quest and every node in topological order. When `quest.json` is committed, `Brief.render` renders cold-grader acceptance, `Lifecycle:`, `Blast radius:` (for `beta`/`prod`), `chapters.decisions[]`, and `context.json#chapters.grading` directly from the bound commit, and `handoff` protects `quest.json` under `E_PROTECTED_FILE` (`Research`/`Explore` may edit only non-self `todo` node entries). Keep the living run log in `log.json` and post-quest review in `feedback.json`.
+`bp3 q check` runs the shared Chapter pipeline over `quest.json#chapters.<id>` and Repo Book `context.json` (`chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), checking lifecycle-required chapter slots, cited `>90d` claim staleness, avoided aliases, skill-node isolation (step 6.6), and unresolved critical/major `chapters.red_chair` findings. `bp3 q c --file` validates the entire spec up front (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`, zero partial refs on error) — resolving effective lifecycle by `quest > map > repo` with zero silent defaults (skipping `blast_radius` in `alpha`, requiring `surfaces` + `backwards_compat` in `beta`, and `+ rollback` in `prod`) — and creates the quest and every node in topological order. When `quest.json` is committed, `Brief.render` renders cold-grader acceptance, `Lifecycle:`, `Blast radius:` (for `beta`/`prod`), `node.chapters.{contract, design, decisions}`, `chapters.decisions[]`, and `context.json#chapters.grading` (or `chapters.craft`) directly from the bound commit, and `handoff` protects `quest.json` under `E_PROTECTED_FILE` (`Research`/`Explore` may edit only non-self `todo` node entries inside `chapters.nodes[]`). Live execution history (`revisions[]`, `grades[]`) lives solely in append-only `ledger.jsonl` on `bp3/node/<quest>/<node>` branches and is projected read-only by `bp3 q <quest> n <node> r`. Keep the living run log in `log.json` and post-quest review in `feedback.json`.
 
 ## File shape (`docs/quests/<date>-<slug>/quest.json`, schema `version: 1`)
 
@@ -225,23 +225,37 @@ bp3 q c [<quest>] --file docs/quests/<quest>/quest.json
     "shape": { "problem": "...", "goal": "...", "success_picture": ["..."], "terms": {} },
     "scope": { "in": ["..."], "out": ["..."] },
     "contract": { "inputs": ["..."], "outputs": ["..."], "error_codes": ["..."] },
-    "design": { "architecture": "...", "alternatives_considered": [{ "option": "...", "why_rejected": "..." }] },
+    "design": {
+      "summary": "...",
+      "data_models": ["..."],
+      "state_machine": ["..."],
+      "functions": ["..."],
+      "pseudocode": ["..."],
+      "diagrams": [{ "title": "...", "format": "ascii", "lines": ["..."] }],
+      "alternatives_considered": [{ "option": "...", "why_rejected": "..." }],
+      "failure_modes": [{ "scenario": "...", "mitigation": "..." }]
+    },
     "decisions": [{ "topic": "...", "before": "...", "after": "...", "owner_words": "...", "date": "YYYY-MM-DD" }],
-    "red_chair": { "findings": [], "open_questions": [], "context_citations": [] }
-  },
-  "nodes": [
-    {
-      "id": "node-<milestone>-<number>-<slug>",
-      "node": "<milestone>.<number>",
-      "title": "<slug>",
-      "kind": "code",
-      "lane": "standard",
-      "depends_on": [],
-      "intent": "<bounded contribution>",
-      "output": "<inspectable paths>",
-      "acceptance": { "objective": "...", "prove_by": ["..."], "done_when": "...", "trace": ["..."] }
-    }
-  ]
+    "red_chair": { "findings": [], "open_questions": [], "context_citations": [] },
+    "nodes": [
+      {
+        "id": "node-<milestone>-<number>-<slug>",
+        "node": "<milestone>.<number>",
+        "title": "<slug>",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "<bounded contribution>",
+        "output": "<inspectable paths>",
+        "chapters": {
+          "contract": { "inputs": ["..."], "outputs": ["..."], "error_codes": [] },
+          "design": { "summary": "...", "pseudocode": ["..."] },
+          "decisions": []
+        },
+        "acceptance": { "objective": "...", "prove_by": ["..."], "done_when": "...", "trace": ["..."] }
+      }
+    ]
+  }
 }
 ```
 

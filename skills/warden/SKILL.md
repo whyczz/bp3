@@ -24,7 +24,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 
 ## Diligence gate (runs first when landing a quest)
 
-Landing is a claim: every node did what its `quest.json#nodes[]` entry promised.
+Landing is a claim: every node did what its `quest.json#chapters.nodes[]` entry promised.
 Before any playback or audit, check each node:
 
 | Check | Pass evidence |
@@ -156,7 +156,7 @@ copy, owner as gate) and settle it first.
 - **Deterministic findings only:** every finding traces back to
   `bp3 warden` output or a cited git/ledger/transcript artifact —
   never fabricated prose complaints.
-- **Read-only on bp3 state:** never hand-edit `state.yaml`,
-  `ledger.jsonl`, or `metrics.jsonl`, and take no `bp3 q` state moves.
+- **Read-only on bp3 state:** never hand-edit `ledger.jsonl`
+  or `metrics.jsonl`, and take no `bp3 q` state moves.
 - **Keep `feedback.json` concise:** structured counts, exact `rule_id`s
   and refs, readable in one sitting.

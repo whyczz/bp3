@@ -8,11 +8,13 @@ quest is the DAG of nodes it plans).
 
 ## The one rule
 
-Never hand-edit generated quest state. `state.yaml` and
-`ledger.jsonl` in a quest folder, and `metrics.jsonl` in a node
+Never hand-edit generated quest state. `ledger.jsonl` in a
+quest or node storage branch, and `metrics.jsonl` in a node
 folder, are written only through `bp3 q`. Never parse them by
 hand to decide anything either:
-run `bp3 q r <quest>` and read its JSON verdict.
+run `bp3 q r <quest>` (rollup) or `bp3 q <quest> n <node> r`
+(single node, with ledger-projected `revisions[]` and `grades[]`)
+and read its JSON verdict.
 
 ## Repo Book (`context.json`)
 
@@ -34,12 +36,11 @@ backpack.json            authored: repo manifest (version, repo, lifecycle, life
 context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, craft, claims }; checked by make lint)
 docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
-  quest.json            authored: Quest Book (version 1; status, date, bump, chapters: { shape, scope, contract, design, decisions, red_chair }, nodes[])
+  quest.json            authored: Quest Book (version 1; status, date, bump, chapters: { nodes, shape, scope, contract, design, decisions, red_chair }; optional depth-2 node.chapters: { contract, design, decisions })
   log.json              authored: living run log
   feedback.json         authored: post-quest human feedback, Warden audit, proposals, disposition
   fsm.yaml               authored: the plan (from plans/ at init)
-  state.yaml             GENERATED: stage, commit, cycle (a cache)
-  ledger.jsonl           GENERATED: every move, append-only (truth)
+  ledger.jsonl           GENERATED: every move, append-only (sole stored state truth; projects revisions[] and grades[])
   runs/<id>/             tape.log (verbatim), notes.md (lessons)
 plans/<type>.yaml        goal_type plans (default: up to ten review rounds)
 src/quest/main.ml        the state engine + shared Chapter pipeline (OCaml, yojson + unix)
@@ -68,10 +69,10 @@ other repos point at it.
 ./bin/bp3 skills prune-local             # remove legacy repo-local generated skills & hooks
 ./bin/bp3 q c <quest> --type default   # create a quest
 ./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json   # atomic declarative quest + nodes init (E_INVALID_SPEC / E_LIFECYCLE_MISSING on invalid graph or missing blast_radius)
-./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]   # shared Chapter pipeline check over quest.json + context.json
+./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]   # shared Chapter pipeline check over quest.json#chapters.<id> + context.json
 ./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate] [--target "..."] [--max-iterations N]
 ./bin/bp3 q r <quest>                  # rollup JSON: nodes, states, legal edges, yolo_approvals
-./bin/bp3 q <quest> n <node> r         # read one node
+./bin/bp3 q <quest> n <node> r         # read one node (includes ledger-projected revisions[] and grades[])
 ./bin/bp3 q <quest> n <node> e handoff --commit <sha> [--allow-protected] [--outcome hit|missed|inconclusive] --reason "..."   # checks clean tree, dep ancestry (E_MISSING_ANCESTOR), protected/docs-only (E_PROTECTED_FILE / E_DOC_ONLY_NODE)
 ./bin/bp3 q <quest> n <node> e iterate --note "..."                    # explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)
 ./bin/bp3 q <quest> n <node> e approve --reason "..."                  # human-gate approval (BP3_DECIDER=human or human-approved-llm-yolo)
@@ -110,9 +111,10 @@ to the exact commit reviewed.
   involved"; was 3 since 2026-11-19): a `needs_fix` below the cap
   returns the node to todo for another round; one at the cap
   escalates to the human.
-- Ledger is truth; `state.yaml` is its cache. Refused moves are
-  ledgered too. Only clean commits move — dirty worktrees are
-  never state.
+- Ledger is truth (`ledger.jsonl` is the sole stored state file on
+  `bp3/*` refs; `revisions[]` and `grades[]` are projected read-only).
+  Refused moves are ledgered too. Only clean commits move — dirty
+  worktrees are never state.
 - Tape is evidence, never parsed into facts. Ledger lines are
   emitted deliberately at the moment a fact happens.
 - Integration branch is `master`. Keep `master` clean: multi-turn

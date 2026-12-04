@@ -23,12 +23,14 @@ General coding in this repo does not need this skill.
 
 ## Procedure
 
-1. Read state first: `./bin/bp3 q r <quest>` (the rollup),
+1. Read state first: `./bin/bp3 q r <quest>` (the slim rollup),
    `./bin/bp3 q r` (every quest), `./bin/bp3 q <quest> n <node> r`
-   (one node), and `./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]`
-   (deterministic Chapter pipeline over `quest.json` + Repo Book `context.json`).
-   Never read `state.yaml` or `ledger.jsonl` by hand
-   to decide anything.
+   (one node, including chronological `revisions[]` and `grades[]`
+   projected read-only from `ledger.jsonl`), and
+   `./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]`
+   (deterministic Chapter pipeline over `quest.json#chapters.<id>` +
+   Repo Book `context.json`). Never read `ledger.jsonl` by hand to
+   decide anything.
 2. Start a quest with `./bin/bp3 q c <quest> --type <goal_type>`,
    then each node with
    `./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate|human-actor]`
@@ -36,17 +38,18 @@ General coding in this repo does not need this skill.
    `--max-iterations <n>`), **or** initialize the whole quest and all
    nodes atomically from a declarative schema-v1 `quest.json` with
    `./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json`
-   (pre-validates the full DAG and stage-gated `blast_radius` under
+   (requires `chapters.nodes[]` with optional depth-2 `node.chapters: { contract, design, decisions }` — flat DAG, nested `node.chapters.nodes` is forbidden; pre-validates the full DAG and stage-gated `blast_radius` under
    explicit `quest > map > repo` lifecycle resolution — refusing
    `E_INVALID_SPEC` or `E_LIFECYCLE_MISSING` with zero partial refs;
    `alpha` skips `blast_radius`, `beta` requires `surfaces` +
    `backwards_compat`, `prod` requires `+ rollback`; when `quest.json` is
    committed, `bp3 q ... brief [--role correctness|craft|red-chair]` renders structured acceptance,
-   `Lifecycle:`, `Blast radius:`, `chapters.decisions[]`, and
+   `Lifecycle:`, `Blast radius:`, `node.chapters.{contract, design, decisions}`,
+   `chapters.decisions[]`, and
    `context.json#chapters.grading` (for `correctness`) or `context.json#chapters.craft` (for `craft`) straight
    from the bound commit and `handoff` protects `quest.json` and `context.json` under
    `E_PROTECTED_FILE`, with `Research`/`Explore` allowed to edit only
-   non-self `todo` node entries). `backpack.json#grade.roles` (exposed via
+   non-self `todo` node entries inside `chapters.nodes[]`). `backpack.json#grade.roles` (exposed via
    `bp3 config` `.repo_config.grade.roles`) configures parallel specialist
    grader roles (`correctness`, `craft`, `red-chair`) per lane, collapsing
    verdicts into one `e grade --rule-ids` edge (`chapters.grading`,
@@ -201,7 +204,7 @@ General coding in this repo does not need this skill.
 
 ## Rules
 
-- Never hand-edit `state.yaml` or `ledger.jsonl`. If a move was
+- Never hand-edit `ledger.jsonl` or `metrics.jsonl`. If a move was
   not taken through `bp3 q`, it did not happen.
 - Status is a field in `quest.json`
   (`proposed | active | landed | canceled`), never a folder.

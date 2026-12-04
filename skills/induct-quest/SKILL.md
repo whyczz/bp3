@@ -225,5 +225,5 @@ it never words the grader's brief either.
 - Clean commits only; a dirty tree is never state.
 - Never attest (`BP3_DECIDER` stays unset), never `resume` or
   `delete`, never promote: `goal_fin` stays the owner gate.
-- State moves only through `bp3 q`; never edit a ledger or
-  `state.yaml` by hand.
+- State moves only through `bp3 q`; never edit `ledger.jsonl` by
+  hand.
