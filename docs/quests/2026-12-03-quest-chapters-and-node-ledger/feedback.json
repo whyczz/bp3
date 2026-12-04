@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "quest": "2026-12-03-quest-chapters-and-node-ledger",
+  "date": "2026-12-04",
+  "human_feedback": "Owner approved and applied Warden proposals P1, P2, and P3 at eff9fc52.",
+  "warden_summary": {
+    "sessions_scanned": 20,
+    "by_layer": {
+      "git": 3,
+      "session": 4
+    },
+    "by_rule": {
+      "design_followup_unlanded": 1,
+      "grade_inversion": 1,
+      "cycle_outlier": 1,
+      "context_bloat": 4
+    },
+    "grade_rule_ids": {},
+    "planned_gates": [],
+    "scratchpad_gotchas": []
+  },
+  "findings": [
+    {
+      "rule_id": "design_followup_unlanded",
+      "severity": "major",
+      "classification": "FP",
+      "evidence_ref": "quest:2026-12-03-quest-chapters-and-node-ledger#red_chair:rc-6",
+      "note": "node-convert-4-migrate-test-fixtures landed (8c830d6), but Warden.resolve_followup_target only matched exact rc_resolution == n.id and failed to extract node-convert-4-migrate-test-fixtures from descriptive resolution prose."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/467bc0d6-c399-4de5-9c1d-18f6f828c0d3/.system_generated/logs/transcript.jsonl#step:484",
+      "note": "flash_lite mechanical_delta grader burned 234 turns busy-polling manage_task + read_file instead of waiting on reactive wakeup; second flash_lite grader (62c4e695) similarly burned 102 turns and attempted rm -rf .git/bp3-receipt.lock."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "classification": "FP",
+      "evidence_ref": "metrics:node-rename-1-governance-to-context-spec:c2",
+      "note": "9381s wall time spans a 2h31m laptop sleep gap (03:46:55Z -> 06:18:10Z) inside flash_lite grader 62c4e695; also caused grade_inversion (13.92x)."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/661e5fe6-6755-40e1-9f05-f4b4cab29c4a/.system_generated/logs/transcript.jsonl#step:5700",
+      "note": "Author session hit 500k tokens right before compaction after running release v0.25.0 + red-chair + /quest + 10-slice /red-ink + /induct-yolo in one continuous conversation."
+    }
+  ],
+  "human_involvement": {
+    "interactions": 2,
+    "digest": "Zero unplanned steering during /induct-yolo execution (both user messages were normal phase triggers: 'and then commit, then /induct-yolo' and 'warden'). Two cold-grader mechanical catches (test/g.sh:602 and scripts/check-gates:82) resolved cleanly in c2 without human involvement."
+  },
+  "proposals": [
+    {
+      "id": "p1",
+      "roi_rank": 1,
+      "size": "small",
+      "title": "Extract node IDs from descriptive rc_resolution prose in Warden.resolve_followup_target",
+      "target_files": ["src/warden/warden.ml", "test/unit/test_warden.ml"],
+      "evidence_refs": ["quest:2026-12-03-quest-chapters-and-node-ledger#red_chair:rc-6"],
+      "rationale": "Eliminates false-positive design_followup_unlanded when red_chair rc_resolution records a sentence containing the followup node ID (e.g. 'Appended concern node node-convert-4-...').",
+      "disposition": "applied eff9fc52"
+    },
+    {
+      "id": "p2",
+      "roi_rank": 2,
+      "size": "small",
+      "title": "Bump backpack.json#grade.roles.mechanical_delta.correctness from flash_lite to flash",
+      "target_files": ["backpack.json"],
+      "evidence_refs": [
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/467bc0d6-c399-4de5-9c1d-18f6f828c0d3/.system_generated/logs/transcript.jsonl#step:484",
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/62c4e695-ddf3-4d81-ad07-b18ddfa44757/.system_generated/logs/transcript.jsonl#step:222"
+      ],
+      "rationale": "2/2 flash_lite mechanical_delta graders ignored reactive wakeup and busy-polled manage_task/read_file for 102-234 turns (and tried deleting .git/bp3-receipt.lock), while 7/7 flash correctness graders had zero context_bloat findings.",
+      "disposition": "applied eff9fc52"
+    },
+    {
+      "id": "p3",
+      "roi_rank": 3,
+      "size": "small",
+      "title": "Make scripts/migrate-md-to-json rebuild migrate_md_cli.exe whenever any src/quest/*.ml is newer",
+      "target_files": ["scripts/migrate-md-to-json"],
+      "evidence_refs": ["git:3c4833b (schema.1 red-chair finding red-chair.migrate-md-cli-staleness)"],
+      "rationale": "scripts/migrate-md-to-json:9 only checks migrate_md.ml and migrate_md_cli.ml mtimes, so edits to quest_spec.ml or context_spec.ml can silently run a stale binary.",
+      "disposition": "applied eff9fc52"
+    }
+  ]
+}
