@@ -21,7 +21,7 @@ assert_contains() {
 
 write_quest_json() {
   local path="$1" slug="$2" status="$3"
-  printf '{"version":1,"quest":"%s","status":"%s","title":"%s","tldr":"t","bump":"minor","nodes":[]}\n' "$slug" "$status" "$slug" > "$path"
+  printf '{"version":1,"quest":"%s","status":"%s","title":"%s","tldr":"t","bump":"minor","chapters":{"nodes":[]}}\n' "$slug" "$status" "$slug" > "$path"
 }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/bp3-agy-statusline.XXXXXX")"
@@ -808,10 +808,10 @@ for idx in 01 02 03 04 05 06 07 08 09 10; do
   mkdir -p "$j_repo/docs/quests/jq-$idx"
   jst="proposed"
   [ "$idx" = "01" ] || [ "$idx" = "02" ] && jst="active"
-  printf '{"version":1,"quest":"jq-%s","status":"%s","title":"JQ %s","tldr":"t","bump":"minor","nodes":[]}\n' "$idx" "$jst" "$idx" > "$j_repo/docs/quests/jq-$idx/quest.json"
+  printf '{"version":1,"quest":"jq-%s","status":"%s","title":"JQ %s","tldr":"t","bump":"minor","chapters":{"nodes":[]}}\n' "$idx" "$jst" "$idx" > "$j_repo/docs/quests/jq-$idx/quest.json"
 done
 mkdir -p "$j_repo/docs/quests/jq-hyb" "$j_repo/docs/quests/jq-legacy-ignored"
-printf '{"version":1,"quest":"jq-hyb","status":"active","title":"Hyb","tldr":"t","bump":"minor","nodes":[]}\n' > "$j_repo/docs/quests/jq-hyb/quest.json"
+printf '{"version":1,"quest":"jq-hyb","status":"active","title":"Hyb","tldr":"t","bump":"minor","chapters":{"nodes":[]}}\n' > "$j_repo/docs/quests/jq-hyb/quest.json"
 printf -- '---\nstatus: active\n---\n# jq-legacy-ignored\n' > "$j_repo/docs/quests/jq-legacy-ignored/QUEST.md"
 git -C "$j_repo" init -q -b master
 git -C "$j_repo" config user.email test@bp3

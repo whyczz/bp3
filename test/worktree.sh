@@ -416,7 +416,7 @@ printf '{"run_id":"MISSING1","quest":"oldq","node":"(quest)","path":".bp3/worktr
   > "$work/repo/.bp3/desks/MISSING1.json"
 # 2. Clean landed desk (quest.json status: landed on master, with an unmerged commit so quest_is_terminal is genuinely exercised)
 mkdir -p "$work/repo/docs/quests/landedq"
-printf '{"version":1,"quest":"landedq","status":"landed","title":"landedq","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/landedq/quest.json"
+printf '{"version":1,"quest":"landedq","status":"landed","title":"landedq","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > "$work/repo/docs/quests/landedq/quest.json"
 git add docs/quests/landedq/quest.json && git commit -qm "docs: landedq"
 SHA2=$(git rev-parse HEAD)
 landed_desk=$(hdesk prepare --quest landedq | jq -r '.path')
@@ -432,7 +432,7 @@ active_sha=$(git -C "$active_desk" rev-parse HEAD)
 grade_active=$(hdesk prepare activeq node-a --run grade-active-c1-a1 --commit "$active_sha" | jq -r '.path')
 # 5. Dirty landed desk (MUST KEEP)
 mkdir -p "$work/repo/docs/quests/dirtyq"
-printf '{"version":1,"quest":"dirtyq","status":"landed","title":"dirtyq","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/dirtyq/quest.json"
+printf '{"version":1,"quest":"dirtyq","status":"landed","title":"dirtyq","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > "$work/repo/docs/quests/dirtyq/quest.json"
 git add docs/quests/dirtyq/quest.json && git commit -qm "docs: dirtyq"
 dirty_desk=$(hdesk prepare --quest dirtyq | jq -r '.path')
 echo "uncommitted" > "$dirty_desk/unsaved.txt"
@@ -472,9 +472,9 @@ hdesk release --quest dirtyq >/dev/null
 
 # --- JSON-only quest.json terminal detection in bp3 harness desk prune (release.1) ---
 mkdir -p "$work/repo/docs/quests/json-can" "$work/repo/docs/quests/json-land" "$work/repo/docs/quests/json-act"
-printf '{"version":1,"quest":"json-can","status":"canceled","title":"C","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/json-can/quest.json"
-printf '{"version":1,"quest":"json-land","status":"landed","title":"L","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/json-land/quest.json"
-printf '{"version":1,"quest":"json-act","status":"active","title":"A","tldr":"t","bump":"patch","nodes":[]}\n' > "$work/repo/docs/quests/json-act/quest.json"
+printf '{"version":1,"quest":"json-can","status":"canceled","title":"C","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > "$work/repo/docs/quests/json-can/quest.json"
+printf '{"version":1,"quest":"json-land","status":"landed","title":"L","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > "$work/repo/docs/quests/json-land/quest.json"
+printf '{"version":1,"quest":"json-act","status":"active","title":"A","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > "$work/repo/docs/quests/json-act/quest.json"
 git add docs/quests/json-can/quest.json docs/quests/json-land/quest.json docs/quests/json-act/quest.json && git commit -qm "docs: json prune fixtures"
 jcan_desk=$(hdesk prepare --quest json-can | jq -r '.path')
 echo "unmerged commit on canceled json quest" > "$jcan_desk/can.txt"

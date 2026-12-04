@@ -210,7 +210,7 @@ let case_plug_5_grade_inversion _ =
   let hbr_spec =
     Result.get_ok
       (Quest_spec.parse_string
-         {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"N1","lane":"high-blast-radius","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}) in
+         {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"N1","lane":"high-blast-radius","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ) in
   let hbr_within = clean_node ~samples:[
       sample "grade.wall_s" 100.; sample "author.wall_s" 120.;
       sample "grade.tokens_out" 55_000.; sample "author.tokens_out" 20_000.;
@@ -830,12 +830,12 @@ let case_warden_chapters_design_followup_open_questions_and_rollups _ =
           {"id": "RC-1", "rule_id": "r1", "layer": "llm", "severity": "major", "claim": "Add follow-up", "evidence": "src/a.ml", "disposition": "followup_node", "resolution": "n-follow"}
         ],
         "open_questions": [{"question": "Still unresolved?", "owner": "owner"}]
-      }
-    },
-    "nodes": [
-      {"id": "n1", "title": "N1", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}},
-      {"id": "n-follow", "title": "NF", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
-    ]
+      },
+      "nodes": [
+        {"id": "n1", "title": "N1", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}},
+        {"id": "n-follow", "title": "NF", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+      ]
+    }
   }|} in
   let spec = match Quest_spec.parse_string spec_raw with Ok s -> s | Error es -> assert_failure (String.concat "; " es) in
   (* n1 landed, n-follow deleted/missing -> BOTH design_followup_unlanded AND open_questions_survived fire *)

@@ -558,11 +558,11 @@ q c brief-demo >/dev/null
 q brief-demo c bn >/dev/null; q brief-demo c bn2 >/dev/null; q brief-demo c bn3 >/dev/null
 mkdir -p docs/quests/brief-demo
 cat > docs/quests/brief-demo/quest.json <<'JSON'
-{"version":1,"quest":"brief-demo","status":"active","title":"Brief Demo","tldr":"t","bump":"patch","nodes":[
+{"version":1,"quest":"brief-demo","status":"active","title":"Brief Demo","tldr":"t","bump":"patch","chapters":{"nodes":[
   {"id":"bn","node":"x.1","title":"bn","kind":"code","lane":"standard","depends_on":[],"intent":"t","output":"bn-code.txt","acceptance":{"objective":"GATE-ROW-ONE","prove_by":["make check"],"done_when":"green"}},
   {"id":"bn2","node":"x.2","title":"bn2","kind":"code","lane":"standard","depends_on":[],"intent":"t","output":"b2.txt","acceptance":{"objective":"B2-GATE","prove_by":["make check"],"done_when":"green"}},
   {"id":"bn3","node":"x.3","title":"bn3","kind":"code","lane":"standard","depends_on":[],"intent":"t","output":"b3.txt","acceptance":{"objective":"B3-GATE","prove_by":["make check"],"done_when":"green"}}
-]}
+]}}
 JSON
 cat > context.json <<'JSON'
 {"version":1,"repo":"g-fx","summary":"fx","chapters":{"terms":{"terms":[{"name":"q","definition":"d"}]},"rules":{"languages":[{"name":"bash","libs":["posix"]}],"data":{"ext":[".json"],"files":[]},"surfaces":{"bp3_cli":["bp3 q"],"skills":"md","driven_harnesses":["agy"],"forbidden_without_signoff":[]},"rules":[],"signoffs":[{"date":"2026-12-02","who":"owner","owner_words":"ok","signed":"init"}]},"grading":{"title":"Grading","gate":{"command":"RUN-THE-GATE","notes":""},"severity_policy":{"needs_fix_on":["critical","major"],"ship_with_followups_on":["minor"]},"rules":[{"id":"r1","severity":"major","scope":"grade","enforcement":"grader","text":"RUN-RULE-ONE"}]}}}
@@ -823,10 +823,10 @@ echo "$out" | jq -e '(.changes | map(.path) | index("merged-change.txt")) != nul
 
 # --- declarative-json-quest-init init.1: atomic bp3 q c --file, E_INVALID_SPEC, JSON brief, quest.json diff guard, --scaffold ---
 cat > "$work/bad-cycle.json" <<'JSON'
-{"version":1,"quest":"bad-json","title":"Bad","tldr":"cycle","bump":"patch","nodes":[
+{"version":1,"quest":"bad-json","title":"Bad","tldr":"cycle","bump":"patch","chapters":{"nodes":[
   {"id":"n1","title":"1","depends_on":["n2"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},
   {"id":"n2","title":"2","depends_on":["n1"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}
-]}
+]}}
 JSON
 if out=$(q c bad-json --file "$work/bad-cycle.json" 2>&1); then fail "cyclic quest.json accepted"; fi
 echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "cyclic quest.json code: $out"
@@ -843,53 +843,55 @@ cat > docs/quests/json-demo/quest.json <<'JSON'
   "tldr": "Declarative quest test",
   "bump": "minor",
   "lifecycle": "alpha",
-  "nodes": [
-    {
-      "id": "node-c-1",
-      "node": "c.1",
-      "title": "Code step",
-      "kind": "code",
-      "depends_on": ["node-r-1"],
-      "intent": "Implement feature",
-      "output": "src/feat.ml",
-      "acceptance": {
-        "objective": "Ship JSON-gated feature",
-        "prove_by": ["make check-full"],
-        "done_when": "all green",
-        "trace": ["$ run -> ok"]
+  "chapters": {
+    "nodes": [
+      {
+        "id": "node-c-1",
+        "node": "c.1",
+        "title": "Code step",
+        "kind": "code",
+        "depends_on": ["node-r-1"],
+        "intent": "Implement feature",
+        "output": "src/feat.ml",
+        "acceptance": {
+          "objective": "Ship JSON-gated feature",
+          "prove_by": ["make check-full"],
+          "done_when": "all green",
+          "trace": ["$ run -> ok"]
+        }
+      },
+      {
+        "id": "node-r-1",
+        "node": "r.1",
+        "title": "Research step",
+        "kind": "research",
+        "depends_on": [],
+        "intent": "Research options",
+        "output": "docs/quests/json-demo/REPORT.md",
+        "acceptance": {
+          "objective": "Ground c.1",
+          "prove_by": ["report"],
+          "done_when": "landed"
+        }
+      },
+      {
+        "id": "node-ex-1",
+        "node": "ex.1",
+        "title": "Explore step",
+        "kind": "explore",
+        "target": "latency < 10ms",
+        "max_iterations": 2,
+        "depends_on": [],
+        "intent": "Probe latency",
+        "output": "docs/quests/json-demo/EXPLORE.md",
+        "acceptance": {
+          "objective": "Measure latency",
+          "prove_by": ["bench"],
+          "done_when": "reported"
+        }
       }
-    },
-    {
-      "id": "node-r-1",
-      "node": "r.1",
-      "title": "Research step",
-      "kind": "research",
-      "depends_on": [],
-      "intent": "Research options",
-      "output": "docs/quests/json-demo/REPORT.md",
-      "acceptance": {
-        "objective": "Ground c.1",
-        "prove_by": ["report"],
-        "done_when": "landed"
-      }
-    },
-    {
-      "id": "node-ex-1",
-      "node": "ex.1",
-      "title": "Explore step",
-      "kind": "explore",
-      "target": "latency < 10ms",
-      "max_iterations": 2,
-      "depends_on": [],
-      "intent": "Probe latency",
-      "output": "docs/quests/json-demo/EXPLORE.md",
-      "acceptance": {
-        "objective": "Measure latency",
-        "prove_by": ["bench"],
-        "done_when": "reported"
-      }
-    }
-  ]
+    ]
+  }
 }
 JSON
 git add docs/quests/json-demo/quest.json && git commit -qm "add json-demo quest.json"
@@ -907,13 +909,13 @@ echo "$out" | jq -e '.error.code == "E_EXISTS"' >/dev/null || fail "duplicate js
 out=$(q json-demo n node-ex-1 r)
 echo "$out" | jq -e '.kind == "explore" and .explore.target == "latency < 10ms" and .explore.max_iterations == 2' >/dev/null || fail "json explore metadata: $out"
 # Research node refining own entry in quest.json is refused E_PROTECTED_FILE, while refining downstream todo c.1 succeeds:
-jq '.nodes[1].intent = "Weaken self"' docs/quests/json-demo/quest.json > "$work/qj.tmp" && mv "$work/qj.tmp" docs/quests/json-demo/quest.json
+jq '.chapters.nodes[1].intent = "Weaken self"' docs/quests/json-demo/quest.json > "$work/qj.tmp" && mv "$work/qj.tmp" docs/quests/json-demo/quest.json
 git add docs/quests/json-demo/quest.json && git commit -qm "research edits own quest.json entry"
 C_QJ_SELF=$(git rev-parse HEAD)
 if out=$(q json-demo n node-r-1 e handoff --commit "$C_QJ_SELF" --reason "edit own entry" 2>&1); then fail "research self quest.json edit accepted"; fi
 echo "$out" | jq -e '.error.code == "E_PROTECTED_FILE"' >/dev/null || fail "research self quest.json code: $out"
 git reset -q --hard HEAD~1
-jq '.nodes[0].intent = "Sharpened feature intent"' docs/quests/json-demo/quest.json > "$work/qj.tmp" && mv "$work/qj.tmp" docs/quests/json-demo/quest.json
+jq '.chapters.nodes[0].intent = "Sharpened feature intent"' docs/quests/json-demo/quest.json > "$work/qj.tmp" && mv "$work/qj.tmp" docs/quests/json-demo/quest.json
 git add docs/quests/json-demo/quest.json && git commit -qm "research sharpens todo c.1 in quest.json"
 C_QJ_TODO=$(git rev-parse HEAD)
 out=$(q json-demo n node-r-1 e handoff --commit "$C_QJ_TODO" --reason "sharpened c.1")
@@ -927,9 +929,9 @@ echo "$out" | jq -r '.brief' | grep -qF "Acceptance gates (quest.json at" || fai
 echo "$out" | jq -r '.brief' | grep -qF "Ship JSON-gated feature" || fail "brief missing JSON objective: $out"
 # Omit positional quest name: JSON-only init succeeds with zero markdown files, and --scaffold is refused (E_USAGE):
 cat > "$work/scaf.json" <<'JSON'
-{"version":1,"quest":"scaf-demo","status":"active","date":"2026-12-02","title":"JSON Init Demo","tldr":"Pure JSON init","bump":"patch","lifecycle":"alpha","nodes":[
+{"version":1,"quest":"scaf-demo","status":"active","date":"2026-12-02","title":"JSON Init Demo","tldr":"Pure JSON init","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[
   {"id":"node-s-1","node":"s.1","title":"Step one","intent":"Do thing","output":"out.txt","acceptance":{"objective":"Work","prove_by":["make check"],"done_when":"green"}}
-]}
+]}}
 JSON
 if out=$(q c --file "$work/scaf.json" --scaffold 2>&1); then fail "--scaffold unexpectedly accepted"; fi
 echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "--scaffold refusal code: $out"
@@ -941,9 +943,9 @@ git checkout -q -- .
 
 # --- spec.1: explicit lifecycle precedence (quest > map > repo), stage-gated blast_radius, and deterministic brief ---
 cat > "$work/no-lc.json" <<'JSON'
-{"version":1,"quest":"no-lc-demo","title":"No LC","tldr":"missing lifecycle","bump":"patch","nodes":[
+{"version":1,"quest":"no-lc-demo","title":"No LC","tldr":"missing lifecycle","bump":"patch","chapters":{"nodes":[
   {"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}
-]}
+]}}
 JSON
 if out=$(q c --file "$work/no-lc.json" 2>&1); then fail "unresolved lifecycle quest.json accepted"; fi
 echo "$out" | jq -e '.error.code == "E_LIFECYCLE_MISSING"' >/dev/null || fail "unresolved lifecycle code: $out"
@@ -958,9 +960,9 @@ echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "prod m
 
 # In prod repo, quest with beta-level blast_radius (missing rollback) fails E_INVALID_SPEC
 cat > "$work/prod-no-rb.json" <<'JSON'
-{"version":1,"quest":"prod-no-rb","title":"No RB","tldr":"missing rollback","bump":"major","blast_radius":{"surfaces":["db"],"backwards_compat":"dual-read"},"nodes":[
+{"version":1,"quest":"prod-no-rb","title":"No RB","tldr":"missing rollback","bump":"major","blast_radius":{"surfaces":["db"],"backwards_compat":"dual-read"},"chapters":{"nodes":[
   {"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}
-]}
+]}}
 JSON
 if out=$(q c --file "$work/prod-no-rb.json" 2>&1); then fail "prod quest without rollback accepted"; fi
 echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "prod missing rollback code: $out"
@@ -968,9 +970,9 @@ echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "prod m
 # Quest with full prod blast_radius succeeds and renders Lifecycle, Blast radius, and context.json in cold brief
 mkdir -p docs/quests/prod-ok
 cat > docs/quests/prod-ok/quest.json <<'JSON'
-{"version":1,"quest":"prod-ok","title":"Prod OK","tldr":"prod with rollback","bump":"major","blast_radius":{"surfaces":["db","api"],"backwards_compat":"dual-read","rollback":"revert schema"},"nodes":[
+{"version":1,"quest":"prod-ok","title":"Prod OK","tldr":"prod with rollback","bump":"major","blast_radius":{"surfaces":["db","api"],"backwards_compat":"dual-read","rollback":"revert schema"},"chapters":{"nodes":[
   {"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"ship safely","prove_by":["make check"],"done_when":"green"}}
-]}
+]}}
 JSON
 git add docs/quests/prod-ok/quest.json && git commit -qm "add prod-ok quest.json"
 out=$(q c --file docs/quests/prod-ok/quest.json)
@@ -985,9 +987,9 @@ echo "$out" | jq -r '.brief' | grep -qF "context.json" || fail "brief missing co
 
 # Quest overriding lifecycle to alpha inside prod repo succeeds with no blast_radius
 cat > "$work/alpha-ovr.json" <<'JSON'
-{"version":1,"quest":"alpha-ovr","title":"Alpha Override","tldr":"alpha in prod","bump":"minor","lifecycle":"alpha","nodes":[
+{"version":1,"quest":"alpha-ovr","title":"Alpha Override","tldr":"alpha in prod","bump":"minor","lifecycle":"alpha","chapters":{"nodes":[
   {"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}
-]}
+]}}
 JSON
 out=$(q c --file "$work/alpha-ovr.json")
 echo "$out" | jq -e '.ok == true and .lifecycle == "alpha" and .lifecycle_source == "quest"' >/dev/null || fail "alpha override create: $out"
@@ -1045,21 +1047,25 @@ cat > docs/quests/ch-demo/quest.json <<'JSON'
       ],
       "open_questions": [{"question": "Ship now?", "owner": "owner"}],
       "context_citations": ["c-stale"]
-    }
-  },
-  "nodes": [
-    {
-      "id": "node-ch-1",
-      "title": "Ch1",
-      "kind": "code",
-      "lane": "standard",
-      "intent": "build",
-      "output": "src/a.ml",
-      "design": "Pure chapter engine.",
-      "pseudocode": ["def check() -> list[Finding]: ..."],
-      "acceptance": {"objective": "ship", "prove_by": ["make check"], "done_when": "green"}
-    }
-  ]
+    },
+    "nodes": [
+      {
+        "id": "node-ch-1",
+        "title": "Ch1",
+        "kind": "code",
+        "lane": "standard",
+        "intent": "build",
+        "output": "src/a.ml",
+        "chapters": {
+          "design": {
+            "summary": "Pure chapter engine.",
+            "pseudocode": ["def check() -> list[Finding]: ..."]
+          }
+        },
+        "acceptance": {"objective": "ship", "prove_by": ["make check"], "done_when": "green"}
+      }
+    ]
+  }
 }
 JSON
 # Open critical red_chair finding + open_questions + stale citation -> exit 1

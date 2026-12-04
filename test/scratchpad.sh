@@ -148,19 +148,21 @@ cat > docs/quests/q-iso/quest.json <<'JSON'
   "title": "Scratchpad Isolation",
   "tldr": "Prove cold-grader briefs never include scratchpad entries.",
   "bump": "patch",
-  "nodes": [
-    {
-      "id": "node-a-1",
-      "title": "iso",
-      "intent": "Verify isolation",
-      "output": "a.txt",
-      "acceptance": {
-        "objective": "Verify scratchpad isolation",
-        "prove_by": ["make check-full"],
-        "done_when": "brief unchanged"
+  "chapters": {
+    "nodes": [
+      {
+        "id": "node-a-1",
+        "title": "iso",
+        "intent": "Verify isolation",
+        "output": "a.txt",
+        "acceptance": {
+          "objective": "Verify scratchpad isolation",
+          "prove_by": ["make check-full"],
+          "done_when": "brief unchanged"
+        }
       }
-    }
-  ]
+    ]
+  }
 }
 JSON
 cat > context.json <<'JSON'

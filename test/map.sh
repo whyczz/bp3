@@ -30,12 +30,12 @@ bp3_cmd() {
 # Create quests: q-ext (landed external prereq), q1, q2, q-manual, q-human, q3
 mkdir -p "$repo/docs/quests/q-ext" "$repo/docs/quests/q1" "$repo/docs/quests/q2" \
          "$repo/docs/quests/q-manual" "$repo/docs/quests/q-human" "$repo/docs/quests/q3"
-printf '{"version":1,"quest":"q-ext","status":"landed","date":"2026-11-29","title":"q-ext","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q-ext/quest.json"
-printf '{"version":1,"quest":"q1","status":"proposed","date":"2026-11-30","title":"Q1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q1/quest.json"
-printf '{"version":1,"quest":"q2","status":"proposed","date":"2026-11-30","title":"Q2","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q2/quest.json"
-printf '{"version":1,"quest":"q-manual","status":"proposed","date":"2026-11-30","title":"M","tldr":"t","bump":"none","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q-manual/quest.json"
-printf '{"version":1,"quest":"q-human","status":"proposed","date":"2026-11-30","title":"H","tldr":"t","bump":"none","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q-human/quest.json"
-printf '{"version":1,"quest":"q3","status":"proposed","date":"2026-11-30","title":"Q3","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$repo/docs/quests/q3/quest.json"
+printf '{"version":1,"quest":"q-ext","status":"landed","date":"2026-11-29","title":"q-ext","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$repo/docs/quests/q-ext/quest.json"
+printf '{"version":1,"quest":"q1","status":"proposed","date":"2026-11-30","title":"Q1","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$repo/docs/quests/q1/quest.json"
+printf '{"version":1,"quest":"q2","status":"proposed","date":"2026-11-30","title":"Q2","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$repo/docs/quests/q2/quest.json"
+printf '{"version":1,"quest":"q-manual","status":"proposed","date":"2026-11-30","title":"M","tldr":"t","bump":"none","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$repo/docs/quests/q-manual/quest.json"
+printf '{"version":1,"quest":"q-human","status":"proposed","date":"2026-11-30","title":"H","tldr":"t","bump":"none","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$repo/docs/quests/q-human/quest.json"
+printf '{"version":1,"quest":"q3","status":"proposed","date":"2026-11-30","title":"Q3","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$repo/docs/quests/q3/quest.json"
 
 printf '{"version":1,"slug":"2026-11-30-ice","status":"frozen","date":"2026-11-30","promoted":null,"title":"ice"}\n' > "$repo/docs/icebox/2026-11-30-ice.json"
 
@@ -226,10 +226,10 @@ rbp3() {
 }
 
 mkdir -p "$rrepo/docs/quests/w1a" "$rrepo/docs/quests/w1b" "$rrepo/docs/quests/w2" "$rrepo/docs/quests/q-can"
-printf '{"version":1,"quest":"w1a","status":"proposed","date":"2026-11-30","title":"w1a","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/w1a/quest.json"
-printf '{"version":1,"quest":"w1b","status":"proposed","date":"2026-11-30","title":"w1b","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/w1b/quest.json"
-printf '{"version":1,"quest":"w2","status":"proposed","date":"2026-11-30","title":"w2","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/w2/quest.json"
-printf '{"version":1,"quest":"q-can","status":"canceled","date":"2026-11-30","title":"q-can","tldr":"t","bump":"none","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/q-can/quest.json"
+printf '{"version":1,"quest":"w1a","status":"proposed","date":"2026-11-30","title":"w1a","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$rrepo/docs/quests/w1a/quest.json"
+printf '{"version":1,"quest":"w1b","status":"proposed","date":"2026-11-30","title":"w1b","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$rrepo/docs/quests/w1b/quest.json"
+printf '{"version":1,"quest":"w2","status":"proposed","date":"2026-11-30","title":"w2","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$rrepo/docs/quests/w2/quest.json"
+printf '{"version":1,"quest":"q-can","status":"canceled","date":"2026-11-30","title":"q-can","tldr":"t","bump":"none","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$rrepo/docs/quests/q-can/quest.json"
 printf '{"version":1,"slug":"2026-11-30-rel-ice","status":"frozen","date":"2026-11-30","promoted":null,"title":"ice"}\n' > "$rrepo/docs/icebox/2026-11-30-rel-ice.json"
 
 cat > "$rrepo/docs/maps/rel-demo/map.json" <<'EOF'
@@ -341,8 +341,8 @@ fi
 
 # 17. Warden follow-up edge cases: quest canceled only on map/<slug> + manually deleted map desk recovers cleanly
 mkdir -p "$rrepo/docs/maps/edge-demo" "$rrepo/docs/quests/eq1" "$rrepo/docs/quests/eq2"
-printf '{"version":1,"quest":"eq1","status":"proposed","date":"2026-12-01","title":"eq1","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/eq1/quest.json"
-printf '{"version":1,"quest":"eq2","status":"proposed","date":"2026-12-01","title":"eq2","tldr":"t","bump":"patch","nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}\n' > "$rrepo/docs/quests/eq2/quest.json"
+printf '{"version":1,"quest":"eq1","status":"proposed","date":"2026-12-01","title":"eq1","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$rrepo/docs/quests/eq1/quest.json"
+printf '{"version":1,"quest":"eq2","status":"proposed","date":"2026-12-01","title":"eq2","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$rrepo/docs/quests/eq2/quest.json"
 cat > "$rrepo/docs/maps/edge-demo/map.json" <<'EOF'
 {
   "version": 1,
@@ -383,7 +383,7 @@ mkdir -p "$lcrepo/plans" "$lcrepo/docs/maps/lc-alpha" "$lcrepo/docs/maps/lc-beta
 cp "$root/plans/default.yaml" "$lcrepo/plans/"
 printf '{"version":1,"repo":"lc-fx","lifecycle":"prod"}\n' > "$lcrepo/backpack.json"
 cat > "$lcrepo/docs/quests/lq1/quest.json" <<'EOF'
-{"version":1,"quest":"lq1","title":"LQ1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+{"version":1,"quest":"lq1","title":"LQ1","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
 EOF
 cat > "$lcrepo/docs/maps/lc-alpha/map.json" <<'EOF'
 {"version":1,"id":"lc-alpha","title":"Alpha feature in prod","tldr":"t","context":"c","status":"proposed","lifecycle":"alpha","tracks":[{"id":"c","title":"Core"}],"quests":[{"slug":"lq1","track":"c","summary":"s"}]}
@@ -413,7 +413,7 @@ echo "$out" | jq -e '.ok == false and any(.errors[]; .code == "E_INVALID_SPEC")'
 # 15. release.1: bp3 release --map with alpha map inside prod repo clamps declared major -> minor + W_PRE_PROD_MAJOR_CLAMPED
 mkdir -p "$lcrepo/docs/quests/lq-maj"
 cat > "$lcrepo/docs/quests/lq-maj/quest.json" <<'EOF'
-{"version":1,"quest":"lq-maj","title":"LQ Major","tldr":"t","bump":"major","lifecycle":"alpha","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+{"version":1,"quest":"lq-maj","title":"LQ Major","tldr":"t","bump":"major","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
 EOF
 cat > "$lcrepo/docs/maps/lc-alpha/map.json" <<'EOF'
 {"version":1,"id":"lc-alpha","title":"Alpha feature in prod","tldr":"t","context":"c","status":"active","lifecycle":"alpha","tracks":[{"id":"c","title":"Core"}],"quests":[{"slug":"lq-maj","track":"c","summary":"breaking alpha"}]}
@@ -525,17 +525,17 @@ cp "$root/plans/default.yaml" "$root/plans/direct.yaml" "$jrepo/plans/"
 printf '{"version":1,"repo":"json-map-fx","lifecycle":"alpha"}\n' > "$jrepo/backpack.json"
 printf '0.0.0\n' > "$jrepo/VERSION"
 cat > "$jrepo/docs/quests/jq1/quest.json" <<'EOF'
-{"version":1,"quest":"jq1","status":"proposed","title":"JQ1","tldr":"t1","bump":"minor","chapters":{"shape":{"problem":"keep-jq1"}},"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+{"version":1,"quest":"jq1","status":"proposed","title":"JQ1","tldr":"t1","bump":"minor","chapters":{"shape":{"problem":"keep-jq1"},"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
 EOF
 cat > "$jrepo/docs/quests/jq2/quest.json" <<'EOF'
-{"version":1,"quest":"jq2","status":"proposed","title":"JQ2","tldr":"t2","bump":"patch","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+{"version":1,"quest":"jq2","status":"proposed","title":"JQ2","tldr":"t2","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
 EOF
 cat > "$jrepo/docs/quests/jq3/quest.json" <<'EOF'
-{"version":1,"quest":"jq3","status":"proposed","title":"JQ3","tldr":"t3","bump":"patch","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+{"version":1,"quest":"jq3","status":"proposed","title":"JQ3","tldr":"t3","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
 EOF
 # Canceled JSON quest
 cat > "$jrepo/docs/quests/jq-hyb/quest.json" <<'EOF'
-{"version":1,"quest":"jq-hyb","status":"canceled","title":"Canceled JSON","tldr":"th","bump":"patch","nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}
+{"version":1,"quest":"jq-hyb","status":"canceled","title":"Canceled JSON","tldr":"th","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
 EOF
 # JSON icebox entry already promoted -> must emit W_ICEBOX_PROMOTED
 cat > "$jrepo/docs/icebox/2026-12-02-promoted.json" <<'EOF'

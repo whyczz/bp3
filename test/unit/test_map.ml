@@ -653,7 +653,7 @@ let case_map_lifecycle_override_and_blast_radius_check _ =
   let m_alpha_json = {|{"version":1,"id":"m-alpha","title":"Alpha Map","tldr":"t","context":"c","status":"active","lifecycle":"alpha","tracks":[{"id":"a","title":"A"}],"quests":[{"slug":"q1","track":"a","summary":"s"}]}|} in
   let m_alpha = must_parse m_alpha_json in
   assert_equal (Some Backpack.Alpha) m_alpha.lifecycle;
-  let q_no_br = Result.get_ok (Quest_spec.parse_string {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|}) in
+  let q_no_br = Result.get_ok (Quest_spec.parse_string {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ) in
   let facts_prod_repo = {
     Quest_map.empty_facts with
     lf_quest_states = [ ("q1", Quest_map.Proposed) ];

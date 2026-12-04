@@ -37,8 +37,8 @@ expect_eq() {
 
 # Create two active quests so multi_active_quest fires.
 mkdir -p docs/quests/2026-11-23-q1 docs/quests/2026-11-23-q2
-printf '{"version":1,"quest":"2026-11-23-q1","status":"active","title":"q1","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q1/quest.json
-printf '{"version":1,"quest":"2026-11-23-q2","status":"active","title":"q2","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q2/quest.json
+printf '{"version":1,"quest":"2026-11-23-q1","status":"active","title":"q1","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q1/quest.json
+printf '{"version":1,"quest":"2026-11-23-q2","status":"active","title":"q2","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q2/quest.json
 git add docs/quests
 git commit -qm "docs: seed active quests"
 
@@ -164,7 +164,7 @@ assert grep -qF "cycle_outlier" <<< "$tbl"
 # 5. feedback.json skip on bare bp3 warden vs --all vs explicit <quest> vs --last N
 printf '{"version":1,"quest":"2026-11-23-q1","date":"2026-11-23"}\n' > docs/quests/2026-11-23-q1/feedback.json
 mkdir -p docs/quests/2026-11-23-q3
-printf '{"version":1,"quest":"2026-11-23-q3","status":"landed","title":"q3","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q3/quest.json
+printf '{"version":1,"quest":"2026-11-23-q3","status":"landed","title":"q3","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q3/quest.json
 bp q c 2026-11-23-q3 --type default >/dev/null
 
 out_bare=$(bp warden --no-sessions)
@@ -240,12 +240,12 @@ assert jq -e 'any(.planned_gates[]; .quest == "2026-11-23-q3" and .node == "ngat
 
 # Clean quest with only an approved human-gate -> 0 findings and table shows "(1 planned gate)"
 mkdir -p docs/quests/2026-11-26-qgate
-printf '{"version":1,"quest":"2026-11-26-qgate","status":"proposed","title":"qgate","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-26-qgate/quest.json
+printf '{"version":1,"quest":"2026-11-26-qgate","status":"proposed","title":"qgate","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-26-qgate/quest.json
 bp q c 2026-11-26-qgate --type default >/dev/null
 bp q 2026-11-26-qgate c av-gate --kind human-gate >/dev/null
 BP3_DECIDER=human bp q 2026-11-26-qgate n av-gate e approve --reason "AV approved" >/dev/null
-printf '{"version":1,"quest":"2026-11-23-q1","status":"landed","title":"q1","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q1/quest.json
-printf '{"version":1,"quest":"2026-11-23-q2","status":"landed","title":"q2","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-23-q2/quest.json
+printf '{"version":1,"quest":"2026-11-23-q1","status":"landed","title":"q1","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q1/quest.json
+printf '{"version":1,"quest":"2026-11-23-q2","status":"landed","title":"q2","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q2/quest.json
 out_qgate=$(bp warden 2026-11-26-qgate --no-sessions)
 assert jq -e '.ok == true and (.findings | length) == 0 and (.planned_gates | length) == 1 and .planned_gates[0].node == "av-gate" and .planned_gates[0].reason == "AV approved"' <<< "$out_qgate" >/dev/null
 tbl_qgate=$(bp warden 2026-11-26-qgate --no-sessions --format table)
@@ -253,7 +253,7 @@ assert grep -qF "(1 planned gate)" <<< "$tbl_qgate"
 
 # 10. gate.1: proposed quest with quest.json only (no bp3 q c yet) succeeds cleanly
 mkdir -p docs/quests/2026-11-26-qproposed
-printf '{"version":1,"quest":"2026-11-26-qproposed","status":"proposed","title":"qproposed","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-26-qproposed/quest.json
+printf '{"version":1,"quest":"2026-11-26-qproposed","status":"proposed","title":"qproposed","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-26-qproposed/quest.json
 out_prop=$(bp warden 2026-11-26-qproposed --no-sessions)
 assert jq -e '.ok == true and .scope == "quest" and .quests == ["2026-11-26-qproposed"] and (.findings | length) == 0 and (.planned_gates | length) == 0 and .human_turns_count == 0' <<< "$out_prop" >/dev/null
 
@@ -353,7 +353,7 @@ assert jq -e '(.interactions | length) == 1 and .interactions[0].human_said == "
 
 # 13. Shared multi-quest session cap starvation + ledger window + --after-step pagination (Ticket #14)
 mkdir -p docs/quests/2026-11-29-qmulti
-printf '{"version":1,"quest":"2026-11-29-qmulti","status":"landed","date":"2026-11-29","title":"qmulti","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-11-29-qmulti/quest.json
+printf '{"version":1,"quest":"2026-11-29-qmulti","status":"landed","date":"2026-11-29","title":"qmulti","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-29-qmulti/quest.json
 git add -A && git commit -qm "qmulti quest frame"
 bp q c 2026-11-29-qmulti --type default >/dev/null
 bp q 2026-11-29-qmulti c nm --target "nm" >/dev/null
@@ -436,7 +436,7 @@ assert jq -e '.ok == true and .counts.total == 0 and (.scratchpad_gotchas | leng
 # 16. warden.1: JSON-only discovery, active-quest detection, feedback.json/log.json/quest.red-ink.json,
 # status-only quest.json diff filter, design_followup_unlanded, open_questions_survived, and rollups
 mkdir -p docs/quests/2026-12-02-jprop docs/quests/2026-12-02-jact1 docs/quests/2026-12-02-jact2
-printf '{"version":1,"quest":"2026-12-02-jprop","status":"proposed","title":"JP","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-12-02-jprop/quest.json
+printf '{"version":1,"quest":"2026-12-02-jprop","status":"proposed","title":"JP","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-12-02-jprop/quest.json
 git add docs/quests/2026-12-02-jprop/quest.json && git commit -qm "docs: frame jprop"
 # JSON-only proposed quest (no QUEST.md, no ledger) passes bp3 warden & human-log cleanly
 out_jp=$(bp warden 2026-12-02-jprop --no-sessions)
@@ -457,7 +457,7 @@ assert jq -e '.ok == true and (.interactions | length) == 3 and ([.interactions[
 
 # Canceled JSON-only quest with unlanded node sets lw_terminal=true (future turns excluded from human-log)
 mkdir -p docs/quests/2026-12-02-jcancel
-printf '{"version":1,"quest":"2026-12-02-jcancel","status":"canceled","title":"JC","tldr":"t","bump":"patch","lifecycle":"alpha","nodes":[{"id":"node-jc1","title":"JC1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' > docs/quests/2026-12-02-jcancel/quest.json
+printf '{"version":1,"quest":"2026-12-02-jcancel","status":"canceled","title":"JC","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-jc1","title":"JC1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}\n' > docs/quests/2026-12-02-jcancel/quest.json
 git add docs/quests/2026-12-02-jcancel/quest.json && git commit -qm "docs: frame canceled json quest"
 bp q c 2026-12-02-jcancel --file docs/quests/2026-12-02-jcancel/quest.json >/dev/null
 jcan_agy="$work/jcan-agy"
@@ -471,8 +471,8 @@ out_jcan=$(bp warden human-log 2026-12-02-jcancel --dir "$work/empty" --pi-dir "
 assert jq -e '.ok == true and ([.interactions[].step] == [10])' <<< "$out_jcan" >/dev/null
 
 # Two active JSON-only quests trigger multi_active_quest with evidence_ref repo:docs/quests
-printf '{"version":1,"quest":"2026-12-02-jact1","status":"active","title":"JA1","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-12-02-jact1/quest.json
-printf '{"version":1,"quest":"2026-12-02-jact2","status":"active","title":"JA2","tldr":"t","bump":"patch","nodes":[]}\n' > docs/quests/2026-12-02-jact2/quest.json
+printf '{"version":1,"quest":"2026-12-02-jact1","status":"active","title":"JA1","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-12-02-jact1/quest.json
+printf '{"version":1,"quest":"2026-12-02-jact2","status":"active","title":"JA2","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-12-02-jact2/quest.json
 out_jma=$(bp warden 2026-12-02-jprop --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "multi_active_quest" and .evidence_ref == "repo:docs/quests")' <<< "$out_jma" >/dev/null
 rm -rf docs/quests/2026-12-02-jact1 docs/quests/2026-12-02-jact2
@@ -496,11 +496,11 @@ cat > docs/quests/2026-12-02-jfollow/quest.json <<'EOF'
         {"id": "RC-9", "rule_id": "r1", "layer": "llm", "severity": "major", "claim": "Need followup", "evidence": "src/a.ml", "disposition": "followup_node", "resolution": "node-missing"}
       ],
       "open_questions": [{"question": "Left open?", "owner": "owner"}]
-    }
-  },
-  "nodes": [
-    {"id": "node-j1", "title": "J1", "kind": "code", "intent": "i", "output": "a.txt", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
-  ]
+    },
+    "nodes": [
+      {"id": "node-j1", "title": "J1", "kind": "code", "intent": "i", "output": "a.txt", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  }
 }
 EOF
 git add docs/quests/2026-12-02-jfollow/quest.json && git commit -qm "docs: frame jfollow"
@@ -524,7 +524,7 @@ out_bare=$(bp warden --no-sessions)
 assert jq -e '(.quests | index("2026-12-02-jfollow")) == null' <<< "$out_bare" >/dev/null
 # Post-land node edit in quest.json on quest/<q> branch DOES flag post_land_bugfix!
 git checkout -qb quest/2026-12-02-jfollow
-jq '.nodes[0].intent = "rewritten after land"' docs/quests/2026-12-02-jfollow/quest.json > "$work/jf.tmp" && mv "$work/jf.tmp" docs/quests/2026-12-02-jfollow/quest.json
+jq '.chapters.nodes[0].intent = "rewritten after land"' docs/quests/2026-12-02-jfollow/quest.json > "$work/jf.tmp" && mv "$work/jf.tmp" docs/quests/2026-12-02-jfollow/quest.json
 git add docs/quests/2026-12-02-jfollow/quest.json && git commit -qm "chore: rewrite jfollow node after land"
 out_jf_mut=$(bp warden 2026-12-02-jfollow --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "post_land_bugfix")' <<< "$out_jf_mut" >/dev/null

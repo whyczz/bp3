@@ -133,23 +133,25 @@ cat > "$repo/docs/quests/2026-11-25-hybrid/quest.json" <<'EOF'
   "title": "Hybrid JSON Title",
   "tldr": "Keep hand-authored JSON fields.",
   "bump": "patch",
-  "nodes": [
-    {
-      "id": "node-h-1",
-      "node": "h.1",
-      "title": "Keep Node Title",
-      "kind": "code",
-      "lane": "standard",
-      "depends_on": [],
-      "intent": "Keep intent.",
-      "output": "src/h.ml",
-      "acceptance": {
-        "objective": "Keep obj",
-        "prove_by": ["make check"],
-        "done_when": "Green"
+  "chapters": {
+    "nodes": [
+      {
+        "id": "node-h-1",
+        "node": "h.1",
+        "title": "Keep Node Title",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Keep intent.",
+        "output": "src/h.ml",
+        "acceptance": {
+          "objective": "Keep obj",
+          "prove_by": ["make check"],
+          "done_when": "Green"
+        }
       }
-    }
-  ]
+    ]
+  }
 }
 EOF
 

@@ -45,9 +45,9 @@ land_one_node() { # dir quest node commit_msg [bump]
   run_bp3 "$d" q "$q" c "$n" >/dev/null
   mkdir -p "$d/docs/quests/$q"
   if [ "$bump" = "MISSING" ]; then
-    printf '{"version":1,"quest":"%s","status":"active","date":"2026-11-23","title":"%s title","tldr":"Summary for %s.","nodes":[{"id":"%s","title":"N","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' "$q" "$q" "$q" "$n" > "$d/docs/quests/$q/quest.json"
+    printf '{"version":1,"quest":"%s","status":"active","date":"2026-11-23","title":"%s title","tldr":"Summary for %s.","chapters":{"nodes":[{"id":"%s","title":"N","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}\n' "$q" "$q" "$q" "$n" > "$d/docs/quests/$q/quest.json"
   else
-    printf '{"version":1,"quest":"%s","status":"active","date":"2026-11-23","title":"%s title","tldr":"Summary for %s.","bump":"%s","nodes":[{"id":"%s","title":"N","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}\n' "$q" "$q" "$q" "$bump" "$n" > "$d/docs/quests/$q/quest.json"
+    printf '{"version":1,"quest":"%s","status":"active","date":"2026-11-23","title":"%s title","tldr":"Summary for %s.","bump":"%s","chapters":{"nodes":[{"id":"%s","title":"N","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}\n' "$q" "$q" "$q" "$bump" "$n" > "$d/docs/quests/$q/quest.json"
   fi
   git -C "$d" add "docs/quests/$q/quest.json"
   git -C "$d" commit -qm "docs: frame $q"
@@ -450,12 +450,14 @@ cat > "$r9/docs/quests/q-json-only/quest.json" <<'EOF'
   "title": "Pure JSON Quest",
   "tldr": "JSON-only release summary.",
   "bump": "minor",
-  "chapters": {"shape": {"problem": "keep this intact"}},
-  "custom_meta": 42,
-  "nodes": [
-    {"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
-     "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
-  ]
+  "chapters": {
+    "shape": {"problem": "keep this intact"},
+    "nodes": [
+      {"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
+       "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  },
+  "custom_meta": 42
 }
 EOF
 git -C "$r9" add docs/quests/q-json-only/quest.json && git -C "$r9" commit -qm "docs: frame q-json-only"
@@ -479,10 +481,12 @@ cat > "$r9/docs/quests/q-hybrid/quest.json" <<'EOF'
   "title": "Hybrid JSON Title",
   "tldr": "Hybrid JSON tldr.",
   "bump": "minor",
-  "nodes": [
-    {"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
-     "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
-  ]
+  "chapters": {
+    "nodes": [
+      {"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
+       "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  }
 }
 EOF
 printf -- '---\nstatus: active\ndate: 2026-12-02\nbump: patch\n---\n\n# Old MD Title\n\nTL;DR\nOld MD tldr.\n' > "$r9/docs/quests/q-hybrid/QUEST.md"

@@ -348,16 +348,18 @@ cat > docs/quests/q4/quest.json <<'JSON'
   "title": "Q4 Brief Metrics",
   "tldr": "Verify verbatim vs edited brief detection on JSON quest books.",
   "bump": "patch",
-  "nodes": [
-    {"id": "va", "title": "va", "intent": "va", "output": "a", "acceptance": {"objective": "GATE va", "prove_by": ["make check-full"], "done_when": "ok"}},
-    {"id": "vb", "title": "vb", "intent": "vb", "output": "b", "acceptance": {"objective": "GATE vb", "prove_by": ["make check-full"], "done_when": "ok"}},
-    {"id": "vc", "title": "vc", "intent": "vc", "output": "c", "acceptance": {"objective": "GATE vc", "prove_by": ["make check-full"], "done_when": "ok"}},
-    {"id": "vd", "title": "vd", "intent": "vd", "output": "d", "acceptance": {"objective": "GATE vd", "prove_by": ["make check-full"], "done_when": "ok"}},
-    {"id": "ve", "title": "ve", "intent": "ve", "output": "e", "acceptance": {"objective": "GATE ve", "prove_by": ["make check-full"], "done_when": "ok"}},
-    {"id": "vf", "title": "vf", "intent": "vf", "output": "f", "acceptance": {"objective": "GATE vf", "prove_by": ["make check-full"], "done_when": "ok"}},
-    {"id": "vg", "title": "vg", "intent": "vg", "output": "g", "acceptance": {"objective": "GATE vg", "prove_by": ["make check-full"], "done_when": "ok"}},
-    {"id": "vh", "title": "vh", "intent": "vh", "output": "h", "acceptance": {"objective": "GATE vh", "prove_by": ["make check-full"], "done_when": "ok"}}
-  ]
+  "chapters": {
+    "nodes": [
+      {"id": "va", "title": "va", "intent": "va", "output": "a", "acceptance": {"objective": "GATE va", "prove_by": ["make check-full"], "done_when": "ok"}},
+      {"id": "vb", "title": "vb", "intent": "vb", "output": "b", "acceptance": {"objective": "GATE vb", "prove_by": ["make check-full"], "done_when": "ok"}},
+      {"id": "vc", "title": "vc", "intent": "vc", "output": "c", "acceptance": {"objective": "GATE vc", "prove_by": ["make check-full"], "done_when": "ok"}},
+      {"id": "vd", "title": "vd", "intent": "vd", "output": "d", "acceptance": {"objective": "GATE vd", "prove_by": ["make check-full"], "done_when": "ok"}},
+      {"id": "ve", "title": "ve", "intent": "ve", "output": "e", "acceptance": {"objective": "GATE ve", "prove_by": ["make check-full"], "done_when": "ok"}},
+      {"id": "vf", "title": "vf", "intent": "vf", "output": "f", "acceptance": {"objective": "GATE vf", "prove_by": ["make check-full"], "done_when": "ok"}},
+      {"id": "vg", "title": "vg", "intent": "vg", "output": "g", "acceptance": {"objective": "GATE vg", "prove_by": ["make check-full"], "done_when": "ok"}},
+      {"id": "vh", "title": "vh", "intent": "vh", "output": "h", "acceptance": {"objective": "GATE vh", "prove_by": ["make check-full"], "done_when": "ok"}}
+    ]
+  }
 }
 JSON
 cat > context.json <<'JSON'
