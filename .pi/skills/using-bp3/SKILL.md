@@ -37,17 +37,17 @@ General coding in this repo does not need this skill.
    (`explore` nodes require `--target "<goal>"` and accept
    `--max-iterations <n>`), **or** initialize the whole quest and all
    nodes atomically from a declarative schema-v1 `quest.json` with
-   `./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json`
-   (requires `chapters.nodes[]` with optional depth-2 `node.chapters: { contract, design, decisions }` — flat DAG, nested `node.chapters.nodes` is forbidden; pre-validates the full DAG and stage-gated `blast_radius` under
+   `./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--prepare-desk [--base <ref>]]`
+   (`--prepare-desk` also prepares the central quest desk under `/tmp/bp3-desks/` — override via `BP3_DESKS_DIR` — and returns `{desk, ready[]}`; requires `chapters.nodes[]` with optional depth-2 `node.chapters: { contract, design, decisions }` — flat DAG, nested `node.chapters.nodes` is forbidden; pre-validates the full DAG and stage-gated `blast_radius` under
    explicit `quest > map > repo` lifecycle resolution — refusing
    `E_INVALID_SPEC` or `E_LIFECYCLE_MISSING` with zero partial refs;
    `alpha` skips `blast_radius`, `beta` requires `surfaces` +
    `backwards_compat`, `prod` requires `+ rollback`; when `quest.json` is
-   committed, `bp3 q ... brief [--role correctness|craft|red-chair]` renders structured acceptance,
+   committed, `bp3 q ... brief [--role correctness|craft|red-chair] [--out <path>]` renders structured acceptance,
    `Lifecycle:`, `Blast radius:`, `node.chapters.{contract, design, decisions}`,
    `chapters.decisions[]`, and
    `context.json#chapters.grading` (for `correctness`) or `context.json#chapters.craft` (for `craft`) straight
-   from the bound commit and `handoff` protects `quest.json` and `context.json` under
+   from the bound commit — with `--out <path>` returning a 3-line digest-verified `prompt_stub` — and `handoff` protects `quest.json` and `context.json` under
    `E_PROTECTED_FILE`, with `Research`/`Explore` allowed to edit only
    non-self `todo` node entries inside `chapters.nodes[]`). `backpack.json#grade.roles` (exposed via
    `bp3 config` `.repo_config.grade.roles`) configures parallel specialist
@@ -72,9 +72,9 @@ General coding in this repo does not need this skill.
 4. Take only legal moves: the verdict JSON's `legal_edges`
    lists them, cast as `./bin/bp3 q <quest> n <node> e <edge>`.
    Default happy path for `code` nodes is two edges (`land: auto`):
-   from `todo`, `handoff --commit <sha>` -> `handed_off`; from
-   `handed_off`, `grade --verdict ship|needs_fix [--rule-ids <a,b>]` -> `landed` directly
-   on `ship` (or `approved` -> `land` under opt-in `land: manual`
+   from `todo`, `handoff --commit <sha> [--prepare-grades [--attempt N]]` -> `handed_off` (`--prepare-grades` also prepares the detached grade desk and writes sibling brief files returning `grade_prep.roles[].prompt_stub`); from
+   `handed_off`, `grade --verdict ship|needs_fix [--rule-ids <a,b>] [--release-desk <run_id>]` -> `landed` directly
+   on `ship` (`--release-desk` verifies clean desk + `HEAD == bound_commit` before casting, releases the desk, and returns `quest_ready` and `quest_fin`; or `approved` -> `land` under opt-in `land: manual`
    plans; standalone `verify` is retired and refuses `E_USAGE`);
    `block` from any of the three. `handoff` refuses edits to protected
    governance paths (`context.json`, `quest.json`, `scripts/receipt`,
