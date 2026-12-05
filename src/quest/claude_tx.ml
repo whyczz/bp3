@@ -13,6 +13,7 @@ type tx = {
   first_prompt : string;  (* matched against, never stored *)
   first_ts : string;
   last_ts : string;
+  stamps : float list;    (* epoch seconds of every timestamped transcript line *)
   msgs : msg list;        (* one per message.id, last snapshot, first-seen order *)
   tool_use_ids : string list;
   tool_spans : (float * float) list;   (* [tool_use, tool_result) per paired call, epoch seconds *)
@@ -79,7 +80,7 @@ let parse ?until text =
   let tool_order = ref [] and skipped = ref 0 and bad_usage = ref 0 in
   let uses = ref [] and results = ref [] in
   let session = ref "" and agent = ref "" and prompt = ref None in
-  let first_ts = ref "" and last_ts = ref "" in
+  let first_ts = ref "" and last_ts = ref "" and stamps = ref [] in
   let late ts = match until, seconds ts with Some u, Some s -> s > u | _ -> false in
   List.iteri (fun line_idx line ->
       if String.trim line <> "" then
@@ -89,7 +90,8 @@ let parse ?until text =
             let ts = str "timestamp" j in
             if ts <> "" then begin
               if !first_ts = "" then first_ts := ts;
-              last_ts := ts
+              last_ts := ts;
+              (match seconds ts with Some at -> stamps := at :: !stamps | None -> ())
             end;
             if !session = "" then session := str "sessionId" j;
             if !agent = "" then agent := str "agentId" j;
@@ -145,7 +147,7 @@ let parse ?until text =
     (String.split_on_char '\n' text);
   { session = !session; agent = !agent;
     first_prompt = (match !prompt with Some p -> p | None -> "");
-    first_ts = !first_ts; last_ts = !last_ts;
+    first_ts = !first_ts; last_ts = !last_ts; stamps = List.rev !stamps;
     msgs = List.rev_map (Hashtbl.find by_id) !order;
     tool_use_ids = List.rev !tool_order; tool_spans = paired (List.rev !uses) (List.rev !results);
     tool_events = List.rev !events; s_user_steps = List.rev !user_steps; tool_errors = !tool_errors;
@@ -159,7 +161,7 @@ let meta_tool_use_id text =
   | None -> None
 
 type cost = Tx.cost = {
-  wall_s : float; tool_calls : int; context_end : int;
+  wall_s : float; active_s : float; tool_calls : int; context_end : int;
   tokens_in : int; tokens_out : int; tokens_cache_read : int; tokens_cache_write : int;
   model : string;
   tool_s : float;   (* union of the paired tool spans (measure.1) *)
@@ -175,9 +177,14 @@ let real_model m = m <> "" && m.[0] <> '<'   (* "<synthetic>" carries no spend *
 let cost tx =
   let sum f = List.fold_left (fun acc m -> acc + f m.usage) 0 tx.msgs in
   let last = List.find_opt (fun (m : msg) -> real_model m.model) (List.rev tx.msgs) in
-  let wall = match seconds tx.first_ts, seconds tx.last_ts with
-    | Some a, Some b -> Float.round ((b -. a) *. 1000.) /. 1000. | _ -> 0. in
-  { wall_s = wall; tool_calls = List.length tx.tool_use_ids;
+  let wall, active = match seconds tx.first_ts, seconds tx.last_ts with
+    | Some a, Some b ->
+        (Float.round ((b -. a) *. 1000.) /. 1000.,
+         if b > a then Tx.active_seconds ~tool_spans:tx.tool_spans tx.stamps else 0.)
+    | _ -> (0., 0.) in
+  { wall_s = wall;
+    active_s = active;
+    tool_calls = List.length tx.tool_use_ids;
     context_end = (match last with
         | Some m -> m.usage.input + m.usage.cache_read + m.usage.cache_write + m.usage.output
         | None -> 0);
@@ -454,7 +461,7 @@ let assign s windows =
     first_pass next_los
 
 let author_cost ?(tool_errors = 0) msgs tool_calls =
-  let tx = { session = ""; agent = ""; first_prompt = ""; first_ts = ""; last_ts = ""; msgs;
+  let tx = { session = ""; agent = ""; first_prompt = ""; first_ts = ""; last_ts = ""; stamps = []; msgs;
              tool_use_ids = List.init tool_calls string_of_int; tool_spans = [];
              tool_events = []; s_user_steps = []; tool_errors; skipped_lines = 0; bad_usage = 0 } in
   cost tx

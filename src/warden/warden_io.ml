@@ -561,7 +561,7 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
             let tx = Pi_tx.parse text in
             (Pi_tx.cost tx, tx.tool_events, "pi:" ^ sf.sf_sid)
         | _ ->
-            ({ Tx.wall_s = 0.; tool_calls = 0; context_end = 0; tokens_in = 0;
+            ({ Tx.wall_s = 0.; active_s = 0.; tool_calls = 0; context_end = 0; tokens_in = 0;
                tokens_out = 0; tokens_cache_read = 0; tokens_cache_write = 0;
                model = "unknown"; tool_s = 0.; tool_errors = 0; turns = 0 }, [], sf.sf_sid) in
       let tr = {

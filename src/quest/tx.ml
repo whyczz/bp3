@@ -6,7 +6,7 @@
 type usage = { input : int; output : int; cache_read : int; cache_write : int }
 
 type cost = {
-  wall_s : float; tool_calls : int; context_end : int;
+  wall_s : float; active_s : float; tool_calls : int; context_end : int;
   tokens_in : int; tokens_out : int; tokens_cache_read : int; tokens_cache_write : int;
   model : string;
   tool_s : float;   (* union of paired tool spans *)
@@ -145,6 +145,29 @@ let inter xs ys =
     (merge xs)
 
 let ms v = Float.round (v *. 1000.) /. 1000.
+
+(* Active grading seconds: consecutive non-tool inter-event gaps strictly
+   greater than gap_cap_s (default 120s) are dropped as idle/sleep/API stalls,
+   while paired tool_spans clipped to [min_ts, max_ts] are unioned in full so
+   legitimate long tool runs (e.g. >120s make check-full) are never truncated. *)
+let default_grade_gap_cap_s = 120.
+
+let active_seconds ?(gap_cap_s = default_grade_gap_cap_s) ~tool_spans stamps =
+  match List.sort Float.compare stamps with
+  | [] | [ _ ] -> 0.
+  | lo :: _ as ts ->
+      let rec last_of x = function [] -> x | y :: rest -> last_of y rest in
+      let hi = last_of lo ts in
+      let rec collect_gaps acc = function
+        | a :: (b :: _ as rest) ->
+            let acc = if b > a && b -. a <= gap_cap_s then (a, b) :: acc else acc in
+            collect_gaps acc rest
+        | _ -> acc in
+      let clipped_tools =
+        List.filter_map (fun (a, b) ->
+            let c = Float.max lo a and d = Float.min hi b in
+            if d > c then Some (c, d) else None) tool_spans in
+      ms (measure (collect_gaps clipped_tools ts))
 
 (* Each paired call's span; a call with no result counts nothing, so
    tool time is a lower bound. *)

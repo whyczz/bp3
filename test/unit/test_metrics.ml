@@ -22,7 +22,7 @@ let case_registry_names_each_metric_once_with_a_known_owner _ =
   List.iter (fun (r : Metrics.row) ->
       assert_bool (r.name ^ " has an unknown owner") (List.memq r.owner Metrics.collectors)) Metrics.registry;
   List.iter (fun m -> assert_bool m (Metrics.find m <> None))
-    [ "grade.wall_s"; "grade.tool_calls"; "grade.context_end"; "grade.tokens_cache_read";
+    [ "grade.wall_s"; "grade.active_s"; "grade.tool_calls"; "grade.context_end"; "grade.tokens_cache_read";
       "author.tool_calls"; "author.tokens_cache_write"; "cycle.todo_s"; "cycle.handed_off_s" ]
 
 let case_validate_refuses_each_bad_sample_with_its_code _ =
@@ -53,7 +53,7 @@ let gen_sample =
   let open QCheck2.Gen in
   let id = string_size ~gen:(oneof [ char_range 'a' 'z'; char_range '0' '9' ]) (int_range 1 8) in
   map (fun (m, n, c, r, v) -> sample ~metric:m ~node:("node-" ^ n) ~cycle:c ~run:("claude:" ^ r) ~value:v ())
-    (tup5 (oneof_list [ "grade.wall_s"; "grade.tool_calls"; "grade.tokens_out" ]) id (int_range 1 5) id
+    (tup5 (oneof_list [ "grade.wall_s"; "grade.active_s"; "grade.tool_calls"; "grade.tokens_out" ]) id (int_range 1 5) id
        (map float_of_int (int_range 0 1_000_000)))
 
 let law_appending_any_batch_twice_writes_it_once =
@@ -715,8 +715,9 @@ let mk_agy_grader ~conv_id ~prompt ~first_ts ~last_ts ?(tokens_in = 100) ?(token
       [ { Tx.te_name = "read_file"; te_cmd_head = ""; te_error = true;
           te_start = fst tool_span; te_end = snd tool_span; te_step = 2; te_turn = 1 } ]
     else [] in
+  let stamps = List.filter_map Tx.seconds [ first_ts; last_ts ] in
   let tx : Agy_tx.tx = {
-    conv_id; first_prompt = prompt; first_ts; last_ts;
+    conv_id; first_prompt = prompt; first_ts; last_ts; stamps;
     msgs = [ msg ]; calls; results;
     tool_spans = [ tool_span ]; tool_events; s_user_steps = []; marks = [];
     bad_at = []; skipped_lines = 0; bad_usage;
@@ -754,9 +755,9 @@ let case_extract_grade_role_and_claimants_by_role _ =
     (List.map (fun (r, gs) -> (r, List.length gs)) by_role2)
 
 let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
-  let mk_vr ~role ~run ~at_ts ~model ~wall_s ~tool_s ~ctx ~tin ~tout ~cr ~cw ~calls ~errs ~turns : Metrics_io.verified_role =
+  let mk_vr ~role ~run ~at_ts ~model ~wall_s ~active_s ~tool_s ~ctx ~tin ~tout ~cr ~cw ~calls ~errs ~turns : Metrics_io.verified_role =
     let cost : Tx.cost = {
-      wall_s; tool_calls = calls; context_end = ctx;
+      wall_s; active_s; tool_calls = calls; context_end = ctx;
       tokens_in = tin; tokens_out = tout; tokens_cache_read = cr; tokens_cache_write = cw;
       model; tool_s; tool_errors = errs; turns;
     } in
@@ -767,17 +768,18 @@ let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
     { vr_role = role; vr_cost = cost; vr_run = run; vr_at = at_ts; vr_prompt = "";
       vr_trace = tr; vr_kind = `Self_checked; vr_skipped_lines = 0 } in
   let v_craft = mk_vr ~role:"craft" ~run:"agy:craft" ~at_ts:(at "10:02:00") ~model:"gemini-4-pro"
-                  ~wall_s:40. ~tool_s:12. ~ctx:8000 ~tin:200 ~tout:50 ~cr:30 ~cw:10 ~calls:3 ~errs:1 ~turns:2 in
+                  ~wall_s:40. ~active_s:35. ~tool_s:12. ~ctx:8000 ~tin:200 ~tout:50 ~cr:30 ~cw:10 ~calls:3 ~errs:1 ~turns:2 in
   let v_corr = mk_vr ~role:"correctness" ~run:"agy:corr" ~at_ts:(at "10:03:00") ~model:"gemini-4-flash"
-                 ~wall_s:90. ~tool_s:25. ~ctx:5000 ~tin:300 ~tout:40 ~cr:20 ~cw:5 ~calls:4 ~errs:0 ~turns:3 in
+                 ~wall_s:90. ~active_s:80. ~tool_s:25. ~ctx:5000 ~tin:300 ~tout:40 ~cr:20 ~cw:5 ~calls:4 ~errs:0 ~turns:3 in
   let v_rc = mk_vr ~role:"red-chair" ~run:"agy:rc" ~at_ts:(at "10:02:30") ~model:"gemini-4-pro"
-               ~wall_s:55. ~tool_s:18. ~ctx:12000 ~tin:250 ~tout:60 ~cr:40 ~cw:15 ~calls:2 ~errs:2 ~turns:4 in
+               ~wall_s:55. ~active_s:50. ~tool_s:18. ~ctx:12000 ~tin:250 ~tout:60 ~cr:40 ~cw:15 ~calls:2 ~errs:2 ~turns:4 in
   (* correctness is chosen as primary even when listed second *)
   let (cost, run, latest_at) = Metrics_io.aggregate_role_costs v_craft [ v_corr; v_rc ] in
   assert_equal "agy:corr" run;
   assert_equal "gemini-4-flash" cost.model;
   assert_equal (at "10:03:00") latest_at;
   assert_equal 90. cost.wall_s;
+  assert_equal 80. cost.active_s;
   assert_equal 25. cost.tool_s;
   assert_equal 12000 cost.context_end;
   assert_equal 750 cost.tokens_in;
@@ -792,6 +794,7 @@ let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
   assert_equal "agy:craft" run2;
   assert_equal "gemini-4-pro" cost2.model;
   assert_equal 55. cost2.wall_s;
+  assert_equal 50. cost2.active_s;
   assert_equal 12000 cost2.context_end
 
 let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
@@ -852,6 +855,319 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 1 t_mix.brief_verbatim;
   assert_equal 1 t_mix.brief_edited
 
+(* ---------- grade.active_s (2026-11-29-grade-active-seconds metrics.1) ---------- *)
+
+let iso_offset base_s off =
+  let t = base_s +. off in
+  let whole = floor t in
+  let frac_ms = int_of_float (Float.round ((t -. whole) *. 1000.)) in
+  let g = Unix.gmtime whole in
+  if frac_ms = 0 then
+    Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
+      (g.tm_year + 1900) (g.tm_mon + 1) g.tm_mday g.tm_hour g.tm_min g.tm_sec
+  else
+    Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+      (g.tm_year + 1900) (g.tm_mon + 1) g.tm_mday g.tm_hour g.tm_min g.tm_sec frac_ms
+
+let case_active_seconds_drops_idle_gaps_and_preserves_long_tool_spans _ =
+  let f = string_of_float in
+  (* Spec trace 1: 144s work + 2048s idle gap + 38s work -> 182.0s *)
+  assert_equal ~msg:"stalled grade" ~printer:f 182.
+    (Tx.active_seconds ~gap_cap_s:120.
+       ~tool_spans:[ (30., 130.); (2192., 2215.) ]
+       [ 0.; 30.; 80.; 144.; 2192.; 2230. ]);
+  (* Spec trace 2: single 180s paired tool_span (> 120s cap) preserved in full *)
+  assert_equal ~msg:"long tool span" ~printer:f 200.
+    (Tx.active_seconds ~gap_cap_s:120.
+       ~tool_spans:[ (10., 190.) ]
+       [ 0.; 10.; 190.; 200. ]);
+  (* Exact 120s gap boundary is kept; 120.001s is dropped *)
+  assert_equal ~msg:"exact cap kept" ~printer:f 120.
+    (Tx.active_seconds ~tool_spans:[] [ 10.; 130. ]);
+  assert_equal ~msg:"over cap dropped" ~printer:f 0.
+    (Tx.active_seconds ~tool_spans:[] [ 10.; 130.001 ]);
+  (* Empty, single, and identical timestamps return 0.0 *)
+  assert_equal ~msg:"empty" ~printer:f 0. (Tx.active_seconds ~tool_spans:[] []);
+  assert_equal ~msg:"single" ~printer:f 0. (Tx.active_seconds ~tool_spans:[ (10., 20.) ] [ 10. ]);
+  assert_equal ~msg:"same ts" ~printer:f 0. (Tx.active_seconds ~tool_spans:[] [ 10.; 10. ]);
+  (* Tool span outside [min_ts, max_ts] is clipped to [min_ts, max_ts] *)
+  assert_equal ~msg:"clipped tool" ~printer:f 50.
+    (Tx.active_seconds ~tool_spans:[ (0., 300.) ] [ 100.; 150. ])
+
+let case_grade_active_s_across_claude_pi_and_agy_stalled_and_steady _ =
+  let base = Option.get (Tx.seconds "2026-11-29T02:03:20Z") in
+  let ts off = iso_offset base off in
+  let f = string_of_float in
+  (* --- Claude: stalled (144s + 2048s gap + 38s), long 180s tool, steady --- *)
+  let claude_stalled = Gen.text [
+      user ~ts:(ts 0.) "Grade nd at abc1234.";
+      assistant ~ts:(ts 30.) ~id:"m1" ~tools:[ "t1" ] (10, 20, 0, 0);
+      tool_result ~ts:(ts 130.) "t1" "ok";
+      assistant ~ts:(ts 144.) ~id:"m2" ~tools:[] (10, 20, 0, 0);
+      (* +2048s laptop sleep / API stall *)
+      assistant ~ts:(ts 2192.) ~id:"m3" ~tools:[ "t2" ] (10, 20, 0, 0);
+      tool_result ~ts:(ts 2215.) "t2" "ok";
+      assistant ~ts:(ts 2230.) ~id:"m4" ~tools:[] (10, 20, 0, 0);
+    ] in
+  let c_cl = Claude_tx.cost (Claude_tx.parse claude_stalled) in
+  assert_equal ~msg:"claude stalled wall_s" ~printer:f 2230. c_cl.wall_s;
+  assert_equal ~msg:"claude stalled tool_s" ~printer:f 123. c_cl.tool_s;
+  assert_equal ~msg:"claude stalled active_s" ~printer:f 182. c_cl.active_s;
+  (* Claude agrees continues comparing wall_s against duration_ms *)
+  assert_bool "claude agrees uses wall_s"
+    (Claude_tx.agrees c_cl { Claude_tx.r_at = ts 2230.; r_tool_uses = 2; r_duration_ms = 2230000; r_subagent_tokens = 30 });
+  let claude_long_tool = Gen.text [
+      user ~ts:(ts 0.) "Grade nd at abc1234.";
+      assistant ~ts:(ts 10.) ~id:"m1" ~tools:[ "t1" ] (10, 20, 0, 0);
+      tool_result ~ts:(ts 190.) "t1" "ok";
+      assistant ~ts:(ts 200.) ~id:"m2" ~tools:[] (10, 20, 0, 0);
+    ] in
+  let c_cl_lt = Claude_tx.cost (Claude_tx.parse claude_long_tool) in
+  assert_equal ~msg:"claude long tool wall_s" ~printer:f 200. c_cl_lt.wall_s;
+  assert_equal ~msg:"claude long tool tool_s" ~printer:f 180. c_cl_lt.tool_s;
+  assert_equal ~msg:"claude long tool active_s" ~printer:f 200. c_cl_lt.active_s;
+  let claude_steady = Gen.text [
+      user ~ts:(ts 0.) "Grade nd at abc1234.";
+      assistant ~ts:(ts 60.) ~id:"m1" ~tools:[] (10, 20, 0, 0);
+      assistant ~ts:(ts 150.) ~id:"m2" ~tools:[] (10, 20, 0, 0);
+    ] in
+  let c_cl_st = Claude_tx.cost (Claude_tx.parse claude_steady) in
+  assert_equal ~msg:"claude steady active_s = wall_s" ~printer:f 150. c_cl_st.active_s;
+  assert_equal ~msg:"claude author_cost active_s = 0" ~printer:f 0. (Claude_tx.author_cost [] 0).active_s;
+  (* --- Pi: stalled with pre-user session + system lines, long 180s tool, steady --- *)
+  let pi_u = `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0);
+                      ("cacheWrite", `Int 0); ("totalTokens", `Int 15) ] in
+  let pi_msg ~id ~ts_s m = jline [ ("type", `String "message"); ("id", `String id);
+                                   ("timestamp", `String ts_s); ("message", `Assoc m) ] in
+  let pi_ast ~id ~ts_s ?(calls = []) () =
+    pi_msg ~id ~ts_s [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                       ("content", `List (List.map (fun cid ->
+                           `Assoc [ ("type", `String "toolCall"); ("id", `String cid);
+                                    ("name", `String "bash"); ("arguments", `Assoc []) ]) calls));
+                       ("usage", pi_u) ] in
+  let pi_res ~id ~ts_s cid =
+    pi_msg ~id ~ts_s [ ("role", `String "toolResult"); ("toolCallId", `String cid);
+                       ("toolName", `String "bash"); ("content", `List []); ("isError", `Bool false) ] in
+  let pi_hdr = jline [ ("type", `String "session"); ("version", `Int 3); ("id", `String "p1");
+                       ("timestamp", `String (ts (-10.))); ("cwd", `String "/r") ] in
+  let pi_sys = pi_msg ~id:"sys" ~ts_s:(ts (-1.)) [ ("role", `String "system"); ("content", `String "") ] in
+  let pi_usr = pi_msg ~id:"u1" ~ts_s:(ts 0.) [ ("role", `String "user"); ("content", `String "Grade nd at abc1234.") ] in
+  let pi_stalled = Pi_tx.parse (Gen.text [
+      pi_hdr; pi_sys; pi_usr;
+      pi_ast ~id:"a1" ~ts_s:(ts 30.) ~calls:[ "t1" ] ();
+      pi_res ~id:"r1" ~ts_s:(ts 130.) "t1";
+      pi_ast ~id:"a2" ~ts_s:(ts 144.) ();
+      pi_ast ~id:"a3" ~ts_s:(ts 2192.) ~calls:[ "t2" ] ();
+      pi_res ~id:"r2" ~ts_s:(ts 2215.) "t2";
+      pi_ast ~id:"a4" ~ts_s:(ts 2230.) ();
+    ]) in
+  assert_bool "pi stalled self_checks" (Pi_tx.self_checks pi_stalled);
+  let c_pi = Pi_tx.cost pi_stalled in
+  assert_equal ~msg:"pi stalled wall_s" ~printer:f 2230. c_pi.wall_s;
+  assert_equal ~msg:"pi stalled tool_s" ~printer:f 123. c_pi.tool_s;
+  assert_equal ~msg:"pi stalled active_s" ~printer:f 182. c_pi.active_s;
+  let pi_long_tool = Pi_tx.parse (Gen.text [
+      pi_hdr; pi_sys; pi_usr;
+      pi_ast ~id:"a1" ~ts_s:(ts 10.) ~calls:[ "t1" ] ();
+      pi_res ~id:"r1" ~ts_s:(ts 190.) "t1";
+      pi_ast ~id:"a2" ~ts_s:(ts 200.) ();
+    ]) in
+  let c_pi_lt = Pi_tx.cost pi_long_tool in
+  assert_equal ~msg:"pi long tool wall_s" ~printer:f 200. c_pi_lt.wall_s;
+  assert_equal ~msg:"pi long tool tool_s" ~printer:f 180. c_pi_lt.tool_s;
+  assert_equal ~msg:"pi long tool active_s" ~printer:f 200. c_pi_lt.active_s;
+  let pi_steady = Pi_tx.parse (Gen.text [
+      pi_hdr; pi_sys; pi_usr;
+      pi_ast ~id:"a1" ~ts_s:(ts 40.) ();
+      pi_ast ~id:"a2" ~ts_s:(ts 90.) ();
+    ]) in
+  let c_pi_st = Pi_tx.cost pi_steady in
+  assert_equal ~msg:"pi steady wall_s = active_s (pre-user system excluded)" ~printer:f 90. c_pi_st.wall_s;
+  assert_equal ~msg:"pi steady active_s" ~printer:f 90. c_pi_st.active_s;
+  (* --- Agy: stalled, long 180s tool, steady --- *)
+  let agy_sys ts_s = jline [ ("step_index", `Int 0); ("type", `String "SYSTEM_MESSAGE");
+                             ("created_at", `String ts_s); ("content", `String "Grade nd at abc1234.") ] in
+  let agy_pl step ts_s calls =
+    let tcs = List.map (fun nm -> `Assoc [ ("name", `String nm); ("args", `Assoc []) ]) calls in
+    jline [ ("step_index", `Int step); ("type", `String "PLANNER_RESPONSE"); ("created_at", `String ts_s);
+            ("model", `String "gemini-4-flash"); ("input_tokens", `Int 100); ("output_tokens", `Int 20);
+            ("cache_read_tokens", `Int 10); ("tool_calls", `List tcs) ] in
+  let agy_gen step ts_s =
+    jline [ ("step_index", `Int step); ("type", `String "GENERIC"); ("status", `String "DONE");
+            ("created_at", `String ts_s); ("content", `String "ok") ] in
+  let agy_stalled = Agy_tx.parse ~conv_id:"a-stall" (Gen.text [
+      agy_sys (ts 0.);
+      agy_pl 1 (ts 30.) [ "run_command" ];
+      agy_gen 2 (ts 130.);
+      agy_pl 3 (ts 144.) [];
+      agy_pl 4 (ts 2192.) [ "run_command" ];
+      agy_gen 5 (ts 2215.);
+      agy_pl 6 (ts 2230.) [];
+    ]) in
+  assert_bool "agy stalled self_checks" (Agy_tx.self_checks agy_stalled);
+  let c_ag = Agy_tx.cost agy_stalled in
+  assert_equal ~msg:"agy stalled wall_s" ~printer:f 2230. c_ag.wall_s;
+  assert_equal ~msg:"agy stalled tool_s" ~printer:f 123. c_ag.tool_s;
+  assert_equal ~msg:"agy stalled active_s" ~printer:f 182. c_ag.active_s;
+  let agy_long_tool = Agy_tx.parse ~conv_id:"a-lt" (Gen.text [
+      agy_sys (ts 0.);
+      agy_pl 1 (ts 10.) [ "run_command" ];
+      agy_gen 2 (ts 190.);
+      agy_pl 3 (ts 200.) [];
+    ]) in
+  let c_ag_lt = Agy_tx.cost agy_long_tool in
+  assert_equal ~msg:"agy long tool active_s" ~printer:f 200. c_ag_lt.active_s;
+  assert_equal ~msg:"agy long tool tool_s" ~printer:f 180. c_ag_lt.tool_s;
+  let agy_steady = Agy_tx.parse ~conv_id:"a-steady" (Gen.text [
+      agy_sys (ts 0.);
+      agy_pl 1 (ts 50.) [];
+      agy_pl 2 (ts 100.) [];
+    ]) in
+  assert_equal ~msg:"agy steady active_s" ~printer:f 100. (Agy_tx.cost agy_steady).active_s;
+  assert_equal ~msg:"agy author_cost active_s = 0" ~printer:f 0. (Agy_tx.author_cost [] 0 0).active_s;
+  (* Corrupt final timestamp -> wall_s = 0 and active_s = 0 across all three parsers *)
+  let cl_corrupt = Claude_tx.cost (Claude_tx.parse (Gen.text [
+      user ~ts:(ts 0.) "Grade nd at abc1234.";
+      assistant ~ts:(ts 40.) ~id:"m1" ~tools:[] (1, 1, 0, 0);
+      assistant ~ts:"not-a-timestamp" ~id:"m2" ~tools:[] (1, 1, 0, 0);
+    ])) in
+  assert_equal ~msg:"claude corrupt last_ts active_s = 0" ~printer:f 0. cl_corrupt.active_s;
+  let pi_corrupt = Pi_tx.cost (Pi_tx.parse (Gen.text [
+      pi_hdr; pi_usr; pi_ast ~id:"a1" ~ts_s:(ts 40.) (); pi_ast ~id:"a2" ~ts_s:"not-a-timestamp" ();
+    ])) in
+  assert_equal ~msg:"pi corrupt last_ts active_s = 0" ~printer:f 0. pi_corrupt.active_s;
+  let ag_corrupt = Agy_tx.cost (Agy_tx.parse ~conv_id:"a-bad" (Gen.text [
+      agy_sys (ts 0.); agy_pl 1 (ts 40.) []; agy_pl 2 "not-a-timestamp" [];
+    ])) in
+  assert_equal ~msg:"agy corrupt last_ts active_s = 0" ~printer:f 0. ag_corrupt.active_s
+
+let case_rollup_reports_grade_active_s_stats _ =
+  let s m v c = sample ~metric:m ~value:v ~cycle:c () in
+  let samples = [
+    s "grade.wall_s" 2230. 1; s "grade.active_s" 182. 1;
+    s "grade.wall_s" 100. 2; s "grade.active_s" 100. 2;
+    s "grade.wall_s" 300. 3; s "grade.active_s" 240. 3;
+  ] in
+  let j = Metrics.rollup_json (Metrics.rollup ~edges:(Metrics.edges_of_text rules4) samples) in
+  let open Yojson.Safe.Util in
+  let ga k = to_int (member k (member "grade_active_s" j)) in
+  assert_equal ~printer:(fun (a, b, c, d) -> Printf.sprintf "%d %d %d %d" a b c d)
+    (182, 100, 240, 522) (ga "median", ga "min", ga "max", ga "sum");
+  let legacy_j = Metrics.rollup_json (Metrics.rollup ~edges:[] [ s "grade.wall_s" 100. 1 ]) in
+  assert_equal `Null (member "grade_active_s" legacy_j)
+
+(* Law: across 300 random transcripts with mixed short/stall gaps and paired
+   tool calls (including >120s tools), 0 <= tool_s <= active_s <= wall_s
+   holds across Tx.active_seconds, Claude_tx, Pi_tx, and Agy_tx. *)
+let law_grade_active_seconds_bounds_and_tool_preservation =
+  let open QCheck2.Gen in
+  let gen_step = pair (oneof [ int_range 0 120; int_range 121 600 ]) bool in
+  let gen = list_size (int_range 1 12) gen_step in
+  QCheck2.Test.make ~count:300 ~name:"law_grade_active_seconds_bounds_and_tool_preservation" gen
+    (fun steps ->
+      let base = Option.get (Tx.seconds "2026-11-29T00:00:00Z") in
+      let ts off = iso_offset base off in
+      let _, timed =
+        List.fold_left (fun (cur, acc) (dt, is_tool) ->
+            let next = cur +. float_of_int dt in
+            (next, (cur, next, is_tool) :: acc)) (0., []) steps in
+      let segs = List.rev timed in
+      let stamps = 0. :: List.map (fun (_, b, _) -> b) segs in
+      let tool_spans = List.filter_map (fun (a, b, is_t) -> if is_t && b > a then Some (a, b) else None) segs in
+      let last_off = List.fold_left (fun _ (_, b, _) -> b) 0. segs in
+      let direct_active = Tx.active_seconds ~tool_spans stamps in
+      let direct_tool = Tx.ms (Tx.measure tool_spans) in
+      let direct_wall = Tx.ms last_off in
+      let cl_lines =
+        user ~ts:(ts 0.) "Grade nd at abc1234."
+        :: List.concat_map (fun (idx, (a, b, is_t)) ->
+            let mid = Printf.sprintf "m%d" idx in
+            if is_t then
+              let tid = Printf.sprintf "t%d" idx in
+              [ assistant ~ts:(ts a) ~id:mid ~tools:[ tid ] (1, 1, 0, 0);
+                tool_result ~ts:(ts b) tid "ok" ]
+            else
+              [ assistant ~ts:(ts b) ~id:mid ~tools:[] (1, 1, 0, 0) ])
+          (List.mapi (fun i x -> (i, x)) segs) in
+      let c_cl = Claude_tx.cost (Claude_tx.parse (Gen.text cl_lines)) in
+      let ag_lines =
+        jline [ ("step_index", `Int 0); ("type", `String "SYSTEM_MESSAGE");
+                ("created_at", `String (ts 0.)); ("content", `String "Grade nd at abc1234.") ]
+        :: List.concat_map (fun (idx, (a, b, is_t)) ->
+            let s1 = idx * 2 + 1 and s2 = idx * 2 + 2 in
+            let mk_pl step t calls =
+              jline [ ("step_index", `Int step); ("type", `String "PLANNER_RESPONSE"); ("created_at", `String t);
+                      ("model", `String "gemini-4-flash"); ("input_tokens", `Int 1); ("output_tokens", `Int 1);
+                      ("cache_read_tokens", `Int 0); ("tool_calls", `List calls) ] in
+            if is_t then
+              [ mk_pl s1 (ts a) [ `Assoc [ ("name", `String "run_command"); ("args", `Assoc []) ] ];
+                jline [ ("step_index", `Int s2); ("type", `String "GENERIC"); ("status", `String "DONE");
+                        ("created_at", `String (ts b)); ("content", `String "ok") ] ]
+            else
+              [ mk_pl s1 (ts b) [] ])
+          (List.mapi (fun i x -> (i, x)) segs) in
+      let c_ag = Agy_tx.cost (Agy_tx.parse ~conv_id:"law" (Gen.text ag_lines)) in
+      let pi_u = `Assoc [ ("input", `Int 1); ("output", `Int 1); ("cacheRead", `Int 0);
+                          ("cacheWrite", `Int 0); ("totalTokens", `Int 2) ] in
+      let pi_lines =
+        jline [ ("type", `String "session"); ("version", `Int 3); ("id", `String "p");
+                ("timestamp", `String (ts (-5.))); ("cwd", `String "/r") ]
+        :: jline [ ("type", `String "message"); ("id", `String "u0"); ("timestamp", `String (ts 0.));
+                   ("message", `Assoc [ ("role", `String "user"); ("content", `String "Grade nd at abc1234.") ]) ]
+        :: List.concat_map (fun (idx, (a, b, is_t)) ->
+            let mk_ast id t calls =
+              jline [ ("type", `String "message"); ("id", `String id); ("timestamp", `String t);
+                      ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                           ("content", `List calls); ("usage", pi_u) ]) ] in
+            if is_t then
+              let cid = Printf.sprintf "c%d" idx in
+              [ mk_ast (Printf.sprintf "a%d" idx) (ts a)
+                  [ `Assoc [ ("type", `String "toolCall"); ("id", `String cid);
+                             ("name", `String "bash"); ("arguments", `Assoc []) ] ];
+                jline [ ("type", `String "message"); ("id", `String (Printf.sprintf "r%d" idx));
+                        ("timestamp", `String (ts b));
+                        ("message", `Assoc [ ("role", `String "toolResult"); ("toolCallId", `String cid);
+                                             ("toolName", `String "bash"); ("content", `List []);
+                                             ("isError", `Bool false) ]) ] ]
+            else
+              [ mk_ast (Printf.sprintf "a%d" idx) (ts b) [] ])
+          (List.mapi (fun i x -> (i, x)) segs) in
+      let c_pi = Pi_tx.cost (Pi_tx.parse (Gen.text pi_lines)) in
+      let ordered t a w = 0. <= t && t <= a +. 1e-6 && a <= w +. 1e-6 in
+      ordered direct_tool direct_active direct_wall
+      && ordered c_cl.tool_s c_cl.active_s c_cl.wall_s
+      && ordered c_ag.tool_s c_ag.active_s c_ag.wall_s
+      && ordered c_pi.tool_s c_pi.active_s c_pi.wall_s)
+
+(* Law: overlapping parallel tool calls (including >120s spans) plus unpaired
+   tool_use before a stall still satisfy 0 <= tool_s <= active_s <= wall_s
+   and never drop paired tool time. *)
+let law_grade_active_seconds_parallel_overlap_and_unpaired_tools =
+  let open QCheck2.Gen in
+  let gen_tool = pair (int_range 0 400) (oneof [ int_range 1 120; int_range 121 300 ]) in
+  let gen = triple (list_size (int_range 1 6) gen_tool) (int_range 0 400) (int_range 200 1000) in
+  QCheck2.Test.make ~count:300 ~name:"law_grade_active_seconds_parallel_overlap_and_unpaired_tools" gen
+    (fun (tools, unpaired_at, stall_gap) ->
+      let base = Option.get (Tx.seconds "2026-11-29T00:00:00Z") in
+      let ts off = iso_offset base (float_of_int off) in
+      let max_end =
+        List.fold_left (fun acc (s, d) -> max acc (s + d)) unpaired_at tools in
+      let post_stall = max_end + stall_gap in
+      let events =
+        [ (0, user ~ts:(ts 0) "Grade nd at abc1234.") ]
+        @ List.concat_map (fun (idx, (s, d)) ->
+            let tid = Printf.sprintf "pt%d" idx in
+            [ (s, assistant ~ts:(ts s) ~id:(Printf.sprintf "pm%d" idx) ~tools:[ tid ] (1, 1, 0, 0));
+              (s + d, tool_result ~ts:(ts (s + d)) tid "ok") ])
+          (List.mapi (fun i x -> (i, x)) tools)
+        @ [ (unpaired_at, assistant ~ts:(ts unpaired_at) ~id:"mu" ~tools:[ "unpaired" ] (1, 1, 0, 0));
+            (post_stall, assistant ~ts:(ts post_stall) ~id:"m_after" ~tools:[] (1, 1, 0, 0));
+            (post_stall + 20, assistant ~ts:(ts (post_stall + 20)) ~id:"m_end" ~tools:[] (1, 1, 0, 0)) ]
+        |> List.stable_sort (fun (a, _) (b, _) -> Int.compare a b)
+        |> List.map snd in
+      let c = Claude_tx.cost (Claude_tx.parse (Gen.text events)) in
+      0. <= c.tool_s && c.tool_s <= c.active_s +. 1e-6 && c.active_s <= c.wall_s +. 1e-6)
+
 let () =
   run_test_tt_main
     ("metrics" >::: [
@@ -894,5 +1210,10 @@ let () =
        "case_extract_grade_role_and_claimants_by_role" >:: case_extract_grade_role_and_claimants_by_role;
        "case_aggregate_role_costs_sums_spend_and_maxes_concurrency" >:: case_aggregate_role_costs_sums_spend_and_maxes_concurrency;
        "case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch" >:: case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch;
+       "case_active_seconds_drops_idle_gaps_and_preserves_long_tool_spans" >:: case_active_seconds_drops_idle_gaps_and_preserves_long_tool_spans;
+       "case_grade_active_s_across_claude_pi_and_agy_stalled_and_steady" >:: case_grade_active_s_across_claude_pi_and_agy_stalled_and_steady;
+       "case_rollup_reports_grade_active_s_stats" >:: case_rollup_reports_grade_active_s_stats;
        QCheck_ounit.to_ounit2_test law_author_times_are_ordered;
+       QCheck_ounit.to_ounit2_test law_grade_active_seconds_bounds_and_tool_preservation;
+       QCheck_ounit.to_ounit2_test law_grade_active_seconds_parallel_overlap_and_unpaired_tools;
      ] @ pending_tests)

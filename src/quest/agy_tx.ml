@@ -24,6 +24,7 @@ type tx = {
   first_prompt : string;
   first_ts : string;
   last_ts : string;
+  stamps : float list;
   msgs : msg list;
   calls : call list;
   results : (int * string * bool) list; (* step_index, content, is_error *)
@@ -103,7 +104,7 @@ let parse ?(conv_id = "") ?full_text text =
     match full_text with
     | None -> [||]
     | Some ft -> Array.of_list (String.split_on_char '\n' ft)) in
-  let first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
+  let first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" and stamps = ref [] in
   let msgs = ref [] and calls = ref [] and results = ref [] in
   let tool_spans = ref [] and tool_events = ref [] and user_steps = ref [] and marks = ref [] in
   let bad_at = ref [] and skipped = ref 0 and bad_usage = ref 0 in
@@ -134,7 +135,8 @@ let parse ?(conv_id = "") ?full_text text =
             let step = Option.value (int_of "step_index" j) ~default:idx in
             if ts <> "" then begin
               if !first_ts = "" then first_ts := ts;
-              last_ts := ts
+              last_ts := ts;
+              (match Tx.seconds ts with Some at -> stamps := at :: !stamps | None -> ())
             end;
             (match str "type" j with
              | "USER_INPUT" ->
@@ -194,7 +196,7 @@ let parse ?(conv_id = "") ?full_text text =
         | _ -> incr skipped)
     lines;
   { conv_id;
-    first_prompt = !first_prompt; first_ts = !first_ts; last_ts = !last_ts;
+    first_prompt = !first_prompt; first_ts = !first_ts; last_ts = !last_ts; stamps = List.rev !stamps;
     msgs = List.rev !msgs; calls = List.rev !calls; results = List.rev !results;
     tool_spans = List.rev !tool_spans; tool_events = List.rev !tool_events;
     s_user_steps = List.rev !user_steps;
@@ -206,10 +208,14 @@ let self_checks tx = tx.bad_usage = 0 && tx.msgs <> []
 let cost tx =
   let sum f = List.fold_left (fun acc m -> acc + f m.m_usage) 0 tx.msgs in
   let last = match List.rev tx.msgs with m :: _ -> Some m | [] -> None in
-  let wall = match Tx.seconds tx.first_ts, Tx.seconds tx.last_ts with
-    | Some a, Some b -> Float.round ((b -. a) *. 1000.) /. 1000. | _ -> 0. in
+  let wall, active = match Tx.seconds tx.first_ts, Tx.seconds tx.last_ts with
+    | Some a, Some b ->
+        (Float.round ((b -. a) *. 1000.) /. 1000.,
+         if b > a then Tx.active_seconds ~tool_spans:tx.tool_spans tx.stamps else 0.)
+    | _ -> (0., 0.) in
   let tool_errors = List.length (List.filter (fun (e : Tx.tool_event) -> e.te_error) tx.tool_events) in
   { Tx.wall_s = wall;
+    active_s = active;
     tool_calls = List.length tx.calls;
     context_end = (match last with
         | Some m -> m.m_usage.input + m.m_usage.cache_read + m.m_usage.cache_write + m.m_usage.output
@@ -292,7 +298,7 @@ let assign tx windows =
 let author_cost msgs tool_calls tool_errors =
   let sum f = List.fold_left (fun acc m -> acc + f m.m_usage) 0 msgs in
   let last = match List.rev msgs with m :: _ -> Some m | [] -> None in
-  { Tx.wall_s = 0.; tool_calls;
+  { Tx.wall_s = 0.; active_s = 0.; tool_calls;
     context_end = (match last with
         | Some m -> m.m_usage.input + m.m_usage.cache_read + m.m_usage.cache_write + m.m_usage.output
         | None -> 0);

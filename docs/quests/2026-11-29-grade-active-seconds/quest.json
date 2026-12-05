@@ -7,7 +7,7 @@
   "bump": "minor",
   "home_repo": "bp3",
   "depends_on": [],
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-11-29",
   "chapters": {
     "shape": {

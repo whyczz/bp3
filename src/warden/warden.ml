@@ -229,7 +229,48 @@ let plug_missing_repo_config ev =
         evidence_ref = "repo:" ^ Layout.manifest_file;
         summary = Layout.manifest_file ^ " missing at repo root; run bp3 init-repo" } ]
 
-(* 2. cycle_outlier: max_cycle > 2 or any grade.wall_s > ev.ev_grade_wall_s (default 300s) *)
+(* 2. cycle_outlier: max_cycle > 2 or any cycle's grade time (preferring
+      grade.active_s per cycle, falling back to grade.wall_s) > ev.ev_grade_wall_s
+      (default 300s). *)
+type time_kind = Active | Wall | Mixed
+
+let time_label = function Active -> "active" | Wall -> "wall" | Mixed -> "mixed"
+
+let pick_cycle_time ~prefix ~cycle (samples : Metrics.sample list) =
+  let max_of metric =
+    List.fold_left (fun acc (s : Metrics.sample) ->
+        if s.cycle = cycle && s.metric = metric then
+          match acc with None -> Some s.value | Some v -> Some (Float.max v s.value)
+        else acc) None samples in
+  match max_of (prefix ^ ".active_s") with
+  | Some v -> Some (v, Active)
+  | None -> Option.map (fun v -> (v, Wall)) (max_of (prefix ^ ".wall_s"))
+
+let pick_node_time_sum ~prefix ~require_positive_active (samples : Metrics.sample list) =
+  let act_m = prefix ^ ".active_s" and wall_m = prefix ^ ".wall_s" in
+  let cycles =
+    samples
+    |> List.filter_map (fun (s : Metrics.sample) ->
+           if s.metric = act_m || s.metric = wall_m then Some s.cycle else None)
+    |> List.sort_uniq Int.compare in
+  let total, any_active, any_wall =
+    List.fold_left (fun (total, any_active, any_wall) c ->
+        let sum_cycle metric =
+          List.fold_left (fun acc (s : Metrics.sample) ->
+              if s.cycle = c && s.metric = metric then acc +. s.value else acc) 0. samples in
+        let has_act = List.exists (fun (s : Metrics.sample) -> s.cycle = c && s.metric = act_m) samples in
+        let act_v = if has_act then sum_cycle act_m else 0. in
+        let use_act = has_act && (not require_positive_active || act_v > 0.) in
+        if use_act then (total +. act_v, true, any_wall)
+        else (total +. sum_cycle wall_m, any_active, true))
+      (0., false, false) cycles in
+  let kind =
+    match any_active, any_wall with
+    | true, true -> Mixed
+    | true, false -> Active
+    | false, _ -> Wall in
+  (total, kind)
+
 let plug_cycle_outlier ev =
   let limit = ev.ev_grade_wall_s in
   List.concat_map (fun qe ->
@@ -239,16 +280,25 @@ let plug_cycle_outlier ev =
               if e.le_edge = "handoff" || e.le_edge = "grade" || e.le_edge = "land" then
                 max acc e.le_cycle
               else acc) 0 non_refused in
-          let slow_grade = List.fold_left (fun acc (s : Metrics.sample) ->
-              if s.metric = "grade.wall_s" then
-                match acc with
-                | None -> Some (s.cycle, s.value)
-                | Some (_, best) -> if s.value > best then Some (s.cycle, s.value) else acc
-              else acc) None ne.ne_samples in
-          let slow_over = match slow_grade with Some (c, v) when v > limit -> Some (c, v) | _ -> None in
+          let grade_cycles =
+            ne.ne_samples
+            |> List.filter_map (fun (s : Metrics.sample) ->
+                   if s.metric = "grade.active_s" || s.metric = "grade.wall_s" then Some s.cycle
+                   else None)
+            |> List.sort_uniq Int.compare in
+          let slow_grade =
+            List.fold_left (fun acc c ->
+                match pick_cycle_time ~prefix:"grade" ~cycle:c ne.ne_samples with
+                | None -> acc
+                | Some (v, kind) ->
+                    (match acc with
+                     | None -> Some (c, v, kind)
+                     | Some (_, best, _) -> if v > best then Some (c, v, kind) else acc))
+              None grade_cycles in
+          let slow_over = match slow_grade with Some (c, v, k) when v > limit -> Some (c, v, k) | _ -> None in
           if max_cycle > 2 then
             let extra = match slow_over with
-              | Some (_, v) -> Printf.sprintf " (max grade wall %.0fs)" v
+              | Some (_, v, kind) -> Printf.sprintf " (max grade %s %.0fs)" (time_label kind) v
               | None -> "" in
             Some { rule = "cycle_outlier"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = max_cycle;
@@ -257,13 +307,14 @@ let plug_cycle_outlier ev =
                    evidence_ref = Printf.sprintf "ledger:%s:c%d" ne.ne_node max_cycle;
                    summary = Printf.sprintf "node took %d cycles%s" max_cycle extra }
           else match slow_over with
-            | Some (c, v) ->
+            | Some (c, v, kind) ->
+                let lbl = time_label kind in
                 Some { rule = "cycle_outlier"; layer = Git; severity = Major;
                        quest = qe.qe_quest; node = ne.ne_node; cycle = c;
-                       observed = Printf.sprintf "%.0fs grade wall" v;
-                       threshold = Printf.sprintf "> %.0fs grade wall" limit;
+                       observed = Printf.sprintf "%.0fs grade %s" v lbl;
+                       threshold = Printf.sprintf "> %.0fs grade %s" limit lbl;
                        evidence_ref = Printf.sprintf "metrics:%s:c%d" ne.ne_node c;
-                       summary = Printf.sprintf "grade cycle %d took %.0fs (> %.0fs)" c v limit }
+                       summary = Printf.sprintf "grade cycle %d took %.0fs %s (> %.0fs)" c v lbl limit }
             | None -> None) qe.qe_nodes) ev.ev_quests
 
 (* 3. minor_only_bounce: needs_fix with [minor] and neither [critical] nor [major] *)
@@ -302,7 +353,8 @@ let plug_vacuous_test_bounce ev =
                 | None -> None
               else None) (grade_entries_with_cycle ne.ne_entries)) qe.qe_nodes) ev.ev_quests
 
-(* 5. grade_inversion: sum(grade.wall_s) > 180s && > 1.5x sum(author.wall_s),
+(* 5. grade_inversion: per-cycle sum(grade.active_s else grade.wall_s) > 180s &&
+      > 1.5x per-cycle sum(author.active_s when >0 else author.wall_s),
       or sum(grade.tokens_out) > 25k * n_roles && > n_roles * sum(author.tokens_out)
       when both > 0 (where n_roles is the configured parallel specialist role count
       for the node's lane, defaulting to 1 when quest.json spec is absent). *)
@@ -321,23 +373,24 @@ let node_role_count ~roles (qe : quest_evidence) node =
 let plug_grade_inversion ev =
   List.concat_map (fun qe ->
       List.filter_map (fun ne ->
-          let gw = Metrics.sum_metric ne.ne_samples "grade.wall_s" in
-          let aw = Metrics.sum_metric ne.ne_samples "author.wall_s" in
+          let (gt, g_kind) = pick_node_time_sum ~prefix:"grade" ~require_positive_active:false ne.ne_samples in
+          let (at, a_kind) = pick_node_time_sum ~prefix:"author" ~require_positive_active:true ne.ne_samples in
           let go = Metrics.sum_metric ne.ne_samples "grade.tokens_out" in
           let ao = Metrics.sum_metric ne.ne_samples "author.tokens_out" in
           let n_roles = node_role_count ~roles:ev.ev_grade_roles qe ne.ne_node in
           let role_mult = float_of_int n_roles in
-          let wall_inv = gw > 180. && aw > 0. && gw > 1.5 *. aw in
+          let time_inv = gt > 180. && at > 0. && gt > 1.5 *. at in
           let tok_inv =
             go > 25_000. *. role_mult && ao > 0. && go > ao *. role_mult in
-          if wall_inv then
-            let ratio = gw /. aw in
+          if time_inv then
+            let ratio = gt /. at in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
-                   observed = Printf.sprintf "grade %.0fs vs author %.0fs (%.2fx)" gw aw ratio;
+                   observed = Printf.sprintf "grade %.0fs vs author %.0fs (%.2fx)" gt at ratio;
                    threshold = "> 180s & > 1.5x author";
                    evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
-                   summary = Printf.sprintf "grading wall (%.0fs) exceeded 1.5x author wall (%.0fs)" gw aw }
+                   summary = Printf.sprintf "grading %s (%.0fs) exceeded 1.5x author %s (%.0fs)"
+                               (time_label g_kind) gt (time_label a_kind) at }
           else if tok_inv then
             let threshold =
               if n_roles > 1 then

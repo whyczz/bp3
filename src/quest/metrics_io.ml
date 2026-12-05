@@ -228,7 +228,7 @@ let grade_samples q node (sp : Metrics.grade_span) ~run ~at (c : Tx.cost) =
                  run; model = c.model; value = v; at;
                  source = Metrics.grade_transcripts.c_name } in
   let i = float_of_int in
-  [ mk "wall_s" c.wall_s; mk "tool_calls" (i c.tool_calls); mk "context_end" (i c.context_end);
+  [ mk "wall_s" c.wall_s; mk "active_s" c.active_s; mk "tool_calls" (i c.tool_calls); mk "context_end" (i c.context_end);
     mk "tokens_in" (i c.tokens_in); mk "tokens_out" (i c.tokens_out);
     mk "tokens_cache_read" (i c.tokens_cache_read); mk "tokens_cache_write" (i c.tokens_cache_write);
     mk "tool_s" c.tool_s; mk "tool_errors" (i c.tool_errors); mk "turns" (i c.turns) ]
@@ -345,6 +345,7 @@ let aggregate_role_costs (first : verified_role) (rest : verified_role list) =
   let latest_at = List.fold_left (fun acc v -> if v.vr_at > acc then v.vr_at else acc) first.vr_at rest in
   let cost = {
     Tx.wall_s = max_f (fun c -> c.wall_s);
+    active_s = max_f (fun c -> c.active_s);
     tool_calls = sum_int (fun c -> c.tool_calls);
     context_end = max_i (fun c -> c.context_end);
     tokens_in = sum_int (fun c -> c.tokens_in);

@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "quest": "2026-11-29-grade-active-seconds",
+  "date": "2026-12-04",
+  "human_feedback": [
+    "First live dogfood of the new fast-induct stack (1-shot doors, /tmp/bp3-desks, parallel flash correctness+craft): ~2.1x-2.7x faster per node than comparable 2-node OCaml quests and 3.4x fewer grade output tokens than the previous multi-role quest, with zero bounces and clean code quality."
+  ],
+  "warden_summary": {
+    "sessions_scanned": 5,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "human_turns_count": 7,
+    "counts": {
+      "total": 0,
+      "by_layer": {
+        "git": 0,
+        "session": 0
+      },
+      "by_rule": {}
+    },
+    "grade_rule_ids": {},
+    "findings": []
+  },
+  "human_involvement_patterns": [
+    "Unattended /induct-yolo ran end-to-end (2 nodes, 4 cold graders) with 0 mid-node human steers and 0 blocked escalations; all post-induct user turns were check-in questions (speed comparison, code-quality review, main.ml cleanup, and /warden invocation)."
+  ],
+  "proposals": [
+    {
+      "id": "P1",
+      "rank": 1,
+      "title": "Enable Dune shared cache across bp3 worktrees",
+      "tier": "small_fix",
+      "evidence_refs": [
+        "metrics:node-metrics-1-emit-grade-active-seconds:c1",
+        "metrics:node-warden-1-prefer-grade-active-seconds:c1"
+      ],
+      "target_files": [
+        "Makefile"
+      ],
+      "summary": "Export DUNE_CACHE ?= enabled and DUNE_CACHE_STORAGE_MODE ?= copy in Makefile so detached grade desks, quest desks, and red-first worktrees reuse Dune's content-addressed build cache (~0.13s cold worktree build vs ~30s). Affects bp3 self-mode only; host repos use the static ~/.local/bin/bp3 binary.",
+      "pruning_check": "No governance or skill prose added (2-line Makefile export).",
+      "disposition": "applied fee046b8"
+    },
+    {
+      "id": "P2",
+      "rank": 2,
+      "title": "Harden grade.active_s QCheck2 generator (overlapping parallel tools + unpaired tool_use) and corrupt final timestamp guard",
+      "tier": "small_fix",
+      "evidence_refs": [
+        "ledger:node-metrics-1-emit-grade-active-seconds:c1"
+      ],
+      "target_files": [
+        "test/unit/test_metrics.ml",
+        "src/quest/claude_tx.ml",
+        "src/quest/pi_tx.ml",
+        "src/quest/agy_tx.ml"
+      ],
+      "summary": "Extend law_grade_active_seconds_bounds_and_tool_preservation to generate overlapping parallel tool spans and unpaired tool_use calls before stalls, and guard cost.active_s when last_ts is non-empty but unparseable.",
+      "pruning_check": "No governance or skill prose added (pure OCaml + unit test hardening).",
+      "disposition": "applied d75f1f3b"
+    },
+    {
+      "id": "P3",
+      "rank": 3,
+      "title": "Distinguish mixed legacy-wall + active cycles in Warden.pick_node_time_sum summary label",
+      "tier": "small_fix",
+      "evidence_refs": [
+        "ledger:node-warden-1-prefer-grade-active-seconds:c1"
+      ],
+      "target_files": [
+        "src/warden/warden.ml",
+        "test/unit/test_warden.ml"
+      ],
+      "summary": "When a node mixes an older wall_s-only cycle with a newer active_s cycle in plug_grade_inversion, emit a 'mixed' label (instead of 'active') so the summary string accurately reflects hybrid cycles.",
+      "pruning_check": "No governance or skill prose added (pure OCaml + unit test).",
+      "disposition": "applied d75f1f3b"
+    }
+  ]
+}
