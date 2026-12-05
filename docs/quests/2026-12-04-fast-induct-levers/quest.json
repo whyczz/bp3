@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-04-fast-induct-levers",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-04",
   "title": "Fast Induct & Low-Churn FSM: Main Just Codes, Parallel Fresh Subagents Verify, 1-Shot Quest/Node Doors",
   "tldr": "Streamline bp3's map -> quest -> node FSM flow around one simple division of labor: (1) the main session holds full design context and 'just codes' (fast inner-loop `make check` + touched `test/*.sh` + commit; zero `make check-full`, zero 8KB brief dumps, `write_file` on >40% rewrites, batch reads, `/compact` between quests); (2) parallel fresh-context subagents each do one verification job well (`correctness` runs `./scripts/receipt` / `make check-full` + `red-first`; `craft` runs in parallel on `standard` & `high-blast-radius`; `red-chair` runs in parallel on `high-blast-radius`; `flash_lite` retired from `mechanical_delta` -> `flash`); (3) cut FSM ceremony churn 4x via `/tmp/bp3-desks` (auto reboot prune), 1-shot `q c --file --prepare-desk [--base <ref>]`, `brief --out` 3-line digest `prompt_stub`, `e handoff --prepare-grades`, `e grade --release-desk` (returning `quest_ready` & `quest_fin`), and once-per-quest `metrics scrape`. Parallel swarm-style coder subworkers are deferred cleanly to a follow-up icebox quest.",
