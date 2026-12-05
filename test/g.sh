@@ -1204,10 +1204,11 @@ if os_bad=$(q oneshot-q n node-a-1-core e grade --verdict ship --release-desk "$
 echo "$os_bad" | jq -e '.ok == false and .error.code == "E_WORKTREE"' >/dev/null || fail "dirty grade desk code: $os_bad"
 q oneshot-q n node-a-1-core r | jq -e '.state == "handed_off"' >/dev/null || fail "dirty grade desk should not have cast grade"
 rm "$os_gdesk/stray.txt"
-# Clean grade desk -> verifies, casts mechanical needs_fix, releases desk; cycle 2 handoff --prepare-grades selects mechanical_delta (flash, NOT flash_lite!)
+# Clean grade desk -> verifies, casts mechanical needs_fix, releases desk + cleans up sibling brief files; cycle 2 handoff --prepare-grades selects mechanical_delta (flash, NOT flash_lite!)
 os_nf=$(q oneshot-q n node-a-1-core e grade --verdict needs_fix --mechanical --release-desk "$os_run" --reason "tiny fix") || fail "grade needs_fix --release-desk: $os_nf"
 echo "$os_nf" | jq -e '.ok == true and .state == "todo" and .released == true and .quest_fin == false' >/dev/null || fail "grade needs_fix json: $os_nf"
 [ ! -d "$os_gdesk" ] || fail "grade desk not released on needs_fix"
+[ ! -f "$os_bf0" ] || fail "sibling brief file not cleaned up on --release-desk: $os_bf0"
 echo "core2" >> "$os_desk/core.txt"
 git -C "$os_desk" add core.txt && git -C "$os_desk" commit -qm "fix: core2"
 OS_SHA2=$(git -C "$os_desk" rev-parse HEAD)

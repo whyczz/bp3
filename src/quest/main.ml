@@ -395,7 +395,7 @@ let do_brief quest node tail =
     | None -> []
     | Some p ->
         write_file_atomic ~path:p ~content:rendered;
-        let (digest, stub) = Brief.render_prompt_stub ~role ?desk ~brief_path:p i in
+        let (digest, stub) = Brief.prompt_stub_of_rendered ~role ?desk ~brief_path:p ~rendered i in
         [ ("brief_path", json_str p);
           ("brief_digest", json_str digest);
           ("prompt_stub", json_str stub) ] in
@@ -412,22 +412,24 @@ let last_grade_was_mechanical text =
 
 let node_lane_at_commit ~quest ~node ~commit =
   match git_show commit (quest_json_path quest) with
-  | None -> "standard"
+  | None -> ("standard", None)
   | Some raw ->
       (match Quest_spec.parse_string raw with
-       | Error _ -> "standard"
+       | Error errs ->
+           ("standard",
+            Some ("quest.json parse error at commit, defaulted lane to standard: " ^ String.concat "; " errs))
        | Ok spec ->
            (match List.find_opt (fun (n : Quest_spec.node_spec) -> n.id = node) (Quest_spec.nodes spec) with
-            | Some n -> n.lane
-            | None -> "standard"))
+            | Some n -> (n.lane, None)
+            | None -> ("standard", None)))
 
 let prepare_grades_after_handoff ~quest ~node ~commit ~cycle ~attempt ~prev_was_mechanical =
   let open Syntax.Result_syntax in
   let run_id = Printf.sprintf "grade-%s-c%d-a%d" node cycle attempt in
   let* prep = Worktree.do_prepare quest node run_id (Some commit) None in
   let desk = Util.get_str prep "path" "" in
-  let lane =
-    if cycle >= 2 && prev_was_mechanical then "mechanical_delta"
+  let (lane, lane_warning) =
+    if cycle >= 2 && prev_was_mechanical then ("mechanical_delta", None)
     else node_lane_at_commit ~quest ~node ~commit in
   let grade_roles =
     match Backpack.load_opt (current_root ()) with
@@ -442,7 +444,7 @@ let prepare_grades_after_handoff ~quest ~node ~commit ~cycle ~attempt ~prev_was_
       let brief_path = Layout.brief_file_path repo_dir quest node cycle attempt role_str in
       let rendered = Brief.render ~role ~desk brief_i in
       write_file_atomic ~path:brief_path ~content:rendered;
-      let (digest, stub) = Brief.render_prompt_stub ~role ~desk ~brief_path brief_i in
+      let (digest, stub) = Brief.prompt_stub_of_rendered ~role ~desk ~brief_path ~rendered brief_i in
       `Assoc [
         ("role", json_str role_str);
         ("model", json_str (Backpack.model_tier_to_string tier));
@@ -450,12 +452,36 @@ let prepare_grades_after_handoff ~quest ~node ~commit ~cycle ~attempt ~prev_was_
         ("brief_digest", json_str digest);
         ("prompt_stub", json_str stub);
       ]) role_pairs in
-  Ok (`Assoc [
+  let warn_fields =
+    match lane_warning with
+    | Some w -> [ ("lane_warning", json_str w) ]
+    | None -> [] in
+  Ok (`Assoc ([
     ("run_id", json_str run_id);
     ("desk", json_str desk);
     ("lane", json_str lane);
     ("roles", `List roles_json);
-  ])
+  ] @ warn_fields))
+
+let cleanup_grade_briefs (r : Worktree.record) =
+  let prefix = "grade-" ^ r.r_node ^ "-" in
+  match Util.strip_prefix ~prefix r.r_run with
+  | Some tag when String.length tag >= 4 && tag.[0] = 'c' && Tx.contains tag "-a" ->
+      let brief_dir =
+        Layout.join_path (Worktree.repo_desks_dir ())
+          (String.concat "/" [ Layout.briefs_desks_subdir; r.r_quest; r.r_node ]) in
+      if Sys.file_exists brief_dir && Sys.is_directory brief_dir then begin
+        let file_prefix = tag ^ "-" in
+        (try
+           Sys.readdir brief_dir
+           |> Array.iter (fun name ->
+                  if String.starts_with ~prefix:file_prefix name && Filename.check_suffix name ".md" then
+                    (try Unix.unlink (Filename.concat brief_dir name)
+                     with Unix.Unix_error _ -> ()))
+         with Sys_error _ -> ());
+        ignore (Worktree.prune_desk_empty_parents (Filename.concat brief_dir file_prefix))
+      end
+  | _ -> ()
 
 let verify_grade_desk ~run_id ~bound_commit =
   let open Syntax.Result_syntax in
@@ -694,13 +720,20 @@ let do_update quest node edge fl id =
         else
           let attempt = Option.value fl.attempt ~default:1 in
           let prev_was_mechanical = last_grade_was_mechanical node_text in
-          let prep =
-            unwrap_cli_result
-              (prepare_grades_after_handoff ~quest ~node ~commit:full ~cycle:ns.cycle
-                 ~attempt ~prev_was_mechanical) in
-          (match base_json with
-           | `Assoc fs -> `Assoc (fs @ [ ("grade_prep", prep) ])
-           | other -> other)
+          (match prepare_grades_after_handoff ~quest ~node ~commit:full ~cycle:ns.cycle
+                   ~attempt ~prev_was_mechanical with
+           | Ok prep ->
+               (match base_json with
+                | `Assoc fs -> `Assoc (fs @ [ ("grade_prep", prep) ])
+                | other -> other)
+           | Error ce ->
+               let facts =
+                 match ce.ce_facts with
+                 | `Assoc fs -> `Assoc (("handoff_committed", `Bool true) :: fs)
+                 | other -> `Assoc [ ("handoff_committed", `Bool true); ("detail", other) ] in
+               err ce.ce_code facts
+                 (ce.ce_guidance ^ " Note: handoff was already committed; prepare the grade desk manually instead of retrying handoff.")
+                 ce.ce_exit)
       end
   | "iterate" ->
       if s.node_kind <> Explore || s.st <> "todo" then illegal_for s.node_kind s.st edge;
@@ -811,8 +844,15 @@ let do_update quest node edge fl id =
       (match verified_desk with
        | None -> grade_result
        | Some r ->
-           let released = match Worktree.release_record r false with Ok _ -> true | Error _ -> false in
-           let tail = [ ("released", `Bool released) ] @ quest_rollup_tail quest in
+           let release_fields =
+             match Worktree.release_record r false with
+             | Ok _ ->
+                 cleanup_grade_briefs r;
+                 [ ("released", `Bool true) ]
+             | Error ce ->
+                 [ ("released", `Bool false);
+                   ("release_error", `Assoc [ ("code", json_str ce.ce_code); ("guidance", json_str ce.ce_guidance) ]) ] in
+           let tail = release_fields @ quest_rollup_tail quest in
            (match grade_result with
             | `Assoc fs -> `Assoc (fs @ tail)
             | other -> other))

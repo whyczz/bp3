@@ -324,8 +324,7 @@ let digest_of s = Digest.to_hex (Digest.string (trim_trailing_nl s))
 let stub_instruction =
   "Read the brief file verbatim before doing anything else, then execute every rule in it and return the verdict as data."
 
-let render_prompt_stub ?(role = Backpack.Correctness) ?desk ~brief_path i =
-  let rendered = render ~role ?desk i in
+let prompt_stub_of_rendered ?(role = Backpack.Correctness) ?desk ~brief_path ~rendered i =
   let digest = digest_of rendered in
   let jl = join_line_for ~role i in
   let meta =
@@ -333,6 +332,10 @@ let render_prompt_stub ?(role = Backpack.Correctness) ?desk ~brief_path i =
     | Some d -> Printf.sprintf "Brief file: %s | Desk: %s | Digest: %s" brief_path d digest
     | None -> Printf.sprintf "Brief file: %s | Digest: %s" brief_path digest in
   (digest, jl ^ "\n" ^ meta ^ "\n" ^ stub_instruction ^ "\n")
+
+let render_prompt_stub ?(role = Backpack.Correctness) ?desk ~brief_path i =
+  let rendered = render ~role ?desk i in
+  prompt_stub_of_rendered ~role ?desk ~brief_path ~rendered i
 
 (* brief.2: the prompt a grader got is the brief bp3 rendered, exactly,
    OR the exact 3-line digest-verified prompt_stub pointing to the brief

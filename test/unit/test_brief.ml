@@ -321,7 +321,11 @@ let case_prompt_stub_is_verbatim_and_rejects_tampering _ =
   let (_d2, no_desk_stub) =
     Brief.render_prompt_stub ~role:Backpack.Correctness
       ~brief_path:"/tmp/bp3-desks/bp3-12345678/briefs/q1/nd/c2-a1.md" i in
-  assert_bool "stub without desk passes is_verbatim" (Brief.is_verbatim no_desk_stub i)
+  assert_bool "stub without desk passes is_verbatim" (Brief.is_verbatim no_desk_stub i);
+  let rendered = Brief.render ~role:Backpack.Craft ~desk:"/d/g" i in
+  assert_equal
+    (Brief.render_prompt_stub ~role:Backpack.Craft ~desk:"/d/g" ~brief_path:"/b/c2-a1-craft.md" i)
+    (Brief.prompt_stub_of_rendered ~role:Backpack.Craft ~desk:"/d/g" ~brief_path:"/b/c2-a1-craft.md" ~rendered i)
 
 let () =
   run_test_tt_main
