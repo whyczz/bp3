@@ -964,7 +964,10 @@ let case_grade_active_s_suppresses_stalls_flags_slow_active_and_preserves_fallba
     ] () in
   let fs_mix_i = Warden.run (mk_ev [ mk_quest ~nodes:[ mixed_inv ] () ]) in
   assert_bool "mixed cycles still catch inversion" (has_rule "grade_inversion" fs_mix_i);
-  assert_equal ~printer:Fun.id "grade 220s vs author 100s (2.20x)" (find_rule "grade_inversion" fs_mix_i).observed;
+  let f_mix_i = find_rule "grade_inversion" fs_mix_i in
+  assert_equal ~printer:Fun.id "grade 220s vs author 100s (2.20x)" f_mix_i.observed;
+  assert_bool "mixed cycles label summary as mixed"
+    (Tx.contains f_mix_i.summary "grading mixed" && Tx.contains f_mix_i.summary "author mixed");
   assert_bool "mixed cycles suppress c2 stalled outlier" (not (has_rule "cycle_outlier" fs_mix_i))
 
 let law_stall_wall_inflation_never_causes_cycle_outlier_or_inversion =

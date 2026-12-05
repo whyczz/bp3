@@ -177,10 +177,13 @@ let real_model m = m <> "" && m.[0] <> '<'   (* "<synthetic>" carries no spend *
 let cost tx =
   let sum f = List.fold_left (fun acc m -> acc + f m.usage) 0 tx.msgs in
   let last = List.find_opt (fun (m : msg) -> real_model m.model) (List.rev tx.msgs) in
-  let wall = match seconds tx.first_ts, seconds tx.last_ts with
-    | Some a, Some b -> Float.round ((b -. a) *. 1000.) /. 1000. | _ -> 0. in
+  let wall, active = match seconds tx.first_ts, seconds tx.last_ts with
+    | Some a, Some b ->
+        (Float.round ((b -. a) *. 1000.) /. 1000.,
+         if b > a then Tx.active_seconds ~tool_spans:tx.tool_spans tx.stamps else 0.)
+    | _ -> (0., 0.) in
   { wall_s = wall;
-    active_s = Tx.active_seconds ~tool_spans:tx.tool_spans tx.stamps;
+    active_s = active;
     tool_calls = List.length tx.tool_use_ids;
     context_end = (match last with
         | Some m -> m.usage.input + m.usage.cache_read + m.usage.cache_write + m.usage.output

@@ -135,10 +135,13 @@ let cost tx =
   let sum f = List.fold_left (fun acc e -> acc + f e.e_usage) 0 tx.entries in
   let last = List.find_opt (fun e -> e.e_assistant) (List.rev tx.entries) in
   let turns = List.length (List.filter (fun e -> e.e_assistant) tx.entries) in
-  let wall = match Tx.seconds tx.first_ts, Tx.seconds tx.last_ts with
-    | Some a, Some b -> Float.round ((b -. a) *. 1000.) /. 1000. | _ -> 0. in
+  let wall, active = match Tx.seconds tx.first_ts, Tx.seconds tx.last_ts with
+    | Some a, Some b ->
+        (Float.round ((b -. a) *. 1000.) /. 1000.,
+         if b > a then Tx.active_seconds ~tool_spans:tx.tool_spans tx.stamps else 0.)
+    | _ -> (0., 0.) in
   { Tx.wall_s = wall;
-    active_s = Tx.active_seconds ~tool_spans:tx.tool_spans tx.stamps;
+    active_s = active;
     tool_calls = List.length tx.tool_calls;
     context_end = (match last with
         | Some e -> e.e_usage.input + e.e_usage.cache_read + e.e_usage.cache_write + e.e_usage.output

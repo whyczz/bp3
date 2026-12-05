@@ -232,9 +232,9 @@ let plug_missing_repo_config ev =
 (* 2. cycle_outlier: max_cycle > 2 or any cycle's grade time (preferring
       grade.active_s per cycle, falling back to grade.wall_s) > ev.ev_grade_wall_s
       (default 300s). *)
-type time_kind = Active | Wall
+type time_kind = Active | Wall | Mixed
 
-let time_label = function Active -> "active" | Wall -> "wall"
+let time_label = function Active -> "active" | Wall -> "wall" | Mixed -> "mixed"
 
 let pick_cycle_time ~prefix ~cycle (samples : Metrics.sample list) =
   let max_of metric =
@@ -253,18 +253,23 @@ let pick_node_time_sum ~prefix ~require_positive_active (samples : Metrics.sampl
     |> List.filter_map (fun (s : Metrics.sample) ->
            if s.metric = act_m || s.metric = wall_m then Some s.cycle else None)
     |> List.sort_uniq Int.compare in
-  let total, any_active =
-    List.fold_left (fun (total, any_active) c ->
+  let total, any_active, any_wall =
+    List.fold_left (fun (total, any_active, any_wall) c ->
         let sum_cycle metric =
           List.fold_left (fun acc (s : Metrics.sample) ->
               if s.cycle = c && s.metric = metric then acc +. s.value else acc) 0. samples in
         let has_act = List.exists (fun (s : Metrics.sample) -> s.cycle = c && s.metric = act_m) samples in
         let act_v = if has_act then sum_cycle act_m else 0. in
         let use_act = has_act && (not require_positive_active || act_v > 0.) in
-        if use_act then (total +. act_v, true)
-        else (total +. sum_cycle wall_m, any_active))
-      (0., false) cycles in
-  (total, if any_active then Active else Wall)
+        if use_act then (total +. act_v, true, any_wall)
+        else (total +. sum_cycle wall_m, any_active, true))
+      (0., false, false) cycles in
+  let kind =
+    match any_active, any_wall with
+    | true, true -> Mixed
+    | true, false -> Active
+    | false, _ -> Wall in
+  (total, kind)
 
 let plug_cycle_outlier ev =
   let limit = ev.ev_grade_wall_s in

@@ -1024,7 +1024,22 @@ let case_grade_active_s_across_claude_pi_and_agy_stalled_and_steady _ =
       agy_pl 2 (ts 100.) [];
     ]) in
   assert_equal ~msg:"agy steady active_s" ~printer:f 100. (Agy_tx.cost agy_steady).active_s;
-  assert_equal ~msg:"agy author_cost active_s = 0" ~printer:f 0. (Agy_tx.author_cost [] 0 0).active_s
+  assert_equal ~msg:"agy author_cost active_s = 0" ~printer:f 0. (Agy_tx.author_cost [] 0 0).active_s;
+  (* Corrupt final timestamp -> wall_s = 0 and active_s = 0 across all three parsers *)
+  let cl_corrupt = Claude_tx.cost (Claude_tx.parse (Gen.text [
+      user ~ts:(ts 0.) "Grade nd at abc1234.";
+      assistant ~ts:(ts 40.) ~id:"m1" ~tools:[] (1, 1, 0, 0);
+      assistant ~ts:"not-a-timestamp" ~id:"m2" ~tools:[] (1, 1, 0, 0);
+    ])) in
+  assert_equal ~msg:"claude corrupt last_ts active_s = 0" ~printer:f 0. cl_corrupt.active_s;
+  let pi_corrupt = Pi_tx.cost (Pi_tx.parse (Gen.text [
+      pi_hdr; pi_usr; pi_ast ~id:"a1" ~ts_s:(ts 40.) (); pi_ast ~id:"a2" ~ts_s:"not-a-timestamp" ();
+    ])) in
+  assert_equal ~msg:"pi corrupt last_ts active_s = 0" ~printer:f 0. pi_corrupt.active_s;
+  let ag_corrupt = Agy_tx.cost (Agy_tx.parse ~conv_id:"a-bad" (Gen.text [
+      agy_sys (ts 0.); agy_pl 1 (ts 40.) []; agy_pl 2 "not-a-timestamp" [];
+    ])) in
+  assert_equal ~msg:"agy corrupt last_ts active_s = 0" ~printer:f 0. ag_corrupt.active_s
 
 let case_rollup_reports_grade_active_s_stats _ =
   let s m v c = sample ~metric:m ~value:v ~cycle:c () in
@@ -1124,6 +1139,35 @@ let law_grade_active_seconds_bounds_and_tool_preservation =
       && ordered c_ag.tool_s c_ag.active_s c_ag.wall_s
       && ordered c_pi.tool_s c_pi.active_s c_pi.wall_s)
 
+(* Law: overlapping parallel tool calls (including >120s spans) plus unpaired
+   tool_use before a stall still satisfy 0 <= tool_s <= active_s <= wall_s
+   and never drop paired tool time. *)
+let law_grade_active_seconds_parallel_overlap_and_unpaired_tools =
+  let open QCheck2.Gen in
+  let gen_tool = pair (int_range 0 400) (oneof [ int_range 1 120; int_range 121 300 ]) in
+  let gen = triple (list_size (int_range 1 6) gen_tool) (int_range 0 400) (int_range 200 1000) in
+  QCheck2.Test.make ~count:300 ~name:"law_grade_active_seconds_parallel_overlap_and_unpaired_tools" gen
+    (fun (tools, unpaired_at, stall_gap) ->
+      let base = Option.get (Tx.seconds "2026-11-29T00:00:00Z") in
+      let ts off = iso_offset base (float_of_int off) in
+      let max_end =
+        List.fold_left (fun acc (s, d) -> max acc (s + d)) unpaired_at tools in
+      let post_stall = max_end + stall_gap in
+      let events =
+        [ (0, user ~ts:(ts 0) "Grade nd at abc1234.") ]
+        @ List.concat_map (fun (idx, (s, d)) ->
+            let tid = Printf.sprintf "pt%d" idx in
+            [ (s, assistant ~ts:(ts s) ~id:(Printf.sprintf "pm%d" idx) ~tools:[ tid ] (1, 1, 0, 0));
+              (s + d, tool_result ~ts:(ts (s + d)) tid "ok") ])
+          (List.mapi (fun i x -> (i, x)) tools)
+        @ [ (unpaired_at, assistant ~ts:(ts unpaired_at) ~id:"mu" ~tools:[ "unpaired" ] (1, 1, 0, 0));
+            (post_stall, assistant ~ts:(ts post_stall) ~id:"m_after" ~tools:[] (1, 1, 0, 0));
+            (post_stall + 20, assistant ~ts:(ts (post_stall + 20)) ~id:"m_end" ~tools:[] (1, 1, 0, 0)) ]
+        |> List.stable_sort (fun (a, _) (b, _) -> Int.compare a b)
+        |> List.map snd in
+      let c = Claude_tx.cost (Claude_tx.parse (Gen.text events)) in
+      0. <= c.tool_s && c.tool_s <= c.active_s +. 1e-6 && c.active_s <= c.wall_s +. 1e-6)
+
 let () =
   run_test_tt_main
     ("metrics" >::: [
@@ -1171,4 +1215,5 @@ let () =
        "case_rollup_reports_grade_active_s_stats" >:: case_rollup_reports_grade_active_s_stats;
        QCheck_ounit.to_ounit2_test law_author_times_are_ordered;
        QCheck_ounit.to_ounit2_test law_grade_active_seconds_bounds_and_tool_preservation;
+       QCheck_ounit.to_ounit2_test law_grade_active_seconds_parallel_overlap_and_unpaired_tools;
      ] @ pending_tests)
