@@ -1,0 +1,342 @@
+{
+  "version": 1,
+  "quest": "2026-12-04-fast-induct-levers",
+  "status": "proposed",
+  "date": "2026-12-04",
+  "title": "Fast Induct & Low-Churn FSM: Main Just Codes, Parallel Fresh Subagents Verify, 1-Shot Quest/Node Doors",
+  "tldr": "Streamline bp3's map -> quest -> node FSM flow around one simple division of labor: (1) the main session holds full design context and 'just codes' (fast inner-loop `make check` + touched `test/*.sh` + commit; zero `make check-full`, zero 8KB brief dumps, `write_file` on >40% rewrites, batch reads, `/compact` between quests); (2) parallel fresh-context subagents each do one verification job well (`correctness` runs `./scripts/receipt` / `make check-full` + `red-first`; `craft` runs in parallel on `standard` & `high-blast-radius`; `red-chair` runs in parallel on `high-blast-radius`; `flash_lite` retired from `mechanical_delta` -> `flash`); (3) cut FSM ceremony churn 4x via `/tmp/bp3-desks` (auto reboot prune), 1-shot `q c --file --prepare-desk [--base <ref>]`, `brief --out` 3-line digest `prompt_stub`, `e handoff --prepare-grades`, `e grade --release-desk` (returning `quest_ready` & `quest_fin`), and once-per-quest `metrics scrape`. Parallel swarm-style coder subworkers are deferred cleanly to a follow-up icebox quest.",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "blast_radius": {
+    "surfaces": [
+      "bp3 harness desk (default /tmp/bp3-desks, auto-prune reboot recovery, legacy ~/.bp3/desks & .bp3/desks fallback)",
+      "bp3 q c --file --prepare-desk [--base <ref>], bp3 q brief --out (3-line digest prompt_stub + Brief.is_verbatim), bp3 q e handoff --prepare-grades, bp3 q e grade --release-desk (returns quest_ready & quest_fin)",
+      "src/quest/backpack.ml (default_grade_roles: mechanical_delta -> flash; keep standard={correctness: flash, craft: flash} and high-blast-radius=3 parallel roles)",
+      "skills/{quest,induct-quest,induct-quest-yolo,induct-map,induct-map-yolo,using-bp3}/SKILL.md, AGENTS.md/CLAUDE.md, completions/*"
+    ],
+    "backwards_compat": "Alpha repo (Wright Brothers phase), with read+release fallback for pre-existing ~/.bp3/desks and .bp3/desks records, multi-root metrics_io transcript discovery, legacy inline Brief.is_verbatim compatibility, and opt-in --prepare-desk / --out / --prepare-grades / --release-desk flags.",
+    "rollback": "Revert the quest merge commit on master; pre-existing desks under ~/.bp3/desks and git refs on bp3/* remain untouched, and /tmp/bp3-desks desks store all git commits in <repo>/.git."
+  },
+  "chapters": {
+    "shape": {
+      "problem": "Forensic audit of the last 8 quests across bp3 and predictor (2026-11-25..2026-12-04) showed why straightforward quests take 1.5h-5h and suffer degraded code quality: (1) main coding sessions bloat to 467k tokens eating 55s `make check-full` logs, 136KB of pasted `bp3 q brief` text, 310KB of `edit_file.Target` echoes, and 64 1-by-1 `bp3`/git ceremony turns across 5-9 tiny sequential nodes; (2) `~/.bp3/desks` triggers BypassSandbox 13-20s taxes and 2-5h AFK hangs; (3) `make check-full` runs twice per node (once in coder, once in grader); and (4) `flash_lite` mechanical_delta graders caused a 2h35m hang and 187-poll loop.",
+      "goal": "Establish a lean, low-churn FSM flow across map, quest, and node layers: main session 'just codes' with fast inner-loop checks (~4-6s) and clean context; parallel fresh-context verifier subagents own 100% of heavy verification (`make check-full`, `./scripts/receipt`, `red-first`, `craft`, `red-chair`) via 3-line digest stubs; and quest/node FSM ceremony collapses from ~14 commands/node down to 2.",
+      "success_picture": [
+        "Main session starts clean (or after `/compact`), writes code in `/tmp/bp3-desks` with fast inner-loop checks (`make check` + touched `test/*.sh`), commits, and never ingests `make check-full` logs or 8KB grader briefs.",
+        "Quest init + desk prep takes 1 command (`bp3 q c --file ... --prepare-desk [--base map/<slug>]`), and each node takes 2 `bp3` commands (`e handoff --prepare-grades` and `e grade --release-desk`, returning `quest_ready` & `quest_fin`) with `metrics scrape` run once at quest end.",
+        "Parallel fresh-context verifier subagents spawn in 1 tool batch (<2s via 3-line digest-verified `prompt_stub` checked purely by `Brief.is_verbatim`) and own 100% of heavy verification (`./scripts/receipt` / `make check-full` + `red-first` once cold; `craft: flash` parallel on `standard`; `craft: pro` + `red-chair: pro` parallel on `high-blast-radius`; `micro` for docs/skills).",
+        "Default desks resolve to `/tmp/bp3-desks/<repo>-<hash8>/` (overridable via `BP3_DESKS_DIR`) with automatic reboot prune recovery and legacy `~/.bp3/desks` + `.bp3/desks` fallback, and `flash_lite` is retired (`mechanical_delta={correctness: flash}`).",
+        "Parallel swarm-style coder subworkers are cleanly deferred to `docs/icebox/2026-12-04-parallel-coder-subworkers.json`."
+      ]
+    },
+    "scope": {
+      "in": [
+        "Layout.default_desks_dir = \"/tmp/bp3-desks\", Layout.brief_file_path, Worktree automatic reboot prune recovery, dual legacy read+release fallback (~/.bp3/desks + .bp3/desks), Metrics_io multi-root transcript discovery, and context.json#chapters.terms desk update (desks.1).",
+        "Low-churn FSM doors & retiring flash_lite: `bp3 q c --file --prepare-desk [--base <ref>]`, `bp3 q brief --out <path>` + pure 3-line digest-verified `prompt_stub` (`Brief.is_verbatim`), `bp3 q e handoff --prepare-grades [--attempt N]`, `bp3 q e grade --release-desk <run_id>` (pre-cast verify + cast + release + return `quest_ready` & `quest_fin`), and changing `Backpack.default_grade_roles.gr_mechanical_delta` from `Flash_lite` to `Flash` while keeping `standard = {correctness: flash, craft: flash}` and `high-blast-radius = 3 parallel roles` (fsm.1).",
+        "Skills, docs, completions, tests, and follow-up handoffs: `skills/{quest,induct-quest,induct-quest-yolo,induct-map,induct-map-yolo,using-bp3}/SKILL.md`, synced `.{agents,claude,pi}/skills/using-bp3/SKILL.md`, byte-identical `AGENTS.md`/`CLAUDE.md`, `completions/{_bp3,bp3.bash}`, `test/skills.sh`, `test/completion.sh`, `docs/icebox/2026-12-04-parallel-coder-subworkers.json`, and companion `bp3-yap-skills` `code-writer` ticket (skills.1)."
+      ],
+      "out": [
+        "Parallel swarm-style coder subworkers (`desk land --author`, parallel author node desks, `fork: coordinator`, author-subagent metrics join) — deferred cleanly to follow-up icebox quest `docs/icebox/2026-12-04-parallel-coder-subworkers.json`.",
+        "Receipt caching in `scripts/receipt` (eliminated: coder runs fast inner-loop `make check`, so the parallel `correctness` verifier runs `./scripts/receipt` / `make check-full` ONCE cold).",
+        "Dropping `craft` from `standard` or changing `high-blast-radius` (both kept intact; `craft: flash` runs in parallel with `correctness: flash` for ~0 extra wall time; docs/skills nodes use `lane: micro`).",
+        "Touching Antigravity protected settings (`~/.gemini/antigravity-cli/settings.json`) or bypassing any access control or sandbox boundary.",
+        "Removing `Flash_lite` from `Backpack.model_tier_of_string` parser (kept read-only for historical `git show` manifests).",
+        "Adding any new language, OCaml library, or top-level CLI script outside `context.json#chapters.rules`."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "BP3_DESKS_DIR (optional override; default /tmp/bp3-desks)",
+        "bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--prepare-desk [--base <ref>]]",
+        "bp3 q <quest> n <node> brief [--role correctness|craft|red-chair] [--desk <path>] [--out <path>]",
+        "bp3 q <quest> n <node> e handoff --commit <sha> --reason \"...\" [--prepare-grades [--attempt N]]",
+        "bp3 q <quest> n <node> e grade --verdict ship|needs_fix --reason \"...\" [--mechanical] [--rule-ids a,b] [--release-desk <run_id>]"
+      ],
+      "outputs": [
+        "bp3 harness desk derive returns `/tmp/bp3-desks/<repo>-<hash8>/runs/<q>/<n>/<r>` by default.",
+        "bp3 q c --file ... --prepare-desk [--base <ref>] atomically creates quest+nodes, prepares the quest desk (branched from `--base` when given), and returns `{ok, quest, state, spec, nodes, desk, ready}`.",
+        "bp3 q <q> n <n> brief --out <path> writes the verbatim brief file and adds `brief_path`, `brief_digest`, and 3-line `prompt_stub` to JSON output.",
+        "bp3 q <q> n <n> e handoff --prepare-grades returns normal handoff JSON plus `grade_prep: {run_id, desk, lane, roles: [{role, model, brief_path, brief_digest, prompt_stub}]}`.",
+        "bp3 q <q> n <n> e grade --release-desk <run_id> verifies desk `HEAD==bound_commit` & clean desk before casting, casts the grade edge, releases the desk, and includes `released: true`, `quest_ready: [...]`, `quest_fin: bool` in the verdict."
+      ],
+      "error_codes": [
+        "E_WORKTREE (missing/dirty/corrupt desk or wrong HEAD / dirty grade desk on --release-desk)",
+        "E_INVALID_CONFIG (malformed backpack.json grade.roles)"
+      ]
+    },
+    "design": {
+      "data_models": [
+        "Layout.default_desks_dir = \"/tmp/bp3-desks\"; Layout.legacy_home_desks_rel = \".bp3/desks\"; Layout.briefs_desks_subdir = \"briefs\"; Layout.brief_file_path repo_dir quest node cycle attempt role.",
+        "Brief.stub_fields = { sb_path : string; sb_digest : string; sb_prompt : string } (3-line canonical prompt_stub with stdlib Digest.to_hex of exact rendered brief).",
+        "Backpack.default_grade_roles: gr_micro=[(Correctness, Flash)], gr_standard=[(Correctness, Flash); (Craft, Flash)], gr_high_blast_radius=[(Correctness, Flash); (Craft, Pro); (Red_chair, Pro)], gr_mechanical_delta=[(Correctness, Flash)]."
+      ],
+      "state_machine": [
+        "Map -> Quest -> Node FSM layers stay unchanged in invariants; ceremony collapses at every layer:",
+        "Quest init (was 5 cmds -> 1 cmd): `bp3 q c --file <quest.json> --prepare-desk [--base map/<slug>]` returns `{desk, ready}`.",
+        "Node cycle (was ~12 cmds -> 2 cmds): `e handoff --prepare-grades` -> 1-batch parallel fresh verifiers -> `e grade --release-desk <run_id>` (returns `{released, quest_ready, quest_fin}` so caller never needs extra `git rev-parse`, `desk release`, or `bp3 q r`).",
+        "Metrics scrape: run ONCE at quest completion before `/warden` instead of after every node."
+      ],
+      "functions": [
+        "Layout.desks_base_of : string option -> string (BP3_DESKS_DIR if non-empty, else /tmp/bp3-desks); Layout.legacy_home_desks_dir; Layout.brief_file_path.",
+        "Worktree.do_prepare_named / do_prepare_run: auto-run `git worktree prune` when recorded desk dir is missing on disk after reboot and recreate cleanly from branch ref.",
+        "Brief.digest_of : string -> string (Digest.to_hex (Digest.string s)); Brief.render_prompt_stub : join_line:string -> brief_path:string -> desk:string -> digest:string -> string; Brief.is_verbatim : string -> inputs -> bool (pure: matches full inline render OR exact 3-line stub whose digest equals Digest of render ~role ~desk i).",
+        "Main.do_quest_create_file: optional `--prepare-desk [--base <ref>]` calls Worktree.do_prepare_quest ?base quest and attaches `desk` + `ready`.",
+        "Main.prepare_grades_after_handoff + Main.verify_grade_desk: Syntax.Result_syntax pipelines attaching `grade_prep` on handoff and verifying/releasing + attaching `quest_ready`/`quest_fin` on grade."
+      ],
+      "diagrams": [
+        {
+          "title": "Main Just Codes + Parallel Fresh Verifiers + Low-Churn FSM & 3-Node DAG",
+          "format": "ascii",
+          "lines": [
+            "1. Quest/Map Start (1 cmd, was 5):",
+            "     bp3 q c --file docs/quests/<q>/quest.json --prepare-desk [--base map/<slug>] -> {desk, ready[]}",
+            "",
+            "2. Main Session ('just codes' — warm context, fast inner loop ONLY):",
+            "     batch read touched files -> clean code (write_file on >40% rewrites) -> fast `make check` (~4s) + touched `test/*.sh` -> `git commit`",
+            "     (ZERO `make check-full`, ZERO 8KB brief dumps, `/compact` between quests or after long `/red-ink`)",
+            "",
+            "3. Node Handoff & Parallel Fresh Verifiers (1 cmd + 1 spawn batch, was ~7 cmds):",
+            "     bp3 q <q> n <n> e handoff --commit <sha> --reason '...' --prepare-grades -> {grade_prep: {run_id, desk, roles[].prompt_stub}}",
+            "     1-batch parallel invoke_subagent (0k fresh, 3-line stub <2s spawn, detached /tmp desk):",
+            "       ├── micro             : correctness (flash)",
+            "       ├── standard          : correctness (flash) || craft (flash)",
+            "       ├── high-blast-radius : correctness (flash) || craft (pro) || red-chair (pro)",
+            "       └── mechanical_delta  : correctness (flash)   [c2+ trivial fix, zero flash_lite!]",
+            "     [Main immediately codes next ready node while verifiers run in background!]",
+            "",
+            "4. Cast Boundary (1 cmd, was 5):",
+            "     bp3 q <q> n <n> e grade --verdict ... --release-desk <run_id> -> verifies HEAD+clean, casts, releases desk, returns {quest_ready, quest_fin}",
+            "     [Run `bp3 q <q> metrics scrape` ONCE at quest end before /warden]",
+            "",
+            "3-Node Quest DAG:",
+            "  desks.1 (/tmp desks + reboot prune + legacy fallback) ──► fsm.1 (1-shot q c/handoff/grade + brief --out stub + retire flash_lite) ──► skills.1 (skills + docs + completions + icebox + yap ticket)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Force main session to never code and spawn a fresh coder subagent for every single node",
+          "why_rejected": "Owner noted main session already holds design context and wants main to 'just code' (zero cold-start re-read tax, live visibility, `/compact` when needed) while pushing all verification to parallel fresh subagents; parallel swarm-style coder subworkers belong in a dedicated follow-up quest."
+        },
+        {
+          "option": "Drop `craft: flash` from `standard` lane",
+          "why_rejected": "Since `craft: flash` runs in parallel with `correctness: flash`'s 55s `make check-full`, keeping it adds ~0 extra wall time while protecting code quality on every standard code node; docs/skills nodes use `lane: micro`."
+        },
+        {
+          "option": "Keep `make check-full` inside coder and add a SHA-256 cache to `scripts/receipt`",
+          "why_rejected": "Pushing `make check-full` to the parallel `correctness` verifier eliminates duplicate gate runs AND eliminates receipt-cache complexity completely."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Coder skips a repo-wide shell test covered only by `make check-full` and breaks an unrelated suite",
+          "mitigation": "Coder runs fast `make check` (~4s: lint + dune build + all OCaml unit tests) plus only the specific `test/<touched>.sh` it edited (~2s); the parallel `correctness` verifier runs full `./scripts/receipt` (`make check-full` across all suites + `red-first`) before anything can land."
+        },
+        {
+          "scenario": "macOS reboot wipes /tmp/bp3-desks while .git/worktrees/* still holds stale registrations",
+          "mitigation": "Worktree.do_prepare* runs `git worktree prune` automatically when a recorded desk dir is missing on disk and recreates the desk cleanly from the existing git branch ref (all commits live in <repo>/.git)."
+        },
+        {
+          "scenario": "macOS /tmp vs /private/tmp symlink causes path mismatch in orphan detection or metrics_io transcript discovery",
+          "mitigation": "Worktree canonicalizes via Unix.realpath when existing and Metrics_io scans both logical and realpath candidate roots for /tmp/bp3-desks, legacy ~/.bp3/desks, and legacy .bp3/worktrees."
+        },
+        {
+          "scenario": "Caller appends author rationale to the 3-line prompt_stub passed to a cold verifier",
+          "mitigation": "Brief.is_verbatim enforces exact 3-line stub match and recomputes Digest.to_hex over the freshly rendered brief; any added text or digest mismatch marks brief_edited."
+        },
+        {
+          "scenario": "Grade desk is dirty or on wrong HEAD when calling `e grade --release-desk <run_id>`",
+          "mitigation": "Main.verify_grade_desk inspects the desk BEFORE writing the grade ledger line and refuses with E_WORKTREE without casting or releasing the desk."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Main just codes; parallel fresh subagents verify; defer parallel swarm coders to follow-up quest",
+        "before": "Earlier draft forced fresh coder subagents for every node and added parallel author node desks (`desk land --author`).",
+        "after": "Main session holds full context and 'just codes' (fast `make check` + touched `test/*.sh` + commit; `/compact` when needed); parallel fresh subagents each do one verification job well; parallel swarm-style coder subworkers move cleanly to follow-up icebox `docs/icebox/2026-12-04-parallel-coder-subworkers.json`.",
+        "owner_words": "let's move parallel swarm style subworkers into a followup quest -> for this, the pattern im seeing: 1. main session has all the context, it 'just codes' 2. main session will spawn parallel fresh context subagents that does one thing and does it well 3. then this flow works on the fsm layers (map, quest, node) as before <- can we reduce the churn here?",
+        "date": "2026-12-04"
+      },
+      {
+        "topic": "Reduce FSM ceremony churn across quest, node, and map layers",
+        "before": "Quest start took 5 commands and each node took ~12 commands (`handoff`, `desk prepare`, `brief` x3, `git rev-parse`, `grade`, `desk release`, `metrics scrape`, `q r`).",
+        "after": "1-shot opt-in flags on existing doors: `q c --file --prepare-desk [--base <ref>]`, `brief --out` 3-line digest `prompt_stub`, `e handoff --prepare-grades`, `e grade --release-desk` (returns `quest_ready` & `quest_fin`), and once-per-quest `metrics scrape`.",
+        "owner_words": "3. then this flow works on the fsm layers (map, quest, node) as before <- can we reduce the churn here?",
+        "date": "2026-12-04"
+      },
+      {
+        "topic": "Keep high-blast-radius (3 parallel) & standard (2 parallel), retire flash_lite -> flash, default /tmp/bp3-desks",
+        "before": "Desks defaulted to ~/.bp3/desks (BypassSandbox tax + AFK hangs); mechanical_delta defaulted to flash_lite (2h35m hang + 187 polls).",
+        "after": "Default desks move to /tmp/bp3-desks with automatic reboot prune + legacy fallback; keep micro={correctness: flash}, standard={correctness: flash, craft: flash}, high-blast-radius={correctness: flash, craft: pro, red-chair: pro}; swap mechanical_delta flash_lite -> flash; docs/skills nodes use lane: micro.",
+        "owner_words": "wtf is mechanical_delta, the blast radius one is nice, we keep it right? ... okay lgtm, let's update and commit the draft",
+        "date": "2026-12-04"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "red-chair.constraints-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Constraints pass: confirm zero new languages, libraries, or top-level CLI surfaces.",
+          "evidence": "Uses only signed OCaml stdlib (Digest, Unix, Filename) + yojson + Bash + jq; adds opt-in flags to existing `bp3 q` doors.",
+          "disposition": "settled",
+          "resolution": "No new signoff required in context.json#chapters.rules."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "red-chair.common-sense-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Common-sense pass: why keep main coding directly and push verification to parallel fresh subagents?",
+          "evidence": "Matches standard dev + CI ergonomics: developer keeps warm context and fast 4s inner loop, while isolated parallel CI workers run full integration suites (55s) and static review asynchronously.",
+          "disposition": "settled",
+          "resolution": "Eliminates cold-start re-reads and receipt-cache complexity while preserving 100% cold verification."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "red-chair.sandbox-git-refs",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Source attack: Antigravity's standard sandbox allows /tmp reads/writes and non-.git scripts inside /tmp/bp3-desks, but still blocks writes into <repo>/.git/refs/heads/*.",
+          "evidence": "Live probe on 2026-12-04 confirmed mkdir in /tmp/bp3-desks succeeded sandboxed while creating refs/heads/draft/* required BypassSandbox.",
+          "disposition": "settled",
+          "resolution": "Moving desks to /tmp/bp3-desks removes BypassSandbox from non-.git desk ops, AND collapsing quest/node ceremony via `--prepare-desk`, `--prepare-grades`, and `--release-desk` cuts remaining .git-writing BypassSandbox calls by ~4-5x."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.brief-file-clean-desk",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Attack: writing rendered brief files inside the detached grade desk would dirty git status --short and fail verify-then-cast.",
+          "evidence": "skills/induct-quest/SKILL.md:184 requires `git status --short` empty before casting grade.",
+          "disposition": "settled",
+          "resolution": "Brief files live under sibling `<repo_desks_dir>/briefs/<quest>/<node>/c<cycle>-a<attempt>-<role>.md` (outside the grade desk), keeping grade desk git status 100% clean."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": []
+    },
+    "nodes": [
+      {
+        "id": "node-desks-1-tmp-desks-and-reboot-prune",
+        "node": "desks.1",
+        "title": "tmp-desks-and-reboot-prune",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [],
+        "intent": "Switch default central desks to /tmp/bp3-desks (BP3_DESKS_DIR override), add Layout.brief_file_path, add automatic reboot prune recovery on missing desks, preserve read+release fallback for legacy ~/.bp3/desks and .bp3/desks, add multi-root Metrics_io transcript discovery, and update context.json#chapters.terms desk definition.",
+        "output": "src/quest/layout.ml, src/quest/worktree.ml, src/quest/metrics_io.ml, context.json, test/unit/test_layout.ml, test/worktree.sh, test/config.sh, test/metrics.sh",
+        "acceptance": {
+          "objective": "Default desks resolve to /tmp/bp3-desks/<repo>-<hash8>/ with automatic reboot prune recovery, legacy ~/.bp3/desks & .bp3/desks read+release fallback, and multi-root metrics_io discovery.",
+          "prove_by": [
+            "make check-full",
+            "test/unit/test_layout.ml: default desks_base_of None -> /tmp/bp3-desks, BP3_DESKS_DIR override, brief_file_path non-nesting with quest/run desks (QCheck2)",
+            "test/worktree.sh: default /tmp/bp3-desks derive, simulated reboot wipe (rm -rf desk dir -> prepare auto-prunes and recreates cleanly from branch ref), and legacy ~/.bp3/desks + .bp3/desks list+release fallback",
+            "test/metrics.sh: discovers transcripts under main_root, /tmp/bp3-desks (logical + /private/tmp realpath), legacy ~/.bp3/desks, and legacy .bp3/worktrees"
+          ],
+          "done_when": "make check-full exits 0, all new unit and integration tests pass, context.json#chapters.terms desk definition names /tmp/bp3-desks, and zero craft violations exist.",
+          "trace": [
+            "design trace:",
+            "unset BP3_DESKS_DIR && ./bin/bp3 harness desk derive demo n1 r1 -> /tmp/bp3-desks/bp3-<8hex>/runs/demo/n1/r1",
+            "rm -rf <desk_path> && ./bin/bp3 harness desk prepare --quest demo -> auto-prunes stale registration and recreates clean desk from quest/demo"
+          ]
+        },
+        "chapters": {
+          "design": {
+            "summary": "Change Layout.default_desks_dir to \"/tmp/bp3-desks\" and add Layout.briefs_desks_subdir = \"briefs\" + Layout.brief_file_path. Keep Worktree.legacy_home_desks_meta_dir (~/.bp3/desks/<repo_key>/.meta) alongside legacy_local_meta_dir (<main_root>/.bp3/desks) as read+release-only fallbacks. In Worktree.do_create / do_prepare_*, when a recorded path is missing on disk or git worktree add fails due to stale registration, run `git worktree prune` and recreate cleanly from the branch ref. Extend Metrics_io default_dirs / default_pi_dirs to match active desks_base, legacy ~/.bp3/desks, and legacy .bp3/worktrees (both logical and Unix.realpath). Update context.json#chapters.terms desk entry.",
+            "pseudocode": [
+              "def desks_base_of(env_desks: str | None) -> str:",
+              "    return strip_slash(env_desks) if env_desks else '/tmp/bp3-desks'",
+              "",
+              "def brief_file_path(repo_dir: str, quest: str, node: str, cycle: int, attempt: int, role: str) -> str:",
+              "    return f'{repo_dir}/briefs/{quest}/{node}/c{cycle}-a{attempt}-{role}.md'"
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-fsm-1-low-churn-doors-brief-stub-and-flash-default",
+        "node": "fsm.1",
+        "title": "low-churn-doors-brief-stub-and-flash-default",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-desks-1-tmp-desks-and-reboot-prune"
+        ],
+        "intent": "Reduce quest and node FSM ceremony churn via opt-in 1-shot doors (`q c --file --prepare-desk [--base <ref>]`, `brief --out <path>` + pure 3-line digest-verified `prompt_stub` accepted by `Brief.is_verbatim`, `e handoff --prepare-grades [--attempt N]`, `e grade --release-desk <run_id>` verifying desk HEAD+clean before casting and returning `quest_ready` & `quest_fin`), and retire `flash_lite` from `Backpack.default_grade_roles.gr_mechanical_delta` -> `Flash` while keeping `standard = {correctness: flash, craft: flash}` and `high-blast-radius = 3 parallel roles`.",
+        "output": "src/quest/brief.ml, src/quest/cli.ml, src/quest/main.ml, src/quest/backpack.ml, test/unit/test_brief.ml, test/unit/test_backpack.ml, test/g.sh, test/config.sh",
+        "acceptance": {
+          "objective": "Quest init+desk takes 1 command (`q c --file --prepare-desk [--base]`), brief --out writes verbatim brief files + pure 3-line digest prompt_stub passing Brief.is_verbatim (rejecting tampering), node handoff+grade+release takes 2 commands returning quest_ready/quest_fin, and default grade.roles uses flash for mechanical_delta (zero flash_lite defaults) while preserving standard (2 parallel) and high-blast-radius (3 parallel).",
+          "prove_by": [
+            "make check-full",
+            "test/unit/test_brief.ml: verifies Brief.is_verbatim accepts both full inline render and exact 3-line prompt_stub, and rejects altered digest or extra prose on stub",
+            "test/unit/test_backpack.ml: asserts default_grade_roles has micro=[(Correctness, Flash)], standard=[(Correctness, Flash); (Craft, Flash)], high-blast-radius=[(Correctness, Flash); (Craft, Pro); (Red_chair, Pro)], and mechanical_delta=[(Correctness, Flash)] (zero Flash_lite defaults while still parsing legacy flash_lite manifests)",
+            "test/g.sh: end-to-end `q c --file ... --prepare-desk [--base <ref>]` returns `{desk, ready}`; `e handoff --commit <sha> --reason ... --prepare-grades` creates detached grade desk + writes sibling brief file(s) under `<repo_desks_dir>/briefs/` (grade desk git status stays clean!) + returns `grade_prep.roles[].{role,model,brief_path,brief_digest,prompt_stub}`; `e grade --verdict ship --release-desk <run_id>` verifies desk HEAD+clean, casts grade, releases desk, and returns `released: true, quest_ready, quest_fin`; dirty or wrong-HEAD desk refuses without casting grade!"
+          ],
+          "done_when": "make check-full exits 0, all 1-shot FSM door, brief stub verbatim/tamper, dirty-desk refusal, and default_grade_roles tests pass, and zero flash_lite defaults remain in backpack.ml.",
+          "trace": [
+            "design trace:",
+            "bp3 q c --file docs/quests/demo/quest.json --prepare-desk -> {ok:true, quest:'demo', desk:'/tmp/bp3-desks/.../quests/demo', ready:['n1']}",
+            "bp3 q demo n n1 e handoff --commit <sha> --reason 'c1' --prepare-grades",
+            "  -> {ok:true, state:'handed_off', grade_prep:{run_id:'grade-n1-c1-a1', desk:'/tmp/bp3-desks/...', lane:'standard', roles:[{role:'correctness', model:'flash', brief_path:'.../briefs/.../c1-a1-correctness.md', brief_digest:'<hex>', prompt_stub:'Grade n1 [correctness] at <c7> ...\\nBrief file: ... | Desk: ... | Digest: <hex>\\nRead the brief file verbatim ...'}, {role:'craft', model:'flash', ...}]}}",
+            "bp3 q demo n n1 e grade --verdict ship --reason 'ok' --release-desk grade-n1-c1-a1",
+            "  -> verifies HEAD==<sha> & clean desk, casts ship (auto-lands), releases grade-n1-c1-a1, returns {ok:true, state:'landed', released:true, quest_ready:[...], quest_fin:true}"
+          ]
+        },
+        "chapters": {
+          "design": {
+            "summary": "In src/quest/brief.ml: add pure `digest_of s = Digest.to_hex (Digest.string s)`, `render_prompt_stub ~join_line ~brief_path ~desk ~digest`, and update `Brief.is_verbatim` to accept EITHER exact full inline match (legacy + pi) OR exact 3-line stub match (`join_line`, `Brief file: <path> | Desk: <desk> | Digest: <hex>`, fixed instruction) where `<hex> == digest_of (render ~role ~desk i)` — 100% pure with zero disk I/O even after /tmp desk deletion. In src/quest/backpack.ml: update `default_grade_roles.gr_mechanical_delta` from `Flash_lite` to `Flash` (keeping `standard = [(Correctness, Flash); (Craft, Flash)]` and `high-blast-radius = 3 parallel roles`). In src/quest/cli.ml + main.ml: add `--prepare-desk` + `--base <ref>` to `q c --file`, `--out <path>` to `brief`, `--prepare-grades` + `--attempt <n>` to `e handoff`, and `--release-desk <run_id>` to `e grade` (verifying desk HEAD == bound commit and empty git status BEFORE casting the ledger edge, refusing with E_WORKTREE on mismatch/dirty, and attaching `quest_ready` + `quest_fin` on grade verdicts).",
+            "pseudocode": [
+              "def render_prompt_stub(join_line: str, brief_path: str, desk: str, digest: str) -> str:",
+              "    return (",
+              "        f'{join_line}\\n'",
+              "        f'Brief file: {brief_path} | Desk: {desk} | Digest: {digest}\\n'",
+              "        'Read the brief file verbatim before doing anything else, then execute every rule in it and return the verdict as data.'",
+              "    )",
+              "",
+              "def is_verbatim(prompt: str, inputs: BriefInputs) -> bool:",
+              "    # Pure (zero disk I/O even after /tmp desk is deleted):",
+              "    # 1) Try exact 3-line stub match -> parse desk + digest -> check digest == md5_hex(render(role, desk, inputs))",
+              "    # 2) Else fall back to full inline render(role, desk, inputs) match"
+            ]
+          }
+        }
+      },
+      {
+        "id": "node-skills-1-fast-induct-skills-docs-icebox-and-yap-ticket",
+        "node": "skills.1",
+        "title": "fast-induct-skills-docs-icebox-and-yap-ticket",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-desks-1-tmp-desks-and-reboot-prune",
+          "node-fsm-1-low-churn-doors-brief-stub-and-flash-default"
+        ],
+        "intent": "Update quest, induct-quest, induct-quest-yolo, induct-map, induct-map-yolo, and using-bp3 skills (plus synced .{agents,claude,pi}/skills/using-bp3, byte-identical AGENTS.md/CLAUDE.md, completions, and test/skills.sh + test/completion.sh) to encode the 3-point pattern (main just codes with fast inner loop + batch reads + write_file on >40% rewrites; parallel fresh verifier subagents own heavy verification via 3-line prompt_stub with zero flash_lite and docs/skills nodes on micro lane; low-churn 1-shot quest/node/map FSM doors + once-per-quest metrics scrape + coarser 2-4 node DAGs), freeze parallel swarm coder subworkers in docs/icebox/2026-12-04-parallel-coder-subworkers.json, and file companion bp3-yap-skills code-writer ticket.",
+        "output": "skills/quest/SKILL.md, skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/induct-map/SKILL.md, skills/induct-map-yolo/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, completions/_bp3, completions/bp3.bash, docs/icebox/2026-12-04-parallel-coder-subworkers.json, test/skills.sh, test/completion.sh",
+        "acceptance": {
+          "objective": "All bp3 skills, guides, completions, and tests encode the low-churn main-codes + parallel-verifiers flow with zero stale flash_lite or inline-brief-paste guidance, AGENTS.md/CLAUDE.md stay byte-identical, parallel swarm coders are frozen in docs/icebox/, and companion bp3-yap-skills ticket is filed.",
+          "prove_by": [
+            "make check-full",
+            "cmp -s AGENTS.md CLAUDE.md",
+            "grep -rn 'flash_lite' skills/ .agents/skills/ .claude/skills/ .pi/skills/ -> 0 default-tier recommendations",
+            "./bin/bp3 skills check",
+            "./test/skills.sh && ./test/completion.sh",
+            "test -f docs/icebox/2026-12-04-parallel-coder-subworkers.json"
+          ],
+          "done_when": "make check-full exits 0, skills/induct-quest/SKILL.md and induct-map/SKILL.md encode 1-shot --prepare-desk / --prepare-grades / prompt_stub / --release-desk, fast inner-loop coding (`make check` + touched `test/*.sh`), parallel fresh verifier subagents owning `./scripts/receipt` / `make check-full`, once-per-quest `metrics scrape`, and zero `flash_lite`; docs/icebox/2026-12-04-parallel-coder-subworkers.json exists; and companion ticket is logged in bp3 ticket list.",
+          "trace": [
+            "design trace:",
+            "./bin/bp3 skills check -> {ok:true}",
+            "cmp -s AGENTS.md CLAUDE.md -> exit 0",
+            "./test/skills.sh && ./test/completion.sh -> exit 0",
+            "make check-full -> green"
+          ]
+        }
+      }
+    ]
+  }
+}
