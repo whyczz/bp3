@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-11-23-sqlite-quest-store",
-  "status": "proposed",
+  "status": "canceled",
   "date": "2026-11-23",
   "title": "sqlite-quest-store: migrate quest ledgers, metrics, and runtime state into bp3.sqlite + bp3 db backup",
   "tldr": "TL;DR Complete the move off hidden git refs (`refs/heads/bp3/{quest,node}/*`) and untracked local JSON dirs (`.git/bp3/*`, `.bp3/desks/*.json`) into the single machine-local SQLite database (`~/.local/share/bp3/bp3.sqlite`) built in Quest 1 (`2026-11-23-sqlite-control-plane`). Ship **`bp3 db backup`** (`VACUUM INTO` clean snapshot copied to a configured Google Drive / iCloud Drive / local `backup_dir` with rolling retention) and **`bp3 db check`** FIRST so the safety net is live before any migration. Then ship an idempotent ref importer (`bp3 db import-refs`) and optional flat quest exporter (`bp3 db export-quest`), cut `Store`, `Metrics_io`, `Config`, `Worktree` desk registry, `Warden_io`, and `scripts/agy-statusline` over to SQLite (`quests`, `nodes`, append-only `ledger_events`, `metrics`, `desks`, `kv_config`), delete the `hash-object`/`commit-tree`/`update-ref` + legacy-ref fold plumbing, migrate the 12 ref-reading test suites to `BP3_DB`-isolated assertions, and update docs/skills. Git keeps code, worktrees, and authored docs (`QUEST.md`, `NODE.md`, `LOG.md`, `FEEDBACK.md`, `plans/`).",

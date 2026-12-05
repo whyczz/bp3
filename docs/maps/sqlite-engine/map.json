@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "id": "sqlite-engine",
+  "title": "SQLite Execution Engine: Read-Only Blueprints in Git, Active FSM/DAG in bp3.sqlite",
+  "tldr": "Consolidate all bp3 uncommitted runtime state (quest/node ledgers, metrics, map waves, scratchpad, quest-sessions, desk metadata) into ~/.local/share/bp3/bp3.sqlite while keeping committed map.json and quest.json strictly read-only blueprints until bp3 release stamps landed once.",
+  "context": "bp3 currently spreads uncommitted execution state across 328 hidden local refs/heads/bp3/* branches (327 unpushed), .git/bp3/{scratchpad,quest-sessions,config.json}, and /tmp/bp3-desks/.../.meta/*.json while mutating quest.json and map.json status from proposed to active in git. This 2-wave map completes the move to ~/.local/share/bp3/bp3.sqlite (started in landed 2026-11-23-sqlite-control-plane) in two bounded quests: Wave 1 cuts quest/node ledgers, metrics, backup/import, and read-only quest.json over to SQLite; Wave 2 moves map active FSM/DAG flow, scratchpad, quest-sessions, and desk metadata into SQLite and retires log.json.",
+  "refs": [
+    "docs/quests/2026-11-23-sqlite-control-plane/quest.json",
+    "docs/quests/2026-11-23-sqlite-quest-store/quest.json",
+    "docs/quests/2026-12-04-fast-induct-levers/quest.json"
+  ],
+  "shared_context": {
+    "prose": "Two-flow storage boundary across every repo on this MacBook: (1) Git holds immutable authored blueprints (map.json, quest.json, context.json, backpack.json, plans/*.yaml) plus landing artifacts (feedback.json, demo/, and a single bp3 release status->landed stamp); never mirror authored prose/acceptance chapters into SQLite and never run a background sync daemon. (2) bp3.sqlite (WAL mode, busy_timeout=5000, foreign_keys=ON, PRAGMA user_version migrations, VACUUM INTO cloud-safe backups) owns all live FSM/DAG execution state across repos. (3) Flat ephemeral files stay limited to real git desks under /tmp/bp3-desks/ and the 0-fork statusline cache under .git/bp3/{session-to-statusline/,cache/}. Real git invariants (E_DIRTY_TREE, commit ancestry, Brief.render via git show <sha>:...) stay verified against git, never faked from SQLite. Never modify ~/.gemini/antigravity-cli/settings.json from bp3 install or scripts; print copy-pasteable sandbox allowlist guidance instead.",
+    "diagrams": [
+      {
+        "title": "Two-Flow Storage Architecture (Git Blueprints vs SQLite Active FSM)",
+        "format": "ascii",
+        "lines": [
+          "FLOW 1: AUTHORED BLUEPRINTS (Git — read-only while running, stamped landed once at bp3 release)",
+          "  ├── docs/maps/<slug>/map.json       (tracks, quest DAG, owns, overlap_files, shared_context)",
+          "  ├── docs/quests/<slug>/quest.json   (chapters, node DAG, acceptance, bump, lifecycle stage)",
+          "  └── context.json, backpack.json, plans/*.yaml, feedback.json",
+          "                │",
+          "                │ seeded once at map/quest start; Brief.render reads git show <sha>:...",
+          "                ▼",
+          "FLOW 2: ACTIVE FSM / DAG ENGINE (~/.local/share/bp3/bp3.sqlite — WAL, ACID, cross-repo)",
+          "  ├── Wave 1 (v2): quests, nodes, ledger_events (append-only), metrics, kv_config, commit_changes_cache",
+          "  ├── Wave 2 (v3): maps, map_events (append-only), scratchpad_entries, quest_sessions, desks",
+          "  └── Safety net : bp3 db backup (VACUUM INTO local tmp -> integrity_check -> cloud snapshot)",
+          "",
+          "FLOW 3: HOT-PATH EPHEMERAL (flat files — disposable, 0-fork)",
+          "  ├── /tmp/bp3-desks/<repo>-<hash8>/{quests,drafts,maps,runs,briefs}",
+          "  └── .git/bp3/{session-to-statusline/, cache/}  (sub-10ms agy-statusline)"
+        ]
+      }
+    ],
+    "metadata": {
+      "schema_versions": {
+        "v1": "repos, tickets (landed in 2026-11-23-sqlite-control-plane)",
+        "v2": "quests, nodes, ledger_events, metrics, kv_config, commit_changes_cache (Wave 1)",
+        "v3": "maps, map_events, scratchpad_entries, quest_sessions, desks (Wave 2)"
+      },
+      "sandbox_policy": "Never mutate ~/.gemini/antigravity-cli/settings.json automatically; print exact copy-pasteable allowlist snippet in bp3 db check / docs."
+    }
+  },
+  "status": "proposed",
+  "lifecycle": "alpha",
+  "overlap_files": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "context.json",
+    "completions/_bp3",
+    "completions/bp3.bash",
+    "test/suites.tsv"
+  ],
+  "tracks": [
+    {
+      "id": "sqlite",
+      "title": "Track 1: SQLite Execution Engine",
+      "context": "Sequential 2-wave cutover: Wave 1 moves quest/node ledgers, metrics, backups, and read-only quest.json lifecycle into bp3.sqlite; Wave 2 moves map FSM/waves, scratchpad, quest-sessions, and desk metadata into bp3.sqlite and retires log.json."
+    }
+  ],
+  "quests": [
+    {
+      "slug": "2026-12-05-sqlite-quest-store",
+      "label": "1.1",
+      "track": "sqlite",
+      "summary": "Ship bp3 db backup/check + /tmp repo guard, idempotent bp3 db import-refs + export-quest, schema v2 SQLite quest/node/ledger/metrics engine with read-only quest.json lifecycle, delete refs/heads/bp3/* plumbing, and migrate test suites + skills.",
+      "depends_on": [
+        "2026-11-23-sqlite-control-plane"
+      ],
+      "owns": [
+        "src/db/**",
+        "src/repo/**",
+        "src/quest/store.ml",
+        "src/quest/gitx.ml",
+        "src/quest/layout.ml",
+        "src/quest/metrics_io.ml",
+        "src/quest/quest_spec.ml",
+        "src/quest/release_io.ml",
+        "src/quest/main.ml",
+        "src/quest/config.ml",
+        "src/warden/warden_io.ml",
+        "scripts/agy-statusline",
+        "scripts/check-bump",
+        "skills/using-bp3/**",
+        "skills/quest/**",
+        "skills/warden/**",
+        "test/**"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-05-sqlite-runtime-and-maps",
+      "label": "1.2",
+      "track": "sqlite",
+      "summary": "Move map active FSM/DAG flow (maps + map_events, read-only map.json until release) plus scratchpad, quest-sessions, and desk metadata into bp3.sqlite schema v3, retire log.json, and update map/induct skills.",
+      "depends_on": [
+        "2026-12-05-sqlite-quest-store"
+      ],
+      "owns": [
+        "src/db/**",
+        "src/map/**",
+        "src/quest/scratchpad.ml",
+        "src/quest/scratchpad_io.ml",
+        "src/quest/worktree.ml",
+        "src/quest/hooks.ml",
+        "src/quest/layout.ml",
+        "src/quest/main.ml",
+        "src/warden/warden_io.ml",
+        "skills/map/**",
+        "skills/induct-map/**",
+        "skills/induct-map-yolo/**",
+        "skills/induct-quest/**",
+        "skills/induct-quest-yolo/**",
+        "skills/quest/**",
+        "skills/warden/**",
+        "skills/using-bp3/**",
+        "test/**"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-11-30-dynamic-map-relaxing",
+      "label": "1.3",
+      "track": "sqlite",
+      "summary": "Relax batch wave barriers into a continuous Kahn/Dijkstra ready queue backed by SQLite map_events + atomic disjoint-owns claim.",
+      "depends_on": [
+        "2026-12-05-sqlite-runtime-and-maps"
+      ],
+      "owns": [],
+      "icebox": [
+        "docs/icebox/2026-11-30-dynamic-map-relaxing.json"
+      ],
+      "trigger": "Observed wall-clock tail idle wait > 25% of total multi-wave /induct-map-yolo runtime across 2+ real map runs."
+    }
+  ]
+}
