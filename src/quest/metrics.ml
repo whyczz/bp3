@@ -23,7 +23,7 @@ let rows owner prefix specs =
 
 let registry =
   rows grade_transcripts "grade"
-    ([ ("wall_s", "s", Sum); ("tool_calls", "count", Sum); ("context_end", "tokens", Max);
+    ([ ("wall_s", "s", Sum); ("active_s", "s", Sum); ("tool_calls", "count", Sum); ("context_end", "tokens", Max);
        ("tool_s", "s", Sum); ("tool_errors", "count", Sum); ("turns", "count", Sum) ]
      @ List.map (fun t -> (t, "tokens", Sum)) tokens)
   @ rows author_window "author"
@@ -267,7 +267,8 @@ let spend samples prefix =
    spend by token field. Pure; order of samples never matters. *)
 type rollup = {
   r_grades : int; r_grades_measured : int; r_handoffs : int; r_handoffs_measured : int;
-  r_grade_walls : float list; r_grade_spend : (string * float) list; r_author_spend : (string * float) list;
+  r_grade_walls : float list; r_grade_actives : float list;
+  r_grade_spend : (string * float) list; r_author_spend : (string * float) list;
   r_author_walls : float list; r_author_actives : float list;   (* measure.1 *)
 }
 
@@ -281,6 +282,7 @@ let rollup ~edges samples =
     r_handoffs = List.length (List.filter (fun e -> e.e_edge = "handoff") edges);
     r_handoffs_measured = List.length (measured "author");
     r_grade_walls = values samples "grade.wall_s";
+    r_grade_actives = values samples "grade.active_s";
     r_grade_spend = spend samples "grade"; r_author_spend = spend samples "author";
     r_author_walls = values samples "author.wall_s"; r_author_actives = values samples "author.active_s" }
 
@@ -293,6 +295,7 @@ let rollup_json r =
   `Assoc [ ("grades", `Int r.r_grades); ("grades_measured", `Int r.r_grades_measured);
            ("handoffs", `Int r.r_handoffs); ("handoffs_measured", `Int r.r_handoffs_measured);
            ("grade_wall_s", stats r.r_grade_walls);
+           ("grade_active_s", stats r.r_grade_actives);
            ("author_wall_s", stats r.r_author_walls); ("author_active_s", stats r.r_author_actives);
            ("spend", `Assoc [ ("grade", `Assoc (List.map (fun (k, v) -> (k, f v)) r.r_grade_spend));
                               ("author", `Assoc (List.map (fun (k, v) -> (k, f v)) r.r_author_spend)) ]) ]

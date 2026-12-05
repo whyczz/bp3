@@ -14,6 +14,7 @@ type tx = {
   first_prompt : string;   (* the first user message's text: matched against, never stored *)
   first_ts : string;
   last_ts : string;
+  stamps : float list;     (* epoch seconds of non-session entries from first user message onward *)
   entries : entry list;    (* file order *)
   tool_calls : string list;    (* toolCall ids, first-seen order *)
   tool_results : string list;  (* toolResult toolCallIds *)
@@ -48,6 +49,7 @@ let text_of content =
 
 let parse text =
   let session = ref "" and cwd = ref "" and first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
+  let stamps = ref [] in
   let entries = ref [] and calls = ref [] and results = ref [] and skipped = ref 0 and bad = ref 0 in
   let seen_call = Hashtbl.create 64 and call_meta = Hashtbl.create 64 in
   let turn_seq = ref 0 in
@@ -109,10 +111,13 @@ let parse text =
                   | _ -> ())
              | _ ->
                  (* usage, compaction, branch_summary: usage when present *)
-                 if member "usage" j <> `Null then add_usage ~assistant:false ~model:(str "model" j) j (member "usage" j))
+                 if member "usage" j <> `Null then add_usage ~assistant:false ~model:(str "model" j) j (member "usage" j));
+            if ts <> "" && str "type" j <> "session" && !first_ts <> "" then
+              (match Tx.seconds ts with Some at -> stamps := at :: !stamps | None -> ())
         | _ -> incr skipped)
     (String.split_on_char '\n' text);
   { session = !session; cwd = !cwd; first_prompt = !first_prompt; first_ts = !first_ts; last_ts = !last_ts;
+    stamps = List.rev !stamps;
     entries = List.rev !entries; tool_calls = List.rev !calls; tool_results = List.rev !results;
     tool_spans = Tx.paired (List.rev !uses) (List.rev !results_at);
     tool_events = List.rev !events; s_user_steps = List.rev !user_steps; tool_errors = !tool_errors;
@@ -132,7 +137,9 @@ let cost tx =
   let turns = List.length (List.filter (fun e -> e.e_assistant) tx.entries) in
   let wall = match Tx.seconds tx.first_ts, Tx.seconds tx.last_ts with
     | Some a, Some b -> Float.round ((b -. a) *. 1000.) /. 1000. | _ -> 0. in
-  { Tx.wall_s = wall; tool_calls = List.length tx.tool_calls;
+  { Tx.wall_s = wall;
+    active_s = Tx.active_seconds ~tool_spans:tx.tool_spans tx.stamps;
+    tool_calls = List.length tx.tool_calls;
     context_end = (match last with
         | Some e -> e.e_usage.input + e.e_usage.cache_read + e.e_usage.cache_write + e.e_usage.output
         | None -> 0);
