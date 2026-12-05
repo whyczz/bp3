@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "slug": "2026-12-05-recursive-map-red-ink",
+  "title": "Recursive Map-Wide `/red-ink`: Walk `map.json` -> `quests[]` -> `nodes[]` with First-Class Map Decisions",
+  "status": "frozen",
+  "date": "2026-12-05",
+  "promoted": null,
+  "tldr": "Formalize map-wide recursive `/red-ink` so a single Socratic walk can review `map.json` plus its constituent `quest.json` blueprints in sync, track map-level `decisions[]` and `red_chair` as first-class typed chapters on `map.json`, and adopt all settled working copies cleanly in one pass.",
+  "context": "Surfaced live on 2026-12-05 during `/red-ink` of `docs/maps/sqlite-engine/map.json` alongside Wave 1 (`docs/quests/2026-12-05-sqlite-quest-store/quest.json`) and Wave 2 (`docs/quests/2026-12-05-sqlite-runtime-and-maps/quest.json`). Today `skills/red-ink/SKILL.md` handles one artifact at a time (`quest.json` or `map.json`), and `src/map/quest_map.ml` has no typed `decisions[]` or `red_chair` field on `map.json` (forcing map-wide decisions into untyped `shared_context.metadata.decisions`). Tightly coupled multi-wave maps need a first-class recursive red-ink procedure that walks macro map architecture + micro quest designs without drift, while large maps with unframed `planned` quests still need a map-only pass first.",
+  "sketch": [
+    "Extend `src/map/quest_map.ml` (`map.json` v1 optional fields) with first-class typed `decisions[]` (`{slice, topic, before, after, owner_words, date}`) and `red_chair` (`{findings[], open_questions[], context_citations[]}`), matching `quest.json#chapters.{decisions,red_chair}` and checked by `bp3 map check`.",
+    "Update `skills/red-ink/SKILL.md` with an explicit Map Mode: (a) copy `map.json` -> `map.red-ink.json` plus every framed `proposed` quest in `map.quests[]` -> `quest.red-ink.json` on one draft desk; (b) walk Slices 1-9 across shared map contracts + framed quests in sync (recording macro calls in `map.red-ink.json#decisions` and quest-specific calls in each `quest.red-ink.json#chapters.decisions`); (c) walk Slice 10 (`Plan`) at two levels: macro (`map.json` waves/tracks/`owns[]`/`overlap_files[]`) then recursive zoom-in per framed quest (`nodes[]`); (d) run closing red-chair + `bp3 map check` + `bp3 q check` on every framed quest before adopting all working copies together.",
+    "Support two map-red-ink scopes cleanly: `--map-only` (for large maps whose later waves are still `planned` without `quest.json`) vs recursive whole-map (default when framed `proposed` quests exist).",
+    "Deliberately out of scope: auto-generating unframed `quest.json` files during `/red-ink` (still belongs to `/quest`), or changing `bp3 map wave` execution semantics."
+  ],
+  "blockers": [
+    "Finish dogfooding the ad-hoc recursive map `/red-ink` on `docs/maps/sqlite-engine/map.json` first so we capture what actually worked vs felt heavy across all 10 slices.",
+    "Decide whether `map.json` should gain a unified `chapters: { decisions, red_chair }` wrapper (matching `quest.json` & `context.json` Repo Book) or top-level optional `decisions[]` / `red_chair` fields.",
+    "Decide how recursive `/red-ink` handles maps mixing already-`landed` quests, framed `proposed` quests, and unframed `planned` / `icebox` slots (copy only framed `proposed` quests; read `landed` and `icebox` read-only)."
+  ],
+  "promotion_trigger": "After completing the live `/red-ink` + execution of `docs/maps/sqlite-engine/map.json`, when the owner starts a second multi-quest map (or explicitly asks to codify recursive map `/red-ink` into `bp3 map` and `skills/red-ink/SKILL.md`)."
+}
