@@ -65,8 +65,14 @@ let default_grade_roles = {
   gr_micro = [ (Correctness, Flash) ];
   gr_standard = [ (Correctness, Flash); (Craft, Flash) ];
   gr_high_blast_radius = [ (Correctness, Flash); (Craft, Pro); (Red_chair, Pro) ];
-  gr_mechanical_delta = [ (Correctness, Flash_lite) ];
+  gr_mechanical_delta = [ (Correctness, Flash) ];
 }
+
+let roles_for_lane ~roles = function
+  | "micro" -> roles.gr_micro
+  | "high-blast-radius" -> roles.gr_high_blast_radius
+  | "mechanical_delta" -> roles.gr_mechanical_delta
+  | _ -> roles.gr_standard
 
 type t = {
   version : int;

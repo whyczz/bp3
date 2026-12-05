@@ -18,13 +18,15 @@ let case_layout_derives_quest_node_ref_branch_and_desk_paths _ =
   eq ".bp3/desks" Layout.legacy_desks_meta_dir;
   eq "/d/bp3-01234567" (Layout.repo_desks_dir "/d/" "bp3-01234567");
   eq "/bp3-01234567" (Layout.repo_desks_dir "/" "bp3-01234567");
-  eq "/.bp3/desks" (Layout.desks_base_of None (Some "/"));
+  eq "/tmp/bp3-desks" (Layout.desks_base_of None);
   eq "/d/bp3-01234567/quests/q1" (Layout.quest_desk_dir "/d/bp3-01234567" "q1");
   eq "/quests/q1" (Layout.quest_desk_dir "/" "q1");
   eq "/d/bp3-01234567/drafts/icebox-demo" (Layout.draft_desk_dir "/d/bp3-01234567" "icebox-demo");
   eq "/drafts/icebox-demo" (Layout.draft_desk_dir "/" "icebox-demo");
   eq "/d/bp3-01234567/runs/q1/node-2-x/R1" (Layout.run_desk_dir "/d/bp3-01234567" "q1" "node-2-x" "R1");
   eq "/runs/q1/node-2-x/R1" (Layout.run_desk_dir "/" "q1" "node-2-x" "R1");
+  eq "/d/bp3-01234567/briefs/q1/node-2-x/c1-a1-correctness.md"
+    (Layout.brief_file_path "/d/bp3-01234567" "q1" "node-2-x" 1 1 "correctness");
   eq "/d/bp3-01234567/.meta" (Layout.desks_meta_dir "/d/bp3-01234567");
   eq "/.meta" (Layout.desks_meta_dir "/")
 
@@ -34,10 +36,14 @@ let case_central_desks_base_and_repo_key _ =
   eq "my-cool-app" (Layout.sanitize_repo_slug "  My_Cool.App!! ");
   eq "repo" (Layout.sanitize_repo_slug "...");
   eq "repo" (Layout.sanitize_repo_slug "");
-  eq "/custom" (Layout.desks_base_of (Some "/custom/") (Some "/u/me"));
-  eq "/u/me/.bp3/desks" (Layout.desks_base_of None (Some "/u/me/"));
-  eq "/u/me/.bp3/desks" (Layout.desks_base_of (Some "") (Some "/u/me"));
-  eq ".bp3/desks" (Layout.desks_base_of None None);
+  eq "/custom" (Layout.desks_base_of (Some "/custom/"));
+  eq "/tmp/bp3-desks" (Layout.desks_base_of None);
+  eq "/tmp/bp3-desks" (Layout.desks_base_of (Some ""));
+  eq "/tmp/bp3-desks" (Layout.desks_base_of (Some "   "));
+  assert_equal (Some "/u/me/.bp3/desks/bp3-01234567")
+    (Layout.legacy_home_desks_dir (Some "/u/me/") "bp3-01234567");
+  assert_equal None (Layout.legacy_home_desks_dir None "bp3-01234567");
+  assert_equal None (Layout.legacy_home_desks_dir (Some "") "bp3-01234567");
   let k1 = Layout.repo_key "bp3" "/a/bp3/.git" in
   let k2 = Layout.repo_key "bp3" "/b/bp3/.git" in
   assert_bool "same repo name in distinct dirs yields distinct repo_key" (k1 <> k2);
@@ -107,15 +113,17 @@ let law_draft_quest_run_desks_are_pairwise_non_nesting =
     ~print:(fun (q, n, r, d) -> Printf.sprintf "%s %s %s %s" q n r d)
     QCheck2.Gen.(quad slug slug slug slug)
     (fun (q, n, r, d) ->
-      let repo_dir = "/tmp/desks/bp3-01234567" in
+      let repo_dir = "/tmp/bp3-desks/bp3-01234567" in
       let qd = Layout.quest_desk_dir repo_dir q in
       let rd = Layout.run_desk_dir repo_dir q n r in
       let dd = Layout.draft_desk_dir repo_dir d in
+      let bf = Layout.brief_file_path repo_dir q n 1 1 "correctness" in
       let disj a b =
         a <> b
         && not (String.starts_with ~prefix:(a ^ "/") b)
         && not (String.starts_with ~prefix:(b ^ "/") a) in
-      disj qd rd && disj qd dd && disj rd dd)
+      disj qd rd && disj qd dd && disj rd dd
+      && disj bf qd && disj bf rd && disj bf dd)
 
 let any_ascii = QCheck2.Gen.(string_size ~gen:(char_range ' ' '~') (int_range 0 24))
 

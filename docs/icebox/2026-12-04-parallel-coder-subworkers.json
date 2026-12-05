@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "slug": "2026-12-04-parallel-coder-subworkers",
+  "title": "Parallel Swarm-Style Coder Subworkers (`desk land --author` + Forked Context)",
+  "status": "frozen",
+  "date": "2026-12-04",
+  "promoted": null,
+  "tldr": "Run independent ready nodes inside a single quest in parallel using forked coder subworkers in isolated author desks, landed serially via `bp3 harness desk land --author`.",
+  "context": "Deferred during `/red-ink` framing of `docs/quests/2026-12-04-fast-induct-levers/quest.json` (2026-12-04). Owner settled on a clean v1 pattern first: main session holds full context and 'just codes' (fast inner loop), pushing 100% of heavy verification (`make check-full`, `craft`, `red-chair`) onto parallel fresh-context subagents while collapsing FSM ceremony via 1-shot `bp3 q` doors and `/tmp/bp3-desks`. Parallel coder subworkers for independent ready nodes within ONE quest were deliberately split out into this follow-up sketch.",
+  "sketch": [
+    "Add `bp3 harness desk prepare <quest> <node> --author` and `bp3 harness desk land --author <quest> <node>` (CAS rebase/ff onto `quest/<slug>`, refusing dirty trees or overlapping file conflicts).",
+    "When `bp3 q r <quest>` exposes >= 2 independent `ready` nodes with disjoint file ownership, spawn parallel coder subworkers (optionally using `/swarm` with `fork: \"coordinator\"` and `workspace: \"share\"` so each coder inherits design context without polluting the main session).",
+    "Serialize `desk land --author` + `e handoff --prepare-grades` on the quest branch while parallel cold verifiers grade each landed node commit in detached grade desks.",
+    "Extend `bp3 q <quest> metrics scrape` to join author-subagent transcripts by node + commit SHA alongside the main session's author windows.",
+    "Deliberately out of scope: cross-quest parallelism (already handled by `induct-map` waves on `map/<slug>`)."
+  ],
+  "blockers": [
+    "Requires measuring actual wall-time and context-compaction impact of `2026-12-04-fast-induct-levers` first; single-session main coder + parallel verifiers may already saturate most 2-4 node quests.",
+    "Needs an explicit `owns` or disjoint-file guard at node level (currently `owns` globs live on `map.json` quests, not `quest.json` nodes) to prevent mid-quest merge conflicts between parallel author desks.",
+    "Needs clear metrics attribution rules when multiple author subagents edit sibling nodes concurrently."
+  ],
+  "promotion_trigger": "After dogfooding `2026-12-04-fast-induct-levers` across 3+ real multi-branch quests, observed wall-clock authoring time across independent ready nodes accounts for > 40% of total quest runtime and serial main-session coding becomes the dominant bottleneck."
+}

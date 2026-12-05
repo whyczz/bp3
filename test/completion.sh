@@ -83,9 +83,15 @@ has "$out" --rule-ids; has "$out" --reason
 out=$(_bp3_candidates q toy-drive n parser-fix "")
 has "$out" r; has "$out" e; has "$out" brief
 out=$(_bp3_candidates q toy-drive n parser-fix brief "")
-has "$out" --role; has "$out" --desk
+has "$out" --role; has "$out" --desk; has "$out" --out
 out=$(_bp3_candidates q toy-drive n parser-fix brief --role "")
 for r in correctness craft red-chair; do has "$out" "$r"; done
+out=$(_bp3_candidates q c demo "--")
+has "$out" --file; has "$out" --prepare-desk; has "$out" --base; lacks "$out" --scaffold
+out=$(_bp3_candidates q toy-drive n parser-fix e handoff "--")
+has "$out" --prepare-grades; has "$out" --attempt
+out=$(_bp3_candidates q toy-drive n parser-fix e grade "--")
+has "$out" --release-desk
 out=$(_bp3_candidates q r "")
 has "$out" toy-drive
 out=$(_bp3_candidates q toy-drive r "")
@@ -224,7 +230,13 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q check toy-drive --chapter "")
   for ch in shape scope contract design decisions red_chair nodes; do has "$out" "$ch"; done
   out=$(zcand q toy-drive u parser-fix grade "--r")
-  has "$out" --rule-ids
+  has "$out" --rule-ids; has "$out" --release-desk
+  out=$(zcand q toy-drive n parser-fix brief "")
+  has "$out" --role; has "$out" --desk; has "$out" --out
+  out=$(zcand q c demo "--")
+  has "$out" --prepare-desk; has "$out" --base
+  out=$(zcand q toy-drive n parser-fix e handoff "--")
+  has "$out" --prepare-grades; has "$out" --attempt
 fi
 
 # --- silent failure: unbuilt binary / non-bp3 cwd says nothing ---

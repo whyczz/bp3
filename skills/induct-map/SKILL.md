@@ -29,8 +29,11 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    nod before launching desks. (Skipped in `induct-map-yolo`.)
 4. **Prepare quest desks serially:** before fanning out subagents, prepare
    every `launchable` quest desk **serially** off `map/<slug>` so git
-   worktree metadata never races:
-   `bp3 harness desk prepare --quest <q> --base map/<slug>`.
+   worktree metadata never races: either 1-shot
+   `bp3 q c --file docs/quests/<q>/quest.json --prepare-desk --base map/<slug>`
+   for uninitialized quests or
+   `bp3 harness desk prepare --quest <q> --base map/<slug>` when already
+   initialized.
 5. **Fan out parallel quest subagents (build + Stage A per-quest Warden):**
    read `bp3 map r <slug>` once before fanning out. When `.map.shared_context`
    is non-null, include `map.shared_context` (`prose`, `diagrams`, `metadata`)

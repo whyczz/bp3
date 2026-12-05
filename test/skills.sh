@@ -916,4 +916,42 @@ assert grep -qF 'chapters: { nodes, shape, scope, contract, design, decisions, r
 assert grep -qF 'revisions[]' "$repo/AGENTS.md"
 assert grep -qF 'grades[]' "$repo/AGENTS.md"
 
+# fast-induct-levers skills.1: /tmp/bp3-desks default, 1-shot --prepare-desk / --prepare-grades /
+# --release-desk / brief --out prompt_stub, inverted coder inner loop vs parallel cold correctness verifier,
+# once-per-quest metrics scrape, zero flash_lite default recommendation, coarser 2-4 node DAG guidance,
+# and frozen parallel-coder-subworkers icebox sketch.
+for dir in "${core_dirs[@]}"; do
+  iq="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md"
+  im="$dir/induct-map/SKILL.md" qf="$dir/quest/SKILL.md"
+  assert grep -qF '/tmp/bp3-desks/' "$iq"
+  assert grep -qF -- '--prepare-desk' "$iq"
+  assert grep -qF -- '--prepare-grades' "$iq"
+  assert grep -qF -- '--release-desk' "$iq"
+  assert grep -qF 'prompt_stub' "$iq"
+  assert grep -qF 'fast inner loop' "$iq"
+  assert grep -qF 'Measure once at quest end.' "$iq"
+  assert test -z "$(grep -n 'flash_lite' "$iq" || true)"
+  assert grep -qF -- '--prepare-desk' "$iy"
+  assert grep -qF -- '--prepare-grades' "$iy"
+  assert grep -qF -- '--release-desk' "$iy"
+  assert grep -qF 'prompt_stub' "$iy"
+  assert grep -qF -- '--prepare-desk --base map/<slug>' "$im"
+  assert grep -qF '2–4 node wide DAGs' "$qf"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF '/tmp/bp3-desks/' "$ub"
+  assert grep -qF -- '--prepare-desk' "$ub"
+  assert grep -qF -- '--prepare-grades' "$ub"
+  assert grep -qF -- '--release-desk' "$ub"
+  assert grep -qF 'prompt_stub' "$ub"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert grep -qF -- '--prepare-desk' "$repo/AGENTS.md"
+assert grep -qF -- '--prepare-grades' "$repo/AGENTS.md"
+assert grep -qF -- '--release-desk' "$repo/AGENTS.md"
+assert grep -qF 'prompt_stub' "$repo/AGENTS.md"
+assert test -f "$repo/docs/icebox/2026-12-04-parallel-coder-subworkers.json"
+assert jq -e '.version == 1 and .status == "frozen" and .promoted == null' "$repo/docs/icebox/2026-12-04-parallel-coder-subworkers.json" >/dev/null
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

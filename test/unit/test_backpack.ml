@@ -43,7 +43,13 @@ let case_grade_roles_overrides_and_refusals _ =
   let cfg = expect_ok (Backpack.parse txt) in
   assert_equal [ (Backpack.Correctness, Backpack.Flash) ] cfg.grade_roles.gr_micro;
   assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Pro) ] cfg.grade_roles.gr_standard;
-  assert_equal [ (Backpack.Correctness, Backpack.Flash_lite) ] cfg.grade_roles.gr_mechanical_delta;
+  assert_equal [ (Backpack.Correctness, Backpack.Flash) ] cfg.grade_roles.gr_mechanical_delta;
+  (* Legacy flash_lite still parses when explicitly present in historical manifests *)
+  let legacy_fl = expect_ok (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"mechanical_delta":{"correctness":"flash_lite"}}}}|}) in
+  assert_equal [ (Backpack.Correctness, Backpack.Flash_lite) ] legacy_fl.grade_roles.gr_mechanical_delta;
+  assert_equal [ (Backpack.Correctness, Backpack.Flash) ] (Backpack.roles_for_lane ~roles:Backpack.default_grade_roles "mechanical_delta");
+  assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Flash) ] (Backpack.roles_for_lane ~roles:Backpack.default_grade_roles "standard");
+  assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Pro); (Backpack.Red_chair, Backpack.Pro) ] (Backpack.roles_for_lane ~roles:Backpack.default_grade_roles "high-blast-radius");
   let j = Backpack.to_json cfg in
   assert_equal (`String "pro")
     (Yojson.Safe.Util.(j |> member "grade" |> member "roles" |> member "standard" |> member "craft"));

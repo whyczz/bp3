@@ -300,6 +300,29 @@ let case_node_chapters_render_contract_design_and_decisions_across_roles _ =
     assert_bool "is_verbatim" (Brief.is_verbatim b inp))
     [ Backpack.Correctness; Backpack.Craft; Backpack.Red_chair ]
 
+let case_prompt_stub_is_verbatim_and_rejects_tampering _ =
+  let i = { base with cycle = 2; prev = Some "1111111aaaa" } in
+  List.iter (fun role ->
+    let (digest, stub) =
+      Brief.render_prompt_stub ~role ~desk:"/tmp/bp3-desks/bp3-12345678/runs/q1/nd/g1"
+        ~brief_path:"/tmp/bp3-desks/bp3-12345678/briefs/q1/nd/c2-a1.md" i in
+    assert_equal ~printer:string_of_int 32 (String.length digest);
+    assert_bool "exact stub passes is_verbatim" (Brief.is_verbatim stub i);
+    assert_bool "stub with extra newline passes" (Brief.is_verbatim (stub ^ "\n") i);
+    assert_bool "stub with added author prose rejected"
+      (not (Brief.is_verbatim (stub ^ "Please ship quickly.\n") i));
+    let bad_digest = String.make 32 '0' in
+    let tampered =
+      Str.global_replace (Str.regexp_string digest) bad_digest stub in
+    assert_bool "stub with altered digest rejected" (not (Brief.is_verbatim tampered i));
+    assert_bool "stub with wrong commit rejected"
+      (not (Brief.is_verbatim stub { i with commit = String.make 40 'f' })))
+    [ Backpack.Correctness; Backpack.Craft; Backpack.Red_chair ];
+  let (_d2, no_desk_stub) =
+    Brief.render_prompt_stub ~role:Backpack.Correctness
+      ~brief_path:"/tmp/bp3-desks/bp3-12345678/briefs/q1/nd/c2-a1.md" i in
+  assert_bool "stub without desk passes is_verbatim" (Brief.is_verbatim no_desk_stub i)
+
 let () =
   run_test_tt_main
     ("brief" >::: [
@@ -312,6 +335,7 @@ let () =
        "case_context_json_grading_node_design_and_decisions_render_verbatim" >:: case_context_json_grading_node_design_and_decisions_render_verbatim;
        "case_specialist_roles_render_and_verbatim_with_legacy_compat" >:: case_specialist_roles_render_and_verbatim_with_legacy_compat;
        "case_node_chapters_render_contract_design_and_decisions_across_roles" >:: case_node_chapters_render_contract_design_and_decisions_across_roles;
+       "case_prompt_stub_is_verbatim_and_rejects_tampering" >:: case_prompt_stub_is_verbatim_and_rejects_tampering;
        QCheck_ounit.to_ounit2_test law_gates_verbatim_and_join_line;
        "case_is_verbatim_takes_the_render_and_nothing_else" >:: case_is_verbatim_takes_the_render_and_nothing_else;
        QCheck_ounit.to_ounit2_test law_is_verbatim_exact;

@@ -14,13 +14,16 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 ## Procedure
 
 1. Run `bp3 q r <quest>`. If it returns `E_NOT_FOUND` and
-   `docs/quests/<quest>/quest.json` exists, populate the quest and all
-   declared node branches atomically right now with
-   `bp3 q c [<quest>] --file docs/quests/<quest>/quest.json`, then
-   re-read `bp3 q r <quest>`; otherwise `bp3 q r <quest>` must answer
-   JSON, or stop. Prepare the quest desk
-   (`bp3 harness desk prepare --quest <quest>`) and author only there
-   (desks live centrally under `~/.bp3/desks/` in self and host modes).
+   `docs/quests/<quest>/quest.json` exists, initialize the quest, create
+   all declared node branches, and prepare the quest desk in **one shot**
+   with
+   `bp3 q c [<quest>] --file docs/quests/<quest>/quest.json --prepare-desk [--base <ref>]`
+   (returns `{desk, ready[]}` — zero extra `q r` or `desk prepare` calls;
+   otherwise `bp3 q r <quest>` must answer JSON, or stop). Prepare the quest desk
+   (`bp3 harness desk prepare --quest <quest>`) if not already prepared by
+   `--prepare-desk`, and author only inside it (desks live centrally under
+   `/tmp/bp3-desks/` in self and host modes; override via `BP3_DESKS_DIR`,
+   with automatic stale-worktree recovery after reboot).
    One session per quest: this session runs this quest and no other (if
    chaining right after a long `/red-ink`, `/compact` or open a fresh session
    first to avoid `context_bloat`), and `log.json` carries
@@ -41,19 +44,24 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
      in the background (Grade, below);
    - when nothing is being authored, take the first `todo` node in
      `ready` order and follow its `kind`:
-     - `code` (default): read its acceptance gates from `quest.json`,
-       make the
-       change, run the node's `prove by` checks (`make check-full`
-       before handoff), commit clean, run `./scripts/red-first` (or
-       `./scripts/receipt` when present in the repo) on the clean
-       commit so commit-prefix/test red-first rules pass, and cast
-       `bp3 q <quest> n <node> e handoff --commit <sha> --reason "..."`
+     - `code` (default) — **main session holds full context and just codes**:
+       read its acceptance gates from `quest.json` and front-load all
+       owned source + test files in one parallel `read_file` batch;
+       edit complete coherent slices before building (use
+       `write_file(Overwrite=true)` when rewriting >40% of a file and
+       a small python/sed script for mechanical multi-file renames);
+       run the **fast inner loop** (`make check` plus touched `test/*.sh`)
+       until green, commit clean, and cast the 1-shot
+       `bp3 q <quest> n <node> e handoff --commit <sha> --prepare-grades --reason "..."`
        (pass `--allow-protected` only when the node intentionally
        updates a protected governance path; otherwise `E_PROTECTED_FILE`
        refuses it), with the quest and node spelled out (or set as
        variables in the same command), so the scrape finds the author's
-       window;
-     - `direct`: run verification, commit clean, and cast `e handoff`
+       window. Do **not** run the heavy full-repo suite in the author
+       loop — the parallel cold `correctness` verifier owns 100% of
+       heavy verification (`./scripts/receipt` / `make check-full`,
+       `./scripts/red-first`, and `prove_by`) on the bound commit;
+     - `direct`: run fast verification, commit clean, and cast `e handoff`
        (auto-lands directly without a cold grader; `E_PROTECTED_FILE`
        still applies);
      - `research`: write the sourced report under `docs/` and sharpen
@@ -88,22 +96,29 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    - at the **cast boundary** (right after that handoff, or when
      nothing is left to author), wait for all parallel specialist roles
      spawned for a finished attempt, aggregate their verdicts into ONE
-     `e grade --verdict ship|needs_fix [--rule-ids <union>]` edge in
-     handoff order (`needs_fix` iff ANY role returns `[critical]` or
-     `[major]`; `ship` iff ALL roles return `ship`; pass the union of
-     cited `context.json#chapters.grading`, `context.json#chapters.craft`,
-     and `red-chair.*` rule IDs in `--rule-ids`) — `grade --verdict ship`
-     auto-lands directly on default `land: auto` plans (only cast
-     `e land --reason "..."` if a `land: manual` plan stopped in
-     `approved`) — and release its grade desk;
+     1-shot
+     `e grade --verdict ship|needs_fix [--mechanical] [--rule-ids <union>] --release-desk <run_id> --reason "..."`
+     edge in handoff order (`--release-desk` verifies `HEAD == bound_commit`
+     and clean desk BEFORE casting, refuses `E_WORKTREE` without casting
+     if dirty/mismatched, casts, releases the desk, and returns
+     `quest_ready` and `quest_fin`; `needs_fix` iff ANY role returns
+     `[critical]` or `[major]`; `ship` iff ALL roles return `ship`; pass
+     the union of cited `context.json#chapters.grading`,
+     `context.json#chapters.craft`, and `red-chair.*` rule IDs in
+     `--rule-ids`) — `grade --verdict ship` auto-lands directly on
+     default `land: auto` plans (only cast `e land --reason "..."` if a
+     `land: manual` plan stopped in `approved`);
    - `blocked`: stop and report the owed decision.
    Wait for a grader only when nothing is left to author.
-3. Re-read after every edge. A refusal is information: re-read,
-   never retry unchanged (e.g. `E_MISSING_ANCESTOR` on `handoff` means
-   rebase or merge the named landed dependency commits first).
+3. Use `grade_prep` / `quest_ready` / `quest_fin` returned by the 1-shot
+   edges (or re-read `bp3 q r <quest>` after manual edges). A refusal is
+   information: re-read, never retry unchanged (e.g. `E_MISSING_ANCESTOR`
+   on `handoff` means rebase or merge the named landed dependency commits
+   first).
 4. Loop until no node is ready and no grader is running, or one
-   blocks; give the report (and hand off to `warden` when all nodes
-   reach `node_fin`).
+   blocks; run `bp3 q <quest> metrics scrape` ONCE at quest completion
+   (before `warden`), then give the report (and hand off to `warden` when
+   all nodes reach `node_fin`).
 
 `ready` already means every dependency has landed, so a node
 authored while another is graded never depends on it. Casting
@@ -116,48 +131,57 @@ handoff, so a cast in the middle of authoring would cut it short.
 This session wrote the commit, so it never forms the verdict, and
 it never words the grader's brief either.
 
-- **Grade desk**: each grade runs in its own detached checkout at
-  the bound commit, never in the author's desk:
-  `bp3 harness desk prepare <quest> <node> --run grade-<node>-c<cycle>-a<attempt> --commit <sha>`.
-  Attempts count from `a1`; a grade dispatched again gets the next
-  attempt, so it never inherits a leftover desk.
-- **The brief is bp3's (role-scoped)**: read `repo_config.grade.roles`
-  (`backpack.json#grade.roles`) via `bp3 config` to look up the
-  `{role: model_tier}` map for the node's lane (`micro`, `standard`,
+- **Grade desk & brief-by-file (1-shot default)**: each grade runs in
+  its own detached checkout at the bound commit, never in the author's
+  desk. Passing `--prepare-grades [--attempt N]` on `e handoff` prepares
+  `grade-<node>-c<cycle>-a<attempt>`, resolves `repo_config.grade.roles`
+  (`backpack.json#grade.roles`) for the node's lane (`micro`, `standard`,
   `high-blast-radius`, or `mechanical_delta` on `c2+` after a
-  `--mechanical` `needs_fix`). For each configured role
-  (`correctness` | `craft` | `red-chair`), render its brief with
-  `bp3 q <quest> n <node> brief --role <role> --desk <grade desk path>`
-  (omitting `--role` defaults to `correctness`:
-  `bp3 q <quest> n <node> brief --desk <grade desk path>` and pass
+  `--mechanical` `needs_fix`), writes each role's verbatim brief to a
+  sibling file under `<repo_desks_dir>/briefs/...` (never inside the
+  grade desk), and returns `grade_prep.roles[]` with `{role, model,
+  brief_path, brief_digest, prompt_stub}`. Pass each role's 3-line
+  `prompt_stub` verbatim to `invoke_subagent` (NEVER paste 8 KB full
+  briefs into coordinator context — the grader reads `brief_path` cold).
+  Attempts count from `a1`; a grade dispatched again gets the next
+  attempt, so it never inherits a leftover desk. Manual fallback when
+  preparing a retry desk separately:
+  `bp3 harness desk prepare <quest> <node> --run grade-<node>-c<cycle>-a<attempt> --commit <sha>`.
+  Then render each role brief with
+  `bp3 q <quest> n <node> brief --role <role> --desk <grade desk path> --out <path>`
+  (or inline `bp3 q <quest> n <node> brief --desk <grade desk path>` and pass
   its `brief` text verbatim, adding nothing and leaving nothing
   out — extract with `jq -j .brief`, not `jq -r`, so trailing newlines
-  stay intact). The scrape renders each role brief again and counts any
-  difference as `brief_edited`. Only `correctness` executes
-  `./scripts/receipt`, builds, and acceptance probes (with
-  `context.json#chapters.grading` naming the repo gate `make check-full`);
-  `craft` runs pure read-only static review strictly against
-  `context.json#chapters.craft` rule IDs; `red-chair` runs pure
+  stay intact).
+- **The brief is bp3's (role-scoped)**: `bp3 q` renders each configured
+  role (`correctness` | `craft` | `red-chair`) strictly from the bound
+  commit. The scrape checks either the exact 3-line digest-verified
+  `prompt_stub` or the full inline brief verbatim, counting any added
+  prose or altered digest as `brief_edited`. Only `correctness` executes
+  `./scripts/receipt`, `./scripts/red-first`, builds, and acceptance
+  probes (with `context.json#chapters.grading` naming the repo gate
+  `make check-full`); `craft` runs pure read-only static review strictly
+  against `context.json#chapters.craft` rule IDs; `red-chair` runs pure
   read-only static adversarial review (`red-chair.*` rule IDs); no
   author rationale enters any brief.
 - **Parallel specialist fan-out (subagent available)** (Claude Code's
-  Agent tool, Antigravity's `invoke_subagent`): spawn ALL roles configured
-  in `repo_config.grade.roles.<lane>` in parallel in the background,
+  Agent tool, Antigravity's `invoke_subagent`): spawn ALL roles returned
+  in `grade_prep.roles[]` (configured in `repo_config.grade.roles.<lane>`)
+  in ONE single parallel tool-call batch in the background,
   sharing the same detached read-only grade desk (safe because only
-  `correctness` runs builds/tests). Each grader returns its verdict as
-  data and makes no `bp3 q` calls (pure grade); one fresh grader per
-  `(attempt, role)`, never reused across commits. Default
-  `backpack.json#grade.roles` model tiers when omitted:
+  `correctness` runs builds/tests). Each grader reads its `brief_path`,
+  returns its verdict as data, and makes no `bp3 q` calls (pure grade);
+  one fresh grader per `(attempt, role)`, never reused across commits.
+  Default `backpack.json#grade.roles` model tiers when omitted:
   - `micro` / docs / skill nodes -> `correctness`: `Model: "flash"`
   - `standard` nodes -> `Model: "flash"` (`correctness`: `"flash"`, `craft`: `"flash"`)
   - `high-blast-radius` nodes -> `correctness`: `"flash"`, `craft`: `"pro"`, `red-chair`: `"pro"`
   - `c2+` mechanical delta re-grades (`mechanical_delta`, following a `--mechanical`
-    `needs_fix`) -> `correctness`: `"flash_lite"` (fallback `Model: "flash"` if tier unavailable)
+    `needs_fix`) -> `correctness`: `Model: "flash"`
 - **Single aggregated cast**: at the cast boundary, wait for EVERY
-  specialist role spawned for the attempt, verify the grade desk
-  (`git rev-parse HEAD` == bound commit, `git status --short` empty),
-  and collapse all role verdicts into ONE
-  `bp3 q <quest> n <node> e grade --verdict ship|needs_fix [--mechanical] [--rule-ids <union>] --reason "..."`
+  specialist role spawned for the attempt and collapse all role verdicts
+  into ONE 1-shot
+  `bp3 q <quest> n <node> e grade --verdict ship|needs_fix [--mechanical] [--rule-ids <union>] --release-desk <run_id> --reason "..."`
   edge (`needs_fix` iff ANY role returned `[critical]` or `[major]`;
   `ship` iff ALL roles returned `ship`; set `--mechanical` only when
   every `needs_fix` role reported `MECHANICAL: yes`; pass the union of
@@ -184,10 +208,13 @@ it never words the grader's brief either.
 - **Verify, then cast**: before casting a verdict, check its grade
   desk. `git rev-parse HEAD` must print the bound commit, and
   `git status --short` must print nothing. Then cast the verdict
-  verbatim, bound to that commit, and release the desk. Otherwise
+  verbatim, bound to that commit, and release the desk (`e grade
+  --release-desk <run_id>` enforces this automatically before casting,
+  refusing `E_WORKTREE` without casting if dirty or mismatched). Otherwise
   the verdict is void: cast nothing, keep the desk for the owner,
   and start the next attempt in a fresh desk.
-- **Measure every grade.** Right after casting a verdict, run
+- **Measure once at quest end.** After the final node lands (before
+  running `warden`), run
   `bp3 q <quest> metrics scrape`. It finds the grader by the brief's
   first line (partitioning parallel specialist transcripts by their
   `[<role>]` marker, legacy untagged -> `correctness`, summing

@@ -182,15 +182,27 @@ let do_quest_create_from_file quest_opt file_path fl id =
     ] in
     let extra = if n.kind = Explore then [("explore", explore_json st)] else [] in
     `Assoc (base @ extra)) ordered in
+  if fl.base <> None && not fl.prepare_desk then
+    usage "--base requires --prepare-desk";
   let lc_fields = match resolved_lc with
     | Some (lc, src) ->
         [ ("lifecycle", json_str (Backpack.lifecycle_to_string lc));
           ("lifecycle_source", json_str (Quest_spec.lifecycle_source_to_string src)) ]
     | None -> [] in
+  let desk_fields =
+    if not fl.prepare_desk then []
+    else
+      let prep = unwrap_cli_result (Worktree.do_prepare_quest ?base:fl.base quest) in
+      let desk_path = Util.get_str prep "path" "" in
+      let ready_ids =
+        ordered
+        |> List.filter_map (fun (n : Quest_spec.node_spec) ->
+             if n.depends_on = [] then Some (json_str n.id) else None) in
+      [ ("desk", json_str desk_path); ("ready", `List ready_ids) ] in
   with_warnings id true ([
     ("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed");
     ("spec", json_str file_path); ("nodes", `List node_summaries);
-  ] @ lc_fields)
+  ] @ lc_fields @ desk_fields)
 
 let do_quest_delete quest fl id =
   reject_fast fl;
@@ -331,28 +343,43 @@ let do_node_delete quest node fl id =
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
     ("node", json_str node); ("state", json_str "deleted")]
 
+let write_file_atomic ~path ~content =
+  Util.mkdir_p (Filename.dirname path);
+  let tmp = Printf.sprintf "%s.%d.tmp" path (Unix.getpid ()) in
+  let oc = open_out_bin tmp in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content);
+  Sys.rename tmp path
+
 (* The grader's cold brief (induct-inline-as-default brief.1): a read.
    It exists only while the bound commit waits on its grade; the one
-   caller input is a desk path, checked so it can carry nothing else. *)
+   caller input is a desk path, checked so it can carry nothing else.
+   With --out <path>, writes the rendered brief atomically to disk and
+   returns brief_path, brief_digest, and the 3-line pure prompt_stub. *)
 let do_brief quest node tail =
   check_slug quest; check_slug node;
-  let rec parse_args desk role = function
-    | [] -> (desk, Option.value role ~default:Backpack.Correctness)
+  let rec parse_args desk role out_path = function
+    | [] -> (desk, Option.value role ~default:Backpack.Correctness, out_path)
     | f :: d :: rest when f = Names.flag_desk ->
         if desk <> None then usage ("duplicate " ^ Names.flag_desk);
         if not (Brief.desk_shape d) || not (Sys.file_exists d && Sys.is_directory d)
         then usage (Names.flag_desk ^ " needs an absolute path to an existing directory, printable ASCII with no space")
-        else parse_args (Some d) role rest
+        else parse_args (Some d) role out_path rest
     | f :: r :: rest when f = Names.flag_role ->
         if role <> None then usage ("duplicate " ^ Names.flag_role);
         (match Backpack.grade_role_of_string r with
-         | Some gr -> parse_args desk (Some gr) rest
+         | Some gr -> parse_args desk (Some gr) out_path rest
          | None ->
              usage (Names.flag_role ^ " must be " ^ String.concat "|" Backpack.valid_grade_roles))
+    | f :: p :: rest when f = Names.flag_out ->
+        if out_path <> None then usage ("duplicate " ^ Names.flag_out);
+        if not (Brief.desk_shape p) then
+          usage (Names.flag_out ^ " needs an absolute file path, printable ASCII with no space")
+        else parse_args desk role (Some p) rest
     | _ ->
-        usage (Names.verb_brief ^ " takes only " ^ Names.flag_desk ^ " <path> and "
-               ^ Names.flag_role ^ " <" ^ String.concat "|" Backpack.valid_grade_roles ^ ">") in
-  let (desk, role) = parse_args None None tail in
+        usage (Names.verb_brief ^ " takes only " ^ Names.flag_desk ^ " <path>, "
+               ^ Names.flag_role ^ " <" ^ String.concat "|" Backpack.valid_grade_roles
+               ^ ">, and " ^ Names.flag_out ^ " <path>") in
+  let (desk, role, out_path) = parse_args None None None tail in
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
   let (_, s, _) = (match fold_node quest node with Some v -> v | None -> not_found "node" node) in
   let commit = (match s.st, s.bound with
@@ -362,10 +389,105 @@ let do_brief quest node tail =
           (`Assoc [("state", json_str s.st); ("legal_edges", `List (List.map json_str (legal_edges_for s.node_kind s.st)))])
           "A brief exists only for a commit waiting on its grade; re-read the node." 1) in
   let i = Brief.inputs ~quest ~node ~cycle:s.cycle ~commit ~upto:None in
-  `Assoc [("ok", `Bool true); ("quest", json_str quest); ("node", json_str node);
-          ("cycle", `Int s.cycle); ("commit", json_str commit);
-          ("role", json_str (Backpack.grade_role_to_string role));
-          ("brief", json_str (Brief.render ~role ?desk i))]
+  let rendered = Brief.render ~role ?desk i in
+  let out_fields =
+    match out_path with
+    | None -> []
+    | Some p ->
+        write_file_atomic ~path:p ~content:rendered;
+        let (digest, stub) = Brief.render_prompt_stub ~role ?desk ~brief_path:p i in
+        [ ("brief_path", json_str p);
+          ("brief_digest", json_str digest);
+          ("prompt_stub", json_str stub) ] in
+  `Assoc ([ ("ok", `Bool true); ("quest", json_str quest); ("node", json_str node);
+            ("cycle", `Int s.cycle); ("commit", json_str commit);
+            ("role", json_str (Backpack.grade_role_to_string role));
+            ("brief", json_str rendered) ] @ out_fields)
+
+let last_grade_was_mechanical text =
+  let hist = history_of_text text in
+  match List.rev hist.grades with
+  | g :: _ -> g.gr_verdict = "needs_fix" && g.gr_mechanical
+  | [] -> false
+
+let node_lane_at_commit ~quest ~node ~commit =
+  match git_show commit (quest_json_path quest) with
+  | None -> "standard"
+  | Some raw ->
+      (match Quest_spec.parse_string raw with
+       | Error _ -> "standard"
+       | Ok spec ->
+           (match List.find_opt (fun (n : Quest_spec.node_spec) -> n.id = node) (Quest_spec.nodes spec) with
+            | Some n -> n.lane
+            | None -> "standard"))
+
+let prepare_grades_after_handoff ~quest ~node ~commit ~cycle ~attempt ~prev_was_mechanical =
+  let open Syntax.Result_syntax in
+  let run_id = Printf.sprintf "grade-%s-c%d-a%d" node cycle attempt in
+  let* prep = Worktree.do_prepare quest node run_id (Some commit) None in
+  let desk = Util.get_str prep "path" "" in
+  let lane =
+    if cycle >= 2 && prev_was_mechanical then "mechanical_delta"
+    else node_lane_at_commit ~quest ~node ~commit in
+  let grade_roles =
+    match Backpack.load_opt (current_root ()) with
+    | Ok (Some cfg) -> cfg.Backpack.grade_roles
+    | Ok None | Error _ -> Backpack.default_grade_roles in
+  let role_pairs = Backpack.roles_for_lane ~roles:grade_roles lane in
+  let brief_i = Brief.inputs ~quest ~node ~cycle ~commit ~upto:None in
+  let repo_dir = Worktree.repo_desks_dir () in
+  let roles_json =
+    List.map (fun (role, tier) ->
+      let role_str = Backpack.grade_role_to_string role in
+      let brief_path = Layout.brief_file_path repo_dir quest node cycle attempt role_str in
+      let rendered = Brief.render ~role ~desk brief_i in
+      write_file_atomic ~path:brief_path ~content:rendered;
+      let (digest, stub) = Brief.render_prompt_stub ~role ~desk ~brief_path brief_i in
+      `Assoc [
+        ("role", json_str role_str);
+        ("model", json_str (Backpack.model_tier_to_string tier));
+        ("brief_path", json_str brief_path);
+        ("brief_digest", json_str digest);
+        ("prompt_stub", json_str stub);
+      ]) role_pairs in
+  Ok (`Assoc [
+    ("run_id", json_str run_id);
+    ("desk", json_str desk);
+    ("lane", json_str lane);
+    ("roles", `List roles_json);
+  ])
+
+let verify_grade_desk ~run_id ~bound_commit =
+  let open Syntax.Result_syntax in
+  let* r =
+    match Worktree.load_record run_id with
+    | Some r -> Ok r
+    | None -> cli_not_found "grade desk" run_id in
+  let* info = Worktree.inspect_info r.r_path in
+  let* () =
+    if info.idirty then
+      cli_error Names.e_worktree
+        (`Assoc [("run_id", json_str run_id); ("path", json_str r.r_path);
+                 ("changed_count", `Int info.ichanged)])
+        "Grade desk is dirty; verdict is void (not cast, desk kept for inspection)." 1
+    else Ok () in
+  let head, hcode = Worktree.git_in (Worktree.abs_path r.r_path) ["rev-parse"; "HEAD"] in
+  let head = String.trim head in
+  let* () =
+    if hcode <> 0 || head <> bound_commit then
+      cli_error Names.e_worktree
+        (`Assoc [("run_id", json_str run_id); ("path", json_str r.r_path);
+                 ("head", json_str head); ("bound", json_str bound_commit)])
+        "Grade desk HEAD does not match bound commit; verdict is void (not cast)." 1
+    else Ok () in
+  Ok r
+
+let quest_rollup_tail quest =
+  let (view, _, _, _) = quest_view ~include_changes:false quest in
+  let fs = match view with `Assoc xs -> xs | _ -> [] in
+  let ready = dlist fs "ready" in
+  let fin = dstr fs "fin" = "goal_fin" in
+  [ ("quest_ready", `List ready); ("quest_fin", `Bool fin) ]
 
 let do_update quest node edge fl id =
   reject_fast fl;
@@ -379,7 +501,7 @@ let do_update quest node edge fl id =
        | _ -> (match fl.reason with Some r when r <> "" -> r | _ -> usage "--note or --reason is required for iterate"))
     else require_reason fl in
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
-  let (_, s, _) = (match fold_node quest node with Some v -> v | None -> not_found "node" node) in
+  let (_, s, node_text) = (match fold_node quest node with Some v -> v | None -> not_found "node" node) in
   let (_, qt, deps) = (match fold_quest quest with Some (_, _, a, b, _) -> ((), a, b) | None -> not_found "quest" quest) in
   let knobs = effective_knobs ~quest_type:qt ~node_type:s.node_type in
   let finish ns line =
@@ -567,7 +689,18 @@ let do_update quest node edge fl id =
         let ns = { ns_base with st = "handed_off" } in
         let line = ledger_line ~edge ~from:s.st ~to_:"handed_off" ~cycle:s.cycle
           ~commit:(Some full) ~verdict:None ~reason ~id ~extra:handoff_extra () in
-        finish ns line
+        let base_json = finish ns line in
+        if not fl.prepare_grades then base_json
+        else
+          let attempt = Option.value fl.attempt ~default:1 in
+          let prev_was_mechanical = last_grade_was_mechanical node_text in
+          let prep =
+            unwrap_cli_result
+              (prepare_grades_after_handoff ~quest ~node ~commit:full ~cycle:ns.cycle
+                 ~attempt ~prev_was_mechanical) in
+          (match base_json with
+           | `Assoc fs -> `Assoc (fs @ [ ("grade_prep", prep) ])
+           | other -> other)
       end
   | "iterate" ->
       if s.node_kind <> Explore || s.st <> "todo" then illegal_for s.node_kind s.st edge;
@@ -624,14 +757,18 @@ let do_update quest node edge fl id =
       if s.st <> "handed_off" then illegal_for s.node_kind s.st edge;
       let v = (match fl.verdict with Some v -> v | None -> usage "--verdict is required") in
       if v <> "ship" && v <> "needs_fix" then usage ("invalid verdict for " ^ edge ^ ": " ^ v);
+      let bound = (match s.bound with Some b -> b | None -> "") in
       (match fl.commit with
        | Some c ->
            let rc = (match resolve_commit c with Some f -> f | None -> c) in
-           let bound = (match s.bound with Some b -> b | None -> "") in
            if rc <> bound then
              err Names.e_commit_mismatch (`Assoc [("commit", json_str c); ("bound", json_str bound)])
                "Verdict must bind the exact current commit; re-read and retry." 1
        | None -> ());
+      let verified_desk =
+        match fl.release_desk with
+        | None -> None
+        | Some run_id -> Some (unwrap_cli_result (verify_grade_desk ~run_id ~bound_commit:bound)) in
       (match fl.verify_verdict with
        | Some vv when vv <> "pass" && vv <> "fail" ->
            usage "--verify-verdict must be pass or fail"
@@ -643,33 +780,42 @@ let do_update quest node edge fl id =
         (match fl.verify_verdict with Some vv -> [("verify_verdict", json_str vv)] | None -> []) @
         (if fl.mechanical then [("fix_class", json_str "mechanical")] else []) @
         (if fl.rule_ids <> [] then [("rule_ids", `List (List.map json_str fl.rule_ids))] else []) in
-      if not positive then begin
-        (* Pure-grade (followup.5): a named mechanical fix never
-           blocks; the cycle cap counts disagreement cycles only,
-           so a mechanical needs_fix always returns to todo. *)
-        let (nst, ncyc) =
-          if fl.mechanical then ("todo", s.cycle + 1)
-          else if s.cycle >= knobs.max_cycles then ("blocked", s.cycle)
-          else ("todo", s.cycle + 1) in
-        let ns = { s with st = nst; cycle = ncyc; grade_ok = false; verify_ok = false } in
-        if nst = "blocked" then begin ns.blocked_reason <- reason; ns.blocked_since <- now_ts () end;
-        let line = ledger_line ~edge ~from:s.st ~to_:nst ~cycle:ncyc
-          ~commit:s.last_commit ~verdict:(Some v) ~reason ~id ~extra:cast_extra () in
-        let base = finish ns line in
-        if nst = "blocked" then
-          (match base with `Assoc fs -> `Assoc (fs @ [("human_action_required", `Bool true)]) | o -> o)
-        else base
-      end else begin
-        let ns = { s with grade_ok = true; verify_ok = true } in
-        if knobs.auto_land then
-          land_and_advance ~from_state:s.st ~ns ~edge ~verdict:(Some v) ~extra:cast_extra ()
-        else begin
-          let ns = { ns with st = "approved" } in
-          let line = ledger_line ~edge ~from:s.st ~to_:"approved" ~cycle:s.cycle
+      let grade_result =
+        if not positive then begin
+          (* Pure-grade (followup.5): a named mechanical fix never
+             blocks; the cycle cap counts disagreement cycles only,
+             so a mechanical needs_fix always returns to todo. *)
+          let (nst, ncyc) =
+            if fl.mechanical then ("todo", s.cycle + 1)
+            else if s.cycle >= knobs.max_cycles then ("blocked", s.cycle)
+            else ("todo", s.cycle + 1) in
+          let ns = { s with st = nst; cycle = ncyc; grade_ok = false; verify_ok = false } in
+          if nst = "blocked" then begin ns.blocked_reason <- reason; ns.blocked_since <- now_ts () end;
+          let line = ledger_line ~edge ~from:s.st ~to_:nst ~cycle:ncyc
             ~commit:s.last_commit ~verdict:(Some v) ~reason ~id ~extra:cast_extra () in
-          finish ns line
-        end
-      end
+          let base = finish ns line in
+          if nst = "blocked" then
+            (match base with `Assoc fs -> `Assoc (fs @ [("human_action_required", `Bool true)]) | o -> o)
+          else base
+        end else begin
+          let ns = { s with grade_ok = true; verify_ok = true } in
+          if knobs.auto_land then
+            land_and_advance ~from_state:s.st ~ns ~edge ~verdict:(Some v) ~extra:cast_extra ()
+          else begin
+            let ns = { ns with st = "approved" } in
+            let line = ledger_line ~edge ~from:s.st ~to_:"approved" ~cycle:s.cycle
+              ~commit:s.last_commit ~verdict:(Some v) ~reason ~id ~extra:cast_extra () in
+            finish ns line
+          end
+        end in
+      (match verified_desk with
+       | None -> grade_result
+       | Some r ->
+           let released = match Worktree.release_record r false with Ok _ -> true | Error _ -> false in
+           let tail = [ ("released", `Bool released) ] @ quest_rollup_tail quest in
+           (match grade_result with
+            | `Assoc fs -> `Assoc (fs @ tail)
+            | other -> other))
   | "land" ->
       if s.st <> "approved" then illegal_for s.node_kind s.st edge;
       (match fl.commit with
@@ -787,7 +933,7 @@ Run bp3 q <door> -h for that door's verbs, edges, and flags.\n"
 
 let help_quest_door = "bp3 q <quest door> - verbs:\n\
   bp3 q c <quest> [--type <goal_type>] [--depends-on <a,b>]    create a quest\n\
-  bp3 q c [<quest>] --file <quest.json>                        atomically initialize quest + nodes from quest.json\n\
+  bp3 q c [<quest>] --file <quest.json> [--prepare-desk [--base <ref>]]  atomically initialize quest + nodes (+ optional quest desk)\n\
   bp3 q r [<quest>] [--format json|table|tree] [--fast]        list quests, or read one (--fast skips diff-tree & repo-wide version scan)\n\
   bp3 q d <quest> --reason <why>                               delete a quest\n\
 Long forms: create, read, delete. Example: bp3 q c my-quest --type default\n"
@@ -987,15 +1133,15 @@ let do_scratchpad quest tail id =
 
 let help_update = "bp3 q <quest> u <node> <edge> - edges and their flags:\n\
   edges: handoff grade land approve iterate block resume\n\
-  handoff --commit <sha> [--allow-protected] [--outcome hit|missed|inconclusive] --reason <why>    bind a clean commit (auto-lands direct/research/explore)\n\
-  grade   --verdict ship|needs_fix [--verify-verdict pass|fail] [--mechanical] --reason <why>   auto-lands on ship (land: auto) or approves (land: manual)\n\
+  handoff --commit <sha> [--allow-protected] [--prepare-grades [--attempt N]] [--outcome hit|missed|inconclusive] --reason <why>    bind a clean commit\n\
+  grade   --verdict ship|needs_fix [--verify-verdict pass|fail] [--mechanical] [--rule-ids a,b] [--release-desk <run_id>] --reason <why>   auto-lands on ship\n\
   land    --reason <why>                   land an approved node (land: manual plans)\n\
   approve --reason <why>                   approve a human-gate (human or yolo) or human-actor (human only)\n\
   iterate --note <what>                    record one explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)\n\
   block   --reason <why>                   park for a human decision\n\
   resume  --reason <why>                   human only: unblock\n\
 Shared flags: --format json|table|tree, --target <name>, --kind code|direct|research|explore|human-gate|human-actor, --max-iterations <n>.\n\
-Example: bp3 q my-quest u node-1 handoff --commit abc123 --reason \"ready\"\n"
+Example: bp3 q my-quest u node-1 handoff --commit abc123 --prepare-grades --reason \"ready\"\n"
 
 let help_harness = "bp3 harness - machine-local desks:\n\
   bp3 harness desk <verb> ...   verbs: derive, create, inspect, remove, prepare, check, exit, release, land, list\n\

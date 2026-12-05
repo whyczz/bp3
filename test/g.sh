@@ -1139,6 +1139,94 @@ if git ls-tree -r --name-only refs/heads/bp3/node/hist-demo/h1 | grep -q 'state\
   fail "hist-demo/h1 ref should not contain state.yaml"
 fi
 
+# --- fsm.1: 1-shot q c --file --prepare-desk, brief --out, handoff --prepare-grades, grade --release-desk ---
+mkdir -p docs/quests/oneshot-q
+cat > docs/quests/oneshot-q/quest.json <<'JSON'
+{
+  "version": 1,
+  "quest": "oneshot-q",
+  "status": "proposed",
+  "title": "One-shot FSM test",
+  "tldr": "Exercise 1-shot quest init, brief --out, handoff --prepare-grades, and grade --release-desk.",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "chapters": {
+    "nodes": [
+      {
+        "id": "node-a-1-core",
+        "node": "a.1",
+        "title": "core",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "core work",
+        "output": "core.txt",
+        "acceptance": {"objective": "add core.txt", "prove_by": ["test -f core.txt"], "done_when": "core.txt exists"}
+      },
+      {
+        "id": "node-b-1-doc",
+        "node": "b.1",
+        "title": "doc",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": ["node-a-1-core"],
+        "intent": "doc work",
+        "output": "doc.txt",
+        "acceptance": {"objective": "add doc.txt", "prove_by": ["test -f doc.txt"], "done_when": "doc.txt exists"}
+      }
+    ]
+  }
+}
+JSON
+git add docs/quests/oneshot-q/quest.json && git commit -qm "docs: add oneshot-q spec"
+os_init=$(q c --file docs/quests/oneshot-q/quest.json --prepare-desk) || fail "q c --prepare-desk: $os_init"
+os_desk=$(echo "$os_init" | jq -r '.desk')
+echo "$os_init" | jq -e '.ok == true and .quest == "oneshot-q" and (.desk | length > 0) and .ready == ["node-a-1-core"]' >/dev/null || fail "oneshot init json: $os_init"
+[ -d "$os_desk" ] || fail "oneshot desk missing: $os_desk"
+echo "core" > "$os_desk/core.txt"
+git -C "$os_desk" add core.txt && git -C "$os_desk" commit -qm "feat: core.txt"
+OS_SHA=$(git -C "$os_desk" rev-parse HEAD)
+os_ho=$(q oneshot-q n node-a-1-core e handoff --commit "$OS_SHA" --prepare-grades --reason "c1") || fail "handoff --prepare-grades: $os_ho"
+os_run=$(echo "$os_ho" | jq -r '.grade_prep.run_id')
+os_gdesk=$(echo "$os_ho" | jq -r '.grade_prep.desk')
+os_bf0=$(echo "$os_ho" | jq -r '.grade_prep.roles[0].brief_path')
+echo "$os_ho" | jq -e '.ok == true and .state == "handed_off" and .grade_prep.lane == "standard" and (.grade_prep.roles | length) == 2 and .grade_prep.roles[0].role == "correctness" and .grade_prep.roles[0].model == "flash" and .grade_prep.roles[1].role == "craft" and .grade_prep.roles[1].model == "flash"' >/dev/null || fail "handoff grade_prep shape: $os_ho"
+[ -f "$os_bf0" ] || fail "brief file not written: $os_bf0"
+[ -z "$(git -C "$os_gdesk" status --short)" ] || fail "grade desk dirty after writing sibling brief files"
+# Standalone brief --out also works and returns brief_path + brief_digest + prompt_stub
+os_out_bf="$work/standalone-brief.md"
+os_br=$(q oneshot-q n node-a-1-core brief --role correctness --desk "$os_gdesk" --out "$os_out_bf") || fail "brief --out: $os_br"
+echo "$os_br" | jq -e --arg p "$os_out_bf" '.ok == true and .brief_path == $p and (.brief_digest | length) == 32 and (.prompt_stub | contains("Brief file: "))' >/dev/null || fail "brief --out shape: $os_br"
+[ -f "$os_out_bf" ] || fail "standalone brief --out missing"
+# Dirty grade desk MUST be refused by e grade --release-desk BEFORE casting!
+echo dirty > "$os_gdesk/stray.txt"
+if os_bad=$(q oneshot-q n node-a-1-core e grade --verdict ship --release-desk "$os_run" --reason "should fail" 2>&1); then fail "dirty grade desk accepted on --release-desk"; fi
+echo "$os_bad" | jq -e '.ok == false and .error.code == "E_WORKTREE"' >/dev/null || fail "dirty grade desk code: $os_bad"
+q oneshot-q n node-a-1-core r | jq -e '.state == "handed_off"' >/dev/null || fail "dirty grade desk should not have cast grade"
+rm "$os_gdesk/stray.txt"
+# Clean grade desk -> verifies, casts mechanical needs_fix, releases desk; cycle 2 handoff --prepare-grades selects mechanical_delta (flash, NOT flash_lite!)
+os_nf=$(q oneshot-q n node-a-1-core e grade --verdict needs_fix --mechanical --release-desk "$os_run" --reason "tiny fix") || fail "grade needs_fix --release-desk: $os_nf"
+echo "$os_nf" | jq -e '.ok == true and .state == "todo" and .released == true and .quest_fin == false' >/dev/null || fail "grade needs_fix json: $os_nf"
+[ ! -d "$os_gdesk" ] || fail "grade desk not released on needs_fix"
+echo "core2" >> "$os_desk/core.txt"
+git -C "$os_desk" add core.txt && git -C "$os_desk" commit -qm "fix: core2"
+OS_SHA2=$(git -C "$os_desk" rev-parse HEAD)
+os_ho2=$(q oneshot-q n node-a-1-core e handoff --commit "$OS_SHA2" --prepare-grades --reason "c2") || fail "c2 handoff --prepare-grades: $os_ho2"
+os_run2=$(echo "$os_ho2" | jq -r '.grade_prep.run_id')
+echo "$os_ho2" | jq -e '.grade_prep.lane == "mechanical_delta" and (.grade_prep.roles | length) == 1 and .grade_prep.roles[0].model == "flash"' >/dev/null || fail "c2 mechanical_delta lane/model: $os_ho2"
+os_ship=$(q oneshot-q n node-a-1-core e grade --verdict ship --release-desk "$os_run2" --reason "lgtm") || fail "c2 ship --release-desk: $os_ship"
+echo "$os_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .quest_ready == ["node-b-1-doc"] and .quest_fin == false' >/dev/null || fail "c2 ship json: $os_ship"
+# Final node (micro lane) -> quest_fin == true when all nodes land!
+echo "doc" > "$os_desk/doc.txt"
+git -C "$os_desk" add doc.txt && git -C "$os_desk" commit -qm "docs: doc.txt"
+OS_DOC_SHA=$(git -C "$os_desk" rev-parse HEAD)
+os_doc_ho=$(q oneshot-q n node-b-1-doc e handoff --commit "$OS_DOC_SHA" --prepare-grades --reason "doc c1") || fail "doc handoff --prepare-grades: $os_doc_ho"
+os_doc_run=$(echo "$os_doc_ho" | jq -r '.grade_prep.run_id')
+echo "$os_doc_ho" | jq -e '.grade_prep.lane == "micro" and (.grade_prep.roles | length) == 1 and .grade_prep.roles[0].model == "flash"' >/dev/null || fail "doc micro lane/model: $os_doc_ho"
+os_doc_ship=$(q oneshot-q n node-b-1-doc e grade --verdict ship --release-desk "$os_doc_run" --reason "doc lgtm") || fail "doc ship --release-desk: $os_doc_ship"
+echo "$os_doc_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .quest_ready == [] and .quest_fin == true' >/dev/null || fail "doc ship quest_fin json: $os_doc_ship"
+BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk release --quest oneshot-q >/dev/null
+
 # --- version guard: minor-ahead warns and writes; major-ahead refuses writes ---
 stamp_ledger() { # $1 quest $2 node $3 version
   local br="bp3/node/$1/$2" path="docs/quests/$1/nodes/$2/ledger.jsonl" tip idx led blob tree nt
