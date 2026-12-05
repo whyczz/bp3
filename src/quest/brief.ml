@@ -299,12 +299,12 @@ let render_body ~join_line ?preamble ~role ?desk i =
      @ [ role_rules_section; verdict_shape_for role ])
   ^ "\n"
 
+let join_line_for ~role i =
+  Printf.sprintf "Grade %s [%s] at %s (full SHA %s) in quest %s, cycle %d."
+    i.node (Backpack.grade_role_to_string role) (short i.commit) i.commit i.quest i.cycle
+
 let render ?(role = Backpack.Correctness) ?desk i =
-  let c7 = short i.commit in
-  let join_line =
-    Printf.sprintf "Grade %s [%s] at %s (full SHA %s) in quest %s, cycle %d."
-      i.node (Backpack.grade_role_to_string role) c7 i.commit i.quest i.cycle in
-  render_body ~join_line ~role ?desk i
+  render_body ~join_line:(join_line_for ~role i) ~role ?desk i
 
 (* Legacy pre-roles.1 untagged correctness brief shape for historical metrics scrape parity. *)
 let render_legacy_untagged ?desk i =
@@ -314,7 +314,29 @@ let render_legacy_untagged ?desk i =
     ^ ", cycle " ^ string_of_int i.cycle ^ "." in
   render_body ~join_line ~preamble:legacy_correctness_preamble ~role:Backpack.Correctness ?desk i
 
-(* brief.2: the prompt a grader got is the brief bp3 rendered, exactly.
+let trim_trailing_nl s =
+  let n = ref (String.length s) in
+  while !n > 0 && s.[!n - 1] = '\n' do decr n done;
+  String.sub s 0 !n
+
+let digest_of s = Digest.to_hex (Digest.string (trim_trailing_nl s))
+
+let stub_instruction =
+  "Read the brief file verbatim before doing anything else, then execute every rule in it and return the verdict as data."
+
+let render_prompt_stub ?(role = Backpack.Correctness) ?desk ~brief_path i =
+  let rendered = render ~role ?desk i in
+  let digest = digest_of rendered in
+  let jl = join_line_for ~role i in
+  let meta =
+    match desk with
+    | Some d -> Printf.sprintf "Brief file: %s | Desk: %s | Digest: %s" brief_path d digest
+    | None -> Printf.sprintf "Brief file: %s | Digest: %s" brief_path digest in
+  (digest, jl ^ "\n" ^ meta ^ "\n" ^ stub_instruction ^ "\n")
+
+(* brief.2: the prompt a grader got is the brief bp3 rendered, exactly,
+   OR the exact 3-line digest-verified prompt_stub pointing to the brief
+   file written by bp3 (pure: zero disk I/O even after /tmp desk cleanup).
    The one part the caller supplies, the Desk paragraph, is read back
    only in its exact rendered form and position (after the rules); the
    text is then rendered again with that desk and compared whole, so a
@@ -322,20 +344,48 @@ let render_legacy_untagged ?desk i =
    newline is the only slack. *)
 let desk_shape d = d <> "" && d.[0] = '/' && String.for_all (fun c -> c > ' ' && c < '\127') d
 
+let is_hex32 s =
+  String.length s = 32
+  && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) s
+
+let stub_is_verbatim trimmed i =
+  match String.split_on_char '\n' trimmed with
+  | [ l1; l2; l3 ] when l3 = stub_instruction ->
+      (match Option.bind (Tx.extract_grade_role l1) Backpack.grade_role_of_string with
+       | None -> false
+       | Some role ->
+           l1 = join_line_for ~role i
+           && (match Str.split (Str.regexp_string " | ") l2 with
+               | [ bf; dsk; dg ] ->
+                   (match Util.strip_prefix ~prefix:"Brief file: " bf,
+                          Util.strip_prefix ~prefix:"Desk: " dsk,
+                          Util.strip_prefix ~prefix:"Digest: " dg with
+                    | Some p, Some d, Some hex when desk_shape p && desk_shape d && is_hex32 hex ->
+                        hex = digest_of (render ~role ~desk:d i)
+                    | _ -> false)
+               | [ bf; dg ] ->
+                   (match Util.strip_prefix ~prefix:"Brief file: " bf,
+                          Util.strip_prefix ~prefix:"Digest: " dg with
+                    | Some p, Some hex when desk_shape p && is_hex32 hex ->
+                        hex = digest_of (render ~role i)
+                    | _ -> false)
+               | _ -> false))
+  | _ -> false
+
 let is_verbatim prompt i =
-  let paras = Str.split (Str.regexp_string "\n\n") prompt in
-  let pre = "Desk: " and post = " (check that `git rev-parse HEAD` prints " ^ i.commit ^ ")" in
-  let desk = match List.nth_opt paras 3 with
-    | Some p when String.starts_with ~prefix:pre p && String.ends_with ~suffix:post p ->
-        let d = String.sub p (String.length pre) (String.length p - String.length pre - String.length post) in
-        if desk_shape d then Some d else None
-    | _ -> None in
-  let trim s = let n = ref (String.length s) in
-    while !n > 0 && s.[!n - 1] = '\n' do decr n done; String.sub s 0 !n in
-  let p = trim prompt in
-  match Option.bind (Tx.extract_grade_role prompt) Backpack.grade_role_of_string with
-  | Some role -> p = trim (render ~role ?desk i)
-  | None -> p = trim (render_legacy_untagged ?desk i)
+  let p = trim_trailing_nl prompt in
+  if stub_is_verbatim p i then true
+  else
+    let paras = Str.split (Str.regexp_string "\n\n") prompt in
+    let pre = "Desk: " and post = " (check that `git rev-parse HEAD` prints " ^ i.commit ^ ")" in
+    let desk = match List.nth_opt paras 3 with
+      | Some para when String.starts_with ~prefix:pre para && String.ends_with ~suffix:post para ->
+          let d = String.sub para (String.length pre) (String.length para - String.length pre - String.length post) in
+          if desk_shape d then Some d else None
+      | _ -> None in
+    match Option.bind (Tx.extract_grade_role prompt) Backpack.grade_role_of_string with
+    | Some role -> p = trim_trailing_nl (render ~role ?desk i)
+    | None -> p = trim_trailing_nl (render_legacy_untagged ?desk i)
 
 (* ---------- enclosing map discovery (disk & bound commit) ---------- *)
 

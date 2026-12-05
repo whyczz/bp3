@@ -12,6 +12,8 @@ type flags = {
   max_iterations : int option; outcome : string option; note : string option;
   file : string option; fast : bool;
   chapter : string option; rule_ids : string list;
+  prepare_desk : bool; base : string option;
+  prepare_grades : bool; attempt : int option; release_desk : string option;
 }
 
 let parse_flags args =
@@ -32,6 +34,9 @@ let parse_flags args =
     | "--file" :: v :: rest -> add acc "file" v rest
     | "--chapter" :: v :: rest -> add acc "chapter" v rest
     | "--rule-ids" :: v :: rest -> add acc "rule-ids" v rest
+    | "--base" :: v :: rest -> add acc "base" v rest
+    | "--attempt" :: v :: rest -> add acc "attempt" v rest
+    | "--release-desk" :: v :: rest -> add acc "release-desk" v rest
     | "--mechanical" :: rest ->
         if acc.mechanical then usage "duplicate flag --mechanical"
         else loop { acc with mechanical = true } rest
@@ -41,10 +46,17 @@ let parse_flags args =
     | "--fast" :: rest ->
         if acc.fast then usage "duplicate flag --fast"
         else loop { acc with fast = true } rest
+    | "--prepare-desk" :: rest ->
+        if acc.prepare_desk then usage "duplicate flag --prepare-desk"
+        else loop { acc with prepare_desk = true } rest
+    | "--prepare-grades" :: rest ->
+        if acc.prepare_grades then usage "duplicate flag --prepare-grades"
+        else loop { acc with prepare_grades = true } rest
     | "--reason" :: [] | "--commit" :: [] | "--verdict" :: [] | "--target" :: []
     | "--type" :: [] | "--kind" :: [] | "--depends-on" :: [] | "--format" :: []
     | "--verify-verdict" :: [] | "--max-iterations" :: [] | "--outcome" :: []
-    | "--note" :: [] | "--file" :: [] | "--chapter" :: [] | "--rule-ids" :: [] ->
+    | "--note" :: [] | "--file" :: [] | "--chapter" :: [] | "--rule-ids" :: []
+    | "--base" :: [] | "--attempt" :: [] | "--release-desk" :: [] ->
         usage "flag needs a value"
     | "--mode" :: _ -> usage mode_flag_usage
     | f :: _ when String.length f >= 7 && String.sub f 0 7 = "--mode=" ->
@@ -87,6 +99,20 @@ let parse_flags args =
         else if v <> "hit" && v <> "missed" && v <> "inconclusive" then
           usage "--outcome must be hit, missed, or inconclusive"
         else loop { acc with outcome = Some v } rest
+    | "base" ->
+        if acc.base <> None then usage "duplicate flag --base"
+        else if String.trim v = "" then usage "--base must be non-empty"
+        else loop { acc with base = Some v } rest
+    | "attempt" ->
+        if acc.attempt <> None then usage "duplicate flag --attempt"
+        else
+          (match int_of_string_opt v with
+           | Some n when n >= 1 -> loop { acc with attempt = Some n } rest
+           | _ -> usage "--attempt must be a positive integer")
+    | "release-desk" ->
+        if acc.release_desk <> None then usage "duplicate flag --release-desk"
+        else if String.trim v = "" then usage "--release-desk must be non-empty"
+        else loop { acc with release_desk = Some v } rest
     | "format" ->
         if v <> "json" && v <> "table" && v <> "tree" then usage "--format must be json, table, or tree";
         loop { acc with fmt = v } rest
@@ -101,7 +127,9 @@ let parse_flags args =
          verify_verdict = None; mechanical = false; allow_protected = false;
          max_iterations = None; outcome = None; note = None;
          file = None; fast = false;
-         chapter = None; rule_ids = [] } args
+         chapter = None; rule_ids = [];
+         prepare_desk = false; base = None;
+         prepare_grades = false; attempt = None; release_desk = None } args
 
 let split_flags args =
   (* separate positionals (before first --flag) from flags; any positional
