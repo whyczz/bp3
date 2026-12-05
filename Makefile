@@ -4,6 +4,10 @@
 # cannot parse ("unknown architecture"); the 26.5 SDK links cleanly.
 # Use it when present; harmless elsewhere.
 MAC_SDK := $(shell if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ]; then echo /Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk; fi)
+# Share Dune's content-addressed build cache across quest/grade/red-first worktrees
+# (copy mode works across filesystems; override with DUNE_CACHE=disabled if needed).
+export DUNE_CACHE ?= enabled
+export DUNE_CACHE_STORAGE_MODE ?= copy
 DUNE_BUILD = $(if $(MAC_SDK),SDKROOT=$(MAC_SDK) ,)dune build
 DUNE_TEST = $(if $(MAC_SDK),SDKROOT=$(MAC_SDK) ,)dune test
 
