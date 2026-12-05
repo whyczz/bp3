@@ -530,4 +530,41 @@ out_jf_mut=$(bp warden 2026-12-02-jfollow --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "post_land_bugfix")' <<< "$out_jf_mut" >/dev/null
 git checkout -q master
 
+# 17. grade-active-seconds (warden.1): stalled grade.wall_s with healthy grade.active_s produces 0 outlier/inversion findings;
+# genuinely slow grade.active_s fires cycle_outlier with "grade active" wording.
+mkdir -p docs/quests/2026-11-29-qact
+printf '{"version":1,"quest":"2026-11-29-qact","status":"landed","title":"qact","tldr":"t","bump":"minor","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-29-qact/quest.json
+git add docs/quests/2026-11-29-qact/quest.json && git commit -qm "docs: frame qact"
+bp q c 2026-11-29-qact --type default >/dev/null
+bp q 2026-11-29-qact c nstall >/dev/null
+bp q 2026-11-29-qact c nslowact >/dev/null
+echo qa1 >> a.txt && git add a.txt && git commit -qm "qact work"
+sha_qa=$(git rev-parse HEAD)
+for nd in nstall nslowact; do
+  bp q 2026-11-29-qact n "$nd" e handoff --commit "$sha_qa" --reason "$nd" >/dev/null
+  bp q 2026-11-29-qact n "$nd" e grade --verdict ship --reason "clean" >/dev/null
+done
+plant_metrics() { # $1 node $2 jsonl content
+  local br="bp3/node/2026-11-29-qact/$1" tip idx blob tree next
+  tip=$(git rev-parse "$br"); idx=$(mktemp)
+  GIT_INDEX_FILE="$idx" git read-tree "$tip"
+  blob=$(printf '%s\n' "$2" | git hash-object -w --stdin)
+  GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,docs/quests/2026-11-29-qact/nodes/$1/metrics.jsonl"
+  tree=$(GIT_INDEX_FILE="$idx" git write-tree)
+  next=$(git commit-tree "$tree" -p "$tip" -m "fixture: metrics $1")
+  git update-ref "refs/heads/$br" "$next" "$tip"
+  rm -f "$idx"
+}
+plant_metrics nstall '{"metric":"grade.wall_s","quest":"2026-11-29-qact","node":"nstall","cycle":1,"run":"agy:c1","model":"gemini-4-flash","value":1312.0,"at":"2026-11-29T10:00:00Z","source":"grade-transcripts"}
+{"metric":"grade.active_s","quest":"2026-11-29-qact","node":"nstall","cycle":1,"run":"agy:c1","model":"gemini-4-flash","value":95.0,"at":"2026-11-29T10:00:00Z","source":"grade-transcripts"}
+{"metric":"author.wall_s","quest":"2026-11-29-qact","node":"nstall","cycle":1,"run":"agy:a1","model":"gemini-4-pro","value":623.0,"at":"2026-11-29T09:50:00Z","source":"author-window"}
+{"metric":"author.active_s","quest":"2026-11-29-qact","node":"nstall","cycle":1,"run":"agy:a1","model":"gemini-4-pro","value":540.0,"at":"2026-11-29T09:50:00Z","source":"author-window"}'
+plant_metrics nslowact '{"metric":"grade.wall_s","quest":"2026-11-29-qact","node":"nslowact","cycle":1,"run":"agy:c2","model":"gemini-4-flash","value":450.0,"at":"2026-11-29T10:00:00Z","source":"grade-transcripts"}
+{"metric":"grade.active_s","quest":"2026-11-29-qact","node":"nslowact","cycle":1,"run":"agy:c2","model":"gemini-4-flash","value":420.0,"at":"2026-11-29T10:00:00Z","source":"grade-transcripts"}
+{"metric":"author.wall_s","quest":"2026-11-29-qact","node":"nslowact","cycle":1,"run":"agy:a2","model":"gemini-4-pro","value":500.0,"at":"2026-11-29T09:50:00Z","source":"author-window"}
+{"metric":"author.active_s","quest":"2026-11-29-qact","node":"nslowact","cycle":1,"run":"agy:a2","model":"gemini-4-pro","value":480.0,"at":"2026-11-29T09:50:00Z","source":"author-window"}'
+out_qact=$(bp warden 2026-11-29-qact --no-sessions)
+assert jq -e 'all(.findings[]; .node != "nstall")' <<< "$out_qact" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslowact" and .observed == "420s grade active" and .threshold == "> 400s grade active")' <<< "$out_qact" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

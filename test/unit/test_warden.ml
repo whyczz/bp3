@@ -881,10 +881,119 @@ let case_warden_chapters_design_followup_open_questions_and_rollups _ =
   assert_bool "clears design_followup_unlanded for prose resolution naming landed node"
     (not (has_rule "design_followup_unlanded" (Warden.run ev_prose_ok)))
 
+(* ---------- grade.active_s preference (2026-11-29-grade-active-seconds warden.1) ---------- *)
+
+let case_grade_active_s_suppresses_stalls_flags_slow_active_and_preserves_fallback _ =
+  (* 1. Stalled grade (single-cli cli.1 c2 shape): wall_s=1312, active_s=95 -> 0 findings *)
+  let stalled = clean_node ~samples:[
+      sample "grade.wall_s" 1312.; sample "grade.active_s" 95.;
+      sample "author.wall_s" 623.; sample "author.active_s" 540.;
+    ] () in
+  let fs_stall = Warden.run (mk_ev [ mk_quest ~nodes:[ stalled ] () ]) in
+  assert_bool "stalled grade clears cycle_outlier" (not (has_rule "cycle_outlier" fs_stall));
+  assert_bool "stalled grade clears grade_inversion" (not (has_rule "grade_inversion" fs_stall));
+  (* 1b. Zero active_s (e.g. 2-event stalled transcript) must NOT fall back to inflated wall_s *)
+  let zero_act = clean_node ~samples:[
+      sample "grade.wall_s" 2000.; sample "grade.active_s" 0.;
+      sample "author.wall_s" 100.; sample "author.active_s" 80.;
+    ] () in
+  let fs_zero = Warden.run (mk_ev [ mk_quest ~nodes:[ zero_act ] () ]) in
+  assert_bool "zero grade.active_s clears cycle_outlier" (not (has_rule "cycle_outlier" fs_zero));
+  assert_bool "zero grade.active_s clears grade_inversion" (not (has_rule "grade_inversion" fs_zero));
+  (* 2. Genuinely slow active grade: active_s=340 > 300 fires cycle_outlier with active wording *)
+  let slow_act = clean_node ~samples:[
+      sample "grade.wall_s" 350.; sample "grade.active_s" 340.;
+      sample "author.wall_s" 500.; sample "author.active_s" 480.;
+    ] () in
+  let fs_slow = Warden.run (mk_ev [ mk_quest ~nodes:[ slow_act ] () ]) in
+  assert_bool "slow active grade fires cycle_outlier" (has_rule "cycle_outlier" fs_slow);
+  let f_slow = find_rule "cycle_outlier" fs_slow in
+  assert_equal ~printer:Fun.id "340s grade active" f_slow.observed;
+  assert_equal ~printer:Fun.id "> 300s grade active" f_slow.threshold;
+  assert_bool "slow active clears grade_inversion" (not (has_rule "grade_inversion" fs_slow));
+  (* 2b. Custom grade_wall_s ceiling applies to grade.active_s *)
+  assert_bool "450s active ok under 600s cap"
+    (not (has_rule "cycle_outlier" (Warden.run (mk_ev ~grade_wall_s:600. [ mk_quest ~nodes:[
+        clean_node ~samples:[ sample "grade.wall_s" 900.; sample "grade.active_s" 450.;
+                              sample "author.wall_s" 600.; sample "author.active_s" 500. ] () ] () ]))));
+  let fs_650 = Warden.run (mk_ev ~grade_wall_s:600. [ mk_quest ~nodes:[
+      clean_node ~samples:[ sample "grade.wall_s" 700.; sample "grade.active_s" 650.;
+                            sample "author.wall_s" 800.; sample "author.active_s" 750. ] () ] () ]) in
+  assert_equal ~printer:Fun.id "> 600s grade active" (find_rule "cycle_outlier" fs_650).threshold;
+  (* 3. Active grade inversion: grade.active_s=240 vs author.active_s=100 (even though author.wall_s=600) *)
+  let act_inv = clean_node ~samples:[
+      sample "grade.wall_s" 250.; sample "grade.active_s" 240.;
+      sample "author.wall_s" 600.; sample "author.active_s" 100.;
+    ] () in
+  let fs_inv = Warden.run (mk_ev [ mk_quest ~nodes:[ act_inv ] () ]) in
+  assert_bool "active inversion fires" (has_rule "grade_inversion" fs_inv);
+  let f_inv = find_rule "grade_inversion" fs_inv in
+  assert_equal ~printer:Fun.id "grade 240s vs author 100s (2.40x)" f_inv.observed;
+  assert_bool "summary names active" (Tx.contains f_inv.summary "grading active" && Tx.contains f_inv.summary "author active");
+  (* 3b. author.active_s = 0 falls back to author.wall_s rather than dropping author time *)
+  let zero_auth_act = clean_node ~samples:[
+      sample "grade.wall_s" 250.; sample "grade.active_s" 240.;
+      sample "author.wall_s" 500.; sample "author.active_s" 0.;
+    ] () in
+  assert_bool "zero author.active_s falls back to author.wall_s"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ zero_auth_act ] () ]))));
+  (* 4. Legacy wall_s-only samples preserve exact legacy wording and behavior *)
+  let legacy = clean_node ~samples:[ sample "grade.wall_s" 340.; sample "author.wall_s" 100. ] () in
+  let fs_leg = Warden.run (mk_ev [ mk_quest ~nodes:[ legacy ] () ]) in
+  let f_leg_out = find_rule "cycle_outlier" fs_leg in
+  assert_equal ~printer:Fun.id "340s grade wall" f_leg_out.observed;
+  assert_equal ~printer:Fun.id "> 300s grade wall" f_leg_out.threshold;
+  let f_leg_inv = find_rule "grade_inversion" fs_leg in
+  assert_equal ~printer:Fun.id "grade 340s vs author 100s (3.40x)" f_leg_inv.observed;
+  assert_bool "legacy summary names wall" (Tx.contains f_leg_inv.summary "grading wall");
+  (* 5. Mixed per-cycle legacy + active samples: cycle 1 wall_s=340 fires, cycle 2 stalled wall_s=1312/active_s=95 does not *)
+  let mixed_outlier = clean_node ~samples:[
+      sample ~cycle:1 "grade.wall_s" 340.;
+      sample ~cycle:2 "grade.wall_s" 1312.; sample ~cycle:2 "grade.active_s" 95.;
+      sample ~cycle:1 "author.wall_s" 400.; sample ~cycle:2 "author.wall_s" 400.;
+    ] () in
+  let fs_mix_o = Warden.run (mk_ev [ mk_quest ~nodes:[ mixed_outlier ] () ]) in
+  let f_mix_o = find_rule "cycle_outlier" fs_mix_o in
+  assert_equal ~printer:string_of_int 1 f_mix_o.cycle;
+  assert_equal ~printer:Fun.id "340s grade wall" f_mix_o.observed;
+  (* 6. Mixed per-cycle sum in grade_inversion: c1 legacy (120 vs 50) + c2 new (active 100 vs 50) = 220 vs 100 -> 2.20x *)
+  let mixed_inv = clean_node ~samples:[
+      sample ~cycle:1 "grade.wall_s" 120.; sample ~cycle:1 "author.wall_s" 50.;
+      sample ~cycle:2 "grade.wall_s" 2000.; sample ~cycle:2 "grade.active_s" 100.;
+      sample ~cycle:2 "author.wall_s" 600.; sample ~cycle:2 "author.active_s" 50.;
+    ] () in
+  let fs_mix_i = Warden.run (mk_ev [ mk_quest ~nodes:[ mixed_inv ] () ]) in
+  assert_bool "mixed cycles still catch inversion" (has_rule "grade_inversion" fs_mix_i);
+  assert_equal ~printer:Fun.id "grade 220s vs author 100s (2.20x)" (find_rule "grade_inversion" fs_mix_i).observed;
+  assert_bool "mixed cycles suppress c2 stalled outlier" (not (has_rule "cycle_outlier" fs_mix_i))
+
+let law_stall_wall_inflation_never_causes_cycle_outlier_or_inversion =
+  let open QCheck2.Gen in
+  let gen = quad (int_range 100 600) (int_range 0 600) (int_range 1 1000) (int_range 0 10000) in
+  QCheck2.Test.make ~count:200 ~name:"law_stall_wall_inflation_never_causes_cycle_outlier_or_inversion" gen
+    (fun (cap_i, g_act_raw, a_act_i, stall_i) ->
+      let cap = float_of_int cap_i in
+      let g_act = float_of_int (min g_act_raw cap_i) in
+      let a_act = float_of_int a_act_i in
+      let stall = float_of_int stall_i in
+      let nd = clean_node ~samples:[
+          sample "grade.wall_s" (g_act +. stall);
+          sample "grade.active_s" g_act;
+          sample "author.wall_s" (a_act +. stall);
+          sample "author.active_s" a_act;
+        ] () in
+      let fs = Warden.run (mk_ev ~grade_wall_s:cap [ mk_quest ~nodes:[ nd ] () ]) in
+      let no_outlier = not (has_rule "cycle_outlier" fs) in
+      let inv_ok =
+        let should_invert = g_act > 180. && g_act > 1.5 *. a_act in
+        has_rule "grade_inversion" fs = should_invert in
+      no_outlier && inv_ok)
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
     "case_warden_chapters_design_followup_open_questions_and_rollups" >:: case_warden_chapters_design_followup_open_questions_and_rollups;
+    "case_grade_active_s_suppresses_stalls_flags_slow_active_and_preserves_fallback" >:: case_grade_active_s_suppresses_stalls_flags_slow_active_and_preserves_fallback;
     "case_session_turn_floor_and_filter_keep_earlier_mentions" >:: case_session_turn_floor_and_filter_keep_earlier_mentions;
     "case_scratchpad_gotchas_surfaced_read_only" >:: case_scratchpad_gotchas_surfaced_read_only;
     "case_quest_window_bounds_and_filter_turns_in_window" >:: case_quest_window_bounds_and_filter_turns_in_window;
@@ -912,6 +1021,7 @@ let suite =
     QCheck_ounit.to_ounit2_test law_phase_assignment_and_human_log_dedupe_idempotent;
     QCheck_ounit.to_ounit2_test law_parallel_duplication_within_turn_never_inflates_retry_loop;
     QCheck_ounit.to_ounit2_test law_filter_turns_in_window_and_after_step_pagination;
+    QCheck_ounit.to_ounit2_test law_stall_wall_inflation_never_causes_cycle_outlier_or_inversion;
   ]
 
 let () = run_test_tt_main suite
