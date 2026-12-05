@@ -486,7 +486,7 @@ let quest_rollup_tail quest =
   let (view, _, _, _) = quest_view ~include_changes:false quest in
   let fs = match view with `Assoc xs -> xs | _ -> [] in
   let ready = dlist fs "ready" in
-  let fin = dstr fs "rollup" = "goal_fin" in
+  let fin = dstr fs "fin" = "goal_fin" in
   [ ("quest_ready", `List ready); ("quest_fin", `Bool fin) ]
 
 let do_update quest node edge fl id =

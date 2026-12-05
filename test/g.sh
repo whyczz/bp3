@@ -1216,6 +1216,15 @@ os_run2=$(echo "$os_ho2" | jq -r '.grade_prep.run_id')
 echo "$os_ho2" | jq -e '.grade_prep.lane == "mechanical_delta" and (.grade_prep.roles | length) == 1 and .grade_prep.roles[0].model == "flash"' >/dev/null || fail "c2 mechanical_delta lane/model: $os_ho2"
 os_ship=$(q oneshot-q n node-a-1-core e grade --verdict ship --release-desk "$os_run2" --reason "lgtm") || fail "c2 ship --release-desk: $os_ship"
 echo "$os_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .quest_ready == ["node-b-1-doc"] and .quest_fin == false' >/dev/null || fail "c2 ship json: $os_ship"
+# Final node (micro lane) -> quest_fin == true when all nodes land!
+echo "doc" > "$os_desk/doc.txt"
+git -C "$os_desk" add doc.txt && git -C "$os_desk" commit -qm "docs: doc.txt"
+OS_DOC_SHA=$(git -C "$os_desk" rev-parse HEAD)
+os_doc_ho=$(q oneshot-q n node-b-1-doc e handoff --commit "$OS_DOC_SHA" --prepare-grades --reason "doc c1") || fail "doc handoff --prepare-grades: $os_doc_ho"
+os_doc_run=$(echo "$os_doc_ho" | jq -r '.grade_prep.run_id')
+echo "$os_doc_ho" | jq -e '.grade_prep.lane == "micro" and (.grade_prep.roles | length) == 1 and .grade_prep.roles[0].model == "flash"' >/dev/null || fail "doc micro lane/model: $os_doc_ho"
+os_doc_ship=$(q oneshot-q n node-b-1-doc e grade --verdict ship --release-desk "$os_doc_run" --reason "doc lgtm") || fail "doc ship --release-desk: $os_doc_ship"
+echo "$os_doc_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .quest_ready == [] and .quest_fin == true' >/dev/null || fail "doc ship quest_fin json: $os_doc_ship"
 BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk release --quest oneshot-q >/dev/null
 
 # --- version guard: minor-ahead warns and writes; major-ahead refuses writes ---
