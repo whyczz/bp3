@@ -38,17 +38,20 @@ let main_root () =
   | None -> canon (current_root ())
 
 let desks_base () =
-  Layout.desks_base_of
-    (Sys.getenv_opt Layout.desks_env_var)
-    (Sys.getenv_opt "HOME")
+  Layout.desks_base_of (Sys.getenv_opt Layout.desks_env_var)
 
-let repo_desks_dir () =
+let current_repo_key () =
   let common = match git_common_dir () with
     | Some c -> canon c
     | None -> canon (current_root ()) in
   let mr = main_root () in
-  let key = Layout.repo_key (Filename.basename mr) common in
-  Layout.repo_desks_dir (desks_base ()) key
+  Layout.repo_key (Filename.basename mr) common
+
+let repo_desks_dir () =
+  Layout.repo_desks_dir (desks_base ()) (current_repo_key ())
+
+let legacy_home_repo_desks_dir () =
+  Layout.legacy_home_desks_dir (Sys.getenv_opt "HOME") (current_repo_key ())
 
 (* ---------- derivation ---------- *)
 let has_dotdot s =
@@ -109,6 +112,12 @@ let worktree_branch_pairs () =
 (* Branches checked out in any worktree, the main one included. *)
 let checked_out_branches () =
   List.filter_map snd (worktree_branch_pairs ())
+
+let prune_stale_worktrees_if_needed () =
+  let stale =
+    worktree_branch_pairs ()
+    |> List.exists (fun (p, _) -> not (Sys.file_exists p)) in
+  if stale then ignore (git_in_ok (main_root ()) ["worktree"; "prune"])
 
 let worktrees_holding_branch branch =
   List.filter_map (fun (p, br) -> if br = Some branch then Some p else None)
@@ -183,6 +192,7 @@ let do_create ?base path branch commit : (Yojson.Safe.t, cli_err) result =
     match branch, commit with
     | Some b, None ->
         let* () = if valid_branch b then Ok () else cli_usage ("invalid branch: " ^ b) in
+        prune_stale_worktrees_if_needed ();
         let* () =
           if List.mem b (checked_out_branches ()) then
             cli_error Names.e_branch_checked_out (`Assoc [("branch", json_str b)])
@@ -231,13 +241,14 @@ let prune_empty_parents ~stop_at path =
 
 let prune_desk_empty_parents path =
   let c_abs = canon_best (abs_path path) in
-  let c_repo = canon_best (repo_desks_dir ()) in
-  let c_legacy = Filename.concat (main_root ()) Layout.legacy_desks_root in
-  if String.starts_with ~prefix:(c_repo ^ "/") c_abs then
-    prune_empty_parents ~stop_at:c_repo path
-  else if String.starts_with ~prefix:(c_legacy ^ "/") c_abs then
-    prune_empty_parents ~stop_at:c_legacy path
-  else []
+  let stops =
+    [ Some (canon_best (repo_desks_dir ()));
+      Option.map canon_best (legacy_home_repo_desks_dir ());
+      Some (Filename.concat (main_root ()) Layout.legacy_desks_root) ]
+    |> List.filter_map Fun.id in
+  match List.find_opt (fun stop -> String.starts_with ~prefix:(stop ^ "/") c_abs) stops with
+  | Some stop -> prune_empty_parents ~stop_at:stop path
+  | None -> []
 
 (* ---------- remove: the dirty refusal lives here ---------- *)
 let do_remove path force : (Yojson.Safe.t, cli_err) result =
@@ -290,8 +301,18 @@ type record = {
 
 let desks_meta_dir () = Layout.desks_meta_dir (repo_desks_dir ())
 let desk_file run_id = Filename.concat (desks_meta_dir ()) (run_id ^ ".json")
+let legacy_home_desks_dir () =
+  match legacy_home_repo_desks_dir () with
+  | Some d ->
+      let meta = Layout.desks_meta_dir d in
+      if canon_best meta = canon_best (desks_meta_dir ()) then None else Some meta
+  | None -> None
 let legacy_desks_dir () = Filename.concat (main_root ()) Layout.legacy_desks_meta_dir
 let legacy_desk_file run_id = Filename.concat (legacy_desks_dir ()) (run_id ^ ".json")
+
+let legacy_meta_dirs () =
+  (match legacy_home_desks_dir () with Some d -> [ d ] | None -> [])
+  @ [ legacy_desks_dir () ]
 
 let record_of_json j =
   match Util.get_str_opt j "run_id" with
@@ -314,9 +335,8 @@ let load_record_file file =
 let load_record run_id =
   if not (valid_run_id run_id) then None
   else
-    match load_record_file (desk_file run_id) with
-    | Some r -> Some r
-    | None -> load_record_file (legacy_desk_file run_id)
+    let dirs = desks_meta_dir () :: legacy_meta_dirs () in
+    List.find_map (fun d -> load_record_file (Filename.concat d (run_id ^ ".json"))) dirs
 
 let json_run_ids_in dir =
   if not (Sys.file_exists dir) then []
@@ -339,8 +359,7 @@ let load_records () =
         | Some r -> Hashtbl.replace seen run_id r
         | None -> ())
       (json_run_ids_in dir) in
-  add_from (desks_meta_dir ());
-  add_from (legacy_desks_dir ());
+  List.iter add_from (desks_meta_dir () :: legacy_meta_dirs ());
   Hashtbl.fold (fun _ r acc -> r :: acc) seen []
   |> List.sort (fun a b -> String.compare a.r_run b.r_run)
 
@@ -369,8 +388,9 @@ let save_record r =
     (try Unix.unlink tmp with Unix.Unix_error _ -> ()); false
 
 let delete_record run_id =
-  (try Unix.unlink (desk_file run_id) with Unix.Unix_error _ -> ());
-  (try Unix.unlink (legacy_desk_file run_id) with Unix.Unix_error _ -> ())
+  List.iter (fun d ->
+    try Unix.unlink (Filename.concat d (run_id ^ ".json")) with Unix.Unix_error _ -> ())
+    (desks_meta_dir () :: legacy_meta_dirs ())
 
 let now_s () = int_of_float (Clock.time ())
 let stale_s r = max 0 (now_s () - r.r_created)
@@ -407,12 +427,14 @@ let do_prepare quest node run_id commit path_override =
   match load_record run_id with
   | Some r ->
       if Sys.file_exists (abs_path r.r_path) then Ok (prepare_verdict r true)
-      else
-        (* record outlived its worktree: rebuild it in place *)
+      else begin
+        (* record outlived its worktree (e.g. reboot wiped /tmp/bp3-desks): prune and rebuild *)
+        prune_stale_worktrees_if_needed ();
         let+ _ =
           if r.r_detached then do_create r.r_path None (Some r.r_ref)
           else do_create r.r_path (Some r.r_ref) None in
         prepare_verdict r true
+      end
   | None ->
       let path = match path_override with Some p -> p | None -> default_path in
       let branch = Layout.node_branch_short quest (Store.canon_node_id node) in
@@ -447,9 +469,11 @@ let do_prepare_named ?base ~slug ~run_id ~node_label ~path ~branch () =
   match load_record run_id with
   | Some r ->
       if Sys.file_exists (abs_path r.r_path) then Ok (prepare_verdict r true)
-      else
+      else begin
+        prune_stale_worktrees_if_needed ();
         let+ _ = do_create ?base r.r_path (Some r.r_ref) None in
         prepare_verdict r true
+      end
   | None ->
       let* _ = do_create ?base path (Some branch) None in
       let+ i = inspect_info path in

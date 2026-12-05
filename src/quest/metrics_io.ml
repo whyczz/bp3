@@ -70,12 +70,21 @@ let main_root () =
   | Some d when Filename.basename d = ".git" -> Filename.dirname d
   | _ -> current_root ()
 
+let repo_desk_roots () =
+  let active = [ Worktree.repo_desks_dir () ] in
+  let legacy_home =
+    match Worktree.legacy_home_repo_desks_dir () with
+    | Some d -> [ d ]
+    | None -> [] in
+  List.concat_map candidate_roots (active @ legacy_home)
+  |> List.sort_uniq compare
+
 let default_dirs () =
   let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".claude/projects" in
   let mains = List.sort_uniq compare (List.map slug_of_path (candidate_roots (main_root ()))) in
   let central_prefixes =
     List.sort_uniq compare
-      (List.map (fun r -> slug_of_path r ^ "-") (candidate_roots (Worktree.repo_desks_dir ()))) in
+      (List.map (fun r -> slug_of_path r ^ "-") (repo_desk_roots ())) in
   let legacy_tail = "-" ^ slug_of_path Layout.legacy_desks_root ^ "-" in
   let ours d =
     List.exists (fun main -> d = main || String.starts_with ~prefix:(main ^ legacy_tail) d) mains
@@ -107,7 +116,7 @@ let pi_matches_prefix d pref =
 let default_pi_dirs () =
   let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".pi/agent/sessions" in
   let roots = candidate_roots (main_root ()) in
-  let centrals = candidate_roots (Worktree.repo_desks_dir ()) in
+  let centrals = repo_desk_roots () in
   let ours d =
     List.exists (fun r ->
         let main = pi_slug r in

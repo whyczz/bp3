@@ -26,11 +26,14 @@ let legacy_desks_meta_dir = ".bp3/desks"
 (* Kept as alias to legacy_desks_root until metrics_io.ml switches to dual-prefix. *)
 let desks_root = legacy_desks_root
 let desks_env_var = "BP3_DESKS_DIR"
-let default_desks_rel = ".bp3/desks"
+let default_desks_dir = "/tmp/bp3-desks"
+let legacy_home_desks_rel = ".bp3/desks"
+let default_desks_rel = legacy_home_desks_rel
 let quests_desks_subdir = "quests"
 let drafts_desks_subdir = "drafts"
 let maps_desks_subdir = "maps"
 let runs_desks_subdir = "runs"
+let briefs_desks_subdir = "briefs"
 let desks_meta_subdir = ".meta"
 let context_file = ".bp3-context.json"
 let repo_context_file = "context.json"
@@ -97,16 +100,19 @@ let repo_key repo_name canon_common_dir =
   let hex = Digest.to_hex (Digest.string canon_common_dir) in
   slug ^ "-" ^ String.sub hex 0 8
 
-let desks_base_of env_desks home =
+let desks_base_of env_desks =
   match env_desks with
   | Some d when String.trim d <> "" -> strip_trailing_slashes d
-  | _ ->
-      (match home with
-       | Some h when String.trim h <> "" -> join_path h default_desks_rel
-       | _ -> default_desks_rel)
+  | _ -> default_desks_dir
 
 let repo_desks_dir base key =
   join_path base key
+
+let legacy_home_desks_dir home key =
+  match home with
+  | Some h when String.trim h <> "" ->
+      Some (repo_desks_dir (join_path h legacy_home_desks_rel) key)
+  | _ -> None
 
 let quest_desk_dir repo_dir quest =
   join_path repo_dir (quests_desks_subdir ^ "/" ^ quest)
@@ -119,6 +125,11 @@ let map_desk_dir repo_dir slug =
 
 let run_desk_dir repo_dir quest node run_id =
   join_path repo_dir (String.concat "/" [ runs_desks_subdir; quest; node; run_id ])
+
+let brief_file_path repo_dir quest node cycle attempt role =
+  join_path repo_dir
+    (Printf.sprintf "%s/%s/%s/c%d-a%d-%s.md"
+       briefs_desks_subdir quest node cycle attempt role)
 
 let desks_meta_dir repo_dir =
   join_path repo_dir desks_meta_subdir

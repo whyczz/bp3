@@ -39,7 +39,7 @@
         },
         {
           "name": "desk",
-          "definition": "Isolated git worktree managed under ~/.bp3/desks/ for quests, drafts, maps, or detached read-only grade runs.",
+          "definition": "Isolated git worktree managed under /tmp/bp3-desks/ (override via BP3_DESKS_DIR) for quests, drafts, maps, or detached read-only grade runs.",
           "code_ref": "src/quest/worktree.ml",
           "aliases": [
             "worktree"

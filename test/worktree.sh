@@ -492,4 +492,36 @@ echo "$jout" | jq -e '.ok == true and (.released | sort) == ["quest-json-can","q
 [ ! -e "$jcan_desk" ] && [ ! -e "$jland_desk" ] && [ -d "$jact_desk" ] || fail "json prune disk mismatch"
 hdesk release --quest json-act >/dev/null
 
+# --- desks.1: default /tmp/bp3-desks, simulated reboot auto-prune, legacy ~/.bp3/desks fallback ---
+def_path=$(env -u BP3_DESKS_DIR BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk derive demo node-a R1 | jq -r '.path')
+case "$def_path" in
+  /tmp/bp3-desks/repo-*/runs/demo/node-a/R1) ;;
+  *) fail "default desks dir should be /tmp/bp3-desks: $def_path" ;;
+esac
+
+# Simulated macOS reboot: delete quest desk directory on disk while git worktree registration remains stale
+rb_path=$(hdesk prepare --quest rebootq | jq -r '.path')
+echo "committed before reboot" > "$rb_path/survived.txt"
+git -C "$rb_path" add survived.txt && git -C "$rb_path" commit -qm "feat: before reboot"
+rm -rf "$rb_path"
+[ ! -d "$rb_path" ] || fail "simulated reboot failed to remove desk"
+rb_out=$(hdesk prepare --quest rebootq)
+echo "$rb_out" | jq -e --arg p "$rb_path" '.ok == true and .existing == true and .path == $p' >/dev/null || fail "reboot auto-prune rebuild: $rb_out"
+[ -f "$rb_path/survived.txt" ] || fail "reboot rebuild lost committed branch work"
+hdesk release --quest rebootq >/dev/null
+
+# Legacy ~/.bp3/desks/<repo_key>/.meta/ read+release fallback (never written to)
+leg_home="$work/legacy-home"
+leg_home_bucket="$leg_home/.bp3/desks/$repo_key"
+mkdir -p "$leg_home_bucket/.meta" "$leg_home_bucket/runs/legq/n1"
+git worktree add -q --detach "$leg_home_bucket/runs/legq/n1/HOMELEG1" "$SHA"
+printf '{"run_id":"HOMELEG1","quest":"legq","node":"n1","path":"%s","ref":"%s","detached":true,"created_ts":1700000000}\n' \
+  "$leg_home_bucket/runs/legq/n1/HOMELEG1" "$SHA" > "$leg_home_bucket/.meta/HOMELEG1.json"
+out=$(HOME="$leg_home" hdesk list)
+echo "$out" | jq -e '[.worktrees[] | select(.run_id == "HOMELEG1" and .missing == false and .orphan == false)] | length == 1' >/dev/null || fail "legacy home list: $out"
+out=$(HOME="$leg_home" hdesk release --run HOMELEG1)
+echo "$out" | jq -e '.ok == true and .released == true and .removed == true' >/dev/null || fail "legacy home release: $out"
+[ ! -e "$leg_home_bucket/.meta/HOMELEG1.json" ] || fail "legacy home release left meta"
+[ ! -e "$leg_home_bucket/runs/legq/n1/HOMELEG1" ] || fail "legacy home release left desk"
+
 echo "worktree tests: ok"

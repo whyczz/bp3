@@ -249,10 +249,14 @@ projects="$HOME/.claude/projects"
 mkdir -p "$projects"
 out=$(q q1 metrics scrape)
 expect "no projects dir entries" 0 "$(jq -r '.dirs | length' <<< "$out")"
+repo_key="${central_bucket##*/}"
+legacy_home_bucket="$HOME/.bp3/desks/$repo_key"
+legacy_home_slug=$(printf '%s' "$legacy_home_bucket" | tr '/.' '--')
 mkdir -p \
   "$projects/$slug" \
   "$projects/$central_slug-quests-q1" \
   "$projects/$central_slug-runs-q1-na-r1" \
+  "$projects/$legacy_home_slug-quests-q1" \
   "$projects/$slug--bp3-worktrees-q1" \
   "$projects/$slug-sibling" \
   "$projects/$other_slug-quests-q1"
@@ -264,8 +268,9 @@ want_claude=$(printf '%s\n' \
   "$projects/$slug" \
   "$projects/$central_slug-quests-q1" \
   "$projects/$central_slug-runs-q1-na-r1" \
+  "$projects/$legacy_home_slug-quests-q1" \
   "$projects/$slug--bp3-worktrees-q1" | LC_ALL=C sort | paste -sd, -)
-expect "default Claude dirs: main + central + legacy only" "$want_claude" "$(jq -r '.dirs | join(",")' <<< "$out")"
+expect "default Claude dirs: main + central + legacy home + legacy local only" "$want_claude" "$(jq -r '.dirs | join(",")' <<< "$out")"
 expect "desk transcript already counted" 10 "$(jq -r .nodes.na.skipped <<< "$out")"
 expect "no parent session copied: unchecked" 1 "$(jq -r .nodes.na.unchecked <<< "$out")"
 expect "sibling and other central bucket stay out" 1 "$(jq -r .nodes.nc.owner <<< "$out")"
@@ -441,12 +446,14 @@ expect "vh: a Claude subagent given one more line: edited" "1 0 1" "$(jq -r '.no
 # default pi dirs: pi's own naming of main repo, central desks bucket, and legacy .bp3/worktrees/, nothing else
 pslug="--$(git rev-parse --show-toplevel | sed 's#^/##; s#[/:\\]#-#g')--"
 pcentral="--$(printf '%s' "$central_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
+pleghome="--$(printf '%s' "$legacy_home_bucket" | sed 's#^/##; s#[/:\\]#-#g')--"
 pother="--$(printf '%s' "$work/desks/other-deadbeef" | sed 's#^/##; s#[/:\\]#-#g')--"
 pisessions="$HOME/.pi/agent/sessions"
 mkdir -p \
   "$pisessions/$pslug" \
   "$pisessions/${pcentral%--}-quests-q3--" \
   "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
+  "$pisessions/${pleghome%--}-quests-q3--" \
   "$pisessions/${pslug%--}-.bp3-worktrees-q3--" \
   "$pisessions/${pslug%--}-sibling--" \
   "$pisessions/${pslug%--}-.bp3-worktreesX--" \
@@ -456,8 +463,9 @@ want_pi=$(printf '%s\n' \
   "$pisessions/$pslug" \
   "$pisessions/${pcentral%--}-quests-q3--" \
   "$pisessions/${pcentral%--}-runs-q3-pa-r1--" \
+  "$pisessions/${pleghome%--}-quests-q3--" \
   "$pisessions/${pslug%--}-.bp3-worktrees-q3--" | LC_ALL=C sort | paste -sd, -)
-expect "default pi dirs: main + central + legacy only" "$want_pi" "$(jq -r '.pi_dirs | join(",")' <<< "$out")"
+expect "default pi dirs: main + central + legacy home + legacy local only" "$want_pi" "$(jq -r '.pi_dirs | join(",")' <<< "$out")"
 expect "nd writes nothing" "$nd0" "$(git rev-list --count refs/heads/bp3/node/q2/nd)"
 
 # --- fast-agy-induct agy.1: agy grader + author sessions via --agy-dir ---
