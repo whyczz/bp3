@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "quest": "2026-12-05-sqlite-quest-store",
+  "date": "2026-12-06",
+  "human_feedback": "Pending owner check-in (unattended /induct-yolo run; awaiting owner disposal of P1-P3 and Wave 1 release + make install).",
+  "warden_summary": {
+    "sessions_scanned": 13,
+    "by_layer": {
+      "git": 1,
+      "session": 7
+    },
+    "by_rule": {
+      "context_bloat": 6,
+      "cycle_outlier": 1,
+      "human_steer": 1
+    },
+    "grade_rule_ids": {
+      "red-chair.commit-changes-cache-poisoning": 1,
+      "red-chair.hooks-root-before-bind": 1,
+      "red-chair.read-path-db-mutation": 1,
+      "red-chair.release-post-cas-split-brain": 1,
+      "red-chair.standalone-suite-bp3db": 1,
+      "red-chair.statusline-canceled-quest": 1,
+      "red-chair.warden-canceled-ledger-window": 1
+    },
+    "planned_gates": [],
+    "scratchpad_gotchas": []
+  },
+  "findings": [
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "classification": "TP",
+      "evidence_ref": "ledger:node-store-1-sqlite-quest-engine-and-tests:c3",
+      "note": "store.1 bundled the entire 47-file Store/Metrics/Config/Release/Warden/Statusline cutover plus 12 shell suites into one high-blast-radius node, causing 7 red-chair catches on c1 and a SQLite WAL 0444 DML-probe catch on c2 before shipping on c3."
+    },
+    {
+      "rule_id": "human_steer",
+      "severity": "major",
+      "classification": "FP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/ae030a39-0110-4249-bd61-0d6b7a6761a9/.system_generated/logs/transcript.jsonl#step:4183",
+      "note": "User message at step 4183 ('now what about per subaccount views? and aggregations, etc?') was a stray message sent to the wrong pane unrelated to bp3; zero actual steering occurred during unattended execution."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/595e89a2-a60d-4d4c-9648-28e44154d71a/.system_generated/logs/transcript.jsonl#step:77",
+      "note": "store.1 c1 correctness grader took 32 turns (214k tok) inspecting the 47-file monolithic cutover diff."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/89c91798-f025-414a-9cfe-3f952aa70783/.system_generated/logs/transcript.jsonl#step:100",
+      "note": "store.1 c1 craft grader reached 406k tok (31 turns) auditing the 47-file cutover."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/b26cf90a-1705-4b22-8d4b-b33eacd619ef/.system_generated/logs/transcript.jsonl#step:355",
+      "note": "store.1 c1 red-chair grader took 77 turns (272k tok) auditing all 47 files and surfaced 7 real major findings."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/65bfd750-93ac-48a8-a686-25ae427c34ea/.system_generated/logs/transcript.jsonl#step:111",
+      "note": "store.1 c2 red-chair grader took 38 turns (254k tok) re-verifying all 7 fixes across the multi-subsystem diff."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/78ebec7d-86e3-45bb-8ade-bce3d9aad6d5/.system_generated/logs/transcript.jsonl#step:69",
+      "note": "store.1 c2 correctness grader took 31 turns (108k tok) reproducing the SQLite WAL 0444 read-only edge case in release-door.sh."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/ae030a39-0110-4249-bd61-0d6b7a6761a9/.system_generated/logs/transcript.jsonl#step:4239",
+      "note": "Author session reached 469k tok in store.1 c3 after spanning /red-ink + backup.1 + store-db.1 + 3 store.1 cycles before auto-compaction."
+    }
+  ],
+  "human_involvement": {
+    "interactions": 2,
+    "digest": "Zero unplanned steering of the quest. Step 3707 was the launch trigger ('/goal /induct-yolo 2026-12-05-sqlite-quest-store'); step 4183 ('now what about per subaccount views? and aggregations, etc?') was a stray wrong-pane message. All 4 nodes completed autonomously (backup.1 c1, store-db.1 c1, store.1 c3, skills.1 c1)."
+  },
+  "proposals": [
+    {
+      "id": "p1",
+      "roi_rank": 1,
+      "size": "small",
+      "title": "Remove unsupported --format flag from bp3 db backup shell completions and guard it in test/completion.sh",
+      "target_files": [
+        "completions/_bp3",
+        "completions/bp3.bash",
+        "test/completion.sh"
+      ],
+      "evidence_refs": [
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/24718c12-58e6-4b12-8aa5-636d1dcffde6/.system_generated/logs/transcript.jsonl"
+      ],
+      "rationale": "skills.1 cold correctness grader flagged that completions/_bp3:173 and completions/bp3.bash:177 suggest --format for bp3 db backup, whereas src/db/db_cli.ml parse_backup_flags only accepts --to and --keep and rejects --format with E_USAGE. Pruning check: removes the erroneous --format entries (net negative lines in completions) and adds a deterministic check in test/completion.sh.",
+      "disposition": "pending"
+    },
+    {
+      "id": "p2",
+      "roi_rank": 2,
+      "size": "small",
+      "title": "Sweep remaining ledger.jsonl/metrics.jsonl wording in induct-quest, induct-quest-yolo, naming, and context.json#description",
+      "target_files": [
+        "skills/induct-quest/SKILL.md",
+        "skills/induct-quest-yolo/SKILL.md",
+        "skills/naming/SKILL.md",
+        "context.json",
+        "test/skills.sh"
+      ],
+      "evidence_refs": [
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/24718c12-58e6-4b12-8aa5-636d1dcffde6/.system_generated/logs/transcript.jsonl"
+      ],
+      "rationale": "skills.1 cold grader identified 4 remaining out-of-scope references to ledger.jsonl/metrics.jsonl (skills/induct-quest/SKILL.md:226,255; skills/induct-quest-yolo/SKILL.md:12; skills/naming/SKILL.md:43,45; context.json:4) plus test/skills.sh:323. Pruning check: replaces stale wording 1-for-1 (0 net lines added) and locks out future drift via test/skills.sh.",
+      "disposition": "pending"
+    },
+    {
+      "id": "p3",
+      "roi_rank": 3,
+      "size": "small",
+      "title": "Lower chapter.node_fanout_large trigger to flag single code nodes spanning > 8 output paths across >= 2 subsystems",
+      "target_files": [
+        "src/quest/chapter.ml",
+        "test/unit/test_chapter.ml"
+      ],
+      "evidence_refs": [
+        "ledger:node-store-1-sqlite-quest-engine-and-tests:c3",
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/89c91798-f025-414a-9cfe-3f952aa70783/.system_generated/logs/transcript.jsonl#step:100",
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/b26cf90a-1705-4b22-8d4b-b33eacd619ef/.system_generated/logs/transcript.jsonl#step:355"
+      ],
+      "rationale": "store.1 caused all 6 context_bloat findings and the quest's only cycle_outlier (3 cycles; 77-turn red-chair, 406k-tok craft), while all 3 focused nodes shipped in c1 with 0 bloat. feedback_rollup also shows context_bloat in 4/4 recent quests and cycle_outlier in 3/4. Changing is_high_fanout_output in src/quest/chapter.ml from n_subs > 2 to n_subs >= 2 deterministically flags src/+test/ mega-nodes during bp3 q check before /induct starts (zero prose added).",
+      "disposition": "pending"
+    }
+  ]
+}
