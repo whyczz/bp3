@@ -111,7 +111,7 @@ err_res_both=$(bp q q1 scratchpad resolve --key mac-sym --id sp-3 2>&1) || rc=$?
 expect_eq "resolve both key and id rc" "2" "$rc"
 assert jq -e '.ok == false and .error.code == "E_USAGE"' <<< "$err_res_both" >/dev/null
 
-# 4. 16 concurrent parallel writers under Unix.lockf -> 16 intact valid JSONL lines, 16 unique IDs
+# 4. 16 concurrent parallel writers under SQLite BEGIN IMMEDIATE -> 16 intact rows, 16 unique IDs, zero .jsonl/.lock files
 pids=()
 for i in $(seq 1 16); do
   bp q q-par scratchpad add --kind fact --body "worker-$i" >/dev/null &
@@ -122,9 +122,9 @@ for p in "${pids[@]}"; do
 done
 out_par=$(bp q q-par scratchpad read)
 assert jq -e '.ok == true and .count == 16 and .active_count == 16 and (([.entries[].id] | unique | length) == 16)' <<< "$out_par" >/dev/null
-raw_lines=$(wc -l < .git/bp3/scratchpad/q-par.jsonl | tr -d ' ')
-expect_eq "16 raw jsonl lines" "16" "$raw_lines"
-assert jq -s 'length == 16' .git/bp3/scratchpad/q-par.jsonl >/dev/null
+assert test ! -e .git/bp3/scratchpad
+db_rows=$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM scratchpad_entries WHERE quest='q-par';")
+expect_eq "16 sqlite scratchpad rows" "16" "$db_rows"
 
 # 5. Worktree sharing: add from a git worktree desk, read from main repo and vice versa
 git worktree add -q -b wt-sp "$work/wt" HEAD

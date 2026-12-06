@@ -251,12 +251,14 @@ out=$(global_hooks "$ws_pre")
 echo "$out" | jq -e '.decision == "allow"' >/dev/null || fail "global agy workspacePaths reply: $out"
 host_ledger | grep -q "\"run_id\":\"$RUN_WS\"" || fail "global agy workspacePaths did not emit run_started"
 
-# store.1: global hook from cd /tmp targeting an ad-hoc SQLite quest (no docs/quests/<q> dir) still writes quest-sessions/<q>.jsonl in host_repo
+# store.1 / runtime.1: global hook from cd /tmp targeting an ad-hoc SQLite quest writes quest_sessions in SQLite (zero .git/bp3/quest-sessions/ files)
 (cd "$host_repo" && BP3_ROOT="$host_repo" "$work/repo/g-bin" q c qadhoc >/dev/null)
 adhoc_post=$(printf '{"hookEventName":"PostToolUse","conversationId":"CONV-ADHOC","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q qadhoc r"}}}' "$host_repo")
 global_hooks "$adhoc_post" >/dev/null
 host_qs="$(cd "$host_repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/quest-sessions"
-[ -f "$host_qs/qadhoc.jsonl" ] || fail "global hook from /tmp dropped quest-sessions/qadhoc.jsonl for SQLite-only quest"
+[ ! -e "$host_qs" ] || fail "global hook created retired quest-sessions/ dir"
+[ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM quest_sessions WHERE quest='qadhoc' AND session_id='CONV-ADHOC';")" = "1" ] \
+  || fail "global hook from /tmp dropped quest_sessions row for SQLite-only quest"
 
 # non-bp3 git repo (no backpack.toml, no bin/bp3): dormant, zero writes
 non_bp3="$work/non-bp3-git"
@@ -427,30 +429,39 @@ hooks "$mo_red" >/dev/null
 jq -e '.target_kind == "map" and .map == "only-map" and .mode == "red-ink" and .red_ink_path == "docs/maps/only-map/map.red-ink.json"' "$mo_sess/mo-1.json" >/dev/null || fail "mo-1.json: $(cat "$mo_sess/mo-1.json")"
 [ ! -e "$mo_state/sessions" ] || fail "map-only repo created legacy sessions/"
 
-# 6. warden-planned-gates session.1: durable quest-sessions/<q>.jsonl survives SessionStart TTL & dedupes consecutive (sid, phase)
+# 6. runtime.1: durable SQLite quest_sessions survives SessionStart TTL, dedupes consecutive (sid, phase), and writes zero quest-sessions/ files
 qs_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/quest-sessions"
-[ -f "$qs_dir/q-beta.jsonl" ] || fail "PostToolUse red-ink did not append quest-sessions/q-beta.jsonl"
-jq -e '.sid == "conv-B" and .harness == "agy" and .phase == "red-ink" and (.ts | type == "number")' "$qs_dir/q-beta.jsonl" >/dev/null || fail "q-beta.jsonl content: $(cat "$qs_dir/q-beta.jsonl")"
-# Repeat same (sid, phase) -> deduped (still 1 line)
+[ ! -e "$qs_dir" ] || fail "PostToolUse created retired .git/bp3/quest-sessions/ dir"
+qb_row=$(sqlite3 -json "$BP3_DB" "SELECT session_id, harness, first_seen_at, last_seen_at, phases_json FROM quest_sessions WHERE quest='q-beta' AND session_id='conv-B';")
+echo "$qb_row" | jq -e 'length == 1 and .[0].session_id == "conv-B" and .[0].harness == "agy" and (.[0].phases_json | fromjson | length == 1 and .[0].phase == "red-ink" and (.[0].ts | type == "number"))' >/dev/null \
+  || fail "quest_sessions q-beta row: $qb_row"
+# Repeat same (sid, phase) -> deduped (still 1 phase entry)
 hooks "$s_post_b" >/dev/null
-[ "$(wc -l < "$qs_dir/q-beta.jsonl" | tr -d ' ')" = "1" ] || fail "duplicate consecutive (sid, phase) was not deduped"
-# Transition to induct -> appends second line
+qb_phases=$(sqlite3 "$BP3_DB" "SELECT phases_json FROM quest_sessions WHERE quest='q-beta' AND session_id='conv-B';")
+[ "$(echo "$qb_phases" | jq 'length')" = "1" ] || fail "duplicate consecutive (sid, phase) was not deduped: $qb_phases"
+# Transition to induct -> appends second phase entry
 s_ind_b=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q q-beta r"}}}' "$repo")
 hooks "$s_ind_b" >/dev/null
-[ "$(wc -l < "$qs_dir/q-beta.jsonl" | tr -d ' ')" = "2" ] || fail "phase transition to induct did not append line"
+qb_phases=$(sqlite3 "$BP3_DB" "SELECT phases_json FROM quest_sessions WHERE quest='q-beta' AND session_id='conv-B';")
+[ "$(echo "$qb_phases" | jq 'length')" = "2" ] || fail "phase transition to induct did not append: $qb_phases"
 # Survives SessionStart TTL GC
 hooks "$s_start" >/dev/null
-[ -f "$qs_dir/q-beta.jsonl" ] || fail "SessionStart deleted durable quest-sessions/q-beta.jsonl"
-# Q2-2: nonexistent scratch quest command does NOT leak a .jsonl file into real repo
+[ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM quest_sessions WHERE quest='q-beta' AND session_id='conv-B';")" = "1" ] \
+  || fail "SessionStart deleted durable quest_sessions row"
+# Q2-2: nonexistent scratch quest command does NOT leak a row into SQLite
 s_ghost=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q c five-kinds"}}}' "$repo")
 hooks "$s_ghost" >/dev/null
-[ ! -e "$qs_dir/five-kinds.jsonl" ] || fail "nonexistent quest leaked into quest-sessions/five-kinds.jsonl"
+[ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM quest_sessions WHERE quest='five-kinds';")" = "0" ] \
+  || fail "nonexistent quest leaked into quest_sessions"
 # Q2-2: after fin (warden), read-only bp3 q r does NOT downgrade phase back to induct
 s_fin_b=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-B","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 warden q-beta --format json"}}}' "$repo")
 hooks "$s_fin_b" >/dev/null
-[ "$(wc -l < "$qs_dir/q-beta.jsonl" | tr -d ' ')" = "3" ] || fail "warden fin did not append line"
+qb_phases=$(sqlite3 "$BP3_DB" "SELECT phases_json FROM quest_sessions WHERE quest='q-beta' AND session_id='conv-B';")
+[ "$(echo "$qb_phases" | jq 'length')" = "3" ] || fail "warden fin did not append phase: $qb_phases"
 hooks "$s_ind_b" >/dev/null
-[ "$(wc -l < "$qs_dir/q-beta.jsonl" | tr -d ' ')" = "3" ] || fail "read-only bp3 q r downgraded fin back to induct"
+qb_phases=$(sqlite3 "$BP3_DB" "SELECT phases_json FROM quest_sessions WHERE quest='q-beta' AND session_id='conv-B';")
+[ "$(echo "$qb_phases" | jq 'length')" = "3" ] || fail "read-only bp3 q r downgraded fin back to induct: $qb_phases"
+[ ! -e "$qs_dir" ] || fail "quest_sessions created retired .git/bp3/quest-sessions/ dir"
 
 # 7. status.1: draft-desk quest.red-ink.json / quest.2b-reviewed.json (write_file, edit_file, cd && cp) + feedback.json/log.json phase
 jdraft_wt="$work/desks/drafts/red-ink-q-json"

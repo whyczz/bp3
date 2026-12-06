@@ -109,10 +109,17 @@ let case_filters_json_parse_and_renderers _ =
   assert_bool "bad json rejected" (Result.is_error (Scratchpad.parse_add_json "{not json"));
   assert_bool "non-object rejected" (Result.is_error (Scratchpad.parse_add_json "[1,2]"))
 
-let case_scratchpad_io_locked_lifecycle_and_slug_guard _ =
+let init_temp_git_repo dir =
+  Unix.mkdir dir 0o755;
+  let rc = Sys.command (Printf.sprintf "git -C %s init -q -b master" (Filename.quote dir)) in
+  if rc <> 0 then failwith ("git init failed in " ^ dir)
+
+let case_scratchpad_io_sqlite_lifecycle_and_slug_guard _ =
   let base = Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "bp3-sp-test-%d-%d" (Unix.getpid ()) (Random.int 1_000_000)) in
   Unix.mkdir base 0o755;
+  let repo = Filename.concat base "repo" in
+  let db_path = Filename.concat base "bp3.sqlite" in
   let cleanup () =
     let rec rm p =
       if Sys.file_exists p then
@@ -122,80 +129,127 @@ let case_scratchpad_io_locked_lifecycle_and_slug_guard _ =
         end else Unix.unlink p in
     (try rm base with _ -> ()) in
   Fun.protect ~finally:cleanup (fun () ->
+      init_temp_git_repo repo;
       (* Invalid slug rejected before touching disk *)
-      assert_bool "traversal slug rejected" (Result.is_error (Scratchpad_io.path_for_in ~common_dir:base "../evil"));
-      assert_bool "uppercase slug rejected" (Result.is_error (Scratchpad_io.path_for_in ~common_dir:base "Bad_Slug"));
-      (* Read on absent quest stays strictly read-only (no dir created) *)
-      (match Scratchpad_io.read_folded_in ~common_dir:base "q-demo" with
+      assert_bool "traversal slug rejected" (Result.is_error (Scratchpad_io.validate_quest_slug "../evil"));
+      assert_bool "uppercase slug rejected" (Result.is_error (Scratchpad_io.validate_quest_slug "Bad_Slug"));
+      (* Read on absent quest stays strictly read-only (no SQLite DB or .git/bp3 created) *)
+      (match Scratchpad_io.read_folded_in ~root:repo ~db_path "q-demo" with
        | Ok [] -> ()
        | _ -> assert_failure "expected empty read");
-      assert_bool "read creates no bp3 dir" (not (Sys.file_exists (Filename.concat base "bp3")));
+      assert_bool "read creates no bp3.sqlite" (not (Sys.file_exists db_path));
+      assert_bool "read creates no .git/bp3" (not (Sys.file_exists (Filename.concat (Filename.concat repo ".git") "bp3")));
+      (* Blank resolve target rejected as Usage without creating DB *)
+      (match Scratchpad_io.resolve_in ~root:repo ~db_path ~quest:"q-blank" ~key:(Some "   ") ~id:None
+          ~author:"agy:test" ~reason:None () with
+       | Error (`Usage _) -> ()
+       | _ -> assert_failure "expected Usage for blank key");
+      assert_bool "blank resolve creates no bp3.sqlite" (not (Sys.file_exists db_path));
       (* Add + upsert + resolve under fixed clock *)
       Clock.with_fixed 1_796_100_000. (fun () ->
-          let e1 = match Scratchpad_io.add_in ~common_dir:base ~quest:"q-demo" ~node:"node-a-1"
-              ~author:"agy:test" ~kind:Scratchpad.Gotcha ~key:(Some "mac") ~body:"first" ~refs:[ "a.ml" ] with
+          let e1 = match Scratchpad_io.add_in ~root:repo ~db_path ~quest:"q-demo" ~node:"node-a-1"
+              ~author:"agy:test" ~kind:Scratchpad.Gotcha ~key:(Some "mac") ~body:"first" ~refs:[ "a.ml" ] () with
             | Ok e -> e
             | Error _ -> assert_failure "add e1 failed" in
           assert_equal ~printer:Fun.id "sp-1" e1.id;
-          let e2 = match Scratchpad_io.add_in ~common_dir:base ~quest:"q-demo" ~node:"node-a-1"
-              ~author:"agy:test" ~kind:Scratchpad.Gotcha ~key:(Some "mac") ~body:"second" ~refs:[ "a.ml" ] with
+          let e2 = match Scratchpad_io.add_in ~root:repo ~db_path ~quest:"q-demo" ~node:"node-a-1"
+              ~author:"agy:test" ~kind:Scratchpad.Gotcha ~key:(Some "mac") ~body:"second" ~refs:[ "a.ml" ] () with
             | Ok e -> e
             | Error _ -> assert_failure "add e2 failed" in
           assert_equal ~printer:Fun.id "sp-2" e2.id;
-          let folded = Result.get_ok (Scratchpad_io.read_folded_in ~common_dir:base "q-demo") in
+          let folded = Result.get_ok (Scratchpad_io.read_folded_in ~root:repo ~db_path "q-demo") in
           assert_equal ~printer:string_of_int 1 (List.length folded);
           assert_equal ~printer:Fun.id "second" (List.hd folded).body;
-          (match Scratchpad_io.resolve_in ~common_dir:base ~quest:"q-demo" ~key:(Some "mac") ~id:None
-              ~author:"agy:test" ~reason:(Some "resolved") with
+          (match Scratchpad_io.resolve_in ~root:repo ~db_path ~quest:"q-demo" ~key:(Some "mac") ~id:None
+              ~author:"agy:test" ~reason:(Some "resolved") () with
            | Ok r -> assert_equal ~printer:Fun.id "sp-3" r.id; assert_bool "inactive" (not r.active)
            | Error _ -> assert_failure "resolve failed");
-          (match Scratchpad_io.resolve_in ~common_dir:base ~quest:"q-demo" ~key:(Some "nope") ~id:None
-              ~author:"agy:test" ~reason:None with
+          (match Scratchpad_io.resolve_in ~root:repo ~db_path ~quest:"q-demo" ~key:(Some "nope") ~id:None
+              ~author:"agy:test" ~reason:None () with
            | Error (`Not_found _) -> ()
            | _ -> assert_failure "expected Not_found");
-          (* Blank resolve target rejected as Usage without touching disk *)
-          (match Scratchpad_io.resolve_in ~common_dir:base ~quest:"q-blank" ~key:(Some "   ") ~id:None
-              ~author:"agy:test" ~reason:None with
-           | Error (`Usage _) -> ()
-           | _ -> assert_failure "expected Usage for blank key");
-          let blank_lock = Result.get_ok (Scratchpad_io.lock_path_for_in ~common_dir:base "q-blank") in
-          assert_bool "blank resolve creates no lockfile" (not (Sys.file_exists blank_lock));
-          (* Torn trailing line without newline: add_in and resolve_in both survive cleanly *)
-          let data_path = Result.get_ok (Scratchpad_io.path_for_in ~common_dir:base "q-demo") in
-          let oc = open_out_gen [ Open_wronly; Open_append; Open_binary ] 0o644 data_path in
-          output_string oc "{\"id\":\"sp-99\",\"body\":\"half";
-          close_out oc;
-          let e_after = match Scratchpad_io.add_in ~common_dir:base ~quest:"q-demo" ~node:"node-b-1"
-              ~author:"agy:test" ~kind:Scratchpad.Gotcha ~key:(Some " k-crash ")
-              ~body:"after-crash" ~refs:[ "  src/a.ml  "; ""; "   " ] with
+          (* Keyed add with whitespace padding + resolve with empty reason stays inactive after reload *)
+          let e_pad = match Scratchpad_io.add_in ~root:repo ~db_path ~quest:"q-demo" ~node:"node-b-1"
+              ~author:"agy:test" ~kind:Scratchpad.Gotcha ~key:(Some " k-pad ")
+              ~body:"padded-entry" ~refs:[ "  src/a.ml  "; ""; "   " ] () with
             | Ok e -> e
-            | Error _ -> assert_failure "add after torn line failed" in
-          assert_equal [ "src/a.ml" ] e_after.refs;
-          let folded_after = Result.get_ok (Scratchpad_io.read_folded_in ~common_dir:base "q-demo") in
-          assert_bool "after-crash entry survived torn trailing line"
-            (List.exists (fun (e : Scratchpad.entry) -> e.body = "after-crash" && e.active) folded_after);
-          (* Append another torn trailing line and verify resolve_in (with padded key) survives too *)
-          let oc2 = open_out_gen [ Open_wronly; Open_append; Open_binary ] 0o644 data_path in
-          output_string oc2 "{\"id\":\"sp-100\",\"body\":\"partial";
-          close_out oc2;
-          (match Scratchpad_io.resolve_in ~common_dir:base ~quest:"q-demo" ~key:(Some " k-crash ") ~id:None
-              ~author:"agy:test" ~reason:(Some "recovered") with
-           | Ok r -> assert_bool "resolved after torn line" (not r.active)
-           | Error _ -> assert_failure "resolve after torn line failed");
-          let folded_res = Result.get_ok (Scratchpad_io.read_folded_in ~common_dir:base "q-demo") in
-          assert_bool "k-crash is inactive on disk after torn-line resolve"
-            (List.exists (fun (e : Scratchpad.entry) -> e.key = Some "k-crash" && not e.active) folded_res);
+            | Error _ -> assert_failure "add padded failed" in
+          assert_equal [ "src/a.ml" ] e_pad.refs;
+          (match Scratchpad_io.resolve_in ~root:repo ~db_path ~quest:"q-demo" ~key:(Some " k-pad ") ~id:None
+              ~author:"agy:test" ~reason:None () with
+           | Ok r -> assert_bool "resolved without reason" (not r.active)
+           | Error _ -> assert_failure "resolve padded failed");
+          let folded_res = Result.get_ok (Scratchpad_io.read_folded_in ~root:repo ~db_path "q-demo") in
+          assert_bool "k-pad is inactive in SQLite after reload"
+            (List.exists (fun (e : Scratchpad.entry) -> e.key = Some "k-pad" && not e.active && e.resolution = None) folded_res);
           (* Unkeyed add_in -> resolve_in by --id persists across reload *)
-          let u1 = Result.get_ok (Scratchpad_io.add_in ~common_dir:base ~quest:"q-demo" ~node:""
-              ~author:"agy:test" ~kind:Scratchpad.Todo ~key:None ~body:"unkeyed-item" ~refs:[]) in
-          let u_res = match Scratchpad_io.resolve_in ~common_dir:base ~quest:"q-demo" ~key:None ~id:(Some (" " ^ u1.id ^ " "))
-              ~author:"agy:test" ~reason:(Some "done") with
+          let u1 = Result.get_ok (Scratchpad_io.add_in ~root:repo ~db_path ~quest:"q-demo" ~node:""
+              ~author:"agy:test" ~kind:Scratchpad.Todo ~key:None ~body:"unkeyed-item" ~refs:[] ()) in
+          let u_res = match Scratchpad_io.resolve_in ~root:repo ~db_path ~quest:"q-demo" ~key:None ~id:(Some (" " ^ u1.id ^ " "))
+              ~author:"agy:test" ~reason:(Some "done") () with
             | Ok r -> r
             | Error _ -> assert_failure "resolve unkeyed by id failed" in
           assert_equal (Some u1.id) u_res.resolves_id;
-          let folded_u = Result.get_ok (Scratchpad_io.read_folded_in ~common_dir:base "q-demo") in
-          assert_bool "unkeyed entry resolved on disk"
-            (List.exists (fun (e : Scratchpad.entry) -> e.body = "unkeyed-item" && not e.active) folded_u)))
+          let folded_u = Result.get_ok (Scratchpad_io.read_folded_in ~root:repo ~db_path "q-demo") in
+          assert_bool "unkeyed entry resolved in SQLite"
+            (List.exists (fun (e : Scratchpad.entry) -> e.body = "unkeyed-item" && not e.active) folded_u);
+          (* Zero .git/bp3/scratchpad or .jsonl/.lock files anywhere *)
+          assert_bool "no .git/bp3/scratchpad created"
+            (not (Sys.file_exists (Filename.concat (Filename.concat repo ".git") "bp3/scratchpad")))))
+
+let law_sqlite_add_resolve_matches_pure_fold =
+  let open QCheck2.Gen in
+  let gen_kind = oneof_list [ Scratchpad.Fact; Gotcha; Handoff; Todo; Decision ] in
+  let gen_key = oneof_list [ None; Some "k1"; Some "k2" ] in
+  let gen_op =
+    oneof [
+      map (fun (k, key, n) -> `Add (k, key, Printf.sprintf "body-%d" n))
+        (triple gen_kind gen_key (int_range 1 50));
+      map (fun key -> `ResolveKey key) (oneof_list [ "k1"; "k2" ]);
+    ] in
+  let counter = ref 0 in
+  let base = Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "bp3-sp-qc-%d-%d" (Unix.getpid ()) (Random.int 1_000_000)) in
+  Unix.mkdir base 0o755;
+  let repo = Filename.concat base "repo" in
+  init_temp_git_repo repo;
+  let db_path = Filename.concat base "bp3.sqlite" in
+  at_exit (fun () ->
+      let rec rm p =
+        if Sys.file_exists p then
+          if Sys.is_directory p then begin
+            Array.iter (fun n -> rm (Filename.concat p n)) (Sys.readdir p);
+            Unix.rmdir p
+          end else Unix.unlink p in
+      try rm base with _ -> ());
+  QCheck2.Test.make ~count:25 ~name:"law_sqlite_add_resolve_matches_pure_fold"
+    (list_size (int_range 1 10) gen_op)
+    (fun ops ->
+      incr counter;
+      let quest = Printf.sprintf "q-qc-%d" !counter in
+      Clock.with_fixed 1_796_200_000. (fun () ->
+          let pure_raw = ref [] in
+          List.iter (function
+            | `Add (kind, key, body) ->
+                let e = Result.get_ok
+                  (Scratchpad_io.add_in ~root:repo ~db_path ~quest ~node:"n1"
+                     ~author:"qc" ~kind ~key ~body ~refs:[] ()) in
+                pure_raw := !pure_raw @ [ e ]
+            | `ResolveKey k ->
+                let pure_res =
+                  Scratchpad.resolve_target ~entries:!pure_raw ~key:(Some k) ~id:None
+                    ~ts:(Gitx.now_ts ()) ~author:"qc" ~reason:(Some "ok") in
+                let db_res =
+                  Scratchpad_io.resolve_in ~root:repo ~db_path ~quest ~key:(Some k) ~id:None
+                    ~author:"qc" ~reason:(Some "ok") () in
+                (match pure_res, db_res with
+                 | Ok _, Ok e -> pure_raw := !pure_raw @ [ e ]
+                 | Error _, Error (`Not_found _) -> ()
+                 | _ -> assert false))
+            ops;
+          let db_folded = Result.get_ok (Scratchpad_io.read_folded_in ~root:repo ~db_path quest) in
+          let pure_folded = Scratchpad.fold !pure_raw in
+          db_folded = pure_folded))
 
 let law_fold_idempotent_unique_keys_and_jsonl_roundtrip =
   let open QCheck2.Gen in
@@ -224,6 +278,7 @@ let () =
        "case_kind_codec_and_jsonl_roundtrip" >:: case_kind_codec_and_jsonl_roundtrip;
        "case_fold_upsert_resolve_reopen_and_unkeyed_id" >:: case_fold_upsert_resolve_reopen_and_unkeyed_id;
        "case_filters_json_parse_and_renderers" >:: case_filters_json_parse_and_renderers;
-       "case_scratchpad_io_locked_lifecycle_and_slug_guard" >:: case_scratchpad_io_locked_lifecycle_and_slug_guard;
+       "case_scratchpad_io_sqlite_lifecycle_and_slug_guard" >:: case_scratchpad_io_sqlite_lifecycle_and_slug_guard;
+       QCheck_ounit.to_ounit2_test law_sqlite_add_resolve_matches_pure_fold;
        QCheck_ounit.to_ounit2_test law_fold_idempotent_unique_keys_and_jsonl_roundtrip;
      ])

@@ -998,12 +998,12 @@ let help_metrics = "bp3 q <quest> metrics - what each grade and author cycle cos
 Example: bp3 q my-quest metrics scrape && bp3 q my-quest metrics r\n"
 
 (* ---------- scratchpad door (quest-scratchpad cli.1, Ticket #13) ---------- *)
-let help_scratchpad = "bp3 q <quest> scratchpad - quest-scoped non-git JSONL scratchpad:\n\
+let help_scratchpad = "bp3 q <quest> scratchpad - quest-scoped SQLite scratchpad:\n\
   bp3 q <quest> scratchpad add [--node <node>] [--kind fact|gotcha|handoff|todo|decision] [--key <k>]\n\
     [--refs <a,b>] [--ref <p>]... [--author <id>] (--body <text> | --json <json|@->)\n\
   bp3 q <quest> scratchpad resolve (--key <k> | --id <id>) [--reason <text>] [--author <id>]\n\
   bp3 q <quest> scratchpad read [--active] [--node <node>] [--kind <kind>] [--format json|md]\n\
-  Stored at <git-common-dir>/bp3/scratchpad/<quest>.jsonl (shared across desks, never committed,\n\
+  Stored in bp3.sqlite scratchpad_entries (shared across desks, never committed,\n\
   never leaked into cold-grader briefs). Unresolved gotcha entries surface in bp3 warden.\n\
 Example: bp3 q my-quest scratchpad add --kind gotcha --key mac-symlink --body \"use canon_path_deep\"\n"
 
@@ -1162,7 +1162,7 @@ let help_harness = "bp3 harness - machine-local desks:\n\
   bp3 harness desk land --draft <slug> [--target <branch>]\n\
   bp3 harness desk release --map <slug> [--force]\n\
   bp3 harness desk release --draft <slug> [--force]\n\
-  bp3 harness desk list [--quest <quest>]\n\
+  bp3 harness desk list [--quest <quest>] [--all]\n\
 Example: bp3 harness desk prepare --quest my-quest\n"
 
 let precheck_map_hooks_for_desk rest =

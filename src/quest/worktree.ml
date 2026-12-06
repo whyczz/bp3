@@ -1,14 +1,14 @@
 (* worktree — git worktree layers for bp3.
    Util layer: derive a central worktree path under
-   $BP3_DESKS_DIR (~/.bp3/desks)/<repo>-<hash8>/{quests,runs},
+   $BP3_DESKS_DIR (/tmp/bp3-desks)/<repo>-<hash8>/{quests,runs,drafts,maps},
    create a worktree on a branch or detached at a commit,
    inspect its ref and dirty state, and remove it.
    The dirty refusal lives in the remove primitive itself,
    so no caller can forget it.
-   Bookkeeping layer: a machine-local registry under
-   <repo_desks_dir>/.meta/ keyed by run_id (with read+release
-   fallback to legacy <main_root>/.bp3/desks/), composed into
-   prepare/check/exit/release/list. Dirty and stale stay
+   Bookkeeping layer: machine-local SQLite `desks` table in bp3.sqlite
+   (schema v3) keyed by (repo_id, run_id), with read+release fallback to
+   legacy <main_root>/.bp3/desks/ and ~/.bp3/desks/<key>/.meta/, composed
+   into prepare/check/exit/release/list [--all]. Dirty and stale stay
    derived, never stored. *)
 open Gitx
 open Syntax.Result_syntax
@@ -281,18 +281,14 @@ let do_remove path force : (Yojson.Safe.t, cli_err) result =
   ignore (prune_desk_empty_parents path);
   Ok (`Assoc [("ok", `Bool true); ("path", json_str path); ("removed", `Bool true)])
 
-(* ---------- bookkeeping: one file per run_id ---------- *)
-(* One record per Run, stored as one file per key at
-   <repo_desks_dir>/.meta/<run_id>.json: the creation facts that
-   cannot be derived (above all the actual path when --path
-   overrides the derivation). Created exclusively and
-   published by hard link, so parallel writers for distinct
-   Run IDs never rewrite each other's records. Dirty and
-   stale are never stored; they are recomputed live by
-   check/list. Release deletes the file — no tombstone.
-   Legacy <main_root>/.bp3/desks/<run_id>.json records are
-   read-only fallback on load and unlinked on release; new
-   records are never written inside the repo. *)
+(* ---------- bookkeeping: SQLite desks table (schema v3) ---------- *)
+(* One row per Run in bp3.sqlite `desks(repo_id, run_id, ...)` written inside
+   BEGIN IMMEDIATE with INSERT OR IGNORE so parallel writers for distinct
+   Run IDs never clobber each other. Dirty and stale are never stored; they
+   are recomputed live by check/list from git. Release deletes the SQLite row.
+   Zero <repo_desks_dir>/.meta/*.json files are written.
+   Legacy <main_root>/.bp3/desks/*.json and ~/.bp3/desks/<key>/.meta/*.json
+   records remain read-only fallback on load and unlinked on release. *)
 type record = {
   r_run : string; r_quest : string; r_node : string;
   r_path : string; r_ref : string; r_detached : bool;
@@ -300,7 +296,6 @@ type record = {
 }
 
 let desks_meta_dir () = Layout.desks_meta_dir (repo_desks_dir ())
-let desk_file run_id = Filename.concat (desks_meta_dir ()) (run_id ^ ".json")
 let legacy_home_desks_dir () =
   match legacy_home_repo_desks_dir () with
   | Some d ->
@@ -308,11 +303,40 @@ let legacy_home_desks_dir () =
       if canon_best meta = canon_best (desks_meta_dir ()) then None else Some meta
   | None -> None
 let legacy_desks_dir () = Filename.concat (main_root ()) Layout.legacy_desks_meta_dir
-let legacy_desk_file run_id = Filename.concat (legacy_desks_dir ()) (run_id ^ ".json")
 
 let legacy_meta_dirs () =
   (match legacy_home_desks_dir () with Some d -> [ d ] | None -> [])
   @ [ legacy_desks_dir () ]
+
+let kind_of_record r =
+  match r.r_node with
+  | "(quest)" -> "quest"
+  | "(map)" -> "map"
+  | "(draft)" -> "draft"
+  | _ -> "run"
+
+let record_of_sql (row : Sqlite3.Data.t array) =
+  {
+    r_run = Db.data_to_str row.(0);
+    r_quest = Option.value (Db.data_to_str_opt row.(1)) ~default:"";
+    r_node = Option.value (Db.data_to_str_opt row.(2)) ~default:"";
+    r_path = Db.data_to_str row.(3);
+    r_ref = Db.data_to_str row.(4);
+    r_detached = Db.data_to_int row.(5) <> 0;
+    r_created = Db.data_to_int row.(6);
+  }
+
+let with_desks_read ~default f =
+  let db_path = Db.resolve_path () in
+  if db_path <> ":memory:" && not (Sys.file_exists db_path) then default
+  else
+    try
+      let repo_root = Repo_store.resolve_main_root (main_root ()) in
+      Db.with_db ~path:db_path (fun db ->
+          match Repo_store.resolve_repo_id_for_read_in db repo_root with
+          | None -> default
+          | Some repo_id -> f db repo_id)
+    with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> default
 
 let record_of_json j =
   match Util.get_str_opt j "run_id" with
@@ -335,8 +359,21 @@ let load_record_file file =
 let load_record run_id =
   if not (valid_run_id run_id) then None
   else
-    let dirs = desks_meta_dir () :: legacy_meta_dirs () in
-    List.find_map (fun d -> load_record_file (Filename.concat d (run_id ^ ".json"))) dirs
+    let from_db =
+      with_desks_read ~default:None (fun db repo_id ->
+          match
+            Db.query_rows db
+              "SELECT run_id, quest, node, path, ref_name, detached, created_ts \
+               FROM desks WHERE repo_id = ? AND run_id = ?;"
+              [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id ]
+          with
+          | row :: _ -> Some (record_of_sql row)
+          | [] -> None) in
+    match from_db with
+    | Some _ as hit -> hit
+    | None ->
+        List.find_map (fun d -> load_record_file (Filename.concat d (run_id ^ ".json")))
+          (legacy_meta_dirs ())
 
 let json_run_ids_in dir =
   if not (Sys.file_exists dir) then []
@@ -352,6 +389,14 @@ let json_run_ids_in dir =
 
 let load_records () =
   let seen = Hashtbl.create 16 in
+  let db_rows =
+    with_desks_read ~default:[] (fun db repo_id ->
+        Db.query_rows db
+          "SELECT run_id, quest, node, path, ref_name, detached, created_ts \
+           FROM desks WHERE repo_id = ? ORDER BY run_id ASC;"
+          [ Sqlite3.Data.INT (Int64.of_int repo_id) ]
+        |> List.map record_of_sql) in
+  List.iter (fun r -> Hashtbl.replace seen r.r_run r) db_rows;
   let add_from dir =
     List.iter (fun run_id ->
       if valid_run_id run_id && not (Hashtbl.mem seen run_id) then
@@ -359,38 +404,85 @@ let load_records () =
         | Some r -> Hashtbl.replace seen run_id r
         | None -> ())
       (json_run_ids_in dir) in
-  List.iter add_from (desks_meta_dir () :: legacy_meta_dirs ());
+  List.iter add_from (legacy_meta_dirs ());
   Hashtbl.fold (fun _ r acc -> r :: acc) seen []
   |> List.sort (fun a b -> String.compare a.r_run b.r_run)
 
-(* Publish one record exclusively: write a per-process temp
-   file in the same directory, then hard-link it to the
-   final name. The link fails if the key already exists, so
-   no writer ever clobbers another Run's record. *)
-let save_record r =
-  let dir = desks_meta_dir () in
-  Util.mkdir_p dir;
-  let final = desk_file r.r_run in
-  let tmp = Filename.concat dir
-      (Printf.sprintf ".%s.%d.tmp" r.r_run (Unix.getpid ())) in
-  let json = `Assoc [("run_id", json_str r.r_run);
-                     ("quest", json_str r.r_quest);
-                     ("node", json_str r.r_node);
-                     ("path", json_str r.r_path);
-                     ("ref", json_str r.r_ref);
-                     ("detached", `Bool r.r_detached);
-                     ("created_ts", `Int r.r_created)] in
-  let oc = open_out_bin tmp in
-  output_string oc (Yojson.Safe.to_string json);
-  close_out oc;
-  try Unix.link tmp final; Unix.unlink tmp; true
-  with Unix.Unix_error (Unix.EEXIST, _, _) ->
-    (try Unix.unlink tmp with Unix.Unix_error _ -> ()); false
+let load_all_records () : (string * string * record) list =
+  let db_path = Db.resolve_path () in
+  if db_path <> ":memory:" && not (Sys.file_exists db_path) then []
+  else
+    try
+      Db.with_db ~path:db_path (fun db ->
+          Db.query_rows db
+            "SELECT r.name, r.root_path, d.run_id, d.quest, d.node, d.path, d.ref_name, d.detached, d.created_ts \
+             FROM desks d JOIN repos r ON r.repo_id = d.repo_id \
+             ORDER BY r.name ASC, d.run_id ASC;" []
+          |> List.map (fun row ->
+               let rname = Db.data_to_str row.(0) in
+               let rroot = Db.data_to_str row.(1) in
+               let rec_val = {
+                 r_run = Db.data_to_str row.(2);
+                 r_quest = Option.value (Db.data_to_str_opt row.(3)) ~default:"";
+                 r_node = Option.value (Db.data_to_str_opt row.(4)) ~default:"";
+                 r_path = Db.data_to_str row.(5);
+                 r_ref = Db.data_to_str row.(6);
+                 r_detached = Db.data_to_int row.(7) <> 0;
+                 r_created = Db.data_to_int row.(8);
+               } in
+               (rname, rroot, rec_val)))
+    with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> []
+
+(* Insert one desk row exclusively inside BEGIN IMMEDIATE (INSERT OR IGNORE).
+   Returns Ok true iff this call created the row; Ok false if run_id existed. *)
+let save_record_r r : (bool, cli_err) result =
+  let db_path = Db.resolve_path () in
+  let repo_root = Repo_store.resolve_main_root (main_root ()) in
+  let opt_text s = if s = "" then Sqlite3.Data.NULL else Sqlite3.Data.TEXT s in
+  try
+    let inserted =
+      Db.with_db ~path:db_path (fun db ->
+          let repo_id = Repo_store.resolve_repo_id_for_write_in db ~db_path repo_root in
+          Db.with_tx_immediate db (fun db ->
+              Db.exec_params db
+                "INSERT OR IGNORE INTO desks \
+                 (repo_id, run_id, kind, quest, node, path, ref_name, detached, created_ts) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"
+                [
+                  Sqlite3.Data.INT (Int64.of_int repo_id);
+                  Sqlite3.Data.TEXT r.r_run;
+                  Sqlite3.Data.TEXT (kind_of_record r);
+                  opt_text r.r_quest;
+                  opt_text r.r_node;
+                  Sqlite3.Data.TEXT r.r_path;
+                  Sqlite3.Data.TEXT r.r_ref;
+                  Sqlite3.Data.INT (if r.r_detached then 1L else 0L);
+                  Sqlite3.Data.INT (Int64.of_int r.r_created);
+                ];
+              Sqlite3.changes db > 0)) in
+    Ok inserted
+  with
+  | Db.Error (code, j) -> Store.cli_error_of_db_error code j
+  | Sqlite3.Error m ->
+      cli_error Names.e_db_error (`Assoc [ ("detail", json_str m) ]) ("SQLite error: " ^ m) 1
 
 let delete_record run_id =
+  let db_path = Db.resolve_path () in
+  if db_path = ":memory:" || Sys.file_exists db_path then
+    (try
+       let repo_root = Repo_store.resolve_main_root (main_root ()) in
+       Db.with_db ~path:db_path (fun db ->
+           match Repo_store.resolve_repo_id_for_read_in db repo_root with
+           | None -> ()
+           | Some repo_id ->
+               Db.with_tx_immediate db (fun db ->
+                   Db.exec_params db
+                     "DELETE FROM desks WHERE repo_id = ? AND run_id = ?;"
+                     [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id ]))
+     with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> ());
   List.iter (fun d ->
     try Unix.unlink (Filename.concat d (run_id ^ ".json")) with Unix.Unix_error _ -> ())
-    (desks_meta_dir () :: legacy_meta_dirs ())
+    (legacy_meta_dirs ())
 
 let now_s () = int_of_float (Clock.time ())
 let stale_s r = max 0 (now_s () - r.r_created)
@@ -442,11 +534,12 @@ let do_prepare quest node run_id commit path_override =
         match commit with
         | Some c -> do_create path None (Some c)
         | None -> do_create path (Some branch) None in
-      let+ i = inspect_info path in
+      let* i = inspect_info path in
       let r = { r_run = run_id; r_quest = quest; r_node = node; r_path = path;
                 r_ref = i.iref; r_detached = i.idetached;
                 r_created = now_s () } in
-      if save_record r then prepare_verdict r false
+      let+ inserted = save_record_r r in
+      if inserted then prepare_verdict r false
       else (match load_record run_id with
             | Some existing -> prepare_verdict existing true
             | None -> prepare_verdict r false)
@@ -476,11 +569,12 @@ let do_prepare_named ?base ~slug ~run_id ~node_label ~path ~branch () =
       end
   | None ->
       let* _ = do_create ?base path (Some branch) None in
-      let+ i = inspect_info path in
+      let* i = inspect_info path in
       let r = { r_run = run_id; r_quest = slug; r_node = node_label;
                 r_path = path; r_ref = i.iref; r_detached = i.idetached;
                 r_created = now_s () } in
-      if save_record r then prepare_verdict r false
+      let+ inserted = save_record_r r in
+      if inserted then prepare_verdict r false
       else (match load_record run_id with
             | Some existing -> prepare_verdict existing true
             | None -> prepare_verdict r false)
@@ -929,6 +1023,36 @@ let orphan_entry abs =
             | _ -> None)
        | None -> None)
 
+let live_json_for ~repo_root ~repo_name r =
+  let abs = if Filename.is_relative r.r_path then Filename.concat repo_root r.r_path else r.r_path in
+  let base =
+    [ ("repo", json_str repo_name); ("repo_root", json_str repo_root) ]
+    @ record_json r in
+  if not (Sys.file_exists abs) then
+    base @ [("missing", `Bool true); ("orphan", `Bool false)]
+  else
+    match inspect_info abs with
+    | Ok i ->
+        let base = List.filter (fun (k, _) -> k <> "ref" && k <> "detached") base in
+        base @ [("ref", json_str i.iref); ("detached", `Bool i.idetached);
+                ("dirty", `Bool i.idirty); ("changed_count", `Int i.ichanged);
+                ("stale_s", `Int (stale_s r)); ("missing", `Bool false);
+                ("orphan", `Bool false)]
+    | Error _ ->
+        base @ [("missing", `Bool true); ("orphan", `Bool false)]
+
+let do_list_all quest_filter =
+  let rows =
+    load_all_records ()
+    |> List.filter (fun (_, _, r) ->
+         match quest_filter with None -> true | Some q -> r.r_quest = q) in
+  Ok (`Assoc [
+    ("ok", `Bool true);
+    ("all", `Bool true);
+    ("worktrees", `List (List.map (fun (repo_name, repo_root, r) ->
+      `Assoc (live_json_for ~repo_root ~repo_name r)) rows));
+  ])
+
 let do_list quest_filter =
   let records = load_records () in
   let shown_records = List.filter
@@ -1015,15 +1139,18 @@ let parse_prepare_flags args =
     | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop None None None args
 
-let parse_quest_flag args =
-  let rec loop quest = function
-    | [] -> Ok quest
+let parse_list_flags args =
+  let rec loop quest all_repos = function
+    | [] -> Ok (quest, all_repos)
     | "--quest" :: v :: rest ->
         if quest <> None then cli_usage "duplicate flag --quest"
-        else loop (Some v) rest
+        else loop (Some v) all_repos rest
+    | "--all" :: rest ->
+        if all_repos then cli_usage "duplicate flag --all"
+        else loop quest true rest
     | ["--quest"] -> cli_usage "--quest needs a value"
     | f :: _ -> cli_usage ("unknown flag: " ^ f) in
-  loop None args
+  loop None false args
 
 let parse_draft_release_flags args =
   let rec loop draft force = function
@@ -1298,8 +1425,9 @@ let run_result = function
       let* force = parse_force rest in
       do_exit force
   | "list" :: rest ->
-      let* quest_filter = parse_quest_flag rest in
-      do_list quest_filter
+      let* (quest_filter, all_repos) = parse_list_flags rest in
+      if all_repos then do_list_all quest_filter
+      else do_list quest_filter
   | v :: rest when v = Names.verb_prune ->
       let* dry_run = parse_prune_flags rest in
       do_prune ~dry_run

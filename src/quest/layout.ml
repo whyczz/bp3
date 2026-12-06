@@ -6,7 +6,7 @@
 let engine_src = "src/quest"
 let quests_root = "docs/quests"
 let quest_json_file = "quest.json"
-let log_json_file = "log.json"
+let log_json_file = "log.json" (* legacy; retired from active workflows in schema v3 *)
 let feedback_json_file = "feedback.json"
 let icebox_json_file = "icebox.json"
 let nodes_dir = "nodes"
@@ -32,7 +32,6 @@ let desks_meta_subdir = ".meta"
 let context_file = ".bp3-context.json"
 let repo_context_file = "context.json"
 let manifest_file = "backpack.json"
-let scratchpad_subdir = "scratchpad"
 let session_to_statusline_subdir = "session-to-statusline"
 
 (* ---------- work branches ---------- *)
@@ -118,15 +117,6 @@ let brief_file_path repo_dir quest node cycle attempt role =
 
 let desks_meta_dir repo_dir =
   join_path repo_dir desks_meta_subdir
-
-let scratchpad_dir common_dir =
-  join_path (join_path common_dir "bp3") scratchpad_subdir
-
-let scratchpad_file common_dir quest =
-  join_path (scratchpad_dir common_dir) (quest ^ ".jsonl")
-
-let scratchpad_lock_file common_dir quest =
-  scratchpad_file common_dir quest ^ ".lock"
 
 (* Ordered ancestor directories strictly below [stop_at] from the parent
    of [path] upward. Never includes [stop_at] itself, "/", or anything

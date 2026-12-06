@@ -436,6 +436,7 @@ CREATE TABLE IF NOT EXISTS quest_sessions (
   harness       TEXT NOT NULL,
   first_seen_at TEXT NOT NULL,
   last_seen_at  TEXT NOT NULL,
+  phases_json   TEXT NOT NULL DEFAULT '[]',
   PRIMARY KEY (repo_id, quest, session_id)
 );
 

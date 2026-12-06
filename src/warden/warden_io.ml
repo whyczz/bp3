@@ -90,7 +90,7 @@ let is_status_only_path q path =
     | Some i ->
         let slug = String.sub rest 0 i in
         let rel = String.sub rest (i + 1) (String.length rest - i - 1) in
-        rel = Layout.log_json_file
+        rel = Layout.log_json_file (* historical log.json commits stay harmless *)
         || rel = Layout.feedback_json_file
         || (slug = q && (String.starts_with ~prefix:"demo/" rel
                          || String.starts_with ~prefix:"trial/" rel))
@@ -291,18 +291,48 @@ let query_file sf ~around ~window =
        | "pi" -> Pi_tx.query_window ~around ~window text
        | _ -> [])
 
-let quest_sessions_log_path q =
-  match git_common_dir () with
-  | Some gd ->
-      let canon = try Unix.realpath gd with Unix.Unix_error _ -> gd in
-      Some (Filename.concat (Filename.concat (Filename.concat canon "bp3") "quest-sessions") (q ^ ".jsonl"))
-  | None -> None
+let expand_quest_session_row (row : Sqlite3.Data.t array) : Warden.quest_session_event list =
+  let sid = Db.data_to_str row.(0) in
+  let harness = Db.data_to_str row.(1) in
+  let first_seen = Db.data_to_str row.(2) in
+  let phases_raw = Db.data_to_str row.(3) in
+  let parsed =
+    try
+      match Yojson.Safe.from_string phases_raw with
+      | `List xs ->
+          List.filter_map (function
+            | `Assoc _ as j ->
+                let phase = Util.get_str j "phase" "" in
+                let ts = Util.get_int j "ts" 0 in
+                if phase <> "" then
+                  Some { Warden.qse_sid = sid; qse_harness = harness; qse_phase = phase; qse_ts = ts }
+                else None
+            | _ -> None) xs
+      | _ -> []
+    with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> [] in
+  if parsed <> [] then parsed
+  else
+    let ts = match Tx.seconds first_seen with Some f -> int_of_float f | None -> 0 in
+    [ { Warden.qse_sid = sid; qse_harness = harness; qse_phase = "init"; qse_ts = ts } ]
 
 let read_quest_session_events q =
-  match quest_sessions_log_path q with
-  | Some p when Sys.file_exists p ->
-      Warden.parse_quest_session_events (read_file_or p "")
-  | _ -> []
+  let db_path = Db.resolve_path () in
+  if db_path <> ":memory:" && not (Sys.file_exists db_path) then []
+  else
+    try
+      let repo_root = Repo_store.resolve_main_root (current_root ()) in
+      Db.with_db ~path:db_path (fun db ->
+          match Repo_store.resolve_repo_id_for_read_in db repo_root with
+          | None -> []
+          | Some repo_id ->
+              Db.query_rows db
+                "SELECT session_id, harness, first_seen_at, phases_json \
+                 FROM quest_sessions \
+                 WHERE repo_id = ? AND quest = ? \
+                 ORDER BY first_seen_at ASC;"
+                [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT q ]
+              |> List.concat_map expand_quest_session_row)
+    with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> []
 
 let group_events_by_sid events =
   let tbl = Hashtbl.create 8 in
@@ -433,7 +463,7 @@ let quest_ledger_window q =
             sqlite_terminal || st = "landed" || st = "canceled" || all_nodes_terminal in
           Some { Warden.lw_first_ts = first_ts; lw_last_ts = last_ts; lw_terminal }
 
-(* O(1) count for default bp3 warden: reads ONLY quest-sessions/<q>.jsonl
+(* O(1) count for default bp3 warden: reads ONLY SQLite quest_sessions
    plus already-joined trace paths — never scans all transcripts on disk.
    Applies the same per-quest ledger window (or session_turn_floor fallback)
    as human-log so multi-quest sessions report matching turn counts. *)

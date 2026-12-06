@@ -492,7 +492,7 @@ let extract_quest_phase_from_path file_path =
        | q :: fname :: _ when valid_slug q ->
            if fname = "quest.red-ink.json" || fname = "quest.2b-reviewed.json" then Some (q, "red-ink")
            else if fname = "feedback.json" || fname = "demo" then Some (q, "fin")
-           else if fname = "quest.json" || fname = "log.json" || fname = "nodes" then Some (q, "init")
+           else if fname = "quest.json" || fname = "nodes" then Some (q, "init")
            else None
        | _ -> None)
 
@@ -617,18 +617,10 @@ let bp3_common_dir_of gate_root =
 let session_to_statusline_dir_of gate_root =
   Option.map (fun d -> Filename.concat d Layout.session_to_statusline_subdir) (bp3_common_dir_of gate_root)
 
-let quest_sessions_dir_of gate_root =
-  Option.map (fun d -> Filename.concat d "quest-sessions") (bp3_common_dir_of gate_root)
-
 let harness_of_payload payload =
   if member_str payload "conversationId" <> "" then "agy"
   else if member_str payload "hook_event_name" <> "" then "claude"
   else "pi"
-
-let last_nonempty_line text =
-  String.split_on_char '\n' text
-  |> List.rev
-  |> List.find_opt (fun ln -> String.trim ln <> "")
 
 let should_skip_quest_phase ~last_sid ~last_phase ~sid ~phase ~readonly =
   last_sid = sid
@@ -650,44 +642,106 @@ let path_within_root ~gate_root file_path =
     starts_with norm (gate_root ^ "/")
     || starts_with canon_fp (canon_root ^ "/")
 
-let quest_known_in_repo ~gate_root ~qdir quest =
-  Sys.file_exists (Filename.concat qdir (quest ^ ".jsonl"))
+let quest_has_session_in_db ~gate_root quest =
+  let db_path = Db.resolve_path () in
+  if db_path <> ":memory:" && not (Sys.file_exists db_path) then false
+  else
+    try
+      let repo_root = Repo_store.resolve_main_root gate_root in
+      Db.with_db ~path:db_path (fun db ->
+          match Repo_store.resolve_repo_id_for_read_in db repo_root with
+          | None -> false
+          | Some repo_id ->
+              Db.query_int db
+                "SELECT COUNT(*) FROM quest_sessions WHERE repo_id = ? AND quest = ?;"
+                [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT quest ] > 0)
+    with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> false
+
+let quest_known_in_repo ~gate_root quest =
+  quest_has_session_in_db ~gate_root quest
   || Sys.file_exists (Filename.concat gate_root (Filename.concat Layout.quests_root quest))
   || (try Store.fold_quest quest <> None
       with Verdict _ | Db.Error _ | Sqlite3.Error _ -> false)
 
-let append_quest_session ~qdir ~quest ~sid ~harness ~phase ?(readonly = false) ~ts () =
+let iso_of_unix_s ts =
+  let t = Unix.gmtime (float_of_int ts) in
+  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
+    (t.Unix.tm_year + 1900) (t.Unix.tm_mon + 1) t.Unix.tm_mday
+    t.Unix.tm_hour t.Unix.tm_min t.Unix.tm_sec
+
+let parse_phases_json raw =
+  try
+    match Yojson.Safe.from_string raw with
+    | `List xs ->
+        List.filter_map (function
+          | `Assoc _ as j ->
+              let p = member_str j "phase" in
+              let t = Util.get_int j "ts" 0 in
+              if p <> "" then Some (p, t) else None
+          | _ -> None) xs
+    | _ -> []
+  with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> []
+
+let serialize_phases_json phases =
+  `List (List.map (fun (p, t) ->
+    `Assoc [ ("phase", json_str p); ("ts", `Int t) ]) phases)
+  |> Yojson.Safe.to_string
+
+let append_quest_session ~gate_root ~quest ~sid ~harness ~phase ?(readonly = false) ~ts () =
   match sanitize_session_id sid with
   | None -> ()
   | Some clean_sid ->
       if not (valid_slug quest) then ()
       else
-        let path = Filename.concat qdir (quest ^ ".jsonl") in
-        let existing = if Sys.file_exists path then read_file_or path "" else "" in
-        let skip =
-          match last_nonempty_line existing with
-          | None -> false
-          | Some ln ->
-              (try
-                 match Yojson.Safe.from_string ln with
-                 | `Assoc _ as j ->
-                     should_skip_quest_phase
-                       ~last_sid:(member_str j "sid")
-                       ~last_phase:(member_str j "phase")
-                       ~sid:clean_sid ~phase ~readonly
-                 | _ -> false
-               with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> false) in
-        if not skip then begin
-          Util.mkdir_p qdir;
-          let line = Yojson.Safe.to_string (`Assoc [
-            ("sid", json_str clean_sid);
-            ("harness", json_str harness);
-            ("phase", json_str phase);
-            ("ts", `Int ts);
-          ]) ^ "\n" in
-          let oc = open_out_gen [ Open_creat; Open_append; Open_wronly ] 0o644 path in
-          Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc line)
-        end
+        let db_path = Db.resolve_path () in
+        let repo_root = Repo_store.resolve_main_root gate_root in
+        try
+          Db.with_db ~path:db_path (fun db ->
+              let repo_id = Repo_store.resolve_repo_id_for_write_in db ~db_path repo_root in
+              Db.with_tx_immediate db (fun db ->
+                  let existing =
+                    Db.query_rows db
+                      "SELECT first_seen_at, phases_json FROM quest_sessions \
+                       WHERE repo_id = ? AND quest = ? AND session_id = ?;"
+                      [
+                        Sqlite3.Data.INT (Int64.of_int repo_id);
+                        Sqlite3.Data.TEXT quest;
+                        Sqlite3.Data.TEXT clean_sid;
+                      ] in
+                  let (first_seen_opt, phases) =
+                    match existing with
+                    | row :: _ ->
+                        (Some (Db.data_to_str row.(0)), parse_phases_json (Db.data_to_str row.(1)))
+                    | [] -> (None, []) in
+                  let skip =
+                    match List.rev phases with
+                    | (last_phase, _) :: _ ->
+                        should_skip_quest_phase
+                          ~last_sid:clean_sid ~last_phase ~sid:clean_sid ~phase ~readonly
+                    | [] -> false in
+                  if not skip then begin
+                    let iso = iso_of_unix_s ts in
+                    let first_seen = Option.value first_seen_opt ~default:iso in
+                    let phases' = phases @ [ (phase, ts) ] in
+                    Db.exec_params db
+                      "INSERT INTO quest_sessions \
+                       (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) \
+                       VALUES (?, ?, ?, ?, ?, ?, ?) \
+                       ON CONFLICT(repo_id, quest, session_id) DO UPDATE SET \
+                         harness = excluded.harness, \
+                         last_seen_at = excluded.last_seen_at, \
+                         phases_json = excluded.phases_json;"
+                      [
+                        Sqlite3.Data.INT (Int64.of_int repo_id);
+                        Sqlite3.Data.TEXT quest;
+                        Sqlite3.Data.TEXT clean_sid;
+                        Sqlite3.Data.TEXT harness;
+                        Sqlite3.Data.TEXT first_seen;
+                        Sqlite3.Data.TEXT iso;
+                        Sqlite3.Data.TEXT (serialize_phases_json phases');
+                      ]
+                  end))
+        with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> ()
 
 let has_quests_dir gate_root =
   try Sys.is_directory (Filename.concat gate_root Layout.quests_root)
@@ -787,7 +841,6 @@ let update_session_binding ~harness ~gate_root ~sid ~event ~command ~file_path ~
            | None -> ()
            | Some bp3_common ->
                let sdir = Filename.concat bp3_common Layout.session_to_statusline_subdir in
-               let qdir = Filename.concat bp3_common "quest-sessions" in
                let now = int_of_float (Clock.time ()) in
                match event with
                | "SessionStart" ->
@@ -856,9 +909,9 @@ let update_session_binding ~harness ~gate_root ~sid ~event ~command ~file_path ~
                       | Some (q, phase, from_path, readonly) ->
                           let allowed =
                             if from_path then path_within_repo ~gate_root ~bp3_common file_path
-                            else quest_known_in_repo ~gate_root ~qdir q in
+                            else quest_known_in_repo ~gate_root q in
                           if allowed then
-                            append_quest_session ~qdir ~quest:q ~sid:clean_sid ~harness ~phase ~readonly ~ts:now ()
+                            append_quest_session ~gate_root ~quest:q ~sid:clean_sid ~harness ~phase ~readonly ~ts:now ()
                       | None -> ())
                | _ -> ())
   with Sys_error _ | Unix.Unix_error _ | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ | Failure _ -> ()

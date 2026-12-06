@@ -275,12 +275,11 @@ cat > "$hl_agy/conv-retro/.system_generated/logs/transcript.jsonl" <<'EOF'
 {"step_index":7,"source":"TOOL","type":"GENERIC","status":"ERROR","created_at":"2026-11-27T11:00:10Z","content":"err3"}
 EOF
 
-# Seed durable quest-sessions log ONLY for conv-redink (red-ink at 10:00:00Z, induct at 10:04:00Z)
-qs_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/quest-sessions"
-mkdir -p "$qs_dir"
+# Seed durable SQLite quest_sessions row ONLY for conv-redink (red-ink at 10:00:00Z, induct at 10:04:00Z)
 t_ri=$(date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "2026-11-27T10:00:00Z" "+%s" 2>/dev/null || date -u -d "2026-11-27T10:00:00Z" "+%s")
 t_in=$(date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "2026-11-27T10:04:00Z" "+%s" 2>/dev/null || date -u -d "2026-11-27T10:04:00Z" "+%s")
-printf '{"sid":"conv-redink","harness":"agy","phase":"red-ink","ts":%s}\n{"sid":"conv-redink","harness":"agy","phase":"induct","ts":%s}\n' "$t_ri" "$t_in" > "$qs_dir/2026-11-26-qproposed.jsonl"
+repo_id=$(sqlite3 "$BP3_DB" "SELECT repo_id FROM repos LIMIT 1;")
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES ($repo_id, '2026-11-26-qproposed', 'conv-redink', 'agy', '2026-11-27T10:00:00Z', '2026-11-27T10:04:00Z', '[{\"phase\":\"red-ink\",\"ts\":$t_ri},{\"phase\":\"induct\",\"ts\":$t_in}]');"
 
 # Default bp3 warden counts human_turns_count from O(1) durable log ONLY (3 turns in conv-redink, not retro)
 out_w_fast=$(bp warden 2026-11-26-qproposed --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$hl_agy")
@@ -383,7 +382,7 @@ mkdir -p "$cap_agy/conv-cap/.system_generated/logs"
   printf '{"step_index":5001,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2030-01-01T00:00:00Z","content":"<USER_REQUEST>\\nlater quest 5 turn 1\\n</USER_REQUEST>"}\n'
   printf '{"step_index":5002,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2030-01-01T00:01:00Z","content":"<USER_REQUEST>\\nlater quest 5 turn 2\\n</USER_REQUEST>"}\n'
 } > "$cap_agy/conv-cap/.system_generated/logs/transcript.jsonl"
-printf '{"sid":"conv-cap","harness":"agy","phase":"induct","ts":%s}\n' "$now_epoch" > "$qs_dir/2026-11-29-qmulti.jsonl"
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES ($repo_id, '2026-11-29-qmulti', 'conv-cap', 'agy', '$now_iso', '$now_iso', '[{\"phase\":\"induct\",\"ts\":$now_epoch}]');"
 
 out_cap=$(bp warden human-log 2026-11-29-qmulti --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$cap_agy")
 assert jq -e '.ok == true and .truncated == false and ([.interactions[].step] == [4100, 4120, 4150])' <<< "$out_cap" >/dev/null
@@ -465,7 +464,7 @@ cat > "$jcan_agy/conv-jcan/.system_generated/logs/transcript.jsonl" <<EOF
 {"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$now_iso","content":"cancel docs/quests/2026-12-02-jcancel/quest.json"}
 {"step_index":11,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2030-01-01T00:00:00Z","content":"unrelated future turn after cancel"}
 EOF
-printf '{"sid":"conv-jcan","harness":"agy","phase":"induct","ts":%s}\n' "$now_epoch" > "$qs_dir/2026-12-02-jcancel.jsonl"
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES ($repo_id, '2026-12-02-jcancel', 'conv-jcan', 'agy', '$now_iso', '$now_iso', '[{\"phase\":\"induct\",\"ts\":$now_epoch}]');"
 out_jcan=$(bp warden human-log 2026-12-02-jcancel --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$jcan_agy")
 assert jq -e '.ok == true and ([.interactions[].step] == [10])' <<< "$out_jcan" >/dev/null
 

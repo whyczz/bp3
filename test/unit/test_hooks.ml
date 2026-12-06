@@ -325,7 +325,7 @@ let case_extract_quest_phase_tracks_init_red_ink_induct_and_fin _ =
     assert_equal ~msg:(cmd ^ "|" ^ fp) ~printer:pr want got in
   List.iter check [
     ("", "/repo/docs/quests/q1/quest.json", Some ("q1", "init"));
-    ("", "/repo/docs/quests/q1/log.json", Some ("q1", "init"));
+    ("", "/repo/docs/quests/q1/log.json", None);
     ("", "/repo/docs/quests/q1/nodes/n1/metrics.jsonl", Some ("q1", "init"));
     ("", "/repo/docs/quests/q1/quest.red-ink.json", Some ("q1", "red-ink"));
     ("", "/repo/docs/quests/q1/quest.2b-reviewed.json", Some ("q1", "red-ink"));

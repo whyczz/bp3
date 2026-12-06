@@ -189,14 +189,15 @@ echo "$out" | jq -e --arg s "$SHA" '.ok == true and .ref == $s and .detached == 
 out=$(wt release RC)
 echo "$out" | jq -e '.ok == true and .released == true' >/dev/null || fail "release positional Run ID: $out"
 
-# parallel detached prepares keep every record in central .meta/ (one file per Run ID)
+# parallel detached prepares store every record in SQLite desks table (zero .meta/*.json files)
 for i in 1 2 3 4 5; do
   ( wt prepare demo node-a --run "P$i" --commit "$SHA" > "$work/par-P$i.json" ) &
 done
 wait
+[ ! -e "$repo_dir/.meta" ] || fail "parallel prepares created central .meta/"
 for i in 1 2 3 4 5; do
   jq -e '.ok == true' "$work/par-P$i.json" >/dev/null || fail "parallel prepare P$i: $(cat "$work/par-P$i.json")"
-  [ -f "$repo_dir/.meta/P$i.json" ] || fail "parallel prepare P$i left no central .meta file"
+  [ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM desks WHERE run_id='P$i';")" = "1" ] || fail "parallel prepare P$i missing from SQLite desks"
   out=$(wt check --run "P$i")
   echo "$out" | jq -e '.ok == true and .dirty == false' >/dev/null || fail "parallel check P$i: $out"
 done
@@ -206,8 +207,9 @@ echo "$out" | jq -e '[.worktrees[] | select(.run_id | startswith("P"))] | length
 for i in 1 2 3 4 5; do
   out=$(wt release --run "P$i")
   echo "$out" | jq -e '.ok == true and .released == true' >/dev/null || fail "parallel release P$i: $out"
-  [ ! -e "$repo_dir/.meta/P$i.json" ] || fail "parallel release P$i left a central .meta file"
+  [ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM desks WHERE run_id='P$i';")" = "0" ] || fail "parallel release P$i left SQLite desks row"
 done
+[ ! -e "$repo_dir/.meta" ] || fail "parallel lifecycle created central .meta/"
 
 # list shows every record plus run & quest orphans flagged; --quest filters
 out=$(wt prepare demo node-a --run RL)
@@ -524,5 +526,29 @@ out=$(HOME="$leg_home" hdesk release --run HOMELEG1)
 echo "$out" | jq -e '.ok == true and .released == true and .removed == true' >/dev/null || fail "legacy home release: $out"
 [ ! -e "$leg_home_bucket/.meta/HOMELEG1.json" ] || fail "legacy home release left meta"
 [ ! -e "$leg_home_bucket/runs/legq/n1/HOMELEG1" ] || fail "legacy home release left desk"
+
+# --- runtime.1: cross-repo bp3 harness desk list --all ---
+repo2="$work/repo2"
+mkdir -p "$repo2/bin"
+cp "$root/bin/bp3" "$repo2/bin/"
+git -C "$repo2" init -q -b master
+git -C "$repo2" config user.email t@t.t; git -C "$repo2" config user.name t
+echo base2 > "$repo2/b.txt"
+git -C "$repo2" add . && git -C "$repo2" commit -qm base2
+
+r1_desk=$(hdesk prepare --quest cross-q1 | jq -r '.path')
+r2_desk=$(cd "$repo2" && BP3_ROOT="$repo2" BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk prepare --quest cross-q2 | jq -r '.path')
+echo "dirty2" > "$r2_desk/dirty.txt"
+all_out=$(hdesk list --all)
+echo "$all_out" | jq -e '.ok == true and .all == true and ([.worktrees[] | select(.run_id == "quest-cross-q1" and .repo == "repo" and .dirty == false and .missing == false)] | length == 1) and ([.worktrees[] | select(.run_id == "quest-cross-q2" and .repo == "repo2" and .dirty == true and .missing == false)] | length == 1)' >/dev/null \
+  || fail "cross-repo desk list --all: $all_out"
+all_filt=$(hdesk list --all --quest cross-q2)
+echo "$all_filt" | jq -e '.ok == true and .all == true and (.worktrees | length) == 1 and .worktrees[0].run_id == "quest-cross-q2"' >/dev/null \
+  || fail "cross-repo desk list --all --quest filter: $all_filt"
+rm "$r2_desk/dirty.txt"
+hdesk release --quest cross-q1 >/dev/null
+(cd "$repo2" && BP3_ROOT="$repo2" BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk release --quest cross-q2 >/dev/null)
+[ ! -e "$repo_dir/.meta" ] || fail "cross-repo desks created .meta/"
+: "$r1_desk"
 
 echo "worktree tests: ok"
