@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-05-sqlite-quest-store",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-05",
   "title": "SQLite Quest Store: Backups, Clean-Slate Active Quest/Node FSM in bp3.sqlite, and Status-Immutable quest.json",
   "tldr": "Supersede the stale 2026-11-23 draft and move all quest/node ledgers, metrics, and live quest lifecycle out of hidden refs/heads/bp3/* branches into ~/.local/share/bp3/bp3.sqlite (schema v2) on a clean slate (historical refs stay untouched as git archive; historical landed quests are already stamped in git). Ship cloud-safe VACUUM INTO backups (bp3 db backup), health + sandbox-guidance checks (bp3 db check), and /tmp repo auto-register guards FIRST; then cut Store, Metrics_io, Config, Release_io, Warden_io, and scripts/agy-statusline over to SQLite, keep quest.json status-immutable during execution (never flipping proposed->active; Research/Explore may still refine downstream todo prose/acceptance with explicit bp3 q <q> c <node> sync for DAG edits) until bp3 release stamps landed once, delete git-ref ledger plumbing + legacy ref folding, and migrate suites + skills.",
@@ -19,9 +19,7 @@
     "backwards_compat": "Alpha repo (Wright Brothers phase) clean slate: bp3.sqlite starts fresh for new quests (no import-refs); existing local refs/heads/bp3/* remain untouched as historical git archive, and already-landed quests are recognized from their committed status: landed in docs/quests/*/quest.json.",
     "rollback": "Revert the quest merge commit on master and reinstall previous binary; pre-existing local refs/heads/bp3/* branches are never touched or deleted, and bp3 db backup snapshots preserve SQLite state."
   },
-  "depends_on": [
-    "2026-11-23-sqlite-control-plane"
-  ],
+  "depends_on": [ "2026-11-23-sqlite-control-plane" ],
   "chapters": {
     "shape": {
       "problem": "bp3 currently maintains 328 hidden local git branches under refs/heads/bp3/* (327 never pushed to origin) solely to store quest ledgers and metrics. Every state transition spawns 6 git plumbing commands (read-tree, hash-object, update-index, write-tree, commit-tree, update-ref), src/quest/store.ml carries ~100 LOC of multi-era legacy ref folding, bp3 q r already takes 1.38s and grows linearly with every quest, and flipping quest.json status from proposed to active creates unnecessary git commits and E_PROTECTED_FILE special cases (is_status_only_json_diff). Meanwhile live bp3.sqlite repos already accumulated 5 stale /tmp probe entries.",
@@ -96,16 +94,14 @@
         "    if keep < 1: raise E_BACKUP_CONFIG('keep must be >= 1')",
         "    dest = to_opt or env('BP3_BACKUP_DIR') or kv_get(db, 'backup_dir')",
         "    if not dest: raise E_BACKUP_CONFIG('pass --to, set BP3_BACKUP_DIR, or kv_config backup_dir')",
-        "    tmp = mktemp_local_apfs('bp3-snap.sqlite')",
-        "    try:",
+        "    tmp = mktemp_local_apfs('bp3-snap.sqlite')", "    try:",
         "        exec(db, 'VACUUM INTO ?;', [tmp])",
         "        if integrity_check(tmp) != 'ok': raise E_DB_CORRUPT('snapshot integrity failed')",
         "        copy_atomic(tmp, f'{dest}/bp3-{utc_date()}.sqlite')",
         "        copy_atomic(tmp, f'{dest}/bp3-latest.sqlite')",
         "        pruned = prune_daily(dest, keep=keep)",
         "        return ok(snapshot=..., latest=..., pruned=pruned)",
-        "    finally: unlink_if_exists(tmp)",
-        "",
+        "    finally: unlink_if_exists(tmp)", "",
         "def append_node_edge(db, repo_id, quest, node, expect_seq, event, next_node_state):",
         "    with tx_immediate(db):",
         "        cur_seq = query_int(db, 'SELECT seq FROM nodes WHERE repo_id=? AND quest=? AND node_id=?', ...)",
@@ -119,15 +115,12 @@
           "format": "ascii",
           "lines": [
             "backup.1 (schema v2 + repos.repo_id/mode + kv_config.ml + db_backup.ml + /tmp guard)",
-            "   │",
-            "   ▼",
+            "   │", "   ▼",
             "store-db.1 (src/quest/store_db.ml + src/quest/dune + QCheck2 test/unit/test_store.ml)",
-            "   │",
-            "   ▼",
+            "   │", "   ▼",
             "store.1 [high-blast-radius] (wire Store/Metrics/Config/Release/Warden/statusline",
             "         + status-immutable quest.json + delete git-ref plumbing + migrate shell suites)",
-            "   │",
-            "   ▼",
+            "   │", "   ▼",
             "skills.1 [micro] (AGENTS/CLAUDE, context.json terms, skills, warden backup hook, completions)"
           ]
         }
@@ -272,8 +265,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "storage.databases-show-up-with",
-        "storage.daemons-that-sync-state",
+        "storage.databases-show-up-with", "storage.daemons-that-sync-state",
         "engineering-canon.gall-s-law-amplifies",
         "engineering-canon.chesterton-s-fence-amplifies"
       ]
@@ -301,16 +293,13 @@
               "JSON/table kv_config entries or single key/value receipt"
             ],
             "error_codes": [
-              "E_BACKUP_CONFIG",
-              "E_DB_CORRUPT",
-              "E_DB_ERROR"
+              "E_BACKUP_CONFIG", "E_DB_CORRUPT", "E_DB_ERROR"
             ]
           },
           "design": {
             "summary": "Keep src/db/ bottom-layer (zero dep on bp3_quest). Use Syntax.Result_syntax / explicit exception matching (no catch-all with _ ->), re-read user_version inside BEGIN IMMEDIATE, and run VACUUM INTO only on local APFS temp before copying to backup_dir.",
             "pseudocode": [
-              "def migrate_v1_to_v2(db):",
-              "    with tx_immediate(db):",
+              "def migrate_v1_to_v2(db):", "    with tx_immediate(db):",
               "        ver = pragma_user_version(db)",
               "        if ver == 0: exec(SCHEMA_V1 + SCHEMA_V2); set_version(2)",
               "        elif ver == 1: exec(SCHEMA_V2); set_version(2)",
@@ -341,9 +330,7 @@
         "title": "sqlite-store-persistence",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-backup-1-schema-v2-backup-and-check"
-        ],
+        "depends_on": [ "node-backup-1-schema-v2-backup-and-check" ],
         "intent": "Link bp3_db and bp3_repo into bp3_quest (src/quest/dune) and implement the thin SQLite persistence shell src/quest/store_db.ml (quests, lean nodes with seq CAS inside BEGIN IMMEDIATE, append-only ledger_events, commit_changes_cache, and 1-line .git/bp3/cache/ statusline stamp bumping) with full known-case and QCheck2 property-based tests in test/unit/test_store.ml — zero throwaway dual-backend toggle and 100% green make check-full before cutover.",
         "output": "src/quest/dune, src/quest/store_db.ml, test/unit/test_store.ml",
         "chapters": {
@@ -354,10 +341,7 @@
             "outputs": [
               "Verified thin SQLite persistence module passing QCheck2 seq-CAS, fold parity, and commit_changes_cache invariants"
             ],
-            "error_codes": [
-              "E_STALE_WORLD",
-              "E_DB_ERROR"
-            ]
+            "error_codes": [ "E_STALE_WORLD", "E_DB_ERROR" ]
           },
           "design": {
             "summary": "Pure-core separation per craft.small-cohesive-units: build and prove Store_db cleanly before store.1 switches callers and deletes git-ref plumbing.",
@@ -392,9 +376,7 @@
         "title": "sqlite-quest-engine-and-tests",
         "kind": "code",
         "lane": "high-blast-radius",
-        "depends_on": [
-          "node-store-db-1-sqlite-store-persistence"
-        ],
+        "depends_on": [ "node-store-db-1-sqlite-store-persistence" ],
         "intent": "Cut Store, Metrics_io, Config (retiring .git/bp3/config.json to Kv_config), Release_io, Warden_io, Main (existing bp3 q d <q> setting SQLite quests.status='canceled' + ledger to_st='deleted'), Quest_spec (retiring proposed->active git mutations and is_status_only_json_diff while keeping Research/Explore downstream todo prose/acceptance refinement with explicit bp3 q <q> c <node> sync for DAG edits), and scripts/agy-statusline (flat .git/bp3/cache/ stamp invalidation) over to Store_db/bp3.sqlite on a clean slate; delete gitx.ml ref-ledger plumbing (commit_files, move_ref, cat-file --batch) and store.ml legacy ref folding; and migrate all ref-reading test suites (including test/config.sh) to bp3 q / bp3 db assertions under isolated per-suite temp BP3_DB.",
         "output": "src/quest/store.ml, src/quest/gitx.ml, src/quest/layout.ml, src/quest/metrics_io.ml, src/quest/quest_spec.ml, src/quest/release_io.ml, src/quest/config.ml, src/quest/main.ml, src/warden/warden_io.ml, scripts/agy-statusline, scripts/check-bump, test/blocked.sh, test/config.sh, test/diagram.sh, test/g.sh, test/hooks.sh, test/install.sh, test/map.sh, test/metrics.sh, test/ready.sh, test/warden.sh, test/worktree.sh, test/agy-statusline.sh, test/unit/test_layout.ml",
         "chapters": {
@@ -409,11 +391,8 @@
               "bp3 q r latency < 0.10s on populated multi-quest SQLite DB via SQLite + commit_changes_cache"
             ],
             "error_codes": [
-              "E_STALE_WORLD",
-              "E_DIRTY_TREE",
-              "E_COMMIT_MISMATCH",
-              "E_PROTECTED_FILE",
-              "E_DB_ERROR"
+              "E_STALE_WORLD", "E_DIRTY_TREE", "E_COMMIT_MISMATCH",
+              "E_PROTECTED_FILE", "E_DB_ERROR"
             ]
           },
           "design": {
@@ -452,9 +431,7 @@
         "title": "sqlite-store-docs-and-skills",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-store-1-sqlite-quest-engine-and-tests"
-        ],
+        "depends_on": [ "node-store-1-sqlite-quest-engine-and-tests" ],
         "intent": "Update AGENTS.md, CLAUDE.md (byte-identical), context.json#chapters.terms (updating quest, node, and ledger definitions from git refs to bp3.sqlite), skills/using-bp3/SKILL.md, skills/quest/SKILL.md, skills/warden/SKILL.md (add bp3 db backup step at landing when backup_dir is configured), completions/_bp3, completions/bp3.bash, and re-render local skills via bp3 skills install.",
         "output": "AGENTS.md, CLAUDE.md, context.json, skills/using-bp3/SKILL.md, skills/quest/SKILL.md, skills/warden/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, completions/_bp3, completions/bp3.bash",
         "chapters": {
