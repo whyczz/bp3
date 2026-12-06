@@ -169,9 +169,18 @@ let post_land_commits_for q nodes =
               match landed_status_commit q last_sha with
               | Some landed_sha -> Some landed_sha
               | None ->
-                  (match quest_status_on_disk q with
-                   | Some ("landed" | "canceled") -> None
-                   | _ -> Some "HEAD")
+                  let sqlite_terminal =
+                    match Store.fold_quest q with
+                    | Some (qrow, qs, _, _, _) ->
+                        qrow.Store_db.q_status = "landed"
+                        || qrow.Store_db.q_status = "canceled"
+                        || qs.Store.st = "deleted"
+                    | None -> false in
+                  if sqlite_terminal then None
+                  else
+                    (match quest_status_on_disk q with
+                     | Some ("landed" | "canceled") -> None
+                     | _ -> Some "HEAD")
             else None in
       match end_ref with
       | None -> []
@@ -392,7 +401,7 @@ let latest_fin_event_ts (evs : Warden.quest_session_event list) =
 let quest_ledger_window q =
   match Store.fold_quest q with
   | None -> None
-  | Some (_, _, _, _, q_text) ->
+  | Some (qrow, qs, _, _, q_text) ->
       let nodes = Store.list_nodes q in
       let all_entries =
         Warden.entries_of_text q_text
@@ -410,13 +419,18 @@ let quest_ledger_window q =
       | None -> None
       | Some (first_ts, last_ts) ->
           let st = Option.value (quest_status_on_disk q) ~default:"" in
+          let sqlite_terminal =
+            qrow.Store_db.q_status = "landed"
+            || qrow.Store_db.q_status = "canceled"
+            || qs.Store.st = "deleted" in
           let all_nodes_terminal =
             nodes <> []
             && List.for_all (fun n ->
                    match Store.fold_node q n with
                    | Some (_, ns, _) -> ns.st = "landed" || ns.st = "deleted"
                    | None -> false) nodes in
-          let lw_terminal = st = "landed" || st = "canceled" || all_nodes_terminal in
+          let lw_terminal =
+            sqlite_terminal || st = "landed" || st = "canceled" || all_nodes_terminal in
           Some { Warden.lw_first_ts = first_ts; lw_last_ts = last_ts; lw_terminal }
 
 (* O(1) count for default bp3 warden: reads ONLY quest-sessions/<q>.jsonl

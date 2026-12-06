@@ -11,6 +11,7 @@ bp3="$root/bin/bp3"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+export BP3_DB="${BP3_DB:-$tmp/bp3.sqlite}"
 
 repo="$tmp/sample"
 mkdir -p "$repo/docs/quests/2026-11-20-alpha/nodes/node-core-1"

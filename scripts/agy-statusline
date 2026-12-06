@@ -1226,6 +1226,9 @@ if [ "${r_ok:-0}" != "1" ]; then
   exit 0
 fi
 
+if [ "$q_state" = "deleted" ]; then
+  print_idle
+fi
 if [ -n "$sid" ] && [ "$mode" = "induct" ] && [ "$q_state" = "landed" ]; then
   print_idle
 fi

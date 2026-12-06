@@ -1008,6 +1008,28 @@ let law_store_db_ledger_fold_parity =
               && deps_ref = deps_db
               && h_ref = h_db))
 
+let case_store_db_commit_changes_none_not_cached _ =
+  with_mem_repo_db (fun db repo_id ->
+      let sha = "deadbeef0000" in
+      let calls = ref 0 in
+      let r1 =
+        Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha
+          ~compute:(fun () -> incr calls; None)
+      in
+      assert_equal None r1;
+      assert_equal None (Store_db.get_commit_changes_in db ~repo_id ~commit_sha:sha);
+      let r2 =
+        Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha
+          ~compute:(fun () -> incr calls; Some [ "+\ta.ml" ])
+      in
+      assert_equal (Some [ "+\ta.ml" ]) r2;
+      let r3 =
+        Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha
+          ~compute:(fun () -> incr calls; Some [ "+\tother.ml" ])
+      in
+      assert_equal (Some [ "+\ta.ml" ]) r3;
+      assert_equal ~printer:string_of_int 2 !calls)
+
 let law_store_db_commit_changes_cache_immutable =
   let open QCheck2.Gen in
   let sha_gen = string_size ~gen:(char_range 'a' 'f') (return 12) in
@@ -1025,13 +1047,13 @@ let law_store_db_commit_changes_cache_immutable =
               let calls = ref 0 in
               let compute () =
                 incr calls;
-                paths
+                Some paths
               in
               let r1 = Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha ~compute in
               (* Attempting to overwrite same SHA must be ignored (immutable SHA->changes). *)
               Store_db.put_commit_changes_in db ~repo_id ~commit_sha:sha ~changes:[ "mutated.ml" ];
               let r2 = Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha ~compute in
-              !calls = 1 && r1 = paths && r2 = paths)
+              !calls = 1 && r1 = Some paths && r2 = Some paths)
             uniq))
 
 let () =
@@ -1104,6 +1126,7 @@ let () =
        QCheck_ounit.to_ounit2_test law_history_of_text_preserves_order_and_graded_cycles;
        "case_store_db_quest_node_crud_and_atomic_rollback" >:: case_store_db_quest_node_crud_and_atomic_rollback;
        "case_store_db_seq_cas_and_statusline_cache" >:: case_store_db_seq_cas_and_statusline_cache;
+       "case_store_db_commit_changes_none_not_cached" >:: case_store_db_commit_changes_none_not_cached;
        QCheck_ounit.to_ounit2_test law_store_db_seq_cas_enforces_exact_sequence;
        QCheck_ounit.to_ounit2_test law_store_db_ledger_fold_parity;
        QCheck_ounit.to_ounit2_test law_store_db_commit_changes_cache_immutable;

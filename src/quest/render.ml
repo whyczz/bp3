@@ -34,17 +34,8 @@ let compute_commit_change_lines c =
 let commit_changes = function
   | None -> None (* unsure: nothing bound yet *)
   | Some c ->
-      let failed = ref false in
-      let lines =
-        Store.commit_changes_cached c ~compute:(fun () ->
-            match compute_commit_change_lines c with
-            | Some xs -> xs
-            | None ->
-                failed := true;
-                [])
-      in
-      if !failed then None
-      else Some (List.filter_map parse_change_line lines)
+      Store.commit_changes_cached c ~compute:(fun () -> compute_commit_change_lines c)
+      |> Option.map (List.filter_map parse_change_line)
 
 (* Every repo-relative path touched by [commit] against its first parent,
    returning BOTH old and new paths on renames/copies so renaming a

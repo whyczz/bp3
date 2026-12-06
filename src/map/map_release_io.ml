@@ -309,6 +309,10 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
             Some obj
         | None -> Ok None in
 
+      let* () =
+        if promoted <> [] then Store.check_write_ready_r ()
+        else Ok () in
+
       match Release_io.try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
       | Error err_s ->
           if attempt >= max_attempts then

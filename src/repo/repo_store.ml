@@ -208,17 +208,9 @@ let auto_register ?db_path ?path () =
       (Db.with_db ?path:db_path (fun db ->
            Db.with_tx_immediate db (fun db -> upsert_in db ~root_path ~mode ~ts ())))
 
-let resolve_repo_id_for_read_in db ?db_path root_path =
+let resolve_repo_id_for_read_in db ?db_path:_ root_path =
   let canon_root = canon root_path in
-  match find_by_path_in db canon_root with
-  | Some r -> Some r.repo_id
-  | None ->
-      if should_skip_ephemeral ?db_path canon_root then None
-      else
-        let mode = detect_mode canon_root in
-        let ts = Db.now_ts () in
-        let r = upsert_in db ~root_path:canon_root ~mode ~ts () in
-        Some r.repo_id
+  Option.map (fun r -> r.repo_id) (find_by_path_in db canon_root)
 
 let resolve_repo_id_for_write_in db ?db_path root_path =
   let canon_root = canon root_path in

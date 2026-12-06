@@ -453,10 +453,10 @@ EOF
 out_jhl=$(bp warden human-log 2026-12-02-jprop --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$jri_agy")
 assert jq -e '.ok == true and (.interactions | length) == 3 and ([.interactions[].phase] == ["red-ink", "red-ink", "fin"])' <<< "$out_jhl" >/dev/null
 
-# Canceled JSON-only quest with unlanded node sets lw_terminal=true (future turns excluded from human-log)
+# Status-immutable quest (quest.json stays "proposed") canceled via bp3 q d sets lw_terminal=true (future turns excluded from human-log)
 mkdir -p docs/quests/2026-12-02-jcancel
-printf '{"version":1,"quest":"2026-12-02-jcancel","status":"canceled","title":"JC","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-jc1","title":"JC1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}\n' > docs/quests/2026-12-02-jcancel/quest.json
-git add docs/quests/2026-12-02-jcancel/quest.json && git commit -qm "docs: frame canceled json quest"
+printf '{"version":1,"quest":"2026-12-02-jcancel","status":"proposed","title":"JC","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-jc1","title":"JC1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}\n' > docs/quests/2026-12-02-jcancel/quest.json
+git add docs/quests/2026-12-02-jcancel/quest.json && git commit -qm "docs: frame proposed json quest for sqlite cancel"
 bp q c 2026-12-02-jcancel --file docs/quests/2026-12-02-jcancel/quest.json >/dev/null
 bp q d 2026-12-02-jcancel --reason "canceled" >/dev/null
 jcan_agy="$work/jcan-agy"

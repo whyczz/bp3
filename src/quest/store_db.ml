@@ -664,11 +664,14 @@ let put_commit_changes_in db ~repo_id ~commit_sha ~changes =
 
 let get_or_compute_commit_changes_in db ~repo_id ~commit_sha ~compute =
   match get_commit_changes_in db ~repo_id ~commit_sha with
-  | Some cached -> cached
-  | None ->
-      let computed = compute () in
-      put_commit_changes_in db ~repo_id ~commit_sha ~changes:computed;
-      computed
+  | Some cached -> Some cached
+  | None -> (
+      match compute () with
+      | None -> None
+      | Some computed ->
+          (try put_commit_changes_in db ~repo_id ~commit_sha ~changes:computed
+           with Db.Error _ | Sqlite3.Error _ -> ());
+          Some computed)
 
 (* ---------- flat .git/bp3/cache/ statusline stamp + active-hint ---------- *)
 

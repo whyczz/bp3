@@ -839,6 +839,17 @@ mv "$j_repo/docs/quests/jq-01/quest.json.tmp" "$j_repo/docs/quests/jq-01/quest.j
 out_jland="$(printf '%s' "$pay_j1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" "$script")"
 assert_contains "$out_jland" "bp3: idle" "json-only bound induct quest drops to idle on status==landed"
 
+# store.1: canceling a status-immutable quest via `bp3 q d` (quest.json stays "proposed") drops statusline immediately to bp3: idle
+(cd "$j_repo" && BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c jq-03 >/dev/null)
+(cd "$j_repo" && BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" ./bin/bp3 q jq-03 c n1 >/dev/null)
+printf '{"session_id":"jsess-can","target_kind":"quest","quest":"jq-03","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$j_common/bp3/session-to-statusline/jsess-can.json"
+pay_jcan="$(printf '{"session_id":"jsess-can","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$j_repo")"
+out_jcan_pre="$(printf '%s' "$pay_jcan" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" "$script")"
+assert_contains "$out_jcan_pre" "bp3: jq-03 [░░░░░░░░] 0/1 (0%)" "bound quest renders before bp3 q d"
+(cd "$j_repo" && BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" ./bin/bp3 q d jq-03 --reason "aborted" >/dev/null)
+out_jcan_post="$(printf '%s' "$pay_jcan" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" "$script")"
+assert_contains "$out_jcan_post" "bp3: idle" "canceled status-immutable quest drops to idle immediately under 60s TTL"
+
 # Draft-desk quest.red-ink.json renders [red-ink]
 j_draft="$work/j-draft-wt"
 git -C "$j_repo" worktree add -q -b draft/ri-jq-02 "$j_draft"

@@ -88,7 +88,7 @@ echo change >> a.txt; git add .; git commit -qm change
 out=$(bp3 q dogfood u node-1 handoff --commit HEAD --reason "esc3 dogfood") || fail "esc3 handoff: $out"
 echo "$out" | grep -q '"state":"handed_off"' || fail "esc3 handed_off: $out"
 out=$(bp3 q r dogfood) || fail "esc3 read: $out"
-git -C "$root" rev-parse -q --verify refs/heads/bp3/goal/dogfood >/dev/null 2>&1 && fail "dogfood quest leaked into home repo refs"
+[ -z "$(git -C "$root" for-each-ref refs/heads/bp3/quest/dogfood)" ] || fail "dogfood quest leaked into home repo refs"
 # single-cli: bp3 skills check runs via executable-relative share/bp3 with zero bp3-q
 chk_out=$(BP3_GLOBAL_HOME="$work/home" bp3 skills check) || fail "bp3 skills check: $chk_out"
 echo "$chk_out" | jq -e '.ok == true and .skills_checked > 0' >/dev/null || fail "bp3 skills check json: $chk_out"

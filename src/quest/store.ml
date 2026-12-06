@@ -594,36 +594,59 @@ let cancel_quest ~slug ~event =
   bump_statusline ~quest:slug ~seq:0;
   qrow
 
-let promote_quest_r ~slug ~landed_at ?release_tag ~event () =
-  !Gitx.write_guard ();
+let cli_error_of_db_error code json =
+  let err_obj =
+    try Yojson.Safe.Util.(json |> member "error")
+    with Yojson.Safe.Util.Type_error _ -> `Null
+  in
+  let err_code =
+    try Yojson.Safe.Util.(err_obj |> member "code" |> to_string)
+    with Yojson.Safe.Util.Type_error _ -> Names.e_db_error
+  in
+  let facts =
+    try
+      match Yojson.Safe.Util.(err_obj |> member "facts") with
+      | `Null -> `Assoc []
+      | f -> f
+    with Yojson.Safe.Util.Type_error _ -> `Assoc []
+  in
+  let guidance =
+    try Yojson.Safe.Util.(err_obj |> member "guidance" |> to_string)
+    with Yojson.Safe.Util.Type_error _ -> "SQLite error"
+  in
+  cli_error err_code facts guidance code
+
+let with_repo_write_r f =
   try
+    !Gitx.write_guard ();
     let db = open_cached_db () in
     let root = current_main_root () in
     let repo_id = Repo_store.resolve_repo_id_for_write_in db root in
     version_ahead_cache := None;
-    let res =
-      Store_db.update_quest_status_in db ~repo_id ~slug ~status:"landed" ~landed_at ?release_tag
-        ~event ()
-    in
-    (match res with
-     | Ok _ ->
-         clear_active_hint ~quest:slug;
-         bump_statusline ~quest:slug ~seq:0
-     | Error _ -> ());
-    res
+    f db repo_id
   with
-  | Db.Error (code, json) ->
-      let err_code =
-        try Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_string)
-        with Yojson.Safe.Util.Type_error _ -> Names.e_db_error
-      in
-      let guidance =
-        try Yojson.Safe.Util.(json |> member "error" |> member "guidance" |> to_string)
-        with Yojson.Safe.Util.Type_error _ -> "SQLite error"
-      in
-      cli_error err_code json guidance code
+  | Verdict (code, json) -> cli_error_of_db_error code json
+  | Db.Error (code, json) -> cli_error_of_db_error code json
   | Sqlite3.Error m ->
       cli_error Names.e_db_error (`Assoc [ ("detail", json_str m) ]) ("SQLite error: " ^ m) 1
+
+let check_write_ready_r () =
+  with_repo_write_r (fun db _repo_id ->
+      Db.with_tx_immediate db (fun _ -> ());
+      Ok ())
+
+let promote_quest_r ~slug ~landed_at ?release_tag ~event () =
+  with_repo_write_r (fun db repo_id ->
+      let res =
+        Store_db.update_quest_status_in db ~repo_id ~slug ~status:"landed" ~landed_at ?release_tag
+          ~event ()
+      in
+      (match res with
+       | Ok _ ->
+           clear_active_hint ~quest:slug;
+           bump_statusline ~quest:slug ~seq:0
+       | Error _ -> ());
+      res)
 
 let create_node ~quest ~node ~kind ~lane ~depends_on ~event =
   let node = canon_node_id node in
@@ -685,15 +708,16 @@ let insert_metrics q node rows =
       Store_db.insert_metrics_in db ~repo_id ~quest:q ~node rows)
 
 let commit_changes_cached sha ~compute =
-  wrap_db_exn (fun () ->
-      match open_cached_db_if_exists () with
-      | None -> compute ()
-      | Some db ->
-          let root = current_main_root () in
-          (match Repo_store.resolve_repo_id_for_read_in db root with
-           | None -> compute ()
-           | Some repo_id ->
-               Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha ~compute))
+  try
+    match open_cached_db_if_exists () with
+    | None -> compute ()
+    | Some db ->
+        let root = current_main_root () in
+        (match Repo_store.resolve_repo_id_for_read_in db root with
+         | None -> compute ()
+         | Some repo_id ->
+             Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha ~compute)
+  with Db.Error _ | Sqlite3.Error _ -> compute ()
 
 let make_checkpoint () =
   let idx = tmp_path "ckpt-index" in

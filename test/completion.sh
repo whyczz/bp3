@@ -6,6 +6,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 

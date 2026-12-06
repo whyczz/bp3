@@ -153,6 +153,8 @@ let do_quest_create_from_file quest_opt file_path fl id =
       ns_depends_on = n.depends_on;
       ns_event = nev;
     }) ordered in
+  if fl.base <> None && not fl.prepare_desk then
+    usage "--base requires --prepare-desk";
   ignore (create_quest_with_nodes ~slug:quest ~goal_type:qtype ~depends_on:qdeps
             ~quest_event ~nodes:node_seeds ());
   let node_summaries = List.map (fun (n : Quest_spec.node_spec) ->
@@ -169,8 +171,6 @@ let do_quest_create_from_file quest_opt file_path fl id =
     ] in
     let extra = if n.kind = Explore then [("explore", explore_json st)] else [] in
     `Assoc (base @ extra)) ordered in
-  if fl.base <> None && not fl.prepare_desk then
-    usage "--base requires --prepare-desk";
   let lc_fields = match resolved_lc with
     | Some (lc, src) ->
         [ ("lifecycle", json_str (Backpack.lifecycle_to_string lc));
@@ -984,7 +984,7 @@ let do_metrics quest tail =
 let help_metrics = "bp3 q <quest> metrics - what each grade and author cycle cost (metric-collectors):\n\
   bp3 q <quest> metrics r                              samples per node, cycle, and kind (grade, author)\n\
   bp3 q <quest> metrics scrape [--claude-dir <dir>]... [--pi-dir <dir>]... [--agy-dir <dir>]...   collect from Claude Code, pi, and agy transcripts; idempotent\n\
-  Samples live in metrics.jsonl on each node's state branch (GENERATED, written only here); a second scrape writes nothing new. Without --claude-dir, scrape reads ~/.claude/projects/<this repo's dir and its desks>; without --pi-dir, ~/.pi/agent/sessions/<the same, by pi's naming>; without --agy-dir, ~/.gemini/antigravity-cli/brain. A pi or agy grade has no harness report: one whose usage adds up counts as self_checked. Exit 1 when a number could not be checked and was not written: a grade transcript that disagrees with the harness report or fails its self-check (mismatched), or an author window holding a usage-less line (author_bad_usage).\n\
+  Samples live in bp3.sqlite (GENERATED, written only here); a second scrape writes nothing new. Without --claude-dir, scrape reads ~/.claude/projects/<this repo's dir and its desks>; without --pi-dir, ~/.pi/agent/sessions/<the same, by pi's naming>; without --agy-dir, ~/.gemini/antigravity-cli/brain. A pi or agy grade has no harness report: one whose usage adds up counts as self_checked. Exit 1 when a number could not be checked and was not written: a grade transcript that disagrees with the harness report or fails its self-check (mismatched), or an author window holding a usage-less line (author_bad_usage).\n\
 Example: bp3 q my-quest metrics scrape && bp3 q my-quest metrics r\n"
 
 (* ---------- scratchpad door (quest-scratchpad cli.1, Ticket #13) ---------- *)

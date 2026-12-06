@@ -251,6 +251,13 @@ out=$(global_hooks "$ws_pre")
 echo "$out" | jq -e '.decision == "allow"' >/dev/null || fail "global agy workspacePaths reply: $out"
 host_ledger | grep -q "\"run_id\":\"$RUN_WS\"" || fail "global agy workspacePaths did not emit run_started"
 
+# store.1: global hook from cd /tmp targeting an ad-hoc SQLite quest (no docs/quests/<q> dir) still writes quest-sessions/<q>.jsonl in host_repo
+(cd "$host_repo" && BP3_ROOT="$host_repo" "$work/repo/g-bin" q c qadhoc >/dev/null)
+adhoc_post=$(printf '{"hookEventName":"PostToolUse","conversationId":"CONV-ADHOC","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 q qadhoc r"}}}' "$host_repo")
+global_hooks "$adhoc_post" >/dev/null
+host_qs="$(cd "$host_repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)/bp3/quest-sessions"
+[ -f "$host_qs/qadhoc.jsonl" ] || fail "global hook from /tmp dropped quest-sessions/qadhoc.jsonl for SQLite-only quest"
+
 # non-bp3 git repo (no backpack.toml, no bin/bp3): dormant, zero writes
 non_bp3="$work/non-bp3-git"
 mkdir -p "$non_bp3"

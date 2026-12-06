@@ -707,6 +707,17 @@ let run_result ?on_map argv id : (int, cli_err) result =
             match git_show src qjson_path with
             | Some raw -> Release.parse_quest_json raw
             | None -> Release.empty_quest_meta in
+          let target_qstatus =
+            match git_show ("refs/heads/" ^ target) qjson_path with
+            | Some raw -> (Release.parse_quest_json raw).Release.status
+            | None -> None in
+          let* () =
+            if meta.Release.status = Some "landed" || target_qstatus = Some "landed" then
+              cli_error Names.e_already_promoted
+                (`Assoc [ ("quest", json_str q); ("tag", opt_json qrow.Store_db.q_release_tag);
+                          ("commit", `Null) ])
+                "Quest quest.json is already stamped status: landed on target; reconcile bp3.sqlite or use --publish-only instead of cutting a duplicate release." 1
+            else Ok () in
           let summaries =
             List.filter_map (fun (n, s) ->
               if s.st = "deleted" then None
@@ -959,6 +970,10 @@ let run_result ?on_map argv id : (int, cli_err) result =
               Some obj
           | None -> Ok None in
 
+        let* () =
+          if opts.quest <> None then Store.check_write_ready_r ()
+          else Ok () in
+
         match try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
         | Error err_s ->
             if attempt >= max_attempts then
@@ -975,9 +990,17 @@ let run_result ?on_map argv id : (int, cli_err) result =
                   let reason = match opts.reason with
                     | Some r when r <> "" -> r
                     | _ -> "release " ^ q in
-                  append_quest_promote_line ~quest:q ~from_st:qs_from_st ~commit:new_tip
-                    ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
-                    ~release_kind ~reason ~id
+                  (match append_quest_promote_line ~quest:q ~from_st:qs_from_st ~commit:new_tip
+                           ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
+                           ~release_kind ~reason ~id with
+                   | Ok () -> Ok ()
+                   | Error e ->
+                       Error { e with
+                         ce_guidance =
+                           Printf.sprintf
+                             "%s (Note: git %s already advanced to %s%s; reconcile bp3.sqlite before retrying.)"
+                             e.ce_guidance target new_tip
+                             (match tag_opt with Some t -> " and tagged " ^ t | None -> "") })
               | None -> Ok () in
             let* release_url =
               match tag_opt, gh_repo with

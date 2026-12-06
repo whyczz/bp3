@@ -1119,7 +1119,13 @@ let handle () =
           let is_failure = event = "PostToolUseFailure" || member_str payload "error" <> "" in
           let has_refusal = refusal_code payload <> None in
           let harness = harness_of_payload payload in
-          update_session_binding ~harness ~gate_root ~sid:session ~event ~command ~file_path ~is_failure ~has_refusal
+          let prev_root = current_root () in
+          set_root gate_root;
+          Fun.protect
+            ~finally:(fun () -> set_root prev_root)
+            (fun () ->
+               update_session_binding ~harness ~gate_root ~sid:session ~event ~command
+                 ~file_path ~is_failure ~has_refusal)
         end;
         if not (is_bp3_repo gate_root) then begin
           if event = "SessionStart" then
