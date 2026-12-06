@@ -387,7 +387,7 @@ let fanout_metrics paths =
 
 let is_high_fanout_output paths =
   let (n_paths, n_subs) = fanout_metrics paths in
-  n_paths > 8 && n_subs > 2
+  n_paths > 8 && n_subs >= 2
 
 let check_nodes (ctx : repo_ctx) =
   let q = ctx.rc_quest in

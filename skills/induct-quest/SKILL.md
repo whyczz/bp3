@@ -223,7 +223,7 @@ it never words the grader's brief either.
   claim the same role), and each author window by its handoff cast. It writes
   wall, active and tool seconds for authors, and wall and tool
   seconds for graders, and counts `brief_verbatim` or
-  `brief_edited`. The scrape writes `metrics.jsonl` samples and
+  `brief_edited`. The scrape writes `bp3.sqlite` `metrics` samples and
   moves no edge; it is evidence, never a gate: a `mismatched` grade
   is reported, and so is an edited brief; neither changes the
   verdict or blocks the land.
@@ -252,5 +252,5 @@ it never words the grader's brief either.
 - Clean commits only; a dirty tree is never state.
 - Never attest (`BP3_DECIDER` stays unset), never `resume` or
   `delete`, never promote: `goal_fin` stays the owner gate.
-- State moves only through `bp3 q`; never edit `ledger.jsonl` by
+- State moves only through `bp3 q`; never edit `bp3.sqlite` by
   hand.

@@ -40,9 +40,10 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 - Dimensions: `goal_type` (the plan: default is implemented;
   design, mvp, refactor, frontend, backend are proposed), `engine` (who executes: single,
   master-subagents, panes, workflows).
-- Artifacts: quest.json, log.json, feedback.json, ledger.jsonl,
-  tape.log, notes.md, runs/. Storage paths and ledger history
-  keep their frozen spellings (landed ledger text, `bp3/quest/` legacy refs, `quest_type` legacy key); only the fold maps them.
+- Artifacts: quest.json, log.json, feedback.json, bp3.sqlite
+  (`quests`, `nodes`, `ledger_events`, `metrics`), tape.log, notes.md,
+  runs/. Historical pre-cutover storage keeps its frozen spellings
+  (landed `refs/heads/bp3/` archive refs, `quest_type` legacy key).
 - Ceremony lanes: micro, standard, high-blast-radius.
 
 ## Procedure

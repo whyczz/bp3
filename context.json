@@ -1,7 +1,7 @@
 {
   "version": 1,
   "repo": "bp3",
-  "summary": "Quest state engine where work moves as clean git commits through a small OCaml CLI door and append-only ledger branches.",
+  "summary": "Quest state engine where work moves as clean git commits through a small OCaml CLI door and an append-only SQLite ledger (bp3.sqlite).",
   "chapters": {
     "terms": {
       "terms": [

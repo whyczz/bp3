@@ -240,6 +240,15 @@ let case_node_fanout_large_emits_minor_hint _ =
        && f.f_severity = Chapter.Minor
        && f.f_evidence = Some "node-big") fs_big);
   assert_bool "fanout hint is non-blocking" (not (Chapter.has_blocking fs_big));
+  let two_sub_out =
+    "src/quest/a.ml, src/quest/b.ml, src/quest/c.ml, src/quest/d.ml, src/quest/e.ml, test/a.sh, test/b.sh, test/c.sh, test/d.sh" in
+  let q_two = mk_quest [ mk_node ~id:"node-two-sub" ~output:two_sub_out () ] in
+  let fs_two = Chapter.check_quest (mk_ctx q_two) in
+  assert_bool "2-subsystem >8 paths emits chapter.node_fanout_large"
+    (List.exists (fun (f : Chapter.finding) ->
+       f.f_rule_id = "chapter.node_fanout_large"
+       && f.f_severity = Chapter.Minor
+       && f.f_evidence = Some "node-two-sub") fs_two);
   let q_small = mk_quest [ mk_node ~id:"node-small" ~output:"src/quest/a.ml, test/unit/test_a.ml" () ] in
   let fs_small = Chapter.check_quest (mk_ctx q_small) in
   assert_bool "small node stays quiet on fanout"

@@ -104,7 +104,7 @@ _bp3_candidates() {
     --chapter) _bp3_words "$_bp3_chapter_values" | _bp3_filter "$cur"; return 0 ;;
     --role) _bp3_words "$_bp3_role_values" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk) return 0 ;;
+    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--to|--keep) return 0 ;;
   esac
 
   case "$cur" in
@@ -126,6 +126,7 @@ _bp3_candidates() {
       return 0 ;;
     --*|-*)
       if [ "${words[0]}" = 'init-repo' ]; then printf '%s\n' --lifecycle --lifecycle-note -h --help | _bp3_filter "$cur"
+      elif [ "${words[0]}" = 'db' ] && [ "${words[1]:-}" = 'backup' ]; then printf '%s\n' --to --keep -h --help | _bp3_filter "$cur"
       elif [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_flags" | _bp3_filter "$cur"
       elif [ "$in_brief" -eq 1 ]; then _bp3_words "$_bp3_brief_flags" | _bp3_filter "$cur"
       else _bp3_words "$_bp3_flags" | _bp3_filter "$cur"; fi
@@ -174,7 +175,7 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'db' ] && { [ "${a[1]}" = 'info' ] || [ "${a[1]}" = 'check' ]; }; then
       printf '%s\n' --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'db' ] && [ "${a[1]}" = 'backup' ]; then
-      printf '%s\n' --to --keep --format -h --help | _bp3_filter "$cur"
+      printf '%s\n' --to --keep -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'db' ] && [ "${a[1]}" = 'config' ]; then
       printf '%s\n' get set unset --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 3 ] && [ "${a[0]}" = 'db' ] && [ "${a[1]}" = 'config' ] && { [ "${a[2]}" = 'get' ] || [ "${a[2]}" = 'set' ] || [ "${a[2]}" = 'unset' ]; }; then

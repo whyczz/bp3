@@ -320,7 +320,7 @@ assert grep -q '^\./bin/bp3 q <quest> metrics scrape|r' "$repo/CLAUDE.md"
 # using-bp3 lists real edges and doors only. Sources and every render.
 for dir in "${core_dirs[@]}"; do
   iy="$dir/induct-quest-yolo/SKILL.md"
-  assert grep -q '`metrics.jsonl` samples and move no edge' "$iy"
+  assert grep -q '`bp3.sqlite` `metrics` samples and moves no edge' "$iy"
   assert test -z "$(grep -n '`cancel`' "$dir"/*/SKILL.md || true)"
   assert test -z "$(grep -nE 'q (show|list)|q create |--engine|bp3-writer' "$iy" || true)"
   assert test -z "$(grep -nE 'induct-grade|node-loop|induct-node|induct-land|induct-inline' "$dir"/*/SKILL.md || true)"
@@ -958,10 +958,12 @@ assert jq -e '.version == 1 and .status == "frozen" and .promoted == null' "$rep
 # quest.json, bp3 db check|backup|config, and bp3 db backup at landing in warden.
 for dir in "${core_dirs[@]}"; do
   qf="$dir/quest/SKILL.md" wd="$dir/warden/SKILL.md"
+  iq="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md" nm="$dir/naming/SKILL.md"
   assert grep -qF 'bp3.sqlite' "$qf"
   assert grep -qF 'status-immutable' "$qf"
   assert grep -qF 'bp3 db backup' "$wd"
   assert grep -qF 'bp3.sqlite' "$wd"
+  assert test -z "$(grep -nE 'ledger\.jsonl|metrics\.jsonl' "$iq" "$iy" "$nm" || true)"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"

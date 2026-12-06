@@ -168,6 +168,12 @@ out=$(_bp3_candidates init-repo "--")
 has "$out" --lifecycle; has "$out" --lifecycle-note
 out=$(_bp3_candidates init-repo --lifecycle "")
 for lc in alpha beta prod; do has "$out" "$lc"; done
+out=$(_bp3_candidates db "")
+for v in info check backup config; do has "$out" "$v"; done
+out=$(_bp3_candidates db backup "--")
+has "$out" --to; has "$out" --keep; lacks "$out" --format
+out=$(_bp3_candidates db config get "")
+for k in backup_dir backup_keep setup_slow_s depth_cap; do has "$out" "$k"; done
 
 # --- zsh traces (same candidate logic) ---
 if command -v zsh >/dev/null 2>&1; then
@@ -238,6 +244,12 @@ if command -v zsh >/dev/null 2>&1; then
   has "$out" --prepare-desk; has "$out" --base
   out=$(zcand q toy-drive n parser-fix e handoff "--")
   has "$out" --prepare-grades; has "$out" --attempt
+  out=$(zcand db "")
+  for v in info check backup config; do has "$out" "$v"; done
+  out=$(zcand db backup "--")
+  has "$out" --to; has "$out" --keep; lacks "$out" --format
+  out=$(zcand db config get "")
+  for k in backup_dir backup_keep setup_slow_s depth_cap; do has "$out" "$k"; done
 fi
 
 # --- silent failure: unbuilt binary / non-bp3 cwd says nothing ---
