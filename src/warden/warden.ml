@@ -936,11 +936,65 @@ let count_turns_in_slice_window (w : red_ink_window) (turns : Tx.human_turn list
             let le_hi = match w.rw_end_ts with None -> true | Some hi -> ht.ht_ts <= hi in
             if ge_lo && le_hi then acc + 1 else acc) 0 turns
 
+let check_lgtm_quote ~quest ~slice ~prev_ts ~ev_ts ~turns (ev : Red_ink.event) unv_acc =
+  let raw_quote = red_ink_quote_of_event ev in
+  let norm_q = Red_ink.normalize_item raw_quote in
+  let win_turns = turns_in_quote_window ~prev_ts ~ev_ts turns in
+  let matched =
+    norm_q <> ""
+    && List.exists (fun (ht : Tx.human_turn) ->
+           Tx.contains (Red_ink.normalize_item ht.ht_human_said) norm_q)
+         win_turns in
+  if matched then unv_acc
+  else
+    {
+      rule = "red_ink_lgtm_unverified";
+      layer = Session;
+      severity = Major;
+      quest;
+      node = "";
+      cycle = 0;
+      observed = Printf.sprintf "quote %S not in human turns" (Tx.clip ~max_chars:60 raw_quote);
+      threshold = "owner_quote verbatim in human_turns";
+      evidence_ref = Printf.sprintf "red-ink:%s#%s" quest slice;
+      summary = Printf.sprintf "red-ink %s quote on slice %s was not found in session human turns"
+        (Red_ink.event_kind_to_string ev.ev_kind) slice;
+    } :: unv_acc
+
+let red_ink_integrity_step ~quest ~turns ~init_win
+    (cur_slice, prev_boundary_ts, win_opt, wins_acc, unv_acc) (ev : Red_ink.event) =
+  let ev_ts = Tx.seconds ev.ev_ts in
+  let close_win () =
+    match win_opt with
+    | Some w -> { w with rw_end_ts = ev_ts } :: wins_acc
+    | None -> wins_acc in
+  let open_next_win slice =
+    { rw_slice = slice; rw_start_ts = ev_ts; rw_end_ts = None;
+      rw_inclusive_start = false; rw_ticks = 0 } in
+  match ev.ev_kind with
+  | Red_ink.Tick ->
+      let win_opt' = Option.map (fun w -> { w with rw_ticks = w.rw_ticks + 1 }) win_opt in
+      (cur_slice, prev_boundary_ts, win_opt', wins_acc, unv_acc)
+  | Red_ink.Advance ->
+      let slice = red_ink_from_slice_of_event ~fallback:cur_slice ev in
+      let unv_acc' = check_lgtm_quote ~quest ~slice ~prev_ts:prev_boundary_ts ~ev_ts ~turns ev unv_acc in
+      let next_win = if ev.ev_slice = "settled" then None else Some (open_next_win ev.ev_slice) in
+      (ev.ev_slice, ev_ts, next_win, close_win (), unv_acc')
+  | Red_ink.Resume ->
+      let slice = if ev.ev_slice <> "" then ev.ev_slice else cur_slice in
+      let unv_acc' = check_lgtm_quote ~quest ~slice ~prev_ts:prev_boundary_ts ~ev_ts ~turns ev unv_acc in
+      (cur_slice, ev_ts, win_opt, wins_acc, unv_acc')
+  | Red_ink.Back ->
+      (ev.ev_slice, ev_ts, Some (open_next_win ev.ev_slice), close_win (), unv_acc)
+  | Red_ink.Finish | Red_ink.Cancel ->
+      (ev.ev_slice, ev_ts, None, close_win (), unv_acc)
+  | Red_ink.Start ->
+      (ev.ev_slice, ev_ts, Some { init_win with rw_slice = ev.ev_slice; rw_start_ts = ev_ts }, wins_acc, unv_acc)
+
 let check_red_ink_integrity_for_quest (qe : quest_evidence) =
   if qe.qe_red_ink_events = [] || qe.qe_red_ink_human_turns = [] then []
   else
-    let events = Red_ink.latest_run_events qe.qe_red_ink_events in
-    match events with
+    match Red_ink.latest_run_events qe.qe_red_ink_events with
     | [] -> []
     | start_ev :: rest ->
         let turns = qe.qe_red_ink_human_turns in
@@ -954,79 +1008,7 @@ let check_red_ink_integrity_for_quest (qe : quest_evidence) =
         } in
         let (_, _, cur_win_opt, closed_wins_rev, unverified_rev) =
           List.fold_left
-            (fun (cur_slice, prev_boundary_ts, win_opt, wins_acc, unv_acc) (ev : Red_ink.event) ->
-               let ev_ts = Tx.seconds ev.ev_ts in
-               let check_quote slice =
-                 let raw_quote = red_ink_quote_of_event ev in
-                 let norm_q = Red_ink.normalize_item raw_quote in
-                 let win_turns = turns_in_quote_window ~prev_ts:prev_boundary_ts ~ev_ts turns in
-                 let matched =
-                   norm_q <> ""
-                   && List.exists (fun (ht : Tx.human_turn) ->
-                          Tx.contains (Red_ink.normalize_item ht.ht_human_said) norm_q)
-                        win_turns in
-                 if matched then unv_acc
-                 else
-                   {
-                     rule = "red_ink_lgtm_unverified";
-                     layer = Session;
-                     severity = Major;
-                     quest = qe.qe_quest;
-                     node = "";
-                     cycle = 0;
-                     observed = Printf.sprintf "quote %S not in human turns" (Tx.clip ~max_chars:60 raw_quote);
-                     threshold = "owner_quote verbatim in human_turns";
-                     evidence_ref = Printf.sprintf "red-ink:%s#%s" qe.qe_quest slice;
-                     summary = Printf.sprintf "red-ink %s quote on slice %s was not found in session human turns"
-                       (Red_ink.event_kind_to_string ev.ev_kind) slice;
-                   } :: unv_acc in
-               match ev.ev_kind with
-               | Red_ink.Tick ->
-                   let win_opt' =
-                     Option.map (fun w -> { w with rw_ticks = w.rw_ticks + 1 }) win_opt in
-                   (cur_slice, prev_boundary_ts, win_opt', wins_acc, unv_acc)
-               | Red_ink.Advance ->
-                   let slice = red_ink_from_slice_of_event ~fallback:cur_slice ev in
-                   let unv_acc' = check_quote slice in
-                   let wins_acc' =
-                     match win_opt with
-                     | Some w -> { w with rw_end_ts = ev_ts } :: wins_acc
-                     | None -> wins_acc in
-                   let next_win =
-                     if ev.ev_slice = "settled" then None
-                     else Some {
-                       rw_slice = ev.ev_slice;
-                       rw_start_ts = ev_ts;
-                       rw_end_ts = None;
-                       rw_inclusive_start = false;
-                       rw_ticks = 0;
-                     } in
-                   (ev.ev_slice, ev_ts, next_win, wins_acc', unv_acc')
-               | Red_ink.Resume ->
-                   let slice = if ev.ev_slice <> "" then ev.ev_slice else cur_slice in
-                   let unv_acc' = check_quote slice in
-                   (cur_slice, ev_ts, win_opt, wins_acc, unv_acc')
-               | Red_ink.Back ->
-                   let wins_acc' =
-                     match win_opt with
-                     | Some w -> { w with rw_end_ts = ev_ts } :: wins_acc
-                     | None -> wins_acc in
-                   let next_win = Some {
-                     rw_slice = ev.ev_slice;
-                     rw_start_ts = ev_ts;
-                     rw_end_ts = None;
-                     rw_inclusive_start = false;
-                     rw_ticks = 0;
-                   } in
-                   (ev.ev_slice, ev_ts, next_win, wins_acc', unv_acc)
-               | Red_ink.Finish | Red_ink.Cancel ->
-                   let wins_acc' =
-                     match win_opt with
-                     | Some w -> { w with rw_end_ts = ev_ts } :: wins_acc
-                     | None -> wins_acc in
-                   (ev.ev_slice, ev_ts, None, wins_acc', unv_acc)
-               | Red_ink.Start ->
-                   (ev.ev_slice, ev_ts, Some { init_win with rw_slice = ev.ev_slice; rw_start_ts = ev_ts }, wins_acc, unv_acc))
+            (red_ink_integrity_step ~quest:qe.qe_quest ~turns ~init_win)
             (start_ev.ev_slice, start_ts, Some init_win, [], []) rest in
         let all_wins =
           List.rev (match cur_win_opt with Some w -> w :: closed_wins_rev | None -> closed_wins_rev) in
@@ -1385,18 +1367,21 @@ let filter_turns_in_window ?min_ts ?max_ts ?after_step turns =
 let filter_turns_from_floor ~min_ts turns =
   filter_turns_in_window ?min_ts turns
 
+(* Shared red-ink artifact/CLI marker check reused by line_phase_marker and Warden_io.infer_retro_phase. *)
+let has_red_ink_marker text =
+  Tx.contains text "bp3 red-ink"
+  || Tx.contains text "quest.red-ink.json"
+  || Tx.contains text "map.red-ink.json"
+  || Tx.contains text "quest.2b-reviewed.json"
+  || Tx.contains text "drafts/red-ink-"
+  || Tx.contains text "--draft red-ink-"
+  || Tx.contains text "--draft=red-ink-"
+
 (* Per-step phase inference for standalone --session and retroactive scans (Ticket #36).
    Recognizes AGY draft-desk red-ink sessions, map.red-ink.json, and bp3 red-ink CLI
    commands while preserving fallback ("standalone" / "init") when no markers appear. *)
 let line_phase_marker line =
-  if Tx.contains line "bp3 red-ink"
-     || Tx.contains line "quest.red-ink.json"
-     || Tx.contains line "map.red-ink.json"
-     || Tx.contains line "quest.2b-reviewed.json"
-     || Tx.contains line "drafts/red-ink-"
-     || Tx.contains line "--draft red-ink-"
-     || Tx.contains line "--draft=red-ink-"
-     || Tx.contains line "/red-ink"
+  if has_red_ink_marker line || Tx.contains line "/red-ink"
   then Some "red-ink"
   else if Tx.contains line "e handoff"
           || Tx.contains line "e grade"

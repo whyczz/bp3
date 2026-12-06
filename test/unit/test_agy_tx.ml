@@ -343,7 +343,7 @@ let case_agy_tool_result_and_ask_user_question_extracted _ =
     jline [
       ("step_index", `Int 5); ("source", s "TOOL"); ("type", s "TOOL_RESULT");
       ("status", s "ERROR"); ("created_at", s "2026-12-06T10:00:20Z");
-      ("content", s "E_ILLEGAL_EDGE");
+      ("output", s "E_ILLEGAL_EDGE");
     ];
   ] in
   let text = Gen.text lines in
@@ -359,10 +359,12 @@ let case_agy_tool_result_and_ask_user_question_extracted _ =
   assert_equal ~printer:Fun.id "ask_question" t1.ht_source;
   assert_equal ~printer:Fun.id "Approve Shape slice?" t1.ht_agent_asked;
   assert_bool "contains TOOL_RESULT answer" (Tx.contains t1.ht_human_said "lgtm shape looks crisp");
-  let win = Agy_tx.query_window ~around:3 ~window:1 text in
+  let win = Agy_tx.query_window ~around:4 ~window:1 text in
   let s3 = List.find (fun (q : Tx.query_step) -> q.qs_step = 3) win in
   assert_equal ~printer:Fun.id "tool_result" s3.qs_role;
-  assert_bool "query_window surfaces TOOL_RESULT" (Tx.contains s3.qs_text "lgtm shape looks crisp")
+  assert_bool "query_window surfaces TOOL_RESULT" (Tx.contains s3.qs_text "lgtm shape looks crisp");
+  let s5 = List.find (fun (q : Tx.query_step) -> q.qs_step = 5) win in
+  assert_equal ~printer:Fun.id "E_ILLEGAL_EDGE" s5.qs_text
 
 let suite =
   "agy_tx" >::: [

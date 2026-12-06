@@ -269,6 +269,9 @@ let do_remove path force : (Yojson.Safe.t, cli_err) result =
   let args = ["worktree"; "remove"] @ (if force then ["--force"] else []) @ [abs] in
   let* () =
     if run_status ("git" :: "-C" :: mr :: args) = 0 then Ok ()
+    else if not (Sys.file_exists abs) then
+      cli_error Names.e_worktree (`Assoc [("path", json_str path)])
+        "git worktree remove failed (directory removed but git worktree metadata remained); retry or run bp3 harness desk prune." 1
     else
       let* again = inspect_info path in
       if again.idirty && not force then
@@ -615,6 +618,7 @@ let release_record r force =
              ("removed", `Bool true)] @ record_json r)
   else begin
     delete_record r.r_run;
+    ignore (git_in_ok (main_root ()) [ "worktree"; "prune" ]);
     ignore (prune_desk_empty_parents r.r_path);
     Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
                  ("removed", `Bool false); ("missing", `Bool true)]

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "slug": "2026-12-06-declarative-passes-middleware-registry",
+  "title": "Declarative `backpack.json#passes` Middleware Pipeline Registry for `/quest`, `/map`, and `/red-ink`",
+  "status": "frozen",
+  "date": "2026-12-06",
+  "promoted": null,
+  "tldr": "Make the Entry, Exit, and Post subagent passes for `/quest`, `/map`, and `/red-ink` declaratively configurable in `backpack.json#passes` (like middleware/pipes) and surfaced via `bp3 config`, so repos can plug, reorder, or disable passes without editing `SKILL.md`.",
+  "context": "Requested by owner during `2026-12-06-planning-rails-and-red-ink` (transcript `ee6f0581#step:505`, scratchpad `sp-2`, Warden Proposal #1). The planning skills now standardize a 3-agent Entry Pass (`codebase-spirit || external-sota || hickey-simplifier`), Core Work, 2-agent Exit Pass (`red-chair || hickey-simplifier`), and Post Pass (`auto-warden-hci`) in `SKILL.md` tables. Making that pipeline declarative in `backpack.json#passes` mirrors how `backpack.json#grade.roles` already configures specialist graders per lane.",
+  "sketch": [
+    "Add optional `passes` object to `backpack.json` (`src/quest/backpack.ml`) with defaults matching the current Pass Sandwich: `{ quest: { entry: [codebase-spirit, external-sota, hickey-simplifier], exit: [red-chair, hickey-simplifier], post: [auto-warden-hci] }, map: { ... }, red_ink: { ... } }`.",
+    "Support typed pass specs (pass id, optional `model: flash|pro|inherit`, optional `when: always|if_missing|multi_turn`, optional custom prompt/skill ref) decoded via Applicative `Json_decode` (`E_INVALID_CONFIG` on unknown keys or invalid pass names).",
+    "Surface resolved `repo_config.passes` in `bp3 config` JSON output (defaulting cleanly when `passes` is omitted in `backpack.json`).",
+    "Add a thin `bp3 passes render <quest|map|red-ink> --stage entry|exit|post` (or reuse `bp3 config`) helper so skills read the resolved middleware list from CLI output instead of hardcoding pass rosters in markdown.",
+    "Update `skills/{quest,map,red-ink}/SKILL.md` to read `repo_config.passes` from `bp3 config` and fan out each configured stage's passes in parallel."
+  ],
+  "blockers": [
+    "Dogfood the newly shipped 3-agent Entry / 2-agent Exit Pass Sandwich in `2026-12-06-planning-rails-and-red-ink` across 2+ real quests/maps first so we know which pass options (model tiers, skip predicates, repo-custom lenses like security/perf) actually earn their keep."
+  ],
+  "promotion_trigger": "When at least one host repo (e.g. `predictor` or `bp3`) needs to customize, reorder, or add a domain-specific Entry/Exit pass (such as a quant/security/infra lens) without forking core `SKILL.md` files."
+}

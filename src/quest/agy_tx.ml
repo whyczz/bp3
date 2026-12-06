@@ -53,6 +53,13 @@ let is_ask_question_tool = function
   | "ask_question" | "AskUserQuestion" -> true
   | _ -> false
 
+let tool_result_text j =
+  let c = str "content" j in
+  if c <> "" then c
+  else
+    let o = str "output" j in
+    if o <> "" then o else str "result" j
+
 let usage_of j =
   match int_of "input_tokens" j, int_of "output_tokens" j, int_of "cache_read_tokens" j with
   | Some input, Some output, Some cache_read ->
@@ -431,13 +438,7 @@ let parse_interactions ?full_text text =
                        if a <> "" then a else str "name" j in
                      (nm, "") in
                if is_ask_question_tool tool_name then begin
-                 let raw_body =
-                   let c = str "content" j in
-                   if c <> "" then c
-                   else
-                     let o = str "output" j in
-                     if o <> "" then o else str "result" j in
-                 let body = Tx.strip_agy_tool_headers raw_body in
+                 let body = Tx.strip_agy_tool_headers (tool_result_text j) in
                  if body <> "" then begin
                    let at = Option.value (Tx.seconds ts) ~default:0. in
                    let asked = if qs <> "" then qs else !last_agent in
@@ -473,7 +474,7 @@ let query_window ?full_text ~around ~window text =
                      && str "text" j = "" && str "output" j = ""
                   then "tool_call" else "assistant" in
                 (role, txt)
-            | "GENERIC" | "TOOL_RESULT" -> ("tool_result", str "content" j)
+            | "GENERIC" | "TOOL_RESULT" -> ("tool_result", tool_result_text j)
             | other -> ("system", other ^ ": " ^ str "content" j) in
           steps := { Tx.qs_step = step; qs_ts = ts; qs_role = role;
                      qs_text = Tx.clip ~max_chars:2000 raw_text } :: !steps) resolved;

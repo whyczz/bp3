@@ -39,15 +39,16 @@ docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
   quest.json             authored: Quest Book (version 1; status-immutable `proposed` during execution until `bp3 release` stamps `landed`; date, bump, chapters: { nodes, shape, scope, contract, design, decisions, red_chair }; optional depth-2 node.chapters: { contract, design, decisions })
   feedback.json          authored: post-quest human feedback, Warden audit, proposals, disposition
-~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v3; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets, maps, map_events, scratchpad_entries, quest_sessions, desks
+~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v4; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets, maps, map_events, scratchpad_entries, quest_sessions, desks, red_ink_events
 plans/<type>.yaml        goal_type plans (default: up to ten review rounds)
 src/quest/main.ml        the state engine + shared Chapter pipeline (OCaml, yojson + unix)
 src/map/                 multi-quest Map engine (bp3_map: pure Quest_map + SQLite Map_store + Quest_map_io)
+src/red_ink/             deterministic `/red-ink` slice FSM, circuit breaker, & CLI (bp3_red_ink: pure Red_ink + SQLite Red_ink_io)
 src/warden/              two-layer deterministic Warden engine + Warden Chapters (bp3_warden)
 src/db/                  machine-local SQLite WAL store, VACUUM INTO backups, integrity check, kv_config (bp3_db)
 src/repo/                machine-local git repo registry (bp3_repo)
 src/ticket/              cross-repo ticket queue (bp3_ticket)
-docs/maps/<slug>/        authored multi-quest map specs (map.json, version 1; read-only `proposed` during execution until `bp3 release --map` stamps `landed` once)
+docs/maps/<slug>/        authored multi-quest map specs (map.json, version 1 with optional typed chapters; read-only `proposed` during execution until `bp3 release --map` stamps `landed` once)
 docs/dossiers/           research records; they inform, never decide
 ```
 
@@ -67,9 +68,9 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 skills prune-local             # remove legacy repo-local generated skills & hooks
 ./bin/bp3 q c <quest> --type default   # create a quest
 ./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--prepare-desk [--base <ref>]]   # atomic declarative quest + nodes init (+ optional 1-shot desk prep returning {desk, ready[]}; E_INVALID_SPEC / E_LIFECYCLE_MISSING on invalid graph or missing blast_radius)
-./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]   # shared Chapter pipeline check over quest.json#chapters.<id> + context.json
-./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate] [--target "..."] [--max-iterations N]
-./bin/bp3 q r <quest>                  # rollup JSON: nodes, states, legal edges, yolo_approvals
+./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]   # shared Chapter pipeline check over quest.json#chapters.<id> + context.json (preflight_research, 10 red-ink dims, node tldr & vague-name lint)
+./bin/bp3 q <quest> c <node> [--kind code|direct|research|explore|human-gate|human-actor] [--target "..."] [--max-iterations N]
+./bin/bp3 q r <quest>                  # rollup JSON/table/tree: nodes (with tldr), states, legal edges, yolo_approvals
 ./bin/bp3 q <quest> n <node> r         # read one node (includes ledger-projected revisions[] and grades[])
 ./bin/bp3 q <quest> n <node> e handoff --commit <sha> [--prepare-grades [--attempt N]] [--allow-protected] [--outcome hit|missed|inconclusive] --reason "..."   # checks clean tree, dep ancestry (E_MISSING_ANCESTOR), protected/docs-only (E_PROTECTED_FILE / E_DOC_ONLY_NODE); --prepare-grades prepares detached grade desk + sibling brief files + 3-line prompt_stub
 ./bin/bp3 q <quest> n <node> e iterate --note "..."                    # explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)
@@ -79,7 +80,9 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 q <quest> n <node> brief [--role correctness|craft|red-chair] [--desk <path>] [--out <path>]   # role-scoped cold brief from the bound commit (context.json#chapters.grading / chapters.craft + quest.json); --out writes file + returns 3-line digest-verified prompt_stub
 ./bin/bp3 q <quest> metrics scrape|r   # collect, then read, what grades and author cycles cost
 ./bin/bp3 q <quest> scratchpad add|resolve|read [...]  # quest-scoped SQLite scratchpad (`scratchpad_entries` in bp3.sqlite; never committed, never in grader briefs; open gotchas surface in warden)
-./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic audit + Warden Chapters (read-only)
+./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic audit + Warden Chapters + red-ink detectors (read-only)
+./bin/bp3 warden human-log (<quest> | --session <id|latest>) [--phase red-ink]     # extract USER_INPUT + ask_question/AskUserQuestion TOOL_RESULT turns
+./bin/bp3 red-ink start|tick|advance|back|resume|status|finish [...]               # deterministic SQLite v4 `/red-ink` slice FSM & 5/8-turn breaker (quests + recursive maps)
 ./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (resolves active map from SQLite)
 ./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]  # SQLite map FSM edges (`unlock` requires BP3_DECIDER=human; `map.json` stays read-only `proposed` until release)
 ./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release (full map promote only)

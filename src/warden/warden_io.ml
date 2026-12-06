@@ -349,14 +349,7 @@ let retro_file_targets_quest q text =
   && List.exists (Warden.retro_line_targets_quest q) (String.split_on_char '\n' text)
 
 let infer_retro_phase text =
-  if Tx.contains text "bp3 red-ink"
-     || Tx.contains text "quest.red-ink.json"
-     || Tx.contains text "map.red-ink.json"
-     || Tx.contains text "quest.2b-reviewed.json"
-     || Tx.contains text "drafts/red-ink-"
-     || Tx.contains text "--draft red-ink-"
-     || Tx.contains text "--draft=red-ink-"
-  then "red-ink"
+  if Warden.has_red_ink_marker text then "red-ink"
   else if Tx.contains text "e handoff" || Tx.contains text "e grade" then "induct"
   else if Tx.contains text "feedback.json" || Tx.contains text "bp3 release" then "fin"
   else "init"
