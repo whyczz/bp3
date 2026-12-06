@@ -422,24 +422,17 @@ let sync_clean_worktrees wts =
 
 let append_quest_promote_line ~quest ~from_st ~commit ~tag ~bump_str ~target
     ~release_kind ~reason ~id =
-  match ledger_read (quest_branch quest) (quest_ledger_path quest) (legacy_quest_ledger_paths quest) with
-  | None -> cli_not_found "quest" quest
-  | Some (tip, text, lpath) ->
-      let line =
-        ledger_line ~edge:"promote" ~from:from_st ~to_:"landed" ~cycle:1
-          ~commit:(Some commit) ~verdict:None ~reason ~id
-          ~extra:[ ("tag", opt_json tag);
-                   ("bump", json_str bump_str);
-                   ("target", json_str target);
-                   ("release_kind", json_str release_kind) ] () in
-      let new_text =
-        (if String.trim text = "" then "" else
-           if text.[String.length text - 1] = '\n' then text else text ^ "\n")
-        ^ line ^ "\n" in
-      let+ _ =
-        commit_files_r ~branch:(quest_branch quest) ~base_tip:tip ~expect_tip:tip
-          ~files:[ (lpath, new_text) ] ~msg:("bp3: promote quest " ^ quest) in
-      ()
+  let event =
+    Store.mk_event ~edge:"promote" ~from:from_st ~to_:"landed" ~cycle:1
+      ~commit:(Some commit) ~verdict:None ~reason ~id
+      ~extra:[ ("tag", opt_json tag);
+               ("bump", json_str bump_str);
+               ("target", json_str target);
+               ("release_kind", json_str release_kind) ] () in
+  let+ _ =
+    Store.promote_quest_r ~slug:quest ~landed_at:event.Store_db.ne_ts
+      ?release_tag:tag ~event () in
+  ()
 
 let push_and_create_gh_release ~remote ~target ~tag ~repo ~title ~body ~commit =
   let _pout, perr, pcode =
@@ -669,10 +662,10 @@ let run_result ?on_map argv id : (int, cli_err) result =
       match opts.quest, opts.commit with
       | Some q, None ->
           let* () = check_slug_r q in
-          let* (_, qs, _, _, qtext) =
+          let* (qrow, qs, _, _, qtext) =
             match fold_quest q with Some v -> Ok v | None -> cli_not_found "quest" q in
           let* () =
-            if qs.st = "deleted" then
+            if qs.st = "deleted" || qrow.Store_db.q_status = "canceled" then
               cli_error Names.e_illegal_edge (`Assoc [ ("quest", json_str q); ("state", json_str "deleted") ])
                 "Cannot release a deleted quest." 1
             else Ok () in
@@ -682,6 +675,11 @@ let run_result ?on_map argv id : (int, cli_err) result =
                 cli_error Names.e_already_promoted
                   (`Assoc [ ("quest", json_str q); ("tag", opt_json ptag);
                             ("commit", opt_json pcommit) ])
+                  "Quest was already released; use --publish-only to retry GitHub publishing." 1
+            | None when qrow.Store_db.q_status = "landed" ->
+                cli_error Names.e_already_promoted
+                  (`Assoc [ ("quest", json_str q); ("tag", opt_json qrow.Store_db.q_release_tag);
+                            ("commit", `Null) ])
                   "Quest was already released; use --publish-only to retry GitHub publishing." 1
             | None -> Ok () in
           let nodes = list_nodes q in

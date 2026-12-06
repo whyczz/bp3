@@ -1,4 +1,4 @@
-(* store — identity, plans, ledger fold: the truth layer. *)
+(* store — identity, plans, ledger fold, and SQLite truth layer. *)
 open Gitx
 open Util
 
@@ -14,10 +14,6 @@ let check_slug_r s = if valid_slug s then Ok () else cli_usage ("invalid slug: "
 
 let check_slug s = unwrap_cli_result (check_slug_r s)
 
-(* Door and verb spellings across every bp3 door. A created
-   quest or node carrying one of these slugs could never be
-   addressed again (the token would parse as the door or
-   verb instead), so creation refuses it; reads stay total. *)
 let reserved_slugs = Names.all_doors @ Names.all_verbs
 
 let check_creatable_r s =
@@ -122,9 +118,6 @@ let leading_spaces s =
   let rec go i = if i < n && (s.[i] = ' ' || s.[i] = '\t') then go (i + 1) else i in
   go 0
 
-(* Section-aware YAML line parser (dag-contracts kinds.1): replaces the
-   3-knob contains_sub heuristics with indentation-scoped key/value
-   parsing so verify.required: false never flips grade.required. *)
 let plan_knobs_from_text text =
   let lines = String.split_on_char '\n' text in
   let max_cycles = ref 1 in
@@ -219,25 +212,17 @@ let fresh_state () = {
 
 let get_opt = Util.get_str_opt
 
-(* The one compat mapping (mig.1, rename.1): pre-rename ledger
-   strings fold to the new words here and nowhere else; new ledger
-   lines already carry the new words. Verb/state words arrived in
-   mig.1; the quest/node type keys arrived in rename.1. *)
 let fold_edge = function
   | "submit" -> "handoff" | "review" -> "grade" | "check" -> "verify"
   | e -> e
 
 let fold_state_name = function "submitted" -> "handed_off" | s -> s
 
-(* Pre-rename type keys, read only here: a frozen ledger's create
-   line names its plan with the old key; new lines use the new key. *)
 let fold_type_key j new_key old_key default =
   match get_opt j new_key with
   | Some v -> v
   | None -> get_str j old_key default
 
-(* Node-ID rename fold (followup.3 scope C): landed ledger
-   text keeps exp- IDs; reads map them to node- IDs here. *)
 let starts_with s p =
   let n = String.length p in
   String.length s >= n && String.sub s 0 n = p
@@ -315,170 +300,187 @@ let fold_ledger text =
   );
   (s, !quest_type, !depends_on)
 
-let ledger_text branch path =
-  match ref_tip branch with
-  | None -> None
-  | Some tip -> (match git_show tip path with Some t -> Some (tip, t) | None -> Some (tip, ""))
-
-(* Canonical spellings come from Layout; legacy spellings fold
-   here only, never in callers. *)
-let first_existing_ref canon legacies =
-  match List.find_opt (fun r -> ref_tip r <> None) (canon :: legacies) with
-  | Some r -> r
-  | None -> canon
-
-let quest_branch q =
-  first_existing_ref (Layout.quest_ref_of Layout.quest_ref_kind q)
-    (List.map (fun k -> Layout.quest_ref_of k q) Layout.legacy_quest_ref_kinds)
-
-let node_branch q e =
-  first_existing_ref (Layout.node_ref_prefix_of Layout.node_ref_kind q ^ canon_node_id e)
-    (List.map (fun k -> Layout.node_ref_prefix_of k q ^ legacy_node_id e)
-       Layout.legacy_node_ref_kinds)
-
 let quest_dir q = Layout.quest_dir q
-let ledger_in dir = dir ^ "/" ^ Layout.ledger_file
-let node_dir_under root dir q id = Layout.quest_dir_in root q ^ "/" ^ dir ^ "/" ^ id
-let node_dir_in root q id = node_dir_under root Layout.nodes_dir q id
-let quest_ledger_path q = ledger_in (quest_dir q)
-let node_dir q e = node_dir_in Layout.quests_root q (canon_node_id e)
-let node_ledger_path q e = ledger_in (node_dir q e)
+let node_dir q e = Layout.quest_dir q ^ "/" ^ Layout.nodes_dir ^ "/" ^ canon_node_id e
+let quest_json_path quest = quest_dir quest ^ "/" ^ Layout.quest_json_file
 
-(* Pre-rename ledger paths on the same branch: every legacy root x
-   node folder name x node id spelling; canonical path excluded. *)
-let all_roots = Layout.quests_root :: Layout.legacy_quests_roots
-let legacy_quest_ledger_paths q =
-  List.map (fun r -> ledger_in (Layout.quest_dir_in r q)) all_roots
-  |> List.filter (fun p -> p <> quest_ledger_path q)
-let legacy_node_ledger_paths q e =
-  List.concat_map (fun r ->
-      List.concat_map (fun dir ->
-          List.map (fun id -> ledger_in (node_dir_under r dir q id))
-            [canon_node_id e; legacy_node_id e])
-        (Layout.nodes_dir :: Layout.legacy_nodes_dirs)) all_roots
-  |> List.filter (fun p -> p <> node_ledger_path q e)
+(* ---------- SQLite session handle & repo scoping ---------- *)
 
-(* Renames never rewrote branch trees, so one tip can hold a ledger
-   copy per era; ledgers are append-only, so the copy with the most
-   lines is the newest. pick_longest is that rule, pure: among the
-   (path, text) copies found, canonical first, most lines wins, a tie
-   keeps the earlier copy, and no copy reads as empty at the
-   canonical path. Returns (text, path). *)
-let pick_longest canon found =
-  let lines t = List.length (String.split_on_char '\n' (String.trim t)) in
-  match found with
-  | [] -> ("", canon)
-  | first :: rest ->
-      let (p, t) = List.fold_left (fun (bp, bt) (p, t) ->
-          if lines t > lines bt then (p, t) else (bp, bt)) first rest in
-      (t, p)
+let db_handle : (string * Sqlite3.db) option ref = ref None
+let version_ahead_cache : (int * string option) option ref = ref None
 
-(* Read a ledger at its canonical path or any pre-rename path on the
-   same branch. The third component names the path read, so appends
-   write back to the same path. *)
-let ledger_read branch canon legacy =
-  match ref_tip branch with
-  | None -> None
-  | Some tip ->
-      let found = List.filter_map (fun p ->
-          match git_show tip p with Some t -> Some (p, t) | None -> None)
-          (canon :: legacy) in
-      let (t, p) = pick_longest canon found in
-      Some (tip, t, p)
+let close_cached_db () =
+  match !db_handle with
+  | None -> ()
+  | Some (_, db) ->
+      db_handle := None;
+      ignore (Sqlite3.db_close db)
 
-(* Every bp3 prefix lives under refs/heads/bp3/: list that once
-   per cache epoch and filter in memory, instead of one
-   for-each-ref per prefix (two per quest in the version scan). *)
-let refs_cache : (int * string list) option ref = ref None
-let list_refs prefix =
-  let all = match !refs_cache with
-    | Some (epoch, refs) when epoch = !cache_epoch -> refs
-    | _ ->
-        let out, code = git_out ["for-each-ref"; "--format=%(refname)"; Layout.ref_root] in
-        let refs = if code <> 0 then [] else
-          String.split_on_char '\n' out |> List.map String.trim |> List.filter (fun s -> s <> "") in
-        refs_cache := Some (!cache_epoch, refs); refs in
-  List.filter (fun r -> starts_with r prefix) all
+let () =
+  at_exit close_cached_db;
+  Gitx.root_change_hook := (fun () -> version_ahead_cache := None)
+
+let open_cached_db () =
+  let p = Db.resolve_path () in
+  match !db_handle with
+  | Some (cached_p, db) when cached_p = p -> db
+  | _ ->
+      close_cached_db ();
+      if p <> ":memory:" then Db.mkdir_p (Filename.dirname p);
+      let db =
+        try Sqlite3.db_open p
+        with
+        | Sqlite3.Error m -> Db.db_error (Printf.sprintf "open %s: %s" p m)
+        | Sys_error m -> Db.db_error m
+      in
+      (try
+         Db.exec_sql db "PRAGMA busy_timeout = 5000;";
+         ignore (Db.query_str db "PRAGMA journal_mode = WAL;" []);
+         Db.exec_sql db "PRAGMA foreign_keys = ON;";
+         Db.migrate db;
+         db_handle := Some (p, db);
+         db
+       with e ->
+         ignore (Sqlite3.db_close db);
+         raise e)
+
+let open_cached_db_if_exists () =
+  let p = Db.resolve_path () in
+  match !db_handle with
+  | Some (cached_p, db) when cached_p = p -> Some db
+  | _ ->
+      if p <> ":memory:" && not (Sys.file_exists p) then None
+      else Some (open_cached_db ())
+
+let canon_path p = try Unix.realpath p with Unix.Unix_error _ -> p
+
+let current_main_root () =
+  match git_common_dir () with
+  | Some gd ->
+      let c = canon_path gd in
+      if Filename.basename c = ".git" then canon_path (Filename.dirname c) else c
+  | None -> canon_path (current_root ())
+
+let wrap_db_exn f =
+  try f ()
+  with
+  | Db.Error (code, json) -> raise (Verdict (code, json))
+  | Sqlite3.Error m ->
+      err Names.e_db_error (`Assoc [ ("detail", json_str m) ]) ("SQLite error: " ^ m) 1
+
+let with_repo_read ~default f =
+  wrap_db_exn (fun () ->
+      match open_cached_db_if_exists () with
+      | None -> default
+      | Some db ->
+          let root = current_main_root () in
+          (match Repo_store.resolve_repo_id_for_read_in db root with
+           | None -> default
+           | Some repo_id -> f db repo_id))
+
+let with_repo_write f =
+  !Gitx.write_guard ();
+  wrap_db_exn (fun () ->
+      let db = open_cached_db () in
+      let root = current_main_root () in
+      let repo_id = Repo_store.resolve_repo_id_for_write_in db root in
+      version_ahead_cache := None;
+      f db repo_id)
+
+let with_common_dir f =
+  match git_common_dir () with
+  | Some gd -> f (canon_path gd)
+  | None -> ()
+
+let bump_statusline ~quest ~seq =
+  with_common_dir (fun gd -> Store_db.bump_statusline_stamp ~git_common_dir:gd ~quest ~seq)
+
+let set_active_hint ~quest =
+  with_common_dir (fun gd -> Store_db.write_active_hint ~git_common_dir:gd ~quest)
+
+let clear_active_hint ~quest =
+  with_common_dir (fun gd -> Store_db.clear_active_hint_if_matches ~git_common_dir:gd ~quest)
+
+(* ---------- SQLite-backed quest & node queries ---------- *)
 
 let list_quests () =
-  (* Legacy storage prefixes fold here only (Layout). *)
-  let strip p r = String.sub r (String.length p) (String.length r - String.length p) in
-  let dedup xs = List.fold_right (fun x acc -> if List.mem x acc then acc else x :: acc) xs [] in
-  dedup (List.concat_map (fun k ->
-      let p = Layout.quest_ref_prefix_of k in list_refs p |> List.map (strip p))
-    (Layout.quest_ref_kind :: Layout.legacy_quest_ref_kinds))
+  with_repo_read ~default:[] (fun db repo_id ->
+      Store_db.list_quests_in db ~repo_id ()
+      |> List.map (fun (q : Store_db.quest_row) -> q.q_slug))
+
+let list_active_quests () =
+  with_repo_read ~default:[] (fun db repo_id ->
+      Store_db.list_quests_in db ~repo_id ~status:"active" ()
+      |> List.map (fun (q : Store_db.quest_row) -> q.q_slug))
 
 let list_nodes q =
-  let strip p r = String.sub r (String.length p) (String.length r - String.length p) in
-  let dedup xs = List.fold_right (fun x acc -> if List.mem x acc then acc else x :: acc) xs [] in
-  let under k = let p = Layout.node_ref_prefix_of k q in list_refs p |> List.map (strip p) in
-  let canon = under Layout.node_ref_kind in
-  let legacy = List.concat_map under Layout.legacy_node_ref_kinds |> List.map canon_node_id in
-  dedup (canon @ legacy)
+  with_repo_read ~default:[] (fun db repo_id ->
+      Store_db.list_nodes_in db ~repo_id ~quest:q
+      |> List.map (fun (n : Store_db.node_row) -> n.n_node))
 
-(* Scoped O(nodes in q) ref scan used by --fast reads: queries git
-   for-each-ref only under refs/heads/bp3/{node,exp}/<q>/ instead of
-   enumerating every historical quest ref in refs/heads/bp3/. *)
-let list_nodes_direct q =
-  let prefixes =
-    Layout.node_ref_prefix_of Layout.node_ref_kind q
-    :: List.map (fun k -> Layout.node_ref_prefix_of k q) Layout.legacy_node_ref_kinds in
-  let out, code = git_out ("for-each-ref" :: "--format=%(refname)" :: prefixes) in
-  let refs = if code <> 0 then [] else
-    String.split_on_char '\n' out |> List.map String.trim |> List.filter (fun s -> s <> "") in
-  let strip p r = String.sub r (String.length p) (String.length r - String.length p) in
-  let dedup xs = List.fold_right (fun x acc -> if List.mem x acc then acc else x :: acc) xs [] in
-  let under k =
-    let p = Layout.node_ref_prefix_of k q in
-    List.filter (fun r -> starts_with r p) refs |> List.map (strip p) in
-  let canon = under Layout.node_ref_kind in
-  let legacy = List.concat_map under Layout.legacy_node_ref_kinds |> List.map canon_node_id in
-  dedup (canon @ legacy)
+let read_quest_ledger_text q =
+  with_repo_read ~default:"" (fun db repo_id ->
+      Store_db.read_quest_events_in db ~repo_id ~quest:q
+      |> Store_db.events_to_ledger_text)
 
-(* newest bp3_version stamped in any quest/node ledger in this repo *)
+let read_node_ledger_text q e =
+  let e = canon_node_id e in
+  with_repo_read ~default:"" (fun db repo_id ->
+      Store_db.read_node_events_in db ~repo_id ~quest:q ~node:e
+      |> Store_db.events_to_ledger_text)
+
 let newest_bp3_version () =
-  let from_text acc text =
-    List.fold_left (fun acc line ->
-      try
-        match Yojson.Safe.from_string line with
-        | `Assoc fs ->
-            (match List.assoc_opt "bp3_version" fs with
-             | Some (`String v) ->
-                 (match acc with
-                  | Some cur when version_cmp (parse_version cur) (parse_version v) >= 0 -> acc
-                  | _ -> Some v)
-             | _ -> acc)
-        | _ -> acc
-      with Yojson.Json_error _ -> acc) acc (String.split_on_char '\n' text) in
-  List.fold_left (fun acc q ->
-    let acc = match ledger_read (quest_branch q) (quest_ledger_path q) (legacy_quest_ledger_paths q) with
-      | Some (_, t, _) -> from_text acc t | None -> acc in
-    List.fold_left (fun acc e ->
-      match ledger_read (node_branch q e) (node_ledger_path q e) (legacy_node_ledger_paths q e) with
-      | Some (_, t, _) -> from_text acc t | None -> acc) acc (list_nodes q))
-    None (list_quests ())
+  with_repo_read ~default:None (fun db repo_id ->
+      Store_db.read_all_bp3_versions_in db ~repo_id
+      |> List.fold_left
+           (fun acc v ->
+             match acc with
+             | Some cur when version_cmp (parse_version cur) (parse_version v) >= 0 -> acc
+             | _ -> Some v)
+           None)
 
-(* One scan per process (each bp3 q call is one command). This process
-   only stamps bp3_version, so its own writes cannot change the answer. *)
-let version_ahead =
-  let ahead = lazy (match newest_bp3_version () with
-    | Some v when version_cmp (parse_version v) (parse_version bp3_version) > 0 -> Some v
-    | _ -> None) in
-  fun () -> Lazy.force ahead
+let version_ahead () =
+  match !version_ahead_cache with
+  | Some (epoch, cached) when epoch = !cache_epoch -> cached
+  | _ ->
+      let v =
+        match newest_bp3_version () with
+        | Some v when version_cmp (parse_version v) (parse_version bp3_version) > 0 -> Some v
+        | _ -> None
+      in
+      version_ahead_cache := Some (!cache_epoch, v);
+      v
 
 let warnings_of id is_write =
   (if is_write && id.incomplete then ["W_IDENTITY_UNKNOWN"] else [])
   @ (match version_ahead () with Some _ -> ["W_VERSION_AHEAD"] | None -> [])
 
 let fold_node q e =
-  match ledger_read (node_branch q e) (node_ledger_path q e) (legacy_node_ledger_paths q e) with
-  | None -> None
-  | Some (tip, text, _) -> let (s, _, _) = fold_ledger text in Some (tip, s, text)
+  let e = canon_node_id e in
+  with_repo_read ~default:None (fun db repo_id ->
+      match Store_db.get_node_in db ~repo_id ~quest:q ~node:e with
+      | None -> None
+      | Some nrow ->
+          let text =
+            Store_db.read_node_events_in db ~repo_id ~quest:q ~node:e
+            |> Store_db.events_to_ledger_text
+          in
+          let (s, _, _) = fold_ledger text in
+          Some (nrow, s, text))
 
 let fold_quest q =
-  match ledger_read (quest_branch q) (quest_ledger_path q) (legacy_quest_ledger_paths q) with
-  | None -> None
-  | Some (tip, text, _) -> let (s, qt, deps) = fold_ledger text in Some (tip, s, qt, deps, text)
+  with_repo_read ~default:None (fun db repo_id ->
+      match Store_db.get_quest_in db ~repo_id ~slug:q with
+      | None -> None
+      | Some qrow ->
+          let text =
+            Store_db.read_quest_events_in db ~repo_id ~quest:q
+            |> Store_db.events_to_ledger_text
+          in
+          let (s, qt, deps) = fold_ledger text in
+          let eff_qt = if qt = "default" && qrow.q_goal_type <> "" then qrow.q_goal_type else qt in
+          let eff_deps = if deps = [] then qrow.q_depends_on else deps in
+          Some (qrow, s, eff_qt, eff_deps, text))
 
 let legal_edges_for kind st =
   match st with
@@ -498,13 +500,8 @@ let legal_edges_for kind st =
 
 let legal_edges st = legal_edges_for Code st
 
-(* Built-in protected governance/gate paths (dag-contracts kinds.1):
-   handoff refuses edits to these paths unless --allow-protected is set.
-   context.json is checked at section-level via Context_spec.context_diff_violations. *)
 let default_protected_files =
   [ "scripts/receipt"; "scripts/red-first" ]
-
-let quest_json_path quest = quest_dir quest ^ "/" ^ Layout.quest_json_file
 
 let protected_files_for ~quest ~node:_ =
   default_protected_files @ [ quest_json_path quest ]
@@ -516,9 +513,6 @@ let protected_violations ~quest ~node ~allow_protected changed_paths =
     List.filter (fun p -> List.mem p locked) changed_paths
     |> List.sort_uniq String.compare
 
-(* Shared docs-only check for Research and Explore nodes:
-   Any path outside docs/ is refused with E_DOC_ONLY_NODE (even with --allow-protected).
-   quest.json edits are checked at node-level via Quest_spec.json_diff_violations. *)
 let doc_only_violations ~quest:_ ~self_node:_ ~node_state_of:_ ~allow_protected:_ changed_paths =
   let non_docs =
     List.filter (fun p -> not (starts_with p "docs/")) changed_paths
@@ -546,16 +540,160 @@ let ledger_line ~edge ~from ~to_ ~cycle ~commit ~verdict ~reason ~id
   let base = base @ (match extra with Some xs -> xs | None -> []) in
   Yojson.Safe.to_string (`Assoc base)
 
-let append_node_line q e line =
-  let branch = node_branch q e in
-  match ledger_read branch (node_ledger_path q e) (legacy_node_ledger_paths q e) with
-  | None -> not_found "node" e
-  | Some (tip, text, lpath) ->
-      let new_text = (if String.trim text = "" then "" else
-        (if text.[String.length text - 1] = '\n' then text else text ^ "\n")) ^ line ^ "\n" in
-      commit_files ~branch ~base_tip:tip ~expect_tip:tip
-        ~files:[(lpath, new_text)]
-        ~msg:("bp3: " ^ canon_node_id e)
+let mk_event ~edge ~from ~to_ ~cycle ~commit ~verdict ~reason ~id ?checkpoint ?(extra = []) () =
+  {
+    Store_db.ne_ts = now_ts ();
+    ne_edge = edge;
+    ne_from_st = from;
+    ne_to_st = to_;
+    ne_cycle = cycle;
+    ne_commit_sha = commit;
+    ne_verdict = verdict;
+    ne_reason = reason;
+    ne_harness = id.harness;
+    ne_model = id.model;
+    ne_decider = decider_to_string id.decider;
+    ne_bp3_version = bp3_version;
+    ne_run_id = Option.value ~default:"" id.run_id;
+    ne_checkpoint = checkpoint;
+    ne_extra = extra;
+  }
+
+(* ---------- SQLite-backed quest & node writes ---------- *)
+
+let create_quest ~slug ?map_slug ~goal_type ~depends_on ~event () =
+  let ts = event.Store_db.ne_ts in
+  let qrow =
+    with_repo_write (fun db repo_id ->
+        unwrap_cli_result
+          (Store_db.create_quest_in db ~repo_id ~slug ?map_slug ~goal_type ~depends_on ~ts ~event ()))
+  in
+  set_active_hint ~quest:slug;
+  bump_statusline ~quest:slug ~seq:1;
+  qrow
+
+let create_quest_with_nodes ~slug ?map_slug ~goal_type ~depends_on ~quest_event ~nodes () =
+  let ts = quest_event.Store_db.ne_ts in
+  let res =
+    with_repo_write (fun db repo_id ->
+        unwrap_cli_result
+          (Store_db.create_quest_with_nodes_in db ~repo_id ~slug ?map_slug ~goal_type ~depends_on
+             ~ts ~quest_event ~nodes ()))
+  in
+  set_active_hint ~quest:slug;
+  bump_statusline ~quest:slug ~seq:1;
+  res
+
+let cancel_quest ~slug ~event =
+  let qrow =
+    with_repo_write (fun db repo_id ->
+        unwrap_cli_result
+          (Store_db.update_quest_status_in db ~repo_id ~slug ~status:"canceled" ~event ()))
+  in
+  clear_active_hint ~quest:slug;
+  bump_statusline ~quest:slug ~seq:0;
+  qrow
+
+let promote_quest_r ~slug ~landed_at ?release_tag ~event () =
+  !Gitx.write_guard ();
+  try
+    let db = open_cached_db () in
+    let root = current_main_root () in
+    let repo_id = Repo_store.resolve_repo_id_for_write_in db root in
+    version_ahead_cache := None;
+    let res =
+      Store_db.update_quest_status_in db ~repo_id ~slug ~status:"landed" ~landed_at ?release_tag
+        ~event ()
+    in
+    (match res with
+     | Ok _ ->
+         clear_active_hint ~quest:slug;
+         bump_statusline ~quest:slug ~seq:0
+     | Error _ -> ());
+    res
+  with
+  | Db.Error (code, json) ->
+      let err_code =
+        try Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_string)
+        with Yojson.Safe.Util.Type_error _ -> Names.e_db_error
+      in
+      let guidance =
+        try Yojson.Safe.Util.(json |> member "error" |> member "guidance" |> to_string)
+        with Yojson.Safe.Util.Type_error _ -> "SQLite error"
+      in
+      cli_error err_code json guidance code
+  | Sqlite3.Error m ->
+      cli_error Names.e_db_error (`Assoc [ ("detail", json_str m) ]) ("SQLite error: " ^ m) 1
+
+let create_node ~quest ~node ~kind ~lane ~depends_on ~event =
+  let node = canon_node_id node in
+  let ts = event.Store_db.ne_ts in
+  let row =
+    with_repo_write (fun db repo_id ->
+        unwrap_cli_result
+          (Store_db.create_node_in db ~repo_id ~quest ~node ~kind ~lane ~depends_on ~ts ~event))
+  in
+  bump_statusline ~quest ~seq:row.n_seq;
+  row
+
+let append_node_event ~quest ~node ~expect_seq ~next_state ~next_cycle ?next_last_commit ~event () =
+  let node = canon_node_id node in
+  let row =
+    with_repo_write (fun db repo_id ->
+        unwrap_cli_result
+          (Store_db.append_node_event_in db ~repo_id ~quest ~node ~expect_seq ~next_state ~next_cycle
+             ?next_last_commit ~event ()))
+  in
+  bump_statusline ~quest ~seq:row.n_seq;
+  row
+
+let update_node_deps ~quest ~node ~expect_seq ~depends_on ~event =
+  let node = canon_node_id node in
+  let row =
+    with_repo_write (fun db repo_id ->
+        unwrap_cli_result
+          (Store_db.update_node_deps_in db ~repo_id ~quest ~node ~expect_seq ~depends_on ~event))
+  in
+  bump_statusline ~quest ~seq:row.n_seq;
+  row
+
+(* Append a raw JSON event line (used by fail-open Hooks.append_event) without changing node state/cycle. *)
+let append_node_event_line quest node line =
+  let node = canon_node_id node in
+  match fold_node quest node with
+  | None -> false
+  | Some (nrow, _, _) -> (
+      match Store_db.new_event_of_ledger_line line with
+      | Error _ -> false
+      | Ok raw_ev ->
+          let ev = { raw_ev with ne_cycle = nrow.n_cycle } in
+          ignore
+            (append_node_event ~quest ~node ~expect_seq:nrow.n_seq ~next_state:nrow.n_state
+               ~next_cycle:nrow.n_cycle ~event:ev ());
+          true)
+
+(* ---------- metrics & commit_changes_cache doors ---------- *)
+
+let read_metrics q node =
+  let node = canon_node_id node in
+  with_repo_read ~default:[] (fun db repo_id ->
+      Store_db.read_metrics_in db ~repo_id ~quest:q ~node)
+
+let insert_metrics q node rows =
+  let node = canon_node_id node in
+  with_repo_write (fun db repo_id ->
+      Store_db.insert_metrics_in db ~repo_id ~quest:q ~node rows)
+
+let commit_changes_cached sha ~compute =
+  wrap_db_exn (fun () ->
+      match open_cached_db_if_exists () with
+      | None -> compute ()
+      | Some db ->
+          let root = current_main_root () in
+          (match Repo_store.resolve_repo_id_for_read_in db root with
+           | None -> compute ()
+           | Some repo_id ->
+               Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha ~compute))
 
 let make_checkpoint () =
   let idx = tmp_path "ckpt-index" in
@@ -568,19 +706,31 @@ let make_checkpoint () =
   (try Unix.unlink idx with Unix.Unix_error _ -> ());
   ckpt
 
+(* Clean-slate dependency satisfaction:
+   1. If [dep] exists in SQLite: false when canceled/deleted; true when landed
+      or all its nodes are landed/deleted.
+   2. Otherwise (historical pre-cutover quest): true if committed docs/quests/<dep>/quest.json
+      carries "status": "landed". *)
 let dep_satisfied dep =
   match fold_quest dep with
-  | None -> false
-  | Some (_, qs, _, _, _) ->
-      if qs.st = "deleted" then false
+  | Some (qrow, qs, _, _, _) ->
+      if qrow.q_status = "canceled" || qs.st = "deleted" then false
+      else if qrow.q_status = "landed" then true
       else
         let nodes = list_nodes dep in
         nodes <> [] && List.for_all (fun e ->
           match fold_node dep e with Some (_, s, _) -> s.st = "landed" || s.st = "deleted" | None -> false) nodes
+  | None ->
+      let qj_abs = Filename.concat (current_root ()) (quest_json_path dep) in
+      if Sys.file_exists qj_abs && not (Sys.is_directory qj_abs) then
+        let raw = read_file_or qj_abs "" in
+        try
+          match Yojson.Safe.from_string raw with
+          | `Assoc fs -> List.assoc_opt "status" fs = Some (`String "landed")
+          | _ -> false
+        with Yojson.Json_error _ -> false
+      else false
 
-(* Pure dependency commit-ancestry check (dag-fsm-v2 ancestry.1):
-   returns every landed dependency carrying a commit that is not an
-   ancestor of [commit]. Deleted deps and commit-less deps are skipped. *)
 let missing_ancestors ~is_ancestor ~fold_dep deps commit =
   List.filter_map (fun d ->
     match fold_dep d with
@@ -589,10 +739,6 @@ let missing_ancestors ~is_ancestor ~fold_dep deps commit =
     | _ -> None) deps
 
 (* ---------- schedule and timing (mvp.3) ---------- *)
-(* Node deps live in node ledger records (create and dep
-   lines); ready-set waves, the ready set, starved sets,
-   and per-node timing are derived on read from ledger
-   timestamps and never written to any committed file. *)
 let days_from_civil y m d =
   let y = if m <= 2 then y - 1 else y in
   let era = (if y >= 0 then y else y - 399) / 400 in
@@ -638,10 +784,6 @@ type node_history = {
   grades : grade_entry list;
 }
 
-(* Pure single-pass ledger history fold (ledger.1): extracts chronological
-   handoff revisions and grade verdicts without mutating quest.json.
-   Tracks pre-transition graded_cycle so needs_fix grades report the cycle
-   they judged rather than main.ml's post-bump ncyc. *)
 let history_of_text text =
   let get_str_list j k =
     match Yojson.Safe.Util.member k j with
@@ -773,8 +915,6 @@ let sched_starved nodes =
       if starved = [] then None else Some (b.n_id, starved)) nodes
 
 (* ---------- icebox reader ---------- *)
-(* Frozen entries are plain files, not state: read-only, dumb
-   line parsing, malformed files degrade to [-] fields. *)
 type icebox_entry = {
   slug : string; date : string; status : string;
   promoted : string option; title : string; text : string;
@@ -808,25 +948,24 @@ let parse_icebox_json slug text =
 
 let parse_icebox_entry slug text = parse_icebox_json slug text
 
-(* Pure selector: keep *.json only, sorted by stem. *)
-let select_icebox_files names =
-  names
-  |> List.filter (fun n -> Filename.check_suffix n ".json")
-  |> List.map (fun n -> (Filename.remove_extension n, n))
-  |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+let select_icebox_files files =
+  List.filter_map (fun f ->
+    if Filename.check_suffix f ".json" then Some (Filename.chop_suffix f ".json", f)
+    else None) files
+  |> List.sort (fun (a, _) (b, _) -> compare a b)
 
 let list_icebox_entries () =
   let dir = Filename.concat (current_root ()) Layout.icebox_dir in
-  let names = try Array.to_list (Sys.readdir dir) with Sys_error _ -> [] in
-  names
-  |> List.filter (fun n ->
-      not (try Sys.is_directory (Filename.concat dir n) with Sys_error _ -> false))
-  |> select_icebox_files
-  |> List.map (fun (stem, fname) ->
-       parse_icebox_entry stem (read_file_or (Filename.concat dir fname) ""))
+  if not (Sys.file_exists dir && Sys.is_directory dir) then []
+  else
+    Sys.readdir dir |> Array.to_list
+    |> select_icebox_files
+    |> List.map (fun (slug, f) ->
+         let text = read_file_or (Filename.concat dir f) "" in
+         parse_icebox_entry slug text)
 
 let icebox_matches e terms =
-  let hay = String.lowercase_ascii (e.slug ^ "\n" ^ e.title ^ "\n" ^ e.text) in
+  let hay = String.lowercase_ascii (e.slug ^ "\n" ^ e.text) in
   List.for_all (fun t -> contains_sub hay (String.lowercase_ascii t)) terms
 
 let icebox_entry_json e =
@@ -834,4 +973,3 @@ let icebox_entry_json e =
           ("status", json_str e.status);
           ("promoted", (match e.promoted with Some p -> json_str p | None -> `Null));
           ("title", json_str e.title)]
-

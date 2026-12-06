@@ -19,13 +19,14 @@ git config user.email t@t.t; git config user.name t
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model HOME="$work/home" BP3_DESKS_DIR="$work/desks"
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 n=0
 expect() { # $1 label, $2 want, $3 got
   n=$((n + 1)); [ "$2" = "$3" ] || fail "$1: want '$2', got '$3'"; }
-tip() { git rev-parse "refs/heads/bp3/node/q1/$1"; }
-count() { git rev-list --count "refs/heads/bp3/node/q1/$1"; }
+metric_count() { sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM metrics WHERE quest='$1' AND node='$2';"; }
+count() { metric_count q1 "$1"; }
 
 # a subagent transcript: one prompt naming $node and $sha, two
 # messages (one streamed over two lines), three tool calls, one of them
@@ -49,15 +50,15 @@ harness_report() { # $1 transcript $2 tool-use id $3 context $4 tool uses $5 dur
     "$6" "$2" "$3" "$4" "$5" >> "$(dirname "$(dirname "$1")").jsonl"
 }
 
-new_commit() { # $1 quest $2 node -> a commit sha on the node branch
-  local branch="refs/heads/bp3/node/$1/$2" t blob tree idx="$work/idx-$1-$2"
-  t=$(git rev-parse "$branch"); rm -f "$idx"
+new_commit() { # $1 quest $2 node -> a commit sha on HEAD
+  local t blob tree idx="$work/idx-$1-$2"
+  t=$(git rev-parse HEAD); rm -f "$idx"
   blob=$(printf 'work %s\n' "$2" | git hash-object -w --stdin)
   GIT_INDEX_FILE="$idx" git read-tree "$t"
   GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,work-$2.txt"
   tree=$(GIT_INDEX_FILE="$idx" git write-tree)
   t=$(printf 'work %s\n' "$2" | git commit-tree "$tree" -p "$t")
-  git update-ref "$branch" "$t"; rm -f "$idx"; printf '%s' "$t"
+  rm -f "$idx"; printf '%s' "$t"
 }
 
 claude="$work/claude"; mkdir -p "$claude"
@@ -144,26 +145,25 @@ expect "unknown verb" E_USAGE "$(q q1 metrics nope | jq -r .error.code || true)"
 expect "help names scrape" yes "$(q q1 metrics -h | grep -q 'metrics scrape' && echo yes)"
 
 # --- guard.1: a repo a newer MAJOR bp3 stamped refuses a scrape that has
-# samples to write, E_VERSION_AHEAD, no ref moved. Run in a copy, so the
+# samples to write, E_VERSION_AHEAD, no rows inserted. Run in a copy, so the
 # cases below still see an unscraped repo. ---
 cp -R "$work/repo" "$work/ahead"
+cp "$BP3_DB" "$work/ahead.sqlite"
+ahead_root=$(cd "$work/ahead" && pwd -P)
+sqlite3 "$work/ahead.sqlite" "
+  UPDATE repos SET root_path='$ahead_root';
+  INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+  SELECT repo_id,'q1','nc',99,'2026-01-01T00:00:00Z','note','todo','todo',1,NULL,NULL,'fixture stamp','t','t','agent','99.0.0','',NULL,'{}'
+  FROM nodes WHERE quest='q1' AND node='nc';
+"
 ahead_out=$(
   cd "$work/ahead"
-  lp=docs/quests/q1/nodes/nc/ledger.jsonl; br=refs/heads/bp3/node/q1/nc
-  t0=$(git rev-parse "$br"); idx=$(mktemp)
-  GIT_INDEX_FILE="$idx" git read-tree "$t0"
-  blob=$({ git show "$t0:$lp"
-           printf '{"ts":"2026-01-01T00:00:00Z","edge":"note","from":"todo","to":"todo","cycle":1,"commit":null,"verdict":null,"reason":"fixture stamp","harness":"t","model":"t","bp3_version":"99.0.0"}\n'
-         } | git hash-object -w --stdin)
-  GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,$lp"
-  t1=$(git commit-tree "$(GIT_INDEX_FILE="$idx" git write-tree)" -p "$t0" -m "fixture stamp 99.0.0")
-  git update-ref "$br" "$t1" "$t0"; rm -f "$idx"
-  refs0=$(git for-each-ref --format='%(refname) %(objectname)' refs/heads/)
-  rc=0; out=$(q q1 metrics scrape --claude-dir "$claude" 2>&1) || rc=$?
-  refs1=$(git for-each-ref --format='%(refname) %(objectname)' refs/heads/)
-  echo "$rc $(jq -r .error.code <<< "$out") $([ "$refs0" = "$refs1" ] && echo unmoved || echo moved)"
+  cnt0=$(sqlite3 "$work/ahead.sqlite" "SELECT COUNT(*) FROM metrics;")
+  rc=0; out=$(BP3_DB="$work/ahead.sqlite" q q1 metrics scrape --claude-dir "$claude" 2>&1) || rc=$?
+  cnt1=$(sqlite3 "$work/ahead.sqlite" "SELECT COUNT(*) FROM metrics;")
+  echo "$rc $(jq -r .error.code <<< "$out") $([ "$cnt0" = "$cnt1" ] && echo unmoved || echo moved)"
 )
-expect "major-ahead scrape refuses, no ref moved" "1 E_VERSION_AHEAD unmoved" "$ahead_out"
+expect "major-ahead scrape refuses, no metrics written" "1 E_VERSION_AHEAD unmoved" "$ahead_out"
 
 # --- usage.1: a usage-less line inside na's author window means the
 # window writes nothing (author_bad_usage, exit 1), as a mismatched grade
@@ -172,15 +172,18 @@ expect "major-ahead scrape refuses, no ref moved" "1 E_VERSION_AHEAD unmoved" "$
 na_ts=$(head -1 "$claude/s1.jsonl" | jq -r .timestamp)   # na's first author line
 bad_usage_scrape() { # $1 copy name, $2 timestamp of the usage-less line -> "rc authored bad written"
   cp -R "$work/repo" "$work/$1"; cp -R "$claude" "$work/$1-claude"
+  cp "$BP3_DB" "$work/$1.sqlite"
+  local copy_root; copy_root=$(cd "$work/$1" && pwd -P)
+  sqlite3 "$work/$1.sqlite" "UPDATE repos SET root_path='$copy_root';"
   printf '{"type":"assistant","timestamp":"%s","isSidechain":false,"sessionId":"s1","message":{"id":"w9","model":"claude-opus-5-5","content":[],"usage":{"input_tokens":1,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}\n' "$2" >> "$work/$1-claude/s1.jsonl"
   ( cd "$work/$1"
-    rc=0; out=$(q q1 metrics scrape --claude-dir "$work/$1-claude") || rc=$?
+    rc=0; out=$(BP3_DB="$work/$1.sqlite" q q1 metrics scrape --claude-dir "$work/$1-claude") || rc=$?
     echo "$rc $(jq -r '.nodes.na | "\(.authored) \(.author_bad_usage) \(.written)"' <<< "$out")" )
 }
 expect "usage-less line in na's window: nothing authored, exit 1" "1 0 1 11" "$(bad_usage_scrape bad-in "${na_ts%.100Z}.250Z")"
 expect "usage-less line outside every window: na authored" "0 1 0 21" "$(bad_usage_scrape bad-out 2098-01-01T00:00:00.000Z)"
 
-# --- scrape: buckets, samples, one commit per node ---
+# --- scrape: buckets, samples, SQLite rows with zero hidden git refs ---
 rollup_before=$(q r q1 | jq -S 'del(.nodes[].timing)')
 na0=$(count na) nb0=$(count nb) nc0=$(count nc)
 out=$(q q1 metrics scrape --claude-dir "$claude")
@@ -191,9 +194,10 @@ expect "na junk line counted, not read as zero" 1 "$(jq -r .nodes.na.skipped_lin
 expect "nb owner" 1 "$(jq -r .nodes.nb.owner <<< "$out")"
 expect "nc ambiguous" 1 "$(jq -r .nodes.nc.ambiguous <<< "$out")"
 expect "nc writes nothing" 0 "$(jq -r .nodes.nc.written <<< "$out")"
-expect "na one commit" $((na0 + 1)) "$(count na)"
-expect "nb no commit" "$nb0" "$(count nb)"
-expect "nc no commit" "$nc0" "$(count nc)"
+expect "na 21 metric rows" $((na0 + 21)) "$(count na)"
+expect "nb no rows" "$nb0" "$(count nb)"
+expect "nc no rows" "$nc0" "$(count nc)"
+expect "zero hidden bp3 refs" "" "$(git for-each-ref refs/heads/bp3/)"
 expect "rollup untouched" "$rollup_before" "$(q r q1 | jq -S 'del(.nodes[].timing)')"
 
 # --- metrics r: the numbers the transcript holds, counted once ---
@@ -221,7 +225,7 @@ expect "quest rollup: handoffs and measured" "3 1" "$(jq -r '"\(.rollup.handoffs
 expect "quest rollup: median grade wall" 0.8 "$(jq -r .rollup.grade_wall_s.median <<< "$view")"
 expect "quest rollup: median grade active" 0.8 "$(jq -r .rollup.grade_active_s.median <<< "$view")"
 expect "na rollup: author cache read" 3000 "$(jq -r .nodes.na.rollup.spend.author.tokens_cache_read <<< "$view")"
-expect "derived timing is never written" 21 "$(git show "$(tip na):docs/quests/q1/nodes/na/metrics.jsonl" | wc -l | tr -d ' ')"
+expect "derived timing is never written" 21 "$(count na)"
 
 # --- author window: the session that cast na's handoff, counted once ---
 expect "na authored" 1 "$(jq -r .nodes.na.authored <<< "$out")"
@@ -232,14 +236,14 @@ expect "author tool calls" 2 "$(jq -r .tool_calls <<< "$author")"
 expect "author output, last snapshot, no subagent line" 65 "$(jq -r .tokens_out <<< "$author")"
 expect "author cache read" 3000 "$(jq -r .tokens_cache_read <<< "$author")"
 expect "author run is the session" claude:s1 "$(jq -r .run <<< "$author")"
-expect "sink is GENERATED json lines" 21 "$(git show "$(tip na):docs/quests/q1/nodes/na/metrics.jsonl" | jq -c . | wc -l | tr -d ' ')"
+expect "sink is GENERATED SQLite rows" 21 "$(count na)"
 
 # --- idempotent: a second scrape writes nothing ---
-t=$(tip na)
+c_before=$(count na)
 out=$(q q1 metrics scrape --claude-dir "$claude")
 expect "rescrape written" 0 "$(jq -r .nodes.na.written <<< "$out")"
 expect "rescrape skipped" 21 "$(jq -r .nodes.na.skipped <<< "$out")"
-expect "rescrape no commit" "$t" "$(tip na)"
+expect "rescrape no new rows" "$c_before" "$(count na)"
 
 # --- default dirs: main repo, central desks bucket, and legacy .bp3/worktrees/, nothing else ---
 slug=$(git rev-parse --show-toplevel | tr '/.' '--')
@@ -278,7 +282,7 @@ expect "no parent session copied: unchecked" 1 "$(jq -r .nodes.na.unchecked <<< 
 expect "sibling and other central bucket stay out" 1 "$(jq -r .nodes.nc.owner <<< "$out")"
 
 # --- a transcript that disagrees with its report writes nothing, exit 1 ---
-nd0=$(git rev-list --count refs/heads/bp3/node/q2/nd)
+nd0=$(metric_count q2 nd)
 rc=0; out=$(q q2 metrics scrape --claude-dir "$work/claude2") || rc=$?
 expect "mismatch exits 1" 1 "$rc"
 expect "mismatch not ok" false "$(jq -r .ok <<< "$out")"
@@ -469,7 +473,7 @@ want_pi=$(printf '%s\n' \
   "$pisessions/${pleghome%--}-quests-q3--" \
   "$pisessions/${pslug%--}-.bp3-worktrees-q3--" | LC_ALL=C sort | paste -sd, -)
 expect "default pi dirs: main + central + legacy home + legacy local only" "$want_pi" "$(jq -r '.pi_dirs | join(",")' <<< "$out")"
-expect "nd writes nothing" "$nd0" "$(git rev-list --count refs/heads/bp3/node/q2/nd)"
+expect "nd writes nothing" "$nd0" "$(metric_count q2 nd)"
 
 # --- fast-agy-induct agy.1: agy grader + author sessions via --agy-dir ---
 agy5="$work/agy5"
@@ -551,17 +555,11 @@ sha7=$(new_commit q7 st)
 q q7 u st handoff --commit "$sha7" --reason work >/dev/null
 q q7 u st grade --verdict ship --verify-verdict pass --reason ok >/dev/null
 # Stamp st's synthetic ledger timestamps into 2026-11-29T02:03..02:41Z so the 2230s transcript joins without sleeping
-st_lp=docs/quests/q7/nodes/st/ledger.jsonl; st_br=refs/heads/bp3/node/q7/st
-st_t0=$(git rev-parse "$st_br"); st_idx=$(mktemp)
-GIT_INDEX_FILE="$st_idx" git read-tree "$st_t0"
-st_blob=$(git show "$st_t0:$st_lp" | jq -c '
-  if .edge == "create" then .ts = "2026-11-29T02:00:00Z"
-  elif .edge == "handoff" then .ts = "2026-11-29T02:03:00Z"
-  elif .edge == "grade" then .ts = "2026-11-29T02:41:00Z"
-  else .ts = "2026-11-29T02:41:01Z" end' | git hash-object -w --stdin)
-GIT_INDEX_FILE="$st_idx" git update-index --add --cacheinfo "100644,$st_blob,$st_lp"
-st_t1=$(git commit-tree "$(GIT_INDEX_FILE="$st_idx" git write-tree)" -p "$st_t0" -m "fixture: 2230s window")
-git update-ref "$st_br" "$st_t1" "$st_t0"; rm -f "$st_idx"
+sqlite3 "$BP3_DB" "
+  UPDATE ledger_events SET ts='2026-11-29T02:00:00Z' WHERE quest='q7' AND node='st' AND edge='create';
+  UPDATE ledger_events SET ts='2026-11-29T02:03:00Z' WHERE quest='q7' AND node='st' AND edge='handoff';
+  UPDATE ledger_events SET ts='2026-11-29T02:41:00Z' WHERE quest='q7' AND node='st' AND edge='grade';
+"
 mkdir -p "$agy7/c-stall/.system_generated/logs"
 {
   printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-11-29T02:03:20Z","content":"Grade st at %s in quest q7, cycle 1."}\n' "${sha7:0:7}"

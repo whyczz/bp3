@@ -17,18 +17,19 @@ git config user.email t@t.t; git config user.name t
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-commit_on_node() { # $1 quest $2 node $3 path $4 content -> new tip
-  local branch="refs/heads/bp3/node/$1/$2" tip blob tree new_tip idx="$work/idx-$1-$2"
-  tip=$(git rev-parse "$branch"); rm -f "$idx"
+commit_on_node() { # $1 quest $2 node $3 path $4 content -> new commit sha
+  local tip blob tree new_tip idx="$work/idx-$1-$2"
+  tip=$(git rev-parse HEAD); rm -f "$idx"
   blob=$(printf '%s' "$4" | git hash-object -w --stdin)
   GIT_INDEX_FILE="$idx" git read-tree "$tip"
   GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,$3"
   tree=$(GIT_INDEX_FILE="$idx" git write-tree)
   new_tip=$(printf 'work %s\n' "$2" | git commit-tree "$tree" -p "$tip")
-  git update-ref "$branch" "$new_tip" "$tip"; rm -f "$idx"
+  rm -f "$idx"
   printf '%s' "$new_tip"
 }
 land_node() { # $1 quest $2 node $3 path
@@ -77,10 +78,11 @@ echo "$m2" | grep -q "nb starves: nc" || fail "mermaid starved: $m2"
 echo "$m2" | grep -q 'nb (blocked, cycle 1)' || fail "mermaid blocked node: $m2"
 [ "$(diff <(echo "$before") <(echo "$after") | grep -c '^[<>]')" -ge 2 ] || fail "diagram did not change"
 
-# --- read-only: diagram writes no ledger line ---
-tip_before=$(git rev-parse bp3/node/quest1/nb)
+# --- read-only: diagram writes no ledger line and creates zero bp3/* refs ---
+cnt_before=$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events WHERE quest='quest1' AND node='nb';")
 q quest1 diagram --format ascii >/dev/null; q quest1 diagram --format mermaid >/dev/null; q quest1 diagram --format json >/dev/null
-[ "$(git rev-parse bp3/node/quest1/nb)" = "$tip_before" ] || fail "diagram wrote state"
+[ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events WHERE quest='quest1' AND node='nb';")" = "$cnt_before" ] || fail "diagram wrote state"
+[ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "hidden bp3/* refs created"
 
 # --- strict argv + help at its door ---
 if out=$(q quest1 diagram --format svg 2>&1); then fail "bad format accepted"; fi

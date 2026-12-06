@@ -14,6 +14,7 @@ SHA=$(git rev-parse HEAD)
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
 export BP3_DESKS_DIR="$work/desks"
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 # Since mvp.6 this door is the documented alias of bp3 harness desk;
 # this file is its full regression suite (desk parity checked below).
 wt() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 worktree "$@"; }

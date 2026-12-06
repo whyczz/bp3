@@ -6,22 +6,45 @@ open Store
 (* The proposed changeset of the bound commit: what a reviewer is
    actually being asked to judge, visible before land. Diff of the
    commit against its first parent. +/-/u alphabet, same as tree. *)
+let parse_change_line line =
+  match String.split_on_char '\t' line with
+  | [kind; path] -> Some (`Assoc [("change", json_str kind); ("path", json_str path)])
+  | _ -> None
+
+let compute_commit_change_lines c =
+  let out, code = git_out ["diff-tree"; "-m"; "--first-parent"; "--root"; "--no-commit-id"; "--name-status"; "-r"; c] in
+  if code <> 0 then None
+  else
+    let lines =
+      String.split_on_char '\n' out
+      |> List.filter (fun l -> l <> "")
+      |> List.filter_map (fun line ->
+           match String.split_on_char '\t' line with
+           | [st; path] ->
+               let kind = if st = "" then "u" else
+                 (match st.[0] with 'A' -> "+" | 'D' -> "-" | _ -> "u") in
+               Some (kind ^ "\t" ^ path)
+           | [st; _old; path] ->
+               let kind = if st <> "" && st.[0] = 'C' then "+" else "u" in
+               Some (kind ^ "\t" ^ path)
+           | _ -> None)
+    in
+    Some lines
+
 let commit_changes = function
   | None -> None (* unsure: nothing bound yet *)
   | Some c ->
-      let out, code = git_out ["diff-tree"; "-m"; "--first-parent"; "--root"; "--no-commit-id"; "--name-status"; "-r"; c] in
-      if code <> 0 then None (* unsure: unreadable diff *) else
-      Some (List.filter_map (fun line ->
-        match String.split_on_char '\t' line with
-        | [st; path] ->
-            let kind = if st = "" then "u" else
-              (match st.[0] with 'A' -> "+" | 'D' -> "-" | _ -> "u") in
-            Some (`Assoc [("change", json_str kind); ("path", json_str path)])
-        | [st; _old; path] -> (* rename/copy: show the new path as updated *)
-            let kind = if st <> "" && st.[0] = 'C' then "+" else "u" in
-            Some (`Assoc [("change", json_str kind); ("path", json_str path)])
-        | _ -> None)
-      (List.filter (fun l -> l <> "") (String.split_on_char '\n' out)))
+      let failed = ref false in
+      let lines =
+        Store.commit_changes_cached c ~compute:(fun () ->
+            match compute_commit_change_lines c with
+            | Some xs -> xs
+            | None ->
+                failed := true;
+                [])
+      in
+      if !failed then None
+      else Some (List.filter_map parse_change_line lines)
 
 (* Every repo-relative path touched by [commit] against its first parent,
    returning BOTH old and new paths on renames/copies so renaming a
@@ -66,7 +89,7 @@ let first_ts_of_text text =
                   | Some (`String s) when s <> "" -> Some s
                   | _ -> None)
              | _ -> None
-           with _ -> None) in
+           with Yojson.Json_error _ -> None) in
   loop (String.split_on_char '\n' text)
 
 let node_json ?(include_changes = true) _q e s deps (t : timing) =
@@ -136,15 +159,15 @@ let node_verdict ?(include_changes = true) ?history quest e s deps t =
   | other -> other
 
 let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =
+  ignore scoped_nodes;
   match fold_quest q with
   | None -> not_found "quest" q
   | Some (_, qs, _qt, _deps, qtext) ->
       let created_at = first_ts_of_text qtext in
-      let nodes = if scoped_nodes then list_nodes_direct q else list_nodes q in
+      let nodes = list_nodes q in
       let node_infos = List.map (fun e ->
-        match ledger_read (node_branch q e) (node_ledger_path q e) (legacy_node_ledger_paths q e) with
-        | Some (_, text, _) ->
-            let (s, _, deps) = fold_ledger text in (e, s, deps, timing_of_text text)
+        match fold_node q e with
+        | Some (_, s, text) -> (e, s, deps_of_text text, timing_of_text text)
         | None -> (e, fresh_state (), [], timing_of_text "")) nodes in
       let node_states = List.map (fun (e, s, _, _) -> (e, s)) node_infos in
       let sched = List.map (fun (e, s, deps, _) ->

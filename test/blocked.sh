@@ -22,9 +22,10 @@ git config user.email t@t.t; git config user.name t
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
-ledger() { git show "bp3/node/demo/$1:docs/quests/demo/nodes/$1/ledger.jsonl"; }
+ledger_count() { sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events WHERE quest='demo' AND node='$1';"; }
 
 q c demo >/dev/null
 
@@ -41,10 +42,10 @@ out=$(q r demo)
 echo "$out" | jq -e '([.inbox[] | select(.node == "cap-node")] | length == 1) and (.inbox[] | select(.node == "cap-node") | .reason == "choose storage shape")' >/dev/null || fail "exactly one inbox entry: $out"
 
 # --- stale worker after block: refused with current state, nothing ledgered ---
-before=$(ledger cap-node | wc -l)
+before=$(ledger_count cap-node)
 if out=$(q demo u cap-node handoff --commit "$W" --reason "stale retry" 2>&1); then fail "stale handoff after block accepted"; fi
 echo "$out" | jq -e '.ok == false and .error.code == "E_ILLEGAL_EDGE" and .error.facts.state == "blocked" and (.error.facts.legal_edges == ["resume", "delete"]) and (.error.guidance | length > 0)' >/dev/null || fail "stale refusal names current state: $out"
-[ "$(ledger cap-node | wc -l)" = "$before" ] || fail "stale refusal ledgered"
+[ "$(ledger_count cap-node)" = "$before" ] || fail "stale refusal ledgered"
 
 # --- revival is fresh: human resume, then a new commit binds from reads alone ---
 out=$(BP3_DECIDER=human q demo u cap-node resume --reason "use localStorage")

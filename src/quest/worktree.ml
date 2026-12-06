@@ -828,7 +828,12 @@ let do_land_draft slug target_opt =
         match ref_tip draft_ref with
         | Some s -> Ok (s, true)
         | None -> cli_not_found "branch" branch in
-    if move_ref ~branch:target_ref ~new_tip:draft_tip ~expect_tip:old_target then begin
+    !Gitx.write_guard ();
+    let moved =
+      run_status (git [ "update-ref"; target_ref; draft_tip; old_target ]) = 0
+    in
+    if moved then begin
+      invalidate_ref_caches ();
       List.iter (fun wt ->
         ignore (run_status ["git"; "-C"; wt; "reset"; "--hard"; "--quiet"; "HEAD"])
       ) target_wts;

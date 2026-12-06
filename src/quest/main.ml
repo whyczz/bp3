@@ -50,25 +50,17 @@ let do_quest_create quest fl id =
   check_creatable quest;
   let qtype = (match fl.typ with Some t -> t | None -> "default") in
   let _ = quest_knobs qtype in
-  if ref_tip (quest_branch quest) <> None then
+  if fold_quest quest <> None then
     err Names.e_exists (`Assoc [("quest", json_str quest)]) "Quest already exists." 1;
   let deps = match fl.depends_on with
     | Some s when s <> "" -> String.split_on_char ',' s |> List.map String.trim
     | _ -> [] in
   List.iter check_slug deps;
-  let head = head_sha () in
-  let qjpath = quest_json_path quest in
-  let line = ledger_line ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
+  let event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:None ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
             ("depends_on", `List (List.map json_str deps))] () in
-  let existing_ledger = git_show head (quest_ledger_path quest) in
-  let ledger = (match existing_ledger with Some t when String.trim t <> "" -> t ^ (if t.[String.length t-1] = '\n' then "" else "\n") | _ -> "") ^ line ^ "\n" in
-  let files =
-    (match git_show head qjpath with Some c -> [(qjpath, c)] | None -> [])
-    @ [(quest_ledger_path quest, ledger)] in
-  let _new_tip = create_branch_commit ~branch:(quest_branch quest) ~base_tip:head
-    ~files ~msg:("bp3: create quest " ^ quest) in
+  ignore (create_quest ~slug:quest ~goal_type:qtype ~depends_on:deps ~event ());
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed")]
 
 let do_quest_create_from_file quest_opt file_path fl id =
@@ -129,50 +121,45 @@ let do_quest_create_from_file quest_opt file_path fl id =
     List.fold_right (fun d acc -> if d = "" || List.mem d acc then acc else d :: acc)
       (spec.depends_on @ extra_deps) [] in
   List.iter check_slug qdeps;
-  if ref_tip (quest_branch quest) <> None then
+  if fold_quest quest <> None then
     err Names.e_exists (`Assoc [("quest", json_str quest)]) "Quest already exists." 1;
   let spec_nodes = Quest_spec.nodes spec in
-  List.iter (fun (n : Quest_spec.node_spec) ->
-    if ref_tip (node_branch quest n.id) <> None then
-      err Names.e_exists (`Assoc [("quest", json_str quest); ("node", json_str n.id)])
-        "Node already exists." 1) spec_nodes;
   let ordered = match Quest_spec.topo_sort spec_nodes with
     | Ok xs -> xs
     | Error errs ->
         err Names.e_invalid_spec
           (`Assoc [("file", json_str file_path); ("errors", `List (List.map json_str errs))])
           ("Invalid quest.json: " ^ String.concat "; " errs) 1 in
-  let head = head_sha () in
-  let qjpath = quest_json_path quest in
-  let qline = ledger_line ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
+  let quest_event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:None ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
             ("spec_file", json_str file_path);
             ("depends_on", `List (List.map json_str qdeps))] () in
-  let existing_ledger = git_show head (quest_ledger_path quest) in
-  let qledger = (match existing_ledger with Some t when String.trim t <> "" -> t ^ (if t.[String.length t-1] = '\n' then "" else "\n") | _ -> "") ^ qline ^ "\n" in
-  let quest_files = [(qjpath, raw); (quest_ledger_path quest, qledger)] in
-  let qtip = create_branch_commit ~branch:(quest_branch quest) ~base_tip:head
-    ~files:quest_files
-    ~msg:("bp3: create quest " ^ quest) in
-  let node_summaries = List.map (fun (n : Quest_spec.node_spec) ->
-    let st = { (fresh_state ()) with
-               node_kind = n.kind;
-               explore_target = n.target;
-               explore_max_iterations = n.max_iterations } in
+  let node_seeds = List.map (fun (n : Quest_spec.node_spec) ->
     let explore_extra =
       if n.kind = Explore then
         (match n.target with Some t -> [("target", json_str t)] | None -> []) @
         (match n.max_iterations with Some m -> [("max_iterations", `Int m)] | None -> [])
       else [] in
-    let nline = ledger_line ~edge:"create" ~from:"" ~to_:"todo" ~cycle:1
+    let nev = mk_event ~edge:"create" ~from:"" ~to_:"todo" ~cycle:1
       ~commit:None ~verdict:None ~reason:"" ~id
       ~extra:([("node_type", json_str "default");
                ("node_kind", json_str (node_kind_to_string n.kind));
                ("depends_on", `List (List.map json_str n.depends_on))] @ explore_extra) () in
-    ignore (create_branch_commit ~branch:(node_branch quest n.id) ~base_tip:qtip
-      ~files:[(node_ledger_path quest n.id, nline ^ "\n")]
-      ~msg:("bp3: create node " ^ n.id));
+    {
+      Store_db.ns_node = canon_node_id n.id;
+      ns_kind = node_kind_to_string n.kind;
+      ns_lane = n.lane;
+      ns_depends_on = n.depends_on;
+      ns_event = nev;
+    }) ordered in
+  ignore (create_quest_with_nodes ~slug:quest ~goal_type:qtype ~depends_on:qdeps
+            ~quest_event ~nodes:node_seeds ());
+  let node_summaries = List.map (fun (n : Quest_spec.node_spec) ->
+    let st = { (fresh_state ()) with
+               node_kind = n.kind;
+               explore_target = n.target;
+               explore_max_iterations = n.max_iterations } in
     let base = [
       ("node", json_str n.id);
       ("kind", json_str (node_kind_to_string n.kind));
@@ -208,24 +195,19 @@ let do_quest_delete quest fl id =
   reject_fast fl;
   check_slug quest;
   let reason = require_reason fl in
-  (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
-  let (view, _, _, qs) = quest_view quest in
-  ignore view;
-  if qs.st = "deleted" then illegal "deleted" "delete";
+  let (qrow, qs, _, _, _) =
+    match fold_quest quest with Some v -> v | None -> not_found "quest" quest in
+  if qs.st = "deleted" || qrow.Store_db.q_status = "canceled" then illegal "deleted" "delete";
+  if qrow.Store_db.q_status = "landed" then illegal "landed" "delete";
   let nodes = list_nodes quest in
   let any_blocked = List.exists (fun e ->
     match fold_node quest e with Some (_, s, _) -> s.st = "blocked" | None -> false) nodes in
   if any_blocked && not id.decider_human then
     err Names.e_human_required (`Assoc [("quest", json_str quest)])
       "An node is blocked; a human decision is required (BP3_DECIDER=human)." 1;
-  (match ledger_read (quest_branch quest) (quest_ledger_path quest) (legacy_quest_ledger_paths quest) with
-   | None -> not_found "quest" quest
-   | Some (tip, text, lpath) ->
-       let line = ledger_line ~edge:"delete" ~from:qs.st ~to_:"deleted" ~cycle:1
-         ~commit:None ~verdict:None ~reason ~id () in
-       let new_text = text ^ (if text = "" || text.[String.length text-1] = '\n' then "" else "\n") ^ line ^ "\n" in
-       ignore (commit_files ~branch:(quest_branch quest) ~base_tip:tip ~expect_tip:tip
-         ~files:[(lpath, new_text)] ~msg:("bp3: delete quest " ^ quest)));
+  let event = mk_event ~edge:"delete" ~from:qs.st ~to_:"deleted" ~cycle:1
+    ~commit:None ~verdict:None ~reason ~id () in
+  ignore (cancel_quest ~slug:quest ~event);
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest); ("state", json_str "deleted")]
 
 (* Node deps (mvp.3): declared at node create, editable
@@ -272,11 +254,10 @@ let do_node_create quest node fl id =
        | _ -> usage "--target is required for --kind explore")
     else fl.target in
   let explore_max = if nkind = Explore then fl.max_iterations else None in
-  if ref_tip (node_branch quest node) <> None then
+  if fold_node quest node <> None then
     err Names.e_exists (`Assoc [("quest", json_str quest); ("node", json_str node)]) "Node already exists." 1;
   let deps = parse_dep_list fl.depends_on in
   validate_deps quest node deps;
-  let qtip = (match ref_tip (quest_branch quest) with Some t -> t | None -> not_found "quest" quest) in
   let st = { (fresh_state ()) with
              node_kind = nkind;
              explore_target;
@@ -286,14 +267,13 @@ let do_node_create quest node fl id =
       (match explore_target with Some t -> [("target", json_str t)] | None -> []) @
       (match explore_max with Some m -> [("max_iterations", `Int m)] | None -> [])
     else [] in
-  let line = ledger_line ~edge:"create" ~from:"" ~to_:"todo" ~cycle:1
+  let event = mk_event ~edge:"create" ~from:"" ~to_:"todo" ~cycle:1
     ~commit:None ~verdict:None ~reason:"" ~id
     ~extra:([("node_type", json_str etype);
              ("node_kind", json_str (node_kind_to_string nkind));
              ("depends_on", `List (List.map json_str deps))] @ explore_extra) () in
-  let _ = create_branch_commit ~branch:(node_branch quest node) ~base_tip:qtip
-    ~files:[(node_ledger_path quest node, line ^ "\n")]
-    ~msg:("bp3: create node " ^ node) in
+  ignore (create_node ~quest ~node ~kind:(node_kind_to_string nkind) ~lane:"standard"
+            ~depends_on:deps ~event);
   let extra_res = if nkind = Explore then [("explore", explore_json st)] else [] in
   with_warnings id true ([("ok", `Bool true); ("quest", json_str quest);
     ("node", json_str node); ("kind", json_str (node_kind_to_string nkind));
@@ -311,12 +291,13 @@ let do_node_dep quest node fl id =
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
   (match fold_node quest node with
    | None -> not_found "node" node
-   | Some (_, s, _) ->
+   | Some (nrow, s, _) ->
        validate_deps quest node deps;
-       let line = ledger_line ~edge:"dep" ~from:s.st ~to_:s.st ~cycle:s.cycle
+       let event = mk_event ~edge:"dep" ~from:s.st ~to_:s.st ~cycle:s.cycle
          ~commit:s.last_commit ~verdict:None ~reason ~id
          ~extra:[("depends_on", `List (List.map json_str deps))] () in
-       ignore (append_node_line quest node line));
+       ignore (update_node_deps ~quest ~node ~expect_seq:nrow.Store_db.n_seq
+                 ~depends_on:deps ~event));
   (match fold_node quest node with
    | Some (_, s, text) ->
        with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
@@ -332,14 +313,16 @@ let do_node_delete quest node fl id =
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
   (match fold_node quest node with
    | None -> not_found "node" node
-   | Some (_, s, _) ->
+   | Some (nrow, s, _) ->
        if s.st = "landed" || s.st = "deleted" then illegal_for s.node_kind s.st "delete";
        if s.st = "blocked" && not id.decider_human then
          err Names.e_human_required (`Assoc [("quest", json_str quest); ("node", json_str node)])
            "Deleting a blocked node requires a human (BP3_DECIDER=human)." 1;
-       let line = ledger_line ~edge:"delete" ~from:s.st ~to_:"deleted" ~cycle:s.cycle
+       let event = mk_event ~edge:"delete" ~from:s.st ~to_:"deleted" ~cycle:s.cycle
          ~commit:s.last_commit ~verdict:None ~reason ~id () in
-       ignore (append_node_line quest node line));
+       ignore (append_node_event ~quest ~node ~expect_seq:nrow.Store_db.n_seq
+                 ~next_state:"deleted" ~next_cycle:s.cycle ?next_last_commit:s.last_commit
+                 ~event ()));
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
     ("node", json_str node); ("state", json_str "deleted")]
 
@@ -527,52 +510,28 @@ let do_update quest node edge fl id =
        | _ -> (match fl.reason with Some r when r <> "" -> r | _ -> usage "--note or --reason is required for iterate"))
     else require_reason fl in
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
-  let (_, s, node_text) = (match fold_node quest node with Some v -> v | None -> not_found "node" node) in
+  let (nrow, s, node_text) = (match fold_node quest node with Some v -> v | None -> not_found "node" node) in
   let (_, qt, deps) = (match fold_quest quest with Some (_, _, a, b, _) -> ((), a, b) | None -> not_found "quest" quest) in
   let knobs = effective_knobs ~quest_type:qt ~node_type:s.node_type in
-  let finish ns line =
-    ignore (append_node_line quest node line);
+  let expect_seq = nrow.Store_db.n_seq in
+  let finish ns event =
+    ignore (append_node_event ~quest ~node ~expect_seq ~next_state:ns.st ~next_cycle:ns.cycle
+              ?next_last_commit:ns.last_commit ~event ());
     with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
       ("node", json_str node); ("kind", json_str (node_kind_to_string ns.node_kind));
       ("state", json_str ns.st); ("cycle", `Int ns.cycle);
       ("commit", (match ns.last_commit with Some c -> json_str c | None -> `Null));
       ("legal_edges", `List (List.map json_str (legal_edges_for ns.node_kind ns.st)))] in
-  let land_and_advance ~from_state ~ns ~edge ~verdict ?extra ?(result_extra = []) () =
-    let line = ledger_line ~edge ~from:from_state ~to_:"landed" ~cycle:ns.cycle
-      ~commit:ns.last_commit ~verdict ~reason ~id ?extra () in
-    ignore (append_node_line quest node line);
-    let node_tip = (match ref_tip (node_branch quest node) with Some t -> t | None -> "") in
-    let qbranch = quest_branch quest in
-    let qtip = (match ref_tip qbranch with Some t -> t | None -> "") in
-    let landed_verdict () =
-      with_warnings id true ([("ok", `Bool true); ("quest", json_str quest);
-        ("node", json_str node); ("kind", json_str (node_kind_to_string ns.node_kind));
-        ("state", json_str "landed"); ("fin", json_str "node_fin"); ("cycle", `Int ns.cycle);
-        ("commit", (match ns.last_commit with Some c -> json_str c | None -> `Null));
-        ("legal_edges", `List [])] @ result_extra) in
-    if is_ancestor qtip node_tip then begin
-      if not (move_ref ~branch:qbranch ~new_tip:node_tip ~expect_tip:qtip) then
-        err Names.e_stale_world (`Assoc []) "Quest tip moved; re-read and retry." 1;
-      landed_verdict ()
-    end else begin
-      let tree_out, code = git_out ["merge-tree"; "--write-tree"; qtip; node_tip] in
-      let tree = (match String.split_on_char '\n' tree_out with t :: _ -> String.trim t | [] -> "") in
-      if code <> 0 || tree = "" then begin
-        let line2 = ledger_line ~edge:"land" ~from:"landed" ~to_:"todo" ~cycle:ns.cycle
-          ~commit:ns.last_commit ~verdict:None ~reason ~id () in
-        ignore (append_node_line quest node line2);
-        `Assoc [("ok", `Bool true); ("quest", json_str quest); ("node", json_str node);
-          ("state", json_str "todo"); ("cycle", `Int ns.cycle);
-          ("facts", `Assoc [("land_conflict", `Bool true)]);
-          ("legal_edges", `List (List.map json_str (legal_edges_for ns.node_kind "todo")))]
-      end else begin
-        let mtip, _ = git_out ~input:("bp3: land " ^ node)
-            ["commit-tree"; tree; "-p"; qtip; "-p"; node_tip] in
-        if not (move_ref ~branch:qbranch ~new_tip:mtip ~expect_tip:qtip) then
-          err Names.e_stale_world (`Assoc []) "Quest tip moved; re-read and retry." 1;
-        landed_verdict ()
-      end
-    end in
+  let land_and_advance ~from_state ~ns ~edge ~verdict ?(extra = []) ?(result_extra = []) () =
+    let event = mk_event ~edge ~from:from_state ~to_:"landed" ~cycle:ns.cycle
+      ~commit:ns.last_commit ~verdict ~reason ~id ~extra () in
+    ignore (append_node_event ~quest ~node ~expect_seq ~next_state:"landed" ~next_cycle:ns.cycle
+              ?next_last_commit:ns.last_commit ~event ());
+    with_warnings id true ([("ok", `Bool true); ("quest", json_str quest);
+      ("node", json_str node); ("kind", json_str (node_kind_to_string ns.node_kind));
+      ("state", json_str "landed"); ("fin", json_str "node_fin"); ("cycle", `Int ns.cycle);
+      ("commit", (match ns.last_commit with Some c -> json_str c | None -> `Null));
+      ("legal_edges", `List [])] @ result_extra) in
   match edge with
   | "handoff" ->
       if s.st <> "todo" || s.node_kind = Human_gate || s.node_kind = Human_actor then illegal_for s.node_kind s.st edge;
@@ -705,17 +664,17 @@ let do_update quest node edge fl id =
             ~extra:handoff_extra ~result_extra:handoff_res_extra ()
         else begin
           let ns = { ns_base with st = "approved" } in
-          let line = ledger_line ~edge ~from:s.st ~to_:"approved" ~cycle:s.cycle
+          let event = mk_event ~edge ~from:s.st ~to_:"approved" ~cycle:s.cycle
             ~commit:(Some full) ~verdict:None ~reason ~id ~extra:handoff_extra () in
-          (match finish ns line with
+          (match finish ns event with
            | `Assoc fs when handoff_res_extra <> [] -> `Assoc (fs @ handoff_res_extra)
            | other -> other)
         end
       end else begin
         let ns = { ns_base with st = "handed_off" } in
-        let line = ledger_line ~edge ~from:s.st ~to_:"handed_off" ~cycle:s.cycle
+        let event = mk_event ~edge ~from:s.st ~to_:"handed_off" ~cycle:s.cycle
           ~commit:(Some full) ~verdict:None ~reason ~id ~extra:handoff_extra () in
-        let base_json = finish ns line in
+        let base_json = finish ns event in
         if not fl.prepare_grades then base_json
         else
           let attempt = Option.value fl.attempt ~default:1 in
@@ -746,9 +705,10 @@ let do_update quest node edge fl id =
              "Explore iteration cap reached; write REPORT.md and close with handoff --outcome hit|missed|inconclusive." 1
        | _ -> ());
       let ns = { s with explore_iterations = s.explore_iterations + 1 } in
-      let line = ledger_line ~edge ~from:s.st ~to_:s.st ~cycle:s.cycle
+      let event = mk_event ~edge ~from:s.st ~to_:s.st ~cycle:s.cycle
         ~commit:s.last_commit ~verdict:None ~reason ~id () in
-      ignore (append_node_line quest node line);
+      ignore (append_node_event ~quest ~node ~expect_seq ~next_state:ns.st ~next_cycle:ns.cycle
+                ?next_last_commit:ns.last_commit ~event ());
       with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
         ("node", json_str node); ("kind", json_str (node_kind_to_string ns.node_kind));
         ("state", json_str ns.st); ("cycle", `Int ns.cycle);
@@ -824,9 +784,9 @@ let do_update quest node edge fl id =
             else ("todo", s.cycle + 1) in
           let ns = { s with st = nst; cycle = ncyc; grade_ok = false; verify_ok = false } in
           if nst = "blocked" then begin ns.blocked_reason <- reason; ns.blocked_since <- now_ts () end;
-          let line = ledger_line ~edge ~from:s.st ~to_:nst ~cycle:ncyc
+          let event = mk_event ~edge ~from:s.st ~to_:nst ~cycle:ncyc
             ~commit:s.last_commit ~verdict:(Some v) ~reason ~id ~extra:cast_extra () in
-          let base = finish ns line in
+          let base = finish ns event in
           if nst = "blocked" then
             (match base with `Assoc fs -> `Assoc (fs @ [("human_action_required", `Bool true)]) | o -> o)
           else base
@@ -836,9 +796,9 @@ let do_update quest node edge fl id =
             land_and_advance ~from_state:s.st ~ns ~edge ~verdict:(Some v) ~extra:cast_extra ()
           else begin
             let ns = { ns with st = "approved" } in
-            let line = ledger_line ~edge ~from:s.st ~to_:"approved" ~cycle:s.cycle
+            let event = mk_event ~edge ~from:s.st ~to_:"approved" ~cycle:s.cycle
               ~commit:s.last_commit ~verdict:(Some v) ~reason ~id ~extra:cast_extra () in
-            finish ns line
+            finish ns event
           end
         end in
       (match verified_desk with
@@ -872,9 +832,9 @@ let do_update quest node edge fl id =
       let checkpoint = if worktree_dirty () then Some (make_checkpoint ()) else None in
       let ns = { s with st = "blocked"; blocked_reason = reason;
                  blocked_checkpoint = checkpoint; blocked_since = now_ts () } in
-      let line = ledger_line ~edge ~from:s.st ~to_:"blocked" ~cycle:s.cycle
+      let event = mk_event ~edge ~from:s.st ~to_:"blocked" ~cycle:s.cycle
         ~commit:s.last_commit ~verdict:None ~reason ~id ?checkpoint () in
-      let base = finish ns line in
+      let base = finish ns event in
       (match base with `Assoc fs -> `Assoc (fs @ [("human_action_required", `Bool true)]) | o -> o)
   | "resume" ->
       if s.st <> "blocked" then illegal_for s.node_kind s.st edge;
@@ -884,9 +844,9 @@ let do_update quest node edge fl id =
       let ncyc = if s.has_bound then s.cycle + 1 else s.cycle in
       let ns = { s with st = "todo"; cycle = ncyc; bound = None; has_bound = false;
                  grade_ok = false; verify_ok = false } in
-      let line = ledger_line ~edge ~from:s.st ~to_:"todo" ~cycle:ncyc
+      let event = mk_event ~edge ~from:s.st ~to_:"todo" ~cycle:ncyc
         ~commit:None ~verdict:None ~reason ~id () in
-      finish ns line
+      finish ns event
   | _ -> usage ("unknown edge: " ^ edge)
 
 (* ---------- diagram (mvp.4) ---------- *)
@@ -1461,8 +1421,8 @@ let usage_text =
   "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info|backup|check|config [...] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
 
 let drain_stdin_if_piped () =
-  if not (try Unix.isatty Unix.stdin with _ -> false) then
-    (try ignore (In_channel.input_all stdin) with _ -> ())
+  if not (try Unix.isatty Unix.stdin with Unix.Unix_error _ -> false) then
+    (try ignore (In_channel.input_all stdin) with Sys_error _ | End_of_file -> ())
 
 let do_skills = function
   | "install" :: rest -> Skills_io.run_install rest
@@ -1506,7 +1466,7 @@ let do_q_check argv =
           if Sys.file_exists qj_abs && not (Sys.is_directory qj_abs) then
             Some (read_file_or qj_abs "")
           else
-            git_show (quest_branch quest) qj_rel in
+            None in
         let raw =
           match raw_opt with
           | Some s when String.trim s <> "" -> s

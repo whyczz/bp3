@@ -193,23 +193,14 @@ make_cache_key() {
   printf '%s_%s' "${#raw}" "$clean"
 }
 
-# Pure-bash fingerprint of a quest's loose refs under <common_dir>/refs/heads/bp3/.
-# Changes immediately on every `bp3 q` write (0ms staleness, 0 subprocess forks).
+# Pure-bash fingerprint of a quest's flat cache stamp under <common_dir>/bp3/cache/.
+# Changes immediately on every `bp3 q` write (0ms staleness, 0 subprocess forks, 0 git/sqlite3).
 quest_ref_stamp() {
-  local q="$1" stamp="" f="" tip="" qref=""
+  local q="$1" stamp="" qf=""
   [ -n "$common_dir" ] || { printf '__NONE__'; return 0; }
-  qref="$common_dir/refs/heads/bp3/quest/$q"
-  if [ -f "$qref" ]; then
-    IFS= read -r tip < "$qref" 2>/dev/null || true
-    stamp="q=${tip}"
-  fi
-  for f in "$common_dir/refs/heads/bp3/node/$q"/* "$common_dir/refs/heads/bp3/exp/$q"/*; do
-    [ -f "$f" ] || continue
-    IFS= read -r tip < "$f" 2>/dev/null || true
-    stamp="${stamp}|${f##*/}=${tip}"
-  done
-  if [ -z "$stamp" ] && [ -f "$common_dir/packed-refs" ]; then
-    stamp="__PACKED__"
+  qf="$common_dir/bp3/cache/quest-${q}.stamp"
+  if [ -f "$qf" ]; then
+    IFS= read -r stamp < "$qf" 2>/dev/null || true
   fi
   printf '%s' "${stamp:-__NONE__}"
 }
@@ -708,6 +699,17 @@ else
   if [ -z "$target_kind" ] && [ -n "$active_quest" ]; then
     target_kind="quest"
     quest="$active_quest"
+  fi
+  if [ -z "$target_kind" ] && [ -n "$common_dir" ] && [ -f "$common_dir/bp3/cache/active-quest" ]; then
+    hint_q=""
+    IFS= read -r hint_q < "$common_dir/bp3/cache/active-quest" 2>/dev/null || true
+    if [ -n "$hint_q" ]; then
+      hint_st="$(quest_root_status "$hint_q")"
+      if [ "$hint_st" != "landed" ] && [ "$hint_st" != "canceled" ]; then
+        target_kind="quest"
+        quest="$hint_q"
+      fi
+    fi
   fi
 fi
 

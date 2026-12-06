@@ -137,7 +137,7 @@ mkdir -p "$QDESK/src/core"
 printf 'let x = 1\n' > "$QDESK/src/core/x.ml"
 git -C "$QDESK" add src/core/x.ml && git -C "$QDESK" commit -qm "q1 work"
 Q1_SHA=$(git -C "$QDESK" rev-parse HEAD)
-(cd "$QDESK" && BP3_ROOT="$QDESK" BP3_DESKS_DIR="$desks" "$bin" q q1 n n1 e handoff --commit "$Q1_SHA" --reason "done" >/dev/null)
+(cd "$QDESK" && BP3_ROOT="$QDESK" BP3_DESKS_DIR="$desks" BP3_DB="$work/bp3.sqlite" "$bin" q q1 n n1 e handoff --commit "$Q1_SHA" --reason "done" >/dev/null)
 
 # All nodes landed, not merged into map/demo yet -> ready_to_promote (holds q3!)
 bp3_cmd map r demo | jq -e '.ready_to_promote == ["q1"] and (.landed_in_map == []) and (.ready | index("q3") == null)' >/dev/null || fail "q1 ready_to_promote holds q3"
@@ -165,18 +165,11 @@ bp3_cmd map check demo | jq -e '.ok == true and any(.warnings[]; .code == "W_ICE
 # 10b. bp3 map r|read --fast: skips W_VERSION_AHEAD + Quest_map.check warnings while matching evaluate rollup; non-read verbs refuse E_USAGE
 bp3_cmd q c unrelated-v99 >/dev/null
 bp3_cmd q unrelated-v99 c n1 >/dev/null
-v99_br="bp3/node/unrelated-v99/n1"
-v99_path="docs/quests/unrelated-v99/nodes/n1/ledger.jsonl"
-v99_tip=$(git -C "$repo" rev-parse "$v99_br")
-v99_led=$(git -C "$repo" show "$v99_br:$v99_path")
-v99_idx=$(mktemp)
-GIT_INDEX_FILE="$v99_idx" git -C "$repo" read-tree "$v99_tip"
-v99_blob=$(printf '%s\n{"ts":"2026-01-01T00:00:00Z","edge":"note","from":"todo","to":"todo","cycle":1,"commit":null,"verdict":null,"reason":"v99 stamp","harness":"t","model":"t","bp3_version":"99.0.0"}\n' "$v99_led" | git -C "$repo" hash-object -w --stdin)
-GIT_INDEX_FILE="$v99_idx" git -C "$repo" update-index --add --cacheinfo "100644,$v99_blob,$v99_path"
-v99_tree=$(GIT_INDEX_FILE="$v99_idx" git -C "$repo" write-tree)
-v99_nt=$(git -C "$repo" commit-tree "$v99_tree" -p "$v99_tip" -m "stamp 99.0.0")
-git -C "$repo" update-ref "refs/heads/$v99_br" "$v99_nt" "$v99_tip"
-rm -f "$v99_idx"
+sqlite3 "$work/bp3.sqlite" "
+  INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+  SELECT repo_id,'unrelated-v99','n1',2,'2026-01-01T00:00:00Z','note','todo','todo',1,NULL,NULL,'v99 stamp','t','t','agent','99.0.0','',NULL,'{}'
+  FROM nodes WHERE quest='unrelated-v99' AND node='n1';
+"
 
 slow_json=$(bp3_cmd map r demo)
 echo "$slow_json" | jq -e '.ok == true and any(.warnings[]; (.code? // "") == "W_ICEBOX_PROMOTED") and any(.warnings[]; . == "W_VERSION_AHEAD")' >/dev/null || fail "default map r missing W_ICEBOX_PROMOTED or W_VERSION_AHEAD: $slow_json"
@@ -198,8 +191,7 @@ for bad_args in "r demo --fast --fast" "check demo --fast" "wave demo --fast" "d
   echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "bp3 map $bad_args code: $out"
 done
 
-git -C "$repo" update-ref -d "refs/heads/$v99_br"
-git -C "$repo" update-ref -d "refs/heads/bp3/quest/unrelated-v99"
+sqlite3 "$work/bp3.sqlite" "DELETE FROM ledger_events WHERE quest='unrelated-v99'; DELETE FROM nodes WHERE quest='unrelated-v99'; DELETE FROM quests WHERE slug='unrelated-v99';"
 git -C "$repo" checkout -- docs/icebox/2026-11-30-ice.json
 
 # 11. Read-only guarantee on main repo checkout
@@ -308,8 +300,8 @@ jq -e '.status == "proposed"' "$rrepo/docs/quests/w2/quest.json" >/dev/null || f
 jq -e '.status == "active"' "$rrepo/docs/maps/rel-demo/map.json" >/dev/null || fail "partial release flipped map.json status"
 [ -d "$RMDESK" ] || fail "partial release removed map desk"
 git -C "$rrepo" rev-parse --verify -q refs/heads/map/rel-demo >/dev/null || fail "partial release deleted map branch"
-git -C "$rrepo" show bp3/quest/w1a:docs/quests/w1a/ledger.jsonl | grep -q '"edge":"promote"' || fail "w1a missing ledger promote edge"
-git -C "$rrepo" show bp3/quest/w1b:docs/quests/w1b/ledger.jsonl | grep -q '"edge":"promote"' || fail "w1b missing ledger promote edge"
+[ "$(sqlite3 "$work/rel_bp3.sqlite" "SELECT COUNT(*) FROM ledger_events WHERE quest='w1a' AND node='' AND edge='promote';")" = "1" ] || fail "w1a missing ledger promote edge"
+[ "$(sqlite3 "$work/rel_bp3.sqlite" "SELECT COUNT(*) FROM ledger_events WHERE quest='w1b' AND node='' AND edge='promote';")" = "1" ] || fail "w1b missing ledger promote edge"
 
 # 16. Finish Wave 2 (w2 patch) + edit map.json on map/rel-demo -> full release flips w2 + map.json to landed, preserves map/rel-demo edit, tags v0.1.1, cleans desk & branch
 rbp3 q c w2 >/dev/null
@@ -332,7 +324,7 @@ out=$(BP3_DECIDER=human rbp3 release --map rel-demo --no-gh)
 echo "$out" | jq -e '.ok == true and .mode == "map" and .map == "rel-demo" and .partial == false and .bump == "patch" and .tag == "v0.1.1" and .map_status == "landed" and .promoted_quests == ["w2"] and .branch_deleted == true' >/dev/null || fail "full map release: $out"
 jq -e '.status == "landed"' "$rrepo/docs/quests/w2/quest.json" >/dev/null || fail "w2 quest.json not landed"
 jq -e '.status == "landed" and .tldr == "Updated on map branch."' "$rrepo/docs/maps/rel-demo/map.json" >/dev/null || fail "full release map.json not landed or lost branch edit"
-git -C "$rrepo" show bp3/quest/w2:docs/quests/w2/ledger.jsonl | grep -q '"edge":"promote"' || fail "w2 missing ledger promote edge"
+[ "$(sqlite3 "$work/rel_bp3.sqlite" "SELECT COUNT(*) FROM ledger_events WHERE quest='w2' AND node='' AND edge='promote';")" = "1" ] || fail "w2 missing ledger promote edge"
 [ ! -d "$RMDESK" ] || fail "full release did not remove map desk"
 if git -C "$rrepo" rev-parse --verify -q refs/heads/map/rel-demo >/dev/null; then
   fail "full release did not delete map/rel-demo branch"

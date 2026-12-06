@@ -74,12 +74,14 @@ let case_parse_flags_names_what_is_wrong_in_each_refusal _ =
       ([ "--outcome"; "bogus" ], "--outcome must be hit, missed, or inconclusive");
       ([ "--outcome"; "hit"; "--outcome"; "missed" ], "duplicate flag --outcome") ]
 
-let case_thresholds_of_json_reads_nested_or_flat_keys_and_keeps_defaults_otherwise _ =
-  let t s = Config.thresholds_of_json (Yojson.Safe.from_string s) in
+let case_thresholds_of_kv_reads_valid_keys_and_keeps_defaults_otherwise _ =
   let show (x : Config.thresholds) = Printf.sprintf "%d/%d" x.Config.setup_slow_s x.Config.depth_cap in
-  List.iter (fun (s, want) -> assert_equal ~msg:s ~printer:Fun.id want (show (t s)))
-    [ ({|{"thresholds": {"setup_slow_s": 60, "depth_cap": 5}}|}, "60/5"); ({|{"setup_slow_s": 30}|}, "30/3");
-      ({|{"thresholds": {"depth_cap": "deep"}}|}, "180/3"); ({|{}|}, "180/3") ]
+  List.iter (fun (pairs, want) -> assert_equal ~printer:Fun.id want (show (Config.thresholds_of_kv pairs)))
+    [ ([ ("setup_slow_s", "60"); ("depth_cap", "5") ], "60/5");
+      ([ ("setup_slow_s", "30") ], "30/3");
+      ([ ("depth_cap", "deep") ], "180/3");
+      ([ ("depth_cap", "0") ], "180/3");
+      ([], "180/3") ]
 
 let case_parse_flags_refuses_each_bad_form_with_E_USAGE _ =
   List.iter (fun args ->
@@ -157,7 +159,7 @@ let () =
        "case_parse_flags_stores_each_flag_in_its_own_field" >:: case_parse_flags_stores_each_flag_in_its_own_field;
        "case_parse_flags_refuses_a_second_copy_of_every_valued_flag" >:: case_parse_flags_refuses_a_second_copy_of_every_valued_flag;
        "case_parse_flags_names_what_is_wrong_in_each_refusal" >:: case_parse_flags_names_what_is_wrong_in_each_refusal;
-       "case_thresholds_of_json_reads_nested_or_flat_keys_and_keeps_defaults_otherwise" >:: case_thresholds_of_json_reads_nested_or_flat_keys_and_keeps_defaults_otherwise;
+       "case_thresholds_of_kv_reads_valid_keys_and_keeps_defaults_otherwise" >:: case_thresholds_of_kv_reads_valid_keys_and_keeps_defaults_otherwise;
        "case_parse_flags_refuses_each_bad_form_with_E_USAGE" >:: case_parse_flags_refuses_each_bad_form_with_E_USAGE;
        "case_parse_dep_list_trims_names_and_drops_blanks" >:: case_parse_dep_list_trims_names_and_drops_blanks;
        "char_parse_dep_list_keeps_each_duplicate_at_its_last_position" >:: char_parse_dep_list_keeps_each_duplicate_at_its_last_position;

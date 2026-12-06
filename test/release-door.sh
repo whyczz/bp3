@@ -16,6 +16,7 @@ qbin="$root/_build/default/src/quest/main.exe"
 
 export BP3_HARNESS=agy BP3_MODEL=test-model
 export BP3_DESKS_DIR="$work/desks"
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 unset BP3_DECIDER || true
 
 make_host_repo() { # dir

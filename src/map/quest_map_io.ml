@@ -18,7 +18,7 @@ let read_file_opt path =
       let ic = open_in_bin path in
       Fun.protect ~finally:(fun () -> close_in ic)
         (fun () -> Some (really_input_string ic (in_channel_length ic)))
-    with _ -> None
+    with Sys_error _ | End_of_file -> None
 
 let git_show_opt ref_spec path =
   let out, code = git_out [ "show"; ref_spec ^ ":" ^ path ] in
@@ -144,28 +144,26 @@ type ledger_summary = {
 let read_quest_ledger slug =
   match Store.fold_quest slug with
   | None -> None
-  | Some (_, qs, _, _, qtext) ->
+  | Some (qrow, qs, _, _, qtext) ->
       let nodes = Store.list_nodes slug in
       let node_states = List.map (fun n ->
-        match Store.ledger_read (Store.node_branch slug n)
-                (Store.node_ledger_path slug n)
-                (Store.legacy_node_ledger_paths slug n) with
-        | Some (_, text, _) ->
-            let (s, _, _) = Store.fold_ledger text in s
+        match Store.fold_node slug n with
+        | Some (_, s, _) -> s
         | None -> Store.fresh_state ()) nodes in
       let total = List.length node_states in
       let landed = List.length (List.filter (fun s -> s.Store.st = "landed" || s.st = "deleted") node_states) in
       let blocked = List.length (List.filter (fun s -> s.Store.st = "blocked") node_states) in
       let active = total - landed - blocked in
       let rollup =
-        if qs.Store.st = "deleted" then "deleted"
+        if qs.Store.st = "deleted" || qrow.Store_db.q_status = "canceled" then "deleted"
         else if node_states <> [] && List.for_all (fun s -> s.Store.st = "landed" || s.st = "deleted") node_states then "landed"
         else if List.exists (fun s -> s.Store.st = "blocked") node_states then "blocked"
         else "active" in
       let landed_commits =
         List.filter_map (fun s ->
           if s.Store.st = "landed" then s.Store.last_commit else None) node_states in
-      let promoted = Release_io.quest_promoted_info qtext <> None in
+      let promoted =
+        qrow.Store_db.q_status = "landed" || Release_io.quest_promoted_info qtext <> None in
       Some {
         ls_rollup = rollup;
         ls_counts = { nc_total = total; nc_landed = landed; nc_active = active; nc_blocked = blocked };

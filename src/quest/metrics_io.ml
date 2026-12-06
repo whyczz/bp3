@@ -1,24 +1,48 @@
-(* Metrics sink and scrape (metric-collectors sink.1, scrape.1): the
-   only writer of metrics.jsonl, a GENERATED file on each node's state
-   branch beside its ledger. One append is one commit per node
-   (quest.json R5). Scrape joins ledger grade spans to Claude Code
-   subagent transcripts; the pure parts live in Metrics and Claude_tx. *)
+(* Metrics sink and scrape (SQLite metrics table): reads/writes metric rows
+   in bp3.sqlite and joins ledger grade/author spans to Claude Code, pi,
+   and agy transcripts; the pure parts live in Metrics, Claude_tx, Pi_tx,
+   and Agy_tx. *)
 open Gitx
 
-let sink_path q node = Store.node_dir q node ^ "/" ^ Layout.metrics_file
+let node_text q node = Store.read_node_ledger_text q node
 
-let node_text q node =
-  match Store.ledger_read (Store.node_branch q node) (Store.node_ledger_path q node)
-          (Store.legacy_node_ledger_paths q node) with
-  | Some (_, text, _) -> text
-  | None -> ""
+let sample_of_row ~quest ~node (r : Store_db.metric_row) : Metrics.sample option =
+  match float_of_string_opt r.m_value_json with
+  | None -> None
+  | Some value ->
+      Some
+        {
+          Metrics.metric = r.m_metric;
+          quest;
+          node;
+          cycle = r.m_cycle;
+          run = r.m_run_id;
+          model = r.m_model;
+          value;
+          at = r.m_ts;
+          source = r.m_harness;
+        }
 
-let sink_text tip q node = match git_show tip (sink_path q node) with Some t -> t | None -> ""
+let row_of_sample (s : Metrics.sample) : Store_db.metric_row =
+  let unit =
+    match Metrics.find s.metric with
+    | Some r -> r.unit_
+    | None -> ""
+  in
+  {
+    Store_db.m_ts = s.at;
+    m_metric = s.metric;
+    m_value_json = Printf.sprintf "%.17g" s.value;
+    m_unit = unit;
+    m_cycle = s.cycle;
+    m_run_id = s.run;
+    m_harness = s.source;
+    m_model = s.model;
+  }
 
 let read_samples q node =
-  match ref_tip (Store.node_branch q node) with
-  | None -> []
-  | Some tip -> Metrics.of_text (sink_text tip q node)
+  Store.read_metrics q node
+  |> List.filter_map (sample_of_row ~quest:q ~node)
 
 (* Validate the whole batch first: one bad sample refuses all of it. *)
 let append q node batch =
@@ -27,17 +51,11 @@ let append q node batch =
       | Error (code, detail) ->
           err code (`Assoc [ ("node", json_str node); ("detail", json_str detail) ])
             ("Refused sample: " ^ detail) 1) batch;
-  let branch = Store.node_branch q node in
-  match ref_tip branch with
+  match Store.fold_node q node with
   | None -> not_found "node" node
-  | Some tip ->
-      let old = sink_text tip q node in
-      let fresh, skipped = Metrics.dedupe ~existing:(Metrics.of_text old) batch in
-      if fresh <> [] then
-        ignore (commit_files ~branch ~base_tip:tip ~expect_tip:tip
-                  ~files:[ (sink_path q node, old ^ Metrics.to_text fresh) ]
-                  ~msg:("bp3: metrics " ^ node));
-      (List.length fresh, skipped)
+  | Some _ ->
+      let rows = List.map row_of_sample batch in
+      Store.insert_metrics q node rows
 
 (* ---------- where Claude Code keeps transcripts ---------- *)
 
@@ -151,7 +169,7 @@ let agy_files ?min_mtime dir =
              let pick = if Sys.file_exists p1 then Some p1 else if Sys.file_exists p2 then Some p2 else None in
              match pick, min_mtime with
              | Some p, Some mt ->
-                 (try if (Unix.stat p).Unix.st_mtime >= mt -. 60. then Some (conv, p) else None with _ -> Some (conv, p))
+                 (try if (Unix.stat p).Unix.st_mtime >= mt -. 60. then Some (conv, p) else None with Unix.Unix_error _ -> Some (conv, p))
              | Some p, None -> Some (conv, p)
              | None, _ -> None)
 

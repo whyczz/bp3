@@ -26,6 +26,7 @@ write_quest_json() {
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/bp3-agy-statusline.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 
 # 1. --help exits 0
 out="$("$script" --help)"
@@ -239,18 +240,11 @@ fast_sha="$(git -C "$fast_repo" rev-parse HEAD)"
 # Plant an unrelated quest with a 99.0.0 bp3_version stamp (proves --fast skips repo-wide scan)
 (cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c old-99 >/dev/null)
 (cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q old-99 c node-o1 >/dev/null)
-o1_br="bp3/node/old-99/node-o1"
-o1_path="docs/quests/old-99/nodes/node-o1/ledger.jsonl"
-o1_tip="$(git -C "$fast_repo" rev-parse "$o1_br")"
-o1_led="$(git -C "$fast_repo" show "$o1_br:$o1_path")"
-o1_idx="$work/o1.idx"
-GIT_INDEX_FILE="$o1_idx" git -C "$fast_repo" read-tree "$o1_tip"
-o1_blob="$(printf '%s\n{"ts":"2026-01-01T00:00:00Z","edge":"note","from":"todo","to":"todo","cycle":1,"commit":null,"verdict":null,"reason":"stamp","harness":"t","model":"t","bp3_version":"99.0.0"}\n' "$o1_led" | git -C "$fast_repo" hash-object -w --stdin)"
-GIT_INDEX_FILE="$o1_idx" git -C "$fast_repo" update-index --add --cacheinfo "100644,$o1_blob,$o1_path"
-o1_tree="$(GIT_INDEX_FILE="$o1_idx" git -C "$fast_repo" write-tree)"
-o1_nt="$(git -C "$fast_repo" commit-tree "$o1_tree" -p "$o1_tip" -m "stamp 99.0.0")"
-git -C "$fast_repo" update-ref "refs/heads/$o1_br" "$o1_nt" "$o1_tip"
-rm -f "$o1_idx"
+sqlite3 "$BP3_DB" "
+  INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+  SELECT repo_id,'old-99','node-o1',2,'2026-01-01T00:00:00Z','note','todo','todo',1,NULL,NULL,'stamp','t','t','agent','99.0.0','',NULL,'{}'
+  FROM nodes WHERE quest='old-99' AND node='node-o1';
+"
 
 fast_common="$(cd "$fast_repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
 mkdir -p "$fast_common/bp3/session-to-statusline"
@@ -299,8 +293,8 @@ c_bp3_all="$(count_lines "$bp3_log" '.')"
 [ "$c_date" -eq 0 ] || fail "50-quest cold miss date count expected 0, got $c_date"
 [ "$c_jq" -le 4 ] || fail "50-quest cold miss jq count expected <=4, got $c_jq"
 [ "$c_jq_scan" -eq 1 ] || fail "50-quest cold miss jq quest.json scan expected 1, got $c_jq_scan"
-[ "$c_git_rev" -le 1 ] || fail "50-quest cold miss outer git rev-parse expected <=1, got $c_git_rev"
-[ "$c_git_all" -le 3 ] || fail "50-quest cold miss total git count expected <=3 (1 rev-parse + bp3 for-each-ref + cat-file), got $c_git_all"
+[ "$c_git_rev" -le 2 ] || fail "50-quest cold miss git rev-parse expected <=2 (1 outer + 1 bp3 --git-common-dir), got $c_git_rev"
+[ "$c_git_all" -le 2 ] || fail "50-quest cold miss total git count expected <=2 (zero for-each-ref/cat-file under SQLite), got $c_git_all"
 [ "$c_git_diff" -eq 0 ] || fail "50-quest cold miss git diff-tree expected 0, got $c_git_diff"
 [ "$c_git_show" -eq 0 ] || fail "50-quest cold miss git show expected 0, got $c_git_show"
 [ "$c_bp3" -eq 1 ] && [ "$c_bp3_all" -eq 1 ] || fail "50-quest cold miss expected 1 'q r fast-q --fast' call, got fast=$c_bp3 all=$c_bp3_all"
@@ -357,9 +351,9 @@ par_grep="$(count_lines "$tool_log" '^grep ')"
 [ "$par_grep" -eq 0 ] || fail "5 concurrent cold processes expected 0 grep calls, got $par_grep"
 checks=$((checks + 8))
 
-# 9. Zero-ms invalidation on bp3 q ref move even under a long TTL (60s)
-# Remove the planted 99.0.0 fixture ref first so E_VERSION_AHEAD allows advancing fast-q
-git -C "$fast_repo" update-ref -d "refs/heads/$o1_br"
+# 9. Zero-ms invalidation on bp3 q cache stamp move even under a long TTL (60s)
+# Remove the planted 99.0.0 fixture row first so E_VERSION_AHEAD allows advancing fast-q
+sqlite3 "$BP3_DB" "DELETE FROM ledger_events WHERE quest='old-99' AND bp3_version='99.0.0';"
 (cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q fast-q n node-2-second e grade --verdict ship --reason "shipped" >/dev/null)
 pay_p1="$(printf '{"session_id":"sess-p1","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":30.0}}' "$fast_repo")"
 out_after="$(printf '%s' "$pay_p1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" "$script")"

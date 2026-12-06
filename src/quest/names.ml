@@ -149,6 +149,7 @@ let e_lifecycle_missing = "E_LIFECYCLE_MISSING"
 let e_io = "E_IO"
 let e_ambiguous_map = "E_AMBIGUOUS_MAP"
 let e_map_incomplete = "E_MAP_INCOMPLETE"
+let e_db_error = "E_DB_ERROR"
 
 (* ---------- warning codes ---------- *)
 let w_no_repo_config = "W_NO_REPO_CONFIG"

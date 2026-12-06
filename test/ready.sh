@@ -18,18 +18,19 @@ git config user.email t@t.t; git config user.name t
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-commit_on_node() { # $1 quest $2 node $3 path $4 content -> new tip
-  local branch="refs/heads/bp3/node/$1/$2" tip blob tree new_tip idx="$work/idx-$1-$2"
-  tip=$(git rev-parse "$branch"); rm -f "$idx"
+commit_on_node() { # $1 quest $2 node $3 path $4 content -> new commit sha
+  local tip blob tree new_tip idx="$work/idx-$1-$2"
+  tip=$(git rev-parse HEAD); rm -f "$idx"
   blob=$(printf '%s' "$4" | git hash-object -w --stdin)
   GIT_INDEX_FILE="$idx" git read-tree "$tip"
   GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,$3"
   tree=$(GIT_INDEX_FILE="$idx" git write-tree)
   new_tip=$(printf 'work %s\n' "$2" | git commit-tree "$tree" -p "$tip")
-  git update-ref "$branch" "$new_tip" "$tip"; rm -f "$idx"
+  rm -f "$idx"
   printf '%s' "$new_tip"
 }
 land_node() { # $1 quest $2 node $3 path
@@ -37,7 +38,10 @@ land_node() { # $1 quest $2 node $3 path
   q "$1" u "$2" handoff --commit "$c" --reason work >/dev/null
   q "$1" u "$2" grade --verdict ship --reason ok >/dev/null
 }
-node_ledger() { git show "bp3/node/$1/$2:docs/quests/$1/nodes/$2/ledger.jsonl"; }
+node_ledger() {
+  sqlite3 -json "$BP3_DB" "SELECT ts, edge, from_st, to_st, cycle, commit_sha, verdict, reason, harness, model, decider, bp3_version, run_id, checkpoint, extra_json FROM ledger_events WHERE quest='$1' AND node='$2' ORDER BY id;" \
+    | jq -c '.[] | ((.extra_json | fromjson) + {ts, edge, from: .from_st, to: .to_st, cycle, commit: .commit_sha, verdict, reason, harness, model, decider, bp3_version})'
+}
 
 # --- diamond: deps declared, waves, ready, handoff gate ---
 q c sched >/dev/null
@@ -88,15 +92,13 @@ q anc-edge c del-dep >/dev/null
 q anc-edge c nocommit-dep >/dev/null
 q anc-edge c child --depends-on del-dep,nocommit-dep >/dev/null
 q anc-edge d del-dep --reason "dropped" >/dev/null
-# Plant a landed ledger with commit:null on nocommit-dep (e.g. future commit-less node)
-nc_tip=$(git rev-parse bp3/node/anc-edge/nocommit-dep); nc_idx="$work/idx-nc"; rm -f "$nc_idx"
-printf '{"ts":"2026-01-01T00:00:00Z","edge":"create","from":"","to":"todo","cycle":1,"commit":null,"verdict":null,"reason":"","harness":"t","model":"t","bp3_version":"0.2.0","node_type":"default"}\n{"ts":"2026-01-01T00:01:00Z","edge":"land","from":"approved","to":"landed","cycle":1,"commit":null,"verdict":null,"reason":"gate","harness":"t","model":"t","bp3_version":"0.2.0"}\n' > "$work/nc-ledger.jsonl"
-nc_blob=$(git hash-object -w "$work/nc-ledger.jsonl")
-GIT_INDEX_FILE="$nc_idx" git read-tree "$nc_tip"
-GIT_INDEX_FILE="$nc_idx" git update-index --add --cacheinfo "100644,$nc_blob,docs/quests/anc-edge/nodes/nocommit-dep/ledger.jsonl"
-nc_tree=$(GIT_INDEX_FILE="$nc_idx" git write-tree)
-nc_nt=$(git commit-tree "$nc_tree" -p "$nc_tip" -m "commitless landed fixture")
-git update-ref refs/heads/bp3/node/anc-edge/nocommit-dep "$nc_nt" "$nc_tip"; rm -f "$nc_idx"
+# Plant a landed ledger with commit:null on nocommit-dep (e.g. commit-less node)
+sqlite3 "$BP3_DB" "
+  UPDATE nodes SET state='landed', seq=2, last_commit=NULL WHERE quest='anc-edge' AND node='nocommit-dep';
+  INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+  SELECT repo_id,'anc-edge','nocommit-dep',2,'2026-01-01T00:01:00Z','land','approved','landed',1,NULL,NULL,'gate','t','t','agent','0.2.0','',NULL,'{}'
+  FROM nodes WHERE quest='anc-edge' AND node='nocommit-dep';
+"
 out=$(q anc-edge u child handoff --commit "$W" --reason "skips deleted and commitless")
 echo "$out" | jq -e '.ok == true and .state == "handed_off"' >/dev/null || fail "deleted/commitless deps should not trigger E_MISSING_ANCESTOR: $out"
 
@@ -112,30 +114,30 @@ echo "$out" | jq -e '.error.code == "E_DEPENDENCY"' >/dev/null || fail "starved 
 
 # --- timing derived from ledger timestamps, hand-checked ---
 q c timing >/dev/null; q timing c tm >/dev/null
-tip=$(git rev-parse bp3/node/timing/tm); idx="$work/idx-tm"; rm -f "$idx"
-cat > "$work/tm-ledger.jsonl" <<EOF
-{"ts":"2026-01-01T00:00:00Z","edge":"create","from":"","to":"todo","cycle":1,"commit":null,"verdict":null,"reason":"","harness":"t","model":"t","bp3_version":"0.2.0","node_type":"default"}
-{"ts":"2026-01-01T00:10:00Z","edge":"handoff","from":"todo","to":"handed_off","cycle":1,"commit":"$W","verdict":null,"reason":"work","harness":"t","model":"t","bp3_version":"0.2.0"}
-{"ts":"2026-01-01T00:20:00Z","edge":"grade","from":"handed_off","to":"handed_off","cycle":1,"commit":"$W","verdict":"ship","reason":"ok","harness":"t","model":"t","bp3_version":"0.2.0"}
-{"ts":"2026-01-01T00:30:00Z","edge":"verify","from":"handed_off","to":"approved","cycle":1,"commit":"$W","verdict":"pass","reason":"ok","harness":"t","model":"t","bp3_version":"0.2.0"}
-{"ts":"2026-01-01T00:51:00Z","edge":"land","from":"approved","to":"landed","cycle":1,"commit":"$W","verdict":null,"reason":"ship","harness":"t","model":"t","bp3_version":"0.2.0"}
-EOF
-blob=$(git hash-object -w "$work/tm-ledger.jsonl")
-GIT_INDEX_FILE="$idx" git read-tree "$tip"
-GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,docs/quests/timing/nodes/tm/ledger.jsonl"
-tree=$(GIT_INDEX_FILE="$idx" git write-tree)
-nt=$(git commit-tree "$tree" -p "$tip" -m "timing fixture")
-git update-ref refs/heads/bp3/node/timing/tm "$nt" "$tip"; rm -f "$idx"
+sqlite3 "$BP3_DB" "
+  DELETE FROM ledger_events WHERE quest='timing' AND node='tm';
+  UPDATE nodes SET state='landed', cycle=1, seq=5, last_commit='$W' WHERE quest='timing' AND node='tm';
+  INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+  SELECT repo_id,'timing','tm',1,'2026-01-01T00:00:00Z','create','','todo',1,NULL,NULL,'','t','t','agent','0.2.0','',NULL,'{\"node_type\":\"default\"}' FROM nodes WHERE quest='timing' AND node='tm';
+  INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+  SELECT repo_id,'timing','tm',2,'2026-01-01T00:10:00Z','handoff','todo','handed_off',1,'$W',NULL,'work','t','t','agent','0.2.0','',NULL,'{}' FROM nodes WHERE quest='timing' AND node='tm';
+  INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+  SELECT repo_id,'timing','tm',3,'2026-01-01T00:20:00Z','grade','handed_off','handed_off',1,'$W','ship','ok','t','t','agent','0.2.0','',NULL,'{}' FROM nodes WHERE quest='timing' AND node='tm';
+  INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+  SELECT repo_id,'timing','tm',4,'2026-01-01T00:30:00Z','verify','handed_off','approved',1,'$W','pass','ok','t','t','agent','0.2.0','',NULL,'{}' FROM nodes WHERE quest='timing' AND node='tm';
+  INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+  SELECT repo_id,'timing','tm',5,'2026-01-01T00:51:00Z','land','approved','landed',1,'$W',NULL,'ship','t','t','agent','0.2.0','',NULL,'{}' FROM nodes WHERE quest='timing' AND node='tm';
+"
 out=$(q timing r tm)
 echo "$out" | jq -e '.state == "landed" and .timing.wait_s == 600 and .timing.wall_s == 2460 and .timing.dwell_s == {"todo":600,"handed_off":1200,"approved":1260} and .timing.cycles == 1' >/dev/null || fail "timing math: $out"
 out2=$(q r timing)
 echo "$out2" | jq -e '(.nodes[] | select(.node == "tm") | .timing.wall_s == 2460)' >/dev/null || fail "rollup timing: $out2"
-before=$(git rev-parse bp3/node/timing/tm)
+before=$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events WHERE quest='timing' AND node='tm';")
 q timing r tm >/dev/null; q r timing >/dev/null
-[ "$(git rev-parse bp3/node/timing/tm)" = "$before" ] || fail "timing read wrote state"
+[ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events WHERE quest='timing' AND node='tm';")" = "$before" ] || fail "timing read wrote state"
 dirty=$(git status --porcelain | wc -l | tr -d ' ')
 [ "$dirty" = "0" ] || fail "timing read dirtied worktree: $dirty entries"
-echo "timing read clean: tip unchanged, worktree entries: $dirty"
+echo "timing read clean: events unchanged, worktree entries: $dirty"
 # No hand-edited state: reads derive timing from ledger timestamps
 # and setup from machine-local run configs; neither writes a tracked
 # ledger/state file. Counts are echoed so the check carries a
@@ -147,7 +149,7 @@ echo "tracked ledger/state files on fixture tip: $tracked_state"
 out=$(q r sched)
 echo "$out" | jq -e '.setup == [] and ((has("warnings") | not) or (.warnings | index("W_SETUP_SLOW") == null))' >/dev/null || fail "setup empty compat: $out"
 
-# --- serial land (land: manual): second land re-checks against the new tip ---
+# --- serial land (land: manual): explicit land edges transition approved -> landed with zero hidden refs ---
 printf 'goal_type: manual\nmax_cycles: 1\ngrade:\n  required: true\nland: manual\n' > plans/manual.yaml
 git add plans/manual.yaml; git commit -qm manual-plan
 q c serial --type manual >/dev/null; q serial c sl-a >/dev/null; q serial c sl-b >/dev/null
@@ -159,14 +161,11 @@ for e in sl-a sl-b; do
 done
 out=$(q serial u sl-a land --reason first)
 echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "first land: $out"
-tip1=$(git rev-parse bp3/quest/serial)
 out=$(q serial r sl-b)
 echo "$out" | jq -e '.state == "approved"' >/dev/null || fail "second still approved: $out"
 out=$(q serial u sl-b land --reason second)
 echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "second land: $out"
-git merge-base --is-ancestor "$tip1" bp3/quest/serial || fail "second land did not build on first tip"
-git merge-base --is-ancestor "$CB" bp3/quest/serial || fail "second reviewed commit not in quest tip"
-[ "$(git show bp3/quest/serial:sa.txt)" = "A" ] && [ "$(git show bp3/quest/serial:sb.txt)" = "B" ] || fail "serial merge lost files"
+[ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "serial land created hidden bp3/* refs"
 
 # --- help: dep verb and flags documented at their doors ---
 out=$(q sched dep -h) || fail "dep -h exit"

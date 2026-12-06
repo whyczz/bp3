@@ -26,6 +26,7 @@ git commit -qm base
 
 export BP3_HARNESS=agy BP3_MODEL=gemini-3-pro HOME="$work/home"
 export BP3_Q_BIN="$work/repo/g-bin"
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 bp() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 checks=0

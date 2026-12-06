@@ -325,9 +325,6 @@ let case_status_chapters_and_rewriter _ =
   assert_equal (Some "landed") (Quest_spec.extract_status_from_raw landed);
   assert_bool "extra_custom preserved" (has landed "\"extra_custom\"");
   assert_bool "chapters preserved" (has landed "\"alternatives_considered\"");
-  assert_bool "is_status_only_json_diff true" (Quest_spec.is_status_only_json_diff ~before:rich ~after:landed);
-  let edited_node = Str.global_replace (Str.regexp_string {|"intent": "do"|}) {|"intent": "mutated"|} landed in
-  assert_bool "is_status_only_json_diff false on node edit" (not (Quest_spec.is_status_only_json_diff ~before:rich ~after:edited_node));
   (* json_diff_violations refuses editing status or chapters *)
   let st _ = Some "todo" in
   assert_equal (Error ["docs/quests/2026-12-02-rich/quest.json"])
@@ -395,8 +392,7 @@ let law_rewrite_status_preserves_extra_keys =
            member "status" j = `String target_st
            && member "custom_num" j = `Int knum
            && member "custom_tag" j = `String kval
-           && Result.is_ok (Quest_spec.parse_string updated)
-           && (init_st = Some target_st || Quest_spec.is_status_only_json_diff ~before:raw ~after:updated))
+           && Result.is_ok (Quest_spec.parse_string updated))
 
 let case_chapters_nodes_depth2_node_chapters_and_strip_chapter_guard _ =
   let unified = {|{

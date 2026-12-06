@@ -26,6 +26,7 @@ git commit -qm base
 
 export BP3_HARNESS=agy BP3_MODEL=gemini-3-pro HOME="$work/home"
 export BP3_Q_BIN="$work/repo/g-bin"
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 bp() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 checks=0
@@ -208,17 +209,12 @@ echo slow1 >> a.txt && git add a.txt && git commit -qm "nslow c1"
 sha_ns=$(git rev-parse HEAD)
 bp q 2026-11-23-q3 n nslow e handoff --commit "$sha_ns" --reason "nslow" >/dev/null
 bp q 2026-11-23-q3 n nslow e grade --verdict ship --reason "clean" >/dev/null
-# Plant a 450s grade.wall_s sample on nslow's state branch so we test the threshold without sleeping 450s
-ns_br="bp3/node/2026-11-23-q3/nslow"
-ns_tip=$(git rev-parse "$ns_br")
-ns_idx=$(mktemp)
-GIT_INDEX_FILE="$ns_idx" git read-tree "$ns_tip"
-ns_blob=$(printf '{"metric":"grade.wall_s","quest":"2026-11-23-q3","node":"nslow","cycle":1,"run":"agy:c1","model":"gemini-3-pro","value":450.0,"at":"2026-11-25T10:07:30Z","source":"grade-transcripts"}\n' | git hash-object -w --stdin)
-GIT_INDEX_FILE="$ns_idx" git update-index --add --cacheinfo "100644,$ns_blob,docs/quests/2026-11-23-q3/nodes/nslow/metrics.jsonl"
-ns_tree=$(GIT_INDEX_FILE="$ns_idx" git write-tree)
-ns_new=$(git commit-tree "$ns_tree" -p "$ns_tip" -m "fixture: 450s grade.wall_s")
-git update-ref "refs/heads/$ns_br" "$ns_new" "$ns_tip"
-rm -f "$ns_idx"
+# Plant a 450s grade.wall_s sample on nslow in SQLite so we test the threshold without sleeping 450s
+sqlite3 "$BP3_DB" "
+  INSERT INTO metrics(repo_id,quest,node,ts,metric,value_json,unit,cycle,run_id,harness,model)
+  SELECT repo_id,'2026-11-23-q3','nslow','2026-11-25T10:07:30Z','grade.wall_s','450.0','s',1,'agy:c1','grade-transcripts','gemini-3-pro'
+  FROM nodes WHERE quest='2026-11-23-q3' AND node='nslow';
+"
 # Without backpack.json (default 300s): 450s grade wall fires cycle_outlier
 out_def=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslow")' <<< "$out_def" >/dev/null
@@ -246,6 +242,7 @@ bp q 2026-11-26-qgate c av-gate --kind human-gate >/dev/null
 BP3_DECIDER=human bp q 2026-11-26-qgate n av-gate e approve --reason "AV approved" >/dev/null
 printf '{"version":1,"quest":"2026-11-23-q1","status":"landed","title":"q1","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q1/quest.json
 printf '{"version":1,"quest":"2026-11-23-q2","status":"landed","title":"q2","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q2/quest.json
+sqlite3 "$BP3_DB" "UPDATE quests SET status='landed' WHERE slug IN ('2026-11-23-q1','2026-11-23-q2','2026-11-23-q3');"
 out_qgate=$(bp warden 2026-11-26-qgate --no-sessions)
 assert jq -e '.ok == true and (.findings | length) == 0 and (.planned_gates | length) == 1 and .planned_gates[0].node == "av-gate" and .planned_gates[0].reason == "AV approved"' <<< "$out_qgate" >/dev/null
 tbl_qgate=$(bp warden 2026-11-26-qgate --no-sessions --format table)
@@ -361,6 +358,7 @@ echo nm1 >> a.txt && git add a.txt && git commit -qm "qmulti nm"
 sha_nm=$(git rev-parse HEAD)
 bp q 2026-11-29-qmulti n nm e handoff --commit "$sha_nm" --reason "nm" >/dev/null
 bp q 2026-11-29-qmulti n nm e grade --verdict ship --reason "clean" >/dev/null
+sqlite3 "$BP3_DB" "UPDATE quests SET status='landed' WHERE slug='2026-11-29-qmulti';"
 now_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 now_epoch=$(date -u +%s)
 cap_agy="$work/cap-agy"
@@ -460,6 +458,7 @@ mkdir -p docs/quests/2026-12-02-jcancel
 printf '{"version":1,"quest":"2026-12-02-jcancel","status":"canceled","title":"JC","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-jc1","title":"JC1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}\n' > docs/quests/2026-12-02-jcancel/quest.json
 git add docs/quests/2026-12-02-jcancel/quest.json && git commit -qm "docs: frame canceled json quest"
 bp q c 2026-12-02-jcancel --file docs/quests/2026-12-02-jcancel/quest.json >/dev/null
+bp q d 2026-12-02-jcancel --reason "canceled" >/dev/null
 jcan_agy="$work/jcan-agy"
 mkdir -p "$jcan_agy/conv-jcan/.system_generated/logs"
 cat > "$jcan_agy/conv-jcan/.system_generated/logs/transcript.jsonl" <<EOF
@@ -470,11 +469,15 @@ printf '{"sid":"conv-jcan","harness":"agy","phase":"induct","ts":%s}\n' "$now_ep
 out_jcan=$(bp warden human-log 2026-12-02-jcancel --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$jcan_agy")
 assert jq -e '.ok == true and ([.interactions[].step] == [10])' <<< "$out_jcan" >/dev/null
 
-# Two active JSON-only quests trigger multi_active_quest with evidence_ref repo:docs/quests
-printf '{"version":1,"quest":"2026-12-02-jact1","status":"active","title":"JA1","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-12-02-jact1/quest.json
-printf '{"version":1,"quest":"2026-12-02-jact2","status":"active","title":"JA2","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-12-02-jact2/quest.json
+# Two active quests in SQLite trigger multi_active_quest with evidence_ref repo:docs/quests
+printf '{"version":1,"quest":"2026-12-02-jact1","status":"proposed","title":"JA1","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-12-02-jact1/quest.json
+printf '{"version":1,"quest":"2026-12-02-jact2","status":"proposed","title":"JA2","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-12-02-jact2/quest.json
+bp q c 2026-12-02-jact1 --type default >/dev/null
+bp q c 2026-12-02-jact2 --type default >/dev/null
 out_jma=$(bp warden 2026-12-02-jprop --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "multi_active_quest" and .evidence_ref == "repo:docs/quests")' <<< "$out_jma" >/dev/null
+bp q d 2026-12-02-jact1 --reason "done" >/dev/null
+bp q d 2026-12-02-jact2 --reason "done" >/dev/null
 rm -rf docs/quests/2026-12-02-jact1 docs/quests/2026-12-02-jact2
 
 # JSON-only quest with unlanded red_chair followup_node, surviving open_questions, grade --rule-ids,
@@ -514,7 +517,7 @@ printf '{"entries":[]}\n' > docs/quests/2026-12-02-jfollow/log.json
 printf '{"rule_ids":["constraints-signoff"],"findings":[{"rule_id":"cycle_outlier"}]}\n' > docs/quests/2026-12-02-jfollow/feedback.json
 git add docs/quests/2026-12-02-jfollow/log.json docs/quests/2026-12-02-jfollow/feedback.json && git commit -qm "docs: jfollow log and feedback"
 jq '.status = "landed"' docs/quests/2026-12-02-jfollow/quest.json > "$work/jf.tmp" && mv "$work/jf.tmp" docs/quests/2026-12-02-jfollow/quest.json
-git add docs/quests/2026-12-02-jfollow/quest.json && git commit -qm "docs: flip jfollow status to landed"
+git add docs/quests/2026-12-02-jfollow/quest.json && git commit -qm "chore(promote): jfollow"
 out_jf=$(bp warden 2026-12-02-jfollow --no-sessions)
 assert jq -e 'all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_jf" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "design_followup_unlanded") and any(.findings[]; .rule == "open_questions_survived")' <<< "$out_jf" >/dev/null
@@ -544,25 +547,21 @@ for nd in nstall nslowact; do
   bp q 2026-11-29-qact n "$nd" e handoff --commit "$sha_qa" --reason "$nd" >/dev/null
   bp q 2026-11-29-qact n "$nd" e grade --verdict ship --reason "clean" >/dev/null
 done
-plant_metrics() { # $1 node $2 jsonl content
-  local br="bp3/node/2026-11-29-qact/$1" tip idx blob tree next
-  tip=$(git rev-parse "$br"); idx=$(mktemp)
-  GIT_INDEX_FILE="$idx" git read-tree "$tip"
-  blob=$(printf '%s\n' "$2" | git hash-object -w --stdin)
-  GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,docs/quests/2026-11-29-qact/nodes/$1/metrics.jsonl"
-  tree=$(GIT_INDEX_FILE="$idx" git write-tree)
-  next=$(git commit-tree "$tree" -p "$tip" -m "fixture: metrics $1")
-  git update-ref "refs/heads/$br" "$next" "$tip"
-  rm -f "$idx"
+plant_metric() { # $1 node $2 metric $3 val $4 run $5 model $6 ts $7 source
+  sqlite3 "$BP3_DB" "
+    INSERT INTO metrics(repo_id,quest,node,ts,metric,value_json,unit,cycle,run_id,harness,model)
+    SELECT repo_id,'2026-11-29-qact','$1','$6','$2','$3','s',1,'$4','$7','$5'
+    FROM nodes WHERE quest='2026-11-29-qact' AND node='$1';
+  "
 }
-plant_metrics nstall '{"metric":"grade.wall_s","quest":"2026-11-29-qact","node":"nstall","cycle":1,"run":"agy:c1","model":"gemini-4-flash","value":1312.0,"at":"2026-11-29T10:00:00Z","source":"grade-transcripts"}
-{"metric":"grade.active_s","quest":"2026-11-29-qact","node":"nstall","cycle":1,"run":"agy:c1","model":"gemini-4-flash","value":95.0,"at":"2026-11-29T10:00:00Z","source":"grade-transcripts"}
-{"metric":"author.wall_s","quest":"2026-11-29-qact","node":"nstall","cycle":1,"run":"agy:a1","model":"gemini-4-pro","value":623.0,"at":"2026-11-29T09:50:00Z","source":"author-window"}
-{"metric":"author.active_s","quest":"2026-11-29-qact","node":"nstall","cycle":1,"run":"agy:a1","model":"gemini-4-pro","value":540.0,"at":"2026-11-29T09:50:00Z","source":"author-window"}'
-plant_metrics nslowact '{"metric":"grade.wall_s","quest":"2026-11-29-qact","node":"nslowact","cycle":1,"run":"agy:c2","model":"gemini-4-flash","value":450.0,"at":"2026-11-29T10:00:00Z","source":"grade-transcripts"}
-{"metric":"grade.active_s","quest":"2026-11-29-qact","node":"nslowact","cycle":1,"run":"agy:c2","model":"gemini-4-flash","value":420.0,"at":"2026-11-29T10:00:00Z","source":"grade-transcripts"}
-{"metric":"author.wall_s","quest":"2026-11-29-qact","node":"nslowact","cycle":1,"run":"agy:a2","model":"gemini-4-pro","value":500.0,"at":"2026-11-29T09:50:00Z","source":"author-window"}
-{"metric":"author.active_s","quest":"2026-11-29-qact","node":"nslowact","cycle":1,"run":"agy:a2","model":"gemini-4-pro","value":480.0,"at":"2026-11-29T09:50:00Z","source":"author-window"}'
+plant_metric nstall  grade.wall_s    1312.0 agy:c1 gemini-4-flash 2026-11-29T10:00:00Z grade-transcripts
+plant_metric nstall  grade.active_s    95.0 agy:c1 gemini-4-flash 2026-11-29T10:00:00Z grade-transcripts
+plant_metric nstall  author.wall_s    623.0 agy:a1 gemini-4-pro   2026-11-29T09:50:00Z author-window
+plant_metric nstall  author.active_s  540.0 agy:a1 gemini-4-pro   2026-11-29T09:50:00Z author-window
+plant_metric nslowact grade.wall_s    450.0 agy:c2 gemini-4-flash 2026-11-29T10:00:00Z grade-transcripts
+plant_metric nslowact grade.active_s  420.0 agy:c2 gemini-4-flash 2026-11-29T10:00:00Z grade-transcripts
+plant_metric nslowact author.wall_s   500.0 agy:a2 gemini-4-pro   2026-11-29T09:50:00Z author-window
+plant_metric nslowact author.active_s 480.0 agy:a2 gemini-4-pro   2026-11-29T09:50:00Z author-window
 out_qact=$(bp warden 2026-11-29-qact --no-sessions)
 assert jq -e 'all(.findings[]; .node != "nstall")' <<< "$out_qact" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslowact" and .observed == "420s grade active" and .threshold == "> 400s grade active")' <<< "$out_qact" >/dev/null

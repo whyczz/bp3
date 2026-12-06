@@ -649,32 +649,6 @@ let case_fold_reads_explore_target_max_iterations_iterate_count_and_outcome _ =
   assert_equal (Some "hit") s.Store.explore_outcome;
   assert_equal "landed" s.Store.st
 
-(* ---------- the longest-copy rule ---------- *)
-
-let case_pick_longest_keeps_the_copy_with_the_most_lines _ =
-  assert_equal ("a\nb\nc", "old/l") (Store.pick_longest "canon/l" [ ("canon/l", "a\nb"); ("old/l", "a\nb\nc") ])
-
-let case_pick_longest_breaks_a_tie_in_favor_of_the_earlier_canonical_copy _ =
-  assert_equal ("x\ny", "canon/l") (Store.pick_longest "canon/l" [ ("canon/l", "x\ny"); ("old/l", "a\nb") ])
-
-let case_pick_longest_reads_no_copy_as_empty_at_the_canonical_path _ =
-  assert_equal ("", "canon/l") (Store.pick_longest "canon/l" [])
-
-let char_pick_longest_counts_an_empty_copy_as_one_line _ =
-  assert_equal ("", "canon/l") (Store.pick_longest "canon/l" [ ("canon/l", ""); ("old/l", "one line") ])
-
-let law_pick_longest_returns_a_found_copy_no_shorter_than_any_other =
-  let lines t = List.length (String.split_on_char '\n' (String.trim t)) in
-  QCheck2.Test.make ~count:300 ~name:"law_pick_longest_returns_a_found_copy_no_shorter_than_any_other"
-    QCheck2.Gen.(list_size (int_range 1 5)
-                   (pair (map (Printf.sprintf "p%d") (int_range 0 9))
-                         (map (String.concat "\n") (list_size (int_range 0 6) (oneof_list [ "{}"; "x"; "" ])))))
-    (fun found ->
-      let (t, p) = Store.pick_longest "canon" found in
-      List.mem (p, t) found
-      && List.for_all (fun (_, t') -> lines t' <= lines t) found
-      && (let first_max = List.find (fun (_, t') -> lines t' = lines t) found in first_max = (p, t)))
-
 (* ---------- samples: real ledgers, one per era ---------- *)
 
 let case_fold_reads_the_exp_era_sample_with_submitted_edges_as_landed_in_cycle_1 _ =
@@ -1123,11 +1097,6 @@ let () =
        "case_fold_reads_node_kind_and_human_gate_yolo_approval" >:: case_fold_reads_node_kind_and_human_gate_yolo_approval;
        "case_doc_only_violations_enforces_docs_prefix_and_todo_node_md" >:: case_doc_only_violations_enforces_docs_prefix_and_todo_node_md;
        "case_fold_reads_explore_target_max_iterations_iterate_count_and_outcome" >:: case_fold_reads_explore_target_max_iterations_iterate_count_and_outcome;
-       "case_pick_longest_keeps_the_copy_with_the_most_lines" >:: case_pick_longest_keeps_the_copy_with_the_most_lines;
-       "case_pick_longest_breaks_a_tie_in_favor_of_the_earlier_canonical_copy" >:: case_pick_longest_breaks_a_tie_in_favor_of_the_earlier_canonical_copy;
-       "case_pick_longest_reads_no_copy_as_empty_at_the_canonical_path" >:: case_pick_longest_reads_no_copy_as_empty_at_the_canonical_path;
-       "char_pick_longest_counts_an_empty_copy_as_one_line" >:: char_pick_longest_counts_an_empty_copy_as_one_line;
-       QCheck_ounit.to_ounit2_test law_pick_longest_returns_a_found_copy_no_shorter_than_any_other;
        "case_fold_reads_the_exp_era_sample_with_submitted_edges_as_landed_in_cycle_1" >:: case_fold_reads_the_exp_era_sample_with_submitted_edges_as_landed_in_cycle_1;
        "case_fold_reads_the_graph_era_sample_as_landed_after_four_cycles" >:: case_fold_reads_the_graph_era_sample_as_landed_after_four_cycles;
        "case_fold_reads_the_quest_era_sample_as_landed_in_cycle_1" >:: case_fold_reads_the_quest_era_sample_as_landed_in_cycle_1;

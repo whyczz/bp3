@@ -15,8 +15,10 @@ echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
 export BP3_DESKS_DIR="$work/desks"
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 c() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 config "$@"; }
+db() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 db "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 store="$work/repo/.git/bp3"
 
@@ -59,9 +61,8 @@ out=$(c) || { chmod 700 "$work/repo/.git"; fail "read-only .git/ failed bp3 conf
 chmod 700 "$work/repo/.git"
 echo "$out" | jq -e '.ok == true' >/dev/null || fail "read-only .git/ verdict: $out"
 
-# --- optional config.json thresholds are honored without writing ---
-mkdir -p "$store"
-printf '{"thresholds":{"setup_slow_s":42,"depth_cap":3}}\n' > "$store/config.json"
+# --- kv_config thresholds are honored via bp3 db config without dirtying git ---
+db config set setup_slow_s 42 >/dev/null
 out=$(c)
 echo "$out" | jq -e '.thresholds.setup_slow_s == 42 and .thresholds.depth_cap == 3' >/dev/null \
   || fail "edited threshold not honored: $out"

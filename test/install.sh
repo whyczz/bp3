@@ -108,7 +108,8 @@ cp "$root/plans/default.yaml" "$work/other-repo/plans/default.yaml"
 echo hi > "$work/other-repo/README.md"
 git -C "$work/other-repo" add -A && git -C "$work/other-repo" commit -qm init
 (cd "$work/other-repo" && env -u BP3_ROOT "$root/bin/bp3" q c iso-stub-check >/dev/null) || fail "bin/bp3 from other git repo failed"
-git -C "$work/other-repo" rev-parse -q --verify refs/heads/bp3/quest/iso-stub-check >/dev/null 2>&1 || fail "bin/bp3 did not write quest ref to cwd repo"
-git -C "$root" rev-parse -q --verify refs/heads/bp3/quest/iso-stub-check >/dev/null 2>&1 && fail "bin/bp3 leaked quest ref into home repo"
+(cd "$work/other-repo" && env -u BP3_ROOT "$root/bin/bp3" q r iso-stub-check) | jq -e '.ok == true and .quest == "iso-stub-check"' >/dev/null || fail "bin/bp3 did not store quest for cwd repo"
+[ -z "$(git -C "$work/other-repo" for-each-ref refs/heads/bp3/)" ] || fail "bin/bp3 wrote hidden bp3/* refs in other-repo"
+if (cd "$root" && env -u BP3_ROOT "$root/bin/bp3" q r iso-stub-check >/dev/null 2>&1); then fail "bin/bp3 leaked quest into home repo"; fi
 
 echo "install tests: ok"

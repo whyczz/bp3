@@ -703,7 +703,7 @@ let atomic_write_line ~path ~line =
   | Db.Error _ | Sys_error _ | Unix.Unix_error _ -> ()
 
 let bump_statusline_stamp ~git_common_dir ~quest ~seq =
-  let stamp = Printf.sprintf "%s:%d:%s" quest seq (Db.now_ts ()) in
+  let stamp = Printf.sprintf "%s:%d:%.6f:%d" quest seq (Unix.gettimeofday ()) (Unix.getpid ()) in
   atomic_write_line ~path:(quest_stamp_path ~git_common_dir ~quest) ~line:stamp;
   atomic_write_line ~path:(latest_stamp_path ~git_common_dir) ~line:stamp
 

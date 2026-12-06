@@ -653,11 +653,8 @@ let path_within_root ~gate_root file_path =
 
 let quest_known_in_repo ~gate_root ~qdir quest =
   Sys.file_exists (Filename.concat qdir (quest ^ ".jsonl"))
-  || List.exists (fun r ->
-         Sys.file_exists (Filename.concat gate_root (Filename.concat r quest)))
-       (Layout.quests_root :: Layout.legacy_quests_roots)
-  || snd (run_capture [ "git"; "-C"; gate_root; "show-ref"; "--verify"; "--quiet";
-                        Layout.quest_ref_of Layout.quest_ref_kind quest ]) = 0
+  || Sys.file_exists (Filename.concat gate_root (Filename.concat Layout.quests_root quest))
+  || Store.fold_quest quest <> None
 
 let append_quest_session ~qdir ~quest ~sid ~harness ~phase ?(readonly = false) ~ts () =
   match sanitize_session_id sid with
@@ -693,9 +690,8 @@ let append_quest_session ~qdir ~quest ~sid ~harness ~phase ?(readonly = false) ~
         end
 
 let has_quests_dir gate_root =
-  List.exists (fun r ->
-    try Sys.is_directory (Filename.concat gate_root r) with Sys_error _ -> false)
-    (Layout.quests_root :: Layout.legacy_quests_roots)
+  try Sys.is_directory (Filename.concat gate_root Layout.quests_root)
+  with Sys_error _ -> false
 
 let has_maps_dir gate_root =
   try Sys.is_directory (Filename.concat gate_root Layout.maps_dir) with Sys_error _ -> false
@@ -1001,20 +997,10 @@ let touch b =
   b.last_seen_epoch <- Clock.time ()
 
 (* ---------- fact writer: appends one event line to the node
-   ledger on its branch. The only ledger door hooks may use. ---------- *)
+   ledger in bp3.sqlite. The only ledger door hooks may use. ---------- *)
 let append_event quest node line =
-  match ledger_read (node_branch quest node) (node_ledger_path quest node) (legacy_node_ledger_paths quest node) with
-  | None -> false
-  | Some (tip, text, lpath) ->
-      let new_text = (if String.trim text = "" then "" else
-        (if text.[String.length text - 1] = '\n' then text else text ^ "\n"))
-        ^ line ^ "\n" in
-      (try
-         ignore (commit_files ~branch:(node_branch quest node) ~base_tip:tip
-           ~expect_tip:tip ~files:[(lpath, new_text)]
-           ~msg:"bp3: hooks");
-         true
-       with Verdict _ | Sys_error _ | Unix.Unix_error _ | Failure _ -> false)
+  try Store.append_node_event_line quest node line
+  with Verdict _ | Db.Error _ | Sys_error _ | Unix.Unix_error _ | Failure _ -> false
 
 let emit bindings b kind fields dedupe_key =
   ignore bindings;
@@ -1060,9 +1046,8 @@ let is_bp3_repo gate_root =
   gate_root <> "" && (
     Sys.file_exists (Filename.concat gate_root Layout.manifest_file)
     || (Sys.file_exists (Filename.concat gate_root "bin/bp3")
-        && List.exists (fun r ->
-             try Sys.is_directory (Filename.concat gate_root r) with Sys_error _ -> false)
-           (Layout.quests_root :: Layout.legacy_quests_roots)))
+        && (try Sys.is_directory (Filename.concat gate_root Layout.quests_root)
+            with Sys_error _ -> false)))
 
 let is_host_git_repo gate_root =
   let inside, c1 = run_capture [ "git"; "-C"; gate_root; "rev-parse"; "--is-inside-work-tree" ] in

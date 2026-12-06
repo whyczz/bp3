@@ -15,11 +15,16 @@ echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
 export BP3_DESKS_DIR="$work/desks"
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 BP3_VER=$(sed -n 's/.*bp3_version = "\(.*\)".*/\1/p' "$root/src/quest/gitx.ml" | head -1)
 IFS=. read -r _bp3_maj _bp3_min _bp3_pat <<< "$BP3_VER"
 NEXT_MINOR="${_bp3_maj}.$((_bp3_min + 1)).0"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 quest_alias() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
+node_ledger_for() { # $1 quest $2 node
+  sqlite3 -json "$BP3_DB" "SELECT ts, edge, from_st, to_st, cycle, commit_sha, verdict, reason, harness, model, decider, bp3_version, run_id, checkpoint, extra_json FROM ledger_events WHERE quest='$1' AND node='$2' ORDER BY id;" \
+    | jq -c '.[] | ((.extra_json | fromjson) + {ts, edge, from: .from_st, to: .to_st, cycle, commit: .commit_sha, verdict, reason, harness, model, decider, bp3_version} + (if .run_id != "" then {run_id} else {} end) + (if .checkpoint != null then {checkpoint} else {} end))'
+}
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -61,26 +66,26 @@ rc=0; out=$(BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness supervisor demo 2>&1)
 echo "$out" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "retired bp3 harness supervisor code: $out"
 
 # --- strict argv: dup flag, unknown flag, stray positional -> usage before write ---
-before=$(git show bp3/node/demo/parser-fix:docs/quests/demo/nodes/parser-fix/ledger.jsonl | wc -l)
+before=$(node_ledger_for demo parser-fix | wc -l)
 if out=$(q demo u parser-fix handoff --commit abc --reason x --reason y 2>&1); then fail "dup flag accepted"; fi
 echo "$out" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "dup flag code: $out"
 if out=$(q demo u parser-fix handoff --commit abc --reason x --bogus y 2>&1); then fail "unknown flag accepted"; fi
 echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "unknown flag code: $out"
 if out=$(q demo u parser-fix handoff extra --commit abc --reason x 2>&1); then fail "stray positional accepted"; fi
 echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "stray code: $out"
-after=$(git show bp3/node/demo/parser-fix:docs/quests/demo/nodes/parser-fix/ledger.jsonl | wc -l)
+after=$(node_ledger_for demo parser-fix | wc -l)
 [ "$before" = "$after" ] || fail "strict argv wrote to ledger"
 
 # --- refusal: land from todo, ledger unchanged ---
 if out=$(q demo u parser-fix land --reason "too early" 2>&1); then fail "land from todo accepted"; fi
 echo "$out" | jq -e '.ok == false and .error.code == "E_ILLEGAL_EDGE" and .error.facts.state == "todo" and .error.facts.edge == "land" and (.error.facts.legal_edges | index("handoff") != null) and (.error.guidance | length > 0)' >/dev/null || fail "illegal edge facts: $out"
-after=$(git show bp3/node/demo/parser-fix:docs/quests/demo/nodes/parser-fix/ledger.jsonl | wc -l)
+after=$(node_ledger_for demo parser-fix | wc -l)
 [ "$before" = "$after" ] || fail "refusal ledgered"
 
 # --- identity: unset -> unknown + warning; invalid -> fail fast ---
 out=$(env -u BP3_HARNESS -u BP3_MODEL BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q demo c id-node)
 echo "$out" | jq -e '.ok == true and (.warnings | index("W_IDENTITY_UNKNOWN") != null)' >/dev/null || fail "identity warning: $out"
-git show bp3/node/demo/id-node:docs/quests/demo/nodes/id-node/ledger.jsonl | tail -1 | jq -e --arg v "$BP3_VER" '.harness == "unknown" and .model == "unknown" and .bp3_version == $v' >/dev/null || fail "identity ledger unknown"
+node_ledger_for demo id-node | tail -1 | jq -e --arg v "$BP3_VER" '.harness == "unknown" and .model == "unknown" and .bp3_version == $v' >/dev/null || fail "identity ledger unknown"
 if out=$(BP3_HARNESS=bogus BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q demo r parser-fix 2>&1); then fail "invalid harness accepted"; fi
 echo "$out" | jq -e '.error.code == "E_IDENTITY"' >/dev/null || fail "identity code: $out"
 for h in agy claude pi; do
@@ -92,17 +97,17 @@ out=$(BP3_RUN_ID=run-42 BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q c runq)
 echo "$out" | jq -e '.ok == true and .run_id == "run-42"' >/dev/null || fail "run-id quest verdict: $out"
 out=$(BP3_RUN_ID=run-42 BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q runq c rid-node)
 echo "$out" | jq -e '.ok == true and .run_id == "run-42"' >/dev/null || fail "run-id node verdict: $out"
-git show bp3/node/runq/rid-node:docs/quests/runq/nodes/rid-node/ledger.jsonl | tail -1 | jq -e '.run_id == "run-42" and .harness == "muse-code"' >/dev/null || fail "run-id ledger set"
+node_ledger_for runq rid-node | tail -1 | jq -e '.run_id == "run-42" and .harness == "muse-code"' >/dev/null || fail "run-id ledger set"
 out=$(BP3_RUN_ID=run-42 BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q runq r rid-node)
 echo "$out" | jq -e '.ok == true and .run_id == "run-42"' >/dev/null || fail "run-id read verdict: $out"
 out=$(env -u BP3_RUN_ID BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q runq c rid-unset)
 echo "$out" | jq -e '.ok == true and (has("run_id") | not)' >/dev/null || fail "run-id unset verdict: $out"
-git show bp3/node/runq/rid-unset:docs/quests/runq/nodes/rid-unset/ledger.jsonl | tail -1 | jq -e 'has("run_id") | not' >/dev/null || fail "run-id ledger unset"
+node_ledger_for runq rid-unset | tail -1 | jq -e 'has("run_id") | not' >/dev/null || fail "run-id ledger unset"
 out=$(env -u BP3_RUN_ID BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q runq r rid-unset)
 echo "$out" | jq -e '.ok == true and (has("run_id") | not)' >/dev/null || fail "run-id unset read verdict: $out"
 out=$(env -u BP3_HARNESS -u BP3_MODEL -u BP3_RUN_ID BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q runq c rid-unknown)
 echo "$out" | jq -e '.ok == true and (has("run_id") | not) and (.warnings | index("W_IDENTITY_UNKNOWN") != null)' >/dev/null || fail "run-id unset identity warning: $out"
-git show bp3/node/runq/rid-unknown:docs/quests/runq/nodes/rid-unknown/ledger.jsonl | tail -1 | jq -e '(has("run_id") | not) and .harness == "unknown"' >/dev/null || fail "run-id unset unknown ledger"
+node_ledger_for runq rid-unknown | tail -1 | jq -e '(has("run_id") | not) and .harness == "unknown"' >/dev/null || fail "run-id unset unknown ledger"
 
 # --- happy path handoff/grade auto-land (default land: auto) + retired verify refusal ---
 echo work > b.txt; git add b.txt; git commit -qm work
@@ -136,49 +141,49 @@ out=$(q direct-demo c dn1)
 out=$(q direct-demo u dn1 handoff --commit "$B" --reason "direct ship")
 echo "$out" | jq -e '.ok == true and .state == "landed" and .fin == "node_fin"' >/dev/null || fail "direct handoff auto-lands: $out"
 
-# --- mig.1 compat: frozen pre-rename ledger folds to new words, file untouched ---
+# --- mig.1 compat: frozen pre-rename ledger rows fold to new words, untouched on read ---
 out=$(q demo c compat-node)
 echo "$out" | jq -e '.state == "todo"' >/dev/null || fail "compat create: $out"
-append_ledger_line() { # $1 node $2 json-line
-  local br="bp3/node/demo/$1" path="docs/quests/demo/nodes/$1/ledger.jsonl" tip idx led blob tree nt
-  tip=$(git rev-parse "$br")
-  led=$(git show "$br:$path")
-  idx=$(mktemp)
-  GIT_INDEX_FILE="$idx" git read-tree "$tip"
-  blob=$(printf '%s\n%s\n' "$led" "$2" | git hash-object -w --stdin)
-  GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,$path"
-  tree=$(GIT_INDEX_FILE="$idx" git write-tree)
-  nt=$(git commit-tree "$tree" -p "$tip" -m "compat fixture $1")
-  git update-ref "refs/heads/$br" "$nt" "$tip"
-  rm -f "$idx"
+append_ledger_row() { # $1 node $2 ts $3 edge $4 from $5 to $6 commit $7 verdict
+  local next_seq
+  next_seq=$(sqlite3 "$BP3_DB" "SELECT COALESCE(MAX(seq),0)+1 FROM ledger_events WHERE quest='demo' AND node='$1';")
+  local csql="NULL" vsql="NULL"
+  [ -n "$6" ] && csql="'$6'"
+  [ -n "$7" ] && vsql="'$7'"
+  sqlite3 "$BP3_DB" "
+    INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+    SELECT repo_id,'demo','$1',$next_seq,'$2','$3','$4','$5',1,$csql,$vsql,'frozen','t','t','agent','0.2.0','',NULL,'{}'
+    FROM nodes WHERE quest='demo' AND node='$1';
+    UPDATE nodes SET seq=$next_seq WHERE quest='demo' AND node='$1';
+  "
 }
-compat_tip_before=$(git rev-parse bp3/node/demo/compat-node)
-append_ledger_line compat-node "{\"ts\":\"2026-01-01T00:00:00Z\",\"edge\":\"submit\",\"from\":\"todo\",\"to\":\"submitted\",\"cycle\":1,\"commit\":\"$B\",\"verdict\":null,\"reason\":\"frozen\",\"harness\":\"t\",\"model\":\"t\",\"bp3_version\":\"0.2.0\"}"
+compat_cnt_before=$(node_ledger_for demo compat-node | wc -l)
+append_ledger_row compat-node "2026-01-01T00:00:00Z" "submit" "todo" "submitted" "$B" ""
 out=$(q demo r compat-node)
 echo "$out" | jq -e --arg c "$B" '.state == "handed_off" and .cycle == 1 and .commit == $c and (.legal_edges | index("grade") != null) and (.legal_edges | index("verify") == null)' >/dev/null || fail "compat old submit folds handed_off: $out"
-append_ledger_line compat-node "{\"ts\":\"2026-01-01T00:01:00Z\",\"edge\":\"review\",\"from\":\"submitted\",\"to\":\"submitted\",\"cycle\":1,\"commit\":\"$B\",\"verdict\":\"ship\",\"reason\":\"frozen\",\"harness\":\"t\",\"model\":\"t\",\"bp3_version\":\"0.2.0\"}"
-append_ledger_line compat-node "{\"ts\":\"2026-01-01T00:02:00Z\",\"edge\":\"check\",\"from\":\"submitted\",\"to\":\"approved\",\"cycle\":1,\"commit\":\"$B\",\"verdict\":\"pass\",\"reason\":\"frozen\",\"harness\":\"t\",\"model\":\"t\",\"bp3_version\":\"0.2.0\"}"
+append_ledger_row compat-node "2026-01-01T00:01:00Z" "review" "submitted" "submitted" "$B" "ship"
+append_ledger_row compat-node "2026-01-01T00:02:00Z" "check" "submitted" "approved" "$B" "pass"
 out=$(q demo r compat-node)
 echo "$out" | jq -e '.state == "approved" and .cycle == 1' >/dev/null || fail "compat old grade/verify fold approved: $out"
-# reads never rewrite the frozen file
+# reads never rewrite the frozen ledger
 q demo r compat-node >/dev/null
-[ "$(git rev-parse bp3/node/demo/compat-node)" != "$compat_tip_before" ] || fail "compat fixture did not land"
-compat_tip_read=$(git rev-parse bp3/node/demo/compat-node)
+compat_cnt_read=$(node_ledger_for demo compat-node | wc -l)
+[ "$compat_cnt_read" -gt "$compat_cnt_before" ] || fail "compat fixture did not land"
 q r demo >/dev/null
-[ "$(git rev-parse bp3/node/demo/compat-node)" = "$compat_tip_read" ] || fail "read rewrote frozen ledger"
+[ "$(node_ledger_for demo compat-node | wc -l)" = "$compat_cnt_read" ] || fail "read rewrote frozen ledger"
 # old verbs refuse as unknown edges, ledger unchanged
 for old in submit review check; do
   if out=$(q demo u compat-node "$old" --commit "$B" --verdict ship --reason "old words" 2>&1); then fail "old edge $old accepted"; fi
   echo "$out" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "old edge $old code: $out"
 done
-[ "$(git rev-parse bp3/node/demo/compat-node)" = "$compat_tip_read" ] || fail "old edge refusal ledgered"
+[ "$(node_ledger_for demo compat-node | wc -l)" = "$compat_cnt_read" ] || fail "old edge refusal ledgered"
 # mixed vocab in one ledger (this quest's own shape): new handoff, old verdicts
 out=$(q demo c mixed-node)
 echo "$out" | jq -e '.state == "todo"' >/dev/null || fail "mixed create: $out"
 out=$(q demo u mixed-node handoff --commit "$B" --reason "new words")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "mixed handoff: $out"
-append_ledger_line mixed-node "{\"ts\":\"2026-01-01T00:03:00Z\",\"edge\":\"review\",\"from\":\"submitted\",\"to\":\"submitted\",\"cycle\":1,\"commit\":\"$B\",\"verdict\":\"ship\",\"reason\":\"frozen\",\"harness\":\"t\",\"model\":\"t\",\"bp3_version\":\"0.2.0\"}"
-append_ledger_line mixed-node "{\"ts\":\"2026-01-01T00:04:00Z\",\"edge\":\"check\",\"from\":\"submitted\",\"to\":\"approved\",\"cycle\":1,\"commit\":\"$B\",\"verdict\":\"pass\",\"reason\":\"frozen\",\"harness\":\"t\",\"model\":\"t\",\"bp3_version\":\"0.2.0\"}"
+append_ledger_row mixed-node "2026-01-01T00:03:00Z" "review" "submitted" "submitted" "$B" "ship"
+append_ledger_row mixed-node "2026-01-01T00:04:00Z" "check" "submitted" "approved" "$B" "pass"
 out=$(q demo r mixed-node)
 echo "$out" | jq -e '.state == "approved" and .cycle == 1' >/dev/null || fail "mixed vocab folds approved: $out"
 
@@ -211,7 +216,7 @@ out=$(q demo u pure-node handoff --commit "$B" --reason "work")
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "pure handoff: $out"
 out=$(q demo u pure-node grade --verdict ship --verify-verdict pass --commit "$B" --reason "grade ship; verify pass")
 echo "$out" | jq -e '.ok == true and .state == "landed" and .fin == "node_fin" and .cycle == 1' >/dev/null || fail "combined cast auto-lands: $out"
-git show bp3/node/demo/pure-node:docs/quests/demo/nodes/pure-node/ledger.jsonl | jq -se '([.[] | select(.edge == "grade")] | length == 1) and ([.[] | select(.edge == "grade")][0] | .verify_verdict == "pass" and .to == "landed")' >/dev/null || fail "combined cast is one ledger line"
+node_ledger_for demo pure-node | jq -se '([.[] | select(.edge == "grade")] | length == 1) and ([.[] | select(.edge == "grade")][0] | .verify_verdict == "pass" and .to == "landed")' >/dev/null || fail "combined cast is one ledger line"
 # --verify-verdict fail still overrides ship to needs_fix path (never accidentally lands)
 out=$(q demo c vf-fail-node)
 out=$(q demo u vf-fail-node handoff --commit "$B" --reason "work")
@@ -221,7 +226,7 @@ out=$(q demo c mech-node)
 out=$(q demo u mech-node handoff --commit "$B" --reason "work")
 out=$(q demo u mech-node grade --verdict needs_fix --mechanical --reason "skills/induct/SKILL.md:12 stale term")
 echo "$out" | jq -e '.ok == true and .state == "todo" and .cycle == 2' >/dev/null || fail "mechanical needs_fix returns todo at cap, never blocked: $out"
-git show bp3/node/demo/mech-node:docs/quests/demo/nodes/mech-node/ledger.jsonl | tail -1 | jq -e '.to == "todo" and .fix_class == "mechanical"' >/dev/null || fail "mechanical ledger line"
+node_ledger_for demo mech-node | tail -1 | jq -e '.to == "todo" and .fix_class == "mechanical"' >/dev/null || fail "mechanical ledger line"
 out=$(q r demo)
 echo "$out" | jq -e '(.inbox | map(select(.node == "mech-node")) | length == 0)' >/dev/null || fail "mechanical writes no blocked line: $out"
 out=$(q demo u mech-node handoff --commit "$B" --reason "work again")
@@ -281,25 +286,19 @@ echo "$out" | jq -e '.ok == true and .state == "deleted"' >/dev/null || fail "no
 # --- scenario helpers ---
 qa() { env BP3_MODEL=executor-a BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 qb() { env BP3_MODEL=executor-b BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
-node_ledger() { git show "bp3/node/demo/$1:docs/quests/demo/nodes/$1/ledger.jsonl"; }
+node_ledger() { node_ledger_for demo "$1"; }
 commit_on_node() {
   local node_name="$1"
   local file_path="$2"
   local content="$3"
-  local branch="refs/heads/bp3/node/demo/$node_name"
-  local tip
-  local blob
-  local tree
-  local new_tip
-  local idx="$work/idx-$node_name"
-  tip=$(git rev-parse "$branch")
+  local tip blob tree new_tip idx="$work/idx-$node_name"
+  tip=$(git rev-parse HEAD)
   rm -f "$idx"
   blob=$(printf '%s' "$content" | git hash-object -w --stdin)
   GIT_INDEX_FILE="$idx" git read-tree "$tip"
   GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,$file_path"
   tree=$(GIT_INDEX_FILE="$idx" git write-tree)
   new_tip=$(printf 'work %s\n' "$node_name" | git commit-tree "$tree" -p "$tip")
-  git update-ref "$branch" "$new_tip" "$tip"
   rm -f "$idx"
   printf '%s' "$new_tip"
 }
@@ -374,7 +373,7 @@ echo "$out" | jq -e '.ok == true and .state == "todo" and .cycle == 2' >/dev/nul
 out=$(q r demo)
 echo "$out" | jq -e '[.inbox[] | select(.node == "parser-fix2")] | length == 0' >/dev/null || fail "resumed node still in inbox: $out"
 
-# --- two nodes auto-land into one quest branch: clean merge keeps verdicts ---
+# --- two nodes auto-land in SQLite with zero hidden bp3/* git refs ---
 out=$(q demo c land-a)
 echo "$out" | jq -e '.state == "todo"' >/dev/null || fail "land-a create: $out"
 out=$(q demo c land-b)
@@ -388,38 +387,11 @@ echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "land-b handoff:
 out=$(q demo u land-a grade --verdict ship --reason "ok")
 echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "land-a auto-land: $out"
 out=$(q demo u land-b grade --verdict ship --reason "ok")
-echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "land-b clean merge auto-land: $out"
-[ "$(git show bp3/quest/demo:fa.txt)" = "A-content" ] || fail "clean merge lost fa.txt"
-[ "$(git show bp3/quest/demo:fb.txt)" = "B-content" ] || fail "clean merge lost fb.txt"
-git merge-base --is-ancestor "$LAND_A" bp3/quest/demo || fail "land-a reviewed commit not ancestor of quest tip"
-git merge-base --is-ancestor "$LAND_B" bp3/quest/demo || fail "land-b reviewed commit not ancestor of quest tip"
+echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "land-b auto-land: $out"
+[ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "auto-land created hidden bp3/* refs"
 out=$(q demo r land-b)
 echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "land-b verdicts kept: $out"
 [ "$(node_ledger land-b | grep -c '"to":"landed"')" = "1" ] || fail "land-b landed verdict lost"
-
-# --- two nodes auto-land: conflict demotes only the conflicting node ---
-out=$(q demo c land-c)
-echo "$out" | jq -e '.state == "todo"' >/dev/null || fail "land-c create: $out"
-out=$(q demo c land-d)
-echo "$out" | jq -e '.state == "todo"' >/dev/null || fail "land-d create: $out"
-LAND_C=$(commit_on_node land-c shared.txt "C-side")
-LAND_D=$(commit_on_node land-d shared.txt "D-side")
-out=$(q demo u land-c handoff --commit "$LAND_C" --reason "work")
-echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "land-c handoff: $out"
-out=$(q demo u land-d handoff --commit "$LAND_D" --reason "work")
-echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "land-d handoff: $out"
-out=$(q demo u land-c grade --verdict ship --reason "ok")
-echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "land-c auto-land: $out"
-cycle_before=$(q demo r land-d | jq -r '.cycle')
-out=$(q demo u land-d grade --verdict ship --reason "ok")
-echo "$out" | jq -e --argjson cyc "$cycle_before" '.ok == true and .state == "todo" and .cycle == $cyc and .facts.land_conflict == true' >/dev/null || fail "land-d conflict demotion: $out"
-out=$(q demo r land-d)
-echo "$out" | jq -e --argjson cyc "$cycle_before" '.state == "todo" and .cycle == $cyc' >/dev/null || fail "land-d cycle changed: $out"
-out=$(q demo r land-c)
-echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "land-c demoted by other conflict: $out"
-out=$(q demo r land-a)
-echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "land-a demoted by other conflict: $out"
-[ "$(git show bp3/quest/demo:shared.txt)" = "C-side" ] || fail "conflict overwrote quest work file"
 
 # --- dirty-tree handoff refused; block checkpoint is a real commit ---
 out=$(q demo c dirty-node)
@@ -457,12 +429,12 @@ out=$(q demo r dirty-node)
 echo "$out" | jq -e '.state == "blocked"' >/dev/null || fail "refused delete changed state: $out"
 out=$(BP3_DECIDER=human q demo d dirty-node --reason "gone")
 echo "$out" | jq -e '.ok == true and .state == "deleted"' >/dev/null || fail "delete blocked human: $out"
-git rev-parse --verify -q refs/heads/bp3/node/demo/dirty-node >/dev/null || fail "delete removed node branch ref"
+[ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "delete created hidden bp3/* refs"
 out=$(q demo r dirty-node)
 echo "$out" | jq -e '.state == "deleted" and (.legal_edges | length == 0)' >/dev/null || fail "tombstone read: $out"
 node_ledger dirty-node | tail -1 | jq -e '.edge == "delete" and .to == "deleted"' >/dev/null || fail "tombstone ledger line"
 
-# --- fresh-clone reconstruction from branch tips alone ---
+# --- worktree reconstruction from SQLite alone (zero hidden bp3/* refs) ---
 out=$(q demo c clone-blocked)
 echo "$out" | jq -e '.state == "todo"' >/dev/null || fail "clone-blocked create: $out"
 echo cb-work > cb.txt; git add cb.txt; git commit -qm cb-work
@@ -472,25 +444,22 @@ echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "clone-blocked h
 out=$(q demo u clone-blocked grade --verdict needs_fix --reason "clone blocked reason")
 echo "$out" | jq -e '.state == "blocked" and .human_action_required == true' >/dev/null || fail "clone-blocked blocks: $out"
 before_clone=$(q r demo | jq -S -c '{quest, state, rollup, nodes: (.nodes | sort_by(.node) | map({node, state, cycle, commit})), inbox: (.inbox | sort_by(.node))}')
-git clone -q "$work/repo" "$work/clone"
-cd "$work/clone"
-git config user.email t@t.t; git config user.name t
-git fetch -q origin '+refs/heads/bp3/*:refs/heads/bp3/*'
-test ! -f docs/quests/demo/nodes/clone-blocked/state.yaml || fail "clone worktree carries state.yaml; branch-tip proof unclear"
-git ls-tree -r --name-only refs/heads/bp3/node/demo/clone-blocked | grep -qx 'docs/quests/demo/nodes/clone-blocked/ledger.jsonl' || fail "node ref missing ledger.jsonl"
-if git ls-tree -r --name-only refs/heads/bp3/node/demo/clone-blocked | grep -q 'state\.yaml'; then fail "node ref should no longer write state.yaml"; fi
-clone_q() { BP3_Q_BIN="$work/clone/g-bin" ./bin/bp3 q "$@"; }
+git worktree add -q -b wt-reconstruct "$work/wt-reconstruct"
+cd "$work/wt-reconstruct"
+test ! -f docs/quests/demo/nodes/clone-blocked/state.yaml || fail "worktree carries state.yaml"
+[ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "hidden bp3/* refs exist in repo"
+clone_q() { env -u BP3_ROOT BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" q "$@"; }
 after_clone=$(clone_q r demo | jq -S -c '{quest, state, rollup, nodes: (.nodes | sort_by(.node) | map({node, state, cycle, commit})), inbox: (.inbox | sort_by(.node))}')
-[ "$before_clone" = "$after_clone" ] || fail "clone reconstruction differs: $before_clone vs $after_clone"
+[ "$before_clone" = "$after_clone" ] || fail "worktree reconstruction differs: $before_clone vs $after_clone"
 out=$(clone_q demo r clone-blocked)
-echo "$out" | jq -e '.state == "blocked"' >/dev/null || fail "clone blocked node: $out"
+echo "$out" | jq -e '.state == "blocked"' >/dev/null || fail "worktree blocked node: $out"
 out=$(clone_q demo r land-a)
-echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "clone landed node: $out"
-out=$(clone_q demo r land-d)
-echo "$out" | jq -e '.state == "todo"' >/dev/null || fail "clone demoted node: $out"
+echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "worktree landed node: $out"
 out=$(clone_q r demo)
-echo "$out" | jq -e '.rollup == "blocked" and ([.inbox[] | select(.node == "clone-blocked" and .reason == "clone blocked reason")] | length == 1)' >/dev/null || fail "clone rollup/inbox: $out"
+echo "$out" | jq -e '.rollup == "blocked" and ([.inbox[] | select(.node == "clone-blocked" and .reason == "clone blocked reason")] | length == 1)' >/dev/null || fail "worktree rollup/inbox: $out"
 cd "$work/repo"
+git worktree remove --force "$work/wt-reconstruct"
+git branch -qD wt-reconstruct
 
 # --- proposed changes: the bound commit's changeset, visible before land ---
 q c chg >/dev/null
@@ -899,11 +868,10 @@ if out=$(q c wrong-name --file docs/quests/json-demo/quest.json 2>&1); then fail
 echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "mismatched quest arg code: $out"
 out=$(q c json-demo --file docs/quests/json-demo/quest.json)
 echo "$out" | jq -e '.ok == true and .quest == "json-demo" and (.nodes | length) == 3 and .nodes[0].node == "node-r-1" and .nodes[2].node == "node-c-1"' >/dev/null || fail "atomic json create: $out"
-# schema.1: JSON-only bp3 q c --file without QUEST.md commits zero synthetic QUEST.md onto bp3/quest/<q>
-if git ls-tree --name-only bp3/quest/json-demo docs/quests/json-demo/ | grep -qxF 'docs/quests/json-demo/QUEST.md'; then
-  fail "bp3 q c --file synthesized QUEST.md on bp3/quest/json-demo"
-fi
-git ls-tree --name-only bp3/quest/json-demo docs/quests/json-demo/ | grep -qxF 'docs/quests/json-demo/quest.json' || fail "quest.json missing on bp3/quest/json-demo"
+# store.1: JSON-only bp3 q c --file leaves quest.json untouched (status-immutable) and creates zero hidden bp3/* refs
+[ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "bp3 q c --file created hidden bp3/* refs"
+[ -z "$(git status --porcelain)" ] || fail "bp3 q c --file dirtied working tree"
+jq -e '.status == "proposed"' docs/quests/json-demo/quest.json >/dev/null || fail "bp3 q c --file mutated quest.json status"
 if out=$(q c json-demo --file docs/quests/json-demo/quest.json 2>&1); then fail "duplicate json create accepted"; fi
 echo "$out" | jq -e '.error.code == "E_EXISTS"' >/dev/null || fail "duplicate json create code: $out"
 out=$(q json-demo n node-ex-1 r)
@@ -1109,7 +1077,7 @@ echo "$out_br" | jq -r '.brief' | grep -qF '[no-rm-rf-var]' || fail "brief missi
 echo "$out_br" | jq -r '.brief' | grep -qF "Pure chapter engine." || fail "brief missing node design: $out_br"
 echo "$out_br" | jq -r '.brief' | grep -qF "Term: plug -> chapter" || fail "brief missing decisions[]: $out_br"
 q ch-demo n node-ch-1 e grade --verdict needs_fix --rule-ids constraints-signoff,no-rm-rf-var --reason "needs fix" >/dev/null
-git show bp3/node/ch-demo/node-ch-1:docs/quests/ch-demo/nodes/node-ch-1/ledger.jsonl | tail -n 1 | jq -e '.rule_ids == ["constraints-signoff","no-rm-rf-var"]' >/dev/null || fail "grade --rule-ids not stamped on ledger.jsonl"
+node_ledger_for ch-demo node-ch-1 | tail -n 1 | jq -e '.rule_ids == ["constraints-signoff","no-rm-rf-var"]' >/dev/null || fail "grade --rule-ids not stamped on ledger_events"
 git rm -qf context.json docs/quests/ch-demo/quest.json src/ch_clean.ml && git commit -qm "chore: clean ch-demo temp files"
 
 # --- ledger.1: single-node read projects revisions[] + grades[], quest rollup stays slim, no state.yaml ---
@@ -1135,9 +1103,7 @@ echo "$out_n" | jq -e --arg c1 "$H1_C1" --arg c2 "$H1_C2" '
 out_q=$(q r hist-demo) || fail "hist-demo quest rollup: $out_q"
 echo "$out_q" | jq -e 'all(.nodes[]; (has("revisions") | not) and (has("grades") | not))' >/dev/null \
   || fail "quest rollup should stay slim without revisions/grades: $out_q"
-if git ls-tree -r --name-only refs/heads/bp3/node/hist-demo/h1 | grep -q 'state\.yaml'; then
-  fail "hist-demo/h1 ref should not contain state.yaml"
-fi
+[ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "hist-demo created hidden bp3/* refs"
 
 # --- fsm.1: 1-shot q c --file --prepare-desk, brief --out, handoff --prepare-grades, grade --release-desk ---
 mkdir -p docs/quests/oneshot-q
@@ -1228,19 +1194,26 @@ os_doc_ship=$(q oneshot-q n node-b-1-doc e grade --verdict ship --release-desk "
 echo "$os_doc_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .quest_ready == [] and .quest_fin == true' >/dev/null || fail "doc ship quest_fin json: $os_doc_ship"
 BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk release --quest oneshot-q >/dev/null
 
+# --- store.1: bp3 q d <q> --reason sets SQLite quests.status='canceled' without dirtying git ---
+q c cancel-demo >/dev/null
+q cancel-demo c cn1 >/dev/null
+out_can=$(q d cancel-demo --reason "superseded") || fail "quest delete cancel-demo: $out_can"
+echo "$out_can" | jq -e '.ok == true and .quest == "cancel-demo" and .state == "deleted"' >/dev/null || fail "quest delete verdict: $out_can"
+[ "$(sqlite3 "$BP3_DB" "SELECT status FROM quests WHERE slug='cancel-demo';")" = "canceled" ] || fail "quest delete did not set SQLite quests.status=canceled"
+[ -z "$(git status --porcelain)" ] || fail "quest delete dirtied working tree"
+if out_can2=$(q d cancel-demo --reason "again" 2>&1); then fail "double quest delete accepted"; fi
+echo "$out_can2" | jq -e '.ok == false and .error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "double quest delete code: $out_can2"
+
 # --- version guard: minor-ahead warns and writes; major-ahead refuses writes ---
 stamp_ledger() { # $1 quest $2 node $3 version
-  local br="bp3/node/$1/$2" path="docs/quests/$1/nodes/$2/ledger.jsonl" tip idx led blob tree nt
-  tip=$(git rev-parse "$br")
-  led=$(git show "$br:$path")
-  idx=$(mktemp)
-  GIT_INDEX_FILE="$idx" git read-tree "$tip"
-  blob=$(printf '%s\n{"ts":"2026-01-01T00:00:00Z","edge":"note","from":"todo","to":"todo","cycle":1,"commit":null,"verdict":null,"reason":"fixture stamp","harness":"t","model":"t","bp3_version":"%s"}\n' "$led" "$3" | git hash-object -w --stdin)
-  GIT_INDEX_FILE="$idx" git update-index --add --cacheinfo "100644,$blob,$path"
-  tree=$(GIT_INDEX_FILE="$idx" git write-tree)
-  nt=$(git commit-tree "$tree" -p "$tip" -m "fixture stamp $3")
-  git update-ref "refs/heads/$br" "$nt" "$tip"
-  rm -f "$idx"
+  local next_seq
+  next_seq=$(sqlite3 "$BP3_DB" "SELECT COALESCE(MAX(seq),0)+1 FROM ledger_events WHERE quest='$1' AND node='$2';")
+  sqlite3 "$BP3_DB" "
+    INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+    SELECT repo_id,'$1','$2',$next_seq,'2026-01-01T00:00:00Z','note','todo','todo',1,NULL,NULL,'fixture stamp','t','t','agent','$3','',NULL,'{}'
+    FROM nodes WHERE quest='$1' AND node='$2';
+    UPDATE nodes SET seq=$next_seq WHERE quest='$1' AND node='$2';
+  "
 }
 out=$(q demo c vf-node)
 echo "$out" | jq -e '.ok == true' >/dev/null || fail "vf-node create: $out"
@@ -1250,13 +1223,13 @@ echo "$out" | jq -e '.warnings | index("W_VERSION_AHEAD") != null' >/dev/null ||
 out=$(q demo u vf-node block --reason "minor ahead still writes")
 echo "$out" | jq -e '.ok == true and .state == "blocked" and (.warnings | index("W_VERSION_AHEAD") != null)' >/dev/null || fail "minor-ahead write: $out"
 stamp_ledger demo parser-fix 99.0.0
-before=$(git rev-parse bp3/node/demo/parser-fix)
+before=$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events WHERE quest='demo' AND node='parser-fix';")
 if out=$(q demo u parser-fix block --reason "major ahead must refuse" 2>&1); then fail "major-ahead write accepted: $out"; fi
 echo "$out" | jq -e --arg v "$BP3_VER" '.ok == false and .error.code == "E_VERSION_AHEAD" and .error.facts.binary == $v and .error.facts.repo == "99.0.0"' >/dev/null || fail "major-ahead refusal: $out"
-[ "$(git rev-parse bp3/node/demo/parser-fix)" = "$before" ] || fail "major-ahead refusal wrote"
+[ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events WHERE quest='demo' AND node='parser-fix';")" = "$before" ] || fail "major-ahead refusal wrote"
 # guard.1: the guard sits at the write, so every write form refuses the
-# same way and no ref moves; reads still answer, with the warning.
-refs_before=$(git for-each-ref --format='%(refname) %(objectname)' refs/heads/)
+# same way and no ledger_events row is written; reads still answer, with the warning.
+ev_before=$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events;")
 guarded() { # $1 label, rest: the q call
   local label=$1 out; shift
   if out=$(q "$@" 2>&1); then fail "major-ahead $label wrote: $out"; fi
@@ -1268,13 +1241,13 @@ guarded "node c" demo c vf-new2
 guarded "dep" demo dep parser-fix --depends-on "" --reason "clear deps"
 guarded "quest c" c vf-quest --type default
 guarded "node d" demo d parser-fix --reason "delete"
-[ "$(git for-each-ref --format='%(refname) %(objectname)' refs/heads/)" = "$refs_before" ] || fail "major-ahead refusals moved a ref"
+[ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM ledger_events;")" = "$ev_before" ] || fail "major-ahead refusals wrote rows"
 out=$(q r demo) || fail "major-ahead rollup read: $out"
 echo "$out" | jq -e '.warnings | index("W_VERSION_AHEAD") != null' >/dev/null || fail "major-ahead rollup warning: $out"
 out=$(q demo n parser-fix r) || fail "major-ahead node read: $out"
 
 # --- fast-statusline read.1: --fast O(quest) read, created_at, skip changes + version_ahead, E_USAGE on writes ---
-chg_first_ts=$(git show refs/heads/bp3/quest/chg:docs/quests/chg/ledger.jsonl | head -n 1 | jq -r '.ts')
+chg_first_ts=$(sqlite3 "$BP3_DB" "SELECT ts FROM ledger_events WHERE quest='chg' AND node='' ORDER BY id LIMIT 1;")
 [ -n "$chg_first_ts" ] || fail "chg ledger missing first ts"
 chg_node=$(q r chg | jq -r '.nodes[0].node')
 out_full=$(q r chg) || fail "default q r chg: $out_full"

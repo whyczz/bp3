@@ -20,10 +20,15 @@ mkdir -p docs/quests
 repo=$(pwd)
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
+export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 hooks() { printf '%s' "$1" | BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q hooks; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
-ledger() { git show "bp3/node/demo/$1:docs/quests/demo/nodes/$1/ledger.jsonl"; }
+ledger_for() { # $1 quest $2 node
+  sqlite3 -json "$BP3_DB" "SELECT ts, edge, from_st, to_st, cycle, commit_sha, verdict, reason, harness, model, decider, bp3_version, run_id, checkpoint, extra_json FROM ledger_events WHERE quest='$1' AND node='$2' ORDER BY id;" \
+    | jq -c '.[] | ((.extra_json | fromjson) + (if .edge == "" then ({ts} + (if .run_id != "" then {run_id} else {} end)) else ({ts, edge, from: .from_st, to: .to_st, cycle, commit: .commit_sha, verdict, reason, harness, model, decider, bp3_version} + (if .run_id != "" then {run_id} else {} end) + (if .checkpoint != null then {checkpoint} else {} end)) end))'
+}
+ledger() { ledger_for demo "$1"; }
 lines() { ledger "$1" | wc -l | tr -d ' '; }
 
 q c demo >/dev/null
@@ -222,7 +227,7 @@ git -C "$host_repo" commit -qm "init host"
 RUN_HOST=20260101T040000Z-handoff-muse-code-test-model-c1
 mkdir -p "$host_repo/docs/quests/qhost/nodes/nhost/runs/$RUN_HOST"
 global_hooks() { (cd /tmp && env -u BP3_ROOT "$work/repo/g-bin" q hooks <<< "$1"); }
-host_ledger() { git -C "$host_repo" show "bp3/node/qhost/nhost:docs/quests/qhost/nodes/nhost/ledger.jsonl"; }
+host_ledger() { ledger_for qhost nhost; }
 
 h_pre=$(printf '{"hook_event_name":"PreToolUse","session_id":"SH1","cwd":"%s","tool_input":{"command":"BP3_RUN_ID=%s BP3_QUEST=qhost BP3_NODE=nhost echo work"}}' "$host_repo" "$RUN_HOST")
 out=$(global_hooks "$h_pre")

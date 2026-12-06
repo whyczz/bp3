@@ -94,9 +94,6 @@ let run_capture ?(env = []) ?input args =
                 (child_env env) in_r out_w null_out)
     with Unix.Unix_error _ -> None in
   Unix.close in_r; Unix.close out_w; Unix.close null_out;
-  (* Inputs are a ledger or a commit message, read whole by the child
-     before it writes, so writing all of stdin first cannot deadlock.
-     SIGPIPE is ignored only here: a child that exits early yields EPIPE. *)
   (match in_w, input, pid with
    | Some w, Some s, Some _ ->
        let prev = Sys.signal Sys.sigpipe Sys.Signal_ignore in
@@ -134,37 +131,16 @@ let git_common_dir () =
         else Some (if Filename.is_relative out then Filename.concat !root_ref out else out) in
       common_dir_cache := Some v; v
 
-(* One process serves one call, and a call re-reads the same
-   refs many times (every fold, the version scan, the view).
-   Cache tip/show results per process; any ref move through
-   commit_files invalidates, so a call never reads its own
-   writes stale. *)
-(* Ledger reads go through one long-lived cat-file --batch
-   process instead of a git subprocess per read; a call reads
-   every ledger at least twice (folds plus the version scan).
-   Any failure disables the batch and reads fall back to
-   one git show / rev-parse per read, unchanged. *)
-exception Batch_down
-let batch : (in_channel * out_channel * in_channel) option ref = ref None
-let batch_broken = ref false
-
-(* A write restarts the batch: git caches some object lookups
-   for its lifetime, so the batch must not outlive our writes. *)
-let batch_close () =
-  match !batch with
-  | Some io ->
-      batch := None;
-      (try ignore (Unix.close_process_full io)
-       with Unix.Unix_error _ | Sys_error _ -> ())
-  | None -> ()
-
 let cache_epoch = ref 0
 let tip_cache : (string, string option) Hashtbl.t = Hashtbl.create 64
 let show_cache : (string, string option) Hashtbl.t = Hashtbl.create 64
 let invalidate_ref_caches () =
   incr cache_epoch;
-  Hashtbl.clear tip_cache; Hashtbl.clear show_cache;
-  batch_close ()
+  Hashtbl.clear tip_cache;
+  Hashtbl.clear show_cache
+
+(* Hook notified whenever set_root retargets onto another repo root. *)
+let root_change_hook : (unit -> unit) ref = ref (fun () -> ())
 
 (* Retarget git/store lookups onto another repo root (used by
    bp3 q hooks when a global hook runs with process cwd outside
@@ -172,8 +148,8 @@ let invalidate_ref_caches () =
 let set_root dir =
   root_ref := dir;
   common_dir_cache := None;
-  batch_broken := false;
-  invalidate_ref_caches ()
+  invalidate_ref_caches ();
+  !root_change_hook ()
 
 (* When invoked directly as the single installed binary without BP3_ROOT,
    resolve the enclosing git repo toplevel so subdirectory calls work
@@ -186,55 +162,21 @@ let resolve_git_root () =
       let out, code = run_capture [ "git"; "-C"; cwd; "rev-parse"; "--show-toplevel" ] in
       if code = 0 && out <> "" then set_root out
 
-let batch_query spec =
-  (* One line is one request; a newline would desync replies. *)
-  if String.contains spec '\n' then raise Batch_down;
-  let (ic, oc, _) = match !batch with
-    | Some io -> io
-    | None when !batch_broken -> raise Batch_down
-    | None ->
-        (try
-           let io = Unix.open_process_args_full "git"
-             [|"git"; "-C"; !root_ref; "cat-file"; "--batch"|] (Unix.environment ()) in
-           batch := Some io; io
-         with Unix.Unix_error _ | Sys_error _ -> batch_broken := true; raise Batch_down) in
-  try
-    (* A dead batch must fail the write (EPIPE), not kill us. *)
-    let prev = Sys.signal Sys.sigpipe Sys.Signal_ignore in
-    Fun.protect ~finally:(fun () -> Sys.set_signal Sys.sigpipe prev)
-      (fun () -> output_string oc (spec ^ "\n"); flush oc);
-    let header = input_line ic in
-    match String.split_on_char ' ' header with
-    | [_; "missing"] -> None
-    | oid :: _ :: size :: _ ->
-        let s = really_input_string ic (int_of_string size) in
-        ignore (input_byte ic); Some (oid, s)
-    | _ -> raise Batch_down
-  with
-  | Batch_down -> raise Batch_down
-  | Sys_error _ | Unix.Unix_error _ | End_of_file | Failure _ | Invalid_argument _ ->
-      batch := None; batch_broken := true; raise Batch_down
-
 let git_show ref_ path =
   let key = ref_ ^ ":" ^ path in
   match Hashtbl.find_opt show_cache key with
   | Some v -> v
   | None ->
-      let v = (try match batch_query key with Some (_, s) -> Some s | None -> None
-        with Batch_down ->
-          let out, code = git_out ["show"; key] in
-          if code = 0 then Some out else None) in
+      let out, code = git_out ["show"; key] in
+      let v = if code = 0 then Some out else None in
       Hashtbl.replace show_cache key v; v
 
 let ref_tip refname =
   match Hashtbl.find_opt tip_cache refname with
   | Some v -> v
   | None ->
-      let v = (try match batch_query (refname ^ "^{commit}") with
-          Some (oid, _) -> Some oid | None -> None
-        with Batch_down ->
-          let out, code = git_out ["rev-parse"; "--verify"; "-q"; refname ^ "^{commit}"] in
-          if code = 0 && out <> "" then Some out else None) in
+      let out, code = git_out ["rev-parse"; "--verify"; "-q"; refname ^ "^{commit}"] in
+      let v = if code = 0 && out <> "" then Some out else None in
       Hashtbl.replace tip_cache refname v; v
 
 let resolve_commit sha = ref_tip sha
@@ -271,51 +213,6 @@ let now_ts () =
     t.Unix.tm_hour t.Unix.tm_min t.Unix.tm_sec
 
 (* The version guard (guard.1). Every state write runs it first:
-   commit_files and move_ref below are the only two doors that write
-   a ref. Main sets it to the newer-MAJOR refusal; Gitx knows no
-   versions, and the default (unit tests) guards nothing. *)
+   Store.with_repo_write and Release_io / Worktree branch updates run it.
+   Main sets it to the newer-MAJOR refusal; default (unit tests) is a no-op. *)
 let write_guard : (unit -> unit) ref = ref (fun () -> ())
-
-(* Write files into a branch via plumbing; CAS on old tip.
-   files: (path, content) list. Returns new tip or E_STALE_WORLD. *)
-let commit_files_r ~branch ~base_tip ~expect_tip ~files ~msg =
-  let open Syntax.Result_syntax in
-  !write_guard ();
-  let idx = tmp_path "index" in
-  let env = ["GIT_INDEX_FILE=" ^ idx] in
-  let cleanup () = try Unix.unlink idx with Unix.Unix_error _ -> () in
-  let stale () =
-    cli_error Names.e_stale_world (`Assoc [("branch", json_str branch)])
-      "Branch tip moved; re-read and retry." 1 in
-  Fun.protect ~finally:cleanup (fun () ->
-    let* () = if run_status ~env (git ["read-tree"; base_tip]) = 0 then Ok () else stale () in
-    let* () =
-      result_iter (fun (path, content) ->
-        let blob, code = git_out ~input:content ["hash-object"; "-w"; "--stdin"] in
-        if code <> 0 then stale ()
-        else if run_status ~env (git ["update-index"; "--add"; "--cacheinfo";
-                                      "100644," ^ blob ^ "," ^ path]) <> 0 then stale ()
-        else Ok ()) files in
-    let tree, code = git_out ~env ["write-tree"] in
-    let* () = if code = 0 then Ok () else stale () in
-    let new_tip, code = git_out ~input:msg ["commit-tree"; tree; "-p"; base_tip] in
-    let* () = if code = 0 then Ok () else stale () in
-    let code = run_status (git ["update-ref"; branch; new_tip; expect_tip]) in
-    if code <> 0 then stale ()
-    else (invalidate_ref_caches (); Ok new_tip))
-
-let commit_files ~branch ~base_tip ~expect_tip ~files ~msg =
-  unwrap_cli_result (commit_files_r ~branch ~base_tip ~expect_tip ~files ~msg)
-
-(* Move a ref to an existing commit, CAS on its old tip, guarded like
-   commit_files. false when the tip moved. *)
-let move_ref ~branch ~new_tip ~expect_tip =
-  !write_guard ();
-  let ok = run_status (git ["update-ref"; branch; new_tip; expect_tip]) = 0 in
-  if ok then invalidate_ref_caches ();
-  ok
-
-let create_branch_commit ~branch ~base_tip ~files ~msg =
-  (* branch must not exist; update-ref with zero old value *)
-  commit_files ~branch ~base_tip ~expect_tip:"0000000000000000000000000000000000000000" ~files ~msg
-

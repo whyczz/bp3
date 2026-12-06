@@ -688,19 +688,6 @@ let strip_chapter_key key = function
       canonicalize_json (`Assoc fs')
   | other -> canonicalize_json other
 
-(* True iff both are valid JSON objects, top-level "status" changed,
-   and every other key/value (nodes, chapters, bump, unknown keys) is identical. *)
-let is_status_only_json_diff ~before ~after =
-  try
-    match Yojson.Safe.from_string before, Yojson.Safe.from_string after with
-    | (`Assoc bf as bj), (`Assoc af as aj) ->
-        let bst = List.assoc_opt "status" bf in
-        let ast = List.assoc_opt "status" af in
-        bst <> ast
-        && Yojson.Safe.equal (strip_top_key "status" bj) (strip_top_key "status" aj)
-    | _ -> false
-  with Yojson.Json_error _ -> false
-
 (* ---------- Scoped lifecycle resolution & stage-gated blast_radius ---------- *)
 
 (* Extract (map_id, is_active, map_lifecycle) from a map.json string if it is

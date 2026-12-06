@@ -25,16 +25,14 @@ let quest_dirs () =
     Sys.readdir dir |> Array.to_list
     |> List.filter (fun q ->
            let sub = Filename.concat dir q in
-           (try Sys.is_directory sub with _ -> false)
+           (try Sys.is_directory sub with Sys_error _ -> false)
            && Sys.file_exists (Filename.concat sub Layout.quest_json_file))
     |> List.sort String.compare
 
 let quest_status_on_disk q =
   Quest_spec.resolve_status_json (read_opt (quest_json_path q))
 
-let active_quests () =
-  quest_dirs ()
-  |> List.filter (fun q -> quest_status_on_disk q = Some "active")
+let active_quests () = Store.list_active_quests ()
 
 let has_feedback q =
   Sys.file_exists (feedback_json_path q)
@@ -109,13 +107,8 @@ let is_release_only_path q path =
   || path = "src/quest/gitx.ml"
   || path = "VERSION"
 
-let file_is_status_only_at ~q ~sha path =
-  if is_status_only_path q path then true
-  else if is_quest_json_rel path then
-    (match git_show (sha ^ "^") path, git_show sha path with
-     | Some before, Some after -> Quest_spec.is_status_only_json_diff ~before ~after
-     | _ -> false)
-  else false
+let file_is_status_only_at ~q ~sha:_ path =
+  is_status_only_path q path
 
 let commit_is_status_only q sha =
   let out, code = git_out [ "diff-tree"; "--no-commit-id"; "--name-only"; "-r"; sha ] in
@@ -213,7 +206,7 @@ let resolved_dirs ~dirs ~pi_dirs ~agy_dirs =
   let ads = if agy_dirs = [] then Metrics_io.default_agy_dirs () else agy_dirs in
   (ds, pds, ads)
 
-let file_mtime p = try (Unix.stat p).Unix.st_mtime with _ -> 0.
+let file_mtime p = try (Unix.stat p).Unix.st_mtime with Unix.Unix_error _ -> 0.
 
 let stem_of_jsonl path =
   let b = Filename.basename path in
@@ -292,7 +285,7 @@ let query_file sf ~around ~window =
 let quest_sessions_log_path q =
   match git_common_dir () with
   | Some gd ->
-      let canon = try Unix.realpath gd with _ -> gd in
+      let canon = try Unix.realpath gd with Unix.Unix_error _ -> gd in
       Some (Filename.concat (Filename.concat (Filename.concat canon "bp3") "quest-sessions") (q ^ ".jsonl"))
   | None -> None
 
@@ -335,7 +328,7 @@ let first_mention_ts ?(retro = false) q text =
              | `String s -> s
              | _ -> "") in
       Tx.seconds raw
-    with _ -> None in
+    with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None in
   let line_matches line =
     if retro then Warden.retro_line_targets_quest q line
     else file_mentions_quest q line in
@@ -589,11 +582,7 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
 (* ---------- load quest & repo evidence ---------- *)
 
 let load_quest_spec_opt q =
-  let raw_opt =
-    match read_opt (quest_json_path q) with
-    | Some _ as hit -> hit
-    | None -> git_show (Store.quest_branch q) (Store.quest_json_path q) in
-  Option.bind raw_opt (fun raw -> Result.to_option (Quest_spec.parse_string raw))
+  Option.bind (read_opt (quest_json_path q)) (fun raw -> Result.to_option (Quest_spec.parse_string raw))
 
 let load_feedback_records () =
   quest_dirs ()
