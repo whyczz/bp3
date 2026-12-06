@@ -44,7 +44,7 @@ wt="$work/predictor-wt"
 git -C "$pred" worktree add -q -b feat "$wt"
 
 res=$("$repo/bin/bp3" repo add "$pred" --name predictor)
-assert jq -e '.ok == true and .repo.name == "predictor"' <<< "$res" >/dev/null
+assert jq -e '.ok == true and .repo.name == "predictor" and .repo.mode == "host" and (.repo.repo_id | type == "number" and . > 0)' <<< "$res" >/dev/null
 canon_pred=$(cd "$pred" && pwd -P)
 assert jq -e --arg p "$canon_pred" '.repo.root_path == $p' <<< "$res" >/dev/null
 
@@ -93,8 +93,17 @@ rejects 1 env BP3_TARGET="$dup_dir" "$repo/bin/bp3" init --harness=claude
 # 6. Table format + remove + E_NOT_FOUND
 tbl=$("$repo/bin/bp3" repo list --format table)
 assert grep -q '^name' <<< "$tbl"
+assert grep -q 'mode' <<< "$tbl"
 assert grep -q 'predictor' <<< "$tbl"
 assert grep -q 'esc3' <<< "$tbl"
+
+# 6b. Ephemeral /tmp auto-register guard skips default DB when BP3_DB is unset
+iso_home="$work/iso-home"
+mkdir -p "$iso_home"
+ephem_repo="$work/ephem-probe"
+mk_repo "$ephem_repo"
+(cd "$ephem_repo" && env -u BP3_DB -u XDG_DATA_HOME HOME="$iso_home" BP3_ROOT="$ephem_repo" "$BP3_Q_BIN" init-repo --lifecycle alpha >/dev/null)
+assert test ! -e "$iso_home/.local/share/bp3/bp3.sqlite"
 
 rm_res=$("$repo/bin/bp3" repo remove esc3)
 assert jq -e '.ok == true and .removed == "esc3"' <<< "$rm_res" >/dev/null

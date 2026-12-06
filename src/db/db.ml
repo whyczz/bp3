@@ -1,30 +1,35 @@
-(* db — machine-local SQLite WAL store (sqlite-control-plane db.1).
+(* db — machine-local SQLite WAL store (schema v2).
    Bottom-layer plumbing: DB path resolution, WAL/busy_timeout/foreign_keys
    pragmas, PRAGMA user_version migrations, transactional helpers, and
-   shared CLI verdict/slug/clock primitives for bp3_db / bp3_repo / bp3_ticket.
-   Zero dependency on bp3_quest. *)
+   shared CLI verdict/slug/clock/result primitives for bp3_db / bp3_repo /
+   bp3_ticket / bp3_quest. Zero dependency on bp3_quest. *)
 
-let current_version = 1
+let current_version = 2
 
 exception Error of int * Yojson.Safe.t
 
+module Result_syntax = struct
+  let ( let* ) = Result.bind
+  let ( let+ ) r f = Result.map f r
+end
+
 let json_str s = `String s
 
+let err_json code facts guidance =
+  `Assoc
+    [
+      ("ok", `Bool false);
+      ( "error",
+        `Assoc
+          [
+            ("code", json_str code);
+            ("facts", facts);
+            ("guidance", json_str guidance);
+          ] );
+    ]
+
 let verdict_err code facts guidance exit_code =
-  raise
-    (Error
-       ( exit_code,
-         `Assoc
-           [
-             ("ok", `Bool false);
-             ( "error",
-               `Assoc
-                 [
-                   ("code", json_str code);
-                   ("facts", facts);
-                   ("guidance", json_str guidance);
-                 ] );
-           ] ))
+  raise (Error (exit_code, err_json code facts guidance))
 
 let usage msg =
   verdict_err "E_USAGE" (`Assoc [ ("detail", json_str msg) ]) ("Fix the call: " ^ msg) 2
@@ -38,6 +43,16 @@ let db_error detail =
   verdict_err "E_DB_ERROR"
     (`Assoc [ ("detail", json_str detail) ])
     ("SQLite error: " ^ detail) 1
+
+let db_corrupt detail =
+  verdict_err "E_DB_CORRUPT"
+    (`Assoc [ ("detail", json_str detail) ])
+    ("SQLite integrity failure: " ^ detail) 1
+
+let backup_config_err detail =
+  verdict_err "E_BACKUP_CONFIG"
+    (`Assoc [ ("detail", json_str detail) ])
+    ("Backup config error: " ^ detail) 2
 
 let valid_slug s =
   let n = String.length s in
@@ -93,6 +108,54 @@ let resolve_path () =
     ~xdg_data_home:(Sys.getenv_opt "XDG_DATA_HOME")
     ~home:(Sys.getenv_opt "HOME")
 
+let is_explicit_db_override ?path () =
+  match path with
+  | Some _ -> true
+  | None -> non_empty (Sys.getenv_opt "BP3_DB") <> None
+
+let has_path_prefix ~prefix p =
+  let plen = String.length prefix in
+  let n = String.length p in
+  n >= plen
+  && String.sub p 0 plen = prefix
+  && (n = plen || p.[plen] = '/')
+
+let is_ephemeral_path p =
+  has_path_prefix ~prefix:"/tmp" p
+  || has_path_prefix ~prefix:"/private/tmp" p
+  || has_path_prefix ~prefix:"/var/folders" p
+  || has_path_prefix ~prefix:"/private/var/folders" p
+
+let contains_substr ~sub s =
+  let slen = String.length sub in
+  let n = String.length s in
+  if slen = 0 then true
+  else if slen > n then false
+  else
+    let rec loop i =
+      if i > n - slen then false
+      else if String.sub s i slen = sub then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let is_cloud_sync_path p =
+  contains_substr ~sub:"CloudDocs" p || contains_substr ~sub:"CloudStorage" p
+
+let warnings_for_path p =
+  if is_cloud_sync_path p then [ "W_DB_IN_CLOUD_SYNC" ] else []
+
+let detect_mode_fs root_path =
+  let has_quest =
+    try Sys.file_exists (Filename.concat root_path "src/quest")
+    with Sys_error _ -> false
+  in
+  let has_bin =
+    try Sys.file_exists (Filename.concat root_path "bin/bp3")
+    with Sys_error _ -> false
+  in
+  if has_quest && has_bin then "self" else "host"
+
 let rec mkdir_p dir =
   if dir = "" || dir = "." || dir = "/" then ()
   else if Sys.file_exists dir then begin
@@ -132,8 +195,6 @@ let query_rows db sql params =
     ~finally:(fun () -> ignore (Sqlite3.finalize stmt))
     (fun () ->
       bind_all db stmt params;
-      let ncols = Sqlite3.data_count stmt in
-      let _ = ncols in
       let rec loop acc =
         match Sqlite3.step stmt with
         | Sqlite3.Rc.ROW ->
@@ -161,8 +222,9 @@ let exec_params db sql params =
 
 let data_to_int = function
   | Sqlite3.Data.INT i -> Int64.to_int i
-  | Sqlite3.Data.TEXT s -> (try int_of_string s with _ -> 0)
-  | _ -> 0
+  | Sqlite3.Data.TEXT s -> (try int_of_string s with Failure _ -> 0)
+  | Sqlite3.Data.FLOAT f -> int_of_float f
+  | Sqlite3.Data.BLOB _ | Sqlite3.Data.NULL | Sqlite3.Data.NONE -> 0
 
 let data_to_str = function
   | Sqlite3.Data.TEXT s -> s
@@ -192,14 +254,16 @@ let with_tx_immediate db f =
     exec_sql db "COMMIT;";
     res
   with e ->
-    (try ignore (Sqlite3.exec db "ROLLBACK;") with _ -> ());
+    (try ignore (Sqlite3.exec db "ROLLBACK;") with Sqlite3.Error _ -> ());
     raise e
 
-let schema_v1_sql =
+let schema_v2_base_tables_sql =
   {|
 CREATE TABLE IF NOT EXISTS repos (
-  name         TEXT PRIMARY KEY,
+  repo_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT NOT NULL UNIQUE,
   root_path    TEXT NOT NULL UNIQUE,
+  mode         TEXT NOT NULL CHECK (mode IN ('self', 'host')) DEFAULT 'host',
   added_at     TEXT NOT NULL,
   last_seen_at TEXT NOT NULL
 );
@@ -222,6 +286,135 @@ CREATE TABLE IF NOT EXISTS tickets (
 CREATE INDEX IF NOT EXISTS idx_tickets_to_status ON tickets(to_repo, status);
 |}
 
+let schema_v2_new_tables_sql =
+  {|
+CREATE TABLE IF NOT EXISTS kv_config (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS quests (
+  repo_id         INTEGER NOT NULL REFERENCES repos(repo_id),
+  slug            TEXT NOT NULL,
+  map_slug        TEXT,
+  goal_type       TEXT NOT NULL,
+  status          TEXT NOT NULL CHECK (status IN ('active', 'landed', 'canceled')),
+  depends_on_json TEXT NOT NULL,
+  started_at      TEXT NOT NULL,
+  landed_at       TEXT,
+  release_tag     TEXT,
+  created_at      TEXT NOT NULL,
+  PRIMARY KEY (repo_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS nodes (
+  repo_id         INTEGER NOT NULL REFERENCES repos(repo_id),
+  quest           TEXT NOT NULL,
+  node            TEXT NOT NULL,
+  kind            TEXT NOT NULL,
+  lane            TEXT NOT NULL,
+  depends_on_json TEXT NOT NULL,
+  state           TEXT NOT NULL,
+  cycle           INTEGER NOT NULL,
+  seq             INTEGER NOT NULL,
+  last_commit     TEXT,
+  created_at      TEXT NOT NULL,
+  PRIMARY KEY (repo_id, quest, node)
+);
+
+CREATE TABLE IF NOT EXISTS ledger_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_id     INTEGER NOT NULL REFERENCES repos(repo_id),
+  quest       TEXT NOT NULL,
+  node        TEXT NOT NULL DEFAULT '',
+  seq         INTEGER NOT NULL,
+  ts          TEXT NOT NULL,
+  edge        TEXT NOT NULL,
+  from_st     TEXT NOT NULL,
+  to_st       TEXT NOT NULL,
+  cycle       INTEGER NOT NULL,
+  commit_sha  TEXT,
+  verdict     TEXT,
+  reason      TEXT NOT NULL,
+  harness     TEXT NOT NULL,
+  model       TEXT NOT NULL,
+  decider     TEXT NOT NULL,
+  bp3_version TEXT NOT NULL,
+  run_id      TEXT NOT NULL DEFAULT '',
+  checkpoint  TEXT,
+  extra_json  TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_ledger_events_lookup
+  ON ledger_events(repo_id, quest, node, id);
+
+CREATE TABLE IF NOT EXISTS metrics (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_id    INTEGER NOT NULL REFERENCES repos(repo_id),
+  quest      TEXT NOT NULL,
+  node       TEXT NOT NULL,
+  ts         TEXT NOT NULL,
+  metric     TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  unit       TEXT NOT NULL,
+  cycle      INTEGER NOT NULL,
+  run_id     TEXT NOT NULL DEFAULT '',
+  harness    TEXT NOT NULL,
+  model      TEXT NOT NULL,
+  UNIQUE (repo_id, quest, node, metric, cycle, run_id)
+);
+
+CREATE TABLE IF NOT EXISTS commit_changes_cache (
+  repo_id      INTEGER NOT NULL REFERENCES repos(repo_id),
+  commit_sha   TEXT NOT NULL,
+  changes_json TEXT NOT NULL,
+  PRIMARY KEY (repo_id, commit_sha)
+);
+|}
+
+let upgrade_v1_repos_to_v2 db =
+  exec_sql db
+    {|
+CREATE TABLE repos_v2 (
+  repo_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  name         TEXT NOT NULL UNIQUE,
+  root_path    TEXT NOT NULL UNIQUE,
+  mode         TEXT NOT NULL CHECK (mode IN ('self', 'host')) DEFAULT 'host',
+  added_at     TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
+|};
+  let old_rows =
+    query_rows db
+      "SELECT name, root_path, added_at, last_seen_at FROM repos ORDER BY name ASC;" []
+  in
+  let kept =
+    old_rows
+    |> List.filter_map (fun row ->
+           let name = data_to_str row.(0) in
+           let root_path = data_to_str row.(1) in
+           let added_at = data_to_str row.(2) in
+           let last_seen_at = data_to_str row.(3) in
+           if is_ephemeral_path root_path then None
+           else Some (name, root_path, detect_mode_fs root_path, added_at, last_seen_at))
+  in
+  List.iter
+    (fun (name, root_path, mode, added_at, last_seen_at) ->
+      exec_params db
+        "INSERT INTO repos_v2 (name, root_path, mode, added_at, last_seen_at) \
+         VALUES (?, ?, ?, ?, ?);"
+        [
+          Sqlite3.Data.TEXT name;
+          Sqlite3.Data.TEXT root_path;
+          Sqlite3.Data.TEXT mode;
+          Sqlite3.Data.TEXT added_at;
+          Sqlite3.Data.TEXT last_seen_at;
+        ])
+    kept;
+  exec_sql db "DROP TABLE repos;";
+  exec_sql db "ALTER TABLE repos_v2 RENAME TO repos;"
+
 let migrate db =
   let ver = query_int db "PRAGMA user_version;" [] in
   if ver = current_version then ()
@@ -229,7 +422,12 @@ let migrate db =
     with_tx_immediate db (fun db ->
         let ver = query_int db "PRAGMA user_version;" [] in
         if ver = 0 then begin
-          exec_sql db schema_v1_sql;
+          exec_sql db schema_v2_base_tables_sql;
+          exec_sql db schema_v2_new_tables_sql;
+          exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
+        end else if ver = 1 then begin
+          upgrade_v1_repos_to_v2 db;
+          exec_sql db schema_v2_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = current_version then ()
         else if ver > current_version then
@@ -263,6 +461,39 @@ let with_db ?path f =
       | Unix.Unix_error (e, fn, arg) ->
           db_error (Printf.sprintf "%s %s: %s" fn arg (Unix.error_message e)))
 
+type db_counts = {
+  repos : int;
+  tickets_open : int;
+  tickets_total : int;
+  quests : int;
+  nodes : int;
+  ledger_events : int;
+  metrics : int;
+}
+
+let counts_in db =
+  {
+    repos = query_int db "SELECT COUNT(*) FROM repos;" [];
+    tickets_open = query_int db "SELECT COUNT(*) FROM tickets WHERE status = 'open';" [];
+    tickets_total = query_int db "SELECT COUNT(*) FROM tickets;" [];
+    quests = query_int db "SELECT COUNT(*) FROM quests;" [];
+    nodes = query_int db "SELECT COUNT(*) FROM nodes;" [];
+    ledger_events = query_int db "SELECT COUNT(*) FROM ledger_events;" [];
+    metrics = query_int db "SELECT COUNT(*) FROM metrics;" [];
+  }
+
+let counts_json (c : db_counts) =
+  `Assoc
+    [
+      ("repos", `Int c.repos);
+      ("tickets_open", `Int c.tickets_open);
+      ("tickets_total", `Int c.tickets_total);
+      ("quests", `Int c.quests);
+      ("nodes", `Int c.nodes);
+      ("ledger_events", `Int c.ledger_events);
+      ("metrics", `Int c.metrics);
+    ]
+
 type db_info = {
   db_path : string;
   schema_version : int;
@@ -270,6 +501,8 @@ type db_info = {
   repos_count : int;
   tickets_open : int;
   tickets_total : int;
+  counts : db_counts;
+  warnings : string list;
 }
 
 let info ?path () =
@@ -279,12 +512,17 @@ let info ?path () =
       let journal_mode =
         String.lowercase_ascii (query_str db "PRAGMA journal_mode;" [])
       in
-      let repos_count = query_int db "SELECT COUNT(*) FROM repos;" [] in
-      let tickets_open =
-        query_int db "SELECT COUNT(*) FROM tickets WHERE status = 'open';" []
-      in
-      let tickets_total = query_int db "SELECT COUNT(*) FROM tickets;" [] in
-      { db_path = p; schema_version; journal_mode; repos_count; tickets_open; tickets_total })
+      let counts = counts_in db in
+      {
+        db_path = p;
+        schema_version;
+        journal_mode;
+        repos_count = counts.repos;
+        tickets_open = counts.tickets_open;
+        tickets_total = counts.tickets_total;
+        counts;
+        warnings = warnings_for_path p;
+      })
 
 let info_json (i : db_info) =
   `Assoc
@@ -293,13 +531,8 @@ let info_json (i : db_info) =
       ("db_path", json_str i.db_path);
       ("schema_version", `Int i.schema_version);
       ("journal_mode", json_str i.journal_mode);
-      ( "counts",
-        `Assoc
-          [
-            ("repos", `Int i.repos_count);
-            ("tickets_open", `Int i.tickets_open);
-            ("tickets_total", `Int i.tickets_total);
-          ] );
+      ("warnings", `List (List.map json_str i.warnings));
+      ("counts", counts_json i.counts);
     ]
 
 let pad_to w s =

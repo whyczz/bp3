@@ -1,4 +1,4 @@
-(* repo_cli — CLI door for `bp3 repo` (sqlite-control-plane repo.1).
+(* repo_cli — CLI door for `bp3 repo` (sqlite-control-plane repo.1 + v2 mode).
    Returns an int exit code directly so main.ml dispatches in one line
    with zero dependency on bp3_quest. *)
 
@@ -52,10 +52,10 @@ let parse_list_flags args =
 let format_list_table repos =
   let rows =
     List.map
-      (fun (r : Repo_store.repo) -> [ r.name; r.root_path; r.last_seen_at ])
+      (fun (r : Repo_store.repo) -> [ r.name; r.mode; r.root_path; r.last_seen_at ])
       repos
   in
-  Db.format_table [ "name"; "root_path"; "last_seen_at" ] rows
+  Db.format_table [ "name"; "mode"; "root_path"; "last_seen_at" ] rows
 
 let run_inner ?db_path = function
   | [] -> Db.usage "repo needs a subcommand: add, list, remove (see bp3 repo -h)"

@@ -330,9 +330,9 @@ let run_install argv =
             end;
             (* 4. Completions delivery (skipped on --global). *)
             if not global_only then deliver_completions paths;
-            (* 5. Auto-register target git repo in bp3.sqlite (fail-fast, skipped on --global). *)
+            (* 5. Auto-register target git repo in bp3.sqlite (fail-fast, skipped on --global or ephemeral /tmp on default DB). *)
             if (not global_only) && is_git_repo target then
-              try ignore (Repo_store.add ~path:target ()); 0
+              try ignore (Repo_store.auto_register ~path:target ()); 0
               with Db.Error (code, json) ->
                 Printf.eprintf "%s\n%!" (Yojson.Safe.to_string json);
                 code

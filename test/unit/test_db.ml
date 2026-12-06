@@ -1,4 +1,4 @@
-(* Unit tests for src/db/ (bp3_db, sqlite-control-plane db.1).
+(* Unit tests for src/db/ (bp3_db: schema v2, kv_config, db_backup, db_cli).
    case_ = named example or boundary, law_ = QCheck2 property. *)
 open OUnit2
 
@@ -7,10 +7,12 @@ let with_temp_dir f =
   let rec rm_rf p =
     match Unix.lstat p with
     | { Unix.st_kind = Unix.S_DIR; _ } ->
-        Array.iter (fun e -> rm_rf (Filename.concat p e)) (try Sys.readdir p with _ -> [||]);
-        (try Unix.rmdir p with _ -> ())
-    | _ -> (try Unix.unlink p with _ -> ())
-    | exception _ -> ()
+        Array.iter
+          (fun e -> rm_rf (Filename.concat p e))
+          (try Sys.readdir p with Sys_error _ -> [||]);
+        (try Unix.rmdir p with Unix.Unix_error _ -> ())
+    | _ -> (try Unix.unlink p with Unix.Unix_error _ -> ())
+    | exception Unix.Unix_error _ -> ()
   in
   Fun.protect ~finally:(fun () -> rm_rf d) (fun () -> f d)
 
@@ -37,15 +39,123 @@ let case_fresh_init_and_idempotent_reopen _ =
       let p = Filename.concat (Filename.concat d "nested") "bp3.sqlite" in
       let i1 = Db.info ~path:p () in
       assert_equal ~printer:Fun.id p i1.db_path;
-      assert_equal ~printer:string_of_int 1 i1.schema_version;
+      assert_equal ~printer:string_of_int 2 i1.schema_version;
       assert_equal ~printer:Fun.id "wal" i1.journal_mode;
       assert_equal ~printer:string_of_int 0 i1.repos_count;
       assert_equal ~printer:string_of_int 0 i1.tickets_open;
       assert_equal ~printer:string_of_int 0 i1.tickets_total;
+      assert_equal ~printer:string_of_int 0 i1.counts.quests;
+      assert_equal ~printer:string_of_int 0 i1.counts.nodes;
+      assert_equal ~printer:string_of_int 0 i1.counts.ledger_events;
+      assert_equal ~printer:string_of_int 0 i1.counts.metrics;
+      assert_equal [] i1.warnings;
       (* Re-opening an already-migrated DB is idempotent. *)
       let i2 = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 1 i2.schema_version;
+      assert_equal ~printer:string_of_int 2 i2.schema_version;
       assert_equal ~printer:Fun.id "wal" i2.journal_mode)
+
+let case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral _ =
+  with_temp_dir (fun d ->
+      let p = Filename.concat d "legacy-v1.sqlite" in
+      let self_repo = Filename.concat d "fake-bp3" in
+      Unix.mkdir self_repo 0o755;
+      Unix.mkdir (Filename.concat self_repo "src") 0o755;
+      Unix.mkdir (Filename.concat self_repo "src/quest") 0o755;
+      Unix.mkdir (Filename.concat self_repo "bin") 0o755;
+      let oc = open_out (Filename.concat self_repo "bin/bp3") in
+      close_out oc;
+      let raw = Sqlite3.db_open p in
+      Fun.protect
+        ~finally:(fun () -> ignore (Sqlite3.db_close raw))
+        (fun () ->
+          let v1_ddl =
+            {|
+CREATE TABLE repos (
+  name         TEXT PRIMARY KEY,
+  root_path    TEXT NOT NULL UNIQUE,
+  added_at     TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
+CREATE TABLE tickets (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_repo         TEXT NOT NULL,
+  to_repo           TEXT NOT NULL,
+  kind              TEXT NOT NULL CHECK (kind IN ('bug', 'feature', 'note')),
+  title             TEXT NOT NULL,
+  body              TEXT NOT NULL DEFAULT '',
+  status            TEXT NOT NULL CHECK (status IN ('open', 'claimed', 'done', 'dismissed')),
+  claimed_by        TEXT,
+  claimed_at        TEXT,
+  resolved_at       TEXT,
+  resolution_reason TEXT,
+  created_at        TEXT NOT NULL
+);
+PRAGMA user_version = 1;
+|}
+          in
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw v1_ddl);
+          Db.exec_params raw
+            "INSERT INTO repos (name, root_path, added_at, last_seen_at) VALUES (?, ?, ?, ?);"
+            [
+              Sqlite3.Data.TEXT "bp3";
+              Sqlite3.Data.TEXT "/Users/example/m/bp3";
+              Sqlite3.Data.TEXT "2026-11-24T00:00:00Z";
+              Sqlite3.Data.TEXT "2026-12-01T00:00:00Z";
+            ];
+          Db.exec_params raw
+            "INSERT INTO repos (name, root_path, added_at, last_seen_at) VALUES (?, ?, ?, ?);"
+            [
+              Sqlite3.Data.TEXT "esc3";
+              Sqlite3.Data.TEXT "/Users/example/m/esc3";
+              Sqlite3.Data.TEXT "2026-11-24T00:00:00Z";
+              Sqlite3.Data.TEXT "2026-12-02T00:00:00Z";
+            ];
+          (* Stale ephemeral probes that v1->v2 must delete *)
+          Db.exec_params raw
+            "INSERT INTO repos (name, root_path, added_at, last_seen_at) VALUES (?, ?, ?, ?);"
+            [
+              Sqlite3.Data.TEXT "probe-tmp";
+              Sqlite3.Data.TEXT "/tmp/bp3-probe-123";
+              Sqlite3.Data.TEXT "2026-11-25T00:00:00Z";
+              Sqlite3.Data.TEXT "2026-11-25T00:00:00Z";
+            ];
+          Db.exec_params raw
+            "INSERT INTO repos (name, root_path, added_at, last_seen_at) VALUES (?, ?, ?, ?);"
+            [
+              Sqlite3.Data.TEXT "probe-var";
+              Sqlite3.Data.TEXT "/private/var/folders/xx/yy/T/scratch";
+              Sqlite3.Data.TEXT "2026-11-25T00:00:00Z";
+              Sqlite3.Data.TEXT "2026-11-25T00:00:00Z";
+            ];
+          (* Existing ticket must survive untouched *)
+          Db.exec_params raw
+            "INSERT INTO tickets (from_repo, to_repo, kind, title, body, status, created_at) \
+             VALUES ('esc3', 'bp3', 'bug', 'survive v2', 'important', 'open', '2026-12-01T00:00:00Z');"
+            []);
+      (* Trigger v1 -> v2 migration via Db.info *)
+      let info = Db.info ~path:p () in
+      assert_equal ~printer:string_of_int 2 info.schema_version;
+      assert_equal ~printer:string_of_int 2 info.repos_count;
+      assert_equal ~printer:string_of_int 1 info.tickets_open;
+      assert_equal ~printer:string_of_int 1 info.tickets_total;
+      let repos = Repo_store.list ~db_path:p () in
+      assert_equal ~printer:(String.concat ",") [ "bp3"; "esc3" ]
+        (List.map (fun (r : Repo_store.repo) -> r.name) repos);
+      List.iter
+        (fun (r : Repo_store.repo) ->
+          assert_bool "repo_id > 0" (r.repo_id > 0);
+          assert_bool "mode is self or host" (r.mode = "self" || r.mode = "host"))
+        repos;
+      (* Verify detect_mode_fs distinguishes self vs host *)
+      assert_equal ~printer:Fun.id "self" (Db.detect_mode_fs self_repo);
+      assert_equal ~printer:Fun.id "host" (Db.detect_mode_fs d);
+      (* Verify v2 tables exist and pass check *)
+      match Db_backup.check ~path:p () with
+      | Error (_, j) -> assert_failure ("check failed: " ^ Yojson.Safe.to_string j)
+      | Ok ck ->
+          assert_equal ~printer:string_of_int 2 ck.ck_schema_version;
+          assert_equal ~printer:Fun.id "ok" ck.ck_integrity;
+          assert_equal ~printer:Fun.id "ok" ck.ck_foreign_keys)
 
 let case_forward_schema_version_refuses_with_db_error _ =
   with_temp_dir (fun d ->
@@ -75,6 +185,93 @@ let case_unwritable_parent_path_refuses_with_db_error _ =
           let err_code = Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_string) in
           assert_equal ~printer:Fun.id "E_DB_ERROR" err_code)
 
+let case_kv_config_whitelist_and_crud _ =
+  with_temp_dir (fun d ->
+      let p = Filename.concat d "kv.sqlite" in
+      assert_equal None (Kv_config.get ~db_path:p "backup_dir");
+      let saved = Kv_config.set ~db_path:p "backup_dir" "/tmp/my-backups" in
+      assert_equal ~printer:Fun.id "/tmp/my-backups" saved;
+      assert_equal (Some "/tmp/my-backups") (Kv_config.get ~db_path:p "backup_dir");
+      ignore (Kv_config.set ~db_path:p "backup_keep" "7");
+      ignore (Kv_config.set ~db_path:p "setup_slow_s" "42");
+      ignore (Kv_config.set ~db_path:p "depth_cap" "5");
+      let all = Kv_config.list ~db_path:p () in
+      assert_equal ~printer:string_of_int 4 (List.length all);
+      assert_bool "unset existing returns true" (Kv_config.unset ~db_path:p "depth_cap");
+      assert_bool "unset missing returns false" (not (Kv_config.unset ~db_path:p "depth_cap"));
+      (* Unknown key -> E_USAGE *)
+      (match Kv_config.set ~db_path:p "rogue_key" "1" with
+       | _ -> assert_failure "expected E_USAGE on unknown key"
+       | exception Db.Error (code, json) ->
+           assert_equal ~printer:string_of_int 2 code;
+           assert_equal ~printer:Fun.id "E_USAGE"
+             Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_string));
+      (* Invalid integer -> E_USAGE *)
+      (match Kv_config.set ~db_path:p "backup_keep" "0" with
+       | _ -> assert_failure "expected E_USAGE on backup_keep=0"
+       | exception Db.Error (code, json) ->
+           assert_equal ~printer:string_of_int 2 code;
+           assert_equal ~printer:Fun.id "E_USAGE"
+             Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_string));
+      (* Empty backup_dir -> E_USAGE *)
+      match Kv_config.set ~db_path:p "backup_dir" "   " with
+      | _ -> assert_failure "expected E_USAGE on empty backup_dir"
+      | exception Db.Error (code, json) ->
+          assert_equal ~printer:string_of_int 2 code;
+          assert_equal ~printer:Fun.id "E_USAGE"
+            Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_string))
+
+let case_backup_check_corrupt_and_cloud_warning _ =
+  with_temp_dir (fun d ->
+      let p = Filename.concat d "live.sqlite" in
+      let bdir = Filename.concat d "backups" in
+      ignore (Kv_config.set ~db_path:p "backup_dir" bdir);
+      (* Cloud sync detection *)
+      assert_bool "iCloud CloudDocs detected"
+        (Db.is_cloud_sync_path "/Users/x/Library/Mobile Documents/com~apple~CloudDocs/bp3.sqlite");
+      assert_bool "Google Drive CloudStorage detected"
+        (Db.is_cloud_sync_path "/Users/x/Library/CloudStorage/GoogleDrive-a/bp3.sqlite");
+      assert_bool "Local path not cloud"
+        (not (Db.is_cloud_sync_path "/Users/x/.local/share/bp3/bp3.sqlite"));
+      (* Healthy backup *)
+      (match Db_backup.backup ~path:p ~keep:2 () with
+       | Error (_, j) -> assert_failure ("backup failed: " ^ Yojson.Safe.to_string j)
+       | Ok r ->
+           assert_bool "snapshot exists" (Sys.file_exists r.bk_snapshot);
+           assert_bool "latest exists" (Sys.file_exists r.bk_latest);
+           assert_bool "bytes > 0" (r.bk_bytes > 0);
+           assert_bool "no -wal sidecar" (not (Sys.file_exists (r.bk_snapshot ^ "-wal")));
+           assert_bool "no -shm sidecar" (not (Sys.file_exists (r.bk_snapshot ^ "-shm"))));
+      (* Corrupt file -> E_DB_CORRUPT *)
+      let corrupt = Filename.concat d "corrupt.sqlite" in
+      let oc = open_out_bin corrupt in
+      output_string oc "this is definitely not a valid sqlite database file!";
+      close_out oc;
+      (match Db_backup.check ~path:corrupt () with
+       | Ok _ -> assert_failure "expected E_DB_CORRUPT on corrupt file"
+       | Error (code, json) ->
+           assert_equal ~printer:string_of_int 1 code;
+           assert_equal ~printer:Fun.id "E_DB_CORRUPT"
+             Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_string));
+      (* Foreign-key violation -> E_DB_CORRUPT *)
+      let fk_bad = Filename.concat d "fk-bad.sqlite" in
+      ignore (Db.info ~path:fk_bad ());
+      let raw = Sqlite3.db_open fk_bad in
+      Fun.protect
+        ~finally:(fun () -> ignore (Sqlite3.db_close raw))
+        (fun () ->
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw "PRAGMA foreign_keys = OFF;");
+          assert_equal Sqlite3.Rc.OK
+            (Sqlite3.exec raw
+               "INSERT INTO quests (repo_id, slug, goal_type, status, depends_on_json, started_at, created_at) \
+                VALUES (999, 'orphan', 'default', 'active', '[]', '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z');"));
+      match Db_backup.check ~path:fk_bad () with
+      | Ok _ -> assert_failure "expected E_DB_CORRUPT on foreign key violation"
+      | Error (code, json) ->
+          assert_equal ~printer:string_of_int 1 code;
+          assert_equal ~printer:Fun.id "E_DB_CORRUPT"
+            Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_string))
+
 let case_cli_help_never_creates_db_file _ =
   with_temp_dir (fun d ->
       let p = Filename.concat d "untouched.sqlite" in
@@ -83,18 +280,23 @@ let case_cli_help_never_creates_db_file _ =
       assert_bool "help mentions bp3 db info" (String.length out > 20);
       assert_bool "db file must not exist after -h" (not (Sys.file_exists p)))
 
-let case_cli_info_json_table_and_usage_errors _ =
+let case_cli_info_check_config_and_usage_errors _ =
   with_temp_dir (fun d ->
       let p = Filename.concat d "cli.sqlite" in
       let rc, out = capture_stdout (fun () -> Db_cli.run ~db_path:p [ "info" ]) in
       assert_equal ~printer:string_of_int 0 rc;
       let j = Yojson.Safe.from_string out in
       assert_bool "ok true" Yojson.Safe.Util.(j |> member "ok" |> to_bool);
-      assert_equal ~printer:string_of_int 1 Yojson.Safe.Util.(j |> member "schema_version" |> to_int);
+      assert_equal ~printer:string_of_int 2 Yojson.Safe.Util.(j |> member "schema_version" |> to_int);
       assert_equal ~printer:Fun.id "wal" Yojson.Safe.Util.(j |> member "journal_mode" |> to_string);
       let rc_t, out_t = capture_stdout (fun () -> Db_cli.run ~db_path:p [ "info"; "--format"; "table" ]) in
       assert_equal ~printer:string_of_int 0 rc_t;
       assert_bool "table header" (String.starts_with ~prefix:"field" out_t);
+      let rc_ck, out_ck = capture_stdout (fun () -> Db_cli.run ~db_path:p [ "check" ]) in
+      assert_equal ~printer:string_of_int 0 rc_ck;
+      let jck = Yojson.Safe.from_string out_ck in
+      assert_equal ~printer:Fun.id "ok" Yojson.Safe.Util.(jck |> member "integrity" |> to_string);
+      assert_equal ~printer:Fun.id "ok" Yojson.Safe.Util.(jck |> member "foreign_keys" |> to_string);
       let rc_bad, out_bad = capture_stdout (fun () -> Db_cli.run ~db_path:p [ "info"; "--bogus" ]) in
       assert_equal ~printer:string_of_int 2 rc_bad;
       let jb = Yojson.Safe.from_string out_bad in
@@ -111,7 +313,14 @@ let case_slugify_and_reserved_slugs _ =
 
 let law_resolve_path_precedence =
   let open QCheck2.Gen in
-  let opt_path = oneof [ return None; return (Some ""); map (fun s -> Some ("/" ^ s)) (string_size ~gen:(char_range 'a' 'z') (int_range 1 8)) ] in
+  let opt_path =
+    oneof
+      [
+        return None;
+        return (Some "");
+        map (fun s -> Some ("/" ^ s)) (string_size ~gen:(char_range 'a' 'z') (int_range 1 8));
+      ]
+  in
   QCheck2.Test.make ~count:200 ~name:"law_resolve_path_precedence"
     (triple opt_path opt_path opt_path)
     (fun (bp3_db, xdg_data_home, home) ->
@@ -125,15 +334,70 @@ let law_resolve_path_precedence =
               let h = match home with Some h when h <> "" -> h | _ -> "." in
               got = h ^ "/.local/share/bp3/bp3.sqlite"))
 
+let law_daily_snapshot_pruning_safety =
+  let open QCheck2.Gen in
+  let daily_gen =
+    let* y = int_range 2024 2027 in
+    let* m = int_range 1 12 in
+    let* d = int_range 1 28 in
+    return (Printf.sprintf "bp3-%04d-%02d-%02d.sqlite" y m d)
+  in
+  let non_daily_gen =
+    oneof
+      [
+        return "bp3-latest.sqlite";
+        return "notes.txt";
+        return "bp3-2026-12-05.sqlite-wal";
+        return "bp3-2026-12-05.sqlite.bak";
+        return "bp3-2026-12-5.sqlite";
+        return "other-2026-12-05.sqlite";
+      ]
+  in
+  let entries_gen =
+    let* dailies = list_size (int_range 0 12) daily_gen in
+    let* others = list_size (int_range 0 6) non_daily_gen in
+    let uniq = List.sort_uniq String.compare (dailies @ others) in
+    return uniq
+  in
+  QCheck2.Test.make ~count:250 ~name:"law_daily_snapshot_pruning_safety"
+    (pair (int_range 1 8) entries_gen)
+    (fun (keep, entries) ->
+      let pruned = Db_backup.select_pruned_snapshots ~keep entries in
+      let all_daily = List.filter Db_backup.is_daily_snapshot_name entries in
+      let expected_pruned_count = max 0 (List.length all_daily - keep) in
+      (* 1. Never prunes non-daily files (including bp3-latest.sqlite). *)
+      let only_daily = List.for_all Db_backup.is_daily_snapshot_name pruned in
+      (* 2. Exact count pruned. *)
+      let right_count = List.length pruned = expected_pruned_count in
+      (* 3. Every kept daily snapshot is strictly newer than every pruned snapshot. *)
+      let kept_daily =
+        List.filter (fun x -> not (List.mem x pruned)) all_daily
+      in
+      let strictly_older =
+        List.for_all
+          (fun p -> List.for_all (fun k -> String.compare p k < 0) kept_daily)
+          pruned
+      in
+      only_daily && right_count && strictly_older)
+
 let () =
   run_test_tt_main
     ("db"
      >::: [
             "case_fresh_init_and_idempotent_reopen" >:: case_fresh_init_and_idempotent_reopen;
-            "case_forward_schema_version_refuses_with_db_error" >:: case_forward_schema_version_refuses_with_db_error;
-            "case_unwritable_parent_path_refuses_with_db_error" >:: case_unwritable_parent_path_refuses_with_db_error;
+            "case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral"
+            >:: case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral;
+            "case_forward_schema_version_refuses_with_db_error"
+            >:: case_forward_schema_version_refuses_with_db_error;
+            "case_unwritable_parent_path_refuses_with_db_error"
+            >:: case_unwritable_parent_path_refuses_with_db_error;
+            "case_kv_config_whitelist_and_crud" >:: case_kv_config_whitelist_and_crud;
+            "case_backup_check_corrupt_and_cloud_warning"
+            >:: case_backup_check_corrupt_and_cloud_warning;
             "case_cli_help_never_creates_db_file" >:: case_cli_help_never_creates_db_file;
-            "case_cli_info_json_table_and_usage_errors" >:: case_cli_info_json_table_and_usage_errors;
+            "case_cli_info_check_config_and_usage_errors"
+            >:: case_cli_info_check_config_and_usage_errors;
             "case_slugify_and_reserved_slugs" >:: case_slugify_and_reserved_slugs;
             QCheck_ounit.to_ounit2_test law_resolve_path_precedence;
+            QCheck_ounit.to_ounit2_test law_daily_snapshot_pruning_safety;
           ])
