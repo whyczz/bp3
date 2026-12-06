@@ -1,6 +1,6 @@
 ---
 name: warden
-description: Land a bp3 quest and run the self-improving audit — diligence gate, Landing IIUC + runnable demo, deterministic bp3 warden audit, standalone feedback.json, and <= 3 tiered harness proposals for owner disposal.
+description: Land a bp3 quest and run the self-improving audit — diligence gate, Landing IIUC + runnable demo, deterministic bp3 warden audit, standalone feedback.json, and ranked evidence-backed harness proposals for owner disposal.
 ---
 
 # Warden
@@ -12,9 +12,9 @@ waste. Replaces `/trial` as the single landing and self-improvement
 skill.
 
 One output:
-- With `<quest>` (landed or proposed after `/red-ink`): diligence gate (when landing), Landing IIUC + runnable demo (when landing), `bp3 warden <quest>` findings + `planned_gates` + Warden Chapters (`design_followup_unlanded`, `open_questions_survived`, `grade_rule_ids`, `feedback_rollup`), full-lifecycle `bp3 warden human-log <quest>` insights, standalone `docs/quests/<quest>/feedback.json` when landing, and at most **3** concrete proposals for owner disposal.
-- With `--session <id|latest>` (standalone post-`/red-ink` or ad-hoc review): `bp3 warden --session <id|latest>` + `bp3 warden human-log --session <id|latest>` (drilling in with `bp3 warden query`) and at most **3** concrete proposals in chat.
-- With no `<quest>`: repo-wide `bp3 warden` sweep (repo invariants + last 5 unreviewed quests without `feedback.json`) and at most **3** concrete proposals.
+- With `<quest>` (landed or proposed after `/red-ink`): diligence gate (when landing), Landing IIUC + runnable demo (when landing), `bp3 warden <quest>` findings + `planned_gates` + Warden Chapters (`design_followup_unlanded`, `open_questions_survived`, `grade_rule_ids`, `feedback_rollup`, plus red-ink rules `red_ink_slice_thrash`, `red_ink_baseline_rewrite`, `red_ink_lgtm_unverified`, `red_ink_tick_drift`), full-lifecycle `bp3 warden human-log <quest>` insights, standalone `docs/quests/<quest>/feedback.json` when landing, and ranked, evidence-backed harness proposals for owner disposal.
+- With `--session <id|latest>` (standalone post-`/red-ink` or ad-hoc review): `bp3 warden --session <id|latest>` + `bp3 warden human-log --session <id|latest> [--phase red-ink]` (drilling in with `bp3 warden query`) and ranked, evidence-backed proposals in chat.
+- With no `<quest>`: repo-wide `bp3 warden` sweep (repo invariants + last 5 unreviewed quests without `feedback.json`) and ranked, evidence-backed proposals.
 
 Use `quest` to frame a new quest, `red-ink` while a design is still
 being settled, `induct` to run nodes, `using-bp3` for a
@@ -80,14 +80,18 @@ copy, owner as gate) and settle it first.
    - `bp3 warden <quest>` also surfaces unresolved scratchpad
      `kind=gotcha` entries read-only in `scratchpad_gotchas` (and as an
      open-gotcha count suffix in table output, without adding defect
-     findings); fold recurring `scratchpad_gotchas` alongside `findings`
-     and `human-log` into the `<= 3` harness proposals.
+     findings) plus Layer 1/2 red-ink rules (`red_ink_slice_thrash`,
+     `red_ink_baseline_rewrite`, `red_ink_lgtm_unverified`,
+     `red_ink_tick_drift`, all `Major`); fold recurring `scratchpad_gotchas`
+     alongside `findings` and `human-log` into ranked harness proposals.
    - Run `bp3 warden human-log <quest>` (or `--session latest` /
-     `--phase red-ink`; recognizes `quest.red-ink.json`,
-     `quest.2b-reviewed.json`, and `feedback.json`) across
+     `--phase red-ink`; extracts AGY `USER_INPUT` + `ask_question` /
+     `AskUserQuestion` `TOOL_RESULT` on `/tmp/bp3-desks/*/drafts/red-ink-*`,
+     recognizes `quest.red-ink.json`, `map.red-ink.json`,
+     `quest.2b-reviewed.json`, `bp3 red-ink`, and `feedback.json`) across
      `init -> red-ink -> induct -> fin`, drilling in with
      `bp3 warden query <session-id|latest> --around <step> [--window 5]`,
-     and fold recurring friction into `<= 3` proposals.
+     and fold recurring friction into ranked proposals.
    - `bp3 warden` reads `backpack.json` (`warden.grade_wall_s`,
      default `300`) and emits `missing_repo_config` (`minor`) when
      `backpack.json` is absent at the repo root — bootstrap it with
@@ -111,13 +115,15 @@ copy, owner as gate) and settle it first.
        and audited findings (with `rule_id` and TP/FP classification).
      - **Human-involvement patterns**: short digest from `bp3 warden
        human-log` / `query` (recurring friction, jargon gaps, preferences).
-     - **Proposals (`<= 3`)**: ranked by ROI, citing exact finding
-       refs and target files.
+     - **Proposals (ranked, evidence-backed)**: ranked by ROI, citing exact finding
+       refs and target files (no artificial cap; emit every justified proposal).
      - **Owner disposition**: recorded decision per proposal
        (`applied <sha>` | `icebox <path>` | `quest <path>` | `skipped`).
-4. **Draft `<= 3` concrete proposals (anti-bloat rules):**
-   - **Hard cap:** propose at most **3** improvements per `/warden`
-     run, ranked by ROI.
+4. **Draft ranked, evidence-backed proposals (anti-bloat rules):**
+   - **No hard proposal cap (Ticket #33; formerly hard-capped at `<= 3`):**
+     emit any number of concrete proposals justified by deterministic findings
+     or cited human-log/scratchpad evidence, ranked by ROI — never pad with
+     speculative prose or hide real findings behind an arbitrary ceiling.
    - **Deterministic first:** prefer a lint check, script, or test
      over a prose rule. Only propose prose when no deterministic
      check can express the invariant.

@@ -19,42 +19,51 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 
 ## The vocabulary (reuse before inventing)
 
-- Planning: quest, node, Run. The conducting skill family is
-  `induct`: `/induct` conducts a quest, `/quest` frames one,
-  `/induct-yolo` runs unattended (G stands for goal and quest;
-  bare "goal" collides across harnesses).
-- Doors: `bp3 q` (quest), `bp3 warden`, `bp3 release`, `bp3 harness desk`,
-  `bp3 db`, `bp3 repo`, `bp3 ticket`; the canonical node address nests:
+- Planning: quest, node, map, Run. The conducting skill family is
+  `induct`: `/induct` conducts a quest or map wave, `/quest` frames
+  a quest, `/map` frames a multi-quest map, `/red-ink` reviews one,
+  `/induct-yolo` runs unattended (bare "goal" collides across harnesses).
+- Doors: `bp3 q` (quest), `bp3 map` (multi-quest map), `bp3 red-ink`
+  (slice FSM), `bp3 warden`, `bp3 release`, `bp3 harness desk`,
+  `bp3 db`, `bp3 repo`, `bp3 ticket`, `bp3 config`, `bp3 init`,
+  `bp3 init-repo`, `bp3 skills`; the canonical node address nests:
   `bp3 q <quest> n <node> e <edge>`. One door per noun; the
   retired `bp3 g`, `bp3 n`, and `bp3 e` doors refuse.
 - Node states (where a node rests): todo, handed_off, approved,
   landed, blocked, deleted. Node kinds: code, direct, research,
-  explore, human-gate. Quest lifecycle: proposed, active,
-  landed, canceled. Never archived, cancelled, aborted, killed.
+  explore, human-gate, human-actor. Quest & map lifecycle: proposed,
+  active, landed, canceled. Never archived, cancelled, aborted, killed.
 - Edges (one transition, executed by exactly one Run):
   handoff, grade, land, approve, iterate, block, resume (standalone
-  `verify` is retired). A dep links
-  nodes; a dep is not an edge. Stages: author, grade, fix,
-  ready, landed, blocked, canceled.
-- Goal and quest: the container of work is a **goal** (`docs/quests/<goal>/quest.json`, `goal/<slug>` branch, finish word `goal_fin`); its DAG of nodes is the **quest** (`bp3 q` unchanged). Quest id/slug unchanged by the goal rename.
+  `verify` is retired). A dep links nodes; a dep is not an edge.
+  Stages: author, grade, fix, ready, landed, blocked, canceled.
+- Branches & finish words: quest work lives on `quest/<slug>` (maps on
+  `map/<slug>`, planning drafts on `draft/<slug>`); node finish is
+  `node_fin`, quest finish is `goal_fin`.
+- Node names & `tldr`: every node in `quest.json#chapters.nodes[]`
+  needs a concrete descriptive name (`<milestone>.<number> - <slug>`,
+  ID `node-<milestone>-<number>-<slug>`) and a single-line `tldr`
+  (20..160 chars, non-duplicate of `title`). Never use opaque
+  placeholders (`sub.1`, `node.1`, `step.1`, `part-1`, `misc`, `todo`) —
+  `bp3 q check` rejects them (`chapter.vague_node_name`,
+  `chapter.missing_node_tldr`).
 - Dimensions: `goal_type` (the plan: default is implemented;
-  design, mvp, refactor, frontend, backend are proposed), `engine` (who executes: single,
-  master-subagents, panes, workflows).
-- Artifacts: quest.json, feedback.json, bp3.sqlite
-  (`quests`, `nodes`, `ledger_events`, `metrics`, `maps`, `map_events`,
-  `scratchpad_entries`, `quest_sessions`, `desks`), tape.log, notes.md,
-  runs/. Historical pre-cutover storage keeps its frozen spellings
-  (landed `refs/heads/bp3/` archive refs, `quest_type` legacy key).
+  design, mvp, refactor, frontend, backend are proposed), `engine`
+  (who executes: single, master-subagents, panes, workflows).
+- Artifacts: `quest.json`, `map.json`, `feedback.json`, `context.json`,
+  `backpack.json`, `docs/icebox/*.json`, and `bp3.sqlite` (schema v4:
+  `repos`, `quests`, `nodes`, `ledger_events`, `metrics`, `kv_config`,
+  `commit_changes_cache`, `tickets`, `maps`, `map_events`,
+  `scratchpad_entries`, `quest_sessions`, `desks`, `red_ink_events`).
 - Ceremony lanes: micro, standard, high-blast-radius.
 
 ## Procedure
 
 1. Name the kind of thing and where it will be read (CLI, file
-   path, quest doc, chat). The same concept may need the kind's
-   local spelling: kebab-case for slugs and files, lowercase
-   words for verbs and stages.
-2. Search the vocabulary above and the repo for the concept's
-   existing word. If a word exists, use it, even imperfectly.
+   path, quest doc, chat). Use kebab-case for slugs and files,
+   lowercase words for verbs and stages.
+2. Search the vocabulary above and `context.json#chapters.terms` for
+   the concept's existing word. If a word exists, use it, even imperfectly.
 3. If no word exists, coin the shortest concrete one: a noun for
    things, a verb for moves. Two syllables beat three; a word a
    newcomer guesses correctly beats a clever one.
@@ -68,14 +77,9 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
   docs, and chat. `canceled` in a status and `cancelled` in a
   stage is a bug, not a dialect.
 - Concrete over abstract: prefer what the thing does or is
-  (tape, ledger, handoff) over machinery metaphors (flavor,
-  harness adapter, pipeline stage) unless the metaphor is
-  already the vocabulary.
-- No new planning words. Task, Milestone, and workflow
-  terms stay out; quest and node are the planning vocabulary.
-  The retired pre-rename spellings for quest and node live
-  only in frozen history and the fold's compat mapping.
+  (ledger, desk, handoff, red-ink) over vague metaphors.
+- No new planning words. Task, Milestone, and workflow terms stay
+  out; quest, node, and map are the planning vocabulary.
 - Renames are explicit edits the human approves, with every
-  reference updated in the same change. A rename that leaves a
-  synonym behind in docs has not happened.
+  reference updated in the same change.
 - Instructions only: this skill decides words, never state.

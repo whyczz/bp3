@@ -1,36 +1,36 @@
 ---
 name: map
-description: "Author or migrate a multi-quest bp3 map at docs/maps/<slug>/map.json with tracks, flat owns globs, overlap_files, and wave validation."
+description: "Author or migrate a multi-quest bp3 map at docs/maps/<slug>/map.json via the uniform Pass Sandwich (3-agent Entry Pass, tracks/owns/typed chapters, 2-agent Cold Exit Pass, wave validation, and recursive `bp3 red-ink --map` handoff)."
 ---
 
 # Map
 
 ```text
 direction or docs/ROADMAP.md
-    |
-    v
-draft desk -> ground -> tracks & owns -> red chair -> docs/maps/<slug>/map.json
-                                                              |
-                                             bp3 map check + bp3 map diagram
-                                                              |
-                                                       owner approves
-                                                              |
-                                                  /induct-map runs Wave 1
+  |
+  +-> ENTRY PASS (3 parallel cold subagents): [codebase-spirit] || [external-sota] || [hickey-simplifier]
+  v
+  draft desk -> tracks, flat owns, overlap_files, typed chapters -> docs/maps/<slug>/map.json
+  |
+  +-> EXIT PASS (2 parallel cold subagents): [cold-red-chair] || [cold-hickey-simplifier]
+  v
+  bp3 map check + bp3 map diagram -> [POST PASS: auto-warden-hci] -> /red-ink --map or /induct-map
 ```
 
 ```python
 def map_skill(direction: str) -> str:
     prepare_draft_desk("map-<slug>")              # keep master clean
-    ground = inspect(repo, "docs/quests/", "docs/icebox/", "bp3 ticket list", "context.json")
-    spec = build_map_v1(direction, ground)        # status, tracks, flat owns, overlap_files, manual
-    spec = red_chair_waves(spec)                  # hidden file overlap & wave coupling
+    pf = parallel(codebase_spirit(repo), external_sota(direction), hickey_simplifier(direction))  # Entry Pass
+    spec = build_map_v1(direction, pf)            # tracks, flat owns, overlap_files, typed chapters, manual
+    findings = parallel(cold_red_chair(spec), cold_hickey_simplifier(spec))                       # Exit Pass
+    spec = apply_cuts_and_record(spec, findings)  # chapters.red_chair.findings[]
     write_json(f"docs/maps/{spec['id']}/map.json", spec)
-    assert run(f"bp3 map check {spec['id']}").ok  # hard gate: cycles, deps, owns overlaps
+    assert run(f"bp3 map check {spec['id']}").ok  # hard gate: cycles, deps, owns overlaps, chapters
     diagram = run(f"bp3 map diagram {spec['id']} --format ascii")
     return present_for_owner_approval(spec, diagram)
 ```
 
-One output: a validated `docs/maps/<slug>/map.json` governing multi-quest waves. Wave execution lives in `/induct-map` (or `/induct` / `/induct-yolo`).
+One output: a validated `docs/maps/<slug>/map.json` governing multi-quest waves (and ready for recursive `bp3 red-ink start --map <slug>`). Wave execution lives in `/induct-map` (or `/induct` / `/induct-yolo`).
 
 Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3 repos.
 
@@ -40,20 +40,29 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
 |---|---|
 | "plan a roadmap / multi-quest map", "migrate ROADMAP.md", `/map` | this skill |
 | single quest spec with nodes and acceptance gates | `quest` |
-| shelving one unready idea | `icebox` |
-| executing Wave 1 of an approved map | `induct` / `induct-yolo` (routes to `induct-map` / `induct-map-yolo`) |
+| interactive slice-by-slice review of a map + its proposed quests | `red-ink` (`bp3 red-ink start --map <slug>`) |
+| shelving one unready idea / executing Wave 1 | `icebox` / `induct` (`induct-map` / `induct-map-yolo`) |
+
+## Uniform middleware pass sandwich
+
+| Stage | Middleware passes | Output / gate |
+|---|---|---|
+| **Entry Pass** | 3 parallel cold subagents: `[codebase-spirit]` \|\| `[external-sota]` \|\| `[hickey-simplifier]` | Grounds repo state, `context.json`, prior quests/maps/icebox, and SOTA; populates `chapters.shape.preflight_research` (allowing child quests to inherit via `mode: "waived", from_map: "<slug>"`) and challenges stale constraints (`craft.challenge-stale-constraints`). |
+| **Core Work** | Tracks, flat `owns`, `overlap_files`, and unified typed `chapters` | Authors `map.json` v1 with typed `chapters: { shape?, contract?, design?, decisions?, red_chair? }` reusing `Quest_spec` decoders (never duplicating contract/design/decisions inside untyped `shared_context.metadata`). |
+| **Exit Pass** | 2 parallel cold subagents: `[cold-red-chair]` \|\| `[cold-hickey-simplifier]` | Attacks same-wave hidden conflicts, unnecessary serial deps, and complected layers (`craft.simple-made-easy-density`); records cuts in `chapters.red_chair.findings[]` (`simplifier.*`); verified by `bp3 map check <slug>`. |
+| **Post Pass** | `[auto-warden-hci]` (if multi-turn) | Run `bp3 warden human-log --session latest` to capture planning friction; hand off to `/red-ink` (`bp3 red-ink start --map <slug>`) for recursive map + child quest review. |
 
 ## Procedure
 
 | # | Step | Gate before moving on |
 |---|---|---|
 | 0 | Clean-runway guard: if on `master`/`main`, run `bp3 harness desk prepare --draft map-<slug>` before writing any file (skip if already in a non-master worktree) | draft desk active; on owner approval, commit cleanly and run `bp3 harness desk land --draft map-<slug>` |
-| 1 | Ground the repo: inspect `bp3 config` (`lifecycle` + Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.claims`), existing `docs/quests/*/quest.json`, `docs/icebox/*.json`, `docs/maps/`, `bp3 ticket list`, and any existing `docs/ROADMAP.md` | every referenced slug, external prereq, and icebox path exists or is explicitly planned; repo lifecycle is known |
-| 2 | Partition tracks & quests: group quests into tracks, declare `depends_on` (map-local or external landed quests), set optional root `"lifecycle": "alpha" \| "beta" \| "prod"` when the map overrides the repo stage (e.g. an `"alpha"` feature map inside a `"prod"` repo, paving the road to feature flags), expand every owned surface into flat `owns` globs (`*`, `?`, `**`; no `{a,b}` braces), list landing-time shared files in `overlap_files`, and set `"manual": true` on owner/hardware quests | zero brace globs; every quest slug is a valid bp3 slug (not a `bp3 map` verb) |
-| 3 | Red-chair wave coupling: attack same-wave hidden conflicts (shared registries, barrel files, lockfiles, tests) and unnecessary serial dependencies before writing JSON | every critical/major overlap resolved via `depends_on`, split `owns`, or `overlap_files` |
+| 1 | Entry Pass (3 parallel cold subagents): inspect `bp3 config` (`lifecycle` + Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), `docs/quests/*/quest.json`, `docs/icebox/*.json`, `docs/maps/`, `bp3 ticket list`, any `docs/ROADMAP.md`, and SOTA | every referenced slug, external prereq, and icebox path exists or is planned; `chapters.shape.preflight_research` grounded |
+| 2 | Partition tracks & quests: group quests into tracks, declare `depends_on` (map-local or external landed quests), set optional root `"lifecycle": "alpha" \| "beta" \| "prod"` when overriding the repo stage, expand owned surfaces into flat `owns` globs (`*`, `?`, `**`; no `{a,b}` braces), list shared landing files in `overlap_files`, set `"manual": true` on owner/hardware quests, and author typed `chapters: { shape?, contract?, design?, decisions?, red_chair? }` | zero brace globs; every quest slug is valid (not a `bp3 map` verb); zero duplicate contract/design/decisions in `shared_context.metadata` |
+| 3 | Exit Pass (2 parallel cold subagents: Cold Red Chair \|\| Cold Hickey Simplifier): attack same-wave hidden conflicts (shared registries, barrel files, lockfiles, tests), unnecessary serial deps, and complected abstractions; record in `chapters.red_chair` | every critical/major overlap resolved via `depends_on`, split `owns`, or `overlap_files`; zero unresolved critical/major `chapters.red_chair` findings |
 | 4 | Write `docs/maps/<slug>/map.json` (schema `version: 1` below) with `id == <slug>` and `status: "proposed"` (`map.json` stays read-only `proposed` in git; `bp3 map start <slug>` activates it in `bp3.sqlite`) | valid JSON matching folder slug |
-| 5 | Validate & visualize: run `bp3 map check <slug>`, `bp3 map diagram <slug> --format ascii`, and `bp3 map wave <slug>` | `bp3 map check` exits `0` with zero errors (`E_CYCLE`, `E_UNKNOWN_DEP`, `E_OWNS_OVERLAP`, `E_LIFECYCLE_MISSING`, or `E_INVALID_SPEC` when a quest omits required `blast_radius` under its resolved `quest > map > repo` lifecycle) |
-| 6 | Hand to owner for approval with the ASCII diagram, effective lifecycle (`map` vs `repo`, plus any quest overrides), Wave 1 launch plan (`launchable`, `manual_ready`, `needs_framing`), and `overlap_files` rationale; on approval, land the draft desk onto `master` | owner LGTM; wave execution starts only on `/induct` / `/induct-yolo` |
+| 5 | Validate & visualize: run `bp3 map check <slug>`, `bp3 map diagram <slug> --format ascii`, and `bp3 map wave <slug>` | `bp3 map check` exits `0` with zero errors (`E_CYCLE`, `E_UNKNOWN_DEP`, `E_OWNS_OVERLAP`, `E_LIFECYCLE_MISSING`, or `E_INVALID_SPEC` on invalid `chapters` or missing quest `blast_radius` under `quest > map > repo` lifecycle) |
+| 6 | Hand to owner for approval (or recursive `bp3 red-ink start --map <slug>` review) with the ASCII diagram, effective lifecycle, Wave 1 launch plan (`launchable`, `manual_ready`, `needs_framing`), and `overlap_files` rationale; on approval, land the draft desk onto `master` | owner LGTM; wave execution starts only on `/induct` / `/induct-yolo` |
 
 ## Schema v1 (`docs/maps/<slug>/map.json`)
 
@@ -71,17 +80,23 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
       {
         "title": "Layered Architecture",
         "format": "ascii",
-        "lines": [
-          "Layer 2: Pure Domain Core",
-          "         ^",
-          "Layer 1: Thin Edge I/O"
-        ]
+        "lines": ["Layer 2: Pure Domain Core", "         ^", "Layer 1: Thin Edge I/O"]
       }
     ],
     "metadata": {
       "lifecycle": "alpha",
       "pipelines": [{"track": "0.1", "module": "Core.Pipeline"}]
     }
+  },
+  "chapters": {
+    "shape": {
+      "problem": "...", "goal": "...", "success_picture": ["..."],
+      "preflight_research": { "mode": "full", "summary": "...", "files_read": ["src/..."], "sota_refs": [{ "source": "https://...", "takeaway": "..." }] }
+    },
+    "contract": { "inputs": ["..."], "outputs": ["..."], "error_codes": ["..."] },
+    "design": { "summary": "...", "data_models": ["..."], "state_machine": ["..."], "functions": ["..."] },
+    "decisions": [{ "topic": "...", "before": "...", "after": "...", "owner_words": "...", "date": "YYYY-MM-DD" }],
+    "red_chair": { "findings": [], "open_questions": [], "context_citations": [] }
   },
   "status": "proposed",
   "lifecycle": "alpha",
@@ -98,15 +113,6 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
       "depends_on": ["2026-11-24-already-landed-prereq"],
       "owns": ["src/core/**"],
       "manual": false
-    },
-    {
-      "slug": "2026-11-30-hardware-bringup",
-      "label": "1.0",
-      "track": "core",
-      "summary": "Physical host setup (human-actor nodes).",
-      "depends_on": [],
-      "owns": ["ops/HOST.md"],
-      "manual": true
     },
     {
       "slug": "future-backlog-slot",
@@ -128,33 +134,24 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
 |---|---|
 | `version` | Must be `1`. |
 | `id` | Valid bp3 slug (cannot be `list\|ls\|r\|read\|diagram\|check\|wave\|start\|unlock\|merged\|wave-pass\|cancel`); must match folder `docs/maps/<id>/map.json`. |
-| `status` | `proposed \| active \| landed \| canceled` (exact `quest.json` vocabulary). `map.json` stays read-only `"proposed"` during execution while live `"active"` / `"canceled"` state lives in `bp3.sqlite` (`bp3 map start <slug>` / `bp3 map cancel <slug>`). Omitting `<slug>` on `bp3 map r\|diagram\|check\|wave` auto-selects the sole SQLite `"active"` map (`E_AMBIGUOUS_MAP` if >1). `bp3 release --map <slug>` promotes the completed map onto `master` once and stamps `map.json` `"landed"`. |
-| `lifecycle` | Optional `"alpha" \| "beta" \| "prod"` override (inherits `backpack.json` `lifecycle` when omitted; zero implicit defaults). Lets an `"alpha"` feature map live inside a `"prod"` repo (paving the road to feature flags); `bp3 map check` enforces quest `blast_radius` against each quest's resolved `quest > map > repo` lifecycle, and `bp3 release --map` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless explicit `--bump major` is passed. |
-| `shared_context` | Optional structured cross-track context object (only keys `prose`, `diagrams`, `metadata`; unknown keys fail `E_INVALID_SPEC`). Each `diagrams[]` entry accepts only `title` (non-empty), `format` (`"ascii" \| "mermaid"`), and `lines` (non-empty `string[]` preserving indentation/blank lines, `>= 1` non-whitespace line). `metadata` is an open JSON object for typed registries/tables. Surfaced in `bp3 map r`, `bp3 map diagram`, and `/induct-map` wave briefs. |
-| `overlap_files` | Shared landing-time paths/globs excluded from same-wave `E_OWNS_OVERLAP`. Never use broad `**` here. |
-| `owns` | Flat repo-relative globs (`*`, `?`, `**`; trailing `/` normalizes to `/**`; no `{a,b}` brace expansion). |
-| `manual` | `true` routes Wave 1 ready quests to `manual_ready` instead of unattended `launchable`. |
-| `icebox` / `trigger` | Frozen backlog slots; skipped by wave execution and map release completeness checks. |
+| `status` | `proposed \| active \| landed \| canceled` (exact `quest.json` vocabulary). `map.json` stays read-only `"proposed"` during execution while live `"active"` / `"canceled"` state lives in `bp3.sqlite` (`bp3 map start <slug>` / `bp3 map cancel <slug>`). Omitting `<slug>` on `bp3 map r\|diagram\|check\|wave` auto-selects the sole SQLite `"active"` map (`E_AMBIGUOUS_MAP` if >1). `bp3 release --map <slug>` promotes once and stamps `map.json` `"landed"`. |
+| `lifecycle` | Optional `"alpha" \| "beta" \| "prod"` override (inherits `backpack.json` `lifecycle`; zero implicit defaults). `bp3 map check` enforces quest `blast_radius` under `quest > map > repo` lifecycle; `bp3 release --map` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless `--bump major` is passed. |
+| `chapters` | Optional typed chapters (`shape?`, `contract?`, `design?`, `decisions?`, `red_chair?`) reusing `Quest_spec` decoders. Validated by `bp3 map check` (blocks unresolved critical/major `red_chair` findings and open questions) and walked recursively by `bp3 red-ink start --map <slug>`. |
+| `shared_context` | Optional structured cross-track context (`prose`, `diagrams` with `diagrams[].lines`, `metadata`; unknown keys fail `E_INVALID_SPEC`). Keep `metadata` for non-chapter tables/registries — put contract/design/decisions in typed `chapters`. |
+| `overlap_files` / `owns` | `overlap_files` excludes shared landing-time hotspots from same-wave `E_OWNS_OVERLAP` (never broad `**`). `owns` uses flat repo-relative globs (`*`, `?`, `**`; no `{a,b}` braces). |
+| `manual` / `icebox` | `manual: true` routes Wave 1 ready quests to `manual_ready`. `icebox` / `trigger` marks frozen backlog slots skipped by wave execution and recursive `bp3 red-ink --map`. |
 
 ## Migrating a `docs/ROADMAP.md`
 
-1. Open a draft desk: `bp3 harness desk prepare --draft map-<slug>` and `mkdir -p docs/maps/<slug>`.
-2. Translate 1:1:
-   - Overview & invariants -> root `tldr`, `context`, `refs`.
-   - Cross-cutting architecture prose, ASCII/Mermaid diagrams, and shared contract tables (pipelines, datasets, registries) -> root `shared_context` (`prose`, `diagrams[].lines`, `metadata`) inside `map.json` (shared architectural context lives right inside `map.json`; external long-form docs stay in `refs[]`).
-   - Track sections -> `tracks[]`.
-   - Quest rows -> `quests[]` (`slug` = `docs/quests/<slug>` folder, `depends_on` includes landed external prereqs).
-   - Manual/hardware quests -> `"manual": true`.
-   - Owned surface column -> expand brace syntax (`libs/{a,b}/`) into flat `owns[]` entries (`"libs/a/**"`, `"libs/b/**"`).
-   - Shared landing-time hotspots -> `overlap_files[]`.
-   - Frozen backlog rows -> `quests[]` entries with `"icebox": ["docs/icebox/..."]` and `"trigger": "..."`.
-3. Validate with `bp3 map check <slug>`, `bp3 map diagram <slug> --format ascii`, and `bp3 map wave <slug>`.
-4. Retire `docs/ROADMAP.md` (delete it or replace with a 3-line pointer to `bp3 map diagram`) so prose cannot drift from live quest state.
+1. Open a draft desk (`bp3 harness desk prepare --draft map-<slug>`) and `mkdir -p docs/maps/<slug>`.
+2. Translate 1:1: overview/invariants -> `tldr`, `context`, `refs`, `shared_context` (`prose`, `diagrams[].lines`, `metadata`) and typed `chapters`; track sections -> `tracks[]`; quest rows -> `quests[]` with flat `owns[]` (expand `{a,b}` braces), `overlap_files[]`, `"manual": true`, and `icebox`/`trigger`.
+3. Validate with `bp3 map check <slug>`, `bp3 map diagram <slug> --format ascii`, and `bp3 map wave <slug>`, then retire `docs/ROADMAP.md`.
 
 ## Traps
 
 | Case | Move |
 |---|---|
-| `{a,b}` brace syntax inside `owns` | Expand to separate flat entries (`a/**`, `b/**`); `bp3 map check` rejects braces |
-| Two `"active"` maps at once | Finish (`bp3 release --map <slug>`) or cancel (`bp3 map cancel <slug> --reason "..."`) the older one in SQLite, or pass `<slug>` explicitly |
-| Trying to execute waves inside `/map` | Stop after approval & draft-desk land; run `/induct` or `/induct-yolo` to execute Wave 1 |
+| `{a,b}` brace syntax inside `owns` | Expand to flat entries (`a/**`, `b/**`); `bp3 map check` rejects braces |
+| Duplicating contract/design/decisions in `shared_context.metadata` | Move into typed `map.json#chapters` and delete the legacy metadata keys |
+| Two `"active"` maps at once | Finish (`bp3 release --map <slug>`) or cancel (`bp3 map cancel <slug> --reason "..."`), or pass `<slug>` explicitly |
+| Trying to execute waves inside `/map` | Stop after approval & draft-desk land; run `/red-ink --map` to review or `/induct` / `/induct-yolo` to execute Wave 1 |

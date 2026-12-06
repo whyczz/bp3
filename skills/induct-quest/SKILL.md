@@ -115,8 +115,14 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    first).
 4. Loop until no node is ready and no grader is running, or one
    blocks; run `bp3 q <quest> metrics scrape` ONCE at quest completion
-   (before `warden`), then give the report (and hand off to `warden` when
-   all nodes reach `node_fin`).
+   (before `warden`). When all nodes reach `node_fin` (`goal_fin`),
+   automatically run the **read-only/prep half of `/warden`** (Ticket #33)
+   before handing off to the owner: diligence gate, Landing IIUC +
+   `bp3 release <quest> --dry-run`, runnable `demo/demo.sh` (+ `demo.cast`
+   when `asciinema` is installed), deterministic `bp3 warden <quest>` audit
+   + `bp3 warden human-log <quest>`, `feedback.json`, and ranked proposals
+   for owner disposal — keeping `BP3_DECIDER=human bp3 release <quest>`
+   strictly behind explicit owner approval.
 
 `ready` already means every dependency has landed, so a node
 authored while another is graded never depends on it. Casting

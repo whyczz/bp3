@@ -28,7 +28,10 @@ General coding in this repo does not need this skill.
    projected read-only from `bp3.sqlite` `ledger_events`), and
    `./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]`
    (deterministic Chapter pipeline over `quest.json#chapters.<id>` +
-   Repo Book `context.json`). Never query or edit `bp3.sqlite` by hand to
+   Repo Book `context.json`, including `chapters.shape.preflight_research`,
+   all 10 `/red-ink` dimensions, required single-line node `tldr`, and
+   concrete descriptive node names; `bp3 q r <quest>` surfaces node `tldr`
+   in JSON/table/tree output). Never query or edit `bp3.sqlite` by hand to
    decide anything.
 2. Start a quest with `./bin/bp3 q c <quest> --type <goal_type>`,
    then each node with
@@ -60,7 +63,7 @@ General coding in this repo does not need this skill.
    `./bin/bp3 q d <quest> --reason "..."` aborts a quest by setting SQLite
    `quests.status = 'canceled'` without dirtying git. `quest.json` and
    `feedback.json` are authored (live ledger, metrics, scratchpad, sessions,
-   and desks live in `bp3.sqlite`, schema v3). `goal_type` is the plan in
+   desks, and `red_ink_events` live in `bp3.sqlite`, schema v4). `goal_type` is the plan in
    `plans/` (default: up to ten review rounds). Who executes (the
    engine) is not a `bp3 q` flag.
 3. Dependencies are set at create with `--depends-on` (quest
@@ -179,9 +182,12 @@ General coding in this repo does not need this skill.
      auto-committing). `bp3 warden` flags `missing_repo_config` when
      `backpack.json` is absent, surfaces `human-gate` approvals in
      `planned_gates`, and exposes `bp3 warden human-log (<quest> |
-     --session <id|latest>)` and `bp3 warden query <session-id|latest>
-     --around <step>` for full-session human involvement auditing. See
-     `RELEASING.md`.
+     --session <id|latest>) [--phase red-ink]` (covering AGY `USER_INPUT`
+     + `ask_question` / `AskUserQuestion` `TOOL_RESULT` on draft desks)
+     and `bp3 warden query <session-id|latest> --around <step>` for
+     full-session human involvement auditing, plus Layer 1/2 red-ink rules
+     (`red_ink_slice_thrash`, `red_ink_baseline_rewrite`,
+     `red_ink_lgtm_unverified`, `red_ink_tick_drift`). See `RELEASING.md`.
 10. Cross-repo SQLite control plane (`~/.local/share/bp3/bp3.sqlite`, `BP3_DB` override):
     - `./bin/bp3 db info [--format json|table]` — DB path, WAL status, and counts.
     - `./bin/bp3 db check [--format json|table]` — `PRAGMA integrity_check`, `foreign_key_check`, cloud-sync warning, and read-only `sandbox_hint`.
@@ -192,11 +198,11 @@ General coding in this repo does not need this skill.
     - `./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss` — cross-repo
       ticket queue (`./bin/bp3 ticket list --to bp3` checks incoming tickets from
       host repos; host repos file via `bp3 ticket add --to bp3 ...`).
-11. Multi-quest maps (`docs/maps/<slug>/map.json` read-only blueprint + SQLite `maps`/`map_events` FSM):
+11. Multi-quest maps (`docs/maps/<slug>/map.json` read-only blueprint with optional typed `chapters: { shape?, contract?, design?, decisions?, red_chair? }` + SQLite `maps`/`map_events` FSM):
     - `./bin/bp3 map list|ls [--format json|table]` — list all repo maps.
     - `./bin/bp3 map r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]` —
       auto-selects the sole SQLite `"active"` map, validates cycles/deps/same-wave
-      `owns` overlaps (`overlap_files`), and computes the Wave 1 launch plan.
+      `owns` overlaps (`overlap_files`) plus typed `map.json#chapters`, and computes the Wave 1 launch plan.
     - `./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]` —
       SQLite map FSM edges (`start` is idempotent on active maps; `unlock`
       requires `BP3_DECIDER=human`; `landed`/`canceled` are strictly terminal).
@@ -205,7 +211,7 @@ General coding in this repo does not need this skill.
       stage multi-wave work on `map/<slug>` without touching `master`
       (`desk prepare --map` auto-starts the map in SQLite; `--base map/<slug>`
       auto-records `quest_started`).
-12. Quest scratchpad (SQLite `scratchpad_entries` table in `bp3.sqlite`, schema v3):
+12. Quest scratchpad (SQLite `scratchpad_entries` table in `bp3.sqlite`, schema v4):
     - `./bin/bp3 q <quest> scratchpad add|resolve|read` (see `--help`) persists
       live invariants, gotchas, and handoffs across worktrees without dirtying
       git or creating lockfiles; reload right after compaction or worker
@@ -213,6 +219,11 @@ General coding in this repo does not need this skill.
     - Isolation rail: scratchpad entries are never committed and never enter
       cold-grader briefs (`bp3 q <quest> n <node> brief`); unresolved `gotcha`
       entries surface read-only in `bp3 warden <quest>` (`scratchpad_gotchas`).
+13. Deterministic `/red-ink` slice FSM (`bp3 red-ink`, single append-only SQLite v4 table `red_ink_events`):
+    - `./bin/bp3 red-ink start (--quest <q> | --map <m> [--map-only])` — snapshots `.red-ink.json` working copies (recursive wave-ordered `plan:<q>` slices for framed `proposed` quests on `--map`) and starts at `shape`.
+    - `./bin/bp3 red-ink tick <target> [--pivot "<note>"]` — records a turn and evaluates the 5/8-turn + 2-pivot + 2-back circuit breaker (`WARN_SLOW_SLICE` / `PAUSE_AND_REFLECT`).
+    - `./bin/bp3 red-ink advance <target> --owner-quote "<quote>"` — refuses blank quotes or active breaker (`E_ILLEGAL_EDGE`) and advances to the next slice (alias `--owner-lgtm`).
+    - `./bin/bp3 red-ink back <target> --to <slice> --reason "<why>"`, `resume <target> --diagnosis "<why>" --owner-quote "<quote>"`, `status [<target>] [--format json|table]`, and `finish <target> [--cancel]` (pre-checks & adopts working copies by default; `--cancel` discards).
 
 ## Rules
 

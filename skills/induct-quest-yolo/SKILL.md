@@ -9,7 +9,7 @@ Use when routed from `/induct-yolo <quest>` or invoked directly (`/induct-quest-
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
-`/induct-quest-yolo <quest>` means `/induct-quest <quest>` under the no-human rails below. Follow the `induct-quest` skill (`skills/induct-quest/SKILL.md`) procedure and rules as written there: initialize in one shot (`bp3 q c --file ... --prepare-desk`), author here with the fast inner loop (leaving `make check-full` / `./scripts/receipt` exclusively to the parallel cold `correctness` verifier), hand off with `--prepare-grades` (resolving `repo_config.grade.roles` / `backpack.json#grade.roles` and writing sibling brief files for `--role correctness|craft|red-chair` with 3-line `prompt_stub`s), fan out all parallel specialist graders verbatim in one batch in the background, collapse all role verdicts into one aggregated `e grade --rule-ids` edge (`--release-desk <run_id>`) at the cast boundary, and run `bp3 q <quest> metrics scrape` once at quest end (writes `bp3.sqlite` `metrics` samples and moves no edge). This file carries no step procedure of its own, so the two cannot drift; it adds only the rails that make the loop safe with no human in the room.
+`/induct-quest-yolo <quest>` means `/induct-quest <quest>` under the no-human rails below. Follow the `induct-quest` skill (`skills/induct-quest/SKILL.md`) procedure and rules as written there: initialize in one shot (`bp3 q c --file ... --prepare-desk`), author here with the fast inner loop (leaving `make check-full` / `./scripts/receipt` exclusively to the parallel cold `correctness` verifier), hand off with `--prepare-grades` (resolving `repo_config.grade.roles` / `backpack.json#grade.roles` and writing sibling brief files for `--role correctness|craft|red-chair` with 3-line `prompt_stub`s), fan out all parallel specialist graders verbatim in one batch in the background, collapse all role verdicts into one aggregated `e grade --rule-ids` edge (`--release-desk <run_id>`) at the cast boundary, run `bp3 q <quest> metrics scrape` once at quest end (writes `bp3.sqlite` `metrics` samples and moves no edge), and when all nodes reach `node_fin` (`goal_fin`), auto-run the read-only/prep half of `/warden` (diligence gate, Landing IIUC + `bp3 release <quest> --dry-run`, runnable demo + `demo.cast`, deterministic `bp3 warden <quest>` audit + `human-log`, `feedback.json`, and ranked proposals) while keeping `BP3_DECIDER=human bp3 release` strictly human-gated. This file carries no step procedure of its own, so the two cannot drift; it adds only the rails that make the loop safe with no human in the room.
 
 ## No-human rails
 
@@ -82,7 +82,8 @@ output and `bp3 harness desk list`, never from memory:
   cycle, grade wall and `grade.tool_s` (from `metrics r`), and
   `brief_verbatim` / `brief_edited` (from the last scrape's tally);
 - desks still open (grade desks should all be released);
-- whether the quest is ready for `goal_fin`, which only the owner takes.
+- when all nodes reach `node_fin`, the auto-run `/warden` prep readout (diligence gate, Landing IIUC + `bp3 release --dry-run`, demo output, deterministic `bp3 warden` findings, `feedback.json`, and ranked proposals for owner disposal);
+- whether the quest is ready for `goal_fin`, which only the owner takes (`BP3_DECIDER=human bp3 release` stays strictly human-gated).
 
 ## Rules
 
