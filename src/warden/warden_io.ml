@@ -349,7 +349,14 @@ let retro_file_targets_quest q text =
   && List.exists (Warden.retro_line_targets_quest q) (String.split_on_char '\n' text)
 
 let infer_retro_phase text =
-  if Tx.contains text "quest.red-ink.json" || Tx.contains text "quest.2b-reviewed.json" then "red-ink"
+  if Tx.contains text "bp3 red-ink"
+     || Tx.contains text "quest.red-ink.json"
+     || Tx.contains text "map.red-ink.json"
+     || Tx.contains text "quest.2b-reviewed.json"
+     || Tx.contains text "drafts/red-ink-"
+     || Tx.contains text "--draft red-ink-"
+     || Tx.contains text "--draft=red-ink-"
+  then "red-ink"
   else if Tx.contains text "e handoff" || Tx.contains text "e grade" then "induct"
   else if Tx.contains text "feedback.json" || Tx.contains text "bp3 release" then "fin"
   else "init"
@@ -548,10 +555,19 @@ let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
         let fin_max_ts = latest_fin_event_ts evs in
         let (min_ts, max_ts) =
           Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor ~phase () in
+        let step_markers =
+          if evs <> [] then []
+          else
+            match Metrics_io.read_file_opt sf.sf_path with
+            | Some text -> Warden.infer_session_step_phases text
+            | None -> [] in
         read_interactions_of_file sf
         |> Warden.filter_turns_in_window ?min_ts ?max_ts ?after_step
         |> List.map (fun (ht : Tx.human_turn) ->
-               { Warden.i_phase = Warden.assign_phase ~turn_ts:ht.ht_ts ~events:evs ~fallback;
+               let turn_phase =
+                 if evs <> [] then Warden.assign_phase ~turn_ts:ht.ht_ts ~events:evs ~fallback
+                 else Warden.assign_phase_by_step ~step:ht.ht_step ~markers:step_markers ~fallback in
+               { Warden.i_phase = turn_phase;
                  i_session_id = sf.sf_sid; i_harness = sf.sf_harness;
                  i_step = ht.ht_step; i_ts = ht.ht_ts; i_iso = ht.ht_iso;
                  i_source = ht.ht_source; i_agent_asked = ht.ht_agent_asked;
@@ -564,11 +580,17 @@ let load_human_log_session sid ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dir
   match find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs with
   | None -> None
   | Some sf ->
+      let step_markers =
+        match Metrics_io.read_file_opt sf.sf_path with
+        | Some text -> Warden.infer_session_step_phases text
+        | None -> [] in
       let raw =
         read_interactions_of_file sf
         |> Warden.filter_turns_in_window ?after_step
         |> List.map (fun (ht : Tx.human_turn) ->
-               { Warden.i_phase = "standalone";
+               let turn_phase =
+                 Warden.assign_phase_by_step ~step:ht.ht_step ~markers:step_markers ~fallback:"standalone" in
+               { Warden.i_phase = turn_phase;
                  i_session_id = sf.sf_sid; i_harness = sf.sf_harness;
                  i_step = ht.ht_step; i_ts = ht.ht_ts; i_iso = ht.ht_iso;
                  i_source = ht.ht_source; i_agent_asked = ht.ht_agent_asked;
@@ -613,6 +635,9 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
         qe_post_land_commits = []; qe_traces = [ tr ];
         qe_scratchpad_gotchas = [];
         qe_quest_spec = None;
+        qe_red_ink_events = [];
+        qe_red_ink_current_items = [];
+        qe_red_ink_human_turns = [];
       } in
       let ev = {
         Warden.ev_scope = "session"; ev_active_quests = []; ev_quests = [ qe ];
@@ -634,6 +659,27 @@ let load_feedback_records () =
        match read_opt (feedback_json_path q) with
        | Some text -> Warden.parse_feedback_json ~quest:q text
        | None -> None)
+
+let load_red_ink_human_turns q ~events ~dirs ~pi_dirs ~agy_dirs =
+  let sid_sf =
+    match Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:q events with
+    | Ok sess ->
+        (match sess.s_session_id with
+         | Some sid ->
+             (match find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs with
+              | Some sf -> [ sf ]
+              | None -> [])
+         | None -> [])
+    | Error _ -> [] in
+  let discovered =
+    discover_quest_sessions ~allow_retro_scan:true q ~dirs ~pi_dirs ~agy_dirs
+    |> List.map (fun (sf, _, _, _) -> sf) in
+  let dedup_files =
+    List.fold_left (fun acc sf ->
+        if List.exists (fun x -> x.sf_path = sf.sf_path) acc then acc
+        else sf :: acc) [] (sid_sf @ discovered)
+    |> List.rev in
+  List.concat_map read_interactions_of_file dedup_files
 
 let load_quest q ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let has_ledger = Store.fold_quest q <> None in
@@ -662,10 +708,31 @@ let load_quest q ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let scratchpad_gotchas =
     Scratchpad_io.read_folded q |> Scratchpad.active_gotchas in
   let quest_spec = load_quest_spec_opt q in
+  let red_ink_events =
+    Red_ink_io.load_all_events_for_target ~root:(current_root ())
+      ~target_kind:Red_ink.Quest ~target_slug:q in
+  let red_ink_current_items =
+    if red_ink_events = [] then []
+    else
+      let q_path = quest_json_path q in
+      let ri_path = Red_ink_io.red_ink_copy_of q_path in
+      let raw_opt =
+        match read_opt ri_path with
+        | Some _ as s -> s
+        | None -> read_opt q_path in
+      match raw_opt with
+      | Some raw -> Red_ink.flatten_shape_scope raw
+      | None -> [] in
+  let red_ink_human_turns =
+    if no_sessions || red_ink_events = [] then []
+    else load_red_ink_human_turns q ~events:red_ink_events ~dirs ~pi_dirs ~agy_dirs in
   { Warden.qe_quest = q; qe_nodes = nodes; qe_open_desks = open_desks;
     qe_post_land_commits = post_land; qe_traces = traces;
     qe_scratchpad_gotchas = scratchpad_gotchas;
-    qe_quest_spec = quest_spec }
+    qe_quest_spec = quest_spec;
+    qe_red_ink_events = red_ink_events;
+    qe_red_ink_current_items = red_ink_current_items;
+    qe_red_ink_human_turns = red_ink_human_turns }
 
 let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let (has_cfg, grade_wall_s, grade_roles) =

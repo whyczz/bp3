@@ -34,11 +34,15 @@ let clean_node ?(node = "n1") ?(kind = "code") ?(state = "landed") ?(entries = c
     ne_entries = entries; ne_samples = samples }
 
 let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
-    ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) ?(quest_spec = None) () =
+    ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) ?(quest_spec = None)
+    ?(red_ink_events = []) ?(red_ink_current_items = []) ?(red_ink_human_turns = []) () =
   { Warden.qe_quest = quest; qe_nodes = nodes; qe_open_desks = desks;
     qe_post_land_commits = post_land; qe_traces = traces;
     qe_scratchpad_gotchas = scratchpad_gotchas;
-    qe_quest_spec = quest_spec }
+    qe_quest_spec = quest_spec;
+    qe_red_ink_events = red_ink_events;
+    qe_red_ink_current_items = red_ink_current_items;
+    qe_red_ink_human_turns = red_ink_human_turns }
 
 let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
     ?(grade_wall_s = 300.) ?(grade_roles = Backpack.default_grade_roles)
@@ -994,6 +998,143 @@ let law_stall_wall_inflation_never_causes_cycle_outlier_or_inversion =
         has_rule "grade_inversion" fs = should_invert in
       no_outlier && inv_ok)
 
+(* ---------- red-ink telemetry & detectors (Ticket #36) ---------- *)
+
+let case_red_ink_draft_desk_targeting_and_session_step_phases _ =
+  let q = "2026-12-06-demo" in
+  let draft_edit =
+    {|{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"edit_file","args":{"Path":"\"/tmp/bp3-desks/bp3-abc/drafts/red-ink-2026-12-06-demo/docs/quests/2026-12-06-demo/quest.red-ink.json\""}}]}|} in
+  let draft_prep =
+    {|{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 harness desk prepare --draft red-ink-2026-12-06-demo\""}}]}|} in
+  let red_ink_cmd =
+    {|{"step_index":3,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink tick 2026-12-06-demo\""}}]}|} in
+  let other_prefix =
+    {|{"step_index":4,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 harness desk prepare --draft red-ink-2026-12-06-demo2\""}}]}|} in
+  assert_bool "draft edit targets quest" (Warden.retro_line_targets_quest q draft_edit);
+  assert_bool "draft prepare targets quest" (Warden.retro_line_targets_quest q draft_prep);
+  assert_bool "bp3 red-ink command targets quest" (Warden.retro_line_targets_quest q red_ink_cmd);
+  assert_bool "longer prefix does not bleed" (not (Warden.retro_line_targets_quest q other_prefix));
+  let multi_phase_tx = String.concat "\n" [
+    {|{"step_index":1,"type":"USER_INPUT","content":"let's review this"}|};
+    {|{"step_index":2,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink start --quest 2026-12-06-demo\""}}]}|};
+    {|{"step_index":5,"type":"USER_INPUT","content":"lgtm shape"}|};
+    {|{"step_index":12,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-06-demo n n1 e handoff --commit abc1234 --reason ok\""}}]}|};
+    {|{"step_index":15,"type":"USER_INPUT","content":"ship it"}|};
+  ] in
+  let markers = Warden.infer_session_step_phases multi_phase_tx in
+  assert_equal ~printer:Fun.id "red-ink" (Warden.assign_phase_by_step ~step:1 ~markers ~fallback:"standalone");
+  assert_equal ~printer:Fun.id "red-ink" (Warden.assign_phase_by_step ~step:5 ~markers ~fallback:"standalone");
+  assert_equal ~printer:Fun.id "induct" (Warden.assign_phase_by_step ~step:15 ~markers ~fallback:"standalone");
+  (* Standalone session without phase markers keeps fallback "standalone" *)
+  let plain_markers = Warden.infer_session_step_phases {|{"step_index":1,"type":"USER_INPUT","content":"hello world"}|} in
+  assert_equal ~printer:Fun.id "standalone" (Warden.assign_phase_by_step ~step:1 ~markers:plain_markers ~fallback:"standalone")
+
+let case_red_ink_layer1_slice_thrash_and_baseline_rewrite _ =
+  let base_json =
+    {|{"version":1,"quest":"q-ri","status":"proposed","title":"RI","tldr":"t","bump":"minor","chapters":{"shape":{"problem":"old problem","goal":"old goal","success_picture":["sp1","sp2"]},"scope":{"in":["in1","in2"],"out":["out1"]},"nodes":[]}}|} in
+  let pretty_json =
+    "{\n  \"version\": 1,\n  \"quest\": \"q-ri\",\n  \"chapters\": {\n    \"shape\": {\n      \"problem\": \"OLD   PROBLEM\",\n      \"goal\": \"old goal\",\n      \"success_picture\": [\"sp1\", \"sp2\"]\n    },\n    \"scope\": {\n      \"in\": [\"in1\", \"in2\"],\n      \"out\": [\"out1\"]\n    }\n  }\n}\n" in
+  let rewritten_json =
+    {|{"chapters":{"shape":{"problem":"completely new problem","goal":"completely new goal","success_picture":["new1","new2"]},"scope":{"in":["new_in1","new_in2"],"out":["out1"]}}}|} in
+  let base_items = Red_ink.flatten_shape_scope base_json in
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/q-ri/quest.red-ink.json" ]
+      ~baseline_items:base_items ~shape_hash:(Red_ink.shape_scope_hash base_json)
+      ~artifact_sha256:"h0" ~ts:"2026-12-06T10:00:00Z" () in
+  (* Pretty-printed JSON only + 2 ticks -> 0 red-ink findings *)
+  let clean_evs =
+    let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-ri" [ start_ev ]) in
+    let t1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h1" ~ts:"2026-12-06T10:01:00Z" s0 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "" })) in
+    [ start_ev; t1 ] in
+  let ev_clean = mk_ev [ mk_quest ~quest:"q-ri" ~nodes:[]
+      ~red_ink_events:clean_evs ~red_ink_current_items:(Red_ink.flatten_shape_scope pretty_json) () ] in
+  let fs_clean = Warden.run ev_clean in
+  assert_bool "pretty-printed JSON yields 0% rewrite" (not (has_rule "red_ink_baseline_rewrite" fs_clean));
+  assert_bool "clean ticks yield 0 thrash" (not (has_rule "red_ink_slice_thrash" fs_clean));
+  (* 8 ticks on shape trips Pause_and_reflect + rewritten_json >50% fires BOTH Layer 1 rules *)
+  let rec add_ticks n sess acc =
+    if n <= 0 then (sess, List.rev acc)
+    else
+      let ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h" ~ts:"2026-12-06T10:02:00Z" sess
+          (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "" })) in
+      add_ticks (n - 1) (Red_ink.apply_event sess ev) (ev :: acc) in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-ri" [ start_ev ]) in
+  let (_, ticks8) = add_ticks 8 s0 [] in
+  let ev_bad = mk_ev [ mk_quest ~quest:"q-ri" ~nodes:[]
+      ~red_ink_events:(start_ev :: ticks8)
+      ~red_ink_current_items:(Red_ink.flatten_shape_scope rewritten_json) () ] in
+  let fs_bad = Warden.run ev_bad in
+  assert_bool "8 ticks fires red_ink_slice_thrash" (has_rule "red_ink_slice_thrash" fs_bad);
+  let f_th = find_rule "red_ink_slice_thrash" fs_bad in
+  assert_equal Warden.Major f_th.severity;
+  assert_equal Warden.Git f_th.layer;
+  assert_equal ~printer:Fun.id "red-ink:q-ri#shape" f_th.evidence_ref;
+  assert_bool ">50% rewrite fires red_ink_baseline_rewrite" (has_rule "red_ink_baseline_rewrite" fs_bad);
+  let f_rw = find_rule "red_ink_baseline_rewrite" fs_bad in
+  assert_equal Warden.Major f_rw.severity;
+  assert_equal ~printer:Fun.id "red-ink:q-ri#shape" f_rw.evidence_ref;
+  (* Back jump also fires red_ink_slice_thrash *)
+  let adv = Result.get_ok (Red_ink.transition ~artifact_sha256:"h1" ~ts:"2026-12-06T10:01:00Z" s0
+      (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "" })) in
+  let s1 = Red_ink.apply_event s0 adv in
+  let back_ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h2" ~ts:"2026-12-06T10:02:00Z" s1
+      (Red_ink.Cmd_back { target_slice = "shape"; reason = "reframe"; shape_hash = "" })) in
+  let fs_back = Warden.run (mk_ev [ mk_quest ~quest:"q-ri" ~nodes:[] ~red_ink_events:[ start_ev; adv; back_ev ] () ]) in
+  assert_bool "back jump fires red_ink_slice_thrash" (has_rule "red_ink_slice_thrash" fs_back)
+
+let case_red_ink_layer2_lgtm_integrity_and_tick_drift _ =
+  let sec ts = Option.get (Tx.seconds ts) in
+  let mk_turn step ts source said = {
+    Tx.ht_step = step; ht_ts = sec ts; ht_iso = ts; ht_source = source;
+    ht_agent_asked = "Approve?"; ht_human_said = said; ht_nearby_edges = [];
+  } in
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/q-l2/quest.red-ink.json" ]
+      ~baseline_items:[ "a"; "b" ] ~shape_hash:"" ~artifact_sha256:"h0"
+      ~ts:"2026-12-06T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-l2" [ start_ev ]) in
+  let t1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h1" ~ts:"2026-12-06T10:00:30Z" s0
+      (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "" })) in
+  let s1 = Red_ink.apply_event s0 t1 in
+  (* Advance shape with quote coming from AGY ask_question TOOL_RESULT -> MUST pass cleanly! *)
+  let adv1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h2" ~ts:"2026-12-06T10:01:00Z" s1
+      (Red_ink.Cmd_advance { owner_quote = "yes ship shape"; shape_hash = "" })) in
+  let s2 = Red_ink.apply_event s1 adv1 in
+  (* Advance output with FORGED quote not in human_turns -> MUST fire red_ink_lgtm_unverified! *)
+  let adv2 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h3" ~ts:"2026-12-06T10:05:00Z" s2
+      (Red_ink.Cmd_advance { owner_quote = "totally forged lgtm"; shape_hash = "" })) in
+  (* In output window (10:01:00 .. 10:05:00): 4 human turns and 0 ticks -> MUST fire red_ink_tick_drift! *)
+  let turns = [
+    mk_turn 10 "2026-12-06T10:00:45Z" "ask_question" "A1: Yes ship shape!";
+    mk_turn 20 "2026-12-06T10:02:00Z" "user_input" "wait explain output";
+    mk_turn 21 "2026-12-06T10:02:30Z" "user_input" "what about error codes";
+    mk_turn 22 "2026-12-06T10:03:00Z" "ask_question" "A1: keep E_INVALID_SPEC";
+    mk_turn 23 "2026-12-06T10:04:00Z" "user_input" "still thinking about output";
+  ] in
+  let ev = mk_ev [ mk_quest ~quest:"q-l2" ~nodes:[]
+      ~red_ink_events:[ start_ev; t1; adv1; adv2 ]
+      ~red_ink_human_turns:turns () ] in
+  let fs = Warden.run ev in
+  let unv = List.filter (fun (f : Warden.finding) -> f.rule = "red_ink_lgtm_unverified") fs in
+  assert_equal ~printer:string_of_int 1 (List.length unv);
+  let f_unv = List.hd unv in
+  assert_equal Warden.Major f_unv.severity;
+  assert_equal Warden.Session f_unv.layer;
+  assert_equal ~printer:Fun.id "red-ink:q-l2#output" f_unv.evidence_ref;
+  assert_bool "tick drift fires on 4 turns / 0 ticks in output" (has_rule "red_ink_tick_drift" fs);
+  let f_td = find_rule "red_ink_tick_drift" fs in
+  assert_equal Warden.Major f_td.severity;
+  assert_equal ~printer:Fun.id "red-ink:q-l2#output" f_td.evidence_ref;
+  (* Clean pass: ask_question LGTM + 1 tick + 1 turn -> 0 integrity findings *)
+  let ev_ok = mk_ev [ mk_quest ~quest:"q-l2" ~nodes:[]
+      ~red_ink_events:[ start_ev; t1; adv1 ]
+      ~red_ink_human_turns:[ List.hd turns ] () ] in
+  let fs_ok = Warden.run ev_ok in
+  assert_bool "ask_question LGTM passes cleanly" (not (has_rule "red_ink_lgtm_unverified" fs_ok));
+  assert_bool "1 turn / 1 tick has no drift" (not (has_rule "red_ink_tick_drift" fs_ok))
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
@@ -1003,6 +1144,9 @@ let suite =
     "case_scratchpad_gotchas_surfaced_read_only" >:: case_scratchpad_gotchas_surfaced_read_only;
     "case_quest_window_bounds_and_filter_turns_in_window" >:: case_quest_window_bounds_and_filter_turns_in_window;
     "case_retro_line_targets_quest_excludes_read_and_tool_stdout" >:: case_retro_line_targets_quest_excludes_read_and_tool_stdout;
+    "case_red_ink_draft_desk_targeting_and_session_step_phases" >:: case_red_ink_draft_desk_targeting_and_session_step_phases;
+    "case_red_ink_layer1_slice_thrash_and_baseline_rewrite" >:: case_red_ink_layer1_slice_thrash_and_baseline_rewrite;
+    "case_red_ink_layer2_lgtm_integrity_and_tick_drift" >:: case_red_ink_layer2_lgtm_integrity_and_tick_drift;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
     "case_plug_missing_repo_config" >:: case_plug_missing_repo_config;
     "case_plug_2_cycle_outlier" >:: case_plug_2_cycle_outlier;

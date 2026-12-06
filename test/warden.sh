@@ -565,4 +565,97 @@ out_qact=$(bp warden 2026-11-29-qact --no-sessions)
 assert jq -e 'all(.findings[]; .node != "nstall")' <<< "$out_qact" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslowact" and .observed == "420s grade active" and .threshold == "> 400s grade active")' <<< "$out_qact" >/dev/null
 
+# 18. Ticket #36: AGY TOOL_RESULT / draft-desk human-log --phase red-ink + Layer 1 & Layer 2 red-ink detectors
+mkdir -p docs/quests/2026-12-06-qri
+cat > docs/quests/2026-12-06-qri/quest.json <<'EOF'
+{
+  "version": 1,
+  "quest": "2026-12-06-qri",
+  "status": "proposed",
+  "date": "2026-12-06",
+  "title": "Red-ink Warden Fixture",
+  "tldr": "Exercise red-ink telemetry and Layer 1/2 detectors.",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "baseline problem one",
+      "goal": "baseline goal one",
+      "success_picture": ["baseline sp1", "baseline sp2"]
+    },
+    "scope": {
+      "in": ["baseline in1", "baseline in2"],
+      "out": ["baseline out1"]
+    },
+    "nodes": [
+      {"id": "node-ri-1", "title": "RI1", "tldr": "Exercise red-ink fixture checks.", "kind": "code", "lane": "micro", "intent": "i", "output": "a.txt", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  }
+}
+EOF
+git add docs/quests/2026-12-06-qri/quest.json && git commit -qm "docs: frame qri proposed quest"
+
+ri_agy="$work/ri-agy"
+mkdir -p "$ri_agy/conv-ri-draft/.system_generated/logs"
+t_ri_now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+BP3_SESSION_ID=conv-ri-draft bp red-ink start --quest 2026-12-06-qri >/dev/null
+# Tick once and advance shape using quote from ask_question TOOL_RESULT; then advance output with forged quote + 0 ticks after 4 turns
+BP3_SESSION_ID=conv-ri-draft bp red-ink tick 2026-12-06-qri >/dev/null
+BP3_SESSION_ID=conv-ri-draft bp red-ink advance 2026-12-06-qri --owner-quote "yes shape approved" >/dev/null
+BP3_SESSION_ID=conv-ri-draft bp red-ink advance 2026-12-06-qri --owner-quote "fabricated lgtm quote" >/dev/null
+BP3_SESSION_ID=conv-ri-draft bp red-ink back 2026-12-06-qri --to shape --reason "reframe after thrash" >/dev/null
+# Rewrite >50% of shape+scope in quest.red-ink.json
+cat > docs/quests/2026-12-06-qri/quest.red-ink.json <<'EOF'
+{
+  "version": 1,
+  "quest": "2026-12-06-qri",
+  "status": "proposed",
+  "date": "2026-12-06",
+  "title": "Red-ink Warden Fixture",
+  "tldr": "Exercise red-ink telemetry and Layer 1/2 detectors.",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "completely rewritten problem",
+      "goal": "completely rewritten goal",
+      "success_picture": ["rewritten sp1", "rewritten sp2"]
+    },
+    "scope": {
+      "in": ["rewritten in1", "rewritten in2"],
+      "out": ["baseline out1"]
+    },
+    "nodes": [
+      {"id": "node-ri-1", "title": "RI1", "tldr": "Exercise red-ink fixture checks.", "kind": "code", "lane": "micro", "intent": "i", "output": "a.txt", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  }
+}
+EOF
+cat > "$ri_agy/conv-ri-draft/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_ri_now","content":"<USER_REQUEST>\n/red-ink 2026-12-06-qri on /tmp/bp3-desks/bp3-abc/drafts/red-ink-2026-12-06-qri\n</USER_REQUEST>"}
+{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"$t_ri_now","model":"gemini-3-pro","tool_calls":[{"name":"AskUserQuestion","args":{"questions":[{"question":"Approve shape?"}]}}],"input_tokens":400,"output_tokens":30,"cache_read_tokens":0}
+{"step_index":3,"source":"TOOL","type":"TOOL_RESULT","status":"DONE","created_at":"$t_ri_now","content":"Created At: 2026-12-06\nCompleted At: 2026-12-06\nA1: Yes shape approved!"}
+{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_ri_now","content":"output question 1"}
+{"step_index":5,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_ri_now","content":"output question 2"}
+{"step_index":6,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_ri_now","content":"output question 3"}
+{"step_index":7,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_ri_now","content":"output question 4"}
+EOF
+
+# 18a. human-log --session <agy-draft-fixture> --phase red-ink returns USER_INPUT + AskUserQuestion TOOL_RESULT with exact steps
+out_ri_hl=$(bp warden human-log --session conv-ri-draft --phase red-ink --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$ri_agy")
+assert jq -e '.ok == true and .scope == "session" and .session_id == "conv-ri-draft" and (.interactions | length) == 6' <<< "$out_ri_hl" >/dev/null
+assert jq -e 'any(.interactions[]; .step == 3 and .source == "ask_question" and .phase == "red-ink" and (.human_said | contains("Yes shape approved")))' <<< "$out_ri_hl" >/dev/null
+assert jq -e 'all(.interactions[]; .phase == "red-ink")' <<< "$out_ri_hl" >/dev/null
+
+# 18b. Proposed quest Layer 1 (--no-sessions): fires red_ink_slice_thrash & red_ink_baseline_rewrite (both Major)
+out_ri_l1=$(bp warden 2026-12-06-qri --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "red_ink_slice_thrash" and .severity == "major" and .evidence_ref == "red-ink:2026-12-06-qri#shape")' <<< "$out_ri_l1" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "red_ink_baseline_rewrite" and .severity == "major" and .evidence_ref == "red-ink:2026-12-06-qri#shape")' <<< "$out_ri_l1" >/dev/null
+assert jq -e 'all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_ri_l1" >/dev/null
+
+# 18c. Proposed quest Layer 2 (with AGY transcript): shape ask_question LGTM passes, forged output LGTM caught as Major
+out_ri_l2=$(bp warden 2026-12-06-qri --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$ri_agy")
+assert jq -e '([.findings[] | select(.rule == "red_ink_lgtm_unverified")] | length) == 1' <<< "$out_ri_l2" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity == "major" and .evidence_ref == "red-ink:2026-12-06-qri#output")' <<< "$out_ri_l2" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

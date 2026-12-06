@@ -78,6 +78,9 @@ type quest_evidence = {
   qe_traces : Tx.joined_trace list;
   qe_scratchpad_gotchas : Scratchpad.entry list;
   qe_quest_spec : Quest_spec.t option;
+  qe_red_ink_events : Red_ink.event list;
+  qe_red_ink_current_items : string list;
+  qe_red_ink_human_turns : Tx.human_turn list;
 }
 
 type evidence = {
@@ -791,6 +794,265 @@ let plug_open_questions_survived ev =
         | _ -> [])
     ev.ev_quests
 
+(* 15. red_ink_slice_thrash (Layer 1, Ticket #36): reuses Red_ink.eval_breaker
+   directly; fires when any event in the latest red-ink run trips
+   Pause_and_reflect (8 turns / 2 pivots / 2 oscillations) or performs a Back jump. *)
+let plug_red_ink_slice_thrash ev =
+  List.concat_map (fun qe ->
+      match Red_ink.latest_run_events qe.qe_red_ink_events with
+      | [] -> []
+      | start_ev :: rest ->
+          (match Red_ink.init_from_start ~target_kind:Red_ink.Quest ~target_slug:qe.qe_quest start_ev with
+           | Error _ -> []
+           | Ok s0 ->
+               let (_, hits_rev) =
+                 List.fold_left (fun (sess, acc) (ev : Red_ink.event) ->
+                     let next = Red_ink.apply_event sess ev in
+                     let breaker =
+                       Red_ink.eval_breaker
+                         ~turns:next.s_turns_in_slice
+                         ~pivots:next.s_pivots_in_slice
+                         ~oscillations:next.s_oscillations in
+                     let hit_opt =
+                       if ev.ev_kind = Red_ink.Back then
+                         let slice = next.s_current_slice in
+                         Some (slice, {
+                           rule = "red_ink_slice_thrash";
+                           layer = Git;
+                           severity = Major;
+                           quest = qe.qe_quest;
+                           node = "";
+                           cycle = 0;
+                           observed = Printf.sprintf "back jump to %s (backs=%d)" slice next.s_back_count;
+                           threshold = "0 back jumps & breaker clear";
+                           evidence_ref = Printf.sprintf "red-ink:%s#%s" qe.qe_quest slice;
+                           summary = Printf.sprintf "red-ink jumped back from %s to %s (backs=%d)"
+                             sess.s_current_slice slice next.s_back_count;
+                         })
+                       else if breaker = Red_ink.Pause_and_reflect then
+                         let slice = next.s_current_slice in
+                         Some (slice, {
+                           rule = "red_ink_slice_thrash";
+                           layer = Git;
+                           severity = Major;
+                           quest = qe.qe_quest;
+                           node = "";
+                           cycle = 0;
+                           observed = Printf.sprintf "pause_and_reflect (turns=%d, pivots=%d, osc=%d)"
+                             next.s_turns_in_slice next.s_pivots_in_slice next.s_oscillations;
+                           threshold = "< 8 turns, < 2 pivots, < 2 oscillations";
+                           evidence_ref = Printf.sprintf "red-ink:%s#%s" qe.qe_quest slice;
+                           summary = Printf.sprintf "red-ink tripped PAUSE_AND_REFLECT on slice %s (turns=%d, pivots=%d, osc=%d)"
+                             slice next.s_turns_in_slice next.s_pivots_in_slice next.s_oscillations;
+                         })
+                       else None in
+                     let acc' =
+                       match hit_opt with
+                       | None -> acc
+                       | Some (slice, f) ->
+                           (slice, f) :: List.filter (fun (s, _) -> s <> slice) acc in
+                     (next, acc'))
+                   (s0, []) rest in
+               List.rev_map snd hits_rev))
+    ev.ev_quests
+
+(* 16. red_ink_baseline_rewrite (Layer 1, Ticket #36): compares the start event's
+   flat normalized baseline_items against current shape + scope via
+   Red_ink.baseline_rewrite_ratio (> 0.50). Immune to JSON formatting. *)
+let plug_red_ink_baseline_rewrite ev =
+  List.concat_map (fun qe ->
+      if qe.qe_red_ink_events = [] || qe.qe_red_ink_current_items = [] then []
+      else
+        match Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:qe.qe_quest qe.qe_red_ink_events with
+        | Error _ -> []
+        | Ok sess ->
+            if sess.s_baseline_items = [] then []
+            else
+              let ratio =
+                Red_ink.baseline_rewrite_ratio
+                  ~baseline:sess.s_baseline_items
+                  ~current:qe.qe_red_ink_current_items in
+              if ratio > 0.50 then
+                let pct = ratio *. 100. in
+                [ {
+                    rule = "red_ink_baseline_rewrite";
+                    layer = Git;
+                    severity = Major;
+                    quest = qe.qe_quest;
+                    node = "";
+                    cycle = 0;
+                    observed = Printf.sprintf "%.0f%% shape/scope rewritten" pct;
+                    threshold = "> 50% shape/scope rewritten";
+                    evidence_ref = Printf.sprintf "red-ink:%s#shape" qe.qe_quest;
+                    summary = Printf.sprintf "red-ink rewrote %.0f%% of baseline shape/scope items (> 50%%)" pct;
+                  } ]
+              else [])
+    ev.ev_quests
+
+(* 17 & 18. plug_red_ink_integrity (Layer 2, Ticket #36):
+   - red_ink_lgtm_unverified (Major): every Advance / Resume owner_quote must
+     appear in session human_turns (USER_INPUT + ask_question / AskUserQuestion
+     TOOL_RESULT) inside its slice window.
+   - red_ink_tick_drift (Major): flags glaring tick omission in any slice window:
+     (turns >= 5 && ticks < 2) || (turns >= 4 && ticks == 0). *)
+type red_ink_window = {
+  rw_slice : string;
+  rw_start_ts : float option;
+  rw_end_ts : float option;
+  rw_inclusive_start : bool;
+  rw_ticks : int;
+}
+
+let red_ink_quote_of_event (ev : Red_ink.event) =
+  let pj = Red_ink.parse_payload ev.ev_payload_json in
+  Red_ink.p_str pj "owner_quote"
+
+let red_ink_from_slice_of_event ~fallback (ev : Red_ink.event) =
+  let pj = Red_ink.parse_payload ev.ev_payload_json in
+  match Red_ink.p_str_opt pj "from_slice" with
+  | Some s -> s
+  | None -> fallback
+
+let turns_in_quote_window ~prev_ts ~ev_ts (turns : Tx.human_turn list) =
+  match prev_ts, ev_ts with
+  | Some lo, Some hi ->
+      let lo_eff = if hi <= lo then lo -. 2. else lo in
+      let hi_eff = hi +. 2. in
+      List.filter (fun (ht : Tx.human_turn) ->
+          ht.ht_ts = 0. || (ht.ht_ts >= lo_eff && ht.ht_ts <= hi_eff)) turns
+  | None, Some hi ->
+      let hi_eff = hi +. 2. in
+      List.filter (fun (ht : Tx.human_turn) -> ht.ht_ts = 0. || ht.ht_ts <= hi_eff) turns
+  | _, None -> turns
+
+let count_turns_in_slice_window (w : red_ink_window) (turns : Tx.human_turn list) =
+  match w.rw_start_ts with
+  | None -> 0
+  | Some lo ->
+      List.fold_left (fun acc (ht : Tx.human_turn) ->
+          if ht.ht_ts <= 0. then acc
+          else
+            let ge_lo = if w.rw_inclusive_start then ht.ht_ts >= lo else ht.ht_ts > lo in
+            let le_hi = match w.rw_end_ts with None -> true | Some hi -> ht.ht_ts <= hi in
+            if ge_lo && le_hi then acc + 1 else acc) 0 turns
+
+let check_red_ink_integrity_for_quest (qe : quest_evidence) =
+  if qe.qe_red_ink_events = [] || qe.qe_red_ink_human_turns = [] then []
+  else
+    let events = Red_ink.latest_run_events qe.qe_red_ink_events in
+    match events with
+    | [] -> []
+    | start_ev :: rest ->
+        let turns = qe.qe_red_ink_human_turns in
+        let start_ts = Tx.seconds start_ev.ev_ts in
+        let init_win = {
+          rw_slice = start_ev.ev_slice;
+          rw_start_ts = start_ts;
+          rw_end_ts = None;
+          rw_inclusive_start = true;
+          rw_ticks = 0;
+        } in
+        let (_, _, cur_win_opt, closed_wins_rev, unverified_rev) =
+          List.fold_left
+            (fun (cur_slice, prev_boundary_ts, win_opt, wins_acc, unv_acc) (ev : Red_ink.event) ->
+               let ev_ts = Tx.seconds ev.ev_ts in
+               let check_quote slice =
+                 let raw_quote = red_ink_quote_of_event ev in
+                 let norm_q = Red_ink.normalize_item raw_quote in
+                 let win_turns = turns_in_quote_window ~prev_ts:prev_boundary_ts ~ev_ts turns in
+                 let matched =
+                   norm_q <> ""
+                   && List.exists (fun (ht : Tx.human_turn) ->
+                          Tx.contains (Red_ink.normalize_item ht.ht_human_said) norm_q)
+                        win_turns in
+                 if matched then unv_acc
+                 else
+                   {
+                     rule = "red_ink_lgtm_unverified";
+                     layer = Session;
+                     severity = Major;
+                     quest = qe.qe_quest;
+                     node = "";
+                     cycle = 0;
+                     observed = Printf.sprintf "quote %S not in human turns" (Tx.clip ~max_chars:60 raw_quote);
+                     threshold = "owner_quote verbatim in human_turns";
+                     evidence_ref = Printf.sprintf "red-ink:%s#%s" qe.qe_quest slice;
+                     summary = Printf.sprintf "red-ink %s quote on slice %s was not found in session human turns"
+                       (Red_ink.event_kind_to_string ev.ev_kind) slice;
+                   } :: unv_acc in
+               match ev.ev_kind with
+               | Red_ink.Tick ->
+                   let win_opt' =
+                     Option.map (fun w -> { w with rw_ticks = w.rw_ticks + 1 }) win_opt in
+                   (cur_slice, prev_boundary_ts, win_opt', wins_acc, unv_acc)
+               | Red_ink.Advance ->
+                   let slice = red_ink_from_slice_of_event ~fallback:cur_slice ev in
+                   let unv_acc' = check_quote slice in
+                   let wins_acc' =
+                     match win_opt with
+                     | Some w -> { w with rw_end_ts = ev_ts } :: wins_acc
+                     | None -> wins_acc in
+                   let next_win =
+                     if ev.ev_slice = "settled" then None
+                     else Some {
+                       rw_slice = ev.ev_slice;
+                       rw_start_ts = ev_ts;
+                       rw_end_ts = None;
+                       rw_inclusive_start = false;
+                       rw_ticks = 0;
+                     } in
+                   (ev.ev_slice, ev_ts, next_win, wins_acc', unv_acc')
+               | Red_ink.Resume ->
+                   let slice = if ev.ev_slice <> "" then ev.ev_slice else cur_slice in
+                   let unv_acc' = check_quote slice in
+                   (cur_slice, ev_ts, win_opt, wins_acc, unv_acc')
+               | Red_ink.Back ->
+                   let wins_acc' =
+                     match win_opt with
+                     | Some w -> { w with rw_end_ts = ev_ts } :: wins_acc
+                     | None -> wins_acc in
+                   let next_win = Some {
+                     rw_slice = ev.ev_slice;
+                     rw_start_ts = ev_ts;
+                     rw_end_ts = None;
+                     rw_inclusive_start = false;
+                     rw_ticks = 0;
+                   } in
+                   (ev.ev_slice, ev_ts, next_win, wins_acc', unv_acc)
+               | Red_ink.Finish | Red_ink.Cancel ->
+                   let wins_acc' =
+                     match win_opt with
+                     | Some w -> { w with rw_end_ts = ev_ts } :: wins_acc
+                     | None -> wins_acc in
+                   (ev.ev_slice, ev_ts, None, wins_acc', unv_acc)
+               | Red_ink.Start ->
+                   (ev.ev_slice, ev_ts, Some { init_win with rw_slice = ev.ev_slice; rw_start_ts = ev_ts }, wins_acc, unv_acc))
+            (start_ev.ev_slice, start_ts, Some init_win, [], []) rest in
+        let all_wins =
+          List.rev (match cur_win_opt with Some w -> w :: closed_wins_rev | None -> closed_wins_rev) in
+        let drift_findings =
+          List.filter_map (fun (w : red_ink_window) ->
+              let n_turns = count_turns_in_slice_window w turns in
+              if (n_turns >= 5 && w.rw_ticks < 2) || (n_turns >= 4 && w.rw_ticks = 0) then
+                Some {
+                  rule = "red_ink_tick_drift";
+                  layer = Session;
+                  severity = Major;
+                  quest = qe.qe_quest;
+                  node = "";
+                  cycle = 0;
+                  observed = Printf.sprintf "%d human turns with %d tick(s)" n_turns w.rw_ticks;
+                  threshold = "< 4 turns w/ 0 ticks & < 5 turns w/ < 2 ticks";
+                  evidence_ref = Printf.sprintf "red-ink:%s#%s" qe.qe_quest w.rw_slice;
+                  summary = Printf.sprintf "slice %s had %d human turns but only %d red-ink tick(s)"
+                    w.rw_slice n_turns w.rw_ticks;
+                }
+              else None) all_wins in
+        List.rev unverified_rev @ drift_findings
+
+let plug_red_ink_integrity ev =
+  List.concat_map check_red_ink_integrity_for_quest ev.ev_quests
+
 (* ---------- pipeline & sorting ---------- *)
 
 let layer1_plugs = [
@@ -806,6 +1068,8 @@ let layer1_plugs = [
   plug_human_steer_block;
   plug_design_followup_unlanded;
   plug_open_questions_survived;
+  plug_red_ink_slice_thrash;
+  plug_red_ink_baseline_rewrite;
 ]
 
 let layer2_plugs = [
@@ -849,7 +1113,10 @@ let run ev =
     let l1 = List.concat_map (fun p -> p ev) layer1_plugs in
     let has_traces = List.exists (fun q -> q.qe_traces <> []) ev.ev_quests in
     let l2 = if has_traces then List.concat_map (fun p -> p ev) layer2_plugs else [] in
-    sort_findings (l1 @ l2)
+    let has_red_ink =
+      List.exists (fun q -> q.qe_red_ink_events <> [] && q.qe_red_ink_human_turns <> []) ev.ev_quests in
+    let l2_red_ink = if has_red_ink then plug_red_ink_integrity ev else [] in
+    sort_findings (l1 @ l2 @ l2_red_ink)
 
 (* ---------- serialization (JSON + table) ---------- *)
 
@@ -1118,19 +1385,79 @@ let filter_turns_in_window ?min_ts ?max_ts ?after_step turns =
 let filter_turns_from_floor ~min_ts turns =
   filter_turns_in_window ?min_ts turns
 
-(* Retroactive session matching predicate (warden proposal 2):
+(* Per-step phase inference for standalone --session and retroactive scans (Ticket #36).
+   Recognizes AGY draft-desk red-ink sessions, map.red-ink.json, and bp3 red-ink CLI
+   commands while preserving fallback ("standalone" / "init") when no markers appear. *)
+let line_phase_marker line =
+  if Tx.contains line "bp3 red-ink"
+     || Tx.contains line "quest.red-ink.json"
+     || Tx.contains line "map.red-ink.json"
+     || Tx.contains line "quest.2b-reviewed.json"
+     || Tx.contains line "drafts/red-ink-"
+     || Tx.contains line "--draft red-ink-"
+     || Tx.contains line "--draft=red-ink-"
+     || Tx.contains line "/red-ink"
+  then Some "red-ink"
+  else if Tx.contains line "e handoff"
+          || Tx.contains line "e grade"
+          || Tx.contains line "/induct"
+  then Some "induct"
+  else if Tx.contains line "feedback.json"
+          || Tx.contains line "bp3 release"
+          || Tx.contains line "/warden"
+  then Some "fin"
+  else None
+
+let infer_session_step_phases text =
+  String.split_on_char '\n' text
+  |> List.mapi (fun idx raw_line ->
+         let ln = String.trim raw_line in
+         if ln = "" then None
+         else
+           match line_phase_marker ln with
+           | None -> None
+           | Some ph ->
+               let step =
+                 try
+                   match Yojson.Safe.from_string ln with
+                   | `Assoc _ as j ->
+                       (match Tx.int_of "step_index" j with
+                        | Some s -> s
+                        | None -> idx)
+                   | _ -> idx
+                 with Yojson.Json_error _ -> idx in
+               Some (step, ph))
+  |> List.filter_map Fun.id
+  |> List.stable_sort (fun (s1, _) (s2, _) -> Int.compare s1 s2)
+
+let assign_phase_by_step ~step ~markers ~fallback =
+  match markers with
+  | [] -> fallback
+  | (_, first_ph) :: _ ->
+      let rec go best = function
+        | [] -> best
+        | (ms, mph) :: rest ->
+            if ms <= step then go mph rest else best in
+      go first_ph markers
+
+(* Retroactive session matching predicate (warden proposal 2 + Ticket #36):
    avoid pulling unrelated parallel sessions that only read another quest's
    quest.json as a style example (read_file) or printed its slug in raw tool
    stdout (git log / bp3 q r). Match user prompts, write/edit tool calls to
-   docs/quests/<q>/, or shell commands targeting <q>. *)
-let retro_doc_targets_quest q s = Tx.contains s ("docs/quests/" ^ q ^ "/")
+   docs/quests/<q>/ or draft red-ink desks, or shell commands targeting <q>. *)
+let retro_doc_targets_quest q s =
+  Tx.contains s ("docs/quests/" ^ q ^ "/")
+  || Tx.contains s ("docs/maps/" ^ q ^ "/")
+  || (Tx.contains s "drafts/" && contains_token ~haystack:s ~needle:("red-ink-" ^ q))
 
 let retro_cmd_targets_quest q s =
   Tx.contains s ("bp3 q " ^ q)
   || Tx.contains s ("bp3 warden " ^ q)
   || Tx.contains s ("bp3 release " ^ q)
+  || (Tx.contains s "bp3 red-ink " && contains_token ~haystack:s ~needle:q)
   || Tx.contains s ("--quest " ^ q)
   || Tx.contains s ("--quest=" ^ q)
+  || (Tx.contains s "--draft" && contains_token ~haystack:s ~needle:("red-ink-" ^ q))
 
 let retro_mentions_quest q s =
   retro_doc_targets_quest q s || retro_cmd_targets_quest q s
@@ -1200,7 +1527,7 @@ let retro_line_targets_quest q line =
                  (list_of msg "content")
            | _ -> false)
       | _ -> false
-    with _ -> false
+    with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> false
 
 let build_human_log ?phase ?(limit = 200) raw =
   let cap = max 1 limit in

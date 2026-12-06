@@ -3,4 +3,4 @@
 (library
  (name bp3_warden)
  (wrapped false)
- (libraries bp3_quest yojson str))
+ (libraries bp3_quest bp3_red_ink yojson str))

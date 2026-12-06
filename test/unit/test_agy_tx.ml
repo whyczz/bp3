@@ -319,6 +319,51 @@ let law_clip_and_query_window_respect_bounds =
       && List.for_all (fun (q : Tx.query_step) ->
              q.qs_step >= 10 - win && q.qs_step <= 10 + win && String.length q.qs_text <= 2000) sub)
 
+let case_agy_tool_result_and_ask_user_question_extracted _ =
+  let ask_args = `Assoc [ ("questions", `List [ `Assoc [ ("question", s "Approve Shape slice?") ] ]) ] in
+  let lines = [
+    user_line ~step:1 ~ts:"2026-12-06T10:00:00Z" "/red-ink 2026-12-06-demo";
+    jline [
+      ("step_index", `Int 2); ("source", s "MODEL"); ("type", s "PLANNER_RESPONSE");
+      ("status", s "DONE"); ("created_at", s "2026-12-06T10:00:05Z");
+      ("model", s "gemini-3-pro"); ("input_tokens", `Int 400); ("output_tokens", `Int 40); ("cache_read_tokens", `Int 0);
+      ("tool_calls", `List [ `Assoc [ ("name", s "AskUserQuestion"); ("args", ask_args) ] ]);
+    ];
+    jline [
+      ("step_index", `Int 3); ("source", s "TOOL"); ("type", s "TOOL_RESULT");
+      ("status", s "DONE"); ("created_at", s "2026-12-06T10:00:12Z");
+      ("content", s "Created At: 2026-12-06\nCompleted At: 2026-12-06\nA1: lgtm shape looks crisp");
+    ];
+    jline [
+      ("step_index", `Int 4); ("source", s "MODEL"); ("type", s "PLANNER_RESPONSE");
+      ("status", s "DONE"); ("created_at", s "2026-12-06T10:00:15Z");
+      ("model", s "gemini-3-pro"); ("input_tokens", `Int 500); ("output_tokens", `Int 30); ("cache_read_tokens", `Int 0);
+      ("tool_calls", `List [ `Assoc [ ("name", s "run_command"); ("args", `Assoc [ ("CommandLine", s "\"bp3 red-ink advance 2026-12-06-demo --owner-quote lgtm\"") ]) ] ]);
+    ];
+    jline [
+      ("step_index", `Int 5); ("source", s "TOOL"); ("type", s "TOOL_RESULT");
+      ("status", s "ERROR"); ("created_at", s "2026-12-06T10:00:20Z");
+      ("content", s "E_ILLEGAL_EDGE");
+    ];
+  ] in
+  let text = Gen.text lines in
+  let tx = Agy_tx.parse ~conv_id:"c-tr" text in
+  assert_equal ~printer:string_of_int 2 (List.length tx.tool_events);
+  assert_equal ~printer:string_of_int 1 (Agy_tx.cost tx).tool_errors;
+  let turns = Agy_tx.parse_interactions text in
+  assert_equal ~printer:string_of_int 2 (List.length turns);
+  let t0 = List.nth turns 0 and t1 = List.nth turns 1 in
+  assert_equal ~printer:string_of_int 1 t0.ht_step;
+  assert_equal ~printer:Fun.id "user_input" t0.ht_source;
+  assert_equal ~printer:string_of_int 3 t1.ht_step;
+  assert_equal ~printer:Fun.id "ask_question" t1.ht_source;
+  assert_equal ~printer:Fun.id "Approve Shape slice?" t1.ht_agent_asked;
+  assert_bool "contains TOOL_RESULT answer" (Tx.contains t1.ht_human_said "lgtm shape looks crisp");
+  let win = Agy_tx.query_window ~around:3 ~window:1 text in
+  let s3 = List.find (fun (q : Tx.query_step) -> q.qs_step = 3) win in
+  assert_equal ~printer:Fun.id "tool_result" s3.qs_role;
+  assert_bool "query_window surfaces TOOL_RESULT" (Tx.contains s3.qs_text "lgtm shape looks crisp")
+
 let suite =
   "agy_tx" >::: [
     "case_agy_grader_reads_cost_and_tool_events" >:: case_agy_grader_reads_cost_and_tool_events;
@@ -332,6 +377,7 @@ let suite =
     "case_claude_and_pi_parse_interactions_and_query_window" >:: case_claude_and_pi_parse_interactions_and_query_window;
     "case_agy_batched_planner_response_assigns_shared_te_turn" >:: case_agy_batched_planner_response_assigns_shared_te_turn;
     "case_agy_clock_skew_and_post_handoff_user_turns_never_leak_into_earlier_nodes" >:: case_agy_clock_skew_and_post_handoff_user_turns_never_leak_into_earlier_nodes;
+    "case_agy_tool_result_and_ask_user_question_extracted" >:: case_agy_tool_result_and_ask_user_question_extracted;
     QCheck_ounit.to_ounit2_test law_clip_and_query_window_respect_bounds;
   ]
 

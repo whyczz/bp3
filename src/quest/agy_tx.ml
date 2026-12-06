@@ -45,8 +45,13 @@ let int_of = Tx.int_of
 let unquote_arg s =
   let s = String.trim s in
   if String.length s >= 2 && s.[0] = '"' && s.[String.length s - 1] = '"' then
-    (try match Yojson.Safe.from_string s with `String inner -> inner | _ -> s with _ -> s)
+    (try match Yojson.Safe.from_string s with `String inner -> inner | _ -> s
+     with Yojson.Json_error _ -> s)
   else s
+
+let is_ask_question_tool = function
+  | "ask_question" | "AskUserQuestion" -> true
+  | _ -> false
 
 let usage_of j =
   match int_of "input_tokens" j, int_of "output_tokens" j, int_of "cache_read_tokens" j with
@@ -121,12 +126,12 @@ let parse ?(conv_id = "") ?full_text text =
   let pending : (string * string * float * int * int) list ref = ref [] in
   Array.iteri (fun idx raw_line ->
       if String.trim raw_line <> "" then
-        let parsed = try Some (Yojson.Safe.from_string raw_line) with _ -> None in
+        let parsed = try Some (Yojson.Safe.from_string raw_line) with Yojson.Json_error _ -> None in
         let parsed = match parsed with
           | Some (`Assoc _ as j) when has_truncated j ->
               let fl = Lazy.force full_lines in
               if idx < Array.length fl && String.trim fl.(idx) <> "" then
-                (try Some (Yojson.Safe.from_string fl.(idx)) with _ -> Some j)
+                (try Some (Yojson.Safe.from_string fl.(idx)) with Yojson.Json_error _ -> Some j)
               else Some j
           | other -> other in
         match parsed with
@@ -175,7 +180,7 @@ let parse ?(conv_id = "") ?full_text text =
                      calls := { c_step = step; c_ts = ts; c_name = name; c_cmd = cmd } :: !calls;
                      let start_s = Option.value (Tx.seconds ts) ~default:0. in
                      pending := !pending @ [ (name, cmd, start_s, step, turn) ]) tcs
-             | "GENERIC" ->
+             | "GENERIC" | "TOOL_RESULT" ->
                  bump_clock ts;
                  let status = str "status" j in
                  let is_err = status = "ERROR" in
@@ -333,7 +338,7 @@ let ask_question_summary args =
     | `List _ as l -> Some l
     | `String s ->
         let u = unquote_arg s in
-        (try Some (Yojson.Safe.from_string u) with _ -> None)
+        (try Some (Yojson.Safe.from_string u) with Yojson.Json_error _ -> None)
     | _ -> None in
   match qs_json with
   | Some (`List items) ->
@@ -367,12 +372,12 @@ let resolve_agy_lines ?full_text text =
   Array.mapi (fun idx raw_line ->
       if String.trim raw_line = "" then None
       else
-        let parsed = try Some (Yojson.Safe.from_string raw_line) with _ -> None in
+        let parsed = try Some (Yojson.Safe.from_string raw_line) with Yojson.Json_error _ -> None in
         match parsed with
         | Some (`Assoc _ as j) when has_truncated j ->
             let fl = Lazy.force full_lines in
             if idx < Array.length fl && String.trim fl.(idx) <> "" then
-              (try Some (idx, Yojson.Safe.from_string fl.(idx)) with _ -> Some (idx, j))
+              (try Some (idx, Yojson.Safe.from_string fl.(idx)) with Yojson.Json_error _ -> Some (idx, j))
             else Some (idx, j)
         | Some (`Assoc _ as j) -> Some (idx, j)
         | _ -> None) lines
@@ -414,28 +419,38 @@ let parse_interactions ?full_text text =
                    let args = member "args" tc in
                    let cmd = unquote_arg (str "CommandLine" args) in
                    (match Tx.extract_edge_tag cmd with Some e -> add_edge e | None -> ());
-                   let qs = if name = "ask_question" then ask_question_summary args else "" in
+                   let qs = if is_ask_question_tool name then ask_question_summary args else "" in
                    pending := !pending @ [ (name, qs) ]) tcs
-           | "GENERIC" ->
-               (match !pending with
-                | (name, qs) :: rest ->
-                    pending := rest;
-                    if name = "ask_question" then begin
-                      let body = Tx.strip_agy_tool_headers (str "content" j) in
-                      if body <> "" then begin
-                        let at = Option.value (Tx.seconds ts) ~default:0. in
-                        let asked = if qs <> "" then qs else !last_agent in
-                        turns := {
-                          Tx.ht_step = step; ht_ts = at; ht_iso = ts;
-                          ht_source = "ask_question";
-                          ht_agent_asked = Tx.clip ~max_chars:300 asked;
-                          ht_human_said = Tx.clip ~max_chars:1000 body;
-                          ht_nearby_edges = !recent_edges;
-                        } :: !turns;
-                        recent_edges := []
-                      end
-                    end
-                | [] -> ())
+           | "GENERIC" | "TOOL_RESULT" ->
+               let (tool_name, qs) =
+                 match !pending with
+                 | (name, q) :: rest -> pending := rest; (name, q)
+                 | [] ->
+                     let nm =
+                       let a = str "tool_name" j in
+                       if a <> "" then a else str "name" j in
+                     (nm, "") in
+               if is_ask_question_tool tool_name then begin
+                 let raw_body =
+                   let c = str "content" j in
+                   if c <> "" then c
+                   else
+                     let o = str "output" j in
+                     if o <> "" then o else str "result" j in
+                 let body = Tx.strip_agy_tool_headers raw_body in
+                 if body <> "" then begin
+                   let at = Option.value (Tx.seconds ts) ~default:0. in
+                   let asked = if qs <> "" then qs else !last_agent in
+                   turns := {
+                     Tx.ht_step = step; ht_ts = at; ht_iso = ts;
+                     ht_source = "ask_question";
+                     ht_agent_asked = Tx.clip ~max_chars:300 asked;
+                     ht_human_said = Tx.clip ~max_chars:1000 body;
+                     ht_nearby_edges = !recent_edges;
+                   } :: !turns;
+                   recent_edges := []
+                 end
+               end
            | _ -> ())) resolved;
   List.rev !turns
 
@@ -458,7 +473,7 @@ let query_window ?full_text ~around ~window text =
                      && str "text" j = "" && str "output" j = ""
                   then "tool_call" else "assistant" in
                 (role, txt)
-            | "GENERIC" -> ("tool_result", str "content" j)
+            | "GENERIC" | "TOOL_RESULT" -> ("tool_result", str "content" j)
             | other -> ("system", other ^ ": " ^ str "content" j) in
           steps := { Tx.qs_step = step; qs_ts = ts; qs_role = role;
                      qs_text = Tx.clip ~max_chars:2000 raw_text } :: !steps) resolved;
