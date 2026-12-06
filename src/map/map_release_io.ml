@@ -6,12 +6,11 @@ open Gitx
 open Store
 open Syntax.Result_syntax
 
-let map_release_commit_msg ~slug ~partial ~tag_opt ~body_summary =
-  let scope = if partial then " (partial)" else "" in
+let map_release_commit_msg ~slug ~tag_opt ~body_summary =
   let subj =
     match tag_opt with
-    | Some t -> Printf.sprintf "chore(release): %s (map %s%s)" t slug scope
-    | None -> Printf.sprintf "chore(promote): map %s%s" slug scope in
+    | Some t -> Printf.sprintf "chore(release): %s (map %s)" t slug
+    | None -> Printf.sprintf "chore(promote): map %s" slug in
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
 let quest_bump_at ~source_tip q =
@@ -88,13 +87,13 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
       | Quest_map.Landed | Landed_in_map | Icebox | Canceled -> None
       | _ -> Some lq.lq_spec.q_slug) ev.ev_quests in
   let* () =
-    if unfinished <> [] && not opts.partial then
+    if unfinished <> [] then
       cli_error Names.e_map_incomplete
         (`Assoc [ ("map", json_str slug);
                   ("unfinished", `List (List.map json_str unfinished));
                   ("landed_in_map", `List (List.map json_str promoted)) ])
         ("Map " ^ slug ^ " has unfinished quests (" ^ String.concat ", " unfinished
-         ^ "); finish them or pass --partial.") 1
+         ^ "); finish or cancel them before releasing the map.") 1
     else Ok () in
 
   let effective_lifecycle =
@@ -139,9 +138,7 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
         Some { Release.mq_slug = q.q_slug; mq_label = q.q_label; mq_summary = q.q_summary }
       else None) lm.lm_spec.quests in
 
-  let map_status_after =
-    if opts.partial then Quest_map.map_status_to_string lm.lm_spec.status
-    else Quest_map.map_status_to_string Quest_map.Map_landed in
+  let map_status_after = Quest_map.map_status_to_string Quest_map.Map_landed in
 
   let max_attempts = 3 in
   let rec try_release attempt =
@@ -208,7 +205,7 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
     let notes =
       Release.render_map_what_changed
         ~map_id:slug ~map_title:lm.lm_spec.title ~map_tldr:lm.lm_spec.tldr
-        ~map_path:lm.lm_path ~partial:opts.partial
+        ~map_path:lm.lm_path
         ~tag:(Option.value tag_opt ~default:slug) ~prev_tag
         ~promoted:promoted_summaries ~commit_subjects:commits in
 
@@ -228,13 +225,11 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
         (if manifest_opt = None then [ Backpack.warning_no_repo_config () ] else [])
         @ clamp_warnings in
       let (released_desks, kept_desks, branch_deleted, warnings) =
-        if opts.partial then ([], [], false, [])
-        else Worktree.cleanup_map ~slug ~target ~source_tip ~dry_run:true in
+        Worktree.cleanup_map ~slug ~target ~source_tip ~dry_run:true in
       let v = `Assoc ([
         ("ok", `Bool true);
         ("mode", json_str "map");
         ("map", json_str slug);
-        ("partial", `Bool opts.partial);
         ("map_status", json_str map_status_after);
         ("promoted_quests", `List (List.map json_str promoted));
         ("unfinished_quests", `List (List.map json_str unfinished));
@@ -271,16 +266,14 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
                | _ -> None)
           | None -> None) promoted in
       let* map_files =
-        if opts.partial then Ok []
-        else
-          let cur_map_raw = Option.value (git_show base_tree lm.lm_path) ~default:lm.lm_raw in
-          match Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed cur_map_raw with
-          | Ok updated_map ->
-              Ok (if updated_map <> cur_map_raw then [ (lm.lm_path, updated_map) ] else [])
-          | Error msg ->
-              cli_error Names.e_invalid_spec
-                (`Assoc [ ("file", json_str lm.lm_path); ("detail", json_str msg) ])
-                ("Failed to rewrite map status to landed in " ^ lm.lm_path ^ ": " ^ msg) 1 in
+        let cur_map_raw = Option.value (git_show base_tree lm.lm_path) ~default:lm.lm_raw in
+        match Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed cur_map_raw with
+        | Ok updated_map ->
+            Ok (if updated_map <> cur_map_raw then [ (lm.lm_path, updated_map) ] else [])
+        | Error msg ->
+            cli_error Names.e_invalid_spec
+              (`Assoc [ ("file", json_str lm.lm_path); ("detail", json_str msg) ])
+              ("Failed to rewrite map status to landed in " ^ lm.lm_path ^ ": " ^ msg) 1 in
       let* ver_files =
         match next_ver with
         | None -> Ok []
@@ -300,7 +293,7 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
       let* new_tip =
         if strategy = "fast_forward" && files = [] then Ok source_tip
         else
-          let msg = map_release_commit_msg ~slug ~partial:opts.partial ~tag_opt ~body_summary:notes.Release.body in
+          let msg = map_release_commit_msg ~slug ~tag_opt ~body_summary:notes.Release.body in
           Release_io.plumbing_commit ~base_tree ~parents ~files ~msg in
       let* tag_obj_opt =
         match tag_opt with
@@ -309,9 +302,7 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
             Some obj
         | None -> Ok None in
 
-      let* () =
-        if promoted <> [] then Store.check_write_ready_r ()
-        else Ok () in
+      let* () = Store.check_write_ready_r () in
 
       match Release_io.try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
       | Error err_s ->
@@ -325,7 +316,7 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
           Release_io.sync_clean_worktrees target_wts;
           let reason = match opts.reason with
             | Some r when r <> "" -> r
-            | _ -> "release map " ^ slug ^ (if opts.partial then " (partial)" else "") in
+            | _ -> "release map " ^ slug in
           let* () =
             result_iter (fun q ->
               match fold_quest q with
@@ -334,6 +325,12 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
                     ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
                     ~release_kind ~reason ~id
               | _ -> Ok ()) promoted in
+          let* () =
+            try
+              Map_store.promote_map ~root ~slug ~branch:map_branch ~commit_sha:new_tip
+                ~decider:"human" ~reason;
+              Ok ()
+            with Verdict (code, j) -> Store.cli_error_of_db_error code j in
           let* release_url =
             match tag_opt, gh_repo with
             | Some t, Some r ->
@@ -348,13 +345,11 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
                 !Release_io.self_install_hook ~install_root ~tag:t ~version:nv ~commit:new_tip
             | _ -> Ok None in
           let (released_desks, kept_desks, branch_deleted, warnings) =
-            if opts.partial then ([], [], false, [])
-            else Worktree.cleanup_map ~slug ~target ~source_tip:new_tip ~dry_run:false in
+            Worktree.cleanup_map ~slug ~target ~source_tip:new_tip ~dry_run:false in
           let v = `Assoc ([
             ("ok", `Bool true);
             ("mode", json_str "map");
             ("map", json_str slug);
-            ("partial", `Bool opts.partial);
             ("map_status", json_str map_status_after);
             ("promoted_quests", `List (List.map json_str promoted));
             ("unfinished_quests", `List (List.map json_str unfinished));

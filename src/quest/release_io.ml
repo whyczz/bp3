@@ -10,7 +10,6 @@ open Syntax.Result_syntax
 type opts = {
   quest : string option;
   map : string option;
-  partial : bool;
   commit : string option;
   bump : string option;
   target : string option;
@@ -29,7 +28,7 @@ type opts = {
 let help_release =
   "bp3 release - atomic CAS quest/map promotion and semver release (GitHub Release or annotated git tag):\n\
   \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
-  \  bp3 release --map <slug> [--partial] [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
+  \  bp3 release --map <slug> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
   \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
   \  bp3 release (<quest> | --tag <vX.Y.Z>) --publish-only [--target <branch>] [--remote <name>] [--format json|table]\n\
   Requires BP3_DECIDER=human for any real release (--dry-run is read-only).\n\
@@ -37,7 +36,7 @@ let help_release =
 
 let parse_args args : (opts, cli_err) result =
   let init = {
-    quest = None; map = None; partial = false; commit = None; bump = None; target = None;
+    quest = None; map = None; commit = None; bump = None; target = None;
     remote = "origin"; reason = None; tag = None;
     no_gh = false; no_install = false; ff_only = false;
     dry_run = false; publish_only = false;
@@ -49,9 +48,6 @@ let parse_args args : (opts, cli_err) result =
     | "--map" :: v :: rest ->
         if acc.map <> None then cli_usage "duplicate flag --map"
         else loop seen_remote seen_fmt { acc with map = Some v } rest
-    | "--partial" :: rest ->
-        if acc.partial then cli_usage "duplicate flag --partial"
-        else loop seen_remote seen_fmt { acc with partial = true } rest
     | "--commit" :: v :: rest ->
         if acc.commit <> None then cli_usage "duplicate flag --commit"
         else loop seen_remote seen_fmt { acc with commit = Some v } rest
@@ -485,7 +481,7 @@ let format_table_verdict v =
         | Some other -> Yojson.Safe.to_string other in
       let base_keys =
         if get "mode" = "map" then
-          [ "mode"; "map"; "partial"; "map_status"; "promoted_quests";
+          [ "mode"; "map"; "map_status"; "promoted_quests";
             "lifecycle"; "lifecycle_source";
             "target"; "strategy"; "drift_kind";
             "verified_merged"; "attempts"; "declared_bump"; "bump"; "previous_tag"; "tag";
@@ -621,8 +617,6 @@ let release_commit_msg ~quest_opt ~tag_opt ~subject ~body_summary =
 let run_result ?on_map argv id : (int, cli_err) result =
   let* opts = parse_args argv in
   if opts.help then (print_string help_release; Ok 0)
-  else if opts.partial && opts.map = None then
-    cli_usage "--partial is only valid with --map <slug>"
   else if opts.map <> None then
     let* () =
       if opts.quest <> None || opts.commit <> None then

@@ -349,7 +349,7 @@ type map_quest_summary = {
   mq_summary : string;
 }
 
-let render_map_what_changed ~map_id ~map_title ~map_tldr ~map_path ~partial
+let render_map_what_changed ~map_id ~map_title ~map_tldr ~map_path
     ~tag ~prev_tag ~promoted ~commit_subjects =
   let title =
     if String.trim map_title <> "" then Printf.sprintf "%s — %s" tag (String.trim map_title)
@@ -374,7 +374,6 @@ let render_map_what_changed ~map_id ~map_title ~map_tldr ~map_path ~partial
             List.iter (fun s -> Printf.bprintf buf "- %s\n" (String.trim s)) commit_subjects
         | [] -> Printf.bprintf buf "- Promoted map `%s`\n" map_id));
   Printf.bprintf buf "\nMap: `%s`\n" map_path;
-  if partial then Buffer.add_string buf "Scope: partial wave promotion\n";
   Printf.bprintf buf "Previous tag: %s\n" (Option.value prev_tag ~default:"none");
   { tag; title; body = Buffer.contents buf }
 

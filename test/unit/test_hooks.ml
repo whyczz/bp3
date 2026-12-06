@@ -173,7 +173,7 @@ let case_extract_session_action_matches_explicit_quest_commands_and_red_ink_edit
     ("bp3 release q1 --dry-run", "", None);
     ("BP3_DECIDER=human bp3 release --commit abc1234", "", None);
     ("BP3_DECIDER=human bp3 release --map demo --no-gh", "", Some (Hooks.Session_clear_map "demo"));
-    ("BP3_DECIDER=human bp3 release --map=demo --partial --no-gh", "", None);
+    ("BP3_DECIDER=human bp3 release --map=demo --no-gh", "", Some (Hooks.Session_clear_map "demo"));
     ("bp3 release --map demo --dry-run", "", None);
     ("bp3 harness desk prepare --map demo", "", mbind "demo");
     ("bp3 harness d prepare --map=demo-2", "", mbind "demo-2");

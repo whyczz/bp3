@@ -76,6 +76,26 @@ type node_counts = {
   nc_blocked : int;
 }
 
+type map_event = {
+  me_id : int;
+  me_ts : string;
+  me_edge : string;
+  me_wave : int option;
+  me_quest : string option;
+  me_commit_sha : string option;
+  me_decider : string option;
+  me_reason : string;
+}
+
+type event_fold = {
+  ef_unlocked : string list;
+  ef_started : string list;
+  ef_merged : (string * string) list;
+  ef_passed_waves : (int * string) list;
+  ef_last_status : map_status option;
+  ef_current_wave : int option;
+}
+
 type live_facts = {
   lf_quest_states : (string * quest_status) list;
   lf_external_states : (string * quest_status) list;
@@ -86,6 +106,10 @@ type live_facts = {
   lf_missing_icebox : (string * string list) list;
   lf_promoted_icebox : (string * string list) list;
   lf_map_branch : string option;
+  lf_runtime_status : map_status option;
+  lf_current_wave : int option;
+  lf_map_events : map_event list;
+  lf_merge_verified : (string * bool) list;
 }
 
 let empty_facts = {
@@ -98,6 +122,10 @@ let empty_facts = {
   lf_missing_icebox = [];
   lf_promoted_icebox = [];
   lf_map_branch = None;
+  lf_runtime_status = None;
+  lf_current_wave = None;
+  lf_map_events = [];
+  lf_merge_verified = [];
 }
 
 type live_quest = {
@@ -112,6 +140,10 @@ type eval_result = {
   ev_spec : t;
   ev_map_branch : string option;
   ev_effective_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
+  ev_current_wave : int;
+  ev_unlocked_quests : string list;
+  ev_passed_waves : (int * string) list;
+  ev_map_events : map_event list;
   ev_quests : live_quest list;
   ev_waves : string list list;
   ev_ready : string list;
@@ -168,7 +200,8 @@ type wave_plan_result = {
 }
 
 let reserved_map_verbs =
-  [ "list"; "ls"; "r"; "read"; "diagram"; "check"; "wave" ]
+  [ "list"; "ls"; "r"; "read"; "diagram"; "check"; "wave";
+    "start"; "unlock"; "merged"; "wave-pass"; "cancel" ]
 
 let is_reserved_slug s =
   List.mem s Store.reserved_slugs || List.mem s reserved_map_verbs
@@ -623,9 +656,74 @@ let find_cycle spec =
 let default_status_of_spec q =
   if q.q_icebox <> [] then Icebox else Planned
 
+let fold_map_events (events : map_event list) : event_fold =
+  let empty = {
+    ef_unlocked = [];
+    ef_started = [];
+    ef_merged = [];
+    ef_passed_waves = [];
+    ef_last_status = None;
+    ef_current_wave = None;
+  } in
+  let add_unique x xs = if List.mem x xs then xs else xs @ [ x ] in
+  let set_assoc k v xs = (k, v) :: List.remove_assoc k xs in
+  let res =
+    List.fold_left (fun acc ev ->
+      match ev.me_edge with
+      | "start" ->
+          let w = Option.value ev.me_wave ~default:1 in
+          { acc with
+            ef_last_status = Some Map_active;
+            ef_current_wave = Some (max w (Option.value acc.ef_current_wave ~default:1)) }
+      | "wave_start" ->
+          let w = Option.value ev.me_wave ~default:1 in
+          { acc with
+            ef_current_wave = Some (max w (Option.value acc.ef_current_wave ~default:1)) }
+      | "quest_started" ->
+          (match ev.me_quest with
+           | Some q -> { acc with ef_started = add_unique q acc.ef_started }
+           | None -> acc)
+      | "quest_unlocked" ->
+          (match ev.me_quest with
+           | Some q -> { acc with ef_unlocked = add_unique q acc.ef_unlocked }
+           | None -> acc)
+      | "quest_merged" ->
+          (match ev.me_quest, ev.me_commit_sha with
+           | Some q, Some sha when sha <> "" ->
+               { acc with ef_merged = set_assoc q sha acc.ef_merged }
+           | _ -> acc)
+      | "wave_pass" ->
+          let w = Option.value ev.me_wave ~default:1 in
+          let sha = Option.value ev.me_commit_sha ~default:"" in
+          let next_w = max (Option.value acc.ef_current_wave ~default:1) (w + 1) in
+          { acc with
+            ef_passed_waves = set_assoc w sha acc.ef_passed_waves;
+            ef_current_wave = Some next_w }
+      | "promote" ->
+          { acc with ef_last_status = Some Map_landed }
+      | "cancel" ->
+          { acc with ef_last_status = Some Map_canceled }
+      | _ -> acc) empty events in
+  { res with
+    ef_merged = List.rev res.ef_merged;
+    ef_passed_waves = List.sort (fun (a, _) (b, _) -> compare a b) res.ef_passed_waves }
+
 let evaluate spec facts =
+  let ef = fold_map_events facts.lf_map_events in
+  let eff_map_status =
+    match facts.lf_runtime_status, ef.ef_last_status with
+    | Some st, _ -> st
+    | None, Some st -> st
+    | None, None -> spec.status in
+  let eff_spec = { spec with status = eff_map_status } in
+  let current_wave =
+    match facts.lf_current_wave, ef.ef_current_wave with
+    | Some w, Some ew -> max w ew
+    | Some w, None -> max 1 w
+    | None, Some ew -> max 1 ew
+    | None, None -> 1 in
   let map_eff_lc =
-    match spec.lifecycle with
+    match eff_spec.lifecycle with
     | Some lc -> Some (lc, Quest_spec.Map_src)
     | None ->
         (match facts.lf_repo_lifecycle with
@@ -633,9 +731,21 @@ let evaluate spec facts =
          | None -> None) in
   let live_quests =
     List.map (fun q ->
-      let st = match List.assoc_opt q.q_slug facts.lf_quest_states with
+      let base_st = match List.assoc_opt q.q_slug facts.lf_quest_states with
         | Some s -> s
         | None -> default_status_of_spec q in
+      let st =
+        if base_st = Landed || base_st = Canceled then base_st
+        else
+          match List.assoc_opt q.q_slug ef.ef_merged with
+          | Some sha ->
+              (match List.assoc_opt sha facts.lf_merge_verified with
+               | Some true -> Landed_in_map
+               | Some false -> Ready_to_promote
+               | None -> if facts.lf_map_branch <> None then Ready_to_promote else base_st)
+          | None ->
+              if base_st = Proposed && List.mem q.q_slug ef.ef_started then Active
+              else base_st in
       let nc = List.assoc_opt q.q_slug facts.lf_node_counts in
       let has_qj = match List.assoc_opt q.q_slug facts.lf_has_quest_json with
         | Some b -> b
@@ -650,7 +760,7 @@ let evaluate spec facts =
         | None -> map_eff_lc in
       { lq_spec = q; lq_status = st; lq_node_counts = nc;
         lq_has_quest_json = has_qj; lq_effective_lifecycle = lq_eff_lc })
-      spec.quests in
+      eff_spec.quests in
   let status_of slug =
     match List.find_opt (fun lq -> lq.lq_spec.q_slug = slug) live_quests with
     | Some lq -> Some lq.lq_status
@@ -728,9 +838,13 @@ let evaluate spec facts =
         if waiting = [] then None else Some (b, waiting))
       live_quests in
   {
-    ev_spec = spec;
+    ev_spec = eff_spec;
     ev_map_branch = facts.lf_map_branch;
     ev_effective_lifecycle = map_eff_lc;
+    ev_current_wave = current_wave;
+    ev_unlocked_quests = ef.ef_unlocked;
+    ev_passed_waves = ef.ef_passed_waves;
+    ev_map_events = facts.lf_map_events;
     ev_quests = live_quests;
     ev_waves = waves;
     ev_ready = ready;
@@ -742,6 +856,9 @@ let evaluate spec facts =
     ev_landed = landed;
     ev_canceled = canceled;
   }
+
+let apply_map_events spec events facts =
+  evaluate spec { facts with lf_map_events = events }
 
 (* ---------- check ---------- *)
 
@@ -878,7 +995,23 @@ let check spec facts =
                          [ ("quest", `String q.q_slug);
                            ("errors", `List (List.map (fun s -> `String s) es)) ])))
       ev.ev_quests in
-  let all = track_errs @ dep_diags @ cycle_errs @ icebox_diags @ wave_diags @ lifecycle_errs in
+  let merge_drift_warns =
+    let ef = fold_map_events facts.lf_map_events in
+    List.filter_map (fun (q_slug, sha) ->
+      match List.assoc_opt q_slug quest_map with
+      | Some lq when lq.lq_status = Landed || lq.lq_status = Canceled -> None
+      | Some _ ->
+          if facts.lf_map_branch <> None
+             && List.assoc_opt sha facts.lf_merge_verified <> Some true then
+            Some (mk_warn "W_MAP_MERGE_DRIFT"
+                    (Printf.sprintf "recorded quest_merged commit %s for %s is not an ancestor of %s; downgraded to ready_to_promote"
+                       sha q_slug (Option.value facts.lf_map_branch ~default:"(none)"))
+                    [ ("quest", `String q_slug);
+                      ("commit_sha", `String sha);
+                      ("map_branch", match facts.lf_map_branch with Some b -> `String b | None -> `Null) ])
+          else None
+      | None -> None) ef.ef_merged in
+  let all = track_errs @ dep_diags @ cycle_errs @ icebox_diags @ wave_diags @ lifecycle_errs @ merge_drift_warns in
   let errors = List.filter (fun d -> d.d_level = Err) all in
   let warnings = List.filter (fun d -> d.d_level = Warn) all in
   { ck_ok = (errors = []); ck_errors = errors; ck_warnings = warnings; ck_waves = ev.ev_waves }
@@ -899,7 +1032,7 @@ let wave_plan spec facts =
       wp_map_id = spec.id;
       wp_map_branch = ev.ev_map_branch;
       wp_effective_lifecycle = ev.ev_effective_lifecycle;
-      wp_wave = 1;
+      wp_wave = ev.ev_current_wave;
       wp_launchable = [];
       wp_manual_ready = [];
       wp_in_flight = ev.ev_in_flight;
@@ -914,6 +1047,7 @@ let wave_plan spec facts =
     let by_slug = List.map (fun lq -> (lq.lq_spec.q_slug, lq)) ev.ev_quests in
     let w1 = match ev.ev_waves with w :: _ -> w | [] -> [] in
     let w2 = match ev.ev_waves with _ :: w :: _ -> w | [] -> [] | [_] -> [] in
+    let is_unlocked slug = List.mem slug ev.ev_unlocked_quests in
     let mk_item lq =
       {
         wl_slug = lq.lq_spec.q_slug;
@@ -927,13 +1061,15 @@ let wave_plan spec facts =
     let launchable =
       List.filter_map (fun s ->
         match List.assoc_opt s by_slug with
-        | Some lq when lq.lq_status = Proposed && not lq.lq_spec.q_manual -> Some (mk_item lq)
+        | Some lq when lq.lq_status = Proposed && (not lq.lq_spec.q_manual || is_unlocked s) ->
+            Some (mk_item lq)
         | _ -> None)
         w1 in
     let manual_ready =
       List.filter_map (fun s ->
         match List.assoc_opt s by_slug with
-        | Some lq when lq.lq_status = Proposed && lq.lq_spec.q_manual -> Some (mk_item lq)
+        | Some lq when lq.lq_status = Proposed && lq.lq_spec.q_manual && not (is_unlocked s) ->
+            Some (mk_item lq)
         | _ -> None)
         w1 in
     let satisfied_set =
@@ -967,7 +1103,7 @@ let wave_plan spec facts =
       wp_map_id = spec.id;
       wp_map_branch = ev.ev_map_branch;
       wp_effective_lifecycle = ev.ev_effective_lifecycle;
-      wp_wave = 1;
+      wp_wave = ev.ev_current_wave;
       wp_launchable = launchable;
       wp_manual_ready = manual_ready;
       wp_in_flight = w1_in_flight;
@@ -1054,6 +1190,18 @@ let shared_diagrams_json spec =
   | None -> `List []
   | Some sc -> `List (List.map map_diagram_json sc.sc_diagrams)
 
+let map_event_json (e : map_event) =
+  `Assoc [
+    ("id", `Int e.me_id);
+    ("ts", `String e.me_ts);
+    ("edge", `String e.me_edge);
+    ("wave", match e.me_wave with Some w -> `Int w | None -> `Null);
+    ("quest", opt_str_json e.me_quest);
+    ("commit_sha", opt_str_json e.me_commit_sha);
+    ("decider", opt_str_json e.me_decider);
+    ("reason", `String e.me_reason);
+  ]
+
 let rollup_json ~path ev (ck : check_result) =
   let s = ev.ev_spec in
   `Assoc ([
@@ -1070,6 +1218,7 @@ let rollup_json ~path ev (ck : check_result) =
       ("lifecycle", opt_str_json (Option.map Backpack.lifecycle_to_string s.lifecycle));
       ("path", `String path);
       ("map_branch", opt_str_json ev.ev_map_branch);
+      ("current_wave", `Int ev.ev_current_wave);
       ("overlap_files", `List (List.map (fun h -> `String h) s.overlap_files));
     ] @ eff_lc_fields ev.ev_effective_lifecycle));
   ] @ eff_lc_fields ev.ev_effective_lifecycle @ [
@@ -1087,6 +1236,10 @@ let rollup_json ~path ev (ck : check_result) =
     ("landed_in_map", `List (List.map (fun x -> `String x) ev.ev_landed_in_map));
     ("landed", `List (List.map (fun x -> `String x) ev.ev_landed));
     ("canceled", `List (List.map (fun x -> `String x) ev.ev_canceled));
+    ("unlocked_quests", `List (List.map (fun x -> `String x) ev.ev_unlocked_quests));
+    ("passed_waves", `List (List.map (fun (w, sha) ->
+      `Assoc [ ("wave", `Int w); ("commit_sha", `String sha) ]) ev.ev_passed_waves));
+    ("map_events", `List (List.map map_event_json ev.ev_map_events));
     ("starved", `List (List.map (fun (b, ws) ->
       `Assoc [
         ("blocked", `String b);

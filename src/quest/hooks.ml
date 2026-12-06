@@ -289,8 +289,7 @@ let extract_release_action args =
   else
     match find_flag_value "--map" args with
     | Some m ->
-        if List.mem "--partial" args then None
-        else if valid_slug m then Some (Session_clear_map m)
+        if valid_slug m then Some (Session_clear_map m)
         else None
     | None ->
         let rec go = function
@@ -698,25 +697,25 @@ let has_maps_dir gate_root =
   try Sys.is_directory (Filename.concat gate_root Layout.maps_dir) with Sys_error _ -> false
 
 let sole_active_map_in_root gate_root =
-  let base = Filename.concat gate_root Layout.maps_dir in
-  if not (try Sys.is_directory base with Sys_error _ -> false) then None
+  let db_path = Db.resolve_path () in
+  if db_path <> ":memory:" && not (Sys.file_exists db_path) then None
   else
-    let entries = try Array.to_list (Sys.readdir base) |> List.sort String.compare with Sys_error _ -> [] in
-    let active =
-      List.filter_map (fun slug ->
-        if not (valid_slug slug) then None
-        else
-          let p = Filename.concat (Filename.concat base slug) Layout.map_file in
-          if not (Sys.file_exists p) || Sys.is_directory p then None
-          else
-            try
-              match Yojson.Safe.from_file p with
-              | `Assoc _ as j when member_str j "status" = "active" -> Some slug
-              | _ -> None
-            with Sys_error _ | Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None) entries in
-    match active with
-    | [ m ] -> Some m
-    | _ -> None
+    try
+      let repo_root = Repo_store.resolve_main_root gate_root in
+      Db.with_db ~path:db_path (fun db ->
+          match Repo_store.resolve_repo_id_for_read_in db repo_root with
+          | None -> None
+          | Some repo_id ->
+              let rows =
+                Db.query_rows db
+                  "SELECT slug FROM maps WHERE repo_id = ? AND status = 'active' ORDER BY slug ASC;"
+                  [ Sqlite3.Data.INT (Int64.of_int repo_id) ] in
+              match rows with
+              | [ row ] when Array.length row > 0 ->
+                  let s = Db.data_to_str row.(0) in
+                  if valid_slug s then Some s else None
+              | _ -> None)
+    with Db.Error _ | Sys_error _ | Sqlite3.Error _ -> None
 
 let prune_stale_sessions ~sdir ~now ~ttl_s =
   if Sys.file_exists sdir && Sys.is_directory sdir then

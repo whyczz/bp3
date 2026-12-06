@@ -1,6 +1,7 @@
-(* quest_map_io — read-only git/filesystem adapter and CLI runner for
-   `bp3 map list|ls|r|read|diagram|check|wave` (quest-maps map.2, Ticket #15).
-   Never writes git refs, SQLite, or working-tree files. *)
+(* quest_map_io — git/filesystem/SQLite adapter and CLI runner for
+   `bp3 map list|ls|r|read|diagram|check|wave|start|unlock|merged|wave-pass|cancel`.
+   Read verbs never write git refs, SQLite, or working-tree files; write verbs
+   mutate SQLite maps/map_events while keeping map.json strictly read-only. *)
 
 open Gitx
 
@@ -86,16 +87,15 @@ let resolve_map ~root slug_opt =
   match slug_opt with
   | Some slug -> load_map_by_slug ~root slug
   | None ->
-      let all = discover_maps ~root in
-      let active = List.filter (fun m -> m.lm_spec.status = Quest_map.Map_active) all in
+      let active = Map_store.list_active_maps ~root in
       (match active with
-       | [ m ] -> m
+       | [ r ] -> load_map_by_slug ~root r.Map_store.mr_slug
        | [] ->
            err Names.e_not_found
              (`Assoc [ ("maps_dir", json_str Layout.maps_dir) ])
-             "No active map found under docs/maps/<slug>/map.json." 2
-       | ms ->
-           let ids = List.map (fun m -> m.lm_slug) ms in
+             "No active map in bp3.sqlite; run `bp3 map start <slug>`." 2
+       | rs ->
+           let ids = List.map (fun r -> r.Map_store.mr_slug) rs in
            err Names.e_ambiguous_map
              (`Assoc [ ("maps", `List (List.map json_str ids)) ])
              ("Multiple active maps found (" ^ String.concat ", " ids ^ "); pass <slug> explicitly.") 2)
@@ -261,6 +261,17 @@ let collect_facts_with ~fast ~root ~spec ~map_branch =
         let (st, _) = resolve_quest_status ~root ~map_branch ~has_icebox:false dep in
         Some (dep, st)
       else None) (List.rev !ext_deps) in
+  let runtime_row = Map_store.get_map ~root spec.Quest_map.id in
+  let map_events = Map_store.list_events ~root spec.Quest_map.id in
+  let merge_verified =
+    match map_branch with
+    | None -> []
+    | Some br ->
+        map_events
+        |> List.filter_map (fun (e : Quest_map.map_event) ->
+             if e.me_edge = "quest_merged" then e.me_commit_sha else None)
+        |> List.sort_uniq String.compare
+        |> List.map (fun sha -> (sha, is_ancestor sha br)) in
   {
     Quest_map.lf_quest_states = List.rev !q_states;
     lf_external_states = ext_states;
@@ -271,6 +282,10 @@ let collect_facts_with ~fast ~root ~spec ~map_branch =
     lf_missing_icebox = List.rev !missing_ib;
     lf_promoted_icebox = List.rev !promoted_ib;
     lf_map_branch = map_branch;
+    lf_runtime_status = Option.map (fun r -> r.Map_store.mr_status) runtime_row;
+    lf_current_wave = Option.map (fun r -> r.Map_store.mr_current_wave) runtime_row;
+    lf_map_events = map_events;
+    lf_merge_verified = merge_verified;
   }
 
 let collect_facts ~root ~spec ~map_branch =
@@ -293,16 +308,21 @@ let load_and_evaluate ~root ?ref_override ?(fast = false) ~slug_opt ~branch_opt 
 (* ---------- CLI dispatch ---------- *)
 
 let help_map =
-  "bp3 map - multi-quest chains, parallel waves, and conflict checks (read-only):\n\
+  "bp3 map - multi-quest chains, SQLite active map FSM, parallel waves, and conflict checks:\n\
   bp3 map list|ls [--format json|table]                                list all maps under docs/maps/\n\
-  bp3 map r|read [<slug>] [--branch <ref>] [--format json|table] [--fast]  live rollup + waves (auto-picks sole active map; --fast skips version_ahead & check DP)\n\
+  bp3 map r|read [<slug>] [--branch <ref>] [--format json|table] [--fast]  live rollup + waves (auto-picks sole SQLite active map)\n\
   bp3 map diagram [<slug>] [--branch <ref>] [--format ascii|mermaid|json]  generated DAG diagram\n\
-  bp3 map check [<slug>] [--branch <ref>] [--format json|table]        validate acyclicity, refs, and same-wave owns overlaps\n\
-  bp3 map wave [<slug>] [--branch <ref>] [--format json|table]         hard-gated Wave 1 launch plan\n\
+  bp3 map check [<slug>] [--branch <ref>] [--format json|table]        validate acyclicity, refs, merge drift, and same-wave owns overlaps\n\
+  bp3 map wave [<slug>] [--branch <ref>] [--format json|table]         hard-gated wave launch plan\n\
+  bp3 map start <slug> [--branch <ref>]                                activate map in bp3.sqlite (idempotent; keeps map.json read-only)\n\
+  bp3 map unlock <slug> --quest <q> --reason \"...\"                     unlock a manual quest (requires BP3_DECIDER=human)\n\
+  bp3 map merged <slug> --quest <q> --commit <sha> --reason \"...\"      record quest merge commit on map/<slug>\n\
+  bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"    record Stage B Wave Warden pass and advance wave\n\
+  bp3 map cancel <slug> --reason \"...\"                                 cancel active map in bp3.sqlite (BP3_DECIDER=human if any quest blocked)\n\
   bp3 map -h | --help\n\n\
 Exit codes:\n\
   0  ok (or check/wave clean)\n\
-  1  spec/check error (E_INVALID_SPEC, E_CYCLE, E_OWNS_OVERLAP, ...)\n\
+  1  spec/check/FSM error (E_INVALID_SPEC, E_CYCLE, E_OWNS_OVERLAP, E_ILLEGAL_EDGE, E_HUMAN_REQUIRED, ...)\n\
   2  usage, not-found, or ambiguous active map (E_USAGE, E_NOT_FOUND, E_AMBIGUOUS_MAP)\n"
 
 let is_help = function "-h" | "--help" -> true | _ -> false
@@ -354,7 +374,7 @@ let do_list args =
   if fmt = "table" then begin
     let table_rows = List.map (fun (lm, ev) ->
       [ lm.lm_slug;
-        Quest_map.map_status_to_string lm.lm_spec.status;
+        Quest_map.map_status_to_string ev.Quest_map.ev_spec.status;
         (match ev.Quest_map.ev_map_branch with Some b -> b | None -> "-");
         string_of_int (List.length ev.ev_quests);
         string_of_int (List.length ev.ev_landed);
@@ -372,7 +392,7 @@ let do_list args =
       `Assoc [
         ("id", `String lm.lm_slug);
         ("title", `String lm.lm_spec.title);
-        ("status", `String (Quest_map.map_status_to_string lm.lm_spec.status));
+        ("status", `String (Quest_map.map_status_to_string ev.Quest_map.ev_spec.status));
         ("path", `String lm.lm_path);
         ("map_branch", Quest_map.opt_str_json ev.Quest_map.ev_map_branch);
         ("quests_total", `Int (List.length ev.ev_quests));
@@ -436,6 +456,231 @@ let do_wave args =
   else Render.print_verdict ~fmt:"json" (Quest_map.wave_plan_json wp);
   if wp.wp_ok then 0 else 1
 
+let decider_is_human () =
+  match Sys.getenv_opt "BP3_DECIDER" with
+  | Some "human" -> true
+  | _ -> false
+
+let current_decider () =
+  match Sys.getenv_opt "BP3_DECIDER" with
+  | Some s when String.trim s <> "" -> String.trim s
+  | _ -> "agent"
+
+let require_non_empty_reason ~cmd = function
+  | Some r when String.trim r <> "" -> String.trim r
+  | _ -> usage ("bp3 map " ^ cmd ^ " requires --reason <text>")
+
+let require_quest_in_map (lm : loaded_map) quest =
+  if List.exists (fun (q : Quest_map.map_quest_spec) -> q.q_slug = quest) lm.lm_spec.quests then ()
+  else not_found "quest" quest
+
+let do_start args =
+  let rec loop slug branch reason = function
+    | [] -> (slug, branch, reason)
+    | "--branch" :: b :: rest ->
+        if branch <> None then usage "duplicate flag --branch";
+        loop slug (Some b) reason rest
+    | [ "--branch" ] -> usage "--branch needs a value"
+    | "--reason" :: r :: rest ->
+        if reason <> None then usage "duplicate flag --reason";
+        loop slug branch (Some r) rest
+    | [ "--reason" ] -> usage "--reason needs a value"
+    | f :: _ when String.length f > 0 && f.[0] = '-' ->
+        usage ("unknown flag in bp3 map start: " ^ f)
+    | pos :: rest ->
+        if slug <> None then usage ("unexpected extra positional in bp3 map start: " ^ pos);
+        loop (Some pos) branch reason rest in
+  let (slug_opt, branch_opt, reason_opt) = loop None None None args in
+  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map start requires <slug>" in
+  let root = current_root () in
+  let lm = load_map_by_slug ~root slug in
+  if lm.lm_spec.status = Quest_map.Map_landed || lm.lm_spec.status = Quest_map.Map_canceled then
+    Map_store.illegal_map_edge ~slug ~status:lm.lm_spec.status ~edge:"start";
+  let branch = Option.value branch_opt ~default:(Layout.map_branch slug) in
+  let reason = Option.value reason_opt ~default:"map started" in
+  let (row, idempotent) =
+    Map_store.start_map ~root ~slug ~branch ~decider:(current_decider ()) ~reason in
+  let payload = `Assoc [
+    ("ok", `Bool true);
+    ("map", json_str row.mr_slug);
+    ("status", json_str (Quest_map.map_status_to_string row.mr_status));
+    ("event", json_str "start");
+    ("wave", `Int row.mr_current_wave);
+    ("map_branch", json_str row.mr_branch);
+    ("idempotent", `Bool idempotent);
+  ] in
+  Render.print_verdict ~fmt:"json" payload;
+  0
+
+let do_unlock args =
+  let rec loop slug quest reason = function
+    | [] -> (slug, quest, reason)
+    | "--quest" :: q :: rest ->
+        if quest <> None then usage "duplicate flag --quest";
+        loop slug (Some q) reason rest
+    | [ "--quest" ] -> usage "--quest needs a value"
+    | "--reason" :: r :: rest ->
+        if reason <> None then usage "duplicate flag --reason";
+        loop slug quest (Some r) rest
+    | [ "--reason" ] -> usage "--reason needs a value"
+    | f :: _ when String.length f > 0 && f.[0] = '-' ->
+        usage ("unknown flag in bp3 map unlock: " ^ f)
+    | pos :: rest ->
+        if slug <> None then usage ("unexpected extra positional in bp3 map unlock: " ^ pos);
+        loop (Some pos) quest reason rest in
+  let (slug_opt, quest_opt, reason_opt) = loop None None None args in
+  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map unlock requires <slug>" in
+  let quest = match quest_opt with Some q -> q | None -> usage "bp3 map unlock requires --quest <slug>" in
+  let reason = require_non_empty_reason ~cmd:"unlock" reason_opt in
+  if not (decider_is_human ()) then
+    err Names.e_human_required
+      (`Assoc [ ("map", json_str slug); ("quest", json_str quest); ("edge", json_str "unlock") ])
+      "Unlocking a manual quest requires a human decision (BP3_DECIDER=human)." 1;
+  let root = current_root () in
+  let lm = load_map_by_slug ~root slug in
+  require_quest_in_map lm quest;
+  let row = Map_store.unlock_quest ~root ~slug ~quest ~decider:"human" ~reason in
+  let payload = `Assoc [
+    ("ok", `Bool true);
+    ("map", json_str row.mr_slug);
+    ("status", json_str (Quest_map.map_status_to_string row.mr_status));
+    ("event", json_str "quest_unlocked");
+    ("wave", `Int row.mr_current_wave);
+    ("quest", json_str quest);
+  ] in
+  Render.print_verdict ~fmt:"json" payload;
+  0
+
+let do_merged args =
+  let rec loop slug quest commit reason = function
+    | [] -> (slug, quest, commit, reason)
+    | "--quest" :: q :: rest ->
+        if quest <> None then usage "duplicate flag --quest";
+        loop slug (Some q) commit reason rest
+    | [ "--quest" ] -> usage "--quest needs a value"
+    | "--commit" :: c :: rest ->
+        if commit <> None then usage "duplicate flag --commit";
+        loop slug quest (Some c) reason rest
+    | [ "--commit" ] -> usage "--commit needs a value"
+    | "--reason" :: r :: rest ->
+        if reason <> None then usage "duplicate flag --reason";
+        loop slug quest commit (Some r) rest
+    | [ "--reason" ] -> usage "--reason needs a value"
+    | f :: _ when String.length f > 0 && f.[0] = '-' ->
+        usage ("unknown flag in bp3 map merged: " ^ f)
+    | pos :: rest ->
+        if slug <> None then usage ("unexpected extra positional in bp3 map merged: " ^ pos);
+        loop (Some pos) quest commit reason rest in
+  let (slug_opt, quest_opt, commit_opt, reason_opt) = loop None None None None args in
+  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map merged requires <slug>" in
+  let quest = match quest_opt with Some q -> q | None -> usage "bp3 map merged requires --quest <slug>" in
+  let raw_commit = match commit_opt with Some c -> c | None -> usage "bp3 map merged requires --commit <sha>" in
+  let reason = require_non_empty_reason ~cmd:"merged" reason_opt in
+  let root = current_root () in
+  let lm = load_map_by_slug ~root slug in
+  require_quest_in_map lm quest;
+  let commit_sha =
+    match resolve_commit raw_commit with
+    | Some sha -> sha
+    | None -> not_found "commit" raw_commit in
+  let row =
+    Map_store.record_merged ~root ~slug ~quest ~commit_sha ~decider:(current_decider ()) ~reason in
+  let payload = `Assoc [
+    ("ok", `Bool true);
+    ("map", json_str row.mr_slug);
+    ("status", json_str (Quest_map.map_status_to_string row.mr_status));
+    ("event", json_str "quest_merged");
+    ("wave", `Int row.mr_current_wave);
+    ("quest", json_str quest);
+    ("commit", json_str commit_sha);
+  ] in
+  Render.print_verdict ~fmt:"json" payload;
+  0
+
+let do_wave_pass args =
+  let rec loop slug wave commit reason = function
+    | [] -> (slug, wave, commit, reason)
+    | "--wave" :: w :: rest ->
+        if wave <> None then usage "duplicate flag --wave";
+        (match int_of_string_opt w with
+         | Some n when n >= 1 -> loop slug (Some n) commit reason rest
+         | _ -> usage ("--wave must be a positive integer: " ^ w))
+    | [ "--wave" ] -> usage "--wave needs a value"
+    | "--commit" :: c :: rest ->
+        if commit <> None then usage "duplicate flag --commit";
+        loop slug wave (Some c) reason rest
+    | [ "--commit" ] -> usage "--commit needs a value"
+    | "--reason" :: r :: rest ->
+        if reason <> None then usage "duplicate flag --reason";
+        loop slug wave commit (Some r) rest
+    | [ "--reason" ] -> usage "--reason needs a value"
+    | f :: _ when String.length f > 0 && f.[0] = '-' ->
+        usage ("unknown flag in bp3 map wave-pass: " ^ f)
+    | pos :: rest ->
+        if slug <> None then usage ("unexpected extra positional in bp3 map wave-pass: " ^ pos);
+        loop (Some pos) wave commit reason rest in
+  let (slug_opt, wave_opt, commit_opt, reason_opt) = loop None None None None args in
+  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map wave-pass requires <slug>" in
+  let wave = match wave_opt with Some w -> w | None -> usage "bp3 map wave-pass requires --wave <N>" in
+  let raw_commit = match commit_opt with Some c -> c | None -> usage "bp3 map wave-pass requires --commit <sha>" in
+  let reason = require_non_empty_reason ~cmd:"wave-pass" reason_opt in
+  let root = current_root () in
+  ignore (load_map_by_slug ~root slug);
+  let commit_sha =
+    match resolve_commit raw_commit with
+    | Some sha -> sha
+    | None -> not_found "commit" raw_commit in
+  let row =
+    Map_store.record_wave_pass ~root ~slug ~wave ~commit_sha ~decider:(current_decider ()) ~reason in
+  let payload = `Assoc [
+    ("ok", `Bool true);
+    ("map", json_str row.mr_slug);
+    ("status", json_str (Quest_map.map_status_to_string row.mr_status));
+    ("event", json_str "wave_pass");
+    ("wave", `Int wave);
+    ("next_wave", `Int row.mr_current_wave);
+    ("commit", json_str commit_sha);
+  ] in
+  Render.print_verdict ~fmt:"json" payload;
+  0
+
+let do_cancel args =
+  let rec loop slug reason = function
+    | [] -> (slug, reason)
+    | "--reason" :: r :: rest ->
+        if reason <> None then usage "duplicate flag --reason";
+        loop slug (Some r) rest
+    | [ "--reason" ] -> usage "--reason needs a value"
+    | f :: _ when String.length f > 0 && f.[0] = '-' ->
+        usage ("unknown flag in bp3 map cancel: " ^ f)
+    | pos :: rest ->
+        if slug <> None then usage ("unexpected extra positional in bp3 map cancel: " ^ pos);
+        loop (Some pos) reason rest in
+  let (slug_opt, reason_opt) = loop None None args in
+  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map cancel requires <slug>" in
+  let reason = require_non_empty_reason ~cmd:"cancel" reason_opt in
+  let root = current_root () in
+  let lm = load_map_by_slug ~root slug in
+  let map_branch = resolve_map_branch ~slug None in
+  let facts = collect_facts_with ~fast:true ~root ~spec:lm.lm_spec ~map_branch in
+  let ev = Quest_map.evaluate lm.lm_spec facts in
+  let any_blocked =
+    List.exists (fun (lq : Quest_map.live_quest) -> lq.lq_status = Quest_map.Blocked) ev.ev_quests in
+  if any_blocked && not (decider_is_human ()) then
+    err Names.e_human_required
+      (`Assoc [ ("map", json_str slug); ("edge", json_str "cancel") ])
+      "A quest in this map is blocked; canceling requires a human decision (BP3_DECIDER=human)." 1;
+  let row = Map_store.cancel_map ~root ~slug ~decider:(current_decider ()) ~reason in
+  let payload = `Assoc [
+    ("ok", `Bool true);
+    ("map", json_str row.mr_slug);
+    ("status", json_str (Quest_map.map_status_to_string row.mr_status));
+    ("event", json_str "cancel");
+    ("wave", `Int row.mr_current_wave);
+  ] in
+  Render.print_verdict ~fmt:"json" payload;
+  0
+
 let run = function
   | [] -> print_string help_map; 0
   | h :: _ when is_help h -> print_string help_map; 0
@@ -449,4 +694,14 @@ let run = function
   | "check" :: rest -> do_check rest
   | "wave" :: rest when List.exists is_help rest -> print_string help_map; 0
   | "wave" :: rest -> do_wave rest
-  | sub :: _ -> usage ("unknown bp3 map verb: " ^ sub ^ " (expected list|ls, r|read, diagram, check, wave)")
+  | "start" :: rest when List.exists is_help rest -> print_string help_map; 0
+  | "start" :: rest -> do_start rest
+  | "unlock" :: rest when List.exists is_help rest -> print_string help_map; 0
+  | "unlock" :: rest -> do_unlock rest
+  | "merged" :: rest when List.exists is_help rest -> print_string help_map; 0
+  | "merged" :: rest -> do_merged rest
+  | "wave-pass" :: rest when List.exists is_help rest -> print_string help_map; 0
+  | "wave-pass" :: rest -> do_wave_pass rest
+  | "cancel" :: rest when List.exists is_help rest -> print_string help_map; 0
+  | "cancel" :: rest -> do_cancel rest
+  | sub :: _ -> usage ("unknown bp3 map verb: " ^ sub ^ " (expected list|ls, r|read, diagram, check, wave, start, unlock, merged, wave-pass, cancel)")

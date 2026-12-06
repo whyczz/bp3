@@ -1,10 +1,10 @@
-(* db — machine-local SQLite WAL store (schema v2).
+(* db — machine-local SQLite WAL store (schema v3).
    Bottom-layer plumbing: DB path resolution, WAL/busy_timeout/foreign_keys
    pragmas, PRAGMA user_version migrations, transactional helpers, and
    shared CLI verdict/slug/clock/result primitives for bp3_db / bp3_repo /
-   bp3_ticket / bp3_quest. Zero dependency on bp3_quest. *)
+   bp3_ticket / bp3_quest / bp3_map. Zero dependency on bp3_quest. *)
 
-let current_version = 2
+let current_version = 3
 
 exception Error of int * Yojson.Safe.t
 
@@ -237,6 +237,10 @@ let data_to_str_opt = function
   | Sqlite3.Data.NULL | Sqlite3.Data.NONE -> None
   | d -> Some (data_to_str d)
 
+let data_to_int_opt = function
+  | Sqlite3.Data.NULL | Sqlite3.Data.NONE -> None
+  | d -> Some (data_to_int d)
+
 let query_int db sql params =
   match query_rows db sql params with
   | row :: _ when Array.length row > 0 -> data_to_int row.(0)
@@ -373,6 +377,85 @@ CREATE TABLE IF NOT EXISTS commit_changes_cache (
 );
 |}
 
+let schema_v3_new_tables_sql =
+  {|
+CREATE TABLE IF NOT EXISTS maps (
+  repo_id      INTEGER NOT NULL REFERENCES repos(repo_id),
+  slug         TEXT NOT NULL,
+  status       TEXT NOT NULL CHECK (status IN ('active', 'landed', 'canceled')),
+  map_branch   TEXT NOT NULL,
+  current_wave INTEGER NOT NULL DEFAULT 1,
+  started_at   TEXT NOT NULL,
+  landed_at    TEXT,
+  PRIMARY KEY (repo_id, slug)
+);
+
+CREATE TABLE IF NOT EXISTS map_events (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_id    INTEGER NOT NULL REFERENCES repos(repo_id),
+  map_slug   TEXT NOT NULL,
+  ts         TEXT NOT NULL,
+  edge       TEXT NOT NULL CHECK (edge IN (
+               'start', 'wave_start', 'quest_started', 'quest_unlocked',
+               'quest_merged', 'wave_pass', 'promote', 'cancel'
+             )),
+  wave       INTEGER,
+  quest      TEXT,
+  commit_sha TEXT,
+  decider    TEXT,
+  reason     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_map_events_lookup
+  ON map_events(repo_id, map_slug, id);
+
+CREATE TABLE IF NOT EXISTS scratchpad_entries (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_id     INTEGER NOT NULL REFERENCES repos(repo_id),
+  quest       TEXT NOT NULL,
+  entry_id    INTEGER NOT NULL,
+  ts          TEXT NOT NULL,
+  node        TEXT,
+  author      TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  key         TEXT,
+  body        TEXT NOT NULL,
+  refs_json   TEXT NOT NULL DEFAULT '[]',
+  resolves_id INTEGER,
+  resolution  TEXT,
+  UNIQUE (repo_id, quest, entry_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_scratchpad_lookup
+  ON scratchpad_entries(repo_id, quest, entry_id);
+
+CREATE TABLE IF NOT EXISTS quest_sessions (
+  repo_id       INTEGER NOT NULL REFERENCES repos(repo_id),
+  quest         TEXT NOT NULL,
+  session_id    TEXT NOT NULL,
+  harness       TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at  TEXT NOT NULL,
+  PRIMARY KEY (repo_id, quest, session_id)
+);
+
+CREATE TABLE IF NOT EXISTS desks (
+  repo_id    INTEGER NOT NULL REFERENCES repos(repo_id),
+  run_id     TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  quest      TEXT,
+  node       TEXT,
+  path       TEXT NOT NULL,
+  ref_name   TEXT NOT NULL,
+  detached   INTEGER NOT NULL DEFAULT 0,
+  created_ts INTEGER NOT NULL,
+  PRIMARY KEY (repo_id, run_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_desks_repo
+  ON desks(repo_id, kind, run_id);
+|}
+
 let upgrade_v1_repos_to_v2 db =
   exec_sql db
     {|
@@ -424,10 +507,15 @@ let migrate db =
         if ver = 0 then begin
           exec_sql db schema_v2_base_tables_sql;
           exec_sql db schema_v2_new_tables_sql;
+          exec_sql db schema_v3_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 1 then begin
           upgrade_v1_repos_to_v2 db;
           exec_sql db schema_v2_new_tables_sql;
+          exec_sql db schema_v3_new_tables_sql;
+          exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
+        end else if ver = 2 then begin
+          exec_sql db schema_v3_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = current_version then ()
         else if ver > current_version then

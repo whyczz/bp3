@@ -794,6 +794,96 @@ let case_applicative_multi_error_accumulation _ =
       check "tracks[0]";
       check "quests[0]"
 
+let mk_ev ~id ~edge ?wave ?quest ?sha () : Quest_map.map_event =
+  {
+    me_id = id;
+    me_ts = "2026-12-06T00:00:00Z";
+    me_edge = edge;
+    me_wave = wave;
+    me_quest = quest;
+    me_commit_sha = sha;
+    me_decider = Some "human";
+    me_reason = "test";
+  }
+
+let case_map_events_fold_unlock_and_merge_drift _ =
+  (* Reserved new map write verbs cannot be used as map/quest slugs. *)
+  List.iter
+    (fun v -> assert_bool ("reserved map verb: " ^ v) (Quest_map.is_reserved_slug v))
+    [ "start"; "unlock"; "merged"; "wave-pass"; "cancel" ];
+  let spec = must_parse predictor_map_json in
+  let base_facts = {
+    Quest_map.empty_facts with
+    lf_quest_states = [
+      ("q-foundation", Quest_map.Proposed);
+      ("q-mini-manual", Quest_map.Proposed);
+      ("q-ops-alerts", Quest_map.Proposed);
+      ("q-journal", Quest_map.Proposed);
+    ];
+    lf_external_states = [ ("q-courier-ext", Quest_map.Landed) ];
+    lf_map_branch = Some "map/2026-11-30-post-v050";
+  } in
+  let wp0 = Quest_map.wave_plan spec base_facts in
+  assert_bool "manual quest starts in manual_ready"
+    (List.exists (fun it -> it.Quest_map.wl_slug = "q-mini-manual") wp0.wp_manual_ready);
+  let events = [
+    mk_ev ~id:1 ~edge:"start" ~wave:1 ();
+    mk_ev ~id:2 ~edge:"quest_unlocked" ~wave:1 ~quest:"q-mini-manual" ();
+    mk_ev ~id:3 ~edge:"quest_merged" ~wave:1 ~quest:"q-foundation" ~sha:"aaa111" ();
+    mk_ev ~id:4 ~edge:"quest_merged" ~wave:1 ~quest:"q-ops-alerts" ~sha:"bbb222" ();
+    mk_ev ~id:5 ~edge:"wave_pass" ~wave:1 ~sha:"ccc333" ();
+  ] in
+  let facts = {
+    base_facts with
+    lf_runtime_status = Some Quest_map.Map_active;
+    lf_map_events = events;
+    lf_merge_verified = [ ("aaa111", true); ("bbb222", false) ];
+  } in
+  let ev = Quest_map.apply_map_events spec events facts in
+  assert_equal ~printer:string_of_int 2 ev.ev_current_wave;
+  assert_bool "verified merge is landed_in_map" (List.mem "q-foundation" ev.ev_landed_in_map);
+  assert_bool "drifted merge downgraded to ready_to_promote"
+    (List.mem "q-ops-alerts" ev.ev_ready_to_promote
+     && not (List.mem "q-ops-alerts" ev.ev_landed_in_map));
+  let wp1 = Quest_map.wave_plan spec facts in
+  assert_equal ~printer:string_of_int 2 wp1.wp_wave;
+  assert_bool "unlocked manual quest moves to launchable"
+    (List.exists (fun it -> it.Quest_map.wl_slug = "q-mini-manual") wp1.wp_launchable
+     && not (List.exists (fun it -> it.Quest_map.wl_slug = "q-mini-manual") wp1.wp_manual_ready));
+  assert_bool "W_MAP_MERGE_DRIFT emitted for unverified merge sha"
+    (List.exists (fun (d : Quest_map.diag) -> d.d_code = "W_MAP_MERGE_DRIFT") wp1.wp_warnings)
+
+let law_unlock_iff_launchable_manual =
+  QCheck2.Test.make ~count:150 ~name:"law_unlock_iff_launchable_manual"
+    QCheck2.Gen.(pair bool bool)
+    (fun (unlocked, verified_merge) ->
+      let spec = must_parse predictor_map_json in
+      let events =
+        [ mk_ev ~id:1 ~edge:"start" ~wave:1 () ]
+        @ (if unlocked then [ mk_ev ~id:2 ~edge:"quest_unlocked" ~wave:1 ~quest:"q-mini-manual" () ] else [])
+        @ [ mk_ev ~id:3 ~edge:"quest_merged" ~wave:1 ~quest:"q-foundation" ~sha:"sha1" () ] in
+      let facts = {
+        Quest_map.empty_facts with
+        lf_quest_states = [
+          ("q-foundation", Quest_map.Proposed);
+          ("q-mini-manual", Quest_map.Proposed);
+          ("q-ops-alerts", Quest_map.Proposed);
+          ("q-journal", Quest_map.Proposed);
+        ];
+        lf_external_states = [ ("q-courier-ext", Quest_map.Landed) ];
+        lf_map_branch = Some "map/demo";
+        lf_map_events = events;
+        lf_merge_verified = [ ("sha1", verified_merge) ];
+      } in
+      let wp = Quest_map.wave_plan spec facts in
+      let in_launch = List.exists (fun it -> it.Quest_map.wl_slug = "q-mini-manual") wp.wp_launchable in
+      let in_manual = List.exists (fun it -> it.Quest_map.wl_slug = "q-mini-manual") wp.wp_manual_ready in
+      let has_drift = List.exists (fun (d : Quest_map.diag) -> d.d_code = "W_MAP_MERGE_DRIFT") wp.wp_warnings in
+      in_launch = unlocked
+      && in_manual = (not unlocked)
+      && has_drift = (not verified_merge)
+      && List.mem "q-foundation" wp.wp_landed_in_map = verified_merge)
+
 let suite =
   "quest_map" >::: [
     "case_parse_valid_and_statuses" >:: case_parse_valid_and_statuses;
@@ -807,11 +897,13 @@ let suite =
     "case_shared_context_valid_and_renderers" >:: case_shared_context_valid_and_renderers;
     "case_shared_context_invalid" >:: case_shared_context_invalid;
     "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
+    "case_map_events_fold_unlock_and_merge_drift" >:: case_map_events_fold_unlock_and_merge_drift;
     QCheck_ounit.to_ounit2_test law_globs_overlap_symmetric;
     QCheck_ounit.to_ounit2_test law_globs_overlap_reflexive;
     QCheck_ounit.to_ounit2_test law_waves_cover_acyclic_runnable;
     QCheck_ounit.to_ounit2_test law_cycle_detected;
     QCheck_ounit.to_ounit2_test law_shared_context_roundtrip;
+    QCheck_ounit.to_ounit2_test law_unlock_iff_launchable_manual;
   ]
 
 let () = run_test_tt_main suite

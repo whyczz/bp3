@@ -180,6 +180,13 @@ let do_quest_create_from_file quest_opt file_path fl id =
     if not fl.prepare_desk then []
     else
       let prep = unwrap_cli_result (Worktree.do_prepare_quest ?base:fl.base quest) in
+      (match fl.base with
+       | Some b when String.starts_with ~prefix:"map/" b ->
+           let mslug = String.sub b 4 (String.length b - 4) in
+           if valid_slug mslug then
+             Map_store.record_quest_started ~root:(current_root ()) ~slug:mslug ~quest
+               ?commit_sha:(resolve_commit b) ()
+       | _ -> ());
       let desk_path = Util.get_str prep "path" "" in
       let ready_ids =
         ordered
@@ -1155,12 +1162,33 @@ let help_harness = "bp3 harness - machine-local desks:\n\
   bp3 harness desk list [--quest <quest>]\n\
 Example: bp3 harness desk prepare --quest my-quest\n"
 
+let record_map_hooks_for_desk rest =
+  let root = current_root () in
+  let rec find_base = function
+    | "--base" :: b :: _ -> Some b
+    | _ :: tl -> find_base tl
+    | [] -> None in
+  match rest with
+  | "prepare" :: "--map" :: slug :: _ when valid_slug slug ->
+      Map_store.start_if_needed ~root ~slug ~branch:(Layout.map_branch slug)
+  | "prepare" :: "--quest" :: quest :: flags when valid_slug quest ->
+      (match find_base flags with
+       | Some b when String.starts_with ~prefix:"map/" b ->
+           let mslug = String.sub b 4 (String.length b - 4) in
+           if valid_slug mslug then
+             Map_store.record_quest_started ~root ~slug:mslug ~quest
+               ?commit_sha:(resolve_commit b) ()
+       | _ -> ())
+  | _ -> ()
+
 let do_harness = function
   | [] -> print_string help_harness; 0
   | h :: _ when is_help h -> print_string help_harness; 0
   | ("desk" | "d") :: (h :: _) when is_help h -> print_string help_harness; 0
   | ("desk" | "d") :: rest ->
-      print_verdict ~fmt:"json" (Worktree.run rest); 0
+      let v = Worktree.run rest in
+      record_map_hooks_for_desk rest;
+      print_verdict ~fmt:"json" v; 0
   | sub :: _ ->
       usage ("bp3 harness supports only: desk <derive|create|inspect|remove|prepare|check|exit|release|land|list> (unknown subcommand: " ^ sub ^ ")")
 
@@ -1781,7 +1809,9 @@ let run argv =
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
   | "worktree" :: rest ->
       Gitx.resolve_git_root ();
-      print_verdict ~fmt:"json" (Worktree.run rest); 0
+      let v = Worktree.run rest in
+      record_map_hooks_for_desk rest;
+      print_verdict ~fmt:"json" v; 0
   | "init-repo" :: rest -> do_init_repo rest
   | _ ->
       prerr_endline usage_text; 2

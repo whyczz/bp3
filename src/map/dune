@@ -1,7 +1,7 @@
-; Multi-quest Map engine (quest-maps map.1/map.2): one-way dependency on
-; bp3_quest; pure rules in Quest_map (avoids shadowing Stdlib.Map), read-only
-; IO in Quest_map_io.
+; Multi-quest Map engine (quest-maps map.1/map.2 + SQLite map FSM v3):
+; one-way dependency on bp3_db, bp3_repo, bp3_quest; pure rules in Quest_map
+; (avoids shadowing Stdlib.Map), SQLite persistence in Map_store, IO in Quest_map_io.
 (library
  (name bp3_map)
  (wrapped false)
- (libraries bp3_quest yojson unix))
+ (libraries bp3_db bp3_repo bp3_quest sqlite3 yojson unix))

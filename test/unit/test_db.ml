@@ -39,7 +39,7 @@ let case_fresh_init_and_idempotent_reopen _ =
       let p = Filename.concat (Filename.concat d "nested") "bp3.sqlite" in
       let i1 = Db.info ~path:p () in
       assert_equal ~printer:Fun.id p i1.db_path;
-      assert_equal ~printer:string_of_int 2 i1.schema_version;
+      assert_equal ~printer:string_of_int 3 i1.schema_version;
       assert_equal ~printer:Fun.id "wal" i1.journal_mode;
       assert_equal ~printer:string_of_int 0 i1.repos_count;
       assert_equal ~printer:string_of_int 0 i1.tickets_open;
@@ -51,7 +51,7 @@ let case_fresh_init_and_idempotent_reopen _ =
       assert_equal [] i1.warnings;
       (* Re-opening an already-migrated DB is idempotent. *)
       let i2 = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 2 i2.schema_version;
+      assert_equal ~printer:string_of_int 3 i2.schema_version;
       assert_equal ~printer:Fun.id "wal" i2.journal_mode)
 
 let case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral _ =
@@ -134,7 +134,7 @@ PRAGMA user_version = 1;
             []);
       (* Trigger v1 -> v2 migration via Db.info *)
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 2 info.schema_version;
+      assert_equal ~printer:string_of_int 3 info.schema_version;
       assert_equal ~printer:string_of_int 2 info.repos_count;
       assert_equal ~printer:string_of_int 1 info.tickets_open;
       assert_equal ~printer:string_of_int 1 info.tickets_total;
@@ -153,7 +153,7 @@ PRAGMA user_version = 1;
       match Db_backup.check ~path:p () with
       | Error (_, j) -> assert_failure ("check failed: " ^ Yojson.Safe.to_string j)
       | Ok ck ->
-          assert_equal ~printer:string_of_int 2 ck.ck_schema_version;
+          assert_equal ~printer:string_of_int 3 ck.ck_schema_version;
           assert_equal ~printer:Fun.id "ok" ck.ck_integrity;
           assert_equal ~printer:Fun.id "ok" ck.ck_foreign_keys)
 
@@ -287,7 +287,7 @@ let case_cli_info_check_config_and_usage_errors _ =
       assert_equal ~printer:string_of_int 0 rc;
       let j = Yojson.Safe.from_string out in
       assert_bool "ok true" Yojson.Safe.Util.(j |> member "ok" |> to_bool);
-      assert_equal ~printer:string_of_int 2 Yojson.Safe.Util.(j |> member "schema_version" |> to_int);
+      assert_equal ~printer:string_of_int 3 Yojson.Safe.Util.(j |> member "schema_version" |> to_int);
       assert_equal ~printer:Fun.id "wal" Yojson.Safe.Util.(j |> member "journal_mode" |> to_string);
       let rc_t, out_t = capture_stdout (fun () -> Db_cli.run ~db_path:p [ "info"; "--format"; "table" ]) in
       assert_equal ~printer:string_of_int 0 rc_t;
@@ -380,6 +380,52 @@ let law_daily_snapshot_pruning_safety =
       in
       only_daily && right_count && strictly_older)
 
+let case_v2_to_v3_migration_preserves_data_and_adds_v3_tables _ =
+  with_temp_dir (fun d ->
+      let p = Filename.concat d "legacy-v2.sqlite" in
+      let raw = Sqlite3.db_open p in
+      Fun.protect
+        ~finally:(fun () -> ignore (Sqlite3.db_close raw))
+        (fun () ->
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v2_base_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v2_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw "PRAGMA user_version = 2;");
+          Db.exec_params raw
+            "INSERT INTO repos (name, root_path, mode, added_at, last_seen_at) VALUES (?, ?, ?, ?, ?);"
+            [
+              Sqlite3.Data.TEXT "bp3";
+              Sqlite3.Data.TEXT "/Users/example/m/bp3";
+              Sqlite3.Data.TEXT "self";
+              Sqlite3.Data.TEXT "2026-12-05T00:00:00Z";
+              Sqlite3.Data.TEXT "2026-12-05T00:00:00Z";
+            ];
+          Db.exec_params raw
+            "INSERT INTO kv_config (key, value, updated_at) VALUES (?, ?, ?);"
+            [
+              Sqlite3.Data.TEXT "backup_keep";
+              Sqlite3.Data.TEXT "7";
+              Sqlite3.Data.TEXT "2026-12-05T00:00:00Z";
+            ];
+          let rid = Db.query_int raw "SELECT repo_id FROM repos WHERE name = 'bp3';" [] in
+          Db.exec_params raw
+            "INSERT INTO quests (repo_id, slug, map_slug, goal_type, status, depends_on_json, started_at, created_at) \
+             VALUES (?, 'q-keep', NULL, 'default', 'active', '[]', '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z');"
+            [ Sqlite3.Data.INT (Int64.of_int rid) ]);
+      let info = Db.info ~path:p () in
+      assert_equal ~printer:string_of_int 3 info.schema_version;
+      assert_equal ~printer:string_of_int 1 info.repos_count;
+      assert_equal ~printer:string_of_int 1 info.counts.quests;
+      Db.with_db ~path:p (fun db ->
+          assert_equal (Some "7") (Kv_config.get_in db "backup_keep");
+          List.iter
+            (fun tbl ->
+              let n =
+                Db.query_int db
+                  "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?;"
+                  [ Sqlite3.Data.TEXT tbl ] in
+              assert_equal ~msg:("missing v3 table: " ^ tbl) ~printer:string_of_int 1 n)
+            [ "maps"; "map_events"; "scratchpad_entries"; "quest_sessions"; "desks" ]))
+
 let () =
   run_test_tt_main
     ("db"
@@ -387,6 +433,8 @@ let () =
             "case_fresh_init_and_idempotent_reopen" >:: case_fresh_init_and_idempotent_reopen;
             "case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral"
             >:: case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral;
+            "case_v2_to_v3_migration_preserves_data_and_adds_v3_tables"
+            >:: case_v2_to_v3_migration_preserves_data_and_adds_v3_tables;
             "case_forward_schema_version_refuses_with_db_error"
             >:: case_forward_schema_version_refuses_with_db_error;
             "case_unwritable_parent_path_refuses_with_db_error"

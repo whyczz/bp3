@@ -229,7 +229,7 @@ let case_max_bump_and_render_map_what_changed _ =
   let notes =
     Release.render_map_what_changed
       ~map_id:"demo-map" ~map_title:"Demo Map" ~map_tldr:"Wave rollup."
-      ~map_path:"docs/maps/demo-map/map.json" ~partial:true
+      ~map_path:"docs/maps/demo-map/map.json"
       ~tag:"v0.4.0" ~prev_tag:(Some "v0.3.0")
       ~promoted:[
         { Release.mq_slug = "q1"; mq_label = Some "1.0"; mq_summary = "First quest" };
@@ -239,7 +239,7 @@ let case_max_bump_and_render_map_what_changed _ =
   assert_equal "v0.4.0 — Demo Map" notes.Release.title;
   assert_bool "has q1 bullet" (contains_sub notes.Release.body "- `q1` (1.0): First quest");
   assert_bool "has q2 bullet" (contains_sub notes.Release.body "- `q2`: Second quest");
-  assert_bool "has partial note" (contains_sub notes.Release.body "Scope: partial wave promotion");
+  assert_bool "no partial note" (not (contains_sub notes.Release.body "Scope: partial"));
   assert_bool "has map path" (contains_sub notes.Release.body "Map: `docs/maps/demo-map/map.json`")
 
 let gen_any_bump =

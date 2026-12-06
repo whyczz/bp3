@@ -360,18 +360,17 @@ s_qmap_switch=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-QM
 hooks "$s_qmap_switch" >/dev/null
 jq -e '.target_kind == "quest" and .quest == "q-other" and .map == null and .mode == "induct"' "$sess_dir/conv-QM.json" >/dev/null || fail "conv-QM kept stale map on quest switch: $(cat "$sess_dir/conv-QM.json")"
 
-# 4d. Map sessions: explicit bp3 map wave, sole-active zero-arg bp3 map r, partial vs full release --map
+# 4d. Map sessions: sole-active zero-arg bp3 map r (resolved from bp3.sqlite maps table) and full release --map
 mkdir -p "$repo/docs/maps/demo-map"
-printf '{"version":1,"id":"demo-map","status":"active","title":"Demo","tldr":"t","context":"c","tracks":[],"quests":[]}\n' > "$repo/docs/maps/demo-map/map.json"
+printf '{"version":1,"id":"demo-map","status":"proposed","title":"Demo","tldr":"t","context":"c","tracks":[{"id":"t1","title":"T1"}],"quests":[]}\n' > "$repo/docs/maps/demo-map/map.json"
+(cd "$repo" && BP3_ROOT="$repo" BP3_DB="$BP3_DB" "$work/repo/g-bin" map start demo-map >/dev/null)
 s_map_zero=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-M1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"bp3 map r"}}}' "$repo")
 hooks "$s_map_zero" >/dev/null
 jq -e '.target_kind == "map" and .quest == null and .map == "demo-map" and .mode == "map"' "$sess_dir/conv-M1.json" >/dev/null || fail "zero-arg bp3 map r: $(cat "$sess_dir/conv-M1.json")"
-s_map_part=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-M1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release --map demo-map --partial --no-gh"}}}' "$repo")
-hooks "$s_map_part" >/dev/null
-[ -f "$sess_dir/conv-M1.json" ] || fail "release --map --partial must keep conv-M1.json"
 s_map_full=$(printf '{"hookEventName":"PostToolUse","conversationId":"conv-M1","cwd":"%s","toolCall":{"name":"run_command","args":{"CommandLine":"BP3_DECIDER=human bp3 release --map demo-map --no-gh"}}}' "$repo")
 hooks "$s_map_full" >/dev/null
 [ ! -e "$sess_dir/conv-M1.json" ] || fail "full release --map did not clear conv-M1.json"
+(cd "$repo" && BP3_ROOT="$repo" BP3_DB="$BP3_DB" "$work/repo/g-bin" map cancel demo-map --reason "cleanup" >/dev/null)
 rm -rf "$repo/docs/maps/demo-map"
 
 # Clean-cut guarantee: legacy sessions/ directory is never created
