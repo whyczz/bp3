@@ -1,0 +1,665 @@
+{
+  "version": 1,
+  "quest": "2026-12-06-planning-rails-and-red-ink",
+  "status": "proposed",
+  "date": "2026-12-06",
+  "title": "Planning Rails, Deterministic `bp3 red-ink` FSM, Simplifier Pass, Recursive Map Review, and Warden Audit",
+  "tldr": "Replace planning prose willpower with dense OCaml rails: pre-flight research + Hickey Simplifier/Density pass, node tldr/naming lint, unified map chapters, single-table SQLite v4 `bp3 red-ink` FSM, and fixed AGY/draft-desk Warden audit + anti-forgery.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Planning and `/red-ink` currently rely on 388 lines of prose willpower in skills/red-ink/SKILL.md and 296 lines in skills/quest/SKILL.md. Observed during predictor kalshi-subaccounts (session c48968f5, 2026-12-06): agents copied stale icebox sketches without whole-repo or SOTA pre-flight research, treated earlier alpha constraints as sacred, added complected layers instead of cutting fluff, used opaque node names without 1-line tldrs, skipped owner LGTM gates, spun 10+ turns on broken Shape framing, lacked recursive map red-ink support, and escaped Warden audit because `bp3 warden human-log --phase red-ink` returned 0 interactions on AGY draft desks.",
+      "goal": "Back `/quest`, `/map`, and `/red-ink` with deterministic OCaml schema gates, 1:1 alignment between `quest.json` and all 10 `/red-ink` dimensions (so `/quest` arrives pre-walked / auto-red-inked), a Simplifier & Density lens grounded in Rich Hickey's Simple Made Easy (de-complecting + every dependency, pattern, flag, and name load-bearing), a single-table SQLite v4 `bp3 red-ink` slice FSM covering quests and recursive maps, fixed AGY draft-desk Warden telemetry with thrash/rewrite/anti-forgery detectors, and aggressively pruned planning skills. Promotes docs/icebox/2026-12-05-recursive-map-red-ink.json (copied verbatim to icebox.json) and resolves incoming tickets #30, #31, #34, #35, and #36.",
+      "demo": [
+        "# Design trace: /quest auto-red-inks all 10 dimensions + runs parallel Red Chair || Hickey Simplifier",
+        "$ bp3 q check 2026-12-06-planning-rails-and-red-ink",
+        "-> {ok:true, counts:{critical:0, major:0, minor:0}}  # preflight_research, all 10 red-ink dims, node tldrs/names valid",
+        "# Live /red-ink backed by deterministic SQLite v4 FSM (works for quests AND recursive maps)",
+        "$ bp3 red-ink start --quest 2026-12-06-planning-rails-and-red-ink",
+        "-> {ok:true, current_slice:'shape', turns_in_slice:0, breaker_state:'clear'}",
+        "$ bp3 red-ink advance 2026-12-06-planning-rails-and-red-ink --owner-quote ''",
+        "-> exit 1 {code:'E_ILLEGAL_EDGE'}  # prose willpower replaced by CLI refusal",
+        "$ bp3 red-ink advance 2026-12-06-planning-rails-and-red-ink --owner-quote 'lgtm'",
+        "-> {ok:true, current_slice:'output', turns_in_slice:0}",
+        "# Post-review Warden audit on AGY draft desk",
+        "$ bp3 warden human-log --session <agy-id> --phase red-ink",
+        "-> returns USER_INPUT + ask_question TOOL_RESULT turns with exact step:<N> refs"
+      ],
+      "success_picture": [
+        "`bp3 q check` deterministically validates lean `chapters.shape.preflight_research` (`mode: full` verifying real repo paths + SOTA refs, or `mode: waived` strictly for <=2 micro/direct nodes or `from_map`), required single-line node `tldr`, and concrete descriptive node names; `bp3 q r` surfaces node `tldr` in JSON, table, and tree views.",
+        "`map.json` v1 supports unified optional `chapters: { shape, contract, design, decisions, red_chair }` reusing `Quest_spec` decoders and `bp3 map check` gates, with `docs/maps/sqlite-engine/map.json` migrated cleanly in alpha (deleting the duplicated `shared_context.metadata.{contract,design,decisions}` keys).",
+        "Top-level `bp3 red-ink {start,tick,advance,back,resume,status,finish}` runs a pure OCaml slice FSM in `src/red_ink/` (`bp3_red_ink`) backed by ONE append-only SQLite v4 table (`red_ink_events`), refusing empty `--owner-quote` (`E_ILLEGAL_EDGE`), triggering `WARN_SLOW_SLICE` at 5 turns and `PAUSE_AND_REFLECT` at 8 turns / 2 pivots / 2 back oscillations, expanding recursive maps (`--map <slug>`) deterministically into `plan:<quest>` slices, and validating + adopting by default on `finish`.",
+        "`bp3 warden human-log --session <id> --phase red-ink` returns all AGY `USER_INPUT` and `TOOL_RESULT` (`ask_question` / `AskUserQuestion`) turns on `/tmp/bp3-desks/*/drafts/red-ink-<slug>` with exact `step:<N>` refs; Layer 1 detects `red_ink_slice_thrash` (reusing `Red_ink.eval_breaker`) and flat normalized `red_ink_baseline_rewrite`; Layer 2 `plug_red_ink_integrity` detects `red_ink_lgtm_unverified` and `red_ink_tick_drift`.",
+        "Planning skills (`red-ink`, `quest`, `map`, `naming`, `using-bp3`) wire dual pre-flight + Hickey Simplifier/Density pass (parallel with Red Chair post-draft, and per-slice in `/red-ink`), `bp3 red-ink`, Map Mode, and node `tldr` while cutting `skills/red-ink/SKILL.md` to <=260 lines and `skills/quest/SKILL.md` to <=240 lines."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Tri-pass pre-flight + live Simplifier dogfood across 7 planning skills (1,403 LOC), OCaml core (db, quest, map, warden, hooks, agy_tx), and external SOTA. Caught 4 concrete bugs before coding (db.ml is already schema v3 so red_ink_events must bump v3->v4; Warden only has Major|Minor severities; LGTM anti-forgery must check human_turns including ask_question TOOL_RESULTs; Slice-1 editing must not auto-trip pivot breaker) and cut ~350 LOC via 1-table event folding, -5 CLI flags, flat normalized baseline diff, and 70% leaner preflight_research JSON.",
+        "files_read": [
+          "skills/red-ink/SKILL.md",
+          "skills/quest/SKILL.md",
+          "skills/map/SKILL.md",
+          "skills/naming/SKILL.md",
+          "src/db/db.ml",
+          "src/quest/quest_spec.ml",
+          "src/quest/chapter.ml",
+          "src/quest/render.ml",
+          "src/quest/hooks.ml",
+          "src/quest/agy_tx.ml",
+          "src/map/quest_map.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "context.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://www.infoq.com/presentations/Simple-Made-Easy/",
+            "takeaway": "Rich Hickey (Strange Loop 2011): separate simple (simplex/un-complected) from easy (near at hand); simplicity and load-bearing density are prerequisites for reliability."
+          },
+          {
+            "source": "https://code.claude.com/docs/en/hooks",
+            "takeaway": "Prompts decay over long context; enforce phase gates deterministically via external state and CLI/hook verdicts rather than markdown willpower."
+          },
+          {
+            "source": "https://docs.langchain.com/oss/python/langgraph/interrupts",
+            "takeaway": "HITL pause/resume cursors belong in durable external checkpoints (SQLite) with explicit resume inputs, never LLM memory."
+          },
+          {
+            "source": "https://github.com/OpenHands/software-agent-sdk/blob/main/openhands/sdk/conversation/stuck_detector.py",
+            "takeaway": "Combine typed thrash signals (turns, pivots, oscillation) with ladderized warn vs pause thresholds rather than hair-trigger raw-turn stops."
+          },
+          {
+            "source": "https://research.trychroma.com/context-rot",
+            "takeaway": "Instruction recall degrades continuously with prompt length; keep SKILL.md lean and offload deterministic checks to CLI tools."
+          }
+        ],
+        "constraints_challenged": [
+          "Sign top-level `bp3 red-ink` into context.json#chapters.rules.surfaces.bp3_cli (spans both quest.json and map.json Books; approved by owner 2026-12-06).",
+          "Promote unified optional `chapters: {shape,contract,design,decisions,red_chair}` onto map.json v1 in alpha, retiring untyped shared_context.metadata.{contract,design,decisions} in sqlite-engine.",
+          "Cut skills/red-ink/SKILL.md (388 -> <=260 lines) and skills/quest/SKILL.md (296 -> <=240 lines) by replacing prose LGTM/markdown templates with deterministic CLI rails."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Ticket #30 + Hickey/Density anchor: add `craft.challenge-stale-constraints` and `craft.simple-made-easy-density` (extending `context_spec.ml` craft scopes with `design`), add `engineering-canon.hickey-simple-made-easy` to `context.json#chapters.claims`, and refresh 5 stale `bp3_diff` claim lines.",
+        "Ticket #31: add first-class 1-line `tldr` field to `quest.json#chapters.nodes[]`, enforce `chapter.missing_node_tldr` and `chapter.vague_node_name` forward-only in `bp3 q check`, and surface `tldr` in `bp3 q r` JSON/table/tree outputs.",
+        "Ticket #34: add lean `chapters.shape.preflight_research` schema (`mode: full | waived`) with deterministic `bp3 q check` validation (real repo paths, URL/claim-id check, strict waiver gate for <=2 micro/direct nodes or `from_map`).",
+        "Icebox thaw (`2026-12-05-recursive-map-red-ink`): add unified optional `chapters: { shape, contract, design, decisions, red_chair }` to `map.json` v1 reusing `Quest_spec` decoders, enforce map red-chair/decision checks in `bp3 map check`, and migrate `docs/maps/sqlite-engine/map.json` (deleting moved `shared_context.metadata` keys).",
+        "Ticket #35: build dedicated `src/red_ink/` (`bp3_red_ink`) library + single append-only SQLite v4 table `red_ink_events` (folded purely like `ledger_events`/`scratchpad_entries`) + top-level `bp3 red-ink {start,tick,advance,back,resume,status,finish}` CLI with unified `--owner-quote`, deterministic map `plan:<quest>` slice expansion, default-adopt `finish` (`--cancel` to discard), 5/8-turn + 2-pivot + 2-back circuit breaker, minimal ~10-line `hooks.ml` phase recognition, and zsh/bash completions.",
+        "Ticket #36: fix all 4 root causes in `bp3 warden human-log --phase red-ink` (AGY `TOOL_RESULT` + `AskUserQuestion`, draft-desk `/tmp/bp3-desks/*/drafts/red-ink-<slug>` & `map.red-ink.json` matching, per-step phase inference in `--session` mode, and `proposed` quest trace scanning), plus Layer 1 `red_ink_slice_thrash` & flat normalized `red_ink_baseline_rewrite`, and Layer 2 `plug_red_ink_integrity` (`red_ink_lgtm_unverified` over `human_turns`, `red_ink_tick_drift`, both `Major`).",
+        "Auto-red-inked `/quest` 10-dimension alignment: add optional `chapters.shape.demo[]` and `chapters.design.{layout[], names[], concepts[]}` to `quest.json` v1 (giving all 10 `/red-ink` slices a 1:1 home), validate forward-only in `bp3 q check` on non-landed standard/high quests, and instruct `/quest` to draft + auto-red-ink all 10 dimensions before owner review.",
+        "Simplifier & Density pass + Cold Exit Pass + Post-Red-Ink Warden HCI Audit (isolated skill-change node): wire dual pre-flight (Codebase Spirit + External SOTA), parallel Post-Draft Red Chair + Hickey Simplifier/Density pass (recording cuts inside existing `chapters.red_chair.findings[]` with `rule_id: craft.simple-made-easy-density` / `simplifier.*` — zero new chapters), per-slice Simplicity & Density check in `/red-ink`, a parallel Cold Exit Pass (Closing Red Chair || Closing Hickey Simplifier subagents) on final settle before `bp3 red-ink finish` adoption, and an automatic post-finish `bp3 warden` HCI audit over the `/red-ink` session surfacing concrete `bp3` human-computer interaction improvements across `skills/{red-ink,quest,map,naming,using-bp3}/SKILL.md` with aggressive prose pruning."
+      ],
+      "out": [
+        "Ticket #32 (pre-v0.28 git-ref quest import `bp3 db import-refs` and multi-quest turn-range scoping for unrelated quests — tracked separately).",
+        "Ticket #33 (auto-running `/warden` prep at `goal_fin` and lifting the `<= 3` proposal cap — tracked separately).",
+        "Live slice-cursor statusline rendering in `hooks.ml` (deferred; keep `hooks.ml` diff to ~10 lines for `quest_sessions` phase tagging).",
+        "Auto-generating unframed `quest.json` files during `/red-ink` (stays in `/quest`) or changing `bp3 map wave` execution semantics.",
+        "Harness-specific `PreToolUse` hard-block hooks (CLI + Warden works uniformly across Claude, AGY, Pi, and Codex today)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "quest.json#chapters.shape.preflight_research (full: {mode, summary, files_read[], sota_refs:[{source,takeaway}], constraints_challenged?[]} | waived: {mode, reason, from_map?})",
+        "quest.json#chapters.nodes[].tldr (single-line string, 20..160 chars, non-duplicate of title)",
+        "map.json#chapters ({shape?, contract?, design?, decisions?, red_chair?})",
+        "CLI: `bp3 red-ink start (--quest <q> | --map <m> [--map-only])` (uses current desk root via `Gitx.current_root ()`)",
+        "CLI: `bp3 red-ink tick <target> [--pivot <note>]`",
+        "CLI: `bp3 red-ink advance <target> --owner-quote <verbatim_quote>` (accepts `--owner-lgtm` as alias on `advance`)",
+        "CLI: `bp3 red-ink back <target> --to <slice> --reason <text>`",
+        "CLI: `bp3 red-ink resume <target> --diagnosis <text> --owner-quote <verbatim_quote>`",
+        "CLI: `bp3 red-ink status [<target>] [--format json|table]` (auto-selects sole active session when `<target>` omitted)",
+        "CLI: `bp3 red-ink finish <target> [--cancel]` (validates + adopts by default; `--cancel` discards working copies)",
+        "CLI: `bp3 warden human-log --session <id> --phase red-ink`"
+      ],
+      "outputs": [
+        "Deterministic JSON verdicts from `bp3 red-ink *` carrying `{ok, target_kind, target_slug, scope, slices, current_slice, turns_in_slice, pivots_in_slice, back_count, breaker_state, action, lgtm_history, copied_files}`.",
+        "`bp3 q check` diagnostics for `chapter.missing_preflight_research`, `chapter.invalid_preflight_waiver`, `chapter.missing_node_tldr`, and `chapter.vague_node_name`.",
+        "`bp3 q r <quest>` JSON/table/tree output enriched with per-node `tldr` when `quest.json` is present (keeping historical brief digests byte-identical when `tldr = None`).",
+        "`bp3 map check` diagnostics validating optional `map.json#chapters` (`red_chair` unresolved critical/major findings & open questions, `decisions` shape).",
+        "`bp3 warden` Layer 1 findings (`red_ink_slice_thrash`, `red_ink_baseline_rewrite`) and Layer 2 findings (`red_ink_lgtm_unverified`, `red_ink_tick_drift`, all `Major`) plus populated `human-log --phase red-ink` interactions."
+      ],
+      "error_codes": [
+        "E_ILLEGAL_EDGE (missing/empty --owner-quote, advancing while PAUSE_AND_REFLECT breaker is active, invalid slice transition)",
+        "E_INVALID_SPEC (malformed preflight_research, invalid map.json#chapters, or failed pre-adopt check in `bp3 red-ink finish`)",
+        "E_NOT_FOUND (unknown red-ink session or target quest/map)",
+        "E_CONFLICT (starting an active red-ink session when one is already open, or ambiguous omit-target `status` with >1 active sessions)"
+      ]
+    },
+    "design": {
+      "summary": "De-complected, load-bearing OCaml architecture (Rich Hickey Simple Made Easy + bp3 craft rules). One append-only SQLite v4 table `red_ink_events` folded purely into session state (zero mutable session table, zero UPDATE drift); flat deterministic slice expansion for recursive maps (zero sub-cursor state); existing `chapters.red_chair.findings[]` carries `simplifier.*` cuts across both Quest and Map Books (zero new chapters); flat normalized string-list baseline rewrite ratio (~15 LOC); and Warden Layer 2 verifies owner quotes against full `human_turns` (`USER_INPUT` + `ask_question` `TOOL_RESULT`).",
+      "data_models": [
+        "SQLite v4 table `red_ink_events (id, repo_id, target_kind, target_slug, seq, kind, slice, payload_json, artifact_sha256, ts)` (append-only, UNIQUE(repo_id, target_kind, target_slug, seq); `seq=1, kind='start'` payload carries `scope`, `slices[]`, `copied_files[]`, `baseline_items[]`, and optional `session_id`; `Db.current_version` bumped 3 -> 4)",
+        "Pure folded `Red_ink.session` projected read-only from `red_ink_events` (same event-fold pattern as `ledger_events` and `scratchpad_entries`)",
+        "OCaml `Quest_spec.preflight_research` (`Preflight_full {summary; files_read; sota_refs; constraints_challenged}` | `Preflight_waived {reason; from_map}`) on `shape_chapter`, plus `tldr : string option` on `node_spec`",
+        "OCaml `Quest_map.map_chapters` reusing `Quest_spec.{shape_chapter, contract_chapter, design_chapter, decision_entry, red_chair_chapter}`"
+      ],
+      "state_machine": [
+        "Single quest slice list: `[shape; output; inputs; data; state; functions; layout; names; concepts; plan; settled]`.",
+        "Recursive map (`--map <m>` default): deterministically expands framed `proposed` quests in wave order into `[shape; ...; concepts; plan; plan:<q1>; plan:<q2>; ...; settled]` (`--map-only` omits `plan:<q*>`). `landed`, `canceled`, and `icebox` entries stay read-only.",
+        "`tick` appends a `tick` event, increments `turns_in_slice`, increments `pivots_in_slice` ONLY on explicit `--pivot <note>` or when `shape`/`scope` mutates *after* advancing past `shape` (`current_slice <> 'shape'`), emits `WARN_SLOW_SLICE` at `turns == 5`, and trips `PAUSE_AND_REFLECT` at `turns >= 8 || pivots >= 2 || back_oscillations >= 2`.",
+        "`advance` refuses `E_ILLEGAL_EDGE` if `breaker_state == pause_and_reflect` or `--owner-quote` is blank (<2 trimmed chars); appends `advance` with verbatim quote + `artifact_sha256`, moves to next slice in `slices[]`, and resets per-slice counters.",
+        "`resume` requires `--diagnosis` and `--owner-quote` to clear `PAUSE_AND_REFLECT`.",
+        "`back --to <earlier_slice> --reason` jumps backward to any prior slice in `slices[]`, incrementing `back_count` (and oscillation count on repeated back-out).",
+        "`finish` validates all copied `.red-ink.json` working copies with `bp3 map check` / `bp3 q check`, refuses on any critical/major error, atomically adopts working copies over originals, and appends `finish` (`--cancel` discards copies and appends `cancel`)."
+      ],
+      "functions": [
+        "src/red_ink/red_ink.ml: pure `fold`, `transition`, `eval_breaker`, `flatten_shape_scope`, `baseline_rewrite_ratio`, `render_status_json`, `render_status_table` (zero I/O)",
+        "src/red_ink/red_ink_io.ml: SQLite v4 append-only event I/O, working-copy snapshot/adopt, `run : string list -> int` CLI entry",
+        "src/quest/chapter.ml: `check_preflight_research`, `check_red_ink_dimensions`, `check_node_tldr`, `check_node_name`",
+        "src/quest/agy_tx.ml: unified `GENERIC | TOOL_RESULT` interaction extractor supporting `ask_question` and `AskUserQuestion`",
+        "src/warden/warden.ml: Layer 1 `plug_red_ink_slice_thrash` (reusing `Red_ink.eval_breaker`) + `plug_red_ink_baseline_rewrite` (flat ratio > 0.50); Layer 2 `plug_red_ink_integrity` (`red_ink_lgtm_unverified` + `red_ink_tick_drift`, both `Major`)"
+      ],
+      "layout": [
+        "BEFORE: src/quest/main.ml (1,797 LOC); src/db/db.ml (v3); src/map/quest_map.ml (no chapters); skills/{red-ink,quest,map,naming,using-bp3}/SKILL.md (388/296/160/81/224 LOC)",
+        "AFTER (+1 new lib, zero bloat in main.ml):",
+        "  src/red_ink/dune               (new lib `bp3_red_ink` depending on `bp3_db`, `bp3_quest`, `bp3_map`)",
+        "  src/red_ink/red_ink.ml         (pure FSM, fold, breaker, flat baseline diff, renderers)",
+        "  src/red_ink/red_ink_io.ml      (SQLite v4 event I/O, working-copy snapshot/adopt, CLI `run`)",
+        "  src/db/db.ml                   (schema v3 -> v4: append-only `red_ink_events`)",
+        "  src/quest/{context_spec,quest_spec,chapter,render,names,main,hooks,agy_tx}.ml  (schemas, checks, 1-line dispatch, ~10-line hook tag, TOOL_RESULT fix)",
+        "  src/map/quest_map.ml           (optional typed `chapters` reusing `Quest_spec` decoders)",
+        "  src/warden/{warden,warden_io}.ml (human-log fixes + L1/L2 red-ink rules)",
+        "  completions/{_bp3,bp3.bash}    (`bp3 red-ink` shell completions)",
+        "  test/unit/test_red_ink.ml + test/red-ink.sh  (registered in test/suites.tsv)",
+        "  skills/{red-ink,quest,map,naming,using-bp3}/SKILL.md  (red-ink <=260, quest <=240)"
+      ],
+      "names": [
+        "bp3 red-ink: top-level CLI door (`Names.door_red_ink = \"red-ink\"`), library `bp3_red_ink`",
+        "start | tick | advance | back | resume | status | finish: the 7 `bp3 red-ink` verbs",
+        "--owner-quote: single canonical verbatim owner-quote flag on `advance` and `resume` (`--owner-lgtm` accepted as alias on `advance`)",
+        "--cancel: optional `finish` flag to discard working copies instead of default validate+adopt",
+        "--map-only: optional `start --map <m>` flag skipping `plan:<quest>` sub-slices",
+        "red_ink_events: sole SQLite v4 append-only table (`id, repo_id, target_kind, target_slug, seq, kind, slice, payload_json, artifact_sha256, ts`)",
+        "preflight_research: `chapters.shape.preflight_research` (`mode: full | waived`)",
+        "demo / layout / names / concepts: 4 optional `string[]` fields aligning `quest.json` 1:1 with all 10 `/red-ink` slices",
+        "tldr: required single-line `chapters.nodes[].tldr` (20..160 chars)",
+        "craft.challenge-stale-constraints / craft.simple-made-easy-density: two `design`-scoped craft rules in `context.json`",
+        "red_ink_slice_thrash / red_ink_baseline_rewrite / red_ink_lgtm_unverified / red_ink_tick_drift: 4 deterministic `Major` Warden rules"
+      ],
+      "concepts": [
+        "de-complecting (Simple Made Easy): untangling orthogonal concerns (state, identity, policy, transport) instead of choosing what is merely easy/familiar (`engineering-canon.hickey-simple-made-easy`)",
+        "load-bearing density: every dependency, pattern, table, flag, field, name, and prose line must carry weight or be cut (`craft.simple-made-easy-density`)",
+        "auto-red-inked quest: a `quest.json` drafted directly along all 10 `/red-ink` slices and pre-audited in parallel by Red Chair + Hickey Simplifier before live human review",
+        "event-folded red-ink session: current slice, counters, and breaker state derived purely by `Red_ink.fold` over append-only `red_ink_events` (zero mutable session table)",
+        "wave-expanded map slice list: deterministic flat list `[shape..plan; plan:<q1>; ...; settled]` computed once at `bp3 red-ink start --map` so `advance` walks every framed `proposed` quest uniformly"
+      ],
+      "pseudocode": [
+        "def fold(events: list[RedInkEvent]) -> RedInkSession:",
+        "    # pure left fold over append-only red_ink_events (zero mutable session table)",
+        "    sess = init_from_start(events[0])",
+        "    for ev in events[1:]:",
+        "        sess = apply_event(sess, ev)",
+        "    return sess",
+        "",
+        "def transition(sess: RedInkSession, cmd: RedInkCmd) -> RedInkEvent | Err:",
+        "    match cmd:",
+        "        case Tick(pivot_note, shape_mutated_post_shape):",
+        "            is_pivot = bool(pivot_note) or (sess.current_slice != 'shape' and shape_mutated_post_shape)",
+        "            turns, pivots = sess.turns + 1, sess.pivots + (1 if is_pivot else 0)",
+        "            breaker = eval_breaker(turns, pivots, sess.oscillations)  # 5->warn, 8|2p|2o->pause",
+        "            return Event('tick', sess.current_slice, {turns, pivots, breaker, pivot_note})",
+        "        case Advance(owner_quote):",
+        "            if sess.breaker == 'pause_and_reflect' or len(owner_quote.strip()) < 2:",
+        "                return Err('E_ILLEGAL_EDGE')",
+        "            return Event('advance', sess.next_slice(), {owner_quote})",
+        "        case Resume(diagnosis, owner_quote):",
+        "            if not diagnosis.strip() or len(owner_quote.strip()) < 2:",
+        "                return Err('E_ILLEGAL_EDGE')",
+        "            return Event('resume', sess.current_slice, {diagnosis, owner_quote})",
+        "        case Back(target_slice, reason):",
+        "            if sess.slice_index(target_slice) >= sess.slice_index(sess.current_slice):",
+        "                return Err('E_ILLEGAL_EDGE')",
+        "            return Event('back', target_slice, {reason})"
+      ],
+      "diagrams": [
+        {
+          "title": "De-Complected Planning Rails, Simplifier Pass & Audit Plane",
+          "format": "ascii",
+          "lines": [
+            "Pre-Flight (2 parallel): Codebase Spirit + External SOTA",
+            "        |",
+            "        v",
+            "Draft quest.json / map.json (lean preflight_research + node tldr + chapters)",
+            "        |",
+            "        v",
+            "Post-Draft (2 parallel): Red Chair + Hickey Simplifier/Density (simplifier.* findings)",
+            "        |---> bp3 q check / bp3 map check (Layer 1 deterministic gates)",
+            "        v",
+            "bp3 red-ink {start,tick,advance,back,resume,status}  (per-slice Simplicity & Density Orient)",
+            "        |---> bp3.sqlite v4: ONE append-only table `red_ink_events` (pure fold)",
+            "        v",
+            "Final Settle -> Cold Exit Pass (2 parallel: Closing Red Chair || Closing Hickey Simplifier)",
+            "        |---> bp3 red-ink finish (pre-check + atomic adopt)",
+            "        v",
+            "Post-Red-Ink Warden HCI Audit (`bp3 warden <q>` + `human-log --phase red-ink` -> HCI proposals)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Two SQLite tables (`red_ink_sessions` mutable cache + `red_ink_events` log)",
+          "why_rejected": "Complects derived counters with event truth, adds 16 mutable columns and UPDATE drift, and is unnecessary when folding ~15-60 events takes <0.1ms. One append-only `red_ink_events` table matches `ledger_events` and `scratchpad_entries`."
+        },
+        {
+          "option": "3-agent Pre-Flight (adding Simplifier before drafting) + new `simplifications[]` JSON schema",
+          "why_rejected": "Before a draft exists, a Simplifier has no concrete flags, tables, or schemas to prune. Pairing Simplifier in parallel with Post-Draft Red Chair (recording cuts in existing `chapters.red_chair.findings[]` as `simplifier.*`) adds zero latency, zero new schema structs, and maximizes real cuts."
+        },
+        {
+          "option": "Store red-ink FSM state as `quest.red-ink.state.json` on the draft desk",
+          "why_rejected": "Breaks `E_DIRTY_TREE` during desk teardown (`do_remove`), risks accidental git commit, complicates recursive multi-quest maps, and vanishes on `desk land --draft` before `bp3 warden` runs."
+        },
+        {
+          "option": "Recursive JSON tree differ for `red_ink_baseline_rewrite`",
+          "why_rejected": "Unnecessary machinery: `shape` + `scope` has only 5 atomic fields; flattening to a normalized `string list` and computing changed-item ratio (>0.50) takes ~15 LOC and is 100% formatting-immune."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Bumping SQLite schema to v3 when `src/db/db.ml` is already at v3 silently skips table creation",
+          "mitigation": "Bump `Db.current_version` from 3 -> 4 with explicit v3 -> v4 migration creating `red_ink_events`, tested on an existing v3 DB fixture."
+        },
+        {
+          "scenario": "Impatient LLM fabricates `--owner-quote` or suppresses `bp3 red-ink tick` calls",
+          "mitigation": "Warden Layer 2 `plug_red_ink_integrity` verifies every recorded quote against `human_turns` (`USER_INPUT` + `ask_question`/`AskUserQuestion` `TOOL_RESULT`s -> `red_ink_lgtm_unverified`, `Major`) and flags glaring tick omission (>=5 turns with <2 ticks or >=4 turns with 0 ticks -> `red_ink_tick_drift`, `Major`)."
+        },
+        {
+          "scenario": "Normal editing during Slice 1 `shape` auto-trips the 2-pivot `PAUSE_AND_REFLECT` breaker",
+          "mitigation": "`pivots_in_slice` increments ONLY on explicit `--pivot <note>` or when `shape`/`scope` mutates *after* advancing past Slice 1 (`current_slice <> 'shape'`)."
+        },
+        {
+          "scenario": "Brief digest parity breaks for historical commits after adding `node_spec.tldr`",
+          "mitigation": "`Brief.render_body` keeps output byte-identical whenever `node.tldr = None`, preserving `Brief.is_verbatim` on all existing landed quests."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Quest scope: planning rails + recursive map red-ink thaw + Simplifier/Density lens",
+        "before": "Five separate tickets (#30, #31, #34, #35, #36) plus frozen icebox 2026-12-05-recursive-map-red-ink.",
+        "after": "Cohesive 4-node quest combining #30, #31, #34, #35, #36, thawing 2026-12-05-recursive-map-red-ink verbatim into icebox.json, and adding Rich Hickey Simple Made Easy + Code/Design Density Simplifier pass.",
+        "owner_words": "Planning rails (#30, #31, #34, #35, #36) + thaw icebox 2026-12-05-recursive-map-red-ink; add an agent in quest, red-ink, etc -> that simplifies, rich hickey simple made easy + density of the code, load bearing, simplicity pass across red-ink sections",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "Top-level `bp3 red-ink` CLI surface signoff",
+        "before": "9 top-level CLI surfaces in context.json#chapters.rules.surfaces.bp3_cli (no `bp3 red-ink`).",
+        "after": "Sign top-level `bp3 red-ink` into context.json#chapters.rules.surfaces.bp3_cli with dedicated internal OCaml library `bp3_red_ink` (`src/red_ink/`).",
+        "owner_words": "Top-level `bp3 red-ink` (sign it into context.json#chapters.rules.surfaces.bp3_cli)",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "Storage for `bp3 red-ink` state and baseline snapshots",
+        "before": "Two SQLite tables under schema v3 (`red_ink_sessions` + `red_ink_events`).",
+        "after": "Single append-only SQLite v4 table `red_ink_events` (folded purely like `ledger_events`/`scratchpad_entries`; `Db.current_version` bumped 3 -> 4) storing baseline snapshot in `start` event payload.",
+        "owner_words": "bp3.sqlite schema (simplified from 2 tables to 1 append-only table by dogfood Simplifier pass)",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "`map.json` schema for recursive `/red-ink`",
+        "before": "Untyped `shared_context.metadata` holding map contract/design/decisions in docs/maps/sqlite-engine/map.json.",
+        "after": "Unified optional `chapters: { shape?, contract?, design?, decisions?, red_chair? }` on `map.json` v1 reusing `Quest_spec` decoders, migrating `docs/maps/sqlite-engine/map.json` in alpha and deleting moved metadata keys.",
+        "owner_words": "Unified optional `chapters: { shape?, contract?, design?, decisions?, red_chair? }` on map.json v1 (reusing Quest_spec decoders; migrate sqlite-engine map in alpha)",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "`preflight_research` typed waiver and Warden LGTM anti-forgery",
+        "before": "Unbounded preflight gate and self-reported LGTM trust.",
+        "after": "Lean `preflight_research` with typed `mode: waived` (<=2 micro/direct nodes or `from_map`) + Warden Layer 2 `plug_red_ink_integrity` (`red_ink_lgtm_unverified` against `human_turns`, `red_ink_tick_drift`, both `Major`).",
+        "owner_words": "Yes to both: typed waiver for micro/map-inherited preflight_research + Warden LGTM anti-forgery check",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "Auto-red-inked `/quest` 10-dimension alignment",
+        "before": "`quest.json` lacked structured slots for `demo`, `layout`, `names`, and `concepts`, forcing `/red-ink` to extract 3+ slices from scratch during live review.",
+        "after": "Add optional `chapters.shape.demo[]` and `chapters.design.{layout[], names[], concepts[]}` so `quest.json` maps 1:1 to all 10 `/red-ink` slices; `/quest` drafts & auto-red-inks every dimension upfront and `bp3 q check` validates completeness forward-only.",
+        "owner_words": "and our quest should be auto red-inked, e.g. write our quest based on the the dimensions our red ink goes through",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "Cold Parallel Exit Pass + Post-Red-Ink Warden HCI Audit",
+        "before": "Closing red chair ran in-context with no cold Simplifier subagent and no automatic post-red-ink Warden audit of the human-computer interaction process.",
+        "after": "On final settle before `bp3 red-ink finish` adoption, run a parallel Cold Exit Pass (Closing Red Chair || Closing Hickey Simplifier subagents), then after adoption automatically run `bp3 warden` + `human-log --phase red-ink` to audit the `/red-ink` session and propose concrete bp3 HCI improvements.",
+        "owner_words": "yep, and on the final lgtm before promotion, can we have an exit pass, pass being subagents initally? then run a warden over the redink for improvements we can make to the bp3 human computer interaction process?",
+        "date": "2026-12-06"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Adding top-level `bp3 red-ink` adds a new CLI surface outside `context.json#chapters.rules.surfaces.bp3_cli`.",
+          "evidence": "context.json lines 228-238 list 9 CLI doors without `bp3 red-ink`.",
+          "disposition": "settled",
+          "resolution": "Owner explicitly approved top-level `bp3 red-ink` on 2026-12-06; `book.1` records the dated owner_words signoff in `context.json#chapters.rules.signoffs[]` and adds `bp3_red_ink` to `chapters.terms.namespaces[]`."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Mutable `red_ink_sessions` table duplicates `red_ink_events` counters and `src/db/db.ml:7` is already schema v3 (so claiming v3 skips migration).",
+          "evidence": "src/db/db.ml:7 (`current_version = 3`), src/quest/scratchpad_io.ml append-only fold pattern.",
+          "disposition": "settled",
+          "resolution": "Collapsed to ONE append-only SQLite v4 table `red_ink_events` with pure `Red_ink.fold`, bumping `Db.current_version` 3 -> 4 (-1 table, -16 columns, ~130 LOC saved)."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "5 redundant `bp3 red-ink` flags (`--airtight`, `--desk`, `--to plan:sub_q`, `--quest <sub_q>`, split `--owner-lgtm`/`--owner-direction`) and non-default `--adopt` add ceremony and skip/forget traps.",
+          "evidence": "Drafted quest.json contract inputs vs `Gitx.current_root ()` and wave-ordered slice expansion.",
+          "disposition": "settled",
+          "resolution": "Deleted `--airtight`, `--desk`, `--to plan:sub_q`, `--quest <sub_q>`; deterministically expand recursive map `plan:<q>` slices at `start`; unified `--owner-quote` (aliasing `--owner-lgtm` on `advance`); made `finish` adopt by default (`--cancel` to discard)."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Warden severity enum only has `Major | Minor`, `USER_INPUT`-only LGTM verification false-positives on AGY `ask_question` replies, and Slice-1 auto-pivot trips breaker on normal Shape edits.",
+          "evidence": "src/warden/warden.ml:11, src/quest/agy_tx.ml, drafted pseudocode.",
+          "disposition": "settled",
+          "resolution": "Kept Warden severities `Major`; verify quotes against full `human_turns` (`USER_INPUT` + `ask_question` `TOOL_RESULT`); restrict auto-pivot to `current_slice <> 'shape'`; unified `slice_thrash` on `Red_ink.eval_breaker` and flattened `baseline_rewrite` to ~15 LOC."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "77-line `preflight_research` schema duplicated `alternatives_considered` and `decisions[]`, and `context_citations` used 3 nonexistent IDs.",
+          "evidence": "context.json#chapters.claims IDs; drafted quest.json lines 25-100.",
+          "disposition": "settled",
+          "resolution": "Cut `preflight_research` by ~70% (dropped `build_vs_delegate`, flattened `constraints_challenged` to `string[]`, trimmed `sota_refs` to `{source, takeaway}`) and replaced citations with verified `context.json` IDs."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "review-loops.agents-fake-green-by",
+        "review-loops.models-self-correct-poorly",
+        "engineering-canon.hard-caps-transfer-when",
+        "orchestration.subagents-earn-their-keep",
+        "scaling.swarms-buy-speed-not"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-book-1-quest-map-schema-and-checks",
+        "node": "book.1",
+        "title": "quest-map-schema-and-checks",
+        "tldr": "Add lean `preflight_research`, node `tldr`/vague-name lint, `map.json#chapters`, and `context.json` Hickey/CLI signoffs.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Extend Quest Book, Map Book, Chapter pipeline checks, node status rendering, and Repo Book governance to enforce #30, #31, #34, Rich Hickey Simple Made Easy + Density claims/craft, and the map.json chapters half of 2026-12-05-recursive-map-red-ink.",
+        "output": "context.json, src/quest/context_spec.ml, src/quest/quest_spec.ml, src/quest/chapter.ml, src/quest/render.ml, src/map/quest_map.ml, docs/maps/sqlite-engine/map.json",
+        "notes": [
+          "Requires `--allow-protected` on handoff because `context.json` is updated with: owner-signed `bp3 red-ink` CLI surface, `bp3_red_ink` namespace, `craft.challenge-stale-constraints` + `craft.simple-made-easy-density` (`design` craft scope, validated by `chapter.ml:359` `craft.*` rule-ID checks with zero new schema structs), `engineering-canon.hickey-simple-made-easy` claim (Strange Loop 2011 InfoQ URL, checked 2026-12-06), and 5 refreshed `bp3_diff` claim lines.",
+          "Keep `Brief.render_body` byte-identical when `node.tldr = None` so historical brief digests stay green.",
+          "Enforce `chapter.missing_preflight_research`, `chapter.missing_red_ink_dimensions` (`demo`, `layout`, `names`, `concepts` on standard/high non-landed quests), `chapter.missing_node_tldr`, and `chapter.vague_node_name` forward-only on non-landed quests so historical landed quests remain valid.",
+          "When migrating `docs/maps/sqlite-engine/map.json` to typed `chapters`, delete the moved `contract`/`design`/`decisions` keys from `shared_context.metadata` (no double storage)."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "quest.json#chapters.shape.preflight_research (full: {mode, summary, files_read[], sota_refs:[{source,takeaway}], constraints_challenged?[]} | waived: {mode, reason, from_map?})",
+              "quest.json#chapters.nodes[].tldr (single-line 20..160 chars)",
+              "map.json#chapters ({shape?, contract?, design?, decisions?, red_chair?})"
+            ],
+            "outputs": [
+              "bp3 q check diagnostics for preflight_research, node tldr, and vague node names",
+              "bp3 q r JSON/table/tree enriched with node tldr when quest.json exists",
+              "bp3 map check validation of map.json#chapters (red_chair & decisions)",
+              "Migrated docs/maps/sqlite-engine/map.json using typed chapters with zero duplicate metadata"
+            ],
+            "error_codes": [
+              "E_INVALID_SPEC"
+            ]
+          },
+          "design": {
+            "summary": "Use Applicative `Json_decode` (`let+`/`and+`) for all new decoders, reuse `Quest_spec` chapter decoders inside `Quest_map` (zero copy-paste), and verify `files_read` against repo paths in `Chapter.check_shape`.",
+            "pseudocode": [
+              "def check_preflight(quest, repo_root):",
+              "    pf = quest.chapters.shape.preflight_research",
+              "    if pf is None: return [Major('chapter.missing_preflight_research')]",
+              "    if pf.mode == 'waived':",
+              "        ok_micro = len(quest.nodes) <= 2 and all(n.lane == 'micro' or n.kind == 'direct' for n in quest.nodes)",
+              "        ok_map = pf.from_map is not None and map_has_full_preflight(pf.from_map)",
+              "        if not (pf.reason and (ok_micro or ok_map)): return [Major('chapter.invalid_preflight_waiver')]",
+              "        return []",
+              "    return verify_files_exist(pf.files_read, repo_root) + verify_sota_refs(pf.sota_refs)"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`bp3 q check`, `bp3 q r`, `bp3 map check`, and `make lint` enforce the new lean Quest/Map/Repo Book contracts with unit tests covering positive, negative, and historical backwards-compat fixtures.",
+          "prove_by": [
+            "dune runtest (OUnit2 tests in test/unit/test_quest_spec.ml, test/unit/test_chapter.ml, test/unit/test_map.ml)",
+            "make lint (context.json constraints/craft/claims/signoffs valid with `bp3 red-ink` signed and `hickey-simple-made-easy` present)",
+            "./bin/bp3 q check 2026-12-06-planning-rails-and-red-ink && ./bin/bp3 map check sqlite-engine"
+          ],
+          "done_when": "All unit tests pass, `bp3 q check` rejects missing/invalid `preflight_research`, missing/multiline/copy-paste node `tldr`, and vague placeholder node names (`sub.1`, `node.1`) while passing 0/0/0 on this quest, `bp3 map check sqlite-engine` exits 0 with typed `chapters` and zero duplicate metadata, and `make check-full` is green.",
+          "trace": [
+            "bp3 q check missing-preflight-fixture -> exit 1 {rule_id: chapter.missing_preflight_research, severity: major}",
+            "bp3 q check vague-node-fixture -> exit 1 {rule_id: chapter.vague_node_name / chapter.missing_node_tldr}",
+            "bp3 q r 2026-12-06-planning-rails-and-red-ink --format table -> displays `tldr` column",
+            "bp3 map check sqlite-engine -> exit 0 with typed chapters.decisions and chapters.red_chair"
+          ]
+        }
+      },
+      {
+        "id": "node-fsm-1-red-ink-sqlite-cli",
+        "node": "fsm.1",
+        "title": "red-ink-sqlite-cli",
+        "tldr": "Build `src/red_ink/` single-table SQLite v4 slice FSM, 5/8-turn breaker, and `bp3 red-ink` CLI + completions.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-book-1-quest-map-schema-and-checks"
+        ],
+        "intent": "Implement the de-complected `bp3 red-ink` slice FSM and 5/8-turn + 2-pivot + 2-back circuit breaker in dedicated `src/red_ink/` (`bp3_red_ink`) backed by ONE append-only SQLite v4 table (`red_ink_events`, pure fold), supporting single quests and wave-expanded recursive maps, wired into CLI dispatch, minimal `hooks.ml` phase recognition, and shell completions.",
+        "output": "src/db/db.ml, src/red_ink/, src/quest/names.ml, src/quest/main.ml, src/quest/hooks.ml, completions/, test/unit/test_red_ink.ml, test/red-ink.sh",
+        "notes": [
+          "Bump `Db.current_version` from 3 -> 4 (NOT v3 — `src/db/db.ml:7` is already v3!) with clean v3 -> v4 migration creating `red_ink_events` only.",
+          "Keep `src/red_ink/red_ink.ml` 100% pure (zero I/O, pure `fold` + `transition` + `eval_breaker` + flat `baseline_rewrite_ratio`) and `src/red_ink/red_ink_io.ml` as the thin SQLite + filesystem + CLI edge.",
+          "Keep `hooks.ml` change minimal (~10 lines in `extract_quest_phase_from_segment_detail` to tag `bp3 red-ink` commands as `red-ink` phase).",
+          "Register `Names.door_red_ink = \"red-ink\"` in `all_doors`, keep zero raw `err \"E_...\"` literals outside `names.ml` (`test_names.ml`), register `test/red-ink.sh` in `test/suites.tsv`, and update zsh/bash completions."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "bp3 red-ink start (--quest <q> | --map <m> [--map-only])",
+              "bp3 red-ink tick <target> [--pivot <note>]",
+              "bp3 red-ink advance <target> --owner-quote <quote> (alias --owner-lgtm)",
+              "bp3 red-ink back <target> --to <slice> --reason <text>",
+              "bp3 red-ink resume <target> --diagnosis <text> --owner-quote <quote>",
+              "bp3 red-ink status [<target>] [--format json|table]",
+              "bp3 red-ink finish <target> [--cancel]"
+            ],
+            "outputs": [
+              "SQLite v4 append-only table `red_ink_events` (migrated from v3 via `PRAGMA user_version = 4`)",
+              "Deterministic JSON/table verdicts with `breaker_state` (`clear|warn|pause_and_reflect`) and `action` (`CONTINUE|WARN_SLOW_SLICE|PAUSE_AND_REFLECT`)",
+              "Atomic working-copy creation (`quest.red-ink.json` / `map.red-ink.json` + framed proposed quests) and default pre-checked adopt on `finish`"
+            ],
+            "error_codes": [
+              "E_ILLEGAL_EDGE",
+              "E_INVALID_SPEC",
+              "E_NOT_FOUND",
+              "E_CONFLICT"
+            ]
+          },
+          "design": {
+            "summary": "Pure append-only event fold + flat wave-expanded slice list for recursive maps in `src/red_ink/red_ink.ml`; `BEGIN IMMEDIATE` transactional persistence + flat baseline items snapshot in `red_ink_io.ml`; 1-line dispatch in `main.ml`.",
+            "pseudocode": [
+              "start(--map m, map_only=False):",
+              "  proposed = [q for q in m.quests_in_wave_order if q.status == 'proposed' and quest_file_exists(q)]",
+              "  slices = ['shape','output','inputs','data','state','functions','layout','names','concepts','plan'] + ([] if map_only else [f'plan:{q.slug}' for q in proposed]) + ['settled']",
+              "  copy map.json -> map.red-ink.json; copy each proposed quest.json -> quest.red-ink.json",
+              "  append red_ink_events(seq=1, kind='start', slice='shape', payload={slices, baseline_items, copied_files})"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Full `bp3 red-ink` CLI lifecycle works end-to-end on both single quests and recursive maps with unit, QCheck property, v3->v4 migration, completion, and shell integration tests.",
+          "prove_by": [
+            "dune runtest (test/unit/test_red_ink.ml including OUnit2 + QCheck FSM law tests, v3->v4 migration test, and test_names.ml)",
+            "bash test/red-ink.sh",
+            "bash test/completion.sh && make check-full"
+          ],
+          "done_when": "`bp3 red-ink` refuses empty `--owner-quote` and advancing over `PAUSE_AND_REFLECT` (`E_ILLEGAL_EDGE`), does NOT auto-trip pivot during Slice 1 edits, triggers WARN at turn 5 and `PAUSE_AND_REFLECT` at turn 8 / pivot 2 / oscillation 2, walks wave-ordered `plan:<q>` slices and adopts on `finish` leaving `landed`/`icebox` untouched, migrates existing v3 `bp3.sqlite` cleanly to v4, and passes `make check-full`.",
+          "trace": [
+            "bp3 red-ink start --quest demo -> {ok:true, current_slice:shape, turns_in_slice:0, breaker_state:clear}",
+            "bp3 red-ink advance demo --owner-quote '' -> exit 1 {code:E_ILLEGAL_EDGE}",
+            "bp3 red-ink tick demo (x5) -> {action:WARN_SLOW_SLICE}; (x8 or --pivot x2) -> {action:PAUSE_AND_REFLECT}",
+            "bp3 red-ink resume demo --diagnosis 'baseline off' --owner-quote 're-scope' -> {breaker_state:clear}",
+            "bp3 red-ink advance demo --owner-quote 'lgtm' -> {current_slice:output, turns_in_slice:0}",
+            "bp3 red-ink finish demo -> validates & adopts working copy -> {ok:true, current_slice:settled}"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-1-red-ink-telemetry-and-detectors",
+        "node": "warden.1",
+        "title": "red-ink-telemetry-and-detectors",
+        "tldr": "Fix AGY `TOOL_RESULT`/draft-desk `human-log --phase red-ink` and add thrash, flat rewrite, and LGTM integrity detectors.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-fsm-1-red-ink-sqlite-cli"
+        ],
+        "intent": "Fix all four root causes causing `bp3 warden human-log --phase red-ink` to return empty interactions on AGY draft desks, and add deterministic Layer 1 (`red_ink_slice_thrash`, `red_ink_baseline_rewrite`) and Layer 2 (`plug_red_ink_integrity`: `red_ink_lgtm_unverified` + `red_ink_tick_drift`) Warden rules.",
+        "output": "src/quest/agy_tx.ml, src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml, test/warden.sh",
+        "notes": [
+          "Obey `craft.explicit-exception-matching` — never copy legacy `with _ ->` catch-alls in `agy_tx.ml` or `warden.ml`.",
+          "All new Warden findings use existing `Major` severity (`src/warden/warden.ml:11` has `Major | Minor` only).",
+          "`red_ink_slice_thrash` reuses `Red_ink.eval_breaker` directly (fires on any `pause_and_reflect` event or any `back` jump — single source of truth, zero unstored counters).",
+          "`red_ink_baseline_rewrite` uses `Red_ink.baseline_rewrite_ratio` (flat normalized string list over `shape` + `scope`, ~15 LOC, immune to JSON formatting).",
+          "`red_ink_lgtm_unverified` verifies recorded quotes against full `human_turns` (`USER_INPUT` + `ask_question` / `AskUserQuestion` `TOOL_RESULT`s) so interactive AGY answers never false-positive; `red_ink_tick_drift` fires only on glaring omission (>=5 turns with <2 ticks or >=4 turns with 0 ticks)."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "AGY transcript.jsonl rows with type `USER_INPUT`, `GENERIC`, and `TOOL_RESULT` (`ask_question` / `AskUserQuestion`)",
+              "Draft-desk paths `/tmp/bp3-desks/*/drafts/red-ink-<slug>`, `map.red-ink.json`, and `bp3 red-ink` CLI commands",
+              "SQLite v4 `red_ink_events` folded read-only in `Warden_io.load_quest`"
+            ],
+            "outputs": [
+              "Populated `bp3 warden human-log --session <id> --phase red-ink` with exact `step:<N>` refs",
+              "Layer 1 findings: `red_ink_slice_thrash` (Major) and `red_ink_baseline_rewrite` (Major)",
+              "Layer 2 findings (`plug_red_ink_integrity`): `red_ink_lgtm_unverified` (Major) and `red_ink_tick_drift` (Major)"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Unify `GENERIC | TOOL_RESULT` parsing in `Agy_tx`, infer per-step phases in `Warden_io.load_human_log_session` + scan draft-desk sessions even for `proposed` quests, and wire Layer 1 + Layer 2 red-ink rules into `Warden`.",
+            "pseudocode": [
+              "def check_red_ink_integrity(events, human_turns):",
+              "    for ev in events where ev.kind in ('advance', 'resume'):",
+              "        quote = normalize(ev.owner_quote)",
+              "        window = turns_between(ev.prev_ts, ev.ts, human_turns)  # USER_INPUT + ask_question TOOL_RESULT",
+              "        if not any(quote in normalize(t.text) for t in window):",
+              "            emit(Major('red_ink_lgtm_unverified', evidence=ev.slice))",
+              "    for slice_win in slice_windows(events, human_turns):",
+              "        if (slice_win.turns >= 5 and slice_win.ticks < 2) or (slice_win.turns >= 4 and slice_win.ticks == 0):",
+              "            emit(Major('red_ink_tick_drift', evidence=slice_win.slice))"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`bp3 warden human-log --phase red-ink` extracts all AGY `USER_INPUT` and `TOOL_RESULT` turns from draft desks, and all 4 deterministic red-ink Warden rules pass positive and negative unit/integration fixtures.",
+          "prove_by": [
+            "dune runtest (test/unit/test_warden.ml covering AGY TOOL_RESULT, draft-desk phase slicing, slice_thrash, flat baseline_rewrite, lgtm_unverified including ask_question pass case, tick_drift)",
+            "bash test/warden.sh",
+            "make check-full"
+          ],
+          "done_when": "Positive and negative fixtures for AGY draft-desk `human-log --phase red-ink` and all 4 detectors pass with exact `step:<N>` and `red-ink:<quest>#<slice>` evidence refs, pretty-printed JSON produces 0% rewrite false positive, AGY `ask_question` LGTM passes anti-forgery cleanly, and `make check-full` is green.",
+          "trace": [
+            "bp3 warden human-log --session <agy-draft-fixture> --phase red-ink -> returns USER_INPUT + ask_question TOOL_RESULT turns with step:<N>",
+            "bp3 warden <thrashed-quest> --no-sessions -> findings include red_ink_slice_thrash (Major) and red_ink_baseline_rewrite (Major)",
+            "bp3 warden <forged-lgtm-fixture> -> findings include red_ink_lgtm_unverified (Major)"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-planning-skills-and-pruning",
+        "node": "skills.1",
+        "title": "planning-skills-and-pruning",
+        "tldr": "Wire pre-flight, Hickey Simplifier/Density pass, `bp3 red-ink` FSM, Map Mode, and node `tldr` into planning skills while pruning ~160+ lines of fluff.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-book-1-quest-map-schema-and-checks",
+          "node-fsm-1-red-ink-sqlite-cli"
+        ],
+        "intent": "Update planning skills (`red-ink`, `quest`, `map`, `naming`, `using-bp3`) to drive dual pre-flight research (#30/#34), the parallel Post-Draft Hickey Simplifier/Density pass (and per-slice Simplicity & Density check in `/red-ink`), concrete node names + `tldr` (#31), deterministic `bp3 red-ink` transitions (#35), and recursive Map Mode (icebox thaw) while deleting ~160+ lines of superseded prose willpower and retired markdown templates.",
+        "output": "skills/red-ink/SKILL.md, skills/quest/SKILL.md, skills/map/SKILL.md, skills/naming/SKILL.md, skills/using-bp3/SKILL.md",
+        "notes": [
+          "Strict skill-only node (step 6.6) — zero `src/` or `scripts/` edits.",
+          "Aggressive anti-bloat targets: `skills/red-ink/SKILL.md` <= 260 lines (down from 388), `skills/quest/SKILL.md` <= 240 lines (down from 296).",
+          "Embed Rich Hickey's Simple Made Easy (de-complecting vs easy) + Code/Design Density (`craft.simple-made-easy-density`), 10-dimension auto-red-inking, Cold Exit Pass, and Post-Red-Ink Warden HCI Audit: (a) `/quest` drafts all 10 `/red-ink` dimensions upfront (`shape+demo`, `output`, `inputs`, `data`, `state`, `functions`, `layout`, `names`, `concepts`, `plan`), (b) cold Simplifier subagent paired in parallel with Post-Draft Red Chair in `/quest` & `/map` (and before Slice 1 in `/red-ink` if not already run), recording cuts in `chapters.red_chair.findings[]` (`craft.simple-made-easy-density` / `simplifier.*`), (c) a compact 1-question-per-slice Simplicity & Density column in the `/red-ink` Slice table run inline during every slice's `Orient`, (d) on final owner settle before `bp3 red-ink finish` adoption, run a parallel Cold Exit Pass (Closing Red Chair || Closing Hickey Simplifier subagents) over the settled copy, and (e) right after `bp3 red-ink finish`, run `bp3 warden` + `human-log --phase red-ink` over the review session and emit ranked HCI improvement proposals for the bp3 planning process (with optional `bp3 ticket add --to bp3` from downstream repos).",
+          "Fix stale drift in `skills/naming/SKILL.md` (add `bp3 map`, `bp3 red-ink`, `human-actor`; delete retired branch prefix and `tape.log, notes.md, runs/`)."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Settled CLI contracts from book.1 and fsm.1"
+            ],
+            "outputs": [
+              "Updated lean SKILL.md files passing scripts/check-skills and test/skills.sh"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Offload slice order, LGTM pauses, and preflight schema validation to `bp3 red-ink` and `bp3 q check`; keep SKILL.md dense and focused on Socratic posture, dual pre-flight briefs, Hickey Simplifier/Density cuts, stale-constraint challenges, and Map Mode.",
+            "pseudocode": [
+              "quest_or_map_flow(intent):",
+              "  pf = parallel(subagent_codebase_spirit, subagent_external_sota)",
+              "  draft = write_book(intent, pf)",
+              "  findings = parallel(red_chair(draft), simplifier_hickey_density(draft))",
+              "  apply_cuts_and_record(draft, findings)  # chapters.red_chair.findings[]",
+              "  assert run('bp3 q check' or 'bp3 map check').ok",
+              "",
+              "red_ink_flow(target):",
+              "  if not has_simplifier_findings(target): run_cold_simplifier(target)",
+              "  run('bp3 red-ink start ' + target)",
+              "  while slice != 'settled':",
+              "    orient_with_simplicity_density_check(slice)",
+              "    res = run('bp3 red-ink tick ' + target)",
+              "    if res.action == 'PAUSE_AND_REFLECT': pause_and_reframe()",
+              "    if verbatim_owner_lgtm: run('bp3 red-ink advance ' + target + ' --owner-quote ...')",
+              "  exit_findings = parallel(cold_red_chair(copy), cold_simplifier_density(copy))",
+              "  resolve_or_reopen(exit_findings)",
+              "  run('bp3 red-ink finish ' + target)",
+              "  hci_audit = run('bp3 warden ' + target) + run('bp3 warden human-log --phase red-ink')",
+              "  present_exit_pack_and_hci_proposals(hci_audit)"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "All 5 planning skills reflect the de-complected deterministic rails and Hickey Simplifier/Density pass with aggressive net prose reduction, passing all skill lint and install checks.",
+          "prove_by": [
+            "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills",
+            "bash test/skills.sh",
+            "wc -l skills/red-ink/SKILL.md skills/quest/SKILL.md && make check-full"
+          ],
+          "done_when": "`skills/red-ink/SKILL.md` <= 260 lines, `skills/quest/SKILL.md` <= 240 lines, `skills/naming/SKILL.md` has zero retired branch-prefix or `tape.log` drift, all 5 skills reference `bp3 red-ink` / `preflight_research` / Hickey Simplifier & per-slice Density pass / node `tldr` / Map Mode accurately, and `make check-full` passes.",
+          "trace": [
+            "./scripts/check-skills skills ... -> exit 0",
+            "bash test/skills.sh -> ok",
+            "wc -l skills/red-ink/SKILL.md skills/quest/SKILL.md -> <=260 and <=240 (down from 388 and 296)"
+          ]
+        }
+      }
+    ]
+  }
+}
