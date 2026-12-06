@@ -2,7 +2,7 @@
   "version": 1,
   "quest": "2026-12-05-sqlite-runtime-and-maps",
   "date": "2026-12-06",
-  "human_feedback": "Pending owner check-in and Wave 2 promotion review (unattended /induct-yolo run).",
+  "human_feedback": "Owner asked for additional proposals beyond <= 3 and approved applying all 7 proposals (P1-P7) at 79063cd5.",
   "warden_summary": {
     "sessions_scanned": 9,
     "by_layer": {
@@ -56,20 +56,21 @@
         "src/quest/main.ml",
         "completions/_bp3",
         "completions/bp3.bash",
+        "test/completion.sh",
         "skills/naming/SKILL.md"
       ],
       "evidence_refs": [
         "tx:/Users/whycz/.gemini/antigravity-cli/brain/c4920a39-8a96-4209-aaf3-b9a4a39b13fb/.system_generated/logs/transcript.jsonl",
         "tx:/Users/whycz/.gemini/antigravity-cli/brain/b8d11ef0-8681-47a5-bc0d-429e36e7f4e4/.system_generated/logs/transcript.jsonl"
       ],
-      "rationale": "runtime.1 and skills.1 cold correctness graders flagged 3 minor wording leftovers: src/quest/main.ml:958 still prints 'non-git structured JSONL scratchpad' and line 1209 omits '[--all]' from help_worktree; completions/_bp3 and completions/bp3.bash omit optional '--reason' on 'bp3 map start'; and skills/naming/SKILL.md:43 still lists 'log.json' under Artifacts. Pruning check: replaces stale wording 1-for-1 and removes retired 'log.json' (net 0 prose lines).",
-      "disposition": "pending"
+      "rationale": "runtime.1 and skills.1 cold correctness graders flagged stale CLI help, missing --reason on map start completions, and retired log.json in skills/naming/SKILL.md.",
+      "disposition": "applied 79063cd5"
     },
     {
       "id": "p2",
       "roi_rank": 2,
       "size": "small",
-      "title": "Exempt test:/test(...) test-only commits in scripts/red-first alongside refactor:/refactor(...)",
+      "title": "Exempt pure test:/test(...) test-only commits in scripts/red-first alongside refactor:/refactor(...)",
       "target_files": [
         "scripts/red-first",
         "test/red-first.sh"
@@ -77,8 +78,8 @@
       "evidence_refs": [
         "tx:/Users/whycz/.gemini/antigravity-cli/brain/5ccd33ef-4872-40af-a281-076932d9740a/.system_generated/logs/transcript.jsonl"
       ],
-      "rationale": "dogfood.1's cold correctness grader reported receipt rc=1 solely because scripts/red-first expects changed tests to fail on parent commit 2dd819c, even though dogfood.1 is a dedicated E2E test-only node added after maps.1 and runtime.1 already landed. Exempting test:/test(...) commits that touch ONLY test/ paths (matching refactor: exemption) eliminates false red-first failures on dedicated dogfood/regression nodes without weakening red-first on any src/ change. Pruning check: no prose added; deterministic guard in scripts/red-first + test/red-first.sh.",
-      "disposition": "pending"
+      "rationale": "dogfood.1's cold correctness grader hit false red-first exit 1 because dedicated E2E test-only commits run on top of already-landed implementation commits; exempting pure test-only commits while still failing mixed test+src vacuous commits fixes it deterministically.",
+      "disposition": "applied 79063cd5"
     },
     {
       "id": "p3",
@@ -93,8 +94,66 @@
         "tx:/Users/whycz/.gemini/antigravity-cli/brain/e8bf0240-f757-4d35-a52a-645b82de032e/.system_generated/logs/transcript.jsonl",
         "tx:/Users/whycz/.gemini/antigravity-cli/brain/c4920a39-8a96-4209-aaf3-b9a4a39b13fb/.system_generated/logs/transcript.jsonl"
       ],
-      "rationale": "runtime.1 cold craft and correctness graders noted minor duplication between record_of_sql/load_all_records and live_json/live_json_for in src/quest/worktree.ml, plus ref-based accumulation and keyed-only ops in test/unit/test_scratchpad.ml law_sqlite_add_resolve_matches_pure_fold. Parameterizing record_of_sql ~offset and live_json ~repo_root ~prefix cuts duplicate lines in worktree.ml (net negative LOC), and converting the QCheck2 law to List.fold_left with unkeyed --id resolution ops strengthens parity coverage.",
-      "disposition": "pending"
+      "rationale": "Parameterized record_of_sql ~offset and live_json_with to remove duplicated helpers in worktree.ml and converted scratchpad QCheck2 to List.fold_left with unkeyed --id resolution ops.",
+      "disposition": "applied 79063cd5"
+    },
+    {
+      "id": "p4",
+      "roi_rank": 4,
+      "size": "small",
+      "title": "Raise Warden context_bloat turn threshold from 30 to 45 while preserving 150k/400k token limits",
+      "target_files": [
+        "src/warden/warden.ml",
+        "test/unit/test_warden.ml"
+      ],
+      "evidence_refs": [
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/c4920a39-8a96-4209-aaf3-b9a4a39b13fb/.system_generated/logs/transcript.jsonl#step:66",
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/b8d11ef0-8681-47a5-bc0d-429e36e7f4e4/.system_generated/logs/transcript.jsonl#step:67"
+      ],
+      "rationale": "Both runtime.1 c1 (34 turns, 152k tok) and skills.1 c1 (34 turns, 90k tok) cold correctness graders tripped > 30 turns despite low token budgets; raising turn_limit to 45 cuts false-positive context_bloat noise.",
+      "disposition": "applied 79063cd5"
+    },
+    {
+      "id": "p5",
+      "roi_rank": 5,
+      "size": "small",
+      "title": "Stamp docs/maps/sqlite-engine/map.json status to landed ahead of final Wave 2 promotion",
+      "target_files": [
+        "docs/maps/sqlite-engine/map.json"
+      ],
+      "evidence_refs": [
+        "repo:docs/maps/sqlite-engine/map.json"
+      ],
+      "rationale": "Wave 1 (1.1) is landed and Wave 2 (1.2) is the final non-icebox quest in sqlite-engine; stamping map.json landed on Wave 2 ensures sqlite-engine lands cleanly on master upon v0.29.0 promotion.",
+      "disposition": "applied 79063cd5"
+    },
+    {
+      "id": "p6",
+      "roi_rank": 6,
+      "size": "small",
+      "title": "Add bp3 map cancel + terminal canceled re-start refusal to test/sqlite-engine-e2e.sh",
+      "target_files": [
+        "test/sqlite-engine-e2e.sh"
+      ],
+      "evidence_refs": [
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/5ccd33ef-4872-40af-a281-076932d9740a/.system_generated/logs/transcript.jsonl"
+      ],
+      "rationale": "Closes the remaining terminal-state coverage gap noted by dogfood.1's cold correctness grader directly inside the E2E suite.",
+      "disposition": "applied 79063cd5"
+    },
+    {
+      "id": "p7",
+      "roi_rank": 7,
+      "size": "small",
+      "title": "Replace bare with _ -> () in test/unit/test_scratchpad.ml temp-dir cleanup",
+      "target_files": [
+        "test/unit/test_scratchpad.ml"
+      ],
+      "evidence_refs": [
+        "tx:/Users/whycz/.gemini/antigravity-cli/brain/e8bf0240-f757-4d35-a52a-645b82de032e/.system_generated/logs/transcript.jsonl"
+      ],
+      "rationale": "Matches craft.explicit-exception-matching in test cleanup (Sys_error _ | Unix.Unix_error _).",
+      "disposition": "applied 79063cd5"
     }
   ]
 }
