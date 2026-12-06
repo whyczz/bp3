@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-05-sqlite-runtime-and-maps",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-05",
   "title": "SQLite Runtime & Maps: Active Map FSM/Waves, Scratchpad, Quest-Sessions, Desks Meta, and Retire log.json",
   "tldr": "Complete the SQLite execution engine cutover (schema v3) by moving active map FSM/DAG state (maps + map_events, keeping map.json strictly read-only until bp3 release --map stamps landed once), quest scratchpads (killing Unix.lockf), quest-sessions, and desk metadata (enabling cross-repo bp3 harness desk list --all) into ~/.local/share/bp3/bp3.sqlite. Retire log.json from active workflows while keeping the 0-fork agy-statusline cache flat under .git/bp3/.",
@@ -9,9 +9,7 @@
   "bump": "minor",
   "home_repo": "bp3",
   "lifecycle": "alpha",
-  "depends_on": [
-    "2026-12-05-sqlite-quest-store"
-  ],
+  "depends_on": [ "2026-12-05-sqlite-quest-store" ],
   "chapters": {
     "shape": {
       "problem": "Even after Wave 1 moves quest ledgers into bp3.sqlite, bp3 still scatters uncommitted runtime state across three ad-hoc stores: (1) map wave execution has no persisted FSM — Quest_map_io scans docs/maps/*/map.json for status: active and reconstructs wave progress via git forensics on map/<slug>, requiring proposed->active commits on map.json and leaving no record of wave starts, manual unlocks, serial merges, or Stage B Wave Warden passes; (2) scratchpad uses hand-rolled Unix.lockf JSONL files in .git/bp3/scratchpad/, quest-sessions writes JSONL files in .git/bp3/quest-sessions/, and desk bookkeeping writes .meta/*.json inside /tmp/bp3-desks/; (3) log.json is an awkward committed middle child duplicated by ledger_events, scratchpad, and feedback.json.",
@@ -56,12 +54,8 @@
         "bp3 harness desk list [--all] lists repo or cross-repo desks from SQLite desks table with live git dirty/missing derivation"
       ],
       "error_codes": [
-        "E_ILLEGAL_EDGE",
-        "E_HUMAN_REQUIRED",
-        "E_NOT_FOUND",
-        "E_AMBIGUOUS_MAP",
-        "E_DB_ERROR",
-        "E_WORKTREE"
+        "E_ILLEGAL_EDGE", "E_HUMAN_REQUIRED", "E_NOT_FOUND",
+        "E_AMBIGUOUS_MAP", "E_DB_ERROR", "E_WORKTREE"
       ]
     },
     "design": {
@@ -91,8 +85,7 @@
         "    with tx_immediate(db):",
         "        upsert_map(db, repo_id, slug, status='active', map_branch=branch, current_wave=1)",
         "        append_map_event(db, repo_id, slug, edge='start', wave=1, reason='map started')",
-        "    return ok(map=slug, status='active', branch=branch)",
-        "",
+        "    return ok(map=slug, status='active', branch=branch)", "",
         "def scratchpad_add(db, repo_id, quest, entry):",
         "    with tx_immediate(db):",
         "        next_id = max_entry_id(db, repo_id, quest) + 1",
@@ -105,14 +98,11 @@
           "format": "ascii",
           "lines": [
             "maps.1 (schema v3 + maps/map_events FSM + read-only map.json + bp3 map start/unlock/merged/wave-pass/cancel)",
-            "   │",
-            "   ▼",
+            "   │", "   ▼",
             "runtime.1 (SQLite scratchpad + quest_sessions + desks meta w/ --all + retire log.json; keep flat statusline cache)",
-            "   │",
-            "   ▼",
+            "   │", "   ▼",
             "dogfood.1 (test/sqlite-engine-e2e.sh: 2-repo E2E dogfood of map FSM, quest FSM, scratchpad, desks --all, backup, release)",
-            "   │",
-            "   ▼",
+            "   │", "   ▼",
             "skills.1 [micro] (AGENTS/CLAUDE, context.json terms, map/induct/quest/warden/using-bp3 skills, completions)"
           ]
         }
@@ -242,9 +232,7 @@
               "bp3 release --map stamps map.json + promoted quest.json to landed once"
             ],
             "error_codes": [
-              "E_ILLEGAL_EDGE",
-              "E_AMBIGUOUS_MAP",
-              "E_NOT_FOUND",
+              "E_ILLEGAL_EDGE", "E_AMBIGUOUS_MAP", "E_NOT_FOUND",
               "E_DB_ERROR"
             ]
           },
@@ -281,9 +269,7 @@
         "title": "sqlite-scratchpad-sessions-desks-and-retire-log",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-maps-1-sqlite-map-fsm-and-waves"
-        ],
+        "depends_on": [ "node-maps-1-sqlite-map-fsm-and-waves" ],
         "intent": "Cut Scratchpad_io (deleting Unix.lockf file plumbing), Hooks quest-sessions, and the desk metadata registry (adding bp3 harness desk list --all across registered repos) over to bp3.sqlite schema v3 tables while keeping .git/bp3/{session-to-statusline/,cache/} flat for 0-fork agy-statusline; retire log.json from active Warden_io/Hooks/Layout paths (leaving historical log.json files harmless); and verify with unit + shell suites.",
         "output": "src/quest/scratchpad_io.ml, src/quest/hooks.ml, src/quest/worktree.ml, src/quest/config.ml, src/quest/layout.ml, src/quest/main.ml, src/warden/warden_io.ml, test/scratchpad.sh, test/worktree.sh, test/warden.sh, test/hooks.sh, test/unit/test_scratchpad.ml",
         "chapters": {
@@ -297,11 +283,7 @@
               "bp3 harness desk list --all lists open desks across all repos in bp3.sqlite",
               "scripts/agy-statusline continues running 0-fork from flat .git/bp3/session-to-statusline/"
             ],
-            "error_codes": [
-              "E_DB_ERROR",
-              "E_WORKTREE",
-              "E_NOT_FOUND"
-            ]
+            "error_codes": [ "E_DB_ERROR", "E_WORKTREE", "E_NOT_FOUND" ]
           },
           "design": {
             "summary": "Replace ad-hoc JSONL + lockfile stores with BEGIN IMMEDIATE SQLite transactions while keeping pure Scratchpad.fold and git-derived desk dirty/missing checks untouched.",
@@ -389,9 +371,7 @@
         "title": "runtime-maps-docs-and-skills",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-dogfood-1-e2e-sqlite-map-and-runtime"
-        ],
+        "depends_on": [ "node-dogfood-1-e2e-sqlite-map-and-runtime" ],
         "intent": "Update AGENTS.md, CLAUDE.md (byte-identical), context.json#chapters.terms (map, desk, scratchpad), skills/{map,induct-map,induct-map-yolo,induct-quest,induct-quest-yolo,quest,warden,using-bp3}/SKILL.md (read-only map.json, SQLite map FSM verbs, retired log.json, SQLite scratchpad + desk list --all), completions/{_bp3,bp3.bash}, and synced local renders.",
         "output": "AGENTS.md, CLAUDE.md, context.json, skills/map/SKILL.md, skills/induct-map/SKILL.md, skills/induct-map-yolo/SKILL.md, skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/quest/SKILL.md, skills/warden/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, completions/_bp3, completions/bp3.bash",
         "chapters": {
