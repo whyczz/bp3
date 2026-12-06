@@ -10,7 +10,7 @@
   "chapters": {
     "shape": {
       "problem": "Planning and `/red-ink` currently rely on 388 lines of prose willpower in skills/red-ink/SKILL.md and 296 lines in skills/quest/SKILL.md. Observed during predictor kalshi-subaccounts (session c48968f5, 2026-12-06): agents copied stale icebox sketches without whole-repo or SOTA pre-flight research, treated earlier alpha constraints as sacred, added complected layers instead of cutting fluff, used opaque node names without 1-line tldrs, skipped owner LGTM gates, spun 10+ turns on broken Shape framing, lacked recursive map red-ink support, and escaped Warden audit because `bp3 warden human-log --phase red-ink` returned 0 interactions on AGY draft desks.",
-      "goal": "Back `/quest`, `/map`, and `/red-ink` with deterministic OCaml schema gates, 1:1 alignment between `quest.json` and all 10 `/red-ink` dimensions (so `/quest` arrives pre-walked / auto-red-inked), a Simplifier & Density lens grounded in Rich Hickey's Simple Made Easy (de-complecting + every dependency, pattern, flag, and name load-bearing), a single-table SQLite v4 `bp3 red-ink` slice FSM covering quests and recursive maps, fixed AGY draft-desk Warden telemetry with thrash/rewrite/anti-forgery detectors, and aggressively pruned planning skills. Promotes docs/icebox/2026-12-05-recursive-map-red-ink.json (copied verbatim to icebox.json) and resolves incoming tickets #30, #31, #34, #35, and #36.",
+      "goal": "Back `/quest`, `/map`, and `/red-ink` with deterministic OCaml schema gates, 1:1 alignment between `quest.json` and all 10 `/red-ink` dimensions (so `/quest` arrives pre-walked / auto-red-inked), a Simplifier & Density lens grounded in Rich Hickey's Simple Made Easy (de-complecting + every dependency, pattern, flag, and name load-bearing), a single-table SQLite v4 `bp3 red-ink` slice FSM covering quests and recursive maps, fixed AGY draft-desk Warden telemetry with thrash/rewrite/anti-forgery detectors, auto-warden prep on quest completion + lifted Warden proposal cap (#33), and aggressively pruned planning skills. Promotes docs/icebox/2026-12-05-recursive-map-red-ink.json (copied verbatim to icebox.json) and resolves incoming tickets #30, #31, #33, #34, #35, and #36.",
       "demo": [
         "# Design trace: /quest auto-red-inks all 10 dimensions + runs parallel Red Chair || Hickey Simplifier",
         "$ bp3 q check 2026-12-06-planning-rails-and-red-ink",
@@ -90,11 +90,11 @@
         "Ticket #35: build dedicated `src/red_ink/` (`bp3_red_ink`) library + single append-only SQLite v4 table `red_ink_events` (folded purely like `ledger_events`/`scratchpad_entries`) + top-level `bp3 red-ink {start,tick,advance,back,resume,status,finish}` CLI with unified `--owner-quote`, deterministic map `plan:<quest>` slice expansion, default-adopt `finish` (`--cancel` to discard), 5/8-turn + 2-pivot + 2-back circuit breaker, minimal ~10-line `hooks.ml` phase recognition, and zsh/bash completions.",
         "Ticket #36: fix all 4 root causes in `bp3 warden human-log --phase red-ink` (AGY `TOOL_RESULT` + `AskUserQuestion`, draft-desk `/tmp/bp3-desks/*/drafts/red-ink-<slug>` & `map.red-ink.json` matching, per-step phase inference in `--session` mode, and `proposed` quest trace scanning), plus Layer 1 `red_ink_slice_thrash` & flat normalized `red_ink_baseline_rewrite`, and Layer 2 `plug_red_ink_integrity` (`red_ink_lgtm_unverified` over `human_turns`, `red_ink_tick_drift`, both `Major`).",
         "Auto-red-inked `/quest` 10-dimension alignment: add optional `chapters.shape.demo[]` and `chapters.design.{layout[], names[], concepts[]}` to `quest.json` v1 (giving all 10 `/red-ink` slices a 1:1 home), validate forward-only in `bp3 q check` on non-landed standard/high quests, and instruct `/quest` to draft + auto-red-ink all 10 dimensions before owner review.",
-        "Simplifier & Density pass + Cold Exit Pass + Post-Red-Ink Warden HCI Audit (isolated skill-change node): wire dual pre-flight (Codebase Spirit + External SOTA), parallel Post-Draft Red Chair + Hickey Simplifier/Density pass (recording cuts inside existing `chapters.red_chair.findings[]` with `rule_id: craft.simple-made-easy-density` / `simplifier.*` — zero new chapters), per-slice Simplicity & Density check in `/red-ink`, a parallel Cold Exit Pass (Closing Red Chair || Closing Hickey Simplifier subagents) on final settle before `bp3 red-ink finish` adoption, and an automatic post-finish `bp3 warden` HCI audit over the `/red-ink` session surfacing concrete `bp3` human-computer interaction improvements across `skills/{red-ink,quest,map,naming,using-bp3}/SKILL.md` with aggressive prose pruning."
+        "Ticket #33 (pure skill edits in `skills.1`): lift the hard `<= 3` proposal cap in `skills/warden/SKILL.md` so Warden emits any number of ranked, evidence-backed proposals when justified, and auto-run the read-only/prep half of `/warden` (diligence gate, Landing IIUC, demo + `demo.cast`, deterministic audit, `feedback.json`, ranked proposals) in `skills/induct-quest/SKILL.md` and `skills/induct-quest-yolo/SKILL.md` on quest completion before handing off to the owner (keeping `BP3_DECIDER=human bp3 release` strictly behind explicit owner approval).",
+        "Simplifier & Density pass + Cold Exit Pass + Post-Red-Ink Warden HCI Audit (isolated skill-change node): wire dual pre-flight (Codebase Spirit + External SOTA), parallel Post-Draft Red Chair + Hickey Simplifier/Density pass (recording cuts inside existing `chapters.red_chair.findings[]` with `rule_id: craft.simple-made-easy-density` / `simplifier.*` — zero new chapters), per-slice Simplicity & Density check in `/red-ink`, a parallel Cold Exit Pass (Closing Red Chair || Closing Hickey Simplifier subagents) on final settle before `bp3 red-ink finish` adoption, and an automatic post-finish `bp3 warden` HCI audit over the `/red-ink` session surfacing concrete `bp3` human-computer interaction improvements across `skills/{red-ink,quest,map,naming,using-bp3,warden,induct-quest,induct-quest-yolo}/SKILL.md` with aggressive prose pruning."
       ],
       "out": [
         "Ticket #32 (pre-v0.28 git-ref quest import `bp3 db import-refs` and multi-quest turn-range scoping for unrelated quests — tracked separately).",
-        "Ticket #33 (auto-running `/warden` prep at `goal_fin` and lifting the `<= 3` proposal cap — tracked separately).",
         "Live slice-cursor statusline rendering in `hooks.ml` (deferred; keep `hooks.ml` diff to ~10 lines for `quest_sessions` phase tagging).",
         "Auto-generating unframed `quest.json` files during `/red-ink` (stays in `/quest`) or changing `bp3 map wave` execution semantics.",
         "Harness-specific `PreToolUse` hard-block hooks (CLI + Warden works uniformly across Claude, AGY, Pi, and Codex today)."
@@ -319,6 +319,13 @@
         "before": "Closing red chair ran in-context with no cold Simplifier subagent, asymmetric passes across `/quest`/`/map`/`/red-ink`, and no automatic post-planning Warden audit of the human-computer interaction process.",
         "after": "Standardize ONE uniform Pass Sandwich across `/quest`, `/map`, and `/red-ink`: Entry Pass (2 parallel: Codebase Spirit || External SOTA, skipping duplicate preflight in `/red-ink` when already populated) -> Core Work (10-dimension draft or `bp3 red-ink` walk with per-slice Simplicity & Density) -> Exit Pass (2 parallel: Cold Red Chair || Cold Hickey Simplifier & Density) -> Auto-Warden HCI Audit (`bp3 warden` + `human-log`) feeding improvements back into bp3 planning infra.",
         "owner_words": "quest -> redink -> autowarden -> feeds back to better quest and redink infra; e.g. a 'pass' sandwtich, subagents in the beginning and the end of the red-ink, and quest should do this pass as well, same with map",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "Fold Ticket #33 (auto-warden prep + lift `<= 3` proposal cap) into `skills.1`",
+        "before": "Ticket #33 was deferred to a separate follow-up quest.",
+        "after": "Claimed #33 and folded both pure-skill changes into `skills.1`: lift the `<= 3` proposal cap in `skills/warden/SKILL.md` and auto-run the read-only/prep half of `/warden` at quest completion in `skills/induct-quest/SKILL.md` & `skills/induct-quest-yolo/SKILL.md` (keeping `BP3_DECIDER=human bp3 release` human-gated).",
+        "owner_words": "calim 33",
         "date": "2026-12-06"
       }
     ],
@@ -589,19 +596,20 @@
         "id": "node-skills-1-planning-skills-and-pruning",
         "node": "skills.1",
         "title": "planning-skills-and-pruning",
-        "tldr": "Wire pre-flight, Hickey Simplifier/Density pass, `bp3 red-ink` FSM, Map Mode, and node `tldr` into planning skills while pruning ~160+ lines of fluff.",
+        "tldr": "Wire Pass Sandwich, `bp3 red-ink` FSM, Map Mode, node `tldr`, and #33 auto-warden/uncapped proposals into skills while pruning ~160+ lines.",
         "kind": "code",
         "lane": "micro",
         "depends_on": [
           "node-book-1-quest-map-schema-and-checks",
           "node-fsm-1-red-ink-sqlite-cli"
         ],
-        "intent": "Update planning skills (`red-ink`, `quest`, `map`, `naming`, `using-bp3`) to drive dual pre-flight research (#30/#34), the parallel Post-Draft Hickey Simplifier/Density pass (and per-slice Simplicity & Density check in `/red-ink`), concrete node names + `tldr` (#31), deterministic `bp3 red-ink` transitions (#35), and recursive Map Mode (icebox thaw) while deleting ~160+ lines of superseded prose willpower and retired markdown templates.",
-        "output": "skills/red-ink/SKILL.md, skills/quest/SKILL.md, skills/map/SKILL.md, skills/naming/SKILL.md, skills/using-bp3/SKILL.md",
+        "intent": "Update planning and landing skills (`red-ink`, `quest`, `map`, `naming`, `using-bp3`, `warden`, `induct-quest`, `induct-quest-yolo`) to drive the uniform Pass Sandwich (#30/#34 + Hickey Simplifier), concrete node names + `tldr` (#31), deterministic `bp3 red-ink` transitions (#35), recursive Map Mode (icebox thaw), and Ticket #33 (auto-run `/warden` prep at quest completion + lift the `<= 3` proposal cap) while deleting ~160+ lines of superseded prose willpower and retired markdown templates.",
+        "output": "skills/red-ink/SKILL.md, skills/quest/SKILL.md, skills/map/SKILL.md, skills/naming/SKILL.md, skills/using-bp3/SKILL.md, skills/warden/SKILL.md, skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md",
         "notes": [
           "Strict skill-only node (step 6.6) — zero `src/` or `scripts/` edits.",
           "Aggressive anti-bloat targets: `skills/red-ink/SKILL.md` <= 260 lines (down from 388), `skills/quest/SKILL.md` <= 240 lines (down from 296).",
           "Embed the uniform **Pass Sandwich** across ALL THREE planning skills (`/quest`, `/map`, `/red-ink`) grounded in Rich Hickey's Simple Made Easy + Code/Design Density (`craft.simple-made-easy-density`): (a) **Entry Pass** (2 parallel cold subagents: Codebase Spirit || External SOTA; in `/red-ink`, skip redundant preflight when `preflight_research` is already populated and run Opening Red Chair || Simplifier only if `simplifier.*` is absent), (b) **Core Work** (`/quest` drafts all 10 `/red-ink` dimensions upfront; `/map` partitions waves + typed `chapters`; `/red-ink` drives `bp3 red-ink` with a 1-question-per-slice Simplicity & Density check inline in every slice's `Orient`), (c) **Exit Pass** (2 parallel cold subagents: Closing Red Chair || Closing Hickey Simplifier & Density, recording cuts in `chapters.red_chair.findings[]` before `bp3 q/map check` or `bp3 red-ink finish` adoption), and (d) **Auto-Warden HCI Audit** (`bp3 warden` + `human-log --phase red-ink`) feeding ranked HCI improvements back into `/quest`, `/map`, `/red-ink`, `context.json`, and `bp3` CLI (with `bp3 ticket add --to bp3` from downstream repos).",
+          "Ticket #33: in `skills/warden/SKILL.md`, lift the `<= 3` proposal cap (allow any number of ranked, evidence-backed proposals when justified); in `skills/induct-quest/SKILL.md` and `skills/induct-quest-yolo/SKILL.md`, auto-run the read-only/prep half of `/warden` (diligence gate, Landing IIUC, runnable demo + `demo.cast`, deterministic `bp3 warden` audit, `feedback.json`, ranked proposals) on quest completion before handing off to the owner while keeping `BP3_DECIDER=human bp3 release` strictly human-gated.",
           "Fix stale drift in `skills/naming/SKILL.md` (add `bp3 map`, `bp3 red-ink`, `human-actor`; delete retired branch prefix and `tape.log, notes.md, runs/`)."
         ],
         "chapters": {
@@ -649,7 +657,7 @@
             "bash test/skills.sh",
             "wc -l skills/red-ink/SKILL.md skills/quest/SKILL.md && make check-full"
           ],
-          "done_when": "`skills/red-ink/SKILL.md` <= 260 lines, `skills/quest/SKILL.md` <= 240 lines, `skills/naming/SKILL.md` has zero retired branch-prefix or `tape.log` drift, all 5 skills reference `bp3 red-ink` / `preflight_research` / uniform Pass Sandwich (Entry Pass, Exit Pass, Auto-Warden HCI audit) across `quest`, `map`, and `red-ink` / Hickey Simplifier & per-slice Density pass / node `tldr` / Map Mode accurately, and `make check-full` passes.",
+          "done_when": "`skills/red-ink/SKILL.md` <= 260 lines, `skills/quest/SKILL.md` <= 240 lines, `skills/naming/SKILL.md` has zero retired branch-prefix or `tape.log` drift, all 8 updated skills reference `bp3 red-ink` / `preflight_research` / uniform Pass Sandwich (Entry Pass, Exit Pass, Auto-Warden HCI audit) across `quest`, `map`, and `red-ink` / Hickey Simplifier & per-slice Density pass / node `tldr` / Map Mode / Ticket #33 (lifted `<= 3` proposal cap in `warden` + auto-run `/warden` prep at quest completion in `induct-quest` and `induct-quest-yolo` keeping `bp3 release` human-gated), and `make check-full` passes.",
           "trace": [
             "./scripts/check-skills skills ... -> exit 0",
             "bash test/skills.sh -> ok",
