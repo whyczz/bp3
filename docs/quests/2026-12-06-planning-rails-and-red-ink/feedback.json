@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "quest": "2026-12-06-planning-rails-and-red-ink",
+  "date": "2026-12-06",
+  "human_feedback": "Mid-run owner steering added a 3-agent Entry Pass (codebase-spirit || external-sota || hickey-simplifier) framed as a composable middleware/pipes table in skills.1, with declarative backpack.json#passes config registry captured as a follow-up proposal.",
+  "warden_summary": {
+    "sessions_scanned": 8,
+    "human_turns_count": 4,
+    "counts": {
+      "by_layer": { "git": 0, "session": 3 },
+      "by_rule": { "human_steer": 2, "context_bloat": 1 },
+      "total": 3
+    },
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule_id": "human_steer",
+        "severity": "major",
+        "node": "node-fsm-1-red-ink-sqlite-cli",
+        "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/ee6f0581-307b-4335-a42a-05f0d22838ac/.system_generated/logs/transcript.jsonl#step:480",
+        "classification": "TP (intentional mid-run scope refinement for skills.1: 3-agent Entry Pass)"
+      },
+      {
+        "rule_id": "human_steer",
+        "severity": "major",
+        "node": "node-warden-1-red-ink-telemetry-and-detectors",
+        "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/ee6f0581-307b-4335-a42a-05f0d22838ac/.system_generated/logs/transcript.jsonl#step:505",
+        "classification": "TP (intentional mid-run refinement: middleware/pipes framing + backpack.json#passes proposal)"
+      },
+      {
+        "rule_id": "context_bloat",
+        "severity": "minor",
+        "node": "node-fsm-1-red-ink-sqlite-cli",
+        "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/ee6f0581-307b-4335-a42a-05f0d22838ac/.system_generated/logs/transcript.jsonl#step:497",
+        "classification": "TP (498k > 400k agy limit; same session chained /quest framing + /induct-yolo before compaction)"
+      }
+    ]
+  },
+  "human_involvement_patterns": [
+    "Owner requested a 10k-ft summary before approving /induct-yolo (step 208 -> 214).",
+    "Two mid-run steering inputs (steps 480, 505) refined skills.1 into a 3-agent middleware Pass Sandwich and requested a configurable backpack.json#passes pipeline; scratchpad sp-1/sp-2 carried both cleanly across compaction."
+  ],
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Declarative `backpack.json#passes` middleware pipeline registry for `/quest`, `/map`, and `/red-ink`",
+      "kind": "quest",
+      "target_files": ["src/quest/backpack.ml", "src/quest/main.ml", "backpack.json", "skills/{quest,map,red-ink}/SKILL.md"],
+      "evidence_ref": "tx:ee6f0581#step:505 (scratchpad sp-2)",
+      "rationale": "Let repos plug, reorder, or disable Entry/Exit/Post subagent passes (e.g. `codebase-spirit`, `external-sota`, `hickey-simplifier`, `red-chair`, `auto-warden-hci`) in `backpack.json#passes` via `bp3 config` without editing SKILL.md.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "title": "Unify `Agy_tx.query_window` content/output/result fallback + share `Warden` red-ink phase marker helper",
+      "kind": "small-fix",
+      "target_files": ["src/quest/agy_tx.ml", "src/warden/warden.ml", "src/warden/warden_io.ml"],
+      "evidence_ref": "warden.1 correctness + craft grader follow-ups (1d125a1)",
+      "rationale": "Eliminate the 7-marker duplication between `Warden.line_phase_marker` and `Warden_io.infer_retro_phase`, extract a small fold helper out of `check_red_ink_integrity_for_quest`, and match `content -> output -> result` fallback in `Agy_tx.query_window`.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 3,
+      "title": "Auto-prune orphan git worktree dirs when `e grade --release-desk` runs inside a sandbox",
+      "kind": "small-fix",
+      "target_files": ["src/quest/worktree.ml"],
+      "evidence_ref": "e grade --release-desk returned released:false (E_NOT_FOUND) across all 4 nodes under sandbox before desk prune",
+      "rationale": "When sandbox blocks `.git/worktrees` access during `e grade --release-desk`, avoid dropping the SQLite desk row before verifying worktree removal so `harness desk release` doesn't leave orphan directories.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 4,
+      "title": "Sync `AGENTS.md` / `CLAUDE.md` CLI cheatsheet with `bp3 red-ink` and schema v4 + align `quest.json` decision text if desired",
+      "kind": "small-fix",
+      "target_files": ["AGENTS.md", "CLAUDE.md"],
+      "evidence_ref": "skills.1 micro scope excluded AGENTS.md/CLAUDE.md; currently still list schema v3 and omit `bp3 red-ink`",
+      "rationale": "Keep root agent instructions aligned with SQLite v4 (`red_ink_events`), top-level `bp3 red-ink`, and node `tldr`.",
+      "disposition": "pending-owner"
+    }
+  ]
+}
