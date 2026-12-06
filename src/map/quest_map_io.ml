@@ -4,6 +4,7 @@
    mutate SQLite maps/map_events while keeping map.json strictly read-only. *)
 
 open Gitx
+open Syntax.Result_syntax
 
 type loaded_map = {
   lm_slug : string;
@@ -32,22 +33,25 @@ let is_ancestor sha ref_name =
 let rel_map_path slug =
   Layout.maps_dir ^ "/" ^ slug ^ "/" ^ Layout.map_file
 
-let parse_map_file ~dir_slug ~rel_path raw =
+let parse_map_file_r ~dir_slug ~rel_path raw : (loaded_map, cli_err) result =
   match Quest_map.parse_string raw with
   | Error errs ->
-      err Names.e_invalid_spec
+      cli_error Names.e_invalid_spec
         (`Assoc [ ("file", json_str rel_path);
                   ("errors", `List (List.map json_str errs)) ])
         ("Invalid map spec " ^ rel_path ^ ": " ^ String.concat "; " errs) 1
   | Ok spec ->
       if spec.id <> dir_slug then
-        err Names.e_invalid_spec
+        cli_error Names.e_invalid_spec
           (`Assoc [ ("file", json_str rel_path);
                     ("folder", json_str dir_slug);
                     ("id", json_str spec.id) ])
           (Printf.sprintf "Map id %S does not match folder name %S in %s" spec.id dir_slug rel_path) 1
       else
-        { lm_slug = dir_slug; lm_path = rel_path; lm_spec = spec; lm_raw = raw }
+        Ok { lm_slug = dir_slug; lm_path = rel_path; lm_spec = spec; lm_raw = raw }
+
+let parse_map_file ~dir_slug ~rel_path raw =
+  unwrap_cli_result (parse_map_file_r ~dir_slug ~rel_path raw)
 
 let discover_map_dirs root =
   let base = Filename.concat root Layout.maps_dir in
@@ -60,12 +64,15 @@ let discover_map_dirs root =
          let p = Filename.concat (Filename.concat base entry) Layout.map_file in
          Sys.file_exists p && not (Sys.is_directory p))
 
-let load_map_by_slug ~root slug =
+let load_map_by_slug_r ~root slug : (loaded_map, cli_err) result =
   let rel = rel_map_path slug in
   let abs = Filename.concat root rel in
   match read_file_opt abs with
-  | None -> not_found "map" slug
-  | Some raw -> parse_map_file ~dir_slug:slug ~rel_path:rel raw
+  | None -> cli_not_found "map" slug
+  | Some raw -> parse_map_file_r ~dir_slug:slug ~rel_path:rel raw
+
+let load_map_by_slug ~root slug =
+  unwrap_cli_result (load_map_by_slug_r ~root slug)
 
 let load_map_from_ref ~root ~slug ref_opt =
   let rel = rel_map_path slug in
@@ -87,7 +94,7 @@ let resolve_map ~root slug_opt =
   match slug_opt with
   | Some slug -> load_map_by_slug ~root slug
   | None ->
-      let active = Map_store.list_active_maps ~root in
+      let active = unwrap_cli_result (Map_store.list_active_maps ~root) in
       (match active with
        | [ r ] -> load_map_by_slug ~root r.Map_store.mr_slug
        | [] ->
@@ -100,17 +107,23 @@ let resolve_map ~root slug_opt =
              (`Assoc [ ("maps", `List (List.map json_str ids)) ])
              ("Multiple active maps found (" ^ String.concat ", " ids ^ "); pass <slug> explicitly.") 2)
 
-let resolve_map_branch ~slug branch_opt =
+let resolve_map_branch ~root ~slug branch_opt =
   match branch_opt with
   | Some br ->
       (match resolve_commit br with
        | Some _ -> Some br
        | None -> not_found "branch" br)
   | None ->
-      let candidate = Layout.map_branch slug in
+      let candidate =
+        match unwrap_cli_result (Map_store.get_map ~root slug) with
+        | Some r when r.Map_store.mr_branch <> "" -> r.mr_branch
+        | _ -> Layout.map_branch slug in
       (match ref_tip ("refs/heads/" ^ candidate) with
        | Some _ -> Some candidate
-       | None -> None)
+       | None ->
+           (match resolve_commit candidate with
+            | Some _ -> Some candidate
+            | None -> None))
 
 (* ---------- live quest & icebox readers ---------- *)
 
@@ -261,8 +274,8 @@ let collect_facts_with ~fast ~root ~spec ~map_branch =
         let (st, _) = resolve_quest_status ~root ~map_branch ~has_icebox:false dep in
         Some (dep, st)
       else None) (List.rev !ext_deps) in
-  let runtime_row = Map_store.get_map ~root spec.Quest_map.id in
-  let map_events = Map_store.list_events ~root spec.Quest_map.id in
+  let runtime_row = unwrap_cli_result (Map_store.get_map ~root spec.Quest_map.id) in
+  let map_events = unwrap_cli_result (Map_store.list_events ~root spec.Quest_map.id) in
   let merge_verified =
     match map_branch with
     | None -> []
@@ -296,7 +309,7 @@ let load_and_evaluate ~root ?ref_override ?(fast = false) ~slug_opt ~branch_opt 
     match slug_opt, ref_override with
     | Some s, Some r -> load_map_from_ref ~root ~slug:s (Some r)
     | _ -> resolve_map ~root slug_opt in
-  let map_branch = resolve_map_branch ~slug:lm.lm_slug branch_opt in
+  let map_branch = resolve_map_branch ~root ~slug:lm.lm_slug branch_opt in
   let facts = collect_facts_with ~fast ~root ~spec:lm.lm_spec ~map_branch in
   let ev = Quest_map.evaluate lm.lm_spec facts in
   let ck =
@@ -367,7 +380,7 @@ let do_list args =
   let root = current_root () in
   let maps = discover_maps ~root in
   let rows = List.map (fun lm ->
-    let map_branch = resolve_map_branch ~slug:lm.lm_slug None in
+    let map_branch = resolve_map_branch ~root ~slug:lm.lm_slug None in
     let facts = collect_facts ~root ~spec:lm.lm_spec ~map_branch in
     let ev = Quest_map.evaluate lm.lm_spec facts in
     (lm, ev)) maps in
@@ -466,39 +479,79 @@ let current_decider () =
   | Some s when String.trim s <> "" -> String.trim s
   | _ -> "agent"
 
-let require_non_empty_reason ~cmd = function
-  | Some r when String.trim r <> "" -> String.trim r
-  | _ -> usage ("bp3 map " ^ cmd ^ " requires --reason <text>")
+type write_flags = {
+  wf_slug : string option;
+  wf_branch : string option;
+  wf_quest : string option;
+  wf_commit : string option;
+  wf_wave : int option;
+  wf_reason : string option;
+}
 
-let require_quest_in_map (lm : loaded_map) quest =
-  if List.exists (fun (q : Quest_map.map_quest_spec) -> q.q_slug = quest) lm.lm_spec.quests then ()
-  else not_found "quest" quest
-
-let do_start args =
-  let rec loop slug branch reason = function
-    | [] -> (slug, branch, reason)
-    | "--branch" :: b :: rest ->
-        if branch <> None then usage "duplicate flag --branch";
-        loop slug (Some b) reason rest
-    | [ "--branch" ] -> usage "--branch needs a value"
-    | "--reason" :: r :: rest ->
-        if reason <> None then usage "duplicate flag --reason";
-        loop slug branch (Some r) rest
-    | [ "--reason" ] -> usage "--reason needs a value"
+let parse_write_flags ~cmd ~allowed args : (write_flags, cli_err) result =
+  let init = {
+    wf_slug = None; wf_branch = None; wf_quest = None;
+    wf_commit = None; wf_wave = None; wf_reason = None;
+  } in
+  let allow flag = List.mem flag allowed in
+  let rec loop acc = function
+    | [] -> Ok acc
+    | ("--branch" as f) :: v :: rest when allow f ->
+        if acc.wf_branch <> None then cli_usage "duplicate flag --branch"
+        else loop { acc with wf_branch = Some v } rest
+    | ("--quest" as f) :: v :: rest when allow f ->
+        if acc.wf_quest <> None then cli_usage "duplicate flag --quest"
+        else loop { acc with wf_quest = Some v } rest
+    | ("--commit" as f) :: v :: rest when allow f ->
+        if acc.wf_commit <> None then cli_usage "duplicate flag --commit"
+        else loop { acc with wf_commit = Some v } rest
+    | ("--wave" as f) :: v :: rest when allow f ->
+        if acc.wf_wave <> None then cli_usage "duplicate flag --wave"
+        else
+          (match int_of_string_opt v with
+           | Some n when n >= 1 -> loop { acc with wf_wave = Some n } rest
+           | _ -> cli_usage ("--wave must be a positive integer: " ^ v))
+    | ("--reason" as f) :: v :: rest when allow f ->
+        if acc.wf_reason <> None then cli_usage "duplicate flag --reason"
+        else loop { acc with wf_reason = Some v } rest
+    | [ f ] when allow f -> cli_usage (f ^ " needs a value")
     | f :: _ when String.length f > 0 && f.[0] = '-' ->
-        usage ("unknown flag in bp3 map start: " ^ f)
+        cli_usage ("unknown flag in bp3 map " ^ cmd ^ ": " ^ f)
     | pos :: rest ->
-        if slug <> None then usage ("unexpected extra positional in bp3 map start: " ^ pos);
-        loop (Some pos) branch reason rest in
-  let (slug_opt, branch_opt, reason_opt) = loop None None None args in
-  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map start requires <slug>" in
+        if acc.wf_slug <> None then
+          cli_usage ("unexpected extra positional in bp3 map " ^ cmd ^ ": " ^ pos)
+        else loop { acc with wf_slug = Some pos } rest in
+  loop init args
+
+let require_opt ~msg = function
+  | Some v -> Ok v
+  | None -> cli_usage msg
+
+let require_non_empty_reason_r ~cmd = function
+  | Some r when String.trim r <> "" -> Ok (String.trim r)
+  | _ -> cli_usage ("bp3 map " ^ cmd ^ " requires --reason <text>")
+
+let require_quest_in_map_r (lm : loaded_map) quest : (unit, cli_err) result =
+  if List.exists (fun (q : Quest_map.map_quest_spec) -> q.q_slug = quest) lm.lm_spec.quests then Ok ()
+  else cli_not_found "quest" quest
+
+let resolve_commit_r raw_commit : (string, cli_err) result =
+  match resolve_commit raw_commit with
+  | Some sha -> Ok sha
+  | None -> cli_not_found "commit" raw_commit
+
+let do_start_r args : (int, cli_err) result =
+  let* fl = parse_write_flags ~cmd:"start" ~allowed:[ "--branch"; "--reason" ] args in
+  let* slug = require_opt ~msg:"bp3 map start requires <slug>" fl.wf_slug in
   let root = current_root () in
-  let lm = load_map_by_slug ~root slug in
-  if lm.lm_spec.status = Quest_map.Map_landed || lm.lm_spec.status = Quest_map.Map_canceled then
-    Map_store.illegal_map_edge ~slug ~status:lm.lm_spec.status ~edge:"start";
-  let branch = Option.value branch_opt ~default:(Layout.map_branch slug) in
-  let reason = Option.value reason_opt ~default:"map started" in
-  let (row, idempotent) =
+  let* lm = load_map_by_slug_r ~root slug in
+  let* () =
+    if lm.lm_spec.status = Quest_map.Map_landed || lm.lm_spec.status = Quest_map.Map_canceled then
+      Map_store.illegal_map_edge_r ~slug ~status:lm.lm_spec.status ~edge:"start"
+    else Ok () in
+  let branch = Option.value fl.wf_branch ~default:(Layout.map_branch slug) in
+  let reason = Option.value fl.wf_reason ~default:"map started" in
+  let+ (row, idempotent) =
     Map_store.start_map ~root ~slug ~branch ~decider:(current_decider ()) ~reason in
   let payload = `Assoc [
     ("ok", `Bool true);
@@ -512,34 +565,21 @@ let do_start args =
   Render.print_verdict ~fmt:"json" payload;
   0
 
-let do_unlock args =
-  let rec loop slug quest reason = function
-    | [] -> (slug, quest, reason)
-    | "--quest" :: q :: rest ->
-        if quest <> None then usage "duplicate flag --quest";
-        loop slug (Some q) reason rest
-    | [ "--quest" ] -> usage "--quest needs a value"
-    | "--reason" :: r :: rest ->
-        if reason <> None then usage "duplicate flag --reason";
-        loop slug quest (Some r) rest
-    | [ "--reason" ] -> usage "--reason needs a value"
-    | f :: _ when String.length f > 0 && f.[0] = '-' ->
-        usage ("unknown flag in bp3 map unlock: " ^ f)
-    | pos :: rest ->
-        if slug <> None then usage ("unexpected extra positional in bp3 map unlock: " ^ pos);
-        loop (Some pos) quest reason rest in
-  let (slug_opt, quest_opt, reason_opt) = loop None None None args in
-  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map unlock requires <slug>" in
-  let quest = match quest_opt with Some q -> q | None -> usage "bp3 map unlock requires --quest <slug>" in
-  let reason = require_non_empty_reason ~cmd:"unlock" reason_opt in
-  if not (decider_is_human ()) then
-    err Names.e_human_required
-      (`Assoc [ ("map", json_str slug); ("quest", json_str quest); ("edge", json_str "unlock") ])
-      "Unlocking a manual quest requires a human decision (BP3_DECIDER=human)." 1;
+let do_unlock_r args : (int, cli_err) result =
+  let* fl = parse_write_flags ~cmd:"unlock" ~allowed:[ "--quest"; "--reason" ] args in
+  let* slug = require_opt ~msg:"bp3 map unlock requires <slug>" fl.wf_slug in
+  let* quest = require_opt ~msg:"bp3 map unlock requires --quest <slug>" fl.wf_quest in
+  let* reason = require_non_empty_reason_r ~cmd:"unlock" fl.wf_reason in
+  let* () =
+    if decider_is_human () then Ok ()
+    else
+      cli_error Names.e_human_required
+        (`Assoc [ ("map", json_str slug); ("quest", json_str quest); ("edge", json_str "unlock") ])
+        "Unlocking a manual quest requires a human decision (BP3_DECIDER=human)." 1 in
   let root = current_root () in
-  let lm = load_map_by_slug ~root slug in
-  require_quest_in_map lm quest;
-  let row = Map_store.unlock_quest ~root ~slug ~quest ~decider:"human" ~reason in
+  let* lm = load_map_by_slug_r ~root slug in
+  let* () = require_quest_in_map_r lm quest in
+  let+ row = Map_store.unlock_quest ~root ~slug ~quest ~decider:"human" ~reason in
   let payload = `Assoc [
     ("ok", `Bool true);
     ("map", json_str row.mr_slug);
@@ -551,39 +591,17 @@ let do_unlock args =
   Render.print_verdict ~fmt:"json" payload;
   0
 
-let do_merged args =
-  let rec loop slug quest commit reason = function
-    | [] -> (slug, quest, commit, reason)
-    | "--quest" :: q :: rest ->
-        if quest <> None then usage "duplicate flag --quest";
-        loop slug (Some q) commit reason rest
-    | [ "--quest" ] -> usage "--quest needs a value"
-    | "--commit" :: c :: rest ->
-        if commit <> None then usage "duplicate flag --commit";
-        loop slug quest (Some c) reason rest
-    | [ "--commit" ] -> usage "--commit needs a value"
-    | "--reason" :: r :: rest ->
-        if reason <> None then usage "duplicate flag --reason";
-        loop slug quest commit (Some r) rest
-    | [ "--reason" ] -> usage "--reason needs a value"
-    | f :: _ when String.length f > 0 && f.[0] = '-' ->
-        usage ("unknown flag in bp3 map merged: " ^ f)
-    | pos :: rest ->
-        if slug <> None then usage ("unexpected extra positional in bp3 map merged: " ^ pos);
-        loop (Some pos) quest commit reason rest in
-  let (slug_opt, quest_opt, commit_opt, reason_opt) = loop None None None None args in
-  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map merged requires <slug>" in
-  let quest = match quest_opt with Some q -> q | None -> usage "bp3 map merged requires --quest <slug>" in
-  let raw_commit = match commit_opt with Some c -> c | None -> usage "bp3 map merged requires --commit <sha>" in
-  let reason = require_non_empty_reason ~cmd:"merged" reason_opt in
+let do_merged_r args : (int, cli_err) result =
+  let* fl = parse_write_flags ~cmd:"merged" ~allowed:[ "--quest"; "--commit"; "--reason" ] args in
+  let* slug = require_opt ~msg:"bp3 map merged requires <slug>" fl.wf_slug in
+  let* quest = require_opt ~msg:"bp3 map merged requires --quest <slug>" fl.wf_quest in
+  let* raw_commit = require_opt ~msg:"bp3 map merged requires --commit <sha>" fl.wf_commit in
+  let* reason = require_non_empty_reason_r ~cmd:"merged" fl.wf_reason in
   let root = current_root () in
-  let lm = load_map_by_slug ~root slug in
-  require_quest_in_map lm quest;
-  let commit_sha =
-    match resolve_commit raw_commit with
-    | Some sha -> sha
-    | None -> not_found "commit" raw_commit in
-  let row =
+  let* lm = load_map_by_slug_r ~root slug in
+  let* () = require_quest_in_map_r lm quest in
+  let* commit_sha = resolve_commit_r raw_commit in
+  let+ row =
     Map_store.record_merged ~root ~slug ~quest ~commit_sha ~decider:(current_decider ()) ~reason in
   let payload = `Assoc [
     ("ok", `Bool true);
@@ -597,40 +615,16 @@ let do_merged args =
   Render.print_verdict ~fmt:"json" payload;
   0
 
-let do_wave_pass args =
-  let rec loop slug wave commit reason = function
-    | [] -> (slug, wave, commit, reason)
-    | "--wave" :: w :: rest ->
-        if wave <> None then usage "duplicate flag --wave";
-        (match int_of_string_opt w with
-         | Some n when n >= 1 -> loop slug (Some n) commit reason rest
-         | _ -> usage ("--wave must be a positive integer: " ^ w))
-    | [ "--wave" ] -> usage "--wave needs a value"
-    | "--commit" :: c :: rest ->
-        if commit <> None then usage "duplicate flag --commit";
-        loop slug wave (Some c) reason rest
-    | [ "--commit" ] -> usage "--commit needs a value"
-    | "--reason" :: r :: rest ->
-        if reason <> None then usage "duplicate flag --reason";
-        loop slug wave commit (Some r) rest
-    | [ "--reason" ] -> usage "--reason needs a value"
-    | f :: _ when String.length f > 0 && f.[0] = '-' ->
-        usage ("unknown flag in bp3 map wave-pass: " ^ f)
-    | pos :: rest ->
-        if slug <> None then usage ("unexpected extra positional in bp3 map wave-pass: " ^ pos);
-        loop (Some pos) wave commit reason rest in
-  let (slug_opt, wave_opt, commit_opt, reason_opt) = loop None None None None args in
-  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map wave-pass requires <slug>" in
-  let wave = match wave_opt with Some w -> w | None -> usage "bp3 map wave-pass requires --wave <N>" in
-  let raw_commit = match commit_opt with Some c -> c | None -> usage "bp3 map wave-pass requires --commit <sha>" in
-  let reason = require_non_empty_reason ~cmd:"wave-pass" reason_opt in
+let do_wave_pass_r args : (int, cli_err) result =
+  let* fl = parse_write_flags ~cmd:"wave-pass" ~allowed:[ "--wave"; "--commit"; "--reason" ] args in
+  let* slug = require_opt ~msg:"bp3 map wave-pass requires <slug>" fl.wf_slug in
+  let* wave = require_opt ~msg:"bp3 map wave-pass requires --wave <N>" fl.wf_wave in
+  let* raw_commit = require_opt ~msg:"bp3 map wave-pass requires --commit <sha>" fl.wf_commit in
+  let* reason = require_non_empty_reason_r ~cmd:"wave-pass" fl.wf_reason in
   let root = current_root () in
-  ignore (load_map_by_slug ~root slug);
-  let commit_sha =
-    match resolve_commit raw_commit with
-    | Some sha -> sha
-    | None -> not_found "commit" raw_commit in
-  let row =
+  let* _ = load_map_by_slug_r ~root slug in
+  let* commit_sha = resolve_commit_r raw_commit in
+  let+ row =
     Map_store.record_wave_pass ~root ~slug ~wave ~commit_sha ~decider:(current_decider ()) ~reason in
   let payload = `Assoc [
     ("ok", `Bool true);
@@ -644,33 +638,24 @@ let do_wave_pass args =
   Render.print_verdict ~fmt:"json" payload;
   0
 
-let do_cancel args =
-  let rec loop slug reason = function
-    | [] -> (slug, reason)
-    | "--reason" :: r :: rest ->
-        if reason <> None then usage "duplicate flag --reason";
-        loop slug (Some r) rest
-    | [ "--reason" ] -> usage "--reason needs a value"
-    | f :: _ when String.length f > 0 && f.[0] = '-' ->
-        usage ("unknown flag in bp3 map cancel: " ^ f)
-    | pos :: rest ->
-        if slug <> None then usage ("unexpected extra positional in bp3 map cancel: " ^ pos);
-        loop (Some pos) reason rest in
-  let (slug_opt, reason_opt) = loop None None args in
-  let slug = match slug_opt with Some s -> s | None -> usage "bp3 map cancel requires <slug>" in
-  let reason = require_non_empty_reason ~cmd:"cancel" reason_opt in
+let do_cancel_r args : (int, cli_err) result =
+  let* fl = parse_write_flags ~cmd:"cancel" ~allowed:[ "--reason" ] args in
+  let* slug = require_opt ~msg:"bp3 map cancel requires <slug>" fl.wf_slug in
+  let* reason = require_non_empty_reason_r ~cmd:"cancel" fl.wf_reason in
   let root = current_root () in
-  let lm = load_map_by_slug ~root slug in
-  let map_branch = resolve_map_branch ~slug None in
+  let* lm = load_map_by_slug_r ~root slug in
+  let map_branch = resolve_map_branch ~root ~slug None in
   let facts = collect_facts_with ~fast:true ~root ~spec:lm.lm_spec ~map_branch in
   let ev = Quest_map.evaluate lm.lm_spec facts in
   let any_blocked =
     List.exists (fun (lq : Quest_map.live_quest) -> lq.lq_status = Quest_map.Blocked) ev.ev_quests in
-  if any_blocked && not (decider_is_human ()) then
-    err Names.e_human_required
-      (`Assoc [ ("map", json_str slug); ("edge", json_str "cancel") ])
-      "A quest in this map is blocked; canceling requires a human decision (BP3_DECIDER=human)." 1;
-  let row = Map_store.cancel_map ~root ~slug ~decider:(current_decider ()) ~reason in
+  let* () =
+    if any_blocked && not (decider_is_human ()) then
+      cli_error Names.e_human_required
+        (`Assoc [ ("map", json_str slug); ("edge", json_str "cancel") ])
+        "A quest in this map is blocked; canceling requires a human decision (BP3_DECIDER=human)." 1
+    else Ok () in
+  let+ row = Map_store.cancel_map ~root ~slug ~decider:(current_decider ()) ~reason in
   let payload = `Assoc [
     ("ok", `Bool true);
     ("map", json_str row.mr_slug);
@@ -695,13 +680,13 @@ let run = function
   | "wave" :: rest when List.exists is_help rest -> print_string help_map; 0
   | "wave" :: rest -> do_wave rest
   | "start" :: rest when List.exists is_help rest -> print_string help_map; 0
-  | "start" :: rest -> do_start rest
+  | "start" :: rest -> unwrap_cli_result (do_start_r rest)
   | "unlock" :: rest when List.exists is_help rest -> print_string help_map; 0
-  | "unlock" :: rest -> do_unlock rest
+  | "unlock" :: rest -> unwrap_cli_result (do_unlock_r rest)
   | "merged" :: rest when List.exists is_help rest -> print_string help_map; 0
-  | "merged" :: rest -> do_merged rest
+  | "merged" :: rest -> unwrap_cli_result (do_merged_r rest)
   | "wave-pass" :: rest when List.exists is_help rest -> print_string help_map; 0
-  | "wave-pass" :: rest -> do_wave_pass rest
+  | "wave-pass" :: rest -> unwrap_cli_result (do_wave_pass_r rest)
   | "cancel" :: rest when List.exists is_help rest -> print_string help_map; 0
-  | "cancel" :: rest -> do_cancel rest
+  | "cancel" :: rest -> unwrap_cli_result (do_cancel_r rest)
   | sub :: _ -> usage ("unknown bp3 map verb: " ^ sub ^ " (expected list|ls, r|read, diagram, check, wave, start, unlock, merged, wave-pass, cancel)")

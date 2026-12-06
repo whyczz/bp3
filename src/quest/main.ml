@@ -63,6 +63,15 @@ let do_quest_create quest fl id =
   ignore (create_quest ~slug:quest ~goal_type:qtype ~depends_on:deps ~event ());
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed")]
 
+let maybe_record_map_quest_started ~root ~quest = function
+  | Some b when String.starts_with ~prefix:"map/" b ->
+      let mslug = String.sub b 4 (String.length b - 4) in
+      if valid_slug mslug then
+        unwrap_cli_result
+          (Map_store.record_quest_started ~root ~slug:mslug ~quest
+             ?commit_sha:(resolve_commit b) ())
+  | _ -> ()
+
 let do_quest_create_from_file quest_opt file_path fl id =
   reject_fast fl;
   if not (Sys.file_exists file_path) then
@@ -180,13 +189,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
     if not fl.prepare_desk then []
     else
       let prep = unwrap_cli_result (Worktree.do_prepare_quest ?base:fl.base quest) in
-      (match fl.base with
-       | Some b when String.starts_with ~prefix:"map/" b ->
-           let mslug = String.sub b 4 (String.length b - 4) in
-           if valid_slug mslug then
-             Map_store.record_quest_started ~root:(current_root ()) ~slug:mslug ~quest
-               ?commit_sha:(resolve_commit b) ()
-       | _ -> ());
+      maybe_record_map_quest_started ~root:(current_root ()) ~quest fl.base;
       let desk_path = Util.get_str prep "path" "" in
       let ready_ids =
         ordered
@@ -1162,6 +1165,12 @@ let help_harness = "bp3 harness - machine-local desks:\n\
   bp3 harness desk list [--quest <quest>]\n\
 Example: bp3 harness desk prepare --quest my-quest\n"
 
+let precheck_map_hooks_for_desk rest =
+  match rest with
+  | "prepare" :: "--map" :: slug :: _ when valid_slug slug ->
+      unwrap_cli_result (Map_store.check_can_start ~root:(current_root ()) ~slug)
+  | _ -> ()
+
 let record_map_hooks_for_desk rest =
   let root = current_root () in
   let rec find_base = function
@@ -1170,15 +1179,9 @@ let record_map_hooks_for_desk rest =
     | [] -> None in
   match rest with
   | "prepare" :: "--map" :: slug :: _ when valid_slug slug ->
-      Map_store.start_if_needed ~root ~slug ~branch:(Layout.map_branch slug)
+      unwrap_cli_result (Map_store.start_if_needed ~root ~slug ~branch:(Layout.map_branch slug))
   | "prepare" :: "--quest" :: quest :: flags when valid_slug quest ->
-      (match find_base flags with
-       | Some b when String.starts_with ~prefix:"map/" b ->
-           let mslug = String.sub b 4 (String.length b - 4) in
-           if valid_slug mslug then
-             Map_store.record_quest_started ~root ~slug:mslug ~quest
-               ?commit_sha:(resolve_commit b) ()
-       | _ -> ())
+      maybe_record_map_quest_started ~root ~quest (find_base flags)
   | _ -> ()
 
 let do_harness = function
@@ -1186,6 +1189,7 @@ let do_harness = function
   | h :: _ when is_help h -> print_string help_harness; 0
   | ("desk" | "d") :: (h :: _) when is_help h -> print_string help_harness; 0
   | ("desk" | "d") :: rest ->
+      precheck_map_hooks_for_desk rest;
       let v = Worktree.run rest in
       record_map_hooks_for_desk rest;
       print_verdict ~fmt:"json" v; 0
@@ -1809,6 +1813,7 @@ let run argv =
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
   | "worktree" :: rest ->
       Gitx.resolve_git_root ();
+      precheck_map_hooks_for_desk rest;
       let v = Worktree.run rest in
       record_map_hooks_for_desk rest;
       print_verdict ~fmt:"json" v; 0

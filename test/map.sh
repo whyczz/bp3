@@ -367,10 +367,47 @@ if git -C "$rrepo" rev-parse --verify -q refs/heads/map/rel-demo >/dev/null; the
 fi
 [ "$(cat "$rrepo/VERSION")" = "0.1.0" ] || fail "VERSION not bumped to 0.1.0"
 
-# Re-starting a landed map is strictly terminal (E_ILLEGAL_EDGE)
+# Re-starting or preparing a desk for a landed map is strictly terminal (E_ILLEGAL_EDGE) without creating a desk
 rc=0; out=$(rbp3 map start rel-demo 2>&1) || rc=$?
 [ "$rc" -eq 1 ] || fail "restart landed map rc=$rc: $out"
 echo "$out" | jq -e '.error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "restart landed map code: $out"
+rc=0; out=$(rbp3 harness desk prepare --map rel-demo 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "desk prepare landed map rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "desk prepare landed map code: $out"
+[ ! -d "$RMDESK" ] || fail "desk prepare on landed map leaked worktree dir"
+
+# 14b. Releasing a canceled map must refuse E_ILLEGAL_EDGE and never overwrite SQLite or map.json
+mkdir -p "$rrepo/docs/maps/can-demo" "$rrepo/docs/quests/cq1"
+printf '{"version":1,"quest":"cq1","status":"proposed","date":"2026-12-01","title":"cq1","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$rrepo/docs/quests/cq1/quest.json"
+cat > "$rrepo/docs/maps/can-demo/map.json" <<'EOF'
+{
+  "version": 1,
+  "id": "can-demo",
+  "title": "Canceled Map",
+  "tldr": "Verifies release refuses canceled map.",
+  "context": "Terminal state invariant.",
+  "status": "proposed",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [{"slug": "cq1", "track": "core", "summary": "Q", "depends_on": [], "owns": ["src/cq/**"]}]
+}
+EOF
+git -C "$rrepo" add -A && git -C "$rrepo" commit -qm "init can-demo"
+CMDESK=$(rbp3 harness desk prepare --map can-demo | jq -r .path)
+rbp3 q c cq1 >/dev/null && rbp3 q cq1 c n1 --kind direct >/dev/null
+cqdesk=$(rbp3 harness desk prepare --quest cq1 --base map/can-demo | jq -r .path)
+mkdir -p "$cqdesk/src/cq" && printf 'ok\n' > "$cqdesk/src/cq/a.txt"
+git -C "$cqdesk" add -A && git -C "$cqdesk" commit -qm "cq1 work"
+cqsha=$(git -C "$cqdesk" rev-parse HEAD)
+(cd "$cqdesk" && BP3_ROOT="$cqdesk" BP3_DESKS_DIR="$rdesks" BP3_DB="$work/rel_bp3.sqlite" "$bin" q cq1 n n1 e handoff --commit "$cqsha" --reason "done" >/dev/null)
+git -C "$CMDESK" merge --no-ff -qm "merge cq1" quest/cq1
+rbp3 harness desk release --quest cq1 >/dev/null
+rbp3 map cancel can-demo --reason "abort map" >/dev/null
+rc=0; out=$(BP3_DECIDER=human rbp3 release --map can-demo --no-gh 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "release canceled map rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "release canceled map code: $out"
+jq -e '.status == "proposed"' "$rrepo/docs/maps/can-demo/map.json" >/dev/null || fail "release canceled map mutated map.json"
+[ "$(sqlite3 "$work/rel_bp3.sqlite" "SELECT status FROM maps WHERE slug='can-demo';")" = "canceled" ] || fail "release canceled map overwrote SQLite status"
+rbp3 harness desk release --map can-demo >/dev/null
 
 # 17. Warden follow-up edge cases: quest canceled only on map/<slug> + manually deleted map desk recovers cleanly
 mkdir -p "$rrepo/docs/maps/edge-demo" "$rrepo/docs/quests/eq1" "$rrepo/docs/quests/eq2"

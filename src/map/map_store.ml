@@ -1,8 +1,10 @@
 (* map_store — thin SQLite CRUD for active map FSM (`maps` + append-only
    `map_events`, schema v3). Lives in bp3_map (one-way dep on bp3_db,
-   bp3_repo, bp3_quest). Pure event-fold rules stay in Quest_map. *)
+   bp3_repo, bp3_quest). Pure event-fold rules stay in Quest_map.
+   All operations return ('a, Gitx.cli_err) result and never raise Verdict. *)
 
 open Gitx
+open Syntax.Result_syntax
 
 type map_row = {
   mr_slug : string;
@@ -13,9 +15,12 @@ type map_row = {
   mr_landed_at : string option;
 }
 
-let wrap_db f =
+let wrap_db_r f : ('a, cli_err) result =
   try f ()
-  with Db.Error (code, j) -> raise (Verdict (code, j))
+  with
+  | Db.Error (code, j) -> Store.cli_error_of_db_error code j
+  | Sqlite3.Error m ->
+      cli_error Names.e_db_error (`Assoc [ ("detail", json_str m) ]) ("SQLite error: " ^ m) 1
 
 let status_of_db s =
   match Quest_map.map_status_of_string s with
@@ -52,21 +57,21 @@ let event_of_sql (row : Sqlite3.Data.t array) : Quest_map.map_event =
     me_reason = Db.data_to_str row.(7);
   }
 
-let with_repo_read ~root ~default f =
+let with_repo_read_r ~root ~default f : ('a, cli_err) result =
   let db_path = Db.resolve_path () in
-  if db_path <> ":memory:" && not (Sys.file_exists db_path) then default
+  if db_path <> ":memory:" && not (Sys.file_exists db_path) then Ok default
   else
-    wrap_db (fun () ->
+    wrap_db_r (fun () ->
         let repo_root = Repo_store.resolve_main_root root in
         Db.with_db ~path:db_path (fun db ->
             match Repo_store.resolve_repo_id_for_read_in db repo_root with
-            | None -> default
-            | Some repo_id -> f db repo_id))
+            | None -> Ok default
+            | Some repo_id -> Ok (f db repo_id)))
 
-let with_repo_write ~root f =
+let with_repo_write_r ~root f : ('a, cli_err) result =
   let db_path = Db.resolve_path () in
   let repo_root = Repo_store.resolve_main_root root in
-  wrap_db (fun () ->
+  wrap_db_r (fun () ->
       Db.with_db ~path:db_path (fun db ->
           let repo_id = Repo_store.resolve_repo_id_for_write_in db ~db_path repo_root in
           Db.with_tx_immediate db (fun db -> f db repo_id)))
@@ -100,11 +105,11 @@ let append_event_in db ~repo_id ~slug ~edge ?wave ?quest ?commit_sha ?decider ~r
     ]
 
 let get_map ~root slug =
-  with_repo_read ~root ~default:None (fun db repo_id ->
+  with_repo_read_r ~root ~default:None (fun db repo_id ->
       get_map_in db ~repo_id slug)
 
 let list_maps ~root =
-  with_repo_read ~root ~default:[] (fun db repo_id ->
+  with_repo_read_r ~root ~default:[] (fun db repo_id ->
       Db.query_rows db
         "SELECT slug, status, map_branch, current_wave, started_at, landed_at \
          FROM maps WHERE repo_id = ? ORDER BY slug ASC;"
@@ -112,7 +117,7 @@ let list_maps ~root =
       |> List.map row_of_sql)
 
 let list_active_maps ~root =
-  with_repo_read ~root ~default:[] (fun db repo_id ->
+  with_repo_read_r ~root ~default:[] (fun db repo_id ->
       Db.query_rows db
         "SELECT slug, status, map_branch, current_wave, started_at, landed_at \
          FROM maps WHERE repo_id = ? AND status = 'active' ORDER BY slug ASC;"
@@ -120,15 +125,15 @@ let list_active_maps ~root =
       |> List.map row_of_sql)
 
 let list_events ~root slug =
-  with_repo_read ~root ~default:[] (fun db repo_id ->
+  with_repo_read_r ~root ~default:[] (fun db repo_id ->
       Db.query_rows db
         "SELECT id, ts, edge, wave, quest, commit_sha, decider, reason \
          FROM map_events WHERE repo_id = ? AND map_slug = ? ORDER BY id ASC;"
         [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT slug ]
       |> List.map event_of_sql)
 
-let illegal_map_edge ~slug ~status ~edge =
-  err Names.e_illegal_edge
+let illegal_map_edge_r ~slug ~status ~edge =
+  cli_error Names.e_illegal_edge
     (`Assoc
       [
         ("map", json_str slug);
@@ -139,13 +144,20 @@ let illegal_map_edge ~slug ~status ~edge =
        (Quest_map.map_status_to_string status))
     1
 
-let start_map ~root ~slug ~branch ~decider ~reason =
-  with_repo_write ~root (fun db repo_id ->
+let check_can_start ~root ~slug : (unit, cli_err) result =
+  let* existing = get_map ~root slug in
+  match existing with
+  | Some r when r.mr_status = Quest_map.Map_landed || r.mr_status = Quest_map.Map_canceled ->
+      illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"start"
+  | _ -> Ok ()
+
+let start_map ~root ~slug ~branch ~decider ~reason : (map_row * bool, cli_err) result =
+  with_repo_write_r ~root (fun db repo_id ->
       match get_map_in db ~repo_id slug with
       | Some r when r.mr_status = Quest_map.Map_active ->
-          (r, true)
+          Ok (r, true)
       | Some r ->
-          illegal_map_edge ~slug ~status:r.mr_status ~edge:"start"
+          illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"start"
       | None ->
           let ts = Db.now_ts () in
           Db.exec_params db
@@ -167,50 +179,52 @@ let start_map ~root ~slug ~branch ~decider ~reason =
               mr_started_at = ts;
               mr_landed_at = None;
             } in
-          (r, false))
+          Ok (r, false))
 
-let start_if_needed ~root ~slug ~branch =
+let start_if_needed ~root ~slug ~branch : (unit, cli_err) result =
   let map_file =
     Filename.concat (Filename.concat (Filename.concat root Layout.maps_dir) slug) Layout.map_file in
   if Sys.file_exists map_file && not (Sys.is_directory map_file) then
-    ignore (start_map ~root ~slug ~branch ~decider:"auto" ~reason:"desk prepare --map")
+    let+ _ = start_map ~root ~slug ~branch ~decider:"auto" ~reason:"desk prepare --map" in
+    ()
+  else Ok ()
 
-let record_quest_started ~root ~slug ~quest ?commit_sha () =
+let record_quest_started ~root ~slug ~quest ?commit_sha () : (unit, cli_err) result =
   let db_path = Db.resolve_path () in
-  if db_path <> ":memory:" && not (Sys.file_exists db_path) then ()
+  if db_path <> ":memory:" && not (Sys.file_exists db_path) then Ok ()
   else
-    with_repo_write ~root (fun db repo_id ->
+    with_repo_write_r ~root (fun db repo_id ->
         match get_map_in db ~repo_id slug with
         | Some r when r.mr_status = Quest_map.Map_active ->
             append_event_in db ~repo_id ~slug ~edge:"quest_started"
               ~wave:r.mr_current_wave ~quest ?commit_sha ~decider:"auto"
-              ~reason:"quest desk started on map branch" ()
-        | _ -> ())
+              ~reason:"quest desk started on map branch" ();
+            Ok ()
+        | _ -> Ok ())
 
 let require_active_in db ~repo_id ~slug ~edge =
   match get_map_in db ~repo_id slug with
-  | Some r when r.mr_status = Quest_map.Map_active -> r
-  | Some r -> illegal_map_edge ~slug ~status:r.mr_status ~edge
-  | None ->
-      illegal_map_edge ~slug ~status:Quest_map.Map_proposed ~edge
+  | Some r when r.mr_status = Quest_map.Map_active -> Ok r
+  | Some r -> illegal_map_edge_r ~slug ~status:r.mr_status ~edge
+  | None -> illegal_map_edge_r ~slug ~status:Quest_map.Map_proposed ~edge
 
-let unlock_quest ~root ~slug ~quest ~decider ~reason =
-  with_repo_write ~root (fun db repo_id ->
-      let r = require_active_in db ~repo_id ~slug ~edge:"unlock" in
+let unlock_quest ~root ~slug ~quest ~decider ~reason : (map_row, cli_err) result =
+  with_repo_write_r ~root (fun db repo_id ->
+      let* r = require_active_in db ~repo_id ~slug ~edge:"unlock" in
       append_event_in db ~repo_id ~slug ~edge:"quest_unlocked"
         ~wave:r.mr_current_wave ~quest ~decider ~reason ();
-      r)
+      Ok r)
 
-let record_merged ~root ~slug ~quest ~commit_sha ~decider ~reason =
-  with_repo_write ~root (fun db repo_id ->
-      let r = require_active_in db ~repo_id ~slug ~edge:"merged" in
+let record_merged ~root ~slug ~quest ~commit_sha ~decider ~reason : (map_row, cli_err) result =
+  with_repo_write_r ~root (fun db repo_id ->
+      let* r = require_active_in db ~repo_id ~slug ~edge:"merged" in
       append_event_in db ~repo_id ~slug ~edge:"quest_merged"
         ~wave:r.mr_current_wave ~quest ~commit_sha ~decider ~reason ();
-      r)
+      Ok r)
 
-let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason =
-  with_repo_write ~root (fun db repo_id ->
-      let r = require_active_in db ~repo_id ~slug ~edge:"wave-pass" in
+let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason : (map_row, cli_err) result =
+  with_repo_write_r ~root (fun db repo_id ->
+      let* r = require_active_in db ~repo_id ~slug ~edge:"wave-pass" in
       let next_wave = max r.mr_current_wave (wave + 1) in
       Db.exec_params db
         "UPDATE maps SET current_wave = ? WHERE repo_id = ? AND slug = ?;"
@@ -221,11 +235,11 @@ let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason =
         ];
       append_event_in db ~repo_id ~slug ~edge:"wave_pass"
         ~wave ~commit_sha ~decider ~reason ();
-      { r with mr_current_wave = next_wave })
+      Ok { r with mr_current_wave = next_wave })
 
-let cancel_map ~root ~slug ~decider ~reason =
-  with_repo_write ~root (fun db repo_id ->
-      let r = require_active_in db ~repo_id ~slug ~edge:"cancel" in
+let cancel_map ~root ~slug ~decider ~reason : (map_row, cli_err) result =
+  with_repo_write_r ~root (fun db repo_id ->
+      let* r = require_active_in db ~repo_id ~slug ~edge:"cancel" in
       Db.exec_params db
         "UPDATE maps SET status = 'canceled' WHERE repo_id = ? AND slug = ?;"
         [
@@ -234,13 +248,15 @@ let cancel_map ~root ~slug ~decider ~reason =
         ];
       append_event_in db ~repo_id ~slug ~edge:"cancel"
         ~wave:r.mr_current_wave ~decider ~reason ();
-      { r with mr_status = Quest_map.Map_canceled })
+      Ok { r with mr_status = Quest_map.Map_canceled })
 
-let promote_map ~root ~slug ~branch ~commit_sha ~decider ~reason =
-  with_repo_write ~root (fun db repo_id ->
+let promote_map ~root ~slug ~branch ~commit_sha ~decider ~reason : (unit, cli_err) result =
+  with_repo_write_r ~root (fun db repo_id ->
       let ts = Db.now_ts () in
-      let wave =
+      let* wave =
         match get_map_in db ~repo_id slug with
+        | Some r when r.mr_status = Quest_map.Map_landed || r.mr_status = Quest_map.Map_canceled ->
+            illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"promote"
         | Some r ->
             Db.exec_params db
               "UPDATE maps SET status = 'landed', landed_at = ? WHERE repo_id = ? AND slug = ?;"
@@ -249,7 +265,7 @@ let promote_map ~root ~slug ~branch ~commit_sha ~decider ~reason =
                 Sqlite3.Data.INT (Int64.of_int repo_id);
                 Sqlite3.Data.TEXT slug;
               ];
-            r.mr_current_wave
+            Ok r.mr_current_wave
         | None ->
             Db.exec_params db
               "INSERT INTO maps (repo_id, slug, status, map_branch, current_wave, started_at, landed_at) \
@@ -261,6 +277,7 @@ let promote_map ~root ~slug ~branch ~commit_sha ~decider ~reason =
                 Sqlite3.Data.TEXT ts;
                 Sqlite3.Data.TEXT ts;
               ];
-            1 in
+            Ok 1 in
       append_event_in db ~repo_id ~slug ~edge:"promote"
-        ~wave ~commit_sha ~decider ~reason ())
+        ~wave ~commit_sha ~decider ~reason ();
+      Ok ())

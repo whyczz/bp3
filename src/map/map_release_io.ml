@@ -73,6 +73,12 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
   let facts = Quest_map_io.collect_facts ~root ~spec:lm.lm_spec ~map_branch:(Some map_branch) in
   let ev = Quest_map.evaluate lm.lm_spec facts in
 
+  let* () =
+    match ev.ev_spec.status with
+    | Quest_map.Map_canceled | Quest_map.Map_landed as st ->
+        Map_store.illegal_map_edge_r ~slug ~status:st ~edge:"promote"
+    | Quest_map.Map_proposed | Quest_map.Map_active -> Ok () in
+
   let promoted = ev.ev_landed_in_map in
   let* () =
     if promoted = [] then
@@ -326,11 +332,8 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
                     ~release_kind ~reason ~id
               | _ -> Ok ()) promoted in
           let* () =
-            try
-              Map_store.promote_map ~root ~slug ~branch:map_branch ~commit_sha:new_tip
-                ~decider:"human" ~reason;
-              Ok ()
-            with Verdict (code, j) -> Store.cli_error_of_db_error code j in
+            Map_store.promote_map ~root ~slug ~branch:map_branch ~commit_sha:new_tip
+              ~decider:"human" ~reason in
           let* release_url =
             match tag_opt, gh_repo with
             | Some t, Some r ->
