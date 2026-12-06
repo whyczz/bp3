@@ -10,7 +10,7 @@
     "docs/quests/2026-12-04-fast-induct-levers/quest.json"
   ],
   "shared_context": {
-    "prose": "Two-flow storage boundary across every repo on this MacBook: (1) Git holds immutable authored blueprints (map.json, quest.json, context.json, backpack.json, plans/*.yaml) plus landing artifacts (feedback.json, demo/, and a single bp3 release status->landed stamp); never mirror authored prose/acceptance chapters into SQLite and never run a background sync daemon. (2) bp3.sqlite (WAL mode, busy_timeout=5000, foreign_keys=ON, PRAGMA user_version migrations, VACUUM INTO cloud-safe backups) owns all live FSM/DAG execution state across repos. (3) Flat ephemeral files stay limited to real git desks under /tmp/bp3-desks/ and the 0-fork statusline cache under .git/bp3/{session-to-statusline/,cache/}. Real git invariants (E_DIRTY_TREE, commit ancestry, Brief.render via git show <sha>:...) stay verified against git, never faked from SQLite. Never modify ~/.gemini/antigravity-cli/settings.json from bp3 install or scripts; print copy-pasteable sandbox allowlist guidance instead.",
+    "prose": "Two-flow storage boundary across every repo on this MacBook: (1) Git holds authored blueprints (map.json, quest.json, context.json, backpack.json, plans/*.yaml) plus landing artifacts (feedback.json, demo/, and a single bp3 release status->landed stamp); blueprints are status-immutable while running (never flip proposed->active in git), while Research/Explore nodes may refine downstream todo prose/acceptance in quest.json and any DAG-structure change goes through bp3 q <q> c <node> so SQLite stays authoritative. Never mirror authored prose/acceptance chapters into SQLite and never run a background sync daemon. (2) bp3.sqlite (WAL mode, busy_timeout=5000, foreign_keys=ON, PRAGMA user_version migrations, VACUUM INTO cloud-safe backups) owns all live FSM/DAG execution state across repos on a clean slate (no import-refs migration; historical landed quests are already stamped status:landed in git and old refs/heads/bp3/* remain untouched as git archive). (3) Flat ephemeral files stay limited to real git desks under /tmp/bp3-desks/ and the 0-fork statusline cache under .git/bp3/{session-to-statusline/,cache/}. Real git invariants (E_DIRTY_TREE, commit ancestry, Brief.render via git show <sha>:...) stay verified against git, never faked from SQLite. Never modify ~/.gemini/antigravity-cli/settings.json from bp3 install or scripts; print copy-pasteable sandbox allowlist guidance instead. Self-hosting cutover: maps are giant feature branches that never touch master until the entire map is done (no --partial releases). For this one-time dogfood bootstrap, run Wave 1 via pre-cutover ~/.local/bin/bp3 and promote Wave 1 with normal `bp3 release 2026-12-05-sqlite-quest-store` + `make install`; then run Wave 2 on `map/sqlite-engine` dogfooding the live installed SQLite Wave 1 binary and finish with one `bp3 release --map sqlite-engine`.",
     "diagrams": [
       {
         "title": "Two-Flow Storage Architecture (Git Blueprints vs SQLite Active FSM)",
@@ -40,7 +40,243 @@
         "v2": "quests, nodes, ledger_events, metrics, kv_config, commit_changes_cache (Wave 1)",
         "v3": "maps, map_events, scratchpad_entries, quest_sessions, desks (Wave 2)"
       },
-      "sandbox_policy": "Never mutate ~/.gemini/antigravity-cli/settings.json automatically; print exact copy-pasteable allowlist snippet in bp3 db check / docs."
+      "sandbox_policy": "Never mutate ~/.gemini/antigravity-cli/settings.json automatically; print exact copy-pasteable allowlist snippet in bp3 db check / docs.",
+      "deferred": [
+        "docs/icebox/2026-12-05-recursive-map-red-ink.json"
+      ],
+      "contract": {
+        "outputs": {
+          "bp3_db": [
+            "bp3 db info [--format json|table] -> {ok, db_path, schema_version, journal_mode, warnings, counts}",
+            "bp3 db backup [--to <dir>] [--keep N] -> {ok, source, snapshot, latest, bytes, integrity: \"ok\", pruned: [...]}",
+            "bp3 db check [--format json|table] -> {ok, db_path, schema_version, integrity, foreign_keys, warnings, counts, sandbox_hint}",
+            "bp3 db config [get <k> | set <k> <v> | unset <k>] [--format json|table] -> {ok, entries | key/value}"
+          ],
+          "bp3_q": [
+            "bp3 q c/r/n/e/d/metrics/scratchpad preserve existing JSON/table verdicts backed by bp3.sqlite (zero refs/heads/bp3/*)",
+            "bp3 q d <quest> --reason \"...\" is the sole quest-abort verb (sets quests.status='canceled' + ledger to_st='deleted')"
+          ],
+          "bp3_map": [
+            "bp3 map start|unlock|merged|wave-pass|cancel <slug> -> compact receipt {ok, map, status, event, wave}",
+            "auto-records quest_started in map_events when --base map/<slug> is passed to q c or desk prepare",
+            "bp3 map r/wave resolves active map solely from SQLite maps table (zero legacy status:active fallback)"
+          ],
+          "bp3_harness": [
+            "bp3 harness desk list [--all] [--format json|table] -> repo or cross-repo desks from SQLite + live git dirty/missing"
+          ],
+          "exit_codes": {
+            "0": "ok (including W_DB_IN_CLOUD_SYNC warnings)",
+            "1": "DB / FSM / git refusal (E_DB_CORRUPT, E_DB_ERROR, E_STALE_WORLD, E_ILLEGAL_EDGE, E_HUMAN_REQUIRED, E_AMBIGUOUS_MAP, E_WORKTREE, E_DIRTY_TREE, E_COMMIT_MISMATCH, E_PROTECTED_FILE)",
+            "2": "usage / missing config / not found (E_USAGE, E_BACKUP_CONFIG, E_NOT_FOUND)"
+          }
+        },
+        "inputs": {
+          "env_precedence": {
+            "db_path": "BP3_DB > $XDG_DATA_HOME/bp3/bp3.sqlite > $HOME/.local/share/bp3/bp3.sqlite",
+            "backup_dir": "--to > BP3_BACKUP_DIR > kv_config.backup_dir",
+            "backup_keep": "--keep > kv_config.backup_keep > 14",
+            "desks_dir": "BP3_DESKS_DIR > /tmp/bp3-desks"
+          },
+          "kv_config_whitelist": [
+            "backup_dir (non-empty path)",
+            "backup_keep (int >= 1)",
+            "setup_slow_s (int >= 1; retires .git/bp3/config.json)",
+            "depth_cap (int >= 1; retires .git/bp3/config.json)"
+          ],
+          "decider_guards": {
+            "bp3_map_unlock": "requires BP3_DECIDER=human (else E_HUMAN_REQUIRED)",
+            "bp3_map_cancel": "requires BP3_DECIDER=human when any quest in the map is blocked"
+          },
+          "reserved_map_verbs": [
+            "list", "ls", "r", "read", "diagram", "check", "wave",
+            "start", "unlock", "merged", "wave-pass", "cancel"
+          ]
+        }
+      },
+      "design": {
+        "data": {
+          "repo_identity": "repos(repo_id INTEGER PK AUTOINCREMENT, name TEXT UNIQUE, root_path TEXT UNIQUE, mode TEXT CHECK self|host DEFAULT host, added_at, last_seen_at) — derived mode (tracked src/quest + bin/bp3), mutable name & root_path, real FOREIGN KEY(repo_id) REFERENCES repos(repo_id) on every v2/v3 table; zero ephemeral column — /tmp repos register normally when BP3_DB is set (tests), skip auto-register on reads against default DB, and refuse writes against default DB with E_USAGE (v1->v2 migration deletes existing /tmp probe rows)",
+          "v2_tables": [
+            "kv_config(key PK, value, updated_at) — machine-global, strict whitelist",
+            "quests(repo_id FK, slug, map_slug, goal_type, status CHECK active|landed|canceled, depends_on_json, started_at, landed_at, release_tag, PK(repo_id, slug))",
+            "nodes(repo_id FK, quest, node, kind, lane, depends_on_json, state, cycle, seq, last_commit, created_at, PK(repo_id, quest, node)) — lean CAS + rollup projection only",
+            "ledger_events(id PK, repo_id FK, quest, node NOT NULL DEFAULT '', seq, ts, edge, from_st, to_st, cycle, commit_sha, verdict, reason, harness, model, decider, bp3_version, run_id NOT NULL DEFAULT '', checkpoint, extra_json) — append-only SOLE TRUTH",
+            "metrics(id PK, repo_id FK, quest, node, ts, metric, value_json, unit, cycle, run_id NOT NULL DEFAULT '', harness, model, UNIQUE(repo_id, quest, node, metric, cycle, run_id))",
+            "commit_changes_cache(repo_id FK, commit_sha, changes_json, PK(repo_id, commit_sha))"
+          ],
+          "v3_tables": [
+            "maps(repo_id FK, slug, status CHECK active|landed|canceled, map_branch, current_wave, started_at, landed_at, PK(repo_id, slug))",
+            "map_events(id PK, repo_id FK, map_slug, ts, edge, wave, quest, commit_sha, decider, reason) — append-only",
+            "scratchpad_entries(id PK, repo_id FK, quest, entry_id, ts, node, author, kind, key, body, refs_json, resolves_id, resolution, UNIQUE(repo_id, quest, entry_id))",
+            "quest_sessions(repo_id FK, quest, session_id, harness, first_seen_at, last_seen_at, PK(repo_id, quest, session_id))",
+            "desks(repo_id FK, run_id, kind, quest, node, path, ref_name, detached, created_ts, PK(repo_id, run_id))"
+          ]
+        },
+        "state": {
+          "map_fsm": "proposed (disk only) --[start (idempotent on active)]--> active --[wave_start|quest_started|quest_unlocked|quest_merged|wave_pass]*--> active --[promote (full map only; --partial deleted)]--> landed (terminal) | --[cancel]--> canceled (terminal)",
+          "quest_fsm": "proposed (disk only) --[q c --file]--> active --[release]--> landed (terminal) | --[q d --reason]--> canceled (terminal)",
+          "node_fsm": "unchanged Store rules; ledger_events append-only SOLE TRUTH + lean nodes(state, cycle, seq, last_commit) updated in BEGIN IMMEDIATE with seq CAS (E_STALE_WORLD)",
+          "git_vs_sqlite_drift": "git merge-base --is-ancestor always verifies quest_merged SHAs on map/<slug>; missing ancestor downgrades Landed_in_map -> Ready_to_promote with W_MAP_MERGE_DRIFT; desk dirty/missing stay git-derived"
+        },
+        "functions": {
+          "dune_dag": "bp3_db -> bp3_repo -> bp3_quest -> (bp3_map, bp3_warden) -> src/quest/main.exe (strictly acyclic)",
+          "sqlite_shells": [
+            "src/db/db.ml (open, pragmas, v0/v1->v2->v3 migrations, tx helpers) + src/db/kv_config.ml (whitelisted kv_config get/set/unset/list) + src/db/db_backup.ml (VACUUM INTO backup, check, sandbox_hint) + src/db/db_cli.ml",
+            "src/quest/store.ml (pure fold + FSM transitions) + src/quest/store_db.ml (thin SQLite I/O for quests, nodes, ledger_events, commit_changes_cache)",
+            "src/map/quest_map.ml (pure DAG/wave/event fold) + src/map/map_store.ml (thin SQLite CRUD for maps, map_events) + src/map/quest_map_io.ml"
+          ],
+          "auto_hook_wiring": "src/quest/main.ml wires Map_store.start_if_needed (on desk prepare --map) and Map_store.record_quest_started (on q c / desk prepare --base map/<slug>) at CLI dispatch so bp3_quest never depends on bp3_map",
+          "git_calls_deleted": "read-tree, hash-object, update-index, write-tree, commit-tree, update-ref refs/heads/bp3/*, for-each-ref refs/heads/bp3/*, cat-file --batch (6 subprocesses/edge -> 0)",
+          "git_calls_kept": "rev-parse --git-common-dir, status --porcelain, rev-parse HEAD, merge-base --is-ancestor, show <sha>:..., diff-tree (cached by SHA), worktree, release merge-tree/commit/tag"
+        },
+        "layout": {
+          "new_modules": [
+            "src/db/kv_config.ml (Wave 1: whitelisted kv_config helpers)",
+            "src/db/db_backup.ml (Wave 1: VACUUM INTO backup, check, sandbox_hint)",
+            "src/quest/store_db.ml (Wave 1: thin SQLite persistence for quests/nodes/ledger_events/commit_changes_cache)",
+            "src/map/map_store.ml (Wave 2: thin SQLite CRUD for maps/map_events)"
+          ],
+          "new_tests": [
+            "test/db-backup.sh (Wave 1)",
+            "test/unit/test_store.ml (Wave 1)",
+            "test/sqlite-engine-e2e.sh (Wave 2: 2-repo E2E dogfood)"
+          ],
+          "runtime_paths_kept": [
+            "~/.local/share/bp3/bp3.sqlite (-wal/-shm) — single WAL DB across all repos (v2->v3)",
+            "<backup_dir>/bp3-YYYY-MM-DD.sqlite + bp3-latest.sqlite — single-file VACUUM INTO snapshots",
+            "/tmp/bp3-desks/<repo>-<hash8>/{quests,drafts,maps,runs,briefs}/ — real git worktrees (no .meta/)",
+            ".git/bp3/{session-to-statusline/,cache/} — flat 0-fork statusline cache + 1-line SQLite write stamps"
+          ],
+          "runtime_paths_retired": [
+            "refs/heads/bp3/* (0 new refs written; old refs inert git archive)",
+            ".git/bp3/config.json (Wave 1 -> kv_config)",
+            ".git/bp3/scratchpad/*.jsonl + .lock (Wave 2 -> scratchpad_entries)",
+            ".git/bp3/quest-sessions/*.jsonl (Wave 2 -> quest_sessions)",
+            "/tmp/bp3-desks/.../.meta/*.json (Wave 2 -> desks)",
+            "docs/quests/<slug>/log.json (Wave 2 retired)"
+          ]
+        },
+        "names": {
+          "column_convention": "parent PK tables use `slug` (quests.slug, maps.slug); every child table uses `quest` and `node` uniformly (no `node_id` or `quest_slug` drift); `repo_id` is surrogate INTEGER PK everywhere",
+          "map_events_edges": ["start", "wave_start", "quest_started", "quest_unlocked", "quest_merged", "wave_pass", "promote", "cancel"],
+          "db_modules": "src/db/db.ml (conn, pragmas, migrations, tx) + src/db/kv_config.ml (whitelisted kv_config) + src/db/db_backup.ml (backup, check, sandbox_hint) + src/db/db_cli.ml",
+          "new_codes": {
+            "errors": ["E_DB_CORRUPT", "E_BACKUP_CONFIG"],
+            "warnings": ["W_DB_IN_CLOUD_SYNC", "W_MAP_MERGE_DRIFT"]
+          }
+        },
+        "concepts": {
+          "updated_terms": ["quest", "node", "ledger", "desk", "map", "scratchpad", "invariant:ledger-is-truth"],
+          "new_concepts": [
+            "Two-flow storage split (Git authored blueprints vs ~/.local/share/bp3/bp3.sqlite active runtime + flat 0-fork statusline cache)",
+            "Status-immutable blueprint (quest.json & map.json stay proposed until bp3 release stamps landed once)"
+          ],
+          "removed_concepts": ["ledger.jsonl", "metrics.jsonl", "ephemeral repo column"]
+        },
+        "plan": {
+          "wave_1_nodes": ["backup.1 [standard]", "store-db.1 [standard]", "store.1 [high-blast-radius]", "skills.1 [micro]"],
+          "wave_2_nodes": ["maps.1 [standard]", "runtime.1 [standard]", "dogfood.1 [standard]", "skills.1 [micro]"],
+          "bootstrap_cutover": "Drive Wave 1 via pre-cutover ~/.local/bin/bp3 -> promote via normal `bp3 release 2026-12-05-sqlite-quest-store` + `make install` -> run Wave 2 on `map/sqlite-engine` -> promote once via `bp3 release --map sqlite-engine`"
+        }
+      },
+      "decisions": [
+        {
+          "slice": "1. Shape",
+          "topic": "Self-hosting Wave 1 -> Wave 2 cutover",
+          "before": "Unspecified boundary between pre-cutover git-ref binary and new SQLite binary.",
+          "after": "Drive Wave 1 via pre-cutover ~/.local/bin/bp3, then partial-promote Wave 1 (bp3 release --map sqlite-engine --partial + make install) before running Wave 2.",
+          "owner_words": "Partial-promote Wave 1 (--partial + make install) before Wave 2; drive Wave 1 via pre-cutover ~/.local/bin/bp3 so self-hosting never splits mid-store.1",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "1. Shape",
+          "topic": "Status-immutable blueprints + Research/Explore DAG sync",
+          "before": "Ambiguous read-only quest.json vs downstream Research/Explore refinement.",
+          "after": "quest.json and map.json stay status-immutable (proposed until bp3 release); Research/Explore may refine downstream todo prose/acceptance in quest.json; DAG structural edits sync explicitly via bp3 q <q> c <node>.",
+          "owner_words": "Status-immutable quest.json + explicit DAG sync: never flip proposed->active in git, allow Research/Explore to refine downstream todo prose/acceptance in quest.json, and require bp3 q <q> c <node> (or explicit sync) if DAG structure changes",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "1. Shape",
+          "topic": "Clean-slate alpha cutover (drop import-refs)",
+          "before": "Wave 1 included migrate.1 (bp3 db import-refs + export-quest) and legacy status:active fallbacks.",
+          "after": "Drop migrate.1 and import-refs; start bp3.sqlite fresh for new quests only; old refs/heads/bp3/* remain untouched git archive and already-landed quests are recognized via committed status:landed in git.",
+          "owner_words": "Clean slate: drop bp3 db import-refs too and start bp3.sqlite fresh for new quests only (old refs stay as untouched git archive)",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "2. Output",
+          "topic": "Unified quest abort + bp3 db config + flat map write verbs",
+          "before": "Duplicate bp3 q <q> cancel, orphaned kv_config.backup_dir, and bp3 map merge-record with unspecified write receipt.",
+          "after": "Unify quest abort on existing bp3 q d <quest> --reason; add bp3 db config [get|set|unset]; use flat bp3 map start|unlock|merged|wave-pass|cancel <slug> with auto quest_started on --base map/<slug> and compact {ok, map, status, event, wave} write receipt.",
+          "owner_words": "Unify on existing bp3 q d <quest> ... Add bp3 db config [get|set|unset] ... Flat clean verbs: bp3 map start|unlock|merged|wave-pass|cancel <slug>",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "3. Inputs",
+          "topic": "Strict kv_config whitelist, retire .git/bp3/config.json, and human-gate map unlock",
+          "before": "kv_config keys unvalidated, .git/bp3/config.json still held setup_slow_s/depth_cap, bp3 map unlock lacked BP3_DECIDER=human guard, and reserved_map_verbs omitted the 5 new map verbs.",
+          "after": "Whitelist kv_config keys (backup_dir, backup_keep, setup_slow_s, depth_cap) with type validation (E_USAGE on unknown/invalid); retire .git/bp3/config.json into kv_config; require BP3_DECIDER=human (E_HUMAN_REQUIRED) for bp3 map unlock (and for bp3 map cancel when any quest is blocked); reserve start|unlock|merged|wave-pass|cancel in reserved_map_verbs.",
+          "owner_words": "Strict whitelist of known keys (backup_dir, backup_keep, setup_slow_s, depth_cap) ... Require BP3_DECIDER=human for bp3 map unlock ... Move setup_slow_s and depth_cap into SQLite kv_config and retire .git/bp3/config.json completely",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "4. Data",
+          "topic": "Surrogate repos.repo_id PK + ephemeral flag, lean nodes table, and SQLite UNIQUE safety",
+          "before": "repos used name TEXT PK (un-renameable), nodes cached 18 denormalized projected columns, and metrics.run_id allowed NULL inside UNIQUE.",
+          "after": "Upgrade repos in v2 to repo_id INTEGER PK AUTOINCREMENT + mutable name + mutable root_path + ephemeral flag (real FK on all v2/v3 tables; auto-marks existing /tmp rows ephemeral=1); slim nodes to lean CAS+rollup columns while folding details from ledger_events; enforce NOT NULL DEFAULT '' on metrics.run_id and ledger_events.node; keep kv_config machine-global.",
+          "owner_words": "we need a PK for a repo -> repo_id? i don't like repo_root. and a repo_name for the github/current name? so we can swap it later? ... repo_id INTEGER PRIMARY KEY AUTOINCREMENT ... Add ephemeral INTEGER NOT NULL DEFAULT 0 on repos + real FOREIGN KEY ... Lean nodes table ... Keep kv_config machine-global",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "5. State",
+          "topic": "Delete --partial map releases, idempotent map start, terminal canceled, and git-wins merge drift",
+          "before": "bp3 release --map carried --partial; map start idempotency, canceled re-entry, and quest_merged SHA drift behavior were unspecified.",
+          "after": "Delete --partial from bp3 release --map (maps are giant feature branches promoted once when done; one-time Wave 1 dogfood bootstrap uses normal single-quest `bp3 release 2026-12-05-sqlite-quest-store` + `make install`); `bp3 map start` is idempotent on active maps; `landed` and `canceled` are strictly terminal for quests and maps; stale `quest_merged` SHAs downgrade `Landed_in_map -> Ready_to_promote` with `W_MAP_MERGE_DRIFT`.",
+          "owner_words": "can we simplify -> no partial releases ... in general i feel like maps should not touch master until the entire map is done so this is like a giant feature branch ... do the first wave and then merge reinstall ... Yes — bp3 map start is idempotent ... Both landed and canceled are strictly terminal ... Git truth wins with a warning",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "6. Functions",
+          "topic": "Strict 1-way dune DAG via main.ml hook wiring + split thin SQLite I/O shells",
+          "before": "Auto map-event hook placement risked a bp3_quest <-> bp3_map cycle; SQLite backup/store I/O was bundled inline in db.ml and store.ml.",
+          "after": "Keep Map_store in src/map/map_store.ml (bp3_map) and wire the 3 auto-hooks (desk prepare --map, --base map/<slug> on desk prepare & q c) in src/quest/main.ml; split thin SQLite shells src/db/db_backup.ml, src/quest/store_db.ml, and src/map/map_store.ml from pure cores.",
+          "owner_words": "Keep Map_store in src/map/map_store.ml (bp3_map) and wire the 3 auto-hooks ... at src/quest/main.ml dispatch ... Split thin SQLite shells cleanly: src/db/db_backup.ml, src/quest/store_db.ml, and src/map/map_store.ml",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "7. Layout",
+          "topic": "Derived mode (self|host) on repos + flat .git/bp3/cache/ stamp invalidation",
+          "before": "repos table lacked derived mode (self|host); agy-statusline checked loose refs/heads/bp3/* stamps.",
+          "after": "Store derived mode ('self'|'host', from tracked src/quest + bin/bp3) on repos and show it in bp3 repo list; keep .git/bp3/{session-to-statusline/,cache/} flat with 1-line stamp files bumped by Store_db/Map_store on SQLite writes so agy-statusline stays 0-fork and never calls sqlite3.",
+          "owner_words": "Keep mode: self | host derived (not a manual config flag that can drift), and expose mode in repos / bp3 repo list so the DB knows which registered repo is the self (bp3) repo",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "8. Names",
+          "topic": "Uniform child columns (quest, node), wave_pass edge, and dedicated src/db/kv_config.ml",
+          "before": "Mixed nodes.node_id vs node, map_events.quest_slug vs quest, wave_warden_pass vs bp3 map wave-pass, and kv_config inside db_backup.ml.",
+          "after": "Standardize all child tables to `quest` and `node` (`nodes.node`, `map_events.quest`), rename edge `wave_warden_pass` -> `wave_pass`, and give `kv_config` its own dedicated `src/db/kv_config.ml` module (keeping `db.ml` pure conn/migrations/tx and `db_backup.ml` pure backup/check/sandbox_hint).",
+          "owner_words": "Standardize child-table columns to quest and node everywhere ... maybe src/db/kv_config.ml as helpers?",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "9. Concepts",
+          "topic": "Drop ephemeral column on repos; update context.json terms for SQLite truth",
+          "before": "repos carried an ephemeral=1 flag + hidden-row filter + hash-suffix collision logic for /tmp repos.",
+          "after": "Drop ephemeral completely: real repo desks in /tmp/bp3-desks/ already resolve to real repo_id via --git-common-dir; scratch /tmp git repos register normally when BP3_DB is set (tests), skip auto-register on reads against default DB, and refuse writes against default DB with E_USAGE (v1->v2 migration deletes existing /tmp probe rows). Update 6 stale terms + ledger-is-truth invariant in context.json.",
+          "owner_words": "one moment, for those /tmp non-repo directories, do we need the epheremal setup at all? ... yep do it",
+          "date": "2026-12-05"
+        },
+        {
+          "slice": "10. Plan",
+          "topic": "Split Wave 1 store-db.1 ahead of store.1 cutover (zero throwaway toggle)",
+          "before": "Wave 1 bundled store_db.ml + unit tests + full caller cutover + 13 shell suites into one 26-path high-blast-radius node.",
+          "after": "Split Wave 1 into 4 clean nodes: backup.1 [standard] -> store-db.1 [standard] (src/quest/store_db.ml + src/quest/dune + QCheck2 test/unit/test_store.ml) -> store.1 [high-blast-radius] (wire callers, delete git-ref plumbing, migrate shell suites) -> skills.1 [micro].",
+          "owner_words": "Split Wave 1 store.1 cleanly with zero throwaway toggles: store-db.1 -> store.1 ... No zoom-in needed — apply Plan edit, settle the walk, and run the Closing Red Chair + full Exit Pack",
+          "date": "2026-12-05"
+        }
+      ]
     }
   },
   "status": "proposed",
@@ -65,7 +301,7 @@
       "slug": "2026-12-05-sqlite-quest-store",
       "label": "1.1",
       "track": "sqlite",
-      "summary": "Ship bp3 db backup/check + /tmp repo guard, idempotent bp3 db import-refs + export-quest, schema v2 SQLite quest/node/ledger/metrics engine with read-only quest.json lifecycle, delete refs/heads/bp3/* plumbing, and migrate test suites + skills.",
+      "summary": "Ship bp3 db backup/check + /tmp repo guard, schema v2 SQLite quest/node/ledger/metrics engine on a clean slate with status-immutable quest.json lifecycle, delete refs/heads/bp3/* plumbing, and migrate test suites + skills.",
       "depends_on": [
         "2026-11-23-sqlite-control-plane"
       ],
@@ -73,6 +309,8 @@
         "src/db/**",
         "src/repo/**",
         "src/quest/store.ml",
+        "src/quest/store_db.ml",
+        "src/quest/dune",
         "src/quest/gitx.ml",
         "src/quest/layout.ml",
         "src/quest/metrics_io.ml",
@@ -106,6 +344,7 @@
         "src/quest/worktree.ml",
         "src/quest/hooks.ml",
         "src/quest/layout.ml",
+        "src/quest/release_io.ml",
         "src/quest/main.ml",
         "src/warden/warden_io.ml",
         "skills/map/**",

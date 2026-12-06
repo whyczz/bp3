@@ -18,7 +18,7 @@
       "goal": "Promote bp3.sqlite to schema v3 so active map FSM/DAG execution, scratchpads, quest-sessions, and desk metadata live in one ACID WAL store, keep map.json read-only until bp3 release --map stamps landed once, and retire log.json.",
       "success_picture": [
         "Schema v3 adds maps, map_events (append-only), scratchpad_entries, quest_sessions, and desks tables with lossless v2->v3 migration.",
-        "map.json stays strictly read-only (status: proposed) throughout all waves; bp3 map start|unlock|merge-record|wave-pass|cancel (and desk prepare --map) drive live map FSM in SQLite, bp3 map r/wave resolves the active map from SQLite in < 15ms, and bp3 release --map stamps map.json + promoted quest.json to landed once.",
+        "map.json stays strictly read-only (status: proposed) throughout all waves; bp3 map start|unlock|merged|wave-pass|cancel (and desk prepare --map) drive live map FSM in SQLite, bp3 map r/wave resolves the active map from SQLite in < 15ms, and bp3 release --map stamps map.json + promoted quest.json to landed once.",
         "Scratchpad, quest-sessions, and desk metadata move cleanly to SQLite: Unix.lockf JSONL I/O is deleted, bp3 harness desk list --all shows open desks across every registered repo, and .git/bp3/ retains only the tiny 0-fork statusline cache.",
         "log.json is retired from active skills and workflows (historical log.json files stay harmlessly ignored/readable if present).",
         "All docs, map/induct skills, context.json terms, and completions reflect schema v3 and pass make check-full."
@@ -26,7 +26,7 @@
     },
     "scope": {
       "in": [
-        "Schema v3 DDL in src/db/db.ml (maps, map_events, scratchpad_entries, quest_sessions, desks) + active map FSM commands (bp3 map start|unlock|merge-record|wave-pass|cancel) + Quest_map_io & Map_release_io cutover keeping map.json read-only until promotion (maps.1).",
+        "Schema v3 DDL in src/db/db.ml (maps, map_events, scratchpad_entries, quest_sessions, desks) + active map FSM commands (bp3 map start|unlock|merged|wave-pass|cancel) + Quest_map_io & Map_release_io cutover keeping map.json read-only until promotion (maps.1).",
         "Migrating Scratchpad_io (deleting Unix.lockf file plumbing), Hooks quest-sessions, and desk metadata registry (adding bp3 harness desk list --all) into bp3.sqlite, plus retiring log.json from active Warden/Hooks paths while preserving flat .git/bp3/{session-to-statusline/,cache/} for 0-fork agy-statusline (runtime.1).",
         "Scripted multi-repo E2E dogfood suite test/sqlite-engine-e2e.sh (registered in test/suites.tsv) exercising the full Wave 1 + Wave 2 SQLite map/quest/scratchpad/desk/backup/release flow end-to-end with read-only blueprint assertions and zero hidden git refs or lockfiles (dogfood.1).",
         "Updating AGENTS.md, CLAUDE.md, context.json#chapters.terms (scratchpad, map, desk), skills/{map,induct-map,induct-map-yolo,induct-quest,induct-quest-yolo,quest,warden,using-bp3}/SKILL.md, completions/{_bp3,bp3.bash}, and synced renders (skills.1)."
@@ -41,20 +41,23 @@
     "contract": {
       "inputs": [
         "bp3 map start <slug> [--branch <ref>]",
-        "bp3 map unlock <slug> --quest <q> --reason \"...\"",
-        "bp3 map merge-record <slug> --quest <q> --commit <sha> --reason \"...\"",
+        "bp3 map unlock <slug> --quest <q> --reason \"...\" (requires BP3_DECIDER=human, else E_HUMAN_REQUIRED)",
+        "bp3 map merged <slug> --quest <q> --commit <sha> --reason \"...\"",
         "bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"",
-        "bp3 map cancel <slug> --reason \"...\"",
+        "bp3 map cancel <slug> --reason \"...\" (requires BP3_DECIDER=human when any quest in the map is blocked)",
         "bp3 q <quest> scratchpad add|resolve|read [...]",
-        "bp3 harness desk prepare|land|release|list [--all]"
+        "bp3 harness desk prepare|land|release|list [--all]",
+        "reserved_map_verbs updated to reserve start|unlock|merged|wave-pass|cancel"
       ],
       "outputs": [
-        "bp3 map r/wave resolves active map from SQLite maps table, surfaces wave_events/merges/unlocks/wave_warden_pass alongside git-verified ancestry, and keeps map.json untouched until bp3 release --map",
+        "bp3 map start|unlock|merged|wave-pass|cancel return compact write receipt {ok, map, status, event, wave}; bp3 q c --file ... --base map/<slug> and desk prepare --quest <q> --base map/<slug> automatically record quest_started in map_events",
+        "bp3 map r/wave resolves active map from SQLite maps table, surfaces wave_events/merges/unlocks/wave_pass alongside git-verified ancestry, and keeps map.json untouched until bp3 release --map",
         "bp3 q <q> scratchpad returns identical JSON verdicts backed by SQLite scratchpad_entries with zero .jsonl/.lock files created",
         "bp3 harness desk list [--all] lists repo or cross-repo desks from SQLite desks table with live git dirty/missing derivation"
       ],
       "error_codes": [
         "E_ILLEGAL_EDGE",
+        "E_HUMAN_REQUIRED",
         "E_NOT_FOUND",
         "E_AMBIGUOUS_MAP",
         "E_DB_ERROR",
@@ -64,14 +67,14 @@
     "design": {
       "summary": "Extend bp3_db cleanly to schema v3 with one-directional dependencies (bp3_db -> bp3_repo -> bp3_quest -> bp3_map). Pure domain fold for map_events and scratchpad stays separated from thin SQLite I/O; explicit exception matching and Syntax.Result_syntax pipelines throughout.",
       "data_models": [
-        "maps(repo_id, slug, status CHECK IN active|landed|canceled, map_branch, current_wave, started_at, landed_at, PK(repo_id, slug)).",
-        "map_events(id PK AUTOINCREMENT, repo_id, map_slug, ts, edge CHECK IN start|wave_start|quest_started|quest_unlocked|quest_merged|wave_warden_pass|promote|cancel, wave, quest_slug, commit_sha, decider, reason).",
-        "scratchpad_entries(id PK AUTOINCREMENT, repo_id, quest, entry_id, ts, node, author, kind, key, body, refs_json, resolves_id, resolution, UNIQUE(repo_id, quest, entry_id)).",
-        "quest_sessions(repo_id, quest, session_id, harness, first_seen_at, last_seen_at, PK(repo_id, quest, session_id)).",
-        "desks(repo_id, run_id, kind, quest, node, path, ref_name, detached, created_ts, PK(repo_id, run_id))."
+        "maps(repo_id INTEGER NOT NULL REFERENCES repos(repo_id), slug, status CHECK IN active|landed|canceled, map_branch, current_wave, started_at, landed_at, PK(repo_id, slug)).",
+        "map_events(id PK AUTOINCREMENT, repo_id INTEGER NOT NULL REFERENCES repos(repo_id), map_slug, ts, edge CHECK IN start|wave_start|quest_started|quest_unlocked|quest_merged|wave_pass|promote|cancel, wave, quest, commit_sha, decider, reason).",
+        "scratchpad_entries(id PK AUTOINCREMENT, repo_id INTEGER NOT NULL REFERENCES repos(repo_id), quest, entry_id, ts, node, author, kind, key, body, refs_json, resolves_id, resolution, UNIQUE(repo_id, quest, entry_id)).",
+        "quest_sessions(repo_id INTEGER NOT NULL REFERENCES repos(repo_id), quest, session_id, harness, first_seen_at, last_seen_at, PK(repo_id, quest, session_id)).",
+        "desks(repo_id INTEGER NOT NULL REFERENCES repos(repo_id), run_id, kind, quest, node, path, ref_name, detached, created_ts, PK(repo_id, run_id))."
       ],
       "state_machine": [
-        "Map lifecycle in SQLite: proposed (unstarted map.json on disk) --[bp3 map start / desk prepare --map]--> active (map.json UNTOUCHED) --[wave_start -> quest_unlocked? -> quest_started* -> quest_merged* -> wave_warden_pass]* --[bp3 release --map]--> landed (map.json + promoted quest.json stamped status: landed once) | --[bp3 map cancel]--> canceled. Recording quest_started(quest_slug, base_sha) + quest_merged(quest_slug, merge_sha) inside BEGIN IMMEDIATE gives exact in_flight state so future dynamic-map-relaxing needs zero schema migration.",
+        "Map lifecycle in SQLite: proposed (unstarted map.json on disk) --[bp3 map start / desk prepare --map]--> active (map.json UNTOUCHED) --[wave_start -> quest_unlocked? -> quest_started* -> quest_merged* -> wave_pass]* --[bp3 release --map]--> landed (map.json + promoted quest.json stamped status: landed once) | --[bp3 map cancel]--> canceled. Recording quest_started(quest_slug, base_sha) + quest_merged(quest_slug, merge_sha) inside BEGIN IMMEDIATE gives exact in_flight state so future dynamic-map-relaxing needs zero schema migration.",
         "Scratchpad remains strictly append-only (add inserts active row; resolve appends resolution row referencing resolves_id; pure Scratchpad.fold projects active/resolved view identically to prior JSONL).",
         "Desks lifecycle: prepare inserts/upserts desks row inside BEGIN IMMEDIATE; list joins SQLite desks with live git desk list; release deletes desks row only after real git desk removal succeeds."
       ],
@@ -101,7 +104,7 @@
           "title": "Quest 2 4-Node Railway",
           "format": "ascii",
           "lines": [
-            "maps.1 (schema v3 + maps/map_events FSM + read-only map.json + bp3 map start/unlock/merge-record/wave-pass/cancel)",
+            "maps.1 (schema v3 + maps/map_events FSM + read-only map.json + bp3 map start/unlock/merged/wave-pass/cancel)",
             "   │",
             "   ▼",
             "runtime.1 (SQLite scratchpad + quest_sessions + desks meta w/ --all + retire log.json; keep flat statusline cache)",
@@ -131,11 +134,11 @@
         },
         {
           "scenario": "Legacy map.json with status: active checked into an older repo",
-          "mitigation": "Quest_map_io accepts legacy status: active as fallback when no SQLite maps row exists yet, while all new map runs drive active state from SQLite."
+          "mitigation": "Under alpha clean-slate posture, SQLite maps table is the sole active map signal (status: active in old JSON is parsed harmlessly without failing, and bp3 map start <slug> registers it in SQLite)."
         },
         {
           "scenario": "Recorded map_events quest_merged SHA drifts from actual map/<slug> git history after manual rebase",
-          "mitigation": "Quest_map_io verifies git merge-base --is-ancestor against map/<slug> when evaluating Landed_in_map and surfaces drift clearly rather than trusting stale SHAs blindly."
+          "mitigation": "Quest_map_io verifies git merge-base --is-ancestor against map/<slug>; missing ancestor downgrades Landed_in_map back to Ready_to_promote and emits W_MAP_MERGE_DRIFT rather than trusting stale SHAs."
         }
       ]
     },
@@ -145,6 +148,34 @@
         "before": "map.json status flipped to active in git and Quest_map_io inferred wave/merge state via git forensics.",
         "after": "map.json stays read-only proposed while waves run; SQLite maps + map_events own active map FSM, wave state, manual unlocks, serial merges, and Wave Warden gates until bp3 release --map stamps landed once.",
         "owner_words": "same with the map as well, like we rely on sqlite for the active fsm/dag flow",
+        "date": "2026-12-05"
+      },
+      {
+        "topic": "Clean-slate SQLite active map signal & post-Wave-1 partial promotion",
+        "before": "Quest_map_io fell back to legacy status: active in map.json; Wave 1 -> Wave 2 cutover boundary was unspecified.",
+        "after": "Wave 1 is partial-promoted (bp3 release --map sqlite-engine --partial + make install) before Wave 2 runs; SQLite maps table is the sole active map signal (no legacy status: active fallback in Quest_map_io).",
+        "owner_words": "Partial-promote Wave 1 (--partial + make install) before Wave 2 ... Clean slate: drop bp3 db import-refs too and start bp3.sqlite fresh for new quests only",
+        "date": "2026-12-05"
+      },
+      {
+        "topic": "Flat bp3 map write verbs, auto quest_started, and compact write receipt",
+        "before": "bp3 map used merge-record with unspecified write-verdict shape and no named trigger for quest_started.",
+        "after": "Use flat verbs `bp3 map start|unlock|merged|wave-pass|cancel <slug>`, auto-record `quest_started` when `--base map/<slug>` is passed to `q c` or `desk prepare`, and return compact `{ok, map, status, event, wave}` receipt on writes.",
+        "owner_words": "Flat clean verbs: bp3 map start|unlock|merged|wave-pass|cancel <slug> (auto-record quest_started when --base map/<slug> is passed to q c/desk prepare), returning compact {ok, map, status, event, wave} receipt",
+        "date": "2026-12-05"
+      },
+      {
+        "topic": "Human-gate bp3 map unlock and reserve new map verbs",
+        "before": "bp3 map unlock lacked BP3_DECIDER=human guard and reserved_map_verbs omitted the 5 new write verbs.",
+        "after": "Require BP3_DECIDER=human (E_HUMAN_REQUIRED) for bp3 map unlock and for bp3 map cancel when any quest is blocked; add start|unlock|merged|wave-pass|cancel to reserved_map_verbs.",
+        "owner_words": "Require BP3_DECIDER=human for bp3 map unlock (refuse E_HUMAN_REQUIRED otherwise, matching bp3 q ... e approve); allow bp3 map cancel for any decider UNLESS any quest in the map is blocked",
+        "date": "2026-12-05"
+      },
+      {
+        "topic": "Delete --partial map releases, idempotent map start, terminal canceled, and W_MAP_MERGE_DRIFT",
+        "before": "bp3 release --map carried --partial; map start idempotency, canceled re-entry, and SHA drift reaction were unspecified.",
+        "after": "Delete --partial from bp3 release --map (maps are giant feature branches promoted once at the end); make bp3 map start idempotent on active maps; keep landed and canceled strictly terminal; downgrade stale quest_merged SHAs to Ready_to_promote with W_MAP_MERGE_DRIFT.",
+        "owner_words": "can we simplify -> no partial releases ... in general i feel like maps should not touch master until the entire map is done so this is like a giant feature branch ... Yes — bp3 map start is idempotent ... Both landed and canceled are strictly terminal ... Git truth wins with a warning",
         "date": "2026-12-05"
       }
     ],
@@ -158,7 +189,7 @@
           "claim": "New map subcommands must stay under the already-signed bp3 map top-level CLI surface.",
           "evidence": "context.json#chapters.rules signed bp3 map on 2026-11-30 and sqlite3 on 2026-11-24.",
           "disposition": "settled",
-          "resolution": "All new map FSM verbs live under bp3 map (start|unlock|merge-record|wave-pass|cancel) with zero new top-level doors or OCaml libraries."
+          "resolution": "All new map FSM verbs live under bp3 map (start|unlock|merged|wave-pass|cancel) with zero new top-level doors or OCaml libraries."
         },
         {
           "id": "rc-2",
@@ -169,6 +200,16 @@
           "evidence": "scripts/agy-statusline reads .git/bp3/session-to-statusline/<sid>.json and .git/bp3/cache/ directly in bash without spawning bp3 or sqlite3.",
           "disposition": "settled",
           "resolution": "Explicitly keep .git/bp3/{session-to-statusline/,cache/} as flat files while moving scratchpad, quest-sessions, and desks metadata into SQLite."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "closing-red-chair.partial-flag-cleanup",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Deleting --partial map releases touches release_io.ml, hooks.ml, test/hooks.sh, test/unit/test_hooks.ml, completions, and skills — not only map_release_io.ml.",
+          "evidence": "grep -rn -- '--partial' src/ test/ skills/ completions/ found 23 references across release_io.ml, hooks.ml, map_release_io.ml, test/{map,hooks,completion,skills}.sh, test/unit/test_hooks.ml, completions, and skills.",
+          "disposition": "settled",
+          "resolution": "Added src/quest/release_io.ml, src/quest/hooks.ml, test/hooks.sh, and test/unit/test_hooks.ml to maps.1 output (and src/quest/release_io.ml to Wave 2 owns[] in map.json); completions/skills cleanup covered by skills.1."
         }
       ],
       "open_questions": [],
@@ -186,18 +227,18 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [],
-        "intent": "Upgrade src/db/db.ml to schema v3 (adding maps, map_events, scratchpad_entries, quest_sessions, desks), implement src/map/map_store.ml + bp3 map start|unlock|merge-record|wave-pass|cancel (with desk prepare --map auto-starting the map in SQLite), cut Quest_map_io and Map_release_io over to SQLite active map state while keeping map.json strictly read-only until bp3 release --map stamps landed once, and prove with unit tests + test/map.sh.",
-        "output": "src/db/db.ml, src/map/map_store.ml, src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_release_io.ml, src/map/dune, src/quest/worktree.ml, test/unit/test_map.ml, test/map.sh",
+        "intent": "Upgrade src/db/db.ml to schema v3 (adding maps, map_events, scratchpad_entries, quest_sessions, desks), implement src/map/map_store.ml + bp3 map start|unlock|merged|wave-pass|cancel (with idempotent start on active maps and desk prepare --map auto-starting the map in SQLite), cut Quest_map_io and Map_release_io over to SQLite active map state while deleting --partial map releases and keeping map.json strictly read-only until bp3 release --map stamps landed once, and prove with unit tests + test/map.sh.",
+        "output": "src/db/db.ml, src/map/map_store.ml, src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_release_io.ml, src/map/dune, src/quest/release_io.ml, src/quest/hooks.ml, src/quest/main.ml, test/unit/test_map.ml, test/unit/test_hooks.ml, test/map.sh, test/hooks.sh",
         "chapters": {
           "contract": {
             "inputs": [
-              "bp3 map start|unlock|merge-record|wave-pass|cancel",
+              "bp3 map start|unlock|merged|wave-pass|cancel",
               "bp3 map r|wave|diagram|check",
-              "bp3 release --map <slug> [--partial]"
+              "bp3 release --map <slug> (full map promote only; --partial removed)"
             ],
             "outputs": [
               "Active map resolved from SQLite without mutating map.json to active",
-              "map_events records start, wave_start, quest_unlocked, quest_merged, wave_warden_pass, promote, cancel",
+              "map_events records start, wave_start, quest_unlocked, quest_merged, wave_pass, promote, cancel",
               "bp3 release --map stamps map.json + promoted quest.json to landed once"
             ],
             "error_codes": [
@@ -214,7 +255,7 @@
               "    active = db_list_active_maps(db, repo_id)",
               "    if len(active) == 1: return load_map_json(root, active[0])",
               "    if len(active) > 1: raise E_AMBIGUOUS_MAP(active)",
-              "    return fallback_legacy_active_map_json(root)"
+              "    raise E_NOT_FOUND('no active map in bp3.sqlite; run bp3 map start <slug>')"
             ]
           },
           "decisions": []
@@ -223,10 +264,10 @@
           "objective": "Drive active map FSM, wave state, manual unlocks, serial merges, and Wave Warden gates from SQLite while keeping map.json strictly read-only until promotion.",
           "prove_by": [
             "dune test (test/unit/test_db.ml v2->v3 migration; test/unit/test_map.ml QCheck2 map-event fold & unlock invariants)",
-            "test/map.sh (start -> wave -> unlock manual quest -> merge-record -> wave-pass -> release --map proving map.json untouched until release and active map resolved from SQLite)",
+            "test/map.sh (start -> wave -> unlock manual quest -> merged -> wave-pass -> release --map proving map.json untouched until release and active map resolved from SQLite)",
             "make check-full"
           ],
-          "done_when": "v2->v3 migration preserves all data, bp3 map start/unlock/merge-record/wave-pass/cancel and wave/release work against SQLite with read-only map.json, and make check-full passes.",
+          "done_when": "v2->v3 migration preserves all data, bp3 map start/unlock/merged/wave-pass/cancel and wave/release work against SQLite with read-only map.json, and make check-full passes.",
           "trace": [
             "observed: ./bin/bp3 map start sqlite-engine -> E_USAGE (unknown map subcommand)",
             "design trace: bp3 map start demo -> ok:true, status:active, git diff docs/maps/demo/map.json is empty",
@@ -275,7 +316,7 @@
         "acceptance": {
           "objective": "Consolidate scratchpad, quest-sessions, and desk metadata into SQLite, add cross-repo desk list --all, retire log.json, and keep agy-statusline 0-fork.",
           "prove_by": [
-            "dune test (test/unit/test_scratchpad.ml)",
+            "dune test (test/unit/test_scratchpad.ml known-case + QCheck2 add/resolve fold parity)",
             "test/scratchpad.sh (concurrent add/resolve with zero .jsonl/.lock files created)",
             "test/worktree.sh (desk lifecycle with zero .meta/*.json files + cross-repo desk list --all)",
             "test/hooks.sh && test/warden.sh && test/agy-statusline.sh && make check-full"
@@ -297,7 +338,7 @@
         "depends_on": [
           "node-runtime-1-sqlite-scratchpad-sessions-desks-and-retire-log"
         ],
-        "intent": "Add scripted multi-repo E2E dogfood suite test/sqlite-engine-e2e.sh (registered in test/suites.tsv) exercising the full SQLite engine across two isolated temp repos sharing one temp BP3_DB: bp3 map start -> wave -> quest init/desk -> scratchpad add/resolve -> handoff/grade -> map merge-record -> wave-pass -> manual unlock -> cross-repo desk list --all -> bp3 release --map -> bp3 db check & backup. Proves map.json and quest.json remain strictly read-only until bp3 release stamps landed once, zero refs/heads/bp3/* refs or .jsonl/.lock/.meta files are created, and agy-statusline still runs 0-fork.",
+        "intent": "Add scripted multi-repo E2E dogfood suite test/sqlite-engine-e2e.sh (registered in test/suites.tsv) exercising the full SQLite engine across two isolated temp repos sharing one temp BP3_DB: bp3 map start -> wave -> quest init/desk -> scratchpad add/resolve -> handoff/grade -> map merged -> wave-pass -> manual unlock -> cross-repo desk list --all -> bp3 release --map -> bp3 db check & backup. Proves map.json and quest.json remain strictly read-only until bp3 release stamps landed once, zero refs/heads/bp3/* refs or .jsonl/.lock/.meta files are created, and agy-statusline still runs 0-fork.",
         "output": "test/sqlite-engine-e2e.sh, test/suites.tsv",
         "chapters": {
           "contract": {
