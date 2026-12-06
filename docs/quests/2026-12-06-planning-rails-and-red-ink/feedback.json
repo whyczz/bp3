@@ -47,8 +47,8 @@
       "kind": "quest",
       "target_files": ["src/quest/backpack.ml", "src/quest/main.ml", "backpack.json", "skills/{quest,map,red-ink}/SKILL.md"],
       "evidence_ref": "tx:ee6f0581#step:505 (scratchpad sp-2)",
-      "rationale": "Let repos plug, reorder, or disable Entry/Exit/Post subagent passes (e.g. `codebase-spirit`, `external-sota`, `hickey-simplifier`, `red-chair`, `auto-warden-hci`) in `backpack.json#passes` via `bp3 config` without editing SKILL.md.",
-      "disposition": "pending-owner"
+      "rationale": "Let repos plug, reorder, or disable Entry/Exit/Post passes (e.g. `codebase-spirit`, `external-sota`, `hickey-simplifier`, `red-chair`, `auto-warden-hci`) in `backpack.json#passes` via `bp3 config` without editing SKILL.md.",
+      "disposition": "icebox docs/icebox/2026-12-06-declarative-passes-middleware-registry.json"
     },
     {
       "rank": 2,
@@ -57,7 +57,7 @@
       "target_files": ["src/quest/agy_tx.ml", "src/warden/warden.ml", "src/warden/warden_io.ml"],
       "evidence_ref": "warden.1 correctness + craft grader follow-ups (1d125a1)",
       "rationale": "Eliminate the 7-marker duplication between `Warden.line_phase_marker` and `Warden_io.infer_retro_phase`, extract a small fold helper out of `check_red_ink_integrity_for_quest`, and match `content -> output -> result` fallback in `Agy_tx.query_window`.",
-      "disposition": "pending-owner"
+      "disposition": "applied b246ffd9"
     },
     {
       "rank": 3,
@@ -66,7 +66,7 @@
       "target_files": ["src/quest/worktree.ml"],
       "evidence_ref": "e grade --release-desk returned released:false (E_NOT_FOUND) across all 4 nodes under sandbox before desk prune",
       "rationale": "When sandbox blocks `.git/worktrees` access during `e grade --release-desk`, avoid dropping the SQLite desk row before verifying worktree removal so `harness desk release` doesn't leave orphan directories.",
-      "disposition": "pending-owner"
+      "disposition": "applied b246ffd9"
     },
     {
       "rank": 4,
@@ -75,7 +75,7 @@
       "target_files": ["AGENTS.md", "CLAUDE.md"],
       "evidence_ref": "skills.1 micro scope excluded AGENTS.md/CLAUDE.md; currently still list schema v3 and omit `bp3 red-ink`",
       "rationale": "Keep root agent instructions aligned with SQLite v4 (`red_ink_events`), top-level `bp3 red-ink`, and node `tldr`.",
-      "disposition": "pending-owner"
+      "disposition": "applied b246ffd9"
     }
   ]
 }
