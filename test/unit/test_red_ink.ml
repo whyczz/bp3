@@ -1,0 +1,164 @@
+(* Unit + QCheck2 tests for src/red_ink/red_ink.ml (fsm.1, Ticket #35):
+   pure event fold, 5/8-turn + 2-pivot + 2-back breaker, Slice-1 no auto-pivot,
+   post-Slice-1 auto-pivot, empty owner-quote refusal, recursive map slice
+   expansion, flat normalized baseline_rewrite_ratio, and hooks phase tagging. *)
+open OUnit2
+
+let expect_ok = function
+  | Ok v -> v
+  | Error (_, msg) -> assert_failure ("expected Ok, got: " ^ msg)
+
+let start_quest_sess ?(shape_hash = "h1") () =
+  let ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest"
+      ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/demo/quest.red-ink.json" ]
+      ~baseline_items:[ "problem a"; "goal b"; "in c"; "out d" ]
+      ~shape_hash ~artifact_sha256:"sha0" ~ts:"2026-12-06T00:00:00Z" () in
+  match Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"demo" [ ev ] with
+  | Ok s -> (ev, s)
+  | Error m -> assert_failure m
+
+let step ~sha ~ts sess cmd =
+  let ev = expect_ok (Red_ink.transition ~artifact_sha256:sha ~ts sess cmd) in
+  (ev, Red_ink.apply_event sess ev)
+
+let case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker _ =
+  let (_ev0, s0) = start_quest_sess ~shape_hash:"h1" () in
+  assert_equal "shape" s0.s_current_slice;
+  assert_equal Red_ink.Clear s0.s_breaker_state;
+  (* Editing shape/scope repeatedly during Slice 1 must NOT increment pivots *)
+  let (_, s1) = step ~sha:"s1" ~ts:"t1" s0 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h2" }) in
+  let (_, s2) = step ~sha:"s2" ~ts:"t2" s1 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h3" }) in
+  let (_, s3) = step ~sha:"s3" ~ts:"t3" s2 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h4" }) in
+  assert_equal ~printer:string_of_int 0 s3.s_pivots_in_slice;
+  assert_equal ~printer:string_of_int 3 s3.s_turns_in_slice;
+  assert_equal Red_ink.Clear s3.s_breaker_state;
+  (* Turn 4 -> clear, Turn 5 -> WARN_SLOW_SLICE *)
+  let (_, s4) = step ~sha:"s4" ~ts:"t4" s3 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h4" }) in
+  assert_equal Red_ink.Clear s4.s_breaker_state;
+  let (_, s5) = step ~sha:"s5" ~ts:"t5" s4 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h4" }) in
+  assert_equal Red_ink.Warn s5.s_breaker_state;
+  assert_equal "WARN_SLOW_SLICE" (Red_ink.action_of_breaker s5.s_breaker_state);
+  (* Turns 6, 7 -> warn; Turn 8 -> PAUSE_AND_REFLECT *)
+  let (_, s6) = step ~sha:"s6" ~ts:"t6" s5 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h4" }) in
+  let (_, s7) = step ~sha:"s7" ~ts:"t7" s6 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h4" }) in
+  assert_equal Red_ink.Warn s7.s_breaker_state;
+  let (_, s8) = step ~sha:"s8" ~ts:"t8" s7 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h4" }) in
+  assert_equal Red_ink.Pause_and_reflect s8.s_breaker_state;
+  assert_equal "PAUSE_AND_REFLECT" (Red_ink.action_of_breaker s8.s_breaker_state);
+  (* Advance while PAUSE_AND_REFLECT refuses E_ILLEGAL_EDGE *)
+  (match Red_ink.transition ~artifact_sha256:"s8" ~ts:"t9" s8
+           (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h4" }) with
+   | Error (code, _) -> assert_equal Names.e_illegal_edge code
+   | Ok _ -> assert_failure "expected E_ILLEGAL_EDGE while PAUSE_AND_REFLECT");
+  (* Resume clears breaker and resets counters *)
+  let (_, sr) =
+    step ~sha:"s8" ~ts:"t10" s8
+      (Red_ink.Cmd_resume { diagnosis = "reframed shape"; owner_quote = "keep going"; shape_hash = "h4" }) in
+  assert_equal Red_ink.Clear sr.s_breaker_state;
+  assert_equal ~printer:string_of_int 0 sr.s_turns_in_slice
+
+let case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation _ =
+  let (_, s0) = start_quest_sess ~shape_hash:"h1" () in
+  (* Blank --owner-quote refused *)
+  (match Red_ink.transition ~artifact_sha256:"sha" ~ts:"t1" s0
+           (Red_ink.Cmd_advance { owner_quote = " "; shape_hash = "h1" }) with
+   | Error (code, _) -> assert_equal Names.e_illegal_edge code
+   | Ok _ -> assert_failure "expected E_ILLEGAL_EDGE on blank owner quote");
+  (* Advance to Slice 2 (output) *)
+  let (_, s1) = step ~sha:"sha1" ~ts:"t1" s0 (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1" }) in
+  assert_equal "output" s1.s_current_slice;
+  assert_equal 1 (List.length s1.s_lgtm_history);
+  (* Mutating shape/scope AFTER leaving Slice 1 auto-increments pivots; 2 pivots -> PAUSE_AND_REFLECT *)
+  let (_, p1) = step ~sha:"sha2" ~ts:"t2" s1 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h2" }) in
+  assert_equal ~printer:string_of_int 1 p1.s_pivots_in_slice;
+  assert_equal Red_ink.Clear p1.s_breaker_state;
+  let (_, p2) = step ~sha:"sha3" ~ts:"t3" p1 (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h3" }) in
+  assert_equal ~printer:string_of_int 2 p2.s_pivots_in_slice;
+  assert_equal Red_ink.Pause_and_reflect p2.s_breaker_state;
+  (* Back oscillation: 2 backs trigger PAUSE_AND_REFLECT *)
+  let (_, s_out) = step ~sha:"sha" ~ts:"t1" s0 (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1" }) in
+  let (_, s_in) = step ~sha:"sha" ~ts:"t2" s_out (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1" }) in
+  let (_, b1) = step ~sha:"sha" ~ts:"t3" s_in (Red_ink.Cmd_back { target_slice = "output"; reason = "fix output"; shape_hash = "h1" }) in
+  assert_equal "output" b1.s_current_slice;
+  assert_equal ~printer:string_of_int 1 b1.s_back_count;
+  assert_equal Red_ink.Clear b1.s_breaker_state;
+  let (_, b2) = step ~sha:"sha" ~ts:"t4" b1 (Red_ink.Cmd_back { target_slice = "shape"; reason = "rethink"; shape_hash = "h1" }) in
+  assert_equal "shape" b2.s_current_slice;
+  assert_equal ~printer:string_of_int 2 b2.s_back_count;
+  assert_equal Red_ink.Pause_and_reflect b2.s_breaker_state;
+  (* Forward jump via back is rejected *)
+  (match Red_ink.transition ~artifact_sha256:"sha" ~ts:"t5" b1
+           (Red_ink.Cmd_back { target_slice = "inputs"; reason = "forward"; shape_hash = "h1" }) with
+   | Error (code, _) -> assert_equal Names.e_illegal_edge code
+   | Ok _ -> assert_failure "expected E_ILLEGAL_EDGE on forward back jump")
+
+let case_map_slice_expansion_and_baseline_rewrite_ratio _ =
+  let full_slices = Red_ink.slices_for_map ~map_only:false [ "q-wave1-a"; "q-wave2-b" ] in
+  assert_equal
+    [ "shape"; "output"; "inputs"; "data"; "state"; "functions"; "layout"; "names"; "concepts";
+      "plan"; "plan:q-wave1-a"; "plan:q-wave2-b"; "settled" ]
+    full_slices;
+  let map_only_slices = Red_ink.slices_for_map ~map_only:true [ "q-wave1-a"; "q-wave2-b" ] in
+  assert_equal (Red_ink.slices_for_quest ()) map_only_slices;
+  (* Flat baseline_rewrite_ratio is 100% immune to JSON pretty-printing/re-formatting *)
+  let compact = {|{"chapters":{"shape":{"problem":"Fix  tabs","goal":"Ship FSM","success_picture":["Green"]},"scope":{"in":["fsm"],"out":["gui"]}}}|} in
+  let pretty = "{\n  \"chapters\": {\n    \"shape\": {\n      \"problem\": \"fix tabs\",\n      \"goal\": \"ship fsm\",\n      \"success_picture\": [\"green\"]\n    },\n    \"scope\": {\n      \"in\": [\"fsm\"],\n      \"out\": [\"gui\"]\n    }\n  }\n}\n" in
+  let b_items = Red_ink.flatten_shape_scope compact in
+  let p_items = Red_ink.flatten_shape_scope pretty in
+  assert_equal 0.0 (Red_ink.baseline_rewrite_ratio ~baseline:b_items ~current:p_items);
+  let rewritten = {|{"chapters":{"shape":{"problem":"Totally new","goal":"New goal","success_picture":["Other"]},"scope":{"in":["other"],"out":["gui"]}}}|} in
+  let r_items = Red_ink.flatten_shape_scope rewritten in
+  assert_bool "rewriting 4/5 items exceeds 0.50"
+    (Red_ink.baseline_rewrite_ratio ~baseline:b_items ~current:r_items > 0.50)
+
+let case_hooks_recognizes_bp3_red_ink_phase _ =
+  assert_equal (Some ("my-quest", "red-ink", false, false))
+    (Hooks.extract_quest_phase_detail ~command:"./bin/bp3 red-ink start --quest my-quest" ~file_path:"");
+  assert_equal (Some ("my-quest", "red-ink", false, false))
+    (Hooks.extract_quest_phase_detail ~command:"bp3 red-ink advance my-quest --owner-quote 'lgtm'" ~file_path:"");
+  assert_equal (Some ("my-quest", "red-ink", false, true))
+    (Hooks.extract_quest_phase_detail ~command:"bp3 red-ink status my-quest --format table" ~file_path:"")
+
+let law_breaker_monotonic_thresholds =
+  let open QCheck2.Gen in
+  QCheck2.Test.make ~count:300 ~name:"law_breaker_monotonic_thresholds"
+    (triple (int_range 0 12) (int_range 0 4) (int_range 0 4))
+    (fun (turns, pivots, oscillations) ->
+      let b = Red_ink.eval_breaker ~turns ~pivots ~oscillations in
+      if turns >= 8 || pivots >= 2 || oscillations >= 2 then b = Red_ink.Pause_and_reflect
+      else if turns >= 5 then b = Red_ink.Warn
+      else b = Red_ink.Clear)
+
+let law_fold_matches_incremental_apply =
+  let open QCheck2.Gen in
+  let ops_gen = list_size (int_range 1 12) (oneof_list [ `Tick; `Pivot; `Advance ]) in
+  QCheck2.Test.make ~count:150 ~name:"law_fold_matches_incremental_apply" ops_gen
+    (fun ops ->
+      let (ev0, s0) = start_quest_sess () in
+      let (evs, final_s) =
+        List.fold_left (fun (evs, sess) op ->
+          let cmd =
+            match op with
+            | `Tick -> Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h1" }
+            | `Pivot -> Red_ink.Cmd_tick { pivot_note = Some "pivot"; shape_hash = "h1" }
+            | `Advance -> Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1" } in
+          match Red_ink.transition ~artifact_sha256:"sha" ~ts:"2026-12-06T00:00:01Z" sess cmd with
+          | Ok ev -> (evs @ [ ev ], Red_ink.apply_event sess ev)
+          | Error _ -> (evs, sess))
+          ([ ev0 ], s0) ops in
+      match Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"demo" evs with
+      | Ok folded -> folded = final_s
+      | Error _ -> false)
+
+let () =
+  run_test_tt_main
+    ("red_ink" >::: [
+       "case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker" >:: case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker;
+       "case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation" >:: case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation;
+       "case_map_slice_expansion_and_baseline_rewrite_ratio" >:: case_map_slice_expansion_and_baseline_rewrite_ratio;
+       "case_hooks_recognizes_bp3_red_ink_phase" >:: case_hooks_recognizes_bp3_red_ink_phase;
+       QCheck_ounit.to_ounit2_test law_breaker_monotonic_thresholds;
+       QCheck_ounit.to_ounit2_test law_fold_matches_incremental_apply;
+     ])

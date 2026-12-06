@@ -1817,6 +1817,7 @@ let run argv =
       prerr_endline "bp3 g was renamed to bp3 q"; 2
   | "q" :: rest -> run_q rest
   | "map" :: rest -> Gitx.resolve_git_root (); Quest_map_io.run rest
+  | "red-ink" :: rest -> Gitx.resolve_git_root (); Red_ink_io.run rest
   | "n" :: _ -> usage "bp3 n is retired; use bp3 q <quest> n <node> r"
   | "e" :: _ -> usage "bp3 e is retired; use bp3 q <quest> n <node> e <edge>"
   | "init" :: rest -> Skills_io.run_install rest

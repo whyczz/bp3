@@ -118,8 +118,16 @@ has "$out" json; has "$out" table; has "$out" tree
 out=$(_bp3_candidates q toy-drive "")
 has "$out" r; has "$out" u
 out=$(_bp3_candidates "")
-has "$out" map; has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
+has "$out" map; has "$out" red-ink; has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
 lacks "$out" n; lacks "$out" e
+out=$(_bp3_candidates red-ink "")
+for v in start tick advance back resume status finish; do has "$out" "$v"; done
+out=$(_bp3_candidates red-ink start "--")
+has "$out" --quest; has "$out" --map; has "$out" --map-only
+out=$(_bp3_candidates red-ink advance toy-drive "--")
+has "$out" --owner-quote; has "$out" --owner-lgtm
+out=$(_bp3_candidates red-ink finish toy-drive "--")
+has "$out" --cancel
 out=$(_bp3_candidates map "")
 for v in list ls r read diagram check wave start unlock merged wave-pass cancel; do has "$out" "$v"; done
 out=$(_bp3_candidates map r "")
@@ -207,7 +215,15 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q toy-drive r parser-fix "--f")
   has "$out" --format; has "$out" --fast
   out=$(zcand "")
-  has "$out" map; has "$out" db; has "$out" repo; has "$out" ticket; has "$out" init-repo
+  has "$out" map; has "$out" red-ink; has "$out" db; has "$out" repo; has "$out" ticket; has "$out" init-repo
+  out=$(zcand red-ink "")
+  for v in start tick advance back resume status finish; do has "$out" "$v"; done
+  out=$(zcand red-ink start "--")
+  has "$out" --quest; has "$out" --map; has "$out" --map-only
+  out=$(zcand red-ink advance toy-drive "--")
+  has "$out" --owner-quote; has "$out" --owner-lgtm
+  out=$(zcand red-ink finish toy-drive "--")
+  has "$out" --cancel
   out=$(zcand init-repo "--")
   has "$out" --lifecycle; has "$out" --lifecycle-note
   out=$(zcand init-repo --lifecycle "")

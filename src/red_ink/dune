@@ -1,0 +1,6 @@
+; Pure red-ink slice FSM + 5/8-turn circuit breaker + SQLite v4 CLI (bp3_red_ink).
+; Strictly acyclic: bp3_db -> bp3_repo -> bp3_quest -> bp3_map -> bp3_red_ink.
+(library
+ (name bp3_red_ink)
+ (wrapped false)
+ (libraries bp3_db bp3_repo bp3_quest bp3_map sqlite3 yojson unix))

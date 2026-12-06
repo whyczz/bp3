@@ -1,0 +1,552 @@
+(* red_ink — pure OCaml slice FSM, 5/8-turn + 2-pivot + 2-back circuit breaker,
+   flat normalized baseline rewrite ratio, and status renderers for `bp3 red-ink`
+   (Ticket #35, recursive map red-ink thaw). Zero I/O, zero mutable refs. *)
+
+type target_kind = Quest | Map
+
+let target_kind_to_string = function
+  | Quest -> "quest"
+  | Map -> "map"
+
+let target_kind_of_string = function
+  | "quest" -> Some Quest
+  | "map" -> Some Map
+  | _ -> None
+
+type event_kind = Start | Tick | Advance | Back | Resume | Finish | Cancel
+
+let event_kind_to_string = function
+  | Start -> "start"
+  | Tick -> "tick"
+  | Advance -> "advance"
+  | Back -> "back"
+  | Resume -> "resume"
+  | Finish -> "finish"
+  | Cancel -> "cancel"
+
+let event_kind_of_string = function
+  | "start" -> Some Start
+  | "tick" -> Some Tick
+  | "advance" -> Some Advance
+  | "back" -> Some Back
+  | "resume" -> Some Resume
+  | "finish" -> Some Finish
+  | "cancel" -> Some Cancel
+  | _ -> None
+
+type breaker_state = Clear | Warn | Pause_and_reflect
+
+let breaker_state_to_string = function
+  | Clear -> "clear"
+  | Warn -> "warn"
+  | Pause_and_reflect -> "pause_and_reflect"
+
+let action_of_breaker = function
+  | Clear -> "CONTINUE"
+  | Warn -> "WARN_SLOW_SLICE"
+  | Pause_and_reflect -> "PAUSE_AND_REFLECT"
+
+type event = {
+  ev_seq : int;
+  ev_kind : event_kind;
+  ev_slice : string;
+  ev_payload_json : string;
+  ev_artifact_sha256 : string;
+  ev_ts : string;
+}
+
+type lgtm_record = {
+  lg_slice : string;
+  lg_quote : string;
+  lg_ts : string;
+  lg_sha256 : string;
+}
+
+type session = {
+  s_target_kind : target_kind;
+  s_target_slug : string;
+  s_scope : string;
+  s_slices : string list;
+  s_current_slice : string;
+  s_turns_in_slice : int;
+  s_pivots_in_slice : int;
+  s_back_count : int;
+  s_oscillations : int;
+  s_breaker_state : breaker_state;
+  s_lgtm_history : lgtm_record list;
+  s_copied_files : string list;
+  s_baseline_items : string list;
+  s_session_id : string option;
+  s_last_seq : int;
+  s_last_shape_hash : string;
+  s_finished : bool;
+  s_canceled : bool;
+}
+
+let base_slices =
+  [ "shape"; "output"; "inputs"; "data"; "state"; "functions"; "layout"; "names"; "concepts"; "plan" ]
+
+let slices_for_quest () = base_slices @ [ "settled" ]
+
+let slices_for_map ~map_only proposed_quests_in_wave_order =
+  let sub_slices =
+    if map_only then []
+    else List.map (fun q -> "plan:" ^ q) proposed_quests_in_wave_order in
+  base_slices @ sub_slices @ [ "settled" ]
+
+(* Single source of truth for breaker thresholds (reused directly by Warden Layer 1). *)
+let eval_breaker ~turns ~pivots ~oscillations =
+  if turns >= 8 || pivots >= 2 || oscillations >= 2 then Pause_and_reflect
+  else if turns >= 5 then Warn
+  else Clear
+
+(* ---------- flat normalized baseline diff over shape + scope ---------- *)
+
+let normalize_item s =
+  s
+  |> String.lowercase_ascii
+  |> String.map (fun c -> if c = '\t' || c = '\n' || c = '\r' then ' ' else c)
+  |> String.split_on_char ' '
+  |> List.filter (fun w -> w <> "")
+  |> String.concat " "
+
+let json_str_list_opt j key =
+  match Json_decode.assoc_opt key j with
+  | Some (`List xs) ->
+      List.filter_map (function `String s -> Some s | _ -> None) xs
+  | _ -> []
+
+let json_str_opt j key =
+  match Json_decode.assoc_opt key j with
+  | Some (`String s) -> [ s ]
+  | _ -> []
+
+let flatten_shape_scope raw_json =
+  try
+    let root = Yojson.Safe.from_string raw_json in
+    let chapters_opt = Json_decode.assoc_opt "chapters" root in
+    let shape_items =
+      match Option.bind chapters_opt (Json_decode.assoc_opt "shape") with
+      | Some (`Assoc _ as sh) ->
+          json_str_opt sh "problem"
+          @ json_str_opt sh "goal"
+          @ json_str_list_opt sh "success_picture"
+      | _ -> [] in
+    let scope_items =
+      match Option.bind chapters_opt (Json_decode.assoc_opt "scope") with
+      | Some (`Assoc _ as sc) ->
+          json_str_list_opt sc "in" @ json_str_list_opt sc "out"
+      | _ -> [] in
+    (shape_items @ scope_items)
+    |> List.map normalize_item
+    |> List.filter (fun s -> s <> "")
+  with Yojson.Json_error _ -> []
+
+let shape_scope_hash raw_json =
+  let items = flatten_shape_scope raw_json in
+  if items = [] then ""
+  else Digest.to_hex (Digest.string (String.concat "\n" items))
+
+let baseline_rewrite_ratio ~baseline ~current =
+  let b = List.map normalize_item baseline |> List.filter (fun s -> s <> "") in
+  let c = List.map normalize_item current |> List.filter (fun s -> s <> "") in
+  let denom = max (List.length b) (List.length c) in
+  if denom = 0 || b = [] then 0.0
+  else
+    let dropped = List.length (List.filter (fun x -> not (List.mem x c)) b) in
+    let added = List.length (List.filter (fun x -> not (List.mem x b)) c) in
+    float_of_int (max dropped added) /. float_of_int denom
+
+(* ---------- payload helpers ---------- *)
+
+let parse_payload raw =
+  try Yojson.Safe.from_string raw
+  with Yojson.Json_error _ -> `Assoc []
+
+let p_str j k =
+  match Json_decode.assoc_opt k j with
+  | Some (`String s) -> s
+  | _ -> ""
+
+let p_str_opt j k =
+  match Json_decode.assoc_opt k j with
+  | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
+  | _ -> None
+
+let p_bool j k =
+  match Json_decode.assoc_opt k j with
+  | Some (`Bool b) -> b
+  | _ -> false
+
+let p_str_list j k =
+  match Json_decode.assoc_opt k j with
+  | Some (`List xs) -> List.filter_map (function `String s -> Some s | _ -> None) xs
+  | _ -> []
+
+(* ---------- pure event fold ---------- *)
+
+let latest_run_events (events : event list) =
+  let rec go acc = function
+    | [] -> List.rev acc
+    | (ev :: rest) when ev.ev_kind = Start -> go [ ev ] rest
+    | ev :: rest -> go (ev :: acc) rest in
+  go [] events
+
+let init_from_start ~target_kind ~target_slug (ev : event) =
+  if ev.ev_kind <> Start then Error "first event in red-ink run must be start"
+  else
+    let pj = parse_payload ev.ev_payload_json in
+    let scope =
+      match p_str_opt pj "scope" with
+      | Some s -> s
+      | None -> target_kind_to_string target_kind in
+    let slices =
+      match p_str_list pj "slices" with
+      | [] -> slices_for_quest ()
+      | xs -> xs in
+    let start_slice = if ev.ev_slice <> "" then ev.ev_slice else List.hd slices in
+    Ok {
+      s_target_kind = target_kind;
+      s_target_slug = target_slug;
+      s_scope = scope;
+      s_slices = slices;
+      s_current_slice = start_slice;
+      s_turns_in_slice = 0;
+      s_pivots_in_slice = 0;
+      s_back_count = 0;
+      s_oscillations = 0;
+      s_breaker_state = Clear;
+      s_lgtm_history = [];
+      s_copied_files = p_str_list pj "copied_files";
+      s_baseline_items = p_str_list pj "baseline_items";
+      s_session_id = p_str_opt pj "session_id";
+      s_last_seq = ev.ev_seq;
+      s_last_shape_hash = p_str pj "shape_hash";
+      s_finished = false;
+      s_canceled = false;
+    }
+
+let apply_event (sess : session) (ev : event) =
+  let pj = parse_payload ev.ev_payload_json in
+  match ev.ev_kind with
+  | Start ->
+      (match init_from_start ~target_kind:sess.s_target_kind ~target_slug:sess.s_target_slug ev with
+       | Ok s -> s
+       | Error _ -> { sess with s_last_seq = ev.ev_seq })
+  | Tick ->
+      let is_pivot = p_bool pj "is_pivot" in
+      let turns = sess.s_turns_in_slice + 1 in
+      let pivots = sess.s_pivots_in_slice + (if is_pivot then 1 else 0) in
+      let breaker = eval_breaker ~turns ~pivots ~oscillations:sess.s_oscillations in
+      let next_hash =
+        match p_str_opt pj "shape_hash" with
+        | Some h -> h
+        | None -> sess.s_last_shape_hash in
+      { sess with
+        s_turns_in_slice = turns;
+        s_pivots_in_slice = pivots;
+        s_breaker_state = breaker;
+        s_last_shape_hash = next_hash;
+        s_last_seq = ev.ev_seq }
+  | Advance ->
+      let quote = p_str pj "owner_quote" in
+      let from_slice =
+        match p_str_opt pj "from_slice" with
+        | Some s -> s
+        | None -> sess.s_current_slice in
+      let rec_entry = {
+        lg_slice = from_slice;
+        lg_quote = quote;
+        lg_ts = ev.ev_ts;
+        lg_sha256 = ev.ev_artifact_sha256;
+      } in
+      let next_hash =
+        match p_str_opt pj "shape_hash" with
+        | Some h -> h
+        | None -> sess.s_last_shape_hash in
+      { sess with
+        s_current_slice = ev.ev_slice;
+        s_turns_in_slice = 0;
+        s_pivots_in_slice = 0;
+        s_breaker_state = Clear;
+        s_lgtm_history = sess.s_lgtm_history @ [ rec_entry ];
+        s_last_shape_hash = next_hash;
+        s_last_seq = ev.ev_seq }
+  | Back ->
+      let back_count = sess.s_back_count + 1 in
+      let oscillations = sess.s_oscillations + 1 in
+      let breaker = eval_breaker ~turns:0 ~pivots:0 ~oscillations in
+      let next_hash =
+        match p_str_opt pj "shape_hash" with
+        | Some h -> h
+        | None -> sess.s_last_shape_hash in
+      { sess with
+        s_current_slice = ev.ev_slice;
+        s_turns_in_slice = 0;
+        s_pivots_in_slice = 0;
+        s_back_count = back_count;
+        s_oscillations = oscillations;
+        s_breaker_state = breaker;
+        s_last_shape_hash = next_hash;
+        s_last_seq = ev.ev_seq }
+  | Resume ->
+      let next_hash =
+        match p_str_opt pj "shape_hash" with
+        | Some h -> h
+        | None -> sess.s_last_shape_hash in
+      { sess with
+        s_turns_in_slice = 0;
+        s_pivots_in_slice = 0;
+        s_oscillations = 0;
+        s_breaker_state = Clear;
+        s_last_shape_hash = next_hash;
+        s_last_seq = ev.ev_seq }
+  | Finish ->
+      { sess with
+        s_current_slice = "settled";
+        s_breaker_state = Clear;
+        s_finished = true;
+        s_last_seq = ev.ev_seq }
+  | Cancel ->
+      { sess with
+        s_breaker_state = Clear;
+        s_canceled = true;
+        s_last_seq = ev.ev_seq }
+
+let fold ~target_kind ~target_slug (events : event list) =
+  match latest_run_events events with
+  | [] -> Error "no red-ink events"
+  | start_ev :: rest ->
+      Result.map
+        (fun s0 -> List.fold_left apply_event s0 rest)
+        (init_from_start ~target_kind ~target_slug start_ev)
+
+let is_open (sess : session) = not sess.s_finished && not sess.s_canceled
+
+(* ---------- pure FSM transition planners ---------- *)
+
+let slice_index slices target =
+  let rec go i = function
+    | [] -> None
+    | x :: _ when x = target -> Some i
+    | _ :: rest -> go (i + 1) rest in
+  go 0 slices
+
+let next_slice_of (sess : session) =
+  match slice_index sess.s_slices sess.s_current_slice with
+  | None -> None
+  | Some idx -> List.nth_opt sess.s_slices (idx + 1)
+
+type transition_cmd =
+  | Cmd_tick of { pivot_note : string option; shape_hash : string }
+  | Cmd_advance of { owner_quote : string; shape_hash : string }
+  | Cmd_back of { target_slice : string; reason : string; shape_hash : string }
+  | Cmd_resume of { diagnosis : string; owner_quote : string; shape_hash : string }
+  | Cmd_finish of { cancel : bool }
+
+let opt_str_pair k = function
+  | Some s when String.trim s <> "" -> [ (k, `String (String.trim s)) ]
+  | _ -> []
+
+let non_empty_str_pair k s =
+  if String.trim s = "" then [] else [ (k, `String (String.trim s)) ]
+
+let make_start_event ~seq ~scope ~slices ~copied_files ~baseline_items ~shape_hash
+    ?session_id ~artifact_sha256 ~ts () =
+  let payload =
+    `Assoc ([
+      ("scope", `String scope);
+      ("slices", `List (List.map (fun s -> `String s) slices));
+      ("copied_files", `List (List.map (fun s -> `String s) copied_files));
+      ("baseline_items", `List (List.map (fun s -> `String s) baseline_items));
+    ] @ non_empty_str_pair "shape_hash" shape_hash
+      @ opt_str_pair "session_id" session_id) in
+  let first_slice = match slices with s :: _ -> s | [] -> "shape" in
+  {
+    ev_seq = seq;
+    ev_kind = Start;
+    ev_slice = first_slice;
+    ev_payload_json = Yojson.Safe.to_string payload;
+    ev_artifact_sha256 = artifact_sha256;
+    ev_ts = ts;
+  }
+
+let transition ~artifact_sha256 ~ts (sess : session) cmd =
+  if not (is_open sess) then
+    Error (Names.e_illegal_edge, "red-ink session is already closed (" ^ sess.s_target_slug ^ ")")
+  else
+    let next_seq = sess.s_last_seq + 1 in
+    match cmd with
+    | Cmd_tick { pivot_note; shape_hash } ->
+        let shape_mutated_post_shape =
+          sess.s_current_slice <> "shape"
+          && shape_hash <> ""
+          && sess.s_last_shape_hash <> ""
+          && shape_hash <> sess.s_last_shape_hash in
+        let has_note =
+          match pivot_note with Some s when String.trim s <> "" -> true | _ -> false in
+        let is_pivot = has_note || shape_mutated_post_shape in
+        let turns = sess.s_turns_in_slice + 1 in
+        let pivots = sess.s_pivots_in_slice + (if is_pivot then 1 else 0) in
+        let breaker = eval_breaker ~turns ~pivots ~oscillations:sess.s_oscillations in
+        let payload =
+          `Assoc ([
+            ("turns_in_slice", `Int turns);
+            ("pivots_in_slice", `Int pivots);
+            ("is_pivot", `Bool is_pivot);
+            ("breaker_state", `String (breaker_state_to_string breaker));
+          ] @ opt_str_pair "pivot_note" pivot_note
+            @ non_empty_str_pair "shape_hash" shape_hash) in
+        Ok {
+          ev_seq = next_seq;
+          ev_kind = Tick;
+          ev_slice = sess.s_current_slice;
+          ev_payload_json = Yojson.Safe.to_string payload;
+          ev_artifact_sha256 = artifact_sha256;
+          ev_ts = ts;
+        }
+    | Cmd_advance { owner_quote; shape_hash } ->
+        let q = String.trim owner_quote in
+        if sess.s_breaker_state = Pause_and_reflect then
+          Error (Names.e_illegal_edge,
+                 "circuit breaker is PAUSE_AND_REFLECT; run `bp3 red-ink resume` with --diagnosis and --owner-quote first")
+        else if String.length q < 2 then
+          Error (Names.e_illegal_edge,
+                 "--owner-quote must contain a verbatim owner approval quote (>= 2 non-space chars)")
+        else
+          (match next_slice_of sess with
+           | None ->
+               Error (Names.e_illegal_edge,
+                      "already at final slice (" ^ sess.s_current_slice ^ "); run `bp3 red-ink finish`")
+           | Some nxt ->
+               let payload =
+                 `Assoc ([
+                   ("from_slice", `String sess.s_current_slice);
+                   ("owner_quote", `String q);
+                 ] @ non_empty_str_pair "shape_hash" shape_hash) in
+               Ok {
+                 ev_seq = next_seq;
+                 ev_kind = Advance;
+                 ev_slice = nxt;
+                 ev_payload_json = Yojson.Safe.to_string payload;
+                 ev_artifact_sha256 = artifact_sha256;
+                 ev_ts = ts;
+               })
+    | Cmd_back { target_slice; reason; shape_hash } ->
+        let r = String.trim reason in
+        if r = "" then
+          Error (Names.e_illegal_edge, "bp3 red-ink back requires non-empty --reason")
+        else
+          (match slice_index sess.s_slices target_slice, slice_index sess.s_slices sess.s_current_slice with
+           | None, _ ->
+               Error (Names.e_illegal_edge,
+                      Printf.sprintf "unknown slice %S (valid: %s)" target_slice (String.concat ", " sess.s_slices))
+           | Some ti, Some ci when ti < ci ->
+               let payload =
+                 `Assoc ([
+                   ("from_slice", `String sess.s_current_slice);
+                   ("reason", `String r);
+                 ] @ non_empty_str_pair "shape_hash" shape_hash) in
+               Ok {
+                 ev_seq = next_seq;
+                 ev_kind = Back;
+                 ev_slice = target_slice;
+                 ev_payload_json = Yojson.Safe.to_string payload;
+                 ev_artifact_sha256 = artifact_sha256;
+                 ev_ts = ts;
+               }
+           | _ ->
+               Error (Names.e_illegal_edge,
+                      Printf.sprintf "cannot jump back from %S to %S (must be an earlier slice)"
+                        sess.s_current_slice target_slice))
+    | Cmd_resume { diagnosis; owner_quote; shape_hash } ->
+        let d = String.trim diagnosis and q = String.trim owner_quote in
+        if sess.s_breaker_state <> Pause_and_reflect then
+          Error (Names.e_illegal_edge,
+                 "circuit breaker is not PAUSE_AND_REFLECT; resume is only valid when paused")
+        else if d = "" then
+          Error (Names.e_illegal_edge, "bp3 red-ink resume requires non-empty --diagnosis")
+        else if String.length q < 2 then
+          Error (Names.e_illegal_edge,
+                 "bp3 red-ink resume requires verbatim --owner-quote (>= 2 non-space chars)")
+        else
+          let payload =
+            `Assoc ([
+              ("diagnosis", `String d);
+              ("owner_quote", `String q);
+            ] @ non_empty_str_pair "shape_hash" shape_hash) in
+          Ok {
+            ev_seq = next_seq;
+            ev_kind = Resume;
+            ev_slice = sess.s_current_slice;
+            ev_payload_json = Yojson.Safe.to_string payload;
+            ev_artifact_sha256 = artifact_sha256;
+            ev_ts = ts;
+          }
+    | Cmd_finish { cancel } ->
+        if cancel then
+          Ok {
+            ev_seq = next_seq;
+            ev_kind = Cancel;
+            ev_slice = sess.s_current_slice;
+            ev_payload_json = Yojson.Safe.to_string (`Assoc [ ("canceled", `Bool true) ]);
+            ev_artifact_sha256 = artifact_sha256;
+            ev_ts = ts;
+          }
+        else if sess.s_breaker_state = Pause_and_reflect then
+          Error (Names.e_illegal_edge,
+                 "circuit breaker is PAUSE_AND_REFLECT; resume or pass --cancel before finishing")
+        else
+          Ok {
+            ev_seq = next_seq;
+            ev_kind = Finish;
+            ev_slice = "settled";
+            ev_payload_json = Yojson.Safe.to_string (`Assoc [ ("adopted", `Bool true) ]);
+            ev_artifact_sha256 = artifact_sha256;
+            ev_ts = ts;
+          }
+
+(* ---------- renderers ---------- *)
+
+let lgtm_to_json (r : lgtm_record) =
+  `Assoc [
+    ("slice", `String r.lg_slice);
+    ("owner_quote", `String r.lg_quote);
+    ("ts", `String r.lg_ts);
+    ("artifact_sha256", `String r.lg_sha256);
+  ]
+
+let render_status_json (sess : session) =
+  `Assoc [
+    ("ok", `Bool true);
+    ("target_kind", `String (target_kind_to_string sess.s_target_kind));
+    ("target_slug", `String sess.s_target_slug);
+    ("scope", `String sess.s_scope);
+    ("slices", `List (List.map (fun s -> `String s) sess.s_slices));
+    ("current_slice", `String sess.s_current_slice);
+    ("turns_in_slice", `Int sess.s_turns_in_slice);
+    ("pivots_in_slice", `Int sess.s_pivots_in_slice);
+    ("back_count", `Int sess.s_back_count);
+    ("breaker_state", `String (breaker_state_to_string sess.s_breaker_state));
+    ("action", `String (action_of_breaker sess.s_breaker_state));
+    ("lgtm_history", `List (List.map lgtm_to_json sess.s_lgtm_history));
+    ("copied_files", `List (List.map (fun s -> `String s) sess.s_copied_files));
+    ("finished", `Bool sess.s_finished);
+    ("canceled", `Bool sess.s_canceled);
+  ]
+
+let render_status_table (sess : session) =
+  let rows = [
+    [ "target"; Printf.sprintf "%s:%s" (target_kind_to_string sess.s_target_kind) sess.s_target_slug ];
+    [ "scope"; sess.s_scope ];
+    [ "current_slice"; sess.s_current_slice ];
+    [ "turns_in_slice"; string_of_int sess.s_turns_in_slice ];
+    [ "pivots_in_slice"; string_of_int sess.s_pivots_in_slice ];
+    [ "back_count"; string_of_int sess.s_back_count ];
+    [ "breaker_state"; breaker_state_to_string sess.s_breaker_state ];
+    [ "action"; action_of_breaker sess.s_breaker_state ];
+    [ "lgtm_count"; string_of_int (List.length sess.s_lgtm_history) ];
+    [ "copied_files"; if sess.s_copied_files = [] then "-" else String.concat ", " sess.s_copied_files ];
+    [ "state"; if sess.s_finished then "finished" else if sess.s_canceled then "canceled" else "active" ];
+  ] in
+  Db.format_table [ "field"; "value" ] rows

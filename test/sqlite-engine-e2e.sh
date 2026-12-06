@@ -369,7 +369,7 @@ meta_hits=$(find "$BP3_DESKS_DIR" -name '.meta' 2>/dev/null || true)
 assert test -z "$meta_hits"
 
 out_chk=$(bp_in "$fake_bp3" db check)
-assert jq -e '.ok == true and .schema_version == 3 and .integrity == "ok" and .foreign_keys == "ok"' <<< "$out_chk" >/dev/null
+assert jq -e '.ok == true and .schema_version == 4 and .integrity == "ok" and .foreign_keys == "ok"' <<< "$out_chk" >/dev/null
 
 backup_dir="$work/backups"
 out_bk=$(bp_in "$fake_bp3" db backup --to "$backup_dir" --keep 2)
@@ -380,7 +380,7 @@ assert test ! -e "$backup_dir/bp3-latest.sqlite-wal"
 assert test ! -e "$backup_dir/bp3-latest.sqlite-shm"
 
 out_snap_chk=$(BP3_DB="$snap" bp_in "$fake_bp3" db check)
-assert jq -e '.ok == true and .schema_version == 3 and .integrity == "ok" and .foreign_keys == "ok"' <<< "$out_snap_chk" >/dev/null
+assert jq -e '.ok == true and .schema_version == 4 and .integrity == "ok" and .foreign_keys == "ok"' <<< "$out_snap_chk" >/dev/null
 snap_repos=$(sqlite3 "$snap" "SELECT COUNT(*) FROM repos;")
 snap_maps=$(sqlite3 "$snap" "SELECT COUNT(*) FROM maps WHERE slug='demo-map' AND status='landed';")
 snap_events=$(sqlite3 "$snap" "SELECT COUNT(*) FROM map_events WHERE map_slug='demo-map';")

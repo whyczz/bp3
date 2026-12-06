@@ -30,7 +30,7 @@ assert grep -q 'bp3 db config' <<< "$out"
 fake_home="$work/fake-home"
 mkdir -p "$fake_home"
 ck=$(HOME="$fake_home" "$repo/bin/bp3" db check)
-assert jq -e '.ok == true and .schema_version == 3 and .integrity == "ok" and .foreign_keys == "ok" and (.warnings | length == 0) and (.sandbox_hint.allow_rules | length == 2)' <<< "$ck" >/dev/null
+assert jq -e '.ok == true and .schema_version == 4 and .integrity == "ok" and .foreign_keys == "ok" and (.warnings | length == 0) and (.sandbox_hint.allow_rules | length == 2)' <<< "$ck" >/dev/null
 assert test ! -e "$fake_home/.gemini/antigravity-cli/settings.json"
 
 ck_tbl=$("$repo/bin/bp3" db check --format table)
@@ -90,7 +90,7 @@ assert test -e "$pdir/keep-me.txt"
 # Verify snapshot itself passes bp3 db check
 snap_path=$(jq -r .snapshot <<< "$bk_prune")
 snap_ck=$(BP3_DB="$snap_path" "$repo/bin/bp3" db check)
-assert jq -e '.ok == true and .integrity == "ok" and .schema_version == 3' <<< "$snap_ck" >/dev/null
+assert jq -e '.ok == true and .integrity == "ok" and .schema_version == 4' <<< "$snap_ck" >/dev/null
 
 # 7. Cloud sync warning (W_DB_IN_CLOUD_SYNC) on info and check
 cloud_db="$work/CloudStorage/GoogleDrive/bp3.sqlite"

@@ -516,6 +516,20 @@ let extract_quest_phase_from_segment_detail seg =
              | tok :: tl when starts_with tok "-" -> go tl
              | q :: _ -> if valid_slug q then Some (q, "fin", false) else None in
            go args
+       | "red-ink" :: ri_args ->
+           (match ri_args with
+            | "start" :: args ->
+                (match find_quest_flag args with
+                 | Some q when valid_slug q -> Some (q, "red-ink", false)
+                 | _ -> None)
+            | ("tick" | "advance" | "back" | "resume" | "status" | "finish" as verb) :: args ->
+                let rec first_pos = function
+                  | [] -> None
+                  | ("--pivot" | "--owner-quote" | "--owner-lgtm" | "--to" | "--reason" | "--diagnosis" | "--format") :: _ :: tl -> first_pos tl
+                  | tok :: tl when starts_with tok "-" -> first_pos tl
+                  | q :: _ -> if valid_slug q then Some (q, "red-ink", verb = "status") else None in
+                first_pos args
+            | _ -> None)
        | "harness" :: "desk" :: "prepare" :: args
        | "worktree" :: "prepare" :: args ->
            (match find_quest_flag args with

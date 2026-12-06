@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# Integration fixture for top-level `bp3 red-ink` SQLite v4 slice FSM (fsm.1, Ticket #35).
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export BP3_DB="$work/bp3.sqlite"
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+mkdir -p "$work/repo/bin" "$work/repo/plans" "$work/repo/src" \
+  "$work/repo/docs/quests/demo" "$work/repo/docs/quests/q-prop" \
+  "$work/repo/docs/quests/q-landed" "$work/repo/docs/maps/m-demo"
+cp "$root/bin/bp3" "$work/repo/bin/"
+cp "$root/_build/default/src/quest/main.exe" "$work/repo/bp3-bin"
+cp "$root"/plans/*.yaml "$work/repo/plans/"
+echo "let x = 1" > "$work/repo/src/core.ml"
+
+cat > "$work/repo/backpack.json" <<'JSON'
+{
+  "version": 1,
+  "repo": "ri-test",
+  "lifecycle": "alpha",
+  "grade": { "gate": "make check" },
+  "release": { "target": "master" }
+}
+JSON
+
+cat > "$work/repo/docs/quests/demo/quest.json" <<'JSON'
+{
+  "version": 1,
+  "quest": "demo",
+  "status": "proposed",
+  "title": "Demo Red-Ink Quest",
+  "tldr": "Exercise bp3 red-ink FSM lifecycle.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Prose willpower drifts.",
+      "goal": "Enforce slice transitions in OCaml.",
+      "demo": ["$ bp3 red-ink start --quest demo", "-> ok:true"],
+      "success_picture": ["Zero skipped LGTM gates."],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited core files and SOTA.",
+        "files_read": ["src/core.ml"],
+        "sota_refs": [{"source": "https://example.com/sota", "takeaway": "CLI state beats prose."}]
+      }
+    },
+    "scope": {"in": ["fsm"], "out": ["gui"]},
+    "design": {
+      "layout": ["src/core.ml"],
+      "names": ["core.1"],
+      "concepts": ["event fold"],
+      "alternatives_considered": [{"option": "json file", "why_rejected": "dirty tree"}]
+    },
+    "nodes": [
+      {
+        "id": "node-core-1-fsm",
+        "node": "core.1",
+        "title": "core-fsm",
+        "tldr": "Implement pure core FSM logic and unit tests.",
+        "kind": "code",
+        "lane": "standard",
+        "intent": "Build core FSM.",
+        "output": "src/core.ml",
+        "acceptance": {"objective": "Ship core", "prove_by": ["make check"], "done_when": "green"}
+      }
+    ]
+  }
+}
+JSON
+
+cp "$work/repo/docs/quests/demo/quest.json" "$work/repo/docs/quests/q-prop/quest.json"
+jq '.quest = "q-prop"' "$work/repo/docs/quests/q-prop/quest.json" > "$work/qp.tmp" && mv "$work/qp.tmp" "$work/repo/docs/quests/q-prop/quest.json"
+
+cp "$work/repo/docs/quests/demo/quest.json" "$work/repo/docs/quests/q-landed/quest.json"
+jq '.quest = "q-landed" | .status = "landed"' "$work/repo/docs/quests/q-landed/quest.json" > "$work/ql.tmp" && mv "$work/ql.tmp" "$work/repo/docs/quests/q-landed/quest.json"
+
+cat > "$work/repo/docs/maps/m-demo/map.json" <<'JSON'
+{
+  "version": 1,
+  "id": "m-demo",
+  "title": "Demo Recursive Map",
+  "tldr": "Test recursive map red-ink slice expansion.",
+  "context": "Map context.",
+  "status": "proposed",
+  "lifecycle": "alpha",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "q-landed", "track": "core", "summary": "Already landed", "owns": ["src/old/**"]},
+    {"slug": "q-prop", "track": "core", "summary": "Proposed quest", "depends_on": ["q-landed"], "owns": ["src/core.ml"]},
+    {"slug": "q-ice", "track": "core", "summary": "Icebox", "owns": [], "icebox": ["docs/icebox/q-ice.json"], "trigger": "later"}
+  ]
+}
+JSON
+mkdir -p "$work/repo/docs/icebox"
+echo '{"slug":"q-ice","title":"Ice","status":"icebox"}' > "$work/repo/docs/icebox/q-ice.json"
+
+cd "$work/repo"
+git init -q -b master
+git config user.email t@t.t; git config user.name t
+git add . && git commit -qm "init"
+
+ri() { BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 red-ink "$@"; }
+
+# 1. Start single quest session
+out=$(ri start --quest demo) || fail "start demo failed: $out"
+echo "$out" | jq -e '.ok == true and .current_slice == "shape" and .turns_in_slice == 0 and .breaker_state == "clear" and .action == "CONTINUE"' >/dev/null || fail "start json: $out"
+[ -f docs/quests/demo/quest.red-ink.json ] || fail "working copy not created"
+
+# Duplicate start refuses E_CONFLICT
+rc=0; dup=$(ri start --quest demo 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "duplicate start rc=$rc: $dup"
+echo "$dup" | jq -e '.error.code == "E_CONFLICT"' >/dev/null || fail "duplicate start code: $dup"
+
+# Status with omitted target auto-selects sole active session (+ table format)
+st=$(ri status) || fail "status omit-target failed: $st"
+echo "$st" | jq -e '.target_slug == "demo" and .current_slice == "shape"' >/dev/null || fail "status json: $st"
+ri status --format table | grep -q "current_slice" || fail "status table missing header"
+
+# 2. Empty --owner-quote refuses E_ILLEGAL_EDGE
+rc=0; bad_adv=$(ri advance demo --owner-quote "" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "empty quote rc=$rc: $bad_adv"
+echo "$bad_adv" | jq -e '.error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "empty quote code: $bad_adv"
+
+# 3. Editing Slice 1 shape does NOT auto-trip pivot; 5 ticks -> WARN, 8 ticks -> PAUSE_AND_REFLECT
+jq '.chapters.shape.problem = "Updated problem in Slice 1"' docs/quests/demo/quest.red-ink.json > "$work/ed.tmp" && mv "$work/ed.tmp" docs/quests/demo/quest.red-ink.json
+for i in 1 2 3 4; do
+  t=$(ri tick demo) || fail "tick $i failed: $t"
+  echo "$t" | jq -e '.pivots_in_slice == 0 and .action == "CONTINUE"' >/dev/null || fail "tick $i unexpected: $t"
+done
+t5=$(ri tick demo) || fail "tick 5 failed: $t5"
+echo "$t5" | jq -e '.turns_in_slice == 5 and .action == "WARN_SLOW_SLICE"' >/dev/null || fail "tick 5 warn: $t5"
+ri tick demo >/dev/null
+ri tick demo >/dev/null
+t8=$(ri tick demo) || fail "tick 8 failed: $t8"
+echo "$t8" | jq -e '.turns_in_slice == 8 and .breaker_state == "pause_and_reflect" and .action == "PAUSE_AND_REFLECT"' >/dev/null || fail "tick 8 pause: $t8"
+
+# Advancing while PAUSE_AND_REFLECT refuses E_ILLEGAL_EDGE
+rc=0; locked=$(ri advance demo --owner-quote "lgtm" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "advance while paused rc=$rc: $locked"
+echo "$locked" | jq -e '.error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "advance while paused code: $locked"
+
+# Resume clears breaker
+res=$(ri resume demo --diagnosis "re-aligned shape" --owner-quote "re-scope and continue") || fail "resume failed: $res"
+echo "$res" | jq -e '.breaker_state == "clear" and .turns_in_slice == 0' >/dev/null || fail "resume json: $res"
+
+# Advance via --owner-lgtm alias moves to output; back returns to shape
+adv=$(ri advance demo --owner-lgtm "lgtm shape") || fail "advance failed: $adv"
+echo "$adv" | jq -e '.current_slice == "output" and .turns_in_slice == 0 and (.lgtm_history | length == 1)' >/dev/null || fail "advance json: $adv"
+bk=$(ri back demo --to shape --reason "revisit shape") || fail "back failed: $bk"
+echo "$bk" | jq -e '.current_slice == "shape" and .back_count == 1' >/dev/null || fail "back json: $bk"
+
+# 4. Pre-adopt check refuses broken copy on finish without overwriting original
+cp docs/quests/demo/quest.red-ink.json "$work/good-copy.json"
+jq '.chapters.nodes[0].tldr = ""' docs/quests/demo/quest.red-ink.json > "$work/bad.tmp" && mv "$work/bad.tmp" docs/quests/demo/quest.red-ink.json
+rc=0; bad_fin=$(ri finish demo 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "broken finish rc=$rc: $bad_fin"
+echo "$bad_fin" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "broken finish code: $bad_fin"
+[ -f docs/quests/demo/quest.red-ink.json ] || fail "broken finish deleted working copy"
+
+# Restore valid edited copy and adopt via finish
+cp "$work/good-copy.json" docs/quests/demo/quest.red-ink.json
+fin=$(ri finish demo) || fail "finish failed: $fin"
+echo "$fin" | jq -e '.ok == true and .current_slice == "settled" and .finished == true' >/dev/null || fail "finish json: $fin"
+[ ! -f docs/quests/demo/quest.red-ink.json ] || fail "working copy should be adopted/removed"
+jq -e '.chapters.shape.problem == "Updated problem in Slice 1"' docs/quests/demo/quest.json >/dev/null || fail "adopted edit missing from quest.json"
+
+# 5. Recursive map mode: expands plan:q-prop, leaves q-landed & q-ice untouched
+mout=$(ri start --map m-demo) || fail "map start failed: $mout"
+echo "$mout" | jq -e '.target_kind == "map" and (.slices | index("plan:q-prop") != null) and (.slices | index("plan:q-landed") == null) and (.slices | index("plan:q-ice") == null)' >/dev/null || fail "map slices: $mout"
+[ -f docs/maps/m-demo/map.red-ink.json ] || fail "map.red-ink.json missing"
+[ -f docs/quests/q-prop/quest.red-ink.json ] || fail "q-prop/quest.red-ink.json missing"
+[ ! -f docs/quests/q-landed/quest.red-ink.json ] || fail "landed quest must stay untouched"
+
+# Edit map copy and adopt via finish
+jq '.tldr = "Updated recursive map tldr."' docs/maps/m-demo/map.red-ink.json > "$work/m.tmp" && mv "$work/m.tmp" docs/maps/m-demo/map.red-ink.json
+mfin=$(ri finish m-demo) || fail "map finish failed: $mfin"
+echo "$mfin" | jq -e '.ok == true and .finished == true' >/dev/null || fail "map finish json: $mfin"
+[ ! -f docs/maps/m-demo/map.red-ink.json ] || fail "map working copy not adopted"
+[ ! -f docs/quests/q-prop/quest.red-ink.json ] || fail "q-prop working copy not adopted"
+jq -e '.tldr == "Updated recursive map tldr."' docs/maps/m-demo/map.json >/dev/null || fail "map edit not adopted"
+
+# 6. --map-only skips plan:<q> and --cancel discards working copy
+m2=$(ri start --map m-demo --map-only) || fail "map-only start failed: $m2"
+echo "$m2" | jq -e '.scope == "map-only" and (.slices | index("plan:q-prop") == null)' >/dev/null || fail "map-only slices: $m2"
+[ ! -f docs/quests/q-prop/quest.red-ink.json ] || fail "--map-only should not copy quest.json"
+mc=$(ri finish m-demo --cancel) || fail "map cancel failed: $mc"
+echo "$mc" | jq -e '.ok == true and .canceled == true' >/dev/null || fail "map cancel json: $mc"
+[ ! -f docs/maps/m-demo/map.red-ink.json ] || fail "--cancel did not remove map.red-ink.json"
+
+echo "red-ink tests: ok"

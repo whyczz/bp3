@@ -104,7 +104,7 @@ _bp3_candidates() {
     --chapter) _bp3_words "$_bp3_chapter_values" | _bp3_filter "$cur"; return 0 ;;
     --role) _bp3_words "$_bp3_role_values" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--to|--keep|--quest|--wave) return 0 ;;
+    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--to|--keep|--quest|--wave|--pivot|--owner-quote|--owner-lgtm|--diagnosis) return 0 ;;
   esac
 
   case "$cur" in
@@ -126,6 +126,17 @@ _bp3_candidates() {
       return 0 ;;
     --*|-*)
       if [ "${words[0]}" = 'init-repo' ]; then printf '%s\n' --lifecycle --lifecycle-note -h --help | _bp3_filter "$cur"
+      elif [ "${words[0]}" = 'red-ink' ]; then
+        case "${words[1]:-}" in
+          start) printf '%s\n' --quest --map --map-only -h --help | _bp3_filter "$cur" ;;
+          tick) printf '%s\n' --pivot -h --help | _bp3_filter "$cur" ;;
+          advance) printf '%s\n' --owner-quote --owner-lgtm -h --help | _bp3_filter "$cur" ;;
+          back) printf '%s\n' --to --reason -h --help | _bp3_filter "$cur" ;;
+          resume) printf '%s\n' --diagnosis --owner-quote -h --help | _bp3_filter "$cur" ;;
+          status) printf '%s\n' --format -h --help | _bp3_filter "$cur" ;;
+          finish) printf '%s\n' --cancel -h --help | _bp3_filter "$cur" ;;
+          *) printf '%s\n' -h --help | _bp3_filter "$cur" ;;
+        esac
       elif [ "${words[0]}" = 'db' ] && [ "${words[1]:-}" = 'backup' ]; then printf '%s\n' --to --keep -h --help | _bp3_filter "$cur"
       elif { [ "${words[0]}" = 'harness' ] && { [ "${words[1]:-}" = 'desk' ] || [ "${words[1]:-}" = 'd' ]; } && [ "${words[2]:-}" = 'list' ]; } || { [ "${words[0]}" = 'worktree' ] && [ "${words[1]:-}" = 'list' ]; }; then
         printf '%s\n' --quest --all -h --help | _bp3_filter "$cur"
@@ -152,7 +163,19 @@ _bp3_candidates() {
 
   if [ "$has_g" -eq 0 ]; then
     if [ "${#a[@]}" -eq 0 ]; then
-      printf '%s\n' q map warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+      printf '%s\n' q map red-ink warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'red-ink' ]; then
+      printf '%s\n' start tick advance back resume status finish -h --help | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'red-ink' ]; then
+      case "${a[1]}" in
+        start) printf '%s\n' --quest --map --map-only -h --help | _bp3_filter "$cur" ;;
+        tick) { _bp3_quests; _bp3_maps; printf '%s\n' --pivot -h --help; } | _bp3_filter "$cur" ;;
+        advance) { _bp3_quests; _bp3_maps; printf '%s\n' --owner-quote --owner-lgtm -h --help; } | _bp3_filter "$cur" ;;
+        back) { _bp3_quests; _bp3_maps; printf '%s\n' --to --reason -h --help; } | _bp3_filter "$cur" ;;
+        resume) { _bp3_quests; _bp3_maps; printf '%s\n' --diagnosis --owner-quote -h --help; } | _bp3_filter "$cur" ;;
+        status) { _bp3_quests; _bp3_maps; printf '%s\n' --format -h --help; } | _bp3_filter "$cur" ;;
+        finish) { _bp3_quests; _bp3_maps; printf '%s\n' --cancel -h --help; } | _bp3_filter "$cur" ;;
+      esac
     elif [ "${#a[@]}" -ge 1 ] && [ "${a[0]}" = 'init-repo' ]; then
       printf '%s\n' --lifecycle --lifecycle-note -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'map' ]; then

@@ -46,3 +46,4 @@ map	fixture	./test/map.sh	60	0	-	src/map/*,src/quest/main.ml,src/quest/worktree.
 scratchpad	fixture	./test/scratchpad.sh	60	0	-	src/*,bin/bp3,test/scratchpad.sh
 migrate-md	fixture	./test/migrate-md.sh	60	0	-	src/quest/migrate_md.ml,src/quest/migrate_md_cli.ml,scripts/migrate-md-to-json,test/migrate-md.sh
 sqlite-engine-e2e	fixture	./test/sqlite-engine-e2e.sh	60	0	-	src/*,bin/bp3,scripts/agy-statusline,test/sqlite-engine-e2e.sh
+red-ink	fixture	./test/red-ink.sh	60	0	-	src/red_ink/*,src/db/*,src/quest/*,src/map/*,bin/bp3,test/red-ink.sh
