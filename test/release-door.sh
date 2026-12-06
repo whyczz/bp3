@@ -502,4 +502,41 @@ echo "$out_hy" | jq -e '.ok == true and .bump == "minor" and .tag == "v0.2.0" an
 jq -e '.status == "landed"' "$r9/docs/quests/q-hybrid/quest.json" >/dev/null || fail "hybrid quest.json not landed"
 grep -q '^status: active$' "$r9/docs/quests/q-hybrid/QUEST.md" || fail "stray legacy QUEST.md should be ignored and untouched"; ok
 
+# 12c. Read-only BP3_DB preflight refuses E_DB_ERROR BEFORE advancing master or creating a tag (zero split-brain)
+mkdir -p "$r9/docs/quests/q-ro"
+cat > "$r9/docs/quests/q-ro/quest.json" <<'EOF'
+{
+  "version": 1,
+  "quest": "q-ro",
+  "status": "proposed",
+  "title": "Read-Only DB Preflight",
+  "tldr": "Verify release refuses before git CAS when bp3.sqlite is read-only.",
+  "bump": "patch",
+  "chapters": {
+    "nodes": [
+      {"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
+       "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  }
+}
+EOF
+git -C "$r9" add docs/quests/q-ro/ && git -C "$r9" commit -qm "docs: frame q-ro"
+run_bp3 "$r9" q c --file docs/quests/q-ro/quest.json >/dev/null
+echo "ro work" > "$r9/ro-work.txt"
+git -C "$r9" add ro-work.txt && git -C "$r9" commit -qm "feat: ro work"
+ro_sha=$(git -C "$r9" rev-parse HEAD)
+run_bp3 "$r9" q q-ro n n1 e handoff --commit "$ro_sha" --reason "done" >/dev/null
+master_before=$(git -C "$r9" rev-parse refs/heads/master)
+tags_before=$(git -C "$r9" tag -l)
+chmod 0444 "$BP3_DB"
+rc_ro=0; out_ro=$(BP3_DECIDER=human run_bp3 "$r9" release q-ro --no-gh --no-install 2>&1) || rc_ro=$?
+chmod 0644 "$BP3_DB"
+[ "$rc_ro" -ne 0 ] || fail "release succeeded against 0444 read-only BP3_DB: $out_ro"
+echo "$out_ro" | jq -e '.ok == false and .error.code == "E_DB_ERROR"' >/dev/null || fail "read-only DB code: $out_ro"
+[ "$(git -C "$r9" rev-parse refs/heads/master)" = "$master_before" ] || fail "read-only DB release moved master before failing!"
+[ "$(git -C "$r9" tag -l)" = "$tags_before" ] || fail "read-only DB release created tag before failing!"
+# Once writable again, the same release succeeds cleanly
+out_ro_ok=$(BP3_DECIDER=human run_bp3 "$r9" release q-ro --no-gh --no-install) || fail "release after restoring DB perms failed: $out_ro_ok"
+echo "$out_ro_ok" | jq -e '.ok == true and .tag == "v0.2.1"' >/dev/null || fail "restored DB release json: $out_ro_ok"; ok
+
 echo "release-door tests: ok ($checks checks)"

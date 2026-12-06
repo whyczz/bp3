@@ -222,7 +222,9 @@ let resolve_repo_id_for_write_in db ?db_path root_path =
       else
         let mode = detect_mode canon_root in
         let ts = Db.now_ts () in
-        let r = upsert_in db ~root_path:canon_root ~mode ~ts () in
+        let r =
+          Db.with_tx_immediate db (fun db -> upsert_in db ~root_path:canon_root ~mode ~ts ())
+        in
         r.repo_id
 
 let list ?db_path () = Db.with_db ?path:db_path list_in

@@ -595,25 +595,14 @@ let cancel_quest ~slug ~event =
   qrow
 
 let cli_error_of_db_error code json =
-  let err_obj =
-    try Yojson.Safe.Util.(json |> member "error")
-    with Yojson.Safe.Util.Type_error _ -> `Null
-  in
-  let err_code =
-    try Yojson.Safe.Util.(err_obj |> member "code" |> to_string)
-    with Yojson.Safe.Util.Type_error _ -> Names.e_db_error
-  in
+  let err_obj = Util.member "error" json in
+  let err_code = Util.get_str err_obj "code" Names.e_db_error in
   let facts =
-    try
-      match Yojson.Safe.Util.(err_obj |> member "facts") with
-      | `Null -> `Assoc []
-      | f -> f
-    with Yojson.Safe.Util.Type_error _ -> `Assoc []
+    match Util.member "facts" err_obj with
+    | `Null -> `Assoc []
+    | f -> f
   in
-  let guidance =
-    try Yojson.Safe.Util.(err_obj |> member "guidance" |> to_string)
-    with Yojson.Safe.Util.Type_error _ -> "SQLite error"
-  in
+  let guidance = Util.get_str err_obj "guidance" "SQLite error" in
   cli_error err_code facts guidance code
 
 let with_repo_write_r f =
@@ -631,8 +620,12 @@ let with_repo_write_r f =
       cli_error Names.e_db_error (`Assoc [ ("detail", json_str m) ]) ("SQLite error: " ^ m) 1
 
 let check_write_ready_r () =
-  with_repo_write_r (fun db _repo_id ->
-      Db.with_tx_immediate db (fun _ -> ());
+  with_repo_write_r (fun db repo_id ->
+      Db.with_tx_immediate db (fun db ->
+          Db.exec_params db
+            "UPDATE repos SET last_seen_at = last_seen_at WHERE repo_id = ?;"
+            [ Sqlite3.Data.INT (Int64.of_int repo_id) ]);
+      close_cached_db ();
       Ok ())
 
 let promote_quest_r ~slug ~landed_at ?release_tag ~event () =

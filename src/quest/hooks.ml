@@ -654,7 +654,8 @@ let path_within_root ~gate_root file_path =
 let quest_known_in_repo ~gate_root ~qdir quest =
   Sys.file_exists (Filename.concat qdir (quest ^ ".jsonl"))
   || Sys.file_exists (Filename.concat gate_root (Filename.concat Layout.quests_root quest))
-  || Store.fold_quest quest <> None
+  || (try Store.fold_quest quest <> None
+      with Verdict _ | Db.Error _ | Sqlite3.Error _ -> false)
 
 let append_quest_session ~qdir ~quest ~sid ~harness ~phase ?(readonly = false) ~ts () =
   match sanitize_session_id sid with
