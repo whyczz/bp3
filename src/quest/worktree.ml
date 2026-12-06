@@ -315,15 +315,15 @@ let kind_of_record r =
   | "(draft)" -> "draft"
   | _ -> "run"
 
-let record_of_sql (row : Sqlite3.Data.t array) =
+let record_of_sql ?(offset = 0) (row : Sqlite3.Data.t array) =
   {
-    r_run = Db.data_to_str row.(0);
-    r_quest = Option.value (Db.data_to_str_opt row.(1)) ~default:"";
-    r_node = Option.value (Db.data_to_str_opt row.(2)) ~default:"";
-    r_path = Db.data_to_str row.(3);
-    r_ref = Db.data_to_str row.(4);
-    r_detached = Db.data_to_int row.(5) <> 0;
-    r_created = Db.data_to_int row.(6);
+    r_run = Db.data_to_str row.(offset + 0);
+    r_quest = Option.value (Db.data_to_str_opt row.(offset + 1)) ~default:"";
+    r_node = Option.value (Db.data_to_str_opt row.(offset + 2)) ~default:"";
+    r_path = Db.data_to_str row.(offset + 3);
+    r_ref = Db.data_to_str row.(offset + 4);
+    r_detached = Db.data_to_int row.(offset + 5) <> 0;
+    r_created = Db.data_to_int row.(offset + 6);
   }
 
 let with_desks_read ~default f =
@@ -419,18 +419,7 @@ let load_all_records () : (string * string * record) list =
              FROM desks d JOIN repos r ON r.repo_id = d.repo_id \
              ORDER BY r.name ASC, d.run_id ASC;" []
           |> List.map (fun row ->
-               let rname = Db.data_to_str row.(0) in
-               let rroot = Db.data_to_str row.(1) in
-               let rec_val = {
-                 r_run = Db.data_to_str row.(2);
-                 r_quest = Option.value (Db.data_to_str_opt row.(3)) ~default:"";
-                 r_node = Option.value (Db.data_to_str_opt row.(4)) ~default:"";
-                 r_path = Db.data_to_str row.(5);
-                 r_ref = Db.data_to_str row.(6);
-                 r_detached = Db.data_to_int row.(7) <> 0;
-                 r_created = Db.data_to_int row.(8);
-               } in
-               (rname, rroot, rec_val)))
+               (Db.data_to_str row.(0), Db.data_to_str row.(1), record_of_sql ~offset:2 row)))
     with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> []
 
 (* Insert one desk row exclusively inside BEGIN IMMEDIATE (INSERT OR IGNORE).
@@ -493,12 +482,12 @@ let record_json r =
    ("ref", json_str r.r_ref); ("detached", `Bool r.r_detached);
    ("created_ts", `Int r.r_created)]
 
-let live_json r =
-  let base = record_json r in
-  if not (Sys.file_exists (abs_path r.r_path)) then
+let live_json_with ?(prefix = []) ~abs_fn ~inspect_target r =
+  let base = prefix @ record_json r in
+  if not (Sys.file_exists (abs_fn r.r_path)) then
     base @ [("missing", `Bool true); ("orphan", `Bool false)]
   else
-    match inspect_info r.r_path with
+    match inspect_info (inspect_target r.r_path) with
     | Ok i ->
         let base = List.filter (fun (k, _) -> k <> "ref" && k <> "detached") base in
         base @ [("ref", json_str i.iref); ("detached", `Bool i.idetached);
@@ -507,6 +496,8 @@ let live_json r =
                 ("orphan", `Bool false)]
     | Error _ ->
         base @ [("missing", `Bool true); ("orphan", `Bool false)]
+
+let live_json r = live_json_with ~abs_fn:abs_path ~inspect_target:Fun.id r
 
 let prepare_verdict r existing =
   let fields = [("ok", `Bool true)] @ record_json r in
@@ -1024,22 +1015,10 @@ let orphan_entry abs =
        | None -> None)
 
 let live_json_for ~repo_root ~repo_name r =
-  let abs = if Filename.is_relative r.r_path then Filename.concat repo_root r.r_path else r.r_path in
-  let base =
-    [ ("repo", json_str repo_name); ("repo_root", json_str repo_root) ]
-    @ record_json r in
-  if not (Sys.file_exists abs) then
-    base @ [("missing", `Bool true); ("orphan", `Bool false)]
-  else
-    match inspect_info abs with
-    | Ok i ->
-        let base = List.filter (fun (k, _) -> k <> "ref" && k <> "detached") base in
-        base @ [("ref", json_str i.iref); ("detached", `Bool i.idetached);
-                ("dirty", `Bool i.idirty); ("changed_count", `Int i.ichanged);
-                ("stale_s", `Int (stale_s r)); ("missing", `Bool false);
-                ("orphan", `Bool false)]
-    | Error _ ->
-        base @ [("missing", `Bool true); ("orphan", `Bool false)]
+  let resolve p = if Filename.is_relative p then Filename.concat repo_root p else p in
+  live_json_with
+    ~prefix:[ ("repo", json_str repo_name); ("repo_root", json_str repo_root) ]
+    ~abs_fn:resolve ~inspect_target:resolve r
 
 let do_list_all quest_filter =
   let rows =

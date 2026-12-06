@@ -955,7 +955,7 @@ let help_node_door = "bp3 q <quest> <node door> - verbs:\n\
   bp3 q <quest> d <node> --reason <why>                         delete an node\n\
   bp3 q <quest> dep <node> --depends-on <a,b> --reason <why>    redeclare an node's deps (mutable-but-logged)\n\
   bp3 q <quest> diagram [--format ascii|mermaid|json]          generated diagram from the live rollup (see diagram -h)\n\
-  bp3 q <quest> scratchpad add|resolve|read [...]              non-git structured JSONL scratchpad (see scratchpad -h)\n\
+  bp3 q <quest> scratchpad add|resolve|read [...]              SQLite-backed quest scratchpad (see scratchpad -h)\n\
 Long forms: create, read, update, delete. Example: bp3 q my-quest r node-1\n"
 
 let help_dep = "bp3 q <quest> dep <node> - redeclare an node's node deps (mvp.3):\n\
@@ -1206,7 +1206,7 @@ let help_worktree = "bp3 worktree - documented alias of bp3 harness desk, machin
   bp3 harness desk prepare <quest> <node> --run <run-id> [--commit <sha>] [--path <dir>]\n\
   bp3 harness desk prepare --draft <slug>\n\
   bp3 harness desk land --draft <slug> [--target <branch>]\n\
-  bp3 harness desk list [--quest <quest>]\n\
+  bp3 harness desk list [--quest <quest>] [--all]\n\
 Example: bp3 harness desk prepare my-quest node-1 --run R1\n"
 
 let help_warden = "bp3 warden - two-layer deterministic plug audit & full-session human log (read-only):\n\

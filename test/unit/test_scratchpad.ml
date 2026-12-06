@@ -127,7 +127,7 @@ let case_scratchpad_io_sqlite_lifecycle_and_slug_guard _ =
           Array.iter (fun n -> rm (Filename.concat p n)) (Sys.readdir p);
           Unix.rmdir p
         end else Unix.unlink p in
-    (try rm base with _ -> ()) in
+    (try rm base with Sys_error _ | Unix.Unix_error _ -> ()) in
   Fun.protect ~finally:cleanup (fun () ->
       init_temp_git_repo repo;
       (* Invalid slug rejected before touching disk *)
@@ -200,12 +200,13 @@ let case_scratchpad_io_sqlite_lifecycle_and_slug_guard _ =
 let law_sqlite_add_resolve_matches_pure_fold =
   let open QCheck2.Gen in
   let gen_kind = oneof_list [ Scratchpad.Fact; Gotcha; Handoff; Todo; Decision ] in
-  let gen_key = oneof_list [ None; Some "k1"; Some "k2" ] in
+  let gen_key = oneof_list [ None; None; Some "k1"; Some "k2" ] in
   let gen_op =
     oneof [
       map (fun (k, key, n) -> `Add (k, key, Printf.sprintf "body-%d" n))
         (triple gen_kind gen_key (int_range 1 50));
       map (fun key -> `ResolveKey key) (oneof_list [ "k1"; "k2" ]);
+      map (fun idx -> `ResolveIdIdx idx) (int_range 0 5);
     ] in
   let counter = ref 0 in
   let base = Filename.concat (Filename.get_temp_dir_name ())
@@ -221,34 +222,51 @@ let law_sqlite_add_resolve_matches_pure_fold =
             Array.iter (fun n -> rm (Filename.concat p n)) (Sys.readdir p);
             Unix.rmdir p
           end else Unix.unlink p in
-      try rm base with _ -> ());
+      try rm base with Sys_error _ | Unix.Unix_error _ -> ());
   QCheck2.Test.make ~count:25 ~name:"law_sqlite_add_resolve_matches_pure_fold"
     (list_size (int_range 1 10) gen_op)
     (fun ops ->
       incr counter;
       let quest = Printf.sprintf "q-qc-%d" !counter in
       Clock.with_fixed 1_796_200_000. (fun () ->
-          let pure_raw = ref [] in
-          List.iter (function
+          let step pure_raw = function
             | `Add (kind, key, body) ->
                 let e = Result.get_ok
                   (Scratchpad_io.add_in ~root:repo ~db_path ~quest ~node:"n1"
                      ~author:"qc" ~kind ~key ~body ~refs:[] ()) in
-                pure_raw := !pure_raw @ [ e ]
+                pure_raw @ [ e ]
             | `ResolveKey k ->
                 let pure_res =
-                  Scratchpad.resolve_target ~entries:!pure_raw ~key:(Some k) ~id:None
+                  Scratchpad.resolve_target ~entries:pure_raw ~key:(Some k) ~id:None
                     ~ts:(Gitx.now_ts ()) ~author:"qc" ~reason:(Some "ok") in
                 let db_res =
                   Scratchpad_io.resolve_in ~root:repo ~db_path ~quest ~key:(Some k) ~id:None
                     ~author:"qc" ~reason:(Some "ok") () in
                 (match pure_res, db_res with
-                 | Ok _, Ok e -> pure_raw := !pure_raw @ [ e ]
-                 | Error _, Error (`Not_found _) -> ()
-                 | _ -> assert false))
-            ops;
+                 | Ok _, Ok e -> pure_raw @ [ e ]
+                 | Error _, Error (`Not_found _) -> pure_raw
+                 | _ -> assert false)
+            | `ResolveIdIdx idx ->
+                let unkeyed =
+                  Scratchpad.fold pure_raw
+                  |> List.filter (fun (e : Scratchpad.entry) -> e.key = None) in
+                let tid =
+                  match List.nth_opt unkeyed idx with
+                  | Some e -> Option.value e.resolves_id ~default:e.id
+                  | None -> "sp-999" in
+                let pure_res =
+                  Scratchpad.resolve_target ~entries:pure_raw ~key:None ~id:(Some tid)
+                    ~ts:(Gitx.now_ts ()) ~author:"qc" ~reason:(Some "done") in
+                let db_res =
+                  Scratchpad_io.resolve_in ~root:repo ~db_path ~quest ~key:None ~id:(Some tid)
+                    ~author:"qc" ~reason:(Some "done") () in
+                (match pure_res, db_res with
+                 | Ok _, Ok e -> pure_raw @ [ e ]
+                 | Error _, Error (`Not_found _) -> pure_raw
+                 | _ -> assert false) in
+          let pure_raw = List.fold_left step [] ops in
           let db_folded = Result.get_ok (Scratchpad_io.read_folded_in ~root:repo ~db_path quest) in
-          let pure_folded = Scratchpad.fold !pure_raw in
+          let pure_folded = Scratchpad.fold pure_raw in
           db_folded = pure_folded))
 
 let law_fold_idempotent_unique_keys_and_jsonl_roundtrip =

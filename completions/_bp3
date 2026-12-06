@@ -158,7 +158,7 @@ _bp3_candidates() {
         list|ls) printf '%s\n' --format -h --help | _bp3_filter "$cur" ;;
         r|read) { _bp3_maps; printf '%s\n' --branch --format --fast -h --help; } | _bp3_filter "$cur" ;;
         diagram|check|wave) { _bp3_maps; printf '%s\n' --branch --format -h --help; } | _bp3_filter "$cur" ;;
-        start) { _bp3_maps; printf '%s\n' --branch -h --help; } | _bp3_filter "$cur" ;;
+        start) { _bp3_maps; printf '%s\n' --branch --reason -h --help; } | _bp3_filter "$cur" ;;
         unlock) { _bp3_maps; printf '%s\n' --quest --reason -h --help; } | _bp3_filter "$cur" ;;
         merged) { _bp3_maps; printf '%s\n' --quest --commit --reason -h --help; } | _bp3_filter "$cur" ;;
         wave-pass) { _bp3_maps; printf '%s\n' --wave --commit --reason -h --help; } | _bp3_filter "$cur" ;;

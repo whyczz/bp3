@@ -73,7 +73,25 @@ rc=0; out="$(cd "$fx" && ./scripts/red-first HEAD)" || rc=$?
 expect "refactor rc" 0 "$rc"
 expect "refactor line" "red-first: green (refactor)" "$out"
 
-# Case E: no leaked git worktrees
+# Case E: pure test-only commit (test(e2e): touching only test/) stays green on parent -> green (test-only), exit 0
+printf '#!/usr/bin/env bash\ngrep -q v3-refactored app.txt\n' > "$fx/test/e2e.sh"
+chmod +x "$fx/test/e2e.sh"
+git -C "$fx" add -A && git -C "$fx" commit -qm "test(e2e): add regression suite"
+rc=0; out="$(cd "$fx" && ./scripts/red-first HEAD)" || rc=$?
+expect "test-only rc" 0 "$rc"
+expect "test-only line" "red-first: green (test-only)" "$out"
+
+# Case F: test: subject that ALSO edits non-test file with a vacuous test MUST still fail red-first (exit 1)
+printf 'v4\n' > "$fx/app.txt"
+printf '#!/usr/bin/env bash\ntrue\n' > "$fx/test/e2e.sh"
+chmod +x "$fx/test/e2e.sh"
+git -C "$fx" add -A && git -C "$fx" commit -qm "test: sneaky non-test edit"
+rc=0; out="$(cd "$fx" && ./scripts/red-first HEAD)" || rc=$?
+expect "mixed test+src vacuous rc" 1 "$rc"
+echo "$out" | grep -q "^red-first: FAIL (changed tests passed on parent " || { echo "FAIL: mixed test+src line: $out" >&2; exit 1; }
+n=$((n + 1))
+
+# Case G: no leaked git worktrees
 wt_count="$(git -C "$fx" worktree list --porcelain | grep -c '^worktree ')"
 expect "no leaked worktrees" 1 "$wt_count"
 

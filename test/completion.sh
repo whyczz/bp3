@@ -126,6 +126,8 @@ out=$(_bp3_candidates map r "")
 has "$out" --fast; has "$out" --branch; has "$out" --format
 out=$(_bp3_candidates map check "")
 lacks "$out" --fast; has "$out" --branch; has "$out" --format
+out=$(_bp3_candidates map start "")
+has "$out" --branch; has "$out" --reason
 out=$(_bp3_candidates map unlock "")
 has "$out" --quest; has "$out" --reason
 out=$(_bp3_candidates map wave-pass "")
@@ -216,6 +218,8 @@ if command -v zsh >/dev/null 2>&1; then
   has "$out" --fast; has "$out" --branch; has "$out" --format
   out=$(zcand map check "")
   lacks "$out" --fast; has "$out" --branch; has "$out" --format
+  out=$(zcand map start "")
+  has "$out" --branch; has "$out" --reason
   out=$(zcand map unlock "")
   has "$out" --quest; has "$out" --reason
   out=$(zcand ticket "")

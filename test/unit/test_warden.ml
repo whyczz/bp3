@@ -362,14 +362,16 @@ let case_plug_11_context_bloat_harness_aware _ =
     (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"claude:s1" ~ctx:160_000 () ] () ])));
   assert_bool "pi 140k ok"
     (not (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"pi:p1" ~ctx:140_000 () ] () ]))));
-  (* turns > 30 fires regardless of token count *)
-  assert_bool "turns > 30 fires"
-    (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"agy:a1" ~ctx:50_000 ~turns:35 () ] () ])));
+  (* turns <= 45 with low tokens is ok; turns > 45 fires regardless of token count *)
+  assert_bool "turns 35 with low tokens ok"
+    (not (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"agy:a1" ~ctx:90_000 ~turns:35 () ] () ]))));
+  assert_bool "turns > 45 fires"
+    (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"agy:a1" ~ctx:50_000 ~turns:46 () ] () ])));
   (* deduplicated per (quest, jt_run): multi-cycle inline author session emits 1 peak finding *)
   let dup_traces = [
     mk_trace ~node:"n1" ~cycle:1 ~run:"agy:same" ~ctx:420_000 ~turns:10 ();
     mk_trace ~node:"n2" ~cycle:1 ~run:"agy:same" ~ctx:490_000 ~turns:8 ();
-    mk_trace ~node:"n2" ~cycle:1 ~role:"grade" ~run:"agy:g1" ~ctx:50_000 ~turns:34 ();
+    mk_trace ~node:"n2" ~cycle:1 ~role:"grade" ~run:"agy:g1" ~ctx:50_000 ~turns:48 ();
   ] in
   let fs_dup = List.filter (fun (f : Warden.finding) -> f.rule = "context_bloat")
       (Warden.run (mk_ev [ mk_quest ~traces:dup_traces () ])) in

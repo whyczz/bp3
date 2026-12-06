@@ -279,7 +279,7 @@
       ]
     }
   },
-  "status": "proposed",
+  "status": "landed",
   "lifecycle": "alpha",
   "overlap_files": [
     "AGENTS.md",

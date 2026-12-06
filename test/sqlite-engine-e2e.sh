@@ -342,6 +342,20 @@ err_re=$(bp_in "$fake_bp3" map start demo-map 2>&1) || rc=$?
 assert test "$rc" -ne 0
 assert jq -e '.ok == false and .error.code == "E_ILLEGAL_EDGE"' <<< "$err_re" >/dev/null
 
+# Terminal canceled map: start -> cancel keeps map.json "proposed" & refuses re-start (E_ILLEGAL_EDGE)
+mkdir -p "$fake_bp3/docs/maps/cancel-map"
+printf '{"version":1,"id":"cancel-map","title":"Cancel Demo","tldr":"t","context":"c","status":"proposed","lifecycle":"alpha","tracks":[{"id":"c","title":"C"}],"quests":[]}\n' \
+  > "$fake_bp3/docs/maps/cancel-map/map.json"
+out_cs=$(bp_in "$fake_bp3" map start cancel-map)
+assert jq -e '.ok == true and .map == "cancel-map" and .status == "active" and .event == "start"' <<< "$out_cs" >/dev/null
+out_cc=$(bp_in "$fake_bp3" map cancel cancel-map --reason "aborted in e2e")
+assert jq -e '.ok == true and .map == "cancel-map" and .status == "canceled" and .event == "cancel"' <<< "$out_cc" >/dev/null
+assert jq -e '.status == "proposed"' "$fake_bp3/docs/maps/cancel-map/map.json" >/dev/null
+rc=0
+err_cre=$(bp_in "$fake_bp3" map start cancel-map 2>&1) || rc=$?
+assert test "$rc" -ne 0
+assert jq -e '.ok == false and .error.code == "E_ILLEGAL_EDGE"' <<< "$err_cre" >/dev/null
+
 # ---------- 6. Zero hidden refs, zero legacy files, clean db check & VACUUM INTO backup ----------
 bp_in "$fake_app" harness desk release --quest app-q1 >/dev/null
 

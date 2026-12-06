@@ -626,7 +626,7 @@ let plug_full_gate_in_author ev =
                      summary = Printf.sprintf "author ran make check-full %dx in one cycle; use make check for inner loop" n }
             else None) qe.qe_traces) ev.ev_quests
 
-(* 11. context_bloat: harness-aware (>150k claude/pi, >400k agy) or turns > 30.
+(* 11. context_bloat: harness-aware (>150k claude/pi, >400k agy) or turns > 45.
        Deduplicated per (quest, jt_run) keeping peak context/turns so one
        multi-node inline author session emits one peak finding, not one per cycle. *)
 let plug_context_bloat ev =
@@ -635,7 +635,7 @@ let plug_context_bloat ev =
       List.iter (fun (tr : Tx.joined_trace) ->
           let is_agy = String.starts_with ~prefix:"agy:" tr.jt_run in
           let ctx_limit = if is_agy then 400_000 else 150_000 in
-          let turn_limit = 30 in
+          let turn_limit = 45 in
           let last_step = match List.rev tr.jt_events with
             | e :: _ -> e.te_step
             | [] -> tr.jt_turns in
@@ -654,9 +654,9 @@ let plug_context_bloat ev =
                     { rule = "context_bloat"; layer = Session; severity = Minor;
                       quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                       observed = Printf.sprintf "%d turns (%dk tok)" tr.jt_turns (tr.jt_context_end / 1000);
-                      threshold = "> 30 turns";
+                      threshold = Printf.sprintf "> %d turns" turn_limit;
                       evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
-                      summary = Printf.sprintf "%s session took %d turns (> 30)" tr.jt_role tr.jt_turns })
+                      summary = Printf.sprintf "%s session took %d turns (> %d)" tr.jt_role tr.jt_turns turn_limit })
             else None in
           match cand with
           | None -> ()

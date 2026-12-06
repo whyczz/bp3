@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # red-first — deterministic BASE_FAIL_HEAD_PASS proof (fast-agy-induct verify.1).
 # Runs a commit's changed test files against its parent's implementation in a
-# temporary detached git worktree and expects red (refactor: expects green).
+# temporary detached git worktree and expects red (refactor: and pure test-only
+# test: commits expect green).
 #
 # Usage: scripts/red-first [<sha>]
 #   default <sha> is HEAD.
 #   -h / --help prints this docstring, exit 0, reads no state.
 # Exit codes:
-#   0  red (<suite>) | green (refactor) | n/a (<why>)
+#   0  red (<suite>) | green (refactor) | green (test-only) | n/a (<why>)
 #   1  FAIL (<why>)
 #   2  usage error
 set -euo pipefail
@@ -49,17 +50,37 @@ fi
 
 subject="$(git -C "$root" show -s --format=%s "$full")"
 is_refactor=0
+is_test_subject=0
 case "$subject" in
   refactor:*|refactor\(*) is_refactor=1 ;;
+  test:*|test\(*) is_test_subject=1 ;;
 esac
 
 test_files=()
+non_test_files=0
 while IFS= read -r p; do
   [ -n "$p" ] || continue
   case "$p" in
     test/*|*_test.ml|test_*.ml|*/test_*.ml|*_test.sh) test_files+=("$p") ;;
+    *) non_test_files=$((non_test_files + 1)) ;;
   esac
 done < <(git -C "$root" diff --name-only --diff-filter=AM "$parent" "$full")
+
+# Also check deleted/renamed files so a test: commit deleting src/ is never treated as test-only
+if [ "$is_test_subject" -eq 1 ] && [ "$non_test_files" -eq 0 ]; then
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case "$p" in
+      test/*|*_test.ml|test_*.ml|*/test_*.ml|*_test.sh) ;;
+      *) non_test_files=$((non_test_files + 1)) ;;
+    esac
+  done < <(git -C "$root" diff --name-only "$parent" "$full")
+fi
+
+is_test_only=0
+if [ "$is_test_subject" -eq 1 ] && [ "$non_test_files" -eq 0 ] && [ "${#test_files[@]}" -gt 0 ]; then
+  is_test_only=1
+fi
 
 if [ "${#test_files[@]}" -eq 0 ]; then
   echo "red-first: n/a (no test files changed)"
@@ -151,6 +172,14 @@ if [ "$is_refactor" -eq 1 ]; then
     exit 0
   else
     echo "red-first: FAIL (refactor tests failed on parent $parent7: $failed_step)"
+    exit 1
+  fi
+elif [ "$is_test_only" -eq 1 ]; then
+  if [ -z "$failed_step" ]; then
+    echo "red-first: green (test-only)"
+    exit 0
+  else
+    echo "red-first: FAIL (test-only suite failed on parent $parent7: $failed_step)"
     exit 1
   fi
 else
