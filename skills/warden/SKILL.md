@@ -69,7 +69,8 @@ copy, owner as gate) and settle it first.
      - `grade_rule_ids` and cross-quest `feedback_rollup` telemetry
        aggregated from ledger `e grade --rule-ids` and `feedback.json`
        records against `context.json#chapters.grading`;
-     - status-only `quest.json` flips plus `log.json` / `feedback.json`
+     - status-immutable `quest.json` (`proposed` until `bp3 release`
+       stamps `status: landed` once) plus `log.json` / `feedback.json`
        post-land commits are filtered without masking post-land node
        rewrites in `quest.json`.
    - `bp3 warden` reports intentional `--kind human-gate` approvals in
@@ -147,6 +148,10 @@ copy, owner as gate) and settle it first.
        GitHub Release (or local tag), and auto-release clean quest
        desks and merged `quest/<slug>` branches
        (`bp3 harness desk prune [--dry-run]` sweeps any leftovers).
+     - **Backup SQLite state at landing (when configured):** check
+       `bp3 db config get backup_dir`; when `backup_dir` is set, run
+       `bp3 db backup` to capture an integrity-checked snapshot of
+       `bp3.sqlite`.
 
 ## Rules
 
@@ -156,7 +161,7 @@ copy, owner as gate) and settle it first.
 - **Deterministic findings only:** every finding traces back to
   `bp3 warden` output or a cited git/ledger/transcript artifact —
   never fabricated prose complaints.
-- **Read-only on bp3 state:** never hand-edit `ledger.jsonl`
-  or `metrics.jsonl`, and take no `bp3 q` state moves.
+- **Read-only on bp3 state:** never hand-edit `bp3.sqlite`
+  directly, and take no `bp3 q` state moves.
 - **Keep `feedback.json` concise:** structured counts, exact `rule_id`s
   and refs, readable in one sitting.

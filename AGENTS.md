@@ -8,13 +8,14 @@ quest is the DAG of nodes it plans).
 
 ## The one rule
 
-Never hand-edit generated quest state. `ledger.jsonl` in a
-quest or node storage branch, and `metrics.jsonl` in a node
-folder, are written only through `bp3 q`. Never parse them by
-hand to decide anything either:
-run `bp3 q r <quest>` (rollup) or `bp3 q <quest> n <node> r`
-(single node, with ledger-projected `revisions[]` and `grades[]`)
-and read its JSON verdict.
+Never hand-edit generated quest state. Live quest/node state,
+`ledger_events`, `metrics`, and `kv_config` live in the
+machine-local SQLite WAL store (`~/.local/share/bp3/bp3.sqlite`,
+overridable via `BP3_DB`) and are written only through `bp3 q`
+and `bp3 db`. Never parse or edit `bp3.sqlite` by hand to decide
+anything either: run `bp3 q r <quest>` (rollup) or
+`bp3 q <quest> n <node> r` (single node, with ledger-projected
+`revisions[]` and `grades[]`) and read its JSON verdict.
 
 ## Repo Book (`context.json`)
 
@@ -36,29 +37,27 @@ backpack.json            authored: repo manifest (version, repo, lifecycle, life
 context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, craft, claims }; checked by make lint)
 docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
-  quest.json            authored: Quest Book (version 1; status, date, bump, chapters: { nodes, shape, scope, contract, design, decisions, red_chair }; optional depth-2 node.chapters: { contract, design, decisions })
-  log.json              authored: living run log
-  feedback.json         authored: post-quest human feedback, Warden audit, proposals, disposition
-  fsm.yaml               authored: the plan (from plans/ at init)
-  ledger.jsonl           GENERATED: every move, append-only (sole stored state truth; projects revisions[] and grades[])
-  runs/<id>/             tape.log (verbatim), notes.md (lessons)
+  quest.json             authored: Quest Book (version 1; status-immutable `proposed` during execution until `bp3 release` stamps `landed`; date, bump, chapters: { nodes, shape, scope, contract, design, decisions, red_chair }; optional depth-2 node.chapters: { contract, design, decisions })
+  log.json               authored: living run log
+  feedback.json          authored: post-quest human feedback, Warden audit, proposals, disposition
+~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v2; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets
 plans/<type>.yaml        goal_type plans (default: up to ten review rounds)
 src/quest/main.ml        the state engine + shared Chapter pipeline (OCaml, yojson + unix)
 src/map/                 multi-quest Map engine (bp3_map: pure Quest_map + read-only Quest_map_io)
 src/warden/              two-layer deterministic Warden engine + Warden Chapters (bp3_warden)
-src/db/                  machine-local SQLite WAL store (bp3_db)
+src/db/                  machine-local SQLite WAL store, VACUUM INTO backups, integrity check, kv_config (bp3_db)
 src/repo/                machine-local git repo registry (bp3_repo)
 src/ticket/              cross-repo ticket queue (bp3_ticket)
 docs/maps/<slug>/        authored multi-quest map specs (map.json, version 1)
 docs/dossiers/           research records; they inform, never decide
-nodes/ inside each quest folder: one record per node, plus
-  metrics.jsonl          GENERATED: grade and author cost samples (bp3 q <quest> metrics)
 ```
 
-Status is a field in `quest.json`
-(`proposed | active | landed | canceled`), never a folder.
-A quest's path must survive its whole life: node records and
-other repos point at it.
+`quest.json` stays status-immutable (`proposed`) during execution
+while live `active` / `canceled` lifecycle lives in `bp3.sqlite`
+(`bp3 q c` activates, `bp3 q d <quest> --reason "..."` sets
+`quests.status = 'canceled'` without dirtying git) until
+`bp3 release` stamps `"status": "landed"` once. Status is never a
+folder; a quest's path survives its whole life.
 
 ## Commands
 
@@ -87,7 +86,11 @@ other repos point at it.
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land
 ./bin/bp3 harness desk prepare --map <slug> [--base <ref>]                          # isolated map/<slug> integration desk
 ./bin/bp3 harness desk prepare --quest <quest> [--base <ref>]                       # isolated quest/<quest> desk (optionally branched off map/<slug>)
+./bin/bp3 q d <quest> --reason "..."   # abort quest: sets SQLite quests.status='canceled' + ledger deleted without dirtying git
 ./bin/bp3 db info [--format json|table]                                             # machine-local SQLite control plane status
+./bin/bp3 db check [--format json|table]                                            # integrity_check, foreign_key_check, cloud-sync warning, read-only sandbox_hint
+./bin/bp3 db backup [--to <dir>] [--keep N]                                         # VACUUM INTO local APFS temp -> integrity_check -> snapshot + daily pruning
+./bin/bp3 db config [get <k> | set <k> <v> | unset <k>] [--format json|table]       # whitelisted kv_config (backup_dir, backup_keep, setup_slow_s, depth_cap)
 ./bin/bp3 repo add|list|remove [...]                                                # local repo registry (auto-registered on bp3 init)
 ./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss [...]                     # cross-repo ticket queue
 dune build src/quest/main.exe          # (make check does this)
@@ -111,10 +114,10 @@ to the exact commit reviewed.
   involved"; was 3 since 2026-11-19): a `needs_fix` below the cap
   returns the node to todo for another round; one at the cap
   escalates to the human.
-- Ledger is truth (`ledger.jsonl` is the sole stored state file on
-  `bp3/*` refs; `revisions[]` and `grades[]` are projected read-only).
-  Refused moves are ledgered too. Only clean commits move — dirty
-  worktrees are never state.
+- Ledger is truth (`ledger_events` in `bp3.sqlite` is the sole stored
+  state truth; `revisions[]` and `grades[]` are projected read-only;
+  zero hidden `refs/heads/bp3/*` branches are created). Only clean
+  commits move — dirty worktrees are never state.
 - Tape is evidence, never parsed into facts. Ledger lines are
   emitted deliberately at the moment a fact happens.
 - Integration branch is `master`. Keep `master` clean: multi-turn

@@ -7,7 +7,7 @@
       "terms": [
         {
           "name": "quest",
-          "definition": "A DAG of nodes planned under docs/quests/<slug>/quest.json and tracked on refs/heads/bp3/quest/<slug>.",
+          "definition": "A DAG of nodes planned in status-immutable docs/quests/<slug>/quest.json and tracked in bp3.sqlite (quests, nodes, ledger_events) until bp3 release stamps status: landed.",
           "code_ref": "src/quest/store.ml",
           "aliases": [
             "graph",
@@ -16,7 +16,7 @@
         },
         {
           "name": "node",
-          "definition": "A bounded unit of work inside a quest with a kind (code, direct, research, explore, human-gate, human-actor) and its own ledger branch.",
+          "definition": "A bounded unit of work inside a quest with a kind (code, direct, research, explore, human-gate, human-actor) whose state and append-only events live in bp3.sqlite.",
           "code_ref": "src/quest/store.ml",
           "aliases": [
             "exp",
@@ -33,7 +33,7 @@
         },
         {
           "name": "ledger",
-          "definition": "Append-only ledger.jsonl on bp3 storage branches; the sole source of truth from which node state, revisions[], and grades[] are projected.",
+          "definition": "Append-only ledger_events rows in bp3.sqlite (schema v2, BEGIN IMMEDIATE + seq CAS); the sole source of truth from which node state, revisions[], and grades[] are projected.",
           "code_ref": "src/quest/store.ml",
           "aliases": []
         },
@@ -116,7 +116,7 @@
       "invariants": [
         {
           "id": "ledger-is-truth",
-          "rule": "Never hand-edit ledger.jsonl or metrics.jsonl; all quest state moves exclusively through bp3 q.",
+          "rule": "Never hand-edit bp3.sqlite; all quest, node, ledger, and metrics state moves exclusively through bp3 q and bp3 db.",
           "enforced_by": "src/quest/store.ml"
         },
         {

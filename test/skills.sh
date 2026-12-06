@@ -308,11 +308,11 @@ done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
   assert grep -q 'Measure with `./bin/bp3 q <quest> metrics r`' "$ub"
-  assert grep -q '`metrics.jsonl` on each node.s state branch' "$ub"
+  assert grep -q 'in `bp3.sqlite` `metrics`, GENERATED' "$ub"
   assert grep -q 'a finding to report, not a failed step' "$ub"
 done
-assert grep -q '^  metrics.jsonl          GENERATED' "$repo/CLAUDE.md"
-assert grep -q 'and `metrics.jsonl` in a node' "$repo/CLAUDE.md"
+assert grep -q 'bp3\.sqlite' "$repo/CLAUDE.md"
+assert grep -q 'Never parse or edit `bp3.sqlite` by hand' "$repo/CLAUDE.md"
 assert grep -q '^\./bin/bp3 q <quest> metrics scrape|r' "$repo/CLAUDE.md"
 
 # metric-followups skills.1: the skills describe the engine that exists.
@@ -953,5 +953,25 @@ assert grep -qF -- '--release-desk' "$repo/AGENTS.md"
 assert grep -qF 'prompt_stub' "$repo/AGENTS.md"
 assert test -f "$repo/docs/icebox/2026-12-04-parallel-coder-subworkers.json"
 assert jq -e '.version == 1 and .status == "frozen" and .promoted == null' "$repo/docs/icebox/2026-12-04-parallel-coder-subworkers.json" >/dev/null
+
+# sqlite-quest-store skills.1: bp3.sqlite quest/node/metrics truth, status-immutable
+# quest.json, bp3 db check|backup|config, and bp3 db backup at landing in warden.
+for dir in "${core_dirs[@]}"; do
+  qf="$dir/quest/SKILL.md" wd="$dir/warden/SKILL.md"
+  assert grep -qF 'bp3.sqlite' "$qf"
+  assert grep -qF 'status-immutable' "$qf"
+  assert grep -qF 'bp3 db backup' "$wd"
+  assert grep -qF 'bp3.sqlite' "$wd"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'bp3.sqlite' "$ub"
+  assert grep -qF 'bp3 db check' "$ub"
+  assert grep -qF 'bp3 db backup' "$ub"
+  assert grep -qF 'bp3 db config' "$ub"
+done
+assert grep -qF 'bp3 db backup' "$repo/AGENTS.md"
+assert grep -qF 'bp3 db backup' "$repo/completions/_bp3"
+assert grep -qF 'bp3.sqlite' "$repo/context.json"
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"

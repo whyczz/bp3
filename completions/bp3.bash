@@ -168,11 +168,17 @@ _bp3_candidates() {
       printf '%s\n' latest --around --window --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'release' ]; then
       { _bp3_quests; printf '%s\n' --map --partial --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-install --dry-run --publish-only --format -h --help; } | _bp3_filter "$cur"
-    # SQLite control-plane doors: bp3 db, bp3 repo, bp3 ticket
+    # SQLite control-plane doors: bp3 db (info, check, bp3 db backup, config), bp3 repo, bp3 ticket
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'db' ]; then
-      printf '%s\n' info -h --help | _bp3_filter "$cur"
-    elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'db' ] && [ "${a[1]}" = 'info' ]; then
+      printf '%s\n' info check backup config -h --help | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'db' ] && { [ "${a[1]}" = 'info' ] || [ "${a[1]}" = 'check' ]; }; then
       printf '%s\n' --format -h --help | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'db' ] && [ "${a[1]}" = 'backup' ]; then
+      printf '%s\n' --to --keep --format -h --help | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'db' ] && [ "${a[1]}" = 'config' ]; then
+      printf '%s\n' get set unset --format -h --help | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -eq 3 ] && [ "${a[0]}" = 'db' ] && [ "${a[1]}" = 'config' ] && { [ "${a[2]}" = 'get' ] || [ "${a[2]}" = 'set' ] || [ "${a[2]}" = 'unset' ]; }; then
+      printf '%s\n' backup_dir backup_keep setup_slow_s depth_cap | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'repo' ]; then
       printf '%s\n' add list remove -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'repo' ] && [ "${a[1]}" = 'add' ]; then

@@ -26,10 +26,10 @@ General coding in this repo does not need this skill.
 1. Read state first: `./bin/bp3 q r <quest>` (the slim rollup),
    `./bin/bp3 q r` (every quest), `./bin/bp3 q <quest> n <node> r`
    (one node, including chronological `revisions[]` and `grades[]`
-   projected read-only from `ledger.jsonl`), and
+   projected read-only from `bp3.sqlite` `ledger_events`), and
    `./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]`
    (deterministic Chapter pipeline over `quest.json#chapters.<id>` +
-   Repo Book `context.json`). Never read `ledger.jsonl` by hand to
+   Repo Book `context.json`). Never query or edit `bp3.sqlite` by hand to
    decide anything.
 2. Start a quest with `./bin/bp3 q c <quest> --type <goal_type>`,
    then each node with
@@ -40,7 +40,7 @@ General coding in this repo does not need this skill.
    `./bin/bp3 q c [<quest>] --file docs/quests/<quest>/quest.json [--prepare-desk [--base <ref>]]`
    (`--prepare-desk` also prepares the central quest desk under `/tmp/bp3-desks/` — override via `BP3_DESKS_DIR` — and returns `{desk, ready[]}`; requires `chapters.nodes[]` with optional depth-2 `node.chapters: { contract, design, decisions }` — flat DAG, nested `node.chapters.nodes` is forbidden; pre-validates the full DAG and stage-gated `blast_radius` under
    explicit `quest > map > repo` lifecycle resolution — refusing
-   `E_INVALID_SPEC` or `E_LIFECYCLE_MISSING` with zero partial refs;
+   `E_INVALID_SPEC` or `E_LIFECYCLE_MISSING` with zero partial rows;
    `alpha` skips `blast_radius`, `beta` requires `surfaces` +
    `backwards_compat`, `prod` requires `+ rollback`; when `quest.json` is
    committed, `bp3 q ... brief [--role correctness|craft|red-chair] [--out <path>]` renders structured acceptance,
@@ -53,9 +53,13 @@ General coding in this repo does not need this skill.
    `bp3 config` `.repo_config.grade.roles`) configures parallel specialist
    grader roles (`correctness`, `craft`, `red-chair`) per lane, collapsing
    verdicts into one `e grade --rule-ids` edge (`chapters.grading`,
-   `chapters.craft`, `red-chair.*`). State is
-   written to bp3's state branches (`bp3/quest/<quest>`,
-   `bp3/node/<quest>/<node>`), never to the working tree; `quest.json`,
+   `chapters.craft`, `red-chair.*`). Live quest/node state is
+   written transactionally to `~/.local/share/bp3/bp3.sqlite` (`BP3_DB`
+   override) with zero hidden `refs/heads/bp3/*` branches and never dirties
+   the working tree; `quest.json` stays status-immutable (`proposed`) during
+   execution until `bp3 release` stamps `status: landed` once, and
+   `./bin/bp3 q d <quest> --reason "..."` aborts a quest by setting SQLite
+   `quests.status = 'canceled'` without dirtying git. `quest.json`,
    `log.json`, and `feedback.json` are authored. `goal_type` is the plan in
    `plans/` (default: up to ten review rounds). Who executes (the
    engine) is not a `bp3 q` flag.
@@ -121,8 +125,8 @@ General coding in this repo does not need this skill.
    quest folders included, and binds only a commit that exists
    (`E_COMMIT_MISMATCH`).
 6. Recover from the ledger, not from memory: after a dead
-   session, `bp3 q r <quest>` rebuilds state from
-   `ledger.jsonl`. Transcripts and tapes are evidence, never
+   session, `bp3 q r <quest>` rebuilds state from `bp3.sqlite`
+   `ledger_events`. Transcripts and tapes are evidence, never
    state, and tape is never parsed into facts.
 7. Verify with `make check` while working and with
    `make check-full` before handoff, grade or land (the
@@ -131,13 +135,13 @@ General coding in this repo does not need this skill.
    and author cycle cost (wall, tool calls, tokens), each
    cycle's time in todo and handed_off, and node and quest
    roll-ups. `./bin/bp3 q <quest> metrics scrape` collects from
-   Claude Code transcripts and is safe to re-run; it exits 1
+   Claude Code, pi, and agy transcripts and is safe to re-run; it exits 1
    when a number could not be checked and was not written (a
    grade transcript that disagrees with the harness report, or
    an author window holding a usage-less line), which is
    a finding to report, not a failed step. Its samples
-   live in `metrics.jsonl` on each node's state branch,
-   GENERATED like `ledger.jsonl`: never hand-edit it.
+   live in `bp3.sqlite` `metrics`, GENERATED like `ledger_events`:
+   never hand-edit it.
 9. Promote and release only on explicit owner go (`BP3_DECIDER=human`):
    - Quest promotion: `BP3_DECIDER=human ./bin/bp3 release <quest>`
      (preview anytime with `--dry-run`, override level with
@@ -179,6 +183,9 @@ General coding in this repo does not need this skill.
      `RELEASING.md`.
 10. Cross-repo SQLite control plane (`~/.local/share/bp3/bp3.sqlite`, `BP3_DB` override):
     - `./bin/bp3 db info [--format json|table]` — DB path, WAL status, and counts.
+    - `./bin/bp3 db check [--format json|table]` — `PRAGMA integrity_check`, `foreign_key_check`, cloud-sync warning, and read-only `sandbox_hint`.
+    - `./bin/bp3 db backup [--to <dir>] [--keep N]` — `VACUUM INTO` local APFS temp -> `integrity_check` -> atomic snapshot copy + daily pruning.
+    - `./bin/bp3 db config [get <k> | set <k> <v> | unset <k>] [--format json|table]` — whitelisted `kv_config` (`backup_dir`, `backup_keep`, `setup_slow_s`, `depth_cap`).
     - `./bin/bp3 repo add [<path>] [--name <slug>] | list | remove <name>` —
       local repo registry (`bp3 init` / `bp3 skills install` / `bp3 init-repo` auto-register).
     - `./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss` — cross-repo
@@ -204,11 +211,12 @@ General coding in this repo does not need this skill.
 
 ## Rules
 
-- Never hand-edit `ledger.jsonl` or `metrics.jsonl`. If a move was
+- Never hand-edit `bp3.sqlite` (`quests`, `nodes`, `ledger_events`, `metrics`). If a move was
   not taken through `bp3 q`, it did not happen.
-- Status is a field in `quest.json`
-  (`proposed | active | landed | canceled`), never a folder.
-  Quest paths never move; links and node records point at them.
+- `quest.json` stays status-immutable (`proposed`) during execution; live
+  `active` / `canceled` lifecycle lives in `bp3.sqlite` until `bp3 release`
+  stamps `"status": "landed"` once. Status is never a folder; quest paths
+  never move.
 - A reviewer who refactors produces a new commit; it needs its
   own handoff and a fresh grade.
 - Teach before building on a new quest or design: concept,
