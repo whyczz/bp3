@@ -26,16 +26,14 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    with automatic stale-worktree recovery after reboot).
    One session per quest: this session runs this quest and no other (if
    chaining right after a long `/red-ink`, `/compact` or open a fresh session
-   first to avoid `context_bloat`), and `log.json` carries
-   new findings, lessons, and what a compaction would lose. Run
+   first to avoid `context_bloat`). Run
    `bp3 q check <quest>` up front when the quest uses `quest.json` chapters
    to verify zero blocking chapter gaps. For live invariants, gotchas, or
    worker handoffs that should survive compaction without dirtying git,
    write `bp3 q <quest> scratchpad add ...` (close via `scratchpad resolve`)
    and reload right after compaction with
    `bp3 q <quest> scratchpad read --active --format md`; it lives in
-   `<git-common-dir>/bp3/scratchpad/<quest>.jsonl` (e.g.
-   `.git/bp3/scratchpad/<quest>.jsonl`, never committed) and never enters
+   `bp3.sqlite` (`scratchpad_entries`, never committed) and never enters
    cold-grader briefs (`bp3 q <quest> n <node> brief`; see
    `bp3 q <quest> scratchpad --help`).
 2. On every read, in this order:

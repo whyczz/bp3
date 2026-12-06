@@ -121,11 +121,15 @@ out=$(_bp3_candidates "")
 has "$out" map; has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
 lacks "$out" n; lacks "$out" e
 out=$(_bp3_candidates map "")
-for v in list ls r read diagram check wave; do has "$out" "$v"; done
+for v in list ls r read diagram check wave start unlock merged wave-pass cancel; do has "$out" "$v"; done
 out=$(_bp3_candidates map r "")
 has "$out" --fast; has "$out" --branch; has "$out" --format
 out=$(_bp3_candidates map check "")
 lacks "$out" --fast; has "$out" --branch; has "$out" --format
+out=$(_bp3_candidates map unlock "")
+has "$out" --quest; has "$out" --reason
+out=$(_bp3_candidates map wave-pass "")
+has "$out" --wave; has "$out" --commit; has "$out" --reason
 out=$(_bp3_candidates db "")
 has "$out" info
 out=$(_bp3_candidates repo "")
@@ -135,13 +139,17 @@ for v in add list read claim unclaim "done" dismiss; do has "$out" "$v"; done
 out=$(_bp3_candidates warden "")
 has "$out" toy-drive; has "$out" --no-sessions; has "$out" --all; has "$out" --last
 out=$(_bp3_candidates release "")
-has "$out" toy-drive; has "$out" --map; has "$out" --partial; has "$out" --commit; has "$out" --bump; has "$out" --ff-only; has "$out" --no-gh; has "$out" --no-install; has "$out" --dry-run; has "$out" --publish-only
+has "$out" toy-drive; has "$out" --map; lacks "$out" --partial; has "$out" --commit; has "$out" --bump; has "$out" --ff-only; has "$out" --no-gh; has "$out" --no-install; has "$out" --dry-run; has "$out" --publish-only
 out=$(_bp3_candidates config "")
 has "$out" --source; has "$out" --format
 out=$(_bp3_candidates harness "")
 has "$out" desk; has "$out" d; lacks "$out" supervisor; lacks "$out" find-tape
 out=$(_bp3_candidates harness desk "")
 for v in derive create inspect remove prepare check exit release land list prune; do has "$out" "$v"; done
+out=$(_bp3_candidates harness desk list "")
+has "$out" --quest; has "$out" --all
+out=$(_bp3_candidates harness desk list "--")
+has "$out" --quest; has "$out" --all
 out=$(_bp3_candidates harness d "")
 has "$out" prepare; has "$out" release; has "$out" land; has "$out" prune
 out=$(_bp3_candidates worktree "")
@@ -203,19 +211,25 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand init-repo --lifecycle "")
   for lc in alpha beta prod; do has "$out" "$lc"; done
   out=$(zcand map "")
-  for v in list ls r read diagram check wave; do has "$out" "$v"; done
+  for v in list ls r read diagram check wave start unlock merged wave-pass cancel; do has "$out" "$v"; done
   out=$(zcand map r "")
   has "$out" --fast; has "$out" --branch; has "$out" --format
   out=$(zcand map check "")
   lacks "$out" --fast; has "$out" --branch; has "$out" --format
+  out=$(zcand map unlock "")
+  has "$out" --quest; has "$out" --reason
   out=$(zcand ticket "")
   for v in add list read claim unclaim "done" dismiss; do has "$out" "$v"; done
   out=$(zcand harness desk "")
   has "$out" land
+  out=$(zcand harness desk list "")
+  has "$out" --quest; has "$out" --all
+  out=$(zcand harness desk list "--")
+  has "$out" --quest; has "$out" --all
   out=$(zcand worktree "")
   has "$out" land
   out=$(zcand release "")
-  has "$out" --map; has "$out" --partial; has "$out" --ff-only
+  has "$out" --map; lacks "$out" --partial; has "$out" --ff-only
   out=$(zcand warden "")
   has "$out" human-log; has "$out" query; has "$out" --session
   out=$(zcand warden human-log "")

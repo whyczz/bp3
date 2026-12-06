@@ -70,7 +70,7 @@ copy, owner as gate) and settle it first.
        aggregated from ledger `e grade --rule-ids` and `feedback.json`
        records against `context.json#chapters.grading`;
      - status-immutable `quest.json` (`proposed` until `bp3 release`
-       stamps `status: landed` once) plus `log.json` / `feedback.json`
+       stamps `status: landed` once) plus `feedback.json` / `demo/`
        post-land commits are filtered without masking post-land node
        rewrites in `quest.json`.
    - `bp3 warden` reports intentional `--kind human-gate` approvals in
@@ -99,7 +99,7 @@ copy, owner as gate) and settle it first.
    - Inspect each cited `evidence_ref` and group findings by root
      cause.
 3. **Write standalone `docs/quests/<quest>/feedback.json` (when auditing `<quest>`):**
-   - Keep `quest.json` as the plan of record and `log.json` as the build log;
+   - Keep `quest.json` as the plan of record (live state lives in `bp3.sqlite`);
      write post-quest review state only to
      `feedback.json` (its presence marks `<quest>` reviewed for bare
      `bp3 warden` and feeds cross-quest `feedback_rollup`).

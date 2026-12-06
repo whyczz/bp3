@@ -33,13 +33,13 @@
         },
         {
           "name": "ledger",
-          "definition": "Append-only ledger_events rows in bp3.sqlite (schema v2, BEGIN IMMEDIATE + seq CAS); the sole source of truth from which node state, revisions[], and grades[] are projected.",
+          "definition": "Append-only ledger_events rows in bp3.sqlite (schema v3, BEGIN IMMEDIATE + seq CAS); the sole source of truth from which node state, revisions[], and grades[] are projected.",
           "code_ref": "src/quest/store.ml",
           "aliases": []
         },
         {
           "name": "desk",
-          "definition": "Isolated git worktree managed under /tmp/bp3-desks/ (override via BP3_DESKS_DIR) for quests, drafts, maps, or detached read-only grade runs.",
+          "definition": "Isolated git worktree managed under /tmp/bp3-desks/ (override via BP3_DESKS_DIR) with metadata stored in bp3.sqlite desks table (supporting cross-repo desk list --all) for quests, drafts, maps, or detached read-only grade runs.",
           "code_ref": "src/quest/worktree.ml",
           "aliases": [
             "worktree"
@@ -47,7 +47,7 @@
         },
         {
           "name": "map",
-          "definition": "Multi-quest DAG spec at docs/maps/<slug>/map.json grouping quests into tracks, parallel waves, and flat owns globs.",
+          "definition": "Multi-quest DAG blueprint at status-immutable docs/maps/<slug>/map.json grouping quests into tracks, parallel waves, and flat owns globs, with active wave/merge/unlock FSM tracked in bp3.sqlite (maps, map_events) until bp3 release --map stamps landed once.",
           "code_ref": "src/map/quest_map.ml",
           "aliases": []
         },
@@ -59,7 +59,7 @@
         },
         {
           "name": "scratchpad",
-          "definition": "Quest-scoped non-git append-only JSONL working memory under <git-common-dir>/bp3/scratchpad/<quest>.jsonl, isolated from cold-grader briefs.",
+          "definition": "Quest-scoped append-only working memory stored in bp3.sqlite scratchpad_entries (never committed, zero lockfiles), isolated from cold-grader briefs.",
           "code_ref": "src/quest/scratchpad.ml",
           "aliases": []
         },

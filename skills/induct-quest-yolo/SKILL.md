@@ -24,8 +24,9 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
   (never `BP3_DECIDER=human`, and never pass `human-approved-llm-yolo`
   to `human-actor`, `bp3 release`, `resume`, or `delete`, which strictly require
   `BP3_DECIDER=human`). Justify every `human-approved-llm-yolo`
-  decision — options considered, rationale, and reversibility — in
-  `log.json` and in the final Check-in report (also surfaced in
+  decision — options considered, rationale, and reversibility — in the
+  quest scratchpad (`bp3 q <quest> scratchpad add --kind decision ...`)
+  and in the final Check-in report (also surfaced in
   `bp3 q r <quest>` under `yolo_approvals`).
 - **`human-actor` nodes (ALWAYS park in `todo`)**: `bp3 q` refuses
   `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`. Never attempt to
@@ -40,7 +41,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 
   | Situation | induct-quest | here |
   |---|---|---|
-  | `human-gate` node ready | stop for `BP3_DECIDER=human` `approve` (surfaced in Warden `planned_gates`, `0` `human_steer`) | decide and cast `BP3_DECIDER=human-approved-llm-yolo` `approve`; justify options, rationale, and reversibility in `log.json` + report |
+  | `human-gate` node ready | stop for `BP3_DECIDER=human` `approve` (surfaced in Warden `planned_gates`, `0` `human_steer`) | decide and cast `BP3_DECIDER=human-approved-llm-yolo` `approve`; justify options, rationale, and reversibility in scratchpad + report |
   | `human-actor` node ready | stop for `BP3_DECIDER=human` `approve` (never `e block`; `planned_gates`, `0` `human_steer`) | ALWAYS park in `todo` for human (never `human-approved-llm-yolo`, never `e block`); report the owed action |
   | node `blocked` (the cycle cap, or an unplanned `e block`) | stop, report the owed decision | park; it stays in the inbox |
   | constraints-class `needs_fix` | stop, pitch to the owner (`/teach`) | park, with the pitch written in the report |
@@ -60,8 +61,8 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
   gotchas, or handoffs with `bp3 q <quest> scratchpad add ...` (close
   via `scratchpad resolve`) and reload right after compaction with
   `bp3 q <quest> scratchpad read --active --format md` (see
-  `bp3 q <quest> scratchpad --help`). Stored at
-  `<git-common-dir>/bp3/scratchpad/<quest>.jsonl` (never committed),
+  `bp3 q <quest> scratchpad --help`). Stored in `bp3.sqlite`
+  (`scratchpad_entries`, never committed),
   it never enters cold-grader briefs (`bp3 q <quest> n <node> brief`).
 
 ## Check-in report
@@ -75,7 +76,7 @@ output and `bp3 harness desk list`, never from memory:
   with its reason and the owner action or decision it waits on;
 - `human-approved-llm-yolo` decisions (from `.yolo_approvals`), each
   with options considered, rationale, and reversibility (also logged in
-  `log.json`);
+  scratchpad);
 - what this run decided that was not the owner's, one line each;
 - the metrics readout: `author.wall_s` and `author.active_s` per
   cycle, grade wall and `grade.tool_s` (from `metrics r`), and

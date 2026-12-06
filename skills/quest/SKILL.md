@@ -202,7 +202,7 @@ bp3 q check <quest> [--chapter <id>] [--format json|table]
 bp3 q c [<quest>] --file docs/quests/<quest>/quest.json
 ```
 
-`bp3 q check` runs the shared Chapter pipeline over `quest.json#chapters.<id>` and Repo Book `context.json` (`chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), checking lifecycle-required chapter slots, cited `>90d` claim staleness, avoided aliases, skill-node isolation (step 6.6), and unresolved critical/major `chapters.red_chair` findings. `bp3 q c --file` validates the entire spec up front (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`, zero partial rows on error) — resolving effective lifecycle by `quest > map > repo` with zero silent defaults (skipping `blast_radius` in `alpha`, requiring `surfaces` + `backwards_compat` in `beta`, and `+ rollback` in `prod`) — and creates the quest and every node atomically in `bp3.sqlite` while leaving `quest.json` untouched (`status: "proposed"`). When `quest.json` is committed, `Brief.render` renders cold-grader acceptance, `Lifecycle:`, `Blast radius:` (for `beta`/`prod`), `node.chapters.{contract, design, decisions}`, `chapters.decisions[]`, and `context.json#chapters.grading` (or `chapters.craft`) directly from the bound commit, and `handoff` protects `quest.json` under `E_PROTECTED_FILE` (`Research`/`Explore` may edit only non-self `todo` node entries inside `chapters.nodes[]`; any DAG structural change requires `bp3 q <q> c <node>`). Live execution history (`revisions[]`, `grades[]`) lives solely in append-only `ledger_events` in `bp3.sqlite` and is projected read-only by `bp3 q <quest> n <node> r`. Keep the living run log in `log.json` and post-quest review in `feedback.json`.
+`bp3 q check` runs the shared Chapter pipeline over `quest.json#chapters.<id>` and Repo Book `context.json` (`chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), checking lifecycle-required chapter slots, cited `>90d` claim staleness, avoided aliases, skill-node isolation (step 6.6), and unresolved critical/major `chapters.red_chair` findings. `bp3 q c --file` validates the entire spec up front (`E_INVALID_SPEC` / `E_LIFECYCLE_MISSING`, zero partial rows on error) — resolving effective lifecycle by `quest > map > repo` with zero silent defaults (skipping `blast_radius` in `alpha`, requiring `surfaces` + `backwards_compat` in `beta`, and `+ rollback` in `prod`) — and creates the quest and every node atomically in `bp3.sqlite` while leaving `quest.json` untouched (`status: "proposed"`). When `quest.json` is committed, `Brief.render` renders cold-grader acceptance, `Lifecycle:`, `Blast radius:` (for `beta`/`prod`), `node.chapters.{contract, design, decisions}`, `chapters.decisions[]`, and `context.json#chapters.grading` (or `chapters.craft`) directly from the bound commit, and `handoff` protects `quest.json` under `E_PROTECTED_FILE` (`Research`/`Explore` may edit only non-self `todo` node entries inside `chapters.nodes[]`; any DAG structural change requires `bp3 q <q> c <node>`). Live execution history (`revisions[]`, `grades[]`) and working notes (`scratchpad_entries`) live solely in `bp3.sqlite` and are projected read-only by `bp3 q <quest> n <node> r` / `bp3 q <quest> scratchpad read`; post-quest review lives in `feedback.json`.
 
 ## File shape (`docs/quests/<date>-<slug>/quest.json`, schema `version: 1`)
 
@@ -261,12 +261,7 @@ bp3 q c [<quest>] --file docs/quests/<quest>/quest.json
 
 Required top-level fields: `version: 1`, `quest`, `status: proposed | active | landed | canceled`, `date`, `title`, `tldr`, `bump: major | minor | patch | none` (plus optional `lifecycle: alpha | beta | prod`).
 
-Keep the living run record in a companion `log.json` beside
-`quest.json` (same quest folder): `log.json` holds the
-node status/cycles table, build notes, measured scorecard, new
-findings, follow-ups, and lessons learned while `quest.json` stays
-the status-immutable plan of record (`proposed` until `bp3 release`
-stamps `landed` once).
+Live execution history (`ledger_events`), compaction-safe notes (`scratchpad_entries`), and metrics live in `bp3.sqlite`, while `quest.json` stays the status-immutable plan of record (`proposed` until `bp3 release` stamps `landed` once) and `feedback.json` records the post-quest Warden audit.
 
 ## Lifecycle
 

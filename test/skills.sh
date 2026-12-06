@@ -236,8 +236,8 @@ assert grep -q 'Human touchpoints are irreducible' "$repo/skills/quest/SKILL.md"
 assert grep -q 'one command the human starts' "$repo/skills/quest/SKILL.md"
 # Icebox copy & delete: delete original docs/icebox/ entry right after copying to icebox.json.
 assert grep -q 'delete the original entry from `docs/icebox/` right away' "$repo/skills/quest/SKILL.md"
-# Living run log split: log.json beside quest.json (never colliding with generated ledger.jsonl).
-assert grep -qF 'companion `log.json` beside' "$repo/skills/quest/SKILL.md"
+# Retired log.json: live state lives in bp3.sqlite (ledger_events + scratchpad_entries).
+assert grep -qF 'scratchpad_entries' "$repo/skills/quest/SKILL.md"
 # Red-ink round 1 opener, per-slice 0-to-N 100%-confidence interview loop, before->after slice TL;DR, & closing plan slice.
 assert grep -qF 'PRFAQ-style Demo' "$repo/skills/red-ink/SKILL.md"
 assert grep -qF 'Shape (10k-ft)' "$repo/skills/red-ink/SKILL.md"
@@ -559,7 +559,7 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'BP3_DECIDER=human-approved-llm-yolo' "$iy"
   assert grep -qF 'yolo_approvals' "$iy"
   assert grep -qF 'reversibility' "$iy"
-  assert grep -qF 'log.json' "$iy"
+  assert grep -qF 'scratchpad' "$iy"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
@@ -649,9 +649,12 @@ done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
   assert grep -qF '`human-actor`' "$ub"
-  assert grep -qF 'bp3 release --map <slug> [--partial]' "$ub"
+  assert grep -qF 'bp3 release --map <slug>' "$ub"
+  assert test -z "$(grep -n -- '--partial' "$ub" || true)"
   assert grep -qF 'bp3 map list|ls' "$ub"
   assert grep -qF 'bp3 map r|read|diagram|check|wave' "$ub"
+  assert grep -qF 'bp3 map start|unlock|merged|wave-pass|cancel' "$ub"
+  assert grep -qF 'desk list [--quest <q>] [--all]' "$ub"
 done
 
 # quest-maps map.5: 6-skill induct umbrella routers, human-actor park rails,
@@ -687,7 +690,11 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'Stage A per-quest `/warden <q>`' "$im"
   assert grep -qF 'Stage B — ONE unified E2E Wave Warden' "$im"
   assert grep -qF '<= 3' "$im"
-  assert grep -qF 'BP3_DECIDER=human bp3 release --map <slug> [--partial]' "$im"
+  assert grep -qF 'BP3_DECIDER=human bp3 release --map <slug>' "$im"
+  assert test -z "$(grep -n -- '--partial' "$im" || true)"
+  assert grep -qF 'bp3 map merged <slug>' "$im"
+  assert grep -qF 'bp3 map wave-pass <slug>' "$im"
+  assert grep -qF 'bp3 map unlock <slug>' "$im"
   # induct-map-yolo thin no-human overlay (zero numbered steps, owns-scoped <= 2-file apply)
   assert grep -qF 'Follow the `induct-map` skill (`skills/induct-map/SKILL.md`)' "$imy"
   assert test -z "$(grep -nE '^[0-9]+\. ' "$imy" || true)"
@@ -789,7 +796,6 @@ for dir in "${core_dirs[@]}"; do
   iq="$dir/induct-quest/SKILL.md" im="$dir/induct-map/SKILL.md" imy="$dir/induct-map-yolo/SKILL.md"
   assert grep -qF 'context.json' "$qf"
   assert grep -qF 'bp3 q check <quest>' "$qf"
-  assert grep -qF 'log.json' "$qf"
   assert grep -qF 'feedback.json' "$qf"
   assert grep -qF 'docs/icebox/<date>-<slug>.json' "$qf"
   assert grep -qF 'quest.red-ink.json' "$ri"
@@ -798,7 +804,6 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'sanity-check and red-chair EVERY chapter no matter what' "$ri"
   assert grep -qF 'context.json#chapters.rules' "$ri"
   assert grep -qF 'feedback.json' "$wd"
-  assert grep -qF 'log.json' "$wd"
   assert grep -qF 'quest.red-ink.json' "$wd"
   assert grep -qF 'design_followup_unlanded' "$wd"
   assert grep -qF 'open_questions_survived' "$wd"
@@ -811,25 +816,31 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'bp3 q check <quest>' "$iq"
   assert grep -qF -- '--rule-ids' "$iq"
   assert grep -qF 'context.json#chapters.grading' "$iq"
-  assert grep -qF 'log.json' "$iq"
+  assert grep -qF 'scratchpad_entries' "$iq"
   assert grep -qF 'feedback.json' "$im"
   assert grep -qF 'context.json' "$imy"
   assert grep -qF 'feedback.json' "$imy"
+  # sqlite-runtime-and-maps skills.1: zero stale log.json or --partial references
+  assert test -z "$(grep -nF 'log.json' "$qf" "$wd" "$iq" "$dir/induct-quest-yolo/SKILL.md" || true)"
+  assert test -z "$(grep -n -- '--partial' "$mp" "$im" "$imy" || true)"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
   assert grep -qF 'context.json' "$ub"
   assert grep -qF 'bp3 q check <quest>' "$ub"
   assert grep -qF -- '--rule-ids' "$ub"
-  assert grep -qF 'log.json' "$ub"
   assert grep -qF 'feedback.json' "$ub"
+  assert test -z "$(grep -nF 'log.json' "$ub" || true)"
 done
 assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF 'context.json' "$repo/AGENTS.md"
 assert grep -qF 'bp3 q check <quest>' "$repo/AGENTS.md"
 assert grep -qF -- '--rule-ids' "$repo/AGENTS.md"
-assert grep -qF 'log.json' "$repo/AGENTS.md"
 assert grep -qF 'feedback.json' "$repo/AGENTS.md"
+assert grep -qF 'bp3 map start|unlock|merged|wave-pass|cancel' "$repo/AGENTS.md"
+assert grep -qF 'desk list [--quest <q>] [--all]' "$repo/AGENTS.md"
+assert test -z "$(grep -nF 'log.json' "$repo/AGENTS.md" "$repo/CLAUDE.md" || true)"
+assert test -z "$(grep -n -- '--partial' "$repo/AGENTS.md" "$repo/CLAUDE.md" || true)"
 assert grep -qF 'docs/icebox/YYYY-MM-DD-<slug>.json' "$repo/docs/icebox/README.md"
 
 # Ticket #22: induct-map and induct-map-yolo read grade.gate from bp3 config / backpack.json,

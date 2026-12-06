@@ -38,25 +38,24 @@ context.json             authored: Repo Book (version 1; chapters: { terms, rule
 docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
   quest.json             authored: Quest Book (version 1; status-immutable `proposed` during execution until `bp3 release` stamps `landed`; date, bump, chapters: { nodes, shape, scope, contract, design, decisions, red_chair }; optional depth-2 node.chapters: { contract, design, decisions })
-  log.json               authored: living run log
   feedback.json          authored: post-quest human feedback, Warden audit, proposals, disposition
-~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v2; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets
+~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v3; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets, maps, map_events, scratchpad_entries, quest_sessions, desks
 plans/<type>.yaml        goal_type plans (default: up to ten review rounds)
 src/quest/main.ml        the state engine + shared Chapter pipeline (OCaml, yojson + unix)
-src/map/                 multi-quest Map engine (bp3_map: pure Quest_map + read-only Quest_map_io)
+src/map/                 multi-quest Map engine (bp3_map: pure Quest_map + SQLite Map_store + Quest_map_io)
 src/warden/              two-layer deterministic Warden engine + Warden Chapters (bp3_warden)
 src/db/                  machine-local SQLite WAL store, VACUUM INTO backups, integrity check, kv_config (bp3_db)
 src/repo/                machine-local git repo registry (bp3_repo)
 src/ticket/              cross-repo ticket queue (bp3_ticket)
-docs/maps/<slug>/        authored multi-quest map specs (map.json, version 1)
+docs/maps/<slug>/        authored multi-quest map specs (map.json, version 1; read-only `proposed` during execution until `bp3 release --map` stamps `landed` once)
 docs/dossiers/           research records; they inform, never decide
 ```
 
-`quest.json` stays status-immutable (`proposed`) during execution
-while live `active` / `canceled` lifecycle lives in `bp3.sqlite`
-(`bp3 q c` activates, `bp3 q d <quest> --reason "..."` sets
-`quests.status = 'canceled'` without dirtying git) until
-`bp3 release` stamps `"status": "landed"` once. Status is never a
+`quest.json` and `map.json` stay status-immutable (`proposed`) during
+execution while live `active` / `canceled` lifecycle lives in
+`bp3.sqlite` (`bp3 q c` / `bp3 map start` activate; `bp3 q d` /
+`bp3 map cancel` set SQLite `status = 'canceled'` without dirtying git)
+until `bp3 release` stamps `"status": "landed"` once. Status is never a
 folder; a quest's path survives its whole life.
 
 ## Commands
@@ -79,13 +78,15 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 q <quest> n <node> e land --reason "..."                     # opt-in land: manual plans only
 ./bin/bp3 q <quest> n <node> brief [--role correctness|craft|red-chair] [--desk <path>] [--out <path>]   # role-scoped cold brief from the bound commit (context.json#chapters.grading / chapters.craft + quest.json); --out writes file + returns 3-line digest-verified prompt_stub
 ./bin/bp3 q <quest> metrics scrape|r   # collect, then read, what grades and author cycles cost
-./bin/bp3 q <quest> scratchpad add|resolve|read [...]  # quest-scoped non-git JSONL scratchpad (never committed, never in grader briefs; open gotchas surface in warden)
+./bin/bp3 q <quest> scratchpad add|resolve|read [...]  # quest-scoped SQLite scratchpad (`scratchpad_entries` in bp3.sqlite; never committed, never in grader briefs; open gotchas surface in warden)
 ./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic audit + Warden Chapters (read-only)
-./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (read-only)
-./bin/bp3 release (<quest> | --map <slug> [--partial] | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release
+./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (resolves active map from SQLite)
+./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]  # SQLite map FSM edges (`unlock` requires BP3_DECIDER=human; `map.json` stays read-only `proposed` until release)
+./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release (full map promote only)
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land
-./bin/bp3 harness desk prepare --map <slug> [--base <ref>]                          # isolated map/<slug> integration desk
-./bin/bp3 harness desk prepare --quest <quest> [--base <ref>]                       # isolated quest/<quest> desk (optionally branched off map/<slug>)
+./bin/bp3 harness desk prepare --map <slug> [--base <ref>]                          # isolated map/<slug> integration desk (auto-starts map in SQLite)
+./bin/bp3 harness desk prepare --quest <quest> [--base <ref>]                       # isolated quest/<quest> desk (auto-records map quest_started when --base map/<slug>)
+./bin/bp3 harness desk list [--quest <q>] [--all]                                   # list open desks (SQLite `desks` table + live git state; `--all` spans all registered repos)
 ./bin/bp3 q d <quest> --reason "..."   # abort quest: sets SQLite quests.status='canceled' + ledger deleted without dirtying git
 ./bin/bp3 db info [--format json|table]                                             # machine-local SQLite control plane status
 ./bin/bp3 db check [--format json|table]                                            # integrity_check, foreign_key_check, cloud-sync warning, read-only sandbox_hint

@@ -104,7 +104,7 @@ _bp3_candidates() {
     --chapter) _bp3_words "$_bp3_chapter_values" | _bp3_filter "$cur"; return 0 ;;
     --role) _bp3_words "$_bp3_role_values" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--to|--keep) return 0 ;;
+    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--to|--keep|--quest|--wave) return 0 ;;
   esac
 
   case "$cur" in
@@ -127,6 +127,8 @@ _bp3_candidates() {
     --*|-*)
       if [ "${words[0]}" = 'init-repo' ]; then printf '%s\n' --lifecycle --lifecycle-note -h --help | _bp3_filter "$cur"
       elif [ "${words[0]}" = 'db' ] && [ "${words[1]:-}" = 'backup' ]; then printf '%s\n' --to --keep -h --help | _bp3_filter "$cur"
+      elif { [ "${words[0]}" = 'harness' ] && { [ "${words[1]:-}" = 'desk' ] || [ "${words[1]:-}" = 'd' ]; } && [ "${words[2]:-}" = 'list' ]; } || { [ "${words[0]}" = 'worktree' ] && [ "${words[1]:-}" = 'list' ]; }; then
+        printf '%s\n' --quest --all -h --help | _bp3_filter "$cur"
       elif [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_flags" | _bp3_filter "$cur"
       elif [ "$in_brief" -eq 1 ]; then _bp3_words "$_bp3_brief_flags" | _bp3_filter "$cur"
       else _bp3_words "$_bp3_flags" | _bp3_filter "$cur"; fi
@@ -154,12 +156,17 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -ge 1 ] && [ "${a[0]}" = 'init-repo' ]; then
       printf '%s\n' --lifecycle --lifecycle-note -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'map' ]; then
-      printf '%s\n' list ls r read diagram check wave -h --help | _bp3_filter "$cur"
+      printf '%s\n' list ls r read diagram check wave start unlock merged wave-pass cancel -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'map' ]; then
       case "${a[1]}" in
         list|ls) printf '%s\n' --format -h --help | _bp3_filter "$cur" ;;
         r|read) { _bp3_maps; printf '%s\n' --branch --format --fast -h --help; } | _bp3_filter "$cur" ;;
         diagram|check|wave) { _bp3_maps; printf '%s\n' --branch --format -h --help; } | _bp3_filter "$cur" ;;
+        start) { _bp3_maps; printf '%s\n' --branch -h --help; } | _bp3_filter "$cur" ;;
+        unlock) { _bp3_maps; printf '%s\n' --quest --reason -h --help; } | _bp3_filter "$cur" ;;
+        merged) { _bp3_maps; printf '%s\n' --quest --commit --reason -h --help; } | _bp3_filter "$cur" ;;
+        wave-pass) { _bp3_maps; printf '%s\n' --wave --commit --reason -h --help; } | _bp3_filter "$cur" ;;
+        cancel) { _bp3_maps; printf '%s\n' --reason -h --help; } | _bp3_filter "$cur" ;;
       esac
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'warden' ]; then
       { printf '%s\n' human-log query; _bp3_quests; printf '%s\n' --session --last --all --no-sessions --format -h --help; } | _bp3_filter "$cur"
@@ -168,7 +175,7 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'warden' ] && [ "${a[1]}" = 'query' ]; then
       printf '%s\n' latest --around --window --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'release' ]; then
-      { _bp3_quests; printf '%s\n' --map --partial --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-install --dry-run --publish-only --format -h --help; } | _bp3_filter "$cur"
+      { _bp3_quests; printf '%s\n' --map --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-install --dry-run --publish-only --format -h --help; } | _bp3_filter "$cur"
     # SQLite control-plane doors: bp3 db (info, check, bp3 db backup, config), bp3 repo, bp3 ticket
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'db' ]; then
       printf '%s\n' info check backup config -h --help | _bp3_filter "$cur"
@@ -206,8 +213,12 @@ _bp3_candidates() {
       printf '%s\n' desk d | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'harness' ] && { [ "${a[1]}" = 'desk' ] || [ "${a[1]}" = 'd' ]; }; then
       printf '%s\n' derive create inspect remove prepare check exit release land list prune | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -ge 3 ] && [ "${a[0]}" = 'harness' ] && { [ "${a[1]}" = 'desk' ] || [ "${a[1]}" = 'd' ]; } && [ "${a[2]}" = 'list' ]; then
+      printf '%s\n' --quest --all -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'worktree' ]; then
       printf '%s\n' derive create inspect remove prepare check exit release land list prune | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'worktree' ] && [ "${a[1]}" = 'list' ]; then
+      printf '%s\n' --quest --all -h --help | _bp3_filter "$cur"
     fi
     return 0
   fi

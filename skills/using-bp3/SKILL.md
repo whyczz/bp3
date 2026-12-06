@@ -58,8 +58,9 @@ General coding in this repo does not need this skill.
    the working tree; `quest.json` stays status-immutable (`proposed`) during
    execution until `bp3 release` stamps `status: landed` once, and
    `./bin/bp3 q d <quest> --reason "..."` aborts a quest by setting SQLite
-   `quests.status = 'canceled'` without dirtying git. `quest.json`,
-   `log.json`, and `feedback.json` are authored. `goal_type` is the plan in
+   `quests.status = 'canceled'` without dirtying git. `quest.json` and
+   `feedback.json` are authored (live ledger, metrics, scratchpad, sessions,
+   and desks live in `bp3.sqlite`, schema v3). `goal_type` is the plan in
    `plans/` (default: up to ten review rounds). Who executes (the
    engine) is not a `bp3 q` flag.
 3. Dependencies are set at create with `--depends-on` (quest
@@ -153,15 +154,16 @@ General coding in this repo does not need this skill.
      release auto-releases clean quest/grade desks and deletes merged
      local `quest/<slug>` branches (skipping dirty desks).
    - Sweep leftover desks/branches anytime with
-     `./bin/bp3 harness desk prune [--dry-run]`.
-   - Map promotion: `BP3_DECIDER=human ./bin/bp3 release --map <slug> [--partial]`
-     atomically CAS-merges `map/<slug>` onto `master`, rolls up max semver
-     bump across promoted `landed_in_map` quests (soft-clamping declared
-     `major -> minor` with `W_PRE_PROD_MAJOR_CLAMPED` under `alpha`/`beta`
-     map/repo lifecycle unless `--bump major` is passed), rewrites promoted
-     `quest.json`s (and `map.json` on full release) to `landed`, appends
-     ledger `promote` edges, tags, and deletes `map/<slug>` desk & branch
-     (`--partial` keeps `map/<slug>` and `map.json` `active`).
+     `./bin/bp3 harness desk prune [--dry-run]`, and inspect open desks
+     across all registered repos with `./bin/bp3 harness desk list [--quest <q>] [--all]`.
+   - Map promotion: `BP3_DECIDER=human ./bin/bp3 release --map <slug>`
+     atomically CAS-merges `map/<slug>` onto `master` once the full map is
+     complete, rolls up max semver bump across promoted `landed_in_map`
+     quests (soft-clamping declared `major -> minor` with
+     `W_PRE_PROD_MAJOR_CLAMPED` under `alpha`/`beta` map/repo lifecycle
+     unless `--bump major` is passed), stamps promoted `quest.json`s and
+     `map.json` to `landed` once, appends ledger `promote` edges, tags, and
+     deletes `map/<slug>` desk & branch.
    - Small bugfix release (no quest): `BP3_DECIDER=human ./bin/bp3
      release --commit <sha>` (defaults to `--bump patch`).
    - In self mode, tagged releases refresh `$PREFIX` (`share/bp3/RELEASE`)
@@ -190,20 +192,24 @@ General coding in this repo does not need this skill.
     - `./bin/bp3 ticket add|list|read|claim|unclaim|done|dismiss` — cross-repo
       ticket queue (`./bin/bp3 ticket list --to bp3` checks incoming tickets from
       host repos; host repos file via `bp3 ticket add --to bp3 ...`).
-11. Multi-quest maps (`docs/maps/<slug>/map.json`, read-only CLI):
+11. Multi-quest maps (`docs/maps/<slug>/map.json` read-only blueprint + SQLite `maps`/`map_events` FSM):
     - `./bin/bp3 map list|ls [--format json|table]` — list all repo maps.
     - `./bin/bp3 map r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]` —
-      auto-selects the sole `"active"` map, validates cycles/deps/same-wave
+      auto-selects the sole SQLite `"active"` map, validates cycles/deps/same-wave
       `owns` overlaps (`overlap_files`), and computes the Wave 1 launch plan.
+    - `./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]` —
+      SQLite map FSM edges (`start` is idempotent on active maps; `unlock`
+      requires `BP3_DECIDER=human`; `landed`/`canceled` are strictly terminal).
     - `./bin/bp3 harness desk prepare --map <slug> [--base <ref>]`,
       `--quest <q> --base map/<slug>`, and `release --map <slug> [--force]` —
-      stage multi-wave work on `map/<slug>` without touching `master`.
-12. Quest scratchpad (non-git JSONL sidecar at
-    `<git-common-dir>/bp3/scratchpad/<quest>.jsonl`):
+      stage multi-wave work on `map/<slug>` without touching `master`
+      (`desk prepare --map` auto-starts the map in SQLite; `--base map/<slug>`
+      auto-records `quest_started`).
+12. Quest scratchpad (SQLite `scratchpad_entries` table in `bp3.sqlite`, schema v3):
     - `./bin/bp3 q <quest> scratchpad add|resolve|read` (see `--help`) persists
       live invariants, gotchas, and handoffs across worktrees without dirtying
-      git; reload right after compaction or worker handoff with
-      `./bin/bp3 q <quest> scratchpad read --active --format md`.
+      git or creating lockfiles; reload right after compaction or worker
+      handoff with `./bin/bp3 q <quest> scratchpad read --active --format md`.
     - Isolation rail: scratchpad entries are never committed and never enter
       cold-grader briefs (`bp3 q <quest> n <node> brief`); unresolved `gotcha`
       entries surface read-only in `bp3 warden <quest>` (`scratchpad_gotchas`).
