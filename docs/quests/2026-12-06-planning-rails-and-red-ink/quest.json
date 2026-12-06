@@ -180,6 +180,7 @@
         "red_ink_slice_thrash / red_ink_baseline_rewrite / red_ink_lgtm_unverified / red_ink_tick_drift: 4 deterministic `Major` Warden rules"
       ],
       "concepts": [
+        "pass sandwich: uniform planning loop across `/quest`, `/map`, and `/red-ink` — Entry Pass (2 parallel cold subagents: Codebase Spirit || External SOTA) -> Core Work (10-dimension draft or `bp3 red-ink` walk) -> Exit Pass (2 parallel cold subagents: Closing Red Chair || Closing Hickey Simplifier & Density) -> Auto-Warden HCI Audit feeding back into bp3 planning infra",
         "de-complecting (Simple Made Easy): untangling orthogonal concerns (state, identity, policy, transport) instead of choosing what is merely easy/familiar (`engineering-canon.hickey-simple-made-easy`)",
         "load-bearing density: every dependency, pattern, table, flag, field, name, and prose line must carry weight or be cut (`craft.simple-made-easy-density`)",
         "auto-red-inked quest: a `quest.json` drafted directly along all 10 `/red-ink` slices and pre-audited in parallel by Red Chair + Hickey Simplifier before live human review",
@@ -216,25 +217,20 @@
       ],
       "diagrams": [
         {
-          "title": "De-Complected Planning Rails, Simplifier Pass & Audit Plane",
+          "title": "Uniform Pass Sandwich & Self-Improving HCI Flywheel (/quest, /map, /red-ink)",
           "format": "ascii",
           "lines": [
-            "Pre-Flight (2 parallel): Codebase Spirit + External SOTA",
+            "ENTRY PASS (2 parallel cold subagents): [Codebase Spirit] || [External SOTA & 10x Horizon]",
             "        |",
             "        v",
-            "Draft quest.json / map.json (lean preflight_research + node tldr + chapters)",
-            "        |",
-            "        v",
-            "Post-Draft (2 parallel): Red Chair + Hickey Simplifier/Density (simplifier.* findings)",
-            "        |---> bp3 q check / bp3 map check (Layer 1 deterministic gates)",
-            "        v",
-            "bp3 red-ink {start,tick,advance,back,resume,status}  (per-slice Simplicity & Density Orient)",
+            "CORE WORK: /quest (10 red-ink dims) | /map (waves + chapters) | /red-ink (bp3 red-ink 10-slice FSM + per-slice Density)",
             "        |---> bp3.sqlite v4: ONE append-only table `red_ink_events` (pure fold)",
             "        v",
-            "Final Settle -> Cold Exit Pass (2 parallel: Closing Red Chair || Closing Hickey Simplifier)",
-            "        |---> bp3 red-ink finish (pre-check + atomic adopt)",
+            "EXIT PASS (2 parallel cold subagents): [Cold Red Chair] || [Cold Hickey Simplifier & Density]",
+            "        |---> bp3 q check / bp3 map check / bp3 red-ink finish (pre-check + atomic adopt)",
             "        v",
-            "Post-Red-Ink Warden HCI Audit (`bp3 warden <q>` + `human-log --phase red-ink` -> HCI proposals)"
+            "AUTO-WARDEN HCI AUDIT (`bp3 warden <target>` + `human-log --phase red-ink`)",
+            "        +---> feeds ranked HCI improvements back into /quest, /map, /red-ink, context.json, & bp3 CLI"
           ]
         }
       ],
@@ -319,10 +315,10 @@
         "date": "2026-12-06"
       },
       {
-        "topic": "Cold Parallel Exit Pass + Post-Red-Ink Warden HCI Audit",
-        "before": "Closing red chair ran in-context with no cold Simplifier subagent and no automatic post-red-ink Warden audit of the human-computer interaction process.",
-        "after": "On final settle before `bp3 red-ink finish` adoption, run a parallel Cold Exit Pass (Closing Red Chair || Closing Hickey Simplifier subagents), then after adoption automatically run `bp3 warden` + `human-log --phase red-ink` to audit the `/red-ink` session and propose concrete bp3 HCI improvements.",
-        "owner_words": "yep, and on the final lgtm before promotion, can we have an exit pass, pass being subagents initally? then run a warden over the redink for improvements we can make to the bp3 human computer interaction process?",
+        "topic": "Uniform Pass Sandwich across `/quest`, `/map`, and `/red-ink` + Auto-Warden HCI Flywheel",
+        "before": "Closing red chair ran in-context with no cold Simplifier subagent, asymmetric passes across `/quest`/`/map`/`/red-ink`, and no automatic post-planning Warden audit of the human-computer interaction process.",
+        "after": "Standardize ONE uniform Pass Sandwich across `/quest`, `/map`, and `/red-ink`: Entry Pass (2 parallel: Codebase Spirit || External SOTA, skipping duplicate preflight in `/red-ink` when already populated) -> Core Work (10-dimension draft or `bp3 red-ink` walk with per-slice Simplicity & Density) -> Exit Pass (2 parallel: Cold Red Chair || Cold Hickey Simplifier & Density) -> Auto-Warden HCI Audit (`bp3 warden` + `human-log`) feeding improvements back into bp3 planning infra.",
+        "owner_words": "quest -> redink -> autowarden -> feeds back to better quest and redink infra; e.g. a 'pass' sandwtich, subagents in the beginning and the end of the red-ink, and quest should do this pass as well, same with map",
         "date": "2026-12-06"
       }
     ],
@@ -605,7 +601,7 @@
         "notes": [
           "Strict skill-only node (step 6.6) — zero `src/` or `scripts/` edits.",
           "Aggressive anti-bloat targets: `skills/red-ink/SKILL.md` <= 260 lines (down from 388), `skills/quest/SKILL.md` <= 240 lines (down from 296).",
-          "Embed Rich Hickey's Simple Made Easy (de-complecting vs easy) + Code/Design Density (`craft.simple-made-easy-density`), 10-dimension auto-red-inking, Cold Exit Pass, and Post-Red-Ink Warden HCI Audit: (a) `/quest` drafts all 10 `/red-ink` dimensions upfront (`shape+demo`, `output`, `inputs`, `data`, `state`, `functions`, `layout`, `names`, `concepts`, `plan`), (b) cold Simplifier subagent paired in parallel with Post-Draft Red Chair in `/quest` & `/map` (and before Slice 1 in `/red-ink` if not already run), recording cuts in `chapters.red_chair.findings[]` (`craft.simple-made-easy-density` / `simplifier.*`), (c) a compact 1-question-per-slice Simplicity & Density column in the `/red-ink` Slice table run inline during every slice's `Orient`, (d) on final owner settle before `bp3 red-ink finish` adoption, run a parallel Cold Exit Pass (Closing Red Chair || Closing Hickey Simplifier subagents) over the settled copy, and (e) right after `bp3 red-ink finish`, run `bp3 warden` + `human-log --phase red-ink` over the review session and emit ranked HCI improvement proposals for the bp3 planning process (with optional `bp3 ticket add --to bp3` from downstream repos).",
+          "Embed the uniform **Pass Sandwich** across ALL THREE planning skills (`/quest`, `/map`, `/red-ink`) grounded in Rich Hickey's Simple Made Easy + Code/Design Density (`craft.simple-made-easy-density`): (a) **Entry Pass** (2 parallel cold subagents: Codebase Spirit || External SOTA; in `/red-ink`, skip redundant preflight when `preflight_research` is already populated and run Opening Red Chair || Simplifier only if `simplifier.*` is absent), (b) **Core Work** (`/quest` drafts all 10 `/red-ink` dimensions upfront; `/map` partitions waves + typed `chapters`; `/red-ink` drives `bp3 red-ink` with a 1-question-per-slice Simplicity & Density check inline in every slice's `Orient`), (c) **Exit Pass** (2 parallel cold subagents: Closing Red Chair || Closing Hickey Simplifier & Density, recording cuts in `chapters.red_chair.findings[]` before `bp3 q/map check` or `bp3 red-ink finish` adoption), and (d) **Auto-Warden HCI Audit** (`bp3 warden` + `human-log --phase red-ink`) feeding ranked HCI improvements back into `/quest`, `/map`, `/red-ink`, `context.json`, and `bp3` CLI (with `bp3 ticket add --to bp3` from downstream repos).",
           "Fix stale drift in `skills/naming/SKILL.md` (add `bp3 map`, `bp3 red-ink`, `human-actor`; delete retired branch prefix and `tape.log, notes.md, runs/`)."
         ],
         "chapters": {
