@@ -644,7 +644,7 @@ let gen_acyclic_quests =
 
 let mk_spec quests = {
   Quest_map.version = 1; id = "prop"; title = "Prop"; tldr = "t"; context = "c";
-  refs = []; shared_context = None; status = Map_active; lifecycle = None; overlap_files = [];
+  refs = []; shared_context = None; chapters = None; status = Map_active; lifecycle = None; overlap_files = [];
   tracks = [ { tr_id = "t"; tr_title = "T"; tr_context = "" } ];
   quests;
 }
@@ -884,6 +884,52 @@ let law_unlock_iff_launchable_manual =
       && has_drift = (not verified_merge)
       && List.mem "q-foundation" wp.wp_landed_in_map = verified_merge)
 
+let case_map_chapters_decode_check_and_sqlite_engine_migration _ =
+  let raw_with_chapters = {|{
+    "version": 1, "id": "m-ch", "title": "Map Chapters", "tldr": "t", "context": "c", "status": "proposed",
+    "shared_context": {"prose": "p", "metadata": {"contract": {"legacy": true}}},
+    "chapters": {
+      "shape": {"problem": "p", "goal": "g", "demo": ["$ bp3 map check m-ch"], "preflight_research": {"mode": "full", "summary": "s", "files_read": ["src/map/quest_map.ml"], "sota_refs": [{"source": "https://example.com", "takeaway": "t"}]}},
+      "contract": {"inputs": ["map.json"], "outputs": ["ok"], "error_codes": ["E_INVALID_SPEC"]},
+      "design": {"summary": "typed", "layout": ["src/map/"], "names": ["chapters"], "concepts": ["book"]},
+      "decisions": [{"topic": "schema", "before": "metadata", "after": "chapters", "owner_words": "typed", "date": "2026-12-06"}],
+      "red_chair": {
+        "findings": [{"id": "RC-1", "rule_id": "simplifier.cut", "layer": "llm", "severity": "major", "claim": "open issue", "evidence": "map.json", "disposition": "open"}],
+        "open_questions": [{"question": "ship?", "owner": "owner"}],
+        "context_citations": []
+      }
+    },
+    "tracks": [{"id": "t1", "title": "T1"}],
+    "quests": [{"slug": "q1", "track": "t1", "summary": "s", "owns": ["src/**"]}]
+  }|} in
+  let spec = must_parse raw_with_chapters in
+  assert_bool "chapters decoded" (spec.chapters <> None);
+  let ck = Quest_map.check spec { Quest_map.empty_facts with lf_quest_states = [ ("q1", Proposed) ] } in
+  assert_bool "open red_chair fails map check" (not ck.ck_ok);
+  assert_bool "E_MAP_RED_CHAIR_OPEN emitted"
+    (List.exists (fun d -> d.Quest_map.d_code = "E_MAP_RED_CHAIR_OPEN") ck.ck_errors);
+  assert_bool "E_MAP_OPEN_QUESTION emitted"
+    (List.exists (fun d -> d.Quest_map.d_code = "E_MAP_OPEN_QUESTION") ck.ck_errors);
+  assert_bool "W_MAP_METADATA_DUPLICATE emitted"
+    (List.exists (fun d -> d.Quest_map.d_code = "W_MAP_METADATA_DUPLICATE") ck.ck_warnings);
+  (* Reject unknown chapter key *)
+  let bad_ch = {|{"version":1,"id":"m-bad","title":"T","tldr":"t","context":"c","status":"proposed","chapters":{"nodes":[]},"tracks":[{"id":"t1","title":"T1"}],"quests":[]}|} in
+  (match Quest_map.parse_string bad_ch with
+   | Ok _ -> assert_failure "expected unknown chapter key error for chapters.nodes in map.json"
+   | Error es -> assert_bool "mentions unknown key" (List.exists (contains_sub ~sub:"unknown key chapters.nodes") es));
+  (* Real migrated docs/maps/sqlite-engine/map.json parses cleanly with typed chapters and zero duplicate metadata *)
+  let ic = open_in_bin "../../docs/maps/sqlite-engine/map.json" in
+  let real_raw = Fun.protect ~finally:(fun () -> close_in ic) (fun () -> really_input_string ic (in_channel_length ic)) in
+  let real_spec = must_parse real_raw in
+  let ch = Option.get real_spec.chapters in
+  assert_bool "sqlite-engine has typed contract" (ch.mc_contract <> None);
+  assert_bool "sqlite-engine has typed design" (ch.mc_design <> None);
+  assert_bool "sqlite-engine has 12 decisions" (List.length ch.mc_decisions = 12);
+  let sc = Option.get real_spec.shared_context in
+  assert_bool "no duplicate contract in metadata" (not (List.mem_assoc "contract" sc.sc_metadata));
+  assert_bool "no duplicate design in metadata" (not (List.mem_assoc "design" sc.sc_metadata));
+  assert_bool "no duplicate decisions in metadata" (not (List.mem_assoc "decisions" sc.sc_metadata))
+
 let suite =
   "quest_map" >::: [
     "case_parse_valid_and_statuses" >:: case_parse_valid_and_statuses;
@@ -898,6 +944,7 @@ let suite =
     "case_shared_context_invalid" >:: case_shared_context_invalid;
     "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
     "case_map_events_fold_unlock_and_merge_drift" >:: case_map_events_fold_unlock_and_merge_drift;
+    "case_map_chapters_decode_check_and_sqlite_engine_migration" >:: case_map_chapters_decode_check_and_sqlite_engine_migration;
     QCheck_ounit.to_ounit2_test law_globs_overlap_symmetric;
     QCheck_ounit.to_ounit2_test law_globs_overlap_reflexive;
     QCheck_ounit.to_ounit2_test law_waves_cover_acyclic_runnable;

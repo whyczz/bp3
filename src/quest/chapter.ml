@@ -61,6 +61,8 @@ type repo_ctx = {
   rc_quest : Quest_spec.t;
   rc_map_owns : string list;
   rc_landed_nodes : string list;
+  rc_file_exists : (string -> bool) option;
+  rc_map_has_preflight : (string -> bool) option;
 }
 
 type chapter_spec = {
@@ -195,6 +197,118 @@ let has_skill_code_mix paths =
 
 (* ---------- individual chapter checks ---------- *)
 
+let is_forward_only_quest (q : Quest_spec.t) =
+  q.status <> Some "landed" && q.status <> Some "canceled"
+
+let is_safe_repo_rel_path p =
+  let s = String.trim p in
+  s <> ""
+  && s.[0] <> '/'
+  && not (List.exists (fun seg -> seg = "..") (String.split_on_char '/' s))
+
+let is_http_url s =
+  String.starts_with ~prefix:"https://" s || String.starts_with ~prefix:"http://" s
+
+let valid_sota_source (ctx : repo_ctx) src =
+  let s = String.trim src in
+  if s = "" then false
+  else if is_http_url s then true
+  else
+    match Option.bind ctx.rc_context (fun g -> g.Context_spec.claims) with
+    | Some cc -> List.exists (fun (c : Context_spec.claim) -> c.cl_id = s) cc.cc_claims
+    | None -> String.contains s '.' && Context_spec.valid_dotted_slug s
+
+let check_preflight_research (ctx : repo_ctx) =
+  let q = ctx.rc_quest in
+  if not (is_forward_only_quest q) then []
+  else
+    match Option.bind q.chapters.ch_shape (fun sh -> sh.sh_preflight_research) with
+    | None ->
+        [ mk Shape "chapter.missing_preflight_research" Major
+            "Non-landed quest must declare chapters.shape.preflight_research (mode: full or waived)." ]
+    | Some (Quest_spec.Preflight_waived { pf_reason; pf_from_map }) ->
+        let ns = Quest_spec.nodes q in
+        let ok_micro =
+          List.length ns <= 2
+          && List.for_all
+               (fun (n : Quest_spec.node_spec) ->
+                 String.lowercase_ascii (String.trim n.lane) = "micro" || n.kind = Store.Direct)
+               ns in
+        let ok_map =
+          match pf_from_map with
+          | None -> false
+          | Some map_slug ->
+              (match ctx.rc_map_has_preflight with
+               | Some pred -> pred map_slug
+               | None -> true) in
+        if String.trim pf_reason <> "" && (ok_micro || ok_map) then []
+        else
+          [ mk ~evidence:(Option.value pf_from_map ~default:"waived")
+              Shape "chapter.invalid_preflight_waiver" Major
+              "chapters.shape.preflight_research mode=waived is allowed only for <=2 micro/direct nodes or via from_map referencing a map with full preflight_research." ]
+    | Some (Quest_spec.Preflight_full { pf_summary = _; pf_files_read; pf_sota_refs; pf_constraints_challenged = _ }) ->
+        let file_fs =
+          List.filter_map
+            (fun raw_p ->
+              let p = String.trim raw_p in
+              if not (is_safe_repo_rel_path p) then
+                Some
+                  (mk ~evidence:p Shape "chapter.invalid_preflight_research" Major
+                     (Printf.sprintf "preflight_research.files_read path must be a safe repo-relative path: %s" p))
+              else
+                match ctx.rc_file_exists with
+                | Some exists_fn when not (exists_fn p) ->
+                    Some
+                      (mk ~evidence:p Shape "chapter.invalid_preflight_research" Major
+                         (Printf.sprintf "preflight_research.files_read path does not exist in repo: %s" p))
+                | _ -> None)
+            pf_files_read in
+        let sota_fs =
+          List.filter_map
+            (fun (r : Quest_spec.sota_ref) ->
+              if valid_sota_source ctx r.sr_source then None
+              else
+                Some
+                  (mk ~evidence:r.sr_source Shape "chapter.invalid_preflight_research" Major
+                     (Printf.sprintf
+                        "preflight_research.sota_refs source must be an http(s) URL or a valid context.json claim ID: %s"
+                        r.sr_source)))
+            pf_sota_refs in
+        file_fs @ sota_fs
+
+let check_shape_red_ink_dims (ctx : repo_ctx) =
+  let q = ctx.rc_quest in
+  if not (is_forward_only_quest q && is_standard_or_higher ctx) then []
+  else
+    match q.chapters.ch_shape with
+    | Some sh when sh.sh_demo <> [] -> []
+    | _ ->
+        [ mk ~evidence:"chapters.shape.demo" Shape "chapter.missing_red_ink_dimensions" Major
+            "Standard/high-risk non-landed quests must declare chapters.shape.demo[] for 1:1 /red-ink dimension alignment." ]
+
+let check_design_red_ink_dims (ctx : repo_ctx) =
+  let q = ctx.rc_quest in
+  if not (is_forward_only_quest q && is_standard_or_higher ctx) then []
+  else
+    let missing =
+      match q.chapters.ch_design with
+      | None -> [ "layout"; "names"; "concepts" ]
+      | Some ds ->
+          List.filter_map Fun.id
+            [ (if ds.ds_layout = [] then Some "layout" else None);
+              (if ds.ds_names = [] then Some "names" else None);
+              (if ds.ds_concepts = [] then Some "concepts" else None) ] in
+    match missing with
+    | [] -> []
+    | xs ->
+        [ mk ~evidence:(String.concat "," xs) Design "chapter.missing_red_ink_dimensions" Major
+            (Printf.sprintf
+               "Standard/high-risk non-landed quests must declare chapters.design.{%s} for 1:1 /red-ink dimension alignment."
+               (String.concat ", " xs)) ]
+
+let check_red_ink_dimensions (ctx : repo_ctx) =
+  check_shape_red_ink_dims ctx @ check_design_red_ink_dims ctx
+
 let check_shape (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let sh_texts =
@@ -203,6 +317,7 @@ let check_shape (ctx : repo_ctx) =
     | Some sh ->
         (Option.to_list sh.sh_problem)
         @ (Option.to_list sh.sh_goal)
+        @ sh.sh_demo
         @ sh.sh_success_picture in
   let alias_fs = check_avoided_aliases ~chapter:Shape ctx ([ q.title; q.tldr ] @ sh_texts) in
   let shape_fs =
@@ -213,7 +328,7 @@ let check_shape (ctx : repo_ctx) =
               "chapters.shape is present on a standard/high quest but omits both problem and goal." ]
         else []
     | _ -> [] in
-  shape_fs @ alias_fs
+  shape_fs @ check_preflight_research ctx @ check_shape_red_ink_dims ctx @ alias_fs
 
 let check_scope (ctx : repo_ctx) =
   let q = ctx.rc_quest in
@@ -250,6 +365,7 @@ let check_contract (ctx : repo_ctx) =
 let design_chapter_texts (ds : Quest_spec.design_chapter) =
   Option.to_list ds.ds_summary
   @ ds.ds_data_models @ ds.ds_state_machine @ ds.ds_functions
+  @ ds.ds_layout @ ds.ds_names @ ds.ds_concepts
   @ List.concat_map (fun (a : Quest_spec.alternative_spec) -> [ a.alt_option; a.alt_why_rejected ]) ds.ds_alternatives
   @ List.concat_map (fun (f : Quest_spec.failure_mode_spec) -> [ f.fm_scenario; f.fm_mitigation ]) ds.ds_failure_modes
 
@@ -296,7 +412,7 @@ let check_design (ctx : repo_ctx) =
               "Prod / high-blast-radius quests must declare blast_radius.rollback." ]
     else [] in
   let texts = match ds_opt with None -> [] | Some ds -> design_chapter_texts ds in
-  missing_alt @ missing_fm @ missing_rb @ check_avoided_aliases ~chapter:Design ctx texts
+  missing_alt @ missing_fm @ missing_rb @ check_design_red_ink_dims ctx @ check_avoided_aliases ~chapter:Design ctx texts
 
 let check_decisions (ctx : repo_ctx) =
   let q = ctx.rc_quest in
@@ -389,9 +505,81 @@ let is_high_fanout_output paths =
   let (n_paths, n_subs) = fanout_metrics paths in
   n_paths > 8 && n_subs >= 2
 
+let is_all_digits s =
+  s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s
+
+let split_name_tokens raw =
+  raw
+  |> String.lowercase_ascii
+  |> String.map (fun c -> if c = '.' || c = '-' || c = '_' then ' ' else c)
+  |> String.split_on_char ' '
+  |> List.filter (fun s -> s <> "")
+
+let placeholder_node_stems =
+  [ "node"; "sub"; "step"; "task"; "part"; "item"; "work"; "misc"; "todo"; "exp"; "n"; "t"; "p" ]
+
+let is_placeholder_token tok =
+  List.mem tok placeholder_node_stems
+  || (String.length tok >= 2
+      && (tok.[0] = 'n' || tok.[0] = 't' || tok.[0] = 'p')
+      && is_all_digits (String.sub tok 1 (String.length tok - 1)))
+
+let is_vague_name_str raw =
+  let non_num =
+    split_name_tokens raw |> List.filter (fun tok -> not (is_all_digits tok)) in
+  non_num = [] || List.for_all is_placeholder_token non_num
+
+let check_node_tldr (ctx : repo_ctx) =
+  let q = ctx.rc_quest in
+  if not (is_forward_only_quest q) then []
+  else
+    List.filter_map
+      (fun (n : Quest_spec.node_spec) ->
+        match n.tldr with
+        | None ->
+            Some
+              (mk ~evidence:n.id Nodes "chapter.missing_node_tldr" Major
+                 (Printf.sprintf "Node %s must declare a single-line tldr (20..160 chars)." n.id))
+        | Some raw ->
+            if String.contains raw '\n' || String.contains raw '\r' then
+              Some
+                (mk ~evidence:n.id Nodes "chapter.missing_node_tldr" Major
+                   (Printf.sprintf "Node %s tldr must be a single line without newlines." n.id))
+            else
+              let t = String.trim raw in
+              let len = String.length t in
+              let norm s = String.lowercase_ascii (String.trim s) in
+              if len < 20 || len > 160 then
+                Some
+                  (mk ~evidence:n.id Nodes "chapter.missing_node_tldr" Major
+                     (Printf.sprintf "Node %s tldr must be 20..160 chars (got %d)." n.id len))
+              else if norm t = norm n.title || norm t = norm n.id then
+                Some
+                  (mk ~evidence:n.id Nodes "chapter.missing_node_tldr" Major
+                     (Printf.sprintf "Node %s tldr must summarize the node, not duplicate its title or id." n.id))
+              else None)
+      (Quest_spec.nodes q)
+
+let check_node_name (ctx : repo_ctx) =
+  let q = ctx.rc_quest in
+  if not (is_forward_only_quest q) then []
+  else
+    List.filter_map
+      (fun (n : Quest_spec.node_spec) ->
+        if is_vague_name_str n.node || is_vague_name_str n.id then
+          Some
+            (mk ~evidence:n.id Nodes "chapter.vague_node_name" Major
+               (Printf.sprintf
+                  "Node %s (%s) uses a vague placeholder name; use a concrete descriptive domain name (e.g. parser.1 / node-parser-1-json-decoder)."
+                  n.id n.node))
+        else None)
+      (Quest_spec.nodes q)
+
 let check_nodes (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let ns = Quest_spec.nodes q in
+  let tldr_fs = check_node_tldr ctx in
+  let name_fs = check_node_name ctx in
   let mix_fs =
     List.filter_map
       (fun (n : Quest_spec.node_spec) ->
@@ -424,9 +612,9 @@ let check_nodes (ctx : repo_ctx) =
       (List.concat_map
          (fun (n : Quest_spec.node_spec) ->
            let ch_ts = match n.chapters with Some nc -> node_chapter_texts nc | None -> [] in
-           [ n.title; n.intent ] @ n.notes @ ch_ts)
+           [ n.title; n.intent ] @ Option.to_list n.tldr @ n.notes @ ch_ts)
          ns) in
-  mix_fs @ fanout_fs @ alias_fs
+  tldr_fs @ name_fs @ mix_fs @ fanout_fs @ alias_fs
 
 (* ---------- chapter registry & runners ---------- *)
 

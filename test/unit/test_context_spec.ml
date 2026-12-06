@@ -176,21 +176,33 @@ let case_bp3_real_context_json_matches_backpack _ =
     | Ok None -> assert_failure "bp3 context.json missing"
     | Error es -> assert_failure ("bp3 context.json invalid: " ^ String.concat "; " es) in
   assert_equal "bp3" doc.repo;
-  assert_bool "preserves all 11 signoffs" (List.length doc.rules.rc_signoffs >= 11);
+  assert_bool "preserves all 12 signoffs" (List.length doc.rules.rc_signoffs >= 12);
+  assert_bool "signs bp3 red-ink CLI surface"
+    (List.mem "bp3 red-ink" doc.rules.rc_surfaces_cli);
+  assert_bool "has bp3_red_ink namespace"
+    (List.exists (fun (ns : Concepts.namespace) -> ns.ns_name = "bp3_red_ink") doc.terms.tc_namespaces);
   assert_bool "has terms" (List.length doc.terms.tc_terms >= 9);
   assert_bool "has grading chapter" (doc.grading <> None);
   (match doc.craft with
    | None -> assert_failure "bp3 context.json missing craft chapter"
    | Some cr ->
-       assert_equal ~printer:string_of_int 5 (List.length cr.crc_rules);
+       assert_equal ~printer:string_of_int 7 (List.length cr.crc_rules);
        assert_bool "has applicative json rule"
-         (List.exists (fun (r : Context_spec.craft_rule) -> r.cr_id = "craft.applicative-json-decode") cr.crc_rules));
+         (List.exists (fun (r : Context_spec.craft_rule) -> r.cr_id = "craft.applicative-json-decode") cr.crc_rules);
+       assert_bool "has challenge-stale-constraints design craft rule"
+         (List.exists (fun (r : Context_spec.craft_rule) ->
+            r.cr_id = "craft.challenge-stale-constraints" && r.cr_scope = "design") cr.crc_rules);
+       assert_bool "has simple-made-easy-density design craft rule"
+         (List.exists (fun (r : Context_spec.craft_rule) ->
+            r.cr_id = "craft.simple-made-easy-density" && r.cr_scope = "design") cr.crc_rules));
   (match doc.claims with
    | None -> assert_failure "bp3 context.json missing claims chapter"
    | Some cl ->
        assert_bool
-         (Printf.sprintf "preserves all 68 historical claims (got %d)" (List.length cl.cc_claims))
-         (List.length cl.cc_claims >= 68);
+         (Printf.sprintf "preserves all 69 claims including Hickey (got %d)" (List.length cl.cc_claims))
+         (List.length cl.cc_claims >= 69);
+       assert_bool "includes Rich Hickey Simple Made Easy claim"
+         (List.exists (fun c -> c.Context_spec.cl_id = "engineering-canon.hickey-simple-made-easy") cl.cc_claims);
        assert_bool "preserves all 6 historical lessons" (List.length cl.cc_lessons >= 6);
        assert_bool "lesson[2] preserves verbatim quote"
          (List.exists (fun l -> has l.Context_spec.ln_lesson {|after "why can't we use ocaml for this?"|}) cl.cc_lessons);

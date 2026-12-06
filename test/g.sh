@@ -1006,8 +1006,24 @@ cat > docs/quests/ch-demo/quest.json <<'JSON'
   "bump": "minor",
   "lifecycle": "alpha",
   "chapters": {
+    "shape": {
+      "problem": "Missing deterministic checks.",
+      "goal": "Validate quest chapters cleanly.",
+      "demo": ["$ bp3 q check ch-demo", "-> ok:true"],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited context.json and chapter rules.",
+        "files_read": ["context.json"],
+        "sota_refs": [{"source": "https://example.com/sota", "takeaway": "CLI checks beat prose."}]
+      }
+    },
     "scope": {"in": ["core"], "out": ["gui"]},
-    "design": {"alternatives_considered": [{"option": "alt", "why_rejected": "too big"}]},
+    "design": {
+      "layout": ["src/a.ml"],
+      "names": ["chapter.1"],
+      "concepts": ["pure pipeline"],
+      "alternatives_considered": [{"option": "alt", "why_rejected": "too big"}]
+    },
     "decisions": [{"topic": "Term", "before": "plug", "after": "chapter", "owner_words": "use chapter", "date": "2026-12-02"}],
     "red_chair": {
       "findings": [
@@ -1019,7 +1035,9 @@ cat > docs/quests/ch-demo/quest.json <<'JSON'
     "nodes": [
       {
         "id": "node-ch-1",
+        "node": "ch.1",
         "title": "Ch1",
+        "tldr": "Build pure chapter validation engine and brief tests.",
         "kind": "code",
         "lane": "standard",
         "intent": "build",
@@ -1058,6 +1076,9 @@ echo "$out" | jq -e '.error.code == "E_INVALID_SPEC" and (.error.guidance | cont
 git rm -qf --ignore-unmatch GRADING.md
 git add context.json docs/quests/ch-demo/quest.json && git commit -qm "docs: frame ch-demo with context.json"
 q c ch-demo --file docs/quests/ch-demo/quest.json >/dev/null
+q r ch-demo | jq -e '.nodes[0].tldr == "Build pure chapter validation engine and brief tests."' >/dev/null || fail "q r ch-demo json missing node tldr"
+q r ch-demo --format table | grep -qF "Build pure chapter validation engine and brief tests." || fail "q r ch-demo table missing node tldr"
+q r ch-demo --format tree | grep -qF "tldr: Build pure chapter validation engine and brief tests." || fail "q r ch-demo tree missing node tldr"
 mkdir -p skills/demo src
 echo "skill" > skills/demo/SKILL.md
 echo "code" > src/ch_mix.ml

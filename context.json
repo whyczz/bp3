@@ -111,6 +111,11 @@
           "name": "bp3_skills",
           "path": "src/skills/",
           "owns": "Skill installer, validator, and legacy local skill pruner."
+        },
+        {
+          "name": "bp3_red_ink",
+          "path": "src/red_ink/",
+          "owns": "Pure OCaml red-ink slice FSM, 5/8-turn circuit breaker, flat baseline rewrite diff, and SQLite v4 CLI."
         }
       ],
       "invariants": [
@@ -234,7 +239,8 @@
           "bp3 release",
           "bp3 db",
           "bp3 repo",
-          "bp3 ticket"
+          "bp3 ticket",
+          "bp3 red-ink"
         ],
         "skills": "markdown, core skills installed user-globally (~/.gemini/config/skills, ~/.claude/skills, ~/.pi/agent/skills, ~/.codex/skills, ~/.muse/skills); bp3 dev skills rendered repo-locally (.claude, .pi, .agents)",
         "driven_harnesses": [
@@ -342,6 +348,12 @@
           "who": "owner",
           "owner_words": "\"check now , and approved for  CONSTRAINTS.md -> context.json#chapters.rules\" (approval of docs/quests/2026-12-02-jsonify-md-files-and-dry-with-pipelines/)",
           "signed": "Migrated CONSTRAINTS.md into unified root context.json#chapters.rules (exact signed stack and all 10 historical sign-off rows preserved verbatim; zero new languages, libraries, or top-level CLI surfaces)"
+        },
+        {
+          "date": "2026-12-06",
+          "who": "owner",
+          "owner_words": "\"Top-level `bp3 red-ink` (sign it into context.json#chapters.rules.surfaces.bp3_cli)\" (framing of `docs/quests/2026-12-06-planning-rails-and-red-ink/quest.json`)",
+          "signed": "`bp3 red-ink` added to `bp3 CLI` in Surfaces (pure OCaml `src/red_ink/`, zero new libraries)"
         }
       ]
     },
@@ -593,8 +605,8 @@
               "url": "https://github.com/Neko-Catpital-Labs/Invoker"
             }
           ],
-          "checked": "2026-11-19",
-          "bp3_diff": "bp3: an append-only `ledger.jsonl` in the repo, written only by `bp3 q`; no other system found does this."
+          "checked": "2026-12-06",
+          "bp3_diff": "bp3: machine-local ~/.local/share/bp3/bp3.sqlite (WAL, append-only ledger_events written only by bp3 q); no daemon."
         },
         {
           "id": "storage.daemons-that-sync-state",
@@ -623,8 +635,8 @@
               "url": "https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents"
             }
           ],
-          "checked": "2026-11-19",
-          "bp3_diff": "bp3: state is generated YAML and JSONL; markdown is authored."
+          "checked": "2026-12-06",
+          "bp3_diff": "bp3: authored blueprints are JSON (quest.json, map.json, context.json, backpack.json); live execution state is SQLite (bp3.sqlite)."
         },
         {
           "id": "scaling.a-git-worktree-per",
@@ -795,8 +807,8 @@
               "url": "https://github.com/kunchenguid/firstmate"
             }
           ],
-          "checked": "2026-11-19",
-          "bp3_diff": "bp3: owner quotes live in QUEST.md decision tables."
+          "checked": "2026-12-06",
+          "bp3_diff": "bp3: owner quotes live in quest.json / map.json chapters.decisions[] and bp3 red-ink advance --owner-quote."
         },
         {
           "id": "human-llm-interaction.humans-judge-choices-and",
@@ -861,8 +873,8 @@
               "url": "https://factory.com/articles/what-is-a-software-factory-architecture"
             }
           ],
-          "checked": "2026-11-19",
-          "bp3_diff": "bp3: `runs/*/notes.md`, with no path from a note to a rule yet."
+          "checked": "2026-12-06",
+          "bp3_diff": "bp3: bp3 warden audits + feedback.json proposals promote mistakes into lint rules, tests, or context.json craft rules."
         },
         {
           "id": "learning-and-org-scale.rules-need-pruning-too",
@@ -927,8 +939,8 @@
               "url": "https://github.com/tinygrad/tinygrad/blob/master/AGENTS.md"
             }
           ],
-          "checked": "2026-11-20",
-          "bp3_diff": "bp3: what must hold goes in a lint (CONSTRAINTS.md), not prose."
+          "checked": "2026-12-06",
+          "bp3_diff": "bp3: what must hold goes in deterministic checks (context.json#chapters.rules + bp3 q check + bp3 red-ink), not prose."
         },
         {
           "id": "learning-and-org-scale.memory-is-re-checked",
@@ -1213,6 +1225,19 @@
           ],
           "checked": "2026-11-19",
           "bp3_diff": "Harness: the grader checks defects and spec; notes carry the knowledge."
+        },
+        {
+          "id": "engineering-canon.hickey-simple-made-easy",
+          "topic": "engineering-canon",
+          "claim": "Simple Made Easy, amplifies: separate simple (simplex, un-complected) from easy (near at hand); simplicity and load-bearing density are prerequisites for reliable software",
+          "sources": [
+            {
+              "label": "Rich Hickey (Strange Loop 2011)",
+              "url": "https://www.infoq.com/presentations/Simple-Made-Easy/"
+            }
+          ],
+          "checked": "2026-12-06",
+          "bp3_diff": "bp3: Hickey Simplifier & Density pass in /quest, /map, and /red-ink (`craft.simple-made-easy-density`)."
         },
         {
           "id": "review-loops.models-self-correct-poorly",
@@ -1553,6 +1578,24 @@
           "prefer": "Pure core separated from thin I/O shell with small single-purpose functions and one-directional module dependencies",
           "avoid": "Monolithic functions mixing argv parsing, git I/O, JSON encoding, and domain validation in one block",
           "severity": "minor",
+          "enforcement": "design"
+        },
+        {
+          "id": "craft.challenge-stale-constraints",
+          "scope": "design",
+          "when": "Framing a new quest or map, or reviewing Round 1 Shape in /red-ink",
+          "prefer": "Actively challenge prior assumptions, legacy layouts, and alpha constraints against current repo truth and SOTA; keep only load-bearing invariants",
+          "avoid": "Treating earlier icebox sketches, draft prose, or alpha-stage compromises as untouchable sacred cows",
+          "severity": "major",
+          "enforcement": "design"
+        },
+        {
+          "id": "craft.simple-made-easy-density",
+          "scope": "design",
+          "when": "Designing schemas, CLI flags, SQLite tables, modules, or skill instructions",
+          "prefer": "Un-complected orthogonal units (Rich Hickey, Simple Made Easy) where every dependency, pattern, table, flag, field, name, and line is load-bearing",
+          "avoid": "Mutable caches duplicating event logs, redundant flags, speculative abstractions, or prose ceremony that fails the deletion test",
+          "severity": "major",
           "enforcement": "design"
         }
       ]

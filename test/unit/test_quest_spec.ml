@@ -187,7 +187,7 @@ let case_json_diff_violations_allows_only_non_self_todo_node_edits _ =
 let law_topo_sort_places_every_dep_before_dependent =
   let open QCheck2.Gen in
   let mk_node id deps =
-    { Quest_spec.id; node = id; title = id; kind = Store.Code; lane = "standard";
+    { Quest_spec.id; node = id; title = id; tldr = None; kind = Store.Code; lane = "standard";
       depends_on = deps; intent = "i"; output = "o";
       acceptance = { objective = "o"; prove_by = ["p"]; done_when = "d"; trace = [] };
       target = None; max_iterations = None; notes = []; chapters = None } in
@@ -480,6 +480,86 @@ let case_chapters_nodes_depth2_node_chapters_and_strip_chapter_guard _ =
     (Quest_spec.json_diff_violations ~quest:"2026-12-03-unified" ~self_node:"n1" ~node_state_of:st
        ~before_json:(Some unified) ~after_json:(Some bad_shape))
 
+let case_preflight_research_red_ink_dims_and_node_tldr _ =
+  let full_json = {|{
+    "version": 1,
+    "quest": "2026-12-06-pf",
+    "status": "proposed",
+    "title": "Preflight & Dims",
+    "tldr": "Tests preflight_research, 10-dim fields, and node tldr.",
+    "bump": "minor",
+    "chapters": {
+      "shape": {
+        "problem": "p",
+        "goal": "g",
+        "demo": ["$ bp3 q check demo", "-> ok"],
+        "success_picture": ["clean"],
+        "preflight_research": {
+          "mode": "full",
+          "summary": "Audited core and SOTA.",
+          "files_read": ["src/quest/chapter.ml"],
+          "sota_refs": [{"source": "https://example.com/sota", "takeaway": "Use CLI gates."}],
+          "constraints_challenged": ["Drop mutable cache."]
+        }
+      },
+      "design": {
+        "summary": "Dense OCaml",
+        "layout": ["  src/quest/chapter.ml"],
+        "names": ["preflight_research"],
+        "concepts": ["de-complecting"]
+      },
+      "nodes": [
+        {
+          "id": "node-parser-1-schema",
+          "node": "parser.1",
+          "title": "parser-schema",
+          "tldr": "Add preflight_research and node tldr decoding to Quest_spec.",
+          "intent": "build",
+          "output": "src/quest/quest_spec.ml",
+          "acceptance": {"objective": "o", "prove_by": ["make check"], "done_when": "green"}
+        }
+      ]
+    }
+  }|} in
+  let spec = Result.get_ok (Quest_spec.parse_string full_json) in
+  let sh = Option.get spec.chapters.ch_shape in
+  assert_equal [ "$ bp3 q check demo"; "-> ok" ] sh.sh_demo;
+  (match sh.sh_preflight_research with
+   | Some (Quest_spec.Preflight_full pf) ->
+       assert_equal "Audited core and SOTA." pf.pf_summary;
+       assert_equal [ "src/quest/chapter.ml" ] pf.pf_files_read;
+       assert_equal 1 (List.length pf.pf_sota_refs);
+       assert_equal [ "Drop mutable cache." ] pf.pf_constraints_challenged
+   | _ -> assert_failure "expected Preflight_full");
+  let ds = Option.get spec.chapters.ch_design in
+  assert_equal [ "  src/quest/chapter.ml" ] ds.ds_layout;
+  assert_equal [ "preflight_research" ] ds.ds_names;
+  assert_equal [ "de-complecting" ] ds.ds_concepts;
+  let n = Option.get (Quest_spec.find_node spec "node-parser-1-schema") in
+  assert_equal (Some "Add preflight_research and node tldr decoding to Quest_spec.") n.tldr;
+  (* Waived mode parses cleanly *)
+  let waived_json = {|{
+    "version": 1, "quest": "q-w", "title": "W", "tldr": "t", "bump": "patch",
+    "chapters": {
+      "shape": {"preflight_research": {"mode": "waived", "reason": "inherited", "from_map": "m1"}},
+      "nodes": [{"id": "node-fix-1", "title": "F", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}]
+    }
+  }|} in
+  let wspec = Result.get_ok (Quest_spec.parse_string waived_json) in
+  (match (Option.get wspec.chapters.ch_shape).sh_preflight_research with
+   | Some (Quest_spec.Preflight_waived { pf_reason = "inherited"; pf_from_map = Some "m1" }) -> ()
+   | _ -> assert_failure "expected Preflight_waived with from_map");
+  (* Invalid mode, empty files_read, unknown field, non-string tldr rejected *)
+  assert_invalid "bad preflight mode"
+    {|{"version":1,"quest":"q","title":"T","tldr":"t","bump":"patch","chapters":{"shape":{"preflight_research":{"mode":"skip"}},"nodes":[{"id":"n1","title":"T","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
+    "mode invalid: skip";
+  assert_invalid "empty files_read"
+    {|{"version":1,"quest":"q","title":"T","tldr":"t","bump":"patch","chapters":{"shape":{"preflight_research":{"mode":"full","summary":"s","files_read":[],"sota_refs":[{"source":"https://a","takeaway":"t"}]}},"nodes":[{"id":"n1","title":"T","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
+    "files_read";
+  assert_invalid "non-string node tldr"
+    {|{"version":1,"quest":"q","title":"T","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"T","tldr":123,"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
+    ".tldr must be a string"
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
@@ -491,6 +571,7 @@ let () =
        "case_status_chapters_and_rewriter" >:: case_status_chapters_and_rewriter;
        "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
        "case_chapters_nodes_depth2_node_chapters_and_strip_chapter_guard" >:: case_chapters_nodes_depth2_node_chapters_and_strip_chapter_guard;
+       "case_preflight_research_red_ink_dims_and_node_tldr" >:: case_preflight_research_red_ink_dims_and_node_tldr;
        QCheck_ounit.to_ounit2_test law_topo_sort_places_every_dep_before_dependent;
        QCheck_ounit.to_ounit2_test law_rewrite_status_preserves_extra_keys;
      ])

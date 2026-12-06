@@ -641,6 +641,8 @@ let do_update quest node edge fl id =
                               rc_quest = spec;
                               rc_map_owns = [];
                               rc_landed_nodes = [];
+                              rc_file_exists = None;
+                              rc_map_has_preflight = None;
                             } in
                             let pre_findings =
                               Chapter.check_pre_grade ~changed_files:touched ~node_spec ~ctx in
@@ -1538,6 +1540,21 @@ let do_q_check argv =
             match fold_node quest n with
             | Some (_, ns, _) when ns.st = "landed" -> Some n
             | _ -> None) (list_nodes quest) in
+        let file_exists_in_repo rel =
+          let full = Filename.concat root rel in
+          Sys.file_exists full in
+        let map_has_full_preflight map_slug =
+          let rel = Layout.maps_dir ^ "/" ^ map_slug ^ "/" ^ Layout.map_file in
+          let abs = Filename.concat root rel in
+          if not (Sys.file_exists abs) || Sys.is_directory abs then false
+          else
+            match Quest_map.parse_string (read_file_or abs "") with
+            | Ok mspec ->
+                (match Option.bind mspec.Quest_map.chapters (fun ch ->
+                   Option.bind ch.mc_shape (fun sh -> sh.Quest_spec.sh_preflight_research)) with
+                 | Some (Quest_spec.Preflight_full _) -> true
+                 | _ -> false)
+            | Error _ -> false in
         let ctx = {
           Chapter.rc_today = Config.today_ymd ();
           rc_lifecycle = lifecycle;
@@ -1545,6 +1562,8 @@ let do_q_check argv =
           rc_quest = spec;
           rc_map_owns = [];
           rc_landed_nodes = landed_nodes;
+          rc_file_exists = Some file_exists_in_repo;
+          rc_map_has_preflight = Some map_has_full_preflight;
         } in
         let findings = Chapter.check_quest ?chapter:chapter_opt ctx in
         if fl.fmt = "table" then
@@ -1634,8 +1653,9 @@ let run_q argv =
       (match fold_node quest node with
        | None -> not_found "node" node
        | Some (_, s, text) ->
+           let tldr = node_tldr_opt ~quest ~node in
            print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
-             (node_verdict ~include_changes:(not fl.fast) ~history:(history_of_text text)
+             (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
                 quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: "n" :: node :: v :: tail when v = Names.verb_brief ->
       print_verdict ~fmt:"json" (do_brief quest node tail); 0
@@ -1649,8 +1669,9 @@ let run_q argv =
       (match fold_node quest node with
        | None -> not_found "node" node
        | Some (_, s, text) ->
+           let tldr = node_tldr_opt ~quest ~node in
            print_verdict ~fmt:"json"
-             (node_verdict ~history:(history_of_text text) quest node s (deps_of_text text) (timing_of_text text)); 0)
+             (node_verdict ?tldr ~history:(history_of_text text) quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: verb_raw :: rest when is_verb verb_raw ->
       let verb = normalize_verb verb_raw in
       (match verb, rest with
@@ -1672,8 +1693,9 @@ let run_q argv =
                 (match fold_node quest e with
                  | None -> not_found "node" e
                  | Some (_, s, text) ->
+                     let tldr = node_tldr_opt ~quest ~node:e in
                      print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
-                       (node_verdict ~include_changes:(not fl.fast) ~history:(history_of_text text)
+                       (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
                           quest e s (deps_of_text text) (timing_of_text text)); 0)
             | _ -> usage "node read takes at most one node")
        | "u", node :: edge :: tail ->

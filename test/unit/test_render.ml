@@ -153,6 +153,25 @@ let case_node_verdict_emits_history_while_node_json_stays_slim _ =
   assert_equal true (g0 |> member "mechanical" |> to_bool);
   assert_equal [ "craft.railway" ] (g0 |> member "rule_ids" |> to_list |> List.map to_string)
 
+let case_node_tldr_surfaces_in_json_table_and_tree_while_preserving_golden _ =
+  let s = { (Store.fresh_state ()) with Store.st = "todo"; cycle = 1 } in
+  let j = Render.node_json ~include_changes:false ~tldr:"Implement pure decoder and tests." "q1" "parser.1" s [] (Store.timing_of_text "") in
+  assert_equal (`String "Implement pure decoder and tests.") (Yojson.Safe.Util.member "tldr" j);
+  let fields = assoc {|{"quest": "q1", "state": "active", "rollup": "active", "ready": ["parser.1"],
+    "nodes": [
+      {"node": "parser.1", "state": "todo", "cycle": 1, "tldr": "Implement pure decoder and tests."},
+      {"node": "cli.1", "state": "todo", "cycle": 1}]}|} in
+  let tbl = capture (fun () -> Render.render_table_quest fields) in
+  assert_bool "table includes tldr header" (Claude_tx.contains tbl "tldr");
+  assert_bool "table includes node tldr" (Claude_tx.contains tbl "Implement pure decoder and tests.");
+  let tree = capture (fun () -> Render.render_tree fields) in
+  assert_bool "tree includes tldr line" (Claude_tx.contains tree "tldr: Implement pure decoder and tests.");
+  let single = assoc {|{"quest": "q1", "node": "parser.1", "state": "todo", "cycle": 1, "tldr": "Implement pure decoder and tests.", "legal_edges": ["handoff"]}|} in
+  let ntbl = capture (fun () -> Render.render_table_node single) in
+  assert_bool "node table includes tldr" (Claude_tx.contains ntbl "tldr: Implement pure decoder and tests.");
+  let ntree = capture (fun () -> Render.render_tree_node single) in
+  assert_bool "node tree includes tldr" (Claude_tx.contains ntree "tldr: Implement pure decoder and tests.")
+
 let () =
   run_test_tt_main
     ("render" >::: [
@@ -172,4 +191,5 @@ let () =
        "case_first_ts_of_text_extracts_first_ledger_timestamp" >:: case_first_ts_of_text_extracts_first_ledger_timestamp;
        "case_node_json_include_changes_false_skips_git_diff_and_emits_null" >:: case_node_json_include_changes_false_skips_git_diff_and_emits_null;
        "case_node_verdict_emits_history_while_node_json_stays_slim" >:: case_node_verdict_emits_history_while_node_json_stays_slim;
+       "case_node_tldr_surfaces_in_json_table_and_tree_while_preserving_golden" >:: case_node_tldr_surfaces_in_json_table_and_tree_while_preserving_golden;
      ])

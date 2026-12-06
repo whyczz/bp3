@@ -44,12 +44,25 @@ let sample_gctx =
          }
        }|})
 
-let mk_node ?(id = "n1") ?(lane = "micro") ?(output = "src/a.ml") ?(intent = "do work") ?(chapters = None) () =
+let default_preflight_waived =
+  Quest_spec.Preflight_waived { pf_reason = "tiny micro fixture"; pf_from_map = None }
+
+let default_preflight_full =
+  Quest_spec.Preflight_full {
+    pf_summary = "Audited repo and SOTA.";
+    pf_files_read = [ "src/a.ml" ];
+    pf_sota_refs = [ { sr_source = "https://example.com/sota"; sr_takeaway = "Use CLI gates." } ];
+    pf_constraints_challenged = [];
+  }
+
+let mk_node ?(id = "node-core-1-engine") ?(node = "core.1") ?(tldr = Some "Implement core engine logic cleanly.")
+    ?(kind = Store.Code) ?(lane = "micro") ?(output = "src/a.ml") ?(intent = "do work") ?(chapters = None) () =
   {
     Quest_spec.id;
-    node = id;
+    node;
     title = "Node " ^ id;
-    kind = Store.Code;
+    tldr;
+    kind;
     lane;
     depends_on = [];
     intent;
@@ -61,14 +74,23 @@ let mk_node ?(id = "n1") ?(lane = "micro") ?(output = "src/a.ml") ?(intent = "do
     chapters;
   }
 
-let mk_quest ?(title = "Demo") ?(tldr = "Summary") ?(chapters = None) ?(blast_radius = None) nodes =
+let mk_quest ?(status = Some "proposed") ?(title = "Demo") ?(tldr = "Summary") ?(chapters = None)
+    ?(blast_radius = None) nodes =
+  let default_shape =
+    Some {
+      Quest_spec.sh_problem = Some "p";
+      sh_goal = Some "g";
+      sh_demo = [];
+      sh_success_picture = [];
+      sh_preflight_research = Some default_preflight_waived;
+    } in
   let ch =
     match chapters with
     | Some c -> { c with Quest_spec.ch_nodes = nodes }
     | None ->
         {
           Quest_spec.ch_nodes = nodes;
-          ch_shape = None;
+          ch_shape = default_shape;
           ch_scope = None;
           ch_contract = None;
           ch_design = None;
@@ -78,7 +100,7 @@ let mk_quest ?(title = "Demo") ?(tldr = "Summary") ?(chapters = None) ?(blast_ra
   {
     Quest_spec.version = 1;
     quest = "demo";
-    status = Some "proposed";
+    status;
     date = Some "2026-12-02";
     title;
     tldr;
@@ -92,7 +114,7 @@ let mk_quest ?(title = "Demo") ?(tldr = "Summary") ?(chapters = None) ?(blast_ra
   }
 
 let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spec.Repo_src))
-    ?(context = Some sample_gctx) quest =
+    ?(context = Some sample_gctx) ?(file_exists = None) ?(map_has_preflight = None) quest =
   {
     Chapter.rc_today = today;
     rc_lifecycle = lifecycle;
@@ -100,6 +122,8 @@ let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spe
     rc_quest = quest;
     rc_map_owns = [];
     rc_landed_nodes = [];
+    rc_file_exists = file_exists;
+    rc_map_has_preflight = map_has_preflight;
   }
 
 let rule_ids fs = List.map (fun (f : Chapter.finding) -> f.f_rule_id) fs
@@ -129,12 +153,18 @@ let case_standard_and_prod_lifecycle_chapter_requirements _ =
   (* Filling all required chapters clears every blocking finding *)
   let full_ch = Some {
     Quest_spec.ch_nodes = [];
-    ch_shape = Some { sh_problem = Some "p"; sh_goal = Some "g"; sh_success_picture = [ "ok" ] };
+    ch_shape = Some {
+      sh_problem = Some "p"; sh_goal = Some "g";
+      sh_demo = [ "$ bp3 q check demo"; "-> ok" ];
+      sh_success_picture = [ "ok" ];
+      sh_preflight_research = Some default_preflight_full;
+    };
     ch_scope = Some { sc_in = [ "in1" ]; sc_out = [ "out1" ] };
     ch_contract = Some { ct_inputs = [ "in" ]; ct_outputs = [ "out" ]; ct_error_codes = [ "E_USAGE" ] };
     ch_design = Some {
       ds_summary = Some "clean";
       ds_data_models = [ "t" ]; ds_state_machine = []; ds_functions = [ "f" ];
+      ds_layout = [ "src/a.ml" ]; ds_names = [ "core.1" ]; ds_concepts = [ "pure core" ];
       ds_pseudocode = [];
       ds_diagrams = [];
       ds_alternatives = [ { alt_option = "alt"; alt_why_rejected = "no" } ];
@@ -299,15 +329,97 @@ let case_node_chapters_avoided_aliases_checked _ =
     nc_contract = Some { ct_inputs = [ "plug input" ]; ct_outputs = []; ct_error_codes = [] };
     nc_design = Some {
       ds_summary = Some "clean summary"; ds_data_models = []; ds_state_machine = [];
-      ds_functions = []; ds_pseudocode = []; ds_diagrams = [];
+      ds_functions = []; ds_layout = []; ds_names = []; ds_concepts = [];
+      ds_pseudocode = []; ds_diagrams = [];
       ds_alternatives = []; ds_failure_modes = [];
     };
     nc_decisions = [];
   } in
-  let q = mk_quest [ mk_node ~id:"node-nc" ~chapters:(Some nc) () ] in
+  let q = mk_quest [ mk_node ~id:"node-nc-1-contract" ~node:"nc.1" ~chapters:(Some nc) () ] in
   let fs = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx q) in
   assert_bool "detects avoided alias inside node.chapters.contract"
     (List.mem "chapter.avoided_term_alias" (rule_ids fs))
+
+let case_preflight_red_ink_dims_node_tldr_and_vague_names _ =
+  (* 1. Missing preflight_research fails on non-landed quest *)
+  let no_shape_ch = Some {
+    Quest_spec.ch_nodes = []; ch_shape = None; ch_scope = None; ch_contract = None;
+    ch_design = None; ch_decisions = []; ch_red_chair = None;
+  } in
+  let q_no_pf = mk_quest ~chapters:no_shape_ch [ mk_node ~lane:"micro" () ] in
+  assert_bool "missing preflight flagged"
+    (List.mem "chapter.missing_preflight_research" (rule_ids (Chapter.check_chapter ~chapter_id:Chapter.Shape (mk_ctx q_no_pf))));
+  (* 2. Waived preflight on standard quest without from_map is rejected; valid from_map passes *)
+  let waived_std = mk_quest [ mk_node ~lane:"standard" () ] in
+  assert_bool "waived on standard without from_map fails"
+    (List.mem "chapter.invalid_preflight_waiver" (rule_ids (Chapter.check_chapter ~chapter_id:Chapter.Shape (mk_ctx waived_std))));
+  let map_waived_ch = Some {
+    Quest_spec.ch_nodes = [];
+    ch_shape = Some {
+      sh_problem = Some "p"; sh_goal = Some "g"; sh_demo = [ "$ bp3 q r" ];
+      sh_success_picture = [];
+      sh_preflight_research = Some (Quest_spec.Preflight_waived { pf_reason = "inherited"; pf_from_map = Some "m1" });
+    };
+    ch_scope = None; ch_contract = None; ch_design = None; ch_decisions = []; ch_red_chair = None;
+  } in
+  let q_map_waived = mk_quest ~chapters:map_waived_ch [ mk_node ~lane:"standard" () ] in
+  assert_equal []
+    (Chapter.check_chapter ~chapter_id:Chapter.Shape
+       (mk_ctx ~map_has_preflight:(Some (fun m -> m = "m1")) q_map_waived));
+  assert_bool "from_map without map preflight fails"
+    (List.mem "chapter.invalid_preflight_waiver"
+       (rule_ids (Chapter.check_chapter ~chapter_id:Chapter.Shape
+                    (mk_ctx ~map_has_preflight:(Some (fun _ -> false)) q_map_waived))));
+  (* 3. Full preflight checks real repo paths and SOTA URL/claim-id *)
+  let bad_full_ch = Some {
+    Quest_spec.ch_nodes = [];
+    ch_shape = Some {
+      sh_problem = Some "p"; sh_goal = Some "g"; sh_demo = [ "$ bp3 q r" ];
+      sh_success_picture = [];
+      sh_preflight_research = Some (Quest_spec.Preflight_full {
+        pf_summary = "checked";
+        pf_files_read = [ "src/missing.ml"; "../escape.ml" ];
+        pf_sota_refs = [ { sr_source = "not-a-url-or-claim"; sr_takeaway = "nope" };
+                         { sr_source = "c-fresh"; sr_takeaway = "valid claim id" } ];
+        pf_constraints_challenged = [];
+      });
+    };
+    ch_scope = None; ch_contract = None; ch_design = None; ch_decisions = []; ch_red_chair = None;
+  } in
+  let q_bad_full = mk_quest ~chapters:bad_full_ch [ mk_node ~lane:"micro" () ] in
+  let pf_fs = Chapter.check_chapter ~chapter_id:Chapter.Shape (mk_ctx ~file_exists:(Some (fun p -> p = "src/a.ml")) q_bad_full) in
+  assert_equal 3 (List.length (List.filter (fun (f : Chapter.finding) -> f.f_rule_id = "chapter.invalid_preflight_research") pf_fs));
+  (* 4. Standard quest missing demo/layout/names/concepts flags chapter.missing_red_ink_dimensions *)
+  let std_ids = rule_ids (Chapter.check_quest (mk_ctx waived_std)) in
+  assert_bool "missing red-ink dimensions flagged" (List.mem "chapter.missing_red_ink_dimensions" std_ids);
+  (* 5. Node tldr validation (missing, multiline, too short, duplicates title) *)
+  let bad_tldrs = [
+    mk_node ~id:"node-auth-1" ~node:"auth.1" ~tldr:None ();
+    mk_node ~id:"node-auth-2" ~node:"auth.2" ~tldr:(Some "Line one\nLine two is long enough.") ();
+    mk_node ~id:"node-auth-3" ~node:"auth.3" ~tldr:(Some "Too short") ();
+    mk_node ~id:"node-auth-4" ~node:"auth.4" ~tldr:(Some "Node node-auth-4") ();
+  ] in
+  let tldr_fs = Chapter.check_node_tldr (mk_ctx (mk_quest bad_tldrs)) in
+  assert_equal 4 (List.length tldr_fs);
+  assert_bool "all flagged as missing_node_tldr"
+    (List.for_all (fun (f : Chapter.finding) -> f.f_rule_id = "chapter.missing_node_tldr") tldr_fs);
+  (* 6. Vague placeholder node names rejected, descriptive names pass *)
+  let vague_nodes = [
+    mk_node ~id:"node-sub-1" ~node:"sub.1" ();
+    mk_node ~id:"node-1" ~node:"node.1" ();
+    mk_node ~id:"n1" ~node:"n1" ();
+    mk_node ~id:"step-2" ~node:"step.2" ();
+  ] in
+  let vague_fs = Chapter.check_node_name (mk_ctx (mk_quest vague_nodes)) in
+  assert_equal 4 (List.length vague_fs);
+  assert_bool "all flagged as vague_node_name"
+    (List.for_all (fun (f : Chapter.finding) -> f.f_rule_id = "chapter.vague_node_name") vague_fs);
+  let good_nodes = [ mk_node ~id:"node-book-1-schema" ~node:"book.1" () ] in
+  assert_equal [] (Chapter.check_node_name (mk_ctx (mk_quest good_nodes)));
+  (* 7. Historical landed quest stays backwards-compatible (exempt from forward-only rules) *)
+  let hist_landed = mk_quest ~status:(Some "landed") ~chapters:no_shape_ch
+      [ mk_node ~id:"n1" ~node:"n1" ~tldr:None ~lane:"micro" () ] in
+  assert_equal [] (Chapter.check_quest (mk_ctx hist_landed))
 
 let () =
   run_test_tt_main
@@ -318,6 +430,7 @@ let () =
        "case_node_fanout_large_emits_minor_hint" >:: case_node_fanout_large_emits_minor_hint;
        "case_craft_rule_id_check_in_red_chair" >:: case_craft_rule_id_check_in_red_chair;
        "case_node_chapters_avoided_aliases_checked" >:: case_node_chapters_avoided_aliases_checked;
+       "case_preflight_red_ink_dims_node_tldr_and_vague_names" >:: case_preflight_red_ink_dims_node_tldr_and_vague_names;
        QCheck_ounit.to_ounit2_test law_check_quest_equals_concat_of_check_chapter;
        QCheck_ounit.to_ounit2_test law_pre_grade_blocks_iff_skill_code_mix_or_open_critical;
      ])

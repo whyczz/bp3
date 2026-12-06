@@ -10,5 +10,6 @@
   (glob_files ../../src/quest/*.ml)
   ../../context.json
   ../../backpack.json
+  ../../docs/maps/sqlite-engine/map.json
   (source_tree ../../skills))
  (libraries bp3_quest bp3_warden bp3_db bp3_repo bp3_ticket bp3_skills bp3_map sqlite3 ounit2 qcheck-core qcheck-ounit yojson str))

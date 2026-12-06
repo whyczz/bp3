@@ -81,7 +81,7 @@ type claims_chapter = {
 
 type craft_rule = {
   cr_id : string;
-  cr_scope : string;        (* "data" | "state" | "functions" | "errors" | "modules" *)
+  cr_scope : string;        (* "design" | "data" | "state" | "functions" | "errors" | "modules" *)
   cr_when : string;
   cr_prefer : string;
   cr_avoid : string;
@@ -108,7 +108,7 @@ type t = {
 let valid_severities = [ "critical"; "major"; "minor" ]
 let valid_scopes = [ "stack"; "design"; "code"; "grade"; "release" ]
 let valid_enforcements = [ "deterministic"; "grader"; "owner_signoff" ]
-let valid_craft_scopes = [ "data"; "state"; "functions"; "errors"; "modules" ]
+let valid_craft_scopes = [ "design"; "data"; "state"; "functions"; "errors"; "modules" ]
 let valid_craft_severities = [ "major"; "minor" ]
 let valid_craft_enforcements = [ "design"; "grader"; "deterministic" ]
 

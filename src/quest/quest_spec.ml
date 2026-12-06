@@ -25,10 +25,29 @@ let lifecycle_source_to_string = function
 
 (* ---------- Nested Quest Chapters (quest.json "chapters": { ... }) ---------- *)
 
+type sota_ref = {
+  sr_source : string;
+  sr_takeaway : string;
+}
+
+type preflight_research =
+  | Preflight_full of {
+      pf_summary : string;
+      pf_files_read : string list;
+      pf_sota_refs : sota_ref list;
+      pf_constraints_challenged : string list;
+    }
+  | Preflight_waived of {
+      pf_reason : string;
+      pf_from_map : string option;
+    }
+
 type shape_chapter = {
   sh_problem : string option;
   sh_goal : string option;
+  sh_demo : string list;
   sh_success_picture : string list;
+  sh_preflight_research : preflight_research option;
 }
 
 type scope_chapter = {
@@ -63,6 +82,9 @@ type design_chapter = {
   ds_data_models : string list;
   ds_state_machine : string list;
   ds_functions : string list;
+  ds_layout : string list;
+  ds_names : string list;
+  ds_concepts : string list;
   ds_pseudocode : string list;
   ds_diagrams : diagram_spec list;
   ds_alternatives : alternative_spec list;
@@ -109,6 +131,7 @@ type node_spec = {
   id : string;
   node : string;
   title : string;
+  tldr : string option;
   kind : Store.node_kind;
   lane : string;
   depends_on : string list;
@@ -229,13 +252,56 @@ let decode_optional_blast_radius : blast_radius option Json_decode.t =
 
 (* ---------- Chapters decoders ---------- *)
 
+let decode_sota_ref idx : sota_ref Json_decode.t =
+  let open Json_decode in
+  let prefix = Printf.sprintf "chapters.shape.preflight_research.sota_refs[%d]" idx in
+  strict_object ~scope:prefix ~allowed:[ "source"; "takeaway" ]
+    (let+ sr_source = req_non_empty_string ~scope:prefix "source"
+     and+ sr_takeaway = req_non_empty_string ~scope:prefix "takeaway" in
+     { sr_source; sr_takeaway })
+
+let decode_preflight_research : preflight_research Json_decode.t =
+  let open Json_decode in
+  let scope = "chapters.shape.preflight_research" in
+  function
+  | `Assoc _ as obj ->
+      (match assoc_opt "mode" obj with
+       | Some (`String "full") ->
+           strict_object ~scope
+             ~allowed:[ "mode"; "summary"; "files_read"; "sota_refs"; "constraints_challenged" ]
+             (let+ pf_summary = req_non_empty_string ~scope "summary"
+              and+ pf_files_read =
+                string_list_field ~missing:(scope ^ ".files_read must be a non-empty array of strings")
+                  ~allow_empty:false "files_read"
+              and+ pf_sota_refs =
+                field ~scope "sota_refs"
+                  (non_empty_list ~field:(scope ^ ".sota_refs") decode_sota_ref)
+              and+ pf_constraints_challenged =
+                string_list_field ~allow_empty:true "constraints_challenged" in
+              Preflight_full { pf_summary; pf_files_read; pf_sota_refs; pf_constraints_challenged })
+             obj
+       | Some (`String "waived") ->
+           strict_object ~scope ~allowed:[ "mode"; "reason"; "from_map" ]
+             (let+ pf_reason = req_non_empty_string ~scope "reason"
+              and+ pf_from_map =
+                opt_field "from_map" (non_empty_string ~field:(scope ^ ".from_map")) in
+              Preflight_waived { pf_reason; pf_from_map })
+             obj
+       | Some (`String m) ->
+           Error [ scope ^ ".mode invalid: " ^ m ^ " (expected full|waived)" ]
+       | _ ->
+           Error [ scope ^ ".mode must be full or waived" ])
+  | _ -> Error [ scope ^ " must be an object or null" ]
+
 let decode_shape_chapter : shape_chapter Json_decode.t =
   let open Json_decode in
   object_ ~scope:"chapters.shape"
     (let+ sh_problem = decode_optional_str ~field:"problem"
      and+ sh_goal = decode_optional_str ~field:"goal"
-     and+ sh_success_picture = string_list_field ~allow_empty:true "success_picture" in
-     { sh_problem; sh_goal; sh_success_picture })
+     and+ sh_demo = decode_raw_lines_field ~field:"demo"
+     and+ sh_success_picture = string_list_field ~allow_empty:true "success_picture"
+     and+ sh_preflight_research = opt_field "preflight_research" decode_preflight_research in
+     { sh_problem; sh_goal; sh_demo; sh_success_picture; sh_preflight_research })
 
 let decode_scope_chapter : scope_chapter Json_decode.t =
   let open Json_decode in
@@ -297,11 +363,15 @@ let decode_design_chapter : design_chapter Json_decode.t =
      and+ ds_data_models = string_list_field ~allow_empty:true "data_models"
      and+ ds_state_machine = string_list_field ~allow_empty:true "state_machine"
      and+ ds_functions = string_list_field ~allow_empty:true "functions"
+     and+ ds_layout = decode_raw_lines_field ~field:"layout"
+     and+ ds_names = decode_raw_lines_field ~field:"names"
+     and+ ds_concepts = decode_raw_lines_field ~field:"concepts"
      and+ ds_pseudocode = decode_raw_lines_field ~field:"pseudocode"
      and+ ds_diagrams = decode_obj_list ~field:"diagrams" decode_diagram_spec
      and+ ds_alternatives = decode_obj_list ~field:"alternatives_considered" decode_alternative_spec
      and+ ds_failure_modes = decode_obj_list ~field:"failure_modes" decode_failure_mode_spec in
-     { ds_summary; ds_data_models; ds_state_machine; ds_functions; ds_pseudocode;
+     { ds_summary; ds_data_models; ds_state_machine; ds_functions;
+       ds_layout; ds_names; ds_concepts; ds_pseudocode;
        ds_diagrams; ds_alternatives; ds_failure_modes })
 
 let decode_decision_entry idx : decision_entry Json_decode.t =
@@ -469,10 +539,15 @@ let decode_node idx : node_spec Json_decode.t =
         if assoc_opt "design" obj <> None || assoc_opt "pseudocode" obj <> None then
           Error [ label ^ ": node.design and node.pseudocode moved into node.chapters.design" ]
         else Ok () in
-      (let* (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) =
+      let decode_node_tldr =
+        opt_field "tldr" (function
+          | `String s -> Ok s
+          | _ -> Error [ label ^ ".tldr must be a string" ]) in
+      (let* (id, node, title, tldr, kind, lane, depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) =
          let+ id = decode_id
          and+ node = decode_node_num
          and+ title = req_non_empty_string ~scope:label "title"
+         and+ tldr = decode_node_tldr
          and+ kind = decode_kind
          and+ lane = decode_lane
          and+ depends_on = decode_deps
@@ -484,11 +559,11 @@ let decode_node idx : node_spec Json_decode.t =
          and+ notes = string_list_field ~allow_empty:true "notes"
          and+ chapters = decode_node_chapters ~label
          and+ acceptance = decode_acceptance ~prefix:label in
-         (id, node, title, kind, lane, depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) in
+         (id, node, title, tldr, kind, lane, depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) in
        fun _ ->
          Result.map
            (fun () ->
-             { id; node; title; kind; lane; depends_on; intent; output;
+             { id; node; title; tldr; kind; lane; depends_on; intent; output;
                acceptance; target; max_iterations; notes; chapters })
            (check_explore kind target)) j
   | _ -> Error [ prefix ^ " must be an object" ]

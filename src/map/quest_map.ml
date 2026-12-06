@@ -54,6 +54,14 @@ type shared_context = {
   sc_metadata : (string * Yojson.Safe.t) list;
 }
 
+type map_chapters = {
+  mc_shape : Quest_spec.shape_chapter option;
+  mc_contract : Quest_spec.contract_chapter option;
+  mc_design : Quest_spec.design_chapter option;
+  mc_decisions : Quest_spec.decision_entry list;
+  mc_red_chair : Quest_spec.red_chair_chapter option;
+}
+
 type t = {
   version : int;
   id : string;
@@ -62,6 +70,7 @@ type t = {
   context : string;
   refs : string list;
   shared_context : shared_context option;
+  chapters : map_chapters option;
   status : map_status;
   lifecycle : Backpack.lifecycle option;
   overlap_files : string list;
@@ -407,6 +416,23 @@ let decode_shared_context : shared_context option Json_decode.t =
          { sc_prose; sc_diagrams; sc_metadata }) sc_j
     | _ -> Error [ "shared_context must be an object or null" ])
 
+let decode_map_chapters : map_chapters option Json_decode.t =
+  let open Json_decode in
+  opt_field "chapters" (function
+    | `Assoc _ as ch_j ->
+        strict_object ~scope:"chapters"
+          ~allowed:[ "shape"; "contract"; "design"; "decisions"; "red_chair" ]
+          (let+ mc_shape = opt_field "shape" Quest_spec.decode_shape_chapter
+           and+ mc_contract = opt_field "contract" Quest_spec.decode_contract_chapter
+           and+ mc_design = opt_field "design" Quest_spec.decode_design_chapter
+           and+ mc_decisions =
+             opt_field_default "decisions" []
+               (list_items ~field:"chapters.decisions" Quest_spec.decode_decision_entry)
+           and+ mc_red_chair = opt_field "red_chair" Quest_spec.decode_red_chair_chapter in
+           { mc_shape; mc_contract; mc_design; mc_decisions; mc_red_chair })
+          ch_j
+    | _ -> Error [ "chapters must be an object or null" ])
+
 let decode_map : t Json_decode.t =
   let open Json_decode in
   let decode_version j =
@@ -464,12 +490,13 @@ let decode_map : t Json_decode.t =
        and+ context = req_non_empty_string ~scope:"" "context"
        and+ refs = map dedup (string_list_field ~allow_empty:true "refs")
        and+ shared_context = decode_shared_context
+       and+ chapters = decode_map_chapters
        and+ status = decode_status
        and+ lifecycle = decode_lifecycle
        and+ overlap_files = decode_overlap
        and+ tracks = decode_tracks
        and+ quests = decode_quests in
-       { version; id; title; tldr; context; refs; shared_context; status; lifecycle; overlap_files; tracks; quests }) root
+       { version; id; title; tldr; context; refs; shared_context; chapters; status; lifecycle; overlap_files; tracks; quests }) root
   | _ -> Error [ "map.json root must be a JSON object" ]
 
 let parse_json j = Json_decode.run decode_map j
@@ -1011,7 +1038,47 @@ let check spec facts =
                       ("map_branch", match facts.lf_map_branch with Some b -> `String b | None -> `Null) ])
           else None
       | None -> None) ef.ef_merged in
-  let all = track_errs @ dep_diags @ cycle_errs @ icebox_diags @ wave_diags @ lifecycle_errs @ merge_drift_warns in
+  let chapter_diags =
+    match spec.chapters with
+    | None -> []
+    | Some ch ->
+        let rc_errs =
+          match ch.mc_red_chair with
+          | None -> []
+          | Some rc ->
+              let unresolved =
+                List.filter_map (fun (f : Quest_spec.red_chair_finding) ->
+                  if f.rc_disposition = "open" && (f.rc_severity = "critical" || f.rc_severity = "major") then
+                    Some
+                      (mk_err "E_MAP_RED_CHAIR_OPEN"
+                         (Printf.sprintf "map chapters.red_chair has open %s finding %s: %s"
+                            f.rc_severity f.rc_id f.rc_claim)
+                         [ ("finding_id", `String f.rc_id);
+                           ("severity", `String f.rc_severity) ])
+                  else None) rc.rc_findings in
+              let open_qs =
+                List.map (fun (oq : Quest_spec.open_question) ->
+                  mk_err "E_MAP_OPEN_QUESTION"
+                    (Printf.sprintf "map chapters.red_chair has unresolved open question (owner: %s): %s"
+                       oq.oq_owner oq.oq_question)
+                    [ ("owner", `String oq.oq_owner) ]) rc.rc_open_questions in
+              unresolved @ open_qs in
+        let dup_meta_warns =
+          match spec.shared_context with
+          | None -> []
+          | Some sc ->
+              let moved_keys = [ "contract"; "design"; "decisions" ] in
+              List.filter_map (fun k ->
+                if List.mem_assoc k sc.sc_metadata then
+                  Some
+                    (mk_warn "W_MAP_METADATA_DUPLICATE"
+                       (Printf.sprintf
+                          "shared_context.metadata still contains %S alongside typed chapters; remove the duplicate key."
+                          k)
+                       [ ("key", `String k) ])
+                else None) moved_keys in
+        rc_errs @ dup_meta_warns in
+  let all = track_errs @ dep_diags @ cycle_errs @ icebox_diags @ wave_diags @ lifecycle_errs @ merge_drift_warns @ chapter_diags in
   let errors = List.filter (fun d -> d.d_level = Err) all in
   let warnings = List.filter (fun d -> d.d_level = Warn) all in
   { ck_ok = (errors = []); ck_errors = errors; ck_warnings = warnings; ck_waves = ev.ev_waves }
@@ -1214,6 +1281,7 @@ let rollup_json ~path ev (ck : check_result) =
       ("context", `String s.context);
       ("refs", `List (List.map (fun r -> `String r) s.refs));
       ("shared_context", shared_context_json s.shared_context);
+      ("has_chapters", `Bool (s.chapters <> None));
       ("status", `String (map_status_to_string s.status));
       ("lifecycle", opt_str_json (Option.map Backpack.lifecycle_to_string s.lifecycle));
       ("path", `String path);

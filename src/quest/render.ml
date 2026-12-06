@@ -83,11 +83,35 @@ let first_ts_of_text text =
            with Yojson.Json_error _ -> None) in
   loop (String.split_on_char '\n' text)
 
-let node_json ?(include_changes = true) _q e s deps (t : timing) =
+let read_quest_spec_opt q =
+  try
+    let root = current_root () in
+    let p = Filename.concat root (quest_json_path q) in
+    if not (Sys.file_exists p) || Sys.is_directory p then None
+    else
+      let raw = read_file_or p "" in
+      Result.to_option (Quest_spec.parse_string raw)
+  with Sys_error _ | Verdict _ -> None
+
+let tldr_of_spec spec_opt node_id =
+  Option.bind spec_opt (fun spec ->
+    Option.bind (Quest_spec.find_node spec node_id) (fun (n : Quest_spec.node_spec) ->
+      Option.bind n.tldr (fun s ->
+        let t = String.trim s in
+        if t = "" then None else Some t)))
+
+let node_tldr_opt ~quest ~node =
+  tldr_of_spec (read_quest_spec_opt quest) node
+
+let node_json ?(include_changes = true) ?tldr _q e s deps (t : timing) =
   let changes =
     if include_changes then
       (match commit_changes s.last_commit with Some xs -> `List xs | None -> `Null)
     else `Null in
+  let tldr_field =
+    match tldr with
+    | Some s when String.trim s <> "" -> [ ("tldr", json_str (String.trim s)) ]
+    | _ -> [] in
   let base = [
     ("node", json_str e); ("kind", json_str (node_kind_to_string s.node_kind));
     ("state", json_str s.st); ("fin", node_fin s); ("cycle", `Int s.cycle);
@@ -107,7 +131,7 @@ let node_json ?(include_changes = true) _q e s deps (t : timing) =
        ("checkpoint", (match s.blocked_checkpoint with Some c -> json_str c | None -> `Null));
        ("since", json_str s.blocked_since)] else `Null));
     ("changes", changes); (* null = unsure or skipped under --fast *)
-  ] in
+  ] @ tldr_field in
   let fields =
     if s.node_kind = Explore then base @ [("explore", explore_json s)]
     else base in
@@ -142,8 +166,8 @@ let history_fields (h : node_history) =
     ("grades", `List (List.map grade_json h.grades));
   ]
 
-let node_verdict ?(include_changes = true) ?history quest e s deps t =
-  match node_json ~include_changes quest e s deps t with
+let node_verdict ?(include_changes = true) ?tldr ?history quest e s deps t =
+  match node_json ~include_changes ?tldr quest e s deps t with
   | `Assoc fs ->
       let extra = match history with Some h -> history_fields h | None -> [] in
       `Assoc (("ok", `Bool true) :: ("quest", json_str quest) :: fs @ extra)
@@ -155,6 +179,7 @@ let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =
   | None -> not_found "quest" q
   | Some (_, qs, _qt, _deps, qtext) ->
       let created_at = first_ts_of_text qtext in
+      let spec_opt = read_quest_spec_opt q in
       let nodes = list_nodes q in
       let node_infos = List.map (fun e ->
         match fold_node q e with
@@ -193,7 +218,9 @@ let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =
       (`Assoc [
         ("quest", json_str q); ("state", json_str qs.st);
         ("created_at", (match created_at with Some ts -> json_str ts | None -> `Null));
-        ("nodes", `List (List.map (fun (e, s, deps, t) -> node_json ~include_changes q e s deps t) node_infos));
+        ("nodes", `List (List.map (fun (e, s, deps, t) ->
+           let tldr = tldr_of_spec spec_opt e in
+           node_json ~include_changes ?tldr q e s deps t) node_infos));
         ("ready_set_waves", `List (List.map (fun w -> `List (List.map json_str w)) waves));
         ("ready", `List (List.map json_str ready));
         ("starved", `List (List.map (fun (b, ids) ->
@@ -292,6 +319,10 @@ let render_tree fields =
         let fin = match g "fin" with Some (`String f) -> " (" ^ f ^ ")" | _ -> "" in
         Printf.printf "%s%s %s - %s%s, cycle %d, commit %s%s%s\n"
           branch (tree_marker state) (s "node") state fin cycle (short_commit commit) counts owed;
+        (match g "tldr" with
+         | Some (`String t) when String.trim t <> "" ->
+             Printf.printf "%s├── tldr: %s\n" prefix (String.trim t)
+         | _ -> ());
         file_leaves prefix (g "changes")
     | _ -> ()) nodes;
   (match get "inbox" with
@@ -319,6 +350,10 @@ let render_tree_node fields =
     (s "quest") (tree_marker state) (s "node") state
     (match g "fin" with Some (`String f) -> " (" ^ f ^ ")" | _ -> "") cycle
     (short_commit commit);
+  (match g "tldr" with
+   | Some (`String t) when String.trim t <> "" ->
+       Printf.printf "    ├── tldr: %s\n" (String.trim t)
+   | _ -> ());
   file_leaves_open "    " (g "changes");
   Printf.printf "    └── legal: %s\n" (if legal = "" then "none" else legal)
 
@@ -368,6 +403,11 @@ let cell_commit fs =
 let cell_changes fs =
   change_counts (match List.assoc_opt "changes" fs with Some v -> v | None -> `Null)
 
+let cell_tldr fs =
+  match List.assoc_opt "tldr" fs with
+  | Some (`String t) when String.trim t <> "" -> String.trim t
+  | _ -> "-"
+
 let render_table_quest fields =
   let get k = List.assoc_opt k fields in
   let str k = match get k with Some (`String s) -> s | _ -> "?" in
@@ -378,13 +418,24 @@ let render_table_quest fields =
            (List.map (function `String x -> x | o -> Yojson.Safe.to_string o) xs)
      | _ -> "");
   let nodes = match get "nodes" with Some (`List xs) -> xs | _ -> [] in
+  let has_tldr =
+    List.exists (function
+      | `Assoc fs ->
+          (match List.assoc_opt "tldr" fs with
+           | Some (`String t) when String.trim t <> "" -> true
+           | _ -> false)
+      | _ -> false) nodes in
   let rows = List.filter_map (fun item ->
     match item with
     | `Assoc fs ->
-        Some [cell_str fs "node"; cell_str fs "state"; cell_cycle fs;
-              cell_commit fs; cell_changes fs]
+        let base = [cell_str fs "node"; cell_str fs "state"; cell_cycle fs;
+                    cell_commit fs; cell_changes fs] in
+        Some (if has_tldr then base @ [cell_tldr fs] else base)
     | _ -> None) nodes in
-  render_rows ["node"; "state"; "cycle"; "commit"; "changes"] rows
+  let headers =
+    if has_tldr then ["node"; "state"; "cycle"; "commit"; "changes"; "tldr"]
+    else ["node"; "state"; "cycle"; "commit"; "changes"] in
+  render_rows headers rows
 
 let render_table_node fields =
   let g k = List.assoc_opt k fields in
@@ -398,6 +449,10 @@ let render_table_node fields =
   Printf.printf "%s / %s — %s, cycle %d, commit %s, legal: %s\n"
     (s "quest") (s "node") (s "state") cycle (short_commit commit)
     (if legal = "" then "none" else legal);
+  (match g "tldr" with
+   | Some (`String t) when String.trim t <> "" ->
+       Printf.printf "tldr: %s\n" (String.trim t)
+   | _ -> ());
   (match g "changes" with
    | Some (`List xs) ->
        let rows = List.filter_map (fun item ->
