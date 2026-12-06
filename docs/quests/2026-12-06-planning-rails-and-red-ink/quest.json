@@ -618,25 +618,26 @@
             "summary": "Offload slice order, LGTM pauses, and preflight schema validation to `bp3 red-ink` and `bp3 q check`; keep SKILL.md dense and focused on Socratic posture, dual pre-flight briefs, Hickey Simplifier/Density cuts, stale-constraint challenges, and Map Mode.",
             "pseudocode": [
               "quest_or_map_flow(intent):",
-              "  pf = parallel(subagent_codebase_spirit, subagent_external_sota)",
-              "  draft = write_book(intent, pf)",
-              "  findings = parallel(red_chair(draft), simplifier_hickey_density(draft))",
+              "  pf = parallel(subagent_codebase_spirit, subagent_external_sota)        # Entry Pass",
+              "  draft = write_book_10_red_ink_dims(intent, pf)                         # Core Work",
+              "  findings = parallel(cold_red_chair(draft), cold_simplifier(draft))     # Exit Pass",
               "  apply_cuts_and_record(draft, findings)  # chapters.red_chair.findings[]",
               "  assert run('bp3 q check' or 'bp3 map check').ok",
+              "  run_auto_warden_hci_if_multi_turn(draft)                               # Auto-Warden HCI",
               "",
               "red_ink_flow(target):",
-              "  if not has_simplifier_findings(target): run_cold_simplifier(target)",
+              "  run_entry_pass_if_missing(target)                                      # Entry Pass (skip if preflight+simplifier present)",
               "  run('bp3 red-ink start ' + target)",
-              "  while slice != 'settled':",
+              "  while slice != 'settled':                                              # Core Work",
               "    orient_with_simplicity_density_check(slice)",
               "    res = run('bp3 red-ink tick ' + target)",
               "    if res.action == 'PAUSE_AND_REFLECT': pause_and_reframe()",
               "    if verbatim_owner_lgtm: run('bp3 red-ink advance ' + target + ' --owner-quote ...')",
-              "  exit_findings = parallel(cold_red_chair(copy), cold_simplifier_density(copy))",
+              "  exit_findings = parallel(cold_red_chair(copy), cold_simplifier(copy))  # Exit Pass",
               "  resolve_or_reopen(exit_findings)",
               "  run('bp3 red-ink finish ' + target)",
               "  hci_audit = run('bp3 warden ' + target) + run('bp3 warden human-log --phase red-ink')",
-              "  present_exit_pack_and_hci_proposals(hci_audit)"
+              "  present_exit_pack_and_hci_proposals(hci_audit)                         # Auto-Warden HCI"
             ]
           },
           "decisions": []
@@ -648,7 +649,7 @@
             "bash test/skills.sh",
             "wc -l skills/red-ink/SKILL.md skills/quest/SKILL.md && make check-full"
           ],
-          "done_when": "`skills/red-ink/SKILL.md` <= 260 lines, `skills/quest/SKILL.md` <= 240 lines, `skills/naming/SKILL.md` has zero retired branch-prefix or `tape.log` drift, all 5 skills reference `bp3 red-ink` / `preflight_research` / Hickey Simplifier & per-slice Density pass / node `tldr` / Map Mode accurately, and `make check-full` passes.",
+          "done_when": "`skills/red-ink/SKILL.md` <= 260 lines, `skills/quest/SKILL.md` <= 240 lines, `skills/naming/SKILL.md` has zero retired branch-prefix or `tape.log` drift, all 5 skills reference `bp3 red-ink` / `preflight_research` / uniform Pass Sandwich (Entry Pass, Exit Pass, Auto-Warden HCI audit) across `quest`, `map`, and `red-ink` / Hickey Simplifier & per-slice Density pass / node `tldr` / Map Mode accurately, and `make check-full` passes.",
           "trace": [
             "./scripts/check-skills skills ... -> exit 0",
             "bash test/skills.sh -> ok",
