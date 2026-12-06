@@ -2,7 +2,7 @@
   "version": 1,
   "quest": "2026-12-05-sqlite-quest-store",
   "date": "2026-12-06",
-  "human_feedback": "Pending owner check-in (unattended /induct-yolo run; awaiting owner disposal of P1-P3 and Wave 1 release + make install).",
+  "human_feedback": "Owner approved and applied Warden proposals P1, P2, and P3 at f0c21c8d.",
   "warden_summary": {
     "sessions_scanned": 13,
     "by_layer": {
@@ -103,7 +103,7 @@
         "tx:/Users/whycz/.gemini/antigravity-cli/brain/24718c12-58e6-4b12-8aa5-636d1dcffde6/.system_generated/logs/transcript.jsonl"
       ],
       "rationale": "skills.1 cold correctness grader flagged that completions/_bp3:173 and completions/bp3.bash:177 suggest --format for bp3 db backup, whereas src/db/db_cli.ml parse_backup_flags only accepts --to and --keep and rejects --format with E_USAGE. Pruning check: removes the erroneous --format entries (net negative lines in completions) and adds a deterministic check in test/completion.sh.",
-      "disposition": "pending"
+      "disposition": "applied f0c21c8d"
     },
     {
       "id": "p2",
@@ -121,7 +121,7 @@
         "tx:/Users/whycz/.gemini/antigravity-cli/brain/24718c12-58e6-4b12-8aa5-636d1dcffde6/.system_generated/logs/transcript.jsonl"
       ],
       "rationale": "skills.1 cold grader identified 4 remaining out-of-scope references to ledger.jsonl/metrics.jsonl (skills/induct-quest/SKILL.md:226,255; skills/induct-quest-yolo/SKILL.md:12; skills/naming/SKILL.md:43,45; context.json:4) plus test/skills.sh:323. Pruning check: replaces stale wording 1-for-1 (0 net lines added) and locks out future drift via test/skills.sh.",
-      "disposition": "pending"
+      "disposition": "applied f0c21c8d"
     },
     {
       "id": "p3",
@@ -138,7 +138,7 @@
         "tx:/Users/whycz/.gemini/antigravity-cli/brain/b26cf90a-1705-4b22-8d4b-b33eacd619ef/.system_generated/logs/transcript.jsonl#step:355"
       ],
       "rationale": "store.1 caused all 6 context_bloat findings and the quest's only cycle_outlier (3 cycles; 77-turn red-chair, 406k-tok craft), while all 3 focused nodes shipped in c1 with 0 bloat. feedback_rollup also shows context_bloat in 4/4 recent quests and cycle_outlier in 3/4. Changing is_high_fanout_output in src/quest/chapter.ml from n_subs > 2 to n_subs >= 2 deterministically flags src/+test/ mega-nodes during bp3 q check before /induct starts (zero prose added).",
-      "disposition": "pending"
+      "disposition": "applied f0c21c8d"
     }
   ]
 }
