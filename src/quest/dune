@@ -4,7 +4,7 @@
  (name bp3_quest)
  (wrapped false)
  (modules :standard \ main run_suites migrate_md_cli)
- (libraries yojson unix str))
+ (libraries bp3_db bp3_repo sqlite3 yojson unix str))
 
 (executable
  (name main)

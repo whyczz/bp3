@@ -762,6 +762,304 @@ let law_history_of_text_preserves_order_and_graded_cycles =
            else g.gr_verdict = "needs_fix" && g.gr_mechanical = List.nth mech_flags i) h.grades
          |> List.for_all Fun.id)
 
+(* ---------- Store_db SQLite persistence (store-db.1) ---------- *)
+
+let with_mem_repo_db f =
+  Db.with_db ~path:":memory:" (fun db ->
+      Db.exec_params db
+        "INSERT INTO repos (name, root_path, mode, added_at, last_seen_at) \
+         VALUES ('bp3', '/Users/example/bp3', 'self', '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z');"
+        [];
+      let repo_id = Int64.to_int (Sqlite3.last_insert_rowid db) in
+      f db repo_id)
+
+let mk_ev ?(ts = "2026-12-05T00:00:00Z") ?(from_st = "") ?(to_st = "todo") ?(cycle = 1)
+    ?commit_sha ?verdict ?(reason = "r") ?(decider = "agent") ?(run_id = "") ?checkpoint
+    ?(extra = []) edge =
+  {
+    Store_db.ne_ts = ts;
+    ne_edge = edge;
+    ne_from_st = from_st;
+    ne_to_st = to_st;
+    ne_cycle = cycle;
+    ne_commit_sha = commit_sha;
+    ne_verdict = verdict;
+    ne_reason = reason;
+    ne_harness = "agy";
+    ne_model = "m1";
+    ne_decider = decider;
+    ne_bp3_version = Gitx.bp3_version;
+    ne_run_id = run_id;
+    ne_checkpoint = checkpoint;
+    ne_extra = extra;
+  }
+
+let case_store_db_quest_node_crud_and_atomic_rollback _ =
+  with_mem_repo_db (fun db repo_id ->
+      let qev = mk_ev ~to_st:"proposed" ~extra:[ ("goal_type", `String "default") ] "create" in
+      let dup_nodes =
+        [
+          {
+            Store_db.ns_node = "node-1-a";
+            ns_kind = "code";
+            ns_lane = "standard";
+            ns_depends_on = [];
+            ns_event = mk_ev ~to_st:"todo" "create";
+          };
+          {
+            Store_db.ns_node = "node-1-a";
+            ns_kind = "code";
+            ns_lane = "standard";
+            ns_depends_on = [];
+            ns_event = mk_ev ~to_st:"todo" "create";
+          };
+        ]
+      in
+      (* Duplicate node in create_quest_with_nodes_in must rollback entire tx *)
+      (match
+         Store_db.create_quest_with_nodes_in db ~repo_id ~slug:"rollback-q" ~goal_type:"default"
+           ~depends_on:[] ~ts:"2026-12-05T00:00:00Z" ~quest_event:qev ~nodes:dup_nodes ()
+       with
+       | Ok _ -> assert_failure "expected E_EXISTS on duplicate node seed"
+       | Error e -> assert_equal ~printer:Fun.id Names.e_exists e.Gitx.ce_code);
+      assert_equal None (Store_db.get_quest_in db ~repo_id ~slug:"rollback-q");
+      assert_equal [] (Store_db.list_nodes_in db ~repo_id ~quest:"rollback-q");
+      assert_equal [] (Store_db.read_quest_events_in db ~repo_id ~quest:"rollback-q");
+      (* Clean atomic creation *)
+      let good_nodes =
+        [
+          {
+            Store_db.ns_node = "node-1-a";
+            ns_kind = "code";
+            ns_lane = "standard";
+            ns_depends_on = [];
+            ns_event = mk_ev ~to_st:"todo" "create";
+          };
+          {
+            Store_db.ns_node = "node-2-b";
+            ns_kind = "code";
+            ns_lane = "high-blast-radius";
+            ns_depends_on = [ "node-1-a" ];
+            ns_event = mk_ev ~to_st:"todo" ~extra:[ ("depends_on", `List [ `String "node-1-a" ]) ] "create";
+          };
+        ]
+      in
+      let q, ns =
+        match
+          Store_db.create_quest_with_nodes_in db ~repo_id ~slug:"demo-q" ~map_slug:"m1"
+            ~goal_type:"default" ~depends_on:[ "prev-q" ] ~ts:"2026-12-05T00:00:00Z"
+            ~quest_event:qev ~nodes:good_nodes ()
+        with
+        | Ok pair -> pair
+        | Error e -> assert_failure ("unexpected error: " ^ e.Gitx.ce_code)
+      in
+      assert_equal ~printer:Fun.id "active" q.q_status;
+      assert_equal (Some "m1") q.q_map_slug;
+      assert_equal ~printer:string_of_int 2 (List.length ns);
+      (* Quest status transition + versions read *)
+      (match
+         Store_db.update_quest_status_in db ~repo_id ~slug:"demo-q" ~status:"landed"
+           ~landed_at:"2026-12-05T01:00:00Z" ~release_tag:"v0.28.0"
+           ~event:(mk_ev ~from_st:"active" ~to_st:"landed" "promote") ()
+       with
+       | Ok q2 ->
+           assert_equal ~printer:Fun.id "landed" q2.q_status;
+           assert_equal (Some "v0.28.0") q2.q_release_tag
+       | Error e -> assert_failure ("update_quest_status failed: " ^ e.Gitx.ce_code));
+      assert_bool "bp3_version recorded"
+        (List.mem Gitx.bp3_version (Store_db.read_all_bp3_versions_in db ~repo_id));
+      (* Metrics dedupe with empty run_id (UNIQUE NULL-trap safe) *)
+      let m1 =
+        {
+          Store_db.m_ts = "2026-12-05T00:10:00Z";
+          m_metric = "grade.wall_s";
+          m_value_json = "12.5";
+          m_unit = "s";
+          m_cycle = 1;
+          m_run_id = "";
+          m_harness = "agy";
+          m_model = "flash";
+        }
+      in
+      assert_equal (1, 0)
+        (Store_db.insert_metrics_in db ~repo_id ~quest:"demo-q" ~node:"node-1-a" [ m1 ]);
+      assert_equal (0, 1)
+        (Store_db.insert_metrics_in db ~repo_id ~quest:"demo-q" ~node:"node-1-a" [ m1 ]);
+      assert_equal ~printer:string_of_int 1
+        (List.length (Store_db.read_metrics_in db ~repo_id ~quest:"demo-q" ~node:"node-1-a")))
+
+let case_store_db_seq_cas_and_statusline_cache _ =
+  with_mem_repo_db (fun db repo_id ->
+      ignore
+        (Store_db.create_quest_in db ~repo_id ~slug:"cas-q" ~goal_type:"default" ~depends_on:[]
+           ~ts:"2026-12-05T00:00:00Z" ~event:(mk_ev ~to_st:"proposed" "create") ());
+      ignore
+        (Store_db.create_node_in db ~repo_id ~quest:"cas-q" ~node:"node-1" ~kind:"code"
+           ~lane:"standard" ~depends_on:[] ~ts:"2026-12-05T00:00:00Z"
+           ~event:(mk_ev ~to_st:"todo" "create"));
+      (* seq=1 -> 2 succeeds *)
+      let n2 =
+        match
+          Store_db.append_node_event_in db ~repo_id ~quest:"cas-q" ~node:"node-1" ~expect_seq:1
+            ~next_state:"handed_off" ~next_cycle:1 ~next_last_commit:"abc1234"
+            ~event:(mk_ev ~from_st:"todo" ~to_st:"handed_off" ~commit_sha:"abc1234" "handoff") ()
+        with
+        | Ok n -> n
+        | Error e -> assert_failure ("append failed: " ^ e.Gitx.ce_code)
+      in
+      assert_equal ~printer:string_of_int 2 n2.n_seq;
+      assert_equal (Some "abc1234") n2.n_last_commit;
+      (* Stale expect_seq=1 must fail E_STALE_WORLD without mutating DB *)
+      (match
+         Store_db.append_node_event_in db ~repo_id ~quest:"cas-q" ~node:"node-1" ~expect_seq:1
+           ~next_state:"blocked" ~next_cycle:1
+           ~event:(mk_ev ~from_st:"todo" ~to_st:"blocked" "block") ()
+       with
+       | Ok _ -> assert_failure "expected E_STALE_WORLD on stale seq"
+       | Error e -> assert_equal ~printer:Fun.id Names.e_stale_world e.Gitx.ce_code);
+      assert_equal ~printer:string_of_int 2
+        (List.length (Store_db.read_node_events_in db ~repo_id ~quest:"cas-q" ~node:"node-1"));
+      (* Statusline stamp + active-hint flat files *)
+      let tmp = Filename.temp_dir "bp3-test-cache." "" in
+      let rec rm_rf p =
+        match Unix.lstat p with
+        | { Unix.st_kind = Unix.S_DIR; _ } ->
+            Array.iter
+              (fun e -> rm_rf (Filename.concat p e))
+              (try Sys.readdir p with Sys_error _ -> [||]);
+            (try Unix.rmdir p with Unix.Unix_error _ -> ())
+        | _ -> (try Unix.unlink p with Unix.Unix_error _ -> ())
+        | exception Unix.Unix_error _ -> ()
+      in
+      Fun.protect
+        ~finally:(fun () -> rm_rf tmp)
+        (fun () ->
+          Store_db.write_active_hint ~git_common_dir:tmp ~quest:"cas-q";
+          Store_db.bump_statusline_stamp ~git_common_dir:tmp ~quest:"cas-q" ~seq:2;
+          assert_equal ~printer:Fun.id "cas-q"
+            (String.trim (Gitx.read_file_or (Store_db.active_hint_path ~git_common_dir:tmp) ""));
+          assert_bool "quest stamp starts with cas-q:2:"
+            (String.starts_with ~prefix:"cas-q:2:"
+               (Gitx.read_file_or (Store_db.quest_stamp_path ~git_common_dir:tmp ~quest:"cas-q") ""));
+          Store_db.clear_active_hint_if_matches ~git_common_dir:tmp ~quest:"other-q";
+          assert_bool "non-matching clear preserves hint"
+            (Sys.file_exists (Store_db.active_hint_path ~git_common_dir:tmp));
+          Store_db.clear_active_hint_if_matches ~git_common_dir:tmp ~quest:"cas-q";
+          assert_bool "matching clear removes hint"
+            (not (Sys.file_exists (Store_db.active_hint_path ~git_common_dir:tmp)))))
+
+let law_store_db_seq_cas_enforces_exact_sequence =
+  let open QCheck2.Gen in
+  (* Each op is either `Match (uses current seq) or `Stale delta (non-zero offset). *)
+  let op_gen = oneof [ return `Match; map (fun d -> `Stale d) (oneof_list [ -1; 1; 2; 5 ]) ] in
+  QCheck2.Test.make ~count:100 ~name:"law_store_db_seq_cas_enforces_exact_sequence"
+    (list_size (int_range 1 15) op_gen)
+    (fun ops ->
+      with_mem_repo_db (fun db repo_id ->
+          ignore
+            (Store_db.create_quest_in db ~repo_id ~slug:"q" ~goal_type:"default" ~depends_on:[]
+               ~ts:"2026-12-05T00:00:00Z" ~event:(mk_ev ~to_st:"proposed" "create") ());
+          ignore
+            (Store_db.create_node_in db ~repo_id ~quest:"q" ~node:"n" ~kind:"code" ~lane:"standard"
+               ~depends_on:[] ~ts:"2026-12-05T00:00:00Z" ~event:(mk_ev ~to_st:"todo" "create"));
+          let cur_seq = ref 1 in
+          let ok =
+            List.for_all
+              (fun op ->
+                let expect = match op with `Match -> !cur_seq | `Stale d -> max 0 (!cur_seq + d) in
+                let expect = if op = `Match then !cur_seq else if expect = !cur_seq then !cur_seq + 1 else expect in
+                let res =
+                  Store_db.append_node_event_in db ~repo_id ~quest:"q" ~node:"n" ~expect_seq:expect
+                    ~next_state:"handed_off" ~next_cycle:1
+                    ~event:(mk_ev ~from_st:"todo" ~to_st:"handed_off" "handoff") ()
+                in
+                match (op, res) with
+                | `Match, Ok row ->
+                    incr cur_seq;
+                    row.n_seq = !cur_seq
+                | `Stale _, Error e -> e.Gitx.ce_code = Names.e_stale_world
+                | _ -> false)
+              ops
+          in
+          let evs = Store_db.read_node_events_in db ~repo_id ~quest:"q" ~node:"n" in
+          let seqs = List.map (fun (e : Store_db.ledger_event) -> e.ev_seq) evs in
+          ok
+          && List.length evs = !cur_seq
+          && seqs = List.init !cur_seq (fun i -> i + 1)))
+
+let law_store_db_ledger_fold_parity =
+  QCheck2.Test.make ~count:100 ~name:"law_store_db_ledger_fold_parity" fsm_walk
+    (fun raw_lines ->
+      let raw_text = text raw_lines in
+      let s_ref, qt_ref, deps_ref = Store.fold_ledger raw_text in
+      let h_ref = Store.history_of_text raw_text in
+      with_mem_repo_db (fun db repo_id ->
+          ignore
+            (Store_db.create_quest_in db ~repo_id ~slug:"q" ~goal_type:"default" ~depends_on:[]
+               ~ts:"2026-12-05T00:00:00Z" ~event:(mk_ev ~to_st:"proposed" "create") ());
+          let parsed =
+            raw_lines
+            |> List.map (fun ln ->
+                   match Store_db.new_event_of_ledger_line ln with
+                   | Ok ev -> ev
+                   | Error m -> failwith m)
+          in
+          match parsed with
+          | [] -> true
+          | first :: rest ->
+              ignore
+                (Store_db.create_node_in db ~repo_id ~quest:"q" ~node:"n" ~kind:"code"
+                   ~lane:"standard" ~depends_on:[] ~ts:first.ne_ts ~event:first);
+              let _ =
+                List.fold_left
+                  (fun seq (ev : Store_db.new_event) ->
+                    match
+                      Store_db.append_node_event_in db ~repo_id ~quest:"q" ~node:"n"
+                        ~expect_seq:seq ~next_state:ev.ne_to_st ~next_cycle:ev.ne_cycle
+                        ?next_last_commit:ev.ne_commit_sha ~event:ev ()
+                    with
+                    | Ok row -> row.n_seq
+                    | Error e -> failwith e.Gitx.ce_code)
+                  1 rest
+              in
+              let db_text =
+                Store_db.read_node_events_in db ~repo_id ~quest:"q" ~node:"n"
+                |> Store_db.events_to_ledger_text
+              in
+              let s_db, qt_db, deps_db = Store.fold_ledger db_text in
+              let h_db = Store.history_of_text db_text in
+              observable s_ref = observable s_db
+              && s_ref.cycle = s_db.cycle
+              && qt_ref = qt_db
+              && deps_ref = deps_db
+              && h_ref = h_db))
+
+let law_store_db_commit_changes_cache_immutable =
+  let open QCheck2.Gen in
+  let sha_gen = string_size ~gen:(char_range 'a' 'f') (return 12) in
+  let path_gen =
+    map (fun s -> "src/" ^ s ^ ".ml") (string_size ~gen:(char_range 'a' 'z') (int_range 1 8))
+  in
+  let entry_gen = pair sha_gen (list_size (int_range 0 6) path_gen) in
+  QCheck2.Test.make ~count:100 ~name:"law_store_db_commit_changes_cache_immutable"
+    (list_size (int_range 1 8) entry_gen)
+    (fun entries ->
+      with_mem_repo_db (fun db repo_id ->
+          let uniq = List.sort_uniq (fun (a, _) (b, _) -> String.compare a b) entries in
+          List.for_all
+            (fun (sha, paths) ->
+              let calls = ref 0 in
+              let compute () =
+                incr calls;
+                paths
+              in
+              let r1 = Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha ~compute in
+              (* Attempting to overwrite same SHA must be ignored (immutable SHA->changes). *)
+              Store_db.put_commit_changes_in db ~repo_id ~commit_sha:sha ~changes:[ "mutated.ml" ];
+              let r2 = Store_db.get_or_compute_commit_changes_in db ~repo_id ~commit_sha:sha ~compute in
+              !calls = 1 && r1 = paths && r2 = paths)
+            uniq))
+
 let () =
   run_test_tt_main
     ("store" >::: [
@@ -835,4 +1133,9 @@ let () =
        "case_fold_reads_the_quest_era_sample_as_landed_in_cycle_1" >:: case_fold_reads_the_quest_era_sample_as_landed_in_cycle_1;
        "case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges" >:: case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges;
        QCheck_ounit.to_ounit2_test law_history_of_text_preserves_order_and_graded_cycles;
+       "case_store_db_quest_node_crud_and_atomic_rollback" >:: case_store_db_quest_node_crud_and_atomic_rollback;
+       "case_store_db_seq_cas_and_statusline_cache" >:: case_store_db_seq_cas_and_statusline_cache;
+       QCheck_ounit.to_ounit2_test law_store_db_seq_cas_enforces_exact_sequence;
+       QCheck_ounit.to_ounit2_test law_store_db_ledger_fold_parity;
+       QCheck_ounit.to_ounit2_test law_store_db_commit_changes_cache_immutable;
      ])
