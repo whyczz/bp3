@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "quest": "2026-12-07-warden-accuracy-and-desk-prune",
+  "date": "2026-12-07",
+  "ticket": 37,
+  "human_feedback": "Unattended /induct-yolo run after 1-click owner decision during /quest framing (split human_gate_fix Minor vs post_land_bugfix Major). Zero mid-induct interventions; all 3 nodes shipped on cycle 1 attempt 1 (6/6 cold specialist graders shipped, 6/6 brief_verbatim).",
+  "warden_summary": {
+    "sessions_scanned": 7,
+    "human_turns_count": 0,
+    "counts": {
+      "by_layer": { "git": 0, "session": 1 },
+      "by_rule": { "context_bloat": 1 },
+      "total": 1
+    },
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule_id": "context_bloat",
+        "severity": "minor",
+        "layer": "session",
+        "node": "node-warden-2-human-gate-fix-classification",
+        "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/0c89ed95-4e52-4452-b75b-618581992412/.system_generated/logs/transcript.jsonl#step:326",
+        "classification": "TP",
+        "note": "Author context reached 438k tok (> 400k agy limit) because /quest framing and /induct-yolo ran back-to-back in one session without /compact."
+      }
+    ]
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "framing_turns": 1,
+    "notes": "Single ask_question click during /quest framing to choose human_gate_fix (Minor) vs read-only metadata; zero mid-induct steers (bp3 warden human-log returned 0 interactions)."
+  },
+  "proposals": [
+    {
+      "id": "P1",
+      "roi_rank": 1,
+      "title": "Catch Sys_error _ in Metrics_io directory scanners instead of crashing on sandbox-restricted transcript dirs",
+      "evidence": "Running `bp3 warden` and `bp3 q ... metrics scrape` inside standard sandbox crashed with `Fatal error: exception Sys_error(\"/Users/whycz/.gemini/antigravity-cli/brain: Operation not permitted\")` (`src/quest/metrics_io.ml`).",
+      "target_files": ["src/quest/metrics_io.ml", "test/unit/test_metrics.ml"],
+      "action": "Wrap `Sys.readdir` in `agy_files` / `main_files` / `pi_files` with explicit `with Sys_error _ -> []` (matching `craft.explicit-exception-matching`) and surface a non-fatal warning when a session root is unreadable.",
+      "disposition": "pending_owner"
+    },
+    {
+      "id": "P2",
+      "roi_rank": 2,
+      "title": "Consolidate Release_io.run_capture_merged onto Gitx.run_capture ~merge_stderr:true",
+      "evidence": "Cited by `desk.1` craft grader (`c5bf4669`): `src/quest/release_io.ml:133` duplicates merged-stderr subprocess capture now provided by `Gitx.run_capture ?(merge_stderr = false)` (`src/quest/gitx.ml:99`).",
+      "target_files": ["src/quest/release_io.ml"],
+      "action": "Delete `Release_io.run_capture_merged` and delegate to `Gitx.run_capture ~merge_stderr:true`.",
+      "disposition": "pending_owner"
+    },
+    {
+      "id": "P3",
+      "roi_rank": 3,
+      "title": "Clean up minor Warden parser nits flagged by cycle-1 graders",
+      "evidence": "Cited by `warden.1`/`warden.2` graders (`e6fb6727`, `e7a059a9`, `9b2c7b7a`): (a) extract shared `expand_phases_json` in `src/warden/warden_io.ml:337-364` to avoid synthetic row array; (b) remove duplicate `Util.strip_prefix` evaluation in `src/warden/warden.ml:1521-1554`; (c) strip only trailing `\\r`/`\\n` (not `\\t`) in `post_land_commits_for` (`src/warden/warden_io.ml:193`) so empty-subject commits keep both tab delimiters; (d) harden `red_ink_target_of_args` against multi-word quoted flag values.",
+      "target_files": ["src/warden/warden.ml", "src/warden/warden_io.ml", "test/unit/test_warden.ml"],
+      "action": "Apply as one small refactor commit once approved.",
+      "disposition": "pending_owner"
+    },
+    {
+      "id": "P4",
+      "roi_rank": 4,
+      "title": "Harden test/worktree.sh EXIT trap with chmod -R u+w \"$work\"",
+      "evidence": "Cited by both `desk.1` graders (`3ad638c5`, `c5bf4669`): if `hdesk prune` ever failed non-zero under `chmod 555 .git/worktrees`, `rm -rf` in the `EXIT` trap could hit EPERM.",
+      "target_files": ["test/worktree.sh"],
+      "action": "Add `chmod -R u+w \"$work\" 2>/dev/null || true` inside the cleanup trap.",
+      "disposition": "pending_owner"
+    },
+    {
+      "id": "P5",
+      "roi_rank": 5,
+      "title": "Run /compact before chaining /induct-yolo after /quest framing",
+      "evidence": "`context_bloat` (`438k tok > 400k agy`) on `node-warden-2` (`tx:...#step:326`), matching 6 prior quests in `feedback_rollup`.",
+      "target_files": [],
+      "action": "Operational habit (already documented in `skills/induct-quest/SKILL.md:28-30`); no prose addition needed.",
+      "disposition": "pending_owner"
+    }
+  ]
+}
