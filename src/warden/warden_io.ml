@@ -334,6 +334,35 @@ let read_quest_session_events q =
               |> List.concat_map expand_quest_session_row)
     with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> []
 
+let read_session_quest_markers ~sid =
+  let db_path = Db.resolve_path () in
+  if db_path <> ":memory:" && not (Sys.file_exists db_path) then []
+  else
+    try
+      let repo_root = Repo_store.resolve_main_root (current_root ()) in
+      Db.with_db ~path:db_path (fun db ->
+          match Repo_store.resolve_repo_id_for_read_in db repo_root with
+          | None -> []
+          | Some repo_id ->
+              Db.query_rows db
+                "SELECT quest, first_seen_at, phases_json \
+                 FROM quest_sessions \
+                 WHERE repo_id = ? AND session_id = ? \
+                 ORDER BY first_seen_at ASC;"
+                [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT sid ]
+              |> List.concat_map (fun row ->
+                     let quest = Db.data_to_str row.(0) in
+                     let first_seen = Db.data_to_str row.(1) in
+                     let phases_raw = Db.data_to_str row.(2) in
+                     let evs =
+                       expand_quest_session_row
+                         [| Sqlite3.Data.TEXT sid; Sqlite3.Data.TEXT "";
+                            Sqlite3.Data.TEXT first_seen; Sqlite3.Data.TEXT phases_raw |] in
+                     List.filter_map (fun (e : Warden.quest_session_event) ->
+                         if e.qse_ts > 0 then Some (quest, float_of_int e.qse_ts)
+                         else None) evs))
+    with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> []
+
 let group_events_by_sid events =
   let tbl = Hashtbl.create 8 in
   List.iter (fun (e : Warden.quest_session_event) ->
@@ -344,9 +373,17 @@ let group_events_by_sid events =
 let file_mentions_quest q text =
   Warden.retro_mentions_quest q text
 
-let retro_file_targets_quest q text =
-  file_mentions_quest q text
-  && List.exists (Warden.retro_line_targets_quest q) (String.split_on_char '\n' text)
+let retro_file_targets_quest q ?full_text text =
+  let direct =
+    file_mentions_quest q text
+    && List.exists (Warden.retro_line_targets_quest q) (String.split_on_char '\n' text) in
+  if direct then true
+  else
+    match full_text with
+    | Some ft when Tx.contains text "truncated_fields" && file_mentions_quest q ft ->
+        let (markers, _) = Warden.extract_transcript_quest_markers ~full_text:ft text in
+        List.exists (fun (m : Warden.step_marker) -> m.sm_quest = q) markers
+    | _ -> false
 
 let infer_retro_phase text =
   if Warden.has_red_ink_marker text then "red-ink"
@@ -354,7 +391,7 @@ let infer_retro_phase text =
   else if Tx.contains text "feedback.json" || Tx.contains text "bp3 release" then "fin"
   else "init"
 
-let first_mention_ts ?(retro = false) q text =
+let first_mention_ts ?(retro = false) ?full_text q text =
   let lines = String.split_on_char '\n' text in
   let ts_of_line line =
     try
@@ -377,7 +414,17 @@ let first_mention_ts ?(retro = false) q text =
         if line_matches line then
           (match ts_of_line line with Some _ as hit -> hit | None -> scan rest)
         else scan rest in
-  scan lines
+  match scan lines with
+  | Some _ as hit -> hit
+  | None ->
+      (match full_text with
+       | Some ft when Tx.contains text "truncated_fields" ->
+           let (markers, step_ts) = Warden.extract_transcript_quest_markers ~full_text:ft text in
+           (match List.find_opt (fun (m : Warden.step_marker) -> m.sm_quest = q) markers with
+            | Some m ->
+                Option.map snd (List.find_opt (fun (s, _) -> s = m.sm_step) step_ts)
+            | None -> None)
+       | _ -> None)
 
 let earliest_event_ts (evs : Warden.quest_session_event list) =
   match evs with
@@ -392,6 +439,9 @@ let strip_run_prefix run =
   | Some i when i + 1 < String.length run -> String.sub run (i + 1) (String.length run - i - 1)
   | _ -> run
 
+let full_text_for_sf sf =
+  if sf.sf_harness = "agy" then read_full_text_opt sf.sf_path else None
+
 let discover_quest_sessions ~allow_retro_scan q ~dirs ~pi_dirs ~agy_dirs =
   let events = read_quest_session_events q in
   let by_sid = group_events_by_sid events in
@@ -403,8 +453,9 @@ let discover_quest_sessions ~allow_retro_scan q ~dirs ~pi_dirs ~agy_dirs =
       | Some evs ->
           Hashtbl.replace seen sf.sf_sid ();
           let event_min_ts = earliest_event_ts evs in
+          let full_text = full_text_for_sf sf in
           let mention_min_ts =
-            Option.bind (Metrics_io.read_file_opt sf.sf_path) (first_mention_ts q) in
+            Option.bind (Metrics_io.read_file_opt sf.sf_path) (first_mention_ts ?full_text q) in
           let min_ts = Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
           matched := (sf, evs, "init", min_ts) :: !matched
       | None -> ()) all_files;
@@ -412,13 +463,16 @@ let discover_quest_sessions ~allow_retro_scan q ~dirs ~pi_dirs ~agy_dirs =
     List.iter (fun sf ->
         if not (Hashtbl.mem seen sf.sf_sid) then
           match Metrics_io.read_file_opt sf.sf_path with
-          | Some text when retro_file_targets_quest q text ->
-              Hashtbl.replace seen sf.sf_sid ();
-              let min_ts =
-                Warden.session_turn_floor ~event_min_ts:None
-                  ~mention_min_ts:(first_mention_ts ~retro:true q text) () in
-              matched := (sf, [], infer_retro_phase text, min_ts) :: !matched
-          | _ -> ()) all_files;
+          | Some text ->
+              let full_text = full_text_for_sf sf in
+              if retro_file_targets_quest q ?full_text text then begin
+                Hashtbl.replace seen sf.sf_sid ();
+                let min_ts =
+                  Warden.session_turn_floor ~event_min_ts:None
+                    ~mention_min_ts:(first_mention_ts ~retro:true ?full_text q text) () in
+                matched := (sf, [], infer_retro_phase text, min_ts) :: !matched
+              end
+          | None -> ()) all_files;
   List.rev !matched
 
 let latest_fin_event_ts (evs : Warden.quest_session_event list) =
@@ -463,9 +517,77 @@ let quest_ledger_window q =
             sqlite_terminal || st = "landed" || st = "canceled" || all_nodes_terminal in
           Some { Warden.lw_first_ts = first_ts; lw_last_ts = last_ts; lw_terminal }
 
+type session_scan_cache = {
+  sc_texts : (string, string option * string option) Hashtbl.t;
+  sc_turns : (string, Tx.human_turn list) Hashtbl.t;
+  sc_markers : (string, Warden.step_marker list) Hashtbl.t;
+}
+
+let create_session_scan_cache () = {
+  sc_texts = Hashtbl.create 16;
+  sc_turns = Hashtbl.create 16;
+  sc_markers = Hashtbl.create 16;
+}
+
+let cached_texts cache sf =
+  match Hashtbl.find_opt cache.sc_texts sf.sf_path with
+  | Some pair -> pair
+  | None ->
+      let text = Metrics_io.read_file_opt sf.sf_path in
+      let full_text = if text <> None then full_text_for_sf sf else None in
+      let pair = (text, full_text) in
+      Hashtbl.replace cache.sc_texts sf.sf_path pair;
+      pair
+
+let cached_turns cache sf =
+  match Hashtbl.find_opt cache.sc_turns sf.sf_path with
+  | Some ts -> ts
+  | None ->
+      let ts = read_interactions_of_file sf in
+      Hashtbl.replace cache.sc_turns sf.sf_path ts;
+      ts
+
+let cached_session_markers cache sf =
+  match Hashtbl.find_opt cache.sc_markers sf.sf_path with
+  | Some ms -> ms
+  | None ->
+      let (text_opt, full_text) = cached_texts cache sf in
+      let (tx_markers, step_ts) =
+        match text_opt with
+        | Some text -> Warden.extract_transcript_quest_markers ?full_text text
+        | None -> ([], []) in
+      let sql_ts_markers = read_session_quest_markers ~sid:sf.sf_sid in
+      let sql_step_markers =
+        Warden.project_ts_markers_to_steps ~step_ts sql_ts_markers in
+      let merged =
+        (tx_markers @ sql_step_markers)
+        |> List.stable_sort (fun (a : Warden.step_marker) b -> Int.compare a.sm_step b.sm_step) in
+      Hashtbl.replace cache.sc_markers sf.sf_path merged;
+      merged
+
+(* Single shared session-turn loader used by load_human_log_quest,
+   count_quest_human_turns_fast, and load_red_ink_human_turns so window bounds
+   and multi-quest ownership partitioning never drift across callers (Ticket #37). *)
+let load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs ?session_floor ~phase ?after_step () =
+  let floor =
+    match session_floor with
+    | Some _ as sf_opt -> sf_opt
+    | None ->
+        let event_min_ts = earliest_event_ts evs in
+        let (text_opt, full_text) = cached_texts cache sf in
+        let mention_min_ts =
+          Option.bind text_opt (first_mention_ts ?full_text q) in
+        Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
+  let fin_max_ts = latest_fin_event_ts evs in
+  let (min_ts, max_ts) =
+    Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor:floor ~phase () in
+  let markers = cached_session_markers cache sf in
+  let turns = cached_turns cache sf in
+  Warden.filter_turns_for_quest_in_session ~quest:q ?min_ts ?max_ts ?after_step ~markers turns
+
 (* O(1) count for default bp3 warden: reads ONLY SQLite quest_sessions
    plus already-joined trace paths — never scans all transcripts on disk.
-   Applies the same per-quest ledger window (or session_turn_floor fallback)
+   Applies the exact same shared session-ownership + ledger-window loader
    as human-log so multi-quest sessions report matching turn counts. *)
 let count_quest_human_turns_fast ~quests ~q_evs ~dirs ~pi_dirs ~agy_dirs =
   let events_by_q_sid = Hashtbl.create 16 in
@@ -494,14 +616,7 @@ let count_quest_human_turns_fast ~quests ~q_evs ~dirs ~pi_dirs ~agy_dirs =
             let prev = Option.value (Hashtbl.find_opt files_by_sid sf.sf_sid) ~default:[] in
             Hashtbl.replace files_by_sid sf.sf_sid (sf :: prev)) files
     end;
-    let parsed_cache = Hashtbl.create 16 in
-    let turns_of sf =
-      match Hashtbl.find_opt parsed_cache sf.sf_path with
-      | Some ts -> ts
-      | None ->
-          let ts = read_interactions_of_file sf in
-          Hashtbl.replace parsed_cache sf.sf_path ts;
-          ts in
+    let cache = create_session_scan_cache () in
     let kept_keys = Hashtbl.create 64 in
     List.iter (fun q ->
         let lw = quest_ledger_window q in
@@ -509,14 +624,7 @@ let count_quest_human_turns_fast ~quests ~q_evs ~dirs ~pi_dirs ~agy_dirs =
         let count_sf sf evs =
           if not (Hashtbl.mem seen_paths sf.sf_path) then begin
             Hashtbl.replace seen_paths sf.sf_path ();
-            let event_min_ts = earliest_event_ts evs in
-            let mention_min_ts =
-              Option.bind (Metrics_io.read_file_opt sf.sf_path) (first_mention_ts q) in
-            let session_floor = Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
-            let fin_max_ts = latest_fin_event_ts evs in
-            let (min_ts, max_ts) =
-              Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor ~phase:None () in
-            let kept = Warden.filter_turns_in_window ?min_ts ?max_ts (turns_of sf) in
+            let kept = load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs ~phase:None () in
             List.iter (fun (ht : Tx.human_turn) ->
                 Hashtbl.replace kept_keys (sf.sf_sid, ht.ht_step, ht.ht_source) ()) kept
           end in
@@ -542,20 +650,17 @@ let count_quest_human_turns_fast ~quests ~q_evs ~dirs ~pi_dirs ~agy_dirs =
 let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
   let discovered = discover_quest_sessions ~allow_retro_scan:true q ~dirs ~pi_dirs ~agy_dirs in
   let lw = quest_ledger_window q in
+  let cache = create_session_scan_cache () in
   let sessions = List.map (fun (sf, _, _, _) -> sf.sf_sid) discovered in
   let raw =
     List.concat_map (fun (sf, evs, fallback, session_floor) ->
-        let fin_max_ts = latest_fin_event_ts evs in
-        let (min_ts, max_ts) =
-          Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor ~phase () in
         let step_markers =
           if evs <> [] then []
           else
-            match Metrics_io.read_file_opt sf.sf_path with
+            match fst (cached_texts cache sf) with
             | Some text -> Warden.infer_session_step_phases text
             | None -> [] in
-        read_interactions_of_file sf
-        |> Warden.filter_turns_in_window ?min_ts ?max_ts ?after_step
+        load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs ?session_floor ~phase ?after_step ()
         |> List.map (fun (ht : Tx.human_turn) ->
                let turn_phase =
                  if evs <> [] then Warden.assign_phase ~turn_ts:ht.ht_ts ~events:evs ~fallback
@@ -654,25 +759,33 @@ let load_feedback_records () =
        | None -> None)
 
 let load_red_ink_human_turns q ~events ~dirs ~pi_dirs ~agy_dirs =
-  let sid_sf =
+  let lw = quest_ledger_window q in
+  let cache = create_session_scan_cache () in
+  let discovered =
+    discover_quest_sessions ~allow_retro_scan:true q ~dirs ~pi_dirs ~agy_dirs
+    |> List.map (fun (sf, evs, _, session_floor) -> (sf, evs, session_floor)) in
+  let sid_entries =
     match Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:q events with
     | Ok sess ->
         (match sess.s_session_id with
          | Some sid ->
              (match find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs with
-              | Some sf -> [ sf ]
+              | Some sf ->
+                  if List.exists (fun (d_sf, _, _) -> d_sf.sf_path = sf.sf_path) discovered then []
+                  else [ (sf, [], None) ]
               | None -> [])
          | None -> [])
     | Error _ -> [] in
-  let discovered =
-    discover_quest_sessions ~allow_retro_scan:true q ~dirs ~pi_dirs ~agy_dirs
-    |> List.map (fun (sf, _, _, _) -> sf) in
-  let dedup_files =
-    List.fold_left (fun acc sf ->
-        if List.exists (fun x -> x.sf_path = sf.sf_path) acc then acc
-        else sf :: acc) [] (sid_sf @ discovered)
+  let dedup_entries =
+    List.fold_left (fun acc (sf, evs, floor) ->
+        if List.exists (fun (x, _, _) -> x.sf_path = sf.sf_path) acc then acc
+        else (sf, evs, floor) :: acc)
+      [] (discovered @ sid_entries)
     |> List.rev in
-  List.concat_map read_interactions_of_file dedup_files
+  List.concat_map (fun (sf, evs, session_floor) ->
+      load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs ?session_floor
+        ~phase:(Some "red-ink") ())
+    dedup_entries
 
 let load_quest q ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let has_ledger = Store.fold_quest q <> None in

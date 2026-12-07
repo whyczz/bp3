@@ -658,4 +658,75 @@ out_ri_l2=$(bp warden 2026-12-06-qri --dir "$work/empty" --pi-dir "$work/empty" 
 assert jq -e '([.findings[] | select(.rule == "red_ink_lgtm_unverified")] | length) == 1' <<< "$out_ri_l2" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity == "major" and .evidence_ref == "red-ink:2026-12-06-qri#output")' <<< "$out_ri_l2" >/dev/null
 
+# 19. Ticket #37(1): shared multi-quest session (Q1 induct -> Q2 red-ink -> Q1 /warden fin)
+# must NOT bleed Q2 turns into Q1 human-log or human_turns_count, while preserving Q1's own
+# pre-induct red-ink turns and attributing untagged transition prompts to Q2.
+rm -f docs/quests/2026-12-06-qri/quest.red-ink.json
+mkdir -p docs/quests/2026-12-04-qalpha docs/quests/2026-12-05-qbeta
+cat > docs/quests/2026-12-04-qalpha/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-04-qalpha","status":"proposed","date":"2026-12-04","title":"Alpha","tldr":"Alpha quest.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-a-1","title":"A1","tldr":"Land alpha code change cleanly.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > docs/quests/2026-12-05-qbeta/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-05-qbeta","status":"proposed","date":"2026-12-05","title":"Beta","tldr":"Beta quest.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-b-1","title":"B1","tldr":"Land beta code change cleanly.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-04-qalpha/quest.json docs/quests/2026-12-05-qbeta/quest.json && git commit -qm "docs: frame qalpha and qbeta"
+bleed_agy="$work/bleed-agy"
+mkdir -p "$bleed_agy/conv-c48968f5/.system_generated/logs"
+t_base=$(date -u +%s)
+t_q1_ri=$((t_base - 600))
+t_q1_ind=$((t_base))
+t_q2_ri=$((t_base + 300))
+t_q1_fin=$((t_base + 600))
+iso_of() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+# Start red-ink on qalpha earlier, then induct & land qalpha
+BP3_SESSION_ID=conv-c48968f5 bp red-ink start --quest 2026-12-04-qalpha >/dev/null
+BP3_SESSION_ID=conv-c48968f5 bp red-ink tick 2026-12-04-qalpha >/dev/null
+BP3_SESSION_ID=conv-c48968f5 bp red-ink advance 2026-12-04-qalpha --owner-quote "alpha shape ok" >/dev/null
+BP3_SESSION_ID=conv-c48968f5 bp red-ink finish 2026-12-04-qalpha --cancel >/dev/null
+# Backdate qalpha red_ink_events to t_q1_ri so they precede induct by 10m
+sqlite3 "$BP3_DB" "UPDATE red_ink_events SET ts='$(iso_of $t_q1_ri)' WHERE target_slug='2026-12-04-qalpha' AND kind='start';
+  UPDATE red_ink_events SET ts='$(iso_of $((t_q1_ri + 10)))' WHERE target_slug='2026-12-04-qalpha' AND kind='tick';
+  UPDATE red_ink_events SET ts='$(iso_of $((t_q1_ri + 20)))' WHERE target_slug='2026-12-04-qalpha' AND kind='advance';
+  UPDATE red_ink_events SET ts='$(iso_of $((t_q1_ri + 30)))' WHERE target_slug='2026-12-04-qalpha' AND kind='cancel';"
+bp q c 2026-12-04-qalpha --file docs/quests/2026-12-04-qalpha/quest.json >/dev/null
+echo qalpha >> a.txt && git add a.txt && git commit -qm "feat: qalpha"
+sha_qa2=$(git rev-parse HEAD)
+bp q 2026-12-04-qalpha n node-a-1 e handoff --commit "$sha_qa2" --reason "a1" >/dev/null
+bp q 2026-12-04-qalpha n node-a-1 e grade --verdict ship --reason "clean" >/dev/null
+# Record quest_sessions for qalpha spanning induct AND later fin (after qbeta red-ink!)
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES
+  ($repo_id, '2026-12-04-qalpha', 'conv-c48968f5', 'agy', '$(iso_of $t_q1_ind)', '$(iso_of $t_q1_fin)', '[{\"phase\":\"induct\",\"ts\":$t_q1_ind},{\"phase\":\"fin\",\"ts\":$t_q1_fin}]'),
+  ($repo_id, '2026-12-05-qbeta', 'conv-c48968f5', 'agy', '$(iso_of $t_q2_ri)', '$(iso_of $((t_q2_ri + 60)))', '[{\"phase\":\"red-ink\",\"ts\":$t_q2_ri}]');"
+cat > "$bleed_agy/conv-c48968f5/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $t_q1_ri)","content":"<USER_REQUEST>\n/red-ink 2026-12-04-qalpha\n</USER_REQUEST>"}
+{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_q1_ri + 15)))","content":"<USER_REQUEST>\nalpha shape ok\n</USER_REQUEST>"}
+{"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $t_q1_ind)","content":"<USER_REQUEST>\n/induct 2026-12-04-qalpha\n</USER_REQUEST>"}
+{"step_index":11,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"$(iso_of $((t_q1_ind + 5)))","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-04-qalpha r\""}}]}
+{"step_index":20,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_q1_ind + 30)))","content":"<USER_REQUEST>\nalpha induct looks good\n</USER_REQUEST>"}
+{"step_index":764,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $t_q2_ri)","content":"<USER_REQUEST>\nlet's red-ink beta now\n</USER_REQUEST>"}
+{"step_index":765,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"$(iso_of $((t_q2_ri + 5)))","truncated_fields":["tool_calls"],"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink ...\""}}]}
+{"step_index":770,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_q2_ri + 20)))","content":"<USER_REQUEST>\nbeta turn 2\n</USER_REQUEST>"}
+{"step_index":852,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_q2_ri + 40)))","content":"<USER_REQUEST>\nbeta turn 3\n</USER_REQUEST>"}
+{"step_index":860,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $t_q1_fin)","content":"<USER_REQUEST>\n/warden 2026-12-04-qalpha\n</USER_REQUEST>"}
+EOF
+cat > "$bleed_agy/conv-c48968f5/.system_generated/logs/transcript_full.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $t_q1_ri)","content":"<USER_REQUEST>\n/red-ink 2026-12-04-qalpha\n</USER_REQUEST>"}
+{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_q1_ri + 15)))","content":"<USER_REQUEST>\nalpha shape ok\n</USER_REQUEST>"}
+{"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $t_q1_ind)","content":"<USER_REQUEST>\n/induct 2026-12-04-qalpha\n</USER_REQUEST>"}
+{"step_index":11,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"$(iso_of $((t_q1_ind + 5)))","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-04-qalpha r\""}}]}
+{"step_index":20,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_q1_ind + 30)))","content":"<USER_REQUEST>\nalpha induct looks good\n</USER_REQUEST>"}
+{"step_index":764,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $t_q2_ri)","content":"<USER_REQUEST>\nlet's red-ink beta now\n</USER_REQUEST>"}
+{"step_index":765,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"$(iso_of $((t_q2_ri + 5)))","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink start --quest 2026-12-05-qbeta\""}}]}
+{"step_index":770,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_q2_ri + 20)))","content":"<USER_REQUEST>\nbeta turn 2\n</USER_REQUEST>"}
+{"step_index":852,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_q2_ri + 40)))","content":"<USER_REQUEST>\nbeta turn 3\n</USER_REQUEST>"}
+{"step_index":860,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $t_q1_fin)","content":"<USER_REQUEST>\n/warden 2026-12-04-qalpha\n</USER_REQUEST>"}
+EOF
+
+out_qa_hl=$(bp warden human-log 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
+assert jq -e '.ok == true and ([.interactions[].step] == [10, 20, 860])' <<< "$out_qa_hl" >/dev/null
+out_qa_w=$(bp warden 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
+assert jq -e '.ok == true and .human_turns_count == 3 and all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_qa_w" >/dev/null
+out_qb_hl=$(bp warden human-log 2026-12-05-qbeta --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
+assert jq -e '.ok == true and ([.interactions[].step] == [764, 770, 852])' <<< "$out_qb_hl" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

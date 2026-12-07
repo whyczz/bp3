@@ -1419,27 +1419,182 @@ let assign_phase_by_step ~step ~markers ~fallback =
             if ms <= step then go mph rest else best in
       go first_ph markers
 
-(* Retroactive session matching predicate (warden proposal 2 + Ticket #36):
+(* Unified transcript quest-target extractor (Ticket #36 + Ticket #37):
    avoid pulling unrelated parallel sessions that only read another quest's
    quest.json as a style example (read_file) or printed its slug in raw tool
    stdout (git log / bp3 q r). Match user prompts, write/edit tool calls to
-   docs/quests/<q>/ or draft red-ink desks, or shell commands targeting <q>. *)
+   docs/quests/<q>/ or draft desks, or shell commands targeting <q>. *)
+
+type step_marker = {
+  sm_step : int;
+  sm_quest : string;
+}
+
+let is_slug_char c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  || (c >= '0' && c <= '9') || c = '-' || c = '_'
+
+let non_quest_tokens =
+  [ "c"; "create"; "r"; "read"; "u"; "update"; "d"; "delete"; "n"; "e";
+    "dep"; "diagram"; "metrics"; "brief"; "check"; "scratchpad";
+    "human-log"; "query"; "start"; "tick"; "advance"; "back"; "resume";
+    "status"; "finish"; "list"; "ls"; "wave"; "prepare"; "release";
+    "land"; "prune"; "exit"; "all"; "latest"; "quest"; "map"; "red-ink";
+    "json"; "table"; "tree"; "help"; "bp3"; "true"; "false"; "null";
+    "harness"; "desk"; "worktree"; "config"; "init"; "init-repo";
+    "skills"; "db"; "repo"; "ticket"; "pass"; "warden"; "hooks"; "icebox" ]
+
+let is_valid_quest_slug s =
+  let n = String.length s in
+  n >= 1 && s.[0] <> '-'
+  && String.for_all is_slug_char s
+  && not (List.mem (String.lowercase_ascii s) non_quest_tokens)
+
+let extract_prefixed_slugs ~prefix ~require_trailing_slash s =
+  let pn = String.length prefix and sn = String.length s in
+  let rec scan i acc =
+    if i + pn > sn then List.rev acc
+    else if String.sub s i pn = prefix then
+      let start = i + pn in
+      let rec stop j = if j < sn && is_slug_char s.[j] then stop (j + 1) else j in
+      let fin = stop start in
+      let slug = String.sub s start (fin - start) in
+      let trailing_ok =
+        (not require_trailing_slash) || (fin < sn && s.[fin] = '/') in
+      let acc' =
+        if trailing_ok && is_valid_quest_slug slug then slug :: acc else acc in
+      scan (max (i + 1) fin) acc'
+    else scan (i + 1) acc in
+  scan 0 []
+
+let extract_doc_quest_targets s =
+  let raw =
+    extract_prefixed_slugs ~prefix:"docs/quests/" ~require_trailing_slash:true s
+    @ extract_prefixed_slugs ~prefix:"docs/maps/" ~require_trailing_slash:true s
+    @ extract_prefixed_slugs ~prefix:"drafts/red-ink-" ~require_trailing_slash:false s
+    @ extract_prefixed_slugs ~prefix:"drafts/quest-" ~require_trailing_slash:false s in
+  List.sort_uniq String.compare raw
+
+let tokenize_cmd_words s =
+  let is_delim = function
+    | ' ' | '\t' | '\n' | '\r' | '"' | '\'' | '\\'
+    | ';' | '&' | '|' | '(' | ')' | ',' | '{' | '}' | '[' | ']' -> true
+    | _ -> false in
+  let n = String.length s in
+  let is_escaped_ws i =
+    s.[i] = '\\' && i + 1 < n && (s.[i + 1] = 'n' || s.[i + 1] = 'r' || s.[i + 1] = 't') in
+  let rec scan i acc =
+    if i >= n then List.rev acc
+    else if is_escaped_ws i then scan (i + 2) acc
+    else if is_delim s.[i] then scan (i + 1) acc
+    else
+      let rec stop j = if j < n && not (is_delim s.[j]) then stop (j + 1) else j in
+      let fin = stop i in
+      scan fin (String.sub s i (fin - i) :: acc) in
+  scan 0 []
+
+let slug_from_draft_value v =
+  let cand =
+    match Util.strip_prefix ~prefix:"red-ink-" v with
+    | Some s -> Some s
+    | None -> Util.strip_prefix ~prefix:"quest-" v in
+  match cand with
+  | Some s when is_valid_quest_slug s -> Some s
+  | _ -> None
+
+let is_bp3_cmd_token tok =
+  tok = "bp3" || Filename.basename tok = "bp3"
+
+let is_slash_quest_cmd tok =
+  match String.lowercase_ascii tok with
+  | "/red-ink" | "/induct" | "/induct-yolo" | "/induct-quest"
+  | "/induct-quest-yolo" | "/warden" -> true
+  | _ -> false
+
+let red_ink_target_of_args args =
+  let valued_flags =
+    [ "--map"; "--to"; "--reason"; "--pivot"; "--owner-quote"; "--owner-lgtm";
+      "--diagnosis"; "--format" ] in
+  let rec go = function
+    | [] -> None
+    | "--quest" :: slug :: _ when is_valid_quest_slug slug -> Some slug
+    | tok :: rest when Util.strip_prefix ~prefix:"--quest=" tok <> None ->
+        (match Util.strip_prefix ~prefix:"--quest=" tok with
+         | Some slug when is_valid_quest_slug slug -> Some slug
+         | _ -> go rest)
+    | flag :: _ :: rest when List.mem flag valued_flags -> go rest
+    | tok :: rest when String.starts_with ~prefix:"-" tok -> go rest
+    | slug :: _ when is_valid_quest_slug slug -> Some slug
+    | _ -> None in
+  go args
+
+let extract_cmd_quest_targets ~include_slash s =
+  let tokens = tokenize_cmd_words s in
+  let add_if_valid slug acc = if is_valid_quest_slug slug then slug :: acc else acc in
+  let rec walk acc = function
+    | [] -> List.sort_uniq String.compare acc
+    | "--quest" :: slug :: rest ->
+        walk (add_if_valid slug acc) rest
+    | tok :: rest when Util.strip_prefix ~prefix:"--quest=" tok <> None ->
+        let acc' =
+          match Util.strip_prefix ~prefix:"--quest=" tok with
+          | Some slug -> add_if_valid slug acc
+          | None -> acc in
+        walk acc' rest
+    | "--file" :: path :: rest ->
+        walk (extract_doc_quest_targets path @ acc) rest
+    | "--draft" :: v :: rest ->
+        let acc' = match slug_from_draft_value v with Some slug -> slug :: acc | None -> acc in
+        walk acc' rest
+    | tok :: rest when Util.strip_prefix ~prefix:"--draft=" tok <> None ->
+        let acc' =
+          match Option.bind (Util.strip_prefix ~prefix:"--draft=" tok) slug_from_draft_value with
+          | Some slug -> slug :: acc
+          | None -> acc in
+        walk acc' rest
+    | tok :: "q" :: sub :: slug :: rest
+      when is_bp3_cmd_token tok
+           && List.mem sub [ "c"; "create"; "r"; "read"; "check"; "d"; "delete" ]
+           && is_valid_quest_slug slug ->
+        walk (slug :: acc) rest
+    | tok :: "q" :: slug :: rest
+      when is_bp3_cmd_token tok && is_valid_quest_slug slug ->
+        walk (slug :: acc) rest
+    | tok :: "warden" :: "human-log" :: slug :: rest
+      when is_bp3_cmd_token tok && is_valid_quest_slug slug ->
+        walk (slug :: acc) rest
+    | tok :: "warden" :: slug :: rest
+      when is_bp3_cmd_token tok && is_valid_quest_slug slug ->
+        walk (slug :: acc) rest
+    | tok :: "release" :: slug :: rest
+      when is_bp3_cmd_token tok && is_valid_quest_slug slug ->
+        walk (slug :: acc) rest
+    | tok :: "red-ink" :: verb :: rest
+      when is_bp3_cmd_token tok
+           && List.mem verb [ "start"; "tick"; "advance"; "back"; "resume"; "status"; "finish" ] ->
+        let acc' =
+          match red_ink_target_of_args rest with
+          | Some slug -> slug :: acc
+          | None -> acc in
+        walk acc' rest
+    | tok :: slug :: rest
+      when include_slash && is_slash_quest_cmd tok && is_valid_quest_slug slug ->
+        walk (slug :: acc) rest
+    | _ :: rest -> walk acc rest in
+  walk [] tokens
+
+let extract_text_quest_targets s =
+  List.sort_uniq String.compare
+    (extract_doc_quest_targets s @ extract_cmd_quest_targets ~include_slash:true s)
+
 let retro_doc_targets_quest q s =
-  Tx.contains s ("docs/quests/" ^ q ^ "/")
-  || Tx.contains s ("docs/maps/" ^ q ^ "/")
-  || (Tx.contains s "drafts/" && contains_token ~haystack:s ~needle:("red-ink-" ^ q))
+  Tx.contains s q && List.mem q (extract_doc_quest_targets s)
 
 let retro_cmd_targets_quest q s =
-  Tx.contains s ("bp3 q " ^ q)
-  || Tx.contains s ("bp3 warden " ^ q)
-  || Tx.contains s ("bp3 release " ^ q)
-  || (Tx.contains s "bp3 red-ink " && contains_token ~haystack:s ~needle:q)
-  || Tx.contains s ("--quest " ^ q)
-  || Tx.contains s ("--quest=" ^ q)
-  || (Tx.contains s "--draft" && contains_token ~haystack:s ~needle:("red-ink-" ^ q))
+  Tx.contains s q && List.mem q (extract_cmd_quest_targets ~include_slash:false s)
 
 let retro_mentions_quest q s =
-  retro_doc_targets_quest q s || retro_cmd_targets_quest q s
+  Tx.contains s q && List.mem q (extract_text_quest_targets s)
 
 let retro_is_write_tool name =
   match String.lowercase_ascii name with
@@ -1453,60 +1608,196 @@ let retro_is_shell_tool name =
   | "run_command" | "bash" | "shell" -> true
   | _ -> false
 
-let retro_tool_targets_quest q ~name ~args_text =
-  (retro_is_write_tool name && retro_doc_targets_quest q args_text)
-  || (retro_is_shell_tool name && retro_cmd_targets_quest q args_text)
+let extract_tool_quest_targets ~name ~args_text =
+  let doc_ts = if retro_is_write_tool name then extract_doc_quest_targets args_text else [] in
+  let cmd_ts = if retro_is_shell_tool name then extract_cmd_quest_targets ~include_slash:false args_text else [] in
+  List.sort_uniq String.compare (doc_ts @ cmd_ts)
+
+let extract_json_quest_targets j =
+  let open Yojson.Safe.Util in
+  let str_opt obj k = match member k obj with `String s -> s | _ -> "" in
+  let list_of obj k = match member k obj with `List xs -> xs | _ -> [] in
+  let text_blocks blocks =
+    List.concat_map (fun b ->
+        if str_opt b "type" = "text" then extract_text_quest_targets (str_opt b "text")
+        else []) blocks in
+  let raw =
+    match str_opt j "type" with
+    | "USER_INPUT" ->
+        extract_text_quest_targets (str_opt j "content")
+    | "PLANNER_RESPONSE" ->
+        List.concat_map (fun tc ->
+            let name = str_opt tc "name" in
+            let args_text = Yojson.Safe.to_string (member "args" tc) in
+            extract_tool_quest_targets ~name ~args_text)
+          (list_of j "tool_calls")
+    | "user" ->
+        let msg = member "message" j in
+        (match member "content" msg with
+         | `String s -> extract_text_quest_targets s
+         | `List blocks -> text_blocks blocks
+         | _ -> [])
+    | "assistant" ->
+        let msg = member "message" j in
+        List.concat_map (fun b ->
+            if str_opt b "type" = "tool_use" then
+              extract_tool_quest_targets ~name:(str_opt b "name")
+                ~args_text:(Yojson.Safe.to_string (member "input" b))
+            else [])
+          (list_of msg "content")
+    | "message" ->
+        let msg = member "message" j in
+        (match str_opt msg "role" with
+         | "user" ->
+             (match member "content" msg with
+              | `String s -> extract_text_quest_targets s
+              | `List blocks -> text_blocks blocks
+              | _ -> [])
+         | "assistant" ->
+             List.concat_map (fun b ->
+                 if str_opt b "type" = "toolCall" then
+                   extract_tool_quest_targets ~name:(str_opt b "name")
+                     ~args_text:(Yojson.Safe.to_string (member "arguments" b))
+                 else [])
+               (list_of msg "content")
+         | _ -> [])
+    | _ -> [] in
+  List.sort_uniq String.compare raw
+
+let extract_line_quest_targets line =
+  try
+    match Yojson.Safe.from_string line with
+    | `Assoc _ as j -> extract_json_quest_targets j
+    | _ -> []
+  with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> []
 
 let retro_line_targets_quest q line =
-  if not (retro_mentions_quest q line) then false
+  Tx.contains line q && List.mem q (extract_line_quest_targets line)
+
+let step_of_transcript_json ~idx j =
+  match Tx.int_of "step_index" j with
+  | Some s -> s
+  | None ->
+      (match str_field "type" j with
+       | "user" | "assistant" | "message" -> idx + 1
+       | _ -> idx)
+
+let ts_of_transcript_json j =
+  let raw =
+    match str_field "created_at" j with
+    | s when s <> "" -> s
+    | _ -> str_field "timestamp" j in
+  if raw = "" then None else Tx.seconds raw
+
+let extract_transcript_quest_markers ?full_text text =
+  let resolved =
+    match full_text with
+    | Some _ -> Agy_tx.resolve_agy_lines ?full_text text |> Array.to_list
+    | None ->
+        String.split_on_char '\n' text
+        |> List.mapi (fun idx raw_line ->
+               let ln = String.trim raw_line in
+               if ln = "" then None
+               else
+                 try
+                   match Yojson.Safe.from_string ln with
+                   | `Assoc _ as j -> Some (idx, j)
+                   | _ -> None
+                 with Yojson.Json_error _ -> None) in
+  let (markers_rev, step_ts_rev) =
+    List.fold_left (fun (m_acc, ts_acc) item ->
+        match item with
+        | None -> (m_acc, ts_acc)
+        | Some (idx, j) ->
+            let step = step_of_transcript_json ~idx j in
+            let ts_acc' =
+              match ts_of_transcript_json j with
+              | Some t -> (step, t) :: ts_acc
+              | None -> ts_acc in
+            let qs = extract_json_quest_targets j in
+            let m_acc' =
+              List.fold_left (fun acc q -> { sm_step = step; sm_quest = q } :: acc) m_acc qs in
+            (m_acc', ts_acc'))
+      ([], []) resolved in
+  let markers =
+    List.rev markers_rev
+    |> List.stable_sort (fun a b -> Int.compare a.sm_step b.sm_step) in
+  let step_ts =
+    List.rev step_ts_rev
+    |> List.stable_sort (fun (s1, _) (s2, _) -> Int.compare s1 s2) in
+  (markers, step_ts)
+
+let project_ts_markers_to_steps ~step_ts ts_markers =
+  match step_ts with
+  | [] -> []
+  | _ ->
+      let max_step = List.fold_left (fun acc (s, _) -> max acc s) 0 step_ts in
+      List.map (fun (quest, ts) ->
+          let step =
+            match List.find_opt (fun (_, t) -> t >= ts) step_ts with
+            | Some (s, _) -> s
+            | None -> max_step + 1 in
+          { sm_step = step; sm_quest = quest })
+        ts_markers
+      |> List.stable_sort (fun a b -> Int.compare a.sm_step b.sm_step)
+
+let owner_is_foreign ~quest ~(turn : Tx.human_turn) ~next_step (markers : step_marker list) =
+  let quests_at step =
+    List.filter_map (fun m -> if m.sm_step = step then Some m.sm_quest else None) markers in
+  match quests_at turn.ht_step with
+  | (_ :: _) as at_step -> not (List.mem quest at_step)
+  | [] ->
+      let resp_opt =
+        if turn.ht_source <> "user_input" then None
+        else
+          let resp =
+            List.filter_map (fun m ->
+                let after_turn = m.sm_step > turn.ht_step in
+                let before_next =
+                  match next_step with None -> true | Some ns -> m.sm_step < ns in
+                if after_turn && before_next then Some m.sm_quest else None)
+              markers in
+          if resp = [] then None else Some (not (List.mem quest resp)) in
+      (match resp_opt with
+       | Some is_foreign -> is_foreign
+       | None ->
+           let prev = List.filter (fun m -> m.sm_step < turn.ht_step) markers in
+           (match List.rev prev with
+            | [] -> false
+            | last :: _ ->
+                let at_max =
+                  List.filter_map (fun m ->
+                      if m.sm_step = last.sm_step then Some m.sm_quest else None)
+                    prev in
+                not (List.mem quest at_max)))
+
+let filter_turns_for_quest_in_session ~quest ?min_ts ?max_ts ?after_step ~markers turns =
+  let sorted_turns =
+    List.stable_sort (fun (a : Tx.human_turn) b -> Int.compare a.ht_step b.ht_step) turns in
+  let has_foreign = List.exists (fun m -> m.sm_quest <> quest) markers in
+  if not has_foreign then
+    filter_turns_in_window ?min_ts ?max_ts ?after_step sorted_turns
   else
-    let open Yojson.Safe.Util in
-    let str_opt j k = match member k j with `String s -> s | _ -> "" in
-    let list_of j k = match member k j with `List xs -> xs | _ -> [] in
-    let check_text_blocks blocks =
-      List.exists (fun b ->
-          str_opt b "type" = "text" && retro_mentions_quest q (str_opt b "text")) blocks in
-    try
-      let j = Yojson.Safe.from_string line in
-      match str_opt j "type" with
-      | "USER_INPUT" ->
-          retro_mentions_quest q (str_opt j "content")
-      | "PLANNER_RESPONSE" ->
-          List.exists (fun tc ->
-              let name = str_opt tc "name" in
-              let args_text = Yojson.Safe.to_string (member "args" tc) in
-              retro_tool_targets_quest q ~name ~args_text)
-            (list_of j "tool_calls")
-      | "user" ->
-          let msg = member "message" j in
-          (match member "content" msg with
-           | `String s -> retro_mentions_quest q s
-           | `List blocks -> check_text_blocks blocks
-           | _ -> false)
-      | "assistant" ->
-          let msg = member "message" j in
-          List.exists (fun b ->
-              str_opt b "type" = "tool_use"
-              && retro_tool_targets_quest q ~name:(str_opt b "name")
-                   ~args_text:(Yojson.Safe.to_string (member "input" b)))
-            (list_of msg "content")
-      | "message" ->
-          let msg = member "message" j in
-          (match str_opt msg "role" with
-           | "user" ->
-               (match member "content" msg with
-                | `String s -> retro_mentions_quest q s
-                | `List blocks -> check_text_blocks blocks
-                | _ -> false)
-           | "assistant" ->
-               List.exists (fun b ->
-                   str_opt b "type" = "toolCall"
-                   && retro_tool_targets_quest q ~name:(str_opt b "name")
-                        ~args_text:(Yojson.Safe.to_string (member "arguments" b)))
-                 (list_of msg "content")
-           | _ -> false)
-      | _ -> false
-    with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> false
+    let sorted_markers =
+      List.stable_sort (fun a b -> Int.compare a.sm_step b.sm_step) markers in
+    let rec next_strict_step step = function
+      | [] -> None
+      | (h : Tx.human_turn) :: rest ->
+          if h.ht_step > step then Some h.ht_step else next_strict_step step rest in
+    let rec collect acc = function
+      | [] -> List.rev acc
+      | (t : Tx.human_turn) :: rest ->
+          let next_step = next_strict_step t.ht_step rest in
+          let step_ok = match after_step with None -> true | Some s -> t.ht_step > s in
+          let ts_ok =
+            t.ht_ts = 0.
+            || ((match min_ts with None -> true | Some lo -> t.ht_ts >= lo)
+                && (match max_ts with None -> true | Some hi -> t.ht_ts <= hi)) in
+          let keep =
+            step_ok && ts_ok
+            && not (owner_is_foreign ~quest ~turn:t ~next_step sorted_markers) in
+          collect (if keep then t :: acc else acc) rest in
+    collect [] sorted_turns
 
 let build_human_log ?phase ?(limit = 200) raw =
   let cap = max 1 limit in

@@ -1135,6 +1135,137 @@ let case_red_ink_layer2_lgtm_integrity_and_tick_drift _ =
   assert_bool "ask_question LGTM passes cleanly" (not (has_rule "red_ink_lgtm_unverified" fs_ok));
   assert_bool "1 turn / 1 tick has no drift" (not (has_rule "red_ink_tick_drift" fs_ok))
 
+(* ---------- Ticket #37(1): shared-session quest ownership partitioning ---------- *)
+
+let case_session_quest_partitioning_stops_cross_quest_bleed _ =
+  let q1 = "2026-12-04-kalshi-subaccounts" in
+  let q2 = "2026-12-05-duckdb-parquet-store" in
+  let mk_turn step ts source said = {
+    Tx.ht_step = step; ht_ts = ts; ht_iso = ""; ht_source = source;
+    ht_agent_asked = ""; ht_human_said = said; ht_nearby_edges = [];
+  } in
+  let tx = String.concat "\n" [
+    {|{"step_index":10,"type":"USER_INPUT","created_at":"2026-12-04T10:00:00Z","content":"/induct 2026-12-04-kalshi-subaccounts"}|};
+    {|{"step_index":11,"type":"PLANNER_RESPONSE","created_at":"2026-12-04T10:01:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-04-kalshi-subaccounts n acct-1 e handoff --commit abc1234 --reason ok\""}}]}|};
+    {|{"step_index":20,"type":"USER_INPUT","created_at":"2026-12-04T10:05:00Z","content":"looks good"}|};
+    (* Untagged transition prompt -> immediate response targets q2 *)
+    {|{"step_index":764,"type":"USER_INPUT","created_at":"2026-12-05T14:00:00Z","content":"let's red-ink the duckdb store"}|};
+    {|{"step_index":765,"type":"PLANNER_RESPONSE","created_at":"2026-12-05T14:00:10Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink start --quest 2026-12-05-duckdb-parquet-store\""}}]}|};
+    {|{"step_index":766,"type":"USER_INPUT","created_at":"2026-12-05T14:02:00Z","content":"lgtm shape"}|};
+    {|{"step_index":852,"type":"USER_INPUT","created_at":"2026-12-05T14:30:00Z","content":"ship duckdb plan"}|};
+    (* Session returns to q1 for /warden fin *)
+    {|{"step_index":860,"type":"USER_INPUT","created_at":"2026-12-06T09:00:00Z","content":"/warden 2026-12-04-kalshi-subaccounts"}|};
+    {|{"step_index":861,"type":"PLANNER_RESPONSE","created_at":"2026-12-06T09:00:10Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 warden human-log 2026-12-04-kalshi-subaccounts\""}}]}|};
+  ] in
+  let (markers, step_ts) = Warden.extract_transcript_quest_markers tx in
+  let sec iso = Option.get (Tx.seconds iso) in
+  let turns = [
+    mk_turn 10 (sec "2026-12-04T10:00:00Z") "user_input" "/induct q1";
+    mk_turn 20 (sec "2026-12-04T10:05:00Z") "user_input" "looks good";
+    mk_turn 764 (sec "2026-12-05T14:00:00Z") "user_input" "let's red-ink the duckdb store";
+    mk_turn 766 (sec "2026-12-05T14:02:00Z") "ask_question" "lgtm shape";
+    mk_turn 852 (sec "2026-12-05T14:30:00Z") "user_input" "ship duckdb plan";
+    mk_turn 860 (sec "2026-12-06T09:00:00Z") "user_input" "/warden q1";
+  ] in
+  let q1_kept =
+    Warden.filter_turns_for_quest_in_session ~quest:q1
+      ~min_ts:(sec "2026-12-04T09:58:00Z") ~max_ts:(sec "2026-12-06T09:02:00Z")
+      ~markers turns in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 10; 20; 860 ] (List.map (fun (h : Tx.human_turn) -> h.ht_step) q1_kept);
+  let q2_kept =
+    Warden.filter_turns_for_quest_in_session ~quest:q2 ~markers turns in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 764; 766; 852 ] (List.map (fun (h : Tx.human_turn) -> h.ht_step) q2_kept);
+  (* SQLite quest_sessions timestamp projection onto unified step timeline *)
+  let sql_steps =
+    Warden.project_ts_markers_to_steps ~step_ts [ (q2, sec "2026-12-05T14:00:00Z") ] in
+  assert_equal ~printer:string_of_int 764 (List.hd sql_steps).sm_step;
+  (* Claude 1-based step fallback + subverb & draft-quest targeting *)
+  let claude_tx = String.concat "\n" [
+    {|{"type":"user","timestamp":"2026-12-07T01:00:00Z","message":{"content":"frame quest"}}|};
+    {|{"type":"assistant","timestamp":"2026-12-07T01:01:00Z","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"bp3 q c 2026-12-07-subverb --file docs/quests/2026-12-07-subverb/quest.json"}}]}}|}
+  ] in
+  let (c_markers, _) = Warden.extract_transcript_quest_markers claude_tx in
+  assert_bool "Claude 1-based line 2 maps to step 2"
+    (List.exists (fun (m : Warden.step_marker) -> m.sm_step = 2 && m.sm_quest = "2026-12-07-subverb") c_markers);
+  assert_bool "drafts/quest- targeted on edit_file"
+    (Warden.retro_line_targets_quest "2026-12-07-subverb"
+       {|{"step_index":3,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"edit_file","args":{"Path":"\"/tmp/bp3-desks/x/drafts/quest-2026-12-07-subverb/foo.md\""}}]}|});
+  (* AGY truncated_fields resolved via full_text *)
+  let compact = {|{"step_index":50,"type":"PLANNER_RESPONSE","created_at":"2026-12-07T02:00:00Z","truncated_fields":["tool_calls"],"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q ...\""}}]}|} in
+  let full = {|{"step_index":50,"type":"PLANNER_RESPONSE","created_at":"2026-12-07T02:00:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 warden human-log 2026-12-07-trunc\""}}]}|} in
+  let (t_markers, _) = Warden.extract_transcript_quest_markers ~full_text:full compact in
+  assert_bool "AGY truncated line resolved via full_text"
+    (List.exists (fun (m : Warden.step_marker) -> m.sm_step = 50 && m.sm_quest = "2026-12-07-trunc") t_markers)
+
+let law_session_quest_partitioning_disjoint =
+  let open QCheck2.Gen in
+  let gen =
+    pair
+      (list_size (int_range 2 15) (pair (int_range 1 200) bool))
+      (list_size (int_range 1 12) (pair (int_range 1 200) bool)) in
+  QCheck2.Test.make ~count:200 ~name:"law_session_quest_partitioning_disjoint" gen
+    (fun (raw_turns, raw_markers) ->
+      let uniq_steps xs =
+        let seen = Hashtbl.create 16 in
+        List.filter (fun (s, _) ->
+            if Hashtbl.mem seen s then false else (Hashtbl.replace seen s (); true)) xs in
+      let turns =
+        uniq_steps raw_turns
+        |> List.sort (fun (a, _) (b, _) -> Int.compare a b)
+        |> List.map (fun (s, is_user) ->
+               { Tx.ht_step = s; ht_ts = float_of_int (1000 + s); ht_iso = "";
+                 ht_source = (if is_user then "user_input" else "ask_question");
+                 ht_agent_asked = ""; ht_human_said = "x"; ht_nearby_edges = [] }) in
+      let markers =
+        uniq_steps raw_markers
+        |> List.sort (fun (a, _) (b, _) -> Int.compare a b)
+        |> List.map (fun (s, is_q1) ->
+               { Warden.sm_step = s; sm_quest = if is_q1 then "q1" else "q2" }) in
+      let has_both =
+        List.exists (fun (m : Warden.step_marker) -> m.sm_quest = "q1") markers
+        && List.exists (fun (m : Warden.step_marker) -> m.sm_quest = "q2") markers in
+      if not has_both then true
+      else
+        let first_ms = (List.hd markers).sm_step in
+        let s1 =
+          Warden.filter_turns_for_quest_in_session ~quest:"q1" ~markers turns
+          |> List.map (fun (h : Tx.human_turn) -> h.ht_step) in
+        let s2 =
+          Warden.filter_turns_for_quest_in_session ~quest:"q2" ~markers turns
+          |> List.map (fun (h : Tx.human_turn) -> h.ht_step) in
+        let after_first =
+          List.filter_map (fun (h : Tx.human_turn) ->
+              if h.ht_step >= first_ms then Some h.ht_step else None) turns in
+        let is_mixed_user_turn = function
+          | [] -> false
+          | (h : Tx.human_turn) :: rest ->
+              if h.ht_source = "user_input" then
+                let ns = match rest with n :: _ -> Some n.ht_step | [] -> None in
+                let in_resp =
+                  List.filter (fun (m : Warden.step_marker) ->
+                      m.sm_step > h.ht_step
+                      && match ns with None -> true | Some x -> m.sm_step < x)
+                    markers in
+                let has1 = List.exists (fun (m : Warden.step_marker) -> m.sm_quest = "q1") in_resp in
+                let has2 = List.exists (fun (m : Warden.step_marker) -> m.sm_quest = "q2") in_resp in
+                (has1 && has2)
+              else false in
+        let mixed_steps =
+          let rec collect acc = function
+            | [] -> acc
+            | (h :: _ as all) ->
+                let acc' = if is_mixed_user_turn all then h.ht_step :: acc else acc in
+                collect acc' (List.tl all) in
+          collect [] turns in
+        let disjoint =
+          List.for_all (fun s -> List.mem s mixed_steps || not (List.mem s s2))
+            (List.filter (fun s -> s >= first_ms) s1) in
+        let covered =
+          List.for_all (fun s -> List.mem s s1 || List.mem s s2) after_first in
+        disjoint && covered)
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
@@ -1147,6 +1278,7 @@ let suite =
     "case_red_ink_draft_desk_targeting_and_session_step_phases" >:: case_red_ink_draft_desk_targeting_and_session_step_phases;
     "case_red_ink_layer1_slice_thrash_and_baseline_rewrite" >:: case_red_ink_layer1_slice_thrash_and_baseline_rewrite;
     "case_red_ink_layer2_lgtm_integrity_and_tick_drift" >:: case_red_ink_layer2_lgtm_integrity_and_tick_drift;
+    "case_session_quest_partitioning_stops_cross_quest_bleed" >:: case_session_quest_partitioning_stops_cross_quest_bleed;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
     "case_plug_missing_repo_config" >:: case_plug_missing_repo_config;
     "case_plug_2_cycle_outlier" >:: case_plug_2_cycle_outlier;
@@ -1171,6 +1303,7 @@ let suite =
     QCheck_ounit.to_ounit2_test law_parallel_duplication_within_turn_never_inflates_retry_loop;
     QCheck_ounit.to_ounit2_test law_filter_turns_in_window_and_after_step_pagination;
     QCheck_ounit.to_ounit2_test law_stall_wall_inflation_never_causes_cycle_outlier_or_inversion;
+    QCheck_ounit.to_ounit2_test law_session_quest_partitioning_disjoint;
   ]
 
 let () = run_test_tt_main suite
