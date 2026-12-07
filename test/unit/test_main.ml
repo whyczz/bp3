@@ -151,6 +151,39 @@ let case_finalize_land_draft_preserves_landed_state_on_cleanup_failure _ =
         (try ignore (Str.search_forward (Str.regexp_string "release --draft demo --force") e.Gitx.ce_guidance 0); true
          with Not_found -> false)
 
+let case_classify_prune_result_surfaces_warnings_on_error_or_stale_desks _ =
+  (* Clean prune: exit 0 and 0 stale desks -> None *)
+  assert_equal None
+    (Worktree.classify_prune_result ~code:0 ~output:"" ~stale_desks:[]);
+  (* Non-zero exit (e.g. sandbox EPERM) with surviving stale desk *)
+  (match Worktree.classify_prune_result ~code:128
+           ~output:"fatal: failed to remove .git/worktrees/d1: Operation not permitted\n"
+           ~stale_desks:[ "/tmp/bp3-desks/repo/quests/d1" ] with
+   | None -> assert_failure "expected prune warning on exit 128"
+   | Some w ->
+       assert_equal ~printer:Fun.id Names.w_worktree_prune_failed w.pw_code;
+       assert_equal ~printer:string_of_int 128 w.pw_exit_code;
+       assert_equal [ "/tmp/bp3-desks/repo/quests/d1" ] w.pw_stale_desks;
+       assert_equal ~printer:Fun.id
+         "fatal: failed to remove .git/worktrees/d1: Operation not permitted" w.pw_detail;
+       let j = Worktree.prune_warning_to_json w in
+       let open Yojson.Safe.Util in
+       assert_equal Names.w_worktree_prune_failed (j |> member "code" |> to_string);
+       assert_equal 128 (j |> member "exit_code" |> to_int);
+       assert_equal [ `String "/tmp/bp3-desks/repo/quests/d1" ] (j |> member "stale_desks" |> to_list));
+  (* Exit 0 but stale desks still remain -> warning still fires *)
+  (match Worktree.classify_prune_result ~code:0
+           ~output:"warning: permission denied"
+           ~stale_desks:[ "/tmp/s1"; "/tmp/s2" ] with
+   | None -> assert_failure "expected prune warning when stale_desks non-empty"
+   | Some w ->
+       assert_equal 2 (List.length w.pw_stale_desks);
+       assert_equal ~printer:Fun.id Names.w_worktree_prune_failed w.pw_code);
+  (* Non-zero exit with empty stale list -> warning still fires *)
+  (match Worktree.classify_prune_result ~code:1 ~output:"eperm" ~stale_desks:[] with
+   | None -> assert_failure "expected prune warning on non-zero exit"
+   | Some w -> assert_equal 1 w.pw_exit_code)
+
 let () =
   run_test_tt_main
     ("main" >::: [
@@ -166,4 +199,5 @@ let () =
        QCheck_ounit.to_ounit2_test law_parse_dep_list_has_no_blanks_or_duplicates;
        "case_verbs_normalize_long_and_short_spellings_and_help_flags" >:: case_verbs_normalize_long_and_short_spellings_and_help_flags;
        "case_finalize_land_draft_preserves_landed_state_on_cleanup_failure" >:: case_finalize_land_draft_preserves_landed_state_on_cleanup_failure;
+       "case_classify_prune_result_surfaces_warnings_on_error_or_stale_desks" >:: case_classify_prune_result_surfaces_warnings_on_error_or_stale_desks;
      ])
