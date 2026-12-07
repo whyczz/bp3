@@ -38,7 +38,7 @@
       "evidence": "Running `bp3 warden` and `bp3 q ... metrics scrape` inside standard sandbox crashed with `Fatal error: exception Sys_error(\"/Users/whycz/.gemini/antigravity-cli/brain: Operation not permitted\")` (`src/quest/metrics_io.ml`).",
       "target_files": ["src/quest/metrics_io.ml", "test/unit/test_metrics.ml"],
       "action": "Wrap `Sys.readdir` in `agy_files` / `main_files` / `pi_files` with explicit `with Sys_error _ -> []` (matching `craft.explicit-exception-matching`) and surface a non-fatal warning when a session root is unreadable.",
-      "disposition": "pending_owner"
+      "disposition": "applied c814bc27"
     },
     {
       "id": "P2",
@@ -47,7 +47,7 @@
       "evidence": "Cited by `desk.1` craft grader (`c5bf4669`): `src/quest/release_io.ml:133` duplicates merged-stderr subprocess capture now provided by `Gitx.run_capture ?(merge_stderr = false)` (`src/quest/gitx.ml:99`).",
       "target_files": ["src/quest/release_io.ml"],
       "action": "Delete `Release_io.run_capture_merged` and delegate to `Gitx.run_capture ~merge_stderr:true`.",
-      "disposition": "pending_owner"
+      "disposition": "applied c814bc27"
     },
     {
       "id": "P3",
@@ -56,7 +56,7 @@
       "evidence": "Cited by `warden.1`/`warden.2` graders (`e6fb6727`, `e7a059a9`, `9b2c7b7a`): (a) extract shared `expand_phases_json` in `src/warden/warden_io.ml:337-364` to avoid synthetic row array; (b) remove duplicate `Util.strip_prefix` evaluation in `src/warden/warden.ml:1521-1554`; (c) strip only trailing `\\r`/`\\n` (not `\\t`) in `post_land_commits_for` (`src/warden/warden_io.ml:193`) so empty-subject commits keep both tab delimiters; (d) harden `red_ink_target_of_args` against multi-word quoted flag values.",
       "target_files": ["src/warden/warden.ml", "src/warden/warden_io.ml", "test/unit/test_warden.ml"],
       "action": "Apply as one small refactor commit once approved.",
-      "disposition": "pending_owner"
+      "disposition": "applied c814bc27"
     },
     {
       "id": "P4",
@@ -65,7 +65,7 @@
       "evidence": "Cited by both `desk.1` graders (`3ad638c5`, `c5bf4669`): if `hdesk prune` ever failed non-zero under `chmod 555 .git/worktrees`, `rm -rf` in the `EXIT` trap could hit EPERM.",
       "target_files": ["test/worktree.sh"],
       "action": "Add `chmod -R u+w \"$work\" 2>/dev/null || true` inside the cleanup trap.",
-      "disposition": "pending_owner"
+      "disposition": "applied c814bc27"
     },
     {
       "id": "P5",
@@ -74,7 +74,7 @@
       "evidence": "`context_bloat` (`438k tok > 400k agy`) on `node-warden-2` (`tx:...#step:326`), matching 6 prior quests in `feedback_rollup`.",
       "target_files": [],
       "action": "Operational habit (already documented in `skills/induct-quest/SKILL.md:28-30`); no prose addition needed.",
-      "disposition": "pending_owner"
+      "disposition": "skipped"
     }
   ]
 }
