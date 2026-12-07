@@ -138,28 +138,28 @@ let is_safe_rel_path s =
   && not (String.contains t '\x00')
   && not (List.exists (fun seg -> seg = "..") (String.split_on_char '/' t))
 
+let decode_model_tier ~scope ~field = function
+  | `String tv ->
+      (match model_tier_of_string tv with
+       | Some m -> Ok m
+       | None ->
+           Error
+             [ Printf.sprintf "invalid model tier %S at %s.%s (expected %s)"
+                 tv scope field (String.concat "|" valid_model_tiers) ])
+  | _ ->
+      Error
+        [ Printf.sprintf "%s.%s must be a string (%s)"
+            scope field (String.concat "|" valid_model_tiers) ]
+
 let decode_pass_spec ~scope : pass_spec Json_decode.t =
   let open Json_decode in
-  let decode_id j =
-    match assoc_opt "id" j with
-    | None -> Error [ scope ^ ".id is required" ]
-    | Some (`String s) ->
-        if is_valid_pass_id s then Ok s
-        else Error [ Printf.sprintf "%s.id must be a lowercase slug ([a-z0-9][a-z0-9_-]*), got %S" scope s ]
-    | Some _ -> Error [ scope ^ ".id must be a string" ] in
-  let decode_model =
-    opt_field "model" (function
-      | `String tv ->
-          (match model_tier_of_string tv with
-           | Some m -> Ok m
-           | None ->
-               Error
-                 [ Printf.sprintf "invalid model tier %S at %s.model (expected %s)"
-                     tv scope (String.concat "|" valid_model_tiers) ])
-      | _ ->
-          Error
-            [ Printf.sprintf "%s.model must be a string (%s)"
-                scope (String.concat "|" valid_model_tiers) ]) in
+  let decode_id =
+    field ~scope "id" (function
+      | `String s ->
+          if is_valid_pass_id s then Ok s
+          else Error [ Printf.sprintf "%s.id must be a lowercase slug ([a-z0-9][a-z0-9_-]*), got %S" scope s ]
+      | _ -> Error [ scope ^ ".id must be a string" ]) in
+  let decode_model = opt_field "model" (decode_model_tier ~scope ~field:"model") in
   let decode_prompt_file =
     opt_field "prompt_file" (function
       | `String s ->
@@ -186,11 +186,10 @@ let decode_pass_spec ~scope : pass_spec Json_decode.t =
 let decode_pass_list ~stage : pass_spec list Json_decode.t =
   let open Json_decode in
   let field = "planning.passes." ^ stage in
-  fun j ->
-    match non_empty_list ~field
-            (fun idx -> decode_pass_spec ~scope:(Printf.sprintf "%s[%d]" field idx)) j with
-    | Error _ as e -> e
-    | Ok xs -> check_unique ~kind:("pass id in " ^ field) (fun p -> p.ps_id) xs
+  let* xs =
+    non_empty_list ~field
+      (fun idx -> decode_pass_spec ~scope:(Printf.sprintf "%s[%d]" field idx)) in
+  fun _ -> check_unique ~kind:("pass id in " ^ field) (fun p -> p.ps_id) xs
 
 let decode_planning_passes : planning_passes Json_decode.t =
   let open Json_decode in
@@ -214,19 +213,7 @@ let decode_role_entry ~scope (rk, v) =
         Error
           [ Printf.sprintf "unknown key %s.%s (expected %s)"
               scope rk (String.concat "|" valid_grade_roles) ] in
-  let tier_res =
-    match v with
-    | `String tv ->
-        (match model_tier_of_string tv with
-         | Some t -> Ok t
-         | None ->
-             Error
-               [ Printf.sprintf "invalid model tier %S at %s.%s (expected %s)"
-                   tv scope rk (String.concat "|" valid_model_tiers) ])
-    | _ ->
-        Error
-          [ Printf.sprintf "%s.%s must be a string (%s)"
-              scope rk (String.concat "|" valid_model_tiers) ] in
+  let tier_res = decode_model_tier ~scope ~field:rk v in
   let open Syntax.Result_syntax in
   let+ r = role_res and+ t = tier_res in
   (r, t)

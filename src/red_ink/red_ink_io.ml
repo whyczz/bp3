@@ -23,11 +23,7 @@ let is_help = function "-h" | "--help" -> true | _ -> false
 
 (* ---------- file & path helpers ---------- *)
 
-let red_ink_copy_of rel_path =
-  if Filename.check_suffix rel_path ".json" then
-    Filename.chop_suffix rel_path ".json" ^ ".red-ink.json"
-  else
-    rel_path ^ ".red-ink.json"
+let red_ink_copy_of = Layout.red_ink_copy_of
 
 let original_of_copy rel_copy =
   let suf = ".red-ink.json" in
@@ -36,16 +32,7 @@ let original_of_copy rel_copy =
     String.sub rel_copy 0 (n - sl) ^ ".json"
   else rel_copy
 
-let read_file_r abs_path : (string, cli_err) result =
-  if not (Sys.file_exists abs_path) || Sys.is_directory abs_path then
-    cli_not_found "file" abs_path
-  else
-    try
-      let ic = open_in_bin abs_path in
-      Fun.protect ~finally:(fun () -> close_in ic)
-        (fun () -> Ok (really_input_string ic (in_channel_length ic)))
-    with Sys_error m ->
-      cli_error Names.e_io (`Assoc [ ("path", json_str abs_path) ]) ("Failed to read " ^ abs_path ^ ": " ^ m) 1
+let read_file_r = Gitx.read_file_r
 
 let write_file_r abs_path content : (unit, cli_err) result =
   try

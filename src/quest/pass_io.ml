@@ -25,18 +25,6 @@ let is_help = function "-h" | "--help" -> true | _ -> false
 
 (* ---------- file helpers (explicit exception matching) ---------- *)
 
-let read_file_r abs_path : (string, cli_err) result =
-  if not (Sys.file_exists abs_path) || Sys.is_directory abs_path then
-    cli_not_found "file" abs_path
-  else
-    try
-      let ic = open_in_bin abs_path in
-      Fun.protect ~finally:(fun () -> close_in ic)
-        (fun () -> Ok (really_input_string ic (in_channel_length ic)))
-    with Sys_error m ->
-      cli_error Names.e_io (`Assoc [ ("path", json_str abs_path) ])
-        ("Failed to read " ^ abs_path ^ ": " ^ m) 1
-
 let write_pass_brief ~path ~content : (unit, cli_err) result =
   try
     Util.mkdir_p (Filename.dirname path);
@@ -52,18 +40,13 @@ let write_pass_brief ~path ~content : (unit, cli_err) result =
 
 (* ---------- target Book & config loading ---------- *)
 
-let red_ink_copy_of rel_path =
-  if Filename.check_suffix rel_path ".json" then
-    Filename.chop_suffix rel_path ".json" ^ ".red-ink.json"
-  else rel_path ^ ".red-ink.json"
-
 let resolve_target_book ~root (target : Pass.target_ref) : (string * string, cli_err) result =
   let base_rel =
     match target with
     | Pass.Target_quest q -> Store.quest_json_path q
     | Pass.Target_map m ->
         Layout.maps_dir ^ "/" ^ m ^ "/" ^ Layout.map_file in
-  let copy_rel = red_ink_copy_of base_rel in
+  let copy_rel = Layout.red_ink_copy_of base_rel in
   let copy_abs = Filename.concat root copy_rel in
   let base_abs = Filename.concat root base_rel in
   let chosen_opt =
@@ -302,7 +285,8 @@ let do_render args : (int, cli_err) result =
           let body = Option.value ~default:"" p.pp_brief in
           let brief_path = Layout.pass_brief_path repo_dir target_key skill_s stage_s p.pp_id in
           let* () = write_pass_brief ~path:brief_path ~content:body in
-          let (digest, stub) = Pass.prompt_stub_of ~header:p.pp_header ~brief_path ~rendered:body in
+          let digest = Option.value ~default:(Brief.digest_of body) p.pp_digest in
+          let (digest, stub) = Pass.prompt_stub_of_digest ~header:p.pp_header ~brief_path ~digest in
           let item = `Assoc [
             ("id", json_str p.pp_id);
             ("model", model_json);

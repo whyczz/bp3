@@ -121,6 +121,12 @@ let pass_brief_path repo_dir target_key skill stage pass_id =
     (Printf.sprintf "%s/%s/%s/%s-%s-%s.md"
        briefs_desks_subdir passes_briefs_subdir target_key skill stage pass_id)
 
+let red_ink_copy_of rel_path =
+  if Filename.check_suffix rel_path ".json" then
+    Filename.chop_suffix rel_path ".json" ^ ".red-ink.json"
+  else
+    rel_path ^ ".red-ink.json"
+
 let desks_meta_dir repo_dir =
   join_path repo_dir desks_meta_subdir
 

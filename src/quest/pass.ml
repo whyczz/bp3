@@ -214,6 +214,14 @@ let render_context_summary ~include_craft = function
           | None -> [] in
       base @ craft
 
+let simplifier_rules_lines =
+  [ "Rule IDs (emit ONLY these 4 concrete rule IDs, shaped directly for `chapters.red_chair.findings[]`):";
+    "- `simplifier.cut` — drop an unnecessary feature, flag, stage, config key, or field entirely";
+    "- `simplifier.collapse` — merge redundant types, modules, config blocks, or nodes into one orthogonal unit";
+    "- `simplifier.simplify` — un-complect mixed concerns (e.g. static config vs runtime state, dual schemas, derived vs stored fields)";
+    "- `simplifier.delete` — delete existing dead code, obsolete compat shims, or prose ceremony";
+    "Deletion-test certification: if nothing can be cut or simplified, explicitly emit `0 cuts found — every piece load-bearing` with brief evidence." ]
+
 let builtin_lens_body ~pass_id ~stage =
   match pass_id, stage with
   | "codebase-spirit", _ ->
@@ -236,26 +244,16 @@ let builtin_lens_body ~pass_id ~stage =
           "Output shape: structured SOTA Refs (`source` + 1-line `takeaway`), Constraints Challenged, and Key Risks." ]
   | "simplifier", Entry ->
       String.concat "\n"
-        [ "Role: Cold Rich Hickey Simplifier (Entry Pass — Simple Made Easy & Density).";
-          "Mission: Apply Rich Hickey's *Simple Made Easy* (`craft.simple-made-easy-density`) and YAGNI BEFORE design locks. Attack unnecessary complexity, premature abstractions, complected state/config/time dimensions, extra libraries, redundant flags, and schema bumps.";
-          "Rule IDs (emit ONLY these 4 concrete rule IDs, shaped directly for `chapters.red_chair.findings[]`):";
-          "- `simplifier.cut` — drop a proposed feature, flag, stage, config key, or layer entirely";
-          "- `simplifier.collapse` — merge redundant types, modules, config blocks, or nodes into one orthogonal unit";
-          "- `simplifier.simplify` — un-complect mixed concerns (e.g. static config vs runtime state, dual schemas, derived vs stored fields)";
-          "- `simplifier.delete` — delete existing dead code, obsolete compat shims, or prose ceremony";
-          "Deletion-test certification: if nothing can be cut or simplified, explicitly emit `0 cuts found — every piece load-bearing` with brief evidence.";
-          "Output shape (per finding): `[severity: critical|major|minor] [rule_id: simplifier.{cut|collapse|simplify|delete}] <claim> — <file:line or chapter evidence> -> <concrete simpler shape>`." ]
+        ([ "Role: Cold Rich Hickey Simplifier (Entry Pass — Simple Made Easy & Density).";
+           "Mission: Apply Rich Hickey's *Simple Made Easy* (`craft.simple-made-easy-density`) and YAGNI BEFORE design locks. Attack unnecessary complexity, premature abstractions, complected state/config/time dimensions, extra libraries, redundant flags, and schema bumps." ]
+         @ simplifier_rules_lines
+         @ [ "Output shape (per finding): `[severity: critical|major|minor] [rule_id: simplifier.{cut|collapse|simplify|delete}] <claim> — <file:line or chapter evidence> -> <concrete simpler shape>`." ])
   | "simplifier", Exit ->
       String.concat "\n"
-        [ "Role: Cold Rich Hickey Simplifier (Exit Pass — Deletion-First Cut List).";
-          "Mission: Cold adversarial simplicity review of the drafted Quest/Map Book. Never trust author rationale. Subject EVERY proposed module, type, CLI flag, schema field, config knob, state transition, and node to Rich Hickey's *Simple Made Easy* (`craft.simple-made-easy-density`) deletion test.";
-          "Rule IDs (emit ONLY these 4 concrete rule IDs, shaped directly for `chapters.red_chair.findings[]`):";
-          "- `simplifier.cut` — remove an unnecessary feature, flag, stage, or field entirely";
-          "- `simplifier.collapse` — merge redundant types, modules, config blocks, or nodes into one orthogonal unit";
-          "- `simplifier.simplify` — un-complect mixed concerns (e.g. static config vs runtime state, dual schemas, derived vs stored fields)";
-          "- `simplifier.delete` — delete existing dead code, obsolete compat shims, or prose ceremony";
-          "Deletion-test certification: if every piece survives the deletion test, explicitly emit `0 cuts found — every piece load-bearing` with brief evidence.";
-          "Output shape (per finding): `[severity: critical|major|minor] [rule_id: simplifier.{cut|collapse|simplify|delete}] <claim> — <file:line or chapter path evidence> -> <exact cut/collapse/simplification>`." ]
+        ([ "Role: Cold Rich Hickey Simplifier (Exit Pass — Deletion-First Cut List).";
+           "Mission: Cold adversarial simplicity review of the drafted Quest/Map Book. Never trust author rationale. Subject EVERY proposed module, type, CLI flag, schema field, config knob, state transition, and node to Rich Hickey's *Simple Made Easy* (`craft.simple-made-easy-density`) deletion test." ]
+         @ simplifier_rules_lines
+         @ [ "Output shape (per finding): `[severity: critical|major|minor] [rule_id: simplifier.{cut|collapse|simplify|delete}] <claim> — <file:line or chapter path evidence> -> <exact cut/collapse/simplification>`." ])
   | "red-chair", _ ->
       String.concat "\n"
         [ "Role: Cold Red Chair Adversarial Reviewer (Exit Pass).";
@@ -296,10 +294,12 @@ let render_brief (spec : Backpack.pass_spec) (inp : render_input) =
      @ [ lens_section ])
   ^ "\n"
 
-let prompt_stub_of ~header ~brief_path ~rendered =
-  let digest = Brief.digest_of rendered in
+let prompt_stub_of_digest ~header ~brief_path ~digest =
   let meta = Printf.sprintf "Brief file: %s | Digest: %s" brief_path digest in
   (digest, header ^ "\n" ^ meta ^ "\n" ^ Brief.stub_instruction ^ "\n")
+
+let prompt_stub_of ~header ~brief_path ~rendered =
+  prompt_stub_of_digest ~header ~brief_path ~digest:(Brief.digest_of rendered)
 
 let specs_for_stage (pp : Backpack.planning_passes) = function
   | Entry -> pp.pp_entry

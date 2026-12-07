@@ -71,6 +71,18 @@ let read_file_or path default =
         really_input_string ic n)
   with Sys_error _ | End_of_file -> default
 
+let read_file_r abs_path : (string, cli_err) result =
+  if not (Sys.file_exists abs_path) || Sys.is_directory abs_path then
+    cli_not_found "file" abs_path
+  else
+    try
+      let ic = open_in_bin abs_path in
+      Fun.protect ~finally:(fun () -> close_in ic)
+        (fun () -> Ok (really_input_string ic (in_channel_length ic)))
+    with Sys_error m ->
+      cli_error Names.e_io (`Assoc [ ("path", json_str abs_path) ])
+        ("Failed to read " ^ abs_path ^ ": " ^ m) 1
+
 (* env: "KEY=value" overrides for the child only; never putenv. *)
 let child_env env =
   let key kv = match String.index_opt kv '=' with
