@@ -113,11 +113,57 @@ let worktree_branch_pairs () =
 let checked_out_branches () =
   List.filter_map snd (worktree_branch_pairs ())
 
+type prune_warning = {
+  pw_code : string;
+  pw_exit_code : int;
+  pw_stale_desks : string list;
+  pw_detail : string;
+  pw_message : string;
+}
+
+let stale_worktree_paths pairs =
+  List.filter_map (fun (p, _) -> if not (Sys.file_exists p) then Some p else None) pairs
+
+let classify_prune_result ~code ~output ~stale_desks =
+  let detail = String.trim output in
+  if code = 0 && stale_desks = [] then None
+  else
+    let n = List.length stale_desks in
+    let message =
+      if n > 0 then
+        Printf.sprintf
+          "git worktree prune failed or left %d stale desk entry(ies) (exit %d); retry outside sandbox or run git worktree prune manually."
+          n code
+      else
+        Printf.sprintf
+          "git worktree prune failed (exit %d); retry outside sandbox or run git worktree prune manually."
+          code in
+    Some {
+      pw_code = Names.w_worktree_prune_failed;
+      pw_exit_code = code;
+      pw_stale_desks = stale_desks;
+      pw_detail = detail;
+      pw_message = message;
+    }
+
+let prune_warning_to_json w =
+  `Assoc [
+    ("code", json_str w.pw_code);
+    ("exit_code", `Int w.pw_exit_code);
+    ("stale_desks", `List (List.map json_str w.pw_stale_desks));
+    ("detail", json_str w.pw_detail);
+    ("message", json_str w.pw_message);
+  ]
+
+let prune_git_worktrees ~mr =
+  let output, code =
+    run_capture ~merge_stderr:true ("git" :: "-C" :: mr :: [ "worktree"; "prune" ]) in
+  let stale_desks = stale_worktree_paths (worktree_branch_pairs ()) in
+  classify_prune_result ~code ~output ~stale_desks
+
 let prune_stale_worktrees_if_needed () =
-  let stale =
-    worktree_branch_pairs ()
-    |> List.exists (fun (p, _) -> not (Sys.file_exists p)) in
-  if stale then ignore (git_in_ok (main_root ()) ["worktree"; "prune"])
+  if stale_worktree_paths (worktree_branch_pairs ()) <> [] then
+    ignore (prune_git_worktrees ~mr:(main_root ()))
 
 let worktrees_holding_branch branch =
   List.filter_map (fun (p, br) -> if br = Some branch then Some p else None)
@@ -618,7 +664,7 @@ let release_record r force =
              ("removed", `Bool true)] @ record_json r)
   else begin
     delete_record r.r_run;
-    ignore (git_in_ok (main_root ()) [ "worktree"; "prune" ]);
+    ignore (prune_git_worktrees ~mr:(main_root ()));
     ignore (prune_desk_empty_parents r.r_path);
     Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
                  ("removed", `Bool false); ("missing", `Bool true)]
@@ -707,8 +753,12 @@ let cleanup_records ~records ~branch ~target ~source_tip ~dry_run =
                   c_warnings = add_warn_unique "W_DESK_CLEANUP_FAILED" acc.c_warnings })
       init records in
   let mr = main_root () in
-  if acc.c_saw_missing && not dry_run then
-    ignore (git_in_ok mr [ "worktree"; "prune" ]);
+  let warnings =
+    if acc.c_saw_missing && not dry_run then
+      match prune_git_worktrees ~mr with
+      | Some w -> add_warn_unique w.pw_code acc.c_warnings
+      | None -> acc.c_warnings
+    else acc.c_warnings in
   let assume_merged =
     dry_run
     && git_in_ok mr [ "merge-base"; "--is-ancestor"; "refs/heads/" ^ branch; source_tip ] in
@@ -716,7 +766,7 @@ let cleanup_records ~records ~branch ~target ~source_tip ~dry_run =
     delete_merged_branch
       ~exclude_paths:(if dry_run then acc.c_released_paths else [])
       ~assume_merged ~branch ~target ~dry_run () in
-  (List.rev acc.c_released, List.rev acc.c_kept, branch_deleted, List.rev acc.c_warnings)
+  (List.rev acc.c_released, List.rev acc.c_kept, branch_deleted, List.rev warnings)
 
 (* Post-release quest cleanup (clean.1). *)
 let cleanup_quest ~quest ~target ~source_tip ~dry_run =
@@ -756,32 +806,6 @@ let do_release_draft slug force =
     | None -> cli_not_found "draft worktree" slug in
   release_record r force
 
-let worktrees_with_branches () =
-  let mr = main_root () in
-  let out, code = git_in mr ["worktree"; "list"; "--porcelain"] in
-  if code <> 0 || out = "" then []
-  else
-    let lines = String.split_on_char '\n' out in
-    let finish cur_wt cur_br acc =
-      match cur_wt with
-      | Some p -> (p, cur_br) :: acc
-      | None -> acc in
-    let rec go cur_wt cur_br acc = function
-      | [] -> List.rev (finish cur_wt cur_br acc)
-      | ln :: rest ->
-          let t = String.trim ln in
-          if t = "" then go None None (finish cur_wt cur_br acc) rest
-          else match Util.strip_prefix ~prefix:"worktree " t with
-            | Some p -> go (Some p) cur_br acc rest
-            | None ->
-                (match Util.strip_prefix ~prefix:"branch " t with
-                 | Some r ->
-                     let short = match Util.strip_prefix ~prefix:"refs/heads/" r with
-                       | Some b -> b | None -> r in
-                     go cur_wt (Some short) acc rest
-                 | None -> go cur_wt cur_br acc rest) in
-    go None None [] lines
-
 let detect_target_branch = function
   | Some b ->
       if ref_tip ("refs/heads/" ^ b) = None then cli_not_found "branch" b
@@ -797,7 +821,7 @@ let target_status target_opt =
   | None -> (None, [], None)
   | Some target ->
       let wts =
-        worktrees_with_branches ()
+        worktree_branch_pairs ()
         |> List.filter_map (fun (p, br_opt) ->
              match br_opt with
              | Some b when b = target && Sys.file_exists p -> Some p
@@ -1290,8 +1314,12 @@ let do_prune ~dry_run =
             else
               { acc with p_kept = (r.r_run, r.r_path, "active") :: acc.p_kept })
       init records in
-  if not dry_run then
-    ignore (git_in_ok mr [ "worktree"; "prune" ]);
+  let prune_warnings =
+    if dry_run then []
+    else
+      match prune_git_worktrees ~mr with
+      | Some w -> [ prune_warning_to_json w ]
+      | None -> [] in
   let deleted_branches =
     List.sort_uniq String.compare acc.p_cand_branches
     |> List.filter (fun br ->
@@ -1326,14 +1354,17 @@ let do_prune ~dry_run =
   let kept_json (run_id, path, reason) =
     `Assoc [ ("run_id", json_str run_id); ("path", json_str path);
              ("reason", json_str reason) ] in
-  Ok (`Assoc [
+  let warn_field =
+    if prune_warnings = [] then []
+    else [ ("warnings", `List prune_warnings) ] in
+  Ok (`Assoc ([
     ("ok", `Bool true);
     ("dry_run", `Bool dry_run);
     ("released", `List (List.map json_str (List.rev acc.p_released)));
     ("kept", `List (List.map kept_json (List.rev acc.p_kept)));
     ("deleted_branches", `List (List.map json_str deleted_branches));
     ("pruned_dirs", `List (List.map json_str (central_pruned @ legacy_pruned)));
-  ])
+  ] @ warn_field))
 
 let parse_opt_base_flag ~label args =
   let rec loop base = function

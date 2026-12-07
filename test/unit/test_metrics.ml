@@ -1168,9 +1168,25 @@ let law_grade_active_seconds_parallel_overlap_and_unpaired_tools =
       let c = Claude_tx.cost (Claude_tx.parse (Gen.text events)) in
       0. <= c.tool_s && c.tool_s <= c.active_s +. 1e-6 && c.active_s <= c.wall_s +. 1e-6)
 
+let case_metrics_io_unreadable_transcript_dirs_return_empty _ =
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "bp3-metrics-unreadable-%d-%d" (Unix.getpid ()) (Random.int 1_000_000)) in
+  Unix.mkdir base 0o700;
+  let cleanup () =
+    (try Unix.chmod base 0o700 with Unix.Unix_error _ -> ());
+    (try Unix.rmdir base with Unix.Unix_error _ -> ()) in
+  Fun.protect ~finally:cleanup (fun () ->
+      Unix.chmod base 0o000;
+      assert_equal [] (Metrics_io.agy_files base);
+      assert_equal [] (Metrics_io.pi_files base);
+      assert_equal [] (Metrics_io.main_files base);
+      assert_equal [] (Metrics_io.subagent_files base))
+
 let () =
   run_test_tt_main
     ("metrics" >::: [
+       "case_metrics_io_unreadable_transcript_dirs_return_empty" >:: case_metrics_io_unreadable_transcript_dirs_return_empty;
        "case_registry_names_each_metric_once_with_a_known_owner" >:: case_registry_names_each_metric_once_with_a_known_owner;
        "case_validate_refuses_each_bad_sample_with_its_code" >:: case_validate_refuses_each_bad_sample_with_its_code;
        "case_dedupe_writes_a_repeated_sample_once" >:: case_dedupe_writes_a_repeated_sample_once;

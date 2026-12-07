@@ -97,6 +97,15 @@ let repo_desk_roots () =
   List.concat_map candidate_roots (active @ legacy_home)
   |> List.sort_uniq compare
 
+let is_dir p =
+  try Sys.file_exists p && Sys.is_directory p with Sys_error _ -> false
+
+let readdir_sorted dir =
+  if not (is_dir dir) then []
+  else
+    try Sys.readdir dir |> Array.to_list |> List.sort compare
+    with Sys_error _ -> []
+
 let default_dirs () =
   let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".claude/projects" in
   let mains = List.sort_uniq compare (List.map slug_of_path (candidate_roots (main_root ()))) in
@@ -107,10 +116,7 @@ let default_dirs () =
   let ours d =
     List.exists (fun main -> d = main || String.starts_with ~prefix:(main ^ legacy_tail) d) mains
     || List.exists (fun cp -> String.starts_with ~prefix:cp d) central_prefixes in
-  if not (Sys.file_exists base && Sys.is_directory base) then []
-  else
-    Sys.readdir base |> Array.to_list |> List.sort compare |> List.filter ours
-    |> List.map (Filename.concat base)
+  readdir_sorted base |> List.filter ours |> List.map (Filename.concat base)
 
 (* pi names a session dir after its cwd too, by its own rule (pi docs
    session-format.md): drop the leading separator, turn / \ : into -,
@@ -141,37 +147,31 @@ let default_pi_dirs () =
         let legacy_pref = pi_dir_prefix (r ^ "/" ^ Layout.legacy_desks_root) in
         d = main || pi_matches_prefix d legacy_pref) roots
     || List.exists (fun c -> pi_matches_prefix d (pi_dir_prefix c)) centrals in
-  if not (Sys.file_exists base && Sys.is_directory base) then []
-  else
-    Sys.readdir base |> Array.to_list |> List.sort compare |> List.filter ours
-    |> List.map (Filename.concat base)
+  readdir_sorted base |> List.filter ours |> List.map (Filename.concat base)
 
 let default_agy_dirs () =
   let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".gemini/antigravity-cli/brain" in
-  if Sys.file_exists base && Sys.is_directory base then [ base ] else []
+  if is_dir base then [ base ] else []
 
-let is_dir p = Sys.file_exists p && Sys.is_directory p
 let read_file p = In_channel.with_open_bin p In_channel.input_all
 let read_file_opt p = try Some (read_file p) with Sys_error _ -> None
 
 (* agy stores each conversation under <brain>/<conv-id>/.system_generated/logs/transcript.jsonl,
    or directly as <dir>/<conv-id>/transcript.jsonl in compact fixtures. *)
 let agy_files ?min_mtime dir =
-  if not (is_dir dir) then []
-  else
-    Sys.readdir dir |> Array.to_list |> List.sort compare
-    |> List.filter_map (fun conv ->
-           let sub = Filename.concat dir conv in
-           if not (is_dir sub) then None
-           else
-             let p1 = Filename.concat (Filename.concat (Filename.concat sub ".system_generated") "logs") "transcript.jsonl" in
-             let p2 = Filename.concat sub "transcript.jsonl" in
-             let pick = if Sys.file_exists p1 then Some p1 else if Sys.file_exists p2 then Some p2 else None in
-             match pick, min_mtime with
-             | Some p, Some mt ->
-                 (try if (Unix.stat p).Unix.st_mtime >= mt -. 60. then Some (conv, p) else None with Unix.Unix_error _ -> Some (conv, p))
-             | Some p, None -> Some (conv, p)
-             | None, _ -> None)
+  readdir_sorted dir
+  |> List.filter_map (fun conv ->
+         let sub = Filename.concat dir conv in
+         if not (is_dir sub) then None
+         else
+           let p1 = Filename.concat (Filename.concat (Filename.concat sub ".system_generated") "logs") "transcript.jsonl" in
+           let p2 = Filename.concat sub "transcript.jsonl" in
+           let pick = if Sys.file_exists p1 then Some p1 else if Sys.file_exists p2 then Some p2 else None in
+           match pick, min_mtime with
+           | Some p, Some mt ->
+               (try if (Unix.stat p).Unix.st_mtime >= mt -. 60. then Some (conv, p) else None with Unix.Unix_error _ -> Some (conv, p))
+           | Some p, None -> Some (conv, p)
+           | None, _ -> None)
 
 let parse_agy_file (conv, path) =
   let full_path = Filename.concat (Filename.dirname path) "transcript_full.jsonl" in
@@ -179,11 +179,9 @@ let parse_agy_file (conv, path) =
   Agy_tx.parse ~conv_id:conv ?full_text (read_file path)
 
 let pi_files dir =
-  if not (is_dir dir) then []
-  else
-    Sys.readdir dir |> Array.to_list |> List.sort compare
-    |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
-    |> List.map (Filename.concat dir)
+  readdir_sorted dir
+  |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
+  |> List.map (Filename.concat dir)
 
 (* a pi session's run key: its header id, else the id in its file name
    (<ts>_<id>.jsonl) *)
@@ -194,16 +192,12 @@ let pi_run_of_path path (tx : Pi_tx.tx) =
     "pi:" ^ (match String.index_opt b '_' with Some i -> String.sub b (i + 1) (String.length b - i - 1) | None -> b)
 
 let subagent_files dir =
-  if not (is_dir dir) then []
-  else
-    Sys.readdir dir |> Array.to_list |> List.sort compare
-    |> List.concat_map (fun s ->
-           let sub = Filename.concat (Filename.concat dir s) "subagents" in
-           if not (is_dir sub) then []
-           else
-             Sys.readdir sub |> Array.to_list |> List.sort compare
-             |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
-             |> List.map (Filename.concat sub))
+  readdir_sorted dir
+  |> List.concat_map (fun s ->
+         let sub = Filename.concat (Filename.concat dir s) "subagents" in
+         readdir_sorted sub
+         |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
+         |> List.map (Filename.concat sub))
 
 (* run key from the path when the file does not name itself:
    <dir>/<session>/subagents/agent-<id>.jsonl *)
@@ -428,11 +422,9 @@ let grade_pass q node edges graders =
 (* ---------- author windows (scrape.2 + agy.1) ---------- *)
 
 let main_files dir =
-  if not (is_dir dir) then []
-  else
-    Sys.readdir dir |> Array.to_list |> List.sort compare
-    |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
-    |> List.map (Filename.concat dir)
+  readdir_sorted dir
+  |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
+  |> List.map (Filename.concat dir)
 
 type author_session =
   | Claude_s of string * Claude_tx.session

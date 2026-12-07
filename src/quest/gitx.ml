@@ -1,6 +1,6 @@
 (* gitx — process/git plumbing for bp3 q. No quest knowledge. *)
 (* bp3 q — quest/node FSM CLI. Only writer of quest state. *)
-let bp3_version = "0.31.0"
+let bp3_version = "0.32.0"
 
 exception Verdict of (int * Yojson.Safe.t)
 
@@ -93,19 +93,25 @@ let child_env env =
   Array.of_list (env @ inherited)
 
 (* Exec args directly (no shell, no temp files). stdout is captured,
-   stderr discarded, stdin fed from [input]. Exit codes match the old
-   Sys.command path: n on exit, 255 on signal, 127 when exec fails. *)
-let run_capture ?(env = []) ?input args =
-  let null_out = Unix.openfile "/dev/null" [Unix.O_WRONLY; Unix.O_CLOEXEC] 0 in
+   stderr discarded unless [merge_stderr] is true (routed to the same pipe
+   to avoid two-pipe deadlock), stdin fed from [input]. Exit codes match
+   the old Sys.command path: n on exit, 255 on signal, 127 when exec fails. *)
+let run_capture ?(env = []) ?(merge_stderr = false) ?input args =
+  let null_out =
+    if merge_stderr then None
+    else Some (Unix.openfile "/dev/null" [Unix.O_WRONLY; Unix.O_CLOEXEC] 0) in
   let out_r, out_w = Unix.pipe ~cloexec:true () in
+  let err_w = match null_out with Some fd -> fd | None -> out_w in
   let in_r, in_w = match input with
     | Some _ -> let r, w = Unix.pipe ~cloexec:true () in (r, Some w)
     | None -> (Unix.openfile "/dev/null" [Unix.O_RDONLY; Unix.O_CLOEXEC] 0, None) in
   let pid =
     try Some (Unix.create_process_env (List.hd args) (Array.of_list args)
-                (child_env env) in_r out_w null_out)
+                (child_env env) in_r out_w err_w)
     with Unix.Unix_error _ -> None in
-  Unix.close in_r; Unix.close out_w; Unix.close null_out;
+  Unix.close in_r;
+  Unix.close out_w;
+  Option.iter Unix.close null_out;
   (match in_w, input, pid with
    | Some w, Some s, Some _ ->
        let prev = Sys.signal Sys.sigpipe Sys.Signal_ignore in

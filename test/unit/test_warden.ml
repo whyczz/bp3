@@ -257,7 +257,7 @@ let case_plug_7_desk_leak _ =
   assert_bool "3 refusals fires" (has_rule "desk_leak" (Warden.run (mk_ev [ mk_quest ~nodes:[ mk_ref 3 ] () ])))
 
 let case_plug_8_post_land_bugfix _ =
-  let plc = [ { Warden.plc_sha = "deadbeef123456"; plc_subject = "fix: missed edge case" } ] in
+  let plc = [ { Warden.plc_sha = "deadbeef123456"; plc_subject = "fix: missed edge case"; plc_ts = None } ] in
   let fs = Warden.run (mk_ev [ mk_quest ~post_land:plc () ]) in
   assert_bool "post_land fires" (has_rule "post_land_bugfix" fs);
   let f = find_rule "post_land_bugfix" fs in
@@ -481,7 +481,7 @@ let gen_finding =
   let open QCheck2.Gen in
   let rule = oneof_list [ "multi_active_quest"; "cycle_outlier"; "minor_only_bounce";
                           "vacuous_test_bounce"; "grade_inversion"; "coverage_gap";
-                          "desk_leak"; "post_land_bugfix"; "tool_retry_loop";
+                          "desk_leak"; "human_gate_fix"; "post_land_bugfix"; "tool_retry_loop";
                           "full_gate_in_author"; "context_bloat"; "human_steer" ] in
   let layer = oneof_list [ Warden.Git; Warden.Session ] in
   let sev = oneof_list [ Warden.Major; Warden.Minor ] in
@@ -1135,6 +1135,231 @@ let case_red_ink_layer2_lgtm_integrity_and_tick_drift _ =
   assert_bool "ask_question LGTM passes cleanly" (not (has_rule "red_ink_lgtm_unverified" fs_ok));
   assert_bool "1 turn / 1 tick has no drift" (not (has_rule "red_ink_tick_drift" fs_ok))
 
+(* ---------- Ticket #37(1): shared-session quest ownership partitioning ---------- *)
+
+let case_session_quest_partitioning_stops_cross_quest_bleed _ =
+  let q1 = "2026-12-04-kalshi-subaccounts" in
+  let q2 = "2026-12-05-duckdb-parquet-store" in
+  let mk_turn step ts source said = {
+    Tx.ht_step = step; ht_ts = ts; ht_iso = ""; ht_source = source;
+    ht_agent_asked = ""; ht_human_said = said; ht_nearby_edges = [];
+  } in
+  let tx = String.concat "\n" [
+    {|{"step_index":10,"type":"USER_INPUT","created_at":"2026-12-04T10:00:00Z","content":"/induct 2026-12-04-kalshi-subaccounts"}|};
+    {|{"step_index":11,"type":"PLANNER_RESPONSE","created_at":"2026-12-04T10:01:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-04-kalshi-subaccounts n acct-1 e handoff --commit abc1234 --reason ok\""}}]}|};
+    {|{"step_index":20,"type":"USER_INPUT","created_at":"2026-12-04T10:05:00Z","content":"looks good"}|};
+    (* Untagged transition prompt -> immediate response targets q2 *)
+    {|{"step_index":764,"type":"USER_INPUT","created_at":"2026-12-05T14:00:00Z","content":"let's red-ink the duckdb store"}|};
+    {|{"step_index":765,"type":"PLANNER_RESPONSE","created_at":"2026-12-05T14:00:10Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink start --quest 2026-12-05-duckdb-parquet-store\""}}]}|};
+    {|{"step_index":766,"type":"USER_INPUT","created_at":"2026-12-05T14:02:00Z","content":"lgtm shape"}|};
+    {|{"step_index":852,"type":"USER_INPUT","created_at":"2026-12-05T14:30:00Z","content":"ship duckdb plan"}|};
+    (* Session returns to q1 for /warden fin *)
+    {|{"step_index":860,"type":"USER_INPUT","created_at":"2026-12-06T09:00:00Z","content":"/warden 2026-12-04-kalshi-subaccounts"}|};
+    {|{"step_index":861,"type":"PLANNER_RESPONSE","created_at":"2026-12-06T09:00:10Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 warden human-log 2026-12-04-kalshi-subaccounts\""}}]}|};
+  ] in
+  let (markers, step_ts) = Warden.extract_transcript_quest_markers tx in
+  let sec iso = Option.get (Tx.seconds iso) in
+  let turns = [
+    mk_turn 10 (sec "2026-12-04T10:00:00Z") "user_input" "/induct q1";
+    mk_turn 20 (sec "2026-12-04T10:05:00Z") "user_input" "looks good";
+    mk_turn 764 (sec "2026-12-05T14:00:00Z") "user_input" "let's red-ink the duckdb store";
+    mk_turn 766 (sec "2026-12-05T14:02:00Z") "ask_question" "lgtm shape";
+    mk_turn 852 (sec "2026-12-05T14:30:00Z") "user_input" "ship duckdb plan";
+    mk_turn 860 (sec "2026-12-06T09:00:00Z") "user_input" "/warden q1";
+  ] in
+  let q1_kept =
+    Warden.filter_turns_for_quest_in_session ~quest:q1
+      ~min_ts:(sec "2026-12-04T09:58:00Z") ~max_ts:(sec "2026-12-06T09:02:00Z")
+      ~markers turns in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 10; 20; 860 ] (List.map (fun (h : Tx.human_turn) -> h.ht_step) q1_kept);
+  let q2_kept =
+    Warden.filter_turns_for_quest_in_session ~quest:q2 ~markers turns in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 764; 766; 852 ] (List.map (fun (h : Tx.human_turn) -> h.ht_step) q2_kept);
+  (* SQLite quest_sessions timestamp projection onto unified step timeline *)
+  let sql_steps =
+    Warden.project_ts_markers_to_steps ~step_ts [ (q2, sec "2026-12-05T14:00:00Z") ] in
+  assert_equal ~printer:string_of_int 764 (List.hd sql_steps).sm_step;
+  (* Claude 1-based step fallback + subverb & draft-quest targeting *)
+  let claude_tx = String.concat "\n" [
+    {|{"type":"user","timestamp":"2026-12-07T01:00:00Z","message":{"content":"frame quest"}}|};
+    {|{"type":"assistant","timestamp":"2026-12-07T01:01:00Z","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"bp3 q c 2026-12-07-subverb --file docs/quests/2026-12-07-subverb/quest.json"}}]}}|}
+  ] in
+  let (c_markers, _) = Warden.extract_transcript_quest_markers claude_tx in
+  assert_bool "Claude 1-based line 2 maps to step 2"
+    (List.exists (fun (m : Warden.step_marker) -> m.sm_step = 2 && m.sm_quest = "2026-12-07-subverb") c_markers);
+  assert_bool "drafts/quest- targeted on edit_file"
+    (Warden.retro_line_targets_quest "2026-12-07-subverb"
+       {|{"step_index":3,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"edit_file","args":{"Path":"\"/tmp/bp3-desks/x/drafts/quest-2026-12-07-subverb/foo.md\""}}]}|});
+  (* AGY truncated_fields resolved via full_text *)
+  let compact = {|{"step_index":50,"type":"PLANNER_RESPONSE","created_at":"2026-12-07T02:00:00Z","truncated_fields":["tool_calls"],"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q ...\""}}]}|} in
+  let full = {|{"step_index":50,"type":"PLANNER_RESPONSE","created_at":"2026-12-07T02:00:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 warden human-log 2026-12-07-trunc\""}}]}|} in
+  let (t_markers, _) = Warden.extract_transcript_quest_markers ~full_text:full compact in
+  assert_bool "AGY truncated line resolved via full_text"
+    (List.exists (fun (m : Warden.step_marker) -> m.sm_step = 50 && m.sm_quest = "2026-12-07-trunc") t_markers);
+  (* P3: red-ink multi-word --owner-quote never misparsed as positional quest slug *)
+  let ri_with_flag =
+    {|{"step_index":60,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink advance --owner-quote 'yes ship shape' --quest 2026-12-07-q\""}}]}|} in
+  assert_equal ~printer:(String.concat ",") [ "2026-12-07-q" ]
+    (Warden.extract_line_quest_targets ri_with_flag);
+  let ri_without_flag =
+    {|{"step_index":61,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink tick --owner-quote 'yes ship shape'\""}}]}|} in
+  assert_equal ~printer:(String.concat ",") []
+    (Warden.extract_line_quest_targets ri_without_flag)
+
+let law_session_quest_partitioning_disjoint =
+  let open QCheck2.Gen in
+  let gen =
+    pair
+      (list_size (int_range 2 15) (pair (int_range 1 200) bool))
+      (list_size (int_range 1 12) (pair (int_range 1 200) bool)) in
+  QCheck2.Test.make ~count:200 ~name:"law_session_quest_partitioning_disjoint" gen
+    (fun (raw_turns, raw_markers) ->
+      let uniq_steps xs =
+        let seen = Hashtbl.create 16 in
+        List.filter (fun (s, _) ->
+            if Hashtbl.mem seen s then false else (Hashtbl.replace seen s (); true)) xs in
+      let turns =
+        uniq_steps raw_turns
+        |> List.sort (fun (a, _) (b, _) -> Int.compare a b)
+        |> List.map (fun (s, is_user) ->
+               { Tx.ht_step = s; ht_ts = float_of_int (1000 + s); ht_iso = "";
+                 ht_source = (if is_user then "user_input" else "ask_question");
+                 ht_agent_asked = ""; ht_human_said = "x"; ht_nearby_edges = [] }) in
+      let markers =
+        uniq_steps raw_markers
+        |> List.sort (fun (a, _) (b, _) -> Int.compare a b)
+        |> List.map (fun (s, is_q1) ->
+               { Warden.sm_step = s; sm_quest = if is_q1 then "q1" else "q2" }) in
+      let has_both =
+        List.exists (fun (m : Warden.step_marker) -> m.sm_quest = "q1") markers
+        && List.exists (fun (m : Warden.step_marker) -> m.sm_quest = "q2") markers in
+      if not has_both then true
+      else
+        let first_ms = (List.hd markers).sm_step in
+        let s1 =
+          Warden.filter_turns_for_quest_in_session ~quest:"q1" ~markers turns
+          |> List.map (fun (h : Tx.human_turn) -> h.ht_step) in
+        let s2 =
+          Warden.filter_turns_for_quest_in_session ~quest:"q2" ~markers turns
+          |> List.map (fun (h : Tx.human_turn) -> h.ht_step) in
+        let after_first =
+          List.filter_map (fun (h : Tx.human_turn) ->
+              if h.ht_step >= first_ms then Some h.ht_step else None) turns in
+        let is_mixed_user_turn = function
+          | [] -> false
+          | (h : Tx.human_turn) :: rest ->
+              if h.ht_source = "user_input" then
+                let ns = match rest with n :: _ -> Some n.ht_step | [] -> None in
+                let in_resp =
+                  List.filter (fun (m : Warden.step_marker) ->
+                      m.sm_step > h.ht_step
+                      && match ns with None -> true | Some x -> m.sm_step < x)
+                    markers in
+                let has1 = List.exists (fun (m : Warden.step_marker) -> m.sm_quest = "q1") in_resp in
+                let has2 = List.exists (fun (m : Warden.step_marker) -> m.sm_quest = "q2") in_resp in
+                (has1 && has2)
+              else false in
+        let mixed_steps =
+          let rec collect acc = function
+            | [] -> acc
+            | (h :: _ as all) ->
+                let acc' = if is_mixed_user_turn all then h.ht_step :: acc else acc in
+                collect acc' (List.tl all) in
+          collect [] turns in
+        let disjoint =
+          List.for_all (fun s -> List.mem s mixed_steps || not (List.mem s s2))
+            (List.filter (fun s -> s >= first_ms) s1) in
+        let covered =
+          List.for_all (fun s -> List.mem s s1 || List.mem s s2) after_first in
+        disjoint && covered)
+
+(* ---------- Ticket #37(2): human_gate_fix (Minor) vs post_land_bugfix (Major) ---------- *)
+
+let case_human_gate_fix_split_from_post_land_bugfix _ =
+  let sec iso = Option.get (Tx.seconds iso) in
+  let code_node = clean_node ~node:"acct-6" ~entries:[
+    entry ~ts:"2026-12-04T09:50:00Z" ~to_:"todo" "create";
+    entry ~ts:"2026-12-04T09:59:00Z" ~to_:"handed_off" ~commit:"aaaa1111" "handoff";
+    entry ~ts:"2026-12-04T10:00:00Z" ~to_:"landed" ~verdict:"ship" ~reason:"ok" "grade";
+  ] () in
+  let gate_node ~kind ~approve_ts =
+    { Warden.ne_node = "acct-7"; ne_kind = kind; ne_state = "landed";
+      ne_entries = [
+        entry ~ts:"2026-12-04T09:50:00Z" ~to_:"todo" "create";
+        entry ~ts:approve_ts ~to_:"landed" ~reason:"live dogfood ok" "approve";
+      ];
+      ne_samples = [] } in
+  let c_dogfood = { Warden.plc_sha = "64a932c9999"; plc_subject = "fix: live dogfood tweak"; plc_ts = Some (sec "2026-12-04T10:05:00Z") } in
+  let c_at_bound = { Warden.plc_sha = "77b932c9999"; plc_subject = "fix: exact approve second"; plc_ts = Some (sec "2026-12-04T10:10:00Z") } in
+  let c_post = { Warden.plc_sha = "deadbeef000"; plc_subject = "fix: post-goal_fin hotfix"; plc_ts = Some (sec "2026-12-04T10:15:00Z") } in
+  let c_nots = { Warden.plc_sha = "beefdead000"; plc_subject = "fix: missing ts"; plc_ts = None } in
+  (* 1. Pre-goal_fin commits during open human-gate -> human_gate_fix (Minor), 0 post_land_bugfix *)
+  let nodes_hg = [ code_node; gate_node ~kind:"human-gate" ~approve_ts:"2026-12-04T10:10:00Z" ] in
+  let fs_gate = Warden.run (mk_ev [ mk_quest ~nodes:nodes_hg ~post_land:[ c_dogfood; c_at_bound ] () ]) in
+  assert_bool "fires human_gate_fix" (has_rule "human_gate_fix" fs_gate);
+  assert_bool "does NOT fire post_land_bugfix" (not (has_rule "post_land_bugfix" fs_gate));
+  let f_hg = find_rule "human_gate_fix" fs_gate in
+  assert_equal Warden.Minor f_hg.severity;
+  assert_equal Warden.Git f_hg.layer;
+  assert_equal ~printer:Fun.id "2 commits" f_hg.observed;
+  assert_equal ~printer:Fun.id "git:64a932c" f_hg.evidence_ref;
+  (* 2. Both pre-goal_fin and post-goal_fin commits -> BOTH rules fire with distinct severities *)
+  let fs_both = Warden.run (mk_ev [ mk_quest ~nodes:nodes_hg ~post_land:[ c_dogfood; c_post; c_nots ] () ]) in
+  assert_bool "fires human_gate_fix on mixed" (has_rule "human_gate_fix" fs_both);
+  assert_bool "fires post_land_bugfix on mixed" (has_rule "post_land_bugfix" fs_both);
+  assert_equal ~printer:Fun.id "1 commits" (find_rule "human_gate_fix" fs_both).observed;
+  assert_equal ~printer:Fun.id "2 commits" (find_rule "post_land_bugfix" fs_both).observed;
+  assert_equal Warden.Major (find_rule "post_land_bugfix" fs_both).severity;
+  (* 3. Trailing human-actor also routes pre-goal_fin commits to human_gate_fix *)
+  let nodes_ha = [ code_node; gate_node ~kind:"human-actor" ~approve_ts:"2026-12-04T10:10:00Z" ] in
+  let fs_ha = Warden.run (mk_ev [ mk_quest ~nodes:nodes_ha ~post_land:[ c_dogfood ] () ]) in
+  assert_bool "human-actor fires human_gate_fix" (has_rule "human_gate_fix" fs_ha);
+  assert_bool "human-actor suppresses post_land_bugfix" (not (has_rule "post_land_bugfix" fs_ha));
+  (* 4. Non-trailing gate (approved BEFORE code_node landed) -> all commits route to post_land_bugfix *)
+  let nodes_early_gate = [ code_node; gate_node ~kind:"human-gate" ~approve_ts:"2026-12-04T09:55:00Z" ] in
+  assert_equal None (Warden.trailing_gate_fin_ts nodes_early_gate);
+  let fs_early = Warden.run (mk_ev [ mk_quest ~nodes:nodes_early_gate ~post_land:[ c_dogfood ] () ]) in
+  assert_bool "non-trailing gate fires post_land_bugfix" (has_rule "post_land_bugfix" fs_early);
+  assert_bool "non-trailing gate does NOT fire human_gate_fix" (not (has_rule "human_gate_fix" fs_early))
+
+let law_post_land_commit_split_conserves_commits =
+  let open QCheck2.Gen in
+  let gen =
+    triple
+      (pair (int_range 10 40) (int_range 10 40))
+      (list_size (int_range 0 12) (option (int_range 0 50)))
+      bool in
+  QCheck2.Test.make ~count:200 ~name:"law_post_land_commit_split_conserves_commits" gen
+    (fun ((code_m, gate_m), raw_ts, is_actor) ->
+      let iso m = Printf.sprintf "2026-12-04T10:%02d:00Z" m in
+      let sec m = Option.get (Tx.seconds (iso m)) in
+      let code_node = clean_node ~node:"c1" ~entries:[
+        entry ~ts:(iso code_m) ~to_:"handed_off" ~commit:"abc1234" "handoff";
+        entry ~ts:(iso code_m) ~to_:"landed" ~verdict:"ship" ~reason:"ok" "grade";
+      ] () in
+      let gate_node = {
+        Warden.ne_node = "g1";
+        ne_kind = (if is_actor then "human-actor" else "human-gate");
+        ne_state = "landed";
+        ne_entries = [ entry ~ts:(iso gate_m) ~to_:"landed" ~reason:"ok" "approve" ];
+        ne_samples = [];
+      } in
+      let commits =
+        List.mapi (fun i m_opt ->
+            { Warden.plc_sha = Printf.sprintf "sha%04d" i;
+              plc_subject = "s";
+              plc_ts = Option.map sec m_opt }) raw_ts in
+      let (gate_cs, post_cs) = Warden.classify_post_land_commits [ code_node; gate_node ] commits in
+      let conserved = List.length gate_cs + List.length post_cs = List.length commits in
+      let gate_ok =
+        if gate_m < code_m then gate_cs = []
+        else
+          List.for_all (fun (c : Warden.post_land_commit) ->
+              match c.plc_ts with Some ct -> ct <= sec gate_m | None -> false) gate_cs in
+      conserved && gate_ok)
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
@@ -1147,6 +1372,8 @@ let suite =
     "case_red_ink_draft_desk_targeting_and_session_step_phases" >:: case_red_ink_draft_desk_targeting_and_session_step_phases;
     "case_red_ink_layer1_slice_thrash_and_baseline_rewrite" >:: case_red_ink_layer1_slice_thrash_and_baseline_rewrite;
     "case_red_ink_layer2_lgtm_integrity_and_tick_drift" >:: case_red_ink_layer2_lgtm_integrity_and_tick_drift;
+    "case_session_quest_partitioning_stops_cross_quest_bleed" >:: case_session_quest_partitioning_stops_cross_quest_bleed;
+    "case_human_gate_fix_split_from_post_land_bugfix" >:: case_human_gate_fix_split_from_post_land_bugfix;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
     "case_plug_missing_repo_config" >:: case_plug_missing_repo_config;
     "case_plug_2_cycle_outlier" >:: case_plug_2_cycle_outlier;
@@ -1171,6 +1398,8 @@ let suite =
     QCheck_ounit.to_ounit2_test law_parallel_duplication_within_turn_never_inflates_retry_loop;
     QCheck_ounit.to_ounit2_test law_filter_turns_in_window_and_after_step_pagination;
     QCheck_ounit.to_ounit2_test law_stall_wall_inflation_never_causes_cycle_outlier_or_inversion;
+    QCheck_ounit.to_ounit2_test law_session_quest_partitioning_disjoint;
+    QCheck_ounit.to_ounit2_test law_post_land_commit_split_conserves_commits;
   ]
 
 let () = run_test_tt_main suite

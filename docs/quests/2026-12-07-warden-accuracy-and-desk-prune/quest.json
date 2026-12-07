@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-07-warden-accuracy-and-desk-prune",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-07",
   "title": "Warden Session Partitioning, Human-Gate Fix Classification, and Desk Prune Warnings (Ticket #37)",
   "tldr": "Stop cross-quest bleed in `bp3 warden human-log`, split `human_gate_fix` (Minor) from `post_land_bugfix` (Major), and surface `W_WORKTREE_PRUNE_FAILED` warnings in `bp3 harness desk prune`.",
@@ -32,20 +32,12 @@
         "mode": "full",
         "summary": "3-agent Entry Pass (`codebase-spirit`, `external-sota`, `simplifier`) + 2-agent Cold Exit Pass (`red-chair`, `simplifier`) plus direct inspection of `src/warden/warden.ml`, `src/warden/warden_io.ml`, `src/quest/worktree.ml`, `src/quest/gitx.ml`, `src/quest/names.ml`, `src/quest/render.ml`, `test/unit/test_warden.ml`, `test/warden.sh`, and `test/worktree.sh` isolated all three root causes, unified transcript + SQLite `quest_sessions` markers onto one step-ordered timeline (cutting `red_ink_events` lookup and fixing lookahead precedence + 1-based Claude/Pi steps + AGY `transcript_full.jsonl`), collapsed `goal_fin_info` and dual plugs into `trailing_gate_fin_ts : float option` + `plug_post_land_commits`, parameterized `Gitx.run_capture ?(merge_stderr = false)`, and deleted duplicate `Worktree.worktrees_with_branches`.",
         "files_read": [
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/quest/worktree.ml",
-          "src/quest/gitx.ml",
-          "src/quest/names.ml",
-          "src/quest/render.ml",
-          "src/quest/hooks.ml",
-          "skills/warden/SKILL.md",
-          "test/unit/test_warden.ml",
-          "test/unit/test_main.ml",
-          "test/unit/test_names.ml",
-          "test/warden.sh",
-          "test/worktree.sh",
-          "context.json"
+          "src/warden/warden.ml", "src/warden/warden_io.ml",
+          "src/quest/worktree.ml", "src/quest/gitx.ml", "src/quest/names.ml",
+          "src/quest/render.ml", "src/quest/hooks.ml",
+          "skills/warden/SKILL.md", "test/unit/test_warden.ml",
+          "test/unit/test_main.ml", "test/unit/test_names.ml",
+          "test/warden.sh", "test/worktree.sh", "context.json"
         ],
         "sota_refs": [
           {
@@ -156,30 +148,23 @@
         "def owner_is_foreign(quest, turn, next_step, markers):",
         "    # Precedence 1: exact step markers",
         "    at_step = [m.quest for m in markers if m.step == turn.step]",
-        "    if at_step:",
-        "        return quest not in at_step",
+        "    if at_step:", "        return quest not in at_step",
         "    # Precedence 2: user_input immediate response lookahead (BEFORE prev!)",
         "    if turn.source == 'user_input':",
         "        resp = [m.quest for m in markers if m.step > turn.step and (next_step is None or m.step < next_step)]",
-        "        if resp:",
-        "            return quest not in resp",
+        "        if resp:", "            return quest not in resp",
         "    # Precedence 3: latest marker strictly before turn.step",
         "    prev = [m for m in markers if m.step < turn.step]",
-        "    if prev:",
-        "        max_s = prev[-1].step",
+        "    if prev:", "        max_s = prev[-1].step",
         "        at_max = [m.quest for m in prev if m.step == max_s]",
-        "        return quest not in at_max",
-        "    return False",
-        "",
+        "        return quest not in at_max", "    return False", "",
         "# 2. Single-pass human-gate vs post-goal_fin split (warden.2)",
         "def classify_post_land_commits(nodes, commits):",
         "    match trailing_gate_fin_ts(nodes):",
-        "        case None: return ([], commits)",
-        "        case gate_ts:",
+        "        case None: return ([], commits)", "        case gate_ts:",
         "            gate = [c for c in commits if c.ts is not None and c.ts <= gate_ts]",
         "            post = [c for c in commits if c.ts is None or c.ts > gate_ts]",
-        "            return (gate, post)",
-        "",
+        "            return (gate, post)", "",
         "# 3. Prune warning verification (desk.1)",
         "def prune_git_worktrees(main_root):",
         "    out, code = run_capture(['git', '-C', main_root, 'worktree', 'prune'], merge_stderr=True)",
@@ -195,8 +180,7 @@
             "  [Q1 induct] ----> [Q2 red-ink steps 764-852] ----> [Q1 /warden fin]",
             "   owner=Q1          marker(Q2) switches owner        marker(Q1) returns",
             "   KEEP for Q1       EXCLUDE from Q1 (KEEP Q2)        KEEP for Q1",
-            "",
-            "Quest commit timeline with trailing human-gate:",
+            "", "Quest commit timeline with trailing human-gate:",
             "  code.1..N (node_fin) ---- [64a932c dogfood fix] ---- gate approve (goal_fin) ---- [hotfix]",
             "                            ^^^^^^^^^^^^^^^^^^^^^                                    ^^^^^^^^",
             "                            human_gate_fix (Minor)                              post_land_bugfix (Major)"
@@ -340,8 +324,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "orchestration.exact-work-lives-in",
-        "scaling.a-git-worktree-per",
+        "orchestration.exact-work-lives-in", "scaling.a-git-worktree-per",
         "learning-and-org-scale.every-mistake-becomes-a",
         "engineering-canon.hickey-simple-made-easy",
         "review-loops.evidence-not-done-every"
@@ -386,8 +369,7 @@
               "        resp = [m.quest for m in markers if m.step > turn.step and (next_step is None or m.step < next_step)]",
               "        if resp: return quest not in resp",
               "    prev = [m for m in markers if m.step < turn.step]",
-              "    if prev:",
-              "        max_s = prev[-1].step",
+              "    if prev:", "        max_s = prev[-1].step",
               "        return quest not in [m.quest for m in prev if m.step == max_s]",
               "    return False"
             ]
@@ -398,8 +380,7 @@
           "objective": "Multi-quest sessions never bleed turns from a later or sandwiched quest (such as `/red-ink` on Quest B between Quest A `induct` and Quest A `/warden` `fin`) into Quest A across `human-log`, `human_turns_count`, and `load_red_ink_human_turns`, while untagged transition prompts assign to the quest they initiate and pre-induct `/red-ink` turns on landed quests survive.",
           "prove_by": [
             "dune runtest (test/unit/test_warden.ml including QCheck2 session-partition law)",
-            "bash test/warden.sh",
-            "make check-full"
+            "bash test/warden.sh", "make check-full"
           ],
           "done_when": "Unit + QCheck2 tests and `test/warden.sh` prove that a session executing `Q1 induct -> Q2 red-ink (incl. untagged transition prompt) -> Q1 /warden fin` attributes 0 Q2 turns to Q1 (matching `human_turns_count == human-log length`) and all Q2 turns to Q2, preserves pre-induct `/red-ink` turns on landed quests, and keeps all existing `test/warden.sh` suites green.",
           "trace": [
@@ -442,8 +423,7 @@
               "    code_ts = max_terminal_ts(nodes, with_commit=True)",
               "    gate_ts = max_approve_ts(nodes, planned_gate=True)",
               "    if gate_ts is not None and (code_ts is None or gate_ts >= code_ts):",
-              "        return gate_ts",
-              "    return None"
+              "        return gate_ts", "    return None"
             ]
           },
           "decisions": []
@@ -481,9 +461,7 @@
         ],
         "chapters": {
           "contract": {
-            "inputs": [
-              "`bp3 harness desk prune [--dry-run]`"
-            ],
+            "inputs": [ "`bp3 harness desk prune [--dry-run]`" ],
             "outputs": [
               "JSON verdict with optional `warnings[]` containing `{ code: \"W_WORKTREE_PRUNE_FAILED\", exit_code, stale_desks, detail, message }` whenever `git worktree prune` exits non-zero or leaves missing-path registrations behind; omitted when clean"
             ],
@@ -493,12 +471,10 @@
             "summary": "Parameterized `Gitx.run_capture ?(merge_stderr = false)` + pure `Worktree.classify_prune_result` + shared `Worktree.prune_git_worktrees` checking both exit code and surviving missing-path entries in `worktree_branch_pairs ()`.",
             "pseudocode": [
               "def classify_prune_result(code, output, stale_desks):",
-              "    if code == 0 and not stale_desks:",
-              "        return None",
+              "    if code == 0 and not stale_desks:", "        return None",
               "    return PruneWarning(",
               "        code='W_WORKTREE_PRUNE_FAILED',",
-              "        exit_code=code,",
-              "        stale_desks=stale_desks,",
+              "        exit_code=code,", "        stale_desks=stale_desks,",
               "        detail=output.strip(),",
               "        message=f'git worktree prune failed or left {len(stale_desks)} stale entry(ies) (exit {code}); retry outside sandbox or run git worktree prune manually.'",
               "    )"
@@ -510,8 +486,7 @@
           "objective": "`bp3 harness desk prune` and `cleanup_records` detect and report failed `git worktree prune` runs and surviving stale `.git/worktrees/*` registrations via `W_WORKTREE_PRUNE_FAILED`, while clean prunes emit no `warnings` field.",
           "prove_by": [
             "dune runtest (test/unit/test_main.ml + test/unit/test_names.ml)",
-            "bash test/worktree.sh",
-            "make check-full"
+            "bash test/worktree.sh", "make check-full"
           ],
           "done_when": "Pure unit tests cover all `classify_prune_result` branches (`code=0 & stale=[] -> None`, `code<>0`, `code=0 & stale<>[]`), `test/worktree.sh` proves real `chmod 555 .git/worktrees` produces `W_WORKTREE_PRUNE_FAILED` with surviving `stale_desks` and safe `deleted_branches` skip, subsequent writable prune clears cleanly with no `warnings`, and `make check-full` is green.",
           "trace": [

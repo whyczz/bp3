@@ -2,7 +2,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'chmod -R u+w "$work" 2>/dev/null || true; rm -rf "$work"' EXIT
 mkdir -p "$work/repo/bin"
 cp "$root/bin/bp3" "$work/repo/bin/"
 cp "$root/_build/default/src/quest/main.exe" "$work/repo/g-bin"
@@ -550,5 +550,24 @@ hdesk release --quest cross-q1 >/dev/null
 (cd "$repo2" && BP3_ROOT="$repo2" BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk release --quest cross-q2 >/dev/null)
 [ ! -e "$repo_dir/.meta" ] || fail "cross-repo desks created .meta/"
 : "$r1_desk"
+
+# --- Ticket #37(3): bp3 harness desk prune surfaces W_WORKTREE_PRUNE_FAILED on EPERM ---
+eperm_desk=$(hdesk prepare --quest epermq | jq -r '.path')
+mv "$eperm_desk" "$work/moved-epermq"
+[ ! -e "$eperm_desk" ] || fail "failed to move epermq desk aside"
+chmod 555 "$work/repo/.git/worktrees/epermq" "$work/repo/.git/worktrees"
+eperm_out=$(hdesk prune)
+chmod 755 "$work/repo/.git/worktrees" "$work/repo/.git/worktrees/epermq"
+echo "$eperm_out" | jq -e '.ok == true and (.warnings | length) == 1 and .warnings[0].code == "W_WORKTREE_PRUNE_FAILED" and (.warnings[0].stale_desks | length) >= 1 and (.deleted_branches | index("quest/epermq")) == null' >/dev/null \
+  || fail "desk prune EPERM warning: $eperm_out"
+git show-ref --verify --quiet refs/heads/quest/epermq || fail "desk prune deleted branch while stale registration survived"
+# Once .git/worktrees is writable again, desk prune clears the stale registration with zero warnings
+recover_out=$(hdesk prune)
+echo "$recover_out" | jq -e '.ok == true and (has("warnings") | not)' >/dev/null \
+  || fail "desk prune recovery had unexpected warnings: $recover_out"
+if git worktree list --porcelain | grep -q "epermq"; then
+  fail "desk prune recovery left stale epermq worktree entry"
+fi
+git branch -d quest/epermq >/dev/null
 
 echo "worktree tests: ok"

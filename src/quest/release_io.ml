@@ -131,22 +131,7 @@ let run_capture_both ?(env = []) ?input args =
 (* Merge stderr into stdout via a single pipe so verbose verification commands
    (>64 KB stderr) can never deadlock waiting on an unread pipe buffer. *)
 let run_capture_merged ?(env = []) args =
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let in_r = Unix.openfile "/dev/null" [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 in
-  let pid =
-    try Some (Unix.create_process_env (List.hd args) (Array.of_list args)
-                (child_env env) in_r out_w out_w)
-    with Unix.Unix_error _ -> None in
-  Unix.close in_r; Unix.close out_w;
-  let ic_out = Unix.in_channel_of_descr out_r in
-  let out = In_channel.input_all ic_out in
-  close_in ic_out;
-  let rec wait p =
-    try snd (Unix.waitpid [] p) with Unix.Unix_error (Unix.EINTR, _, _) -> wait p in
-  let code = match pid with
-    | None -> 127
-    | Some p -> (match wait p with Unix.WEXITED n -> n | _ -> 255) in
-  (String.trim out, code)
+  run_capture ~env ~merge_stderr:true args
 
 let opt_json = function Some s -> json_str s | None -> `Null
 
