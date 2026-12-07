@@ -68,6 +68,7 @@ type desk_info = {
 type post_land_commit = {
   plc_sha : string;
   plc_subject : string;
+  plc_ts : float option;
 }
 
 type quest_evidence = {
@@ -480,25 +481,94 @@ let plug_desk_leak ev =
               else acc) counts []) qe.qe_nodes in
       desk_findings @ refusal_findings) ev.ev_quests
 
-(* 8. post_land_bugfix: > 0 non-status commits after final node_fin commit *)
-let plug_post_land_bugfix ev =
-  List.filter_map (fun qe ->
-      match qe.qe_post_land_commits with
-      | [] -> None
-      | first :: _ as cs ->
-          let n = List.length cs in
-          let sha = short_sha first.plc_sha in
-          Some { rule = "post_land_bugfix"; layer = Git; severity = Major;
-                 quest = qe.qe_quest; node = ""; cycle = 0;
-                 observed = Printf.sprintf "%d commits" n;
-                 threshold = "> 0 post-land commits";
-                 evidence_ref = "git:" ^ sha;
-                 summary = Printf.sprintf "%d non-status fix commit(s) after final node_fin (e.g. %s: %s)"
-                             n sha first.plc_subject }) ev.ev_quests
-
+(* 8. post_land_commits (Ticket #37): split non-status commits after the last
+   commit-bearing code node into:
+   - human_gate_fix (Minor): committed <= trailing_gate_fin_ts while a trailing
+     planned human-gate / human-actor node was still open before goal_fin.
+   - post_land_bugfix (Major): committed strictly after goal_fin, or whenever
+     no trailing planned gate exists (or commit timestamp is unavailable). *)
 let is_planned_gate_kind = function
   | "human-gate" | "human-actor" -> true
   | _ -> false
+
+let max_float_opt a b =
+  match a, b with
+  | None, x | x, None -> x
+  | Some x, Some y -> Some (Float.max x y)
+
+let trailing_gate_fin_ts (nodes : node_evidence list) =
+  let all_terminal =
+    nodes <> []
+    && List.for_all (fun ne -> ne.ne_state = "landed" || ne.ne_state = "deleted") nodes in
+  if not all_terminal then None
+  else
+    let (code_ts, gate_ts) =
+      List.fold_left (fun (acc_code, acc_gate) ne ->
+          if ne.ne_state <> "landed" then (acc_code, acc_gate)
+          else if is_planned_gate_kind ne.ne_kind then
+            let g_ts =
+              List.fold_left (fun best e ->
+                  if (not e.le_refused) && e.le_edge = "approve" && e.le_to = "landed" then
+                    max_float_opt best (Tx.seconds e.le_ts)
+                  else best) acc_gate ne.ne_entries in
+            (acc_code, g_ts)
+          else
+            let (_, c_ts) =
+              List.fold_left (fun (last_c, best) e ->
+                  if e.le_refused then (last_c, best)
+                  else
+                    let lc =
+                      match e.le_commit with
+                      | Some c when c <> "" -> Some c
+                      | _ -> last_c in
+                    let best' =
+                      if (e.le_edge = "land" || e.le_to = "landed") && lc <> None then
+                        max_float_opt best (Tx.seconds e.le_ts)
+                      else best in
+                    (lc, best')) (None, acc_code) ne.ne_entries in
+            (c_ts, acc_gate))
+        (None, None) nodes in
+    match code_ts, gate_ts with
+    | Some ct, Some gt when gt >= ct -> Some gt
+    | None, Some gt -> Some gt
+    | _ -> None
+
+let classify_post_land_commits (nodes : node_evidence list) (commits : post_land_commit list) =
+  match trailing_gate_fin_ts nodes with
+  | None -> ([], commits)
+  | Some gate_ts ->
+      List.partition (fun (c : post_land_commit) ->
+          match c.plc_ts with
+          | Some ct -> ct <= gate_ts
+          | None -> false) commits
+
+let mk_commit_finding ~rule ~severity ~threshold ~summary_prefix ~quest = function
+  | [] -> None
+  | first :: _ as cs ->
+      let n = List.length cs in
+      let sha = short_sha first.plc_sha in
+      Some { rule; layer = Git; severity;
+             quest; node = ""; cycle = 0;
+             observed = Printf.sprintf "%d commits" n;
+             threshold;
+             evidence_ref = "git:" ^ sha;
+             summary = Printf.sprintf "%d %s (e.g. %s: %s)" n summary_prefix sha first.plc_subject }
+
+let plug_post_land_commits ev =
+  List.concat_map (fun qe ->
+      let (gate_fixes, post_goal_fixes) =
+        classify_post_land_commits qe.qe_nodes qe.qe_post_land_commits in
+      let f_gate =
+        mk_commit_finding ~rule:"human_gate_fix" ~severity:Minor
+          ~threshold:"> 0 human-gate commits"
+          ~summary_prefix:"commit(s) authored while planned human-gate was open before goal_fin"
+          ~quest:qe.qe_quest gate_fixes in
+      let f_post =
+        mk_commit_finding ~rule:"post_land_bugfix" ~severity:Major
+          ~threshold:"> 0 post-land commits"
+          ~summary_prefix:"non-status fix commit(s) after final node_fin"
+          ~quest:qe.qe_quest post_goal_fixes in
+      List.filter_map Fun.id [ f_gate; f_post ]) ev.ev_quests
 
 (* Intentional owner gates: approved --kind human-gate and human-actor nodes
    surfaced cleanly without inflating human_steer defects (warden-planned-gates
@@ -1040,7 +1110,7 @@ let layer1_plugs = [
   plug_grade_inversion;
   plug_coverage_gap;
   plug_desk_leak;
-  plug_post_land_bugfix;
+  plug_post_land_commits;
   plug_human_steer_block;
   plug_design_followup_unlanded;
   plug_open_questions_survived;

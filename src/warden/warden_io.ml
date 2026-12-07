@@ -185,7 +185,7 @@ let post_land_commits_for q nodes =
       match end_ref with
       | None -> []
       | Some er ->
-          let out, code = git_out [ "log"; "--no-merges"; "--format=%H\t%s"; last_sha ^ ".." ^ er ] in
+          let out, code = git_out [ "log"; "--no-merges"; "--format=%H\t%ct\t%s"; last_sha ^ ".." ^ er ] in
           if code <> 0 || String.trim out = "" then []
           else
             String.split_on_char '\n' out
@@ -193,12 +193,17 @@ let post_land_commits_for q nodes =
                    let ln = String.trim ln in
                    if ln = "" then None
                    else match String.index_opt ln '\t' with
-                     | Some i ->
-                         let sha = String.sub ln 0 i in
-                         let subj = String.sub ln (i + 1) (String.length ln - i - 1) in
-                         if commit_is_status_only q sha then None
-                         else Some { Warden.plc_sha = sha; plc_subject = subj }
-                     | None -> None)
+                     | None -> None
+                     | Some i1 ->
+                         let sha = String.sub ln 0 i1 in
+                         (match String.index_from_opt ln (i1 + 1) '\t' with
+                          | None -> None
+                          | Some i2 ->
+                              let ct_s = String.sub ln (i1 + 1) (i2 - i1 - 1) in
+                              let subj = String.sub ln (i2 + 1) (String.length ln - i2 - 1) in
+                              if commit_is_status_only q sha then None
+                              else Some { Warden.plc_sha = sha; plc_subject = subj;
+                                          plc_ts = float_of_string_opt ct_s }))
 
 (* ---------- full-session discovery, human-log & query (warden-planned-gates session.2) ---------- *)
 

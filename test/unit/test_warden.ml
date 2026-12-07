@@ -257,7 +257,7 @@ let case_plug_7_desk_leak _ =
   assert_bool "3 refusals fires" (has_rule "desk_leak" (Warden.run (mk_ev [ mk_quest ~nodes:[ mk_ref 3 ] () ])))
 
 let case_plug_8_post_land_bugfix _ =
-  let plc = [ { Warden.plc_sha = "deadbeef123456"; plc_subject = "fix: missed edge case" } ] in
+  let plc = [ { Warden.plc_sha = "deadbeef123456"; plc_subject = "fix: missed edge case"; plc_ts = None } ] in
   let fs = Warden.run (mk_ev [ mk_quest ~post_land:plc () ]) in
   assert_bool "post_land fires" (has_rule "post_land_bugfix" fs);
   let f = find_rule "post_land_bugfix" fs in
@@ -481,7 +481,7 @@ let gen_finding =
   let open QCheck2.Gen in
   let rule = oneof_list [ "multi_active_quest"; "cycle_outlier"; "minor_only_bounce";
                           "vacuous_test_bounce"; "grade_inversion"; "coverage_gap";
-                          "desk_leak"; "post_land_bugfix"; "tool_retry_loop";
+                          "desk_leak"; "human_gate_fix"; "post_land_bugfix"; "tool_retry_loop";
                           "full_gate_in_author"; "context_bloat"; "human_steer" ] in
   let layer = oneof_list [ Warden.Git; Warden.Session ] in
   let sev = oneof_list [ Warden.Major; Warden.Minor ] in
@@ -1266,6 +1266,91 @@ let law_session_quest_partitioning_disjoint =
           List.for_all (fun s -> List.mem s s1 || List.mem s s2) after_first in
         disjoint && covered)
 
+(* ---------- Ticket #37(2): human_gate_fix (Minor) vs post_land_bugfix (Major) ---------- *)
+
+let case_human_gate_fix_split_from_post_land_bugfix _ =
+  let sec iso = Option.get (Tx.seconds iso) in
+  let code_node = clean_node ~node:"acct-6" ~entries:[
+    entry ~ts:"2026-12-04T09:50:00Z" ~to_:"todo" "create";
+    entry ~ts:"2026-12-04T09:59:00Z" ~to_:"handed_off" ~commit:"aaaa1111" "handoff";
+    entry ~ts:"2026-12-04T10:00:00Z" ~to_:"landed" ~verdict:"ship" ~reason:"ok" "grade";
+  ] () in
+  let gate_node ~kind ~approve_ts =
+    { Warden.ne_node = "acct-7"; ne_kind = kind; ne_state = "landed";
+      ne_entries = [
+        entry ~ts:"2026-12-04T09:50:00Z" ~to_:"todo" "create";
+        entry ~ts:approve_ts ~to_:"landed" ~reason:"live dogfood ok" "approve";
+      ];
+      ne_samples = [] } in
+  let c_dogfood = { Warden.plc_sha = "64a932c9999"; plc_subject = "fix: live dogfood tweak"; plc_ts = Some (sec "2026-12-04T10:05:00Z") } in
+  let c_at_bound = { Warden.plc_sha = "77b932c9999"; plc_subject = "fix: exact approve second"; plc_ts = Some (sec "2026-12-04T10:10:00Z") } in
+  let c_post = { Warden.plc_sha = "deadbeef000"; plc_subject = "fix: post-goal_fin hotfix"; plc_ts = Some (sec "2026-12-04T10:15:00Z") } in
+  let c_nots = { Warden.plc_sha = "beefdead000"; plc_subject = "fix: missing ts"; plc_ts = None } in
+  (* 1. Pre-goal_fin commits during open human-gate -> human_gate_fix (Minor), 0 post_land_bugfix *)
+  let nodes_hg = [ code_node; gate_node ~kind:"human-gate" ~approve_ts:"2026-12-04T10:10:00Z" ] in
+  let fs_gate = Warden.run (mk_ev [ mk_quest ~nodes:nodes_hg ~post_land:[ c_dogfood; c_at_bound ] () ]) in
+  assert_bool "fires human_gate_fix" (has_rule "human_gate_fix" fs_gate);
+  assert_bool "does NOT fire post_land_bugfix" (not (has_rule "post_land_bugfix" fs_gate));
+  let f_hg = find_rule "human_gate_fix" fs_gate in
+  assert_equal Warden.Minor f_hg.severity;
+  assert_equal Warden.Git f_hg.layer;
+  assert_equal ~printer:Fun.id "2 commits" f_hg.observed;
+  assert_equal ~printer:Fun.id "git:64a932c" f_hg.evidence_ref;
+  (* 2. Both pre-goal_fin and post-goal_fin commits -> BOTH rules fire with distinct severities *)
+  let fs_both = Warden.run (mk_ev [ mk_quest ~nodes:nodes_hg ~post_land:[ c_dogfood; c_post; c_nots ] () ]) in
+  assert_bool "fires human_gate_fix on mixed" (has_rule "human_gate_fix" fs_both);
+  assert_bool "fires post_land_bugfix on mixed" (has_rule "post_land_bugfix" fs_both);
+  assert_equal ~printer:Fun.id "1 commits" (find_rule "human_gate_fix" fs_both).observed;
+  assert_equal ~printer:Fun.id "2 commits" (find_rule "post_land_bugfix" fs_both).observed;
+  assert_equal Warden.Major (find_rule "post_land_bugfix" fs_both).severity;
+  (* 3. Trailing human-actor also routes pre-goal_fin commits to human_gate_fix *)
+  let nodes_ha = [ code_node; gate_node ~kind:"human-actor" ~approve_ts:"2026-12-04T10:10:00Z" ] in
+  let fs_ha = Warden.run (mk_ev [ mk_quest ~nodes:nodes_ha ~post_land:[ c_dogfood ] () ]) in
+  assert_bool "human-actor fires human_gate_fix" (has_rule "human_gate_fix" fs_ha);
+  assert_bool "human-actor suppresses post_land_bugfix" (not (has_rule "post_land_bugfix" fs_ha));
+  (* 4. Non-trailing gate (approved BEFORE code_node landed) -> all commits route to post_land_bugfix *)
+  let nodes_early_gate = [ code_node; gate_node ~kind:"human-gate" ~approve_ts:"2026-12-04T09:55:00Z" ] in
+  assert_equal None (Warden.trailing_gate_fin_ts nodes_early_gate);
+  let fs_early = Warden.run (mk_ev [ mk_quest ~nodes:nodes_early_gate ~post_land:[ c_dogfood ] () ]) in
+  assert_bool "non-trailing gate fires post_land_bugfix" (has_rule "post_land_bugfix" fs_early);
+  assert_bool "non-trailing gate does NOT fire human_gate_fix" (not (has_rule "human_gate_fix" fs_early))
+
+let law_post_land_commit_split_conserves_commits =
+  let open QCheck2.Gen in
+  let gen =
+    triple
+      (pair (int_range 10 40) (int_range 10 40))
+      (list_size (int_range 0 12) (option (int_range 0 50)))
+      bool in
+  QCheck2.Test.make ~count:200 ~name:"law_post_land_commit_split_conserves_commits" gen
+    (fun ((code_m, gate_m), raw_ts, is_actor) ->
+      let iso m = Printf.sprintf "2026-12-04T10:%02d:00Z" m in
+      let sec m = Option.get (Tx.seconds (iso m)) in
+      let code_node = clean_node ~node:"c1" ~entries:[
+        entry ~ts:(iso code_m) ~to_:"handed_off" ~commit:"abc1234" "handoff";
+        entry ~ts:(iso code_m) ~to_:"landed" ~verdict:"ship" ~reason:"ok" "grade";
+      ] () in
+      let gate_node = {
+        Warden.ne_node = "g1";
+        ne_kind = (if is_actor then "human-actor" else "human-gate");
+        ne_state = "landed";
+        ne_entries = [ entry ~ts:(iso gate_m) ~to_:"landed" ~reason:"ok" "approve" ];
+        ne_samples = [];
+      } in
+      let commits =
+        List.mapi (fun i m_opt ->
+            { Warden.plc_sha = Printf.sprintf "sha%04d" i;
+              plc_subject = "s";
+              plc_ts = Option.map sec m_opt }) raw_ts in
+      let (gate_cs, post_cs) = Warden.classify_post_land_commits [ code_node; gate_node ] commits in
+      let conserved = List.length gate_cs + List.length post_cs = List.length commits in
+      let gate_ok =
+        if gate_m < code_m then gate_cs = []
+        else
+          List.for_all (fun (c : Warden.post_land_commit) ->
+              match c.plc_ts with Some ct -> ct <= sec gate_m | None -> false) gate_cs in
+      conserved && gate_ok)
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
@@ -1279,6 +1364,7 @@ let suite =
     "case_red_ink_layer1_slice_thrash_and_baseline_rewrite" >:: case_red_ink_layer1_slice_thrash_and_baseline_rewrite;
     "case_red_ink_layer2_lgtm_integrity_and_tick_drift" >:: case_red_ink_layer2_lgtm_integrity_and_tick_drift;
     "case_session_quest_partitioning_stops_cross_quest_bleed" >:: case_session_quest_partitioning_stops_cross_quest_bleed;
+    "case_human_gate_fix_split_from_post_land_bugfix" >:: case_human_gate_fix_split_from_post_land_bugfix;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
     "case_plug_missing_repo_config" >:: case_plug_missing_repo_config;
     "case_plug_2_cycle_outlier" >:: case_plug_2_cycle_outlier;
@@ -1304,6 +1390,7 @@ let suite =
     QCheck_ounit.to_ounit2_test law_filter_turns_in_window_and_after_step_pagination;
     QCheck_ounit.to_ounit2_test law_stall_wall_inflation_never_causes_cycle_outlier_or_inversion;
     QCheck_ounit.to_ounit2_test law_session_quest_partitioning_disjoint;
+    QCheck_ounit.to_ounit2_test law_post_land_commit_split_conserves_commits;
   ]
 
 let () = run_test_tt_main suite

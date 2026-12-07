@@ -729,4 +729,29 @@ assert jq -e '.ok == true and .human_turns_count == 3 and all(.findings[]; .rule
 out_qb_hl=$(bp warden human-log 2026-12-05-qbeta --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
 assert jq -e '.ok == true and ([.interactions[].step] == [764, 770, 852])' <<< "$out_qb_hl" >/dev/null
 
+# 20. Ticket #37(2): commits during open human-gate before goal_fin emit human_gate_fix (Minor),
+# while commits strictly after goal_fin emit post_land_bugfix (Major) — including tab-bearing subjects.
+mkdir -p docs/quests/2026-12-07-qgatefix
+cat > docs/quests/2026-12-07-qgatefix/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-07-qgatefix","status":"proposed","date":"2026-12-07","title":"GateFix","tldr":"Human gate dogfood fix split.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-gf-1","title":"GF1","tldr":"Land primary implementation node.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"node-gf-2","title":"GF2","tldr":"Owner live dogfood approval gate.","kind":"human-gate","lane":"micro","depends_on":["node-gf-1"],"intent":"i","output":"approval","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-07-qgatefix/quest.json && git commit -qm "docs: frame qgatefix"
+bp q c 2026-12-07-qgatefix --file docs/quests/2026-12-07-qgatefix/quest.json >/dev/null
+git checkout -qb quest/2026-12-07-qgatefix
+echo gf1 >> a.txt && git add a.txt && git commit -qm "feat: gf1 code"
+sha_gf1=$(git rev-parse HEAD)
+bp q 2026-12-07-qgatefix n node-gf-1 e handoff --commit "$sha_gf1" --reason "gf1" >/dev/null
+bp q 2026-12-07-qgatefix n node-gf-1 e grade --verdict ship --reason "clean" >/dev/null
+# Live dogfood commit (with tab in subject!) authored while node-gf-2 human-gate is still open
+echo gf_dogfood >> a.txt && git add a.txt && git commit -qm "$(printf 'fix: dogfood\ttweak during acct.7')"
+BP3_DECIDER=human bp q 2026-12-07-qgatefix n node-gf-2 e approve --reason "live dogfood ok" >/dev/null
+out_gf1=$(bp warden 2026-12-07-qgatefix --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "human_gate_fix" and .severity == "minor" and .observed == "1 commits") and all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_gf1" >/dev/null
+# Post-goal_fin commit strictly after gate approve -> BOTH human_gate_fix (Minor) AND post_land_bugfix (Major)
+t_after_gate=$(( $(date -u +%s) + 60 ))
+echo gf_post >> a.txt && git add a.txt && GIT_COMMITTER_DATE="@$t_after_gate +0000" git commit -qm "fix: post-goal_fin hotfix"
+out_gf2=$(bp warden 2026-12-07-qgatefix --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "human_gate_fix" and .severity == "minor" and .observed == "1 commits") and any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits")' <<< "$out_gf2" >/dev/null
+git checkout -q master
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"
