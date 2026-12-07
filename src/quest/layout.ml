@@ -28,6 +28,7 @@ let drafts_desks_subdir = "drafts"
 let maps_desks_subdir = "maps"
 let runs_desks_subdir = "runs"
 let briefs_desks_subdir = "briefs"
+let passes_briefs_subdir = "passes"
 let desks_meta_subdir = ".meta"
 let context_file = ".bp3-context.json"
 let repo_context_file = "context.json"
@@ -114,6 +115,11 @@ let brief_file_path repo_dir quest node cycle attempt role =
   join_path repo_dir
     (Printf.sprintf "%s/%s/%s/c%d-a%d-%s.md"
        briefs_desks_subdir quest node cycle attempt role)
+
+let pass_brief_path repo_dir target_key skill stage pass_id =
+  join_path repo_dir
+    (Printf.sprintf "%s/%s/%s/%s-%s-%s.md"
+       briefs_desks_subdir passes_briefs_subdir target_key skill stage pass_id)
 
 let desks_meta_dir repo_dir =
   join_path repo_dir desks_meta_subdir

@@ -1452,7 +1452,7 @@ let repo_config_warnings () =
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
 let usage_text =
-  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info|backup|check|config [...] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
+  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 red-ink start|tick|advance|back|resume|status|finish [...] | bp3 pass list|render [...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info|backup|check|config [...] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
 
 let drain_stdin_if_piped () =
   if not (try Unix.isatty Unix.stdin with Unix.Unix_error _ -> false) then
@@ -1818,6 +1818,7 @@ let run argv =
   | "q" :: rest -> run_q rest
   | "map" :: rest -> Gitx.resolve_git_root (); Quest_map_io.run rest
   | "red-ink" :: rest -> Gitx.resolve_git_root (); Red_ink_io.run rest
+  | "pass" :: rest -> Gitx.resolve_git_root (); Pass_io.run rest
   | "n" :: _ -> usage "bp3 n is retired; use bp3 q <quest> n <node> r"
   | "e" :: _ -> usage "bp3 e is retired; use bp3 q <quest> n <node> e <edge>"
   | "init" :: rest -> Skills_io.run_install rest

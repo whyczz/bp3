@@ -118,8 +118,18 @@ has "$out" json; has "$out" table; has "$out" tree
 out=$(_bp3_candidates q toy-drive "")
 has "$out" r; has "$out" u
 out=$(_bp3_candidates "")
-has "$out" map; has "$out" red-ink; has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
+has "$out" map; has "$out" red-ink; has "$out" pass; has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
 lacks "$out" n; lacks "$out" e
+out=$(_bp3_candidates pass "")
+has "$out" list; has "$out" render
+out=$(_bp3_candidates pass list "--")
+has "$out" --format; lacks "$out" --stage
+out=$(_bp3_candidates pass render "")
+for sk in quest map red-ink; do has "$out" "$sk"; done
+out=$(_bp3_candidates pass render quest "--")
+has "$out" --stage; has "$out" --quest; has "$out" --map; has "$out" --intent; has "$out" --force
+out=$(_bp3_candidates pass render quest --stage "")
+has "$out" entry; has "$out" exit; lacks "$out" post
 out=$(_bp3_candidates red-ink "")
 for v in start tick advance back resume status finish; do has "$out" "$v"; done
 out=$(_bp3_candidates red-ink start "--")
@@ -215,7 +225,17 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q toy-drive r parser-fix "--f")
   has "$out" --format; has "$out" --fast
   out=$(zcand "")
-  has "$out" map; has "$out" red-ink; has "$out" db; has "$out" repo; has "$out" ticket; has "$out" init-repo
+  has "$out" map; has "$out" red-ink; has "$out" pass; has "$out" db; has "$out" repo; has "$out" ticket; has "$out" init-repo
+  out=$(zcand pass "")
+  has "$out" list; has "$out" render
+  out=$(zcand pass list "--")
+  has "$out" --format; lacks "$out" --stage
+  out=$(zcand pass render "")
+  for sk in quest map red-ink; do has "$out" "$sk"; done
+  out=$(zcand pass render quest "--")
+  has "$out" --stage; has "$out" --quest; has "$out" --map; has "$out" --intent; has "$out" --force
+  out=$(zcand pass render quest --stage "")
+  has "$out" entry; has "$out" exit; lacks "$out" post
   out=$(zcand red-ink "")
   for v in start tick advance back resume status finish; do has "$out" "$v"; done
   out=$(zcand red-ink start "--")
