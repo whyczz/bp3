@@ -1,0 +1,525 @@
+{
+  "version": 1,
+  "quest": "2026-12-07-warden-accuracy-and-desk-prune",
+  "status": "proposed",
+  "date": "2026-12-07",
+  "title": "Warden Session Partitioning, Human-Gate Fix Classification, and Desk Prune Warnings (Ticket #37)",
+  "tldr": "Stop cross-quest bleed in `bp3 warden human-log`, split `human_gate_fix` (Minor) from `post_land_bugfix` (Major), and surface `W_WORKTREE_PRUNE_FAILED` warnings in `bp3 harness desk prune`.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Ticket #37 (observed on `bp3 0.31.0` during `predictor` `2026-12-04-kalshi-subaccounts` `/warden`) surfaced three concrete audit and cleanup bugs: (1) `bp3 warden human-log` uses one monolithic `[lw_first_ts - 120, max(lw_last_ts, fin_max_ts) + 120]` span (or open-ended `max_ts = None`) and queries only the target quest in `quest_sessions`, so when one session runs Quest A, then `/red-ink` Quest B, then `/warden` Quest A (recording a later `fin` timestamp), all 23 turns of Quest B sandwiched in between bleed into Quest A (and `load_red_ink_human_turns` applies zero partitioning at all); (2) `post_land_commits_for` anchors on the last commit-bearing code node (`le_commit <> None`) and ignores trailing planned `human-gate` / `human-actor` `approve` edges (`le_commit = None`), so commits authored during live dogfood while a `human-gate` is open before `goal_fin` get misclassified as `Major` `post_land_bugfix`; and (3) `bp3 harness desk prune` (and `cleanup_records` / `prune_stale_worktrees_if_needed`) runs `ignore (git_in_ok mr [\"worktree\"; \"prune\"])` with `stderr` sent to `/dev/null`, silently leaving stale `.git/worktrees/*` registrations behind when sandbox `EPERM` blocks pruning.",
+      "goal": "Resolve all three Ticket #37 defects cleanly in pure OCaml + thin I/O shells with zero new libraries, zero SQLite schema changes, and zero new top-level CLI doors: (1) partition multi-quest sessions onto one unified step-ordered ownership timeline shared across `load_human_log_quest`, `count_quest_human_turns_fast`, and `load_red_ink_human_turns`; (2) split commits after the last code `node_fin` in one `plug_post_land_commits` pass into `human_gate_fix` (`Minor`, committed `<= trailing_gate_fin_ts`) vs `post_land_bugfix` (`Major`, strictly after `goal_fin` or when no trailing planned gate exists); and (3) capture `git worktree prune` exit status + stderr via `Gitx.run_capture ?(merge_stderr = false)` and verify remaining stale entries after prune, surfacing `W_WORKTREE_PRUNE_FAILED` in `warnings[]` whenever pruning fails or leaves stale entries behind.",
+      "demo": [
+        "# 1. Multi-quest session (Q1 induct -> Q2 red-ink steps 764-852 -> Q1 /warden fin) no longer bleeds Q2 turns into Q1",
+        "$ bp3 warden human-log 2026-12-04-kalshi-subaccounts",
+        "-> {ok:true, interactions:[...only Q1 turns; 0 turns from Q2 steps 764-852...]} (matches bp3 warden human_turns_count)",
+        "# 2. Commit authored during open human-gate before goal_fin classifies as human_gate_fix (Minor), not post_land_bugfix (Major)",
+        "$ bp3 warden 2026-12-04-kalshi-subaccounts --no-sessions",
+        "-> findings: [{rule:'human_gate_fix', severity:'minor', evidence_ref:'git:64a932c', ...}] (post_land_bugfix fires Major only for commits strictly after goal_fin)",
+        "# 3. Sandbox EPERM during bp3 harness desk prune surfaces W_WORKTREE_PRUNE_FAILED instead of failing silently",
+        "$ bp3 harness desk prune",
+        "-> {ok:true, warnings:[{code:'W_WORKTREE_PRUNE_FAILED', exit_code:128, stale_desks:['...'], detail:'...Permission denied...', message:'...'}]}"
+      ],
+      "success_picture": [
+        "A single session spanning Quest A (`induct`), Quest B (`/red-ink`), and Quest A (`/warden` `fin`) attributes Quest B turns solely to Quest B and 0 of them to Quest A across `bp3 warden human-log`, `bp3 warden` `human_turns_count`, and `load_red_ink_human_turns` (preserving pre-induct `/red-ink` turns on landed quests).",
+        "In quests with a trailing planned `human-gate` or `human-actor` node, non-status commits between the last commit-bearing code node and `goal_fin` (`approve` edge) emit `human_gate_fix` (`Minor`), while non-status commits strictly after `goal_fin` (and all post-`node_fin` commits in quests without trailing planned gates) emit `post_land_bugfix` (`Major`).",
+        "`bp3 harness desk prune` and post-release `cleanup_records` never silently discard `git worktree prune` failures or surviving stale entries: when `git worktree prune` exits non-zero or leaves missing-path registrations behind, `warnings[]` includes structured `W_WORKTREE_PRUNE_FAILED` (`code`, `exit_code`, `stale_desks`, `detail`, `message`); clean runs omit `warnings`.",
+        "`make check-full` (including new OUnit2 + QCheck2 unit tests and real shell integration tests in `test/warden.sh` and `test/worktree.sh`) passes 100% green."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "3-agent Entry Pass (`codebase-spirit`, `external-sota`, `simplifier`) + 2-agent Cold Exit Pass (`red-chair`, `simplifier`) plus direct inspection of `src/warden/warden.ml`, `src/warden/warden_io.ml`, `src/quest/worktree.ml`, `src/quest/gitx.ml`, `src/quest/names.ml`, `src/quest/render.ml`, `test/unit/test_warden.ml`, `test/warden.sh`, and `test/worktree.sh` isolated all three root causes, unified transcript + SQLite `quest_sessions` markers onto one step-ordered timeline (cutting `red_ink_events` lookup and fixing lookahead precedence + 1-based Claude/Pi steps + AGY `transcript_full.jsonl`), collapsed `goal_fin_info` and dual plugs into `trailing_gate_fin_ts : float option` + `plug_post_land_commits`, parameterized `Gitx.run_capture ?(merge_stderr = false)`, and deleted duplicate `Worktree.worktrees_with_branches`.",
+        "files_read": [
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/quest/worktree.ml",
+          "src/quest/gitx.ml",
+          "src/quest/names.ml",
+          "src/quest/render.ml",
+          "src/quest/hooks.ml",
+          "skills/warden/SKILL.md",
+          "test/unit/test_warden.ml",
+          "test/unit/test_main.ml",
+          "test/unit/test_names.ml",
+          "test/warden.sh",
+          "test/worktree.sh",
+          "context.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://github.com/open-telemetry/semantic-conventions-genai",
+            "takeaway": "Separate long-lived conversation/session IDs from bounded task/agent spans instead of treating one session + open-ended time window as a single task."
+          },
+          {
+            "source": "https://langfuse.com/docs/observability/features/sessions",
+            "takeaway": "Model a session as an ordered container of distinct task spans so multi-quest sessions partition turns cleanly by active span."
+          },
+          {
+            "source": "https://dora.dev/guides/dora-metrics/",
+            "takeaway": "Distinguish pre-release gate remediation (during open planned verification before release/goal_fin) from post-release escaped defects (post-goal_fin)."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-worktree",
+            "takeaway": "`git worktree prune` may fail or leave prunable registrations under restricted `.git` permissions; inspect exit status, stderr, and remaining missing-path entries."
+          },
+          {
+            "source": "scaling.a-git-worktree-per",
+            "takeaway": "Desk lifecycle cleanup should be explicit and inspectable (`warnings[]` on failed prune) rather than silent best-effort GC."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenge monolithic `[lw_first_ts - 120, max(lw_last_ts, fin_max_ts) + 120]` windowing in `Warden.quest_window_bounds`: a single timestamp bracket cannot exclude Quest B sandwiched between Quest A's `induct` and Quest A's later `/warden` `fin` in the same session; partition on one unified step-ordered quest-ownership timeline instead.",
+          "Challenge anchoring `post_land_bugfix` solely on the last commit-bearing code node SHA without considering `goal_fin` across trailing `human-gate`/`human-actor` nodes: reuse the single existing `git log` pass with `%ct` and one `plug_post_land_commits` pass to split `human_gate_fix` (Minor) vs `post_land_bugfix` (Major).",
+          "Challenge `ignore (git_in_ok mr [\"worktree\"; \"prune\"])` and `/dev/null` stderr suppression: parameterize `Gitx.run_capture ?(merge_stderr = false)` (stdout+stderr on one pipe) and surface `W_WORKTREE_PRUNE_FAILED` only when non-empty."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Unified transcript quest-target extractor (`extract_line_quest_targets`, backing `retro_line_targets_quest` and `extract_transcript_quest_markers`, with 1-based Claude/Pi fallback steps and AGY `transcript_full.jsonl` resolution), SQLite `quest_sessions` sibling-quest projection onto the session's step timeline, and pure `filter_turns_for_quest_in_session` in `src/warden/warden.ml` + `src/warden/warden_io.ml`, shared across `load_human_log_quest`, `count_quest_human_turns_fast`, and `load_red_ink_human_turns` (with `~phase:(Some \"red-ink\")` + `sess.s_session_id` fallback preserved).",
+        "Pure `trailing_gate_fin_ts : node_evidence list -> float option`, `classify_post_land_commits`, and unified `plug_post_land_commits` (`human_gate_fix` `Minor` + `post_land_bugfix` `Major`) in `src/warden/warden.ml`, fed by `%H\\t%ct\\t%s` (parsed via first two tab indices so tab-bearing subjects survive) in the single existing `git log` call inside `src/warden/warden_io.ml`.",
+        "Parameterized `Gitx.run_capture ?(merge_stderr = false)` in `src/quest/gitx.ml`, `Names.w_worktree_prune_failed = \"W_WORKTREE_PRUNE_FAILED\"` in `src/quest/names.ml`, deletion of duplicate `Worktree.worktrees_with_branches`, and shared `classify_prune_result` + `prune_git_worktrees` in `src/quest/worktree.ml` wired into `do_prune`, `cleanup_records`, and `prune_stale_worktrees_if_needed` (emitting structured `warnings[]` from `do_prune` only when non-empty).",
+        "OUnit2 + QCheck2 unit tests (`test/unit/test_warden.ml`, `test/unit/test_main.ml`) and shell integration tests (`test/warden.sh`, `test/worktree.sh`) proving all three fixes fail on parent code and pass after."
+      ],
+      "out": [
+        "New SQLite tables, columns, or schema version bumps (reuses existing `quest_sessions` table in `bp3.sqlite` schema v4; cuts unnecessary `red_ink_events` sibling scan since `red_ink_events` has no `session_id` column).",
+        "New top-level CLI doors, subcommands, or flags (zero changes to `context.json#chapters.rules` or `completions/`).",
+        "Skill prose rewrites (`skills/warden/SKILL.md` does not enumerate individual Layer-1 defect rules like `post_land_bugfix` and stays untouched to avoid churn).",
+        "Auto-bypassing sandbox permissions or unlinking `.git/worktrees/*` directly in OCaml (always delegate to `git worktree prune` and warn clearly when blocked)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "`bp3 warden human-log <quest> [--phase <p>] [--after-step N] [--limit N] [--format json|table]`",
+        "`bp3 warden [<quest>] [--no-sessions] [--format json|table]`",
+        "`bp3 harness desk prune [--dry-run]`"
+      ],
+      "outputs": [
+        "`bp3 warden human-log <quest>` returns only human turns owned by `<quest>` inside shared multi-quest sessions, matching `bp3 warden <quest>` `human_turns_count` and feeding `load_red_ink_human_turns` cleanly without truncating pre-induct `/red-ink` turns on landed quests.",
+        "`bp3 warden <quest>` emits `human_gate_fix` (`layer: \"git\"`, `severity: \"minor\"`) for non-status commits authored after the last commit-bearing code node and `<= trailing_gate_fin_ts` while a trailing planned `human-gate`/`human-actor` node was still open, and `post_land_bugfix` (`layer: \"git\"`, `severity: \"major\"`) for non-status commits strictly after `goal_fin` (or whenever no trailing planned gate exists).",
+        "`bp3 harness desk prune` includes `\"warnings\": [{ \"code\": \"W_WORKTREE_PRUNE_FAILED\", \"exit_code\": int, \"stale_desks\": string[], \"detail\": string, \"message\": string }]` whenever `git worktree prune` exits non-zero or leaves missing-path registrations behind; omits `\"warnings\"` when clean (and keeps `--dry-run` read-only)."
+      ],
+      "error_codes": [
+        "No new `E_*` error codes; adds warning code `Names.w_worktree_prune_failed = \"W_WORKTREE_PRUNE_FAILED\"` (exit code remains `0` on `do_prune` with `warnings[]` surfaced, matching `W_DESK_DIRTY_KEPT` and `W_DESK_CLEANUP_FAILED`)."
+      ]
+    },
+    "design": {
+      "summary": "Keep all classification and partitioning logic 100% pure inside `Warden` (`src/warden/warden.ml`) and pure helpers in `Worktree` (`src/quest/worktree.ml`), with thin read-only SQLite/git edges in `Warden_io` (`src/warden/warden_io.ml`) and `Gitx` (`src/quest/gitx.ml`). Un-complect multi-quest session turns from monolithic `[first, fin]` timestamps by projecting SQLite `quest_sessions` markers onto the session's single step-ordered ownership timeline; reuse the single existing `git log` call (`%H\\t%ct\\t%s`) and one `plug_post_land_commits` pass to split `human_gate_fix` vs `post_land_bugfix`; and parameterize `Gitx.run_capture ?(merge_stderr = false)` so `git worktree prune` diagnostics never deadlock or disappear.",
+      "data_models": [
+        "`Warden.step_marker = { sm_step : int; sm_quest : string }` — single unified step-ordered quest ownership marker produced from transcript target lines (exact step, 1-based fallback on Claude/Pi) plus SQLite `quest_sessions` `(quest, ts)` events projected once onto the session's step timeline.",
+        "`Warden.post_land_commit = { plc_sha : string; plc_subject : string; plc_ts : float option }` — extends existing record with `%ct` epoch seconds from the single existing `git log` pass (`None` falls back to `post_land_bugfix`).",
+        "`Warden.trailing_gate_fin_ts : node_evidence list -> float option` — single `float option` (`None` when not `goal_fin` or no trailing planned gate; `Some gate_ts` when a landed `human-gate`/`human-actor` approved at or after the last commit-bearing code node).",
+        "`Worktree.prune_warning = { pw_code : string; pw_exit_code : int; pw_stale_desks : string list; pw_detail : string; pw_message : string }` — pure classification of `(code, combined_output, stale_after)` rendered to JSON (`\"stale_desks\"`) inside `warnings[]`."
+      ],
+      "state_machine": [
+        "Session quest ownership (pure, single unified `step_marker list`): project SQLite `quest_sessions` `(quest, ts)` entries onto the transcript's `(step, ts)` timeline once (first transcript step with `ts >= qse_ts`, or `max_step + 1` if after all steps), merge with transcript-derived `step_marker`s, and evaluate each turn `t` in strict precedence: (1) exact-step markers at `m.sm_step = t.ht_step`, (2) for `ht_source = \"user_input\"`, immediate response-window markers in `(t.ht_step, next_turn_step)` BEFORE falling back to `prev` so untagged transition prompts assign cleanly to the quest they initiate, (3) most recent prior marker `m.sm_step < t.ht_step`. If the session has zero foreign markers (`m.sm_quest <> quest`), filter is a pure no-op.",
+        "Commit classification after `last_land_commit`: `match trailing_gate_fin_ts nodes with None -> ([], commits) | Some gate_ts -> partition (fun c -> match c.plc_ts with Some ct -> ct <= gate_ts | None -> false) commits`. Pre-`goal_fin` commits during a trailing planned gate emit `Minor` `human_gate_fix`; remaining commits emit `Major` `post_land_bugfix`.",
+        "`do_prune ~dry_run:false`: release eligible desks -> `prune_git_worktrees ~mr` (`Gitx.run_capture ~merge_stderr:true` on `git -C <mr> worktree prune`, then re-check `worktree_branch_pairs ()` for remaining `not (Sys.file_exists p)` entries) -> `classify_prune_result` -> emit `W_WORKTREE_PRUNE_FAILED` iff `code <> 0 || stale_desks <> []`."
+      ],
+      "functions": [
+        "`src/warden/warden.ml`: `extract_line_quest_targets` (single parser backing `retro_line_targets_quest`), `extract_transcript_quest_markers`, `project_ts_markers_to_steps`, `filter_turns_for_quest_in_session`, `trailing_gate_fin_ts`, `classify_post_land_commits`, unified `plug_post_land_commits`.",
+        "`src/warden/warden_io.ml`: `read_session_quest_markers` (`quest_sessions WHERE repo_id = ? AND session_id = ?`), shared `load_quest_turns_for_session` called by `load_human_log_quest`, `count_quest_human_turns_fast`, and `load_red_ink_human_turns` (passing `~phase:(Some \"red-ink\")` + preserving `sess.s_session_id` lookup); tab-safe `%H\\t%ct\\t%s` parsing in `post_land_commits_for`.",
+        "`src/quest/gitx.ml`: parameterized `run_capture ?(merge_stderr = false)` (child stderr routed to `out_w` when `merge_stderr = true`, zero duplication, zero deadlock).",
+        "`src/quest/names.ml`: `w_worktree_prune_failed = \"W_WORKTREE_PRUNE_FAILED\"`.",
+        "`src/quest/worktree.ml`: delete duplicate `worktrees_with_branches`, add `classify_prune_result`, `prune_warning_to_json`, and shared `prune_git_worktrees` across `do_prune`, `cleanup_records`, and `prune_stale_worktrees_if_needed`."
+      ],
+      "layout": [
+        "BEFORE: `src/warden/warden.ml` + `src/warden/warden_io.ml` (duplicated turn windowing, monolithic `[first, fin]` window, commit-only `last_land_commit`); `src/quest/gitx.ml` (stderr -> `/dev/null`); `src/quest/worktree.ml` (duplicate `worktrees_with_branches`, silent `ignore (git_in_ok mr [\"worktree\"; \"prune\"])`, no `warnings[]` on `do_prune`).",
+        "AFTER (zero new files, zero new Dune libs, zero SQLite schema changes):",
+        "  src/warden/warden.ml       (single `extract_line_quest_targets`, `extract_transcript_quest_markers`, `project_ts_markers_to_steps`, `filter_turns_for_quest_in_session`; `trailing_gate_fin_ts`, `classify_post_land_commits`, unified `plug_post_land_commits`)",
+        "  src/warden/warden_io.ml    (`read_session_quest_markers` over `quest_sessions` + single shared `load_quest_turns_for_session` across all 3 callers; AGY `transcript_full.jsonl` marker resolution; tab-safe `%ct` in `post_land_commits_for`)",
+        "  src/quest/gitx.ml          (`run_capture ?(merge_stderr = false)` capturing combined stdout+stderr on one pipe)",
+        "  src/quest/names.ml         (`w_worktree_prune_failed` constant)",
+        "  src/quest/worktree.ml      (delete `worktrees_with_branches`; pure `classify_prune_result` + `prune_git_worktrees` wired into `do_prune`, `cleanup_records`, and `prune_stale_worktrees_if_needed`)",
+        "  test/unit/test_warden.ml   (unit + QCheck2 laws for session partitioning & `human_gate_fix` vs `post_land_bugfix`)",
+        "  test/unit/test_main.ml     (unit tests for `Worktree.classify_prune_result`)",
+        "  test/warden.sh             (end-to-end Ticket #37(1) multi-quest bleed & #37(2) `human-gate` dogfood fix assertions)",
+        "  test/worktree.sh           (end-to-end Ticket #37(3) `chmod 555 .git/worktrees` EPERM warning, branch-deletion safety, & recovery assertions)"
+      ],
+      "names": [
+        "`step_marker` (`sm_step`, `sm_quest`): unified step-ordered quest ownership marker for partitioning a shared session.",
+        "`extract_line_quest_targets`: single line-level quest slug extractor shared by `retro_line_targets_quest` and `extract_transcript_quest_markers`.",
+        "`trailing_gate_fin_ts`: pure `node_evidence list -> float option` returning the final `approve` timestamp when a trailing planned gate closes the quest.",
+        "`human_gate_fix`: new Layer-1 `Minor` Warden rule for non-status commits authored while a trailing planned `human-gate`/`human-actor` node was open before `goal_fin`.",
+        "`post_land_bugfix`: existing Layer-1 `Major` Warden rule, now strictly scoped to non-status commits after `goal_fin` (or after final `node_fin` when no trailing planned gate exists).",
+        "`W_WORKTREE_PRUNE_FAILED` (`Names.w_worktree_prune_failed`): structured warning emitted in `warnings[]` (with `\"stale_desks\"`) when `git worktree prune` exits non-zero or leaves stale missing-path entries behind."
+      ],
+      "concepts": [
+        "unified step ownership timeline: one step-ordered list of `(step, quest)` markers formed by combining transcript target lines with SQLite `quest_sessions` timestamps projected onto the session's step index.",
+        "trailing planned gate window: the time interval after the last commit-bearing code node's `node_fin` up to `trailing_gate_fin_ts` (the final `approve` edge of a trailing `human-gate` or `human-actor` node).",
+        "prunable stale registration: a git metadata directory under `.git/worktrees/*` reported by `git worktree list --porcelain` whose target directory no longer exists on disk."
+      ],
+      "pseudocode": [
+        "# 1. Unified step-ordered session ownership (warden.1)",
+        "def owner_is_foreign(quest, turn, next_step, markers):",
+        "    # Precedence 1: exact step markers",
+        "    at_step = [m.quest for m in markers if m.step == turn.step]",
+        "    if at_step:",
+        "        return quest not in at_step",
+        "    # Precedence 2: user_input immediate response lookahead (BEFORE prev!)",
+        "    if turn.source == 'user_input':",
+        "        resp = [m.quest for m in markers if m.step > turn.step and (next_step is None or m.step < next_step)]",
+        "        if resp:",
+        "            return quest not in resp",
+        "    # Precedence 3: latest marker strictly before turn.step",
+        "    prev = [m for m in markers if m.step < turn.step]",
+        "    if prev:",
+        "        max_s = prev[-1].step",
+        "        at_max = [m.quest for m in prev if m.step == max_s]",
+        "        return quest not in at_max",
+        "    return False",
+        "",
+        "# 2. Single-pass human-gate vs post-goal_fin split (warden.2)",
+        "def classify_post_land_commits(nodes, commits):",
+        "    match trailing_gate_fin_ts(nodes):",
+        "        case None: return ([], commits)",
+        "        case gate_ts:",
+        "            gate = [c for c in commits if c.ts is not None and c.ts <= gate_ts]",
+        "            post = [c for c in commits if c.ts is None or c.ts > gate_ts]",
+        "            return (gate, post)",
+        "",
+        "# 3. Prune warning verification (desk.1)",
+        "def prune_git_worktrees(main_root):",
+        "    out, code = run_capture(['git', '-C', main_root, 'worktree', 'prune'], merge_stderr=True)",
+        "    stale = [p for (p, _) in worktree_branch_pairs() if not exists(p)]",
+        "    return classify_prune_result(code=code, output=out, stale_desks=stale)"
+      ],
+      "diagrams": [
+        {
+          "title": "Shared Session Partitioning (Q1 -> Q2 -> Q1) & Gate Commit Split",
+          "format": "ascii",
+          "lines": [
+            "Session c48968f5 unified step timeline:",
+            "  [Q1 induct] ----> [Q2 red-ink steps 764-852] ----> [Q1 /warden fin]",
+            "   owner=Q1          marker(Q2) switches owner        marker(Q1) returns",
+            "   KEEP for Q1       EXCLUDE from Q1 (KEEP Q2)        KEEP for Q1",
+            "",
+            "Quest commit timeline with trailing human-gate:",
+            "  code.1..N (node_fin) ---- [64a932c dogfood fix] ---- gate approve (goal_fin) ---- [hotfix]",
+            "                            ^^^^^^^^^^^^^^^^^^^^^                                    ^^^^^^^^",
+            "                            human_gate_fix (Minor)                              post_land_bugfix (Major)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Query `red_ink_events` for sibling quests and keep split `step_ms` + `ts_ms` fallback lists",
+          "why_rejected": "Cut by Exit Pass Simplifier & Red Chair: `red_ink_events` has no `session_id` column (only optional `payload_json.session_id` on `start`), and gating `ts_ms` on `if not prev` silently shadows SQLite markers after the first transcript step marker. Projecting `quest_sessions` timestamps onto one step-ordered marker list is both simpler and bug-free."
+        },
+        {
+          "option": "Exclude pre-`goal_fin` `human-gate` commits from `findings[]` completely (read-only metadata only)",
+          "why_rejected": "Owner chose splitting into `human_gate_fix` (`Minor`) vs `post_land_bugfix` (`Major`) so un-noded dogfood commits remain auditable without inflating `Major` post-land defect counts or opening a Goodhart loophole."
+        },
+        {
+          "option": "Parse `.git/worktrees/*/gitdir` files directly in OCaml and duplicate `Gitx.run_capture` into `run_capture_merged`",
+          "why_rejected": "`Worktree.worktree_branch_pairs ()` already invokes `git worktree list --porcelain` and checks `not (Sys.file_exists p)`, and parameterizing `Gitx.run_capture ?(merge_stderr = false)` avoids duplicating the 28-line process runner."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A user prompt switches quests without typing the full slug (e.g. `let's red-ink duckdb`), and the agent's immediate next step targets `2026-12-05-duckdb-parquet-store`",
+          "mitigation": "For `ht_source = \"user_input\"`, response-window markers in `(turn.step, next_step)` are checked BEFORE `prev (step < turn.step)` so the transition prompt is attributed to `2026-12-05-duckdb-parquet-store` instead of being dropped from both quests."
+        },
+        {
+          "scenario": "Landing a quest with earlier pre-induct `/red-ink` turns trips `red_ink_lgtm_unverified` if `load_red_ink_human_turns` uses `phase:None` ledger-window flooring",
+          "mitigation": "`load_red_ink_human_turns` passes `~phase:(Some \"red-ink\")` (preserving `session_floor` instead of `lw_first_ts - 120`) and keeps the `sess.s_session_id` file lookup fallback while applying foreign-quest partitioning."
+        },
+        {
+          "scenario": "Claude/Pi transcripts lack `step_index` (1-based `idx + 1`), or AGY transcripts truncate long `run_command`/`edit_file` lines into `transcript_full.jsonl`",
+          "mitigation": "`extract_transcript_quest_markers` uses 1-based `idx + 1` when `step_index` is absent and resolves AGY `truncated_fields` via `read_full_text_opt`."
+        },
+        {
+          "scenario": "`git worktree prune` prints an `EPERM` warning to stderr yet exits `0`, leaving `.git/worktrees/*` stale and blocking `delete_merged_branch`",
+          "mitigation": "`classify_prune_result` triggers `W_WORKTREE_PRUNE_FAILED` whenever `exit_code <> 0` OR `stale_desks <> []` after prune, while `delete_merged_branch` safely skips any branch still held by surviving stale entries."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Classification of commits authored while a planned `human-gate`/`human-actor` node is open before `goal_fin`",
+        "before": "All non-status commits after the last commit-bearing code node's `node_fin` fired `Major` `post_land_bugfix`, even when made during an open `human-gate` live dogfood before `goal_fin`.",
+        "after": "Split into `human_gate_fix` (`Minor`, commits `<= trailing_gate_fin_ts` while a trailing planned `human-gate`/`human-actor` was still open) vs `post_land_bugfix` (`Major`, commits strictly after `goal_fin` or when no trailing planned gate exists).",
+        "owner_words": "(Recommended) Split into two findings: `human_gate_fix` (Minor, commits after last code `node_fin` while a `human-gate`/`human-actor` is still open before `goal_fin`) vs `post_land_bugfix` (Major, commits strictly after `goal_fin`)",
+        "date": "2026-12-07"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Verify zero new languages, OCaml libraries, or top-level CLI surfaces are added outside `context.json#chapters.rules`.",
+          "evidence": "Exit Pass Cold Red Chair (`198066fe`): all edits live inside existing `src/warden/` (`bp3_warden`) and `src/quest/` (`bp3_quest`) modules using only signed libraries.",
+          "disposition": "settled",
+          "resolution": "Confirmed zero additions to `context.json#chapters.rules`; no owner stack signoff required."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`red_ink_events` has no `session_id` column (only optional `payload_json.session_id` on `start`), so scanning `red_ink_events` for sibling quests adds dead/fragile complexity when `quest_sessions` + transcript markers already capture `red-ink` spans.",
+          "evidence": "Exit Pass Simplifier (`a386a934`) & Red Chair (`198066fe`): `src/db/db.ml:462-480`, `src/red_ink/red_ink.ml:354-420`, `src/quest/hooks.ml:704-757`.",
+          "disposition": "settled",
+          "resolution": "Cut `red_ink_events` sibling lookup from `read_session_quest_markers`; query only `quest_sessions WHERE repo_id = ? AND session_id = ?` alongside transcript markers."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Splitting `step_ms` and `ts_ms` with `if not prev` silently shadows SQLite `quest_sessions` sibling markers after the first transcript step marker.",
+          "evidence": "Exit Pass Simplifier (`a386a934`) & Red Chair (`198066fe`): `quest.json` `warden.1` pseudocode.",
+          "disposition": "settled",
+          "resolution": "Project SQLite `quest_sessions` `(quest, ts)` markers once onto the transcript's `(step, ts)` timeline into a single unified `step_marker list`, eliminating dual-timeline fallback bugs."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.lookahead-precedence",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Checking `prev (step <= turn.step)` before `user_input` response lookahead `resp` drops quest-switching prompts from BOTH quests whenever the prompt omits the full quest slug.",
+          "evidence": "Exit Pass Cold Red Chair (`198066fe`): `warden.1` `owner_is_foreign` pseudocode.",
+          "disposition": "settled",
+          "resolution": "Fixed precedence in `owner_is_foreign`: exact step (`m.step = turn.step`) first, then `user_input` immediate response window `(turn.step, next_step)` BEFORE falling back to `prev (m.step < turn.step)`."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Maintaining `retro_line_targets_quest` separately from `extract_transcript_quest_markers` invites drift; additionally Claude/Pi use 1-based `idx + 1`, AGY truncates lines into `transcript_full.jsonl`, and command targeters missed subverbs and `drafts/quest-<slug>`.",
+          "evidence": "Exit Pass Simplifier (`a386a934`) & Red Chair (`198066fe`): `src/warden/warden.ml:1399-1509`, `src/quest/claude_tx.ml:515`, `src/quest/pi_tx.ml:171`, `src/quest/agy_tx.ml:373-390`.",
+          "disposition": "settled",
+          "resolution": "Collapsed onto one `extract_line_quest_targets : string -> string list` (implementing `retro_line_targets_quest q line` as `List.mem q (extract_line_quest_targets line)`), using 1-based `idx + 1` on Claude/Pi, AGY `read_full_text_opt`, and subverb/draft-quest coverage."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "red-chair.red-ink-window-truncation",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Calling `load_quest_turns_for_session` from `load_red_ink_human_turns` with `phase:None` would apply `lw_first_ts - 120` on landed quests, slicing off pre-induct `/red-ink` turns and false-firing `red_ink_lgtm_unverified`.",
+          "evidence": "Exit Pass Cold Red Chair (`198066fe`): `src/warden/warden_io.ml:656-675`, `src/warden/warden.ml:988-1028,1334-1348`.",
+          "disposition": "settled",
+          "resolution": "Have `load_red_ink_human_turns` pass `~phase:(Some \"red-ink\")` and preserve the `sess.s_session_id` lookup fallback into the shared `load_quest_turns_for_session` helper."
+        },
+        {
+          "id": "rc-7",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`goal_fin_info` (`bool` + `float option`) and two separate Layer-1 plugs (`plug_human_gate_fix` + `plug_post_land_bugfix`) add redundant types and double classification per quest; `split_on_char '\\t'` also drops subjects containing tabs.",
+          "evidence": "Exit Pass Simplifier (`a386a934`) & Red Chair (`198066fe`): `src/warden/warden.ml:484-498,1043`, `src/warden/warden_io.ml:188-201`.",
+          "disposition": "settled",
+          "resolution": "Collapsed `goal_fin_info` into `trailing_gate_fin_ts : node_evidence list -> float option`, merged both rules into one `plug_post_land_commits` pass, and parse `%H\\t%ct\\t%s` via the first two tab indices."
+        },
+        {
+          "id": "rc-8",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Duplicating `Gitx.run_capture` into `run_capture_merged`, leaving duplicate `Worktree.worktrees_with_branches`, and skipping `prune_stale_worktrees_if_needed` leave redundant code; also align `pw_stale_desks` with JSON key `stale_desks` and assert branch-deletion safety on blocked prune.",
+          "evidence": "Exit Pass Simplifier (`a386a934`) & Red Chair (`198066fe`): `src/quest/gitx.ml:98-126`, `src/quest/worktree.ml:89-120,631-648,759-783`.",
+          "disposition": "settled",
+          "resolution": "Parameterized `Gitx.run_capture ?(merge_stderr = false)`, deleted `worktrees_with_branches`, routed `do_prune`/`cleanup_records`/`prune_stale_worktrees_if_needed` through `prune_git_worktrees`, aligned `pw_stale_desks` -> `\"stale_desks\"`, and added merged-branch skip assertion in `test/worktree.sh`."
+        },
+        {
+          "id": "rc-9",
+          "rule_id": "common-sense.sota-alignment",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Common-sense pass: how do OpenTelemetry/Langfuse, DORA metrics, and worktrunk solve these three problems, and why does bp3 match or differ?",
+          "evidence": "Entry Pass External SOTA (`ad57144b`): OTel GenAI spans, Langfuse session traces, DORA pre- vs post-release rework, git-worktree(1) / worktrunk.",
+          "disposition": "settled",
+          "resolution": "Matches SOTA on all three axes (disjoint session spans, pre-release gate fix vs post-release failure separation, explicit non-silent prune warnings) while staying 100% deterministic in local OCaml+SQLite with zero external telemetry services."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "orchestration.exact-work-lives-in",
+        "scaling.a-git-worktree-per",
+        "learning-and-org-scale.every-mistake-becomes-a",
+        "engineering-canon.hickey-simple-made-easy",
+        "review-loops.evidence-not-done-every"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-warden-1-human-log-session-bounds",
+        "node": "warden.1",
+        "title": "human-log-session-bounds",
+        "tldr": "Partition shared multi-quest sessions on one step-ordered ownership timeline across human-log, human_turns_count, and red-ink turn loading.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Eliminate cross-quest turn bleed when a single session spans multiple quests (e.g. Q1 induct -> Q2 red-ink -> Q1 /warden fin) by unifying transcript quest-target extraction and projected SQLite `quest_sessions` sibling markers onto one step-ordered timeline, and sharing one `load_quest_turns_for_session` helper across `load_human_log_quest`, `count_quest_human_turns_fast`, and `load_red_ink_human_turns`.",
+        "output": "src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml, test/warden.sh",
+        "notes": [
+          "Follow `context.json#chapters.craft`: zero `with _ ->` catch-alls in new/modified code; prefer pure `|>` pipelines over mutable ref lists.",
+          "Collapse `retro_line_targets_quest` and `extract_transcript_quest_markers` onto one `extract_line_quest_targets : string -> string list` (`retro_line_targets_quest q line = List.mem q (extract_line_quest_targets line)`), keeping `read_file` and raw tool stdout (`GENERIC`, `tool_result`, `toolResult`) strictly excluded.",
+          "Cover `docs/quests/<slug>/`, `drafts/red-ink-<slug>`, `drafts/quest-<slug>`, `--draft red-ink-<slug>`, `--draft quest-<slug>`, `--quest <slug>`, `bp3 q [c|r|check|d] <slug>`, `bp3 warden [human-log] <slug>`, `bp3 release <slug>`, and `bp3 red-ink <verb> [--quest] <slug>` without mistaking subverbs or flags for slugs; use 1-based `idx + 1` when `step_index` is absent on Claude/Pi lines, and resolve AGY `truncated_fields` via `read_full_text_opt`.",
+          "Query only `quest_sessions WHERE repo_id = ? AND session_id = ?` in `read_session_quest_markers` (no `red_ink_events` scan), project SQLite `(quest, ts)` markers once onto the transcript's `(step, ts)` timeline into `step_marker list`, and evaluate `owner_is_foreign` in strict precedence: exact step -> `user_input` immediate response window `(turn.step, next_step)` -> latest prior marker `< turn.step`.",
+          "Have `load_red_ink_human_turns` pass `~phase:(Some \"red-ink\")` and preserve `sess.s_session_id` lookup fallback when calling `load_quest_turns_for_session` so pre-induct `/red-ink` turns on landed quests never get truncated.",
+          "Keep single-quest sessions (zero foreign markers) 100% behavior-identical; add QCheck2 property laws (disjointness, transition-prompt attribution) plus the exact Ticket #37(1) regression (`Q1 induct -> Q2 red-ink -> Q1 fin` in one session) in `test/unit/test_warden.ml` and `test/warden.sh`."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Target quest slug, session transcript JSONL (+ AGY `transcript_full.jsonl` when present), and read-only SQLite `quest_sessions` rows for `(repo_id, session_id)`"
+            ],
+            "outputs": [
+              "Disjoint quest-owned `Tx.human_turn list` shared identically by `bp3 warden human-log <quest>`, `bp3 warden <quest>` `human_turns_count`, and `load_red_ink_human_turns`"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Single `extract_line_quest_targets` + `extract_transcript_quest_markers` + `project_ts_markers_to_steps` + `filter_turns_for_quest_in_session` in pure `Warden`, driven by one shared `Warden_io.load_quest_turns_for_session` helper.",
+            "pseudocode": [
+              "def owner_is_foreign(quest, turn, next_step, markers):",
+              "    at_step = [m.quest for m in markers if m.step == turn.step]",
+              "    if at_step: return quest not in at_step",
+              "    if turn.source == 'user_input':",
+              "        resp = [m.quest for m in markers if m.step > turn.step and (next_step is None or m.step < next_step)]",
+              "        if resp: return quest not in resp",
+              "    prev = [m for m in markers if m.step < turn.step]",
+              "    if prev:",
+              "        max_s = prev[-1].step",
+              "        return quest not in [m.quest for m in prev if m.step == max_s]",
+              "    return False"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Multi-quest sessions never bleed turns from a later or sandwiched quest (such as `/red-ink` on Quest B between Quest A `induct` and Quest A `/warden` `fin`) into Quest A across `human-log`, `human_turns_count`, and `load_red_ink_human_turns`, while untagged transition prompts assign to the quest they initiate and pre-induct `/red-ink` turns on landed quests survive.",
+          "prove_by": [
+            "dune runtest (test/unit/test_warden.ml including QCheck2 session-partition law)",
+            "bash test/warden.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit + QCheck2 tests and `test/warden.sh` prove that a session executing `Q1 induct -> Q2 red-ink (incl. untagged transition prompt) -> Q1 /warden fin` attributes 0 Q2 turns to Q1 (matching `human_turns_count == human-log length`) and all Q2 turns to Q2, preserves pre-induct `/red-ink` turns on landed quests, and keeps all existing `test/warden.sh` suites green.",
+          "trace": [
+            "bp3 warden human-log Q1 on shared Q1/Q2/Q1 session -> 0 Q2 turns returned; human_turns_count matches",
+            "bp3 warden human-log Q2 on same session -> only Q2 turns returned (including untagged transition prompt)"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-2-human-gate-fix-classification",
+        "node": "warden.2",
+        "title": "human-gate-fix-classification",
+        "tldr": "Split pre-goal_fin human-gate commits into Minor `human_gate_fix` and keep Major `post_land_bugfix` strictly post-goal_fin.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [ "node-warden-1-human-log-session-bounds" ],
+        "intent": "Fix `post_land_bugfix` false-Major classification when commits are authored during live dogfood while a trailing planned `human-gate`/`human-actor` node is still open before `goal_fin`: capture `%ct` in the single existing `git log` pass and split commits in one `plug_post_land_commits` pass into `human_gate_fix` (`Minor`, `ct <= trailing_gate_fin_ts`) vs `post_land_bugfix` (`Major`, strictly after `goal_fin` or when no trailing planned gate exists).",
+        "output": "src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml, test/warden.sh",
+        "notes": [
+          "Reuse the single existing `git log --no-merges` call in `Warden_io.post_land_commits_for` with `--format=%H\\t%ct\\t%s`, parsing only the first two tab indices (`String.index_opt` / `String.index_from_opt`) so commit subjects containing tabs are never dropped.",
+          "Keep `Warden.trailing_gate_fin_ts : node_evidence list -> float option` and `Warden.classify_post_land_commits` 100% pure (zero mutable refs); when `None` or `plc_ts = None`, all commits route to `post_land_bugfix` (`Major`).",
+          "Replace `plug_post_land_bugfix` in `Warden.layer1_plugs` with a single `plug_post_land_commits` pass that classifies once per quest and emits `Minor` `human_gate_fix` and/or `Major` `post_land_bugfix` from a shared helper.",
+          "Update direct `post_land_commit` construction at `test/unit/test_warden.ml:260` for `plc_ts`, add `\"human_gate_fix\"` to `gen_finding`, add unit + QCheck2 tests, and verify both pre-`goal_fin` (`human_gate_fix` `minor`, 0 `post_land_bugfix`) and post-`goal_fin` (both `human_gate_fix` `minor` + `post_land_bugfix` `major`) on one quest in `test/warden.sh`."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Quest `node_evidence list` (with node kinds and ledger timestamps) and non-status `post_land_commit list` (with `%ct` epoch seconds)"
+            ],
+            "outputs": [
+              "`human_gate_fix` (`layer: \"git\"`, `severity: \"minor\"`) for pre-`goal_fin` commits during a trailing planned gate; `post_land_bugfix` (`layer: \"git\"`, `severity: \"major\"`) for post-`goal_fin` commits"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Extend `post_land_commit` with `plc_ts : float option`, compute `trailing_gate_fin_ts : node_evidence list -> float option` purely, and emit both rules in one `plug_post_land_commits` pass.",
+            "pseudocode": [
+              "def trailing_gate_fin_ts(nodes) -> float | None:",
+              "    if not quest_is_goal_fin(nodes): return None",
+              "    code_ts = max_terminal_ts(nodes, with_commit=True)",
+              "    gate_ts = max_approve_ts(nodes, planned_gate=True)",
+              "    if gate_ts is not None and (code_ts is None or gate_ts >= code_ts):",
+              "        return gate_ts",
+              "    return None"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Commits authored while a trailing planned `human-gate` / `human-actor` node is open before `goal_fin` emit `Minor` `human_gate_fix` instead of `Major` `post_land_bugfix`, while commits after `goal_fin` still emit `Major` `post_land_bugfix`.",
+          "prove_by": [
+            "dune runtest (test/unit/test_warden.ml including QCheck2 split law)",
+            "bash test/warden.sh && bash test/release-door.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit + QCheck2 tests and `test/warden.sh` prove pre-`goal_fin` gate commits emit `human_gate_fix` (`minor`) with 0 `post_land_bugfix`, post-`goal_fin` commits emit `post_land_bugfix` (`major`), quests without trailing gates stay unchanged, tab-bearing subjects parse cleanly, and `make check-full` is green.",
+          "trace": [
+            "code.1 landed -> dogfood commit -> human-gate approved -> bp3 warden emits human_gate_fix (minor) and 0 post_land_bugfix",
+            "additional commit after human-gate approved -> bp3 warden emits both human_gate_fix (minor) and post_land_bugfix (major)"
+          ]
+        }
+      },
+      {
+        "id": "node-desk-1-prune-stale-warning",
+        "node": "desk.1",
+        "title": "prune-stale-warning",
+        "tldr": "Surface structured `W_WORKTREE_PRUNE_FAILED` warnings when `git worktree prune` fails or leaves stale entries behind.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Stop `bp3 harness desk prune` (and `cleanup_records` / `prune_stale_worktrees_if_needed`) from silently swallowing `git worktree prune` failures (such as sandbox `EPERM` on `.git/worktrees/*`) by parameterizing `Gitx.run_capture ?(merge_stderr = false)`, deleting duplicate `Worktree.worktrees_with_branches`, checking surviving missing-path registrations via `worktree_branch_pairs ()`, and attaching `W_WORKTREE_PRUNE_FAILED` to `warnings[]` when non-empty.",
+        "output": "src/quest/gitx.ml, src/quest/names.ml, src/quest/worktree.ml, test/unit/test_main.ml, test/worktree.sh",
+        "notes": [
+          "Add `Names.w_worktree_prune_failed = \"W_WORKTREE_PRUNE_FAILED\"` in `src/quest/names.ml` (keep zero raw `W_*` string literals outside `names.ml`).",
+          "Parameterize `Gitx.run_capture ?(merge_stderr = false)` (passing `out_w` for stderr when `merge_stderr = true`, zero duplication, zero deadlock, explicit exception matching).",
+          "Delete duplicate `Worktree.worktrees_with_branches` (reuse `worktree_branch_pairs` in `target_status`), share `prune_git_worktrees` across `do_prune`, `cleanup_records`, and `prune_stale_worktrees_if_needed`, and serialize `pw_stale_desks` under JSON key `\"stale_desks\"`.",
+          "Keep `do_prune` JSON backwards-compatible: omit `\"warnings\"` when empty (`Render.merge_warnings` convention) and keep `--dry-run` strictly read-only.",
+          "In `test/worktree.sh`, prove the fix against a real `git worktree prune` permission failure by deleting a desk dir (on a merged branch), setting `chmod 555` on `.git/worktrees` (restoring `chmod 755` in cleanup/trap), asserting `W_WORKTREE_PRUNE_FAILED` with non-empty `stale_desks` AND that `deleted_branches` safely omits the branch held by the surviving stale entry, then restoring write perms and asserting a subsequent `desk prune` clears the stale entry + deletes the merged branch with no `warnings`."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 harness desk prune [--dry-run]`"
+            ],
+            "outputs": [
+              "JSON verdict with optional `warnings[]` containing `{ code: \"W_WORKTREE_PRUNE_FAILED\", exit_code, stale_desks, detail, message }` whenever `git worktree prune` exits non-zero or leaves missing-path registrations behind; omitted when clean"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Parameterized `Gitx.run_capture ?(merge_stderr = false)` + pure `Worktree.classify_prune_result` + shared `Worktree.prune_git_worktrees` checking both exit code and surviving missing-path entries in `worktree_branch_pairs ()`.",
+            "pseudocode": [
+              "def classify_prune_result(code, output, stale_desks):",
+              "    if code == 0 and not stale_desks:",
+              "        return None",
+              "    return PruneWarning(",
+              "        code='W_WORKTREE_PRUNE_FAILED',",
+              "        exit_code=code,",
+              "        stale_desks=stale_desks,",
+              "        detail=output.strip(),",
+              "        message=f'git worktree prune failed or left {len(stale_desks)} stale entry(ies) (exit {code}); retry outside sandbox or run git worktree prune manually.'",
+              "    )"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`bp3 harness desk prune` and `cleanup_records` detect and report failed `git worktree prune` runs and surviving stale `.git/worktrees/*` registrations via `W_WORKTREE_PRUNE_FAILED`, while clean prunes emit no `warnings` field.",
+          "prove_by": [
+            "dune runtest (test/unit/test_main.ml + test/unit/test_names.ml)",
+            "bash test/worktree.sh",
+            "make check-full"
+          ],
+          "done_when": "Pure unit tests cover all `classify_prune_result` branches (`code=0 & stale=[] -> None`, `code<>0`, `code=0 & stale<>[]`), `test/worktree.sh` proves real `chmod 555 .git/worktrees` produces `W_WORKTREE_PRUNE_FAILED` with surviving `stale_desks` and safe `deleted_branches` skip, subsequent writable prune clears cleanly with no `warnings`, and `make check-full` is green.",
+          "trace": [
+            "chmod 555 .git/worktrees + deleted merged-branch desk -> bp3 harness desk prune -> .ok==true, .warnings[0].code=='W_WORKTREE_PRUNE_FAILED', branch skipped",
+            "chmod 755 .git/worktrees -> bp3 harness desk prune -> .ok==true, (has('warnings') | not), merged branch deleted"
+          ]
+        }
+      }
+    ]
+  }
+}
