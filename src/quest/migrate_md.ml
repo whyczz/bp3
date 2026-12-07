@@ -1121,7 +1121,7 @@ let migrate_repo ~repo_root ~dry_run ~delete_md ~include_root =
     if has_any_legacy then begin
       let (repo, default_gate) =
         match Backpack.load_opt root with
-        | Ok (Some bp) -> (bp.repo, Option.value ~default:"make check-full" bp.grade_gate)
+        | Ok (Some bp) -> (bp.repo, Option.value ~default:"make check-full" bp.execution_gate)
         | _ -> (Filename.basename (try Unix.realpath root with _ -> root), "make check-full") in
       if not (Sys.file_exists ctx_path) then begin
         match context_of_legacy_root ~repo ~default_gate ~today:(today_ymd ())

@@ -13,7 +13,7 @@ type inputs = {
   commit : string;                    (* full sha, the bound commit *)
   quest_json : string option;         (* quest.json at commit *)
   context_json : string option;       (* root context.json at commit *)
-  gate : string option;               (* grade.gate from backpack.json at commit *)
+  gate : string option;               (* execution.gate from backpack.json at commit *)
   lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   lifecycle_note : string option;     (* optional note from backpack.json at commit *)
   blast_radius : Quest_spec.blast_radius option;
@@ -488,7 +488,7 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     match show Layout.manifest_file with
     | Some text -> (match Backpack.parse text with Ok cfg -> Some cfg | Error _ -> None)
     | None -> None in
-  let gate = Option.bind backpack_opt (fun cfg -> cfg.Backpack.grade_gate) in
+  let gate = Option.bind backpack_opt (fun cfg -> cfg.Backpack.execution_gate) in
   let repo_lc = Option.map (fun cfg -> cfg.Backpack.lifecycle) backpack_opt in
   let lifecycle_note = Option.bind backpack_opt (fun cfg -> cfg.Backpack.lifecycle_note) in
   let quest_json = show (Store.quest_json_path quest) in

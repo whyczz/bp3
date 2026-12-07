@@ -1,7 +1,7 @@
-(* Unit & QCheck2 tests for src/quest/backpack.ml (manifest.1 + core.1):
-   strict backpack.json parsing, required lifecycle (alpha|beta|prod),
-   optional lifecycle_note, validation refusals, <= 15-line budget,
-   and serialize->parse round-trip law. *)
+(* Unit & QCheck2 tests for src/quest/backpack.ml:
+   strict backpack.json parsing, planning.passes.{entry,exit},
+   execution.{gate,graders}, legacy 'grade' migration hint, prompt_file
+   path safety, <= 15-line budget, and serialize->parse round-trip law. *)
 open OUnit2
 
 let expect_ok = function
@@ -22,56 +22,112 @@ let case_minimal_manifest _ =
   assert_equal "bp3" cfg.repo;
   assert_equal Backpack.Alpha cfg.lifecycle;
   assert_equal None cfg.lifecycle_note;
-  assert_equal None cfg.grade_gate;
-  assert_equal Backpack.default_grade_roles cfg.grade_roles;
+  assert_equal Backpack.default_planning_passes cfg.planning_passes;
+  assert_equal None cfg.execution_gate;
+  assert_equal Backpack.default_execution_graders cfg.execution_graders;
   assert_equal None cfg.warden_grade_wall_s;
   assert_equal None cfg.release_target
 
-let case_grade_roles_overrides_and_refusals _ =
+let case_execution_graders_overrides_and_refusals _ =
   let txt = {|{
   "version": 1,
   "repo": "bp3",
   "lifecycle": "alpha",
-  "grade": {
+  "execution": {
     "gate": "make check-full",
-    "roles": {
+    "graders": {
       "standard": { "correctness": "flash", "craft": "pro" },
       "high-blast-radius": { "correctness": "flash", "craft": "pro", "red-chair": "pro" }
     }
   }
 }|} in
   let cfg = expect_ok (Backpack.parse txt) in
-  assert_equal [ (Backpack.Correctness, Backpack.Flash) ] cfg.grade_roles.gr_micro;
-  assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Pro) ] cfg.grade_roles.gr_standard;
-  assert_equal [ (Backpack.Correctness, Backpack.Flash) ] cfg.grade_roles.gr_mechanical_delta;
-  (* Legacy flash_lite still parses when explicitly present in historical manifests *)
-  let legacy_fl = expect_ok (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"mechanical_delta":{"correctness":"flash_lite"}}}}|}) in
-  assert_equal [ (Backpack.Correctness, Backpack.Flash_lite) ] legacy_fl.grade_roles.gr_mechanical_delta;
-  assert_equal [ (Backpack.Correctness, Backpack.Flash) ] (Backpack.roles_for_lane ~roles:Backpack.default_grade_roles "mechanical_delta");
-  assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Flash) ] (Backpack.roles_for_lane ~roles:Backpack.default_grade_roles "standard");
-  assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Pro); (Backpack.Red_chair, Backpack.Pro) ] (Backpack.roles_for_lane ~roles:Backpack.default_grade_roles "high-blast-radius");
+  assert_equal [ (Backpack.Correctness, Backpack.Flash) ] cfg.execution_graders.eg_micro;
+  assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Pro) ] cfg.execution_graders.eg_standard;
+  assert_equal [ (Backpack.Correctness, Backpack.Flash) ] cfg.execution_graders.eg_mechanical_delta;
+  let fl = expect_ok (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"graders":{"mechanical_delta":{"correctness":"flash_lite"}}}}|}) in
+  assert_equal [ (Backpack.Correctness, Backpack.Flash_lite) ] fl.execution_graders.eg_mechanical_delta;
+  assert_equal [ (Backpack.Correctness, Backpack.Flash) ] (Backpack.graders_for_lane ~graders:Backpack.default_execution_graders "mechanical_delta");
+  assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Flash) ] (Backpack.graders_for_lane ~graders:Backpack.default_execution_graders "standard");
+  assert_equal [ (Backpack.Correctness, Backpack.Flash); (Backpack.Craft, Backpack.Pro); (Backpack.Red_chair, Backpack.Pro) ] (Backpack.graders_for_lane ~graders:Backpack.default_execution_graders "high-blast-radius");
   let j = Backpack.to_json cfg in
   assert_equal (`String "pro")
-    (Yojson.Safe.Util.(j |> member "grade" |> member "roles" |> member "standard" |> member "craft"));
-  expect_err "unknown key grade.roles.bogus"
-    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"bogus":{"correctness":"flash"}}}}|});
-  expect_err "unknown key grade.roles.standard.style"
-    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"standard":{"style":"flash"}}}}|});
+    (Yojson.Safe.Util.(j |> member "execution" |> member "graders" |> member "standard" |> member "craft"));
+  expect_err "unknown key execution.graders.bogus"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"graders":{"bogus":{"correctness":"flash"}}}}|});
+  expect_err "unknown key execution.graders.standard.style"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"graders":{"standard":{"style":"flash"}}}}|});
   expect_err "invalid model tier"
-    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"standard":{"craft":"ultra"}}}}|});
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"graders":{"standard":{"craft":"ultra"}}}}|});
   expect_err "must be a non-empty object"
-    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"micro":{}}}}|});
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"graders":{"micro":{}}}}|});
   (* Applicative accumulation: invalid role AND invalid tier in one pass report BOTH errors *)
   let multi =
-    Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"micro":{"style":"ultra"},"standard":{"craft":"mega"}}}}|} in
-  expect_err "unknown key grade.roles.micro.style" multi;
+    Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"graders":{"micro":{"style":"ultra"},"standard":{"craft":"mega"}}}}|} in
+  expect_err "unknown key execution.graders.micro.style" multi;
   expect_err "invalid model tier \"ultra\"" multi;
   expect_err "invalid model tier \"mega\"" multi;
-  (* Order-insensitive default comparison: reordered default keys do not emit redundant "roles" *)
+  (* Order-insensitive default comparison: reordered default keys do not emit redundant "graders" *)
   let reordered =
-    expect_ok (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"roles":{"standard":{"craft":"flash","correctness":"flash"}}}}|}) in
-  assert_bool "reordered default roles should not serialize roles"
-    (not (try ignore (Str.search_forward (Str.regexp_string "\"roles\"") (Backpack.render reordered) 0); true with Not_found -> false))
+    expect_ok (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"graders":{"standard":{"craft":"flash","correctness":"flash"}}}}|}) in
+  assert_bool "reordered default graders should not serialize graders"
+    (not (try ignore (Str.search_forward (Str.regexp_string "\"graders\"") (Backpack.render reordered) 0); true with Not_found -> false))
+
+let case_planning_passes_and_prompt_file_validation _ =
+  let txt = {|{
+  "version": 1,
+  "repo": "predictor",
+  "lifecycle": "beta",
+  "planning": {
+    "passes": {
+      "entry": [
+        { "id": "codebase-spirit", "model": "flash" },
+        { "id": "simplifier" },
+        { "id": "quant-risk", "model": "pro", "prompt_file": "docs/passes/quant-risk.md" }
+      ],
+      "exit": [
+        { "id": "red-chair", "model": "pro" },
+        { "id": "simplifier", "model": "flash" }
+      ]
+    }
+  }
+}|} in
+  let cfg = expect_ok (Backpack.parse txt) in
+  assert_equal 3 (List.length cfg.planning_passes.pp_entry);
+  let p_simp = List.nth cfg.planning_passes.pp_entry 1 in
+  assert_equal "simplifier" p_simp.ps_id;
+  assert_equal None p_simp.ps_model;
+  assert_equal None p_simp.ps_prompt_file;
+  let p_custom = List.nth cfg.planning_passes.pp_entry 2 in
+  assert_equal "quant-risk" p_custom.ps_id;
+  assert_equal (Some Backpack.Pro) p_custom.ps_model;
+  assert_equal (Some "docs/passes/quant-risk.md") p_custom.ps_prompt_file;
+  (* Custom pass without prompt_file refused *)
+  expect_err "requires prompt_file"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","planning":{"passes":{"entry":[{"id":"quant-risk","model":"flash"}]}}}|});
+  (* Path traversal / absolute prompt_file refused *)
+  expect_err "safe repo-relative path"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","planning":{"passes":{"entry":[{"id":"sec","prompt_file":"/etc/passwd"}]}}}|});
+  expect_err "safe repo-relative path"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","planning":{"passes":{"entry":[{"id":"sec","prompt_file":"../secret.md"}]}}}|});
+  expect_err "safe repo-relative path"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","planning":{"passes":{"entry":[{"id":"sec","prompt_file":"docs/../../secret.md"}]}}}|});
+  expect_err "safe repo-relative path"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","planning":{"passes":{"entry":[{"id":"sec","prompt_file":"   "}]}}}|});
+  (* Empty pass list & duplicate pass IDs refused *)
+  expect_err "must be a non-empty array"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","planning":{"passes":{"entry":[]}}}|});
+  expect_err "duplicate pass id"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","planning":{"passes":{"exit":[{"id":"simplifier"},{"id":"simplifier"}]}}}|});
+  (* Invalid model tier & unknown key in pass spec *)
+  expect_err "invalid model tier"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","planning":{"passes":{"exit":[{"id":"simplifier","model":"ultra"}]}}}|});
+  expect_err "unknown key planning.passes.exit[0].when"
+    (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","planning":{"passes":{"exit":[{"id":"simplifier","when":"always"}]}}}|})
+
+let case_legacy_grade_key_migration_hint _ =
+  let res = Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"gate":"make check-full"}}|} in
+  expect_err "unknown key 'grade'; renamed to 'execution' ({gate, graders})" res
 
 let case_predictor_full_manifest _ =
   let txt = {|{
@@ -79,7 +135,7 @@ let case_predictor_full_manifest _ =
   "repo": "predictor",
   "lifecycle": "beta",
   "lifecycle_note": "Dogfooding on paper desks; trailing version optional.",
-  "grade": { "gate": "dune build --root . @fmt && dune test --root . --force 4>&-" },
+  "execution": { "gate": "dune build --root . @fmt && dune test --root . --force 4>&-" },
   "warden": { "grade_wall_s": 600 },
   "release": { "target": "master" }
 }|} in
@@ -88,17 +144,17 @@ let case_predictor_full_manifest _ =
   assert_equal "predictor" cfg.repo;
   assert_equal Backpack.Beta cfg.lifecycle;
   assert_equal (Some "Dogfooding on paper desks; trailing version optional.") cfg.lifecycle_note;
-  assert_equal (Some "dune build --root . @fmt && dune test --root . --force 4>&-") cfg.grade_gate;
+  assert_equal (Some "dune build --root . @fmt && dune test --root . --force 4>&-") cfg.execution_gate;
   assert_equal (Some 600) cfg.warden_grade_wall_s;
   assert_equal (Some "master") cfg.release_target
 
 let case_all_lifecycles_and_escapes_preserved _ =
   List.iter (fun (raw, want) ->
-    let txt = Printf.sprintf {|{"version":1,"repo":"demo-repo","lifecycle":%S,"grade":{"gate":"sh -c \"echo ok # keep\" && echo \\done"}}|} raw in
+    let txt = Printf.sprintf {|{"version":1,"repo":"demo-repo","lifecycle":%S,"execution":{"gate":"sh -c \"echo ok # keep\" && echo \\done"}}|} raw in
     let cfg = expect_ok (Backpack.parse txt) in
     assert_equal want cfg.lifecycle;
     assert_equal raw (Backpack.lifecycle_to_string cfg.lifecycle);
-    assert_equal (Some "sh -c \"echo ok # keep\" && echo \\done") cfg.grade_gate)
+    assert_equal (Some "sh -c \"echo ok # keep\" && echo \\done") cfg.execution_gate)
     [ ("alpha", Backpack.Alpha); ("beta", Backpack.Beta); ("prod", Backpack.Prod) ]
 
 let case_render_default_under_15_lines_and_parses _ =
@@ -107,11 +163,17 @@ let case_render_default_under_15_lines_and_parses _ =
       ~lifecycle:Backpack.Alpha ~lifecycle_note:"Wright Brothers shop" () in
   let nlines = List.length (String.split_on_char '\n' (String.trim txt)) in
   assert_bool ("expected <= 15 lines, got " ^ string_of_int nlines) (nlines <= 15);
+  assert_bool "default render omits planning"
+    (not (try ignore (Str.search_forward (Str.regexp_string "\"planning\"") txt 0); true with Not_found -> false));
+  assert_bool "default render omits graders"
+    (not (try ignore (Str.search_forward (Str.regexp_string "\"graders\"") txt 0); true with Not_found -> false));
   let cfg = expect_ok (Backpack.parse txt) in
   assert_equal "bp3" cfg.repo;
   assert_equal Backpack.Alpha cfg.lifecycle;
   assert_equal (Some "Wright Brothers shop") cfg.lifecycle_note;
-  assert_equal (Some "make check-full") cfg.grade_gate;
+  assert_equal Backpack.default_planning_passes cfg.planning_passes;
+  assert_equal (Some "make check-full") cfg.execution_gate;
+  assert_equal Backpack.default_execution_graders cfg.execution_graders;
   assert_equal (Some 300) cfg.warden_grade_wall_s;
   assert_equal (Some "master") cfg.release_target
 
@@ -127,7 +189,7 @@ let case_validation_refusals _ =
   expect_err "unknown key extra" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","extra":1}|});
   expect_err "unknown key warden.grade_wall" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","warden":{"grade_wall":600}}|});
   expect_err "duplicate key repo" (Backpack.parse {|{"version":1,"repo":"a","repo":"b","lifecycle":"alpha"}|});
-  expect_err "duplicate key grade.gate" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"gate":"a","gate":"b"}}|});
+  expect_err "duplicate key execution.gate" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"gate":"a","gate":"b"}}|});
   expect_err "grade_wall_s must be > 0" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","warden":{"grade_wall_s":0}}|});
   expect_err "grade_wall_s must be > 0" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","warden":{"grade_wall_s":-5}}|});
   expect_err "must be an integer" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","warden":{"grade_wall_s":"600"}}|});
@@ -135,7 +197,7 @@ let case_validation_refusals _ =
   expect_err "root must be a JSON object" (Backpack.parse "[1,2]");
   expect_err "non-empty slug" (Backpack.parse {|{"version":1,"repo":"has space","lifecycle":"alpha"}|});
   expect_err "non-empty branch" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","release":{"target":"bad branch"}}|});
-  expect_err "must be non-empty" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","grade":{"gate":"   "}}|})
+  expect_err "must be non-empty" (Backpack.parse {|{"version":1,"repo":"bp3","lifecycle":"alpha","execution":{"gate":"   "}}|})
 
 let case_applicative_multi_error_accumulation _ =
   let res =
@@ -161,7 +223,10 @@ let case_warning_and_json_shape _ =
   assert_equal (`String "bp3") (Yojson.Safe.Util.member "repo" j);
   assert_equal (`String "prod") (Yojson.Safe.Util.member "lifecycle" j);
   assert_equal (`String "live") (Yojson.Safe.Util.member "lifecycle_note" j);
-  assert_equal (`Int 300) (Yojson.Safe.Util.(j |> member "warden" |> member "grade_wall_s"))
+  assert_equal (`Int 300) (Yojson.Safe.Util.(j |> member "warden" |> member "grade_wall_s"));
+  let entry_len = Yojson.Safe.Util.(j |> member "planning" |> member "passes" |> member "entry" |> to_list |> List.length) in
+  assert_equal 3 entry_len;
+  assert_equal (`String "make check-full") (Yojson.Safe.Util.(j |> member "execution" |> member "gate"))
 
 let gen_slug =
   let open QCheck2.Gen in
@@ -192,28 +257,48 @@ let gen_role_map =
      @ (if has_craft then [ (Backpack.Craft, t2) ] else [])
      @ (if has_rc then [ (Backpack.Red_chair, t3) ] else []))
 
-let gen_grade_roles =
+let gen_execution_graders =
   let open QCheck2.Gen in
   let* use_default = bool in
-  if use_default then return Backpack.default_grade_roles
+  if use_default then return Backpack.default_execution_graders
   else
-    let* gr_micro = gen_role_map in
-    let* gr_standard = gen_role_map in
-    let* gr_high_blast_radius = gen_role_map in
-    let* gr_mechanical_delta = gen_role_map in
-    return { Backpack.gr_micro; gr_standard; gr_high_blast_radius; gr_mechanical_delta }
+    let* eg_micro = gen_role_map in
+    let* eg_standard = gen_role_map in
+    let* eg_high_blast_radius = gen_role_map in
+    let* eg_mechanical_delta = gen_role_map in
+    return { Backpack.eg_micro; eg_standard; eg_high_blast_radius; eg_mechanical_delta }
+
+let gen_planning_passes =
+  let open QCheck2.Gen in
+  let* use_default = bool in
+  if use_default then return Backpack.default_planning_passes
+  else
+    let* m1 = option gen_tier in
+    let* m2 = option gen_tier in
+    let* with_custom = bool in
+    let* custom_slug = gen_slug in
+    let entry =
+      [ { Backpack.ps_id = "codebase-spirit"; ps_model = m1; ps_prompt_file = None };
+        { Backpack.ps_id = "simplifier"; ps_model = m2; ps_prompt_file = None } ]
+      @ (if with_custom then
+           [ { Backpack.ps_id = "custom-" ^ custom_slug; ps_model = m1;
+               ps_prompt_file = Some ("docs/passes/" ^ custom_slug ^ ".md") } ]
+         else []) in
+    let exit = [ { Backpack.ps_id = "red-chair"; ps_model = m2; ps_prompt_file = None } ] in
+    return { Backpack.pp_entry = entry; pp_exit = exit }
 
 let gen_cfg =
   let open QCheck2.Gen in
   let* repo = gen_slug in
   let* lifecycle = gen_lifecycle in
   let* lifecycle_note = option gen_gate in
-  let* grade_gate = option gen_gate in
-  let* grade_roles = gen_grade_roles in
+  let* planning_passes = gen_planning_passes in
+  let* execution_gate = option gen_gate in
+  let* execution_graders = gen_execution_graders in
   let* warden_grade_wall_s = option (int_range 1 3600) in
   let* release_target = option gen_slug in
-  return { Backpack.version = 1; repo; lifecycle; lifecycle_note; grade_gate;
-           grade_roles; warden_grade_wall_s; release_target }
+  return { Backpack.version = 1; repo; lifecycle; lifecycle_note; planning_passes;
+           execution_gate; execution_graders; warden_grade_wall_s; release_target }
 
 let law_render_parse_roundtrip_and_line_cap =
   QCheck2.Test.make ~count:300 ~name:"law_render_parse_roundtrip_and_line_cap"
@@ -224,16 +309,18 @@ let law_render_parse_roundtrip_and_line_cap =
        match Backpack.parse rendered with
        | Ok parsed ->
            nlines <= 15
-           && { parsed with grade_roles = Backpack.default_grade_roles }
-              = { cfg with grade_roles = Backpack.default_grade_roles }
-           && Backpack.grade_roles_equal parsed.grade_roles cfg.grade_roles
+           && { parsed with execution_graders = Backpack.default_execution_graders }
+              = { cfg with execution_graders = Backpack.default_execution_graders }
+           && Backpack.execution_graders_equal parsed.execution_graders cfg.execution_graders
        | Error _ -> false)
 
 let () =
   run_test_tt_main
     ("backpack" >::: [
        "case_minimal_manifest" >:: case_minimal_manifest;
-       "case_grade_roles_overrides_and_refusals" >:: case_grade_roles_overrides_and_refusals;
+       "case_execution_graders_overrides_and_refusals" >:: case_execution_graders_overrides_and_refusals;
+       "case_planning_passes_and_prompt_file_validation" >:: case_planning_passes_and_prompt_file_validation;
+       "case_legacy_grade_key_migration_hint" >:: case_legacy_grade_key_migration_hint;
        "case_predictor_full_manifest" >:: case_predictor_full_manifest;
        "case_all_lifecycles_and_escapes_preserved" >:: case_all_lifecycles_and_escapes_preserved;
        "case_render_default_under_15_lines_and_parses" >:: case_render_default_under_15_lines_and_parses;

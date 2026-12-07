@@ -424,11 +424,11 @@ let prepare_grades_after_handoff ~quest ~node ~commit ~cycle ~attempt ~prev_was_
   let (lane, lane_warning) =
     if cycle >= 2 && prev_was_mechanical then ("mechanical_delta", None)
     else node_lane_at_commit ~quest ~node ~commit in
-  let grade_roles =
+  let execution_graders =
     match Backpack.load_opt (current_root ()) with
-    | Ok (Some cfg) -> cfg.Backpack.grade_roles
-    | Ok None | Error _ -> Backpack.default_grade_roles in
-  let role_pairs = Backpack.roles_for_lane ~roles:grade_roles lane in
+    | Ok (Some cfg) -> cfg.Backpack.execution_graders
+    | Ok None | Error _ -> Backpack.default_execution_graders in
+  let role_pairs = Backpack.graders_for_lane ~graders:execution_graders lane in
   let brief_i = Brief.inputs ~quest ~node ~cycle ~commit ~upto:None in
   let repo_dir = Worktree.repo_desks_dir () in
   let roles_json =

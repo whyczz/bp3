@@ -3,9 +3,22 @@
   "repo": "bp3",
   "lifecycle": "alpha",
   "lifecycle_note": "Wright Brothers phase — free renames, hard rewrites, breaking changes ride minor.",
-  "grade": {
+  "planning": {
+    "passes": {
+      "entry": [
+        { "id": "codebase-spirit", "model": "flash" },
+        { "id": "external-sota", "model": "flash" },
+        { "id": "simplifier", "model": "flash" }
+      ],
+      "exit": [
+        { "id": "red-chair", "model": "flash" },
+        { "id": "simplifier", "model": "flash" }
+      ]
+    }
+  },
+  "execution": {
     "gate": "make check-full",
-    "roles": {
+    "graders": {
       "micro": { "correctness": "flash" },
       "standard": { "correctness": "flash", "craft": "flash" },
       "high-blast-radius": { "correctness": "flash", "craft": "pro", "red-chair": "pro" },

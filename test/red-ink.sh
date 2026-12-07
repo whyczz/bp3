@@ -21,7 +21,7 @@ cat > "$work/repo/backpack.json" <<'JSON'
   "version": 1,
   "repo": "ri-test",
   "lifecycle": "alpha",
-  "grade": { "gate": "make check" },
+  "execution": { "gate": "make check" },
   "release": { "target": "master" }
 }
 JSON

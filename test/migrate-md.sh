@@ -27,7 +27,7 @@ cat > "$repo/backpack.json" <<'EOF'
   "version": 1,
   "repo": "sample",
   "lifecycle": "alpha",
-  "grade": { "gate": "make check-full" }
+  "execution": { "gate": "make check-full" }
 }
 EOF
 

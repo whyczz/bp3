@@ -66,7 +66,7 @@ subject="$(git -C "$root" show -s --format=%s "$full")"
 manifest_gate() {
   local f="$1"
   [ -f "$f" ] || return 0
-  jq -r '(.grade.gate // empty) | select(type == "string")' "$f" 2>/dev/null || true
+  jq -r '(.execution.gate // empty) | select(type == "string")' "$f" 2>/dev/null || true
 }
 
 if [ -n "${BP3_RECEIPT_GATE:-}" ]; then

@@ -50,7 +50,7 @@ init_repo() {
   cp "$root/bin/bp3" "$dir/bin/bp3"
   chmod +x "$dir/bin/bp3"
   cp "$root/plans/default.yaml" "$dir/plans/default.yaml"
-  printf '{"version":1,"repo":"%s","lifecycle":"alpha","grade":{"gate":"true"}}\n' "$name" > "$dir/backpack.json"
+  printf '{"version":1,"repo":"%s","lifecycle":"alpha","execution":{"gate":"true"}}\n' "$name" > "$dir/backpack.json"
   git -C "$dir" init -q -b master
   git -C "$dir" config user.email "e2e@bp3.local"
   git -C "$dir" config user.name "E2E Tester"

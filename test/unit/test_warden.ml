@@ -45,11 +45,11 @@ let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
     qe_red_ink_human_turns = red_ink_human_turns }
 
 let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
-    ?(grade_wall_s = 300.) ?(grade_roles = Backpack.default_grade_roles)
+    ?(grade_wall_s = 300.) ?(execution_graders = Backpack.default_execution_graders)
     ?(human_turns_count = 0) ?(feedback_records = []) quests =
   { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = quests;
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
-    ev_grade_roles = grade_roles;
+    ev_execution_graders = execution_graders;
     ev_human_turns_count = human_turns_count;
     ev_feedback_records = feedback_records }
 

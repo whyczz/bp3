@@ -613,11 +613,11 @@ sdesk=$(BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk prepare --quest stac
   [ "$(git rev-parse quest/stack-demo)" = "$SB" ] || fail "quest branch tip"
 )
 
-# --- manifest.2: bp3 q r warns W_NO_REPO_CONFIG when backpack.json absent, clears when present; brief shows grade.gate ---
+# --- manifest.2: bp3 q r warns W_NO_REPO_CONFIG when backpack.json absent, clears when present; brief shows execution.gate ---
 out=$(q r) || fail "q r all failed"
 echo "$out" | jq -e '.ok == true and any(.warnings[]; (type == "object") and .code == "W_NO_REPO_CONFIG")' >/dev/null || fail "q r missing W_NO_REPO_CONFIG: $out"
 [ -z "$(git status --porcelain)" ] || fail "q r mutated working tree"
-printf '{"version":1,"repo":"g-fx","lifecycle":"alpha","grade":{"gate":"echo g-manifest-gate"}}\n' > backpack.json
+printf '{"version":1,"repo":"g-fx","lifecycle":"alpha","execution":{"gate":"echo g-manifest-gate"}}\n' > backpack.json
 git add backpack.json && git commit -qm "chore: add backpack.json"
 out=$(q r) || fail "q r with backpack failed"
 echo "$out" | jq -e '.ok == true and all((.warnings // [])[]; (type != "object") or (.code != "W_NO_REPO_CONFIG"))' >/dev/null || fail "q r still warned with backpack.json: $out"

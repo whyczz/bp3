@@ -89,7 +89,7 @@ type evidence = {
   ev_quests : quest_evidence list;
   ev_has_repo_config : bool;
   ev_grade_wall_s : float;
-  ev_grade_roles : Backpack.grade_roles;
+  ev_execution_graders : Backpack.execution_graders;
   ev_human_turns_count : int;
   ev_feedback_records : feedback_record list;
 }
@@ -361,17 +361,11 @@ let plug_vacuous_test_bounce ev =
       or sum(grade.tokens_out) > 25k * n_roles && > n_roles * sum(author.tokens_out)
       when both > 0 (where n_roles is the configured parallel specialist role count
       for the node's lane, defaulting to 1 when quest.json spec is absent). *)
-let roles_for_lane (roles : Backpack.grade_roles) = function
-  | "micro" -> roles.gr_micro
-  | "high-blast-radius" -> roles.gr_high_blast_radius
-  | "mechanical_delta" -> roles.gr_mechanical_delta
-  | _ -> roles.gr_standard
-
-let node_role_count ~roles (qe : quest_evidence) node =
+let node_role_count ~graders (qe : quest_evidence) node =
   match Option.bind qe.qe_quest_spec (fun spec -> Quest_spec.find_node spec node) with
   | None -> 1
   | Some ns ->
-      max 1 (List.length (roles_for_lane roles ns.Quest_spec.lane))
+      max 1 (List.length (Backpack.graders_for_lane ~graders ns.Quest_spec.lane))
 
 let plug_grade_inversion ev =
   List.concat_map (fun qe ->
@@ -380,7 +374,7 @@ let plug_grade_inversion ev =
           let (at, a_kind) = pick_node_time_sum ~prefix:"author" ~require_positive_active:true ne.ne_samples in
           let go = Metrics.sum_metric ne.ne_samples "grade.tokens_out" in
           let ao = Metrics.sum_metric ne.ne_samples "author.tokens_out" in
-          let n_roles = node_role_count ~roles:ev.ev_grade_roles qe ne.ne_node in
+          let n_roles = node_role_count ~graders:ev.ev_execution_graders qe ne.ne_node in
           let role_mult = float_of_int n_roles in
           let time_inv = gt > 180. && at > 0. && gt > 1.5 *. at in
           let tok_inv =

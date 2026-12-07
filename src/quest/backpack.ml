@@ -1,6 +1,6 @@
 (* backpack — pure OCaml parser, validator, and serializer for committed
-   per-repo backpack.json manifests (lifecycle-and-concepts manifest.1 + core.1).
-   Uses Yojson.Safe (already in context.json#chapters.rules; zero custom TOML parser). *)
+   per-repo backpack.json manifests (planning.passes + execution.{gate,graders}).
+   Uses Yojson.Safe (already in context.json#chapters.rules; zero external libs). *)
 
 type lifecycle = Alpha | Beta | Prod
 
@@ -54,33 +54,61 @@ let model_tier_to_string = function
 
 type role_map = (grade_role * model_tier) list
 
-type grade_roles = {
-  gr_micro : role_map;
-  gr_standard : role_map;
-  gr_high_blast_radius : role_map;
-  gr_mechanical_delta : role_map;
+type execution_graders = {
+  eg_micro : role_map;
+  eg_standard : role_map;
+  eg_high_blast_radius : role_map;
+  eg_mechanical_delta : role_map;
 }
 
-let default_grade_roles = {
-  gr_micro = [ (Correctness, Flash) ];
-  gr_standard = [ (Correctness, Flash); (Craft, Flash) ];
-  gr_high_blast_radius = [ (Correctness, Flash); (Craft, Pro); (Red_chair, Pro) ];
-  gr_mechanical_delta = [ (Correctness, Flash) ];
+let default_execution_graders = {
+  eg_micro = [ (Correctness, Flash) ];
+  eg_standard = [ (Correctness, Flash); (Craft, Flash) ];
+  eg_high_blast_radius = [ (Correctness, Flash); (Craft, Pro); (Red_chair, Pro) ];
+  eg_mechanical_delta = [ (Correctness, Flash) ];
 }
 
-let roles_for_lane ~roles = function
-  | "micro" -> roles.gr_micro
-  | "high-blast-radius" -> roles.gr_high_blast_radius
-  | "mechanical_delta" -> roles.gr_mechanical_delta
-  | _ -> roles.gr_standard
+let graders_for_lane ~graders = function
+  | "micro" -> graders.eg_micro
+  | "high-blast-radius" -> graders.eg_high_blast_radius
+  | "mechanical_delta" -> graders.eg_mechanical_delta
+  | _ -> graders.eg_standard
+
+(* Single owner of built-in planning pass IDs (shared with Pass). *)
+let builtin_pass_ids =
+  [ "codebase-spirit"; "external-sota"; "simplifier"; "red-chair" ]
+
+type pass_spec = {
+  ps_id : string;
+  ps_model : model_tier option;
+  ps_prompt_file : string option;
+}
+
+type planning_passes = {
+  pp_entry : pass_spec list;
+  pp_exit : pass_spec list;
+}
+
+let default_planning_passes = {
+  pp_entry = [
+    { ps_id = "codebase-spirit"; ps_model = Some Flash; ps_prompt_file = None };
+    { ps_id = "external-sota"; ps_model = Some Flash; ps_prompt_file = None };
+    { ps_id = "simplifier"; ps_model = Some Flash; ps_prompt_file = None };
+  ];
+  pp_exit = [
+    { ps_id = "red-chair"; ps_model = Some Flash; ps_prompt_file = None };
+    { ps_id = "simplifier"; ps_model = Some Flash; ps_prompt_file = None };
+  ];
+}
 
 type t = {
   version : int;
   repo : string;
   lifecycle : lifecycle;
   lifecycle_note : string option;
-  grade_gate : string option;
-  grade_roles : grade_roles;
+  planning_passes : planning_passes;
+  execution_gate : string option;
+  execution_graders : execution_graders;
   warden_grade_wall_s : int option;
   release_target : string option;
 }
@@ -93,6 +121,90 @@ let has_whitespace s =
       | ' ' | '\t' | '\n' | '\r' -> true
       | _ -> go (i + 1) in
   go 0
+
+let is_valid_pass_id s =
+  let n = String.length s in
+  if n = 0 then false
+  else
+    let is_alnum c = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') in
+    let is_body c = is_alnum c || c = '-' || c = '_' in
+    is_alnum s.[0] && String.for_all is_body s
+
+let is_safe_rel_path s =
+  let t = String.trim s in
+  t <> ""
+  && t.[0] <> '/'
+  && not (String.contains t '\\')
+  && not (String.contains t '\x00')
+  && not (List.exists (fun seg -> seg = "..") (String.split_on_char '/' t))
+
+let decode_pass_spec ~scope : pass_spec Json_decode.t =
+  let open Json_decode in
+  let decode_id j =
+    match assoc_opt "id" j with
+    | None -> Error [ scope ^ ".id is required" ]
+    | Some (`String s) ->
+        if is_valid_pass_id s then Ok s
+        else Error [ Printf.sprintf "%s.id must be a lowercase slug ([a-z0-9][a-z0-9_-]*), got %S" scope s ]
+    | Some _ -> Error [ scope ^ ".id must be a string" ] in
+  let decode_model =
+    opt_field "model" (function
+      | `String tv ->
+          (match model_tier_of_string tv with
+           | Some m -> Ok m
+           | None ->
+               Error
+                 [ Printf.sprintf "invalid model tier %S at %s.model (expected %s)"
+                     tv scope (String.concat "|" valid_model_tiers) ])
+      | _ ->
+          Error
+            [ Printf.sprintf "%s.model must be a string (%s)"
+                scope (String.concat "|" valid_model_tiers) ]) in
+  let decode_prompt_file =
+    opt_field "prompt_file" (function
+      | `String s ->
+          let t = String.trim s in
+          if is_safe_rel_path t then Ok t
+          else
+            Error
+              [ Printf.sprintf "%s.prompt_file must be a safe repo-relative path (no leading '/', no '..'), got %S"
+                  scope s ]
+      | _ -> Error [ scope ^ ".prompt_file must be a string" ]) in
+  let base =
+    strict_object ~scope ~allowed:[ "id"; "model"; "prompt_file" ]
+      (let+ ps_id = decode_id
+       and+ ps_model = decode_model
+       and+ ps_prompt_file = decode_prompt_file in
+       { ps_id; ps_model; ps_prompt_file }) in
+  with_check
+    (fun ps -> List.mem ps.ps_id builtin_pass_ids || ps.ps_prompt_file <> None)
+    (fun ps ->
+       Printf.sprintf "%s: custom pass %S requires prompt_file (built-ins: %s)"
+         scope ps.ps_id (String.concat ", " builtin_pass_ids))
+    base
+
+let decode_pass_list ~stage : pass_spec list Json_decode.t =
+  let open Json_decode in
+  let field = "planning.passes." ^ stage in
+  fun j ->
+    match non_empty_list ~field
+            (fun idx -> decode_pass_spec ~scope:(Printf.sprintf "%s[%d]" field idx)) j with
+    | Error _ as e -> e
+    | Ok xs -> check_unique ~kind:("pass id in " ^ field) (fun p -> p.ps_id) xs
+
+let decode_planning_passes : planning_passes Json_decode.t =
+  let open Json_decode in
+  strict_object ~scope:"planning.passes" ~allowed:[ "entry"; "exit" ]
+    (let+ pp_entry =
+       opt_field_default "entry" default_planning_passes.pp_entry (decode_pass_list ~stage:"entry")
+     and+ pp_exit =
+       opt_field_default "exit" default_planning_passes.pp_exit (decode_pass_list ~stage:"exit") in
+     { pp_entry; pp_exit })
+
+let decode_planning : planning_passes Json_decode.t =
+  let open Json_decode in
+  strict_object ~scope:"planning" ~allowed:[ "passes" ]
+    (opt_field_default "passes" default_planning_passes decode_planning_passes)
 
 let decode_role_entry ~scope (rk, v) =
   let role_res =
@@ -121,7 +233,7 @@ let decode_role_entry ~scope (rk, v) =
 
 let decode_role_map ~lane : role_map Json_decode.t =
   let open Json_decode in
-  let scope = "grade.roles." ^ lane in
+  let scope = "execution.graders." ^ lane in
   let decode_entries = function
     | `Assoc [] -> Error [ scope ^ " must be a non-empty object" ]
     | `Assoc fs ->
@@ -137,32 +249,32 @@ let decode_role_map ~lane : role_map Json_decode.t =
      and+ entries = decode_entries in
      entries)
 
-let decode_grade_roles : grade_roles Json_decode.t =
+let decode_execution_graders : execution_graders Json_decode.t =
   let open Json_decode in
-  strict_object ~scope:"grade.roles"
+  strict_object ~scope:"execution.graders"
     ~allowed:[ "micro"; "standard"; "high-blast-radius"; "mechanical_delta" ]
-    (let+ gr_micro =
-       opt_field_default "micro" default_grade_roles.gr_micro (decode_role_map ~lane:"micro")
-     and+ gr_standard =
-       opt_field_default "standard" default_grade_roles.gr_standard (decode_role_map ~lane:"standard")
-     and+ gr_high_blast_radius =
-       opt_field_default "high-blast-radius" default_grade_roles.gr_high_blast_radius
+    (let+ eg_micro =
+       opt_field_default "micro" default_execution_graders.eg_micro (decode_role_map ~lane:"micro")
+     and+ eg_standard =
+       opt_field_default "standard" default_execution_graders.eg_standard (decode_role_map ~lane:"standard")
+     and+ eg_high_blast_radius =
+       opt_field_default "high-blast-radius" default_execution_graders.eg_high_blast_radius
          (decode_role_map ~lane:"high-blast-radius")
-     and+ gr_mechanical_delta =
-       opt_field_default "mechanical_delta" default_grade_roles.gr_mechanical_delta
+     and+ eg_mechanical_delta =
+       opt_field_default "mechanical_delta" default_execution_graders.eg_mechanical_delta
          (decode_role_map ~lane:"mechanical_delta") in
-     { gr_micro; gr_standard; gr_high_blast_radius; gr_mechanical_delta })
+     { eg_micro; eg_standard; eg_high_blast_radius; eg_mechanical_delta })
 
-let decode_grade : (string option * grade_roles) Json_decode.t =
+let decode_execution : (string option * execution_graders) Json_decode.t =
   let open Json_decode in
-  strict_object ~scope:"grade" ~allowed:[ "gate"; "roles" ]
+  strict_object ~scope:"execution" ~allowed:[ "gate"; "graders" ]
     (let+ gate =
        opt_field "gate" (function
          | `String s ->
-             if String.trim s = "" then Error [ "grade.gate must be non-empty" ] else Ok s
-         | _ -> Error [ "grade.gate must be a string" ])
-     and+ roles = opt_field_default "roles" default_grade_roles decode_grade_roles in
-     (gate, roles))
+             if String.trim s = "" then Error [ "execution.gate must be non-empty" ] else Ok s
+         | _ -> Error [ "execution.gate must be a string" ])
+     and+ graders = opt_field_default "graders" default_execution_graders decode_execution_graders in
+     (gate, graders))
 
 let decode_warden : int option Json_decode.t =
   let open Json_decode in
@@ -181,6 +293,17 @@ let decode_release : string option Json_decode.t =
              Error [ "release.target must be a non-empty branch name" ]
            else Ok s
        | _ -> Error [ "release.target must be a string" ]))
+
+let check_root_keys ~allowed = function
+  | `Assoc fs ->
+      let errs =
+        List.filter_map (fun (k, _) ->
+          if List.mem k allowed then None
+          else if k = "grade" then
+            Some "unknown key 'grade'; renamed to 'execution' ({gate, graders})"
+          else Some ("unknown key " ^ k)) fs in
+      if errs = [] then Ok () else Error errs
+  | _ -> Error [ "backpack.json root must be a JSON object" ]
 
 let decode_manifest : t Json_decode.t =
   let open Json_decode in
@@ -215,17 +338,20 @@ let decode_manifest : t Json_decode.t =
   | `Assoc _ as root ->
       (let+ () = check_no_dup_keys ~scope:""
        and+ () =
-         check_allowed_keys ~scope:""
-           ~allowed:[ "version"; "repo"; "lifecycle"; "lifecycle_note"; "grade"; "warden"; "release" ]
+         check_root_keys
+           ~allowed:[ "version"; "repo"; "lifecycle"; "lifecycle_note";
+                      "planning"; "execution"; "warden"; "release" ]
        and+ version = decode_version
        and+ repo = decode_repo
        and+ lifecycle = decode_lifecycle
        and+ lifecycle_note = decode_lifecycle_note
-       and+ (grade_gate, grade_roles) = opt_field_default "grade" (None, default_grade_roles) decode_grade
+       and+ planning_passes = opt_field_default "planning" default_planning_passes decode_planning
+       and+ (execution_gate, execution_graders) =
+         opt_field_default "execution" (None, default_execution_graders) decode_execution
        and+ warden_grade_wall_s = opt_field_default "warden" None decode_warden
        and+ release_target = opt_field_default "release" None decode_release in
-       { version; repo; lifecycle; lifecycle_note; grade_gate; grade_roles;
-         warden_grade_wall_s; release_target }) root
+       { version; repo; lifecycle; lifecycle_note; planning_passes;
+         execution_gate; execution_graders; warden_grade_wall_s; release_target }) root
   | _ -> Error [ "backpack.json root must be a JSON object" ]
 
 let parse_json j =
@@ -236,15 +362,31 @@ let parse text =
 
 let json_str s = Yojson.Safe.to_string (`String s)
 
+let pass_spec_to_json (p : pass_spec) =
+  `Assoc (
+    [ ("id", `String p.ps_id) ]
+    @ (match p.ps_model with Some m -> [ ("model", `String (model_tier_to_string m)) ] | None -> [])
+    @ (match p.ps_prompt_file with Some f -> [ ("prompt_file", `String f) ] | None -> [])
+  )
+
+let planning_passes_to_json (pp : planning_passes) =
+  `Assoc [
+    ("entry", `List (List.map pass_spec_to_json pp.pp_entry));
+    ("exit", `List (List.map pass_spec_to_json pp.pp_exit));
+  ]
+
+let planning_passes_equal a b =
+  a.pp_entry = b.pp_entry && a.pp_exit = b.pp_exit
+
 let role_map_to_json (rm : role_map) =
   `Assoc (List.map (fun (r, t) -> (grade_role_to_string r, `String (model_tier_to_string t))) rm)
 
-let grade_roles_to_json (gr : grade_roles) =
+let execution_graders_to_json (eg : execution_graders) =
   `Assoc [
-    ("micro", role_map_to_json gr.gr_micro);
-    ("standard", role_map_to_json gr.gr_standard);
-    ("high-blast-radius", role_map_to_json gr.gr_high_blast_radius);
-    ("mechanical_delta", role_map_to_json gr.gr_mechanical_delta);
+    ("micro", role_map_to_json eg.eg_micro);
+    ("standard", role_map_to_json eg.eg_standard);
+    ("high-blast-radius", role_map_to_json eg.eg_high_blast_radius);
+    ("mechanical_delta", role_map_to_json eg.eg_mechanical_delta);
   ]
 
 let role_order = function
@@ -255,24 +397,30 @@ let role_order = function
 let normalize_role_map (rm : role_map) =
   List.sort (fun (a, _) (b, _) -> compare (role_order a) (role_order b)) rm
 
-let grade_roles_equal a b =
-  normalize_role_map a.gr_micro = normalize_role_map b.gr_micro
-  && normalize_role_map a.gr_standard = normalize_role_map b.gr_standard
-  && normalize_role_map a.gr_high_blast_radius = normalize_role_map b.gr_high_blast_radius
-  && normalize_role_map a.gr_mechanical_delta = normalize_role_map b.gr_mechanical_delta
+let execution_graders_equal a b =
+  normalize_role_map a.eg_micro = normalize_role_map b.eg_micro
+  && normalize_role_map a.eg_standard = normalize_role_map b.eg_standard
+  && normalize_role_map a.eg_high_blast_radius = normalize_role_map b.eg_high_blast_radius
+  && normalize_role_map a.eg_mechanical_delta = normalize_role_map b.eg_mechanical_delta
 
 let render t =
-  let custom_roles = not (grade_roles_equal t.grade_roles default_grade_roles) in
-  let grade_line =
-    match t.grade_gate, custom_roles with
+  let custom_planning = not (planning_passes_equal t.planning_passes default_planning_passes) in
+  let planning_line =
+    if custom_planning then
+      Some (Printf.sprintf "  \"planning\": { \"passes\": %s }"
+              (Yojson.Safe.to_string (planning_passes_to_json t.planning_passes)))
+    else None in
+  let custom_graders = not (execution_graders_equal t.execution_graders default_execution_graders) in
+  let execution_line =
+    match t.execution_gate, custom_graders with
     | Some g, false ->
-        Some (Printf.sprintf "  \"grade\": { \"gate\": %s }" (json_str g))
+        Some (Printf.sprintf "  \"execution\": { \"gate\": %s }" (json_str g))
     | Some g, true ->
-        Some (Printf.sprintf "  \"grade\": { \"gate\": %s, \"roles\": %s }"
-                (json_str g) (Yojson.Safe.to_string (grade_roles_to_json t.grade_roles)))
+        Some (Printf.sprintf "  \"execution\": { \"gate\": %s, \"graders\": %s }"
+                (json_str g) (Yojson.Safe.to_string (execution_graders_to_json t.execution_graders)))
     | None, true ->
-        Some (Printf.sprintf "  \"grade\": { \"roles\": %s }"
-                (Yojson.Safe.to_string (grade_roles_to_json t.grade_roles)))
+        Some (Printf.sprintf "  \"execution\": { \"graders\": %s }"
+                (Yojson.Safe.to_string (execution_graders_to_json t.execution_graders)))
     | None, false -> None in
   let lines =
     [
@@ -280,7 +428,8 @@ let render t =
       Some (Printf.sprintf "  \"repo\": %s" (json_str t.repo));
       Some (Printf.sprintf "  \"lifecycle\": %s" (json_str (lifecycle_to_string t.lifecycle)));
       Option.map (fun note -> Printf.sprintf "  \"lifecycle_note\": %s" (json_str note)) t.lifecycle_note;
-      grade_line;
+      planning_line;
+      execution_line;
       Option.map (fun n -> Printf.sprintf "  \"warden\": { \"grade_wall_s\": %d }" n) t.warden_grade_wall_s;
       Option.map (fun tgt -> Printf.sprintf "  \"release\": { \"target\": %s }" (json_str tgt)) t.release_target;
     ]
@@ -293,8 +442,9 @@ let default_config ~repo ~target ~lifecycle ?lifecycle_note () =
     repo;
     lifecycle;
     lifecycle_note;
-    grade_gate = Some "make check-full";
-    grade_roles = default_grade_roles;
+    planning_passes = default_planning_passes;
+    execution_gate = Some "make check-full";
+    execution_graders = default_execution_graders;
     warden_grade_wall_s = Some 300;
     release_target = Some target;
   }
@@ -311,7 +461,8 @@ let to_json t =
     ("repo", `String t.repo);
     ("lifecycle", `String (lifecycle_to_string t.lifecycle));
     ("lifecycle_note", opt_str t.lifecycle_note);
-    ("grade", `Assoc [ ("gate", opt_str t.grade_gate); ("roles", grade_roles_to_json t.grade_roles) ]);
+    ("planning", `Assoc [ ("passes", planning_passes_to_json t.planning_passes) ]);
+    ("execution", `Assoc [ ("gate", opt_str t.execution_gate); ("graders", execution_graders_to_json t.execution_graders) ]);
     ("warden", `Assoc [ ("grade_wall_s", opt_int t.warden_grade_wall_s) ]);
     ("release", `Assoc [ ("target", opt_str t.release_target) ]);
   ]

@@ -75,8 +75,8 @@ expect "failing gate rc" 1 "$rc"
 echo "$out" | grep -q "^check-full: rc=1 boom$" || { echo "FAIL: gate fail line: $out" >&2; exit 1; }
 n=$((n + 1))
 
-# Case E (manifest.1): grade.gate in backpack.json used when BP3_RECEIPT_GATE unset; env overrides manifest
-printf '{"version":1,"repo":"fx","lifecycle":"alpha","grade":{"gate":"echo backpack-gate"}}\n' > "$fx/backpack.json"
+# Case E (manifest.1): execution.gate in backpack.json used when BP3_RECEIPT_GATE unset; env overrides manifest
+printf '{"version":1,"repo":"fx","lifecycle":"alpha","execution":{"gate":"echo backpack-gate"}}\n' > "$fx/backpack.json"
 printf 'v4\n' > "$fx/app.txt"
 printf '#!/usr/bin/env bash\nset -e\ngrep -q v4 app.txt\n' > "$fx/test/app.sh"
 chmod +x "$fx/test/app.sh"
