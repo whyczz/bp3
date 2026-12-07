@@ -8,8 +8,8 @@ description: "Walk an existing Quest Book or Map Book slice by slice through det
 ```text
 artifact (quest.json or map.json + framed proposed quests)
   |
-  +-> ENTRY PASS (3 parallel cold subagents): [codebase-spirit] || [external-sota] || [hickey-simplifier]
-  |       (skip redundant preflight if preflight_research is already populated; run Opening Red Chair || Simplifier if simplifier.* absent)
+  +-> ENTRY PASS (`bp3 pass render red-ink --stage entry --quest <q>|--map <m>`): [codebase-spirit] || [external-sota] || [simplifier]
+  |       (auto-skips populated preflight_research / simplifier.* unless --force; fan out non-skipped prompt_stubs verbatim)
   v
   bp3 red-ink start (--quest <q> | --map <m> [--map-only])  --> .red-ink.json working copies (originals untouched)
   |
@@ -17,16 +17,17 @@ artifact (quest.json or map.json + framed proposed quests)
   |     per slice: Observe -> [Orient (+ Simplicity/Density) -> Decide -> Act -> IIUC -> bp3 red-ink tick]*
   |     settled: Slice TL;DR (before -> after) -> [wait: owner LGTM] -> bp3 red-ink advance --owner-quote "<verbatim>"
   v
-  EXIT PASS (2 parallel cold subagents): [cold-red-chair] || [cold-hickey-simplifier]
+  EXIT PASS (`bp3 pass render red-ink --stage exit --quest <q>|--map <m>`): [red-chair] || [simplifier] (+ custom)
   |     settle critical/major findings (reopen slice or append concern node) -> bp3 red-ink finish <target>
   v
   POST PASS (Auto-Warden HCI Audit): bp3 warden <target> + bp3 warden human-log --phase red-ink
 ```
 
 ```python
-def red_ink(target, map_only=False):
-    run_entry_pass_if_missing(target)  # 3 parallel: codebase-spirit || external-sota || hickey-simplifier
-    run(f"bp3 red-ink start {target}") # creates quest.red-ink.json (or map.red-ink.json + proposed quest copies)
+def red_ink(target_flag, target, map_only=False):
+    ep = run(f"bp3 pass render red-ink --stage entry {target_flag}")   # auto-skips populated preflight/simplifier
+    parallel([invoke_subagent(p.model, p.prompt_stub) for p in ep.passes if not p.skipped])
+    run(f"bp3 red-ink start {target_flag}") # creates quest.red-ink.json (or map.red-ink.json + proposed quest copies)
     preflight = run("bp3 q check <quest>")  # or bp3 map check <m>; NEVER skips any chapter
     for slice in slices:                    # quest: shape..plan; map: shape..plan, plan:<q1>..plan:<qk>
         if slice == "data":
@@ -43,7 +44,8 @@ def red_ink(target, map_only=False):
         emit_slice_tldr_before_after(slice)
         quote = wait_for_owner_lgtm()              # CLI refuses empty --owner-quote (E_ILLEGAL_EDGE)
         run(f"bp3 red-ink advance {target} --owner-quote {quote!r}")
-    exit_findings = parallel(cold_red_chair(copy), cold_hickey_simplifier(copy))
+    ex = run(f"bp3 pass render red-ink --stage exit {target_flag}")
+    exit_findings = parallel([invoke_subagent(p.model, p.prompt_stub) for p in ex.passes if not p.skipped])
     resolve_or_reopen(exit_findings)               # records in chapters.red_chair.findings[]
     run(f"bp3 red-ink finish {target}")            # validates + atomically adopts (--cancel discards)
     run_auto_warden_hci_audit(target)              # bp3 warden + human-log --phase red-ink
@@ -66,9 +68,9 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 
 | Stage | Middleware passes | Contract & skip rule |
 |---|---|---|
-| **Entry Pass** | 3 parallel cold subagents: `[codebase-spirit]` \|\| `[external-sota]` \|\| `[hickey-simplifier]` | Skip redundant repo/SOTA preflight when `chapters.shape.preflight_research` is already populated; run Opening Red Chair \|\| Hickey Simplifier when `simplifier.*` cuts are absent. Also search `docs/icebox/*.json` for related frozen sketches ("where we want to get to", never settled design). |
+| **Entry Pass** | `bp3 pass render red-ink --stage entry (--quest <q> \| --map <m>)` (`backpack.json#planning.passes.entry`) | Deterministically auto-skips `codebase-spirit`/`external-sota` when `preflight_research` is populated and `simplifier` when `simplifier.*` is recorded (pass `--force` to override). Fan out non-skipped 3-line `prompt_stub`s verbatim in parallel; also search `docs/icebox/*.json` for related frozen sketches. |
 | **Core Work** | Deterministic `bp3 red-ink` SQLite v4 FSM + 10-slice Socratic interview (+ `plan:<quest>` sub-slices in Map Mode) | Every slice runs `Observe -> Orient (+ 1-question Simplicity & Density check) -> Decide -> Act -> IIUC -> bp3 red-ink tick`, then pauses for verbatim owner LGTM before `bp3 red-ink advance --owner-quote`. |
-| **Exit Pass** | 2 parallel cold subagents: `[cold-red-chair]` \|\| `[cold-hickey-simplifier]` | Run cold on the settled `.red-ink.json` working copy BEFORE `bp3 red-ink finish`. Record cuts in `chapters.red_chair.findings[]` (`simplifier.*` / `craft.simple-made-easy-density`, zero new chapters). |
+| **Exit Pass** | `bp3 pass render red-ink --stage exit (--quest <q> \| --map <m>)` (`backpack.json#planning.passes.exit`) | Reads `.red-ink.json` working copies automatically; fan out returned 3-line `prompt_stub`s verbatim in parallel BEFORE `bp3 red-ink finish`. Record cuts in `chapters.red_chair.findings[]` (`simplifier.*` / `craft.simple-made-easy-density`, zero new chapters). |
 | **Post Pass** | `[auto-warden-hci]` (`bp3 warden <target>` + `bp3 warden human-log --phase red-ink` / `--session latest`) | Surface concrete ranked HCI improvements back into `/quest`, `/map`, `/red-ink`, `context.json`, and `bp3` CLI (file `bp3 ticket add --to bp3` from host repos). |
 
 ## Deterministic `bp3 red-ink` CLI & Map Mode
@@ -90,7 +92,7 @@ Never hold slice cursors, turn counts, or LGTM gates in LLM willpower — drive 
 ## The walk
 
 Ground Round 1 `Observe` in:
-1. `bp3 config` (`lifecycle`, `lifecycle_note`, `repo_config.grade.roles`, and Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), resolving effective lifecycle (`quest > map > repo`, zero implicit defaults): **`alpha`** encourages free renames/hard rewrites (`blast_radius` skipped; breaking changes ride `minor` under `W_PRE_PROD_MAJOR_CLAMPED`), **`beta`** requires `blast_radius.surfaces` + `backwards_compat`, **`prod`** adds `rollback`.
+1. `bp3 config` (`lifecycle`, `lifecycle_note`, `repo_config.planning.passes`, `repo_config.execution.graders`, and Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), resolving effective lifecycle (`quest > map > repo`, zero implicit defaults): **`alpha`** encourages free renames/hard rewrites (`blast_radius` skipped; breaking changes ride `minor` under `W_PRE_PROD_MAJOR_CLAMPED`), **`beta`** requires `blast_radius.surfaces` + `backwards_compat`, **`prod`** adds `rollback`.
 2. `bp3 q check <quest>` (or `bp3 map check <m>`): seeds Layer 1 findings across `chapters: { nodes, shape, scope, contract, design, decisions, red_chair }` (preflight research, node `tldr`/vague names, stale `>90d` claims, avoided aliases, unresolved `red_chair` findings).
    - **Mandatory per-chapter invariant:** NEVER skip a chapter even when `bp3 q check <quest>` exits `0`. Always sanity-check and red-chair EVERY chapter no matter what.
    - **Round 1 stale-constraint challenge (`craft.challenge-stale-constraints`):** actively challenge prior assumptions, icebox sketches, and alpha constraints against current repo truth and SOTA before accepting the baseline.
@@ -138,7 +140,7 @@ Start Slice 1 (`Shape (10k-ft)`) with: (1) **greentext TL;DR opener** (why, pain
 ## Exit Pass, Nodes, & Exit Pack
 
 When `plan` (and all `plan:<q>` slices in Map Mode) settle:
-1. Run the **Exit Pass** (2 parallel cold subagents: **Cold Red Chair** \|\| **Cold Hickey Simplifier & Density**) over the settled `.red-ink.json`. Closing Red Chair always runs `quest` step 7's two fixed passes: the **constraints pass** against `context.json#chapters.rules` (additions need owner's words) and the **common-sense pass** against `context.json#chapters.claims`. Record all findings/cuts in `chapters.red_chair.findings[]` (`simplifier.*` / `craft.simple-made-easy-density`) and decisions in `chapters.decisions[]`.
+1. Run the **Exit Pass** via `bp3 pass render red-ink --stage exit (--quest <q> | --map <m>)` and fan out returned `prompt_stub`s verbatim in parallel (`red-chair` \|\| `simplifier` + any custom passes) over the settled `.red-ink.json`. Closing Red Chair always runs `quest` step 7's two fixed passes: the **constraints pass** against `context.json#chapters.rules` (additions need owner's words) and the **common-sense pass** against `context.json#chapters.claims`. Record all findings/cuts in `chapters.red_chair.findings[]` (`simplifier.*` / `craft.simple-made-easy-density`) and decisions in `chapters.decisions[]`.
 2. Every **critical or major** finding must either reopen the attacked slice (`bp3 red-ink back`) or append a **concern node** (minors go to Deliberately open).
 3. Run `bp3 red-ink finish <target>` (validates via `bp3 q check` / `bp3 map check` and adopts working copies atomically). Settled quests emit `docs/quests/<quest>/quest.json` (`version: 1`) by default so `/induct` initializes atomically via `bp3 q c [<quest>] --file <path>`.
 4. Run the **Post Pass** Auto-Warden HCI Audit (`bp3 warden <target>` + `bp3 warden human-log --phase red-ink`) and present the Exit Pack:

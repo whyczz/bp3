@@ -8,11 +8,11 @@ description: "Turn a known intent into an auto-red-inked bp3 Quest Book at docs/
 ```text
 known intent
   |
-  +-> ENTRY PASS (3 parallel cold subagents): [codebase-spirit] || [external-sota] || [hickey-simplifier]
+  +-> ENTRY PASS (`bp3 pass render quest --stage entry --intent "..."`): [codebase-spirit] || [external-sota] || [simplifier] (+ custom)
   v
   CORE WORK: draft auto-red-inked quest.json across all 10 /red-ink dims + concrete node names & 1-line tldrs
   |
-  +-> EXIT PASS (2 parallel cold subagents): [cold-red-chair] || [cold-hickey-simplifier]
+  +-> EXIT PASS (`bp3 pass render quest --stage exit --quest <quest>`): [red-chair] || [simplifier] (+ custom)
   v
   bp3 q check <quest> (exit 0) -> [POST PASS: auto-warden-hci if multi-turn] -> owner approves -> /induct
 ```
@@ -21,9 +21,11 @@ known intent
 def quest(intent):
     assert known(intent)                      # fuzzy goal -> ask()
     play_back_iiuc(intent)                    # when two reads exist
-    pf = parallel(codebase_spirit(repo), external_sota(intent), hickey_simplifier(intent))  # Entry Pass
+    pf_passes = run("bp3 pass render quest --stage entry --intent ...")
+    pf = parallel([invoke_subagent(p.model, p.prompt_stub) for p in pf_passes.passes if not p.skipped])
     draft = write_quest_book_10_red_ink_dims(intent, pf)  # preflight_research, demo, layout, names, concepts, node tldrs
-    findings = parallel(cold_red_chair(draft), cold_hickey_simplifier(draft))               # Exit Pass
+    ex_passes = run("bp3 pass render quest --stage exit --quest <quest>")
+    findings = parallel([invoke_subagent(p.model, p.prompt_stub) for p in ex_passes.passes if not p.skipped])
     apply_cuts_and_record(draft, findings)    # chapters.red_chair.findings[] (simplifier.* + constraints/common-sense)
     assert run("bp3 q check <quest>").ok      # deterministic Chapter pipeline gate
     run_auto_warden_hci_if_multi_turn(draft)  # bp3 warden + human-log
@@ -49,9 +51,9 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 
 | Stage | Middleware passes | Output / gate |
 |---|---|---|
-| **Entry Pass** | 3 parallel cold subagents: `[codebase-spirit]` \|\| `[external-sota]` \|\| `[hickey-simplifier]` | Populates `chapters.shape.preflight_research` (`mode: "full"`, or `mode: "waived"` strictly for `<= 2` micro/direct nodes or `from_map`) and challenges stale constraints (`craft.challenge-stale-constraints`). |
+| **Entry Pass** | `bp3 pass render quest --stage entry --intent "<intent>"` (configured in `backpack.json#planning.passes.entry`; default `[codebase-spirit]` \|\| `[external-sota]` \|\| `[simplifier]`; fan out returned 3-line `prompt_stub`s verbatim in parallel) | Populates `chapters.shape.preflight_research` (`mode: "full"`, or `mode: "waived"` strictly for `<= 2` micro/direct nodes or `from_map`) and challenges stale constraints (`craft.challenge-stale-constraints`). |
 | **Core Work** | Auto-red-inked 10-dimension Quest Book draft (`quest.json`) | Covers all 10 `/red-ink` slices upfront (`shape` + `demo[]`, `scope`, `contract`, `design` + `layout[]`, `names[]`, `concepts[]`, `decisions`, `red_chair`, `nodes[]`) with concrete node names + single-line `tldr` (20..160 chars). |
-| **Exit Pass** | 2 parallel cold subagents: `[cold-red-chair]` \|\| `[cold-hickey-simplifier]` | Audits the drafted `quest.json` against `craft.simple-made-easy-density` (Rich Hickey Simple Made Easy) + constraints/common-sense passes; records cuts in `chapters.red_chair.findings[]` (`simplifier.*`); verified by `bp3 q check <quest>`. |
+| **Exit Pass** | `bp3 pass render quest --stage exit --quest <quest>` (configured in `backpack.json#planning.passes.exit`; default `[red-chair]` \|\| `[simplifier]`; fan out returned 3-line `prompt_stub`s verbatim in parallel) | Audits the drafted `quest.json` against `craft.simple-made-easy-density` (Rich Hickey Simple Made Easy) + constraints/common-sense passes; records cuts in `chapters.red_chair.findings[]` (`simplifier.*`); verified by `bp3 q check <quest>`. |
 | **Post Pass** | `[auto-warden-hci]` (if multi-turn framing occurred) | Run `bp3 warden <quest>` + `bp3 warden human-log <quest>` to catch planning friction early. |
 
 ## Procedure
@@ -60,7 +62,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 |---|---|---|
 | 0 | Clean-runway guard: if on `master`/`main`, run `bp3 harness desk prepare --draft quest-<slug>` before writing any file (skip if already in `quest/*` or `draft/*`) | draft desk active; on approval, commit cleanly and run `bp3 harness desk land --draft quest-<slug>` |
 | 1 | Sync: play the intent back (iiuc) when it can be read two ways | human confirms the read |
-| 2 | Research the ground (Entry Pass — 3 parallel cold subagents: Codebase Spirit \|\| External SOTA \|\| Hickey Simplifier): inspect `bp3 config` (`lifecycle`, `lifecycle_note`, `repo_config.grade.roles`, Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), home repo, `docs/quests/`, `docs/icebox/`, `bp3 map r`, and external SOTA; challenge stale constraints (`craft.challenge-stale-constraints`) | `chapters.shape.preflight_research` populated with verified repo paths + SOTA refs (or strict `waived` for `<= 2` micro/direct nodes or `from_map`); effective lifecycle (`quest > map > repo`) known |
+| 2 | Research the ground (Entry Pass — run `bp3 pass render quest --stage entry --intent "<intent>"` and fan out all non-skipped `prompt_stub`s in parallel): inspect `bp3 config` (`lifecycle`, `lifecycle_note`, `repo_config.planning.passes`, `repo_config.execution.graders`, Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), home repo, `docs/quests/`, `docs/icebox/`, `bp3 map r`, and external SOTA; challenge stale constraints (`craft.challenge-stale-constraints`) | `chapters.shape.preflight_research` populated with verified repo paths + SOTA refs (or strict `waived` for `<= 2` micro/direct nodes or `from_map`); effective lifecycle (`quest > map > repo`) known |
 | 3 | Ask only questions whose answers change the shape: home repo, success picture, lane, first node | rest become explicit assumptions or open questions |
 | 3.5 | Craft rules before internals: read `context.json#chapters.craft` right after settling Inputs & Outputs and BEFORE Data -> State -> Functions -> Layout -> Names -> Concepts -> Plan so clean FP/railway shapes, Applicative decoding, and Hickey simplicity/density win before naming hardens bad abstractions | proposed data, state, function, layout, and name designs conform to `context.json#chapters.craft` |
 | 4 | Names first (with `naming`, reconciled against `context.json#chapters.terms`) | every CLI verb, flag, state, table, and term defined cleanly before nodes spend it |
@@ -69,7 +71,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 | 6.5 | Diligence gate per node: design settled (no open questions), acceptance fails today, acceptance gates defined up front | unsettled nodes go through `/red-ink` before `/induct` |
 | 6.6 | Skill changes ride as their own node: any touch to `skills/` gets a dedicated skill-change node (zero `src/` or `scripts/` edits) | never fold skill edits into a code node or edit inline during framing (except explicit `/add-yap-skill` or `/add-bp3-skill`) |
 | 6.7 | Human touchpoints are irreducible: name only what a human must give (approval, secret, money, judgment); script everything a machine can observe so a live run is one command the human starts and the approval they give | never ask a human to do low-value clicks/typing a script can check |
-| 7 | Exit Pass (2 parallel cold subagents: Cold Red Chair \|\| Cold Hickey Simplifier) on every chapter plus two fixed passes recorded in `chapters.red_chair` (`simplifier.*` cuts + `craft.simple-made-easy-density`) and checked with `bp3 q check <quest>`. The **constraints pass**: does the plan add a language, library or surface outside `context.json#chapters.rules`? Each addition needs a `/teach` pitch and the owner's words before approval. The **common-sense pass**: how would another team build this (`context.json#chapters.claims`), and why do we differ? Re-run a claim's saved search first when it is older than 90 days | cuts applied, both fixed passes recorded, `bp3 q check <quest>` exits `0` |
+| 7 | Exit Pass: run `bp3 pass render quest --stage exit --quest <quest>` and fan out returned `prompt_stub`s verbatim in parallel (`red-chair` \|\| `simplifier` + any custom passes) on every chapter plus two fixed passes recorded in `chapters.red_chair` (`simplifier.*` cuts + `craft.simple-made-easy-density`) and checked with `bp3 q check <quest>`. The **constraints pass**: does the plan add a language, library or surface outside `context.json#chapters.rules`? Each addition needs a `/teach` pitch and the owner's words before approval. The **common-sense pass**: how would another team build this (`context.json#chapters.claims`), and why do we differ? Re-run a claim's saved search first when it is older than 90 days | cuts applied, both fixed passes recorded, `bp3 q check <quest>` exits `0` |
 | 7.5 | Red-chair the source itself (icebox entry or owner prompt): every **critical or major** concern is either settled by a recorded design change or appended as a **follow-up node** whose acceptance proves it | zero critical/major concerns left in prose |
 | 8 | Stage fat nodes as substeps (`mvp.1.1`, `mvp.1.2`, ...) only when needed | each substep passes on its own |
 

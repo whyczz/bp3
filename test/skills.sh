@@ -843,15 +843,15 @@ assert test -z "$(grep -nF 'log.json' "$repo/AGENTS.md" "$repo/CLAUDE.md" || tru
 assert test -z "$(grep -n -- '--partial' "$repo/AGENTS.md" "$repo/CLAUDE.md" || true)"
 assert grep -qF 'docs/icebox/YYYY-MM-DD-<slug>.json' "$repo/docs/icebox/README.md"
 
-# Ticket #22: induct-map and induct-map-yolo read grade.gate from bp3 config / backpack.json,
+# Ticket #22: induct-map and induct-map-yolo read execution.gate from bp3 config / backpack.json,
 # falling back to make check-full only when unset.
 for dir in "${core_dirs[@]}"; do
   im="$dir/induct-map/SKILL.md" imy="$dir/induct-map-yolo/SKILL.md"
-  assert grep -qF 'repo_config.grade.gate' "$im"
-  assert grep -qF 'backpack.json` `grade.gate`' "$im"
+  assert grep -qF 'repo_config.execution.gate' "$im"
+  assert grep -qF 'backpack.json` `execution.gate`' "$im"
   assert grep -qF 'falling back to `make check-full` only when' "$im"
-  assert grep -qF '`grade.gate`' "$imy"
-  assert grep -qF 'backpack.json` `grade.gate`' "$imy"
+  assert grep -qF '`execution.gate`' "$imy"
+  assert grep -qF 'backpack.json` `execution.gate`' "$imy"
   assert grep -qF 'falling back to `make check-full` only when unset' "$imy"
 done
 
@@ -866,38 +866,38 @@ done
 assert test -z "$(grep -nE "$legacy_pat" "$repo/AGENTS.md" "$repo/CLAUDE.md" "$repo/docs/icebox/README.md" || true)"
 
 # craft-chapter-and-specialist-graders skills.1: design-first chapters.craft ordering in
-# /quest and /red-ink, configurable grade.roles parallel specialist fan-out in /induct-quest
+# /quest and /red-ink, configurable execution.graders parallel specialist fan-out in /induct-quest
 # and /induct-quest-yolo, and brief --role across using-bp3 + AGENTS.md/CLAUDE.md.
 for dir in "${core_dirs[@]}"; do
   qf="$dir/quest/SKILL.md" ri="$dir/red-ink/SKILL.md"
   iq="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md"
   assert grep -qF 'context.json#chapters.craft' "$qf"
   assert grep -qF 'Inputs & Outputs and BEFORE Data -> State -> Functions -> Layout -> Names -> Concepts -> Plan' "$qf"
-  assert grep -qF 'repo_config.grade.roles' "$qf"
+  assert grep -qF 'repo_config.execution.graders' "$qf"
   assert grep -qF 'context.json#chapters.craft' "$ri"
   assert grep -qF 'Design-first craft gate' "$ri"
   assert grep -qF 'Internals: data -> state -> functions -> layout -> names -> concepts -> Plan (nodes)' "$ri"
-  assert grep -qF 'repo_config.grade.roles' "$iq"
-  assert grep -qF 'backpack.json#grade.roles' "$iq"
+  assert grep -qF 'repo_config.execution.graders' "$iq"
+  assert grep -qF 'backpack.json#execution.graders' "$iq"
   assert grep -qF 'brief --role <role> --desk <grade desk path>' "$iq"
   assert grep -qF '`correctness` | `craft` | `red-chair`' "$iq"
   assert grep -qF 'Parallel specialist fan-out' "$iq"
   assert grep -qF 'Single aggregated cast' "$iq"
   assert grep -qF 'context.json#chapters.craft' "$iq"
-  assert grep -qF 'repo_config.grade.roles' "$iy"
-  assert grep -qF 'backpack.json#grade.roles' "$iy"
+  assert grep -qF 'repo_config.execution.graders' "$iy"
+  assert grep -qF 'backpack.json#execution.graders' "$iy"
   assert grep -qF -- '--role correctness|craft|red-chair' "$iy"
   assert grep -qF 'one aggregated `e grade --rule-ids`' "$iy"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
   assert grep -qF 'context.json#chapters.craft' "$ub"
-  assert grep -qF 'backpack.json#grade.roles' "$ub"
+  assert grep -qF 'backpack.json#execution.graders' "$ub"
   assert grep -qF -- '--role correctness|craft|red-chair' "$ub"
 done
 assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF 'chapters: { terms, rules, grading, craft, claims }' "$repo/AGENTS.md"
-assert grep -qF 'grade.roles' "$repo/AGENTS.md"
+assert grep -qF 'execution.graders' "$repo/AGENTS.md"
 assert grep -qF -- 'brief [--role correctness|craft|red-chair]' "$repo/AGENTS.md"
 
 # quest-chapters-and-node-ledger skills.1: unified chapters.nodes[], depth-2 node.chapters
@@ -986,5 +986,34 @@ done
 assert grep -qF 'bp3 db backup' "$repo/AGENTS.md"
 assert grep -qF 'bp3 db backup' "$repo/completions/_bp3"
 assert grep -qF 'bp3.sqlite' "$repo/context.json"
+
+# planning-passes-and-simplifier skills.1: planning skills invoke bp3 pass render,
+# explicit planning.passes + execution.{gate,graders}, zero stale grade.{gate,roles},
+# and concise line budgets (red-ink <= 200L, quest <= 180L).
+for dir in "${core_dirs[@]}"; do
+  qf="$dir/quest/SKILL.md" mf="$dir/map/SKILL.md" ri="$dir/red-ink/SKILL.md" nm="$dir/naming/SKILL.md"
+  assert grep -qF 'bp3 pass render quest --stage entry' "$qf"
+  assert grep -qF 'bp3 pass render quest --stage exit' "$qf"
+  assert grep -qF 'planning.passes' "$qf"
+  assert grep -qF 'bp3 pass render map --stage entry' "$mf"
+  assert grep -qF 'bp3 pass render map --stage exit' "$mf"
+  assert grep -qF 'planning.passes' "$mf"
+  assert grep -qF 'bp3 pass render red-ink --stage entry' "$ri"
+  assert grep -qF 'bp3 pass render red-ink --stage exit' "$ri"
+  assert grep -qF 'planning.passes' "$ri"
+  assert grep -qF 'bp3 pass' "$nm"
+  assert test -z "$(grep -rnE 'grade\.roles|grade\.gate' "$dir"/*/SKILL.md || true)"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'bp3 pass render' "$ub"
+  assert grep -qF 'planning.passes' "$ub"
+  assert test -z "$(grep -nE 'grade\.roles|grade\.gate' "$ub" || true)"
+done
+assert grep -qF 'planning.passes' "$repo/AGENTS.md"
+assert grep -qF 'bp3 pass list|render' "$repo/AGENTS.md"
+assert test -z "$(grep -nE 'grade\.roles|grade\.gate' "$repo/AGENTS.md" "$repo/CLAUDE.md" || true)"
+assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
+assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"

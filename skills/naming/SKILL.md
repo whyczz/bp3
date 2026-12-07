@@ -24,7 +24,7 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
   a quest, `/map` frames a multi-quest map, `/red-ink` reviews one,
   `/induct-yolo` runs unattended (bare "goal" collides across harnesses).
 - Doors: `bp3 q` (quest), `bp3 map` (multi-quest map), `bp3 red-ink`
-  (slice FSM), `bp3 warden`, `bp3 release`, `bp3 harness desk`,
+  (slice FSM), `bp3 pass` (planning passes), `bp3 warden`, `bp3 release`, `bp3 harness desk`,
   `bp3 db`, `bp3 repo`, `bp3 ticket`, `bp3 config`, `bp3 init`,
   `bp3 init-repo`, `bp3 skills`; the canonical node address nests:
   `bp3 q <quest> n <node> e <edge>`. One door per noun; the

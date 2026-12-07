@@ -8,11 +8,11 @@ description: "Author or migrate a multi-quest bp3 map at docs/maps/<slug>/map.js
 ```text
 direction or docs/ROADMAP.md
   |
-  +-> ENTRY PASS (3 parallel cold subagents): [codebase-spirit] || [external-sota] || [hickey-simplifier]
+  +-> ENTRY PASS (`bp3 pass render map --stage entry --intent "..."`): [codebase-spirit] || [external-sota] || [simplifier] (+ custom)
   v
   draft desk -> tracks, flat owns, overlap_files, typed chapters -> docs/maps/<slug>/map.json
   |
-  +-> EXIT PASS (2 parallel cold subagents): [cold-red-chair] || [cold-hickey-simplifier]
+  +-> EXIT PASS (`bp3 pass render map --stage exit --map <slug>`): [red-chair] || [simplifier] (+ custom)
   v
   bp3 map check + bp3 map diagram -> [POST PASS: auto-warden-hci] -> /red-ink --map or /induct-map
 ```
@@ -20,9 +20,12 @@ direction or docs/ROADMAP.md
 ```python
 def map_skill(direction: str) -> str:
     prepare_draft_desk("map-<slug>")              # keep master clean
-    pf = parallel(codebase_spirit(repo), external_sota(direction), hickey_simplifier(direction))  # Entry Pass
+    pf_passes = run("bp3 pass render map --stage entry --intent ...")
+    pf = parallel([invoke_subagent(p.model, p.prompt_stub) for p in pf_passes.passes if not p.skipped])
     spec = build_map_v1(direction, pf)            # tracks, flat owns, overlap_files, typed chapters, manual
-    findings = parallel(cold_red_chair(spec), cold_hickey_simplifier(spec))                       # Exit Pass
+    write_json(f"docs/maps/{spec['id']}/map.json", spec)
+    ex_passes = run(f"bp3 pass render map --stage exit --map {spec['id']}")
+    findings = parallel([invoke_subagent(p.model, p.prompt_stub) for p in ex_passes.passes if not p.skipped])
     spec = apply_cuts_and_record(spec, findings)  # chapters.red_chair.findings[]
     write_json(f"docs/maps/{spec['id']}/map.json", spec)
     assert run(f"bp3 map check {spec['id']}").ok  # hard gate: cycles, deps, owns overlaps, chapters
@@ -47,9 +50,9 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
 
 | Stage | Middleware passes | Output / gate |
 |---|---|---|
-| **Entry Pass** | 3 parallel cold subagents: `[codebase-spirit]` \|\| `[external-sota]` \|\| `[hickey-simplifier]` | Grounds repo state, `context.json`, prior quests/maps/icebox, and SOTA; populates `chapters.shape.preflight_research` (allowing child quests to inherit via `mode: "waived", from_map: "<slug>"`) and challenges stale constraints (`craft.challenge-stale-constraints`). |
+| **Entry Pass** | `bp3 pass render map --stage entry --intent "<direction>"` (`backpack.json#planning.passes.entry`; fan out returned 3-line `prompt_stub`s verbatim in parallel) | Grounds repo state, `context.json`, prior quests/maps/icebox, and SOTA; populates `chapters.shape.preflight_research` (allowing child quests to inherit via `mode: "waived", from_map: "<slug>"`) and challenges stale constraints (`craft.challenge-stale-constraints`). |
 | **Core Work** | Tracks, flat `owns`, `overlap_files`, and unified typed `chapters` | Authors `map.json` v1 with typed `chapters: { shape?, contract?, design?, decisions?, red_chair? }` reusing `Quest_spec` decoders (never duplicating contract/design/decisions inside untyped `shared_context.metadata`). |
-| **Exit Pass** | 2 parallel cold subagents: `[cold-red-chair]` \|\| `[cold-hickey-simplifier]` | Attacks same-wave hidden conflicts, unnecessary serial deps, and complected layers (`craft.simple-made-easy-density`); records cuts in `chapters.red_chair.findings[]` (`simplifier.*`); verified by `bp3 map check <slug>`. |
+| **Exit Pass** | `bp3 pass render map --stage exit --map <slug>` (`backpack.json#planning.passes.exit`; fan out returned 3-line `prompt_stub`s verbatim in parallel) | Attacks same-wave hidden conflicts, unnecessary serial deps, and complected layers (`craft.simple-made-easy-density`); records cuts in `chapters.red_chair.findings[]` (`simplifier.*`); verified by `bp3 map check <slug>`. |
 | **Post Pass** | `[auto-warden-hci]` (if multi-turn) | Run `bp3 warden human-log --session latest` to capture planning friction; hand off to `/red-ink` (`bp3 red-ink start --map <slug>`) for recursive map + child quest review. |
 
 ## Procedure
@@ -57,9 +60,9 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
 | # | Step | Gate before moving on |
 |---|---|---|
 | 0 | Clean-runway guard: if on `master`/`main`, run `bp3 harness desk prepare --draft map-<slug>` before writing any file (skip if already in a non-master worktree) | draft desk active; on owner approval, commit cleanly and run `bp3 harness desk land --draft map-<slug>` |
-| 1 | Entry Pass (3 parallel cold subagents): inspect `bp3 config` (`lifecycle` + Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), `docs/quests/*/quest.json`, `docs/icebox/*.json`, `docs/maps/`, `bp3 ticket list`, any `docs/ROADMAP.md`, and SOTA | every referenced slug, external prereq, and icebox path exists or is planned; `chapters.shape.preflight_research` grounded |
+| 1 | Entry Pass: run `bp3 pass render map --stage entry --intent "<direction>"` and fan out returned `prompt_stub`s verbatim in parallel; inspect `bp3 config` (`lifecycle`, `repo_config.planning.passes`, Repo Book `context.json` — `chapters.terms`, `chapters.rules`, `chapters.grading`, `chapters.craft`, `chapters.claims`), `docs/quests/*/quest.json`, `docs/icebox/*.json`, `docs/maps/`, `bp3 ticket list`, any `docs/ROADMAP.md`, and SOTA | every referenced slug, external prereq, and icebox path exists or is planned; `chapters.shape.preflight_research` grounded |
 | 2 | Partition tracks & quests: group quests into tracks, declare `depends_on` (map-local or external landed quests), set optional root `"lifecycle": "alpha" \| "beta" \| "prod"` when overriding the repo stage, expand owned surfaces into flat `owns` globs (`*`, `?`, `**`; no `{a,b}` braces), list shared landing files in `overlap_files`, set `"manual": true` on owner/hardware quests, and author typed `chapters: { shape?, contract?, design?, decisions?, red_chair? }` | zero brace globs; every quest slug is valid (not a `bp3 map` verb); zero duplicate contract/design/decisions in `shared_context.metadata` |
-| 3 | Exit Pass (2 parallel cold subagents: Cold Red Chair \|\| Cold Hickey Simplifier): attack same-wave hidden conflicts (shared registries, barrel files, lockfiles, tests), unnecessary serial deps, and complected abstractions; record in `chapters.red_chair` | every critical/major overlap resolved via `depends_on`, split `owns`, or `overlap_files`; zero unresolved critical/major `chapters.red_chair` findings |
+| 3 | Exit Pass: write draft `map.json`, run `bp3 pass render map --stage exit --map <slug>`, and fan out returned `prompt_stub`s verbatim in parallel (`red-chair` \|\| `simplifier` + any custom passes); attack same-wave hidden conflicts, unnecessary serial deps, and complected abstractions; record in `chapters.red_chair` | every critical/major overlap resolved via `depends_on`, split `owns`, or `overlap_files`; zero unresolved critical/major `chapters.red_chair` findings |
 | 4 | Write `docs/maps/<slug>/map.json` (schema `version: 1` below) with `id == <slug>` and `status: "proposed"` (`map.json` stays read-only `proposed` in git; `bp3 map start <slug>` activates it in `bp3.sqlite`) | valid JSON matching folder slug |
 | 5 | Validate & visualize: run `bp3 map check <slug>`, `bp3 map diagram <slug> --format ascii`, and `bp3 map wave <slug>` | `bp3 map check` exits `0` with zero errors (`E_CYCLE`, `E_UNKNOWN_DEP`, `E_OWNS_OVERLAP`, `E_LIFECYCLE_MISSING`, or `E_INVALID_SPEC` on invalid `chapters` or missing quest `blast_radius` under `quest > map > repo` lifecycle) |
 | 6 | Hand to owner for approval (or recursive `bp3 red-ink start --map <slug>` review) with the ASCII diagram, effective lifecycle, Wave 1 launch plan (`launchable`, `manual_ready`, `needs_framing`), and `overlap_files` rationale; on approval, land the draft desk onto `master` | owner LGTM; wave execution starts only on `/induct` / `/induct-yolo` |

@@ -1,6 +1,6 @@
 ---
 name: induct-map
-description: "Run one wave of a bp3 quest map onto map/<slug> in parallel quest desks, merge serially with --no-ff and the repo's grade.gate, and close with one unified E2E Wave Warden report."
+description: "Run one wave of a bp3 quest map onto map/<slug> in parallel quest desks, merge serially with --no-ff and the repo's execution.gate, and close with one unified E2E Wave Warden report."
 ---
 
 # Induct Map
@@ -58,7 +58,7 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    in SQLite via
    `bp3 map merged <slug> --quest <q> --commit <merge_sha> --reason "..."`.
    Resolve the repo's verification gate from `bp3 config`
-   (`repo_config.grade.gate`, sourced from `backpack.json` `grade.gate`,
+   (`repo_config.execution.gate`, sourced from `backpack.json` `execution.gate`,
    falling back to `make check-full` only when unset), run it once on
    `map/<slug>` after all wave merges land, record the wave pass via
    `bp3 map wave-pass <slug> --wave <n> --commit <head_sha> --reason "..."`,

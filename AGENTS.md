@@ -33,7 +33,7 @@ claim older than 90 days before citing it).
 ## Layout
 
 ```text
-backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, grade.gate, grade.roles, warden, release)
+backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, planning.passes, execution.gate, execution.graders, warden, release)
 context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, craft, claims }; checked by make lint)
 docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
@@ -83,6 +83,7 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]  # two-layer deterministic audit + Warden Chapters + red-ink detectors (read-only)
 ./bin/bp3 warden human-log (<quest> | --session <id|latest>) [--phase red-ink]     # extract USER_INPUT + ask_question/AskUserQuestion TOOL_RESULT turns
 ./bin/bp3 red-ink start|tick|advance|back|resume|status|finish [...]               # deterministic SQLite v4 `/red-ink` slice FSM & 5/8-turn breaker (quests + recursive maps)
+./bin/bp3 pass list|render <quest|map|red-ink> --stage <entry|exit> [...]          # render cold planning passes (`backpack.json#planning.passes`) to atomic briefs + 3-line prompt_stubs
 ./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (resolves active map from SQLite)
 ./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]  # SQLite map FSM edges (`unlock` requires BP3_DECIDER=human; `map.json` stays read-only `proposed` until release)
 ./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release (full map promote only)

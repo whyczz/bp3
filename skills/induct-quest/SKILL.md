@@ -138,8 +138,8 @@ it never words the grader's brief either.
 - **Grade desk & brief-by-file (1-shot default)**: each grade runs in
   its own detached checkout at the bound commit, never in the author's
   desk. Passing `--prepare-grades [--attempt N]` on `e handoff` prepares
-  `grade-<node>-c<cycle>-a<attempt>`, resolves `repo_config.grade.roles`
-  (`backpack.json#grade.roles`) for the node's lane (`micro`, `standard`,
+  `grade-<node>-c<cycle>-a<attempt>`, resolves `repo_config.execution.graders`
+  (`backpack.json#execution.graders`) for the node's lane (`micro`, `standard`,
   `high-blast-radius`, or `mechanical_delta` on `c2+` after a
   `--mechanical` `needs_fix`), writes each role's verbatim brief to a
   sibling file under `<repo_desks_dir>/briefs/...` (never inside the
@@ -170,13 +170,13 @@ it never words the grader's brief either.
   author rationale enters any brief.
 - **Parallel specialist fan-out (subagent available)** (Claude Code's
   Agent tool, Antigravity's `invoke_subagent`): spawn ALL roles returned
-  in `grade_prep.roles[]` (configured in `repo_config.grade.roles.<lane>`)
+  in `grade_prep.roles[]` (configured in `repo_config.execution.graders.<lane>`)
   in ONE single parallel tool-call batch in the background,
   sharing the same detached read-only grade desk (safe because only
   `correctness` runs builds/tests). Each grader reads its `brief_path`,
   returns its verdict as data, and makes no `bp3 q` calls (pure grade);
   one fresh grader per `(attempt, role)`, never reused across commits.
-  Default `backpack.json#grade.roles` model tiers when omitted:
+  Default `backpack.json#execution.graders` model tiers when omitted:
   - `micro` / docs / skill nodes -> `correctness`: `Model: "flash"`
   - `standard` nodes -> `Model: "flash"` (`correctness`: `"flash"`, `craft`: `"flash"`)
   - `high-blast-radius` nodes -> `correctness`: `"flash"`, `craft`: `"pro"`, `red-chair`: `"pro"`

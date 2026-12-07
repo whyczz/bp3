@@ -52,8 +52,8 @@ General coding in this repo does not need this skill.
    `context.json#chapters.grading` (for `correctness`) or `context.json#chapters.craft` (for `craft`) straight
    from the bound commit — with `--out <path>` returning a 3-line digest-verified `prompt_stub` — and `handoff` protects `quest.json` and `context.json` under
    `E_PROTECTED_FILE`, with `Research`/`Explore` allowed to edit only
-   non-self `todo` node entries inside `chapters.nodes[]`). `backpack.json#grade.roles` (exposed via
-   `bp3 config` `.repo_config.grade.roles`) configures parallel specialist
+   non-self `todo` node entries inside `chapters.nodes[]`). `backpack.json#execution.graders` (exposed via
+   `bp3 config` `.repo_config.execution.graders`) configures parallel specialist
    grader roles (`correctness`, `craft`, `red-chair`) per lane, collapsing
    verdicts into one `e grade --rule-ids` edge (`chapters.grading`,
    `chapters.craft`, `red-chair.*`). Live quest/node state is
@@ -225,6 +225,9 @@ General coding in this repo does not need this skill.
     - `./bin/bp3 red-ink tick <target> [--pivot "<note>"]` — records a turn and evaluates the 5/8-turn + 2-pivot + 2-back circuit breaker (`WARN_SLOW_SLICE` / `PAUSE_AND_REFLECT`).
     - `./bin/bp3 red-ink advance <target> --owner-quote "<quote>"` — refuses blank quotes or active breaker (`E_ILLEGAL_EDGE`) and advances to the next slice (alias `--owner-lgtm`).
     - `./bin/bp3 red-ink back <target> --to <slice> --reason "<why>"`, `resume <target> --diagnosis "<why>" --owner-quote "<quote>"`, `status [<target>] [--format json|table]`, and `finish <target> [--cancel]` (pre-checks & adopts working copies by default; `--cancel` discards).
+14. Planning middleware passes (`bp3 pass`, configured under `backpack.json#planning.passes.{entry,exit}`):
+    - `./bin/bp3 pass list [--format json|table]` — inspect resolved Entry/Exit planning passes (defaults: `entry = [codebase-spirit, external-sota, simplifier]`, `exit = [red-chair, simplifier]`; custom repo lenses use safe repo-relative `prompt_file`).
+    - `./bin/bp3 pass render <quest|map|red-ink> --stage <entry|exit> [--quest <q> | --map <m>] [--intent <text>] [--force]` — writes atomic sibling cold briefs under `/tmp/bp3-desks/.../briefs/passes/` and returns digest-verified 3-line `prompt_stub`s (`red-ink` Entry auto-skips populated `preflight_research` / `simplifier.*` unless `--force`).
 
 ## Rules
 
