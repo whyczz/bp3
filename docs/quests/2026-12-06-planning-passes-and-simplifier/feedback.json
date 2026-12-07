@@ -2,7 +2,7 @@
   "version": 1,
   "quest": "2026-12-06-planning-passes-and-simplifier",
   "date": "2026-12-06",
-  "human_feedback": "None yet — awaiting owner disposal and promotion of v0.31.0.",
+  "human_feedback": "Owner approved applying proposals 1 & 2 (e72bc5d4) and promoting to v0.31.0.",
   "warden": {
     "sessions_scanned": 6,
     "counts": {
@@ -33,7 +33,7 @@
         "src/red_ink/red_ink_io.ml"
       ],
       "action": "Extract `read_file_r` / `red_ink_copy_of` into `bp3_quest` shared helpers (`Gitx`/`Layout`), share the 4 `simplifier.{cut,collapse,simplify,delete}` bullet lines between Entry/Exit in `pass.ml`, and reuse `p.pp_digest` instead of recomputing `Brief.digest_of` in `pass_io.ml`.",
-      "disposition": "pending-owner"
+      "disposition": "applied e72bc5d4"
     },
     {
       "id": "p2-share-backpack-model-tier-decoder",
@@ -44,7 +44,7 @@
         "src/quest/backpack.ml"
       ],
       "action": "Extract a single `decode_model_tier ~scope ~field` helper shared by `decode_pass_spec` and `decode_role_entry`, and rewrite `decode_id`/`decode_pass_list` via `Json_decode.field` / `Json_decode.bind`.",
-      "disposition": "pending-owner"
+      "disposition": "applied e72bc5d4"
     }
   ]
 }
