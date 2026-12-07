@@ -1197,7 +1197,16 @@ let case_session_quest_partitioning_stops_cross_quest_bleed _ =
   let full = {|{"step_index":50,"type":"PLANNER_RESPONSE","created_at":"2026-12-07T02:00:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 warden human-log 2026-12-07-trunc\""}}]}|} in
   let (t_markers, _) = Warden.extract_transcript_quest_markers ~full_text:full compact in
   assert_bool "AGY truncated line resolved via full_text"
-    (List.exists (fun (m : Warden.step_marker) -> m.sm_step = 50 && m.sm_quest = "2026-12-07-trunc") t_markers)
+    (List.exists (fun (m : Warden.step_marker) -> m.sm_step = 50 && m.sm_quest = "2026-12-07-trunc") t_markers);
+  (* P3: red-ink multi-word --owner-quote never misparsed as positional quest slug *)
+  let ri_with_flag =
+    {|{"step_index":60,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink advance --owner-quote 'yes ship shape' --quest 2026-12-07-q\""}}]}|} in
+  assert_equal ~printer:(String.concat ",") [ "2026-12-07-q" ]
+    (Warden.extract_line_quest_targets ri_with_flag);
+  let ri_without_flag =
+    {|{"step_index":61,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 red-ink tick --owner-quote 'yes ship shape'\""}}]}|} in
+  assert_equal ~printer:(String.concat ",") []
+    (Warden.extract_line_quest_targets ri_without_flag)
 
 let law_session_quest_partitioning_disjoint =
   let open QCheck2.Gen in

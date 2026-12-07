@@ -189,8 +189,11 @@ let post_land_commits_for q nodes =
           if code <> 0 || String.trim out = "" then []
           else
             String.split_on_char '\n' out
-            |> List.filter_map (fun ln ->
-                   let ln = String.trim ln in
+            |> List.filter_map (fun raw_ln ->
+                   let n = String.length raw_ln in
+                   let ln =
+                     if n > 0 && raw_ln.[n - 1] = '\r' then String.sub raw_ln 0 (n - 1)
+                     else raw_ln in
                    if ln = "" then None
                    else match String.index_opt ln '\t' with
                      | None -> None
@@ -296,11 +299,7 @@ let query_file sf ~around ~window =
        | "pi" -> Pi_tx.query_window ~around ~window text
        | _ -> [])
 
-let expand_quest_session_row (row : Sqlite3.Data.t array) : Warden.quest_session_event list =
-  let sid = Db.data_to_str row.(0) in
-  let harness = Db.data_to_str row.(1) in
-  let first_seen = Db.data_to_str row.(2) in
-  let phases_raw = Db.data_to_str row.(3) in
+let expand_phases_json ~sid ~harness ~first_seen ~phases_raw : Warden.quest_session_event list =
   let parsed =
     try
       match Yojson.Safe.from_string phases_raw with
@@ -320,53 +319,49 @@ let expand_quest_session_row (row : Sqlite3.Data.t array) : Warden.quest_session
     let ts = match Tx.seconds first_seen with Some f -> int_of_float f | None -> 0 in
     [ { Warden.qse_sid = sid; qse_harness = harness; qse_phase = "init"; qse_ts = ts } ]
 
-let read_quest_session_events q =
+let with_repo_db_read ~default f =
   let db_path = Db.resolve_path () in
-  if db_path <> ":memory:" && not (Sys.file_exists db_path) then []
+  if db_path <> ":memory:" && not (Sys.file_exists db_path) then default
   else
     try
       let repo_root = Repo_store.resolve_main_root (current_root ()) in
       Db.with_db ~path:db_path (fun db ->
           match Repo_store.resolve_repo_id_for_read_in db repo_root with
-          | None -> []
-          | Some repo_id ->
-              Db.query_rows db
-                "SELECT session_id, harness, first_seen_at, phases_json \
-                 FROM quest_sessions \
-                 WHERE repo_id = ? AND quest = ? \
-                 ORDER BY first_seen_at ASC;"
-                [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT q ]
-              |> List.concat_map expand_quest_session_row)
-    with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> []
+          | None -> default
+          | Some repo_id -> f db repo_id)
+    with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> default
+
+let read_quest_session_events q =
+  with_repo_db_read ~default:[] (fun db repo_id ->
+      Db.query_rows db
+        "SELECT session_id, harness, first_seen_at, phases_json \
+         FROM quest_sessions \
+         WHERE repo_id = ? AND quest = ? \
+         ORDER BY first_seen_at ASC;"
+        [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT q ]
+      |> List.concat_map (fun row ->
+             expand_phases_json
+               ~sid:(Db.data_to_str row.(0))
+               ~harness:(Db.data_to_str row.(1))
+               ~first_seen:(Db.data_to_str row.(2))
+               ~phases_raw:(Db.data_to_str row.(3))))
 
 let read_session_quest_markers ~sid =
-  let db_path = Db.resolve_path () in
-  if db_path <> ":memory:" && not (Sys.file_exists db_path) then []
-  else
-    try
-      let repo_root = Repo_store.resolve_main_root (current_root ()) in
-      Db.with_db ~path:db_path (fun db ->
-          match Repo_store.resolve_repo_id_for_read_in db repo_root with
-          | None -> []
-          | Some repo_id ->
-              Db.query_rows db
-                "SELECT quest, first_seen_at, phases_json \
-                 FROM quest_sessions \
-                 WHERE repo_id = ? AND session_id = ? \
-                 ORDER BY first_seen_at ASC;"
-                [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT sid ]
-              |> List.concat_map (fun row ->
-                     let quest = Db.data_to_str row.(0) in
-                     let first_seen = Db.data_to_str row.(1) in
-                     let phases_raw = Db.data_to_str row.(2) in
-                     let evs =
-                       expand_quest_session_row
-                         [| Sqlite3.Data.TEXT sid; Sqlite3.Data.TEXT "";
-                            Sqlite3.Data.TEXT first_seen; Sqlite3.Data.TEXT phases_raw |] in
-                     List.filter_map (fun (e : Warden.quest_session_event) ->
-                         if e.qse_ts > 0 then Some (quest, float_of_int e.qse_ts)
-                         else None) evs))
-    with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> []
+  with_repo_db_read ~default:[] (fun db repo_id ->
+      Db.query_rows db
+        "SELECT quest, first_seen_at, phases_json \
+         FROM quest_sessions \
+         WHERE repo_id = ? AND session_id = ? \
+         ORDER BY first_seen_at ASC;"
+        [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT sid ]
+      |> List.concat_map (fun row ->
+             let quest = Db.data_to_str row.(0) in
+             expand_phases_json ~sid ~harness:""
+               ~first_seen:(Db.data_to_str row.(1))
+               ~phases_raw:(Db.data_to_str row.(2))
+             |> List.filter_map (fun (e : Warden.quest_session_event) ->
+                    if e.qse_ts > 0 then Some (quest, float_of_int e.qse_ts)
+                    else None)))
 
 let group_events_by_sid events =
   let tbl = Hashtbl.create 8 in

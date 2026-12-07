@@ -1582,21 +1582,19 @@ let is_slash_quest_cmd tok =
   | _ -> false
 
 let red_ink_target_of_args args =
-  let valued_flags =
-    [ "--map"; "--to"; "--reason"; "--pivot"; "--owner-quote"; "--owner-lgtm";
-      "--diagnosis"; "--format" ] in
-  let rec go = function
+  let rec find_quest_flag = function
     | [] -> None
     | "--quest" :: slug :: _ when is_valid_quest_slug slug -> Some slug
-    | tok :: rest when Util.strip_prefix ~prefix:"--quest=" tok <> None ->
+    | tok :: rest ->
         (match Util.strip_prefix ~prefix:"--quest=" tok with
          | Some slug when is_valid_quest_slug slug -> Some slug
-         | _ -> go rest)
-    | flag :: _ :: rest when List.mem flag valued_flags -> go rest
-    | tok :: rest when String.starts_with ~prefix:"-" tok -> go rest
-    | slug :: _ when is_valid_quest_slug slug -> Some slug
-    | _ -> None in
-  go args
+         | _ -> find_quest_flag rest) in
+  match find_quest_flag args with
+  | Some _ as hit -> hit
+  | None ->
+      (match args with
+       | slug :: _ when is_valid_quest_slug slug -> Some slug
+       | _ -> None)
 
 let extract_cmd_quest_targets ~include_slash s =
   let tokens = tokenize_cmd_words s in
@@ -1605,22 +1603,10 @@ let extract_cmd_quest_targets ~include_slash s =
     | [] -> List.sort_uniq String.compare acc
     | "--quest" :: slug :: rest ->
         walk (add_if_valid slug acc) rest
-    | tok :: rest when Util.strip_prefix ~prefix:"--quest=" tok <> None ->
-        let acc' =
-          match Util.strip_prefix ~prefix:"--quest=" tok with
-          | Some slug -> add_if_valid slug acc
-          | None -> acc in
-        walk acc' rest
     | "--file" :: path :: rest ->
         walk (extract_doc_quest_targets path @ acc) rest
     | "--draft" :: v :: rest ->
         let acc' = match slug_from_draft_value v with Some slug -> slug :: acc | None -> acc in
-        walk acc' rest
-    | tok :: rest when Util.strip_prefix ~prefix:"--draft=" tok <> None ->
-        let acc' =
-          match Option.bind (Util.strip_prefix ~prefix:"--draft=" tok) slug_from_draft_value with
-          | Some slug -> slug :: acc
-          | None -> acc in
         walk acc' rest
     | tok :: "q" :: sub :: slug :: rest
       when is_bp3_cmd_token tok
@@ -1650,7 +1636,15 @@ let extract_cmd_quest_targets ~include_slash s =
     | tok :: slug :: rest
       when include_slash && is_slash_quest_cmd tok && is_valid_quest_slug slug ->
         walk (slug :: acc) rest
-    | _ :: rest -> walk acc rest in
+    | tok :: rest ->
+        let acc' =
+          match Util.strip_prefix ~prefix:"--quest=" tok with
+          | Some slug -> add_if_valid slug acc
+          | None ->
+              (match Option.bind (Util.strip_prefix ~prefix:"--draft=" tok) slug_from_draft_value with
+               | Some slug -> slug :: acc
+               | None -> acc) in
+        walk acc' rest in
   walk [] tokens
 
 let extract_text_quest_targets s =
