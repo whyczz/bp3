@@ -1,0 +1,387 @@
+{
+  "version": 1,
+  "quest": "2026-12-07-margin-integration",
+  "status": "proposed",
+  "date": "2026-12-07",
+  "title": "bp3 Markdown Book Renderer (`bp3 q render` / `bp3 map render`) and `/red-ink-margin` Skill",
+  "tldr": "Add pure read-only Markdown projection for Quest and Map Books (`bp3 q render`, `bp3 map render`) and a harness-agnostic `/red-ink-margin` skill driving `margin wait` for multi-section Vim review.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "`bp3` retired markdown quest files on 2026-12-02 (`quest.json` and `map.json` are strictly JSON-only for schema validation and reliable agent edits), leaving humans with no readable Markdown + Python pseudocode projection to open in Neovim. Meanwhile `/red-ink` forces sequential turn-by-turn chat review even when the owner wants to inspect, edit, and fire parallel async questions across multiple sections at once using `margin`.",
+      "goal": "Bridge `bp3` cleanly to the standalone `margin` CLI/Neovim tool without adding any daemon, MCP server, Lua dependency, or dual-format storage inside `bp3`: (1) add pure read-only `bp3 q render <quest> [--out <path>]` and `bp3 map render <slug> [--out <path>]` projecting JSON Books into clean Markdown covering all 10 `/red-ink` dimensions (7 chapter H2 sections + fenced Python pseudocode + ASCII diagrams), and (2) add a global core skill `/red-ink-margin` (`skills/red-ink-margin/SKILL.md`) that projects all sections to `/tmp/bp3-margin/<repo>-<hash8>/<slug>.md`, pre-seeds agent questions via `margin thread add --author agent`, sleeps at zero tokens on `margin wait <md_path> --format json`, wakes up when the owner hits `<leader>mS`/`<leader>mA` in Neovim, applies every edit/directive back to `quest.json`/`map.json`, loops until `decision == 'approved'`, and closes with the uniform Cold Exit Pass + `bp3 q check`.",
+      "demo": [
+        "# Design trace: render a JSON Quest Book to readable Markdown for margin",
+        "$ bp3 q render 2026-12-07-margin-integration --out /tmp/bp3-margin/bp3-3951d199/2026-12-07-margin-integration.md",
+        "-> {ok:true, target_kind:\"quest\", slug:\"2026-12-07-margin-integration\", out:\"/tmp/bp3-margin/bp3-3951d199/2026-12-07-margin-integration.md\", sections:7}",
+        "# /red-ink-margin clears stale session, pre-seeds agent questions, and blocks cleanly at 0 tokens",
+        "$ margin clear /tmp/bp3-margin/bp3-3951d199/2026-12-07-margin-integration.md",
+        "$ margin open /tmp/bp3-margin/bp3-3951d199/2026-12-07-margin-integration.md",
+        "$ margin thread /tmp/bp3-margin/bp3-3951d199/2026-12-07-margin-integration.md add --author agent --kind question --line 18 --body \"Keep render under bp3 q / bp3 map?\"",
+        "$ margin wait /tmp/bp3-margin/bp3-3951d199/2026-12-07-margin-integration.md --format json",
+        "# Owner edits multiple sections in Neovim, fires async agy `<leader>m?` questions, hits `<leader>mS` (or `<leader>mA` to approve)",
+        "-> AGY wakes up automatically with Review Packet -> applies edits to quest.json -> re-renders + `margin open --refresh-base` -> waits until `approved` -> Cold Exit Pass -> bp3 q check exits 0"
+      ],
+      "success_picture": [
+        "`bp3 q render <quest> [--out <path>]` purely renders every chapter of `quest.json` (7 chapter H2 sections covering all 10 `/red-ink` dimensions: `Shape` including `demo`, `Scope`, `Contract`, `Design` with fenced `python` pseudocode and `text` ASCII diagrams, `Decisions`, `Red Chair`, and `Plan (Nodes)` with `tldr` + acceptance gates) without touching `bp3.sqlite` or mutating `quest.json`.",
+        "`bp3 map render <slug> [--out <path>]` purely renders `map.json` (tracks, waves, owns, optional `chapters`, and all existing on-disk `docs/quests/<q>/quest.json` summaries annotated with status) without touching `bp3.sqlite`.",
+        "Zero new top-level CLI surfaces or stack additions: `render` lives under already-signed `bp3 q` and `bp3 map` doors in `context.json#chapters.rules.surfaces.bp3_cli`, respects the one-way `bp3_map -> bp3_quest` dune boundary (`src/quest/book_render.ml` + `src/map/map_render.ml`), and reserves `\"render\"` in both verb lists.",
+        "`src/quest/chapter.ml` exempts `src/skills/skills.ml` (the skill-bijection registry) from `chapter.skill_node_mixed`, unblocking atomic brand-new skill commits cleanly.",
+        "`skills/red-ink-margin/SKILL.md` is authored and registered in `src/skills/skills.ml` (`core_skills`) + `test/skills.sh` + `test/unit/test_skills.ml` in one atomic node (`skills.1`), verified via scratch `BP3_GLOBAL_HOME` `bp3 skills install` + `bp3 skills check` and full `make check-full`."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited bp3 JSON-only cutover (`574c6b45`), `src/quest/{quest_spec,render,chapter,cli,names,main}.ml`, `src/map/{dune,quest_map,quest_map_io}.ml`, `src/skills/{skills,skills_io}.ml`, `skills/red-ink/SKILL.md`, `test/{mode,skills,completion}.sh`, `test/unit/{dune,test_skills}.ml`, and Cold Exit Pass (Cold Red Chair || Cold Hickey Simplifier). Caught 2 critical blockers (bp3_map -> bp3_quest dune cycle; test_skills.ml/mode.sh bijection Catch-22 vs chapter.skill_node_mixed) and 4 major defects (E_NOT_FOUND exit 2, Cli.parse_flags incompatibility, run_q help-ordering, scratch BP3_GLOBAL_HOME check) before coding.",
+        "files_read": [
+          "context.json",
+          "src/quest/quest_spec.ml",
+          "src/quest/render.ml",
+          "src/quest/chapter.ml",
+          "src/map/quest_map.ml",
+          "src/skills/skills.ml",
+          "skills/red-ink/SKILL.md",
+          "docs/dossiers/agent-harness-landscape.md"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://github.com/kunchenguid/lavish-axi",
+            "takeaway": "Keep the review UI completely outside the orchestrator (firstmate <-> lavish split); communicate via a blocking CLI gate with zero MCP/daemon overhead."
+          },
+          {
+            "source": "https://github.com/backnotprop/plannotator",
+            "takeaway": "Structured blocking decision return (`approved` | `annotated`) integrates cleanly into agent workflows across harnesses."
+          },
+          {
+            "source": "human-llm-interaction.rich-input-beats-typed",
+            "takeaway": "Anchored artifact feedback beats sequential prose chat turns."
+          },
+          {
+            "source": "storage.agents-are-less-likely",
+            "takeaway": "Keep `quest.json` / `map.json` as the sole stored source of truth and project read-only Markdown views for human reading."
+          }
+        ],
+        "constraints_challenged": [
+          "Rejected an MCP server inside `bp3`: violates `context.json#chapters.rules.surfaces.forbidden_without_signoff` (`daemon or service`) and is unnecessary when `margin wait` works natively across AGY, Claude Code, Codex, and Pi.",
+          "Rejected folding into `bp3 q r --format md`: `bp3 q r` queries SQLite live state and fails `E_NOT_FOUND` on unstarted `proposed` quests; `bp3 q render` parallels `bp3 q check` as a pure static disk read with zero SQLite access.",
+          "Cut speculative single-value `--format md` flag: `bp3 q render <quest> [--out <path>]` and `bp3 map render <slug> [--out <path>]` render Markdown directly with zero redundant flag ceremony.",
+          "Exempted `src/skills/skills.ml` from `Chapter.is_code_path` so adding a brand-new skill satisfies both `test_skills.ml`/`test/mode.sh` bijection and `chapter.skill_node_mixed` in one atomic commit."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Pure OCaml `src/quest/book_render.ml` (in `bp3_quest`): `render_quest_md : Quest_spec.t -> string` plus exported pure chapter helpers (`render_shape_md`, `render_contract_md`, `render_design_md`, `render_decisions_md`, `render_red_chair_md`).",
+        "Pure OCaml `src/map/map_render.ml` (in `bp3_map`, reusing `Book_render.*` along the one-way `bp3_map -> bp3_quest` dune boundary): `render_map_md : ?quest_specs:(string * Quest_spec.t) list -> Quest_map.t -> string` loading all existing on-disk quest specs with status annotations.",
+        "CLI dispatch for `bp3 q render <quest> [--out <path>]` in `src/quest/main.ml` (dedicated `parse_render_flags`, matched before help-arg fallback) and `bp3 map render <slug> [--out <path>]` in `src/map/quest_map_io.ml` (explicit `<slug>`, zero SQLite, atomic `Util.write_file_atomic`), plus verb reservations (`src/quest/names.ml`, `src/map/quest_map.ml`) and shell completions (`completions/_bp3`, `completions/bp3.bash`, `test/completion.sh`).",
+        "1-line `src/quest/chapter.ml` exemption allowing `src/skills/skills.ml` (the skill bijection registry) alongside `skills/` in a skill-change node, with unit test in `test/unit/test_chapter.ml`.",
+        "OUnit2 + QCheck2 unit tests in `test/unit/test_book_render.ml` (registered in `test/unit/dune` with `2026-12-06-planning-rails-and-red-ink/quest.json` in `deps`) and CLI integration test `test/render-md.sh` registered in `test/suites.tsv`.",
+        "Atomic skill node (`skills.1`): author `skills/red-ink-margin/SKILL.md` (`<= 160` lines), register `\"red-ink-margin\"` in `src/skills/skills.ml` (`core_skills`), and pin coverage in `test/skills.sh` and `test/unit/test_skills.ml`."
+      ],
+      "out": [
+        "Implementing `margin` itself (lives in standalone repo `/Users/whycz/m/margin`, quest `2026-12-07-margin-mvp`).",
+        "Supporting arbitrary non-bp3 `<file.md>` review inside `/red-ink-margin` (raw files belong to `margin` directly or `/diff`; `/red-ink-margin` specifically governs `bp3` Quest and Map Books).",
+        "Parsing edited Markdown back into `quest.json` mechanically (error-prone lossy round-trip; the coding harness applies the `margin` Review Packet semantically onto `quest.json` and verifies via `bp3 q check`).",
+        "Modifying `bp3 red-ink` SQLite v4 FSM or `bp3 warden` rules in this quest."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "CLI: `bp3 q render <quest> [--out <path>]` (reads `docs/quests/<quest>/quest.json` relative to current git root; works on `proposed`, `active`, `landed`, or `canceled` quests without touching `bp3.sqlite`).",
+        "CLI: `bp3 map render <slug> [--out <path>]` (requires explicit `<slug>`, reads `docs/maps/<slug>/map.json` plus any existing on-disk `docs/quests/<q>/quest.json` files without touching `bp3.sqlite`).",
+        "Skill invocation: `/red-ink-margin (<quest> | --map <slug>)`."
+      ],
+      "outputs": [
+        "When `--out` is omitted: raw deterministic Markdown written to stdout.",
+        "When `--out <path>` is given (absolute or relative path): atomically writes Markdown via `Util.write_file_atomic` and prints JSON verdict `{ok: true, target_kind: \"quest\"|\"map\", slug: \"...\", out: \"<path>\", sections: <emitted_h2_count>}` to stdout.",
+        "Global skill `red-ink-margin` installed across harness skill directories via `bp3 skills install`."
+      ],
+      "error_codes": [
+        "E_NOT_FOUND (missing `quest.json` or `map.json`, exit 2 — matching `Gitx.not_found` / `Quest_map_io.load_map_by_slug` repo-wide)",
+        "E_INVALID_SPEC (malformed `quest.json` or `map.json`, exit 1)",
+        "E_IO (unwritable `--out` path, exit 1)",
+        "E_USAGE (unknown flag or missing `<quest>`/`<slug>`, exit 2)"
+      ]
+    },
+    "design": {
+      "summary": "Pure one-way projection + atomic global skill respecting bp3's library DAG. `src/quest/book_render.ml` (`bp3_quest`) renders `Quest_spec.t` and exports pure chapter helpers; `src/map/map_render.ml` (`bp3_map`) renders `Quest_map.t` reusing `Book_render.*`. Both CLI verbs (`bp3 q render`, `bp3 map render`) do zero SQLite I/O and write `--out` atomically via `Util.write_file_atomic`. `skills/red-ink-margin/SKILL.md` drives `/tmp/bp3-margin/<repo>-<hash8>/<slug>.md` with `margin clear` -> `margin open` -> `margin thread add --author agent` -> background `margin wait <md_path> --format json` (0 tokens in AGY) -> apply Review Packet -> `margin open --refresh-base` loop until `decision == 'approved'` -> cleanup + Cold Exit Pass + `bp3 q/map check`.",
+      "data_models": [
+        "Reuses existing `Quest_spec.t` (`src/quest/quest_spec.ml`) and `Quest_map.t` (`src/map/quest_map.ml`) verbatim — zero new schemas, zero SQLite migrations, zero `context.json` stack changes.",
+        "Markdown projection uses stable H2 chapter headings (`## 1. Shape`, `## 2. Scope`, `## 3. Contract (Output & Inputs)`, `## 4. Design`, `## 5. Decisions`, `## 6. Red Chair`, `## 7. Plan (Nodes)`) covering all 10 `/red-ink` dimensions (`sections` counts emitted H2 headings)."
+      ],
+      "state_machine": [
+        "`bp3 q render` / `bp3 map render`: stateless pure read-only projection (`quest.json`/`map.json` -> Markdown string; never opens or creates `bp3.sqlite`).",
+        "`/red-ink-margin` loop: `check command -v margin` -> `ensure draft desk` -> `Entry Pass (bp3 pass render red-ink --stage entry)` -> `margin clear <md_path>` -> loop: (`bp3 q|map render --out <md_path>` -> `margin open [--refresh-base]` -> `seed agent questions` -> background `margin wait <md_path> --format json` -> exit ONLY on `decision == 'approved'`, else apply edits/directives to JSON Book and repeat) -> `margin clear <md_path> && rm -f <md_path>` -> `Exit Pass (bp3 pass render red-ink --stage exit)` -> `bp3 q|map check` -> `land draft desk`."
+      ],
+      "functions": [
+        "`Book_render.render_quest_md : Quest_spec.t -> string` + exported pure helpers `render_shape_md`, `render_contract_md`, `render_design_md`, `render_decisions_md`, `render_red_chair_md` in `src/quest/book_render.ml`.",
+        "`Map_render.render_map_md : ?quest_specs:(string * Quest_spec.t) list -> Quest_map.t -> string` in `src/map/map_render.ml` (reusing `Book_render.*`).",
+        "`main.ml`: `parse_render_flags` + `do_q_render` matched before help-arg fallback in `run_q`.",
+        "`quest_map_io.ml`: `do_map_render` calling `load_map_by_slug` + `read_quest_spec_opt ~map_branch:None` directly (zero SQLite).",
+        "`Chapter.is_code_path` (`src/quest/chapter.ml:190`): exempt `\"src/skills/skills.ml\"` so new-skill commits satisfy `test_skills.ml` bijection."
+      ],
+      "layout": [
+        "src/quest/book_render.ml       (NEW in `bp3_quest`: pure Quest & chapter Markdown renderer, zero I/O)",
+        "src/map/map_render.ml          (NEW in `bp3_map`: pure Map Markdown renderer reusing `Book_render.*`)",
+        "src/quest/names.ml             (add `verb_render = \"render\"` to `all_verbs`)",
+        "src/quest/main.ml              (`parse_render_flags` + `do_q_render` in `run_q`)",
+        "src/quest/chapter.ml           (exempt `src/skills/skills.ml` in `is_code_path`)",
+        "src/map/quest_map.ml           (add `\"render\"` to `reserved_map_verbs`)",
+        "src/map/quest_map_io.ml        (`do_map_render` using `load_map_by_slug`, zero SQLite)",
+        "completions/_bp3 + bp3.bash    (add `render` and `--out` completions under `q` and `map`)",
+        "test/completion.sh             (add bash+zsh completion traces for `q render` and `map render`)",
+        "test/unit/dune                 (register `test_book_render` + add `2026-12-06-planning-rails-and-red-ink/quest.json` to `deps`)",
+        "test/unit/test_book_render.ml  (NEW: OUnit2 + QCheck2 laws for quest & map MD projection)",
+        "test/unit/test_chapter.ml      (add unit test for `src/skills/skills.ml` skill-node exemption)",
+        "test/render-md.sh + suites.tsv (NEW: CLI integration test proving zero SQLite I/O, atomic `--out`, exit 2 on `E_NOT_FOUND`/`E_USAGE`)",
+        "skills/red-ink-margin/SKILL.md (NEW: lean <=160 line global core skill)",
+        "src/skills/skills.ml           (add `\"red-ink-margin\"` to `core_skills`)",
+        "test/skills.sh + test_skills.ml (pin `red-ink-margin` in core skill assertions)"
+      ],
+      "names": [
+        "bp3 q render: read-only Quest Book Markdown projection verb under existing `bp3 q` door (`Names.verb_render`)",
+        "bp3 map render: read-only Map Book Markdown projection verb under existing `bp3 map` door (`Quest_map.reserved_map_verbs`)",
+        "Book_render: pure OCaml module in `src/quest/book_render.ml` (`bp3_quest`)",
+        "Map_render: pure OCaml module in `src/map/map_render.ml` (`bp3_map`)",
+        "red-ink-margin: global core skill in `skills/red-ink-margin/SKILL.md` (`Skills.core_skills`)"
+      ],
+      "concepts": [
+        "one-way book projection: `quest.json` and `map.json` remain the sole schema-validated source of truth; `bp3 q render` / `bp3 map render` generate a disposable human reading surface so Neovim + `margin` work without dual-format drift.",
+        "zero-token background wait: AGY runs `margin wait <md_path> --format json` via background `run_command` and wakes automatically on exit when the human presses `<leader>mS` or `<leader>mA` in Neovim, burning zero tokens during reading."
+      ],
+      "pseudocode": [
+        "def red_ink_margin(target_kind: Literal['quest', 'map'], slug: str):",
+        "    require_on_path('margin') or hint_install_and_offer_chat_red_ink()",
+        "    ensure_draft_desk(slug)",
+        "    door = 'q' if target_kind == 'quest' else 'map'",
+        "    flag = f'--quest {slug}' if target_kind == 'quest' else f'--map {slug}'",
+        "    run(f'bp3 pass render red-ink --stage entry {flag}')",
+        "    md_path = f'/tmp/bp3-margin/{repo_slug_hash8()}/{slug}.md'",
+        "    run(f'margin clear {md_path}')",
+        "    for round_n in range(1, 10):",
+        "        run(f'bp3 {door} render {slug} --out {md_path}')",
+        "        run(f'margin open {md_path}' + (' --refresh-base' if round_n > 1 else ''))",
+        "        seed_agent_questions(md_path)     # margin thread add --author agent --kind question",
+        "        packet = run_background_json(f'margin wait {md_path} --format json')",
+        "        if packet['decision'] == 'approved':",
+        "            break",
+        "        apply_packet_to_json_book(slug, packet)   # owner_words = verbatim thread text or changed diff hunk",
+        "    run(f'margin clear {md_path}')",
+        "    remove_file(md_path)",
+        "    run(f'bp3 pass render red-ink --stage exit {flag}')",
+        "    assert run(f'bp3 {door} check {slug}').ok"
+      ],
+      "diagrams": [
+        {
+          "title": "bp3 <-> margin Clean Decoupled Bridge",
+          "format": "ascii",
+          "lines": [
+            "  docs/quests/<q>/quest.json  (sole schema-validated source of truth)",
+            "        |",
+            "        | bp3 q render <q> --out /tmp/bp3-margin/<repo>-<h8>/<q>.md  (zero SQLite)",
+            "        v",
+            "  /tmp/bp3-margin/<repo>-<h8>/<q>.md  +  margin thread add --author agent (seeded Qs)",
+            "        |",
+            "        | margin wait <md_path> --format json   (AGY sleeps @ 0 tokens)",
+            "        v",
+            "  [Owner in Neovim: edits multiple sections + fires async agy `<leader>m?` + `<leader>mS`/`<leader>mA`]",
+            "        |",
+            "        v",
+            "  Review Packet -> AGY wakes up -> updates quest.json -> refresh-base loop until approved",
+            "        |-> margin clear + rm tmp -> Cold Exit Pass -> bp3 q check"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Build an MCP server in `bp3` to talk to Neovim/`margin`",
+          "why_rejected": "Forbidden without signoff (`daemon or service`), adds per-harness config burden, and is strictly worse than `margin wait` running as a native background CLI call."
+        },
+        {
+          "option": "Fold Markdown projection into `bp3 q r <quest> --format md`",
+          "why_rejected": "`bp3 q r` queries `bp3.sqlite` and fails `E_NOT_FOUND` on unstarted `proposed` quests; `bp3 q render` parallels `bp3 q check` as a pure static disk read."
+        },
+        {
+          "option": "Put both `render_quest_md` and `render_map_md` inside `src/quest/book_render.ml`",
+          "why_rejected": "Caught by Cold Exit Pass: `bp3_map` depends one-way on `bp3_quest`, so referencing `Quest_map.t` inside `src/quest/` fails compilation. Splitting `src/quest/book_render.ml` + `src/map/map_render.ml` respects the dune DAG cleanly."
+        },
+        {
+          "option": "Split `skills/red-ink-margin/SKILL.md` (`skills.1`) and `src/skills/skills.ml` (`skills.2`) into two commits",
+          "why_rejected": "Caught by Cold Exit Pass: `test_skills.ml:146` and `test/mode.sh:41,73` enforce a strict bijection between `skills/*/` and `src/skills/skills.ml` — neither commit order passes `make check-full`. Exempting `src/skills/skills.ml` in `chapter.ml:190` lets one atomic `skills.1` commit pass every gate."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "`margin` binary is not yet built or not on PATH when a user invokes `/red-ink-margin`",
+          "mitigation": "`skills/red-ink-margin/SKILL.md` checks `command -v margin` upfront and stops cleanly with build/PATH instructions (or offers fallback to chat `/red-ink`) instead of failing mid-session."
+        },
+        {
+          "scenario": "Temporary rendered Markdown path collides across two repos or leaves stale `margin` sessions behind",
+          "mitigation": "Use `/tmp/bp3-margin/<repo>-<hash8>/<slug>.md` outside the desk, run `margin clear <md_path>` before Round 1, and run `margin clear <md_path> && rm -f <md_path>` on approval or cancel."
+        },
+        {
+          "scenario": "`skills/red-ink-margin/SKILL.md` trips `test/skills.sh` global `legacy_pat` grep guards or omits `backpack.json` scope",
+          "mitigation": "Include the standard `Scope: active in git repos with backpack.json...` line, avoid retired filenames/strings caught by `test/skills.sh`, and run full `make check-full` + scratch `BP3_GLOBAL_HOME` `bp3 skills check`."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Decoupled `bp3` bridge: pure `render` + atomic `/red-ink-margin` skill (zero MCP)",
+        "before": "Uncertain whether `bp3` needed an MCP server to invoke `margin` or should couple `margin` inside `bp3`.",
+        "after": "Keep `margin` standalone; add pure read-only `bp3 q render` / `bp3 map render` under existing signed doors (zero SQLite, zero `--format` ceremony) + global core skill `/red-ink-margin` invoking `margin wait --format json` (first-class on AGY, portable across all harnesses).",
+        "owner_words": "5. we need something in bp3 that invokes this. a mcp? ideally its harness agnostic, and we build first for agy to call; we have a red-ink-margin skill that builds sections, etc with margin, let me read, the proposals, and for me to edit, multiple sections at once; then file the quest in bp3 to integrate with margin",
+        "date": "2026-12-07"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "craft.small-cohesive-units",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Placing `render_map_md` in `src/quest/book_render.ml` creates a Dune cycle because `bp3_map` depends one-way on `bp3_quest`.",
+          "evidence": "Cold Red Chair C1 & Cold Hickey Simplifier #1 (`src/quest/dune:3-7`, `src/map/dune:4-7`).",
+          "disposition": "settled",
+          "resolution": "Split cleanly along the library boundary: `src/quest/book_render.ml` (`bp3_quest`) owns `render_quest_md` + pure chapter helpers; `src/map/map_render.ml` (`bp3_map`) owns `render_map_md` reusing `Book_render.*`."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Splitting `skills/red-ink-margin/SKILL.md` (`skills.1`) from `src/skills/skills.ml` (`skills.2`) cannot pass `make check-full` in either commit order due to `test_skills.ml:146` / `test/mode.sh:41,73` bijection, while merging tripped `chapter.skill_node_mixed` on `src/skills/skills.ml`.",
+          "evidence": "Cold Red Chair C2 & Cold Hickey Simplifier #2 (`test/unit/test_skills.ml:146`, `test/mode.sh:41,73`, `src/quest/chapter.ml:190`).",
+          "disposition": "settled",
+          "resolution": "Added 1-line `src/skills/skills.ml` registry exemption in `Chapter.is_code_path` (inside `render.1` with unit test in `test_chapter.ml`) and collapsed `skills.1` + `skills.2` into one atomic `skills.1` node updating `skills/red-ink-margin/SKILL.md`, `src/skills/skills.ml`, `test/skills.sh`, and `test/unit/test_skills.ml`."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`E_NOT_FOUND` exit code contradicted repo exit-2 contract, `Cli.parse_flags` rejects `--format md`, `run_q` help-ordering needed explicit match, `render` verb wasn't reserved, `sqlite-engine` map has only `landed` quests, and `prove_by` checks were vacuous or ran against real `$HOME`.",
+          "evidence": "Cold Red Chair M1–M4 & Cold Hickey Simplifier #3–#4.",
+          "disposition": "settled",
+          "resolution": "Set `E_NOT_FOUND` -> exit 2, cut speculative `--format md` flag, added dedicated `parse_render_flags` + `names.ml`/`quest_map.ml` verb reservations + `test/unit/dune` deps + all-status on-disk map quest loading, fixed `BP3_DB` zero-SQLite proof and scratch `BP3_GLOBAL_HOME` skill check, unified `margin wait --format json`, fixed `door` mapping + `/tmp/bp3-margin/<repo>-<h8>/` path + approval-only loop exit."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "human-llm-interaction.rich-input-beats-typed",
+        "storage.agents-are-less-likely",
+        "orchestration.exact-work-lives-in"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-render-1-book-markdown-renderer",
+        "node": "render.1",
+        "title": "book-markdown-renderer",
+        "tldr": "Add pure `bp3 q render` & `bp3 map render` Markdown projectors, verb/completion wiring, `skills.ml` chapter exemption, and OUnit2/QCheck2 + CLI tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Implement pure `src/quest/book_render.ml` (`bp3_quest`) and `src/map/map_render.ml` (`bp3_map`) wired to `bp3 q render <quest> [--out <path>]` and `bp3 map render <slug> [--out <path>]` with zero SQLite I/O, reserve `render`, update completions, exempt `src/skills/skills.ml` in `Chapter.is_code_path`, and cover with OUnit2/QCheck2 + `test/render-md.sh`.",
+        "output": "src/quest/book_render.ml, src/map/map_render.ml, src/quest/names.ml, src/quest/main.ml, src/quest/chapter.ml, src/map/quest_map.ml, src/map/quest_map_io.ml, completions/_bp3, completions/bp3.bash, test/completion.sh, test/unit/dune, test/unit/test_book_render.ml, test/unit/test_chapter.ml, test/render-md.sh, test/suites.tsv",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 q render <quest> [--out <path>]`",
+              "`bp3 map render <slug> [--out <path>]`"
+            ],
+            "outputs": [
+              "Deterministic Markdown on stdout (or atomic `Util.write_file_atomic` + JSON verdict with `--out`)",
+              "Unit/QCheck2 tests in `test/unit/test_book_render.ml` + `test/unit/test_chapter.ml`, completion traces in `test/completion.sh`, and CLI suite `test/render-md.sh`"
+            ],
+            "error_codes": [
+              "E_NOT_FOUND",
+              "E_INVALID_SPEC",
+              "E_IO",
+              "E_USAGE"
+            ]
+          },
+          "design": {
+            "summary": "Keep `src/quest/book_render.ml` (`bp3_quest`) and `src/map/map_render.ml` (`bp3_map`, reusing `Book_render.*`) 100% pure with zero SQLite/filesystem I/O; use dedicated `parse_render_flags` matched before help-arg fallback in `run_q`; load all on-disk quest specs in `do_map_render` via `read_quest_spec_opt ~map_branch:None`; exempt `\"src/skills/skills.ml\"` in `Chapter.is_code_path` (`chapter.ml:190`).",
+            "pseudocode": [
+              "def render_quest_md(q: QuestSpec) -> str:",
+              "    parts = [header(q), render_shape_md(q), render_scope_md(q), render_contract_md(q),",
+              "             render_design_md(q), render_decisions_md(q), render_red_chair_md(q), render_nodes_md(q)]",
+              "    return '\\n\\n'.join(p for p in parts if p) + '\\n'"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`bp3 q render` and `bp3 map render` project real Quest and Map Books cleanly without creating or touching `bp3.sqlite`, `src/skills/skills.ml` exemption passes unit tests, and `make check-full` is green.",
+          "prove_by": [
+            "bash test/render-md.sh",
+            "make check-full"
+          ],
+          "done_when": "`test/render-md.sh` exits 0 proving: (1) both `bp3 q render 2026-12-06-planning-rails-and-red-ink` and `bp3 map render sqlite-engine` emit clean fenced `python` pseudocode & `text` diagrams to stdout and `--out`, (2) running with `BP3_DB=$work/no-db/bp3.sqlite` leaves `[ ! -e \"$work/no-db/bp3.sqlite\" ]` true (zero SQLite I/O), (3) missing target exits 2 (`E_NOT_FOUND`), unknown flag exits 2 (`E_USAGE`), unwritable `--out` exits 1 (`E_IO`); `test_book_render.ml` passes OUnit2 + QCheck2 laws (deterministic output, balanced code fences, zero literal `\\n`); `test_chapter.ml` verifies `src/skills/skills.ml` exemption; `test/completion.sh` and `make check-full` pass green.",
+          "trace": [
+            "$ ./bin/bp3 q render 2026-12-06-planning-rails-and-red-ink --out /tmp/test-render.md",
+            "-> {ok:true, target_kind:\"quest\", slug:\"2026-12-06-planning-rails-and-red-ink\", out:\"/tmp/test-render.md\", sections:7}"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-red-ink-margin-skill",
+        "node": "skills.1",
+        "title": "red-ink-margin-skill",
+        "tldr": "Author and register global core skill `/red-ink-margin` driving `bp3 q/map render`, agent-seeded threads, and `margin wait`.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-render-1-book-markdown-renderer"
+        ],
+        "intent": "Author `skills/red-ink-margin/SKILL.md` (`<= 160` lines), register `\"red-ink-margin\"` in `src/skills/skills.ml` (`core_skills`, permitted atomically after `render.1`'s `chapter.ml` registry exemption), and pin coverage in `test/skills.sh` and `test/unit/test_skills.ml`.",
+        "output": "skills/red-ink-margin/SKILL.md, test/skills.sh, test/unit/test_skills.ml",
+        "notes": [
+          "Atomic commit ALSO adds `\"red-ink-margin\"` to `core_skills` in `src/skills/skills.ml` (enabled by `render.1`'s 1-line `Chapter.is_code_path` exemption for `src/skills/skills.ml` so both `test_skills.ml`/`test/mode.sh` bijection and `handoff` pass in one commit).",
+          "Must include the standard `Scope: active in git repos with backpack.json...` line and avoid retired strings caught by `test/skills.sh` `legacy_pat`."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`/red-ink-margin (<quest> | --map <slug>)`"
+            ],
+            "outputs": [
+              "Lean (`<= 160` lines) `skills/red-ink-margin/SKILL.md` registered in `src/skills/skills.ml` `core_skills` and verified via scratch `BP3_GLOBAL_HOME` install + `bp3 skills check` + `make check-full`"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Wire the uniform Pass Sandwich (`bp3 pass render red-ink --stage entry|exit`), `/tmp/bp3-margin/<repo>-<hash8>/<slug>.md` rendering, `margin clear` -> `margin open [--refresh-base]` -> `margin thread add --author agent` -> background `margin wait <md_path> --format json`, apply Review Packet (recording verbatim thread text or changed diff hunk as `owner_words`), loop until `decision == 'approved'`, cleanup temp file + session, and close with `bp3 q/map check`.",
+            "pseudocode": [
+              "def red_ink_margin_skill(target_kind, slug):",
+              "    require_on_path('margin') or hint_install_and_offer_chat_red_ink()",
+              "    ensure_draft_desk(slug)",
+              "    run_entry_pass_red_ink(target_kind, slug)",
+              "    md = f'/tmp/bp3-margin/{repo_slug_hash8()}/{slug}.md'",
+              "    run(f'margin clear {md}')",
+              "    loop_render_seed_wait_apply_until_approved(target_kind, slug, md)",
+              "    run(f'margin clear {md}') ; remove_file(md)",
+              "    run_exit_pass_and_check(target_kind, slug)"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`skills/red-ink-margin/SKILL.md` is authored, registered in `src/skills/skills.ml` `core_skills`, passes scratch `BP3_GLOBAL_HOME` install + check, and `make check-full` is green.",
+          "prove_by": [
+            "wc -l skills/red-ink-margin/SKILL.md (<= 160 lines)",
+            "tmp=$(mktemp -d) && BP3_GLOBAL_HOME=\"$tmp/home\" BP3_COMPLETIONS_DIR=\"$tmp/comp\" BP3_DB=\"$tmp/bp3.sqlite\" ./bin/bp3 skills install --global --harness=all && BP3_GLOBAL_HOME=\"$tmp/home\" ./bin/bp3 skills check",
+            "make check-full"
+          ],
+          "done_when": "`skills/red-ink-margin/SKILL.md` is <=160 lines with valid frontmatter and `backpack.json` scope line, `\"red-ink-margin\"` is in `src/skills/skills.ml` `core_skills` and pinned in `test/skills.sh` + `test/unit/test_skills.ml`, scratch `BP3_GLOBAL_HOME` install + `bp3 skills check` exit 0, and `make check-full` exits 0.",
+          "trace": [
+            "$ BP3_GLOBAL_HOME=\"$tmp/home\" ./bin/bp3 skills check",
+            "-> ok: all core and dev skills valid (including red-ink-margin)"
+          ]
+        }
+      }
+    ]
+  }
+}
