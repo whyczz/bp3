@@ -1,0 +1,508 @@
+{
+  "version": 1,
+  "quest": "2026-12-06-planning-passes-and-simplifier",
+  "status": "proposed",
+  "date": "2026-12-06",
+  "title": "Planning Middleware Passes (`backpack.json#planning.passes`), Execution Graders (`execution.{gate,graders}`), Simplicity Subagent Lens, and `bp3 pass` CLI",
+  "tldr": "Make planning vs execution explicit in `backpack.json` (`planning.passes` + `execution.{gate,graders}`), build the cold Rich Hickey `simplifier` + built-in pass briefs with optional custom `prompt_file`, and wire `bp3 pass list|render` into planning skills.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Planning skills (`skills/{quest,map,red-ink}/SKILL.md`) hardcode their Entry/Exit subagent rosters and ad-hoc prompts in markdown prose, so repos cannot attach custom domain lenses (e.g. quant risk or security), swap model tiers, or get consistent cold `simplifier` cut lists. Meanwhile `backpack.json` names commit-time graders `grade.{gate,roles}` without making the planning-vs-execution phase boundary explicit.",
+      "goal": "Promote `docs/icebox/2026-12-06-declarative-passes-middleware-registry.json` (copied verbatim to `icebox.json`) into a de-complected planning middleware system: (1) make phase boundaries explicit in `backpack.json` (`planning.passes.{entry,exit}` for planning middleware and `execution.{gate,graders}` for commit-time `/induct` grading, hard-cut cleanly in `alpha` with a crisp `E_INVALID_CONFIG` migration hint on legacy `grade`), (2) implement the built-in cold planning lenses (`codebase-spirit`, `external-sota`, `simplifier` [Entry + Exit Rich Hickey Simple Made Easy & Density], `red-chair`) plus optional repo-relative `prompt_file` custom lenses inside `bp3_quest` (`src/quest/pass.ml` + `pass_io.ml`), (3) ship top-level `bp3 pass list|render` writing sibling brief files under `/tmp/bp3-desks/.../briefs/passes/` and returning digest-verified 3-line `prompt_stub`s (reusing `Brief.digest_of`, `Brief.stub_instruction`, and `write_file_atomic`), and (4) wire `bp3 pass render` + `execution.{gate,graders}` into skills, completions, and docs.",
+      "demo": [
+        "# 1. Inspect resolved planning middleware passes from backpack.json (defaults work with zero config)",
+        "$ bp3 pass list --format table",
+        "-> entry: codebase-spirit (flash), external-sota (flash), simplifier (flash) | exit: red-chair (flash), simplifier (flash)",
+        "# 2. Render Entry Pass cold briefs for /quest (writes 3 sibling brief files + 3 digest-verified prompt_stubs)",
+        "$ bp3 pass render quest --stage entry --intent 'Add SQLite cache'",
+        "-> {ok:true, skill:'quest', stage:'entry', passes:[{id:'codebase-spirit', model:'flash', skipped:false, brief_path:'...', prompt_stub:'...'}, {id:'external-sota', ...}, {id:'simplifier', ...}]}",
+        "# 3. Render Exit Pass cold briefs (Cold Red Chair || Cold Hickey Simplifier emitting simplifier.{cut,collapse,simplify,delete})",
+        "$ bp3 pass render quest --stage exit --quest 2026-12-06-demo",
+        "-> {ok:true, skill:'quest', stage:'exit', target:'quest:2026-12-06-demo', passes:[{id:'red-chair', ...}, {id:'simplifier', ...}]}",
+        "# 4. /red-ink Entry Pass skips redundant preflight when preflight_research is already populated (--force overrides)",
+        "$ bp3 pass render red-ink --stage entry --quest 2026-12-06-demo",
+        "-> {ok:true, passes:[{id:'codebase-spirit', skipped:true, skip_reason:'preflight_research already populated'}, ...]}",
+        "# 5. Legacy `grade` key in backpack.json gets a crisp alpha migration hint instead of silent drift",
+        "$ bp3 config  # on legacy manifest with 'grade'",
+        "-> exit 1 {code:'E_INVALID_CONFIG', detail:\"unknown key 'grade'; renamed to 'execution' ({gate, graders})\"}"
+      ],
+      "success_picture": [
+        "`backpack.json` v1 makes planning vs execution explicit via `planning.passes.{entry,exit}` (sensible defaults when omitted; optional repo-relative `prompt_file` for custom lenses) and `execution.{gate,graders}` (hard-cut from `grade.{gate,roles}` in alpha with a clear `E_INVALID_CONFIG` migration hint on legacy `grade`).",
+        "Pure `src/quest/pass.ml` renders cold briefs for all 4 built-in planning lenses (`codebase-spirit`, `external-sota`, `simplifier` Entry + Exit modes grounded in Rich Hickey Simple Made Easy & `craft.simple-made-easy-density`, and `red-chair`) plus custom repo `prompt_file` lenses, reusing `Brief.digest_of` and `Brief.stub_instruction`.",
+        "Top-level `bp3 pass list|render` (signed into `context.json#chapters.rules.surfaces.bp3_cli`) writes atomic sibling brief files under `<repo_desks_dir>/briefs/passes/` returning 3-line `prompt_stub`s, takes explicit `--quest <q> | --map <m>` (zero ambiguity), auto-skips redundant `preflight_research` lenses on `red-ink` Entry unless `--force`, and refuses path-traversal `prompt_file`s (`E_INVALID_CONFIG` / `E_NOT_FOUND`).",
+        "Planning skills (`quest`, `map`, `red-ink`) invoke `bp3 pass render` instead of hardcoding subagent prompt blocks, execution skills (`induct-quest*`, `induct-map*`, `using-bp3`, `AGENTS.md`/`CLAUDE.md`) use `execution.{gate,graders}`, and `make check-full` is green across all suites."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "3-agent Entry Pass (Codebase Spirit || External SOTA || Hickey Simplifier) + 2-agent Cold Exit Pass (Cold Red Chair || Cold Hickey Simplifier) audited all `backpack.json` / `grade.{gate,roles}` consumers across OCaml, scripts/receipt, skills, and tests (including hidden fixtures in `test/migrate-md.sh`, `test/sqlite-engine-e2e.sh`, `test/red-ink.sh`), verified reuse of `Brief.digest_of` + `Brief.stub_instruction` + `write_file_atomic`, cut `when` predicates / `--stage post` / per-skill override bloat / `--stage` on `pass list`, replaced ambiguous `--target` with explicit `--quest | --map`, and fixed `custom_prompts` + optional `lifecycle` before writing code.",
+        "files_read": [
+          "backpack.json",
+          "src/quest/backpack.ml",
+          "src/quest/brief.ml",
+          "src/quest/config.ml",
+          "src/quest/layout.ml",
+          "src/quest/main.ml",
+          "src/quest/names.ml",
+          "src/quest/chapter.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "scripts/receipt",
+          "context.json",
+          "docs/quests/2026-12-06-planning-passes-and-simplifier/icebox.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://code.claude.com/docs/en/hooks",
+            "takeaway": "Declarative JSON lifecycle config enforces deterministic workflow boundaries outside advisory LLM prompt prose."
+          },
+          {
+            "source": "https://docs.langchain.com/oss/python/langchain/middleware",
+            "takeaway": "Composable before/after middleware isolates cross-cutting concerns into small ordered passes instead of monolithic prompts."
+          },
+          {
+            "source": "https://arxiv.org/abs/2310.01798",
+            "takeaway": "Huang et al. (ICLR 2024): intrinsic self-correction fails without external cold feedback, making cold subagent passes mandatory."
+          },
+          {
+            "source": "https://arxiv.org/abs/2608.18167",
+            "takeaway": "Qiu & Gill (ICML DL4C): minimal distinct-role cold reviewers with grounded evidence outperform consensus prompt teams."
+          },
+          {
+            "source": "https://www.infoq.com/presentations/Simple-Made-Easy/",
+            "takeaway": "Rich Hickey (Strange Loop 2011): objective complection axes give the Simplicity subagent concrete cut-list criteria instead of taste nits."
+          }
+        ],
+        "constraints_challenged": [
+          "Sign top-level `bp3 pass` into `context.json#chapters.rules.surfaces.bp3_cli` in `pass.1` (owner-approved 2026-12-06; zero new Dune lib — lives inside `bp3_quest`).",
+          "Hard-cut `backpack.json#grade.{gate,roles}` -> `execution.{gate,graders}` in `alpha` lifecycle (zero dual-schema compat baggage; crisp `E_INVALID_CONFIG` hint points host repos at the rename).",
+          "Reject `when` runtime predicates, `--stage post`, and per-skill override matrices in static `backpack.json` so repo config never complects with per-session state."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Rename `backpack.json#grade.{gate,roles}` -> `execution.{gate,graders}` across `src/quest/{backpack,config,brief,main,migrate_md}.ml`, `src/warden/{warden,warden_io}.ml`, `scripts/receipt`, `backpack.json`, `skills/`, `AGENTS.md`/`CLAUDE.md`, and all test suites (including `test/migrate-md.sh`, `test/sqlite-engine-e2e.sh`, `test/red-ink.sh`), with an explicit `E_INVALID_CONFIG` migration hint whenever legacy `grade` is present.",
+        "Add flat `planning.passes.{entry,exit}` to `backpack.json` (`src/quest/backpack.ml`, single owner of `builtin_pass_ids`) with built-in defaults (`entry: [codebase-spirit, external-sota, simplifier]`, `exit: [red-chair, simplifier]`), reusing `Backpack.model_tier option` (omitted `model` = inherit) and optional safe repo-relative `prompt_file` for custom lenses.",
+        "Sign top-level `bp3 pass` into `context.json#chapters.rules.surfaces.bp3_cli` (+ dated owner-words entry in `signoffs[]`) and add `pass` to `context.json#chapters.terms` in `pass.1`.",
+        "Implement pure `src/quest/pass.ml` (4 built-in cold planning lenses including Entry + Exit **Rich Hickey Simplifier** emitting `simplifier.{cut,collapse,simplify,delete}` into `chapters.red_chair.findings[]`, multi-pass `custom_prompts` map, optional `lifecycle`, deterministic `red-ink` Entry skip derived purely from `target_raw`, and shared 3-line `prompt_stub` via `Brief.digest_of` + `Brief.stub_instruction`) + thin `src/quest/pass_io.ml` (`bp3 pass list`, `bp3 pass render <quest|map|red-ink> --stage <entry|exit> [--quest <q> | --map <m>] [--intent <text>] [--force]`).",
+        "Wire `Names.door_pass = \"pass\"`, `main.ml` dispatch, zsh/bash completions (`completions/{_bp3,bp3.bash}`), unit + QCheck tests (`test/unit/test_pass.ml`), `test/completion.sh`, and shell suite `test/pass.sh` registered in `test/suites.tsv`.",
+        "Update planning & execution skills (`quest`, `map`, `red-ink`, `naming`, `using-bp3`, `induct-quest*`, `induct-map*`), local `DEV_SKILLS` renders, `AGENTS.md`/`CLAUDE.md`, and `test/skills.sh` in a dedicated `skills.1` node."
+      ],
+      "out": [
+        "Runtime `when` predicates (`always | if_missing | multi_turn`) or per-skill override matrices in `backpack.json` (cut by Entry Pass Simplifier — `red-ink` skip is derived deterministically from the target Book).",
+        "`--stage post` subagent rendering (`auto-warden-hci` stays a direct deterministic `bp3 warden` CLI call, never wrapped as a subagent brief).",
+        "Standalone human-invocable `/simplify` skill or adding a 4th `simplifier` role inside `execution.graders` (code-time grading stays on the `craft` grader enforcing `craft.simple-made-easy-density`).",
+        "New OCaml Dune library (`src/pass/`) or SQLite schema bump (`bp3 pass` is stateless read+render inside `bp3_quest`)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "backpack.json#planning.passes: optional `{ entry?: PassSpec[], exit?: PassSpec[] }` where `PassSpec = { id: string, model?: flash_lite|flash|pro, prompt_file?: repo-rel-path }` (built-in ids: `codebase-spirit`, `external-sota`, `simplifier`, `red-chair`; any custom id requires `prompt_file`)",
+        "backpack.json#execution: optional `{ gate?: string, graders?: { micro?, standard?, high-blast-radius?, mechanical_delta? } }` (legacy root key `grade` refused with `E_INVALID_CONFIG` migration hint)",
+        "CLI: `bp3 pass list [--format json|table]`",
+        "CLI: `bp3 pass render <quest|map|red-ink> --stage <entry|exit> [--quest <q> | --map <m>] [--intent <text>] [--force]` (refuses `--quest` + `--map` together and refuses `--intent` on `--stage exit` with `E_USAGE`)"
+      ],
+      "outputs": [
+        "`bp3 config` `.repo_config` exposes `planning.passes` and `execution.{gate,graders}`",
+        "`bp3 pass list` returns `{ ok: true, planning: { entry: [...], exit: [...] } }` (or compact table)",
+        "`bp3 pass render` writes atomic cold brief files under `<repo_desks_dir>/briefs/passes/<target_key>/<skill>-<stage>-<id>.md` and returns `{ ok: true, skill, stage, target, passes: [{ id, model, skipped, skip_reason, brief_path, brief_digest, prompt_stub }] }`",
+        "Cold `simplifier` brief requires concrete `simplifier.{cut,collapse,simplify,delete}` findings (or explicit `0 cuts found — every piece load-bearing` certification) shaped directly for `chapters.red_chair.findings[]`"
+      ],
+      "error_codes": [
+        "E_INVALID_CONFIG (legacy `grade` key in `backpack.json`, unknown built-in pass without `prompt_file`, path traversal `..` or absolute `prompt_file`, invalid model tier, empty stage list)",
+        "E_NOT_FOUND (missing `--quest`/`--map` Book on `exit` or `red-ink`, or missing `prompt_file` on disk)",
+        "E_USAGE (unknown skill/stage, missing `--stage`, both `--quest` and `--map`, or `--intent` passed on `--stage exit`)"
+      ]
+    },
+    "design": {
+      "summary": "Pure Applicative `Backpack` manifest evolution (`planning.passes` + `execution.{gate,graders}`, owning `builtin_pass_ids`) paired with pure `Pass` brief compilation (`src/quest/pass.ml`) and thin atomic file edge (`src/quest/pass_io.ml`) inside `bp3_quest`, reusing `Brief.digest_of`, `Brief.stub_instruction`, `write_file_atomic`, and `Worktree.repo_desks_dir ()` so planning passes and execution graders share one cold-brief stub mechanism without complecting their runtime contracts.",
+      "data_models": [
+        "`Backpack.pass_spec = { ps_id : string; ps_model : model_tier option; ps_prompt_file : string option }`",
+        "`Backpack.planning_passes = { pp_entry : pass_spec list; pp_exit : pass_spec list }` (default: `entry = [codebase-spirit(flash); external-sota(flash); simplifier(flash)]`, `exit = [red-chair(flash); simplifier(flash)]`)",
+        "`Backpack.t`: replaces `grade_gate`/`grade_roles` with `execution_gate : string option`, `execution_graders : execution_graders`, plus `planning_passes : planning_passes` (preserving `Backpack.render` omitting defaults so `nlines <= 15`)",
+        "`Pass.target_ref = Target_quest of string | Target_map of string`",
+        "`Pass.render_input = { skill : skill_kind; stage : stage; target : target_ref option; intent : string option; lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option; lifecycle_note : string option; context : Context_spec.t option; target_path : string option; target_raw : string option; force : bool; custom_prompts : (string * string) list }`"
+      ],
+      "state_machine": [
+        "Stateless pure compilation: `(Backpack.planning_passes, Context_spec.t option, target Book snapshot, custom_prompts) -> rendered_pass list`.",
+        "Deterministic `red-ink` Entry skip rule (purely derived from `target_raw` inside `Pass` when `skill = Red_ink && stage = Entry && not force`): skip `codebase-spirit` and `external-sota` when `target_raw` already populates `preflight_research`, and skip `simplifier` when `target_raw` already records `simplifier.*` in `chapters.red_chair.findings[]`.",
+        "Exit stage and `red-ink` Entry require an explicit `--quest <q>` or `--map <m>` (resolving `quest.red-ink.json` -> `quest.json` or `map.red-ink.json` -> `map.json` with zero cross-kind ambiguity)."
+      ],
+      "functions": [
+        "src/quest/backpack.ml: `builtin_pass_ids`, `decode_planning`, `decode_execution`, `default_planning_passes`, `default_execution_graders`, explicit migration error when root key `grade` appears",
+        "src/quest/pass.ml: pure `has_preflight_of_raw`, `has_simplifier_of_raw`, `should_skip`, `render_brief`, `render_stage`, `prompt_stub_of` (via `Brief.digest_of` + `Brief.stub_instruction`), `render_list_json`, `render_list_table`",
+        "src/quest/pass_io.ml: `resolve_target_book`, `load_custom_prompts`, `write_pass_brief`, `run : string list -> int`",
+        "src/quest/layout.ml: `pass_brief_path` under `<repo_desks_dir>/briefs/passes/...`"
+      ],
+      "layout": [
+        "BEFORE: backpack.json (`grade.{gate,roles}`); src/quest/{backpack,brief,config,layout,main,names,migrate_md}.ml; src/warden/{warden,warden_io}.ml; scripts/receipt; skills/* hardcoding pass prompts",
+        "AFTER (zero new Dune libraries, zero SQLite schema changes):",
+        "  backpack.json                  (`planning.passes` + `execution.{gate,graders}`)",
+        "  context.json                   (`bp3 pass` signed in `chapters.rules.surfaces.bp3_cli` + `pass` term in `chapters.terms`, updated in `pass.1`)",
+        "  src/quest/backpack.ml          (Applicative `planning` + `execution` decoders, `builtin_pass_ids`, legacy `grade` migration hint)",
+        "  src/quest/pass.ml              (pure built-in lenses including Hickey `simplifier` + multi-pass `custom_prompts` + skip rules)",
+        "  src/quest/pass_io.ml           (thin CLI edge: `bp3 pass list|render`, atomic brief writes under `/tmp/bp3-desks/.../briefs/passes/`)",
+        "  src/quest/{brief,config,layout,main,names,migrate_md}.ml + src/warden/{warden,warden_io}.ml + scripts/receipt",
+        "  completions/{_bp3,bp3.bash}    (`bp3 pass list|render` completions)",
+        "  test/unit/test_pass.ml + test/pass.sh (registered in test/suites.tsv)",
+        "  skills/{quest,map,red-ink,naming,using-bp3,induct-quest*,induct-map*}/SKILL.md + AGENTS.md/CLAUDE.md"
+      ],
+      "names": [
+        "planning.passes: `backpack.json` block configuring planning-stage middleware (`entry[]`, `exit[]`)",
+        "execution.gate / execution.graders: renamed from `grade.gate` / `grade.roles` so planning vs execution is unmistakable",
+        "bp3 pass: top-level CLI door (`Names.door_pass = \"pass\"`) with two verbs: `list` and `render`",
+        "codebase-spirit / external-sota / simplifier / red-chair: the 4 built-in planning pass IDs (owned by `Backpack.builtin_pass_ids`)",
+        "prompt_file: optional repo-relative markdown file path on a `PassSpec` for repo-custom lenses (validated against traversal)",
+        "simplifier.{cut,collapse,simplify,delete}: structured rule IDs emitted by the `simplifier` lens into `chapters.red_chair.findings[]`"
+      ],
+      "concepts": [
+        "planning pass: a cold, read-only subagent lens configured under `backpack.json#planning.passes` and compiled by `bp3 pass render` for `/quest`, `/map`, and `/red-ink`",
+        "execution grader: a commit-bound cold verifier configured under `backpack.json#execution.graders` and run in a detached grade desk during `/induct` (renamed from `grade.roles` to separate planning from execution)",
+        "hickey simplifier lens: built-in `simplifier` pass (Entry + Exit modes) grounded in Rich Hickey's Simple Made Easy & `craft.simple-made-easy-density` that produces a deletion-first cut list instead of advisory prose",
+        "digest-verified pass stub: 3-line verbatim `prompt_stub` pointing to an atomic brief file under `/tmp/bp3-desks/.../briefs/passes/` (same zero-bloat pattern as execution grader `prompt_stub`s)"
+      ],
+      "pseudocode": [
+        "def render_stage(cfg: Backpack, inp: RenderInput) -> list[RenderedPass]:",
+        "    specs = cfg.planning.passes.entry if inp.stage == 'entry' else cfg.planning.passes.exit",
+        "    out = []",
+        "    for spec in specs:",
+        "        if (reason := should_skip(inp, spec.id)):  # derived purely from inp.target_raw",
+        "            out.append(RenderedPass(spec.id, spec.model, skipped=True, skip_reason=reason))",
+        "            continue",
+        "        body = compile_brief(spec, inp, custom=inp.custom_prompts.get(spec.id))",
+        "        path = write_atomic(pass_brief_path(inp.target, inp.skill, inp.stage, spec.id), body)",
+        "        digest = Brief.digest_of(body)",
+        "        stub = format_stub(header(spec, inp), path, digest, Brief.stub_instruction)",
+        "        out.append(RenderedPass(spec.id, spec.model, skipped=False, brief_path=path, brief_digest=digest, prompt_stub=stub))",
+        "    return out"
+      ],
+      "diagrams": [
+        {
+          "title": "Explicit Phase Separation in backpack.json & Cold Brief Compilation",
+          "format": "ascii",
+          "lines": [
+            "backpack.json",
+            "  |-- planning.passes.{entry,exit}   --> bp3 pass render <quest|map|red-ink> --stage entry|exit [--quest <q>|--map <m>]",
+            "  |                                         |-- built-in: codebase-spirit, external-sota, simplifier, red-chair",
+            "  |                                         |-- custom:   repo-relative prompt_file (.md)",
+            "  |                                         +--> /tmp/bp3-desks/.../briefs/passes/*.md + 3-line prompt_stub",
+            "  |",
+            "  |-- execution.{gate,graders}       --> e handoff --prepare-grades (detached commit grade desk)",
+            "  |-- warden.{grade_wall_s}          --> bp3 warden (deterministic post-quest & HCI audit)",
+            "  +-- release.{target}               --> bp3 release (owner-gated CAS promotion)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Store `when` predicates (`always|if_missing|multi_turn`), `--stage post`, and `defaults` + 3 per-skill override blocks in `backpack.json`",
+          "why_rejected": "Complects static repo manifest with runtime session/quest state (`post` is a direct `bp3 warden` CLI call, not a subagent brief; `red-ink` skip is derived deterministically from the target Book; 3 per-skill matrices are speculative before any repo diverges)."
+        },
+        {
+          "option": "Keep dual read-compat fallback for legacy `grade` alongside `execution` in `backpack.ml`",
+          "why_rejected": "bp3 is in `alpha` lifecycle (`craft.challenge-stale-constraints`); dual schema decoding/rendering doubles `Backpack` surface area. Hard-cutting with an explicit `E_INVALID_CONFIG` migration hint gives host repos an unmistakable 1-line upgrade path."
+        },
+        {
+          "option": "Create a separate `src/pass/` Dune library (`bp3_pass`)",
+          "why_rejected": "Unlike `bp3_map` and `bp3_red_ink`, `bp3 pass` has zero SQLite tables and zero extra dependencies; living in `src/quest/pass.ml` + `pass_io.ml` avoids library/namespace ceremony."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A custom `prompt_file` attempts path traversal (`../../etc/passwd` or `/abs/path`)",
+          "mitigation": "Reject any `prompt_file` starting with `/` or containing `..` at `Backpack.parse` time (`E_INVALID_CONFIG`), and verify file existence at `bp3 pass render` time (`E_NOT_FOUND`)."
+        },
+        {
+          "scenario": "Host repo (`predictor`) still has legacy `grade` key in `backpack.json` after upgrading bp3",
+          "mitigation": "`Backpack.decode_manifest` detects legacy `grade` explicitly and emits `E_INVALID_CONFIG` with an exact migration message naming `execution: { gate, graders }` (plus `scripts/receipt` reads `.execution.gate`)."
+        },
+        {
+          "scenario": "`bp3 pass render` writes brief files inside the git desk, tripping `E_DIRTY_TREE`",
+          "mitigation": "Write exclusively under `<Worktree.repo_desks_dir ()>/briefs/passes/...` (`/tmp/bp3-desks/...`), matching `e handoff --prepare-grades`."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Explicit planning vs execution phase blocks in `backpack.json`",
+        "before": "`backpack.json` had `grade.{gate,roles}` and no planning pass configuration.",
+        "after": "Rename `grade.{gate,roles}` -> `execution.{gate,graders}` (hard-cut in alpha with `E_INVALID_CONFIG` migration hint) and add `planning.passes.{entry,exit}`.",
+        "owner_words": "Yeah, the grades are more for during the execution. These passes are more for planning. So do we wanna make this explicit — planning.passes, and execution.graders?",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "Pass brief placement: built-in lenses + optional repo `prompt_file`",
+        "before": "Subagent prompts lived inline in `skills/{quest,map,red-ink}/SKILL.md`.",
+        "after": "Built-in bp3 pass briefs (`codebase-spirit`, `external-sota`, `simplifier`, `red-chair`) in `src/quest/pass.ml` + optional repo-relative `prompt_file` for custom lenses.",
+        "owner_words": "(Recommended) Built-in bp3 pass briefs (codebase-spirit, external-sota, simplifier, red-chair, auto-warden-hci) + optional repo-local prompt_file for custom lenses",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "Top-level `bp3 pass` CLI door signoff",
+        "before": "10 top-level CLI surfaces in `context.json#chapters.rules.surfaces.bp3_cli` (no `bp3 pass`).",
+        "after": "Sign top-level `bp3 pass` (`list`, `render`) into `context.json#chapters.rules.surfaces.bp3_cli` returning sibling brief files and 3-line `prompt_stub`s.",
+        "owner_words": "(Recommended) Add a small `bp3 pass render <skill> --stage <entry|exit|post> --target <slug>` CLI door that writes sibling brief files and returns 3-line prompt_stubs (like --prepare-grades)",
+        "date": "2026-12-06"
+      },
+      {
+        "topic": "`simplifier` subagent scope (Entry + Exit planning modes)",
+        "before": "No compiled cold `simplifier` brief; skills described Hickey pass in prose.",
+        "after": "Planning Entry + Exit modes (`simplifier.{cut,collapse,simplify,delete}` into `chapters.red_chair.findings[]`); code-time grading remains on the `craft` grader (`craft.simple-made-easy-density`).",
+        "owner_words": "(Recommended) Planning Entry + Exit modes (`simplifier.{cut,collapse,simplify,delete}` into `chapters.red_chair.findings[]`), while code-time grading stays on the `craft` grader (`craft.simple-made-easy-density`)",
+        "date": "2026-12-06"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Adding top-level `bp3 pass` adds a new CLI surface outside `context.json#chapters.rules.surfaces.bp3_cli`.",
+          "evidence": "context.json lines 233-244 list 10 CLI doors without `bp3 pass`.",
+          "disposition": "settled",
+          "resolution": "Owner explicitly approved `bp3 pass` on 2026-12-06; `pass.1` records the dated owner_words signoff in `context.json#chapters.rules.signoffs[]` and adds `pass` to `chapters.terms` right alongside the CLI implementation."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Encoding `when` predicates (`always|if_missing|multi_turn`), `--stage post`, and `--stage` on `bp3 pass list` complects static repo config with per-session state.",
+          "evidence": "Entry + Exit Pass Simplifier audits of backpack.json:1-17 and quest.json contract.",
+          "disposition": "settled",
+          "resolution": "Dropped `when`, `--stage post`, and `--stage` on `bp3 pass list`; `red-ink` Entry skip is derived purely from `target_raw` (`--force` overrides), and `auto-warden-hci` stays a direct `bp3 warden` CLI call."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`defaults` + 3 per-skill override blocks, derived booleans + singular `custom_prompt` in `Pass.render_input`, and duplicated `builtin_ids` across `Backpack`/`Pass` add speculative bloat and a multi-custom-pass bug.",
+          "evidence": "Exit Pass Simplifier (`52bcc543`): quest.json:125,319,377.",
+          "disposition": "settled",
+          "resolution": "Collapsed `planning.passes` to flat `{ entry, exit }` reusing `Backpack.model_tier option`; replaced `custom_prompt` with `custom_prompts : (string * string) list`; derived preflight/simplifier checks inside pure `Pass`; made `Backpack.builtin_pass_ids` the single owner and moved `context.json` `bp3 pass` signoff to `pass.1`."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Carrying dual `grade` + `execution` decoding/serialization in `backpack.ml` complects `Backpack.t` in alpha lifecycle.",
+          "evidence": "backpack.json:4-5 (`alpha`), src/quest/backpack.ml:77-86,156-229, `craft.challenge-stale-constraints`.",
+          "disposition": "settled",
+          "resolution": "Hard-cut `grade` -> `execution` (`gate`, `graders`) in `backpack.ml` and `scripts/receipt`, emitting a crisp `E_INVALID_CONFIG` migration hint whenever legacy `grade` is encountered."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.missing-test-fixtures",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "`cfg.1` omitted 3 shell suites writing legacy `grade` in `backpack.json` (`test/migrate-md.sh:30`, `test/sqlite-engine-e2e.sh:53`, `test/red-ink.sh:24`), which would break `make check-full` under the hard cut.",
+          "evidence": "Exit Pass Cold Red Chair (`502c0342`) verified `test/migrate-md.sh:30`, `test/sqlite-engine-e2e.sh:53`, `test/red-ink.sh:24`.",
+          "disposition": "settled",
+          "resolution": "Added all 3 shell suites to `cfg.1` output/notes so `make check-full` stays 100% green after `cfg.1`."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "red-chair.target-and-lifecycle-edge",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Non-optional `Pass.render_input.lifecycle` conflicts with zero-config/absent `backpack.json` (`lifecycle-single-source`), and `--target <slug>` is ambiguous between quest and map slugs.",
+          "evidence": "Exit Pass Cold Red Chair (`502c0342`) + Simplifier (`52bcc543`): `src/quest/brief.ml:17`, `context.json:144`.",
+          "disposition": "settled",
+          "resolution": "Typed `lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option`, replaced `--target <slug>` with explicit `--quest <q> | --map <m>` (matching `bp3 red-ink start`), and refused `--intent` on `--stage exit` with `E_USAGE`."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "orchestration.subagents-earn-their-keep",
+        "engineering-canon.hickey-simple-made-easy",
+        "engineering-canon.yagni-amplifies-building-is",
+        "review-loops.judges-favor-their-own",
+        "learning-and-org-scale.instruction-files-are-weak"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-cfg-1-planning-execution-manifest",
+        "node": "cfg.1",
+        "title": "planning-execution-manifest",
+        "tldr": "Rename `backpack.json#grade` -> `execution.{gate,graders}`, add `planning.passes.{entry,exit}`, and migrate all OCaml/shell/test consumers.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Make planning vs execution explicit across `backpack.json`, `Backpack` (owning `builtin_pass_ids`), all OCaml/shell consumers (`config`, `brief`, `main`, `migrate_md`, `warden`, `scripts/receipt`), and every affected unit and shell test suite.",
+        "output": "backpack.json, src/quest/backpack.ml, src/quest/config.ml, src/quest/brief.ml, src/quest/main.ml, src/quest/migrate_md.ml, src/warden/warden.ml, src/warden/warden_io.ml, scripts/receipt, test/unit/test_backpack.ml, test/unit/test_brief.ml, test/unit/test_warden.ml, test/config.sh, test/receipt.sh, test/g.sh, test/migrate-md.sh, test/sqlite-engine-e2e.sh, test/red-ink.sh",
+        "notes": [
+          "Requires `--allow-protected` on handoff because `scripts/receipt` (`.execution.gate`) is updated.",
+          "Use Applicative `Json_decode` (`let+`/`and+`) for `decode_planning` and `decode_execution`; reject legacy root key `grade` with an explicit `E_INVALID_CONFIG` migration hint naming `execution: { gate, graders }`.",
+          "Keep `Backpack.render` omitting default `planning.passes` and `execution.graders` so `bp3 init-repo` stays concise (`nlines <= 15` in `test/unit/test_backpack.ml`).",
+          "Validate `prompt_file` at decode time: non-empty, relative (no leading `/`), no `..` path segments; custom non-built-in pass IDs must provide `prompt_file`.",
+          "Migrate legacy `grade` manifest fixtures in `test/config.sh`, `test/receipt.sh`, `test/g.sh`, `test/migrate-md.sh:30`, `test/sqlite-engine-e2e.sh:53`, and `test/red-ink.sh:24` so `make check-full` stays 100% green."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "backpack.json with optional `planning: { passes: { entry?, exit? } }` and `execution: { gate?, graders? }`"
+            ],
+            "outputs": [
+              "`bp3 config` `.repo_config` exposing `planning.passes` and `execution.{gate,graders}`",
+              "`scripts/receipt` reading `.execution.gate` from `backpack.json`"
+            ],
+            "error_codes": [
+              "E_INVALID_CONFIG"
+            ]
+          },
+          "design": {
+            "summary": "Pure Applicative `Backpack` decoders owning `builtin_pass_ids` with built-in defaults for `planning.passes` and `execution.graders`, rejecting legacy `grade` with an explicit migration error.",
+            "pseudocode": [
+              "def decode_pass_spec(obj):",
+              "    id = non_empty_slug(obj['id'])",
+              "    model = opt_model_tier(obj.get('model'))  # None = inherit",
+              "    prompt_file = opt_safe_rel_path(obj.get('prompt_file'))",
+              "    if id not in BUILTIN_PASS_IDS and prompt_file is None:",
+              "        return Err('custom pass requires prompt_file')",
+              "    return Ok(PassSpec(id, model, prompt_file))"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`backpack.json`, `bp3 config`, `scripts/receipt`, `Warden`, `Brief`, and all test suites enforce `planning.passes` and `execution.{gate,graders}` with clean `E_INVALID_CONFIG` refusals on legacy `grade` and unsafe `prompt_file`.",
+          "prove_by": [
+            "dune runtest (test_backpack.ml, test_brief.ml, test_warden.ml)",
+            "bash test/config.sh && bash test/receipt.sh && bash test/g.sh && bash test/migrate-md.sh && bash test/sqlite-engine-e2e.sh && bash test/red-ink.sh",
+            "make check-full"
+          ],
+          "done_when": "`bp3 config` surfaces `planning.passes` + `execution.{gate,graders}`, legacy `grade` fails `E_INVALID_CONFIG` with migration guidance, `prompt_file` traversal fails `E_INVALID_CONFIG`, `Backpack.render` stays <= 15 lines, and `make check-full` is green.",
+          "trace": [
+            "bp3 config -> .repo_config.planning.passes.entry has [codebase-spirit, external-sota, simplifier] and .repo_config.execution.graders has lane maps",
+            "legacy backpack.json with 'grade' -> exit 1 {code: E_INVALID_CONFIG, detail: contains 'execution'}"
+          ]
+        }
+      },
+      {
+        "id": "node-pass-1-simplicity-lens-and-cli",
+        "node": "pass.1",
+        "title": "simplicity-lens-and-cli",
+        "tldr": "Build pure `pass.ml` (4 lenses incl. Hickey `simplifier` + custom `prompt_file`), `bp3 pass list|render`, `context.json` signoff, & completions.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-cfg-1-planning-execution-manifest"
+        ],
+        "intent": "Implement pure planning-pass brief compilation (including the Entry + Exit Rich Hickey `simplifier` lens emitting `simplifier.{cut,collapse,simplify,delete}`), thin `bp3 pass list|render` CLI I/O writing atomic sibling brief files with 3-line `prompt_stub`s under `/tmp/bp3-desks/.../briefs/passes/`, `context.json` signoff (`bp3 pass` + `pass` term), shell completions, and unit/QCheck/integration tests.",
+        "output": "context.json, src/quest/pass.ml, src/quest/pass_io.ml, src/quest/layout.ml, src/quest/names.ml, src/quest/main.ml, completions/_bp3, completions/bp3.bash, test/unit/dune, test/unit/test_pass.ml, test/pass.sh, test/completion.sh, test/suites.tsv",
+        "notes": [
+          "Requires `--allow-protected` on handoff because `context.json` is updated with owner-signed `bp3 pass` CLI surface (`signoffs[]`) and `pass` glossary term.",
+          "Keep `src/quest/pass.ml` 100% pure (zero I/O, zero mutable refs; reuse `Backpack.builtin_pass_ids`, `Brief.digest_of`, and `Brief.stub_instruction`; derive `preflight_research`/`simplifier.*` skip purely from `target_raw`; use `custom_prompts : (string * string) list` and optional `lifecycle`) and `src/quest/pass_io.ml` thin with `Syntax.Result_syntax` pipelines and explicit exception matching.",
+          "Register `Names.door_pass = \"pass\"` in `all_doors`, keep zero raw `E_*` literals outside `names.ml` (`test_names.ml`), register `test/pass.sh` in `test/suites.tsv`, and update `completions/{_bp3,bp3.bash}` + `test/completion.sh`.",
+          "Include QCheck2 law tests in `test/unit/test_pass.ml` (pure determinism of brief + digest, `red-ink` skip invariants, multi-custom-pass `custom_prompts` lookup)."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "bp3 pass list [--format json|table]",
+              "bp3 pass render <quest|map|red-ink> --stage <entry|exit> [--quest <q> | --map <m>] [--intent <text>] [--force]"
+            ],
+            "outputs": [
+              "Atomic sibling brief files under `<repo_desks_dir>/briefs/passes/...` with deterministic MD5 `brief_digest` and verbatim 3-line `prompt_stub`",
+              "Built-in cold briefs for `codebase-spirit`, `external-sota`, `simplifier` (Entry + Exit Hickey cut-list contract), and `red-chair`, plus multi-pass custom `prompt_file` wrapping",
+              "Deterministic `skipped: true` on `red-ink` Entry when target Book already has `preflight_research` / `simplifier.*` (overridden by `--force`)"
+            ],
+            "error_codes": [
+              "E_INVALID_CONFIG",
+              "E_NOT_FOUND",
+              "E_USAGE"
+            ]
+          },
+          "design": {
+            "summary": "Pure `Pass` compiler + thin `Pass_io` CLI door inside `bp3_quest`, writing cold briefs outside the git desk via atomic file + 3-line stub formatting.",
+            "pseudocode": [
+              "def should_skip(inp, pass_id):",
+              "    if inp.force or inp.skill != 'red-ink' or inp.stage != 'entry' or inp.target_raw is None:",
+              "        return None",
+              "    if pass_id in ('codebase-spirit', 'external-sota') and has_preflight_of_raw(inp.target_raw):",
+              "        return 'preflight_research already populated'",
+              "    if pass_id == 'simplifier' and has_simplifier_of_raw(inp.target_raw):",
+              "        return 'simplifier findings already recorded'",
+              "    return None"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`bp3 pass list` and `bp3 pass render` work end-to-end for built-in and custom `prompt_file` lenses, `red-ink` skip logic, `context.json` signoff, completions, and QCheck/unit/shell suites.",
+          "prove_by": [
+            "dune runtest (test/unit/test_pass.ml + test_names.ml + test_context_spec.ml)",
+            "bash test/pass.sh && bash test/completion.sh && make lint",
+            "make check-full"
+          ],
+          "done_when": "`bp3 pass list` prints defaults and repo overrides, `bp3 pass render` emits atomic brief files + digest-verified 3-line `prompt_stub`s for all 4 built-in lenses (with Hickey cut-list contract in `simplifier`) and multiple custom `prompt_file` lenses, `red-ink` Entry auto-skips populated preflight unless `--force`, refuses `--quest`+`--map` / `--intent` on `exit` (`E_USAGE`) and missing target/`prompt_file` (`E_NOT_FOUND`), `make lint` validates signed `bp3 pass`, and `make check-full` is green.",
+          "trace": [
+            "bp3 pass list -> {ok:true, planning:{entry:[codebase-spirit,external-sota,simplifier], exit:[red-chair,simplifier]}}",
+            "bp3 pass render quest --stage entry --intent 'Add cache' -> 3 brief files + 3 prompt_stubs",
+            "bp3 pass render red-ink --stage entry --quest <populated-quest> -> skipped:true; with --force -> skipped:false"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-wire-pass-cli-and-execution-docs",
+        "node": "skills.1",
+        "title": "wire-pass-cli-and-execution-docs",
+        "tldr": "Wire `bp3 pass render` into planning skills and update execution skills, `AGENTS.md`/`CLAUDE.md`, and `test/skills.sh` to `execution.{gate,graders}`.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-pass-1-simplicity-lens-and-cli"
+        ],
+        "intent": "Update planning skills (`quest`, `map`, `red-ink`) to call `bp3 pass render` and fan out returned 3-line `prompt_stub`s, update execution/reference skills (`induct-quest`, `induct-quest-yolo`, `induct-map`, `induct-map-yolo`, `naming`, `using-bp3`) + synced `DEV_SKILLS` renders + `AGENTS.md`/`CLAUDE.md` to `planning.passes` and `execution.{gate,graders}`, and update `test/skills.sh` assertions.",
+        "output": "skills/quest/SKILL.md, skills/map/SKILL.md, skills/red-ink/SKILL.md, skills/naming/SKILL.md, skills/using-bp3/SKILL.md, skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/induct-map/SKILL.md, skills/induct-map-yolo/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh",
+        "notes": [
+          "Strict skill/docs/test isolation (step 6.6) — zero `src/` or `scripts/` edits.",
+          "Keep `skills/red-ink/SKILL.md` <= 200 lines and `skills/quest/SKILL.md` <= 180 lines (replace prose pass instructions with `bp3 pass render` calls).",
+          "Keep `AGENTS.md` and `CLAUDE.md` byte-identical (`cmp -s AGENTS.md CLAUDE.md`), and re-render `.{agents,claude,pi}/skills/using-bp3/SKILL.md` via scratch `BP3_GLOBAL_HOME` / `BP3_COMPLETIONS_DIR`.",
+          "Update `test/skills.sh` assertions from `grade.gate`/`grade.roles` to `execution.gate`/`execution.graders` and add `bp3 pass render` / `planning.passes` checks."
+        ],
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Settled `backpack.json#planning.passes`, `backpack.json#execution.{gate,graders}`, and `bp3 pass list|render` CLI from cfg.1 and pass.1"
+            ],
+            "outputs": [
+              "Updated lean SKILL.md files, synced DEV_SKILLS renders, byte-identical AGENTS.md/CLAUDE.md, and green test/skills.sh"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Replace inline pass roster prose in `/quest`, `/map`, and `/red-ink` with a single `bp3 pass render <skill> --stage entry|exit` call returning verbatim `prompt_stub`s; align all execution docs to `execution.{gate,graders}`.",
+            "pseudocode": [
+              "planning_skill(skill, stage, target_flag):",
+              "  res = run(f'bp3 pass render {skill} --stage {stage} {target_flag}')",
+              "  active = [p for p in res.passes if not p.skipped]",
+              "  parallel([invoke_subagent(model=p.model, prompt=p.prompt_stub) for p in active])"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "All planning skills invoke `bp3 pass render`, all execution skills and root docs use `execution.{gate,graders}` and `planning.passes`, and all skill lint/test checks pass.",
+          "prove_by": [
+            "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills",
+            "cmp -s AGENTS.md CLAUDE.md && bash test/skills.sh",
+            "make check-full"
+          ],
+          "done_when": "`skills/{quest,map,red-ink}/SKILL.md` call `bp3 pass render` and stay concise (`red-ink` <= 200L, `quest` <= 180L), `AGENTS.md`/`CLAUDE.md` and execution skills reference `planning.passes` and `execution.{gate,graders}` with zero stale `grade.roles`/`grade.gate` drift, `./scripts/check-skills` and `bash test/skills.sh` pass, and `make check-full` is green.",
+          "trace": [
+            "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills -> skills check: ok (24 files)",
+            "bash test/skills.sh -> ok"
+          ]
+        }
+      }
+    ]
+  }
+}
