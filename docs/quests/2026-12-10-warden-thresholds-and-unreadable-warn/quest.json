@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-10-warden-thresholds-and-unreadable-warn",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-10",
   "title": "Warden Threshold Scaling, Agy 500k Cap, and Unreadable Transcript Warnings (Tickets #38, #40, #43)",
   "tldr": "Emit W_TRANSCRIPT_UNREADABLE on sandbox EPERM/EACCES, scale Warden thresholds by executed grade.roles with verbatim explicit overrides, and raise agy context_bloat to 500k.",
@@ -27,22 +27,13 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Cold Exit Pass (red-chair, simplifier) audited src/quest/{names,metrics,metrics_io,backpack,main}.ml, src/warden/{warden,warden_io}.ml, and test/{unit/test_metrics,unit/test_warden,unit/test_backpack}.ml + test/{metrics,warden,config}.sh. Key settlements: (1) change Metrics_io directory/file scanners in-place to return ('a * transcript_warning list) and collapse 3 duplicated default-dir blocks into one Metrics_io.resolve_dirs (cutting 10 redundant *_checked twins); (2) probe directories eagerly before lazy parsing and short-circuits so W_TRANSCRIPT_UNREADABLE is never dropped; (3) narrow transcript_warning to { tw_dir; tw_errno } and store typed ev_warnings on Warden.evidence; (4) persist grade.roles in SQLite metrics (updating 12 sample-count assertions in test/metrics.sh), switch ev_grade_wall_s to float option, set Backpack.default_config.warden_grade_wall_s = None so init-repo inherits role-scaled defaults, and fold the 1-constant 500k agy bump into warden.1 for a 2-node DAG.",
         "files_read": [
-          "src/quest/names.ml",
-          "src/quest/metrics.ml",
-          "src/quest/metrics_io.ml",
-          "src/quest/backpack.ml",
-          "src/quest/main.ml",
-          "src/quest/quest_spec.ml",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "test/unit/test_warden.ml",
-          "test/unit/test_metrics.ml",
-          "test/unit/test_backpack.ml",
-          "test/warden.sh",
-          "test/metrics.sh",
-          "test/config.sh",
-          "context.json",
-          "backpack.json"
+          "src/quest/names.ml", "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml", "src/quest/backpack.ml",
+          "src/quest/main.ml", "src/quest/quest_spec.ml",
+          "src/warden/warden.ml", "src/warden/warden_io.ml",
+          "test/unit/test_warden.ml", "test/unit/test_metrics.ml",
+          "test/unit/test_backpack.ml", "test/warden.sh", "test/metrics.sh",
+          "test/config.sh", "context.json", "backpack.json"
         ],
         "sota_refs": [
           {
@@ -447,9 +438,7 @@
         "tldr": "Persist grade.roles, scale Warden grade_inversion (1.5x/role) & default grade_wall_s (450s/3r), and raise agy context_bloat to 500k",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-metrics-1-unreadable-dir-warnings"
-        ],
+        "depends_on": [ "node-metrics-1-unreadable-dir-warnings" ],
         "intent": "Fix Tickets #40 and #38: record actual executed specialist grader role count per cycle as grade.roles in Metrics/Metrics_io (pure Layer 1, zero schema migration), set Backpack.default_config.warden_grade_wall_s = None so bp3 init-repo inherits role-scaled defaults, switch Warden.evidence.ev_grade_wall_s to float option (explicit override verbatim; unset default 300s for 1-2 roles and 300 + 150 * (n_roles - 2) for >= 3 roles), scale plug_grade_inversion token threshold with 1.5x per-role headroom (1.5 * n_roles), and bump agy context_bloat from 400_000 to 500_000.",
         "output": "grade.roles metric in src/quest/{metrics,metrics_io}.ml, Backpack.default_config.warden_grade_wall_s = None in src/quest/backpack.ml, float option ev_grade_wall_s + role-scaled Layer-1 plugs + 500k agy context_bloat in src/warden/{warden,warden_io}.ml, verified by unit + QCheck2 tests in test/unit/{test_metrics,test_warden,test_backpack}.ml and shell tests in test/{metrics,warden,config}.sh.",
         "chapters": {
