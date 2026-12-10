@@ -29,7 +29,7 @@
       "evidence": "Cited by node-metrics-1 correctness grader (ffb8cf2c): src/quest/main.ml:1355 (do_warden_query) attaches W_TRANSCRIPT_UNREADABLE warnings on E_NOT_FOUND (None, warnings) but ignores _warnings on the success branch (Some ..., _warnings).",
       "target_files": ["src/warden/warden.ml", "src/quest/main.ml"],
       "action": "Add optional ?(warnings = []) to Warden.query_to_json and Warden.query_to_table (matching human_log_to_json/to_table) and thread warnings from do_warden_query.",
-      "disposition": "pending"
+      "disposition": "applied 2139771b"
     },
     {
       "id": "P2",
@@ -38,7 +38,7 @@
       "evidence": "Cited by node-warden-1 craft grader (90dfbe23): (a) stale comment at src/warden/warden.ml:237-239 still says `> ev.ev_grade_wall_s (default 300s)` instead of describing float option verbatim-vs-role-scaled defaults; (b) redundant `max 1 n` in effective_role_count and effective_cycle_roles (src/warden/warden.ml:299,304) since max_roles_in_samples already guards `s.value >= 1.`.",
       "target_files": ["src/warden/warden.ml"],
       "action": "Update the plug_cycle_outlier header comment and drop the two redundant `max 1` wrappers.",
-      "disposition": "pending"
+      "disposition": "applied 2139771b"
     }
   ]
 }
