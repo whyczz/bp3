@@ -1,0 +1,502 @@
+{
+  "version": 1,
+  "quest": "2026-12-10-warden-thresholds-and-unreadable-warn",
+  "status": "proposed",
+  "date": "2026-12-10",
+  "title": "Warden Threshold Scaling, Agy 500k Cap, and Unreadable Transcript Warnings (Tickets #38, #40, #43)",
+  "tldr": "Emit W_TRANSCRIPT_UNREADABLE on sandbox EPERM/EACCES, scale Warden thresholds by executed grade.roles with verbatim explicit overrides, and raise agy context_bloat to 500k.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Three cross-repo tickets from predictor (#43, #38, #40) expose signal-to-noise bugs in bp3's metrics and Warden audit loop: (1) inside a filesystem sandbox where ~/.gemini/antigravity-cli/brain returns EPERM/EACCES, Metrics_io swallows Sys_error _ silently so 'bp3 q <quest> metrics scrape' and 'bp3 warden <quest>' return ok=true with sessions_scanned=0 / author_missing=1 and zero warnings; (2) on 3-role high-blast-radius grading panels (correctness + craft Pro + red-chair Pro), Warden reads only configured quest.json lane (hardcoding 2 roles when executed roles differ), applies zero token headroom (1.0x vs 1.5x on time), and leaves default grade_wall_s flat at 300s (while bp3 init-repo also pins Some 300), causing false-positive major findings on clean 1-cycle nodes (olap.1: 248,535 vs 121,929 tok_out; olap.5: 123,085 vs 35,914 tok_out + 360s active); (3) agy auto-compaction fires near ~500k tokens, so Warden's 400k agy context_bloat limit produces guaranteed minor noise on every long /induct-yolo session.",
+      "goal": "Make bp3 metrics scrape and bp3 warden report honest, high-signal observability across sandboxed environments, 3-role Pro grading panels, and long agy sessions with zero schema migrations, zero new external libraries, zero redundant wrapper twins, and zero Layer-1/Layer-2 complection.",
+      "demo": [
+        "$ chmod 000 /tmp/unreadable-agy && bp3 q <quest> metrics scrape --agy-dir /tmp/unreadable-agy -> ok:true with warnings:[{code:\"W_TRANSCRIPT_UNREADABLE\",dir:\"/tmp/unreadable-agy\",errno:\"EACCES\",...}] (and same warning on bp3 warden <quest> JSON/table and human-log)",
+        "$ bp3 q <quest> metrics scrape -> writes grade.roles=3 per 3-role cycle alongside grade.tokens_out and grade.active_s",
+        "$ bp3 warden <quest> -> 3-role Pro panel (olap.1 2.04x tok_out; olap.5 3.43x tok_out & 360s active <= 450s default) reports 0 false-positive grade_inversion / cycle_outlier findings, while explicit backpack.json#warden.grade_wall_s=600 stays 600s (never 1800s)",
+        "$ bp3 warden <quest> -> agy session at 497k context_end clears context_bloat; 520k context_end fires context_bloat (> 500k tok (agy))"
+      ],
+      "success_picture": [
+        "Permission-blocked transcript directories (EPERM or EACCES) emit deterministic, deduplicated W_TRANSCRIPT_UNREADABLE warnings in JSON (and compact table output for bp3 warden) across metrics scrape, bp3 warden, bp3 warden --session (including E_NOT_FOUND facts when all dirs are blocked), and bp3 warden human-log, while missing directories (ENOENT) remain silent and --no-sessions never probes transcript dirs.",
+        "Metrics scrape persists executed per-cycle specialist grader count as grade.roles in bp3.sqlite metrics (zero schema change, idempotent on re-scrape); Layer 1 Warden reads grade.roles first (falling back to quest.json lane role count) with zero coupling to Layer 2 qe_traces.",
+        "Warden plug_grade_inversion uses 1.5x per-role token headroom (1.5 * n_roles) and plug_cycle_outlier scales only the unset default 300s grade_wall_s for >= 3 roles (300 + 150 * (n_roles - 2), i.e. 450s for 3 roles) while honoring explicit backpack.json#warden.grade_wall_s verbatim; Backpack.default_config sets warden_grade_wall_s = None so bp3 init-repo inherits role-scaled defaults.",
+        "Warden plug_context_bloat triggers for agy strictly above 500,000 tokens (keeping claude/pi at 150,000 and turn_limit at 45) without adding unnecessary backpack.json config fields."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Cold Exit Pass (red-chair, simplifier) audited src/quest/{names,metrics,metrics_io,backpack,main}.ml, src/warden/{warden,warden_io}.ml, and test/{unit/test_metrics,unit/test_warden,unit/test_backpack}.ml + test/{metrics,warden,config}.sh. Key settlements: (1) change Metrics_io directory/file scanners in-place to return ('a * transcript_warning list) and collapse 3 duplicated default-dir blocks into one Metrics_io.resolve_dirs (cutting 10 redundant *_checked twins); (2) probe directories eagerly before lazy parsing and short-circuits so W_TRANSCRIPT_UNREADABLE is never dropped; (3) narrow transcript_warning to { tw_dir; tw_errno } and store typed ev_warnings on Warden.evidence; (4) persist grade.roles in SQLite metrics (updating 12 sample-count assertions in test/metrics.sh), switch ev_grade_wall_s to float option, set Backpack.default_config.warden_grade_wall_s = None so init-repo inherits role-scaled defaults, and fold the 1-constant 500k agy bump into warden.1 for a 2-node DAG.",
+        "files_read": [
+          "src/quest/names.ml",
+          "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml",
+          "src/quest/backpack.ml",
+          "src/quest/main.ml",
+          "src/quest/quest_spec.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "test/unit/test_warden.ml",
+          "test/unit/test_metrics.ml",
+          "test/unit/test_backpack.ml",
+          "test/warden.sh",
+          "test/metrics.sh",
+          "test/config.sh",
+          "context.json",
+          "backpack.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://opentelemetry.io/docs/specs/otel/error-handling/",
+            "takeaway": "Telemetry collectors must never crash the primary workflow on read/permission errors, but dropping sources silently creates blind-spot partial observability unless surfaced via explicit structured warnings."
+          },
+          {
+            "source": "https://research.trychroma.com/context-rot",
+            "takeaway": "Reasoning accuracy degrades continuously well before advertised window ceilings, so 500k agy context_bloat stays a useful bloat alarm alongside turn_limit=45 rather than disabling context monitoring."
+          },
+          {
+            "source": "https://arxiv.org/abs/2508.02994",
+            "takeaway": "Multi-agent judge panels trade linear-to-superlinear token and latency cost for lower variance, so cost budgets must scale with active panel size rather than single-judge baselines."
+          },
+          {
+            "source": "https://arxiv.org/abs/2510.12697",
+            "takeaway": "Fixed unscaled panel thresholds penalize multi-role judges indiscriminately; separating panel cardinality from per-role latency spikes avoids false-positive cost alerts."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged optional backpack.json#warden agy context override from Ticket #38: agy ~500k auto-compaction is a harness property like claude/pi 150k, not per-repo config; owner confirmed cutting the config knob.",
+          "Challenged linear multiplication of explicit backpack.json#warden.grade_wall_s by n_roles: since aggregate_role_costs takes max_f across concurrent graders, multiplying 600s * 3 = 1800s would mask 25-minute stalls; switched ev_grade_wall_s to float option and set Backpack.default_config.warden_grade_wall_s = None so init-repo inherits role-scaled defaults while explicit overrides stay verbatim.",
+          "Challenged reading Layer 2 qe_traces inside Layer 1 plugs: persisting grade.roles in SQLite metrics keeps Layer 1 deterministic under --no-sessions with zero cross-layer coupling.",
+          "Challenged preserving 10 un-checked Metrics_io/Warden_io wrapper twins in an alpha repo: updated callers in-place to return ('a * transcript_warning list) and collapsed default-dir resolution into one Metrics_io.resolve_dirs."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Ticket #43: W_TRANSCRIPT_UNREADABLE structured warnings on Unix.EPERM / Unix.EACCES via in-place ('a * transcript_warning list) probes and unified Metrics_io.resolve_dirs across metrics scrape, bp3 warden (JSON + table), bp3 warden --session (including E_NOT_FOUND facts when unreadable), and bp3 warden human-log.",
+        "Ticket #40: grade.roles metric in Metrics.registry + Metrics_io.grade_samples; Layer-1 effective_role_count / effective_cycle_roles (grade.roles -> configured lane fallback); ev_grade_wall_s : float option with role-scaled default (300s for 1-2 roles, +150s per extra role) and verbatim explicit backpack.json override; Backpack.default_config.warden_grade_wall_s = None; 1.5 * n_roles token headroom in plug_grade_inversion.",
+        "Ticket #38: agy context_bloat threshold raised from 400_000 to 500_000 in Warden.plug_context_bloat (folded into warden.1 to avoid a redundant serial node cycle)."
+      ],
+      "out": [
+        "Ticket #41 (craft mental-model vocabulary guidance) — stays open as a separate docs/craft quest.",
+        "Adding a backpack.json#warden override for agy context_bloat (cut by owner decision).",
+        "Changing SQLite schema version (grade.roles fits existing metrics table with zero DDL changes).",
+        "Editing skills/ (skills/warden/SKILL.md already remains accurate with default 300s for 1-2 roles and unchanged backpack.json#warden keys)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "CLI commands: bp3 q <quest> metrics scrape [--claude-dir <d>] [--pi-dir <d>] [--agy-dir <d>]",
+        "CLI commands: bp3 warden [<quest> | --session <id|latest> | --last N | --all] [--no-sessions] [--format json|table] [--claude-dir <d>] [--pi-dir <d>] [--agy-dir <d>]",
+        "CLI commands: bp3 warden human-log (<quest> | --session <id|latest>) [--phase <p>] [--claude-dir <d>] [--pi-dir <d>] [--agy-dir <d>]",
+        "Existing SQLite metrics rows plus newly scraped grade.roles rows and optional backpack.json#warden.grade_wall_s."
+      ],
+      "outputs": [
+        "Structured warning object in top-level warnings[] (omitted when empty): {\"code\":\"W_TRANSCRIPT_UNREADABLE\",\"dir\":\"<path>\",\"errno\":\"EPERM\"|\"EACCES\",\"message\":\"...\"}.",
+        "When bp3 warden --session or human-log --session fails with E_NOT_FOUND while transcript dirs hit EPERM/EACCES, E_NOT_FOUND error facts include warnings:[{code:\"W_TRANSCRIPT_UNREADABLE\",...}].",
+        "Warden --format table prints one trailing 'warning: W_TRANSCRIPT_UNREADABLE (<errno>): <dir> ...' line per transcript warning when present.",
+        "SQLite metrics row metric=\"grade.roles\", unit=\"count\", agg=Max, owner=\"grade-transcripts\", value=float_of_int(executed_roles) emitted per scraped (node, cycle).",
+        "Warden plug_grade_inversion threshold string reflects actual n_roles and 1.5x headroom (e.g. '> 75k & grade.tokens_out > 4.5x author (3 roles)', or '> 25k & grade.tokens_out > 1.5x author' for 1 role).",
+        "Warden plug_cycle_outlier threshold string reflects effective cycle limit (e.g. '> 450s grade active' for 3-role default, '> 600s grade active' when backpack.json explicitly sets 600).",
+        "Warden plug_context_bloat emits '> 500k tok (agy)' strictly when jt_context_end > 500_000."
+      ],
+      "error_codes": [
+        "W_TRANSCRIPT_UNREADABLE (new non-fatal warning code in Names.w_transcript_unreadable; never changes clean exit code to non-zero)",
+        "Existing W_NO_REPO_CONFIG preserved and merged cleanly into the same warnings[] array in Warden.to_json"
+      ]
+    },
+    "design": {
+      "summary": "Two cohesive, pure-first nodes: (1) Metrics_io replaces Sys_error-swallowing dir scans in-place with explicit Unix.stat/Unix.opendir probes returning ('a * transcript_warning list) and one unified Metrics_io.resolve_dirs helper (cutting 10 wrapper twins), probes eagerly before lazy parsing/short-circuits, and threads typed Metrics_io.transcript_warning list into scrape_view, Warden.evidence.ev_warnings, Warden.to_json/to_table, human_log_to_json, and --session E_NOT_FOUND facts; (2) Metrics/Metrics_io persist executed grade.roles, Backpack.default_config switches warden_grade_wall_s to None, and Warden scales Layer-1 plug_cycle_outlier (float option explicit override vs 300s/450s default), plug_grade_inversion (1.5 * n_roles token headroom), and plug_context_bloat (agy 500_000).",
+      "data_models": [
+        "Metrics_io.transcript_warning = { tw_dir : string; tw_errno : string }  (* deduped directly via List.sort_uniq compare; code/message rendered once at JSON/table boundary *)",
+        "Metrics.registry entry: { name = \"grade.roles\"; unit_ = \"count\"; agg = Max; owner = grade_transcripts }",
+        "Warden.evidence.ev_grade_wall_s : float option  (* None = role-scaled default; Some cap = explicit backpack.json override *)",
+        "Warden.evidence.ev_warnings : Metrics_io.transcript_warning list  (* typed domain list; rendered at to_json / to_table boundary *)"
+      ],
+      "state_machine": [
+        "Directory probe transition: path -> Unix.stat + Unix.opendir -> Ok entries (silent, []) | Error (ENOENT | ENOTDIR) -> ([], []) | Error (EPERM | EACCES) -> ([], [{ tw_dir = path; tw_errno }]) | Error other -> ([], [])",
+        "Role resolution transition (Layer 1 pure): (node, cycle) -> grade.roles sample for cycle -> else max grade.roles sample for node -> else Backpack.graders_for_lane(Quest_spec.find_node) -> else 1",
+        "Grade wall limit transition: explicit ev_grade_wall_s -> Some cap => cap verbatim | None => if n_roles >= 3 then 300. +. 150. *. float_of_int (n_roles - 2) else 300."
+      ],
+      "functions": [
+        "Metrics_io.probe_dir_entries : string -> string list * transcript_warning list  (Unix.stat + Unix.opendir/readdir/closedir via Fun.protect)",
+        "Metrics_io.resolve_dirs : dirs:string list -> pi_dirs:string list -> agy_dirs:string list -> string list * string list * string list * transcript_warning list  (probes defaults only for empty lists)",
+        "Metrics_io.transcript_warning_to_json / transcript_warning_to_line / dedup_warnings",
+        "Metrics_io.agy_files / pi_files / main_files / subagent_files / default_dirs / default_pi_dirs / default_agy_dirs / joined_traces / scrape : in-place ('a * transcript_warning list)",
+        "Warden.effective_role_count / effective_cycle_roles / effective_grade_wall_s : pure Layer-1 threshold functions",
+        "Warden.plug_cycle_outlier / plug_grade_inversion / plug_context_bloat",
+        "Warden.human_log_to_json : ?warnings:Metrics_io.transcript_warning list -> ..."
+      ],
+      "layout": [
+        "src/quest/names.ml — add w_transcript_unreadable = \"W_TRANSCRIPT_UNREADABLE\"",
+        "src/quest/metrics.ml — add (\"roles\", \"count\", Max) to grade_transcripts registry",
+        "src/quest/metrics_io.ml — Unix-classified probe_dir_entries, unified resolve_dirs, eager dir probing in load_all_inputs, grade.roles in grade_samples/aggregate_role_costs, warnings[] in scrape_view",
+        "src/quest/main.ml — pass raw (cl, pi, agy) into Metrics_io.scrape_view (zero default-dir duplication) and include warnings in --session E_NOT_FOUND facts when unreadable",
+        "src/quest/backpack.ml — change default_config.warden_grade_wall_s from Some 300 to None",
+        "src/warden/warden.ml — typed ev_warnings, ev_grade_wall_s : float option, effective_role_count/effective_cycle_roles/effective_grade_wall_s, 1.5 * n_roles tok_inv, 500_000 agy context_bloat, merged warnings[] in to_json + table warning lines + optional ?warnings in human_log_to_json",
+        "src/warden/warden_io.ml — call Metrics_io.resolve_dirs eagerly when not no_sessions, thread warnings into load/load_session_evidence/load_human_log_*, pass Option.map float_of_int cfg.warden_grade_wall_s in load (and None in load_session_evidence)",
+        "test/unit/{test_metrics,test_warden,test_backpack}.ml & test/{metrics,warden,config}.sh — EACCES/ENOENT warning tests, grade.roles sample-count + 3-role scaling unit/QCheck2/shell tests, and 500k agy boundary tests"
+      ],
+      "names": [
+        "W_TRANSCRIPT_UNREADABLE (Names.w_transcript_unreadable) — matches W_WORKTREE_PRUNE_FAILED / W_NO_REPO_CONFIG",
+        "Metrics_io.resolve_dirs — single owner of default vs explicit transcript directory resolution",
+        "grade.roles — matches grade.turns / grade.tool_calls / grade.active_s",
+        "effective_role_count / effective_cycle_roles / effective_grade_wall_s — pure Warden threshold helpers"
+      ],
+      "concepts": [
+        "Structured fail-open observability — sandbox permission errors never crash telemetry reads, but always surface as deterministic W_TRANSCRIPT_UNREADABLE warnings instead of silent empty scans",
+        "Layer-1 purity — persisting grade.roles in SQLite metrics guarantees bp3 warden and bp3 warden --no-sessions produce identical Layer-1 findings",
+        "Non-multiplying explicit overrides — ev_grade_wall_s : float option separates unset role-scaled defaults (300s / 450s) from explicit repo ceilings (honored verbatim)"
+      ],
+      "pseudocode": [
+        "@dataclass(frozen=True)\nclass TranscriptWarning:\n    tw_dir: str\n    tw_errno: Literal['EPERM', 'EACCES']  # code=W_TRANSCRIPT_UNREADABLE rendered at boundary",
+        "def probe_dir_entries(path: str) -> tuple[list[str], list[TranscriptWarning]]:\n    try:\n        if not is_dir(stat(path)): return ([], [])\n        return (sorted(readdir(path)), [])\n    except OSError as e:\n        if e.errno in (EPERM, EACCES): return ([], [TranscriptWarning(path, errno_name(e))])\n        return ([], [])  # ENOENT / ENOTDIR stay silent",
+        "def effective_grade_wall_s(explicit: float | None, n_roles: int) -> float:\n    if explicit is not None: return explicit\n    return 300.0 + 150.0 * (n_roles - 2) if n_roles >= 3 else 300.0",
+        "def tok_inverted(go: float, ao: float, n_roles: int) -> bool:\n    return go > 25_000.0 * n_roles and ao > 0.0 and go > ao * (1.5 * n_roles)"
+      ],
+      "diagrams": [
+        {
+          "title": "Unified Transcript Probe & Layer-1 Role Scaling Flow",
+          "format": "ascii",
+          "lines": [
+            "  Metrics_io.resolve_dirs ~dirs ~pi_dirs ~agy_dirs (skips $HOME for non-empty args)",
+            "        |",
+            "        v  (eagerly probed before lazy parsing / short-circuits)",
+            "  Unix.stat + Unix.opendir (Fun.protect closedir)",
+            "    |-- Ok entries ---------> scrape / joined_traces / human-log",
+            "    |                             +-- grade.roles = len(vrs) -> bp3.sqlite metrics",
+            "    |-- ENOENT / ENOTDIR ---> silent ([], [])",
+            "    +-- EPERM / EACCES -----> TranscriptWarning(dir, errno) -> warnings[] (JSON + table)",
+            "",
+            "  Warden Layer 1 (pure, identical with/without --no-sessions):",
+            "    grade.roles sample -> fallback Quest_spec lane -> n_roles",
+            "      |-- plug_grade_inversion: go > 25k*n_roles && go > 1.5*n_roles*ao",
+            "      +-- plug_cycle_outlier:   Some cap -> cap | None -> 300s (1-2r) / 450s (3r)",
+            "  Warden Layer 2:",
+            "      +-- plug_context_bloat:   agy > 500_000 | claude/pi > 150_000 | turns > 45"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add optional backpack.json#warden.agy_context_limit for Ticket #38",
+          "why_rejected": "Agy ~500k auto-compaction is a harness property, not per-repo config; adds 6-module config plumbing and threatens the 15-line Backpack.render invariant. Cut per owner decision."
+        },
+        {
+          "option": "Count executed roles in Layer 1 by inspecting Layer 2 qe_traces",
+          "why_rejected": "Complects Layer 1 (Git/SQLite) with Layer 2 (session transcripts), causing bp3 warden and bp3 warden --no-sessions to emit divergent Layer-1 verdicts."
+        },
+        {
+          "option": "Multiply explicit backpack.json#warden.grade_wall_s by n_roles",
+          "why_rejected": "aggregate_role_costs takes max_f across parallel roles, not sum; multiplying bp3's explicit 600s by 3 roles = 1800s would mask 25-minute single-role stalls."
+        },
+        {
+          "option": "Keep 10 redundant *_checked / *_with_warnings wrapper twins alongside legacy Metrics_io signatures",
+          "why_rejected": "Repo lifecycle is alpha and total callers are small; changing signatures in-place eliminates 10 duplicate functions (Exit Pass simplifier.collapse)."
+        },
+        {
+          "option": "Keep Ticket #38 (1-constant 400k -> 500k bump) as a separate 3rd serial node",
+          "why_rejected": "Modifies the exact same 3 files as warden.1 for one integer constant; folding into warden.1 saves a full handoff/grade/make check-full cycle (Exit Pass simplifier.collapse)."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Explicit --agy-dir /tmp/fx is passed inside sandbox while ~/.gemini/antigravity-cli/brain is EPERM",
+          "mitigation": "Metrics_io.resolve_dirs only probes default $HOME paths when the corresponding explicit list is empty."
+        },
+        {
+          "scenario": "metrics scrape --pi-dir /tmp/000 runs on a quest with 0 grade spans, or bp3 warden <proposed-quest> runs with an unreadable --agy-dir",
+          "mitigation": "Metrics_io.load_all_inputs probes subagent/pi/main/agy directory listings eagerly before lazy file parsing, and Warden_io.load runs resolve_dirs eagerly whenever not no_sessions."
+        },
+        {
+          "scenario": "bp3 warden --session latest or human-log --session latest fails with E_NOT_FOUND because all transcript dirs returned EPERM/EACCES",
+          "mitigation": "Attach collected W_TRANSCRIPT_UNREADABLE warnings to the E_NOT_FOUND error facts when non-empty."
+        },
+        {
+          "scenario": "bp3 warden --no-sessions runs inside sandbox where $HOME transcript roots are EPERM",
+          "mitigation": "Short-circuit all transcript directory probing under --no-sessions so zero W_TRANSCRIPT_UNREADABLE warnings emit."
+        },
+        {
+          "scenario": "bp3 init-repo creates a new repo backpack.json and runs 3-role high-blast-radius nodes",
+          "mitigation": "Backpack.default_config sets warden_grade_wall_s = None so init-repo-scaffolded repos inherit role-scaled defaults (300s -> 450s) instead of pinning a flat 300s."
+        },
+        {
+          "scenario": "Multi-cycle node has cycle 1 with 3 roles (400s active, <= 450s) and cycle 2 with 1 role (320s active, > 300s)",
+          "mitigation": "plug_cycle_outlier evaluates each cycle against its own effective_grade_wall_s and picks the worst cycle that exceeds its own limit."
+        },
+        {
+          "scenario": "chmod 000 test fails mid-run and leaves an unwritable temp dir",
+          "mitigation": "Restore chmod 700 / u+w in Fun.protect ~finally (OCaml) and EXIT trap (shell)."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Ticket #38: agy context_bloat threshold override in backpack.json#warden",
+        "before": "400_000 hardcoded in Warden.plug_context_bloat; Ticket #38 suggested optionally exposing a backpack.json#warden override",
+        "after": "Pure harness constant bump 400_000 -> 500_000 in src/warden/warden.ml; zero backpack.json schema changes",
+        "owner_words": "(Recommended) Pure constant bump 400k -> 500k in warden.ml (agy auto-compaction is a harness constant like claude/pi 150k; keeps backpack.json minimal)",
+        "date": "2026-12-10"
+      },
+      {
+        "topic": "Ticket #40: executed role count tracking and 3-role Pro threshold scaling",
+        "before": "Configured quest.json lane only (default 1), strict 1.0x per-role token multiplier, flat 300s default grade_wall_s (and Backpack.default_config pinned Some 300)",
+        "after": "Persist grade.roles in metrics (Layer-1 pure, fallback to configured lane), 1.5x per-role token headroom (4.5x for 3 roles), default grade_wall_s 300s (1-2 roles) / 450s (3 roles, +150s per extra role) with Backpack.default_config.warden_grade_wall_s = None while honoring explicit backpack.json#warden.grade_wall_s verbatim",
+        "owner_words": "(Recommended) Persist grade.roles in metrics (Layer-1 pure, fallback to lane) + 1.5x per-role token headroom (4.5x for 3 roles, clears olap.1 2.04x & olap.5 3.43x) + default grade_wall_s 300s (1-2 roles) / 450s (3 roles) while honoring explicit backpack.json#warden.grade_wall_s verbatim",
+        "date": "2026-12-10"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry-simplifier-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "Cut optional backpack.json#warden agy context_bloat override; agy ~500k auto-compaction is a harness constant, not per-repo config.",
+          "evidence": "src/warden/warden.ml:704-705 hardcodes harness constants, while adding a manifest key threads across 6 modules and threatens test/unit/test_backpack.ml:311's <=15-line cap.",
+          "disposition": "settled",
+          "resolution": "Owner approved pure 400_000 -> 500_000 constant bump in src/warden/warden.ml; zero backpack.json schema churn."
+        },
+        {
+          "id": "entry-simplifier-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "Do not multiply explicit backpack.json#warden.grade_wall_s by n_roles (would turn 600s into 1800s on concurrent parallel graders).",
+          "evidence": "src/quest/metrics_io.ml:348-360 computes grade.wall_s/active_s via max_f across parallel roles, and backpack.json:28 sets warden.grade_wall_s=600.",
+          "disposition": "settled",
+          "resolution": "Switched ev_grade_wall_s to float option: explicit Some cap is honored verbatim; only unset None scales default 300s -> 450s for 3 roles."
+        },
+        {
+          "id": "exit-simplifier-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "Dual *_checked / *_with_warnings wrapper pairs add 10 redundant functions across Metrics_io and Warden_io in an alpha repo.",
+          "evidence": "scrape has 0 external callers, joined_traces has 1, default_*_dirs have 3, and *_files have 1 module + 1 unit test.",
+          "disposition": "settled",
+          "resolution": "Changed Metrics_io directory/file/scrape/joined_traces functions in-place to return ('a * transcript_warning list) and updated callers/tests directly."
+        },
+        {
+          "id": "exit-simplifier-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "Triplicated empty-list default-dir fallback across main.ml and warden_io.ml forces warning plumbing through main.ml.",
+          "evidence": "src/quest/main.ml:989-992 and src/warden/warden_io.ml:220-224,810-812 duplicate empty-list fallback.",
+          "disposition": "settled",
+          "resolution": "Collapsed all three into one Metrics_io.resolve_dirs ~dirs ~pi_dirs ~agy_dirs returning (ds, pds, ads, warnings)."
+        },
+        {
+          "id": "exit-simplifier-3",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Warden.evidence.ev_warnings typed as Yojson.Safe.t list complects JSON encoding with the pure domain record and hinders to_table rendering.",
+          "evidence": "src/warden/dune already links bp3_quest (Metrics_io) into bp3_warden.",
+          "disposition": "settled",
+          "resolution": "Narrowed Metrics_io.transcript_warning to { tw_dir; tw_errno } and typed Warden.evidence.ev_warnings as Metrics_io.transcript_warning list, rendering JSON/table at boundary."
+        },
+        {
+          "id": "exit-simplifier-4",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.collapse",
+          "claim": "Separate 3rd serial node for 1-constant 400k -> 500k agy bump adds a redundant handoff/grade/make check-full cycle on identical files, and load_session_evidence does not need Backpack.load_opt for ev_grade_wall_s.",
+          "evidence": "src/warden/warden.ml:1154-1157 standalone session scope never runs Layer 1; warden.2 touched the same 3 files as warden.1.",
+          "disposition": "settled",
+          "resolution": "Folded 400k -> 500k agy bump into warden.1 (2-node DAG) and kept ev_grade_wall_s = None in load_session_evidence."
+        },
+        {
+          "id": "exit-red-chair-1",
+          "layer": "llm",
+          "severity": "critical",
+          "rule_id": "red-chair.missing-test-fixture-metrics-sh",
+          "claim": "Adding grade.roles changes scraped grade sample counts from 11 to 12 (and grade+author from 21 to 22), affecting 12 assertions in test/metrics.sh.",
+          "evidence": "test/metrics.sh:183,184,192,197,228,239,245,280,330,446,508,575 assert 11/21 scraped sample counts.",
+          "disposition": "settled",
+          "resolution": "Added test/metrics.sh sample-count updates (11 -> 12, 21 -> 22) and grade.roles assertions to warden.1 output and prove_by."
+        },
+        {
+          "id": "exit-red-chair-2",
+          "layer": "llm",
+          "severity": "critical",
+          "rule_id": "red-chair.existing-hbr-test-breaks",
+          "claim": "1.5x per-role token headroom makes existing 3-role hbr_over fixture (80k vs 20k = 4.0x < 4.5x) fail, and ev_grade_wall_s : float option changes mk_ev.",
+          "evidence": "test/unit/test_warden.ml:48,126,128,224-229,922,925,994.",
+          "disposition": "settled",
+          "resolution": "Specified updating hbr_over to > 4.5x (e.g. 95k vs 20k) and changing mk_ev to ?grade_wall_s (OCaml float option with zero call-site breakage) in warden.1."
+        },
+        {
+          "id": "exit-red-chair-3",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.init-repo-pins-flat-300s",
+          "claim": "Backpack.default_config stamps warden_grade_wall_s = Some 300, pinning every bp3 init-repo repo to 300s instead of role-scaled defaults.",
+          "evidence": "src/quest/backpack.ml:435 and test/unit/test_backpack.ml:177,226.",
+          "disposition": "settled",
+          "resolution": "Changed Backpack.default_config.warden_grade_wall_s to None in warden.1 (updating test/unit/test_backpack.ml and test/config.sh as needed)."
+        },
+        {
+          "id": "exit-red-chair-4",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.lazy-and-shortcircuit-drop-warnings",
+          "claim": "Lazy graders in Metrics_io.load_all_inputs and short-circuits in Warden_io.load_quest/count_quest_human_turns_fast drop W_TRANSCRIPT_UNREADABLE on 0-grade or proposed quests.",
+          "evidence": "src/quest/metrics_io.ml:378,526-530 and src/warden/warden_io.ml:609-613,807-813.",
+          "disposition": "settled",
+          "resolution": "Probe directory listings eagerly in Metrics_io.load_all_inputs before lazy file parsing, and run Metrics_io.resolve_dirs eagerly in Warden_io.load whenever not no_sessions."
+        },
+        {
+          "id": "exit-red-chair-5",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.session-not-found-drops-warnings",
+          "claim": "When all transcript dirs hit EPERM/EACCES, bp3 warden --session latest and human-log --session latest fail with E_NOT_FOUND without surfacing W_TRANSCRIPT_UNREADABLE.",
+          "evidence": "src/quest/main.ml:1293-1294,1405-1406.",
+          "disposition": "settled",
+          "resolution": "Include collected W_TRANSCRIPT_UNREADABLE warnings in E_NOT_FOUND facts when non-empty on --session lookups, and add ?(warnings = []) to Warden.human_log_to_json."
+        },
+        {
+          "id": "entry-constraints-pass",
+          "layer": "deterministic",
+          "severity": "minor",
+          "rule_id": "constraints.signed-stack",
+          "claim": "Constraints pass: zero new languages, OCaml libraries, CLI doors, or SQLite DDL migrations.",
+          "evidence": "context.json#chapters.rules already signs OCaml stdlib, unix, str, yojson, sqlite3, ounit2, qcheck-core, qcheck-ounit.",
+          "disposition": "settled",
+          "resolution": "Verified against context.json#chapters.rules."
+        },
+        {
+          "id": "entry-common-sense-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "common-sense.prior-art",
+          "claim": "Common-sense pass: OpenTelemetry collectors fail open with explicit structured warnings rather than silent empty reads, and multi-agent judge benchmarks scale budgets by active panel cardinality.",
+          "evidence": "https://opentelemetry.io/docs/specs/otel/error-handling/ and https://arxiv.org/abs/2508.02994.",
+          "disposition": "settled",
+          "resolution": "Matches bp3's structured warnings[] pattern (W_WORKTREE_PRUNE_FAILED) and pure Layer-1 metrics architecture."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (signed OCaml unix lib; zero new deps or CLI doors)",
+        "context.json#chapters.craft.explicit-exception-matching (Unix.Unix_error EPERM/EACCES vs ENOENT)",
+        "context.json#chapters.craft.pipeline-over-imperative-loop (pure warning return tuples, zero mutable global refs)",
+        "context.json#chapters.craft.simple-made-easy-density (in-place signatures, unified resolve_dirs, typed ev_warnings, 2-node DAG)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-metrics-1-unreadable-dir-warnings",
+        "node": "metrics.1",
+        "title": "unreadable-dir-warnings",
+        "tldr": "Emit deterministic W_TRANSCRIPT_UNREADABLE warnings on EPERM/EACCES across metrics scrape, warden, and human-log",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Fix Ticket #43: stop silently swallowing EPERM/EACCES when transcript directories are blocked by a filesystem sandbox. Replace Sys_error-swallowing dir scans in Metrics_io in-place with explicit Unix.stat/Unix.opendir probes returning ('a * transcript_warning list) and one unified Metrics_io.resolve_dirs helper (probing eagerly before lazy parsing/short-circuits), and surface deduplicated W_TRANSCRIPT_UNREADABLE warnings across metrics scrape, bp3 warden (JSON + table), bp3 warden --session (including E_NOT_FOUND facts), and bp3 warden human-log while keeping ENOENT silent and never probing $HOME on explicit --*-dir or --no-sessions.",
+        "output": "Names.w_transcript_unreadable + pure Unix-classified probing & resolve_dirs in src/quest/metrics_io.ml, wired into src/quest/main.ml, src/warden/warden_io.ml, and src/warden/warden.ml, verified by unit tests in test/unit/{test_metrics,test_warden}.ml and shell tests in test/{metrics,warden}.sh.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Default transcript roots (~/.claude/projects, ~/.pi/agent/sessions, ~/.gemini/antigravity-cli/brain) or explicit --claude-dir / --pi-dir / --agy-dir paths",
+              "bp3 warden --no-sessions flag"
+            ],
+            "outputs": [
+              "Top-level JSON warnings:[{code:\"W_TRANSCRIPT_UNREADABLE\",dir,errno:\"EPERM\"|\"EACCES\",message}] (omitted when empty) on metrics scrape, bp3 warden (quest/repo/session), and bp3 warden human-log",
+              "E_NOT_FOUND facts on bp3 warden --session / human-log --session include warnings[] when unreadable transcript dirs caused empty discovery",
+              "Warden --format table prints one trailing warning line per unreadable directory when warnings are present",
+              "Zero warnings for ENOENT/ENOTDIR, explicit --*-dir pointing at readable dirs, or --no-sessions"
+            ],
+            "error_codes": [
+              "W_TRANSCRIPT_UNREADABLE (non-fatal warning; exit code remains 0 on clean data)"
+            ]
+          },
+          "design": {
+            "summary": "Narrow Metrics_io.transcript_warning to { tw_dir : string; tw_errno : string }. Implement probe_dir_entries using Unix.stat + Unix.opendir/Unix.readdir/Unix.closedir (Fun.protect) catching explicit Unix.Unix_error (Unix.EPERM | Unix.EACCES, _, _). Change default_*_dirs, agy_files, pi_files, main_files, subagent_files, joined_traces, and scrape in-place to return ('a * transcript_warning list). Collapse triplicated default-dir fallback into Metrics_io.resolve_dirs. Probe directory listings eagerly in Metrics_io.load_all_inputs before lazy file parsing, and eagerly in Warden_io.load whenever not no_sessions. Store typed ev_warnings : Metrics_io.transcript_warning list on Warden.evidence, render JSON/table at boundary, add ?(warnings = []) to Warden.human_log_to_json, and attach non-empty warnings to --session E_NOT_FOUND facts.",
+            "pseudocode": [
+              "type transcript_warning = { tw_dir : string; tw_errno : string }",
+              "let probe_dir_entries dir =\n  try\n    if (Unix.stat dir).st_kind <> Unix.S_DIR then ([], [])\n    else read_dir_sorted_unix dir\n  with Unix.Unix_error ((Unix.EPERM | Unix.EACCES) as e, _, _) -> ([], [ { tw_dir = dir; tw_errno = errno_str e } ])\n     | Unix.Unix_error _ -> ([], [])"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Permission-blocked transcript directories emit deterministic W_TRANSCRIPT_UNREADABLE warnings across metrics scrape, bp3 warden, and human-log (including 0-grade, proposed quests, and --session E_NOT_FOUND) without breaking ENOENT silence or --no-sessions.",
+          "prove_by": [
+            "OCaml unit test in test/unit/test_metrics.ml: chmod 0o000 temp dir returns ([], [W_TRANSCRIPT_UNREADABLE]) for agy/pi/main/subagent probes with errno EACCES/EPERM, while nonexistent dir returns ([], [])",
+            "OCaml unit test in test/unit/test_warden.ml: Warden.to_json merges typed ev_warnings with W_NO_REPO_CONFIG (omitting warnings when empty), Warden.to_table renders W_TRANSCRIPT_UNREADABLE lines, and Warden.human_log_to_json ~warnings emits warnings[]",
+            "Integration test in test/metrics.sh: chmod 000 --agy-dir and --pi-dir (even on 0-grade quests) emit ok=true with W_TRANSCRIPT_UNREADABLE naming dir and errno; missing dir omits warnings",
+            "Integration test in test/warden.sh: chmod 000 --agy-dir emits W_TRANSCRIPT_UNREADABLE on bp3 warden JSON, --format table, proposed quests, --session latest E_NOT_FOUND facts, and bp3 warden human-log; --no-sessions emits 0 warnings",
+            "make check-full exits 0"
+          ],
+          "done_when": "All new unit and shell tests fail before the change (red-first) and pass under make check-full after the change, with zero 'with _ ->' catch-alls and zero mutable global warning refs.",
+          "trace": [
+            "chmod 000 dir -> Metrics_io.agy_files dir -> ([], [{tw_dir=dir; tw_errno=\"EACCES\"}])",
+            "nonexistent dir -> Metrics_io.agy_files dir -> ([], [])",
+            "bp3 q <q> metrics scrape --agy-dir <000-dir> -> warnings[0].code == W_TRANSCRIPT_UNREADABLE",
+            "bp3 warden <q> --no-sessions -> has(\"warnings\") == false"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-1-thresholds-and-agy-cap",
+        "node": "warden.1",
+        "title": "thresholds-and-agy-cap",
+        "tldr": "Persist grade.roles, scale Warden grade_inversion (1.5x/role) & default grade_wall_s (450s/3r), and raise agy context_bloat to 500k",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-metrics-1-unreadable-dir-warnings"
+        ],
+        "intent": "Fix Tickets #40 and #38: record actual executed specialist grader role count per cycle as grade.roles in Metrics/Metrics_io (pure Layer 1, zero schema migration), set Backpack.default_config.warden_grade_wall_s = None so bp3 init-repo inherits role-scaled defaults, switch Warden.evidence.ev_grade_wall_s to float option (explicit override verbatim; unset default 300s for 1-2 roles and 300 + 150 * (n_roles - 2) for >= 3 roles), scale plug_grade_inversion token threshold with 1.5x per-role headroom (1.5 * n_roles), and bump agy context_bloat from 400_000 to 500_000.",
+        "output": "grade.roles metric in src/quest/{metrics,metrics_io}.ml, Backpack.default_config.warden_grade_wall_s = None in src/quest/backpack.ml, float option ev_grade_wall_s + role-scaled Layer-1 plugs + 500k agy context_bloat in src/warden/{warden,warden_io}.ml, verified by unit + QCheck2 tests in test/unit/{test_metrics,test_warden,test_backpack}.ml and shell tests in test/{metrics,warden,config}.sh.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Multi-role specialist grade transcripts scraped by Metrics_io.grade_pass_with",
+              "SQLite metrics samples (grade.roles, grade.tokens_out, grade.active_s, grade.wall_s, author.tokens_out)",
+              "Optional backpack.json#warden.grade_wall_s (None vs Some cap)",
+              "Tx.joined_trace with jt_run starting with \"agy:\" and jt_context_end"
+            ],
+            "outputs": [
+              "grade.roles sample persisted per scraped (node, cycle) with value = float_of_int (List.length vrs) (12 grade samples per cycle)",
+              "plug_grade_inversion fires token inversion iff go > 25_000 * n_roles && ao > 0 && go > 1.5 * n_roles * ao",
+              "plug_cycle_outlier checks each cycle c against explicit cap (verbatim) else 300s (n_roles <= 2) / 300 + 150 * (n_roles - 2) (n_roles >= 3)",
+              "Backpack.default_config sets warden_grade_wall_s = None (omitted in render_default)",
+              "plug_context_bloat fires '> 500k tok (agy)' strictly when jt_context_end > 500_000 (claude/pi 150k and turns 45 unchanged)"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Add (\"roles\", \"count\", Max) to Metrics.registry and pass ~roles:(List.length vrs) into Metrics_io.grade_samples. Set Backpack.default_config.warden_grade_wall_s = None. Change Warden.evidence.ev_grade_wall_s to float option (Option.map float_of_int cfg.warden_grade_wall_s in Warden_io.load; None constant in load_session_evidence). Compute effective_cycle_roles and effective_role_count purely from ne.ne_samples (grade.roles) with fallback to node_role_count. Evaluate each cycle in plug_cycle_outlier against its own effective_grade_wall_s, apply 1.5 * float_of_int n_roles token multiplier in plug_grade_inversion, and bump agy ctx_limit from 400_000 to 500_000 in plug_context_bloat.",
+            "pseudocode": [
+              "let effective_grade_wall_s ~explicit ~n_roles =\n  match explicit with\n  | Some cap -> cap\n  | None -> if n_roles >= 3 then 300. +. 150. *. float_of_int (n_roles - 2) else 300.",
+              "let ctx_limit = if is_agy then 500_000 else 150_000"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "3-role Pro panels (olap.1 and olap.5 scenarios) stop false-firing grade_inversion and cycle_outlier, explicit backpack.json#warden.grade_wall_s overrides stay verbatim, init-repo inherits role-scaled defaults, and agy context_bloat triggers strictly above 500k.",
+          "prove_by": [
+            "OCaml unit test in test/unit/test_metrics.ml: grade_pass with 3 parallel specialist roles writes grade.roles = 3.0 and passes Metrics.validate",
+            "OCaml unit tests in test/unit/test_warden.ml: (a) olap.1 (248,535 vs 121,929 tok_out, grade.roles=3 even on standard lane) clears grade_inversion; (b) olap.5 (123,085 vs 35,914 tok_out + 360s active, grade.roles=3, explicit=None) clears both grade_inversion and cycle_outlier; (c) updated hbr_over (> 4.5x, e.g. 95k vs 20k) and 3-role stall (460s > 450s) still fire; (d) explicit grade_wall_s=Some 600 on 3-role node stays 600s (flags 650s, never 1800s); (e) legacy fallback without grade.roles uses quest.json lane; (f) multi-cycle mixed roles (c1: 3r 400s ok, c2: 1r 320s > 300s) flags c2; (g) agy context_bloat clears at 497k and 500k and fires '> 500k tok (agy)' at 520k",
+            "QCheck2 property law in test/unit/test_warden.ml verifying monotonicity of effective_grade_wall_s and tok_inv across n_roles and verbatim explicit override",
+            "Updated test/unit/test_backpack.ml (default_config.warden_grade_wall_s = None), test/metrics.sh (12 grade / 22 total sample assertions + grade.roles check), test/config.sh (if init-repo warden field checked), and test/warden.sh (3-role grade.roles scrape + --no-sessions parity + >500k agy fixture)",
+            "make check-full exits 0"
+          ],
+          "done_when": "All new unit, QCheck2, and shell tests fail before the change (red-first) and pass under make check-full after the change.",
+          "trace": [
+            "3-role scrape -> Metrics_io writes grade.roles=3.0 (12 grade samples per cycle)",
+            "olap.1 (248.5k vs 121.9k, grade.roles=3) -> 0 grade_inversion findings",
+            "olap.5 (123.1k vs 35.9k, 360s active, grade.roles=3, explicit=None) -> 0 grade_inversion & 0 cycle_outlier findings",
+            "3-role + explicit grade_wall_s=600 + 650s active -> fires cycle_outlier (> 600s grade active)",
+            "agy jt_context_end=497_000 -> 0 context_bloat; 520_000 -> Minor context_bloat (> 500k tok (agy))"
+          ]
+        }
+      }
+    ]
+  }
+}
