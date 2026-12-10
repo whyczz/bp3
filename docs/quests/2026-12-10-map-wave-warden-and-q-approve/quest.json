@@ -1,0 +1,517 @@
+{
+  "version": 1,
+  "quest": "2026-12-10-map-wave-warden-and-q-approve",
+  "status": "proposed",
+  "date": "2026-12-10",
+  "title": "Map-Wave Warden multi_active_quest Exemption and Short bp3 q approve Alias (Tickets #44, #45)",
+  "tldr": "Exempt disjoint active-map wave quests from Warden multi_active_quest via Quest_map and add short bp3 q <quest> approve <node> alias with Tx tagging, completions, and skill docs.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Two cross-repo tickets from predictor (#44, #45) expose a Warden false positive and a human-signoff CLI friction point during multi-quest map execution: (1) Warden plug_multi_active_quest (src/warden/warden.ml:214-224) fires a Major Git finding whenever Store.list_active_quests () returns > 1 active quest, even when those quests legitimately run in parallel as disjoint tracks of the same active map wave (e.g., Wave 1 quests 2026-11-30-data-packs and 2026-12-04-discord-and-hci under predictor-minimal-usable-product) or remain status=active in bp3.sqlite as Landed_in_map while Wave 2 executes before bp3 release --map; (2) human-gate and human-actor signoffs force owners to copy-paste long BP3_DECIDER=human bp3 q <quest> n <long-node-slug> e approve --reason \"...\" lines that wrap and break in terminals, while skills/induct-quest/SKILL.md and completions only surface the long nested form.",
+      "goal": "Eliminate multi_active_quest false positives for verified disjoint active-map waves (including Wave 2 runs with Landed_in_map Wave 1 siblings) by reusing bp3_map's existing wave/glob/overlap engine through a pure Warden.evidence field, and provide one crisp, discoverable short approve alias (bp3 q <quest> approve <node> --reason \"...\") wired through do_update, Tx.extract_edge_tag, shell completions, and skill docs with zero duplicated FSM/decider logic.",
+      "demo": [
+        "$ bp3 map start my-map && bp3 q c q1 --file ... && bp3 q c q2 --file ... && bp3 warden -> 0 multi_active_quest findings when q1 and q2 share active Wave 1 with non-empty disjoint owns[] (modulo overlap_files[])",
+        "$ bp3 q c q-rogue --type default && bp3 warden -> fires multi_active_quest (Major) because [q1, q2] + q-rogue form 2 independent active units",
+        "$ BP3_DECIDER=human bp3 q my-quest approve gate-1 --reason \"LGTM\" -> approves human-gate/human-actor node identically to n gate-1 e approve (and refuses E_HUMAN_REQUIRED without BP3_DECIDER=human)",
+        "$ bp3 q my-quest approve -h -> prints concise help and exits 0 (even outside a git repo); tab completion completes approve as a node verb and <node> slugs right after it"
+      ],
+      "success_picture": [
+        "Warden plug_multi_active_quest counts independent active units (each verified active-map wave group = 1 unit; each ungrouped active quest = 1 unit) and emits 0 findings when all active quests belong to one active map whose in-flight active quests have <= 1 quest OR all sit in current wave 1 (including blocked wave-1 siblings whose internal and external deps are satisfied) with non-empty pairwise-disjoint owns[] modulo overlap_files[].",
+        "Warden still fires multi_active_quest (Major) whenever active quests overlap owns[] outside overlap_files[], have empty owns[], span different waves (e.g. wave 2 started while wave 1 dep is still active), mix an unrelated active quest alongside a valid map wave, span two concurrent active maps, or belong to a non-active (proposed/landed/canceled) map.",
+        "bp3 q <quest> approve <node> --reason <why> [--format json|table|tree] routes directly to do_update quest node Names.edge_approve fl id, preserving exact BP3_DECIDER, dependency, and state checks with zero duplicated FSM code while keeping canonical n <node> e approve and u <node> approve intact.",
+        "Tx.extract_edge_tag recognizes bp3 q <quest> approve <node> (excluding -h/--help) as Some \"approve\", Warden.non_quest_tokens excludes \"approve\", bash/zsh completions complete approve and its <node> argument, and skills/induct-quest + skills/induct-quest-yolo + skills/using-bp3 + AGENTS.md/CLAUDE.md surface the short alias while preserving canonical e approve --reason."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Cold Exit Pass (red-chair, simplifier) audited src/warden/{dune,warden.ml,warden_io.ml}, src/map/{dune,quest_map.ml,map_store.ml,quest_map_io.ml}, src/quest/{names.ml,store.ml,store_db.ml,main.ml,cli.ml,tx.ml,hooks.ml}, completions/{_bp3,bp3.bash}, skills/{induct-quest,induct-quest-yolo,using-bp3}/SKILL.md, and test/{unit/test_warden.ml,unit/test_map.ml,warden.sh,completion.sh,skills.sh}. Key settlements: (1) add one-way bp3_map dep to src/warden/dune (strictly acyclic); (2) factor shared pure Quest_map.quests_owns_overlap and Quest_map.valid_parallel_wave_group (passing facts so blocked Wave-1 siblings honor lf_external_states like wave_plan, and partitioning active quests into ev_landed_in_map + in_flight for Wave 2); (3) extract Quest_map_io.load_map_from_ref_r (verifying spec.id = dir_slug without raising) and guard Warden_io.load_parallel_waves explicitly against Gitx.Verdict; (4) expose one pure ev_parallel_waves : string list list field on Warden.evidence, preserving observed = \"%d active quests\" when units = n; (5) pick ONE explicit short alias bp3 q <quest> approve <node> --reason <why> matching dep (help handled before resolve_git_root, cutting --ready-human and unnecessary help_q edit), add \"approve\" to Names.all_verbs and Warden.non_quest_tokens, update Tx.extract_edge_tag and completions, and isolate skill/doc updates in a dedicated micro node.",
+        "files_read": [
+          "src/warden/dune",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/map/dune",
+          "src/map/quest_map.ml",
+          "src/map/map_store.ml",
+          "src/map/quest_map_io.ml",
+          "src/quest/names.ml",
+          "src/quest/store.ml",
+          "src/quest/store_db.ml",
+          "src/quest/main.ml",
+          "src/quest/cli.ml",
+          "src/quest/tx.ml",
+          "completions/_bp3",
+          "completions/bp3.bash",
+          "skills/induct-quest/SKILL.md",
+          "skills/induct-quest-yolo/SKILL.md",
+          "test/unit/test_warden.ml",
+          "test/warden.sh",
+          "test/completion.sh",
+          "test/skills.sh",
+          "context.json",
+          "backpack.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://cacm.acm.org/magazines/2018/4/226371-lessons-from-building-static-analysis-tools-at-google/fulltext",
+            "takeaway": "Static checks lose developer trust above ~10% effective false positives; analyzers must model legitimate workflow exceptions (active parallel map waves) rather than firing noisy Major defects on intended concurrent runs."
+          },
+          {
+            "source": "https://code.claude.com/docs/en/sub-agents",
+            "takeaway": "Parallel agent orchestration pairs isolated git worktrees (bp3 desks) with explicit disjoint file/module ownership boundaries (map owns[] + overlap_files[]) so concurrent writers cannot collide at write or merge time."
+          },
+          {
+            "source": "https://clig.dev/",
+            "takeaway": "Optimize CLIs for humans first with one explicit, stable, discoverable subcommand alias documented in --help and tab completions rather than fragile deep positional chains or ambiguous prefix guessing."
+          },
+          {
+            "source": "https://cli.github.com/manual/gh_pr_review",
+            "takeaway": "Frequent human signoff verbs belong at a short, direct subcommand position without weakening explicit authorization gates (BP3_DECIDER=human stays mandatory)."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged plug_multi_active_quest's pre-map single-active-quest assumption and stale quest.json comment (src/warden/warden.ml:213-224): Store.list_active_quests reads bp3.sqlite and bp3 map supports parallel disjoint waves plus Landed_in_map quests awaiting map promotion.",
+          "Challenged Ticket #44's speculative --ready-human flag and top-level bp3 q approve <quest> <node> duplicate spelling: bp3 q r <quest> already surfaces ready human gates, and one canonical short alias bp3 q <quest> approve <node> matches existing bp3 q <quest> dep <node> without complecting arg-1 quest-door dispatch or hooks.ml.",
+          "Challenged exempting active wave quests merely by q_track or W_EMPTY_OWNS tolerance: track IDs are organizational labels, whereas non-empty pairwise-disjoint owns[] modulo overlap_files[] is the actual collision-safety contract.",
+          "Challenged treating all wave-exemption logic via Quest_map.evaluate wave1 alone: checking Store.list_active_quests revealed Wave 1 quests merged onto map/<slug> (Landed_in_map) stay status='active' in bp3.sqlite until bp3 release --map, so Wave 2 would still false-fire unless Landed_in_map quests in the same active map are grouped into the map's single active execution unit."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Tickets #44 (part 1) & #45: Add one-way bp3_map dependency to src/warden/dune, factor pure Quest_map.quests_owns_overlap + Quest_map.valid_parallel_wave_group (honoring lf_external_states), extract Quest_map_io.load_map_from_ref_r, add pure Warden.evidence.ev_parallel_waves + unit-counting plug_multi_active_quest (updating stale quest.json wording while preserving observed/evidence_ref compatibility), and lazily load active-map wave groups in Warden_io when > 1 active quest exists.",
+        "Ticket #44 (part 2): Add verb_approve = \"approve\" to Names.all_verbs and \"approve\" to Warden.non_quest_tokens, add short alias bp3 q <quest> approve <node> --reason <why> [--format json|table|tree] (plus -h/--help handled before resolve_git_root) in src/quest/main.ml routing directly into do_update, update help_node_door / help_update / help_approve, add Tx.extract_edge_tag recognition for the short form, and wire bash/zsh tab completion in completions/{_bp3,bp3.bash}.",
+        "Skill & repo docs (dedicated micro node): Update skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/using-bp3/SKILL.md, and AGENTS.md/CLAUDE.md to surface bp3 q <quest> approve <node> --reason \"...\" alongside canonical e approve --reason (keeping test/skills.sh:576 intact)."
+      ],
+      "out": [
+        "Ticket #41 (owner-familiar mental-model craft vocabulary) — separate docs/craft quest.",
+        "Ticket #44's speculative --ready-human flag or implicit node/quest guessing (cut per simplifier + clig.dev explicitness).",
+        "Changing BP3_DECIDER=human / human-approved-llm-yolo authorization semantics or removing canonical n <node> e approve / u <node> approve spellings.",
+        "Adding new backpack.json keys, new SQLite tables/columns, or new top-level bp3 CLI doors.",
+        "Inspecting uncommitted working-tree diffs across desks inside Warden Layer 1 (Warden checks declared map wave + owns[]/overlap_files[] contract; actual git overlap is caught at merge/gate time)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 warden [<quest> | --last N | --all] [--no-sessions] [--format json|table] (reads bp3.sqlite active quests + active maps + docs/maps/<slug>/map.json from map branch or working tree)",
+        "bp3 q <quest> approve <node> --reason <why> [--format json|table|tree] (env: BP3_DECIDER=human for human-actor/human-gate, or BP3_DECIDER=human-approved-llm-yolo for human-gate only)",
+        "bp3 q <quest> approve -h | --help and bp3 q <quest> approve <node> -h | --help (works inside or outside a git repo)",
+        "Tx.extract_edge_tag command strings containing bp3 q <quest> approve <node> ..."
+      ],
+      "outputs": [
+        "Warden.run returns 0 multi_active_quest findings when all active quests collapse to <= 1 independent active unit (<= 1 active quest, or all active quests covered by one verified active map wave group in ev_parallel_waves).",
+        "Warden.run emits Major multi_active_quest (evidence_ref \"repo:docs/quests\") when independent active units > 1, preserving observed = \"%d active quests\" when units = len(active) and reporting \"%d active quests (%d independent units)\" when units < len(active).",
+        "bp3 q <quest> approve <node> --reason <why> emits the exact same JSON/table/tree verdict and ledger event as bp3 q <quest> n <node> e approve --reason <why>.",
+        "Tx.extract_edge_tag returns Some \"approve\" for bp3 q <quest> approve <node> ... (and None for bp3 q <quest> approve -h/--help); Warden.non_quest_tokens excludes \"approve\".",
+        "Tab completion (`_bp3_candidates q <quest> \"\"` and `_bp3_candidates q <quest> approve \"\"`) includes approve and completes node slugs in both bash and zsh."
+      ],
+      "error_codes": [
+        "E_HUMAN_REQUIRED (exit 1) when bp3 q <quest> approve <node> lacks BP3_DECIDER=human (or human-approved-llm-yolo on human-gate)",
+        "E_ILLEGAL_EDGE (exit 1) when <node> is not human-gate/human-actor or not in state todo",
+        "E_DEPENDENCY (exit 1) when quest or node dependencies are not yet landed",
+        "E_USAGE (exit 2) when <node>, --reason, or stray positional arguments are invalid, or when trying to create a quest/node named \"approve\" (reserved verb)",
+        "E_NOT_FOUND (exit 2) when <quest> or <node> does not exist"
+      ]
+    },
+    "design": {
+      "summary": "Three small, orthogonal nodes with strict pure-core / thin-IO separation: (1) warden.1 adds a one-way bp3_map dependency to bp3_warden, factors pure Quest_map.quests_owns_overlap and Quest_map.valid_parallel_wave_group (honoring lf_external_states and Landed_in_map Wave 1 siblings) plus Quest_map_io.load_map_from_ref_r, passes verified groups into pure Warden.evidence.ev_parallel_waves (loaded lazily in Warden_io only when > 1 active quest exists with explicit Gitx.Verdict guard), and updates plug_multi_active_quest to count independent active units; (2) cli.1 reserves verb_approve in Names and Warden.non_quest_tokens, adds bp3 q <quest> approve <node> routed straight into do_update with pre-git-root help handling, updates Tx.extract_edge_tag, and wires bash+zsh completions; (3) skills.1 (micro) surfaces the short alias in induct-quest, induct-quest-yolo, using-bp3, and AGENTS.md/CLAUDE.md.",
+      "data_models": [
+        "Warden.evidence.ev_parallel_waves : string list list  (* each inner list is a deduplicated set of >= 2 active quest slugs forming one verified active-map execution unit; default [] *)"
+      ],
+      "state_machine": [
+        "Active-map wave verification (pure): (spec, facts, eval_res, active_quests) -> if eval_res.ev_spec.status <> Map_active then None else partition active_in_map into (landed_in_map, in_flight); if List.length active_in_map < 2 then None; if List.length in_flight <= 1 then Some active_in_map; else require all in_flight in current_wave_or_blocked_ready (using internal + lf_external_states satisfied set) AND all have non-empty owns[] AND pairwise disjoint via quests_owns_overlap -> Some active_in_map | None",
+        "Independent active unit count (pure): active = sort_uniq ev_active_quests; if len <= 1 then 0 findings; else greedily cover active quests by valid groups in ev_parallel_waves (each covering >= 2 still-uncovered active quests = 1 unit), plus 1 unit per remaining uncovered active quest -> fire multi_active_quest iff units > 1",
+        "CLI approve alias (thin dispatch): help (-h/--help after approve or after <node>) handled in outer run_q before resolve_git_root; otherwise bp3 q <quest> approve <node> [flags] -> split_flags -> reject stray positionals -> do_update quest node Names.edge_approve fl id (exact existing approve FSM)"
+      ],
+      "functions": [
+        "Quest_map.quests_owns_overlap : overlap_files:string list -> map_quest_spec -> map_quest_spec -> (string * string * string * string) list  (* shared by check and valid_parallel_wave_group *)",
+        "Quest_map.valid_parallel_wave_group : active_quests:string list -> t -> live_facts -> eval_result -> string list option",
+        "Quest_map_io.load_map_from_ref_r : root:string -> slug:string -> string option -> (loaded_map, Gitx.cli_err) result  (* wraps parse_map_file_r; load_map_from_ref delegates to unwrap_cli_result *)",
+        "Warden_io.load_parallel_waves : root:string -> active:string list -> string list list  (* lazy: returns [] when List.length active <= 1; uses Result.value on Map_store.list_active_maps + load_map_from_ref_r + explicit Gitx.Verdict guard around collect_facts_with ~fast:true *)",
+        "Warden.count_active_units : active:string list -> parallel_waves:string list list -> int",
+        "Warden.plug_multi_active_quest : evidence -> finding list",
+        "Main.run_q : outer help_approve arms + inner approve dispatch + help_node_door/help_update notes",
+        "Tx.extract_edge_tag : string -> string option  (* adds \"q\" :: _quest :: \"approve\" :: node :: _ when non-flag *)"
+      ],
+      "layout": [
+        "src/map/quest_map.ml (shared pure quests_owns_overlap + valid_parallel_wave_group)",
+        "src/map/quest_map_io.ml (extract non-raising load_map_from_ref_r)",
+        "src/warden/dune (add one-way bp3_map library dep)",
+        "src/warden/warden.ml (ev_parallel_waves on evidence + count_active_units + plug_multi_active_quest + \"approve\" in non_quest_tokens)",
+        "src/warden/warden_io.ml (lazy load_parallel_waves in load; empty [] in load_session_evidence)",
+        "src/quest/names.ml (verb_approve = \"approve\" in all_verbs)",
+        "src/quest/main.ml (help_approve, help_node_door/help_update notes, outer -h/--help + inner approve dispatch to do_update)",
+        "src/quest/tx.ml (extract_edge_tag short approve recognition)",
+        "completions/_bp3 & completions/bp3.bash (approve node verb + node-slug completion)",
+        "skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md (dedicated skills.1 micro node)",
+        "test/unit/{test_map,test_warden,test_names,test_main}.ml & test/{warden,g,completion,skills}.sh"
+      ],
+      "names": [
+        "ev_parallel_waves (Warden.evidence field — concise, pure, mirrors ev_active_quests)",
+        "Quest_map.quests_owns_overlap (shared pairwise owns[] overlap helper)",
+        "Quest_map.valid_parallel_wave_group (pure predicate/projection returning verified active quest group)",
+        "Quest_map_io.load_map_from_ref_r (Result-returning map loader verifying spec.id = dir_slug)",
+        "Warden.count_active_units (pure unit-partition counter)",
+        "Names.verb_approve = \"approve\" (added to Names.all_verbs -> Store.reserved_slugs)",
+        "bp3 q <quest> approve <node> --reason <why> (single short alias mirroring bp3 q <quest> dep <node>)"
+      ],
+      "concepts": [
+        "independent active unit: either one ungrouped active quest or one active map whose in-flight active quests satisfy the current-wave non-empty disjoint-owns[] invariant (together with any Landed_in_map Wave 1+ siblings awaiting bp3 release --map). multi_active_quest fires iff independent active units > 1.",
+        "overlap_files: map-level allowlist of shared coordination files (e.g., Cargo.toml, dune) excluded from pairwise owns[] conflict checks by Quest_map.is_overlap_file.",
+        "canonical vs short approve alias: n <node> e approve stays the canonical nested edge address; <quest> approve <node> is its zero-duplication ergonomic alias under bp3 q."
+      ],
+      "pseudocode": [
+        "@dataclass(frozen=True)\nclass Evidence:\n    ev_active_quests: list[str]\n    ev_parallel_waves: list[list[str]]  # verified active-map wave groups",
+        "def valid_parallel_wave_group(active_quests: list[str], spec: QuestMap, facts: LiveFacts, ev: EvalResult) -> list[str] | None:\n    if ev.ev_spec.status != 'active':\n        return None\n    map_slugs = {q.q_slug for q in spec.quests}\n    active_in_map = sorted({q for q in active_quests if q in map_slugs})\n    if len(active_in_map) < 2:\n        return None\n    landed_set = set(ev.ev_landed_in_map)\n    in_flight = [q for q in active_in_map if q not in landed_set]\n    if len(in_flight) <= 1:\n        return active_in_map  # Landed_in_map siblings + <=1 in-flight quest\n    wave1 = set(ev.ev_waves[0]) if ev.ev_waves else set()\n    satisfied = ({lq.q_slug for lq in ev.ev_quests if is_dep_satisfied(lq.status)}\n                 | {slug for slug, st in facts.lf_external_states if is_dep_satisfied(st)})\n    for q in in_flight:\n        lq = find_live_quest(ev, q)\n        in_wave = (q in wave1) or (lq.status == 'blocked' and all(d in satisfied for d in lq.depends_on))\n        if not in_wave or not lq.owns:\n            return None\n    for qa, qb in pairs(in_flight):\n        if quests_owns_overlap(spec.overlap_files, qa, qb):\n            return None\n    return active_in_map",
+        "def count_active_units(active: list[str], parallel_waves: list[list[str]]) -> int:\n    uncovered = set(active)\n    units = 0\n    for group in parallel_waves:\n        hit = [q for q in group if q in uncovered]\n        if len(hit) >= 2:\n            uncovered -= set(hit)\n            units += 1\n    return units + len(uncovered)"
+      ],
+      "diagrams": [
+        {
+          "title": "Warden map-wave exemption & short approve alias flow",
+          "format": "ascii",
+          "lines": [
+            "bp3.sqlite (active quests) ──> len <= 1 ? ──> ev_parallel_waves = []",
+            "        │ len > 1",
+            "        v",
+            "Map_store.list_active_maps ──> Quest_map_io.load_map_from_ref_r ──> Quest_map.evaluate",
+            "        │",
+            "        v",
+            "Quest_map.valid_parallel_wave_group (Map_active + Landed_in_map/wave1 + non-empty disjoint owns)",
+            "        │",
+            "        v",
+            "Warden.plug_multi_active_quest (count_active_units > 1 ? Major : [])",
+            "",
+            "bp3 q <quest> approve <node> --reason <why> ──> Main.do_update ... \"approve\" (same BP3_DECIDER & dep checks)",
+            "                                            └──> Tx.extract_edge_tag -> Some \"approve\""
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Exempt active quests whenever any active map exists or whenever quests have different q_track labels",
+          "why_rejected": "Track IDs are labels, not write boundaries; exempting by track or map existence alone masks overlapping owns[], empty owns[], out-of-order Wave 2 launches, and unrelated rogue active quests."
+        },
+        {
+          "option": "Add a backpack.json#warden flag to disable multi_active_quest or list exempt quest pairs",
+          "why_rejected": "Complects config with state that bp3_map already knows deterministically from bp3.sqlite + map.json."
+        },
+        {
+          "option": "Support bp3 q approve [<quest>] [<node>] --ready-human with implicit quest/node inference",
+          "why_rejected": "Implicit target guessing on irreversible human-actor signoffs risks approving the wrong gate, adds duplicate arg-1 dispatch and hooks.ml special cases, and --ready-human duplicates bp3 q r <quest>. One explicit alias bp3 q <quest> approve <node> matches dep and stays crisp with tab completion."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Active map row exists in bp3.sqlite but docs/maps/<slug>/map.json is missing, mismatched on spec.id, or unparseable in both map/<slug> and working tree",
+          "mitigation": "Warden_io.load_parallel_waves uses Quest_map_io.load_map_from_ref_r (returning Result, verifying spec.id = dir_slug) and guards collect_facts_with ~fast:true explicitly against Gitx.Verdict _ (zero with _ -> catch-alls), skipping unverified maps cleanly so unverified active quests still fire multi_active_quest."
+        },
+        {
+          "scenario": "Wave 1 quests are merged onto map/<slug> (Landed_in_map) while Wave 2 starts; Store.list_active_quests still returns Wave 1 + Wave 2 slugs until bp3 release --map",
+          "mitigation": "valid_parallel_wave_group partitions map active quests into ev_landed_in_map and in_flight, checking wave-1 + disjoint owns[] only on in_flight quests while grouping all of them into that active map's single execution unit."
+        },
+        {
+          "scenario": "Agent invokes bp3 q <quest> approve <node> hoping the short alias bypasses human-actor guard",
+          "mitigation": "Short alias routes directly into Main.do_update quest node Names.edge_approve fl id with zero separate decider code path, enforcing exact E_HUMAN_REQUIRED checks."
+        },
+        {
+          "scenario": "Editing AGENTS.md drops the canonical 'e approve --reason' phrase pinned by test/skills.sh:576",
+          "mitigation": "Keep canonical 'e approve --reason' in AGENTS.md / CLAUDE.md and document 'bp3 q <quest> approve <node> --reason' alongside it; verify make check-full passes test/skills.sh."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Bundling scope (Tickets #44 + #45 vs #41)",
+        "before": "Three open predictor tickets (#41, #44, #45) in queue.",
+        "after": "Bundle #44 and #45 into one tight quest (warden.1 + cli.1 + skills.1); keep #41 (mental-model craft vocabulary) open for its own quest.",
+        "owner_words": "1",
+        "date": "2026-12-10"
+      },
+      {
+        "topic": "Short approve alias grammar",
+        "before": "Ticket #44 floated bp3 q <quest> approve <node> --reason ... or --ready-human.",
+        "after": "Ship one explicit short alias bp3 q <quest> approve <node> --reason <why> (mirroring bp3 q <quest> dep <node>) routing straight into do_update, with tab completion and skill-doc adoption; cut speculative --ready-human.",
+        "owner_words": "1",
+        "date": "2026-12-10"
+      },
+      {
+        "topic": "Disjoint owns[] & Wave 2 Landed_in_map semantics for multi_active_quest",
+        "before": "Warden flagged any > 1 active quest unconditionally.",
+        "after": "Require Map_active + non-empty pairwise-disjoint owns[] (modulo overlap_files[]) for in-flight wave-1 quests (honoring lf_external_states on blocked siblings), group Landed_in_map siblings of the same active map into that map's single unit, and fire multi_active_quest iff independent active units > 1.",
+        "owner_words": "1",
+        "date": "2026-12-10"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry-simplifier-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "Reuse bp3_map's existing wave/glob/overlap engine instead of duplicating glob-matching or adding Warden exemption config.",
+          "evidence": "src/warden/dune:6 has no reverse dep from src/map/dune:5; src/map/quest_map.ml:610-647,738-812,961-1000 and src/map/map_store.ml:119-125 already compute active maps, ev_waves, is_overlap_file, and globs_overlap.",
+          "disposition": "settled",
+          "resolution": "Added one-way bp3_map dep in src/warden/dune and pure Quest_map.valid_parallel_wave_group with zero new CLI flags, backpack.json keys, or SQLite columns."
+        },
+        {
+          "id": "entry-simplifier-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Keep Warden pure via one ev_parallel_waves field, pick one explicit short approve alias routed into do_update, and cut speculative --ready-human.",
+          "evidence": "src/warden/warden.ml:8,87-97 is pure OCaml; src/quest/main.ml:1649-1652 establishes <quest> <verb> <node> (dep); src/quest/render.ml:221-225 already surfaces ready human gates.",
+          "disposition": "settled",
+          "resolution": "Added Warden.evidence.ev_parallel_waves : string list list, picked sole alias bp3 q <quest> approve <node> --reason <why> routed straight to do_update, and cut --ready-human."
+        },
+        {
+          "id": "entry-codebase-spirit-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "codebase-spirit.tx-and-wave2",
+          "claim": "Short approve alias must be recognized by Tx.extract_edge_tag for warden human-log ht_nearby_edges, and Wave 2 runs keep Wave 1 Landed_in_map quests status='active' in bp3.sqlite until bp3 release --map.",
+          "evidence": "src/quest/tx.ml:97-107 only matches 'e' and 'u|update'; src/quest/store.ml:411-414 reads quests.status='active' which stays active for Landed_in_map quests.",
+          "disposition": "settled",
+          "resolution": "Added non-flag 'q :: _quest :: approve :: node :: _' arm in Tx.extract_edge_tag (cli.1) and partitioned map active quests into ev_landed_in_map + in_flight inside Quest_map.valid_parallel_wave_group (warden.1)."
+        },
+        {
+          "id": "exit-simplifier-1",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.collapse",
+          "claim": "Avoid duplicating load_map_from_ref and pairwise owns[] overlap loops; drop unnecessary help_q edit.",
+          "evidence": "src/map/quest_map_io.ml:36-54,77-88 already parses with dir_slug check; src/map/quest_map.ml:976-999 computes pairwise owns overlaps; src/quest/main.ml:931-944 omits dep/scratchpad in help_q.",
+          "disposition": "settled",
+          "resolution": "Extracted Quest_map_io.load_map_from_ref_r and Quest_map.quests_owns_overlap; dropped help_q edit in favor of help_node_door, help_update, and help_approve."
+        },
+        {
+          "id": "exit-red-chair-1",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.external-dep-and-verdict-safety",
+          "claim": "Blocked wave-1 dep check must include facts.lf_external_states like wave_plan, and Warden_io.load_parallel_waves must guard collect_facts_with against Gitx.Verdict.",
+          "evidence": "src/map/quest_map.ml:1142-1146 includes facts.lf_external_states; src/map/quest_map_io.ml:239,277-278 can raise Gitx.Verdict on config/db errors.",
+          "disposition": "settled",
+          "resolution": "Passed facts into Quest_map.valid_parallel_wave_group to include lf_external_states, and added explicit Gitx.Verdict guard + Result.value in Warden_io.load_parallel_waves."
+        },
+        {
+          "id": "exit-red-chair-2",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.observed-compat-non-quest-and-help",
+          "claim": "Preserve observed = \"%d active quests\" when units = len(active), exclude \"approve\" in Warden.non_quest_tokens, and handle approve -h/--help before Gitx.resolve_git_root (including after <node>).",
+          "evidence": "test/unit/test_warden.ml:90 asserts observed == \"2 active quests\"; src/warden/warden.ml:1564-1572 filters non_quest_tokens; src/quest/main.ml:1597-1603 handles outer help before resolve_git_root.",
+          "disposition": "settled",
+          "resolution": "Preserved observed format when units = n, added \"approve\" to Warden.non_quest_tokens, and moved approve -h/--help arms to the outer run_q match before resolve_git_root."
+        },
+        {
+          "id": "constraints-pass",
+          "layer": "deterministic",
+          "severity": "minor",
+          "rule_id": "constraints.pass",
+          "claim": "Verify zero unsigned languages, external libraries, or top-level CLI surfaces are introduced.",
+          "evidence": "context.json#chapters.rules.surfaces.bp3_cli already signs bp3 q and bp3 warden; zsh edits stay strictly inside grandfathered completions/_bp3 and test/completion.sh.",
+          "disposition": "settled",
+          "resolution": "No new signoffs[] entries required; make lint (scripts/check-constraints) enforces compliance."
+        },
+        {
+          "id": "common-sense-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "common-sense.pass",
+          "claim": "Compare against mainstream static-analysis FP modeling (Google CACM 2018) and CLI ergonomics (clig.dev, gh pr review).",
+          "evidence": "SOTA tools model valid parallel workflows rather than firing >10% FP alerts, and expose concise explicit signoff subcommands without weakening authorization gates.",
+          "disposition": "settled",
+          "resolution": "Requires verified non-empty pairwise-disjoint owns[] modulo overlap_files[] (stricter than blind multi-active ignore) and keeps BP3_DECIDER=human strictly enforced on the short alias."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules.surfaces.bp3_cli",
+        "context.json#chapters.terms.invariants (ledger-is-truth, constraints-signed)",
+        "context.json#chapters.craft (craft.pipeline-over-imperative-loop, craft.explicit-exception-matching, craft.small-cohesive-units, craft.simple-made-easy-density)",
+        "context.json#chapters.claims (scaling.a-git-worktree-per, orchestration.several-writers-on-one, human-llm-interaction.humans-judge-choices-and)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-warden-1-map-wave-exemption",
+        "node": "warden.1",
+        "title": "map-wave-exemption",
+        "tldr": "Exempt disjoint active-map wave quests from Warden multi_active_quest via Quest_map",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Eliminate multi_active_quest Major false positives (Tickets #44, #45) for active quests belonging to the same active map wave with non-empty pairwise-disjoint owns[] (modulo overlap_files[]), including Wave 2 runs where Wave 1 quests are Landed_in_map and blocked Wave-1 siblings with satisfied internal/external deps, while keeping multi_active_quest firing for overlapping owns[], empty owns[], out-of-order waves, mixed unrelated active quests, or concurrent active maps.",
+        "output": "src/warden/dune adds one-way bp3_map dep; src/map/quest_map.ml factors shared pure quests_owns_overlap and exposes valid_parallel_wave_group (honoring lf_external_states); src/map/quest_map_io.ml extracts non-raising load_map_from_ref_r; src/warden/warden.ml adds ev_parallel_waves to evidence and updates plug_multi_active_quest to count independent active units (preserving observed = \"%d active quests\" when units = n and cleaning stale quest.json wording); src/warden/warden_io.ml lazily loads active-map wave groups when > 1 active quest exists with explicit Gitx.Verdict guard; unit tests in test/unit/{test_map,test_warden}.ml and integration tests in test/warden.sh cover all positive and negative cases.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Active quest list from Store.list_active_quests () and active maps from Map_store.list_active_maps ~root",
+              "Map specs loaded via Quest_map_io.load_map_from_ref_r (map/<slug> git ref with working-tree fallback and spec.id = dir_slug check)"
+            ],
+            "outputs": [
+              "Warden.evidence.ev_parallel_waves : string list list",
+              "0 multi_active_quest findings when count_active_units <= 1; Major multi_active_quest finding when count_active_units > 1 (observed = \"%d active quests\" when units = n, else \"%d active quests (%d independent units)\")"
+            ],
+            "error_codes": [
+              "Read-only audit: missing, mismatched-id, or malformed map.json and any Gitx.Verdict from collect_facts_with never abort bp3 warden; unverified maps simply yield no exemption."
+            ]
+          },
+          "design": {
+            "summary": "Keep Quest_map.quests_owns_overlap, Quest_map.valid_parallel_wave_group, and Warden.count_active_units 100% pure with pipeline style (zero ref accumulators, zero with _ -> catch-alls). Load active maps in Warden_io only when List.length active > 1 via Result.value ~default:[] (Map_store.list_active_maps ~root), Quest_map_io.load_map_from_ref_r, and Quest_map_io.collect_facts_with ~fast:true guarded explicitly against Gitx.Verdict _.",
+            "pseudocode": [
+              "val Quest_map.quests_owns_overlap : overlap_files:string list -> map_quest_spec -> map_quest_spec -> (string * string * string * string) list",
+              "val Quest_map.valid_parallel_wave_group : active_quests:string list -> t -> live_facts -> eval_result -> string list option",
+              "val Quest_map_io.load_map_from_ref_r : root:string -> slug:string -> string option -> (loaded_map, Gitx.cli_err) result",
+              "val Warden.count_active_units : active:string list -> parallel_waves:string list list -> int"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Empty owns[] disqualification",
+              "before": "Quest_map.check emits only W_EMPTY_OWNS (warning) for empty owns[].",
+              "after": "valid_parallel_wave_group requires non-empty owns[] on every in-flight parallel quest so empty owns[] never masks a real collision.",
+              "owner_words": "1",
+              "date": "2026-12-10"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "bp3 warden emits 0 multi_active_quest findings for active quests sharing an active map wave with non-empty disjoint owns[] (including overlap_files[] allowlist, blocked wave-1 siblings with internal or external satisfied deps, and Wave 2 with Landed_in_map Wave 1 siblings), and still emits Major multi_active_quest for overlapping owns[], empty owns[], cross-wave active quests, unrelated rogue active quests, non-active maps, or two concurrent active maps.",
+          "prove_by": [
+            "dune test (test/unit/test_map.ml + test/unit/test_warden.ml covering all 10 wave/unit cases + external-dep blocked wave-1 sibling — fails today because ev_parallel_waves and valid_parallel_wave_group do not exist and plug_multi_active_quest fires on any len > 1)",
+            "bash test/warden.sh (real temp git repo with active map + Wave 1 disjoint quests clears multi_active_quest; overlapping owns[] and unrelated rogue quest still fire multi_active_quest)",
+            "make check-full (full suite green)"
+          ],
+          "done_when": "All unit tests and test/warden.sh pass with zero regressions and make check-full is green.",
+          "trace": [
+            "src/warden/dune",
+            "src/map/quest_map.ml",
+            "src/map/quest_map_io.ml",
+            "src/warden/warden.ml",
+            "src/warden/warden_io.ml",
+            "test/unit/test_map.ml",
+            "test/unit/test_warden.ml",
+            "test/warden.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-cli-1-short-approve-alias",
+        "node": "cli.1",
+        "title": "short-approve-alias",
+        "tldr": "Add short bp3 q <quest> approve <node> alias with Tx tagging and tab completion",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Reduce terminal line-wrap friction on human-gate and human-actor signoffs (Ticket #44) by adding one crisp short alias bp3 q <quest> approve <node> --reason <why> [--format json|table|tree] routed straight through do_update, reserving verb_approve in Names and Warden.non_quest_tokens, handling help before resolve_git_root, recognizing the short syntax in Tx.extract_edge_tag, and completing it in bash and zsh.",
+        "output": "src/quest/names.ml adds verb_approve = \"approve\" to all_verbs; src/warden/warden.ml adds \"approve\" to non_quest_tokens; src/quest/main.ml adds help_approve, help_node_door/help_update notes, outer -h/--help arms before resolve_git_root (both approve -h and approve <node> -h), and inner bp3 q <quest> approve <node> dispatch directly to do_update quest node Names.edge_approve fl id; src/quest/tx.ml updates extract_edge_tag for bp3 q <quest> approve <node> (excluding flags); completions/_bp3 and completions/bp3.bash add approve to _bp3_node_verbs and node-slug completion; tests in test/unit/{test_names,test_main,test_warden}.ml, test/g.sh, and test/completion.sh prove every path.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "bp3 q <quest> approve <node> --reason <why> [--format json|table|tree]",
+              "bp3 q <quest> approve -h | --help and bp3 q <quest> approve <node> -h | --help"
+            ],
+            "outputs": [
+              "Identical verdict JSON/table/tree and SQLite ledger event to bp3 q <quest> n <node> e approve --reason <why>",
+              "Tx.extract_edge_tag returns Some \"approve\" for short approve commands and None for -h/--help; Warden.non_quest_tokens excludes \"approve\"",
+              "Bash and zsh completions suggest approve after bp3 q <quest> and node slugs after bp3 q <quest> approve"
+            ],
+            "error_codes": [
+              "E_HUMAN_REQUIRED, E_ILLEGAL_EDGE, E_DEPENDENCY, E_USAGE, E_NOT_FOUND (identical to do_update approve)"
+            ]
+          },
+          "design": {
+            "summary": "Zero duplicated FSM or decider logic: match _q :: \"approve\" :: (h :: _) when is_help h and _q :: \"approve\" :: _ :: tail when List.exists is_help tail in outer Main.run_q before resolve_git_root; match quest :: \"approve\" :: node :: tail in inner Main.run_q right beside dep, validate positionals via Cli.split_flags, and call do_update quest node Names.edge_approve fl id directly. Add one non-flag pattern arm to Tx.extract_edge_tag, add \"approve\" to Warden.non_quest_tokens, and update both completion scripts symmetrically.",
+            "pseudocode": [
+              "(* outer run_q before resolve_git_root *)\n| _q :: \"approve\" :: (h :: _) when is_help h -> print_string help_approve; 0\n| _q :: \"approve\" :: _ :: tail when List.exists is_help tail -> print_string help_approve; 0",
+              "(* inner run_q beside dep *)\n| quest :: \"approve\" :: [] -> usage \"approve needs <node> --reason <why>\"\n| quest :: \"approve\" :: node :: tail -> let (pos, fl) = split_flags tail in if pos <> [] then usage \"stray positional in approve\"; print_verdict ~fmt:fl.fmt (do_update quest node Names.edge_approve fl id); 0"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Single explicit alias without --ready-human",
+              "before": "Only n <node> e approve and u <node> approve existed.",
+              "after": "Add bp3 q <quest> approve <node> --reason <why> matching dep; keep canonical forms intact and skip speculative --ready-human.",
+              "owner_words": "1",
+              "date": "2026-12-10"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "bp3 q <quest> approve <node> --reason <why> approves human-gate (human or yolo) and human-actor (human only) identically to n <node> e approve, enforces E_HUMAN_REQUIRED / E_ILLEGAL_EDGE / E_DEPENDENCY / E_USAGE, prints help outside a git repo for both approve -h and approve <node> -h, tags \"approve\" in Tx.extract_edge_tag, excludes \"approve\" in Warden.non_quest_tokens, and completes cleanly in bash and zsh.",
+          "prove_by": [
+            "dune test (test_names.ml reserved verb_approve + Tx.extract_edge_tag unit tests for short approve & -h — fails today)",
+            "bash test/g.sh (CLI tests for bp3 q <quest> approve <node> on human-gate, human-actor, yolo refusal, code-node E_ILLEGAL_EDGE, dep refusal, and -h exit 0 — fails today with E_USAGE)",
+            "bash test/completion.sh (bash + zsh completion traces for approve verb and node completion — fails today)",
+            "make check-full (full suite green)"
+          ],
+          "done_when": "All unit tests, test/g.sh, test/completion.sh, and make check-full pass with zero regressions.",
+          "trace": [
+            "src/quest/names.ml",
+            "src/quest/main.ml",
+            "src/quest/tx.ml",
+            "src/warden/warden.ml",
+            "completions/_bp3",
+            "completions/bp3.bash",
+            "test/unit/test_names.ml",
+            "test/unit/test_warden.ml",
+            "test/g.sh",
+            "test/completion.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-short-approve-docs",
+        "node": "skills.1",
+        "title": "short-approve-docs",
+        "tldr": "Surface bp3 q <quest> approve <node> in induct/using-bp3 skills and AGENTS docs",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-cli-1-short-approve-alias"
+        ],
+        "intent": "Ensure future /induct sessions actually hand the owner the shorter BP3_DECIDER=human bp3 q <quest> approve <node> --reason \"...\" command on human-gate and human-actor pauses (Ticket #44), while keeping canonical e approve --reason documented and test/skills.sh green.",
+        "output": "skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/using-bp3/SKILL.md, AGENTS.md, and CLAUDE.md (kept byte-identical) document bp3 q <quest> approve <node> --reason \"...\" alongside canonical e approve --reason; test/skills.sh pins the rendered skills check (skills and docs only; no code changes).",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "skills/induct-quest/SKILL.md",
+              "skills/induct-quest-yolo/SKILL.md",
+              "skills/using-bp3/SKILL.md",
+              "AGENTS.md",
+              "CLAUDE.md"
+            ],
+            "outputs": [
+              "Owner-facing human-gate / human-actor prompts in induct-quest/SKILL.md use BP3_DECIDER=human bp3 q <quest> approve <node> --reason \"...\"",
+              "AGENTS.md and CLAUDE.md stay byte-identical and retain 'e approve --reason' alongside the short alias"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Pure docs/skills node (lane: micro, isolated from code changes per /quest Step 6.6). Update the exact human-gate/human-actor command lines in skills/induct-quest/SKILL.md, reference the short alias in skills/induct-quest-yolo/SKILL.md, skills/using-bp3/SKILL.md, and AGENTS.md/CLAUDE.md, and pin the rendered skill string in test/skills.sh.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Rendered induct-quest skills direct agents to hand owners the short bp3 q <quest> approve <node> --reason \"...\" command, AGENTS.md == CLAUDE.md retains canonical e approve --reason, and test/skills.sh passes.",
+          "prove_by": [
+            "bash test/skills.sh (new assertion checking rendered induct-quest/SKILL.md contains 'bp3 q <quest> approve <node> --reason' — fails today)",
+            "make check-full (full suite including lint and skills check green)"
+          ],
+          "done_when": "test/skills.sh and make check-full pass with only skill, doc, and test/skills.sh changes in the commit.",
+          "trace": [
+            "skills/induct-quest/SKILL.md",
+            "skills/induct-quest-yolo/SKILL.md",
+            "skills/using-bp3/SKILL.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "test/skills.sh"
+          ]
+        }
+      }
+    ]
+  }
+}
