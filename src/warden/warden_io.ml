@@ -761,7 +761,7 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
       } in
       let ev = {
         Warden.ev_scope = "session"; ev_active_quests = []; ev_quests = [ qe ];
-        ev_has_repo_config = true; ev_grade_wall_s = 300.;
+        ev_has_repo_config = true; ev_grade_wall_s = None;
         ev_execution_graders = Backpack.default_execution_graders;
         ev_human_turns_count = ht_count;
         ev_feedback_records = [];
@@ -876,8 +876,8 @@ let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let (has_cfg, grade_wall_s, execution_graders) =
     match Backpack.load_opt (current_root ()) with
     | Ok (Some cfg) ->
-        (true, float_of_int (Option.value cfg.warden_grade_wall_s ~default:300), cfg.execution_graders)
-    | Ok None -> (false, 300., Backpack.default_execution_graders)
+        (true, Option.map float_of_int cfg.warden_grade_wall_s, cfg.execution_graders)
+    | Ok None -> (false, None, Backpack.default_execution_graders)
     | Error detail ->
         err Names.e_invalid_config
           (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])

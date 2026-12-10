@@ -45,7 +45,7 @@ let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
     qe_red_ink_human_turns = red_ink_human_turns }
 
 let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
-    ?(grade_wall_s = 300.) ?(execution_graders = Backpack.default_execution_graders)
+    ?grade_wall_s ?(execution_graders = Backpack.default_execution_graders)
     ?(human_turns_count = 0) ?(feedback_records = []) ?(warnings = []) quests =
   { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = quests;
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
@@ -211,23 +211,25 @@ let case_plug_5_grade_inversion _ =
   let no_author = clean_node ~samples:[ sample "grade.wall_s" 250.; sample "grade.tokens_out" 900. ] () in
   assert_bool "missing author does not invert"
     (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ no_author ] () ]))));
-  (* 3-role high-blast-radius scales token threshold by 3x (> 75k & > 3x author) *)
+  (* 3-role high-blast-radius scales token threshold with 1.5x headroom (> 75k & > 4.5x author) *)
   let hbr_spec =
     Result.get_ok
       (Quest_spec.parse_string
          {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"N1","lane":"high-blast-radius","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ) in
   let hbr_within = clean_node ~samples:[
       sample "grade.wall_s" 100.; sample "author.wall_s" 120.;
-      sample "grade.tokens_out" 55_000.; sample "author.tokens_out" 20_000.;
+      sample "grade.tokens_out" 80_000.; sample "author.tokens_out" 20_000.;
     ] () in
-  assert_bool "3-role within 3x does not invert"
+  assert_bool "3-role within 4.5x does not invert"
     (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ hbr_within ] () ]))));
   let hbr_over = clean_node ~samples:[
       sample "grade.wall_s" 100.; sample "author.wall_s" 120.;
-      sample "grade.tokens_out" 80_000.; sample "author.tokens_out" 20_000.;
+      sample "grade.tokens_out" 95_000.; sample "author.tokens_out" 20_000.;
     ] () in
-  assert_bool "3-role > 75k & > 3x still inverts"
-    (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ hbr_over ] () ])))
+  let fs_hbr = Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ hbr_over ] () ]) in
+  assert_bool "3-role > 75k & > 4.5x still inverts" (has_rule "grade_inversion" fs_hbr);
+  assert_equal ~printer:Fun.id "> 75k & grade.tokens_out > 4.5x author (3 roles)"
+    (find_rule "grade_inversion" fs_hbr).threshold
 
 let case_plug_6_coverage_gap _ =
   (* modern quest with 0 samples fires *)
@@ -358,11 +360,16 @@ let case_plug_10_full_gate_in_author _ =
   assert_bool "grade ignored" (not (has_rule "full_gate_in_author" fs_g))
 
 let case_plug_11_context_bloat_harness_aware _ =
-  (* 200k is fine on agy (400k limit) but bloats on claude/pi (150k limit) *)
+  (* 200k/497k/500k are fine on agy (500k limit) while >150k bloats on claude/pi *)
   assert_bool "agy 200k ok"
     (not (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"agy:a1" ~ctx:200_000 () ] () ]))));
-  assert_bool "agy 420k fires"
-    (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"agy:a1" ~ctx:420_000 () ] () ])));
+  assert_bool "agy 497k ok"
+    (not (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"agy:a1" ~ctx:497_000 () ] () ]))));
+  assert_bool "agy 500k boundary ok"
+    (not (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"agy:a1" ~ctx:500_000 () ] () ]))));
+  let fs_agy_over = Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"agy:a1" ~ctx:520_000 () ] () ]) in
+  assert_bool "agy 520k fires" (has_rule "context_bloat" fs_agy_over);
+  assert_equal ~printer:Fun.id "> 500k tok (agy)" (find_rule "context_bloat" fs_agy_over).threshold;
   assert_bool "claude 160k fires"
     (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"claude:s1" ~ctx:160_000 () ] () ])));
   assert_bool "pi 140k ok"
@@ -374,14 +381,14 @@ let case_plug_11_context_bloat_harness_aware _ =
     (has_rule "context_bloat" (Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~run:"agy:a1" ~ctx:50_000 ~turns:46 () ] () ])));
   (* deduplicated per (quest, jt_run): multi-cycle inline author session emits 1 peak finding *)
   let dup_traces = [
-    mk_trace ~node:"n1" ~cycle:1 ~run:"agy:same" ~ctx:420_000 ~turns:10 ();
-    mk_trace ~node:"n2" ~cycle:1 ~run:"agy:same" ~ctx:490_000 ~turns:8 ();
+    mk_trace ~node:"n1" ~cycle:1 ~run:"agy:same" ~ctx:520_000 ~turns:10 ();
+    mk_trace ~node:"n2" ~cycle:1 ~run:"agy:same" ~ctx:590_000 ~turns:8 ();
     mk_trace ~node:"n2" ~cycle:1 ~role:"grade" ~run:"agy:g1" ~ctx:50_000 ~turns:48 ();
   ] in
   let fs_dup = List.filter (fun (f : Warden.finding) -> f.rule = "context_bloat")
       (Warden.run (mk_ev [ mk_quest ~traces:dup_traces () ])) in
   assert_equal ~printer:string_of_int 2 (List.length fs_dup);
-  assert_bool "peak 490k kept" (List.exists (fun (f : Warden.finding) -> Tx.contains f.observed "490k") fs_dup)
+  assert_bool "peak 590k kept" (List.exists (fun (f : Warden.finding) -> Tx.contains f.observed "590k") fs_dup)
 
 let case_plug_12_human_steer _ =
   (* session mid-node USER_INPUT fires *)
@@ -562,7 +569,7 @@ let law_human_gate_never_steers_and_planned_gates_exact =
 
 let case_standalone_session_scope_and_human_log_query _ =
   (* Standalone session scope skips Layer-1 + human_steer/full_gate_in_author, keeps retry + bloat *)
-  let tr = mk_trace ~node:"(session)" ~cycle:0 ~role:"session" ~ctx:500_000 ~run:"agy:s-solo"
+  let tr = mk_trace ~node:"(session)" ~cycle:0 ~role:"session" ~ctx:520_000 ~run:"agy:s-solo"
       ~events:[
         ev_tool ~cmd:"make check" ~err:true ~step:1 ();
         ev_tool ~cmd:"make check" ~err:true ~step:2 ();
@@ -1397,10 +1404,99 @@ let case_transcript_unreadable_warnings_in_json_table_and_human_log _ =
   assert_bool "human-log table prints warning line"
     (Tx.contains htbl "warning: W_TRANSCRIPT_UNREADABLE (EACCES): /tmp/blocked-agy")
 
+let case_ticket_40_role_scaled_thresholds_and_verbatim_override _ =
+  let std_spec =
+    Result.get_ok
+      (Quest_spec.parse_string
+         {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"N1","lane":"standard","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ) in
+  let hbr_spec =
+    Result.get_ok
+      (Quest_spec.parse_string
+         {|{"version":1,"quest":"q1","title":"Q1","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"N1","lane":"high-blast-radius","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ) in
+  (* (a) olap.1: 248,535 vs 121,929 tok_out (2.04x), grade.roles=3 even on standard lane -> clears grade_inversion *)
+  let olap1 = clean_node ~samples:[
+      sample "grade.active_s" 180.; sample "author.active_s" 400.;
+      sample "grade.tokens_out" 248_535.; sample "author.tokens_out" 121_929.;
+      sample "grade.roles" 3.;
+    ] () in
+  assert_bool "olap.1 clears grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~quest_spec:(Some std_spec) ~nodes:[ olap1 ] () ]))));
+  (* (b) olap.5: 123,085 vs 35,914 tok_out (3.43x) + 360s active, grade.roles=3, explicit=None -> clears both *)
+  let olap5 = clean_node ~samples:[
+      sample "grade.active_s" 360.; sample "author.active_s" 300.;
+      sample "grade.tokens_out" 123_085.; sample "author.tokens_out" 35_914.;
+      sample "grade.roles" 3.;
+    ] () in
+  let fs_olap5 = Warden.run (mk_ev [ mk_quest ~quest_spec:(Some std_spec) ~nodes:[ olap5 ] () ]) in
+  assert_bool "olap.5 clears grade_inversion" (not (has_rule "grade_inversion" fs_olap5));
+  assert_bool "olap.5 clears cycle_outlier (360s <= 450s)" (not (has_rule "cycle_outlier" fs_olap5));
+  (* (c) 3-role stall (460s > 450s default) still fires cycle_outlier with > 450s threshold *)
+  let stall3 = clean_node ~samples:[
+      sample "grade.active_s" 460.; sample "author.active_s" 500.;
+      sample "grade.roles" 3.;
+    ] () in
+  let fs_stall3 = Warden.run (mk_ev [ mk_quest ~nodes:[ stall3 ] () ]) in
+  assert_bool "3-role 460s fires cycle_outlier" (has_rule "cycle_outlier" fs_stall3);
+  assert_equal ~printer:Fun.id "> 450s grade active" (find_rule "cycle_outlier" fs_stall3).threshold;
+  (* (d) explicit grade_wall_s = Some 600 on 3-role node stays 600s verbatim (never 1800s) *)
+  let ok600 = clean_node ~samples:[
+      sample "grade.active_s" 500.; sample "author.active_s" 600.;
+      sample "grade.roles" 3.;
+    ] () in
+  assert_bool "3-role 500s ok under explicit 600s"
+    (not (has_rule "cycle_outlier" (Warden.run (mk_ev ~grade_wall_s:600. [ mk_quest ~nodes:[ ok600 ] () ]))));
+  let over600 = clean_node ~samples:[
+      sample "grade.active_s" 650.; sample "author.active_s" 700.;
+      sample "grade.roles" 3.;
+    ] () in
+  let fs_over600 = Warden.run (mk_ev ~grade_wall_s:600. [ mk_quest ~nodes:[ over600 ] () ]) in
+  assert_bool "3-role 650s fires under explicit 600s" (has_rule "cycle_outlier" fs_over600);
+  assert_equal ~printer:Fun.id "> 600s grade active" (find_rule "cycle_outlier" fs_over600).threshold;
+  (* (e) legacy fallback without grade.roles uses quest.json lane (hbr = 3 roles -> 450s default) *)
+  let legacy_hbr = clean_node ~samples:[
+      sample "grade.active_s" 360.; sample "author.active_s" 400.;
+      sample "grade.tokens_out" 123_085.; sample "author.tokens_out" 35_914.;
+    ] () in
+  let fs_leg = Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ legacy_hbr ] () ]) in
+  assert_bool "legacy hbr without grade.roles clears cycle_outlier" (not (has_rule "cycle_outlier" fs_leg));
+  assert_bool "legacy hbr without grade.roles clears grade_inversion" (not (has_rule "grade_inversion" fs_leg));
+  (* (f) multi-cycle mixed roles: c1 (3r, 400s <= 450s ok) + c2 (1r, 320s > 300s fires) *)
+  let mixed_roles = clean_node ~samples:[
+      sample ~cycle:1 "grade.active_s" 400.; sample ~cycle:1 "grade.roles" 3.;
+      sample ~cycle:2 "grade.active_s" 320.; sample ~cycle:2 "grade.roles" 1.;
+      sample ~cycle:1 "author.active_s" 500.; sample ~cycle:2 "author.active_s" 500.;
+    ] () in
+  let fs_mr = Warden.run (mk_ev [ mk_quest ~nodes:[ mixed_roles ] () ]) in
+  assert_bool "multi-cycle mixed roles flags c2" (has_rule "cycle_outlier" fs_mr);
+  let f_mr = find_rule "cycle_outlier" fs_mr in
+  assert_equal ~printer:string_of_int 2 f_mr.cycle;
+  assert_equal ~printer:Fun.id "> 300s grade active" f_mr.threshold
+
+let law_effective_thresholds_monotonic_and_explicit_verbatim =
+  let open QCheck2.Gen in
+  let gen = quad (int_range 1 6) (int_range 1 6) (int_range 1 2000) (pair (int_range 1 500_000) (int_range 1 200_000)) in
+  QCheck2.Test.make ~count:200 ~name:"law_effective_thresholds_monotonic_and_explicit_verbatim" gen
+    (fun (r1, r2, cap_i, (go_i, ao_i)) ->
+      let lo = min r1 r2 and hi = max r1 r2 in
+      let cap = float_of_int cap_i in
+      let wall_mono =
+        Warden.effective_grade_wall_s ~explicit:None ~n_roles:lo
+        <= Warden.effective_grade_wall_s ~explicit:None ~n_roles:hi in
+      let explicit_verbatim =
+        Warden.effective_grade_wall_s ~explicit:(Some cap) ~n_roles:lo = cap
+        && Warden.effective_grade_wall_s ~explicit:(Some cap) ~n_roles:hi = cap in
+      let go = float_of_int go_i and ao = float_of_int ao_i in
+      (* Higher role count can never make tok_inverted flip from false -> true *)
+      let inv_lo = Warden.tok_inverted ~grade_out:go ~author_out:ao ~n_roles:lo in
+      let inv_hi = Warden.tok_inverted ~grade_out:go ~author_out:ao ~n_roles:hi in
+      let tok_mono = (not inv_hi) || inv_lo in
+      wall_mono && explicit_verbatim && tok_mono)
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
     "case_transcript_unreadable_warnings_in_json_table_and_human_log" >:: case_transcript_unreadable_warnings_in_json_table_and_human_log;
+    "case_ticket_40_role_scaled_thresholds_and_verbatim_override" >:: case_ticket_40_role_scaled_thresholds_and_verbatim_override;
     "case_warden_chapters_design_followup_open_questions_and_rollups" >:: case_warden_chapters_design_followup_open_questions_and_rollups;
     "case_grade_active_s_suppresses_stalls_flags_slow_active_and_preserves_fallback" >:: case_grade_active_s_suppresses_stalls_flags_slow_active_and_preserves_fallback;
     "case_session_turn_floor_and_filter_keep_earlier_mentions" >:: case_session_turn_floor_and_filter_keep_earlier_mentions;
@@ -1438,6 +1534,7 @@ let suite =
     QCheck_ounit.to_ounit2_test law_stall_wall_inflation_never_causes_cycle_outlier_or_inversion;
     QCheck_ounit.to_ounit2_test law_session_quest_partitioning_disjoint;
     QCheck_ounit.to_ounit2_test law_post_land_commit_split_conserves_commits;
+    QCheck_ounit.to_ounit2_test law_effective_thresholds_monotonic_and_explicit_verbatim;
   ]
 
 let () = run_test_tt_main suite

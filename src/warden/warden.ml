@@ -89,7 +89,7 @@ type evidence = {
   ev_active_quests : string list;
   ev_quests : quest_evidence list;
   ev_has_repo_config : bool;
-  ev_grade_wall_s : float;
+  ev_grade_wall_s : float option;
   ev_execution_graders : Backpack.execution_graders;
   ev_human_turns_count : int;
   ev_feedback_records : feedback_record list;
@@ -276,8 +276,43 @@ let pick_node_time_sum ~prefix ~require_positive_active (samples : Metrics.sampl
     | false, _ -> Wall in
   (total, kind)
 
+(* Pure Layer-1 role and grade-wall resolution (Ticket #40):
+   Prefer persisted grade.roles samples (pure SQLite metrics, identical under
+   --no-sessions), falling back to configured quest.json lane role count. *)
+let node_role_count ~graders (qe : quest_evidence) node =
+  match Option.bind qe.qe_quest_spec (fun spec -> Quest_spec.find_node spec node) with
+  | None -> 1
+  | Some ns ->
+      max 1 (List.length (Backpack.graders_for_lane ~graders ns.Quest_spec.lane))
+
+let max_roles_in_samples ?cycle (samples : Metrics.sample list) =
+  List.fold_left (fun acc (s : Metrics.sample) ->
+      let cycle_ok = match cycle with None -> true | Some c -> s.cycle = c in
+      if cycle_ok && s.metric = "grade.roles" && s.value >= 1. then
+        let n = int_of_float (Float.round s.value) in
+        match acc with None -> Some n | Some prev -> Some (max prev n)
+      else acc)
+    None samples
+
+let effective_role_count ~graders (qe : quest_evidence) (ne : node_evidence) =
+  match max_roles_in_samples ne.ne_samples with
+  | Some n -> max 1 n
+  | None -> node_role_count ~graders qe ne.ne_node
+
+let effective_cycle_roles ~graders (qe : quest_evidence) (ne : node_evidence) ~cycle =
+  match max_roles_in_samples ~cycle ne.ne_samples with
+  | Some n -> max 1 n
+  | None -> effective_role_count ~graders qe ne
+
+let effective_grade_wall_s ~explicit ~n_roles =
+  match explicit with
+  | Some cap -> cap
+  | None ->
+      let r = max 1 n_roles in
+      if r >= 3 then 300. +. 150. *. float_of_int (r - 2)
+      else 300.
+
 let plug_cycle_outlier ev =
-  let limit = ev.ev_grade_wall_s in
   List.concat_map (fun qe ->
       List.filter_map (fun ne ->
           let non_refused = List.filter (fun e -> not e.le_refused) ne.ne_entries in
@@ -291,19 +326,23 @@ let plug_cycle_outlier ev =
                    if s.metric = "grade.active_s" || s.metric = "grade.wall_s" then Some s.cycle
                    else None)
             |> List.sort_uniq Int.compare in
-          let slow_grade =
+          let slow_over =
             List.fold_left (fun acc c ->
                 match pick_cycle_time ~prefix:"grade" ~cycle:c ne.ne_samples with
                 | None -> acc
                 | Some (v, kind) ->
-                    (match acc with
-                     | None -> Some (c, v, kind)
-                     | Some (_, best, _) -> if v > best then Some (c, v, kind) else acc))
+                    let n_roles = effective_cycle_roles ~graders:ev.ev_execution_graders qe ne ~cycle:c in
+                    let limit = effective_grade_wall_s ~explicit:ev.ev_grade_wall_s ~n_roles in
+                    if v > limit then
+                      match acc with
+                      | None -> Some (c, v, kind, limit)
+                      | Some (_, best_v, _, best_lim) ->
+                          if (v -. limit) > (best_v -. best_lim) then Some (c, v, kind, limit) else acc
+                    else acc)
               None grade_cycles in
-          let slow_over = match slow_grade with Some (c, v, k) when v > limit -> Some (c, v, k) | _ -> None in
           if max_cycle > 2 then
             let extra = match slow_over with
-              | Some (_, v, kind) -> Printf.sprintf " (max grade %s %.0fs)" (time_label kind) v
+              | Some (_, v, kind, _) -> Printf.sprintf " (max grade %s %.0fs)" (time_label kind) v
               | None -> "" in
             Some { rule = "cycle_outlier"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = max_cycle;
@@ -312,7 +351,7 @@ let plug_cycle_outlier ev =
                    evidence_ref = Printf.sprintf "ledger:%s:c%d" ne.ne_node max_cycle;
                    summary = Printf.sprintf "node took %d cycles%s" max_cycle extra }
           else match slow_over with
-            | Some (c, v, kind) ->
+            | Some (c, v, kind, limit) ->
                 let lbl = time_label kind in
                 Some { rule = "cycle_outlier"; layer = Git; severity = Major;
                        quest = qe.qe_quest; node = ne.ne_node; cycle = c;
@@ -360,14 +399,18 @@ let plug_vacuous_test_bounce ev =
 
 (* 5. grade_inversion: per-cycle sum(grade.active_s else grade.wall_s) > 180s &&
       > 1.5x per-cycle sum(author.active_s when >0 else author.wall_s),
-      or sum(grade.tokens_out) > 25k * n_roles && > n_roles * sum(author.tokens_out)
-      when both > 0 (where n_roles is the configured parallel specialist role count
-      for the node's lane, defaulting to 1 when quest.json spec is absent). *)
-let node_role_count ~graders (qe : quest_evidence) node =
-  match Option.bind qe.qe_quest_spec (fun spec -> Quest_spec.find_node spec node) with
-  | None -> 1
-  | Some ns ->
-      max 1 (List.length (Backpack.graders_for_lane ~graders ns.Quest_spec.lane))
+      or sum(grade.tokens_out) > 25k * n_roles && > 1.5 * n_roles * sum(author.tokens_out)
+      when both > 0 (where n_roles prefers persisted grade.roles samples, falling
+      back to configured quest.json lane role count, else 1). *)
+let fmt_mult x =
+  if Float.is_integer x then Printf.sprintf "%.0fx" x
+  else Printf.sprintf "%.1fx" x
+
+let tok_inverted ~grade_out ~author_out ~n_roles =
+  let role_mult = float_of_int (max 1 n_roles) in
+  grade_out > 25_000. *. role_mult
+  && author_out > 0.
+  && grade_out > author_out *. (1.5 *. role_mult)
 
 let plug_grade_inversion ev =
   List.concat_map (fun qe ->
@@ -376,11 +419,11 @@ let plug_grade_inversion ev =
           let (at, a_kind) = pick_node_time_sum ~prefix:"author" ~require_positive_active:true ne.ne_samples in
           let go = Metrics.sum_metric ne.ne_samples "grade.tokens_out" in
           let ao = Metrics.sum_metric ne.ne_samples "author.tokens_out" in
-          let n_roles = node_role_count ~graders:ev.ev_execution_graders qe ne.ne_node in
+          let n_roles = effective_role_count ~graders:ev.ev_execution_graders qe ne in
           let role_mult = float_of_int n_roles in
+          let tok_mult = 1.5 *. role_mult in
           let time_inv = gt > 180. && at > 0. && gt > 1.5 *. at in
-          let tok_inv =
-            go > 25_000. *. role_mult && ao > 0. && go > ao *. role_mult in
+          let tok_inv = tok_inverted ~grade_out:go ~author_out:ao ~n_roles in
           if time_inv then
             let ratio = gt /. at in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
@@ -391,18 +434,19 @@ let plug_grade_inversion ev =
                    summary = Printf.sprintf "grading %s (%.0fs) exceeded 1.5x author %s (%.0fs)"
                                (time_label g_kind) gt (time_label a_kind) at }
           else if tok_inv then
+            let mult_s = fmt_mult tok_mult in
             let threshold =
               if n_roles > 1 then
-                Printf.sprintf "> %.0fk & grade.tokens_out > %dx author (%d roles)"
-                  (25. *. role_mult) n_roles n_roles
-              else "> 25k & grade.tokens_out > author.tokens_out" in
+                Printf.sprintf "> %.0fk & grade.tokens_out > %s author (%d roles)"
+                  (25. *. role_mult) mult_s n_roles
+              else Printf.sprintf "> 25k & grade.tokens_out > %s author" mult_s in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
                    observed = Printf.sprintf "grade %.0f vs author %.0f tok_out" go ao;
                    threshold;
                    evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
-                   summary = Printf.sprintf "grader output tokens (%.0f) exceeded %sauthor output tokens (%.0f)"
-                     go (if n_roles > 1 then Printf.sprintf "%dx " n_roles else "") ao }
+                   summary = Printf.sprintf "grader output tokens (%.0f) exceeded %s author output tokens (%.0f)"
+                     go mult_s ao }
           else None) qe.qe_nodes) ev.ev_quests
 
 (* 6. coverage_gap: grade/handoff edges > 0 with 0 samples; skips legacy pre-metrics quests *)
@@ -694,7 +738,7 @@ let plug_full_gate_in_author ev =
                      summary = Printf.sprintf "author ran make check-full %dx in one cycle; use make check for inner loop" n }
             else None) qe.qe_traces) ev.ev_quests
 
-(* 11. context_bloat: harness-aware (>150k claude/pi, >400k agy) or turns > 45.
+(* 11. context_bloat: harness-aware (>150k claude/pi, >500k agy) or turns > 45.
        Deduplicated per (quest, jt_run) keeping peak context/turns so one
        multi-node inline author session emits one peak finding, not one per cycle. *)
 let plug_context_bloat ev =
@@ -702,7 +746,7 @@ let plug_context_bloat ev =
       let best_by_run = Hashtbl.create 8 in
       List.iter (fun (tr : Tx.joined_trace) ->
           let is_agy = String.starts_with ~prefix:"agy:" tr.jt_run in
-          let ctx_limit = if is_agy then 400_000 else 150_000 in
+          let ctx_limit = if is_agy then 500_000 else 150_000 in
           let turn_limit = 45 in
           let last_step = match List.rev tr.jt_events with
             | e :: _ -> e.te_step

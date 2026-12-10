@@ -831,6 +831,13 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 90. (metric_val "grade.wall_s");
   assert_equal 6. (metric_val "grade.tool_calls");
   assert_equal 1. (metric_val "grade.tool_errors");
+  assert_equal 3. (metric_val "grade.roles");
+  assert_equal 12 (List.length samples);
+  List.iter (fun s ->
+      match Metrics.validate s with
+      | Ok () -> ()
+      | Error (c, d) -> assert_failure (Printf.sprintf "sample %s invalid: %s %s" s.Metrics.metric c d))
+    samples;
   (* Single role bad_usage -> whole span mismatched *)
   let g_bad = mk_agy_grader ~conv_id:"c_bad" ~prompt:p_craft ~first_ts:(at "10:00:12") ~last_ts:(at "10:01:00") ~bad_usage:1 () in
   let _, _, t_mis =

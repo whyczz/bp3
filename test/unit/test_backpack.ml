@@ -174,7 +174,7 @@ let case_render_default_under_15_lines_and_parses _ =
   assert_equal Backpack.default_planning_passes cfg.planning_passes;
   assert_equal (Some "make check-full") cfg.execution_gate;
   assert_equal Backpack.default_execution_graders cfg.execution_graders;
-  assert_equal (Some 300) cfg.warden_grade_wall_s;
+  assert_equal None cfg.warden_grade_wall_s;
   assert_equal (Some "master") cfg.release_target
 
 let case_validation_refusals _ =
@@ -223,7 +223,7 @@ let case_warning_and_json_shape _ =
   assert_equal (`String "bp3") (Yojson.Safe.Util.member "repo" j);
   assert_equal (`String "prod") (Yojson.Safe.Util.member "lifecycle" j);
   assert_equal (`String "live") (Yojson.Safe.Util.member "lifecycle_note" j);
-  assert_equal (`Int 300) (Yojson.Safe.Util.(j |> member "warden" |> member "grade_wall_s"));
+  assert_equal `Null (Yojson.Safe.Util.(j |> member "warden" |> member "grade_wall_s"));
   let entry_len = Yojson.Safe.Util.(j |> member "planning" |> member "passes" |> member "entry" |> to_list |> List.length) in
   assert_equal 3 entry_len;
   assert_equal (`String "make check-full") (Yojson.Safe.Util.(j |> member "execution" |> member "gate"))

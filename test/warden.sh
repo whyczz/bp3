@@ -61,7 +61,7 @@ bp q 2026-11-23-q1 n na e handoff --commit "$sha2" --reason "c2" >/dev/null
 bp q 2026-11-23-q1 n na e grade --verdict needs_fix --reason "[major] test stays green under mutation" >/dev/null
 
 # Cycle 3 of na: author window with planted Layer-2 anomalies (tool_retry_loop,
-# full_gate_in_author, context_bloat >400k agy, mid-node human_steer).
+# full_gate_in_author, context_bloat >500k agy, mid-node human_steer).
 sleep 1
 t_prev=$(date -u +%Y-%m-%dT%H:%M:%S)
 echo c3 >> a.txt && git add a.txt && git commit -qm "na c3"
@@ -89,8 +89,8 @@ mkdir -p "$auth_dir"
   printf '{"step_index":10,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"%s.550Z","content":"ok"}\n' "$t_prev"
   # Mid-node human steer -> human_steer
   printf '{"step_index":11,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"%s.600Z","content":"mid-node steer fix"}\n' "$t_prev"
-  # Handoff cast with context_end > 400k -> context_bloat (agy limit)
-  printf '{"step_index":12,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.700Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\\"./bin/bp3 q 2026-11-23-q1 n na e handoff --commit %s --reason c3\\""}}],"input_tokens":410000,"output_tokens":100,"cache_read_tokens":10000}\n' "$t_prev" "$short3"
+  # Handoff cast with context_end > 500k -> context_bloat (agy limit)
+  printf '{"step_index":12,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.700Z","model":"gemini-3-pro","tool_calls":[{"name":"run_command","args":{"CommandLine":"\\"./bin/bp3 q 2026-11-23-q1 n na e handoff --commit %s --reason c3\\""}}],"input_tokens":510000,"output_tokens":100,"cache_read_tokens":10000}\n' "$t_prev" "$short3"
   printf '{"step_index":13,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"%s.750Z","content":"{\\"ok\\":true,\\"state\\":\\"handed_off\\"}"}\n' "$t_prev"
 } > "$auth_dir/transcript.jsonl"
 
@@ -794,5 +794,63 @@ assert_warn_unreadable "$out_u_hls" not_found
 assert jq -e '.ok == true and (has("warnings") | not)' <<< "$out_u_noses" >/dev/null
 out_u_enoent=$(bp warden 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$work/does-not-exist-agy")
 assert jq -e '.ok == true and (has("warnings") | not)' <<< "$out_u_enoent" >/dev/null
+
+# 22. Tickets #40 & #38: 3-role grade.roles scrape + --no-sessions Layer-1 parity + 500k agy cap
+# Remove explicit warden.grade_wall_s so role-scaled default (450s for 3 roles) applies.
+printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha"}\n' > backpack.json
+mkdir -p docs/quests/2026-12-10-qolap
+cat > docs/quests/2026-12-10-qolap/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-10-qolap","status":"proposed","date":"2026-12-10","title":"Olap3Role","tldr":"Verify 3-role Pro panel threshold scaling and 500k agy cap.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-olap-5","title":"Olap5","tldr":"Three-role grade node clearing 360s active and 3.43x tokens.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add backpack.json docs/quests/2026-12-10-qproposed/quest.json docs/quests/2026-12-10-qolap/quest.json && git commit -qm "docs: frame qolap"
+bp q c 2026-12-10-qolap --file docs/quests/2026-12-10-qolap/quest.json >/dev/null
+echo olap5 >> a.txt && git add a.txt && git commit -qm "feat: node-olap-5"
+sha_o5=$(git rev-parse HEAD)
+short_o5=${sha_o5:0:7}
+bp q 2026-12-10-qolap n node-olap-5 e handoff --commit "$sha_o5" --reason "olap5" >/dev/null
+bp q 2026-12-10-qolap n node-olap-5 e grade --verdict ship --reason "clean" >/dev/null
+sqlite3 "$BP3_DB" "
+  UPDATE ledger_events SET ts='2026-12-10T10:00:00Z' WHERE quest='2026-12-10-qolap' AND node='node-olap-5' AND edge='create';
+  UPDATE ledger_events SET ts='2026-12-10T10:05:00Z' WHERE quest='2026-12-10-qolap' AND node='node-olap-5' AND edge='handoff';
+  UPDATE ledger_events SET ts='2026-12-10T10:12:00Z' WHERE quest='2026-12-10-qolap' AND node='node-olap-5' AND edge='grade';
+"
+olap_agy="$work/olap-agy"
+mkdir -p \
+  "$olap_agy/c-auth/.system_generated/logs" \
+  "$olap_agy/c-corr/.system_generated/logs" \
+  "$olap_agy/c-craft/.system_generated/logs" \
+  "$olap_agy/c-rc/.system_generated/logs"
+# Author window: ~285s active (260s tool + 25s handoff), 35,914 tok_out, 497k context_end (must clear 500k agy context_bloat)
+cat > "$olap_agy/c-auth/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T09:59:00Z","content":"kickoff"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:00:10Z","model":"gemini-3-pro","input_tokens":10000,"output_tokens":15000,"cache_read_tokens":0,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check\""}}]}
+{"step_index":2,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:04:30Z","content":"ok"}
+{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:04:40Z","model":"gemini-3-pro","input_tokens":470000,"output_tokens":20914,"cache_read_tokens":6086,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-10-qolap n node-olap-5 e handoff --commit $short_o5 --reason olap5\""}}]}
+{"step_index":4,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:04:55Z","content":"{\"ok\":true,\"state\":\"handed_off\"}"}
+EOF
+# 3-role grade panel: max active_s = 360s (10:05:10..10:11:10 via 240s tool + steps), total tokens_out = 123,085 (3.43x)
+cat > "$olap_agy/c-corr/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-10T10:05:10Z","content":"Grade node-olap-5 [correctness] at $short_o5 in quest 2026-12-10-qolap, cycle 1."}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:06:10Z","model":"gemini-3-pro","input_tokens":1000,"output_tokens":20000,"cache_read_tokens":0,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check-full\""}}]}
+{"step_index":2,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:10:10Z","content":"ok"}
+{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:11:10Z","model":"gemini-3-pro","input_tokens":1000,"output_tokens":23085,"cache_read_tokens":0,"tool_calls":[]}
+EOF
+cat > "$olap_agy/c-craft/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-10T10:05:10Z","content":"Grade node-olap-5 [craft] at $short_o5 in quest 2026-12-10-qolap, cycle 1."}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:06:00Z","model":"gemini-3-pro","input_tokens":1000,"output_tokens":40000,"cache_read_tokens":0,"tool_calls":[]}
+EOF
+cat > "$olap_agy/c-rc/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-10T10:05:10Z","content":"Grade node-olap-5 [red-chair] at $short_o5 in quest 2026-12-10-qolap, cycle 1."}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:06:00Z","model":"gemini-3-pro","input_tokens":1000,"output_tokens":40000,"cache_read_tokens":0,"tool_calls":[]}
+EOF
+out_o5_sc=$(bp q 2026-12-10-qolap metrics scrape --claude-dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$olap_agy")
+assert jq -e '.ok == true and .nodes["node-olap-5"].self_checked == 1 and .nodes["node-olap-5"].authored == 1 and .nodes["node-olap-5"].written == 22' <<< "$out_o5_sc" >/dev/null
+out_o5_mr=$(bp q 2026-12-10-qolap metrics r)
+assert jq -e '.nodes["node-olap-5"].cycles["1"].grade.roles == 3 and .nodes["node-olap-5"].cycles["1"].grade.active_s == 360 and .nodes["node-olap-5"].cycles["1"].grade.tokens_out == 123085' <<< "$out_o5_mr" >/dev/null
+out_o5_w=$(bp warden 2026-12-10-qolap --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$olap_agy")
+out_o5_w_noses=$(bp warden 2026-12-10-qolap --no-sessions)
+assert jq -e '.ok == true and all(.findings[]; .rule != "grade_inversion" and .rule != "cycle_outlier" and .rule != "context_bloat")' <<< "$out_o5_w" >/dev/null
+assert jq -e '.ok == true and all(.findings[]; .rule != "grade_inversion" and .rule != "cycle_outlier")' <<< "$out_o5_w_noses" >/dev/null
+assert test "$(jq -c '[.findings[] | select(.layer == "git")]' <<< "$out_o5_w")" = "$(jq -c '[.findings[] | select(.layer == "git")]' <<< "$out_o5_w_noses")"
 
 printf 'warden tests: ok (%s assertions)\n' "$checks"

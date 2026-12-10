@@ -343,7 +343,7 @@ let report_for path tx =
        | Some id -> List.assoc_opt id reports
        | None -> None)
 
-let grade_samples q node (sp : Metrics.grade_span) ~run ~at (c : Tx.cost) =
+let grade_samples q node (sp : Metrics.grade_span) ~run ~at ~roles (c : Tx.cost) =
   let mk m v = { Metrics.metric = "grade." ^ m; quest = q; node; cycle = sp.g_cycle;
                  run; model = c.model; value = v; at;
                  source = Metrics.grade_transcripts.c_name } in
@@ -351,7 +351,8 @@ let grade_samples q node (sp : Metrics.grade_span) ~run ~at (c : Tx.cost) =
   [ mk "wall_s" c.wall_s; mk "active_s" c.active_s; mk "tool_calls" (i c.tool_calls); mk "context_end" (i c.context_end);
     mk "tokens_in" (i c.tokens_in); mk "tokens_out" (i c.tokens_out);
     mk "tokens_cache_read" (i c.tokens_cache_read); mk "tokens_cache_write" (i c.tokens_cache_write);
-    mk "tool_s" c.tool_s; mk "tool_errors" (i c.tool_errors); mk "turns" (i c.turns) ]
+    mk "tool_s" c.tool_s; mk "tool_errors" (i c.tool_errors); mk "turns" (i c.turns);
+    mk "roles" (i (max 1 roles)) ]
 
 (* A grade transcript from any harness the scrape reads: Claude, pi, or agy. *)
 type grader = Claude of string * Claude_tx.tx | Pi of string * Pi_tx.tx | Agy of string * Agy_tx.tx
@@ -518,7 +519,7 @@ let grade_pass_with ~brief_inputs q node edges graders =
                     let t =
                       List.fold_left (fun acc v -> brief_check_inputs brief_i v.vr_prompt acc) t vrs in
                     let new_traces = List.map (fun v -> v.vr_trace) vrs in
-                    (batch @ grade_samples q node sp ~run ~at cost,
+                    (batch @ grade_samples q node sp ~run ~at ~roles:(List.length vrs) cost,
                      List.rev_append new_traces traces,
                      t)))) ([], [], Metrics.zero) spans
 

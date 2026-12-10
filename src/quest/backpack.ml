@@ -432,7 +432,7 @@ let default_config ~repo ~target ~lifecycle ?lifecycle_note () =
     planning_passes = default_planning_passes;
     execution_gate = Some "make check-full";
     execution_graders = default_execution_graders;
-    warden_grade_wall_s = Some 300;
+    warden_grade_wall_s = None;
     release_target = Some target;
   }
 
