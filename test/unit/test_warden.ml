@@ -620,10 +620,10 @@ let case_standalone_session_scope_and_human_log_query _ =
   let htbl = Warden.human_log_to_table ~scope:"quest" ~target:"q1" ~interactions:kept ~truncated:true () in
   assert_bool "table has header and truncated note" (Tx.contains htbl "HUMAN SAID" && Tx.contains htbl "truncated");
   let qj = Warden.query_to_json ~session_id:"s1" ~harness:"agy" ~around:10 ~window:2
-      ~steps:[ { Tx.qs_step = 10; qs_ts = "2026-11-27T00:00:00Z"; qs_role = "user"; qs_text = "hi" } ] in
+      ~steps:[ { Tx.qs_step = 10; qs_ts = "2026-11-27T00:00:00Z"; qs_role = "user"; qs_text = "hi" } ] () in
   assert_equal ~printer:Fun.id "s1" (to_string (member "session_id" qj));
   let qtbl = Warden.query_to_table ~session_id:"s1" ~harness:"agy" ~around:10 ~window:2
-      ~steps:[ { Tx.qs_step = 10; qs_ts = "2026-11-27T00:00:00Z"; qs_role = "user"; qs_text = "hi" } ] in
+      ~steps:[ { Tx.qs_step = 10; qs_ts = "2026-11-27T00:00:00Z"; qs_role = "user"; qs_text = "hi" } ] () in
   assert_bool "query table shows step" (Tx.contains qtbl "#10 [user] hi")
 
 let law_phase_assignment_and_human_log_dedupe_idempotent =
@@ -1402,7 +1402,16 @@ let case_transcript_unreadable_warnings_in_json_table_and_human_log _ =
   assert_equal `Null (Yojson.Safe.Util.member "warnings" hj_empty);
   let htbl = Warden.human_log_to_table ~warnings:[ w ] ~scope:"quest" ~target:"q1" ~interactions:[] ~truncated:false () in
   assert_bool "human-log table prints warning line"
-    (Tx.contains htbl "warning: W_TRANSCRIPT_UNREADABLE (EACCES): /tmp/blocked-agy")
+    (Tx.contains htbl "warning: W_TRANSCRIPT_UNREADABLE (EACCES): /tmp/blocked-agy");
+  (* 5. query_to_json / query_to_table propagate optional warnings *)
+  let qj_w = Warden.query_to_json ~warnings:[ w ] ~session_id:"s1" ~harness:"agy" ~around:10 ~window:2 ~steps:[] () in
+  assert_equal (`String Names.w_transcript_unreadable)
+    Yojson.Safe.Util.(qj_w |> member "warnings" |> index 0 |> member "code");
+  let qj_clean = Warden.query_to_json ~session_id:"s1" ~harness:"agy" ~around:10 ~window:2 ~steps:[] () in
+  assert_equal `Null (Yojson.Safe.Util.member "warnings" qj_clean);
+  let qtbl_w = Warden.query_to_table ~warnings:[ w ] ~session_id:"s1" ~harness:"agy" ~around:10 ~window:2 ~steps:[] () in
+  assert_bool "query table prints warning line"
+    (Tx.contains qtbl_w "warning: W_TRANSCRIPT_UNREADABLE (EACCES): /tmp/blocked-agy")
 
 let case_ticket_40_role_scaled_thresholds_and_verbatim_override _ =
   let std_spec =

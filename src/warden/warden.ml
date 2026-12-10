@@ -235,8 +235,9 @@ let plug_missing_repo_config ev =
         summary = Layout.manifest_file ^ " missing at repo root; run bp3 init-repo" } ]
 
 (* 2. cycle_outlier: max_cycle > 2 or any cycle's grade time (preferring
-      grade.active_s per cycle, falling back to grade.wall_s) > ev.ev_grade_wall_s
-      (default 300s). *)
+      grade.active_s per cycle, falling back to grade.wall_s) > limit, where
+      limit is explicit ev.ev_grade_wall_s verbatim (Some cap) or role-scaled
+      default (300s for 1-2 roles, 300 + 150 * (n_roles - 2) for >= 3). *)
 type time_kind = Active | Wall | Mixed
 
 let time_label = function Active -> "active" | Wall -> "wall" | Mixed -> "mixed"
@@ -296,12 +297,12 @@ let max_roles_in_samples ?cycle (samples : Metrics.sample list) =
 
 let effective_role_count ~graders (qe : quest_evidence) (ne : node_evidence) =
   match max_roles_in_samples ne.ne_samples with
-  | Some n -> max 1 n
+  | Some n -> n
   | None -> node_role_count ~graders qe ne.ne_node
 
 let effective_cycle_roles ~graders (qe : quest_evidence) (ne : node_evidence) ~cycle =
   match max_roles_in_samples ~cycle ne.ne_samples with
-  | Some n -> max 1 n
+  | Some n -> n
   | None -> effective_role_count ~graders qe ne
 
 let effective_grade_wall_s ~explicit ~n_roles =
@@ -2008,19 +2009,24 @@ let query_step_to_json (qs : Tx.query_step) =
     ("text", `String qs.qs_text);
   ]
 
-let query_to_json ~session_id ~harness ~around ~window ~steps =
-  `Assoc [
+let query_to_json ?(warnings = []) ~session_id ~harness ~around ~window ~steps () =
+  let ws = Metrics_io.dedup_warnings warnings in
+  let warnings_field =
+    if ws = [] then []
+    else [ ("warnings", `List (List.map Metrics_io.transcript_warning_to_json ws)) ] in
+  `Assoc ([
     ("ok", `Bool true);
     ("session_id", `String session_id);
     ("harness", `String harness);
     ("around", `Int around);
     ("window", `Int window);
     ("steps", `List (List.map query_step_to_json steps));
-  ]
+  ] @ warnings_field)
 
-let query_to_table ~session_id ~harness ~around ~window ~steps =
+let query_to_table ?(warnings = []) ~session_id ~harness ~around ~window ~steps () =
   let header = Printf.sprintf "query %s (%s) around #%d (+/-%d): %d step(s)\n"
       session_id harness around window (List.length steps) in
   let lines = List.map (fun (qs : Tx.query_step) ->
       Printf.sprintf "#%d [%s] %s" qs.qs_step qs.qs_role (Tx.clip ~max_chars:200 qs.qs_text)) steps in
-  if lines = [] then header else header ^ String.concat "\n" lines ^ "\n"
+  let body = if lines = [] then header else header ^ String.concat "\n" lines ^ "\n" in
+  body ^ format_warning_lines warnings

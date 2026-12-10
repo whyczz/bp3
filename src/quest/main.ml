@@ -1352,12 +1352,12 @@ let do_warden_query rest =
       | None -> usage "bp3 warden query requires --around <step>" in
     match Warden_io.load_query_session sid ~around ~window ~dirs ~pi_dirs ~agy_dirs with
     | None, warnings -> not_found_session sid warnings
-    | Some (resolved_sid, harness, steps), _warnings ->
+    | Some (resolved_sid, harness, steps), warnings ->
         if fmt = "table" then
-          print_string (Warden.query_to_table ~session_id:resolved_sid ~harness ~around ~window ~steps)
+          print_string (Warden.query_to_table ~warnings ~session_id:resolved_sid ~harness ~around ~window ~steps ())
         else
           print_endline (Yojson.Safe.to_string
-            (Warden.query_to_json ~session_id:resolved_sid ~harness ~around ~window ~steps));
+            (Warden.query_to_json ~warnings ~session_id:resolved_sid ~harness ~around ~window ~steps ()));
         0
 
 let do_warden rest =
