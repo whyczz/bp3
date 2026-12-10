@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "quest": "2026-12-10-warden-thresholds-and-unreadable-warn",
+  "date": "2026-12-10",
+  "tickets": [38, 40, 43],
+  "human_feedback": "Unattended /goal /induct-yolo run after two 1-click owner decisions during /quest framing (pure 500k agy constant bump; grade.roles + 1.5x/role token headroom + 300s/450s unset default with verbatim explicit grade_wall_s). Zero mid-induct interventions; both nodes shipped on cycle 1 attempt 1 (4/4 cold specialist graders shipped, 4/4 brief_verbatim).",
+  "warden_summary": {
+    "sessions_scanned": 5,
+    "human_turns_count": 0,
+    "counts": {
+      "by_layer": { "git": 0, "session": 0 },
+      "by_rule": {},
+      "total": 0
+    },
+    "grade_rule_ids": {},
+    "findings": [],
+    "sandbox_dogfood": "Live run inside standard sandbox emitted 3 W_TRANSCRIPT_UNREADABLE (EPERM) warnings across ~/.claude/projects, ~/.gemini/antigravity-cli/brain, and ~/.pi/agent/sessions on metrics scrape, bp3 warden, and bp3 warden human-log; unsandboxed run scanned 5 sessions with 0 findings and 0 warnings."
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "framing_turns": 2,
+    "notes": "Two ask_question clicks during /quest framing (prior to /compact); zero mid-induct human turns (bp3 warden human-log returned 0 interactions, human_turns_count=0)."
+  },
+  "proposals": [
+    {
+      "id": "P1",
+      "roi_rank": 1,
+      "title": "Surface W_TRANSCRIPT_UNREADABLE warnings on bp3 warden query success path",
+      "evidence": "Cited by node-metrics-1 correctness grader (ffb8cf2c): src/quest/main.ml:1355 (do_warden_query) attaches W_TRANSCRIPT_UNREADABLE warnings on E_NOT_FOUND (None, warnings) but ignores _warnings on the success branch (Some ..., _warnings).",
+      "target_files": ["src/warden/warden.ml", "src/quest/main.ml"],
+      "action": "Add optional ?(warnings = []) to Warden.query_to_json and Warden.query_to_table (matching human_log_to_json/to_table) and thread warnings from do_warden_query.",
+      "disposition": "pending"
+    },
+    {
+      "id": "P2",
+      "roi_rank": 2,
+      "title": "Clean up minor Warden comment and redundant max 1 guard flagged by craft grader",
+      "evidence": "Cited by node-warden-1 craft grader (90dfbe23): (a) stale comment at src/warden/warden.ml:237-239 still says `> ev.ev_grade_wall_s (default 300s)` instead of describing float option verbatim-vs-role-scaled defaults; (b) redundant `max 1 n` in effective_role_count and effective_cycle_roles (src/warden/warden.ml:299,304) since max_roles_in_samples already guards `s.value >= 1.`.",
+      "target_files": ["src/warden/warden.ml"],
+      "action": "Update the plug_cycle_outlier header comment and drop the two redundant `max 1` wrappers.",
+      "disposition": "pending"
+    }
+  ]
+}
