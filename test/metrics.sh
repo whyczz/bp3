@@ -577,4 +577,22 @@ v7=$(q q7 metrics r)
 expect "stalled grade wall_s=2230 active_s=182 tool_s=123" "2230 182 123" "$(jq -r '.nodes.st.cycles."1".grade | "\(.wall_s) \(.active_s) \(.tool_s)"' <<< "$v7")"
 expect "stalled quest rollup grade_wall_s.max=2230 grade_active_s.max=182" "2230 182" "$(jq -r '"\(.rollup.grade_wall_s.max) \(.rollup.grade_active_s.max)"' <<< "$v7")"
 
+# --- Ticket #43: unreadable transcript dirs emit W_TRANSCRIPT_UNREADABLE even on 0-grade quests; ENOENT stays silent ---
+q c q8 >/dev/null
+q q8 c n0 >/dev/null
+unreadable_agy="$work/unreadable-agy"
+unreadable_pi="$work/unreadable-pi"
+mkdir -p "$unreadable_agy" "$unreadable_pi"
+chmod 000 "$unreadable_agy" "$unreadable_pi"
+rc8=0; out8=$(q q8 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$unreadable_pi" --agy-dir "$unreadable_agy") || rc8=$?
+chmod 700 "$unreadable_agy" "$unreadable_pi"
+expect "unreadable scrape exits 0" 0 "$rc8"
+expect "unreadable scrape ok=true and 2 W_TRANSCRIPT_UNREADABLE warnings" "true 2" \
+  "$(jq -r '"\(.ok) \([.warnings[]? | select(.code == "W_TRANSCRIPT_UNREADABLE" and (.errno == "EACCES" or .errno == "EPERM"))] | length)"' <<< "$out8")"
+expect "unreadable scrape names both blocked dirs" "$unreadable_agy,$unreadable_pi" \
+  "$(jq -r '[.warnings[].dir] | sort | join(",")' <<< "$out8")"
+rc8b=0; out8b=$(q q8 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/does-not-exist-pi" --agy-dir "$work/does-not-exist-agy") || rc8b=$?
+expect "missing dir scrape exits 0" 0 "$rc8b"
+expect "missing dir scrape omits warnings" "false" "$(jq -r 'has("warnings")' <<< "$out8b")"
+
 echo "metrics tests: ok ($n assertions)"

@@ -46,12 +46,13 @@ let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
 
 let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
     ?(grade_wall_s = 300.) ?(execution_graders = Backpack.default_execution_graders)
-    ?(human_turns_count = 0) ?(feedback_records = []) quests =
+    ?(human_turns_count = 0) ?(feedback_records = []) ?(warnings = []) quests =
   { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = quests;
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
     ev_execution_graders = execution_graders;
     ev_human_turns_count = human_turns_count;
-    ev_feedback_records = feedback_records }
+    ev_feedback_records = feedback_records;
+    ev_warnings = warnings }
 
 let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(step = 1) ?(turn = 0) () =
   { Tx.te_name = name; te_cmd_head = cmd; te_error = err;
@@ -607,9 +608,9 @@ let case_standalone_session_scope_and_human_log_query _ =
   let (red_only, trunc2) = Warden.build_human_log ~phase:"red-ink" ~limit:10 raw in
   assert_equal ~printer:string_of_int 1 (List.length red_only);
   assert_bool "no truncation when under limit" (not trunc2);
-  let hj = Warden.human_log_to_json ~scope:"quest" ~target:"q1" ~sessions:[ "s1" ] ~interactions:red_only ~truncated:false in
+  let hj = Warden.human_log_to_json ~scope:"quest" ~target:"q1" ~sessions:[ "s1" ] ~interactions:red_only ~truncated:false () in
   assert_equal ~printer:Fun.id "q1" (to_string (member "quest" hj));
-  let htbl = Warden.human_log_to_table ~scope:"quest" ~target:"q1" ~interactions:kept ~truncated:true in
+  let htbl = Warden.human_log_to_table ~scope:"quest" ~target:"q1" ~interactions:kept ~truncated:true () in
   assert_bool "table has header and truncated note" (Tx.contains htbl "HUMAN SAID" && Tx.contains htbl "truncated");
   let qj = Warden.query_to_json ~session_id:"s1" ~harness:"agy" ~around:10 ~window:2
       ~steps:[ { Tx.qs_step = 10; qs_ts = "2026-11-27T00:00:00Z"; qs_role = "user"; qs_text = "hi" } ] in
@@ -761,7 +762,7 @@ let case_quest_window_bounds_and_filter_turns_in_window _ =
     i_ts = 5100.; i_iso = ""; i_source = "user_input"; i_agent_asked = ""; i_human_said = "ok";
     i_nearby_edges = [];
   } in
-  let tbl = Warden.human_log_to_table ~scope:"quest" ~target:"q4" ~interactions:[ sample_it ] ~truncated:true in
+  let tbl = Warden.human_log_to_table ~scope:"quest" ~target:"q4" ~interactions:[ sample_it ] ~truncated:true () in
   assert_bool "table hints --after-step 4120" (Tx.contains tbl "--after-step 4120")
 
 let case_retro_line_targets_quest_excludes_read_and_tool_stdout _ =
@@ -1360,9 +1361,46 @@ let law_post_land_commit_split_conserves_commits =
               match c.plc_ts with Some ct -> ct <= sec gate_m | None -> false) gate_cs in
       conserved && gate_ok)
 
+let case_transcript_unreadable_warnings_in_json_table_and_human_log _ =
+  let w = { Metrics_io.tw_dir = "/tmp/blocked-agy"; tw_errno = "EACCES" } in
+  (* 1. Merged with W_NO_REPO_CONFIG when repo config is missing *)
+  let ev_both = mk_ev ~has_repo_config:false ~warnings:[ w; w ] [ mk_quest () ] in
+  let j_both = Warden.to_json ev_both (Warden.run ev_both) in
+  let ws_both = Yojson.Safe.Util.(j_both |> member "warnings" |> to_list) in
+  assert_equal ~printer:string_of_int 2 (List.length ws_both);
+  assert_equal (`String Names.w_no_repo_config) (Yojson.Safe.Util.member "code" (List.nth ws_both 0));
+  assert_equal (`String Names.w_transcript_unreadable) (Yojson.Safe.Util.member "code" (List.nth ws_both 1));
+  assert_equal (`String "/tmp/blocked-agy") (Yojson.Safe.Util.member "dir" (List.nth ws_both 1));
+  assert_equal (`String "EACCES") (Yojson.Safe.Util.member "errno" (List.nth ws_both 1));
+  (* 2. Emitted alone when repo config is present, and rendered in to_table *)
+  let ev_only = mk_ev ~has_repo_config:true ~warnings:[ w ] [ mk_quest () ] in
+  let j_only = Warden.to_json ev_only [] in
+  let ws_only = Yojson.Safe.Util.(j_only |> member "warnings" |> to_list) in
+  assert_equal ~printer:string_of_int 1 (List.length ws_only);
+  assert_equal (`String Names.w_transcript_unreadable) (Yojson.Safe.Util.member "code" (List.hd ws_only));
+  let tbl = Warden.to_table ev_only [] in
+  assert_bool "table prints W_TRANSCRIPT_UNREADABLE line"
+    (Tx.contains tbl "warning: W_TRANSCRIPT_UNREADABLE (EACCES): /tmp/blocked-agy");
+  (* 3. Omitted when empty *)
+  let ev_clean = mk_ev ~has_repo_config:true ~warnings:[] [ mk_quest () ] in
+  assert_equal `Null (Yojson.Safe.Util.member "warnings" (Warden.to_json ev_clean []));
+  assert_bool "clean table omits warning line"
+    (not (Tx.contains (Warden.to_table ev_clean []) "W_TRANSCRIPT_UNREADABLE"));
+  (* 4. human_log_to_json / human_log_to_table propagate optional warnings *)
+  let hj = Warden.human_log_to_json ~warnings:[ w ] ~scope:"quest" ~target:"q1" ~sessions:[] ~interactions:[] ~truncated:false () in
+  let hws = Yojson.Safe.Util.(hj |> member "warnings" |> to_list) in
+  assert_equal ~printer:string_of_int 1 (List.length hws);
+  assert_equal (`String Names.w_transcript_unreadable) (Yojson.Safe.Util.member "code" (List.hd hws));
+  let hj_empty = Warden.human_log_to_json ~scope:"quest" ~target:"q1" ~sessions:[] ~interactions:[] ~truncated:false () in
+  assert_equal `Null (Yojson.Safe.Util.member "warnings" hj_empty);
+  let htbl = Warden.human_log_to_table ~warnings:[ w ] ~scope:"quest" ~target:"q1" ~interactions:[] ~truncated:false () in
+  assert_bool "human-log table prints warning line"
+    (Tx.contains htbl "warning: W_TRANSCRIPT_UNREADABLE (EACCES): /tmp/blocked-agy")
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
+    "case_transcript_unreadable_warnings_in_json_table_and_human_log" >:: case_transcript_unreadable_warnings_in_json_table_and_human_log;
     "case_warden_chapters_design_followup_open_questions_and_rollups" >:: case_warden_chapters_design_followup_open_questions_and_rollups;
     "case_grade_active_s_suppresses_stalls_flags_slow_active_and_preserves_fallback" >:: case_grade_active_s_suppresses_stalls_flags_slow_active_and_preserves_fallback;
     "case_session_turn_floor_and_filter_keep_earlier_mentions" >:: case_session_turn_floor_and_filter_keep_earlier_mentions;

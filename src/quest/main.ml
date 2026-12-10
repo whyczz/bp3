@@ -986,10 +986,7 @@ let do_metrics quest tail =
   | [ ("r" | "read") ] -> print_verdict ~fmt:"json" (Metrics_io.view quest); 0
   | "scrape" :: rest ->
       let (cl, pi, agy) = dirs ([], [], []) rest in
-      let ds = match cl with [] -> Metrics_io.default_dirs () | ds -> ds in
-      let pds = match pi with [] -> Metrics_io.default_pi_dirs () | ds -> ds in
-      let ads = match agy with [] -> Metrics_io.default_agy_dirs () | ds -> ds in
-      let (v, rc) = Metrics_io.scrape_view quest ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads () in
+      let (v, rc) = Metrics_io.scrape_view quest ~dirs:cl ~pi_dirs:pi ~agy_dirs:agy () in
       print_verdict ~fmt:"json" v; rc
   | _ -> usage "metrics verbs are r and scrape"
 
@@ -1226,6 +1223,18 @@ Example: bp3 warden human-log --session latest --format table\n"
 
 let valid_phases = [ "init"; "red-ink"; "induct"; "fin"; "standalone" ]
 
+let not_found_session sid warnings =
+  let ws = Metrics_io.dedup_warnings warnings in
+  if ws = [] then not_found "session" sid
+  else
+    err Names.e_not_found
+      (`Assoc [
+         ("session", json_str sid);
+         ("warnings", `List (List.map Metrics_io.transcript_warning_to_json ws));
+       ])
+      ("session not found: " ^ sid ^ " (one or more transcript directories were unreadable)")
+      2
+
 let do_warden_human_log rest =
   if List.exists is_help rest then (print_string help_warden; 0)
   else
@@ -1281,23 +1290,23 @@ let do_warden_human_log rest =
     | Some q, None ->
         check_slug q;
         if fold_quest q = None && not (Warden_io.has_quest_spec q) then not_found "quest" q;
-        let (sessions, interactions, truncated) =
+        let (sessions, interactions, truncated, warnings) =
           Warden_io.load_human_log_quest q ~phase:phase_opt ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs in
         if fmt = "table" then
-          print_string (Warden.human_log_to_table ~scope:"quest" ~target:q ~interactions ~truncated)
+          print_string (Warden.human_log_to_table ~warnings ~scope:"quest" ~target:q ~interactions ~truncated ())
         else
           print_endline (Yojson.Safe.to_string
-            (Warden.human_log_to_json ~scope:"quest" ~target:q ~sessions ~interactions ~truncated));
+            (Warden.human_log_to_json ~warnings ~scope:"quest" ~target:q ~sessions ~interactions ~truncated ()));
         0
     | None, Some sid ->
         (match Warden_io.load_human_log_session sid ~phase:phase_opt ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs with
-         | None -> not_found "session" sid
-         | Some (resolved_sid, sessions, interactions, truncated) ->
+         | None, warnings -> not_found_session sid warnings
+         | Some (resolved_sid, sessions, interactions, truncated), warnings ->
              if fmt = "table" then
-               print_string (Warden.human_log_to_table ~scope:"session" ~target:resolved_sid ~interactions ~truncated)
+               print_string (Warden.human_log_to_table ~warnings ~scope:"session" ~target:resolved_sid ~interactions ~truncated ())
              else
                print_endline (Yojson.Safe.to_string
-                 (Warden.human_log_to_json ~scope:"session" ~target:resolved_sid ~sessions ~interactions ~truncated));
+                 (Warden.human_log_to_json ~warnings ~scope:"session" ~target:resolved_sid ~sessions ~interactions ~truncated ()));
              0)
 
 let do_warden_query rest =
@@ -1342,8 +1351,8 @@ let do_warden_query rest =
       | Some a -> a
       | None -> usage "bp3 warden query requires --around <step>" in
     match Warden_io.load_query_session sid ~around ~window ~dirs ~pi_dirs ~agy_dirs with
-    | None -> not_found "session" sid
-    | Some (resolved_sid, harness, steps) ->
+    | None, warnings -> not_found_session sid warnings
+    | Some (resolved_sid, harness, steps), _warnings ->
         if fmt = "table" then
           print_string (Warden.query_to_table ~session_id:resolved_sid ~harness ~around ~window ~steps)
         else
@@ -1403,8 +1412,8 @@ let do_warden rest =
     match sid_opt with
     | Some sid ->
         (match Warden_io.load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs with
-         | None -> not_found "session" sid
-         | Some (_resolved_sid, ev) ->
+         | None, warnings -> not_found_session sid warnings
+         | Some (_resolved_sid, ev), _warnings ->
              let findings = Warden.run ev in
              if fmt = "table" then print_string (Warden.to_table ev findings)
              else print_endline (Yojson.Safe.to_string (Warden.to_json ev findings));

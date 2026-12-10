@@ -1172,16 +1172,46 @@ let case_metrics_io_unreadable_transcript_dirs_return_empty _ =
   let base =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "bp3-metrics-unreadable-%d-%d" (Unix.getpid ()) (Random.int 1_000_000)) in
+  let missing = base ^ "-nonexistent" in
   Unix.mkdir base 0o700;
   let cleanup () =
     (try Unix.chmod base 0o700 with Unix.Unix_error _ -> ());
     (try Unix.rmdir base with Unix.Unix_error _ -> ()) in
+  let check_warn label (files, ws) =
+    assert_equal ~msg:(label ^ ": empty files") [] files;
+    match ws with
+    | [ w ] ->
+        assert_equal ~msg:(label ^ ": dir") ~printer:Fun.id base w.Metrics_io.tw_dir;
+        assert_bool (label ^ ": errno EACCES or EPERM")
+          (w.tw_errno = "EACCES" || w.tw_errno = "EPERM");
+        let j = Metrics_io.transcript_warning_to_json w in
+        assert_equal (`String Names.w_transcript_unreadable) (Yojson.Safe.Util.member "code" j);
+        assert_equal (`String base) (Yojson.Safe.Util.member "dir" j);
+        assert_equal (`String w.tw_errno) (Yojson.Safe.Util.member "errno" j)
+    | _ ->
+        assert_failure (Printf.sprintf "%s: expected 1 warning, got %d" label (List.length ws)) in
   Fun.protect ~finally:cleanup (fun () ->
       Unix.chmod base 0o000;
-      assert_equal [] (Metrics_io.agy_files base);
-      assert_equal [] (Metrics_io.pi_files base);
-      assert_equal [] (Metrics_io.main_files base);
-      assert_equal [] (Metrics_io.subagent_files base))
+      check_warn "agy_files" (Metrics_io.agy_files base);
+      check_warn "pi_files" (Metrics_io.pi_files base);
+      check_warn "main_files" (Metrics_io.main_files base);
+      check_warn "subagent_files" (Metrics_io.subagent_files base);
+      (* Nonexistent dirs (ENOENT) remain silent *)
+      assert_equal ([], []) (Metrics_io.agy_files missing);
+      assert_equal ([], []) (Metrics_io.pi_files missing);
+      assert_equal ([], []) (Metrics_io.main_files missing);
+      assert_equal ([], []) (Metrics_io.subagent_files missing);
+      (* resolve_dirs honors explicit lists and reports unreadable explicit dirs without touching $HOME *)
+      let (ds, pds, ads, ws) =
+        Metrics_io.resolve_dirs ~dirs:[ missing ] ~pi_dirs:[ missing ] ~agy_dirs:[ base ] in
+      assert_equal [ missing ] ds;
+      assert_equal [ missing ] pds;
+      assert_equal [ base ] ads;
+      assert_equal 1 (List.length ws);
+      assert_equal base (List.hd ws).tw_dir;
+      (* dedup_warnings collapses duplicates *)
+      let w0 = List.hd ws in
+      assert_equal [ w0 ] (Metrics_io.dedup_warnings [ w0; w0 ]))
 
 let () =
   run_test_tt_main

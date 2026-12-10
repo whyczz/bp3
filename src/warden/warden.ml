@@ -93,6 +93,7 @@ type evidence = {
   ev_execution_graders : Backpack.execution_graders;
   ev_human_turns_count : int;
   ev_feedback_records : feedback_record list;
+  ev_warnings : Metrics_io.transcript_warning list;
 }
 
 (* ---------- ledger entry parsing ---------- *)
@@ -1264,9 +1265,12 @@ let feedback_rollup_of ev =
        if c <> 0 then c else String.compare r1 r2)
 
 let to_json ev findings =
+  let all_warnings =
+    (if ev.ev_has_repo_config then [] else [ Backpack.warning_no_repo_config () ])
+    @ List.map Metrics_io.transcript_warning_to_json (Metrics_io.dedup_warnings ev.ev_warnings) in
   let warnings_field =
-    if ev.ev_has_repo_config then []
-    else [ ("warnings", `List [ Backpack.warning_no_repo_config () ]) ] in
+    if all_warnings = [] then []
+    else [ ("warnings", `List all_warnings) ] in
   let gates = planned_gates_of ev in
   let gotchas = scratchpad_gotchas_of ev in
   let grade_rules = grade_rule_ids_of ev in
@@ -1297,6 +1301,11 @@ let pad w s =
   let n = String.length s in
   if n >= w then s else s ^ String.make (w - n) ' '
 
+let format_warning_lines warnings =
+  Metrics_io.dedup_warnings warnings
+  |> List.map (fun w -> Metrics_io.transcript_warning_to_line w ^ "\n")
+  |> String.concat ""
+
 let to_table ev findings =
   let nq = List.length ev.ev_quests in
   let ns = sessions_scanned ev in
@@ -1308,26 +1317,29 @@ let to_table ev findings =
   let gotcha_suffix =
     if ng > 0 then Printf.sprintf " (%d open gotcha%s)" ng (if ng = 1 then "" else "s")
     else "" in
-  if findings = [] then
-    Printf.sprintf "warden (%s): 0 findings across %d quest(s), %d session(s) scanned%s%s\n"
-      ev.ev_scope nq ns gate_suffix gotcha_suffix
-  else
-    let rows = List.map (fun f ->
-        [| f.rule; layer_str f.layer; severity_str f.severity;
-           (if f.node <> "" then f.node else if f.quest <> "" then f.quest else "(repo)");
-           (if f.cycle > 0 then Printf.sprintf "c%d" f.cycle else "-");
-           f.observed; f.summary |]) findings in
-    let hdr = [| "RULE"; "LAYER"; "SEV"; "NODE"; "CYCLE"; "OBSERVED"; "SUMMARY" |] in
-    let widths = Array.init 7 (fun i ->
-        List.fold_left (fun acc r -> max acc (String.length r.(i))) (String.length hdr.(i)) rows) in
-    let fmt_row r =
-      Printf.sprintf "%s  %s  %s  %s  %s  %s  %s"
-        (pad widths.(0) r.(0)) (pad widths.(1) r.(1)) (pad widths.(2) r.(2))
-        (pad widths.(3) r.(3)) (pad widths.(4) r.(4)) (pad widths.(5) r.(5)) r.(6) in
-    let body = String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n" in
-    if ng > 0 then
-      body ^ Printf.sprintf "(%d open gotcha%s)\n" ng (if ng = 1 then "" else "s")
-    else body
+  let warn_lines = format_warning_lines ev.ev_warnings in
+  let body =
+    if findings = [] then
+      Printf.sprintf "warden (%s): 0 findings across %d quest(s), %d session(s) scanned%s%s\n"
+        ev.ev_scope nq ns gate_suffix gotcha_suffix
+    else
+      let rows = List.map (fun f ->
+          [| f.rule; layer_str f.layer; severity_str f.severity;
+             (if f.node <> "" then f.node else if f.quest <> "" then f.quest else "(repo)");
+             (if f.cycle > 0 then Printf.sprintf "c%d" f.cycle else "-");
+             f.observed; f.summary |]) findings in
+      let hdr = [| "RULE"; "LAYER"; "SEV"; "NODE"; "CYCLE"; "OBSERVED"; "SUMMARY" |] in
+      let widths = Array.init 7 (fun i ->
+          List.fold_left (fun acc r -> max acc (String.length r.(i))) (String.length hdr.(i)) rows) in
+      let fmt_row r =
+        Printf.sprintf "%s  %s  %s  %s  %s  %s  %s"
+          (pad widths.(0) r.(0)) (pad widths.(1) r.(1)) (pad widths.(2) r.(2))
+          (pad widths.(3) r.(3)) (pad widths.(4) r.(4)) (pad widths.(5) r.(5)) r.(6) in
+      let table = String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n" in
+      if ng > 0 then
+        table ^ Printf.sprintf "(%d open gotcha%s)\n" ng (if ng = 1 then "" else "s")
+      else table in
+  body ^ warn_lines
 
 (* ---------- human-log & query (warden-planned-gates session.2) ---------- *)
 
@@ -1900,42 +1912,49 @@ let interaction_to_json it =
     ("nearby_edges", `List (List.map (fun e -> `String e) it.i_nearby_edges));
   ]
 
-let human_log_to_json ~scope ~target ~sessions ~interactions ~truncated =
+let human_log_to_json ?(warnings = []) ~scope ~target ~sessions ~interactions ~truncated () =
   let id_field =
     if scope = "session" then ("session_id", `String target)
     else ("quest", `String target) in
-  `Assoc [
+  let ws = Metrics_io.dedup_warnings warnings in
+  let warnings_field =
+    if ws = [] then []
+    else [ ("warnings", `List (List.map Metrics_io.transcript_warning_to_json ws)) ] in
+  `Assoc ([
     ("ok", `Bool true);
     ("scope", `String scope);
     id_field;
     ("sessions", `List (List.map (fun s -> `String s) sessions));
     ("interactions", `List (List.map interaction_to_json interactions));
     ("truncated", `Bool truncated);
-  ]
+  ] @ warnings_field)
 
 let short_sid s = if String.length s > 8 then String.sub s 0 8 else s
 
-let human_log_to_table ~scope ~target ~interactions ~truncated =
-  if interactions = [] then
-    Printf.sprintf "human-log (%s %s): 0 interactions\n" scope target
-  else
-    let rows = List.map (fun it ->
-        [| it.i_phase; short_sid it.i_session_id; string_of_int it.i_step;
-           it.i_source; Tx.clip ~max_chars:100 it.i_human_said |]) interactions in
-    let hdr = [| "PHASE"; "SESSION"; "STEP"; "SOURCE"; "HUMAN SAID" |] in
-    let widths = Array.init 5 (fun i ->
-        List.fold_left (fun acc r -> max acc (String.length r.(i))) (String.length hdr.(i)) rows) in
-    let fmt_row r =
-      Printf.sprintf "%s  %s  %s  %s  %s"
-        (pad widths.(0) r.(0)) (pad widths.(1) r.(1)) (pad widths.(2) r.(2))
-        (pad widths.(3) r.(3)) r.(4) in
-    let body = String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n" in
-    if truncated then
-      let hint = match List.rev interactions with
-        | last :: _ -> Printf.sprintf "(truncated; pass --limit N or --after-step %d for more)\n" last.i_step
-        | [] -> "(truncated; pass --limit N for more)\n" in
-      body ^ hint
-    else body
+let human_log_to_table ?(warnings = []) ~scope ~target ~interactions ~truncated () =
+  let warn_lines = format_warning_lines warnings in
+  let body =
+    if interactions = [] then
+      Printf.sprintf "human-log (%s %s): 0 interactions\n" scope target
+    else
+      let rows = List.map (fun it ->
+          [| it.i_phase; short_sid it.i_session_id; string_of_int it.i_step;
+             it.i_source; Tx.clip ~max_chars:100 it.i_human_said |]) interactions in
+      let hdr = [| "PHASE"; "SESSION"; "STEP"; "SOURCE"; "HUMAN SAID" |] in
+      let widths = Array.init 5 (fun i ->
+          List.fold_left (fun acc r -> max acc (String.length r.(i))) (String.length hdr.(i)) rows) in
+      let fmt_row r =
+        Printf.sprintf "%s  %s  %s  %s  %s"
+          (pad widths.(0) r.(0)) (pad widths.(1) r.(1)) (pad widths.(2) r.(2))
+          (pad widths.(3) r.(3)) r.(4) in
+      let table = String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n" in
+      if truncated then
+        let hint = match List.rev interactions with
+          | last :: _ -> Printf.sprintf "(truncated; pass --limit N or --after-step %d for more)\n" last.i_step
+          | [] -> "(truncated; pass --limit N for more)\n" in
+        table ^ hint
+      else table in
+  body ^ warn_lines
 
 let query_step_to_json (qs : Tx.query_step) =
   `Assoc [

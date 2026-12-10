@@ -97,14 +97,76 @@ let repo_desk_roots () =
   List.concat_map candidate_roots (active @ legacy_home)
   |> List.sort_uniq compare
 
-let is_dir p =
-  try Sys.file_exists p && Sys.is_directory p with Sys_error _ -> false
+type transcript_warning = {
+  tw_dir : string;
+  tw_errno : string;
+}
 
-let readdir_sorted dir =
-  if not (is_dir dir) then []
-  else
-    try Sys.readdir dir |> Array.to_list |> List.sort compare
-    with Sys_error _ -> []
+let dedup_warnings (ws : transcript_warning list) =
+  List.sort_uniq compare ws
+
+let errno_str = function
+  | Unix.EPERM -> "EPERM"
+  | Unix.EACCES -> "EACCES"
+  | e -> Unix.error_message e
+
+let transcript_warning_message w =
+  Printf.sprintf
+    "Transcript directory %s is unreadable (%s); session telemetry from this root was skipped."
+    w.tw_dir w.tw_errno
+
+let transcript_warning_to_json w =
+  `Assoc [
+    ("code", `String Names.w_transcript_unreadable);
+    ("dir", `String w.tw_dir);
+    ("errno", `String w.tw_errno);
+    ("message", `String (transcript_warning_message w));
+  ]
+
+let transcript_warning_to_line w =
+  Printf.sprintf "warning: %s (%s): %s (session telemetry from this root was skipped)"
+    Names.w_transcript_unreadable w.tw_errno w.tw_dir
+
+let read_dir_sorted_unix dir =
+  let dh = Unix.opendir dir in
+  Fun.protect
+    ~finally:(fun () -> try Unix.closedir dh with Unix.Unix_error _ -> ())
+    (fun () ->
+      let rec loop acc =
+        match Unix.readdir dh with
+        | "." | ".." -> loop acc
+        | entry -> loop (entry :: acc)
+        | exception End_of_file -> List.sort String.compare acc
+      in
+      loop [])
+
+let probe_dir_readable dir =
+  try
+    if (Unix.stat dir).Unix.st_kind <> Unix.S_DIR then (false, [])
+    else
+      let dh = Unix.opendir dir in
+      Fun.protect
+        ~finally:(fun () -> try Unix.closedir dh with Unix.Unix_error _ -> ())
+        (fun () -> (true, []))
+  with
+  | Unix.Unix_error ((Unix.EPERM | Unix.EACCES) as e, _, _) ->
+      (false, [ { tw_dir = dir; tw_errno = errno_str e } ])
+  | Unix.Unix_error _ -> (false, [])
+
+let probe_dir_entries dir =
+  try
+    if (Unix.stat dir).Unix.st_kind <> Unix.S_DIR then ([], [])
+    else (read_dir_sorted_unix dir, [])
+  with
+  | Unix.Unix_error ((Unix.EPERM | Unix.EACCES) as e, _, _) ->
+      ([], [ { tw_dir = dir; tw_errno = errno_str e } ])
+  | Unix.Unix_error _ -> ([], [])
+
+let probe_stat_opt path =
+  try Ok (Some (Unix.stat path))
+  with
+  | Unix.Unix_error ((Unix.EPERM | Unix.EACCES) as e, _, _) -> Error e
+  | Unix.Unix_error _ -> Ok None
 
 let default_dirs () =
   let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".claude/projects" in
@@ -116,7 +178,8 @@ let default_dirs () =
   let ours d =
     List.exists (fun main -> d = main || String.starts_with ~prefix:(main ^ legacy_tail) d) mains
     || List.exists (fun cp -> String.starts_with ~prefix:cp d) central_prefixes in
-  readdir_sorted base |> List.filter ours |> List.map (Filename.concat base)
+  let (entries, ws) = probe_dir_entries base in
+  (entries |> List.filter ours |> List.map (Filename.concat base), ws)
 
 (* pi names a session dir after its cwd too, by its own rule (pi docs
    session-format.md): drop the leading separator, turn / \ : into -,
@@ -147,11 +210,31 @@ let default_pi_dirs () =
         let legacy_pref = pi_dir_prefix (r ^ "/" ^ Layout.legacy_desks_root) in
         d = main || pi_matches_prefix d legacy_pref) roots
     || List.exists (fun c -> pi_matches_prefix d (pi_dir_prefix c)) centrals in
-  readdir_sorted base |> List.filter ours |> List.map (Filename.concat base)
+  let (entries, ws) = probe_dir_entries base in
+  (entries |> List.filter ours |> List.map (Filename.concat base), ws)
 
 let default_agy_dirs () =
   let base = Filename.concat (match Sys.getenv_opt "HOME" with Some h -> h | None -> "") ".gemini/antigravity-cli/brain" in
-  if is_dir base then [ base ] else []
+  let (ok, ws) = probe_dir_readable base in
+  ((if ok then [ base ] else []), ws)
+
+let probe_explicit_dirs dirs =
+  List.fold_left (fun acc d ->
+      let (_, ws) = probe_dir_readable d in
+      List.rev_append ws acc) [] dirs
+  |> dedup_warnings
+
+let resolve_dirs ~dirs ~pi_dirs ~agy_dirs =
+  let (ds, w_cl) =
+    if dirs = [] then default_dirs ()
+    else (dirs, probe_explicit_dirs dirs) in
+  let (pds, w_pi) =
+    if pi_dirs = [] then default_pi_dirs ()
+    else (pi_dirs, probe_explicit_dirs pi_dirs) in
+  let (ads, w_agy) =
+    if agy_dirs = [] then default_agy_dirs ()
+    else (agy_dirs, probe_explicit_dirs agy_dirs) in
+  (ds, pds, ads, dedup_warnings (w_cl @ w_pi @ w_agy))
 
 let read_file p = In_channel.with_open_bin p In_channel.input_all
 let read_file_opt p = try Some (read_file p) with Sys_error _ -> None
@@ -159,19 +242,36 @@ let read_file_opt p = try Some (read_file p) with Sys_error _ -> None
 (* agy stores each conversation under <brain>/<conv-id>/.system_generated/logs/transcript.jsonl,
    or directly as <dir>/<conv-id>/transcript.jsonl in compact fixtures. *)
 let agy_files ?min_mtime dir =
-  readdir_sorted dir
-  |> List.filter_map (fun conv ->
-         let sub = Filename.concat dir conv in
-         if not (is_dir sub) then None
-         else
-           let p1 = Filename.concat (Filename.concat (Filename.concat sub ".system_generated") "logs") "transcript.jsonl" in
-           let p2 = Filename.concat sub "transcript.jsonl" in
-           let pick = if Sys.file_exists p1 then Some p1 else if Sys.file_exists p2 then Some p2 else None in
-           match pick, min_mtime with
-           | Some p, Some mt ->
-               (try if (Unix.stat p).Unix.st_mtime >= mt -. 60. then Some (conv, p) else None with Unix.Unix_error _ -> Some (conv, p))
-           | Some p, None -> Some (conv, p)
-           | None, _ -> None)
+  let (entries, top_ws) = probe_dir_entries dir in
+  let (pairs_rev, sub_ws_rev) =
+    List.fold_left (fun (acc_p, acc_w) conv ->
+        let sub = Filename.concat dir conv in
+        match probe_stat_opt sub with
+        | Error e -> (acc_p, { tw_dir = sub; tw_errno = errno_str e } :: acc_w)
+        | Ok None -> (acc_p, acc_w)
+        | Ok (Some st) when st.Unix.st_kind <> Unix.S_DIR -> (acc_p, acc_w)
+        | Ok (Some _) ->
+            let p1 = Filename.concat (Filename.concat (Filename.concat sub ".system_generated") "logs") "transcript.jsonl" in
+            let p2 = Filename.concat sub "transcript.jsonl" in
+            let pick_res =
+              match probe_stat_opt p1 with
+              | Error e -> Error e
+              | Ok (Some st1) -> Ok (Some (p1, st1))
+              | Ok None ->
+                  (match probe_stat_opt p2 with
+                   | Error e -> Error e
+                   | Ok (Some st2) -> Ok (Some (p2, st2))
+                   | Ok None -> Ok None) in
+            (match pick_res with
+             | Error e -> (acc_p, { tw_dir = sub; tw_errno = errno_str e } :: acc_w)
+             | Ok None -> (acc_p, acc_w)
+             | Ok (Some (p, st_p)) ->
+                 let keep = match min_mtime with
+                   | None -> true
+                   | Some mt -> st_p.Unix.st_mtime >= mt -. 60. in
+                 if keep then ((conv, p) :: acc_p, acc_w) else (acc_p, acc_w)))
+      ([], []) entries in
+  (List.rev pairs_rev, dedup_warnings (top_ws @ List.rev sub_ws_rev))
 
 let parse_agy_file (conv, path) =
   let full_path = Filename.concat (Filename.dirname path) "transcript_full.jsonl" in
@@ -179,9 +279,11 @@ let parse_agy_file (conv, path) =
   Agy_tx.parse ~conv_id:conv ?full_text (read_file path)
 
 let pi_files dir =
-  readdir_sorted dir
-  |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
-  |> List.map (Filename.concat dir)
+  let (entries, ws) = probe_dir_entries dir in
+  (entries
+   |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
+   |> List.map (Filename.concat dir),
+   ws)
 
 (* a pi session's run key: its header id, else the id in its file name
    (<ts>_<id>.jsonl) *)
@@ -192,12 +294,18 @@ let pi_run_of_path path (tx : Pi_tx.tx) =
     "pi:" ^ (match String.index_opt b '_' with Some i -> String.sub b (i + 1) (String.length b - i - 1) | None -> b)
 
 let subagent_files dir =
-  readdir_sorted dir
-  |> List.concat_map (fun s ->
-         let sub = Filename.concat (Filename.concat dir s) "subagents" in
-         readdir_sorted sub
-         |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
-         |> List.map (Filename.concat sub))
+  let (sessions, top_ws) = probe_dir_entries dir in
+  let (files_rev, sub_ws_rev) =
+    List.fold_left (fun (acc_f, acc_w) s ->
+        let sub = Filename.concat (Filename.concat dir s) "subagents" in
+        let (entries, ws) = probe_dir_entries sub in
+        let matched =
+          entries
+          |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
+          |> List.map (Filename.concat sub) in
+        (List.rev_append matched acc_f, List.rev_append ws acc_w))
+      ([], []) sessions in
+  (List.rev files_rev, dedup_warnings (top_ws @ List.rev sub_ws_rev))
 
 (* run key from the path when the file does not name itself:
    <dir>/<session>/subagents/agent-<id>.jsonl *)
@@ -422,9 +530,11 @@ let grade_pass q node edges graders =
 (* ---------- author windows (scrape.2 + agy.1) ---------- *)
 
 let main_files dir =
-  readdir_sorted dir
-  |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
-  |> List.map (Filename.concat dir)
+  let (entries, ws) = probe_dir_entries dir in
+  (entries
+   |> List.filter (fun f -> Filename.check_suffix f ".jsonl")
+   |> List.map (Filename.concat dir),
+   ws)
 
 type author_session =
   | Claude_s of string * Claude_tx.session
@@ -516,50 +626,68 @@ let author_pass q all sessions =
           add n (batch, trs, { one with authored = 1 })) found;
   out
 
+let collect_dir_files f dirs =
+  let (fs_rev, ws_rev) =
+    List.fold_left (fun (acc_f, acc_w) d ->
+        let (fs, ws) = f d in
+        (List.rev_append fs acc_f, List.rev_append ws acc_w))
+      ([], []) dirs in
+  (List.rev fs_rev, dedup_warnings (List.rev ws_rev))
+
 let load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs =
   let min_mtime =
     let stamps = List.concat_map (fun (_, es) -> List.filter_map (fun (e : Metrics.edge) -> Tx.seconds e.e_ts) es) edges in
     match stamps with [] -> None | x :: xs -> Some (List.fold_left Float.min x xs) in
+  (* Probe all directory listings eagerly before lazy file parsing so
+     W_TRANSCRIPT_UNREADABLE warnings are never dropped on 0-grade quests. *)
+  let (agy_paths, w_agy) = collect_dir_files (agy_files ?min_mtime) agy_dirs in
+  let (sub_paths, w_sub) = collect_dir_files subagent_files dirs in
+  let (pi_paths, w_pi) = collect_dir_files pi_files pi_dirs in
+  let (main_paths, w_main) = collect_dir_files main_files dirs in
+  let warnings = dedup_warnings (w_agy @ w_sub @ w_pi @ w_main) in
   let agy_parsed = lazy (
-    List.concat_map (agy_files ?min_mtime) agy_dirs
-    |> List.map (fun ((_, path) as pair) -> (path, parse_agy_file pair))) in
+    List.map (fun ((_, path) as pair) -> (path, parse_agy_file pair)) agy_paths) in
   let graders = lazy (
-    (List.concat_map subagent_files dirs |> List.map (fun f -> Claude (f, Claude_tx.parse (read_file f))))
-    @ (List.concat_map pi_files pi_dirs |> List.map (fun f -> Pi (f, Pi_tx.parse (read_file f))))
+    (List.map (fun f -> Claude (f, Claude_tx.parse (read_file f))) sub_paths)
+    @ (List.map (fun f -> Pi (f, Pi_tx.parse (read_file f))) pi_paths)
     @ (Lazy.force agy_parsed |> List.map (fun (p, tx) -> Agy (p, tx)))) in
   let sessions =
-    (List.concat_map main_files dirs |> List.map (fun f -> Claude_s (f, Claude_tx.parse_session (read_file f))))
+    (List.map (fun f -> Claude_s (f, Claude_tx.parse_session (read_file f))) main_paths)
     @ (Lazy.force agy_parsed |> List.map (fun (p, tx) -> Agy_s (p, tx))) in
-  (graders, sessions)
+  (graders, sessions, warnings)
 
 (* Reusable read-only trace join for Warden Layer 2 (zero writes). *)
 let joined_traces q ~dirs ~pi_dirs ~agy_dirs =
   let nodes = Store.list_nodes q in
   let edges = List.map (fun n -> (n, Metrics.edges_of_text (node_text q n))) nodes in
   let all = List.concat_map (fun (n, es) -> List.map (fun e -> (n, e)) es) edges in
-  let graders, sessions = load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs in
+  let graders, sessions, warnings = load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs in
   let authors = author_pass q all sessions in
-  List.concat_map (fun (node, es) ->
-      let _, g_trs, _ = grade_pass q node es graders in
-      let _, a_trs, _ = Option.value (Hashtbl.find_opt authors node) ~default:([], [], Metrics.zero) in
-      List.rev g_trs @ a_trs)
-    edges
+  let traces =
+    List.concat_map (fun (node, es) ->
+        let _, g_trs, _ = grade_pass q node es graders in
+        let _, a_trs, _ = Option.value (Hashtbl.find_opt authors node) ~default:([], [], Metrics.zero) in
+        List.rev g_trs @ a_trs)
+      edges in
+  (traces, warnings)
 
 let scrape q ~dirs ~pi_dirs ?(agy_dirs = []) () =
   let nodes = Store.list_nodes q in
   let edges = List.map (fun n -> (n, Metrics.edges_of_text (node_text q n))) nodes in
   let all = List.concat_map (fun (n, es) -> List.map (fun e -> (n, e)) es) edges in
-  let graders, sessions = load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs in
+  let graders, sessions, warnings = load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs in
   let authors = author_pass q all sessions in
-  List.map (fun (node, es) ->
-      let gb, _, gt = grade_pass q node es graders in
-      let ab, _, (at : Metrics.tally) = Option.value (Hashtbl.find_opt authors node) ~default:([], [], Metrics.zero) in
-      let batch = gb @ ab in
-      let written, skipped = if batch = [] then (0, 0) else append q node batch in
-      (node, { gt with written; skipped; handoffs = at.handoffs; authored = at.authored;
-                       author_missing = at.author_missing; author_ambiguous = at.author_ambiguous;
-                       author_bad_usage = at.author_bad_usage }))
-    edges
+  let res =
+    List.map (fun (node, es) ->
+        let gb, _, gt = grade_pass q node es graders in
+        let ab, _, (at : Metrics.tally) = Option.value (Hashtbl.find_opt authors node) ~default:([], [], Metrics.zero) in
+        let batch = gb @ ab in
+        let written, skipped = if batch = [] then (0, 0) else append q node batch in
+        (node, { gt with written; skipped; handoffs = at.handoffs; authored = at.authored;
+                         author_missing = at.author_missing; author_ambiguous = at.author_ambiguous;
+                         author_bad_usage = at.author_bad_usage }))
+      edges in
+  (res, warnings)
 
 (* ---------- views ---------- *)
 
@@ -600,11 +728,17 @@ let view q =
                  | v -> v)) nodes)) ]
 
 let scrape_view q ~dirs ~pi_dirs ?(agy_dirs = []) () =
-  let res = scrape q ~dirs ~pi_dirs ~agy_dirs () in
+  let (ds, pds, ads, dir_ws) = resolve_dirs ~dirs ~pi_dirs ~agy_dirs in
+  let (res, scan_ws) = scrape q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads () in
+  let warnings = dedup_warnings (dir_ws @ scan_ws) in
+  let warnings_field =
+    if warnings = [] then []
+    else [ ("warnings", `List (List.map transcript_warning_to_json warnings)) ] in
   (* a number bp3 could not check was not written: a finding, exit 1 *)
   let unwritten = List.exists (fun (_, (t : Metrics.tally)) -> t.mismatched > 0 || t.author_bad_usage > 0) res in
-  (`Assoc [ ("ok", `Bool (not unwritten)); ("quest", json_str q);
-            ("dirs", `List (List.map json_str dirs)); ("pi_dirs", `List (List.map json_str pi_dirs));
-            ("agy_dirs", `List (List.map json_str agy_dirs));
-            ("nodes", `Assoc (List.map (fun (n, t) -> (n, Metrics.tally_json t)) res)) ],
+  (`Assoc ([ ("ok", `Bool (not unwritten)); ("quest", json_str q);
+             ("dirs", `List (List.map json_str ds)); ("pi_dirs", `List (List.map json_str pds));
+             ("agy_dirs", `List (List.map json_str ads));
+             ("nodes", `Assoc (List.map (fun (n, t) -> (n, Metrics.tally_json t)) res)) ]
+           @ warnings_field),
    if unwritten then 1 else 0)

@@ -754,4 +754,45 @@ out_gf2=$(bp warden 2026-12-07-qgatefix --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "human_gate_fix" and .severity == "minor" and .observed == "1 commits") and any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits")' <<< "$out_gf2" >/dev/null
 git checkout -q master
 
+# 21. Ticket #43: unreadable transcript dir (chmod 000) emits W_TRANSCRIPT_UNREADABLE across
+# bp3 warden (JSON + table + proposed quests), --session latest E_NOT_FOUND facts, and human-log,
+# while missing dirs (ENOENT) and --no-sessions emit zero warnings.
+mkdir -p docs/quests/2026-12-10-qproposed
+cat > docs/quests/2026-12-10-qproposed/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-10-qproposed","status":"proposed","date":"2026-12-10","title":"Proposed","tldr":"Proposed quest with no SQLite ledger.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-p-1","title":"P1","tldr":"Land proposed node cleanly.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+unreadable_agy="$work/unreadable-agy"
+mkdir -p "$unreadable_agy"
+chmod 000 "$unreadable_agy"
+out_u_json=$(bp warden 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unreadable_agy")
+out_u_tbl=$(bp warden 2026-12-04-qalpha --format table --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unreadable_agy")
+out_u_prop=$(bp warden 2026-12-10-qproposed --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unreadable_agy")
+out_u_hl=$(bp warden human-log 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unreadable_agy")
+rc_u_ses=0; out_u_ses=$(bp warden --session latest --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unreadable_agy") || rc_u_ses=$?
+rc_u_hls=0; out_u_hls=$(bp warden human-log --session latest --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unreadable_agy") || rc_u_hls=$?
+out_u_noses=$(bp warden 2026-12-04-qalpha --no-sessions --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unreadable_agy")
+chmod 700 "$unreadable_agy"
+
+assert_warn_unreadable() {
+  local json="$1" mode="${2:-ok}"
+  if [ "$mode" = "ok" ]; then
+    # shellcheck disable=SC2016  # $d is a jq --arg variable, not a shell expansion
+    assert jq -e --arg d "$unreadable_agy" '.ok == true and any(.warnings[]?; .code == "W_TRANSCRIPT_UNREADABLE" and .dir == $d and (.errno == "EACCES" or .errno == "EPERM"))' <<< "$json" >/dev/null
+  else
+    # shellcheck disable=SC2016  # $d is a jq --arg variable, not a shell expansion
+    assert jq -e --arg d "$unreadable_agy" '.ok == false and .error.code == "E_NOT_FOUND" and any(.error.facts.warnings[]?; .code == "W_TRANSCRIPT_UNREADABLE" and .dir == $d and (.errno == "EACCES" or .errno == "EPERM"))' <<< "$json" >/dev/null
+  fi
+}
+assert_warn_unreadable "$out_u_json" ok
+assert grep -q "warning: W_TRANSCRIPT_UNREADABLE" <<< "$out_u_tbl"
+assert_warn_unreadable "$out_u_prop" ok
+assert_warn_unreadable "$out_u_hl" ok
+assert test "$rc_u_ses" -eq 2
+assert_warn_unreadable "$out_u_ses" not_found
+assert test "$rc_u_hls" -eq 2
+assert_warn_unreadable "$out_u_hls" not_found
+assert jq -e '.ok == true and (has("warnings") | not)' <<< "$out_u_noses" >/dev/null
+out_u_enoent=$(bp warden 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$work/does-not-exist-agy")
+assert jq -e '.ok == true and (has("warnings") | not)' <<< "$out_u_enoent" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"
