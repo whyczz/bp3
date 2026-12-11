@@ -68,8 +68,11 @@ export function parseGoalArgs(rawArgs: string): ParsedGoalCommand {
     const tok = tokens[i];
     if (tok === "--max") {
       const next = tokens[i + 1];
-      const parsed = next !== undefined ? Number.parseInt(next, 10) : Number.NaN;
-      if (!Number.isInteger(parsed) || parsed < 1) {
+      if (next === undefined || !/^[1-9]\d*$/.test(next)) {
+        return { action: "error", message: "--max requires a positive integer" };
+      }
+      const parsed = Number(next);
+      if (!Number.isSafeInteger(parsed) || parsed < 1) {
         return { action: "error", message: "--max requires a positive integer" };
       }
       maxRounds = parsed;
@@ -191,6 +194,15 @@ export function evaluateShellCheck(exitCode: number, outputTail: string): Settle
     action: "continue",
     prompt: `Goal check failed (exit ${exitCode}). Fix the failure and re-verify:\n${clipped}`,
   };
+}
+
+export function applyRoundLimit(state: GoalState, decision: SettleDecision): SettleDecision {
+  if (!state.active) return { action: "stop", reason: "goal inactive" };
+  if (decision.action === "stop") return decision;
+  if (state.round >= state.maxRounds) {
+    return { action: "stop", reason: `reached max rounds (${state.maxRounds})` };
+  }
+  return decision;
 }
 
 export function formatGoalStatus(state: GoalState | null): string | undefined {

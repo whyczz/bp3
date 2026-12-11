@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyRoundLimit,
   evaluateBp3MapWaveVerdict,
   evaluateBp3QuestVerdict,
   evaluateShellCheck,
@@ -38,6 +39,7 @@ describe("goal.ts pure parser", () => {
     });
     assert.equal(parseGoalArgs("no-check-flag").action, "error");
     assert.equal(parseGoalArgs("/induct-yolo q1 --max 0").action, "error");
+    assert.equal(parseGoalArgs("/induct-yolo q1 --max 1e3").action, "error");
   });
 });
 
@@ -56,14 +58,29 @@ describe("goal.ts deterministic settlement evaluators", () => {
       }).action,
       "stop",
     );
+    assert.equal(
+      evaluateBp3QuestVerdict({
+        ok: true,
+        quest: "q1",
+        ready: [],
+        nodes: [{ node: "b1", kind: "code", state: "blocked" }],
+      }).action,
+      "stop",
+    );
     const cont = evaluateBp3QuestVerdict({
       ok: true,
       quest: "q1",
       ready: ["n1"],
-      nodes: [{ node: "n1", kind: "code", state: "todo" }],
+      nodes: [{ node: "n1", kind: "code", state: "todo", cycle: 2, legal_edges: ["handoff"] }],
     });
     assert.equal(cont.action, "continue");
     assert.ok(cont.action === "continue" && cont.prompt.includes("n1"));
+
+    const capped = applyRoundLimit(
+      { active: true, round: 3, maxRounds: 3, spec: { kind: "bp3", target: "q1", dispatchPrompt: "/induct-yolo q1" } },
+      cont,
+    );
+    assert.equal(capped.action, "stop");
   });
 
   it("evaluates map wave and shell check verdicts cleanly", () => {
