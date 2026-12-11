@@ -50,6 +50,11 @@ let text_of content =
       if str "type" b = "text" then (match member "text" b with `String s -> Some s | _ -> None) else None) blocks)
   | _ -> ""
 
+let shell_payload ~name args =
+  if name = "bash" then str "command" args
+  else if name = "codemode" then str "code" args
+  else ""
+
 let parse text =
   let session = ref "" and cwd = ref "" and first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
   let stamps = ref [] in
@@ -94,10 +99,10 @@ let parse text =
                              if id <> "" && not (Hashtbl.mem seen_call id) then begin
                                Hashtbl.replace seen_call id (); calls := id :: !calls;
                                let name = str "name" b in
-                               let cmd = str "command" (member "arguments" b) in
+                               let cmd = shell_payload ~name (member "arguments" b) in
                                let start_s = Option.value (Tx.seconds ts) ~default:0. in
                                Hashtbl.replace call_meta id (name, cmd, start_s, line_idx + 1, turn);
-                               if name = "bash" && cmd <> "" then
+                               if (name = "bash" || name = "codemode") && cmd <> "" then
                                  bash_calls := (start_s, line_idx + 1, id, cmd) :: !bash_calls;
                                (match Tx.seconds ts with Some at -> uses := (id, at) :: !uses | None -> ()) end) blocks
                        | _ -> ())
@@ -338,7 +343,7 @@ let parse_interactions text =
                               Hashtbl.replace pending_ask cid (asked, !recent_edges);
                               recent_edges := []
                             end else
-                              let cmd = str "command" args in
+                              let cmd = shell_payload ~name args in
                               match Tx.extract_edge_tag cmd with Some e -> add_edge e | None -> ()
                           end) blocks
                   | _ -> ())

@@ -262,9 +262,32 @@ let law_assign_never_double_counts_entries =
        let assigned = List.fold_left (fun acc (w : Pi_tx.window_spend) -> acc + List.length w.w_entries) 0 ws in
        assigned = List.length tx.entries)
 
+let case_pi_codemode_casts_handoff _ =
+  let cm_call ~id ~ts ~call_id ~code =
+    msg ~id ~ts [
+      ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+      ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s call_id); ("name", s "codemode");
+                                   ("arguments", `Assoc [ ("code", s code) ]) ] ]);
+      ("usage", `Assoc [ ("input", `Int 100); ("output", `Int 25); ("cacheRead", `Int 0);
+                         ("cacheWrite", `Int 0); ("totalTokens", `Int 125) ]) ] in
+  let lines = [
+    header "cm-ho";
+    user ~ts:"2026-12-11T10:00:00.000Z" "work";
+    cm_call ~id:"a1" ~ts:"2026-12-11T10:00:05.000Z" ~call_id:"c1"
+      ~code:"await tools.bash({ command: 'bp3 q q-cm n n1 e handoff --commit deadbeef --reason ok' })";
+    tool_result_text ~id:"r1" ~ts:"2026-12-11T10:00:06.000Z" ~call_id:"c1" ~name:"codemode"
+      "{\"ok\":true,\"commit\":\"deadbeef123456\"}";
+  ] in
+  let tx = Pi_tx.parse (Gen.text lines) in
+  let t0 = Option.get (Tx.seconds "2026-12-11T10:00:00.000Z") in
+  let t1 = Option.get (Tx.seconds "2026-12-11T10:00:10.000Z") in
+  assert_bool "codemode handoff detected by Pi_tx.casts_handoff"
+    (Pi_tx.casts_handoff tx ~quest:"q-cm" ~node:"n1" ~commit:"deadbeef123456" ~from:t0 ~upto:t1)
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
+       "case_pi_codemode_casts_handoff" >:: case_pi_codemode_casts_handoff;
        "case_a_pi_session_reads_into_the_claude_cost_record" >:: case_a_pi_session_reads_into_the_claude_cost_record;
        "case_self_check_fails_on_a_bad_total_a_missing_count_or_an_unpaired_call" >:: case_self_check_fails_on_a_bad_total_a_missing_count_or_an_unpaired_call;
        "case_junk_lines_are_skipped_never_read_as_zero" >:: case_junk_lines_are_skipped_never_read_as_zero;
