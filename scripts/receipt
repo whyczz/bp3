@@ -43,8 +43,13 @@ case "$git_dir" in
 esac
 lock_dir="$git_dir/bp3-receipt.lock"
 gate_log=""
-if ! mkdir "$lock_dir" 2>/dev/null; then
-  echo "receipt: another ./scripts/receipt is already running in this desk ($lock_dir); run ./scripts/receipt alone" >&2
+lock_err=""
+if ! lock_err="$(mkdir "$lock_dir" 2>&1)"; then
+  if [ -d "$lock_dir" ]; then
+    echo "receipt: another ./scripts/receipt is already running in this desk ($lock_dir); run ./scripts/receipt alone" >&2
+  else
+    echo "receipt: cannot create lock dir ($lock_dir): ${lock_err:-permission denied} — check write permissions or retry outside sandbox" >&2
+  fi
   exit 2
 fi
 trap 'rm -f -- "${gate_log:-}"; rmdir -- "$lock_dir" 2>/dev/null || true' EXIT

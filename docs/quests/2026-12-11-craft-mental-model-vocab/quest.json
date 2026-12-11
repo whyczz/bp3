@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-11-craft-mental-model-vocab",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-11",
   "title": "Craft guidance: owner-familiar architectural mental-model vocabulary",
   "tldr": "Codify established architectural primitives (looper, tick(), controller, control plane, reactive streams, monads, canonical state machines) in global bp3 naming/planning skills and bp3's Repo Book craft chapter with zero OCaml bloat.",
@@ -26,16 +26,10 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) confirmed src/quest/context_spec.ml:111-113 already supports design-scoped craft rules, src/quest/pass.ml:209-215 and src/quest/brief.ml:274-282 already render chapters.craft dynamically, and src/skills/skills.ml:5-8 installs naming/quest/red-ink user-globally across host repos like predictor. All three passes converged on zero OCaml/schema changes, one canonical home in skills/naming/SKILL.md with +0-line inline pointers in quest/red-ink, one design-scoped minor rule in bp3/context.json#chapters.craft (preventing post-commit grader nitpicking loops), and zero AGENTS.md bloat.",
         "files_read": [
-          "context.json",
-          "backpack.json",
-          "src/quest/context_spec.ml",
-          "src/quest/pass.ml",
-          "src/quest/brief.ml",
-          "src/quest/chapter.ml",
-          "skills/naming/SKILL.md",
-          "skills/quest/SKILL.md",
-          "skills/red-ink/SKILL.md",
-          "test/unit/test_context_spec.ml",
+          "context.json", "backpack.json", "src/quest/context_spec.ml",
+          "src/quest/pass.ml", "src/quest/brief.ml", "src/quest/chapter.ml",
+          "skills/naming/SKILL.md", "skills/quest/SKILL.md",
+          "skills/red-ink/SKILL.md", "test/unit/test_context_spec.ml",
           "test/skills.sh"
         ],
         "sota_refs": [
@@ -130,12 +124,8 @@
         "    id: str                       # 'craft.familiar-mental-models'",
         "    scope: Literal['design']      # fires at /quest & /red-ink",
         "    severity: Literal['minor']    # non-blocking follow-up if cited by craft grader",
-        "    enforcement: Literal['design']",
-        "    when: str",
-        "    prefer: str",
-        "    avoid: str",
-        "    example: str",
-        "",
+        "    enforcement: Literal['design']", "    when: str",
+        "    prefer: str", "    avoid: str", "    example: str", "",
         "def choose_design_name(domain_shape: str, repo_terms: list[str]) -> str:",
         "    if matches_repo_term(domain_shape, repo_terms):",
         "        return existing_repo_term(domain_shape, repo_terms)   # context.json#chapters.terms wins",
@@ -334,9 +324,7 @@
         "output": "context.json (chapters.craft.rules[] adds craft.familiar-mental-models; handed off with --allow-protected), test/unit/test_context_spec.ml (relax hardcoded = 7 to >= 8 and assert craft.familiar-mental-models scope/enforcement/severity).",
         "chapters": {
           "contract": {
-            "inputs": [
-              "context.json#chapters.craft.rules[]"
-            ],
+            "inputs": [ "context.json#chapters.craft.rules[]" ],
             "outputs": [
               "context.json#chapters.craft.rules[] contains craft.familiar-mental-models (scope: design, severity: minor, enforcement: design)",
               "bp3 config lists craft.familiar-mental-models in context.craft_rule_ids[]"
@@ -386,8 +374,7 @@
         "chapters": {
           "contract": {
             "inputs": [
-              "skills/naming/SKILL.md",
-              "skills/quest/SKILL.md",
+              "skills/naming/SKILL.md", "skills/quest/SKILL.md",
               "skills/red-ink/SKILL.md"
             ],
             "outputs": [

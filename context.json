@@ -1635,6 +1635,16 @@
           "avoid": "Mutable caches duplicating event logs, redundant flags, speculative abstractions, or prose ceremony that fails the deletion test",
           "severity": "major",
           "enforcement": "design"
+        },
+        {
+          "id": "craft.familiar-mental-models",
+          "scope": "design",
+          "when": "Modeling periodic loops, supervising systems, stateful lifecycles, or typed effect pipelines",
+          "prefer": "Established, owner-familiar architectural primitives (looper, tick(), controller, control plane, reactive streams, monads, canonical state machines such as Alert Pending->Firing->Resolved) when the domain genuinely matches",
+          "avoid": "Coining ad-hoc synonyms (run_poll, dedup_step, ActiveBreach) when an established primitive fits, or cargo-culting heavy patterns onto simple stateless helpers",
+          "severity": "minor",
+          "enforcement": "design",
+          "example": "controller looper calling tick() transitioning Alert: Pending -> Firing -> Resolved"
         }
       ]
     }

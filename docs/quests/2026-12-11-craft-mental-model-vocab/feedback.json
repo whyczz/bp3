@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-craft-mental-model-vocab",
+  "date": "2026-12-11",
+  "tickets": [41],
+  "human_feedback": "Unattended /induct-yolo run for Ticket #41 after full Entry (codebase-spirit, external-sota, simplifier) + Cold Exit (red-chair, simplifier) Pass Sandwich and 1-click owner approval ('yeo' / 'yep, then induct yolo'). Zero mid-induct human turns; both micro nodes (context.1 and skills.1) shipped on c1-a1 with 0 findings and 0 follow-ups. Metrics scrape caught a 1-off coordinator typo in context.1's prompt_stub digest (brief_edited=1; grader still read untouched brief_path from disk), while skills.1 was brief_verbatim=1.",
+  "warden_summary": {
+    "sessions_scanned": 3,
+    "human_turns_count": 2,
+    "counts": {
+      "by_layer": { "git": 3, "session": 0 },
+      "by_rule": { "grade_inversion": 2, "multi_active_quest": 1 },
+      "total": 3
+    },
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule": "multi_active_quest",
+        "layer": "git",
+        "severity": "major",
+        "classification": "FP (external concurrent session)",
+        "evidence_ref": "repo:docs/quests",
+        "notes": "Two unrelated active quests (2026-12-11-pi-author-metrics-and-hooks, 2026-12-11-pi-ext-fsm-statusline-ask) belong to a concurrent pi-native map session running outside this conversation."
+      },
+      {
+        "rule": "grade_inversion",
+        "layer": "git",
+        "severity": "major",
+        "classification": "TP",
+        "evidence_ref": "metrics:node-context-1-familiar-mental-models-rule",
+        "notes": "grade active 261s vs author active 134s (1.95x). Grader aed7b40f (step 8-9) tripped scripts/receipt:46-49 swallowing sandbox EPERM as a phantom concurrent lock error, spending extra turns reading scripts/receipt before retrying unsandboxed alongside the 54.5s 32-suite gate."
+      },
+      {
+        "rule": "grade_inversion",
+        "layer": "git",
+        "severity": "major",
+        "classification": "TP",
+        "evidence_ref": "metrics:node-skills-1-mental-model-vocab-guidance",
+        "notes": "grade active 252s vs author active 132s (1.91x). Grader 22b22624 (step 7-14) tripped the exact same scripts/receipt:46-49 phantom lock error on sandbox EPERM before retrying unsandboxed alongside the 44.0s 32-suite gate."
+      }
+    ],
+    "sandbox_dogfood": "Sandboxed metrics scrape and warden emitted 3 W_TRANSCRIPT_UNREADABLE (EPERM) warnings; unsandboxed scrape wrote 44 samples (22/22, 1 brief_verbatim, 1 brief_edited from a coordinator stub digest typo, 0 warnings) and unsandboxed warden scanned 3 sessions with 0 session findings."
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "framing_turns": 2,
+    "notes": "bp3 warden human-log recorded 2 init-phase approval turns ('yeo', 'yep, then induct yolo') and 0 mid-induct steering turns."
+  },
+  "proposals": [
+    {
+      "id": "prop-1-receipt-lock-eperm-distinction",
+      "rank": 1,
+      "size": "small-fix",
+      "evidence_ref": "metrics:node-context-1-familiar-mental-models-rule; metrics:node-skills-1-mental-model-vocab-guidance; tx:aed7b40f#step-8; tx:22b22624#step-7",
+      "summary": "In scripts/receipt:46-49, distinguish true lock contention ([ -d \"$lock_dir\" ]) from mkdir EPERM/write failure (capture mkdir stderr and report permission/sandbox failure instead of 'another ./scripts/receipt is already running'), with a regression test in test/receipt.sh (chmod 0555 git-dir lock test).",
+      "target_files": ["scripts/receipt", "test/receipt.sh"],
+      "pruning_check": "No governance or prose additions; replaces a misleading 2-line error branch in scripts/receipt with an accurate diagnostic plus 1 deterministic shell test.",
+      "disposition": "applied 7c852721"
+    }
+  ]
+}

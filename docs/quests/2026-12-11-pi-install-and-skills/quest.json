@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-pi-install-and-skills",
+  "status": "proposed",
+  "date": "2026-12-11",
+  "title": "Pi Delivery, Skills & E2E Dogfood: Unified Package Manifest, Skills Installer & Native Pi Skills",
+  "tldr": "Wire all 3 entrypoints in extensions/bp3/package.json, deliver extensions/bp3/ via bp3 skills install --harness=pi, update skills/* to speak bp3_subagent and ask_question, and prove end-to-end loading in test/pi-e2e.sh.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Waves 1 and 2 built the OCaml Pi parity modules and the three standalone Pi extension entrypoints (index.ts, subagent.ts, goal.ts), but extensions/bp3/package.json still lists only ./index.ts, bp3 skills install --harness=pi delivers only skills (not extensions/bp3/), and bp3 skills still omit native bp3_subagent and ask_question guidance.",
+      "goal": "Complete Wave 3 of map pi-native: expose all 3 extension entrypoints in extensions/bp3/package.json, extend bp3 skills install --harness=pi to install extensions/bp3/ into ~/.pi/agent/extensions/bp3/, update core bp3 skills to target bp3_subagent and ask_question natively on Pi, and verify the full installed package with test/pi-e2e.sh.",
+      "demo": [
+        "$ BP3_GLOBAL_HOME=/tmp/pi-home ./bin/bp3 skills install --harness=pi --global -> installs core skills to /tmp/pi-home/.pi/agent/skills/ and all 9 files of extensions/bp3/ to /tmp/pi-home/.pi/agent/extensions/bp3/",
+        "$ pi -p --no-extensions --no-session --thinking low --tools read -e /tmp/pi-home/.pi/agent/extensions/bp3 \"reply ok\" -> loads all 3 extension entrypoints (index.ts, subagent.ts, goal.ts) cleanly with zero errors",
+        "$ make check-full -> passes all suites including test/skills.sh, test/pi-ext.sh, and test/pi-e2e.sh"
+      ],
+      "success_picture": [
+        "extensions/bp3/package.json declares pi.extensions: ['./index.ts', './subagent.ts', './goal.ts'] with zero runtime npm dependencies.",
+        "bp3 skills install --harness=pi (both global and repo-scoped) copies extensions/bp3/{package.json,index.ts,fsm.ts,statusline.ts,ask.ts,hooks.ts,subagent.ts,tiers.ts,goal.ts} into $BP3_GLOBAL_HOME/.pi/agent/extensions/bp3/ without clobbering unrelated Pi settings.",
+        "skills/{induct-quest,quest,map,red-ink}/SKILL.md document native Pi bp3_subagent (run/start/wait + brief_digest + tier/thinking) and ask_question usage, passing ./scripts/check-skills.",
+        "test/pi-e2e.sh (registered in test/suites.tsv) proves install -> package manifest -> live pi -e load of the installed extension directory -> make check-full green."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "from_map": "pi-native",
+        "reason": "Inherits preflight research from docs/maps/pi-native/map.json#chapters.shape.preflight_research (audited src/skills/skills.ml, src/skills/skills_io.ml, test/skills.sh, and Pi packages.md)."
+      }
+    },
+    "scope": {
+      "in": [
+        "Update extensions/bp3/package.json pi.extensions to ['./index.ts', './subagent.ts', './goal.ts'] (and update manifest test in extensions/bp3/test/fsm.test.ts).",
+        "Extend src/skills/skills.ml (pi_extension_target, pi_extension_files) and src/skills/skills_io.ml (install_pi_extension during run_install when pi harness enabled) + unit/shell assertions in test/skills.sh.",
+        "Update skills/{induct-quest,quest,map,red-ink}/SKILL.md to reference native Pi bp3_subagent and ask_question alongside Claude/AGY tools.",
+        "Add test/pi-e2e.sh registered in test/suites.tsv verifying global install of extensions/bp3/ and live headless pi -e package loading."
+      ],
+      "out": [
+        "Modifying ~/.pi/agent/settings.json automatically (Pi auto-discovers ~/.pi/agent/extensions/bp3/ without touching settings.json).",
+        "v2 Pi superpowers (auto-compact at node_fin, Live Mini-Warden, revivable cycle-2 graders, /tree rewind) — frozen in docs/icebox/2026-12-11-pi-superpowers.json."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 skills install [--global] [--harness=pi|all] with extensions/bp3/ present under bp3 repo root",
+        "Pi CLI loading installed directory: pi -p --no-extensions --no-session -e <home>/.pi/agent/extensions/bp3"
+      ],
+      "outputs": [
+        "All 9 runtime files of extensions/bp3/ installed under $BP3_GLOBAL_HOME/.pi/agent/extensions/bp3/",
+        "extensions/bp3/package.json declares pi.extensions: ['./index.ts', './subagent.ts', './goal.ts']",
+        "Updated skills pass ./scripts/check-skills and test/pi-e2e.sh passes under make check-full"
+      ],
+      "error_codes": [
+        "Preserves all existing bp3 skills exit codes (0 ok, 1 install error, 2 usage)."
+      ]
+    },
+    "design": {
+      "summary": "Keep Pi extension delivery inside the existing bp3 skills install lifecycle (Skills.pi_extension_files + Skills_io.install_pi_extension) writing to ~/.pi/agent/extensions/bp3/ (Pi's auto-discovered global extension directory), expose all 3 entrypoints in package.json, update core skills, and prove the full install+load loop in test/pi-e2e.sh.",
+      "data_models": [
+        "Skills.pi_extension_target : string = '.pi/agent/extensions/bp3'",
+        "Skills.pi_extension_files : string list = ['package.json'; 'index.ts'; 'fsm.ts'; 'statusline.ts'; 'ask.ts'; 'hooks.ts'; 'subagent.ts'; 'tiers.ts'; 'goal.ts']"
+      ],
+      "state_machine": [
+        "bp3 skills install --harness=pi -> install CORE_SKILLS -> install extensions/bp3/* into $BP3_GLOBAL_HOME/.pi/agent/extensions/bp3/ (when extensions/bp3/package.json exists in bp3 root) -> non-clobbering hooks -> self-mode DEV_SKILLS"
+      ],
+      "functions": [
+        "Skills_io.install_pi_extension ~paths ~ghome : unit",
+        "test/pi-e2e.sh: isolated BP3_GLOBAL_HOME install + file check + live pi -p -e load verification"
+      ],
+      "layout": [
+        "extensions/bp3/package.json",
+        "extensions/bp3/test/fsm.test.ts",
+        "src/skills/skills.ml",
+        "src/skills/skills_io.ml",
+        "skills/{induct-quest,quest,map,red-ink}/SKILL.md",
+        "test/skills.sh",
+        "test/pi-e2e.sh",
+        "test/suites.tsv"
+      ],
+      "names": [
+        "Target directory: ~/.pi/agent/extensions/bp3/",
+        "E2E suite: test/pi-e2e.sh (row pi-e2e in test/suites.tsv)"
+      ],
+      "concepts": [
+        "Unified Pi package delivery (bp3 skills install --harness=pi delivers both skills and auto-discovered extensions/bp3/ in one command)"
+      ],
+      "diagrams": [
+        {
+          "title": "Wave 3 Pi Delivery & E2E Flow",
+          "format": "ascii",
+          "lines": [
+            "bp3 skills install --harness=pi",
+            "   ├── ~/.pi/agent/skills/<core>/SKILL.md   (updated with bp3_subagent + ask_question)",
+            "   └── ~/.pi/agent/extensions/bp3/          (package.json -> index.ts, subagent.ts, goal.ts)",
+            "          |",
+            "          v",
+            "       pi auto-discovers on startup / /reload (verified by test/pi-e2e.sh)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a separate bp3 pi-ext install subcommand",
+          "why_rejected": "Cut by Entry Pass simplifier.collapse: fold Pi extension delivery directly into bp3 skills install --harness=pi."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Running bp3 skills install --harness=claude (without pi)",
+          "mitigation": "install_pi_extension runs strictly when List.mem 'pi' harnesses."
+        },
+        {
+          "scenario": "test/pi-e2e.sh runs in an isolated HOME without real Pi auth",
+          "mitigation": "test/pi-e2e.sh verifies extension package loading via `pi --no-extensions -e <installed_dir> --help` or isolated check without requiring external API calls, while unit tests verify all extension handlers."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Copy runtime TS files to ~/.pi/agent/extensions/bp3/ without touching ~/.pi/agent/settings.json",
+        "before": "Unclear whether installer should edit ~/.pi/agent/settings.json or symlink/copy.",
+        "after": "Copy the 9 runtime files into $BP3_GLOBAL_HOME/.pi/agent/extensions/bp3/ so Pi auto-discovers the package cleanly on startup and /reload without mutating user settings.json.",
+        "owner_words": "Fold Pi delivery into bp3 skills install --harness=pi.",
+        "date": "2026-12-11"
+      }
+    ],
+    "red_chair": {
+      "findings": [],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (OCaml + bash + path-scoped node/.ts under extensions/bp3/)",
+        "docs/maps/pi-native/map.json (Wave 3 slot 3.1)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-pi-ext-install",
+        "node": "install.1",
+        "title": "pi-ext-install",
+        "tldr": "Wire all 3 entrypoints in extensions/bp3/package.json and deliver extensions/bp3/ via bp3 skills install --harness=pi.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Update extensions/bp3/package.json pi.extensions to ['./index.ts', './subagent.ts', './goal.ts'] (updating fsm.test.ts manifest assertion), add pi_extension_target and pi_extension_files to src/skills/skills.ml, copy those files into $BP3_GLOBAL_HOME/.pi/agent/extensions/bp3/ during Skills_io.run_install when the pi harness is selected, and add install assertions in test/skills.sh.",
+        "output": "extensions/bp3/package.json, extensions/bp3/test/fsm.test.ts, src/skills/skills.ml, src/skills/skills_io.ml, test/skills.sh",
+        "acceptance": {
+          "objective": "bp3 skills install --harness=pi installs all 9 runtime files of extensions/bp3/ into $BP3_GLOBAL_HOME/.pi/agent/extensions/bp3/ and skips when --harness=claude.",
+          "prove_by": [
+            "bash test/skills.sh",
+            "bash test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "test/skills.sh passes asserting all 9 files exist under $BP3_GLOBAL_HOME/.pi/agent/extensions/bp3/ on --harness=pi, are absent on --harness=claude, and package.json lists all 3 entrypoints."
+        }
+      },
+      {
+        "id": "node-pi-skills-and-e2e",
+        "node": "skills.1",
+        "title": "pi-skills-and-e2e",
+        "tldr": "Update core skills for native Pi bp3_subagent/ask_question and add test/pi-e2e.sh proving installed package integrity.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-pi-ext-install"
+        ],
+        "intent": "Update skills/{induct-quest,quest,map,red-ink}/SKILL.md to document native Pi bp3_subagent (action: run|start|wait, brief_digest, tier/thinking) and ask_question alongside Claude/AGY tools, and add test/pi-e2e.sh (registered in test/suites.tsv) verifying isolated bp3 skills install --harness=pi --global delivers a self-contained Pi package whose 3 entrypoints load cleanly under Node/Pi.",
+        "output": "skills/induct-quest/SKILL.md, skills/quest/SKILL.md, skills/map/SKILL.md, skills/red-ink/SKILL.md, test/pi-e2e.sh, test/suites.tsv",
+        "acceptance": {
+          "objective": "Core skills document Pi native bp3_subagent and ask_question cleanly, ./scripts/check-skills passes, and test/pi-e2e.sh passes under make check-full.",
+          "prove_by": [
+            "bash test/pi-e2e.sh",
+            "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills",
+            "make check-full"
+          ],
+          "done_when": "test/pi-e2e.sh (registered in test/suites.tsv) installs extensions/bp3/ into an isolated BP3_GLOBAL_HOME, verifies all 3 entrypoints + package.json import cleanly from the installed location, and passes under make check-full."
+        }
+      }
+    ]
+  }
+}
