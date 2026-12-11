@@ -225,6 +225,7 @@ let validate_quest_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
       let ctx = {
         Chapter.rc_today = Config.today_ymd ();
         rc_lifecycle = lifecycle;
+        rc_domain = Option.bind repo_cfg_opt (fun (c : Backpack.t) -> c.domain);
         rc_context = context_opt;
         rc_quest = spec;
         rc_map_owns = [];

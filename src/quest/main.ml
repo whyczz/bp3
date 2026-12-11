@@ -634,9 +634,15 @@ let do_update quest node edge fl id =
                               match git_show full Layout.repo_context_file with
                               | Some craw -> Result.to_option (Context_spec.parse_string craw)
                               | None -> None in
+                            let domain_opt =
+                              match git_show full Layout.manifest_file with
+                              | Some braw ->
+                                  (match Backpack.parse braw with Ok cfg -> cfg.Backpack.domain | Error _ -> None)
+                              | None -> None in
                             let ctx = {
                               Chapter.rc_today = Config.today_ymd ();
                               rc_lifecycle = None;
+                              rc_domain = domain_opt;
                               rc_context = ctx_opt;
                               rc_quest = spec;
                               rc_map_owns = [];
@@ -1586,6 +1592,7 @@ let do_q_check argv =
         let ctx = {
           Chapter.rc_today = Config.today_ymd ();
           rc_lifecycle = lifecycle;
+          rc_domain = Option.bind repo_cfg_opt (fun (c : Backpack.t) -> c.domain);
           rc_context = context_opt;
           rc_quest = spec;
           rc_map_owns = [];

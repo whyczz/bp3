@@ -16,6 +16,8 @@ let base_inp : Pass.render_input = {
   intent = Some "Add SQLite cache";
   lifecycle = Some (Backpack.Alpha, Quest_spec.Repo_src);
   lifecycle_note = Some "Wright Brothers";
+  domain = None;
+  uses_tools = [];
   context = None;
   target_path = Some "docs/quests/2026-12-06-demo/quest.json";
   target_raw = None;
@@ -56,7 +58,21 @@ let case_optional_lifecycle_omitted_when_none _ =
   let inp = { base_inp with lifecycle = None; lifecycle_note = None } in
   let spec = List.hd Backpack.default_planning_passes.pp_entry in
   let body = Pass.render_brief spec inp in
-  assert_bool "omits Lifecycle when None" (not (has body "Lifecycle:"))
+  assert_bool "omits Lifecycle when None" (not (has body "Lifecycle:"));
+  assert_bool "omits Domain when None" (not (has body "Domain:"));
+  assert_bool "omits Uses tools when empty" (not (has body "Uses tools:"))
+
+let case_domain_and_uses_tools_posture _ =
+  let inp =
+    { base_inp with
+      domain = Some Backpack.Llm_tool;
+      uses_tools = [ "dewey"; "margin" ] } in
+  let spec = List.hd Backpack.default_planning_passes.pp_entry in
+  let body = Pass.render_brief spec inp in
+  assert_bool "includes Domain: llm-tool posture"
+    (has body "Domain: llm-tool — Dewey 4-class HTTP JSON stdout envelope");
+  assert_bool "includes Uses tools line"
+    (has body "Uses tools: dewey, margin")
 
 let case_multi_custom_prompts_lookup _ =
   let pp : Backpack.planning_passes = {
@@ -216,6 +232,7 @@ let () =
     ("pass" >::: [
        "case_builtin_entry_and_exit_lenses" >:: case_builtin_entry_and_exit_lenses;
        "case_optional_lifecycle_omitted_when_none" >:: case_optional_lifecycle_omitted_when_none;
+       "case_domain_and_uses_tools_posture" >:: case_domain_and_uses_tools_posture;
        "case_multi_custom_prompts_lookup" >:: case_multi_custom_prompts_lookup;
        "case_red_ink_skip_and_force_override" >:: case_red_ink_skip_and_force_override;
        "case_prompt_stub_and_list_rendering" >:: case_prompt_stub_and_list_rendering;

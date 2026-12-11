@@ -114,10 +114,12 @@ let mk_quest ?(status = Some "proposed") ?(title = "Demo") ?(tldr = "Summary") ?
   }
 
 let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spec.Repo_src))
+    ?(domain = None)
     ?(context = Some sample_gctx) ?(file_exists = None) ?(map_has_preflight = None) quest =
   {
     Chapter.rc_today = today;
     rc_lifecycle = lifecycle;
+    rc_domain = domain;
     rc_context = context;
     rc_quest = quest;
     rc_map_owns = [];
@@ -225,11 +227,12 @@ let law_check_quest_equals_concat_of_check_chapter =
   let open QCheck2.Gen in
   let lc_gen = option (pair (oneof_list [ Backpack.Alpha; Backpack.Beta; Backpack.Prod ]) (return Quest_spec.Repo_src)) in
   let lane_gen = oneof_list [ "micro"; "standard"; "high-blast-radius" ] in
+  let dom_gen = option (return Backpack.Llm_tool) in
   QCheck2.Test.make ~count:150 ~name:"law_check_quest_equals_concat_of_check_chapter"
-    (pair lc_gen lane_gen)
-    (fun (lc, lane) ->
+    (triple lc_gen lane_gen dom_gen)
+    (fun (lc, lane, domain) ->
       let q = mk_quest [ mk_node ~lane () ] in
-      let ctx = mk_ctx ~lifecycle:lc q in
+      let ctx = mk_ctx ~lifecycle:lc ~domain q in
       let all = Chapter.check_quest ctx in
       let parts = List.concat_map (fun cid -> Chapter.check_chapter ~chapter_id:cid ctx) Chapter.all_chapter_ids in
       all = parts)
@@ -480,9 +483,57 @@ let case_ticket_50_node_blast_wide_advisory _ =
     (not (List.mem "chapter.node_fanout_large" (rule_ids fs11m)));
   assert_bool "11 multi-sub paths stays non-blocking" (not (Chapter.has_blocking fs11m))
 
+let case_llm_tool_domain_alpha_contract_gates _ =
+  let q_std = mk_quest [ mk_node ~lane:"standard" () ] in
+  (* 1. Forward-only non-micro llm-tool alpha quest missing contract flags BOTH Major findings *)
+  let fs_miss =
+    Chapter.check_chapter ~chapter_id:Chapter.Contract
+      (mk_ctx ~lifecycle:(Some (Backpack.Alpha, Quest_spec.Repo_src))
+         ~domain:(Some Backpack.Llm_tool) q_std) in
+  let ids_miss = rule_ids fs_miss in
+  assert_bool "flags chapter.missing_contract" (List.mem "chapter.missing_contract" ids_miss);
+  assert_bool "flags domain.llm_tool.missing_error_codes"
+    (List.mem "domain.llm_tool.missing_error_codes" ids_miss);
+  assert_bool "both findings are blocking Major"
+    (List.for_all (fun (f : Chapter.finding) -> f.f_severity = Chapter.Major) fs_miss);
+  (* 2. Quest-level contract with inputs/outputs but empty error_codes flags only missing_error_codes *)
+  let ch_no_err = Some {
+    Quest_spec.ch_nodes = []; ch_shape = None; ch_scope = None;
+    ch_contract = Some { ct_inputs = [ "cli arg" ]; ct_outputs = [ "json" ]; ct_error_codes = [] };
+    ch_design = None; ch_decisions = []; ch_red_chair = None;
+  } in
+  let ids_no_err =
+    rule_ids
+      (Chapter.check_chapter ~chapter_id:Chapter.Contract
+         (mk_ctx ~domain:(Some Backpack.Llm_tool) (mk_quest ~chapters:ch_no_err [ mk_node ~lane:"standard" () ]))) in
+  assert_equal [ "domain.llm_tool.missing_error_codes" ] ids_no_err;
+  (* 3. Node-level node.chapters[].contract satisfies both inputs/outputs and error_codes *)
+  let nc : Quest_spec.node_chapters = {
+    nc_contract = Some { ct_inputs = [ "dw health" ]; ct_outputs = [ "200 json" ]; ct_error_codes = [ "E_USAGE" ] };
+    nc_design = None;
+    nc_decisions = [];
+  } in
+  let q_node_ct = mk_quest [ mk_node ~lane:"standard" ~chapters:(Some nc) () ] in
+  assert_equal []
+    (Chapter.check_chapter ~chapter_id:Chapter.Contract
+       (mk_ctx ~domain:(Some Backpack.Llm_tool) q_node_ct));
+  (* 4. Micro, landed, and non-llm-tool alpha quests stay unaffected *)
+  let q_micro = mk_quest [ mk_node ~lane:"micro" () ] in
+  assert_equal []
+    (Chapter.check_chapter ~chapter_id:Chapter.Contract
+       (mk_ctx ~domain:(Some Backpack.Llm_tool) q_micro));
+  let q_landed = mk_quest ~status:(Some "landed") [ mk_node ~lane:"standard" () ] in
+  assert_equal []
+    (Chapter.check_chapter ~chapter_id:Chapter.Contract
+       (mk_ctx ~domain:(Some Backpack.Llm_tool) q_landed));
+  assert_equal []
+    (Chapter.check_chapter ~chapter_id:Chapter.Contract
+       (mk_ctx ~domain:None q_std))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_llm_tool_domain_alpha_contract_gates" >:: case_llm_tool_domain_alpha_contract_gates;
        "case_ticket_50_node_blast_wide_advisory" >:: case_ticket_50_node_blast_wide_advisory;
        "case_avoided_alias_ignores_inline_code_and_slash_commands" >:: case_avoided_alias_ignores_inline_code_and_slash_commands;
        "case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet" >:: case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet;

@@ -57,6 +57,7 @@ type finding = {
 type repo_ctx = {
   rc_today : string;
   rc_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
+  rc_domain : Backpack.domain option;
   rc_context : Context_spec.t option;
   rc_quest : Quest_spec.t;
   rc_map_owns : string list;
@@ -370,21 +371,52 @@ let check_scope (ctx : repo_ctx) =
     | None -> [] in
   missing_out @ check_avoided_aliases ~chapter:Scope ctx texts
 
+let all_contracts (q : Quest_spec.t) : Quest_spec.contract_chapter list =
+  Option.to_list q.chapters.ch_contract
+  @ List.filter_map
+      (fun (n : Quest_spec.node_spec) ->
+        Option.bind n.chapters (fun nc -> nc.Quest_spec.nc_contract))
+      (Quest_spec.nodes q)
+
+let is_llm_tool_contract_gated (ctx : repo_ctx) =
+  ctx.rc_domain = Some Backpack.Llm_tool
+  && is_forward_only_quest ctx.rc_quest
+  && not (is_micro_quest ctx.rc_quest)
+
 let check_contract (ctx : repo_ctx) =
   let q = ctx.rc_quest in
+  let contracts = all_contracts q in
+  let has_io =
+    List.exists
+      (fun (ct : Quest_spec.contract_chapter) ->
+        ct.ct_inputs <> [] || ct.ct_outputs <> [])
+      contracts in
+  let has_err_codes =
+    List.exists
+      (fun (ct : Quest_spec.contract_chapter) -> ct.ct_error_codes <> [])
+      contracts in
   let missing_ct =
     if is_high_risk ctx then
-      match q.chapters.ch_contract with
-      | Some ct when ct.ct_inputs <> [] || ct.ct_outputs <> [] -> []
-      | _ ->
-          [ mk Contract "chapter.missing_contract" Major
-              "Prod / high-blast-radius quests must declare chapters.contract (inputs/outputs)." ]
+      if has_io then []
+      else
+        [ mk Contract "chapter.missing_contract" Major
+            "Prod / high-blast-radius quests must declare chapters.contract (inputs/outputs)." ]
+    else if is_llm_tool_contract_gated ctx then
+      if has_io then []
+      else
+        [ mk Contract "chapter.missing_contract" Major
+            "Forward-only non-micro domain=\"llm-tool\" quests must declare chapters.contract (or node.chapters[].contract) inputs/outputs even in alpha." ]
+    else [] in
+  let missing_err =
+    if is_llm_tool_contract_gated ctx && not has_err_codes then
+      [ mk Contract "domain.llm_tool.missing_error_codes" Major
+          "Forward-only non-micro domain=\"llm-tool\" quests must declare error_codes (HTTP status / E_* codes) in chapters.contract or node.chapters[].contract." ]
     else [] in
   let texts =
     match q.chapters.ch_contract with
     | Some ct -> ct.ct_inputs @ ct.ct_outputs @ ct.ct_error_codes
     | None -> [] in
-  missing_ct @ check_avoided_aliases ~chapter:Contract ctx texts
+  missing_ct @ missing_err @ check_avoided_aliases ~chapter:Contract ctx texts
 
 let design_chapter_texts (ds : Quest_spec.design_chapter) =
   Option.to_list ds.ds_summary
