@@ -451,9 +451,39 @@ let case_avoided_alias_ignores_inline_code_and_slash_commands _ =
   assert_bool "plain prose avoided alias still triggers avoided_term_alias"
     (List.mem "chapter.avoided_term_alias" (rule_ids (Chapter.check_chapter ~chapter_id:Chapter.Shape (mk_ctx q_bad))))
 
+let case_ticket_50_node_blast_wide_advisory _ =
+  (* Exactly 10 distinct paths in one subsystem -> no node_blast_wide, no fanout_large *)
+  let ten_out =
+    "src/a1.ml, src/a2.ml, src/a3.ml, src/a4.ml, src/a5.ml, src/a6.ml, src/a7.ml, src/a8.ml, src/a9.ml, src/a10.ml, src/a1.ml" in
+  let q10 = mk_quest [ mk_node ~id:"node-ten" ~output:ten_out () ] in
+  let fs10 = Chapter.check_quest (mk_ctx q10) in
+  assert_bool "10 distinct paths (with duplicate) stays quiet on node_blast_wide"
+    (not (List.mem "chapter.node_blast_wide" (rule_ids fs10)));
+  (* 11 distinct paths in one subsystem -> Minor non-blocking chapter.node_blast_wide *)
+  let eleven_single_sub = ten_out ^ ", src/a11.ml" in
+  let q11 = mk_quest [ mk_node ~id:"node-eleven-single" ~output:eleven_single_sub () ] in
+  let fs11 = Chapter.check_quest (mk_ctx q11) in
+  assert_bool "11 distinct paths in 1 subsystem emits chapter.node_blast_wide Minor"
+    (List.exists (fun (f : Chapter.finding) ->
+       f.f_rule_id = "chapter.node_blast_wide"
+       && f.f_severity = Chapter.Minor
+       && f.f_evidence = Some "node-eleven-single") fs11);
+  assert_bool "node_blast_wide is non-blocking" (not (Chapter.has_blocking fs11));
+  (* 11 distinct paths across >=2 subsystems -> emits ONLY chapter.node_blast_wide (no duplicate fanout_large) *)
+  let eleven_multi =
+    "src/a1.ml, src/a2.ml, src/a3.ml, src/a4.ml, src/a5.ml, src/a6.ml, test/t1.sh, test/t2.sh, test/t3.sh, test/t4.sh, test/t5.sh" in
+  let q11m = mk_quest [ mk_node ~id:"node-eleven-multi" ~output:eleven_multi () ] in
+  let fs11m = Chapter.check_quest (mk_ctx q11m) in
+  assert_bool "11 multi-sub paths emits chapter.node_blast_wide"
+    (List.mem "chapter.node_blast_wide" (rule_ids fs11m));
+  assert_bool "11 multi-sub paths does NOT duplicate chapter.node_fanout_large"
+    (not (List.mem "chapter.node_fanout_large" (rule_ids fs11m)));
+  assert_bool "11 multi-sub paths stays non-blocking" (not (Chapter.has_blocking fs11m))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_ticket_50_node_blast_wide_advisory" >:: case_ticket_50_node_blast_wide_advisory;
        "case_avoided_alias_ignores_inline_code_and_slash_commands" >:: case_avoided_alias_ignores_inline_code_and_slash_commands;
        "case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet" >:: case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet;
        "case_standard_and_prod_lifecycle_chapter_requirements" >:: case_standard_and_prod_lifecycle_chapter_requirements;

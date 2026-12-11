@@ -619,17 +619,21 @@ let check_nodes (ctx : repo_ctx) =
   let fanout_fs =
     List.filter_map
       (fun (n : Quest_spec.node_spec) ->
-        if n.kind <> Store.Code then None
-        else
-          let paths = tokenize_paths n.output in
-          if is_high_fanout_output paths then
-            let (n_paths, n_subs) = fanout_metrics paths in
-            Some
-              (mk ~evidence:n.id Nodes "chapter.node_fanout_large" Minor
-                 (Printf.sprintf
-                    "Code node %s spans %d output path patterns across %d top-level subsystems; consider splitting into smaller nodes to avoid context_bloat and grade cycle_outlier."
-                    n.id n_paths n_subs))
-          else None)
+        let paths = tokenize_paths n.output in
+        let (n_paths, n_subs) = fanout_metrics paths in
+        if n_paths > 10 then
+          Some
+            (mk ~evidence:n.id Nodes "chapter.node_blast_wide" Minor
+               (Printf.sprintf
+                  "Node %s spans %d distinct output paths (> 10); split into smaller nodes during /quest to avoid context_bloat."
+                  n.id n_paths))
+        else if n.kind = Store.Code && is_high_fanout_output paths then
+          Some
+            (mk ~evidence:n.id Nodes "chapter.node_fanout_large" Minor
+               (Printf.sprintf
+                  "Code node %s spans %d output path patterns across %d top-level subsystems; consider splitting into smaller nodes to avoid context_bloat and grade cycle_outlier."
+                  n.id n_paths n_subs))
+        else None)
       ns in
   let alias_fs =
     check_avoided_aliases ~chapter:Nodes ctx
