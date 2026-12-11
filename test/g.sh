@@ -1225,6 +1225,46 @@ echo "$out_can" | jq -e '.ok == true and .quest == "cancel-demo" and .state == "
 if out_can2=$(q d cancel-demo --reason "again" 2>&1); then fail "double quest delete accepted"; fi
 echo "$out_can2" | jq -e '.ok == false and .error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "double quest delete code: $out_can2"
 
+# --- short approve alias: bp3 q <quest> approve <node> --reason <why> (Ticket #44) ---
+q c approve-demo >/dev/null
+q approve-demo c ag-code >/dev/null
+q approve-demo c ag-gate --kind human-gate >/dev/null
+q approve-demo c ag-yolo --kind human-gate >/dev/null
+q approve-demo c ag-actor --kind human-actor >/dev/null
+q approve-demo c ag-dep --kind human-gate --depends-on ag-code >/dev/null
+# Bare approve refuses E_HUMAN_REQUIRED
+if out=$(q approve-demo approve ag-gate --reason "no decider" 2>&1); then fail "bare short approve accepted"; fi
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "bare short approve code: $out"
+# BP3_DECIDER=human approves human-gate
+out=$(BP3_DECIDER=human q approve-demo approve ag-gate --reason "owner LGTM")
+echo "$out" | jq -e '.ok == true and .kind == "human-gate" and .state == "landed" and .fin == "node_fin" and .decider == "human" and .commit == null' >/dev/null || fail "short approve human-gate: $out"
+# BP3_DECIDER=human-approved-llm-yolo approves human-gate and surfaces in yolo_approvals
+out=$(BP3_DECIDER=human-approved-llm-yolo q approve-demo approve ag-yolo --reason "yolo reversible")
+echo "$out" | jq -e '.ok == true and .kind == "human-gate" and .state == "landed" and .decider == "human-approved-llm-yolo"' >/dev/null || fail "short approve yolo: $out"
+out=$(q r approve-demo)
+echo "$out" | jq -e '.yolo_approvals == [{"node":"ag-yolo","decider":"human-approved-llm-yolo","reason":"yolo reversible"}]' >/dev/null || fail "short approve yolo_approvals: $out"
+# human-actor strictly refuses yolo and bare, accepts human
+if out=$(BP3_DECIDER=human-approved-llm-yolo q approve-demo approve ag-actor --reason "yolo try" 2>&1); then fail "short approve yolo on human-actor accepted"; fi
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED" and .error.facts.kind == "human-actor"' >/dev/null || fail "short approve yolo human-actor code: $out"
+out=$(BP3_DECIDER=human q approve-demo approve ag-actor --reason "owner ran AV")
+echo "$out" | jq -e '.ok == true and .kind == "human-actor" and .state == "landed" and .fin == "node_fin" and .decider == "human"' >/dev/null || fail "short approve human-actor: $out"
+# Code node refuses E_ILLEGAL_EDGE; unsatisfied dep refuses E_DEPENDENCY
+if out=$(BP3_DECIDER=human q approve-demo approve ag-code --reason "wrong kind" 2>&1); then fail "short approve on code accepted"; fi
+echo "$out" | jq -e '.error.code == "E_ILLEGAL_EDGE"' >/dev/null || fail "short approve code E_ILLEGAL_EDGE: $out"
+if out=$(BP3_DECIDER=human q approve-demo approve ag-dep --reason "dep unmet" 2>&1); then fail "short approve unmet dep accepted"; fi
+echo "$out" | jq -e '.error.code == "E_DEPENDENCY"' >/dev/null || fail "short approve E_DEPENDENCY: $out"
+# Missing node, missing reason, stray positional, and reserved slug "approve" refuse E_USAGE
+if out=$(BP3_DECIDER=human q approve-demo approve 2>&1); then fail "short approve missing node accepted"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "short approve missing node code: $out"
+if out=$(BP3_DECIDER=human q approve-demo approve --reason "no node" 2>&1); then fail "short approve flag as node accepted"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "short approve flag as node code: $out"
+if out=$(BP3_DECIDER=human q approve-demo approve ag-dep extra --reason "stray" 2>&1); then fail "short approve stray positional accepted"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "short approve stray positional code: $out"
+if out=$(q c approve 2>&1); then fail "quest named approve accepted"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "reserved quest approve code: $out"
+if out=$(q approve-demo c approve 2>&1); then fail "node named approve accepted"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "reserved node approve code: $out"
+
 # --- version guard: minor-ahead warns and writes; major-ahead refuses writes ---
 stamp_ledger() { # $1 quest $2 node $3 version
   local next_seq
@@ -1335,5 +1375,15 @@ echo "$out" | grep -q "quest door" || fail "r --help text: $out"
 # help reads no state: works for a nonexistent quest
 out=$(q no-such-quest -h) || fail "ghost quest -h exit"
 echo "$out" | grep -q "node door" || fail "ghost quest help: $out"
+refuse_fast_write "short approve" approve-demo approve ag-dep --reason x --fast
+# approve -h/--help works both inside and outside a git repo (including after <node>)
+mkdir -p "$work/outside-git"
+for hargs in "approve -h" "approve --help" "approve ag-gate -h" "approve ag-gate --help"; do
+  # shellcheck disable=SC2086
+  out=$(cd "$work/outside-git" && BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" q no-such-quest $hargs) || fail "outside-git help failed: $hargs"
+  echo "$out" | grep -q "bp3 q <quest> approve <node>" || fail "outside-git help text ($hargs): $out"
+done
+out=$(q approve-demo -h) || fail "node door help approve check"
+echo "$out" | grep -q "bp3 q <quest> approve <node>" || fail "node door help missing approve: $out"
 
 echo "g tests: ok"

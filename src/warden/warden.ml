@@ -1563,7 +1563,7 @@ let is_slug_char c =
 
 let non_quest_tokens =
   [ "c"; "create"; "r"; "read"; "u"; "update"; "d"; "delete"; "n"; "e";
-    "dep"; "diagram"; "metrics"; "brief"; "check"; "scratchpad";
+    "dep"; "approve"; "diagram"; "metrics"; "brief"; "check"; "scratchpad";
     "human-log"; "query"; "start"; "tick"; "advance"; "back"; "resume";
     "status"; "finish"; "list"; "ls"; "wave"; "prepare"; "release";
     "land"; "prune"; "exit"; "all"; "latest"; "quest"; "map"; "red-ink";

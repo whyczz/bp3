@@ -7,7 +7,7 @@ _bp3_flags=(--format --reason --commit --verdict --verify-verdict --mechanical -
 _bp3_edges=(handoff grade land approve iterate block resume)
 _bp3_quest_verbs=(c r d create read delete check)
 _bp3_chapter_values=(shape scope contract design decisions red_chair nodes)
-_bp3_node_verbs=(c r u d create read update delete dep diagram metrics scratchpad n)
+_bp3_node_verbs=(c r u d create read update delete dep approve diagram metrics scratchpad n)
 _bp3_format_values=(json table tree)
 _bp3_sp_format_values=(json md)
 _bp3_verdict_values=(ship needs_fix pass fail)
@@ -330,7 +330,7 @@ _bp3_candidates() {
 
   if [ "${#a[@]}" -eq 2 ]; then
     case "${a[2]}" in
-      r|read|d|delete|u|update) _bp3_nodes "${a[1]}" | _bp3_filter "$cur" ;;
+      r|read|d|delete|u|update|approve) _bp3_nodes "${a[1]}" | _bp3_filter "$cur" ;;
       *) : ;;
     esac
     return 0

@@ -98,9 +98,18 @@ let extract_edge_tag cmd =
   let toks =
     String.split_on_char ' ' (collapse_ws cmd)
     |> List.filter (fun t -> t <> "") in
+  let is_help_tok t = t = "-h" || t = "--help" in
+  let is_quest_verb t =
+    List.mem t [ "c"; "create"; "r"; "read"; "u"; "update"; "d"; "delete" ] in
   let rec go = function
     | "e" :: edge :: _ when List.mem edge Names.all_edges -> Some edge
     | ("u" | "update") :: _node :: edge :: _ when List.mem edge Names.all_edges -> Some edge
+    | "q" :: quest :: "approve" :: node :: rest
+      when not (String.starts_with ~prefix:"-" quest)
+           && not (is_quest_verb quest)
+           && not (String.starts_with ~prefix:"-" node)
+           && not (List.exists is_help_tok rest) ->
+        Some Names.edge_approve
     | _ :: rest -> go rest
     | [] -> None in
   if Util.contains_sub cmd "bp3" && (Util.contains_sub cmd " q " || Util.contains_sub cmd "\tq ") then go toks

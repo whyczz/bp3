@@ -116,7 +116,11 @@ has "$out" --format; has "$out" --fast; lacks "$out" --reason
 out=$(_bp3_candidates q toy-drive r parser-fix --format "")
 has "$out" json; has "$out" table; has "$out" tree
 out=$(_bp3_candidates q toy-drive "")
-has "$out" r; has "$out" u
+has "$out" r; has "$out" u; has "$out" approve
+out=$(_bp3_candidates q toy-drive approve "")
+has "$out" parser-fix; has "$out" skill-probe
+out=$(_bp3_candidates q toy-drive approve "parser-")
+has "$out" parser-fix; lacks "$out" skill-probe
 out=$(_bp3_candidates "")
 has "$out" map; has "$out" red-ink; has "$out" pass; has "$out" harness; has "$out" worktree; has "$out" config; has "$out" warden; has "$out" release; has "$out" db; has "$out" repo; has "$out" ticket
 lacks "$out" n; lacks "$out" e
@@ -277,7 +281,11 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand warden query "")
   has "$out" latest; has "$out" --around; has "$out" --window
   out=$(zcand q toy-drive "")
-  has "$out" scratchpad
+  has "$out" scratchpad; has "$out" approve
+  out=$(zcand q toy-drive approve "")
+  has "$out" parser-fix; has "$out" skill-probe
+  out=$(zcand q toy-drive approve "parser-")
+  has "$out" parser-fix; lacks "$out" skill-probe
   out=$(zcand q toy-drive scratchpad "")
   has "$out" add; has "$out" resolve; has "$out" read
   out=$(zcand q toy-drive scratchpad add --kind "")

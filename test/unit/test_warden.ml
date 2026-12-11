@@ -1501,9 +1501,31 @@ let law_effective_thresholds_monotonic_and_explicit_verbatim =
       let tok_mono = (not inv_hi) || inv_lo in
       wall_mono && explicit_verbatim && tok_mono)
 
+let case_short_approve_edge_tag_and_non_quest_token _ =
+  let show = function None -> "None" | Some s -> "Some " ^ s in
+  assert_equal ~printer:show (Some "approve")
+    (Tx.extract_edge_tag "BP3_DECIDER=human bp3 q my-quest approve gate-1 --reason \"LGTM\"");
+  assert_equal ~printer:show (Some "approve")
+    (Tx.extract_edge_tag "./bin/bp3 q my-quest approve gate-1 --reason ok");
+  assert_equal ~printer:show (Some "approve")
+    (Tx.extract_edge_tag "bp3 q my-quest n gate-1 e approve --reason ok");
+  assert_equal ~printer:show None
+    (Tx.extract_edge_tag "bp3 q my-quest approve -h");
+  assert_equal ~printer:show None
+    (Tx.extract_edge_tag "bp3 q my-quest approve --help");
+  assert_equal ~printer:show None
+    (Tx.extract_edge_tag "bp3 q my-quest approve gate-1 -h");
+  assert_equal ~printer:show None
+    (Tx.extract_edge_tag "bp3 q my-quest approve gate-1 --help");
+  assert_equal ~printer:show None
+    (Tx.extract_edge_tag "bp3 q c approve --reason nope");
+  assert_bool "approve excluded from Warden quest slugs"
+    (not (Warden.is_valid_quest_slug "approve"))
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
+    "case_short_approve_edge_tag_and_non_quest_token" >:: case_short_approve_edge_tag_and_non_quest_token;
     "case_transcript_unreadable_warnings_in_json_table_and_human_log" >:: case_transcript_unreadable_warnings_in_json_table_and_human_log;
     "case_ticket_40_role_scaled_thresholds_and_verbatim_override" >:: case_ticket_40_role_scaled_thresholds_and_verbatim_override;
     "case_warden_chapters_design_followup_open_questions_and_rollups" >:: case_warden_chapters_design_followup_open_questions_and_rollups;

@@ -35,6 +35,7 @@ let verb_update = "update"
 let verb_d = "d"
 let verb_delete = "delete"
 let verb_dep = "dep"
+let verb_approve = "approve"
 let verb_diagram = "diagram"
 let verb_metrics = "metrics"
 let verb_brief = "brief"
@@ -55,7 +56,7 @@ let verb_wave = "wave"
 
 let all_verbs =
   [ verb_c; verb_create; verb_r; verb_read; verb_u; verb_update;
-    verb_d; verb_delete; verb_dep; verb_diagram; verb_metrics;
+    verb_d; verb_delete; verb_dep; verb_approve; verb_diagram; verb_metrics;
     verb_brief; verb_desk; verb_derive; verb_inspect; verb_remove;
     verb_prepare; verb_check; verb_exit; verb_list; verb_land; verb_prune;
     verb_human_log; verb_query; verb_scratchpad; verb_wave ]

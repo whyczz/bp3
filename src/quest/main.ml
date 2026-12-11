@@ -956,6 +956,7 @@ let help_node_door = "bp3 q <quest> <node door> - verbs:\n\
   bp3 q <quest> u <node> <edge> [flags]                         take an FSM edge (see u -h)\n\
   bp3 q <quest> d <node> --reason <why>                         delete an node\n\
   bp3 q <quest> dep <node> --depends-on <a,b> --reason <why>    redeclare an node's deps (mutable-but-logged)\n\
+  bp3 q <quest> approve <node> --reason <why>                   short alias for n <node> e approve (see approve -h)\n\
   bp3 q <quest> diagram [--format ascii|mermaid|json]          generated diagram from the live rollup (see diagram -h)\n\
   bp3 q <quest> scratchpad add|resolve|read [...]              SQLite-backed quest scratchpad (see scratchpad -h)\n\
 Long forms: create, read, update, delete. Example: bp3 q my-quest r node-1\n"
@@ -964,6 +965,12 @@ let help_dep = "bp3 q <quest> dep <node> - redeclare an node's node deps (mvp.3)
   bp3 q <quest> dep <node> --depends-on <a,b> --reason <why>   set deps; --depends-on \"\" clears them\n\
   Deps name nodes in the same quest, are read back from the node ledger, and a cycle refuses at write time (E_DEP_CYCLE) naming the cycle. The dep line is logged with the node state and cycle, so a mid-flight edit stays on the record.\n\
 Example: bp3 q my-quest dep node-2 --depends-on node-1 --reason \"needs node-1 first\"\n"
+
+let help_approve = "bp3 q <quest> approve <node> - short alias for bp3 q <quest> n <node> e approve:\n\
+  bp3 q <quest> approve <node> --reason <why> [--format json|table|tree]\n\
+  Approves a human-gate (BP3_DECIDER=human or human-approved-llm-yolo) or human-actor (BP3_DECIDER=human only).\n\
+  Routes directly to the same approve edge and checks as `bp3 q <quest> n <node> e approve`.\n\
+Example: BP3_DECIDER=human bp3 q my-quest approve gate-1 --reason \"LGTM\"\n"
 
 let help_diagram = "bp3 q <quest> diagram - generated quest diagram from the live rollup (mvp.4):\n\
   bp3 q <quest> diagram [--format ascii|mermaid|json]   emit the diagram (default ascii)\n\
@@ -1145,7 +1152,7 @@ let help_update = "bp3 q <quest> u <node> <edge> - edges and their flags:\n\
   handoff --commit <sha> [--allow-protected] [--prepare-grades [--attempt N]] [--outcome hit|missed|inconclusive] --reason <why>    bind a clean commit\n\
   grade   --verdict ship|needs_fix [--verify-verdict pass|fail] [--mechanical] [--rule-ids a,b] [--release-desk <run_id>] --reason <why>   auto-lands on ship\n\
   land    --reason <why>                   land an approved node (land: manual plans)\n\
-  approve --reason <why>                   approve a human-gate (human or yolo) or human-actor (human only)\n\
+  approve --reason <why>                   approve a human-gate (human or yolo) or human-actor (human only); short alias: bp3 q <quest> approve <node> --reason <why>\n\
   iterate --note <what>                    record one explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)\n\
   block   --reason <why>                   park for a human decision\n\
   resume  --reason <why>                   human only: unblock\n\
@@ -1598,6 +1605,8 @@ let run_q argv =
   | _quest :: (h :: _) when is_help h -> print_string help_node_door; 0
   | _quest :: verb_raw :: (h :: _) when is_verb verb_raw && is_help h ->
       print_string (if normalize_verb verb_raw = "u" then help_update else help_node_door); 0
+  | q :: "approve" :: (h :: _) when not (is_verb q) && is_help h -> print_string help_approve; 0
+  | q :: "approve" :: _ :: tail when not (is_verb q) && List.exists is_help tail -> print_string help_approve; 0
   | [] -> usage "no command"
   | _ ->
       Gitx.resolve_git_root ();
@@ -1650,6 +1659,14 @@ let run_q argv =
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in dep";
       let v = do_node_dep quest node fl id in print_verdict ~fmt:fl.fmt v; 0
+  | _quest :: "approve" :: [] -> usage "approve needs <node> --reason <why>"
+  | _quest :: "approve" :: node :: _ when String.starts_with ~prefix:"-" node ->
+      usage "approve needs <node> --reason <why>"
+  | quest :: "approve" :: node :: tail ->
+      let (pos, fl) = split_flags tail in
+      if pos <> [] then usage "stray positional in approve";
+      let v = do_update quest node Names.edge_approve fl id in
+      print_verdict ~fmt:fl.fmt v; 0
   | _g :: "n" :: (h :: _) when is_help h -> print_string help_node_door; 0
   | quest :: "n" :: ("c" | "create") :: node :: tail ->
       let (pos, fl) = split_flags tail in
