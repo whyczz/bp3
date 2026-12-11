@@ -186,7 +186,9 @@ let case_bp3_real_context_json_matches_backpack _ =
   (match doc.craft with
    | None -> assert_failure "bp3 context.json missing craft chapter"
    | Some cr ->
-       assert_equal ~printer:string_of_int 7 (List.length cr.crc_rules);
+       assert_bool
+         (Printf.sprintf "has at least 8 craft rules (got %d)" (List.length cr.crc_rules))
+         (List.length cr.crc_rules >= 8);
        assert_bool "has applicative json rule"
          (List.exists (fun (r : Context_spec.craft_rule) -> r.cr_id = "craft.applicative-json-decode") cr.crc_rules);
        assert_bool "has challenge-stale-constraints design craft rule"
@@ -194,7 +196,13 @@ let case_bp3_real_context_json_matches_backpack _ =
             r.cr_id = "craft.challenge-stale-constraints" && r.cr_scope = "design") cr.crc_rules);
        assert_bool "has simple-made-easy-density design craft rule"
          (List.exists (fun (r : Context_spec.craft_rule) ->
-            r.cr_id = "craft.simple-made-easy-density" && r.cr_scope = "design") cr.crc_rules));
+            r.cr_id = "craft.simple-made-easy-density" && r.cr_scope = "design") cr.crc_rules);
+       assert_bool "has familiar-mental-models design craft rule"
+         (List.exists (fun (r : Context_spec.craft_rule) ->
+            r.cr_id = "craft.familiar-mental-models"
+            && r.cr_scope = "design"
+            && r.cr_severity = "minor"
+            && r.cr_enforcement = "design") cr.crc_rules));
   (match doc.claims with
    | None -> assert_failure "bp3 context.json missing claims chapter"
    | Some cl ->
