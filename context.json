@@ -80,6 +80,18 @@
           "definition": "A cold, read-only planning subagent lens configured under backpack.json#planning.passes and compiled by bp3 pass render into atomic sibling brief files with digest-verified 3-line prompt_stubs.",
           "code_ref": "src/quest/pass.ml",
           "aliases": []
+        },
+        {
+          "name": "domain",
+          "definition": "Optional repo archetype declared in backpack.json orthogonal to lifecycle describing the artifact contract (first variant: llm-tool).",
+          "code_ref": "src/quest/backpack.ml",
+          "aliases": []
+        },
+        {
+          "name": "llm-tool",
+          "definition": "A standalone, zero-daemon, subprocess-composable CLI plugin speaking the Dewey 4-class HTTP JSON stdout envelope and shipping <bin> health and <bin> schema introspection.",
+          "code_ref": "src/tool/tool.ml",
+          "aliases": []
         }
       ],
       "namespaces": [
@@ -122,6 +134,11 @@
           "name": "bp3_red_ink",
           "path": "src/red_ink/",
           "owns": "Pure OCaml red-ink slice FSM, 5/8-turn circuit breaker, flat baseline rewrite diff, and SQLite v4 CLI."
+        },
+        {
+          "name": "bp3_tool",
+          "path": "src/tool/",
+          "owns": "Machine-local llm-tool catalog, HTTP envelope & health/schema conformance checker, bounded LLM teach-card compiler, and non-clobbering global skill installer."
         }
       ],
       "invariants": [
@@ -266,7 +283,8 @@
           "bp3 repo",
           "bp3 ticket",
           "bp3 red-ink",
-          "bp3 pass"
+          "bp3 pass",
+          "bp3 tool"
         ],
         "skills": "markdown, core skills installed user-globally (~/.gemini/config/skills, ~/.claude/skills, ~/.pi/agent/skills, ~/.codex/skills, ~/.muse/skills); bp3 dev skills rendered repo-locally (.claude, .pi, .agents)",
         "driven_harnesses": [
@@ -392,6 +410,12 @@
           "who": "owner",
           "owner_words": "\"i think that'd be swell ... oh we'd need 1. subagents 2. statusline 3. fsm understander ... and the ask question tool ... yep, let's draft it\" (framing of `docs/maps/pi-native/map.json` and `docs/quests/2026-12-11-pi-ext-fsm-statusline-ask/quest.json`)",
           "signed": "Node/TypeScript (`.ts`) added strictly scoped to `extensions/bp3/` (`runs_in: [\"test/pi-ext.sh\"]`, `libs: [\"node:*\", \"@earendil-works/*\", \"typebox\"]`, zero npm runtime deps; supersedes 2026-11-23 removal in `signoffs[7]`)"
+        },
+        {
+          "date": "2026-12-11",
+          "who": "owner",
+          "owner_words": "\"2. -> we need a catalog, a default concepts.json for a \\\"llm-tool, e.g. the inputs, outputs\\\", and a way to \\\"teach, or inject\\\" the tool to a llm caller\" + \"A1: (Recommended) Top-level `bp3 tool list|teach|install|check` (clean noun door; sign `bp3 tool` into context.json#chapters.rules)\" (framing of `docs/quests/2026-12-11-llm-tool-domain/quest.json`)",
+          "signed": "`bp3 tool` (`list`, `teach`, `install`, `check`) added to `bp3 CLI` in Surfaces (pure OCaml `src/tool/`, zero new libraries)"
         }
       ]
     },

@@ -22,6 +22,9 @@ let case_minimal_manifest _ =
   assert_equal "bp3" cfg.repo;
   assert_equal Backpack.Alpha cfg.lifecycle;
   assert_equal None cfg.lifecycle_note;
+  assert_equal None cfg.domain;
+  assert_equal None cfg.tool;
+  assert_equal [] cfg.uses_tools;
   assert_equal Backpack.default_planning_passes cfg.planning_passes;
   assert_equal None cfg.execution_gate;
   assert_equal Backpack.default_execution_graders cfg.execution_graders;
@@ -228,6 +231,66 @@ let case_warning_and_json_shape _ =
   assert_equal 3 entry_len;
   assert_equal (`String "make check-full") (Yojson.Safe.Util.(j |> member "execution" |> member "gate"))
 
+let case_domain_tool_and_uses_tools _ =
+  let txt = {|{
+  "version": 1,
+  "repo": "dewey",
+  "lifecycle": "alpha",
+  "domain": "llm-tool",
+  "tool": { "bin": "dw", "skill": "skills/dw/SKILL.md" },
+  "uses_tools": ["margin", "book-eater"]
+}|} in
+  let cfg = expect_ok (Backpack.parse txt) in
+  assert_equal (Some Backpack.Llm_tool) cfg.domain;
+  assert_equal (Some { Backpack.tm_bin = Some "dw"; tm_skill = Some "skills/dw/SKILL.md" }) cfg.tool;
+  assert_equal [ "margin"; "book-eater" ] cfg.uses_tools;
+  let j = Backpack.to_json cfg in
+  assert_equal (`String "llm-tool") (Yojson.Safe.Util.member "domain" j);
+  assert_equal (`String "dw") (Yojson.Safe.Util.(j |> member "tool" |> member "bin"));
+  assert_equal (`String "skills/dw/SKILL.md") (Yojson.Safe.Util.(j |> member "tool" |> member "skill"));
+  assert_equal (`List [ `String "margin"; `String "book-eater" ]) (Yojson.Safe.Util.member "uses_tools" j);
+  (* Default render omits unset domain, tool, uses_tools *)
+  let def_txt = Backpack.render_default ~repo:"bp3" ~target:"master" ~lifecycle:Backpack.Alpha () in
+  assert_bool "default render omits domain"
+    (not (try ignore (Str.search_forward (Str.regexp_string "\"domain\"") def_txt 0); true with Not_found -> false));
+  assert_bool "default render omits tool"
+    (not (try ignore (Str.search_forward (Str.regexp_string "\"tool\"") def_txt 0); true with Not_found -> false));
+  assert_bool "default render omits uses_tools"
+    (not (try ignore (Str.search_forward (Str.regexp_string "\"uses_tools\"") def_txt 0); true with Not_found -> false));
+  (* Domain llm-tool default render stays <= 15 lines *)
+  let dom_txt =
+    Backpack.render_default ~repo:"dewey" ~target:"master"
+      ~lifecycle:Backpack.Alpha ~domain:Backpack.Llm_tool () in
+  let nlines = List.length (String.split_on_char '\n' (String.trim dom_txt)) in
+  assert_bool ("expected <= 15 lines, got " ^ string_of_int nlines) (nlines <= 15);
+  let parsed_dom = expect_ok (Backpack.parse dom_txt) in
+  assert_equal (Some Backpack.Llm_tool) parsed_dom.domain;
+  (* Refusals *)
+  expect_err "invalid domain"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"web-app"}|});
+  expect_err "domain must be a string"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":42}|});
+  expect_err "tool block requires domain"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","tool":{"bin":"x"}}|});
+  expect_err "tool.bin must be a safe command name"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":""}}|});
+  expect_err "tool.bin must be a safe command name"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"dw --bad"}}|});
+  expect_err "tool.bin must be a safe command name"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"/usr/bin/dw"}}|});
+  expect_err "tool.bin must be a safe command name"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"../dw"}}|});
+  expect_err "tool.skill must be a safe repo-relative path"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"skill":"/abs/SKILL.md"}}|});
+  expect_err "tool.skill must be a safe repo-relative path"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"skill":"../SKILL.md"}}|});
+  expect_err "unknown key tool.aliases"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"aliases":["dw"]}}|});
+  expect_err "not a valid slug"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","uses_tools":["Bad Name"]}|});
+  expect_err "duplicate uses_tools slug"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","uses_tools":["dewey","dewey"]}|})
+
 let gen_slug =
   let open QCheck2.Gen in
   let ch = oneof [ char_range 'a' 'z'; char_range '0' '9'; return '-' ] in
@@ -292,12 +355,26 @@ let gen_cfg =
   let* repo = gen_slug in
   let* lifecycle = gen_lifecycle in
   let* lifecycle_note = option gen_gate in
+  let* domain = option (return Backpack.Llm_tool) in
+  let* tool =
+    match domain with
+    | None -> return None
+    | Some Backpack.Llm_tool ->
+        option
+          (let* tm_bin = option gen_slug in
+           let* tm_skill = option (map (fun s -> "skills/" ^ s ^ "/SKILL.md") gen_slug) in
+           return { Backpack.tm_bin; tm_skill }) in
+  let* uses_tools =
+    let* n = int_range 0 3 in
+    let* raw = list_size (return n) gen_slug in
+    return (List.sort_uniq String.compare raw) in
   let* planning_passes = gen_planning_passes in
   let* execution_gate = option gen_gate in
   let* execution_graders = gen_execution_graders in
   let* warden_grade_wall_s = option (int_range 1 3600) in
   let* release_target = option gen_slug in
-  return { Backpack.version = 1; repo; lifecycle; lifecycle_note; planning_passes;
+  return { Backpack.version = 1; repo; lifecycle; lifecycle_note;
+           domain; tool; uses_tools; planning_passes;
            execution_gate; execution_graders; warden_grade_wall_s; release_target }
 
 let law_render_parse_roundtrip_and_line_cap =
@@ -327,5 +404,6 @@ let () =
        "case_validation_refusals" >:: case_validation_refusals;
        "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
        "case_warning_and_json_shape" >:: case_warning_and_json_shape;
+       "case_domain_tool_and_uses_tools" >:: case_domain_tool_and_uses_tools;
        QCheck_ounit.to_ounit2_test law_render_parse_roundtrip_and_line_cap;
      ])

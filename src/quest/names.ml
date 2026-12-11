@@ -19,11 +19,13 @@ let door_ticket = "ticket"
 let door_map = "map"
 let door_red_ink = "red-ink"
 let door_pass = "pass"
+let door_tool = "tool"
 
 let all_doors =
   [ door_q; door_g_legacy; door_harness; door_worktree; door_config;
     door_init_repo; door_hooks; door_icebox; door_warden; door_release;
-    door_db; door_repo; door_ticket; door_map; door_red_ink; door_pass ]
+    door_db; door_repo; door_ticket; door_map; door_red_ink; door_pass;
+    door_tool ]
 
 (* ---------- verbs ---------- *)
 let verb_c = "c"
@@ -112,6 +114,7 @@ let flag_release_desk = "--release-desk"
 let flag_mode = "--mode"
 let flag_lifecycle = "--lifecycle"
 let flag_lifecycle_note = "--lifecycle-note"
+let flag_domain = "--domain"
 
 (* ---------- error codes ---------- *)
 let e_usage = "E_USAGE"

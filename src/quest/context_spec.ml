@@ -622,6 +622,155 @@ let to_json doc =
     ("chapters", `Assoc ch_fields);
   ]
 
+(* ---------- Default llm-tool Repo Book scaffold (pure) ---------- *)
+
+let default_llm_tool ~repo ~today () =
+  {
+    version = 1;
+    repo;
+    summary =
+      Printf.sprintf
+        "%s — composable llm-tool CLI plugin speaking the Dewey 4-class HTTP JSON stdout envelope."
+        repo;
+    terms = {
+      tc_terms = [
+        { Concepts.t_name = "envelope";
+          t_definition =
+            "Dewey 4-class HTTP JSON Response emitted on stdout ({ok:true, status:2xx, data} | {ok:false, status:4xx|5xx, error:{code, facts, guidance, retryable?, retry_after_ms?}}); stderr carries logs only.";
+          t_code_ref = None; t_aliases = [] };
+        { Concepts.t_name = "exit-class";
+          t_definition =
+            "4-class POSIX exit mapping: 2xx -> 0, 4xx (except 408/424/429) -> 2 (caller fix args), 408/424/429/502/503/504 -> 3 (retryable dep/timeout), 5xx -> 1 (internal/IO).";
+          t_code_ref = None; t_aliases = [] };
+        { Concepts.t_name = "health";
+          t_definition =
+            "Required `<bin> health` verb returning HTTP 200 {ok:true, status:200, data:{status, version, binary, ...}}.";
+          t_code_ref = None; t_aliases = [] };
+        { Concepts.t_name = "schema";
+          t_definition =
+            "Required `<bin> schema` verb returning HTTP 200 {ok:true, status:200, data:{version, verbs, error_codes, exit_codes, ...}} for runtime LLM introspection.";
+          t_code_ref = None; t_aliases = [] };
+        { Concepts.t_name = "handle";
+          t_definition =
+            "Opaque short identifier or path returned in `data` so private storage stays encapsulated behind the CLI.";
+          t_code_ref = None; t_aliases = [] };
+      ];
+      tc_namespaces = [];
+      tc_invariants = [
+        { Concepts.inv_id = "stdout-http-json";
+          inv_rule =
+            "Every CLI invocation emits exactly one valid HTTP JSON Response envelope on stdout ({ok, status, data|error}); stderr carries diagnostics only.";
+          inv_enforced_by = None };
+        { Concepts.inv_id = "dewey-exit-classes";
+          inv_rule =
+            "Exit code always matches the Dewey 4-class HTTP mapping: 2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1.";
+          inv_enforced_by = None };
+        { Concepts.inv_id = "self-describing-cli";
+          inv_rule =
+            "Ship deterministic `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) verbs.";
+          inv_enforced_by = None };
+        { Concepts.inv_id = "zero-daemon-composable";
+          inv_rule =
+            "Run as a zero-daemon subprocess with non-interactive defaults and bounded output suitable for LLM callers.";
+          inv_enforced_by = None };
+        { Concepts.inv_id = "private-store-public-handles";
+          inv_rule =
+            "Keep internal storage private; callers interact strictly through documented CLI verbs and returned handles.";
+          inv_enforced_by = None };
+      ];
+    };
+    rules = {
+      rc_languages = [
+        { ls_name = "bash";
+          ls_ext = [ ".sh"; ".bash" ];
+          ls_files = [];
+          ls_shebang = [ "bash"; "sh" ];
+          ls_runs_in = [];
+          ls_libs = [ "posix"; "git"; "jq" ] };
+      ];
+      rc_data_ext = [ ".md"; ".json"; ".jsonl"; ".yaml"; ".toml"; ".txt" ];
+      rc_data_files = [ "Makefile"; ".gitignore" ];
+      rc_surfaces_cli = [ repo; repo ^ " health"; repo ^ " schema" ];
+      rc_surfaces_skills = "thin generated SKILL.md installed via bp3 tool install";
+      rc_surfaces_harnesses = [ "agy"; "claude"; "pi"; "codex" ];
+      rc_surfaces_forbidden =
+        [ "background daemon"; "interactive TTY prompt"; "unstructured stdout text" ];
+      rc_rules = [
+        { r_id = "constraints-signoff";
+          r_severity = "critical";
+          r_scope = "stack";
+          r_enforcement = "owner_signoff";
+          r_text =
+            "Adding or removing a language, library, or top-level CLI surface requires a new dated owner-words entry in context.json#chapters.rules.signoffs[].";
+          r_owner_class = true };
+      ];
+      rc_signoffs = [
+        { so_date = today;
+          so_who = "owner";
+          so_owner_words = "Scaffolded via bp3 init-repo --domain llm-tool";
+          so_signed =
+            "Default llm-tool HTTP JSON stdout envelope, Dewey 4-class exit codes, and starter stack" };
+      ];
+    };
+    grading = Some {
+      gc_title = Printf.sprintf "Grading %s (llm-tool)" repo;
+      gc_gate_command = "make check-full";
+      gc_gate_notes =
+        "Verify HTTP JSON stdout envelope, Dewey 4-class exit codes, and bp3 tool check conformance.";
+      gc_needs_fix_on = [ "critical"; "major" ];
+      gc_ship_with_followups_on = [ "minor" ];
+      gc_deterministic_first =
+        "Run make check-full and bp3 tool check before shipping.";
+      gc_docs_only_commits =
+        "Verify context.json and backpack.json parse cleanly.";
+      gc_rules = [
+        { r_id = "http-envelope-parity";
+          r_severity = "critical";
+          r_scope = "code";
+          r_enforcement = "grader";
+          r_text =
+            "Every CLI path must emit one HTTP JSON envelope on stdout with exit code matching the Dewey 4-class table (2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1).";
+          r_owner_class = false };
+        { r_id = "health-schema-verbs";
+          r_severity = "major";
+          r_scope = "code";
+          r_enforcement = "grader";
+          r_text =
+            "Keep `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) accurate and in sync with implemented verbs.";
+          r_owner_class = false };
+      ];
+    };
+    claims = None;
+    craft = Some {
+      crc_rules = [
+        { cr_id = "craft.stdout-json-only";
+          cr_scope = "errors";
+          cr_when = "Emitting CLI output or handling failures";
+          cr_prefer = "Single structured HTTP JSON envelope on stdout; route diagnostics to stderr";
+          cr_avoid = "Plain-text stdout errors, stack traces on stdout, or stderr-only error envelopes";
+          cr_severity = "major";
+          cr_enforcement = "grader";
+          cr_example = None };
+        { cr_id = "craft.bounded-tool-output";
+          cr_scope = "design";
+          cr_when = "Returning list, search, or content payloads to LLM callers";
+          cr_prefer = "Bounded default limits, explicit pagination/slices, and concise handles";
+          cr_avoid = "Unbounded dumps that blow caller context windows";
+          cr_severity = "major";
+          cr_enforcement = "grader";
+          cr_example = None };
+        { cr_id = "craft.actionable-error-guidance";
+          cr_scope = "errors";
+          cr_when = "Returning 4xx/5xx error responses";
+          cr_prefer = "Stable E_* code, structured facts, and one-line corrective guidance (plus retryable when 408/424/429/502/503/504)";
+          cr_avoid = "Opaque error strings without recovery hints";
+          cr_severity = "minor";
+          cr_enforcement = "grader";
+          cr_example = None };
+      ];
+    };
+  }
+
 (* ---------- Pure 90-day staleness detection (never fails make lint) ---------- *)
 
 let stale_context_claims ~today ?max_age_days (doc : t) =

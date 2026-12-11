@@ -179,8 +179,15 @@ let case_bp3_real_context_json_matches_backpack _ =
   assert_bool "preserves all 12 signoffs" (List.length doc.rules.rc_signoffs >= 12);
   assert_bool "signs bp3 red-ink CLI surface"
     (List.mem "bp3 red-ink" doc.rules.rc_surfaces_cli);
+  assert_bool "signs bp3 tool CLI surface"
+    (List.mem "bp3 tool" doc.rules.rc_surfaces_cli);
   assert_bool "has bp3_red_ink namespace"
     (List.exists (fun (ns : Concepts.namespace) -> ns.ns_name = "bp3_red_ink") doc.terms.tc_namespaces);
+  assert_bool "has bp3_tool namespace"
+    (List.exists (fun (ns : Concepts.namespace) -> ns.ns_name = "bp3_tool") doc.terms.tc_namespaces);
+  assert_bool "has domain and llm-tool terms"
+    (List.exists (fun (t : Concepts.term) -> t.t_name = "domain") doc.terms.tc_terms
+     && List.exists (fun (t : Concepts.term) -> t.t_name = "llm-tool") doc.terms.tc_terms);
   assert_bool "has terms" (List.length doc.terms.tc_terms >= 9);
   assert_bool "has grading chapter" (doc.grading <> None);
   (match doc.craft with
@@ -268,6 +275,21 @@ let case_applicative_multi_error_accumulation _ =
       sample_context in
   expect_err "duplicate craft rule id: craft.dup" (Context_spec.parse_string dup_craft)
 
+let case_default_llm_tool_scaffold _ =
+  let doc = Context_spec.default_llm_tool ~repo:"demo-tool" ~today:"2026-12-11" () in
+  assert_equal 1 doc.version;
+  assert_equal "demo-tool" doc.repo;
+  assert_equal None doc.claims;
+  assert_bool "has grading chapter" (doc.grading <> None);
+  assert_bool "has craft chapter" (doc.craft <> None);
+  assert_bool "includes .txt in data.ext" (List.mem ".txt" doc.rules.rc_data_ext);
+  assert_equal 5 (List.length doc.terms.tc_invariants);
+  let json = Context_spec.to_json doc in
+  let raw = Yojson.Safe.pretty_to_string json in
+  assert_bool "no lifecycle key in default_llm_tool JSON" (not (has raw "\"lifecycle\""));
+  let parsed = expect_ok (Context_spec.parse_string ~expected_repo:"demo-tool" raw) in
+  assert_equal doc parsed
+
 let law_governance_json_roundtrip =
   let open QCheck2.Gen in
   let sev_gen = oneof_list [ "critical"; "major"; "minor" ] in
@@ -293,5 +315,6 @@ let () =
        "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
        "case_context_diff_violations_protects_only_rules_and_grading" >:: case_context_diff_violations_protects_only_rules_and_grading;
        "case_bp3_real_context_json_matches_backpack" >:: case_bp3_real_context_json_matches_backpack;
+       "case_default_llm_tool_scaffold" >:: case_default_llm_tool_scaffold;
        QCheck_ounit.to_ounit2_test law_governance_json_roundtrip;
      ])

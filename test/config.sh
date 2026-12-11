@@ -89,8 +89,14 @@ wt_cfg=$(cd "$work/wt2" && env -u BP3_ROOT "$work/repo/g-bin" config)
 # --- valid backpack.json populates repo_config with planning.passes & execution.{gate,graders} ---
 printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","lifecycle_note":"early alpha","execution":{"gate":"dune test"},"warden":{"grade_wall_s":600},"release":{"target":"master"}}\n' > "$work/repo/backpack.json"
 out=$(c)
-echo "$out" | jq -e '.ok == true and .repo_config.version == 1 and .repo_config.repo == "demo-repo" and .repo_config.lifecycle == "alpha" and .repo_config.lifecycle_note == "early alpha" and ([.repo_config.planning.passes.entry[].id] == ["codebase-spirit","external-sota","simplifier"]) and ([.repo_config.planning.passes.exit[].id] == ["red-chair","simplifier"]) and .repo_config.execution.gate == "dune test" and .repo_config.execution.graders.standard == {"correctness":"flash","craft":"flash"} and .repo_config.execution.graders["high-blast-radius"] == {"correctness":"flash","craft":"pro","red-chair":"pro"} and .repo_config.warden.grade_wall_s == 600 and .repo_config.release.target == "master" and .context.present == false and .concepts == null and (has("warnings") | not)' \
+echo "$out" | jq -e '.ok == true and .repo_config.version == 1 and .repo_config.repo == "demo-repo" and .repo_config.lifecycle == "alpha" and .repo_config.lifecycle_note == "early alpha" and .repo_config.domain == null and .repo_config.tool == null and .repo_config.uses_tools == [] and ([.repo_config.planning.passes.entry[].id] == ["codebase-spirit","external-sota","simplifier"]) and ([.repo_config.planning.passes.exit[].id] == ["red-chair","simplifier"]) and .repo_config.execution.gate == "dune test" and .repo_config.execution.graders.standard == {"correctness":"flash","craft":"flash"} and .repo_config.execution.graders["high-blast-radius"] == {"correctness":"flash","craft":"pro","red-chair":"pro"} and .repo_config.warden.grade_wall_s == 600 and .repo_config.release.target == "master" and .context.present == false and .concepts == null and (has("warnings") | not)' \
   >/dev/null || fail "valid backpack.json view: $out"
+# domain/tool/uses_tools surface in repo_config
+printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"dw","skill":"SKILL.md"},"uses_tools":["dewey","margin"]}\n' > "$work/repo/backpack.json"
+out_dom=$(c)
+echo "$out_dom" | jq -e '.ok == true and .repo_config.domain == "llm-tool" and .repo_config.tool == {"bin":"dw","skill":"SKILL.md"} and .repo_config.uses_tools == ["dewey","margin"]' \
+  >/dev/null || fail "domain/tool/uses_tools config view: $out_dom"
+printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","lifecycle_note":"early alpha","execution":{"gate":"dune test"},"warden":{"grade_wall_s":600},"release":{"target":"master"}}\n' > "$work/repo/backpack.json"
 # chapters.1: root context.json populates .context summary (terms, rules, grading_rules, claims, stale_claims)
 cat > "$work/repo/context.json" <<'JSON'
 {

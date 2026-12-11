@@ -22,6 +22,26 @@ let lifecycle_posture = function
   | Beta -> "dogfooding: rewrites allowed, no strict backwards compat (trailing version may matter), blast_radius required"
   | Prod -> "live users/capital: strict backwards compat, migrations, and rollback required; blast_radius emphasized"
 
+type domain = Llm_tool
+
+let valid_domains = [ "llm-tool" ]
+
+let domain_of_string = function
+  | "llm-tool" -> Some Llm_tool
+  | _ -> None
+
+let domain_to_string = function
+  | Llm_tool -> "llm-tool"
+
+let domain_posture = function
+  | Llm_tool ->
+      "Dewey 4-class HTTP JSON stdout envelope (2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1; stderr logs only), required `<bin> health` & `<bin> schema` introspection, private storage with public handles"
+
+type tool_meta = {
+  tm_bin : string option;
+  tm_skill : string option;
+}
+
 type grade_role = Correctness | Craft | Red_chair
 
 let valid_grade_roles = [ "correctness"; "craft"; "red-chair" ]
@@ -106,6 +126,9 @@ type t = {
   repo : string;
   lifecycle : lifecycle;
   lifecycle_note : string option;
+  domain : domain option;
+  tool : tool_meta option;
+  uses_tools : string list;
   planning_passes : planning_passes;
   execution_gate : string option;
   execution_graders : execution_graders;
@@ -137,6 +160,51 @@ let is_safe_rel_path s =
   && not (String.contains t '\\')
   && not (String.contains t '\x00')
   && not (List.exists (fun seg -> seg = "..") (String.split_on_char '/' t))
+
+let is_safe_bin_name s =
+  s <> ""
+  && not (has_whitespace s)
+  && s.[0] <> '/'
+  && not (String.contains s '\\')
+  && not (String.contains s '\x00')
+  && not (List.exists (fun seg -> seg = "" || seg = "." || seg = "..") (String.split_on_char '/' s))
+
+let decode_tool_meta : tool_meta Json_decode.t =
+  let open Json_decode in
+  strict_object ~scope:"tool" ~allowed:[ "bin"; "skill" ]
+    (let+ tm_bin =
+       opt_field "bin" (function
+         | `String s ->
+             if is_safe_bin_name s then Ok s
+             else
+               Error
+                 [ Printf.sprintf
+                     "tool.bin must be a safe command name (no whitespace, leading '/', or '..'), got %S"
+                     s ]
+         | _ -> Error [ "tool.bin must be a string" ])
+     and+ tm_skill =
+       opt_field "skill" (function
+         | `String s ->
+             let t = String.trim s in
+             if is_safe_rel_path t then Ok t
+             else
+               Error
+                 [ Printf.sprintf
+                     "tool.skill must be a safe repo-relative path (no leading '/', no '..'), got %S"
+                     s ]
+         | _ -> Error [ "tool.skill must be a string" ]) in
+     { tm_bin; tm_skill })
+
+let decode_uses_tools : string list Json_decode.t =
+  let open Json_decode in
+  let* xs =
+    list_items ~field:"uses_tools" (fun idx -> function
+      | `String s ->
+          let t = String.trim s in
+          if Store.valid_slug t then Ok t
+          else Error [ Printf.sprintf "uses_tools[%d] is not a valid slug: %S" idx s ]
+      | _ -> Error [ Printf.sprintf "uses_tools[%d] must be a string" idx ]) in
+  fun _ -> check_unique ~kind:"uses_tools slug" Fun.id xs
 
 let decode_model_tier ~scope ~field = function
   | `String tv ->
@@ -321,24 +389,48 @@ let decode_manifest : t Json_decode.t =
       | `String s ->
           if String.trim s = "" then Error [ "lifecycle_note must be non-empty" ] else Ok s
       | _ -> Error [ "lifecycle_note must be a string" ]) in
+  let decode_domain =
+    opt_field "domain" (function
+      | `String s ->
+          (match domain_of_string s with
+           | Some d -> Ok d
+           | None ->
+               Error
+                 [ Printf.sprintf "invalid domain %S (expected %s)"
+                     s (String.concat "|" valid_domains) ])
+      | _ ->
+          Error
+            [ Printf.sprintf "domain must be a string (%s)"
+                (String.concat "|" valid_domains) ]) in
+  let base =
+    let+ () = check_no_dup_keys ~scope:""
+    and+ () =
+      check_root_keys
+        ~allowed:[ "version"; "repo"; "lifecycle"; "lifecycle_note";
+                   "domain"; "tool"; "uses_tools";
+                   "planning"; "execution"; "warden"; "release" ]
+    and+ version = decode_version
+    and+ repo = decode_repo
+    and+ lifecycle = decode_lifecycle
+    and+ lifecycle_note = decode_lifecycle_note
+    and+ domain = decode_domain
+    and+ tool = opt_field "tool" decode_tool_meta
+    and+ uses_tools = opt_field_default "uses_tools" [] decode_uses_tools
+    and+ planning_passes = opt_field_default "planning" default_planning_passes decode_planning
+    and+ (execution_gate, execution_graders) =
+      opt_field_default "execution" (None, default_execution_graders) decode_execution
+    and+ warden_grade_wall_s = opt_field_default "warden" None decode_warden
+    and+ release_target = opt_field_default "release" None decode_release in
+    { version; repo; lifecycle; lifecycle_note; domain; tool; uses_tools;
+      planning_passes; execution_gate; execution_graders;
+      warden_grade_wall_s; release_target } in
+  let checked =
+    with_check
+      (fun cfg -> cfg.tool = None || cfg.domain = Some Llm_tool)
+      (fun _ -> "tool block requires domain = \"llm-tool\"")
+      base in
   function
-  | `Assoc _ as root ->
-      (let+ () = check_no_dup_keys ~scope:""
-       and+ () =
-         check_root_keys
-           ~allowed:[ "version"; "repo"; "lifecycle"; "lifecycle_note";
-                      "planning"; "execution"; "warden"; "release" ]
-       and+ version = decode_version
-       and+ repo = decode_repo
-       and+ lifecycle = decode_lifecycle
-       and+ lifecycle_note = decode_lifecycle_note
-       and+ planning_passes = opt_field_default "planning" default_planning_passes decode_planning
-       and+ (execution_gate, execution_graders) =
-         opt_field_default "execution" (None, default_execution_graders) decode_execution
-       and+ warden_grade_wall_s = opt_field_default "warden" None decode_warden
-       and+ release_target = opt_field_default "release" None decode_release in
-       { version; repo; lifecycle; lifecycle_note; planning_passes;
-         execution_gate; execution_graders; warden_grade_wall_s; release_target }) root
+  | `Assoc _ as root -> checked root
   | _ -> Error [ "backpack.json root must be a JSON object" ]
 
 let parse_json j =
@@ -409,12 +501,28 @@ let render t =
         Some (Printf.sprintf "  \"execution\": { \"graders\": %s }"
                 (Yojson.Safe.to_string (execution_graders_to_json t.execution_graders)))
     | None, false -> None in
+  let tool_line =
+    Option.map (fun (tm : tool_meta) ->
+      let fs =
+        (match tm.tm_bin with Some b -> [ ("bin", `String b) ] | None -> [])
+        @ (match tm.tm_skill with Some s -> [ ("skill", `String s) ] | None -> []) in
+      Printf.sprintf "  \"tool\": %s" (Yojson.Safe.to_string (`Assoc fs)))
+      t.tool in
+  let uses_tools_line =
+    if t.uses_tools = [] then None
+    else
+      Some
+        (Printf.sprintf "  \"uses_tools\": %s"
+           (Yojson.Safe.to_string (`List (List.map (fun s -> `String s) t.uses_tools)))) in
   let lines =
     [
       Some (Printf.sprintf "  \"version\": %d" t.version);
       Some (Printf.sprintf "  \"repo\": %s" (json_str t.repo));
       Some (Printf.sprintf "  \"lifecycle\": %s" (json_str (lifecycle_to_string t.lifecycle)));
       Option.map (fun note -> Printf.sprintf "  \"lifecycle_note\": %s" (json_str note)) t.lifecycle_note;
+      Option.map (fun d -> Printf.sprintf "  \"domain\": %s" (json_str (domain_to_string d))) t.domain;
+      tool_line;
+      uses_tools_line;
       planning_line;
       execution_line;
       Option.map (fun n -> Printf.sprintf "  \"warden\": { \"grade_wall_s\": %d }" n) t.warden_grade_wall_s;
@@ -423,12 +531,15 @@ let render t =
     |> List.filter_map Fun.id in
   "{\n" ^ String.concat ",\n" lines ^ "\n}\n"
 
-let default_config ~repo ~target ~lifecycle ?lifecycle_note () =
+let default_config ~repo ~target ~lifecycle ?lifecycle_note ?domain ?tool ?(uses_tools = []) () =
   {
     version = 1;
     repo;
     lifecycle;
     lifecycle_note;
+    domain;
+    tool;
+    uses_tools;
     planning_passes = default_planning_passes;
     execution_gate = Some "make check-full";
     execution_graders = default_execution_graders;
@@ -436,11 +547,17 @@ let default_config ~repo ~target ~lifecycle ?lifecycle_note () =
     release_target = Some target;
   }
 
-let render_default ~repo ~target ~lifecycle ?lifecycle_note () =
-  render (default_config ~repo ~target ~lifecycle ?lifecycle_note ())
+let render_default ~repo ~target ~lifecycle ?lifecycle_note ?domain ?tool ?(uses_tools = []) () =
+  render (default_config ~repo ~target ~lifecycle ?lifecycle_note ?domain ?tool ~uses_tools ())
 
 let opt_str = function Some s -> `String s | None -> `Null
 let opt_int = function Some n -> `Int n | None -> `Null
+
+let tool_meta_to_json (tm : tool_meta) =
+  `Assoc [
+    ("bin", opt_str tm.tm_bin);
+    ("skill", opt_str tm.tm_skill);
+  ]
 
 let to_json t =
   `Assoc [
@@ -448,6 +565,9 @@ let to_json t =
     ("repo", `String t.repo);
     ("lifecycle", `String (lifecycle_to_string t.lifecycle));
     ("lifecycle_note", opt_str t.lifecycle_note);
+    ("domain", opt_str (Option.map domain_to_string t.domain));
+    ("tool", match t.tool with None -> `Null | Some tm -> tool_meta_to_json tm);
+    ("uses_tools", `List (List.map (fun s -> `String s) t.uses_tools));
     ("planning", `Assoc [ ("passes", planning_passes_to_json t.planning_passes) ]);
     ("execution", `Assoc [ ("gate", opt_str t.execution_gate); ("graders", execution_graders_to_json t.execution_graders) ]);
     ("warden", `Assoc [ ("grade_wall_s", opt_int t.warden_grade_wall_s) ]);

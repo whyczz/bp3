@@ -1752,46 +1752,72 @@ let run_q argv =
 
 let help_init_repo =
   "bp3 init-repo - scaffold backpack.json & plans/ and register repo:\n\
-   \  bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>]\n\
+   \  bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain llm-tool]\n\
    Explicit --lifecycle is required when creating backpack.json (zero silent defaults).\n\
-   Re-running in a repo with a valid backpack.json is idempotent and preserves it byte-for-byte.\n"
+   --domain llm-tool sets domain=\"llm-tool\" and seeds a valid default context.json when absent.\n\
+   Re-running in a repo with a valid backpack.json is idempotent and preserves it byte-for-byte\n\
+   (refusing E_EXISTS if --domain conflicts with an existing backpack.json).\n"
 
 let parse_init_repo_flags args =
-  let rec go lc note = function
-    | [] -> (lc, note)
-    | ("--lifecycle") :: v :: rest ->
+  let rec go lc note dom = function
+    | [] -> (lc, note, dom)
+    | "--lifecycle" :: v :: rest ->
         if lc <> None then usage "duplicate flag --lifecycle";
         (match Backpack.lifecycle_of_string v with
-         | Some parsed -> go (Some parsed) note rest
+         | Some parsed -> go (Some parsed) note dom rest
          | None -> usage ("invalid --lifecycle: " ^ v ^ " (expected alpha|beta|prod)"))
     | "--lifecycle" :: [] -> usage "--lifecycle requires alpha|beta|prod"
     | "--lifecycle-note" :: v :: rest ->
         if note <> None then usage "duplicate flag --lifecycle-note";
         if String.trim v = "" then usage "--lifecycle-note must be non-empty";
-        go lc (Some v) rest
+        go lc (Some v) dom rest
     | "--lifecycle-note" :: [] -> usage "--lifecycle-note requires a value"
+    | "--domain" :: v :: rest ->
+        if dom <> None then usage "duplicate flag --domain";
+        (match Backpack.domain_of_string v with
+         | Some parsed -> go lc note (Some parsed) rest
+         | None ->
+             usage
+               (Printf.sprintf "invalid --domain: %s (expected %s)"
+                  v (String.concat "|" Backpack.valid_domains)))
+    | "--domain" :: [] ->
+        usage ("--domain requires " ^ String.concat "|" Backpack.valid_domains)
     | a :: _ -> usage ("unknown argument for init-repo: " ^ a) in
-  go None None args
+  go None None None args
 
 let do_init_repo args =
   match args with
   | h :: _ when is_help h -> print_string help_init_repo; 0
   | _ ->
-      let (flag_lc, flag_note) = parse_init_repo_flags args in
+      let (flag_lc, flag_note, flag_domain) = parse_init_repo_flags args in
       Gitx.resolve_git_root ();
       let r = current_root () in
       let manifest_path = Filename.concat r Layout.manifest_file in
       let manifest_exists = Sys.file_exists manifest_path in
-      let existing_lc =
+      let existing_cfg =
         if manifest_exists then
           match Backpack.load_opt r with
-          | Ok (Some cfg) -> Some cfg.Backpack.lifecycle
+          | Ok (Some cfg) -> Some cfg
           | Ok None -> None
           | Error detail ->
               err Names.e_invalid_config
                 (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
                 ("Existing " ^ Layout.manifest_file ^ " is invalid: " ^ detail) 1
         else None in
+      (match existing_cfg, flag_domain with
+       | Some cfg, Some req_dom when cfg.Backpack.domain <> Some req_dom ->
+           let existing_dom_json =
+             match cfg.Backpack.domain with
+             | Some d -> json_str (Backpack.domain_to_string d)
+             | None -> `Null in
+           err Names.e_exists
+             (`Assoc [
+                ("file", json_str Layout.manifest_file);
+                ("existing_domain", existing_dom_json);
+                ("requested_domain", json_str (Backpack.domain_to_string req_dom));
+              ])
+             ("Existing " ^ Layout.manifest_file ^ " declares a different domain; refusing to overwrite.") 1
+       | _ -> ());
       let lc_for_create =
         if manifest_exists then None
         else
@@ -1813,32 +1839,55 @@ let do_init_repo args =
         end else begin
           let oc = open_out_bin path in output_string oc content; close_out oc
         end) plans;
-      let (manifest_created, effective_lc) =
-        if manifest_exists then (false, existing_lc)
-        else begin
-          let lc = Option.get lc_for_create in
-          let repo_slug = Layout.sanitize_repo_slug (Filename.basename (Worktree.main_root ())) in
-          let target_br =
-            if ref_tip "refs/heads/master" <> None then "master"
-            else if ref_tip "refs/heads/main" <> None then "main"
-            else "master" in
-          let oc = open_out_bin manifest_path in
-          Fun.protect ~finally:(fun () -> close_out oc)
-            (fun () ->
-               output_string oc
-                 (Backpack.render_default ~repo:repo_slug ~target:target_br ~lifecycle:lc ?lifecycle_note:flag_note ()));
-          (true, Some lc)
-        end in
+      let (manifest_created, effective_lc, effective_domain, effective_repo) =
+        match existing_cfg with
+        | Some cfg ->
+            (false, Some cfg.Backpack.lifecycle, cfg.Backpack.domain, cfg.Backpack.repo)
+        | None ->
+            let lc = Option.get lc_for_create in
+            let repo_slug = Layout.sanitize_repo_slug (Filename.basename (Worktree.main_root ())) in
+            let target_br =
+              if ref_tip "refs/heads/master" <> None then "master"
+              else if ref_tip "refs/heads/main" <> None then "main"
+              else "master" in
+            let oc = open_out_bin manifest_path in
+            Fun.protect ~finally:(fun () -> close_out oc)
+              (fun () ->
+                 output_string oc
+                   (Backpack.render_default ~repo:repo_slug ~target:target_br
+                      ~lifecycle:lc ?lifecycle_note:flag_note ?domain:flag_domain ()));
+            (true, Some lc, flag_domain, repo_slug) in
+      let context_created =
+        match effective_domain with
+        | Some Backpack.Llm_tool ->
+            let ctx_path = Filename.concat r Layout.repo_context_file in
+            if Sys.file_exists ctx_path then false
+            else begin
+              let doc =
+                Context_spec.default_llm_tool ~repo:effective_repo
+                  ~today:(Config.today_ymd ()) () in
+              let rendered = Yojson.Safe.pretty_to_string (Context_spec.to_json doc) ^ "\n" in
+              let oc = open_out_bin ctx_path in
+              Fun.protect ~finally:(fun () -> close_out oc)
+                (fun () -> output_string oc rendered);
+              true
+            end
+        | None -> false in
       if Repo_store.is_git_repo r then
         (try ignore (Repo_store.auto_register ~path:r ())
          with Db.Error (code, json) -> raise (Verdict (code, json)));
       let lc_json = match effective_lc with
         | Some lc -> json_str (Backpack.lifecycle_to_string lc)
         | None -> `Null in
+      let domain_json = match effective_domain with
+        | Some d -> json_str (Backpack.domain_to_string d)
+        | None -> `Null in
       print_verdict ~fmt:"json" (`Assoc [("ok", `Bool true);
         ("manifest", json_str Layout.manifest_file);
         ("manifest_created", `Bool manifest_created);
         ("lifecycle", lc_json);
+        ("domain", domain_json);
+        ("context_created", `Bool context_created);
         ("plans", `List (List.map (fun (p, _) -> json_str p) plans))]); 0
 
 let run argv =
