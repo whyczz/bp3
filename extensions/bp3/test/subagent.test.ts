@@ -17,9 +17,9 @@ describe("tiers.ts pure subagent helpers", () => {
     assert.equal(resolveTierModel(undefined, cfg), undefined);
   });
 
-  it("computes MD5 brief_digest matching OCaml Digest.string and rejects tampering", () => {
+  it("computes MD5 brief_digest matching OCaml Brief.digest_of (trim_trailing_nl) and rejects tampering", () => {
     const body = "Grade node n1 verbatim.\n";
-    const digest = computeBriefDigest(body);
+    const digest = computeBriefDigest("Grade node n1 verbatim.");
     assert.equal(digest.length, 32);
     assert.deepEqual(verifyBriefDigest(body, digest), { ok: true });
     const bad = verifyBriefDigest(body + "extra", digest);

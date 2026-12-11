@@ -41,7 +41,8 @@ export function resolveTierModel(
 }
 
 export function computeBriefDigest(content: string): string {
-  return createHash("md5").update(content, "utf8").digest("hex");
+  // Match OCaml Brief.digest_of: Digest.to_hex (Digest.string (trim_trailing_nl s))
+  return createHash("md5").update(content.replace(/(?:\r?\n)+$/, ""), "utf8").digest("hex");
 }
 
 export function verifyBriefDigest(
