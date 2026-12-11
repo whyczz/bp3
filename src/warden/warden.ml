@@ -998,7 +998,10 @@ let plug_red_ink_slice_thrash ev =
                        match hit_opt with
                        | None -> acc
                        | Some (slice, f) ->
-                           (slice, f) :: List.filter (fun (s, _) -> s <> slice) acc in
+                           if f.severity = Minor
+                              && List.exists (fun (s, old) -> s = slice && old.severity = Major) acc
+                           then acc
+                           else (slice, f) :: List.filter (fun (s, _) -> s <> slice) acc in
                      (next, acc'))
                    (s0, []) rest in
                List.rev_map snd hits_rev))

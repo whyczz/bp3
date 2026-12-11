@@ -1628,6 +1628,25 @@ let case_red_ink_simplification_cut_downgrade_and_guards _ =
       ~red_ink_current_items:simp_items
       ~red_ink_current_metrics:simp_metrics () ]) in
   assert_equal Warden.Major (find_rule "red_ink_slice_thrash" fs_pr).severity;
+  (* 3b. Pause_and_reflect on shape followed by Resume -> Advance -> 1st Back to shape MUST NOT
+         be overwritten by the later Minor [simplification-cut] Back jump on the same slice! *)
+  let (s_pr0, ticks8_from_start) = add_ticks 8 s0 [] in
+  let res_from_start = Result.get_ok (Red_ink.transition ~artifact_sha256:"h3" ~ts:"2026-12-10T10:04:00Z" s_pr0
+      (Red_ink.Cmd_resume { diagnosis = "realign"; owner_quote = "continue"; shape_hash = "" })) in
+  let s_res0 = Red_ink.apply_event s_pr0 res_from_start in
+  let adv_after_pr = Result.get_ok (Red_ink.transition ~artifact_sha256:"h4" ~ts:"2026-12-10T10:05:00Z" s_res0
+      (Red_ink.Cmd_advance { owner_quote = "ok"; shape_hash = "" })) in
+  let s_out_after_pr = Red_ink.apply_event s_res0 adv_after_pr in
+  let first_back_after_pr = Result.get_ok (Red_ink.transition ~artifact_sha256:"h5" ~ts:"2026-12-10T10:06:00Z" s_out_after_pr
+      (Red_ink.Cmd_back { target_slice = "shape"; reason = "simplifier cut"; shape_hash = "" })) in
+  let fs_pr_then_back = Warden.run (mk_ev [ mk_quest ~quest:"q-cut" ~nodes:[]
+      ~red_ink_events:((start_ev :: ticks8_from_start) @ [ res_from_start; adv_after_pr; first_back_after_pr ])
+      ~red_ink_current_items:simp_items
+      ~red_ink_current_metrics:simp_metrics () ]) in
+  let f_pr_back = find_rule "red_ink_slice_thrash" fs_pr_then_back in
+  assert_equal Warden.Major f_pr_back.severity;
+  assert_bool "earlier Major Pause_and_reflect preserved over later Minor 1st back"
+    (Tx.contains f_pr_back.observed "pause_and_reflect");
   (* 4. Goodharting run-on string merge -> stays Major *)
   let fs_gh = Warden.run (mk_ev [ mk_quest ~quest:"q-cut" ~nodes:[]
       ~red_ink_events:[ start_ev; adv1; back1 ]
