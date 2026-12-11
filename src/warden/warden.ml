@@ -1985,7 +1985,7 @@ let is_secret_ident_char c =
 
 let re_discord_webhook =
   Str.regexp_case_fold
-    "https://\\(ptb\\.\\|canary\\.\\)?discord\\(app\\)?\\.com/api/webhooks/[0-9]+/[^ \t\r\n\"'<>()]+"
+    "https://\\(ptb\\.\\|canary\\.\\)?discord\\(app\\)?\\.com/api/\\(v[0-9]+/\\)?webhooks/[0-9]+/[^ \t\r\n\"'<>()]+"
 
 let re_slack_webhook =
   Str.regexp_case_fold

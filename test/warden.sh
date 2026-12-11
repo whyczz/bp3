@@ -1026,7 +1026,7 @@ rm -f docs/quests/2026-12-11-qsimp/quest.red-ink.json
 sec_agy="$work/sec-agy"
 mkdir -p "$sec_agy/conv-sec-49/.system_generated/logs"
 cat > "$sec_agy/conv-sec-49/.system_generated/logs/transcript.jsonl" <<EOF
-{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of "$t_base")","content":"<USER_REQUEST>\nUse https://discord.com/api/webhooks/123456789/SecretTokenValue999 and ghp_1234567890abcdefghij123456\n</USER_REQUEST>"}
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of "$t_base")","content":"<USER_REQUEST>\nUse https://discord.com/api/v10/webhooks/123456789/SecretTokenValue999 and ghp_1234567890abcdefghij123456\n</USER_REQUEST>"}
 EOF
 out_sec_json=$(bp warden human-log --session conv-sec-49 --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$sec_agy")
 assert jq -e '.ok == true and (.interactions | length) == 1' <<< "$out_sec_json" >/dev/null

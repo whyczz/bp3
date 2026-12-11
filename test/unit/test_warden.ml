@@ -1775,9 +1775,13 @@ let case_ticket_49_human_log_secret_redaction _ =
   let sk = "sk-proj1234567890abcdef" in
   let ghp = "ghp_1234567890abcdefghij123456" in
   let benign = "See https://github.com/whyczz/bp3/commit/0123456789abcdef0123456789abcdef01234567 and desk-12345678901234567890 in src/warden/warden.ml" in
+  let discord_v10 = "https://discord.com/api/v10/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" in
   assert_equal ~printer:Fun.id
     "hook=https://discord.com/api/webhooks/[REDACTED]"
     (Warden.redact_secrets ("hook=" ^ discord));
+  assert_equal ~printer:Fun.id
+    "hook=https://discord.com/api/webhooks/[REDACTED]"
+    (Warden.redact_secrets ("hook=" ^ discord_v10));
   assert_equal ~printer:Fun.id
     "slack=https://hooks.slack.com/services/[REDACTED]"
     (Warden.redact_secrets ("slack=" ^ slack));
