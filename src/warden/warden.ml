@@ -1976,6 +1976,68 @@ let filter_turns_for_quest_in_session ~quest ?min_ts ?max_ts ?after_step ~marker
           collect (if keep then t :: acc else acc) rest in
     collect [] sorted_turns
 
+(* Ticket #49: Pure output-layer secret redaction for human-log.
+   Sanitizes explicit secret-shaped URLs and tokens before JSON serialization
+   and table clipping without mutating raw transcripts on disk. *)
+let is_secret_ident_char c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  || (c >= '0' && c <= '9') || c = '_' || c = '-'
+
+let re_discord_webhook =
+  Str.regexp_case_fold
+    "https://\\(ptb\\.\\|canary\\.\\)?discord\\(app\\)?\\.com/api/webhooks/[0-9]+/[^ \t\r\n\"'<>()]+"
+
+let re_slack_webhook =
+  Str.regexp_case_fold
+    "https://hooks\\.slack\\.com/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+"
+
+let re_url_userinfo =
+  Str.regexp_case_fold
+    "\\(https?://\\)[^ \t\r\n:/@\"'<>]+:[^ \t\r\n/@\"'<>]+@"
+
+let re_sensitive_query =
+  Str.regexp_case_fold
+    "\\([?&]\\(access_token\\|api_key\\|apikey\\|password\\|secret\\|token\\|key\\)=\\)[^ \t\r\n&\"'<>#]+"
+
+let re_bearer_tok =
+  Str.regexp_case_fold
+    "Bearer[ \t]+\\([^ \t\r\n\"'<>]+\\)"
+
+let re_known_prefix_tok =
+  Str.regexp
+    "\\(sk-[A-Za-z0-9_-]+\\|ghp_[A-Za-z0-9]+\\|gho_[A-Za-z0-9]+\\|github_pat_[A-Za-z0-9_]+\\|xox[baprs]-[A-Za-z0-9-]+\\|AIza[A-Za-z0-9_-]+\\|AKIA[0-9A-Z]+\\)"
+
+let is_known_secret_token tok =
+  let len = String.length tok in
+  if String.starts_with ~prefix:"sk-" tok then len >= 19
+  else if String.starts_with ~prefix:"ghp_" tok then len >= 24
+  else if String.starts_with ~prefix:"gho_" tok then len >= 24
+  else if String.starts_with ~prefix:"github_pat_" tok then len >= 31
+  else if String.starts_with ~prefix:"xox" tok then len >= 15
+  else if String.starts_with ~prefix:"AIza" tok then len >= 24
+  else if String.starts_with ~prefix:"AKIA" tok then len = 20
+  else false
+
+let redact_secrets s =
+  let s = Str.global_replace re_discord_webhook "https://discord.com/api/webhooks/[REDACTED]" s in
+  let s = Str.global_replace re_slack_webhook "https://hooks.slack.com/services/[REDACTED]" s in
+  let s = Str.global_replace re_url_userinfo "\\1[REDACTED]@" s in
+  let s = Str.global_replace re_sensitive_query "\\1[REDACTED]" s in
+  let s =
+    Str.global_substitute re_bearer_tok
+      (fun full ->
+        let tok = Str.matched_group 1 full in
+        if String.length tok >= 12 then "Bearer [REDACTED]"
+        else Str.matched_string full)
+      s in
+  Str.global_substitute re_known_prefix_tok
+    (fun full ->
+      let start = Str.match_beginning () in
+      let m = Str.matched_string full in
+      let at_boundary = start = 0 || not (is_secret_ident_char full.[start - 1]) in
+      if at_boundary && is_known_secret_token m then "[REDACTED]" else m)
+    s
+
 let build_human_log ?phase ?(limit = 200) raw =
   let cap = max 1 limit in
   let sorted =
@@ -1998,7 +2060,15 @@ let build_human_log ?phase ?(limit = 200) raw =
     | [] -> (List.rev acc, false)
     | _ when n <= 0 -> (List.rev acc, true)
     | x :: xs -> take (n - 1) (x :: acc) xs in
-  take cap [] filtered
+  let (kept, truncated) = take cap [] filtered in
+  let sanitized =
+    List.map
+      (fun it ->
+        { it with
+          i_agent_asked = redact_secrets it.i_agent_asked;
+          i_human_said = redact_secrets it.i_human_said })
+      kept in
+  (sanitized, truncated)
 
 let interaction_to_json it =
   `Assoc [

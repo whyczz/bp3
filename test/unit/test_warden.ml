@@ -1759,8 +1759,78 @@ let law_auto_delegation_rejects_generic_lgtm =
       (not (Warden.is_auto_red_ink_delegation_quote g_str))
       && Warden.is_auto_red_ink_delegation_quote d_str)
 
+let case_ticket_49_human_log_secret_redaction _ =
+  let contains_sub hay needle =
+    let hl = String.length hay and nl = String.length needle in
+    let rec loop i =
+      if i + nl > hl then false
+      else if String.sub hay i nl = needle then true
+      else loop (i + 1) in
+    loop 0 in
+  let discord = "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" in
+  let slack = "https://hooks.slack.com/services/" ^ "T01234567/" ^ "B01234567/abcdefghijklmnopqrstuvwx" in
+  let userinfo = "https://alice:s3cr3tPass@db.example.com/v1" in
+  let query_url = "https://api.example.com/hook?foo=1&api_key=supersecret999&token=tok123456789" in
+  let bearer = "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" in
+  let sk = "sk-proj1234567890abcdef" in
+  let ghp = "ghp_1234567890abcdefghij123456" in
+  let benign = "See https://github.com/whyczz/bp3/commit/0123456789abcdef0123456789abcdef01234567 and desk-12345678901234567890 in src/warden/warden.ml" in
+  assert_equal ~printer:Fun.id
+    "hook=https://discord.com/api/webhooks/[REDACTED]"
+    (Warden.redact_secrets ("hook=" ^ discord));
+  assert_equal ~printer:Fun.id
+    "slack=https://hooks.slack.com/services/[REDACTED]"
+    (Warden.redact_secrets ("slack=" ^ slack));
+  assert_equal ~printer:Fun.id
+    "db=https://[REDACTED]@db.example.com/v1"
+    (Warden.redact_secrets ("db=" ^ userinfo));
+  assert_equal ~printer:Fun.id
+    "q=https://api.example.com/hook?foo=1&api_key=[REDACTED]&token=[REDACTED]"
+    (Warden.redact_secrets ("q=" ^ query_url));
+  assert_equal ~printer:Fun.id
+    "Authorization: Bearer [REDACTED]"
+    (Warden.redact_secrets bearer);
+  assert_equal ~printer:Fun.id
+    "keys=[REDACTED] and [REDACTED]"
+    (Warden.redact_secrets (Printf.sprintf "keys=%s and %s" sk ghp));
+  assert_equal ~printer:Fun.id benign (Warden.redact_secrets benign);
+  (* Idempotent and covers both agent_asked and human_said before table clipping *)
+  let long_prefix = String.make 110 'a' in
+  let raw : Warden.interaction list = [
+    {
+      i_phase = "induct";
+      i_session_id = "s-sec";
+      i_harness = "pi";
+      i_step = 1;
+      i_ts = 100.0;
+      i_iso = "2026-12-11T10:00:00Z";
+      i_source = "ask_question";
+      i_agent_asked = "Paste webhook (e.g. " ^ bearer ^ ")?";
+      i_human_said = long_prefix ^ " " ^ discord ^ " " ^ ghp;
+      i_nearby_edges = [];
+    };
+  ] in
+  let (kept, _) = Warden.build_human_log ~limit:10 raw in
+  let it = List.hd kept in
+  assert_bool "agent_asked bearer redacted"
+    (not (contains_sub it.i_agent_asked "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9")
+     && contains_sub it.i_agent_asked "Bearer [REDACTED]");
+  assert_bool "human_said discord & ghp redacted even past 100 chars"
+    (not (contains_sub it.i_human_said "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789")
+     && not (contains_sub it.i_human_said ghp)
+     && contains_sub it.i_human_said "https://discord.com/api/webhooks/[REDACTED]");
+  let js = Yojson.Safe.to_string
+    (Warden.human_log_to_json ~scope:"session" ~target:"s-sec" ~sessions:["s-sec"] ~interactions:kept ~truncated:false ()) in
+  assert_bool "json output has no raw secret"
+    (not (contains_sub js "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789")
+     && not (contains_sub js ghp));
+  let tbl = Warden.human_log_to_table ~scope:"session" ~target:"s-sec" ~interactions:kept ~truncated:false () in
+  assert_bool "table output has no raw secret"
+    (not (contains_sub tbl "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"))
+
 let suite =
   "warden" >::: [
+    "case_ticket_49_human_log_secret_redaction" >:: case_ticket_49_human_log_secret_redaction;
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
     "case_short_approve_edge_tag_and_non_quest_token" >:: case_short_approve_edge_tag_and_non_quest_token;
     "case_transcript_unreadable_warnings_in_json_table_and_human_log" >:: case_transcript_unreadable_warnings_in_json_table_and_human_log;

@@ -1022,4 +1022,17 @@ assert jq -e 'any(.findings[]; .rule == "red_ink_slice_thrash" and .severity == 
 assert jq -e 'all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_simp" >/dev/null
 rm -f docs/quests/2026-12-11-qsimp/quest.red-ink.json
 
+# 20. Ticket #49: bp3 warden human-log redacts Discord webhooks & tokens in JSON and table output
+sec_agy="$work/sec-agy"
+mkdir -p "$sec_agy/conv-sec-49/.system_generated/logs"
+cat > "$sec_agy/conv-sec-49/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of "$t_base")","content":"<USER_REQUEST>\nUse https://discord.com/api/webhooks/123456789/SecretTokenValue999 and ghp_1234567890abcdefghij123456\n</USER_REQUEST>"}
+EOF
+out_sec_json=$(bp warden human-log --session conv-sec-49 --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$sec_agy")
+assert jq -e '.ok == true and (.interactions | length) == 1' <<< "$out_sec_json" >/dev/null
+assert jq -e '(.interactions[0].human_said | contains("https://discord.com/api/webhooks/[REDACTED]")) and (.interactions[0].human_said | contains("SecretTokenValue999") | not) and (.interactions[0].human_said | contains("ghp_1234567890abcdefghij123456") | not)' <<< "$out_sec_json" >/dev/null
+out_sec_tbl=$(bp warden human-log --session conv-sec-49 --format table --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$sec_agy")
+assert grep -Fq 'discord.com/api/webhooks/[REDACTED]' <<< "$out_sec_tbl"
+if grep -q 'SecretTokenValue999' <<< "$out_sec_tbl"; then fail "table leaked discord webhook token"; fi
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"
