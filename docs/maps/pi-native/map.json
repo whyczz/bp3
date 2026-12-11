@@ -289,6 +289,8 @@
       "summary": "Land owner-signed TypeScript stack entry in `context.json`, create `extensions/bp3/package.json` and wire `node --test` into `make check-full`, and build `extensions/bp3/index.ts`: read-only FSM Understander (`{ quest?, map?, redInk? }`, `before_agent_start` header, `tool_call` desk/blueprint rails, `tool_execution_end` refresh, `/bp3` command), native TUI statusline/widget, `ask_question` TUI picker tool, and fail-open `bp3 q hooks` bridge.",
       "depends_on": [],
       "owns": [
+        "scripts/check-constraints",
+        "test/pi-ext.sh",
         "extensions/bp3/package.json",
         "extensions/bp3/index.ts",
         "extensions/bp3/fsm.ts",

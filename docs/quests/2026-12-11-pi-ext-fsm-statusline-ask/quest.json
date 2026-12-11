@@ -1,0 +1,309 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-pi-ext-fsm-statusline-ask",
+  "status": "proposed",
+  "date": "2026-12-11",
+  "title": "Pi Extension Foundation: TypeScript Signoff, FSM Understander, Statusline, Ask-Question & Hook Bridge",
+  "tldr": "Land owner-signed TypeScript stack + path-scoped constraint check + native `node --test` gate wiring and build `extensions/bp3/` core (`index.ts`): pure-core FSM Understander, live TUI statusline, `/bp3` command, `ask_question` TUI picker tool, and fail-open `bp3 q hooks` bridge.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Pi has no JSON hook runner, no built-in `ask_question` tool, and no awareness of Backpack 3's live quest/map/red-ink FSM. Agents running `/quest`, `/red-ink`, or `/induct` inside Pi burn turns polling `bp3`, risk editing files outside the active desk or mutating `quest.json` status, lack a live footer statusline, and cannot present structured TUI pickers for `/red-ink` slice LGTMs. Furthermore, `context.json#chapters.rules` currently omits TypeScript (removed in `signoffs[7]`) and `scripts/check-constraints` lacks path-scoped TypeScript import validation.",
+      "goal": "Establish the first-party Pi extension foundation under `extensions/bp3/` with zero npm runtime dependencies (Node 25 native `.ts` execution + host-provided Pi imports): land the owner-signed TypeScript stack entry, path-scoped constraint enforcement, and `node --test` gate wiring into `make check-full`, and ship the pure-core read-only FSM Understander (`{ quest?, map?, redInk? }`), live TUI footer statusline, `/bp3` command, `ask_question` TUI picker tool, and fail-open `bp3 q hooks` bridge.",
+      "demo": [
+        "$ make check-full -> runs `scripts/check-constraints` (accepts `.ts` strictly under `extensions/bp3/` with signed imports, rejects `.ts` outside `extensions/bp3/` or unsigned imports) and `node --test extensions/bp3/test/*.test.ts` (green; a deliberately failing TS test fails `make check-full`)",
+        "$ pi -e ./extensions/bp3/index.ts (inside an active quest desk) -> resolves the quest via `bp3 harness desk list --format json` + `bp3 q r <quest> --format json`, shows footer `bp3: <quest> [<node>]`, injects a 4-line live FSM section on `before_agent_start`, and blocks `edit`/`write` targeting a path outside the canonical desk root or mutating `quest.json` `\"status\"`",
+        "$ /bp3 (inside Pi TUI) -> refreshes live state and displays active quest/map/red-ink snapshot, ready nodes, legal edges, and desk path",
+        "LLM invokes `ask_question` in Pi TUI -> native `ctx.ui.select`/`input`/`confirm` picker returns `{ answered: true, selection }`; under `ctx.hasUI === false` (`pi -p` headless) returns `{ answered: false, reason: 'headless' }` without hanging"
+      ],
+      "success_picture": [
+        "Owner-signed TypeScript language entry (scoped strictly to `extensions/bp3/`, Node 25 built-ins + host-provided `@earendil-works/*` + `typebox`, zero bundled npm deps) and path-scoped enforcement in `scripts/check-constraints` pass cleanly.",
+        "`extensions/bp3/package.json` declares `\"pi\": { \"extensions\": [\"./index.ts\"] }`, `extensions/bp3/test/fsm.test.ts` exists from Node 1, and `test/pi-ext.sh` (registered in `test/suites.tsv`) executes `node --test extensions/bp3/test/*.test.ts` under `make check-full`.",
+        "Pure `extensions/bp3/fsm.ts` projects orthogonal `{ quest?, map?, redInk? }` from `bp3` JSON verdicts (resolved via `bp3 harness desk list --format json` matching canonical `cwd`) without touching SQLite, spawning processes, or duplicating FSM rules.",
+        "`index.ts` shell handles `bp3` CLI refresh + path/document canonicalization, injects a compact live FSM header via `before_agent_start` (`systemPromptOptions.sections`), blocks writes outside the active desk and `quest.json`/`map.json` status mutations on `tool_call`, and refreshes on `tool_execution_end` after `bp3` bash commands.",
+        "Native Pi footer (`ctx.ui.setStatus`) stays synced with `FsmSnapshot`, `/bp3` refreshes and renders live state + desk path on demand, `ask_question` works cleanly in TUI and refuses cleanly in headless mode, and `hooks.ts` emits fail-open `bp3 q hooks` payloads."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "from_map": "pi-native",
+        "reason": "Inherits full Entry Pass and Exit Pass preflight research from `docs/maps/pi-native/map.json#chapters.shape.preflight_research` (audited Pi 1.9.0 extension docs, Node v25.4.0 native TypeScript `--test` support, `context.json#chapters.rules.signoffs[7]`, `scripts/check-constraints`, and `src/quest/{main,hooks,render}.ml`)."
+      }
+    },
+    "scope": {
+      "in": [
+        "Update `context.json#chapters.rules` with owner-signed TypeScript language entry scoped strictly to `extensions/bp3/` (superseding `signoffs[7]`) and add path-scoped `.ts` classification + import checking to `scripts/check-constraints`.",
+        "Create `extensions/bp3/package.json` (`pi.extensions: [\"./index.ts\"]`, zero runtime `dependencies`), bootstrap `extensions/bp3/test/fsm.test.ts`, and wire `node --test extensions/bp3/test/*.test.ts` into `make check-full` via `test/pi-ext.sh` + `test/suites.tsv`.",
+        "Build 100% pure `extensions/bp3/fsm.ts`: `FsmSnapshot` (`{ quest?, map?, redInk? }`), `resolveDeskForCwd`, `parseFsmVerdicts`, `formatFsmHeader`, and `checkToolCallGuard` (taking canonicalized paths + previous/proposed blueprint content).",
+        "Build `extensions/bp3/statusline.ts` (`renderStatusline` + `/bp3` formatter), `extensions/bp3/hooks.ts` (fail-open `bp3 q hooks` emitter on `tool_execution_end`), `extensions/bp3/ask.ts` (`ask_question` tool over `ctx.ui.select`/`input`/`confirm` with headless guard), and `extensions/bp3/index.ts` thin I/O shell (CLI refresh, path/symlink canonicalization, lifecycle hooks, `/bp3` command).",
+        "Unit tests in `extensions/bp3/test/fsm.test.ts` covering cwd-to-desk resolution (quest desk, draft desk, multiple active quests, no matching desk), orthogonal projections, idle derivation, desk/symlink/traversal/status-mutation guards, headless/canceled/answered `ask_question`, and fail-open hook dispatch."
+      ],
+      "out": [
+        "`bp3_subagent` runner (`extensions/bp3/subagent.ts`, `tiers.ts`) — Wave 2 quest `2026-12-11-pi-ext-subagents`.",
+        "OCaml `Pi_s` author attribution, `Pi_tx.parse_interactions`, and `hooks.ml` Pi decoder — parallel Wave 1 quest `2026-12-11-pi-author-metrics-and-hooks`.",
+        "`bp3 skills install --harness=pi` extension delivery and `skills/*` updates — Wave 3 quest `2026-12-11-pi-install-and-skills`.",
+        "Auto-compaction at `node_fin`, Live Mini-Warden circuit breakers, and `/tree` explore rewind — frozen in `docs/icebox/2026-12-11-pi-superpowers.json`."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Read-only `bp3` JSON verdicts invoked by `index.ts` shell from `cwd`: `bp3 harness desk list --format json` (matches canonical `cwd` against open desk paths to pick the active quest/draft desk), `bp3 q r <quest> --format json` (only when a quest desk matched), `bp3 map r --format json`, and `bp3 red-ink status --format json` (all gracefully ignored when non-zero / outside a bp3 repo)",
+        "Pi extension tool `ask_question`: `{ prompt: string, options?: [{ label: string, description?: string }], allow_freeform?: boolean }`",
+        "Pi slash command `/bp3`: refreshes snapshot and displays live quest/map/red-ink state + desk path",
+        "Pi lifecycle events: `session_start`, `before_agent_start`, `tool_call`, `tool_execution_end`"
+      ],
+      "outputs": [
+        "Compact live FSM section injected in `before_agent_start` via `event.systemPromptOptions.sections` (empty/omitted when idle)",
+        "`tool_call` block `{ block: true, reason }` when canonicalized `edit`/`write` target escapes the active quest desk (including relative paths, `..` traversal, and symlinks) or alters/deletes `\"status\"` in `docs/quests/*/quest.json` or `docs/maps/*/map.json`",
+        "Footer `ctx.ui.setStatus('bp3', ...)` updated on `session_start`, `/bp3`, and after `bp3` bash commands (no-op when `ctx.hasUI === false`)",
+        "`ask_question` tool result `{ answered: true, selection, freeform? }` or `{ answered: false, reason: 'canceled'|'headless' }`",
+        "Fail-open JSON stdin payload `{ harness: 'pi', event, session_id, cwd, tool_name, tool_input, tool_error }` piped to `bp3 q hooks` (never throws or blocks)"
+      ],
+      "error_codes": [
+        "Preserves all OCaml `bp3` error codes unchanged; `tool_call` guard returns Pi `{ block: true, reason }` and `hooks.ts` is strictly fail-open."
+      ]
+    },
+    "design": {
+      "summary": "100% pure TypeScript core (`fsm.ts`, `statusline.ts`) paired with thin I/O adapters (`ask.ts`, `hooks.ts`) wired by `index.ts` shell. Active quest selection resolves canonical `cwd` against `bp3 harness desk list --format json` before calling `bp3 q r <quest> --format json`; `index.ts` canonicalizes tool paths and supplies previous/proposed blueprint content to pure `checkToolCallGuard`. Zero SQLite access, zero npm runtime dependencies, and native Node 25 `node --test` verification wired into `make check-full`.",
+      "data_models": [
+        "type DeskEntry = { runId: string; quest: string; path: string; ref: string; isDraft: boolean }",
+        "type QuestProjection = { slug: string; desk: string; readyNodes: string[]; activeNodes: { node: string; state: string; legalEdges: string[] }[] }",
+        "type MapProjection = { slug: string; wave?: number; status: string }",
+        "type RedInkProjection = { target: string; slice: string; turns: number; state: string }",
+        "type FsmSnapshot = { quest?: QuestProjection; map?: MapProjection; redInk?: RedInkProjection }",
+        "type GuardInput = { toolName: string; canonicalTarget: string; canonicalRepoRoot: string; prevContent?: string; nextContent?: string }"
+      ],
+      "state_machine": [
+        "Idle (all projections undefined) <-> Active (one or more of quest/map/redInk present); `index.ts` refreshes on `session_start`, `/bp3`, and `tool_execution_end` whenever a `bash` command invokes `bp3`.",
+        "Desk resolution: canonical `cwd` matching a quest desk binds `quest` to that slug; matching a draft desk binds no quest-write rail (keeps `redInk`/`map` active); no matching desk with multiple active quests stays quest-idle (never guesses another quest's desk).",
+        "`tool_call` guard: `index.ts` resolves tool `path` against `cwd`, canonicalizes existing path or nearest existing parent (`realpathSync`), reads `prevContent` and computes `nextContent` for blueprint JSON files, and calls pure `checkToolCallGuard(snap, guardInput)`."
+      ],
+      "functions": [
+        "resolveDeskForCwd(canonicalCwd, desks) -> DeskEntry | null (pure, fsm.ts)",
+        "parseFsmVerdicts(matchedDesk, questJson, mapJson, redInkJson) -> FsmSnapshot (pure, fsm.ts)",
+        "formatFsmHeader(snap) -> string | null (pure, fsm.ts)",
+        "checkToolCallGuard(snap, guardInput) -> { block: true; reason: string } | null (pure, fsm.ts)",
+        "renderStatusline(snap) -> string | undefined (pure, statusline.ts)",
+        "formatBp3Report(snap) -> string (pure, statusline.ts)",
+        "runAskQuestion(params, ui, hasUI) -> Promise<AskResult> (ask.ts)",
+        "emitHookEvent(payload, exec) -> Promise<void> (fail-open, hooks.ts)"
+      ],
+      "layout": [
+        "context.json (owner-signed TypeScript language entry scoped to `extensions/bp3/`)",
+        "scripts/check-constraints (path-scoped `.ts` classification + import validation)",
+        "extensions/bp3/package.json",
+        "extensions/bp3/fsm.ts (100% pure)",
+        "extensions/bp3/statusline.ts (100% pure)",
+        "extensions/bp3/ask.ts",
+        "extensions/bp3/hooks.ts",
+        "extensions/bp3/index.ts (thin I/O shell)",
+        "extensions/bp3/test/fsm.test.ts",
+        "test/pi-ext.sh (registered in `test/suites.tsv`)"
+      ],
+      "names": [
+        "Pi tool: `ask_question` (matches `bp3 warden human-log` parser)",
+        "Pi command: `/bp3`",
+        "Footer status key: `bp3`",
+        "Test suite: `test/pi-ext.sh` + `extensions/bp3/test/fsm.test.ts`"
+      ],
+      "concepts": [
+        "Orthogonal FSM Projection (`{ quest?, map?, redInk? }` derived from `bp3` JSON verdicts via cwd-to-desk resolution, never a second state engine)",
+        "Cache-Safe Prompt Section (`before_agent_start` `systemPromptOptions.sections` diffing)"
+      ],
+      "diagrams": [
+        {
+          "title": "extensions/bp3/ Pure Core vs Thin Pi I/O Shell",
+          "format": "ascii",
+          "lines": [
+            "index.ts [thin I/O shell]:",
+            "  - session_start / /bp3 / bp3 bash end -> `bp3 harness desk list` + `q r <q>` + `map r` + `red-ink status`",
+            "  - tool_call -> canonicalize path + read prev/next blueprint -> fsm.checkToolCallGuard()",
+            "       |",
+            "       v",
+            "fsm.ts [100% pure]: resolveDeskForCwd + parseFsmVerdicts -> FsmSnapshot { quest?, map?, redInk? }",
+            "  ├── formatFsmHeader()    -> before_agent_start (systemPromptOptions.sections)",
+            "  ├── checkToolCallGuard() -> tool_call ({ block: true, reason } | null)",
+            "  └── statusline.ts [pure] -> ctx.ui.setStatus('bp3', ...) + /bp3 report",
+            "",
+            "ask.ts  : registerTool('ask_question') -> ctx.ui.select/input/confirm (or headless)",
+            "hooks.ts: tool_execution_end -> fail-open stdin JSON -> `bp3 q hooks`"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Bundle vitest/tsx/esbuild in extensions/bp3/node_modules",
+          "why_rejected": "Node v25.4.0 runs TypeScript `.ts` files natively with `node --test`, so zero npm dependencies or build steps are needed."
+        },
+        {
+          "option": "Read ~/.local/share/bp3/bp3.sqlite directly from TypeScript or add a persistent setWidget alongside setStatus",
+          "why_rejected": "Direct SQLite access violates `ledger-is-truth`; `setWidget` duplicates the footer + `/bp3` report (cut by Exit Pass simplifier)."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Extension loaded in a non-bp3 directory, when `bp3` is not on PATH, or when refresh fails",
+          "mitigation": "`index.ts` checks for `backpack.json` at repo root and catches spawn errors cleanly, staying idle with zero UI noise and no stale desk blocks."
+        },
+        {
+          "scenario": "Multiple active quests exist while `cwd` is the main repo checkout (not a quest desk)",
+          "mitigation": "`resolveDeskForCwd` matches only canonical desk paths; unmatched `cwd` leaves `snap.quest` undefined so the guard never enforces another quest's desk."
+        },
+        {
+          "scenario": "Tool targets a relative path, `..` traversal, or symlink escaping the active desk, or deletes/replaces `status` in `quest.json`",
+          "mitigation": "`index.ts` canonicalizes existing paths / destination parents via `realpathSync` and computes full `nextContent` for `edit`/`write` before calling pure `checkToolCallGuard`."
+        },
+        {
+          "scenario": "Extension loaded inside a headless `pi -p` invocation (`ctx.hasUI === false`)",
+          "mitigation": "Footer status updates short-circuit when `!ctx.hasUI`, and `ask_question` immediately returns `{ answered: false, reason: 'headless' }` without blocking."
+        },
+        {
+          "scenario": "`bp3 q hooks` exits non-zero or times out",
+          "mitigation": "`hooks.ts` enforces a 2s timeout, swallows errors, and never blocks or throws."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Node 25 native `node --test` over `.ts` with zero npm dependencies",
+        "before": "Unspecified TypeScript test runner and package dependencies.",
+        "after": "Use Node v25.4.0 native TypeScript execution (`node --test extensions/bp3/test/*.test.ts`) invoked by `test/pi-ext.sh` in `test/suites.tsv`; zero runtime or dev npm dependencies; bootstrap `fsm.test.ts` in Node 1 so the gate runs real tests immediately.",
+        "owner_words": "Agreed on thin first-party TypeScript Pi package under extensions/bp3/.",
+        "date": "2026-12-11"
+      },
+      {
+        "topic": "TypeScript stack signoff scoped strictly to `extensions/bp3/` with checker enforcement",
+        "before": "`context.json#chapters.rules.signoffs[7]` previously removed Node/TypeScript and `scripts/check-constraints` checked extensions globally.",
+        "after": "Add owner-signed TypeScript entry in `context.json#chapters.rules.languages` scoped strictly to `extensions/bp3/` (Node built-ins + host-provided `@earendil-works/*` + `typebox`) and update `scripts/check-constraints` to enforce path scoping and signed imports.",
+        "owner_words": "i think that'd be swell ... oh we'd need 1. subagents 2. statusline 3. fsm understander ... and the ask question tool ... yep, let's draft it",
+        "date": "2026-12-11"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit-rc-1",
+          "rule_id": "red-chair.scoped-stack-enforcement",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`scripts/check-constraints` matched extensions globally and dispatched Node import checks only for language `node`, so scoping TypeScript to `extensions/bp3/` was unenforced.",
+          "evidence": "scripts/check-constraints:140-150,175-200",
+          "disposition": "settled",
+          "resolution": "Added `scripts/check-constraints` to `node-ts-signoff-and-pkg` with explicit path-scoped TypeScript classification + import validation and negative tests."
+        },
+        {
+          "id": "exit-rc-2",
+          "rule_id": "red-chair.active-quest-resolution",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`bp3 q r --format json` lists all quests rather than selecting the active desk's quest.",
+          "evidence": "src/quest/main.ml:1629-1642",
+          "disposition": "settled",
+          "resolution": "Defined cwd-to-desk-to-quest resolution via `bp3 harness desk list --format json` before calling `bp3 q r <quest> --format json`, with fixtures for quest desk, draft desk, multiple active quests, and unmatched cwd."
+        },
+        {
+          "id": "exit-rc-3",
+          "rule_id": "red-chair.intermediate-test-gate",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`node-ts-signoff-and-pkg` registered `node --test extensions/bp3/test/*.test.ts` before any `.test.ts` file existed.",
+          "evidence": "chapters.nodes[id=node-ts-signoff-and-pkg].output",
+          "disposition": "settled",
+          "resolution": "Added bootstrap `extensions/bp3/test/fsm.test.ts` to `node-ts-signoff-and-pkg` outputs so `make check-full` executes a real strict test suite from Node 1."
+        },
+        {
+          "id": "exit-rc-4",
+          "rule_id": "red-chair.guard-contract",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`checkToolCallGuard` needed canonicalized paths (relative/traversal/symlink) and previous/proposed blueprint content to enforce status immutability reliably.",
+          "evidence": "chapters.design.functions and chapters.design.state_machine",
+          "disposition": "settled",
+          "resolution": "Defined `index.ts` I/O boundary (path canonicalization via `realpathSync` + `prevContent`/`nextContent` computation) feeding pure `checkToolCallGuard`, with fixtures for traversal, symlink escape, status deletion, and whole-file replacement."
+        },
+        {
+          "id": "exit-simp-1",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "`FsmSnapshot.stale`, `/bp3` subcommands, `setWidget`, and I/O `refreshFsm` inside `fsm.ts` added unnecessary state and surface.",
+          "evidence": "chapters.design and chapters.contract",
+          "disposition": "settled",
+          "resolution": "Removed `stale`, collapsed `/bp3` to one refresh+display command, removed `setWidget`, and kept `fsm.ts` 100% pure with CLI refresh in `index.ts`."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (updates languages + signoffs for TypeScript scoped to extensions/bp3/)",
+        "context.json#chapters.craft (craft.small-cohesive-units, craft.simple-made-easy-density, craft.challenge-stale-constraints)",
+        "docs/maps/pi-native/map.json#chapters.red_chair (inherits resolved Exit Pass findings rc-1..rc-5)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-ts-signoff-and-pkg",
+        "node": "pkg.1",
+        "title": "ts-signoff-and-pkg",
+        "tldr": "Sign TS for `extensions/bp3/` in `context.json` + `check-constraints`, add `package.json` + bootstrap test, and wire `node --test` gate.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add the owner-signed TypeScript language entry (scoped strictly to `extensions/bp3/`, zero npm runtime deps, Node 25 built-ins + host-provided `@earendil-works/*` + `typebox`) to `context.json#chapters.rules`, update `scripts/check-constraints` to enforce path-scoped `.ts` membership and signed imports, create `extensions/bp3/package.json` declaring `pi.extensions: [\"./index.ts\"]` plus a real bootstrap `extensions/bp3/test/fsm.test.ts`, and wire `test/pi-ext.sh` (`node --test extensions/bp3/test/*.test.ts`) into `test/suites.tsv` so `make check-full` enforces TypeScript extension tests.",
+        "output": "context.json, scripts/check-constraints, extensions/bp3/package.json, extensions/bp3/test/fsm.test.ts, test/pi-ext.sh, test/suites.tsv",
+        "acceptance": {
+          "objective": "`scripts/check-constraints` accepts `.ts` files with signed imports strictly under `extensions/bp3/` (rejecting `.ts` outside `extensions/bp3/` and unsigned imports inside it), and `make check-full` runs `node --test` over `extensions/bp3/test/fsm.test.ts`.",
+          "prove_by": [
+            "bash scripts/check-constraints",
+            "bash test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "`scripts/check-constraints` passes with the new signoff (and negative tests confirm rejection of `.ts` outside `extensions/bp3/` and unsigned imports), `test/pi-ext.sh` runs strictly against `extensions/bp3/test/fsm.test.ts` in `test/suites.tsv`, and a deliberately failing `.test.ts` makes `make check-full` exit non-zero."
+        }
+      },
+      {
+        "id": "node-fsm-understander-and-statusline",
+        "node": "fsm.1",
+        "title": "fsm-understander-and-statusline",
+        "tldr": "Build pure `fsm.ts` (cwd-to-desk, `{ quest?, map?, redInk? }`, header, desk/status guards), pure `statusline.ts`, fail-open `hooks.ts`, and tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-ts-signoff-and-pkg"
+        ],
+        "intent": "Implement 100% pure `extensions/bp3/fsm.ts` (`resolveDeskForCwd`, `parseFsmVerdicts`, `formatFsmHeader`, `checkToolCallGuard`), pure `extensions/bp3/statusline.ts` (`renderStatusline`, `formatBp3Report`), and `extensions/bp3/hooks.ts` (fail-open `bp3 q hooks` stdin JSON emitter with 2s timeout), plus comprehensive unit tests in `extensions/bp3/test/fsm.test.ts`.",
+        "output": "extensions/bp3/fsm.ts, extensions/bp3/statusline.ts, extensions/bp3/hooks.ts, extensions/bp3/test/fsm.test.ts",
+        "acceptance": {
+          "objective": "Pure cwd-to-desk resolution, orthogonal FSM projections, cache-safe header formatting, desk/symlink/traversal/status-mutation `tool_call` guards, footer statusline + `/bp3` formatting, and fail-open hook emission are verified by `node --test`.",
+          "prove_by": [
+            "node --test extensions/bp3/test/fsm.test.ts",
+            "bash test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "All unit tests pass covering quest desk, draft desk, multiple active quests, unmatched cwd, orthogonal quest+map+redInk combinations, idle derivation, relative/traversal/symlink desk escapes, blueprint status edit/deletion/replacement blocks, and fail-open hook error handling."
+        }
+      },
+      {
+        "id": "node-ask-question-and-wiring",
+        "node": "ask.1",
+        "title": "ask-question-and-wiring",
+        "tldr": "Build `ask_question` TUI picker tool (`ask.ts`) with headless guard and wire the thin Pi extension shell (`index.ts`).",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-fsm-understander-and-statusline"
+        ],
+        "intent": "Implement `extensions/bp3/ask.ts` (`ask_question` tool using `ctx.ui.select`/`input`/`confirm` in TUI mode and returning `{ answered: false, reason: 'headless' }` when `!ctx.hasUI`) and wire the thin I/O shell `extensions/bp3/index.ts` (CLI refresh via `bp3 harness desk list` + `q r <quest>` + `map r` + `red-ink status`, path/symlink canonicalization + `prevContent`/`nextContent` guard preparation, `session_start`, `before_agent_start`, `tool_call`, `tool_execution_end`, `/bp3`, `ask_question`), extending `extensions/bp3/test/fsm.test.ts` with `ask_question` TUI/canceled/headless tests and a Pi extension load smoke check.",
+        "output": "extensions/bp3/ask.ts, extensions/bp3/index.ts, extensions/bp3/test/fsm.test.ts",
+        "acceptance": {
+          "objective": "`extensions/bp3/index.ts` loads cleanly in Pi (`pi -e ./extensions/bp3/index.ts`), registers `ask_question` and `/bp3`, enforces canonicalized FSM guards, updates footer statusline in TUI mode, and stays safe in headless `-p` mode.",
+          "prove_by": [
+            "node --test extensions/bp3/test/fsm.test.ts",
+            "bash test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit tests for `ask_question` (answered, freeform, canceled, headless) and `index.ts` shell wiring pass under `make check-full`, and `pi -p --no-session -e ./extensions/bp3/index.ts` loads the extension with zero errors."
+        }
+      }
+    ]
+  }
+}
