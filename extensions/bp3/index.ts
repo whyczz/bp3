@@ -149,14 +149,14 @@ function refreshFsmFromCli(cwd: string): { repoRoot: string | null; snap: FsmSna
   const repoRoot = findRepoRoot(cwd);
   if (!repoRoot) return { repoRoot: null, snap: {} };
   const canonicalCwd = canonicalizePath(cwd, cwd);
-  const desks = parseDeskList(runBp3Json(["harness", "desk", "list", "--format", "json"], cwd));
+  const desks = parseDeskList(runBp3Json(["harness", "desk", "list"], cwd));
   const matchedDesk = resolveDeskForCwd(canonicalCwd, desks);
   const questJson =
     matchedDesk && !matchedDesk.isDraft
-      ? runBp3Json(["q", "r", matchedDesk.quest, "--format", "json"], cwd)
+      ? runBp3Json(["q", "r", matchedDesk.quest], cwd)
       : null;
-  const mapJson = runBp3Json(["map", "r", "--format", "json"], cwd);
-  const redInkJson = runBp3Json(["red-ink", "status", "--format", "json"], cwd);
+  const mapJson = runBp3Json(["map", "r"], cwd);
+  const redInkJson = runBp3Json(["red-ink", "status"], cwd);
   return {
     repoRoot,
     snap: parseFsmVerdicts(matchedDesk, questJson, mapJson, redInkJson),
@@ -191,7 +191,7 @@ export default function bp3Extension(pi: ExtensionAPI): void {
 
   const syncUi = (ctx: { hasUI: boolean; ui: { setStatus(k: string, v: string | undefined): void } }) => {
     if (ctx.hasUI) {
-      ctx.ui.setStatus("bp3", renderStatusline(state.snap));
+      ctx.ui.setStatus("bp3", renderStatusline(state.snap, state.repoRoot !== null));
     }
   };
 

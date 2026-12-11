@@ -32,7 +32,7 @@ describe("extensions/bp3 package manifest", () => {
 describe("fsm.ts cwd-to-desk resolution", () => {
   const desks: DeskEntry[] = parseDeskList({
     ok: true,
-    desks: [
+    worktrees: [
       { run_id: "quest-q1", quest: "q1", path: "/tmp/desks/quests/q1", ref: "quest/q1", node: "(quest)" },
       { run_id: "quest-q2", quest: "q2", path: "/tmp/desks/quests/q2", ref: "quest/q2", node: "(quest)" },
       { run_id: "draft-d1", quest: "d1", path: "/tmp/desks/drafts/d1", ref: "draft/d1", node: "(draft)" },
@@ -119,6 +119,7 @@ describe("fsm.ts orthogonal projections & header", () => {
     assert.equal(isFsmIdle(finishedSnap), true);
     assert.equal(formatFsmHeader(finishedSnap), null);
     assert.equal(renderStatusline(finishedSnap), undefined);
+    assert.equal(renderStatusline(finishedSnap, true), "bp3: idle");
     assert.ok(formatBp3Report(finishedSnap).includes("idle"));
 
     const canceledSnap = parseFsmVerdicts(

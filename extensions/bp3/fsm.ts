@@ -85,9 +85,11 @@ function isInsideDir(target: string, dir: string): boolean {
 
 export function parseDeskList(raw: unknown): DeskEntry[] {
   const obj = asObj(raw);
-  if (!obj || obj.ok !== true || !Array.isArray(obj.desks)) return [];
+  if (!obj || obj.ok !== true) return [];
+  const list = Array.isArray(obj.worktrees) ? obj.worktrees : Array.isArray(obj.desks) ? obj.desks : null;
+  if (!list) return [];
   const out: DeskEntry[] = [];
-  for (const item of obj.desks) {
+  for (const item of list) {
     const d = asObj(item);
     if (!d) continue;
     const runId = asStr(d.run_id) ?? "";

@@ -1,8 +1,8 @@
 // Pure Backpack 3 (bp3) TUI footer statusline and /bp3 report formatters.
 import { isFsmIdle, type FsmSnapshot } from "./fsm.ts";
 
-export function renderStatusline(snap: FsmSnapshot): string | undefined {
-  if (isFsmIdle(snap)) return undefined;
+export function renderStatusline(snap: FsmSnapshot, inBp3Repo = false): string | undefined {
+  if (isFsmIdle(snap)) return inBp3Repo ? "bp3: idle" : undefined;
   const parts: string[] = [];
   if (snap.quest) {
     const focus =
