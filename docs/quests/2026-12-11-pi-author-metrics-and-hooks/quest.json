@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-pi-author-metrics-and-hooks",
+  "status": "proposed",
+  "date": "2026-12-11",
+  "title": "OCaml Pi Parity: Pi_s Author-Session Attribution, Ask-Question Human-Log & Pi Hooks",
+  "tldr": "Add `Pi_s` author-window attribution in `Pi_tx`/`Metrics_io`, pair `ask_question` toolCalls/toolResults in `Pi_tx.parse_interactions`, and decode Pi extension payloads in `bp3 q hooks`.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Backpack 3 scrapes Pi grader transcripts (`Pi` in `src/quest/metrics_io.ml`), but `Metrics_io.author_session` only has `Claude_s` and `Agy_s` — running `/induct-quest` in Pi leaves every handoff with `author_missing` and blinds Warden Layer 2 (`context_bloat`, `retry_loop`, `human_steer`). In addition, `Pi_tx.parse_interactions` (`src/quest/pi_tx.ml:177-199`) ignores all `toolResult` messages, so Pi `ask_question` answers never appear in `bp3 warden human-log`, and `src/quest/hooks.ml` does not decode normalized Pi extension hook payloads.",
+      "goal": "Give Pi full OCaml parity with Claude Code and Antigravity across author-session metrics, Warden `human-log` interaction extraction, and fail-open `bp3 q hooks` witness events — extending existing pure OCaml modules with zero new languages, libraries, or SQLite schema changes.",
+      "demo": [
+        "$ bp3 q <quest> metrics scrape --pi-dir <fixture_dir> -> attributes Pi author windows with run key `pi:<session_id>`, zero `author_missing`, and non-overlapping per-cycle token/tool attribution",
+        "$ bp3 warden human-log --session <pi_sid> -> extracts both `user_input` turns and paired `ask_question` toolCall+toolResult answers (skipping canceled/headless non-answers cleanly)",
+        "$ echo '{\"harness\":\"pi\",\"event\":\"tool_execution_end\",\"session_id\":\"s1\",\"cwd\":\"...\",\"tool_name\":\"bash\",\"tool_input\":{\"command\":\"git commit ...\"}}' | bp3 q hooks -> exits 0 and emits a valid witnessed ledger event"
+      ],
+      "success_picture": [
+        "`Pi_tx` exposes pure `casts_handoff`, `window_spend`, `assign`, `author_cost`, and `window_times` matching `Claude_tx`/`Agy_tx` non-overlapping window invariants.",
+        "`Pi_tx.parse_interactions` pairs `ask_question` `toolCall` and `toolResult` entries by `toolCallId`, emitting `ht_source = \"ask_question\"` for answered calls and skipping canceled/headless/error non-answers (including interleaved calls).",
+        "`Metrics_io.author_session` includes `Pi_s` sharing one lazy `pi_parsed` pass with `graders`, so `bp3 q <quest> metrics scrape` and `bp3 warden <quest>` attribute Pi author sessions with zero `author_missing`.",
+        "`Hooks` (`src/quest/hooks.ml`) decodes Pi extension JSON payloads cleanly, stays strictly fail-open (exit 0), and is verified by `test/hooks-pi.sh` registered in `test/suites.tsv`."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "from_map": "pi-native",
+        "reason": "Inherits full Entry Pass and Exit Pass preflight research from `docs/maps/pi-native/map.json#chapters.shape.preflight_research` (audited `src/quest/pi_tx.ml:177-199`, `src/quest/metrics_io.ml:540-660`, `src/quest/claude_tx.ml:395-425`, `src/quest/agy_tx.ml:248-271`, `src/quest/hooks.ml:51-85`, and `src/warden/warden_io.ml:297`)."
+      }
+    },
+    "scope": {
+      "in": [
+        "Extend pure `src/quest/pi_tx.ml` with `bash_calls` retention, `casts_handoff`, `window_spend`, `assign`, `author_cost`, `window_times`, and `parse_interactions` `ask_question` call+result pairing by `toolCallId`.",
+        "Extend `src/quest/metrics_io.ml` with `Pi_s of string * Pi_tx.tx` in `author_session`, shared lazy `pi_parsed` in `load_all_inputs`, and `Pi_s` handling in `author_pass`.",
+        "Extend `src/quest/hooks.ml` to decode Pi extension JSON payloads (`harness: \"pi\"`, `event`, `session_id`, `cwd`, `tool_name`, `tool_input`, `tool_error`).",
+        "Add unit tests in `test/unit/test_pi_tx.ml` (including QCheck2 non-overlap law) and integration suites `test/pi-metrics.sh` + `test/hooks-pi.sh` (registered in `test/suites.tsv`)."
+      ],
+      "out": [
+        "First-party TypeScript Pi extension (`extensions/bp3/`) — parallel Wave 1 quest `2026-12-11-pi-ext-fsm-statusline-ask` and Wave 2 quest `2026-12-11-pi-ext-subagents`.",
+        "`bp3 skills install --harness=pi` extension delivery and `skills/*` updates — Wave 3 quest `2026-12-11-pi-install-and-skills`.",
+        "Resumed cycle-2 grader attribution (`--session <prev_id>`) — deferred to `docs/icebox/2026-12-11-pi-superpowers.json`."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Pi JSONL transcripts under `~/.pi/agent/sessions/--<slug>--/*.jsonl` (or `--pi-dir` override)",
+        "Pi `ask_question` toolCall (`type: \"toolCall\"`, `name: \"ask_question\"`, `id`, `arguments.prompt`) + toolResult (`role: \"toolResult\"`, `toolCallId`, `content` JSON `{ answered, selection, freeform? }`)",
+        "Pi hook stdin JSON to `bp3 q hooks`: `{ harness: \"pi\", event: \"tool_execution_end\", session_id: string, cwd: string, tool_name: string, tool_input: object, tool_error: boolean }`"
+      ],
+      "outputs": [
+        "`bp3 q <quest> metrics scrape` emits `author_*` metric rows with `source: \"pi\"`, `run_id: \"pi:<session_id>\"`, and `author_missing = 0` for Pi-authored handoffs",
+        "`bp3 warden <quest>` and `bp3 warden human-log --session <pi_sid>` surface Pi Layer-2 `joined_trace`s and paired `ask_question` `Tx.human_turn`s (`ht_source = \"ask_question\"`)",
+        "`bp3 q hooks` accepts Pi payloads, records witnessed events on active runs, and always exits 0"
+      ],
+      "error_codes": [
+        "Preserves all existing `bp3 q`, `bp3 warden`, and `bp3 q hooks` error/warning codes unchanged; `bp3 q hooks` remains fail-open (exit 0)."
+      ]
+    },
+    "design": {
+      "summary": "Pure functional extensions to `Pi_tx` (mirroring `Agy_tx` / `Claude_tx` author-window math and pairing `ask_question` toolCalls/toolResults by `toolCallId`), one `Pi_s` branch in `Metrics_io.author_pass` sharing a single lazy parse with `graders`, and additive Pi payload decoding in `Hooks`.",
+      "data_models": [
+        "`Pi_tx.tx`: add `bash_calls : (float * string) list` (paired `(epoch_s, cmd)` for every bash `toolCall`) and `bad_usage_stamps : float list` (epoch seconds of rejected usage entries for per-window `w_bad` locality); keep existing `e_ts` on `entry` and parse once inside `assign`",
+        "`Pi_tx.window_spend`: `{ w_key; w_entries; w_tools; w_events; w_user_steps; w_errors; w_bad }` (mirrors `Agy_tx.window_spend`)",
+        "`Metrics_io.author_session`: `Claude_s of string * Claude_tx.session | Agy_s of string * Agy_tx.tx | Pi_s of string * Pi_tx.tx`"
+      ],
+      "state_machine": [
+        "Author-window assignment (`Pi_tx.assign`): sort windows by `(upto, from)`, assign each timestamped `entry` / `tool_span` / `tool_event` / `user_step` to at most one window `(prev_upto, upto]` so overlapping or back-to-back cycles never double-count tokens.",
+        "`parse_interactions` pairing: track pending `ask_question` calls in a map `toolCallId -> (prompt, nearby_edges)`; on matching `role = \"toolResult\"`, decode `{ answered, selection, freeform }` — emit `Tx.human_turn` iff `answered = true` and non-empty answer text, else drop cleanly."
+      ],
+      "functions": [
+        "`Pi_tx.casts_handoff tx ~quest ~node ~commit ~from ~upto -> bool`",
+        "`Pi_tx.assign tx windows -> window_spend list`",
+        "`Pi_tx.author_cost entries tool_spans tool_errors -> Tx.cost`",
+        "`Pi_tx.window_times tx ~from ~upto -> Tx.window_times`",
+        "`Pi_tx.parse_interactions text -> Tx.human_turn list` (extended with `ask_question` pairing)",
+        "`Hooks.normalize_pi_event`: single normalization rule mapping Pi `event = \"tool_execution_end\"` + `tool_error: true` -> `PostToolUseFailure` (and `tool_error: false` -> `PostToolUse`) before both session-binding updates and ledger emission, plus safe completion-time run binding when `BP3_RUN_ID`/`BP3_QUEST`/`BP3_NODE` are set; reuses existing `command_of`/`file_path_of` unchanged"
+      ],
+      "layout": [
+        "src/quest/pi_tx.ml",
+        "src/quest/metrics_io.ml",
+        "src/quest/hooks.ml",
+        "src/warden/warden_io.ml (verify Pi author traces + human-log wiring; touch only if needed)",
+        "test/unit/test_pi_tx.ml",
+        "test/pi-metrics.sh",
+        "test/hooks-pi.sh",
+        "test/suites.tsv"
+      ],
+      "names": [
+        "Constructor: `Pi_s` in `Metrics_io.author_session`",
+        "Human-turn source: `\"ask_question\"` (matches existing Warden `human-log` and `red_ink_lgtm_unverified` consumers)",
+        "Hook harness tag: `\"pi\"`"
+      ],
+      "concepts": [
+        "Single-parse lazy transcript sharing (`pi_parsed` shared by `graders` and `sessions` in `Metrics_io.load_all_inputs`)",
+        "Non-overlapping author-window attribution (mirrors `Claude_tx.assign` and `Agy_tx.assign`)"
+      ],
+      "diagrams": [
+        {
+          "title": "Pi Transcript -> Author Metrics, Warden Human-Log & Hooks",
+          "format": "ascii",
+          "lines": [
+            "~/.pi/agent/sessions/--<slug>--/*.jsonl",
+            "   |",
+            "   +--> Pi_tx.parse (lazy once in Metrics_io.load_all_inputs)",
+            "   |      ├── graders : Pi (path, tx)       [existing]",
+            "   |      └── sessions: Pi_s (path, tx)     [new: casts_handoff + assign]",
+            "   |",
+            "   +--> Pi_tx.parse_interactions            [new: pair ask_question by toolCallId]",
+            "          └── Warden_io.load_human_log_* -> bp3 warden human-log",
+            "",
+            "Pi extension -> stdin JSON {harness:\"pi\",...} -> Hooks (bp3 q hooks) -> ledger"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Feed token/usage metrics from Pi hooks into SQLite instead of scraping Pi JSONL",
+          "why_rejected": "Cut by Entry Pass simplifier.collapse: `Pi_tx` and `Metrics_io` already own transcript-derived usage; a second hook-fed accounting stream would duplicate and drift."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Pi session has interleaved `ask_question` calls, or an `ask_question` call returns `{ answered: false, reason: 'canceled' | 'headless' }` or `isError: true`",
+          "mitigation": "Pending calls are keyed by `toolCallId` (never a single scalar ref), and only `answered: true` non-error results with non-empty text emit `Tx.human_turn`."
+        },
+        {
+          "scenario": "Pi session has malformed JSON lines or missing `usage` fields inside an author window",
+          "mitigation": "`w_bad > 0` increments `author_bad_usage` (matching `Claude_s` / `Agy_s`), never silently emitting corrupted token counts."
+        },
+        {
+          "scenario": "`bp3 q hooks` receives malformed or partial Pi JSON",
+          "mitigation": "Fail-open: return `no_write` JSON and exit 0, never blocking a Pi tool call."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Extend existing OCaml `Pi_tx`/`Metrics_io` pipeline instead of a parallel collector",
+        "before": "`Metrics_io.author_session` handled only `Claude_s` and `Agy_s`.",
+        "after": "Add `Pi_s` to `Metrics_io.author_session` sharing one lazy `pi_parsed` pass with `graders`, and pair `ask_question` toolCalls/toolResults inside `Pi_tx.parse_interactions`.",
+        "owner_words": "Adopted from Entry/Exit Pass findings on docs/maps/pi-native/map.json.",
+        "date": "2026-12-11"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit-rc-1",
+          "rule_id": "red-chair.pi-hook-binding",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Pi emits only tool_execution_end, while hooks.ml creates run bindings only on PreToolUse, leaving fresh Pi sessions unable to emit witnessed events.",
+          "evidence": "src/quest/hooks.ml:1213-1248,1288-1291",
+          "disposition": "settled",
+          "resolution": "Added safe completion-time run binding for Pi events when BP3_RUN_ID/BP3_QUEST/BP3_NODE are present, tested from an empty binding registry in test/hooks-pi.sh."
+        },
+        {
+          "id": "exit-rc-2",
+          "rule_id": "red-chair.pi-hook-error-contract",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "tool_error lacked a JSON type and normalization into PostToolUseFailure before session-binding updates and ledger emission.",
+          "evidence": "src/quest/hooks.ml:1186-1196,1293,1314-1320",
+          "disposition": "settled",
+          "resolution": "Typed tool_error as boolean and defined one normalize_pi_event rule (tool_error=true -> PostToolUseFailure, false -> PostToolUse) applied before both session-binding and ledger emission, with failing-check and failing-command fixtures."
+        },
+        {
+          "id": "exit-rc-3",
+          "rule_id": "red-chair.pi-bad-usage-locality",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Per-window bad-usage attribution lacked timestamped rejected usage entries.",
+          "evidence": "src/quest/pi_tx.ml:59-64",
+          "disposition": "settled",
+          "resolution": "Added bad_usage_stamps : float list on Pi_tx.tx so assign locates rejected usage entries in the exact author cycle."
+        },
+        {
+          "id": "exit-simp-1",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "entry_ts duplicated e_ts on Pi_tx.entry, and command_of/file_path_of already decode tool_input.command and tool_input.path.",
+          "evidence": "src/quest/pi_tx.ml:9 and src/quest/hooks.ml:51-77",
+          "disposition": "settled",
+          "resolution": "Removed entry_ts (parse e_ts once in assign) and reused existing Hooks.command_of/file_path_of unchanged."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (pure OCaml + bash only; zero new languages or libraries)",
+        "context.json#chapters.craft (craft.small-cohesive-units, craft.pipeline-over-imperative-loop, craft.simple-made-easy-density)",
+        "docs/maps/pi-native/map.json#chapters.red_chair (inherits Exit Pass finding rc-4)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-pi-tx-author-and-interactions",
+        "node": "pi-tx.1",
+        "title": "pi-tx-author-and-interactions",
+        "tldr": "Add `Pi_tx` author-window functions (`casts_handoff`, `assign`, `author_cost`, `window_times`) and `ask_question` pairing in `parse_interactions`.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Extend pure `src/quest/pi_tx.ml` to retain bash tool-call commands with timestamps, implement `casts_handoff`, `window_spend`, `assign`, `author_cost`, and `window_times` mirroring `Claude_tx`/`Agy_tx`, and update `parse_interactions` to pair `ask_question` `toolCall` and `toolResult` entries by `toolCallId` (handling answered, freeform, canceled, headless, error, and interleaved calls), with OUnit2 + QCheck2 tests in `test/unit/test_pi_tx.ml`.",
+        "output": "src/quest/pi_tx.ml, test/unit/test_pi_tx.ml",
+        "acceptance": {
+          "objective": "`Pi_tx` attributes non-overlapping author windows cleanly and extracts paired `ask_question` human turns without false positives on canceled/headless/error results.",
+          "prove_by": [
+            "dune test",
+            "make check-full"
+          ],
+          "done_when": "OUnit2 and QCheck2 tests in `test/unit/test_pi_tx.ml` pass covering `casts_handoff`, non-overlapping `assign` across consecutive cycles, `bad_usage` propagation, and `parse_interactions` for answered, freeform, canceled, headless, and interleaved `ask_question` calls."
+        }
+      },
+      {
+        "id": "node-metrics-io-pi-author",
+        "node": "metrics.1",
+        "title": "metrics-io-pi-author",
+        "tldr": "Wire `Pi_s` into `Metrics_io.author_session` + `author_pass` (shared lazy parse) and verify Pi author traces + `human-log` in `test/pi-metrics.sh`.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-pi-tx-author-and-interactions"
+        ],
+        "intent": "Add `Pi_s of string * Pi_tx.tx` to `Metrics_io.author_session` in `src/quest/metrics_io.ml`, share one lazy `pi_parsed` pass between `graders` and `sessions` in `load_all_inputs`, emit `author_*` metrics and Layer-2 `joined_trace`s in `author_pass` using `pi_run_of_path`, verify `Warden_io` surfaces Pi author traces and `ask_question` `human-log` turns cleanly, and add end-to-end fixture assertions in `test/pi-metrics.sh`.",
+        "output": "src/quest/metrics_io.ml, src/warden/warden_io.ml, test/pi-metrics.sh",
+        "acceptance": {
+          "objective": "`bp3 q <quest> metrics scrape` attributes Pi author sessions with zero `author_missing`, and `bp3 warden` reads Pi author traces and `ask_question` human-log turns.",
+          "prove_by": [
+            "bash test/pi-metrics.sh",
+            "make check-full"
+          ],
+          "done_when": "`test/pi-metrics.sh` passes proving Pi author scrape (`source=pi`, `run_id=pi:...`, `author_missing=0`), multi-cycle non-overlap, and `bp3 warden human-log` extraction of Pi `ask_question` answers."
+        }
+      },
+      {
+        "id": "node-hooks-pi-payload",
+        "node": "hooks.1",
+        "title": "hooks-pi-payload",
+        "tldr": "Decode Pi extension JSON payloads in `src/quest/hooks.ml` (fail-open exit 0) and add `test/hooks-pi.sh` registered in `test/suites.tsv`.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Extend `src/quest/hooks.ml` with one `normalize_pi_event` helper for Pi extension JSON payloads (`harness: \"pi\"`, `event: \"tool_execution_end\"`, `session_id`, `cwd`, `tool_name`, `tool_input`, `tool_error: boolean` -> `PostToolUseFailure` when true, `PostToolUse` when false, applied before both session-binding updates and ledger emission), add safe completion-time run binding when `BP3_RUN_ID`/`BP3_QUEST`/`BP3_NODE` are set while reusing existing `command_of`/`file_path_of` unchanged, stay strictly fail-open (exit 0 on malformed/unmatched input), and add `test/hooks-pi.sh` registered in `test/suites.tsv`.",
+        "output": "src/quest/hooks.ml, test/hooks-pi.sh, test/suites.tsv",
+        "acceptance": {
+          "objective": "`bp3 q hooks` normalizes Pi extension JSON payloads (including boolean `tool_error`), bootstraps run bindings from an empty registry on completion events, and stays fail-open (exit 0) on malformed or non-run input.",
+          "prove_by": [
+            "bash test/hooks-pi.sh",
+            "make check-full"
+          ],
+          "done_when": "`test/hooks-pi.sh` (registered in `test/suites.tsv`) passes starting from an empty binding registry and covering Pi bash/edit/write payloads, failed check (`tool_error: true`) recording fail without success-only binding mutation, and fail-open exit 0 on malformed JSON."
+        }
+      }
+    ]
+  }
+}
