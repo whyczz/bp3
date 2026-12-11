@@ -215,6 +215,25 @@
             "test/completion.sh"
           ],
           "libs": []
+        },
+        {
+          "name": "node",
+          "ext": [
+            ".ts"
+          ],
+          "files": [],
+          "paths": [
+            "extensions/bp3/"
+          ],
+          "shebang": [],
+          "runs_in": [
+            "test/pi-ext.sh"
+          ],
+          "libs": [
+            "node:*",
+            "@earendil-works/*",
+            "typebox"
+          ]
         }
       ],
       "data": {
@@ -367,6 +386,12 @@
           "who": "owner",
           "owner_words": "\"(Recommended) Add a small `bp3 pass render <skill> --stage <entry|exit|post> --target <slug>` CLI door that writes sibling brief files and returns 3-line prompt_stubs (like --prepare-grades)\" (framing of `docs/quests/2026-12-06-planning-passes-and-simplifier/quest.json`)",
           "signed": "`bp3 pass` (`list`, `render`) added to `bp3 CLI` in Surfaces (pure OCaml `src/quest/pass.ml` + `pass_io.ml`, zero new libraries)"
+        },
+        {
+          "date": "2026-12-11",
+          "who": "owner",
+          "owner_words": "\"i think that'd be swell ... oh we'd need 1. subagents 2. statusline 3. fsm understander ... and the ask question tool ... yep, let's draft it\" (framing of `docs/maps/pi-native/map.json` and `docs/quests/2026-12-11-pi-ext-fsm-statusline-ask/quest.json`)",
+          "signed": "Node/TypeScript (`.ts`) added strictly scoped to `extensions/bp3/` (`runs_in: [\"test/pi-ext.sh\"]`, `libs: [\"node:*\", \"@earendil-works/*\", \"typebox\"]`, zero npm runtime deps; supersedes 2026-11-23 removal in `signoffs[7]`)"
         }
       ]
     },

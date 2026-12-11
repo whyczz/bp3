@@ -143,6 +143,7 @@ if [ -f context.json ]; then
       .name as $l |
       ((.ext // [])[] | "ext \(.) \($l)"),
       ((.files // [])[] | "files \(.) \($l)"),
+      ((.paths // [])[] | "path \(.) \($l)"),
       ((.shebang // [])[] | "shebang \(.) \($l)"),
       ((.runs_in // [])[] | "runs-in \(.) \($l)"),
       ((.libs // [])[] | "lib \(.) \($l)")),
@@ -167,23 +168,41 @@ lib_ok() { # lang name: a libs word matches it exactly or as a glob (node:*)
   return 1
 }
 fail() { echo "check-constraints: FAIL $1: $2 not in $source_file"; fails=$((fails + 1)); }
-# tracked code; docs/ and *.md are prose. A path that is not a file on
-# disk (deleted and unstaged, a symlink to a directory) is skipped.
-files=$(git -c core.quotePath=false ls-files | grep -v -E '^docs/|\.md$' | while IFS= read -r f; do if [ -f "$f" ]; then echo "$f"; fi; done)
+# tracked code; docs/ and *.md are prose (except tracked .ts files under docs/,
+# which stay subject to path-scoped language enforcement). A path that is not a
+# file on disk (deleted and unstaged, a symlink to a directory) is skipped.
+files=$(git -c core.quotePath=false ls-files | awk '!/\.md$/ && (!/^docs\// || /\.ts$/)' | while IFS= read -r f; do if [ -f "$f" ]; then echo "$f"; fi; done)
 # one pass: each file's language, or its FAIL reason
 langmap=$(awk '
-  NR == FNR { m[$1 SUBSEP $2] = $3; next }   # the rows, then the file list
+  NR == FNR {
+    if ($1 == "path") { has_path[$3] = 1; pcount[$3]++; pfx[$3 SUBSEP pcount[$3]] = $2 }
+    else m[$1 SUBSEP $2] = $3
+    next
+  }
+  function path_allowed(lang, file,   i, pref) {
+    if (!(lang in has_path)) return 1
+    for (i = 1; i <= pcount[lang]; i++) {
+      pref = pfx[lang SUBSEP i]
+      if (index(file, pref) == 1) return 1
+    }
+    return 0
+  }
   { f = $0; base = f; sub(/^.*\//, "", base); lang = ""
     if (("files" SUBSEP f) in m) lang = m["files" SUBSEP f]
     else if (("files" SUBSEP base) in m) lang = m["files" SUBSEP base]
     else if (base ~ /\./) { ext = base; sub(/^[^.]*/, "", ext); sub(/^.*\./, ".", ext)
-      if (("ext" SUBSEP ext) in m) lang = m["ext" SUBSEP ext]; else { print "?\t" f "\tlanguage " ext; next } }
+      if (("ext" SUBSEP ext) in m) {
+        lang = m["ext" SUBSEP ext]
+        if (!path_allowed(lang, f)) { print "?\t" f "\tlanguage " ext " (outside allowed path for " lang ")"; next }
+      } else { print "?\t" f "\tlanguage " ext; next } }
     else { first = ""; getline first < f; close(f); sub(/\r$/, "", first)
       if (first !~ /^#!/) { print "?\t" f "\tlanguage (no extension, no shebang)"; next }
       sub(/^#![ \t]*/, "", first); k = split(first, W, /[ \t]+/); interp = W[1]; sub(/^.*\//, "", interp)
       if (interp == "env") { for (j = 2; j <= k && W[j] ~ /^-/; j++); interp = W[j] }
-      if (("shebang" SUBSEP interp) in m) lang = m["shebang" SUBSEP interp]
-      else { print "?\t" f "\tlanguage " interp " (shebang)"; next } }
+      if (("shebang" SUBSEP interp) in m) {
+        lang = m["shebang" SUBSEP interp]
+        if (!path_allowed(lang, f)) { print "?\t" f "\tlanguage " interp " (outside allowed path for " lang ")"; next }
+      } else { print "?\t" f "\tlanguage " interp " (shebang)"; next } }
     print lang "\t" f }' <(printf '%s\n' "$rows") - <<< "$files") ||
   { echo "check-constraints: FAIL: the language pass failed" >&2; exit 1; }
 while IFS=$'\t' read -r lang f why; do

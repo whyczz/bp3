@@ -1,0 +1,263 @@
+// Pure Backpack 3 (bp3) FSM projection, header formatting, and tool_call guard.
+// Zero filesystem or process I/O; never writes SQLite or duplicates transition rules.
+
+export interface DeskEntry {
+  readonly runId: string;
+  readonly quest: string;
+  readonly path: string;
+  readonly ref: string;
+  readonly isDraft: boolean;
+}
+
+export interface QuestNodeProjection {
+  readonly node: string;
+  readonly state: string;
+  readonly legalEdges: readonly string[];
+}
+
+export interface QuestProjection {
+  readonly slug: string;
+  readonly desk: string;
+  readonly readyNodes: readonly string[];
+  readonly activeNodes: readonly QuestNodeProjection[];
+}
+
+export interface MapProjection {
+  readonly slug: string;
+  readonly wave?: number;
+  readonly status: string;
+}
+
+export interface RedInkProjection {
+  readonly target: string;
+  readonly slice: string;
+  readonly turns: number;
+  readonly state: string;
+}
+
+export interface FsmSnapshot {
+  readonly quest?: QuestProjection;
+  readonly map?: MapProjection;
+  readonly redInk?: RedInkProjection;
+}
+
+export interface GuardInput {
+  readonly toolName: string;
+  readonly canonicalTarget: string;
+  readonly canonicalRepoRoot: string;
+  readonly prevContent?: string;
+  readonly nextContent?: string;
+}
+
+export interface GuardBlock {
+  readonly block: true;
+  readonly reason: string;
+}
+
+type JsonObj = Record<string, unknown>;
+
+function asObj(v: unknown): JsonObj | null {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as JsonObj) : null;
+}
+
+function asStr(v: unknown): string | undefined {
+  return typeof v === "string" && v.length > 0 ? v : undefined;
+}
+
+function asNum(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
+function asStrList(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+}
+
+function stripTrailingSlash(p: string): string {
+  if (p.length <= 1) return p;
+  return p.endsWith("/") ? p.slice(0, -1) : p;
+}
+
+function isInsideDir(target: string, dir: string): boolean {
+  const t = stripTrailingSlash(target);
+  const d = stripTrailingSlash(dir);
+  return t === d || t.startsWith(d + "/");
+}
+
+export function parseDeskList(raw: unknown): DeskEntry[] {
+  const obj = asObj(raw);
+  if (!obj || obj.ok !== true || !Array.isArray(obj.desks)) return [];
+  const out: DeskEntry[] = [];
+  for (const item of obj.desks) {
+    const d = asObj(item);
+    if (!d) continue;
+    const runId = asStr(d.run_id) ?? "";
+    const quest = asStr(d.quest) ?? "";
+    const p = asStr(d.path);
+    const ref = asStr(d.ref) ?? "";
+    if (!p || !quest) continue;
+    const isDraft =
+      runId.startsWith("draft-") ||
+      ref.startsWith("draft/") ||
+      d.node === "(draft)";
+    out.push({ runId, quest, path: stripTrailingSlash(p), ref, isDraft });
+  }
+  return out;
+}
+
+export function resolveDeskForCwd(
+  canonicalCwd: string,
+  desks: readonly DeskEntry[],
+): DeskEntry | null {
+  const cwd = stripTrailingSlash(canonicalCwd);
+  let best: DeskEntry | null = null;
+  for (const desk of desks) {
+    if (isInsideDir(cwd, desk.path)) {
+      if (!best || desk.path.length > best.path.length) {
+        best = desk;
+      }
+    }
+  }
+  return best;
+}
+
+function parseQuestProjection(matchedDesk: DeskEntry | null, questJson: unknown): QuestProjection | undefined {
+  if (!matchedDesk || matchedDesk.isDraft) return undefined;
+  const obj = asObj(questJson);
+  if (!obj || obj.ok !== true) return undefined;
+  const slug = asStr(obj.quest) ?? matchedDesk.quest;
+  const readyNodes = asStrList(obj.ready);
+  const activeNodes: QuestNodeProjection[] = [];
+  if (Array.isArray(obj.nodes)) {
+    for (const rawNode of obj.nodes) {
+      const n = asObj(rawNode);
+      if (!n) continue;
+      const node = asStr(n.node);
+      const state = asStr(n.state);
+      if (!node || !state) continue;
+      if (state !== "landed") {
+        activeNodes.push({
+          node,
+          state,
+          legalEdges: asStrList(n.legal_edges),
+        });
+      }
+    }
+  }
+  return { slug, desk: matchedDesk.path, readyNodes, activeNodes };
+}
+
+function parseMapProjection(mapJson: unknown): MapProjection | undefined {
+  const obj = asObj(mapJson);
+  if (!obj || obj.ok !== true) return undefined;
+  const mapObj = asObj(obj.map);
+  const slug = asStr(mapObj?.id) ?? asStr(obj.map);
+  const status = asStr(mapObj?.status) ?? asStr(obj.status) ?? "active";
+  if (!slug || status === "landed" || status === "canceled") return undefined;
+  const wave = asNum(obj.wave) ?? asNum(mapObj?.wave);
+  return wave !== undefined ? { slug, wave, status } : { slug, status };
+}
+
+function parseRedInkProjection(redInkJson: unknown): RedInkProjection | undefined {
+  const obj = asObj(redInkJson);
+  if (!obj || obj.ok !== true) return undefined;
+  if (obj.finished === true || obj.canceled === true) return undefined;
+  const target = asStr(obj.target_slug);
+  const slice = asStr(obj.current_slice);
+  const state = asStr(obj.breaker_state);
+  if (!target || !slice || !state) return undefined;
+  const turns = asNum(obj.turns_in_slice) ?? 0;
+  return { target, slice, turns, state };
+}
+
+export function parseFsmVerdicts(
+  matchedDesk: DeskEntry | null,
+  questJson: unknown,
+  mapJson: unknown,
+  redInkJson: unknown,
+): FsmSnapshot {
+  const quest = parseQuestProjection(matchedDesk, questJson);
+  const map = parseMapProjection(mapJson);
+  const redInk = parseRedInkProjection(redInkJson);
+  return {
+    ...(quest ? { quest } : {}),
+    ...(map ? { map } : {}),
+    ...(redInk ? { redInk } : {}),
+  };
+}
+
+export function isFsmIdle(snap: FsmSnapshot): boolean {
+  return !snap.quest && !snap.map && !snap.redInk;
+}
+
+export function formatFsmHeader(snap: FsmSnapshot): string | null {
+  if (isFsmIdle(snap)) return null;
+  const lines: string[] = ["[bp3 live FSM — read-only projection from bp3 CLI]"];
+  if (snap.quest) {
+    const ready = snap.quest.readyNodes.length > 0 ? snap.quest.readyNodes.join(", ") : "none";
+    const edges = snap.quest.activeNodes
+      .slice(0, 3)
+      .map((n) => `${n.node}(${n.state}: ${n.legalEdges.join("|")})`)
+      .join("; ");
+    lines.push(`- quest: ${snap.quest.slug} | desk: ${snap.quest.desk} | ready: ${ready}`);
+    if (edges) lines.push(`- nodes: ${edges}`);
+  }
+  if (snap.map) {
+    const wavePart = snap.map.wave !== undefined ? ` wave ${snap.map.wave}` : "";
+    lines.push(`- map: ${snap.map.slug} (${snap.map.status}${wavePart})`);
+  }
+  if (snap.redInk) {
+    lines.push(`- red-ink: ${snap.redInk.target} slice=${snap.redInk.slice} state=${snap.redInk.state} turns=${snap.redInk.turns}`);
+  }
+  return lines.join("\n");
+}
+
+export function isBlueprintPath(canonicalTarget: string): boolean {
+  return /(?:^|\/)docs\/(?:quests|maps)\/[^/]+\/(?:quest|map)\.json$/.test(canonicalTarget);
+}
+
+function extractBlueprintStatus(raw: string): { ok: true; status: unknown } | { ok: false } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    if (err instanceof SyntaxError) return { ok: false };
+    throw err;
+  }
+  const obj = asObj(parsed);
+  if (!obj) return { ok: false };
+  return { ok: true, status: Object.prototype.hasOwnProperty.call(obj, "status") ? obj.status : undefined };
+}
+
+export function checkToolCallGuard(snap: FsmSnapshot, input: GuardInput): GuardBlock | null {
+  if (input.toolName !== "edit" && input.toolName !== "write") return null;
+
+  if (snap.quest?.desk) {
+    const inDesk = isInsideDir(input.canonicalTarget, snap.quest.desk);
+    const inRepo = isInsideDir(input.canonicalTarget, input.canonicalRepoRoot);
+    if (!inDesk && inRepo) {
+      return {
+        block: true,
+        reason: `Active quest desk is ${snap.quest.desk}; refusing ${input.toolName} on main checkout path ${input.canonicalTarget}.`,
+      };
+    }
+    if (!inDesk) {
+      return {
+        block: true,
+        reason: `Active quest desk is ${snap.quest.desk}; refusing ${input.toolName} outside desk at ${input.canonicalTarget}.`,
+      };
+    }
+  }
+
+  if (isBlueprintPath(input.canonicalTarget) && input.prevContent !== undefined && input.nextContent !== undefined) {
+    const prev = extractBlueprintStatus(input.prevContent);
+    const next = extractBlueprintStatus(input.nextContent);
+    if (prev.ok && (!next.ok || prev.status !== next.status)) {
+      return {
+        block: true,
+        reason: `Blueprint ${input.canonicalTarget} status is immutable during execution (only bp3 release stamps landed).`,
+      };
+    }
+  }
+
+  return null;
+}

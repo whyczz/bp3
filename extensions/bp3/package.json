@@ -1,0 +1,12 @@
+{
+  "name": "@bp3/pi-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "First-party Backpack 3 (bp3) Pi extension: read-only FSM understander, live statusline, ask_question tool, and fail-open hook bridge.",
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
