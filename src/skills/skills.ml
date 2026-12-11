@@ -16,6 +16,12 @@ let retired_skills = [ "bp3g"; "bp3g-frame"; "bp3g-no-human"; "bp3g-landing-demo
 
 let all_harnesses = [ "pi"; "claude"; "codex"; "muse"; "agy" ]
 
+let pi_extension_target = ".pi/agent/extensions/bp3"
+
+let pi_extension_files =
+  [ "package.json"; "index.ts"; "fsm.ts"; "statusline.ts"; "ask.ts";
+    "hooks.ts"; "subagent.ts"; "tiers.ts"; "goal.ts" ]
+
 let workflows_dir = ".agents/workflows"
 let notice_prefix = "<!-- GENERATED from skills/"
 let hook_cmd_default = "bp3 q hooks || true"

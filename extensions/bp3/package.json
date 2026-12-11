@@ -6,7 +6,9 @@
   "description": "First-party Backpack 3 (bp3) Pi extension: read-only FSM understander, live statusline, ask_question tool, and fail-open hook bridge.",
   "pi": {
     "extensions": [
-      "./index.ts"
+      "./index.ts",
+      "./subagent.ts",
+      "./goal.ts"
     ]
   }
 }
