@@ -204,8 +204,8 @@ export class SubagentRegistry {
 
     const workers = Array.from({ length: limit }, () => worker());
     return Promise.all(workers).then(() =>
-      results.map((r, idx) =>
-        r ?? {
+      Array.from({ length: tasks.length }, (_, idx) =>
+        results[idx] ?? {
           session_id: sessionIds[idx],
           exit_code: 130,
           final_text: "canceled",

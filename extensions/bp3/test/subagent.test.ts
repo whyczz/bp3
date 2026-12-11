@@ -235,11 +235,22 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(spawned, 1);
 
-    // Sync run() tracked by shutdownAll()
-    const pendingSync = reg.run([{ prompt: "sync1", cwd: "/tmp", session_id: "sy1" }], 1);
+    // Sync run() with queued tasks tracked by shutdownAll() returns dense exit-130 results
+    const pendingSync = reg.run(
+      [
+        { prompt: "sync1", cwd: "/tmp", session_id: "sy1" },
+        { prompt: "sync2", cwd: "/tmp", session_id: "sy2" },
+        { prompt: "sync3", cwd: "/tmp", session_id: "sy3" },
+      ],
+      1,
+    );
     const killedOnShutdown = reg.shutdownAll();
     assert.equal(killedOnShutdown, 1);
     const syncRes = await pendingSync;
     assert.equal(syncRes.ok, true);
+    if (syncRes.ok && "results" in syncRes) {
+      assert.deepEqual(syncRes.results.map((r) => r.session_id), ["sy1", "sy2", "sy3"]);
+      assert.deepEqual(syncRes.results.map((r) => r.exit_code), [130, 130, 130]);
+    }
   });
 });
