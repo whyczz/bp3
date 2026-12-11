@@ -757,6 +757,7 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
         qe_quest_spec = None;
         qe_red_ink_events = [];
         qe_red_ink_current_items = [];
+        qe_red_ink_current_metrics = None;
         qe_red_ink_human_turns = [];
       } in
       let ev = {
@@ -808,9 +809,21 @@ let load_red_ink_human_turns q ~events ~ds ~pds ~ads =
         else (sf, evs, floor) :: acc)
       [] (discovered @ sid_entries)
     |> List.rev in
+  let red_ink_start_ts =
+    match Red_ink.latest_run_events events with
+    | ev :: _ when ev.ev_kind = Red_ink.Start -> Tx.seconds ev.ev_ts
+    | _ -> None in
+  let ri_floor =
+    Warden.session_turn_floor ~event_min_ts:red_ink_start_ts ~mention_min_ts:None () in
+  let clamp_floor session_floor =
+    match session_floor, ri_floor with
+    | Some a, Some b -> Some (Float.min a b)
+    | (Some _ as a), None -> a
+    | None, b -> b in
   let turns =
     List.concat_map (fun (sf, evs, session_floor) ->
-        load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs ?session_floor
+        load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs
+          ?session_floor:(clamp_floor session_floor)
           ~phase:(Some "red-ink") ())
       dedup_entries in
   (turns, Metrics_io.dedup_warnings (w1 @ w2))
@@ -844,8 +857,8 @@ let load_quest q ~resolved =
   let red_ink_events =
     Red_ink_io.load_all_events_for_target ~root:(current_root ())
       ~target_kind:Red_ink.Quest ~target_slug:q in
-  let red_ink_current_items =
-    if red_ink_events = [] then []
+  let (red_ink_current_items, red_ink_current_metrics) =
+    if red_ink_events = [] then ([], None)
     else
       let q_path = quest_json_path q in
       let ri_path = Red_ink_io.red_ink_copy_of q_path in
@@ -854,8 +867,8 @@ let load_quest q ~resolved =
         | Some _ as s -> s
         | None -> read_opt q_path in
       match raw_opt with
-      | Some raw -> Red_ink.flatten_shape_scope raw
-      | None -> [] in
+      | Some raw -> (Red_ink.flatten_shape_scope raw, Red_ink.spec_metrics_of_json raw)
+      | None -> ([], None) in
   let (red_ink_human_turns, w_ri) =
     match resolved with
     | None -> ([], [])
@@ -869,6 +882,7 @@ let load_quest q ~resolved =
     qe_quest_spec = quest_spec;
     qe_red_ink_events = red_ink_events;
     qe_red_ink_current_items = red_ink_current_items;
+    qe_red_ink_current_metrics = red_ink_current_metrics;
     qe_red_ink_human_turns = red_ink_human_turns;
   } in
   (qe, Metrics_io.dedup_warnings (w_traces @ w_ri))

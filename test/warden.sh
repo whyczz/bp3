@@ -917,4 +917,109 @@ bp map cancel wave-bad --reason "cleanup" >/dev/null
 bp q d 2026-12-10-w1a --reason "cleanup" >/dev/null
 bp q d 2026-12-10-w1b --reason "cleanup" >/dev/null
 
+# 23. Tickets #47 + #48: shrinking Simplifier cut downgrades red_ink_baseline_rewrite & 1st-back
+# red_ink_slice_thrash to Minor [simplification-cut], and mid-walk owner /auto-red-ink delegation
+# passes across remaining slices + /compact (even when quest_sessions only recorded post-/compact induct).
+mkdir -p docs/quests/2026-12-11-qsimp
+cat > docs/quests/2026-12-11-qsimp/quest.json <<'EOF'
+{
+  "version": 1,
+  "quest": "2026-12-11-qsimp",
+  "status": "proposed",
+  "date": "2026-12-11",
+  "title": "Simplifier Cut Fixture",
+  "tldr": "Exercise shrinking Simplifier cut and mid-walk auto-red-ink across compact.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Build 6-dim DuckDB statistical factory with parquet export",
+      "goal": "Analyze trades with DuckDB, Parquet, and --emit-desk",
+      "success_picture": ["DuckDB rollup table", "Parquet archive export"]
+    },
+    "scope": {
+      "in": ["duckdb ingest", "parquet export", "emit desk flag"],
+      "out": ["gui"]
+    },
+    "contract": {
+      "inputs": ["--emit-desk", "--out", "--db"],
+      "outputs": ["parquet table", "rollup json"],
+      "error_codes": ["E_DUCKDB", "E_PARQUET", "E_EMIT", "E_BAD_SQL"]
+    },
+    "nodes": [
+      {"id": "node-s-1", "title": "S1", "tldr": "Implement trade viewer core cleanly.", "kind": "code", "lane": "micro", "intent": "i", "output": "a.txt", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  }
+}
+EOF
+git add docs/quests/2026-12-11-qsimp/quest.json && git commit -qm "docs: frame qsimp"
+simp_agy="$work/simp-agy"
+mkdir -p "$simp_agy/conv-simp-compact/.system_generated/logs"
+t_s0=$((t_base - 900))
+BP3_SESSION_ID=conv-simp-compact bp red-ink start --quest 2026-12-11-qsimp >/dev/null
+BP3_SESSION_ID=conv-simp-compact bp red-ink advance 2026-12-11-qsimp --owner-quote "shape ok initially" >/dev/null
+BP3_SESSION_ID=conv-simp-compact bp red-ink back 2026-12-11-qsimp --to shape --reason "cut duckdb and parquet" >/dev/null
+# Shrink active shape + scope.in + contract while appending scope.out + decisions
+cat > docs/quests/2026-12-11-qsimp/quest.red-ink.json <<'EOF'
+{
+  "version": 1,
+  "quest": "2026-12-11-qsimp",
+  "status": "proposed",
+  "date": "2026-12-11",
+  "title": "Simplifier Cut Fixture",
+  "tldr": "Exercise shrinking Simplifier cut and mid-walk auto-red-ink across compact.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Read-only SQLite trade viewer",
+      "goal": "Inspect trades directly from SQLite",
+      "success_picture": ["SQLite rollup view"]
+    },
+    "scope": {
+      "in": ["sqlite rollup"],
+      "out": ["gui", "duckdb", "parquet", "--emit-desk", "--out"]
+    },
+    "contract": {
+      "inputs": ["--db"],
+      "outputs": ["rollup json"],
+      "error_codes": ["E_BAD_SQL"]
+    },
+    "decisions": [
+      {"topic": "simplifier", "before": "duckdb", "after": "sqlite", "owner_words": "cut it", "date": "2026-12-11"}
+    ],
+    "nodes": [
+      {"id": "node-s-1", "title": "S1", "tldr": "Implement trade viewer core cleanly.", "kind": "code", "lane": "micro", "intent": "i", "output": "a.txt", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  }
+}
+EOF
+BP3_SESSION_ID=conv-simp-compact bp red-ink advance 2026-12-11-qsimp --owner-quote "lgtm shrunk shape" >/dev/null
+BP3_SESSION_ID=conv-simp-compact bp red-ink advance 2026-12-11-qsimp --owner-quote "lgtm output" >/dev/null
+deleg_quote="can we auto red ink the rest? this should be straightforward"
+for _i in 1 2 3 4 5 6 7 8; do
+  BP3_SESSION_ID=conv-simp-compact bp red-ink advance 2026-12-11-qsimp --owner-quote "$deleg_quote" >/dev/null
+done
+# Backdate red_ink_events sequentially starting at t_s0 (15m before post-/compact induct!)
+for seq_idx in $(seq 1 13); do
+  ts_i=$(iso_of $((t_s0 + seq_idx * 10)))
+  sqlite3 "$BP3_DB" "UPDATE red_ink_events SET ts='$ts_i' WHERE target_slug='2026-12-11-qsimp' AND seq=$seq_idx;"
+done
+# Record quest_sessions ONLY at post-/compact induct (t_base) so pre-/compact red-ink relies on Start.ev_ts floor!
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES
+  ($repo_id, '2026-12-11-qsimp', 'conv-simp-compact', 'agy', '$(iso_of "$t_base")', '$(iso_of $((t_base + 30)))', '[{\"phase\":\"induct\",\"ts\":$t_base}]');"
+cat > "$simp_agy/conv-simp-compact/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_s0 + 15)))","content":"<USER_REQUEST>\nshape ok initially\n</USER_REQUEST>"}
+{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_s0 + 35)))","content":"<USER_REQUEST>\nlgtm shrunk shape\n</USER_REQUEST>"}
+{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_s0 + 45)))","content":"<USER_REQUEST>\nlgtm output\n</USER_REQUEST>"}
+{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_s0 + 55)))","content":"<USER_REQUEST>\n$deleg_quote\n</USER_REQUEST>"}
+{"step_index":5,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_base - 60)))","content":"<USER_REQUEST>\n/compact\n</USER_REQUEST>"}
+{"step_index":6,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of "$t_base")","content":"<USER_REQUEST>\n/induct-yolo 2026-12-11-qsimp\n</USER_REQUEST>"}
+EOF
+out_simp=$(bp warden 2026-12-11-qsimp --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$simp_agy")
+assert jq -e 'any(.findings[]; .rule == "red_ink_baseline_rewrite" and .severity == "minor" and (.observed | contains("[simplification-cut]")))' <<< "$out_simp" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "red_ink_slice_thrash" and .severity == "minor" and (.observed | contains("[simplification-cut]")))' <<< "$out_simp" >/dev/null
+assert jq -e 'all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_simp" >/dev/null
+rm -f docs/quests/2026-12-11-qsimp/quest.red-ink.json
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

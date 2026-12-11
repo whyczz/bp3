@@ -35,13 +35,15 @@ let clean_node ?(node = "n1") ?(kind = "code") ?(state = "landed") ?(entries = c
 
 let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
     ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) ?(quest_spec = None)
-    ?(red_ink_events = []) ?(red_ink_current_items = []) ?(red_ink_human_turns = []) () =
+    ?(red_ink_events = []) ?(red_ink_current_items = [])
+    ?(red_ink_current_metrics = None) ?(red_ink_human_turns = []) () =
   { Warden.qe_quest = quest; qe_nodes = nodes; qe_open_desks = desks;
     qe_post_land_commits = post_land; qe_traces = traces;
     qe_scratchpad_gotchas = scratchpad_gotchas;
     qe_quest_spec = quest_spec;
     qe_red_ink_events = red_ink_events;
     qe_red_ink_current_items = red_ink_current_items;
+    qe_red_ink_current_metrics = red_ink_current_metrics;
     qe_red_ink_human_turns = red_ink_human_turns }
 
 let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(parallel_waves = []) ?(has_repo_config = true)
@@ -1559,6 +1561,185 @@ let law_count_active_units_bounds =
       let u_all = Warden.count_active_units ~active ~parallel_waves:[ uniq ] in
       u >= 0 && u <= n && u_none = n && (if n >= 2 then u_all = 1 else u_all = n))
 
+let case_red_ink_simplification_cut_downgrade_and_guards _ =
+  let base_json =
+    {|{"chapters":{"shape":{"problem":"Build 6-dim DuckDB factory","goal":"Analyze trades via DuckDB and Parquet","success_picture":["DuckDB queries","Parquet export"]},"scope":{"in":["duckdb ingest","parquet export","emit desk flag"],"out":["gui"]},"contract":{"inputs":["--emit-desk","--out","--db"],"outputs":["parquet table","rollup json"],"error_codes":["E_DUCKDB","E_PARQUET","E_EMIT","E_BAD_SQL"]}}}|} in
+  let simp_json =
+    {|{"chapters":{"shape":{"problem":"Read-only SQLite viewer","goal":"Inspect trades directly from SQLite","success_picture":["Rollup view"]},"scope":{"in":["sqlite rollup"],"out":["gui","duckdb","parquet","--emit-desk","--out"]},"contract":{"inputs":["--db"],"outputs":["rollup json"],"error_codes":["E_BAD_SQL"]},"decisions":[{"topic":"cut","before":"duckdb","after":"sqlite","owner_words":"cut it","date":"2026-12-11"}],"red_chair":{"findings":[{"id":"c1","claim":"dropped duckdb and 3 error codes"}]}}}|} in
+  let goodhart_json =
+    {|{"chapters":{"shape":{"problem":"Build 6-dim DuckDB factory","goal":"Analyze trades via DuckDB and Parquet","success_picture":["DuckDB queries","Parquet export"]},"scope":{"in":["duckdb ingest parquet export emit desk flag"],"out":["gui"]},"contract":{"inputs":["--emit-desk","--out","--db"],"outputs":["parquet table","rollup json"],"error_codes":["E_DUCKDB","E_PARQUET","E_EMIT","E_BAD_SQL"]}}}|} in
+  let base_items = Red_ink.flatten_shape_scope base_json in
+  let base_metrics = Red_ink.spec_metrics_of_json base_json in
+  let simp_items = Red_ink.flatten_shape_scope simp_json in
+  let simp_metrics = Red_ink.spec_metrics_of_json simp_json in
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/q-cut/quest.red-ink.json" ]
+      ~baseline_items:base_items ?baseline_metrics:base_metrics
+      ~shape_hash:(Red_ink.shape_scope_hash base_json)
+      ~artifact_sha256:"h0" ~ts:"2026-12-10T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-cut" [ start_ev ]) in
+  let adv1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h1" ~ts:"2026-12-10T10:01:00Z" s0
+      (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "" })) in
+  let s1 = Red_ink.apply_event s0 adv1 in
+  let back1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h2" ~ts:"2026-12-10T10:02:00Z" s1
+      (Red_ink.Cmd_back { target_slice = "shape"; reason = "simplifier cut"; shape_hash = "" })) in
+  (* 1. Verified shrinking cut + 1st Back jump -> both downgrade to Minor [simplification-cut] *)
+  let fs_simp = Warden.run (mk_ev [ mk_quest ~quest:"q-cut" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv1; back1 ]
+      ~red_ink_current_items:simp_items
+      ~red_ink_current_metrics:simp_metrics () ]) in
+  let f_rw = find_rule "red_ink_baseline_rewrite" fs_simp in
+  assert_equal Warden.Minor f_rw.severity;
+  assert_bool "baseline_rewrite tagged [simplification-cut]" (Tx.contains f_rw.observed "[simplification-cut]");
+  assert_bool "baseline_rewrite summary tagged [simplification-cut]" (Tx.contains f_rw.summary "[simplification-cut]");
+  let f_th = find_rule "red_ink_slice_thrash" fs_simp in
+  assert_equal Warden.Minor f_th.severity;
+  assert_bool "1st back tagged [simplification-cut]" (Tx.contains f_th.observed "[simplification-cut]");
+  assert_bool "1st back summary tagged [simplification-cut]" (Tx.contains f_th.summary "[simplification-cut]");
+  (* 2. 2nd Back jump after Resume resets oscillations=0 -> MUST stay Major (s_back_count=2) *)
+  let s2 = Red_ink.apply_event s1 back1 in
+  let rec add_ticks n sess acc =
+    if n <= 0 then (sess, List.rev acc)
+    else
+      let ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h" ~ts:"2026-12-10T10:03:00Z" sess
+          (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "" })) in
+      add_ticks (n - 1) (Red_ink.apply_event sess ev) (ev :: acc) in
+  let (s_paused, ticks8) = add_ticks 8 s2 [] in
+  let res_ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h3" ~ts:"2026-12-10T10:04:00Z" s_paused
+      (Red_ink.Cmd_resume { diagnosis = "realign"; owner_quote = "continue"; shape_hash = "" })) in
+  let s_res = Red_ink.apply_event s_paused res_ev in
+  let adv2 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h4" ~ts:"2026-12-10T10:05:00Z" s_res
+      (Red_ink.Cmd_advance { owner_quote = "ok"; shape_hash = "" })) in
+  let s_out2 = Red_ink.apply_event s_res adv2 in
+  let back2 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h5" ~ts:"2026-12-10T10:06:00Z" s_out2
+      (Red_ink.Cmd_back { target_slice = "shape"; reason = "another cut"; shape_hash = "" })) in
+  let fs_back2 = Warden.run (mk_ev [ mk_quest ~quest:"q-cut" ~nodes:[]
+      ~red_ink_events:([ start_ev; adv1; back1 ] @ ticks8 @ [ res_ev; adv2; back2 ])
+      ~red_ink_current_items:simp_items
+      ~red_ink_current_metrics:simp_metrics () ]) in
+  let f_th2 = find_rule "red_ink_slice_thrash" fs_back2 in
+  assert_equal Warden.Major f_th2.severity;
+  assert_bool "2nd back after resume is NOT tagged [simplification-cut]"
+    (not (Tx.contains f_th2.observed "[simplification-cut]"));
+  (* 3. Pause_and_reflect (8 turns) during shrinking cut -> stays Major *)
+  let fs_pr = Warden.run (mk_ev [ mk_quest ~quest:"q-cut" ~nodes:[]
+      ~red_ink_events:(start_ev :: ticks8)
+      ~red_ink_current_items:simp_items
+      ~red_ink_current_metrics:simp_metrics () ]) in
+  assert_equal Warden.Major (find_rule "red_ink_slice_thrash" fs_pr).severity;
+  (* 4. Goodharting run-on string merge -> stays Major *)
+  let fs_gh = Warden.run (mk_ev [ mk_quest ~quest:"q-cut" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv1; back1 ]
+      ~red_ink_current_items:(Red_ink.flatten_shape_scope goodhart_json)
+      ~red_ink_current_metrics:(Red_ink.spec_metrics_of_json goodhart_json) () ]) in
+  assert_equal Warden.Major (find_rule "red_ink_slice_thrash" fs_gh).severity;
+  (* 5. Legacy Start event without baseline_metrics -> stays Major *)
+  let start_legacy =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/q-cut/quest.red-ink.json" ]
+      ~baseline_items:base_items ~shape_hash:"" ~artifact_sha256:"h0"
+      ~ts:"2026-12-10T10:00:00Z" () in
+  let fs_leg = Warden.run (mk_ev [ mk_quest ~quest:"q-cut" ~nodes:[]
+      ~red_ink_events:[ start_legacy; adv1; back1 ]
+      ~red_ink_current_items:simp_items
+      ~red_ink_current_metrics:simp_metrics () ]) in
+  assert_equal Warden.Major (find_rule "red_ink_baseline_rewrite" fs_leg).severity;
+  assert_equal Warden.Major (find_rule "red_ink_slice_thrash" fs_leg).severity
+
+let case_red_ink_auto_delegation_across_slices_and_resume_reset _ =
+  let sec ts = Option.get (Tx.seconds ts) in
+  let mk_turn step ts source said = {
+    Tx.ht_step = step; ht_ts = sec ts; ht_iso = ts; ht_source = source;
+    ht_agent_asked = "Slice?"; ht_human_said = said; ht_nearby_edges = [];
+  } in
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/q-auto/quest.red-ink.json" ]
+      ~baseline_items:[ "a"; "b" ] ~shape_hash:"" ~artifact_sha256:"h0"
+      ~ts:"2026-12-10T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-auto" [ start_ev ]) in
+  let adv sess ts quote =
+    let ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h" ~ts sess
+        (Red_ink.Cmd_advance { owner_quote = quote; shape_hash = "" })) in
+    (ev, Red_ink.apply_event sess ev) in
+  let (a_shape, s1) = adv s0 "2026-12-10T10:01:00Z" "lgtm shape" in
+  let (a_out, s2) = adv s1 "2026-12-10T10:02:00Z" "lgtm output" in
+  let deleg_q = "can we auto red ink the rest? this should be straightforward" in
+  let (a_in, s3) = adv s2 "2026-12-10T10:03:00Z" deleg_q in
+  let (a_data, s4) = adv s3 "2026-12-10T10:04:00Z" deleg_q in
+  let (a_state, s5) = adv s4 "2026-12-10T10:05:00Z" deleg_q in
+  let (a_fn, s6) = adv s5 "2026-12-10T10:06:00Z" deleg_q in
+  let (a_lay, s7) = adv s6 "2026-12-10T10:07:00Z" deleg_q in
+  let (a_nm, s8) = adv s7 "2026-12-10T10:08:00Z" deleg_q in
+  let (a_con, s9) = adv s8 "2026-12-10T10:09:00Z" deleg_q in
+  let (a_plan, _s10) = adv s9 "2026-12-10T10:10:00Z" deleg_q in
+  let turns = [
+    mk_turn 1 "2026-12-10T10:00:30Z" "user_input" "lgtm shape";
+    mk_turn 2 "2026-12-10T10:01:30Z" "user_input" "lgtm output";
+    mk_turn 3 "2026-12-10T10:02:30Z" "user_input" deleg_q;
+  ] in
+  (* 1. Verified mid-walk owner delegation passes all 7 remaining slices cleanly *)
+  let fs_ok = Warden.run (mk_ev [ mk_quest ~quest:"q-auto" ~nodes:[]
+      ~red_ink_events:[ start_ev; a_shape; a_out; a_in; a_data; a_state; a_fn; a_lay; a_nm; a_con; a_plan ]
+      ~red_ink_human_turns:turns () ]) in
+  assert_bool "verified mid-walk auto-red-ink yields 0 red_ink_lgtm_unverified"
+    (not (has_rule "red_ink_lgtm_unverified" fs_ok));
+  (* 2. Forged auto-red-ink quote never spoken by owner -> Major red_ink_lgtm_unverified *)
+  let (a_forged, _) = adv s2 "2026-12-10T10:03:00Z" "auto-red-ink everything" in
+  let fs_forged = Warden.run (mk_ev [ mk_quest ~quest:"q-auto" ~nodes:[]
+      ~red_ink_events:[ start_ev; a_shape; a_out; a_forged ]
+      ~red_ink_human_turns:[ List.nth turns 0; List.nth turns 1 ] () ]) in
+  assert_bool "forged auto-red-ink quote fires Major"
+    (has_rule "red_ink_lgtm_unverified" fs_forged);
+  (* 3. Generic 'lgtm shape' reused on output -> still fires Major red_ink_lgtm_unverified *)
+  let (a_reuse_generic, _) = adv s1 "2026-12-10T10:02:00Z" "lgtm shape" in
+  let fs_gen = Warden.run (mk_ev [ mk_quest ~quest:"q-auto" ~nodes:[]
+      ~red_ink_events:[ start_ev; a_shape; a_reuse_generic ]
+      ~red_ink_human_turns:[ List.nth turns 0 ] () ]) in
+  assert_bool "generic lgtm reused on later slice fires Major"
+    (has_rule "red_ink_lgtm_unverified" fs_gen);
+  (* 4. PAUSE_AND_REFLECT Resume resets delegation_floor_ts: pre-breaker delegation fails on Resume & post-Resume Advance *)
+  let rec add_ticks n sess acc =
+    if n <= 0 then (sess, List.rev acc)
+    else
+      let ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h" ~ts:"2026-12-10T10:03:30Z" sess
+          (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "" })) in
+      add_ticks (n - 1) (Red_ink.apply_event sess ev) (ev :: acc) in
+  let (s_paused, ticks8) = add_ticks 8 s3 [] in
+  let res_ok = Result.get_ok (Red_ink.transition ~artifact_sha256:"h" ~ts:"2026-12-10T10:04:00Z" s_paused
+      (Red_ink.Cmd_resume { diagnosis = "reframed"; owner_quote = "fresh direction"; shape_hash = "" })) in
+  let s_res = Red_ink.apply_event s_paused res_ok in
+  let (a_stale_after_resume, _) = adv s_res "2026-12-10T10:05:00Z" deleg_q in
+  let turns_with_resume =
+    turns @ [ mk_turn 4 "2026-12-10T10:03:50Z" "user_input" "fresh direction" ] in
+  let fs_post_res = Warden.run (mk_ev [ mk_quest ~quest:"q-auto" ~nodes:[]
+      ~red_ink_events:([ start_ev; a_shape; a_out; a_in ] @ ticks8 @ [ res_ok; a_stale_after_resume ])
+      ~red_ink_human_turns:turns_with_resume () ]) in
+  let unv_post = List.filter (fun (f : Warden.finding) -> f.rule = "red_ink_lgtm_unverified") fs_post_res in
+  assert_equal ~printer:string_of_int 1 (List.length unv_post);
+  assert_equal ~printer:Fun.id "red-ink:q-auto#data" (List.hd unv_post).evidence_ref;
+  (* Resume itself rejecting pre-breaker delegation quote *)
+  let res_stale = Result.get_ok (Red_ink.transition ~artifact_sha256:"h" ~ts:"2026-12-10T10:04:00Z" s_paused
+      (Red_ink.Cmd_resume { diagnosis = "reframed"; owner_quote = deleg_q; shape_hash = "" })) in
+  let fs_res_stale = Warden.run (mk_ev [ mk_quest ~quest:"q-auto" ~nodes:[]
+      ~red_ink_events:([ start_ev; a_shape; a_out; a_in ] @ ticks8 @ [ res_stale ])
+      ~red_ink_human_turns:turns () ]) in
+  assert_bool "Resume rejects pre-breaker delegation quote"
+    (has_rule "red_ink_lgtm_unverified" fs_res_stale)
+
+let law_auto_delegation_rejects_generic_lgtm =
+  let open QCheck2.Gen in
+  let generic_tok = oneof_list [ "lgtm"; "ok"; "yes"; "ship"; "next"; "looks good"; "approved"; "proceed" ] in
+  let deleg_tok = oneof_list [ "auto-red-ink"; "AUTO-RED-INK"; "auto red-ink"; "Auto  Red  Ink"; "/auto-red-ink" ] in
+  QCheck2.Test.make ~count:200 ~name:"law_auto_delegation_rejects_generic_lgtm"
+    (pair (list_size (int_range 1 5) generic_tok) deleg_tok)
+    (fun (generics, deleg) ->
+      let g_str = String.concat " " generics in
+      let d_str = g_str ^ " " ^ deleg ^ " please" in
+      (not (Warden.is_auto_red_ink_delegation_quote g_str))
+      && Warden.is_auto_red_ink_delegation_quote d_str)
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
@@ -1574,6 +1755,8 @@ let suite =
     "case_red_ink_draft_desk_targeting_and_session_step_phases" >:: case_red_ink_draft_desk_targeting_and_session_step_phases;
     "case_red_ink_layer1_slice_thrash_and_baseline_rewrite" >:: case_red_ink_layer1_slice_thrash_and_baseline_rewrite;
     "case_red_ink_layer2_lgtm_integrity_and_tick_drift" >:: case_red_ink_layer2_lgtm_integrity_and_tick_drift;
+    "case_red_ink_simplification_cut_downgrade_and_guards" >:: case_red_ink_simplification_cut_downgrade_and_guards;
+    "case_red_ink_auto_delegation_across_slices_and_resume_reset" >:: case_red_ink_auto_delegation_across_slices_and_resume_reset;
     "case_session_quest_partitioning_stops_cross_quest_bleed" >:: case_session_quest_partitioning_stops_cross_quest_bleed;
     "case_human_gate_fix_split_from_post_land_bugfix" >:: case_human_gate_fix_split_from_post_land_bugfix;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
@@ -1604,6 +1787,7 @@ let suite =
     QCheck_ounit.to_ounit2_test law_post_land_commit_split_conserves_commits;
     QCheck_ounit.to_ounit2_test law_effective_thresholds_monotonic_and_explicit_verbatim;
     QCheck_ounit.to_ounit2_test law_count_active_units_bounds;
+    QCheck_ounit.to_ounit2_test law_auto_delegation_rejects_generic_lgtm;
   ]
 
 let () = run_test_tt_main suite

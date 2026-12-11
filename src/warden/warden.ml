@@ -81,6 +81,7 @@ type quest_evidence = {
   qe_quest_spec : Quest_spec.t option;
   qe_red_ink_events : Red_ink.event list;
   qe_red_ink_current_items : string list;
+  qe_red_ink_current_metrics : Red_ink.spec_metrics option;
   qe_red_ink_human_turns : Tx.human_turn list;
 }
 
@@ -929,9 +930,17 @@ let plug_open_questions_survived ev =
         | _ -> [])
     ev.ev_quests
 
-(* 15. red_ink_slice_thrash (Layer 1, Ticket #36): reuses Red_ink.eval_breaker
-   directly; fires when any event in the latest red-ink run trips
-   Pause_and_reflect (8 turns / 2 pivots / 2 oscillations) or performs a Back jump. *)
+let is_red_ink_simplification_cut (qe : quest_evidence) (sess : Red_ink.session) =
+  match sess.s_baseline_metrics, qe.qe_red_ink_current_metrics with
+  | Some baseline, Some current -> Red_ink.is_simplification_cut ~baseline ~current
+  | _ -> false
+
+(* 15. red_ink_slice_thrash (Layer 1, Ticket #36 + Ticket #47): reuses
+   Red_ink.eval_breaker directly; fires when any event in the latest red-ink
+   run trips Pause_and_reflect (8 turns / 2 pivots / 2 oscillations) or performs
+   a Back jump. A single first Back jump (s_back_count < 2 && s_oscillations < 2)
+   during a verified shrinking Simplifier cut downgrades to Minor tagged
+   [simplification-cut]; 2nd+ Back jumps and Pause_and_reflect stay Major. *)
 let plug_red_ink_slice_thrash ev =
   List.concat_map (fun qe ->
       match Red_ink.latest_run_events qe.qe_red_ink_events with
@@ -940,6 +949,7 @@ let plug_red_ink_slice_thrash ev =
           (match Red_ink.init_from_start ~target_kind:Red_ink.Quest ~target_slug:qe.qe_quest start_ev with
            | Error _ -> []
            | Ok s0 ->
+               let simp_cut = is_red_ink_simplification_cut qe s0 in
                let (_, hits_rev) =
                  List.fold_left (fun (sess, acc) (ev : Red_ink.event) ->
                      let next = Red_ink.apply_event sess ev in
@@ -951,18 +961,21 @@ let plug_red_ink_slice_thrash ev =
                      let hit_opt =
                        if ev.ev_kind = Red_ink.Back then
                          let slice = next.s_current_slice in
+                         let is_simp_back =
+                           simp_cut && next.s_back_count < 2 && next.s_oscillations < 2 in
+                         let tag = if is_simp_back then " [simplification-cut]" else "" in
                          Some (slice, {
                            rule = "red_ink_slice_thrash";
                            layer = Git;
-                           severity = Major;
+                           severity = if is_simp_back then Minor else Major;
                            quest = qe.qe_quest;
                            node = "";
                            cycle = 0;
-                           observed = Printf.sprintf "back jump to %s (backs=%d)" slice next.s_back_count;
+                           observed = Printf.sprintf "back jump to %s (backs=%d)%s" slice next.s_back_count tag;
                            threshold = "0 back jumps & breaker clear";
                            evidence_ref = Printf.sprintf "red-ink:%s#%s" qe.qe_quest slice;
-                           summary = Printf.sprintf "red-ink jumped back from %s to %s (backs=%d)"
-                             sess.s_current_slice slice next.s_back_count;
+                           summary = Printf.sprintf "red-ink jumped back from %s to %s (backs=%d)%s"
+                             sess.s_current_slice slice next.s_back_count tag;
                          })
                        else if breaker = Red_ink.Pause_and_reflect then
                          let slice = next.s_current_slice in
@@ -991,9 +1004,10 @@ let plug_red_ink_slice_thrash ev =
                List.rev_map snd hits_rev))
     ev.ev_quests
 
-(* 16. red_ink_baseline_rewrite (Layer 1, Ticket #36): compares the start event's
-   flat normalized baseline_items against current shape + scope via
-   Red_ink.baseline_rewrite_ratio (> 0.50). Immune to JSON formatting. *)
+(* 16. red_ink_baseline_rewrite (Layer 1, Ticket #36 + Ticket #47): compares the
+   start event's flat normalized baseline_items against current shape + scope via
+   Red_ink.baseline_rewrite_ratio (> 0.50). Immune to JSON formatting. Verified
+   shrinking Simplifier cuts downgrade to Minor tagged [simplification-cut]. *)
 let plug_red_ink_baseline_rewrite ev =
   List.concat_map (fun qe ->
       if qe.qe_red_ink_events = [] || qe.qe_red_ink_current_items = [] then []
@@ -1009,25 +1023,29 @@ let plug_red_ink_baseline_rewrite ev =
                   ~current:qe.qe_red_ink_current_items in
               if ratio > 0.50 then
                 let pct = ratio *. 100. in
+                let is_simp = is_red_ink_simplification_cut qe sess in
+                let tag = if is_simp then " [simplification-cut]" else "" in
                 [ {
                     rule = "red_ink_baseline_rewrite";
                     layer = Git;
-                    severity = Major;
+                    severity = if is_simp then Minor else Major;
                     quest = qe.qe_quest;
                     node = "";
                     cycle = 0;
-                    observed = Printf.sprintf "%.0f%% shape/scope rewritten" pct;
+                    observed = Printf.sprintf "%.0f%% shape/scope rewritten%s" pct tag;
                     threshold = "> 50% shape/scope rewritten";
                     evidence_ref = Printf.sprintf "red-ink:%s#shape" qe.qe_quest;
-                    summary = Printf.sprintf "red-ink rewrote %.0f%% of baseline shape/scope items (> 50%%)" pct;
+                    summary = Printf.sprintf "red-ink rewrote %.0f%% of baseline shape/scope items (> 50%%)%s" pct tag;
                   } ]
               else [])
     ev.ev_quests
 
-(* 17 & 18. plug_red_ink_integrity (Layer 2, Ticket #36):
+(* 17 & 18. plug_red_ink_integrity (Layer 2, Ticket #36 + Ticket #48):
    - red_ink_lgtm_unverified (Major): every Advance / Resume owner_quote must
      appear in session human_turns (USER_INPUT + ask_question / AskUserQuestion
-     TOOL_RESULT) inside its slice window.
+     TOOL_RESULT) inside its slice window; explicit owner auto-red-ink
+     delegation quotes on Advance verify against [delegation_floor_ts, ev_ts]
+     (initialized to start_ts and reset to ev_ts on Resume).
    - red_ink_tick_drift (Major): flags glaring tick omission in any slice window:
      (turns >= 5 && ticks < 2) || (turns >= 4 && ticks == 0). *)
 type red_ink_window = {
@@ -1037,6 +1055,12 @@ type red_ink_window = {
   rw_inclusive_start : bool;
   rw_ticks : int;
 }
+
+let is_auto_red_ink_delegation_quote q =
+  let norm = Red_ink.normalize_item q in
+  Tx.contains norm "auto-red-ink"
+  || Tx.contains norm "auto red-ink"
+  || Tx.contains norm "auto red ink"
 
 let red_ink_quote_of_event (ev : Red_ink.event) =
   let pj = Red_ink.parse_payload ev.ev_payload_json in
@@ -1097,7 +1121,7 @@ let check_lgtm_quote ~quest ~slice ~prev_ts ~ev_ts ~turns (ev : Red_ink.event) u
     } :: unv_acc
 
 let red_ink_integrity_step ~quest ~turns ~init_win
-    (cur_slice, prev_boundary_ts, win_opt, wins_acc, unv_acc) (ev : Red_ink.event) =
+    (cur_slice, prev_boundary_ts, delegation_floor_ts, win_opt, wins_acc, unv_acc) (ev : Red_ink.event) =
   let ev_ts = Tx.seconds ev.ev_ts in
   let close_win () =
     match win_opt with
@@ -1109,22 +1133,26 @@ let red_ink_integrity_step ~quest ~turns ~init_win
   match ev.ev_kind with
   | Red_ink.Tick ->
       let win_opt' = Option.map (fun w -> { w with rw_ticks = w.rw_ticks + 1 }) win_opt in
-      (cur_slice, prev_boundary_ts, win_opt', wins_acc, unv_acc)
+      (cur_slice, prev_boundary_ts, delegation_floor_ts, win_opt', wins_acc, unv_acc)
   | Red_ink.Advance ->
       let slice = red_ink_from_slice_of_event ~fallback:cur_slice ev in
-      let unv_acc' = check_lgtm_quote ~quest ~slice ~prev_ts:prev_boundary_ts ~ev_ts ~turns ev unv_acc in
+      let quote_prev_ts =
+        if is_auto_red_ink_delegation_quote (red_ink_quote_of_event ev)
+        then delegation_floor_ts
+        else prev_boundary_ts in
+      let unv_acc' = check_lgtm_quote ~quest ~slice ~prev_ts:quote_prev_ts ~ev_ts ~turns ev unv_acc in
       let next_win = if ev.ev_slice = "settled" then None else Some (open_next_win ev.ev_slice) in
-      (ev.ev_slice, ev_ts, next_win, close_win (), unv_acc')
+      (ev.ev_slice, ev_ts, delegation_floor_ts, next_win, close_win (), unv_acc')
   | Red_ink.Resume ->
       let slice = if ev.ev_slice <> "" then ev.ev_slice else cur_slice in
       let unv_acc' = check_lgtm_quote ~quest ~slice ~prev_ts:prev_boundary_ts ~ev_ts ~turns ev unv_acc in
-      (cur_slice, ev_ts, win_opt, wins_acc, unv_acc')
+      (cur_slice, ev_ts, ev_ts, win_opt, wins_acc, unv_acc')
   | Red_ink.Back ->
-      (ev.ev_slice, ev_ts, Some (open_next_win ev.ev_slice), close_win (), unv_acc)
+      (ev.ev_slice, ev_ts, delegation_floor_ts, Some (open_next_win ev.ev_slice), close_win (), unv_acc)
   | Red_ink.Finish | Red_ink.Cancel ->
-      (ev.ev_slice, ev_ts, None, close_win (), unv_acc)
+      (ev.ev_slice, ev_ts, delegation_floor_ts, None, close_win (), unv_acc)
   | Red_ink.Start ->
-      (ev.ev_slice, ev_ts, Some { init_win with rw_slice = ev.ev_slice; rw_start_ts = ev_ts }, wins_acc, unv_acc)
+      (ev.ev_slice, ev_ts, ev_ts, Some { init_win with rw_slice = ev.ev_slice; rw_start_ts = ev_ts }, wins_acc, unv_acc)
 
 let check_red_ink_integrity_for_quest (qe : quest_evidence) =
   if qe.qe_red_ink_events = [] || qe.qe_red_ink_human_turns = [] then []
@@ -1141,10 +1169,10 @@ let check_red_ink_integrity_for_quest (qe : quest_evidence) =
           rw_inclusive_start = true;
           rw_ticks = 0;
         } in
-        let (_, _, cur_win_opt, closed_wins_rev, unverified_rev) =
+        let (_, _, _, cur_win_opt, closed_wins_rev, unverified_rev) =
           List.fold_left
             (red_ink_integrity_step ~quest:qe.qe_quest ~turns ~init_win)
-            (start_ev.ev_slice, start_ts, Some init_win, [], []) rest in
+            (start_ev.ev_slice, start_ts, start_ts, Some init_win, [], []) rest in
         let all_wins =
           List.rev (match cur_win_opt with Some w -> w :: closed_wins_rev | None -> closed_wins_rev) in
         let drift_findings =
