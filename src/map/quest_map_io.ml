@@ -227,6 +227,92 @@ let read_quest_spec_opt ~root ~map_branch slug =
     | None -> Option.bind map_branch (fun br -> git_show_opt br rel) in
   Option.bind raw_opt (fun raw -> Result.to_option (Quest_spec.parse_string raw))
 
+let json_status_of_file path =
+  match read_file_opt path with
+  | None -> None
+  | Some raw ->
+      (try
+         match Yojson.Safe.from_string raw with
+         | `Assoc fs ->
+             (match List.assoc_opt "status" fs with
+              | Some (`String s) -> Some (String.lowercase_ascii (String.trim s))
+              | _ -> None)
+         | _ -> None
+       with Yojson.Json_error _ -> None)
+
+let sibling_quest_status db ~repo_id ~root_path slug =
+  let qpath = Filename.concat root_path (Store.quest_json_path slug) in
+  let file_exists = Sys.file_exists qpath && not (Sys.is_directory qpath) in
+  let jst = if file_exists then json_status_of_file qpath else None in
+  let row = Store_db.get_quest_in db ~repo_id ~slug in
+  match jst, row with
+  | Some "canceled", _ -> Some Quest_map.Canceled
+  | Some "landed", _ -> Some Quest_map.Landed
+  | _, Some qrow ->
+      (match qrow.Store_db.q_status with
+       | "landed" -> Some Quest_map.Landed
+       | "canceled" -> Some Quest_map.Canceled
+       | _ -> Some Quest_map.Active)
+  | _, None when file_exists -> Some Quest_map.Proposed
+  | _, None -> None
+
+let sibling_map_status db ~repo_id ~root_path slug =
+  let mpath = Filename.concat root_path (rel_map_path slug) in
+  let file_exists = Sys.file_exists mpath && not (Sys.is_directory mpath) in
+  let jst = if file_exists then json_status_of_file mpath else None in
+  let row = Map_store.get_map_in db ~repo_id slug in
+  match jst, row with
+  | Some "canceled", _ -> Some Quest_map.Canceled
+  | Some "landed", _ -> Some Quest_map.Landed
+  | _, Some mrow ->
+      (match mrow.Map_store.mr_status with
+       | Quest_map.Map_landed -> Some Quest_map.Landed
+       | Quest_map.Map_canceled -> Some Quest_map.Canceled
+       | Quest_map.Map_proposed -> Some Quest_map.Proposed
+       | Quest_map.Map_active -> Some Quest_map.Active)
+  | _, None when file_exists -> Some Quest_map.Proposed
+  | _, None -> None
+
+let resolve_cross_repo_ref ~repo ~slug =
+  Db.with_db (fun db ->
+    match Repo_store.find_by_name_in db repo with
+    | None -> Dep_ref.Missing_repo repo
+    | Some r ->
+        if not (Sys.file_exists r.Repo_store.root_path && Sys.is_directory r.root_path) then
+          Dep_ref.Missing_repo_path { repo; root_path = r.root_path }
+        else
+          let q_st = sibling_quest_status db ~repo_id:r.repo_id ~root_path:r.root_path slug in
+          let m_st = sibling_map_status db ~repo_id:r.repo_id ~root_path:r.root_path slug in
+          match q_st, m_st with
+          | Some _, Some _ -> Dep_ref.Ambiguous_target
+          | Some st, None | None, Some st -> Dep_ref.Resolved st
+          | None, None -> Dep_ref.Unknown_target)
+
+let resolve_dep_ref ~root ~map_branch dep =
+  match Dep_ref.parse dep with
+  | Error _ -> Dep_ref.Unknown_target
+  | Ok (Dep_ref.Local slug) ->
+      if has_quest_files ~root slug || Store.fold_quest slug <> None then
+        let (st, _) = resolve_quest_status ~root ~map_branch ~has_icebox:false slug in
+        Dep_ref.Resolved st
+      else Dep_ref.Unknown_target
+  | Ok (Dep_ref.Cross_repo { repo; slug }) ->
+      resolve_cross_repo_ref ~repo ~slug
+
+let resolve_dep_for_chapter ~root dep : Dep_ref.target_status Dep_ref.resolution =
+  match resolve_dep_ref ~root ~map_branch:None dep with
+  | Dep_ref.Resolved st ->
+      let ts =
+        match st with
+        | Quest_map.Landed | Quest_map.Landed_in_map -> Dep_ref.Target_landed
+        | Quest_map.Canceled -> Dep_ref.Target_canceled
+        | _ -> Dep_ref.Target_unlanded (Quest_map.quest_status_to_string st) in
+      Dep_ref.Resolved ts
+  | Dep_ref.Missing_repo r -> Dep_ref.Missing_repo r
+  | Dep_ref.Missing_repo_path p -> Dep_ref.Missing_repo_path p
+  | Dep_ref.Unknown_target -> Dep_ref.Unknown_target
+  | Dep_ref.Ambiguous_target -> Dep_ref.Ambiguous_target
+
 let collect_facts_with ~fast ~root ~spec ~map_branch =
   let q_states = ref [] in
   let n_counts = ref [] in
@@ -272,11 +358,8 @@ let collect_facts_with ~fast ~root ~spec ~map_branch =
         ext_deps := d :: !ext_deps) q.q_depends_on)
     spec.quests;
   let ext_states =
-    List.filter_map (fun dep ->
-      if has_quest_files ~root dep || Store.fold_quest dep <> None then
-        let (st, _) = resolve_quest_status ~root ~map_branch ~has_icebox:false dep in
-        Some (dep, st)
-      else None) (List.rev !ext_deps) in
+    List.map (fun dep ->
+      (dep, resolve_dep_ref ~root ~map_branch dep)) (List.rev !ext_deps) in
   let runtime_row = unwrap_cli_result (Map_store.get_map ~root spec.Quest_map.id) in
   let map_events = unwrap_cli_result (Map_store.list_events ~root spec.Quest_map.id) in
   let merge_verified =

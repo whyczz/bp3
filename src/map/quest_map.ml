@@ -107,7 +107,7 @@ type event_fold = {
 
 type live_facts = {
   lf_quest_states : (string * quest_status) list;
-  lf_external_states : (string * quest_status) list;
+  lf_external_states : (string * quest_status Dep_ref.resolution) list;
   lf_node_counts : (string * node_counts) list;
   lf_has_quest_json : (string * bool) list;
   lf_quest_specs : (string * Quest_spec.t) list;
@@ -253,6 +253,11 @@ let diagram_format_of_string = function
 let is_dep_satisfied = function
   | Landed | Landed_in_map -> true
   | _ -> false
+
+let is_ext_dep_satisfied = function
+  | Dep_ref.Resolved st -> is_dep_satisfied st
+  | Dep_ref.Missing_repo _ | Dep_ref.Missing_repo_path _
+  | Dep_ref.Unknown_target | Dep_ref.Ambiguous_target -> false
 
 let is_runnable = function
   | Active | Ready_to_promote | Proposed | Planned -> true
@@ -805,12 +810,15 @@ let evaluate spec facts =
   let status_of slug =
     match List.find_opt (fun lq -> lq.lq_spec.q_slug = slug) live_quests with
     | Some lq -> Some lq.lq_status
-    | None -> List.assoc_opt slug facts.lf_external_states in
+    | None ->
+        (match List.assoc_opt slug facts.lf_external_states with
+         | Some (Dep_ref.Resolved st) -> Some st
+         | _ -> None) in
   let satisfied0 =
     List.filter_map (fun lq ->
       if is_dep_satisfied lq.lq_status then Some lq.lq_spec.q_slug else None) live_quests
-    @ List.filter_map (fun (slug, st) ->
-        if is_dep_satisfied st then Some slug else None) facts.lf_external_states in
+    @ List.filter_map (fun (slug, res) ->
+        if is_ext_dep_satisfied res then Some slug else None) facts.lf_external_states in
   let pool = List.filter (fun lq -> is_runnable lq.lq_status) live_quests in
   let rec compute_waves finished acc =
     let layer =
@@ -935,8 +943,8 @@ let valid_parallel_wave_group ~active_quests (spec : t) (facts : live_facts) (ev
         let satisfied =
           List.filter_map (fun lq ->
             if is_dep_satisfied lq.lq_status then Some lq.lq_spec.q_slug else None) ev.ev_quests
-          @ List.filter_map (fun (slug, st) ->
-              if is_dep_satisfied st then Some slug else None) facts.lf_external_states in
+          @ List.filter_map (fun (slug, res) ->
+              if is_ext_dep_satisfied res then Some slug else None) facts.lf_external_states in
         let in_flight_ok =
           List.for_all (fun slug ->
             match List.assoc_opt slug by_slug with
@@ -986,12 +994,39 @@ let check spec facts =
             else None
         | None ->
             (match List.assoc_opt dep facts.lf_external_states with
-             | Some Canceled when lq.lq_status <> Canceled ->
+             | Some (Dep_ref.Resolved Canceled) when lq.lq_status <> Canceled ->
                  Some (mk_warn "W_DEPENDENCY_CANCELED"
                          (Printf.sprintf "quest %s depends on canceled external quest %s" q.q_slug dep)
                          [ ("quest", `String q.q_slug); ("dependency", `String dep) ])
-             | Some _ -> None
-             | None ->
+             | Some (Dep_ref.Resolved st) ->
+                 let is_xrepo =
+                   match Dep_ref.parse dep with
+                   | Ok r -> Dep_ref.is_cross_repo r
+                   | Error _ -> false in
+                 if lq.lq_status <> Canceled && is_xrepo && not (is_dep_satisfied st) then
+                   Some (mk_warn "W_EXTERNAL_UNLANDED"
+                           (Printf.sprintf "quest %s depends on unlanded cross-repo target %s (%s)"
+                              q.q_slug dep (quest_status_to_string st))
+                           [ ("quest", `String q.q_slug); ("dependency", `String dep);
+                             ("status", `String (quest_status_to_string st)) ])
+                 else None
+             | Some (Dep_ref.Missing_repo repo) ->
+                 Some (mk_err "E_MISSING_REPO"
+                         (Printf.sprintf "quest %s depends on unregistered repo %s (via %s); register with bp3 repo add"
+                            q.q_slug repo dep)
+                         [ ("quest", `String q.q_slug); ("dependency", `String dep); ("repo", `String repo) ])
+             | Some (Dep_ref.Missing_repo_path { repo; root_path }) ->
+                 Some (mk_err "E_MISSING_REPO_PATH"
+                         (Printf.sprintf "quest %s depends on repo %s whose registered path does not exist: %s"
+                            q.q_slug repo root_path)
+                         [ ("quest", `String q.q_slug); ("dependency", `String dep);
+                           ("repo", `String repo); ("root_path", `String root_path) ])
+             | Some Dep_ref.Ambiguous_target ->
+                 Some (mk_err "E_AMBIGUOUS_DEP"
+                         (Printf.sprintf "quest %s dependency %s matches both a quest and a map in the target repo"
+                            q.q_slug dep)
+                         [ ("quest", `String q.q_slug); ("dependency", `String dep) ])
+             | Some Dep_ref.Unknown_target | None ->
                  Some (mk_err "E_UNKNOWN_DEP"
                          (Printf.sprintf "quest %s depends on unknown quest %s" q.q_slug dep)
                          [ ("quest", `String q.q_slug); ("dependency", `String dep) ])))
@@ -1202,8 +1237,8 @@ let wave_plan spec facts =
     let satisfied_set =
       List.filter_map (fun lq ->
         if is_dep_satisfied lq.lq_status then Some lq.lq_spec.q_slug else None) ev.ev_quests
-      @ List.filter_map (fun (slug, st) ->
-          if is_dep_satisfied st then Some slug else None) facts.lf_external_states in
+      @ List.filter_map (fun (slug, res) ->
+          if is_ext_dep_satisfied res then Some slug else None) facts.lf_external_states in
     let w1_blocked =
       List.filter_map (fun lq ->
         if lq.lq_status = Blocked
