@@ -98,11 +98,11 @@ Ground Round 1 `Observe` in:
    - **Round 1 stale-constraint challenge (`craft.challenge-stale-constraints`):** actively challenge prior assumptions, icebox sketches, and alpha constraints against current repo truth and SOTA before accepting the baseline.
 3. **Design-first craft gate (`context.json#chapters.craft`):** right after `Output` and `Inputs` settle and BEFORE walking `Internals: data -> state -> functions -> layout -> names -> concepts -> Plan (nodes)`, read `context.json#chapters.craft` so clean FP/railway shapes and load-bearing simplicity win before naming hardens bad abstractions.
 
-Start Slice 1 (`Shape (10k-ft)`) with: (1) **greentext TL;DR opener** (why, pain killed, lifecycle posture), (2) **1-line Reality Check** (`downstream_dependents` from `bp3 red-ink start` + `existing_overlap` with sibling repo tools/modules and why build now instead of reusing), (3) **PRFAQ-style Demo** (2–4 concrete day-to-day traces labeled `design trace`), (4) **mechanism bet** (rules vs LLM vs hybrid + concrete artifact), and (5) **opening attack** (strongest 2-sentence attack + top Simplifier cut).
+Start Slice 1 (`Shape (10k-ft)`) by leading with **The 10k-ft TL;DR**: (1) **one plain-English sentence** explaining what the quest/map is and why it exists (including lifecycle posture), (2) a **compact numbered ASCII end-to-end flow diagram** (`input -> core stages -> output/feedback loop` with module anchors), and (3) **3–4 "Why it is built this way" bullets** — BEFORE diving into: (4) **1-line Reality Check** (`downstream_dependents` from `bp3 red-ink start` + `existing_overlap` with sibling repo tools/modules and why build now instead of reusing), (5) **PRFAQ-style Demo** (2–4 concrete day-to-day traces labeled `design trace`), (6) **mechanism bet** (rules vs LLM vs hybrid + concrete artifact), and (7) **opening attack** (strongest 2-sentence attack + top Simplifier cut).
 
 | Slice | Question it answers |
 |---|---|
-| Shape (10k-ft) | context & why, 1-line Reality Check (`downstream_dependents` + `existing_overlap`), PRFAQ-style Demo, core mechanism, preflight_research, stale-constraint challenge |
+| Shape (10k-ft) | The 10k-ft TL;DR (1-sentence summary, numbered ASCII flow diagram with module anchors, 3–4 "Why it is built this way" bullets), 1-line Reality Check (`downstream_dependents` + `existing_overlap`), PRFAQ-style Demo, core mechanism, preflight_research, stale-constraint challenge |
 | Output | calls, verdict shapes, error codes, exits |
 | Inputs | args, flags, env, config, files |
 | Internals: data | shapes, schemas, SQLite tables (can any table/field be deleted?) |

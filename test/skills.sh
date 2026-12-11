@@ -239,6 +239,9 @@ assert grep -q 'delete the original entry from `docs/icebox/` right away' "$repo
 # Retired log.json: live state lives in bp3.sqlite (ledger_events + scratchpad_entries).
 assert grep -qF 'scratchpad_entries' "$repo/skills/quest/SKILL.md"
 # Red-ink round 1 opener, per-slice 0-to-N 100%-confidence interview loop, before->after slice TL;DR, & closing plan slice.
+assert grep -qF 'The 10k-ft TL;DR' "$repo/skills/red-ink/SKILL.md"
+assert grep -qF 'numbered ASCII end-to-end flow diagram' "$repo/skills/red-ink/SKILL.md"
+assert grep -qF 'Why it is built this way' "$repo/skills/red-ink/SKILL.md"
 assert grep -qF 'PRFAQ-style Demo' "$repo/skills/red-ink/SKILL.md"
 assert grep -qF 'Shape (10k-ft)' "$repo/skills/red-ink/SKILL.md"
 assert grep -qF 'Plan (nodes)' "$repo/skills/red-ink/SKILL.md"
