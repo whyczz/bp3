@@ -11,9 +11,8 @@ engine, CLI verb, file, or state. Invoked by name (`/naming`,
 `$naming`). One output: one recommended name, with the vocabulary
 it reuses. A shortlist only when two names genuinely tie.
 
-Use `quest` for framing a quest (it delegates naming here),
-`using-bp3` for operating the CLI, and general judgment for
-ordinary code identifiers with no bp3 meaning.
+Use `quest` for framing a quest (it delegates naming here) and
+`using-bp3` for operating the CLI.
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
@@ -57,12 +56,33 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
   `scratchpad_entries`, `quest_sessions`, `desks`, `red_ink_events`).
 - Ceremony lanes: micro, standard, high-blast-radius.
 
+## Architectural mental models (reuse before coining)
+
+When designing code or state machines across repos (periodic loops,
+supervising systems, stateful lifecycles, typed effect pipelines),
+default to established, owner-familiar primitives so designs click
+with zero translation overhead:
+
+- Periodic loops & stepping: `looper`, `tick()` — prefer over ad-hoc
+  synonyms like `run_poll` or `dedup_step`.
+- Supervision & orchestration: `controller`, `control plane`.
+- Typed pipelines & effects: reactive streams, monads (railway
+  `Result` / `Option` pipelines).
+- Canonical state machines: established lifecycles such as
+  `Alert: Pending -> Firing -> Resolved` — prefer over ad-hoc states
+  like `ActiveBreach`.
+- Bounded-context guardrail: apply these primitives only when the
+  domain genuinely has matching semantics (reconciliation loop,
+  hold-down timer, supervision topology, typed effect pipeline); never
+  cargo-cult heavy labels onto a simple stateless helper
+  (`craft.simple-made-easy-density`).
+
 ## Procedure
 
 1. Name the kind of thing and where it will be read (CLI, file
    path, quest doc, chat). Use kebab-case for slugs and files,
    lowercase words for verbs and stages.
-2. Search the vocabulary above and `context.json#chapters.terms` for
+2. Search the vocabularies above and `context.json#chapters.terms` for
    the concept's existing word. If a word exists, use it, even imperfectly.
 3. If no word exists, coin the shortest concrete one: a noun for
    things, a verb for moves. Two syllables beat three; a word a
