@@ -1,0 +1,12 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1796997888,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.011, "o", "== 1. Verify craft.familiar-mental-models in bp3 config ==\r\n"]
+[0.023, "o", "\u001b[0;39mtrue\u001b[0m\r\n"]
+[0.005, "o", "\u001b[1;39m{\u001b[0m\r\n  \u001b[1;34m\"id\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"craft.familiar-mental-models\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n  \u001b[1;34m\"scope\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"design\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n  \u001b[1;34m\"when\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"Modeling periodic loops, supervising systems, stateful lifecycles, or typed effect pipelines\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n"]
+[0.000, "o", "  \u001b[1;34m\"prefer\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"Established, owner-familiar architectural primitives (looper, tick(), controller, control plane, reactive streams, monads, canonical state machines such as Alert Pending->Firing->Resolved) when the domain genuinely matches\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n"]
+[0.000, "o", "  \u001b[1;34m\"avoid\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"Coining ad-hoc synonyms (run_poll, dedup_step, ActiveBreach) when an established primitive fits, or cargo-culting heavy patterns onto simple stateless helpers\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n  \u001b[1;34m\"severity\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"minor\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n  \u001b[1;34m\"enforcement\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"design\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n  \u001b[1;34m\"example\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"controller looper calling tick() transitioning Alert: Pending -> Firing -> Resolved\"\u001b[0m\r\n"]
+[0.000, "o", "\u001b[1;39m}\u001b[0m\r\n"]
+[0.000, "o", "== 2. Verify bp3 pass render injects craft.familiar-mental-models ==\r\n"]
+[0.034, "o", "rendered in codebase-spirit + simplifier briefs: ok\r\n== 3. Preview isolated global core skills install (reaches host repos like predictor) ==\r\n"]
+[0.247, "o", "global core skills verified: ok\r\n== 4. Refusal / negative checks: legacy escape hatch gone & line caps intact ==\r\n"]
+[0.006, "o", "escape hatch deleted; quest=148L (<=180), red-ink=168L (<=200)\r\ndemo: ok\r\n"]
+[0.014, "x", "0"]
