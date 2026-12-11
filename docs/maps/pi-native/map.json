@@ -105,7 +105,7 @@
         "Pi extension tool `bp3_subagent`: `{ action: 'run'|'start'|'wait'|'cancel', tasks?: [{ prompt, cwd, tier: 'flash'|'pro', thinking?: 'low'|'medium'|'high', tools?: 'read,bash'|'all', brief_path?: string, brief_digest?: string, session_id?: string }], job_id?: string, concurrency?: number }`",
         "Pi extension tool `ask_question`: `{ prompt: string, options?: [{ label, description? }], allow_freeform?: bool }`",
         "Pi slash command `/bp3 [status|refresh|desk]`: inspect live quest/map/red-ink FSM state in TUI",
-        "Pi slash command `/goal [<objective> --check \"<cmd>\" | --quest <slug> | stop] [--max N]`: deterministic continuation loop driven by `agent_before_settle`",
+        "Pi slash command `/goal [/induct-yolo <quest|map> | /induct <quest|map> | \"<objective>\" --check \"<cmd>\" | stop] [--max N]`: wraps a slash command or prompt in a deterministic `agent_before_settle` continuation loop (auto-detects quest vs map gate via `bp3 q r` / `bp3 map wave`)",
         "Pi hook stdin JSON to `bp3 q hooks`: `{ harness: 'pi', event, session_id, cwd, tool_name, tool_input, tool_error }`",
         "Model tier mapping via `~/.pi/agent/settings.json` (optional `bp3.tiers.{flash,pro}` override; fallback to session provider family)"
       ],
@@ -181,7 +181,7 @@
         "topic": "Add `/goal`-style deterministic continuation loop (`2.3`) in Wave 2",
         "before": "Pi extension covered subagents, statusline, FSM understander, and ask_question, with no built-in goal-driven continuation loop.",
         "after": "Add Quest 2.3 (`2026-12-11-pi-ext-goal-loop`, owning `extensions/bp3/goal.ts` + `extensions/bp3/test/goal.test.ts`, parallel with 2.2 in Wave 2) using Pi's `agent_before_settle` hook to verify deterministic `--quest <slug>` (`bp3 q r`) or `--check \"<cmd>\"` gates before settling, improving on Claude Code's transcript-only `/goal` judge.",
-        "owner_words": "let's also add a /goal style extension as well",
+        "owner_words": "let's also add a /goal style extension as well ... something like /goal /induct-yolo",
         "date": "2026-12-11"
       }
     ],
@@ -328,7 +328,7 @@
       "slug": "2026-12-11-pi-ext-goal-loop",
       "label": "2.3",
       "track": "pi-extension",
-      "summary": "Build standalone `extensions/bp3/goal.ts` implementing a `/goal`-style deterministic continuation loop via Pi's `agent_before_settle` hook (`--quest <slug>` checking `bp3 q r` until `quest_fin`/blocked, or `--check \"<cmd>\"` until exit 0, with `--max N` cap, `/goal stop`, footer progress, and strict abort-respect).",
+      "summary": "Build standalone `extensions/bp3/goal.ts` implementing a `/goal`-style wrapper command (`/goal /induct-yolo <quest|map>`, `/goal /induct <quest|map>`, `/goal \"<objective>\" --check \"<cmd>\"`, `/goal stop`) driven by Pi's `agent_before_settle` hook: dispatches the wrapped prompt/skill and auto-continues until `bp3 q r` (`quest_fin` / parked human-actor) or `bp3 map wave` or `--check` exit 0 settles, with `--max N` cap, footer progress, and strict abort-respect.",
       "depends_on": [
         "2026-12-11-pi-ext-fsm-statusline-ask"
       ],
