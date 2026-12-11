@@ -760,7 +760,8 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
         qe_red_ink_human_turns = [];
       } in
       let ev = {
-        Warden.ev_scope = "session"; ev_active_quests = []; ev_quests = [ qe ];
+        Warden.ev_scope = "session"; ev_active_quests = [];
+        ev_parallel_waves = []; ev_quests = [ qe ];
         ev_has_repo_config = true; ev_grade_wall_s = None;
         ev_execution_graders = Backpack.default_execution_graders;
         ev_human_turns_count = ht_count;
@@ -872,6 +873,26 @@ let load_quest q ~resolved =
   } in
   (qe, Metrics_io.dedup_warnings (w_traces @ w_ri))
 
+let load_parallel_waves ~root ~active =
+  if List.length active <= 1 then []
+  else
+    let active_maps =
+      Result.value ~default:[] (Map_store.list_active_maps ~root) in
+    List.filter_map (fun (r : Map_store.map_row) ->
+      try
+        let map_branch =
+          Quest_map_io.resolve_map_branch ~root ~slug:r.mr_slug None in
+        match Quest_map_io.load_map_from_ref_r ~root ~slug:r.mr_slug map_branch with
+        | Error _ -> None
+        | Ok lm ->
+            let facts =
+              Quest_map_io.collect_facts_with ~fast:true ~root
+                ~spec:lm.lm_spec ~map_branch in
+            let ev = Quest_map.evaluate lm.lm_spec facts in
+            Quest_map.valid_parallel_wave_group ~active_quests:active lm.lm_spec facts ev
+      with Gitx.Verdict _ -> None)
+      active_maps
+
 let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let (has_cfg, grade_wall_s, execution_graders) =
     match Backpack.load_opt (current_root ()) with
@@ -883,6 +904,7 @@ let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
           (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
           ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
   let active = active_quests () in
+  let parallel_waves = load_parallel_waves ~root:(current_root ()) ~active in
   let (resolved, dir_ws) =
     if no_sessions then (None, [])
     else
@@ -898,7 +920,8 @@ let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
         count_quest_human_turns_fast ~quests ~q_evs ~ds ~pds ~ads in
   let fb_records = load_feedback_records () in
   let warnings = Metrics_io.dedup_warnings (dir_ws @ q_ws @ ht_ws) in
-  { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = q_evs;
+  { Warden.ev_scope = scope; ev_active_quests = active;
+    ev_parallel_waves = parallel_waves; ev_quests = q_evs;
     ev_has_repo_config = has_cfg; ev_grade_wall_s = grade_wall_s;
     ev_execution_graders = execution_graders;
     ev_human_turns_count = ht_count;

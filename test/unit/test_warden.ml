@@ -44,10 +44,11 @@ let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
     qe_red_ink_current_items = red_ink_current_items;
     qe_red_ink_human_turns = red_ink_human_turns }
 
-let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(has_repo_config = true)
+let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(parallel_waves = []) ?(has_repo_config = true)
     ?grade_wall_s ?(execution_graders = Backpack.default_execution_graders)
     ?(human_turns_count = 0) ?(feedback_records = []) ?(warnings = []) quests =
-  { Warden.ev_scope = scope; ev_active_quests = active; ev_quests = quests;
+  { Warden.ev_scope = scope; ev_active_quests = active;
+    ev_parallel_waves = parallel_waves; ev_quests = quests;
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
     ev_execution_graders = execution_graders;
     ev_human_turns_count = human_turns_count;
@@ -89,7 +90,30 @@ let case_plug_1_multi_active_quest _ =
   let f = find_rule "multi_active_quest" fs in
   assert_equal ~printer:Fun.id "2 active quests" f.observed;
   assert_equal ~printer:Fun.id "repo:docs/quests" f.evidence_ref;
-  assert_equal Warden.Major f.severity
+  assert_equal Warden.Major f.severity;
+  (* Parallel active-map wave group collapses 2+ quests into 1 unit -> 0 findings *)
+  assert_equal []
+    (Warden.run (mk_ev ~active:[ "q1"; "q2" ] ~parallel_waves:[ [ "q1"; "q2" ] ] [ mk_quest () ]));
+  (* Wave group + unrelated rogue active quest = 2 independent units -> Major *)
+  let fs_rogue =
+    Warden.run (mk_ev ~active:[ "q1"; "q2"; "q-rogue" ] ~parallel_waves:[ [ "q1"; "q2" ] ] [ mk_quest () ]) in
+  assert_bool "fires on wave + rogue" (has_rule "multi_active_quest" fs_rogue);
+  let fr = find_rule "multi_active_quest" fs_rogue in
+  assert_equal ~printer:Fun.id "3 active quests (2 independent units)" fr.observed;
+  assert_equal ~printer:Fun.id "repo:docs/quests" fr.evidence_ref;
+  (* Two concurrent active maps = 2 independent units -> Major *)
+  let fs_two_maps =
+    Warden.run
+      (mk_ev ~active:[ "q1"; "q2"; "q3"; "q4" ]
+         ~parallel_waves:[ [ "q1"; "q2" ]; [ "q3"; "q4" ] ] [ mk_quest () ]) in
+  assert_bool "fires on 2 concurrent maps" (has_rule "multi_active_quest" fs_two_maps);
+  assert_equal ~printer:Fun.id "4 active quests (2 independent units)"
+    (find_rule "multi_active_quest" fs_two_maps).observed;
+  (* Group covering < 2 active quests grants no exemption *)
+  let fs_single_hit =
+    Warden.run (mk_ev ~active:[ "q1"; "q2" ] ~parallel_waves:[ [ "q1"; "q-inactive" ] ] [ mk_quest () ]) in
+  assert_bool "group hitting only 1 active quest does not exempt" (has_rule "multi_active_quest" fs_single_hit);
+  assert_equal ~printer:Fun.id "2 active quests" (find_rule "multi_active_quest" fs_single_hit).observed
 
 let case_plug_2_cycle_outlier _ =
   (* 2 cycles & <=300s is clean *)
@@ -1522,6 +1546,19 @@ let case_short_approve_edge_tag_and_non_quest_token _ =
   assert_bool "approve excluded from Warden quest slugs"
     (not (Warden.is_valid_quest_slug "approve"))
 
+let law_count_active_units_bounds =
+  let open QCheck2.Gen in
+  let slug = oneof_list [ "q1"; "q2"; "q3"; "q4"; "q5" ] in
+  let gen = pair (list_size (int_range 0 6) slug) (list_size (int_range 0 3) (list_size (int_range 0 4) slug)) in
+  QCheck2.Test.make ~count:200 ~name:"law_count_active_units_bounds" gen
+    (fun (active, waves) ->
+      let uniq = List.sort_uniq String.compare active in
+      let n = List.length uniq in
+      let u = Warden.count_active_units ~active ~parallel_waves:waves in
+      let u_none = Warden.count_active_units ~active ~parallel_waves:[] in
+      let u_all = Warden.count_active_units ~active ~parallel_waves:[ uniq ] in
+      u >= 0 && u <= n && u_none = n && (if n >= 2 then u_all = 1 else u_all = n))
+
 let suite =
   "warden" >::: [
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
@@ -1566,6 +1603,7 @@ let suite =
     QCheck_ounit.to_ounit2_test law_session_quest_partitioning_disjoint;
     QCheck_ounit.to_ounit2_test law_post_land_commit_split_conserves_commits;
     QCheck_ounit.to_ounit2_test law_effective_thresholds_monotonic_and_explicit_verbatim;
+    QCheck_ounit.to_ounit2_test law_count_active_units_bounds;
   ]
 
 let () = run_test_tt_main suite

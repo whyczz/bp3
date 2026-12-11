@@ -1,6 +1,7 @@
 ; Warden deterministic plug engine (warden-v0 plugs.1): one-way
-; dependency on bp3_quest; pure rules in Warden, read-only IO in Warden_io.
+; dependencies on bp3_quest, bp3_map, and bp3_red_ink; pure rules in
+; Warden, read-only IO in Warden_io.
 (library
  (name bp3_warden)
  (wrapped false)
- (libraries bp3_quest bp3_red_ink yojson str))
+ (libraries bp3_quest bp3_map bp3_red_ink yojson str))

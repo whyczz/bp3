@@ -74,7 +74,7 @@ let load_map_by_slug_r ~root slug : (loaded_map, cli_err) result =
 let load_map_by_slug ~root slug =
   unwrap_cli_result (load_map_by_slug_r ~root slug)
 
-let load_map_from_ref ~root ~slug ref_opt =
+let load_map_from_ref_r ~root ~slug ref_opt : (loaded_map, cli_err) result =
   let rel = rel_map_path slug in
   let raw_opt =
     match ref_opt with
@@ -84,8 +84,11 @@ let load_map_from_ref ~root ~slug ref_opt =
          | None -> read_file_opt (Filename.concat root rel))
     | None -> read_file_opt (Filename.concat root rel) in
   match raw_opt with
-  | None -> not_found "map" slug
-  | Some raw -> parse_map_file ~dir_slug:slug ~rel_path:rel raw
+  | None -> cli_not_found "map" slug
+  | Some raw -> parse_map_file_r ~dir_slug:slug ~rel_path:rel raw
+
+let load_map_from_ref ~root ~slug ref_opt =
+  unwrap_cli_result (load_map_from_ref_r ~root ~slug ref_opt)
 
 let discover_maps ~root =
   List.map (load_map_by_slug ~root) (discover_map_dirs root)

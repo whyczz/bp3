@@ -853,4 +853,68 @@ assert jq -e '.ok == true and all(.findings[]; .rule != "grade_inversion" and .r
 assert jq -e '.ok == true and all(.findings[]; .rule != "grade_inversion" and .rule != "cycle_outlier")' <<< "$out_o5_w_noses" >/dev/null
 assert test "$(jq -c '[.findings[] | select(.layer == "git")]' <<< "$out_o5_w")" = "$(jq -c '[.findings[] | select(.layer == "git")]' <<< "$out_o5_w_noses")"
 
+# 23. Tickets #44 & #45: map-wave multi_active_quest exemption
+# Mark prior active fixture quests terminal so only our map wave quests are active.
+sqlite3 "$BP3_DB" "UPDATE quests SET status='landed' WHERE status='active';"
+mkdir -p docs/maps/wave-ok docs/maps/wave-bad docs/quests/2026-12-10-w1a docs/quests/2026-12-10-w1b
+printf '{"version":1,"quest":"2026-12-10-w1a","status":"proposed","date":"2026-12-10","title":"W1A","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"code","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}\n' > docs/quests/2026-12-10-w1a/quest.json
+printf '{"version":1,"quest":"2026-12-10-w1b","status":"proposed","date":"2026-12-10","title":"W1B","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"code","intent":"i","output":"b.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}\n' > docs/quests/2026-12-10-w1b/quest.json
+cat > docs/maps/wave-ok/map.json <<'EOF'
+{
+  "version": 1,
+  "id": "wave-ok",
+  "title": "Disjoint Wave Map",
+  "tldr": "Two disjoint Wave 1 quests sharing an allowlisted overlap file.",
+  "context": "Warden multi_active_quest exemption fixture.",
+  "status": "proposed",
+  "overlap_files": ["dune"],
+  "tracks": [
+    {"id": "t1", "title": "Track 1"},
+    {"id": "t2", "title": "Track 2"}
+  ],
+  "quests": [
+    {"slug": "2026-12-10-w1a", "track": "t1", "summary": "A", "owns": ["src/a/**", "dune"]},
+    {"slug": "2026-12-10-w1b", "track": "t2", "summary": "B", "owns": ["src/b/**", "dune"]}
+  ]
+}
+EOF
+cat > docs/maps/wave-bad/map.json <<'EOF'
+{
+  "version": 1,
+  "id": "wave-bad",
+  "title": "Overlapping Wave Map",
+  "tldr": "Two overlapping Wave 1 quests.",
+  "context": "Warden negative fixture.",
+  "status": "proposed",
+  "tracks": [
+    {"id": "t1", "title": "Track 1"},
+    {"id": "t2", "title": "Track 2"}
+  ],
+  "quests": [
+    {"slug": "2026-12-10-w1a", "track": "t1", "summary": "A", "owns": ["src/shared/**"]},
+    {"slug": "2026-12-10-w1b", "track": "t2", "summary": "B", "owns": ["src/shared/core.ml"]}
+  ]
+}
+EOF
+git add docs/maps/wave-ok/map.json docs/maps/wave-bad/map.json docs/quests/2026-12-10-w1a/quest.json docs/quests/2026-12-10-w1b/quest.json && git commit -qm "docs: add wave-ok and wave-bad map fixtures"
+bp map start wave-ok >/dev/null
+bp q c 2026-12-10-w1a --file docs/quests/2026-12-10-w1a/quest.json >/dev/null
+bp q c 2026-12-10-w1b --file docs/quests/2026-12-10-w1b/quest.json >/dev/null
+# Disjoint active map Wave 1 clears multi_active_quest!
+out_mw_ok=$(bp warden 2026-12-10-w1a --no-sessions)
+assert jq -e '.ok == true and all(.findings[]; .rule != "multi_active_quest")' <<< "$out_mw_ok" >/dev/null
+# Adding an unrelated rogue active quest fires multi_active_quest (3 active quests, 2 independent units)
+bp q c 2026-12-10-wrogue --type default >/dev/null
+out_mw_rogue=$(bp warden 2026-12-10-w1a --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "multi_active_quest" and .severity == "major" and .observed == "3 active quests (2 independent units)")' <<< "$out_mw_rogue" >/dev/null
+bp q d 2026-12-10-wrogue --reason "cleanup rogue" >/dev/null
+# Switching to an overlapping active map fires multi_active_quest!
+bp map cancel wave-ok --reason "switch to overlap fixture" >/dev/null
+bp map start wave-bad >/dev/null
+out_mw_bad=$(bp warden 2026-12-10-w1a --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "multi_active_quest" and .severity == "major" and .observed == "2 active quests")' <<< "$out_mw_bad" >/dev/null
+bp map cancel wave-bad --reason "cleanup" >/dev/null
+bp q d 2026-12-10-w1a --reason "cleanup" >/dev/null
+bp q d 2026-12-10-w1b --reason "cleanup" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

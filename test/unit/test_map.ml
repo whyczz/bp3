@@ -930,9 +930,80 @@ let case_map_chapters_decode_check_and_sqlite_engine_migration _ =
   assert_bool "no duplicate design in metadata" (not (List.mem_assoc "design" sc.sc_metadata));
   assert_bool "no duplicate decisions in metadata" (not (List.mem_assoc "decisions" sc.sc_metadata))
 
+let case_valid_parallel_wave_group_all_cases _ =
+  let base_json ~status ~overlap_files ~q2_owns ~q2_deps =
+    Printf.sprintf {|{
+      "version": 1, "id": "m-wave", "title": "M", "tldr": "t", "context": "c",
+      "status": %S,
+      "overlap_files": [%s],
+      "tracks": [{"id": "t1", "title": "T1"}, {"id": "t2", "title": "T2"}],
+      "quests": [
+        {"slug": "q1", "track": "t1", "summary": "s1", "owns": ["src/a/**", "dune"]},
+        {"slug": "q2", "track": "t2", "summary": "s2", "owns": [%s], "depends_on": [%s]},
+        {"slug": "q3", "track": "t1", "summary": "s3", "owns": ["src/c/**"], "depends_on": ["q1"]},
+        {"slug": "q4", "track": "t2", "summary": "s4", "owns": ["src/d/**"], "depends_on": ["q1"]}
+      ]
+    }|}
+      status
+      (String.concat "," (List.map (Printf.sprintf "%S") overlap_files))
+      (String.concat "," (List.map (Printf.sprintf "%S") q2_owns))
+      (String.concat "," (List.map (Printf.sprintf "%S") q2_deps)) in
+  let eval_group ~spec ~facts ~active =
+    let ev = Quest_map.evaluate spec facts in
+    Quest_map.valid_parallel_wave_group ~active_quests:active spec facts ev in
+  let active_facts states =
+    { Quest_map.empty_facts with
+      lf_runtime_status = Some Map_active;
+      lf_quest_states = states } in
+  (* 1. Active map + disjoint Wave 1 + overlap_files allowlist ("dune") -> Some [q1; q2] *)
+  let s_ok = must_parse (base_json ~status:"proposed" ~overlap_files:[ "dune" ] ~q2_owns:[ "src/b/**"; "dune" ] ~q2_deps:[]) in
+  assert_equal (Some [ "q1"; "q2" ])
+    (eval_group ~spec:s_ok ~facts:(active_facts [ ("q1", Active); ("q2", Active) ]) ~active:[ "q1"; "q2" ]);
+  (* 2. Non-active map (proposed / landed / canceled) -> None *)
+  List.iter (fun st ->
+    let f = { Quest_map.empty_facts with lf_runtime_status = Some st; lf_quest_states = [ ("q1", Active); ("q2", Active) ] } in
+    assert_equal None (eval_group ~spec:s_ok ~facts:f ~active:[ "q1"; "q2" ]))
+    [ Quest_map.Map_proposed; Map_landed; Map_canceled ];
+  (* 3. Overlapping owns[] outside overlap_files -> None *)
+  let s_ov = must_parse (base_json ~status:"proposed" ~overlap_files:[] ~q2_owns:[ "src/b/**"; "dune" ] ~q2_deps:[]) in
+  assert_equal None
+    (eval_group ~spec:s_ov ~facts:(active_facts [ ("q1", Active); ("q2", Active) ]) ~active:[ "q1"; "q2" ]);
+  (* 4. Empty owns[] on an in-flight quest -> None *)
+  let s_empty = must_parse (base_json ~status:"proposed" ~overlap_files:[ "dune" ] ~q2_owns:[] ~q2_deps:[]) in
+  assert_equal None
+    (eval_group ~spec:s_empty ~facts:(active_facts [ ("q1", Active); ("q2", Active) ]) ~active:[ "q1"; "q2" ]);
+  (* 5. Cross-wave active (q1 Wave 1 Active + q3 Wave 2 Active depending on q1) -> None *)
+  assert_equal None
+    (eval_group ~spec:s_ok ~facts:(active_facts [ ("q1", Active); ("q3", Active) ]) ~active:[ "q1"; "q3" ]);
+  (* 6. Wave 2 with Wave 1 Landed_in_map + 1 in-flight Wave 2 quest -> Some [q1; q3] *)
+  assert_equal (Some [ "q1"; "q3" ])
+    (eval_group ~spec:s_ok ~facts:(active_facts [ ("q1", Landed_in_map); ("q3", Active) ]) ~active:[ "q1"; "q3" ]);
+  (* 7. Wave 2 parallel: Wave 1 Landed_in_map + 2 disjoint Active Wave 2 quests -> Some [q1; q3; q4] *)
+  assert_equal (Some [ "q1"; "q3"; "q4" ])
+    (eval_group ~spec:s_ok
+       ~facts:(active_facts [ ("q1", Landed_in_map); ("q3", Active); ("q4", Active) ])
+       ~active:[ "q1"; "q3"; "q4" ]);
+  (* 8. Blocked Wave-1 sibling with satisfied external dep in lf_external_states -> Some [q1; q2] *)
+  let s_ext = must_parse (base_json ~status:"proposed" ~overlap_files:[ "dune" ] ~q2_owns:[ "src/b/**" ] ~q2_deps:[ "ext-dep" ]) in
+  let f_ext_sat =
+    { (active_facts [ ("q1", Active); ("q2", Blocked) ]) with
+      lf_external_states = [ ("ext-dep", Landed) ] } in
+  assert_equal (Some [ "q1"; "q2" ])
+    (eval_group ~spec:s_ext ~facts:f_ext_sat ~active:[ "q1"; "q2" ]);
+  (* 9. Blocked sibling with UNSATISFIED external dep -> None *)
+  let f_ext_unsat =
+    { (active_facts [ ("q1", Active); ("q2", Blocked) ]) with
+      lf_external_states = [ ("ext-dep", Active) ] } in
+  assert_equal None
+    (eval_group ~spec:s_ext ~facts:f_ext_unsat ~active:[ "q1"; "q2" ]);
+  (* 10. Fewer than 2 active quests in map -> None *)
+  assert_equal None
+    (eval_group ~spec:s_ok ~facts:(active_facts [ ("q1", Active) ]) ~active:[ "q1"; "unrelated-rogue" ])
+
 let suite =
   "quest_map" >::: [
     "case_parse_valid_and_statuses" >:: case_parse_valid_and_statuses;
+    "case_valid_parallel_wave_group_all_cases" >:: case_valid_parallel_wave_group_all_cases;
     "case_parse_invalid_and_reserved" >:: case_parse_invalid_and_reserved;
     "case_rewrite_map_status_json" >:: case_rewrite_map_status_json;
     "case_predictor_waves_and_lifecycle" >:: case_predictor_waves_and_lifecycle;

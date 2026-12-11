@@ -889,6 +889,62 @@ let apply_map_events spec events facts =
 
 (* ---------- check ---------- *)
 
+let rec pairs = function
+  | [] -> []
+  | a :: rest -> List.map (fun b -> (a, b)) rest @ pairs rest
+
+let quests_owns_overlap ~overlap_files (qa : map_quest_spec) (qb : map_quest_spec) =
+  let (qa, qb) = if qa.q_slug <= qb.q_slug then (qa, qb) else (qb, qa) in
+  let ga_list = List.filter (fun g -> not (is_overlap_file ~overlap_files g)) qa.q_owns in
+  let gb_list = List.filter (fun g -> not (is_overlap_file ~overlap_files g)) qb.q_owns in
+  List.concat_map (fun ga ->
+    List.filter_map (fun gb ->
+      if globs_overlap ga gb then Some (qa.q_slug, qb.q_slug, ga, gb) else None)
+      gb_list) ga_list
+  |> dedup
+
+let valid_parallel_wave_group ~active_quests (spec : t) (facts : live_facts) (ev : eval_result) : string list option =
+  if ev.ev_spec.status <> Map_active then None
+  else
+    let by_slug = List.map (fun lq -> (lq.lq_spec.q_slug, lq)) ev.ev_quests in
+    let active_in_map =
+      active_quests
+      |> List.filter (fun s -> List.mem_assoc s by_slug)
+      |> List.sort_uniq String.compare in
+    if List.length active_in_map < 2 then None
+    else
+      let in_flight =
+        List.filter (fun s -> not (List.mem s ev.ev_landed_in_map)) active_in_map in
+      if List.length in_flight <= 1 then Some active_in_map
+      else
+        let wave1 = match ev.ev_waves with w :: _ -> w | [] -> [] in
+        let satisfied =
+          List.filter_map (fun lq ->
+            if is_dep_satisfied lq.lq_status then Some lq.lq_spec.q_slug else None) ev.ev_quests
+          @ List.filter_map (fun (slug, st) ->
+              if is_dep_satisfied st then Some slug else None) facts.lf_external_states in
+        let in_flight_ok =
+          List.for_all (fun slug ->
+            match List.assoc_opt slug by_slug with
+            | None -> false
+            | Some lq ->
+                let in_wave =
+                  List.mem slug wave1
+                  || (lq.lq_status = Blocked
+                      && List.for_all (fun d -> List.mem d satisfied) lq.lq_spec.q_depends_on) in
+                in_wave && lq.lq_spec.q_owns <> [])
+            in_flight in
+        if not in_flight_ok then None
+        else
+          let has_overlap =
+            pairs in_flight
+            |> List.exists (fun (a, b) ->
+                 match List.assoc_opt a by_slug, List.assoc_opt b by_slug with
+                 | Some lqa, Some lqb ->
+                     quests_owns_overlap ~overlap_files:spec.overlap_files lqa.lq_spec lqb.lq_spec <> []
+                 | _ -> true) in
+          if has_overlap then None else Some active_in_map
+
 let check spec facts =
   let ev = evaluate spec facts in
   let mk_err code msg f = { d_level = Err; d_code = code; d_message = msg; d_facts = f } in
@@ -973,22 +1029,12 @@ let check spec facts =
                            (Printf.sprintf "wave %d parallel quest %s has empty owns[]" wave_num slug)
                            [ ("wave", `Int wave_num); ("quest", `String slug) ])
                | _ -> None) wave in
-           let rec pairs = function
-             | [] -> []
-             | a :: rest -> List.map (fun b -> (a, b)) rest @ pairs rest in
            let overlap_errs =
              pairs wave
              |> List.concat_map (fun (a, b) ->
                   match List.assoc_opt a quest_map, List.assoc_opt b quest_map with
                   | Some lqa, Some lqb ->
-                      let (qa, qb) = if a <= b then (lqa.lq_spec, lqb.lq_spec) else (lqb.lq_spec, lqa.lq_spec) in
-                      let ga_list = List.filter (fun g -> not (is_overlap_file ~overlap_files g)) qa.q_owns in
-                      let gb_list = List.filter (fun g -> not (is_overlap_file ~overlap_files g)) qb.q_owns in
-                      List.concat_map (fun ga ->
-                        List.filter_map (fun gb ->
-                          if globs_overlap ga gb then Some (qa.q_slug, qb.q_slug, ga, gb) else None)
-                          gb_list) ga_list
-                      |> dedup
+                      quests_owns_overlap ~overlap_files lqa.lq_spec lqb.lq_spec
                       |> List.map (fun (sa, sb, ga, gb) ->
                            mk_err "E_OWNS_OVERLAP"
                              (Printf.sprintf "wave %d owns overlap between %s (%s) and %s (%s)"
