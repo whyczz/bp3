@@ -219,6 +219,18 @@ plant ctx_dupclaim; jq '.chapters.claims.claims += [.chapters.claims.claims[0]]'
 want ctx_dupclaim 1 'check-constraints: FAIL context.json: duplicate claim id: c1'
 plant ctx_badgrade; jq '.chapters.grading.rules = []' "$clean/context.json" > "$work/ctx_badgrade/context.json"
 want ctx_badgrade 1 'check-constraints: FAIL context.json: chapters.grading.rules must be a non-empty array'
+plant ts_scoped_ok
+jq '.chapters.rules.languages[2].ext += [".ts"] | .chapters.rules.languages[2].paths = ["ext/", "scripts/envs"]' "$clean/context.json" > "$work/ts_scoped_ok/context.json"
+printf 'import * as fs from "node:fs";\nexport const x = fs;\n' > "$work/ts_scoped_ok/ext/ok.ts"
+want ts_scoped_ok 0 'check-constraints: ok (4 languages, 15 files)'
+plant ts_outside
+jq '.chapters.rules.languages[2].ext += [".ts"] | .chapters.rules.languages[2].paths = ["ext/", "scripts/envs"]' "$clean/context.json" > "$work/ts_outside/context.json"
+printf 'export const x = 1;\n' > "$work/ts_outside/src/leak.ts"
+want ts_outside 1 'check-constraints: FAIL src/leak.ts: language .ts (outside allowed path for node) not in context.json'
+plant ts_badimp
+jq '.chapters.rules.languages[2].ext += [".ts"] | .chapters.rules.languages[2].paths = ["ext/", "scripts/envs"]' "$clean/context.json" > "$work/ts_badimp/context.json"
+printf 'import z from "zod";\nexport const x = z;\n' > "$work/ts_badimp/ext/bad.ts"
+want ts_badimp 1 'check-constraints: FAIL ext/bad.ts: library zod (node) not in context.json'
 # the real repo passes its own lint
 (cd "$root" && "$lint") > "$work/repo.out" 2>&1 || fail "the repo fails its own lint: $(cat "$work/repo.out")"
 checks=$((checks + 1))
