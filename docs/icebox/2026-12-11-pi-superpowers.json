@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "status": "frozen",
+  "date": "2026-12-11",
+  "title": "Pi Superpowers: Auto-Compact at node_fin, Live Mini-Warden, Revivable Graders & Explore Tree-Rewind",
+  "tldr": "Exploit Pi's programmable extension runtime (ctx.compact, before_agent_start diffing, session resume, ctx.fork) to prevent harness waste live rather than only auditing it post-mortem.",
+  "context": "Frozen during /map authoring of docs/maps/pi-native/map.json (2026-12-11). While pi-native delivers parity + core Pi ergonomics (FSM Understander, statusline, ask_question, bp3_subagent with --thinking routing and brief_digest verification, OCaml Pi_s metrics), four high-leverage Pi-only capabilities belong in a clean v2 wave once pi-native is dogfooding live: (1) automatic ctx.compact() at node_fin boundaries (closing open Ticket #39 after 99.8M author cache_read tokens across 3 multi-node predictor quests); (2) Live Mini-Warden circuit breakers in tool_execution_end / before_agent_start (retry_loop 3x nudge, mid-cycle check-full spam guard); (3) revivable cycle-2 graders via `pi -p --session <prev_id>` carrying only `git diff c1..c2` instead of cold-reading the whole repo again; and (4) /tree branch-rewind helper for --kind explore nodes to drop dead-end iteration output while keeping the BranchSummaryEntry lesson.",
+  "sketch": "Extend `extensions/bp3/` after `2026-12-11-pi-install-and-skills` lands: (1) trigger `ctx.compact({ customInstructions })` on `node_fin` in `tool_execution_end` when context exceeds threshold; (2) maintain an in-memory `(cmd_head, exit_code)` ring buffer in `hooks.ts` that injects a 1-line cache-safe `systemPromptOptions.sections` nudge after 3 identical failures; (3) add optional `resume_session_id` to `bp3_subagent` for cycle-2+ delta grades; (4) expose `/bp3 rewind` over `ctx.fork()` for `--kind explore` checkpoints.",
+  "blockers": [
+    "Requires Wave 1-3 of `docs/maps/pi-native/map.json` (`2026-12-11-pi-install-and-skills`) landed and dogfooded on at least one real Pi quest.",
+    "Revivable cycle-2 graders must prove `Pi_tx` attributes resumed sessions cleanly per cycle without double-counting prior cycle usage."
+  ],
+  "promotion_trigger": "First real multi-node quest dogfooded natively on Pi via `pi-native` completes Warden audit, confirming baseline Pi metrics and exposing concrete context_bloat / retry_loop / cycle-2 grader latency numbers.",
+  "promoted": null
+}
