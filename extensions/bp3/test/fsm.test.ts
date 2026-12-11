@@ -212,6 +212,41 @@ describe("fsm.ts checkToolCallGuard", () => {
     });
     assert.equal(mutated?.block, true);
 
+    // Full-file write keeping status: "proposed" -> allowed (Ticket #56)
+    assert.equal(
+      checkToolCallGuard(snap, {
+        toolName: "write",
+        canonicalTarget: qPath,
+        canonicalRepoRoot: "/Users/dev/bp3",
+        prevContent: prev,
+        nextContent: JSON.stringify({ version: 1, quest: "q1", status: "proposed", chapters: {} }),
+      }),
+      null,
+    );
+
+    // Full-file write adding initial status: "proposed" when previously absent -> allowed (Ticket #56)
+    assert.equal(
+      checkToolCallGuard(snap, {
+        toolName: "write",
+        canonicalTarget: qPath,
+        canonicalRepoRoot: "/Users/dev/bp3",
+        prevContent: JSON.stringify({ version: 1, quest: "q1" }),
+        nextContent: JSON.stringify({ version: 1, quest: "q1", status: "proposed" }),
+      }),
+      null,
+    );
+
+    // Malformed JSON write -> blocked with honest JSON syntax error (not false status-immutability error)
+    const badJson = checkToolCallGuard(snap, {
+      toolName: "write",
+      canonicalTarget: qPath,
+      canonicalRepoRoot: "/Users/dev/bp3",
+      prevContent: prev,
+      nextContent: "{ invalid json",
+    });
+    assert.equal(badJson?.block, true);
+    assert.ok(badJson?.reason.includes("not valid JSON"));
+
     // Status deleted -> blocked
     const deleted = checkToolCallGuard(snap, {
       toolName: "write",
@@ -221,6 +256,7 @@ describe("fsm.ts checkToolCallGuard", () => {
       nextContent: JSON.stringify({ version: 1, quest: "q1" }),
     });
     assert.equal(deleted?.block, true);
+    assert.ok(deleted?.reason.includes("status is immutable"));
   });
 });
 
