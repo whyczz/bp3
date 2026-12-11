@@ -109,7 +109,7 @@ Start Slice 1 (`Shape (10k-ft)`) with: (1) **greentext TL;DR opener** (why, pain
 | Internals: state | lifecycle, stored vs derived (pure fold over mutable cache?) |
 | Internals: functions | edges, pure core vs thin I/O shell |
 | Internals: layout | repo file/directory layout (`before -> after` tree) |
-| Internals: names | every CLI verb, flag, table, and term reconciled with code/data |
+| Internals: names | every CLI verb, flag, table, primitive (`naming` architectural mental models), and term reconciled with code/data |
 | Internals: concepts | coined vocabulary reconciled against `context.json#chapters.terms` |
 | Plan (nodes) | concrete descriptive node names + 1-line `tldr`, DAG railway, failing-today acceptance & test split (`plan:<q>` sub-slices in Map Mode) |
 

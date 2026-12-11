@@ -1038,4 +1038,21 @@ for dir in "${core_dirs[@]}"; do
 done
 assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
 
+# craft-mental-model-vocab skills.1 (Ticket #41): architectural mental models in naming + inline quest/red-ink pointers
+for dir in "${core_dirs[@]}"; do
+  nm="$dir/naming/SKILL.md" qf="$dir/quest/SKILL.md" ri="$dir/red-ink/SKILL.md"
+  assert grep -qF '## Architectural mental models' "$nm"
+  assert grep -qF 'looper' "$nm"
+  assert grep -qF 'tick()' "$nm"
+  assert grep -qF 'controller' "$nm"
+  assert grep -qF 'control plane' "$nm"
+  assert grep -qF 'Pending -> Firing -> Resolved' "$nm"
+  assert grep -qF 'using-bp3' "$nm"
+  assert test -z "$(grep -nF 'ordinary code identifiers with no bp3 meaning' "$nm" || true)"
+  assert grep -qF 'architectural mental models' "$qf"
+  assert grep -qF 'architectural mental models' "$ri"
+done
+assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
+assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"
