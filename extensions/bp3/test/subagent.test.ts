@@ -208,4 +208,38 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
     shutdownFn?.();
     assert.equal(kills, 2);
   });
+
+  it("stops queued tasks on cancel and kills active sync run() jobs on shutdownAll", async () => {
+    let spawned = 0;
+    const spawner: SubagentSpawner = (_args, _cwd, sid): SpawnHandle => {
+      spawned++;
+      let done!: (r: SubagentResult) => void;
+      const promise = new Promise<SubagentResult>((resolve) => { done = resolve; });
+      return {
+        kill: () => done({ session_id: sid, exit_code: 130, final_text: "killed", tokens_in: 0, tokens_out: 0, wall_s: 0 }),
+        promise,
+      };
+    };
+    const reg = new SubagentRegistry(spawner, {});
+    const started = reg.start(
+      [
+        { prompt: "t1", cwd: "/tmp", session_id: "q1" },
+        { prompt: "t2", cwd: "/tmp", session_id: "q2" },
+        { prompt: "t3", cwd: "/tmp", session_id: "q3" },
+      ],
+      1,
+    );
+    if (!started.ok || !("job_id" in started)) throw new Error("expected job_id");
+    assert.equal(spawned, 1);
+    reg.cancel(started.job_id);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(spawned, 1);
+
+    // Sync run() tracked by shutdownAll()
+    const pendingSync = reg.run([{ prompt: "sync1", cwd: "/tmp", session_id: "sy1" }], 1);
+    const killedOnShutdown = reg.shutdownAll();
+    assert.equal(killedOnShutdown, 1);
+    const syncRes = await pendingSync;
+    assert.equal(syncRes.ok, true);
+  });
 });

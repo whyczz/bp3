@@ -123,7 +123,11 @@ export function defaultPiSpawner(
   child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString("utf8"); });
 
   const kill = () => {
-    try { child.kill("SIGTERM"); } catch { /* ignore */ }
+    try {
+      child.kill("SIGTERM");
+    } catch (err) {
+      if (fsErrnoCode(err) !== "ESRCH") throw err;
+    }
   };
 
   const promise = new Promise<SubagentResult>((resolve) => {
@@ -156,7 +160,7 @@ interface TrackedJob {
   readonly id: string;
   readonly handles: Set<SpawnHandle>;
   canceled: boolean;
-  readonly promise: Promise<SubagentResult[]>;
+  promise: Promise<SubagentResult[]>;
 }
 
 export class SubagentRegistry {
@@ -229,10 +233,17 @@ export class SubagentRegistry {
   async run(tasks: readonly SubagentTask[], concurrency = DEFAULT_CONCURRENCY): Promise<RegistryResponse> {
     const err = this.validateBatch(tasks);
     if (err) return err;
+    const jobId = `bp3-sync-${++this.jobSeq}`;
     const sessionIds = tasks.map((t) => (t.session_id && t.session_id.trim() !== "" ? t.session_id.trim() : randomUUID()));
-    const job: TrackedJob = { id: "sync", handles: new Set(), canceled: false, promise: Promise.resolve([]) };
-    const results = await this.launchBatch(tasks, sessionIds, concurrency, job);
-    return { ok: true, results };
+    const job: TrackedJob = { id: jobId, handles: new Set(), canceled: false, promise: Promise.resolve([]) };
+    this.jobs.set(jobId, job);
+    try {
+      job.promise = this.launchBatch(tasks, sessionIds, concurrency, job);
+      const results = await job.promise;
+      return { ok: true, results };
+    } finally {
+      this.jobs.delete(jobId);
+    }
   }
 
   start(tasks: readonly SubagentTask[], concurrency = DEFAULT_CONCURRENCY): RegistryResponse {
@@ -241,9 +252,8 @@ export class SubagentRegistry {
     const jobId = `bp3-job-${++this.jobSeq}`;
     const sessionIds = tasks.map((t) => (t.session_id && t.session_id.trim() !== "" ? t.session_id.trim() : randomUUID()));
     const job: TrackedJob = { id: jobId, handles: new Set(), canceled: false, promise: Promise.resolve([]) };
-    const promise = this.launchBatch(tasks, sessionIds, concurrency, job);
-    const tracked: TrackedJob = { ...job, promise };
-    this.jobs.set(jobId, tracked);
+    this.jobs.set(jobId, job);
+    job.promise = this.launchBatch(tasks, sessionIds, concurrency, job);
     return { ok: true, job_id: jobId, session_ids: sessionIds };
   }
 
