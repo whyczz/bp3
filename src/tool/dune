@@ -1,0 +1,8 @@
+; Machine-local llm-tool catalog, HTTP envelope & health/schema conformance
+; validator, bounded LLM teach-card compiler, and non-clobbering global skill
+; installer (2026-12-11-llm-tool-domain). Pure core in Tool; thin I/O in
+; Tool_io and Tool_cli. Zero bp3_db dep (reads repos via Repo_store).
+(library
+ (name bp3_tool)
+ (wrapped false)
+ (libraries bp3_quest bp3_repo bp3_skills yojson unix))
