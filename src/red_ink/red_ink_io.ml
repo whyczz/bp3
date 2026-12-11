@@ -299,6 +299,12 @@ let current_session_id () =
   | Some s when String.trim s <> "" -> Some (String.trim s)
   | _ -> None
 
+let is_map_canceled ~root ~mslug (spec : Quest_map.t) =
+  spec.status = Quest_map.Map_canceled
+  || match Map_store.get_map ~root mslug with
+     | Ok (Some r) -> r.mr_status = Quest_map.Map_canceled
+     | Ok None | Error _ -> false
+
 (* Read-only derived downstream dependents across non-canceled parseable maps
    under docs/maps/*/map.json (Ticket #46). *)
 let find_downstream_dependents ~root ~quest =
@@ -307,7 +313,7 @@ let find_downstream_dependents ~root ~quest =
        match Quest_map_io.load_map_by_slug_r ~root mslug with
        | Error _ -> []
        | Ok lm ->
-           if lm.lm_spec.status = Quest_map.Map_canceled then []
+           if is_map_canceled ~root ~mslug lm.lm_spec then []
            else
              Quest_map.downstream_dependents ~quest lm.lm_spec
              |> List.map (fun dep -> lm.lm_spec.id ^ ":" ^ dep))

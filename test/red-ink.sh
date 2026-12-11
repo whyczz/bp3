@@ -193,8 +193,8 @@ mc=$(ri finish m-demo --cancel) || fail "map cancel failed: $mc"
 echo "$mc" | jq -e '.ok == true and .canceled == true' >/dev/null || fail "map cancel json: $mc"
 [ ! -f docs/maps/m-demo/map.red-ink.json ] || fail "--cancel did not remove map.red-ink.json"
 
-# 7. Derived downstream_dependents on start --quest (skips canceled & malformed sibling maps)
-mkdir -p docs/maps/m-canceled docs/maps/m-broken
+# 7. Derived downstream_dependents on start --quest (skips disk-canceled, SQLite-canceled, & malformed sibling maps)
+mkdir -p docs/maps/m-canceled docs/maps/m-sql-cancel docs/maps/m-broken
 cat > docs/maps/m-canceled/map.json <<'JSON'
 {
   "version": 1,
@@ -211,6 +211,24 @@ cat > docs/maps/m-canceled/map.json <<'JSON'
   ]
 }
 JSON
+cat > docs/maps/m-sql-cancel/map.json <<'JSON'
+{
+  "version": 1,
+  "id": "m-sql-cancel",
+  "title": "SQLite Canceled Map",
+  "tldr": "Status stays proposed on disk while SQLite marks canceled.",
+  "context": "Canceled via bp3 map cancel.",
+  "status": "proposed",
+  "lifecycle": "alpha",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "q-landed", "track": "core", "summary": "Base", "owns": ["src/old/**"]},
+    {"slug": "q-sql-ghost", "track": "core", "summary": "Ghost", "depends_on": ["q-landed"], "owns": ["src/sql-ghost/**"]}
+  ]
+}
+JSON
+BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 map start m-sql-cancel >/dev/null || fail "map start m-sql-cancel failed"
+BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 map cancel m-sql-cancel --reason "test sqlite cancel" >/dev/null || fail "map cancel m-sql-cancel failed"
 echo "{not valid json" > docs/maps/m-broken/map.json
 qdep=$(ri start --quest q-landed) || fail "start q-landed failed: $qdep"
 echo "$qdep" | jq -e '.ok == true and .downstream_dependents == ["m-demo:q-prop"]' >/dev/null || fail "downstream_dependents mismatch: $qdep"
