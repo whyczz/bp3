@@ -657,11 +657,26 @@ let do_check run_id =
            ("stale_s", `Int (stale_s r))])
 
 let release_record r force =
-  if Sys.file_exists (abs_path r.r_path) then
-    let+ _ = do_remove r.r_path force in
-    delete_record r.r_run;
-    `Assoc ([("ok", `Bool true); ("released", `Bool true);
-             ("removed", `Bool true)] @ record_json r)
+  let p = abs_path r.r_path in
+  if Sys.file_exists p then
+    match do_remove r.r_path force with
+    | Ok _ ->
+        delete_record r.r_run;
+        Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
+                     ("removed", `Bool true)] @ record_json r))
+    | Error ce when ce.ce_code = Names.e_worktree && not (Sys.file_exists p) ->
+        (* Ticket #54: git worktree remove deleted the desk directory, then
+           failed pruning .git/worktrees/<name> (e.g. read-only sandbox).
+           Delete the SQLite desk row and prune empty parents so no ghost
+           desk leaks, and report metadata_pending honestly. *)
+        delete_record r.r_run;
+        ignore (prune_desk_empty_parents r.r_path);
+        Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
+                     ("removed", `Bool true); ("metadata_pending", `Bool true);
+                     ("warning",
+                      json_str "W_WORKTREE_METADATA_PENDING: desk directory removed and desk record released, but .git/worktrees metadata could not be pruned in this sandbox; run `bp3 harness desk prune` when writable.")]
+                    @ record_json r))
+    | Error ce -> Error ce
   else begin
     delete_record r.r_run;
     ignore (prune_git_worktrees ~mr:(main_root ()));

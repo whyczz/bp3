@@ -818,9 +818,21 @@ let do_update quest node edge fl id =
        | Some r ->
            let release_fields =
              match Worktree.release_record r false with
-             | Ok _ ->
+             | Ok rel_json ->
                  cleanup_grade_briefs r;
-                 [ ("released", `Bool true) ]
+                 let pending =
+                   match rel_json with
+                   | `Assoc fs ->
+                       (match List.assoc_opt "metadata_pending" fs with
+                        | Some (`Bool true) ->
+                            let warn_fields =
+                              match List.assoc_opt "warning" fs with
+                              | Some (`String w) -> [ ("release_warning", json_str w) ]
+                              | _ -> [] in
+                            [ ("metadata_pending", `Bool true) ] @ warn_fields
+                        | _ -> [])
+                   | _ -> [] in
+                 [ ("released", `Bool true) ] @ pending
              | Error ce ->
                  [ ("released", `Bool false);
                    ("release_error", `Assoc [ ("code", json_str ce.ce_code); ("guidance", json_str ce.ce_guidance) ]) ] in
