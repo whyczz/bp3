@@ -111,6 +111,7 @@ export function parsePiJsonLines(stdout: string): ParsedPiOutput {
     }
     if (obj === null || typeof obj !== "object" || Array.isArray(obj)) continue;
     const rec = obj as Record<string, unknown>;
+    if (rec.type !== "message_end") continue;
     const msg =
       rec.message !== null && typeof rec.message === "object" && !Array.isArray(rec.message)
         ? (rec.message as Record<string, unknown>)

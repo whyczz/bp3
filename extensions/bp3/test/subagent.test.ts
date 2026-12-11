@@ -70,6 +70,14 @@ describe("tiers.ts pure subagent helpers", () => {
     const stdout = [
       "not json noise",
       JSON.stringify({
+        type: "message_start",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "first draft" }],
+          usage: { input: 100, output: 20 },
+        },
+      }),
+      JSON.stringify({
         type: "message_end",
         message: {
           role: "assistant",
