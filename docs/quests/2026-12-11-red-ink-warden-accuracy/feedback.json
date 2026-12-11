@@ -30,7 +30,7 @@
       "summary": "Consult Map_store.get_map in Red_ink_io.find_downstream_dependents (src/red_ink/red_ink_io.ml:304-314) so maps canceled in SQLite via `bp3 map cancel` (where map.json stays status=proposed on disk) are filtered out alongside disk status=canceled maps, with 1 shell assertion in test/red-ink.sh.",
       "target_files": ["src/red_ink/red_ink_io.ml", "test/red-ink.sh"],
       "pruning_check": "No governance/prose changes; 3-line OCaml check + 1 shell test assertion only.",
-      "disposition": "pending"
+      "disposition": "applied 7d1aaa0e"
     }
   ]
 }
