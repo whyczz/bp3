@@ -21,9 +21,12 @@ type tx = {
   tool_spans : (float * float) list;   (* [toolCall entry, toolResult entry) per paired call (measure.1) *)
   tool_events : Tx.tool_event list;
   s_user_steps : (int * float) list;   (* (line_1based, epoch_s) of role=user messages *)
+  bash_calls : (float * int * string * string) list;   (* (epoch_s, step, toolCallId, cmd) *)
+  tool_result_texts : (string * string * bool) list;   (* (toolCallId, text, is_err) *)
   tool_errors : int;
   skipped_lines : int;     (* not JSON, or JSON that is not an object *)
   bad_usage : int;         (* usage lacking a count, or whose totalTokens is not their sum *)
+  bad_usage_stamps : float list;   (* epoch seconds of rejected usage entries *)
 }
 
 let member = Tx.member
@@ -51,6 +54,7 @@ let parse text =
   let session = ref "" and cwd = ref "" and first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
   let stamps = ref [] in
   let entries = ref [] and calls = ref [] and results = ref [] and skipped = ref 0 and bad = ref 0 in
+  let bad_stamps = ref [] and bash_calls = ref [] and result_texts = ref [] in
   let seen_call = Hashtbl.create 64 and call_meta = Hashtbl.create 64 in
   let turn_seq = ref 0 in
   let uses = ref [] and results_at = ref [] and events = ref [] and user_steps = ref [] and tool_errors = ref 0 in
@@ -58,7 +62,9 @@ let parse text =
     match usage_of u_json with
     | Some u -> entries := { e_id = str "id" j; e_ts = str "timestamp" j; e_model = model; e_usage = u;
                              e_assistant = assistant } :: !entries
-    | None -> incr bad in
+    | None ->
+        incr bad;
+        (match Tx.seconds (str "timestamp" j) with Some at -> bad_stamps := at :: !bad_stamps | None -> ()) in
   List.iteri (fun line_idx line ->
       if String.trim line <> "" then
         match (try Some (Yojson.Safe.from_string line) with _ -> None) with
@@ -91,6 +97,8 @@ let parse text =
                                let cmd = str "command" (member "arguments" b) in
                                let start_s = Option.value (Tx.seconds ts) ~default:0. in
                                Hashtbl.replace call_meta id (name, cmd, start_s, line_idx + 1, turn);
+                               if name = "bash" && cmd <> "" then
+                                 bash_calls := (start_s, line_idx + 1, id, cmd) :: !bash_calls;
                                (match Tx.seconds ts with Some at -> uses := (id, at) :: !uses | None -> ()) end) blocks
                        | _ -> ())
                   | "toolResult" ->
@@ -98,6 +106,9 @@ let parse text =
                       let is_err = Tx.bool_of "isError" m in
                       if is_err then incr tool_errors;
                       results := cid :: !results;
+                      let rtxt = text_of (member "content" m) in
+                      if cid <> "" && rtxt <> "" then
+                        result_texts := (cid, rtxt, is_err) :: !result_texts;
                       let end_at = Tx.seconds ts in
                       (match end_at with Some at -> results_at := (cid, at) :: !results_at | None -> ());
                       (match Hashtbl.find_opt call_meta cid with
@@ -120,8 +131,10 @@ let parse text =
     stamps = List.rev !stamps;
     entries = List.rev !entries; tool_calls = List.rev !calls; tool_results = List.rev !results;
     tool_spans = Tx.paired (List.rev !uses) (List.rev !results_at);
-    tool_events = List.rev !events; s_user_steps = List.rev !user_steps; tool_errors = !tool_errors;
-    skipped_lines = !skipped; bad_usage = !bad }
+    tool_events = List.rev !events; s_user_steps = List.rev !user_steps;
+    bash_calls = List.rev !bash_calls; tool_result_texts = List.rev !result_texts;
+    tool_errors = !tool_errors;
+    skipped_lines = !skipped; bad_usage = !bad; bad_usage_stamps = List.rev !bad_stamps }
 
 (* The read agrees with itself: every usage line added up, and every
    tool call has its result. Wall time has no check (quest.json). *)
@@ -155,17 +168,141 @@ let cost tx =
     tool_errors = tx.tool_errors;
     turns }
 
+(* ---------- author windows (pi-author-metrics-and-hooks pi-tx.1) ---------- *)
+
+let result_matches_commit ~quest ~node ~commit rtxt =
+  let short = String.sub commit 0 7 in
+  match (try Some (Yojson.Safe.from_string (String.trim rtxt)) with Yojson.Json_error _ -> None) with
+  | Some (`Assoc _ as j) ->
+      let q_ok = match str "quest" j with "" -> true | q -> q = quest in
+      let n_ok = match str "node" j with "" -> true | n -> n = node in
+      let c_str = str "commit" j in
+      let c_ok = c_str <> "" && (c_str = commit || String.starts_with ~prefix:short c_str) in
+      q_ok && n_ok && c_ok
+  | _ -> Tx.contains rtxt commit || Tx.contains rtxt short
+
+let casts_handoff tx ~quest ~node ~commit ~from ~upto =
+  let in_window t = t >= from && t < upto +. 1. in
+  String.length commit >= 7
+  && List.exists (fun (at, _step, cid, cmd) ->
+         in_window at
+         && Tx.casts_node cmd ~quest ~node
+         && (Tx.contains cmd (String.sub commit 0 7)
+             || List.exists (fun (rcid, rtxt, is_err) ->
+                    rcid = cid && not is_err && result_matches_commit ~quest ~node ~commit rtxt)
+                  tx.tool_result_texts))
+       tx.bash_calls
+
+type window_spend = {
+  w_key : string;
+  w_entries : entry list;
+  w_tools : int;
+  w_errors : int;
+  w_bad : int;
+  w_events : Tx.tool_event list;
+  w_user_steps : (int * float) list;
+}
+
+let assign tx windows =
+  let taken = Hashtbl.create 256 in
+  let inside_f (_, from, upto) t = t >= from && t < upto +. 1. in
+  let take k = not (Hashtbl.mem taken k) && (Hashtbl.replace taken k (); true) in
+  let non_kickoff = match tx.s_user_steps with [] -> [] | _ :: rest -> rest in
+  let parsed_entries =
+    List.mapi (fun i e -> (i, e, Tx.seconds e.e_ts)) tx.entries in
+  let first_pass =
+    List.map (fun ((key, _, _) as w) ->
+        let entries =
+          parsed_entries
+          |> List.filter_map (fun (i, e, ts_opt) ->
+                 match ts_opt with
+                 | Some t when inside_f w t && take ("m" ^ string_of_int i) -> Some e
+                 | _ -> None) in
+        let events =
+          List.filteri (fun i (e : Tx.tool_event) ->
+              inside_f w e.te_start && take ("e" ^ string_of_int i))
+            tx.tool_events in
+        let errors = List.length (List.filter (fun (e : Tx.tool_event) -> e.te_error) events) in
+        let bad =
+          List.filteri (fun i t -> inside_f w t && take ("b" ^ string_of_int i))
+            tx.bad_usage_stamps in
+        let min_step =
+          Tx.min_int_opt (List.map (fun (e : Tx.tool_event) -> e.te_step) events) in
+        let handoff_step =
+          Tx.max_int_opt
+            (List.filter_map (fun (at, step, _cid, cmd) ->
+                 if inside_f w at && Tx.extract_edge_tag cmd = Some "handoff" then Some step
+                 else None) tx.bash_calls) in
+        (w, key, entries, events, errors, bad, min_step, handoff_step))
+      windows in
+  let next_los =
+    Tx.next_min_steps (List.map (fun (_, _, _, _, _, _, min_step, _) -> min_step) first_pass) in
+  List.map2 (fun (w, key, entries, events, errors, bad, min_step, handoff_step) next_min_step ->
+      let usteps =
+        List.filteri (fun i (step, at) ->
+            inside_f w at
+            && Tx.step_in_bounds ~min_step ~handoff_step ~next_min_step step
+            && take ("u" ^ string_of_int i))
+          non_kickoff in
+      { w_key = key; w_entries = entries; w_tools = List.length events; w_errors = errors;
+        w_bad = List.length bad; w_events = events; w_user_steps = usteps })
+    first_pass next_los
+
+let author_cost entries tool_calls tool_errors =
+  let sum f = List.fold_left (fun acc e -> acc + f e.e_usage) 0 entries in
+  let last = List.find_opt (fun e -> e.e_assistant) (List.rev entries) in
+  let turns = List.length (List.filter (fun e -> e.e_assistant) entries) in
+  { Tx.wall_s = 0.; active_s = 0.; tool_calls;
+    context_end = (match last with
+        | Some e -> e.e_usage.input + e.e_usage.cache_read + e.e_usage.cache_write + e.e_usage.output
+        | None -> 0);
+    tokens_in = sum (fun u -> u.input);
+    tokens_out = sum (fun u -> u.output);
+    tokens_cache_read = sum (fun u -> u.cache_read);
+    tokens_cache_write = sum (fun u -> u.cache_write);
+    model = (match last with
+        | Some e -> if Metrics.model_ok e.e_model then e.e_model else "other"
+        | None -> "unknown");
+    tool_s = 0.; tool_errors; turns }
+
+type window_times = { t_wall : float; t_active : float; t_tool : float }
+
+let window_times tx ~from ~upto =
+  let inside t = t >= from && t < upto +. 1. in
+  let stamps = List.filter inside tx.stamps in
+  let spans = List.filter (fun (a, _) -> inside a) tx.tool_spans in
+  let win_spans = Tx.inter spans [ (from, upto) ] in
+  { t_wall = Float.max 0. (upto -. from);
+    t_active = if upto > from then Tx.active_seconds ~tool_spans:win_spans stamps else 0.;
+    t_tool = Tx.ms (Tx.measure win_spans) }
+
 (* ---------- full-session human interactions & step query (warden-planned-gates session.1) ---------- *)
+
+let ask_answer_of_result_text raw =
+  let trimmed = String.trim raw in
+  if trimmed = "" then None
+  else
+    match (try Some (Yojson.Safe.from_string trimmed) with Yojson.Json_error _ -> None) with
+    | Some (`Assoc _ as j) ->
+        if Tx.bool_of "answered" j then
+          let ff = String.trim (str "freeform" j) in
+          let sel = String.trim (str "selection" j) in
+          if ff <> "" then Some ff
+          else if sel <> "" then Some sel
+          else None
+        else None
+    | _ -> None
 
 let parse_interactions text =
   let turns = ref [] in
   let last_agent = ref "" in
   let recent_edges = ref [] in
+  let pending_ask = Hashtbl.create 16 in
   let add_edge e =
     if not (List.mem e !recent_edges) then recent_edges := !recent_edges @ [ e ] in
   List.iteri (fun line_idx line ->
       if String.trim line <> "" then
-        match (try Some (Yojson.Safe.from_string line) with _ -> None) with
+        match (try Some (Yojson.Safe.from_string line) with Yojson.Json_error _ -> None) with
         | Some (`Assoc _ as j) when str "type" j = "message" ->
             let ts = str "timestamp" j in
             let step = line_idx + 1 in
@@ -191,10 +328,39 @@ let parse_interactions text =
                  (match content with
                   | `List blocks ->
                       List.iter (fun b ->
-                          if str "type" b = "toolCall" then
-                            let cmd = str "command" (member "arguments" b) in
-                            match Tx.extract_edge_tag cmd with Some e -> add_edge e | None -> ()) blocks
+                          if str "type" b = "toolCall" then begin
+                            let name = str "name" b in
+                            let cid = str "id" b in
+                            let args = member "arguments" b in
+                            if (name = "ask_question" || name = "AskUserQuestion") && cid <> "" then begin
+                              let prompt = String.trim (str "prompt" args) in
+                              let asked = if prompt <> "" then prompt else !last_agent in
+                              Hashtbl.replace pending_ask cid (asked, !recent_edges);
+                              recent_edges := []
+                            end else
+                              let cmd = str "command" args in
+                              match Tx.extract_edge_tag cmd with Some e -> add_edge e | None -> ()
+                          end) blocks
                   | _ -> ())
+             | "toolResult" ->
+                 let cid = str "toolCallId" m in
+                 (match Hashtbl.find_opt pending_ask cid with
+                  | Some (asked, edges) ->
+                      Hashtbl.remove pending_ask cid;
+                      if not (Tx.bool_of "isError" m) then
+                        let rtxt = text_of (member "content" m) in
+                        (match ask_answer_of_result_text rtxt with
+                         | Some ans ->
+                             let at = Option.value (Tx.seconds ts) ~default:0. in
+                             turns := {
+                               Tx.ht_step = step; ht_ts = at; ht_iso = ts;
+                               ht_source = "ask_question";
+                               ht_agent_asked = Tx.clip ~max_chars:300 asked;
+                               ht_human_said = Tx.clip ~max_chars:1000 ans;
+                               ht_nearby_edges = edges;
+                             } :: !turns
+                         | None -> ())
+                  | None -> ())
              | _ -> ())
         | _ -> ())
     (String.split_on_char '\n' text);

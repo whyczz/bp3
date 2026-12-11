@@ -26,6 +26,7 @@ mode	fixture	./test/mode.sh	60	0	-	src/*,bin/bp3,skills/*,test/mode.sh
 worktree	fixture	./test/worktree.sh	60	0	-	src/*,bin/bp3,test/worktree.sh
 cleanliness	fixture	./test/cleanliness.sh	60	0	-	.gitignore,test/cleanliness.sh
 hooks	fixture	./test/hooks.sh	60	0	-	src/*,bin/bp3,test/hooks.sh
+hooks-pi	fixture	./test/hooks-pi.sh	60	0	-	src/quest/hooks.ml,bin/bp3,test/hooks-pi.sh
 completion	fixture	./test/completion.sh	60	0	-	src/*,bin/bp3,completions/*,test/completion.sh
 release	fixture	./test/release.sh	60	0	-	scripts/release-*,scripts/check-bump,Makefile,src/quest/gitx.ml,test/release.sh
 install	fixture	./test/install.sh	60	0	-	scripts/install-bp3.sh,scripts/agy-statusline,test/install.sh
@@ -33,6 +34,7 @@ check-tiers	fixture	./test/check-tiers.sh	60	0	-	Makefile,scripts/check-gates,sc
 run-suites	fixture	./test/run-suites.sh	150	0	-	scripts/run-suites,src/quest/run_suites.ml,src/quest/suites.ml,test/run-suites.sh,test/run-suites/*,test/suites.tsv
 check-constraints	fixture	./test/check-constraints.sh	60	0	-	scripts/check-constraints,test/check-constraints.sh,context.json
 metrics	fixture	./test/metrics.sh	60	0	-	src/*,bin/bp3,test/metrics.sh
+pi-metrics	fixture	./test/pi-metrics.sh	60	0	-	src/quest/pi_tx.ml,src/quest/metrics_io.ml,src/warden/warden_io.ml,bin/bp3,test/pi-metrics.sh
 red-first	fixture	./test/red-first.sh	60	0	-	scripts/red-first,test/red-first.sh
 receipt	fixture	./test/receipt.sh	60	0	-	scripts/receipt,scripts/red-first,test/receipt.sh
 agy-statusline	fixture	./test/agy-statusline.sh	60	0	-	scripts/agy-statusline,test/agy-statusline.sh

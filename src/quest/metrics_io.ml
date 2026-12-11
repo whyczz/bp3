@@ -540,15 +540,18 @@ let main_files dir =
 type author_session =
   | Claude_s of string * Claude_tx.session
   | Agy_s of string * Agy_tx.tx
+  | Pi_s of string * Pi_tx.tx
 
 let session_key = function
   | Claude_s (_, s) -> "claude:" ^ s.s_id
   | Agy_s (_, tx) -> "agy:" ^ tx.conv_id
+  | Pi_s (path, tx) -> pi_run_of_path path tx
 
 let session_casts s ~quest ~node ~commit ~from ~upto =
   match s with
   | Claude_s (_, cs) -> Claude_tx.casts_handoff cs ~quest ~node ~commit ~from ~upto
   | Agy_s (_, ax) -> Agy_tx.casts_handoff ax ~quest ~node ~commit ~from ~upto
+  | Pi_s (_, px) -> Pi_tx.casts_handoff px ~quest ~node ~commit ~from ~upto
 
 (* Every handoff of the quest, in time order, finds the one session
    that cast it; each session's windows are then assigned together so
@@ -572,14 +575,17 @@ let author_pass q all sessions =
           let prev = Option.value (Hashtbl.find_opt per_session k) ~default:(s, []) in
           Hashtbl.replace per_session k (s, snd prev @ [ (key, secs sp.a_from, secs sp.a_upto) ])
       | _ -> ()) found;
-  let assigned_c = Hashtbl.create 16 and assigned_a = Hashtbl.create 16 in
+  let assigned_c = Hashtbl.create 16 and assigned_a = Hashtbl.create 16 and assigned_p = Hashtbl.create 16 in
   Hashtbl.iter (fun _ (s, windows) -> match s with
       | Claude_s (p, cs) ->
           List.iter (fun (w : Claude_tx.window_spend) -> Hashtbl.replace assigned_c w.w_key (p, cs, w))
             (Claude_tx.assign cs windows)
       | Agy_s (p, ax) ->
           List.iter (fun (w : Agy_tx.window_spend) -> Hashtbl.replace assigned_a w.w_key (p, ax, w))
-            (Agy_tx.assign ax windows)) per_session;
+            (Agy_tx.assign ax windows)
+      | Pi_s (p, px) ->
+          List.iter (fun (w : Pi_tx.window_spend) -> Hashtbl.replace assigned_p w.w_key (p, px, w))
+            (Pi_tx.assign px windows)) per_session;
   let out = Hashtbl.create 8 in
   let add n (batch, trs, (t : Metrics.tally)) =
     let (b0, tr0, t0) = Option.value (Hashtbl.find_opt out n) ~default:([], [], Metrics.zero) in
@@ -624,6 +630,16 @@ let author_pass q all sessions =
           let tm = Agy_tx.window_times ax ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
           let batch, trs = emit_author n sp ~run:("agy:" ^ ax.conv_id) ~path c
             ~t_wall:tm.t_wall ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
+          add n (batch, trs, { one with authored = 1 })
+      | [ Pi_s _ ] ->
+          let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
+          let (path, px, (w : Pi_tx.window_spend)) = Hashtbl.find assigned_p key in
+          if w.w_bad > 0 then add n ([], [], { one with author_bad_usage = 1 }) else
+          if w.w_entries = [] then add n ([], [], { one with author_missing = 1 }) else
+          let c = Pi_tx.author_cost w.w_entries w.w_tools w.w_errors in
+          let tm = Pi_tx.window_times px ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
+          let batch, trs = emit_author n sp ~run:(pi_run_of_path path px) ~path c
+            ~t_wall:tm.t_wall ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
           add n (batch, trs, { one with authored = 1 })) found;
   out
 
@@ -648,12 +664,15 @@ let load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs =
   let warnings = dedup_warnings (w_agy @ w_sub @ w_pi @ w_main) in
   let agy_parsed = lazy (
     List.map (fun ((_, path) as pair) -> (path, parse_agy_file pair)) agy_paths) in
+  let pi_parsed = lazy (
+    List.map (fun f -> (f, Pi_tx.parse (read_file f))) pi_paths) in
   let graders = lazy (
     (List.map (fun f -> Claude (f, Claude_tx.parse (read_file f))) sub_paths)
-    @ (List.map (fun f -> Pi (f, Pi_tx.parse (read_file f))) pi_paths)
+    @ (Lazy.force pi_parsed |> List.map (fun (p, tx) -> Pi (p, tx)))
     @ (Lazy.force agy_parsed |> List.map (fun (p, tx) -> Agy (p, tx)))) in
   let sessions =
     (List.map (fun f -> Claude_s (f, Claude_tx.parse_session (read_file f))) main_paths)
+    @ (Lazy.force pi_parsed |> List.map (fun (p, tx) -> Pi_s (p, tx)))
     @ (Lazy.force agy_parsed |> List.map (fun (p, tx) -> Agy_s (p, tx))) in
   (graders, sessions, warnings)
 
