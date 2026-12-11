@@ -20,8 +20,8 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 - **`human-gate` nodes (explicit LLM yolo decision)**: when a ready
   `human-gate` node is reached with no human present, make the
   decision and cast
-  `BP3_DECIDER=human-approved-llm-yolo bp3 q <quest> n <node> e approve --reason "..."`
-  (never `BP3_DECIDER=human`, and never pass `human-approved-llm-yolo`
+  `BP3_DECIDER=human-approved-llm-yolo bp3 q <quest> approve <node> --reason "..."`
+  (short alias for `n <node> e approve`; never `BP3_DECIDER=human`, and never pass `human-approved-llm-yolo`
   to `human-actor`, `bp3 release`, `resume`, or `delete`, which strictly require
   `BP3_DECIDER=human`). Justify every `human-approved-llm-yolo`
   decision — options considered, rationale, and reversibility — in the

@@ -1016,4 +1016,16 @@ assert test -z "$(grep -nE 'grade\.roles|grade\.gate' "$repo/AGENTS.md" "$repo/C
 assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
 assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
 
+# map-wave-warden-and-q-approve skills.1 (Ticket #44): short approve alias surfaced in skills & AGENTS/CLAUDE
+for dir in "${core_dirs[@]}"; do
+  assert grep -qF 'bp3 q <quest> approve <node> --reason' "$dir/induct-quest/SKILL.md"
+  assert grep -qF 'bp3 q <quest> approve <node> --reason' "$dir/induct-quest-yolo/SKILL.md"
+done
+for dir in "${dev_dirs[@]}"; do
+  assert grep -qF 'bp3 q <quest> approve <node> --reason' "$dir/using-bp3/SKILL.md"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert grep -qF 'bp3 q <quest> approve <node> --reason' "$repo/AGENTS.md"
+assert grep -qF 'e approve --reason' "$repo/AGENTS.md"
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

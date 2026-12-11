@@ -74,7 +74,7 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 q <quest> n <node> r         # read one node (includes ledger-projected revisions[] and grades[])
 ./bin/bp3 q <quest> n <node> e handoff --commit <sha> [--prepare-grades [--attempt N]] [--allow-protected] [--outcome hit|missed|inconclusive] --reason "..."   # checks clean tree, dep ancestry (E_MISSING_ANCESTOR), protected/docs-only (E_PROTECTED_FILE / E_DOC_ONLY_NODE); --prepare-grades prepares detached grade desk + sibling brief files + 3-line prompt_stub
 ./bin/bp3 q <quest> n <node> e iterate --note "..."                    # explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)
-./bin/bp3 q <quest> n <node> e approve --reason "..."                  # human-gate approval (BP3_DECIDER=human or human-approved-llm-yolo)
+./bin/bp3 q <quest> approve <node> --reason "..."                       # short alias for `n <node> e approve --reason "..."` (human-gate: human or yolo; human-actor: human only)
 ./bin/bp3 q <quest> n <node> e grade --verdict ship|needs_fix [--rule-ids a,b] [--release-desk <run_id>] --reason "..."   # auto-lands on ship under default land: auto; --release-desk verifies HEAD+clean before casting, releases desk, returns quest_ready + quest_fin
 ./bin/bp3 q <quest> n <node> e land --reason "..."                     # opt-in land: manual plans only
 ./bin/bp3 q <quest> n <node> brief [--role correctness|craft|red-chair] [--desk <path>] [--out <path>]   # role-scoped cold brief from the bound commit (context.json#chapters.grading / chapters.craft + quest.json); --out writes file + returns 3-line digest-verified prompt_stub

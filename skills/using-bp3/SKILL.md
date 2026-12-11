@@ -99,14 +99,16 @@ General coding in this repo does not need this skill.
      `handoff --commit <sha> --outcome hit|missed|inconclusive`
      enforces the same docs-only + downstream-`todo` rules and
      auto-lands.
-   - `human-gate`: `e approve --reason "<why>"` lands with no commit
+   - `human-gate`: `bp3 q <quest> approve <node> --reason "<why>"` (short
+     alias for `e approve --reason "<why>"`) lands with no commit
      when `BP3_DECIDER=human` (or `BP3_DECIDER=human-approved-llm-yolo`
      under `induct-yolo`, surfaced in `bp3 q r <quest>`
      `yolo_approvals`). Model planned owner decisions and waits as
      `--kind human-gate` nodes (surfaced in `bp3 warden`
      `planned_gates`, `0` `human_steer`); reserve `e block` strictly
      for unplanned mid-node blockers (`Major human_steer`).
-   - `human-actor`: `e approve --reason "<why>"` lands with no commit
+   - `human-actor`: `bp3 q <quest> approve <node> --reason "<why>"` (short
+     alias for `e approve --reason "<why>"`) lands with no commit
      strictly under `BP3_DECIDER=human` (refuses
      `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`; counted in
      `bp3 warden` `planned_gates` with `0` `human_steer`) for

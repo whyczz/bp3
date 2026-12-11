@@ -79,16 +79,18 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        `e handoff --commit <sha> --outcome hit|missed|inconclusive --reason "..."`
        (auto-lands; convention: follow with a `human-gate` node);
      - `human-gate`: stop and present the decision to the owner so they
-       can run `BP3_DECIDER=human bp3 q <quest> n <node> e approve --reason "..."`
-       (under `induct-quest-yolo`, see `skills/induct-quest-yolo/SKILL.md` for
+       can run `BP3_DECIDER=human bp3 q <quest> approve <node> --reason "..."`
+       (short alias for `n <node> e approve`; under `induct-quest-yolo`, see
+       `skills/induct-quest-yolo/SKILL.md` for
        `BP3_DECIDER=human-approved-llm-yolo`). Planned owner waits and
        decisions belong in `--kind human-gate` nodes (surfaced in Warden
        `planned_gates`, `0` `human_steer`); keep `e block` strictly for
        unplanned blockers;
      - `human-actor`: stop and present the irreducible physical, hardware,
        AV, secret, or money action so the owner can run
-       `BP3_DECIDER=human bp3 q <quest> n <node> e approve --reason "..."`
-       (strictly refuses `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`;
+       `BP3_DECIDER=human bp3 q <quest> approve <node> --reason "..."`
+       (short alias for `n <node> e approve`; strictly refuses
+       `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`;
        leave the node in `todo`, never cast `e block`, so Warden counts it
        under `planned_gates` with `0` `human_steer`);
    - at the **cast boundary** (right after that handoff, or when
