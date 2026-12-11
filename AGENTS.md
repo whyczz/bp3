@@ -33,7 +33,7 @@ claim older than 90 days before citing it).
 ## Layout
 
 ```text
-backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, planning.passes, execution.gate, execution.graders, warden, release)
+backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, domain, tool, uses_tools, planning.passes, execution.gate, execution.graders, warden, release)
 context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, craft, claims }; checked by make lint)
 docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
@@ -48,6 +48,7 @@ src/warden/              two-layer deterministic Warden engine + Warden Chapters
 src/db/                  machine-local SQLite WAL store, VACUUM INTO backups, integrity check, kv_config (bp3_db)
 src/repo/                machine-local git repo registry (bp3_repo)
 src/ticket/              cross-repo ticket queue (bp3_ticket)
+src/tool/                composable `llm-tool` catalog, HTTP envelope & health/schema conformance checker, bounded teach-card compiler, and non-clobbering global skill installer (bp3_tool)
 docs/maps/<slug>/        authored multi-quest map specs (map.json, version 1 with optional typed chapters; read-only `proposed` during execution until `bp3 release --map` stamps `landed` once)
 docs/dossiers/           research records; they inform, never decide
 ```
@@ -63,7 +64,7 @@ folder; a quest's path survives its whole life.
 
 ```sh
 ./bin/bp3 init   # one-time repo setup: global CORE_SKILLS/hooks (+ local DEV_SKILLS in self mode), backpack.json & plans/
-./bin/bp3 init-repo --lifecycle alpha|beta|prod   # scaffold backpack.json (explicit lifecycle, zero default) & plans/ in current repo
+./bin/bp3 init-repo --lifecycle alpha|beta|prod [--domain llm-tool]   # scaffold backpack.json (explicit lifecycle, zero default), optional default llm-tool context.json & plans/ in current repo
 ./bin/bp3 config                         # show resolved mode, backpack.json (lifecycle), context.json, and global paths
 ./bin/bp3 skills prune-local             # remove legacy repo-local generated skills & hooks
 ./bin/bp3 q c <quest> --type default   # create a quest
@@ -84,6 +85,7 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 warden human-log (<quest> | --session <id|latest>) [--phase red-ink]     # extract USER_INPUT + ask_question/AskUserQuestion TOOL_RESULT turns
 ./bin/bp3 red-ink start|tick|advance|back|resume|status|finish [...]               # deterministic SQLite v4 `/red-ink` slice FSM & 5/8-turn breaker (quests + recursive maps)
 ./bin/bp3 pass list|render <quest|map|red-ink> --stage <entry|exit> [...]          # render cold planning passes (`backpack.json#planning.passes`) to atomic briefs + 3-line prompt_stubs
+./bin/bp3 tool list|teach|install|check [<tool>...] [...]                           # catalog, compile <=4KB LLM teach cards, install non-clobbering global SKILL.md, and verify HTTP JSON conformance of `domain="llm-tool"` repos
 ./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (resolves active map from SQLite)
 ./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]  # SQLite map FSM edges (`unlock` requires BP3_DECIDER=human; `map.json` stays read-only `proposed` until release)
 ./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release (full map promote only)

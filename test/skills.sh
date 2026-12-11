@@ -1069,4 +1069,27 @@ assert jq -e '.pi.extensions == ["./index.ts", "./subagent.ts", "./goal.ts"]' "$
 BP3_GLOBAL_HOME="$claude_only_home" BP3_SELF_ROOT="$repo" "$BP3_Q_BIN" skills install --global --harness=claude >/dev/null
 assert test ! -e "$claude_only_home/.pi/agent/extensions/bp3"
 
+# llm-tool-domain skills.1: domain="llm-tool" and bp3 tool list|teach|install|check documented
+# across quest, red-ink, using-bp3 (+ local dev renders), and byte-identical AGENTS.md/CLAUDE.md.
+for dir in "${core_dirs[@]}"; do
+  qf="$dir/quest/SKILL.md" ri="$dir/red-ink/SKILL.md"
+  assert grep -qF 'domain="llm-tool"' "$qf"
+  assert grep -qF 'bp3 tool teach' "$qf"
+  assert grep -qF 'domain="llm-tool"' "$ri"
+  assert grep -qF 'bp3 tool check' "$ri"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF -- '--domain llm-tool' "$ub"
+  assert grep -qF 'bp3 tool list' "$ub"
+  assert grep -qF 'bp3 tool teach' "$ub"
+  assert grep -qF 'bp3 tool install' "$ub"
+  assert grep -qF 'bp3 tool check' "$ub"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert grep -qF -- '--domain llm-tool' "$repo/AGENTS.md"
+assert grep -qF 'bp3 tool list|teach|install|check' "$repo/AGENTS.md"
+assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
+assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

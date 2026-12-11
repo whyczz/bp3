@@ -230,6 +230,12 @@ General coding in this repo does not need this skill.
 14. Planning middleware passes (`bp3 pass`, configured under `backpack.json#planning.passes.{entry,exit}`):
     - `./bin/bp3 pass list [--format json|table]` — inspect resolved Entry/Exit planning passes (defaults: `entry = [codebase-spirit, external-sota, simplifier]`, `exit = [red-chair, simplifier]`; custom repo lenses use safe repo-relative `prompt_file`).
     - `./bin/bp3 pass render <quest|map|red-ink> --stage <entry|exit> [--quest <q> | --map <m>] [--intent <text>] [--force]` — writes atomic sibling cold briefs under `/tmp/bp3-desks/.../briefs/passes/` and returns digest-verified 3-line `prompt_stub`s (`red-ink` Entry auto-skips populated `preflight_research` / `simplifier.*` unless `--force`).
+15. Composable `llm-tool` plugins (`backpack.json#domain: "llm-tool"`, optional `tool: {bin?, skill?}`, host `uses_tools`, and `bp3 tool`):
+    - `./bin/bp3 init-repo --lifecycle alpha|beta|prod --domain llm-tool` — creates `backpack.json` (`domain: "llm-tool"`) and seeds a lint-valid default `context.json` encoding the Dewey 4-class HTTP JSON stdout envelope (refusing `E_EXISTS` on conflicting domain; never clobbering an existing `context.json`).
+    - `./bin/bp3 tool list [--format json|table]` — live catalog of registered `domain="llm-tool"` repos from `bp3 repo list` (works outside git repos).
+    - `./bin/bp3 tool teach [<tool>...] [--format md|json] [--offline]` — compiles a bounded (`<=4KB`, `<=24` verbs) LLM invocation card from live `<bin> schema` (or `context.json` fallback); resolves `backpack.json#uses_tools` when `<tool>` is omitted.
+    - `./bin/bp3 tool install [<tool>...] [--harness=pi|claude|codex|muse|agy|all]` — installs non-clobbering global YAML-frontmattered `SKILL.md` files (disjoint from `bp3 skills install` pruning; refuses `E_PROTECTED_FILE` on unowned files).
+    - `./bin/bp3 tool check [<tool>...] [--format json|table]` — runs 4 fixed checks (`binary`, `health`, `schema`, `context`) verifying Dewey 4-class HTTP JSON envelope + exit-code parity (exit `0` all pass, `1` fail, `2` usage/not-found).
 
 ## Rules
 
