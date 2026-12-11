@@ -1650,7 +1650,7 @@ let non_quest_tokens =
     "land"; "prune"; "exit"; "all"; "latest"; "quest"; "map"; "red-ink";
     "json"; "table"; "tree"; "help"; "bp3"; "true"; "false"; "null";
     "harness"; "desk"; "worktree"; "config"; "init"; "init-repo";
-    "skills"; "db"; "repo"; "ticket"; "pass"; "warden"; "hooks"; "icebox" ]
+    "skills"; "db"; "repo"; "ticket"; "pass"; "tool"; "warden"; "hooks"; "icebox" ]
 
 let is_valid_quest_slug s =
   let n = String.length s in
