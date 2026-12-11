@@ -1,0 +1,429 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-craft-mental-model-vocab",
+  "status": "proposed",
+  "date": "2026-12-11",
+  "title": "Craft guidance: owner-familiar architectural mental-model vocabulary",
+  "tldr": "Codify established architectural primitives (looper, tick(), controller, control plane, reactive streams, monads, canonical state machines) in global bp3 naming/planning skills and bp3's Repo Book craft chapter with zero OCaml bloat.",
+  "bump": "patch",
+  "chapters": {
+    "shape": {
+      "problem": "Ticket #41 (filed from predictor during /red-ink of 2026-12-04-discord-and-hci): designs for periodic state machines and supervising systems keep coining ad-hoc synonyms (run_poll, dedup_step, ActiveBreach) instead of defaulting to owner-familiar architectural primitives (looper, tick(), controller, control plane, reactive streams, monads, Alert Pending->Firing->Resolved). Today skills/naming/SKILL.md:14-16 delegates non-bp3 code identifiers to ad-hoc judgment, and bp3/context.json#chapters.craft has no design rule for mental-model vocabulary.",
+      "goal": "Establish one canonical cross-repo architectural vocabulary guide in global skills/naming/SKILL.md (referenced inline from skills/quest/SKILL.md Step 4 and skills/red-ink/SKILL.md Internals: names) plus one design-scoped craft rule (craft.familiar-mental-models) in bp3/context.json#chapters.craft, bounded so primitives are used only when the domain genuinely matches and never trigger post-commit grader churn.",
+      "demo": [
+        "$ make ocaml && ./bin/bp3 config | jq '.context.craft_rule_ids' -> includes \"craft.familiar-mental-models\" (design-scoped, enforcement: design, severity: minor)",
+        "$ ./bin/bp3 pass render quest --stage entry --intent \"Add periodic alert monitor\" -> rendered codebase-spirit & simplifier briefs include craft.familiar-mental-models automatically via Context_spec.render_craft_for_brief",
+        "$ BP3_GLOBAL_HOME=$(mktemp -d) ./bin/bp3 skills install --global -> isolated preview global naming/SKILL.md carries Architectural mental models (looper, tick(), controller, control plane, reactive streams/monads, Pending -> Firing -> Resolved) and quest/red-ink point to it across host repos like predictor",
+        "$ make check-full -> passes with relaxed test_context_spec craft count assertion and new test/skills.sh vocabulary assertions"
+      ],
+      "success_picture": [
+        "skills/naming/SKILL.md owns one concise Architectural mental models section (replaces the ad-hoc judgment clause in lines 14-16 while preserving using-bp3) with a bounded-context guardrail so primitives are applied only where the domain fits.",
+        "skills/quest/SKILL.md (Step 4, +0 lines, <= 180 lines) and skills/red-ink/SKILL.md (Internals: names, +0 lines, <= 200 lines) carry single inline pointers to naming's architectural vocabulary without duplicating the primitive list or altering pinned substrings.",
+        "context.json#chapters.craft carries craft.familiar-mental-models (scope: design, severity: minor, enforcement: design) and test/unit/test_context_spec.ml checks >= 8 rules plus explicit rule presence.",
+        "Zero OCaml src/ changes, zero scripts/ changes, zero AGENTS.md/CLAUDE.md context bloat, and make check-full passes green."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) confirmed src/quest/context_spec.ml:111-113 already supports design-scoped craft rules, src/quest/pass.ml:209-215 and src/quest/brief.ml:274-282 already render chapters.craft dynamically, and src/skills/skills.ml:5-8 installs naming/quest/red-ink user-globally across host repos like predictor. All three passes converged on zero OCaml/schema changes, one canonical home in skills/naming/SKILL.md with +0-line inline pointers in quest/red-ink, one design-scoped minor rule in bp3/context.json#chapters.craft (preventing post-commit grader nitpicking loops), and zero AGENTS.md bloat.",
+        "files_read": [
+          "context.json",
+          "backpack.json",
+          "src/quest/context_spec.ml",
+          "src/quest/pass.ml",
+          "src/quest/brief.ml",
+          "src/quest/chapter.ml",
+          "skills/naming/SKILL.md",
+          "skills/quest/SKILL.md",
+          "skills/red-ink/SKILL.md",
+          "test/unit/test_context_spec.ml",
+          "test/skills.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://martinfowler.com/bliki/UbiquitousLanguage.html",
+            "takeaway": "Shared pattern names act as mind-sized chunks eliminating translation overhead when kept strictly within matching bounded contexts."
+          },
+          {
+            "source": "https://kubernetes.io/docs/concepts/architecture/controllers/",
+            "takeaway": "Canonical reconciliation-loop vocabulary (control plane, controller, desired vs actual state) conveys supervision topology immediately."
+          },
+          {
+            "source": "https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/",
+            "takeaway": "Canonical alert state machine naming (Inactive -> Pending -> Firing -> Resolved) makes hold-down timers and flap suppression self-evident vs ad-hoc states like ActiveBreach."
+          },
+          {
+            "source": "https://arxiv.org/abs/2602.11988",
+            "takeaway": "Always-loaded AGENTS.md prose adds >20% token cost without improving SWE success; phase-scope design guidance to planning skills instead."
+          },
+          {
+            "source": "https://arxiv.org/abs/2606.15828",
+            "takeaway": "Avoid Context Bloat and Conflicting Instructions by placing architectural vocabulary in one progressive-disclosure skill rather than duplicating across every doc."
+          }
+        ],
+        "constraints_challenged": [
+          "Repo-local-only context.json#chapters.craft cannot reach host repos like predictor (Ticket #41 origin); global core_skills (naming/quest/red-ink) carry cross-repo design guidance without duplicating context.json across repos.",
+          "Always-loaded AGENTS.md/CLAUDE.md is challenged by arXiv:2602.11988 and arXiv:2606.15828; keep design vocabulary out of AGENTS.md/CLAUDE.md and phase-scoped to planning skills + chapters.craft.",
+          "Post-commit major craft severity on subjective naming risks grader nitpicking churn (review-loops.a-reviewer-asked-to); keep craft.familiar-mental-models at scope=design, enforcement=design, severity=minor so it governs planning and surfaces only as non-blocking follow-ups if seen at grade time.",
+          "test/unit/test_context_spec.ml:189 hardcodes exact rule count = 7 while sibling checks in the same test use >= bounds; relax to >= 8 plus explicit rule assertion."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Add craft.familiar-mental-models to context.json#chapters.craft.rules[] (scope: design, severity: minor, enforcement: design).",
+        "Relax brittle hardcoded count = 7 in test/unit/test_context_spec.ml:189 to >= 8 and assert craft.familiar-mental-models presence/metadata.",
+        "Add one concise Architectural mental models section to skills/naming/SKILL.md and rewrite lines 14-16 to drop the ad-hoc judgment escape hatch while preserving using-bp3.",
+        "Add one inline pointer each (+0 lines) in skills/quest/SKILL.md (Step 4) and skills/red-ink/SKILL.md (Internals: names), leaving Step 3.5 and Design-first craft gate untouched.",
+        "Add regression assertions in test/skills.sh verifying installed global naming/quest/red-ink skills carry the vocabulary guidance and respect line budgets."
+      ],
+      "out": [
+        "Zero OCaml source changes under src/ (no new context_spec craft scope enum, no hardcoded domain terms in pass.ml/brief.ml, no negative-wordlist linter in chapter.ml, no bp3 init-repo context.json scaffolder).",
+        "Zero changes to scripts/ or AGENTS.md / CLAUDE.md (avoid always-on context bloat per arXiv:2602.11988).",
+        "Zero edits to external repositories (bp3-yap-skills /design or /code-writer, or predictor/context.json); global bp3 core skills already install into predictor on bp3 skills install."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "context.json#chapters.craft.rules[] (existing Craft_rule JSON schema validated by Context_spec.decode_craft_rule)",
+        "skills/naming/SKILL.md, skills/quest/SKILL.md, skills/red-ink/SKILL.md (source markdown compiled to global core_dirs by bp3 skills install)"
+      ],
+      "outputs": [
+        "bp3 config reports craft.familiar-mental-models in context.craft_rule_ids[] and craft_rules >= 8",
+        "bp3 pass render (codebase-spirit, simplifier) and bp3 q <q> n <n> brief --role craft render craft.familiar-mental-models automatically via Context_spec.render_craft_for_brief",
+        "Global core skills (naming, quest, red-ink) surface the shared architectural mental-model vocabulary across bp3 and host repos (including predictor)"
+      ],
+      "error_codes": [
+        "E_PROTECTED_FILE (enforced on context.json#chapters.craft edits unless handed off with --allow-protected and authorized in node Output)"
+      ]
+    },
+    "design": {
+      "summary": "Separate cross-repo planning vocabulary (one canonical section in global skills/naming/SKILL.md + single +0-line inline pointers in skills/quest/SKILL.md Step 4 and skills/red-ink/SKILL.md Internals: names) from repo-local craft enforcement (one design-scoped minor rule craft.familiar-mental-models in bp3/context.json#chapters.craft). Zero OCaml code or schema changes needed.",
+      "data_models": [
+        "Existing Context_spec.craft_rule record (src/quest/context_spec.ml:82-91): { id: \"craft.familiar-mental-models\", scope: \"design\", when: \"Modeling periodic loops, supervising systems, stateful lifecycles, or typed effect pipelines\", prefer: \"Established, owner-familiar architectural primitives (looper, tick(), controller, control plane, reactive streams, monads, canonical state machines such as Alert Pending->Firing->Resolved) when the domain genuinely matches\", avoid: \"Coining ad-hoc synonyms (run_poll, dedup_step, ActiveBreach) when an established primitive fits, or cargo-culting heavy patterns onto simple stateless helpers\", severity: \"minor\", enforcement: \"design\", example: \"controller looper calling tick() transitioning Alert: Pending -> Firing -> Resolved\" }"
+      ],
+      "state_machine": [
+        "No new runtime state machine; planning-time flow remains unchanged: /quest Step 3.5-4 & /red-ink Design-first craft gate -> load context.json#chapters.craft + consult naming architectural mental models -> settle Internals: data -> state -> functions -> layout -> names -> concepts before implementation."
+      ],
+      "functions": [
+        "Reuses Context_spec.decode_craft_rule, Context_spec.render_craft_for_brief (src/quest/context_spec.ml), Pass.render_context_summary (src/quest/pass.ml), and Brief.render (src/quest/brief.ml) untouched."
+      ],
+      "layout": [
+        "context.json (chapters.craft.rules[]: +1 rule craft.familiar-mental-models)",
+        "test/unit/test_context_spec.ml (line 189: relax = 7 -> >= 8 + assert craft.familiar-mental-models)",
+        "skills/naming/SKILL.md (rewrite lines 14-16 preserving using-bp3; add ## Architectural mental models section)",
+        "skills/quest/SKILL.md (inline pointer in Step 4 line 68, +0 lines, leaves Step 3.5 line 67 untouched; stays <= 180 lines)",
+        "skills/red-ink/SKILL.md (inline pointer in Internals: names line 112, +0 lines, leaves Design-first craft gate line 99 untouched; stays <= 200 lines)",
+        "test/skills.sh (append craft-mental-model-vocab assertions across core_dirs + line-cap checks)"
+      ],
+      "names": [
+        "craft.familiar-mental-models (dotted slug matching existing craft.challenge-stale-constraints and craft.simple-made-easy-density)",
+        "## Architectural mental models (reuse before coining) (section heading in skills/naming/SKILL.md mirroring ## The vocabulary (reuse before inventing))",
+        "Architectural primitives named verbatim from Ticket #41: looper, tick(), controller, control plane, reactive streams, monads, Alert: Pending -> Firing -> Resolved"
+      ],
+      "concepts": [
+        "mental-model vocabulary — established, owner-familiar architectural pattern names (looper, tick(), controller, control plane, reactive streams, monads, canonical FSM states) that eliminate human-to-code translation overhead.",
+        "bounded-context guardrail — use a canonical primitive only when the domain has the matching semantics (e.g. hold-down timers for Pending -> Firing -> Resolved, reconciliation loop for controller/looper); never wrap a plain stateless helper in ceremonial jargon."
+      ],
+      "pseudocode": [
+        "@dataclass(frozen=True)",
+        "class CraftRule:  # existing Context_spec.craft_rule",
+        "    id: str                       # 'craft.familiar-mental-models'",
+        "    scope: Literal['design']      # fires at /quest & /red-ink",
+        "    severity: Literal['minor']    # non-blocking follow-up if cited by craft grader",
+        "    enforcement: Literal['design']",
+        "    when: str",
+        "    prefer: str",
+        "    avoid: str",
+        "    example: str",
+        "",
+        "def choose_design_name(domain_shape: str, repo_terms: list[str]) -> str:",
+        "    if matches_repo_term(domain_shape, repo_terms):",
+        "        return existing_repo_term(domain_shape, repo_terms)   # context.json#chapters.terms wins",
+        "    if matches_architectural_primitive(domain_shape):         # looper, tick(), controller, control plane, ...",
+        "        return established_primitive(domain_shape)            # zero translation overhead",
+        "    return shortest_concrete_name(domain_shape)               # never cargo-cult mismatched patterns"
+      ],
+      "diagrams": [
+        {
+          "title": "Two orthogonal carriers (zero OCaml bloat, zero duplication)",
+          "format": "ascii",
+          "lines": [
+            "bp3 skills/naming/SKILL.md  (canonical Architectural mental models + bounded-context guardrail)",
+            "   ^   ^",
+            "   |   +-- +0-line inline pointer in skills/quest/SKILL.md (Step 4)",
+            "   +------ +0-line inline pointer in skills/red-ink/SKILL.md (Internals: names)",
+            "   |",
+            "   v  (installed user-globally -> reaches predictor + all host repos)",
+            "",
+            "bp3 context.json#chapters.craft[craft.familiar-mental-models]  (scope: design, severity: minor)",
+            "   |",
+            "   v  (rendered automatically by bp3 pass render & bp3 q ... brief --role craft)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Hardcode owner-familiar primitives into OCaml (pass.ml, brief.ml fallback, or a bp3 q check negative-wordlist linter)",
+          "why_rejected": "Complects the generic bp3 binary with domain taste (simplifier.cut) and risks false-positive lint blocks when legitimate identifiers share substrings."
+        },
+        {
+          "option": "Copy-paste the full architectural primitive catalog into skills/quest, skills/red-ink, skills/map, and AGENTS.md",
+          "why_rejected": "Creates Context Bloat and Conflicting Instructions (arXiv:2602.11988, arXiv:2606.15828) and risks exceeding quest/red-ink line caps (180L / 200L)."
+        },
+        {
+          "option": "Set craft.familiar-mental-models to severity=major, enforcement=grader",
+          "why_rejected": "Subjective naming enforcement by stateless post-commit craft graders triggers wasteful needs_fix rework loops (review-loops.a-reviewer-asked-to); design-time prevention with minor fallback is strictly cleaner."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "LLM cargo-cults heavy names (controller, Pending->Firing->Resolved) onto simple stateless helpers",
+          "mitigation": "Explicit bounded-context guardrail in both skills/naming/SKILL.md and craft.familiar-mental-models.avoid citing craft.simple-made-easy-density."
+        },
+        {
+          "scenario": "Adding an 8th craft rule breaks test/unit/test_context_spec.ml:189 hardcoded assert_equal 7",
+          "mitigation": "node-context-1-familiar-mental-models-rule updates line 189 to >= 8 and adds explicit assertions for craft.familiar-mental-models in the same commit."
+        },
+        {
+          "scenario": "Editing context.json#chapters.craft trips E_PROTECTED_FILE on handoff",
+          "mitigation": "node-context-1-familiar-mental-models-rule declares context.json in Output and hands off with --allow-protected; skills edits stay isolated in node-skills-1-mental-model-vocab-guidance."
+        },
+        {
+          "scenario": "Skill edits alter pinned substrings in test/skills.sh:875,879 or push quest/red-ink over line caps",
+          "mitigation": "Keep Step 3.5 (quest:67) and Design-first craft gate (red-ink:99) untouched; fold single +0-line pointers into Step 4 (quest:68) and Internals: names (red-ink:112), verified by test/skills.sh."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Zero OCaml changes; ship via global naming skill + bp3 Repo Book craft rule",
+        "before": "Could either modify OCaml brief/pass/linter code or keep purely in markdown skills + context.json",
+        "after": "Zero src/ or scripts/ edits; canonical section in skills/naming/SKILL.md (+0-line inline pointers in quest Step 4 and red-ink Internals: names) + craft.familiar-mental-models in context.json#chapters.craft",
+        "owner_words": "Ticket #41: 'bp3 craft guidance should encourage using established, owner-familiar architectural terminology as a shared design language ... so designs click immediately with zero translation overhead.' (pending owner quest approval)",
+        "date": "2026-12-11"
+      },
+      {
+        "topic": "Design-time enforcement with non-blocking minor severity",
+        "before": "Risk of post-commit cold craft grader casting needs_fix on subjective naming taste",
+        "after": "scope: design, enforcement: design, severity: minor so /quest and /red-ink apply it upfront while post-commit craft graders emit non-blocking FOLLOW-UPS only",
+        "owner_words": "Derived from context.json#chapters.claims (review-loops.a-reviewer-asked-to) and Ticket #41 design-time intent (pending owner quest approval)",
+        "date": "2026-12-11"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry-simplifier-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "Cut any OCaml src/, schema/scope enum, negative-wordlist linter, or init-repo scaffolder changes; existing context_spec/pass/brief/skills machinery already handles design craft rules and global skill distribution.",
+          "evidence": "src/quest/context_spec.ml:111-113; src/quest/pass.ml:209-215; src/skills/skills.ml:5-8",
+          "disposition": "settled",
+          "resolution": "Scoped quest strictly to context.json + unit test (node 1) and global skills + skills test (node 2) with zero src/ or scripts/ changes."
+        },
+        {
+          "id": "entry-simplifier-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "Collapse cross-repo architectural vocabulary into one owner (skills/naming/SKILL.md) with inline pointers in skills/quest/SKILL.md and skills/red-ink/SKILL.md instead of duplicating across skills.",
+          "evidence": "skills/naming/SKILL.md:1-85; skills/quest/SKILL.md:67-68; skills/red-ink/SKILL.md:99,112-113",
+          "disposition": "settled",
+          "resolution": "Canonical ## Architectural mental models section lives solely in skills/naming/SKILL.md; quest and red-ink carry single +0-line inline pointers."
+        },
+        {
+          "id": "entry-simplifier-3",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Un-complect cross-repo planning guidance (global core_skills) from per-repo context.json#chapters.craft enforcement so host repos like predictor receive guidance immediately.",
+          "evidence": "src/quest/brief.ml:275-282; src/skills/skills.ml:5-8",
+          "disposition": "settled",
+          "resolution": "Global core skills carry cross-repo mental-model guidance; bp3/context.json#chapters.craft carries craft.familiar-mental-models for bp3 passes/briefs."
+        },
+        {
+          "id": "entry-simplifier-4",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "Delete the contradictory escape hatch 'general judgment for ordinary code identifiers with no bp3 meaning' in skills/naming/SKILL.md:14-16.",
+          "evidence": "skills/naming/SKILL.md:14-16",
+          "disposition": "settled",
+          "resolution": "node-skills-1 rewrites lines 14-16 to preserve using-bp3 while removing the ad-hoc judgment escape hatch."
+        },
+        {
+          "id": "exit-simplifier-1",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.collapse",
+          "claim": "Collapse two-spot pointers in skills/quest/SKILL.md (Step 3.5 + Step 4) and skills/red-ink/SKILL.md (Design-first gate + Internals: names/concepts) into single +0-line inline pointers at quest:68 and red-ink:112.",
+          "evidence": "skills/quest/SKILL.md:67-68; skills/red-ink/SKILL.md:99,112-113; test/skills.sh:875,879",
+          "disposition": "settled",
+          "resolution": "Updated scope, layout, and node-skills-1 to leave Step 3.5 (quest:67) and Design-first craft gate (red-ink:99) untouched and add +0-line inline pointers only in Step 4 (quest:68) and Internals: names (red-ink:112)."
+        },
+        {
+          "id": "exit-red-chair-1",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.naming-sentence-boundary",
+          "claim": "Deleting lines 15-16 verbatim in skills/naming/SKILL.md would truncate using-bp3 and leave line 14 ending in a comma.",
+          "evidence": "skills/naming/SKILL.md:14-16",
+          "disposition": "settled",
+          "resolution": "Scoped node-skills-1 explicitly to rewrite lines 14-16 preserving 'and `using-bp3` for operating the CLI.' while removing only the ad-hoc judgment clause."
+        },
+        {
+          "id": "exit-red-chair-2",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.prove-by-build-prereq",
+          "claim": "prove_by commands running ./bin/bp3 config, dune test, or bash test/skills.sh before make ocaml fail in a fresh desk without _build/ or macOS SDKROOT.",
+          "evidence": "bin/bp3:8,24,31-32; test/skills.sh:10-11; Makefile:3-12,28-30",
+          "disposition": "settled",
+          "resolution": "Updated prove_by in both nodes and chapters.shape.demo[0] to run make ocaml first."
+        },
+        {
+          "id": "exit-red-chair-3",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.demo-global-home-env",
+          "claim": "demo[2] cited BP3_COMPLETIONS_DIR for skills install --global, which skips completions and writes to BP3_GLOBAL_HOME.",
+          "evidence": "src/skills/skills_io.ml:95-98,245-247,291-296",
+          "disposition": "settled",
+          "resolution": "Updated chapters.shape.demo[2] to use BP3_GLOBAL_HOME=$(mktemp -d) for isolated pre-release preview."
+        },
+        {
+          "id": "fixed-constraints-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "craft.simple-made-easy-density",
+          "claim": "Constraints pass: zero new languages, libraries, or top-level CLI surfaces outside context.json#chapters.rules; edits to context.json#chapters.craft are owner-authorized via node Output and --allow-protected.",
+          "evidence": "context.json:155-371; src/quest/context_spec.ml:680-700",
+          "disposition": "settled",
+          "resolution": "No signoff entry needed in context.json#chapters.rules.signoffs[]; node-context-1 declares context.json in Output."
+        },
+        {
+          "id": "fixed-common-sense-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "craft.challenge-stale-constraints",
+          "claim": "Common-sense pass: typical teams stuff style/naming prose into AGENTS.md (challenged by arXiv:2602.11988 >20% token penalty and arXiv:2606.15828 Context Bloat); bp3 phase-scopes vocabulary into planning skills + design craft rules instead.",
+          "evidence": "context.json:925-936; https://arxiv.org/abs/2602.11988; https://arxiv.org/abs/2606.15828",
+          "disposition": "settled",
+          "resolution": "Kept AGENTS.md/CLAUDE.md untouched; placed guidance in phase-scoped planning skills and chapters.craft."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "craft.simple-made-easy-density",
+        "craft.challenge-stale-constraints",
+        "learning-and-org-scale.always-loaded-context-beats",
+        "review-loops.a-reviewer-asked-to"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-context-1-familiar-mental-models-rule",
+        "node": "context.1",
+        "title": "familiar-mental-models-rule",
+        "tldr": "Add craft.familiar-mental-models to context.json#chapters.craft and relax brittle rule-count test",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [],
+        "intent": "Add the design-scoped craft.familiar-mental-models rule to bp3's Repo Book (context.json#chapters.craft) and update test/unit/test_context_spec.ml so bp3 passes and briefs surface owner-familiar architectural primitives without brittle exact-count test breakage.",
+        "output": "context.json (chapters.craft.rules[] adds craft.familiar-mental-models; handed off with --allow-protected), test/unit/test_context_spec.ml (relax hardcoded = 7 to >= 8 and assert craft.familiar-mental-models scope/enforcement/severity).",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "context.json#chapters.craft.rules[]"
+            ],
+            "outputs": [
+              "context.json#chapters.craft.rules[] contains craft.familiar-mental-models (scope: design, severity: minor, enforcement: design)",
+              "bp3 config lists craft.familiar-mental-models in context.craft_rule_ids[]"
+            ],
+            "error_codes": [
+              "E_PROTECTED_FILE (bypassed explicitly via --allow-protected since context.json is declared in Output)"
+            ]
+          },
+          "design": {
+            "summary": "Append one craft_rule object to context.json#chapters.craft.rules[] matching craft.challenge-stale-constraints and craft.simple-made-easy-density, with severity=minor so post-commit craft graders emit follow-ups rather than blocking rework, and update test/unit/test_context_spec.ml:189 to >= 8 plus an explicit rule check.",
+            "pseudocode": [
+              "# context.json#chapters.craft.rules[] new entry:",
+              "# id: 'craft.familiar-mental-models'",
+              "# scope: 'design', severity: 'minor', enforcement: 'design'",
+              "# when: periodic loops, supervising systems, stateful lifecycles, or typed effect pipelines",
+              "# prefer: looper, tick(), controller, control plane, reactive streams, monads, Alert Pending->Firing->Resolved",
+              "# avoid: ad-hoc synonyms (run_poll, dedup_step, ActiveBreach) or cargo-culting onto simple stateless helpers"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "context.json#chapters.craft includes craft.familiar-mental-models (scope=design, severity=minor, enforcement=design), Context_spec parses and renders it into pass/craft briefs, and test/unit/test_context_spec.ml enforces its presence without a brittle exact-count check.",
+          "prove_by": [
+            "jq -e '.chapters.craft.rules[] | select(.id == \"craft.familiar-mental-models\" and .scope == \"design\" and .severity == \"minor\" and .enforcement == \"design\")' context.json",
+            "make ocaml && ./bin/bp3 config | jq -e '.context.craft_rule_ids | index(\"craft.familiar-mental-models\") != null'",
+            "make ocaml (runs dune test including test_context_spec >= 8 craft rules + craft.familiar-mental-models metadata; fails on parent commit)",
+            "make check-full"
+          ],
+          "done_when": "All prove_by commands exit 0, ./scripts/receipt reports red-first red (ocaml) on test_context_spec and make check-full passes.",
+          "trace": [
+            "design trace: jq query against context.json on master today returns exit 4 (empty); after context.1 returns the craft.familiar-mental-models rule object.",
+            "design trace: test_context_spec assertion for craft.familiar-mental-models fails on parent commit and passes after adding the rule and relaxing line 189."
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-mental-model-vocab-guidance",
+        "node": "skills.1",
+        "title": "mental-model-vocab-guidance",
+        "tldr": "Document shared architectural mental-model vocabulary in naming skill with inline quest/red-ink pointers",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [],
+        "intent": "Make owner-familiar architectural primitives (looper, tick(), controller, control plane, reactive streams, monads, canonical state machines like Alert Pending->Firing->Resolved) available cross-repo via global core skills: one canonical section in skills/naming/SKILL.md (rewriting lines 14-16 to preserve using-bp3 while removing the ad-hoc judgment escape hatch, plus a bounded-context guardrail) and single +0-line inline pointers in skills/quest/SKILL.md (Step 4) and skills/red-ink/SKILL.md (Internals: names).",
+        "output": "skills/naming/SKILL.md, skills/quest/SKILL.md, skills/red-ink/SKILL.md, test/skills.sh (keeps quest <= 180 lines and red-ink <= 200 lines).",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "skills/naming/SKILL.md",
+              "skills/quest/SKILL.md",
+              "skills/red-ink/SKILL.md"
+            ],
+            "outputs": [
+              "skills/naming/SKILL.md owns ## Architectural mental models (reuse before coining) and removes the ad-hoc judgment clause from lines 14-16 while preserving using-bp3",
+              "skills/quest/SKILL.md (Step 4, +0 lines, <= 180 lines) and skills/red-ink/SKILL.md (Internals: names, +0 lines, <= 200 lines) point inline to naming's architectural mental models without altering pinned substrings",
+              "test/skills.sh verifies global installed skills contain the vocabulary guidance, lack the deleted escape hatch, and obey line caps"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Single canonical vocabulary block in skills/naming/SKILL.md covering periodic loops (looper, tick()), supervision (controller, control plane), typed pipelines (reactive streams, monads), canonical state machines (Alert: Pending -> Firing -> Resolved), anti-examples (run_poll, dedup_step, ActiveBreach), and a bounded-context guardrail against cargo-culting. Leave quest:67 (Step 3.5) and red-ink:99 (Design-first craft gate) untouched so test/skills.sh:875,879 pinned substrings stay intact; add single +0-line inline pointers in quest:68 (Step 4) and red-ink:112 (Internals: names).",
+            "pseudocode": [
+              "# skills/naming/SKILL.md:",
+              "# - Rewrite lines 14-16 to: 'Use `quest` for framing a quest (it delegates naming here) and `using-bp3` for operating the CLI.'",
+              "# - Add ## Architectural mental models (reuse before coining) (~12 concise lines) with bounded-context guardrail",
+              "# skills/quest/SKILL.md (Step 4 line 68, +0 lines): mention naming's architectural mental models inline",
+              "# skills/red-ink/SKILL.md (Internals: names line 112, +0 lines): mention naming's architectural mental models inline"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Global bp3 skills (naming, quest, red-ink) carry the shared architectural mental-model vocabulary in one canonical home without duplicating lists, bloating AGENTS.md, breaking pinned substrings, or exceeding line caps.",
+          "prove_by": [
+            "grep -qF '## Architectural mental models' skills/naming/SKILL.md && ! grep -qF 'ordinary code identifiers with no bp3 meaning' skills/naming/SKILL.md && grep -qF 'using-bp3' skills/naming/SKILL.md",
+            "grep -qF 'looper' skills/naming/SKILL.md && grep -qF 'tick()' skills/naming/SKILL.md && grep -qF 'control plane' skills/naming/SKILL.md && grep -qF 'Pending -> Firing -> Resolved' skills/naming/SKILL.md",
+            "test $(wc -l < skills/quest/SKILL.md) -le 180 && test $(wc -l < skills/red-ink/SKILL.md) -le 200",
+            "make ocaml && bash test/skills.sh && make check-full"
+          ],
+          "done_when": "All prove_by commands exit 0, ./scripts/receipt reports red-first red (skills) on test/skills.sh and make check-full passes.",
+          "trace": [
+            "design trace: grep -qF '## Architectural mental models' skills/naming/SKILL.md fails on master today; passes after skills.1.",
+            "design trace: test/skills.sh assertions fail on parent commit and pass after skills.1 installs global core_dirs."
+          ]
+        }
+      }
+    ]
+  }
+}
