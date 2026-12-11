@@ -26,7 +26,7 @@ artifact (quest.json or map.json + framed proposed quests)
 ```python
 def red_ink(target_flag, target, map_only=False):
     ep = run(f"bp3 pass render red-ink --stage entry {target_flag}")   # auto-skips populated preflight/simplifier
-    parallel([invoke_subagent(p.model, p.prompt_stub) for p in ep.passes if not p.skipped])
+    parallel([invoke_subagent(p.model, p.prompt_stub) for p in ep.passes if not p.skipped])  # Pi: bp3_subagent(action="run", ...)
     run(f"bp3 red-ink start {target_flag}") # creates quest.red-ink.json (or map.red-ink.json + proposed quest copies)
     preflight = run("bp3 q check <quest>")  # or bp3 map check <m>; NEVER skips any chapter
     for slice in slices:                    # quest: shape..plan; map: shape..plan, plan:<q1>..plan:<qk>

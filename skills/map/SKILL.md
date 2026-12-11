@@ -21,7 +21,7 @@ direction or docs/ROADMAP.md
 def map_skill(direction: str) -> str:
     prepare_draft_desk("map-<slug>")              # keep master clean
     pf_passes = run("bp3 pass render map --stage entry --intent ...")
-    pf = parallel([invoke_subagent(p.model, p.prompt_stub) for p in pf_passes.passes if not p.skipped])
+    pf = parallel([invoke_subagent(p.model, p.prompt_stub) for p in pf_passes.passes if not p.skipped])  # Pi: bp3_subagent(action="run", ...)
     spec = build_map_v1(direction, pf)            # tracks, flat owns, overlap_files, typed chapters, manual
     write_json(f"docs/maps/{spec['id']}/map.json", spec)
     ex_passes = run(f"bp3 pass render map --stage exit --map {spec['id']}")

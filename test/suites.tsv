@@ -51,3 +51,4 @@ sqlite-engine-e2e	fixture	./test/sqlite-engine-e2e.sh	60	0	-	src/*,bin/bp3,scrip
 red-ink	fixture	./test/red-ink.sh	60	0	-	src/red_ink/*,src/db/*,src/quest/*,src/map/*,bin/bp3,test/red-ink.sh
 pass	fixture	./test/pass.sh	60	0	-	src/quest/pass.ml,src/quest/pass_io.ml,src/quest/backpack.ml,src/quest/layout.ml,src/quest/main.ml,bin/bp3,test/pass.sh
 pi-ext	fixture	./test/pi-ext.sh	60	0	-	extensions/bp3/*,test/pi-ext.sh
+pi-e2e	fixture	./test/pi-e2e.sh	60	0	-	extensions/bp3/*,src/skills/*,skills/*,test/pi-e2e.sh
