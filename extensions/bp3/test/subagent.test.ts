@@ -101,3 +101,111 @@ describe("tiers.ts pure subagent helpers", () => {
     });
   });
 });
+
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import bp3SubagentExtension, {
+  SubagentRegistry,
+  type SpawnHandle,
+  type SubagentResult,
+  type SubagentSpawner,
+} from "../subagent.ts";
+
+describe("subagent.ts SubagentRegistry & Pi extension", () => {
+  it("enforces bounded concurrency on sync run and preserves order", async () => {
+    let active = 0;
+    let peak = 0;
+    const spawner: SubagentSpawner = (_args, _cwd, sid) => ({
+      kill: () => {},
+      promise: new Promise<SubagentResult>((resolve) => {
+        active++;
+        if (active > peak) peak = active;
+        setTimeout(() => {
+          active--;
+          resolve({ session_id: sid, exit_code: 0, final_text: "ok-" + sid, tokens_in: 10, tokens_out: 5, wall_s: 0.01 });
+        }, 15);
+      }),
+    });
+    const reg = new SubagentRegistry(spawner, {});
+    const tasks = ["s1", "s2", "s3", "s4", "s5"].map((sid) => ({ prompt: "hi", cwd: "/tmp", session_id: sid }));
+    const res = await reg.run(tasks, 2);
+    assert.equal(res.ok, true);
+    assert.equal(peak, 2);
+    if (res.ok && "results" in res) {
+      assert.deepEqual(res.results.map((r) => r.session_id), ["s1", "s2", "s3", "s4", "s5"]);
+    }
+  });
+
+  it("rejects mismatched brief_digest pre-spawn without spawning any child", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bp3-sub-"));
+    try {
+      const briefPath = path.join(tmp, "brief.md");
+      fs.writeFileSync(briefPath, "verbatim brief", "utf8");
+      let spawned = 0;
+      const spawner: SubagentSpawner = (_args, _cwd, sid) => {
+        spawned++;
+        return {
+          kill: () => {},
+          promise: Promise.resolve({ session_id: sid, exit_code: 0, final_text: "ok", tokens_in: 1, tokens_out: 1, wall_s: 0 }),
+        };
+      };
+      const reg = new SubagentRegistry(spawner, {});
+      const bad = await reg.run([{ prompt: "p", cwd: tmp, brief_path: briefPath, brief_digest: "00000000000000000000000000000000" }]);
+      assert.equal(bad.ok, false);
+      assert.equal(spawned, 0);
+
+      const good = await reg.run([{ prompt: "p", cwd: tmp, brief_path: briefPath, brief_digest: computeBriefDigest("verbatim brief") }]);
+      assert.equal(good.ok, true);
+      assert.equal(spawned, 1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("supports background start/wait, cancel, and session_shutdown kill", async () => {
+    let kills = 0;
+    const resolvers: Array<() => void> = [];
+    const spawner: SubagentSpawner = (_args, _cwd, sid): SpawnHandle => {
+      let done!: (r: SubagentResult) => void;
+      const promise = new Promise<SubagentResult>((resolve) => {
+        done = resolve;
+        resolvers.push(() => resolve({ session_id: sid, exit_code: 0, final_text: "done", tokens_in: 1, tokens_out: 1, wall_s: 0 }));
+      });
+      return {
+        kill: () => {
+          kills++;
+          done({ session_id: sid, exit_code: 130, final_text: "killed", tokens_in: 0, tokens_out: 0, wall_s: 0 });
+        },
+        promise,
+      };
+    };
+    const reg = new SubagentRegistry(spawner, {});
+    const started = reg.start([{ prompt: "bg1", cwd: "/tmp", session_id: "bg-1" }]);
+    assert.equal(started.ok, true);
+    if (!started.ok || !("job_id" in started)) throw new Error("expected job_id");
+    resolvers.shift()?.();
+    const waited = await reg.wait(started.job_id);
+    assert.equal(waited.ok, true);
+
+    const started2 = reg.start([{ prompt: "bg2", cwd: "/tmp", session_id: "bg-2" }]);
+    if (!started2.ok || !("job_id" in started2)) throw new Error("expected job_id");
+    const canceled = reg.cancel(started2.job_id);
+    assert.equal(canceled.ok, true);
+    assert.equal(kills, 1);
+
+    reg.start([{ prompt: "bg3", cwd: "/tmp", session_id: "bg-3" }]);
+    const events: string[] = [];
+    const toolsReg: string[] = [];
+    let shutdownFn: (() => void) | undefined;
+    const fakePi = {
+      on: (name: string, fn: () => void) => { events.push(name); if (name === "session_shutdown") shutdownFn = fn; },
+      registerTool: (def: { name: string }) => { toolsReg.push(def.name); },
+    };
+    bp3SubagentExtension(fakePi as unknown as Parameters<typeof bp3SubagentExtension>[0], reg);
+    assert.deepEqual(events, ["session_shutdown"]);
+    assert.deepEqual(toolsReg, ["bp3_subagent"]);
+    shutdownFn?.();
+    assert.equal(kills, 2);
+  });
+});
