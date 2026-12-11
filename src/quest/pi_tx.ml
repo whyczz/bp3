@@ -170,6 +170,17 @@ let cost tx =
 
 (* ---------- author windows (pi-author-metrics-and-hooks pi-tx.1) ---------- *)
 
+let result_matches_commit ~quest ~node ~commit rtxt =
+  let short = String.sub commit 0 7 in
+  match (try Some (Yojson.Safe.from_string (String.trim rtxt)) with Yojson.Json_error _ -> None) with
+  | Some (`Assoc _ as j) ->
+      let q_ok = match str "quest" j with "" -> true | q -> q = quest in
+      let n_ok = match str "node" j with "" -> true | n -> n = node in
+      let c_str = str "commit" j in
+      let c_ok = c_str <> "" && (c_str = commit || String.starts_with ~prefix:short c_str) in
+      q_ok && n_ok && c_ok
+  | _ -> Tx.contains rtxt commit || Tx.contains rtxt short
+
 let casts_handoff tx ~quest ~node ~commit ~from ~upto =
   let in_window t = t >= from && t < upto +. 1. in
   String.length commit >= 7
@@ -178,8 +189,7 @@ let casts_handoff tx ~quest ~node ~commit ~from ~upto =
          && Tx.casts_node cmd ~quest ~node
          && (Tx.contains cmd (String.sub commit 0 7)
              || List.exists (fun (rcid, rtxt, is_err) ->
-                    rcid = cid && not is_err
-                    && (Tx.contains rtxt commit || Tx.contains rtxt "\"state\":\"handed_off\""))
+                    rcid = cid && not is_err && result_matches_commit ~quest ~node ~commit rtxt)
                   tx.tool_result_texts))
        tx.bash_calls
 

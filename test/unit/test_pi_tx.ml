@@ -174,6 +174,8 @@ let case_pi_casts_handoff_and_assign_non_overlapping _ =
     (Pi_tx.casts_handoff tx ~quest:"demo" ~node:"n1" ~commit:sha ~from:t0 ~upto:t1);
   assert_bool "does not match wrong node"
     (not (Pi_tx.casts_handoff tx ~quest:"demo" ~node:"n2" ~commit:sha ~from:t0 ~upto:t1));
+  assert_bool "rejects handed_off result reporting a different commit"
+    (not (Pi_tx.casts_handoff tx ~quest:"demo" ~node:"n1" ~commit:"deadbeef00000000" ~from:t0 ~upto:t1));
   let ws = Pi_tx.assign tx [ ("w1", t0, t1); ("w2", t0, t2) ] in
   assert_equal 2 (List.length ws);
   let w1 = List.nth ws 0 and w2 = List.nth ws 1 in
@@ -228,6 +230,9 @@ let case_pi_parse_interactions_ask_question _ =
     ask_call ~id:"a4" ~ts:"2026-11-21T12:00:08.000Z" ~call_id:"q4" ~prompt:"Freeform?";
     tool_result_text ~id:"r4" ~ts:"2026-11-21T12:00:09.000Z" ~call_id:"q4" ~name:"ask_question"
       "{\"answered\":true,\"selection\":\"custom\",\"freeform\":\"lgtm ship it\"}";
+    ask_call ~id:"a5" ~ts:"2026-11-21T12:00:10.000Z" ~call_id:"q5" ~prompt:"Errored?";
+    tool_result_text ~id:"r5" ~ts:"2026-11-21T12:00:11.000Z" ~call_id:"q5" ~name:"ask_question" ~is_err:true
+      "{\"answered\":true,\"selection\":\"ignored\"}";
   ] in
   let turns = Pi_tx.parse_interactions (Gen.text lines) in
   assert_equal ~printer:string_of_int 3 (List.length turns);
