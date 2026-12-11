@@ -1,0 +1,264 @@
+// First-party Backpack 3 (bp3) Pi extension shell.
+// Thin I/O adapter over pure fsm.ts / statusline.ts + ask.ts + hooks.ts.
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  checkToolCallGuard,
+  formatFsmHeader,
+  isBlueprintPath,
+  parseDeskList,
+  parseFsmVerdicts,
+  resolveDeskForCwd,
+  type FsmSnapshot,
+} from "./fsm.ts";
+import { formatBp3Report, renderStatusline } from "./statusline.ts";
+import { emitHookEvent } from "./hooks.ts";
+import { runAskQuestion, type AskQuestionParams } from "./ask.ts";
+
+export function canonicalizePath(rawPath: string, cwd: string): string {
+  const abs = path.resolve(cwd, rawPath);
+  const missingTail: string[] = [];
+  let cursor = abs;
+  while (true) {
+    try {
+      const real = fs.realpathSync(cursor);
+      return missingTail.length === 0 ? real : path.join(real, ...missingTail.reverse());
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+        return abs;
+      }
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return abs;
+      missingTail.push(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+export function computeNextBlueprintContent(
+  toolName: string,
+  input: Record<string, unknown>,
+  prevContent: string,
+): string | undefined {
+  if (toolName === "write") {
+    return typeof input.content === "string" ? input.content : undefined;
+  }
+  if (toolName === "edit") {
+    if (Array.isArray(input.edits)) {
+      let next = prevContent;
+      for (const item of input.edits) {
+        if (
+          item !== null &&
+          typeof item === "object" &&
+          typeof (item as Record<string, unknown>).oldText === "string" &&
+          typeof (item as Record<string, unknown>).newText === "string"
+        ) {
+          const oldText = (item as Record<string, unknown>).oldText as string;
+          const newText = (item as Record<string, unknown>).newText as string;
+          if (next.includes(oldText)) {
+            next = next.replace(oldText, () => newText);
+          }
+        }
+      }
+      return next;
+    }
+    if (typeof input.oldText === "string" && typeof input.newText === "string") {
+      return prevContent.includes(input.oldText)
+        ? prevContent.replace(input.oldText, () => input.newText as string)
+        : prevContent;
+    }
+  }
+  return undefined;
+}
+
+function runBp3Json(args: string[], cwd: string): unknown {
+  let out: string;
+  try {
+    out = execFileSync("bp3", args, {
+      cwd,
+      encoding: "utf8",
+      timeout: 3000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch (err) {
+    if (err instanceof Error) return null;
+    throw err;
+  }
+  try {
+    return JSON.parse(out);
+  } catch (err) {
+    if (err instanceof SyntaxError) return null;
+    throw err;
+  }
+}
+
+function findRepoRoot(cwd: string): string | null {
+  let root: string;
+  try {
+    root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch (err) {
+    if (err instanceof Error) return null;
+    throw err;
+  }
+  if (!root) return null;
+  return fs.existsSync(path.join(root, "backpack.json")) ? canonicalizePath(root, cwd) : null;
+}
+
+function refreshFsmFromCli(cwd: string): { repoRoot: string | null; snap: FsmSnapshot } {
+  const repoRoot = findRepoRoot(cwd);
+  if (!repoRoot) return { repoRoot: null, snap: {} };
+  const canonicalCwd = canonicalizePath(cwd, cwd);
+  const desks = parseDeskList(runBp3Json(["harness", "desk", "list", "--format", "json"], cwd));
+  const matchedDesk = resolveDeskForCwd(canonicalCwd, desks);
+  const questJson =
+    matchedDesk && !matchedDesk.isDraft
+      ? runBp3Json(["q", "r", matchedDesk.quest, "--format", "json"], cwd)
+      : null;
+  const mapJson = runBp3Json(["map", "r", "--format", "json"], cwd);
+  const redInkJson = runBp3Json(["red-ink", "status", "--format", "json"], cwd);
+  return {
+    repoRoot,
+    snap: parseFsmVerdicts(matchedDesk, questJson, mapJson, redInkJson),
+  };
+}
+
+const AskQuestionSchema = {
+  type: "object",
+  properties: {
+    prompt: { type: "string", description: "Question to ask the owner" },
+    options: {
+      type: "array",
+      description: "Optional choices to pick from",
+      items: {
+        type: "object",
+        properties: {
+          label: { type: "string", description: "Short option label" },
+          description: { type: "string", description: "Optional explanation shown beside the label" },
+        },
+        required: ["label"],
+      },
+    },
+    allow_freeform: { type: "boolean", description: "Allow typing a custom answer (default true)" },
+  },
+  required: ["prompt"],
+} as const;
+
+export default function bp3Extension(pi: ExtensionAPI): void {
+  let state: { repoRoot: string | null; snap: FsmSnapshot } = { repoRoot: null, snap: {} };
+  const pendingInputs = new Map<string, Record<string, unknown>>();
+
+  const syncUi = (ctx: { hasUI: boolean; ui: { setStatus(k: string, v: string | undefined): void } }) => {
+    if (ctx.hasUI) {
+      ctx.ui.setStatus("bp3", renderStatusline(state.snap));
+    }
+  };
+
+  pi.on("session_start", (_event, ctx) => {
+    state = refreshFsmFromCli(ctx.cwd);
+    syncUi(ctx);
+  });
+
+  pi.on("before_agent_start", (event) => {
+    const hdr = formatFsmHeader(state.snap);
+    if (!hdr) return;
+    const sections = event.systemPromptOptions?.sections;
+    if (Array.isArray(sections)) {
+      const idx = sections.findIndex((s: { id?: string }) => s.id === "bp3-fsm");
+      const entry = { id: "bp3-fsm", content: hdr };
+      if (idx >= 0) sections[idx] = entry;
+      else sections.push(entry);
+    }
+  });
+
+  pi.on("tool_call", (event, ctx) => {
+    const input = (event.input ?? {}) as Record<string, unknown>;
+    if (event.toolCallId) {
+      pendingInputs.set(event.toolCallId, input);
+    }
+    if (event.toolName !== "edit" && event.toolName !== "write") return;
+    const rawPath = typeof input.path === "string" ? input.path : undefined;
+    if (!rawPath || !state.repoRoot) return;
+
+    const canonicalTarget = canonicalizePath(rawPath, ctx.cwd);
+    let prevContent: string | undefined;
+    let nextContent: string | undefined;
+    if (isBlueprintPath(canonicalTarget) && fs.existsSync(canonicalTarget)) {
+      try {
+        prevContent = fs.readFileSync(canonicalTarget, "utf8");
+      } catch (err) {
+        if (!(err instanceof Error)) throw err;
+        prevContent = undefined;
+      }
+      if (prevContent !== undefined) {
+        nextContent = computeNextBlueprintContent(event.toolName, input, prevContent);
+      }
+    }
+
+    const block = checkToolCallGuard(state.snap, {
+      toolName: event.toolName,
+      canonicalTarget,
+      canonicalRepoRoot: state.repoRoot,
+      prevContent,
+      nextContent,
+    });
+    if (block) return block;
+  });
+
+  pi.on("tool_execution_end", async (event, ctx) => {
+    const input = (event.toolCallId ? pendingInputs.get(event.toolCallId) : undefined) ?? {};
+    if (event.toolCallId) pendingInputs.delete(event.toolCallId);
+
+    if (event.toolName === "bash" || event.toolName === "edit" || event.toolName === "write") {
+      await emitHookEvent({
+        harness: "pi",
+        event: "tool_execution_end",
+        session_id: ctx.sessionManager.getSessionId?.() ?? "",
+        cwd: ctx.cwd,
+        tool_name: event.toolName,
+        tool_input: input,
+        tool_error: Boolean(event.isError),
+      });
+    }
+
+    if (event.toolName === "bash") {
+      const cmd = typeof input.command === "string" ? input.command : "";
+      if (cmd.includes("bp3")) {
+        state = refreshFsmFromCli(ctx.cwd);
+        syncUi(ctx);
+      }
+    }
+  });
+
+  pi.registerCommand("bp3", {
+    description: "Refresh and display live Backpack 3 (bp3) quest, map, and red-ink status",
+    handler: async (_args, ctx) => {
+      state = refreshFsmFromCli(ctx.cwd);
+      syncUi(ctx);
+      const report = formatBp3Report(state.snap);
+      if (ctx.hasUI) {
+        ctx.ui.notify(report, "info");
+      }
+    },
+  });
+
+  pi.registerTool({
+    name: "ask_question",
+    label: "Ask Question",
+    description: "Ask the owner a structured question with selectable options or freeform input in Pi TUI.",
+    parameters: AskQuestionSchema as unknown as Parameters<ExtensionAPI["registerTool"]>[0]["parameters"],
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const res = await runAskQuestion(params as AskQuestionParams, ctx.ui, ctx.hasUI);
+      return {
+        content: [{ type: "text", text: JSON.stringify(res) }],
+        details: res,
+      };
+    },
+  });
+}

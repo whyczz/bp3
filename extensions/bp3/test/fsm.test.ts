@@ -257,3 +257,119 @@ describe("statusline.ts & hooks.ts", () => {
     );
   });
 });
+
+import * as os from "node:os";
+import { runAskQuestion, type AskUi } from "../ask.ts";
+import bp3Extension, { canonicalizePath, computeNextBlueprintContent } from "../index.ts";
+
+describe("ask.ts runAskQuestion", () => {
+  const noopUi: AskUi = {
+    select: async () => undefined,
+    input: async () => undefined,
+  };
+
+  it("returns headless immediately when hasUI is false without invoking UI", async () => {
+    let called = false;
+    const ui: AskUi = {
+      select: async () => { called = true; return "A"; },
+      input: async () => { called = true; return "x"; },
+    };
+    const res = await runAskQuestion({ prompt: "Pick one", options: [{ label: "A" }] }, ui, false);
+    assert.deepEqual(res, { answered: false, reason: "headless" });
+    assert.equal(called, false);
+  });
+
+  it("maps displayed option with description back to its clean label", async () => {
+    const ui: AskUi = {
+      select: async (_title, choices) => choices[1],
+      input: async () => undefined,
+    };
+    const res = await runAskQuestion(
+      {
+        prompt: "Lane?",
+        options: [
+          { label: "micro", description: "tiny" },
+          { label: "standard", description: "normal" },
+        ],
+      },
+      ui,
+      true,
+    );
+    assert.deepEqual(res, { answered: true, selection: "standard" });
+  });
+
+  it("supports freeform Other selection and canceled picker cleanly", async () => {
+    const freeUi: AskUi = {
+      select: async (_t, choices) => choices[choices.length - 1],
+      input: async () => "  custom answer  ",
+    };
+    assert.deepEqual(
+      await runAskQuestion({ prompt: "Next?", options: [{ label: "A" }] }, freeUi, true),
+      { answered: true, selection: "custom answer", freeform: "custom answer" },
+    );
+    assert.deepEqual(
+      await runAskQuestion({ prompt: "Next?", options: [{ label: "A" }] }, noopUi, true),
+      { answered: false, reason: "canceled" },
+    );
+  });
+});
+
+describe("index.ts path canonicalization & blueprint edit projection", () => {
+  it("resolves .. traversal and symlink escapes against real filesystem paths", () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bp3-ext-")));
+    try {
+      const deskDir = path.join(tmp, "desk");
+      const outsideDir = path.join(tmp, "outside");
+      fs.mkdirSync(deskDir, { recursive: true });
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.symlinkSync(outsideDir, path.join(deskDir, "escape"));
+
+      const viaTraversal = canonicalizePath("../outside/file.ts", deskDir);
+      assert.equal(viaTraversal, path.join(outsideDir, "file.ts"));
+
+      const viaSymlink = canonicalizePath("escape/new.ts", deskDir);
+      assert.equal(viaSymlink, path.join(outsideDir, "new.ts"));
+
+      const snap: FsmSnapshot = {
+        quest: { slug: "q1", desk: deskDir, readyNodes: [], activeNodes: [] },
+      };
+      assert.equal(
+        checkToolCallGuard(snap, {
+          toolName: "write",
+          canonicalTarget: viaSymlink,
+          canonicalRepoRoot: outsideDir,
+        })?.block,
+        true,
+      );
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("computes next blueprint content for both write and edit tools", () => {
+    const prev = '{"status":"proposed","tldr":"old"}';
+    assert.equal(
+      computeNextBlueprintContent("edit", { edits: [{ oldText: '"proposed"', newText: '"active"' }] }, prev),
+      '{"status":"active","tldr":"old"}',
+    );
+    assert.equal(
+      computeNextBlueprintContent("write", { content: '{"tldr":"no-status"}' }, prev),
+      '{"tldr":"no-status"}',
+    );
+  });
+
+  it("registers ask_question tool, /bp3 command, and 4 lifecycle hooks cleanly", () => {
+    const events: string[] = [];
+    const commands: string[] = [];
+    const tools: string[] = [];
+    const fakePi = {
+      on: (name: string) => { events.push(name); },
+      registerCommand: (name: string) => { commands.push(name); },
+      registerTool: (def: { name: string }) => { tools.push(def.name); },
+    };
+    bp3Extension(fakePi as unknown as Parameters<typeof bp3Extension>[0]);
+    assert.deepEqual(events, ["session_start", "before_agent_start", "tool_call", "tool_execution_end"]);
+    assert.deepEqual(commands, ["bp3"]);
+    assert.deepEqual(tools, ["ask_question"]);
+  });
+});
