@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Pi extension TypeScript unit tests (Node native --test runner, zero npm deps).
+# When BP3_PI_EXT_VERIFY_DIR is set, also imports every entrypoint declared in
+# that installed directory's package.json and asserts a default function export.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -12,3 +14,23 @@ if [ ${#tests[@]} -eq 0 ]; then
 fi
 
 node --test "${tests[@]}"
+
+if [ -n "${BP3_PI_EXT_VERIFY_DIR:-}" ]; then
+  node --input-type=module -e '
+    import fs from "node:fs";
+    import path from "node:path";
+    import { pathToFileURL } from "node:url";
+    const dir = process.env.BP3_PI_EXT_VERIFY_DIR;
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    const entries = pkg.pi?.extensions ?? [];
+    if (!Array.isArray(entries) || entries.length === 0) {
+      throw new Error("no pi.extensions declared in " + dir);
+    }
+    for (const rel of entries) {
+      const mod = await import(pathToFileURL(path.resolve(dir, rel)).href);
+      if (typeof mod.default !== "function") {
+        throw new Error("missing default export function in " + rel);
+      }
+    }
+  '
+fi

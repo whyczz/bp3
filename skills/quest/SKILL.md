@@ -22,7 +22,7 @@ def quest(intent):
     assert known(intent)                      # fuzzy goal -> ask()
     play_back_iiuc(intent)                    # when two reads exist
     pf_passes = run("bp3 pass render quest --stage entry --intent ...")
-    pf = parallel([invoke_subagent(p.model, p.prompt_stub) for p in pf_passes.passes if not p.skipped])
+    pf = parallel([invoke_subagent(p.model, p.prompt_stub) for p in pf_passes.passes if not p.skipped])  # Pi: bp3_subagent(action="run", ...)
     draft = write_quest_book_10_red_ink_dims(intent, pf)  # preflight_research, demo, layout, names, concepts, node tldrs
     ex_passes = run("bp3 pass render quest --stage exit --quest <quest>")
     findings = parallel([invoke_subagent(p.model, p.prompt_stub) for p in ex_passes.passes if not p.skipped])

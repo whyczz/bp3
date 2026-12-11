@@ -117,6 +117,7 @@ type resolved_paths = {
   src_dir : string;
   check_skills_bin : string;
   completions_dir : string;
+  pi_ext_dir : string;
 }
 
 let resolve_paths () =
@@ -141,7 +142,13 @@ let resolve_paths () =
     let repo_comp = Filename.concat base_root "completions" in
     if is_dir repo_comp then repo_comp
     else Filename.concat share_dir "completions" in
-  { self_root; share_dir; src_dir; check_skills_bin; completions_dir }
+  let pi_ext_dir = match getenv_nonempty "BP3_PI_EXT_DIR" with
+    | Some d -> d
+    | None ->
+        let repo_ext = Filename.concat base_root "extensions/bp3" in
+        if is_dir repo_ext then repo_ext
+        else Filename.concat share_dir "extensions/bp3" in
+  { self_root; share_dir; src_dir; check_skills_bin; completions_dir; pi_ext_dir }
 
 let resolve_target_root paths =
   match getenv_nonempty "BP3_TARGET" with
@@ -298,6 +305,17 @@ let run_install argv =
                 let td = Option.get (Skills.global_harness_target h) in
                 prune_stale_in ~base:ghome ~target_dir:td ~keep_skills:Skills.core_skills)
               harnesses;
+            (* 1b. Install first-party Pi extension when pi harness is selected. *)
+            if List.mem "pi" harnesses
+               && file_exists (Filename.concat paths.pi_ext_dir "package.json") then begin
+              let dest_root = Filename.concat ghome Skills.pi_extension_target in
+              List.iter (fun fname ->
+                  let src = Filename.concat paths.pi_ext_dir fname in
+                  if file_exists src then
+                    write_file (Filename.concat dest_root fname) (read_file src))
+                Skills.pi_extension_files;
+              Printf.printf "installed pi extension -> %s\n%!" dest_root
+            end;
             (* 2. Write non-clobbering global hooks atomically. *)
             List.iter (function
                 | None -> ()

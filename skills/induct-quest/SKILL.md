@@ -171,7 +171,9 @@ it never words the grader's brief either.
   read-only static adversarial review (`red-chair.*` rule IDs); no
   author rationale enters any brief.
 - **Parallel specialist fan-out (subagent available)** (Claude Code's
-  Agent tool, Antigravity's `invoke_subagent`): spawn ALL roles returned
+  Agent tool, Antigravity's `invoke_subagent`, Pi's `bp3_subagent` with
+  `action: "start"`/`"wait"`, `brief_path`, `brief_digest`, `tier`, `thinking`,
+  `tools: "read,bash"`): spawn ALL roles returned
   in `grade_prep.roles[]` (configured in `repo_config.execution.graders.<lane>`)
   in ONE single parallel tool-call batch in the background,
   sharing the same detached read-only grade desk (safe because only
