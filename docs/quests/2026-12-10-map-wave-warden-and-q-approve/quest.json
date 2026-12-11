@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-10-map-wave-warden-and-q-approve",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-10",
   "title": "Map-Wave Warden multi_active_quest Exemption and Short bp3 q approve Alias (Tickets #44, #45)",
   "tldr": "Exempt disjoint active-map wave quests from Warden multi_active_quest via Quest_map and add short bp3 q <quest> approve <node> alias with Tx tagging, completions, and skill docs.",
@@ -27,29 +27,16 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Cold Exit Pass (red-chair, simplifier) audited src/warden/{dune,warden.ml,warden_io.ml}, src/map/{dune,quest_map.ml,map_store.ml,quest_map_io.ml}, src/quest/{names.ml,store.ml,store_db.ml,main.ml,cli.ml,tx.ml,hooks.ml}, completions/{_bp3,bp3.bash}, skills/{induct-quest,induct-quest-yolo,using-bp3}/SKILL.md, and test/{unit/test_warden.ml,unit/test_map.ml,warden.sh,completion.sh,skills.sh}. Key settlements: (1) add one-way bp3_map dep to src/warden/dune (strictly acyclic); (2) factor shared pure Quest_map.quests_owns_overlap and Quest_map.valid_parallel_wave_group (passing facts so blocked Wave-1 siblings honor lf_external_states like wave_plan, and partitioning active quests into ev_landed_in_map + in_flight for Wave 2); (3) extract Quest_map_io.load_map_from_ref_r (verifying spec.id = dir_slug without raising) and guard Warden_io.load_parallel_waves explicitly against Gitx.Verdict; (4) expose one pure ev_parallel_waves : string list list field on Warden.evidence, preserving observed = \"%d active quests\" when units = n; (5) pick ONE explicit short alias bp3 q <quest> approve <node> --reason <why> matching dep (help handled before resolve_git_root, cutting --ready-human and unnecessary help_q edit), add \"approve\" to Names.all_verbs and Warden.non_quest_tokens, update Tx.extract_edge_tag and completions, and isolate skill/doc updates in a dedicated micro node.",
         "files_read": [
-          "src/warden/dune",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/map/dune",
-          "src/map/quest_map.ml",
-          "src/map/map_store.ml",
-          "src/map/quest_map_io.ml",
-          "src/quest/names.ml",
-          "src/quest/store.ml",
-          "src/quest/store_db.ml",
-          "src/quest/main.ml",
-          "src/quest/cli.ml",
-          "src/quest/tx.ml",
-          "completions/_bp3",
-          "completions/bp3.bash",
+          "src/warden/dune", "src/warden/warden.ml",
+          "src/warden/warden_io.ml", "src/map/dune", "src/map/quest_map.ml",
+          "src/map/map_store.ml", "src/map/quest_map_io.ml",
+          "src/quest/names.ml", "src/quest/store.ml",
+          "src/quest/store_db.ml", "src/quest/main.ml", "src/quest/cli.ml",
+          "src/quest/tx.ml", "completions/_bp3", "completions/bp3.bash",
           "skills/induct-quest/SKILL.md",
-          "skills/induct-quest-yolo/SKILL.md",
-          "test/unit/test_warden.ml",
-          "test/warden.sh",
-          "test/completion.sh",
-          "test/skills.sh",
-          "context.json",
-          "backpack.json"
+          "skills/induct-quest-yolo/SKILL.md", "test/unit/test_warden.ml",
+          "test/warden.sh", "test/completion.sh", "test/skills.sh",
+          "context.json", "backpack.json"
         ],
         "sota_refs": [
           {
@@ -171,14 +158,11 @@
           "format": "ascii",
           "lines": [
             "bp3.sqlite (active quests) ──> len <= 1 ? ──> ev_parallel_waves = []",
-            "        │ len > 1",
-            "        v",
+            "        │ len > 1", "        v",
             "Map_store.list_active_maps ──> Quest_map_io.load_map_from_ref_r ──> Quest_map.evaluate",
-            "        │",
-            "        v",
+            "        │", "        v",
             "Quest_map.valid_parallel_wave_group (Map_active + Landed_in_map/wave1 + non-empty disjoint owns)",
-            "        │",
-            "        v",
+            "        │", "        v",
             "Warden.plug_multi_active_quest (count_active_units > 1 ? Major : [])",
             "",
             "bp3 q <quest> approve <node> --reason <why> ──> Main.do_update ... \"approve\" (same BP3_DECIDER & dep checks)",
@@ -386,14 +370,10 @@
           ],
           "done_when": "All unit tests and test/warden.sh pass with zero regressions and make check-full is green.",
           "trace": [
-            "src/warden/dune",
-            "src/map/quest_map.ml",
-            "src/map/quest_map_io.ml",
-            "src/warden/warden.ml",
-            "src/warden/warden_io.ml",
-            "test/unit/test_map.ml",
-            "test/unit/test_warden.ml",
-            "test/warden.sh"
+            "src/warden/dune", "src/map/quest_map.ml",
+            "src/map/quest_map_io.ml", "src/warden/warden.ml",
+            "src/warden/warden_io.ml", "test/unit/test_map.ml",
+            "test/unit/test_warden.ml", "test/warden.sh"
           ]
         }
       },
@@ -449,16 +429,10 @@
           ],
           "done_when": "All unit tests, test/g.sh, test/completion.sh, and make check-full pass with zero regressions.",
           "trace": [
-            "src/quest/names.ml",
-            "src/quest/main.ml",
-            "src/quest/tx.ml",
-            "src/warden/warden.ml",
-            "completions/_bp3",
-            "completions/bp3.bash",
-            "test/unit/test_names.ml",
-            "test/unit/test_warden.ml",
-            "test/g.sh",
-            "test/completion.sh"
+            "src/quest/names.ml", "src/quest/main.ml", "src/quest/tx.ml",
+            "src/warden/warden.ml", "completions/_bp3",
+            "completions/bp3.bash", "test/unit/test_names.ml",
+            "test/unit/test_warden.ml", "test/g.sh", "test/completion.sh"
           ]
         }
       },
@@ -469,9 +443,7 @@
         "tldr": "Surface bp3 q <quest> approve <node> in induct/using-bp3 skills and AGENTS docs",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-cli-1-short-approve-alias"
-        ],
+        "depends_on": [ "node-cli-1-short-approve-alias" ],
         "intent": "Ensure future /induct sessions actually hand the owner the shorter BP3_DECIDER=human bp3 q <quest> approve <node> --reason \"...\" command on human-gate and human-actor pauses (Ticket #44), while keeping canonical e approve --reason documented and test/skills.sh green.",
         "output": "skills/induct-quest/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/using-bp3/SKILL.md, AGENTS.md, and CLAUDE.md (kept byte-identical) document bp3 q <quest> approve <node> --reason \"...\" alongside canonical e approve --reason; test/skills.sh pins the rendered skills check (skills and docs only; no code changes).",
         "chapters": {
@@ -479,9 +451,7 @@
             "inputs": [
               "skills/induct-quest/SKILL.md",
               "skills/induct-quest-yolo/SKILL.md",
-              "skills/using-bp3/SKILL.md",
-              "AGENTS.md",
-              "CLAUDE.md"
+              "skills/using-bp3/SKILL.md", "AGENTS.md", "CLAUDE.md"
             ],
             "outputs": [
               "Owner-facing human-gate / human-actor prompts in induct-quest/SKILL.md use BP3_DECIDER=human bp3 q <quest> approve <node> --reason \"...\"",
@@ -504,11 +474,8 @@
           "done_when": "test/skills.sh and make check-full pass with only skill, doc, and test/skills.sh changes in the commit.",
           "trace": [
             "skills/induct-quest/SKILL.md",
-            "skills/induct-quest-yolo/SKILL.md",
-            "skills/using-bp3/SKILL.md",
-            "AGENTS.md",
-            "CLAUDE.md",
-            "test/skills.sh"
+            "skills/induct-quest-yolo/SKILL.md", "skills/using-bp3/SKILL.md",
+            "AGENTS.md", "CLAUDE.md", "test/skills.sh"
           ]
         }
       }
