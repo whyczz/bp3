@@ -61,7 +61,7 @@ non_test_files=0
 while IFS= read -r p; do
   [ -n "$p" ] || continue
   case "$p" in
-    test/*|*_test.ml|test_*.ml|*/test_*.ml|*_test.sh) test_files+=("$p") ;;
+    test/*|*_test.ml|test_*.ml|*/test_*.ml|*_test.sh|extensions/bp3/test/*.test.ts|*.test.ts) test_files+=("$p") ;;
     *) non_test_files=$((non_test_files + 1)) ;;
   esac
 done < <(git -C "$root" diff --name-only --diff-filter=AM "$parent" "$full")
@@ -71,7 +71,7 @@ if [ "$is_test_subject" -eq 1 ] && [ "$non_test_files" -eq 0 ]; then
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     case "$p" in
-      test/*|*_test.ml|test_*.ml|*/test_*.ml|*_test.sh) ;;
+      test/*|*_test.ml|test_*.ml|*/test_*.ml|*_test.sh|extensions/bp3/test/*.test.ts|*.test.ts) ;;
       *) non_test_files=$((non_test_files + 1)) ;;
     esac
   done < <(git -C "$root" diff --name-only "$parent" "$full")

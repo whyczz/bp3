@@ -7,11 +7,15 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   checkToolCallGuard,
   formatFsmHeader,
+  formatRetryNudge,
   isBlueprintPath,
+  isNodeFinOutput,
   parseDeskList,
   parseFsmVerdicts,
   resolveDeskForCwd,
+  updateRetryTracker,
   type FsmSnapshot,
+  type RetryTracker,
 } from "./fsm.ts";
 import { formatBp3Report, renderStatusline } from "./statusline.ts";
 import { emitHookEvent } from "./hooks.ts";
@@ -54,11 +58,14 @@ export function canonicalizePath(rawPath: string, cwd: string): string {
 export function applyFsmSection(
   snap: FsmSnapshot,
   sections: Record<string, string> | undefined,
+  retryTracker: RetryTracker | null = null,
 ): void {
   if (!sections || typeof sections !== "object" || Array.isArray(sections)) return;
   const hdr = formatFsmHeader(snap);
-  if (hdr) {
-    sections["bp3-fsm"] = hdr;
+  const nudge = formatRetryNudge(retryTracker);
+  const combined = [hdr, nudge].filter((x): x is string => Boolean(x)).join("\n");
+  if (combined) {
+    sections["bp3-fsm"] = combined;
   } else {
     delete sections["bp3-fsm"];
   }
@@ -179,6 +186,7 @@ const AskQuestionSchema = {
 
 export default function bp3Extension(pi: ExtensionAPI): void {
   let state: { repoRoot: string | null; snap: FsmSnapshot } = { repoRoot: null, snap: {} };
+  let retryTracker: RetryTracker | null = null;
   const pendingInputs = new Map<string, Record<string, unknown>>();
 
   const syncUi = (ctx: { hasUI: boolean; ui: { setStatus(k: string, v: string | undefined): void } }) => {
@@ -196,6 +204,7 @@ export default function bp3Extension(pi: ExtensionAPI): void {
     applyFsmSection(
       state.snap,
       event.systemPromptOptions?.sections as Record<string, string> | undefined,
+      retryTracker,
     );
   });
 
@@ -255,9 +264,19 @@ export default function bp3Extension(pi: ExtensionAPI): void {
 
     if (event.toolName === "bash") {
       const cmd = typeof input.command === "string" ? input.command : "";
+      retryTracker = updateRetryTracker(retryTracker, cmd, Boolean(event.isError));
       if (cmd.includes("bp3")) {
         state = refreshFsmFromCli(ctx.cwd);
         syncUi(ctx);
+        const resultText = typeof (event as { resultText?: unknown }).resultText === "string"
+          ? ((event as { resultText: string }).resultText)
+          : JSON.stringify((event as { result?: unknown }).result ?? "");
+        const compactFn = (ctx as { compact?: (opts: { customInstructions: string }) => void }).compact;
+        if (!event.isError && isNodeFinOutput(resultText) && typeof compactFn === "function") {
+          compactFn({
+            customInstructions: "Preserve active quest/map state and scratchpad; drop finished node diffs.",
+          });
+        }
       }
     }
   });

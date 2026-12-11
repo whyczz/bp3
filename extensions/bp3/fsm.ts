@@ -211,6 +211,41 @@ export function formatFsmHeader(snap: FsmSnapshot): string | null {
   return lines.join("\n");
 }
 
+export interface RetryTracker {
+  readonly cmdHead: string;
+  readonly count: number;
+}
+
+export function cmdHeadOf(command: string): string {
+  const trimmed = command.trim();
+  if (!trimmed) return "";
+  const parts = trimmed.split(/\s+/);
+  return parts.slice(0, 2).join(" ");
+}
+
+export function updateRetryTracker(
+  prev: RetryTracker | null,
+  command: string,
+  isError: boolean,
+): RetryTracker | null {
+  if (!isError) return null;
+  const head = cmdHeadOf(command);
+  if (!head) return null;
+  if (prev && prev.cmdHead === head) {
+    return { cmdHead: head, count: prev.count + 1 };
+  }
+  return { cmdHead: head, count: 1 };
+}
+
+export function formatRetryNudge(tracker: RetryTracker | null, threshold = 3): string | null {
+  if (!tracker || tracker.count < threshold) return null;
+  return `[bp3 mini-warden] retry_loop: "${tracker.cmdHead}" failed ${tracker.count}x in a row — stop retrying blindly and inspect the root cause.`;
+}
+
+export function isNodeFinOutput(resultText: string): boolean {
+  return resultText.includes('"fin":"node_fin"') || resultText.includes('"fin": "node_fin"');
+}
+
 export function isBlueprintPath(canonicalTarget: string): boolean {
   return /(?:^|\/)docs\/(?:quests|maps)\/[^/]+\/(?:quest|map)\.json$/.test(canonicalTarget);
 }

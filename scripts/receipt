@@ -92,7 +92,7 @@ rf_line="$(cd "$root" && ./scripts/red-first "$full" 2>&1)" || rf_rc=$?
 rf_line="$(printf '%s\n' "$rf_line" | tail -n 1)"
 
 if git -C "$root" rev-parse --verify "${full}^" >/dev/null 2>&1; then
-  numstat="$(git -C "$root" diff --numstat "${full}^" "$full" -- test/ || true)"
+  numstat="$(git -C "$root" diff --numstat "${full}^" "$full" -- test/ extensions/bp3/test/ || true)"
   stats="$(printf '%s\n' "$numstat" | awk '
     NF >= 3 {
       files++

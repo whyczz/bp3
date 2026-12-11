@@ -132,11 +132,35 @@ let contains_word_ci ~haystack ~word =
       else scan (i + 1) in
     scan 0
 
+let strip_code_and_slash_cmds s =
+  let n = String.length s in
+  let buf = Buffer.create n in
+  let rec go i in_code =
+    if i >= n then ()
+    else if s.[i] = '`' then (
+      Buffer.add_char buf ' ';
+      go (i + 1) (not in_code))
+    else if in_code then
+      go (i + 1) true
+    else if s.[i] = '/' && (i = 0 || not (is_word_char s.[i - 1]))
+            && i + 1 < n && is_word_char s.[i + 1] then (
+      let rec skip_tok j =
+        if j < n && (is_word_char s.[j] || s.[j] = '-' || s.[j] = '/') then skip_tok (j + 1)
+        else j in
+      Buffer.add_char buf ' ';
+      go (skip_tok (i + 1)) false)
+    else (
+      Buffer.add_char buf s.[i];
+      go (i + 1) false)
+  in
+  go 0 false;
+  Buffer.contents buf
+
 let check_avoided_aliases ~chapter (ctx : repo_ctx) texts =
   match ctx.rc_context with
   | None -> []
   | Some gctx ->
-      let blob = String.concat "\n" texts in
+      let blob = strip_code_and_slash_cmds (String.concat "\n" texts) in
       if String.trim blob = "" then []
       else
         List.concat_map

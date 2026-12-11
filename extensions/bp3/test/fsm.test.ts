@@ -5,6 +5,9 @@ import * as path from "node:path";
 import {
   checkToolCallGuard,
   formatFsmHeader,
+  formatRetryNudge,
+  isNodeFinOutput,
+  updateRetryTracker,
   isFsmIdle,
   parseDeskList,
   parseFsmVerdicts,
@@ -382,5 +385,22 @@ describe("index.ts path canonicalization & blueprint edit projection", () => {
     applyFsmSection({}, sections);
     assert.equal(sections.existing, "keep-me");
     assert.equal(sections["bp3-fsm"], undefined);
+  });
+
+  it("emits Live Mini-Warden retry_loop nudge after 3 consecutive failures and detects node_fin", () => {
+    let t = updateRetryTracker(null, "dune test", true);
+    t = updateRetryTracker(t, "dune test", true);
+    assert.equal(formatRetryNudge(t), null);
+    t = updateRetryTracker(t, "dune test", true);
+    const nudge = formatRetryNudge(t);
+    assert.ok(nudge && nudge.includes("retry_loop") && nudge.includes("dune test"));
+
+    const sections: Record<string, string> = {};
+    applyFsmSection({}, sections, t);
+    assert.ok(sections["bp3-fsm"]?.includes("mini-warden"));
+
+    assert.equal(updateRetryTracker(t, "dune test", false), null);
+    assert.equal(isNodeFinOutput('{"ok":true,"fin":"node_fin"}'), true);
+    assert.equal(isNodeFinOutput('{"ok":true,"state":"handed_off"}'), false);
   });
 });

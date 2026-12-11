@@ -421,9 +421,40 @@ let case_preflight_red_ink_dims_node_tldr_and_vague_names _ =
       [ mk_node ~id:"n1" ~node:"n1" ~tldr:None ~lane:"micro" () ] in
   assert_equal [] (Chapter.check_quest (mk_ctx hist_landed))
 
+let case_avoided_alias_ignores_inline_code_and_slash_commands _ =
+  let ok_shape = Some {
+    Quest_spec.ch_nodes = [];
+    ch_shape = Some {
+      sh_problem = Some "Add `/plug` and /plug wrapper without mentioning retired prose alias.";
+      sh_goal = Some "Ship `plug.ts` cleanly.";
+      sh_demo = [ "$ /plug /induct-yolo q1" ];
+      sh_success_picture = [ "`/plug` settles cleanly." ];
+      sh_preflight_research = Some (Quest_spec.Preflight_waived { pf_reason = "micro"; pf_from_map = None });
+    };
+    ch_scope = None; ch_contract = None; ch_design = None; ch_decisions = []; ch_red_chair = None;
+  } in
+  let q_ok = mk_quest ~chapters:ok_shape [ mk_node ~lane:"micro" () ] in
+  assert_bool "slash command /goal and backticked code do not trigger avoided_term_alias"
+    (not (List.mem "chapter.avoided_term_alias" (rule_ids (Chapter.check_chapter ~chapter_id:Chapter.Shape (mk_ctx q_ok)))));
+  let bad_shape = Some {
+    Quest_spec.ch_nodes = [];
+    ch_shape = Some {
+      sh_problem = Some "This plug needs cleanup.";
+      sh_goal = Some "Clean.";
+      sh_demo = [ "$ bp3 q r" ];
+      sh_success_picture = [];
+      sh_preflight_research = Some (Quest_spec.Preflight_waived { pf_reason = "micro"; pf_from_map = None });
+    };
+    ch_scope = None; ch_contract = None; ch_design = None; ch_decisions = []; ch_red_chair = None;
+  } in
+  let q_bad = mk_quest ~chapters:bad_shape [ mk_node ~lane:"micro" () ] in
+  assert_bool "plain prose avoided alias still triggers avoided_term_alias"
+    (List.mem "chapter.avoided_term_alias" (rule_ids (Chapter.check_chapter ~chapter_id:Chapter.Shape (mk_ctx q_bad))))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_avoided_alias_ignores_inline_code_and_slash_commands" >:: case_avoided_alias_ignores_inline_code_and_slash_commands;
        "case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet" >:: case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet;
        "case_standard_and_prod_lifecycle_chapter_requirements" >:: case_standard_and_prod_lifecycle_chapter_requirements;
        "case_red_chair_findings_open_questions_stale_citations_and_aliases" >:: case_red_chair_findings_open_questions_stale_citations_and_aliases;
