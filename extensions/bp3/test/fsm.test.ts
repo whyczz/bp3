@@ -260,7 +260,7 @@ describe("statusline.ts & hooks.ts", () => {
 
 import * as os from "node:os";
 import { runAskQuestion, type AskUi } from "../ask.ts";
-import bp3Extension, { canonicalizePath, computeNextBlueprintContent } from "../index.ts";
+import bp3Extension, { applyFsmSection, canonicalizePath, computeNextBlueprintContent } from "../index.ts";
 
 describe("ask.ts runAskQuestion", () => {
   const noopUi: AskUi = {
@@ -371,5 +371,16 @@ describe("index.ts path canonicalization & blueprint edit projection", () => {
     assert.deepEqual(events, ["session_start", "before_agent_start", "tool_call", "tool_execution_end"]);
     assert.deepEqual(commands, ["bp3"]);
     assert.deepEqual(tools, ["ask_question"]);
+  });
+
+  it("injects bp3-fsm into Pi Record<string, string> sections while preserving other keys", () => {
+    const sections: Record<string, string> = { existing: "keep-me" };
+    applyFsmSection({ map: { slug: "pi-native", wave: 1, status: "active" } }, sections);
+    assert.equal(sections.existing, "keep-me");
+    assert.ok(sections["bp3-fsm"]?.includes("pi-native"));
+
+    applyFsmSection({}, sections);
+    assert.equal(sections.existing, "keep-me");
+    assert.equal(sections["bp3-fsm"], undefined);
   });
 });

@@ -17,6 +17,15 @@ import { formatBp3Report, renderStatusline } from "./statusline.ts";
 import { emitHookEvent } from "./hooks.ts";
 import { runAskQuestion, type AskQuestionParams } from "./ask.ts";
 
+const EXPECTED_FS_ERRNOS = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "EISDIR"]);
+
+function fsErrnoCode(err: unknown): string | undefined {
+  if (err instanceof Error && "code" in err && typeof (err as NodeJS.ErrnoException).code === "string") {
+    return (err as NodeJS.ErrnoException).code;
+  }
+  return undefined;
+}
+
 export function canonicalizePath(rawPath: string, cwd: string): string {
   const abs = path.resolve(cwd, rawPath);
   const missingTail: string[] = [];
@@ -26,14 +35,32 @@ export function canonicalizePath(rawPath: string, cwd: string): string {
       const real = fs.realpathSync(cursor);
       return missingTail.length === 0 ? real : path.join(real, ...missingTail.reverse());
     } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      const code = fsErrnoCode(err);
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        const parent = path.dirname(cursor);
+        if (parent === cursor) return abs;
+        missingTail.push(path.basename(cursor));
+        cursor = parent;
+        continue;
+      }
+      if (code && EXPECTED_FS_ERRNOS.has(code)) {
         return abs;
       }
-      const parent = path.dirname(cursor);
-      if (parent === cursor) return abs;
-      missingTail.push(path.basename(cursor));
-      cursor = parent;
+      throw err;
     }
+  }
+}
+
+export function applyFsmSection(
+  snap: FsmSnapshot,
+  sections: Record<string, string> | undefined,
+): void {
+  if (!sections || typeof sections !== "object" || Array.isArray(sections)) return;
+  const hdr = formatFsmHeader(snap);
+  if (hdr) {
+    sections["bp3-fsm"] = hdr;
+  } else {
+    delete sections["bp3-fsm"];
   }
 }
 
@@ -166,15 +193,10 @@ export default function bp3Extension(pi: ExtensionAPI): void {
   });
 
   pi.on("before_agent_start", (event) => {
-    const hdr = formatFsmHeader(state.snap);
-    if (!hdr) return;
-    const sections = event.systemPromptOptions?.sections;
-    if (Array.isArray(sections)) {
-      const idx = sections.findIndex((s: { id?: string }) => s.id === "bp3-fsm");
-      const entry = { id: "bp3-fsm", content: hdr };
-      if (idx >= 0) sections[idx] = entry;
-      else sections.push(entry);
-    }
+    applyFsmSection(
+      state.snap,
+      event.systemPromptOptions?.sections as Record<string, string> | undefined,
+    );
   });
 
   pi.on("tool_call", (event, ctx) => {
@@ -193,8 +215,12 @@ export default function bp3Extension(pi: ExtensionAPI): void {
       try {
         prevContent = fs.readFileSync(canonicalTarget, "utf8");
       } catch (err) {
-        if (!(err instanceof Error)) throw err;
-        prevContent = undefined;
+        const code = fsErrnoCode(err);
+        if (code && EXPECTED_FS_ERRNOS.has(code)) {
+          prevContent = undefined;
+        } else {
+          throw err;
+        }
       }
       if (prevContent !== undefined) {
         nextContent = computeNextBlueprintContent(event.toolName, input, prevContent);
