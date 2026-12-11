@@ -2,6 +2,18 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import {
+  checkToolCallGuard,
+  formatFsmHeader,
+  isFsmIdle,
+  parseDeskList,
+  parseFsmVerdicts,
+  resolveDeskForCwd,
+  type DeskEntry,
+  type FsmSnapshot,
+} from "../fsm.ts";
+import { formatBp3Report, renderStatusline } from "../statusline.ts";
+import { emitHookEvent, type PiHookPayload } from "../hooks.ts";
 
 const pkgPath = path.resolve(import.meta.dirname, "..", "package.json");
 
@@ -11,5 +23,201 @@ describe("extensions/bp3 package manifest", () => {
     assert.deepEqual(pkg.pi?.extensions, ["./index.ts"]);
     assert.equal(pkg.dependencies, undefined);
     assert.equal(pkg.devDependencies, undefined);
+  });
+});
+
+describe("fsm.ts cwd-to-desk resolution", () => {
+  const desks: DeskEntry[] = parseDeskList({
+    ok: true,
+    desks: [
+      { run_id: "quest-q1", quest: "q1", path: "/tmp/desks/quests/q1", ref: "quest/q1", node: "(quest)" },
+      { run_id: "quest-q2", quest: "q2", path: "/tmp/desks/quests/q2", ref: "quest/q2", node: "(quest)" },
+      { run_id: "draft-d1", quest: "d1", path: "/tmp/desks/drafts/d1", ref: "draft/d1", node: "(draft)" },
+    ],
+  });
+
+  it("matches exact quest desk and nested subpaths", () => {
+    assert.equal(resolveDeskForCwd("/tmp/desks/quests/q1", desks)?.quest, "q1");
+    assert.equal(resolveDeskForCwd("/tmp/desks/quests/q2/src/quest", desks)?.quest, "q2");
+  });
+
+  it("identifies draft desks without treating them as quest desks", () => {
+    const d = resolveDeskForCwd("/tmp/desks/drafts/d1", desks);
+    assert.equal(d?.isDraft, true);
+    const snap = parseFsmVerdicts(d, { ok: true, quest: "q1", ready: ["n1"], nodes: [] }, null, null);
+    assert.equal(snap.quest, undefined);
+  });
+
+  it("returns null on unmatched main checkout even when multiple quests are active", () => {
+    assert.equal(resolveDeskForCwd("/Users/dev/bp3", desks), null);
+    const snap = parseFsmVerdicts(null, { ok: true, quest: "q1", ready: ["n1"], nodes: [] }, null, null);
+    assert.equal(isFsmIdle(snap), true);
+  });
+});
+
+describe("fsm.ts orthogonal projections & header", () => {
+  const desk: DeskEntry = {
+    runId: "quest-q1",
+    quest: "2026-12-11-demo",
+    path: "/tmp/desks/quests/2026-12-11-demo",
+    ref: "quest/2026-12-11-demo",
+    isDraft: false,
+  };
+
+  it("projects quest + map + redInk simultaneously without exclusive mode conflation", () => {
+    const snap = parseFsmVerdicts(
+      desk,
+      {
+        ok: true,
+        quest: "2026-12-11-demo",
+        ready: ["n1"],
+        nodes: [{ node: "n1", state: "todo", legal_edges: ["handoff", "block"] }],
+      },
+      { ok: true, map: { id: "pi-native", status: "active" }, wave: 1 },
+      { ok: true, target: "pi-native", slice: "design", turns: 2, state: "active" },
+    );
+    assert.equal(isFsmIdle(snap), false);
+    assert.equal(snap.quest?.slug, "2026-12-11-demo");
+    assert.equal(snap.map?.slug, "pi-native");
+    assert.equal(snap.map?.wave, 1);
+    assert.equal(snap.redInk?.slice, "design");
+
+    const hdr = formatFsmHeader(snap);
+    assert.ok(hdr && hdr.includes("2026-12-11-demo") && hdr.includes("pi-native") && hdr.includes("slice=design"));
+  });
+
+  it("derives idle when all three verdicts are absent or terminal", () => {
+    const snap = parseFsmVerdicts(
+      null,
+      null,
+      { ok: true, map: { id: "m1", status: "landed" } },
+      { ok: true, target: "m1", slice: "plan", turns: 1, state: "finished" },
+    );
+    assert.equal(isFsmIdle(snap), true);
+    assert.equal(formatFsmHeader(snap), null);
+    assert.equal(renderStatusline(snap), undefined);
+    assert.ok(formatBp3Report(snap).includes("idle"));
+  });
+});
+
+describe("fsm.ts checkToolCallGuard", () => {
+  const snap: FsmSnapshot = {
+    quest: {
+      slug: "q1",
+      desk: "/tmp/desks/quests/q1",
+      readyNodes: ["n1"],
+      activeNodes: [{ node: "n1", state: "todo", legalEdges: ["handoff"] }],
+    },
+  };
+
+  it("allows edit/write inside active quest desk and allows read/bash anywhere", () => {
+    assert.equal(
+      checkToolCallGuard(snap, {
+        toolName: "edit",
+        canonicalTarget: "/tmp/desks/quests/q1/src/a.ml",
+        canonicalRepoRoot: "/Users/dev/bp3",
+      }),
+      null,
+    );
+    assert.equal(
+      checkToolCallGuard(snap, {
+        toolName: "read",
+        canonicalTarget: "/Users/dev/bp3/src/a.ml",
+        canonicalRepoRoot: "/Users/dev/bp3",
+      }),
+      null,
+    );
+  });
+
+  it("blocks edits targeting main checkout or escaping desk (traversal/symlink resolved by shell)", () => {
+    const mainBlock = checkToolCallGuard(snap, {
+      toolName: "write",
+      canonicalTarget: "/Users/dev/bp3/src/a.ml",
+      canonicalRepoRoot: "/Users/dev/bp3",
+    });
+    assert.equal(mainBlock?.block, true);
+    assert.ok(mainBlock?.reason.includes("/tmp/desks/quests/q1"));
+
+    const escapeBlock = checkToolCallGuard(snap, {
+      toolName: "edit",
+      canonicalTarget: "/tmp/desks/quests/other/src/a.ml",
+      canonicalRepoRoot: "/Users/dev/bp3",
+    });
+    assert.equal(escapeBlock?.block, true);
+  });
+
+  it("blocks quest.json/map.json status mutation, deletion, or whole-file replacement", () => {
+    const qPath = "/tmp/desks/quests/q1/docs/quests/q1/quest.json";
+    const prev = JSON.stringify({ version: 1, quest: "q1", status: "proposed" });
+
+    // Unchanged status -> allowed
+    assert.equal(
+      checkToolCallGuard(snap, {
+        toolName: "edit",
+        canonicalTarget: qPath,
+        canonicalRepoRoot: "/Users/dev/bp3",
+        prevContent: prev,
+        nextContent: JSON.stringify({ version: 1, quest: "q1", status: "proposed", tldr: "updated" }),
+      }),
+      null,
+    );
+
+    // Status changed proposed -> active -> blocked
+    const mutated = checkToolCallGuard(snap, {
+      toolName: "edit",
+      canonicalTarget: qPath,
+      canonicalRepoRoot: "/Users/dev/bp3",
+      prevContent: prev,
+      nextContent: JSON.stringify({ version: 1, quest: "q1", status: "active" }),
+    });
+    assert.equal(mutated?.block, true);
+
+    // Status deleted -> blocked
+    const deleted = checkToolCallGuard(snap, {
+      toolName: "write",
+      canonicalTarget: qPath,
+      canonicalRepoRoot: "/Users/dev/bp3",
+      prevContent: prev,
+      nextContent: JSON.stringify({ version: 1, quest: "q1" }),
+    });
+    assert.equal(deleted?.block, true);
+  });
+});
+
+describe("statusline.ts & hooks.ts", () => {
+  it("renders compact footer and detailed /bp3 report", () => {
+    const snap: FsmSnapshot = {
+      quest: {
+        slug: "q1",
+        desk: "/tmp/desks/quests/q1",
+        readyNodes: ["n1"],
+        activeNodes: [{ node: "n1", state: "todo", legalEdges: ["handoff"] }],
+      },
+      map: { slug: "pi-native", wave: 1, status: "active" },
+    };
+    assert.equal(renderStatusline(snap), "bp3: q1 [n1:todo] | map:pi-native w1");
+    const rep = formatBp3Report(snap);
+    assert.ok(rep.includes("/tmp/desks/quests/q1") && rep.includes("handoff"));
+  });
+
+  it("emitHookEvent sends JSON payload and swallows executor errors (fail-open)", async () => {
+    let seen = "";
+    const payload: PiHookPayload = {
+      harness: "pi",
+      event: "tool_execution_end",
+      session_id: "s1",
+      cwd: "/tmp",
+      tool_name: "bash",
+      tool_input: { command: "git status" },
+      tool_error: false,
+    };
+    await emitHookEvent(payload, async (json) => { seen = json; });
+    assert.equal(JSON.parse(seen).harness, "pi");
+    assert.equal(JSON.parse(seen).tool_error, false);
+
+    // Throwing executor must never reject
+    await assert.doesNotReject(() =>
+      emitHookEvent(payload, async () => { throw new Error("bp3 missing"); }),
+    );
   });
 });
