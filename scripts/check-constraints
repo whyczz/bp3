@@ -168,9 +168,10 @@ lib_ok() { # lang name: a libs word matches it exactly or as a glob (node:*)
   return 1
 }
 fail() { echo "check-constraints: FAIL $1: $2 not in $source_file"; fails=$((fails + 1)); }
-# tracked code; docs/ and *.md are prose. A path that is not a file on
-# disk (deleted and unstaged, a symlink to a directory) is skipped.
-files=$(git -c core.quotePath=false ls-files | grep -v -E '^docs/|\.md$' | while IFS= read -r f; do if [ -f "$f" ]; then echo "$f"; fi; done)
+# tracked code; docs/ and *.md are prose (except tracked .ts files under docs/,
+# which stay subject to path-scoped language enforcement). A path that is not a
+# file on disk (deleted and unstaged, a symlink to a directory) is skipped.
+files=$(git -c core.quotePath=false ls-files | awk '!/\.md$/ && (!/^docs\// || /\.ts$/)' | while IFS= read -r f; do if [ -f "$f" ]; then echo "$f"; fi; done)
 # one pass: each file's language, or its FAIL reason
 langmap=$(awk '
   NR == FNR {

@@ -231,6 +231,11 @@ plant ts_badimp
 jq '.chapters.rules.languages[2].ext += [".ts"] | .chapters.rules.languages[2].paths = ["ext/", "scripts/envs"]' "$clean/context.json" > "$work/ts_badimp/context.json"
 printf 'import z from "zod";\nexport const x = z;\n' > "$work/ts_badimp/ext/bad.ts"
 want ts_badimp 1 'check-constraints: FAIL ext/bad.ts: library zod (node) not in context.json'
+plant ts_docs_leak
+jq '.chapters.rules.languages[2].ext += [".ts"] | .chapters.rules.languages[2].paths = ["ext/", "scripts/envs"]' "$clean/context.json" > "$work/ts_docs_leak/context.json"
+mkdir -p "$work/ts_docs_leak/docs"
+printf 'import z from "zod";\nexport const x = z;\n' > "$work/ts_docs_leak/docs/leak.ts"
+want ts_docs_leak 1 'check-constraints: FAIL docs/leak.ts: language .ts (outside allowed path for node) not in context.json'
 # the real repo passes its own lint
 (cd "$root" && "$lint") > "$work/repo.out" 2>&1 || fail "the repo fails its own lint: $(cat "$work/repo.out")"
 checks=$((checks + 1))
