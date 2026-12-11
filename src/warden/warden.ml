@@ -935,12 +935,14 @@ let is_red_ink_simplification_cut (qe : quest_evidence) (sess : Red_ink.session)
   | Some baseline, Some current -> Red_ink.is_simplification_cut ~baseline ~current
   | _ -> false
 
-(* 15. red_ink_slice_thrash (Layer 1, Ticket #36 + Ticket #47): reuses
+(* 15. red_ink_slice_thrash (Layer 1, Ticket #36 + Ticket #47 + Ticket #51): reuses
    Red_ink.eval_breaker directly; fires when any event in the latest red-ink
    run trips Pause_and_reflect (8 turns / 2 pivots / 2 oscillations) or performs
-   a Back jump. A single first Back jump (s_back_count < 2 && s_oscillations < 2)
-   during a verified shrinking Simplifier cut downgrades to Minor tagged
-   [simplification-cut]; 2nd+ Back jumps and Pause_and_reflect stay Major. *)
+   a Back jump. Pause_and_reflect is evaluated first and always stays Major.
+   Otherwise, a single first Back jump (s_back_count = 1 && s_oscillations < 2)
+   downgrades to Minor tagged [simplification-cut] during a verified shrinking
+   Simplifier cut, or Minor tagged [exit-pass-fix] on a settled -> plan reopen;
+   2nd+ Back jumps and other non-simplification Back jumps stay Major. *)
 let plug_red_ink_slice_thrash ev =
   List.concat_map (fun qe ->
       match Red_ink.latest_run_events qe.qe_red_ink_events with
@@ -959,25 +961,7 @@ let plug_red_ink_slice_thrash ev =
                          ~pivots:next.s_pivots_in_slice
                          ~oscillations:next.s_oscillations in
                      let hit_opt =
-                       if ev.ev_kind = Red_ink.Back then
-                         let slice = next.s_current_slice in
-                         let is_simp_back =
-                           simp_cut && next.s_back_count < 2 && next.s_oscillations < 2 in
-                         let tag = if is_simp_back then " [simplification-cut]" else "" in
-                         Some (slice, {
-                           rule = "red_ink_slice_thrash";
-                           layer = Git;
-                           severity = if is_simp_back then Minor else Major;
-                           quest = qe.qe_quest;
-                           node = "";
-                           cycle = 0;
-                           observed = Printf.sprintf "back jump to %s (backs=%d)%s" slice next.s_back_count tag;
-                           threshold = "0 back jumps & breaker clear";
-                           evidence_ref = Printf.sprintf "red-ink:%s#%s" qe.qe_quest slice;
-                           summary = Printf.sprintf "red-ink jumped back from %s to %s (backs=%d)%s"
-                             sess.s_current_slice slice next.s_back_count tag;
-                         })
-                       else if breaker = Red_ink.Pause_and_reflect then
+                       if breaker = Red_ink.Pause_and_reflect then
                          let slice = next.s_current_slice in
                          Some (slice, {
                            rule = "red_ink_slice_thrash";
@@ -992,6 +976,32 @@ let plug_red_ink_slice_thrash ev =
                            evidence_ref = Printf.sprintf "red-ink:%s#%s" qe.qe_quest slice;
                            summary = Printf.sprintf "red-ink tripped PAUSE_AND_REFLECT on slice %s (turns=%d, pivots=%d, osc=%d)"
                              slice next.s_turns_in_slice next.s_pivots_in_slice next.s_oscillations;
+                         })
+                       else if ev.ev_kind = Red_ink.Back then
+                         let slice = next.s_current_slice in
+                         let is_simp_back =
+                           simp_cut && next.s_back_count < 2 && next.s_oscillations < 2 in
+                         let is_exit_pass_back =
+                           sess.s_current_slice = "settled"
+                           && slice = "plan"
+                           && next.s_back_count = 1
+                           && next.s_oscillations < 2 in
+                         let (severity, tag) =
+                           if is_simp_back then (Minor, " [simplification-cut]")
+                           else if is_exit_pass_back then (Minor, " [exit-pass-fix]")
+                           else (Major, "") in
+                         Some (slice, {
+                           rule = "red_ink_slice_thrash";
+                           layer = Git;
+                           severity;
+                           quest = qe.qe_quest;
+                           node = "";
+                           cycle = 0;
+                           observed = Printf.sprintf "back jump to %s (backs=%d)%s" slice next.s_back_count tag;
+                           threshold = "0 back jumps & breaker clear";
+                           evidence_ref = Printf.sprintf "red-ink:%s#%s" qe.qe_quest slice;
+                           summary = Printf.sprintf "red-ink jumped back from %s to %s (backs=%d)%s"
+                             sess.s_current_slice slice next.s_back_count tag;
                          })
                        else None in
                      let acc' =

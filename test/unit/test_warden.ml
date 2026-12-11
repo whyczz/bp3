@@ -1832,9 +1832,56 @@ let case_ticket_49_human_log_secret_redaction _ =
   assert_bool "table output has no raw secret"
     (not (contains_sub tbl "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"))
 
+let case_ticket_51_exit_pass_back_downgrade_and_guards _ =
+  let slices = Red_ink.slices_for_quest () in
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices
+      ~copied_files:[ "docs/quests/q-ep/quest.red-ink.json" ]
+      ~baseline_items:[ "a"; "b" ] ~shape_hash:"" ~artifact_sha256:"h0"
+      ~ts:"2026-12-11T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-ep" [ start_ev ]) in
+  (* Advance through all slices until settled *)
+  let rec advance_to_settled sess acc =
+    if sess.Red_ink.s_current_slice = "settled" then (sess, List.rev acc)
+    else
+      let ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h" ~ts:"2026-12-11T10:01:00Z" sess
+          (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "" })) in
+      advance_to_settled (Red_ink.apply_event sess ev) (ev :: acc) in
+  let (s_settled, adv_evs) = advance_to_settled s0 [] in
+  (* 1. Single settled -> plan back (backs=1, osc<2, breaker clear) -> Minor [exit-pass-fix] *)
+  let back_plan = Result.get_ok (Red_ink.transition ~artifact_sha256:"h2" ~ts:"2026-12-11T10:02:00Z" s_settled
+      (Red_ink.Cmd_back { target_slice = "plan"; reason = "exit pass RC-8"; shape_hash = "" })) in
+  let fs_ep = Warden.run (mk_ev [ mk_quest ~quest:"q-ep" ~nodes:[]
+      ~red_ink_events:((start_ev :: adv_evs) @ [ back_plan ]) () ]) in
+  let f_ep = find_rule "red_ink_slice_thrash" fs_ep in
+  assert_equal Warden.Minor f_ep.severity;
+  assert_bool "exit-pass back tagged [exit-pass-fix]" (Tx.contains f_ep.observed "[exit-pass-fix]");
+  assert_bool "exit-pass back summary tagged [exit-pass-fix]" (Tx.contains f_ep.summary "[exit-pass-fix]");
+  (* 2. Single settled -> shape back (target <> plan) -> stays Major *)
+  let back_shape = Result.get_ok (Red_ink.transition ~artifact_sha256:"h2" ~ts:"2026-12-11T10:02:00Z" s_settled
+      (Red_ink.Cmd_back { target_slice = "shape"; reason = "reframe"; shape_hash = "" })) in
+  let fs_sh = Warden.run (mk_ev [ mk_quest ~quest:"q-ep" ~nodes:[]
+      ~red_ink_events:((start_ev :: adv_evs) @ [ back_shape ]) () ]) in
+  let f_sh = find_rule "red_ink_slice_thrash" fs_sh in
+  assert_equal Warden.Major f_sh.severity;
+  assert_bool "settled -> shape not tagged [exit-pass-fix]" (not (Tx.contains f_sh.observed "[exit-pass-fix]"));
+  (* 3. 2nd settled -> plan back (re-settle then back again) -> stays Major *)
+  let s_plan = Red_ink.apply_event s_settled back_plan in
+  let adv_plan = Result.get_ok (Red_ink.transition ~artifact_sha256:"h3" ~ts:"2026-12-11T10:03:00Z" s_plan
+      (Red_ink.Cmd_advance { owner_quote = "lgtm plan"; shape_hash = "" })) in
+  let s_settled2 = Red_ink.apply_event s_plan adv_plan in
+  let back_plan2 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h4" ~ts:"2026-12-11T10:04:00Z" s_settled2
+      (Red_ink.Cmd_back { target_slice = "plan"; reason = "another back"; shape_hash = "" })) in
+  let fs_ep2 = Warden.run (mk_ev [ mk_quest ~quest:"q-ep" ~nodes:[]
+      ~red_ink_events:((start_ev :: adv_evs) @ [ back_plan; adv_plan; back_plan2 ]) () ]) in
+  let f_ep2 = find_rule "red_ink_slice_thrash" fs_ep2 in
+  assert_equal Warden.Major f_ep2.severity;
+  assert_bool "2nd settled->plan back not tagged [exit-pass-fix]" (not (Tx.contains f_ep2.observed "[exit-pass-fix]"))
+
 let suite =
   "warden" >::: [
     "case_ticket_49_human_log_secret_redaction" >:: case_ticket_49_human_log_secret_redaction;
+    "case_ticket_51_exit_pass_back_downgrade_and_guards" >:: case_ticket_51_exit_pass_back_downgrade_and_guards;
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
     "case_short_approve_edge_tag_and_non_quest_token" >:: case_short_approve_edge_tag_and_non_quest_token;
     "case_transcript_unreadable_warnings_in_json_table_and_human_log" >:: case_transcript_unreadable_warnings_in_json_table_and_human_log;
