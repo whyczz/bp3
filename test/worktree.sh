@@ -570,4 +570,19 @@ if git worktree list --porcelain | grep -q "epermq"; then
 fi
 git branch -d quest/epermq >/dev/null
 
+# --- Ticket #54: sandbox read-only .git/worktrees fallback on desk release ---
+ro_desk=$(hdesk prepare --quest rorelq | jq -r '.path')
+chmod 555 "$work/repo/.git/worktrees/rorelq" "$work/repo/.git/worktrees"
+ro_out=$(hdesk release --quest rorelq)
+chmod 755 "$work/repo/.git/worktrees" "$work/repo/.git/worktrees/rorelq"
+echo "$ro_out" | jq -e '.ok == true and .released == true and .removed == true and .metadata_pending == true and (.warning | contains("W_WORKTREE_METADATA_PENDING"))' >/dev/null \
+  || fail "sandbox desk release metadata_pending: $ro_out"
+[ ! -e "$ro_desk" ] || fail "sandbox desk release left desk directory behind"
+[ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM desks WHERE run_id='quest-rorelq';")" = "0" ] \
+  || fail "sandbox desk release leaked SQLite desk row"
+hdesk prune >/dev/null
+hdesk list --quest rorelq | jq -e '(.worktrees | length) == 0' >/dev/null \
+  || fail "desk prune did not clear pending worktree metadata"
+git branch -d quest/rorelq >/dev/null
+
 echo "worktree tests: ok"

@@ -4,16 +4,13 @@
   "title": "Red-Ink 10k-ft TL;DR Opener, Cutover-Weighted Grade Inversion, and Sandbox-Safe Desk Release",
   "tldr": "Bundle bp3 tickets #52, #53, and #54: /red-ink Slice 1 10k-ft TL;DR opener, bounded deletion-heavy cutover weighting for Warden grade_inversion, and sandbox-safe metadata-pending fallback on desk release.",
   "date": "2026-12-11",
-  "status": "proposed",
+  "status": "landed",
   "bump": "patch",
   "goal_type": "default",
   "blast_radius": {
     "surfaces": [
-      "skills/red-ink/SKILL.md",
-      "src/warden/warden.ml",
-      "src/warden/warden_io.ml",
-      "src/quest/worktree.ml",
-      "src/quest/main.ml"
+      "skills/red-ink/SKILL.md", "src/warden/warden.ml",
+      "src/warden/warden_io.ml", "src/quest/worktree.ml", "src/quest/main.ml"
     ],
     "backwards_compat": "Zero SQLite schema changes, zero new CLI flags, and zero new dependencies. Existing grade_inversion thresholds are unchanged on non-cutover nodes and missing-stats nodes; desk release preserves failure when the desk directory still exists or is dirty.",
     "rollback": "git revert the quest merge commit"
@@ -35,15 +32,10 @@
         "mode": "full",
         "summary": "3-agent Entry Pass (codebase-spirit, external-sota, simplifier) verified: (1) skills/red-ink/SKILL.md:101 already has a 5-part Slice 1 opener that should be unified with 'The 10k-ft TL;DR' rather than adding a duplicate preamble; (2) render.ml commit_changes_cache stores file status/path only (not line counts), so diff churn (adds, dels) for Ticket #53 must be read in warden_io.ml via git numstat into an optional field on node_evidence, keeping warden.ml pure with a bounded 1.5x cutover multiplier; (3) worktree.ml:318-320 already detects directory-removed-but-metadata-remained, so release_record can cleanly release the SQLite row and report metadata_pending=true when the directory is already gone without masking surviving or dirty desks.",
         "files_read": [
-          "skills/red-ink/SKILL.md",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/quest/worktree.ml",
-          "src/quest/main.ml",
-          "test/unit/test_warden.ml",
-          "test/skills.sh",
-          "test/worktree.sh",
-          "test/g.sh"
+          "skills/red-ink/SKILL.md", "src/warden/warden.ml",
+          "src/warden/warden_io.ml", "src/quest/worktree.ml",
+          "src/quest/main.ml", "test/unit/test_warden.ml", "test/skills.sh",
+          "test/worktree.sh", "test/g.sh"
         ],
         "sota_refs": [
           {
@@ -207,9 +199,7 @@
         }
       ],
       "open_questions": [],
-      "context_citations": [
-        "scaling.a-git-worktree-per"
-      ]
+      "context_citations": [ "scaling.a-git-worktree-per" ]
     },
     "nodes": [
       {
@@ -224,10 +214,7 @@
         "output": "skills/red-ink/SKILL.md, test/skills.sh",
         "acceptance": {
           "objective": "Lead /red-ink Slice 1 with a concise human-friendly 'The 10k-ft TL;DR' section and numbered ASCII flow diagram without duplicating the old opener.",
-          "prove_by": [
-            "make check",
-            "bash test/skills.sh"
-          ],
+          "prove_by": [ "make check", "bash test/skills.sh" ],
           "done_when": "skills/red-ink/SKILL.md specifies 'The 10k-ft TL;DR' (1 plain-English sentence, numbered ASCII flow diagram with module anchors, 3–4 'Why it is built this way' bullets) before Reality Check / PRFAQ Demo / Mechanism Bet / Opening Attack, and test/skills.sh asserts it cleanly."
         },
         "notes": [
@@ -246,10 +233,7 @@
         "output": "src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml",
         "acceptance": {
           "objective": "Prevent false-positive Major grade_inversion on deletion-heavy cutover nodes while keeping extreme grading and non-cutover behavior strict.",
-          "prove_by": [
-            "make check",
-            "bash test/warden.sh"
-          ],
+          "prove_by": [ "make check", "bash test/warden.sh" ],
           "done_when": "cutover_tok_mult returns 1.5 iff dels >= 500 && dels > 2 * max 1 adds (else 1.0), book-eater cutover fixture (adds=325, dels=2612, 3 roles, 79.5k vs 11.4k) stays clean, runaway cutover still fires Major with [cutover-weighted], and ordinary/None/time-branch fixtures remain unchanged."
         },
         "notes": [
@@ -269,9 +253,7 @@
         "acceptance": {
           "objective": "Prevent ghost desk leaks and manual prune friction when sandboxed `.git/worktrees` metadata blocks `git worktree remove` after the desk directory is already deleted.",
           "prove_by": [
-            "make check",
-            "bash test/worktree.sh",
-            "bash test/g.sh"
+            "make check", "bash test/worktree.sh", "bash test/g.sh"
           ],
           "done_when": "Under read-only `.git/worktrees` where the desk directory is removed, `Worktree.release_record` and `grade --release-desk` delete the SQLite desk row and briefs and return `released=true`, `metadata_pending=true`, and `W_WORKTREE_METADATA_PENDING`; surviving or dirty directories still return Error (`released=false`)."
         },

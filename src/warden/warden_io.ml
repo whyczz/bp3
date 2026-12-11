@@ -828,6 +828,52 @@ let load_red_ink_human_turns q ~events ~ds ~pds ~ads =
       dedup_entries in
   (turns, Metrics_io.dedup_warnings (w1 @ w2))
 
+(* Ticket #53: all-or-nothing numstat churn across unique handed-off commits.
+   Binary '-' fields count as 0. Returns None if there are no handoff commits
+   or if any unique commit cannot be resolved or parsed. *)
+let parse_numstat_lines out =
+  let lines =
+    String.split_on_char '\n' out
+    |> List.map String.trim
+    |> List.filter (fun l -> l <> "") in
+  let parse_field s =
+    if s = "-" then Some 0 else int_of_string_opt s in
+  let rec loop adds dels = function
+    | [] -> Some (adds, dels)
+    | line :: rest ->
+        (match String.split_on_char '\t' line with
+         | a_s :: d_s :: _ ->
+             (match parse_field a_s, parse_field d_s with
+              | Some a, Some d -> loop (adds + a) (dels + d) rest
+              | _ -> None)
+         | _ -> None) in
+  loop 0 0 lines
+
+let node_diff_churn (entries : Warden.ledger_entry list) =
+  let shas =
+    List.filter_map
+      (fun (e : Warden.ledger_entry) ->
+        if e.le_edge = "handoff" then
+          match e.le_commit with
+          | Some c when String.trim c <> "" -> Some (String.trim c)
+          | _ -> None
+        else None)
+      entries
+    |> List.sort_uniq String.compare in
+  match shas with
+  | [] -> None
+  | _ ->
+      let rec sum adds dels = function
+        | [] -> Some (adds, dels)
+        | sha :: rest ->
+            let out, code = git_out [ "show"; "--numstat"; "--format="; sha ] in
+            if code <> 0 then None
+            else
+              (match parse_numstat_lines out with
+               | None -> None
+               | Some (a, d) -> sum (adds + a) (dels + d) rest) in
+      sum 0 0 shas
+
 let load_quest q ~resolved =
   let has_ledger = Store.fold_quest q <> None in
   let nodes =
@@ -841,8 +887,10 @@ let load_quest q ~resolved =
                | Some (_, s, _) -> (s.st, Store.node_kind_to_string s.node_kind)
                | None -> ("todo", "code") in
              let samples = Metrics_io.read_samples q node in
+             let diff_churn = node_diff_churn entries in
              { Warden.ne_node = node; ne_kind = kind; ne_state = state;
-               ne_entries = entries; ne_samples = samples }) in
+               ne_entries = entries; ne_samples = samples;
+               ne_diff_churn = diff_churn }) in
   let open_desks = open_desks_for q in
   let post_land = if has_ledger then post_land_commits_for q nodes else [] in
   let (traces, w_traces) =

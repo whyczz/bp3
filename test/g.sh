@@ -1215,6 +1215,29 @@ os_doc_ship=$(q oneshot-q n node-b-1-doc e grade --verdict ship --release-desk "
 echo "$os_doc_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .quest_ready == [] and .quest_fin == true' >/dev/null || fail "doc ship quest_fin json: $os_doc_ship"
 BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk release --quest oneshot-q >/dev/null
 
+# --- Ticket #54: grade --release-desk under read-only .git/worktrees releases row + briefs with metadata_pending ---
+q c ro-grade-q >/dev/null
+q ro-grade-q c node-ro-1 --kind code >/dev/null
+ro_qdesk=$(BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk prepare --quest ro-grade-q | jq -r '.path')
+echo "ro" > "$ro_qdesk/ro.txt"
+git -C "$ro_qdesk" add ro.txt && git -C "$ro_qdesk" commit -qm "feat: ro.txt"
+RO_SHA=$(git -C "$ro_qdesk" rev-parse HEAD)
+ro_ho=$(q ro-grade-q n node-ro-1 e handoff --commit "$RO_SHA" --prepare-grades --reason "ro c1") || fail "ro handoff: $ro_ho"
+ro_run=$(echo "$ro_ho" | jq -r '.grade_prep.run_id')
+ro_gdesk=$(echo "$ro_ho" | jq -r '.grade_prep.desk')
+ro_bf=$(echo "$ro_ho" | jq -r '.grade_prep.roles[0].brief_path')
+ro_wt_name=$(basename "$ro_gdesk")
+chmod 555 "$work/repo/.git/worktrees/$ro_wt_name" "$work/repo/.git/worktrees"
+ro_ship=$(q ro-grade-q n node-ro-1 e grade --verdict ship --release-desk "$ro_run" --reason "ro lgtm") || { chmod 755 "$work/repo/.git/worktrees" "$work/repo/.git/worktrees/$ro_wt_name"; fail "ro grade --release-desk: $ro_ship"; }
+chmod 755 "$work/repo/.git/worktrees" "$work/repo/.git/worktrees/$ro_wt_name"
+echo "$ro_ship" | jq -e '.ok == true and .state == "landed" and .released == true and .metadata_pending == true and (.release_warning | contains("W_WORKTREE_METADATA_PENDING")) and .quest_fin == true' >/dev/null || fail "ro grade json: $ro_ship"
+[ ! -d "$ro_gdesk" ] || fail "ro grade desk dir survived"
+[ ! -f "$ro_bf" ] || fail "ro grade brief survived"
+[ "$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM desks WHERE run_id='$ro_run';")" = "0" ] || fail "ro grade leaked SQLite desk row"
+BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk prune >/dev/null
+BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk list --quest ro-grade-q | jq -e '(.worktrees | map(select(.run_id == "'"$ro_run"'")) | length) == 0' >/dev/null || fail "ro grade prune did not clear metadata"
+BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk release --quest ro-grade-q >/dev/null
+
 # --- store.1: bp3 q d <q> --reason sets SQLite quests.status='canceled' without dirtying git ---
 q c cancel-demo >/dev/null
 q cancel-demo c cn1 >/dev/null

@@ -29,9 +29,9 @@ let clean_samples ?(node = "n1") () = [
 ]
 
 let clean_node ?(node = "n1") ?(kind = "code") ?(state = "landed") ?(entries = clean_entries ())
-    ?(samples = clean_samples ~node ()) () =
+    ?(samples = clean_samples ~node ()) ?(diff_churn = None) () =
   { Warden.ne_node = node; ne_kind = kind; ne_state = state;
-    ne_entries = entries; ne_samples = samples }
+    ne_entries = entries; ne_samples = samples; ne_diff_churn = diff_churn }
 
 let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
     ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) ?(quest_spec = None)
@@ -1324,7 +1324,7 @@ let case_human_gate_fix_split_from_post_land_bugfix _ =
         entry ~ts:"2026-12-04T09:50:00Z" ~to_:"todo" "create";
         entry ~ts:approve_ts ~to_:"landed" ~reason:"live dogfood ok" "approve";
       ];
-      ne_samples = [] } in
+      ne_samples = []; ne_diff_churn = None } in
   let c_dogfood = { Warden.plc_sha = "64a932c9999"; plc_subject = "fix: live dogfood tweak"; plc_ts = Some (sec "2026-12-04T10:05:00Z") } in
   let c_at_bound = { Warden.plc_sha = "77b932c9999"; plc_subject = "fix: exact approve second"; plc_ts = Some (sec "2026-12-04T10:10:00Z") } in
   let c_post = { Warden.plc_sha = "deadbeef000"; plc_subject = "fix: post-goal_fin hotfix"; plc_ts = Some (sec "2026-12-04T10:15:00Z") } in
@@ -1379,6 +1379,7 @@ let law_post_land_commit_split_conserves_commits =
         ne_state = "landed";
         ne_entries = [ entry ~ts:(iso gate_m) ~to_:"landed" ~reason:"ok" "approve" ];
         ne_samples = [];
+        ne_diff_churn = None;
       } in
       let commits =
         List.mapi (fun i m_opt ->
@@ -1522,8 +1523,8 @@ let law_effective_thresholds_monotonic_and_explicit_verbatim =
         && Warden.effective_grade_wall_s ~explicit:(Some cap) ~n_roles:hi = cap in
       let go = float_of_int go_i and ao = float_of_int ao_i in
       (* Higher role count can never make tok_inverted flip from false -> true *)
-      let inv_lo = Warden.tok_inverted ~grade_out:go ~author_out:ao ~n_roles:lo in
-      let inv_hi = Warden.tok_inverted ~grade_out:go ~author_out:ao ~n_roles:hi in
+      let inv_lo = Warden.tok_inverted ~diff_churn:None ~grade_out:go ~author_out:ao ~n_roles:lo in
+      let inv_hi = Warden.tok_inverted ~diff_churn:None ~grade_out:go ~author_out:ao ~n_roles:hi in
       let tok_mono = (not inv_hi) || inv_lo in
       wall_mono && explicit_verbatim && tok_mono)
 
@@ -1878,8 +1879,58 @@ let case_ticket_51_exit_pass_back_downgrade_and_guards _ =
   assert_equal Warden.Major f_ep2.severity;
   assert_bool "2nd settled->plan back not tagged [exit-pass-fix]" (not (Tx.contains f_ep2.observed "[exit-pass-fix]"))
 
+let case_ticket_53_cutover_grade_inversion_weight _ =
+  (* 1. Pure cutover_tok_mult boundary checks *)
+  assert_equal 1.0 (Warden.cutover_tok_mult None);
+  assert_equal 1.0 (Warden.cutover_tok_mult (Some (100, 499)));
+  assert_equal 1.0 (Warden.cutover_tok_mult (Some (300, 600)));
+  assert_equal 1.5 (Warden.cutover_tok_mult (Some (325, 2612)));
+  assert_equal 1.5 (Warden.cutover_tok_mult (Some (0, 500)));
+  (* 2. book-eater cutover fixture: adds=325, dels=2612, 3 roles, 79,523 vs 11,385 -> stays clean *)
+  let cutover_samples = [
+    sample ~node:"cut.1" "grade.tokens_out" 79523.;
+    sample ~node:"cut.1" "grade.roles" 3.;
+    sample ~node:"cut.1" "author.tokens_out" 11385.;
+  ] in
+  let fs_cut = Warden.run (mk_ev [ mk_quest ~quest:"q-cutover"
+      ~nodes:[ clean_node ~node:"cut.1" ~samples:cutover_samples ~diff_churn:(Some (325, 2612)) () ] () ]) in
+  assert_bool "deletion-heavy cutover stays clean on grade_inversion"
+    (not (has_rule "grade_inversion" fs_cut));
+  (* 3. Same token numbers without cutover churn (None) -> still fires Major *)
+  let fs_none = Warden.run (mk_ev [ mk_quest ~quest:"q-cutover"
+      ~nodes:[ clean_node ~node:"cut.2" ~samples:cutover_samples () ] () ]) in
+  assert_equal Warden.Major (find_rule "grade_inversion" fs_none).severity;
+  (* 4. Truly runaway grading on cutover node (140k vs 11,385, 3 roles) -> still fires Major with [cutover-weighted] *)
+  let runaway_samples = [
+    sample ~node:"cut.3" "grade.tokens_out" 140000.;
+    sample ~node:"cut.3" "grade.roles" 3.;
+    sample ~node:"cut.3" "author.tokens_out" 11385.;
+  ] in
+  let fs_run = Warden.run (mk_ev [ mk_quest ~quest:"q-cutover"
+      ~nodes:[ clean_node ~node:"cut.3" ~samples:runaway_samples ~diff_churn:(Some (325, 2612)) () ] () ]) in
+  let f_run = find_rule "grade_inversion" fs_run in
+  assert_equal Warden.Major f_run.severity;
+  assert_bool "runaway cutover token finding annotates [cutover-weighted]"
+    (Tx.contains f_run.threshold "[cutover-weighted]");
+  (* 5. When both time and token branches would fire on cutover node, time branch stays unchanged without [cutover-weighted] *)
+  let both_samples = [
+    sample ~node:"cut.4" "grade.wall_s" 300.;
+    sample ~node:"cut.4" "author.wall_s" 100.;
+    sample ~node:"cut.4" "grade.tokens_out" 140000.;
+    sample ~node:"cut.4" "grade.roles" 3.;
+    sample ~node:"cut.4" "author.tokens_out" 11385.;
+  ] in
+  let fs_both = Warden.run (mk_ev [ mk_quest ~quest:"q-cutover"
+      ~nodes:[ clean_node ~node:"cut.4" ~samples:both_samples ~diff_churn:(Some (325, 2612)) () ] () ]) in
+  let f_both = find_rule "grade_inversion" fs_both in
+  assert_equal Warden.Major f_both.severity;
+  assert_equal ~printer:Fun.id "> 180s & > 1.5x author" f_both.threshold;
+  assert_bool "time branch never carries [cutover-weighted]"
+    (not (Tx.contains f_both.threshold "[cutover-weighted]"))
+
 let suite =
   "warden" >::: [
+    "case_ticket_53_cutover_grade_inversion_weight" >:: case_ticket_53_cutover_grade_inversion_weight;
     "case_ticket_49_human_log_secret_redaction" >:: case_ticket_49_human_log_secret_redaction;
     "case_ticket_51_exit_pass_back_downgrade_and_guards" >:: case_ticket_51_exit_pass_back_downgrade_and_guards;
     "case_clean_quest_produces_no_findings_and_layout_has_feedback" >:: case_clean_quest_produces_no_findings_and_layout_has_feedback;
