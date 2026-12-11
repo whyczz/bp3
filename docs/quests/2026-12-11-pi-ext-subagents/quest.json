@@ -1,0 +1,183 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-pi-ext-subagents",
+  "status": "proposed",
+  "date": "2026-12-11",
+  "title": "Pi Subagents Extension: bp3_subagent (run/start/wait/cancel, tier & thinking routing, brief_digest check)",
+  "tldr": "Build standalone extensions/bp3/subagent.ts + tiers.ts implementing bp3_subagent over isolated pi -p --mode json --no-extensions child processes with flash/pro + --thinking routing and brief_digest verification.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Pi core ships no subagent tool, blocking parallel Entry/Exit planning passes, background cold graders, and parallel map wave workers. Without a first-party Pi subagent runner that understands flash/pro model tiers, --thinking levels, explicit --session-id passthrough, and brief_digest verification, Backpack 3 workflows in Pi must fall back to brittle bash calls with no background job handles or brief-integrity checks.",
+      "goal": "Ship standalone extensions/bp3/subagent.ts and pure extensions/bp3/tiers.ts implementing the bp3_subagent tool (action: run|start|wait|cancel) over isolated pi -p --mode json --no-extensions child processes, with zero npm runtime dependencies and full node --test coverage.",
+      "demo": [
+        "$ node --test extensions/bp3/test/subagent.test.ts -> verifies tier/thinking resolution, brief_digest pre-spawn check (rejects tampered brief), Pi JSON output parsing, bounded parallel run, background start/wait/cancel, and session_shutdown child cleanup",
+        "$ pi -p --no-extensions --no-session --thinking low --tools read -e ./extensions/bp3/subagent.ts \"reply ok\" -> loads standalone subagent extension with zero errors"
+      ],
+      "success_picture": [
+        "Pure extensions/bp3/tiers.ts resolves flash/pro tiers + thinking levels, computes MD5 brief_digest matching OCaml Brief.digest_of, builds isolated pi -p --mode json --no-extensions spawn args, and parses Pi JSON event streams.",
+        "extensions/bp3/subagent.ts registers bp3_subagent supporting action: run (bounded parallel batch), start (returns job_id + session_ids immediately), wait (awaits job_id), and cancel (terminates active children), plus session_shutdown cleanup.",
+        "Pre-spawn brief_digest verification rejects mismatched brief_path/brief_digest before spawning any child process, making brief_edited impossible by construction.",
+        "All unit tests in extensions/bp3/test/subagent.test.ts run automatically under bash test/pi-ext.sh and make check-full, and pi -p -e ./extensions/bp3/subagent.ts loads cleanly."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "from_map": "pi-native",
+        "reason": "Inherits full Entry Pass and Exit Pass preflight research from docs/maps/pi-native/map.json#chapters.shape.preflight_research (audited Pi 1.9.0 examples/extensions/subagent, --mode json, --no-extensions, --session-id, --thinking, and Brief.digest_of)."
+      }
+    },
+    "scope": {
+      "in": [
+        "Pure extensions/bp3/tiers.ts: TierConfig, resolveTierModel, computeBriefDigest (MD5 matching OCaml Digest.string), verifyBriefDigest, buildPiSpawnArgs, parsePiJsonLines.",
+        "Standalone extensions/bp3/subagent.ts: SubagentRegistry (run/start/wait/cancel/shutdownAll), bounded concurrency (default 4), plain JSON Schema for bp3_subagent tool, and session_shutdown cleanup hook.",
+        "Unit tests in extensions/bp3/test/subagent.test.ts covering tier/thinking resolution, brief_digest pass/fail, JSON stream parsing, sync run concurrency, background start/wait/cancel, and shutdown cleanup."
+      ],
+      "out": [
+        "Wiring ./subagent.ts into extensions/bp3/package.json and skills/* updates — Wave 3 quest 2026-12-11-pi-install-and-skills.",
+        "Revivable cycle-2 graders (--session <prev_id>) — frozen in docs/icebox/2026-12-11-pi-superpowers.json."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Pi tool bp3_subagent: { action: 'run'|'start'|'wait'|'cancel', tasks?: [{ prompt, cwd, tier?: 'flash'|'pro', thinking?: 'low'|'medium'|'high', tools?: 'read,bash'|'all', brief_path?: string, brief_digest?: string, session_id?: string }], job_id?: string, concurrency?: number }",
+        "Optional ~/.pi/agent/settings.json bp3.tiers.{flash,pro} model overrides"
+      ],
+      "outputs": [
+        "action:'run' -> { ok: true, results: [{ session_id, exit_code, final_text, tokens_in, tokens_out, wall_s }] }",
+        "action:'start' -> { ok: true, job_id, session_ids: string[] } immediately while children execute in background",
+        "action:'wait' -> { ok: true, job_id, results } (or { ok: false, error: 'unknown_job' })",
+        "action:'cancel' -> { ok: true, job_id, killed: number } (and session_shutdown kills all live jobs)",
+        "Pre-spawn brief_digest mismatch returns { ok: false, error: 'brief_digest_mismatch', ... } without spawning any child"
+      ],
+      "error_codes": [
+        "Tool returns structured JSON { ok: false, error: 'brief_digest_mismatch'|'invalid_args'|'unknown_job', detail }; never throws uncaught errors."
+      ]
+    },
+    "design": {
+      "summary": "Pure functional helpers in tiers.ts (tier/thinking mapping, MD5 digest check, spawn arg builder, Pi JSON event parser) paired with a bounded SubagentRegistry and thin Pi registerTool/session_shutdown shell in subagent.ts. Zero npm runtime dependencies.",
+      "data_models": [
+        "type Tier = 'flash' | 'pro'; type Thinking = 'low' | 'medium' | 'high'; type ToolPreset = 'read,bash' | 'all'",
+        "type SubagentTask = { prompt: string; cwd: string; tier?: Tier; thinking?: Thinking; tools?: ToolPreset; brief_path?: string; brief_digest?: string; session_id?: string }",
+        "type SubagentResult = { session_id: string; exit_code: number; final_text: string; tokens_in: number; tokens_out: number; wall_s: number }"
+      ],
+      "state_machine": [
+        "Job lifecycle: queued -> running (up to concurrency cap) -> completed | canceled; session_shutdown transitions all active jobs to canceled and sends SIGTERM/SIGKILL to child PIDs."
+      ],
+      "functions": [
+        "resolveTierModel(tier, config) -> string | undefined (pure, tiers.ts)",
+        "computeBriefDigest(content) -> string (MD5 hex matching OCaml Brief.digest_of, pure, tiers.ts)",
+        "buildPiSpawnArgs(task, resolvedModel, sessionId) -> string[] (pure, tiers.ts)",
+        "parsePiJsonLines(stdout) -> { finalText, tokensIn, tokensOut } (pure, tiers.ts)",
+        "SubagentRegistry.{run, start, wait, cancel, shutdownAll} (subagent.ts)"
+      ],
+      "layout": [
+        "extensions/bp3/tiers.ts (pure core)",
+        "extensions/bp3/subagent.ts (SubagentRegistry + Pi extension shell)",
+        "extensions/bp3/test/subagent.test.ts (node --test suite, auto-discovered by test/pi-ext.sh)"
+      ],
+      "names": [
+        "Pi tool: bp3_subagent",
+        "Modules: extensions/bp3/tiers.ts, extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts"
+      ],
+      "concepts": [
+        "Process-per-child cold subagent (pi -p --mode json --no-extensions with cooperative --tools read,bash and detached desk write isolation)",
+        "Pre-spawn brief_digest verification (prevents brief_edited before spending a single token)"
+      ],
+      "diagrams": [
+        {
+          "title": "bp3_subagent Pure Core + Registry Flow",
+          "format": "ascii",
+          "lines": [
+            "bp3_subagent({ action, tasks, job_id, concurrency })",
+            "   |",
+            "   +-> tiers.ts [pure]: verifyBriefDigest + resolveTierModel + buildPiSpawnArgs",
+            "   |",
+            "   +-> subagent.ts [SubagentRegistry]:",
+            "         run    -> bounded pool -> spawn `pi -p --mode json --no-extensions` -> parsePiJsonLines",
+            "         start  -> register job_id, launch pool detached, return { job_id, session_ids }",
+            "         wait   -> await job_id promise -> return results[]",
+            "         cancel -> SIGTERM/SIGKILL live child PIDs (also on session_shutdown)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "In-process AgentSession children",
+          "why_rejected": "Process-per-child isolates cwd, --no-extensions, and crashes cleanly while writing real ~/.pi/agent/sessions/ JSONL logs for Pi_tx."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Caller tampers with brief file or passes mismatched brief_digest",
+          "mitigation": "verifyBriefDigest checks MD5 of brief_path before spawning; mismatch returns { ok: false, error: 'brief_digest_mismatch' } with zero spawns."
+        },
+        {
+          "scenario": "Host Pi session exits while background graders are still running",
+          "mitigation": "session_shutdown invokes registry.shutdownAll() to kill all active child processes cleanly."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Plain JSON Schema + zero runtime npm deps in subagent.ts",
+        "before": "Importing typebox at runtime broke node --test outside Pi host.",
+        "after": "Use plain JSON Schema object for bp3_subagent parameters (matching extensions/bp3/index.ts) so subagent.ts runs identically in Pi and node --test.",
+        "owner_words": "Consistent with Wave 1 ask.1 implementation.",
+        "date": "2026-12-11"
+      }
+    ],
+    "red_chair": {
+      "findings": [],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (signed node/.ts scoped to extensions/bp3/)",
+        "docs/maps/pi-native/map.json#chapters.red_chair (inherits resolved rc-1, rc-2, rc-3)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-subagent-tiers-and-digest",
+        "node": "tiers.1",
+        "title": "subagent-tiers-and-digest",
+        "tldr": "Build pure extensions/bp3/tiers.ts (tier/thinking resolution, MD5 brief_digest check, spawn args, Pi JSON parser) and unit tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Implement pure extensions/bp3/tiers.ts (resolveTierModel, computeBriefDigest using node:crypto MD5 matching OCaml Digest.string, verifyBriefDigest, buildPiSpawnArgs with --mode json --no-extensions --thinking --tools --session-id, and parsePiJsonLines) plus unit tests in extensions/bp3/test/subagent.test.ts.",
+        "output": "extensions/bp3/tiers.ts, extensions/bp3/test/subagent.test.ts",
+        "acceptance": {
+          "objective": "Pure tier/thinking resolution, MD5 brief_digest verification, spawn arg construction, and Pi JSON event stream parsing pass all unit tests.",
+          "prove_by": [
+            "node --test extensions/bp3/test/subagent.test.ts",
+            "bash test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit tests in extensions/bp3/test/subagent.test.ts pass under test/pi-ext.sh and make check-full covering flash/pro tiers, thinking levels, MD5 digest match/mismatch, --no-extensions + --tools read,bash args, and Pi JSON stream extraction."
+        }
+      },
+      {
+        "id": "node-subagent-runner-and-tool",
+        "node": "subagent.1",
+        "title": "subagent-runner-and-tool",
+        "tldr": "Build standalone extensions/bp3/subagent.ts (SubagentRegistry run/start/wait/cancel, session_shutdown cleanup, bp3_subagent tool) and tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-subagent-tiers-and-digest"
+        ],
+        "intent": "Implement extensions/bp3/subagent.ts with bounded-concurrency SubagentRegistry (run, start, wait, cancel, shutdownAll), pre-spawn brief_digest verification, plain JSON Schema bp3_subagent tool registration, and session_shutdown cleanup, with unit tests (injected fake spawner) in extensions/bp3/test/subagent.test.ts and live pi -p -e ./extensions/bp3/subagent.ts load verification.",
+        "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts",
+        "acceptance": {
+          "objective": "bp3_subagent executes sync batches and background start/wait/cancel jobs with bounded concurrency, rejects digest mismatches pre-spawn, cleans up on shutdown, and loads cleanly in Pi.",
+          "prove_by": [
+            "node --test extensions/bp3/test/subagent.test.ts",
+            "bash test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "All unit tests pass (sync concurrency cap, background start/wait/cancel, shutdown kill, digest mismatch rejection, tool registration) under make check-full and pi -p --no-extensions --no-session -e ./extensions/bp3/subagent.ts loads with zero errors."
+        }
+      }
+    ]
+  }
+}
