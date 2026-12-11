@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-pi-ext-goal-loop",
+  "status": "proposed",
+  "date": "2026-12-11",
+  "title": "Pi /goal Extension: Deterministic agent_before_settle Continuation Loop (/goal /induct-yolo)",
+  "tldr": "Build standalone extensions/bp3/goal.ts implementing /goal (/goal /induct-yolo <quest|map>, /goal --check, /goal stop) over Pi's agent_before_settle hook with real bp3/shell verification.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "When running unattended quests or maps in Pi, the LLM can pause mid-quest after a node finishes or after a minor snag, forcing the user to manually nudge it to continue. Claude Code's /goal relies on a transcript-only judge that never runs commands or reads state, so it can be fooled by confident prose.",
+      "goal": "Ship standalone extensions/bp3/goal.ts implementing a /goal wrapper command (/goal /induct-yolo <quest|map>, /goal /induct <quest|map>, /goal \"<objective>\" --check \"<cmd>\", /goal stop) driven by Pi's agent_before_settle hook: runs real deterministic checks (bp3 q r, bp3 map wave, or shell command exit code) before allowing Pi to settle, respects user aborts and --max N caps, and displays live progress in the footer.",
+      "demo": [
+        "$ node --test extensions/bp3/test/goal.test.ts -> verifies /goal command parsing (/induct-yolo quest/map, --check, --max, stop), deterministic quest/map/check evaluation, abort-respect, max-round stopping, and extension hook registration",
+        "$ pi -p --no-extensions --no-session --thinking low --tools read -e ./extensions/bp3/goal.ts \"reply ok\" -> loads standalone /goal extension with zero errors"
+      ],
+      "success_picture": [
+        "Pure goal parser & evaluator in extensions/bp3/goal.ts handles /goal /induct-yolo <quest|map>, /goal /induct <quest|map>, /goal \"<objective>\" --check \"<cmd>\" [--max N], and /goal stop.",
+        "agent_before_settle runs real deterministic checks (bp3 q r <quest> until quest_fin or only blocked/human-actor nodes remain; bp3 map wave <map> until launchable/in_flight empty; or --check command until exit 0) and requests continuation when work remains.",
+        "User aborts, /goal stop, and --max N cap always halt cleanly; footer status (ctx.ui.setStatus('goal', ...)) tracks live round count.",
+        "All unit tests in extensions/bp3/test/goal.test.ts pass under bash test/pi-ext.sh and make check-full, and pi -p -e ./extensions/bp3/goal.ts loads cleanly."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "from_map": "pi-native",
+        "reason": "Inherits Entry/Exit Pass preflight research from docs/maps/pi-native/map.json#chapters.shape.preflight_research (verified Pi 1.9.0 agent_before_settle continuation semantics in docs/extensions.md:336,665 and pi.sendUserMessage expandPromptTemplates: true)."
+      }
+    },
+    "scope": {
+      "in": [
+        "Pure command parser, deterministic quest/map/check evaluators, and footer status formatter in extensions/bp3/goal.ts.",
+        "Thin Pi extension wiring in extensions/bp3/goal.ts: registerCommand('goal', ...), agent_before_settle continuation handler, and session_shutdown cleanup.",
+        "Unit tests in extensions/bp3/test/goal.test.ts covering all command forms, quest_fin/blocked/ready/needs_fix transitions, map wave completion, shell exit 0/non-zero, --max cap, abort-respect, and handler registration."
+      ],
+      "out": [
+        "Wiring ./goal.ts into extensions/bp3/package.json — Wave 3 quest 2026-12-11-pi-install-and-skills.",
+        "Transcript-only LLM judge — deliberately omitted in favor of real deterministic bp3 and shell gates."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Pi slash command /goal /induct-yolo <slug> [--max N] or /goal /induct <slug> [--max N]",
+        "Pi slash command /goal \"<objective>\" --check \"<cmd>\" [--max N]",
+        "Pi slash command /goal stop (or /goal with no args to inspect current goal)",
+        "Pi agent_before_settle lifecycle event"
+      ],
+      "outputs": [
+        "Dispatches wrapped command/prompt via pi.sendUserMessage(prompt, { expandPromptTemplates: true })",
+        "On agent_before_settle: evaluates deterministic gate; returns continuation prompt when work remains within maxRounds, or clears goal and settles when satisfied/blocked/capped/aborted",
+        "Updates footer ctx.ui.setStatus('goal', 'goal <round>/<max>: <label>') in TUI mode (clears on settle/stop)"
+      ],
+      "error_codes": [
+        "Invalid /goal syntax notifies usage without crashing; deterministic check spawn errors stop the loop safely with an explicit reason."
+      ]
+    },
+    "design": {
+      "summary": "Single cohesive standalone Pi extension extensions/bp3/goal.ts separating pure command parsing and deterministic settlement decisions from the thin Pi command/hook shell. Zero npm runtime dependencies.",
+      "data_models": [
+        "type GoalKind = { kind: 'bp3'; target: string } | { kind: 'check'; command: string; objective: string }",
+        "type GoalState = { spec: GoalKind; round: number; maxRounds: number; active: boolean }",
+        "type SettleDecision = { action: 'stop'; reason: string } | { action: 'continue'; prompt: string }"
+      ],
+      "state_machine": [
+        "Idle --[/goal ...]--> Active(round=1) --[agent_before_settle: work remains & round < max & !aborted]--> Active(round+1) --[satisfied | blocked | capped | aborted | /goal stop]--> Idle"
+      ],
+      "functions": [
+        "parseGoalArgs(rawArgs) -> ParsedGoalCommand (pure)",
+        "evaluateBp3QuestVerdict(qJson) -> SettleDecision (pure)",
+        "evaluateBp3MapWaveVerdict(mJson) -> SettleDecision (pure)",
+        "evaluateShellCheck(exitCode, outputTail) -> SettleDecision (pure)",
+        "formatGoalStatus(state) -> string | undefined (pure)",
+        "default function bp3GoalExtension(pi: ExtensionAPI) -> void"
+      ],
+      "layout": [
+        "extensions/bp3/goal.ts",
+        "extensions/bp3/test/goal.test.ts (auto-discovered by test/pi-ext.sh)"
+      ],
+      "names": [
+        "Pi command: /goal",
+        "Footer status key: goal",
+        "Modules: extensions/bp3/goal.ts, extensions/bp3/test/goal.test.ts"
+      ],
+      "concepts": [
+        "Deterministic agent_before_settle gate (verifies real bp3 SQLite state or shell exit code before Pi settles, strictly stronger than transcript-only /goal judges)"
+      ],
+      "diagrams": [
+        {
+          "title": "/goal Deterministic Continuation Loop",
+          "format": "ascii",
+          "lines": [
+            "/goal /induct-yolo <slug> [--max 10]",
+            "   |",
+            "   +-> sendUserMessage('/induct-yolo <slug>', { expandPromptTemplates: true })",
+            "   |",
+            "   v",
+            "[agent loop runs] ---> agent_before_settle",
+            "                          |",
+            "                          +-> bp3 q r <slug> / bp3 map wave <slug> / shell --check",
+            "                          |     ├── quest_fin | blocked | exit 0 | aborted | cap -> STOP & clear footer",
+            "                          |     └── ready / needs_fix / non-zero -> CONTINUE (round + 1)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Transcript-only LLM judge like Claude Code /goal",
+          "why_rejected": "Can be fooled by confident prose without running checks; bp3 q r and shell exit codes are deterministic and fast."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Quest only has human-actor or blocked nodes left",
+          "mitigation": "evaluateBp3QuestVerdict detects zero actionable ready/needs_fix nodes (or human-actor only) and stops cleanly instead of spinning to --max."
+        },
+        {
+          "scenario": "User presses Ctrl+C / aborts mid-run",
+          "mitigation": "agent_before_settle is skipped on abort by Pi, and session_shutdown / /goal stop clears GoalState immediately."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Wrapper UX (/goal /induct-yolo <slug>) as primary syntax",
+        "before": "Flag-heavy --quest <slug> syntax.",
+        "after": "Support /goal /induct-yolo <slug> and /goal /induct <slug> directly (auto-detecting quest vs map via bp3 q r / bp3 map wave) alongside /goal \"<objective>\" --check \"<cmd>\" and /goal stop.",
+        "owner_words": "let's also add a /goal style extension as well ... something like /goal /induct-yolo",
+        "date": "2026-12-11"
+      }
+    ],
+    "red_chair": {
+      "findings": [],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (signed node/.ts scoped to extensions/bp3/)",
+        "docs/dossiers/agent-harness-landscape.md:385 (transcript-only /goal weakness)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-goal-parser-and-evaluator",
+        "node": "goal-core.1",
+        "title": "goal-parser-and-evaluator",
+        "tldr": "Build pure /goal argument parser and deterministic quest/map/check evaluators in extensions/bp3/goal.ts with unit tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Implement pure /goal argument parsing (/induct-yolo <slug>, /induct <slug>, --check, --max, stop), deterministic quest/map/shell settlement evaluators (stopping cleanly on quest_fin, blocked/human-actor-only, wave done, exit 0, or max rounds), and footer formatter in extensions/bp3/goal.ts with unit tests in extensions/bp3/test/goal.test.ts.",
+        "output": "extensions/bp3/goal.ts, extensions/bp3/test/goal.test.ts",
+        "acceptance": {
+          "objective": "Pure /goal parsing and deterministic settlement decisions pass all unit tests.",
+          "prove_by": [
+            "node --test extensions/bp3/test/goal.test.ts",
+            "bash test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit tests in extensions/bp3/test/goal.test.ts pass covering /induct-yolo quest/map parsing, --check parsing, --max caps, quest_fin/blocked/human-actor/ready/needs_fix verdicts, map wave completion, and shell check pass/fail."
+        }
+      },
+      {
+        "id": "node-goal-extension-wiring",
+        "node": "goal-ext.1",
+        "title": "goal-extension-wiring",
+        "tldr": "Wire /goal command, agent_before_settle continuation loop, footer status, and live Pi load test in extensions/bp3/goal.ts.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-goal-parser-and-evaluator"
+        ],
+        "intent": "Complete extensions/bp3/goal.ts Pi extension wiring: registerCommand('goal', ...) dispatching wrapped prompts via sendUserMessage({ expandPromptTemplates: true }), agent_before_settle running deterministic bp3/shell checks and requesting continuation, footer status updates guarded by ctx.hasUI, and /goal stop + session_shutdown cleanup, with handler unit tests in extensions/bp3/test/goal.test.ts and live pi -p -e ./extensions/bp3/goal.ts smoke verification.",
+        "output": "extensions/bp3/goal.ts, extensions/bp3/test/goal.test.ts",
+        "acceptance": {
+          "objective": "extensions/bp3/goal.ts loads cleanly in Pi, registers /goal and agent_before_settle, drives deterministic continuation loops, and stops cleanly on completion/stop/cap.",
+          "prove_by": [
+            "node --test extensions/bp3/test/goal.test.ts",
+            "bash test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "All handler unit tests pass under make check-full and pi -p --no-extensions --no-session -e ./extensions/bp3/goal.ts loads with zero errors."
+        }
+      }
+    ]
+  }
+}
