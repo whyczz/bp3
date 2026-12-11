@@ -1024,8 +1024,40 @@ let case_downstream_dependents _ =
   assert_equal [] (Quest_map.downstream_dependents ~quest:"q-leaf" spec);
   assert_equal [] (Quest_map.downstream_dependents ~quest:"q-missing" spec)
 
+let case_cross_repo_dep_parse_and_mermaid _ =
+  let json = {|{
+    "version": 1, "id": "xrepo-m", "title": "XRepo", "tldr": "Cross-repo dep parse",
+    "context": "ctx", "status": "proposed",
+    "tracks": [{"id": "t", "title": "T"}],
+    "quests": [
+      {"slug": "q-main", "track": "t", "summary": "main",
+       "depends_on": ["margin:2026-12-11-margin-canvas"], "owns": ["src/**"]}
+    ]
+  }|} in
+  let spec = must_parse json in
+  assert_equal [ "margin:2026-12-11-margin-canvas" ] (List.hd spec.quests).q_depends_on;
+  let ev = Quest_map.evaluate spec Quest_map.empty_facts in
+  let mmd = Quest_map.render_mermaid ~generated_at:"2026-12-11T00:00:00Z" ev in
+  assert_bool "mermaid sanitizes colon in cross-repo dep edge"
+    (let needle = "margin_2026_12_11_margin_canvas -->|dep| q_main" in
+     let nl = String.length needle and ml = String.length mmd in
+     let rec find i = i + nl <= ml && (String.sub mmd i nl = needle || find (i + 1)) in
+     find 0);
+  List.iter (fun bad ->
+    let j = Printf.sprintf {|{
+      "version": 1, "id": "bad-m", "title": "Bad", "tldr": "Bad",
+      "context": "ctx", "status": "proposed",
+      "tracks": [{"id": "t", "title": "T"}],
+      "quests": [{"slug": "q1", "track": "t", "summary": "s", "depends_on": [%S], "owns": ["a"]}]
+    }|} bad in
+    match Quest_map.parse_string j with
+    | Ok _ -> assert_failure ("expected map parse error for bad dep: " ^ bad)
+    | Error _ -> ())
+    [ ":foo"; "margin:"; "a:b:c"; "UPPER:slug" ]
+
 let suite =
   "quest_map" >::: [
+    "case_cross_repo_dep_parse_and_mermaid" >:: case_cross_repo_dep_parse_and_mermaid;
     "case_parse_valid_and_statuses" >:: case_parse_valid_and_statuses;
     "case_valid_parallel_wave_group_all_cases" >:: case_valid_parallel_wave_group_all_cases;
     "case_downstream_dependents" >:: case_downstream_dependents;

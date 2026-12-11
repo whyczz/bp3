@@ -560,9 +560,36 @@ let case_preflight_research_red_ink_dims_and_node_tldr _ =
     {|{"version":1,"quest":"q","title":"T","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"T","tldr":123,"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     ".tldr must be a string"
 
+let case_dep_ref_and_cross_repo_quest_deps _ =
+  assert_equal (Ok (Dep_ref.Local "foo-bar")) (Dep_ref.parse "foo-bar");
+  assert_equal
+    (Ok (Dep_ref.Cross_repo { repo = "margin"; slug = "2026-12-11-margin-canvas" }))
+    (Dep_ref.parse "margin:2026-12-11-margin-canvas");
+  assert_equal "margin:2026-12-11-margin-canvas"
+    (Dep_ref.to_string (Dep_ref.Cross_repo { repo = "margin"; slug = "2026-12-11-margin-canvas" }));
+  assert_bool "is_cross_repo true" (Dep_ref.is_cross_repo (Dep_ref.Cross_repo { repo = "m"; slug = "q" }));
+  assert_bool "is_cross_repo false" (not (Dep_ref.is_cross_repo (Dep_ref.Local "q")));
+  List.iter (fun bad ->
+    assert_bool ("should reject " ^ bad) (not (Dep_ref.is_valid bad)))
+    [ ""; ":foo"; "margin:"; "a:b:c"; "Margin:foo"; "margin:foo_bar"; "margin:foo bar" ];
+  let ok_json = {|{
+    "version": 1, "quest": "q-xrepo", "title": "X", "tldr": "t", "bump": "patch",
+    "depends_on": ["local-q", "margin:2026-12-11-margin-canvas"],
+    "chapters": {"nodes": [{"id": "n1", "title": "N1", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}]}
+  }|} in
+  let spec = Result.get_ok (Quest_spec.parse_string ok_json) in
+  assert_equal [ "local-q"; "margin:2026-12-11-margin-canvas" ] spec.depends_on;
+  assert_invalid "malformed cross-repo dep"
+    {|{"version":1,"quest":"q-bad","title":"X","tldr":"t","bump":"patch","depends_on":["a:b:c"],"chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
+    "invalid cross-repo dependency ref";
+  assert_invalid "empty repo side"
+    {|{"version":1,"quest":"q-bad2","title":"X","tldr":"t","bump":"patch","depends_on":[":slug"],"chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
+    "invalid cross-repo dependency ref"
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
+       "case_dep_ref_and_cross_repo_quest_deps" >:: case_dep_ref_and_cross_repo_quest_deps;
        "case_parse_valid_spec_and_render_acceptance" >:: case_parse_valid_spec_and_render_acceptance;
        "case_parse_rejects_malformed_and_invalid_specs" >:: case_parse_rejects_malformed_and_invalid_specs;
        "case_topo_sort_handles_exp_prefixed_ids" >:: case_topo_sort_handles_exp_prefixed_ids;

@@ -342,9 +342,17 @@ let decode_quest idx : map_quest_spec Json_decode.t =
         | Error _ as e -> e
         | Ok xs ->
             let ds = dedup xs in
-            if raw_slug <> "" && List.mem raw_slug ds then
-              Error [ label_prefix ^ " cannot depend on itself" ]
-            else Ok ds in
+            let self_err =
+              if raw_slug <> "" && List.mem raw_slug ds then
+                [ label_prefix ^ " cannot depend on itself" ]
+              else [] in
+            let bad =
+              List.filter_map (fun d ->
+                match Dep_ref.parse d with
+                | Ok _ -> None
+                | Error msg -> Some (label_prefix ^ ".depends_on: " ^ msg)) ds in
+            let errs = self_err @ bad in
+            if errs = [] then Ok ds else Error errs in
       let decode_owns obj =
         match string_list_field ~allow_empty:true "owns" obj with
         | Error _ as e -> e
