@@ -119,7 +119,7 @@ describe("fsm.ts orthogonal projections & header", () => {
     assert.equal(isFsmIdle(finishedSnap), true);
     assert.equal(formatFsmHeader(finishedSnap), null);
     assert.equal(renderStatusline(finishedSnap), undefined);
-    assert.equal(renderStatusline(finishedSnap, "bp3"), "bp3:bp3 idle");
+    assert.equal(renderStatusline(finishedSnap, "bp3"), "bp3(bp3): idle");
     assert.ok(formatBp3Report(finishedSnap).includes("idle"));
 
     const canceledSnap = parseFsmVerdicts(
@@ -235,7 +235,8 @@ describe("statusline.ts & hooks.ts", () => {
       },
       map: { slug: "pi-native", wave: 1, status: "active" },
     };
-    assert.equal(renderStatusline(snap, "predictor"), "bp3:predictor q1 [n1:todo] | map:pi-native w1");
+    assert.equal(renderStatusline(snap), "bp3: q1 [n1:todo] | map:pi-native w1");
+    assert.equal(renderStatusline(snap, "predictor"), "bp3(predictor): q1 [n1:todo] | map:pi-native w1");
     const rep = formatBp3Report(snap);
     assert.ok(rep.includes("/tmp/desks/quests/q1") && rep.includes("handoff"));
   });

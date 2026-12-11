@@ -59,7 +59,7 @@ sha="$(git -C "$proj" rev-parse HEAD)"
 
 payload="$(printf '{"cwd":"%s","context_window":{"context_window_size":1048576,"used_percentage":25.0,"total_input_tokens":200000,"total_output_tokens":60000}}' "$proj")"
 out="$(printf '%s' "$payload" | NO_COLOR=1 "$script")"
-assert_contains "$out" "bp3: demo-q" "quest name"
+assert_contains "$out" "bp3(repo): demo-q" "quest name"
 assert_contains "$out" "[████░░░░] 1/2 (50%)" "progress bar and pct"
 assert_contains "$out" "2-second (handed_off c1)" "active node and state"
 assert_contains "$out" "ctx 262k/1.0M (25%)" "context token usage"
@@ -67,7 +67,7 @@ assert_contains "$out" "ctx 262k/1.0M (25%)" "context token usage"
 # 3. Red-ink working copy takes precedence over active/landed quest.json
 touch "$proj/docs/quests/demo-q/quest.red-ink.json"
 out="$(printf '%s' "$payload" | NO_COLOR=1 "$script")"
-assert_contains "$out" "bp3: demo-q [red-ink]" "red-ink mode"
+assert_contains "$out" "bp3(repo): demo-q [red-ink]" "red-ink mode"
 assert_contains "$out" "ctx 262k/1.0M (25%)" "context tokens in red-ink mode"
 rm -f "$proj/docs/quests/demo-q/quest.red-ink.json"
 
@@ -81,7 +81,7 @@ rm -rf "$proj/docs/quests/second-q"
 # 4. Idle bp3 repo (no active quest) still prints context tokens and exits 0
 write_quest_json "$proj/docs/quests/demo-q/quest.json" "demo-q" "landed"
 out="$(printf '%s' "$payload" | NO_COLOR=1 "$script")"
-assert_contains "$out" "bp3: idle" "idle state"
+assert_contains "$out" "bp3(repo): idle" "idle state"
 assert_contains "$out" "ctx 262k/1.0M (25%)" "context tokens in idle state"
 
 # 4. Non-bp3 directory prints context tokens only and exits 0
@@ -124,40 +124,40 @@ printf '{"session_id":"sess-B","target_kind":"quest","quest":"q-beta","map":null
 # 6a. Parallel sessions sess-A (session_id) and sess-B (conversationId) show distinct quests simultaneously
 pay_a="$(printf '{"session_id":"sess-A","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_a="$(printf '%s' "$pay_a" | NO_COLOR=1 "$script")"
-assert_contains "$out_a" "bp3: q-alpha [████░░░░] 1/2 (50%)" "sess-A induct progress"
+assert_contains "$out_a" "bp3(repo): q-alpha [████░░░░] 1/2 (50%)" "sess-A induct progress"
 assert_contains "$out_a" "2-second (handed_off c1)" "sess-A active node"
 assert_contains "$out_a" "ctx 200k/1.0M (20%)" "sess-A ctx"
 
 pay_b="$(printf '{"conversationId":"sess-B","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_b="$(printf '%s' "$pay_b" | NO_COLOR=1 "$script")"
-assert_contains "$out_b" "bp3: q-beta [red-ink]" "sess-B red-ink mode"
+assert_contains "$out_b" "bp3(repo): q-beta [red-ink]" "sess-B red-ink mode"
 assert_contains "$out_b" "ctx 200k/1.0M (20%)" "sess-B ctx"
 
-# 6b. Unbound session sess-C shows bp3: idle even with stale-q/quest.2b-reviewed.json on disk
+# 6b. Unbound session sess-C shows bp3(repo): idle even with stale-q/quest.2b-reviewed.json on disk
 pay_c="$(printf '{"session_id":"sess-C","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_c="$(printf '%s' "$pay_c" | NO_COLOR=1 "$script")"
-assert_contains "$out_c" "bp3: idle" "unbound sess-C not hijacked by stale 2b-reviewed"
+assert_contains "$out_c" "bp3(repo): idle" "unbound sess-C not hijacked by stale 2b-reviewed"
 assert_contains "$out_c" "ctx 200k/1.0M (20%)" "unbound sess-C ctx"
 
-# 6b2. Malformed session_id (../evil) fails safe to bp3: idle (never falls back to global red-ink glob)
+# 6b2. Malformed session_id (../evil) fails safe to bp3(repo): idle (never falls back to global red-ink glob)
 pay_bad="$(printf '{"session_id":"../evil","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_bad="$(printf '%s' "$pay_bad" | NO_COLOR=1 "$script")"
-assert_contains "$out_bad" "bp3: idle" "invalid session_id fails safe to idle"
+assert_contains "$out_bad" "bp3(repo): idle" "invalid session_id fails safe to idle"
 
-# 6c. Deleting q-beta/quest.red-ink.json immediately unfreezes sess-B -> bp3: idle
+# 6c. Deleting q-beta/quest.red-ink.json immediately unfreezes sess-B -> bp3(repo): idle
 rm -f "$proj/docs/quests/q-beta/quest.red-ink.json"
 out_b2="$(printf '%s' "$pay_b" | NO_COLOR=1 "$script")"
-assert_contains "$out_b2" "bp3: idle" "sess-B drops red-ink when working copy removed"
+assert_contains "$out_b2" "bp3(repo): idle" "sess-B drops red-ink when working copy removed"
 
 # 6d. transcript_path fallback extracts session ID when session_id / conversation_id omitted
 pay_tx="$(printf '{"transcript_path":"/Users/test/.gemini/antigravity-cli/brain/sess-A/.system_generated/logs/transcript.jsonl","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_tx="$(printf '%s' "$pay_tx" | NO_COLOR=1 "$script")"
-assert_contains "$out_tx" "bp3: q-alpha [████░░░░] 1/2 (50%)" "transcript_path fallback resolves sess-A"
+assert_contains "$out_tx" "bp3(repo): q-alpha [████░░░░] 1/2 (50%)" "transcript_path fallback resolves sess-A"
 
-# 6e. Promoted/landed bound quest drops session to bp3: idle
+# 6e. Promoted/landed bound quest drops session to bp3(repo): idle
 write_quest_json "$proj/docs/quests/q-alpha/quest.json" "q-alpha" "landed"
 out_a_landed="$(printf '%s' "$pay_a" | NO_COLOR=1 "$script")"
-assert_contains "$out_a_landed" "bp3: idle" "landed bound quest drops to idle"
+assert_contains "$out_a_landed" "bp3(repo): idle" "landed bound quest drops to idle"
 write_quest_json "$proj/docs/quests/q-alpha/quest.json" "q-alpha" "proposed"
 
 # 6f. Worktree on quest/<slug> branch falls back to quest/<slug> for an unbound session
@@ -165,7 +165,7 @@ wt_q="$work/wt-q-alpha"
 git -C "$proj" worktree add -q -b quest/q-alpha "$wt_q"
 pay_wt="$(printf '{"session_id":"sess-wt-unbound","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$wt_q")"
 out_wt="$(printf '%s' "$pay_wt" | NO_COLOR=1 "$script")"
-assert_contains "$out_wt" "bp3: q-alpha [████░░░░] 1/2 (50%)" "quest/<slug> worktree fallback for unbound session"
+assert_contains "$out_wt" "bp3(repo): q-alpha [████░░░░] 1/2 (50%)" "quest/<slug> worktree fallback for unbound session"
 git -C "$proj" worktree remove --force "$wt_q"
 
 # 6g. Host repo (no $host/bin/bp3, single installed bp3 binary on PATH) resolves session binding cleanly
@@ -186,7 +186,7 @@ mkdir -p "$host_sess"
 printf '{"session_id":"host-S","target_kind":"quest","quest":"host-q","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1795640000}\n' > "$host_sess/host-S.json"
 pay_host="$(printf '{"conversation_id":"host-S","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":15.0}}' "$host")"
 out_host="$(printf '%s' "$pay_host" | NO_COLOR=1 env -u BP3_Q_BIN PATH="$work/bin:$PATH" "$script")"
-assert_contains "$out_host" "bp3: host-q [░░░░░░░░] 0/1 (0%)" "host repo session lookup"
+assert_contains "$out_host" "bp3(host-repo): host-q [░░░░░░░░] 0/1 (0%)" "host repo session lookup"
 
 # --- fast-statusline status.1: deterministic fork caps, shared per-repo cache, fallback, bounded stdin ---
 count_lines() {
@@ -271,7 +271,7 @@ done
 : > "$bp3_log"
 pay_fast="$(printf '{"session_id":"sess-fast","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":25.0}}' "$fast_repo")"
 out_fast="$(printf '%s' "$pay_fast" | NO_COLOR=1 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" PATH="$shim_dir:$PATH" "$script")"
-assert_contains "$out_fast" "bp3: fast-q [████░░░░] 1/2 (50%)" "50-quest cold miss progress"
+assert_contains "$out_fast" "bp3(fast-repo): fast-q [████░░░░] 1/2 (50%)" "50-quest cold miss progress"
 assert_contains "$out_fast" "2-second (handed_off c1)" "50-quest cold miss active node"
 assert_contains "$out_fast" "ctx 250k/1.0M (25%)" "50-quest cold miss ctx"
 printf '%s' "$out_fast" | grep -qE '\| [0-9]+[smh]' || fail "50-quest cold miss missing wall time: $out_fast"
@@ -307,7 +307,7 @@ rm -f "$fast_common/bp3/cache"/*.tsv
 for psid in sess-p1 sess-p2 sess-p3 sess-p4 sess-p5; do
   pay_p="$(printf '{"session_id":"%s","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":30.0}}' "$psid" "$fast_repo")"
   out_p="$(printf '%s' "$pay_p" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=30 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" PATH="$shim_dir:$PATH" "$script")"
-  assert_contains "$out_p" "bp3: fast-q [████░░░░] 1/2 (50%)" "shared cache $psid progress"
+  assert_contains "$out_p" "bp3(fast-repo): fast-q [████░░░░] 1/2 (50%)" "shared cache $psid progress"
   assert_contains "$out_p" "2-second (handed_off c1)" "shared cache $psid node"
 done
 p_bp3="$(count_lines "$bp3_log" '.')"
@@ -340,7 +340,7 @@ done
 for psid in sess-p1 sess-p2 sess-p3 sess-p4 sess-p5; do
   out_p="$(cat "$par_dir/${psid}.out")"
   err_p="$(cat "$par_dir/${psid}.err")"
-  assert_contains "$out_p" "bp3: fast-q [████░░░░] 1/2 (50%)" "parallel cold race $psid progress"
+  assert_contains "$out_p" "bp3(fast-repo): fast-q [████░░░░] 1/2 (50%)" "parallel cold race $psid progress"
   [ -z "$err_p" ] || fail "parallel cold race $psid leaked stderr: $err_p"
 done
 par_bp3="$(count_lines "$bp3_log" '.')"
@@ -357,7 +357,7 @@ sqlite3 "$BP3_DB" "DELETE FROM ledger_events WHERE quest='old-99' AND bp3_versio
 (cd "$fast_repo" && BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" ./bin/bp3 q fast-q n node-2-second e grade --verdict ship --reason "shipped" >/dev/null)
 pay_p1="$(printf '{"session_id":"sess-p1","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":30.0}}' "$fast_repo")"
 out_after="$(printf '%s' "$pay_p1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_after" "bp3: fast-q [████████] 2/2 (100%)" "instant loose-ref invalidation progress"
+assert_contains "$out_after" "bp3(fast-repo): fast-q [████████] 2/2 (100%)" "instant loose-ref invalidation progress"
 assert_contains "$out_after" "finished (goal_fin)" "instant loose-ref invalidation goal_fin"
 
 # 10. Single-flight lock: peer holding fresh lock serves existing cache (0 bp3 calls); stale lock (>10s) is reclaimed
@@ -372,7 +372,7 @@ mkdir -p "$rlock_dir"
 date -u +%s > "$rlock_dir/ts"
 : > "$bp3_log"
 out_swr="$(printf '%s' "$pay_p1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=5 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_swr" "bp3: fast-q [████████] 2/2 (100%)" "single-flight peer serves stale-while-revalidate cache"
+assert_contains "$out_swr" "bp3(fast-repo): fast-q [████████] 2/2 (100%)" "single-flight peer serves stale-while-revalidate cache"
 [ "$(count_lines "$bp3_log" '.')" -eq 0 ] || fail "peer holding lock should avoid duplicate bp3 fork, got $(count_lines "$bp3_log" '.')"
 checks=$((checks + 1))
 
@@ -381,7 +381,7 @@ rm -f "$rcache_file"
 printf '1\n' > "$rlock_dir/ts"
 : > "$bp3_log"
 out_reclaim="$(printf '%s' "$pay_p1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=5 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_reclaim" "bp3: fast-q [████████] 2/2 (100%)" "stale lock reclaimed cleanly"
+assert_contains "$out_reclaim" "bp3(fast-repo): fast-q [████████] 2/2 (100%)" "stale lock reclaimed cleanly"
 [ ! -d "$rlock_dir" ] || fail "stale lock directory was not released"
 checks=$((checks + 1))
 
@@ -391,7 +391,7 @@ rm -f "$fast_common/bp3/cache"/*.tsv
 : > "$bp3_log"
 pay_idle="$(printf '{"session_id":"sess-idle","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":10.0}}' "$fast_repo")"
 out_idle="$(printf '%s' "$pay_idle" | NO_COLOR=1 BP3_ROOT="$fast_repo" BP3_Q_BIN="$fast_repo/_build/default/src/quest/main.exe" PATH="$shim_dir:$PATH" "$script")"
-assert_contains "$out_idle" "bp3: idle" "idle fast-exit output"
+assert_contains "$out_idle" "bp3(fast-repo): idle" "idle fast-exit output"
 [ "$(count_lines "$tool_log" '^grep ')" -eq 0 ] || fail "idle fast-exit should run 0 greps"
 [ "$(count_lines "$bp3_log" '.')" -eq 0 ] || fail "idle fast-exit should run 0 bp3 calls"
 checks=$((checks + 2))
@@ -427,7 +427,7 @@ leg_sha="$(git -C "$legacy_repo" rev-parse HEAD)"
 (cd "$legacy_repo" && BP3_ROOT="$legacy_repo" ./bin/bp3 q legacy-q n node-2-second e handoff --commit "$leg_sha" --reason "wip" >/dev/null)
 pay_leg="$(printf '{"cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":40.0}}' "$legacy_repo")"
 out_leg="$(printf '%s' "$pay_leg" | NO_COLOR=1 "$script")"
-assert_contains "$out_leg" "bp3: legacy-q [████░░░░] 1/2 (50%)" "older bp3 --fast fallback progress"
+assert_contains "$out_leg" "bp3(legacy-repo): legacy-q [████░░░░] 1/2 (50%)" "older bp3 --fast fallback progress"
 assert_contains "$out_leg" "2-second (handed_off c1)" "older bp3 --fast fallback active node"
 
 # 13. Bounded stdin read: unclosed pipe exits 0 within ~2s (never blocks 10s until 5s SIGKILL)
@@ -463,7 +463,7 @@ mkdir -p "$sub_common/bp3/session-to-statusline"
 printf '{"session_id":"sess-sub","target_kind":"quest","quest":"sub-q","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$sub_common/bp3/session-to-statusline/sess-sub.json"
 pay_sub="$(printf '{"session_id":"sess-sub","cwd":"%s/sub/deep","context_window":{"context_window_size":1000000,"used_percentage":25.0}}' "$sub_outer")"
 out_sub="$(printf '%s' "$pay_sub" | NO_COLOR=1 "$script")"
-assert_contains "$out_sub" "bp3: sub-q [░░░░░░░░] 0/1 (0%)" "nested subdir session lookup progress"
+assert_contains "$out_sub" "bp3(subrepo): sub-q [░░░░░░░░] 0/1 (0%)" "nested subdir session lookup progress"
 assert_contains "$out_sub" "1-first (todo c1)" "nested subdir session lookup node"
 [ ! -e "$work/outer/.git" ] || fail "spurious .git directory created at $work/outer/.git"
 [ ! -e "$work/outer/mid/.git" ] || fail "spurious .git directory created at $work/outer/mid/.git"
@@ -478,7 +478,7 @@ mkdir -p "$legacy_sess_dir"
 printf '{"session_id":"sess-legacy-only","quest":"q-alpha","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$legacy_sess_dir/sess-legacy-only.json"
 pay_leg_only="$(printf '{"session_id":"sess-legacy-only","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_leg_only="$(printf '%s' "$pay_leg_only" | NO_COLOR=1 "$script")"
-assert_contains "$out_leg_only" "bp3: idle" "legacy sessions/ directory strictly ignored"
+assert_contains "$out_leg_only" "bp3(repo): idle" "legacy sessions/ directory strictly ignored"
 rm -rf "$legacy_sess_dir"
 
 # 15b. Draft-desk quest red-ink renders from master cwd; deleting copy drops to idle; traversal red_ink_path rejected
@@ -492,38 +492,38 @@ touch "$draft_wt/docs/maps/demo-map/map.red-ink.json"
 printf '{"session_id":"sess-draft-q","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"docs/quests/q-beta/quest.red-ink.json","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-draft-q.json"
 pay_dq="$(printf '{"session_id":"sess-draft-q","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_dq="$(printf '%s' "$pay_dq" | NO_COLOR=1 "$script")"
-assert_contains "$out_dq" "bp3: q-beta [red-ink]" "draft-desk quest red-ink from master cwd"
+assert_contains "$out_dq" "bp3(repo): q-beta [red-ink]" "draft-desk quest red-ink from master cwd"
 
 rm -f "$draft_wt/docs/quests/q-beta/quest.red-ink.json"
 out_dq_gone="$(printf '%s' "$pay_dq" | NO_COLOR=1 "$script")"
-assert_contains "$out_dq_gone" "bp3: idle" "draft-desk quest red-ink drops to idle when copy deleted"
+assert_contains "$out_dq_gone" "bp3(repo): idle" "draft-desk quest red-ink drops to idle when copy deleted"
 
 # Missing/deleted s_desk must fail closed even if a stale in-repo copy exists under $root
 touch "$proj/docs/quests/q-beta/quest.red-ink.json"
 printf '{"session_id":"sess-gone-desk","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s/no-such-draft-desk","red_ink_path":"docs/quests/q-beta/quest.red-ink.json","updated_ts":1796100000}\n' "$work" > "$sess_dir/sess-gone-desk.json"
 pay_gd="$(printf '{"session_id":"sess-gone-desk","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_gd="$(printf '%s' "$pay_gd" | NO_COLOR=1 "$script")"
-assert_contains "$out_gd" "bp3: idle" "missing s_desk fails closed instead of falling back to root"
+assert_contains "$out_gd" "bp3(repo): idle" "missing s_desk fails closed instead of falling back to root"
 rm -f "$proj/docs/quests/q-beta/quest.red-ink.json"
 
 # Traversal red_ink_path must be rejected
 printf '{"session_id":"sess-trav","target_kind":"quest","quest":"q-beta","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"../../etc/hosts","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-trav.json"
 pay_trav="$(printf '{"session_id":"sess-trav","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_trav="$(printf '%s' "$pay_trav" | NO_COLOR=1 "$script")"
-assert_contains "$out_trav" "bp3: idle" "traversal red_ink_path rejected"
+assert_contains "$out_trav" "bp3(repo): idle" "traversal red_ink_path rejected"
 
 # 15c. Draft-desk map red-ink renders map:<m> [red-ink]
 printf '{"session_id":"sess-draft-m","target_kind":"map","quest":null,"map":"demo-map","mode":"red-ink","desk":"%s","red_ink_path":"docs/maps/demo-map/map.red-ink.json","updated_ts":1796100000}\n' "$draft_wt_real" > "$sess_dir/sess-draft-m.json"
 pay_dm="$(printf '{"session_id":"sess-draft-m","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_dm="$(printf '%s' "$pay_dm" | NO_COLOR=1 "$script")"
-assert_contains "$out_dm" "bp3: map:demo-map [red-ink]" "draft-desk map red-ink from master cwd"
+assert_contains "$out_dm" "bp3(repo): map:demo-map [red-ink]" "draft-desk map red-ink from master cwd"
 git -C "$proj" worktree remove --force "$draft_wt"
 
 # 15d. Map-backed quest session renders parent map breadcrumb (map:<m> > <quest>)
 printf '{"session_id":"sess-qm","target_kind":"quest","quest":"q-alpha","map":"demo-map","mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$sess_dir/sess-qm.json"
 pay_qm="$(printf '{"session_id":"sess-qm","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$proj")"
 out_qm="$(printf '%s' "$pay_qm" | NO_COLOR=1 "$script")"
-assert_contains "$out_qm" "bp3: map:demo-map > q-alpha [████░░░░] 1/2 (50%)" "map-backed quest breadcrumb"
+assert_contains "$out_qm" "bp3(repo): map:demo-map > q-alpha [████░░░░] 1/2 (50%)" "map-backed quest breadcrumb"
 
 # 15e. Map progress bar, blocked state, all-merged state, map/<slug> worktree fallback, 0ms landed invalidation, 5-way concurrent cold map cache, and older-bp3 fallback
 map_repo="$work/map-repo"
@@ -597,7 +597,7 @@ for pid in "${mpar_pids[@]}"; do wait "$pid"; done
 for msid in ms1 ms2 ms3 ms4 ms5; do
   out_m="$(cat "$mpar_dir/${msid}.out")"
   err_m="$(cat "$mpar_dir/${msid}.err")"
-  assert_contains "$out_m" "bp3: map:demo-map [███░░░░░] 1/3 (33%) | W1: 1 active, 1 in-map | ctx 250k/1.0M (25%)" "concurrent map $msid output"
+  assert_contains "$out_m" "bp3(map-repo): map:demo-map [███░░░░░] 1/3 (33%) | W1: 1 active, 1 in-map | ctx 250k/1.0M (25%)" "concurrent map $msid output"
   [ -z "$err_m" ] || fail "concurrent map $msid leaked stderr: $err_m"
 done
 mpar_bp3="$(count_lines "$map_bp3_log" '^map r demo-map --fast$')"
@@ -608,19 +608,19 @@ checks=$((checks + 6))
 # Unbound session in map/<slug> worktree falls back to map mode
 pay_mwt="$(printf '{"session_id":"sess-map-wt-unbound","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":25.0}}' "$map_wt")"
 out_mwt="$(printf '%s' "$pay_mwt" | NO_COLOR=1 BP3_ROOT="$map_wt" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_mwt" "bp3: map:demo-map [███░░░░░] 1/3 (33%) | W1: 1 active, 1 in-map" "map/<slug> worktree fallback"
+assert_contains "$out_mwt" "bp3(map-repo): map:demo-map [███░░░░░] 1/3 (33%) | W1: 1 active, 1 in-map" "map/<slug> worktree fallback"
 
 # Blocking mq2 invalidates cache immediately (0ms via loose-ref stamp) under 60s TTL -> shows blocked
 (cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q mq2 n n1 e block --reason "wait" >/dev/null)
 pay_ms1="$(printf '{"session_id":"ms1","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":25.0}}' "$map_repo")"
 out_mblk="$(printf '%s' "$pay_ms1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_mblk" "bp3: map:demo-map [███░░░░░] 1/3 (33%) | W1: 1 blocked, 1 in-map" "blocked map quest instant invalidation"
+assert_contains "$out_mblk" "bp3(map-repo): map:demo-map [███░░░░░] 1/3 (33%) | W1: 1 blocked, 1 in-map" "blocked map quest instant invalidation"
 
-# Flipping map.json status active -> landed invalidates cache immediately (same byte length!) -> bp3: idle
+# Flipping map.json status active -> landed invalidates cache immediately (same byte length!) -> bp3(map-repo): idle
 sed 's/"status": "active"/"status": "landed"/' "$map_repo/docs/maps/demo-map/map.json" > "$map_repo/docs/maps/demo-map/map.json.tmp"
 mv "$map_repo/docs/maps/demo-map/map.json.tmp" "$map_repo/docs/maps/demo-map/map.json"
 out_mland="$(printf '%s' "$pay_ms1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_mland" "bp3: idle" "landed map drops session to idle immediately"
+assert_contains "$out_mland" "bp3(map-repo): idle" "landed map drops session to idle immediately"
 git -C "$map_repo" checkout -- docs/maps/demo-map/map.json
 git -C "$map_repo" worktree remove --force "$map_wt"
 
@@ -662,7 +662,7 @@ mkdir -p "$mo_common/bp3/session-to-statusline"
 printf '{"session_id":"mo-S","target_kind":"map","quest":null,"map":"solo","mode":"map","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$mo_common/bp3/session-to-statusline/mo-S.json"
 pay_mo="$(printf '{"session_id":"mo-S","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":10.0}}' "$map_only")"
 out_mo="$(printf '%s' "$pay_mo" | NO_COLOR=1 "$script")"
-assert_contains "$out_mo" "bp3: map:solo [░░░░░░░░] 0/1 (0%) | W1: 1 ready | ctx 100k/1.0M (10%)" "map-only repo + older bp3 map --fast fallback"
+assert_contains "$out_mo" "bp3(map-only): map:solo [░░░░░░░░] 0/1 (0%) | W1: 1 ready | ctx 100k/1.0M (10%)" "map-only repo + older bp3 map --fast fallback"
 
 # 15g. Map with shared_context.metadata carrying nested "status": "active" BEFORE root "status":
 # in-place active -> landed root flip (same byte length) still busts map_ref_stamp immediately!
@@ -695,11 +695,11 @@ cat > "$map_only/docs/maps/solo/map.json" <<'SCJSON'
 }
 SCJSON
 out_sc_active="$(printf '%s' "$pay_mo" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 "$script")"
-assert_contains "$out_sc_active" "bp3: map:solo [░░░░░░░░] 0/1 (0%) | W1: 1 ready" "shared_context map active renders"
+assert_contains "$out_sc_active" "bp3(map-only): map:solo [░░░░░░░░] 0/1 (0%) | W1: 1 ready" "shared_context map active renders"
 sed 's/^  "status": "active",/  "status": "landed",/' "$map_only/docs/maps/solo/map.json" > "$map_only/docs/maps/solo/map.json.tmp"
 mv "$map_only/docs/maps/solo/map.json.tmp" "$map_only/docs/maps/solo/map.json"
 out_sc_landed="$(printf '%s' "$pay_mo" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 "$script")"
-assert_contains "$out_sc_landed" "bp3: idle" "shared_context nested status does not mask root active->landed flip"
+assert_contains "$out_sc_landed" "bp3(map-only): idle" "shared_context nested status does not mask root active->landed flip"
 
 # 16. Horizontal width awareness (narrow tiled Ghostty/AeroSpace panes never clip mid-bar)
 assert_max_cols() {
@@ -727,7 +727,7 @@ pay_w="$(printf '{"session_id":"sess-W","cwd":"%s","context_window":{"context_wi
 
 # 16a. Wide (200 cols): full untruncated format
 out_w200="$(printf '%s' "$pay_w" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=200 "$script")"
-assert_contains "$out_w200" "bp3: ${long_q} [████░░░░] 1/2 (50%)" "width=200 keeps full slug + bar + pct"
+assert_contains "$out_w200" "bp3(repo): ${long_q} [████░░░░] 1/2 (50%)" "width=200 keeps full slug + bar + pct"
 assert_contains "$out_w200" "chapters-1-chapter-pipeline-brief-check (handed_off c1)" "width=200 keeps full node"
 assert_max_cols "$out_w200" 200 "width=200 fits"
 
@@ -778,18 +778,18 @@ cat > "$map_only/docs/maps/$long_m/map.json" <<MJSON
 MJSON
 printf '{"session_id":"mo-WL","target_kind":"map","quest":null,"map":"%s","mode":"map","desk":null,"red_ink_path":null,"updated_ts":1796200000}\n' "$long_m" > "$mo_common/bp3/session-to-statusline/mo-WL.json"
 pay_mwl="$(printf '{"session_id":"mo-WL","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":10.0}}' "$map_only")"
-out_mwl="$(printf '%s' "$pay_mwl" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=48 "$script")"
-assert_max_cols "$out_mwl" 48 "map width=48 fits"
-assert_contains "$out_mwl" "bp3: map:" "map width=48 keeps map prefix"
-assert_contains "$out_mwl" "0/1" "map width=48 keeps numeric progress"
-assert_contains "$out_mwl" "W1: 1 ready" "map width=48 keeps detail after dropping bar"
-assert_contains "$out_mwl" "ctx 10%" "map width=48 keeps compact ctx"
+out_mwl="$(printf '%s' "$pay_mwl" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=58 "$script")"
+assert_max_cols "$out_mwl" 58 "map width=58 fits"
+assert_contains "$out_mwl" "bp3(map-only): map:" "map width=58 keeps map prefix"
+assert_contains "$out_mwl" "0/1" "map width=58 keeps numeric progress"
+assert_contains "$out_mwl" "W1: 1 ready" "map width=58 keeps detail after dropping bar"
+assert_contains "$out_mwl" "ctx 10%" "map width=58 keeps compact ctx"
 
 # 16h. Narrow idle mode compacts ctx
 pay_idw="$(printf '{"session_id":"sess-idle-w","cwd":"%s","context_window":{"context_window_size":1048576,"used_percentage":25.0}}' "$proj")"
-out_idw="$(printf '%s' "$pay_idw" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=24 "$script")"
-assert_max_cols "$out_idw" 24 "idle width=24 fits"
-assert_contains "$out_idw" "bp3: idle | ctx 25%" "idle width=24 uses compact ctx"
+out_idw="$(printf '%s' "$pay_idw" | NO_COLOR=1 BP3_STATUSLINE_WIDTH=28 "$script")"
+assert_max_cols "$out_idw" 28 "idle width=28 fits"
+assert_contains "$out_idw" "bp3(repo): idle | ctx 25%" "idle width=28 uses compact ctx"
 
 # 17. status.1: JSON-only quests (<=1 jq cold scan, no hybrid double-counting, bound induct drop-to-idle on status=="landed", draft-desk quest.red-ink.json)
 j_repo="$work/json-quests-repo"
@@ -824,7 +824,7 @@ printf '{"session_id":"jsess-1","target_kind":"quest","quest":"jq-01","map":null
 : > "$tool_log"
 pay_j1="$(printf '{"session_id":"jsess-1","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$j_repo")"
 out_j1="$(printf '%s' "$pay_j1" | NO_COLOR=1 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" PATH="$shim_dir:$PATH" "$script")"
-assert_contains "$out_j1" "bp3: jq-01" "json-only bound quest renders"
+assert_contains "$out_j1" "bp3(json-quests-repo): jq-01" "json-only bound quest renders"
 assert_contains "$out_j1" "WARN: 3 active quests" "10 json-only (2 active) + 1 hybrid active -> exactly 3 (no double-counting)"
 # Count jq invocations on cold scan: 1 stdin + 1 session file + 1 multi-file quest.json scan + 1 rollup = <= 4 total, and specifically <=1 scanning quest.json!
 j_scan_jq="$(count_lines "$tool_log" '^jq .*quest\.json')"
@@ -833,22 +833,22 @@ j_scan_grep="$(count_lines "$tool_log" '^grep ')"
 [ "$j_scan_grep" -eq 0 ] || fail "expected 0 grep calls when all QUEST.md dirs have quest.json status, got $j_scan_grep"
 checks=$((checks + 2))
 
-# Bound induct JSON-only quest drops immediately to bp3: idle when quest.json status flips to "landed"
+# Bound induct JSON-only quest drops immediately to bp3(json-quests-repo): idle when quest.json status flips to "landed"
 jq '.status = "landed"' "$j_repo/docs/quests/jq-01/quest.json" > "$j_repo/docs/quests/jq-01/quest.json.tmp"
 mv "$j_repo/docs/quests/jq-01/quest.json.tmp" "$j_repo/docs/quests/jq-01/quest.json"
 out_jland="$(printf '%s' "$pay_j1" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_jland" "bp3: idle" "json-only bound induct quest drops to idle on status==landed"
+assert_contains "$out_jland" "bp3(json-quests-repo): idle" "json-only bound induct quest drops to idle on status==landed"
 
-# store.1: canceling a status-immutable quest via `bp3 q d` (quest.json stays "proposed") drops statusline immediately to bp3: idle
+# store.1: canceling a status-immutable quest via `bp3 q d` (quest.json stays "proposed") drops statusline immediately to bp3(json-quests-repo): idle
 (cd "$j_repo" && BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c jq-03 >/dev/null)
 (cd "$j_repo" && BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" ./bin/bp3 q jq-03 c n1 >/dev/null)
 printf '{"session_id":"jsess-can","target_kind":"quest","quest":"jq-03","map":null,"mode":"induct","desk":null,"red_ink_path":null,"updated_ts":1796100000}\n' > "$j_common/bp3/session-to-statusline/jsess-can.json"
 pay_jcan="$(printf '{"session_id":"jsess-can","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":20.0}}' "$j_repo")"
 out_jcan_pre="$(printf '%s' "$pay_jcan" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_jcan_pre" "bp3: jq-03 [░░░░░░░░] 0/1 (0%)" "bound quest renders before bp3 q d"
+assert_contains "$out_jcan_pre" "bp3(json-quests-repo): jq-03 [░░░░░░░░] 0/1 (0%)" "bound quest renders before bp3 q d"
 (cd "$j_repo" && BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" ./bin/bp3 q d jq-03 --reason "aborted" >/dev/null)
 out_jcan_post="$(printf '%s' "$pay_jcan" | NO_COLOR=1 BP3_STATUSLINE_CACHE_TTL=60 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_jcan_post" "bp3: idle" "canceled status-immutable quest drops to idle immediately under 60s TTL"
+assert_contains "$out_jcan_post" "bp3(json-quests-repo): idle" "canceled status-immutable quest drops to idle immediately under 60s TTL"
 
 # Draft-desk quest.red-ink.json renders [red-ink]
 j_draft="$work/j-draft-wt"
@@ -858,7 +858,29 @@ j_draft_real="$(cd "$j_draft" && pwd -P)"
 printf '{"session_id":"jsess-ri","target_kind":"quest","quest":"jq-02","map":null,"mode":"red-ink","desk":"%s","red_ink_path":"docs/quests/jq-02/quest.red-ink.json","updated_ts":1796100000}\n' "$j_draft_real" > "$j_common/bp3/session-to-statusline/jsess-ri.json"
 pay_jri="$(printf '{"session_id":"jsess-ri","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":15.0}}' "$j_repo")"
 out_jri="$(printf '%s' "$pay_jri" | NO_COLOR=1 BP3_ROOT="$j_repo" BP3_Q_BIN="$j_repo/_build/default/src/quest/main.exe" "$script")"
-assert_contains "$out_jri" "bp3: jq-02 [red-ink]" "draft-desk quest.red-ink.json renders [red-ink]"
+assert_contains "$out_jri" "bp3(json-quests-repo): jq-02 [red-ink]" "draft-desk quest.red-ink.json renders [red-ink]"
 git -C "$j_repo" worktree remove --force "$j_draft"
+
+# 18. Project name from backpack.json#repo wins over directory basename (both main checkout & worktree)
+named_repo="$work/different-dir-name"
+mkdir -p "$named_repo/docs/quests/demo-wt" "$named_repo/plans" "$named_repo/bin" "$named_repo/_build/default/src/quest"
+cp "$repo/plans/default.yaml" "$named_repo/plans/default.yaml"
+cp "$repo/_build/default/src/quest/main.exe" "$named_repo/_build/default/src/quest/main.exe"
+cp "$repo/bin/bp3" "$named_repo/bin/bp3"
+write_quest_json "$named_repo/docs/quests/demo-wt/quest.json" "demo-wt" "proposed"
+printf '{"version":1,"repo":"predictor","lifecycle":"alpha"}\n' > "$named_repo/backpack.json"
+git -C "$named_repo" init -q -b master
+git -C "$named_repo" config user.email test@bp3
+git -C "$named_repo" config user.name test
+git -C "$named_repo" add -A && git -C "$named_repo" commit -qm "init named repo"
+pay_named="$(printf '{"session_id":"sess-named","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":10.0}}' "$named_repo")"
+out_named="$(printf '%s' "$pay_named" | NO_COLOR=1 "$script")"
+assert_contains "$out_named" "bp3(predictor): idle" "backpack.json#repo overrides directory basename"
+named_wt="$work/wt-named"
+git -C "$named_repo" worktree add -q -b quest/demo-wt "$named_wt"
+pay_named_wt="$(printf '{"session_id":"sess-named-wt","cwd":"%s","context_window":{"context_window_size":1000000,"used_percentage":10.0}}' "$named_wt")"
+out_named_wt="$(printf '%s' "$pay_named_wt" | NO_COLOR=1 "$script")"
+assert_contains "$out_named_wt" "bp3(predictor): demo-wt" "backpack.json#repo preserved inside quest worktree"
+git -C "$named_repo" worktree remove --force "$named_wt"
 
 echo "agy-statusline tests: ok ($checks assertions)"

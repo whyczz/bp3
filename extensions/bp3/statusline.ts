@@ -2,7 +2,7 @@
 import { isFsmIdle, type FsmSnapshot } from "./fsm.ts";
 
 export function renderStatusline(snap: FsmSnapshot, repoName?: string): string | undefined {
-  const prefix = repoName ? `bp3:${repoName}` : "bp3";
+  const prefix = repoName ? `bp3(${repoName}):` : "bp3:";
   if (isFsmIdle(snap)) return repoName ? `${prefix} idle` : undefined;
   const parts: string[] = [];
   if (snap.quest) {
