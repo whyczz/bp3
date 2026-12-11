@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-cross-repo-depends-on",
+  "title": "Cross-Repo Quest and Map Dependencies (<repo>:<slug>)",
+  "tldr": "Support optional <repo>:<slug> cross-repo refs in depends_on across quest.json, map.json, bp3 map check, bp3 map wave, and bp3 q check using the machine-local bp3.sqlite repo registry with honest missing-repo, missing-path, unknown-target, ambiguous-target, and unlanded diagnostics.",
+  "date": "2026-12-11",
+  "status": "proposed",
+  "bump": "minor",
+  "goal_type": "default",
+  "blast_radius": {
+    "surfaces": [
+      "src/quest/dep_ref.ml",
+      "src/quest/quest_spec.ml",
+      "src/quest/chapter.ml",
+      "src/quest/main.ml",
+      "src/red_ink/red_ink_io.ml",
+      "src/map/quest_map.ml",
+      "src/map/quest_map_io.ml"
+    ],
+    "backwards_compat": "Zero SQLite schema changes, zero new CLI flags, and zero new dependencies. Existing local depends_on slugs resolve identically; cross-repo refs are strictly opt-in via <repo>:<slug>.",
+    "rollback": "git revert the quest merge commit"
+  },
+  "chapters": {
+    "shape": {
+      "problem": "Ticket #55 (from book-eater): today bp3 map check, bp3 map wave, and bp3 q check only resolve local quest slugs in depends_on. Multi-repo ecosystems (for example book-eater W4 depending on margin:2026-12-11-margin-canvas or dewey:2026-12-05-dewey-mvp) cannot express or gate cross-repo dependencies natively without embedding fragile local paths or silently dropping unknown external refs.",
+      "goal": "Let authors declare logical <repo>:<slug> dependencies in quest.json#depends_on and map.json#quests[].depends_on, resolve them read-only through the machine-local bp3.sqlite repos registry + sibling JSON fallback, gate bp3 map wave launchability strictly on Landed state, and surface honest missing-repo, missing-path, unknown-target, ambiguous-target, canceled, and unlanded diagnostics across bp3 map check, bp3 map wave, and bp3 q check.",
+      "demo": [
+        "Register sibling repo margin in bp3.sqlite with proposed quest 2026-12-11-margin-canvas and add \"margin:2026-12-11-margin-canvas\" to depends_on in a map and quest -> bp3 map check emits W_EXTERNAL_UNLANDED, bp3 map wave excludes the dependent quest from launchable while surfacing W_EXTERNAL_UNLANDED in warnings, and bp3 q check reports non-blocking Minor chapter.dep_unlanded.",
+        "Stamp margin:2026-12-11-margin-canvas as landed (via SQLite or sibling quest.json status='landed') -> bp3 map check is clean and bp3 map wave includes the dependent quest in launchable.",
+        "Reference ghost:foo (unregistered repo), moved:foo (registered repo whose root_path is absent on disk), or margin:ambig (slug matching both a quest and a map) -> bp3 map check emits E_MISSING_REPO / E_MISSING_REPO_PATH / E_AMBIGUOUS_DEP and bp3 q check emits blocking Major chapter.dep_* findings."
+      ],
+      "success_picture": [
+        "Cross-repo <repo>:<slug> refs work seamlessly across quest.json, map.json, bp3 map check, bp3 map wave, and bp3 q check with zero SQLite schema migrations and zero sibling git subprocesses.",
+        "Ticket #55 is resolved with unit and E2E shell regression tests, and make check-full passes."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "3-agent Entry Pass (codebase-spirit, external-sota, simplifier) + 2-agent Cold Exit Pass (red-chair, simplifier) verified: (1) Store.valid_slug already bans ':', making <repo>:<slug> strictly unambiguous; (2) Repo_store.find_by_name_in, Store_db.get_quest_in, and Map_store.get_map_in already share bp3.sqlite keyed by repo_id with zero schema migration; (3) one shared polymorphic 'a Dep_ref.resolution type in src/quest/dep_ref.ml eliminates duplicate error variants across bp3_map and bp3_quest; (4) injecting a read-only rc_resolve_dep callback into Chapter.repo_ctx (updated across main.ml:638, main.ml do_q_check, and red_ink_io.ml:226) preserves the one-way bp3_db -> bp3_repo -> bp3_quest -> bp3_map library DAG.",
+        "files_read": [
+          "src/quest/store.ml",
+          "src/quest/quest_spec.ml",
+          "src/quest/chapter.ml",
+          "src/quest/main.ml",
+          "src/red_ink/red_ink_io.ml",
+          "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml",
+          "src/repo/repo_store.ml",
+          "src/quest/store_db.ml",
+          "src/map/map_store.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://bazel.build/concepts/labels",
+            "takeaway": "Separate repository identity from target identity with an unambiguous delimiter (<repo>:<slug>) and fail explicitly on unknown repo names rather than falling back to local-target lookup."
+          },
+          {
+            "source": "https://docs.gitlab.com/ci/yaml/#needsproject",
+            "takeaway": "Distinguish resolution states (missing_repo, missing_target, unlanded, landed) instead of collapsing unreadable/unregistered repos into a generic blocked boolean."
+          },
+          {
+            "source": "https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/datasets.html",
+            "takeaway": "Bind cross-DAG readiness strictly to immutable landed/released state, never transient in-progress runs."
+          },
+          {
+            "source": "https://buck2.build/docs/concepts/glossary/#cell",
+            "takeaway": "Resolve logical repo names through one canonical machine-local registry to physical root paths so committed specs stay portable across machines."
+          },
+          {
+            "source": "https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html",
+            "takeaway": "Keep committed dependency specs purely logical (<repo>:<slug>) while binding physical checkout paths strictly in the machine-local registry (bp3.sqlite repos table)."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged adding a parallel lf_cross_repo_states field in Quest_map.live_facts; widened existing lf_external_states to (string * quest_status Dep_ref.resolution) list so evaluate, check, and wave_plan stay unified.",
+          "Challenged duplicating error variants between Quest_map and Chapter; unified into one polymorphic 'a Dep_ref.resolution type in src/quest/dep_ref.ml.",
+          "Challenged mandatory kind-prefixed syntax (<repo>:quest:<slug>); kept flat <repo>:<slug> and probe both sibling quest and map namespaces with explicit E_AMBIGUOUS_DEP / chapter.dep_ambiguous_target on collision.",
+          "Challenged transitive cross-repo cycle walking and sibling git shelling; kept cross-repo refs as fast read-only leaf status checks against bp3.sqlite + sibling JSON fallback."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Pure Dep_ref module (src/quest/dep_ref.ml) with Local | Cross_repo parsing (using Store.valid_slug on both sides) and shared polymorphic 'a resolution type, wired into Quest_spec.decode_quest_deps and Quest_map decode_deps plus Mermaid ':' sanitization regression test.",
+        "Widened Quest_map.live_facts.lf_external_states using quest_status Dep_ref.resolution and read-only sibling resolver in src/map/quest_map_io.ml (Repo_store.find_by_name_in -> Sys.file_exists root_path -> sibling SQLite quests/maps + docs/{quests,maps}/<slug>/{quest,map}.json fallback).",
+        "Honest diagnostics in bp3 map check (E_MISSING_REPO, E_MISSING_REPO_PATH, E_UNKNOWN_DEP, E_AMBIGUOUS_DEP, W_DEPENDENCY_CANCELED, W_EXTERNAL_UNLANDED) and strict Landed gating in bp3 map wave (excluding quests with unsatisfied cross-repo deps from launchable while surfacing W_EXTERNAL_UNLANDED in warnings).",
+        "Chapter.repo_ctx.rc_resolve_dep callback in src/quest/chapter.ml wired at src/quest/main.ml (do_q_check and pre-grade handoff) and src/red_ink/red_ink_io.ml, emitting blocking Major chapter.dep_* errors and non-blocking Minor chapter.dep_unlanded / chapter.dep_canceled advisories.",
+        "Unit and E2E shell regression tests in test/unit/test_quest_spec.ml, test/unit/test_map.ml, test/unit/test_chapter.ml, test/map.sh, and test/g.sh."
+      ],
+      "out": [
+        "Any bp3.sqlite schema migration, new table, or cross-repo status cache.",
+        "Transitive cross-repo cycle detection or shelling out to git inside sibling repos.",
+        "Skill prose updates under skills/ (kept separate to avoid mixing skills/ and src/ in one node)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "quest.json#depends_on and map.json#quests[].depends_on: list of strings matching either <slug> (Store.valid_slug) or <repo>:<slug> (both repo and slug match Store.valid_slug; multiple colons or empty sides fail parse).",
+        "Machine-local bp3.sqlite repos, quests, and maps tables plus read-only sibling root_path/docs/{quests,maps}/<slug>/{quest,map}.json files."
+      ],
+      "outputs": [
+        "Dep_ref.t = Local of string | Cross_repo of { repo : string; slug : string } and 'a Dep_ref.resolution = Resolved of 'a | Missing_repo of string | Missing_repo_path of { repo : string; root_path : string } | Unknown_target | Ambiguous_target.",
+        "bp3 map check diagnostics: E_MISSING_REPO, E_MISSING_REPO_PATH, E_UNKNOWN_DEP, E_AMBIGUOUS_DEP (blocking errors); W_DEPENDENCY_CANCELED, W_EXTERNAL_UNLANDED (non-blocking warnings).",
+        "bp3 map wave: quests with any unsatisfied cross-repo dep are omitted from launchable and surface W_EXTERNAL_UNLANDED in warnings until the cross-repo ref resolves to Resolved Landed.",
+        "bp3 q check: blocking Major findings chapter.dep_missing_repo, chapter.dep_missing_repo_path, chapter.dep_unknown_target, chapter.dep_ambiguous_target; non-blocking Minor findings chapter.dep_unlanded and chapter.dep_canceled."
+      ],
+      "error_codes": [
+        "E_INVALID_SPEC on malformed depends_on ref (e.g. ':foo', 'repo:', 'a:b:c', invalid slug characters).",
+        "E_MISSING_REPO, E_MISSING_REPO_PATH, E_UNKNOWN_DEP, E_AMBIGUOUS_DEP in bp3 map check.",
+        "chapter.dep_missing_repo, chapter.dep_missing_repo_path, chapter.dep_unknown_target, chapter.dep_ambiguous_target (Major) in bp3 q check."
+      ]
+    },
+    "design": {
+      "invariants": [
+        "Read-only: map check, map wave, and q check never mutate bp3.sqlite or sibling repo desks.",
+        "One-way library DAG preserved: bp3_db -> bp3_repo -> bp3_quest -> bp3_map -> main.exe (Dep_ref lives in bp3_quest; Quest_map_io resolver is injected into Chapter.repo_ctx from main.ml).",
+        "Only Landed satisfies a cross-repo dependency in bp3 map wave; Proposed, Active, Blocked, Icebox, and Canceled never satisfy it."
+      ],
+      "data_models": [
+        "Dep_ref.t = Local of string | Cross_repo of { repo : string; slug : string }",
+        "Dep_ref.target_status = Target_landed | Target_unlanded of string | Target_canceled",
+        "'a Dep_ref.resolution = Resolved of 'a | Missing_repo of string | Missing_repo_path of { repo : string; root_path : string } | Unknown_target | Ambiguous_target (used as quest_status Dep_ref.resolution in Quest_map.live_facts.lf_external_states and Dep_ref.target_status Dep_ref.resolution in Chapter.repo_ctx.rc_resolve_dep)"
+      ],
+      "state_transitions": [
+        "Local ref resolution: unchanged (internal map quest -> local external quest via has_quest_files / Store.fold_quest).",
+        "Cross-repo ref resolution: Repo_store.find_by_name_in -> None => Missing_repo; Some r when not (Sys.file_exists r.root_path) => Missing_repo_path; else probe sibling quest (SQLite quests row + docs/quests/<slug>/quest.json status) and sibling map (SQLite maps row + docs/maps/<slug>/map.json status): both present => Ambiguous_target, neither => Unknown_target, single target => Resolved (Landed | Active | Proposed | Canceled)."
+      ],
+      "edge_cases": [
+        "Registered sibling repo whose directory was deleted or moved -> Missing_repo_path (never crash with Sys_error).",
+        "Sibling quest/map landed on another machine and pulled via git without a local SQLite row -> sibling JSON status='landed' resolves cleanly to Resolved Landed.",
+        "Sibling repo has both docs/quests/<slug>/quest.json and docs/maps/<slug>/map.json -> Ambiguous_target.",
+        "Mermaid diagram edge IDs containing ':' -> mermaid_id already maps ':' to '_' via String.map; cover '<repo>:<slug>' edges in unit tests."
+      ],
+      "layout": [
+        "src/quest/dep_ref.ml: pure Dep_ref parser/validator + shared 'a resolution type for bp3_quest and bp3_map.",
+        "src/quest/quest_spec.ml: decode_quest_deps accepts valid Local and Cross_repo refs.",
+        "src/map/quest_map.ml: lf_external_states widened to quest_status Dep_ref.resolution; evaluate/check/wave_plan diagnostics.",
+        "src/map/quest_map_io.ml: read-only resolve_dep_ref using Repo_store + Store_db + Map_store + sibling JSON fallback.",
+        "src/quest/chapter.ml + src/quest/main.ml + src/red_ink/red_ink_io.ml: injected rc_resolve_dep callback on Chapter.repo_ctx for bp3 q check."
+      ],
+      "names": [
+        "Dep_ref (Local | Cross_repo { repo; slug }, target_status, 'a resolution)",
+        "E_MISSING_REPO, E_MISSING_REPO_PATH, E_AMBIGUOUS_DEP, W_EXTERNAL_UNLANDED",
+        "Chapter.repo_ctx.rc_resolve_dep",
+        "chapter.dep_missing_repo, chapter.dep_missing_repo_path, chapter.dep_unknown_target, chapter.dep_ambiguous_target, chapter.dep_unlanded, chapter.dep_canceled"
+      ],
+      "concepts": [
+        "Cross-repo dep ref: logical '<repo>:<slug>' string resolved via machine-local bp3.sqlite repos registry rather than committed filesystem paths.",
+        "Leaf status check: cross-repo deps evaluate only the target quest/map's landed state without walking transitive sibling DAGs or shelling out to git."
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Kind-prefixed syntax (<repo>:quest:<slug> and <repo>:map:<slug>)",
+          "why_rejected": "Quest and map slugs are disjoint namespaces in practice; flat <repo>:<slug> matches Ticket #55 ergonomics and handles rare collisions with explicit E_AMBIGUOUS_DEP."
+        },
+        {
+          "option": "Separate lf_cross_repo_states field on Quest_map.live_facts and duplicate Chapter.dep_check_status variant",
+          "why_rejected": "Widening lf_external_states with one shared 'a Dep_ref.resolution type avoids duplicating lookup logic and error constructors across Quest_map and Chapter."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Unregistered sibling repo referenced in depends_on",
+          "mitigation": "Emit E_MISSING_REPO / chapter.dep_missing_repo with actionable guidance to register via bp3 repo add."
+        },
+        {
+          "scenario": "Registered sibling repo whose root_path was moved or deleted on disk",
+          "mitigation": "Check Sys.file_exists before probing files and emit E_MISSING_REPO_PATH / chapter.dep_missing_repo_path instead of raising Sys_error."
+        },
+        {
+          "scenario": "Sibling target missing or ambiguous (both quest and map share slug)",
+          "mitigation": "Emit E_UNKNOWN_DEP or E_AMBIGUOUS_DEP (and Major chapter.dep_* in q check)."
+        },
+        {
+          "scenario": "Sibling target exists but is not yet landed",
+          "mitigation": "Emit non-blocking W_EXTERNAL_UNLANDED / chapter.dep_unlanded in check while excluding the dependent quest from bp3 map wave launchable."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Flat <repo>:<slug> syntax vs kind-prefixed <repo>:quest:<slug>",
+        "before": "Unclear whether cross-repo refs needed an explicit quest/map kind segment.",
+        "after": "Use flat <repo>:<slug> and probe both sibling quests and maps, emitting E_AMBIGUOUS_DEP / chapter.dep_ambiguous_target if both exist.",
+        "owner_words": "Ticket #55 proposal: support optional <repo>:<quest-slug> (or <repo>:<map-slug>) refs in depends_on",
+        "date": "2026-12-11"
+      },
+      {
+        "topic": "Single shared 'a Dep_ref.resolution type + widened lf_external_states",
+        "before": "Draft proposed separate Quest_map.ext_dep_state and Chapter.dep_check_status variants.",
+        "after": "Collapsed into one polymorphic 'a Dep_ref.resolution in src/quest/dep_ref.ml reused by both Quest_map.live_facts.lf_external_states and Chapter.repo_ctx.rc_resolve_dep.",
+        "owner_words": "Auto-settled via Entry + Exit Pass simplifier",
+        "date": "2026-12-11"
+      },
+      {
+        "topic": "Unlanded cross-repo dep reporting in check vs wave",
+        "before": "Draft referenced a nonexistent blocked_by field on Quest_map.wave_plan.",
+        "after": "Align with existing wave_plan schema: exclude quests with unsatisfied cross-repo deps from launchable and surface W_EXTERNAL_UNLANDED in warnings; keep non-blocking Minor chapter.dep_unlanded in bp3 q check.",
+        "owner_words": "Auto-settled via Exit Pass red-chair",
+        "date": "2026-12-11"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "red-chair.missing-wave-blocked-by-schema",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Quest_map.wave_plan has no blocked_by field; quests with unsatisfied deps are excluded from launchable and surface warnings.",
+          "evidence": "src/map/quest_map.ml:807-817,1219-1234 — updated demo, contract.outputs, and map-cross-repo-resolve acceptance to assert launchable exclusion + W_EXTERNAL_UNLANDED in warnings.",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "red-chair.missing-repo-ctx-consumers",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Chapter.repo_ctx (not review_ctx) is also constructed in src/quest/main.ml:638 and src/red_ink/red_ink_io.ml:226.",
+          "evidence": "src/quest/chapter.ml:57, src/quest/main.ml:638, src/red_ink/red_ink_io.ml:226 — renamed to Chapter.repo_ctx and included all consumers in quest-check-cross-repo-deps.",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Quest_map.ext_dep_state and Chapter.dep_check_status duplicated the same 4 error cases across bp3_map and bp3_quest.",
+          "evidence": "Collapsed into one shared polymorphic 'a Dep_ref.resolution type in src/quest/dep_ref.ml.",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.mermaid-id-already-sanitizes",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "mermaid_id already maps ':' to '_' via String.map and render_mermaid emits no external label nodes.",
+          "evidence": "src/map/quest_map.ml:1477-1480 — scoped dep-ref-and-spec-parser Mermaid work to unit-test coverage of ':' sanitization.",
+          "disposition": "settled"
+        }
+      ]
+    },
+    "nodes": [
+      {
+        "id": "dep-ref-and-spec-parser",
+        "title": "Add pure Dep_ref parser + shared resolution type and wire into quest_spec and quest_map",
+        "tldr": "Add shared pure Dep_ref (<slug> vs <repo>:<slug> + 'a resolution) in bp3_quest and accept cross-repo refs in quest.json/map.json parsers.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Create src/quest/dep_ref.ml with pure Local/Cross_repo parsing using Store.valid_slug, target_status, and polymorphic 'a resolution; update Quest_spec.decode_quest_deps and Quest_map decode_deps to accept valid local and <repo>:<slug> refs while rejecting malformed colons; add unit tests in test_quest_spec.ml and test_map.ml (including Mermaid ':' sanitization coverage).",
+        "output": "src/quest/dep_ref.ml, src/quest/quest_spec.ml, src/map/quest_map.ml, test/unit/test_quest_spec.ml, test/unit/test_map.ml",
+        "acceptance": {
+          "objective": "Pure Dep_ref parses local and <repo>:<slug> refs cleanly with shared 'a resolution type, quest.json/map.json accept valid cross-repo depends_on and reject malformed ones, and Mermaid rendering handles ':' safely.",
+          "prove_by": [
+            "make check"
+          ],
+          "done_when": "Unit tests in test_quest_spec.ml and test_map.ml cover valid/invalid Local and Cross_repo refs plus Mermaid ':' sanitization, and make check passes."
+        }
+      },
+      {
+        "id": "map-cross-repo-resolve",
+        "title": "Resolve cross-repo depends_on in Quest_map_io, map check, and map wave",
+        "tldr": "Widen lf_external_states with Dep_ref.resolution, resolve <repo>:<slug> via SQLite + JSON fallback, and gate map check/wave.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "dep-ref-and-spec-parser"
+        ],
+        "intent": "Widen Quest_map.live_facts.lf_external_states to (string * quest_status Dep_ref.resolution) list; implement read-only resolve_dep_ref in src/map/quest_map_io.ml (Repo_store.find_by_name_in + root_path check + sibling SQLite quests/maps + sibling JSON fallback); update Quest_map.evaluate, check, and wave_plan to gate launchability on Resolved Landed and emit E_MISSING_REPO, E_MISSING_REPO_PATH, E_UNKNOWN_DEP, E_AMBIGUOUS_DEP, W_DEPENDENCY_CANCELED, and W_EXTERNAL_UNLANDED; add unit and E2E tests in test_map.ml and test/map.sh.",
+        "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, test/unit/test_map.ml, test/map.sh",
+        "acceptance": {
+          "objective": "bp3 map check emits honest missing-repo, missing-path, unknown, ambiguous, canceled, and unlanded diagnostics, and bp3 map wave excludes quests with unsatisfied cross-repo deps from launchable while surfacing W_EXTERNAL_UNLANDED in warnings until Landed.",
+          "prove_by": [
+            "make check",
+            "bash test/map.sh"
+          ],
+          "done_when": "Unit tests in test_map.ml and E2E tests in test/map.sh cover landed (SQLite + JSON fallback), unlanded, canceled, missing_repo, missing_repo_path, unknown_target, and ambiguous_target and pass."
+        }
+      },
+      {
+        "id": "quest-check-cross-repo-deps",
+        "title": "Validate local and cross-repo depends_on in bp3 q check via Chapter.repo_ctx callback",
+        "tldr": "Inject read-only rc_resolve_dep into Chapter.repo_ctx and validate quest.json#depends_on in bp3 q check with honest chapter.dep_* findings.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "map-cross-repo-resolve"
+        ],
+        "intent": "Add rc_resolve_dep : (string -> Dep_ref.target_status Dep_ref.resolution) to Chapter.repo_ctx in src/quest/chapter.ml and validate spec.depends_on in check_scope (emitting Major chapter.dep_missing_repo, chapter.dep_missing_repo_path, chapter.dep_unknown_target, chapter.dep_ambiguous_target and Minor chapter.dep_unlanded, chapter.dep_canceled); initialize rc_resolve_dep in src/quest/main.ml (do_q_check via Quest_map_io.resolve_dep_ref and pre-grade handoff at line 638) and src/red_ink/red_ink_io.ml:226; add unit and E2E tests in test/unit/test_chapter.ml and test/g.sh.",
+        "output": "src/quest/chapter.ml, src/quest/main.ml, src/red_ink/red_ink_io.ml, test/unit/test_chapter.ml, test/g.sh",
+        "acceptance": {
+          "objective": "bp3 q check validates quest.json#depends_on via injected rc_resolve_dep on Chapter.repo_ctx preserving the one-way library DAG and emits blocking Major and advisory Minor chapter.dep_* findings accurately.",
+          "prove_by": [
+            "make check",
+            "bash test/g.sh"
+          ],
+          "done_when": "Unit tests in test_chapter.ml and E2E cross-repo q check tests in test/g.sh pass with zero bp3_quest -> bp3_map dependency."
+        }
+      }
+    ]
+  }
+}
