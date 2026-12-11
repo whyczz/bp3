@@ -4,7 +4,7 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/bp3-receipt-test.XXXXXX")"
-trap 'rm -rf -- "$work"' EXIT
+trap 'chmod -R u+w -- "$work" 2>/dev/null || true; rm -rf -- "$work"' EXIT
 
 n=0
 expect() {
@@ -98,5 +98,17 @@ rmdir "$fx/.git/bp3-receipt.lock"
 rc=0; (cd "$fx" && BP3_RECEIPT_GATE="echo gate-ok" ./scripts/receipt HEAD) >/dev/null || rc=$?
 expect "receipt after lock cleared rc" 0 "$rc"
 n=$((n + 1))
+
+# Case G (prop-1-receipt-lock-eperm-distinction): unwritable git_dir reports permission/sandbox error, not phantom lock
+chmod 0555 "$fx/.git"
+rc=0; err_out="$(cd "$fx" && BP3_RECEIPT_GATE="echo gate-ok" ./scripts/receipt HEAD 2>&1)" || rc=$?
+chmod 0755 "$fx/.git"
+expect "unwritable git_dir lock rc" 2 "$rc"
+echo "$err_out" | grep -q "cannot create lock dir" || { echo "FAIL: eperm msg: $err_out" >&2; exit 1; }
+if echo "$err_out" | grep -q "already running"; then
+  echo "FAIL: unwritable git_dir misreported as concurrent lock: $err_out" >&2
+  exit 1
+fi
+n=$((n + 2))
 
 echo "receipt tests: ok ($n assertions)"
