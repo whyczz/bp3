@@ -62,6 +62,12 @@ type lgtm_record = {
   lg_sha256 : string;
 }
 
+type spec_metrics = {
+  sm_active_items : int;
+  sm_surface_count : int;
+  sm_compact_bytes : int;
+}
+
 type session = {
   s_target_kind : target_kind;
   s_target_slug : string;
@@ -76,6 +82,7 @@ type session = {
   s_lgtm_history : lgtm_record list;
   s_copied_files : string list;
   s_baseline_items : string list;
+  s_baseline_metrics : spec_metrics option;
   s_session_id : string option;
   s_last_seq : int;
   s_last_shape_hash : string;
@@ -121,26 +128,100 @@ let json_str_opt j key =
   | Some (`String s) -> [ s ]
   | _ -> []
 
+let normalize_non_empty xs =
+  xs
+  |> List.map normalize_item
+  |> List.filter (fun s -> s <> "")
+
+let extract_shape_active chapters_opt =
+  match Option.bind chapters_opt (Json_decode.assoc_opt "shape") with
+  | Some (`Assoc _ as sh) ->
+      (json_str_opt sh "problem"
+       @ json_str_opt sh "goal"
+       @ json_str_list_opt sh "success_picture")
+      |> normalize_non_empty
+  | _ -> []
+
+let extract_scope_in chapters_opt =
+  match Option.bind chapters_opt (Json_decode.assoc_opt "scope") with
+  | Some (`Assoc _ as sc) ->
+      json_str_list_opt sc "in" |> normalize_non_empty
+  | _ -> []
+
+let extract_scope_out chapters_opt =
+  match Option.bind chapters_opt (Json_decode.assoc_opt "scope") with
+  | Some (`Assoc _ as sc) ->
+      json_str_list_opt sc "out" |> normalize_non_empty
+  | _ -> []
+
+let extract_contract_surfaces chapters_opt =
+  match Option.bind chapters_opt (Json_decode.assoc_opt "contract") with
+  | Some (`Assoc _ as ct) ->
+      (json_str_list_opt ct "inputs"
+       @ json_str_list_opt ct "outputs"
+       @ json_str_list_opt ct "error_codes")
+      |> normalize_non_empty
+  | _ -> []
+
 let flatten_shape_scope raw_json =
   try
     let root = Yojson.Safe.from_string raw_json in
     let chapters_opt = Json_decode.assoc_opt "chapters" root in
-    let shape_items =
-      match Option.bind chapters_opt (Json_decode.assoc_opt "shape") with
-      | Some (`Assoc _ as sh) ->
-          json_str_opt sh "problem"
-          @ json_str_opt sh "goal"
-          @ json_str_list_opt sh "success_picture"
-      | _ -> [] in
-    let scope_items =
-      match Option.bind chapters_opt (Json_decode.assoc_opt "scope") with
-      | Some (`Assoc _ as sc) ->
-          json_str_list_opt sc "in" @ json_str_list_opt sc "out"
-      | _ -> [] in
-    (shape_items @ scope_items)
-    |> List.map normalize_item
-    |> List.filter (fun s -> s <> "")
+    extract_shape_active chapters_opt
+    @ extract_scope_in chapters_opt
+    @ extract_scope_out chapters_opt
   with Yojson.Json_error _ -> []
+
+(* Active-spec metrics (Ticket #47): strictly projects active chapters.shape
+   fields + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes},
+   excluding scope.out, design, decisions, red_chair, preflight_research, and
+   nodes. Joining normalized strings by single space makes sm_compact_bytes
+   immune to JSON pretty-printing AND run-on sentence merging Goodharting. *)
+let spec_metrics_of_json raw_json =
+  try
+    let root = Yojson.Safe.from_string raw_json in
+    let chapters_opt = Json_decode.assoc_opt "chapters" root in
+    let shape_active = extract_shape_active chapters_opt in
+    let scope_in = extract_scope_in chapters_opt in
+    let surfaces = extract_contract_surfaces chapters_opt in
+    let active_items = List.length shape_active + List.length scope_in in
+    let surface_count = List.length surfaces in
+    let all_active = shape_active @ scope_in @ surfaces in
+    let compact_bytes =
+      if all_active = [] then 0
+      else String.length (String.concat " " all_active) in
+    Some {
+      sm_active_items = active_items;
+      sm_surface_count = surface_count;
+      sm_compact_bytes = compact_bytes;
+    }
+  with Yojson.Json_error _ -> None
+
+let spec_metrics_to_json (m : spec_metrics) =
+  `Assoc [
+    ("active_items", `Int m.sm_active_items);
+    ("surface_count", `Int m.sm_surface_count);
+    ("compact_bytes", `Int m.sm_compact_bytes);
+  ]
+
+let spec_metrics_of_yojson j =
+  let open Json_decode in
+  let dec =
+    object_ ~scope:"baseline_metrics"
+      (let+ sm_active_items = field "active_items" (int ~field:"active_items")
+       and+ sm_surface_count = field "surface_count" (int ~field:"surface_count")
+       and+ sm_compact_bytes = field "compact_bytes" (int ~field:"compact_bytes") in
+       { sm_active_items; sm_surface_count; sm_compact_bytes }) in
+  Result.to_option (dec j)
+
+let is_simplification_cut ~baseline ~current =
+  baseline.sm_compact_bytes > 0
+  && current.sm_compact_bytes > 0
+  && current.sm_compact_bytes < baseline.sm_compact_bytes
+  && current.sm_active_items <= baseline.sm_active_items
+  && current.sm_surface_count <= baseline.sm_surface_count
+  && (current.sm_surface_count < baseline.sm_surface_count
+      || current.sm_active_items < baseline.sm_active_items)
 
 let shape_scope_hash raw_json =
   let items = flatten_shape_scope raw_json in
@@ -219,6 +300,7 @@ let init_from_start ~target_kind ~target_slug (ev : event) =
       s_lgtm_history = [];
       s_copied_files = p_str_list pj "copied_files";
       s_baseline_items = p_str_list pj "baseline_items";
+      s_baseline_metrics = Option.bind (Json_decode.assoc_opt "baseline_metrics" pj) spec_metrics_of_yojson;
       s_session_id = p_str_opt pj "session_id";
       s_last_seq = ev.ev_seq;
       s_last_shape_hash = p_str pj "shape_hash";
@@ -351,15 +433,20 @@ let opt_str_pair k = function
 let non_empty_str_pair k s =
   if String.trim s = "" then [] else [ (k, `String (String.trim s)) ]
 
-let make_start_event ~seq ~scope ~slices ~copied_files ~baseline_items ~shape_hash
+let make_start_event ~seq ~scope ~slices ~copied_files ~baseline_items ?baseline_metrics ~shape_hash
     ?session_id ~artifact_sha256 ~ts () =
+  let metrics_pair =
+    match baseline_metrics with
+    | Some m -> [ ("baseline_metrics", spec_metrics_to_json m) ]
+    | None -> [] in
   let payload =
     `Assoc ([
       ("scope", `String scope);
       ("slices", `List (List.map (fun s -> `String s) slices));
       ("copied_files", `List (List.map (fun s -> `String s) copied_files));
       ("baseline_items", `List (List.map (fun s -> `String s) baseline_items));
-    ] @ non_empty_str_pair "shape_hash" shape_hash
+    ] @ metrics_pair
+      @ non_empty_str_pair "shape_hash" shape_hash
       @ opt_str_pair "session_id" session_id) in
   let first_slice = match slices with s :: _ -> s | [] -> "shape" in
   {
@@ -516,8 +603,12 @@ let lgtm_to_json (r : lgtm_record) =
     ("artifact_sha256", `String r.lg_sha256);
   ]
 
-let render_status_json (sess : session) =
-  `Assoc [
+let render_status_json ?downstream_dependents (sess : session) =
+  let deps_pair =
+    match downstream_dependents with
+    | Some deps -> [ ("downstream_dependents", `List (List.map (fun s -> `String s) deps)) ]
+    | None -> [] in
+  `Assoc ([
     ("ok", `Bool true);
     ("target_kind", `String (target_kind_to_string sess.s_target_kind));
     ("target_slug", `String sess.s_target_slug);
@@ -533,7 +624,7 @@ let render_status_json (sess : session) =
     ("copied_files", `List (List.map (fun s -> `String s) sess.s_copied_files));
     ("finished", `Bool sess.s_finished);
     ("canceled", `Bool sess.s_canceled);
-  ]
+  ] @ deps_pair)
 
 let render_status_table (sess : session) =
   let rows = [

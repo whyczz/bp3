@@ -152,6 +152,78 @@ let law_fold_matches_incremental_apply =
       | Ok folded -> folded = final_s
       | Error _ -> false)
 
+let case_spec_metrics_and_simplification_cut _ =
+  let base_compact =
+    {|{"chapters":{"shape":{"problem":"Build 6-dim DuckDB factory","goal":"Analyze trades via DuckDB + Parquet","success_picture":["DuckDB queries","Parquet export"]},"scope":{"in":["duckdb ingest","parquet export","emit desk flag"],"out":["gui"]},"contract":{"inputs":["--emit-desk","--out","--db"],"outputs":["parquet table","rollup json"],"error_codes":["E_DUCKDB","E_PARQUET","E_EMIT","E_BAD_SQL"]}}}|} in
+  let base_pretty =
+    "{\n  \"chapters\": {\n    \"shape\": {\n      \"problem\": \"BUILD   6-dim DuckDB factory\",\n      \"goal\": \"Analyze trades via DuckDB + Parquet\",\n      \"success_picture\": [\"DuckDB queries\", \"Parquet export\"]\n    },\n    \"scope\": {\n      \"in\": [\"duckdb ingest\", \"parquet export\", \"emit desk flag\"],\n      \"out\": [\"gui\"]\n    },\n    \"contract\": {\n      \"inputs\": [\"--emit-desk\", \"--out\", \"--db\"],\n      \"outputs\": [\"parquet table\", \"rollup json\"],\n      \"error_codes\": [\"E_DUCKDB\", \"E_PARQUET\", \"E_EMIT\", \"E_BAD_SQL\"]\n    }\n  }\n}\n" in
+  let m_compact = Option.get (Red_ink.spec_metrics_of_json base_compact) in
+  let m_pretty = Option.get (Red_ink.spec_metrics_of_json base_pretty) in
+  assert_equal m_compact m_pretty;
+  assert_equal ~printer:string_of_int 7 m_compact.sm_active_items;
+  assert_equal ~printer:string_of_int 9 m_compact.sm_surface_count;
+  (* Adding scope.out, design, decisions, red_chair, preflight_research, nodes must NOT alter spec_metrics *)
+  let with_extra_chapters =
+    {|{"chapters":{"shape":{"problem":"Build 6-dim DuckDB factory","goal":"Analyze trades via DuckDB + Parquet","success_picture":["DuckDB queries","Parquet export"],"preflight_research":{"mode":"full","summary":"huge summary text here"}},"scope":{"in":["duckdb ingest","parquet export","emit desk flag"],"out":["gui","duckdb","parquet","extra non-goal 1","extra non-goal 2"]},"contract":{"inputs":["--emit-desk","--out","--db"],"outputs":["parquet table","rollup json"],"error_codes":["E_DUCKDB","E_PARQUET","E_EMIT","E_BAD_SQL"]},"design":{"summary":"massive design prose"},"decisions":[{"topic":"cut","before":"a","after":"b","owner_words":"yes","date":"2026-12-11"}],"red_chair":{"findings":[{"id":"f1"}]},"nodes":[{"id":"n1"},{"id":"n2"},{"id":"n3"}]}}|} in
+  assert_equal m_compact (Option.get (Red_ink.spec_metrics_of_json with_extra_chapters));
+  (* Real shrinking Simplifier cut (even with large added decisions/red_chair/scope.out) -> true *)
+  let simplified =
+    {|{"chapters":{"shape":{"problem":"Read-only SQLite viewer","goal":"Inspect trades directly from SQLite","success_picture":["Rollup view"]},"scope":{"in":["sqlite rollup"],"out":["duckdb","parquet","--emit-desk","--out"]},"contract":{"inputs":["--db"],"outputs":["rollup json"],"error_codes":["E_BAD_SQL"]},"decisions":[{"topic":"simplifier","before":"duckdb","after":"sqlite","owner_words":"cut duckdb","date":"2026-12-11"}],"red_chair":{"findings":[{"id":"cut-1","claim":"dropped duckdb and 3 error codes"}]}}}|} in
+  let m_simp = Option.get (Red_ink.spec_metrics_of_json simplified) in
+  assert_bool "real shrinking simplification cut returns true"
+    (Red_ink.is_simplification_cut ~baseline:m_compact ~current:m_simp);
+  (* Goodharting: merging 3 scope.in strings into 1 run-on sentence keeps compact_bytes equal -> false *)
+  let merged_goodhart =
+    {|{"chapters":{"shape":{"problem":"Build 6-dim DuckDB factory","goal":"Analyze trades via DuckDB + Parquet","success_picture":["DuckDB queries","Parquet export"]},"scope":{"in":["duckdb ingest parquet export emit desk flag"],"out":["gui"]},"contract":{"inputs":["--emit-desk","--out","--db"],"outputs":["parquet table","rollup json"],"error_codes":["E_DUCKDB","E_PARQUET","E_EMIT","E_BAD_SQL"]}}}|} in
+  let m_merged = Option.get (Red_ink.spec_metrics_of_json merged_goodhart) in
+  assert_equal ~printer:string_of_int m_compact.sm_compact_bytes m_merged.sm_compact_bytes;
+  assert_bool "run-on sentence Goodharting is rejected"
+    (not (Red_ink.is_simplification_cut ~baseline:m_compact ~current:m_merged));
+  (* Scope expansion: adding a contract surface while shortening prose -> false *)
+  let expanded_surface =
+    {|{"chapters":{"shape":{"problem":"Short","goal":"Short","success_picture":["S"]},"scope":{"in":["x"],"out":[]},"contract":{"inputs":["a","b","c","d"],"outputs":["e","f","g"],"error_codes":["E1","E2","E3"]}}}|} in
+  let m_exp = Option.get (Red_ink.spec_metrics_of_json expanded_surface) in
+  assert_bool "growing contract surface_count is rejected"
+    (not (Red_ink.is_simplification_cut ~baseline:m_compact ~current:m_exp));
+  (* Start event baseline_metrics roundtrip + legacy None default + render_status_json downstream_dependents *)
+  let ev_with_m =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/demo/quest.red-ink.json" ]
+      ~baseline_items:[ "a" ] ~baseline_metrics:m_compact ~shape_hash:"h1"
+      ~artifact_sha256:"sha0" ~ts:"2026-12-11T00:00:00Z" () in
+  let sess_m = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"demo" [ ev_with_m ]) in
+  assert_equal (Some m_compact) sess_m.s_baseline_metrics;
+  let (_ev_legacy, sess_legacy) = start_quest_sess () in
+  assert_equal None sess_legacy.s_baseline_metrics;
+  let j_no_deps = Red_ink.render_status_json sess_m in
+  assert_equal None (Json_decode.assoc_opt "downstream_dependents" j_no_deps);
+  let j_with_deps = Red_ink.render_status_json ~downstream_dependents:[ "m-demo:q-prop" ] sess_m in
+  assert_equal (Some (`List [ `String "m-demo:q-prop" ]))
+    (Json_decode.assoc_opt "downstream_dependents" j_with_deps)
+
+let law_simplification_cut_strict_shrinkage =
+  let open QCheck2.Gen in
+  let m_gen =
+    let+ sm_active_items = int_range 0 12
+    and+ sm_surface_count = int_range 0 12
+    and+ sm_compact_bytes = int_range 0 500 in
+    { Red_ink.sm_active_items; sm_surface_count; sm_compact_bytes } in
+  QCheck2.Test.make ~count:300 ~name:"law_simplification_cut_strict_shrinkage"
+    (pair m_gen m_gen)
+    (fun (b, c) ->
+      let irreflexive = not (Red_ink.is_simplification_cut ~baseline:b ~current:b) in
+      let fwd = Red_ink.is_simplification_cut ~baseline:b ~current:c in
+      let rev = Red_ink.is_simplification_cut ~baseline:c ~current:b in
+      let asymmetric = not (fwd && rev) in
+      let exact_cond =
+        fwd = (b.sm_compact_bytes > 0 && c.sm_compact_bytes > 0
+               && c.sm_compact_bytes < b.sm_compact_bytes
+               && c.sm_active_items <= b.sm_active_items
+               && c.sm_surface_count <= b.sm_surface_count
+               && (c.sm_surface_count < b.sm_surface_count
+                   || c.sm_active_items < b.sm_active_items)) in
+      irreflexive && asymmetric && exact_cond)
+
 let () =
   run_test_tt_main
     ("red_ink" >::: [
@@ -159,6 +231,8 @@ let () =
        "case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation" >:: case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation;
        "case_map_slice_expansion_and_baseline_rewrite_ratio" >:: case_map_slice_expansion_and_baseline_rewrite_ratio;
        "case_hooks_recognizes_bp3_red_ink_phase" >:: case_hooks_recognizes_bp3_red_ink_phase;
+       "case_spec_metrics_and_simplification_cut" >:: case_spec_metrics_and_simplification_cut;
        QCheck_ounit.to_ounit2_test law_breaker_monotonic_thresholds;
        QCheck_ounit.to_ounit2_test law_fold_matches_incremental_apply;
+       QCheck_ounit.to_ounit2_test law_simplification_cut_strict_shrinkage;
      ])

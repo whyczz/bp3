@@ -105,10 +105,12 @@ git add . && git commit -qm "init"
 
 ri() { BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 red-ink "$@"; }
 
-# 1. Start single quest session
+# 1. Start single quest session (with derived downstream_dependents + baseline_metrics)
 out=$(ri start --quest demo) || fail "start demo failed: $out"
-echo "$out" | jq -e '.ok == true and .current_slice == "shape" and .turns_in_slice == 0 and .breaker_state == "clear" and .action == "CONTINUE"' >/dev/null || fail "start json: $out"
+echo "$out" | jq -e '.ok == true and .current_slice == "shape" and .turns_in_slice == 0 and .breaker_state == "clear" and .action == "CONTINUE" and .downstream_dependents == []' >/dev/null || fail "start json: $out"
 [ -f docs/quests/demo/quest.red-ink.json ] || fail "working copy not created"
+bm_json=$(sqlite3 "$BP3_DB" "SELECT payload_json FROM red_ink_events WHERE target_slug='demo' AND kind='start' LIMIT 1;")
+echo "$bm_json" | jq -e '.baseline_metrics.active_items > 0 and .baseline_metrics.compact_bytes > 0' >/dev/null || fail "baseline_metrics missing in Start payload: $bm_json"
 
 # Duplicate start refuses E_CONFLICT
 rc=0; dup=$(ri start --quest demo 2>&1) || rc=$?
@@ -190,5 +192,28 @@ echo "$m2" | jq -e '.scope == "map-only" and (.slices | index("plan:q-prop") == 
 mc=$(ri finish m-demo --cancel) || fail "map cancel failed: $mc"
 echo "$mc" | jq -e '.ok == true and .canceled == true' >/dev/null || fail "map cancel json: $mc"
 [ ! -f docs/maps/m-demo/map.red-ink.json ] || fail "--cancel did not remove map.red-ink.json"
+
+# 7. Derived downstream_dependents on start --quest (skips canceled & malformed sibling maps)
+mkdir -p docs/maps/m-canceled docs/maps/m-broken
+cat > docs/maps/m-canceled/map.json <<'JSON'
+{
+  "version": 1,
+  "id": "m-canceled",
+  "title": "Canceled Map",
+  "tldr": "Should be skipped by downstream_dependents.",
+  "context": "Canceled.",
+  "status": "canceled",
+  "lifecycle": "alpha",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "q-landed", "track": "core", "summary": "Base", "owns": ["src/old/**"]},
+    {"slug": "q-ghost", "track": "core", "summary": "Ghost", "depends_on": ["q-landed"], "owns": ["src/ghost/**"]}
+  ]
+}
+JSON
+echo "{not valid json" > docs/maps/m-broken/map.json
+qdep=$(ri start --quest q-landed) || fail "start q-landed failed: $qdep"
+echo "$qdep" | jq -e '.ok == true and .downstream_dependents == ["m-demo:q-prop"]' >/dev/null || fail "downstream_dependents mismatch: $qdep"
+ri finish q-landed --cancel >/dev/null || fail "cancel q-landed failed"
 
 echo "red-ink tests: ok"

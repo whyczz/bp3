@@ -735,6 +735,12 @@ let fold_map_events (events : map_event list) : event_fold =
     ef_merged = List.rev res.ef_merged;
     ef_passed_waves = List.sort (fun (a, _) (b, _) -> compare a b) res.ef_passed_waves }
 
+let downstream_dependents ~quest (spec : t) =
+  spec.quests
+  |> List.filter_map (fun (q : map_quest_spec) ->
+       if List.mem quest q.q_depends_on then Some q.q_slug else None)
+  |> List.sort_uniq String.compare
+
 let evaluate spec facts =
   let ef = fold_map_events facts.lf_map_events in
   let eff_map_status =

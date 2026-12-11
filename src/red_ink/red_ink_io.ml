@@ -299,6 +299,20 @@ let current_session_id () =
   | Some s when String.trim s <> "" -> Some (String.trim s)
   | _ -> None
 
+(* Read-only derived downstream dependents across non-canceled parseable maps
+   under docs/maps/*/map.json (Ticket #46). *)
+let find_downstream_dependents ~root ~quest =
+  Quest_map_io.discover_map_dirs root
+  |> List.concat_map (fun mslug ->
+       match Quest_map_io.load_map_by_slug_r ~root mslug with
+       | Error _ -> []
+       | Ok lm ->
+           if lm.lm_spec.status = Quest_map.Map_canceled then []
+           else
+             Quest_map.downstream_dependents ~quest lm.lm_spec
+             |> List.map (fun dep -> lm.lm_spec.id ^ ":" ^ dep))
+  |> List.sort_uniq String.compare
+
 let do_start_r args : (int, cli_err) result =
   let rec parse q_opt m_opt map_only = function
     | [] -> Ok (q_opt, m_opt, map_only)
@@ -339,8 +353,10 @@ let do_start_r args : (int, cli_err) result =
         let copy_abs = Filename.concat root copy_rel in
         let slices = Red_ink.slices_for_quest () in
         let baseline_items = Red_ink.flatten_shape_scope raw in
+        let baseline_metrics = Red_ink.spec_metrics_of_json raw in
         let shape_hash = Red_ink.shape_scope_hash raw in
         let artifact_sha256 = sha256_of_string raw in
+        let downstream_dependents = find_downstream_dependents ~root ~quest:q in
         with_db_r (fun () ->
           Db.with_db ~path:db_path (fun db ->
             let repo_id = Repo_store.resolve_repo_id_for_write_in db ~db_path repo_root in
@@ -356,13 +372,14 @@ let do_start_r args : (int, cli_err) result =
             let* () = write_file_r copy_abs raw in
             let ev =
               Red_ink.make_start_event ~seq:next_seq ~scope:"quest" ~slices
-                ~copied_files:[ copy_rel ] ~baseline_items ~shape_hash
+                ~copied_files:[ copy_rel ] ~baseline_items ?baseline_metrics ~shape_hash
                 ?session_id:(current_session_id ()) ~artifact_sha256 ~ts:(now_ts ()) () in
             Db.with_tx_immediate db (fun db ->
               append_event_in db ~repo_id ~target_kind:Red_ink.Quest ~target_slug:q ev);
             match Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:q (existing @ [ ev ]) with
             | Ok sess ->
-                Render.print_verdict ~fmt:"json" (Red_ink.render_status_json sess);
+                Render.print_verdict ~fmt:"json"
+                  (Red_ink.render_status_json ~downstream_dependents sess);
                 Ok 0
             | Error msg -> cli_error Names.e_db_error (`Assoc []) msg 1))
   | None, Some m ->
@@ -388,6 +405,7 @@ let do_start_r args : (int, cli_err) result =
             (orig, red_ink_copy_of orig)) proposed_in_wave_order in
       let copied_files = map_copy_rel :: List.map snd quest_pairs in
       let baseline_items = Red_ink.flatten_shape_scope lm.lm_raw in
+      let baseline_metrics = Red_ink.spec_metrics_of_json lm.lm_raw in
       let shape_hash = Red_ink.shape_scope_hash lm.lm_raw in
       let artifact_sha256 = sha256_of_string lm.lm_raw in
       with_db_r (fun () ->
@@ -413,7 +431,7 @@ let do_start_r args : (int, cli_err) result =
           let scope = if map_only then "map-only" else "map" in
           let ev =
             Red_ink.make_start_event ~seq:next_seq ~scope ~slices ~copied_files
-              ~baseline_items ~shape_hash ?session_id:(current_session_id ())
+              ~baseline_items ?baseline_metrics ~shape_hash ?session_id:(current_session_id ())
               ~artifact_sha256 ~ts:(now_ts ()) () in
           Db.with_tx_immediate db (fun db ->
             append_event_in db ~repo_id ~target_kind:Red_ink.Map ~target_slug:m ev);

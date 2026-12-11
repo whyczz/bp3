@@ -1000,10 +1000,35 @@ let case_valid_parallel_wave_group_all_cases _ =
   assert_equal None
     (eval_group ~spec:s_ok ~facts:(active_facts [ ("q1", Active) ]) ~active:[ "q1"; "unrelated-rogue" ])
 
+let case_downstream_dependents _ =
+  let json = {|
+{
+  "version": 1,
+  "id": "dep-demo",
+  "title": "Dependents Demo",
+  "tldr": "Verify downstream_dependents extraction.",
+  "context": "ctx",
+  "status": "active",
+  "tracks": [{"id": "t", "title": "T"}],
+  "quests": [
+    {"slug": "q-base", "track": "t", "summary": "base", "owns": ["src/a/**"]},
+    {"slug": "q-zebra", "track": "t", "summary": "z", "depends_on": ["q-base"], "owns": ["src/z/**"]},
+    {"slug": "q-alpha", "track": "t", "summary": "a", "depends_on": ["q-base"], "owns": ["src/b/**"]},
+    {"slug": "q-leaf", "track": "t", "summary": "leaf", "depends_on": ["q-alpha"], "owns": ["src/c/**"]}
+  ]
+}
+|} in
+  let spec = must_parse json in
+  assert_equal [ "q-alpha"; "q-zebra" ] (Quest_map.downstream_dependents ~quest:"q-base" spec);
+  assert_equal [ "q-leaf" ] (Quest_map.downstream_dependents ~quest:"q-alpha" spec);
+  assert_equal [] (Quest_map.downstream_dependents ~quest:"q-leaf" spec);
+  assert_equal [] (Quest_map.downstream_dependents ~quest:"q-missing" spec)
+
 let suite =
   "quest_map" >::: [
     "case_parse_valid_and_statuses" >:: case_parse_valid_and_statuses;
     "case_valid_parallel_wave_group_all_cases" >:: case_valid_parallel_wave_group_all_cases;
+    "case_downstream_dependents" >:: case_downstream_dependents;
     "case_parse_invalid_and_reserved" >:: case_parse_invalid_and_reserved;
     "case_rewrite_map_status_json" >:: case_rewrite_map_status_json;
     "case_predictor_waves_and_lifecycle" >:: case_predictor_waves_and_lifecycle;
