@@ -1,0 +1,282 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-warden-and-check-hygiene",
+  "title": "Warden & q check Hygiene: Human-Log Secret Redaction, Node Blast-Width Advisory, and Exit-Pass Thrash Fix",
+  "tldr": "Bundle bp3 tickets #49, #50, and #51 into three independent OCaml nodes: redact secret-shaped tokens in human-log, add node_blast_wide (>10 output paths) to q check, and downgrade single settled->plan Cold Exit Pass backs to Minor.",
+  "date": "2026-12-11",
+  "status": "proposed",
+  "bump": "patch",
+  "goal_type": "default",
+  "blast_radius": {
+    "surfaces": [
+      "src/warden/warden.ml",
+      "src/quest/chapter.ml"
+    ],
+    "backwards_compat": "Read-only audit and planning checks only; zero schema, SQLite, or CLI flag changes. Existing Minor/Major rules and JSON response shapes remain backwards-compatible.",
+    "rollback": "git revert the quest merge commit"
+  },
+  "chapters": {
+    "shape": {
+      "problem": "Three predictor dogfood tickets surfaced concrete hygiene gaps in bp3's read-only audit and planning checks: (1) Ticket #49: bp3 warden human-log echoed a pasted Discord webhook URL verbatim in interactions[].human_said; (2) Ticket #50: bp3 q check only emitted chapter.node_fanout_large when a Code node spanned >8 paths across >=2 subsystems, missing single-subsystem >10-file nodes that trigger context_bloat; (3) Ticket #51: bp3 warden fired a Major red_ink_slice_thrash when a single Cold Exit Pass finding reopened settled -> plan (backs=1) to fix real Red-Chair bugs.",
+      "goal": "Ship all three fixes cleanly in pure OCaml without adding dependencies, CLI flags, or persisted state: shared output-layer secret redaction in build_human_log, a non-redundant chapter.node_blast_wide Minor advisory (>10 distinct output paths), and an evidence-backed [exit-pass-fix] Minor downgrade for single settled -> plan red-ink backs.",
+      "demo": [
+        "Run `bp3 warden human-log --session <fixture>` on a session containing a Discord webhook URL, Bearer token, and `ghp_*` token -> both JSON (`agent_asked`, `human_said`) and `--format table` emit `[REDACTED]` while benign URLs and prose remain intact.",
+        "Run `bp3 q check <quest>` on a quest with a node listing 11 distinct output paths -> emits exactly one Minor non-blocking `chapter.node_blast_wide` finding (no duplicate `chapter.node_fanout_large`), and `ok` stays `true`.",
+        "Run `bp3 warden <quest>` on a red-ink run that transitions `settled -> plan` once (`backs=1`, `oscillations < 2`, breaker clear) -> emits Minor `red_ink_slice_thrash` tagged `[exit-pass-fix]`; 2nd back, non-settled non-simplification back, or breaker trip stays Major."
+      ],
+      "success_picture": [
+        "Tickets #49, #50, and #51 are resolved and closed with committed OCaml unit tests and shell regression tests.",
+        "All existing suites in `make check-full` stay green with zero new dependencies or CLI flag changes."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "3-agent Entry Pass (codebase-spirit, external-sota, simplifier) inspected src/warden/warden.ml, src/warden/warden_io.ml, src/quest/chapter.ml, and src/red_ink/red_ink.ml. Confirmed: (1) build_human_log is the single shared boundary before JSON serialization and table clipping; (2) chapter.ml already computes fanout_metrics via tokenize_paths, so node_blast_wide (>10) should be mutually exclusive with chapter.node_fanout_large (>8 across >=2 subsystems) to avoid duplicate warnings; (3) plug_red_ink_slice_thrash already has qe.qe_quest_spec and an is_simp_back Minor downgrade, so settled->plan exit-pass provenance can be checked directly from FSM state + settled red_chair findings while keeping breaker trips Major.",
+        "files_read": [
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/quest/chapter.ml",
+          "src/red_ink/red_ink.ml",
+          "test/unit/test_warden.ml",
+          "test/unit/test_chapter.ml",
+          "test/warden.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html",
+            "takeaway": "Treat log/human-log redaction as an explicit output boundary for tokens and credentials without mutating raw source transcripts."
+          },
+          {
+            "source": "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets",
+            "takeaway": "Pattern-based secret redaction is bounded, not universal; document supported secret shapes and test repeated/embedded secrets rather than claiming universal coverage."
+          },
+          {
+            "source": "engineering-canon.small-batches-and-trunk",
+            "takeaway": "Use small-batch principles for local >10-file breadth advisory policy while defining exact distinct-path counting rules."
+          },
+          {
+            "source": "learning-and-org-scale.rules-need-pruning-too",
+            "takeaway": "Narrow noisy false-positive detectors (single Cold Exit Pass plan re-open) while preserving strict Major guards for real thrashing."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged adding a second overlapping fanout warning alongside chapter.node_fanout_large; unified them into a mutually exclusive branch so a wide node gets one clear Minor advisory.",
+          "Challenged blanket backs=1 exemption for Ticket #51; required authoritative settled->plan transition + settled chapters.red_chair finding + clear breaker so real thrashing stays Major."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Ticket #49: pure `Warden.redact_secrets : string -> string` applied inside `Warden.build_human_log` to both `i_agent_asked` and `i_human_said` before JSON/table rendering and clipping.",
+        "Ticket #50: deterministic Minor advisory `chapter.node_blast_wide` in `src/quest/chapter.ml` when `n_paths > 10` distinct path-like tokens in `node.output`, mutually exclusive with `chapter.node_fanout_large`.",
+        "Ticket #51: `[exit-pass-fix]` Minor downgrade in `Warden.plug_red_ink_slice_thrash` when a single `Back` jumps `settled -> plan` (`s_back_count = 1`, `s_oscillations < 2`, `breaker <> Pause_and_reflect`), evaluated purely from replayed `red_ink_events` while preserving the existing `is_simp_back` downgrade.",
+        "Unit tests in `test/unit/test_warden.ml` and `test/unit/test_chapter.ml` plus end-to-end CLI regression check in `test/warden.sh`."
+      ],
+      "out": [
+        "Mutating or rewriting raw session transcripts on disk (ledger/tape evidence stays immutable).",
+        "Universal/entropy-based secret scanning or third-party regex libraries (signed stdlib `Str` / pure OCaml only).",
+        "Expanding globs against the live filesystem in `bp3 q check`.",
+        "Changes to `bp3-yap-skills` tickets (#39, #42) or CLI flags/schemas."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Ticket #49: `Warden.build_human_log ?phase ?limit raw` receives `interaction list` from `load_human_log_quest` and `load_human_log_session`.",
+        "Ticket #50: `Chapter.check_nodes ctx` inspects `n.output` tokens via `tokenize_paths` and `fanout_metrics`.",
+        "Ticket #51: `Warden.plug_red_ink_slice_thrash ev` replays `qe.qe_red_ink_events` with `Red_ink.apply_event`."
+      ],
+      "outputs": [
+        "Ticket #49: `interaction.i_agent_asked` and `interaction.i_human_said` emitted by `build_human_log` have Discord/Slack webhooks, URL `user:pass@` userinfo, sensitive query parameter values (`token`, `api_key`, `apikey`, `secret`, `password`, `access_token`, `key`), `Bearer <tok>` (>=12 chars), and known key prefixes (`sk-`, `ghp_`, `gho_`, `github_pat_`, `xox[baprs]-`, `AIza`, `AKIA`) replaced with `[REDACTED]` (preserving webhook host prefix / query key name / `Bearer ` prefix). Benign URLs, commit SHAs, and paths remain unchanged.",
+        "Ticket #50: When `n_paths > 10`, `Chapter.check_nodes` emits one `Minor` (non-blocking) `chapter.node_blast_wide` finding; when `n_paths <= 10` and `n.kind = Store.Code && is_high_fanout_output paths`, it emits `chapter.node_fanout_large` as before.",
+        "Ticket #51: Severity precedence in `plug_red_ink_slice_thrash`: if `breaker = Pause_and_reflect`, emit `Major` (never masked by a Back downgrade); else on `ev.ev_kind = Red_ink.Back`, if `is_simp_back` holds emit `Minor [simplification-cut]`, else if `is_exit_pass_back` (`sess.s_current_slice = \"settled\" && next.s_current_slice = \"plan\" && next.s_back_count = 1 && next.s_oscillations < 2`) holds emit `Minor [exit-pass-fix]`, else emit `Major`. 2nd+ backs, oscillation >= 2, prior Major on the same slice, and non-settled backs (unless `is_simp_back` applies) stay `Major`."
+      ],
+      "error_codes": [
+        "No new error codes; all three rules operate inside existing read-only advisory/audit pipelines and preserve `ok: true` JSON contracts."
+      ]
+    },
+    "design": {
+      "summary": "Three independent, pure-OCaml surgical refinements in existing modules: `Warden.redact_secrets` in `build_human_log`, `chapter.node_blast_wide` in `check_nodes`, and `is_exit_pass_back` in `plug_red_ink_slice_thrash`.",
+      "data_models": [
+        "Reuses existing `Warden.interaction`, `Warden.quest_evidence` (`qe_quest_spec : Quest_spec.t option`), `Red_ink.session`, and `Chapter.finding` — zero new persisted types or SQLite columns."
+      ],
+      "state_machine": [
+        "No FSM transitions changed. In `plug_red_ink_slice_thrash`, evaluate `breaker = Red_ink.eval_breaker ...` first so a `Back` that simultaneously trips `Pause_and_reflect` never downgrades to `Minor`."
+      ],
+      "functions": [
+        "Warden.redact_secrets : string -> string (pure helper in src/warden/warden.ml using stdlib Str / char scanning; called in build_human_log on both i_agent_asked and i_human_said before JSON/table rendering).",
+        "Chapter.check_nodes : repo_ctx -> finding list (mutually exclusive if n_paths > 10 -> chapter.node_blast_wide else if n.kind = Store.Code && is_high_fanout_output paths -> chapter.node_fanout_large).",
+        "Warden.plug_red_ink_slice_thrash : evidence -> finding list (adds pure event-replayed is_exit_pass_back alongside is_simp_back; checks Pause_and_reflect before Back downgrades so breaker trips, backs >= 2, oscillations >= 2, non-settled non-simplification backs, and prior Major on the same slice stay Major)."
+      ],
+      "layout": [
+        "src/warden/warden.ml — pure `redact_secrets` + `build_human_log` callsite (Node 1) and `is_exit_pass_back` in `plug_red_ink_slice_thrash` (Node 3).",
+        "src/quest/chapter.ml — `chapter.node_blast_wide` branch in `check_nodes` (Node 2).",
+        "test/unit/test_warden.ml, test/unit/test_chapter.ml, test/warden.sh — unit & CLI regression suites."
+      ],
+      "names": [
+        "redact_secrets — pure string sanitizer for secret-shaped URLs/tokens in human-log output.",
+        "chapter.node_blast_wide — Minor non-blocking q check rule ID matching Ticket #50.",
+        "is_exit_pass_back / [exit-pass-fix] — bounded settled->plan first-reopen allowance and tag in Warden."
+      ],
+      "concepts": [
+        "Output-layer redaction: sanitize at `build_human_log` before JSON/table serialization and clipping without mutating raw session transcripts.",
+        "Mutually exclusive breadth advisories: `chapter.node_blast_wide` (>10 distinct output paths, any node kind) supersedes `chapter.node_fanout_large` (>8 paths across >=2 subsystems, Code nodes) so one node never gets duplicate warnings.",
+        "Bounded settled-reopen allowance: `settled -> plan` first back (`backs=1`, `oscillations < 2`, breaker clear) evaluated purely from replayed `red_ink_events` without coupling replay to mutable `quest.json` dispositions."
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Emit both chapter.node_blast_wide and chapter.node_fanout_large independently on nodes with >10 paths across >=2 subsystems",
+          "why_rejected": "Produces redundant noise on the same node; mutually exclusive branching keeps advice crisp while preserving existing >8 multi-subsystem coverage."
+        },
+        {
+          "option": "Couple plug_red_ink_slice_thrash to mutable quest.json#chapters.red_chair finding dispositions",
+          "why_rejected": "A later Quest Book edit would retroactively change the severity of an unchanged Back event; evaluating settled -> plan + backs=1 + oscillations < 2 + breaker clear purely from replayed red_ink_events keeps event replay deterministic and pure."
+        },
+        {
+          "option": "Redact inside interaction_to_json and human_log_to_table separately",
+          "why_rejected": "Duplicates logic and risks missing table pre-clip redaction; sanitizing once in build_human_log guarantees both JSON and table share the exact same boundary."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A secret appears after character 100 in human_said or inside agent_asked",
+          "mitigation": "Sanitize both i_agent_asked and i_human_said inside build_human_log before JSON serialization and before human_log_to_table clips to 100 chars."
+        },
+        {
+          "scenario": "A first Back from settled -> plan simultaneously reaches Pause_and_reflect",
+          "mitigation": "Require breaker <> Red_ink.Pause_and_reflect for both is_simp_back and is_exit_pass_back so breaker violations always stay Major."
+        },
+        {
+          "scenario": "Over-broad secret regex corrupts normal URLs, git SHAs, or file paths",
+          "mitigation": "Match explicit credential shapes (webhook paths, URL userinfo, named query keys, Bearer >=12 chars, known token prefixes) and add negative unit tests for benign URLs/paths/SHAs."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Secret redaction scope (Ticket #49)",
+        "before": "bp3 warden human-log echoed pasted Discord webhooks and credentials verbatim in JSON and table output.",
+        "after": "Pure Warden.redact_secrets sanitizes both i_agent_asked and i_human_said in build_human_log for explicit credential shapes without mutating raw transcripts."
+      },
+      {
+        "topic": "Node breadth advisory unification (Ticket #50)",
+        "before": "Only Code nodes with >8 paths across >=2 subsystems got chapter.node_fanout_large; single-subsystem >10-file nodes got no advisory.",
+        "after": "Any node with >10 distinct path-like output tokens gets Minor chapter.node_blast_wide; <=10 paths falls through to existing chapter.node_fanout_large."
+      },
+      {
+        "topic": "Cold Exit Pass back severity (Ticket #51)",
+        "before": "Single settled -> plan back after Cold Exit Pass findings triggered Major red_ink_slice_thrash.",
+        "after": "Downgraded to Minor tagged [exit-pass-fix] purely from replayed red_ink_events when settled -> plan, backs=1, oscillations < 2, and breaker clear, while preserving is_simp_back and keeping all other backs/breaker trips Major."
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "RC-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.simplification-contract-conflict",
+          "claim": "Acceptance contract said non-settled backs remain Major without qualifying the existing is_simp_back simplification-cut exemption.",
+          "evidence": "src/warden/warden.ml:964-970 and test/unit/test_warden.ml:1585-1600",
+          "disposition": "settled",
+          "resolution": "Qualified Major fallback everywhere with 'unless is_simp_back applies', specified exact severity precedence, and kept existing test_warden.ml simplification regression tests intact."
+        },
+        {
+          "id": "RC-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Checking quest.json#chapters.red_chair dispositions coupled historical red_ink_events replay to mutable Quest Book state.",
+          "evidence": "src/warden/warden.ml:954-965 and src/quest/quest_spec.ml:109",
+          "disposition": "settled",
+          "resolution": "Deleted has_settled_red_chair; defined is_exit_pass_back purely from replayed red_ink_events (settled -> plan, backs=1, oscillations < 2, breaker clear)."
+        },
+        {
+          "id": "RC-3",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "claim": "Suggested deleting blast_radius block.",
+          "evidence": "AGENTS.md bp3 q c --file E_LIFECYCLE_MISSING rule",
+          "disposition": "deferred",
+          "resolution": "bp3 q c --file enforces blast_radius (E_LIFECYCLE_MISSING if absent); kept blast_radius minimal."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "engineering-canon.small-batches-and-trunk",
+        "learning-and-org-scale.rules-need-pruning-too"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "redact-secrets",
+        "node": "redact-human-log-secrets",
+        "kind": "code",
+        "lane": "standard",
+        "title": "Redact secret-shaped URLs and tokens in Warden.build_human_log",
+        "tldr": "Add pure Warden.redact_secrets and apply it in build_human_log before JSON and table rendering.",
+        "intent": "Resolve Ticket #49 by adding a pure secret-redaction helper in src/warden/warden.ml and applying it inside build_human_log to both i_agent_asked and i_human_said before JSON serialization and table clipping, with unit and CLI tests.",
+        "deps": [],
+        "output": "src/warden/warden.ml, test/unit/test_warden.ml, test/warden.sh",
+        "acceptance": {
+          "objective": "Redact secret-shaped URLs and tokens in Warden.build_human_log before JSON and table rendering without mutating raw transcripts.",
+          "prove_by": [
+            "make check",
+            "bash test/warden.sh"
+          ],
+          "done_when": "Warden.redact_secrets redacts Discord/Slack webhooks, URL user:pass@ userinfo, sensitive query params, Bearer tokens (>=12 chars), and known API key prefixes in both i_agent_asked and i_human_said before JSON/table rendering and clipping, while benign URLs, paths, and 40-char git SHAs pass unchanged."
+        },
+        "notes": [
+          "Cover Discord webhooks, Slack webhooks, URL user:pass@ userinfo, sensitive query parameter values (token, api_key, apikey, secret, password, access_token, key), Bearer tokens (>=12 chars), and known prefixes (sk-, ghp_, gho_, github_pat_, xox[baprs]-, AIza, AKIA).",
+          "Keep raw session transcripts untouched; redact before table clipping; verify benign URLs, file paths, and 40-char git SHAs are preserved."
+        ]
+      },
+      {
+        "id": "node-blast-wide",
+        "node": "q-check-node-blast-wide",
+        "kind": "code",
+        "lane": "standard",
+        "title": "Add chapter.node_blast_wide Minor advisory for >10 distinct node output paths",
+        "tldr": "Emit non-blocking Minor chapter.node_blast_wide in src/quest/chapter.ml when a node has >10 distinct output paths.",
+        "intent": "Resolve Ticket #50 by extending Chapter.check_nodes in src/quest/chapter.ml so any node with >10 distinct path-like output tokens emits Minor chapter.node_blast_wide, mutually exclusive with chapter.node_fanout_large, with unit tests for 10 vs 11 paths, duplicates, single-subsystem, and non-blocking ok=true.",
+        "deps": [],
+        "output": "src/quest/chapter.ml, test/unit/test_chapter.ml",
+        "acceptance": {
+          "objective": "Emit a non-blocking Minor chapter.node_blast_wide advisory in bp3 q check when any node declares >10 distinct path-like output tokens, mutually exclusive with chapter.node_fanout_large.",
+          "prove_by": [
+            "make check"
+          ],
+          "done_when": "Nodes with >10 distinct output paths emit only Minor chapter.node_blast_wide (ok=true, no duplicate chapter.node_fanout_large); nodes with <=10 paths omit chapter.node_blast_wide and existing 9-path multi-subsystem Code nodes keep emitting chapter.node_fanout_large."
+        },
+        "notes": [
+          "Reuse existing tokenize_paths and fanout_metrics; do not expand globs against the live filesystem.",
+          "Ensure a node with >10 paths across >=2 subsystems emits only chapter.node_blast_wide (no duplicate chapter.node_fanout_large), while existing 9-path multi-subsystem Code nodes keep emitting chapter.node_fanout_large."
+        ]
+      },
+      {
+        "id": "exit-pass-back",
+        "node": "exit-pass-thrash-downgrade",
+        "kind": "code",
+        "lane": "standard",
+        "title": "Downgrade single settled->plan Cold Exit Pass back to Minor [exit-pass-fix]",
+        "tldr": "Downgrade single settled->plan red-ink back (backs=1, breaker clear) to Minor [exit-pass-fix] in Warden.",
+        "intent": "Resolve Ticket #51 by updating plug_red_ink_slice_thrash in src/warden/warden.ml so a single Back from settled -> plan (backs=1, oscillations < 2, breaker clear) downgrades purely from replayed red_ink_events to Minor tagged [exit-pass-fix], while preserving is_simp_back and keeping breaker trips, 2nd+ backs, and non-settled non-simplification backs Major.",
+        "deps": [
+          "redact-secrets"
+        ],
+        "output": "src/warden/warden.ml, test/unit/test_warden.ml",
+        "acceptance": {
+          "objective": "Downgrade a single settled->plan Cold Exit Pass back (backs=1, oscillations < 2, breaker clear) to Minor [exit-pass-fix] in Warden purely from replayed red_ink_events.",
+          "prove_by": [
+            "make check",
+            "bash test/warden.sh"
+          ],
+          "done_when": "plug_red_ink_slice_thrash emits Minor [exit-pass-fix] for a single settled->plan back (backs=1, oscillations < 2, breaker clear), preserves Minor [simplification-cut] and all existing test_warden.ml simplification tests, and keeps Pause_and_reflect breaker trips, 2nd+ backs, oscillations >= 2, and non-settled backs (unless is_simp_back applies) Major."
+        },
+        "notes": [
+          "Depends on redact-secrets only to serialize edits to src/warden/warden.ml and test/unit/test_warden.ml cleanly.",
+          "Check breaker = Red_ink.Pause_and_reflect before applying either is_simp_back or is_exit_pass_back so a simultaneous breaker trip is never downgraded."
+        ]
+      }
+    ]
+  }
+}
