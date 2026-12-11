@@ -55,7 +55,7 @@
       "summary": "In scripts/receipt:46-49, distinguish true lock contention ([ -d \"$lock_dir\" ]) from mkdir EPERM/write failure (capture mkdir stderr and report permission/sandbox failure instead of 'another ./scripts/receipt is already running'), with a regression test in test/receipt.sh (chmod 0555 git-dir lock test).",
       "target_files": ["scripts/receipt", "test/receipt.sh"],
       "pruning_check": "No governance or prose additions; replaces a misleading 2-line error branch in scripts/receipt with an accurate diagnostic plus 1 deterministic shell test.",
-      "disposition": "pending"
+      "disposition": "applied 7c852721"
     }
   ]
 }
