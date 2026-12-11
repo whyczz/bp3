@@ -26,6 +26,7 @@ mode	fixture	./test/mode.sh	60	0	-	src/*,bin/bp3,skills/*,test/mode.sh
 worktree	fixture	./test/worktree.sh	60	0	-	src/*,bin/bp3,test/worktree.sh
 cleanliness	fixture	./test/cleanliness.sh	60	0	-	.gitignore,test/cleanliness.sh
 hooks	fixture	./test/hooks.sh	60	0	-	src/*,bin/bp3,test/hooks.sh
+hooks-pi	fixture	./test/hooks-pi.sh	60	0	-	src/quest/hooks.ml,bin/bp3,test/hooks-pi.sh
 completion	fixture	./test/completion.sh	60	0	-	src/*,bin/bp3,completions/*,test/completion.sh
 release	fixture	./test/release.sh	60	0	-	scripts/release-*,scripts/check-bump,Makefile,src/quest/gitx.ml,test/release.sh
 install	fixture	./test/install.sh	60	0	-	scripts/install-bp3.sh,scripts/agy-statusline,test/install.sh

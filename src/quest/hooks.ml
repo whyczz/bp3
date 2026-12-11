@@ -1171,6 +1171,17 @@ let handle () =
         else
           let e2 = member_str payload "hookEventName" in
           if e2 <> "" then e2 else member_str payload "event" in
+      let is_pi = member_str payload "harness" = "pi" in
+      let pi_tool_error =
+        try
+          match Yojson.Safe.Util.member "tool_error" payload with
+          | `Bool b -> b
+          | _ -> false
+        with Yojson.Safe.Util.Type_error _ -> false in
+      let event =
+        if is_pi && event = "tool_execution_end" then
+          if pi_tool_error then "PostToolUseFailure" else "PostToolUse"
+        else event in
       let wrap v = if is_agy then agy_reply event else v in
       let session =
         let s = member_str payload "session_id" in
@@ -1209,6 +1220,44 @@ let handle () =
             let bindings = ref (load_registry ()) in
             let find sid = List.find_opt (fun b -> b.session_id = sid) !bindings in
             let finish v = save_registry !bindings; wrap v in
+            let preset_or_env key =
+              match extract_preset command key with
+              | Some _ as v -> v
+              | None ->
+                  if is_pi then
+                    match Sys.getenv_opt key with
+                    | Some s when String.trim s <> "" -> Some (String.trim s)
+                    | _ -> None
+                  else None in
+            let bootstrap_binding () =
+              match preset_or_env "BP3_RUN_ID",
+                    preset_or_env "BP3_QUEST",
+                    preset_or_env "BP3_NODE" with
+              | Some run_id, Some q, Some e
+                when valid_slug q && valid_slug e ->
+                  let run_dir = Filename.concat (current_root ())
+                    (Filename.concat (node_dir q e)
+                       (Filename.concat Layout.runs_dir run_id)) in
+                  if not (try Sys.is_directory run_dir with Sys_error _ -> false)
+                  then Error "no matching run folder"
+                  else begin
+                    let (_edge, cycle) = parse_edge_cycle run_id in
+                    let b = { quest = q; node = e; run_id;
+                      session_id = session; started_ts = now_ts ();
+                      started_epoch = Clock.time ();
+                      last_seen_ts = now_ts ();
+                      last_seen_epoch = Clock.time (); settled = false;
+                      unsettled = false; emitted = [];
+                      in_tok = 0; out_tok = 0; cached_tok = 0;
+                      reasoning_tok = 0; llm_calls = 0 } in
+                    bindings := b :: !bindings;
+                    let line_opt = emit !bindings b "run_started"
+                      [("cycle", `Int cycle);
+                       ("session_id", json_str session)]
+                      (run_id ^ "|run_started") in
+                    Ok (b, line_opt)
+                  end
+              | _ -> Error "no binding witnessed for session" in
             match event with
             | "PreToolUse" ->
                 (match find session with
@@ -1216,35 +1265,10 @@ let handle () =
                      touch b;
                      finish (no_write "already bound")
                  | None ->
-                     (match extract_preset command "BP3_RUN_ID",
-                            extract_preset command "BP3_QUEST",
-                            extract_preset command "BP3_NODE" with
-                      | Some run_id, Some q, Some e
-                        when valid_slug q && valid_slug e ->
-                          let run_dir = Filename.concat (current_root ())
-                            (Filename.concat (node_dir q e)
-                               (Filename.concat Layout.runs_dir run_id)) in
-                          if not (try Sys.is_directory run_dir with Sys_error _ -> false)
-                          then finish (no_write "no matching run folder")
-                          else begin
-                            let (_edge, cycle) = parse_edge_cycle run_id in
-                            let b = { quest = q; node = e; run_id;
-                              session_id = session; started_ts = now_ts ();
-                              started_epoch = Clock.time ();
-                              last_seen_ts = now_ts ();
-                              last_seen_epoch = Clock.time (); settled = false;
-                              unsettled = false; emitted = [];
-                              in_tok = 0; out_tok = 0; cached_tok = 0;
-                              reasoning_tok = 0; llm_calls = 0 } in
-                            bindings := b :: !bindings;
-                            (match emit !bindings b "run_started"
-                               [("cycle", `Int cycle);
-                                ("session_id", json_str session)]
-                               (run_id ^ "|run_started") with
-                             | Some line -> finish (verdict line None)
-                             | None -> finish (no_write "fact writer refused"))
-                          end
-                      | _ -> finish (no_write "no binding witnessed for session")))
+                     (match bootstrap_binding () with
+                      | Ok (_b, Some line) -> finish (verdict line None)
+                      | Ok (_b, None) -> finish (no_write "fact writer refused")
+                      | Error msg -> finish (no_write msg)))
             | "SessionStart" ->
                 let swept = ref None in
                 List.iter (fun b ->
@@ -1286,8 +1310,16 @@ let handle () =
                      touch b;
                      finish (no_write "usage tallied"))
             | "PostToolUse" | "PostToolUseFailure" ->
-                (match find session with
-                 | None -> wrap (no_write "no binding witnessed for session")
+                let (bound_opt, started_line, err_msg) =
+                  match find session with
+                  | Some b -> (Some b, None, "")
+                  | None when is_pi ->
+                      (match bootstrap_binding () with
+                       | Ok (b, line_opt) -> (Some b, line_opt, "")
+                       | Error msg -> (None, None, msg))
+                  | None -> (None, None, "no binding witnessed for session") in
+                (match bound_opt with
+                 | None -> wrap (no_write err_msg)
                  | Some b ->
                      touch b;
                      let failure = event = "PostToolUseFailure" || member_str payload "error" <> "" in
@@ -1318,7 +1350,10 @@ let handle () =
                                   (b.run_id ^ "|lint_checked|" ^ check ^ "|" ^ result) with
                                 | Some line -> finish (verdict line None)
                                 | None -> finish (no_write "duplicate or unwritable fact"))
-                           | None -> finish (no_write "nothing to emit"))))
+                           | None ->
+                               (match started_line with
+                                | Some line -> finish (verdict line None)
+                                | None -> finish (no_write "nothing to emit")))))
             | "SubagentStop" | "SessionEnd" ->
                 (match find session with
                  | None -> wrap (no_write "no binding witnessed for session")
