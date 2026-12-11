@@ -128,7 +128,23 @@ function runBp3Json(args: string[], cwd: string): unknown {
   }
 }
 
-function findRepoRoot(cwd: string): string | null {
+function readProjectName(repoRoot: string): string {
+  const manifestPath = path.join(repoRoot, "backpack.json");
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+    if (typeof parsed.repo === "string" && parsed.repo.trim() !== "") {
+      return parsed.repo.trim();
+    }
+  } catch (err) {
+    const code = fsErrnoCode(err);
+    if (!(err instanceof SyntaxError) && !(code && EXPECTED_FS_ERRNOS.has(code))) {
+      throw err;
+    }
+  }
+  return path.basename(repoRoot);
+}
+
+function findRepoInfo(cwd: string): { repoRoot: string; repoName: string } | null {
   let root: string;
   try {
     root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
@@ -142,12 +158,14 @@ function findRepoRoot(cwd: string): string | null {
     throw err;
   }
   if (!root) return null;
-  return fs.existsSync(path.join(root, "backpack.json")) ? canonicalizePath(root, cwd) : null;
+  if (!fs.existsSync(path.join(root, "backpack.json"))) return null;
+  const repoRoot = canonicalizePath(root, cwd);
+  return { repoRoot, repoName: readProjectName(repoRoot) };
 }
 
-function refreshFsmFromCli(cwd: string): { repoRoot: string | null; snap: FsmSnapshot } {
-  const repoRoot = findRepoRoot(cwd);
-  if (!repoRoot) return { repoRoot: null, snap: {} };
+function refreshFsmFromCli(cwd: string): { repoRoot: string | null; repoName?: string; snap: FsmSnapshot } {
+  const info = findRepoInfo(cwd);
+  if (!info) return { repoRoot: null, snap: {} };
   const canonicalCwd = canonicalizePath(cwd, cwd);
   const desks = parseDeskList(runBp3Json(["harness", "desk", "list"], cwd));
   const matchedDesk = resolveDeskForCwd(canonicalCwd, desks);
@@ -158,7 +176,8 @@ function refreshFsmFromCli(cwd: string): { repoRoot: string | null; snap: FsmSna
   const mapJson = runBp3Json(["map", "r"], cwd);
   const redInkJson = runBp3Json(["red-ink", "status"], cwd);
   return {
-    repoRoot,
+    repoRoot: info.repoRoot,
+    repoName: info.repoName,
     snap: parseFsmVerdicts(matchedDesk, questJson, mapJson, redInkJson),
   };
 }
@@ -185,13 +204,13 @@ const AskQuestionSchema = {
 } as const;
 
 export default function bp3Extension(pi: ExtensionAPI): void {
-  let state: { repoRoot: string | null; snap: FsmSnapshot } = { repoRoot: null, snap: {} };
+  let state: { repoRoot: string | null; repoName?: string; snap: FsmSnapshot } = { repoRoot: null, snap: {} };
   let retryTracker: RetryTracker | null = null;
   const pendingInputs = new Map<string, Record<string, unknown>>();
 
   const syncUi = (ctx: { hasUI: boolean; ui: { setStatus(k: string, v: string | undefined): void } }) => {
     if (ctx.hasUI) {
-      ctx.ui.setStatus("bp3", renderStatusline(state.snap, state.repoRoot !== null));
+      ctx.ui.setStatus("bp3", renderStatusline(state.snap, state.repoName));
     }
   };
 
