@@ -55,6 +55,7 @@ type node_evidence = {
   ne_state : string;
   ne_entries : ledger_entry list;
   ne_samples : Metrics.sample list;
+  ne_diff_churn : (int * int) option;
 }
 
 type desk_info = {
@@ -433,11 +434,19 @@ let fmt_mult x =
   if Float.is_integer x then Printf.sprintf "%.0fx" x
   else Printf.sprintf "%.1fx" x
 
-let tok_inverted ~grade_out ~author_out ~n_roles =
+(* Ticket #53: bounded 1.5x token-branch multiplier for deletion-heavy cutover
+   nodes (dels >= 500 && dels > 2 * max 1 adds). Leaves time branch, ordinary
+   edits, and missing-stats (None) behavior unchanged. *)
+let cutover_tok_mult = function
+  | Some (adds, dels) when dels >= 500 && dels > 2 * max 1 adds -> 1.5
+  | _ -> 1.0
+
+let tok_inverted ~diff_churn ~grade_out ~author_out ~n_roles =
   let role_mult = float_of_int (max 1 n_roles) in
-  grade_out > 25_000. *. role_mult
+  let cut_mult = cutover_tok_mult diff_churn in
+  grade_out > 25_000. *. role_mult *. cut_mult
   && author_out > 0.
-  && grade_out > author_out *. (1.5 *. role_mult)
+  && grade_out > author_out *. (1.5 *. role_mult *. cut_mult)
 
 let plug_grade_inversion ev =
   List.concat_map (fun qe ->
@@ -448,9 +457,10 @@ let plug_grade_inversion ev =
           let ao = Metrics.sum_metric ne.ne_samples "author.tokens_out" in
           let n_roles = effective_role_count ~graders:ev.ev_execution_graders qe ne in
           let role_mult = float_of_int n_roles in
-          let tok_mult = 1.5 *. role_mult in
+          let cut_mult = cutover_tok_mult ne.ne_diff_churn in
+          let tok_mult = 1.5 *. role_mult *. cut_mult in
           let time_inv = gt > 180. && at > 0. && gt > 1.5 *. at in
-          let tok_inv = tok_inverted ~grade_out:go ~author_out:ao ~n_roles in
+          let tok_inv = tok_inverted ~diff_churn:ne.ne_diff_churn ~grade_out:go ~author_out:ao ~n_roles in
           if time_inv then
             let ratio = gt /. at in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
@@ -462,11 +472,16 @@ let plug_grade_inversion ev =
                                (time_label g_kind) gt (time_label a_kind) at }
           else if tok_inv then
             let mult_s = fmt_mult tok_mult in
+            let floor_k = 25. *. role_mult *. cut_mult in
+            let floor_s =
+              if Float.is_integer floor_k then Printf.sprintf "%.0fk" floor_k
+              else Printf.sprintf "%.1fk" floor_k in
+            let cut_tag = if cut_mult > 1.0 then " [cutover-weighted]" else "" in
             let threshold =
               if n_roles > 1 then
-                Printf.sprintf "> %.0fk & grade.tokens_out > %s author (%d roles)"
-                  (25. *. role_mult) mult_s n_roles
-              else Printf.sprintf "> 25k & grade.tokens_out > %s author" mult_s in
+                Printf.sprintf "> %s & grade.tokens_out > %s author (%d roles)%s"
+                  floor_s mult_s n_roles cut_tag
+              else Printf.sprintf "> %s & grade.tokens_out > %s author%s" floor_s mult_s cut_tag in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
                    observed = Printf.sprintf "grade %.0f vs author %.0f tok_out" go ao;
