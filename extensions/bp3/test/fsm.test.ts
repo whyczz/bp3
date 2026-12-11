@@ -74,29 +74,65 @@ describe("fsm.ts orthogonal projections & header", () => {
         nodes: [{ node: "n1", state: "todo", legal_edges: ["handoff", "block"] }],
       },
       { ok: true, map: { id: "pi-native", status: "active" }, wave: 1 },
-      { ok: true, target: "pi-native", slice: "design", turns: 2, state: "active" },
+      {
+        ok: true,
+        target_kind: "map",
+        target_slug: "pi-native",
+        current_slice: "design",
+        turns_in_slice: 2,
+        breaker_state: "ok",
+        finished: false,
+        canceled: false,
+      },
     );
     assert.equal(isFsmIdle(snap), false);
     assert.equal(snap.quest?.slug, "2026-12-11-demo");
     assert.equal(snap.map?.slug, "pi-native");
     assert.equal(snap.map?.wave, 1);
+    assert.equal(snap.redInk?.target, "pi-native");
     assert.equal(snap.redInk?.slice, "design");
+    assert.equal(snap.redInk?.turns, 2);
+    assert.equal(snap.redInk?.state, "ok");
 
     const hdr = formatFsmHeader(snap);
     assert.ok(hdr && hdr.includes("2026-12-11-demo") && hdr.includes("pi-native") && hdr.includes("slice=design"));
   });
 
-  it("derives idle when all three verdicts are absent or terminal", () => {
-    const snap = parseFsmVerdicts(
+  it("derives idle when verdicts are absent, finished, or canceled", () => {
+    const finishedSnap = parseFsmVerdicts(
       null,
       null,
       { ok: true, map: { id: "m1", status: "landed" } },
-      { ok: true, target: "m1", slice: "plan", turns: 1, state: "finished" },
+      {
+        ok: true,
+        target_slug: "m1",
+        current_slice: "plan",
+        turns_in_slice: 1,
+        breaker_state: "ok",
+        finished: true,
+        canceled: false,
+      },
     );
-    assert.equal(isFsmIdle(snap), true);
-    assert.equal(formatFsmHeader(snap), null);
-    assert.equal(renderStatusline(snap), undefined);
-    assert.ok(formatBp3Report(snap).includes("idle"));
+    assert.equal(isFsmIdle(finishedSnap), true);
+    assert.equal(formatFsmHeader(finishedSnap), null);
+    assert.equal(renderStatusline(finishedSnap), undefined);
+    assert.ok(formatBp3Report(finishedSnap).includes("idle"));
+
+    const canceledSnap = parseFsmVerdicts(
+      null,
+      null,
+      null,
+      {
+        ok: true,
+        target_slug: "m1",
+        current_slice: "shape",
+        turns_in_slice: 3,
+        breaker_state: "paused",
+        finished: false,
+        canceled: true,
+      },
+    );
+    assert.equal(isFsmIdle(canceledSnap), true);
   });
 });
 

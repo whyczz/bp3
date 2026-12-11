@@ -160,12 +160,12 @@ function parseMapProjection(mapJson: unknown): MapProjection | undefined {
 function parseRedInkProjection(redInkJson: unknown): RedInkProjection | undefined {
   const obj = asObj(redInkJson);
   if (!obj || obj.ok !== true) return undefined;
-  const state = asStr(obj.state);
-  const slice = asStr(obj.slice) ?? asStr(obj.current_slice);
-  const target = asStr(obj.target) ?? asStr(obj.quest) ?? asStr(obj.map);
-  if (!state || !slice || !target) return undefined;
-  if (state === "finished" || state === "idle" || state === "done") return undefined;
-  const turns = asNum(obj.turns) ?? asNum(obj.slice_turns) ?? 0;
+  if (obj.finished === true || obj.canceled === true) return undefined;
+  const target = asStr(obj.target_slug);
+  const slice = asStr(obj.current_slice);
+  const state = asStr(obj.breaker_state);
+  if (!target || !slice || !state) return undefined;
+  const turns = asNum(obj.turns_in_slice) ?? 0;
   return { target, slice, turns, state };
 }
 
@@ -216,14 +216,16 @@ export function isBlueprintPath(canonicalTarget: string): boolean {
 }
 
 function extractBlueprintStatus(raw: string): { ok: true; status: unknown } | { ok: false } {
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(raw);
-    const obj = asObj(parsed);
-    if (!obj) return { ok: false };
-    return { ok: true, status: Object.prototype.hasOwnProperty.call(obj, "status") ? obj.status : undefined };
-  } catch {
-    return { ok: false };
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    if (err instanceof SyntaxError) return { ok: false };
+    throw err;
   }
+  const obj = asObj(parsed);
+  if (!obj) return { ok: false };
+  return { ok: true, status: Object.prototype.hasOwnProperty.call(obj, "status") ? obj.status : undefined };
 }
 
 export function checkToolCallGuard(snap: FsmSnapshot, input: GuardInput): GuardBlock | null {
