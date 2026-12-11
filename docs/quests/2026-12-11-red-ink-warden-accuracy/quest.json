@@ -1,0 +1,532 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-red-ink-warden-accuracy",
+  "status": "proposed",
+  "date": "2026-12-11",
+  "title": "Red-Ink Slice 1 Reality Check and Warden Simplification-Cut & Auto-Delegation Accuracy (Tickets #46, #47, #48)",
+  "tldr": "Surface derived map downstream_dependents on bp3 red-ink start + Slice 1 reality check, downgrade verified shrinking cuts to Minor [simplification-cut], and verify mid-walk /auto-red-ink delegation across /compact.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Three cross-repo tickets from predictor (#46, #47, #48, observed on 2026-11-30-journal-trade-analyzer) expose planning friction in /red-ink Slice 1 and false-positive Major findings in bp3 warden red-ink detectors: (1) Slice 1 (Shape) of /red-ink neither surfaces derived map downstream_dependents from docs/maps/*/map.json nor requires a 1-line existing-tool overlap check, so quests with 0 downstream dependents that overlap sibling repo tools get red-inked into Slice 2 before collapsing back to Slice 1; (2) Warden red_ink_baseline_rewrite and red_ink_slice_thrash (src/warden/warden.ml:935-1025) fire Major defects on deliberate Simplifier scope cuts (-121 net spec lines, dropped DuckDB dependency and 3 error codes) identically to bloated rewrites and oscillation loops because Red_ink tracks only a flat shape+scope bag and treats every Back jump as Major thrash; (3) Warden red_ink_lgtm_unverified (src/warden/warden.ml:1051-1128) emitted 7 false-positive Major findings (slices data, state, functions, layout, names, concepts, plan) after the owner authorized mid-walk /auto-red-ink and later ran /compact before /induct-yolo, because check_lgtm_quote restricts every Advance strictly to [prev_boundary_ts, ev_ts] and load_red_ink_human_turns (src/warden/warden_io.ml:785-816) does not anchor its floor to Start.ev_ts.",
+      "goal": "Prevent avoidable output->shape back-jumps by surfacing derived downstream_dependents on bp3 red-ink start and requiring a 1-line Reality Check in skills/red-ink/SKILL.md Slice 1; distinguish objective shrinking Simplifier cuts from thrash by snapshotting whitespace-immune active-spec metrics on Start and downgrading verified cuts on red_ink_baseline_rewrite and first-back red_ink_slice_thrash to Minor [simplification-cut]; and eliminate red_ink_lgtm_unverified false positives on owner-authorized mid-walk /auto-red-ink runs across /compact while preserving strict anti-forgery for generic quotes and Resume.",
+      "demo": [
+        "$ bp3 red-ink start --quest my-quest -> JSON includes \"downstream_dependents\": [\"my-map:downstream-q\"] (or [] when 0 non-canceled map quests depend on my-quest) without mutating quest.json or SQLite schema",
+        "$ bp3 warden my-quest --no-sessions (after a shrinking Simplifier cut that drops contract surfaces + active-spec compact bytes and did 1 output->shape back jump, even after adding decisions[] / red_chair / scope.out entries) -> emits Minor red_ink_baseline_rewrite and Minor red_ink_slice_thrash tagged [simplification-cut], while equal/growing rewrites, Goodharted run-on strings, 2+ backs/oscillations, and PAUSE_AND_REFLECT stay Major",
+        "$ bp3 warden my-quest (after owner says \"can we auto red ink the rest?\" on inputs, agent advances data..plan with that verbatim quote, and user runs /compact before /induct-yolo) -> 0 red_ink_lgtm_unverified findings, while forged \"auto-red-ink\" quotes never spoken by the owner, reused generic \"lgtm\" quotes, and post-PAUSE_AND_REFLECT advances without fresh re-authorization still fire Major red_ink_lgtm_unverified"
+      ],
+      "success_picture": [
+        "bp3 red-ink start --quest <q> returns read-only derived downstream_dependents (sorted unique <map_id>:<dependent_slug> entries across non-canceled parseable docs/maps/*/map.json, [] when none) and snapshots baseline_metrics (active_items, surface_count, compact_bytes over active shape + scope.in + contract only) inside the Start event's ev_payload_json with zero SQLite schema bump and zero quest.json schema change.",
+        "Red_ink.is_simplification_cut objectively detects structural shrinkage of the active specification (compact_bytes over chapters.shape + chapters.scope.in + chapters.contract strictly smaller, active_items non-increasing, contract surface_count non-increasing, and at least one of surface_count or active_items strictly smaller), immune to JSON pretty-printing, run-on string Goodharting, and downstream growth in scope.out / design / decisions / red_chair / nodes.",
+        "Warden downgrades red_ink_baseline_rewrite (>50% rewrite) and first-back red_ink_slice_thrash (ev_kind = Back with next.s_back_count < 2 && next.s_oscillations < 2) from Major to Minor tagged [simplification-cut] in observed and summary ONLY when Red_ink.is_simplification_cut holds; Pause_and_reflect, 2nd+ Back jumps (even after Resume), equal/growing rewrites, and legacy events without baseline_metrics stay Major.",
+        "Warden red_ink_lgtm_unverified uses delegation_floor_ts (initialized to start_ts and reset to ev_ts on Resume) for Advance quotes matching is_auto_red_ink_delegation_quote (auto-red-ink / auto red-ink / auto red ink) with zero redundant quote-list state; generic quotes (lgtm/ok/yes), forged delegation quotes never spoken by the owner, Resume after PAUSE_AND_REFLECT, and post-Resume advances using pre-breaker delegation quotes all fire Major.",
+        "Warden_io.load_red_ink_human_turns clamps its session floor using Warden.session_turn_floor with Start.ev_ts (guarded on start_ev.ev_kind = Red_ink.Start) so pre-/compact red-ink turns back to Start.ev_ts - 120s are never clipped by later post-/compact quest_sessions timestamps.",
+        "skills/red-ink/SKILL.md (<= 200 lines) requires the 1-line Slice 1 Reality Check (downstream_dependents + existing_overlap) and skills/warden/SKILL.md reflects Minor [simplification-cut] and verified mid-walk /auto-red-ink delegation."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Cold Exit Pass (red-chair, simplifier) audited src/red_ink/{dune,red_ink.ml,red_ink_io.ml}, src/map/{quest_map.ml,quest_map_io.ml}, src/warden/{warden.ml,warden_io.ml}, src/quest/{agy_tx.ml,claude_tx.ml,pi_tx.ml,pass.ml,chapter.ml,brief.ml,quest_spec.ml}, skills/{red-ink,warden}/SKILL.md, and test/{unit/test_red_ink.ml,unit/test_warden.ml,red-ink.sh,warden.sh,skills.sh}. Key settlements: (1) cut new quest.json schema fields and Chapter.check_shape rules for #46 — emit derived downstream_dependents read-only on bp3 red-ink start --quest (skipping canceled/malformed maps) and require the 1-line Reality Check in skills/red-ink/SKILL.md; (2) cut Info severity and SQLite v5 for #47 — reuse Warden.Minor tagged [simplification-cut] and snapshot baseline_metrics in Start.ev_payload_json; (3) per Exit Pass red-chair + simplifier, scope sm_compact_bytes and sm_surface_count strictly to active shape + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes} (excluding scope.out, design, decisions, red_chair, preflight_research, nodes) and gate Back downgrade on next.s_back_count < 2 && next.s_oscillations < 2; (4) cut --delegated CLI flag and redundant delegated_quotes list for #48 — track one delegation_floor_ts (start_ts, reset on Resume) in red_ink_integrity_step and reuse Warden.session_turn_floor with Start.ev_ts in Warden_io.load_red_ink_human_turns.",
+        "files_read": [
+          "src/red_ink/dune",
+          "src/red_ink/red_ink.ml",
+          "src/red_ink/red_ink_io.ml",
+          "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/quest/agy_tx.ml",
+          "src/quest/claude_tx.ml",
+          "src/quest/pi_tx.ml",
+          "src/quest/pass.ml",
+          "src/quest/chapter.ml",
+          "src/quest/brief.ml",
+          "src/quest/quest_spec.ml",
+          "skills/red-ink/SKILL.md",
+          "skills/warden/SKILL.md",
+          "test/unit/test_red_ink.ml",
+          "test/unit/test_warden.ml",
+          "test/red-ink.sh",
+          "test/warden.sh",
+          "test/skills.sh",
+          "context.json",
+          "backpack.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://www.industrialempathy.com/posts/design-docs-at-google/",
+            "takeaway": "Require explicit system context (existing overlapping tools/services and dependents) at Shape time before design details lock so build-vs-reuse decisions happen upfront."
+          },
+          {
+            "source": "https://codescene.com/blog/prioritize-technical-debt-by-impact/",
+            "takeaway": "Raw churn is ambiguous; combine change ratio with net size and complexity direction so shrinking simplifications are distinguished from growth/oscillation thrash."
+          },
+          {
+            "source": "https://arxiv.org/abs/2608.11242",
+            "takeaway": "LLM context compaction drops standing session constraints; standing owner authorizations must be verified against full pre-compact history and anchored in durable external state."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents",
+            "takeaway": "Compaction is lossy by construction; durable multi-turn boundaries and verification timestamps belong in structured external logs (red_ink_events) rather than post-compact chat windows."
+          },
+          {
+            "source": "https://code.claude.com/docs/en/hooks",
+            "takeaway": "Compaction boundaries split conversational windows; verification tooling must bound transcript scans by durable event timestamps rather than relying only on post-compact session markers."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged adding authored downstream_dependents or existing_overlap fields to quest.json#chapters.shape (Ticket #46): downstream_dependents is derived from docs/maps/*/map.json (already linked in bp3_red_ink) and duplicating it in quest.json would complect derived topology with authored intent.",
+          "Challenged adding a third Info severity to Warden.severity or bumping bp3.sqlite to schema v5 (Ticket #47): Warden.Minor is already the non-blocking hygiene tier and red_ink_events.payload_json is already extensible JSON.",
+          "Challenged measuring compact_bytes over the entire quest.json root (Exit Pass red-chair + simplifier): recording cuts in chapters.decisions[], chapters.red_chair.findings[], chapters.scope.out, and downstream design/nodes adds JSON bytes during a walk and would falsely reject real simplifications; projecting strictly over active shape + chapters.scope.in + chapters.contract isolates real scope cuts.",
+          "Challenged adding a --delegated / --auto-red-ink bypass flag to bp3 red-ink advance or a redundant delegated_quotes accumulator (Ticket #48): one delegation_floor_ts (initialized to start_ts and reset on Resume) verifies explicit auto-red-ink delegation quotes directly against immutable turns with zero CLI bloat and airtight breaker safety."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Ticket #46 (CLI & map core): Add pure Quest_map.downstream_dependents ~quest spec in src/map/quest_map.ml and emit read-only derived \"downstream_dependents\": [...] in bp3 red-ink start --quest <q> JSON output (skipping Map_canceled and malformed maps in src/red_ink/red_ink_io.ml).",
+        "Ticket #47 (active-spec metrics + Warden downgrade): Add pure Red_ink.spec_metrics, spec_metrics_of_json (projecting active shape + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes} only), and is_simplification_cut in src/red_ink/red_ink.ml; snapshot optional baseline_metrics in Start.ev_payload_json (src/red_ink/red_ink_io.ml); populate Warden.quest_evidence.qe_red_ink_current_metrics in Warden_io (load_quest + load_session_evidence) and test_warden.ml (mk_quest); downgrade verified shrinking cuts on red_ink_baseline_rewrite and first-back (next.s_back_count < 2 && next.s_oscillations < 2) red_ink_slice_thrash to Minor tagged [simplification-cut] in src/warden/warden.ml.",
+        "Ticket #48 (mid-walk auto-red-ink & pre-/compact floor): Add pure Warden.is_auto_red_ink_delegation_quote in src/warden/warden.ml; track delegation_floor_ts (start_ts, reset to ev_ts on Resume) in red_ink_integrity_step so verified explicit auto-red-ink delegation quotes pass across subsequent Advance slices (never generic quotes, forged quotes, Resume, or pre-breaker quotes after Resume); clamp load_red_ink_human_turns floor using Warden.session_turn_floor with Start.ev_ts (guarded on start_ev.ev_kind = Red_ink.Start) in src/warden/warden_io.ml.",
+        "Skills & docs (dedicated micro node): Add the 1-line Slice 1 Reality Check (downstream_dependents + existing_overlap) to skills/red-ink/SKILL.md (<= 200 lines) and update skills/warden/SKILL.md red_ink_* summary, with test/skills.sh assertions."
+      ],
+      "out": [
+        "Ticket #41 (owner-familiar mental-model craft vocabulary) — separate standalone quest.",
+        "Adding authored downstream_dependents or existing_overlap fields to quest.json schema or new Chapter.check_shape blocking rules.",
+        "Adding a third Info severity variant to Warden.severity or migrating bp3.sqlite past schema v4.",
+        "Adding a --delegated / --auto-red-ink bypass flag to bp3 red-ink advance or a new Red_ink.event_kind constructor.",
+        "Changing red_ink_tick_drift thresholds or downgrading Pause_and_reflect / 2nd+ Back jumps."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 red-ink start --quest <q> (reads docs/quests/<q>/quest.json and non-canceled docs/maps/*/map.json)",
+        "bp3 warden [<quest> | --last N | --all] [--no-sessions] [--format json|table] (reads bp3.sqlite red_ink_events, quest.red-ink.json / quest.json, and session transcripts across agy/claude/pi)"
+      ],
+      "outputs": [
+        "bp3 red-ink start --quest <q> JSON verdict includes \"downstream_dependents\": [\"<map_id>:<dependent_slug>\", ...] (sorted unique across non-canceled parseable maps; [] when none) alongside existing status fields.",
+        "Start event payload_json includes \"baseline_metrics\": {\"active_items\": N, \"surface_count\": M, \"compact_bytes\": B} when the starting JSON parses cleanly (older events without baseline_metrics fold with s_baseline_metrics = None).",
+        "Warden emits Minor red_ink_baseline_rewrite with observed and summary containing \"[simplification-cut]\" when ratio > 0.50 and is_simplification_cut is true; otherwise emits existing Major finding verbatim.",
+        "Warden emits Minor red_ink_slice_thrash with observed and summary containing \"[simplification-cut]\" when ev_kind = Back, next.s_back_count < 2, next.s_oscillations < 2, and is_simplification_cut is true; 2nd+ Back jumps (even after Resume), non-shrinking Back jumps, and Pause_and_reflect stay Major.",
+        "Warden emits 0 red_ink_lgtm_unverified findings when an Advance quote matches is_auto_red_ink_delegation_quote and was verified verbatim in session human_turns within [delegation_floor_ts, ev_ts] (including pre-/compact turns back to Start.ev_ts - 120s); forged delegation quotes, generic quotes reused outside their slice window, unverified Resume quotes, and pre-breaker delegation quotes reused after Resume still emit Major red_ink_lgtm_unverified."
+      ],
+      "error_codes": [
+        "No new error codes introduced; existing E_ILLEGAL_EDGE, E_CONFLICT, E_INVALID_SPEC, E_NOT_FOUND, E_USAGE exit contracts are preserved unchanged."
+      ]
+    },
+    "design": {
+      "summary": "Three small orthogonal nodes preserving strict pure-core / thin-IO boundaries and zero schema migrations: (1) red-ink.1 adds pure Quest_map.downstream_dependents and Red_ink.{spec_metrics, spec_metrics_of_json, is_simplification_cut} (strictly scoped to active chapters.shape + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes}) plus optional Start baseline_metrics payload and derived start --quest downstream_dependents JSON output (skipping Map_canceled and malformed maps); (2) warden.1 wires qe_red_ink_current_metrics across all 3 quest_evidence constructors, downgrades verified shrinking cuts on red_ink_baseline_rewrite and first-back (s_back_count < 2 && s_oscillations < 2) red_ink_slice_thrash to Minor [simplification-cut], replaces the single-slice window on explicit auto-red-ink Advance quotes with one delegation_floor_ts (start_ts, reset on Resume), and clamps load_red_ink_human_turns floor using existing Warden.session_turn_floor with Start.ev_ts (guarded on ev_kind = Start); (3) skills.1 (micro) updates skills/red-ink/SKILL.md (staying <= 200 lines) and skills/warden/SKILL.md with test/skills.sh assertions.",
+      "data_models": [
+        "Red_ink.spec_metrics = { sm_active_items : int; sm_surface_count : int; sm_compact_bytes : int }  (* active_items = normalized non-empty count of chapters.shape's problem, target-objective field, and success_picture plus chapters.scope.in (excluding chapters.scope.out); surface_count = len(chapters.contract.{inputs,outputs,error_codes}); compact_bytes = len(Yojson.Safe.to_string) over that exact projected active-spec JSON subset, excluding scope.out/design/decisions/red_chair/preflight_research/nodes *)",
+        "Red_ink.session.s_baseline_metrics : spec_metrics option  (* parsed from Start ev_payload_json.\"baseline_metrics\" via Json_decode; None for legacy events *)",
+        "Warden.quest_evidence.qe_red_ink_current_metrics : Red_ink.spec_metrics option  (* computed in Warden_io.load_quest from the same raw_opt read for qe_red_ink_current_items; None in load_session_evidence; optional in test_warden.ml mk_quest *)"
+      ],
+      "state_machine": [
+        "Simplification-cut classifier (pure): (baseline_opt, current_opt) -> match (baseline_opt, current_opt) with | Some b, Some c -> b.sm_compact_bytes > 0 && c.sm_compact_bytes > 0 && c.sm_compact_bytes < b.sm_compact_bytes && c.sm_active_items <= b.sm_active_items && c.sm_surface_count <= b.sm_surface_count && (c.sm_surface_count < b.sm_surface_count || c.sm_active_items < b.sm_active_items) | _ -> false",
+        "Warden red_ink_baseline_rewrite (pure): ratio > 0.50 -> if is_simplification_cut then Minor [simplification-cut] else Major",
+        "Warden red_ink_slice_thrash (pure): ev_kind = Back -> if is_simplification_cut && next.s_back_count < 2 && next.s_oscillations < 2 then Minor [simplification-cut] else Major; breaker = Pause_and_reflect -> always Major",
+        "Warden red_ink_lgtm_unverified step fold (pure): carry delegation_floor_ts (initialized to start_ts; reset to ev_ts on Resume). On Advance: prev_ts = if is_auto_red_ink_delegation_quote raw_quote then delegation_floor_ts else prev_boundary_ts; check verbatim match in [prev_ts, ev_ts] or emit Major red_ink_lgtm_unverified. On Resume: strictly check [prev_boundary_ts, ev_ts] only and reset delegation_floor_ts = ev_ts.",
+        "Red-ink human-turn floor (thin I/O reusing existing Warden.session_turn_floor): extract start_ts from latest_run_events only when start_ev.ev_kind = Red_ink.Start, compute ri_floor = Warden.session_turn_floor ~event_min_ts:start_ts ~mention_min_ts:None (), and take Float.min with session_floor so pre-/compact turns back to Start.ev_ts - 120s stay visible."
+      ],
+      "functions": [
+        "Quest_map.downstream_dependents : quest:string -> t -> string list",
+        "Red_ink.spec_metrics_of_json : string -> spec_metrics option",
+        "Red_ink.spec_metrics_to_json : spec_metrics -> Yojson.Safe.t",
+        "Red_ink.spec_metrics_of_yojson : Yojson.Safe.t -> spec_metrics option",
+        "Red_ink.is_simplification_cut : baseline:spec_metrics -> current:spec_metrics -> bool",
+        "Red_ink.make_start_event : ... -> ?baseline_metrics:spec_metrics -> ... -> event",
+        "Red_ink.render_status_json : ?downstream_dependents:string list -> session -> Yojson.Safe.t",
+        "Red_ink_io.find_downstream_dependents : root:string -> quest:string -> string list",
+        "Warden.is_auto_red_ink_delegation_quote : string -> bool",
+        "Warden.plug_red_ink_slice_thrash : evidence -> finding list",
+        "Warden.plug_red_ink_baseline_rewrite : evidence -> finding list",
+        "Warden.check_lgtm_quote / red_ink_integrity_step / check_red_ink_integrity_for_quest"
+      ],
+      "layout": [
+        "src/map/quest_map.ml  (add 4-line pure downstream_dependents helper)",
+        "src/red_ink/red_ink.ml  (add spec_metrics, spec_metrics_of_json over active shape + scope.in + contract, is_simplification_cut, s_baseline_metrics, optional ?baseline_metrics on make_start_event, optional ?downstream_dependents on render_status_json)",
+        "src/red_ink/red_ink_io.ml  (compute baseline_metrics on Start; compute find_downstream_dependents skipping Map_canceled/Error on start --quest)",
+        "src/warden/warden.ml  (add qe_red_ink_current_metrics, downgrade verified shrinking cuts in plug_red_ink_baseline_rewrite & first-back plug_red_ink_slice_thrash, add is_auto_red_ink_delegation_quote + delegation_floor_ts reset on Resume in red_ink_integrity_step)",
+        "src/warden/warden_io.ml  (populate qe_red_ink_current_metrics in load_quest and None in load_session_evidence; clamp load_red_ink_human_turns floor via existing Warden.session_turn_floor with Start.ev_ts guarded on ev_kind = Start)",
+        "skills/red-ink/SKILL.md  (add 1-line Slice 1 Reality Check: downstream_dependents + existing_overlap; keep <= 200 lines)",
+        "skills/warden/SKILL.md  (update red_ink_* summary for Minor [simplification-cut] and verified /auto-red-ink delegation)",
+        "test/unit/test_map.ml, test/unit/test_red_ink.ml, test/unit/test_warden.ml (update mk_quest + add unit/QCheck2 cases), test/red-ink.sh, test/warden.sh, test/skills.sh"
+      ],
+      "names": [
+        "spec_metrics (sm_active_items, sm_surface_count, sm_compact_bytes) — canonical pure active-spec shrinkage measurement on Red_ink",
+        "is_simplification_cut — pure boolean predicate distinguishing objective shrinking Simplifier cuts from thrash/creep",
+        "downstream_dependents — pure map-level helper on Quest_map and derived JSON key on bp3 red-ink start --quest",
+        "is_auto_red_ink_delegation_quote — narrow pure recognizer for explicit owner auto-red-ink delegation phrases",
+        "delegation_floor_ts — single timestamp boundary in red_ink_integrity_step (start_ts, reset to ev_ts on Resume)",
+        "[simplification-cut] — consistent tag in observed/summary when red_ink_baseline_rewrite or first-back red_ink_slice_thrash downgrades to Minor"
+      ],
+      "concepts": [
+        "simplification-cut: a red-ink scope pivot that strictly shrinks active-spec compact JSON bytes (chapters.shape + chapters.scope.in + chapters.contract) while reducing contract surface_count or active_items without increasing either, unaffected by growth in scope.out, design, decisions, red_chair, or nodes.",
+        "standing auto-red-ink delegation: an explicit owner-spoken quote authorizing auto-red-ink for remaining slices, verified verbatim in [delegation_floor_ts, ev_ts] human_turns across Advance slices and automatically cleared on PAUSE_AND_REFLECT Resume.",
+        "derived downstream_dependents: read-only topology computed at bp3 red-ink start from non-canceled docs/maps/*/map.json, never persisted in quest.json or bp3.sqlite."
+      ],
+      "pseudocode": [
+        "@dataclass(frozen=True)\nclass SpecMetrics:\n    active_items: int     # normalized chapters.shape active text fields + chapters.scope.in (excludes scope.out)\n    surface_count: int    # len(chapters.contract.{inputs, outputs, error_codes})\n    compact_bytes: int    # len(compact_json({shape_active, scope_in, contract_surfaces})) — whitespace- & metadata-immune\n\ndef is_simplification_cut(b: SpecMetrics, c: SpecMetrics) -> bool:\n    return (\n        b.compact_bytes > 0 and c.compact_bytes > 0\n        and c.compact_bytes < b.compact_bytes\n        and c.active_items <= b.active_items\n        and c.surface_count <= b.surface_count\n        and (c.surface_count < b.surface_count or c.active_items < b.active_items)\n    )",
+        "def is_auto_red_ink_delegation_quote(q: str) -> bool:\n    n = normalize_item(q)\n    return ('auto-red-ink' in n) or ('auto red-ink' in n) or ('auto red ink' in n)\n\ndef verify_step(ev, prev_boundary_ts, delegation_floor_ts, turns):\n    if ev.kind == 'advance':\n        prev_ts = delegation_floor_ts if is_auto_red_ink_delegation_quote(ev.owner_quote) else prev_boundary_ts\n        ok = matches_in_window(normalize_item(ev.owner_quote), turns, prev_ts, ev.ts)\n        return ok, ev.ts, delegation_floor_ts\n    if ev.kind == 'resume':\n        ok = matches_in_window(normalize_item(ev.owner_quote), turns, prev_boundary_ts, ev.ts)\n        return ok, ev.ts, ev.ts  # reset delegation_floor_ts on Resume!"
+      ],
+      "diagrams": [
+        {
+          "title": "Red-ink Start -> Warden Accuracy Data Flow",
+          "format": "ascii",
+          "lines": [
+            "docs/maps/*/map.json (non-canceled) -> Quest_map.downstream_dependents --+",
+            "                                                                         v",
+            "quest.json (active shape+scope.in+contract) -> Red_ink.spec_metrics -> bp3 red-ink start",
+            "                  | (baseline_metrics in Start.payload)                  | (JSON: downstream_dependents[])",
+            "                  v                                                      v",
+            "         bp3.sqlite:red_ink_events                              Slice 1 Reality Check (SKILL.md)",
+            "                  |",
+            "                  +--> Warden_io.load_quest (current_metrics + session_turn_floor(Start.ev_ts))",
+            "                  v",
+            "            Warden pure detectors:",
+            "              - baseline_rewrite / 1st-back thrash -> Minor [simplification-cut] iff is_simplification_cut",
+            "              - lgtm_unverified -> Advance checks [delegation_floor_ts, ev_ts] for auto-red-ink (reset on Resume)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Measure sm_compact_bytes over the entire quest.json root and include chapters.nodes in sm_surface_count",
+          "why_rejected": "Cut by Exit Pass red-chair + simplifier: recording cuts in chapters.decisions[], chapters.red_chair.findings[], chapters.scope.out, and downstream design/nodes adds JSON bytes during a walk and would falsely reject real shrinking simplifications."
+        },
+        {
+          "option": "Carry a delegated_quotes : string list accumulator in red_ink_integrity_step",
+          "why_rejected": "Cut by Exit Pass simplifier.cut + red-chair: turns is immutable across the fold, so one delegation_floor_ts (initialized to start_ts and reset to ev_ts on Resume) is strictly simpler and automatically clears pre-breaker delegation on PAUSE_AND_REFLECT."
+        },
+        {
+          "option": "Add authored downstream_dependents / existing_overlap fields to quest.json, a 3rd Info severity, SQLite v5, or a --delegated CLI bypass flag",
+          "why_rejected": "Cut by Entry Pass simplifier.cut: zero schema bumps, zero new severity tier, and zero CLI anti-forgery bypass needed."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Real shrinking simplification cut appends decisions[], red_chair.findings[], and scope.out items during /red-ink",
+          "mitigation": "spec_metrics_of_json projects strictly over active chapters.shape fields + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes}, so documenting decisions/cuts never inflates sm_compact_bytes or sm_surface_count."
+        },
+        {
+          "scenario": "Agent Goodharts simplification-cut by merging 3 scope.in items into 1 long run-on sentence or stripping whitespace",
+          "mitigation": "sm_compact_bytes uses compact canonical Yojson.Safe.to_string (immune to whitespace) and requires strict byte shrinkage alongside active_items or surface_count."
+        },
+        {
+          "scenario": "Agent does a 2nd Back jump after Resume resets s_oscillations = 0",
+          "mitigation": "plug_red_ink_slice_thrash gates Minor [simplification-cut] on next.s_back_count < 2 && next.s_oscillations < 2, so only the first Back jump in a run can ever downgrade."
+        },
+        {
+          "scenario": "Agent forges an auto-red-ink quote never spoken by the owner, reuses a plain Slice 1 'lgtm', or reuses a pre-PAUSE_AND_REFLECT delegation quote after Resume",
+          "mitigation": "is_auto_red_ink_delegation_quote rejects plain 'lgtm', Resume strictly checks [prev_boundary_ts, ev_ts] and resets delegation_floor_ts = ev_ts, and Advance still requires verbatim match in [delegation_floor_ts, ev_ts]."
+        },
+        {
+          "scenario": "A canceled or malformed map exists under docs/maps/*/map.json during bp3 red-ink start --quest",
+          "mitigation": "Red_ink_io.find_downstream_dependents skips Error _ and Map_canceled maps cleanly (matching Brief.enclosing_maps_on_disk)."
+        },
+        {
+          "scenario": "Legacy red_ink_events rows in bp3.sqlite lack baseline_metrics, or latest_run_events lacks a Start head",
+          "mitigation": "s_baseline_metrics defaults to None (is_simplification_cut = false) and Start.ev_ts floor extraction guards on start_ev.ev_kind = Red_ink.Start."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Ticket #46: derived start JSON (non-canceled maps) + Slice 1 SKILL.md instead of quest.json schema change",
+        "before": "Consider adding downstream_dependents and sibling_overlap fields to quest.json#chapters.shape.",
+        "after": "Keep quest.json v1 untouched; emit read-only derived downstream_dependents in bp3 red-ink start --quest JSON (skipping Map_canceled and malformed maps) and require a 1-line Slice 1 Reality Check in skills/red-ink/SKILL.md.",
+        "owner_words": "Bundle #46 + #47 + #48 (red-ink Slice 1 reality check + Warden red-ink false-positive fixes); keep #41 separate",
+        "date": "2026-12-11"
+      },
+      {
+        "topic": "Ticket #47: active-spec projection, Warden.Minor [simplification-cut], and s_back_count < 2 guard",
+        "before": "Consider a 3rd Info severity, SQLite v5 columns, full-root compact_bytes, and oscillations-only Back check.",
+        "after": "Reuse Warden.Minor tagged [simplification-cut], store optional baseline_metrics in Start.ev_payload_json projected strictly over active shape + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes}, and gate Back downgrade on next.s_back_count < 2 && next.s_oscillations < 2.",
+        "owner_words": "Bundle #46 + #47 + #48 (red-ink Slice 1 reality check + Warden red-ink false-positive fixes); keep #41 separate",
+        "date": "2026-12-11"
+      },
+      {
+        "topic": "Ticket #48: delegation_floor_ts (reset on Resume) + Warden.session_turn_floor reuse without CLI bypass",
+        "before": "Consider a --delegated CLI flag, a delegated_quotes list accumulator, and a separate red_ink_session_floor API.",
+        "after": "Keep bp3 red-ink advance unchanged; use one delegation_floor_ts (start_ts, reset to ev_ts on Resume) in red_ink_integrity_step and clamp load_red_ink_human_turns floor via existing Warden.session_turn_floor with Start.ev_ts (guarded on ev_kind = Start).",
+        "owner_words": "Bundle #46 + #47 + #48 (red-ink Slice 1 reality check + Warden red-ink false-positive fixes); keep #41 separate",
+        "date": "2026-12-11"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry-simplifier-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "Do not add authored downstream_dependents / sibling_overlap fields to quest.json#chapters.shape or Chapter.check_shape for Ticket #46.",
+          "evidence": "src/quest/quest_spec.ml:45-51,296-305 and src/quest/chapter.ml:312-331; downstream_dependents is derived from docs/maps/*/map.json (src/red_ink/dune already links bp3_map).",
+          "disposition": "settled",
+          "resolution": "Kept quest.json v1 untouched; derived downstream_dependents emitted read-only on bp3 red-ink start --quest and 1-line Reality Check placed in skills/red-ink/SKILL.md."
+        },
+        {
+          "id": "entry-simplifier-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "Do not add an Info severity variant to Warden.severity or bump bp3.sqlite to schema v5 for Ticket #47.",
+          "evidence": "src/warden/warden.ml:11,1199,1241 already uses Major | Minor; src/db/db.ml:462-480 already stores extensible JSON in red_ink_events.payload_json.",
+          "disposition": "settled",
+          "resolution": "Downgraded verified shrinking cuts to existing Warden.Minor tagged [simplification-cut] and stored optional baseline_metrics inside Start.ev_payload_json."
+        },
+        {
+          "id": "entry-simplifier-3",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "Do not add a --delegated bypass flag or Delegate event kind to bp3 red-ink advance for Ticket #48.",
+          "evidence": "src/red_ink/red_ink_io.ml:470-486 and src/red_ink/red_ink.ml:16,408-434 already persist owner_quote in Advance ev_payload_json; a CLI bypass flag weakens anti-forgery.",
+          "disposition": "settled",
+          "resolution": "Kept bp3 red-ink advance and Red_ink.event_kind unchanged; fixed verification in Warden and pre-/compact floor clamping in Warden_io."
+        },
+        {
+          "id": "exit-simplifier-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Red_ink.spec_metrics must not measure full quest.json root bytes or chapters.nodes, because downstream design/decisions/red_chair/scope.out/nodes growth during /red-ink breaks is_simplification_cut on real cuts.",
+          "evidence": "skills/red-ink/SKILL.md:73,143-144 appends decisions[], red_chair.findings[], scope.out, and concern nodes during the walk.",
+          "disposition": "settled",
+          "resolution": "Projected sm_compact_bytes strictly over canonical compact JSON of active chapters.shape fields + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes}, and scoped sm_surface_count to len(chapters.contract.{inputs,outputs,error_codes})."
+        },
+        {
+          "id": "exit-simplifier-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "delegated_quotes : string list accumulator in red_ink_integrity_step is redundant because turns is immutable and start_ts <= prev_boundary_ts on every Advance.",
+          "evidence": "src/warden/warden.ml:1051-1128 folds over constant turns.",
+          "disposition": "settled",
+          "resolution": "Deleted delegated_quotes list completely; replaced with one delegation_floor_ts (initialized to start_ts, reset to ev_ts on Resume) passed directly as prev_ts on auto-red-ink Advance quotes."
+        },
+        {
+          "id": "exit-simplifier-3",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.collapse",
+          "claim": "Warden.red_ink_session_floor duplicates Warden.session_turn_floor with mixed padding units.",
+          "evidence": "src/warden/warden.ml:1474-1479 already exports session_turn_floor ?(pad_s=120.).",
+          "disposition": "settled",
+          "resolution": "Removed second floor API; Warden_io.load_red_ink_human_turns reuses Warden.session_turn_floor ~event_min_ts:start_ts ~mention_min_ts:None () combined with session_floor via Float.min."
+        },
+        {
+          "id": "exit-red-chair-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.back-count-across-resume",
+          "claim": "Gating Back downgrade on next.s_oscillations < 2 alone lets post-Resume 2nd/3rd Back jumps downgrade to Minor and overwrite earlier slice findings.",
+          "evidence": "src/red_ink/red_ink.ml:293-303 resets s_oscillations = 0 on Resume while keeping s_back_count monotonic; src/warden/warden.ml:987-988 deduplicates hits_rev by slice.",
+          "disposition": "settled",
+          "resolution": "Gated Minor [simplification-cut] downgrade on next.s_back_count < 2 && next.s_oscillations < 2 so only the first Back jump in a run can ever downgrade."
+        },
+        {
+          "id": "exit-red-chair-4",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.resume-clears-delegation",
+          "claim": "Pre-PAUSE_AND_REFLECT auto-red-ink delegation must not survive past Resume to bypass fresh owner re-confirmation.",
+          "evidence": "src/warden/warden.ml:1118-1121 handles Resume inside red_ink_integrity_step.",
+          "disposition": "settled",
+          "resolution": "Reset delegation_floor_ts = ev_ts on Red_ink.Resume so only post-Resume delegation turns can authorize post-Resume Advances."
+        },
+        {
+          "id": "exit-red-chair-5",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.canceled-or-bad-maps",
+          "claim": "find_downstream_dependents must skip canceled and malformed maps under docs/maps/*/map.json.",
+          "evidence": "src/quest/brief.ml:395-405 and src/quest/quest_spec.ml:777-778 skip status=canceled and malformed JSON.",
+          "disposition": "settled",
+          "resolution": "Specified skipping Error _ and lm_spec.status = Quest_map.Map_canceled in Red_ink_io.find_downstream_dependents."
+        },
+        {
+          "id": "exit-red-chair-6",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.floor-start-guard-and-record-callers",
+          "claim": "Start floor extraction must guard start_ev.ev_kind = Red_ink.Start, and adding qe_red_ink_current_metrics must update all 3 quest_evidence constructors.",
+          "evidence": "src/warden/warden_io.ml:753-761 (load_session_evidence), 865-873 (load_quest), and test/unit/test_warden.ml:36-45 (mk_quest).",
+          "disposition": "settled",
+          "resolution": "Added explicit start_ev.ev_kind = Red_ink.Start guard and listed all 3 quest_evidence constructors in warden.1."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (signed stack: OCaml stdlib/unix/str/yojson/sqlite3/ounit2/qcheck-core/qcheck-ounit + bash; zero new languages, libraries, or top-level CLI doors — constraints pass clean)",
+        "context.json#chapters.craft (craft.applicative-json-decode, craft.railway-result-pipelines, craft.explicit-exception-matching, craft.pipeline-over-imperative-loop, craft.small-cohesive-units, craft.challenge-stale-constraints, craft.simple-made-easy-density)",
+        "context.json#chapters.claims (common-sense pass: all 69 claims checked 2026-11-19..2026-12-06 within 90d; aligns with engineering-canon.hickey-simple-made-easy, human-llm-interaction.the-owner-s-words, and learning-and-org-scale.instruction-files-are-weak)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-red-ink-1-metrics-and-dependents",
+        "node": "red-ink.1",
+        "title": "red-ink-metrics-and-dependents",
+        "tldr": "Add pure map downstream_dependents, active-spec Red_ink.spec_metrics + is_simplification_cut, and start JSON wiring.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add pure Quest_map.downstream_dependents, pure Red_ink.spec_metrics (strictly projecting active chapters.shape fields + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes}) + is_simplification_cut, snapshot baseline_metrics in Start.ev_payload_json, and emit derived downstream_dependents (skipping Map_canceled and malformed maps) on bp3 red-ink start --quest with unit, QCheck2, and shell integration tests.",
+        "output": "src/map/quest_map.ml, src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, test/unit/test_map.ml, test/unit/test_red_ink.ml, test/red-ink.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Quest_map.downstream_dependents ~quest spec",
+              "Red_ink.spec_metrics_of_json raw_json",
+              "Red_ink.is_simplification_cut ~baseline ~current",
+              "bp3 red-ink start --quest <q>"
+            ],
+            "outputs": [
+              "bp3 red-ink start --quest <q> JSON includes \"downstream_dependents\": [...] (sorted unique <map_id>:<dependent_slug> across non-canceled parseable maps; [] when none)",
+              "Start event payload_json records \"baseline_metrics\": {\"active_items\":...,\"surface_count\":...,\"compact_bytes\":...}",
+              "Red_ink.session exposes s_baseline_metrics : spec_metrics option (None for legacy Start payloads)"
+            ],
+            "error_codes": [
+              "Preserves all existing E_CONFLICT, E_INVALID_SPEC, E_NOT_FOUND, E_USAGE codes unchanged."
+            ]
+          },
+          "design": {
+            "summary": "Pure core in Quest_map and Red_ink using Json_decode and |> pipelines with zero mutable refs; thin I/O in Red_ink_io reusing Quest_map_io.discover_map_dirs and load_map_by_slug_r while skipping Map_canceled and Error maps.",
+            "pseudocode": [
+              "let downstream_dependents ~quest (spec : t) = spec.quests |> List.filter_map (fun q -> if List.mem quest q.q_depends_on then Some q.q_slug else None) |> List.sort_uniq String.compare",
+              "let is_simplification_cut ~baseline ~current = baseline.sm_compact_bytes > 0 && current.sm_compact_bytes > 0 && current.sm_compact_bytes < baseline.sm_compact_bytes && current.sm_active_items <= baseline.sm_active_items && current.sm_surface_count <= baseline.sm_surface_count && (current.sm_surface_count < baseline.sm_surface_count || current.sm_active_items < baseline.sm_active_items)"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Active-spec projection for spec_metrics_of_json",
+              "before": "Measure full quest.json root bytes and include chapters.nodes.",
+              "after": "Project compact_bytes strictly over active chapters.shape fields + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes}, and count only contract surfaces in sm_surface_count.",
+              "owner_words": "Bundle #46 + #47 + #48",
+              "date": "2026-12-11"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "bp3 red-ink start --quest emits derived downstream_dependents (skipping canceled/broken maps) and persists whitespace- & metadata-immune active-spec baseline_metrics in Start payload, with pure is_simplification_cut blocking pretty-print and run-on Goodharting.",
+          "prove_by": [
+            "dune test",
+            "bash test/red-ink.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit tests in test_map.ml and test_red_ink.ml (including QCheck2 law_simplification_cut_strict_shrinkage, pretty-print invariance, and decisions/red_chair/scope.out growth invariance) plus test/red-ink.sh pass and fail on parent commit.",
+          "trace": [
+            "design trace: map m-demo has q-prop depending on q-landed -> bp3 red-ink start --quest q-landed outputs \"downstream_dependents\": [\"m-demo:q-prop\"]; canceled map skipped; bp3 red-ink start --quest demo outputs \"downstream_dependents\": []",
+            "design trace: spec_metrics_of_json(pretty_json) == spec_metrics_of_json(compact_json); adding chapters.decisions / chapters.red_chair / chapters.scope.out does not change spec_metrics; merging 3 short scope.in strings into 1 longer string -> is_simplification_cut = false; dropping DuckDB scope.in + 3 contract error_codes + 2 contract inputs -> is_simplification_cut = true"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-1-red-ink-accuracy",
+        "node": "warden.1",
+        "title": "warden-red-ink-accuracy",
+        "tldr": "Downgrade verified shrinking cuts to Minor [simplification-cut] and verify mid-walk /auto-red-ink quotes across /compact.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-red-ink-1-metrics-and-dependents"
+        ],
+        "intent": "Fix Warden false positives from Tickets #47 and #48: populate qe_red_ink_current_metrics across all 3 quest_evidence constructors (Warden_io.load_quest, Warden_io.load_session_evidence, test_warden.ml mk_quest), downgrade verified shrinking cuts on red_ink_baseline_rewrite and first-back (s_back_count < 2 && s_oscillations < 2) red_ink_slice_thrash to Minor tagged [simplification-cut], verify explicit auto-red-ink Advance quotes against [delegation_floor_ts, ev_ts] (initialized to start_ts, reset to ev_ts on Resume), and clamp load_red_ink_human_turns floor via existing Warden.session_turn_floor with Start.ev_ts (guarded on ev_kind = Red_ink.Start).",
+        "output": "src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml, test/warden.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Warden.quest_evidence with qe_red_ink_current_metrics",
+              "Warden.is_auto_red_ink_delegation_quote quote",
+              "bp3 warden <quest>"
+            ],
+            "outputs": [
+              "Shrinking simplification cut with >50% rewrite emits Minor red_ink_baseline_rewrite with [simplification-cut] in observed & summary (even when decisions[] / red_chair / scope.out grew)",
+              "First Back jump (s_back_count < 2 && s_oscillations < 2) during a shrinking simplification cut emits Minor red_ink_slice_thrash with [simplification-cut]; 2nd+ Back jumps (even after Resume) and Pause_and_reflect stay Major",
+              "Verified mid-walk auto-red-ink delegation quote spoken on slice k passes Advance on slices k..plan (including after /compact) with 0 red_ink_lgtm_unverified findings",
+              "Forged auto-red-ink quote never in human_turns, generic 'lgtm' reused on a later slice, unverified Resume, and pre-breaker delegation reused after Resume all emit Major red_ink_lgtm_unverified"
+            ],
+            "error_codes": [
+              "Preserves all existing bp3 warden exit codes and JSON finding schema (major | minor)."
+            ]
+          },
+          "design": {
+            "summary": "Pure detector updates in src/warden/warden.ml (zero I/O, zero mutable refs, single delegation_floor_ts boundary) and minimal current_metrics + Warden.session_turn_floor clamping in src/warden/warden_io.ml.",
+            "pseudocode": [
+              "let start_ts = match Red_ink.latest_run_events events with ev :: _ when ev.ev_kind = Red_ink.Start -> Tx.seconds ev.ev_ts | _ -> None",
+              "let ri_floor = Warden.session_turn_floor ~event_min_ts:start_ts ~mention_min_ts:None ()",
+              "let eff_floor = match session_floor, ri_floor with Some a, Some b -> Some (Float.min a b) | Some _ as a, None -> a | None, b -> b"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Resume clears pre-breaker auto-red-ink delegation via delegation_floor_ts",
+              "before": "Carry delegated_quotes list across Resume.",
+              "after": "Drop delegated_quotes list and reset delegation_floor_ts = ev_ts on Red_ink.Resume so PAUSE_AND_REFLECT requires fresh owner direction.",
+              "owner_words": "Bundle #46 + #47 + #48",
+              "date": "2026-12-11"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "Warden distinguishes verified shrinking Simplifier cuts from thrash (Minor [simplification-cut] vs Major) and verifies mid-walk owner /auto-red-ink delegation across slices and /compact without weakening anti-forgery or Resume gates.",
+          "prove_by": [
+            "dune test",
+            "bash test/warden.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit tests in test_warden.ml (known cases + QCheck2 law for is_auto_red_ink_delegation_quote anti-forgery) and end-to-end AGY /compact + shrinking-cut fixtures in test/warden.sh pass and fail on parent commit.",
+          "trace": [
+            "design trace: shrinking quest drops DuckDB + 3 contract error_codes while adding decisions[]/scope.out and doing 1 output->shape Back jump -> bp3 warden emits Minor red_ink_baseline_rewrite [simplification-cut] + Minor red_ink_slice_thrash [simplification-cut]; 2nd Back jump after Resume stays Major",
+            "design trace: owner says 'can we auto red ink the rest?' on inputs, agent advances data..plan with that quote, user runs /compact then /induct-yolo -> bp3 warden emits 0 red_ink_lgtm_unverified findings; forged 'auto-red-ink' quote and post-Resume reuse of pre-breaker quote emit Major red_ink_lgtm_unverified"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-red-ink-reality-check-docs",
+        "node": "skills.1",
+        "title": "red-ink-reality-check-docs",
+        "tldr": "Require 1-line Slice 1 downstream-dependents & sibling-overlap reality check in red-ink skill and sync warden skill docs.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-warden-1-red-ink-accuracy"
+        ],
+        "intent": "Close Ticket #46's workflow half and sync Ticket #47/#48 documentation: add the concise 1-line Slice 1 Reality Check (downstream_dependents from bp3 red-ink start + existing_overlap with sibling repo tools/modules) to skills/red-ink/SKILL.md while staying <= 200 lines, update skills/warden/SKILL.md red_ink_* summary for Minor [simplification-cut] and verified /auto-red-ink delegation, and add skill regression assertions in test/skills.sh.",
+        "output": "skills/red-ink/SKILL.md, skills/warden/SKILL.md, test/skills.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "skills/red-ink/SKILL.md",
+              "skills/warden/SKILL.md"
+            ],
+            "outputs": [
+              "skills/red-ink/SKILL.md Slice 1 (Shape 10k-ft) requires the 1-line Reality Check (downstream_dependents + existing_overlap) and stays <= 200 lines",
+              "skills/warden/SKILL.md documents Minor [simplification-cut] downgrades and verified mid-walk /auto-red-ink delegation across /compact",
+              "test/skills.sh pins the new skill guidance and line cap"
+            ],
+            "error_codes": [
+              "None (skill & test docs only; zero src/ or scripts/ edits)."
+            ]
+          },
+          "design": {
+            "summary": "Tight prose edits in skills/red-ink/SKILL.md (staying well under the 200-line cap in test/skills.sh:1016) and skills/warden/SKILL.md plus matching test/skills.sh assertions.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "skills/red-ink/SKILL.md requires the 1-line Slice 1 downstream-dependents & sibling-tool overlap reality check (<= 200 lines) and skills/warden/SKILL.md accurately documents the updated red_ink_* Warden rules.",
+          "prove_by": [
+            "bash test/skills.sh",
+            "make check-full"
+          ],
+          "done_when": "test/skills.sh passes with assertions verifying downstream_dependents + existing_overlap in skills/red-ink/SKILL.md (<= 200 lines) and [simplification-cut] + /auto-red-ink in skills/warden/SKILL.md, and scripts/check-skills passes cleanly.",
+          "trace": [
+            "design trace: skills/red-ink/SKILL.md Slice 1 opener lists (1) greentext TL;DR, (2) 1-line Reality Check (downstream_dependents from bp3 red-ink start + existing_overlap with sibling tools & why build now), (3) PRFAQ Demo, (4) mechanism bet, (5) opening attack"
+          ]
+        }
+      }
+    ]
+  }
+}
