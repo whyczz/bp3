@@ -1028,4 +1028,14 @@ assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF 'bp3 q <quest> approve <node> --reason' "$repo/AGENTS.md"
 assert grep -qF 'e approve --reason' "$repo/AGENTS.md"
 
+# red-ink-warden-accuracy skills.1 (Tickets #46, #47, #48): Slice 1 reality check & warden red-ink doc sync
+for dir in "${core_dirs[@]}"; do
+  assert grep -qF 'downstream_dependents' "$dir/red-ink/SKILL.md"
+  assert grep -qF 'existing_overlap' "$dir/red-ink/SKILL.md"
+  assert grep -qF '1-line Reality Check' "$dir/red-ink/SKILL.md"
+  assert grep -qF '[simplification-cut]' "$dir/warden/SKILL.md"
+  assert grep -qF '/auto-red-ink' "$dir/warden/SKILL.md"
+done
+assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

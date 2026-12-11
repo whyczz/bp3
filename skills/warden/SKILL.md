@@ -82,8 +82,13 @@ copy, owner as gate) and settle it first.
      open-gotcha count suffix in table output, without adding defect
      findings) plus Layer 1/2 red-ink rules (`red_ink_slice_thrash`,
      `red_ink_baseline_rewrite`, `red_ink_lgtm_unverified`,
-     `red_ink_tick_drift`, all `Major`); fold recurring `scratchpad_gotchas`
-     alongside `findings` and `human-log` into ranked harness proposals.
+     `red_ink_tick_drift` — `Major` by default; verified shrinking cuts
+     downgrade `red_ink_baseline_rewrite` and first-back
+     `red_ink_slice_thrash` to `Minor` tagged `[simplification-cut]`,
+     and verified mid-walk `/auto-red-ink` delegation quotes carry across
+     subsequent slices and `/compact` until `PAUSE_AND_REFLECT` `Resume`);
+     fold recurring `scratchpad_gotchas` alongside `findings` and
+     `human-log` into ranked harness proposals.
    - Run `bp3 warden human-log <quest>` (or `--session latest` /
      `--phase red-ink`; extracts AGY `USER_INPUT` + `ask_question` /
      `AskUserQuestion` `TOOL_RESULT` on `/tmp/bp3-desks/*/drafts/red-ink-*`,

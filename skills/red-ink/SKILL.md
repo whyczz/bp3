@@ -79,7 +79,7 @@ Never hold slice cursors, turn counts, or LGTM gates in LLM willpower — drive 
 
 | Command | Role |
 |---|---|
-| `bp3 red-ink start (--quest <q> \| --map <m> [--map-only])` | Snapshots `quest.json -> quest.red-ink.json` (or `map.json -> map.red-ink.json` + wave-ordered framed `proposed` quest copies; `landed`, `canceled`, and `icebox` entries stay read-only) and opens the session at `shape`. |
+| `bp3 red-ink start (--quest <q> \| --map <m> [--map-only])` | Snapshots `quest.json -> quest.red-ink.json` (or `map.json -> map.red-ink.json` + wave-ordered framed `proposed` quest copies; `landed`, `canceled`, and `icebox` entries stay read-only), emits read-only derived `downstream_dependents[]` on `--quest`, and opens the session at `shape`. |
 | `bp3 red-ink tick <target> [--pivot <note>]` | Records a turn; warns at 5 turns (`WARN_SLOW_SLICE`) and trips `PAUSE_AND_REFLECT` at 8 turns / 2 pivots / 2 back oscillations (`pivots` never auto-trip on Slice 1 edits). |
 | `bp3 red-ink advance <target> --owner-quote "<quote>"` | Refuses `E_ILLEGAL_EDGE` if quote is blank or breaker is active; records verbatim quote (verified later by Warden `red_ink_lgtm_unverified` against `USER_INPUT` + `ask_question` `TOOL_RESULT`) and advances to next slice (alias `--owner-lgtm`). |
 | `bp3 red-ink back <target> --to <slice> --reason "<why>"` | Jumps back to any earlier slice in `slices[]` (increments back/oscillation counts). |
@@ -98,11 +98,11 @@ Ground Round 1 `Observe` in:
    - **Round 1 stale-constraint challenge (`craft.challenge-stale-constraints`):** actively challenge prior assumptions, icebox sketches, and alpha constraints against current repo truth and SOTA before accepting the baseline.
 3. **Design-first craft gate (`context.json#chapters.craft`):** right after `Output` and `Inputs` settle and BEFORE walking `Internals: data -> state -> functions -> layout -> names -> concepts -> Plan (nodes)`, read `context.json#chapters.craft` so clean FP/railway shapes and load-bearing simplicity win before naming hardens bad abstractions.
 
-Start Slice 1 (`Shape (10k-ft)`) with: (1) **greentext TL;DR opener** (why, pain killed, lifecycle posture), (2) **PRFAQ-style Demo** (2–4 concrete day-to-day traces labeled `design trace`), (3) **mechanism bet** (rules vs LLM vs hybrid + concrete artifact), and (4) **opening attack** (strongest 2-sentence attack + top Simplifier cut).
+Start Slice 1 (`Shape (10k-ft)`) with: (1) **greentext TL;DR opener** (why, pain killed, lifecycle posture), (2) **1-line Reality Check** (`downstream_dependents` from `bp3 red-ink start` + `existing_overlap` with sibling repo tools/modules and why build now instead of reusing), (3) **PRFAQ-style Demo** (2–4 concrete day-to-day traces labeled `design trace`), (4) **mechanism bet** (rules vs LLM vs hybrid + concrete artifact), and (5) **opening attack** (strongest 2-sentence attack + top Simplifier cut).
 
 | Slice | Question it answers |
 |---|---|
-| Shape (10k-ft) | context & why, PRFAQ-style Demo, core mechanism, preflight_research, stale-constraint challenge |
+| Shape (10k-ft) | context & why, 1-line Reality Check (`downstream_dependents` + `existing_overlap`), PRFAQ-style Demo, core mechanism, preflight_research, stale-constraint challenge |
 | Output | calls, verdict shapes, error codes, exits |
 | Inputs | args, flags, env, config, files |
 | Internals: data | shapes, schemas, SQLite tables (can any table/field be deleted?) |
