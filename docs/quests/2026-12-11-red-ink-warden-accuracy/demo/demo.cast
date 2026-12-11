@@ -1,0 +1,11 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1796968887,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.205, "o", "=== 1. Ticket #46: bp3 red-ink start --quest surfaces derived downstream_dependents[] ===\r\n"]
+[0.029, "o", "qbase downstream_dependents: [\"m-demo:2026-12-11-qdown\"]\r\n"]
+[0.029, "o", "qalone downstream_dependents: []\r\n"]
+[0.026, "o", "\r\n=== 2. Tickets #47 & #48: shrinking Simplifier cut -> Minor [simplification-cut] + mid-walk /auto-red-ink across /compact ===\r\n"]
+[0.441, "o", "qbase findings: [{\"rule\":\"red_ink_baseline_rewrite\",\"severity\":\"minor\",\"observed\":\"89% shape/scope rewritten [simplification-cut]\"},{\"rule\":\"red_ink_slice_thrash\",\"severity\":\"minor\",\"observed\":\"back jump to shape (backs=1) [simplification-cut]\"}]\r\n"]
+[0.011, "o", "\r\n"]
+[0.000, "o", "=== 3. Anti-forgery refusal: forged auto-red-ink quote never spoken by owner still fires Major ===\r\n"]
+[0.100, "o", "qforged findings: [{\"rule\":\"red_ink_lgtm_unverified\",\"severity\":\"major\",\"observed\":\"quote \\\"auto-red-ink everything\\\" not in human turns\"}]\r\n"]
+[0.003, "o", "\r\ndemo: ok\r\n"]
+[0.011, "x", "0"]

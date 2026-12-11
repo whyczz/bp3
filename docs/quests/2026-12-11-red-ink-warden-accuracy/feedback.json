@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-red-ink-warden-accuracy",
+  "date": "2026-12-11",
+  "tickets": [46, 47, 48],
+  "human_feedback": "Unattended /induct-yolo run after 1-click owner bundling approval (#46+#47+#48 bundled; #41 kept separate) and Entry + Cold Exit Pass Sandwich. Zero mid-induct human turns; red-ink.1 and skills.1 shipped on c1-a1, while warden.1 caught a genuine Major edge case on c1-a1 (Minor 1st-back overwriting an earlier Major Pause_and_reflect on the same slice) via the cold correctness grader's adversarial probe and shipped cleanly on c2-a1. All 7 specialist grader briefs were brief_verbatim (0 brief_edited).",
+  "warden_summary": {
+    "sessions_scanned": 8,
+    "human_turns_count": 0,
+    "counts": {
+      "by_layer": { "git": 0, "session": 0 },
+      "by_rule": {},
+      "total": 0
+    },
+    "grade_rule_ids": {},
+    "findings": [],
+    "sandbox_dogfood": "Sandboxed metrics scrape emitted 3 W_TRANSCRIPT_UNREADABLE (EPERM) warnings across ~/.claude/projects, ~/.gemini/antigravity-cli/brain, and ~/.pi/agent/sessions; unsandboxed scrape wrote 88 samples (22/22/44, 7/7 brief_verbatim, 0 brief_edited, 0 warnings) and bp3 warden scanned 8 sessions with 0 findings across git and session layers."
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "framing_turns": 2,
+    "notes": "Zero mid-induct human turns (bp3 warden human-log returned 0 interactions, human_turns_count=0); 2 framing turns settled scope (#46+#47+#48) and authorized commit + /induct-yolo."
+  },
+  "proposals": [
+    {
+      "id": "prop-1-sqlite-canceled-map-dependents",
+      "rank": 1,
+      "size": "small-fix",
+      "evidence_ref": "ledger:2026-12-11-red-ink-warden-accuracy/node-red-ink-1-metrics-and-dependents#c1-a1-correctness-followup",
+      "summary": "Consult Map_store.get_map in Red_ink_io.find_downstream_dependents (src/red_ink/red_ink_io.ml:304-314) so maps canceled in SQLite via `bp3 map cancel` (where map.json stays status=proposed on disk) are filtered out alongside disk status=canceled maps, with 1 shell assertion in test/red-ink.sh.",
+      "target_files": ["src/red_ink/red_ink_io.ml", "test/red-ink.sh"],
+      "pruning_check": "No governance/prose changes; 3-line OCaml check + 1 shell test assertion only.",
+      "disposition": "pending"
+    }
+  ]
+}
