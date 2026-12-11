@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-11-red-ink-warden-accuracy",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-11",
   "title": "Red-Ink Slice 1 Reality Check and Warden Simplification-Cut & Auto-Delegation Accuracy (Tickets #46, #47, #48)",
   "tldr": "Surface derived map downstream_dependents on bp3 red-ink start + Slice 1 reality check, downgrade verified shrinking cuts to Minor [simplification-cut], and verify mid-walk /auto-red-ink delegation across /compact.",
@@ -28,29 +28,16 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Cold Exit Pass (red-chair, simplifier) audited src/red_ink/{dune,red_ink.ml,red_ink_io.ml}, src/map/{quest_map.ml,quest_map_io.ml}, src/warden/{warden.ml,warden_io.ml}, src/quest/{agy_tx.ml,claude_tx.ml,pi_tx.ml,pass.ml,chapter.ml,brief.ml,quest_spec.ml}, skills/{red-ink,warden}/SKILL.md, and test/{unit/test_red_ink.ml,unit/test_warden.ml,red-ink.sh,warden.sh,skills.sh}. Key settlements: (1) cut new quest.json schema fields and Chapter.check_shape rules for #46 — emit derived downstream_dependents read-only on bp3 red-ink start --quest (skipping canceled/malformed maps) and require the 1-line Reality Check in skills/red-ink/SKILL.md; (2) cut Info severity and SQLite v5 for #47 — reuse Warden.Minor tagged [simplification-cut] and snapshot baseline_metrics in Start.ev_payload_json; (3) per Exit Pass red-chair + simplifier, scope sm_compact_bytes and sm_surface_count strictly to active shape + chapters.scope.in + chapters.contract.{inputs,outputs,error_codes} (excluding scope.out, design, decisions, red_chair, preflight_research, nodes) and gate Back downgrade on next.s_back_count < 2 && next.s_oscillations < 2; (4) cut --delegated CLI flag and redundant delegated_quotes list for #48 — track one delegation_floor_ts (start_ts, reset on Resume) in red_ink_integrity_step and reuse Warden.session_turn_floor with Start.ev_ts in Warden_io.load_red_ink_human_turns.",
         "files_read": [
-          "src/red_ink/dune",
-          "src/red_ink/red_ink.ml",
-          "src/red_ink/red_ink_io.ml",
-          "src/map/quest_map.ml",
-          "src/map/quest_map_io.ml",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/quest/agy_tx.ml",
-          "src/quest/claude_tx.ml",
-          "src/quest/pi_tx.ml",
-          "src/quest/pass.ml",
-          "src/quest/chapter.ml",
-          "src/quest/brief.ml",
-          "src/quest/quest_spec.ml",
-          "skills/red-ink/SKILL.md",
-          "skills/warden/SKILL.md",
-          "test/unit/test_red_ink.ml",
-          "test/unit/test_warden.ml",
-          "test/red-ink.sh",
-          "test/warden.sh",
-          "test/skills.sh",
-          "context.json",
-          "backpack.json"
+          "src/red_ink/dune", "src/red_ink/red_ink.ml",
+          "src/red_ink/red_ink_io.ml", "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml", "src/warden/warden.ml",
+          "src/warden/warden_io.ml", "src/quest/agy_tx.ml",
+          "src/quest/claude_tx.ml", "src/quest/pi_tx.ml",
+          "src/quest/pass.ml", "src/quest/chapter.ml", "src/quest/brief.ml",
+          "src/quest/quest_spec.ml", "skills/red-ink/SKILL.md",
+          "skills/warden/SKILL.md", "test/unit/test_red_ink.ml",
+          "test/unit/test_warden.ml", "test/red-ink.sh", "test/warden.sh",
+          "test/skills.sh", "context.json", "backpack.json"
         ],
         "sota_refs": [
           {
@@ -181,8 +168,7 @@
             "         bp3.sqlite:red_ink_events                              Slice 1 Reality Check (SKILL.md)",
             "                  |",
             "                  +--> Warden_io.load_quest (current_metrics + session_turn_floor(Start.ev_ts))",
-            "                  v",
-            "            Warden pure detectors:",
+            "                  v", "            Warden pure detectors:",
             "              - baseline_rewrite / 1st-back thrash -> Minor [simplification-cut] iff is_simplification_cut",
             "              - lgtm_unverified -> Advance checks [delegation_floor_ts, ev_ts] for auto-red-ink (reset on Resume)"
           ]
@@ -410,9 +396,7 @@
         "acceptance": {
           "objective": "bp3 red-ink start --quest emits derived downstream_dependents (skipping canceled/broken maps) and persists whitespace- & metadata-immune active-spec baseline_metrics in Start payload, with pure is_simplification_cut blocking pretty-print and run-on Goodharting.",
           "prove_by": [
-            "dune test",
-            "bash test/red-ink.sh",
-            "make check-full"
+            "dune test", "bash test/red-ink.sh", "make check-full"
           ],
           "done_when": "Unit tests in test_map.ml and test_red_ink.ml (including QCheck2 law_simplification_cut_strict_shrinkage, pretty-print invariance, and decisions/red_chair/scope.out growth invariance) plus test/red-ink.sh pass and fail on parent commit.",
           "trace": [
@@ -428,9 +412,7 @@
         "tldr": "Downgrade verified shrinking cuts to Minor [simplification-cut] and verify mid-walk /auto-red-ink quotes across /compact.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-red-ink-1-metrics-and-dependents"
-        ],
+        "depends_on": [ "node-red-ink-1-metrics-and-dependents" ],
         "intent": "Fix Warden false positives from Tickets #47 and #48: populate qe_red_ink_current_metrics across all 3 quest_evidence constructors (Warden_io.load_quest, Warden_io.load_session_evidence, test_warden.ml mk_quest), downgrade verified shrinking cuts on red_ink_baseline_rewrite and first-back (s_back_count < 2 && s_oscillations < 2) red_ink_slice_thrash to Minor tagged [simplification-cut], verify explicit auto-red-ink Advance quotes against [delegation_floor_ts, ev_ts] (initialized to start_ts, reset to ev_ts on Resume), and clamp load_red_ink_human_turns floor via existing Warden.session_turn_floor with Start.ev_ts (guarded on ev_kind = Red_ink.Start).",
         "output": "src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml, test/warden.sh",
         "chapters": {
@@ -471,9 +453,7 @@
         "acceptance": {
           "objective": "Warden distinguishes verified shrinking Simplifier cuts from thrash (Minor [simplification-cut] vs Major) and verifies mid-walk owner /auto-red-ink delegation across slices and /compact without weakening anti-forgery or Resume gates.",
           "prove_by": [
-            "dune test",
-            "bash test/warden.sh",
-            "make check-full"
+            "dune test", "bash test/warden.sh", "make check-full"
           ],
           "done_when": "Unit tests in test_warden.ml (known cases + QCheck2 law for is_auto_red_ink_delegation_quote anti-forgery) and end-to-end AGY /compact + shrinking-cut fixtures in test/warden.sh pass and fail on parent commit.",
           "trace": [
@@ -489,17 +469,12 @@
         "tldr": "Require 1-line Slice 1 downstream-dependents & sibling-overlap reality check in red-ink skill and sync warden skill docs.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-warden-1-red-ink-accuracy"
-        ],
+        "depends_on": [ "node-warden-1-red-ink-accuracy" ],
         "intent": "Close Ticket #46's workflow half and sync Ticket #47/#48 documentation: add the concise 1-line Slice 1 Reality Check (downstream_dependents from bp3 red-ink start + existing_overlap with sibling repo tools/modules) to skills/red-ink/SKILL.md while staying <= 200 lines, update skills/warden/SKILL.md red_ink_* summary for Minor [simplification-cut] and verified /auto-red-ink delegation, and add skill regression assertions in test/skills.sh.",
         "output": "skills/red-ink/SKILL.md, skills/warden/SKILL.md, test/skills.sh",
         "chapters": {
           "contract": {
-            "inputs": [
-              "skills/red-ink/SKILL.md",
-              "skills/warden/SKILL.md"
-            ],
+            "inputs": [ "skills/red-ink/SKILL.md", "skills/warden/SKILL.md" ],
             "outputs": [
               "skills/red-ink/SKILL.md Slice 1 (Shape 10k-ft) requires the 1-line Reality Check (downstream_dependents + existing_overlap) and stays <= 200 lines",
               "skills/warden/SKILL.md documents Minor [simplification-cut] downgrades and verified mid-walk /auto-red-ink delegation across /compact",
@@ -517,10 +492,7 @@
         },
         "acceptance": {
           "objective": "skills/red-ink/SKILL.md requires the 1-line Slice 1 downstream-dependents & sibling-tool overlap reality check (<= 200 lines) and skills/warden/SKILL.md accurately documents the updated red_ink_* Warden rules.",
-          "prove_by": [
-            "bash test/skills.sh",
-            "make check-full"
-          ],
+          "prove_by": [ "bash test/skills.sh", "make check-full" ],
           "done_when": "test/skills.sh passes with assertions verifying downstream_dependents + existing_overlap in skills/red-ink/SKILL.md (<= 200 lines) and [simplification-cut] + /auto-red-ink in skills/warden/SKILL.md, and scripts/check-skills passes cleanly.",
           "trace": [
             "design trace: skills/red-ink/SKILL.md Slice 1 opener lists (1) greentext TL;DR, (2) 1-line Reality Check (downstream_dependents from bp3 red-ink start + existing_overlap with sibling tools & why build now), (3) PRFAQ Demo, (4) mechanism bet, (5) opening attack"
