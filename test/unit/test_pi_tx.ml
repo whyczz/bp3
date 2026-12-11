@@ -138,6 +138,125 @@ let case_pi_parallel_tool_calls_share_te_turn _ =
   assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
     [ 1; 1; 1; 1; 2 ] (List.map (fun (e : Tx.tool_event) -> e.te_turn) tx.tool_events)
 
+let bash_call ~id ~ts ~call_id ~cmd (i, o, cr, cw) =
+  msg ~id ~ts [
+    ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+    ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s call_id); ("name", s "bash");
+                                 ("arguments", `Assoc [ ("command", s cmd) ]) ] ]);
+    ("usage", `Assoc [ ("input", `Int i); ("output", `Int o); ("cacheRead", `Int cr);
+                       ("cacheWrite", `Int cw); ("totalTokens", `Int (i + o + cr + cw)) ]) ]
+
+let tool_result_text ~id ~ts ~call_id ~name ?(is_err = false) txt =
+  msg ~id ~ts [
+    ("role", s "toolResult"); ("toolCallId", s call_id); ("toolName", s name);
+    ("content", `List [ `Assoc [ ("type", s "text"); ("text", s txt) ] ]);
+    ("isError", `Bool is_err) ]
+
+let case_pi_casts_handoff_and_assign_non_overlapping _ =
+  let sha = "abcdef1234567890" in
+  let lines = [
+    header "auth-1";
+    user ~ts:"2026-11-21T12:00:00.000Z" "run quest";
+    bash_call ~id:"a1" ~ts:"2026-11-21T12:00:05.000Z" ~call_id:"c1"
+      ~cmd:"bp3 q demo n n1 e handoff --commit $SHA --reason ok" (100, 20, 10, 0);
+    tool_result_text ~id:"r1" ~ts:"2026-11-21T12:00:06.000Z" ~call_id:"c1" ~name:"bash"
+      ("{\"ok\":true,\"state\":\"handed_off\",\"commit\":\"" ^ sha ^ "\"}");
+    bash_call ~id:"a2" ~ts:"2026-11-21T12:00:20.000Z" ~call_id:"c2"
+      ~cmd:"bp3 q demo n n1 e handoff --commit 9999999999 --reason c2" (200, 30, 0, 0);
+    tool_result_text ~id:"r2" ~ts:"2026-11-21T12:00:21.000Z" ~call_id:"c2" ~name:"bash"
+      "{\"ok\":true,\"state\":\"handed_off\"}";
+  ] in
+  let tx = Pi_tx.parse (Gen.text lines) in
+  let t0 = Option.get (Tx.seconds "2026-11-21T12:00:00.000Z") in
+  let t1 = Option.get (Tx.seconds "2026-11-21T12:00:10.000Z") in
+  let t2 = Option.get (Tx.seconds "2026-11-21T12:00:25.000Z") in
+  assert_bool "matches handoff via toolResult JSON"
+    (Pi_tx.casts_handoff tx ~quest:"demo" ~node:"n1" ~commit:sha ~from:t0 ~upto:t1);
+  assert_bool "does not match wrong node"
+    (not (Pi_tx.casts_handoff tx ~quest:"demo" ~node:"n2" ~commit:sha ~from:t0 ~upto:t1));
+  let ws = Pi_tx.assign tx [ ("w1", t0, t1); ("w2", t0, t2) ] in
+  assert_equal 2 (List.length ws);
+  let w1 = List.nth ws 0 and w2 = List.nth ws 1 in
+  let c1 = Pi_tx.author_cost w1.w_entries w1.w_tools w1.w_errors in
+  let c2 = Pi_tx.author_cost w2.w_entries w2.w_tools w2.w_errors in
+  assert_equal ~printer:string_of_int 100 c1.tokens_in;
+  assert_equal ~printer:string_of_int 200 c2.tokens_in;
+  let tm = Pi_tx.window_times tx ~from:t0 ~upto:t1 in
+  assert_bool "wall_s positive" (tm.t_wall >= 9.9)
+
+let case_pi_bad_usage_locality _ =
+  let bad_a =
+    msg ~id:"b1" ~ts:"2026-11-21T12:00:15.000Z" [
+      ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+      ("content", `List []);
+      ("usage", `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0);
+                         ("cacheWrite", `Int 0); ("totalTokens", `Int 999) ]) ] in
+  let lines = [
+    header "bad-loc";
+    user ~ts:"2026-11-21T12:00:00.000Z" "go";
+    assistant ~id:"a1" ~ts:"2026-11-21T12:00:05.000Z" (50, 10, 0, 0);
+    bad_a;
+  ] in
+  let tx = Pi_tx.parse (Gen.text lines) in
+  let t0 = Option.get (Tx.seconds "2026-11-21T12:00:00.000Z") in
+  let t1 = Option.get (Tx.seconds "2026-11-21T12:00:10.000Z") in
+  let t2 = Option.get (Tx.seconds "2026-11-21T12:00:20.000Z") in
+  let ws = Pi_tx.assign tx [ ("w1", t0, t1); ("w2", t1, t2) ] in
+  assert_equal ~printer:string_of_int 0 (List.nth ws 0).w_bad;
+  assert_equal ~printer:string_of_int 1 (List.nth ws 1).w_bad
+
+let case_pi_parse_interactions_ask_question _ =
+  let ask_call ~id ~ts ~call_id ~prompt =
+    msg ~id ~ts [
+      ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+      ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s call_id); ("name", s "ask_question");
+                                   ("arguments", `Assoc [ ("prompt", s prompt) ]) ] ]);
+      ("usage", `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0);
+                         ("cacheWrite", `Int 0); ("totalTokens", `Int 15) ]) ] in
+  let lines = [
+    header "ask-1";
+    user ~ts:"2026-11-21T12:00:01.000Z" "review";
+    ask_call ~id:"a1" ~ts:"2026-11-21T12:00:02.000Z" ~call_id:"q1" ~prompt:"Pick lane?";
+    ask_call ~id:"a2" ~ts:"2026-11-21T12:00:03.000Z" ~call_id:"q2" ~prompt:"Canceled one?";
+    ask_call ~id:"a3" ~ts:"2026-11-21T12:00:04.000Z" ~call_id:"q3" ~prompt:"Headless one?";
+    tool_result_text ~id:"r2" ~ts:"2026-11-21T12:00:05.000Z" ~call_id:"q2" ~name:"ask_question"
+      "{\"answered\":false,\"reason\":\"canceled\"}";
+    tool_result_text ~id:"r1" ~ts:"2026-11-21T12:00:06.000Z" ~call_id:"q1" ~name:"ask_question"
+      "{\"answered\":true,\"selection\":\"standard\"}";
+    tool_result_text ~id:"r3" ~ts:"2026-11-21T12:00:07.000Z" ~call_id:"q3" ~name:"ask_question"
+      "{\"answered\":false,\"reason\":\"headless\"}";
+    ask_call ~id:"a4" ~ts:"2026-11-21T12:00:08.000Z" ~call_id:"q4" ~prompt:"Freeform?";
+    tool_result_text ~id:"r4" ~ts:"2026-11-21T12:00:09.000Z" ~call_id:"q4" ~name:"ask_question"
+      "{\"answered\":true,\"selection\":\"custom\",\"freeform\":\"lgtm ship it\"}";
+  ] in
+  let turns = Pi_tx.parse_interactions (Gen.text lines) in
+  assert_equal ~printer:string_of_int 3 (List.length turns);
+  let t1 = List.nth turns 1 and t2 = List.nth turns 2 in
+  assert_equal "ask_question" t1.ht_source;
+  assert_equal "Pick lane?" t1.ht_agent_asked;
+  assert_equal "standard" t1.ht_human_said;
+  assert_equal "ask_question" t2.ht_source;
+  assert_equal "lgtm ship it" t2.ht_human_said
+
+let law_assign_never_double_counts_entries =
+  QCheck2.Test.make ~count:40 ~name:"Pi_tx.assign never double-counts entries across overlapping windows"
+    QCheck2.Gen.(list_size (int_range 1 8) (int_range 1 50))
+    (fun inputs ->
+       let lines =
+         header "qcheck"
+         :: user ~ts:"2026-11-21T12:00:00.000Z" "go"
+         :: List.mapi (fun i inp ->
+                let ts = Printf.sprintf "2026-11-21T12:00:%02d.000Z" (i + 1) in
+                assistant ~id:("a" ^ string_of_int i) ~ts (inp, 1, 0, 0))
+              inputs in
+       let tx = Pi_tx.parse (Gen.text lines) in
+       let t0 = Option.get (Tx.seconds "2026-11-21T12:00:00.000Z") in
+       let t_mid = Option.get (Tx.seconds "2026-11-21T12:00:04.000Z") in
+       let t_end = Option.get (Tx.seconds "2026-11-21T12:00:59.000Z") in
+       let ws = Pi_tx.assign tx [ ("w1", t0, t_mid); ("w2", t0, t_end) ] in
+       let assigned = List.fold_left (fun acc (w : Pi_tx.window_spend) -> acc + List.length w.w_entries) 0 ws in
+       assigned = List.length tx.entries)
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
@@ -147,5 +266,9 @@ let () =
        "case_model_ok_knows_four_families_and_nothing_else" >:: case_model_ok_knows_four_families_and_nothing_else;
        "case_pi_records_user_steps" >:: case_pi_records_user_steps;
        "case_pi_parallel_tool_calls_share_te_turn" >:: case_pi_parallel_tool_calls_share_te_turn;
+       "case_pi_casts_handoff_and_assign_non_overlapping" >:: case_pi_casts_handoff_and_assign_non_overlapping;
+       "case_pi_bad_usage_locality" >:: case_pi_bad_usage_locality;
+       "case_pi_parse_interactions_ask_question" >:: case_pi_parse_interactions_ask_question;
        QCheck_ounit.to_ounit2_test law_cost_sums_the_lines_and_one_bad_total_fails_the_check;
+       QCheck_ounit.to_ounit2_test law_assign_never_double_counts_entries;
      ])
