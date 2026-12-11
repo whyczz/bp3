@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-11-pi-author-metrics-and-hooks",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-11",
   "title": "OCaml Pi Parity: Pi_s Author-Session Attribution, Ask-Question Human-Log & Pi Hooks",
   "tldr": "Add `Pi_s` author-window attribution in `Pi_tx`/`Metrics_io`, pair `ask_question` toolCalls/toolResults in `Pi_tx.parse_interactions`, and decode Pi extension payloads in `bp3 q hooks`.",
@@ -76,13 +76,10 @@
         "`Hooks.normalize_pi_event`: single normalization rule mapping Pi `event = \"tool_execution_end\"` + `tool_error: true` -> `PostToolUseFailure` (and `tool_error: false` -> `PostToolUse`) before both session-binding updates and ledger emission, plus safe completion-time run binding when `BP3_RUN_ID`/`BP3_QUEST`/`BP3_NODE` are set; reuses existing `command_of`/`file_path_of` unchanged"
       ],
       "layout": [
-        "src/quest/pi_tx.ml",
-        "src/quest/metrics_io.ml",
+        "src/quest/pi_tx.ml", "src/quest/metrics_io.ml",
         "src/quest/hooks.ml",
         "src/warden/warden_io.ml (verify Pi author traces + human-log wiring; touch only if needed)",
-        "test/unit/test_pi_tx.ml",
-        "test/pi-metrics.sh",
-        "test/hooks-pi.sh",
+        "test/unit/test_pi_tx.ml", "test/pi-metrics.sh", "test/hooks-pi.sh",
         "test/suites.tsv"
       ],
       "names": [
@@ -99,8 +96,7 @@
           "title": "Pi Transcript -> Author Metrics, Warden Human-Log & Hooks",
           "format": "ascii",
           "lines": [
-            "~/.pi/agent/sessions/--<slug>--/*.jsonl",
-            "   |",
+            "~/.pi/agent/sessions/--<slug>--/*.jsonl", "   |",
             "   +--> Pi_tx.parse (lazy once in Metrics_io.load_all_inputs)",
             "   |      ├── graders : Pi (path, tx)       [existing]",
             "   |      └── sessions: Pi_s (path, tx)     [new: casts_handoff + assign]",
@@ -205,10 +201,7 @@
         "output": "src/quest/pi_tx.ml, test/unit/test_pi_tx.ml",
         "acceptance": {
           "objective": "`Pi_tx` attributes non-overlapping author windows cleanly and extracts paired `ask_question` human turns without false positives on canceled/headless/error results.",
-          "prove_by": [
-            "dune test",
-            "make check-full"
-          ],
+          "prove_by": [ "dune test", "make check-full" ],
           "done_when": "OUnit2 and QCheck2 tests in `test/unit/test_pi_tx.ml` pass covering `casts_handoff`, non-overlapping `assign` across consecutive cycles, `bad_usage` propagation, and `parse_interactions` for answered, freeform, canceled, headless, and interleaved `ask_question` calls."
         }
       },
@@ -219,17 +212,12 @@
         "tldr": "Wire `Pi_s` into `Metrics_io.author_session` + `author_pass` (shared lazy parse) and verify Pi author traces + `human-log` in `test/pi-metrics.sh`.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-pi-tx-author-and-interactions"
-        ],
+        "depends_on": [ "node-pi-tx-author-and-interactions" ],
         "intent": "Add `Pi_s of string * Pi_tx.tx` to `Metrics_io.author_session` in `src/quest/metrics_io.ml`, share one lazy `pi_parsed` pass between `graders` and `sessions` in `load_all_inputs`, emit `author_*` metrics and Layer-2 `joined_trace`s in `author_pass` using `pi_run_of_path`, verify `Warden_io` surfaces Pi author traces and `ask_question` `human-log` turns cleanly, and add end-to-end fixture assertions in `test/pi-metrics.sh`.",
         "output": "src/quest/metrics_io.ml, src/warden/warden_io.ml, test/pi-metrics.sh",
         "acceptance": {
           "objective": "`bp3 q <quest> metrics scrape` attributes Pi author sessions with zero `author_missing`, and `bp3 warden` reads Pi author traces and `ask_question` human-log turns.",
-          "prove_by": [
-            "bash test/pi-metrics.sh",
-            "make check-full"
-          ],
+          "prove_by": [ "bash test/pi-metrics.sh", "make check-full" ],
           "done_when": "`test/pi-metrics.sh` passes proving Pi author scrape (`source=pi`, `run_id=pi:...`, `author_missing=0`), multi-cycle non-overlap, and `bp3 warden human-log` extraction of Pi `ask_question` answers."
         }
       },
@@ -245,10 +233,7 @@
         "output": "src/quest/hooks.ml, test/hooks-pi.sh, test/suites.tsv",
         "acceptance": {
           "objective": "`bp3 q hooks` normalizes Pi extension JSON payloads (including boolean `tool_error`), bootstraps run bindings from an empty registry on completion events, and stays fail-open (exit 0) on malformed or non-run input.",
-          "prove_by": [
-            "bash test/hooks-pi.sh",
-            "make check-full"
-          ],
+          "prove_by": [ "bash test/hooks-pi.sh", "make check-full" ],
           "done_when": "`test/hooks-pi.sh` (registered in `test/suites.tsv`) passes starting from an empty binding registry and covering Pi bash/edit/write payloads, failed check (`tool_error: true`) recording fail without success-only binding mutation, and fail-open exit 0 on malformed JSON."
         }
       }

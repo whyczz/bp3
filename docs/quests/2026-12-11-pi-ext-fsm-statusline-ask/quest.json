@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-11-pi-ext-fsm-statusline-ask",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-11",
   "title": "Pi Extension Foundation: TypeScript Signoff, FSM Understander, Statusline, Ask-Question & Hook Bridge",
   "tldr": "Land owner-signed TypeScript stack + path-scoped constraint check + native `node --test` gate wiring and build `extensions/bp3/` core (`index.ts`): pure-core FSM Understander, live TUI statusline, `/bp3` command, `ask_question` TUI picker tool, and fail-open `bp3 q hooks` bridge.",
@@ -91,10 +91,8 @@
       "layout": [
         "context.json (owner-signed TypeScript language entry scoped to `extensions/bp3/`)",
         "scripts/check-constraints (path-scoped `.ts` classification + import validation)",
-        "extensions/bp3/package.json",
-        "extensions/bp3/fsm.ts (100% pure)",
-        "extensions/bp3/statusline.ts (100% pure)",
-        "extensions/bp3/ask.ts",
+        "extensions/bp3/package.json", "extensions/bp3/fsm.ts (100% pure)",
+        "extensions/bp3/statusline.ts (100% pure)", "extensions/bp3/ask.ts",
         "extensions/bp3/hooks.ts",
         "extensions/bp3/index.ts (thin I/O shell)",
         "extensions/bp3/test/fsm.test.ts",
@@ -102,8 +100,7 @@
       ],
       "names": [
         "Pi tool: `ask_question` (matches `bp3 warden human-log` parser)",
-        "Pi command: `/bp3`",
-        "Footer status key: `bp3`",
+        "Pi command: `/bp3`", "Footer status key: `bp3`",
         "Test suite: `test/pi-ext.sh` + `extensions/bp3/test/fsm.test.ts`"
       ],
       "concepts": [
@@ -118,8 +115,7 @@
             "index.ts [thin I/O shell]:",
             "  - session_start / /bp3 / bp3 bash end -> `bp3 harness desk list` + `q r <q>` + `map r` + `red-ink status`",
             "  - tool_call -> canonicalize path + read prev/next blueprint -> fsm.checkToolCallGuard()",
-            "       |",
-            "       v",
+            "       |", "       v",
             "fsm.ts [100% pure]: resolveDeskForCwd + parseFsmVerdicts -> FsmSnapshot { quest?, map?, redInk? }",
             "  ├── formatFsmHeader()    -> before_agent_start (systemPromptOptions.sections)",
             "  ├── checkToolCallGuard() -> tool_call ({ block: true, reason } | null)",
@@ -253,8 +249,7 @@
         "acceptance": {
           "objective": "`scripts/check-constraints` accepts `.ts` files with signed imports strictly under `extensions/bp3/` (rejecting `.ts` outside `extensions/bp3/` and unsigned imports inside it), and `make check-full` runs `node --test` over `extensions/bp3/test/fsm.test.ts`.",
           "prove_by": [
-            "bash scripts/check-constraints",
-            "bash test/pi-ext.sh",
+            "bash scripts/check-constraints", "bash test/pi-ext.sh",
             "make check-full"
           ],
           "done_when": "`scripts/check-constraints` passes with the new signoff (and negative tests confirm rejection of `.ts` outside `extensions/bp3/` and unsigned imports), `test/pi-ext.sh` runs strictly against `extensions/bp3/test/fsm.test.ts` in `test/suites.tsv`, and a deliberately failing `.test.ts` makes `make check-full` exit non-zero."
@@ -267,17 +262,14 @@
         "tldr": "Build pure `fsm.ts` (cwd-to-desk, `{ quest?, map?, redInk? }`, header, desk/status guards), pure `statusline.ts`, fail-open `hooks.ts`, and tests.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-ts-signoff-and-pkg"
-        ],
+        "depends_on": [ "node-ts-signoff-and-pkg" ],
         "intent": "Implement 100% pure `extensions/bp3/fsm.ts` (`resolveDeskForCwd`, `parseFsmVerdicts`, `formatFsmHeader`, `checkToolCallGuard`), pure `extensions/bp3/statusline.ts` (`renderStatusline`, `formatBp3Report`), and `extensions/bp3/hooks.ts` (fail-open `bp3 q hooks` stdin JSON emitter with 2s timeout), plus comprehensive unit tests in `extensions/bp3/test/fsm.test.ts`.",
         "output": "extensions/bp3/fsm.ts, extensions/bp3/statusline.ts, extensions/bp3/hooks.ts, extensions/bp3/test/fsm.test.ts",
         "acceptance": {
           "objective": "Pure cwd-to-desk resolution, orthogonal FSM projections, cache-safe header formatting, desk/symlink/traversal/status-mutation `tool_call` guards, footer statusline + `/bp3` formatting, and fail-open hook emission are verified by `node --test`.",
           "prove_by": [
             "node --test extensions/bp3/test/fsm.test.ts",
-            "bash test/pi-ext.sh",
-            "make check-full"
+            "bash test/pi-ext.sh", "make check-full"
           ],
           "done_when": "All unit tests pass covering quest desk, draft desk, multiple active quests, unmatched cwd, orthogonal quest+map+redInk combinations, idle derivation, relative/traversal/symlink desk escapes, blueprint status edit/deletion/replacement blocks, and fail-open hook error handling."
         }
@@ -289,17 +281,14 @@
         "tldr": "Build `ask_question` TUI picker tool (`ask.ts`) with headless guard and wire the thin Pi extension shell (`index.ts`).",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-fsm-understander-and-statusline"
-        ],
+        "depends_on": [ "node-fsm-understander-and-statusline" ],
         "intent": "Implement `extensions/bp3/ask.ts` (`ask_question` tool using `ctx.ui.select`/`input`/`confirm` in TUI mode and returning `{ answered: false, reason: 'headless' }` when `!ctx.hasUI`) and wire the thin I/O shell `extensions/bp3/index.ts` (CLI refresh via `bp3 harness desk list` + `q r <quest>` + `map r` + `red-ink status`, path/symlink canonicalization + `prevContent`/`nextContent` guard preparation, `session_start`, `before_agent_start`, `tool_call`, `tool_execution_end`, `/bp3`, `ask_question`), extending `extensions/bp3/test/fsm.test.ts` with `ask_question` TUI/canceled/headless tests and a Pi extension load smoke check.",
         "output": "extensions/bp3/ask.ts, extensions/bp3/index.ts, extensions/bp3/test/fsm.test.ts",
         "acceptance": {
           "objective": "`extensions/bp3/index.ts` loads cleanly in Pi (`pi -e ./extensions/bp3/index.ts`), registers `ask_question` and `/bp3`, enforces canonicalized FSM guards, updates footer statusline in TUI mode, and stays safe in headless `-p` mode.",
           "prove_by": [
             "node --test extensions/bp3/test/fsm.test.ts",
-            "bash test/pi-ext.sh",
-            "make check-full"
+            "bash test/pi-ext.sh", "make check-full"
           ],
           "done_when": "Unit tests for `ask_question` (answered, freeform, canceled, headless) and `index.ts` shell wiring pass under `make check-full`, and `pi -p --no-session -e ./extensions/bp3/index.ts` loads the extension with zero errors."
         }

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-11-pi-ext-goal-loop",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-11",
   "title": "Pi /goal Extension: Deterministic agent_before_settle Continuation Loop (/goal /induct-yolo)",
   "tldr": "Build standalone extensions/bp3/goal.ts implementing /goal (/goal /induct-yolo <quest|map>, /goal --check, /goal stop) over Pi's agent_before_settle hook with real bp3/shell verification.",
@@ -77,8 +77,7 @@
         "extensions/bp3/test/goal.test.ts (auto-discovered by test/pi-ext.sh)"
       ],
       "names": [
-        "Pi command: /goal",
-        "Footer status key: goal",
+        "Pi command: /goal", "Footer status key: goal",
         "Modules: extensions/bp3/goal.ts, extensions/bp3/test/goal.test.ts"
       ],
       "concepts": [
@@ -89,12 +88,9 @@
           "title": "/goal Deterministic Continuation Loop",
           "format": "ascii",
           "lines": [
-            "/goal /induct-yolo <slug> [--max 10]",
-            "   |",
+            "/goal /induct-yolo <slug> [--max 10]", "   |",
             "   +-> sendUserMessage('/induct-yolo <slug>', { expandPromptTemplates: true })",
-            "   |",
-            "   v",
-            "[agent loop runs] ---> agent_before_settle",
+            "   |", "   v", "[agent loop runs] ---> agent_before_settle",
             "                          |",
             "                          +-> bp3 q r <slug> / bp3 map wave <slug> / shell --check",
             "                          |     ├── quest_fin | blocked | exit 0 | aborted | cap -> STOP & clear footer",
@@ -151,8 +147,7 @@
           "objective": "Pure /goal parsing and deterministic settlement decisions pass all unit tests.",
           "prove_by": [
             "node --test extensions/bp3/test/goal.test.ts",
-            "bash test/pi-ext.sh",
-            "make check-full"
+            "bash test/pi-ext.sh", "make check-full"
           ],
           "done_when": "Unit tests in extensions/bp3/test/goal.test.ts pass covering /induct-yolo quest/map parsing, --check parsing, --max caps, quest_fin/blocked/human-actor/ready/needs_fix verdicts, map wave completion, and shell check pass/fail."
         }
@@ -164,17 +159,14 @@
         "tldr": "Wire /goal command, agent_before_settle continuation loop, footer status, and live Pi load test in extensions/bp3/goal.ts.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-goal-parser-and-evaluator"
-        ],
+        "depends_on": [ "node-goal-parser-and-evaluator" ],
         "intent": "Complete extensions/bp3/goal.ts Pi extension wiring: registerCommand('goal', ...) dispatching wrapped prompts via sendUserMessage({ expandPromptTemplates: true }), agent_before_settle running deterministic bp3/shell checks and requesting continuation, footer status updates guarded by ctx.hasUI, and /goal stop + session_shutdown cleanup, with handler unit tests in extensions/bp3/test/goal.test.ts and live pi -p -e ./extensions/bp3/goal.ts smoke verification.",
         "output": "extensions/bp3/goal.ts, extensions/bp3/test/goal.test.ts",
         "acceptance": {
           "objective": "extensions/bp3/goal.ts loads cleanly in Pi, registers /goal and agent_before_settle, drives deterministic continuation loops, and stops cleanly on completion/stop/cap.",
           "prove_by": [
             "node --test extensions/bp3/test/goal.test.ts",
-            "bash test/pi-ext.sh",
-            "make check-full"
+            "bash test/pi-ext.sh", "make check-full"
           ],
           "done_when": "All handler unit tests pass under make check-full and pi -p --no-extensions --no-session -e ./extensions/bp3/goal.ts loads with zero errors."
         }

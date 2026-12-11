@@ -5,13 +5,9 @@
   "tldr": "Port Backpack 3 (bp3) natively to Pi with one thin first-party TypeScript Pi package (subagents, statusline, FSM understander, ask_question), OCaml Pi author-session metrics and hooks parity, and unified `bp3 skills install --harness=pi` delivery.",
   "context": "Backpack 3 already delivers skills to Pi (`src/skills/skills.ml`), parses Pi grader transcripts (`src/quest/pi_tx.ml`), and reads Pi sessions in Warden (`src/warden/warden_io.ml`). Five gaps remain for full native Pi operation: (1) Pi core ships no subagent tool, blocking Entry/Exit planning passes, background graders, and map waves; (2) Pi ships no LLM-callable `ask_question` tool for `/red-ink` slice interviews and `warden human-log`; (3) `src/quest/metrics_io.ml` lacks `Pi_s` author-session attribution and `Pi_tx.parse_interactions` ignores `ask_question` toolResults; (4) Pi uses TypeScript extensions rather than JSON hooks, so Pi has no live quest/map/red-ink statusline, hook bridge, or deterministic FSM guardrails; and (5) `bp3 skills install --harness=pi` and `skills/*` do not yet deliver or target the Pi extension. OCaml `bp3` remains the sole state engine and SQLite writer; the Pi extension is strictly a thin I/O and TUI adapter.",
   "refs": [
-    "docs/dossiers/bp3-pi-basics.md",
-    "docs/maps/sqlite-engine/map.json",
-    "src/quest/pi_tx.ml",
-    "src/quest/metrics_io.ml",
-    "src/quest/hooks.ml",
-    "src/skills/skills.ml",
-    "src/skills/skills_io.ml"
+    "docs/dossiers/bp3-pi-basics.md", "docs/maps/sqlite-engine/map.json",
+    "src/quest/pi_tx.ml", "src/quest/metrics_io.ml", "src/quest/hooks.ml",
+    "src/skills/skills.ml", "src/skills/skills_io.ml"
   ],
   "shared_context": {
     "prose": "Single-truth boundary: OCaml `bp3` (`src/quest/`, `src/map/`, `src/red_ink/`, `src/warden/`, `bp3.sqlite`) remains the sole authoritative FSM engine, SQLite writer, and metrics calculator. The first-party Pi package under `extensions/bp3/` is a thin TypeScript I/O and TUI adapter that reads `bp3` JSON verdicts (`bp3 q r`, `bp3 map r`, `bp3 red-ink status`) and invokes `bp3` CLI commands; it never writes SQLite directly and never duplicates transition rules. Subagents spawn isolated `pi -p --mode json --no-extensions` child processes with explicit `--session-id` (enabling clean `Pi_tx` transcript joins), cooperative minimal tool sets (`--tools read,bash` for cold graders and planning passes; real write isolation is enforced by the detached grade desk verified clean by `bp3 q n <node> e grade --release-desk`), and configurable `flash`/`pro` tier resolution. Headless `-p` children (`ctx.hasUI === false`) automatically disable TUI widgets and refuse interactive `ask_question` calls cleanly. Stack governance: Quest 2.1 lands the owner-signed TypeScript language entry in `context.json#chapters.rules` (superseding `signoffs[7]`), `extensions/bp3/package.json`, and `node --test` gate wiring into `make check-full`; Quest 2.2 depends on 2.1 so every TypeScript branch passes `scripts/check-constraints` and `make check-full` cleanly.",
@@ -69,16 +65,11 @@
         "mode": "full",
         "summary": "Audited existing Pi support in `src/quest/pi_tx.ml`, `src/quest/metrics_io.ml`, `src/quest/hooks.ml`, `src/warden/warden_io.ml`, and `src/skills/skills{,_io}.ml`, alongside Pi 1.9.0 docs (`extensions.md`, `packages.md`, `examples/extensions/subagent`). Ran cold Entry Passes (`external-sota`, `simplifier`) and Exit Passes (`red-chair`, `simplifier`): sequenced Quest 2.2 after 2.1 so TypeScript stack signoff and `node --test` gate wiring exist in ancestry; replaced exclusive `FsmSnapshot.mode` with orthogonal `{ quest?, map?, redInk? }`; specified explicit `run|start|wait|cancel` subagent lifecycle; added `Pi_tx.parse_interactions` `ask_question` pairing to Quest 1.1; and clarified detached grade desks as the real write-isolation boundary.",
         "files_read": [
-          "docs/dossiers/bp3-pi-basics.md",
-          "src/quest/pi_tx.ml",
-          "src/quest/metrics_io.ml",
-          "src/quest/hooks.ml",
-          "src/warden/warden_io.ml",
-          "src/skills/skills.ml",
-          "src/skills/skills_io.ml",
-          "skills/induct-quest/SKILL.md",
-          "skills/map/SKILL.md",
-          "context.json"
+          "docs/dossiers/bp3-pi-basics.md", "src/quest/pi_tx.ml",
+          "src/quest/metrics_io.ml", "src/quest/hooks.ml",
+          "src/warden/warden_io.ml", "src/skills/skills.ml",
+          "src/skills/skills_io.ml", "skills/induct-quest/SKILL.md",
+          "skills/map/SKILL.md", "context.json"
         ],
         "sota_refs": [
           {
@@ -117,10 +108,7 @@
         "`bp3 skills install --harness=pi` installs/updates `extensions/bp3/` alongside `~/.pi/agent/skills/`"
       ],
       "error_codes": [
-        "E_DIRTY_TREE",
-        "E_ILLEGAL_EDGE",
-        "E_PROTECTED_FILE",
-        "E_USAGE",
+        "E_DIRTY_TREE", "E_ILLEGAL_EDGE", "E_PROTECTED_FILE", "E_USAGE",
         "E_NOT_FOUND"
       ]
     },
@@ -246,14 +234,10 @@
       ]
     }
   },
-  "status": "proposed",
+  "status": "landed",
   "lifecycle": "alpha",
   "overlap_files": [
-    "AGENTS.md",
-    "CLAUDE.md",
-    "context.json",
-    "Makefile",
-    "test/suites.tsv"
+    "AGENTS.md", "CLAUDE.md", "context.json", "Makefile", "test/suites.tsv"
   ],
   "tracks": [
     {
@@ -280,13 +264,9 @@
       "summary": "Add `Pi_s` author-session attribution (`Pi_tx.casts_handoff`, `Pi_tx.assign`) to `metrics_io.ml`, pair `ask_question` toolCalls/toolResults by `toolCallId` in `Pi_tx.parse_interactions` (with answered/canceled/headless/interleaved fixtures), decode Pi hook payloads in `hooks.ml`, and register new shell suites in `test/suites.tsv`.",
       "depends_on": [],
       "owns": [
-        "src/quest/pi_tx.ml",
-        "src/quest/metrics_io.ml",
-        "src/quest/hooks.ml",
-        "src/warden/warden_io.ml",
-        "test/unit/test_pi_tx.ml",
-        "test/pi-metrics.sh",
-        "test/hooks-pi.sh"
+        "src/quest/pi_tx.ml", "src/quest/metrics_io.ml",
+        "src/quest/hooks.ml", "src/warden/warden_io.ml",
+        "test/unit/test_pi_tx.ml", "test/pi-metrics.sh", "test/hooks-pi.sh"
       ],
       "manual": false
     },
@@ -297,14 +277,10 @@
       "summary": "Land owner-signed TypeScript stack entry in `context.json`, create `extensions/bp3/package.json` and wire `node --test` into `make check-full`, and build `extensions/bp3/index.ts`: read-only FSM Understander (`{ quest?, map?, redInk? }`, `before_agent_start` header, `tool_call` desk/blueprint rails, `tool_execution_end` refresh, `/bp3` command), native TUI statusline/widget, `ask_question` TUI picker tool, and fail-open `bp3 q hooks` bridge.",
       "depends_on": [],
       "owns": [
-        "scripts/check-constraints",
-        "test/pi-ext.sh",
-        "extensions/bp3/package.json",
-        "extensions/bp3/index.ts",
-        "extensions/bp3/fsm.ts",
-        "extensions/bp3/statusline.ts",
-        "extensions/bp3/ask.ts",
-        "extensions/bp3/hooks.ts",
+        "scripts/check-constraints", "test/pi-ext.sh",
+        "extensions/bp3/package.json", "extensions/bp3/index.ts",
+        "extensions/bp3/fsm.ts", "extensions/bp3/statusline.ts",
+        "extensions/bp3/ask.ts", "extensions/bp3/hooks.ts",
         "extensions/bp3/test/fsm.test.ts"
       ],
       "manual": false
@@ -314,12 +290,9 @@
       "label": "2.2",
       "track": "pi-extension",
       "summary": "Build `extensions/bp3/subagent.ts` + `tiers.ts` implementing `bp3_subagent` (`action: 'run'|'start'|'wait'|'cancel'` over `pi -p --mode json --no-extensions`, `flash`/`pro` tier + `--thinking` level routing, `brief_digest` pre-spawn verification preventing `brief_edited`, cooperative `--tools read,bash` minimal tool set, explicit `--session-id` passthrough, and `session_shutdown` child cleanup) with `node --test` suites.",
-      "depends_on": [
-        "2026-12-11-pi-ext-fsm-statusline-ask"
-      ],
+      "depends_on": [ "2026-12-11-pi-ext-fsm-statusline-ask" ],
       "owns": [
-        "extensions/bp3/subagent.ts",
-        "extensions/bp3/tiers.ts",
+        "extensions/bp3/subagent.ts", "extensions/bp3/tiers.ts",
         "extensions/bp3/test/subagent.test.ts"
       ],
       "manual": false
@@ -329,12 +302,9 @@
       "label": "2.3",
       "track": "pi-extension",
       "summary": "Build standalone `extensions/bp3/goal.ts` implementing a `/goal`-style wrapper command (`/goal /induct-yolo <quest|map>`, `/goal /induct <quest|map>`, `/goal \"<objective>\" --check \"<cmd>\"`, `/goal stop`) driven by Pi's `agent_before_settle` hook: dispatches the wrapped prompt/skill and auto-continues until `bp3 q r` (`quest_fin` / parked human-actor) or `bp3 map wave` or `--check` exit 0 settles, with `--max N` cap, footer progress, and strict abort-respect.",
-      "depends_on": [
-        "2026-12-11-pi-ext-fsm-statusline-ask"
-      ],
+      "depends_on": [ "2026-12-11-pi-ext-fsm-statusline-ask" ],
       "owns": [
-        "extensions/bp3/goal.ts",
-        "extensions/bp3/test/goal.test.ts"
+        "extensions/bp3/goal.ts", "extensions/bp3/test/goal.test.ts"
       ],
       "manual": false
     },
@@ -345,16 +315,11 @@
       "summary": "Wire `./index.ts`, `./subagent.ts`, and `./goal.ts` in `extensions/bp3/package.json`, extend `bp3 skills install --harness=pi` to install/link `extensions/bp3/` alongside skills, update `skills/*` to target `bp3_subagent` and `ask_question` natively, and validate with a Pi E2E dogfood suite.",
       "depends_on": [
         "2026-12-11-pi-author-metrics-and-hooks",
-        "2026-12-11-pi-ext-subagents",
-        "2026-12-11-pi-ext-goal-loop"
+        "2026-12-11-pi-ext-subagents", "2026-12-11-pi-ext-goal-loop"
       ],
       "owns": [
-        "extensions/bp3/package.json",
-        "src/skills/**",
-        "skills/**",
-        "scripts/check-skills",
-        "test/skills.sh",
-        "test/pi-e2e.sh"
+        "extensions/bp3/package.json", "src/skills/**", "skills/**",
+        "scripts/check-skills", "test/skills.sh", "test/pi-e2e.sh"
       ],
       "manual": false
     },
@@ -363,13 +328,9 @@
       "label": "3.2",
       "track": "delivery",
       "summary": "Pi-only runtime superpowers: auto ctx.compact() at node_fin (Ticket #39), Live Mini-Warden retry_loop/check-full circuit breakers, revivable cycle-2 graders (--session), and /tree explore rewind.",
-      "depends_on": [
-        "2026-12-11-pi-install-and-skills"
-      ],
+      "depends_on": [ "2026-12-11-pi-install-and-skills" ],
       "owns": [],
-      "icebox": [
-        "docs/icebox/2026-12-11-pi-superpowers.json"
-      ],
+      "icebox": [ "docs/icebox/2026-12-11-pi-superpowers.json" ],
       "trigger": "First real multi-node quest dogfooded natively on Pi via pi-native completes Warden audit."
     }
   ]

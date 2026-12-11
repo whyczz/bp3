@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-11-pi-install-and-skills",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-11",
   "title": "Pi Delivery, Skills & E2E Dogfood: Unified Package Manifest, Skills Installer & Native Pi Skills",
   "tldr": "Wire all 3 entrypoints in extensions/bp3/package.json, deliver extensions/bp3/ via bp3 skills install --harness=pi, update skills/* to speak bp3_subagent and ask_question, and prove end-to-end loading in test/pi-e2e.sh.",
@@ -68,14 +68,10 @@
         "test/pi-e2e.sh: isolated BP3_GLOBAL_HOME install + file check + live pi -p -e load verification"
       ],
       "layout": [
-        "extensions/bp3/package.json",
-        "extensions/bp3/test/fsm.test.ts",
-        "src/skills/skills.ml",
-        "src/skills/skills_io.ml",
-        "skills/{induct-quest,quest,map,red-ink}/SKILL.md",
-        "test/skills.sh",
-        "test/pi-e2e.sh",
-        "test/suites.tsv"
+        "extensions/bp3/package.json", "extensions/bp3/test/fsm.test.ts",
+        "src/skills/skills.ml", "src/skills/skills_io.ml",
+        "skills/{induct-quest,quest,map,red-ink}/SKILL.md", "test/skills.sh",
+        "test/pi-e2e.sh", "test/suites.tsv"
       ],
       "names": [
         "Target directory: ~/.pi/agent/extensions/bp3/",
@@ -92,8 +88,7 @@
             "bp3 skills install --harness=pi",
             "   ├── ~/.pi/agent/skills/<core>/SKILL.md   (updated with bp3_subagent + ask_question)",
             "   └── ~/.pi/agent/extensions/bp3/          (package.json -> index.ts, subagent.ts, goal.ts)",
-            "          |",
-            "          v",
+            "          |", "          v",
             "       pi auto-discovers on startup / /reload (verified by test/pi-e2e.sh)"
           ]
         }
@@ -146,9 +141,7 @@
         "acceptance": {
           "objective": "bp3 skills install --harness=pi installs all 9 runtime files of extensions/bp3/ into $BP3_GLOBAL_HOME/.pi/agent/extensions/bp3/ and skips when --harness=claude.",
           "prove_by": [
-            "bash test/skills.sh",
-            "bash test/pi-ext.sh",
-            "make check-full"
+            "bash test/skills.sh", "bash test/pi-ext.sh", "make check-full"
           ],
           "done_when": "test/skills.sh passes asserting all 9 files exist under $BP3_GLOBAL_HOME/.pi/agent/extensions/bp3/ on --harness=pi, are absent on --harness=claude, and package.json lists all 3 entrypoints."
         }
@@ -160,9 +153,7 @@
         "tldr": "Update core skills for native Pi bp3_subagent/ask_question and add test/pi-e2e.sh proving installed package integrity.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-pi-ext-install"
-        ],
+        "depends_on": [ "node-pi-ext-install" ],
         "intent": "Update skills/{induct-quest,quest,map,red-ink}/SKILL.md to document native Pi bp3_subagent (action: run|start|wait, brief_digest, tier/thinking) and ask_question alongside Claude/AGY tools, and add test/pi-e2e.sh (registered in test/suites.tsv) verifying isolated bp3 skills install --harness=pi --global delivers a self-contained Pi package whose 3 entrypoints load cleanly under Node/Pi.",
         "output": "skills/induct-quest/SKILL.md, skills/quest/SKILL.md, skills/map/SKILL.md, skills/red-ink/SKILL.md, test/pi-e2e.sh, test/suites.tsv",
         "acceptance": {

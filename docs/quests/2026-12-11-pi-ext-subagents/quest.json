@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-11-pi-ext-subagents",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-11",
   "title": "Pi Subagents Extension: bp3_subagent (run/start/wait/cancel, tier & thinking routing, brief_digest check)",
   "tldr": "Build standalone extensions/bp3/subagent.ts + tiers.ts implementing bp3_subagent over isolated pi -p --mode json --no-extensions child processes with flash/pro + --thinking routing and brief_digest verification.",
@@ -89,11 +89,9 @@
           "title": "bp3_subagent Pure Core + Registry Flow",
           "format": "ascii",
           "lines": [
-            "bp3_subagent({ action, tasks, job_id, concurrency })",
-            "   |",
+            "bp3_subagent({ action, tasks, job_id, concurrency })", "   |",
             "   +-> tiers.ts [pure]: verifyBriefDigest + resolveTierModel + buildPiSpawnArgs",
-            "   |",
-            "   +-> subagent.ts [SubagentRegistry]:",
+            "   |", "   +-> subagent.ts [SubagentRegistry]:",
             "         run    -> bounded pool -> spawn `pi -p --mode json --no-extensions` -> parsePiJsonLines",
             "         start  -> register job_id, launch pool detached, return { job_id, session_ids }",
             "         wait   -> await job_id promise -> return results[]",
@@ -150,8 +148,7 @@
           "objective": "Pure tier/thinking resolution, MD5 brief_digest verification, spawn arg construction, and Pi JSON event stream parsing pass all unit tests.",
           "prove_by": [
             "node --test extensions/bp3/test/subagent.test.ts",
-            "bash test/pi-ext.sh",
-            "make check-full"
+            "bash test/pi-ext.sh", "make check-full"
           ],
           "done_when": "Unit tests in extensions/bp3/test/subagent.test.ts pass under test/pi-ext.sh and make check-full covering flash/pro tiers, thinking levels, MD5 digest match/mismatch, --no-extensions + --tools read,bash args, and Pi JSON stream extraction."
         }
@@ -163,17 +160,14 @@
         "tldr": "Build standalone extensions/bp3/subagent.ts (SubagentRegistry run/start/wait/cancel, session_shutdown cleanup, bp3_subagent tool) and tests.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-subagent-tiers-and-digest"
-        ],
+        "depends_on": [ "node-subagent-tiers-and-digest" ],
         "intent": "Implement extensions/bp3/subagent.ts with bounded-concurrency SubagentRegistry (run, start, wait, cancel, shutdownAll), pre-spawn brief_digest verification, plain JSON Schema bp3_subagent tool registration, and session_shutdown cleanup, with unit tests (injected fake spawner) in extensions/bp3/test/subagent.test.ts and live pi -p -e ./extensions/bp3/subagent.ts load verification.",
         "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts",
         "acceptance": {
           "objective": "bp3_subagent executes sync batches and background start/wait/cancel jobs with bounded concurrency, rejects digest mismatches pre-spawn, cleans up on shutdown, and loads cleanly in Pi.",
           "prove_by": [
             "node --test extensions/bp3/test/subagent.test.ts",
-            "bash test/pi-ext.sh",
-            "make check-full"
+            "bash test/pi-ext.sh", "make check-full"
           ],
           "done_when": "All unit tests pass (sync concurrency cap, background start/wait/cancel, shutdown kill, digest mismatch rejection, tool registration) under make check-full and pi -p --no-extensions --no-session -e ./extensions/bp3/subagent.ts loads with zero errors."
         }
