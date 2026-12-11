@@ -17,21 +17,21 @@
         "# 2. Catalog all registered llm-tool plugins across ~/m/* live from bp3.sqlite repos + backpack.json",
         "$ bp3 tool list --format table -> lists dewey, margin with bin, lifecycle, binary availability, and context.json#summary",
         "# 3. Teach/inject live tool contracts into any LLM caller (or auto-resolve from host backpack.json#uses_tools)",
-        "$ bp3 tool teach dewey margin --format md -> compiles compact ~40-line/tool LLM card from live `<bin> schema` (or context.json fallback) + Dewey 4-class HTTP exit map + Repo Book invariants",
+        "$ bp3 tool teach dewey margin --format md -> compiles bounded (<=4KB, <=24 verbs) LLM card from live `<bin> schema` (or context.json fallback) + Dewey 4-class HTTP exit map + Repo Book invariants",
         "# 4. Install thin non-clobbering global SKILL.md into harnesses and verify live HTTP envelope conformance",
         "$ bp3 tool install dewey --harness=all -> writes generated SKILL.md (with YAML frontmatter + marker disjoint from bp3 skills pruning) without clobbering user files",
-        "$ bp3 tool check dewey margin --format table -> probes `<bin> health` & `<bin> schema` for valid 2xx HTTP JSON envelope + matching exit code + valid context.json (exit 0 all pass, exit 1 any fail)"
+        "$ bp3 tool check dewey margin --format table -> runs 4 fixed checks (binary, health, schema, context) verifying 2xx HTTP JSON envelope + exit parity + canonical schema/health keys (exit 0 all pass, exit 1 any fail)"
       ],
       "success_picture": [
-        "backpack.json accepts optional domain ('llm-tool'), optional tool ({bin?, skill?} permitted only when domain='llm-tool', with strict path/whitespace validation), and optional uses_tools (unique valid slugs); Backpack.render omits unset optional fields so default manifests stay <= 15 lines.",
+        "backpack.json accepts optional domain ('llm-tool'), optional tool ({bin?, skill?} permitted only when domain='llm-tool', with strict path/whitespace validation), and optional uses_tools (unique valid Store.valid_slug slugs); Backpack.render omits unset optional fields so default manifests stay <= 15 lines.",
         "bp3 init-repo --lifecycle <alpha|beta|prod> --domain llm-tool creates backpack.json with domain='llm-tool' and seeds a valid default context.json (HTTP envelope terms, 5 invariants, starter rules/signoff with .txt data.ext, grading, craft; claims=None; zero lifecycle key) only when context.json is absent, refusing E_EXISTS when an existing backpack.json declares a conflicting domain.",
         "bp3 pass render and bp3 q check enforce and render compact llm-tool posture: bp3 q check widens chapter.missing_contract (Major) and adds domain.llm_tool.missing_error_codes (Major) on forward-only non-micro llm-tool quests even in alpha; pass.ml injects compact 2-4 line HTTP-envelope posture and uses_tools slugs; Brief.render continues rendering context.json#chapters.{grading,craft} untouched with zero Brief.is_verbatim churn.",
-        "Dedicated pure-core library src/tool/ (bp3_tool) implements top-level bp3 tool list|teach|install|check (working outside git repos for list and explicit <tool> args; signed into context.json#chapters.rules.surfaces.bp3_cli + signoffs[], reserved in Names.all_doors, ignored in Warden.non_quest_tokens, wired in zsh/bash completions + synced AGENTS.md/CLAUDE.md) with zero SQLite schema_v5 migration.",
+        "Dedicated pure-core library src/tool/ (bp3_tool) implements top-level bp3 tool list|teach|install|check (working outside git repos for list and explicit <tool> args; pinning canonical `<bin> health` and `<bin> schema` data keys, 4 fixed check names, <=4KB teach-card cap, and explicit 0/1/2 CLI exit classes; signed into context.json#chapters.rules.surfaces.bp3_cli + signoffs[], reserved in Names.all_doors, ignored in Warden.non_quest_tokens, wired in zsh/bash completions + synced AGENTS.md/CLAUDE.md) with zero SQLite schema_v5 migration.",
         "All unit/property tests (test_backpack, test_context_spec, test_pass, test_chapter, test_names, test_tool) and integration suites (test/install.sh, test/config.sh, test/pass.sh, test/completion.sh, test/tool.sh, test/skills.sh) pass make check-full green."
       ],
       "preflight_research": {
         "mode": "full",
-        "summary": "Audited sibling repos ~/m/dewey (OCaml HTTP Response envelope + dw schema/health), ~/m/margin (Lua nvim -l CLI with stderr errors & missing schema/health), ~/m/book-eater (Proc.run_json hooking both), and ~/m/predictor (house Response envelope), then ran the 3-agent Entry Pass (codebase-spirit, external-sota, simplifier) and 2-agent Cold Exit Pass (red-chair, simplifier). Applied all 7 simplifier cuts (dropping tool.aliases, Brief.inputs churn, --local install, E_TOOL_CHECK_FAILED/passed duplication, brittle missing_introspection, claims/bp3_db bloat, and redundant --format prompt) and all 8 red-chair fixes (wiring red_ink_io.ml, CLAUDE.md + dev skill renders, disjoint SKILL.md marker + YAML frontmatter, stderr-safe bounded subprocess probe, forward-only non-micro chapter guard, init-repo domain conflict check, and outside-git dispatch).",
+        "summary": "Audited sibling repos ~/m/dewey (OCaml HTTP Response envelope + dw health/schema at src/dewey/main.ml:332-380), ~/m/margin (Lua nvim -l CLI with stderr errors & missing schema/health), ~/m/book-eater (Proc.run_json hooking both), and ~/m/predictor (house Response envelope), then ran the 3-agent Entry Pass (codebase-spirit, external-sota, simplifier), 2-agent Cold Exit Pass (red-chair, simplifier), and headless /auto-red-ink walk under expert-cli. Pinned exact canonical `<bin> health` (`status`, `version`, `binary`) and `<bin> schema` (`version`, `verbs`, `error_codes`, `exit_codes`, optional `verb_docs`/`env_precedence`/`config_lookup`) payloads aligned 1:1 with dewey/margin, bounded teach cards (<=4KB, <=24 verbs), pinned bp3 tool exit classes (0/1/2) and 4 check names (binary/health/schema/context), and trimmed node fanout so every node stays <=9 files.",
         "files_read": [
           "backpack.json",
           "context.json",
@@ -85,80 +85,81 @@
           "Cut Brief.inputs / metrics_io.ml modifications (Exit Pass simplifier #2): Brief.render already injects context.json#chapters.{grading,craft} at the bound commit, keeping Brief.is_verbatim untouched.",
           "Cut --local from bp3 tool install (Exit Pass simplifier #3 & red-chair #3): host repos never store local skills per context.json#chapters.rules.surfaces.skills; global install uses a marker (`<!-- GENERATED by bp3 tool install`) disjoint from Skills.notice_prefix (`<!-- GENERATED from skills/`) so `bp3 skills install` never prunes tool skills.",
           "Cut brittle `domain.llm_tool.missing_introspection` prose linter in chapter.ml (live `<bin> health`/`<bin> schema` verification belongs to `bp3 tool check`) and reused `chapter.missing_contract`.",
-          "Rejected adding a SQLite schema_v5 tools cache table: bp3 tool reads Repo_store.list () + committed backpack.json/context.json live from disk."
+          "Aligned canonical `<bin> schema` key spelling to `exit_codes` (matching live dewey/src/dewey/main.ml:371 instead of coining `exit_map`) and accepted both `verbs: string[]` and `verb_docs: [{name, summary, usage, example}]`."
         ]
       }
     },
     "scope": {
       "in": [
-        "Extend src/quest/backpack.ml with closed domain = Llm_tool, optional tool_meta ({bin?, skill?}, only valid when domain=Llm_tool), and optional uses_tools (unique valid slugs), preserving Backpack.render <= 15 lines on defaults.",
+        "Extend src/quest/backpack.ml with closed domain = Llm_tool, optional tool_meta ({bin?, skill?}, only valid when domain=Llm_tool), and optional uses_tools (unique valid Store.valid_slug slugs), preserving Backpack.render <= 15 lines on defaults.",
         "Add pure Context_spec.default_llm_tool ~repo ~today () builder (claims=None, .txt included in data.ext) in src/quest/context_spec.ml and wire bp3 init-repo --domain llm-tool in src/quest/main.ml to seed a valid default context.json when absent and refuse E_EXISTS on conflicting existing domain.",
         "Update bp3's own context.json#chapters.rules (add 'bp3 tool' to surfaces.bp3_cli + dated owner signoff entry) and chapters.terms (add domain, llm-tool, and bp3_tool namespace), plus reserve 'tool' in src/quest/names.ml and src/warden/warden.ml.",
         "Wire domain and uses_tools into src/quest/pass.ml (+ pass_io.ml) and src/quest/chapter.ml (+ main.ml and src/red_ink/red_ink_io.ml) for alpha-level contract checks on forward-only non-micro llm-tool quests.",
-        "Create dedicated pure-core + thin-I/O dune library src/tool/ (bp3_tool: tool.ml, tool_io.ml, tool_cli.ml — zero bp3_db dep) implementing top-level bp3 tool list|teach|install|check (working outside git repos for list and explicit args), with completions (_bp3, bp3.bash), usage_text, and byte-identical AGENTS.md + CLAUDE.md.",
+        "Create dedicated pure-core + thin-I/O dune library src/tool/ (bp3_tool: tool.ml, tool_io.ml, tool_cli.ml — zero bp3_db dep) implementing top-level bp3 tool list|teach|install|check (working outside git repos for list and explicit args; pinned health/schema JSON contracts, 4 fixed check names, <=4KB teach-card cap, 0/1/2 exit classes), with completions (_bp3, bp3.bash) and usage_text.",
         "Comprehensive unit + QCheck2 property tests (test_backpack, test_context_spec, test_pass, test_chapter, test_names, test_tool) and shell E2E suites (test/install.sh, test/pass.sh, test/completion.sh, test/tool.sh + test/suites.tsv).",
-        "Dedicated skill-change node (skills.1, lane: micro) documenting domain='llm-tool' and bp3 tool in skills/{quest,red-ink,using-bp3}/SKILL.md + re-rendered repo-local dev skills (.{agents,claude,pi}/skills/using-bp3/SKILL.md) + test/skills.sh."
+        "Dedicated docs/skills node (skills.1, lane: micro) documenting domain='llm-tool' and bp3 tool in skills/{quest,red-ink,using-bp3}/SKILL.md + re-rendered repo-local dev skills (.{agents,claude,pi}/skills/using-bp3/SKILL.md) + byte-identical AGENTS.md/CLAUDE.md + test/skills.sh."
       ],
       "out": [
-        "Editing sibling repositories ~/m/dewey or ~/m/margin inside this bp3 quest (each gets its own separate adoption init quest in its own repository).",
+        "Editing sibling repositories ~/m/dewey or ~/m/margin inside this bp3 quest (each has its own separate adoption init quest in its own repository).",
         "Modifying Brief.inputs, Brief.render, Brief.is_verbatim, or src/quest/metrics_io.ml (context.json#chapters.{grading,craft} already governs cold grader briefs).",
         "Supporting tool.aliases, bp3 tool install --local, or redundant --format prompt (collapsed to --format md|json).",
         "Changing bp3's own CLI verdict format or exit codes (0/1/2) to HTTP status envelopes.",
-        "Adding a SQLite schema_v5 migration, runtime plugin daemon, MCP server, or speculative domain variants beyond 'llm-tool'."
+        "Adding a SQLite schema_v5 migration, runtime plugin daemon, MCP server, Pi before_agent_start auto-injection hook, or speculative domain variants beyond 'llm-tool'."
       ]
     },
     "contract": {
       "inputs": [
-        "backpack.json optional fields: \"domain\": \"llm-tool\", \"tool\": { \"bin\"?: \"<safe-cmd>\", \"skill\"?: \"<safe-rel-path>\" } (refused unless domain == \"llm-tool\"; bin rejects empty, whitespace, leading '/', or '..'), \"uses_tools\": [\"<slug>\", ...]",
-        "bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain llm-tool]  # refuses E_EXISTS if existing backpack.json has domain <> llm-tool",
-        "bp3 tool list [--format json|table]  # works outside git repos",
-        "bp3 tool teach [<tool>...] [--format md|json] [--offline]  # explicit <tool>... works outside git; omitted resolves current repo backpack.json#uses_tools",
-        "bp3 tool install [<tool>...] [--harness=pi|claude|codex|muse|agy|all]  # installs globally via Skills.global_harness_target (deduped); omitted resolves uses_tools",
+        "backpack.json optional fields: \"domain\": \"llm-tool\", \"tool\": { \"bin\"?: \"<safe-cmd>\", \"skill\"?: \"<safe-rel-path>\" } (refused unless domain == \"llm-tool\"; bin rejects empty, whitespace, leading '/', or '..'), \"uses_tools\": [\"<valid-slug>\", ...] (unique)",
+        "bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain llm-tool]  # rejects duplicate flags (E_USAGE); refuses E_EXISTS if existing backpack.json has domain <> llm-tool",
+        "bp3 tool list [--format json|table]  # works outside git repos; rejects unknown/duplicate flags (E_USAGE exit 2)",
+        "bp3 tool teach [<tool>...] [--format md|json] [--offline]  # explicit <tool>... works outside git; omitted resolves current repo backpack.json#uses_tools; default --format md",
+        "bp3 tool install [<tool>...] [--harness=pi|claude|codex|muse|agy|all | --harness <h>]  # installs globally via Skills.global_harness_target (deduped); omitted resolves uses_tools; default --harness=all",
         "bp3 tool check [<tool>...] [--format json|table]  # explicit <tool>... works outside git; omitted resolves uses_tools or current repo if domain='llm-tool'",
-        "House llm-tool wire contract (checked by bp3 tool check & seeded in context.json): stdout JSON Response ({ok:true, status:200|201|202, data} | {ok:false, status:4xx|5xx, error:{code:'E_*', facts, guidance, retryable?, retry_after_ms?}}); stderr logs only; exit map 2xx->0, 400/401/403/404/409/422/other-4xx->2, 408/424/429/502/503/504->3, 500/other-5xx->1; required `<bin> health` and `<bin> schema` verbs."
+        "House llm-tool wire contract (checked by bp3 tool check & seeded in context.json): stdout JSON Response ({ok:true, status:200|201|202, data} | {ok:false, status:4xx|5xx, error:{code:'E_*', facts, guidance, retryable?, retry_after_ms?}}); stderr logs only; exit map 2xx->0, 400/401/403/404/409/422/other-4xx->2, 408/424/429/502/503/504->3, 500/other-5xx->1; required `<bin> health` (`data.{status, version, binary}`) and `<bin> schema` (`data.{version, verbs, error_codes, exit_codes}`, optional `verb_docs`, `env_precedence`, `config_lookup`)."
       ],
       "outputs": [
         "bp3 init-repo --lifecycle <lc> --domain llm-tool writes backpack.json with domain='llm-tool' and writes default context.json (only if absent), returning {ok:true, ..., domain:'llm-tool', context_created:true|false}.",
         "bp3 config exposes domain, tool, and uses_tools inside repo_config.",
         "bp3 q check <quest> on forward-only non-micro domain='llm-tool' quests enforces chapter.missing_contract (Major) and domain.llm_tool.missing_error_codes (Major) even in alpha (satisfied by quest-level ch_contract or node-level node.chapters[].contract).",
-        "bp3 tool list returns {ok:true, tools:[{name, root_path, lifecycle, domain, bin, bin_resolved, summary, skill_path}]} (or aligned table).",
-        "bp3 tool teach returns compact bounded LLM markdown card (default --format md) or {ok:true, tools:[{name, bin, source:'live_schema'|'context_fallback', card}]} combining live `<bin> schema` + context.json invariants + Dewey 4-class HTTP exit map.",
-        "bp3 tool install writes non-clobbering YAML-frontmattered SKILL.md files with `<!-- GENERATED by bp3 tool install ... -->` placed after closing `---` into deduped global harness dirs (using tool repo's authored skill file if present, else compiled teach card) and returns {ok:true, installed:[...], skipped:[...]}.",
-        "bp3 tool check returns {ok:bool, results:[{name, bin, ok, checks:[{name, ok, status?, detail}]}]} (matching bp3 q check's single {ok,...} shape) exiting 0 iff all checks pass, 1 on any conformance failure, 2 on usage/not-found."
+        "bp3 tool list returns {ok:true, tools:[{name, root_path, lifecycle, domain, bin, bin_resolved, summary, skill_path}]} (or aligned table) and exits 0.",
+        "bp3 tool teach returns bounded (<=4096 bytes/tool, <=24 verbs with '+N more' overflow line) LLM markdown card (default --format md) or {ok:true, tools:[{name, bin, source:'live_schema'|'context_fallback', card}]} combining live `<bin> schema` (`verbs` + optional `verb_docs`/`env_precedence`/`exit_codes`) + context.json invariants + Dewey 4-class HTTP exit map, exiting 0.",
+        "bp3 tool install writes non-clobbering YAML-frontmattered SKILL.md files (`---\\nname: <tool>\\ndescription: <yaml-quoted>\\n---\\n<!-- GENERATED by bp3 tool install ... -->`) into deduped global harness dirs (using tool repo's authored skill file if present, else compiled teach card) and returns {ok:true, installed:[...], skipped:[...]} exiting 0.",
+        "bp3 tool check returns {ok:bool, results:[{name, bin, ok, checks:[{name:'binary'|'health'|'schema'|'context', ok, status?, detail}]}]} exiting 0 iff all checks pass, 1 on any conformance failure, 2 on usage/not-found."
       ],
       "error_codes": [
-        "E_INVALID_CONFIG (unknown domain value, tool block set without domain='llm-tool', unsafe tool.bin/tool.skill, or duplicate/invalid uses_tools slug)",
-        "E_EXISTS (bp3 init-repo --domain llm-tool run against an existing backpack.json whose domain <> Some Llm_tool)",
-        "E_USAGE (missing/unknown flags, unknown --domain, no tools specified and current repo has no uses_tools/domain='llm-tool')",
-        "E_NOT_FOUND (named tool not registered in bp3 repo list or repo does not declare domain='llm-tool')",
-        "E_PROTECTED_FILE (unowned SKILL.md target on bp3 tool install without generated marker; context.json#chapters.rules edits without --allow-protected)"
+        "E_INVALID_CONFIG (unknown domain value, tool block set without domain='llm-tool', unsafe tool.bin/tool.skill, or duplicate/invalid uses_tools slug; exit 1)",
+        "E_EXISTS (bp3 init-repo --domain llm-tool run against an existing backpack.json whose domain <> Some Llm_tool; exit 1)",
+        "E_USAGE (missing/unknown/duplicate flags, unknown --domain, no tools specified and current repo has no uses_tools/domain='llm-tool'; exit 2)",
+        "E_NOT_FOUND (named tool not registered in bp3 repo list or repo does not declare domain='llm-tool'; exit 2)",
+        "E_PROTECTED_FILE (unowned SKILL.md target on bp3 tool install without `<!-- GENERATED by bp3 tool install` marker; context.json#chapters.rules edits without --allow-protected; exit 1)"
       ]
     },
     "design": {
-      "summary": "Keep lifecycle (maturity) and domain (artifact contract) strictly orthogonal in Backpack.t. Keep all pure logic — domain/tool manifest decoding, default llm-tool Context_spec construction, Dewey 4-class HTTP envelope validation, compact teach-card & YAML-frontmattered SKILL.md rendering, and check aggregation — pure and unit/QCheck2-tested with zero I/O. Isolate filesystem, Repo_store, and stderr-drained/timeout-bounded zero-shell subprocess probing (`<bin> health`, `<bin> schema`) in src/tool/tool_io.ml and src/tool/tool_cli.ml with zero SQLite schema bump and zero Brief.is_verbatim churn.",
+      "summary": "Keep lifecycle (maturity) and domain (artifact contract) strictly orthogonal in Backpack.t. Keep all pure logic — domain/tool manifest decoding, default llm-tool Context_spec construction, Dewey 4-class HTTP envelope + canonical health/schema payload validation, bounded teach-card & YAML-frontmattered SKILL.md rendering, and check aggregation — pure and unit/QCheck2-tested with zero I/O. Isolate filesystem, Repo_store, and stderr-drained/timeout-bounded zero-shell subprocess probing (`<bin> health`, `<bin> schema`) in src/tool/tool_io.ml and src/tool/tool_cli.ml with zero SQLite schema bump and zero Brief.is_verbatim churn.",
       "data_models": [
         "type domain = Llm_tool  (* closed ADT in src/quest/backpack.ml; extensible when a second domain earns deterministic rules *)",
         "type tool_meta = { tm_bin : string option; tm_skill : string option }",
         "Backpack.t gains: domain : domain option; tool : tool_meta option; uses_tools : string list  (all optional; omitted by render when None/[])",
         "Tool.envelope_check = Envelope_ok of { status : int; data : Yojson.Safe.t } | Envelope_err of { status : int; code : string; guidance : string } | Envelope_invalid of string",
+        "Tool.schema_doc = { sd_version : string; sd_verbs : string list; sd_verb_docs : (string * string * string * string) list; sd_error_codes : string list; sd_exit_codes : (string * int) list; sd_env_lines : string list }",
         "Tool.catalog_entry = { ce_name : string; ce_root : string; ce_lifecycle : Backpack.lifecycle; ce_bin : string; ce_bin_resolved : string option; ce_summary : string; ce_skill_path : string option }",
-        "Tool.check_item = { ci_name : string; ci_ok : bool; ci_status : int option; ci_detail : string }",
+        "Tool.check_item = { ci_name : string (* 'binary'|'health'|'schema'|'context' *); ci_ok : bool; ci_status : int option; ci_detail : string }",
         "Tool.check_report = { cr_name : string; cr_bin : string; cr_ok : bool; cr_checks : check_item list }"
       ],
       "state_machine": [
         "No new mutable SQLite state machine or schema migration: committed backpack.json and context.json in each registered repo remain sole truth; Repo_store.list () is the machine-local repo index.",
-        "bp3 tool teach fallback flow: ResolveTool -> (if --offline || bin_resolved = None -> ContextFallback else ProbeSchema -> (if 2xx HTTP JSON -> LiveSchema else ContextFallback)) -> RenderCard.",
+        "bp3 tool teach fallback flow: ResolveTool -> (if --offline || bin_resolved = None -> ContextFallback else ProbeSchema -> (if 2xx HTTP JSON with valid schema_doc -> LiveSchema else ContextFallback)) -> RenderBoundedCard (<=4096B, <=24 verbs).",
         "bp3 tool install safety state: TargetMissing -> WriteGenerated; TargetHasToolMarker -> OverwriteGenerated; TargetUnowned -> Refuse E_PROTECTED_FILE (never clobber hand-written skills or collide with Skills.notice_prefix).",
-        "bp3 tool check flow per tool: CheckBinary -> CheckHealth (exit == exit_class_of_http_status status && 2xx HTTP JSON envelope) -> CheckSchema (exit == exit_class_of_http_status status && 2xx HTTP JSON envelope with verbs/exit info) -> CheckContextJson (valid Context_spec) -> Aggregate (exit 0 iff ok=true else exit 1)."
+        "bp3 tool check flow per tool (4 fixed checks): binary -> health (exit == exit_class_of_http_status status && 2xx HTTP JSON && data.{status,version,binary}) -> schema (exit == exit_class_of_http_status status && 2xx HTTP JSON && valid schema_doc) -> context (valid Context_spec) -> Aggregate (exit 0 iff ok=true else exit 1)."
       ],
       "functions": [
         "src/quest/backpack.ml: domain_of_string/to_string, domain_posture, is_safe_bin_name, decode_tool_meta, decode_uses_tools, updated decode_manifest/render/to_json/default_config",
         "src/quest/context_spec.ml: default_llm_tool ~repo ~today () -> t (claims=None, .txt in data.ext, serialized via existing Context_spec.to_json)",
         "src/quest/pass.ml: render_domain_para ~domain ~uses_tools (compact 2-4 line posture injected into render_brief)",
         "src/quest/chapter.ml: widen check_contract for forward-only non-micro rc_domain=Some Llm_tool (accepting ch_contract or node.chapters[].contract) + domain.llm_tool.missing_error_codes",
-        "src/tool/tool.ml (pure, zero I/O): exit_class_of_http_status, validate_http_envelope, validate_probe_response, render_teach_card, render_teach_skill (with YAML frontmatter + `<!-- GENERATED by bp3 tool install` marker after closing `---`), has_tool_generated_marker, format_list_table, format_check_table, json encoders",
+        "src/tool/tool.ml (pure, zero I/O): exit_class_of_http_status, validate_http_envelope, validate_health_data, parse_schema_doc, validate_probe_response, render_teach_card (capped <=4096B & <=24 verbs), render_teach_skill (YAML frontmatter + `<!-- GENERATED by bp3 tool install` marker after closing `---`), has_tool_generated_marker, format_list_table, format_check_table, json encoders",
         "src/tool/tool_io.ml (thin I/O): load_catalog, resolve_targets (explicit | uses_tools | current llm-tool repo), resolve_binary (<root>/bin/<bin> > PATH), run_probe_timeout (Unix.create_process with stderr->/dev/null, Unix.select 5s timeout, 256KB cap, EINTR-retrying waitpid, explicit Unix_error handling), probe_schema, run_check, run_install (deduped Skills.global_harness_target dirs + atomic write + non-clobber guard)",
-        "src/tool/tool_cli.ml: standalone flag/subcommand dispatcher for list|teach|install|check + -h/--help (no git-root requirement for list or explicit <tool> args)"
+        "src/tool/tool_cli.ml: standalone flag/subcommand dispatcher for list|teach|install|check + -h/--help (accepting --harness=X and --harness X, rejecting duplicate/unknown flags, no git-root requirement for list or explicit <tool> args)"
       ],
       "layout": [
         "src/quest/backpack.ml           (add domain, tool_meta, uses_tools, domain_posture; keep render <= 15 lines)",
@@ -170,12 +171,12 @@
         "src/quest/dune                  (link bp3_tool into main executable)",
         "src/warden/warden.ml            (add \"tool\" to non_quest_tokens)",
         "src/tool/dune                   (new library bp3_tool depending on bp3_quest bp3_repo bp3_skills yojson unix)",
-        "src/tool/tool.ml                (100% pure HTTP envelope validator, exit classifier, teach-card & YAML-frontmattered SKILL.md compiler, table/JSON formatters)",
+        "src/tool/tool.ml                (100% pure HTTP envelope & health/schema validator, exit classifier, bounded teach-card & YAML-frontmattered SKILL.md compiler, table/JSON formatters)",
         "src/tool/tool_io.ml             (live catalog reader over Repo_store.list, binary resolver, stderr-safe timeout-bounded subprocess probe, deduped global non-clobber installer)",
         "src/tool/tool_cli.ml            (CLI door for bp3 tool list|teach|install|check)",
         "completions/_bp3 & completions/bp3.bash (add tool door with command-aware --format + init-repo --domain)",
         "context.json                    (sign 'bp3 tool' in chapters.rules.surfaces.bp3_cli + signoffs[]; add domain/llm-tool terms + bp3_tool namespace)",
-        "AGENTS.md & CLAUDE.md           (byte-identical sync adding bp3 tool command line + init-repo --domain flag)",
+        "AGENTS.md & CLAUDE.md           (byte-identical sync in skills.1 adding bp3 tool command line + init-repo --domain flag)",
         "skills/{quest,red-ink,using-bp3}/SKILL.md + .{agents,claude,pi}/skills/using-bp3/SKILL.md (dedicated skills.1 node)",
         "test/unit/test_tool.ml & test/tool.sh + test/suites.tsv (unit/QCheck2 + compiled-binary E2E coverage)"
       ],
@@ -184,14 +185,15 @@
         "llm-tool: standalone, zero-daemon, subprocess-composable CLI plugin speaking the Dewey 4-class HTTP Response envelope + health/schema introspection",
         "tool: optional backpack.json metadata object ({bin?, skill?}) scoped strictly to domain=\"llm-tool\" AND top-level CLI door `bp3 tool list|teach|install|check`",
         "uses_tools: optional backpack.json string list declaring which llm-tool repos a host repo (e.g. book-eater, bp3) hooks into",
-        "teach card: bounded (~35-50 line/tool) LLM markdown cheat-sheet compiled by `bp3 tool teach` from live `<bin> schema` + `context.json` invariants + Dewey HTTP exit table",
+        "exit_codes: canonical JSON key in `<bin> schema` data matching dewey/src/dewey/main.ml:371 (never `exit_map`)",
+        "teach card: bounded (<=4096B, <=24 verbs) LLM markdown cheat-sheet compiled by `bp3 tool teach` from live `<bin> schema` + `context.json` invariants + Dewey HTTP exit table",
         "bp3_tool: new OCaml dune library under src/tool/ matching bp3_map, bp3_red_ink, bp3_warden"
       ],
       "concepts": [
         "domain — repo archetype in backpack.json describing what kind of artifact/contract the repo builds, orthogonal to lifecycle (maturity/risk).",
         "llm-tool — a composable, zero-daemon CLI plugin meant to be driven by LLMs and host CLIs over subprocess using the Dewey 4-class HTTP JSON stdout envelope, private storage with public handles, and self-describing health/schema verbs.",
         "Dewey 4-class HTTP envelope — stdout-only JSON Response ({ok:true, status:2xx, data} | {ok:false, status:4xx|5xx, error:{code, facts, guidance, retryable?, retry_after_ms?}}) mapped to POSIX exit codes: 2xx->0, 4xx (except 408/424/429)->2, 408/424/429/502/503/504->3 (retryable), 5xx->1.",
-        "teach card — compact, token-budgeted LLM invocation card compiled dynamically by bp3 tool teach from live `<bin> schema` (or context.json fallback) and installed on demand as a non-clobbering global SKILL.md via bp3 tool install."
+        "teach card — compact, token-budgeted (<=4096B) LLM invocation card compiled dynamically by bp3 tool teach from live `<bin> schema` (or context.json fallback) and installed on demand as a non-clobbering global SKILL.md via bp3 tool install."
       ],
       "pseudocode": [
         "Domain = Literal['llm-tool']",
@@ -222,9 +224,9 @@
             "Repo_store.list() + live backpack.json + context.json",
             "          |",
             "          +──> bp3 tool list     (machine-local llm-tool catalog; works outside git)",
-            "          +──> bp3 tool teach    (<bin> schema live | context fallback -> bounded md/json card)",
+            "          +──> bp3 tool teach    (<bin> schema live | context fallback -> bounded <=4KB md/json card)",
             "          +──> bp3 tool install  (deduped global non-clobber SKILL.md via Skills.global_harness_target)",
-            "          +──> bp3 tool check    (probes <bin> health & <bin> schema HTTP JSON + exit parity)"
+            "          +──> bp3 tool check    (4 fixed checks: binary, health, schema, context; exit 0/1/2)"
           ]
         }
       ],
@@ -286,6 +288,20 @@
         "after": "Optional `uses_tools` in host backpack.json (defaulting teach/install/check targets) + separate adoption init quests for ~/m/dewey and ~/m/margin",
         "owner_words": "\"A3: (Recommended) Optional `uses_tools: [\\\"dewey\\\", \\\"margin\\\"]` in host `backpack.json` (so `teach`/`check` with no args resolves this repo's plugins, while explicit `<tool>...` still works)\" + \"and for 3 -> we need the domain, and a \\\"init quest\\\" for both projects\"",
         "date": "2026-12-11"
+      },
+      {
+        "topic": "[shadow] Canonical <bin> health / <bin> schema JSON keys, bounded teach card & 4 fixed check names",
+        "before": "bp3 tool check only checked generic 2xx data presence; schema key drifted between exit_codes (dewey) and exit_map (margin); teach card byte/verb cap unspecified",
+        "after": "Pinned canonical health (`status`, `version`, `binary`) and schema (`version`, `verbs`, `error_codes`, `exit_codes`, optional `verb_docs`/`env_precedence`/`config_lookup`), 4 fixed check names (`binary`, `health`, `schema`, `context`), <=4096B / <=24-verb teach card cap, and explicit 0/1/2 exit classes",
+        "owner_words": "[shadow auto-red-ink via expert-cli] Forced by expert-cli one-concept-one-spelling rule and live dewey/src/dewey/main.ml:332-380.",
+        "date": "2026-12-11"
+      },
+      {
+        "topic": "[shadow] Tighten node fanout below 10 files per node",
+        "before": "domain.1 and tool.2 triggered Minor chapter.node_fanout_large (10 files across 2-3 subsystems)",
+        "after": "Moved src/warden/warden.ml to tool.2 and AGENTS.md/CLAUDE.md to skills.1 so every node stays <=9 files and bp3 q check reports 0 minors",
+        "owner_words": "[shadow auto-red-ink via expert-cli] Forced by bp3 q check chapter.node_fanout_large advisory and zero skill_code_mix on AGENTS.md/CLAUDE.md.",
+        "date": "2026-12-11"
       }
     ],
     "red_chair": {
@@ -328,7 +344,7 @@
           "claim": "test/skills.sh asserts CLAUDE.md byte-identical to AGENTS.md and checks repo-local dev skill renders for using-bp3",
           "evidence": "test/skills.sh:284,299",
           "disposition": "settled",
-          "resolution": "Added CLAUDE.md to tool.2.output and .{agents,claude,pi}/skills/using-bp3/SKILL.md to skills.1.output."
+          "resolution": "Added CLAUDE.md alongside AGENTS.md and .{agents,claude,pi}/skills/using-bp3/SKILL.md to skills.1.output."
         },
         {
           "id": "exit-red-chair-3",
@@ -359,6 +375,16 @@
           "evidence": "src/quest/main.ml:1783-1831; test/install.sh:53,67-72; scripts/check-constraints:193-197",
           "disposition": "settled",
           "resolution": "Refuse E_EXISTS on conflicting existing domain; include .txt in default_llm_tool data.ext and test check-constraints in a clean temp repo in test/install.sh."
+        },
+        {
+          "id": "auto-red-ink-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "expert-cli.schema-key-parity",
+          "claim": "Standardize `<bin> schema` (`exit_codes`, `verbs`, `error_codes`, optional `verb_docs`/`env_precedence`) and `<bin> health` (`status`, `version`, `binary`) payloads and cap teach cards <=4096B",
+          "evidence": "dewey/src/dewey/main.ml:332-380; expert-cli/SKILL.md:15-39",
+          "disposition": "settled",
+          "resolution": "Pinned exact health/schema JSON contracts in Tool.validate_health_data and Tool.parse_schema_doc, 4 fixed check names, and <=4096B / <=24-verb teach card cap."
         }
       ],
       "open_questions": [],
@@ -378,12 +404,12 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [],
-        "intent": "Extend Backpack.t with optional domain ('llm-tool'), tool_meta ({bin?, skill?} with safe-bin validation), and uses_tools while keeping default renders <= 15 lines; add Context_spec.default_llm_tool ~repo ~today () (claims=None, .txt in data.ext) and bp3 init-repo --domain llm-tool scaffolding (refusing E_EXISTS on conflicting domain, never clobbering existing context.json); reserve 'tool' in Names/Warden and sign 'bp3 tool' + domain terms into context.json.",
-        "output": "src/quest/backpack.ml, src/quest/context_spec.ml, src/quest/names.ml, src/quest/main.ml, src/warden/warden.ml, context.json, test/unit/test_backpack.ml, test/unit/test_context_spec.ml, test/install.sh, test/config.sh",
+        "intent": "Extend Backpack.t with optional domain ('llm-tool'), tool_meta ({bin?, skill?} with safe-bin validation), and uses_tools (unique Store.valid_slug) while keeping default renders <= 15 lines; add Context_spec.default_llm_tool ~repo ~today () (claims=None, .txt in data.ext) and bp3 init-repo --domain llm-tool scaffolding (refusing E_EXISTS on conflicting domain, never clobbering existing context.json); reserve 'tool' in Names and sign 'bp3 tool' + domain terms into context.json.",
+        "output": "src/quest/backpack.ml, src/quest/context_spec.ml, src/quest/names.ml, src/quest/main.ml, context.json, test/unit/test_backpack.ml, test/unit/test_context_spec.ml, test/install.sh, test/config.sh",
         "acceptance": {
           "objective": "Parse/render optional domain/tool/uses_tools in backpack.json, scaffold a check-constraints-valid default llm-tool context.json via bp3 init-repo --domain llm-tool without clobbering existing files, and sign bp3 tool in context.json.",
           "prove_by": [
-            "dune test passes new test_backpack (domain/tool/uses_tools valid + invalid bin/domain refusals + <=15-line default render + round-trip QCheck2 law) and test_context_spec (Context_spec.default_llm_tool round-trips through parse_string with zero lifecycle keys and claims=None)",
+            "dune test passes new test_backpack (domain/tool/uses_tools valid + invalid bin/domain/duplicate-slug refusals + <=15-line default render + round-trip QCheck2 law) and test_context_spec (Context_spec.default_llm_tool round-trips through parse_string with zero lifecycle keys and claims=None)",
             "test/install.sh verifies `bp3 init-repo --lifecycle alpha --domain llm-tool` creates backpack.json + valid context.json (passes scripts/check-concepts & scripts/check-constraints in a clean repo), re-running preserves an edited context.json, and passing --domain llm-tool against a conflicting existing backpack.json exits with E_EXISTS",
             "test/config.sh verifies `bp3 config` surfaces domain, tool, and uses_tools inside repo_config",
             "make check-full passes green including scripts/check-constraints with the new dated bp3 tool owner signoff"
@@ -429,19 +455,19 @@
         "id": "node-tool-1-pure-core-and-unit-tests",
         "node": "tool.1",
         "title": "pure-core-and-unit-tests",
-        "tldr": "Build pure src/tool/tool.ml (bp3_tool) HTTP envelope validator, exit classifier, teach-card/SKILL.md renderer, and QCheck2 tests",
+        "tldr": "Build pure src/tool/tool.ml (bp3_tool) HTTP envelope & health/schema validator, bounded teach-card/SKILL.md renderer, and QCheck2 tests",
         "kind": "code",
         "lane": "standard",
         "depends_on": [
           "node-domain-1-backpack-and-scaffold"
         ],
-        "intent": "Create new zero-I/O OCaml module src/tool/tool.ml in library bp3_tool (src/tool/dune depending on bp3_quest bp3_repo bp3_skills yojson unix) owning Dewey 4-class exit_class_of_http_status, validate_http_envelope, validate_probe_response (asserting exit parity), bounded render_teach_card, YAML-frontmattered render_teach_skill with disjoint marker (`<!-- GENERATED by bp3 tool install`), and table/JSON formatters, backed by OUnit2 + QCheck2 unit tests.",
+        "intent": "Create new zero-I/O OCaml module src/tool/tool.ml in library bp3_tool (src/tool/dune depending on bp3_quest bp3_repo bp3_skills yojson unix) owning Dewey 4-class exit_class_of_http_status, validate_http_envelope, validate_health_data (`status`, `version`, `binary`), parse_schema_doc (`version`, `verbs`, `error_codes`, `exit_codes`, optional `verb_docs`/`env_precedence`/`config_lookup`), validate_probe_response (exit parity), bounded render_teach_card (<=4096B, <=24 verbs), YAML-frontmattered render_teach_skill with disjoint marker (`<!-- GENERATED by bp3 tool install`), and table/JSON formatters, backed by OUnit2 + QCheck2 unit tests.",
         "output": "src/tool/dune, src/tool/tool.ml, test/unit/dune, test/unit/test_tool.ml",
         "acceptance": {
-          "objective": "Prove pure HTTP envelope validation, 4-class exit classification, bounded teach-card rendering, and disjoint SKILL.md marker/frontmatter generation via unit and QCheck2 property laws.",
+          "objective": "Prove pure HTTP envelope validation, canonical health/schema decoding, 4-class exit classification, bounded <=4KB teach-card rendering, and disjoint SKILL.md marker/frontmatter generation via unit and QCheck2 property laws.",
           "prove_by": [
-            "test_tool OUnit2 cases cover 2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1, valid/malformed HTTP JSON envelopes, exit-code mismatch rejection, bounded teach-card output, and SKILL.md YAML frontmatter + marker placement after closing `---` (never matching Skills.notice_prefix)",
-            "test_tool QCheck2 laws prove exit_class_of_http_status is total over HTTP codes 100..599 and render_teach_skill always round-trips has_tool_generated_marker = true while Skills.has_generated_notice = false",
+            "test_tool OUnit2 cases cover 2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1, valid/malformed HTTP JSON envelopes, health/schema required keys, exit-code mismatch rejection, <=4096B / <=24-verb teach-card overflow truncation, and SKILL.md YAML frontmatter + marker placement after closing `---` (never matching Skills.notice_prefix)",
+            "test_tool QCheck2 laws prove exit_class_of_http_status is total over HTTP codes 100..599, render_teach_card stays <= 4096 bytes for arbitrary verb lists, and render_teach_skill always satisfies has_tool_generated_marker = true && Skills.has_generated_notice = false",
             "make check-full passes green including scripts/check-constraints (auto-detecting internal lib bp3_tool)"
           ],
           "done_when": "dune test and make check-full pass green with zero warnings.",
@@ -455,29 +481,29 @@
         "id": "node-tool-2-cli-io-completions-e2e",
         "node": "tool.2",
         "title": "cli-io-completions-e2e",
-        "tldr": "Implement Tool_io/Tool_cli for bp3 tool list|teach|install|check, wire main.ml/completions/AGENTS+CLAUDE.md, and add test/tool.sh",
+        "tldr": "Implement Tool_io/Tool_cli for bp3 tool list|teach|install|check, wire main.ml/warden/completions, and add test/tool.sh",
         "kind": "code",
         "lane": "standard",
         "depends_on": [
           "node-tool-1-pure-core-and-unit-tests"
         ],
-        "intent": "Add thin I/O src/tool/tool_io.ml (live Repo_store.list catalog, binary resolver, stderr->/dev/null 5s-timeout 256KB-capped zero-shell probe, deduped global non-clobber skill installer) and src/tool/tool_cli.ml wired into src/quest/main.ml (before git-root guard + updated usage_text), link bp3_tool in src/quest/dune, update zsh/bash completions with command-aware --format, sync AGENTS.md + CLAUDE.md byte-identically, and add test/tool.sh to test/suites.tsv.",
-        "output": "src/tool/tool_io.ml, src/tool/tool_cli.ml, src/quest/dune, src/quest/main.ml, completions/_bp3, completions/bp3.bash, AGENTS.md, CLAUDE.md, test/tool.sh, test/suites.tsv",
+        "intent": "Add thin I/O src/tool/tool_io.ml (live Repo_store.list catalog, binary resolver, stderr->/dev/null 5s-timeout 256KB-capped zero-shell probe, deduped global non-clobber skill installer) and src/tool/tool_cli.ml wired into src/quest/main.ml (before git-root guard + updated usage_text), link bp3_tool in src/quest/dune, add 'tool' to Warden.non_quest_tokens, update zsh/bash completions with command-aware --format, and add test/tool.sh to test/suites.tsv.",
+        "output": "src/tool/tool_io.ml, src/tool/tool_cli.ml, src/quest/dune, src/quest/main.ml, src/warden/warden.ml, completions/_bp3, completions/bp3.bash, test/tool.sh, test/suites.tsv",
         "acceptance": {
-          "objective": "Ship compiled `bp3 tool list|teach|install|check` working both inside and outside git repos, with bounded timeout probes, global non-clobber skill install, completions, and full E2E coverage.",
+          "objective": "Ship compiled `bp3 tool list|teach|install|check` working both inside and outside git repos, with 4 fixed check names, bounded timeout probes, global non-clobber skill install, completions, and full E2E coverage.",
           "prove_by": [
-            "test/tool.sh verifies compiled `./bin/bp3 tool list|teach|install|check` against temp registered mock llm-tool repos (compliant HTTP stub, bad-exit stub, non-JSON stub, hung-timeout stub, offline context_fallback, host uses_tools default resolution, outside-git list/teach/check, and unowned SKILL.md E_PROTECTED_FILE refusal)",
+            "test/tool.sh verifies compiled `./bin/bp3 tool list|teach|install|check` against temp registered mock llm-tool repos (compliant HTTP stub with health/schema, bad-exit stub, missing-schema-key stub, non-JSON stub, hung-timeout stub, offline context_fallback, host uses_tools default resolution, outside-git list/teach/check, duplicate-flag exit 2, and unowned SKILL.md E_PROTECTED_FILE refusal)",
             "test/completion.sh passes with new `tool` door, command-aware --format, and `init-repo --domain`",
-            "test/skills.sh passes CLAUDE.md == AGENTS.md byte equality and make check-full passes green"
+            "make check-full passes green"
           ],
-          "done_when": "All completion, skills, and tool.sh suites pass green under make check-full.",
+          "done_when": "All completion and tool.sh suites pass green under make check-full.",
           "trace": [
             "$ ./bin/bp3 tool list --format json",
             "-> {\"ok\":true,\"tools\":[{\"name\":\"mock-tool\",\"bin\":\"mock-tool\",\"domain\":\"llm-tool\",...}]}",
             "$ ./bin/bp3 tool check mock-tool --format json",
-            "-> {\"ok\":true,\"results\":[{\"name\":\"mock-tool\",\"ok\":true,\"checks\":[...]}]}",
+            "-> {\"ok\":true,\"results\":[{\"name\":\"mock-tool\",\"ok\":true,\"checks\":[{\"name\":\"binary\",\"ok\":true,...},{\"name\":\"health\",\"ok\":true,...},{\"name\":\"schema\",\"ok\":true,...},{\"name\":\"context\",\"ok\":true,...}]}]}",
             "$ ./bin/bp3 tool teach mock-tool --format md",
-            "-> bounded ~40-line LLM card with HTTP exit table, live schema verbs, and context.json invariants"
+            "-> bounded <=4KB LLM card with HTTP exit table, live schema verbs, and context.json invariants"
           ]
         }
       },
@@ -485,26 +511,26 @@
         "id": "node-skills-1-document-llm-tool-domain",
         "node": "skills.1",
         "title": "document-llm-tool-domain",
-        "tldr": "Document domain='llm-tool' and bp3 tool in core/dev skills, re-render local dev skills, and verify with test/skills.sh",
+        "tldr": "Document domain='llm-tool' and bp3 tool in core/dev skills + AGENTS/CLAUDE.md, re-render local dev skills, and verify with test/skills.sh",
         "kind": "code",
         "lane": "micro",
         "depends_on": [
           "node-domain-2-pass-and-chapter-wiring",
           "node-tool-2-cli-io-completions-e2e"
         ],
-        "intent": "Add concise pointers to domain='llm-tool' and `bp3 tool list|teach|install|check` in skills/quest/SKILL.md, skills/red-ink/SKILL.md, and skills/using-bp3/SKILL.md (strictly within skill line budgets, zero src/ or scripts/ edits), re-render repo-local dev skills using BP3_COMPLETIONS_DIR=$(mktemp -d) ./bin/bp3 skills install, and add regression assertions in test/skills.sh.",
-        "output": "skills/quest/SKILL.md, skills/red-ink/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, test/skills.sh",
+        "intent": "Add concise pointers to domain='llm-tool' and `bp3 tool list|teach|install|check` in skills/quest/SKILL.md, skills/red-ink/SKILL.md, skills/using-bp3/SKILL.md, and byte-identical AGENTS.md + CLAUDE.md (strictly within skill line budgets, zero src/ or scripts/ edits), re-render repo-local dev skills using BP3_COMPLETIONS_DIR=$(mktemp -d) ./bin/bp3 skills install, and add regression assertions in test/skills.sh.",
+        "output": "skills/quest/SKILL.md, skills/red-ink/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh",
         "acceptance": {
-          "objective": "Surface domain='llm-tool' and `bp3 tool` concisely in global and local bp3 skills while keeping all skill line-cap, freshness, and dev-dir checks green.",
+          "objective": "Surface domain='llm-tool' and `bp3 tool` concisely in global/local bp3 skills and synced AGENTS.md/CLAUDE.md while keeping all skill line-cap, freshness, and dev-dir checks green.",
           "prove_by": [
-            "test/skills.sh passes with assertions verifying domain='llm-tool' / `bp3 tool` references, dev_dirs freshness, and skill line budgets",
+            "test/skills.sh passes with assertions verifying domain='llm-tool' / `bp3 tool` references, CLAUDE.md == AGENTS.md byte equality, dev_dirs freshness, and skill line budgets",
             "scripts/check-skills passes green",
             "make check-full passes green"
           ],
-          "done_when": "Skills stay within line budgets, local dev renders match source, and make check-full exits 0.",
+          "done_when": "Skills stay within line budgets, CLAUDE.md matches AGENTS.md, local dev renders match source, and make check-full exits 0.",
           "trace": [
             "$ ./scripts/check-skills && BP3_COMPLETIONS_DIR=$(mktemp -d) bash test/skills.sh",
-            "-> all skill freshness, line-cap, and llm-tool pointer checks pass"
+            "-> all skill freshness, CLAUDE.md parity, line-cap, and llm-tool pointer checks pass"
           ]
         }
       }
