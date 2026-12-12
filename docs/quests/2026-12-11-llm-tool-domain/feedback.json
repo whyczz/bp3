@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "quest": "2026-12-11-llm-tool-domain",
+  "date": "2026-12-11",
+  "human_feedback": "Unattended /goal /induct-yolo run after owner-locked HTTP envelope, bp3 tool catalog/teach/install/check, uses_tools decisions, and headless /auto-red-ink walk. All 5 nodes (domain.1, domain.2, tool.1, tool.2, skills.1) shipped on cycle 1 attempt 1 with 0 blocking findings across 9 cold specialist grader briefs (9/9 brief_verbatim, 0 brief_edited) and 37/37 full-suite passes.",
+  "warden_summary": {
+    "sessions_scanned": 10,
+    "human_turns_count": 0,
+    "counts": {
+      "by_layer": { "git": 1, "session": 0 },
+      "by_rule": { "multi_active_quest": 1 },
+      "total": 1
+    },
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule": "multi_active_quest",
+        "layer": "git",
+        "severity": "major",
+        "observed": "2 active quests (2026-12-11-cross-repo-depends-on, 2026-12-11-llm-tool-domain)",
+        "classification": "FP_for_this_quest",
+        "note": "Repo-wide advisory from an unrelated active sibling quest in bp3.sqlite; zero findings attributable to 2026-12-11-llm-tool-domain."
+      }
+    ]
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "notes": "bp3 warden human-log 2026-12-11-llm-tool-domain reported 0 interactions (human_turns_count=0); zero unplanned blocks or steers."
+  },
+  "proposals": [
+    {
+      "id": "prop-1-tool-cli-format-equals-and-shared-parser",
+      "rank": 1,
+      "size": "small-fix",
+      "evidence_ref": "ledger:2026-12-11-llm-tool-domain/node-tool-2-cli-io-completions-e2e#c1-a1-correctness-and-craft-followups",
+      "summary": "Align Tool_cli --format parsing with completions/_bp3 and completions/bp3.bash (which complete --format=json|table|md) by supporting --format=<val> alongside --format <val> via one small shared helper in src/tool/tool_cli.ml, and add a zsh completion trace in test/tool.sh.",
+      "target_files": ["src/tool/tool_cli.ml", "test/tool.sh"],
+      "pruning_check": "No governance/prose changes; collapses duplicated --format branches across parse_list_args/parse_teach_args/parse_check_args into one helper.",
+      "disposition": "pending-owner"
+    },
+    {
+      "id": "prop-2-tool-io-select-error-and-probe-helper",
+      "rank": 2,
+      "size": "small-fix",
+      "evidence_ref": "ledger:2026-12-11-llm-tool-domain/node-tool-2-cli-io-completions-e2e#c1-a1-craft-followup",
+      "summary": "Match non-EINTR Unix.Unix_error in Tool_io.run_probe_timeout's Unix.select call into `Io_err (guaranteeing kill_best_effort + waitpid_eintr cleanup on unexpected fd errors) and extract a small probe_check_item helper in src/tool/tool_io.ml to deduplicate health_item/schema_item.",
+      "target_files": ["src/tool/tool_io.ml"],
+      "pruning_check": "No governance/prose changes; shrinks src/tool/tool_io.ml by deduplicating health/schema probe handling.",
+      "disposition": "pending-owner"
+    }
+  ]
+}
