@@ -132,11 +132,16 @@ let case_teach_card_caps_and_skill_marker_disjoint _ =
 let case_json_and_table_formatters _ =
   let entries = [
     { Tool.ce_name = "dewey"; ce_root = "/tmp/dewey"; ce_lifecycle = Backpack.Alpha;
+      ce_domains = [ Backpack.Llm_tool; Backpack.Web_automation ];
       ce_bin = "dewey"; ce_bin_resolved = Some "/tmp/dewey/bin/dewey";
       ce_summary = "Local library CLI."; ce_skill_path = None };
   ] in
   let lj = Tool.list_to_json entries in
   assert_equal (`Bool true) (Yojson.Safe.Util.member "ok" lj);
+  let first = Yojson.Safe.Util.(lj |> member "tools" |> to_list |> List.hd) in
+  assert_equal (`List [ `String "llm-tool"; `String "web-automation" ])
+    (Yojson.Safe.Util.member "domains" first);
+  assert_equal `Null (Yojson.Safe.Util.member "domain" first);
   let tbl = Tool.format_list_table entries in
   assert_bool "list table has header" (has tbl "TOOL");
   assert_bool "list table has dewey" (has tbl "dewey");

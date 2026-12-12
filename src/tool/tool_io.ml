@@ -203,6 +203,7 @@ let catalog_entry_of_loaded (lt : loaded_tool) : Tool.catalog_entry =
     Tool.ce_name = lt.lt_name;
     ce_root = lt.lt_root;
     ce_lifecycle = lt.lt_backpack.lifecycle;
+    ce_domains = lt.lt_backpack.domains;
     ce_bin = lt.lt_bin;
     ce_bin_resolved = lt.lt_bin_resolved;
     ce_summary = summary_of_loaded lt;

@@ -317,7 +317,7 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand init-repo "--")
   has "$out" --domain
   out=$(zcand init-repo --domain "")
-  has "$out" llm-tool
+  has "$out" llm-tool; has "$out" web-automation
   out=$(zcand tool "")
   for v in list teach install check; do has "$out" "$v"; done
   out=$(zcand tool teach mock-ok --format "")

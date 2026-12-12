@@ -31,6 +31,7 @@ type catalog_entry = {
   ce_name : string;
   ce_root : string;
   ce_lifecycle : Backpack.lifecycle;
+  ce_domains : Backpack.domain list;
   ce_bin : string;
   ce_bin_resolved : string option;
   ce_summary : string;
@@ -360,7 +361,7 @@ let catalog_entry_to_json (e : catalog_entry) =
     ("name", `String e.ce_name);
     ("root_path", `String e.ce_root);
     ("lifecycle", `String (Backpack.lifecycle_to_string e.ce_lifecycle));
-    ("domain", `String (Backpack.domain_to_string Backpack.Llm_tool));
+    ("domains", `List (List.map (fun d -> `String (Backpack.domain_to_string d)) e.ce_domains));
     ("bin", `String e.ce_bin);
     ("bin_resolved", opt_str_json e.ce_bin_resolved);
     ("summary", `String e.ce_summary);

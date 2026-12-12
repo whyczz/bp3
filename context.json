@@ -83,7 +83,7 @@
         },
         {
           "name": "domain",
-          "definition": "Optional repo archetype declared in backpack.json orthogonal to lifecycle describing the artifact contract (first variant: llm-tool).",
+          "definition": "Optional composable repo archetype(s) declared in backpack.json via domain (single shorthand) or domains (array), orthogonal to lifecycle (variants: llm-tool, web-automation).",
           "code_ref": "src/quest/backpack.ml",
           "aliases": []
         },
@@ -91,6 +91,12 @@
           "name": "llm-tool",
           "definition": "A standalone, zero-daemon, subprocess-composable CLI plugin speaking the Dewey 4-class HTTP JSON stdout envelope and shipping <bin> health and <bin> schema introspection.",
           "code_ref": "src/tool/tool.ml",
+          "aliases": []
+        },
+        {
+          "name": "web-automation",
+          "definition": "External API and web automation repo archetype enforcing API-first design (no ToS-violating self-bots), least-privilege human-owned profiles (403 fail-closed), out-of-band vault auth (av proxy / FD mode; zero secrets in LLM context), dry-run plan before --apply with redacted receipts, and 428/human-actor hard stops.",
+          "code_ref": "src/quest/backpack.ml",
           "aliases": []
         }
       ],
