@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-pi-coordinator-subagent",
+  "date": "2026-12-12",
+  "status": "open",
+  "summary": "All 2 nodes landed on cycle 1 attempt 1 (4/4 brief_verbatim cold graders, 0 findings). Extensions/bp3/tiers.ts and extensions/bp3/subagent.ts now support depth-capped coordinator mode (extensions ON, fail-closed BP3_SUBAGENT_DEPTH <= 1, uniform sanitized child env, UTF-8 streaming JSONL, 32 KB trailing stderr cap, and uniform POSIX process-group kill).",
+  "metrics": {
+    "nodes_total": 2,
+    "nodes_landed_c1": 2,
+    "grades_total": 4,
+    "brief_verbatim": 4,
+    "brief_edited": 0,
+    "author_wall_s_sum": 390,
+    "grade_wall_s_sum": 193.647,
+    "author_tokens_in": 130111,
+    "author_tokens_out": 22765,
+    "grade_tokens_in": 118254,
+    "grade_tokens_out": 7878
+  },
+  "warden_findings": [
+    {
+      "rule": "multi_active_quest",
+      "layer": "git",
+      "severity": "major",
+      "summary": "Unrelated quest 2026-12-12-cross-repo-quest-depends-on is also active in bp3.sqlite."
+    },
+    {
+      "rule": "compact_advisory",
+      "layer": "session",
+      "severity": "minor",
+      "summary": "Author context hit 120k tokens on node-mvp-2 (session had carried over prior registry rollout work before /induct; owner typo'd /comapct)."
+    }
+  ],
+  "proposals": [
+    {
+      "id": "p1",
+      "title": "Tighten JS/TS import extraction in scripts/check-constraints to anchor on import/export statements",
+      "evidence": "During node-mvp-2, `Buffer.from(\"🚀\", \"utf8\")` inside a test string literal matched `scripts/check-constraints`'s `from \"...\"` regex and failed with `library 🚀 (node) not in context.json`.",
+      "proposed_change": "Anchor the JS/TS import regex in `scripts/check-constraints` on leading `import`/`export ... from` (or `require(`) instead of bare `from \"...\"` so `Buffer.from(...)` / `Array.from(...)` cannot false-positive.",
+      "disposition": "pending_owner"
+    }
+  ],
+  "human_feedback": []
+}

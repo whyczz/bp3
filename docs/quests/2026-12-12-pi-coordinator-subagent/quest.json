@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-12-pi-coordinator-subagent",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-12",
   "title": "Depth-Capped Coordinator Mode for Pi `bp3_subagent` (`mode: leaf | coordinator`)",
   "tldr": "Add depth-capped `mode: \"coordinator\"` (extensions ON, sanitized env, process-group kill, streaming JSONL) to `extensions/bp3/` `bp3_subagent` for cross-repo `/induct` fan-out.",
@@ -31,12 +31,9 @@
         "mode": "full",
         "summary": "Read `extensions/bp3/{tiers.ts,subagent.ts,test/subagent.test.ts}`, `test/pi-ext.sh`, `src/quest/metrics_io.ml` (`default_pi_dirs`), and verified live on-disk session files from 4 parallel `pi -p` runs across sibling repos (`dewey`, `margin`, `predictor`, `book-eater`); ran the 3-agent Entry Pass (`codebase-spirit`, `external-sota`, `simplifier`). Adopted Simplifier's cuts (keep `cwd: string` as sole orthogonal path input without complecting `bp3 repo list` lookup; zero custom transcript-dir plumbing since existing `--session-id` + child `cwd` already lands directly in `metrics_io.ml#default_pi_dirs()`; reuse single `SubagentRegistry` & keep policy pure in `tiers.ts`), External-SOTA's hardening (POSIX process-group cancellation for coordinator trees, line-by-line streaming JSONL parser to prevent unbounded stdout buffering, fail-closed `BP3_SUBAGENT_DEPTH` parsing, explicit `PI_*`/`BP3_*` env stripping), and Codebase-Spirit's preservation of `BP3_DB`/`BP3_DESKS_DIR` and zero-new-file footprint inside `extensions/bp3/`.",
         "files_read": [
-          "extensions/bp3/tiers.ts",
-          "extensions/bp3/subagent.ts",
-          "extensions/bp3/test/subagent.test.ts",
-          "test/pi-ext.sh",
-          "src/quest/metrics_io.ml",
-          "context.json"
+          "extensions/bp3/tiers.ts", "extensions/bp3/subagent.ts",
+          "extensions/bp3/test/subagent.test.ts", "test/pi-ext.sh",
+          "src/quest/metrics_io.ml", "context.json"
         ],
         "sota_refs": [
           {
@@ -144,13 +141,10 @@
         "    for k in ('BP3_ROOT', 'BP3_DECIDER', 'PI_SESSION_ID', 'PI_SESSION_FILE',",
         "              'PI_PROVIDER', 'PI_MODEL', 'PI_REASONING_LEVEL'):",
         "        env.pop(k, None)  # uniform for leaf + coordinator; preserves BP3_DB, BP3_DESKS_DIR, BP3_GLOBAL_HOME",
-        "    env['BP3_SUBAGENT_DEPTH'] = str(next_depth)",
-        "    return env",
-        "",
-        "def validate_batch(tasks, parent_env):",
+        "    env['BP3_SUBAGENT_DEPTH'] = str(next_depth)", "    return env",
+        "", "def validate_batch(tasks, parent_env):",
         "    depth_res = parse_subagent_depth(parent_env)",
-        "    seen_sids = set()",
-        "    for t in tasks:",
+        "    seen_sids = set()", "    for t in tasks:",
         "        if not t.prompt.strip() or not t.cwd.strip(): return Err('invalid_args')",
         "        mode = t.mode or 'leaf'",
         "        if mode not in ('leaf', 'coordinator'): return Err('invalid_args')",
@@ -328,10 +322,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.terms",
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "context.json#chapters.craft",
+        "context.json#chapters.terms", "context.json#chapters.rules",
+        "context.json#chapters.grading", "context.json#chapters.craft",
         "context.json#chapters.claims"
       ]
     },
@@ -377,8 +369,7 @@
           ],
           "done_when": "`./scripts/receipt` passes green with BASE_FAIL_HEAD_PASS on `pi-ext`.",
           "trace": [
-            "extensions/bp3/tiers.ts",
-            "extensions/bp3/test/subagent.test.ts"
+            "extensions/bp3/tiers.ts", "extensions/bp3/test/subagent.test.ts"
           ]
         }
       },
@@ -407,9 +398,7 @@
               "Real child->grandchild test proves `killProcessTree` / detached kill terminates both parent and grandchild PIDs cleanly."
             ],
             "error_codes": [
-              "depth_cap_exceeded",
-              "invalid_args",
-              "brief_digest_mismatch",
+              "depth_cap_exceeded", "invalid_args", "brief_digest_mismatch",
               "unknown_job"
             ]
           },

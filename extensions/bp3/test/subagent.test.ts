@@ -1,10 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildChildEnv,
   buildPiSpawnArgs,
   computeBriefDigest,
+  createPiJsonLineParser,
   parsePiJsonLines,
+  parseSubagentDepth,
   resolveTierModel,
+  STRIPPED_CHILD_ENV_KEYS,
   verifyBriefDigest,
 } from "../tiers.ts";
 
@@ -100,12 +104,104 @@ describe("tiers.ts pure subagent helpers", () => {
       tokensOut: 30,
     });
   });
+
+  it("omits --no-extensions iff mode is coordinator while preserving --session-id", () => {
+    const leafArgs = buildPiSpawnArgs(
+      { prompt: "grade", cwd: "/tmp/desk", mode: "leaf", tier: "flash" },
+      "gemini-2.5-flash",
+      "sess-leaf",
+    );
+    assert.equal(leafArgs.includes("--no-extensions"), true);
+    assert.deepEqual(leafArgs.slice(-3), ["--session-id", "sess-leaf", "grade"]);
+
+    const coordArgs = buildPiSpawnArgs(
+      { prompt: "/induct q1", cwd: "/tmp/repo", mode: "coordinator" },
+      undefined,
+      "sess-coord",
+    );
+    assert.equal(coordArgs.includes("--no-extensions"), false);
+    assert.deepEqual(coordArgs, ["-p", "--mode", "json", "--session-id", "sess-coord", "/induct q1"]);
+  });
+
+  it("parses BP3_SUBAGENT_DEPTH fail-closed on negative, float, non-numeric, or unsafe values", () => {
+    assert.deepEqual(parseSubagentDepth({}), { ok: true, depth: 0 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: "" }), { ok: true, depth: 0 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: "   " }), { ok: true, depth: 0 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: "0" }), { ok: true, depth: 0 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: "1" }), { ok: true, depth: 1 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: " 2 " }), { ok: true, depth: 2 });
+
+    for (const bad of ["-1", "1.5", "abc", "+1", "1e2", "9999999999999999999999"]) {
+      const res = parseSubagentDepth({ BP3_SUBAGENT_DEPTH: bad });
+      assert.equal(res.ok, false, `expected ${bad} to fail`);
+    }
+  });
+
+  it("buildChildEnv strips parent session/repo/decider vars, preserves BP3_DB/BP3_DESKS_DIR/BP3_GLOBAL_HOME, and sets depth", () => {
+    const parent: NodeJS.ProcessEnv = {
+      PATH: "/usr/bin:/bin",
+      HOME: "/Users/test",
+      BP3_DB: "/tmp/custom.sqlite",
+      BP3_DESKS_DIR: "/tmp/custom-desks",
+      BP3_GLOBAL_HOME: "/tmp/custom-home",
+      BP3_ROOT: "/Users/test/m/bp3",
+      BP3_DECIDER: "human",
+      PI_SESSION_ID: "parent-sid",
+      PI_SESSION_FILE: "/tmp/parent.jsonl",
+      PI_PROVIDER: "google-ai-ultra",
+      PI_MODEL: "gemini-4-neon",
+      PI_REASONING_LEVEL: "medium",
+      BP3_SUBAGENT_DEPTH: "0",
+    };
+    const child = buildChildEnv(parent, 1);
+    for (const key of STRIPPED_CHILD_ENV_KEYS) {
+      assert.equal(child[key], undefined, `expected ${key} to be stripped`);
+      assert.notEqual(parent[key], undefined, `expected parentEnv not to be mutated (${key})`);
+    }
+    assert.equal(child.BP3_DB, "/tmp/custom.sqlite");
+    assert.equal(child.BP3_DESKS_DIR, "/tmp/custom-desks");
+    assert.equal(child.BP3_GLOBAL_HOME, "/tmp/custom-home");
+    assert.equal(child.PATH, "/usr/bin:/bin");
+    assert.equal(child.HOME, "/Users/test");
+    assert.equal(child.BP3_SUBAGENT_DEPTH, "1");
+  });
+
+  it("createPiJsonLineParser matches parsePiJsonLines across arbitrary chunk splits and CRLF", () => {
+    const lines = [
+      "noise before json",
+      JSON.stringify({
+        type: "message_end",
+        message: { role: "assistant", content: "step 1", usage: { input: 42, output: 8 } },
+      }),
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "final 🚀 ok" }],
+          usage: { input: 100, output: 25 },
+        },
+      }),
+    ];
+    const full = lines.join("\r\n"); // trailing line has no newline
+    const expected = parsePiJsonLines(full);
+    assert.deepEqual(expected, { finalText: "final 🚀 ok", tokensIn: 142, tokensOut: 33 });
+
+    for (const step of [1, 3, 7, 19, 64]) {
+      const parser = createPiJsonLineParser();
+      for (let i = 0; i < full.length; i += step) {
+        parser.push(full.slice(i, i + step));
+      }
+      assert.deepEqual(parser.finish(), expected, `mismatch at chunk step=${step}`);
+    }
+  });
 });
 
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import bp3SubagentExtension, {
+  appendTail,
+  createPiSpawner,
   SubagentRegistry,
   type SpawnHandle,
   type SubagentResult,
@@ -251,6 +347,220 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
     if (syncRes.ok && "results" in syncRes) {
       assert.deepEqual(syncRes.results.map((r) => r.session_id), ["sy1", "sy2", "sy3"]);
       assert.deepEqual(syncRes.results.map((r) => r.exit_code), [130, 130, 130]);
+    }
+  });
+
+  it("enforces coordinator depth cap, env sanitization, and batch validation pre-spawn", async () => {
+    const calls: Array<{ args: readonly string[]; cwd: string; sid: string; env?: NodeJS.ProcessEnv }> = [];
+    const spawner: SubagentSpawner = (args, cwd, sid, env) => {
+      calls.push({ args, cwd, sid, env });
+      return {
+        kill: () => {},
+        promise: Promise.resolve({
+          session_id: sid,
+          exit_code: 0,
+          final_text: "ok",
+          tokens_in: 1,
+          tokens_out: 1,
+          wall_s: 0,
+        }),
+      };
+    };
+
+    const rootEnv: NodeJS.ProcessEnv = {
+      PATH: "/usr/bin:/bin",
+      BP3_DB: "/tmp/test.sqlite",
+      BP3_DESKS_DIR: "/tmp/test-desks",
+      BP3_GLOBAL_HOME: "/tmp/test-home",
+      BP3_ROOT: "/Users/test/m/bp3",
+      BP3_DECIDER: "human",
+      PI_SESSION_ID: "parent-session",
+      PI_SESSION_FILE: "/tmp/parent.jsonl",
+      PI_PROVIDER: "google-ai-ultra",
+      PI_MODEL: "gemini-4-neon",
+      PI_REASONING_LEVEL: "medium",
+    };
+
+    // Depth 0: coordinator allowed, omits --no-extensions, sanitizes env, sets depth=1
+    const reg0 = new SubagentRegistry(spawner, {}, rootEnv);
+    const okCoord = await reg0.run([
+      { mode: "coordinator", cwd: "/tmp/repo-a", prompt: "/induct q1", session_id: "coord-1" },
+    ]);
+    assert.equal(okCoord.ok, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].args.includes("--no-extensions"), false);
+    assert.equal(calls[0].env?.BP3_SUBAGENT_DEPTH, "1");
+    assert.equal(calls[0].env?.BP3_DB, "/tmp/test.sqlite");
+    assert.equal(calls[0].env?.BP3_DESKS_DIR, "/tmp/test-desks");
+    assert.equal(calls[0].env?.BP3_GLOBAL_HOME, "/tmp/test-home");
+    for (const key of STRIPPED_CHILD_ENV_KEYS) {
+      assert.equal(calls[0].env?.[key], undefined, `expected ${key} stripped`);
+    }
+
+    // Depth 1: coordinator refused pre-spawn (run & start), leaf allowed with depth=2
+    const reg1 = new SubagentRegistry(spawner, {}, { ...rootEnv, BP3_SUBAGENT_DEPTH: "1" });
+    const refusedRun = await reg1.run([{ mode: "coordinator", cwd: "/tmp", prompt: "nested" }]);
+    assert.equal(refusedRun.ok, false);
+    if (!refusedRun.ok) assert.equal(refusedRun.error, "depth_cap_exceeded");
+    const refusedStart = reg1.start([{ mode: "coordinator", cwd: "/tmp", prompt: "nested" }]);
+    assert.equal(refusedStart.ok, false);
+    if (!refusedStart.ok) assert.equal(refusedStart.error, "depth_cap_exceeded");
+    assert.equal(calls.length, 1);
+
+    const okLeafAt1 = await reg1.run([{ mode: "leaf", cwd: "/tmp", prompt: "grade", session_id: "leaf-2" }]);
+    assert.equal(okLeafAt1.ok, true);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].args.includes("--no-extensions"), true);
+    assert.equal(calls[1].env?.BP3_SUBAGENT_DEPTH, "2");
+
+    // Malformed depth: coordinator fails closed, leaf succeeds clamped to depth=1
+    for (const badDepth of ["bogus", "-1", "1.5"]) {
+      const regBad = new SubagentRegistry(spawner, {}, { ...rootEnv, BP3_SUBAGENT_DEPTH: badDepth });
+      const badCoord = await regBad.run([{ mode: "coordinator", cwd: "/tmp", prompt: "nope" }]);
+      assert.equal(badCoord.ok, false);
+      if (!badCoord.ok) assert.equal(badCoord.error, "depth_cap_exceeded");
+    }
+    const countBeforeLeaf = calls.length;
+    const regBadLeaf = new SubagentRegistry(spawner, {}, { ...rootEnv, BP3_SUBAGENT_DEPTH: "bogus" });
+    const leafBad = await regBadLeaf.run([{ cwd: "/tmp", prompt: "grade" }]);
+    assert.equal(leafBad.ok, true);
+    assert.equal(calls.length, countBeforeLeaf + 1);
+    assert.equal(calls[countBeforeLeaf].env?.BP3_SUBAGENT_DEPTH, "1");
+
+    // Invalid mode, blank prompt/cwd, and duplicate session_id rejected pre-spawn
+    const countBeforeBad = calls.length;
+    const invalidMode = await reg0.run([
+      { mode: "swarm" as unknown as "leaf", cwd: "/tmp", prompt: "hi" },
+    ]);
+    assert.equal(invalidMode.ok, false);
+    if (!invalidMode.ok) assert.equal(invalidMode.error, "invalid_args");
+
+    const blankPrompt = await reg0.run([{ cwd: "/tmp", prompt: "   " }]);
+    assert.equal(blankPrompt.ok, false);
+    if (!blankPrompt.ok) assert.equal(blankPrompt.error, "invalid_args");
+
+    const blankCwd = await reg0.run([{ cwd: " ", prompt: "hi" }]);
+    assert.equal(blankCwd.ok, false);
+    if (!blankCwd.ok) assert.equal(blankCwd.error, "invalid_args");
+
+    const dupSid = await reg0.run([
+      { cwd: "/tmp", prompt: "a", session_id: "dup-1" },
+      { cwd: "/tmp", prompt: "b", session_id: "dup-1" },
+    ]);
+    assert.equal(dupSid.ok, false);
+    if (!dupSid.ok) assert.equal(dupSid.error, "invalid_args");
+    assert.equal(calls.length, countBeforeBad);
+
+    // Tool schema exposes documented mode property
+    let registeredSchema: Record<string, unknown> | undefined;
+    const fakePi = {
+      on: () => {},
+      registerTool: (def: { parameters: Record<string, unknown> }) => {
+        registeredSchema = def.parameters;
+      },
+    };
+    bp3SubagentExtension(fakePi as unknown as Parameters<typeof bp3SubagentExtension>[0], reg0);
+    const props = (
+      (
+        (registeredSchema?.properties as Record<string, unknown>)?.tasks as Record<string, unknown>
+      )?.items as Record<string, unknown>
+    )?.properties as Record<string, Record<string, unknown>>;
+    assert.deepEqual(props.mode.enum, ["leaf", "coordinator"]);
+    assert.equal(typeof props.mode.description, "string");
+    assert.ok((props.mode.description as string).length > 10);
+  });
+
+  it("streams split multi-byte UTF-8 JSONL chunks cleanly and caps trailing stderr at 32 KB", async () => {
+    assert.equal(appendTail("abc", "def", 4), "cdef");
+    assert.equal(appendTail("abc", "def", 0), "");
+
+    const nodeSpawner = createPiSpawner(process.execPath, 100);
+    // Split a 4-byte UTF-8 emoji (🚀 = F0 9F 9A 80) across two raw Buffer writes
+    const utf8Script = `
+      const line = JSON.stringify({
+        type: "message_end",
+        message: { role: "assistant", content: [{ type: "text", text: "shipped 🚀 日本語" }], usage: { input: 12, output: 7 } }
+      }) + "\\n";
+      const buf = Buffer.from(line, "utf8");
+      const rocket = Buffer.from([0xf0, 0x9f, 0x9a, 0x80]);
+      const rocketIdx = buf.indexOf(rocket);
+      process.stdout.write(buf.subarray(0, rocketIdx + 2));
+      setTimeout(() => {
+        process.stdout.write(buf.subarray(rocketIdx + 2));
+      }, 15);
+    `;
+    const utf8Handle = nodeSpawner(["-e", utf8Script], os.tmpdir(), "utf8-1", process.env);
+    const utf8Res = await utf8Handle.promise;
+    assert.equal(utf8Res.exit_code, 0);
+    assert.equal(utf8Res.final_text, "shipped 🚀 日本語");
+    assert.equal(utf8Res.final_text.includes("\uFFFD"), false);
+    assert.equal(utf8Res.tokens_in, 12);
+    assert.equal(utf8Res.tokens_out, 7);
+    // Calling kill() after exit is a safe no-op
+    utf8Handle.kill();
+
+    const stderrScript = `
+      process.stderr.write("A".repeat(40000));
+      process.stderr.write("TAIL_MARKER");
+      process.exit(2);
+    `;
+    const errHandle = nodeSpawner(["-e", stderrScript], os.tmpdir(), "stderr-1", process.env);
+    const errRes = await errHandle.promise;
+    assert.equal(errRes.exit_code, 2);
+    assert.equal(errRes.final_text.endsWith("TAIL_MARKER"), true);
+    assert.equal(errRes.final_text.length, 32 * 1024);
+  });
+
+  it("kills child and spawned grandchild via POSIX process group on cancel", async () => {
+    if (process.platform === "win32") return;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bp3-pgroup-"));
+    try {
+      const pidFile = path.join(tmp, "grandchild.pid");
+      const parentScript = `
+        const { spawn } = require("node:child_process");
+        const fs = require("node:fs");
+        const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 10000)"], { stdio: "ignore" });
+        fs.writeFileSync(${JSON.stringify(pidFile)}, String(grand.pid), "utf8");
+        setInterval(() => {}, 10000);
+      `;
+      const nodeSpawner = createPiSpawner(process.execPath, 100);
+      const handle = nodeSpawner(["-e", parentScript], tmp, "pgroup-1", process.env);
+
+      let grandPid = 0;
+      for (let i = 0; i < 60; i++) {
+        if (fs.existsSync(pidFile)) {
+          const raw = fs.readFileSync(pidFile, "utf8").trim();
+          if (/^[0-9]+$/.test(raw)) {
+            grandPid = Number(raw);
+            break;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.ok(grandPid > 0, "expected grandchild pid to be recorded");
+      // Confirm grandchild is alive before cancel
+      process.kill(grandPid, 0);
+
+      handle.kill();
+      await handle.promise;
+
+      // Confirm grandchild was reaped by process-group signal
+      let alive = true;
+      for (let i = 0; i < 40; i++) {
+        try {
+          process.kill(grandPid, 0);
+          await new Promise((r) => setTimeout(r, 25));
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === "ESRCH") {
+            alive = false;
+            break;
+          }
+          throw err;
+        }
+      }
+      assert.equal(alive, false, `grandchild PID ${grandPid} survived process-group cancel`);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });
