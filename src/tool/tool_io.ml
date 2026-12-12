@@ -14,6 +14,7 @@ type loaded_tool = {
   lt_bin : string;
   lt_bin_resolved : string option;
   lt_skill_path : string option;
+  lt_skills_dir : string option;
   lt_context : (Context_spec.t option, string list) result;
 }
 
@@ -176,6 +177,7 @@ let loaded_of_backpack ~name ~root (cfg : Backpack.t) : loaded_tool =
     | Some { tm_bin = Some b; _ } -> b
     | _ -> name in
   let skill_path = Option.bind cfg.tool (fun tm -> tm.tm_skill) in
+  let skills_dir = Option.bind cfg.tool (fun tm -> tm.tm_skills_dir) in
   let bin_resolved = resolve_binary ~root ~bin in
   let context = Context_spec.load_opt ~expected_repo:cfg.repo root in
   {
@@ -185,6 +187,7 @@ let loaded_of_backpack ~name ~root (cfg : Backpack.t) : loaded_tool =
     lt_bin = bin;
     lt_bin_resolved = bin_resolved;
     lt_skill_path = skill_path;
+    lt_skills_dir = skills_dir;
     lt_context = context;
   }
 
@@ -393,24 +396,74 @@ let write_skill_atomic ~dest ~content : (unit, cli_err) result =
       cli_error Names.e_io (`Assoc [ ("path", json_str dest) ])
         (Printf.sprintf "Failed to write tool skill %s (%s: %s)" dest fn (Unix.error_message e)) 1
 
-let skill_content_for (lt : loaded_tool) : (string, cli_err) result =
+let has_yaml_frontmatter_str text =
+  match String.split_on_char '\n' text with
+  | "---" :: rest -> List.exists (fun l -> l = "---") rest
+  | _ -> false
+
+let render_dir_skill ~repo ~skill_name ~summary ~raw =
+  let body =
+    if has_yaml_frontmatter_str raw then raw
+    else
+      Printf.sprintf "---\nname: %s\ndescription: %s\n---\n\n%s\n"
+        skill_name (Tool.yaml_quote_single_line summary) (String.trim raw) in
+  Tool.render_teach_skill ~name:repo ~description:summary ~body
+
+let discover_skills_dir ~root rel : ((string * string) list, cli_err) result =
+  let abs_dir = Filename.concat root rel in
+  if not (Skills_io.is_dir abs_dir) then
+    cli_not_found "tool.skills_dir" rel
+  else
+    let found =
+      Skills_io.readdir_sorted abs_dir
+      |> List.filter_map (fun entry ->
+           let sub = Filename.concat abs_dir entry in
+           let smd = Filename.concat sub "SKILL.md" in
+           if Skills_io.is_dir sub && Skills_io.file_exists smd then Some (entry, smd)
+           else None) in
+    if found = [] then
+      cli_not_found "tool.skills_dir SKILL.md" rel
+    else Ok found
+
+let expected_skill_names (lt : loaded_tool) : (string list, cli_err) result =
+  match lt.lt_skills_dir with
+  | Some rel ->
+      let+ items = discover_skills_dir ~root:lt.lt_root rel in
+      List.map fst items
+  | None -> Ok [ lt.lt_name ]
+
+let skill_entries_for (lt : loaded_tool) : ((string * string) list, cli_err) result =
   let summary =
     let s = summary_of_loaded lt in
     if s <> "" then s else Printf.sprintf "Use the %s CLI plugin (%s)." lt.lt_name lt.lt_bin in
-  match lt.lt_skill_path with
-  | Some rel ->
+  match lt.lt_skills_dir, lt.lt_skill_path with
+  | Some rel, _ ->
+      let* items = discover_skills_dir ~root:lt.lt_root rel in
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | (skill_name, abs_file) :: rest ->
+            let* raw = read_file_r abs_file in
+            let rendered = render_dir_skill ~repo:lt.lt_name ~skill_name ~summary ~raw in
+            go ((skill_name, rendered) :: acc) rest in
+      go [] items
+  | None, Some rel ->
       let abs = Filename.concat lt.lt_root rel in
       if not (Skills_io.file_exists abs) then
         cli_not_found "tool.skill" rel
       else
         let+ raw = read_file_r abs in
-        Tool.render_teach_skill ~name:lt.lt_name ~description:summary ~body:raw
-  | None ->
+        [ (lt.lt_name, Tool.render_teach_skill ~name:lt.lt_name ~description:summary ~body:raw) ]
+  | None, None ->
       let tr = teach_one ~offline:false lt in
-      Ok (Tool.render_teach_skill ~name:lt.lt_name ~description:summary ~body:tr.tr_card)
+      Ok [ (lt.lt_name, Tool.render_teach_skill ~name:lt.lt_name ~description:summary ~body:tr.tr_card) ]
 
-let run_install ~harnesses tools : (string list * string list, cli_err) result =
-  let home = Skills_io.global_home () in
+let owned_by_tool_repo ~repo text =
+  let prefix = Printf.sprintf "%s for %s." Tool.tool_marker_prefix repo in
+  String.split_on_char '\n' text
+  |> List.exists (String.starts_with ~prefix)
+
+let run_install ?global_home ~harnesses tools : (string list * string list, cli_err) result =
+  let home = Option.value global_home ~default:(Skills_io.global_home ()) in
   let dest_dirs =
     harnesses
     |> List.filter_map Skills.global_harness_target
@@ -419,24 +472,37 @@ let run_install ~harnesses tools : (string list * string list, cli_err) result =
   let rec prepare_plan acc = function
     | [] -> Ok (List.rev acc)
     | (lt : loaded_tool) :: rest ->
-        let* rendered = skill_content_for lt in
-        let rec check_dirs d_acc = function
-          | [] -> Ok d_acc
-          | dir :: d_rest ->
-              let dest = Filename.concat (Filename.concat dir lt.lt_name) "SKILL.md" in
-              if Skills_io.file_exists dest then
-                let* existing = read_file_r dest in
-                if not (Tool.has_tool_generated_marker existing) then
-                  cli_error Names.e_protected_file
-                    (`Assoc [ ("tool", json_str lt.lt_name); ("path", json_str dest) ])
-                    ("Refusing to overwrite unowned SKILL.md without `<!-- GENERATED by bp3 tool install` marker: " ^ dest) 1
-                else if existing = rendered then
-                  check_dirs ((`Skip dest) :: d_acc) d_rest
-                else
-                  check_dirs ((`Write (dest, rendered)) :: d_acc) d_rest
-              else
-                check_dirs ((`Write (dest, rendered)) :: d_acc) d_rest in
-        let* ops = check_dirs [] dest_dirs in
+        let* entries = skill_entries_for lt in
+        let rec check_entries e_acc = function
+          | [] -> Ok e_acc
+          | (skill_name, rendered) :: e_rest ->
+              let rec check_dirs d_acc = function
+                | [] -> Ok d_acc
+                | dir :: d_rest ->
+                    let dest = Filename.concat (Filename.concat dir skill_name) "SKILL.md" in
+                    if Skills_io.file_exists dest then
+                      let* existing = read_file_r dest in
+                      if not (owned_by_tool_repo ~repo:lt.lt_name existing) then
+                        let why =
+                          if Tool.has_tool_generated_marker existing then
+                            Printf.sprintf
+                              "Refusing to overwrite SKILL.md owned by another repo (expected marker for %s): %s"
+                              lt.lt_name dest
+                          else
+                            "Refusing to overwrite unowned SKILL.md without `<!-- GENERATED by bp3 tool install` marker: "
+                            ^ dest in
+                        cli_error Names.e_protected_file
+                          (`Assoc [ ("tool", json_str lt.lt_name); ("skill", json_str skill_name); ("path", json_str dest) ])
+                          why 1
+                      else if existing = rendered then
+                        check_dirs ((`Skip dest) :: d_acc) d_rest
+                      else
+                        check_dirs ((`Write (dest, rendered)) :: d_acc) d_rest
+                    else
+                      check_dirs ((`Write (dest, rendered)) :: d_acc) d_rest in
+              let* ops = check_dirs [] dest_dirs in
+              check_entries (List.rev_append ops e_acc) e_rest in
+        let* ops = check_entries [] entries in
         prepare_plan (List.rev_append ops acc) rest in
   let* ops = prepare_plan [] tools in
   let rec apply installed skipped = function

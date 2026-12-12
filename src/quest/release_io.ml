@@ -27,11 +27,11 @@ type opts = {
 
 let help_release =
   "bp3 release - atomic CAS quest/map promotion and semver release (GitHub Release or annotated git tag):\n\
-  \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
-  \  bp3 release --map <slug> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
-  \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-install] [--dry-run] [--format json|table]\n\
+  \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--format json|table]\n\
+  \  bp3 release --map <slug> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--format json|table]\n\
+  \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--format json|table]\n\
   \  bp3 release (<quest> | --tag <vX.Y.Z>) --publish-only [--target <branch>] [--remote <name>] [--format json|table]\n\
-  Requires BP3_DECIDER=human for any real release (--dry-run is read-only).\n\
+  Requires BP3_DECIDER=human for any real release (--dry-run is read-only). --no-install is an alias for --no-deploy.\n\
   Example: BP3_DECIDER=human bp3 release 2026-11-23-quest-promote-release\n"
 
 let parse_args args : (opts, cli_err) result =
@@ -73,8 +73,8 @@ let parse_args args : (opts, cli_err) result =
     | "--no-gh" :: rest ->
         if acc.no_gh then cli_usage "duplicate flag --no-gh"
         else loop seen_remote seen_fmt { acc with no_gh = true } rest
-    | "--no-install" :: rest ->
-        if acc.no_install then cli_usage "duplicate flag --no-install"
+    | ("--no-deploy" | "--no-install") :: rest ->
+        if acc.no_install then cli_usage "cannot duplicate or combine --no-deploy and --no-install"
         else loop seen_remote seen_fmt { acc with no_install = true } rest
     | "--ff-only" :: rest ->
         if acc.ff_only then cli_usage "duplicate flag --ff-only"
@@ -170,6 +170,85 @@ let default_self_install ~install_root ~tag ~version ~commit : (string option, c
 let self_install_hook :
     (install_root:string -> tag:string -> version:string -> commit:string -> (string option, cli_err) result) ref =
   ref default_self_install
+
+type post_deploy_summary = {
+  pd_status : string; (* "ok" | "failed" | "skipped" *)
+  pd_deployments : Yojson.Safe.t list;
+  pd_retry_commands : string list;
+  pd_detail : string option;
+}
+
+type release_deploy_fn =
+  install_root:string -> tag:string -> commit:string -> decider:string ->
+  (post_deploy_summary, cli_err) result
+
+let skipped_deploy_summary = {
+  pd_status = "skipped";
+  pd_deployments = [];
+  pd_retry_commands = [];
+  pd_detail = None;
+}
+
+let run_post_tag_deploy ?on_release_deploy ~(opts : opts) ~target_wts ~tag_opt ~next_ver ~new_tip ~decider ()
+  : (string option * post_deploy_summary, cli_err) result =
+  let env_skip =
+    Sys.getenv_opt "BP3_RELEASE_NO_DEPLOY" = Some "1"
+    || Sys.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
+  let skip = opts.no_install || env_skip in
+  let install_root = match target_wts with wt :: _ -> wt | [] -> current_root () in
+  match repo_mode (), tag_opt, next_ver with
+  | "self", Some t, Some nv when not skip ->
+      let+ pref = !self_install_hook ~install_root ~tag:t ~version:nv ~commit:new_tip in
+      (pref, { skipped_deploy_summary with pd_status = "ok" })
+  | _, Some t, Some _ when not skip ->
+      (match on_release_deploy with
+       | Some f ->
+           let+ summary = f ~install_root ~tag:t ~commit:new_tip ~decider in
+           (None, summary)
+       | None -> Ok (None, skipped_deploy_summary))
+  | _ -> Ok (None, skipped_deploy_summary)
+
+let deploy_failure_verdict ~tag_opt ~commit ~released_desks ~kept_desks ~branch_deleted ~pd =
+  let kept_desk_json (run_id, path, reason) =
+    `Assoc [ ("run_id", json_str run_id); ("path", json_str path); ("reason", json_str reason) ] in
+  let retry_list = `List (List.map json_str pd.pd_retry_commands) in
+  let deps_list = `List pd.pd_deployments in
+  let released_list = `List (List.map json_str released_desks) in
+  let guidance =
+    let detail_part =
+      match pd.pd_detail with
+      | Some d when d <> "" -> d ^ ". "
+      | _ -> "" in
+    let retry_part =
+      match pd.pd_retry_commands with
+      | [] -> "Re-run `bp3 registry up` manually."
+      | cmds -> "Retry with: " ^ String.concat " && " cmds in
+    "Local git release tag succeeded, but post-tag deploy failed: " ^ detail_part ^ retry_part in
+  `Assoc [
+    ("ok", `Bool false);
+    ("local_tagged", `Bool true);
+    ("tag", opt_json tag_opt);
+    ("commit", json_str commit);
+    ("deploy_status", json_str "failed");
+    ("deployments", deps_list);
+    ("retry_commands", retry_list);
+    ("released_desks", released_list);
+    ("kept_desks", `List (List.map kept_desk_json kept_desks));
+    ("branch_deleted", `Bool branch_deleted);
+    ("error", `Assoc [
+      ("code", json_str Names.e_deploy_failed);
+      ("facts", `Assoc [
+        ("tag", opt_json tag_opt);
+        ("commit", json_str commit);
+        ("local_tagged", `Bool true);
+        ("deploy_status", json_str "failed");
+        ("deployments", deps_list);
+        ("retry_commands", retry_list);
+        ("released_desks", released_list);
+      ]);
+      ("guidance", json_str guidance);
+    ]);
+  ]
 
 let list_v_tags () =
   let out, code = git_out [ "tag"; "-l"; "v*" ] in
@@ -471,14 +550,14 @@ let format_table_verdict v =
             "target"; "strategy"; "drift_kind";
             "verified_merged"; "attempts"; "declared_bump"; "bump"; "previous_tag"; "tag";
             "commit"; "release_kind"; "repo"; "release_url";
-            "installed_prefix"; "released_desks"; "kept_desks";
+            "installed_prefix"; "deploy_status"; "released_desks"; "kept_desks";
             "branch_deleted"; "dry_run" ]
         else
           [ "mode"; "quest"; "lifecycle"; "lifecycle_source";
             "target"; "strategy"; "drift_kind";
             "verified_merged"; "attempts"; "declared_bump"; "bump"; "previous_tag"; "tag";
             "commit"; "release_kind"; "repo"; "release_url";
-            "installed_prefix"; "released_desks"; "kept_desks";
+            "installed_prefix"; "deploy_status"; "released_desks"; "kept_desks";
             "branch_deleted"; "dry_run" ] in
       List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) base_keys;
       (match List.assoc_opt "warnings" fs with
@@ -599,7 +678,7 @@ let release_commit_msg ~quest_opt ~tag_opt ~subject ~body_summary =
     | None, None -> "chore(release): " ^ subject in
   Printf.sprintf "%s\n\n%s\n" subj body_summary
 
-let run_result ?on_map argv id : (int, cli_err) result =
+let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
   let* opts = parse_args argv in
   if opts.help then (print_string help_release; Ok 0)
   else if opts.map <> None then
@@ -902,6 +981,8 @@ let run_result ?on_map argv id : (int, cli_err) result =
           ("repo", opt_json gh_repo);
           ("release_url", `Null);
           ("installed_prefix", `Null);
+          ("deploy_status", json_str "skipped");
+          ("deployments", `List []);
           ("dry_run", `Bool true);
           ("notes", json_str notes.Release.body);
         ] @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
@@ -987,45 +1068,52 @@ let run_result ?on_map argv id : (int, cli_err) result =
                   push_and_create_gh_release ~remote:opts.remote ~target ~tag:t ~repo:r
                     ~title:notes.Release.title ~body:notes.Release.body ~commit:new_tip
               | _ -> Ok None in
-            let* installed_prefix =
-              let env_skip = Sys.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
-              let install_root = match target_wts with wt :: _ -> wt | [] -> current_root () in
-              match repo_mode (), tag_opt, next_ver with
-              | "self", Some t, Some nv when not opts.no_install && not env_skip ->
-                  !self_install_hook ~install_root ~tag:t ~version:nv ~commit:new_tip
-              | _ -> Ok None in
             let (released_desks, kept_desks, branch_deleted, warnings) =
               match opts.quest with
               | Some q -> Worktree.cleanup_quest ~quest:q ~target ~source_tip:new_tip ~dry_run:false
               | None -> ([], [], false, []) in
-            let v = `Assoc ([
-              ("ok", `Bool true);
-              ("mode", json_str mode);
-              ("quest", opt_json opts.quest);
-              ("state", (if opts.quest <> None then json_str "landed" else `Null));
-            ] @ lc_fields @ [
-              ("target", json_str target);
-              ("strategy", json_str strategy);
-              ("drift_kind", json_str (Release.drift_kind_to_string drift));
-              ("verified_merged", json_str verified_merged);
-              ("attempts", `Int attempt);
-              ("previous_tag", opt_json prev_tag);
-              ("version", opt_json next_ver);
-              ("tag", opt_json tag_opt);
-              ("declared_bump", json_str (Release.bump_to_string declared_bump));
-              ("bump", json_str (Release.bump_to_string bump));
-              ("commit", json_str new_tip);
-              ("release_kind", json_str release_kind);
-              ("repo", opt_json gh_repo);
-              ("release_url", opt_json release_url);
-              ("installed_prefix", opt_json installed_prefix);
-              ("dry_run", `Bool false);
-              ("notes", json_str notes.Release.body);
-            ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
-            emit_verdict ~fmt:opts.fmt v;
-            Ok 0
+            let decider = Store.decider_to_string id.decider in
+            let* (installed_prefix, pd) =
+              run_post_tag_deploy ?on_release_deploy ~opts ~target_wts ~tag_opt
+                ~next_ver ~new_tip ~decider () in
+            if pd.pd_status = "failed" then begin
+              let v =
+                deploy_failure_verdict ~tag_opt ~commit:new_tip
+                  ~released_desks ~kept_desks ~branch_deleted ~pd in
+              emit_verdict ~fmt:opts.fmt v;
+              Ok 1
+            end else begin
+              let v = `Assoc ([
+                ("ok", `Bool true);
+                ("mode", json_str mode);
+                ("quest", opt_json opts.quest);
+                ("state", (if opts.quest <> None then json_str "landed" else `Null));
+              ] @ lc_fields @ [
+                ("target", json_str target);
+                ("strategy", json_str strategy);
+                ("drift_kind", json_str (Release.drift_kind_to_string drift));
+                ("verified_merged", json_str verified_merged);
+                ("attempts", `Int attempt);
+                ("previous_tag", opt_json prev_tag);
+                ("version", opt_json next_ver);
+                ("tag", opt_json tag_opt);
+                ("declared_bump", json_str (Release.bump_to_string declared_bump));
+                ("bump", json_str (Release.bump_to_string bump));
+                ("commit", json_str new_tip);
+                ("release_kind", json_str release_kind);
+                ("repo", opt_json gh_repo);
+                ("release_url", opt_json release_url);
+                ("installed_prefix", opt_json installed_prefix);
+                ("deploy_status", json_str pd.pd_status);
+                ("deployments", `List pd.pd_deployments);
+                ("dry_run", `Bool false);
+                ("notes", json_str notes.Release.body);
+              ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
+              emit_verdict ~fmt:opts.fmt v;
+              Ok 0
+            end
       end in
     try_release 1
 
-let run ?on_map argv id =
-  unwrap_cli_result (run_result ?on_map argv id)
+let run ?on_map ?on_release_deploy argv id =
+  unwrap_cli_result (run_result ?on_map ?on_release_deploy argv id)

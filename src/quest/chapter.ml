@@ -60,6 +60,7 @@ type repo_ctx = {
   rc_domains : Backpack.domain list;
   rc_context : Context_spec.t option;
   rc_quest : Quest_spec.t;
+  rc_bp3_in_bp3 : bool;
   rc_map_owns : string list;
   rc_landed_nodes : string list;
   rc_file_exists : (string -> bool) option;
@@ -207,6 +208,9 @@ let tokenize_paths s =
   flush ();
   List.rev !out
 
+let strip_dot_slash p =
+  if String.starts_with ~prefix:"./" p then String.sub p 2 (String.length p - 2) else p
+
 let is_skill_path p =
   String.starts_with ~prefix:"skills/" p
   || String.starts_with ~prefix:".agents/skills/" p
@@ -216,9 +220,13 @@ let is_skill_path p =
 let is_code_path p =
   String.starts_with ~prefix:"src/" p || String.starts_with ~prefix:"scripts/" p
 
-let has_skill_code_mix paths =
-  let has_skill = List.exists is_skill_path paths in
-  let has_code = List.exists is_code_path paths in
+let has_skill_code_mix ~bp3_in_bp3 paths =
+  let norm = List.map strip_dot_slash paths in
+  let has_skill = List.exists is_skill_path norm in
+  let has_code =
+    List.exists
+      (fun p -> is_code_path p && not (bp3_in_bp3 && p = "src/skills/skills.ml"))
+      norm in
   has_skill && has_code
 
 (* ---------- individual chapter checks ---------- *)
@@ -691,9 +699,6 @@ let contains_substr_ci ~haystack ~needle =
       else scan (i + 1) in
     scan 0
 
-let strip_dot_slash p =
-  if String.starts_with ~prefix:"./" p then String.sub p 2 (String.length p - 2) else p
-
 let is_skill_md_path p =
   match String.split_on_char '/' (strip_dot_slash p) with
   | [ "skills"; name; "SKILL.md" ] when name <> "" -> true
@@ -779,7 +784,7 @@ let check_nodes (ctx : repo_ctx) =
     List.filter_map
       (fun (n : Quest_spec.node_spec) ->
         let paths = tokenize_paths n.output in
-        if has_skill_code_mix paths then
+        if has_skill_code_mix ~bp3_in_bp3:ctx.rc_bp3_in_bp3 paths then
           Some
             (mk ~evidence:n.id Nodes "chapter.skill_node_mixed" Major
                (Printf.sprintf
@@ -844,7 +849,7 @@ let check_quest ?chapter ctx =
    (2) unresolved critical red_chair findings on the quest. *)
 let check_pre_grade ~changed_files ~node_spec ~ctx =
   let mix_fs =
-    if has_skill_code_mix changed_files then
+    if has_skill_code_mix ~bp3_in_bp3:ctx.rc_bp3_in_bp3 changed_files then
       [ mk ~evidence:node_spec.Quest_spec.id Nodes "chapter.skill_node_mixed" Major
           (Printf.sprintf
              "Commit for %s mixes skill files (skills/) with code files (src/|scripts/); split skill updates into their own node (step 6.6)."

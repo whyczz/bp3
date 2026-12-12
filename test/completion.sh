@@ -163,7 +163,17 @@ for v in add list read claim unclaim "done" dismiss; do has "$out" "$v"; done
 out=$(_bp3_candidates warden "")
 has "$out" toy-drive; has "$out" --no-sessions; has "$out" --all; has "$out" --last
 out=$(_bp3_candidates release "")
-has "$out" toy-drive; has "$out" --map; lacks "$out" --partial; has "$out" --commit; has "$out" --bump; has "$out" --ff-only; has "$out" --no-gh; has "$out" --no-install; has "$out" --dry-run; has "$out" --publish-only
+has "$out" toy-drive; has "$out" --map; lacks "$out" --partial; has "$out" --commit; has "$out" --bump; has "$out" --ff-only; has "$out" --no-gh; has "$out" --no-deploy; has "$out" --no-install; has "$out" --dry-run; has "$out" --publish-only
+out=$(_bp3_candidates "")
+has "$out" registry
+out=$(_bp3_candidates registry "")
+for v in list find status up rollback history; do has "$out" "$v"; done
+out=$(_bp3_candidates registry status "--")
+has "$out" --probe; has "$out" --type; has "$out" --format
+out=$(_bp3_candidates registry up "--")
+has "$out" --all; has "$out" --target; has "$out" --build; has "$out" --force; has "$out" --dry-run
+out=$(_bp3_candidates registry list --type "")
+has "$out" tool; has "$out" service
 out=$(_bp3_candidates config "")
 has "$out" --source; has "$out" --format
 out=$(_bp3_candidates harness "")
@@ -324,6 +334,18 @@ if command -v zsh >/dev/null 2>&1; then
   has "$out" md; has "$out" json; lacks "$out" table
   out=$(zcand tool check mock-ok --format "")
   has "$out" json; has "$out" table; lacks "$out" md
+  out=$(zcand "")
+  has "$out" registry
+  out=$(zcand registry "")
+  for v in list find status up rollback history; do has "$out" "$v"; done
+  out=$(zcand registry status "--")
+  has "$out" --probe; has "$out" --type; has "$out" --format
+  out=$(zcand registry up "--")
+  has "$out" --all; has "$out" --target; has "$out" --build; has "$out" --force; has "$out" --dry-run
+  out=$(zcand registry list --type "")
+  has "$out" tool; has "$out" service
+  out=$(zcand release "")
+  has "$out" --no-deploy; has "$out" --no-install
 fi
 
 # --- silent failure: unbuilt binary / non-bp3 cwd says nothing ---

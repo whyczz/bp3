@@ -645,6 +645,7 @@ let do_update quest node edge fl id =
                               rc_domains = domains;
                               rc_context = ctx_opt;
                               rc_quest = spec;
+                              rc_bp3_in_bp3 = (repo_mode () = "self");
                               rc_map_owns = [];
                               rc_landed_nodes = [];
                               rc_file_exists = None;
@@ -1495,7 +1496,7 @@ let repo_config_warnings () =
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
 let usage_text =
-  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain <llm-tool|web-automation>]... | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 red-ink start|tick|advance|back|resume|status|finish [...] | bp3 pass list|render [...] | bp3 tool list|teach|install|check [...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info|backup|check|config [...] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
+  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain <llm-tool|web-automation>]... | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 red-ink start|tick|advance|back|resume|status|finish [...] | bp3 pass list|render [...] | bp3 tool list|teach|install|check [...] | bp3 registry list|find|status|up|rollback|history [...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info|backup|check|config [...] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
 
 let drain_stdin_if_piped () =
   if not (try Unix.isatty Unix.stdin with Unix.Unix_error _ -> false) then
@@ -1604,6 +1605,7 @@ let do_q_check argv =
           rc_domains = (match repo_cfg_opt with Some c -> c.Backpack.domains | None -> []);
           rc_context = context_opt;
           rc_quest = spec;
+          rc_bp3_in_bp3 = (repo_mode () = "self");
           rc_map_owns = [];
           rc_landed_nodes = landed_nodes;
           rc_file_exists = Some file_exists_in_repo;
@@ -1925,6 +1927,7 @@ let run argv =
   | "repo" :: rest -> Repo_cli.run rest
   | "ticket" :: rest -> Ticket_cli.run rest
   | "tool" :: rest -> Tool_cli.run rest
+  | "registry" :: rest -> Registry_cli.run rest
   | "harness" :: rest -> Gitx.resolve_git_root (); do_harness rest
   | "config" :: (h :: _) when is_help h -> print_string help_config; 0
   | "config" :: rest ->
@@ -1932,7 +1935,20 @@ let run argv =
       let (source, fmt) = parse_config_flags rest in
       print_verdict ~fmt (Config.view ~source); 0
   | "warden" :: rest -> Gitx.resolve_git_root (); do_warden rest
-  | "release" :: rest -> Gitx.resolve_git_root (); Release_io.run ~on_map:Map_release_io.run rest id
+  | "release" :: rest ->
+      Gitx.resolve_git_root ();
+      let on_release_deploy ~install_root ~tag ~commit ~decider =
+        let open Syntax.Result_syntax in
+        let+ s = Registry_io.run_on_release ~install_root ~tag ~commit ~decider () in
+        {
+          Release_io.pd_status = s.rds_status;
+          pd_deployments = s.rds_deployments;
+          pd_retry_commands = s.rds_retry_commands;
+          pd_detail = s.rds_detail;
+        } in
+      Release_io.run
+        ~on_map:(Map_release_io.run ~on_release_deploy)
+        ~on_release_deploy rest id
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
   | "worktree" :: rest ->
       Gitx.resolve_git_root ();

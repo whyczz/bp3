@@ -585,4 +585,61 @@ hdesk list --quest rorelq | jq -e '(.worktrees | length) == 0' >/dev/null \
   || fail "desk prune did not clear pending worktree metadata"
 git branch -d quest/rorelq >/dev/null
 
+# --- Ticket #75: bp3 harness desk prune protects active map-* desks and never deletes same-slug quest/<slug> ---
+mkdir -p "$work/repo/docs/maps/activemap" "$work/repo/docs/maps/termmap"
+cat > "$work/repo/docs/maps/activemap/map.json" <<'EOF'
+{"version":1,"map":"activemap","title":"Active Map","tldr":"Keep active map desk alive during desk prune.","status":"proposed","tracks":[{"id":"t1","quests":[]}]}
+EOF
+cat > "$work/repo/docs/maps/termmap/map.json" <<'EOF'
+{"version":1,"map":"termmap","title":"Terminal Map","tldr":"Release terminal map desk cleanly during desk prune.","status":"landed","tracks":[{"id":"t1","quests":[]}]}
+EOF
+git add docs/maps/activemap/map.json docs/maps/termmap/map.json && git commit -qm "docs: map prune fixtures"
+# Create a same-slug quest/termmap branch at master to prove releasing map-termmap NEVER deletes quest/termmap
+git branch quest/termmap master
+# 1. Active 0-commit map desk (map/activemap sits right at master, maps.status='active' in SQLite)
+act_map_desk=$(hdesk prepare --map activemap | jq -r '.path')
+# 2. Terminal (landed) 0-commit map desk
+term_map_desk=$(hdesk prepare --map termmap | jq -r '.path')
+sqlite3 "$BP3_DB" "UPDATE maps SET status='landed' WHERE slug='termmap';"
+mp_dry=$(hdesk prune --dry-run)
+echo "$mp_dry" | jq -e '.ok == true and ([.kept[] | select(.run_id == "map-activemap" and .reason == "active")] | length) == 1 and (.released | index("map-termmap")) != null and (.deleted_branches | index("map/termmap")) != null and (.deleted_branches | index("quest/termmap")) == null' >/dev/null \
+  || fail "map prune dry-run mismatch: $mp_dry"
+mp_real=$(hdesk prune)
+echo "$mp_real" | jq -e '.ok == true and ([.kept[] | select(.run_id == "map-activemap" and .reason == "active")] | length) == 1 and (.released | index("map-termmap")) != null and (.deleted_branches | index("map/termmap")) != null and (.deleted_branches | index("quest/termmap")) == null' >/dev/null \
+  || fail "map prune real mismatch: $mp_real"
+[ -d "$act_map_desk" ] || fail "desk prune removed active map desk"
+[ ! -e "$term_map_desk" ] || fail "desk prune left terminal map desk on disk"
+git show-ref --verify --quiet refs/heads/map/activemap || fail "desk prune deleted active map/activemap branch"
+if git show-ref --verify --quiet refs/heads/map/termmap; then fail "desk prune left terminal merged map/termmap branch"; fi
+git show-ref --verify --quiet refs/heads/quest/termmap || fail "desk prune erroneously deleted same-slug quest/termmap branch"
+# 3. Missing-path (rebooted) active map desk clears stale record WITHOUT deleting active map/activemap branch
+rm -rf "$act_map_desk"
+mp_reboot=$(hdesk prune)
+echo "$mp_reboot" | jq -e '.ok == true and (.released | index("map-activemap")) != null and (.deleted_branches | index("map/activemap")) == null' >/dev/null \
+  || fail "rebooted active map prune deleted branch: $mp_reboot"
+git show-ref --verify --quiet refs/heads/map/activemap || fail "rebooted active map prune deleted map/activemap branch"
+# 4. Canceled map desk is released (deleting map/canmap while preserving same-slug quest/canmap),
+#    and SQLite-absent proposed map.json fallback keeps the map desk alive.
+mkdir -p "$work/repo/docs/maps/canmap" "$work/repo/docs/maps/propmap"
+cat > "$work/repo/docs/maps/canmap/map.json" <<'EOF'
+{"version":1,"map":"canmap","title":"Canceled Map","tldr":"Release canceled map desk cleanly.","status":"canceled","tracks":[{"id":"t1","quests":[]}]}
+EOF
+cat > "$work/repo/docs/maps/propmap/map.json" <<'EOF'
+{"version":1,"map":"propmap","title":"Proposed Map","tldr":"Keep proposed map desk alive when SQLite row absent.","status":"proposed","tracks":[{"id":"t1","quests":[]}]}
+EOF
+git add docs/maps/canmap/map.json docs/maps/propmap/map.json && git commit -qm "docs: canceled and proposed map fixtures"
+git branch quest/canmap master
+can_map_desk=$(hdesk prepare --map canmap | jq -r '.path')
+sqlite3 "$BP3_DB" "UPDATE maps SET status='canceled' WHERE slug='canmap';"
+prop_map_desk=$(hdesk prepare --map propmap | jq -r '.path')
+sqlite3 "$BP3_DB" "DELETE FROM maps WHERE slug='propmap';"
+mp_can=$(hdesk prune)
+echo "$mp_can" | jq -e '.ok == true and (.released | index("map-canmap")) != null and (.deleted_branches | index("map/canmap")) != null and (.deleted_branches | index("quest/canmap")) == null and ([.kept[] | select(.run_id == "map-propmap" and .reason == "active")] | length) == 1' >/dev/null \
+  || fail "canceled/proposed map prune mismatch: $mp_can"
+[ ! -e "$can_map_desk" ] && [ -d "$prop_map_desk" ] || fail "canceled/proposed map disk mismatch"
+git show-ref --verify --quiet refs/heads/quest/canmap || fail "canceled map prune deleted same-slug quest/canmap"
+hdesk release --map propmap >/dev/null
+# Clean up fixture branches
+git branch -d map/activemap map/propmap quest/termmap quest/canmap >/dev/null
+
 echo "worktree tests: ok"

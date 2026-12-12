@@ -228,6 +228,7 @@ let validate_quest_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
         rc_domains = (match repo_cfg_opt with Some c -> c.Backpack.domains | None -> []);
         rc_context = context_opt;
         rc_quest = spec;
+        rc_bp3_in_bp3 = (Gitx.repo_mode () = "self");
         rc_map_owns = [];
         rc_landed_nodes = [];
         rc_file_exists = Some (fun rel -> Sys.file_exists (Filename.concat root rel));

@@ -1445,6 +1445,48 @@ let case_human_gate_fix_split_from_post_land_bugfix _ =
   assert_bool "non-trailing gate fires post_land_bugfix" (has_rule "post_land_bugfix" fs_early);
   assert_bool "non-trailing gate does NOT fire human_gate_fix" (not (has_rule "human_gate_fix" fs_early))
 
+let case_feedback_applied_shas_exempt_post_land_bugfix _ =
+  (* 1. Pure extraction edge cases *)
+  assert_equal [ "c2a8922" ] (Warden.extract_applied_shas "applied c2a8922 (wave-auto)");
+  assert_equal [ "c2a8922"; "dbd7ddf" ] (Warden.extract_applied_shas "applied c2a8922, dbd7ddf (wave-auto)");
+  assert_equal [ "a1b2c3d4e5f6" ] (Warden.extract_applied_shas "  Applied: `A1B2C3D4E5F6`. ");
+  assert_equal [ "0123456789abcdef0123456789abcdef01234567" ]
+    (Warden.extract_applied_shas "applied 0123456789abcdef0123456789abcdef01234567");
+  assert_equal [] (Warden.extract_applied_shas "applied   ");
+  assert_equal [] (Warden.extract_applied_shas "applied fix");
+  assert_equal [] (Warden.extract_applied_shas "applied dead");
+  assert_equal [] (Warden.extract_applied_shas "skipped c2a8922");
+  assert_equal None (Warden.parse_feedback_json ~quest:"q-bad" "{not json");
+  (* 2. parse_feedback_json collects proposals[].disposition SHAs *)
+  let fb_json =
+    {|{"quest":"q-auto","rule_ids":[],"proposals":[
+        {"id":"p1","disposition":"applied c2a8922 (wave-auto)"},
+        {"id":"p2","disposition":"applied: `dbd7ddf`, dead, fix"},
+        {"id":"p3","disposition":"skipped 9999999"}
+      ]}|} in
+  let fb = Option.get (Warden.parse_feedback_json ~quest:"q-auto" fb_json) in
+  assert_equal [ "c2a8922"; "dbd7ddf" ] fb.fb_applied_shas;
+  let other_fb =
+    Option.get (Warden.parse_feedback_json ~quest:"q-other"
+      {|{"quest":"q-other","proposals":[{"disposition":"applied 9999999"}]}|}) in
+  let c1 = { Warden.plc_sha = "c2a8922111111111111111111111111111111111"; plc_subject = "fix(warden): minor 1"; plc_ts = None } in
+  let c2 = { Warden.plc_sha = "DBD7DDF222222222222222222222222222222222"; plc_subject = "fix(warden): minor 2"; plc_ts = None } in
+  let c_unrec = { Warden.plc_sha = "9999999333333333333333333333333333333333"; plc_subject = "fix: unrecorded hotfix"; plc_ts = None } in
+  (* All post-land commits recorded in q-auto feedback.json -> 0 post_land_bugfix *)
+  let ev_clean = mk_ev ~feedback_records:[ fb; other_fb ]
+      [ mk_quest ~quest:"q-auto" ~nodes:[ clean_node () ] ~post_land:[ c1; c2 ] () ] in
+  assert_bool "recorded wave-auto SHAs exempt post_land_bugfix"
+    (not (has_rule "post_land_bugfix" (Warden.run ev_clean)));
+  (* Unrecorded commit (even if recorded on another quest!) still fires Major post_land_bugfix *)
+  let ev_mixed = mk_ev ~feedback_records:[ fb; other_fb ]
+      [ mk_quest ~quest:"q-auto" ~nodes:[ clean_node () ] ~post_land:[ c1; c_unrec ] () ] in
+  let fs_mixed = Warden.run ev_mixed in
+  assert_bool "unrecorded commit still fires post_land_bugfix" (has_rule "post_land_bugfix" fs_mixed);
+  let f = find_rule "post_land_bugfix" fs_mixed in
+  assert_equal Warden.Major f.severity;
+  assert_equal ~printer:Fun.id "1 commits" f.observed;
+  assert_equal ~printer:Fun.id "git:9999999" f.evidence_ref
+
 let law_post_land_commit_split_conserves_commits =
   let open QCheck2.Gen in
   let gen =
@@ -2174,6 +2216,7 @@ let suite =
     "case_red_ink_auto_delegation_across_slices_and_resume_reset" >:: case_red_ink_auto_delegation_across_slices_and_resume_reset;
     "case_session_quest_partitioning_stops_cross_quest_bleed" >:: case_session_quest_partitioning_stops_cross_quest_bleed;
     "case_human_gate_fix_split_from_post_land_bugfix" >:: case_human_gate_fix_split_from_post_land_bugfix;
+    "case_feedback_applied_shas_exempt_post_land_bugfix" >:: case_feedback_applied_shas_exempt_post_land_bugfix;
     "case_plug_1_multi_active_quest" >:: case_plug_1_multi_active_quest;
     "case_plug_missing_repo_config" >:: case_plug_missing_repo_config;
     "case_plug_2_cycle_outlier" >:: case_plug_2_cycle_outlier;

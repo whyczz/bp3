@@ -39,6 +39,7 @@ type ledger_entry = {
 type feedback_record = {
   fb_quest : string;
   fb_rule_ids : string list;
+  fb_applied_shas : string list;
 }
 
 type planned_gate = {
@@ -132,6 +133,44 @@ let str_list_field k j =
        | _ -> [])
   | _ -> []
 
+let is_hex_char c =
+  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+
+let is_hex_sha s =
+  let n = String.length s in
+  n >= 7 && n <= 40 && String.for_all is_hex_char s
+
+let is_sha_punct = function
+  | '`' | '.' | ',' | ';' | ':' | '(' | ')' | '[' | ']' | '\'' | '"' -> true
+  | _ -> false
+
+let strip_sha_punct s =
+  let n = String.length s in
+  let rec left i = if i < n && is_sha_punct s.[i] then left (i + 1) else i in
+  let rec right j = if j >= 0 && is_sha_punct s.[j] then right (j - 1) else j in
+  let l = left 0 in
+  let r = right (n - 1) in
+  if l > r then "" else String.sub s l (r - l + 1)
+
+let extract_applied_shas disposition =
+  let s = String.lowercase_ascii (String.trim disposition) in
+  let rest_opt =
+    if String.starts_with ~prefix:"applied:" s then
+      Some (String.sub s 8 (String.length s - 8))
+    else if String.starts_with ~prefix:"applied " s then
+      Some (String.sub s 8 (String.length s - 8))
+    else None in
+  match rest_opt with
+  | None -> []
+  | Some rest ->
+      rest
+      |> String.map (fun c -> if c = ',' || c = '\t' || c = '\n' || c = '\r' then ' ' else c)
+      |> String.split_on_char ' '
+      |> List.filter_map (fun raw ->
+           let tok = strip_sha_punct raw in
+           if is_hex_sha tok then Some tok else None)
+      |> List.sort_uniq String.compare
+
 let parse_feedback_json ~quest text =
   try
     let j = Yojson.Safe.from_string text in
@@ -149,9 +188,19 @@ let parse_feedback_json ~quest text =
                    if r2 <> "" then Some r2 else None) xs
            | _ -> [])
       | _ -> [] in
+    let applied_shas =
+      match j with
+      | `Assoc fs ->
+          (match List.assoc_opt "proposals" fs with
+           | Some (`List xs) ->
+               xs
+               |> List.concat_map (fun item -> extract_applied_shas (str_field "disposition" item))
+               |> List.sort_uniq String.compare
+           | _ -> [])
+      | _ -> [] in
     let all = List.sort_uniq String.compare (top_ids @ finding_ids) in
-    Some { fb_quest = quest; fb_rule_ids = all }
-  with _ -> None
+    Some { fb_quest = quest; fb_rule_ids = all; fb_applied_shas = applied_shas }
+  with Yojson.Json_error _ -> None
 
 let extract_error_code j edge reason =
   let candidates = [ str_field "code" j; str_field "error_code" j; str_field "error" j ] in
@@ -654,10 +703,24 @@ let mk_commit_finding ~rule ~severity ~threshold ~summary_prefix ~quest = functi
              evidence_ref = "git:" ^ sha;
              summary = Printf.sprintf "%d %s (e.g. %s: %s)" n summary_prefix sha first.plc_subject }
 
+let is_applied_sha applied_shas full_sha =
+  let sha_lc = String.lowercase_ascii (String.trim full_sha) in
+  sha_lc <> ""
+  && List.exists (fun pref -> String.starts_with ~prefix:pref sha_lc) applied_shas
+
+let applied_shas_for_quest ev quest =
+  ev.ev_feedback_records
+  |> List.filter (fun fb -> fb.fb_quest = quest)
+  |> List.concat_map (fun fb -> fb.fb_applied_shas)
+  |> List.sort_uniq String.compare
+
 let plug_post_land_commits ev =
   List.concat_map (fun qe ->
       let (gate_fixes, post_goal_fixes) =
         classify_post_land_commits qe.qe_nodes qe.qe_post_land_commits in
+      let applied = applied_shas_for_quest ev qe.qe_quest in
+      let unexempt_post =
+        List.filter (fun c -> not (is_applied_sha applied c.plc_sha)) post_goal_fixes in
       let f_gate =
         mk_commit_finding ~rule:"human_gate_fix" ~severity:Minor
           ~threshold:"> 0 human-gate commits"
@@ -667,7 +730,7 @@ let plug_post_land_commits ev =
         mk_commit_finding ~rule:"post_land_bugfix" ~severity:Major
           ~threshold:"> 0 post-land commits"
           ~summary_prefix:"non-status fix commit(s) after final node_fin"
-          ~quest:qe.qe_quest post_goal_fixes in
+          ~quest:qe.qe_quest unexempt_post in
       List.filter_map Fun.id [ f_gate; f_post ]) ev.ev_quests
 
 (* Intentional owner gates: approved --kind human-gate and human-actor nodes
@@ -1713,7 +1776,7 @@ let non_quest_tokens =
     "land"; "prune"; "exit"; "all"; "latest"; "quest"; "map"; "red-ink";
     "json"; "table"; "tree"; "help"; "bp3"; "true"; "false"; "null";
     "harness"; "desk"; "worktree"; "config"; "init"; "init-repo";
-    "skills"; "db"; "repo"; "ticket"; "pass"; "tool"; "warden"; "hooks"; "icebox" ]
+    "skills"; "db"; "repo"; "ticket"; "pass"; "tool"; "registry"; "warden"; "hooks"; "icebox" ]
 
 let is_valid_quest_slug s =
   let n = String.length s in

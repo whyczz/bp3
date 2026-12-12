@@ -1,10 +1,10 @@
 {
   "version": 1,
   "quest": "2026-12-12-warden-desk-and-check-fixes",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-12",
-  "title": "Warden Feedback Exemption, Active Map Desk Protection, Self-Mode Skill Registry & External-Setup Gate",
-  "tldr": "Fix Warden post_land_bugfix false positives on feedback.json wave-auto SHAs (#74), keep active map desks during desk prune (#75), exempt src/skills/skills.ml in self-mode chapter.skill_node_mixed (#71), and enforce trailing human-actor nodes for external setup via Pass Exit red-chair and skills (#68).",
+  "title": "Warden Feedback Exemption, Active Map Desk Protection, bp3-in-bp3 Skill Registry & External-Setup Gate",
+  "tldr": "Fix Warden post_land_bugfix false positives on feedback.json wave-auto SHAs (#74), keep active map desks during desk prune (#75), exempt src/skills/skills.ml under explicit rc_bp3_in_bp3 in chapter.skill_node_mixed (#71), and enforce trailing human-actor nodes for external setup via Pass Exit red-chair and skills (#68).",
   "bump": "patch",
   "lifecycle": "alpha",
   "chapters": {
@@ -14,7 +14,7 @@
       "demo": [
         "$ bp3 warden <quest> (both inside the quest desk and from master when feedback.json is committed on quest/<quest>) with proposals[].disposition = \"applied <sha> (wave-auto)\" -> 0 Major post_land_bugfix findings for recorded SHAs, while unrecorded post-land commits still fire Major.",
         "$ bp3 harness desk prune --dry-run while map/<slug> is active in SQLite maps (even with 0 commits ahead of master) -> map-<slug> stays in kept[] with reason \"active\"; once map status is landed or canceled, desk prune releases map-<slug> without touching any same-slug quest/<slug> branch.",
-        "$ bp3 q check <quest> and bp3 q <quest> n <node> e handoff in bp3 self mode (context.json repo=\"bp3\") touching skills/foo/SKILL.md + src/skills/skills.ml -> 0 chapter.skill_node_mixed findings; touching any other src/ file or running in a host repo still blocks Major.",
+        "$ bp3 q check <quest> and bp3 q <quest> n <node> e handoff when rc_bp3_in_bp3=true (Gitx.repo_mode () = \"self\") touching skills/foo/SKILL.md + src/skills/skills.ml -> 0 chapter.skill_node_mixed findings; touching any other src/ file or running in a non-bp3 repo still blocks Major.",
         "$ bp3 pass render quest --stage exit --quest <quest> -> rendered red-chair Exit Pass brief includes the external-setup trailing human-actor attack vector; skills/quest/SKILL.md and skills/red-ink/SKILL.md codify the same rule once each."
       ],
       "success_picture": [
@@ -26,17 +26,11 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) + Exit Pass (red-chair, simplifier) audited src/warden/warden.ml, src/warden/warden_io.ml, src/quest/worktree.ml, src/quest/chapter.ml, src/quest/pass.ml, src/quest/main.ml, skills/quest/SKILL.md, and skills/red-ink/SKILL.md. Key findings: feedback.json proposals[].disposition already carries 'applied <sha>' strings and warden_io.ml needs a refs/heads/quest/<q> fallback when run from master; worktree.ml:1298-1322 complects desk_branch_merged and quest branch nomination with map desks; chapter.ml repo_ctx already carries rc_context (repo=\"bp3\") so zero new context fields are needed; and pass.ml:281-290 already owns semantic Exit Pass red-chair attack vectors so bp3 q check stays 100% structural.",
         "files_read": [
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/quest/worktree.ml",
-          "src/quest/chapter.ml",
-          "src/quest/pass.ml",
-          "src/quest/main.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/layout.ml",
-          "src/db/db.ml",
-          "skills/quest/SKILL.md",
-          "skills/red-ink/SKILL.md",
+          "src/warden/warden.ml", "src/warden/warden_io.ml",
+          "src/quest/worktree.ml", "src/quest/chapter.ml",
+          "src/quest/pass.ml", "src/quest/main.ml",
+          "src/quest/context_spec.ml", "src/quest/layout.ml", "src/db/db.ml",
+          "skills/quest/SKILL.md", "skills/red-ink/SKILL.md",
           "test/worktree.sh"
         ],
         "sota_refs": [
@@ -60,7 +54,7 @@
         "constraints_challenged": [
           "Ticket #74: rejected adding a new feedback.json schema field or scraping free-text markdown; reuse existing proposals[].disposition 'applied <7..40 hex>' tokens inside pure Warden.parse_feedback_json plus refs/heads/quest/<q> fallback in Warden_io.load_feedback_records.",
           "Ticket #75: rejected adding a circular bp3_map dependency to src/quest/dune; query SQLite maps.status directly via bp3_db with shared book_status_is_terminal fallback and dispatch both prunability and mark_released branch nomination on kind_of_record r.",
-          "Ticket #71: rejected adding a new rc_self_mode field to Chapter.repo_ctx; derive self mode from existing ctx.rc_context (repo = \"bp3\") and inline the src/skills/skills.ml carve-out in has_skill_code_mix.",
+          "Ticket #71: replaced implicit context.json repo-name inference with an explicit rc_bp3_in_bp3 : bool field on Chapter.repo_ctx populated from Gitx.repo_mode () = \"self\" at both src/quest/main.ml call sites (q check and handoff), avoiding overloaded 'self' naming and silent assumptions.",
           "Ticket #68: rejected adding free-text keyword regexes to bp3 q check (high false-positive rate on words like 'config'/'secret' in engine quests); enforce semantically in Pass Exit red-chair prompt (src/quest/pass.ml) plus one concise rule each in skills/quest/SKILL.md and skills/red-ink/SKILL.md."
         ]
       }
@@ -69,7 +63,7 @@
       "in": [
         "Ticket #74: extend Warden.feedback_record with fb_applied_shas extracted via pure extract_applied_shas from feedback.json proposals[].disposition ('applied[: ] <7..40 hex>...'), replace catch-all 'with _ -> None' in parse_feedback_json with 'with Yojson.Json_error _ -> None', add refs/heads/quest/<q> git_show fallback in Warden_io.load_feedback_records (covering master-CWD runs before bp3 release), and exempt matching post-land commit SHAs in Warden.plug_post_land_commits.",
         "Ticket #75: factor shared book_status_is_terminal in `src/quest/worktree.ml`, add map_is_terminal querying SQLite maps.status via bp3_db with docs/maps/<slug>/map.json fallback, dispatch both prunability and mark_released branch nomination in `Worktree.do_prune` on `kind_of_record r` (keeping active/proposed/unknown map desks alive, releasing only landed/canceled clean map desks, and never synthesizing quest/<slug> for map desks).",
-        "Ticket #71: in Chapter.has_skill_code_mix, accept ?allow_skills_ml (derived from ctx.rc_context repo = \"bp3\") and exempt exact normalized path src/skills/skills.ml; apply identically in both check_nodes and check_pre_grade.",
+        "Ticket #71: add explicit rc_bp3_in_bp3 : bool to Chapter.repo_ctx (populated from Gitx.repo_mode () = \"self\" at both src/quest/main.ml call sites: do_q_check and handoff), pass ~bp3_in_bp3:ctx.rc_bp3_in_bp3 to Chapter.has_skill_code_mix, and exempt exact normalized path src/skills/skills.ml identically in both check_nodes and check_pre_grade.",
         "Ticket #68: add the external-setup trailing human-actor attack vector to Pass.builtin_lens_body (Exit Pass red-chair in src/quest/pass.ml) and document the rule once in place in skills/quest/SKILL.md (human-actor row) and skills/red-ink/SKILL.md (Plan (nodes) row).",
         "Regression unit and shell tests in `test/unit/test_warden.ml`, `test/warden.sh`, `test/worktree.sh`, `test/unit/test_chapter.ml`, `test/unit/test_pass.ml`, `test/g.sh`, and `test/skills.sh`."
       ],
@@ -85,13 +79,13 @@
       "inputs": [
         "docs/quests/<quest>/feedback.json proposals[].disposition strings (loaded by Warden_io.load_feedback_records with explicit precedence: working-tree disk wins over refs/heads/quest/<quest> fallback).",
         "SQLite desks rows + maps.status rows (and docs/maps/<slug>/map.json fallback) read by `Worktree.do_prune`.",
-        "Chapter.repo_ctx (rc_context.repo) and output/changed file path lists passed to Chapter.check_nodes and Chapter.check_pre_grade.",
+        "Chapter.repo_ctx (explicit rc_bp3_in_bp3 : bool populated from Gitx.repo_mode () = \"self\" in src/quest/main.ml) and output/changed file path lists passed to Chapter.check_nodes and Chapter.check_pre_grade.",
         "bp3 pass render quest|red-ink --stage exit rendered red-chair brief text."
       ],
       "outputs": [
         "bp3 warden: commits whose lowercase 40-char plc_sha starts with any 7..40 char hex token extracted from 'applied[: ] <sha>...' in that quest's feedback.json proposals[].disposition (on disk or on refs/heads/quest/<q>) are excluded from post_land_bugfix; unrecorded post-land commits still emit Major post_land_bugfix.",
         "bp3 harness desk prune [--dry-run]: clean map desks (kind_of_record = \"map\") are kept with reason \"active\" while maps.status is active/proposed/missing, released only when maps.status (or map.json fallback) is landed or canceled, and never nominate quest/<slug> for branch deletion.",
-        "bp3 q check & bp3 q <quest> n <node> e handoff: in bp3 self mode (rc_context.repo = \"bp3\"), mixing skills/ paths with exact src/skills/skills.ml emits 0 chapter.skill_node_mixed findings; any other src/|scripts/ path or any host repo continues emitting Major chapter.skill_node_mixed.",
+        "bp3 q check & bp3 q <quest> n <node> e handoff: when rc_bp3_in_bp3 = true (repo is bp3 itself), mixing skills/ paths with exact src/skills/skills.ml emits 0 chapter.skill_node_mixed findings; any other src/|scripts/ path or any non-bp3 repo (rc_bp3_in_bp3 = false) continues emitting Major chapter.skill_node_mixed.",
         "bp3 pass render (red-chair lens) & skills/{quest,red-ink}/SKILL.md: explicitly require a trailing kind=\"human-actor\" node whenever a quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys."
       ],
       "error_codes": [
@@ -102,7 +96,8 @@
       "summary": "Four small, pure-first fixes grouped into three orthogonal root nodes (two OCaml code nodes + one isolated micro skill node) so chapter.skill_node_mixed stays green on every commit. No SQLite migrations, no JSON schema bumps, no circular dune dependencies, and zero prose-scraping heuristics in bp3 q check.",
       "data_models": [
         "Warden.feedback_record gains fb_applied_shas : string list (deduplicated lowercase 7..40 char hex SHA prefixes parsed from proposals[].disposition).",
-        "No changes to Chapter.repo_ctx, Quest_spec.t, feedback.json schema, or SQLite schema v4."
+        "Chapter.repo_ctx gains explicit rc_bp3_in_bp3 : bool (populated from Gitx.repo_mode () = \"self\" in src/quest/main.ml; zero silent repo-name guessing).",
+        "No changes to Quest_spec.t, feedback.json schema, or SQLite schema v4."
       ],
       "state_machine": [
         "Desk prune predicate (dispatched on kind_of_record r): dirty -> kept(dirty); missing path -> released; clean map desk -> map_is_terminal(slug) ? released : kept(active); clean non-map desk -> (quest_is_terminal || desk_branch_merged) ? released : kept(active).",
@@ -116,30 +111,26 @@
         "Warden_io.load_feedback_records : quests:string list -> Warden.feedback_record list — unions quest_dirs () with quests; precedence is working-tree docs/quests/<q>/feedback.json first, falling back to git_show refs/heads/quest/<q> when absent on disk.",
         "`Worktree.book_status_is_terminal` : target:string -> rel:string -> bool — shared helper reading JSON status at refs/heads/<target>:<rel> then working tree via Quest_spec.resolve_status_json, returning true iff landed or canceled.",
         "`Worktree.map_is_terminal` : slug:string -> target:string -> bool — reads maps.status from SQLite via with_desks_read (landed|canceled -> true, active -> false); falls back to book_status_is_terminal on docs/maps/<slug>/map.json when no SQLite row exists.",
-        "Chapter.is_self_mode : repo_ctx -> bool — true iff ctx.rc_context has repo = \"bp3\" (case-insensitive trimmed).",
-        "Chapter.has_skill_code_mix : ?allow_skills_ml:bool -> string list -> bool — normalizes paths via strip_dot_slash and exempts exact \"src/skills/skills.ml\" when allow_skills_ml is true.",
+        "Chapter.has_skill_code_mix : bp3_in_bp3:bool -> string list -> bool — normalizes paths via strip_dot_slash and exempts exact \"src/skills/skills.ml\" only when bp3_in_bp3 is true (explicit required labeled argument, zero silent default).",
         "Pass.builtin_lens_body : pass_id:string -> stage:stage -> string — appends the external-setup trailing human-actor attack vector bullet to the red-chair lens."
       ],
       "layout": [
         "src/warden/warden.ml — fb_applied_shas, extract_applied_shas, parse_feedback_json, plug_post_land_commits filter (#74).",
         "src/warden/warden_io.ml — load_feedback_records ~quests with refs/heads/quest/<q> fallback (#74).",
         "`src/quest/worktree.ml` — shared book_status_is_terminal, map_is_terminal, and kind_of_record dispatch in do_prune + mark_released (#75).",
-        "src/quest/chapter.ml — is_self_mode and has_skill_code_mix ~allow_skills_ml wired in check_nodes and check_pre_grade (#71).",
+        "src/quest/chapter.ml, src/quest/main.ml — explicit rc_bp3_in_bp3 : bool on repo_ctx (populated from Gitx.repo_mode () = \"self\" in do_q_check and handoff) and has_skill_code_mix ~bp3_in_bp3 wired in check_nodes and check_pre_grade (#71).",
         "src/quest/pass.ml — red-chair Exit Pass attack vector for external setup trailing human-actor node (#68).",
         "skills/quest/SKILL.md, skills/red-ink/SKILL.md — single concise trailing human-actor rule per skill (#68).",
         "`test/unit/test_warden.ml`, `test/warden.sh`, `test/worktree.sh`, `test/unit/test_chapter.ml`, `test/unit/test_pass.ml`, `test/g.sh`, `test/skills.sh` — regression tests."
       ],
       "names": [
-        "fb_applied_shas",
-        "extract_applied_shas",
-        "book_status_is_terminal",
-        "map_is_terminal",
-        "is_self_mode"
+        "fb_applied_shas", "extract_applied_shas", "book_status_is_terminal",
+        "map_is_terminal", "rc_bp3_in_bp3"
       ],
       "concepts": [
         "Applied follow-up SHA exemption: 7..40 char hex commit prefixes recorded in feedback.json proposals[].disposition as 'applied[: ] <sha>...' that Warden excludes from post_land_bugfix.",
         "Map desk terminal gate: map desks (kind_of_record = \"map\") are pruned strictly by map lifecycle terminal status (landed | canceled), never by branch-ancestry merge-base alone, and never nominate quest/<slug> branches.",
-        "Self-mode skill registry carve-out: in bp3 self mode (context.json repo=\"bp3\"), src/skills/skills.ml is co-owned with skills/ edits because unit tests enforce their strict bijection."
+        "bp3-in-bp3 skill registry carve-out: when explicit rc_bp3_in_bp3 = true (the single bp3 repo using bp3 on itself), src/skills/skills.ml is co-owned with skills/ edits because unit tests enforce their strict bijection."
       ],
       "pseudocode": [
         "def extract_applied_shas(disposition: str) -> list[str]:",
@@ -149,16 +140,15 @@
         "    else: return []",
         "    toks = [t.strip('`.,;:()[]') for t in re.split(r'[\\s,]+', rest.strip()) if t]",
         "    return [t for t in toks if 7 <= len(t) <= 40 and all(c in '0123456789abcdef' for c in t)]",
-        "",
-        "def is_desk_prunable(r: DeskRecord, target: str) -> bool:",
+        "", "def is_desk_prunable(r: DeskRecord, target: str) -> bool:",
         "    if kind_of_record(r) == 'map':",
         "        return map_is_terminal(slug=r.r_quest, target=target)",
         "    return quest_is_terminal(quest=r.r_quest, target=target) or desk_branch_merged(r, target)",
         "",
-        "def has_skill_code_mix(paths: list[str], allow_skills_ml: bool = False) -> bool:",
+        "def has_skill_code_mix(paths: list[str], *, bp3_in_bp3: bool) -> bool:",
         "    norm = [strip_dot_slash(p) for p in paths]",
         "    has_skill = any(is_skill_path(p) for p in norm)",
-        "    has_code = any(is_code_path(p) and not (allow_skills_ml and p == 'src/skills/skills.ml') for p in norm)",
+        "    has_code = any(is_code_path(p) and not (bp3_in_bp3 and p == 'src/skills/skills.ml') for p in norm)",
         "    return has_skill and has_code"
       ],
       "diagrams": [
@@ -166,8 +156,8 @@
           "title": "Quest A orthogonal 3-root DAG",
           "format": "ascii",
           "lines": [
-            "[warden-and-desk-prune-fixes (#74, #75)]  [chapter-self-skills-and-pass-gate (#71, #68)]  [skills-external-setup-human-actor (#68)]",
-            "  src/warden/warden.ml + warden_io.ml       src/quest/chapter.ml + src/quest/pass.ml        skills/quest/SKILL.md",
+            "[warden-and-desk-prune-fixes (#74, #75)]  [chapter-bp3-in-bp3-skills-and-pass-gate (#71, #68)]  [skills-external-setup-human-actor (#68)]",
+            "  src/warden/warden.ml + warden_io.ml       src/quest/{chapter,main,pass}.ml                      skills/quest/SKILL.md",
             "  `src/quest/worktree.ml`                                                                   skills/red-ink/SKILL.md"
           ]
         }
@@ -186,8 +176,8 @@
           "why_rejected": "feedback.json proposals[].disposition already records 'applied <sha>' and 'applied <sha> (wave-auto)' in production quests; reusing it avoids schema churn and works retroactively on existing feedback.json files."
         },
         {
-          "option": "Add a new rc_self_mode bool to Chapter.repo_ctx for #71",
-          "why_rejected": "Chapter.repo_ctx already carries rc_context (with Context_spec.repo = \"bp3\"); deriving self mode directly avoids touching main.ml and every test_chapter.ml fixture."
+          "option": "Infer bp3-in-bp3 implicitly from context.json#repo == \"bp3\"",
+          "why_rejected": "Owner directed explicitness with zero silent assumptions and explicit `bp3_in_bp3` naming (not `self`); passing `rc_bp3_in_bp3 : bool` from `Gitx.repo_mode () = \"self\"` in `src/quest/main.ml` works even when context.json is absent or differently named."
         }
       ],
       "failure_modes": [
@@ -204,8 +194,8 @@
           "mitigation": "mark_released dispatches on kind_of_record r and never synthesizes quest/<slug> for map desks; only map/<slug> is nominated when map_is_terminal is true; verified in `test/worktree.sh`."
         },
         {
-          "scenario": "check_nodes allows src/skills/skills.ml + skills/foo/SKILL.md in self mode, but handoff check_pre_grade refuses it (or host repo inherits exemption)",
-          "mitigation": "Both check_nodes and check_pre_grade call has_skill_code_mix ~allow_skills_ml:(is_self_mode ctx); host-repo rejection and self-mode acceptance are verified in test_chapter.ml and test/g.sh."
+          "scenario": "check_nodes allows src/skills/skills.ml + skills/foo/SKILL.md when rc_bp3_in_bp3=true, but handoff check_pre_grade refuses it (or non-bp3 repo inherits exemption)",
+          "mitigation": "Both check_nodes and check_pre_grade call has_skill_code_mix ~bp3_in_bp3:ctx.rc_bp3_in_bp3 populated identically from Gitx.repo_mode () = \"self\" in src/quest/main.ml; non-bp3 rejection and bp3-in-bp3 acceptance are verified in test_chapter.ml and test/g.sh."
         }
       ]
     },
@@ -236,6 +226,13 @@
         "before": "load_feedback_records precedence between disk and quest/<q> ref was implicit, missing-path desk records called mark_released without explicitly gating map/<slug> deletion on map_is_terminal, and add_work_branch hardcoded the 'quest/' prefix.",
         "after": "Pinned working-tree disk > refs/heads/quest/<q> precedence in load_feedback_records, gated map/<slug> nomination on map_is_terminal across both live and missing-path (rebooted) map desk records, and generalized add_work_branch into prefix-checked add_prunable_branch so terminal map/<slug> candidates are not silently dropped.",
         "owner_words": "[shadow decision via /auto-red-ink + expert-cli lens; not owner-signed]",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "Explicit `rc_bp3_in_bp3 : bool` on `Chapter.repo_ctx` (not `self` and not inferred from `context.json`)",
+        "before": "Earlier draft inferred self mode from `ctx.rc_context.repo == \"bp3\"` with optional `?allow_skills_ml`.",
+        "after": "Add explicit `rc_bp3_in_bp3 : bool` to `Chapter.repo_ctx` (populated from `Gitx.repo_mode () = \"self\"` at both `src/quest/main.ml` call sites `do_q_check` and `handoff`) and require explicit `~bp3_in_bp3` on `Chapter.has_skill_code_mix`.",
+        "owner_words": "in general can we be explicit, stop with these assumptions / 5->add a bp3_in_bp3, not self, e.g. we will only have a single repo using bp3 in bp3",
         "date": "2026-12-12"
       }
     ],
@@ -314,8 +311,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
+        "context.json#chapters.rules", "context.json#chapters.craft",
         "context.json#chapters.claims"
       ]
     },
@@ -333,30 +329,25 @@
         "acceptance": {
           "objective": "Warden suppresses post_land_bugfix strictly for post-land commits whose 7..40 char hex SHA is recorded as 'applied[: ] <sha>...' in that quest's feedback.json proposals[].disposition (from disk or quest/<q> branch), and bp3 harness desk prune keeps active map desks intact while releasing landed/canceled clean map desks without harming same-slug quest branches.",
           "prove_by": [
-            "make check",
-            "bash test/warden.sh",
-            "bash test/worktree.sh"
+            "make check", "bash test/warden.sh", "bash test/worktree.sh"
           ],
           "done_when": "Unit tests in test_warden.ml (single/multi SHA, backticks, colon, wave-auto exempted; empty/non-hex/<7-char/unrecorded still Major) and E2E tests in test/warden.sh (including master-CWD with feedback.json on quest/<q>) and test/worktree.sh (active 0-commit map desk kept; landed/canceled map desk released without touching quest/<slug>) fail on parent code and pass on head."
         }
       },
       {
-        "id": "chapter-self-skills-and-pass-gate",
+        "id": "chapter-bp3-in-bp3-skills-and-pass-gate",
         "node": "fix.2",
-        "title": "chapter-self-skills-and-pass-gate",
-        "tldr": "Exempt src/skills/skills.ml in self-mode chapter.skill_node_mixed (#71) and add external-setup human-actor check to Pass red-chair (#68).",
+        "title": "chapter-bp3-in-bp3-skills-and-pass-gate",
+        "tldr": "Add explicit rc_bp3_in_bp3 to exempt src/skills/skills.ml in chapter.skill_node_mixed (#71) and add external-setup human-actor check to Pass red-chair (#68).",
         "kind": "code",
         "lane": "standard",
         "depends_on": [],
-        "intent": "Ticket #71: in `src/quest/chapter.ml`, add pure is_self_mode (true iff ctx.rc_context has repo = \"bp3\"), update has_skill_code_mix with ?(allow_skills_ml = false) to normalize paths via strip_dot_slash and exempt exact \"src/skills/skills.ml\" when allow_skills_ml is true, and wire ~allow_skills_ml:(is_self_mode ctx) identically in both check_nodes and check_pre_grade so bp3 q check and handoff agree. Ticket #68 (OCaml side): in `src/quest/pass.ml` builtin_lens_body (red-chair lens), add an attack-vector bullet requiring a trailing kind=\"human-actor\" node whenever a quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys. Add regression tests in `test/unit/test_chapter.ml`, `test/unit/test_pass.ml`, and `test/g.sh`.",
-        "output": "src/quest/chapter.ml, src/quest/pass.ml, test/unit/test_chapter.ml, test/unit/test_pass.ml, test/g.sh",
+        "intent": "Ticket #71: in `src/quest/chapter.ml`, add explicit `rc_bp3_in_bp3 : bool` to `Chapter.repo_ctx`, update `has_skill_code_mix ~bp3_in_bp3` (explicit required labeled arg, zero silent default) to normalize paths via `strip_dot_slash` and exempt exact `src/skills/skills.ml` only when `bp3_in_bp3` is true, and wire `~bp3_in_bp3:ctx.rc_bp3_in_bp3` identically in both `check_nodes` and `check_pre_grade`; in `src/quest/main.ml`, populate `rc_bp3_in_bp3 = (Gitx.repo_mode () = \"self\")` at both `do_q_check` and `handoff` call sites so `bp3 q check` and `handoff` agree with zero repo-name guessing. Ticket #68 (OCaml side): in `src/quest/pass.ml` builtin_lens_body (red-chair lens), add an attack-vector bullet requiring a trailing kind=\"human-actor\" node whenever a quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys. Add regression tests in `test/unit/test_chapter.ml`, `test/unit/test_pass.ml`, and `test/g.sh`.",
+        "output": "src/quest/chapter.ml, src/quest/main.ml, src/quest/pass.ml, test/unit/test_chapter.ml, test/unit/test_pass.ml, test/g.sh",
         "acceptance": {
-          "objective": "In bp3 self mode, skills/<name>/SKILL.md + src/skills/skills.ml passes both bp3 q check and handoff pre-grade while any other src/ file or any host repo still fails Major chapter.skill_node_mixed; Pass Exit red-chair brief includes the external-setup human-actor attack vector.",
-          "prove_by": [
-            "make check",
-            "bash test/g.sh"
-          ],
-          "done_when": "Unit tests in test_chapter.ml (self vs host mode, extra src/ file still blocked, both check_nodes and check_pre_grade), test_pass.ml (red-chair brief asserts external-setup human-actor bullet), and E2E test in test/g.sh fail on parent code and pass on head."
+          "objective": "When rc_bp3_in_bp3=true, skills/<name>/SKILL.md + src/skills/skills.ml passes both bp3 q check and handoff pre-grade while any other src/ file or any non-bp3 repo (rc_bp3_in_bp3=false) still fails Major chapter.skill_node_mixed; Pass Exit red-chair brief includes the external-setup human-actor attack vector.",
+          "prove_by": [ "make check", "bash test/g.sh" ],
+          "done_when": "Unit tests in test_chapter.ml (rc_bp3_in_bp3 true vs false, extra src/ file still blocked, both check_nodes and check_pre_grade), test_pass.ml (red-chair brief asserts external-setup human-actor bullet), and E2E test in test/g.sh fail on parent code and pass on head."
         }
       },
       {
@@ -371,10 +362,7 @@
         "output": "skills/quest/SKILL.md, skills/red-ink/SKILL.md, test/skills.sh",
         "acceptance": {
           "objective": "Both skills/quest/SKILL.md and skills/red-ink/SKILL.md explicitly state the trailing human-actor requirement for external accounts, webhooks, channels, secrets, or host-side config keys without prose duplication, verified by test/skills.sh and make lint.",
-          "prove_by": [
-            "make check",
-            "bash test/skills.sh"
-          ],
+          "prove_by": [ "make check", "bash test/skills.sh" ],
           "done_when": "test/skills.sh asserts the external-setup human-actor rule in both quest/SKILL.md and red-ink/SKILL.md and make check + test/skills.sh pass."
         }
       }

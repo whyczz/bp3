@@ -116,7 +116,7 @@ let mk_quest ?(status = Some "proposed") ?(title = "Demo") ?(tldr = "Summary") ?
   }
 
 let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spec.Repo_src))
-    ?(domains = [])
+    ?(domains = []) ?(bp3_in_bp3 = false)
     ?(context = Some sample_gctx) ?(file_exists = None) ?(map_has_preflight = None)
     ?(resolve_dep = None) quest =
   {
@@ -125,6 +125,7 @@ let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spe
     rc_domains = domains;
     rc_context = context;
     rc_quest = quest;
+    rc_bp3_in_bp3 = bp3_in_bp3;
     rc_map_owns = [];
     rc_landed_nodes = [];
     rc_file_exists = file_exists;
@@ -677,9 +678,59 @@ let case_split_skill_wiring_lint _ =
   assert_bool "landed quest stays quiet"
     (not (List.mem "chapter.split_skill_wiring" (rule_ids fs_landed)))
 
+let case_bp3_in_bp3_exempts_skills_ml_only _ =
+  let n_skills_ml =
+    mk_node ~id:"node-skill-reg" ~node:"skills.1"
+      ~output:"skills/foo/SKILL.md, src/skills/skills.ml, test/unit/test_skills.ml" () in
+  let n_dot_slash =
+    mk_node ~id:"node-skill-dot" ~node:"skills.2"
+      ~output:"./skills/foo/SKILL.md, ./src/skills/skills.ml" () in
+  let n_extra_src =
+    mk_node ~id:"node-skill-extra" ~node:"skills.3"
+      ~output:"skills/foo/SKILL.md, src/skills/skills.ml, src/quest/main.ml" () in
+  (* Non-bp3 repo (rc_bp3_in_bp3 = false): src/skills/skills.ml + SKILL.md blocks Major in both check_nodes and check_pre_grade *)
+  let fs_host_nodes =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx ~bp3_in_bp3:false (mk_quest [ n_skills_ml ])) in
+  assert_bool "non-bp3 repo blocks skills.ml + SKILL.md in check_nodes"
+    (List.mem "chapter.skill_node_mixed" (rule_ids fs_host_nodes));
+  let fs_host_pre =
+    Chapter.check_pre_grade
+      ~changed_files:[ "skills/foo/SKILL.md"; "src/skills/skills.ml" ]
+      ~node_spec:n_skills_ml
+      ~ctx:(mk_ctx ~bp3_in_bp3:false (mk_quest [ n_skills_ml ])) in
+  assert_bool "non-bp3 repo blocks skills.ml + SKILL.md in check_pre_grade"
+    (List.mem "chapter.skill_node_mixed" (rule_ids fs_host_pre));
+  (* bp3-in-bp3 (rc_bp3_in_bp3 = true): src/skills/skills.ml + SKILL.md passes both check_nodes and check_pre_grade *)
+  let fs_bp3_nodes =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes
+      (mk_ctx ~bp3_in_bp3:true (mk_quest [ n_skills_ml; n_dot_slash ])) in
+  assert_bool "bp3_in_bp3 allows skills.ml + SKILL.md in check_nodes"
+    (not (List.mem "chapter.skill_node_mixed" (rule_ids fs_bp3_nodes)));
+  let fs_bp3_pre =
+    Chapter.check_pre_grade
+      ~changed_files:[ "skills/foo/SKILL.md"; "./src/skills/skills.ml"; "test/unit/test_skills.ml" ]
+      ~node_spec:n_skills_ml
+      ~ctx:(mk_ctx ~bp3_in_bp3:true (mk_quest [ n_skills_ml ])) in
+  assert_bool "bp3_in_bp3 allows skills.ml + SKILL.md in check_pre_grade"
+    (not (List.mem "chapter.skill_node_mixed" (rule_ids fs_bp3_pre)));
+  (* bp3-in-bp3 STILL blocks any other src/ or scripts/ file alongside SKILL.md *)
+  let fs_extra_nodes =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes
+      (mk_ctx ~bp3_in_bp3:true (mk_quest [ n_extra_src ])) in
+  assert_bool "bp3_in_bp3 still blocks extra src/ file in check_nodes"
+    (List.mem "chapter.skill_node_mixed" (rule_ids fs_extra_nodes));
+  let fs_extra_pre =
+    Chapter.check_pre_grade
+      ~changed_files:[ "skills/foo/SKILL.md"; "src/skills/skills.ml"; "src/quest/main.ml" ]
+      ~node_spec:n_extra_src
+      ~ctx:(mk_ctx ~bp3_in_bp3:true (mk_quest [ n_extra_src ])) in
+  assert_bool "bp3_in_bp3 still blocks extra src/ file in check_pre_grade"
+    (List.mem "chapter.skill_node_mixed" (rule_ids fs_extra_pre))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_bp3_in_bp3_exempts_skills_ml_only" >:: case_bp3_in_bp3_exempts_skills_ml_only;
        "case_split_skill_wiring_lint" >:: case_split_skill_wiring_lint;
        "case_domain_alpha_contract_and_failure_mode_gates" >:: case_domain_alpha_contract_and_failure_mode_gates;
        "case_depends_on_cross_repo_chapter_checks" >:: case_depends_on_cross_repo_chapter_checks;

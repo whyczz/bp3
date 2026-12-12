@@ -1035,4 +1035,39 @@ out_sec_tbl=$(bp warden human-log --session conv-sec-49 --format table --dir "$w
 assert grep -Fq 'discord.com/api/webhooks/[REDACTED]' <<< "$out_sec_tbl"
 if grep -q 'SecretTokenValue999' <<< "$out_sec_tbl"; then fail "table leaked discord webhook token"; fi
 
+# 21. Ticket #74: feedback.json proposals[].disposition 'applied <sha> (wave-auto)' exempts
+# post_land_bugfix both on the quest branch and from master (refs/heads/quest/<q> fallback),
+# while unrecorded post-land commits still emit Major post_land_bugfix.
+mkdir -p docs/quests/2026-12-12-qwaveauto
+cat > docs/quests/2026-12-12-qwaveauto/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-12-qwaveauto","status":"proposed","date":"2026-12-12","title":"WaveAuto","tldr":"Verify feedback.json wave-auto SHA exemption.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-wa-1","title":"WA1","tldr":"Land primary node for wave-auto test.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-12-qwaveauto/quest.json && git commit -qm "docs: frame qwaveauto"
+bp q c 2026-12-12-qwaveauto --file docs/quests/2026-12-12-qwaveauto/quest.json >/dev/null
+git checkout -qb quest/2026-12-12-qwaveauto
+echo wa1 >> a.txt && git add a.txt && git commit -qm "feat: wa1 node"
+sha_wa1=$(git rev-parse HEAD)
+bp q 2026-12-12-qwaveauto n node-wa-1 e handoff --commit "$sha_wa1" --reason "wa1" >/dev/null
+bp q 2026-12-12-qwaveauto n node-wa-1 e grade --verdict ship --reason "clean" >/dev/null
+echo wa_fix >> a.txt && git add a.txt && git commit -qm "fix(warden): bounded wave-auto minor"
+sha_wa_fix=$(git rev-parse --short=7 HEAD)
+cat > docs/quests/2026-12-12-qwaveauto/feedback.json <<EOF
+{"version":1,"quest":"2026-12-12-qwaveauto","proposals":[{"id":"p1","disposition":"applied $sha_wa_fix (wave-auto)"}]}
+EOF
+git add docs/quests/2026-12-12-qwaveauto/feedback.json && git commit -qm "docs(warden): record feedback.json"
+# On quest branch (feedback.json on disk): 0 post_land_bugfix
+out_wa_branch=$(bp warden 2026-12-12-qwaveauto --no-sessions)
+assert jq -e 'all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_wa_branch" >/dev/null
+# From master (feedback.json ONLY on refs/heads/quest/2026-12-12-qwaveauto): 0 post_land_bugfix
+git checkout -q master
+[ ! -f docs/quests/2026-12-12-qwaveauto/feedback.json ] || fail "feedback.json unexpectedly on master"
+out_wa_master=$(bp warden 2026-12-12-qwaveauto --no-sessions)
+assert jq -e 'all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_wa_master" >/dev/null
+# Adding an unrecorded post-land commit on quest branch still triggers Major post_land_bugfix
+git checkout -q quest/2026-12-12-qwaveauto
+echo wa_unrec >> a.txt && git add a.txt && git commit -qm "fix: unrecorded post-land commit"
+git checkout -q master
+out_wa_unrec=$(bp warden 2026-12-12-qwaveauto --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits")' <<< "$out_wa_unrec" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

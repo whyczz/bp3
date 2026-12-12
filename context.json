@@ -98,6 +98,24 @@
           "definition": "External API and web automation repo archetype enforcing API-first design (no ToS-violating self-bots), least-privilege human-owned profiles (403 fail-closed), out-of-band vault auth (av proxy / FD mode; zero secrets in LLM context), dry-run plan before --apply with redacted receipts, and 428/human-actor hard stops.",
           "code_ref": "src/quest/backpack.ml",
           "aliases": []
+        },
+        {
+          "name": "registry",
+          "definition": "Unified machine-local catalog, capability directory, host wiring inspector, and rollout plane (`bp3 registry`) projecting bp3.sqlite (repos + v5 deployments) and per-repo backpack.json across 2A live-linked tools and 2B zero-shell service adapters.",
+          "code_ref": "src/registry/registry.ml",
+          "aliases": []
+        },
+        {
+          "name": "capability",
+          "definition": "Strict namespaced string (`^[a-z][a-z0-9-]*(:[a-z0-9][a-z0-9-]*){1,3}$`, e.g. hci:canvas:excalidraw) declared in backpack.json provides[] by providers and requires[] by consumers for dependency inversion via `bp3 registry find`.",
+          "code_ref": "src/quest/backpack.ml",
+          "aliases": []
+        },
+        {
+          "name": "deployment",
+          "definition": "Append-only machine-local rollout record in bp3.sqlite schema v5 `deployments` table capturing tool symlinks (`local_tool`) or repo-owned zero-shell service adapter invocations (`local_service`, `remote_service`), separate from immutable git release tags.",
+          "code_ref": "src/registry/registry_store.ml",
+          "aliases": []
         }
       ],
       "namespaces": [
@@ -145,6 +163,11 @@
           "name": "bp3_tool",
           "path": "src/tool/",
           "owns": "Machine-local llm-tool catalog, HTTP envelope & health/schema conformance checker, bounded LLM teach-card compiler, and non-clobbering global skill installer."
+        },
+        {
+          "name": "bp3_registry",
+          "path": "src/registry/",
+          "owns": "Unified host registry & deployment plane (`bp3 registry`): composable 2A live-linked tool symlinks, 2B zero-shell service adapters, capability discovery, fleet status/probe, and SQLite v5 deployments ledger."
         }
       ],
       "invariants": [
@@ -290,7 +313,8 @@
           "bp3 ticket",
           "bp3 red-ink",
           "bp3 pass",
-          "bp3 tool"
+          "bp3 tool",
+          "bp3 registry"
         ],
         "skills": "markdown, core skills installed user-globally (~/.gemini/config/skills, ~/.claude/skills, ~/.pi/agent/skills, ~/.codex/skills, ~/.muse/skills); bp3 dev skills rendered repo-locally (.claude, .pi, .agents)",
         "driven_harnesses": [
@@ -422,6 +446,12 @@
           "who": "owner",
           "owner_words": "\"2. -> we need a catalog, a default concepts.json for a \\\"llm-tool, e.g. the inputs, outputs\\\", and a way to \\\"teach, or inject\\\" the tool to a llm caller\" + \"A1: (Recommended) Top-level `bp3 tool list|teach|install|check` (clean noun door; sign `bp3 tool` into context.json#chapters.rules)\" (framing of `docs/quests/2026-12-11-llm-tool-domain/quest.json`)",
           "signed": "`bp3 tool` (`list`, `teach`, `install`, `check`) added to `bp3 CLI` in Surfaces (pure OCaml `src/tool/`, zero new libraries)"
+        },
+        {
+          "date": "2026-12-12",
+          "who": "owner",
+          "owner_words": "\"or maybe bp3 registry -> single? with a type={service,tool}? just one command? -> yep subverbs are good ... how do i say that \\\"margin is a tool for human computer interaction with .md and .excalidraw\\\", and invert the dependency so book eater can discover it, and use it? -> yep i love it's lock this in\" (framing of `docs/quests/2026-12-12-bp3-registry/quest.json`)",
+          "signed": "`bp3 registry` (`list`, `find`, `status`, `up`, `rollback`, `history`) added to `bp3 CLI` in Surfaces (pure OCaml `src/registry/`, additive SQLite v5 `deployments` table, zero new languages/libraries; invokes repo-owned zero-shell service adapters and never runs a daemon or service inside `bp3`)"
         }
       ]
     },

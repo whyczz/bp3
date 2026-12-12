@@ -1222,26 +1222,50 @@ let default_target_branch () =
   else if git_in_ok mr [ "rev-parse"; "--verify"; "-q"; "refs/heads/main^{commit}" ] then "main"
   else "master"
 
+let book_status_is_terminal ~target ~rel =
+  let mr = main_root () in
+  let raw =
+    match git_in mr [ "show"; "refs/heads/" ^ target ^ ":" ^ rel ] with
+    | (out, 0) when out <> "" -> Some out
+    | _ ->
+        let p = Filename.concat mr rel in
+        if Sys.file_exists p && not (Sys.is_directory p) then
+          let s = read_file_or p "" in
+          if s = "" then None else Some s
+        else None in
+  match Quest_spec.resolve_status_json raw with
+  | Some s -> s = Names.st_landed || s = "canceled"
+  | None -> false
+
 let quest_is_terminal ~quest ~target =
   if quest = "" then false
   else
     match Store.fold_quest quest with
     | Some (_, qs, _, _, _) when qs.st = Names.st_landed || qs.st = Names.st_deleted -> true
     | _ ->
-        let mr = main_root () in
-        let read_at rel =
-          match git_in mr [ "show"; "refs/heads/" ^ target ^ ":" ^ rel ] with
-          | (out, 0) when out <> "" -> Some out
-          | _ ->
-              let p = Filename.concat mr rel in
-              if Sys.file_exists p && not (Sys.is_directory p) then
-                let s = read_file_or p "" in
-                if s = "" then None else Some s
-              else None in
         let rel_json = Layout.quest_dir quest ^ "/" ^ Layout.quest_json_file in
-        match Quest_spec.resolve_status_json (read_at rel_json) with
-        | Some s -> s = Names.st_landed || s = "canceled"
-        | None -> false
+        book_status_is_terminal ~target ~rel:rel_json
+
+let map_status_in_db ~slug =
+  if slug = "" then None
+  else
+    with_desks_read ~default:None (fun db repo_id ->
+        match
+          Db.query_rows db
+            "SELECT status FROM maps WHERE repo_id = ? AND slug = ?;"
+            [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT slug ]
+        with
+        | row :: _ -> Db.data_to_str_opt row.(0)
+        | [] -> None)
+
+let map_is_terminal ~slug ~target =
+  if slug = "" then false
+  else
+    match map_status_in_db ~slug with
+    | Some s -> s = Names.st_landed || s = "canceled"
+    | None ->
+        let rel_json = Layout.maps_dir ^ "/" ^ slug ^ "/" ^ Layout.map_file in
+        book_status_is_terminal ~target ~rel:rel_json
 
 let desk_branch_merged ~r ~target =
   if r.r_detached || r.r_ref = "" || r.r_ref = target then false
@@ -1285,8 +1309,8 @@ type prune_acc = {
   p_cand_branches : string list;
 }
 
-let add_work_branch b acc =
-  if b <> "" && String.starts_with ~prefix:(Layout.work_branch_kind ^ "/") b
+let add_prunable_branch ~prefix b acc =
+  if b <> "" && String.starts_with ~prefix b
      && not (List.mem b acc) then b :: acc
   else acc
 
@@ -1294,11 +1318,23 @@ let do_prune ~dry_run =
   let mr = main_root () in
   let target = default_target_branch () in
   let records = load_records () in
+  let add_branch_pair ~pref ~primary ~ref_name detached bs =
+    bs
+    |> (fun acc -> if primary <> "" then add_prunable_branch ~prefix:pref primary acc else acc)
+    |> (fun acc -> if not detached then add_prunable_branch ~prefix:pref ref_name acc else acc) in
   let mark_released acc r ap =
     let cands =
-      acc.p_cand_branches
-      |> (fun bs -> if r.r_quest <> "" then add_work_branch (Layout.work_branch r.r_quest) bs else bs)
-      |> (fun bs -> if not r.r_detached then add_work_branch r.r_ref bs else bs) in
+      match kind_of_record r with
+      | "map" ->
+          if map_is_terminal ~slug:r.r_quest ~target then
+            let primary = if r.r_quest <> "" then Layout.map_branch r.r_quest else "" in
+            add_branch_pair ~pref:(Layout.map_branch_kind ^ "/") ~primary
+              ~ref_name:r.r_ref r.r_detached acc.p_cand_branches
+          else acc.p_cand_branches
+      | _ ->
+          let primary = if r.r_quest <> "" then Layout.work_branch r.r_quest else "" in
+          add_branch_pair ~pref:(Layout.work_branch_kind ^ "/") ~primary
+            ~ref_name:r.r_ref r.r_detached acc.p_cand_branches in
     { acc with
       p_released = r.r_run :: acc.p_released;
       p_released_paths = ap :: acc.p_released_paths;
@@ -1319,7 +1355,11 @@ let do_prune ~dry_run =
         | Ok i when i.idirty ->
             { acc with p_kept = (r.r_run, r.r_path, "dirty") :: acc.p_kept }
         | Ok _ ->
-            if quest_is_terminal ~quest:r.r_quest ~target || desk_branch_merged ~r ~target then
+            let is_prunable =
+              match kind_of_record r with
+              | "map" -> map_is_terminal ~slug:r.r_quest ~target
+              | _ -> quest_is_terminal ~quest:r.r_quest ~target || desk_branch_merged ~r ~target in
+            if is_prunable then
               if dry_run then mark_released acc r ap
               else
                 match release_record r false with

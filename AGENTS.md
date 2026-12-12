@@ -33,13 +33,13 @@ claim older than 90 days before citing it).
 ## Layout
 
 ```text
-backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, domain|domains [llm-tool, web-automation], tool, uses_tools, planning.passes, execution.gate, execution.graders, warden, release)
+backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, domain|domains [llm-tool, web-automation], tool, uses_tools, provides, requires, deployment.targets, planning.passes, execution.gate, execution.graders, warden, release)
 context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, craft, claims }; checked by make lint)
 docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
   quest.json             authored: Quest Book (version 1; status-immutable `proposed` during execution until `bp3 release` stamps `landed`; date, bump, chapters: { nodes, shape, scope, contract, design, decisions, red_chair }; optional depth-2 node.chapters: { contract, design, decisions })
   feedback.json          authored: post-quest human feedback, Warden audit, proposals, disposition
-~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v4; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets, maps, map_events, scratchpad_entries, quest_sessions, desks, red_ink_events
+~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v5; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets, maps, map_events, scratchpad_entries, quest_sessions, desks, red_ink_events, deployments
 plans/<type>.yaml        goal_type plans (default: up to ten review rounds)
 src/quest/main.ml        the state engine + shared Chapter pipeline (OCaml, yojson + unix)
 src/map/                 multi-quest Map engine (bp3_map: pure Quest_map + SQLite Map_store + Quest_map_io)
@@ -49,6 +49,7 @@ src/db/                  machine-local SQLite WAL store, VACUUM INTO backups, in
 src/repo/                machine-local git repo registry (bp3_repo)
 src/ticket/              cross-repo ticket queue (bp3_ticket)
 src/tool/                composable `llm-tool` catalog, HTTP envelope & health/schema conformance checker, bounded teach-card compiler, and non-clobbering global skill installer (bp3_tool)
+src/registry/            unified host registry & deployment plane (`bp3 registry` for 2A live-linked tools, 2B zero-shell service adapters, capability discovery, and SQLite v5 `deployments` ledger; bp3_registry)
 docs/maps/<slug>/        authored multi-quest map specs (map.json, version 1 with optional typed chapters; read-only `proposed` during execution until `bp3 release --map` stamps `landed` once)
 docs/dossiers/           research records; they inform, never decide
 ```
@@ -86,9 +87,10 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 red-ink start|tick|advance|back|resume|status|finish [...]               # deterministic SQLite v4 `/red-ink` slice FSM & 5/8-turn breaker (quests + recursive maps)
 ./bin/bp3 pass list|render <quest|map|red-ink> --stage <entry|exit> [...]          # render cold planning passes (`backpack.json#planning.passes`) to atomic briefs + 3-line prompt_stubs
 ./bin/bp3 tool list|teach|install|check [<tool>...] [...]                           # catalog, compile <=4KB LLM teach cards, install non-clobbering global SKILL.md, and verify HTTP JSON conformance of `domain="llm-tool"` repos
+./bin/bp3 registry list|find|status|up|rollback|history [...]                       # unified host registry & deployment plane for 2A live-linked tools, 2B zero-shell service adapters, capability discovery (`provides[]`/`requires[]`), and `deployments` history
 ./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (resolves active map from SQLite)
 ./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]  # SQLite map FSM edges (`unlock` requires BP3_DECIDER=human; `map.json` stays read-only `proposed` until release)
-./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--dry-run]  # owner-gated Tiered CAS promote & semver release (full map promote only)
+./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--no-deploy] [--dry-run]  # owner-gated Tiered CAS promote, semver release, and post-tag on_release rollout (full map promote only)
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land
 ./bin/bp3 harness desk prepare --map <slug> [--base <ref>]                          # isolated map/<slug> integration desk (auto-starts map in SQLite)
 ./bin/bp3 harness desk prepare --quest <quest> [--base <ref>]                       # isolated quest/<quest> desk (auto-records map quest_started when --base map/<slug>)

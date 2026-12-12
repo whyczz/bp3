@@ -25,6 +25,9 @@ let case_minimal_manifest _ =
   assert_equal [] cfg.domains;
   assert_equal None cfg.tool;
   assert_equal [] cfg.uses_tools;
+  assert_equal [] cfg.provides;
+  assert_equal [] cfg.requires;
+  assert_equal None cfg.deployment;
   assert_equal Backpack.default_planning_passes cfg.planning_passes;
   assert_equal None cfg.execution_gate;
   assert_equal Backpack.default_execution_graders cfg.execution_graders;
@@ -244,7 +247,16 @@ let case_domain_tool_and_uses_tools _ =
   assert_equal [ Backpack.Llm_tool ] cfg.domains;
   assert_bool "has llm-tool" (Backpack.has_domain Backpack.Llm_tool cfg);
   assert_bool "does not have web-automation" (not (Backpack.has_domain Backpack.Web_automation cfg));
-  assert_equal (Some { Backpack.tm_bin = Some "dw"; tm_skill = Some "skills/dw/SKILL.md" }) cfg.tool;
+  assert_equal
+    (Some {
+       Backpack.tm_bin = Some "dw";
+       tm_aliases = [];
+       tm_build = None;
+       tm_skill = Some "skills/dw/SKILL.md";
+       tm_skills_dir = None;
+       tm_pi_extension = None;
+     })
+    cfg.tool;
   assert_equal [ "margin"; "book-eater" ] cfg.uses_tools;
   let j = Backpack.to_json cfg in
   assert_equal (`List [ `String "llm-tool" ]) (Yojson.Safe.Util.member "domains" j);
@@ -323,12 +335,149 @@ let case_domain_tool_and_uses_tools _ =
     (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"skill":"/abs/SKILL.md"}}|});
   expect_err "tool.skill must be a safe repo-relative path"
     (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"skill":"../SKILL.md"}}|});
-  expect_err "unknown key tool.aliases"
-    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"aliases":["dw"]}}|});
+  expect_err "unknown key tool.bogus"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"bogus":["dw"]}}|});
   expect_err "not a valid slug"
     (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","uses_tools":["Bad Name"]}|});
   expect_err "duplicate uses_tools slug"
     (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","uses_tools":["dewey","dewey"]}|})
+
+let case_registry_tool_capabilities_and_deployment _ =
+  (* Composable tool + provides/requires + deployment.targets *)
+  let txt = {|{
+  "version": 1,
+  "repo": "margin",
+  "lifecycle": "alpha",
+  "domain": "llm-tool",
+  "tool": {
+    "bin": "bin/margin",
+    "aliases": ["mg", "mgn"],
+    "build": ["dune", "build", "src/main.exe"],
+    "skills_dir": "skills",
+    "pi_extension": "extensions/margin"
+  },
+  "provides": ["hci:canvas:excalidraw", "hci:doc:markdown"],
+  "requires": ["knowledge:vault"],
+  "deployment": {
+    "targets": [
+      {
+        "name": "demo",
+        "kind": "local_service",
+        "trigger": "on_release",
+        "deploy_cmd": ["make", "deploy-demo"],
+        "verify_cmd": ["make", "verify-demo"],
+        "env": { "MODE": "paper" },
+        "ref_env": "TO",
+        "requires_human_in_beta_prod": false
+      },
+      {
+        "name": "prod",
+        "kind": "remote_service",
+        "trigger": "manual",
+        "promote_from": "demo",
+        "deploy_cmd": ["make", "promote-prod"],
+        "rollback_cmd": ["make", "rollback-prod"],
+        "ref_env": "TO",
+        "requires_human_in_beta_prod": true
+      }
+    ]
+  }
+}|} in
+  let cfg = expect_ok (Backpack.parse txt) in
+  assert_equal [ "hci:canvas:excalidraw"; "hci:doc:markdown" ] cfg.provides;
+  assert_equal [ "knowledge:vault" ] cfg.requires;
+  (match cfg.tool with
+   | None -> assert_failure "expected tool"
+   | Some tm ->
+       assert_equal (Some "bin/margin") tm.tm_bin;
+       assert_equal [ "mg"; "mgn" ] tm.tm_aliases;
+       assert_equal (Some [ "dune"; "build"; "src/main.exe" ]) tm.tm_build;
+       assert_equal None tm.tm_skill;
+       assert_equal (Some "skills") tm.tm_skills_dir;
+       assert_equal (Some "extensions/margin") tm.tm_pi_extension);
+  (match cfg.deployment with
+   | None -> assert_failure "expected deployment"
+   | Some dm ->
+       assert_equal 2 (List.length dm.dm_targets);
+       let t0 = List.nth dm.dm_targets 0 in
+       assert_equal "demo" t0.dt_name;
+       assert_equal Backpack.Local_service t0.dt_kind;
+       assert_equal Backpack.On_release t0.dt_trigger;
+       assert_equal None t0.dt_promote_from;
+       assert_equal [ ("MODE", "paper") ] t0.dt_env;
+       assert_equal (Some "TO") t0.dt_ref_env;
+       assert_equal false t0.dt_requires_human_in_beta_prod;
+       let t1 = List.nth dm.dm_targets 1 in
+       assert_equal "prod" t1.dt_name;
+       assert_equal Backpack.Remote_service t1.dt_kind;
+       assert_equal Backpack.Manual t1.dt_trigger;
+       assert_equal (Some "demo") t1.dt_promote_from;
+       assert_equal (Some [ "make"; "rollback-prod" ]) t1.dt_rollback_cmd;
+       assert_equal true t1.dt_requires_human_in_beta_prod);
+  (* Round-trip render -> parse *)
+  let rendered = Backpack.render cfg in
+  assert_equal cfg (expect_ok (Backpack.parse rendered));
+  (* Byte-compatible to_json when new fields are unset *)
+  let minimal = expect_ok (Backpack.parse {|{"version":1,"repo":"dewey","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"dw","skill":"SKILL.md"}}|}) in
+  let mj = Backpack.to_json minimal in
+  assert_equal (`Assoc [ ("bin", `String "dw"); ("skill", `String "SKILL.md") ])
+    (Yojson.Safe.Util.member "tool" mj);
+  assert_equal `Null (Yojson.Safe.Util.member "provides" mj);
+  assert_equal `Null (Yojson.Safe.Util.member "requires" mj);
+  assert_equal `Null (Yojson.Safe.Util.member "deployment" mj);
+  (* Capability grammar checks *)
+  assert_bool "2-seg cap" (Backpack.is_valid_capability "a:b");
+  assert_bool "3-seg cap" (Backpack.is_valid_capability "hci:canvas:excalidraw");
+  assert_bool "4-seg cap" (Backpack.is_valid_capability "a:1:2-x:3");
+  assert_bool "1-seg invalid" (not (Backpack.is_valid_capability "single"));
+  assert_bool "5-seg invalid" (not (Backpack.is_valid_capability "a:b:c:d:e"));
+  assert_bool "digit lead invalid" (not (Backpack.is_valid_capability "1a:b"));
+  assert_bool "uppercase invalid" (not (Backpack.is_valid_capability "hci:Canvas"));
+  assert_bool "dot invalid" (not (Backpack.is_valid_capability "discord.send"));
+  assert_bool "empty seg invalid" (not (Backpack.is_valid_capability "hci::canvas"));
+  (* Refusals: skill XOR skills_dir, alias collision/unsafe, empty/unsafe build *)
+  expect_err "mutually exclusive"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"skill":"SKILL.md","skills_dir":"skills"}}|});
+  expect_err "must be a safe bare command name"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"aliases":["bin/bad"]}}|});
+  expect_err "duplicate tool.aliases entry"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"aliases":["mg","mg"]}}|});
+  expect_err "must be disjoint from effective bin"
+    (Backpack.parse {|{"version":1,"repo":"margin","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"bin/margin","aliases":["margin"]}}|});
+  expect_err "must be disjoint from effective bin"
+    (Backpack.parse {|{"version":1,"repo":"margin","lifecycle":"alpha","domain":"llm-tool","tool":{"aliases":["margin"]}}|});
+  expect_err "must be a non-empty array"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"build":[]}}|});
+  expect_err "non-empty executable without whitespace"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"build":["make build"]}}|});
+  expect_err "safe repo-relative path"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","domain":"llm-tool","tool":{"pi_extension":"../ext"}}|});
+  (* Refusals: capability grammar & duplicates *)
+  expect_err "capability grammar"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","provides":["bad.cap"]}|});
+  expect_err "duplicate provides capability"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","provides":["hci:a","hci:a"]}|});
+  expect_err "capability grammar"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","requires":["single"]}|});
+  (* Refusals: deployment targets *)
+  expect_err "is required"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","deployment":{"targets":[{"name":"demo","kind":"local_service","deploy_cmd":["make"],"requires_human_in_beta_prod":false}]}}|});
+  expect_err "is required"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","deployment":{"targets":[{"name":"demo","kind":"local_service","trigger":"manual","deploy_cmd":["make"]}]}}|});
+  expect_err "reserved target name"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","deployment":{"targets":[{"name":"local_tool","kind":"local_service","trigger":"manual","deploy_cmd":["make"],"requires_human_in_beta_prod":false}]}}|});
+  expect_err "duplicate deployment target name"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","deployment":{"targets":[{"name":"demo","kind":"local_service","trigger":"manual","deploy_cmd":["make"],"requires_human_in_beta_prod":false},{"name":"demo","kind":"remote_service","trigger":"manual","deploy_cmd":["make"],"requires_human_in_beta_prod":true}]}}|});
+  expect_err "unknown promote_from"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","deployment":{"targets":[{"name":"prod","kind":"remote_service","trigger":"manual","promote_from":"ghost","deploy_cmd":["make"],"requires_human_in_beta_prod":true}]}}|});
+  expect_err "cannot promote_from itself"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","deployment":{"targets":[{"name":"prod","kind":"remote_service","trigger":"manual","promote_from":"prod","deploy_cmd":["make"],"requires_human_in_beta_prod":true}]}}|});
+  expect_err "promote_from cycle"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","deployment":{"targets":[{"name":"a","kind":"local_service","trigger":"manual","promote_from":"b","deploy_cmd":["make"],"requires_human_in_beta_prod":false},{"name":"b","kind":"local_service","trigger":"manual","promote_from":"a","deploy_cmd":["make"],"requires_human_in_beta_prod":false}]}}|});
+  expect_err "not a safe env key"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","deployment":{"targets":[{"name":"demo","kind":"local_service","trigger":"manual","deploy_cmd":["make"],"env":{"PATH":"/evil"},"requires_human_in_beta_prod":false}]}}|});
+  expect_err "not a safe env key"
+    (Backpack.parse {|{"version":1,"repo":"x","lifecycle":"alpha","deployment":{"targets":[{"name":"demo","kind":"local_service","trigger":"manual","deploy_cmd":["make"],"ref_env":"BAD-KEY","requires_human_in_beta_prod":false}]}}|})
 
 let gen_slug =
   let open QCheck2.Gen in
@@ -402,21 +551,45 @@ let gen_cfg =
     if List.mem Backpack.Llm_tool domains then
       option
         (let* tm_bin = option gen_slug in
-         let* tm_skill = option (map (fun s -> "skills/" ^ s ^ "/SKILL.md") gen_slug) in
-         return { Backpack.tm_bin; tm_skill })
+         let* has_alias = bool in
+         let tm_aliases = if has_alias then [ "a-" ^ repo ] else [] in
+         let* tm_build = option (return [ "make"; "build" ]) in
+         let* skill_choice = int_range 0 2 in
+         let* sk = gen_slug in
+         let tm_skill = if skill_choice = 1 then Some ("skills/" ^ sk ^ "/SKILL.md") else None in
+         let tm_skills_dir = if skill_choice = 2 then Some ("skills/" ^ sk) else None in
+         let* tm_pi_extension = option (map (fun s -> "extensions/" ^ s) gen_slug) in
+         return { Backpack.tm_bin; tm_aliases; tm_build; tm_skill; tm_skills_dir; tm_pi_extension })
     else return None in
   let* uses_tools =
     let* n = int_range 0 3 in
     let* raw = list_size (return n) gen_slug in
     return (List.sort_uniq String.compare raw) in
+  let* provides =
+    oneof_list [ []; [ "hci:canvas:excalidraw" ]; [ "hci:canvas:excalidraw"; "knowledge:vault" ] ] in
+  let* requires = oneof_list [ []; [ "knowledge:vault" ] ] in
+  let* deployment =
+    option
+      (let* kind = oneof_list [ Backpack.Local_service; Backpack.Remote_service ] in
+       let* trigger = oneof_list [ Backpack.On_release; Backpack.Manual ] in
+       let* human = bool in
+       return
+         { Backpack.dm_targets =
+             [ { Backpack.dt_name = "demo"; dt_kind = kind; dt_trigger = trigger;
+                 dt_promote_from = None; dt_deploy_cmd = [ "make"; "deploy" ];
+                 dt_verify_cmd = Some [ "make"; "verify" ];
+                 dt_rollback_cmd = Some [ "make"; "rollback" ];
+                 dt_env = [ ("MODE", "demo") ]; dt_ref_env = Some "TO";
+                 dt_requires_human_in_beta_prod = human } ] }) in
   let* planning_passes = gen_planning_passes in
   let* execution_gate = option gen_gate in
   let* execution_graders = gen_execution_graders in
   let* warden_grade_wall_s = option (int_range 1 3600) in
   let* release_target = option gen_slug in
   return { Backpack.version = 1; repo; lifecycle; lifecycle_note;
-           domains; tool; uses_tools; planning_passes;
-           execution_gate; execution_graders; warden_grade_wall_s; release_target }
+           domains; tool; uses_tools; provides; requires; deployment;
+           planning_passes; execution_gate; execution_graders;
+           warden_grade_wall_s; release_target }
 
 let law_render_parse_roundtrip_and_line_cap =
   QCheck2.Test.make ~count:300 ~name:"law_render_parse_roundtrip_and_line_cap"
@@ -424,9 +597,11 @@ let law_render_parse_roundtrip_and_line_cap =
     (fun cfg ->
        let rendered = Backpack.render cfg in
        let nlines = List.length (String.split_on_char '\n' (String.trim rendered)) in
+       let max_lines =
+         if cfg.provides = [] && cfg.requires = [] && cfg.deployment = None then 15 else 16 in
        match Backpack.parse rendered with
        | Ok parsed ->
-           nlines <= 15
+           nlines <= max_lines
            && { parsed with execution_graders = Backpack.default_execution_graders }
               = { cfg with execution_graders = Backpack.default_execution_graders }
            && Backpack.execution_graders_equal parsed.execution_graders cfg.execution_graders
@@ -446,5 +621,6 @@ let () =
        "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
        "case_warning_and_json_shape" >:: case_warning_and_json_shape;
        "case_domain_tool_and_uses_tools" >:: case_domain_tool_and_uses_tools;
+       "case_registry_tool_capabilities_and_deployment" >:: case_registry_tool_capabilities_and_deployment;
        QCheck_ounit.to_ounit2_test law_render_parse_roundtrip_and_line_cap;
      ])

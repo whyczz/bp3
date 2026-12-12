@@ -1,10 +1,10 @@
-(* db — machine-local SQLite WAL store (schema v4).
+(* db — machine-local SQLite WAL store (schema v5).
    Bottom-layer plumbing: DB path resolution, WAL/busy_timeout/foreign_keys
    pragmas, PRAGMA user_version migrations, transactional helpers, and
    shared CLI verdict/slug/clock/result primitives for bp3_db / bp3_repo /
-   bp3_ticket / bp3_quest / bp3_map / bp3_red_ink. Zero dependency on bp3_quest. *)
+   bp3_ticket / bp3_quest / bp3_map / bp3_red_ink / bp3_registry. Zero dependency on bp3_quest. *)
 
-let current_version = 4
+let current_version = 5
 
 exception Error of int * Yojson.Safe.t
 
@@ -479,6 +479,26 @@ CREATE INDEX IF NOT EXISTS idx_red_ink_events_lookup
   ON red_ink_events(repo_id, target_kind, target_slug, seq);
 |}
 
+let schema_v5_new_tables_sql =
+  {|
+CREATE TABLE IF NOT EXISTS deployments (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_id      INTEGER NOT NULL REFERENCES repos(repo_id),
+  target       TEXT NOT NULL,
+  kind         TEXT NOT NULL CHECK (kind IN ('local_tool', 'local_service', 'remote_service')),
+  ref_tag      TEXT,
+  commit_sha   TEXT,
+  status       TEXT NOT NULL CHECK (status IN ('ok', 'failed', 'skipped', 'rolled_back')),
+  exit_code    INTEGER NOT NULL,
+  triggered_by TEXT NOT NULL,
+  detail       TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_deployments_repo_target
+  ON deployments(repo_id, target, id);
+|}
+
 let upgrade_v1_repos_to_v2 db =
   exec_sql db
     {|
@@ -532,19 +552,26 @@ let migrate db =
           exec_sql db schema_v2_new_tables_sql;
           exec_sql db schema_v3_new_tables_sql;
           exec_sql db schema_v4_new_tables_sql;
+          exec_sql db schema_v5_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 1 then begin
           upgrade_v1_repos_to_v2 db;
           exec_sql db schema_v2_new_tables_sql;
           exec_sql db schema_v3_new_tables_sql;
           exec_sql db schema_v4_new_tables_sql;
+          exec_sql db schema_v5_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 2 then begin
           exec_sql db schema_v3_new_tables_sql;
           exec_sql db schema_v4_new_tables_sql;
+          exec_sql db schema_v5_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 3 then begin
           exec_sql db schema_v4_new_tables_sql;
+          exec_sql db schema_v5_new_tables_sql;
+          exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
+        end else if ver = 4 then begin
+          exec_sql db schema_v5_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = current_version then ()
         else if ver > current_version then

@@ -50,6 +50,8 @@ let case_builtin_entry_and_exit_lenses _ =
     (List.map (fun (p : Pass.planned_pass) -> p.pp_id) exit_planned);
   let rc_body = Option.get (List.nth exit_planned 0).pp_brief in
   assert_bool "red-chair body has adversarial review" (has rc_body "Cold Red Chair");
+  assert_bool "red-chair body checks external-setup trailing human-actor gate (#68)"
+    (has rc_body "External-setup hard-stop gate" && has rc_body "kind=\"human-actor\"");
   let simp_exit = Option.get (List.nth exit_planned 1).pp_brief in
   assert_bool "simplifier exit has deletion-first cut list" (has simp_exit "Deletion-First Cut List");
   assert_bool "simplifier exit has 0 cuts certification" (has simp_exit "0 cuts found — every piece load-bearing")

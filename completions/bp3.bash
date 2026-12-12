@@ -20,6 +20,7 @@ _bp3_domain_values='llm-tool web-automation'
 _bp3_harness_values='pi claude codex muse agy all'
 _bp3_tool_fmt_values='json table'
 _bp3_teach_fmt_values='md json'
+_bp3_registry_type_values='tool service'
 _bp3_role_values='correctness craft red-chair'
 _bp3_stage_values='entry exit'
 _bp3_pass_skills='quest map red-ink'
@@ -83,6 +84,13 @@ _bp3_tools() {
   "$cmd" tool list --format json 2>/dev/null | jq -r '.tools[]?.name // empty' 2>/dev/null || true
 }
 
+_bp3_registry_entries() {
+  local cmd
+  cmd="$(_bp3_cmd)" || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  "$cmd" registry list --format json 2>/dev/null | jq -r '.entries[]?.name // empty' 2>/dev/null || true
+}
+
 _bp3_is_verb() {
   case "$1" in
     c|create|r|read|u|update|d|delete) return 0 ;;
@@ -106,8 +114,11 @@ _bp3_candidates() {
     --format)
       if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_format_values" | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then _bp3_words "$_bp3_teach_fmt_values" | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'tool' ]; then _bp3_words "$_bp3_tool_fmt_values" | _bp3_filter "$cur"
+      elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ]; then _bp3_words "$_bp3_tool_fmt_values" | _bp3_filter "$cur"
       else _bp3_words "$_bp3_format_values" | _bp3_filter "$cur"; fi
+      return 0 ;;
+    --type)
+      if [ "${words[0]:-}" = 'registry' ]; then _bp3_words "$_bp3_registry_type_values" | _bp3_filter "$cur"; fi
       return 0 ;;
     --verdict) _bp3_words "$_bp3_verdict_values" | _bp3_filter "$cur"; return 0 ;;
     --kind)
@@ -122,7 +133,7 @@ _bp3_candidates() {
     --role) _bp3_words "$_bp3_role_values" | _bp3_filter "$cur"; return 0 ;;
     --stage) _bp3_words "$_bp3_stage_values" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--type|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--to|--keep|--quest|--wave|--pivot|--owner-quote|--owner-lgtm|--diagnosis|--intent) return 0 ;;
+    --reason|--commit|--target|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--to|--keep|--quest|--wave|--pivot|--owner-quote|--owner-lgtm|--diagnosis|--intent|--provides|--last) return 0 ;;
   esac
 
   case "$cur" in
@@ -132,7 +143,7 @@ _bp3_candidates() {
         for v in $_bp3_sp_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then
         for v in $_bp3_teach_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'tool' ]; then
+      elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ]; then
         for v in $_bp3_tool_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
       else
         for v in $_bp3_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
@@ -159,6 +170,18 @@ _bp3_candidates() {
           install) printf '%s\n' --harness -h --help | _bp3_filter "$cur" ;;
           *) printf '%s\n' -h --help | _bp3_filter "$cur" ;;
         esac
+      elif [ "${words[0]}" = 'registry' ]; then
+        case "${words[1]:-}" in
+          list) printf '%s\n' --type --format -h --help | _bp3_filter "$cur" ;;
+          find) printf '%s\n' --provides --type --format -h --help | _bp3_filter "$cur" ;;
+          status) printf '%s\n' --type --probe --format -h --help | _bp3_filter "$cur" ;;
+          up) printf '%s\n' --all --type --target --ref --build --force --harness --no-check --dry-run --format -h --help | _bp3_filter "$cur" ;;
+          rollback) printf '%s\n' --target --to --dry-run --format -h --help | _bp3_filter "$cur" ;;
+          history) printf '%s\n' --target --last --format -h --help | _bp3_filter "$cur" ;;
+          *) printf '%s\n' -h --help | _bp3_filter "$cur" ;;
+        esac
+      elif [ "${words[0]}" = 'release' ]; then
+        printf '%s\n' --map --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-deploy --no-install --dry-run --publish-only --format -h --help | _bp3_filter "$cur"
       elif [ "${words[0]}" = 'red-ink' ]; then
         case "${words[1]:-}" in
           start) printf '%s\n' --quest --map --map-only -h --help | _bp3_filter "$cur" ;;
@@ -202,7 +225,18 @@ _bp3_candidates() {
 
   if [ "$has_g" -eq 0 ]; then
     if [ "${#a[@]}" -eq 0 ]; then
-      printf '%s\n' q map red-ink pass tool warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+      printf '%s\n' q map red-ink pass tool registry warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'registry' ]; then
+      printf '%s\n' list find status up rollback history -h --help | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'registry' ]; then
+      case "${a[1]}" in
+        list) printf '%s\n' --type --format -h --help | _bp3_filter "$cur" ;;
+        find) printf '%s\n' --provides --type --format -h --help | _bp3_filter "$cur" ;;
+        status) { _bp3_registry_entries; printf '%s\n' --type --probe --format -h --help; } | _bp3_filter "$cur" ;;
+        up) { _bp3_registry_entries; printf '%s\n' --all --type --target --ref --build --force --harness --no-check --dry-run --format -h --help; } | _bp3_filter "$cur" ;;
+        rollback) { _bp3_registry_entries; printf '%s\n' --target --to --dry-run --format -h --help; } | _bp3_filter "$cur" ;;
+        history) { _bp3_registry_entries; printf '%s\n' --target --last --format -h --help; } | _bp3_filter "$cur" ;;
+      esac
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'tool' ]; then
       printf '%s\n' list teach install check -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'tool' ]; then
@@ -258,7 +292,7 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'warden' ] && [ "${a[1]}" = 'query' ]; then
       printf '%s\n' latest --around --window --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'release' ]; then
-      { _bp3_quests; printf '%s\n' --map --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-install --dry-run --publish-only --format -h --help; } | _bp3_filter "$cur"
+      { _bp3_quests; printf '%s\n' --map --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-deploy --no-install --dry-run --publish-only --format -h --help; } | _bp3_filter "$cur"
     # SQLite control-plane doors: bp3 db (info, check, bp3 db backup, config), bp3 repo, bp3 ticket
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'db' ]; then
       printf '%s\n' info check backup config -h --help | _bp3_filter "$cur"

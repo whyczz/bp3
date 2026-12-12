@@ -90,7 +90,7 @@ Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<sl
 | `research` | `todo -> landed` on docs-only `handoff` (`E_DOC_ONLY_NODE` outside `docs/`; may refine downstream `todo` entries in `quest.json`) | External/codebase research grounding downstream specs |
 | `explore` | `e iterate --note` (`E_EXPLORE_BOUND` at `--max-iterations`) -> `handoff --outcome hit\|missed\|inconclusive` (docs-only) | Bounded hands-on prototypes/benchmarks toward `--target` |
 | `human-gate` | `e approve --reason` (`BP3_DECIDER=human`, or `human-approved-llm-yolo` under default unattended `induct`) | Decision checkpoints; place a `human-gate` after `research` or `explore` nodes that refine specs |
-| `human-actor` | `e approve --reason` strictly under `BP3_DECIDER=human` (refuses yolo with `E_HUMAN_REQUIRED`; Warden `planned_gates`) | Irreducible physical, AV, hardware, secret, or money actions |
+| `human-actor` | `e approve --reason` strictly under `BP3_DECIDER=human` (refuses yolo with `E_HUMAN_REQUIRED`; Warden `planned_gates`) | Irreducible physical, AV, hardware, secret, or money actions; **require a trailing `human-actor` node** whenever a quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys so unattended `/induct` pauses before demo/release |
 
 ## Declarative `quest.json` (`version: 1`, single source of truth)
 

@@ -91,11 +91,16 @@ printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","lifecycle_note":"ea
 out=$(c)
 echo "$out" | jq -e '.ok == true and .repo_config.version == 1 and .repo_config.repo == "demo-repo" and .repo_config.lifecycle == "alpha" and .repo_config.lifecycle_note == "early alpha" and .repo_config.domains == [] and .repo_config.tool == null and .repo_config.uses_tools == [] and ([.repo_config.planning.passes.entry[].id] == ["codebase-spirit","external-sota","simplifier"]) and ([.repo_config.planning.passes.exit[].id] == ["red-chair","simplifier"]) and .repo_config.execution.gate == "dune test" and .repo_config.execution.graders.standard == {"correctness":"flash","craft":"flash"} and .repo_config.execution.graders["high-blast-radius"] == {"correctness":"flash","craft":"pro","red-chair":"pro"} and .repo_config.warden.grade_wall_s == 600 and .repo_config.release.target == "master" and .context.present == false and .concepts == null and (has("warnings") | not)' \
   >/dev/null || fail "valid backpack.json view: $out"
-# domain/domains/tool/uses_tools surface in repo_config
+# domain/domains/tool/uses_tools surface in repo_config (byte-compatible when new fields unset)
 printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","domains":["llm-tool","web-automation"],"tool":{"bin":"dw","skill":"SKILL.md"},"uses_tools":["dewey","margin"]}\n' > "$work/repo/backpack.json"
 out_dom=$(c)
-echo "$out_dom" | jq -e '.ok == true and .repo_config.domains == ["llm-tool","web-automation"] and .repo_config.tool == {"bin":"dw","skill":"SKILL.md"} and .repo_config.uses_tools == ["dewey","margin"]' \
+echo "$out_dom" | jq -e '.ok == true and .repo_config.domains == ["llm-tool","web-automation"] and .repo_config.tool == {"bin":"dw","skill":"SKILL.md"} and .repo_config.uses_tools == ["dewey","margin"] and (.repo_config | has("provides") | not) and (.repo_config | has("requires") | not) and (.repo_config | has("deployment") | not)' \
   >/dev/null || fail "domain/tool/uses_tools config view: $out_dom"
+# extended tool/provides/requires/deployment surface in repo_config
+printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"dw","aliases":["d"],"build":["make","build"],"skills_dir":"skills","pi_extension":"extensions/dw"},"provides":["knowledge:vault"],"requires":["hci:canvas:excalidraw"],"deployment":{"targets":[{"name":"demo","kind":"local_service","trigger":"on_release","deploy_cmd":["make","deploy"],"requires_human_in_beta_prod":false}]}}\n' > "$work/repo/backpack.json"
+out_ext=$(c)
+echo "$out_ext" | jq -e '.ok == true and .repo_config.tool.aliases == ["d"] and .repo_config.tool.build == ["make","build"] and .repo_config.tool.skills_dir == "skills" and .repo_config.tool.pi_extension == "extensions/dw" and .repo_config.provides == ["knowledge:vault"] and .repo_config.requires == ["hci:canvas:excalidraw"] and .repo_config.deployment.targets[0].name == "demo"' \
+  >/dev/null || fail "extended registry config view: $out_ext"
 printf '{"version":1,"repo":"demo-repo","lifecycle":"alpha","lifecycle_note":"early alpha","execution":{"gate":"dune test"},"warden":{"grade_wall_s":600},"release":{"target":"master"}}\n' > "$work/repo/backpack.json"
 # chapters.1: root context.json populates .context summary (terms, rules, grading_rules, claims, stale_claims)
 cat > "$work/repo/context.json" <<'JSON'

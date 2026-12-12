@@ -111,7 +111,7 @@ Start Slice 1 (`Shape (10k-ft)`) by leading with **The 10k-ft TL;DR**: (1) **one
 | Internals: layout | repo file/directory layout (`before -> after` tree) |
 | Internals: names | every CLI verb, flag, table, primitive (`naming` architectural mental models), and term reconciled with code/data |
 | Internals: concepts | coined vocabulary reconciled against `context.json#chapters.terms` |
-| Plan (nodes) | concrete descriptive node names + 1-line `tldr`, DAG railway, failing-today acceptance & test split (`plan:<q>` sub-slices in Map Mode) |
+| Plan (nodes) | concrete descriptive node names + 1-line `tldr`, DAG railway, failing-today acceptance & test split (`plan:<q>` sub-slices in Map Mode); **require a trailing `human-actor` node** whenever a quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys |
 
 ## Round shape & 100% confidence gate (per slice)
 
