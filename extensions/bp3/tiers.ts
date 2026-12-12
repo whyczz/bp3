@@ -6,16 +6,37 @@ import { createHash } from "node:crypto";
 export type Tier = "flash" | "pro";
 export type Thinking = "low" | "medium" | "high";
 export type ToolPreset = "read,bash" | "all";
+export type SubagentMode = "leaf" | "coordinator";
 
 export interface SubagentTask {
   readonly prompt: string;
   readonly cwd: string;
+  readonly mode?: SubagentMode;
   readonly tier?: Tier;
   readonly thinking?: Thinking;
   readonly tools?: ToolPreset;
   readonly brief_path?: string;
   readonly brief_digest?: string;
   readonly session_id?: string;
+}
+
+export type DepthParseResult =
+  | { readonly ok: true; readonly depth: number }
+  | { readonly ok: false; readonly detail: string };
+
+export const STRIPPED_CHILD_ENV_KEYS = [
+  "BP3_ROOT",
+  "BP3_DECIDER",
+  "PI_SESSION_ID",
+  "PI_SESSION_FILE",
+  "PI_PROVIDER",
+  "PI_MODEL",
+  "PI_REASONING_LEVEL",
+] as const;
+
+export interface PiJsonLineParser {
+  push(chunk: string): void;
+  finish(): ParsedPiOutput;
 }
 
 export interface TierConfig {
@@ -55,12 +76,49 @@ export function verifyBriefDigest(
   return { ok: false, actual, expected };
 }
 
+export function parseSubagentDepth(env: NodeJS.ProcessEnv): DepthParseResult {
+  const raw = env.BP3_SUBAGENT_DEPTH;
+  if (raw === undefined || raw.trim() === "") {
+    return { ok: true, depth: 0 };
+  }
+  const trimmed = raw.trim();
+  if (!/^[0-9]+$/.test(trimmed)) {
+    return {
+      ok: false,
+      detail: `Invalid BP3_SUBAGENT_DEPTH="${raw}": expected a non-negative integer`,
+    };
+  }
+  const depth = Number(trimmed);
+  if (!Number.isSafeInteger(depth)) {
+    return {
+      ok: false,
+      detail: `Invalid BP3_SUBAGENT_DEPTH="${raw}": integer out of safe range`,
+    };
+  }
+  return { ok: true, depth };
+}
+
+export function buildChildEnv(
+  parentEnv: NodeJS.ProcessEnv,
+  nextDepth: number,
+): NodeJS.ProcessEnv {
+  const childEnv: NodeJS.ProcessEnv = { ...parentEnv };
+  for (const key of STRIPPED_CHILD_ENV_KEYS) {
+    delete childEnv[key];
+  }
+  childEnv.BP3_SUBAGENT_DEPTH = String(nextDepth);
+  return childEnv;
+}
+
 export function buildPiSpawnArgs(
   task: SubagentTask,
   resolvedModel: string | undefined,
   sessionId: string,
 ): string[] {
-  const args = ["-p", "--mode", "json", "--no-extensions"];
+  const args = ["-p", "--mode", "json"];
+  if (task.mode !== "coordinator") {
+    args.push("--no-extensions");
+  }
   if (resolvedModel) {
     args.push("--model", resolvedModel);
   }
@@ -95,24 +153,25 @@ function extractTextFromContent(content: unknown): string {
   return parts.join("");
 }
 
-export function parsePiJsonLines(stdout: string): ParsedPiOutput {
+export function createPiJsonLineParser(): PiJsonLineParser {
+  let buffer = "";
   let finalText = "";
   let tokensIn = 0;
   let tokensOut = 0;
 
-  for (const rawLine of stdout.split("\n")) {
+  const processLine = (rawLine: string) => {
     const line = rawLine.trim();
-    if (!line) continue;
+    if (!line) return;
     let obj: unknown;
     try {
       obj = JSON.parse(line);
     } catch (err) {
-      if (err instanceof SyntaxError) continue;
+      if (err instanceof SyntaxError) return;
       throw err;
     }
-    if (obj === null || typeof obj !== "object" || Array.isArray(obj)) continue;
+    if (obj === null || typeof obj !== "object" || Array.isArray(obj)) return;
     const rec = obj as Record<string, unknown>;
-    if (rec.type !== "message_end") continue;
+    if (rec.type !== "message_end") return;
     const msg =
       rec.message !== null && typeof rec.message === "object" && !Array.isArray(rec.message)
         ? (rec.message as Record<string, unknown>)
@@ -130,7 +189,33 @@ export function parsePiJsonLines(stdout: string): ParsedPiOutput {
         if (typeof usage.output === "number") tokensOut += usage.output;
       }
     }
-  }
+  };
 
-  return { finalText, tokensIn, tokensOut };
+  return {
+    push(chunk: string) {
+      if (!chunk) return;
+      buffer += chunk;
+      let start = 0;
+      let nl = buffer.indexOf("\n", start);
+      while (nl !== -1) {
+        processLine(buffer.slice(start, nl));
+        start = nl + 1;
+        nl = buffer.indexOf("\n", start);
+      }
+      buffer = start === 0 ? buffer : buffer.slice(start);
+    },
+    finish(): ParsedPiOutput {
+      if (buffer.length > 0) {
+        processLine(buffer);
+        buffer = "";
+      }
+      return { finalText, tokensIn, tokensOut };
+    },
+  };
+}
+
+export function parsePiJsonLines(stdout: string): ParsedPiOutput {
+  const parser = createPiJsonLineParser();
+  parser.push(stdout);
+  return parser.finish();
 }

@@ -1,10 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildChildEnv,
   buildPiSpawnArgs,
   computeBriefDigest,
+  createPiJsonLineParser,
   parsePiJsonLines,
+  parseSubagentDepth,
   resolveTierModel,
+  STRIPPED_CHILD_ENV_KEYS,
   verifyBriefDigest,
 } from "../tiers.ts";
 
@@ -99,6 +103,96 @@ describe("tiers.ts pure subagent helpers", () => {
       tokensIn: 150,
       tokensOut: 30,
     });
+  });
+
+  it("omits --no-extensions iff mode is coordinator while preserving --session-id", () => {
+    const leafArgs = buildPiSpawnArgs(
+      { prompt: "grade", cwd: "/tmp/desk", mode: "leaf", tier: "flash" },
+      "gemini-2.5-flash",
+      "sess-leaf",
+    );
+    assert.equal(leafArgs.includes("--no-extensions"), true);
+    assert.deepEqual(leafArgs.slice(-3), ["--session-id", "sess-leaf", "grade"]);
+
+    const coordArgs = buildPiSpawnArgs(
+      { prompt: "/induct q1", cwd: "/tmp/repo", mode: "coordinator" },
+      undefined,
+      "sess-coord",
+    );
+    assert.equal(coordArgs.includes("--no-extensions"), false);
+    assert.deepEqual(coordArgs, ["-p", "--mode", "json", "--session-id", "sess-coord", "/induct q1"]);
+  });
+
+  it("parses BP3_SUBAGENT_DEPTH fail-closed on negative, float, non-numeric, or unsafe values", () => {
+    assert.deepEqual(parseSubagentDepth({}), { ok: true, depth: 0 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: "" }), { ok: true, depth: 0 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: "   " }), { ok: true, depth: 0 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: "0" }), { ok: true, depth: 0 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: "1" }), { ok: true, depth: 1 });
+    assert.deepEqual(parseSubagentDepth({ BP3_SUBAGENT_DEPTH: " 2 " }), { ok: true, depth: 2 });
+
+    for (const bad of ["-1", "1.5", "abc", "+1", "1e2", "9999999999999999999999"]) {
+      const res = parseSubagentDepth({ BP3_SUBAGENT_DEPTH: bad });
+      assert.equal(res.ok, false, `expected ${bad} to fail`);
+    }
+  });
+
+  it("buildChildEnv strips parent session/repo/decider vars, preserves BP3_DB/BP3_DESKS_DIR/BP3_GLOBAL_HOME, and sets depth", () => {
+    const parent: NodeJS.ProcessEnv = {
+      PATH: "/usr/bin:/bin",
+      HOME: "/Users/test",
+      BP3_DB: "/tmp/custom.sqlite",
+      BP3_DESKS_DIR: "/tmp/custom-desks",
+      BP3_GLOBAL_HOME: "/tmp/custom-home",
+      BP3_ROOT: "/Users/test/m/bp3",
+      BP3_DECIDER: "human",
+      PI_SESSION_ID: "parent-sid",
+      PI_SESSION_FILE: "/tmp/parent.jsonl",
+      PI_PROVIDER: "google-ai-ultra",
+      PI_MODEL: "gemini-4-neon",
+      PI_REASONING_LEVEL: "medium",
+      BP3_SUBAGENT_DEPTH: "0",
+    };
+    const child = buildChildEnv(parent, 1);
+    for (const key of STRIPPED_CHILD_ENV_KEYS) {
+      assert.equal(child[key], undefined, `expected ${key} to be stripped`);
+      assert.notEqual(parent[key], undefined, `expected parentEnv not to be mutated (${key})`);
+    }
+    assert.equal(child.BP3_DB, "/tmp/custom.sqlite");
+    assert.equal(child.BP3_DESKS_DIR, "/tmp/custom-desks");
+    assert.equal(child.BP3_GLOBAL_HOME, "/tmp/custom-home");
+    assert.equal(child.PATH, "/usr/bin:/bin");
+    assert.equal(child.HOME, "/Users/test");
+    assert.equal(child.BP3_SUBAGENT_DEPTH, "1");
+  });
+
+  it("createPiJsonLineParser matches parsePiJsonLines across arbitrary chunk splits and CRLF", () => {
+    const lines = [
+      "noise before json",
+      JSON.stringify({
+        type: "message_end",
+        message: { role: "assistant", content: "step 1", usage: { input: 42, output: 8 } },
+      }),
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "final 🚀 ok" }],
+          usage: { input: 100, output: 25 },
+        },
+      }),
+    ];
+    const full = lines.join("\r\n"); // trailing line has no newline
+    const expected = parsePiJsonLines(full);
+    assert.deepEqual(expected, { finalText: "final 🚀 ok", tokensIn: 142, tokensOut: 33 });
+
+    for (const step of [1, 3, 7, 19, 64]) {
+      const parser = createPiJsonLineParser();
+      for (let i = 0; i < full.length; i += step) {
+        parser.push(full.slice(i, i + step));
+      }
+      assert.deepEqual(parser.finish(), expected, `mismatch at chunk step=${step}`);
+    }
   });
 });
 
