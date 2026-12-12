@@ -4,19 +4,15 @@
   "title": "Default-Yolo /induct, Eager Follow-Up Skills & Pi Active-Quest Statusbar",
   "tldr": "Fix Pi statusbar showing idle when an active quest desk exists (#58), flip /induct to unattended-by-default with one /induct-human-in-loop rail overlay (#65), add eager follow-up application (#63), and add post-/red-ink /compact guidance (#60).",
   "date": "2026-12-12",
-  "status": "proposed",
+  "status": "landed",
   "bump": "minor",
   "goal_type": "default",
   "blast_radius": {
     "surfaces": [
-      "extensions/bp3/fsm.ts",
-      "extensions/bp3/index.ts",
-      "extensions/bp3/goal.ts",
-      "src/skills/skills.ml",
-      "skills/induct/SKILL.md",
-      "skills/induct-quest/SKILL.md",
-      "skills/induct-map/SKILL.md",
-      "skills/induct-human-in-loop/SKILL.md",
+      "extensions/bp3/fsm.ts", "extensions/bp3/index.ts",
+      "extensions/bp3/goal.ts", "src/skills/skills.ml",
+      "skills/induct/SKILL.md", "skills/induct-quest/SKILL.md",
+      "skills/induct-map/SKILL.md", "skills/induct-human-in-loop/SKILL.md",
       "skills/warden/SKILL.md"
     ],
     "backwards_compat": "Alpha lifecycle: induct-yolo, induct-quest-yolo, and induct-map-yolo move to retired_skills so bp3 skills install prunes stale global copies automatically; /induct becomes unattended-by-default and /induct-human-in-loop is the explicit interactive opt-in.",
@@ -131,9 +127,7 @@
         "date": "2026-12-12"
       }
     ],
-    "red_chair": {
-      "findings": []
-    },
+    "red_chair": { "findings": [] },
     "nodes": [
       {
         "id": "pi-statusbar-active-quest",
@@ -146,9 +140,7 @@
         "output": "extensions/bp3/fsm.ts, extensions/bp3/index.ts, extensions/bp3/statusline.ts, extensions/bp3/test/fsm.test.ts",
         "acceptance": {
           "objective": "Pi statusbar shows active quest state instead of idle when a quest desk is open and cwd is main checkout, handles multiple active quests cleanly, and keeps draft-only repos idle.",
-          "prove_by": [
-            "bash test/pi-ext.sh"
-          ],
+          "prove_by": [ "bash test/pi-ext.sh" ],
           "done_when": "extensions/bp3/test/fsm.test.ts tests main-checkout active-quest display, multi-quest +N suffix, and draft-only idle, and bash test/pi-ext.sh passes."
         }
       },
@@ -158,17 +150,12 @@
         "tldr": "Fold unattended rails into skills/induct*, add skills/induct-human-in-loop/SKILL.md, eager follow-ups (#63), and /compact prompt (#60).",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "pi-statusbar-active-quest"
-        ],
+        "depends_on": [ "pi-statusbar-active-quest" ],
         "intent": "Dedicated skill node (zero src/ edits): add thin skills/induct-human-in-loop/SKILL.md rail overlay; fold unattended no-human rails into skills/induct/SKILL.md, skills/induct-quest/SKILL.md, and skills/induct-map/SKILL.md; add post-/red-ink /compact pre-flight recommendation (#60) and eager concrete follow-up application (#63) in skills/induct-quest/SKILL.md and skills/warden/SKILL.md; update cross-references in skills/using-bp3, skills/naming, skills/quest, and skills/map (retaining skills/induct*-yolo/ until after src/skills/skills.ml retires them so make check-full stays green).",
         "output": "skills/induct/SKILL.md, skills/induct-quest/SKILL.md, skills/induct-map/SKILL.md, skills/induct-human-in-loop/SKILL.md, skills/warden/SKILL.md, skills/using-bp3/SKILL.md, skills/naming/SKILL.md, skills/quest/SKILL.md, skills/map/SKILL.md",
         "acceptance": {
           "objective": "All skill files pass ./scripts/check-skills, induct defaults to unattended no-human rails with explicit /induct-human-in-loop overlay, and eager follow-ups (#63) + post-/red-ink /compact (#60) are documented.",
-          "prove_by": [
-            "make check",
-            "bash test/skills.sh"
-          ],
+          "prove_by": [ "make check", "bash test/skills.sh" ],
           "done_when": "./scripts/check-skills and bash test/skills.sh pass cleanly."
         }
       },
@@ -178,17 +165,13 @@
         "tldr": "Move induct*-yolo to retired_skills, add induct-human-in-loop in src/skills/skills.ml, drop *-yolo shims in extensions/bp3/goal.ts, and update tests.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "induct-human-in-loop-and-eager-skills"
-        ],
+        "depends_on": [ "induct-human-in-loop-and-eager-skills" ],
         "intent": "Code-only node (zero skills/ edits): update src/skills/skills.ml so core_skills contains induct, induct-quest, induct-map, and induct-human-in-loop while moving induct-yolo, induct-quest-yolo, and induct-map-yolo to retired_skills; update extensions/bp3/goal.ts to wrap /induct (dropping retired *-yolo shims under alpha lifecycle); update test/unit/test_skills.ml, extensions/bp3/test/goal.test.ts, test/skills.sh, and test/pi-e2e.sh.",
         "output": "src/skills/skills.ml, extensions/bp3/goal.ts, test/unit/test_skills.ml, extensions/bp3/test/goal.test.ts, test/skills.sh, test/pi-e2e.sh",
         "acceptance": {
           "objective": "Skills.core_skills and retired_skills reflect the 4-skill default-yolo layout, extensions/bp3/goal.ts wraps /induct cleanly, and all OCaml, shell, and Pi extension tests pass.",
           "prove_by": [
-            "make check",
-            "bash test/skills.sh",
-            "bash test/pi-ext.sh"
+            "make check", "bash test/skills.sh", "bash test/pi-ext.sh"
           ],
           "done_when": "test_skills.ml, goal.test.ts, test/skills.sh, and test/pi-e2e.sh pass with the retired *-yolo layout."
         }
@@ -199,17 +182,12 @@
         "tldr": "Delete obsolete skills/induct-yolo, skills/induct-quest-yolo, and skills/induct-map-yolo after src/skills/skills.ml retirement.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "skills-registry-and-goal-flip"
-        ],
+        "depends_on": [ "skills-registry-and-goal-flip" ],
         "intent": "Dedicated skill-cleanup node (zero src/ edits): delete the three retired directories skills/induct-yolo/, skills/induct-quest-yolo/, and skills/induct-map-yolo/ now that src/skills/skills.ml lists them under retired_skills, and verify ./scripts/check-skills and bash test/skills.sh pass.",
         "output": "skills/induct-yolo/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/induct-map-yolo/SKILL.md",
         "acceptance": {
           "objective": "Retired *-yolo skill files are removed from the repo and make check + test/skills.sh pass.",
-          "prove_by": [
-            "make check",
-            "bash test/skills.sh"
-          ],
+          "prove_by": [ "make check", "bash test/skills.sh" ],
           "done_when": "Zero skills/induct*-yolo files remain and make check + test/skills.sh pass."
         }
       }

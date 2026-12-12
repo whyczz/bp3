@@ -4,19 +4,14 @@
   "title": "Warden Calibration, 80% Compact Advisory & Split-Wiring q check Lint",
   "tldr": "Calibrate Warden red_ink_tick_drift & human_steer (#59), relax lane=micro zero-code grade_inversion + handoff stacking warning (#61), add 80% context-compact advisory (#62), add structural split-wiring q check lint (#64), and recognize /induct-human-in-loop.",
   "date": "2026-12-12",
-  "status": "proposed",
+  "status": "landed",
   "bump": "minor",
   "goal_type": "default",
   "blast_radius": {
     "surfaces": [
-      "src/warden/warden.ml",
-      "src/warden/warden_io.ml",
-      "src/quest/tx.ml",
-      "src/quest/pi_tx.ml",
-      "src/quest/agy_tx.ml",
-      "src/quest/claude_tx.ml",
-      "src/quest/chapter.ml",
-      "src/quest/main.ml"
+      "src/warden/warden.ml", "src/warden/warden_io.ml", "src/quest/tx.ml",
+      "src/quest/pi_tx.ml", "src/quest/agy_tx.ml", "src/quest/claude_tx.ml",
+      "src/quest/chapter.ml", "src/quest/main.ml"
     ],
     "backwards_compat": "Zero SQLite schema changes and zero new CLI flags; all new warnings/lints are strictly additive or narrow false-positive exemptions.",
     "rollback": "git revert the quest merge commit"
@@ -97,9 +92,7 @@
         "src/quest/chapter.ml + test/unit/test_chapter.ml: structural chapter.split_skill_wiring lint."
       ],
       "names": [
-        "W_STACKED_HANDOFF",
-        "compact_advisory",
-        "chapter.split_skill_wiring"
+        "W_STACKED_HANDOFF", "compact_advisory", "chapter.split_skill_wiring"
       ],
       "concepts": [
         "80% context-advisory band: warns at 400k AGY / 120k claude-pi before hitting the 500k / 150k context_bloat ceiling.",
@@ -141,9 +134,7 @@
         "date": "2026-12-12"
       }
     ],
-    "red_chair": {
-      "findings": []
-    },
+    "red_chair": { "findings": [] },
     "nodes": [
       {
         "id": "warden-red-ink-and-steer-calibration",
@@ -156,10 +147,7 @@
         "output": "src/quest/tx.ml, src/quest/pi_tx.ml, src/quest/agy_tx.ml, src/quest/claude_tx.ml, src/warden/warden.ml, test/unit/test_pi_tx.ml, test/unit/test_warden.ml",
         "acceptance": {
           "objective": "Pure Q&A turns and pure bp3 ticket-filing pings do not trigger false Major red_ink_tick_drift or human_steer findings, while real drift and real steering still fire Major.",
-          "prove_by": [
-            "make check",
-            "bash test/warden.sh"
-          ],
+          "prove_by": [ "make check", "bash test/warden.sh" ],
           "done_when": "Unit tests in test_warden.ml cover both exempted and non-exempted cases and make check + test/warden.sh pass."
         }
       },
@@ -169,17 +157,13 @@
         "tldr": "Exempt lane=micro zero-code nodes from grade_inversion in warden.ml and emit W_STACKED_HANDOFF in main.ml on stacked handoffs.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "warden-red-ink-and-steer-calibration"
-        ],
+        "depends_on": [ "warden-red-ink-and-steer-calibration" ],
         "intent": "Add optional ne_lane and ne_code_files to Warden.node_evidence populated in src/warden/warden_io.ml; exempt lane=micro nodes with 0 code files from plug_grade_inversion in src/warden/warden.ml; in src/quest/main.ml emit non-blocking W_STACKED_HANDOFF warning on handoff when another sibling node is already handed_off (and update main.ml:747 guidance string to reference unattended /induct); add unit and shell tests in test/unit/test_warden.ml and test/g.sh.",
         "output": "src/warden/warden.ml, src/warden/warden_io.ml, src/quest/main.ml, test/unit/test_warden.ml, test/g.sh",
         "acceptance": {
           "objective": "Zero-code lane=micro skill/doc nodes stay clean on grade_inversion while micro code nodes remain enforced, and handoff emits W_STACKED_HANDOFF when another node is already handed_off.",
           "prove_by": [
-            "make check",
-            "bash test/warden.sh",
-            "bash test/g.sh"
+            "make check", "bash test/warden.sh", "bash test/g.sh"
           ],
           "done_when": "Unit tests in test_warden.ml and E2E test in test/g.sh pass."
         }
@@ -190,17 +174,12 @@
         "tldr": "Emit mutually exclusive Minor compact_advisory at [80%, 100%] of harness context limit (400k AGY, 120k claude/pi) in src/warden/warden.ml.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "micro-grade-inversion-and-stack-warn"
-        ],
+        "depends_on": [ "micro-grade-inversion-and-stack-warn" ],
         "intent": "Update plug_context_bloat in src/warden/warden.ml so peak author tokens in [80%, 100%] of ctx_limit (400k..500k for AGY, 120k..150k for claude/pi) emit Minor compact_advisory recommending /compact before the next node, while >100% continues emitting context_bloat without double-firing; add unit tests in test/unit/test_warden.ml.",
         "output": "src/warden/warden.ml, test/unit/test_warden.ml",
         "acceptance": {
           "objective": "AGY 420k and Pi 130k emit Minor compact_advisory; AGY 510k and Pi 160k emit only context_bloat; <80% stays clean.",
-          "prove_by": [
-            "make check",
-            "bash test/warden.sh"
-          ],
+          "prove_by": [ "make check", "bash test/warden.sh" ],
           "done_when": "Unit tests in test_warden.ml cover all three bands for both AGY and Pi/Claude and pass."
         }
       },
@@ -210,16 +189,12 @@
         "tldr": "Emit Minor chapter.split_skill_wiring in chapter.ml when a node tests skills install while skills.ml/dune wiring is downstream.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "compact-advisory-80pct-threshold"
-        ],
+        "depends_on": [ "compact-advisory-80pct-threshold" ],
         "intent": "In src/quest/chapter.ml (check_nodes), add a purely structural check emitting non-blocking Minor chapter.split_skill_wiring when a node's output lists a skills/<name>/SKILL.md path and its acceptance done_when or prove_by mentions 'skills install' while a downstream node (not upstream or same node) lists skills.ml or dune in its output; add unit tests in test/unit/test_chapter.ml.",
         "output": "src/quest/chapter.ml, test/unit/test_chapter.ml",
         "acceptance": {
           "objective": "bp3 q check flags split skill-wiring mismatches as non-blocking Minor chapter.split_skill_wiring and stays quiet when wiring is in the same or upstream node.",
-          "prove_by": [
-            "make check"
-          ],
+          "prove_by": [ "make check" ],
           "done_when": "Unit tests in test_chapter.ml verify positive and negative cases and make check passes."
         }
       }

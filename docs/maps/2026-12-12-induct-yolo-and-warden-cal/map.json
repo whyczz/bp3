@@ -5,15 +5,10 @@
   "tldr": "Corral all 8 open bp3 tickets (#58-#65) into two strictly disjoint Wave-1 parallel quests: (1) unattended-by-default /induct + /induct-human-in-loop, eager follow-up skills, /compact prompt, and Pi active-quest statusbar; (2) Warden calibration (#59, #61), 80% compact advisory (#62), and structural split-wiring lint (#64).",
   "context": "Eight cross-repo tickets (#58-#65) arrived from live dogfooding across predictor, book-eater, and bp3. They partition into two strictly disjoint Wave-1 tracks (Track A: /induct default-yolo flip, eager skills, /compact prompt, and Pi active-quest statusbar; Track B: Warden calibration, 80% compact advisory, and structural split-wiring q check lint) with ownership declared authoritatively in quests[].owns.",
   "refs": [
-    "src/skills/skills.ml",
-    "extensions/bp3/fsm.ts",
-    "extensions/bp3/index.ts",
-    "extensions/bp3/goal.ts",
-    "skills/induct/SKILL.md",
-    "skills/warden/SKILL.md",
-    "src/warden/warden.ml",
-    "src/quest/chapter.ml",
-    "src/quest/main.ml"
+    "src/skills/skills.ml", "extensions/bp3/fsm.ts",
+    "extensions/bp3/index.ts", "extensions/bp3/goal.ts",
+    "skills/induct/SKILL.md", "skills/warden/SKILL.md",
+    "src/warden/warden.ml", "src/quest/chapter.ml", "src/quest/main.ml"
   ],
   "shared_context": {
     "prose": "Single-truth boundary & alpha simplification: bp3 is in alpha lifecycle, so we retire induct-yolo, induct-quest-yolo, and induct-map-yolo into src/skills/skills.ml#retired_skills instead of carrying a 6-skill matrix alongside human-in-loop clones. /induct, /induct-quest, and /induct-map become unattended-by-default; one single thin /induct-human-in-loop rail-overlay skill provides explicit interactive opt-in, and extensions/bp3/goal.ts drops retired *-yolo wrapper branches in favor of /induct. Track B updates src/quest/main.ml:747 to reference unattended /induct and adds /induct-human-in-loop to src/warden/warden.ml#is_slash_quest_cmd while retaining historical /induct-yolo arms for past session-tape replay.",
@@ -27,8 +22,7 @@
           "            owns: extensions/bp3/**, src/skills/**, skills/**, test/unit/test_skills.ml, test/skills.sh, test/pi-*.sh",
           "  [Track B] 2026-12-12-warden-and-check-calibration (#59, #61, #62, #64)",
           "            owns: src/warden/**, src/quest/chapter.ml, src/quest/main.ml, test/unit/test_{warden,chapter}.ml, test/{warden,g}.sh",
-          "                 |",
-          "                 v",
+          "                 |", "                 v",
           "  Serial --no-ff merge -> map/2026-12-12-induct-yolo-and-warden-cal -> E2E Wave Warden -> v0.38.0"
         ]
       }
@@ -46,16 +40,11 @@
         "mode": "full",
         "summary": "3-agent Map Entry Pass (codebase-spirit, external-sota, simplifier) verified: (1) retiring induct-yolo/induct-quest-yolo/induct-map-yolo into retired_skills and adding one thin induct-human-in-loop rail overlay cuts skill count from 6 to 4; (2) adding test/unit/test_skills.ml to Quest 1 owns and placing the two OCaml /induct-human-in-loop string updates in Quest 2 guarantees 100% disjoint Wave-1 owns; (3) Ticket #58 needs only a pure sole-active-quest fallback in extensions/bp3/fsm.ts with no new polling; (4) Tickets #60 and #62 unify around one 80% context-threshold policy (120k claude/pi, 400k agy); (5) Ticket #64 stays strictly structural over node outputs and acceptance fields.",
         "files_read": [
-          "src/skills/skills.ml",
-          "extensions/bp3/fsm.ts",
-          "extensions/bp3/index.ts",
-          "extensions/bp3/goal.ts",
-          "skills/induct/SKILL.md",
-          "skills/warden/SKILL.md",
-          "src/warden/warden.ml",
-          "src/quest/chapter.ml",
-          "src/quest/main.ml",
-          "test/unit/test_skills.ml"
+          "src/skills/skills.ml", "extensions/bp3/fsm.ts",
+          "extensions/bp3/index.ts", "extensions/bp3/goal.ts",
+          "skills/induct/SKILL.md", "skills/warden/SKILL.md",
+          "src/warden/warden.ml", "src/quest/chapter.ml",
+          "src/quest/main.ml", "test/unit/test_skills.ml"
         ],
         "sota_refs": [
           {
@@ -79,7 +68,7 @@
       }
     }
   },
-  "status": "proposed",
+  "status": "landed",
   "tracks": [
     {
       "id": "ux-skills",
@@ -98,12 +87,8 @@
       "summary": "Fix Pi statusbar active-quest fallback (#58), flip /induct to default unattended + single /induct-human-in-loop overlay + update extensions/bp3/goal.ts (#65), make warden/induct eager on concrete follow-ups (#63), and add post-/red-ink /compact prompt (#60).",
       "depends_on": [],
       "owns": [
-        "extensions/bp3/**",
-        "src/skills/**",
-        "skills/**",
-        "test/unit/test_skills.ml",
-        "test/skills.sh",
-        "test/pi-ext.sh",
+        "extensions/bp3/**", "src/skills/**", "skills/**",
+        "test/unit/test_skills.ml", "test/skills.sh", "test/pi-ext.sh",
         "test/pi-e2e.sh"
       ]
     },
@@ -114,18 +99,11 @@
       "summary": "Calibrate Warden red_ink_tick_drift & human_steer (#59), relax micro zero-code grade_inversion + handoff stacking warning (#61), add 80% context-compact advisory (#62), add structural split-wiring q check lint (#64), add /induct-human-in-loop to warden.ml (retaining historical yolo tape arms), and update main.ml:747 guidance to /induct.",
       "depends_on": [],
       "owns": [
-        "src/warden/**",
-        "src/quest/tx.ml",
-        "src/quest/pi_tx.ml",
-        "src/quest/agy_tx.ml",
-        "src/quest/claude_tx.ml",
-        "src/quest/chapter.ml",
-        "src/quest/main.ml",
-        "test/unit/test_warden.ml",
-        "test/unit/test_pi_tx.ml",
-        "test/unit/test_chapter.ml",
-        "test/warden.sh",
-        "test/g.sh"
+        "src/warden/**", "src/quest/tx.ml", "src/quest/pi_tx.ml",
+        "src/quest/agy_tx.ml", "src/quest/claude_tx.ml",
+        "src/quest/chapter.ml", "src/quest/main.ml",
+        "test/unit/test_warden.ml", "test/unit/test_pi_tx.ml",
+        "test/unit/test_chapter.ml", "test/warden.sh", "test/g.sh"
       ]
     }
   ]
