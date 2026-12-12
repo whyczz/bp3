@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-induct-yolo-default-and-statusbar",
+  "title": "Default-Yolo /induct, Eager Follow-Up Skills & Pi Active-Quest Statusbar",
+  "tldr": "Fix Pi statusbar showing idle when an active quest desk exists (#58), flip /induct to unattended-by-default with one /induct-human-in-loop rail overlay (#65), add eager follow-up application (#63), and add post-/red-ink /compact guidance (#60).",
+  "date": "2026-12-12",
+  "status": "proposed",
+  "bump": "minor",
+  "goal_type": "default",
+  "blast_radius": {
+    "surfaces": [
+      "extensions/bp3/fsm.ts",
+      "extensions/bp3/index.ts",
+      "extensions/bp3/goal.ts",
+      "src/skills/skills.ml",
+      "skills/induct/SKILL.md",
+      "skills/induct-quest/SKILL.md",
+      "skills/induct-map/SKILL.md",
+      "skills/induct-human-in-loop/SKILL.md",
+      "skills/warden/SKILL.md"
+    ],
+    "backwards_compat": "Alpha lifecycle: induct-yolo, induct-quest-yolo, and induct-map-yolo move to retired_skills so bp3 skills install prunes stale global copies automatically; /induct becomes unattended-by-default and /induct-human-in-loop is the explicit interactive opt-in.",
+    "rollback": "git revert the quest merge commit and re-run bp3 skills install"
+  },
+  "chapters": {
+    "shape": {
+      "problem": "Tickets #58, #60, #63, and #65: (1) Pi statusbar renders idle when authoring a quest desk from the main repo checkout because resolveDeskForCwd only matches when cwd is inside the desk path; (2) /induct defaults to interactive mode while unattended execution is the daily default; (3) warden/induct list concrete follow-ups as prose instead of eagerly applying safe ones; (4) chaining /induct right after /red-ink bloats context without prompting /compact.",
+      "goal": "Make Pi statusbar reflect active repo quests cleanly, flip /induct to unattended-by-default with one thin /induct-human-in-loop overlay (retiring *-yolo), and update induct/warden skills for eager follow-ups and post-/red-ink compaction.",
+      "demo": [
+        "Initialize a quest desk in a repo while Pi cwd stays on the main checkout -> Pi statusbar displays active quest state (e.g. bp3(repo): <quest> [node:todo]) instead of idle.",
+        "Run bp3 skills install --harness=pi -> installs induct, induct-quest, induct-map, and induct-human-in-loop while pruning retired induct-yolo, induct-quest-yolo, and induct-map-yolo.",
+        "Inspect skills/induct-quest/SKILL.md and skills/warden/SKILL.md -> unattended no-human rails are default, post-/red-ink /compact check is present, and concrete follow-ups are eagerly applied."
+      ],
+      "success_picture": [
+        "Tickets #58, #60, #63, and #65 are resolved with zero skills/+src/ commit mixing.",
+        "make check-full passes (OCaml, shell, and 34+ Pi extension tests)."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "reason": "Full preflight_research completed in parent map 2026-12-12-induct-yolo-and-warden-cal.",
+        "from_map": "2026-12-12-induct-yolo-and-warden-cal"
+      }
+    },
+    "scope": {
+      "in": [
+        "Ticket #58: pure active-quest fallback in extensions/bp3/fsm.ts + extensions/bp3/index.ts when cwd is main repo checkout and active non-draft quest desk(s) exist (with +N count disambiguator if multiple) + unit tests in extensions/bp3/test/fsm.test.ts.",
+        "Ticket #65 (code node): retire induct-yolo/induct-quest-yolo/induct-map-yolo into retired_skills and add induct-human-in-loop to core_skills in src/skills/skills.ml; update extensions/bp3/goal.ts to wrap /induct (default) and /induct-human-in-loop; update test/unit/test_skills.ml and extensions/bp3/test/goal.test.ts.",
+        "Tickets #65 + #63 + #60 (dedicated skill node): fold unattended no-human rails into skills/induct, skills/induct-quest, and skills/induct-map; remove skills/induct*-yolo; add skills/induct-human-in-loop/SKILL.md; add post-/red-ink /compact prompt (#60) and eager concrete follow-up application (#63) in skills/induct-quest and skills/warden; update cross-references in skills/* and test/skills.sh."
+      ],
+      "out": [
+        "Any edits to src/warden/**, src/quest/chapter.ml, or src/quest/main.ml (owned by Quest 2 in Wave 1).",
+        "Cloning 6 *-human-in-loop skills."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 harness desk list worktrees[] + canonical cwd + canonical repoRoot in extensions/bp3/.",
+        "src/skills/skills.ml core_skills and retired_skills lists.",
+        "skills/induct*, skills/warden/SKILL.md, and sibling skill cross-references."
+      ],
+      "outputs": [
+        "extensions/bp3/fsm.ts resolveDeskForCwd (or resolveActiveQuestDesk): matches exact desk path first; if cwd is inside canonicalRepoRoot and non-draft quest desk(s) exist, selects the active quest desk for statusline projection (never widening tool_call desk guards unless cwd is inside the desk).",
+        "src/skills/skills.ml: core_skills has induct, induct-quest, induct-map, induct-human-in-loop; retired_skills includes induct-yolo, induct-quest-yolo, induct-map-yolo.",
+        "skills/induct*, skills/induct-human-in-loop/SKILL.md, skills/warden/SKILL.md updated with unattended-by-default rails, eager concrete follow-up application, and post-/red-ink /compact check."
+      ],
+      "error_codes": [
+        "No new error codes; bp3 skills check validates all installed skill frontmatter and references."
+      ]
+    },
+    "design": {
+      "invariants": [
+        "Strictly separate skills/ edits into their own node (zero mixing of skills/ and src/|extensions/ in one commit).",
+        "Pi statusline fallback when cwd is main checkout is strictly for read-only display — never falsely blocks edits on unrelated main checkout work when no desk matches cwd unless explicitly intended.",
+        "Single-truth boundary preserved: extensions/bp3/ stays read-only over bp3 CLI JSON verdicts."
+      ],
+      "data_models": [
+        "DeskEntry (unchanged in extensions/bp3/fsm.ts); optional activeQuestCount?: number on QuestProjection for +N disambiguator when multiple quests are active.",
+        "Skills.core_skills & Skills.retired_skills (src/skills/skills.ml)."
+      ],
+      "state_transitions": [
+        "Pi statusbar resolution: cwd inside quest desk -> bound quest projection; cwd in main checkout with >=1 non-draft quest desk -> display active quest projection (and +N if >1) without binding main checkout writes to a wrong desk."
+      ],
+      "edge_cases": [
+        "Multiple active quest desks while cwd is main checkout -> show first active quest + '+N' indicator so operator knows multiple desks are open.",
+        "Only draft desks open while cwd is main checkout -> remain idle (draft desks are not active quests).",
+        "Global ~/.pi/agent/skills/induct-yolo/ left over from v0.37.0 -> automatically pruned by bp3 skills install via retired_skills."
+      ],
+      "layout": [
+        "extensions/bp3/fsm.ts, index.ts, statusline.ts, test/fsm.test.ts: active-quest statusbar fallback (#58).",
+        "src/skills/skills.ml, extensions/bp3/goal.ts, test/unit/test_skills.ml, extensions/bp3/test/goal.test.ts: skill registry + /goal wrapper update (#65).",
+        "skills/induct*, skills/induct-human-in-loop/SKILL.md, skills/warden/SKILL.md, test/skills.sh: skill prose flip + eager follow-ups + /compact prompt (#65, #63, #60)."
+      ],
+      "names": [
+        "induct (default unattended), induct-quest, induct-map, induct-human-in-loop (interactive rail overlay)",
+        "retired_skills: induct-yolo, induct-quest-yolo, induct-map-yolo"
+      ],
+      "concepts": [
+        "Default-yolo induction: /induct runs unattended under no-human rails by default; /induct-human-in-loop layers interactive confirmation pauses on top.",
+        "Display-only active-quest fallback: statusbar shows active repo quest when cwd is main checkout without conflating main checkout with a desk."
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Keep induct-yolo/* as backwards-compat alias shims alongside induct-human-in-loop",
+          "why_rejected": "Under alpha lifecycle, shims double the skill surface and confuse routing; retired_skills auto-prunes stale global copies cleanly."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Editing main checkout while a quest desk exists triggers false desk-escape block",
+          "mitigation": "Separate display fallback from cwd-bound desk enforcement so tool_call desk guard only enforces when cwd is inside a quest desk (or keep existing exact-desk guard behavior unchanged)."
+        },
+        {
+          "scenario": "Skill frontmatter or test/skills.sh references removed induct-yolo files",
+          "mitigation": "Update all skill cross-references and test/skills.sh in the dedicated skill node and verify via ./scripts/check-skills and bash test/skills.sh."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Retire *-yolo skills and add single induct-human-in-loop rail overlay",
+        "before": "6 induct skills (induct, induct-yolo, induct-quest, induct-quest-yolo, induct-map, induct-map-yolo).",
+        "after": "4 induct skills (induct, induct-quest, induct-map default unattended; induct-human-in-loop interactive overlay); *-yolo moved to retired_skills.",
+        "owner_words": "flip induct and induct-yolo skills, e.g. by default we induct-yolo, have a explict /induct-human-in-loop",
+        "date": "2026-12-12"
+      }
+    ],
+    "red_chair": {
+      "findings": []
+    },
+    "nodes": [
+      {
+        "id": "pi-statusbar-active-quest",
+        "title": "Show active quest in Pi statusbar when cwd is main checkout (Ticket #58)",
+        "tldr": "Add pure active-quest display fallback in extensions/bp3/{fsm,index,statusline}.ts so Pi statusbar shows active quests instead of idle from main checkout.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Update extensions/bp3/fsm.ts, extensions/bp3/index.ts, and extensions/bp3/statusline.ts so when cwd is inside the main repo checkout (not inside a desk path) and parseDeskList returns active non-draft quest desk(s), the statusbar renders the active quest state (with +N suffix if multiple) instead of idle, while keeping checkToolCallGuard desk enforcement strictly scoped to cwd-matched desks; add unit tests in extensions/bp3/test/fsm.test.ts.",
+        "output": "extensions/bp3/fsm.ts, extensions/bp3/index.ts, extensions/bp3/statusline.ts, extensions/bp3/test/fsm.test.ts",
+        "acceptance": {
+          "objective": "Pi statusbar shows active quest state instead of idle when a quest desk is open and cwd is main checkout, handles multiple active quests cleanly, and keeps draft-only repos idle.",
+          "prove_by": [
+            "bash test/pi-ext.sh"
+          ],
+          "done_when": "extensions/bp3/test/fsm.test.ts tests main-checkout active-quest display, multi-quest +N suffix, and draft-only idle, and bash test/pi-ext.sh passes."
+        }
+      },
+      {
+        "id": "induct-human-in-loop-and-eager-skills",
+        "title": "Flip skills/induct* to default unattended, add induct-human-in-loop, eager follow-ups, and /compact check",
+        "tldr": "Fold unattended rails into skills/induct*, add skills/induct-human-in-loop/SKILL.md, eager follow-ups (#63), and /compact prompt (#60).",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "pi-statusbar-active-quest"
+        ],
+        "intent": "Dedicated skill node (zero src/ edits): add thin skills/induct-human-in-loop/SKILL.md rail overlay; fold unattended no-human rails into skills/induct/SKILL.md, skills/induct-quest/SKILL.md, and skills/induct-map/SKILL.md; add post-/red-ink /compact pre-flight recommendation (#60) and eager concrete follow-up application (#63) in skills/induct-quest/SKILL.md and skills/warden/SKILL.md; update cross-references in skills/using-bp3, skills/naming, skills/quest, and skills/map (retaining skills/induct*-yolo/ until after src/skills/skills.ml retires them so make check-full stays green).",
+        "output": "skills/induct/SKILL.md, skills/induct-quest/SKILL.md, skills/induct-map/SKILL.md, skills/induct-human-in-loop/SKILL.md, skills/warden/SKILL.md, skills/using-bp3/SKILL.md, skills/naming/SKILL.md, skills/quest/SKILL.md, skills/map/SKILL.md",
+        "acceptance": {
+          "objective": "All skill files pass ./scripts/check-skills, induct defaults to unattended no-human rails with explicit /induct-human-in-loop overlay, and eager follow-ups (#63) + post-/red-ink /compact (#60) are documented.",
+          "prove_by": [
+            "make check",
+            "bash test/skills.sh"
+          ],
+          "done_when": "./scripts/check-skills and bash test/skills.sh pass cleanly."
+        }
+      },
+      {
+        "id": "skills-registry-and-goal-flip",
+        "title": "Retire induct*-yolo in src/skills/skills.ml and update Pi /goal wrapper (Ticket #65)",
+        "tldr": "Move induct*-yolo to retired_skills, add induct-human-in-loop in src/skills/skills.ml, drop *-yolo shims in extensions/bp3/goal.ts, and update tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "induct-human-in-loop-and-eager-skills"
+        ],
+        "intent": "Code-only node (zero skills/ edits): update src/skills/skills.ml so core_skills contains induct, induct-quest, induct-map, and induct-human-in-loop while moving induct-yolo, induct-quest-yolo, and induct-map-yolo to retired_skills; update extensions/bp3/goal.ts to wrap /induct (dropping retired *-yolo shims under alpha lifecycle); update test/unit/test_skills.ml, extensions/bp3/test/goal.test.ts, test/skills.sh, and test/pi-e2e.sh.",
+        "output": "src/skills/skills.ml, extensions/bp3/goal.ts, test/unit/test_skills.ml, extensions/bp3/test/goal.test.ts, test/skills.sh, test/pi-e2e.sh",
+        "acceptance": {
+          "objective": "Skills.core_skills and retired_skills reflect the 4-skill default-yolo layout, extensions/bp3/goal.ts wraps /induct cleanly, and all OCaml, shell, and Pi extension tests pass.",
+          "prove_by": [
+            "make check",
+            "bash test/skills.sh",
+            "bash test/pi-ext.sh"
+          ],
+          "done_when": "test_skills.ml, goal.test.ts, test/skills.sh, and test/pi-e2e.sh pass with the retired *-yolo layout."
+        }
+      },
+      {
+        "id": "prune-retired-yolo-skill-dirs",
+        "title": "Remove retired skills/induct*-yolo directories",
+        "tldr": "Delete obsolete skills/induct-yolo, skills/induct-quest-yolo, and skills/induct-map-yolo after src/skills/skills.ml retirement.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "skills-registry-and-goal-flip"
+        ],
+        "intent": "Dedicated skill-cleanup node (zero src/ edits): delete the three retired directories skills/induct-yolo/, skills/induct-quest-yolo/, and skills/induct-map-yolo/ now that src/skills/skills.ml lists them under retired_skills, and verify ./scripts/check-skills and bash test/skills.sh pass.",
+        "output": "skills/induct-yolo/SKILL.md, skills/induct-quest-yolo/SKILL.md, skills/induct-map-yolo/SKILL.md",
+        "acceptance": {
+          "objective": "Retired *-yolo skill files are removed from the repo and make check + test/skills.sh pass.",
+          "prove_by": [
+            "make check",
+            "bash test/skills.sh"
+          ],
+          "done_when": "Zero skills/induct*-yolo files remain and make check + test/skills.sh pass."
+        }
+      }
+    ]
+  }
+}

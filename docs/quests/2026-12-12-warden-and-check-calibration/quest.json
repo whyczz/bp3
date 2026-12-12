@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-warden-and-check-calibration",
+  "title": "Warden Calibration, 80% Compact Advisory & Split-Wiring q check Lint",
+  "tldr": "Calibrate Warden red_ink_tick_drift & human_steer (#59), relax lane=micro zero-code grade_inversion + handoff stacking warning (#61), add 80% context-compact advisory (#62), add structural split-wiring q check lint (#64), and recognize /induct-human-in-loop.",
+  "date": "2026-12-12",
+  "status": "proposed",
+  "bump": "minor",
+  "goal_type": "default",
+  "blast_radius": {
+    "surfaces": [
+      "src/warden/warden.ml",
+      "src/warden/warden_io.ml",
+      "src/quest/chapter.ml",
+      "src/quest/main.ml"
+    ],
+    "backwards_compat": "Zero SQLite schema changes and zero new CLI flags; all new warnings/lints are strictly additive or narrow false-positive exemptions.",
+    "rollback": "git revert the quest merge commit"
+  },
+  "chapters": {
+    "shape": {
+      "problem": "Tickets #59, #61, #62, and #64: (1) Warden fires red_ink_tick_drift on pure Q&A/research turns before any artifact mutation and human_steer on brief unrelated bp3-ticket-filing pings; (2) lane=micro zero-code/skill nodes trip grade_inversion when stacked atop an unlanded sibling; (3) sessions cross 400k AGY / 120k claude-pi tokens without a proactive compact-before-next-node advisory; (4) bp3 q check does not flag when a node's acceptance tests skills install while skills.ml/dune build wiring is deferred to a downstream node.",
+      "goal": "Raise Warden and bp3 q check signal-to-noise with narrow, deterministic OCaml rules and zero fragile NLP heuristics.",
+      "demo": [
+        "Run bp3 warden on a /red-ink trace with pure Q&A turns before artifact edits and an author trace with a 'file a bp3 ticket' ping -> 0 false-positive red_ink_tick_drift / human_steer majors.",
+        "Run bp3 warden on a lane=micro docs/skills-only node with 319s grade vs 212s author -> no false grade_inversion; handing off while a sibling node is handed_off emits W_STACKED_HANDOFF warning.",
+        "Run bp3 warden on an AGY session at 420k tokens (or Pi session at 130k tokens) -> emits deterministic compact-before-next-node Minor advisory at 80% of context limit.",
+        "Run bp3 q check on a quest where node A outputs skills/foo/SKILL.md and tests 'skills install' while downstream node B outputs src/skills/skills.ml -> emits Minor chapter.split_skill_wiring."
+      ],
+      "success_picture": [
+        "Tickets #59, #61, #62, and #64 are resolved with unit and shell regression coverage.",
+        "src/warden/warden.ml and src/quest/main.ml recognize /induct-human-in-loop cleanly.",
+        "make check-full passes."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "reason": "Full preflight_research completed in parent map 2026-12-12-induct-yolo-and-warden-cal.",
+        "from_map": "2026-12-12-induct-yolo-and-warden-cal"
+      }
+    },
+    "scope": {
+      "in": [
+        "Ticket #59 + #65 OCaml refs: narrow exemptions in src/warden/warden.ml for pure Q&A/research turns in red_ink_tick_drift and bp3-ticket-filing interruptions in human_steer, plus recognizing /induct-human-in-loop in warden.ml:1718-1719 and main.ml:747.",
+        "Ticket #61: relax grade_inversion in src/warden/warden.ml for lane=micro nodes touching only docs/skills files (zero code files) and emit non-blocking W_STACKED_HANDOFF warning in src/quest/main.ml handoff when another node is already handed_off.",
+        "Ticket #62: add deterministic 80% context-threshold compact-before-next-node Minor advisory (400k AGY, 120k claude/pi) in Warden/metrics.",
+        "Ticket #64: add structural non-blocking Minor chapter.split_skill_wiring check in src/quest/chapter.ml when a node outputs skills/<name>/SKILL.md and its acceptance mentions 'skills install' while a downstream node outputs skills.ml or dune."
+      ],
+      "out": [
+        "Any edits to extensions/bp3/**, src/skills/**, or skills/** (owned by Quest 1 in Wave 1).",
+        "Free-text NLP parsing of arbitrary prose in bp3 q check."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Warden evidence (red_ink_human_turns, jt_user_steps, node_evidence lane/touched-files, context token peaks).",
+        "bp3 q <quest> n <node> e handoff live sibling node states.",
+        "Quest_spec nodes (output paths, depends_on, acceptance.done_when / prove_by)."
+      ],
+      "outputs": [
+        "Warden plug_red_ink_integrity: skips turns with no artifact mutation when counting red_ink_tick_drift.",
+        "Warden plug_human_steer_session: ignores user pings whose sole intent is filing a bp3 ticket (matching explicit ticket-filing patterns).",
+        "Warden plug_grade_inversion: exempts lane=micro nodes whose touched files are strictly docs/skills (no src/|scripts/|extensions/ code); bp3 q handoff emits W_STACKED_HANDOFF warning when another node is handed_off.",
+        "Warden context advisory: emits Minor compact_advisory when peak author tokens are in [80%, 100%] of harness limit (400k..500k AGY, 120k..150k claude/pi); above 100% continues emitting context_bloat.",
+        "Chapter.check_nodes: emits Minor chapter.split_skill_wiring when a node outputs skills/<name>/SKILL.md and acceptance mentions 'skills install' while a downstream node outputs skills.ml or dune."
+      ],
+      "error_codes": [
+        "W_STACKED_HANDOFF warning in handoff JSON; Minor chapter.split_skill_wiring in bp3 q check; Minor compact_advisory in bp3 warden."
+      ]
+    },
+    "design": {
+      "invariants": [
+        "All Warden calibration logic stays pure inside src/warden/warden.ml; git/file probes stay in src/warden/warden_io.ml.",
+        "Exemptions are narrow and structural so real steer, real tick drift, and real code grade_inversion still fire Major.",
+        "Zero edits outside Quest 2's owns (src/warden/**, src/quest/chapter.ml, src/quest/main.ml, test/unit/test_{warden,chapter}.ml, test/{warden,g}.sh)."
+      ],
+      "data_models": [
+        "Optional ne_lane : string option and ne_code_files : int option on Warden.node_evidence (populated in warden_io.ml).",
+        "Warden rule compact_advisory (Minor, [80%, 100%] of harness ctx_limit).",
+        "Chapter rule chapter.split_skill_wiring (Minor, Nodes chapter)."
+      ],
+      "state_transitions": [
+        "Context token bands: <80% -> clean; [80%, 100%] -> Minor compact_advisory; >100% -> Minor context_bloat (mutually exclusive, never double-fired)."
+      ],
+      "edge_cases": [
+        "Micro node that touches even 1 file under src/ or scripts/ -> NOT exempt from grade_inversion.",
+        "User ping that says 'file a ticket AND also rewrite foo.ml' -> NOT exempt from human_steer (only pure ticket-filing pings exempted).",
+        "Skill node where skills.ml is updated in the SAME or an UPSTREAM node -> chapter.split_skill_wiring stays silent."
+      ],
+      "layout": [
+        "src/warden/warden.ml + test/unit/test_warden.ml: #59 exemptions, #61 micro non-code exemption, #62 80% compact_advisory, /induct-human-in-loop recognition.",
+        "src/warden/warden_io.ml: populate ne_lane and ne_code_files on node_evidence.",
+        "src/quest/main.ml + test/g.sh: W_STACKED_HANDOFF warning on handoff + /induct-human-in-loop guidance string.",
+        "src/quest/chapter.ml + test/unit/test_chapter.ml: structural chapter.split_skill_wiring lint."
+      ],
+      "names": [
+        "W_STACKED_HANDOFF",
+        "compact_advisory",
+        "chapter.split_skill_wiring"
+      ],
+      "concepts": [
+        "80% context-advisory band: warns at 400k AGY / 120k claude-pi before hitting the 500k / 150k context_bloat ceiling.",
+        "Split skill-wiring mismatch: testing 'skills install' on a new SKILL.md in node A when skills.ml/dune registration is deferred to downstream node B."
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Exempt all lane=micro nodes from grade_inversion regardless of touched files",
+          "why_rejected": "A micro code node with runaway grading should still fire; checking zero code files keeps the exemption tight."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Over-broad ticket-ping regex suppresses genuine human steering",
+          "mitigation": "Match only short ticket-filing directives ('bp3 ticket add' / 'file a bp3 ticket' / 'create a bp3 ticket') with no code-change instructions, and test both positive and negative cases in test_warden.ml."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Unify #62 into one 80% harness-aware compact_advisory band (400k AGY, 120k claude/pi)",
+        "before": "Ticket #62 proposed an AGY-only 400k threshold.",
+        "after": "Compute 80% of existing harness ctx_limit (400k AGY, 120k claude/pi) in plug_context_bloat so both harnesses benefit without duplicating threshold tables.",
+        "owner_words": "Auto-settled via Map Entry Pass simplifier",
+        "date": "2026-12-12"
+      }
+    ],
+    "red_chair": {
+      "findings": []
+    },
+    "nodes": [
+      {
+        "id": "warden-red-ink-and-steer-calibration",
+        "title": "Calibrate Warden red_ink_tick_drift, human_steer, and /induct-human-in-loop recognition (Ticket #59)",
+        "tldr": "Exempt pure Q&A turns from red_ink_tick_drift and ticket-filing pings from human_steer in warden.ml, and recognize /induct-human-in-loop.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "In src/warden/warden.ml, add narrow pure exemptions for Q&A/research turns (no artifact mutation) in red_ink_tick_drift and pure bp3-ticket-filing interruptions in plug_human_steer_session; add /induct-human-in-loop and /induct-map to is_slash_quest_cmd while retaining /induct-yolo and /induct-quest-yolo for historical session-tape replay; add positive and negative unit tests in test/unit/test_warden.ml.",
+        "output": "src/warden/warden.ml, test/unit/test_warden.ml",
+        "acceptance": {
+          "objective": "Pure Q&A turns and pure bp3 ticket-filing pings do not trigger false Major red_ink_tick_drift or human_steer findings, while real drift and real steering still fire Major.",
+          "prove_by": [
+            "make check",
+            "bash test/warden.sh"
+          ],
+          "done_when": "Unit tests in test_warden.ml cover both exempted and non-exempted cases and make check + test/warden.sh pass."
+        }
+      },
+      {
+        "id": "micro-grade-inversion-and-stack-warn",
+        "title": "Relax micro zero-code grade_inversion and emit W_STACKED_HANDOFF warning (Ticket #61)",
+        "tldr": "Exempt lane=micro zero-code nodes from grade_inversion in warden.ml and emit W_STACKED_HANDOFF in main.ml on stacked handoffs.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "warden-red-ink-and-steer-calibration"
+        ],
+        "intent": "Add optional ne_lane and ne_code_files to Warden.node_evidence populated in src/warden/warden_io.ml; exempt lane=micro nodes with 0 code files from plug_grade_inversion in src/warden/warden.ml; in src/quest/main.ml emit non-blocking W_STACKED_HANDOFF warning on handoff when another sibling node is already handed_off (and update main.ml:747 guidance string to reference unattended /induct); add unit and shell tests in test/unit/test_warden.ml and test/g.sh.",
+        "output": "src/warden/warden.ml, src/warden/warden_io.ml, src/quest/main.ml, test/unit/test_warden.ml, test/g.sh",
+        "acceptance": {
+          "objective": "Zero-code lane=micro skill/doc nodes stay clean on grade_inversion while micro code nodes remain enforced, and handoff emits W_STACKED_HANDOFF when another node is already handed_off.",
+          "prove_by": [
+            "make check",
+            "bash test/warden.sh",
+            "bash test/g.sh"
+          ],
+          "done_when": "Unit tests in test_warden.ml and E2E test in test/g.sh pass."
+        }
+      },
+      {
+        "id": "compact-advisory-80pct-threshold",
+        "title": "Emit 80% compact-before-next-node advisory in Warden plug_context_bloat (Ticket #62)",
+        "tldr": "Emit mutually exclusive Minor compact_advisory at [80%, 100%] of harness context limit (400k AGY, 120k claude/pi) in src/warden/warden.ml.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "micro-grade-inversion-and-stack-warn"
+        ],
+        "intent": "Update plug_context_bloat in src/warden/warden.ml so peak author tokens in [80%, 100%] of ctx_limit (400k..500k for AGY, 120k..150k for claude/pi) emit Minor compact_advisory recommending /compact before the next node, while >100% continues emitting context_bloat without double-firing; add unit tests in test/unit/test_warden.ml.",
+        "output": "src/warden/warden.ml, test/unit/test_warden.ml",
+        "acceptance": {
+          "objective": "AGY 420k and Pi 130k emit Minor compact_advisory; AGY 510k and Pi 160k emit only context_bloat; <80% stays clean.",
+          "prove_by": [
+            "make check",
+            "bash test/warden.sh"
+          ],
+          "done_when": "Unit tests in test_warden.ml cover all three bands for both AGY and Pi/Claude and pass."
+        }
+      },
+      {
+        "id": "chapter-split-wiring-lint",
+        "title": "Add structural split skill-wiring lint to bp3 q check (Ticket #64)",
+        "tldr": "Emit Minor chapter.split_skill_wiring in chapter.ml when a node tests skills install while skills.ml/dune wiring is downstream.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "compact-advisory-80pct-threshold"
+        ],
+        "intent": "In src/quest/chapter.ml (check_nodes), add a purely structural check emitting non-blocking Minor chapter.split_skill_wiring when a node's output lists a skills/<name>/SKILL.md path and its acceptance done_when or prove_by mentions 'skills install' while a downstream node (not upstream or same node) lists skills.ml or dune in its output; add unit tests in test/unit/test_chapter.ml.",
+        "output": "src/quest/chapter.ml, test/unit/test_chapter.ml",
+        "acceptance": {
+          "objective": "bp3 q check flags split skill-wiring mismatches as non-blocking Minor chapter.split_skill_wiring and stays quiet when wiring is in the same or upstream node.",
+          "prove_by": [
+            "make check"
+          ],
+          "done_when": "Unit tests in test_chapter.ml verify positive and negative cases and make check passes."
+        }
+      }
+    ]
+  }
+}
