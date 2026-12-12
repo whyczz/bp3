@@ -776,10 +776,18 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
 let load_quest_spec_opt q =
   Option.bind (read_opt (quest_json_path q)) (fun raw -> Result.to_option (Quest_spec.parse_string raw))
 
-let load_feedback_records () =
-  quest_dirs ()
+let feedback_text_for q =
+  match read_opt (feedback_json_path q) with
+  | Some text -> Some text
+  | None ->
+      let work_ref = "refs/heads/" ^ Layout.work_branch q in
+      let rel = Layout.quests_root ^ "/" ^ q ^ "/" ^ Layout.feedback_json_file in
+      git_show work_ref rel
+
+let load_feedback_records ~quests =
+  List.sort_uniq String.compare (quest_dirs () @ quests)
   |> List.filter_map (fun q ->
-       match read_opt (feedback_json_path q) with
+       match feedback_text_for q with
        | Some text -> Warden.parse_feedback_json ~quest:q text
        | None -> None)
 
@@ -1017,7 +1025,7 @@ let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
     | None -> (0, [])
     | Some (ds, pds, ads) ->
         count_quest_human_turns_fast ~quests ~q_evs ~ds ~pds ~ads in
-  let fb_records = load_feedback_records () in
+  let fb_records = load_feedback_records ~quests in
   let warnings = Metrics_io.dedup_warnings (dir_ws @ q_ws @ ht_ws) in
   { Warden.ev_scope = scope; ev_active_quests = active;
     ev_parallel_waves = parallel_waves; ev_quests = q_evs;
