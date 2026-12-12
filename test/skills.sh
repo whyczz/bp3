@@ -1115,4 +1115,13 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'host-side config keys' "$dir/red-ink/SKILL.md"
 done
 
+# auto-close-tickets-on-release skills.1: closes_tickets documented in quest and using-bp3 (+ local renders)
+for dir in "${core_dirs[@]}"; do
+  assert grep -qF 'closes_tickets' "$dir/quest/SKILL.md"
+done
+for dir in "${dev_dirs[@]}"; do
+  assert grep -qF 'closes_tickets' "$dir/using-bp3/SKILL.md"
+  assert grep -qF 'W_TICKET_CLOSE_FAILED' "$dir/using-bp3/SKILL.md"
+done
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

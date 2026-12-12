@@ -158,7 +158,11 @@ General coding in this repo does not need this skill.
      effective lifecycle, declared `bump: major` is soft-clamped to
      `minor` with `W_PRE_PROD_MAJOR_CLAMPED` unless explicit `--bump
      major` is passed. After promotion,
-     release auto-releases clean quest/grade desks and deletes merged
+     release atomically auto-closes open/claimed tickets declared in
+     `quest.json#closes_tickets` post-CAS (emitting `closed_tickets`,
+     non-fatal `skipped_tickets`, and `W_TICKET_CLOSE_FAILED` on DB error;
+     previewed read-only on `--dry-run`, omitted on `--commit`), then
+     auto-releases clean quest/grade desks and deletes merged
      local `quest/<slug>` branches (skipping dirty desks).
    - Sweep leftover desks/branches anytime with
      `./bin/bp3 harness desk prune [--dry-run]`, and inspect open desks
@@ -169,7 +173,8 @@ General coding in this repo does not need this skill.
      quests (soft-clamping declared `major -> minor` with
      `W_PRE_PROD_MAJOR_CLAMPED` under `alpha`/`beta` map/repo lifecycle
      unless `--bump major` is passed), stamps promoted `quest.json`s and
-     `map.json` to `landed` once, appends ledger `promote` edges, tags, and
+     `map.json` to `landed` once, appends ledger `promote` edges, rolls up
+     and auto-closes promoted quests' `closes_tickets` post-CAS, tags, and
      deletes `map/<slug>` desk & branch.
    - Small bugfix release (no quest): `BP3_DECIDER=human ./bin/bp3
      release --commit <sha>` (defaults to `--bump patch`).

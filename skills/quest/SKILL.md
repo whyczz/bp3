@@ -106,6 +106,7 @@ Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<sl
   "tldr": "<what will be true when this Quest lands>",
   "bump": "minor",
   "lifecycle": "alpha",
+  "closes_tickets": [69, 70],
   "chapters": {
     "shape": {
       "problem": "...", "goal": "...", "demo": ["$ bp3 ... -> ..."], "success_picture": ["..."],
@@ -133,7 +134,7 @@ Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<sl
 }
 ```
 
-Required top-level fields: `version: 1`, `quest`, `status: proposed | active | landed | canceled`, `date`, `title`, `tldr`, `bump: major | minor | patch | none` (optional `lifecycle: alpha | beta | prod`).
+Required top-level fields: `version: 1`, `quest`, `status: proposed | active | landed | canceled`, `date`, `title`, `tldr`, `bump: major | minor | patch | none` (optional `lifecycle: alpha | beta | prod`, optional `closes_tickets: [positive unique int, ...]` auto-closed post-CAS on `bp3 release <quest>` and rolled up on `bp3 release --map`).
 
 At `landed`, run `warden` to record `feedback.json` and the Landing IIUC.
 
