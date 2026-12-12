@@ -645,6 +645,7 @@ let do_update quest node edge fl id =
                               rc_domains = domains;
                               rc_context = ctx_opt;
                               rc_quest = spec;
+                              rc_bp3_in_bp3 = (repo_mode () = "self");
                               rc_map_owns = [];
                               rc_landed_nodes = [];
                               rc_file_exists = None;
@@ -1604,6 +1605,7 @@ let do_q_check argv =
           rc_domains = (match repo_cfg_opt with Some c -> c.Backpack.domains | None -> []);
           rc_context = context_opt;
           rc_quest = spec;
+          rc_bp3_in_bp3 = (repo_mode () = "self");
           rc_map_owns = [];
           rc_landed_nodes = landed_nodes;
           rc_file_exists = Some file_exists_in_repo;

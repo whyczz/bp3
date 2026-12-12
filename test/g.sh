@@ -1107,6 +1107,49 @@ q ch-demo n node-ch-1 e grade --verdict needs_fix --rule-ids constraints-signoff
 node_ledger_for ch-demo node-ch-1 | tail -n 1 | jq -e '.rule_ids == ["constraints-signoff","no-rm-rf-var"]' >/dev/null || fail "grade --rule-ids not stamped on ledger_events"
 git rm -qf context.json docs/quests/ch-demo/quest.json src/ch_clean.ml && git commit -qm "chore: clean ch-demo temp files"
 
+# --- Ticket #71: explicit rc_bp3_in_bp3 allows src/skills/skills.ml + SKILL.md only in bp3-in-bp3 ---
+mkdir -p docs/quests/ch-skill-reg
+cat > docs/quests/ch-skill-reg/quest.json <<'JSON'
+{"version":1,"quest":"ch-skill-reg","status":"proposed","date":"2026-12-12","title":"SkillReg","tldr":"Verify bp3-in-bp3 skills.ml exemption.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test fixture"}},"nodes":[{"id":"node-skill-registry-sync","title":"skill-registry-sync","tldr":"Update skill markdown alongside bp3 skill registry.","kind":"code","lane":"micro","intent":"i","output":"skills/demo/SKILL.md, src/skills/skills.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+JSON
+git add docs/quests/ch-skill-reg/quest.json && git commit -qm "docs: frame ch-skill-reg"
+# In $work/repo (tracks src/quest/leak.ml + bin/bp3 -> rc_bp3_in_bp3 = true): q check and handoff both pass
+out_sr=$(q check ch-skill-reg --format json) || fail "bp3-in-bp3 q check refused skills.ml + SKILL.md: $out_sr"
+echo "$out_sr" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "bp3-in-bp3 q check counts: $out_sr"
+q c ch-skill-reg --file docs/quests/ch-skill-reg/quest.json >/dev/null
+mkdir -p skills/demo src/skills
+echo "skill" > skills/demo/SKILL.md
+echo "(* registry *)" > src/skills/skills.ml
+git add skills/demo/SKILL.md src/skills/skills.ml && git commit -qm "feat: skill + skills.ml in bp3-in-bp3"
+C_SR_BP3=$(git rev-parse HEAD)
+q ch-skill-reg n node-skill-registry-sync e handoff --commit "$C_SR_BP3" --reason "bp3-in-bp3 skills.ml allowed" >/dev/null || fail "bp3-in-bp3 handoff refused skills.ml + SKILL.md"
+q ch-skill-reg n node-skill-registry-sync e grade --verdict ship --reason "clean" >/dev/null
+git rm -qf docs/quests/ch-skill-reg/quest.json skills/demo/SKILL.md src/skills/skills.ml && git commit -qm "chore: clean ch-skill-reg"
+# In a non-bp3 host repo (no src/quest tracked -> rc_bp3_in_bp3 = false): q check and handoff both refuse
+host_repo="$work/host-skill-reg"
+mkdir -p "$host_repo/bin" "$host_repo/plans" "$host_repo/docs/quests/ch-skill-host"
+cp "$root/bin/bp3" "$host_repo/bin/"
+cp "$root"/plans/*.yaml "$host_repo/plans/"
+cat > "$host_repo/docs/quests/ch-skill-host/quest.json" <<'JSON'
+{"version":1,"quest":"ch-skill-host","status":"proposed","date":"2026-12-12","title":"SkillHost","tldr":"Verify host repo blocks skills.ml mix.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test fixture"}},"nodes":[{"id":"node-skill-host-check","title":"skill-host-check","tldr":"Attempt mixing skill and src/skills/skills.ml in host repo.","kind":"code","lane":"micro","intent":"i","output":"skills/demo/SKILL.md, src/skills/skills.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+JSON
+(
+  cd "$host_repo"
+  git init -q -b master
+  git config user.email t@t.t; git config user.name t
+  git add . && git commit -qm "init host repo"
+  if out=$(BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q check ch-skill-host --format json 2>&1); then fail "host q check accepted skills.ml + SKILL.md"; fi
+  echo "$out" | jq -e 'any(.findings[]; .rule_id == "chapter.skill_node_mixed" and .severity == "major")' >/dev/null || fail "host q check error: $out"
+  BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q c ch-skill-host --file docs/quests/ch-skill-host/quest.json >/dev/null
+  mkdir -p skills/demo src/skills
+  echo "skill" > skills/demo/SKILL.md
+  echo "(* host *)" > src/skills/skills.ml
+  git add skills/demo/SKILL.md src/skills/skills.ml && git commit -qm "feat: mixed in host"
+  c_host=$(git rev-parse HEAD)
+  if out=$(BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q ch-skill-host n node-skill-host-check e handoff --commit "$c_host" --reason "host mix" 2>&1); then fail "host handoff accepted skills.ml + SKILL.md"; fi
+  echo "$out" | jq -e '.error.code == "E_INVALID_SPEC" and any(.error.facts.findings[]; .rule_id == "chapter.skill_node_mixed")' >/dev/null || fail "host handoff error: $out"
+)
+
 # --- ledger.1: single-node read projects revisions[] + grades[], quest rollup stays slim, no state.yaml ---
 q c hist-demo >/dev/null
 q hist-demo c h1 >/dev/null

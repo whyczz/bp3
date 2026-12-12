@@ -283,6 +283,7 @@ let builtin_lens_body ~pass_id ~stage =
           "- Contract/CLI ambiguities, missing error codes (`E_*`), or illegal state transitions.";
           "- `context.json#chapters.rules` violations (unlisted languages, libraries, or unsigned top-level CLI surfaces) and `lifecycle-single-source` / `blast_radius` edge cases.";
           "- Concurrency, crash/rollback, path safety, and desk cleanliness (`E_DIRTY_TREE`) failure modes.";
+          "- External-setup hard-stop gate: if the quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys, require a trailing `kind=\"human-actor\"` node so unattended `/induct` pauses for owner provisioning before demo/release.";
           "Output shape (per finding, ready for `chapters.red_chair.findings[]`): `[severity: critical|major|minor] [rule_id: red-chair.<slug>] <claim> — <exact file:line or chapter evidence> -> <exact resolution>`." ]
   | other, _ ->
       Printf.sprintf "Role: Custom Planning Pass (%s)." other
