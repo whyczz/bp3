@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-11-llm-tool-domain",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-11",
   "title": "First-Class llm-tool Domain, Default Repo Book Scaffold, and bp3 tool Catalog/Teach/Install/Check",
   "tldr": "Encode llm-tool as a first-class bp3 domain in backpack.json, seed a valid llm-tool context.json on init-repo, wire Dewey HTTP-envelope checks into pass/chapter, and ship bp3 tool list|teach|install|check.",
@@ -33,28 +33,16 @@
         "mode": "full",
         "summary": "Audited sibling repos ~/m/dewey (OCaml HTTP Response envelope + dw health/schema at src/dewey/main.ml:332-380), ~/m/margin (Lua nvim -l CLI with stderr errors & missing schema/health), ~/m/book-eater (Proc.run_json hooking both), and ~/m/predictor (house Response envelope), then ran the 3-agent Entry Pass (codebase-spirit, external-sota, simplifier), 2-agent Cold Exit Pass (red-chair, simplifier), and headless /auto-red-ink walk under expert-cli. Pinned exact canonical `<bin> health` (`status`, `version`, `binary`) and `<bin> schema` (`version`, `verbs`, `error_codes`, `exit_codes`, optional `verb_docs`/`env_precedence`/`config_lookup`) payloads aligned 1:1 with dewey/margin, bounded teach cards (<=4KB, <=24 verbs), pinned bp3 tool exit classes (0/1/2) and 4 check names (binary/health/schema/context), and trimmed node fanout so every node stays <=9 files.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "src/quest/backpack.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/pass.ml",
-          "src/quest/pass_io.ml",
-          "src/quest/chapter.ml",
-          "src/quest/brief.ml",
-          "src/quest/config.ml",
-          "src/quest/main.ml",
-          "src/quest/names.ml",
-          "src/quest/dune",
-          "src/red_ink/red_ink_io.ml",
-          "src/repo/repo_store.ml",
-          "src/repo/repo_cli.ml",
-          "src/skills/skills.ml",
-          "src/skills/skills_io.ml",
-          "src/skills/dune",
-          "scripts/check-constraints",
-          "test/unit/dune",
-          "test/unit/test_backpack.ml",
-          "test/unit/test_brief.ml",
+          "backpack.json", "context.json", "src/quest/backpack.ml",
+          "src/quest/context_spec.ml", "src/quest/pass.ml",
+          "src/quest/pass_io.ml", "src/quest/chapter.ml",
+          "src/quest/brief.ml", "src/quest/config.ml", "src/quest/main.ml",
+          "src/quest/names.ml", "src/quest/dune",
+          "src/red_ink/red_ink_io.ml", "src/repo/repo_store.ml",
+          "src/repo/repo_cli.ml", "src/skills/skills.ml",
+          "src/skills/skills_io.ml", "src/skills/dune",
+          "scripts/check-constraints", "test/unit/dune",
+          "test/unit/test_backpack.ml", "test/unit/test_brief.ml",
           "test/unit/test_chapter.ml"
         ],
         "sota_refs": [
@@ -389,10 +377,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.terms",
-        "context.json#chapters.craft",
-        "context.json#chapters.claims"
+        "context.json#chapters.rules", "context.json#chapters.terms",
+        "context.json#chapters.craft", "context.json#chapters.claims"
       ]
     },
     "nodes": [
@@ -430,9 +416,7 @@
         "tldr": "Wire domain='llm-tool' and uses_tools into bp3 pass render and bp3 q check (alpha contract gates on forward-only non-micro quests)",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-domain-1-backpack-and-scaffold"
-        ],
+        "depends_on": [ "node-domain-1-backpack-and-scaffold" ],
         "intent": "Surface compact llm-tool domain posture and uses_tools in planning passes (pass.ml/pass_io.ml) and add rc_domain to Chapter.repo_ctx across chapter.ml, main.ml (check_pre_grade + q check), and src/red_ink/red_ink_io.ml, enforcing chapter.missing_contract (Major) and domain.llm_tool.missing_error_codes (Major) on forward-only non-micro llm-tool quests even in alpha.",
         "output": "src/quest/pass.ml, src/quest/pass_io.ml, src/quest/chapter.ml, src/quest/main.ml, src/red_ink/red_ink_io.ml, test/unit/test_pass.ml, test/unit/test_chapter.ml, test/pass.sh",
         "acceptance": {
@@ -458,9 +442,7 @@
         "tldr": "Build pure src/tool/tool.ml (bp3_tool) HTTP envelope & health/schema validator, bounded teach-card/SKILL.md renderer, and QCheck2 tests",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-domain-1-backpack-and-scaffold"
-        ],
+        "depends_on": [ "node-domain-1-backpack-and-scaffold" ],
         "intent": "Create new zero-I/O OCaml module src/tool/tool.ml in library bp3_tool (src/tool/dune depending on bp3_quest bp3_repo bp3_skills yojson unix) owning Dewey 4-class exit_class_of_http_status, validate_http_envelope, validate_health_data (`status`, `version`, `binary`), parse_schema_doc (`version`, `verbs`, `error_codes`, `exit_codes`, optional `verb_docs`/`env_precedence`/`config_lookup`), validate_probe_response (exit parity), bounded render_teach_card (<=4096B, <=24 verbs), YAML-frontmattered render_teach_skill with disjoint marker (`<!-- GENERATED by bp3 tool install`), and table/JSON formatters, backed by OUnit2 + QCheck2 unit tests.",
         "output": "src/tool/dune, src/tool/tool.ml, test/unit/dune, test/unit/test_tool.ml",
         "acceptance": {
@@ -484,9 +466,7 @@
         "tldr": "Implement Tool_io/Tool_cli for bp3 tool list|teach|install|check, wire main.ml/warden/completions, and add test/tool.sh",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-tool-1-pure-core-and-unit-tests"
-        ],
+        "depends_on": [ "node-tool-1-pure-core-and-unit-tests" ],
         "intent": "Add thin I/O src/tool/tool_io.ml (live Repo_store.list catalog, binary resolver, stderr->/dev/null 5s-timeout 256KB-capped zero-shell probe, deduped global non-clobber skill installer) and src/tool/tool_cli.ml wired into src/quest/main.ml (before git-root guard + updated usage_text), link bp3_tool in src/quest/dune, add 'tool' to Warden.non_quest_tokens, update zsh/bash completions with command-aware --format, and add test/tool.sh to test/suites.tsv.",
         "output": "src/tool/tool_io.ml, src/tool/tool_cli.ml, src/quest/dune, src/quest/main.ml, src/warden/warden.ml, completions/_bp3, completions/bp3.bash, test/tool.sh, test/suites.tsv",
         "acceptance": {
