@@ -236,11 +236,11 @@ let lookup_registered_tool ~repos name : (loaded_tool, cli_err) result =
         | Ok None ->
             cli_error Names.e_not_found
               (`Assoc [ ("tool", json_str name); ("reason", json_str "backpack.json missing") ])
-              (Printf.sprintf "Repo %S does not declare domain=\"llm-tool\" (backpack.json missing)." name) 2
+              (Printf.sprintf "Repo %S does not include domain \"llm-tool\" (backpack.json missing)." name) 2
         | Ok (Some cfg) when not (Backpack.has_domain Backpack.Llm_tool cfg) ->
             cli_error Names.e_not_found
-              (`Assoc [ ("tool", json_str name); ("reason", json_str "domain is not llm-tool") ])
-              (Printf.sprintf "Repo %S does not declare domain=\"llm-tool\" in backpack.json." name) 2
+              (`Assoc [ ("tool", json_str name); ("reason", json_str "llm-tool domain not declared") ])
+              (Printf.sprintf "Repo %S does not include domain \"llm-tool\" in backpack.json." name) 2
         | Ok (Some cfg) ->
             Ok (loaded_of_backpack ~name:r.name ~root:r.root_path cfg)
 
@@ -276,7 +276,7 @@ let resolve_targets ~mode explicit_names : (loaded_tool list, cli_err) result =
     match cwd_git_root_opt () with
     | None ->
         cli_usage
-          "pass <tool>... or run inside a git repo declaring uses_tools (or domain=\"llm-tool\" for check)"
+          "pass <tool>... or run inside a git repo declaring uses_tools (or including llm-tool domain for check)"
     | Some root ->
         (match Backpack.load_opt root with
          | Error detail ->

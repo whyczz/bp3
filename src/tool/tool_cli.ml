@@ -1,13 +1,13 @@
 (* tool_cli — standalone CLI door for `bp3 tool list|teach|install|check`.
    Works outside git repositories for `list` and explicit `<tool>...` arguments;
-   resolves current repo `backpack.json#uses_tools` (or current `domain="llm-tool"`
+   resolves current repo `backpack.json#uses_tools` (or current `llm-tool`
    repo on `check`) when `<tool>...` is omitted. *)
 
 open Gitx
 open Syntax.Result_syntax
 
 let help_tool =
-  "bp3 tool - catalog, teach, install, and check domain=\"llm-tool\" CLI plugins:\n\
+  "bp3 tool - catalog, teach, install, and check llm-tool CLI plugins:\n\
   bp3 tool list [--format json|table]\n\
   bp3 tool teach [<tool>...] [--format md|json] [--offline]\n\
   bp3 tool install [<tool>...] [--harness=pi|claude|codex|muse|agy|all | --harness <h>]\n\

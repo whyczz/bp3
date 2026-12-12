@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-web-automation-domain",
+  "date": "2026-12-12",
+  "human_feedback": "Unattended /induct run following owner approval of composable domains (llm-tool + web-automation) and release-first ordering for ~/m/hands. All 4 nodes (domain.1, domain.2, domain.3, skills.1) shipped on cycle 1 attempt 1 with 0 blocking findings across 7 cold specialist grader briefs (7/7 brief_verbatim, 0 brief_edited) and 37/37 full-suite passes.",
+  "warden_summary": {
+    "sessions_scanned": 8,
+    "human_turns_count": 0,
+    "counts": {
+      "by_layer": { "git": 0, "session": 0 },
+      "by_rule": {},
+      "total": 0
+    },
+    "grade_rule_ids": {},
+    "findings": []
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "notes": "bp3 warden 2026-12-12-web-automation-domain reported 0 findings and 0 human_turns_count across 8 scanned sessions."
+  },
+  "proposals": [
+    {
+      "id": "prop-1-tool-io-cli-domain-membership-phrasing",
+      "rank": 1,
+      "size": "small-fix",
+      "evidence_ref": "ledger:2026-12-12-web-automation-domain/node-domain-2-tool-catalog-and-completions#c1-a1-correctness-followup",
+      "summary": "Update residual domain=\"llm-tool\" error and help wording in src/tool/tool_io.ml and src/tool/tool_cli.ml to reflect composable llm-tool domain membership.",
+      "target_files": ["src/tool/tool_io.ml", "src/tool/tool_cli.ml"],
+      "pruning_check": "No new code or prose surface; replaces stale singular domain strings in place.",
+      "disposition": "applied eagerly before release"
+    }
+  ]
+}
