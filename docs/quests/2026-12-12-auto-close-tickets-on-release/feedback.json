@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-auto-close-tickets-on-release",
+  "date": "2026-12-12",
+  "human_feedback": "Owner authorized full unattended frame, induct, and release (`yep frame induct, release`). All 3 nodes (tickets.1, tickets.2, skills.1) shipped on cycle 1 attempt 1 with 0 critical/major findings across 5 cold specialist grader briefs (5/5 brief_verbatim, 0 brief_edited, 38/38 full-suite passes). Execution hit one external pause between tickets.1 and tickets.2 when a concurrent session on 2026-12-12-bp3-registry upgraded shared ~/.local/share/bp3/bp3.sqlite from schema v4 to v5; after bp3-registry landed, quest branch merged master cleanly and finished without incident.",
+  "warden_summary": {
+    "sessions_scanned": 6,
+    "human_turns_count": 1,
+    "planned_gates": [],
+    "scratchpad_gotchas": [],
+    "counts": {
+      "by_layer": { "git": 0, "session": 2 },
+      "by_rule": { "human_steer": 1, "context_bloat": 1 },
+      "total": 2
+    },
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule": "human_steer",
+        "layer": "session",
+        "severity": "major",
+        "quest": "2026-12-12-auto-close-tickets-on-release",
+        "node": "node-tickets-2-release-and-map-wiring",
+        "cycle": 1,
+        "observed": "1 mid-node user inputs",
+        "threshold": "> 0 mid-node steers",
+        "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/2471f8d3-016b-4f16-9d99-b8b9980fe1fc/.system_generated/logs/transcript.jsonl#step:1198",
+        "classification": "TP",
+        "note": "External hard stop caused by concurrent 2026-12-12-bp3-registry desk migrating shared ~/.local/share/bp3/bp3.sqlite to schema v5 ahead of master; owner resumed once bp3-registry released (`okay registry is finished`)."
+      },
+      {
+        "rule": "context_bloat",
+        "layer": "session",
+        "severity": "minor",
+        "quest": "2026-12-12-auto-close-tickets-on-release",
+        "node": "node-tickets-2-release-and-map-wiring",
+        "cycle": 1,
+        "observed": "51 turns (189k tok)",
+        "threshold": "> 45 turns",
+        "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/2471f8d3-016b-4f16-9d99-b8b9980fe1fc/.system_generated/logs/transcript.jsonl#step:1228",
+        "classification": "TP",
+        "note": "Turn count crossed 45 due to diagnosing the v4->v5 DB mismatch, merging master (v0.41.1), replaying tickets.2 cleanly on top of the merge commit, and re-verifying."
+      }
+    ]
+  },
+  "human_involvement": {
+    "induct_turns": 1,
+    "notes": "Single owner resume turn (`okay registry is finished`) after pausing safely on `DB schema v5 is newer than this bp3 (v4)`; zero blocks, zero cycle retries, zero manual overrides."
+  },
+  "proposals": [
+    {
+      "id": "prop-1-schema-bump-desk-guard",
+      "rank": 1,
+      "size": "small-fix",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/2471f8d3-016b-4f16-9d99-b8b9980fe1fc/.system_generated/logs/transcript.jsonl#step:1187",
+      "summary": "Prevent unlanded schema-bump quest desk binaries from silently migrating the default machine-local ~/.local/share/bp3/bp3.sqlite ahead of master (require explicit BP3_DB or BP3_ALLOW_SCHEMA_MIGRATE=1 when running a non-installed dev binary whose schema_version > live DB user_version).",
+      "target_files": ["src/db/db.ml"],
+      "pruning_check": "Small pure guard in Db.migrate; prevents cross-session lockouts whenever a parallel quest bumps SQLite schema version.",
+      "disposition": "deferred"
+    },
+    {
+      "id": "prop-2-minor-edge-tests",
+      "rank": 2,
+      "size": "small-fix",
+      "evidence_ref": "ledger:2026-12-12-auto-close-tickets-on-release/node-tickets-1-spec-and-store-auto-close#c1-a1-correctness-followup; ledger:2026-12-12-auto-close-tickets-on-release/node-tickets-2-release-and-map-wiring#c1-a1-correctness-followup",
+      "summary": "Optional follow-up unit/E2E tests for Json_decode.pos_unique_ints in test_json_decode.ml, :memory: dry-run in test_ticket.ml, and --bump none short-SHA resolution_reason in test/release-door.sh.",
+      "target_files": ["test/unit/test_json_decode.ml", "test/unit/test_ticket.ml", "test/release-door.sh"],
+      "pruning_check": "Additive test coverage only; core behavior already verified via unit tests, E2E suites, and adversarial grader probes.",
+      "disposition": "deferred"
+    }
+  ]
+}
