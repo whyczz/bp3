@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-bp3-registry",
+  "date": "2026-12-12",
+  "human_feedback": "Unattended /induct 2026-12-12-bp3-registry execution after owner-signed bp3 registry scope and /auto-red-ink + /red-ink walk. All 6 nodes (mvp.1, mvp.2, mvp.3, mvp.4, mvp.5, skills.1) shipped on cycle 1 attempt 1 with 0 critical/major findings across 11 cold specialist grader briefs (11/11 brief_verbatim, 0 brief_edited) and 38/38 full-suite passes.",
+  "warden_summary": {
+    "sessions_scanned": 12,
+    "human_turns_count": 12,
+    "planned_gates": [],
+    "scratchpad_gotchas": [],
+    "counts": {
+      "by_layer": { "git": 1, "session": 1 },
+      "by_rule": { "multi_active_quest": 1, "context_bloat": 1 },
+      "total": 2
+    },
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule": "multi_active_quest",
+        "layer": "git",
+        "severity": "major",
+        "observed": "3 active quests (2026-12-12-auto-close-tickets-on-release, 2026-12-12-bp3-registry, 2026-12-12-warden-desk-and-check-fixes)",
+        "classification": "FP_for_this_quest",
+        "note": "Repo-wide advisory from unrelated concurrent active quests in bp3.sqlite; zero multi-quest interference inside 2026-12-12-bp3-registry."
+      },
+      {
+        "rule": "context_bloat",
+        "layer": "session",
+        "severity": "minor",
+        "quest": "2026-12-12-bp3-registry",
+        "node": "node-skills-1-registry-docs-and-skills",
+        "cycle": 1,
+        "observed": "542k tok (7 turns)",
+        "threshold": "> 150k tok (claude/pi)",
+        "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--Users-whycz-m-bp3--/2026-12-12T17-54-10-945Z_01a26b64-1580-7465-800f-d6e5157230b0.jsonl#step:219",
+        "classification": "TP",
+        "note": "Single-session 6-node quest crossed the 150k claude/pi threshold on the final node while staying well inside Gemini 1M context."
+      }
+    ]
+  },
+  "human_involvement": {
+    "induct_turns": 1,
+    "notes": "bp3 warden human-log 2026-12-12-bp3-registry recorded exactly 1 user_input turn (`/induct 2026-12-12-bp3-registry`); zero unplanned steers, blocks, or cycle retries."
+  },
+  "proposals": [
+    {
+      "id": "prop-1-flatten-parse-up-args",
+      "rank": 1,
+      "size": "small-fix",
+      "evidence_ref": "ledger:2026-12-12-bp3-registry/node-mvp-4-registry-cli-and-governance#c1-a1-craft-followup",
+      "summary": "Flatten parse_up_args in src/registry/registry_cli.ml by replacing 12 positional parameters across 5 nested match branches with a typed up_acc record and opt_step helper.",
+      "target_files": ["src/registry/registry_cli.ml"],
+      "pruning_check": "No governance/prose changes; replaced 5-level nested match recursion with flat accumulator steps.",
+      "disposition": "applied 925c2dec"
+    },
+    {
+      "id": "prop-2-in-quest-minor-followups",
+      "rank": 2,
+      "size": "small-fix",
+      "evidence_ref": "ledger:2026-12-12-bp3-registry/node-mvp-2-registry-core-and-store#c1-a1-correctness-followup; ledger:2026-12-12-bp3-registry/node-mvp-3-registry-io-engine#c1-a1-craft-followup",
+      "summary": "Add :memory: SQLite Registry_store unit test (applied in mvp.3 78027c5c) and deduplicate Registry_io run_cmd_with_verify / failed_up_result_of_err helpers + direct commit forwarding in run_on_release (applied in mvp.5 202f0afd).",
+      "target_files": ["test/unit/test_registry.ml", "src/registry/registry_io.ml"],
+      "pruning_check": "No governance/prose changes; net reduction of duplicated error/verify blocks in src/registry/registry_io.ml.",
+      "disposition": "applied 78027c5c, 202f0afd"
+    }
+  ]
+}
