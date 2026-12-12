@@ -55,6 +55,13 @@ let shell_payload ~name args =
   else if name = "codemode" then str "code" args
   else ""
 
+let cmd_head_for ~name cmd =
+  if name = "codemode" then
+    let trimmed = String.trim cmd in
+    if trimmed = "" then ""
+    else "codemode:" ^ String.sub (Digest.to_hex (Digest.string trimmed)) 0 8
+  else Tx.cmd_head cmd
+
 let parse text =
   let session = ref "" and cwd = ref "" and first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
   let stamps = ref [] in
@@ -118,7 +125,7 @@ let parse text =
                       (match end_at with Some at -> results_at := (cid, at) :: !results_at | None -> ());
                       (match Hashtbl.find_opt call_meta cid with
                        | Some (name, cmd, start_s, step, turn) ->
-                           events := { Tx.te_name = name; te_cmd_head = Tx.cmd_head cmd;
+                           events := { Tx.te_name = name; te_cmd_head = cmd_head_for ~name cmd;
                                        te_error = is_err; te_start = start_s;
                                        te_end = Option.value end_at ~default:start_s;
                                        te_step = step; te_turn = turn } :: !events
