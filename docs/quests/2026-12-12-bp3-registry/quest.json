@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-12-bp3-registry",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-12",
   "title": "Unified Host Registry & Deployment Plane (`bp3 registry` for Tools, Services, Capability Discovery, and `bp3 release` Auto-Rollout)",
   "tldr": "Ship top-level `bp3 registry` (`list|find|status|up|rollback|history`), additive SQLite v5 `deployments` ledger, composable `backpack.json` tool/service/capability manifests, and unified non-fatal `bp3 release --no-deploy` rollout (closing Tickets #66, #67, and #72).",
@@ -37,26 +37,13 @@
         "mode": "full",
         "summary": "Audited `bp3` (`src/quest/backpack.ml` confirming `domains : domain list` + `has_domain`, `src/db/db.ml` schema v4, `src/tool/{tool,tool_io,tool_cli}.ml`, `src/quest/{release_io,main,names}.ml`, `src/warden/warden.ml`, `context.json`, `completions/`, `test/unit/test_{backpack,db,tool}.ml`, `test/{tool,config,skills,completion}.sh`), Ticket #66/#67/#72, and sibling repos (`book-eater`, `dewey`, `margin`, `predictor`), and ran the 3-agent Entry Pass (`codebase-spirit`, `external-sota`, `simplifier`). Reconciled Simplifier's un-complection insight (composable `tool` + `deployment.targets[]` in `backpack.json` rather than a mutually exclusive `type` field, projected cleanly into `--type tool|service` in CLI), adopted External-SOTA's strict capability grammar, ledger-verified `promote_from`, zero-shell `argv[]` execution, and explicit `released` vs `deploy_status` separation on non-fatal post-tag rollouts, while honoring owner's explicit sign-off of single top-level `bp3 registry` (`list|find|status|up|rollback|history`), capability inversion (`provides[]`/`requires[]`/`find`), and keeping `bp3 tool` intact for LLM callers.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "src/db/db.ml",
-          "src/quest/backpack.ml",
-          "src/quest/names.ml",
-          "src/quest/main.ml",
-          "src/quest/release_io.ml",
-          "src/quest/dune",
-          "src/tool/dune",
-          "src/tool/tool.ml",
-          "src/tool/tool_io.ml",
-          "src/tool/tool_cli.ml",
-          "src/skills/skills.ml",
-          "src/warden/warden.ml",
-          "completions/_bp3",
-          "completions/bp3.bash",
-          "skills/using-bp3/SKILL.md",
-          "test/unit/test_backpack.ml",
-          "test/config.sh",
-          "test/skills.sh"
+          "backpack.json", "context.json", "src/db/db.ml",
+          "src/quest/backpack.ml", "src/quest/names.ml", "src/quest/main.ml",
+          "src/quest/release_io.ml", "src/quest/dune", "src/tool/dune",
+          "src/tool/tool.ml", "src/tool/tool_io.ml", "src/tool/tool_cli.ml",
+          "src/skills/skills.ml", "src/warden/warden.ml", "completions/_bp3",
+          "completions/bp3.bash", "skills/using-bp3/SKILL.md",
+          "test/unit/test_backpack.ml", "test/config.sh", "test/skills.sh"
         ],
         "sota_refs": [
           {
@@ -225,8 +212,7 @@
             "        |        |-> type=tool:    lstat/readlink ~/.local/bin + ~/.pi/agent/extensions + SKILL.md",
             "        |        |-> type=service: latest deployments row vs repo git tag",
             "        |        `-> requires[]:   verifies every declared capability has a healthy provider",
-            "        |",
-            "        +---> bp3 registry up | rollback",
+            "        |", "        +---> bp3 registry up | rollback",
             "        |        |-> 2A tool:    build? -> atomic symlink+rename -> Tool_io.run_install -> check_one -> log row",
             "        |        `-> 2B service: lifecycle gate -> promote_from check -> zero-shell cmd + verify -> log row",
             "        |",
@@ -439,10 +425,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.terms",
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "context.json#chapters.craft"
+        "context.json#chapters.terms", "context.json#chapters.rules",
+        "context.json#chapters.grading", "context.json#chapters.craft"
       ]
     },
     "nodes": [
@@ -467,10 +451,7 @@
               "`Backpack.parse`/`render`/`to_json` round-trip cleanly (300-case QCheck + `<= 15`-line default render + byte-compatible `bp3 config` JSON when new optional fields are unset).",
               "`Db.open_db` upgrades v1–v4 DBs cleanly to `PRAGMA user_version = 5` with zero row loss."
             ],
-            "error_codes": [
-              "E_INVALID_CONFIG",
-              "E_DB_ERROR"
-            ]
+            "error_codes": [ "E_INVALID_CONFIG", "E_DB_ERROR" ]
           },
           "design": {
             "summary": "Extend `tool_meta` and add `deployment_spec` + symmetric root `provides`/`requires` via `Json_decode.strict_object` in `src/quest/backpack.ml`, keeping `Backpack.render` and `Backpack.to_json` omitting empty/unset optional fields. Bump `Db.current_version` from `4` to `5`, append `schema_v5_new_tables_sql` inside `Db.migrate`, and update `.schema_version == 4` assertions to `5` in `test/sqlite-engine-e2e.sh` and `test/db-backup.sh`.",
@@ -489,12 +470,9 @@
           ],
           "done_when": "`./scripts/receipt` passes green with BASE_FAIL_HEAD_PASS on new unit tests.",
           "trace": [
-            "src/quest/backpack.ml",
-            "src/db/db.ml",
-            "test/unit/test_backpack.ml",
-            "test/unit/test_db.ml",
-            "test/config.sh",
-            "test/sqlite-engine-e2e.sh",
+            "src/quest/backpack.ml", "src/db/db.ml",
+            "test/unit/test_backpack.ml", "test/unit/test_db.ml",
+            "test/config.sh", "test/sqlite-engine-e2e.sh",
             "test/db-backup.sh"
           ]
         }
@@ -506,9 +484,7 @@
         "tldr": "Create pure Registry core (capability matching, Stow link planner, lifecycle/promote gates) and SQLite Registry_store.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-mvp-1-manifest-and-db-v5"
-        ],
+        "depends_on": [ "node-mvp-1-manifest-and-db-v5" ],
         "intent": "Create the `src/registry/` (`bp3_registry`) library with 100% pure domain logic in `registry.ml` (entry projection, capability exact/prefix/keyword ranking, unified `inspect_and_plan`, zero-subprocess `classify_skill`, lifecycle & `promote_from` gates, JSON/table formatters), append-only SQLite `deployments` persistence in `registry_store.ml`, and new door/error constants in `src/quest/names.ml`.",
         "output": "src/quest/names.ml, src/registry/dune, src/registry/registry.ml, src/registry/registry_store.ml, test/unit/dune, test/unit/test_registry.ml",
         "chapters": {
@@ -523,11 +499,8 @@
               "`Registry_store` appends and queries `deployments` rows cleanly in `:memory:` and file DBs without creating absent DBs on reads."
             ],
             "error_codes": [
-              "E_PROTECTED_FILE",
-              "E_HUMAN_REQUIRED",
-              "E_PROMOTE_UNMET",
-              "E_BUILD_FAILED",
-              "E_DEPLOY_FAILED"
+              "E_PROTECTED_FILE", "E_HUMAN_REQUIRED", "E_PROMOTE_UNMET",
+              "E_BUILD_FAILED", "E_DEPLOY_FAILED"
             ]
           },
           "design": {
@@ -547,12 +520,9 @@
           ],
           "done_when": "`./scripts/receipt` passes green with BASE_FAIL_HEAD_PASS on `test_registry`.",
           "trace": [
-            "src/quest/names.ml",
-            "src/registry/dune",
-            "src/registry/registry.ml",
-            "src/registry/registry_store.ml",
-            "test/unit/dune",
-            "test/unit/test_registry.ml"
+            "src/quest/names.ml", "src/registry/dune",
+            "src/registry/registry.ml", "src/registry/registry_store.ml",
+            "test/unit/dune", "test/unit/test_registry.ml"
           ]
         }
       },
@@ -563,9 +533,7 @@
         "tldr": "Implement Registry_io for 2A atomic live tool symlinks, 2B zero-shell service adapters/rollback, discovery, and fleet status.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-mvp-2-registry-core-and-store"
-        ],
+        "depends_on": [ "node-mvp-2-registry-core-and-store" ],
         "intent": "Extend `Tool_io.run_install` for `tool.skills_dir` (multi-skill `<dir>/<name>/SKILL.md` marker-guarded install) and build `src/registry/registry_io.ml` composing canonical `Repo_store` lookup, `canonical_bin_path`, POSIX atomic symlink swaps, bounded zero-shell `run_argv_timeout` exporting canonical `BP3_DEPLOY_*` + `target.env` + `target.ref_env`, 2B service deploy/verify/rollback with `deployments` ledger recording, Data-Plane-ready `run_find` (`wired`, `bin_resolved`, `remediation_cmd`, wired-first ranking), `run_status`, `run_history`, and `run_on_release`.",
         "output": "src/tool/tool_io.ml, src/registry/registry_io.ml, test/unit/test_registry.ml",
         "chapters": {
@@ -579,12 +547,8 @@
               "`run_up` executes 2A atomic symlinks + skills + check or 2B zero-shell adapter + verify (`--dry-run` returns pure `DryRunPlan` with zero subprocesses) and records an append-only `deployments` row; `run_rollback` passes `BP3_DEPLOY_REF` iff `--to <ref>` is set."
             ],
             "error_codes": [
-              "E_PROTECTED_FILE",
-              "E_HUMAN_REQUIRED",
-              "E_PROMOTE_UNMET",
-              "E_BUILD_FAILED",
-              "E_DEPLOY_FAILED",
-              "E_NOT_FOUND"
+              "E_PROTECTED_FILE", "E_HUMAN_REQUIRED", "E_PROMOTE_UNMET",
+              "E_BUILD_FAILED", "E_DEPLOY_FAILED", "E_NOT_FOUND"
             ]
           },
           "design": {
@@ -604,8 +568,7 @@
           ],
           "done_when": "`./scripts/receipt` passes green with zero mutations to real `$HOME`.",
           "trace": [
-            "src/tool/tool_io.ml",
-            "src/registry/registry_io.ml",
+            "src/tool/tool_io.ml", "src/registry/registry_io.ml",
             "test/unit/test_registry.ml"
           ]
         }
@@ -617,9 +580,7 @@
         "tldr": "Wire bp3 registry CLI door, sign bp3 registry into context.json#chapters.rules, update warden allowlist, and add test/registry.sh.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-mvp-3-registry-io-engine"
-        ],
+        "depends_on": [ "node-mvp-3-registry-io-engine" ],
         "intent": "Expose top-level `bp3 registry list|find|status|up|rollback|history` via `src/registry/registry_cli.ml` and `src/quest/main.ml`, sign `\"bp3 registry\"` into `context.json#chapters.rules` (with owner's dated sign-off entry and `bp3_registry` namespace/terms), add `\"registry\"` to `src/warden/warden.ml#non_quest_tokens`, and prove end-to-end CLI workflows in `test/registry.sh`.",
         "output": "src/registry/registry_cli.ml, src/quest/main.ml, src/quest/dune, src/warden/warden.ml, context.json, test/registry.sh, test/suites.tsv",
         "chapters": {
@@ -633,12 +594,8 @@
               "`scripts/check-constraints` and `scripts/check-concepts` pass green with `\"bp3 registry\"` signed."
             ],
             "error_codes": [
-              "E_USAGE",
-              "E_NOT_FOUND",
-              "E_PROTECTED_FILE",
-              "E_HUMAN_REQUIRED",
-              "E_PROMOTE_UNMET",
-              "E_BUILD_FAILED",
+              "E_USAGE", "E_NOT_FOUND", "E_PROTECTED_FILE",
+              "E_HUMAN_REQUIRED", "E_PROMOTE_UNMET", "E_BUILD_FAILED",
               "E_DEPLOY_FAILED"
             ]
           },
@@ -658,13 +615,9 @@
           ],
           "done_when": "`./scripts/receipt` passes green.",
           "trace": [
-            "src/registry/registry_cli.ml",
-            "src/quest/main.ml",
-            "src/quest/dune",
-            "src/warden/warden.ml",
-            "context.json",
-            "test/registry.sh",
-            "test/suites.tsv"
+            "src/registry/registry_cli.ml", "src/quest/main.ml",
+            "src/quest/dune", "src/warden/warden.ml", "context.json",
+            "test/registry.sh", "test/suites.tsv"
           ]
         }
       },
@@ -675,9 +628,7 @@
         "tldr": "Wire non-fatal bp3 release --no-deploy post-tag rollout callback and update zsh/bash shell completions.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-mvp-4-registry-cli-and-governance"
-        ],
+        "depends_on": [ "node-mvp-4-registry-cli-and-governance" ],
         "intent": "Connect `bp3 release` (quest, commit, and `--map`) to `Registry_io.run_on_release` via an injected `~on_release_deploy` callback from `src/quest/main.ml` shared across `src/quest/release_io.ml` and `src/map/map_release_io.ml` (preserving acyclic `bp3_quest` deps and running desk cleanup before post-tag deploy), add `--no-deploy` (keeping `--no-install` as alias) and non-fatal `deploy_status`/`deployments[]`/`retry_commands[]` output, and update zsh/bash completions for `bp3 registry` and `bp3 release --no-deploy`.",
         "output": "src/quest/release_io.ml, src/map/map_release_io.ml, src/quest/main.ml, src/registry/registry_io.ml, completions/_bp3, completions/bp3.bash, test/registry.sh, test/completion.sh",
         "chapters": {
@@ -691,10 +642,7 @@
               "When post-tag deploy fails, git tag remains intact and `bp3 release` exits `1` with `ok: false`, `error.code: \"E_DEPLOY_FAILED\"`, `local_tagged: true`, `deploy_status: \"failed\"`, `released_desks`, and exact `retry_commands: [\"bp3 registry up <repo> --target <t> --ref <tag>\"]`.",
               "Zsh and bash completions complete `bp3 registry list|find|status|up|rollback|history` + flags (including `--probe`) and `bp3 release --no-deploy`."
             ],
-            "error_codes": [
-              "E_INSTALL_FAILED",
-              "E_DEPLOY_FAILED"
-            ]
+            "error_codes": [ "E_INSTALL_FAILED", "E_DEPLOY_FAILED" ]
           },
           "design": {
             "summary": "Mirror `~on_map` in `src/quest/main.ml` with `~on_release_deploy:Registry_io.run_on_release` passed to both `Release_io.run` and `Map_release_io.run`, sharing one post-tag deploy helper in `Release_io` invoked after `Worktree.cleanup_quest` / `cleanup_map`. Keep `self` mode `default_self_install` working identically while dispatching host repos with `llm-tool` or `deployment.targets[]` to `on_release_deploy` when neither `--no-deploy` nor `--no-install` nor env skip is set. Extend `completions/_bp3` and `completions/bp3.bash`.",
@@ -715,13 +663,9 @@
           ],
           "done_when": "`./scripts/receipt` passes green.",
           "trace": [
-            "src/quest/release_io.ml",
-            "src/map/map_release_io.ml",
-            "src/quest/main.ml",
-            "src/registry/registry_io.ml",
-            "completions/_bp3",
-            "completions/bp3.bash",
-            "test/registry.sh",
+            "src/quest/release_io.ml", "src/map/map_release_io.ml",
+            "src/quest/main.ml", "src/registry/registry_io.ml",
+            "completions/_bp3", "completions/bp3.bash", "test/registry.sh",
             "test/completion.sh"
           ]
         }
@@ -733,9 +677,7 @@
         "tldr": "Document bp3 registry, capability provides/requires, and deployment targets in using-bp3, AGENTS.md/CLAUDE.md, and test/skills.sh.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-mvp-5-release-hook-and-completions"
-        ],
+        "depends_on": [ "node-mvp-5-release-hook-and-completions" ],
         "intent": "Document `bp3 registry list|find|status|up|rollback|history`, `provides[]`/`requires[]` capability discovery, `deployment.targets[]`, and `bp3 release --no-deploy` across `skills/using-bp3/SKILL.md`, re-rendered repo-local dev skills, byte-identical `AGENTS.md`/`CLAUDE.md`, and `test/skills.sh`.",
         "output": "skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh",
         "chapters": {
@@ -758,18 +700,12 @@
         },
         "acceptance": {
           "objective": "Skills and agent instructions accurately document `bp3 registry` and pass all skill/doc hygiene suites.",
-          "prove_by": [
-            "bash test/skills.sh",
-            "cmp -s AGENTS.md CLAUDE.md"
-          ],
+          "prove_by": [ "bash test/skills.sh", "cmp -s AGENTS.md CLAUDE.md" ],
           "done_when": "`./scripts/receipt` passes green with zero `src/` or `scripts/` edits.",
           "trace": [
-            "skills/using-bp3/SKILL.md",
-            ".agents/skills/using-bp3/SKILL.md",
+            "skills/using-bp3/SKILL.md", ".agents/skills/using-bp3/SKILL.md",
             ".claude/skills/using-bp3/SKILL.md",
-            ".pi/skills/using-bp3/SKILL.md",
-            "AGENTS.md",
-            "CLAUDE.md",
+            ".pi/skills/using-bp3/SKILL.md", "AGENTS.md", "CLAUDE.md",
             "test/skills.sh"
           ]
         }
