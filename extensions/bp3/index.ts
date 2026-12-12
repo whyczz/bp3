@@ -12,7 +12,7 @@ import {
   isNodeFinOutput,
   parseDeskList,
   parseFsmVerdicts,
-  resolveDeskForCwd,
+  resolveActiveQuestDesk,
   updateRetryTracker,
   type FsmSnapshot,
   type RetryTracker,
@@ -168,17 +168,17 @@ function refreshFsmFromCli(cwd: string): { repoRoot: string | null; repoName?: s
   if (!info) return { repoRoot: null, snap: {} };
   const canonicalCwd = canonicalizePath(cwd, cwd);
   const desks = parseDeskList(runBp3Json(["harness", "desk", "list"], cwd));
-  const matchedDesk = resolveDeskForCwd(canonicalCwd, desks);
+  const resolvedDesk = resolveActiveQuestDesk(canonicalCwd, info.repoRoot, desks);
   const questJson =
-    matchedDesk && !matchedDesk.isDraft
-      ? runBp3Json(["q", "r", matchedDesk.quest], cwd)
+    resolvedDesk && !resolvedDesk.desk.isDraft
+      ? runBp3Json(["q", "r", resolvedDesk.desk.quest], cwd)
       : null;
   const mapJson = runBp3Json(["map", "r"], cwd);
   const redInkJson = runBp3Json(["red-ink", "status"], cwd);
   return {
     repoRoot: info.repoRoot,
     repoName: info.repoName,
-    snap: parseFsmVerdicts(matchedDesk, questJson, mapJson, redInkJson),
+    snap: parseFsmVerdicts(resolvedDesk, questJson, mapJson, redInkJson),
   };
 }
 

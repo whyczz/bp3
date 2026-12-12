@@ -18,8 +18,16 @@ export interface QuestNodeProjection {
 export interface QuestProjection {
   readonly slug: string;
   readonly desk: string;
+  readonly boundToCwd: boolean;
+  readonly activeQuestCount?: number;
   readonly readyNodes: readonly string[];
   readonly activeNodes: readonly QuestNodeProjection[];
+}
+
+export interface ResolvedQuestDesk {
+  readonly desk: DeskEntry;
+  readonly boundToCwd: boolean;
+  readonly activeQuestCount?: number;
 }
 
 export interface MapProjection {
@@ -122,8 +130,39 @@ export function resolveDeskForCwd(
   return best;
 }
 
-function parseQuestProjection(matchedDesk: DeskEntry | null, questJson: unknown): QuestProjection | undefined {
-  if (!matchedDesk || matchedDesk.isDraft) return undefined;
+export function resolveActiveQuestDesk(
+  canonicalCwd: string,
+  canonicalRepoRoot: string,
+  desks: readonly DeskEntry[],
+): ResolvedQuestDesk | null {
+  const exact = resolveDeskForCwd(canonicalCwd, desks);
+  if (exact) {
+    if (exact.isDraft) return null;
+    return { desk: exact, boundToCwd: true };
+  }
+  if (!isInsideDir(canonicalCwd, canonicalRepoRoot)) return null;
+  const nonDraftDesks = desks.filter((d) => !d.isDraft);
+  if (nonDraftDesks.length === 0) return null;
+  return {
+    desk: nonDraftDesks[0],
+    boundToCwd: false,
+    activeQuestCount: nonDraftDesks.length,
+  };
+}
+
+function isResolvedQuestDesk(v: DeskEntry | ResolvedQuestDesk): v is ResolvedQuestDesk {
+  return "desk" in v && "boundToCwd" in v;
+}
+
+function parseQuestProjection(
+  matched: DeskEntry | ResolvedQuestDesk | null,
+  questJson: unknown,
+): QuestProjection | undefined {
+  if (!matched) return undefined;
+  const matchedDesk = isResolvedQuestDesk(matched) ? matched.desk : matched;
+  const boundToCwd = isResolvedQuestDesk(matched) ? matched.boundToCwd : true;
+  const activeQuestCount = isResolvedQuestDesk(matched) ? matched.activeQuestCount : undefined;
+  if (matchedDesk.isDraft) return undefined;
   const obj = asObj(questJson);
   if (!obj || obj.ok !== true) return undefined;
   const slug = asStr(obj.quest) ?? matchedDesk.quest;
@@ -145,7 +184,14 @@ function parseQuestProjection(matchedDesk: DeskEntry | null, questJson: unknown)
       }
     }
   }
-  return { slug, desk: matchedDesk.path, readyNodes, activeNodes };
+  return {
+    slug,
+    desk: matchedDesk.path,
+    boundToCwd,
+    ...(activeQuestCount !== undefined ? { activeQuestCount } : {}),
+    readyNodes,
+    activeNodes,
+  };
 }
 
 function parseMapProjection(mapJson: unknown): MapProjection | undefined {
@@ -172,7 +218,7 @@ function parseRedInkProjection(redInkJson: unknown): RedInkProjection | undefine
 }
 
 export function parseFsmVerdicts(
-  matchedDesk: DeskEntry | null,
+  matchedDesk: DeskEntry | ResolvedQuestDesk | null,
   questJson: unknown,
   mapJson: unknown,
   redInkJson: unknown,
@@ -270,7 +316,7 @@ function extractBlueprintStatus(
 export function checkToolCallGuard(snap: FsmSnapshot, input: GuardInput): GuardBlock | null {
   if (input.toolName !== "edit" && input.toolName !== "write") return null;
 
-  if (snap.quest?.desk) {
+  if (snap.quest?.desk && snap.quest.boundToCwd) {
     const inDesk = isInsideDir(input.canonicalTarget, snap.quest.desk);
     const inRepo = isInsideDir(input.canonicalTarget, input.canonicalRepoRoot);
     if (!inDesk && inRepo) {

@@ -17,8 +17,9 @@ Use `quest` instead to frame a new quest's intent and shape,
 including its Quest Book `quest.json` (chapters + nodes). To run a whole quest,
 use `induct`, the default: this session authors each
 node, and fresh graders judge each commit in the background
-from the brief `bp3 q <quest> n <node> brief` renders. Use
-`induct-yolo` when no human is present.
+from the brief `bp3 q <quest> n <node> brief` renders (unattended
+no-human rails are the default; use `induct-human-in-loop` for
+interactive confirmation pauses).
 General coding in this repo does not need this skill.
 
 ## Procedure
@@ -103,7 +104,7 @@ General coding in this repo does not need this skill.
    - `human-gate`: `bp3 q <quest> approve <node> --reason "<why>"` (short
      alias for `e approve --reason "<why>"`) lands with no commit
      when `BP3_DECIDER=human` (or `BP3_DECIDER=human-approved-llm-yolo`
-     under `induct-yolo`, surfaced in `bp3 q r <quest>`
+     under default unattended `induct`, surfaced in `bp3 q r <quest>`
      `yolo_approvals`). Model planned owner decisions and waits as
      `--kind human-gate` nodes (surfaced in `bp3 warden`
      `planned_gates`, `0` `human_steer`); reserve `e block` strictly

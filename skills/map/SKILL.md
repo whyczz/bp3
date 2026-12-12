@@ -33,7 +33,7 @@ def map_skill(direction: str) -> str:
     return present_for_owner_approval(spec, diagram)
 ```
 
-One output: a validated `docs/maps/<slug>/map.json` governing multi-quest waves (and ready for recursive `bp3 red-ink start --map <slug>`). Wave execution lives in `/induct-map` (or `/induct` / `/induct-yolo`).
+One output: a validated `docs/maps/<slug>/map.json` governing multi-quest waves (and ready for recursive `bp3 red-ink start --map <slug>`). Wave execution lives in `/induct-map` (or `/induct` unattended by default; `/induct-human-in-loop` for interactive pauses).
 
 Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3 repos.
 
@@ -44,7 +44,7 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
 | "plan a roadmap / multi-quest map", "migrate ROADMAP.md", `/map` | this skill |
 | single quest spec with nodes and acceptance gates | `quest` |
 | interactive slice-by-slice review of a map + its proposed quests | `red-ink` (`bp3 red-ink start --map <slug>`) |
-| shelving one unready idea / executing Wave 1 | `icebox` / `induct` (`induct-map` / `induct-map-yolo`) |
+| shelving one unready idea / executing Wave 1 | `icebox` / `induct` (`induct-map` / `induct-human-in-loop`) |
 
 ## Uniform middleware pass sandwich
 
@@ -65,7 +65,7 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
 | 3 | Exit Pass: write draft `map.json`, run `bp3 pass render map --stage exit --map <slug>`, and fan out returned `prompt_stub`s verbatim in parallel (`red-chair` \|\| `simplifier` + any custom passes); attack same-wave hidden conflicts, unnecessary serial deps, and complected abstractions; record in `chapters.red_chair` | every critical/major overlap resolved via `depends_on`, split `owns`, or `overlap_files`; zero unresolved critical/major `chapters.red_chair` findings |
 | 4 | Write `docs/maps/<slug>/map.json` (schema `version: 1` below) with `id == <slug>` and `status: "proposed"` (`map.json` stays read-only `proposed` in git; `bp3 map start <slug>` activates it in `bp3.sqlite`) | valid JSON matching folder slug |
 | 5 | Validate & visualize: run `bp3 map check <slug>`, `bp3 map diagram <slug> --format ascii`, and `bp3 map wave <slug>` | `bp3 map check` exits `0` with zero errors (`E_CYCLE`, `E_UNKNOWN_DEP`, `E_OWNS_OVERLAP`, `E_LIFECYCLE_MISSING`, or `E_INVALID_SPEC` on invalid `chapters` or missing quest `blast_radius` under `quest > map > repo` lifecycle) |
-| 6 | Hand to owner for approval (or recursive `bp3 red-ink start --map <slug>` review) with the ASCII diagram, effective lifecycle, Wave 1 launch plan (`launchable`, `manual_ready`, `needs_framing`), and `overlap_files` rationale; on approval, land the draft desk onto `master` | owner LGTM; wave execution starts only on `/induct` / `/induct-yolo` |
+| 6 | Hand to owner for approval (or recursive `bp3 red-ink start --map <slug>` review) with the ASCII diagram, effective lifecycle, Wave 1 launch plan (`launchable`, `manual_ready`, `needs_framing`), and `overlap_files` rationale; on approval, land the draft desk onto `master` | owner LGTM; wave execution starts only on `/induct` (or `/induct-human-in-loop`) |
 
 ## Schema v1 (`docs/maps/<slug>/map.json`)
 
@@ -157,4 +157,4 @@ Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3
 | `{a,b}` brace syntax inside `owns` | Expand to flat entries (`a/**`, `b/**`); `bp3 map check` rejects braces |
 | Duplicating contract/design/decisions in `shared_context.metadata` | Move into typed `map.json#chapters` and delete the legacy metadata keys |
 | Two `"active"` maps at once | Finish (`bp3 release --map <slug>`) or cancel (`bp3 map cancel <slug> --reason "..."`), or pass `<slug>` explicitly |
-| Trying to execute waves inside `/map` | Stop after approval & draft-desk land; run `/red-ink --map` to review or `/induct` / `/induct-yolo` to execute Wave 1 |
+| Trying to execute waves inside `/map` | Stop after approval & draft-desk land; run `/red-ink --map` to review or `/induct` (or `/induct-human-in-loop`) to execute Wave 1 |

@@ -10,17 +10,33 @@ import {
 } from "../goal.ts";
 
 describe("goal.ts pure parser", () => {
-  it("parses /goal /induct-yolo <slug> [--max N] wrapper syntax", () => {
-    const parsed = parseGoalArgs("/induct-yolo 2026-12-11-demo --max 6");
+  it("parses /goal /induct <slug> [--max N] and /induct-human-in-loop wrapper syntax", () => {
+    const parsed = parseGoalArgs("/induct 2026-12-11-demo --max 6");
     assert.deepEqual(parsed, {
       action: "start",
       maxRounds: 6,
       spec: {
         kind: "bp3",
         target: "2026-12-11-demo",
-        dispatchPrompt: "/induct-yolo 2026-12-11-demo",
+        dispatchPrompt: "/induct 2026-12-11-demo",
       },
     });
+    const hil = parseGoalArgs("/induct-human-in-loop 2026-12-11-demo");
+    assert.deepEqual(hil, {
+      action: "start",
+      maxRounds: 10,
+      spec: {
+        kind: "bp3",
+        target: "2026-12-11-demo",
+        dispatchPrompt: "/induct-human-in-loop 2026-12-11-demo",
+      },
+    });
+    assert.equal(parseGoalArgs("/induct-quest q1").action, "start");
+    assert.equal(parseGoalArgs("/induct-map m1").action, "start");
+    // Retired *-yolo commands are no longer recognized as bp3 wrappers under alpha lifecycle.
+    assert.equal(parseGoalArgs("/induct-yolo q1").action, "error");
+    assert.equal(parseGoalArgs("/induct-quest-yolo q1").action, "error");
+    assert.equal(parseGoalArgs("/induct-map-yolo m1").action, "error");
   });
 
   it("parses generic --check syntax, stop, and status", () => {
@@ -38,8 +54,8 @@ describe("goal.ts pure parser", () => {
       },
     });
     assert.equal(parseGoalArgs("no-check-flag").action, "error");
-    assert.equal(parseGoalArgs("/induct-yolo q1 --max 0").action, "error");
-    assert.equal(parseGoalArgs("/induct-yolo q1 --max 1e3").action, "error");
+    assert.equal(parseGoalArgs("/induct q1 --max 0").action, "error");
+    assert.equal(parseGoalArgs("/induct q1 --max 1e3").action, "error");
   });
 });
 
@@ -77,7 +93,7 @@ describe("goal.ts deterministic settlement evaluators", () => {
     assert.ok(cont.action === "continue" && cont.prompt.includes("n1"));
 
     const capped = applyRoundLimit(
-      { active: true, round: 3, maxRounds: 3, spec: { kind: "bp3", target: "q1", dispatchPrompt: "/induct-yolo q1" } },
+      { active: true, round: 3, maxRounds: 3, spec: { kind: "bp3", target: "q1", dispatchPrompt: "/induct q1" } },
       cont,
     );
     assert.equal(capped.action, "stop");
@@ -105,7 +121,7 @@ describe("goal.ts deterministic settlement evaluators", () => {
         active: true,
         round: 2,
         maxRounds: 10,
-        spec: { kind: "bp3", target: "pi-native", dispatchPrompt: "/induct-yolo pi-native" },
+        spec: { kind: "bp3", target: "pi-native", dispatchPrompt: "/induct pi-native" },
       }),
       "goal 2/10: pi-native",
     );
@@ -115,7 +131,7 @@ describe("goal.ts deterministic settlement evaluators", () => {
 import bp3GoalExtension, { type GoalRuntimeDeps } from "../goal.ts";
 
 describe("goal.ts Pi extension wiring", () => {
-  it("dispatches wrapped /induct-yolo command and drives agent_before_settle until quest_fin", async () => {
+  it("dispatches wrapped /induct command and drives agent_before_settle until quest_fin", async () => {
     const handlers = new Map<string, (ev: unknown, ctx: unknown) => unknown>();
     let cmdHandler: ((args: string, ctx: unknown) => Promise<void>) | undefined;
     const sent: Array<{ msg: string; opts: unknown }> = [];
@@ -156,9 +172,9 @@ describe("goal.ts Pi extension wiring", () => {
     assert.ok(handlers.has("agent_settled"));
     assert.ok(handlers.has("session_shutdown"));
 
-    await cmdHandler!("/induct-yolo q1 --max 5", ctx);
+    await cmdHandler!("/induct q1 --max 5", ctx);
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].msg, "/induct-yolo q1");
+    assert.equal(sent[0].msg, "/induct q1");
     assert.equal(statuses[statuses.length - 1], "goal 1/5: q1");
 
     const cont = handlers.get("agent_before_settle")!({ entries: [] }, ctx) as { continue?: boolean };

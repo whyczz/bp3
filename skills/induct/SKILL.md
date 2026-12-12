@@ -1,13 +1,13 @@
 ---
 name: induct
-description: "Route /induct to one bp3 quest (induct-quest) or one wave of a bp3 quest map (induct-map)."
+description: "Route /induct to unattended single-quest execution (induct-quest) or one unattended wave of a bp3 quest map (induct-map) by default."
 ---
 
 # Induct (router)
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
-Dispatch `/induct [target]` without duplicating either procedure:
+Dispatch `/induct [target] [budget]` without duplicating either procedure (unattended no-human rails are the default):
 
 | Target | Route |
 |---|---|
@@ -15,4 +15,4 @@ Dispatch `/induct [target]` without duplicating either procedure:
 | `docs/quests/<target>/` exists or `bp3 q r <target>` succeeds | load and follow `induct-quest` (`skills/induct-quest/SKILL.md`) |
 | matches both, matches neither, or `<target>` omitted with 0 or >1 active maps | stop and ask the owner which quest or map to run (`bp3 map list`, `bp3 q r`) |
 
-For unattended execution with no human present, use `induct-yolo`.
+For interactive execution with human confirmation pauses, use `induct-human-in-loop` (`skills/induct-human-in-loop/SKILL.md`).

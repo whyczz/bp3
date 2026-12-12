@@ -1,0 +1,32 @@
+---
+name: induct-human-in-loop
+description: "Layer interactive human-in-the-loop confirmation pauses on top of /induct, /induct-quest, and /induct-map without duplicating their procedures."
+---
+
+# Induct, human in the loop (overlay)
+
+Use when invoked as `/induct-human-in-loop [target]` to run a single quest or one map wave interactively with human confirmation pauses. By default, `/induct`, `/induct-quest`, and `/induct-map` run unattended under no-human rails; this overlay layers interactive pauses on top of them without duplicating their numbered procedures.
+
+Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
+
+## Routing
+
+Dispatch `/induct-human-in-loop [target]` identically to `induct` (`skills/induct/SKILL.md`):
+
+- `docs/maps/<target>/map.json` exists (or `<target>` omitted and `bp3 map r` resolves the sole `"active"` map) -> follow `induct-map` (`skills/induct-map/SKILL.md`) under the interactive rails below.
+- `docs/quests/<target>/` exists or `bp3 q r <target>` succeeds -> follow `induct-quest` (`skills/induct-quest/SKILL.md`) under the interactive rails below.
+- Matches both, matches neither, or `<target>` omitted with 0 or >1 active maps -> stop and ask the owner which quest or map to run (`bp3 map list`, `bp3 q r`).
+
+## Interactive rails (overrides on top of default `/induct`)
+
+- **`human-gate` nodes:** stop and present the decision to the owner so they can run `BP3_DECIDER=human bp3 q <quest> approve <node> --reason "..."` instead of casting `BP3_DECIDER=human-approved-llm-yolo`.
+- **`human-actor` nodes:** stop and present the irreducible physical, hardware, AV, secret, or money action to the owner for `BP3_DECIDER=human bp3 q <quest> approve <node> --reason "..."` (leave in `todo`, never cast `e block`, so Warden counts it under `planned_gates` with `0` `human_steer`).
+- **Blocked, cycle-cap, constraints-class `needs_fix`, or scope changes:** stop immediately and report the owed decision or `/teach` pitch to the owner instead of parking and continuing.
+- **No subagent tool:** stop at `handed_off` and show the owner the commit, gate output, and diff stat; the owner judges and this session casts.
+- **Map wave confirmation (`induct-map`):** pause before preparing and launching Wave 1 quest desks to show `launchable` (plus `manual_ready`, `in_flight`, and `needs_framing`) and wait for the owner's nod.
+- **Follow-up and Warden proposal disposal:** present concrete follow-ups and Warden proposals to the owner for explicit disposal instead of auto-applying `wave-auto` or eager follow-up commits.
+
+## Rules
+
+- Every rule of `induct-quest` and `induct-map` still holds: one quest per session (or one map wave at a time), clean commits only, never attest (`BP3_DECIDER` stays unset), never `resume` or `delete`, never promote (`BP3_DECIDER=human bp3 release` stays owner-gated), and never push.
+- State moves only through `bp3 q`, `bp3 map`, `bp3 harness desk`, and `bp3 release`.

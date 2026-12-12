@@ -11,6 +11,7 @@ import {
   isFsmIdle,
   parseDeskList,
   parseFsmVerdicts,
+  resolveActiveQuestDesk,
   resolveDeskForCwd,
   type DeskEntry,
   type FsmSnapshot,
@@ -55,6 +56,69 @@ describe("fsm.ts cwd-to-desk resolution", () => {
     assert.equal(resolveDeskForCwd("/Users/dev/bp3", desks), null);
     const snap = parseFsmVerdicts(null, { ok: true, quest: "q1", ready: ["n1"], nodes: [] }, null, null);
     assert.equal(isFsmIdle(snap), true);
+  });
+
+  it("resolveActiveQuestDesk falls back to active non-draft quest on main checkout and renders statusline", () => {
+    const singleQuestDesks = desks.filter((d) => d.quest === "q1" || d.isDraft);
+    const resolved = resolveActiveQuestDesk("/Users/dev/bp3/src", "/Users/dev/bp3", singleQuestDesks);
+    assert.ok(resolved);
+    assert.equal(resolved.desk.quest, "q1");
+    assert.equal(resolved.boundToCwd, false);
+    assert.equal(resolved.activeQuestCount, 1);
+
+    const snap = parseFsmVerdicts(
+      resolved,
+      {
+        ok: true,
+        quest: "q1",
+        ready: ["n1"],
+        nodes: [{ node: "n1", state: "todo", legal_edges: ["handoff"] }],
+      },
+      null,
+      null,
+    );
+    assert.equal(snap.quest?.boundToCwd, false);
+    assert.equal(snap.quest?.activeQuestCount, 1);
+    assert.equal(renderStatusline(snap, "bp3"), "bp3(bp3): q1 [n1:todo]");
+  });
+
+  it("resolveActiveQuestDesk appends (+N) suffix when multiple non-draft quests are active", () => {
+    const resolved = resolveActiveQuestDesk("/Users/dev/bp3", "/Users/dev/bp3", desks);
+    assert.ok(resolved);
+    assert.equal(resolved.desk.quest, "q1");
+    assert.equal(resolved.boundToCwd, false);
+    assert.equal(resolved.activeQuestCount, 2);
+
+    const snap = parseFsmVerdicts(
+      resolved,
+      {
+        ok: true,
+        quest: "q1",
+        ready: ["n1"],
+        nodes: [{ node: "n1", state: "todo", legal_edges: ["handoff"] }],
+      },
+      null,
+      null,
+    );
+    assert.equal(renderStatusline(snap, "bp3"), "bp3(bp3): q1 [n1:todo] (+1)");
+    assert.ok(formatBp3Report(snap).includes("q1 (+1)"));
+
+    // Exact desk match binds to cwd and omits (+N)
+    const bound = resolveActiveQuestDesk("/tmp/desks/quests/q2/src", "/Users/dev/bp3", desks);
+    assert.ok(bound);
+    assert.equal(bound.desk.quest, "q2");
+    assert.equal(bound.boundToCwd, true);
+    assert.equal(bound.activeQuestCount, undefined);
+  });
+
+  it("resolveActiveQuestDesk stays idle on draft-only desks, inside a draft desk, or outside repo root", () => {
+    const draftOnly = desks.filter((d) => d.isDraft);
+    assert.equal(resolveActiveQuestDesk("/Users/dev/bp3", "/Users/dev/bp3", draftOnly), null);
+    assert.equal(resolveActiveQuestDesk("/tmp/desks/drafts/d1", "/Users/dev/bp3", desks), null);
+    assert.equal(resolveActiveQuestDesk("/Users/dev/other-repo", "/Users/dev/bp3", desks), null);
+
+    const idleSnap = parseFsmVerdicts(null, null, null, null);
+    assert.equal(renderStatusline(idleSnap, "bp3"), "bp3(bp3): idle");
   });
 });
 
@@ -145,6 +209,7 @@ describe("fsm.ts checkToolCallGuard", () => {
     quest: {
       slug: "q1",
       desk: "/tmp/desks/quests/q1",
+      boundToCwd: true,
       readyNodes: ["n1"],
       activeNodes: [{ node: "n1", state: "todo", legalEdges: ["handoff"] }],
     },
@@ -184,6 +249,37 @@ describe("fsm.ts checkToolCallGuard", () => {
       canonicalRepoRoot: "/Users/dev/bp3",
     });
     assert.equal(escapeBlock?.block, true);
+  });
+
+  it("allows main-checkout writes when boundToCwd is false (display-only fallback) while keeping blueprint status guard", () => {
+    const unboundSnap: FsmSnapshot = {
+      quest: {
+        slug: "q1",
+        desk: "/tmp/desks/quests/q1",
+        boundToCwd: false,
+        activeQuestCount: 1,
+        readyNodes: ["n1"],
+        activeNodes: [{ node: "n1", state: "todo", legalEdges: ["handoff"] }],
+      },
+    };
+    assert.equal(
+      checkToolCallGuard(unboundSnap, {
+        toolName: "write",
+        canonicalTarget: "/Users/dev/bp3/src/a.ml",
+        canonicalRepoRoot: "/Users/dev/bp3",
+      }),
+      null,
+    );
+    assert.equal(
+      checkToolCallGuard(unboundSnap, {
+        toolName: "edit",
+        canonicalTarget: "/Users/dev/bp3/docs/quests/q1/quest.json",
+        canonicalRepoRoot: "/Users/dev/bp3",
+        prevContent: JSON.stringify({ version: 1, quest: "q1", status: "proposed" }),
+        nextContent: JSON.stringify({ version: 1, quest: "q1", status: "active" }),
+      })?.block,
+      true,
+    );
   });
 
   it("blocks quest.json/map.json status mutation, deletion, or whole-file replacement", () => {
@@ -266,6 +362,7 @@ describe("statusline.ts & hooks.ts", () => {
       quest: {
         slug: "q1",
         desk: "/tmp/desks/quests/q1",
+        boundToCwd: true,
         readyNodes: ["n1"],
         activeNodes: [{ node: "n1", state: "todo", legalEdges: ["handoff"] }],
       },
@@ -372,7 +469,7 @@ describe("index.ts path canonicalization & blueprint edit projection", () => {
       assert.equal(viaSymlink, path.join(outsideDir, "new.ts"));
 
       const snap: FsmSnapshot = {
-        quest: { slug: "q1", desk: deskDir, readyNodes: [], activeNodes: [] },
+        quest: { slug: "q1", desk: deskDir, boundToCwd: true, readyNodes: [], activeNodes: [] },
       };
       assert.equal(
         checkToolCallGuard(snap, {

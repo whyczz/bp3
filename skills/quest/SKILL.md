@@ -89,7 +89,7 @@ Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<sl
 | `direct` | `todo -> landed` on verified `handoff` (no AI grade; `E_PROTECTED_FILE` active) | Tiny verified fixes or mechanical chores |
 | `research` | `todo -> landed` on docs-only `handoff` (`E_DOC_ONLY_NODE` outside `docs/`; may refine downstream `todo` entries in `quest.json`) | External/codebase research grounding downstream specs |
 | `explore` | `e iterate --note` (`E_EXPLORE_BOUND` at `--max-iterations`) -> `handoff --outcome hit\|missed\|inconclusive` (docs-only) | Bounded hands-on prototypes/benchmarks toward `--target` |
-| `human-gate` | `e approve --reason` (`BP3_DECIDER=human`, or `human-approved-llm-yolo` under `induct-yolo`) | Decision checkpoints; place a `human-gate` after `research` or `explore` nodes that refine specs |
+| `human-gate` | `e approve --reason` (`BP3_DECIDER=human`, or `human-approved-llm-yolo` under default unattended `induct`) | Decision checkpoints; place a `human-gate` after `research` or `explore` nodes that refine specs |
 | `human-actor` | `e approve --reason` strictly under `BP3_DECIDER=human` (refuses yolo with `E_HUMAN_REQUIRED`; Warden `planned_gates`) | Irreducible physical, AV, hardware, secret, or money actions |
 
 ## Declarative `quest.json` (`version: 1`, single source of truth)

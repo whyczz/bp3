@@ -1,15 +1,19 @@
 ---
 name: induct-quest
-description: "Run one bp3 quest inside the current session — author each node here, grade each commit with one fresh grader in the background from the brief bp3 renders, cast verdicts at the cast boundary, re-read."
+description: "Run one bp3 quest unattended by default inside the current session — author each node here, grade each commit with one fresh grader in the background from the brief bp3 renders, cast verdicts at the cast boundary, re-read."
 ---
 
 # Induct Quest
 
-Use when routed from `/induct <quest>` or invoked directly (`/induct-quest <quest>`) to run one bp3 quest. One quest. One output: the `induct` report (`node_fin`, blocked, owed decisions), with every step done in this session except the grade judgment.
+Use when routed from `/induct <quest> [budget]` or invoked directly (`/induct-quest <quest> [budget]`) to run one bp3 quest **unattended under no-human rails by default**. One quest. One output: the Check-in report (`node_fin`, parked nodes, `yolo_approvals`, eager follow-ups applied, owed decisions), with every step done in this session except the grade judgment.
 
-Use `induct-quest-yolo` to run one quest this way with no human present, `induct-map` to run one wave of a quest map, `warden` once the quest reaches `goal_fin` to run the diligence gate and post-quest audit, and `using-bp3` for one hand-cast edge.
+Use `induct-quest-yolo` to run one quest this way with no human present (legacy alias — unattended no-human rails are now default here; use `induct-human-in-loop` for interactive confirmation pauses), `induct-map` to run one wave of a quest map, `warden` once the quest reaches `goal_fin` to run the diligence gate and post-quest audit, and `using-bp3` for one hand-cast edge.
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
+
+## Pre-flight: post-`/red-ink` compaction (Ticket #60)
+
+When chaining `/induct` right after `/red-ink` in the same session, recommend running `/compact` or opening a fresh session first so long `/red-ink` transcript history does not trigger `context_bloat`. When compacting, preserve the quest slug and desk path, then immediately re-read live state via `bp3 q r <quest>` (and `bp3 q <quest> scratchpad read --active --format md` when scratchpad entries exist) instead of relying on compacted memory.
 
 ## Procedure
 
@@ -78,21 +82,24 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        `E_DOC_ONLY_NODE`), and close with
        `e handoff --commit <sha> --outcome hit|missed|inconclusive --reason "..."`
        (auto-lands; convention: follow with a `human-gate` node);
-     - `human-gate`: stop and present the decision to the owner so they
-       can run `BP3_DECIDER=human bp3 q <quest> approve <node> --reason "..."`
-       (short alias for `n <node> e approve`; under `induct-quest-yolo`, see
-       `skills/induct-quest-yolo/SKILL.md` for
-       `BP3_DECIDER=human-approved-llm-yolo`). Planned owner waits and
-       decisions belong in `--kind human-gate` nodes (surfaced in Warden
+     - `human-gate`: by default (no-human rails), make the decision and cast
+       `BP3_DECIDER=human-approved-llm-yolo bp3 q <quest> approve <node> --reason "..."`
+       (short alias for `n <node> e approve`; never `BP3_DECIDER=human`, and never pass
+       `human-approved-llm-yolo` to `human-actor`, `bp3 release`, `resume`, or `delete`),
+       justifying options considered, rationale, and reversibility in the quest scratchpad
+       (`bp3 q <quest> scratchpad add --kind decision ...`) and the Check-in report
+       (surfaced in `bp3 q r <quest>` under `yolo_approvals`). Under `/induct-human-in-loop`,
+       stop and present the decision to the owner for `BP3_DECIDER=human bp3 q <quest> approve <node> --reason "..."`.
+       Planned owner waits and decisions belong in `--kind human-gate` nodes (surfaced in Warden
        `planned_gates`, `0` `human_steer`); keep `e block` strictly for
        unplanned blockers;
-     - `human-actor`: stop and present the irreducible physical, hardware,
-       AV, secret, or money action so the owner can run
+     - `human-actor`: ALWAYS park in `todo` for the owner (never cast
+       `human-approved-llm-yolo` — refuses `E_HUMAN_REQUIRED` — and never cast `e block`,
+       so Warden counts it under `planned_gates` with `0` `human_steer`); keep independent
+       ready nodes moving and present the irreducible physical, hardware, AV, secret, or
+       money action in the Check-in report so the owner can run
        `BP3_DECIDER=human bp3 q <quest> approve <node> --reason "..."`
-       (short alias for `n <node> e approve`; strictly refuses
-       `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`;
-       leave the node in `todo`, never cast `e block`, so Warden counts it
-       under `planned_gates` with `0` `human_steer`);
+       (short alias for `n <node> e approve`);
    - at the **cast boundary** (right after that handoff, or when
      nothing is left to author), wait for all parallel specialist roles
      spawned for a finished attempt, aggregate their verdicts into ONE
@@ -108,23 +115,30 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
      `--rule-ids`) — `grade --verdict ship` auto-lands directly on
      default `land: auto` plans (only cast `e land --reason "..."` if a
      `land: manual` plan stopped in `approved`);
-   - `blocked`: stop and report the owed decision.
+   - `blocked`: park by default (so other ready nodes keep moving, reporting
+     the owed decision in the Check-in report); under `/induct-human-in-loop`,
+     stop and report the owed decision immediately.
    Wait for a grader only when nothing is left to author.
 3. Use `grade_prep` / `quest_ready` / `quest_fin` returned by the 1-shot
    edges (or re-read `bp3 q r <quest>` after manual edges). A refusal is
    information: re-read, never retry unchanged (e.g. `E_MISSING_ANCESTOR`
    on `handoff` means rebase or merge the named landed dependency commits
    first).
-4. Loop until no node is ready and no grader is running, or one
-   blocks; run `bp3 q <quest> metrics scrape` ONCE at quest completion
+4. Loop until no node is ready and no grader is running, or the optional
+   stated budget (in grades or wall minutes) is spent; run
+   `bp3 q <quest> metrics scrape` ONCE at quest completion
    (before `warden`). When all nodes reach `node_fin` (`goal_fin`),
-   automatically run the **read-only/prep half of `/warden`** (Ticket #33)
-   before handing off to the owner: diligence gate, Landing IIUC +
-   `bp3 release <quest> --dry-run`, runnable `demo/demo.sh` (+ `demo.cast`
-   when `asciinema` is installed), deterministic `bp3 warden <quest>` audit
-   + `bp3 warden human-log <quest>`, `feedback.json`, and ranked proposals
-   for owner disposal — keeping `BP3_DECIDER=human bp3 release <quest>`
-   strictly behind explicit owner approval.
+   automatically run `/warden` prep (Ticket #33) AND **eagerly apply
+   concrete, verified, `owns`-scoped follow-ups and proposals (Ticket #63)**:
+   diligence gate, Landing IIUC + `bp3 release <quest> --dry-run`, runnable
+   `demo/demo.sh` (+ `demo.cast` when `asciinema` is installed),
+   deterministic `bp3 warden <quest>` audit + `bp3 warden human-log <quest>`,
+   `feedback.json`, and eager execution of concrete, verified follow-ups
+   (small repo polish, deferred `[minor]` grader `FOLLOW-UPS`, and cross-repo
+   items filed via `bp3 ticket add --to bp3`) rather than leaving them as
+   prose-only lists — while keeping `BP3_DECIDER=human bp3 release <quest>`
+   and owner-signed stack rules (`context.json#chapters.rules`) strictly
+   behind explicit owner approval.
 
 `ready` already means every dependency has landed, so a node
 authored while another is graded never depends on it. Casting
@@ -245,11 +259,29 @@ it never words the grader's brief either.
 - **Constraints are the owner's.** The grader brief names
   `context.json` (`chapters.rules` is the owner-signed stack). A commit that adds a language, library
   or surface outside it is `needs_fix`, **owner class**: never
-  a mechanical fix. This session does not fix it; it stops and
-  pitches the addition to the owner (`/teach`), and
-  `induct-quest-yolo` parks it. A diff to `context.json#chapters.rules` without a
+  a mechanical fix. This session does not fix it; by default it parks
+  the node with the `/teach` pitch in the Check-in report (and under
+  `/induct-human-in-loop` stops and pitches the addition to the owner).
+  A diff to `context.json#chapters.rules` without a
   new dated **owner-words row** in its Sign-off log (`signoffs[]`) is
   `needs_fix`.
+
+## Default no-human rails
+
+Unattended no-human rails are on by default (layer `/induct-human-in-loop` to pause for owner confirmation instead):
+
+- **Never attest as human**: `BP3_DECIDER=human` is never set (keep `BP3_DECIDER` unset everywhere except `human-approved-llm-yolo` on `human-gate` `approve`). Never take `resume` or `delete`, never promote, never push.
+- **Park, never page**: park `human-actor` (in `todo`, never `e block`), `blocked` nodes, constraints-class `needs_fix` (with `/teach` pitch), scope/acceptance-gate edits, or missing subagent tool (use pi only when named, else park at `handed_off`; never self-grade). Independent ready nodes keep moving; parking starves only dependents.
+- **Budget**: optional stated budget in grades or wall minutes; when spent, start no new author step or grade, cast finished verdicts at the next cast boundary, and stop.
+
+## Check-in report
+
+Read from `bp3 q r <quest>`, `bp3 q <quest> metrics r`, the last `bp3 q <quest> metrics scrape` output, and `bp3 harness desk list` (never from memory):
+
+- nodes at `node_fin` (with rounds), parked nodes (including `human-actor` in `todo`), and `yolo_approvals` (options, rationale, reversibility);
+- eager follow-ups applied (with verified SHAs) and cross-repo tickets filed (`bp3 ticket add --to bp3`), plus any remaining owner-only proposals;
+- metrics readout (`author.wall_s`, `author.active_s`, grade wall, `grade.tool_s`, `brief_verbatim` / `brief_edited`) and desks still open;
+- `/warden` prep readout (diligence gate, Landing IIUC + `bp3 release --dry-run`, demo output, `bp3 warden` findings, `feedback.json`) and whether the quest is ready for owner-gated `BP3_DECIDER=human bp3 release <quest>`.
 
 ## Rules
 

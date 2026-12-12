@@ -1,6 +1,6 @@
 // Pure parser & deterministic settlement evaluators for the Pi /goal extension.
-// Supports /goal /induct-yolo <slug>, /goal /induct <slug>, /goal "<obj>" --check "<cmd>",
-// and /goal stop.
+// Supports /goal /induct <slug>, /goal /induct-quest <slug>, /goal /induct-map <slug>,
+// /goal /induct-human-in-loop <slug>, /goal "<obj>" --check "<cmd>", and /goal stop.
 import { execFileSync } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -92,11 +92,11 @@ export function parseGoalArgs(rawArgs: string): ParsedGoalCommand {
   }
 
   if (positional.length === 0) {
-    return { action: "error", message: 'Usage: /goal /induct-yolo <slug> [--max N] | /goal "<objective>" --check "<cmd>" [--max N] | /goal stop' };
+    return { action: "error", message: 'Usage: /goal /induct <slug> [--max N] | /goal "<objective>" --check "<cmd>" [--max N] | /goal stop' };
   }
 
   const head = positional[0];
-  if (head === "/induct-yolo" || head === "/induct" || head === "/induct-quest-yolo" || head === "/induct-map-yolo") {
+  if (head === "/induct" || head === "/induct-quest" || head === "/induct-map" || head === "/induct-human-in-loop") {
     const target = positional[1];
     if (!target) {
       return { action: "error", message: `${head} requires a quest or map slug` };
@@ -113,7 +113,7 @@ export function parseGoalArgs(rawArgs: string): ParsedGoalCommand {
   }
 
   if (!checkCmd) {
-    return { action: "error", message: 'Generic /goal requires --check "<cmd>" (or wrap /induct-yolo <slug>)' };
+    return { action: "error", message: 'Generic /goal requires --check "<cmd>" (or wrap /induct <slug>)' };
   }
 
   const objective = positional.join(" ");
@@ -293,7 +293,7 @@ export default function bp3GoalExtension(
   };
 
   pi.registerCommand("goal", {
-    description: 'Wrap /induct-yolo <slug> or --check "<cmd>" in a deterministic agent_before_settle continuation loop',
+    description: 'Wrap /induct <slug> or --check "<cmd>" in a deterministic agent_before_settle continuation loop',
     handler: async (args, ctx) => {
       const parsed = parseGoalArgs(typeof args === "string" ? args : "");
       if (parsed.action === "status") {
