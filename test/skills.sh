@@ -24,7 +24,7 @@ for id in add-bp3-skill add-yap-skill using-bp3; do
     assert test -f "$repo/$d/$id/SKILL.md"
   done
 done
-for core in induct induct-yolo induct-quest induct-quest-yolo induct-map induct-map-yolo quest map icebox naming red-ink warden; do
+for core in induct induct-quest induct-map induct-human-in-loop quest map icebox naming red-ink warden; do
   assert grep -qF 'backpack.json' "$repo/skills/$core/SKILL.md"
   for d in .agents/skills .claude/skills .pi/skills; do
     assert test ! -e "$repo/$d/$core"
@@ -149,8 +149,8 @@ assert jq -e '.defaultModel == "keep" and .skills == ["/extra","!**/ignored/**",
 # CORE_SKILLS live globally; retired names render nowhere.
 for d in .pi/agent/skills .gemini/config/skills .claude/skills .codex/skills .muse/skills; do
   assert test -f "$work/home/$d/induct/SKILL.md"
-  assert test -f "$work/home/$d/induct-yolo/SKILL.md"
-  for retired in traverse traverse-no-human bp3g bp3g-frame bp3g-no-human bp3g-landing-demo induct-inline induct-inline-yolo; do
+  assert test -f "$work/home/$d/induct-human-in-loop/SKILL.md"
+  for retired in traverse traverse-no-human bp3g bp3g-frame bp3g-no-human bp3g-landing-demo induct-inline induct-inline-yolo induct-yolo induct-quest-yolo induct-map-yolo; do
     assert test ! -e "$work/home/$d/$retired"
   done
 done
@@ -161,16 +161,16 @@ for h in .pi .agents .claude; do
   assert test ! -e "$root/$h/skills/quest"
   assert test ! -e "$root/$h/skills/induct"
 done
-# Pruning legacy induct-inline* global renders automatically on skills install
-for s in induct-inline induct-inline-yolo; do
+# Pruning legacy induct-inline* and retired induct*-yolo global renders automatically on skills install
+for s in induct-inline induct-inline-yolo induct-yolo induct-quest-yolo induct-map-yolo; do
   mkdir -p "$work/home/.claude/skills/$s"
   printf -- '---\nname: %s\n---\n<!-- GENERATED from skills/%s/SKILL.md by: bp3 skills install --harness=claude. Edit the source, then re-run. -->\nold\n' "$s" "$s" > "$work/home/.claude/skills/$s/SKILL.md"
 done
 "$root/bin/bp3" skills install --harness=claude > "$work/prune-inline.out"
-assert test ! -e "$work/home/.claude/skills/induct-inline"
-assert test ! -e "$work/home/.claude/skills/induct-inline-yolo"
-assert grep -q 'pruned induct-inline' "$work/prune-inline.out"
-assert grep -q 'pruned induct-inline-yolo' "$work/prune-inline.out"
+for s in induct-inline induct-inline-yolo induct-yolo induct-quest-yolo induct-map-yolo; do
+  assert test ! -e "$work/home/.claude/skills/$s"
+  assert grep -q "pruned $s" "$work/prune-inline.out"
+done
 assert test ! -e "$root/.agents/workflows"
 
 # Non-clobbering global hooks: custom user hooks in ~/.claude/settings.json & ~/.gemini/config/hooks.json survive!
@@ -256,7 +256,7 @@ assert grep -q 'Red-chair the source itself' "$work/home/.gemini/config/skills/q
 assert grep -q 'cycle cap' "$repo/skills/induct-quest/SKILL.md"
 assert grep -q 'scope change autonomously' "$repo/skills/induct-quest/SKILL.md"
 assert grep -q 'human attestation comes only from actual human words' "$repo/skills/induct-quest/SKILL.md"
-assert grep -q 'induct-quest-yolo' "$repo/skills/induct-quest/SKILL.md"
+assert grep -q 'induct-human-in-loop' "$repo/skills/induct-quest/SKILL.md"
 
 # test-pyramid tier.3: grade and land run the full gate. No line that
 # grades, lands or hands off may name the inner loop (plain make check),
@@ -276,7 +276,7 @@ printf '// author cycles run make check\n' > "$work/gate-grade-land/grade-probe.
 assert test -z "$(gate_grep "$work/gate-grade-land/grade-probe.txt" /dev/null)"
 printf '// grade with make check\n' >> "$work/gate-grade-land/grade-probe.txt"
 assert test -n "$(gate_grep "$work/gate-grade-land/grade-probe.txt" /dev/null)"
-for s in induct-quest induct-quest-yolo induct-map induct-map-yolo using-bp3; do
+for s in induct-quest induct-map using-bp3; do
   assert grep -q 'make check-full' "$repo/skills/$s/SKILL.md"
 done
 
@@ -319,13 +319,14 @@ assert grep -q 'Never parse or edit `bp3.sqlite` by hand' "$repo/CLAUDE.md"
 assert grep -q '^\./bin/bp3 q <quest> metrics scrape|r' "$repo/CLAUDE.md"
 
 # metric-followups skills.1: the skills describe the engine that exists.
-# induct-quest-yolo names the scrape as its one non-edge write, as induct-quest does;
+# induct-quest names the scrape as its one non-edge write;
 # using-bp3 lists real edges and doors only. Sources and every render.
 for dir in "${core_dirs[@]}"; do
-  iy="$dir/induct-quest-yolo/SKILL.md"
-  assert grep -q '`bp3.sqlite` `metrics` samples and moves no edge' "$iy"
+  ic="$dir/induct-quest/SKILL.md"
+  assert grep -q '`bp3.sqlite` `metrics` samples and' "$ic"
+  assert grep -q 'moves no edge;' "$ic"
   assert test -z "$(grep -n '`cancel`' "$dir"/*/SKILL.md || true)"
-  assert test -z "$(grep -nE 'q (show|list)|q create |--engine|bp3-writer' "$iy" || true)"
+  assert test -z "$(grep -nE 'q (show|list)|q create |--engine|bp3-writer' "$ic" || true)"
   assert test -z "$(grep -nE 'induct-grade|node-loop|induct-node|induct-land|induct-inline' "$dir"/*/SKILL.md || true)"
 done
 for dir in "${dev_dirs[@]}"; do
@@ -387,36 +388,27 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF '`bp3 harness desk prepare --quest <quest>`' "$ic"
 done
 
-# induct-quest-yolo: runs one quest under no-human rails; follows induct-quest
-# as written and carries no numbered procedure of its own. Sources and every render.
+# induct-quest (default unattended no-human rails) + induct-human-in-loop overlay:
+# induct*-yolo retired into retired_skills; induct-human-in-loop carries no numbered procedure.
+assert grep -q '"induct-human-in-loop"' "$repo/src/skills/skills.ml"
 assert grep -q '"induct-yolo"' "$repo/src/skills/skills.ml"
-assert grep -q '"induct-quest-yolo"' "$repo/src/skills/skills.ml"
 for dir in "${core_dirs[@]}"; do
-  iy="$dir/induct-quest-yolo/SKILL.md" ic="$dir/induct-quest/SKILL.md"
-  assert test -f "$iy"
-  assert grep -q '^name: induct-quest-yolo$' "$iy"
-  assert grep -qF 'Follow the `induct-quest` skill (`skills/induct-quest/SKILL.md`)' "$iy"
-  assert grep -qF 'procedure and rules as written' "$iy"
-  assert test -z "$(grep -nE '^[0-9]+\. ' "$iy" || true)"
+  ih="$dir/induct-human-in-loop/SKILL.md" ic="$dir/induct-quest/SKILL.md"
+  assert test -f "$ih"
+  assert grep -q '^name: induct-human-in-loop$' "$ih"
+  assert test -z "$(grep -nE '^[0-9]+\. ' "$ih" || true)"
   # dag-contracts skills.1: BP3_DECIDER=human is never set; human-approved-llm-yolo is scoped to human-gate approve only
-  assert grep -qF '**Never attest as human**: `BP3_DECIDER=human` is never set' "$iy"
-  assert grep -q 'Never take `resume` or `delete`, never promote, never push:' "$iy"
-  assert grep -qF '**Park, never page**' "$iy"
-  assert grep -q 'only its dependents\.$' "$iy"
-  assert grep -qF '  | constraints-class `needs_fix` | stop, pitch to the owner (`/teach`) | park, with the pitch written in the report |' "$iy"
-  assert grep -qF '| no subagent tool | the owner judges | use pi only if the invocation names it, else park at `handed_off`; never self-grade |' "$iy"
-  assert grep -qF '**Budget**: an optional stated budget, in grades or wall minutes.' "$iy"
-  assert grep -q '^## Check-in report$' "$iy"
-  assert grep -q '^- One quest per invocation and one session per quest\.$' "$iy"
-  assert grep -q '^Use `induct-quest-yolo` to run one quest this way with no human present' "$ic"
-  assert grep -q '^  | scope change or acceptance-gate edit | the owner.s call | park |$' "$iy"
-  assert grep -qF 'When it is spent, start no new author step and no new grade' "$iy"
-  assert grep -q '^- nodes at `node_fin`' "$iy"
-  assert grep -q '^- parked nodes' "$iy"
-  assert grep -q '^- the metrics readout:' "$iy"
-  assert grep -q '^- desks still open' "$iy"
-  assert grep -qF '`bp3 q <quest> metrics r`, the last `bp3 q <quest> metrics scrape`' "$iy"
-  assert grep -q '`brief_verbatim` / `brief_edited` (from the last scrape.s tally);' "$iy"
+  assert grep -qF '**Never attest as human**: `BP3_DECIDER=human` is never set' "$ic"
+  assert grep -q 'Never take `resume` or `delete`, never promote, never push' "$ic"
+  assert grep -qF '**Park, never page**' "$ic"
+  assert grep -qF '**Budget**: optional stated budget in grades or wall minutes' "$ic"
+  assert grep -q '^## Check-in report$' "$ic"
+  assert grep -q '^- nodes at `node_fin`' "$ic"
+  assert grep -q 'parked nodes' "$ic"
+  assert grep -q 'metrics readout' "$ic"
+  assert grep -q 'desks still open' "$ic"
+  assert grep -qF '`bp3 q <quest> metrics r`, the last `bp3 q <quest> metrics scrape`' "$ic"
+  assert grep -q '`brief_verbatim` / `brief_edited`' "$ic"
 done
 
 # global.1: --harness=agy installs CORE_SKILLS + hooks globally under BP3_GLOBAL_HOME
@@ -550,7 +542,7 @@ assert grep -qF 'land: auto' "$repo/AGENTS.md"
 
 # dag-contracts skills.1: 5+ node flavors, E_PROTECTED_FILE, E_DOC_ONLY_NODE, E_EXPLORE_BOUND, and human-gate yolo rail
 for dir in "${core_dirs[@]}"; do
-  qf="$dir/quest/SKILL.md" ic="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md"
+  qf="$dir/quest/SKILL.md" ic="$dir/induct-quest/SKILL.md"
   assert grep -qF '`human-gate`' "$qf"
   assert grep -qF 'place a `human-gate` after `research` or `explore`' "$qf"
   assert grep -qF 'E_PROTECTED_FILE' "$qf"
@@ -559,10 +551,10 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'E_DOC_ONLY_NODE' "$ic"
   assert grep -qF 'E_EXPLORE_BOUND' "$ic"
   assert grep -qF 'e iterate --note' "$ic"
-  assert grep -qF 'BP3_DECIDER=human-approved-llm-yolo' "$iy"
-  assert grep -qF 'yolo_approvals' "$iy"
-  assert grep -qF 'reversibility' "$iy"
-  assert grep -qF 'scratchpad' "$iy"
+  assert grep -qF 'BP3_DECIDER=human-approved-llm-yolo' "$ic"
+  assert grep -qF 'yolo_approvals' "$ic"
+  assert grep -qF 'reversibility' "$ic"
+  assert grep -qF 'scratchpad' "$ic"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
@@ -599,13 +591,13 @@ done
 
 # warden-planned-gates skills.1: human-gate hygiene (planned_gates) + full-session warden human-log/query
 for dir in "${core_dirs[@]}"; do
-  wd="$dir/warden/SKILL.md" ic="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md"
+  wd="$dir/warden/SKILL.md" ic="$dir/induct-quest/SKILL.md" ih="$dir/induct-human-in-loop/SKILL.md"
   assert grep -qF 'planned_gates' "$wd"
   assert grep -qF 'bp3 warden human-log' "$wd"
   assert grep -qF 'bp3 warden query' "$wd"
   assert grep -qF -- '--session latest' "$wd"
   assert grep -qF 'planned_gates' "$ic"
-  assert grep -qF 'planned_gates' "$iy"
+  assert grep -qF 'planned_gates' "$ih"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
@@ -660,30 +652,30 @@ for dir in "${dev_dirs[@]}"; do
   assert grep -qF 'desk list [--quest <q>] [--all]' "$ub"
 done
 
-# quest-maps map.5: 6-skill induct umbrella routers, human-actor park rails,
+# quest-maps map.5 + Ticket #65: 4-skill default-unattended induct layout
+# (induct, induct-quest, induct-map, induct-human-in-loop), human-actor park rails,
 # 1-wave-at-a-time induct-map onto map/<slug>, Stage A owns-scoped Warden apply,
 # and Stage B unified E2E Wave Warden.
 for dir in "${core_dirs[@]}"; do
-  ir="$dir/induct/SKILL.md" iry="$dir/induct-yolo/SKILL.md"
-  iq="$dir/induct-quest/SKILL.md" iqy="$dir/induct-quest-yolo/SKILL.md"
-  im="$dir/induct-map/SKILL.md" imy="$dir/induct-map-yolo/SKILL.md"
-  # Thin routers (<= 40 lines, dispatch to map vs quest, zero duplicated numbered steps)
+  ir="$dir/induct/SKILL.md" ih="$dir/induct-human-in-loop/SKILL.md"
+  iq="$dir/induct-quest/SKILL.md" im="$dir/induct-map/SKILL.md"
+  # Thin router (<= 40 lines, dispatch to map vs quest, zero duplicated numbered steps)
   assert test "$(wc -l < "$ir")" -le 40
-  assert test "$(wc -l < "$iry")" -le 40
   assert grep -qF 'induct-map' "$ir"
   assert grep -qF 'induct-quest' "$ir"
   assert grep -qF 'docs/maps/<target>/map.json' "$ir"
-  assert grep -qF 'induct-map-yolo' "$iry"
-  assert grep -qF 'induct-quest-yolo' "$iry"
+  assert grep -qF 'induct-human-in-loop' "$ir"
   assert test -z "$(grep -nE '^[0-9]+\. ' "$ir" || true)"
-  assert test -z "$(grep -nE '^[0-9]+\. ' "$iry" || true)"
-  # human-actor park rails in induct-quest & induct-quest-yolo
+  # Thin interactive overlay (zero duplicated numbered steps)
+  assert grep -qF 'induct-map' "$ih"
+  assert grep -qF 'induct-quest' "$ih"
+  assert test -z "$(grep -nE '^[0-9]+\. ' "$ih" || true)"
+  # human-actor park rails in induct-quest & induct-human-in-loop
   assert grep -qF '`human-actor`' "$iq"
+  assert grep -qF 'ALWAYS park in `todo`' "$iq"
   assert grep -qF 'E_HUMAN_REQUIRED' "$iq"
-  assert grep -qF '`human-actor`' "$iqy"
-  assert grep -qF 'ALWAYS park in `todo`' "$iqy"
-  assert grep -qF 'E_HUMAN_REQUIRED' "$iqy"
-  # induct-map 1-wave-at-a-time onto map/<slug> + Stage A & Stage B Warden
+  assert grep -qF '`human-actor`' "$ih"
+  # induct-map 1-wave-at-a-time onto map/<slug> + Stage A owns-scoped apply & Stage B Warden
   assert grep -qF 'always one wave at a time' "$im"
   assert grep -qF 'bp3 harness desk prepare --map <slug>' "$im"
   assert grep -qF 'bp3 map wave <slug>' "$im"
@@ -698,28 +690,21 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'bp3 map merged <slug>' "$im"
   assert grep -qF 'bp3 map wave-pass <slug>' "$im"
   assert grep -qF 'bp3 map unlock <slug>' "$im"
-  # induct-map-yolo thin no-human overlay (zero numbered steps, owns-scoped <= 2-file apply)
-  assert grep -qF 'Follow the `induct-map` skill (`skills/induct-map/SKILL.md`)' "$imy"
-  assert test -z "$(grep -nE '^[0-9]+\. ' "$imy" || true)"
-  assert grep -qF 'induct-quest-yolo' "$imy"
-  assert grep -qF '`<= 2` files' "$imy"
-  assert grep -qF 'overlap_files' "$imy"
-  assert grep -qF 'wave-auto' "$imy"
-  assert grep -qF 'pending-owner' "$imy"
-  assert grep -qF '`human-actor`' "$imy"
+  assert grep -qF '`<= 2` files' "$im"
+  assert grep -qF 'overlap_files' "$im"
+  assert grep -qF 'wave-auto' "$im"
+  assert grep -qF 'pending-owner' "$im"
+  assert grep -qF '`human-actor`' "$im"
 done
 
 # quest-scratchpad skills.1: bp3 q <quest> scratchpad docs, compaction reload, cold-grader isolation, and Warden scratchpad_gotchas
 for dir in "${core_dirs[@]}"; do
-  ic="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md" wd="$dir/warden/SKILL.md"
+  ic="$dir/induct-quest/SKILL.md" wd="$dir/warden/SKILL.md"
   assert grep -qF 'bp3 q <quest> scratchpad add' "$ic"
   assert grep -qF 'bp3 q <quest> scratchpad read --active --format md' "$ic"
   assert grep -qF 'cold-grader briefs' "$ic"
   assert grep -qF 'never committed' "$ic"
   assert grep -qE '^  - `standard` nodes -> `Model: "flash"`' "$ic"
-  assert grep -qF 'bp3 q <quest> scratchpad add' "$iy"
-  assert grep -qF 'bp3 q <quest> scratchpad read --active --format md' "$iy"
-  assert grep -qF 'never enters cold-grader briefs' "$iy"
   assert grep -qF 'scratchpad_gotchas' "$wd"
 done
 for dir in "${dev_dirs[@]}"; do
@@ -796,7 +781,7 @@ done
 for dir in "${core_dirs[@]}"; do
   qf="$dir/quest/SKILL.md" ri="$dir/red-ink/SKILL.md" wd="$dir/warden/SKILL.md"
   ib="$dir/icebox/SKILL.md" mp="$dir/map/SKILL.md"
-  iq="$dir/induct-quest/SKILL.md" im="$dir/induct-map/SKILL.md" imy="$dir/induct-map-yolo/SKILL.md"
+  iq="$dir/induct-quest/SKILL.md" im="$dir/induct-map/SKILL.md" ih="$dir/induct-human-in-loop/SKILL.md"
   assert grep -qF 'context.json' "$qf"
   assert grep -qF 'bp3 q check <quest>' "$qf"
   assert grep -qF 'feedback.json' "$qf"
@@ -821,11 +806,10 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'context.json#chapters.grading' "$iq"
   assert grep -qF 'scratchpad_entries' "$iq"
   assert grep -qF 'feedback.json' "$im"
-  assert grep -qF 'context.json' "$imy"
-  assert grep -qF 'feedback.json' "$imy"
+  assert grep -qF 'context.json' "$im"
   # sqlite-runtime-and-maps skills.1: zero stale log.json or --partial references
-  assert test -z "$(grep -nF 'log.json' "$qf" "$wd" "$iq" "$dir/induct-quest-yolo/SKILL.md" || true)"
-  assert test -z "$(grep -n -- '--partial' "$mp" "$im" "$imy" || true)"
+  assert test -z "$(grep -nF 'log.json' "$qf" "$wd" "$iq" "$ih" || true)"
+  assert test -z "$(grep -n -- '--partial' "$mp" "$im" "$ih" || true)"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
@@ -846,16 +830,13 @@ assert test -z "$(grep -nF 'log.json' "$repo/AGENTS.md" "$repo/CLAUDE.md" || tru
 assert test -z "$(grep -n -- '--partial' "$repo/AGENTS.md" "$repo/CLAUDE.md" || true)"
 assert grep -qF 'docs/icebox/YYYY-MM-DD-<slug>.json' "$repo/docs/icebox/README.md"
 
-# Ticket #22: induct-map and induct-map-yolo read execution.gate from bp3 config / backpack.json,
+# Ticket #22: induct-map reads execution.gate from bp3 config / backpack.json,
 # falling back to make check-full only when unset.
 for dir in "${core_dirs[@]}"; do
-  im="$dir/induct-map/SKILL.md" imy="$dir/induct-map-yolo/SKILL.md"
+  im="$dir/induct-map/SKILL.md"
   assert grep -qF 'repo_config.execution.gate' "$im"
   assert grep -qF 'backpack.json` `execution.gate`' "$im"
   assert grep -qF 'falling back to `make check-full` only when' "$im"
-  assert grep -qF '`execution.gate`' "$imy"
-  assert grep -qF 'backpack.json` `execution.gate`' "$imy"
-  assert grep -qF 'falling back to `make check-full` only when unset' "$imy"
 done
 
 # retire-legacy-md-and-convert-to-json skills.1: strictly JSON-only bp3 books with zero legacy .md compat or --scaffold drift
@@ -869,11 +850,11 @@ done
 assert test -z "$(grep -nE "$legacy_pat" "$repo/AGENTS.md" "$repo/CLAUDE.md" "$repo/docs/icebox/README.md" || true)"
 
 # craft-chapter-and-specialist-graders skills.1: design-first chapters.craft ordering in
-# /quest and /red-ink, configurable execution.graders parallel specialist fan-out in /induct-quest
-# and /induct-quest-yolo, and brief --role across using-bp3 + AGENTS.md/CLAUDE.md.
+# /quest and /red-ink, configurable execution.graders parallel specialist fan-out in /induct-quest,
+# and brief --role across using-bp3 + AGENTS.md/CLAUDE.md.
 for dir in "${core_dirs[@]}"; do
   qf="$dir/quest/SKILL.md" ri="$dir/red-ink/SKILL.md"
-  iq="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md"
+  iq="$dir/induct-quest/SKILL.md"
   assert grep -qF 'context.json#chapters.craft' "$qf"
   assert grep -qF 'Inputs & Outputs and BEFORE Data -> State -> Functions -> Layout -> Names -> Concepts -> Plan' "$qf"
   assert grep -qF 'repo_config.execution.graders' "$qf"
@@ -887,10 +868,6 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'Parallel specialist fan-out' "$iq"
   assert grep -qF 'Single aggregated cast' "$iq"
   assert grep -qF 'context.json#chapters.craft' "$iq"
-  assert grep -qF 'repo_config.execution.graders' "$iy"
-  assert grep -qF 'backpack.json#execution.graders' "$iy"
-  assert grep -qF -- '--role correctness|craft|red-chair' "$iy"
-  assert grep -qF 'one aggregated `e grade --rule-ids`' "$iy"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
@@ -935,7 +912,7 @@ assert grep -qF 'grades[]' "$repo/AGENTS.md"
 # once-per-quest metrics scrape, zero flash_lite default recommendation, coarser 2-4 node DAG guidance,
 # and frozen parallel-coder-subworkers icebox sketch.
 for dir in "${core_dirs[@]}"; do
-  iq="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md"
+  iq="$dir/induct-quest/SKILL.md"
   im="$dir/induct-map/SKILL.md" qf="$dir/quest/SKILL.md"
   assert grep -qF '/tmp/bp3-desks/' "$iq"
   assert grep -qF -- '--prepare-desk' "$iq"
@@ -945,10 +922,6 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'fast inner loop' "$iq"
   assert grep -qF 'Measure once at quest end.' "$iq"
   assert test -z "$(grep -n 'flash_lite' "$iq" || true)"
-  assert grep -qF -- '--prepare-desk' "$iy"
-  assert grep -qF -- '--prepare-grades' "$iy"
-  assert grep -qF -- '--release-desk' "$iy"
-  assert grep -qF 'prompt_stub' "$iy"
   assert grep -qF -- '--prepare-desk --base map/<slug>' "$im"
   assert grep -qF '2–4 node wide DAGs' "$qf"
 done
@@ -972,12 +945,12 @@ assert jq -e '.version == 1 and .status == "frozen" and .promoted == null' "$rep
 # quest.json, bp3 db check|backup|config, and bp3 db backup at landing in warden.
 for dir in "${core_dirs[@]}"; do
   qf="$dir/quest/SKILL.md" wd="$dir/warden/SKILL.md"
-  iq="$dir/induct-quest/SKILL.md" iy="$dir/induct-quest-yolo/SKILL.md" nm="$dir/naming/SKILL.md"
+  iq="$dir/induct-quest/SKILL.md" ih="$dir/induct-human-in-loop/SKILL.md" nm="$dir/naming/SKILL.md"
   assert grep -qF 'bp3.sqlite' "$qf"
   assert grep -qF 'status-immutable' "$qf"
   assert grep -qF 'bp3 db backup' "$wd"
   assert grep -qF 'bp3.sqlite' "$wd"
-  assert test -z "$(grep -nE 'ledger\.jsonl|metrics\.jsonl' "$iq" "$iy" "$nm" || true)"
+  assert test -z "$(grep -nE 'ledger\.jsonl|metrics\.jsonl' "$iq" "$ih" "$nm" || true)"
 done
 for dir in "${dev_dirs[@]}"; do
   ub="$dir/using-bp3/SKILL.md"
@@ -1022,7 +995,7 @@ assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
 # map-wave-warden-and-q-approve skills.1 (Ticket #44): short approve alias surfaced in skills & AGENTS/CLAUDE
 for dir in "${core_dirs[@]}"; do
   assert grep -qF 'bp3 q <quest> approve <node> --reason' "$dir/induct-quest/SKILL.md"
-  assert grep -qF 'bp3 q <quest> approve <node> --reason' "$dir/induct-quest-yolo/SKILL.md"
+  assert grep -qF 'bp3 q <quest> approve <node> --reason' "$dir/induct-human-in-loop/SKILL.md"
 done
 for dir in "${dev_dirs[@]}"; do
   assert grep -qF 'bp3 q <quest> approve <node> --reason' "$dir/using-bp3/SKILL.md"

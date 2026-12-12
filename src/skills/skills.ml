@@ -3,16 +3,18 @@
 
 (* Skill sets (dogfood.3, global.1): single source of truth. *)
 let core_skills =
-  [ "induct"; "induct-yolo"; "induct-quest"; "induct-quest-yolo";
-    "induct-map"; "induct-map-yolo"; "quest"; "map"; "icebox";
-    "naming"; "red-ink"; "warden" ]
+  [ "induct"; "induct-quest"; "induct-map"; "induct-human-in-loop";
+    "quest"; "map"; "icebox"; "naming"; "red-ink"; "warden" ]
 
 let dev_skills =
   [ "add-bp3-skill"; "add-yap-skill"; "using-bp3" ]
 
 let retired_workflows = [ "bp3g-grade"; "bp3g-land"; "bp3g-node"; "node-loop"; "induct-grade"; "induct-land"; "induct-node" ]
 
-let retired_skills = [ "bp3g"; "bp3g-frame"; "bp3g-no-human"; "bp3g-landing-demo"; "traverse"; "traverse-no-human"; "induct-inline"; "induct-inline-yolo" ]
+let retired_skills =
+  [ "bp3g"; "bp3g-frame"; "bp3g-no-human"; "bp3g-landing-demo"; "traverse";
+    "traverse-no-human"; "induct-inline"; "induct-inline-yolo";
+    "induct-yolo"; "induct-quest-yolo"; "induct-map-yolo" ]
 
 let all_harnesses = [ "pi"; "claude"; "codex"; "muse"; "agy" ]
 
