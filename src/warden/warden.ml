@@ -1112,12 +1112,45 @@ let turns_in_quote_window ~prev_ts ~ev_ts (turns : Tx.human_turn list) =
       List.filter (fun (ht : Tx.human_turn) -> ht.ht_ts = 0. || ht.ht_ts <= hi_eff) turns
   | _, None -> turns
 
+let qa_question_prefixes = [
+  "what"; "why"; "how"; "where"; "explain"; "research"; "check";
+  "can you"; "could you"; "does"; "is";
+]
+
+let qa_edit_or_approval_verbs = [
+  "lgtm"; "approve"; "adopt"; "change"; "edit"; "update"; "rename";
+  "cut"; "drop"; "add"; "remove"; "move"; "split"; "merge";
+]
+
+let starts_with_word s prefix =
+  let pn = String.length prefix and sn = String.length s in
+  sn >= pn
+  && String.sub s 0 pn = prefix
+  && (sn = pn
+      || match s.[pn] with
+         | ' ' | '?' | ':' | ',' | ';' | '.' | '-' | '\'' -> true
+         | _ -> false)
+
+(* Pure Q&A/research turn predicate (Ticket #59): exempts non-mutating
+   questions/research turns (no nearby edges, no approval/edit verbs)
+   from inflating red_ink_tick_drift counts. *)
+let is_qa_or_research_fields ~nearby_edges ~human_said =
+  if nearby_edges <> [] then false
+  else
+    let norm = String.lowercase_ascii (Tx.collapse_ws human_said) in
+    norm <> ""
+    && not (List.exists (fun v -> Tx.has_word norm v) qa_edit_or_approval_verbs)
+    && (String.ends_with ~suffix:"?" norm
+        || List.exists (fun p -> starts_with_word norm p) qa_question_prefixes)
+
 let count_turns_in_slice_window (w : red_ink_window) (turns : Tx.human_turn list) =
   match w.rw_start_ts with
   | None -> 0
   | Some lo ->
       List.fold_left (fun acc (ht : Tx.human_turn) ->
-          if ht.ht_ts <= 0. then acc
+          if ht.ht_ts <= 0.
+             || is_qa_or_research_fields ~nearby_edges:ht.ht_nearby_edges ~human_said:ht.ht_human_said
+          then acc
           else
             let ge_lo = if w.rw_inclusive_start then ht.ht_ts >= lo else ht.ht_ts > lo in
             let le_hi = match w.rw_end_ts with None -> true | Some hi -> ht.ht_ts <= hi in
@@ -1489,6 +1522,9 @@ type interaction = {
   i_nearby_edges : string list;
 }
 
+let is_qa_or_research_turn (it : interaction) =
+  is_qa_or_research_fields ~nearby_edges:it.i_nearby_edges ~human_said:it.i_human_said
+
 let parse_quest_session_events text =
   String.split_on_char '\n' text
   |> List.filter_map (fun ln ->
@@ -1715,8 +1751,8 @@ let is_bp3_cmd_token tok =
 
 let is_slash_quest_cmd tok =
   match String.lowercase_ascii tok with
-  | "/red-ink" | "/induct" | "/induct-yolo" | "/induct-quest"
-  | "/induct-quest-yolo" | "/warden" -> true
+  | "/red-ink" | "/induct" | "/induct-human-in-loop" | "/induct-map"
+  | "/induct-yolo" | "/induct-quest" | "/induct-quest-yolo" | "/warden" -> true
   | _ -> false
 
 let red_ink_target_of_args args =

@@ -156,7 +156,10 @@ let parse ?(conv_id = "") ?full_text text =
                  if !first_prompt = "" then first_prompt := content;
                  let trimmed = unwrap_user_request content in
                  (match Tx.seconds ts with
-                  | Some at when trimmed <> "" && not (String.starts_with ~prefix:"/compact" trimmed) ->
+                  | Some at
+                    when trimmed <> ""
+                         && not (String.starts_with ~prefix:"/compact" trimmed)
+                         && not (Tx.is_ticket_ping_text trimmed) ->
                       let eff_at = Float.max at !max_clock in
                       user_steps := (step, eff_at) :: !user_steps
                   | _ -> ())

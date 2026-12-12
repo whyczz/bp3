@@ -1143,7 +1143,7 @@ let case_red_ink_layer2_lgtm_integrity_and_tick_drift _ =
   let turns = [
     mk_turn 10 "2026-12-06T10:00:45Z" "ask_question" "A1: Yes ship shape!";
     mk_turn 20 "2026-12-06T10:02:00Z" "user_input" "wait explain output";
-    mk_turn 21 "2026-12-06T10:02:30Z" "user_input" "what about error codes";
+    mk_turn 21 "2026-12-06T10:02:30Z" "user_input" "update the error codes section";
     mk_turn 22 "2026-12-06T10:03:00Z" "ask_question" "A1: keep E_INVALID_SPEC";
     mk_turn 23 "2026-12-06T10:04:00Z" "user_input" "still thinking about output";
   ] in
@@ -1928,8 +1928,105 @@ let case_ticket_53_cutover_grade_inversion_weight _ =
   assert_bool "time branch never carries [cutover-weighted]"
     (not (Tx.contains f_both.threshold "[cutover-weighted]"))
 
+let case_ticket_59_qa_turns_and_slash_quest_cmds _ =
+  let mk_it ?(edges = []) said : Warden.interaction = {
+    i_phase = "red-ink"; i_session_id = "s1"; i_harness = "pi";
+    i_step = 1; i_ts = 100.; i_iso = ""; i_source = "user_input";
+    i_agent_asked = ""; i_human_said = said; i_nearby_edges = edges;
+  } in
+  (* Pure Q&A / research turns with no nearby edges -> true *)
+  List.iter (fun s ->
+      assert_bool ("expected Q&A: " ^ s) (Warden.is_qa_or_research_turn (mk_it s)))
+    [ "What does plug_red_ink_integrity check?";
+      "why did we pick SQLite";
+      "how does assign partition windows";
+      "where is count_turns_in_slice_window defined";
+      "explain the two-layer warden design";
+      "research prior art in src/quest/tx.ml";
+      "check existing tests for red_ink_tick_drift";
+      "can you inspect warden.ml";
+      "could you look at agy_tx.ml";
+      "does this touch the schema";
+      "is that backwards compatible";
+      "just confirming the blast radius?" ];
+  (* Approval/edit verbs, nearby edges, prefix collisions, or non-questions -> false *)
+  List.iter (fun (label, it) ->
+      assert_bool ("expected NOT Q&A: " ^ label) (not (Warden.is_qa_or_research_turn it)))
+    [ ("nearby edge", mk_it ~edges:[ "handoff" ] "what does this do?");
+      ("lgtm?", mk_it "lgtm?");
+      ("approve", mk_it "can you approve this?");
+      ("adopt", mk_it "adopt the simpler design?");
+      ("change", mk_it "can you change the threshold?");
+      ("edit", mk_it "could you edit warden.ml?");
+      ("update", mk_it "what if we update error codes?");
+      ("rename", mk_it "rename foo to bar?");
+      ("cut", mk_it "cut node 3?");
+      ("drop", mk_it "drop that field?");
+      ("add", mk_it "can you add a lint?");
+      ("remove", mk_it "remove the old flag?");
+      ("move", mk_it "move this to tx.ml?");
+      ("split", mk_it "split into two nodes?");
+      ("merge", mk_it "merge nodes 1 and 2?");
+      ("prefix collision issue", mk_it "issue with error codes");
+      ("prefix collision whatever", mk_it "whatever works");
+      ("plain statement", mk_it "keep E_INVALID_SPEC");
+      ("empty", mk_it "") ];
+  (* End-to-end red_ink_tick_drift: 5 pure Q&A turns and 0 ticks -> NO drift *)
+  let sec ts = Option.get (Tx.seconds ts) in
+  let mk_turn step ts said = {
+    Tx.ht_step = step; ht_ts = sec ts; ht_iso = ts; ht_source = "user_input";
+    ht_agent_asked = ""; ht_human_said = said; ht_nearby_edges = [];
+  } in
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/q-qa/quest.red-ink.json" ]
+      ~baseline_items:[ "a" ] ~shape_hash:"" ~artifact_sha256:"h0"
+      ~ts:"2026-12-12T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-qa" [ start_ev ]) in
+  let adv1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h1" ~ts:"2026-12-12T10:10:00Z" s0
+      (Red_ink.Cmd_advance { owner_quote = "lgtm shape"; shape_hash = "" })) in
+  let qa_turns = [
+    mk_turn 1 "2026-12-12T10:01:00Z" "what files does this touch?";
+    mk_turn 2 "2026-12-12T10:02:00Z" "why did we keep joined_trace unchanged";
+    mk_turn 3 "2026-12-12T10:03:00Z" "explain how pi_tx parses user_steps";
+    mk_turn 4 "2026-12-12T10:04:00Z" "research how agy_tx strips /compact";
+    mk_turn 5 "2026-12-12T10:05:00Z" "does claude_tx have two parsers?";
+    mk_turn 6 "2026-12-12T10:09:00Z" "lgtm shape";
+  ] in
+  let fs_qa = Warden.run (mk_ev [ mk_quest ~quest:"q-qa" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv1 ] ~red_ink_human_turns:qa_turns () ]) in
+  assert_bool "pure Q&A turns do not trigger red_ink_tick_drift"
+    (not (has_rule "red_ink_tick_drift" fs_qa));
+  (* 4 edit/approval turns (even with '?') and 0 ticks -> MUST fire Major red_ink_tick_drift *)
+  let edit_turns = [
+    mk_turn 1 "2026-12-12T10:01:00Z" "can you update the error codes?";
+    mk_turn 2 "2026-12-12T10:02:00Z" "rename the predicate to is_ticket_ping_text?";
+    mk_turn 3 "2026-12-12T10:03:00Z" "add a unit test for claude_tx";
+    mk_turn 4 "2026-12-12T10:09:00Z" "lgtm shape";
+  ] in
+  let fs_edit = Warden.run (mk_ev [ mk_quest ~quest:"q-qa" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv1 ] ~red_ink_human_turns:edit_turns () ]) in
+  assert_bool "4 edit/approval turns with 0 ticks still trigger red_ink_tick_drift"
+    (has_rule "red_ink_tick_drift" fs_edit);
+  assert_equal Warden.Major (find_rule "red_ink_tick_drift" fs_edit).severity;
+  (* is_slash_quest_cmd recognizes /induct-human-in-loop and /induct-map while retaining historical cmds *)
+  List.iter (fun cmd ->
+      assert_bool ("expected slash quest cmd: " ^ cmd) (Warden.is_slash_quest_cmd cmd))
+    [ "/induct-human-in-loop"; "/induct-map"; "/induct-yolo"; "/induct-quest-yolo";
+      "/induct"; "/induct-quest"; "/red-ink"; "/warden" ];
+  List.iter (fun cmd ->
+      assert_bool ("expected NOT slash quest cmd: " ^ cmd) (not (Warden.is_slash_quest_cmd cmd)))
+    [ "/compact"; "/help"; "induct-human-in-loop" ];
+  assert_equal [ "2026-12-12-demo" ]
+    (Warden.extract_cmd_quest_targets ~include_slash:true "/induct-human-in-loop 2026-12-12-demo");
+  assert_equal [ "2026-12-12-demo" ]
+    (Warden.extract_cmd_quest_targets ~include_slash:true "/induct-map 2026-12-12-demo");
+  assert_equal [ "2026-12-12-demo" ]
+    (Warden.extract_cmd_quest_targets ~include_slash:true "/induct-yolo 2026-12-12-demo")
+
 let suite =
   "warden" >::: [
+    "case_ticket_59_qa_turns_and_slash_quest_cmds" >:: case_ticket_59_qa_turns_and_slash_quest_cmds;
     "case_ticket_53_cutover_grade_inversion_weight" >:: case_ticket_53_cutover_grade_inversion_weight;
     "case_ticket_49_human_log_secret_redaction" >:: case_ticket_49_human_log_secret_redaction;
     "case_ticket_51_exit_pass_back_downgrade_and_guards" >:: case_ticket_51_exit_pass_back_downgrade_and_guards;

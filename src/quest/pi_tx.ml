@@ -92,7 +92,10 @@ let parse text =
                       let txt = text_of (member "content" m) in
                       if !first_ts = "" then begin first_prompt := txt; first_ts := ts end;
                       (match Tx.seconds ts with
-                       | Some at when String.trim txt <> "" -> user_steps := (line_idx + 1, at) :: !user_steps
+                       | Some at
+                         when String.trim txt <> ""
+                              && not (Tx.is_ticket_ping_text txt) ->
+                           user_steps := (line_idx + 1, at) :: !user_steps
                        | _ -> ())
                   | "assistant" ->
                       incr turn_seq;

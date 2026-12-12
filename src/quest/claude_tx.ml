@@ -99,9 +99,11 @@ let parse ?until text =
             (match str "type" j with
              | "user" ->
                  let content = member "content" message in
-                 if !prompt = None then prompt := Some (prompt_text content);
+                 let txt = prompt_text content in
+                 if !prompt = None then prompt := Some txt;
                  (match seconds ts with
-                  | Some at when is_human_user content j -> user_steps := (line_idx + 1, at) :: !user_steps
+                  | Some at when is_human_user content j && not (Tx.is_ticket_ping_text txt) ->
+                      user_steps := (line_idx + 1, at) :: !user_steps
                   | _ -> ());
                  (match content, seconds ts with
                   | `List blocks, Some at ->
@@ -350,7 +352,9 @@ let parse_session text =
                    List.exists (fun b -> str "type" b = "tool_result") blocks in
                  if has_tool_result then bump_clock ts;
                  (match at with
-                  | Some a when is_human_user content j ->
+                  | Some a
+                    when is_human_user content j
+                         && not (Tx.is_ticket_ping_text (prompt_text content)) ->
                       let eff_at = Float.max a !max_clock in
                       user_steps := (line_idx + 1, eff_at) :: !user_steps
                   | _ -> ());
