@@ -312,6 +312,18 @@ if command -v zsh >/dev/null 2>&1; then
   has "$out" --to; has "$out" --keep; lacks "$out" --format
   out=$(zcand db config get "")
   for k in backup_dir backup_keep setup_slow_s depth_cap; do has "$out" "$k"; done
+  out=$(zcand "")
+  has "$out" tool
+  out=$(zcand init-repo "--")
+  has "$out" --domain
+  out=$(zcand init-repo --domain "")
+  has "$out" llm-tool
+  out=$(zcand tool "")
+  for v in list teach install check; do has "$out" "$v"; done
+  out=$(zcand tool teach mock-ok --format "")
+  has "$out" md; has "$out" json; lacks "$out" table
+  out=$(zcand tool check mock-ok --format "")
+  has "$out" json; has "$out" table; lacks "$out" md
 fi
 
 # --- silent failure: unbuilt binary / non-bp3 cwd says nothing ---

@@ -109,9 +109,12 @@ let run_probe_timeout ?timeout_s ?(max_bytes = max_probe_stdout_bytes) ~bin ~arg
             else
               match
                 try `Ready (Unix.select [ out_r ] [] [] rem)
-                with Unix.Unix_error (Unix.EINTR, _, _) -> `Retry
+                with
+                | Unix.Unix_error (Unix.EINTR, _, _) -> `Retry
+                | Unix.Unix_error (e, _, _) -> `Io_err (Unix.error_message e)
               with
               | `Retry -> drain ()
+              | `Io_err m -> `Io_err m
               | `Ready ([], _, _) -> `Timed_out
               | `Ready (_, _, _) ->
                   (match
@@ -317,6 +320,26 @@ let teach_one ~offline (lt : loaded_tool) : Tool.teach_result =
 let run_teach ~offline tools =
   List.map (teach_one ~offline) tools
 
+let probe_check_item ~name ~args ~validate (lt : loaded_tool) : Tool.check_item =
+  match lt.lt_bin_resolved with
+  | None ->
+      { Tool.ci_name = name; ci_ok = false; ci_status = None;
+        ci_detail = "skipped: binary not found" }
+  | Some bin ->
+      (match run_probe_timeout ~bin ~args () with
+       | Error msg ->
+           { Tool.ci_name = name; ci_ok = false; ci_status = None; ci_detail = msg }
+       | Ok (exit_code, stdout) ->
+           (match Tool.validate_probe_response ~exit_code ~stdout with
+            | Error (st, msg) ->
+                { Tool.ci_name = name; ci_ok = false; ci_status = st; ci_detail = msg }
+            | Ok (st, data) ->
+                (match validate data with
+                 | Ok detail ->
+                     { Tool.ci_name = name; ci_ok = true; ci_status = Some st; ci_detail = detail }
+                 | Error msg ->
+                     { Tool.ci_name = name; ci_ok = false; ci_status = Some st; ci_detail = msg })))
+
 let check_one (lt : loaded_tool) : Tool.check_report =
   let binary_item =
     match lt.lt_bin_resolved with
@@ -325,46 +348,17 @@ let check_one (lt : loaded_tool) : Tool.check_report =
         { Tool.ci_name = "binary"; ci_ok = false; ci_status = None;
           ci_detail = Printf.sprintf "binary %S not found in <repo>/bin or PATH" lt.lt_bin } in
   let health_item =
-    match lt.lt_bin_resolved with
-    | None ->
-        { Tool.ci_name = "health"; ci_ok = false; ci_status = None;
-          ci_detail = "skipped: binary not found" }
-    | Some bin ->
-        (match run_probe_timeout ~bin ~args:[ "health" ] () with
-         | Error msg ->
-             { Tool.ci_name = "health"; ci_ok = false; ci_status = None; ci_detail = msg }
-         | Ok (exit_code, stdout) ->
-             (match Tool.validate_probe_response ~exit_code ~stdout with
-              | Error (st, msg) ->
-                  { Tool.ci_name = "health"; ci_ok = false; ci_status = st; ci_detail = msg }
-              | Ok (st, data) ->
-                  (match Tool.validate_health_data data with
-                   | Ok detail ->
-                       { Tool.ci_name = "health"; ci_ok = true; ci_status = Some st; ci_detail = detail }
-                   | Error msg ->
-                       { Tool.ci_name = "health"; ci_ok = false; ci_status = Some st; ci_detail = msg }))) in
+    probe_check_item ~name:"health" ~args:[ "health" ]
+      ~validate:Tool.validate_health_data lt in
   let schema_item =
-    match lt.lt_bin_resolved with
-    | None ->
-        { Tool.ci_name = "schema"; ci_ok = false; ci_status = None;
-          ci_detail = "skipped: binary not found" }
-    | Some bin ->
-        (match run_probe_timeout ~bin ~args:[ "schema" ] () with
-         | Error msg ->
-             { Tool.ci_name = "schema"; ci_ok = false; ci_status = None; ci_detail = msg }
-         | Ok (exit_code, stdout) ->
-             (match Tool.validate_probe_response ~exit_code ~stdout with
-              | Error (st, msg) ->
-                  { Tool.ci_name = "schema"; ci_ok = false; ci_status = st; ci_detail = msg }
-              | Ok (st, data) ->
-                  (match Tool.parse_schema_doc data with
-                   | Ok sd ->
-                       let detail =
-                         Printf.sprintf "v%s (%d verbs, %d error_codes)"
-                           sd.sd_version (List.length sd.sd_verbs) (List.length sd.sd_error_codes) in
-                       { Tool.ci_name = "schema"; ci_ok = true; ci_status = Some st; ci_detail = detail }
-                   | Error msg ->
-                       { Tool.ci_name = "schema"; ci_ok = false; ci_status = Some st; ci_detail = msg }))) in
+    probe_check_item ~name:"schema" ~args:[ "schema" ]
+      ~validate:(fun data ->
+        Result.map
+          (fun (sd : Tool.schema_doc) ->
+            Printf.sprintf "v%s (%d verbs, %d error_codes)"
+              sd.sd_version (List.length sd.sd_verbs) (List.length sd.sd_error_codes))
+          (Tool.parse_schema_doc data))
+      lt in
   let context_item =
     match lt.lt_context with
     | Ok (Some doc) ->

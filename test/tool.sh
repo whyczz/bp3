@@ -184,10 +184,19 @@ rc=0; prot=$(cd "$work/nogit" && bp3 tool install mock-ok --harness agy 2>&1) ||
 echo "$prot" | jq -e '.ok == false and .error.code == "E_PROTECTED_FILE"' >/dev/null || fail "protected code: $prot"
 grep -qF "Hand-written user skill" "$agy_skill" || fail "unowned SKILL.md was clobbered"
 
-# 7. Strict CLI usage refusals (exit 2 E_USAGE)
+# 7. Strict CLI usage refusals (exit 2 E_USAGE) & --format=<val> parity
+eq_list=$(cd "$work/nogit" && bp3 tool list --format=json) || fail "list --format=json failed: $eq_list"
+echo "$eq_list" | jq -e '.ok == true' >/dev/null || fail "list --format=json verdict: $eq_list"
+eq_teach=$(cd "$work/nogit" && bp3 tool teach mock-ok --format=json) || fail "teach --format=json failed: $eq_teach"
+echo "$eq_teach" | jq -e '.ok == true and .tools[0].name == "mock-ok"' >/dev/null || fail "teach --format=json verdict: $eq_teach"
+eq_chk=$(cd "$work/nogit" && bp3 tool check mock-ok --format=table) || fail "check --format=table failed: $eq_chk"
+echo "$eq_chk" | grep -qF "PASS" || fail "check --format=table PASS: $eq_chk"
+
 for bad_args in \
   "list --format json --format table" \
+  "list --format=json --format table" \
   "teach mock-ok --format table" \
+  "teach mock-ok --format=table" \
   "teach mock-ok --offline --offline" \
   "install mock-ok --harness agy --harness pi" \
   "install mock-ok --harness=bogus" \
@@ -203,7 +212,7 @@ rc=0; no_arg=$(cd "$work/nogit" && bp3 tool teach 2>&1) || rc=$?
 [ "$rc" -eq 2 ] || fail "teach outside git with no args expected rc=2, got $rc: $no_arg"
 echo "$no_arg" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "teach no args json: $no_arg"
 
-# 8. Completions smoke check for bp3 tool and init-repo --domain (bash + zsh)
+# 8. Completions smoke check for bp3 tool and init-repo --domain (bash; zsh covered in test/completion.sh)
 # shellcheck source=/dev/null
 source "$root/completions/bp3.bash"
 cands=$(BP3_COMPLETION_BP3="$bp3_bin" _bp3_candidates "")

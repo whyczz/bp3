@@ -27,32 +27,51 @@ let is_help = function "-h" | "--help" -> true | _ -> false
 
 let is_flag s = String.length s > 0 && s.[0] = '-'
 
+let accept_format ~allowed ~seen v =
+  if seen then cli_usage "duplicate flag --format"
+  else if List.mem v allowed then Ok v
+  else cli_usage ("--format must be " ^ String.concat " or " allowed)
+
+let split_format_arg = function
+  | "--format" :: v :: rest -> Some (Ok (v, rest))
+  | [ "--format" ] -> Some (Error "missing")
+  | a :: rest when String.starts_with ~prefix:"--format=" a ->
+      let v = String.sub a 9 (String.length a - 9) in
+      Some (Ok (v, rest))
+  | _ -> None
+
 let parse_list_args args : (string, cli_err) result =
-  let rec go fmt seen = function
-    | [] -> Ok fmt
-    | "--format" :: v :: rest ->
-        if seen then cli_usage "duplicate flag --format"
-        else if v <> "json" && v <> "table" then cli_usage "--format must be json or table"
-        else go v true rest
-    | [ "--format" ] -> cli_usage "--format requires json or table"
-    | a :: _ -> cli_usage ("unknown argument for tool list: " ^ a) in
+  let allowed = [ "json"; "table" ] in
+  let rec go fmt seen args =
+    match split_format_arg args with
+    | Some (Error _) -> cli_usage "--format requires json or table"
+    | Some (Ok (v, rest)) ->
+        let* fmt' = accept_format ~allowed ~seen v in
+        go fmt' true rest
+    | None ->
+        (match args with
+         | [] -> Ok fmt
+         | a :: _ -> cli_usage ("unknown argument for tool list: " ^ a)) in
   go "json" false args
 
 let parse_teach_args args : (string list * string * bool, cli_err) result =
-  let rec go names fmt fmt_set offline = function
-    | [] -> Ok (List.rev names, fmt, offline)
-    | "--format" :: v :: rest ->
-        if fmt_set then cli_usage "duplicate flag --format"
-        else if v <> "md" && v <> "json" then cli_usage "--format must be md or json"
-        else go names v true offline rest
-    | [ "--format" ] -> cli_usage "--format requires md or json"
-    | "--offline" :: rest ->
-        if offline then cli_usage "duplicate flag --offline"
-        else go names fmt fmt_set true rest
-    | f :: _ when is_flag f -> cli_usage ("unknown flag for tool teach: " ^ f)
-    | pos :: rest ->
-        if not (Store.valid_slug pos) then cli_usage ("invalid tool name: " ^ pos)
-        else go (pos :: names) fmt fmt_set offline rest in
+  let allowed = [ "md"; "json" ] in
+  let rec go names fmt fmt_set offline args =
+    match split_format_arg args with
+    | Some (Error _) -> cli_usage "--format requires md or json"
+    | Some (Ok (v, rest)) ->
+        let* fmt' = accept_format ~allowed ~seen:fmt_set v in
+        go names fmt' true offline rest
+    | None ->
+        (match args with
+         | [] -> Ok (List.rev names, fmt, offline)
+         | "--offline" :: rest ->
+             if offline then cli_usage "duplicate flag --offline"
+             else go names fmt fmt_set true rest
+         | f :: _ when is_flag f -> cli_usage ("unknown flag for tool teach: " ^ f)
+         | pos :: rest ->
+             if not (Store.valid_slug pos) then cli_usage ("invalid tool name: " ^ pos)
+             else go (pos :: names) fmt fmt_set offline rest) in
   go [] "md" false false args
 
 let resolve_harnesses h_opt =
@@ -87,17 +106,20 @@ let parse_install_args args : (string list * string list, cli_err) result =
   go [] None args
 
 let parse_check_args args : (string list * string, cli_err) result =
-  let rec go names fmt fmt_set = function
-    | [] -> Ok (List.rev names, fmt)
-    | "--format" :: v :: rest ->
-        if fmt_set then cli_usage "duplicate flag --format"
-        else if v <> "json" && v <> "table" then cli_usage "--format must be json or table"
-        else go names v true rest
-    | [ "--format" ] -> cli_usage "--format requires json or table"
-    | f :: _ when is_flag f -> cli_usage ("unknown flag for tool check: " ^ f)
-    | pos :: rest ->
-        if not (Store.valid_slug pos) then cli_usage ("invalid tool name: " ^ pos)
-        else go (pos :: names) fmt fmt_set rest in
+  let allowed = [ "json"; "table" ] in
+  let rec go names fmt fmt_set args =
+    match split_format_arg args with
+    | Some (Error _) -> cli_usage "--format requires json or table"
+    | Some (Ok (v, rest)) ->
+        let* fmt' = accept_format ~allowed ~seen:fmt_set v in
+        go names fmt' true rest
+    | None ->
+        (match args with
+         | [] -> Ok (List.rev names, fmt)
+         | f :: _ when is_flag f -> cli_usage ("unknown flag for tool check: " ^ f)
+         | pos :: rest ->
+             if not (Store.valid_slug pos) then cli_usage ("invalid tool name: " ^ pos)
+             else go (pos :: names) fmt fmt_set rest) in
   go [] "json" false args
 
 let do_list args : (int, cli_err) result =
