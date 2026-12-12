@@ -1,0 +1,299 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-rich-web-ui-domain",
+  "status": "proposed",
+  "date": "2026-12-12",
+  "title": "Add Composable rich-web-ui Domain & Tech-Stack Profile",
+  "tldr": "Add rich-web-ui as a composable bp3 domain (Svelte 5 + TS offline Vite build -> embedded OCaml static assets, dockview-core + lightweight-charts, CSRF/CSP/server-authoritative craft rails) across Backpack, Context_spec, Chapter, Pass, completions, and skills (closes #77).",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [77],
+  "chapters": {
+    "shape": {
+      "problem": "OCaml-backend repos building rich interactive browser workbenches (terminals, multi-pane dashboards like predictor) currently lack a blessed bp3 domain/stack profile, forcing teams either to hand-roll fragile vanilla DOM glue or pull in heavyweight React/Node runtime stacks without standardized offline-build, CSRF/CSP, or server-authoritative state rails (Ticket #77).",
+      "goal": "Encode rich-web-ui as a first-class composable Backpack.domain (`bp3 init-repo --domain rich-web-ui`, composable alongside `llm-tool` and `web-automation`) with a pure Context_spec fragment (languages: ocaml + node [Svelte 5/TS/Vite], data ext .css/.html, terms, invariants, grading & craft rules), linear `bp3 pass render` posture, structural `bp3 q check` contract/error_codes/failure_modes gating, shell completions, and skill docs.",
+      "demo": [
+        "$ bp3 init-repo --lifecycle alpha --domain rich-web-ui -> writes backpack.json with domain: \"rich-web-ui\" and seeds context.json with ocaml+node (Svelte 5/TS/Vite) stack, .css/.html data extensions, CSRF/CSP/offline-Vite invariants, and craft rules passing scripts/check-constraints",
+        "$ bp3 pass render quest --stage entry --intent \"...\" -> includes Domain: rich-web-ui posture line (and composes linearly in canonical order llm-tool -> web-automation -> rich-web-ui)",
+        "$ bp3 q check <rich-web-ui-quest> -> flags chapter.missing_contract, domain.missing_error_codes, and chapter.missing_failure_modes on forward-only non-micro quests even in alpha"
+      ],
+      "success_picture": [
+        "bp3 init-repo --lifecycle alpha --domain rich-web-ui (and multi-domain combos with llm-tool/web-automation) produces valid backpack.json and context.json that round-trips Context_spec.parse_string across all 7 non-empty subsets with zero ID collisions and passes scripts/check-constraints on a fixture containing .ml, .ts, .svelte, .css, and package.json.",
+        "bp3 pass render emits the rich-web-ui domain posture line in canonical order, and bp3 q check enforces contract inputs/outputs, domain.missing_error_codes, and chapter.missing_failure_modes on non-micro forward-only rich-web-ui quests.",
+        "bp3 tool list ignores standalone rich-web-ui repos while discovering multi-domain [\"llm-tool\", \"rich-web-ui\"] repos.",
+        "Bash/zsh completions, context.json#chapters.terms, skills, AGENTS.md/CLAUDE.md, and make check-full all pass cleanly."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited Backpack.domain, Context_spec.domain_fragment/default_for_domains, Chapter domain gates, Pass linear posture rendering, Main init-repo help/flags, scripts/check-constraints node/package.json checks, completions, context.json terms, and Ticket #77 owner spec from predictor Predictor Terminal design.",
+        "files_read": [
+          "src/quest/backpack.ml",
+          "src/quest/context_spec.ml",
+          "src/quest/chapter.ml",
+          "src/quest/pass.ml",
+          "src/quest/main.ml",
+          "scripts/check-constraints",
+          "completions/bp3.bash",
+          "completions/_bp3",
+          "context.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://svelte.dev/docs/svelte/what-are-runes",
+            "takeaway": "Svelte 5 Runes ($state/$derived/$effect) compile fine-grained reactive signals with zero Virtual DOM overhead and first-class TypeScript/svelte-check verification."
+          },
+          {
+            "source": "https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html",
+            "takeaway": "Enforcing Origin / Sec-Fetch-Site validation plus application/json content-type checks on all mutating routes prevents browser CSRF without fragile token sync."
+          },
+          {
+            "source": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP",
+            "takeaway": "Strict Content-Security-Policy (script-src 'self') combined with zero innerHTML/eval eliminates inline XSS and external CDN supply-chain phone-home."
+          },
+          {
+            "source": "https://dockview.dev/docs/core/overview/introduction",
+            "takeaway": "dockview-core (v8.11+) has zero runtime dependencies and clean imperative mount()/unmount() + toJSON()/fromJSON() layout persistence."
+          },
+          {
+            "source": "https://tradingview.github.io/lightweight-charts/docs",
+            "takeaway": "lightweight-charts (v5.4+) provides native multi-pane canvas rendering and ISeriesPrimitive drawings with explicit remove() teardown."
+          }
+        ],
+        "constraints_challenged": [
+          "Adding a separate --stack CLI flag alongside --domain -> rejected; composable Backpack.domain (`--domain rich-web-ui`) already supports multi-archetype composition, fragment-merged context.json, pass postures, and chapter gates with zero new CLI flags.",
+          "Using a separate \"typescript\" language name in context.json -> collapsed into existing \"node\" lang_spec (`ls_ext = [\".ts\"; \".svelte\"; \".mjs\"; \".js\"]`) + `df_data_ext = [\".css\"; \".html\"]` so scripts/check-constraints validates package.json deps and TS imports without CSS @import misparsing.",
+          "Silent dedup_langs helper -> cut; concatenate fragment languages directly so Context_spec.decode_rules_chapter check_unique fails loudly if two domains ever collide."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Add Rich_web_ui variant (`\"rich-web-ui\"`, order 2) to Backpack.domain, valid_domains, domain_of_string, domain_to_string, domain_order, and domain_posture in src/quest/backpack.ml.",
+        "Extend Context_spec.domain_fragment with df_languages : lang_spec list and df_data_ext : string list (empty for Llm_tool/Web_automation; ocaml + node [.ts/.svelte/.mjs/.js] and .css/.html for Rich_web_ui, concatenated directly without silent dedup) and add fragment_for_domain Rich_web_ui (5 terms, 5 invariants, forbidden surfaces, 2 grading rules, 3 craft rules including narrowed craft.svelte5-runes) in src/quest/context_spec.ml.",
+        "Generalize Chapter.is_web_automation_gated -> is_failure_modes_gated in src/quest/chapter.ml so forward-only non-micro rich-web-ui quests also require chapters.design.failure_modes alongside contract + domain.missing_error_codes (updating the chapter.missing_failure_modes message to name rich-web-ui).",
+        "Update init-repo usage/help in src/quest/main.ml, _bp3_domain_values in completions/{bp3.bash,_bp3}, and chapters.terms in context.json.",
+        "Cover with unit and shell E2E tests (test_backpack, test_context_spec across all 7 domain subsets, test_chapter, test_pass, test/install.sh including a scripts/check-constraints fixture, test/pass.sh, test/completion.sh, test/config.sh, test/tool.sh).",
+        "Document rich-web-ui in skills/{quest,red-ink,using-bp3}/SKILL.md (+ local renders), AGENTS.md/CLAUDE.md (preserving literal repeatable --domain flags), and test/skills.sh in dedicated skills.1 node."
+      ],
+      "out": [
+        "No new --stack CLI flag or top-level CLI door (reuse composable --domain).",
+        "No Node/npm/Vite runtime dependency added to bp3 itself (bp3 remains 100% OCaml + Bash).",
+        "No silent dedup_langs helper and no prose-substring heuristics in chapter.ml."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "backpack.json with \"domain\": \"rich-web-ui\" or \"domains\": [..., \"rich-web-ui\"]",
+        "bp3 init-repo --lifecycle alpha|beta|prod [--domain llm-tool|web-automation|rich-web-ui]..."
+      ],
+      "outputs": [
+        "backpack.json with canonical domain/domains ordering [llm-tool, web-automation, rich-web-ui]",
+        "context.json seeded by Context_spec.default_for_domains containing rich-web-ui languages (bash, ocaml, node [.ts/.svelte/.mjs/.js]), data_ext (.css/.html), 5 terms, 5 invariants, 2 grading rules, and 3 craft rules",
+        "bp3 pass render briefs with Domain: rich-web-ui posture line",
+        "bp3 q check enforcing chapter.missing_contract, domain.missing_error_codes, and chapter.missing_failure_modes on forward-only non-micro rich-web-ui quests"
+      ],
+      "error_codes": [
+        "E_USAGE (exit 2): invalid --domain value or duplicate identical --domain flag on bp3 init-repo",
+        "E_INVALID_CONFIG (exit 1): malformed domain/domains in backpack.json or tool block without llm-tool",
+        "E_EXISTS (exit 1): existing backpack.json domains disagree with requested --domain flags"
+      ]
+    },
+    "design": {
+      "summary": "Extend the composable domain ADT (`Backpack.domain`) with `Rich_web_ui` (`\"rich-web-ui\"`, canonical order 2). Add `df_languages` and `df_data_ext` to `Context_spec.domain_fragment` so existing `Llm_tool` and `Web_automation` scaffolds remain byte-identical while `Rich_web_ui` contributes `ocaml` + `node` (`.ts`/`.svelte`/`.mjs`/`.js` with pinned offline Svelte 5/Vite/dockview-core/lightweight-charts libs matching `scripts/check-constraints`), `.css`/`.html` data extensions, 5 disjoint terms/invariants, CSRF/CSP + offline-build grading rules, and server-authoritative/teardown/Svelte-5-Runes craft rules. Reuse `Chapter`'s structural failure-modes gate (`is_failure_modes_gated`) and `Pass`'s linear domain posture loop.",
+      "data_models": [
+        "type Backpack.domain = Llm_tool | Web_automation | Rich_web_ui",
+        "Context_spec.domain_fragment += df_languages : lang_spec list; df_data_ext : string list"
+      ],
+      "state_machine": [
+        "domain_order: Llm_tool (0) < Web_automation (1) < Rich_web_ui (2); canonicalize_domains sorts and deduplicates"
+      ],
+      "functions": [
+        "Backpack.domain_of_string / domain_to_string / domain_order / domain_posture",
+        "Context_spec.fragment_for_domain ~repo Backpack.Rich_web_ui",
+        "Chapter.is_failure_modes_gated : repo_ctx -> bool"
+      ],
+      "layout": [
+        "src/quest/backpack.ml — Rich_web_ui variant, valid_domains, order, posture",
+        "src/quest/context_spec.ml — df_languages + df_data_ext + Rich_web_ui fragment",
+        "src/quest/chapter.ml — generalize is_web_automation_gated -> is_failure_modes_gated and update message",
+        "src/quest/main.ml — update init-repo usage/help strings",
+        "completions/{bp3.bash,_bp3} — add rich-web-ui to _bp3_domain_values",
+        "context.json — add rich-web-ui term and update domain term in chapters.terms",
+        "skills/{quest,red-ink,using-bp3}/SKILL.md + local renders + AGENTS.md + CLAUDE.md + test/skills.sh — dedicated skills.1 node"
+      ],
+      "names": [
+        "domain slug: rich-web-ui (OCaml variant Rich_web_ui)",
+        "languages: bash + ocaml + node (matching scripts/check-constraints)",
+        "terms: embedded-assets, offline-vite-boundary, svelte-runes, authoritative-rev, csp-csrf-fence",
+        "grading rules: csrf-csp-unsafe-dom, offline-asset-boundary",
+        "craft rules: craft.server-authoritative-rev, craft.explicit-pane-teardown, craft.svelte5-runes"
+      ],
+      "concepts": [
+        "rich-web-ui — composable bp3 domain for pure-OCaml HTTP/JSON (+ SSE/polling) backends serving embedded static assets compiled offline by Svelte 5 + TypeScript + Vite (isolated outside libs/ with zero dune file), using zero-dep terminal primitives (dockview-core, lightweight-charts), server-authoritative monotonic rev, CSRF/CSP/no-innerHTML fences, and explicit unmount teardown"
+      ],
+      "pseudocode": [
+        "def default_for_domains(repo, today, domains) -> ContextDoc | None:",
+        "    ds = canonicalize_domains(domains)  # [Llm_tool, Web_automation, Rich_web_ui]",
+        "    frags = [fragment_for_domain(repo, d) for d in ds]",
+        "    langs = [BASH_SPEC] + concat(f.df_languages for f in frags)  # check_unique fails loudly on collision",
+        "    data_ext = BASE_DATA_EXT + concat(f.df_data_ext for f in frags)",
+        "    return ContextDoc(terms=concat(f.df_terms), invariants=concat(f.df_invariants), langs=langs, data_ext=data_ext, ...)"
+      ],
+      "diagrams": [
+        {
+          "title": "Composable rich-web-ui Domain Flow",
+          "format": "ascii",
+          "lines": [
+            "bp3 init-repo --lifecycle alpha --domain rich-web-ui",
+            "   |-> backpack.json (domain: \"rich-web-ui\" | domains: [...])",
+            "   +-> context.json (bash + ocaml + node [.ts/.svelte/.mjs/.js] + .css/.html, CSRF/CSP/offline-Vite grading & craft)",
+            "bp3 pass render -> Domain: rich-web-ui posture line",
+            "bp3 q check     -> chapter.missing_contract + domain.missing_error_codes + chapter.missing_failure_modes"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Introduce a separate --stack CLI flag and backpack.json#stack field",
+          "why_rejected": "Duplicates the composable domains[] machinery already shipped in v0.40.0; one --domain mechanism keeps backpack.json, completions, pass postures, and chapter gates uniform."
+        },
+        {
+          "option": "Model Svelte/TypeScript under a new \"typescript\" language name in context.json",
+          "why_rejected": "scripts/check-constraints checks package.json deps and TS imports strictly under language name \"node\"; reusing \"node\" + df_data_ext=[\".css\"; \".html\"] works out of the box with zero script changes."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Multi-domain combination [llm-tool, web-automation, rich-web-ui] causes duplicate term, invariant, rule, or language IDs in context.json",
+          "mitigation": "Keep all fragment IDs strictly disjoint, avoid silent dedup_langs so check_unique fails loudly, and test all 7 non-empty domain subsets through Context_spec.parse_string in test_context_spec.ml."
+        },
+        {
+          "scenario": "Standalone rich-web-ui repo accidentally appears in bp3 tool list",
+          "mitigation": "Tool_io filters strictly on Backpack.has_domain Backpack.Llm_tool; pin in test/tool.sh that standalone rich-web-ui is excluded while [llm-tool, rich-web-ui] is included."
+        },
+        {
+          "scenario": "Scaffolded rich-web-ui context.json fails scripts/check-constraints on real .ml/.ts/.svelte/.css/package.json files",
+          "mitigation": "Use ls_name=\"node\" matching scripts/check-constraints, place .css/.html in df_data_ext, and pin a real scripts/check-constraints fixture in test/install.sh."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Model rich-web-ui as composable Backpack.domain",
+        "before": "Only llm-tool and web-automation domains existed; no blessed rich interactive web UI stack preset",
+        "after": "Rich_web_ui (`rich-web-ui`) added to composable Backpack.domain with pure Context_spec fragment (ocaml + node languages, .css/.html data_ext, terms, invariants, grading, craft), linear pass posture, and structural chapter gates",
+        "owner_words": "Owner decision from predictor Predictor Terminal design (2026-12-12) in Ticket #77 / lets resolve 77 now",
+        "date": "2026-12-12"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "layer": "llm",
+          "rule_id": "simplifier.collapse",
+          "severity": "major",
+          "claim": "Collapse proposed \"typescript\" language into existing \"node\" lang_spec (`ls_ext = [\".ts\"; \".svelte\"; \".mjs\"; \".js\"]`) and add `df_data_ext = [\".css\"; \".html\"]` so scripts/check-constraints validates package.json deps and TS imports cleanly without CSS @import misparsing.",
+          "evidence": "scripts/check-constraints:160-163,213,259-270; context.json:266-283",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-2",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "claim": "Cut dead Context_spec.dedup_langs helper; concatenate [BASH_SPEC] @ List.concat_map df_languages so Context_spec.decode_rules_chapter check_unique fails loudly if two domains ever collide.",
+          "evidence": "src/quest/context_spec.ml:241,838-845",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-3",
+          "layer": "llm",
+          "rule_id": "simplifier.simplify",
+          "severity": "minor",
+          "claim": "Narrow craft.svelte5-runes-offline-boundary to craft.svelte5-runes so component reactivity stays un-complected from offline-asset-boundary.",
+          "evidence": "quest.json#chapters.design.names",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-4",
+          "layer": "llm",
+          "rule_id": "red-chair.failure-modes-error-message",
+          "severity": "minor",
+          "claim": "Update src/quest/chapter.ml:514 message to mention rich-web-ui alongside web-automation.",
+          "evidence": "src/quest/chapter.ml:514",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-5",
+          "layer": "llm",
+          "rule_id": "red-chair.skills-literal-flag-regression",
+          "severity": "minor",
+          "claim": "Keep literal repeatable [--domain llm-tool] [--domain web-automation] [--domain rich-web-ui] and domain=\"llm-tool\" intact in skills.1, and include make check-full in skills.1 prove_by.",
+          "evidence": "test/skills.sh:1049-1076; AGENTS.md:68",
+          "disposition": "settled"
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (signed ocaml/bash stack; zero new dependencies or CLI doors)",
+        "context.json#chapters.craft (craft.simple-made-easy-density, craft.applicative-json-decode)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-domain-1-rich-web-ui-preset",
+        "node": "domain.1",
+        "title": "rich-web-ui-preset",
+        "tldr": "Add Rich_web_ui domain, Context_spec stack/craft/grading fragment, Chapter failure-modes gate, completions, and tests",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add Rich_web_ui (\"rich-web-ui\", order 2) to Backpack.domain, valid_domains, domain_of_string, domain_to_string, domain_order, and domain_posture in src/quest/backpack.ml. Extend Context_spec.domain_fragment with df_languages : lang_spec list and df_data_ext : string list ([] for Llm_tool/Web_automation; ocaml + node [.ts/.svelte/.mjs/.js, libs: svelte, @sveltejs/*, typescript, svelte-check, vite, dockview-core, lightweight-charts] and .css/.html for Rich_web_ui, concatenated directly without silent dedup) and add fragment_for_domain ~repo Backpack.Rich_web_ui (5 terms, 5 invariants, forbidden surfaces, csrf-csp-unsafe-dom + offline-asset-boundary grading rules, and craft.server-authoritative-rev + craft.explicit-pane-teardown + craft.svelte5-runes craft rules) in src/quest/context_spec.ml. Generalize is_web_automation_gated -> is_failure_modes_gated in src/quest/chapter.ml to gate both Web_automation and Rich_web_ui (emitting chapter.missing_failure_modes at most once and naming rich-web-ui in the message). Update init-repo usage/help in src/quest/main.ml, _bp3_domain_values in completions/bp3.bash and completions/_bp3, and chapters.terms in context.json. Add unit and shell tests in test/unit/{test_backpack,test_context_spec,test_chapter,test_pass}.ml and test/{install,pass,completion,config,tool}.sh (including a scripts/check-constraints fixture in test/install.sh).",
+        "output": "Updated src/quest/{backpack,context_spec,chapter,main}.ml, completions/{bp3.bash,_bp3}, context.json, test/unit/{test_backpack,test_context_spec,test_chapter,test_pass}.ml, test/{install,pass,completion,config,tool}.sh.",
+        "acceptance": {
+          "objective": "rich-web-ui composes cleanly across Backpack, Context_spec, Chapter, Pass, Tool catalog exclusion/inclusion, scripts/check-constraints, and shell completions with zero ID collisions.",
+          "prove_by": [
+            "dune test",
+            "make check",
+            "bash test/install.sh",
+            "bash test/pass.sh",
+            "bash test/completion.sh",
+            "bash test/config.sh",
+            "bash test/tool.sh"
+          ],
+          "done_when": "All 7 non-empty domain subsets round-trip Context_spec.parse_string cleanly, bp3 init-repo --domain rich-web-ui creates valid backpack.json + context.json passing scripts/check-constraints on .ml/.ts/.svelte/.css/package.json, bp3 pass render includes rich-web-ui posture in canonical order, bp3 q check flags missing contract/error_codes/failure_modes on non-micro rich-web-ui quests, standalone rich-web-ui is omitted from bp3 tool list, and bash/zsh completions include rich-web-ui.",
+          "trace": [
+            "bp3 init-repo --lifecycle alpha --domain rich-web-ui emits domains:[\"rich-web-ui\"] and valid context.json passing scripts/check-constraints",
+            "bp3 q check on non-micro rich-web-ui quest without failure_modes flags chapter.missing_failure_modes"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-document-rich-web-ui-domain",
+        "node": "skills.1",
+        "title": "document-rich-web-ui-domain",
+        "tldr": "Document rich-web-ui domain in quest, red-ink, using-bp3 skills (+ local renders), AGENTS.md/CLAUDE.md, and test/skills.sh",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-domain-1-rich-web-ui-preset"
+        ],
+        "intent": "Document rich-web-ui cleanly alongside llm-tool and web-automation (keeping literal repeatable `[--domain llm-tool] [--domain web-automation] [--domain rich-web-ui]` and `domain=\"llm-tool\"` intact) in skills/quest/SKILL.md (staying <= 180 lines), skills/red-ink/SKILL.md (staying <= 200 lines), skills/using-bp3/SKILL.md, AGENTS.md, and CLAUDE.md (byte-identical). Re-render local .{agents,claude,pi}/skills/using-bp3/SKILL.md copies inside the quest desk using scratch BP3_GLOBAL_HOME, BP3_COMPLETIONS_DIR, and BP3_DB, and add assertions in test/skills.sh.",
+        "output": "Updated skills/{quest,red-ink,using-bp3}/SKILL.md, .{agents,claude,pi}/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh.",
+        "acceptance": {
+          "objective": "bp3 skills, rendered copies, and AGENTS.md/CLAUDE.md stay fresh, within line caps, and document rich-web-ui.",
+          "prove_by": [
+            "bash test/skills.sh",
+            "make lint",
+            "make check-full"
+          ],
+          "done_when": "skills/quest/SKILL.md (<=180 lines), skills/red-ink/SKILL.md (<=200 lines), skills/using-bp3/SKILL.md (+ local renders), and byte-identical AGENTS.md/CLAUDE.md document rich-web-ui, ./scripts/check-skills passes, and test/skills.sh passes.",
+          "trace": [
+            "bash test/skills.sh passes with assertions covering rich-web-ui across quest, red-ink, using-bp3, and AGENTS.md"
+          ]
+        }
+      }
+    ]
+  }
+}
