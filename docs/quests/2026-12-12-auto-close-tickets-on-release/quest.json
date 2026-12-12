@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-12-auto-close-tickets-on-release",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-12",
   "title": "Auto-Close Declared Tickets on bp3 release",
   "tldr": "Add optional closes_tickets (positive unique int[]) to quest.json, add atomic non-fatal Ticket_store.auto_close_many with read-only dry-run preview, and auto-close declared tickets post-CAS on bp3 release (<quest> and --map <slug>).",
@@ -26,16 +26,11 @@
         "mode": "full",
         "summary": "Audited Quest_spec, Json_decode, Release, Release_io, Map_release_io, Ticket_store, Names, dune dependency DAG, and SOTA issue-closing semantics (GitHub, GitLab, Linear, SQLite BEGIN IMMEDIATE, Saga post-CAS patterns).",
         "files_read": [
-          "src/quest/quest_spec.ml",
-          "src/quest/json_decode.ml",
-          "src/quest/release.ml",
-          "src/quest/release_io.ml",
-          "src/quest/names.ml",
-          "src/quest/dune",
-          "src/map/map_release_io.ml",
-          "src/map/dune",
-          "src/ticket/ticket_store.ml",
-          "src/ticket/dune"
+          "src/quest/quest_spec.ml", "src/quest/json_decode.ml",
+          "src/quest/release.ml", "src/quest/release_io.ml",
+          "src/quest/names.ml", "src/quest/dune",
+          "src/map/map_release_io.ml", "src/map/dune",
+          "src/ticket/ticket_store.ml", "src/ticket/dune"
         ],
         "sota_refs": [
           {
@@ -140,8 +135,7 @@
       "pseudocode": [
         "def auto_close_many(ids, reason, dry_run) -> AutoCloseResult:",
         "    uniq = dedup_preserve_order(ids)",
-        "    if not uniq: return AutoCloseResult([], [])",
-        "    if dry_run:",
+        "    if not uniq: return AutoCloseResult([], [])", "    if dry_run:",
         "        if db_path != ':memory:' and not exists(db_path):",
         "            return AutoCloseResult([], [(i, 'not_found') for i in uniq])",
         "        return classify_readonly(uniq)",
@@ -277,10 +271,7 @@
         "output": "Updated src/quest/json_decode.ml, src/quest/quest_spec.ml, src/quest/release.ml, src/ticket/ticket_store.ml, test/unit/test_quest_spec.ml, test/unit/test_chapter.ml, test/unit/test_release.ml, test/unit/test_ticket.ml.",
         "acceptance": {
           "objective": "quest.json closes_tickets validates cleanly, survives status rewriting and diff guard, exposes Result errors on Release.quest_meta, and Ticket_store.auto_close_many atomically closes open/claimed tickets while remaining read-only on dry-run and non-fatal on terminal/missing IDs.",
-          "prove_by": [
-            "dune test",
-            "make check"
-          ],
+          "prove_by": [ "dune test", "make check" ],
           "done_when": "Quest_spec accepts valid positive unique closes_tickets (and rejects <=0, duplicates, non-ints), json_diff_violations rejects research/explore edits to closes_tickets, Release.parse_quest_json returns Ok [...] or Error [...] on closes_tickets, and Ticket_store.auto_close_many deduplicates ids, closes open+claimed tickets atomically, classifies already_done/already_dismissed/not_found cleanly, short-circuits [], and never creates bp3.sqlite on dry_run=true.",
           "trace": [
             "Ticket_store.auto_close_many ~dry_run:true on nonexistent db_path returns ac_skipped=[id,not_found] and leaves file nonexistent",
@@ -295,17 +286,13 @@
         "tldr": "Wire post-CAS auto_close_many into bp3 release (<quest> and --map) with closed_tickets/skipped_tickets JSON and E2E tests",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-tickets-1-spec-and-store-auto-close"
-        ],
+        "depends_on": [ "node-tickets-1-spec-and-store-auto-close" ],
         "intent": "Define Names.w_ticket_close_failed = \"W_TICKET_CLOSE_FAILED\" in src/quest/names.ml and add bp3_ticket to src/quest/dune (acyclic). Implement shared Release_io.close_tickets_fields ~dry_run ~reason ~ids in src/quest/release_io.ml (catching Db.Error explicitly into one W_TICKET_CLOSE_FAILED warning with closed_tickets: [] and skipped_tickets: []) and wire pre-CAS closes_tickets validation (E_INVALID_SPEC) plus dry-run preview & post-CAS closure (right after append_quest_promote_line, before push_and_create_gh_release) in quest mode only (not --commit), using reason \"Landed <quest> (<tag|short-sha>)\". In src/map/map_release_io.ml, read each promoted quest's quest.json at base_tree once per try_release pass for both pre-CAS closes_tickets validation/rollup and status rewrite, and wire Release_io.close_tickets_fields on dry-run & post-CAS right after Map_store.promote_map (before push_and_create_gh_release) using reason \"Landed map <slug> (<tag|short-sha>)\". Render closed_tickets/skipped_tickets in format_table_verdict only when non-empty. Add E2E tests in test/release-door.sh and test/map.sh.",
         "output": "Updated src/quest/names.ml, src/quest/dune, src/quest/release_io.ml, src/map/map_release_io.ml, test/release-door.sh, test/map.sh.",
         "acceptance": {
           "objective": "bp3 release (<quest> and --map <slug>) validates closes_tickets pre-CAS, previews ticket closures on --dry-run, and atomically closes open/claimed declared tickets post-CAS before remote push without ever failing a release on terminal/missing IDs.",
           "prove_by": [
-            "dune test",
-            "bash test/release-door.sh",
-            "bash test/map.sh",
+            "dune test", "bash test/release-door.sh", "bash test/map.sh",
             "make check"
           ],
           "done_when": "bp3 release <quest> --dry-run previews closed_tickets/skipped_tickets without mutating tickets, real bp3 release <quest> marks open+claimed declared tickets done and skips already_done/already_dismissed/not_found non-fatally, bp3 release --map <slug> rolls up and closes tickets from promoted quests, and malformed closes_tickets fails E_INVALID_SPEC pre-CAS.",
@@ -322,17 +309,12 @@
         "tldr": "Document closes_tickets in quest/using-bp3 skills, local renders, and test/skills.sh",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-tickets-2-release-and-map-wiring"
-        ],
+        "depends_on": [ "node-tickets-2-release-and-map-wiring" ],
         "intent": "Document optional quest.json#closes_tickets (and automatic closure on bp3 release <quest> and --map) concisely in skills/quest/SKILL.md (staying <= 180 lines) and skills/using-bp3/SKILL.md, re-render local .agents/.claude/.pi/skills/using-bp3/SKILL.md copies using BP3_SELF_ROOT=\"$PWD\" BP3_GLOBAL_HOME=\"$tmp\" BP3_COMPLETIONS_DIR=\"$tmp\" ./bin/bp3 skills install, and add assertions in test/skills.sh.",
         "output": "Updated skills/quest/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, test/skills.sh.",
         "acceptance": {
           "objective": "bp3 skills and rendered local harness copies stay fresh, within line caps, and document closes_tickets.",
-          "prove_by": [
-            "bash test/skills.sh",
-            "make lint"
-          ],
+          "prove_by": [ "bash test/skills.sh", "make lint" ],
           "done_when": "skills/quest/SKILL.md (<=180 lines) and skills/using-bp3/SKILL.md (+ local renders) document closes_tickets, ./scripts/check-skills passes, and test/skills.sh passes.",
           "trace": [
             "bash test/skills.sh passes with assertions covering closes_tickets in quest and using-bp3 skills"
