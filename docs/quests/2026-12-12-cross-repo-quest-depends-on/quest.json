@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-cross-repo-quest-depends-on",
+  "status": "proposed",
+  "date": "2026-12-12",
+  "title": "Accept and Resolve Cross-Repo depends_on in bp3 q c and Handoff/Approve",
+  "tldr": "Validate quest depends_on via Dep_ref.parse in bp3 q c (--file and --depends-on), preserve cross-repo refs in Store.canon_node_id, and resolve cross-repo deps via Quest_map_io.resolve_dep_for_chapter on handoff and approve (closes #81, #82).",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "closes_tickets": [81, 82],
+  "chapters": {
+    "shape": {
+      "problem": "Quest_spec and bp3 q check already accept cross-repo depends_on (<repo>:<quest>), but bp3 q c (--file and --depends-on) still validates quest depends_on with check_slug and rejects colons with E_USAGE: invalid slug, blocking margin and book-eater from inducting 2026-12-12-registry-adopt (Tickets #81, #82). Additionally, Store.dep_satisfied only checks local quests and Store.canon_node_id would mangle an exp-prefixed repo name.",
+      "goal": "Align bp3 q c (--file and --depends-on), Store.canon_node_id, and handoff/approve dependency checks with the shared Dep_ref grammar and Quest_map_io.resolve_dep_for_chapter so cross-repo <repo>:<slug> quest dependencies initialize cleanly and enforce landed status consistently with bp3 q check and bp3 map wave.",
+      "demo": [
+        "$ bp3 q c --file quest.json (with depends_on: [\"bp3:2026-12-12-bp3-registry\"]) -> ok: true",
+        "$ bp3 q <quest> n <node> e handoff --commit <sha> -> succeeds when sibling target is landed, refuses E_DEPENDENCY when unlanded"
+      ],
+      "success_picture": [
+        "bp3 q c --file and bp3 q c --depends-on accept valid <repo>:<slug> entries via Dep_ref.parse and still refuse malformed refs with E_USAGE.",
+        "handoff and approve resolve cross-repo depends_on via Quest_map_io.resolve_dep_for_chapter (satisfied strictly on Target_landed; E_DEPENDENCY otherwise).",
+        "Store.canon_node_id leaves cross-repo refs containing ':' untouched even when repo starts with exp-.",
+        "Unit test in test_store.ml and E2E test in test/ready.sh pass under make check-full."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited Dep_ref.parse, Quest_spec.decode_quest_deps, Main.do_quest_create / do_quest_create_from_file / handoff / approve, Store.dep_satisfied / canon_node_id, and Quest_map_io.resolve_dep_for_chapter.",
+        "files_read": [
+          "src/quest/dep_ref.ml",
+          "src/quest/main.ml",
+          "src/quest/store.ml",
+          "src/map/quest_map_io.ml",
+          "test/ready.sh",
+          "test/unit/test_store.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://bazel.build/external/overview",
+            "takeaway": "Cross-repo labels use one canonical parser across every CLI verb; Quest_spec, Chapter, and Quest_map already parse via Dep_ref.parse, and bp3 q c / handoff / approve must share the same parser and resolver."
+          }
+        ],
+        "constraints_challenged": [
+          "Ignoring cross-repo deps at handoff time -> rejected; reusing Quest_map_io.resolve_dep_for_chapter enforces real cross-repo landed gating with zero new SQLite schema or library cycles."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Validate quest depends_on via Dep_ref.parse in Main.do_quest_create and Main.do_quest_create_from_file.",
+        "Resolve cross-repo quest depends_on via Quest_map_io.resolve_dep_for_chapter in Main handoff and approve edges (keeping Store.dep_satisfied for local slugs).",
+        "Guard Store.canon_node_id against rewriting exp-prefixed cross-repo refs containing ':'.",
+        "Add unit test in test/unit/test_store.ml and E2E coverage in test/ready.sh."
+      ],
+      "out": [
+        "No changes to node-level depends_on (always local node slugs within one quest).",
+        "No new SQLite schema or CLI flags."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "quest.json#depends_on and bp3 q c --depends-on containing local <slug> or cross-repo <repo>:<slug>"
+      ],
+      "outputs": [
+        "bp3 q c / bp3 q c --file succeeds for valid Local and Cross_repo dep refs",
+        "bp3 q <quest> n <node> e handoff / approve passes when every local and cross-repo dep is landed, or fails E_DEPENDENCY listing blocked_by[]"
+      ],
+      "error_codes": [
+        "E_USAGE (exit 2): malformed dependency ref (e.g. a:b:c, :slug, repo:, uppercase)",
+        "E_DEPENDENCY (exit 1): unlanded, canceled, missing-repo, unknown, or ambiguous cross-repo dep in blocked_by[]"
+      ]
+    },
+    "design": {
+      "summary": "Reuse Dep_ref.parse for quest-level dep validation in src/quest/main.ml and delegate Cross_repo satisfaction checks in handoff/approve to Quest_map_io.resolve_dep_for_chapter (already linked in main.exe and used by bp3 q check). Guard Store.canon_node_id on ':' so exp-prefixed repo names survive ledger folding.",
+      "data_models": [
+        "Dep_ref.t = Local of string | Cross_repo of { repo : string; slug : string }"
+      ],
+      "state_machine": [
+        "quest_dep_satisfied: Cross_repo -> resolve_dep_for_chapter = Resolved Target_landed | Local -> Store.dep_satisfied"
+      ],
+      "functions": [
+        "Main.check_quest_dep : string -> unit",
+        "Main.quest_dep_satisfied : string -> bool",
+        "Store.canon_node_id : string -> string"
+      ],
+      "layout": [
+        "src/quest/store.ml — guard canon_node_id on ':'",
+        "src/quest/main.ml — check_quest_dep + quest_dep_satisfied",
+        "test/unit/test_store.ml — canon_node_id cross-repo unit test",
+        "test/ready.sh — cross-repo q c --file / --depends-on + handoff / approve E2E test"
+      ],
+      "names": [
+        "check_quest_dep",
+        "quest_dep_satisfied"
+      ],
+      "concepts": [
+        "cross-repo quest dependency — <repo>:<slug> reference in quest.json#depends_on validated by Dep_ref.parse and resolved against registered repos in bp3.sqlite"
+      ],
+      "pseudocode": [
+        "def quest_dep_satisfied(dep: str) -> bool:",
+        "    match Dep_ref.parse(dep):",
+        "        case Ok(Cross_repo): return resolve_dep_for_chapter(root, dep) == Resolved(Target_landed)",
+        "        case Ok(Local(slug)): return dep_satisfied(slug)",
+        "        case Error: return False"
+      ],
+      "diagrams": [
+        {
+          "title": "Cross-Repo Quest Dependency Flow",
+          "format": "ascii",
+          "lines": [
+            "quest.json#depends_on -> Dep_ref.parse -> bp3 q c / --file (accepts Local | Cross_repo)",
+            "handoff / approve -> quest_dep_satisfied -> Local: Store.dep_satisfied | Cross_repo: Quest_map_io.resolve_dep_for_chapter == Target_landed"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Skip cross-repo deps silently during handoff/approve",
+          "why_rejected": "Silently ignores declared dependencies even when the upstream quest is still unlanded."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Cross-repo dep points to an unregistered repo or unlanded quest",
+          "mitigation": "resolve_dep_for_chapter returns Missing_repo / Target_unlanded -> quest_dep_satisfied returns false -> handoff/approve refuses E_DEPENDENCY naming the exact <repo>:<slug> in blocked_by."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Unblock cross-repo depends_on in bp3 q c (#81, #82)",
+        "before": "bp3 q c --file and --depends-on rejected <repo>:<slug> with E_USAGE: invalid slug",
+        "after": "Dep_ref.parse validates quest depends_on on create and Quest_map_io.resolve_dep_for_chapter enforces landed status on handoff/approve",
+        "owner_words": "let's unblock 81, 82 now",
+        "date": "2026-12-12"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "layer": "deterministic",
+          "rule_id": "simplifier.reuse",
+          "severity": "minor",
+          "claim": "Reuse existing Dep_ref.parse and Quest_map_io.resolve_dep_for_chapter directly in src/quest/main.ml with zero new modules, flags, or dune dependency changes.",
+          "evidence": "src/quest/main.ml:1613; src/quest/dep_ref.ml:22-33",
+          "disposition": "settled"
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (signed ocaml/bash stack; zero new dependencies)",
+        "context.json#chapters.craft (craft.simple-made-easy-density)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-deps-1-cross-repo-q-create-and-handoff",
+        "node": "deps.1",
+        "title": "cross-repo-q-create-and-handoff",
+        "tldr": "Accept and resolve cross-repo <repo>:<slug> quest depends_on in bp3 q c, handoff, approve, and Store.canon_node_id",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Guard Store.canon_node_id in src/quest/store.ml so cross-repo strings containing ':' are never rewritten when repo starts with exp-. In src/quest/main.ml, add check_quest_dep (via Dep_ref.parse) for do_quest_create and do_quest_create_from_file, and add quest_dep_satisfied delegating Cross_repo refs to Quest_map_io.resolve_dep_for_chapter (satisfied iff Resolved Target_landed) and Local slugs to Store.dep_satisfied in both handoff and approve edges. Add unit test in test/unit/test_store.ml and E2E tests in test/ready.sh covering q c --file, q c --depends-on, invalid ref refusal, and handoff/approve gating against landed vs unlanded cross-repo quests and maps.",
+        "output": "Updated src/quest/store.ml, src/quest/main.ml, test/unit/test_store.ml, test/ready.sh.",
+        "acceptance": {
+          "objective": "bp3 q c (--file and --depends-on) accepts valid cross-repo <repo>:<slug> deps and handoff/approve enforce landed status consistently with bp3 q check.",
+          "prove_by": [
+            "dune test",
+            "bash test/ready.sh",
+            "make check"
+          ],
+          "done_when": "bp3 q c --file and --depends-on accept <repo>:<slug>, reject malformed refs with E_USAGE, Store.canon_node_id preserves exp-prefixed cross-repo refs, and handoff/approve accept landed sibling quests/maps while refusing unlanded ones with E_DEPENDENCY.",
+          "trace": [
+            "bp3 q c --file quest.json with depends_on: [\"sib:sib-landed\"] exits 0 and handoff succeeds",
+            "bp3 q <q> n <n> e handoff with depends_on: [\"sib:sib-wip\"] fails E_DEPENDENCY with blocked_by: [\"sib:sib-wip\"]"
+          ]
+        }
+      }
+    ]
+  }
+}
