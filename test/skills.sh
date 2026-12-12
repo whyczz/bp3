@@ -1124,4 +1124,14 @@ for dir in "${dev_dirs[@]}"; do
   assert grep -qF 'W_TICKET_CLOSE_FAILED' "$dir/using-bp3/SKILL.md"
 done
 
+# rich-web-ui-domain skills.1: rich-web-ui documented across quest, red-ink, using-bp3 (+ renders), and AGENTS.md/CLAUDE.md
+for dir in "${core_dirs[@]}"; do
+  assert grep -qF 'rich-web-ui' "$dir/quest/SKILL.md"
+  assert grep -qF 'rich-web-ui' "$dir/red-ink/SKILL.md"
+done
+for dir in "${dev_dirs[@]}"; do
+  assert grep -qF -- '--domain rich-web-ui' "$dir/using-bp3/SKILL.md"
+done
+assert grep -qF -- '--domain rich-web-ui' "$repo/AGENTS.md"
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

@@ -33,7 +33,7 @@ claim older than 90 days before citing it).
 ## Layout
 
 ```text
-backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, domain|domains [llm-tool, web-automation], tool, uses_tools, provides, requires, deployment.targets, planning.passes, execution.gate, execution.graders, warden, release)
+backpack.json            authored: repo manifest (version, repo, lifecycle, lifecycle_note, domain|domains [llm-tool, web-automation, rich-web-ui], tool, uses_tools, provides, requires, deployment.targets, planning.passes, execution.gate, execution.graders, warden, release)
 context.json             authored: Repo Book (version 1; chapters: { terms, rules, grading, craft, claims }; checked by make lint)
 docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
@@ -65,7 +65,7 @@ folder; a quest's path survives its whole life.
 
 ```sh
 ./bin/bp3 init   # one-time repo setup: global CORE_SKILLS/hooks (+ local DEV_SKILLS in self mode), backpack.json & plans/
-./bin/bp3 init-repo --lifecycle alpha|beta|prod [--domain llm-tool] [--domain web-automation]   # scaffold backpack.json (explicit lifecycle, zero default), optional composable domain context.json & plans/ in current repo
+./bin/bp3 init-repo --lifecycle alpha|beta|prod [--domain llm-tool] [--domain web-automation] [--domain rich-web-ui]   # scaffold backpack.json (explicit lifecycle, zero default), optional composable domain context.json & plans/ in current repo
 ./bin/bp3 config                         # show resolved mode, backpack.json (lifecycle), context.json, and global paths
 ./bin/bp3 skills prune-local             # remove legacy repo-local generated skills & hooks
 ./bin/bp3 q c <quest> --type default   # create a quest
