@@ -408,7 +408,7 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF '**Budget**: an optional stated budget, in grades or wall minutes.' "$iy"
   assert grep -q '^## Check-in report$' "$iy"
   assert grep -q '^- One quest per invocation and one session per quest\.$' "$iy"
-  assert grep -q '^Use `induct-quest-yolo` to run one quest this way with no human present,' "$ic"
+  assert grep -q '^Use `induct-quest-yolo` to run one quest this way with no human present' "$ic"
   assert grep -q '^  | scope change or acceptance-gate edit | the owner.s call | park |$' "$iy"
   assert grep -qF 'When it is spent, start no new author step and no new grade' "$iy"
   assert grep -q '^- nodes at `node_fin`' "$iy"
@@ -1091,5 +1091,17 @@ assert grep -qF -- '--domain llm-tool' "$repo/AGENTS.md"
 assert grep -qF 'bp3 tool list|teach|install|check' "$repo/AGENTS.md"
 assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
 assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
+
+# induct-yolo-default-and-statusbar (Tickets #65, #63, #60):
+# unattended-by-default /induct, induct-human-in-loop overlay, post-/red-ink /compact, eager follow-ups
+assert test -f "$repo/skills/induct-human-in-loop/SKILL.md"
+assert grep -qF 'name: induct-human-in-loop' "$repo/skills/induct-human-in-loop/SKILL.md"
+assert grep -qF 'induct-human-in-loop' "$repo/skills/induct/SKILL.md"
+assert grep -qF 'unattended no-human rails are the default' "$repo/skills/induct/SKILL.md"
+assert grep -qF 'post-`/red-ink` compaction (Ticket #60)' "$repo/skills/induct-quest/SKILL.md"
+assert grep -qF '/compact' "$repo/skills/induct-quest/SKILL.md"
+assert grep -qF 'Ticket #63' "$repo/skills/induct-quest/SKILL.md"
+assert grep -qF 'Eagerly apply concrete follow-ups' "$repo/skills/warden/SKILL.md"
+assert grep -qF 'Ticket #63' "$repo/skills/warden/SKILL.md"
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"

@@ -7,7 +7,7 @@ description: "Run one bp3 quest unattended by default inside the current session
 
 Use when routed from `/induct <quest> [budget]` or invoked directly (`/induct-quest <quest> [budget]`) to run one bp3 quest **unattended under no-human rails by default**. One quest. One output: the Check-in report (`node_fin`, parked nodes, `yolo_approvals`, eager follow-ups applied, owed decisions), with every step done in this session except the grade judgment.
 
-Use `induct-quest-yolo` to run one quest this way with no human present, (legacy alias — unattended no-human rails are now default here; use `induct-human-in-loop` for interactive confirmation pauses), `induct-map` to run one wave of a quest map, `warden` once the quest reaches `goal_fin` to run the diligence gate and post-quest audit, and `using-bp3` for one hand-cast edge.
+Use `induct-quest-yolo` to run one quest this way with no human present (legacy alias — unattended no-human rails are now default here; use `induct-human-in-loop` for interactive confirmation pauses), `induct-map` to run one wave of a quest map, `warden` once the quest reaches `goal_fin` to run the diligence gate and post-quest audit, and `using-bp3` for one hand-cast edge.
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
