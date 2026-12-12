@@ -143,10 +143,11 @@ export function resolveActiveQuestDesk(
   if (!isInsideDir(canonicalCwd, canonicalRepoRoot)) return null;
   const nonDraftDesks = desks.filter((d) => !d.isDraft);
   if (nonDraftDesks.length === 0) return null;
+  const uniqueQuests = new Set(nonDraftDesks.map((d) => d.quest)).size;
   return {
     desk: nonDraftDesks[0],
     boundToCwd: false,
-    activeQuestCount: nonDraftDesks.length,
+    activeQuestCount: uniqueQuests,
   };
 }
 
