@@ -20,12 +20,13 @@ let door_map = "map"
 let door_red_ink = "red-ink"
 let door_pass = "pass"
 let door_tool = "tool"
+let door_registry = "registry"
 
 let all_doors =
   [ door_q; door_g_legacy; door_harness; door_worktree; door_config;
     door_init_repo; door_hooks; door_icebox; door_warden; door_release;
     door_db; door_repo; door_ticket; door_map; door_red_ink; door_pass;
-    door_tool ]
+    door_tool; door_registry ]
 
 (* ---------- verbs ---------- *)
 let verb_c = "c"
@@ -157,6 +158,9 @@ let e_ambiguous_map = "E_AMBIGUOUS_MAP"
 let e_map_incomplete = "E_MAP_INCOMPLETE"
 let e_db_error = "E_DB_ERROR"
 let e_conflict = "E_CONFLICT"
+let e_build_failed = "E_BUILD_FAILED"
+let e_deploy_failed = "E_DEPLOY_FAILED"
+let e_promote_unmet = "E_PROMOTE_UNMET"
 
 (* ---------- warning codes ---------- *)
 let w_no_repo_config = "W_NO_REPO_CONFIG"
