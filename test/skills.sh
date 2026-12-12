@@ -1087,4 +1087,12 @@ assert grep -qF 'Ticket #63' "$repo/skills/induct-quest/SKILL.md"
 assert grep -qF 'Eagerly apply concrete follow-ups' "$repo/skills/warden/SKILL.md"
 assert grep -qF 'Ticket #63' "$repo/skills/warden/SKILL.md"
 
+# Ticket #68: quest & red-ink require a trailing human-actor node for external accounts/webhooks/channels/secrets/host config
+for dir in "${core_dirs[@]}"; do
+  assert grep -qF 'require a trailing `human-actor` node' "$dir/quest/SKILL.md"
+  assert grep -qF 'host-side config keys' "$dir/quest/SKILL.md"
+  assert grep -qF 'require a trailing `human-actor` node' "$dir/red-ink/SKILL.md"
+  assert grep -qF 'host-side config keys' "$dir/red-ink/SKILL.md"
+done
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"
