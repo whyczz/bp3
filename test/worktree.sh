@@ -618,7 +618,28 @@ mp_reboot=$(hdesk prune)
 echo "$mp_reboot" | jq -e '.ok == true and (.released | index("map-activemap")) != null and (.deleted_branches | index("map/activemap")) == null' >/dev/null \
   || fail "rebooted active map prune deleted branch: $mp_reboot"
 git show-ref --verify --quiet refs/heads/map/activemap || fail "rebooted active map prune deleted map/activemap branch"
+# 4. Canceled map desk is released (deleting map/canmap while preserving same-slug quest/canmap),
+#    and SQLite-absent proposed map.json fallback keeps the map desk alive.
+mkdir -p "$work/repo/docs/maps/canmap" "$work/repo/docs/maps/propmap"
+cat > "$work/repo/docs/maps/canmap/map.json" <<'EOF'
+{"version":1,"map":"canmap","title":"Canceled Map","tldr":"Release canceled map desk cleanly.","status":"canceled","tracks":[{"id":"t1","quests":[]}]}
+EOF
+cat > "$work/repo/docs/maps/propmap/map.json" <<'EOF'
+{"version":1,"map":"propmap","title":"Proposed Map","tldr":"Keep proposed map desk alive when SQLite row absent.","status":"proposed","tracks":[{"id":"t1","quests":[]}]}
+EOF
+git add docs/maps/canmap/map.json docs/maps/propmap/map.json && git commit -qm "docs: canceled and proposed map fixtures"
+git branch quest/canmap master
+can_map_desk=$(hdesk prepare --map canmap | jq -r '.path')
+sqlite3 "$BP3_DB" "UPDATE maps SET status='canceled' WHERE slug='canmap';"
+prop_map_desk=$(hdesk prepare --map propmap | jq -r '.path')
+sqlite3 "$BP3_DB" "DELETE FROM maps WHERE slug='propmap';"
+mp_can=$(hdesk prune)
+echo "$mp_can" | jq -e '.ok == true and (.released | index("map-canmap")) != null and (.deleted_branches | index("map/canmap")) != null and (.deleted_branches | index("quest/canmap")) == null and ([.kept[] | select(.run_id == "map-propmap" and .reason == "active")] | length) == 1' >/dev/null \
+  || fail "canceled/proposed map prune mismatch: $mp_can"
+[ ! -e "$can_map_desk" ] && [ -d "$prop_map_desk" ] || fail "canceled/proposed map disk mismatch"
+git show-ref --verify --quiet refs/heads/quest/canmap || fail "canceled map prune deleted same-slug quest/canmap"
+hdesk release --map propmap >/dev/null
 # Clean up fixture branches
-git branch -d map/activemap quest/termmap >/dev/null
+git branch -d map/activemap map/propmap quest/termmap quest/canmap >/dev/null
 
 echo "worktree tests: ok"

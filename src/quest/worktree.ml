@@ -1224,7 +1224,7 @@ let default_target_branch () =
 
 let book_status_is_terminal ~target ~rel =
   let mr = main_root () in
-  let read_at rel =
+  let raw =
     match git_in mr [ "show"; "refs/heads/" ^ target ^ ":" ^ rel ] with
     | (out, 0) when out <> "" -> Some out
     | _ ->
@@ -1233,7 +1233,7 @@ let book_status_is_terminal ~target ~rel =
           let s = read_file_or p "" in
           if s = "" then None else Some s
         else None in
-  match Quest_spec.resolve_status_json (read_at rel) with
+  match Quest_spec.resolve_status_json raw with
   | Some s -> s = Names.st_landed || s = "canceled"
   | None -> false
 
@@ -1318,21 +1318,23 @@ let do_prune ~dry_run =
   let mr = main_root () in
   let target = default_target_branch () in
   let records = load_records () in
+  let add_branch_pair ~pref ~primary ~ref_name detached bs =
+    bs
+    |> (fun acc -> if primary <> "" then add_prunable_branch ~prefix:pref primary acc else acc)
+    |> (fun acc -> if not detached then add_prunable_branch ~prefix:pref ref_name acc else acc) in
   let mark_released acc r ap =
     let cands =
       match kind_of_record r with
       | "map" ->
           if map_is_terminal ~slug:r.r_quest ~target then
-            let pref = Layout.map_branch_kind ^ "/" in
-            acc.p_cand_branches
-            |> (fun bs -> if r.r_quest <> "" then add_prunable_branch ~prefix:pref (Layout.map_branch r.r_quest) bs else bs)
-            |> (fun bs -> if not r.r_detached then add_prunable_branch ~prefix:pref r.r_ref bs else bs)
+            let primary = if r.r_quest <> "" then Layout.map_branch r.r_quest else "" in
+            add_branch_pair ~pref:(Layout.map_branch_kind ^ "/") ~primary
+              ~ref_name:r.r_ref r.r_detached acc.p_cand_branches
           else acc.p_cand_branches
       | _ ->
-          let pref = Layout.work_branch_kind ^ "/" in
-          acc.p_cand_branches
-          |> (fun bs -> if r.r_quest <> "" then add_prunable_branch ~prefix:pref (Layout.work_branch r.r_quest) bs else bs)
-          |> (fun bs -> if not r.r_detached then add_prunable_branch ~prefix:pref r.r_ref bs else bs) in
+          let primary = if r.r_quest <> "" then Layout.work_branch r.r_quest else "" in
+          add_branch_pair ~pref:(Layout.work_branch_kind ^ "/") ~primary
+            ~ref_name:r.r_ref r.r_detached acc.p_cand_branches in
     { acc with
       p_released = r.r_run :: acc.p_released;
       p_released_paths = ap :: acc.p_released_paths;
