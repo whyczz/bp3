@@ -1,0 +1,395 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-web-automation-domain",
+  "status": "proposed",
+  "date": "2026-12-12",
+  "title": "Composable Domains & First-Class web-automation System Type",
+  "tldr": "Support composable domains in backpack.json (single domain or domains array), add web-automation as a first-class domain with pure context_spec fragments, linear pass posture, and structural q check gates, and update bp3 tool catalog to check domain membership.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "backpack.json currently models domain as a single optional Llm_tool value and init-repo rejects repeated --domain flags. External provisioning and browser/API automation repos (like hands) need BOTH llm-tool (CLI plugin catalog, HTTP JSON envelope, bp3 tool teach/install/check) AND web-automation system rails (API-first anti-self-bot posture, least-privilege profiles, out-of-band vault auth, dry-run plan/apply redaction, and 403/428 human boundaries).",
+      "goal": "Promote Backpack.domain to a composable domain list (`Llm_tool | Web_automation`), accept either single \"domain\" shorthand or array \"domains\" in backpack.json, compose default context.json via pure per-domain fragments on `bp3 init-repo --domain ...`, emit canonical `domains: string[]` across CLI JSON verdicts, render linear per-domain postures in `bp3 pass render`, enforce structural contract + error_codes + failure_modes gates in `bp3 q check`, and check `Llm_tool` membership in `bp3 tool`.",
+      "demo": [
+        "$ bp3 init-repo --lifecycle alpha --domain llm-tool --domain web-automation -> writes backpack.json with domains: [\"llm-tool\", \"web-automation\"] and seeds merged context.json passing Context_spec.parse_string",
+        "$ bp3 pass render quest --stage entry --intent \"...\" -> includes both Domain: llm-tool and Domain: web-automation posture lines",
+        "$ bp3 q check <web-automation-quest> -> flags chapter.missing_contract, domain.missing_error_codes, and chapter.missing_failure_modes even in alpha",
+        "$ bp3 tool list --format json -> discovers multi-domain [\"llm-tool\", \"web-automation\"] repos with domains=[\"llm-tool\",\"web-automation\"]"
+      ],
+      "success_picture": [
+        "bp3 init-repo --lifecycle alpha --domain llm-tool --domain web-automation creates valid backpack.json + merged context.json without ID collisions and keeps single-domain backpack.json input valid.",
+        "bp3 tool list|teach|install|check operates seamlessly on repos declaring domains: [\"llm-tool\", \"web-automation\"].",
+        "bp3 pass render emits linear Domain posture lines for every declared domain, and bp3 q check enforces structural contract + domain.missing_error_codes + chapter.missing_failure_modes gates on non-micro forward-only web-automation quests.",
+        "make check-full passes across all unit and shell suites including skills and zsh/bash completions."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited all 8 OCaml consumers of Backpack.domain (backpack, context_spec, main, chapter, pass, pass_io, red_ink_io, tool_io/tool), shell completions, and unit/shell tests, plus SOTA agentic browser/automation security references (Anthropic, Playwright, OWASP Agentic Top 10, Terraform ephemeral values, RFC 6585 HTTP 428).",
+        "files_read": [
+          "src/quest/backpack.ml",
+          "src/quest/context_spec.ml",
+          "src/quest/chapter.ml",
+          "src/quest/pass.ml",
+          "src/quest/pass_io.ml",
+          "src/quest/main.ml",
+          "src/red_ink/red_ink_io.ml",
+          "src/tool/tool_io.ml",
+          "src/tool/tool.ml",
+          "completions/_bp3",
+          "completions/bp3.bash",
+          "context.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://www.anthropic.com/research/prompt-injection-defenses",
+            "takeaway": "Untrusted web content creates indirect prompt-injection risks against authenticated sessions; require isolated profiles, least-privilege scopes, and human confirmation before irreversible actions."
+          },
+          {
+            "source": "https://playwright.dev/docs/auth",
+            "takeaway": "Browser storageState holds live cookies/tokens in plaintext; auth artifacts must be isolated per least-privilege role, git-ignored, and scrubbed from logs and traces."
+          },
+          {
+            "source": "https://genai.owasp.org",
+            "takeaway": "OWASP Agentic Top 10 (ASI01-ASI03, ASI09) requires isolating credentials outside LLM context and enforcing deterministic policy/HITL gates."
+          },
+          {
+            "source": "https://developer.hashicorp.com/terraform/language/values/ephemeral",
+            "takeaway": "Display-only redaction still leaks if secrets land in plan/state artifacts; require ephemeral out-of-band auth and redacted plan/apply receipts."
+          },
+          {
+            "source": "https://datatracker.ietf.org/doc/html/rfc6585",
+            "takeaway": "HTTP 428 Precondition Required distinguishes missing explicit confirmation/human preconditions from 403 policy refusal and generic 400 syntax errors."
+          }
+        ],
+        "constraints_challenged": [
+          "Singular Backpack.t.domain option and single-flag --domain in init-repo -> generalized to canonical unique domains : domain list while accepting single-domain JSON shorthand on input and emitting canonical domains[] in CLI JSON verdicts.",
+          "Monolithic Context_spec.default_llm_tool -> deleted and replaced with pure fragment-composing Context_spec.default_for_domains ~repo ~today domains : t option (None for []) so static fragments fail loudly on ID collision via Context_spec.parse_string.",
+          "Prose-substring regexes and per-domain duplicate rule IDs in chapter.ml -> replaced with purely structural gates reusing chapter.missing_contract, unified domain.missing_error_codes, and existing chapter.missing_failure_modes."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Add Web_automation variant to Backpack.domain and generalize Backpack.t.domain -> domains : domain list with canonical ordering and Backpack.has_domain helper.",
+        "Accept either \"domain\": \"<d>\" or \"domains\": [\"<d>\", ...] in backpack.json (refusing when both keys are present); render \"domain\" for 1 domain, \"domains\" for 2+, omit for 0; emit canonical \"domains\": string[] in Backpack.to_json, bp3 init-repo JSON (plus existing_domains/requested_domains on E_EXISTS), and bp3 tool list JSON.",
+        "Support repeatable distinct --domain flags on bp3 init-repo (refusing duplicate identical domain with E_USAGE and refusing E_EXISTS if existing backpack.json domains differ); update usage_text and help_init_repo; never patch existing backpack.json or context.json in place.",
+        "Compose default context.json via pure Context_spec.default_for_domains ~repo ~today domains : t option (None for [], pure fragments for Llm_tool and Web_automation with disjoint IDs; delete default_llm_tool).",
+        "Update Tool_io and Tool to check Backpack.has_domain Llm_tool and expose domains: string[] in catalog JSON.",
+        "Render linear per-domain posture lines in Pass.render_domain_para and update Chapter.repo_ctx to rc_domains with structural gates (chapter.missing_contract, unified domain.missing_error_codes, and chapter.missing_failure_modes for web-automation).",
+        "Update zsh/bash completions, context.json#chapters.terms, skills/{quest,red-ink,using-bp3}/SKILL.md (and rendered copies), AGENTS.md/CLAUDE.md, and unit/shell test suites."
+      ],
+      "out": [
+        "No changes to src/quest/brief.ml execution grader briefs (cold graders already receive context.json#chapters.{grading,craft}).",
+        "No prose-substring regex heuristics in chapter.ml (keep chapter checks purely structural).",
+        "No in-place migration or additive patching of existing backpack.json or context.json during init-repo.",
+        "No new top-level CLI door or external OCaml dependency."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "backpack.json with optional \"domain\": \"llm-tool\"|\"web-automation\" OR \"domains\": [\"llm-tool\"|\"web-automation\", ...] (mutually exclusive keys; unique non-empty list)",
+        "bp3 init-repo --lifecycle alpha|beta|prod [--domain llm-tool|web-automation]..."
+      ],
+      "outputs": [
+        "backpack.json rendered in <= 15 lines (\"domain\" for 1 domain, \"domains\" for 2+, omitted for 0)",
+        "context.json seeded by Context_spec.default_for_domains ~repo ~today domains (Some doc when domains <> [], None when []) if context.json does not exist",
+        "bp3 config, bp3 init-repo, and bp3 tool list JSON with canonical domains: string[] (and existing_domains/requested_domains on init-repo E_EXISTS)",
+        "bp3 pass render briefs with one Domain: <id> — <posture> line per declared domain",
+        "bp3 q check findings: chapter.missing_contract, domain.missing_error_codes, chapter.missing_failure_modes"
+      ],
+      "error_codes": [
+        "E_USAGE (exit 2): invalid --domain value, duplicate identical --domain flag, or missing --domain argument",
+        "E_INVALID_CONFIG (exit 1): both 'domain' and 'domains' keys in backpack.json, empty/duplicate domains list, invalid domain slug, or tool block without llm-tool domain",
+        "E_EXISTS (exit 1): existing backpack.json declares a different domains set than requested --domain flags (facts: file, existing_domains, requested_domains)"
+      ]
+    },
+    "design": {
+      "summary": "Keep a single canonical `domains : domain list` representation inside `Backpack.t` (sorted canonically `[Llm_tool; Web_automation]`, unique) while accepting single-string `domain` shorthand XOR `domains` array on JSON input and emitting canonical `domains: string[]` across CLI JSON verdicts. Compose default `context.json` via `Context_spec.default_for_domains : t option` from lean pure per-domain fragments (failing loudly in `parse_string` if IDs ever collide), linearly map `Pass.render_domain_para` over `domains`, gate domains structurally in `Chapter` using existing `chapter.missing_contract`, unified `domain.missing_error_codes`, and existing `chapter.missing_failure_modes`, and test `Llm_tool` set membership in `Tool_io`.",
+      "data_models": [
+        "type Backpack.domain = Llm_tool | Web_automation",
+        "Backpack.t.domains : domain list (replaces domain : domain option; helpers Backpack.has_domain and Backpack.canonicalize_domains)",
+        "Context_spec.domain_fragment = { df_terms; df_invariants; df_surfaces_cli; df_forbidden; df_grading_rules; df_craft_rules }",
+        "Chapter.repo_ctx.rc_domains : Backpack.domain list (replaces rc_domain)",
+        "Pass.render_input.domains : Backpack.domain list (replaces domain)",
+        "Tool.catalog_entry.ce_domains : Backpack.domain list"
+      ],
+      "state_machine": [
+        "init-repo flag parse: collect distinct valid --domain flags (E_USAGE on unknown or duplicate same domain) -> canonicalize_domains -> compare against existing backpack.json domains (E_EXISTS with existing_domains/requested_domains on mismatch) -> write backpack.json if absent -> seed context.json via default_for_domains if absent and Some doc"
+      ],
+      "functions": [
+        "Backpack.domain_of_string / domain_to_string / domain_posture / canonicalize_domains / has_domain",
+        "Backpack.decode_domains : domain list Json_decode.t (accepts 'domain' XOR 'domains', accumulates Applicative errors)",
+        "Context_spec.default_for_domains ~repo ~today (domains : Backpack.domain list) : t option",
+        "Pass.render_domain_para ~domains ~uses_tools",
+        "Chapter.is_domain_contract_gated / is_web_automation_gated / check_contract / check_design"
+      ],
+      "layout": [
+        "src/quest/backpack.ml — domain type, composable decode/render/to_json, has_domain",
+        "src/quest/context_spec.ml — pure domain_fragment registry + default_for_domains (deletes default_llm_tool)",
+        "src/quest/main.ml — repeatable --domain in init-repo, usage/help, rc_domains wiring",
+        "src/tool/tool_io.ml & src/tool/tool.ml — Backpack.has_domain Llm_tool + ce_domains",
+        "src/quest/pass.ml & src/quest/pass_io.ml — linear multi-domain posture rendering",
+        "src/quest/chapter.ml & src/red_ink/red_ink_io.ml — rc_domains + structural domain gates",
+        "completions/_bp3 & completions/bp3.bash — web-automation in _bp3_domain_values",
+        "skills/{quest,red-ink,using-bp3}/SKILL.md + AGENTS.md + CLAUDE.md — docs in dedicated skills.1 node"
+      ],
+      "names": [
+        "domain slug: web-automation (kebab-case matching llm-tool)",
+        "OCaml variant: Backpack.Web_automation",
+        "manifest keys: domain (single shorthand) XOR domains (canonical array); CLI JSON verdicts emit canonical domains: string[]",
+        "chapter rule IDs: chapter.missing_contract, domain.missing_error_codes, chapter.missing_failure_modes",
+        "context composer: Context_spec.default_for_domains"
+      ],
+      "concepts": [
+        "composable domains — orthogonal repo archetypes (e.g. llm-tool + web-automation) stored as a canonical unique list on Backpack.t",
+        "web-automation — external API/web automation archetype: official API first (never ToS-violating self-bot), least-privilege profiles (403 fail-closed), out-of-band vault auth (av proxy / FD mode, zero secrets in LLM context), dry-run plan before --apply with redacted receipts, and 428/human-actor boundaries",
+        "pure domain fragments — static data records composed into one Context_spec.t option without silent dedup so unit tests catch ID collisions loudly"
+      ],
+      "pseudocode": [
+        "def decode_domains(obj) -> list[Domain] | Err:",
+        "    match (obj.get('domain'), obj.get('domains')):",
+        "        case (None, None): return []",
+        "        case (Some(_), Some(_)): return Err('cannot specify both domain and domains')",
+        "        case (Some(s), None): return [parse_domain(s)]",
+        "        case (None, Some(xs)): return canonicalize_unique_non_empty(map(parse_domain, xs))",
+        "",
+        "def default_for_domains(repo, today, domains) -> ContextSpec | None:",
+        "    ds = canonicalize_domains(domains)",
+        "    if not ds: return None",
+        "    return compose_base(repo, today, ds, [fragment_of(d) for d in ds])"
+      ],
+      "diagrams": [
+        {
+          "title": "Composable Domain Flow Across bp3",
+          "format": "ascii",
+          "lines": [
+            "backpack.json ('domain' XOR 'domains') -> Backpack.t.domains : domain list",
+            "   |-- bp3 init-repo  -> Context_spec.default_for_domains (t option; pure fragments)",
+            "   |-- bp3 tool *     -> Backpack.has_domain Llm_tool (catalog + domains[] JSON)",
+            "   |-- bp3 pass       -> linear Domain: <id> — <posture> per domain",
+            "   +-- bp3 q check    -> chapter.missing_contract + domain.missing_error_codes + chapter.missing_failure_modes"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Emit both 'domain' and 'domains' in Backpack.to_json / init-repo / tool list JSON",
+          "why_rejected": "Alpha lifecycle avoids contradictory dual-field JSON output ('domain': null in config vs 'domain': 'llm-tool' in tool list); emit canonical 'domains': string[] uniformly while keeping 'domain' shorthand accepted in backpack.json input."
+        },
+        {
+          "option": "Mint separate domain.llm_tool.missing_error_codes / domain.web_automation.missing_error_codes and domain.web_automation.missing_failure_modes rule IDs",
+          "why_rejected": "Causes duplicate Major findings on dual-domain quests and prod+web-automation quests; reuse chapter.missing_failure_modes and collapse into one orthogonal domain.missing_error_codes rule."
+        },
+        {
+          "option": "Keep Context_spec.default_llm_tool as a 1-line wrapper and silently deduplicate fragment IDs",
+          "why_rejected": "Zero .mli files and only 2 call sites (both touched in domain.1); deleting default_llm_tool and dropping silent dedup keeps one constructor and lets Context_spec.parse_string fail loudly on ID collisions."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A caller passes domains = [] to Context_spec.default_for_domains",
+          "mitigation": "Return None so init-repo skips seeding context.json and never constructs an invalid empty-terms/empty-rules Context_spec.t."
+        },
+        {
+          "scenario": "Static Llm_tool and Web_automation fragments collide on a term, invariant, grading rule, or craft rule ID",
+          "mitigation": "Drop silent dedup_by_id and verify Context_spec.parse_string round-trips [Llm_tool], [Web_automation], and [Llm_tool; Web_automation] in unit tests so any collision fails loudly."
+        },
+        {
+          "scenario": "Backpack.render exceeds the 15-line cap tested by QCheck2 law_render_parse_roundtrip_and_line_cap",
+          "mitigation": "Render domains on one compact JSON line (\"domains\": [\"llm-tool\", \"web-automation\"]), identical to uses_tools, keeping line count <= 15."
+        },
+        {
+          "scenario": "A prod/high-blast-radius web-automation quest missing failure_modes gets double-flagged",
+          "mitigation": "Check `is_high_risk ctx || is_web_automation_gated ctx` in a single branch emitting `chapter.missing_failure_modes` once."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Composable domains schema in backpack.json and CLI JSON verdicts",
+        "before": "Single optional \"domain\": \"llm-tool\" string field everywhere",
+        "after": "Accept single \"domain\" shorthand XOR \"domains\": [...] array in backpack.json (render \"domain\" for 1, \"domains\" for 2+, omit for 0); store canonical unique domains : domain list internally; emit canonical \"domains\": string[] in Backpack.to_json, init-repo, and tool list JSON",
+        "owner_words": "(Recommended) Composable domains in backpack.json (accept single \"domain\" OR list \"domains\": [\"llm-tool\", \"web-automation\"]) so hands gets BOTH bp3 tool + web-automation rails",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "Execution order for web-automation domain and hands",
+        "before": "Build hands without web-automation system type in bp3",
+        "after": "Update and release bp3 with composable web-automation domain first, then scaffold and build ~/m/hands on top of it",
+        "owner_words": "(Recommended) Update & release bp3 with web-automation first (quest -> induct -> v0.40.0), then immediately scaffold & build ~/m/hands on top of it",
+        "date": "2026-12-12"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "claim": "Drop redundant backwards-compat 'domain' field from Backpack.to_json, init-repo JSON, and tool list JSON; emit only canonical 'domains': string[] (and existing_domains/requested_domains on init-repo E_EXISTS) while preserving 'domain' XOR 'domains' decoding on backpack.json.",
+          "evidence": "src/quest/backpack.ml:568; src/quest/main.ml:1831-1835,1899-1906; src/tool/tool.ml:363",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-2",
+          "layer": "llm",
+          "rule_id": "simplifier.collapse",
+          "severity": "major",
+          "claim": "Reuse existing chapter.missing_failure_modes (single branch covering high-risk or web-automation) and collapse domain.llm_tool.missing_error_codes + domain.web_automation.missing_error_codes into one orthogonal domain.missing_error_codes rule.",
+          "evidence": "src/quest/chapter.ml:448-455,500",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-3",
+          "layer": "llm",
+          "rule_id": "red-chair.missing-test-consumers",
+          "severity": "major",
+          "claim": "Split node-domain-1 so every node is <= 10 paths and every OCaml consumer + unit/shell test updated by a record change rides in the same commit (bridging rc_domain/pass domain in domain.1 until domain.3 updates them together with test_pass.ml and test_chapter.ml).",
+          "evidence": "test/unit/test_tool.ml:134; test/unit/test_pass.ml:19; test/unit/test_chapter.ml:118",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-4",
+          "layer": "llm",
+          "rule_id": "simplifier.delete",
+          "severity": "minor",
+          "claim": "Delete Context_spec.default_llm_tool outright, return Context_spec.t option from default_for_domains (None for []), drop df_label/df_signoff_note and silent dedup_by_id so parse_string catches any fragment ID collision loudly.",
+          "evidence": "src/quest/context_spec.ml:627-772",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-5",
+          "layer": "deterministic",
+          "rule_id": "constraints.check",
+          "severity": "minor",
+          "claim": "Constraints pass: zero new languages, libraries, or top-level CLI doors added outside context.json#chapters.rules; context.json#chapters.terms update stays in non-protected terms section.",
+          "evidence": "context.json#chapters.rules",
+          "disposition": "settled"
+        },
+        {
+          "id": "rc-6",
+          "layer": "llm",
+          "rule_id": "common_sense.check",
+          "severity": "minor",
+          "claim": "Common-sense pass: keeping composable artifact and security archetypes in Backpack.domains lets init-repo, pass render, q check, and bp3 tool read one deterministic source of truth instead of drifting markdown prompts.",
+          "evidence": "src/quest/backpack.ml:25-39",
+          "disposition": "settled"
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms (domain, llm-tool)",
+        "context.json#chapters.rules (signed ocaml/bash/zsh/node stack; zero new CLI doors)",
+        "context.json#chapters.craft (craft.applicative-json-decode, craft.simple-made-easy-density, craft.challenge-stale-constraints)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-domain-1-backpack-and-context-fragments",
+        "node": "domain.1",
+        "title": "backpack-and-context-fragments",
+        "tldr": "Add Web_automation and composable domains to backpack, fragment-composed context_spec, and repeatable init-repo --domain",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add Web_automation to Backpack.domain and replace Backpack.t.domain with canonical unique domains : domain list (decoding 'domain' XOR 'domains', rendering 'domain' for 1 and 'domains' for 2+, emitting canonical 'domains': string[] in Backpack.to_json, adding Backpack.has_domain and canonicalize_domains). Delete Context_spec.default_llm_tool and replace with pure fragment-composing Context_spec.default_for_domains ~repo ~today domains : t option (None for [], disjoint Llm_tool and Web_automation fragments with no silent dedup). Support repeatable distinct --domain flags on bp3 init-repo (E_USAGE on duplicate identical domain; E_EXISTS with existing_domains/requested_domains on mismatch; emit domains: string[]; update usage_text and help_init_repo). Switch Tool_io to Backpack.has_domain Llm_tool and bridge pass_io.ml/red_ink_io.ml/main.ml rc_domain call sites cleanly for domain.3. Update test_backpack.ml, test_context_spec.ml, test/install.sh, and test/config.sh.",
+        "output": "Updated src/quest/backpack.ml, src/quest/context_spec.ml, src/quest/main.ml, src/quest/pass_io.ml, src/red_ink/red_ink_io.ml, src/tool/tool_io.ml, test/unit/test_backpack.ml, test/unit/test_context_spec.ml, test/install.sh, test/config.sh.",
+        "acceptance": {
+          "objective": "Composable domains (llm-tool and web-automation) parse, round-trip in <=15 lines, compose valid context.json via pure fragments, and integrate cleanly with bp3 init-repo and bp3 config.",
+          "prove_by": [
+            "dune test",
+            "bash test/install.sh",
+            "bash test/config.sh",
+            "make check"
+          ],
+          "done_when": "Single-domain ('domain') and multi-domain ('domains': ['llm-tool','web-automation']) manifests round-trip in <=15 lines, conflicting 'domain'+'domains' is rejected, Context_spec.default_for_domains returns None for [] and passes Context_spec.parse_string for [Llm_tool] (preserving 5 invariants), [Web_automation], and [Llm_tool; Web_automation], and init-repo accepts repeatable distinct --domain flags while rejecting duplicates with E_USAGE and mismatches with E_EXISTS.",
+          "trace": [
+            "bp3 init-repo --lifecycle alpha --domain llm-tool --domain web-automation writes domains: [\"llm-tool\", \"web-automation\"] and seeds context.json with both llm-tool and web-automation invariants",
+            "bp3 init-repo --lifecycle alpha --domain llm-tool --domain llm-tool fails E_USAGE (exit 2)",
+            "bp3 config --format json emits .repo_config.domains as a JSON string array"
+          ]
+        }
+      },
+      {
+        "id": "node-domain-2-tool-catalog-and-completions",
+        "node": "domain.2",
+        "title": "tool-catalog-and-completions",
+        "tldr": "Expose domains[] in bp3 tool catalog JSON, add web-automation to bash/zsh completions, and update context.json terms",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-domain-1-backpack-and-context-fragments"
+        ],
+        "intent": "Add ce_domains : Backpack.domain list to Tool.catalog_entry and emit canonical domains: string[] in Tool.catalog_entry_to_json (dropping singular domain), wire ce_domains from cfg.domains in Tool_io.catalog_entry_of_loaded, add web-automation to _bp3_domain_values in completions/_bp3 and completions/bp3.bash, update context.json#chapters.terms (domain definition + web-automation term; non-protected section), and update test/unit/test_tool.ml, test/tool.sh (including multi-domain [\"llm-tool\", \"web-automation\"] discovery), and test/completion.sh.",
+        "output": "Updated src/tool/tool.ml, src/tool/tool_io.ml, completions/_bp3, completions/bp3.bash, context.json (terms only), test/unit/test_tool.ml, test/tool.sh, test/completion.sh.",
+        "acceptance": {
+          "objective": "bp3 tool discovers multi-domain llm-tool repos with canonical domains[] JSON, shell completions advertise web-automation, and context.json terms stay accurate and lint-clean.",
+          "prove_by": [
+            "dune test",
+            "bash test/tool.sh",
+            "bash test/completion.sh",
+            "make check"
+          ],
+          "done_when": "bp3 tool list --format json discovers a repo with domains: [\"llm-tool\", \"web-automation\"] and emits .tools[].domains == [\"llm-tool\",\"web-automation\"], bash and zsh completions offer both llm-tool and web-automation for init-repo --domain, and make lint passes with updated context.json#chapters.terms.",
+          "trace": [
+            "bp3 tool list --format json includes a [\"llm-tool\", \"web-automation\"] repo and excludes a [\"web-automation\"]-only repo",
+            "bash test/completion.sh and bash test/tool.sh pass with web-automation completion coverage"
+          ]
+        }
+      },
+      {
+        "id": "node-domain-3-pass-and-chapter-gates",
+        "node": "domain.3",
+        "title": "pass-and-chapter-gates",
+        "tldr": "Wire linear multi-domain pass posture and structural chapter gates (domain.missing_error_codes + chapter.missing_failure_modes)",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-domain-2-tool-catalog-and-completions"
+        ],
+        "intent": "Replace Pass.render_input.domain with domains : Backpack.domain list (wired from pass_io.ml) and linearly map Pass.render_domain_para to emit one `Domain: <id> — <posture>` line per declared domain. Replace Chapter.repo_ctx.rc_domain with rc_domains : Backpack.domain list (wired from main.ml and red_ink_io.ml), generalize check_contract to gate any non-micro forward-only quest with rc_domains <> [] on chapter.missing_contract and unified domain.missing_error_codes (emitting once even when multiple domains are present), and extend check_design's existing chapter.missing_failure_modes check to `is_high_risk ctx || is_web_automation_gated ctx` (no double-flagging on prod). Cover single-domain, web-automation, and dual-domain cases in test_pass.ml, test_chapter.ml, and test/pass.sh.",
+        "output": "Updated src/quest/pass.ml, src/quest/pass_io.ml, src/quest/chapter.ml, src/quest/main.ml, src/red_ink/red_ink_io.ml, test/unit/test_pass.ml, test/unit/test_chapter.ml, test/pass.sh.",
+        "acceptance": {
+          "objective": "Multi-domain repos emit linear per-domain planning posture and enforce unified structural contract + failure_modes gates without duplicate findings.",
+          "prove_by": [
+            "dune test",
+            "bash test/pass.sh",
+            "make check"
+          ],
+          "done_when": "Pass.render_brief emits both 'Domain: llm-tool —' and 'Domain: web-automation —' lines when both domains are declared; Chapter.check_quest emits chapter.missing_contract and one domain.missing_error_codes on non-micro alpha single- or dual-domain quests lacking contract/error_codes, emits one chapter.missing_failure_modes on non-micro alpha or prod web-automation quests lacking design.failure_modes, and passes cleanly when satisfied or on micro/landed quests.",
+          "trace": [
+            "bp3 pass render quest --stage entry on a [llm-tool, web-automation] repo contains both Domain posture lines",
+            "dune test runs single-domain, web-automation, and dual-domain chapter + pass tests green"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-document-web-automation-domain",
+        "node": "skills.1",
+        "title": "document-web-automation-domain",
+        "tldr": "Document composable domains and web-automation in bp3 skills, AGENTS.md/CLAUDE.md, and test/skills.sh",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-domain-3-pass-and-chapter-gates"
+        ],
+        "intent": "Document composable domains (llm-tool and web-automation) concisely in skills/quest/SKILL.md (<=180 lines), skills/red-ink/SKILL.md (<=200 lines), and skills/using-bp3/SKILL.md (preserving existing test/skills.sh substrings alongside web-automation), re-render .agents/.claude/.pi skill copies via bp3 skills install, update AGENTS.md and byte-identical CLAUDE.md, and add web-automation assertions to test/skills.sh.",
+        "output": "Updated skills/quest/SKILL.md, skills/red-ink/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh.",
+        "acceptance": {
+          "objective": "All bp3 skills, repo agent instructions, and rendered harness copies stay fresh, byte-identical (AGENTS.md == CLAUDE.md), within line caps, and document composable domains + web-automation.",
+          "prove_by": [
+            "bash test/skills.sh",
+            "make lint"
+          ],
+          "done_when": "skills/quest/SKILL.md (<=180 lines), skills/red-ink/SKILL.md (<=200 lines), skills/using-bp3/SKILL.md, AGENTS.md, and CLAUDE.md mention web-automation and composable domains, AGENTS.md and CLAUDE.md are byte-identical, ./scripts/check-skills passes, and test/skills.sh passes.",
+          "trace": [
+            "bash test/skills.sh exits 0 with assertions covering web-automation in skills and AGENTS.md",
+            "cmp -s AGENTS.md CLAUDE.md exits 0"
+          ]
+        }
+      }
+    ]
+  }
+}
