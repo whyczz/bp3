@@ -36,7 +36,7 @@
       "summary": "Align Tool_cli --format parsing with completions/_bp3 and completions/bp3.bash (which complete --format=json|table|md) by supporting --format=<val> alongside --format <val> via one small shared helper in src/tool/tool_cli.ml, and add a zsh completion trace in test/tool.sh.",
       "target_files": ["src/tool/tool_cli.ml", "test/tool.sh"],
       "pruning_check": "No governance/prose changes; collapses duplicated --format branches across parse_list_args/parse_teach_args/parse_check_args into one helper.",
-      "disposition": "pending-owner"
+      "disposition": "applied b6d61d7f"
     },
     {
       "id": "prop-2-tool-io-select-error-and-probe-helper",
@@ -46,7 +46,7 @@
       "summary": "Match non-EINTR Unix.Unix_error in Tool_io.run_probe_timeout's Unix.select call into `Io_err (guaranteeing kill_best_effort + waitpid_eintr cleanup on unexpected fd errors) and extract a small probe_check_item helper in src/tool/tool_io.ml to deduplicate health_item/schema_item.",
       "target_files": ["src/tool/tool_io.ml"],
       "pruning_check": "No governance/prose changes; shrinks src/tool/tool_io.ml by deduplicating health/schema probe handling.",
-      "disposition": "pending-owner"
+      "disposition": "applied b6d61d7f"
     }
   ]
 }
