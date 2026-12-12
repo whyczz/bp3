@@ -74,7 +74,7 @@
         "Single-truth boundary preserved: extensions/bp3/ stays read-only over bp3 CLI JSON verdicts."
       ],
       "data_models": [
-        "DeskEntry (unchanged in extensions/bp3/fsm.ts); optional activeQuestCount?: number on QuestProjection for +N disambiguator when multiple quests are active.",
+        "DeskEntry (unchanged in extensions/bp3/fsm.ts); QuestProjection adds readonly boundToCwd: boolean and optional activeQuestCount?: number so statusline.ts displays active repo quests from main checkout while checkToolCallGuard only enforces desk-escape blocks when boundToCwd === true.",
         "Skills.core_skills & Skills.retired_skills (src/skills/skills.ml)."
       ],
       "state_transitions": [
@@ -122,6 +122,13 @@
         "after": "4 induct skills (induct, induct-quest, induct-map default unattended; induct-human-in-loop interactive overlay); *-yolo moved to retired_skills.",
         "owner_words": "flip induct and induct-yolo skills, e.g. by default we induct-yolo, have a explict /induct-human-in-loop",
         "date": "2026-12-12"
+      },
+      {
+        "topic": "[shadow — auto-red-ink] Separate display-only active-quest fallback from desk-escape write guard via QuestProjection.boundToCwd",
+        "before": "Unclear whether main-checkout statusbar fallback would also trigger checkToolCallGuard write blocks on main checkout.",
+        "after": "Add boundToCwd: boolean (and optional activeQuestCount?: number) to QuestProjection; statusline.ts renders active quest state whenever snap.quest exists, while checkToolCallGuard only blocks writes outside desk when boundToCwd === true.",
+        "owner_words": "[shadow decision via /auto-red-ink + expert-cli lens; not owner-signed]",
+        "date": "2026-12-12"
       }
     ],
     "red_chair": {
@@ -135,7 +142,7 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [],
-        "intent": "Update extensions/bp3/fsm.ts, extensions/bp3/index.ts, and extensions/bp3/statusline.ts so when cwd is inside the main repo checkout (not inside a desk path) and parseDeskList returns active non-draft quest desk(s), the statusbar renders the active quest state (with +N suffix if multiple) instead of idle, while keeping checkToolCallGuard desk enforcement strictly scoped to cwd-matched desks; add unit tests in extensions/bp3/test/fsm.test.ts.",
+        "intent": "Update extensions/bp3/fsm.ts, extensions/bp3/index.ts, and extensions/bp3/statusline.ts: add boundToCwd: boolean and optional activeQuestCount?: number to QuestProjection; when cwd is inside canonicalRepoRoot and parseDeskList returns active non-draft quest desk(s), project the active quest with boundToCwd=false (and +N suffix when >1) so statusline.ts renders active state instead of idle while checkToolCallGuard only enforces desk-escape blocks when boundToCwd === true; add unit tests in extensions/bp3/test/fsm.test.ts.",
         "output": "extensions/bp3/fsm.ts, extensions/bp3/index.ts, extensions/bp3/statusline.ts, extensions/bp3/test/fsm.test.ts",
         "acceptance": {
           "objective": "Pi statusbar shows active quest state instead of idle when a quest desk is open and cwd is main checkout, handles multiple active quests cleanly, and keeps draft-only repos idle.",

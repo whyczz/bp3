@@ -115,9 +115,14 @@
       "depends_on": [],
       "owns": [
         "src/warden/**",
+        "src/quest/tx.ml",
+        "src/quest/pi_tx.ml",
+        "src/quest/agy_tx.ml",
+        "src/quest/claude_tx.ml",
         "src/quest/chapter.ml",
         "src/quest/main.ml",
         "test/unit/test_warden.ml",
+        "test/unit/test_pi_tx.ml",
         "test/unit/test_chapter.ml",
         "test/warden.sh",
         "test/g.sh"

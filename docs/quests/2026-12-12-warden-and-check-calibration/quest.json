@@ -11,6 +11,10 @@
     "surfaces": [
       "src/warden/warden.ml",
       "src/warden/warden_io.ml",
+      "src/quest/tx.ml",
+      "src/quest/pi_tx.ml",
+      "src/quest/agy_tx.ml",
+      "src/quest/claude_tx.ml",
       "src/quest/chapter.ml",
       "src/quest/main.ml"
     ],
@@ -121,6 +125,20 @@
         "after": "Compute 80% of existing harness ctx_limit (400k AGY, 120k claude/pi) in plug_context_bloat so both harnesses benefit without duplicating threshold tables.",
         "owner_words": "Auto-settled via Map Entry Pass simplifier",
         "date": "2026-12-12"
+      },
+      {
+        "topic": "[shadow — auto-red-ink] Filter pure ticket-filing pings via Tx.is_ticket_ping_text at user_steps collection instead of changing Tx.joined_trace",
+        "before": "Quest 2 assumed plug_human_steer_session had user message text, but Tx.joined_trace.jt_user_steps is (int * float) list.",
+        "after": "Add pure Tx.is_ticket_ping_text in src/quest/tx.ml and apply it alongside existing /compact filtering in pi_tx.ml, agy_tx.ml, and claude_tx.ml (added to Quest 2 owns, 100% disjoint from Quest 1).",
+        "owner_words": "[shadow decision via /auto-red-ink + expert-cli lens; not owner-signed]",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "[shadow — auto-red-ink] Ground red_ink_tick_drift Q&A exemption on Warden.interaction (i_nearby_edges = [] + question/research predicate)",
+        "before": "Ticket #59 proposed exempting pure Q&A/research turns without specifying the exact data field.",
+        "after": "Use existing Warden.interaction.i_nearby_edges = [] and a pure is_qa_or_research_turn predicate over i_human_said (rejecting approval/edit verbs) inside count_turns_in_slice_window.",
+        "owner_words": "[shadow decision via /auto-red-ink + expert-cli lens; not owner-signed]",
+        "date": "2026-12-12"
       }
     ],
     "red_chair": {
@@ -134,8 +152,8 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [],
-        "intent": "In src/warden/warden.ml, add narrow pure exemptions for Q&A/research turns (no artifact mutation) in red_ink_tick_drift and pure bp3-ticket-filing interruptions in plug_human_steer_session; add /induct-human-in-loop and /induct-map to is_slash_quest_cmd while retaining /induct-yolo and /induct-quest-yolo for historical session-tape replay; add positive and negative unit tests in test/unit/test_warden.ml.",
-        "output": "src/warden/warden.ml, test/unit/test_warden.ml",
+        "intent": "Add pure Tx.is_ticket_ping_text in src/quest/tx.ml matching short pure bp3-ticket-filing interruptions (no code-edit verbs) and skip them when collecting user_steps in src/quest/{pi_tx,agy_tx,claude_tx}.ml (keeping Tx.joined_trace unchanged); in src/warden/warden.ml add pure is_qa_or_research_turn over Warden.interaction (i_nearby_edges = [] and question/research phrasing without edit/approval verbs) to exempt pure Q&A turns from red_ink_tick_drift, and add /induct-human-in-loop and /induct-map to is_slash_quest_cmd while retaining /induct-yolo and /induct-quest-yolo for historical tape replay; add unit tests in test/unit/test_pi_tx.ml and test/unit/test_warden.ml.",
+        "output": "src/quest/tx.ml, src/quest/pi_tx.ml, src/quest/agy_tx.ml, src/quest/claude_tx.ml, src/warden/warden.ml, test/unit/test_pi_tx.ml, test/unit/test_warden.ml",
         "acceptance": {
           "objective": "Pure Q&A turns and pure bp3 ticket-filing pings do not trigger false Major red_ink_tick_drift or human_steer findings, while real drift and real steering still fire Major.",
           "prove_by": [
