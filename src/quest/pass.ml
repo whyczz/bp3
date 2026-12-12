@@ -55,7 +55,7 @@ type render_input = {
   intent : string option;
   lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   lifecycle_note : string option;
-  domain : Backpack.domain option;
+  domains : Backpack.domain list;
   uses_tools : string list;
   context : Context_spec.t option;
   target_path : string option;
@@ -171,21 +171,21 @@ let render_lifecycle_para (inp : render_input) =
           (Quest_spec.lifecycle_source_to_string src)
           (Backpack.lifecycle_posture lc) note ]
 
-let render_domain_para ~domain ~uses_tools =
-  let dom_line =
-    match domain with
-    | None -> []
-    | Some d ->
-        [ Printf.sprintf "Domain: %s — %s"
-            (Backpack.domain_to_string d)
-            (Backpack.domain_posture d) ] in
+let render_domain_para ~domains ~uses_tools =
+  let dom_lines =
+    List.map
+      (fun d ->
+        Printf.sprintf "Domain: %s — %s"
+          (Backpack.domain_to_string d)
+          (Backpack.domain_posture d))
+      (Backpack.canonicalize_domains domains) in
   let tools_line =
     match uses_tools with
     | [] -> []
     | ts ->
         [ Printf.sprintf "Uses tools: %s (run `bp3 tool teach <tool>` for live CLI contracts)"
             (String.concat ", " ts) ] in
-  match dom_line @ tools_line with
+  match dom_lines @ tools_line with
   | [] -> []
   | lines -> [ String.concat "\n" lines ]
 
@@ -309,7 +309,7 @@ let render_brief (spec : Backpack.pass_spec) (inp : render_input) =
   String.concat "\n\n"
     ([ header; readonly_rules ]
      @ render_lifecycle_para inp
-     @ render_domain_para ~domain:inp.domain ~uses_tools:inp.uses_tools
+     @ render_domain_para ~domains:inp.domains ~uses_tools:inp.uses_tools
      @ render_target_paras inp
      @ render_context_summary ~include_craft inp.context
      @ [ lens_section ])

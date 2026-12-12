@@ -57,7 +57,7 @@ type finding = {
 type repo_ctx = {
   rc_today : string;
   rc_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
-  rc_domain : Backpack.domain option;
+  rc_domains : Backpack.domain list;
   rc_context : Context_spec.t option;
   rc_quest : Quest_spec.t;
   rc_map_owns : string list;
@@ -419,8 +419,13 @@ let all_contracts (q : Quest_spec.t) : Quest_spec.contract_chapter list =
         Option.bind n.chapters (fun nc -> nc.Quest_spec.nc_contract))
       (Quest_spec.nodes q)
 
-let is_llm_tool_contract_gated (ctx : repo_ctx) =
-  ctx.rc_domain = Some Backpack.Llm_tool
+let is_domain_contract_gated (ctx : repo_ctx) =
+  ctx.rc_domains <> []
+  && is_forward_only_quest ctx.rc_quest
+  && not (is_micro_quest ctx.rc_quest)
+
+let is_web_automation_gated (ctx : repo_ctx) =
+  List.mem Backpack.Web_automation ctx.rc_domains
   && is_forward_only_quest ctx.rc_quest
   && not (is_micro_quest ctx.rc_quest)
 
@@ -442,16 +447,16 @@ let check_contract (ctx : repo_ctx) =
       else
         [ mk Contract "chapter.missing_contract" Major
             "Prod / high-blast-radius quests must declare chapters.contract (inputs/outputs)." ]
-    else if is_llm_tool_contract_gated ctx then
+    else if is_domain_contract_gated ctx then
       if has_io then []
       else
         [ mk Contract "chapter.missing_contract" Major
-            "Forward-only non-micro domain=\"llm-tool\" quests must declare chapters.contract (or node.chapters[].contract) inputs/outputs even in alpha." ]
+            "Forward-only non-micro domain quests must declare chapters.contract (or node.chapters[].contract) inputs/outputs even in alpha." ]
     else [] in
   let missing_err =
-    if is_llm_tool_contract_gated ctx && not has_err_codes then
-      [ mk Contract "domain.llm_tool.missing_error_codes" Major
-          "Forward-only non-micro domain=\"llm-tool\" quests must declare error_codes (HTTP status / E_* codes) in chapters.contract or node.chapters[].contract." ]
+    if is_domain_contract_gated ctx && not has_err_codes then
+      [ mk Contract "domain.missing_error_codes" Major
+          "Forward-only non-micro domain quests must declare error_codes (HTTP status / E_* codes) in chapters.contract or node.chapters[].contract." ]
     else [] in
   let texts =
     match q.chapters.ch_contract with
@@ -493,12 +498,12 @@ let check_design (ctx : repo_ctx) =
               "Standard/high-risk quests must record at least one entry in chapters.design.alternatives_considered." ]
     else [] in
   let missing_fm =
-    if is_high_risk ctx then
+    if is_high_risk ctx || is_web_automation_gated ctx then
       match ds_opt with
       | Some ds when ds.ds_failure_modes <> [] -> []
       | _ ->
           [ mk Design "chapter.missing_failure_modes" Major
-              "Prod / high-blast-radius quests must record chapters.design.failure_modes." ]
+              "Prod / high-blast-radius / web-automation quests must record chapters.design.failure_modes." ]
     else [] in
   let missing_rb =
     if is_high_risk ctx then

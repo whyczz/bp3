@@ -16,7 +16,7 @@ let base_inp : Pass.render_input = {
   intent = Some "Add SQLite cache";
   lifecycle = Some (Backpack.Alpha, Quest_spec.Repo_src);
   lifecycle_note = Some "Wright Brothers";
-  domain = None;
+  domains = [];
   uses_tools = [];
   context = None;
   target_path = Some "docs/quests/2026-12-06-demo/quest.json";
@@ -63,16 +63,28 @@ let case_optional_lifecycle_omitted_when_none _ =
   assert_bool "omits Uses tools when empty" (not (has body "Uses tools:"))
 
 let case_domain_and_uses_tools_posture _ =
+  let spec = List.hd Backpack.default_planning_passes.pp_entry in
   let inp =
     { base_inp with
-      domain = Some Backpack.Llm_tool;
+      domains = [ Backpack.Llm_tool ];
       uses_tools = [ "dewey"; "margin" ] } in
-  let spec = List.hd Backpack.default_planning_passes.pp_entry in
   let body = Pass.render_brief spec inp in
   assert_bool "includes Domain: llm-tool posture"
     (has body "Domain: llm-tool — Dewey 4-class HTTP JSON stdout envelope");
   assert_bool "includes Uses tools line"
-    (has body "Uses tools: dewey, margin")
+    (has body "Uses tools: dewey, margin");
+  let dual_inp =
+    { base_inp with
+      domains = [ Backpack.Web_automation; Backpack.Llm_tool ];
+      uses_tools = [] } in
+  let dual_body = Pass.render_brief spec dual_inp in
+  assert_bool "dual includes Domain: llm-tool posture"
+    (has dual_body "Domain: llm-tool — Dewey 4-class HTTP JSON stdout envelope");
+  assert_bool "dual includes Domain: web-automation posture"
+    (has dual_body "Domain: web-automation — API-first");
+  let idx_lt = Str.search_forward (Str.regexp_string "Domain: llm-tool —") dual_body 0 in
+  let idx_wa = Str.search_forward (Str.regexp_string "Domain: web-automation —") dual_body 0 in
+  assert_bool "canonical domain order (llm-tool before web-automation)" (idx_lt < idx_wa)
 
 let case_multi_custom_prompts_lookup _ =
   let pp : Backpack.planning_passes = {
