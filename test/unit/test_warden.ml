@@ -418,6 +418,91 @@ let case_plug_11_context_bloat_harness_aware _ =
   assert_equal ~printer:string_of_int 2 (List.length fs_dup);
   assert_bool "peak 590k kept" (List.exists (fun (f : Warden.finding) -> Tx.contains f.observed "590k") fs_dup)
 
+let case_plug_11_compact_advisory_80pct_threshold _ =
+  let run_one ?(role = "author") ~run ~ctx ?(turns = 10) () =
+    Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~role ~run ~ctx ~turns () ] () ]) in
+  (* AGY: <400k clean, [400k, 500k] compact_advisory Minor, >500k context_bloat Minor only *)
+  let fs_agy_399 = run_one ~run:"agy:a1" ~ctx:399_000 () in
+  assert_bool "agy 399k no compact_advisory" (not (has_rule "compact_advisory" fs_agy_399));
+  assert_bool "agy 399k no context_bloat" (not (has_rule "context_bloat" fs_agy_399));
+  let fs_agy_400 = run_one ~run:"agy:a1" ~ctx:400_000 () in
+  assert_bool "agy 400k boundary fires compact_advisory" (has_rule "compact_advisory" fs_agy_400);
+  assert_bool "agy 400k no context_bloat" (not (has_rule "context_bloat" fs_agy_400));
+  let fs_agy_420 = run_one ~run:"agy:a1" ~ctx:420_000 ~turns:12 () in
+  assert_bool "agy 420k fires compact_advisory" (has_rule "compact_advisory" fs_agy_420);
+  assert_bool "agy 420k no context_bloat" (not (has_rule "context_bloat" fs_agy_420));
+  let f_agy = find_rule "compact_advisory" fs_agy_420 in
+  assert_equal Warden.Minor f_agy.severity;
+  assert_equal Warden.Session f_agy.layer;
+  assert_equal ~printer:Fun.id "420k tok (12 turns)" f_agy.observed;
+  assert_equal ~printer:Fun.id ">= 400k tok (80% of agy limit)" f_agy.threshold;
+  assert_equal ~printer:Fun.id
+    "author context reached 420k tokens (>= 80% of 500k agy limit); run /compact before next node"
+    f_agy.summary;
+  let fs_agy_510 = run_one ~run:"agy:a1" ~ctx:510_000 () in
+  assert_bool "agy 510k fires context_bloat" (has_rule "context_bloat" fs_agy_510);
+  assert_bool "agy 510k does not double-fire compact_advisory" (not (has_rule "compact_advisory" fs_agy_510));
+  assert_equal Warden.Minor (find_rule "context_bloat" fs_agy_510).severity;
+  (* Pi/Claude: <120k clean, [120k, 150k] compact_advisory Minor, >150k context_bloat Minor only *)
+  let fs_pi_119 = run_one ~run:"pi:p1" ~ctx:119_000 () in
+  assert_bool "pi 119k no compact_advisory" (not (has_rule "compact_advisory" fs_pi_119));
+  assert_bool "pi 119k no context_bloat" (not (has_rule "context_bloat" fs_pi_119));
+  let fs_claude_119 = run_one ~run:"claude:c1" ~ctx:119_000 () in
+  assert_bool "claude 119k no compact_advisory" (not (has_rule "compact_advisory" fs_claude_119));
+  assert_bool "claude 119k no context_bloat" (not (has_rule "context_bloat" fs_claude_119));
+  let fs_pi_130 = run_one ~run:"pi:p1" ~ctx:130_000 ~turns:8 () in
+  assert_bool "pi 130k fires compact_advisory" (has_rule "compact_advisory" fs_pi_130);
+  assert_bool "pi 130k no context_bloat" (not (has_rule "context_bloat" fs_pi_130));
+  let f_pi = find_rule "compact_advisory" fs_pi_130 in
+  assert_equal Warden.Minor f_pi.severity;
+  assert_equal Warden.Session f_pi.layer;
+  assert_equal ~printer:Fun.id "130k tok (8 turns)" f_pi.observed;
+  assert_equal ~printer:Fun.id ">= 120k tok (80% of claude/pi limit)" f_pi.threshold;
+  assert_equal ~printer:Fun.id
+    "author context reached 130k tokens (>= 80% of 150k claude/pi limit); run /compact before next node"
+    f_pi.summary;
+  let fs_claude_130 = run_one ~run:"claude:c1" ~ctx:130_000 () in
+  assert_bool "claude 130k fires compact_advisory" (has_rule "compact_advisory" fs_claude_130);
+  assert_bool "claude 130k no context_bloat" (not (has_rule "context_bloat" fs_claude_130));
+  let fs_pi_160 = run_one ~run:"pi:p1" ~ctx:160_000 () in
+  assert_bool "pi 160k fires context_bloat" (has_rule "context_bloat" fs_pi_160);
+  assert_bool "pi 160k does not double-fire compact_advisory" (not (has_rule "compact_advisory" fs_pi_160));
+  let fs_claude_160 = run_one ~run:"claude:c1" ~ctx:160_000 () in
+  assert_bool "claude 160k fires context_bloat" (has_rule "context_bloat" fs_claude_160);
+  assert_bool "claude 160k does not double-fire compact_advisory" (not (has_rule "compact_advisory" fs_claude_160));
+  (* Grade role at >= 80% does not emit compact_advisory *)
+  let fs_grade_420 = run_one ~role:"grade" ~run:"agy:g1" ~ctx:420_000 () in
+  assert_bool "grade role does not emit compact_advisory" (not (has_rule "compact_advisory" fs_grade_420));
+  (* Multi-cycle dedup: one run crossing 420k then 510k emits ONLY context_bloat *)
+  let multi_band = [
+    mk_trace ~node:"n1" ~cycle:1 ~run:"agy:same" ~ctx:420_000 ~turns:10 ();
+    mk_trace ~node:"n2" ~cycle:1 ~run:"agy:same" ~ctx:510_000 ~turns:14 ();
+  ] in
+  let fs_multi = Warden.run (mk_ev [ mk_quest ~traces:multi_band () ]) in
+  let ctx_findings = List.filter (fun (f : Warden.finding) ->
+      f.rule = "context_bloat" || f.rule = "compact_advisory") fs_multi in
+  assert_equal ~printer:string_of_int 1 (List.length ctx_findings);
+  assert_equal ~printer:Fun.id "context_bloat" (List.hd ctx_findings).rule;
+  (* Multi-cycle dedup: 420k advisory then turn-based bloat (>45 turns, lower tok) emits ONLY context_bloat *)
+  let turn_over_adv = [
+    mk_trace ~node:"n1" ~cycle:1 ~run:"agy:same2" ~ctx:420_000 ~turns:10 ();
+    mk_trace ~node:"n2" ~cycle:1 ~run:"agy:same2" ~ctx:60_000 ~turns:46 ();
+  ] in
+  let fs_turn = Warden.run (mk_ev [ mk_quest ~traces:turn_over_adv () ]) in
+  let turn_findings = List.filter (fun (f : Warden.finding) ->
+      f.rule = "context_bloat" || f.rule = "compact_advisory") fs_turn in
+  assert_equal ~printer:string_of_int 1 (List.length turn_findings);
+  assert_equal ~printer:Fun.id "context_bloat" (List.hd turn_findings).rule;
+  (* Multi-cycle dedup within advisory band keeps peak 460k *)
+  let adv_peak = [
+    mk_trace ~node:"n1" ~cycle:1 ~run:"agy:same3" ~ctx:420_000 ~turns:10 ();
+    mk_trace ~node:"n2" ~cycle:1 ~run:"agy:same3" ~ctx:460_000 ~turns:12 ();
+  ] in
+  let fs_adv = Warden.run (mk_ev [ mk_quest ~traces:adv_peak () ]) in
+  let adv_findings = List.filter (fun (f : Warden.finding) -> f.rule = "compact_advisory") fs_adv in
+  assert_equal ~printer:string_of_int 1 (List.length adv_findings);
+  assert_bool "peak 460k kept" (Tx.contains (List.hd adv_findings).observed "460k")
+
 let case_plug_12_human_steer _ =
   (* session mid-node USER_INPUT fires *)
   let tr = mk_trace ~role:"author" ~user_steps:[ (14, 1795400000.) ] () in
@@ -2102,6 +2187,7 @@ let suite =
     "case_plug_9_groups_same_turn_parallel_errors" >:: case_plug_9_groups_same_turn_parallel_errors;
     "case_plug_10_full_gate_in_author" >:: case_plug_10_full_gate_in_author;
     "case_plug_11_context_bloat_harness_aware" >:: case_plug_11_context_bloat_harness_aware;
+    "case_plug_11_compact_advisory_80pct_threshold" >:: case_plug_11_compact_advisory_80pct_threshold;
     "case_plug_12_human_steer" >:: case_plug_12_human_steer;
     "case_human_gate_clean_and_planned_gates" >:: case_human_gate_clean_and_planned_gates;
     "case_standalone_session_scope_and_human_log_query" >:: case_standalone_session_scope_and_human_log_query;

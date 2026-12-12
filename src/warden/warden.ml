@@ -793,37 +793,51 @@ let plug_full_gate_in_author ev =
                      summary = Printf.sprintf "author ran make check-full %dx in one cycle; use make check for inner loop" n }
             else None) qe.qe_traces) ev.ev_quests
 
-(* 11. context_bloat: harness-aware (>150k claude/pi, >500k agy) or turns > 45.
-       Deduplicated per (quest, jt_run) keeping peak context/turns so one
-       multi-node inline author session emits one peak finding, not one per cycle. *)
+(* 11. context_bloat / compact_advisory: harness-aware (>150k claude/pi, >500k agy)
+       or turns > 45 emits Minor context_bloat; author context in [80%, 100%] of
+       ctx_limit (400k..500k agy, 120k..150k claude/pi) emits mutually exclusive
+       Minor compact_advisory. Deduplicated per (quest, jt_run) keeping highest
+       band then peak context/turns so one multi-node inline author session emits
+       only its highest-band finding, never double-firing both rules. *)
 let plug_context_bloat ev =
   List.concat_map (fun qe ->
       let best_by_run = Hashtbl.create 8 in
       List.iter (fun (tr : Tx.joined_trace) ->
           let is_agy = String.starts_with ~prefix:"agy:" tr.jt_run in
+          let harness = if is_agy then "agy" else "claude/pi" in
           let ctx_limit = if is_agy then 500_000 else 150_000 in
+          let advisory_limit = (ctx_limit * 80) / 100 in
           let turn_limit = 45 in
           let last_step = match List.rev tr.jt_events with
             | e :: _ -> e.te_step
             | [] -> tr.jt_turns in
           let cand =
             if tr.jt_context_end > ctx_limit then
-              Some ((tr.jt_context_end, tr.jt_turns),
+              Some ((2, tr.jt_context_end, tr.jt_turns),
                     { rule = "context_bloat"; layer = Session; severity = Minor;
                       quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                       observed = Printf.sprintf "%dk tok (%d turns)" (tr.jt_context_end / 1000) tr.jt_turns;
-                      threshold = Printf.sprintf "> %dk tok (%s)" (ctx_limit / 1000) (if is_agy then "agy" else "claude/pi");
+                      threshold = Printf.sprintf "> %dk tok (%s)" (ctx_limit / 1000) harness;
                       evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
                       summary = Printf.sprintf "%s context reached %dk tokens (> %dk %s limit)"
-                                  tr.jt_role (tr.jt_context_end / 1000) (ctx_limit / 1000) (if is_agy then "agy" else "claude/pi") })
+                                  tr.jt_role (tr.jt_context_end / 1000) (ctx_limit / 1000) harness })
             else if tr.jt_turns > turn_limit then
-              Some ((tr.jt_context_end, tr.jt_turns),
+              Some ((2, tr.jt_context_end, tr.jt_turns),
                     { rule = "context_bloat"; layer = Session; severity = Minor;
                       quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                       observed = Printf.sprintf "%d turns (%dk tok)" tr.jt_turns (tr.jt_context_end / 1000);
                       threshold = Printf.sprintf "> %d turns" turn_limit;
                       evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
                       summary = Printf.sprintf "%s session took %d turns (> %d)" tr.jt_role tr.jt_turns turn_limit })
+            else if tr.jt_role = "author" && tr.jt_context_end >= advisory_limit then
+              Some ((1, tr.jt_context_end, tr.jt_turns),
+                    { rule = "compact_advisory"; layer = Session; severity = Minor;
+                      quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
+                      observed = Printf.sprintf "%dk tok (%d turns)" (tr.jt_context_end / 1000) tr.jt_turns;
+                      threshold = Printf.sprintf ">= %dk tok (80%% of %s limit)" (advisory_limit / 1000) harness;
+                      evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
+                      summary = Printf.sprintf "author context reached %dk tokens (>= 80%% of %dk %s limit); run /compact before next node"
+                                  (tr.jt_context_end / 1000) (ctx_limit / 1000) harness })
             else None in
           match cand with
           | None -> ()
