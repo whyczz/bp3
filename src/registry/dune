@@ -1,0 +1,8 @@
+; Unified host registry & deployment plane (`bp3 registry` for 2A live-linked
+; tools, 2B zero-shell service adapters, capability discovery, and post-tag
+; release rollout). Pure core in Registry; SQLite v5 ledger in Registry_store;
+; thin I/O in Registry_io and CLI dispatch in Registry_cli.
+(library
+ (name bp3_registry)
+ (wrapped false)
+ (libraries bp3_db bp3_repo bp3_quest bp3_skills bp3_tool yojson unix))
