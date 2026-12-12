@@ -29,9 +29,11 @@ let clean_samples ?(node = "n1") () = [
 ]
 
 let clean_node ?(node = "n1") ?(kind = "code") ?(state = "landed") ?(entries = clean_entries ())
-    ?(samples = clean_samples ~node ()) ?(diff_churn = None) () =
+    ?(samples = clean_samples ~node ()) ?(diff_churn = None)
+    ?(lane = None) ?(code_files = None) () =
   { Warden.ne_node = node; ne_kind = kind; ne_state = state;
-    ne_entries = entries; ne_samples = samples; ne_diff_churn = diff_churn }
+    ne_entries = entries; ne_samples = samples; ne_diff_churn = diff_churn;
+    ne_lane = lane; ne_code_files = code_files }
 
 let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
     ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) ?(quest_spec = None)
@@ -415,6 +417,91 @@ let case_plug_11_context_bloat_harness_aware _ =
       (Warden.run (mk_ev [ mk_quest ~traces:dup_traces () ])) in
   assert_equal ~printer:string_of_int 2 (List.length fs_dup);
   assert_bool "peak 590k kept" (List.exists (fun (f : Warden.finding) -> Tx.contains f.observed "590k") fs_dup)
+
+let case_plug_11_compact_advisory_80pct_threshold _ =
+  let run_one ?(role = "author") ~run ~ctx ?(turns = 10) () =
+    Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~role ~run ~ctx ~turns () ] () ]) in
+  (* AGY: <400k clean, [400k, 500k] compact_advisory Minor, >500k context_bloat Minor only *)
+  let fs_agy_399 = run_one ~run:"agy:a1" ~ctx:399_000 () in
+  assert_bool "agy 399k no compact_advisory" (not (has_rule "compact_advisory" fs_agy_399));
+  assert_bool "agy 399k no context_bloat" (not (has_rule "context_bloat" fs_agy_399));
+  let fs_agy_400 = run_one ~run:"agy:a1" ~ctx:400_000 () in
+  assert_bool "agy 400k boundary fires compact_advisory" (has_rule "compact_advisory" fs_agy_400);
+  assert_bool "agy 400k no context_bloat" (not (has_rule "context_bloat" fs_agy_400));
+  let fs_agy_420 = run_one ~run:"agy:a1" ~ctx:420_000 ~turns:12 () in
+  assert_bool "agy 420k fires compact_advisory" (has_rule "compact_advisory" fs_agy_420);
+  assert_bool "agy 420k no context_bloat" (not (has_rule "context_bloat" fs_agy_420));
+  let f_agy = find_rule "compact_advisory" fs_agy_420 in
+  assert_equal Warden.Minor f_agy.severity;
+  assert_equal Warden.Session f_agy.layer;
+  assert_equal ~printer:Fun.id "420k tok (12 turns)" f_agy.observed;
+  assert_equal ~printer:Fun.id ">= 400k tok (80% of agy limit)" f_agy.threshold;
+  assert_equal ~printer:Fun.id
+    "author context reached 420k tokens (>= 80% of 500k agy limit); run /compact before next node"
+    f_agy.summary;
+  let fs_agy_510 = run_one ~run:"agy:a1" ~ctx:510_000 () in
+  assert_bool "agy 510k fires context_bloat" (has_rule "context_bloat" fs_agy_510);
+  assert_bool "agy 510k does not double-fire compact_advisory" (not (has_rule "compact_advisory" fs_agy_510));
+  assert_equal Warden.Minor (find_rule "context_bloat" fs_agy_510).severity;
+  (* Pi/Claude: <120k clean, [120k, 150k] compact_advisory Minor, >150k context_bloat Minor only *)
+  let fs_pi_119 = run_one ~run:"pi:p1" ~ctx:119_000 () in
+  assert_bool "pi 119k no compact_advisory" (not (has_rule "compact_advisory" fs_pi_119));
+  assert_bool "pi 119k no context_bloat" (not (has_rule "context_bloat" fs_pi_119));
+  let fs_claude_119 = run_one ~run:"claude:c1" ~ctx:119_000 () in
+  assert_bool "claude 119k no compact_advisory" (not (has_rule "compact_advisory" fs_claude_119));
+  assert_bool "claude 119k no context_bloat" (not (has_rule "context_bloat" fs_claude_119));
+  let fs_pi_130 = run_one ~run:"pi:p1" ~ctx:130_000 ~turns:8 () in
+  assert_bool "pi 130k fires compact_advisory" (has_rule "compact_advisory" fs_pi_130);
+  assert_bool "pi 130k no context_bloat" (not (has_rule "context_bloat" fs_pi_130));
+  let f_pi = find_rule "compact_advisory" fs_pi_130 in
+  assert_equal Warden.Minor f_pi.severity;
+  assert_equal Warden.Session f_pi.layer;
+  assert_equal ~printer:Fun.id "130k tok (8 turns)" f_pi.observed;
+  assert_equal ~printer:Fun.id ">= 120k tok (80% of claude/pi limit)" f_pi.threshold;
+  assert_equal ~printer:Fun.id
+    "author context reached 130k tokens (>= 80% of 150k claude/pi limit); run /compact before next node"
+    f_pi.summary;
+  let fs_claude_130 = run_one ~run:"claude:c1" ~ctx:130_000 () in
+  assert_bool "claude 130k fires compact_advisory" (has_rule "compact_advisory" fs_claude_130);
+  assert_bool "claude 130k no context_bloat" (not (has_rule "context_bloat" fs_claude_130));
+  let fs_pi_160 = run_one ~run:"pi:p1" ~ctx:160_000 () in
+  assert_bool "pi 160k fires context_bloat" (has_rule "context_bloat" fs_pi_160);
+  assert_bool "pi 160k does not double-fire compact_advisory" (not (has_rule "compact_advisory" fs_pi_160));
+  let fs_claude_160 = run_one ~run:"claude:c1" ~ctx:160_000 () in
+  assert_bool "claude 160k fires context_bloat" (has_rule "context_bloat" fs_claude_160);
+  assert_bool "claude 160k does not double-fire compact_advisory" (not (has_rule "compact_advisory" fs_claude_160));
+  (* Grade role at >= 80% does not emit compact_advisory *)
+  let fs_grade_420 = run_one ~role:"grade" ~run:"agy:g1" ~ctx:420_000 () in
+  assert_bool "grade role does not emit compact_advisory" (not (has_rule "compact_advisory" fs_grade_420));
+  (* Multi-cycle dedup: one run crossing 420k then 510k emits ONLY context_bloat *)
+  let multi_band = [
+    mk_trace ~node:"n1" ~cycle:1 ~run:"agy:same" ~ctx:420_000 ~turns:10 ();
+    mk_trace ~node:"n2" ~cycle:1 ~run:"agy:same" ~ctx:510_000 ~turns:14 ();
+  ] in
+  let fs_multi = Warden.run (mk_ev [ mk_quest ~traces:multi_band () ]) in
+  let ctx_findings = List.filter (fun (f : Warden.finding) ->
+      f.rule = "context_bloat" || f.rule = "compact_advisory") fs_multi in
+  assert_equal ~printer:string_of_int 1 (List.length ctx_findings);
+  assert_equal ~printer:Fun.id "context_bloat" (List.hd ctx_findings).rule;
+  (* Multi-cycle dedup: 420k advisory then turn-based bloat (>45 turns, lower tok) emits ONLY context_bloat *)
+  let turn_over_adv = [
+    mk_trace ~node:"n1" ~cycle:1 ~run:"agy:same2" ~ctx:420_000 ~turns:10 ();
+    mk_trace ~node:"n2" ~cycle:1 ~run:"agy:same2" ~ctx:60_000 ~turns:46 ();
+  ] in
+  let fs_turn = Warden.run (mk_ev [ mk_quest ~traces:turn_over_adv () ]) in
+  let turn_findings = List.filter (fun (f : Warden.finding) ->
+      f.rule = "context_bloat" || f.rule = "compact_advisory") fs_turn in
+  assert_equal ~printer:string_of_int 1 (List.length turn_findings);
+  assert_equal ~printer:Fun.id "context_bloat" (List.hd turn_findings).rule;
+  (* Multi-cycle dedup within advisory band keeps peak 460k *)
+  let adv_peak = [
+    mk_trace ~node:"n1" ~cycle:1 ~run:"agy:same3" ~ctx:420_000 ~turns:10 ();
+    mk_trace ~node:"n2" ~cycle:1 ~run:"agy:same3" ~ctx:460_000 ~turns:12 ();
+  ] in
+  let fs_adv = Warden.run (mk_ev [ mk_quest ~traces:adv_peak () ]) in
+  let adv_findings = List.filter (fun (f : Warden.finding) -> f.rule = "compact_advisory") fs_adv in
+  assert_equal ~printer:string_of_int 1 (List.length adv_findings);
+  assert_bool "peak 460k kept" (Tx.contains (List.hd adv_findings).observed "460k")
 
 let case_plug_12_human_steer _ =
   (* session mid-node USER_INPUT fires *)
@@ -1143,7 +1230,7 @@ let case_red_ink_layer2_lgtm_integrity_and_tick_drift _ =
   let turns = [
     mk_turn 10 "2026-12-06T10:00:45Z" "ask_question" "A1: Yes ship shape!";
     mk_turn 20 "2026-12-06T10:02:00Z" "user_input" "wait explain output";
-    mk_turn 21 "2026-12-06T10:02:30Z" "user_input" "what about error codes";
+    mk_turn 21 "2026-12-06T10:02:30Z" "user_input" "update the error codes section";
     mk_turn 22 "2026-12-06T10:03:00Z" "ask_question" "A1: keep E_INVALID_SPEC";
     mk_turn 23 "2026-12-06T10:04:00Z" "user_input" "still thinking about output";
   ] in
@@ -1324,7 +1411,7 @@ let case_human_gate_fix_split_from_post_land_bugfix _ =
         entry ~ts:"2026-12-04T09:50:00Z" ~to_:"todo" "create";
         entry ~ts:approve_ts ~to_:"landed" ~reason:"live dogfood ok" "approve";
       ];
-      ne_samples = []; ne_diff_churn = None } in
+      ne_samples = []; ne_diff_churn = None; ne_lane = None; ne_code_files = None } in
   let c_dogfood = { Warden.plc_sha = "64a932c9999"; plc_subject = "fix: live dogfood tweak"; plc_ts = Some (sec "2026-12-04T10:05:00Z") } in
   let c_at_bound = { Warden.plc_sha = "77b932c9999"; plc_subject = "fix: exact approve second"; plc_ts = Some (sec "2026-12-04T10:10:00Z") } in
   let c_post = { Warden.plc_sha = "deadbeef000"; plc_subject = "fix: post-goal_fin hotfix"; plc_ts = Some (sec "2026-12-04T10:15:00Z") } in
@@ -1380,6 +1467,8 @@ let law_post_land_commit_split_conserves_commits =
         ne_entries = [ entry ~ts:(iso gate_m) ~to_:"landed" ~reason:"ok" "approve" ];
         ne_samples = [];
         ne_diff_churn = None;
+        ne_lane = None;
+        ne_code_files = None;
       } in
       let commits =
         List.mapi (fun i m_opt ->
@@ -1928,8 +2017,143 @@ let case_ticket_53_cutover_grade_inversion_weight _ =
   assert_bool "time branch never carries [cutover-weighted]"
     (not (Tx.contains f_both.threshold "[cutover-weighted]"))
 
+let case_ticket_59_qa_turns_and_slash_quest_cmds _ =
+  let mk_it ?(edges = []) said : Warden.interaction = {
+    i_phase = "red-ink"; i_session_id = "s1"; i_harness = "pi";
+    i_step = 1; i_ts = 100.; i_iso = ""; i_source = "user_input";
+    i_agent_asked = ""; i_human_said = said; i_nearby_edges = edges;
+  } in
+  (* Pure Q&A / research turns with no nearby edges -> true *)
+  List.iter (fun s ->
+      assert_bool ("expected Q&A: " ^ s) (Warden.is_qa_or_research_turn (mk_it s)))
+    [ "What does plug_red_ink_integrity check?";
+      "why did we pick SQLite";
+      "how does assign partition windows";
+      "where is count_turns_in_slice_window defined";
+      "explain the two-layer warden design";
+      "research prior art in src/quest/tx.ml";
+      "check existing tests for red_ink_tick_drift";
+      "can you inspect warden.ml";
+      "could you look at agy_tx.ml";
+      "does this touch the schema";
+      "is that backwards compatible";
+      "just confirming the blast radius?" ];
+  (* Approval/edit verbs, nearby edges, prefix collisions, or non-questions -> false *)
+  List.iter (fun (label, it) ->
+      assert_bool ("expected NOT Q&A: " ^ label) (not (Warden.is_qa_or_research_turn it)))
+    [ ("nearby edge", mk_it ~edges:[ "handoff" ] "what does this do?");
+      ("lgtm?", mk_it "lgtm?");
+      ("approve", mk_it "can you approve this?");
+      ("adopt", mk_it "adopt the simpler design?");
+      ("change", mk_it "can you change the threshold?");
+      ("edit", mk_it "could you edit warden.ml?");
+      ("update", mk_it "what if we update error codes?");
+      ("rename", mk_it "rename foo to bar?");
+      ("cut", mk_it "cut node 3?");
+      ("drop", mk_it "drop that field?");
+      ("add", mk_it "can you add a lint?");
+      ("remove", mk_it "remove the old flag?");
+      ("move", mk_it "move this to tx.ml?");
+      ("split", mk_it "split into two nodes?");
+      ("merge", mk_it "merge nodes 1 and 2?");
+      ("prefix collision issue", mk_it "issue with error codes");
+      ("prefix collision whatever", mk_it "whatever works");
+      ("plain statement", mk_it "keep E_INVALID_SPEC");
+      ("empty", mk_it "") ];
+  (* End-to-end red_ink_tick_drift: 5 pure Q&A turns and 0 ticks -> NO drift *)
+  let sec ts = Option.get (Tx.seconds ts) in
+  let mk_turn step ts said = {
+    Tx.ht_step = step; ht_ts = sec ts; ht_iso = ts; ht_source = "user_input";
+    ht_agent_asked = ""; ht_human_said = said; ht_nearby_edges = [];
+  } in
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/q-qa/quest.red-ink.json" ]
+      ~baseline_items:[ "a" ] ~shape_hash:"" ~artifact_sha256:"h0"
+      ~ts:"2026-12-12T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-qa" [ start_ev ]) in
+  let adv1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h1" ~ts:"2026-12-12T10:10:00Z" s0
+      (Red_ink.Cmd_advance { owner_quote = "lgtm shape"; shape_hash = "" })) in
+  let qa_turns = [
+    mk_turn 1 "2026-12-12T10:01:00Z" "what files does this touch?";
+    mk_turn 2 "2026-12-12T10:02:00Z" "why did we keep joined_trace unchanged";
+    mk_turn 3 "2026-12-12T10:03:00Z" "explain how pi_tx parses user_steps";
+    mk_turn 4 "2026-12-12T10:04:00Z" "research how agy_tx strips /compact";
+    mk_turn 5 "2026-12-12T10:05:00Z" "does claude_tx have two parsers?";
+    mk_turn 6 "2026-12-12T10:09:00Z" "lgtm shape";
+  ] in
+  let fs_qa = Warden.run (mk_ev [ mk_quest ~quest:"q-qa" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv1 ] ~red_ink_human_turns:qa_turns () ]) in
+  assert_bool "pure Q&A turns do not trigger red_ink_tick_drift"
+    (not (has_rule "red_ink_tick_drift" fs_qa));
+  (* 4 edit/approval turns (even with '?') and 0 ticks -> MUST fire Major red_ink_tick_drift *)
+  let edit_turns = [
+    mk_turn 1 "2026-12-12T10:01:00Z" "can you update the error codes?";
+    mk_turn 2 "2026-12-12T10:02:00Z" "rename the predicate to is_ticket_ping_text?";
+    mk_turn 3 "2026-12-12T10:03:00Z" "add a unit test for claude_tx";
+    mk_turn 4 "2026-12-12T10:09:00Z" "lgtm shape";
+  ] in
+  let fs_edit = Warden.run (mk_ev [ mk_quest ~quest:"q-qa" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv1 ] ~red_ink_human_turns:edit_turns () ]) in
+  assert_bool "4 edit/approval turns with 0 ticks still trigger red_ink_tick_drift"
+    (has_rule "red_ink_tick_drift" fs_edit);
+  assert_equal Warden.Major (find_rule "red_ink_tick_drift" fs_edit).severity;
+  (* is_slash_quest_cmd recognizes /induct-human-in-loop and /induct-map while retaining historical cmds *)
+  List.iter (fun cmd ->
+      assert_bool ("expected slash quest cmd: " ^ cmd) (Warden.is_slash_quest_cmd cmd))
+    [ "/induct-human-in-loop"; "/induct-map"; "/induct-yolo"; "/induct-quest-yolo";
+      "/induct"; "/induct-quest"; "/red-ink"; "/warden" ];
+  List.iter (fun cmd ->
+      assert_bool ("expected NOT slash quest cmd: " ^ cmd) (not (Warden.is_slash_quest_cmd cmd)))
+    [ "/compact"; "/help"; "induct-human-in-loop" ];
+  assert_equal [ "2026-12-12-demo" ]
+    (Warden.extract_cmd_quest_targets ~include_slash:true "/induct-human-in-loop 2026-12-12-demo");
+  assert_equal [ "2026-12-12-demo" ]
+    (Warden.extract_cmd_quest_targets ~include_slash:true "/induct-map 2026-12-12-demo");
+  assert_equal [ "2026-12-12-demo" ]
+    (Warden.extract_cmd_quest_targets ~include_slash:true "/induct-yolo 2026-12-12-demo")
+
+let case_ticket_61_micro_zero_code_grade_inversion _ =
+  let time_inv_samples = [
+    sample "grade.wall_s" 319.; sample "author.wall_s" 212.;
+    sample "grade.tokens_out" 100.; sample "author.tokens_out" 500.;
+  ] in
+  let tok_inv_samples = [
+    sample "grade.wall_s" 100.; sample "author.wall_s" 120.;
+    sample "grade.tokens_out" 30_000.; sample "author.tokens_out" 15_000.;
+  ] in
+  (* 1. micro + 0 code files stays clean on both time and token inversion (case-insensitive trimmed) *)
+  let micro_zero_time = clean_node ~samples:time_inv_samples ~lane:(Some "micro") ~code_files:(Some 0) () in
+  assert_bool "micro + 0 code files exempts time grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ micro_zero_time ] () ]))));
+  let micro_zero_tok = clean_node ~samples:tok_inv_samples ~lane:(Some "  Micro ") ~code_files:(Some 0) () in
+  assert_bool "micro (trimmed/ci) + 0 code files exempts token grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ micro_zero_tok ] () ]))));
+  (* 2. micro + 1 code file still fires Major *)
+  let micro_code = clean_node ~samples:time_inv_samples ~lane:(Some "micro") ~code_files:(Some 1) () in
+  let fs_mc = Warden.run (mk_ev [ mk_quest ~nodes:[ micro_code ] () ]) in
+  assert_bool "micro + 1 code file still fires grade_inversion" (has_rule "grade_inversion" fs_mc);
+  assert_equal Warden.Major (find_rule "grade_inversion" fs_mc).severity;
+  (* 3. standard + 0 code files still fires Major *)
+  let std_zero = clean_node ~samples:time_inv_samples ~lane:(Some "standard") ~code_files:(Some 0) () in
+  let fs_sz = Warden.run (mk_ev [ mk_quest ~nodes:[ std_zero ] () ]) in
+  assert_bool "standard + 0 code files still fires grade_inversion" (has_rule "grade_inversion" fs_sz);
+  assert_equal Warden.Major (find_rule "grade_inversion" fs_sz).severity;
+  (* 4. micro + None code_files still fires Major *)
+  let micro_none = clean_node ~samples:time_inv_samples ~lane:(Some "micro") ~code_files:None () in
+  let fs_mn = Warden.run (mk_ev [ mk_quest ~nodes:[ micro_none ] () ]) in
+  assert_bool "micro + None code_files still fires grade_inversion" (has_rule "grade_inversion" fs_mn);
+  assert_equal Warden.Major (find_rule "grade_inversion" fs_mn).severity;
+  (* 5. None lane + 0 code files still fires Major *)
+  let none_zero = clean_node ~samples:time_inv_samples ~lane:None ~code_files:(Some 0) () in
+  let fs_nz = Warden.run (mk_ev [ mk_quest ~nodes:[ none_zero ] () ]) in
+  assert_bool "None lane + 0 code files still fires grade_inversion" (has_rule "grade_inversion" fs_nz);
+  assert_equal Warden.Major (find_rule "grade_inversion" fs_nz).severity
+
 let suite =
   "warden" >::: [
+    "case_ticket_61_micro_zero_code_grade_inversion" >:: case_ticket_61_micro_zero_code_grade_inversion;
+    "case_ticket_59_qa_turns_and_slash_quest_cmds" >:: case_ticket_59_qa_turns_and_slash_quest_cmds;
     "case_ticket_53_cutover_grade_inversion_weight" >:: case_ticket_53_cutover_grade_inversion_weight;
     "case_ticket_49_human_log_secret_redaction" >:: case_ticket_49_human_log_secret_redaction;
     "case_ticket_51_exit_pass_back_downgrade_and_guards" >:: case_ticket_51_exit_pass_back_downgrade_and_guards;
@@ -1963,6 +2187,7 @@ let suite =
     "case_plug_9_groups_same_turn_parallel_errors" >:: case_plug_9_groups_same_turn_parallel_errors;
     "case_plug_10_full_gate_in_author" >:: case_plug_10_full_gate_in_author;
     "case_plug_11_context_bloat_harness_aware" >:: case_plug_11_context_bloat_harness_aware;
+    "case_plug_11_compact_advisory_80pct_threshold" >:: case_plug_11_compact_advisory_80pct_threshold;
     "case_plug_12_human_steer" >:: case_plug_12_human_steer;
     "case_human_gate_clean_and_planned_gates" >:: case_human_gate_clean_and_planned_gates;
     "case_standalone_session_scope_and_human_log_query" >:: case_standalone_session_scope_and_human_log_query;

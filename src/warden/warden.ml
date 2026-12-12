@@ -56,6 +56,8 @@ type node_evidence = {
   ne_entries : ledger_entry list;
   ne_samples : Metrics.sample list;
   ne_diff_churn : (int * int) option;
+  ne_lane : string option;
+  ne_code_files : int option;
 }
 
 type desk_info = {
@@ -448,9 +450,20 @@ let tok_inverted ~diff_churn ~grade_out ~author_out ~n_roles =
   && author_out > 0.
   && grade_out > author_out *. (1.5 *. role_mult *. cut_mult)
 
+(* Ticket #61: exempt lane=micro nodes whose handed-off commits touched zero
+   code files (strictly docs/skills/non-code). Standard/high-blast-radius,
+   unknown (None), or any code-touching micro node stays strictly enforced. *)
+let is_micro_zero_code (ne : node_evidence) =
+  match ne.ne_lane, ne.ne_code_files with
+  | Some lane, Some 0 ->
+      String.lowercase_ascii (String.trim lane) = "micro"
+  | _ -> false
+
 let plug_grade_inversion ev =
   List.concat_map (fun qe ->
       List.filter_map (fun ne ->
+          if is_micro_zero_code ne then None
+          else
           let (gt, g_kind) = pick_node_time_sum ~prefix:"grade" ~require_positive_active:false ne.ne_samples in
           let (at, a_kind) = pick_node_time_sum ~prefix:"author" ~require_positive_active:true ne.ne_samples in
           let go = Metrics.sum_metric ne.ne_samples "grade.tokens_out" in
@@ -780,37 +793,51 @@ let plug_full_gate_in_author ev =
                      summary = Printf.sprintf "author ran make check-full %dx in one cycle; use make check for inner loop" n }
             else None) qe.qe_traces) ev.ev_quests
 
-(* 11. context_bloat: harness-aware (>150k claude/pi, >500k agy) or turns > 45.
-       Deduplicated per (quest, jt_run) keeping peak context/turns so one
-       multi-node inline author session emits one peak finding, not one per cycle. *)
+(* 11. context_bloat / compact_advisory: harness-aware (>150k claude/pi, >500k agy)
+       or turns > 45 emits Minor context_bloat; author context in [80%, 100%] of
+       ctx_limit (400k..500k agy, 120k..150k claude/pi) emits mutually exclusive
+       Minor compact_advisory. Deduplicated per (quest, jt_run) keeping highest
+       band then peak context/turns so one multi-node inline author session emits
+       only its highest-band finding, never double-firing both rules. *)
 let plug_context_bloat ev =
   List.concat_map (fun qe ->
       let best_by_run = Hashtbl.create 8 in
       List.iter (fun (tr : Tx.joined_trace) ->
           let is_agy = String.starts_with ~prefix:"agy:" tr.jt_run in
+          let harness = if is_agy then "agy" else "claude/pi" in
           let ctx_limit = if is_agy then 500_000 else 150_000 in
+          let advisory_limit = (ctx_limit * 80) / 100 in
           let turn_limit = 45 in
           let last_step = match List.rev tr.jt_events with
             | e :: _ -> e.te_step
             | [] -> tr.jt_turns in
           let cand =
             if tr.jt_context_end > ctx_limit then
-              Some ((tr.jt_context_end, tr.jt_turns),
+              Some ((2, tr.jt_context_end, tr.jt_turns),
                     { rule = "context_bloat"; layer = Session; severity = Minor;
                       quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                       observed = Printf.sprintf "%dk tok (%d turns)" (tr.jt_context_end / 1000) tr.jt_turns;
-                      threshold = Printf.sprintf "> %dk tok (%s)" (ctx_limit / 1000) (if is_agy then "agy" else "claude/pi");
+                      threshold = Printf.sprintf "> %dk tok (%s)" (ctx_limit / 1000) harness;
                       evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
                       summary = Printf.sprintf "%s context reached %dk tokens (> %dk %s limit)"
-                                  tr.jt_role (tr.jt_context_end / 1000) (ctx_limit / 1000) (if is_agy then "agy" else "claude/pi") })
+                                  tr.jt_role (tr.jt_context_end / 1000) (ctx_limit / 1000) harness })
             else if tr.jt_turns > turn_limit then
-              Some ((tr.jt_context_end, tr.jt_turns),
+              Some ((2, tr.jt_context_end, tr.jt_turns),
                     { rule = "context_bloat"; layer = Session; severity = Minor;
                       quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                       observed = Printf.sprintf "%d turns (%dk tok)" tr.jt_turns (tr.jt_context_end / 1000);
                       threshold = Printf.sprintf "> %d turns" turn_limit;
                       evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
                       summary = Printf.sprintf "%s session took %d turns (> %d)" tr.jt_role tr.jt_turns turn_limit })
+            else if tr.jt_role = "author" && tr.jt_context_end >= advisory_limit then
+              Some ((1, tr.jt_context_end, tr.jt_turns),
+                    { rule = "compact_advisory"; layer = Session; severity = Minor;
+                      quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
+                      observed = Printf.sprintf "%dk tok (%d turns)" (tr.jt_context_end / 1000) tr.jt_turns;
+                      threshold = Printf.sprintf ">= %dk tok (80%% of %s limit)" (advisory_limit / 1000) harness;
+                      evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
+                      summary = Printf.sprintf "author context reached %dk tokens (>= 80%% of %dk %s limit); run /compact before next node"
+                                  (tr.jt_context_end / 1000) (ctx_limit / 1000) harness })
             else None in
           match cand with
           | None -> ()
@@ -1112,12 +1139,45 @@ let turns_in_quote_window ~prev_ts ~ev_ts (turns : Tx.human_turn list) =
       List.filter (fun (ht : Tx.human_turn) -> ht.ht_ts = 0. || ht.ht_ts <= hi_eff) turns
   | _, None -> turns
 
+let qa_question_prefixes = [
+  "what"; "why"; "how"; "where"; "explain"; "research"; "check";
+  "can you"; "could you"; "does"; "is";
+]
+
+let qa_edit_or_approval_verbs = [
+  "lgtm"; "approve"; "adopt"; "change"; "edit"; "update"; "rename";
+  "cut"; "drop"; "add"; "remove"; "move"; "split"; "merge";
+]
+
+let starts_with_word s prefix =
+  let pn = String.length prefix and sn = String.length s in
+  sn >= pn
+  && String.sub s 0 pn = prefix
+  && (sn = pn
+      || match s.[pn] with
+         | ' ' | '?' | ':' | ',' | ';' | '.' | '-' | '\'' -> true
+         | _ -> false)
+
+(* Pure Q&A/research turn predicate (Ticket #59): exempts non-mutating
+   questions/research turns (no nearby edges, no approval/edit verbs)
+   from inflating red_ink_tick_drift counts. *)
+let is_qa_or_research_fields ~nearby_edges ~human_said =
+  if nearby_edges <> [] then false
+  else
+    let norm = String.lowercase_ascii (Tx.collapse_ws human_said) in
+    norm <> ""
+    && not (List.exists (fun v -> Tx.has_word norm v) qa_edit_or_approval_verbs)
+    && (String.ends_with ~suffix:"?" norm
+        || List.exists (fun p -> starts_with_word norm p) qa_question_prefixes)
+
 let count_turns_in_slice_window (w : red_ink_window) (turns : Tx.human_turn list) =
   match w.rw_start_ts with
   | None -> 0
   | Some lo ->
       List.fold_left (fun acc (ht : Tx.human_turn) ->
-          if ht.ht_ts <= 0. then acc
+          if ht.ht_ts <= 0.
+             || is_qa_or_research_fields ~nearby_edges:ht.ht_nearby_edges ~human_said:ht.ht_human_said
+          then acc
           else
             let ge_lo = if w.rw_inclusive_start then ht.ht_ts >= lo else ht.ht_ts > lo in
             let le_hi = match w.rw_end_ts with None -> true | Some hi -> ht.ht_ts <= hi in
@@ -1489,6 +1549,9 @@ type interaction = {
   i_nearby_edges : string list;
 }
 
+let is_qa_or_research_turn (it : interaction) =
+  is_qa_or_research_fields ~nearby_edges:it.i_nearby_edges ~human_said:it.i_human_said
+
 let parse_quest_session_events text =
   String.split_on_char '\n' text
   |> List.filter_map (fun ln ->
@@ -1715,8 +1778,8 @@ let is_bp3_cmd_token tok =
 
 let is_slash_quest_cmd tok =
   match String.lowercase_ascii tok with
-  | "/red-ink" | "/induct" | "/induct-yolo" | "/induct-quest"
-  | "/induct-quest-yolo" | "/warden" -> true
+  | "/red-ink" | "/induct" | "/induct-human-in-loop" | "/induct-map"
+  | "/induct-yolo" | "/induct-quest" | "/induct-quest-yolo" | "/warden" -> true
   | _ -> false
 
 let red_ink_target_of_args args =

@@ -302,9 +302,64 @@ let case_pi_codemode_casts_handoff _ =
   assert_bool "different codemode scripts sharing prefix get different hashes"
     (List.nth heads 0 <> List.nth heads 1)
 
+let case_ticket_ping_filtering_across_harnesses _ =
+  (* Pure ticket-filing pings -> true *)
+  List.iter (fun s ->
+      assert_bool ("expected ticket ping: " ^ s) (Tx.is_ticket_ping_text s))
+    [ "bp3 ticket add --title 'calibrate warden'";
+      "file a bp3 ticket for the 80% compact advisory";
+      "please create a ticket about split skill wiring";
+      "add a ticket for micro grade_inversion";
+      "open a ticket for warden calibration";
+      "log a ticket: check retry threshold" ];
+  (* Real steers, mixed ticket + edit, empty, or overly long -> false *)
+  List.iter (fun s ->
+      assert_bool ("expected NOT ticket ping: " ^ s) (not (Tx.is_ticket_ping_text s)))
+    [ "";
+      "steer: check edge case";
+      "file a ticket AND also rewrite foo.ml";
+      "stop and file a ticket instead";
+      "change the threshold and file a bp3 ticket";
+      "don't use regex, file a bp3 ticket";
+      "fix warden.ml and add a ticket";
+      "edit src/warden/warden.ml and create a ticket";
+      "file a bp3 ticket " ^ String.make 300 'x' ];
+  (* Pi_tx: skips pure ticket ping, keeps kickoff and real mid-node steers *)
+  let pi_lines =
+    grader @ [
+      user ~ts:"2026-11-21T12:00:45.000Z" "file a bp3 ticket for warden calibration";
+      user ~ts:"2026-11-21T12:00:50.000Z" "file a ticket AND also rewrite foo.ml";
+      user ~ts:"2026-11-21T12:00:55.000Z" "steer: check edge case";
+    ] in
+  let ptx = Pi_tx.parse (Gen.text pi_lines) in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 3; 9; 10 ] (List.map fst ptx.s_user_steps);
+  (* Agy_tx: skips pure ticket ping inside <USER_REQUEST>, keeps real steer *)
+  let agy_lines = [
+    {|{"step_index":1,"type":"USER_INPUT","created_at":"2026-11-21T12:00:00Z","content":"<USER_REQUEST>\n/induct 2026-12-12-demo\n</USER_REQUEST>"}|};
+    {|{"step_index":2,"type":"USER_INPUT","created_at":"2026-11-21T12:00:10Z","content":"<USER_REQUEST>\nplease file a bp3 ticket for split wiring\n</USER_REQUEST>"}|};
+    {|{"step_index":3,"type":"USER_INPUT","created_at":"2026-11-21T12:00:20Z","content":"<USER_REQUEST>\nstop and change the error code\n</USER_REQUEST>"}|};
+  ] in
+  let atx = Agy_tx.parse (Gen.text agy_lines) in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 1; 3 ] (List.map fst atx.s_user_steps);
+  (* Claude_tx: parse and parse_session both skip pure ticket ping and keep real steer *)
+  let claude_lines = [
+    {|{"type":"user","timestamp":"2026-11-21T12:00:00Z","sessionId":"s1","message":{"role":"user","content":"run quest"}}|};
+    {|{"type":"user","timestamp":"2026-11-21T12:00:10Z","sessionId":"s1","message":{"role":"user","content":"bp3 ticket add --title 'compact advisory'"}}|};
+    {|{"type":"user","timestamp":"2026-11-21T12:00:20Z","sessionId":"s1","message":{"role":"user","content":"file a ticket AND also rewrite foo.ml"}}|};
+  ] in
+  let ctx = Claude_tx.parse (Gen.text claude_lines) in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 1; 3 ] (List.map fst ctx.s_user_steps);
+  let csess = Claude_tx.parse_session (Gen.text claude_lines) in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 1; 3 ] (List.map fst csess.s_user_steps)
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
+       "case_ticket_ping_filtering_across_harnesses" >:: case_ticket_ping_filtering_across_harnesses;
        "case_pi_codemode_casts_handoff" >:: case_pi_codemode_casts_handoff;
        "case_a_pi_session_reads_into_the_claude_cost_record" >:: case_a_pi_session_reads_into_the_claude_cost_record;
        "case_self_check_fails_on_a_bad_total_a_missing_count_or_an_unpaired_call" >:: case_self_check_fails_on_a_bad_total_a_missing_count_or_an_unpaired_call;

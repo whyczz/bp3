@@ -31,8 +31,8 @@ let parse_config_flags args =
     | stray :: _ -> usage ("stray positional: " ^ stray) in
   loop false "json" false args
 
-let with_warnings id is_write fields =
-  match warnings_of id is_write with
+let with_warnings ?(extra = []) id is_write fields =
+  match warnings_of id is_write @ extra with
   | [] -> `Assoc fields
   | ws -> `Assoc (fields @ [("warnings", `List (List.map json_str ws))])
 
@@ -524,10 +524,10 @@ let do_update quest node edge fl id =
   let (_, qt, deps) = (match fold_quest quest with Some (_, _, a, b, _) -> ((), a, b) | None -> not_found "quest" quest) in
   let knobs = effective_knobs ~quest_type:qt ~node_type:s.node_type in
   let expect_seq = nrow.Store_db.n_seq in
-  let finish ns event =
+  let finish ?(extra_warnings = []) ns event =
     ignore (append_node_event ~quest ~node ~expect_seq ~next_state:ns.st ~next_cycle:ns.cycle
               ?next_last_commit:ns.last_commit ~event ());
-    with_warnings id true [("ok", `Bool true); ("quest", json_str quest);
+    with_warnings ~extra:extra_warnings id true [("ok", `Bool true); ("quest", json_str quest);
       ("node", json_str node); ("kind", json_str (node_kind_to_string ns.node_kind));
       ("state", json_str ns.st); ("cycle", `Int ns.cycle);
       ("commit", (match ns.last_commit with Some c -> json_str c | None -> `Null));
@@ -690,10 +690,18 @@ let do_update quest node edge fl id =
            | other -> other)
         end
       end else begin
+        let has_stacked_sibling =
+          list_nodes quest
+          |> List.exists (fun other ->
+                 other <> node
+                 && match fold_node quest other with
+                    | Some (_, ds, _) -> ds.st = "handed_off"
+                    | None -> false) in
+        let extra_warnings = if has_stacked_sibling then [ "W_STACKED_HANDOFF" ] else [] in
         let ns = { ns_base with st = "handed_off" } in
         let event = mk_event ~edge ~from:s.st ~to_:"handed_off" ~cycle:s.cycle
           ~commit:(Some full) ~verdict:None ~reason ~id ~extra:handoff_extra () in
-        let base_json = finish ns event in
+        let base_json = finish ~extra_warnings ns event in
         if not fl.prepare_grades then base_json
         else
           let attempt = Option.value fl.attempt ~default:1 in
@@ -744,7 +752,7 @@ let do_update quest node edge fl id =
               "Approving a human-actor requires BP3_DECIDER=human (human-approved-llm-yolo is refused)." 1
         | Human_gate, Agent ->
             err Names.e_human_required (`Assoc [("quest", json_str quest); ("node", json_str node)])
-              "Approving a human-gate requires BP3_DECIDER=human (or BP3_DECIDER=human-approved-llm-yolo under /induct-yolo)." 1
+              "Approving a human-gate requires BP3_DECIDER=human (or BP3_DECIDER=human-approved-llm-yolo under /induct)." 1
         | (Code | Direct | Research | Explore), _ ->
             illegal_for s.node_kind s.st edge in
       let blocked_by = List.filter (fun d -> not (dep_satisfied d)) deps in

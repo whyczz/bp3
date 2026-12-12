@@ -596,21 +596,27 @@ if out=$(q brief-demo c brief 2>&1); then fail "node named brief accepted"; fi
 echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "reserved brief code: $out"
 
 
-# --- induct-inline-as-default skills.1: commits stacked in one quest desk land in turn ---
+# --- induct-inline-as-default skills.1 + Ticket #61: commits stacked in one quest desk land in turn, W_STACKED_HANDOFF warns on stacked handoff ---
 # (background grades: B is committed on top of A before A's verdict is cast)
-q c stack-demo >/dev/null; q stack-demo c sa >/dev/null; q stack-demo c sb >/dev/null
+q c stack-demo >/dev/null; q stack-demo c sa >/dev/null; q stack-demo c sb >/dev/null; q stack-demo c sc >/dev/null
 sdesk=$(BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 harness desk prepare --quest stack-demo | jq -r .path)
 ( cd "$sdesk"
   echo A > sa.txt; git add sa.txt; git commit -qm "sa: work"; SA=$(git rev-parse HEAD)
-  q stack-demo n sa e handoff --commit "$SA" --reason a >/dev/null
+  out_sa=$(q stack-demo n sa e handoff --commit "$SA" --reason a)
+  echo "$out_sa" | jq -e '.ok == true and .state == "handed_off" and (((.warnings // []) | index("W_STACKED_HANDOFF")) == null)' >/dev/null || fail "first handoff must not emit W_STACKED_HANDOFF: $out_sa"
   echo B > sb.txt; git add sb.txt; git commit -qm "sb: work"; SB=$(git rev-parse HEAD)
-  q stack-demo n sb e handoff --commit "$SB" --reason b >/dev/null
+  out_sb=$(q stack-demo n sb e handoff --commit "$SB" --reason b)
+  echo "$out_sb" | jq -e '.ok == true and .state == "handed_off" and ((.warnings // []) | index("W_STACKED_HANDOFF") != null)' >/dev/null || fail "stacked handoff must emit W_STACKED_HANDOFF: $out_sb"
   q stack-demo n sa e grade --verdict ship --reason ok | jq -e '.state == "landed"' >/dev/null || fail "stacked auto-land sa"
   [ -z "$(git status --short)" ] || fail "desk dirty after the first stacked land: $(git status --short)"
   q stack-demo n sb e grade --verdict ship --reason ok | jq -e '.state == "landed"' >/dev/null || fail "stacked auto-land sb"
   [ -z "$(git status --short)" ] || fail "desk dirty after the second stacked land"
   [ "$(git rev-parse HEAD)" = "$SB" ] || fail "a land moved the desk's branch"
   [ "$(git rev-parse quest/stack-demo)" = "$SB" ] || fail "quest branch tip"
+  echo C > sc.txt; git add sc.txt; git commit -qm "sc: work"; SC=$(git rev-parse HEAD)
+  out_sc=$(q stack-demo n sc e handoff --commit "$SC" --reason c)
+  echo "$out_sc" | jq -e '.ok == true and .state == "handed_off" and (((.warnings // []) | index("W_STACKED_HANDOFF")) == null)' >/dev/null || fail "unstacked handoff after siblings landed must not emit W_STACKED_HANDOFF: $out_sc"
+  q stack-demo n sc e grade --verdict ship --reason ok | jq -e '.state == "landed"' >/dev/null || fail "unstacked auto-land sc"
 )
 
 # --- manifest.2: bp3 q r warns W_NO_REPO_CONFIG when backpack.json absent, clears when present; brief shows execution.gate ---

@@ -312,3 +312,24 @@ let step_in_bounds ~min_step ~handoff_step ~next_min_step step =
   (match min_step with Some lo -> step >= lo | None -> true)
   && (match handoff_step with Some hi -> step <= hi | None -> true)
   && (match next_min_step with Some nlo -> step < nlo | None -> true)
+
+(* Pure predicate matching short bp3-ticket-filing interruptions so
+   human_steer ignores unrelated ticket pings without suppressing real
+   code-edit or steering directives (Ticket #59). *)
+let ticket_ping_phrases = [
+  "bp3 ticket"; "file a ticket"; "create a ticket"; "add a ticket";
+  "open a ticket"; "log a ticket";
+]
+
+let ticket_ping_steer_verbs = [
+  "change"; "fix"; "edit"; "refactor"; "stop"; "instead";
+  "don't"; "dont"; "rewrite"; "revert"; "undo"; "modify";
+  "replace"; "rename"; "abort";
+]
+
+let is_ticket_ping_text s =
+  let norm = String.lowercase_ascii (collapse_ws s) in
+  norm <> ""
+  && String.length norm <= 300
+  && List.exists (fun p -> contains norm p) ticket_ping_phrases
+  && not (List.exists (fun v -> has_word norm v) ticket_ping_steer_verbs)

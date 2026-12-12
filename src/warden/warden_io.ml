@@ -849,20 +849,21 @@ let parse_numstat_lines out =
          | _ -> None) in
   loop 0 0 lines
 
+let handoff_commit_shas (entries : Warden.ledger_entry list) =
+  List.filter_map
+    (fun (e : Warden.ledger_entry) ->
+      if (not e.le_refused) && e.le_edge = "handoff" then
+        match e.le_commit with
+        | Some c when String.trim c <> "" -> Some (String.trim c)
+        | _ -> None
+      else None)
+    entries
+  |> List.sort_uniq String.compare
+
 let node_diff_churn (entries : Warden.ledger_entry list) =
-  let shas =
-    List.filter_map
-      (fun (e : Warden.ledger_entry) ->
-        if e.le_edge = "handoff" then
-          match e.le_commit with
-          | Some c when String.trim c <> "" -> Some (String.trim c)
-          | _ -> None
-        else None)
-      entries
-    |> List.sort_uniq String.compare in
-  match shas with
+  match handoff_commit_shas entries with
   | [] -> None
-  | _ ->
+  | shas ->
       let rec sum adds dels = function
         | [] -> Some (adds, dels)
         | sha :: rest ->
@@ -874,8 +875,37 @@ let node_diff_churn (entries : Warden.ledger_entry list) =
                | Some (a, d) -> sum (adds + a) (dels + d) rest) in
       sum 0 0 shas
 
+(* Ticket #61: all-or-nothing count of unique non-doc/non-skill files across
+   unique handed-off commits. Returns None if there are no handoff commits or
+   if any commit fails to resolve. *)
+let is_doc_or_skill_path path =
+  let p = String.trim path in
+  String.starts_with ~prefix:"docs/" p
+  || String.starts_with ~prefix:"skills/" p
+  || Filename.check_suffix (String.lowercase_ascii p) ".md"
+
+let node_code_files (entries : Warden.ledger_entry list) =
+  match handoff_commit_shas entries with
+  | [] -> None
+  | shas ->
+      let rec collect acc = function
+        | [] ->
+            let unique = List.sort_uniq String.compare acc in
+            Some (List.length (List.filter (fun p -> not (is_doc_or_skill_path p)) unique))
+        | sha :: rest ->
+            let out, code = git_out [ "show"; "--name-only"; "--format="; "-m"; "--first-parent"; sha ] in
+            if code <> 0 then None
+            else
+              let files =
+                String.split_on_char '\n' out
+                |> List.map String.trim
+                |> List.filter (fun s -> s <> "") in
+              collect (files @ acc) rest in
+      collect [] shas
+
 let load_quest q ~resolved =
   let has_ledger = Store.fold_quest q <> None in
+  let quest_spec = load_quest_spec_opt q in
   let nodes =
     if not has_ledger then []
     else
@@ -888,9 +918,17 @@ let load_quest q ~resolved =
                | None -> ("todo", "code") in
              let samples = Metrics_io.read_samples q node in
              let diff_churn = node_diff_churn entries in
+             let lane =
+               match Option.bind quest_spec (fun spec -> Quest_spec.find_node spec node) with
+               | Some ns ->
+                   let l = String.lowercase_ascii (String.trim ns.Quest_spec.lane) in
+                   if l = "" then None else Some l
+               | None -> None in
+             let code_files = node_code_files entries in
              { Warden.ne_node = node; ne_kind = kind; ne_state = state;
                ne_entries = entries; ne_samples = samples;
-               ne_diff_churn = diff_churn }) in
+               ne_diff_churn = diff_churn;
+               ne_lane = lane; ne_code_files = code_files }) in
   let open_desks = open_desks_for q in
   let post_land = if has_ledger then post_land_commits_for q nodes else [] in
   let (traces, w_traces) =
@@ -901,7 +939,6 @@ let load_quest q ~resolved =
         else Metrics_io.joined_traces q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads in
   let scratchpad_gotchas =
     Scratchpad_io.read_folded q |> Scratchpad.active_gotchas in
-  let quest_spec = load_quest_spec_opt q in
   let red_ink_events =
     Red_ink_io.load_all_events_for_target ~root:(current_root ())
       ~target_kind:Red_ink.Quest ~target_slug:q in
