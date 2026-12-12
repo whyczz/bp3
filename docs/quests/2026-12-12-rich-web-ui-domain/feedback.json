@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-rich-web-ui-domain",
+  "date": "2026-12-12",
+  "human_feedback": "Added composable rich-web-ui domain preset (Ticket #77) after a full 2-agent Exit Pass (simplifier + red-chair caught \"node\" lang_spec parity with scripts/check-constraints and .css/.html df_data_ext). Both nodes (domain.1, skills.1) shipped on cycle 1 attempt 1 with 0 findings across 3 cold specialist grader briefs (38/38 suites, red-first red, 1992 skills assertions).",
+  "warden_summary": {
+    "sessions_scanned": 4,
+    "human_turns_count": 0,
+    "planned_gates": [],
+    "scratchpad_gotchas": [],
+    "counts": {
+      "by_layer": { "git": 0, "session": 1 },
+      "by_rule": { "compact_advisory": 1 },
+      "total": 1
+    },
+    "grade_rule_ids": {},
+    "findings": [
+      {
+        "rule": "compact_advisory",
+        "layer": "session",
+        "severity": "minor",
+        "quest": "2026-12-12-rich-web-ui-domain",
+        "node": "node-skills-1-document-rich-web-ui-domain",
+        "cycle": 1,
+        "observed": "437k tok (10 turns)",
+        "threshold": ">= 400k tok (80% of agy limit)",
+        "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/2471f8d3-016b-4f16-9d99-b8b9980fe1fc/.system_generated/logs/transcript.jsonl#step:1496",
+        "classification": "TP",
+        "note": "Chained 3 full quests (v0.42.0, v0.42.1, v0.43.0) in one session; recommend /compact before starting the next quest."
+      }
+    ]
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "notes": "Zero mid-quest human turns, zero retries, zero blocks, zero grader findings."
+  },
+  "proposals": []
+}
