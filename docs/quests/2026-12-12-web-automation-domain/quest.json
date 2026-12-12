@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-12-web-automation-domain",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-12",
   "title": "Composable Domains & First-Class web-automation System Type",
   "tldr": "Support composable domains in backpack.json (single domain or domains array), add web-automation as a first-class domain with pure context_spec fragments, linear pass posture, and structural q check gates, and update bp3 tool catalog to check domain membership.",
@@ -27,17 +27,11 @@
         "mode": "full",
         "summary": "Audited all 8 OCaml consumers of Backpack.domain (backpack, context_spec, main, chapter, pass, pass_io, red_ink_io, tool_io/tool), shell completions, and unit/shell tests, plus SOTA agentic browser/automation security references (Anthropic, Playwright, OWASP Agentic Top 10, Terraform ephemeral values, RFC 6585 HTTP 428).",
         "files_read": [
-          "src/quest/backpack.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/chapter.ml",
-          "src/quest/pass.ml",
-          "src/quest/pass_io.ml",
-          "src/quest/main.ml",
-          "src/red_ink/red_ink_io.ml",
-          "src/tool/tool_io.ml",
-          "src/tool/tool.ml",
-          "completions/_bp3",
-          "completions/bp3.bash",
+          "src/quest/backpack.ml", "src/quest/context_spec.ml",
+          "src/quest/chapter.ml", "src/quest/pass.ml",
+          "src/quest/pass_io.ml", "src/quest/main.ml",
+          "src/red_ink/red_ink_io.ml", "src/tool/tool_io.ml",
+          "src/tool/tool.ml", "completions/_bp3", "completions/bp3.bash",
           "context.json"
         ],
         "sota_refs": [
@@ -299,9 +293,7 @@
         "acceptance": {
           "objective": "Composable domains (llm-tool and web-automation) parse, round-trip in <=15 lines, compose valid context.json via pure fragments, and integrate cleanly with bp3 init-repo and bp3 config.",
           "prove_by": [
-            "dune test",
-            "bash test/install.sh",
-            "bash test/config.sh",
+            "dune test", "bash test/install.sh", "bash test/config.sh",
             "make check"
           ],
           "done_when": "Single-domain ('domain') and multi-domain ('domains': ['llm-tool','web-automation']) manifests round-trip in <=15 lines, conflicting 'domain'+'domains' is rejected, Context_spec.default_for_domains returns None for [] and passes Context_spec.parse_string for [Llm_tool] (preserving 5 invariants), [Web_automation], and [Llm_tool; Web_automation], and init-repo accepts repeatable distinct --domain flags while rejecting duplicates with E_USAGE and mismatches with E_EXISTS.",
@@ -319,17 +311,13 @@
         "tldr": "Expose domains[] in bp3 tool catalog JSON, add web-automation to bash/zsh completions, and update context.json terms",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-domain-1-backpack-and-context-fragments"
-        ],
+        "depends_on": [ "node-domain-1-backpack-and-context-fragments" ],
         "intent": "Add ce_domains : Backpack.domain list to Tool.catalog_entry and emit canonical domains: string[] in Tool.catalog_entry_to_json (dropping singular domain), wire ce_domains from cfg.domains in Tool_io.catalog_entry_of_loaded, add web-automation to _bp3_domain_values in completions/_bp3 and completions/bp3.bash, update context.json#chapters.terms (domain definition + web-automation term; non-protected section), and update test/unit/test_tool.ml, test/tool.sh (including multi-domain [\"llm-tool\", \"web-automation\"] discovery), and test/completion.sh.",
         "output": "Updated src/tool/tool.ml, src/tool/tool_io.ml, completions/_bp3, completions/bp3.bash, context.json (terms only), test/unit/test_tool.ml, test/tool.sh, test/completion.sh.",
         "acceptance": {
           "objective": "bp3 tool discovers multi-domain llm-tool repos with canonical domains[] JSON, shell completions advertise web-automation, and context.json terms stay accurate and lint-clean.",
           "prove_by": [
-            "dune test",
-            "bash test/tool.sh",
-            "bash test/completion.sh",
+            "dune test", "bash test/tool.sh", "bash test/completion.sh",
             "make check"
           ],
           "done_when": "bp3 tool list --format json discovers a repo with domains: [\"llm-tool\", \"web-automation\"] and emits .tools[].domains == [\"llm-tool\",\"web-automation\"], bash and zsh completions offer both llm-tool and web-automation for init-repo --domain, and make lint passes with updated context.json#chapters.terms.",
@@ -346,18 +334,12 @@
         "tldr": "Wire linear multi-domain pass posture and structural chapter gates (domain.missing_error_codes + chapter.missing_failure_modes)",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-domain-2-tool-catalog-and-completions"
-        ],
+        "depends_on": [ "node-domain-2-tool-catalog-and-completions" ],
         "intent": "Replace Pass.render_input.domain with domains : Backpack.domain list (wired from pass_io.ml) and linearly map Pass.render_domain_para to emit one `Domain: <id> — <posture>` line per declared domain. Replace Chapter.repo_ctx.rc_domain with rc_domains : Backpack.domain list (wired from main.ml and red_ink_io.ml), generalize check_contract to gate any non-micro forward-only quest with rc_domains <> [] on chapter.missing_contract and unified domain.missing_error_codes (emitting once even when multiple domains are present), and extend check_design's existing chapter.missing_failure_modes check to `is_high_risk ctx || is_web_automation_gated ctx` (no double-flagging on prod). Cover single-domain, web-automation, and dual-domain cases in test_pass.ml, test_chapter.ml, and test/pass.sh.",
         "output": "Updated src/quest/pass.ml, src/quest/pass_io.ml, src/quest/chapter.ml, src/quest/main.ml, src/red_ink/red_ink_io.ml, test/unit/test_pass.ml, test/unit/test_chapter.ml, test/pass.sh.",
         "acceptance": {
           "objective": "Multi-domain repos emit linear per-domain planning posture and enforce unified structural contract + failure_modes gates without duplicate findings.",
-          "prove_by": [
-            "dune test",
-            "bash test/pass.sh",
-            "make check"
-          ],
+          "prove_by": [ "dune test", "bash test/pass.sh", "make check" ],
           "done_when": "Pass.render_brief emits both 'Domain: llm-tool —' and 'Domain: web-automation —' lines when both domains are declared; Chapter.check_quest emits chapter.missing_contract and one domain.missing_error_codes on non-micro alpha single- or dual-domain quests lacking contract/error_codes, emits one chapter.missing_failure_modes on non-micro alpha or prod web-automation quests lacking design.failure_modes, and passes cleanly when satisfied or on micro/landed quests.",
           "trace": [
             "bp3 pass render quest --stage entry on a [llm-tool, web-automation] repo contains both Domain posture lines",
@@ -372,17 +354,12 @@
         "tldr": "Document composable domains and web-automation in bp3 skills, AGENTS.md/CLAUDE.md, and test/skills.sh",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-domain-3-pass-and-chapter-gates"
-        ],
+        "depends_on": [ "node-domain-3-pass-and-chapter-gates" ],
         "intent": "Document composable domains (llm-tool and web-automation) concisely in skills/quest/SKILL.md (<=180 lines), skills/red-ink/SKILL.md (<=200 lines), and skills/using-bp3/SKILL.md (preserving existing test/skills.sh substrings alongside web-automation), re-render .agents/.claude/.pi skill copies via bp3 skills install, update AGENTS.md and byte-identical CLAUDE.md, and add web-automation assertions to test/skills.sh.",
         "output": "Updated skills/quest/SKILL.md, skills/red-ink/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh.",
         "acceptance": {
           "objective": "All bp3 skills, repo agent instructions, and rendered harness copies stay fresh, byte-identical (AGENTS.md == CLAUDE.md), within line caps, and document composable domains + web-automation.",
-          "prove_by": [
-            "bash test/skills.sh",
-            "make lint"
-          ],
+          "prove_by": [ "bash test/skills.sh", "make lint" ],
           "done_when": "skills/quest/SKILL.md (<=180 lines), skills/red-ink/SKILL.md (<=200 lines), skills/using-bp3/SKILL.md, AGENTS.md, and CLAUDE.md mention web-automation and composable domains, AGENTS.md and CLAUDE.md are byte-identical, ./scripts/check-skills passes, and test/skills.sh passes.",
           "trace": [
             "bash test/skills.sh exits 0 with assertions covering web-automation in skills and AGENTS.md",
