@@ -56,6 +56,8 @@ type node_evidence = {
   ne_entries : ledger_entry list;
   ne_samples : Metrics.sample list;
   ne_diff_churn : (int * int) option;
+  ne_lane : string option;
+  ne_code_files : int option;
 }
 
 type desk_info = {
@@ -448,9 +450,20 @@ let tok_inverted ~diff_churn ~grade_out ~author_out ~n_roles =
   && author_out > 0.
   && grade_out > author_out *. (1.5 *. role_mult *. cut_mult)
 
+(* Ticket #61: exempt lane=micro nodes whose handed-off commits touched zero
+   code files (strictly docs/skills/non-code). Standard/high-blast-radius,
+   unknown (None), or any code-touching micro node stays strictly enforced. *)
+let is_micro_zero_code (ne : node_evidence) =
+  match ne.ne_lane, ne.ne_code_files with
+  | Some lane, Some 0 ->
+      String.lowercase_ascii (String.trim lane) = "micro"
+  | _ -> false
+
 let plug_grade_inversion ev =
   List.concat_map (fun qe ->
       List.filter_map (fun ne ->
+          if is_micro_zero_code ne then None
+          else
           let (gt, g_kind) = pick_node_time_sum ~prefix:"grade" ~require_positive_active:false ne.ne_samples in
           let (at, a_kind) = pick_node_time_sum ~prefix:"author" ~require_positive_active:true ne.ne_samples in
           let go = Metrics.sum_metric ne.ne_samples "grade.tokens_out" in

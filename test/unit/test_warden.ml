@@ -29,9 +29,11 @@ let clean_samples ?(node = "n1") () = [
 ]
 
 let clean_node ?(node = "n1") ?(kind = "code") ?(state = "landed") ?(entries = clean_entries ())
-    ?(samples = clean_samples ~node ()) ?(diff_churn = None) () =
+    ?(samples = clean_samples ~node ()) ?(diff_churn = None)
+    ?(lane = None) ?(code_files = None) () =
   { Warden.ne_node = node; ne_kind = kind; ne_state = state;
-    ne_entries = entries; ne_samples = samples; ne_diff_churn = diff_churn }
+    ne_entries = entries; ne_samples = samples; ne_diff_churn = diff_churn;
+    ne_lane = lane; ne_code_files = code_files }
 
 let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
     ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) ?(quest_spec = None)
@@ -1324,7 +1326,7 @@ let case_human_gate_fix_split_from_post_land_bugfix _ =
         entry ~ts:"2026-12-04T09:50:00Z" ~to_:"todo" "create";
         entry ~ts:approve_ts ~to_:"landed" ~reason:"live dogfood ok" "approve";
       ];
-      ne_samples = []; ne_diff_churn = None } in
+      ne_samples = []; ne_diff_churn = None; ne_lane = None; ne_code_files = None } in
   let c_dogfood = { Warden.plc_sha = "64a932c9999"; plc_subject = "fix: live dogfood tweak"; plc_ts = Some (sec "2026-12-04T10:05:00Z") } in
   let c_at_bound = { Warden.plc_sha = "77b932c9999"; plc_subject = "fix: exact approve second"; plc_ts = Some (sec "2026-12-04T10:10:00Z") } in
   let c_post = { Warden.plc_sha = "deadbeef000"; plc_subject = "fix: post-goal_fin hotfix"; plc_ts = Some (sec "2026-12-04T10:15:00Z") } in
@@ -1380,6 +1382,8 @@ let law_post_land_commit_split_conserves_commits =
         ne_entries = [ entry ~ts:(iso gate_m) ~to_:"landed" ~reason:"ok" "approve" ];
         ne_samples = [];
         ne_diff_churn = None;
+        ne_lane = None;
+        ne_code_files = None;
       } in
       let commits =
         List.mapi (fun i m_opt ->
@@ -2024,8 +2028,46 @@ let case_ticket_59_qa_turns_and_slash_quest_cmds _ =
   assert_equal [ "2026-12-12-demo" ]
     (Warden.extract_cmd_quest_targets ~include_slash:true "/induct-yolo 2026-12-12-demo")
 
+let case_ticket_61_micro_zero_code_grade_inversion _ =
+  let time_inv_samples = [
+    sample "grade.wall_s" 319.; sample "author.wall_s" 212.;
+    sample "grade.tokens_out" 100.; sample "author.tokens_out" 500.;
+  ] in
+  let tok_inv_samples = [
+    sample "grade.wall_s" 100.; sample "author.wall_s" 120.;
+    sample "grade.tokens_out" 30_000.; sample "author.tokens_out" 15_000.;
+  ] in
+  (* 1. micro + 0 code files stays clean on both time and token inversion (case-insensitive trimmed) *)
+  let micro_zero_time = clean_node ~samples:time_inv_samples ~lane:(Some "micro") ~code_files:(Some 0) () in
+  assert_bool "micro + 0 code files exempts time grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ micro_zero_time ] () ]))));
+  let micro_zero_tok = clean_node ~samples:tok_inv_samples ~lane:(Some "  Micro ") ~code_files:(Some 0) () in
+  assert_bool "micro (trimmed/ci) + 0 code files exempts token grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ micro_zero_tok ] () ]))));
+  (* 2. micro + 1 code file still fires Major *)
+  let micro_code = clean_node ~samples:time_inv_samples ~lane:(Some "micro") ~code_files:(Some 1) () in
+  let fs_mc = Warden.run (mk_ev [ mk_quest ~nodes:[ micro_code ] () ]) in
+  assert_bool "micro + 1 code file still fires grade_inversion" (has_rule "grade_inversion" fs_mc);
+  assert_equal Warden.Major (find_rule "grade_inversion" fs_mc).severity;
+  (* 3. standard + 0 code files still fires Major *)
+  let std_zero = clean_node ~samples:time_inv_samples ~lane:(Some "standard") ~code_files:(Some 0) () in
+  let fs_sz = Warden.run (mk_ev [ mk_quest ~nodes:[ std_zero ] () ]) in
+  assert_bool "standard + 0 code files still fires grade_inversion" (has_rule "grade_inversion" fs_sz);
+  assert_equal Warden.Major (find_rule "grade_inversion" fs_sz).severity;
+  (* 4. micro + None code_files still fires Major *)
+  let micro_none = clean_node ~samples:time_inv_samples ~lane:(Some "micro") ~code_files:None () in
+  let fs_mn = Warden.run (mk_ev [ mk_quest ~nodes:[ micro_none ] () ]) in
+  assert_bool "micro + None code_files still fires grade_inversion" (has_rule "grade_inversion" fs_mn);
+  assert_equal Warden.Major (find_rule "grade_inversion" fs_mn).severity;
+  (* 5. None lane + 0 code files still fires Major *)
+  let none_zero = clean_node ~samples:time_inv_samples ~lane:None ~code_files:(Some 0) () in
+  let fs_nz = Warden.run (mk_ev [ mk_quest ~nodes:[ none_zero ] () ]) in
+  assert_bool "None lane + 0 code files still fires grade_inversion" (has_rule "grade_inversion" fs_nz);
+  assert_equal Warden.Major (find_rule "grade_inversion" fs_nz).severity
+
 let suite =
   "warden" >::: [
+    "case_ticket_61_micro_zero_code_grade_inversion" >:: case_ticket_61_micro_zero_code_grade_inversion;
     "case_ticket_59_qa_turns_and_slash_quest_cmds" >:: case_ticket_59_qa_turns_and_slash_quest_cmds;
     "case_ticket_53_cutover_grade_inversion_weight" >:: case_ticket_53_cutover_grade_inversion_weight;
     "case_ticket_49_human_log_secret_redaction" >:: case_ticket_49_human_log_secret_redaction;
