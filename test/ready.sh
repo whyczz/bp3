@@ -197,4 +197,55 @@ q qdep-a u e1 land --reason "landed" >/dev/null
 out=$(q qdep-b u e1 handoff --commit "$QD" --reason w) || fail "handoff refused once every dependency node was landed or deleted: $out"
 echo "$out" | jq -e '.state == "handed_off"' >/dev/null || fail "quest-dep handoff state: $out"
 
+# --- cross-repo quest-level deps (<repo>:<slug>, Tickets #81 & #82) ---
+sib="$work/exp-sib"
+mkdir -p "$sib/docs/quests/sib-landed" "$sib/docs/quests/sib-wip" "$sib/docs/maps/sib-map-landed"
+cat > "$sib/docs/quests/sib-landed/quest.json" <<'EOF'
+{"version":1,"quest":"sib-landed","status":"landed","title":"Landed","tldr":"Landed","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$sib/docs/quests/sib-wip/quest.json" <<'EOF'
+{"version":1,"quest":"sib-wip","status":"proposed","title":"WIP","tldr":"WIP","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$sib/docs/maps/sib-map-landed/map.json" <<'EOF'
+{"version":1,"id":"sib-map-landed","title":"Sib Map","tldr":"Sib Map","context":"c","status":"landed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"sq1","track":"t","summary":"s","owns":["a"]}]}
+EOF
+git -C "$sib" init -q -b master
+git -C "$sib" config user.email t@t.t; git -C "$sib" config user.name t
+git -C "$sib" add -A && git -C "$sib" commit -qm "init exp-sib"
+BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 repo add "$sib" --name exp-sib >/dev/null
+
+# q c --depends-on accepts valid cross-repo ref and rejects malformed colon ref with E_USAGE
+q c qx-cli --depends-on exp-sib:sib-landed >/dev/null || fail "q c --depends-on cross-repo rejected"
+if out=$(q c qx-bad --depends-on bad:ref:extra 2>&1); then fail "q c accepted malformed cross-repo ref"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "malformed cross-repo code: $out"
+
+# q c --file accepts cross-repo quest + map depends_on and handoff succeeds when both are landed
+mkdir -p docs/quests/qx-ok docs/quests/qx-wait
+cat > docs/quests/qx-ok/quest.json <<'EOF'
+{"version":1,"quest":"qx-ok","status":"proposed","title":"OK","tldr":"OK","bump":"patch","lifecycle":"alpha","depends_on":["exp-sib:sib-landed","exp-sib:sib-map-landed"],"chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > docs/quests/qx-wait/quest.json <<'EOF'
+{"version":1,"quest":"qx-wait","status":"proposed","title":"Wait","tldr":"Wait","bump":"patch","lifecycle":"alpha","depends_on":["exp-sib:sib-wip"],"chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"g1","title":"G1","kind":"human-gate","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/qx-ok docs/quests/qx-wait && git commit -qm "docs: frame qx quests"
+q c --file docs/quests/qx-ok/quest.json >/dev/null || fail "q c --file rejected landed cross-repo depends_on"
+q c --file docs/quests/qx-wait/quest.json >/dev/null || fail "q c --file rejected unlanded cross-repo depends_on"
+echo xwork > xwork.txt; git add xwork.txt; git commit -qm "feat: xwork"; XSHA=$(git rev-parse HEAD)
+out=$(q qx-ok n n1 e handoff --commit "$XSHA" --reason "ok") || fail "handoff refused landed cross-repo deps: $out"
+echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "qx-ok handoff state: $out"
+
+# Both handoff and human-gate approve refuse unlanded cross-repo dep with E_DEPENDENCY
+if out=$(q qx-wait n n1 e handoff --commit "$XSHA" --reason "too early" 2>&1); then fail "handoff accepted unlanded cross-repo dep"; fi
+echo "$out" | jq -e '.error.code == "E_DEPENDENCY" and .error.facts.blocked_by == ["exp-sib:sib-wip"]' >/dev/null || fail "qx-wait handoff refusal: $out"
+if out=$(BP3_DECIDER=human q qx-wait approve g1 --reason "too early" 2>&1); then fail "approve accepted unlanded cross-repo dep"; fi
+echo "$out" | jq -e '.error.code == "E_DEPENDENCY" and .error.facts.blocked_by == ["exp-sib:sib-wip"]' >/dev/null || fail "qx-wait approve refusal: $out"
+
+# Landing sib-wip unblocks both handoff and approve
+jq '.status = "landed"' "$sib/docs/quests/sib-wip/quest.json" > "$sib/docs/quests/sib-wip/quest.json.tmp"
+mv "$sib/docs/quests/sib-wip/quest.json.tmp" "$sib/docs/quests/sib-wip/quest.json"
+out=$(q qx-wait n n1 e handoff --commit "$XSHA" --reason "unblocked") || fail "handoff failed after cross-repo dep landed: $out"
+echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "qx-wait handoff landed: $out"
+out=$(BP3_DECIDER=human q qx-wait approve g1 --reason "unblocked") || fail "approve failed after cross-repo dep landed: $out"
+echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "qx-wait approve landed: $out"
+
 echo "ready tests: ok"

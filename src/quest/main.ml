@@ -45,6 +45,19 @@ let illegal_for kind state edge =
 let illegal state edge = illegal_for Code state edge
 
 (* ---------- operations ---------- *)
+let check_quest_dep d =
+  match Dep_ref.parse d with
+  | Ok _ -> ()
+  | Error msg -> usage msg
+
+let quest_dep_satisfied dep =
+  match Dep_ref.parse dep with
+  | Ok (Dep_ref.Cross_repo _) ->
+      Quest_map_io.resolve_dep_for_chapter ~root:(current_root ()) dep
+      = Dep_ref.Resolved Dep_ref.Target_landed
+  | Ok (Dep_ref.Local slug) -> dep_satisfied slug
+  | Error _ -> false
+
 let do_quest_create quest fl id =
   reject_fast fl;
   check_creatable quest;
@@ -55,7 +68,7 @@ let do_quest_create quest fl id =
   let deps = match fl.depends_on with
     | Some s when s <> "" -> String.split_on_char ',' s |> List.map String.trim
     | _ -> [] in
-  List.iter check_slug deps;
+  List.iter check_quest_dep deps;
   let event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:None ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
@@ -129,7 +142,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
   let qdeps =
     List.fold_right (fun d acc -> if d = "" || List.mem d acc then acc else d :: acc)
       (spec.depends_on @ extra_deps) [] in
-  List.iter check_slug qdeps;
+  List.iter check_quest_dep qdeps;
   if fold_quest quest <> None then
     err Names.e_exists (`Assoc [("quest", json_str quest)]) "Quest already exists." 1;
   let spec_nodes = Quest_spec.nodes spec in
@@ -551,7 +564,7 @@ let do_update quest node edge fl id =
             "Commit does not exist; bind an existing commit." 1) in
       if worktree_dirty () then
         err Names.e_dirty_tree (`Assoc []) "Worktree is dirty; clean it and retry." 1;
-      let blocked_by = List.filter (fun d -> not (dep_satisfied d)) deps in
+      let blocked_by = List.filter (fun d -> not (quest_dep_satisfied d)) deps in
       if blocked_by <> [] then
         err Names.e_dependency (`Assoc [("blocked_by", `List (List.map json_str blocked_by))])
           "Dependencies are not landed yet." 1;
@@ -756,7 +769,7 @@ let do_update quest node edge fl id =
               "Approving a human-gate requires BP3_DECIDER=human (or BP3_DECIDER=human-approved-llm-yolo under /induct)." 1
         | (Code | Direct | Research | Explore), _ ->
             illegal_for s.node_kind s.st edge in
-      let blocked_by = List.filter (fun d -> not (dep_satisfied d)) deps in
+      let blocked_by = List.filter (fun d -> not (quest_dep_satisfied d)) deps in
       if blocked_by <> [] then
         err Names.e_dependency (`Assoc [("blocked_by", `List (List.map json_str blocked_by))])
           "Dependencies are not landed yet." 1;

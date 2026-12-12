@@ -228,7 +228,8 @@ let starts_with s p =
   String.length s >= n && String.sub s 0 n = p
 
 let canon_node_id e =
-  if starts_with e "exp-" then "node-" ^ String.sub e 4 (String.length e - 4)
+  if starts_with e "exp-" && not (String.contains e ':') then
+    "node-" ^ String.sub e 4 (String.length e - 4)
   else e
 
 let legacy_node_id e =

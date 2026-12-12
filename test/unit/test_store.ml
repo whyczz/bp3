@@ -285,7 +285,8 @@ let case_check_creatable_refuses_a_reserved_door_slug_with_E_USAGE _ =
 let case_canon_node_id_maps_exp_ids_and_leaves_other_ids_alone _ =
   assert_equal ~printer:Fun.id "node-3-fsm" (Store.canon_node_id "exp-3-fsm");
   assert_equal ~printer:Fun.id "node-3-fsm" (Store.canon_node_id "node-3-fsm");
-  assert_equal ~printer:Fun.id "e1" (Store.canon_node_id "e1")
+  assert_equal ~printer:Fun.id "e1" (Store.canon_node_id "e1");
+  assert_equal ~printer:Fun.id "exp-repo:some-quest" (Store.canon_node_id "exp-repo:some-quest")
 
 let law_canon_node_id_undoes_legacy_node_id_for_every_node_id =
   QCheck2.Test.make ~count:200 ~name:"law_canon_node_id_undoes_legacy_node_id_for_every_node_id" ~print:Fun.id
