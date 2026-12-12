@@ -4,17 +4,14 @@
   "title": "Cross-Repo Quest and Map Dependencies (<repo>:<slug>)",
   "tldr": "Support optional <repo>:<slug> cross-repo refs in depends_on across quest.json, map.json, bp3 map check, bp3 map wave, and bp3 q check using the machine-local bp3.sqlite repo registry with honest missing-repo, missing-path, unknown-target, ambiguous-target, and unlanded diagnostics.",
   "date": "2026-12-11",
-  "status": "proposed",
+  "status": "landed",
   "bump": "minor",
   "goal_type": "default",
   "blast_radius": {
     "surfaces": [
-      "src/quest/dep_ref.ml",
-      "src/quest/quest_spec.ml",
-      "src/quest/chapter.ml",
-      "src/quest/main.ml",
-      "src/red_ink/red_ink_io.ml",
-      "src/map/quest_map.ml",
+      "src/quest/dep_ref.ml", "src/quest/quest_spec.ml",
+      "src/quest/chapter.ml", "src/quest/main.ml",
+      "src/red_ink/red_ink_io.ml", "src/map/quest_map.ml",
       "src/map/quest_map_io.ml"
     ],
     "backwards_compat": "Zero SQLite schema changes, zero new CLI flags, and zero new dependencies. Existing local depends_on slugs resolve identically; cross-repo refs are strictly opt-in via <repo>:<slug>.",
@@ -37,16 +34,11 @@
         "mode": "full",
         "summary": "3-agent Entry Pass (codebase-spirit, external-sota, simplifier) + 2-agent Cold Exit Pass (red-chair, simplifier) verified: (1) Store.valid_slug already bans ':', making <repo>:<slug> strictly unambiguous; (2) Repo_store.find_by_name_in, Store_db.get_quest_in, and Map_store.get_map_in already share bp3.sqlite keyed by repo_id with zero schema migration; (3) one shared polymorphic 'a Dep_ref.resolution type in src/quest/dep_ref.ml eliminates duplicate error variants across bp3_map and bp3_quest; (4) injecting a read-only rc_resolve_dep callback into Chapter.repo_ctx (updated across main.ml:638, main.ml do_q_check, and red_ink_io.ml:226) preserves the one-way bp3_db -> bp3_repo -> bp3_quest -> bp3_map library DAG.",
         "files_read": [
-          "src/quest/store.ml",
-          "src/quest/quest_spec.ml",
-          "src/quest/chapter.ml",
-          "src/quest/main.ml",
-          "src/red_ink/red_ink_io.ml",
-          "src/map/quest_map.ml",
-          "src/map/quest_map_io.ml",
-          "src/repo/repo_store.ml",
-          "src/quest/store_db.ml",
-          "src/map/map_store.ml"
+          "src/quest/store.ml", "src/quest/quest_spec.ml",
+          "src/quest/chapter.ml", "src/quest/main.ml",
+          "src/red_ink/red_ink_io.ml", "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml", "src/repo/repo_store.ml",
+          "src/quest/store_db.ml", "src/map/map_store.ml"
         ],
         "sota_refs": [
           {
@@ -251,9 +243,7 @@
         "output": "src/quest/dep_ref.ml, src/quest/quest_spec.ml, src/map/quest_map.ml, test/unit/test_quest_spec.ml, test/unit/test_map.ml",
         "acceptance": {
           "objective": "Pure Dep_ref parses local and <repo>:<slug> refs cleanly with shared 'a resolution type, quest.json/map.json accept valid cross-repo depends_on and reject malformed ones, and Mermaid rendering handles ':' safely.",
-          "prove_by": [
-            "make check"
-          ],
+          "prove_by": [ "make check" ],
           "done_when": "Unit tests in test_quest_spec.ml and test_map.ml cover valid/invalid Local and Cross_repo refs plus Mermaid ':' sanitization, and make check passes."
         }
       },
@@ -263,17 +253,12 @@
         "tldr": "Widen lf_external_states with Dep_ref.resolution, resolve <repo>:<slug> via SQLite + JSON fallback, and gate map check/wave.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "dep-ref-and-spec-parser"
-        ],
+        "depends_on": [ "dep-ref-and-spec-parser" ],
         "intent": "Widen Quest_map.live_facts.lf_external_states to (string * quest_status Dep_ref.resolution) list; implement read-only resolve_dep_ref in src/map/quest_map_io.ml (Repo_store.find_by_name_in + root_path check + sibling SQLite quests/maps + sibling JSON fallback); update Quest_map.evaluate, check, and wave_plan to gate launchability on Resolved Landed and emit E_MISSING_REPO, E_MISSING_REPO_PATH, E_UNKNOWN_DEP, E_AMBIGUOUS_DEP, W_DEPENDENCY_CANCELED, and W_EXTERNAL_UNLANDED; add unit and E2E tests in test_map.ml and test/map.sh.",
         "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, test/unit/test_map.ml, test/map.sh",
         "acceptance": {
           "objective": "bp3 map check emits honest missing-repo, missing-path, unknown, ambiguous, canceled, and unlanded diagnostics, and bp3 map wave excludes quests with unsatisfied cross-repo deps from launchable while surfacing W_EXTERNAL_UNLANDED in warnings until Landed.",
-          "prove_by": [
-            "make check",
-            "bash test/map.sh"
-          ],
+          "prove_by": [ "make check", "bash test/map.sh" ],
           "done_when": "Unit tests in test_map.ml and E2E tests in test/map.sh cover landed (SQLite + JSON fallback), unlanded, canceled, missing_repo, missing_repo_path, unknown_target, and ambiguous_target and pass."
         }
       },
@@ -283,17 +268,12 @@
         "tldr": "Inject read-only rc_resolve_dep into Chapter.repo_ctx and validate quest.json#depends_on in bp3 q check with honest chapter.dep_* findings.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "map-cross-repo-resolve"
-        ],
+        "depends_on": [ "map-cross-repo-resolve" ],
         "intent": "Add rc_resolve_dep : (string -> Dep_ref.target_status Dep_ref.resolution) to Chapter.repo_ctx in src/quest/chapter.ml and validate spec.depends_on in check_scope (emitting Major chapter.dep_missing_repo, chapter.dep_missing_repo_path, chapter.dep_unknown_target, chapter.dep_ambiguous_target and Minor chapter.dep_unlanded, chapter.dep_canceled); initialize rc_resolve_dep in src/quest/main.ml (do_q_check via Quest_map_io.resolve_dep_ref and pre-grade handoff at line 638) and src/red_ink/red_ink_io.ml:226; add unit and E2E tests in test/unit/test_chapter.ml and test/g.sh.",
         "output": "src/quest/chapter.ml, src/quest/main.ml, src/red_ink/red_ink_io.ml, test/unit/test_chapter.ml, test/g.sh",
         "acceptance": {
           "objective": "bp3 q check validates quest.json#depends_on via injected rc_resolve_dep on Chapter.repo_ctx preserving the one-way library DAG and emits blocking Major and advisory Minor chapter.dep_* findings accurately.",
-          "prove_by": [
-            "make check",
-            "bash test/g.sh"
-          ],
+          "prove_by": [ "make check", "bash test/g.sh" ],
           "done_when": "Unit tests in test_chapter.ml and E2E cross-repo q check tests in test/g.sh pass with zero bp3_quest -> bp3_map dependency."
         }
       }

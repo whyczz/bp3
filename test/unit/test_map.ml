@@ -199,7 +199,7 @@ let case_predictor_waves_and_lifecycle _ =
   let base_facts = {
     Quest_map.empty_facts with
     lf_quest_states = all_proposed;
-    lf_external_states = [ ("q-courier-ext", Quest_map.Landed) ];
+    lf_external_states = [ ("q-courier-ext", Dep_ref.Resolved Quest_map.Landed) ];
     lf_map_branch = Some "map/2026-11-30-post-v050";
   } in
   let ev = Quest_map.evaluate spec base_facts in
@@ -412,7 +412,7 @@ let case_renderers _ =
       ("q-backup-ssd", Quest_map.Icebox);
       ("q-tiny-live", Quest_map.Icebox);
     ];
-    lf_external_states = [ ("q-courier-ext", Quest_map.Landed) ];
+    lf_external_states = [ ("q-courier-ext", Dep_ref.Resolved Quest_map.Landed) ];
     lf_map_branch = Some "map/2026-11-30-post-v050";
   } in
   let ev = Quest_map.evaluate spec facts in
@@ -820,7 +820,7 @@ let case_map_events_fold_unlock_and_merge_drift _ =
       ("q-ops-alerts", Quest_map.Proposed);
       ("q-journal", Quest_map.Proposed);
     ];
-    lf_external_states = [ ("q-courier-ext", Quest_map.Landed) ];
+    lf_external_states = [ ("q-courier-ext", Dep_ref.Resolved Quest_map.Landed) ];
     lf_map_branch = Some "map/2026-11-30-post-v050";
   } in
   let wp0 = Quest_map.wave_plan spec base_facts in
@@ -870,7 +870,7 @@ let law_unlock_iff_launchable_manual =
           ("q-ops-alerts", Quest_map.Proposed);
           ("q-journal", Quest_map.Proposed);
         ];
-        lf_external_states = [ ("q-courier-ext", Quest_map.Landed) ];
+        lf_external_states = [ ("q-courier-ext", Dep_ref.Resolved Quest_map.Landed) ];
         lf_map_branch = Some "map/demo";
         lf_map_events = events;
         lf_merge_verified = [ ("sha1", verified_merge) ];
@@ -987,13 +987,13 @@ let case_valid_parallel_wave_group_all_cases _ =
   let s_ext = must_parse (base_json ~status:"proposed" ~overlap_files:[ "dune" ] ~q2_owns:[ "src/b/**" ] ~q2_deps:[ "ext-dep" ]) in
   let f_ext_sat =
     { (active_facts [ ("q1", Active); ("q2", Blocked) ]) with
-      lf_external_states = [ ("ext-dep", Landed) ] } in
+      lf_external_states = [ ("ext-dep", Dep_ref.Resolved Landed) ] } in
   assert_equal (Some [ "q1"; "q2" ])
     (eval_group ~spec:s_ext ~facts:f_ext_sat ~active:[ "q1"; "q2" ]);
   (* 9. Blocked sibling with UNSATISFIED external dep -> None *)
   let f_ext_unsat =
     { (active_facts [ ("q1", Active); ("q2", Blocked) ]) with
-      lf_external_states = [ ("ext-dep", Active) ] } in
+      lf_external_states = [ ("ext-dep", Dep_ref.Resolved Active) ] } in
   assert_equal None
     (eval_group ~spec:s_ext ~facts:f_ext_unsat ~active:[ "q1"; "q2" ]);
   (* 10. Fewer than 2 active quests in map -> None *)
@@ -1024,8 +1024,105 @@ let case_downstream_dependents _ =
   assert_equal [] (Quest_map.downstream_dependents ~quest:"q-leaf" spec);
   assert_equal [] (Quest_map.downstream_dependents ~quest:"q-missing" spec)
 
+let case_cross_repo_dep_parse_and_mermaid _ =
+  let json = {|{
+    "version": 1, "id": "xrepo-m", "title": "XRepo", "tldr": "Cross-repo dep parse",
+    "context": "ctx", "status": "proposed",
+    "tracks": [{"id": "t", "title": "T"}],
+    "quests": [
+      {"slug": "q-main", "track": "t", "summary": "main",
+       "depends_on": ["margin:2026-12-11-margin-canvas"], "owns": ["src/**"]}
+    ]
+  }|} in
+  let spec = must_parse json in
+  assert_equal [ "margin:2026-12-11-margin-canvas" ] (List.hd spec.quests).q_depends_on;
+  let ev = Quest_map.evaluate spec Quest_map.empty_facts in
+  let mmd = Quest_map.render_mermaid ~generated_at:"2026-12-11T00:00:00Z" ev in
+  assert_bool "mermaid sanitizes colon in cross-repo dep edge"
+    (let needle = "margin_2026_12_11_margin_canvas -->|dep| q_main" in
+     let nl = String.length needle and ml = String.length mmd in
+     let rec find i = i + nl <= ml && (String.sub mmd i nl = needle || find (i + 1)) in
+     find 0);
+  List.iter (fun bad ->
+    let j = Printf.sprintf {|{
+      "version": 1, "id": "bad-m", "title": "Bad", "tldr": "Bad",
+      "context": "ctx", "status": "proposed",
+      "tracks": [{"id": "t", "title": "T"}],
+      "quests": [{"slug": "q1", "track": "t", "summary": "s", "depends_on": [%S], "owns": ["a"]}]
+    }|} bad in
+    match Quest_map.parse_string j with
+    | Ok _ -> assert_failure ("expected map parse error for bad dep: " ^ bad)
+    | Error _ -> ())
+    [ ":foo"; "margin:"; "a:b:c"; "UPPER:slug" ]
+
+let case_cross_repo_check_and_wave_diagnostics _ =
+  let json = {|{
+    "version": 1, "id": "xrepo-diag", "title": "XRepo Diag", "tldr": "Cross-repo check and wave",
+    "context": "ctx", "status": "active",
+    "tracks": [{"id": "t", "title": "T"}],
+    "quests": [
+      {"slug": "q-landed", "track": "t", "summary": "landed dep", "depends_on": ["margin:q-done"], "owns": ["src/a/**"]},
+      {"slug": "q-unlanded", "track": "t", "summary": "unlanded dep", "depends_on": ["margin:q-wip"], "owns": ["src/b/**"]},
+      {"slug": "q-missing-repo", "track": "t", "summary": "missing repo", "depends_on": ["ghost:q1"], "owns": ["src/c/**"]},
+      {"slug": "q-missing-path", "track": "t", "summary": "missing path", "depends_on": ["moved:q1"], "owns": ["src/d/**"]},
+      {"slug": "q-ambig", "track": "t", "summary": "ambig dep", "depends_on": ["margin:both"], "owns": ["src/e/**"]},
+      {"slug": "q-unknown", "track": "t", "summary": "unknown dep", "depends_on": ["margin:nope"], "owns": ["src/f/**"]},
+      {"slug": "q-canceled", "track": "t", "summary": "canceled dep", "depends_on": ["margin:dead"], "owns": ["src/g/**"]}
+    ]
+  }|} in
+  let spec = must_parse json in
+  let facts = { Quest_map.empty_facts with
+    lf_quest_states = [
+      ("q-landed", Proposed); ("q-unlanded", Proposed); ("q-missing-repo", Proposed);
+      ("q-missing-path", Proposed); ("q-ambig", Proposed); ("q-unknown", Proposed);
+      ("q-canceled", Proposed);
+    ];
+    lf_external_states = [
+      ("margin:q-done", Dep_ref.Resolved Landed);
+      ("margin:q-wip", Dep_ref.Resolved Proposed);
+      ("ghost:q1", Dep_ref.Missing_repo "ghost");
+      ("moved:q1", Dep_ref.Missing_repo_path { repo = "moved"; root_path = "/no/such/dir" });
+      ("margin:both", Dep_ref.Ambiguous_target);
+      ("margin:nope", Dep_ref.Unknown_target);
+      ("margin:dead", Dep_ref.Resolved Canceled);
+    ];
+  } in
+  let ck = Quest_map.check spec facts in
+  assert_equal false ck.ck_ok;
+  let has_err code = List.exists (fun d -> d.Quest_map.d_code = code) ck.ck_errors in
+  let has_warn code = List.exists (fun d -> d.Quest_map.d_code = code) ck.ck_warnings in
+  assert_bool "E_MISSING_REPO" (has_err "E_MISSING_REPO");
+  assert_bool "E_MISSING_REPO_PATH" (has_err "E_MISSING_REPO_PATH");
+  assert_bool "E_AMBIGUOUS_DEP" (has_err "E_AMBIGUOUS_DEP");
+  assert_bool "E_UNKNOWN_DEP" (has_err "E_UNKNOWN_DEP");
+  assert_bool "W_EXTERNAL_UNLANDED" (has_warn "W_EXTERNAL_UNLANDED");
+  assert_bool "W_DEPENDENCY_CANCELED" (has_warn "W_DEPENDENCY_CANCELED");
+  let clean_spec = must_parse {|{
+    "version": 1, "id": "xrepo-wave", "title": "Wave", "tldr": "Wave gating",
+    "context": "ctx", "status": "active",
+    "tracks": [{"id": "t", "title": "T"}],
+    "quests": [
+      {"slug": "q-ready", "track": "t", "summary": "ready", "depends_on": ["margin:q-done"], "owns": ["src/a/**"]},
+      {"slug": "q-wait", "track": "t", "summary": "wait", "depends_on": ["margin:q-wip"], "owns": ["src/b/**"]}
+    ]
+  }|} in
+  let wfacts = { Quest_map.empty_facts with
+    lf_quest_states = [ ("q-ready", Proposed); ("q-wait", Proposed) ];
+    lf_external_states = [
+      ("margin:q-done", Dep_ref.Resolved Landed);
+      ("margin:q-wip", Dep_ref.Resolved Proposed);
+    ];
+  } in
+  let wp = Quest_map.wave_plan clean_spec wfacts in
+  assert_equal true wp.wp_ok;
+  assert_equal [ "q-ready" ] (List.map (fun x -> x.Quest_map.wl_slug) wp.wp_launchable);
+  assert_bool "wave_plan surfaces W_EXTERNAL_UNLANDED warning"
+    (List.exists (fun d -> d.Quest_map.d_code = "W_EXTERNAL_UNLANDED") wp.wp_warnings)
+
 let suite =
   "quest_map" >::: [
+    "case_cross_repo_check_and_wave_diagnostics" >:: case_cross_repo_check_and_wave_diagnostics;
+    "case_cross_repo_dep_parse_and_mermaid" >:: case_cross_repo_dep_parse_and_mermaid;
     "case_parse_valid_and_statuses" >:: case_parse_valid_and_statuses;
     "case_valid_parallel_wave_group_all_cases" >:: case_valid_parallel_wave_group_all_cases;
     "case_downstream_dependents" >:: case_downstream_dependents;

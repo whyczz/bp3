@@ -672,4 +672,80 @@ echo "$fout" | jq -e '.ok == true and .bump == "minor" and .tag == "v0.1.0" and 
 jq -e '.status == "landed" and .chapters.shape.problem == "keep-jq1"' "$jrepo/docs/quests/jq1/quest.json" >/dev/null || fail "jq1 quest.json not landed cleanly"
 jq -e '.status == "landed"' "$jrepo/docs/quests/jq2/quest.json" >/dev/null || fail "jq2 quest.json not landed"
 
+# --- Ticket #55: cross-repo <repo>:<slug> resolution in map check & map wave ---
+sib="$work/sib-margin"
+mkdir -p "$sib/docs/quests/sib-canvas" "$sib/docs/quests/sib-landed" "$sib/docs/maps/sib-map-landed" "$sib/docs/quests/sib-ambig" "$sib/docs/maps/sib-ambig"
+cat > "$sib/docs/quests/sib-canvas/quest.json" <<'EOF'
+{"version":1,"quest":"sib-canvas","status":"proposed","title":"Canvas","tldr":"Canvas","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$sib/docs/quests/sib-landed/quest.json" <<'EOF'
+{"version":1,"quest":"sib-landed","status":"landed","title":"Landed","tldr":"Landed","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$sib/docs/maps/sib-map-landed/map.json" <<'EOF'
+{"version":1,"id":"sib-map-landed","title":"Sib Map","tldr":"Sib Map","context":"c","status":"landed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"sq1","track":"t","summary":"s","owns":["a"]}]}
+EOF
+cat > "$sib/docs/quests/sib-ambig/quest.json" <<'EOF'
+{"version":1,"quest":"sib-ambig","status":"proposed","title":"A","tldr":"A","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$sib/docs/maps/sib-ambig/map.json" <<'EOF'
+{"version":1,"id":"sib-ambig","title":"A","tldr":"A","context":"c","status":"proposed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"sq1","track":"t","summary":"s","owns":["a"]}]}
+EOF
+git -C "$sib" init -q -b master
+git -C "$sib" config user.email "t@example.com"
+git -C "$sib" config user.name "Tester"
+git -C "$sib" add -A && git -C "$sib" commit -qm "init sib"
+
+xrepo="$work/xrepo-consumer"
+mkdir -p "$xrepo/docs/quests/xq-ready" "$xrepo/docs/quests/xq-wait" "$xrepo/docs/quests/xq-mapdep" "$xrepo/docs/maps/xrepo-demo" "$xrepo/docs/maps/xrepo-err"
+cat > "$xrepo/backpack.json" <<'EOF'
+{"version":1,"repo":"xrepo-consumer","lifecycle":"alpha","lifecycle_note":"test","execution":{"gate":"true"}}
+EOF
+for qs in xq-ready xq-wait xq-mapdep; do
+  cat > "$xrepo/docs/quests/$qs/quest.json" <<EOF
+{"version":1,"quest":"$qs","status":"proposed","title":"$qs","tldr":"$qs","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+done
+cat > "$xrepo/docs/maps/xrepo-demo/map.json" <<'EOF'
+{
+  "version": 1, "id": "xrepo-demo", "title": "XRepo Demo", "tldr": "Cross-repo wave gating",
+  "context": "ctx", "status": "proposed",
+  "tracks": [{"id": "t", "title": "T"}],
+  "quests": [
+    {"slug": "xq-ready", "track": "t", "summary": "landed quest dep", "depends_on": ["sib-margin:sib-landed"], "owns": ["src/a/**"]},
+    {"slug": "xq-mapdep", "track": "t", "summary": "landed map dep", "depends_on": ["sib-margin:sib-map-landed"], "owns": ["src/b/**"]},
+    {"slug": "xq-wait", "track": "t", "summary": "unlanded quest dep", "depends_on": ["sib-margin:sib-canvas"], "owns": ["src/c/**"]}
+  ]
+}
+EOF
+cat > "$xrepo/docs/maps/xrepo-err/map.json" <<'EOF'
+{
+  "version": 1, "id": "xrepo-err", "title": "XRepo Err", "tldr": "Cross-repo errors",
+  "context": "ctx", "status": "proposed",
+  "tracks": [{"id": "t", "title": "T"}],
+  "quests": [
+    {"slug": "xq-ready", "track": "t", "summary": "missing repo", "depends_on": ["ghost-repo:foo"], "owns": ["src/a/**"]},
+    {"slug": "xq-wait", "track": "t", "summary": "ambig target", "depends_on": ["sib-margin:sib-ambig"], "owns": ["src/b/**"]}
+  ]
+}
+EOF
+git -C "$xrepo" init -q -b master
+git -C "$xrepo" config user.email "t@example.com"
+git -C "$xrepo" config user.name "Tester"
+git -C "$xrepo" add -A && git -C "$xrepo" commit -qm "init xrepo"
+xbp3() {
+  (cd "$xrepo" && BP3_ROOT="$xrepo" BP3_DESKS_DIR="$work/xdesks" BP3_DB="$work/xrepo_bp3.sqlite" "$bin" "$@")
+}
+xbp3 repo add "$sib" --name sib-margin >/dev/null
+xck=$(xbp3 map check xrepo-demo)
+echo "$xck" | jq -e '.ok == true and any(.warnings[]; .code == "W_EXTERNAL_UNLANDED" and .facts.dependency == "sib-margin:sib-canvas")' >/dev/null || fail "xrepo map check: $xck"
+xwv=$(xbp3 map wave xrepo-demo)
+echo "$xwv" | jq -e '.ok == true and ([.launchable[].slug] | sort) == ["xq-mapdep","xq-ready"] and any(.warnings[]; .code == "W_EXTERNAL_UNLANDED")' >/dev/null || fail "xrepo map wave: $xwv"
+xerr=$(xbp3 map check xrepo-err || true)
+echo "$xerr" | jq -e '.ok == false and any(.errors[]; .code == "E_MISSING_REPO") and any(.errors[]; .code == "E_AMBIGUOUS_DEP")' >/dev/null || fail "xrepo map check errors: $xerr"
+# Now land sib-canvas via JSON -> xq-wait becomes launchable!
+jq '.status = "landed"' "$sib/docs/quests/sib-canvas/quest.json" > "$sib/docs/quests/sib-canvas/quest.json.tmp"
+mv "$sib/docs/quests/sib-canvas/quest.json.tmp" "$sib/docs/quests/sib-canvas/quest.json"
+xwv2=$(xbp3 map wave xrepo-demo)
+echo "$xwv2" | jq -e '.ok == true and ([.launchable[].slug] | sort) == ["xq-mapdep","xq-ready","xq-wait"] and (.warnings | map(select(.code == "W_EXTERNAL_UNLANDED")) | length) == 0' >/dev/null || fail "xrepo map wave after landing: $xwv2"
+
 echo "map suite: ok"

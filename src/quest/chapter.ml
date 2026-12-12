@@ -63,6 +63,7 @@ type repo_ctx = {
   rc_landed_nodes : string list;
   rc_file_exists : (string -> bool) option;
   rc_map_has_preflight : (string -> bool) option;
+  rc_resolve_dep : (string -> Dep_ref.target_status Dep_ref.resolution) option;
 }
 
 type chapter_spec = {
@@ -354,6 +355,46 @@ let check_shape (ctx : repo_ctx) =
     | _ -> [] in
   shape_fs @ check_preflight_research ctx @ check_shape_red_ink_dims ctx @ alias_fs
 
+let check_depends_on (ctx : repo_ctx) =
+  match ctx.rc_resolve_dep with
+  | None -> []
+  | Some resolve ->
+      List.filter_map
+        (fun dep ->
+          match resolve dep with
+          | Dep_ref.Resolved Dep_ref.Target_landed -> None
+          | Dep_ref.Resolved (Dep_ref.Target_unlanded st) ->
+              Some
+                (mk ~evidence:dep Scope "chapter.dep_unlanded" Minor
+                   (Printf.sprintf "Quest depends on unlanded target %s (%s)." dep st))
+          | Dep_ref.Resolved Dep_ref.Target_canceled ->
+              Some
+                (mk ~evidence:dep Scope "chapter.dep_canceled" Minor
+                   (Printf.sprintf "Quest depends on canceled target %s." dep))
+          | Dep_ref.Missing_repo repo ->
+              Some
+                (mk ~evidence:dep Scope "chapter.dep_missing_repo" Major
+                   (Printf.sprintf
+                      "Quest depends on unregistered repo %s (via %s); register with bp3 repo add."
+                      repo dep))
+          | Dep_ref.Missing_repo_path { repo; root_path } ->
+              Some
+                (mk ~evidence:dep Scope "chapter.dep_missing_repo_path" Major
+                   (Printf.sprintf
+                      "Quest depends on repo %s whose registered path does not exist: %s."
+                      repo root_path))
+          | Dep_ref.Unknown_target ->
+              Some
+                (mk ~evidence:dep Scope "chapter.dep_unknown_target" Major
+                   (Printf.sprintf "Quest depends on unknown target %s." dep))
+          | Dep_ref.Ambiguous_target ->
+              Some
+                (mk ~evidence:dep Scope "chapter.dep_ambiguous_target" Major
+                   (Printf.sprintf
+                      "Quest dependency %s matches both a quest and a map in the target repo."
+                      dep)))
+        ctx.rc_quest.depends_on
+
 let check_scope (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let missing_out =
@@ -368,7 +409,7 @@ let check_scope (ctx : repo_ctx) =
     match q.chapters.ch_scope with
     | Some sc -> sc.sc_in @ sc.sc_out
     | None -> [] in
-  missing_out @ check_avoided_aliases ~chapter:Scope ctx texts
+  missing_out @ check_depends_on ctx @ check_avoided_aliases ~chapter:Scope ctx texts
 
 let check_contract (ctx : repo_ctx) =
   let q = ctx.rc_quest in

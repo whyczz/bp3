@@ -660,7 +660,9 @@ let decode_spec : t Json_decode.t =
         let deps = dedup xs in
         let bad =
           List.filter_map (fun d ->
-            if Store.valid_slug d then None else Some ("quest depends_on has invalid slug: " ^ d)) deps in
+            match Dep_ref.parse d with
+            | Ok _ -> None
+            | Error msg -> Some ("quest depends_on: " ^ msg)) deps in
         if bad = [] then Ok deps else Error bad in
   let check_no_top_nodes j =
     match assoc_opt "nodes" j with
