@@ -1,0 +1,12 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1797098663,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.056, "o", "=== 1. Ticket #74: Warden feedback.json applied-SHA exemption (incl. master CWD) ===\r\n"]
+[0.377, "o", "master-CWD warden post_land_bugfix count: 0\r\n"]
+[0.004, "o", "=== 2. Ticket #75: desk prune protects active 0-commit map-* desk, releases landed map ===\r\n"]
+[0.345, "o", "\u001b[1;39m{\u001b[0m\r\n  \u001b[1;34m\"released\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[\u001b[0m\r\n    \u001b[0;32m\"map-donemap\"\u001b[0m\r\n  \u001b[1;39m]\u001b[0m\u001b[1;39m,\u001b[0m\r\n  \u001b[1;34m\"kept\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[\u001b[0m\r\n    \u001b[1;39m{\u001b[0m\r\n      \u001b[1;34m\"run_id\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"map-actmap\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n      \u001b[1;34m\"path\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"/var/folders/sh/r22bzrss2pv_qh335d1tf04h0000gn/T/tmp.LSfm4Qeque/desks/repo-a9e74d94/maps/actmap\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n"]
+[0.000, "o", "      \u001b[1;34m\"reason\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"active\"\u001b[0m\r\n    \u001b[1;39m}\u001b[0m\r\n  \u001b[1;39m]\u001b[0m\u001b[1;39m,\u001b[0m\r\n  \u001b[1;34m\"deleted_branches\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[1;39m[\u001b[0m\r\n    \u001b[0;32m\"map/donemap\"\u001b[0m\r\n  \u001b[1;39m]\u001b[0m\r\n\u001b[1;39m}\u001b[0m\r\n"]
+[0.006, "o", "=== 3. Ticket #71: explicit rc_bp3_in_bp3 allows skills.ml + SKILL.md only in bp3-in-bp3 ===\r\n"]
+[0.065, "o", "bp3-in-bp3 q check ok: true (major=0)\r\n"]
+[0.011, "o", "=== 4. Ticket #68: Exit Pass red-chair brief includes external-setup human-actor gate ===\r\n"]
+[0.035, "o", "- External-setup hard-stop gate: if the quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys, require a trailing `kind=\"human-actor\"` node so unattended `/induct` pauses for owner provisioning before demo/release.\r\n"]
+[0.000, "o", "ALL 4 DEMO CHECKS PASSED\r\n"]
+[0.020, "x", "0"]
