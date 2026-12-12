@@ -64,7 +64,7 @@ General coding in this repo does not need this skill.
    `./bin/bp3 q d <quest> --reason "..."` aborts a quest by setting SQLite
    `quests.status = 'canceled'` without dirtying git. `quest.json` and
    `feedback.json` are authored (live ledger, metrics, scratchpad, sessions,
-   desks, and `red_ink_events` live in `bp3.sqlite`, schema v4). `goal_type` is the plan in
+   desks, `red_ink_events`, and `deployments` live in `bp3.sqlite`, schema v5). `goal_type` is the plan in
    `plans/` (default: up to ten review rounds). Who executes (the
    engine) is not a `bp3 q` flag.
 3. Dependencies are set at create with `--depends-on` (quest
@@ -152,7 +152,7 @@ General coding in this repo does not need this skill.
    - Quest promotion: `BP3_DECIDER=human ./bin/bp3 release <quest>`
      (preview anytime with `--dry-run`, override level with
      `--bump major|minor|patch|none`, force local tag with `--no-gh`,
-     skip `$PREFIX` install with `--no-install`, or recover failed
+     skip post-tag rollout/install with `--no-deploy` (`--no-install` alias), or recover failed
      GitHub publishing with `--publish-only`); in `alpha` or `beta`
      effective lifecycle, declared `bump: major` is soft-clamped to
      `minor` with `W_PRE_PROD_MAJOR_CLAMPED` unless explicit `--bump
@@ -236,6 +236,14 @@ General coding in this repo does not need this skill.
     - `./bin/bp3 tool teach [<tool>...] [--format md|json] [--offline]` — compiles a bounded (`<=4KB`, `<=24` verbs) LLM invocation card from live `<bin> schema` (or `context.json` fallback); resolves `backpack.json#uses_tools` when `<tool>` is omitted.
     - `./bin/bp3 tool install [<tool>...] [--harness=pi|claude|codex|muse|agy|all]` — installs non-clobbering global YAML-frontmattered `SKILL.md` files (disjoint from `bp3 skills install` pruning; refuses `E_PROTECTED_FILE` on unowned files).
     - `./bin/bp3 tool check [<tool>...] [--format json|table]` — runs 4 fixed checks (`binary`, `health`, `schema`, `context`) verifying Dewey 4-class HTTP JSON envelope + exit-code parity (exit `0` all pass, `1` fail, `2` usage/not-found).
+16. Unified host registry & deployment plane (`bp3 registry`, composable `backpack.json` `tool.{aliases, build, skills_dir, pi_extension}`, symmetric root `provides[]`/`requires[]`, `deployment.targets[]`, and SQLite v5 `deployments` ledger):
+    - `./bin/bp3 registry list [--type tool|service] [--format json|table]` — machine-local fleet inventory of registered tools (`type=tool`) and services (`type=service`); works outside git repos and never creates `BP3_DB`.
+    - `./bin/bp3 registry find [<query>] [--provides <cap|prefix*>] [--type tool|service] [--format json|table]` — Data-Plane capability discovery over strict `<ns>:<name>[:<fmt>]` `provides[]` (exact > prefix > keyword, wired first) returning `wired`, `bin_resolved`, `teach_cmd`, and `remediation_cmd`.
+    - `./bin/bp3 registry status [<name>...] [--type tool|service] [--probe] [--format json|table]` — checks 2A tool symlinks (`~/.local/bin`, `~/.pi/agent/extensions`) + per-repo `SKILL.md` markers, 2B service latest deployment vs git tag, and `requires[]` provider satisfaction; `--probe` adds bounded 5s live health checks (`<bin> health` / `target.verify_cmd`).
+    - `./bin/bp3 registry up (<name>... | --all) [--type tool|service] [--target <t>] [--ref <v>] [--build] [--force] [--harness=...] [--no-check] [--dry-run] [--format json|table]` — 2A atomic tool linking + multi-skill `skills_dir` install + 4/4 check, or 2B lifecycle-gated (`E_HUMAN_REQUIRED` in `beta`/`prod`) and ledger-verified (`promote_from` -> `E_PROMOTE_UNMET`) zero-shell service rollout (`--dry-run` emits pure plan with zero subprocesses).
+    - `./bin/bp3 registry rollback <name> --target <t> [--to <ref>] [--dry-run] [--format json|table]` — runs zero-shell `rollback_cmd` (+ optional `verify_cmd`) exporting `BP3_DEPLOY_REF` + optional `target.ref_env` when `--to` is set and records `rolled_back` in `deployments`.
+    - `./bin/bp3 registry history [<name>] [--target <t>] [--last N] [--format json|table]` — read-only query over `bp3.sqlite#deployments` (never creates `BP3_DB`).
+    - `bp3 release` (`<quest>`, `--commit`, `--map`) invokes `on_release` tool/service rollouts after desk cleanup unless `--no-deploy` (`--no-install` alias) or `BP3_RELEASE_NO_DEPLOY=1` is set, preserving cut git tags and emitting `local_tagged: true`, `deploy_status: "failed"`, and `retry_commands[]` on failure.
 
 ## Rules
 

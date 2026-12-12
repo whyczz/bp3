@@ -1087,4 +1087,24 @@ assert grep -qF 'Ticket #63' "$repo/skills/induct-quest/SKILL.md"
 assert grep -qF 'Eagerly apply concrete follow-ups' "$repo/skills/warden/SKILL.md"
 assert grep -qF 'Ticket #63' "$repo/skills/warden/SKILL.md"
 
+# bp3-registry skills.1: bp3 registry, provides[]/requires[], deployment.targets[], and bp3 release --no-deploy
+# documented across using-bp3 (+ local dev renders) and byte-identical AGENTS.md/CLAUDE.md.
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'bp3 registry list' "$ub"
+  assert grep -qF 'bp3 registry find' "$ub"
+  assert grep -qF 'bp3 registry status' "$ub"
+  assert grep -qF 'bp3 registry up' "$ub"
+  assert grep -qF 'bp3 registry rollback' "$ub"
+  assert grep -qF 'bp3 registry history' "$ub"
+  assert grep -qF 'provides[]' "$ub"
+  assert grep -qF 'requires[]' "$ub"
+  assert grep -qF 'deployment.targets[]' "$ub"
+  assert grep -qF -- '--no-deploy' "$ub"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert grep -qF 'bp3 registry list|find|status|up|rollback|history' "$repo/AGENTS.md"
+assert grep -qF 'bp3 tool list|teach|install|check' "$repo/AGENTS.md"
+assert grep -qF -- '--no-deploy' "$repo/AGENTS.md"
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"
