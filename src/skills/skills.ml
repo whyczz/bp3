@@ -11,10 +11,7 @@ let dev_skills =
 
 let retired_workflows = [ "bp3g-grade"; "bp3g-land"; "bp3g-node"; "node-loop"; "induct-grade"; "induct-land"; "induct-node" ]
 
-let retired_skills =
-  [ "bp3g"; "bp3g-frame"; "bp3g-no-human"; "bp3g-landing-demo"; "traverse";
-    "traverse-no-human"; "induct-inline"; "induct-inline-yolo";
-    "induct-yolo"; "induct-quest-yolo"; "induct-map-yolo" ]
+let retired_skills = [ "bp3g"; "bp3g-frame"; "bp3g-no-human"; "bp3g-landing-demo"; "traverse"; "traverse-no-human"; "induct-inline"; "induct-inline-yolo"; "induct-yolo"; "induct-quest-yolo"; "induct-map-yolo" ]
 
 let all_harnesses = [ "pi"; "claude"; "codex"; "muse"; "agy" ]
 
