@@ -144,13 +144,9 @@ let case_cli_arg_parsing_and_skill_set_completeness _ =
       assert_bool (s ^ " is not a core skill") (not (List.mem s Skills.core_skills)))
     [ "induct-yolo"; "induct-quest-yolo"; "induct-map-yolo" ];
   List.iter (fun id ->
-      (* Node 4 (prune-retired-yolo-skill-dirs) deletes the 3 retired
-         skills/induct*-yolo/ directories and removes this retired skip. *)
-      if not (List.mem id Skills.retired_skills) then begin
-        let in_core = List.mem id Skills.core_skills in
-        let in_dev = List.mem id Skills.dev_skills in
-        assert_bool ("skill " ^ id ^ " must be in core XOR dev") (in_core <> in_dev)
-      end) entries;
+      let in_core = List.mem id Skills.core_skills in
+      let in_dev = List.mem id Skills.dev_skills in
+      assert_bool ("skill " ^ id ^ " must be in core XOR dev") (in_core <> in_dev)) entries;
   let fresh = Skills.check_verdict_json ~mode:"self" ~skills_checked:10 ~stale:[] in
   assert_equal true (Yojson.Safe.Util.(to_bool (member "ok" fresh)));
   let stale_v = Skills.check_verdict_json ~mode:"host" ~skills_checked:5 ~stale:[ ("quest", "/a", "skills/quest/SKILL.md") ] in
