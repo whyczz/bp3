@@ -11,7 +11,11 @@ export function renderStatusline(snap: FsmSnapshot, repoName?: string): string |
       snap.quest.activeNodes.find((n) => snap.quest!.readyNodes.includes(n.node)) ??
       snap.quest.activeNodes[0];
     const tag = focus ? `[${focus.node}:${focus.state}]` : "[fin]";
-    parts.push(`${snap.quest.slug} ${tag}`);
+    const more =
+      snap.quest.activeQuestCount !== undefined && snap.quest.activeQuestCount > 1
+        ? ` (+${snap.quest.activeQuestCount - 1})`
+        : "";
+    parts.push(`${snap.quest.slug} ${tag}${more}`);
   }
   if (snap.map) {
     const w = snap.map.wave !== undefined ? ` w${snap.map.wave}` : "";
@@ -29,7 +33,11 @@ export function formatBp3Report(snap: FsmSnapshot): string {
   }
   const lines: string[] = ["bp3 live status:"];
   if (snap.quest) {
-    lines.push(`  quest : ${snap.quest.slug}`);
+    const more =
+      snap.quest.activeQuestCount !== undefined && snap.quest.activeQuestCount > 1
+        ? ` (+${snap.quest.activeQuestCount - 1})`
+        : "";
+    lines.push(`  quest : ${snap.quest.slug}${more}`);
     lines.push(`  desk  : ${snap.quest.desk}`);
     lines.push(`  ready : ${snap.quest.readyNodes.length > 0 ? snap.quest.readyNodes.join(", ") : "(none)"}`);
     for (const n of snap.quest.activeNodes) {
