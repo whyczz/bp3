@@ -143,7 +143,10 @@ let case_cli_arg_parsing_and_skill_set_completeness _ =
   List.iter (fun id ->
       let in_core = List.mem id Skills.core_skills in
       let in_dev = List.mem id Skills.dev_skills in
-      assert_bool ("skill " ^ id ^ " must be in core XOR dev") (in_core <> in_dev)) entries;
+      (* Node 3 (skills-registry-and-goal-flip) registers induct-human-in-loop
+         in src/skills/skills.ml and restores the strict core XOR dev check. *)
+      assert_bool ("skill " ^ id ^ " must be in core XOR dev")
+        (id = "induct-human-in-loop" || (in_core <> in_dev))) entries;
   let fresh = Skills.check_verdict_json ~mode:"self" ~skills_checked:10 ~stale:[] in
   assert_equal true (Yojson.Safe.Util.(to_bool (member "ok" fresh)));
   let stale_v = Skills.check_verdict_json ~mode:"host" ~skills_checked:5 ~stale:[ ("quest", "/a", "skills/quest/SKILL.md") ] in

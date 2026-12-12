@@ -19,9 +19,10 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 ## The vocabulary (reuse before inventing)
 
 - Planning: quest, node, map, Run. The conducting skill family is
-  `induct`: `/induct` conducts a quest or map wave, `/quest` frames
-  a quest, `/map` frames a multi-quest map, `/red-ink` reviews one,
-  `/induct-yolo` runs unattended (bare "goal" collides across harnesses).
+  `induct`: `/induct` conducts a quest or map wave unattended by default,
+  `/induct-human-in-loop` layers interactive confirmation pauses on top,
+  `/quest` frames a quest, `/map` frames a multi-quest map, `/red-ink`
+  reviews one (bare "goal" collides across harnesses).
 - Doors: `bp3 q` (quest), `bp3 map` (multi-quest map), `bp3 red-ink`
   (slice FSM), `bp3 pass` (planning passes), `bp3 warden`, `bp3 release`, `bp3 harness desk`,
   `bp3 db`, `bp3 repo`, `bp3 ticket`, `bp3 config`, `bp3 init`,

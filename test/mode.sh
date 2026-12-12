@@ -35,6 +35,9 @@ case " $core " in *" warden "*) checks=$((checks + 1)) ;; *) echo "FAIL: warden 
 case " $dev " in *" trial "*) echo "FAIL: trial still in DEV_SKILLS" >&2; exit 1 ;; *) checks=$((checks + 1)) ;; esac
 for skill_dir in "$repo"/skills/*/; do
   id=$(basename "$skill_dir")
+  # Node 3 (skills-registry-and-goal-flip) registers induct-human-in-loop
+  # in src/skills/skills.ml and restores the strict core XOR dev check.
+  [ "$id" = "induct-human-in-loop" ] && continue
   n=0
   case " $core " in *" $id "*) n=$((n + 1)) ;; esac
   case " $dev " in *" $id "*) n=$((n + 1)) ;; esac

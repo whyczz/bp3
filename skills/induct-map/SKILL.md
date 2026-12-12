@@ -1,19 +1,19 @@
 ---
 name: induct-map
-description: "Run one wave of a bp3 quest map onto map/<slug> in parallel quest desks, merge serially with --no-ff and the repo's execution.gate, and close with one unified E2E Wave Warden report."
+description: "Run one wave of a bp3 quest map unattended by default onto map/<slug> in parallel quest desks, merge serially with --no-ff and the repo's execution.gate, and close with one unified E2E Wave Warden report."
 ---
 
 # Induct Map
 
-Use when routed from `/induct <map>` or invoked directly (`/induct-map [<slug>]`) to execute **one wave at a time** of a multi-quest map onto its integration branch `map/<slug>`, leaving `master` untouched until the owner promotes.
+Use when routed from `/induct <map> [budget]` or invoked directly (`/induct-map [<slug>] [budget]`) to execute **one wave at a time** unattended by default onto its integration branch `map/<slug>`, leaving `master` untouched until the owner promotes.
 
-Use `induct-map-yolo` to run one wave unattended with no human present, `induct-quest` to run a single quest, and `map` to author or migrate `docs/maps/<slug>/map.json`.
+Use `induct-human-in-loop` for interactive wave confirmation pauses with a human present, `induct-quest` to run a single quest, and `map` to author or migrate `docs/maps/<slug>/map.json`.
 
 Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3 repos.
 
 ## Procedure (always one wave at a time)
 
-No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current live map state onto `map/<slug>` and stops with Stage B E2E Wave Warden for the human. Re-invoke `/induct` or `/induct-yolo` to run the next wave after disposing proposals.
+No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current live map state onto `map/<slug>` and stops with Stage B E2E Wave Warden for the human. Re-invoke `/induct` (or `/induct-human-in-loop`) to run the next wave after disposing proposals.
 
 1. **Ensure map desk & hard-gate the wave:** run
    `bp3 harness desk prepare --map <slug>` (auto-starts `<slug>` in
@@ -26,9 +26,11 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    `waiting_promotion`, `manual_ready` (unlockable by owner via
    `BP3_DECIDER=human bp3 map unlock <slug> --quest <q> --reason "..."`),
    and `needs_framing`.
-3. **Confirm wave set with owner:** show the `launchable` quests (plus
+3. **Wave launch (unattended default vs `/induct-human-in-loop`):** by default,
+   launch the Wave 1 `launchable` set directly once `bp3 map wave` passes.
+   Under `/induct-human-in-loop`, pause here to show `launchable` (plus
    `manual_ready`, `in_flight`, and `needs_framing`) and get the owner's
-   nod before launching desks. (Skipped in `induct-map-yolo`.)
+   nod before launching desks.
 4. **Prepare quest desks serially:** before fanning out subagents, prepare
    every `launchable` quest desk **serially** off `map/<slug>` so git
    worktree metadata never races: either 1-shot
@@ -43,13 +45,18 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    subagent's brief so parallel quest desks stay aligned on shared contracts
    from one self-contained `map.json`. Spawn one fresh subagent per
    `launchable` quest in its own desk to run
-   `induct-quest` (or `induct-quest-yolo`) through all ready nodes,
-   followed immediately by **Stage A per-quest `/warden <q>`** (recording
-   `feedback.json` and filing any cross-repo `bp3` tickets via
-   `bp3 ticket add --to bp3`; see `skills/induct-map-yolo/SKILL.md` for
-   bounded Stage A auto-apply under yolo). If a quest blocks or reaches a
-   `human-actor` node, park that track cleanly (leaving `human-actor` in
-   `todo`, never `e block`) while independent wave siblings keep moving.
+   `induct-quest` (unattended default; or under `/induct-human-in-loop` rails)
+   through all ready nodes, followed immediately by **Stage A per-quest `/warden <q>`**
+   (recording `feedback.json`, eagerly applying bounded
+   `owns`-scoped fixes touching `<= 2` files strictly inside `q.owns` or
+   tests — never `overlap_files` or governance paths `context.json`,
+   `AGENTS.md`, `CLAUDE.md`, `skills/*` — verified with `execution.gate` and
+   recorded as `applied <sha> (wave-auto)` in `feedback.json`, and filing
+   cross-repo `bp3` tickets via `bp3 ticket add --to bp3`; parking governance,
+   shared-file, and multi-file proposals as `pending-owner` for Stage B). If
+   a quest blocks or reaches a `human-actor` node, park that track cleanly
+   (leaving `human-actor` in `todo`, never `e block`) while independent wave
+   siblings keep moving.
 6. **Serial integration onto `map/<slug>` + full gate:** wait reactively
    for all wave subagents to finish. For each quest now `ready_to_promote`,
    merge **serially** inside the `map/<slug>` desk with
@@ -76,7 +83,7 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    - `<= 3` deduplicated wave-level proposals parked as `pending-owner`
      for owner disposal;
    - exact next steps: dispose any proposals on `map/<slug>` and re-invoke
-     `/induct <slug>` / `/induct-yolo <slug>` for the next wave, OR
+     `/induct <slug>` (or `/induct-human-in-loop <slug>`) for the next wave, OR
      promote the completed map onto `master` once on explicit owner go via
      `BP3_DECIDER=human bp3 release --map <slug>`.
 

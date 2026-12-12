@@ -136,22 +136,31 @@ copy, owner as gate) and settle it first.
      prose (`context.json`, `AGENTS.md`, `CLAUDE.md`,
      or a skill), inspect the target file for stale or redundant lines to
      prune — name what to delete, or state plainly why nothing can be cut.
-5. **Present for tiered owner disposal (warden proposes, owner disposes):**
-   - Stop and ask the owner to dispose each proposal (plus promote or
-     another pass when landing):
-     - **Small harness fix (1–2 files):** on owner go, apply directly
-       as one clean bp3 commit, verify with `make check`, and record
-       its SHA in `feedback.json`.
-     - **Larger / multi-file fix:** freeze to `docs/icebox/` via
-       `/icebox` or frame as a follow-up quest via `/quest`, and
-       record the path in `feedback.json`.
-     - **Skip / defer:** mark `skipped` in `feedback.json`.
-     - **Cross-repo `bp3` bug or feature (host mode):** never edit
-       `bp3`'s checkout from a downstream repo — file it via
+5. **Eagerly apply concrete follow-ups & present remaining proposals for tiered owner disposal (Ticket #63):**
+   - Do not leave concrete, verified follow-ups as prose-only lists. Apply
+     safe, scoped items eagerly and present only owner-gated or larger
+     decisions for disposal (`warden proposes, owner disposes`):
+     - **Small concrete follow-up / harness fix (1–2 files, non-governance):**
+       eagerly apply unambiguous, verified code/test/doc polish and deferred
+       `[minor]` grader `FOLLOW-UPS` (strictly outside owner-signed stack
+       rules `context.json#chapters.rules` and never touching release gates)
+       directly as one clean bp3 commit, verify with `make check` (or the
+       repo's configured `execution.gate`), and record `applied <sha>` in
+       `feedback.json`. (Under `/induct-human-in-loop`, ask for owner go
+       first.)
+     - **Cross-repo `bp3` bug or feature (host mode):** eagerly file it via
        `bp3 ticket add --to bp3 --kind bug|feature --title "..." --body "..."`
-       (repos auto-register on `bp3 init`). In self mode, inspect
-       incoming tickets with `bp3 ticket list --to bp3` (then
+       (never edit `bp3`'s checkout from a downstream repo; repos
+       auto-register on `bp3 init`) rather than leaving it as prose. In self
+       mode, inspect incoming tickets with `bp3 ticket list --to bp3` (then
        `bp3 ticket read|claim|unclaim|done|dismiss <id>`).
+     - **Governance, owner-signed stack rules, or larger / multi-file fix:**
+       keep `context.json#chapters.rules` (requires `/teach` pitch + dated
+       owner-words `signoffs[]`), `AGENTS.md`/`CLAUDE.md`/`skills/*` edits,
+       and multi-file follow-ups strictly owner-disposed — freeze to
+       `docs/icebox/` via `/icebox` or frame as a follow-up quest via
+       `/quest`, and record the path in `feedback.json`.
+     - **Skip / defer:** mark `skipped` in `feedback.json`.
      - **Promote / release (owner go only):** run
        `BP3_DECIDER=human bp3 release <quest>` (or
        `BP3_DECIDER=human ./bin/bp3 release <quest>` in self mode) to
@@ -166,9 +175,12 @@ copy, owner as gate) and settle it first.
 
 ## Rules
 
-- **Warden proposes, owner disposes:** never auto-commit fixes,
-  never auto-edit `context.json`/`AGENTS.md`/`CLAUDE.md`/skills, never promote, and
-  never push without explicit owner approval.
+- **Eager on safe follow-ups, strict on owner gates (`warden proposes, owner disposes`):**
+  eagerly apply concrete, verified 1–2 file non-governance follow-ups and
+  file cross-repo `bp3` tickets, but never auto-edit owner-signed stack
+  rules (`context.json#chapters.rules`), governance prose
+  (`AGENTS.md`/`CLAUDE.md`/skills), never promote (`BP3_DECIDER=human bp3 release`),
+  and never push without explicit owner approval.
 - **Deterministic findings only:** every finding traces back to
   `bp3 warden` output or a cited git/ledger/transcript artifact —
   never fabricated prose complaints.
