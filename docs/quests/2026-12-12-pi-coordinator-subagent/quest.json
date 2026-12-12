@@ -10,7 +10,7 @@
   "chapters": {
     "shape": {
       "problem": "Today `extensions/bp3/tiers.ts#buildPiSpawnArgs` hardcodes `--no-extensions` and `extensions/bp3/subagent.ts#defaultPiSpawner` inherits the parent environment (`BP3_ROOT`, `BP3_DECIDER`, `PI_SESSION_*`), buffers raw stdout as an unbounded string, and signals only the direct child PID on cancel. That works for read-only cold graders and planning passes (`leaf` workers), but prevents a main Pi tab from dispatching isolated full `/induct` coordinators into sibling repos (e.g. rolling out `2026-12-12-registry-adopt` across `dewey`, `margin`, `predictor`, and `book-eater`) without dropping to ad-hoc `nohup pi -p` bash commands that lack `start`/`wait`/`cancel`, `session_shutdown` cleanup, and structured Check-in returns.",
-      "goal": "Extend the existing first-party Pi extension (`extensions/bp3/tiers.ts` and `extensions/bp3/subagent.ts` — zero new files, zero new npm deps, zero OCaml changes) with an optional `mode: \"leaf\" | \"coordinator\"` parameter (default `\"leaf\"`) on `bp3_subagent` tasks: (1) `\"coordinator\"` omits `--no-extensions` so the child has `extensions/bp3/` loaded to spawn its own `\"leaf\"` cold graders; (2) fail-closed `BP3_SUBAGENT_DEPTH` guard refuses nested `\"coordinator\"` spawns whenever `depth >= 1` or `BP3_SUBAGENT_DEPTH` is malformed (`depth_cap_exceeded`) before spawning any child; (3) pure `buildChildEnv` strips parent session/repo/decider env vars (`BP3_ROOT`, `BP3_DECIDER`, `PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PROVIDER`, `PI_MODEL`, `PI_REASONING_LEVEL`) while preserving `BP3_DB`/`BP3_DESKS_DIR`/`BP3_GLOBAL_HOME`/`PATH`/`HOME` and incrementing `BP3_SUBAGENT_DEPTH`, so every coordinator and every leaf grader writes a unique `.jsonl` session under `~/.pi/agent/sessions/--<repo-cwd>--` / `--private-tmp-bp3-desks-...--` ready for `bp3 q <quest> metrics scrape`; (4) `defaultPiSpawner` sets UTF-8 stream encoding, streams JSONL line-by-line (O(1) memory with bounded 32 KB stderr tail), and spawns all children in their own POSIX process group (`detached: process.platform !== \"win32\"`) so `cancel` / `session_shutdown` kills the entire child+grandchild tree (for both coordinators and leaf bash graders) with zero orphans.",
+      "goal": "Extend the existing first-party Pi extension (`extensions/bp3/tiers.ts` and `extensions/bp3/subagent.ts` — zero new files, zero new npm deps, zero OCaml changes) with an optional `mode: \"leaf\" | \"coordinator\"` parameter (default `\"leaf\"`) on `bp3_subagent` tasks: (1) `\"coordinator\"` omits `--no-extensions` so the child has `extensions/bp3/` loaded to spawn its own `\"leaf\"` cold graders; (2) fail-closed `BP3_SUBAGENT_DEPTH` guard refuses nested `\"coordinator\"` spawns whenever `depth >= 1` or `BP3_SUBAGENT_DEPTH` is malformed (`depth_cap_exceeded`) before spawning any child; (3) uniform pure `buildChildEnv(parentEnv, nextDepth)` strips parent session/repo/decider env vars (`BP3_ROOT`, `BP3_DECIDER`, `PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PROVIDER`, `PI_MODEL`, `PI_REASONING_LEVEL`) for all children while preserving `BP3_DB`/`BP3_DESKS_DIR`/`BP3_GLOBAL_HOME`/`PATH`/`HOME` and incrementing `BP3_SUBAGENT_DEPTH`, so every coordinator and every leaf grader writes a unique `.jsonl` session under `~/.pi/agent/sessions/--<repo-cwd>--` / `--private-tmp-bp3-desks-...--` ready for `bp3 q <quest> metrics scrape`; (4) `createPiSpawner` (`defaultPiSpawner`) sets UTF-8 stream encoding, streams JSONL line-by-line (O(1) memory with trailing 32 KB stderr tail), and spawns all children in their own POSIX process group (`detached: process.platform !== \"win32\"`) with PID-reuse-safe `cancel` / `session_shutdown` termination.",
       "demo": [
         "# 1. Dispatch 4 isolated repo coordinators in parallel from one Pi session (background start -> wait)",
         "bp3_subagent({ action: \"start\", concurrency: 4, tasks: [{ mode: \"coordinator\", cwd: \"/Users/whycz/m/dewey\", prompt: \"/induct 2026-12-12-registry-adopt\" }, ...] }) -> { ok: true, job_id: \"bp3-job-1\", session_ids: [\"<uuid-1>\", ...] }",
@@ -89,9 +89,9 @@
         "`SubagentRegistry` constructor accepts optional `parentEnv: NodeJS.ProcessEnv = process.env` for pure, deterministic depth-cap and env-stripping unit tests without mutating `process.env`."
       ],
       "outputs": [
-        "`mode: \"leaf\"` (or omitted): identical args (`-p --mode json --no-extensions ... --session-id <uuid> <prompt>`), `BP3_SUBAGENT_DEPTH = String(depth + 1)` in child env, POSIX process-group kill on cancel.",
-        "`mode: \"coordinator\"` (at `depth === 0`): args omit `--no-extensions` (`-p --mode json ... --session-id <uuid> <prompt>`); child env strips `BP3_ROOT`, `BP3_DECIDER`, `PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PROVIDER`, `PI_MODEL`, `PI_REASONING_LEVEL` (preserving `BP3_DB`, `BP3_DESKS_DIR`, `BP3_GLOBAL_HOME`, `PATH`, `HOME`, etc.) and sets `BP3_SUBAGENT_DEPTH=\"1\"`; spawns detached process group on POSIX so `cancel` / `shutdownAll` kills `-pid` (entire grandchild tree); sets UTF-8 encoding, streams stdout line-by-line, and returns `{ ok: true, results | job_id, session_ids }` with unique `session_id` per task.",
-        "When `mode: \"coordinator\"` is requested at `depth >= 1` or malformed `BP3_SUBAGENT_DEPTH`: returns `{ ok: false, error: \"depth_cap_exceeded\", detail: string }` pre-spawn with 0 processes spawned."
+        "`mode: \"leaf\"` (or omitted): identical args (`-p --mode json --no-extensions ... --session-id <uuid> <prompt>`), uniform sanitized child env (stripping `BP3_ROOT`, `BP3_DECIDER`, `PI_SESSION_*`, `PI_PROVIDER`, `PI_MODEL`, `PI_REASONING_LEVEL`, preserving `BP3_DB`/`BP3_DESKS_DIR`/`BP3_GLOBAL_HOME`/`PATH`/`HOME`, setting `BP3_SUBAGENT_DEPTH = String(nextDepth)`), and POSIX process-group kill on cancel.",
+        "`mode: \"coordinator\"` (at `depth === 0`): args omit `--no-extensions` (`-p --mode json ... --session-id <uuid> <prompt>`); same uniform sanitized child env with `BP3_SUBAGENT_DEPTH=\"1\"`; spawns detached process group on POSIX so `cancel` / `shutdownAll` kills `-pid` (entire grandchild tree, guarded against signaling after exit); sets UTF-8 encoding, streams stdout line-by-line, retains trailing 32 KB stderr fallback, and returns `{ ok: true, results | job_id, session_ids }` with unique `session_id` per task.",
+        "Pre-spawn `validateBatch` rejects duplicate explicit `session_id`s in the same batch or blank `prompt`/`cwd` with `invalid_args`, and rejects `mode: \"coordinator\"` at `depth >= 1` or malformed `BP3_SUBAGENT_DEPTH` with `depth_cap_exceeded` (0 processes spawned)."
       ],
       "error_codes": [
         "depth_cap_exceeded (coordinator task requested when BP3_SUBAGENT_DEPTH >= 1 or malformed/non-integer; fails closed pre-spawn with 0 children launched)",
@@ -110,16 +110,17 @@
         "`SubagentSpawner = (args: readonly string[], cwd: string, sessionId: string, env?: NodeJS.ProcessEnv) => SpawnHandle` (`subagent.ts`)"
       ],
       "state_machine": [
-        "Depth gate (`validateBatch` pre-spawn): `depth == 0` -> allows `\"leaf\"` and `\"coordinator\"`; `depth >= 1` -> allows `\"leaf\"`, refuses `\"coordinator\"` (`depth_cap_exceeded`); malformed `BP3_SUBAGENT_DEPTH` -> refuses `\"coordinator\"` (`depth_cap_exceeded`), allows `\"leaf\"` (clamping next depth to `\"1\"`).",
-        "Child cancellation (`killProcessTree(child)`): all children spawn with `detached: process.platform !== \"win32\"`; on kill, send `process.kill(-child.pid, \"SIGTERM\")` on POSIX (else `child.kill(\"SIGTERM\")`) and schedule an unref'd `SIGKILL` fallback timer (2000 ms, cleared once inside `finish()` on both `error` and `close`), ignoring explicit `ESRCH`."
+        "Depth gate (`validateBatch` pre-spawn): rejects blank `prompt`/`cwd`, unknown `mode`, or duplicate explicit `session_id`s (`invalid_args`); `depth == 0` -> allows `\"leaf\"` and `\"coordinator\"`; `depth >= 1` -> allows `\"leaf\"`, refuses `\"coordinator\"` (`depth_cap_exceeded`); malformed `BP3_SUBAGENT_DEPTH` -> refuses `\"coordinator\"` (`depth_cap_exceeded`), allows `\"leaf\"` (clamping next depth to `\"1\"`).",
+        "Child cancellation (`createPiSpawner` + `killProcessTree`): all children spawn with `detached: process.platform !== \"win32\"`; guarded `exited` flag prevents signaling a recycled PID after exit; on kill while active, send `process.kill(-child.pid, \"SIGTERM\")` on POSIX (else `child.kill(\"SIGTERM\")`) and schedule an unref'd `SIGKILL` fallback timer (`killGraceMs`, default `2000` ms, cleared once inside guarded `finish()` on both `error` and `close`), ignoring explicit `ESRCH`."
       ],
       "functions": [
         "`parseSubagentDepth(env: NodeJS.ProcessEnv): DepthParseResult` (`extensions/bp3/tiers.ts`)",
-        "`buildChildEnv(parentEnv: NodeJS.ProcessEnv, mode: SubagentMode, nextDepth: number): NodeJS.ProcessEnv` (`extensions/bp3/tiers.ts`)",
+        "`buildChildEnv(parentEnv: NodeJS.ProcessEnv, nextDepth: number): NodeJS.ProcessEnv` (`extensions/bp3/tiers.ts`)",
         "`buildPiSpawnArgs(task: SubagentTask, resolvedModel: string | undefined, sessionId: string): string[]` (`extensions/bp3/tiers.ts`)",
         "`createPiJsonLineParser(): PiJsonLineParser` & `parsePiJsonLines(stdout: string): ParsedPiOutput` (`extensions/bp3/tiers.ts`)",
-        "`killProcessTree(pid: number | undefined, killGraceMs?: number): { kill(): void; clearTimer(): void }` (`extensions/bp3/subagent.ts`)",
-        "`defaultPiSpawner(args, cwd, sessionId, env)` & `SubagentRegistry(spawner, tierConfig, parentEnv)` (`extensions/bp3/subagent.ts`)"
+        "`appendTail(current: string, chunk: string, maxBytes: number): string` (`extensions/bp3/subagent.ts`)",
+        "`createPiSpawner(command?: string, killGraceMs?: number): SubagentSpawner` & `defaultPiSpawner` (`extensions/bp3/subagent.ts`)",
+        "`SubagentRegistry(spawner, tierConfig, parentEnv)` (`extensions/bp3/subagent.ts`)"
       ],
       "layout": [
         "extensions/bp3/tiers.ts — pure `SubagentMode`, `parseSubagentDepth`, `buildChildEnv`, `mode`-aware `buildPiSpawnArgs`, incremental `createPiJsonLineParser`.",
@@ -138,22 +139,25 @@
         "`process-group kill` — spawning a coordinator with `detached: true` on POSIX so `process.kill(-pid, SIGTERM)` (with unref'd `SIGKILL` fallback) terminates the coordinator AND any active leaf graders or test runners together."
       ],
       "pseudocode": [
-        "def build_child_env(parent_env, mode, next_depth):",
+        "def build_child_env(parent_env, next_depth):",
         "    env = dict(parent_env)",
-        "    if mode == 'coordinator':",
-        "        for k in ('BP3_ROOT', 'BP3_DECIDER', 'PI_SESSION_ID', 'PI_SESSION_FILE',",
-        "                  'PI_PROVIDER', 'PI_MODEL', 'PI_REASONING_LEVEL'):",
-        "            env.pop(k, None)  # preserves BP3_DB, BP3_DESKS_DIR, BP3_GLOBAL_HOME, PATH, HOME",
+        "    for k in ('BP3_ROOT', 'BP3_DECIDER', 'PI_SESSION_ID', 'PI_SESSION_FILE',",
+        "              'PI_PROVIDER', 'PI_MODEL', 'PI_REASONING_LEVEL'):",
+        "        env.pop(k, None)  # uniform for leaf + coordinator; preserves BP3_DB, BP3_DESKS_DIR, BP3_GLOBAL_HOME",
         "    env['BP3_SUBAGENT_DEPTH'] = str(next_depth)",
         "    return env",
         "",
         "def validate_batch(tasks, parent_env):",
         "    depth_res = parse_subagent_depth(parent_env)",
+        "    seen_sids = set()",
         "    for t in tasks:",
+        "        if not t.prompt.strip() or not t.cwd.strip(): return Err('invalid_args')",
         "        mode = t.mode or 'leaf'",
         "        if mode not in ('leaf', 'coordinator'): return Err('invalid_args')",
         "        if mode == 'coordinator' and (not depth_res.ok or depth_res.depth >= 1):",
         "            return Err('depth_cap_exceeded')  # fail closed, 0 spawns",
+        "        if t.session_id and t.session_id.strip() in seen_sids: return Err('invalid_args')",
+        "        if t.session_id: seen_sids.add(t.session_id.strip())",
         "        verify_task_brief(t)?"
       ],
       "diagrams": [
@@ -212,6 +216,20 @@
         "before": "`bp3_subagent` hardcoded `--no-extensions` for all children, forcing raw `nohup pi -p` bash workarounds to dispatch `/induct` across sibling repos",
         "after": "One `mode: \"leaf\" | \"coordinator\"` policy in `extensions/bp3/{tiers.ts,subagent.ts}` reusing `SubagentRegistry` (`run|start|wait|cancel`), with fail-closed `BP3_SUBAGENT_DEPTH<=1`, sanitized child env, unique per-repo `--session-id` transcripts for `metrics scrape`, streaming NDJSON parsing, and POSIX process-group cancellation",
         "owner_words": "add a coordinator <- will we have unique subagents sessions, etc for us to scrape later? ... sick let's /quest it right now",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "[shadow — auto-red-ink] Make `buildChildEnv(parentEnv, nextDepth)` uniform for both `leaf` and `coordinator` children",
+        "before": "`buildChildEnv` stripped `BP3_ROOT`, `BP3_DECIDER`, and `PI_*` only when `mode === \"coordinator\"`, leaving `leaf` graders able to inherit `BP3_ROOT` or `BP3_DECIDER=human`",
+        "after": "Dropped the `mode` branch from `buildChildEnv(parentEnv, nextDepth)` so every child strips parent `BP3_ROOT`, `BP3_DECIDER`, `PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PROVIDER`, `PI_MODEL`, `PI_REASONING_LEVEL` while preserving `BP3_DB`/`BP3_DESKS_DIR`/`BP3_GLOBAL_HOME`/`PATH`/`HOME`",
+        "owner_words": "[shadow decision via /auto-red-ink (lens-less, craft.simple-made-easy-density); not owner-signed]",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "[shadow — auto-red-ink] Export `createPiSpawner(command?, killGraceMs?)`, guard post-exit `kill()` against PID reuse, and keep trailing 32 KB `stderr` tail",
+        "before": "`defaultPiSpawner` hardcoded `\"pi\"`, had no post-exit guard on `kill()`, and did not specify head vs trailing 32 KB `stderr` retention",
+        "after": "Factored `createPiSpawner(command = \"pi\", killGraceMs = 2000)` (`defaultPiSpawner = createPiSpawner()`), added guarded-once `finish()` + `exited` check before signaling `-pid`, pinned trailing 32 KB `stderr` (`appendTail`), and added duplicate explicit `session_id` + blank `prompt`/`cwd` checks in `validateBatch`",
+        "owner_words": "[shadow decision via /auto-red-ink (lens-less); not owner-signed]",
         "date": "2026-12-12"
       }
     ],
@@ -326,20 +344,20 @@
         "kind": "code",
         "lane": "standard",
         "depends_on": [],
-        "intent": "Extend `extensions/bp3/tiers.ts` with zero-I/O pure helpers: `SubagentMode` (`\"leaf\" | \"coordinator\"`), `parseSubagentDepth` (fail-closed on negative/non-integer values), `buildChildEnv` (strips `BP3_ROOT`, `BP3_DECIDER`, `PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PROVIDER`, `PI_MODEL`, `PI_REASONING_LEVEL` in coordinator mode while preserving `BP3_DB`/`BP3_DESKS_DIR`/`BP3_GLOBAL_HOME` and setting `BP3_SUBAGENT_DEPTH`), `mode`-aware `buildPiSpawnArgs` (omits `--no-extensions` iff `mode === \"coordinator\"`), and incremental O(1)-memory `createPiJsonLineParser` reused by `parsePiJsonLines`, with unit tests in `extensions/bp3/test/subagent.test.ts`.",
+        "intent": "Extend `extensions/bp3/tiers.ts` with zero-I/O pure helpers: `SubagentMode` (`\"leaf\" | \"coordinator\"`), `parseSubagentDepth` (fail-closed on negative/non-integer values), uniform `buildChildEnv(parentEnv, nextDepth)` (strips `BP3_ROOT`, `BP3_DECIDER`, `PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PROVIDER`, `PI_MODEL`, `PI_REASONING_LEVEL` while preserving `BP3_DB`/`BP3_DESKS_DIR`/`BP3_GLOBAL_HOME` and setting `BP3_SUBAGENT_DEPTH`), `mode`-aware `buildPiSpawnArgs` (omits `--no-extensions` iff `mode === \"coordinator\"`), and incremental O(1)-memory `createPiJsonLineParser` reused by `parsePiJsonLines`, with unit tests in `extensions/bp3/test/subagent.test.ts`.",
         "output": "extensions/bp3/tiers.ts, extensions/bp3/test/subagent.test.ts",
         "chapters": {
           "contract": {
             "inputs": [
               "`SubagentTask.mode?: \"leaf\" | \"coordinator\"` (default `\"leaf\"`).",
               "`parseSubagentDepth(env)` reading `env.BP3_SUBAGENT_DEPTH`.",
-              "`buildChildEnv(parentEnv, mode, nextDepth)`.",
-              "`createPiJsonLineParser()` accepting arbitrary chunk boundaries (including split UTF-8/JSON lines)."
+              "`buildChildEnv(parentEnv, nextDepth)`.",
+              "`createPiJsonLineParser()` accepting arbitrary chunk boundaries (including split JSON lines)."
             ],
             "outputs": [
               "`buildPiSpawnArgs` omits `--no-extensions` iff `mode === \"coordinator\"` and preserves `--session-id <sid>` in both modes.",
               "`parseSubagentDepth` returns `{ ok: true, depth: 0 }` when unset/empty, `{ ok: true, depth: n }` for non-negative integers, and `{ ok: false, detail }` for negative/float/non-numeric strings.",
-              "`buildChildEnv` strips the 7 parent session/repo/decider vars for `\"coordinator\"`, preserves `BP3_DB`/`BP3_DESKS_DIR`/`BP3_GLOBAL_HOME`/`PATH`, and writes `BP3_SUBAGENT_DEPTH = String(nextDepth)`.",
+              "`buildChildEnv` uniformly strips the 7 parent session/repo/decider vars, preserves `BP3_DB`/`BP3_DESKS_DIR`/`BP3_GLOBAL_HOME`/`PATH`, and writes `BP3_SUBAGENT_DEPTH = String(nextDepth)`.",
               "`createPiJsonLineParser` produces identical `{ finalText, tokensIn, tokensOut }` to `parsePiJsonLines` across arbitrary chunk splits."
             ],
             "error_codes": []
@@ -374,7 +392,7 @@
         "depends_on": [
           "node-mvp-1-coordinator-pure-policy-and-stream-parser"
         ],
-        "intent": "Wire `mode: \"leaf\" | \"coordinator\"` through `extensions/bp3/subagent.ts`: validate `mode` and fail-closed `BP3_SUBAGENT_DEPTH < 1` (`depth_cap_exceeded`) pre-spawn in `SubagentRegistry.validateBatch`, inject `parentEnv` for pure testability, pass sanitized `env` to `SubagentSpawner`, upgrade `defaultPiSpawner` to set UTF-8 encoding and stream stdout through `createPiJsonLineParser` with a bounded 32 KB stderr tail and uniform POSIX process-group spawn/kill (`detached: process.platform !== \"win32\"`, `-pid` `SIGTERM` + unref'd `SIGKILL` fallback cleared once on `error`/`close` with explicit `ESRCH` handling), expose `mode` (with concise description) in `SubagentToolSchema`, and add registry + split UTF-8 + real POSIX process-group grandchild-termination tests in `extensions/bp3/test/subagent.test.ts`.",
+        "intent": "Wire `mode: \"leaf\" | \"coordinator\"` through `extensions/bp3/subagent.ts`: validate `prompt`/`cwd`, `mode`, duplicate explicit `session_id`s (`invalid_args`), and fail-closed `BP3_SUBAGENT_DEPTH < 1` (`depth_cap_exceeded`) pre-spawn in `SubagentRegistry.validateBatch`, inject `parentEnv` for pure testability, pass sanitized `env` to `SubagentSpawner`, factor `createPiSpawner(command = \"pi\", killGraceMs = 2000)` (`defaultPiSpawner`) with UTF-8 stream encoding, incremental `createPiJsonLineParser`, trailing 32 KB `appendTail` stderr cap, and uniform PID-reuse-safe POSIX process-group spawn/kill (`detached: process.platform !== \"win32\"`, `-pid` `SIGTERM` + unref'd `SIGKILL` fallback cleared once on `error`/`close` with explicit `ESRCH` handling), expose `mode` (with concise description) in `SubagentToolSchema`, and add registry + split UTF-8 + trailing stderr + real POSIX process-group grandchild-termination tests in `extensions/bp3/test/subagent.test.ts`.",
         "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts",
         "chapters": {
           "contract": {
