@@ -234,8 +234,10 @@ let law_check_quest_equals_concat_of_check_chapter =
   let lane_gen = oneof_list [ "micro"; "standard"; "high-blast-radius" ] in
   let dom_gen =
     oneof_list
-      [ []; [ Backpack.Llm_tool ]; [ Backpack.Web_automation ];
-        [ Backpack.Llm_tool; Backpack.Web_automation ] ] in
+      [ []; [ Backpack.Llm_tool ]; [ Backpack.Web_automation ]; [ Backpack.Rich_web_ui ];
+        [ Backpack.Llm_tool; Backpack.Web_automation ];
+        [ Backpack.Llm_tool; Backpack.Rich_web_ui ];
+        [ Backpack.Llm_tool; Backpack.Web_automation; Backpack.Rich_web_ui ] ] in
   QCheck2.Test.make ~count:150 ~name:"law_check_quest_equals_concat_of_check_chapter"
     (triple lc_gen lane_gen dom_gen)
     (fun (lc, lane, domains) ->
@@ -516,18 +518,30 @@ let case_domain_alpha_contract_and_failure_mode_gates _ =
          (mk_ctx ~domains:[ Backpack.Llm_tool; Backpack.Web_automation ]
             (mk_quest ~chapters:ch_no_err [ mk_node ~lane:"standard" () ]))) in
   assert_equal [ "domain.missing_error_codes" ] ids_no_err;
-  (* 3. Web-automation alpha quest missing design.failure_modes emits chapter.missing_failure_modes *)
+  (* 3. Web-automation & rich-web-ui alpha quests missing design.failure_modes emit chapter.missing_failure_modes *)
   let fs_wa_design =
     Chapter.check_chapter ~chapter_id:Chapter.Design
       (mk_ctx ~lifecycle:(Some (Backpack.Alpha, Quest_spec.Repo_src))
          ~domains:[ Backpack.Web_automation ] q_std) in
   assert_bool "web-automation alpha flags chapter.missing_failure_modes"
     (List.mem "chapter.missing_failure_modes" (rule_ids fs_wa_design));
-  (* 4. Prod + web-automation missing failure_modes emits chapter.missing_failure_modes EXACTLY ONCE *)
+  let fs_ui_design =
+    Chapter.check_chapter ~chapter_id:Chapter.Design
+      (mk_ctx ~lifecycle:(Some (Backpack.Alpha, Quest_spec.Repo_src))
+         ~domains:[ Backpack.Rich_web_ui ] q_std) in
+  assert_bool "rich-web-ui alpha flags chapter.missing_failure_modes"
+    (List.mem "chapter.missing_failure_modes" (rule_ids fs_ui_design));
+  let fs_ui_contract =
+    Chapter.check_chapter ~chapter_id:Chapter.Contract
+      (mk_ctx ~lifecycle:(Some (Backpack.Alpha, Quest_spec.Repo_src))
+         ~domains:[ Backpack.Rich_web_ui ] q_std) in
+  assert_bool "rich-web-ui alpha flags domain.missing_error_codes"
+    (List.mem "domain.missing_error_codes" (rule_ids fs_ui_contract));
+  (* 4. Prod + web-automation + rich-web-ui missing failure_modes emits chapter.missing_failure_modes EXACTLY ONCE *)
   let fs_prod_wa =
     Chapter.check_chapter ~chapter_id:Chapter.Design
       (mk_ctx ~lifecycle:(Some (Backpack.Prod, Quest_spec.Repo_src))
-         ~domains:[ Backpack.Web_automation ] q_std) in
+         ~domains:[ Backpack.Web_automation; Backpack.Rich_web_ui ] q_std) in
   let fm_count =
     List.length (List.filter (fun id -> id = "chapter.missing_failure_modes") (rule_ids fs_prod_wa)) in
   assert_equal 1 fm_count;

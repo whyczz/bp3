@@ -163,11 +163,12 @@ out_dom=$(p render quest --stage entry --intent "Add verb") || fail "llm-tool pa
 dom_b0=$(echo "$out_dom" | jq -r '.passes[0].brief_path')
 grep -qF "Domain: llm-tool — Dewey 4-class HTTP JSON stdout envelope" "$dom_b0" || fail "Domain posture missing from brief: $(cat "$dom_b0")"
 grep -qF "Uses tools: dewey, margin" "$dom_b0" || fail "Uses tools missing from brief: $(cat "$dom_b0")"
-printf '{"version":1,"repo":"pass-fx","lifecycle":"alpha","domains":["llm-tool","web-automation"]}\n' > backpack.json
+printf '{"version":1,"repo":"pass-fx","lifecycle":"alpha","domains":["llm-tool","web-automation","rich-web-ui"]}\n' > backpack.json
 out_multi=$(p render quest --stage entry --intent "Add discord provider") || fail "multi-domain pass render failed: $out_multi"
 multi_b0=$(echo "$out_multi" | jq -r '.passes[0].brief_path')
 grep -qF "Domain: llm-tool — Dewey 4-class HTTP JSON stdout envelope" "$multi_b0" || fail "multi-domain llm-tool posture missing: $(cat "$multi_b0")"
 grep -qF "Domain: web-automation — API-first" "$multi_b0" || fail "multi-domain web-automation posture missing: $(cat "$multi_b0")"
+grep -qF "Domain: rich-web-ui — Pure OCaml HTTP/JSON" "$multi_b0" || fail "multi-domain rich-web-ui posture missing: $(cat "$multi_b0")"
 printf '{"version":1,"repo":"pass-fx","lifecycle":"alpha"}\n' > backpack.json
 out_nodom=$(p render quest --stage entry --intent "Add verb") || fail "plain pass render failed: $out_nodom"
 nodom_b0=$(echo "$out_nodom" | jq -r '.passes[0].brief_path')

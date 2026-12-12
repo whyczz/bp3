@@ -111,15 +111,20 @@ cp "$work/repos/mock-ok/bin/mock-ok" "$multi_dir/bin/mock-multi"
 chmod +x "$multi_dir/bin/mock-multi"
 bp3 repo add "$multi_dir" --name mock-multi >/dev/null
 
-# Standalone ["web-automation"] repo (MUST NOT be discovered by bp3 tool)
+# Standalone ["web-automation"] and ["rich-web-ui"] repos (MUST NOT be discovered by bp3 tool)
 wa_dir="$work/repos/wa-only"
 mk_git_repo "$wa_dir"
 (cd "$wa_dir" && bp3 init-repo --lifecycle alpha --domain web-automation >/dev/null)
 bp3 repo add "$wa_dir" --name wa-only >/dev/null
 
-# 3. bp3 tool list (outside git, JSON + table; includes multi-domain llm-tool, excludes host-app & wa-only)
+ui_dir="$work/repos/ui-only"
+mk_git_repo "$ui_dir"
+(cd "$ui_dir" && bp3 init-repo --lifecycle alpha --domain rich-web-ui >/dev/null)
+bp3 repo add "$ui_dir" --name ui-only >/dev/null
+
+# 3. bp3 tool list (outside git, JSON + table; includes multi-domain llm-tool, excludes host-app, wa-only, ui-only)
 list_json=$(cd "$work/nogit" && bp3 tool list --format json) || fail "tool list failed: $list_json"
-echo "$list_json" | jq -e '.ok == true and ([.tools[].name] | index("mock-ok") != null and index("mock-multi") != null and index("host-app") == null and index("wa-only") == null) and (.tools[] | select(.name == "mock-ok") | .domains == ["llm-tool"] and (has("domain") | not) and .bin == "mock-ok" and (.bin_resolved | endswith("/bin/mock-ok"))) and (.tools[] | select(.name == "mock-multi") | .domains == ["llm-tool","web-automation"])' >/dev/null || fail "tool list json: $list_json"
+echo "$list_json" | jq -e '.ok == true and ([.tools[].name] | index("mock-ok") != null and index("mock-multi") != null and index("host-app") == null and index("wa-only") == null and index("ui-only") == null) and (.tools[] | select(.name == "mock-ok") | .domains == ["llm-tool"] and (has("domain") | not) and .bin == "mock-ok" and (.bin_resolved | endswith("/bin/mock-ok"))) and (.tools[] | select(.name == "mock-multi") | .domains == ["llm-tool","web-automation"])' >/dev/null || fail "tool list json: $list_json"
 list_tbl=$(cd "$work/nogit" && bp3 tool list --format table) || fail "tool list table failed"
 echo "$list_tbl" | grep -qF "TOOL" || fail "list table header: $list_tbl"
 echo "$list_tbl" | grep -qF "mock-ok" || fail "list table row: $list_tbl"
@@ -237,6 +242,7 @@ echo "$cands" | grep -qx -- "--domain" || fail "bash completion missing init-rep
 cands=$(BP3_COMPLETION_BP3="$bp3_bin" _bp3_candidates init-repo --domain "")
 echo "$cands" | grep -qx "llm-tool" || fail "bash completion init-repo --domain missing llm-tool: $cands"
 echo "$cands" | grep -qx "web-automation" || fail "bash completion init-repo --domain missing web-automation: $cands"
+echo "$cands" | grep -qx "rich-web-ui" || fail "bash completion init-repo --domain missing rich-web-ui: $cands"
 cands=$(BP3_COMPLETION_BP3="$bp3_bin" _bp3_candidates tool teach mock-ok --format "")
 echo "$cands" | grep -qx "md" || fail "bash completion teach --format missing md: $cands"
 echo "$cands" | grep -qx "json" || fail "bash completion teach --format missing json: $cands"

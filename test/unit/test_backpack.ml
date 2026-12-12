@@ -278,9 +278,21 @@ let case_domain_tool_and_uses_tools _ =
   assert_bool "multi has web-automation" (Backpack.has_domain Backpack.Web_automation mcfg);
   let mj = Backpack.to_json mcfg in
   assert_equal (`List [ `String "llm-tool"; `String "web-automation" ]) (Yojson.Safe.Util.member "domains" mj);
-  (* Standalone web-automation manifest *)
+  (* Standalone web-automation and rich-web-ui manifests *)
   let wa_cfg = expect_ok (Backpack.parse {|{"version":1,"repo":"bot","lifecycle":"alpha","domain":"web-automation"}|}) in
   assert_equal [ Backpack.Web_automation ] wa_cfg.domains;
+  let ui_cfg = expect_ok (Backpack.parse {|{"version":1,"repo":"term","lifecycle":"alpha","domain":"rich-web-ui"}|}) in
+  assert_equal [ Backpack.Rich_web_ui ] ui_cfg.domains;
+  assert_bool "ui has rich-web-ui" (Backpack.has_domain Backpack.Rich_web_ui ui_cfg);
+  (* 3-domain canonicalization and <= 15 lines render *)
+  let tri_txt =
+    Backpack.render_default ~repo:"tri" ~target:"master"
+      ~lifecycle:Backpack.Alpha
+      ~domains:[ Backpack.Rich_web_ui; Backpack.Web_automation; Backpack.Llm_tool ] () in
+  let tri_lines = List.length (String.split_on_char '\n' (String.trim tri_txt)) in
+  assert_bool ("tri-domain render <= 15 lines, got " ^ string_of_int tri_lines) (tri_lines <= 15);
+  assert_equal [ Backpack.Llm_tool; Backpack.Web_automation; Backpack.Rich_web_ui ]
+    (expect_ok (Backpack.parse tri_txt)).domains;
   (* Default render omits unset domain/domains, tool, uses_tools *)
   let def_txt = Backpack.render_default ~repo:"bp3" ~target:"master" ~lifecycle:Backpack.Alpha () in
   assert_bool "default render omits domain"
@@ -545,8 +557,10 @@ let gen_cfg =
   let* lifecycle_note = option gen_gate in
   let* domains =
     oneof_list
-      [ []; [ Backpack.Llm_tool ]; [ Backpack.Web_automation ];
-        [ Backpack.Llm_tool; Backpack.Web_automation ] ] in
+      [ []; [ Backpack.Llm_tool ]; [ Backpack.Web_automation ]; [ Backpack.Rich_web_ui ];
+        [ Backpack.Llm_tool; Backpack.Web_automation ];
+        [ Backpack.Llm_tool; Backpack.Rich_web_ui ];
+        [ Backpack.Llm_tool; Backpack.Web_automation; Backpack.Rich_web_ui ] ] in
   let* tool =
     if List.mem Backpack.Llm_tool domains then
       option

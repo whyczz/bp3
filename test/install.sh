@@ -140,6 +140,27 @@ git add backpack.json context.json plans && git commit -qm "scaffold multi-domai
 "$root/scripts/check-concepts" --root "$work/hands-repo" >/dev/null || fail "check-concepts failed on multi-domain context.json"
 (cd "$work/hands-repo" && "$root/scripts/check-constraints" >/dev/null) || fail "check-constraints failed on multi-domain repo"
 
+# rich-web-ui domain: init-repo seeds ocaml+node (Svelte 5/TS/Vite) + .css/.html context.json passing check-constraints on real files
+mkdir -p "$work/term-repo" && cd "$work/term-repo"
+git init -q -b master; git config user.email t@t.t; git config user.name t
+echo base > a.txt; git add .; git commit -qm base
+ui_out=$(bp3 init-repo --lifecycle alpha --domain rich-web-ui) || fail "init-repo rich-web-ui: $ui_out"
+echo "$ui_out" | jq -e '.ok == true and .manifest_created == true and .domains == ["rich-web-ui"] and .context_created == true' >/dev/null || fail "init-repo rich-web-ui verdict: $ui_out"
+jq -e '.domain == "rich-web-ui" and .repo == "term-repo"' backpack.json >/dev/null || fail "rich-web-ui backpack.json: $(cat backpack.json)"
+jq -e '([.chapters.rules.languages[].name] == ["bash","ocaml","node"]) and ([.chapters.terms.invariants[].id] | index("zero-runtime-node-or-cdn") != null and index("csrf-csp-no-unsafe-dom") != null)' context.json >/dev/null || fail "rich-web-ui context.json: $(cat context.json)"
+mkdir -p libs/ui web
+printf '(library (name term_ui) (libraries yojson unix))\n' > libs/ui/dune
+printf 'let status = "ok"\n' > libs/ui/server.ml
+printf '{"name":"term-web","private":true,"dependencies":{"dockview-core":"8.11.0","lightweight-charts":"5.4.0"},"devDependencies":{"svelte":"5.0.0","@sveltejs/vite-plugin-svelte":"5.0.0","typescript":"5.7.0","svelte-check":"4.0.0","vite":"6.0.0"}}\n' > web/package.json
+printf 'import { createChart } from "lightweight-charts";\nimport { createDockview } from "dockview-core";\nexport const ready = Boolean(createChart && createDockview);\n' > web/main.ts
+# shellcheck disable=SC2016  # Svelte 5 $state rune, not a shell variable
+printf '<script lang="ts">let rev = $state(0);</script><main>{rev}</main>\n' > web/App.svelte
+printf ':root { color-scheme: dark; }\n' > web/style.css
+printf '<!doctype html><div id="app"></div>\n' > web/index.html
+git add -A && git commit -qm "scaffold rich-web-ui fixture"
+"$root/scripts/check-concepts" --root "$work/term-repo" >/dev/null || fail "check-concepts failed on rich-web-ui context.json"
+(cd "$work/term-repo" && "$root/scripts/check-constraints" >/dev/null) || fail "check-constraints failed on rich-web-ui fixture"
+
 # warden proposal 1: self-mode bin/bp3 invoked from another git repo targets cwd's repo, never $root
 mkdir -p "$work/other-repo"
 git -C "$work/other-repo" init -q -b master

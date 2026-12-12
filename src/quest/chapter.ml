@@ -432,8 +432,9 @@ let is_domain_contract_gated (ctx : repo_ctx) =
   && is_forward_only_quest ctx.rc_quest
   && not (is_micro_quest ctx.rc_quest)
 
-let is_web_automation_gated (ctx : repo_ctx) =
-  List.mem Backpack.Web_automation ctx.rc_domains
+let is_failure_modes_gated (ctx : repo_ctx) =
+  (List.mem Backpack.Web_automation ctx.rc_domains
+   || List.mem Backpack.Rich_web_ui ctx.rc_domains)
   && is_forward_only_quest ctx.rc_quest
   && not (is_micro_quest ctx.rc_quest)
 
@@ -506,12 +507,12 @@ let check_design (ctx : repo_ctx) =
               "Standard/high-risk quests must record at least one entry in chapters.design.alternatives_considered." ]
     else [] in
   let missing_fm =
-    if is_high_risk ctx || is_web_automation_gated ctx then
+    if is_high_risk ctx || is_failure_modes_gated ctx then
       match ds_opt with
       | Some ds when ds.ds_failure_modes <> [] -> []
       | _ ->
           [ mk Design "chapter.missing_failure_modes" Major
-              "Prod / high-blast-radius / web-automation quests must record chapters.design.failure_modes." ]
+              "Prod / high-blast-radius / web-automation / rich-web-ui quests must record chapters.design.failure_modes." ]
     else [] in
   let missing_rb =
     if is_high_risk ctx then

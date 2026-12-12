@@ -22,22 +22,25 @@ let lifecycle_posture = function
   | Beta -> "dogfooding: rewrites allowed, no strict backwards compat (trailing version may matter), blast_radius required"
   | Prod -> "live users/capital: strict backwards compat, migrations, and rollback required; blast_radius emphasized"
 
-type domain = Llm_tool | Web_automation
+type domain = Llm_tool | Web_automation | Rich_web_ui
 
-let valid_domains = [ "llm-tool"; "web-automation" ]
+let valid_domains = [ "llm-tool"; "web-automation"; "rich-web-ui" ]
 
 let domain_of_string = function
   | "llm-tool" -> Some Llm_tool
   | "web-automation" -> Some Web_automation
+  | "rich-web-ui" -> Some Rich_web_ui
   | _ -> None
 
 let domain_to_string = function
   | Llm_tool -> "llm-tool"
   | Web_automation -> "web-automation"
+  | Rich_web_ui -> "rich-web-ui"
 
 let domain_order = function
   | Llm_tool -> 0
   | Web_automation -> 1
+  | Rich_web_ui -> 2
 
 let canonicalize_domains ds =
   List.sort_uniq (fun a b -> compare (domain_order a) (domain_order b)) ds
@@ -47,6 +50,8 @@ let domain_posture = function
       "Dewey 4-class HTTP JSON stdout envelope (2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1; stderr logs only), required `<bin> health` & `<bin> schema` introspection, private storage with public handles"
   | Web_automation ->
       "API-first (official APIs/Bot/OAuth for third-party services; never ToS-violating user-account self-bots), least-privilege human-owned profiles (fail-closed 403), out-of-band vault auth (av proxy / FD mode; zero raw secrets in CLI/env/stdout/LLM context), dry-run plan before --apply with atomic 0600/vault sinks & redacted receipts, and 428/human-actor hard stops for setup/2FA/CAPTCHA"
+  | Rich_web_ui ->
+      "Pure OCaml HTTP/JSON (+ SSE/polling) serving embedded static assets (gen_assets.ml; zero Node/npm or CDN at runtime), Svelte 5 (Runes $state/$derived/$effect, zero VDOM) + TypeScript + svelte-check built strictly offline via lockfile-pinned Vite isolated outside libs/ (zero dune file so pure OCaml dune build/test stays offline), zero-dep terminal primitives (dockview-core v8.11+, lightweight-charts v5.4+) with explicit unmount teardown, server-authoritative state (monotonic rev / optimistic concurrency), and CSRF Origin/Sec-Fetch-Site/JSON + CSP script-src 'self' + zero innerHTML/eval"
 
 type tool_meta = {
   tm_bin : string option;

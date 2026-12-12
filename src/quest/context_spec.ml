@@ -627,6 +627,8 @@ let to_json doc =
 type domain_fragment = {
   df_terms : Concepts.term list;
   df_invariants : Concepts.invariant list;
+  df_languages : lang_spec list;
+  df_data_ext : string list;
   df_surfaces_cli : string list;
   df_forbidden : string list;
   df_grading_rules : rule list;
@@ -680,6 +682,8 @@ let fragment_for_domain ~repo = function
               "Keep internal storage private; callers interact strictly through documented CLI verbs and returned handles.";
             inv_enforced_by = None };
         ];
+        df_languages = [];
+        df_data_ext = [];
         df_surfaces_cli = [ repo ^ " health"; repo ^ " schema" ];
         df_forbidden = [ "background daemon"; "interactive TTY prompt"; "unstructured stdout text" ];
         df_grading_rules = [
@@ -767,6 +771,8 @@ let fragment_for_domain ~repo = function
               "Return HTTP 428 / E_HUMAN_ACTION_REQUIRED on expired auth, 2FA, one-time portal setup, or CAPTCHA/bot gates; never attempt to solve or evade anti-bot challenges.";
             inv_enforced_by = None };
         ];
+        df_languages = [];
+        df_data_ext = [];
         df_surfaces_cli = [];
         df_forbidden =
           [ "raw secret in CLI args or stdout"; "shared personal browser profile"; "CAPTCHA or anti-bot bypass" ];
@@ -813,6 +819,118 @@ let fragment_for_domain ~repo = function
             cr_example = None };
         ];
       }
+  | Backpack.Rich_web_ui ->
+      {
+        df_terms = [
+          { Concepts.t_name = "embedded-assets";
+            t_definition =
+              "Deterministic static bundle emitted by an offline frontend build (e.g. web/ -> libs/ui/web/static/ -> gen_assets.ml) and compiled into the OCaml binary so runtime has zero Node/npm or CDN dependencies.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "offline-vite-boundary";
+            t_definition =
+              "Lockfile-pinned, build-time-only Vite + Svelte 5 + TypeScript toolchain isolated outside libs/ (zero dune file) so dune build / dune test (make check-full) stays 100% pure OCaml with zero Node or network calls.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "svelte-runes";
+            t_definition =
+              "Svelte 5 fine-grained reactive signals ($state, $derived, $effect) with zero Virtual DOM, TypeScript, scoped per-widget CSS, and svelte-check verification.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "authoritative-rev";
+            t_definition =
+              "Server-authoritative state with monotonic revision numbers and optimistic concurrency checks (HTTP 409 on stale rev) so browser panes never split-brain from the OCaml backend.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "csp-csrf-fence";
+            t_definition =
+              "Browser mutation boundary enforcing Origin / Sec-Fetch-Site + JSON content-type checks on all mutating HTTP routes, CSP script-src 'self', and zero innerHTML/eval.";
+            t_code_ref = None; t_aliases = [] };
+        ];
+        df_invariants = [
+          { Concepts.inv_id = "zero-runtime-node-or-cdn";
+            inv_rule =
+              "Runtime serves embedded static assets directly from pure OCaml HTTP/JSON (+ SSE or versioned polling) with zero Node/npm processes and zero external CDN phone-home.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "offline-build-boundary";
+            inv_rule =
+              "Frontend Vite/Svelte 5/TypeScript build lives outside libs/ (zero dune file), stays lockfile-pinned offline, and emits deterministic static bundles so dune build / dune test stays 100% pure OCaml.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "server-authoritative-state";
+            inv_rule =
+              "All domain mutations validate against server-authoritative state with monotonic rev / optimistic concurrency; browser stores stay read-only projections with zero split-brain.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "csrf-csp-no-unsafe-dom";
+            inv_rule =
+              "Every mutating HTTP route enforces Origin/Sec-Fetch-Site/JSON CSRF checks, serves Content-Security-Policy script-src 'self', and forbids innerHTML/eval.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "explicit-widget-teardown";
+            inv_rule =
+              "Imperative pane/chart primitives (dockview-core v8.11+, lightweight-charts v5.4+) wire symmetric mount()/unmount() cleanup for listeners, observers, SSE/poll handles, and chart instances.";
+            inv_enforced_by = None };
+        ];
+        df_languages = [
+          { ls_name = "ocaml";
+            ls_ext = [ ".ml"; ".mli" ];
+            ls_files = [ "dune"; "dune-project" ];
+            ls_shebang = [];
+            ls_runs_in = [];
+            ls_libs = [ "yojson"; "unix" ] };
+          { ls_name = "node";
+            ls_ext = [ ".ts"; ".svelte"; ".mjs"; ".js" ];
+            ls_files = [];
+            ls_shebang = [];
+            ls_runs_in = [];
+            ls_libs =
+              [ "svelte"; "@sveltejs/*"; "typescript"; "svelte-check";
+                "vite"; "dockview-core"; "lightweight-charts" ] };
+        ];
+        df_data_ext = [ ".css"; ".html" ];
+        df_surfaces_cli = [];
+        df_forbidden =
+          [ "runtime Node/npm server or external CDN scripts";
+            "React / Virtual DOM runtime";
+            "innerHTML or eval DOM injection";
+            "dune file inside web/ or ui/ frontend toolchain dir" ];
+        df_grading_rules = [
+          { r_id = "csrf-csp-unsafe-dom";
+            r_severity = "critical";
+            r_scope = "code";
+            r_enforcement = "grader";
+            r_text =
+              "Every mutating HTTP route must enforce Origin/Sec-Fetch-Site + JSON CSRF checks, responses must emit CSP script-src 'self', and frontend code must contain zero innerHTML/eval or external CDN URLs.";
+            r_owner_class = false };
+          { r_id = "offline-asset-boundary";
+            r_severity = "major";
+            r_scope = "code";
+            r_enforcement = "grader";
+            r_text =
+              "Keep the lockfile-pinned Vite/Svelte 5 toolchain outside libs/ with zero dune file, verify svelte-check passes, and keep dune build / dune test (make check-full) 100% pure OCaml with zero Node or network calls.";
+            r_owner_class = false };
+        ];
+        df_craft_rules = [
+          { cr_id = "craft.server-authoritative-rev";
+            cr_scope = "state";
+            cr_when = "Mutating shared terminal/workbench state from the browser UI";
+            cr_prefer = "Server-authoritative state with monotonic rev and optimistic concurrency conflict responses (HTTP 409)";
+            cr_avoid = "Client-side shadow truth or silent last-write-wins mutations that split-brain panes";
+            cr_severity = "major";
+            cr_enforcement = "grader";
+            cr_example = None };
+          { cr_id = "craft.explicit-pane-teardown";
+            cr_scope = "functions";
+            cr_when = "Mounting imperative dockview-core panels or lightweight-charts canvases";
+            cr_prefer = "Symmetric mount()/unmount() teardown releasing ResizeObservers, event listeners, chart instances, and SSE/poll streams (plus toJSON()/fromJSON() layout persistence)";
+            cr_avoid = "Leaked subscriptions, dangling timers, or detached DOM listeners on panel close";
+            cr_severity = "major";
+            cr_enforcement = "grader";
+            cr_example = None };
+          { cr_id = "craft.svelte5-runes";
+            cr_scope = "modules";
+            cr_when = "Authoring reactive UI components and per-widget state";
+            cr_prefer = "Svelte 5 Runes ($state/$derived/$effect), TypeScript, and scoped per-widget CSS checked by svelte-check";
+            cr_avoid = "React/Virtual DOM runtimes, legacy Svelte 4 $: reactivity, or hand-rolled vanilla DOM glue";
+            cr_severity = "major";
+            cr_enforcement = "grader";
+            cr_example = None };
+        ];
+      }
 
 let default_for_domains ~repo ~today (domains : Backpack.domain list) : t option =
   match Backpack.canonicalize_domains domains with
@@ -835,15 +953,17 @@ let default_for_domains ~repo ~today (domains : Backpack.domain list) : t option
           tc_invariants = List.concat_map (fun f -> f.df_invariants) frags;
         };
         rules = {
-          rc_languages = [
+          rc_languages =
             { ls_name = "bash";
               ls_ext = [ ".sh"; ".bash" ];
               ls_files = [];
               ls_shebang = [ "bash"; "sh" ];
               ls_runs_in = [];
-              ls_libs = [ "posix"; "git"; "jq" ] };
-          ];
-          rc_data_ext = [ ".md"; ".json"; ".jsonl"; ".yaml"; ".toml"; ".txt" ];
+              ls_libs = [ "posix"; "git"; "jq" ] }
+            :: List.concat_map (fun f -> f.df_languages) frags;
+          rc_data_ext =
+            [ ".md"; ".json"; ".jsonl"; ".yaml"; ".toml"; ".txt" ]
+            @ List.concat_map (fun f -> f.df_data_ext) frags;
           rc_data_files = [ "Makefile"; ".gitignore" ];
           rc_surfaces_cli = repo :: List.concat_map (fun f -> f.df_surfaces_cli) frags;
           rc_surfaces_skills =

@@ -77,16 +77,20 @@ let case_domain_and_uses_tools_posture _ =
     (has body "Uses tools: dewey, margin");
   let dual_inp =
     { base_inp with
-      domains = [ Backpack.Web_automation; Backpack.Llm_tool ];
+      domains = [ Backpack.Rich_web_ui; Backpack.Web_automation; Backpack.Llm_tool ];
       uses_tools = [] } in
   let dual_body = Pass.render_brief spec dual_inp in
-  assert_bool "dual includes Domain: llm-tool posture"
+  assert_bool "tri includes Domain: llm-tool posture"
     (has dual_body "Domain: llm-tool — Dewey 4-class HTTP JSON stdout envelope");
-  assert_bool "dual includes Domain: web-automation posture"
+  assert_bool "tri includes Domain: web-automation posture"
     (has dual_body "Domain: web-automation — API-first");
+  assert_bool "tri includes Domain: rich-web-ui posture"
+    (has dual_body "Domain: rich-web-ui — Pure OCaml HTTP/JSON");
   let idx_lt = Str.search_forward (Str.regexp_string "Domain: llm-tool —") dual_body 0 in
   let idx_wa = Str.search_forward (Str.regexp_string "Domain: web-automation —") dual_body 0 in
-  assert_bool "canonical domain order (llm-tool before web-automation)" (idx_lt < idx_wa)
+  let idx_ui = Str.search_forward (Str.regexp_string "Domain: rich-web-ui —") dual_body 0 in
+  assert_bool "canonical domain order (llm-tool < web-automation < rich-web-ui)"
+    (idx_lt < idx_wa && idx_wa < idx_ui)
 
 let case_multi_custom_prompts_lookup _ =
   let pp : Backpack.planning_passes = {

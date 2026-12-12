@@ -294,7 +294,23 @@ let case_default_for_domains_scaffold _ =
         assert_equal doc parsed in
   check_roundtrip ~repo:"demo-tool" [ Backpack.Llm_tool ] ~want_invs:5;
   check_roundtrip ~repo:"demo-wa" [ Backpack.Web_automation ] ~want_invs:5;
-  check_roundtrip ~repo:"hands" [ Backpack.Web_automation; Backpack.Llm_tool ] ~want_invs:10
+  check_roundtrip ~repo:"demo-ui" [ Backpack.Rich_web_ui ] ~want_invs:5;
+  check_roundtrip ~repo:"hands" [ Backpack.Web_automation; Backpack.Llm_tool ] ~want_invs:10;
+  check_roundtrip ~repo:"ui-tool" [ Backpack.Rich_web_ui; Backpack.Llm_tool ] ~want_invs:10;
+  check_roundtrip ~repo:"ui-wa" [ Backpack.Rich_web_ui; Backpack.Web_automation ] ~want_invs:10;
+  check_roundtrip ~repo:"tri" [ Backpack.Rich_web_ui; Backpack.Web_automation; Backpack.Llm_tool ] ~want_invs:15;
+  (* Rich_web_ui seeds ocaml + node (Svelte 5/TS) languages, .css/.html data_ext, and expected rules *)
+  let ui_doc = Option.get (Context_spec.default_for_domains ~repo:"term" ~today:"2026-12-12" [ Backpack.Rich_web_ui ]) in
+  let lang_names = List.map (fun (l : Context_spec.lang_spec) -> l.ls_name) ui_doc.rules.rc_languages in
+  assert_equal [ "bash"; "ocaml"; "node" ] lang_names;
+  assert_bool "includes .css in data_ext" (List.mem ".css" ui_doc.rules.rc_data_ext);
+  assert_bool "includes .html in data_ext" (List.mem ".html" ui_doc.rules.rc_data_ext);
+  let node_spec = List.find (fun (l : Context_spec.lang_spec) -> l.ls_name = "node") ui_doc.rules.rc_languages in
+  assert_bool "node includes .svelte" (List.mem ".svelte" node_spec.ls_ext);
+  assert_bool "node includes dockview-core" (List.mem "dockview-core" node_spec.ls_libs);
+  assert_bool "node includes lightweight-charts" (List.mem "lightweight-charts" node_spec.ls_libs);
+  let craft_ids = List.map (fun (c : Context_spec.craft_rule) -> c.cr_id) (Option.get ui_doc.craft).crc_rules in
+  assert_equal [ "craft.server-authoritative-rev"; "craft.explicit-pane-teardown"; "craft.svelte5-runes" ] craft_ids
 
 let law_governance_json_roundtrip =
   let open QCheck2.Gen in
