@@ -252,16 +252,18 @@ export function isBlueprintPath(canonicalTarget: string): boolean {
   return /(?:^|\/)docs\/(?:quests|maps)\/[^/]+\/(?:quest|map)\.json$/.test(canonicalTarget);
 }
 
-function extractBlueprintStatus(raw: string): { ok: true; status: unknown } | { ok: false } {
+function extractBlueprintStatus(
+  raw: string,
+): { ok: true; status: unknown } | { ok: false; error: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    if (err instanceof SyntaxError) return { ok: false };
+    if (err instanceof SyntaxError) return { ok: false, error: err.message };
     throw err;
   }
   const obj = asObj(parsed);
-  if (!obj) return { ok: false };
+  if (!obj) return { ok: false, error: "root value must be a JSON object" };
   return { ok: true, status: Object.prototype.hasOwnProperty.call(obj, "status") ? obj.status : undefined };
 }
 
@@ -288,11 +290,20 @@ export function checkToolCallGuard(snap: FsmSnapshot, input: GuardInput): GuardB
   if (isBlueprintPath(input.canonicalTarget) && input.prevContent !== undefined && input.nextContent !== undefined) {
     const prev = extractBlueprintStatus(input.prevContent);
     const next = extractBlueprintStatus(input.nextContent);
-    if (prev.ok && (!next.ok || prev.status !== next.status)) {
-      return {
-        block: true,
-        reason: `Blueprint ${input.canonicalTarget} status is immutable during execution (only bp3 release stamps landed).`,
-      };
+    if (prev.ok) {
+      if (!next.ok) {
+        return {
+          block: true,
+          reason: `Blueprint ${input.canonicalTarget} incoming content is not valid JSON (${next.error}); fix JSON syntax before writing.`,
+        };
+      }
+      const initialProposed = prev.status === undefined && next.status === "proposed";
+      if (!initialProposed && prev.status !== next.status) {
+        return {
+          block: true,
+          reason: `Blueprint ${input.canonicalTarget} status is immutable during execution (${String(prev.status)} -> ${String(next.status)}; only bp3 release stamps landed).`,
+        };
+      }
     }
   }
 

@@ -649,6 +649,7 @@ let do_update quest node edge fl id =
                               rc_landed_nodes = [];
                               rc_file_exists = None;
                               rc_map_has_preflight = None;
+                              rc_resolve_dep = None;
                             } in
                             let pre_findings =
                               Chapter.check_pre_grade ~changed_files:touched ~node_spec ~ctx in
@@ -1599,6 +1600,7 @@ let do_q_check argv =
           rc_landed_nodes = landed_nodes;
           rc_file_exists = Some file_exists_in_repo;
           rc_map_has_preflight = Some map_has_full_preflight;
+          rc_resolve_dep = Some (Quest_map_io.resolve_dep_for_chapter ~root);
         } in
         let findings = Chapter.check_quest ?chapter:chapter_opt ctx in
         if fl.fmt = "table" then

@@ -1409,4 +1409,31 @@ done
 out=$(q approve-demo -h) || fail "node door help approve check"
 echo "$out" | grep -q "bp3 q <quest> approve <node>" || fail "node door help missing approve: $out"
 
+# --- Ticket #55: bp3 q check validates cross-repo <repo>:<slug> depends_on ---
+sib_q="$work/sib-qcheck"
+mkdir -p "$sib_q/docs/quests/sib-ready" "$sib_q/docs/quests/sib-wip"
+cat > "$sib_q/docs/quests/sib-ready/quest.json" <<'EOF'
+{"version":1,"quest":"sib-ready","status":"landed","title":"Ready","tldr":"Ready","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$sib_q/docs/quests/sib-wip/quest.json" <<'EOF'
+{"version":1,"quest":"sib-wip","status":"proposed","title":"Wip","tldr":"Wip","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git -C "$sib_q" init -q -b master
+git -C "$sib_q" config user.email "t@example.com"
+git -C "$sib_q" config user.name "Tester"
+git -C "$sib_q" add -A && git -C "$sib_q" commit -qm "init sib_q"
+BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 repo add "$sib_q" --name sib-qcheck >/dev/null
+mkdir -p docs/quests/xdep-soft docs/quests/xdep-bad
+cat > docs/quests/xdep-soft/quest.json <<'EOF'
+{"version":1,"quest":"xdep-soft","status":"proposed","title":"Soft","tldr":"Soft xdep","bump":"patch","depends_on":["sib-qcheck:sib-ready","sib-qcheck:sib-wip"],"chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-soft-1","title":"Soft","tldr":"Verify soft cross-repo dependency check.","kind":"direct","lane":"micro","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > docs/quests/xdep-bad/quest.json <<'EOF'
+{"version":1,"quest":"xdep-bad","status":"proposed","title":"Bad","tldr":"Bad xdep","bump":"patch","depends_on":["ghost-q:nope"],"chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-bad-1","title":"Bad","tldr":"Verify missing-repo cross-repo dependency check.","kind":"direct","lane":"micro","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+qsoft=$(q check xdep-soft --chapter scope --format json) || fail "q check xdep-soft failed: $qsoft"
+echo "$qsoft" | jq -e '.ok == true and .counts.major == 0 and any(.findings[]; .rule_id == "chapter.dep_unlanded" and .evidence == "sib-qcheck:sib-wip")' >/dev/null || fail "q check xdep-soft json: $qsoft"
+if qbad=$(q check xdep-bad --chapter scope --format json); then fail "q check xdep-bad unexpectedly passed: $qbad"; fi
+echo "$qbad" | jq -e '.ok == false and any(.findings[]; .rule_id == "chapter.dep_missing_repo" and .severity == "major" and .evidence == "ghost-q:nope")' >/dev/null || fail "q check xdep-bad json: $qbad"
+rm -rf docs/quests/xdep-soft docs/quests/xdep-bad
+
 echo "g tests: ok"

@@ -1,6 +1,6 @@
 (* gitx — process/git plumbing for bp3 q. No quest knowledge. *)
 (* bp3 q — quest/node FSM CLI. Only writer of quest state. *)
-let bp3_version = "0.36.2"
+let bp3_version = "0.37.0"
 
 exception Verdict of (int * Yojson.Safe.t)
 

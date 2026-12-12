@@ -115,7 +115,8 @@ let mk_quest ?(status = Some "proposed") ?(title = "Demo") ?(tldr = "Summary") ?
 
 let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spec.Repo_src))
     ?(domain = None)
-    ?(context = Some sample_gctx) ?(file_exists = None) ?(map_has_preflight = None) quest =
+    ?(context = Some sample_gctx) ?(file_exists = None) ?(map_has_preflight = None)
+    ?(resolve_dep = None) quest =
   {
     Chapter.rc_today = today;
     rc_lifecycle = lifecycle;
@@ -126,6 +127,7 @@ let mk_ctx ?(today = "2026-12-02") ?(lifecycle = Some (Backpack.Alpha, Quest_spe
     rc_landed_nodes = [];
     rc_file_exists = file_exists;
     rc_map_has_preflight = map_has_preflight;
+    rc_resolve_dep = resolve_dep;
   }
 
 let rule_ids fs = List.map (fun (f : Chapter.finding) -> f.f_rule_id) fs
@@ -530,10 +532,43 @@ let case_llm_tool_domain_alpha_contract_gates _ =
     (Chapter.check_chapter ~chapter_id:Chapter.Contract
        (mk_ctx ~domain:None q_std))
 
+let case_depends_on_cross_repo_chapter_checks _ =
+  let base_q = mk_quest [ mk_node ~id:"node-dep-1" ~lane:"micro" () ] in
+  let q = {
+    base_q with
+    Quest_spec.depends_on = [
+      "margin:q-landed"; "margin:q-wip"; "margin:q-dead";
+      "ghost:q1"; "moved:q1"; "margin:nope"; "margin:both";
+    ];
+  } in
+  let resolver = function
+    | "margin:q-landed" -> Dep_ref.Resolved Dep_ref.Target_landed
+    | "margin:q-wip" -> Dep_ref.Resolved (Dep_ref.Target_unlanded "proposed")
+    | "margin:q-dead" -> Dep_ref.Resolved Dep_ref.Target_canceled
+    | "ghost:q1" -> Dep_ref.Missing_repo "ghost"
+    | "moved:q1" -> Dep_ref.Missing_repo_path { repo = "moved"; root_path = "/no/dir" }
+    | "margin:both" -> Dep_ref.Ambiguous_target
+    | _ -> Dep_ref.Unknown_target in
+  let fs = Chapter.check_quest ~chapter:Chapter.Scope (mk_ctx ~resolve_dep:(Some resolver) q) in
+  let find_rule id = List.find_opt (fun (f : Chapter.finding) -> f.f_rule_id = id) fs in
+  assert_bool "landed dep emits nothing"
+    (not (List.exists (fun (f : Chapter.finding) -> f.f_evidence = Some "margin:q-landed") fs));
+  assert_equal (Some Chapter.Minor) (Option.map (fun f -> f.Chapter.f_severity) (find_rule "chapter.dep_unlanded"));
+  assert_equal (Some Chapter.Minor) (Option.map (fun f -> f.Chapter.f_severity) (find_rule "chapter.dep_canceled"));
+  assert_equal (Some Chapter.Major) (Option.map (fun f -> f.Chapter.f_severity) (find_rule "chapter.dep_missing_repo"));
+  assert_equal (Some Chapter.Major) (Option.map (fun f -> f.Chapter.f_severity) (find_rule "chapter.dep_missing_repo_path"));
+  assert_equal (Some Chapter.Major) (Option.map (fun f -> f.Chapter.f_severity) (find_rule "chapter.dep_unknown_target"));
+  assert_equal (Some Chapter.Major) (Option.map (fun f -> f.Chapter.f_severity) (find_rule "chapter.dep_ambiguous_target"));
+  assert_bool "blocking on missing/unknown/ambiguous" (Chapter.has_blocking fs);
+  let q_soft = { base_q with Quest_spec.depends_on = [ "margin:q-wip"; "margin:q-dead" ] } in
+  let fs_soft = Chapter.check_quest ~chapter:Chapter.Scope (mk_ctx ~resolve_dep:(Some resolver) q_soft) in
+  assert_bool "unlanded/canceled deps are non-blocking" (not (Chapter.has_blocking fs_soft))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
        "case_llm_tool_domain_alpha_contract_gates" >:: case_llm_tool_domain_alpha_contract_gates;
+       "case_depends_on_cross_repo_chapter_checks" >:: case_depends_on_cross_repo_chapter_checks;
        "case_ticket_50_node_blast_wide_advisory" >:: case_ticket_50_node_blast_wide_advisory;
        "case_avoided_alias_ignores_inline_code_and_slash_commands" >:: case_avoided_alias_ignores_inline_code_and_slash_commands;
        "case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet" >:: case_alpha_micro_is_minimal_and_uncited_stale_claims_stay_quiet;

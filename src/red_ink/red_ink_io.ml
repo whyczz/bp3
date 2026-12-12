@@ -232,6 +232,7 @@ let validate_quest_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
         rc_landed_nodes = [];
         rc_file_exists = Some (fun rel -> Sys.file_exists (Filename.concat root rel));
         rc_map_has_preflight = Some map_has_full_preflight;
+        rc_resolve_dep = None;
       } in
       let findings = Chapter.check_quest ctx in
       if Chapter.has_blocking findings then

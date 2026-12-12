@@ -282,7 +282,25 @@ let case_pi_codemode_casts_handoff _ =
   let t0 = Option.get (Tx.seconds "2026-12-11T10:00:00.000Z") in
   let t1 = Option.get (Tx.seconds "2026-12-11T10:00:10.000Z") in
   assert_bool "codemode handoff detected by Pi_tx.casts_handoff"
-    (Pi_tx.casts_handoff tx ~quest:"q-cm" ~node:"n1" ~commit:"deadbeef123456" ~from:t0 ~upto:t1)
+    (Pi_tx.casts_handoff tx ~quest:"q-cm" ~node:"n1" ~commit:"deadbeef123456" ~from:t0 ~upto:t1);
+  (* Distinct codemode scripts sharing an 80-char prefix get distinct te_cmd_head hashes *)
+  let pfx = "const desk = \"/tmp/bp3-desks/bp3-3951d199/quests/2026-12-11-cross-repo-depends-on\";\n" in
+  let lines2 = [
+    header "cm-head";
+    user ~ts:"2026-12-11T10:00:00.000Z" "work";
+    cm_call ~id:"a1" ~ts:"2026-12-11T10:00:01.000Z" ~call_id:"c1" ~code:(pfx ^ "return 1;");
+    tool_result_text ~id:"r1" ~ts:"2026-12-11T10:00:02.000Z" ~call_id:"c1" ~name:"codemode" "err1";
+    cm_call ~id:"a2" ~ts:"2026-12-11T10:00:03.000Z" ~call_id:"c2" ~code:(pfx ^ "return 2;");
+    tool_result_text ~id:"r2" ~ts:"2026-12-11T10:00:04.000Z" ~call_id:"c2" ~name:"codemode" "err2";
+    cm_call ~id:"a3" ~ts:"2026-12-11T10:00:05.000Z" ~call_id:"c3" ~code:(pfx ^ "return 1;");
+    tool_result_text ~id:"r3" ~ts:"2026-12-11T10:00:06.000Z" ~call_id:"c3" ~name:"codemode" "err3";
+  ] in
+  let tx2 = Pi_tx.parse (Gen.text lines2) in
+  let heads = List.map (fun (e : Tx.tool_event) -> e.te_cmd_head) tx2.tool_events in
+  assert_equal 3 (List.length heads);
+  assert_bool "same codemode script gets same hash" (List.nth heads 0 = List.nth heads 2);
+  assert_bool "different codemode scripts sharing prefix get different hashes"
+    (List.nth heads 0 <> List.nth heads 1)
 
 let () =
   run_test_tt_main
