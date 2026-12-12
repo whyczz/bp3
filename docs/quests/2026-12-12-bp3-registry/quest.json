@@ -1,0 +1,727 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-bp3-registry",
+  "status": "proposed",
+  "date": "2026-12-12",
+  "title": "Unified Host Registry & Deployment Plane (`bp3 registry` for Tools, Services, Capability Discovery, and `bp3 release` Auto-Rollout)",
+  "tldr": "Ship top-level `bp3 registry` (`list|find|status|up|rollback|history`), additive SQLite v5 `deployments` ledger, composable `backpack.json` tool/service/capability manifests, and unified non-fatal `bp3 release --no-deploy` rollout (closing Tickets #66, #67, and #72).",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Local CLI tools (`book-eater`, `margin`, `dewey`) and multi-env services (`predictor`) share no single host registry, rollout plane, or capability discovery surface. Today `bp3 tool` only writes global `SKILL.md` files (never symlinking `~/.local/bin` or `~/.pi/agent/extensions` or catching stale foreign symlinks like a dead `uv` `be` binary), `bp3 release` hardcodes a `self`-only local install (`default_self_install`) with no adapter hook for `llm-tool` repos or services (Tickets #66, #67), and consumers like `book-eater` must hardcode sibling tool names (`margin`, `dewey`) instead of declaring inverted capability requirements (`provides[]` / `requires[]`) verifiable before execution (Ticket #72).",
+      "goal": "Introduce one top-level CLI door **`bp3 registry`** (`list | find | status | up | rollback | history`) backed by a dedicated pure-core library `src/registry/` (`bp3_registry`) and an additive SQLite schema v5 `deployments` ledger in `bp3.sqlite`: (1) extend `backpack.json` composably with `tool.{aliases, build, pi_extension}`, symmetric root `provides[]`/`requires[]`, and `deployment.targets[]` (`local_service | remote_service`) without a mutually exclusive `type` dichotomy; (2) unify **2A live-linked tools** (atomic symlinks in `~/.local/bin` + `~/.pi/agent/extensions` + global `SKILL.md` + HTTP check, auto-synthesized for `Backpack.has_domain Llm_tool`) and **2B immutable/multi-env services** (zero-shell `deploy_cmd`/`verify_cmd`/`rollback_cmd` adapters, verified `promote_from` ledger checks, lifecycle-gated `alpha` vs `beta`/`prod` human approval) under one `--type tool|service` CLI filter; (3) ship in-memory capability discovery (`bp3 registry find --provides <cap|prefix*> | <query>`) and `requires[]` satisfaction checks in `status`; and (4) unify `bp3 release` post-tag rollout under `--no-deploy` (`--no-install` alias) as a post-tag phase that preserves cut git tags, records `deployments` rows, and prints exact retry commands on failure.",
+      "demo": [
+        "# 1. Inspect the unified fleet (tools + services) and discover providers by capability",
+        "$ bp3 registry list --format table -> lists book-eater, dewey, margin (type=tool) and predictor (type=service) with targets and roots",
+        "$ bp3 registry find --provides hci:canvas:excalidraw --format json -> discovers margin with bin_resolved, provides[], summary, and `bp3 tool teach margin` hint",
+        "# 2. Read-only fleet drift & capability satisfaction check (zero subprocesses for tools, never creates BP3_DB)",
+        "$ bp3 registry status --format table -> flags foreign/broken PATH symlinks, missing Pi ext/skills, unmet requires[], and service tag-vs-master lag (exit 1 on drift)",
+        "# 3. Bring 2A live-linked tools up in one shot (atomic symlinks + skills + HTTP check + ledger row)",
+        "$ bp3 registry up --type tool --build --force --format table -> builds, replaces stale foreign symlinks, links ~/.local/bin + ~/.pi/agent/extensions, installs skills, runs 4/4 HTTP check, logs `deployments` rows (exit 0)",
+        "# 4. Deploy, promote (verified against demo ledger row), roll back, and inspect 2B service history",
+        "$ bp3 registry up predictor --target demo && bp3 registry up predictor --target prod && bp3 registry rollback predictor --target prod && bp3 registry history predictor --last 5 --format table",
+        "# 5. Post-tag rollout on bp3 release (unified across tools and services; preserves git tag on deploy failure)",
+        "$ BP3_DECIDER=human bp3 release <quest> -> cuts immutable git tag, triggers on_release targets (gated by lifecycle & --no-deploy / --no-install), logs deployments rows, and emits local_tagged:true + retry_commands on failure"
+      ],
+      "success_picture": [
+        "`backpack.json` composably parses and validates `tool.{aliases, build, pi_extension}`, symmetric root `provides[]`/`requires[]` (strict capability grammar `^[a-z][a-z0-9-]*(:[a-z0-9][a-z0-9-]*){1,3}$`), and `deployment.{targets[]}` (`local_service | remote_service` with zero-shell argv `deploy_cmd`/`verify_cmd`/`rollback_cmd`, `on_release`, `promote_from`, `requires_human_in_beta_prod`), preserving `<= 15`-line default renders, QCheck round-trip, and byte-compatible `bp3 config` JSON when unset.",
+        "`src/db/db.ml` bumps `current_version` from `4` to `5` additively (`CREATE TABLE IF NOT EXISTS deployments` + index inside transactional `migrate`) preserving all existing v1–v4 rows (updating hardcoded `.schema_version == 4` checks in `test/sqlite-engine-e2e.sh` and `test/db-backup.sh`), while read-only `bp3 registry list|find|status|history` never create `BP3_DB` when absent.",
+        "`bp3 registry` (`list`, `find`, `status`, `up`, `rollback`, `history`) is signed into `context.json#chapters.rules.surfaces.bp3_cli` (with explicit note that `bp3` invokes external service adapters and never runs a daemon/service itself), reserved in `src/quest/names.ml`, listed in `src/warden/warden.ml#non_quest_tokens`, and wired into zsh/bash completions.",
+        "2A `type=tool` `up` resolves canonical repo roots strictly from `Repo_store` (never `/tmp/bp3-desks/`), computes `~/.local/bin/<cmd>` destinations via `Filename.basename`, uses `canonical_bin_path` (zero `PATH` fallback), fails fast before mutating (`E_PROTECTED_FILE` on live foreign files/symlinks without `--force`; always refuses real directories), swaps symlinks atomically (`symlink` + `rename`), delegates skill install & HTTP check to `Tool_io`, and logs a `deployments` row.",
+        "2B `type=service` `up`/`rollback` enforces lifecycle gating (`alpha` allows auto; `beta`/`prod` refuses `requires_human_in_beta_prod` targets with `E_HUMAN_REQUIRED` unless `BP3_DECIDER=human`), verifies `promote_from` against an `ok` `deployments` row for the matching `ref_tag`/`commit_sha` (`E_PROMOTE_UNMET` unless `--force`), runs zero-shell `deploy_cmd`/`verify_cmd`/`rollback_cmd` with bounded timeout (`--dry-run` emits pure `DryRunPlan` with zero subprocesses), and logs append-only `deployments` rows.",
+        "`bp3 release` exposes `--no-deploy` (retaining `--no-install` as alias, refusing duplicate/combined skip flags with `E_USAGE`, plus `BP3_RELEASE_NO_DEPLOY=1`/`BP3_RELEASE_NO_INSTALL=1`), invokes an injected `~on_release_deploy` callback from `src/quest/main.ml` (preserving acyclic library layering), separates immutable `local_tagged` from `deploy_status`/`deployments[]`, and exits `1` with `ok: false`, `local_tagged: true`, `deploy_status: \"failed\"`, and exact `retry_commands[]` on rollout failure so callers never miss a failed deploy.",
+        "Dedicated `skills.1` (`lane: micro`, zero `src/` edits) documents `bp3 registry` and extended `backpack.json` across `skills/using-bp3/SKILL.md`, local dev renders, `AGENTS.md`/`CLAUDE.md`, and `test/skills.sh`, and `./scripts/receipt` passes green."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited `bp3` (`src/quest/backpack.ml` confirming `domains : domain list` + `has_domain`, `src/db/db.ml` schema v4, `src/tool/{tool,tool_io,tool_cli}.ml`, `src/quest/{release_io,main,names}.ml`, `src/warden/warden.ml`, `context.json`, `completions/`, `test/unit/test_{backpack,db,tool}.ml`, `test/{tool,config,skills,completion}.sh`), Ticket #66/#67/#72, and sibling repos (`book-eater`, `dewey`, `margin`, `predictor`), and ran the 3-agent Entry Pass (`codebase-spirit`, `external-sota`, `simplifier`). Reconciled Simplifier's un-complection insight (composable `tool` + `deployment.targets[]` in `backpack.json` rather than a mutually exclusive `type` field, projected cleanly into `--type tool|service` in CLI), adopted External-SOTA's strict capability grammar, ledger-verified `promote_from`, zero-shell `argv[]` execution, and explicit `released` vs `deploy_status` separation on non-fatal post-tag rollouts, while honoring owner's explicit sign-off of single top-level `bp3 registry` (`list|find|status|up|rollback|history`), capability inversion (`provides[]`/`requires[]`/`find`), and keeping `bp3 tool` intact for LLM callers.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "src/db/db.ml",
+          "src/quest/backpack.ml",
+          "src/quest/names.ml",
+          "src/quest/main.ml",
+          "src/quest/release_io.ml",
+          "src/quest/dune",
+          "src/tool/dune",
+          "src/tool/tool.ml",
+          "src/tool/tool_io.ml",
+          "src/tool/tool_cli.ml",
+          "src/skills/skills.ml",
+          "src/warden/warden.ml",
+          "completions/_bp3",
+          "completions/bp3.bash",
+          "skills/using-bp3/SKILL.md",
+          "test/unit/test_backpack.ml",
+          "test/config.sh",
+          "test/skills.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://backstage.io/docs/features/software-catalog/system-model",
+            "takeaway": "Declarative per-repo manifests modeling components alongside typed `provides`/`requires` capabilities enable dependency inversion without central config sprawl; runtime status checks prevent catalog-vs-host drift."
+          },
+          {
+            "source": "https://continuousdelivery.com/foundations/deployment-pipeline/",
+            "takeaway": "Decouple immutable release creation (git tag) from mutable environment deployment (`demo -> prod`) so a failed rollout never invalidates or strands an already-cut release."
+          },
+          {
+            "source": "https://sre.google/sre-book/release-engineering/",
+            "takeaway": "Roll back to last known-good immutable artifacts via explicit rollback adapters rather than rebuilding forward during incidents."
+          },
+          {
+            "source": "https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html",
+            "takeaway": "Executing build/deploy/verify/rollback commands strictly as `argv[]` via `Unix.create_process` (zero shell) eliminates shell metacharacter injection and quoting bugs."
+          },
+          {
+            "source": "https://specifications.freedesktop.org/basedir-spec/latest/",
+            "takeaway": "`$HOME/.local/bin` updates should use POSIX atomic symlink swap (`symlink` to sibling temp + `rename(2)`) and classify/protect foreign files per GNU Stow discipline."
+          },
+          {
+            "source": "https://www.sqlite.org/lang_altertable.html",
+            "takeaway": "Additive SQLite migrations (`CREATE TABLE IF NOT EXISTS` inside `BEGIN IMMEDIATE` + `PRAGMA user_version`) keep WAL upgrades crash-safe with zero table rebuilds."
+          }
+        ],
+        "constraints_challenged": [
+          "Adopted Entry Pass `simplifier` #1: dropped a mutually exclusive `type = tool | service` field inside `backpack.json` in favor of composable `tool` (auto-synthesizing a `local_tool` target when `has_domain Llm_tool`) + optional `deployment.targets[]` (`local_bin | local_service | remote_service`), projected cleanly into `--type tool|service` at the CLI.",
+          "Enforced strict capability naming grammar `^[a-z][a-z0-9-]*(:[a-z0-9][a-z0-9-]*){1,3}$` on `provides[]`/`requires[]` (Entry Pass `external-sota`) to prevent stringly-typed fragmentation.",
+          "Enforced real `bp3.sqlite#deployments` ledger verification for `promote_from` (`E_PROMOTE_UNMET` if source target has no `ok` row for the same `ref_tag`/`commit_sha`, Entry Pass `external-sota`).",
+          "Rejected Entry Pass `simplifier` #2/#3/#4 cuts of `provides[]`/`requires[]`/`find`/`history` and deleting `bp3 tool`: owner explicitly locked in `bp3 registry` (`list|find|status|up|rollback|history`) with capability inversion (`provides[]`/`requires[]`/`find`) while preserving `bp3 tool` (`list|teach|install|check`) for existing LLM callers and sibling repos (`dewey`, `margin`).",
+          "Kept `--no-install` as a thin alias for `--no-deploy` (and preserved `installed_prefix` alongside unified `deployments[]` in `bp3 release` JSON) so existing `test/release-sync.sh` / `test/release-door.sh` contracts stay green while Ticket #67's unified rollout lands cleanly."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Extend `src/quest/backpack.ml` composably with `tool.{aliases, build, pi_extension}`, symmetric root `provides[]`/`requires[]`, and `deployment.{targets[]}` (`local_service | remote_service`, zero-shell argv `deploy_cmd`/`verify_cmd`/`rollback_cmd`, `on_release`, `promote_from`, `requires_human_in_beta_prod`), updating `Backpack.render`, `Backpack.to_json`, `test/unit/test_backpack.ml`, and `test/config.sh`.",
+        "Upgrade `src/db/db.ml` from schema `v4` to `v5` additively with `CREATE TABLE IF NOT EXISTS deployments` + `(repo_id, target, id)` index inside `migrate`, updating `test/unit/test_db.ml`, `test/sqlite-engine-e2e.sh`, and `test/db-backup.sh`.",
+        "Create pure-core + thin-store + thin-I/O dune library `src/registry/` (`bp3_registry`: `registry.ml`, `registry_store.ml`, `registry_io.ml`, `registry_cli.ml`) implementing `bp3 registry list|find|status|up|rollback|history` for both 2A `type=tool` live symlinks and 2B `type=service` adapters + capability discovery + `requires[]` satisfaction + append-only `deployments` ledger.",
+        "Reserve `door_registry = \"registry\"`, `e_build_failed`, `e_deploy_failed`, `e_promote_unmet` in `src/quest/names.ml`, add `\"registry\"` to `src/warden/warden.ml#non_quest_tokens`, sign `\"bp3 registry\"` into `context.json#chapters.rules.surfaces.bp3_cli` + dated owner sign-off entry (clarifying zero daemon/service inside `bp3`) + `bp3_registry` namespace and `registry`/`capability`/`deployment` terms in `context.json#chapters.terms`.",
+        "Wire `bp3 release` post-tag rollout (`--no-deploy` with `--no-install` alias + `BP3_RELEASE_NO_DEPLOY=1`/`BP3_RELEASE_NO_INSTALL=1`) via injected `~on_release_deploy` callback from `src/quest/main.ml` into `src/quest/release_io.ml` (preserving acyclic `bp3_quest` deps), exiting `1` with `ok: false`, `local_tagged: true`, `deploy_status: \"failed\"`, `deployments[]`, and `retry_commands[]` on rollout failure.",
+        "Update zsh/bash completions (`completions/_bp3`, `completions/bp3.bash`), add `test/registry.sh` to `test/suites.tsv`, and add dedicated `skills.1` (`lane: micro`) updating `skills/using-bp3/SKILL.md`, local dev renders, `AGENTS.md`/`CLAUDE.md`, and `test/skills.sh`."
+      ],
+      "out": [
+        "Editing sibling repositories (`~/m/book-eater`, `~/m/margin`, `~/m/dewey`, `~/m/predictor`) inside this `bp3` quest (each adopts `backpack.json` in a tiny downstream quest referencing `depends_on: [\"bp3:2026-12-12-bp3-registry\"]`).",
+        "Running a background daemon, process supervisor, PID tracker, or `launchd`/`systemd` manager inside `bp3` (violates `forbidden_without_signoff: \"daemon or service\"`; service repos keep owning their own runtime).",
+        "Deleting or modifying `bp3 tool list|teach|install|check` (stays focused on the LLM-caller contract; `bp3_registry` reuses `Tool_io.run_install` and `Tool_io.check_one`).",
+        "Shadow symlink directories under `~/.local/share/bp3/{tools,services}/` duplicating `bp3.sqlite` and `~/.local/bin`.",
+        "Multi-provider capability pinning in `kv_config` (deferred until >1 real provider collides; `find` deterministically returns all matches + `ambiguous: true`)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "`backpack.json` additions: `tool` (valid only when `has_domain Llm_tool`): `{ bin?, aliases?: [<bare-name>], build?: [<exe>, ...], skill?, pi_extension?: <rel-dir> }`; symmetric root `provides?: [<cap>]` and `requires?: [<cap>]`; root `deployment?: { targets: [{ name, kind: \"local_service\"|\"remote_service\", on_release: \"on_release\"|\"manual\", promote_from?, deploy_cmd: [<exe>, ...], verify_cmd?: [<exe>, ...], rollback_cmd?: [<exe>, ...], requires_human_in_beta_prod?: bool }] }`. Capability grammar: `^[a-z][a-z0-9-]*(:[a-z0-9][a-z0-9-]*){1,3}$`.",
+        "`bp3 registry list [--type tool|service] [--provides <cap|prefix*>] [--format json|table]` — works outside git repos, read-only, never creates `BP3_DB`.",
+        "`bp3 registry find [<query>] [--provides <cap|prefix*>] [--type tool|service] [--format json|table]` — works outside git repos, read-only, matches capabilities (exact > prefix) and keyword over `name`/`provides`/`context.json#summary`.",
+        "`bp3 registry status [<name>...] [--type tool|service] [--format json|table]` — works outside git repos, read-only, never creates `BP3_DB`; strictly zero-subprocess for `type=tool` (live `lstat`/`readlink` + marker check) and bounded read-only `git -C <root> tag -l 'v*' --sort=-v:refname` (5s cap) for `type=service` repos to compare latest semver tag against `deployments`; omitting `<name>...` inspects entire fleet plus `requires[]` satisfaction.",
+        "`bp3 registry up [<name>... | --all] [--type tool|service] [--target <t>] [--ref <v>] [--build] [--force] [--harness=...] [--no-check] [--dry-run] [--format json|table]` — canonical repo roots from `Repo_store` (never `/tmp/bp3-desks/`); `--all` with explicit names refused `E_USAGE`; promotion uses declared `deployment.targets[].promote_from` (overridable via `--force`); `--dry-run` emits pure `DryRunPlan` with zero subprocesses.",
+        "`bp3 registry rollback <name> --target <t> [--to <ref>] [--dry-run] [--format json|table]` — runs `rollback_cmd` (+ optional `verify_cmd`) for a target declaring `rollback_cmd`, gated by lifecycle & `BP3_DECIDER=human`, and logs `rolled_back` in `deployments`. When `--to <ref>` is passed, exports `BP3_DEPLOY_REF=<ref>` and logs `ref_tag=<ref>`; when omitted, leaves `BP3_DEPLOY_REF` unset so `rollback_cmd` resolves its own previous artifact (e.g. `tags/prod-prev`) and logs `ref_tag=null`.",
+        "`bp3 registry history [<name>] [--target <t>] [--last N] [--format json|table]` — read-only query over `bp3.sqlite#deployments` (default `--last 20`, never creates `BP3_DB`).",
+        "`bp3 release ... [--no-deploy] [--no-install]` — `--no-install` is an alias for `--no-deploy`; combining or duplicating either skip flag returns `E_USAGE` (exit 2). Env overrides: `BP3_TOOL_BIN_DIR` (`$HOME/.local/bin`), `BP3_TOOL_PI_EXT_DIR` (`$HOME/.pi/agent/extensions`), `BP3_REGISTRY_CMD_TIMEOUT_S` (`120.0`, valid `1..600`), `BP3_RELEASE_NO_DEPLOY=1` / `BP3_RELEASE_NO_INSTALL=1`."
+      ],
+      "outputs": [
+        "`bp3 registry list` -> `{ok: true, entries: [{name, root_path, lifecycle, types: [\"tool\"|\"service\"], targets: [{name, kind, on_release, promote_from?}], provides: [string], requires: [string], summary}]}` (exit 0).",
+        "`bp3 registry find` -> `{ok: true, ambiguous: bool, matches: [{name, types, state, bin?, bin_resolved?, provides, summary, teach_cmd?, match_kind: \"exact\"|\"prefix\"|\"keyword\"}]}` (exit 0; empty `matches: []` if none).",
+        "`bp3 registry status` -> `{ok: bool, bin_dir, pi_ext_dir, entries: [{name, root_path, lifecycle, types, ok, tool_links?: [...], tool_skills?: [...], service_targets?: [{target, kind, state: \"ok\"|\"behind\"|\"never_deployed\"|\"failed\"|\"rolled_back\", deployed_ref?, deployed_sha?, latest_tag?, deployed_at?}], requires?: [{capability, ok, providers: [string]}]}]}` (exit 0 iff all `ok == true`, exit 1 on any drift/unmet `requires`, exit 2 on usage/not-found).",
+        "`bp3 registry up` -> `{ok: bool, dry_run: bool, results: [{name, target, kind, ok, built?, links?, skills_installed?, skills_skipped?, check?, exit_code?, deployment_id?, status: \"ok\"|\"failed\"|\"skipped\"|\"dry_run\", detail?}]}` (exit 0 iff all ok, exit 1 on build/link/protected/promote/human/cmd/check failure, exit 2 on usage/not-found).",
+        "`bp3 registry rollback` -> `{ok: bool, dry_run: bool, name, target, ref?, status: \"rolled_back\"|\"failed\"|\"dry_run\", deployment_id?, exit_code, detail}` (exit 0 on ok, 1 on failure, 2 on usage/not-found).",
+        "`bp3 registry history` -> `{ok: true, deployments: [{id, repo, target, kind, ref_tag?, commit_sha?, status, exit_code, triggered_by, detail, created_at}]}` (exit 0).",
+        "`bp3 release` JSON adds `deploy_status: \"ok\"|\"failed\"|\"skipped\"` and `deployments: [...]` (preserving `installed_prefix` for `self`/tool compatibility). When post-tag deploy succeeds or is skipped: `ok: true`, exit `0`. When post-tag deploy fails: git tag remains intact, verdict emits `ok: false`, `error.code: \"E_DEPLOY_FAILED\"`, `local_tagged: true`, `deploy_status: \"failed\"`, `deployments: [...]`, and `retry_commands: [\"bp3 registry up <repo> --target <t> --ref <tag>\"]`, exiting `1` so CI/human callers never silently miss a failed rollout."
+      ],
+      "error_codes": [
+        "E_INVALID_CONFIG (invalid capability grammar, unsafe/colliding `tool.aliases`, empty/unsafe `build`/`deploy_cmd`/`rollback_cmd`, duplicate target names, unknown `promote_from`, or invalid `pi_extension` dir; exit 1)",
+        "E_PROTECTED_FILE (foreign regular file or live foreign symlink at `~/.local/bin/<cmd>` or `~/.pi/agent/extensions/<repo>` without `--force`, unowned `SKILL.md`, or any real directory even with `--force`; exit 1)",
+        "E_HUMAN_REQUIRED (target with `requires_human_in_beta_prod: true` in `beta`/`prod` lifecycle invoked without `BP3_DECIDER=human`; exit 1)",
+        "E_PROMOTE_UNMET (`promote_from` target has no `status='ok'` row in `deployments` matching the requested `ref_tag`/`commit_sha` and `--force` not set; exit 1)",
+        "E_BUILD_FAILED (zero-shell `tool.build` exited non-zero or timed out; exit 1)",
+        "E_DEPLOY_FAILED (zero-shell `deploy_cmd`/`verify_cmd`/`rollback_cmd` exited non-zero or timed out, or target lacks `rollback_cmd`; exit 1)",
+        "E_NOT_FOUND (unknown registered repo/target, missing canonical `<root>/bin/<bin>`, or missing `pi_extension` dir; exit 2 for unknown repo/target, exit 1 for missing artifact)",
+        "E_USAGE (unknown/duplicate flag, `--all` with explicit names, invalid `--type`/`--format`/`--harness`, missing `--target` on `rollback`, or unresolvable target; exit 2)"
+      ]
+    },
+    "design": {
+      "summary": "Keep all capability matching, Stow symlink inspection/planning, lifecycle gating, `promote_from` verification, and JSON/table rendering 100% pure inside `Registry` (`src/registry/registry.ml`); isolate append-only SQLite v5 `deployments` queries in `Registry_store` (`src/registry/registry_store.ml`); implement canonical root resolution, POSIX atomic symlink swaps, bounded zero-shell `Unix.create_process` runner, and `Tool_io` delegation in `Registry_io` (`src/registry/registry_io.ml`); expose CLI dispatch in `Registry_cli` (`src/registry/registry_cli.ml`); and bridge `bp3 release` via an injected `~on_release_deploy` callback in `src/quest/main.ml` so `bp3_quest` never depends on `bp3_registry`.",
+      "data_models": [
+        "`Backpack.tool_meta = { tm_bin : string option; tm_aliases : string list; tm_build : string list option; tm_skill : string option; tm_pi_extension : string option }`",
+        "`Backpack.target_kind = Local_service | Remote_service`",
+        "`Backpack.on_release_policy = On_release | Manual`",
+        "`Backpack.deploy_target = { dt_name : string; dt_kind : target_kind; dt_on_release : on_release_policy; dt_promote_from : string option; dt_deploy_cmd : string list; dt_verify_cmd : string list option; dt_rollback_cmd : string list option; dt_requires_human_in_beta_prod : bool }`",
+        "`Backpack.deployment_spec = { dm_targets : deploy_target list }` (plus symmetric root `provides : string list` and `requires : string list` on `Backpack.t`)",
+        "SQLite v5 `deployments (id INTEGER PK, repo_id FK repos, target TEXT, kind TEXT CHECK IN ('local_tool','local_service','remote_service'), ref_tag TEXT, commit_sha TEXT, status TEXT CHECK IN ('ok','failed','skipped','rolled_back'), exit_code INTEGER NOT NULL, triggered_by TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)`",
+        "`Registry.entry_type = Type_tool | Type_service` (`Type_tool` <-> `has_domain Llm_tool` / `local_tool`; `Type_service` <-> `deployment.targets[]`)",
+        "`Registry.link_state = Link_ok | Link_missing | Link_drifted | Link_broken | Link_conflict` & `link_plan = Link_skip | Link_create | Link_replace | Link_refuse of string`",
+        "`Registry.skill_state = Skill_ok | Skill_missing | Skill_conflict` (uniform zero-subprocess marker check)"
+      ],
+      "state_machine": [
+        "Tool link inspection & planning (`Registry.inspect_and_plan ~force ~repo_root ~expected observed : link_state * link_plan`): `Dest_missing -> (Link_missing, Link_create)`; `Dest_dir -> (Link_conflict, Link_refuse)` (always refused); `Dest_file -> (Link_conflict, if force then Link_replace else Link_refuse)`; `Dest_symlink { target_exists = false } -> (Link_broken, Link_replace)`; `Dest_symlink { target = expected; target_exists = true } -> (Link_ok, Link_skip)`; `Dest_symlink` inside `repo_root` -> `(Link_drifted, Link_replace)`; foreign live symlink -> `(Link_conflict, if force then Link_replace else Link_refuse)`.",
+        "Service target gate (`Registry.check_gate ~lifecycle ~decider ~target`): `Alpha -> Ok ()`; `(Beta | Prod)` with `dt_requires_human_in_beta_prod = true` and `decider <> \"human\" -> Error E_HUMAN_REQUIRED`; otherwise `Ok ()`.",
+        "Service promotion check (`Registry.check_promote ~force ~target ~ref_tag ~commit_sha ~source_latest`): when `dt_promote_from = Some src` and not `force`, require `source_latest = Some row` with `row.status = \"ok\"` and matching `ref_tag`/`commit_sha`, else `Error E_PROMOTE_UNMET`.",
+        "Release vs Deploy boundary (`Release_io`): `GitCAS(tag/push) -> SyncWorktrees -> NonFatalPostDeploy(~on_release_deploy)` -> always preserves cut git tag; logs every target rollout in `deployments`; reports `deploy_status` + exact `bp3 registry up ...` retry commands on failure."
+      ],
+      "functions": [
+        "`Backpack.is_valid_capability`, `Backpack.decode_tool_meta`, `Backpack.decode_deployment`, `Backpack.render`, `Backpack.to_json` (`src/quest/backpack.ml`).",
+        "`Db.schema_v5_new_tables_sql` & `Db.migrate` v4->v5 (`src/db/db.ml`).",
+        "`Registry.match_capability`, `Registry.rank_find_matches`, `Registry.inspect_and_plan`, `Registry.classify_skill`, `Registry.check_gate`, `Registry.check_promote`, and JSON/table renderers (`src/registry/registry.ml`).",
+        "`Registry_store.record`, `Registry_store.latest_by_target`, `Registry_store.list_history` (`src/registry/registry_store.ml`).",
+        "`Registry_io.canonical_bin_path`, `Registry_io.bin_link_name`, `Registry_io.atomic_symlink`, `Registry_io.run_argv_timeout` (zero-shell `Unix.create_process` with `with_cwd` + `Unix.select` + `EINTR` `waitpid`), `run_list`, `run_find`, `run_status`, `run_up`, `run_rollback`, `run_history`, `run_on_release` (`src/registry/registry_io.ml`).",
+        "`Registry_cli.run` (`src/registry/registry_cli.ml`) wired in `src/quest/main.ml` alongside `~on_release_deploy:Registry_io.run_on_release`."
+      ],
+      "layout": [
+        "src/quest/backpack.ml — composable `tool` (`aliases`, `build`, `pi_extension`, `provides`), root `requires[]`, and `deployment.targets[]`.",
+        "src/db/db.ml — additive SQLite schema v5 `deployments` table + index.",
+        "src/quest/names.ml — `door_registry`, `e_build_failed`, `e_deploy_failed`, `e_promote_unmet`.",
+        "src/registry/{dune,registry.ml,registry_store.ml,registry_io.ml,registry_cli.ml} — new `bp3_registry` library (depends on `bp3_db`, `bp3_repo`, `bp3_quest`, `bp3_skills`, `bp3_tool`, `yojson`, `unix`; zero circular deps).",
+        "src/quest/{main.ml,release_io.ml,dune} & src/warden/warden.ml — dispatch `bp3 registry`, wire `~on_release_deploy`, `--no-deploy` (`--no-install` alias), `non_quest_tokens`.",
+        "context.json — sign `\"bp3 registry\"` in `chapters.rules.surfaces.bp3_cli` + dated owner sign-off + `bp3_registry` namespace & terms.",
+        "completions/{_bp3,bp3.bash} — zsh/bash completion for `bp3 registry` and `bp3 release --no-deploy`.",
+        "skills/using-bp3/SKILL.md, .{agents,claude,pi}/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md — dedicated `skills.1` docs/skills sync.",
+        "test/unit/test_{backpack,db,registry}.ml, test/{registry,config,completion,skills}.sh, test/suites.tsv — unit + E2E verification."
+      ],
+      "names": [
+        "`bp3 registry` — single top-level host registry & rollout door for both `type=tool` (2A) and `type=service` (2B).",
+        "`bp3 registry list | find | status | up | rollback | history` — 6 cohesive subverbs (4 read-only, 2 mutating).",
+        "`provides[]` & `requires[]` — strict `<ns>:<name>[:<fmt>]` capability declarations enabling dependency inversion across repos.",
+        "`deployment.targets[]` — ordered per-repo rollout targets (`local_bin | local_service | remote_service`) with zero-shell argv adapter commands.",
+        "`deployments` (SQLite v5) — append-only machine-local rollout ledger in `bp3.sqlite`.",
+        "`BP3_TOOL_BIN_DIR`, `BP3_TOOL_PI_EXT_DIR`, `BP3_REGISTRY_CMD_TIMEOUT_S`, `BP3_RELEASE_NO_DEPLOY` — host/test isolation overrides."
+      ],
+      "concepts": [
+        "`registry` — unified machine-local catalog, capability directory, host wiring inspector, and rollout plane projecting `bp3.sqlite` (`repos` + `deployments`) and each repo's `backpack.json`.",
+        "`capability` — strict namespaced string (`<ns>:<name>[:<fmt>]`, e.g. `hci:canvas:excalidraw`) declared in `provides[]` by a provider repo and in `requires[]` by a consumer repo for dependency inversion.",
+        "`live-link tool (2A)` — `type=tool` rollout (`local_tool`) via atomic symlinks into canonical `<repo>/bin/<bin>` and `~/.pi/agent/extensions/<repo>` plus global `SKILL.md` so edits take effect immediately and breakage surfaces fast.",
+        "`service adapter (2B)` — `type=service` rollout (`local_service | remote_service`) delegating immutable staging, promotion, and `<1s` rollback to repo-owned zero-shell commands (`predictor house deploy|promote-prod|rollback`) while `bp3` enforces lifecycle gates and records `deployments` rows.",
+        "`release vs deployment` — immutable git/semver tag creation (`bp3 release`) strictly separated from mutable, retryable host rollouts (`bp3 registry up|rollback`)."
+      ],
+      "pseudocode": [
+        "def find_providers(entries, query=None, provides=None, entry_type=None):",
+        "    # exact cap match > prefix cap match (hci:*) > keyword in name/provides/summary",
+        "    matches = [score(e, query, provides) for e in filter_type(entries, entry_type) if matches(e)]",
+        "    return FindResult(ambiguous=(provides is not None and len(matches) > 1), matches=sort_by_rank_then_name(matches))",
+        "",
+        "def registry_up_service(repo, target, ref_tag, commit_sha, decider, force, dry_run):",
+        "    check_gate(repo.lifecycle, decider, target)?                    # E_HUMAN_REQUIRED in beta/prod",
+        "    if target.promote_from and not force:",
+        "        check_promote(store.latest(repo, target.promote_from), ref_tag, commit_sha)?  # E_PROMOTE_UNMET",
+        "    if dry_run: return Ok(DryRunPlan(target.deploy_cmd))            # zero subprocesses on --dry-run",
+        "    rc = run_argv_timeout(cwd=repo.canonical_root, argv=target.deploy_cmd, env=deploy_env(ref_tag, commit_sha))",
+        "    if rc == 0 and target.verify_cmd: rc = run_argv_timeout(cwd=repo.canonical_root, argv=target.verify_cmd)",
+        "    id = store.record(repo, target, ref_tag, commit_sha, status=('ok' if rc == 0 else 'failed'), exit_code=rc)",
+        "    return Ok(UpResult(id, rc)) if rc == 0 else Error(E_DEPLOY_FAILED)"
+      ],
+      "diagrams": [
+        {
+          "title": "Unified bp3 registry Architecture (2A Tools + 2B Services + Capability Discovery)",
+          "format": "ascii",
+          "lines": [
+            "  bp3.sqlite (repos + v5 deployments) + <canonical_root>/backpack.json + context.json",
+            "        |",
+            "        +---> bp3 registry list | find [--provides hci:canvas:excalidraw | <query>]",
+            "        |        `-> capability inversion: discovers provider + bin + `bp3 tool teach <name>`",
+            "        |",
+            "        +---> bp3 registry status [<name>...]  (read-only, 0 subprocesses, 0 DB create)",
+            "        |        |-> type=tool:    lstat/readlink ~/.local/bin + ~/.pi/agent/extensions + SKILL.md",
+            "        |        |-> type=service: latest deployments row vs repo git tag",
+            "        |        `-> requires[]:   verifies every declared capability has a healthy provider",
+            "        |",
+            "        +---> bp3 registry up | rollback",
+            "        |        |-> 2A tool:    build? -> atomic symlink+rename -> Tool_io.run_install -> check_one -> log row",
+            "        |        `-> 2B service: lifecycle gate -> promote_from check -> zero-shell cmd + verify -> log row",
+            "        |",
+            "        `---> bp3 release [--no-deploy | --no-install]",
+            "                 GitCAS(tag) -> non-fatal ~on_release_deploy -> deployments[] + retry_commands[]"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Separate `bp3 tool up|status` and `bp3 service` / `bp3 deploy` top-level doors",
+          "why_rejected": "Owner explicitly chose ONE unified top-level door (`bp3 registry`) covering both tools (`2A`) and services (`2B`) with `--type tool|service`, avoiding overlapping fleet doors while keeping `bp3 tool` focused on LLM teaching/conformance."
+        },
+        {
+          "option": "Mutually exclusive `type: \"tool\" | \"service\"` field inside `backpack.json`",
+          "why_rejected": "Entry Pass `simplifier` #1 showed repos can expose both an `llm-tool` CLI and a service target; keeping `tool` and `deployment.targets[]` composable and projecting `--type tool|service` at the CLI avoids illegal states."
+        },
+        {
+          "option": "Build a process supervisor / daemon manager inside `bp3` for services",
+          "why_rejected": "Violates `context.json#chapters.rules.surfaces.forbidden_without_signoff` (`daemon or service`) and Ticket #67 red-chair finding #3; thin zero-shell adapters let `predictor` keep owning its supervisor/SIGHUP lifecycle."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Running `bp3 registry up` from inside an ephemeral `/tmp/bp3-desks/` desk symlinks to a temporary desk path",
+          "mitigation": "Always resolve canonical repo roots exclusively from `Repo_store` (or `install_root` on `bp3 release`), failing `E_NOT_FOUND` with `bp3 repo add` hint if unregistered."
+        },
+        {
+          "scenario": "Using `Tool_io.resolve_binary`'s `PATH` fallback creates a self-symlink on `~/.local/bin/<bin>`, or a slash-containing `tool.bin` breaks `~/.local/bin/<cmd>`",
+          "mitigation": "Compute symlink targets with `canonical_bin_path ~root ~bin` (zero `PATH` fallback) and symlink destinations/alias disjointness with `Filename.basename`."
+        },
+        {
+          "scenario": "A stale foreign symlink (e.g. old `uv` Python `~/.local/bin/be`) or hand-copied binary/dir exists at destination",
+          "mitigation": "`status` reports `conflict` (or `broken` if dangling); `up` auto-heals `broken`/`drifted`, refuses foreign live files/symlinks with `E_PROTECTED_FILE` + `--force` hint, and NEVER deletes real directories even with `--force`."
+        },
+        {
+          "scenario": "Post-tag rollout fails during `bp3 release` (e.g. `predictor` `prod` deploy error or build failure)",
+          "mitigation": "Runs strictly after git CAS tag/push as a non-fatal step recording `status='failed'` in `deployments`, emitting `deploy_status: \"failed\"`, `local_tagged: true`, and exact retry commands (`bp3 registry up <repo> --target <t> --ref <tag>`) so the git release is never stranded."
+        },
+        {
+          "scenario": "Honor-system `demo -> prod` promotion deploys an unverified commit to `prod`",
+          "mitigation": "`check_promote` verifies an `ok` row in `bp3.sqlite#deployments` for `target = promote_from` matching the exact `ref_tag`/`commit_sha`, refusing `E_PROMOTE_UNMET` unless `--force`."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Single top-level `bp3 registry` (`list|find|status|up|rollback|history`) unifying tools (2A), services (2B, Ticket #67), and capability discovery",
+        "before": "Tools only had `bp3 tool install` (`SKILL.md`), Ticket #67 proposed a separate `bp3 deploy`, and cross-repo dependencies were hardcoded by repo name",
+        "after": "One top-level signed `bp3 registry` door with `--type tool|service` (composable `tool` + `deployment.targets[]` in `backpack.json`), `provides[]`/`requires[]` + `bp3 registry find` capability inversion, SQLite v5 `deployments` ledger, and unified `bp3 release --no-deploy` rollout",
+        "owner_words": "or maybe bp3 registry -> single? with a type={service,tool}? just one command? -> yep subverbs are good ... how do i say that \"margin is a tool for human computer interaction with .md and .excalidraw\", and invert the dependency so book eater can discover it, and use it? -> yep i love it's lock this in",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "Live canonical symlinks + override for tools (2A) vs immutable release adapters + rollback for services (2B)",
+        "before": "Unclear whether CLI tools and long-running services shared one artifact-staging mechanism",
+        "after": "Tools (`type=tool`, `local_tool`) use live atomic symlinks into canonical `<repo>/bin/<bin>` and `~/.pi/agent/extensions/<repo>` so breakage surfaces fast; services (`type=service`, `local_service`/`remote_service`) use zero-shell adapters (`deploy_cmd`, `verify_cmd`, `rollback_cmd`), lifecycle gates, and `promote_from` ledger verification",
+        "owner_words": "for tools, they should break, we should just install and override (e.g we should have a 'tool', or 'local' config, so it's 2A but for services, it's 2B. since we're registering tools, 2A. 3A",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "Constraints sign-off for `bp3 registry` top-level CLI surface",
+        "before": "`context.json#chapters.rules.surfaces.bp3_cli` signed 12 surfaces ending at `bp3 tool`",
+        "after": "Add `\"bp3 registry\"` to `context.json#chapters.rules.surfaces.bp3_cli` with dated owner sign-off entry (pure OCaml `src/registry/`, additive SQLite v5 `deployments` table, zero new languages/libraries, zero daemon/service inside `bp3`)",
+        "owner_words": "yep i love it's lock this in",
+        "date": "2026-12-12"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-entry-1",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Encoding a mutually exclusive `type = tool | service` field inside `backpack.json` prevents a repo from exposing both an `llm-tool` CLI and a service deployment target.",
+          "evidence": "Entry Pass `simplifier` #1 (`src/quest/backpack.ml:136-148`, `domains : domain list`).",
+          "disposition": "settled",
+          "settlement": "Kept `backpack.json` composable (`tool` auto-synthesizes a `local_tool` target when `has_domain Llm_tool`; optional `deployment.targets[]` declares `local_bin | local_service | remote_service`) and projected `--type tool|service` cleanly at the CLI."
+        },
+        {
+          "id": "rc-entry-2",
+          "rule_id": "external-sota.capability-grammar-and-promote-ledger",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Unconstrained capability strings fragment (`discord-send` vs `discord.send`), honor-system `demo -> prod` promotion can deploy unverified SHAs, and non-fatal post-tag rollouts can hide deploy failures behind exit 0.",
+          "evidence": "Entry Pass `external-sota` (Backstage catalog model, Continuous Delivery pipeline).",
+          "disposition": "settled",
+          "settlement": "Pinned strict capability grammar `^[a-z][a-z0-9-]*(:[a-z0-9][a-z0-9-]*){1,3}$`, enforced `deployments` ledger verification for `promote_from` (`E_PROMOTE_UNMET`), and separated `released` from `deploy_status` + `deployments[]` + `retry_commands[]` in `bp3 release`."
+        },
+        {
+          "id": "rc-entry-3",
+          "rule_id": "codebase-spirit.domains-list-and-daemon-boundary",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`backpack.ml` uses `domains : domain list` (not `domain option`), and `context.json#chapters.rules.surfaces.forbidden_without_signoff` lists `daemon or service`.",
+          "evidence": "Entry Pass `codebase-spirit` (`src/quest/backpack.ml:136-152`, `context.json#chapters.rules`).",
+          "disposition": "settled",
+          "settlement": "Grounded all manifest checks on `Backpack.has_domain Backpack.Llm_tool cfg` and explicitly documented in `signoffs[]` and `scope.out` that `bp3 registry` invokes repo-owned zero-shell deployment adapters with zero daemon or process supervisor inside `bp3`."
+        },
+        {
+          "id": "rc-entry-4",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Simplifier proposed cutting `provides[]`/`requires[]`/`find`/`history` and deleting `bp3 tool`.",
+          "evidence": "Entry Pass `simplifier` #2, #3, #4.",
+          "disposition": "settled",
+          "settlement": "Explicitly overridden by owner's locked scope (`bp3 registry list|find|status|up|rollback|history` with capability inversion `provides[]`/`requires[]`/`find`); preserved `bp3 tool` (`list|teach|install|check`) so existing sibling repos/skills (`dewey`, `margin`, `quest`, `red-ink`) keep working with zero churn while `bp3_registry` delegates directly to `Tool_io`."
+        },
+        {
+          "id": "rc-fixed-constraints",
+          "rule_id": "constraints.pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Constraints pass: check whether this quest adds any language, library, or top-level CLI surface outside `context.json#chapters.rules`.",
+          "evidence": "`context.json#chapters.rules` (`bp3_cli` has 12 signed surfaces; `bp3 registry` is a new top-level surface; zero new languages or OCaml libraries).",
+          "disposition": "settled",
+          "settlement": "Owner pitched and signed off adding `\"bp3 registry\"` (`\"yep i love it's lock this in\"`); node `mvp.4` updates `context.json#chapters.rules.surfaces.bp3_cli` and appends a dated entry to `signoffs[]`."
+        },
+        {
+          "id": "rc-fixed-common-sense",
+          "rule_id": "common-sense.pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Common-sense pass: another team would reach for Homebrew + etcd/Consul + GitHub Actions/Ansible; why build `bp3 registry` in OCaml?",
+          "evidence": "`bp3` already owns `bp3.sqlite` (`repos`), `backpack.json`, `bp3 tool`, and `bp3 release` across all local repos on one developer machine.",
+          "disposition": "settled",
+          "settlement": "One zero-daemon OCaml door over `bp3.sqlite` gives live tool symlinking, capability discovery, service adapter rollouts/rollbacks, and release hooks with zero background services or duplicate manifests."
+        },
+        {
+          "id": "rc-exit-1",
+          "rule_id": "red-chair.db-v5-fixture-breakage",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Bumping `Db.current_version` from 4 to 5 in `mvp.1` breaks `test/sqlite-engine-e2e.sh:372,383` and `test/db-backup.sh:33,93` which hardcode `.schema_version == 4`.",
+          "evidence": "Exit Pass `red-chair` #1 (`src/db/db.ml:7`, `test/sqlite-engine-e2e.sh:372,383`, `test/db-backup.sh:33,93`).",
+          "disposition": "settled",
+          "settlement": "Added `test/sqlite-engine-e2e.sh` and `test/db-backup.sh` to `mvp.1` `output`/`trace`/`prove_by` to update `.schema_version == 4` assertions to `5`."
+        },
+        {
+          "id": "rc-exit-2",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`provides[]` was duplicated across `tool.provides` and `deployment.targets[].provides`, while `local_bin`, `needs_restart`, `--from`, and `dry_run_cmd` added dead/overlapping surface.",
+          "evidence": "Exit Pass `simplifier` #1–#5 (`chapters.contract.inputs[0]`, `chapters.design.data_models`).",
+          "disposition": "settled",
+          "settlement": "Collapsed `provides[]` to one symmetric root `Backpack.t` field alongside `requires[]`; cut `local_bin`, `needs_restart`, `--from <t>`, and `dry_run_cmd` (`--dry-run` always returns pure `DryRunPlan` with zero subprocesses)."
+        },
+        {
+          "id": "rc-exit-3",
+          "rule_id": "red-chair.status-zero-subprocess-contradiction",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "`mvp.3` had an unresolved `?` note contradicting the global zero-subprocess claim for `bp3 registry status`, and `bp3 release` post-tag failure lacked pinned `ok`/exit code semantics.",
+          "evidence": "Exit Pass `red-chair` #2, #3, #4, #5 and `simplifier` #7.",
+          "disposition": "settled",
+          "settlement": "Pinned `status` as strictly zero-subprocess for `type=tool` and bounded 5s `git -C <root> tag -l 'v*' --sort=-v:refname` for `type=service`; pinned failed post-tag `bp3 release` rollout to exit `1` with `ok: false`, `E_DEPLOY_FAILED`, `local_tagged: true`, `deploy_status: \"failed\"`, `retry_commands[]`; pinned omitted `rollback --to` to unset `BP3_DEPLOY_REF`; and pinned combining/duplicating `--no-deploy`/`--no-install` to `E_USAGE` (exit `2`)."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms",
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-mvp-1-manifest-and-db-v5",
+        "node": "mvp.1",
+        "title": "manifest-and-db-v5",
+        "tldr": "Extend backpack.json with composable tool/capability/deployment fields and add SQLite schema v5 deployments table.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Extend `src/quest/backpack.ml` with validated `tool.{aliases, build, pi_extension}`, symmetric root `provides[]`/`requires[]` (strict capability grammar), and `deployment.targets[]` (`local_service | remote_service`), and add the additive SQLite schema v5 `deployments` table in `src/db/db.ml` preserving all v1–v4 rows (updating hardcoded schema-version 4 assertions in `test/sqlite-engine-e2e.sh` and `test/db-backup.sh`).",
+        "output": "src/quest/backpack.ml, src/db/db.ml, test/unit/test_backpack.ml, test/unit/test_db.ml, test/config.sh, test/sqlite-engine-e2e.sh, test/db-backup.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`backpack.json`: `tool.{aliases, build, pi_extension}` (valid only when `has_domain Llm_tool`; aliases unique bare names disjoint from `Filename.basename (effective_bin)`), symmetric root `provides[]`/`requires[]`, and `deployment.targets[]` (`local_service | remote_service`, unique target names, valid `promote_from`, non-empty zero-shell argv `deploy_cmd`/`verify_cmd`/`rollback_cmd`).",
+              "Capability grammar: `^[a-z][a-z0-9-]*(:[a-z0-9][a-z0-9-]*){1,3}$`.",
+              "SQLite `v4 -> v5` migration in `src/db/db.ml` (`CREATE TABLE IF NOT EXISTS deployments` + `idx_deployments_repo_target`)."
+            ],
+            "outputs": [
+              "`Backpack.parse`/`render`/`to_json` round-trip cleanly (300-case QCheck + `<= 15`-line default render + byte-compatible `bp3 config` JSON when new optional fields are unset).",
+              "`Db.open_db` upgrades v1–v4 DBs cleanly to `PRAGMA user_version = 5` with zero row loss."
+            ],
+            "error_codes": [
+              "E_INVALID_CONFIG",
+              "E_DB_ERROR"
+            ]
+          },
+          "design": {
+            "summary": "Extend `tool_meta` and add `deployment_spec` + symmetric root `provides`/`requires` via `Json_decode.strict_object` in `src/quest/backpack.ml`, keeping `Backpack.render` and `Backpack.to_json` omitting empty/unset optional fields. Bump `Db.current_version` from `4` to `5`, append `schema_v5_new_tables_sql` inside `Db.migrate`, and update `.schema_version == 4` assertions to `5` in `test/sqlite-engine-e2e.sh` and `test/db-backup.sh`.",
+            "pseudocode": [
+              "Backpack.is_valid_capability s : bool  (* 2..4 colon-separated lowercase slug segments *)",
+              "Db.migrate: v < 5 -> exec_sql schema_v5_new_tables_sql; set_user_version 5"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`backpack.json` parses/validates/renders composable tool, capability, and service deployment blocks, and `bp3.sqlite` migrates additively from v4 to v5 without breaking existing DB E2E suites.",
+          "prove_by": [
+            "dune test --root . (test_backpack covers positive/refusal cases for aliases, build, pi_extension, root provides/requires, deployment.targets, QCheck round-trip; test_db proves v1..v4 -> v5 migration preserves rows and enforces deployments CHECK constraints)",
+            "bash test/config.sh && bash test/sqlite-engine-e2e.sh && bash test/db-backup.sh"
+          ],
+          "done_when": "`./scripts/receipt` passes green with BASE_FAIL_HEAD_PASS on new unit tests.",
+          "trace": [
+            "src/quest/backpack.ml",
+            "src/db/db.ml",
+            "test/unit/test_backpack.ml",
+            "test/unit/test_db.ml",
+            "test/config.sh",
+            "test/sqlite-engine-e2e.sh",
+            "test/db-backup.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-mvp-2-registry-core-and-store",
+        "node": "mvp.2",
+        "title": "registry-core-and-store",
+        "tldr": "Create pure Registry core (capability matching, Stow link planner, lifecycle/promote gates) and SQLite Registry_store.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-mvp-1-manifest-and-db-v5"
+        ],
+        "intent": "Create the `src/registry/` (`bp3_registry`) library with 100% pure domain logic in `registry.ml` (entry projection, capability exact/prefix/keyword ranking, unified `inspect_and_plan`, zero-subprocess `classify_skill`, lifecycle & `promote_from` gates, JSON/table formatters), append-only SQLite `deployments` persistence in `registry_store.ml`, and new door/error constants in `src/quest/names.ml`.",
+        "output": "src/quest/names.ml, src/registry/dune, src/registry/registry.ml, src/registry/registry_store.ml, test/unit/dune, test/unit/test_registry.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`Registry.match_capability`, `Registry.rank_find_matches`, `Registry.inspect_and_plan ~force`, `Registry.classify_skill`, `Registry.check_gate`, `Registry.check_promote`.",
+              "`Registry_store.record`, `Registry_store.latest_by_target`, `Registry_store.list_history` (strictly read-only when DB file does not exist)."
+            ],
+            "outputs": [
+              "Pure link planner refuses foreign real dirs even with `--force` and returns `Link_ok|Link_missing|Link_drifted|Link_broken|Link_conflict`.",
+              "Pure service gates enforce `E_HUMAN_REQUIRED` in `beta`/`prod` and `E_PROMOTE_UNMET` when `promote_from` source lacks an `ok` matching row.",
+              "`Registry_store` appends and queries `deployments` rows cleanly in `:memory:` and file DBs without creating absent DBs on reads."
+            ],
+            "error_codes": [
+              "E_PROTECTED_FILE",
+              "E_HUMAN_REQUIRED",
+              "E_PROMOTE_UNMET",
+              "E_BUILD_FAILED",
+              "E_DEPLOY_FAILED"
+            ]
+          },
+          "design": {
+            "summary": "Separate 100% pure `Registry` from thin SQLite `Registry_store` inside `bp3_registry` (`libraries bp3_db bp3_repo bp3_quest bp3_skills bp3_tool yojson unix`). Reserve `door_registry`, `e_build_failed`, `e_deploy_failed`, `e_promote_unmet` in `src/quest/names.ml`.",
+            "pseudocode": [
+              "Registry.inspect_and_plan ~force ~repo_root ~expected obs : link_state * link_plan",
+              "Registry.check_gate ~lifecycle ~decider target : (unit, string) result",
+              "Registry.check_promote ~force ~target ~ref_tag ~commit_sha source_latest : (unit, string) result"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Pure `Registry` logic and `Registry_store` SQLite persistence compile cleanly in an acyclic library and pass unit tests.",
+          "prove_by": [
+            "dune test --root . (test_registry covers capability exact/prefix/keyword ranking, ambiguity flag, all inspect_and_plan transitions, lifecycle gating alpha vs beta/prod, promote_from verification, JSON/table formatters, and Registry_store CRUD + absent-DB read-only invariant)"
+          ],
+          "done_when": "`./scripts/receipt` passes green with BASE_FAIL_HEAD_PASS on `test_registry`.",
+          "trace": [
+            "src/quest/names.ml",
+            "src/registry/dune",
+            "src/registry/registry.ml",
+            "src/registry/registry_store.ml",
+            "test/unit/dune",
+            "test/unit/test_registry.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-mvp-3-registry-io-engine",
+        "node": "mvp.3",
+        "title": "registry-io-engine",
+        "tldr": "Implement Registry_io for 2A atomic live tool symlinks, 2B zero-shell service adapters/rollback, discovery, and fleet status.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-mvp-2-registry-core-and-store"
+        ],
+        "intent": "Build `src/registry/registry_io.ml` composing canonical `Repo_store` lookup (zero desk-path leaks), `canonical_bin_path` (zero `PATH` fallback), POSIX atomic symlink swaps (`symlink` + `rename`), zero-shell bounded `run_argv_timeout`, `Tool_io` skill/check delegation, 2B service deploy/verify/rollback execution with `deployments` ledger recording, read-only `list`/`find`/`status`/`history`, and `run_on_release`.",
+        "output": "src/registry/registry_io.ml, test/unit/test_registry.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Env overrides: `BP3_TOOL_BIN_DIR` (`$HOME/.local/bin`), `BP3_TOOL_PI_EXT_DIR` (`$HOME/.pi/agent/extensions`), `BP3_REGISTRY_CMD_TIMEOUT_S` (`120.0`, `1..600`), `BP3_GLOBAL_HOME`.",
+              "Functions: `run_list`, `run_find`, `run_status`, `run_up`, `run_rollback`, `run_history`, `run_on_release ~install_root`."
+            ],
+            "outputs": [
+              "Read-only `run_list`/`run_find`/`run_status`/`run_history` never create `BP3_DB`; `run_status` is strictly zero-subprocess for `type=tool` and runs a bounded 5s `git -C <root> tag -l 'v*' --sort=-v:refname` for `type=service` repos to read latest semver tag (handles both loose and packed-refs).",
+              "`run_up` executes 2A atomic symlinks + skills + check or 2B zero-shell adapter + verify (`--dry-run` returns pure `DryRunPlan` with zero subprocesses) and records an append-only `deployments` row; `run_rollback` passes `BP3_DEPLOY_REF` iff `--to <ref>` is set."
+            ],
+            "error_codes": [
+              "E_PROTECTED_FILE",
+              "E_HUMAN_REQUIRED",
+              "E_PROMOTE_UNMET",
+              "E_BUILD_FAILED",
+              "E_DEPLOY_FAILED",
+              "E_NOT_FOUND"
+            ]
+          },
+          "design": {
+            "summary": "Implement `canonical_bin_path`, `bin_link_name` (`Filename.basename`), `atomic_symlink` with `Fun.protect`, Pi extension directory validation (`index.ts|index.js|package.json`), and zero-shell `run_argv_timeout` (`Unix.create_process` + `with_cwd` + `Unix.select` + `EINTR` `waitpid`) inside `src/registry/registry_io.ml`. Reuse `Tool_io.run_install` and `Tool_io.check_one` directly (re-resolving `lt_bin_resolved` after `--build`).",
+            "pseudocode": [
+              "Registry_io.run_up ~opts entries -> (up_result list, cli_err) result",
+              "Registry_io.run_rollback ~name ~target ~to_ref ~dry_run -> (rollback_result, cli_err) result",
+              "Registry_io.run_on_release ~install_root ~tag ~commit -> (release_deploy_summary, cli_err) result"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`Registry_io` passes isolated tmpdir unit tests covering 2A tool wiring, 2B service deploy/promote/rollback, capability `find`, and `requires[]` satisfaction.",
+          "prove_by": [
+            "dune test --root . (test_registry exercises Registry_io against scratch bin/ext/home dirs and fixture repos for 2A live symlinks, foreign conflict vs --force, real-dir refusal, 2B demo->prod promotion & rollback, and `find`)"
+          ],
+          "done_when": "`./scripts/receipt` passes green with zero mutations to real `$HOME`.",
+          "trace": [
+            "src/registry/registry_io.ml",
+            "test/unit/test_registry.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-mvp-4-registry-cli-and-governance",
+        "node": "mvp.4",
+        "title": "registry-cli-and-governance",
+        "tldr": "Wire bp3 registry CLI door, sign bp3 registry into context.json#chapters.rules, update warden allowlist, and add test/registry.sh.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-mvp-3-registry-io-engine"
+        ],
+        "intent": "Expose top-level `bp3 registry list|find|status|up|rollback|history` via `src/registry/registry_cli.ml` and `src/quest/main.ml`, sign `\"bp3 registry\"` into `context.json#chapters.rules` (with owner's dated sign-off entry and `bp3_registry` namespace/terms), add `\"registry\"` to `src/warden/warden.ml#non_quest_tokens`, and prove end-to-end CLI workflows in `test/registry.sh`.",
+        "output": "src/registry/registry_cli.ml, src/quest/main.ml, src/quest/dune, src/warden/warden.ml, context.json, test/registry.sh, test/suites.tsv",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 registry list|find|status|up|rollback|history` flags and positional args.",
+              "`context.json#chapters.rules.surfaces.bp3_cli` + dated `signoffs[]` entry quoting owner's sign-off."
+            ],
+            "outputs": [
+              "Exit `0` on clean read/converged up/rollback, `1` on drift/build/deploy/protected/gate/promote/check failure, `2` on usage or unknown repo/target.",
+              "`scripts/check-constraints` and `scripts/check-concepts` pass green with `\"bp3 registry\"` signed."
+            ],
+            "error_codes": [
+              "E_USAGE",
+              "E_NOT_FOUND",
+              "E_PROTECTED_FILE",
+              "E_HUMAN_REQUIRED",
+              "E_PROMOTE_UNMET",
+              "E_BUILD_FAILED",
+              "E_DEPLOY_FAILED"
+            ]
+          },
+          "design": {
+            "summary": "Implement pure argv parsers and Railway dispatch in `src/registry/registry_cli.ml`; link `bp3_registry` into `main` executable in `src/quest/dune`; update `usage_text` and router in `src/quest/main.ml`; add `\"registry\"` to `Warden.non_quest_tokens`; sign `\"bp3 registry\"` in `context.json`; register `test/registry.sh` in `test/suites.tsv`.",
+            "pseudocode": [
+              "main.ml: | \"registry\" :: rest -> Registry_cli.run rest"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Full `bp3 registry` CLI works end-to-end across fixture tool and service repos, passes constraints/concepts lint, and never mutates real `$HOME` or creates absent `BP3_DB` on reads.",
+          "prove_by": [
+            "bash test/registry.sh (proves list, find --provides exact/prefix/keyword, read-only status zero DB creation, 2A tool up --all --build --force healing stale foreign symlink + Pi ext + skills + check, requires[] satisfaction, 2B service demo->prod promotion, E_PROMOTE_UNMET, E_HUMAN_REQUIRED in beta/prod, rollback, and history)",
+            "bash scripts/check-constraints && bash scripts/check-concepts"
+          ],
+          "done_when": "`./scripts/receipt` passes green.",
+          "trace": [
+            "src/registry/registry_cli.ml",
+            "src/quest/main.ml",
+            "src/quest/dune",
+            "src/warden/warden.ml",
+            "context.json",
+            "test/registry.sh",
+            "test/suites.tsv"
+          ]
+        }
+      },
+      {
+        "id": "node-mvp-5-release-hook-and-completions",
+        "node": "mvp.5",
+        "title": "release-hook-and-completions",
+        "tldr": "Wire non-fatal bp3 release --no-deploy post-tag rollout callback and update zsh/bash shell completions.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-mvp-4-registry-cli-and-governance"
+        ],
+        "intent": "Connect `bp3 release` to `Registry_io.run_on_release` via an injected `~on_release_deploy` callback from `src/quest/main.ml` (preserving acyclic `bp3_quest` deps), add `--no-deploy` (keeping `--no-install` as alias) and non-fatal `deploy_status`/`deployments[]`/`retry_commands[]` output, and update zsh/bash completions for `bp3 registry` and `bp3 release --no-deploy`.",
+        "output": "src/quest/release_io.ml, src/quest/main.ml, src/registry/registry_io.ml, completions/_bp3, completions/bp3.bash, test/registry.sh, test/completion.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 release ... [--no-deploy] [--no-install]` (combining or duplicating either skip flag returns `E_USAGE` exit 2; `BP3_RELEASE_NO_DEPLOY=1` / `BP3_RELEASE_NO_INSTALL=1`).",
+              "`Release_io.run ?on_map ?on_release_deploy argv id` wired in `src/quest/main.ml`."
+            ],
+            "outputs": [
+              "Tagged non-`--dry-run` host release invokes `on_release` targets permitted by `(lifecycle, target)`, logs `deployments` rows, and emits `deploy_status` (`ok|failed|skipped`) + `deployments[]` + `retry_commands[]` (preserving `installed_prefix`).",
+              "When post-tag deploy fails, git tag remains intact and `bp3 release` exits `1` with `ok: false`, `error.code: \"E_DEPLOY_FAILED\"`, `local_tagged: true`, `deploy_status: \"failed\"`, and exact `retry_commands: [\"bp3 registry up <repo> --target <t> --ref <tag>\"]`.",
+              "Zsh and bash completions complete `bp3 registry list|find|status|up|rollback|history` + flags and `bp3 release --no-deploy`."
+            ],
+            "error_codes": [
+              "E_INSTALL_FAILED",
+              "E_DEPLOY_FAILED"
+            ]
+          },
+          "design": {
+            "summary": "Mirror `~on_map` in `src/quest/main.ml` with `~on_release_deploy:Registry_io.run_on_release`. Keep `self` mode `default_self_install` working identically while dispatching host repos with `llm-tool` or `deployment.targets[]` to `on_release_deploy` when neither `--no-deploy` nor `--no-install` nor env skip is set. Extend `completions/_bp3` and `completions/bp3.bash`.",
+            "pseudocode": [
+              "release_io.ml: post-CAS -> match repo_mode (), tag_opt, next_ver with",
+              "| \"self\", Some t, Some nv when not skip -> !self_install_hook ...",
+              "| _, Some t, Some nv when not skip -> on_release_deploy ~install_root ~tag:t ~commit:new_tip",
+              "| _ -> Ok skipped_summary"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "`bp3 release` auto-rolls out `on_release` tool and service targets non-fatally (respecting `--no-deploy`, `--no-install`, `--dry-run`, and lifecycle gates) and shell completions pass.",
+          "prove_by": [
+            "bash test/registry.sh (proves `bp3 release --commit HEAD --bump patch --no-gh` auto-runs tool refresh and service on_release deploy, respects --no-deploy/--no-install/--dry-run, preserves git tag & emits retry_commands on failed deploy, and logs deployments rows)",
+            "bash test/completion.sh && bash test/release-sync.sh"
+          ],
+          "done_when": "`./scripts/receipt` passes green.",
+          "trace": [
+            "src/quest/release_io.ml",
+            "src/quest/main.ml",
+            "src/registry/registry_io.ml",
+            "completions/_bp3",
+            "completions/bp3.bash",
+            "test/registry.sh",
+            "test/completion.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-registry-docs-and-skills",
+        "node": "skills.1",
+        "title": "registry-docs-and-skills",
+        "tldr": "Document bp3 registry, capability provides/requires, and deployment targets in using-bp3, AGENTS.md/CLAUDE.md, and test/skills.sh.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-mvp-5-release-hook-and-completions"
+        ],
+        "intent": "Document `bp3 registry list|find|status|up|rollback|history`, `provides[]`/`requires[]` capability discovery, `deployment.targets[]`, and `bp3 release --no-deploy` across `skills/using-bp3/SKILL.md`, re-rendered repo-local dev skills, byte-identical `AGENTS.md`/`CLAUDE.md`, and `test/skills.sh`.",
+        "output": "skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Canonical `skills/using-bp3/SKILL.md` and root `AGENTS.md`/`CLAUDE.md`."
+            ],
+            "outputs": [
+              "`skills/using-bp3/SKILL.md` and its 3 local dev renders document `bp3 registry` and `provides[]`/`requires[]`/`deployment.targets[]`.",
+              "`AGENTS.md` and `CLAUDE.md` stay byte-identical and include `bp3 registry` while keeping `bp3 tool list|teach|install|check` intact.",
+              "`test/skills.sh` asserts `bp3 registry` documentation."
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Dedicated docs/skills-only node (`lane: micro`, zero `src/` or `scripts/` edits per `chapter.skill_node_mixed`). Update `skills/using-bp3/SKILL.md`, re-render local dev skills with `BP3_COMPLETIONS_DIR=<scratch> ./bin/bp3 skills install`, sync `AGENTS.md`/`CLAUDE.md`, and extend `test/skills.sh`.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Skills and agent instructions accurately document `bp3 registry` and pass all skill/doc hygiene suites.",
+          "prove_by": [
+            "bash test/skills.sh",
+            "cmp -s AGENTS.md CLAUDE.md"
+          ],
+          "done_when": "`./scripts/receipt` passes green with zero `src/` or `scripts/` edits.",
+          "trace": [
+            "skills/using-bp3/SKILL.md",
+            ".agents/skills/using-bp3/SKILL.md",
+            ".claude/skills/using-bp3/SKILL.md",
+            ".pi/skills/using-bp3/SKILL.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "test/skills.sh"
+          ]
+        }
+      }
+    ]
+  }
+}
