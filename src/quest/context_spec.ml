@@ -622,154 +622,271 @@ let to_json doc =
     ("chapters", `Assoc ch_fields);
   ]
 
-(* ---------- Default llm-tool Repo Book scaffold (pure) ---------- *)
+(* ---------- Composable per-domain Repo Book scaffold (pure) ---------- *)
 
-let default_llm_tool ~repo ~today () =
-  {
-    version = 1;
-    repo;
-    summary =
-      Printf.sprintf
-        "%s — composable llm-tool CLI plugin speaking the Dewey 4-class HTTP JSON stdout envelope."
+type domain_fragment = {
+  df_terms : Concepts.term list;
+  df_invariants : Concepts.invariant list;
+  df_surfaces_cli : string list;
+  df_forbidden : string list;
+  df_grading_rules : rule list;
+  df_craft_rules : craft_rule list;
+}
+
+let fragment_for_domain ~repo = function
+  | Backpack.Llm_tool ->
+      {
+        df_terms = [
+          { Concepts.t_name = "envelope";
+            t_definition =
+              "Dewey 4-class HTTP JSON Response emitted on stdout ({ok:true, status:2xx, data} | {ok:false, status:4xx|5xx, error:{code, facts, guidance, retryable?, retry_after_ms?}}); stderr carries logs only.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "exit-class";
+            t_definition =
+              "4-class POSIX exit mapping: 2xx -> 0, 4xx (except 408/424/429) -> 2 (caller fix args), 408/424/429/502/503/504 -> 3 (retryable dep/timeout), 5xx -> 1 (internal/IO).";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "health";
+            t_definition =
+              "Required `<bin> health` verb returning HTTP 200 {ok:true, status:200, data:{status, version, binary, ...}}.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "schema";
+            t_definition =
+              "Required `<bin> schema` verb returning HTTP 200 {ok:true, status:200, data:{version, verbs, error_codes, exit_codes, ...}} for runtime LLM introspection.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "handle";
+            t_definition =
+              "Opaque short identifier or path returned in `data` so private storage stays encapsulated behind the CLI.";
+            t_code_ref = None; t_aliases = [] };
+        ];
+        df_invariants = [
+          { Concepts.inv_id = "stdout-http-json";
+            inv_rule =
+              "Every CLI invocation emits exactly one valid HTTP JSON Response envelope on stdout ({ok, status, data|error}); stderr carries diagnostics only.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "dewey-exit-classes";
+            inv_rule =
+              "Exit code always matches the Dewey 4-class HTTP mapping: 2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "self-describing-cli";
+            inv_rule =
+              "Ship deterministic `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) verbs.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "zero-daemon-composable";
+            inv_rule =
+              "Run as a zero-daemon subprocess with non-interactive defaults and bounded output suitable for LLM callers.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "private-store-public-handles";
+            inv_rule =
+              "Keep internal storage private; callers interact strictly through documented CLI verbs and returned handles.";
+            inv_enforced_by = None };
+        ];
+        df_surfaces_cli = [ repo ^ " health"; repo ^ " schema" ];
+        df_forbidden = [ "background daemon"; "interactive TTY prompt"; "unstructured stdout text" ];
+        df_grading_rules = [
+          { r_id = "http-envelope-parity";
+            r_severity = "critical";
+            r_scope = "code";
+            r_enforcement = "grader";
+            r_text =
+              "Every CLI path must emit one HTTP JSON envelope on stdout with exit code matching the Dewey 4-class table (2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1).";
+            r_owner_class = false };
+          { r_id = "health-schema-verbs";
+            r_severity = "major";
+            r_scope = "code";
+            r_enforcement = "grader";
+            r_text =
+              "Keep `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) accurate and in sync with implemented verbs.";
+            r_owner_class = false };
+        ];
+        df_craft_rules = [
+          { cr_id = "craft.stdout-json-only";
+            cr_scope = "errors";
+            cr_when = "Emitting CLI output or handling failures";
+            cr_prefer = "Single structured HTTP JSON envelope on stdout; route diagnostics to stderr";
+            cr_avoid = "Plain-text stdout errors, stack traces on stdout, or stderr-only error envelopes";
+            cr_severity = "major";
+            cr_enforcement = "grader";
+            cr_example = None };
+          { cr_id = "craft.bounded-tool-output";
+            cr_scope = "design";
+            cr_when = "Returning list, search, or content payloads to LLM callers";
+            cr_prefer = "Bounded default limits, explicit pagination/slices, and concise handles";
+            cr_avoid = "Unbounded dumps that blow caller context windows";
+            cr_severity = "major";
+            cr_enforcement = "grader";
+            cr_example = None };
+          { cr_id = "craft.actionable-error-guidance";
+            cr_scope = "errors";
+            cr_when = "Returning 4xx/5xx error responses";
+            cr_prefer = "Stable E_* code, structured facts, and one-line corrective guidance (plus retryable when 408/424/429/502/503/504)";
+            cr_avoid = "Opaque error strings without recovery hints";
+            cr_severity = "minor";
+            cr_enforcement = "grader";
+            cr_example = None };
+        ];
+      }
+  | Backpack.Web_automation ->
+      {
+        df_terms = [
+          { Concepts.t_name = "profile";
+            t_definition =
+              "Human-owned least-privilege scope fence pinning provider, vault key name (never value), allowed resources/origins, allowed verbs, and allowed sinks; out-of-scope calls fail closed with HTTP 403.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "vault-auth";
+            t_definition =
+              "Out-of-band credential boundary via Automic Vault (av proxy or av inject --mode=fd) so raw secrets never enter CLI flags, env, stdout, stderr, or LLM context.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "plan-apply";
+            t_definition =
+              "Idempotent dry-run plan default for mutating external operations; explicit --apply executes through vault auth, writes minted secrets to atomic 0600 or vault sinks, and emits redacted receipts only.";
+            t_code_ref = None; t_aliases = [] };
+          { Concepts.t_name = "human-boundary";
+            t_definition =
+              "Hard stop (HTTP 428 E_HUMAN_ACTION_REQUIRED or human-actor node) for one-time portal setup, 2FA/OAuth consent, or CAPTCHA/anti-bot gates; never bypass access or bot controls.";
+            t_code_ref = None; t_aliases = [] };
+        ];
+        df_invariants = [
+          { Concepts.inv_id = "api-first-no-self-bot";
+            inv_rule =
+              "Prefer official APIs/Bot/OAuth for third-party services; restrict browser automation to owned apps or explicit human-attached flows and never automate ToS-forbidden user accounts.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "least-privilege-profiles";
+            inv_rule =
+              "Every external call binds to an explicit human-owned profile and fails closed (403) before vault auth if target resource, origin, verb, or sink is outside the allowlist.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "zero-secret-in-llm-context";
+            inv_rule =
+              "Refuse raw secrets in CLI args and never emit tokens, cookies, or full webhook URLs to stdout, stderr, plans, or receipts; write minted secrets only to allowed 0600 or vault sinks.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "plan-before-apply";
+            inv_rule =
+              "Mutating verbs default to idempotent dry-run plan; require explicit --apply for live external side effects.";
+            inv_enforced_by = None };
+          { Concepts.inv_id = "hard-stop-human-boundary";
+            inv_rule =
+              "Return HTTP 428 / E_HUMAN_ACTION_REQUIRED on expired auth, 2FA, one-time portal setup, or CAPTCHA/bot gates; never attempt to solve or evade anti-bot challenges.";
+            inv_enforced_by = None };
+        ];
+        df_surfaces_cli = [];
+        df_forbidden =
+          [ "raw secret in CLI args or stdout"; "shared personal browser profile"; "CAPTCHA or anti-bot bypass" ];
+        df_grading_rules = [
+          { r_id = "secret-redaction-boundary";
+            r_severity = "critical";
+            r_scope = "code";
+            r_enforcement = "grader";
+            r_text =
+              "No token, cookie, or minted secret URL may appear in stdout, stderr, plan files, or test logs; verify redaction and atomic 0600/vault sink handling.";
+            r_owner_class = false };
+          { r_id = "profile-fence-fail-closed";
+            r_severity = "major";
+            r_scope = "code";
+            r_enforcement = "grader";
+            r_text =
+              "Enforce profile resource, origin, verb, and sink allowlists before invoking vault auth or outbound network calls, returning 403 on any out-of-scope request.";
+            r_owner_class = false };
+        ];
+        df_craft_rules = [
+          { cr_id = "craft.no-raw-secrets-in-artifacts";
+            cr_scope = "data";
+            cr_when = "Handling credentials, cookies, or minted secret URLs";
+            cr_prefer = "Out-of-band vault auth (av proxy / FD mode), atomic 0600 or vault sinks, and redacted receipts";
+            cr_avoid = "CLI secret flags, plaintext state dumps, or echoing tokens to stdout/stderr";
+            cr_severity = "major";
+            cr_enforcement = "grader";
+            cr_example = None };
+          { cr_id = "craft.idempotent-plan-apply";
+            cr_scope = "design";
+            cr_when = "Designing external provisioning or mutating automation verbs";
+            cr_prefer = "Dry-run plan default, idempotent ensure-* semantics, and explicit --apply";
+            cr_avoid = "Blind non-idempotent writes on default invocation";
+            cr_severity = "major";
+            cr_enforcement = "grader";
+            cr_example = None };
+          { cr_id = "craft.fail-closed-scope-fence";
+            cr_scope = "functions";
+            cr_when = "Authorizing profile targets, origins, verbs, or local sink paths";
+            cr_prefer = "Explicit allowlist checks before vault/network I/O returning 403 E_SCOPE_DENIED";
+            cr_avoid = "Wildcard/ambient credentials or denylist-only path filtering";
+            cr_severity = "major";
+            cr_enforcement = "grader";
+            cr_example = None };
+        ];
+      }
+
+let default_for_domains ~repo ~today (domains : Backpack.domain list) : t option =
+  match Backpack.canonicalize_domains domains with
+  | [] -> None
+  | ds ->
+      let labels = List.map Backpack.domain_to_string ds in
+      let label_str = String.concat " + " labels in
+      let flags_str =
+        String.concat " " (List.map (fun l -> "--domain " ^ l) labels) in
+      let frags = List.map (fragment_for_domain ~repo) ds in
+      let has_llm_tool = List.mem Backpack.Llm_tool ds in
+      Some {
+        version = 1;
         repo;
-    terms = {
-      tc_terms = [
-        { Concepts.t_name = "envelope";
-          t_definition =
-            "Dewey 4-class HTTP JSON Response emitted on stdout ({ok:true, status:2xx, data} | {ok:false, status:4xx|5xx, error:{code, facts, guidance, retryable?, retry_after_ms?}}); stderr carries logs only.";
-          t_code_ref = None; t_aliases = [] };
-        { Concepts.t_name = "exit-class";
-          t_definition =
-            "4-class POSIX exit mapping: 2xx -> 0, 4xx (except 408/424/429) -> 2 (caller fix args), 408/424/429/502/503/504 -> 3 (retryable dep/timeout), 5xx -> 1 (internal/IO).";
-          t_code_ref = None; t_aliases = [] };
-        { Concepts.t_name = "health";
-          t_definition =
-            "Required `<bin> health` verb returning HTTP 200 {ok:true, status:200, data:{status, version, binary, ...}}.";
-          t_code_ref = None; t_aliases = [] };
-        { Concepts.t_name = "schema";
-          t_definition =
-            "Required `<bin> schema` verb returning HTTP 200 {ok:true, status:200, data:{version, verbs, error_codes, exit_codes, ...}} for runtime LLM introspection.";
-          t_code_ref = None; t_aliases = [] };
-        { Concepts.t_name = "handle";
-          t_definition =
-            "Opaque short identifier or path returned in `data` so private storage stays encapsulated behind the CLI.";
-          t_code_ref = None; t_aliases = [] };
-      ];
-      tc_namespaces = [];
-      tc_invariants = [
-        { Concepts.inv_id = "stdout-http-json";
-          inv_rule =
-            "Every CLI invocation emits exactly one valid HTTP JSON Response envelope on stdout ({ok, status, data|error}); stderr carries diagnostics only.";
-          inv_enforced_by = None };
-        { Concepts.inv_id = "dewey-exit-classes";
-          inv_rule =
-            "Exit code always matches the Dewey 4-class HTTP mapping: 2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1.";
-          inv_enforced_by = None };
-        { Concepts.inv_id = "self-describing-cli";
-          inv_rule =
-            "Ship deterministic `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) verbs.";
-          inv_enforced_by = None };
-        { Concepts.inv_id = "zero-daemon-composable";
-          inv_rule =
-            "Run as a zero-daemon subprocess with non-interactive defaults and bounded output suitable for LLM callers.";
-          inv_enforced_by = None };
-        { Concepts.inv_id = "private-store-public-handles";
-          inv_rule =
-            "Keep internal storage private; callers interact strictly through documented CLI verbs and returned handles.";
-          inv_enforced_by = None };
-      ];
-    };
-    rules = {
-      rc_languages = [
-        { ls_name = "bash";
-          ls_ext = [ ".sh"; ".bash" ];
-          ls_files = [];
-          ls_shebang = [ "bash"; "sh" ];
-          ls_runs_in = [];
-          ls_libs = [ "posix"; "git"; "jq" ] };
-      ];
-      rc_data_ext = [ ".md"; ".json"; ".jsonl"; ".yaml"; ".toml"; ".txt" ];
-      rc_data_files = [ "Makefile"; ".gitignore" ];
-      rc_surfaces_cli = [ repo; repo ^ " health"; repo ^ " schema" ];
-      rc_surfaces_skills = "thin generated SKILL.md installed via bp3 tool install";
-      rc_surfaces_harnesses = [ "agy"; "claude"; "pi"; "codex" ];
-      rc_surfaces_forbidden =
-        [ "background daemon"; "interactive TTY prompt"; "unstructured stdout text" ];
-      rc_rules = [
-        { r_id = "constraints-signoff";
-          r_severity = "critical";
-          r_scope = "stack";
-          r_enforcement = "owner_signoff";
-          r_text =
-            "Adding or removing a language, library, or top-level CLI surface requires a new dated owner-words entry in context.json#chapters.rules.signoffs[].";
-          r_owner_class = true };
-      ];
-      rc_signoffs = [
-        { so_date = today;
-          so_who = "owner";
-          so_owner_words = "Scaffolded via bp3 init-repo --domain llm-tool";
-          so_signed =
-            "Default llm-tool HTTP JSON stdout envelope, Dewey 4-class exit codes, and starter stack" };
-      ];
-    };
-    grading = Some {
-      gc_title = Printf.sprintf "Grading %s (llm-tool)" repo;
-      gc_gate_command = "make check-full";
-      gc_gate_notes =
-        "Verify HTTP JSON stdout envelope, Dewey 4-class exit codes, and bp3 tool check conformance.";
-      gc_needs_fix_on = [ "critical"; "major" ];
-      gc_ship_with_followups_on = [ "minor" ];
-      gc_deterministic_first =
-        "Run make check-full and bp3 tool check before shipping.";
-      gc_docs_only_commits =
-        "Verify context.json and backpack.json parse cleanly.";
-      gc_rules = [
-        { r_id = "http-envelope-parity";
-          r_severity = "critical";
-          r_scope = "code";
-          r_enforcement = "grader";
-          r_text =
-            "Every CLI path must emit one HTTP JSON envelope on stdout with exit code matching the Dewey 4-class table (2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1).";
-          r_owner_class = false };
-        { r_id = "health-schema-verbs";
-          r_severity = "major";
-          r_scope = "code";
-          r_enforcement = "grader";
-          r_text =
-            "Keep `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) accurate and in sync with implemented verbs.";
-          r_owner_class = false };
-      ];
-    };
-    claims = None;
-    craft = Some {
-      crc_rules = [
-        { cr_id = "craft.stdout-json-only";
-          cr_scope = "errors";
-          cr_when = "Emitting CLI output or handling failures";
-          cr_prefer = "Single structured HTTP JSON envelope on stdout; route diagnostics to stderr";
-          cr_avoid = "Plain-text stdout errors, stack traces on stdout, or stderr-only error envelopes";
-          cr_severity = "major";
-          cr_enforcement = "grader";
-          cr_example = None };
-        { cr_id = "craft.bounded-tool-output";
-          cr_scope = "design";
-          cr_when = "Returning list, search, or content payloads to LLM callers";
-          cr_prefer = "Bounded default limits, explicit pagination/slices, and concise handles";
-          cr_avoid = "Unbounded dumps that blow caller context windows";
-          cr_severity = "major";
-          cr_enforcement = "grader";
-          cr_example = None };
-        { cr_id = "craft.actionable-error-guidance";
-          cr_scope = "errors";
-          cr_when = "Returning 4xx/5xx error responses";
-          cr_prefer = "Stable E_* code, structured facts, and one-line corrective guidance (plus retryable when 408/424/429/502/503/504)";
-          cr_avoid = "Opaque error strings without recovery hints";
-          cr_severity = "minor";
-          cr_enforcement = "grader";
-          cr_example = None };
-      ];
-    };
-  }
+        summary =
+          Printf.sprintf "%s — %s repo scaffolded by bp3." repo label_str;
+        terms = {
+          tc_terms = List.concat_map (fun f -> f.df_terms) frags;
+          tc_namespaces = [];
+          tc_invariants = List.concat_map (fun f -> f.df_invariants) frags;
+        };
+        rules = {
+          rc_languages = [
+            { ls_name = "bash";
+              ls_ext = [ ".sh"; ".bash" ];
+              ls_files = [];
+              ls_shebang = [ "bash"; "sh" ];
+              ls_runs_in = [];
+              ls_libs = [ "posix"; "git"; "jq" ] };
+          ];
+          rc_data_ext = [ ".md"; ".json"; ".jsonl"; ".yaml"; ".toml"; ".txt" ];
+          rc_data_files = [ "Makefile"; ".gitignore" ];
+          rc_surfaces_cli = repo :: List.concat_map (fun f -> f.df_surfaces_cli) frags;
+          rc_surfaces_skills =
+            if has_llm_tool then "thin generated SKILL.md installed via bp3 tool install"
+            else "repo skills and docs";
+          rc_surfaces_harnesses = [ "agy"; "claude"; "pi"; "codex" ];
+          rc_surfaces_forbidden = List.concat_map (fun f -> f.df_forbidden) frags;
+          rc_rules = [
+            { r_id = "constraints-signoff";
+              r_severity = "critical";
+              r_scope = "stack";
+              r_enforcement = "owner_signoff";
+              r_text =
+                "Adding or removing a language, library, or top-level CLI surface requires a new dated owner-words entry in context.json#chapters.rules.signoffs[].";
+              r_owner_class = true };
+          ];
+          rc_signoffs = [
+            { so_date = today;
+              so_who = "owner";
+              so_owner_words = "Scaffolded via bp3 init-repo " ^ flags_str;
+              so_signed =
+                Printf.sprintf "Default %s contract and starter stack" label_str };
+          ];
+        };
+        grading = Some {
+          gc_title = Printf.sprintf "Grading %s (%s)" repo label_str;
+          gc_gate_command = "make check-full";
+          gc_gate_notes =
+            Printf.sprintf "Verify %s invariants and domain conformance." label_str;
+          gc_needs_fix_on = [ "critical"; "major" ];
+          gc_ship_with_followups_on = [ "minor" ];
+          gc_deterministic_first =
+            if has_llm_tool then "Run make check-full and bp3 tool check before shipping."
+            else "Run make check-full before shipping.";
+          gc_docs_only_commits =
+            "Verify context.json and backpack.json parse cleanly.";
+          gc_rules = List.concat_map (fun f -> f.df_grading_rules) frags;
+        };
+        claims = None;
+        craft = Some {
+          crc_rules = List.concat_map (fun f -> f.df_craft_rules) frags;
+        };
+      }
 
 (* ---------- Pure 90-day staleness detection (never fails make lint) ---------- *)
 

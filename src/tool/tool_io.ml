@@ -216,7 +216,7 @@ let load_catalog () : (Tool.catalog_entry list, cli_err) result =
        if not (Skills_io.is_dir r.root_path) then None
        else
          match Backpack.load_opt r.root_path with
-         | Ok (Some cfg) when cfg.domain = Some Backpack.Llm_tool ->
+         | Ok (Some cfg) when Backpack.has_domain Backpack.Llm_tool cfg ->
              Some (catalog_entry_of_loaded (loaded_of_backpack ~name:r.name ~root:r.root_path cfg))
          | _ -> None)
 
@@ -236,7 +236,7 @@ let lookup_registered_tool ~repos name : (loaded_tool, cli_err) result =
             cli_error Names.e_not_found
               (`Assoc [ ("tool", json_str name); ("reason", json_str "backpack.json missing") ])
               (Printf.sprintf "Repo %S does not declare domain=\"llm-tool\" (backpack.json missing)." name) 2
-        | Ok (Some cfg) when cfg.domain <> Some Backpack.Llm_tool ->
+        | Ok (Some cfg) when not (Backpack.has_domain Backpack.Llm_tool cfg) ->
             cli_error Names.e_not_found
               (`Assoc [ ("tool", json_str name); ("reason", json_str "domain is not llm-tool") ])
               (Printf.sprintf "Repo %S does not declare domain=\"llm-tool\" in backpack.json." name) 2
@@ -288,7 +288,7 @@ let resolve_targets ~mode explicit_names : (loaded_tool list, cli_err) result =
              if cfg.uses_tools <> [] then
                let* repos = list_repos_readonly () in
                load_named_tools ~repos cfg.uses_tools
-             else if mode = `Check && cfg.domain = Some Backpack.Llm_tool then
+             else if mode = `Check && Backpack.has_domain Backpack.Llm_tool cfg then
                Ok [ loaded_of_backpack ~name:cfg.repo ~root cfg ]
              else
                cli_usage

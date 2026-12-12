@@ -275,20 +275,26 @@ let case_applicative_multi_error_accumulation _ =
       sample_context in
   expect_err "duplicate craft rule id: craft.dup" (Context_spec.parse_string dup_craft)
 
-let case_default_llm_tool_scaffold _ =
-  let doc = Context_spec.default_llm_tool ~repo:"demo-tool" ~today:"2026-12-11" () in
-  assert_equal 1 doc.version;
-  assert_equal "demo-tool" doc.repo;
-  assert_equal None doc.claims;
-  assert_bool "has grading chapter" (doc.grading <> None);
-  assert_bool "has craft chapter" (doc.craft <> None);
-  assert_bool "includes .txt in data.ext" (List.mem ".txt" doc.rules.rc_data_ext);
-  assert_equal 5 (List.length doc.terms.tc_invariants);
-  let json = Context_spec.to_json doc in
-  let raw = Yojson.Safe.pretty_to_string json in
-  assert_bool "no lifecycle key in default_llm_tool JSON" (not (has raw "\"lifecycle\""));
-  let parsed = expect_ok (Context_spec.parse_string ~expected_repo:"demo-tool" raw) in
-  assert_equal doc parsed
+let case_default_for_domains_scaffold _ =
+  assert_equal None (Context_spec.default_for_domains ~repo:"demo" ~today:"2026-12-12" []);
+  let check_roundtrip ~repo domains ~want_invs =
+    match Context_spec.default_for_domains ~repo ~today:"2026-12-12" domains with
+    | None -> assert_failure "expected Some Context_spec.t"
+    | Some doc ->
+        assert_equal 1 doc.version;
+        assert_equal repo doc.repo;
+        assert_equal None doc.claims;
+        assert_bool "has grading chapter" (doc.grading <> None);
+        assert_bool "has craft chapter" (doc.craft <> None);
+        assert_bool "includes .txt in data.ext" (List.mem ".txt" doc.rules.rc_data_ext);
+        assert_equal want_invs (List.length doc.terms.tc_invariants);
+        let raw = Yojson.Safe.pretty_to_string (Context_spec.to_json doc) in
+        assert_bool "no lifecycle key in default_for_domains JSON" (not (has raw "\"lifecycle\""));
+        let parsed = expect_ok (Context_spec.parse_string ~expected_repo:repo raw) in
+        assert_equal doc parsed in
+  check_roundtrip ~repo:"demo-tool" [ Backpack.Llm_tool ] ~want_invs:5;
+  check_roundtrip ~repo:"demo-wa" [ Backpack.Web_automation ] ~want_invs:5;
+  check_roundtrip ~repo:"hands" [ Backpack.Web_automation; Backpack.Llm_tool ] ~want_invs:10
 
 let law_governance_json_roundtrip =
   let open QCheck2.Gen in
@@ -315,6 +321,6 @@ let () =
        "case_applicative_multi_error_accumulation" >:: case_applicative_multi_error_accumulation;
        "case_context_diff_violations_protects_only_rules_and_grading" >:: case_context_diff_violations_protects_only_rules_and_grading;
        "case_bp3_real_context_json_matches_backpack" >:: case_bp3_real_context_json_matches_backpack;
-       "case_default_llm_tool_scaffold" >:: case_default_llm_tool_scaffold;
+       "case_default_for_domains_scaffold" >:: case_default_for_domains_scaffold;
        QCheck_ounit.to_ounit2_test law_governance_json_roundtrip;
      ])

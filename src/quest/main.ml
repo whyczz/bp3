@@ -637,7 +637,7 @@ let do_update quest node edge fl id =
                             let domain_opt =
                               match git_show full Layout.manifest_file with
                               | Some braw ->
-                                  (match Backpack.parse braw with Ok cfg -> cfg.Backpack.domain | Error _ -> None)
+                                  (match Backpack.parse braw with Ok cfg -> List.nth_opt cfg.Backpack.domains 0 | Error _ -> None)
                               | None -> None in
                             let ctx = {
                               Chapter.rc_today = Config.today_ymd ();
@@ -1495,7 +1495,7 @@ let repo_config_warnings () =
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
 let usage_text =
-  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain llm-tool] | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 red-ink start|tick|advance|back|resume|status|finish [...] | bp3 pass list|render [...] | bp3 tool list|teach|install|check [...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info|backup|check|config [...] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
+  "usage: bp3 init [--harness=<pi|claude|codex|muse|agy|all>] | bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain <llm-tool|web-automation>]... | bp3 skills install [--global] [--harness=...] | bp3 skills check | bp3 skills prune-local | bp3 q ... | bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...] | bp3 red-ink start|tick|advance|back|resume|status|finish [...] | bp3 pass list|render [...] | bp3 tool list|teach|install|check [...] | bp3 warden [human-log|query|<quest>|--session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table] | bp3 release (<quest> | --commit <sha>) [...] | bp3 db info|backup|check|config [...] | bp3 repo add|list|remove [...] | bp3 ticket add|list|read|claim|unclaim|done|dismiss [...] | bp3 harness desk derive|create|inspect|remove|prepare|check|exit|release|list|prune ... | bp3 worktree ... (alias of harness desk) | bp3 config [--source] [--format json|table]"
 
 let drain_stdin_if_piped () =
   if not (try Unix.isatty Unix.stdin with Unix.Unix_error _ -> false) then
@@ -1601,7 +1601,7 @@ let do_q_check argv =
         let ctx = {
           Chapter.rc_today = Config.today_ymd ();
           rc_lifecycle = lifecycle;
-          rc_domain = Option.bind repo_cfg_opt (fun (c : Backpack.t) -> c.domain);
+          rc_domain = Option.bind repo_cfg_opt (fun (c : Backpack.t) -> List.nth_opt c.domains 0);
           rc_context = context_opt;
           rc_quest = spec;
           rc_map_owns = [];
@@ -1769,30 +1769,31 @@ let run_q argv =
 
 let help_init_repo =
   "bp3 init-repo - scaffold backpack.json & plans/ and register repo:\n\
-   \  bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain llm-tool]\n\
+   \  bp3 init-repo --lifecycle <alpha|beta|prod> [--lifecycle-note <text>] [--domain <llm-tool|web-automation>]...\n\
    Explicit --lifecycle is required when creating backpack.json (zero silent defaults).\n\
-   --domain llm-tool sets domain=\"llm-tool\" and seeds a valid default context.json when absent.\n\
+   Repeatable --domain sets repo domain(s) and seeds a valid default context.json when absent.\n\
    Re-running in a repo with a valid backpack.json is idempotent and preserves it byte-for-byte\n\
    (refusing E_EXISTS if --domain conflicts with an existing backpack.json).\n"
 
 let parse_init_repo_flags args =
-  let rec go lc note dom = function
-    | [] -> (lc, note, dom)
+  let rec go lc note doms = function
+    | [] -> (lc, note, Backpack.canonicalize_domains doms)
     | "--lifecycle" :: v :: rest ->
         if lc <> None then usage "duplicate flag --lifecycle";
         (match Backpack.lifecycle_of_string v with
-         | Some parsed -> go (Some parsed) note dom rest
+         | Some parsed -> go (Some parsed) note doms rest
          | None -> usage ("invalid --lifecycle: " ^ v ^ " (expected alpha|beta|prod)"))
     | "--lifecycle" :: [] -> usage "--lifecycle requires alpha|beta|prod"
     | "--lifecycle-note" :: v :: rest ->
         if note <> None then usage "duplicate flag --lifecycle-note";
         if String.trim v = "" then usage "--lifecycle-note must be non-empty";
-        go lc (Some v) dom rest
+        go lc (Some v) doms rest
     | "--lifecycle-note" :: [] -> usage "--lifecycle-note requires a value"
     | "--domain" :: v :: rest ->
-        if dom <> None then usage "duplicate flag --domain";
         (match Backpack.domain_of_string v with
-         | Some parsed -> go lc note (Some parsed) rest
+         | Some parsed ->
+             if List.mem parsed doms then usage ("duplicate --domain: " ^ v);
+             go lc note (parsed :: doms) rest
          | None ->
              usage
                (Printf.sprintf "invalid --domain: %s (expected %s)"
@@ -1800,13 +1801,13 @@ let parse_init_repo_flags args =
     | "--domain" :: [] ->
         usage ("--domain requires " ^ String.concat "|" Backpack.valid_domains)
     | a :: _ -> usage ("unknown argument for init-repo: " ^ a) in
-  go None None None args
+  go None None [] args
 
 let do_init_repo args =
   match args with
   | h :: _ when is_help h -> print_string help_init_repo; 0
   | _ ->
-      let (flag_lc, flag_note, flag_domain) = parse_init_repo_flags args in
+      let (flag_lc, flag_note, flag_domains) = parse_init_repo_flags args in
       Gitx.resolve_git_root ();
       let r = current_root () in
       let manifest_path = Filename.concat r Layout.manifest_file in
@@ -1821,19 +1822,17 @@ let do_init_repo args =
                 (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
                 ("Existing " ^ Layout.manifest_file ^ " is invalid: " ^ detail) 1
         else None in
-      (match existing_cfg, flag_domain with
-       | Some cfg, Some req_dom when cfg.Backpack.domain <> Some req_dom ->
-           let existing_dom_json =
-             match cfg.Backpack.domain with
-             | Some d -> json_str (Backpack.domain_to_string d)
-             | None -> `Null in
+      let domains_to_json ds =
+        `List (List.map (fun d -> json_str (Backpack.domain_to_string d)) ds) in
+      (match existing_cfg, flag_domains with
+       | Some cfg, req_doms when req_doms <> [] && cfg.Backpack.domains <> req_doms ->
            err Names.e_exists
              (`Assoc [
                 ("file", json_str Layout.manifest_file);
-                ("existing_domain", existing_dom_json);
-                ("requested_domain", json_str (Backpack.domain_to_string req_dom));
+                ("existing_domains", domains_to_json cfg.Backpack.domains);
+                ("requested_domains", domains_to_json req_doms);
               ])
-             ("Existing " ^ Layout.manifest_file ^ " declares a different domain; refusing to overwrite.") 1
+             ("Existing " ^ Layout.manifest_file ^ " declares different domains; refusing to overwrite.") 1
        | _ -> ());
       let lc_for_create =
         if manifest_exists then None
@@ -1856,10 +1855,10 @@ let do_init_repo args =
         end else begin
           let oc = open_out_bin path in output_string oc content; close_out oc
         end) plans;
-      let (manifest_created, effective_lc, effective_domain, effective_repo) =
+      let (manifest_created, effective_lc, effective_domains, effective_repo) =
         match existing_cfg with
         | Some cfg ->
-            (false, Some cfg.Backpack.lifecycle, cfg.Backpack.domain, cfg.Backpack.repo)
+            (false, Some cfg.Backpack.lifecycle, cfg.Backpack.domains, cfg.Backpack.repo)
         | None ->
             let lc = Option.get lc_for_create in
             let repo_slug = Layout.sanitize_repo_slug (Filename.basename (Worktree.main_root ())) in
@@ -1872,17 +1871,15 @@ let do_init_repo args =
               (fun () ->
                  output_string oc
                    (Backpack.render_default ~repo:repo_slug ~target:target_br
-                      ~lifecycle:lc ?lifecycle_note:flag_note ?domain:flag_domain ()));
-            (true, Some lc, flag_domain, repo_slug) in
+                      ~lifecycle:lc ?lifecycle_note:flag_note ~domains:flag_domains ()));
+            (true, Some lc, flag_domains, repo_slug) in
       let context_created =
-        match effective_domain with
-        | Some Backpack.Llm_tool ->
+        match Context_spec.default_for_domains ~repo:effective_repo
+                ~today:(Config.today_ymd ()) effective_domains with
+        | Some doc ->
             let ctx_path = Filename.concat r Layout.repo_context_file in
             if Sys.file_exists ctx_path then false
             else begin
-              let doc =
-                Context_spec.default_llm_tool ~repo:effective_repo
-                  ~today:(Config.today_ymd ()) () in
               let rendered = Yojson.Safe.pretty_to_string (Context_spec.to_json doc) ^ "\n" in
               let oc = open_out_bin ctx_path in
               Fun.protect ~finally:(fun () -> close_out oc)
@@ -1896,14 +1893,11 @@ let do_init_repo args =
       let lc_json = match effective_lc with
         | Some lc -> json_str (Backpack.lifecycle_to_string lc)
         | None -> `Null in
-      let domain_json = match effective_domain with
-        | Some d -> json_str (Backpack.domain_to_string d)
-        | None -> `Null in
       print_verdict ~fmt:"json" (`Assoc [("ok", `Bool true);
         ("manifest", json_str Layout.manifest_file);
         ("manifest_created", `Bool manifest_created);
         ("lifecycle", lc_json);
-        ("domain", domain_json);
+        ("domains", domains_to_json effective_domains);
         ("context_created", `Bool context_created);
         ("plans", `List (List.map (fun (p, _) -> json_str p) plans))]); 0
 

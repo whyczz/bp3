@@ -241,7 +241,7 @@ let do_render args : (int, cli_err) result =
         (Some rel, Some raw) in
   let lifecycle = resolve_lifecycle_opt ~root ~backpack_opt:bp_opt ~target:req.rr_target ~target_raw in
   let lifecycle_note = Option.bind bp_opt (fun (c : Backpack.t) -> c.lifecycle_note) in
-  let domain = Option.bind bp_opt (fun (c : Backpack.t) -> c.domain) in
+  let domain = Option.bind bp_opt (fun (c : Backpack.t) -> List.nth_opt c.domains 0) in
   let uses_tools = match bp_opt with Some c -> c.Backpack.uses_tools | None -> [] in
   let base_inp : Pass.render_input = {
     skill = req.rr_skill;

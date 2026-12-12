@@ -98,10 +98,10 @@ echo "quest_type: mine" > plans/default.yaml
 if out=$(bp3 init-repo 2>&1); then fail "init-repo clobbered differing plan"; fi
 echo "$out" | grep -q "E_EXISTS" || fail "init-repo refusal: $out"
 
-# llm-tool domain: init-repo --domain llm-tool refuses E_EXISTS on conflicting existing backpack.json (esc3 has domain=null)
+# llm-tool domain: init-repo --domain llm-tool refuses E_EXISTS on conflicting existing backpack.json (esc3 has domains=[])
 cp "$root/plans/default.yaml" plans/default.yaml
 if conf_out=$(bp3 init-repo --domain llm-tool 2>&1); then fail "init-repo --domain llm-tool accepted conflicting backpack.json"; fi
-echo "$conf_out" | jq -e '.ok == false and .error.code == "E_EXISTS"' >/dev/null || fail "conflicting domain code: $conf_out"
+echo "$conf_out" | jq -e '.ok == false and .error.code == "E_EXISTS" and .error.facts.existing_domains == [] and .error.facts.requested_domains == ["llm-tool"]' >/dev/null || fail "conflicting domain code: $conf_out"
 [ ! -e context.json ] || fail "conflicting init-repo --domain created context.json"
 
 # llm-tool domain: fresh repo scaffolds backpack.json (domain=llm-tool) + valid context.json passing check-concepts & check-constraints
@@ -115,7 +115,7 @@ rc=0; dup_dom=$(bp3 init-repo --lifecycle alpha --domain llm-tool --domain llm-t
 [ "$rc" -eq 2 ] || fail "dup --domain expected rc=2, got $rc: $dup_dom"
 echo "$dup_dom" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "dup --domain code: $dup_dom"
 lt_out=$(bp3 init-repo --lifecycle alpha --domain llm-tool) || fail "init-repo --domain llm-tool: $lt_out"
-echo "$lt_out" | jq -e '.ok == true and .manifest_created == true and .lifecycle == "alpha" and .domain == "llm-tool" and .context_created == true' >/dev/null || fail "init-repo --domain verdict: $lt_out"
+echo "$lt_out" | jq -e '.ok == true and .manifest_created == true and .lifecycle == "alpha" and .domains == ["llm-tool"] and .context_created == true' >/dev/null || fail "init-repo --domain verdict: $lt_out"
 jq -e '.domain == "llm-tool" and .repo == "llm-tool-repo"' backpack.json >/dev/null || fail "llm-tool backpack.json: $(cat backpack.json)"
 jq -e '.version == 1 and .repo == "llm-tool-repo" and (has("lifecycle") | not) and .chapters.claims == null' context.json >/dev/null || fail "llm-tool context.json: $(cat context.json)"
 git add backpack.json context.json plans && git commit -qm "scaffold llm-tool"
@@ -125,8 +125,20 @@ git add backpack.json context.json plans && git commit -qm "scaffold llm-tool"
 jq '.summary = "Custom edited summary"' context.json > "$work/ctx.edited"
 cp "$work/ctx.edited" context.json
 lt_out2=$(bp3 init-repo --domain llm-tool) || fail "init-repo --domain 2nd run: $lt_out2"
-echo "$lt_out2" | jq -e '.ok == true and .manifest_created == false and .domain == "llm-tool" and .context_created == false' >/dev/null || fail "init-repo --domain 2nd verdict: $lt_out2"
+echo "$lt_out2" | jq -e '.ok == true and .manifest_created == false and .domains == ["llm-tool"] and .context_created == false' >/dev/null || fail "init-repo --domain 2nd verdict: $lt_out2"
 cmp -s context.json "$work/ctx.edited" || fail "init-repo --domain clobbered edited context.json"
+
+# composable domains: repeatable --domain llm-tool --domain web-automation writes domains[] + merged valid context.json
+mkdir -p "$work/hands-repo" && cd "$work/hands-repo"
+git init -q -b master; git config user.email t@t.t; git config user.name t
+echo base > a.txt; git add .; git commit -qm base
+wa_out=$(bp3 init-repo --lifecycle alpha --domain web-automation --domain llm-tool) || fail "init-repo multi-domain: $wa_out"
+echo "$wa_out" | jq -e '.ok == true and .manifest_created == true and .domains == ["llm-tool","web-automation"] and .context_created == true' >/dev/null || fail "init-repo multi-domain verdict: $wa_out"
+jq -e '.domains == ["llm-tool","web-automation"] and .repo == "hands-repo"' backpack.json >/dev/null || fail "multi-domain backpack.json: $(cat backpack.json)"
+jq -e '([.chapters.terms.invariants[].id] | index("stdout-http-json") != null and index("least-privilege-profiles") != null)' context.json >/dev/null || fail "merged invariants missing: $(cat context.json)"
+git add backpack.json context.json plans && git commit -qm "scaffold multi-domain"
+"$root/scripts/check-concepts" --root "$work/hands-repo" >/dev/null || fail "check-concepts failed on multi-domain context.json"
+(cd "$work/hands-repo" && "$root/scripts/check-constraints" >/dev/null) || fail "check-constraints failed on multi-domain repo"
 
 # warden proposal 1: self-mode bin/bp3 invoked from another git repo targets cwd's repo, never $root
 mkdir -p "$work/other-repo"

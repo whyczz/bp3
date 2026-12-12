@@ -22,20 +22,31 @@ let lifecycle_posture = function
   | Beta -> "dogfooding: rewrites allowed, no strict backwards compat (trailing version may matter), blast_radius required"
   | Prod -> "live users/capital: strict backwards compat, migrations, and rollback required; blast_radius emphasized"
 
-type domain = Llm_tool
+type domain = Llm_tool | Web_automation
 
-let valid_domains = [ "llm-tool" ]
+let valid_domains = [ "llm-tool"; "web-automation" ]
 
 let domain_of_string = function
   | "llm-tool" -> Some Llm_tool
+  | "web-automation" -> Some Web_automation
   | _ -> None
 
 let domain_to_string = function
   | Llm_tool -> "llm-tool"
+  | Web_automation -> "web-automation"
+
+let domain_order = function
+  | Llm_tool -> 0
+  | Web_automation -> 1
+
+let canonicalize_domains ds =
+  List.sort_uniq (fun a b -> compare (domain_order a) (domain_order b)) ds
 
 let domain_posture = function
   | Llm_tool ->
       "Dewey 4-class HTTP JSON stdout envelope (2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1; stderr logs only), required `<bin> health` & `<bin> schema` introspection, private storage with public handles"
+  | Web_automation ->
+      "API-first (official APIs/Bot/OAuth for third-party services; never ToS-violating user-account self-bots), least-privilege human-owned profiles (fail-closed 403), out-of-band vault auth (av proxy / FD mode; zero raw secrets in CLI/env/stdout/LLM context), dry-run plan before --apply with atomic 0600/vault sinks & redacted receipts, and 428/human-actor hard stops for setup/2FA/CAPTCHA"
 
 type tool_meta = {
   tm_bin : string option;
@@ -126,7 +137,7 @@ type t = {
   repo : string;
   lifecycle : lifecycle;
   lifecycle_note : string option;
-  domain : domain option;
+  domains : domain list;
   tool : tool_meta option;
   uses_tools : string list;
   planning_passes : planning_passes;
@@ -135,6 +146,8 @@ type t = {
   warden_grade_wall_s : int option;
   release_target : string option;
 }
+
+let has_domain d cfg = List.mem d cfg.domains
 
 let has_whitespace s =
   let n = String.length s in
@@ -389,31 +402,50 @@ let decode_manifest : t Json_decode.t =
       | `String s ->
           if String.trim s = "" then Error [ "lifecycle_note must be non-empty" ] else Ok s
       | _ -> Error [ "lifecycle_note must be a string" ]) in
-  let decode_domain =
-    opt_field "domain" (function
-      | `String s ->
-          (match domain_of_string s with
-           | Some d -> Ok d
-           | None ->
-               Error
-                 [ Printf.sprintf "invalid domain %S (expected %s)"
-                     s (String.concat "|" valid_domains) ])
-      | _ ->
-          Error
-            [ Printf.sprintf "domain must be a string (%s)"
-                (String.concat "|" valid_domains) ]) in
+  let decode_domain_value ~scope = function
+    | `String s ->
+        (match domain_of_string s with
+         | Some d -> Ok d
+         | None ->
+             Error
+               [ Printf.sprintf "invalid %s %S (expected %s)"
+                   scope s (String.concat "|" valid_domains) ])
+    | _ ->
+        Error
+          [ Printf.sprintf "%s must be a string (%s)"
+              scope (String.concat "|" valid_domains) ] in
+  let decode_domains j =
+    match assoc_opt "domain" j, assoc_opt "domains" j with
+    | None, None -> Ok []
+    | Some _, Some _ ->
+        Error [ "cannot specify both 'domain' and 'domains' in backpack.json" ]
+    | Some v, None ->
+        (match decode_domain_value ~scope:"domain" v with
+         | Ok d -> Ok [ d ]
+         | Error _ as e -> e)
+    | None, Some (`List _ as l) ->
+        (match non_empty_list ~field:"domains" (fun idx -> decode_domain_value ~scope:(Printf.sprintf "domains[%d]" idx)) l with
+         | Ok ds ->
+             (match check_unique ~kind:"domain" domain_to_string ds with
+              | Ok uniq -> Ok (canonicalize_domains uniq)
+              | Error _ as e -> e)
+         | Error _ as e -> e)
+    | None, Some _ ->
+        Error
+          [ Printf.sprintf "domains must be a non-empty array (%s)"
+              (String.concat "|" valid_domains) ] in
   let base =
     let+ () = check_no_dup_keys ~scope:""
     and+ () =
       check_root_keys
         ~allowed:[ "version"; "repo"; "lifecycle"; "lifecycle_note";
-                   "domain"; "tool"; "uses_tools";
+                   "domain"; "domains"; "tool"; "uses_tools";
                    "planning"; "execution"; "warden"; "release" ]
     and+ version = decode_version
     and+ repo = decode_repo
     and+ lifecycle = decode_lifecycle
     and+ lifecycle_note = decode_lifecycle_note
-    and+ domain = decode_domain
+    and+ domains = decode_domains
     and+ tool = opt_field "tool" decode_tool_meta
     and+ uses_tools = opt_field_default "uses_tools" [] decode_uses_tools
     and+ planning_passes = opt_field_default "planning" default_planning_passes decode_planning
@@ -421,13 +453,13 @@ let decode_manifest : t Json_decode.t =
       opt_field_default "execution" (None, default_execution_graders) decode_execution
     and+ warden_grade_wall_s = opt_field_default "warden" None decode_warden
     and+ release_target = opt_field_default "release" None decode_release in
-    { version; repo; lifecycle; lifecycle_note; domain; tool; uses_tools;
+    { version; repo; lifecycle; lifecycle_note; domains; tool; uses_tools;
       planning_passes; execution_gate; execution_graders;
       warden_grade_wall_s; release_target } in
   let checked =
     with_check
-      (fun cfg -> cfg.tool = None || cfg.domain = Some Llm_tool)
-      (fun _ -> "tool block requires domain = \"llm-tool\"")
+      (fun cfg -> cfg.tool = None || List.mem Llm_tool cfg.domains)
+      (fun _ -> "tool block requires domain \"llm-tool\"")
       base in
   function
   | `Assoc _ as root -> checked root
@@ -514,13 +546,21 @@ let render t =
       Some
         (Printf.sprintf "  \"uses_tools\": %s"
            (Yojson.Safe.to_string (`List (List.map (fun s -> `String s) t.uses_tools)))) in
+  let domains_line =
+    match canonicalize_domains t.domains with
+    | [] -> None
+    | [ d ] -> Some (Printf.sprintf "  \"domain\": %s" (json_str (domain_to_string d)))
+    | ds ->
+        Some
+          (Printf.sprintf "  \"domains\": %s"
+             (Yojson.Safe.to_string (`List (List.map (fun d -> `String (domain_to_string d)) ds)))) in
   let lines =
     [
       Some (Printf.sprintf "  \"version\": %d" t.version);
       Some (Printf.sprintf "  \"repo\": %s" (json_str t.repo));
       Some (Printf.sprintf "  \"lifecycle\": %s" (json_str (lifecycle_to_string t.lifecycle)));
       Option.map (fun note -> Printf.sprintf "  \"lifecycle_note\": %s" (json_str note)) t.lifecycle_note;
-      Option.map (fun d -> Printf.sprintf "  \"domain\": %s" (json_str (domain_to_string d))) t.domain;
+      domains_line;
       tool_line;
       uses_tools_line;
       planning_line;
@@ -531,13 +571,13 @@ let render t =
     |> List.filter_map Fun.id in
   "{\n" ^ String.concat ",\n" lines ^ "\n}\n"
 
-let default_config ~repo ~target ~lifecycle ?lifecycle_note ?domain ?tool ?(uses_tools = []) () =
+let default_config ~repo ~target ~lifecycle ?lifecycle_note ?(domains = []) ?tool ?(uses_tools = []) () =
   {
     version = 1;
     repo;
     lifecycle;
     lifecycle_note;
-    domain;
+    domains = canonicalize_domains domains;
     tool;
     uses_tools;
     planning_passes = default_planning_passes;
@@ -547,8 +587,8 @@ let default_config ~repo ~target ~lifecycle ?lifecycle_note ?domain ?tool ?(uses
     release_target = Some target;
   }
 
-let render_default ~repo ~target ~lifecycle ?lifecycle_note ?domain ?tool ?(uses_tools = []) () =
-  render (default_config ~repo ~target ~lifecycle ?lifecycle_note ?domain ?tool ~uses_tools ())
+let render_default ~repo ~target ~lifecycle ?lifecycle_note ?(domains = []) ?tool ?(uses_tools = []) () =
+  render (default_config ~repo ~target ~lifecycle ?lifecycle_note ~domains ?tool ~uses_tools ())
 
 let opt_str = function Some s -> `String s | None -> `Null
 let opt_int = function Some n -> `Int n | None -> `Null
@@ -565,7 +605,7 @@ let to_json t =
     ("repo", `String t.repo);
     ("lifecycle", `String (lifecycle_to_string t.lifecycle));
     ("lifecycle_note", opt_str t.lifecycle_note);
-    ("domain", opt_str (Option.map domain_to_string t.domain));
+    ("domains", `List (List.map (fun d -> `String (domain_to_string d)) t.domains));
     ("tool", match t.tool with None -> `Null | Some tm -> tool_meta_to_json tm);
     ("uses_tools", `List (List.map (fun s -> `String s) t.uses_tools));
     ("planning", `Assoc [ ("passes", planning_passes_to_json t.planning_passes) ]);
