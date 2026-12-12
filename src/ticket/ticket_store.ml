@@ -262,3 +262,75 @@ let mark_done ?db_path ~id ~reason () =
 
 let dismiss ?db_path ~id ~reason () =
   resolve ~new_status:"dismissed" ~verb:"dismiss" ?db_path ~id ~reason ()
+
+type auto_close_result = {
+  ac_closed : int list;
+  ac_skipped : (int * string) list;
+}
+
+let classify_auto_close = function
+  | None -> `Skip "not_found"
+  | Some (t : ticket) ->
+      (match t.status with
+       | "open" | "claimed" -> `Close
+       | "done" -> `Skip "already_done"
+       | "dismissed" -> `Skip "already_dismissed"
+       | other -> `Skip other)
+
+let dedup_ints xs =
+  let rec go seen acc = function
+    | [] -> List.rev acc
+    | x :: rest ->
+        if List.mem x seen then go seen acc rest
+        else go (x :: seen) (x :: acc) rest in
+  go [] [] xs
+
+let auto_close_many ?db_path ~dry_run ~ids ~reason () =
+  let uniq = dedup_ints ids in
+  if uniq = [] then { ac_closed = []; ac_skipped = [] }
+  else if dry_run then
+    let resolved =
+      match db_path with
+      | Some p -> p
+      | None -> Db.resolve_path () in
+    if resolved <> ":memory:" && not (Sys.file_exists resolved) then
+      { ac_closed = []; ac_skipped = List.map (fun id -> (id, "not_found")) uniq }
+    else
+      Db.with_db ?path:db_path (fun db ->
+        let rec go closed skipped = function
+          | [] -> { ac_closed = List.rev closed; ac_skipped = List.rev skipped }
+          | id :: rest ->
+              (match classify_auto_close (get_in db id) with
+               | `Close -> go (id :: closed) skipped rest
+               | `Skip why -> go closed ((id, why) :: skipped) rest) in
+        go [] [] uniq)
+  else begin
+    if String.trim reason = "" then
+      Db.usage "--reason is required and cannot be empty";
+    let ts = Db.now_ts () in
+    Db.with_db ?path:db_path (fun db ->
+      Db.with_tx_immediate db (fun db ->
+        let rec go closed skipped = function
+          | [] -> { ac_closed = List.rev closed; ac_skipped = List.rev skipped }
+          | id :: rest ->
+              (match classify_auto_close (get_in db id) with
+               | `Skip why -> go closed ((id, why) :: skipped) rest
+               | `Close ->
+                   Db.exec_params db
+                     "UPDATE tickets SET status = 'done', resolved_at = ?, resolution_reason = ? \
+                      WHERE id = ? AND status IN ('open', 'claimed');"
+                     [
+                       Sqlite3.Data.TEXT ts;
+                       Sqlite3.Data.TEXT reason;
+                       Sqlite3.Data.INT (Int64.of_int id);
+                     ];
+                   if Sqlite3.changes db = 1 then
+                     go (id :: closed) skipped rest
+                   else
+                     let why =
+                       match classify_auto_close (get_in db id) with
+                       | `Skip w -> w
+                       | `Close -> "not_updated" in
+                     go closed ((id, why) :: skipped) rest) in
+        go [] [] uniq))
+  end

@@ -111,6 +111,7 @@ let mk_quest ?(status = Some "proposed") ?(title = "Demo") ?(tldr = "Summary") ?
     lifecycle = Some Backpack.Alpha;
     blast_radius;
     depends_on = [];
+    closes_tickets = [];
     chapters = ch;
   }
 

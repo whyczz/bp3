@@ -297,11 +297,55 @@ let law_state_machine_invariants =
           in
           check_invariants init_t && run_ops init_t ops))
 
+let case_auto_close_many_dry_run_and_atomic _ =
+  with_temp_dir (fun dir ->
+    let missing_db = Filename.concat dir "never-created.sqlite" in
+    (* Empty ids short-circuits without creating DB *)
+    let empty_res = Ticket_store.auto_close_many ~db_path:missing_db ~dry_run:false ~ids:[] ~reason:"x" () in
+    assert_equal [] empty_res.ac_closed;
+    assert_equal [] empty_res.ac_skipped;
+    assert_bool "empty ids does not create DB" (not (Sys.file_exists missing_db));
+    (* dry_run=true on missing DB returns not_found without creating DB *)
+    let miss_res = Ticket_store.auto_close_many ~db_path:missing_db ~dry_run:true ~ids:[ 42; 42; 99 ] ~reason:"x" () in
+    assert_equal [] miss_res.ac_closed;
+    assert_equal [ (42, "not_found"); (99, "not_found") ] miss_res.ac_skipped;
+    assert_bool "dry_run on missing DB does not create file" (not (Sys.file_exists missing_db));
+    (* Real DB with open, claimed, done, dismissed tickets *)
+    let db_path = Filename.concat dir "bp3.sqlite" in
+    let r_bp3 = Filename.concat dir "bp3" in
+    init_git_repo r_bp3;
+    ignore (Repo_store.add ~db_path ~path:r_bp3 ~name:"bp3" ());
+    let t_open = Ticket_store.add ~db_path ~to_repo:"bp3" ~from_repo:"bp3" ~kind:"feature" ~title:"open" () in
+    let t_claimed = Ticket_store.add ~db_path ~to_repo:"bp3" ~from_repo:"bp3" ~kind:"bug" ~title:"claimed" () in
+    ignore (Ticket_store.claim ~db_path ~id:t_claimed.id ~by:"worker" ());
+    let t_done = Ticket_store.add ~db_path ~to_repo:"bp3" ~from_repo:"bp3" ~kind:"note" ~title:"done" () in
+    ignore (Ticket_store.mark_done ~db_path ~id:t_done.id ~reason:"already" ());
+    let t_dism = Ticket_store.add ~db_path ~to_repo:"bp3" ~from_repo:"bp3" ~kind:"note" ~title:"dism" () in
+    ignore (Ticket_store.dismiss ~db_path ~id:t_dism.id ~reason:"nope" ());
+    let ids = [ t_open.id; t_claimed.id; t_open.id; t_done.id; t_dism.id; 999 ] in
+    (* dry_run previews without mutating statuses *)
+    let dry = Ticket_store.auto_close_many ~db_path ~dry_run:true ~ids ~reason:"Landed q (v1.0.0)" () in
+    assert_equal [ t_open.id; t_claimed.id ] dry.ac_closed;
+    assert_equal [ (t_done.id, "already_done"); (t_dism.id, "already_dismissed"); (999, "not_found") ] dry.ac_skipped;
+    assert_equal "open" (Ticket_store.read ~db_path t_open.id).status;
+    assert_equal "claimed" (Ticket_store.read ~db_path t_claimed.id).status;
+    (* real run closes open + claimed atomically and dedups input *)
+    let real = Ticket_store.auto_close_many ~db_path ~dry_run:false ~ids ~reason:"Landed q (v1.0.0)" () in
+    assert_equal [ t_open.id; t_claimed.id ] real.ac_closed;
+    assert_equal [ (t_done.id, "already_done"); (t_dism.id, "already_dismissed"); (999, "not_found") ] real.ac_skipped;
+    let r_open = Ticket_store.read ~db_path t_open.id in
+    let r_claimed = Ticket_store.read ~db_path t_claimed.id in
+    assert_equal "done" r_open.status;
+    assert_equal (Some "Landed q (v1.0.0)") r_open.resolution_reason;
+    assert_equal "done" r_claimed.status;
+    assert_equal (Some "Landed q (v1.0.0)") r_claimed.resolution_reason)
+
 let () =
   run_test_tt_main
     ("ticket"
      >::: [
             "case_strict_to_validation_and_lifecycle" >:: case_strict_to_validation_and_lifecycle;
             "case_cli_formats_help_and_usage_errors" >:: case_cli_formats_help_and_usage_errors;
+            "case_auto_close_many_dry_run_and_atomic" >:: case_auto_close_many_dry_run_and_atomic;
             QCheck_ounit.to_ounit2_test law_state_machine_invariants;
           ])

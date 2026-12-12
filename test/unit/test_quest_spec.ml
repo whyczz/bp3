@@ -586,10 +586,40 @@ let case_dep_ref_and_cross_repo_quest_deps _ =
     {|{"version":1,"quest":"q-bad2","title":"X","tldr":"t","bump":"patch","depends_on":[":slug"],"chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
     "invalid cross-repo dependency ref"
 
+let case_closes_tickets_validation_and_diff_guard _ =
+  let base = Result.get_ok (Quest_spec.parse_string sample_valid) in
+  assert_equal [] base.closes_tickets;
+  let with_tickets = {|{
+    "version": 1, "quest": "q-ct", "title": "CT", "tldr": "t", "bump": "minor",
+    "closes_tickets": [70, 69],
+    "chapters": {"nodes": [{"id": "n1", "title": "N1", "intent": "i", "output": "o", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}]}
+  }|} in
+  let spec = Result.get_ok (Quest_spec.parse_string with_tickets) in
+  assert_equal [ 70; 69 ] spec.closes_tickets;
+  (* Status rewrite preserves closes_tickets *)
+  let landed = Result.get_ok (Quest_spec.rewrite_quest_status_json ~new_status:"landed" with_tickets) in
+  assert_equal [ 70; 69 ] (Result.get_ok (Quest_spec.parse_string landed)).closes_tickets;
+  (* Research/explore diff guard refuses editing closes_tickets *)
+  let edited = Str.global_replace (Str.regexp_string "[70, 69]") "[70, 69, 71]" with_tickets in
+  let st _ = Some "todo" in
+  assert_equal (Error [ "docs/quests/q-ct/quest.json" ])
+    (Quest_spec.json_diff_violations ~quest:"q-ct" ~self_node:"n2" ~node_state_of:st
+       ~before_json:(Some with_tickets) ~after_json:(Some edited));
+  (* Invalid closes_tickets rejected *)
+  let mk bad = Printf.sprintf
+    {|{"version":1,"quest":"q-bad","title":"X","tldr":"t","bump":"patch","closes_tickets":%s,"chapters":{"nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|}
+    bad in
+  assert_invalid "zero ticket" (mk "[0]") "positive integer";
+  assert_invalid "negative ticket" (mk "[-3]") "positive integer";
+  assert_invalid "string ticket" (mk {|["69"]|}) "positive integer";
+  assert_invalid "duplicate ticket" (mk "[69, 70, 69]") "duplicate";
+  assert_invalid "non-array closes_tickets" (mk "69") "must be an array"
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
        "case_dep_ref_and_cross_repo_quest_deps" >:: case_dep_ref_and_cross_repo_quest_deps;
+       "case_closes_tickets_validation_and_diff_guard" >:: case_closes_tickets_validation_and_diff_guard;
        "case_parse_valid_spec_and_render_acceptance" >:: case_parse_valid_spec_and_render_acceptance;
        "case_parse_rejects_malformed_and_invalid_specs" >:: case_parse_rejects_malformed_and_invalid_specs;
        "case_topo_sort_handles_exp_prefixed_ids" >:: case_topo_sort_handles_exp_prefixed_ids;

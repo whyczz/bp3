@@ -80,6 +80,7 @@ let sample_meta = {
   lifecycle = None;
   title = "quest-promote-release: atomic CAS";
   tldr = "Tie quest promotion to a semver tag and cut a GitHub Release automatically.";
+  closes_tickets = Ok [];
 }
 
 (* ---------- gitx.ml version sync ---------- *)
@@ -319,6 +320,7 @@ let case_render_what_changed_for_quest_json_and_doc_only_json _ =
     lifecycle = Some "alpha";
     title = "JSON Quest Title";
     tldr = "JSON-first release summary.";
+    closes_tickets = Ok [];
   } in
   let notes =
     Release.render_what_changed_for
@@ -340,6 +342,13 @@ let case_render_what_changed_for_quest_json_and_doc_only_json _ =
   assert_equal None parsed.Release.bump;
   assert_equal "No Bump" parsed.Release.title;
   assert_equal "Summary kept even without bump." parsed.Release.tldr;
+  assert_equal (Ok []) parsed.Release.closes_tickets;
+  let with_tix = Release.parse_quest_json
+      {|{"version":1,"quest":"q-tix","title":"T","tldr":"x","closes_tickets":[69,70]}|} in
+  assert_equal (Ok [ 69; 70 ]) with_tix.Release.closes_tickets;
+  let bad_tix = Release.parse_quest_json
+      {|{"version":1,"quest":"q-tix","title":"T","tldr":"x","closes_tickets":[0,69,69]}|} in
+  assert_bool "malformed closes_tickets returns Error" (Result.is_error bad_tix.Release.closes_tickets);
   let bad = Release.parse_quest_json "{invalid" in
   assert_equal Release.empty_quest_meta bad
 

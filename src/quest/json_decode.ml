@@ -196,6 +196,19 @@ let check_unique ~kind key_of xs =
       xs in
   if dups = [] then Ok xs else Error dups
 
+let pos_unique_ints ~field : int list t = function
+  | `List _ as l ->
+      (match
+         list_items ~field
+           (fun idx -> function
+             | `Int n when n >= 1 -> Ok n
+             | _ -> Error [ Printf.sprintf "%s[%d] must be a positive integer" field idx ])
+           l
+       with
+       | Error _ as e -> e
+       | Ok xs -> check_unique ~kind:(field ^ " entry") string_of_int xs)
+  | _ -> Error [ field ^ " must be an array of positive integers" ]
+
 let run dec j = dec j
 
 let run_string dec raw =

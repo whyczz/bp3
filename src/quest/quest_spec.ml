@@ -167,6 +167,7 @@ type t = {
   lifecycle : Backpack.lifecycle option;
   blast_radius : blast_radius option;
   depends_on : string list;
+  closes_tickets : int list;
   chapters : chapters;
 }
 
@@ -683,10 +684,12 @@ let decode_spec : t Json_decode.t =
        and+ lifecycle = decode_optional_lifecycle
        and+ blast_radius = decode_optional_blast_radius
        and+ depends_on = decode_quest_deps
+       and+ closes_tickets =
+         opt_field_default "closes_tickets" [] (pos_unique_ints ~field:"closes_tickets")
        and+ () = check_no_top_nodes
        and+ chapters = decode_chapters in
        { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
-         lifecycle; blast_radius; depends_on; chapters }) root
+         lifecycle; blast_radius; depends_on; closes_tickets; chapters }) root
   | _ -> Error [ "quest.json root must be a JSON object" ]
 
 let nodes spec = spec.chapters.ch_nodes
@@ -910,6 +913,7 @@ let json_diff_violations ~quest ~self_node ~node_state_of ~before_json ~after_js
                && b.goal_type = a.goal_type && b.bump = a.bump
                && b.home_repo = a.home_repo && b.lifecycle = a.lifecycle
                && b.blast_radius = a.blast_radius && b.depends_on = a.depends_on
+               && b.closes_tickets = a.closes_tickets
                && chapters_without_nodes b.chapters = chapters_without_nodes a.chapters in
              if not header_same then Error [ qpath ]
              else

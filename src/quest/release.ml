@@ -57,6 +57,7 @@ type quest_meta = {
   lifecycle : string option;
   title : string;
   tldr : string;
+  closes_tickets : (int list, string list) result;
 }
 
 type clamp_warning = {
@@ -80,26 +81,32 @@ let empty_quest_meta = {
   lifecycle = None;
   title = "";
   tldr = "";
+  closes_tickets = Ok [];
 }
 
 (* Leniently extract release metadata from quest.json even if optional or
-   CLI-overridable fields like bump are absent. *)
+   CLI-overridable fields like bump are absent. closes_tickets keeps its
+   validation Result so bp3 release fails E_INVALID_SPEC pre-CAS on typos. *)
 let parse_quest_json raw =
   try
     match Yojson.Safe.from_string raw with
-    | `Assoc fs ->
+    | `Assoc fs as j ->
         let str_opt k =
           match List.assoc_opt k fs with
           | Some (`String s) ->
               let t = String.trim s in
               if t = "" then None else Some t
           | _ -> None in
+        let closes_tickets =
+          Json_decode.opt_field_default "closes_tickets" []
+            (Json_decode.pos_unique_ints ~field:"closes_tickets") j in
         {
           status = str_opt "status";
           bump = str_opt "bump";
           lifecycle = str_opt "lifecycle";
           title = Option.value (str_opt "title") ~default:"";
           tldr = Option.value (str_opt "tldr") ~default:"";
+          closes_tickets;
         }
     | _ -> empty_quest_meta
   with Yojson.Json_error _ -> empty_quest_meta
