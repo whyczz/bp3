@@ -1933,7 +1933,20 @@ let run argv =
       let (source, fmt) = parse_config_flags rest in
       print_verdict ~fmt (Config.view ~source); 0
   | "warden" :: rest -> Gitx.resolve_git_root (); do_warden rest
-  | "release" :: rest -> Gitx.resolve_git_root (); Release_io.run ~on_map:Map_release_io.run rest id
+  | "release" :: rest ->
+      Gitx.resolve_git_root ();
+      let on_release_deploy ~install_root ~tag ~commit ~decider =
+        let open Syntax.Result_syntax in
+        let+ s = Registry_io.run_on_release ~install_root ~tag ~commit ~decider () in
+        {
+          Release_io.pd_status = s.rds_status;
+          pd_deployments = s.rds_deployments;
+          pd_retry_commands = s.rds_retry_commands;
+          pd_detail = s.rds_detail;
+        } in
+      Release_io.run
+        ~on_map:(Map_release_io.run ~on_release_deploy)
+        ~on_release_deploy rest id
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
   | "worktree" :: rest ->
       Gitx.resolve_git_root ();

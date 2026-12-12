@@ -38,7 +38,7 @@ let map_desk_dirs ~slug map_ref =
     default_desk :: wts
   else wts
 
-let run (opts : Release_io.opts) id : (int, cli_err) result =
+let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
   let* slug = match opts.map with Some s -> Ok s | None -> cli_usage "--map needs a map slug" in
   let* () = check_slug_r slug in
   let* () =
@@ -256,6 +256,8 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
         ("repo", Release_io.opt_json gh_repo);
         ("release_url", `Null);
         ("installed_prefix", `Null);
+        ("deploy_status", json_str "skipped");
+        ("deployments", `List []);
         ("dry_run", `Bool true);
         ("notes", json_str notes.Release.body);
       ] @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
@@ -340,42 +342,49 @@ let run (opts : Release_io.opts) id : (int, cli_err) result =
                 Release_io.push_and_create_gh_release ~remote:opts.remote ~target ~tag:t ~repo:r
                   ~title:notes.Release.title ~body:notes.Release.body ~commit:new_tip
             | _ -> Ok None in
-          let* installed_prefix =
-            let env_skip = Sys.getenv_opt "BP3_RELEASE_NO_INSTALL" = Some "1" in
-            let install_root = match target_wts with wt :: _ -> wt | [] -> current_root () in
-            match repo_mode (), tag_opt, next_ver with
-            | "self", Some t, Some nv when not opts.no_install && not env_skip ->
-                !Release_io.self_install_hook ~install_root ~tag:t ~version:nv ~commit:new_tip
-            | _ -> Ok None in
           let (released_desks, kept_desks, branch_deleted, warnings) =
             Worktree.cleanup_map ~slug ~target ~source_tip:new_tip ~dry_run:false in
-          let v = `Assoc ([
-            ("ok", `Bool true);
-            ("mode", json_str "map");
-            ("map", json_str slug);
-            ("map_status", json_str map_status_after);
-            ("promoted_quests", `List (List.map json_str promoted));
-            ("unfinished_quests", `List (List.map json_str unfinished));
-          ] @ lc_fields @ [
-            ("target", json_str target);
-            ("strategy", json_str strategy);
-            ("drift_kind", json_str (Release.drift_kind_to_string drift));
-            ("verified_merged", json_str verified_merged);
-            ("attempts", `Int attempt);
-            ("previous_tag", Release_io.opt_json prev_tag);
-            ("version", Release_io.opt_json next_ver);
-            ("tag", Release_io.opt_json tag_opt);
-            ("declared_bump", json_str (Release.bump_to_string declared_bump));
-            ("bump", json_str (Release.bump_to_string bump));
-            ("commit", json_str new_tip);
-            ("release_kind", json_str release_kind);
-            ("repo", Release_io.opt_json gh_repo);
-            ("release_url", Release_io.opt_json release_url);
-            ("installed_prefix", Release_io.opt_json installed_prefix);
-            ("dry_run", `Bool false);
-            ("notes", json_str notes.Release.body);
-          ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
-          Release_io.emit_verdict ~fmt:opts.fmt v;
-          Ok 0
+          let decider = Store.decider_to_string id.decider in
+          let* (installed_prefix, pd) =
+            Release_io.run_post_tag_deploy ?on_release_deploy ~opts ~target_wts ~tag_opt
+              ~next_ver ~new_tip ~decider () in
+          if pd.pd_status = "failed" then begin
+            let v =
+              Release_io.deploy_failure_verdict ~tag_opt ~commit:new_tip
+                ~released_desks ~kept_desks ~branch_deleted ~pd in
+            Release_io.emit_verdict ~fmt:opts.fmt v;
+            Ok 1
+          end else begin
+            let v = `Assoc ([
+              ("ok", `Bool true);
+              ("mode", json_str "map");
+              ("map", json_str slug);
+              ("map_status", json_str map_status_after);
+              ("promoted_quests", `List (List.map json_str promoted));
+              ("unfinished_quests", `List (List.map json_str unfinished));
+            ] @ lc_fields @ [
+              ("target", json_str target);
+              ("strategy", json_str strategy);
+              ("drift_kind", json_str (Release.drift_kind_to_string drift));
+              ("verified_merged", json_str verified_merged);
+              ("attempts", `Int attempt);
+              ("previous_tag", Release_io.opt_json prev_tag);
+              ("version", Release_io.opt_json next_ver);
+              ("tag", Release_io.opt_json tag_opt);
+              ("declared_bump", json_str (Release.bump_to_string declared_bump));
+              ("bump", json_str (Release.bump_to_string bump));
+              ("commit", json_str new_tip);
+              ("release_kind", json_str release_kind);
+              ("repo", Release_io.opt_json gh_repo);
+              ("release_url", Release_io.opt_json release_url);
+              ("installed_prefix", Release_io.opt_json installed_prefix);
+              ("deploy_status", json_str pd.pd_status);
+              ("deployments", `List pd.pd_deployments);
+              ("dry_run", `Bool false);
+              ("notes", json_str notes.Release.body);
+            ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
+            Release_io.emit_verdict ~fmt:opts.fmt v;
+            Ok 0
+          end
     end in
   try_release 1

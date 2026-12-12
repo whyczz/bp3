@@ -339,4 +339,135 @@ hist_tbl=$(bp3 registry history predictor --last 5 --format table)
 assert grep -q '^ID' <<< "$hist_tbl"
 assert grep -q 'predictor' <<< "$hist_tbl"
 
+# ---------- 7. Unified bp3 release --no-deploy post-tag rollout (commit + map + failure retry) ----------
+# Combining --no-deploy and --no-install -> E_USAGE (exit 2)
+run_rc 2 env BP3_DECIDER=human BP3_ROOT="$pred_dir" "$repo/bin/bp3" release --commit HEAD --bump patch --no-gh --no-deploy --no-install
+assert jq -e '.ok == false and .error.code == "E_USAGE"' "$work/out" >/dev/null
+
+# --dry-run skips deploy and creates no tag/row
+before_cnt=$(bp3 registry history predictor --last 50 | jq '.deployments | length')
+rel_dry=$(cd "$pred_dir" && BP3_ROOT="$pred_dir" bp3 release --commit HEAD --bump patch --no-gh --dry-run)
+assert jq -e '.ok == true and .dry_run == true and .deploy_status == "skipped" and .deployments == []' <<< "$rel_dry" >/dev/null
+after_dry=$(bp3 registry history predictor --last 50 | jq '.deployments | length')
+assert test "$before_cnt" -eq "$after_dry"
+
+# --no-deploy cuts tag without deploying
+rel_skip=$(cd "$pred_dir" && BP3_DECIDER=human BP3_ROOT="$pred_dir" bp3 release --commit HEAD --bump patch --no-gh --no-deploy)
+assert jq -e '.ok == true and .tag == "v0.1.1" and .deploy_status == "skipped" and .deployments == []' <<< "$rel_skip" >/dev/null
+after_skip=$(bp3 registry history predictor --last 50 | jq '.deployments | length')
+assert test "$before_cnt" -eq "$after_skip"
+
+# Normal service release auto-runs ONLY on_release targets (demo, not manual prod) and logs deployment
+rel_svc=$(cd "$pred_dir" && BP3_DECIDER=human BP3_ROOT="$pred_dir" bp3 release --commit HEAD --bump patch --no-gh)
+assert jq -e '.ok == true and .tag == "v0.1.2" and .deploy_status == "ok" and (.deployments | length == 1) and .deployments[0].target == "demo" and .deployments[0].status == "ok"' <<< "$rel_svc" >/dev/null
+hist_rel=$(bp3 registry history predictor --last 1)
+assert jq -e '.deployments[0].triggered_by == "bp3_release" and .deployments[0].ref_tag == "v0.1.2" and .deployments[0].target == "demo"' <<< "$hist_rel" >/dev/null
+
+# Tool repo release auto-runs local_tool refresh
+rel_tool=$(cd "$be_dir" && BP3_DECIDER=human BP3_ROOT="$be_dir" bp3 release --commit HEAD --bump patch --no-gh)
+assert jq -e '.ok == true and .tag == "v0.0.1" and .deploy_status == "ok" and (.deployments | length == 1) and .deployments[0].target == "local_tool" and .deployments[0].status == "ok"' <<< "$rel_tool" >/dev/null
+
+# Failed post-tag deploy preserves git tag, exits 1 with E_DEPLOY_FAILED + local_tagged:true + retry_commands[]
+cat > "$pred_dir/deploy.sh" <<'EOF'
+#!/bin/sh
+echo "simulated deploy failure"
+exit 42
+EOF
+chmod +x "$pred_dir/deploy.sh"
+git -C "$pred_dir" add deploy.sh
+git -C "$pred_dir" commit -qm "break deploy"
+run_rc 1 env BP3_DECIDER=human BP3_ROOT="$pred_dir" "$repo/bin/bp3" release --commit HEAD --bump patch --no-gh
+assert jq -e '.ok == false and .error.code == "E_DEPLOY_FAILED" and .local_tagged == true and .tag == "v0.1.3" and .deploy_status == "failed" and (.retry_commands | index("bp3 registry up predictor --target demo --ref v0.1.3") != null)' "$work/out" >/dev/null
+assert test "$(git -C "$pred_dir" tag -l v0.1.3)" = "v0.1.3"
+
+# Map release cleans up map desk BEFORE post-tag deploy and runs on_release target
+map_repo="$work/repos/map-svc"
+mkdir -p "$map_repo/plans" "$map_repo/docs/maps/demo-map" "$map_repo/docs/quests/2026-12-12-mq1"
+cp "$repo"/plans/*.yaml "$map_repo/plans/"
+cat > "$map_repo/deploy.sh" <<'EOF'
+#!/bin/sh
+echo "map deploy ok"
+exit 0
+EOF
+chmod +x "$map_repo/deploy.sh"
+cat > "$map_repo/backpack.json" <<'JSON'
+{
+  "version": 1,
+  "repo": "map-svc",
+  "lifecycle": "alpha",
+  "deployment": {
+    "targets": [
+      {
+        "name": "demo",
+        "kind": "local_service",
+        "trigger": "on_release",
+        "deploy_cmd": ["./deploy.sh"],
+        "requires_human_in_beta_prod": false
+      }
+    ]
+  }
+}
+JSON
+cat > "$map_repo/docs/quests/2026-12-12-mq1/quest.json" <<'JSON'
+{
+  "version": 1,
+  "quest": "2026-12-12-mq1",
+  "status": "proposed",
+  "date": "2026-12-12",
+  "title": "Map quest 1",
+  "tldr": "Direct node",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "chapters": {
+    "nodes": [
+      {
+        "id": "node-1",
+        "title": "direct-work",
+        "tldr": "Direct change",
+        "kind": "direct",
+        "intent": "Add work.txt",
+        "output": "work.txt",
+        "depends_on": [],
+        "acceptance": {
+          "objective": "Add work.txt",
+          "prove_by": ["test -f work.txt"],
+          "done_when": "work.txt exists",
+          "trace": ["work.txt"]
+        }
+      }
+    ]
+  }
+}
+JSON
+cat > "$map_repo/docs/maps/demo-map/map.json" <<'JSON'
+{
+  "version": 1,
+  "id": "demo-map",
+  "title": "Demo Map",
+  "tldr": "Map release deploy test",
+  "context": "ctx",
+  "status": "proposed",
+  "lifecycle": "alpha",
+  "tracks": [{ "id": "core", "title": "Core" }],
+  "quests": [{ "slug": "2026-12-12-mq1", "track": "core", "summary": "q1" }]
+}
+JSON
+init_git "$map_repo"
+bp3 repo add "$map_repo" --name map-svc >/dev/null
+map_desk=$(cd "$map_repo" && BP3_ROOT="$map_repo" bp3 harness desk prepare --map demo-map | jq -r .path)
+q_desk=$(cd "$map_repo" && BP3_ROOT="$map_repo" bp3 q c 2026-12-12-mq1 --file docs/quests/2026-12-12-mq1/quest.json --prepare-desk --base map/demo-map | jq -r .desk)
+echo hello > "$q_desk/work.txt"
+git -C "$q_desk" add work.txt
+git -C "$q_desk" commit -qm "direct work"
+q_sha=$(git -C "$q_desk" rev-parse HEAD)
+(cd "$q_desk" && BP3_ROOT="$q_desk" bp3 q 2026-12-12-mq1 n node-1 e handoff --commit "$q_sha" --reason "done") >/dev/null
+git -C "$map_desk" merge --no-ff -m "merge q1" quest/2026-12-12-mq1 >/dev/null
+m_sha=$(git -C "$map_desk" rev-parse HEAD)
+(cd "$map_repo" && BP3_ROOT="$map_repo" bp3 map merged demo-map --quest 2026-12-12-mq1 --commit "$m_sha" --reason "merged") >/dev/null
+(cd "$map_repo" && BP3_ROOT="$map_repo" bp3 map wave-pass demo-map --wave 1 --commit "$m_sha" --reason "wave ok") >/dev/null
+(cd "$map_repo" && BP3_ROOT="$map_repo" bp3 harness desk release --quest 2026-12-12-mq1) >/dev/null
+rel_map=$(cd "$map_repo" && BP3_DECIDER=human BP3_ROOT="$map_repo" bp3 release --map demo-map --no-gh)
+assert jq -e '.ok == true and .mode == "map" and .tag == "v0.0.1" and .deploy_status == "ok" and (.deployments | length == 1) and .deployments[0].target == "demo" and (.released_desks | length >= 1)' <<< "$rel_map" >/dev/null
+assert test ! -d "$map_desk"
+
 printf 'registry tests: ok (%s assertions)\n' "$checks"

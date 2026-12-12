@@ -931,7 +931,44 @@ let up_one_tool ?db_path ?bin_dir:bdir_opt ?pi_ext_dir:pdir_opt ?global_home
             ur_dry_run_plan = None;
           }
 
-let up_one_service ?db_path ~(opts : up_opts) (e : Registry.registry_entry)
+let run_cmd_with_verify ~label ~cwd ~overrides ~unset_keys ~cmd ~verify_cmd =
+  match run_argv_timeout ~overrides ~unset_keys ~cwd ~argv:cmd () with
+  | Error msg -> (false, 1, Names.e_deploy_failed ^ ": " ^ msg)
+  | Ok (0, cmd_out) ->
+      (match verify_cmd with
+       | None ->
+           (true, 0, if cmd_out = "" then label ^ " exited 0" else cmd_out)
+       | Some vcmd ->
+           (match run_argv_timeout ~overrides ~unset_keys ~cwd ~argv:vcmd () with
+            | Ok (0, vout) ->
+                (true, 0, if vout = "" then label ^ " + verify_cmd exited 0" else vout)
+            | Ok (vrc, vout) ->
+                let d = if vout = "" then Printf.sprintf "verify_cmd exited %d" vrc else "verify failed: " ^ vout in
+                (false, vrc, Names.e_deploy_failed ^ ": " ^ d)
+            | Error msg -> (false, 1, Names.e_deploy_failed ^ ": verify failed: " ^ msg)))
+  | Ok (rc, out) ->
+      let d = if out = "" then Printf.sprintf "%s exited %d" label rc else out in
+      (false, rc, Names.e_deploy_failed ^ ": " ^ d)
+
+let failed_up_result_of_err ~name ~target ~kind (err : cli_err) : Registry.up_result =
+  {
+    Registry.ur_name = name;
+    ur_target = target;
+    ur_kind = kind;
+    ur_ok = false;
+    ur_built = None;
+    ur_links = None;
+    ur_skills_installed = None;
+    ur_skills_skipped = None;
+    ur_check = None;
+    ur_exit_code = Some err.ce_exit;
+    ur_deployment_id = None;
+    ur_status = "failed";
+    ur_detail = Some (err.ce_code ^ ": " ^ err.ce_guidance);
+    ur_dry_run_plan = None;
+  }
+
+let up_one_service ?db_path ?override_commit ~(opts : up_opts) (e : Registry.registry_entry)
     (dt : Backpack.deploy_target) : (Registry.up_result, cli_err) result =
   let kind_str = Backpack.target_kind_to_string dt.dt_kind in
   (* 1. Lifecycle gate *)
@@ -947,11 +984,12 @@ let up_one_service ?db_path ~(opts : up_opts) (e : Registry.registry_entry)
   let* (ref_tag, commit_sha) =
     if opts.uo_dry_run then Ok (opts.uo_ref, None)
     else
-      match opts.uo_ref with
-      | Some r ->
+      match override_commit, opts.uo_ref with
+      | Some sha, r_opt -> Ok (r_opt, Some sha)
+      | None, Some r ->
           let+ sha = git_resolve_ref ~root:e.re_root ~ref_str:r in
           (Some r, Some sha)
-      | None ->
+      | None, None ->
           let sha_opt = git_head_sha ~root:e.re_root in
           let tag_opt = Option.bind sha_opt (fun c -> git_exact_tag_at ~root:e.re_root ~commit:c) in
           Ok (tag_opt, sha_opt) in
@@ -1002,23 +1040,8 @@ let up_one_service ?db_path ~(opts : up_opts) (e : Registry.registry_entry)
   else
     (* 5. Execute deploy_cmd + optional verify_cmd *)
     let (ok, rc, detail) =
-      match run_argv_timeout ~overrides ~unset_keys ~cwd:e.re_root ~argv:dt.dt_deploy_cmd () with
-      | Error msg -> (false, 1, Names.e_deploy_failed ^ ": " ^ msg)
-      | Ok (0, deploy_out) ->
-          (match dt.dt_verify_cmd with
-           | None ->
-               (true, 0, if deploy_out = "" then "deploy_cmd exited 0" else deploy_out)
-           | Some vcmd ->
-               (match run_argv_timeout ~overrides ~unset_keys ~cwd:e.re_root ~argv:vcmd () with
-                | Ok (0, vout) ->
-                    (true, 0, if vout = "" then "deploy_cmd + verify_cmd exited 0" else vout)
-                | Ok (vrc, vout) ->
-                    let d = if vout = "" then Printf.sprintf "verify_cmd exited %d" vrc else "verify failed: " ^ vout in
-                    (false, vrc, Names.e_deploy_failed ^ ": " ^ d)
-                | Error msg -> (false, 1, Names.e_deploy_failed ^ ": verify failed: " ^ msg)))
-      | Ok (drc, dout) ->
-          let d = if dout = "" then Printf.sprintf "deploy_cmd exited %d" drc else dout in
-          (false, drc, Names.e_deploy_failed ^ ": " ^ d) in
+      run_cmd_with_verify ~label:"deploy_cmd" ~cwd:e.re_root ~overrides ~unset_keys
+        ~cmd:dt.dt_deploy_cmd ~verify_cmd:dt.dt_verify_cmd in
     let status = if ok then "ok" else "failed" in
     let* dep_id =
       record_deployment_safe ?db_path ~repo_id:e.re_repo_id ~target:dt.dt_name
@@ -1091,23 +1114,7 @@ let run_up ?db_path ?bin_dir:bdir_opt ?pi_ext_dir:pdir_opt ?global_home ~(opts :
            | Ok res -> run_all (res :: acc) rest
            | Error err when multi ->
                let (name, target, kind) = target_meta ch in
-               let failed_res = {
-                 Registry.ur_name = name;
-                 ur_target = target;
-                 ur_kind = kind;
-                 ur_ok = false;
-                 ur_built = None;
-                 ur_links = None;
-                 ur_skills_installed = None;
-                 ur_skills_skipped = None;
-                 ur_check = None;
-                 ur_exit_code = Some err.ce_exit;
-                 ur_deployment_id = None;
-                 ur_status = "failed";
-                 ur_detail = Some (err.ce_code ^ ": " ^ err.ce_guidance);
-                 ur_dry_run_plan = None;
-               } in
-               run_all (failed_res :: acc) rest
+               run_all (failed_up_result_of_err ~name ~target ~kind err :: acc) rest
            | Error _ as err -> err) in
     run_all [] choices
 
@@ -1180,23 +1187,8 @@ let run_rollback ?db_path ~name ~target ~to_ref ~dry_run ~decider ()
     }
   else
     let (ok, rc, detail) =
-      match run_argv_timeout ~overrides ~unset_keys ~cwd:e.re_root ~argv:rb_cmd () with
-      | Error msg -> (false, 1, Names.e_deploy_failed ^ ": " ^ msg)
-      | Ok (0, rb_out) ->
-          (match dt.dt_verify_cmd with
-           | None ->
-               (true, 0, if rb_out = "" then "rollback_cmd exited 0" else rb_out)
-           | Some vcmd ->
-               (match run_argv_timeout ~overrides ~unset_keys ~cwd:e.re_root ~argv:vcmd () with
-                | Ok (0, vout) ->
-                    (true, 0, if vout = "" then "rollback_cmd + verify_cmd exited 0" else vout)
-                | Ok (vrc, vout) ->
-                    let d = if vout = "" then Printf.sprintf "verify_cmd exited %d" vrc else "verify failed: " ^ vout in
-                    (false, vrc, Names.e_deploy_failed ^ ": " ^ d)
-                | Error msg -> (false, 1, Names.e_deploy_failed ^ ": verify failed: " ^ msg)))
-      | Ok (rrc, rout) ->
-          let d = if rout = "" then Printf.sprintf "rollback_cmd exited %d" rrc else rout in
-          (false, rrc, Names.e_deploy_failed ^ ": " ^ d) in
+      run_cmd_with_verify ~label:"rollback_cmd" ~cwd:e.re_root ~overrides ~unset_keys
+        ~cmd:rb_cmd ~verify_cmd:dt.dt_verify_cmd in
     let status = if ok then "rolled_back" else "failed" in
     let* dep_id =
       record_deployment_safe ?db_path ~repo_id:e.re_repo_id ~target
@@ -1282,63 +1274,31 @@ let run_on_release ?db_path ~install_root ~tag ~commit ~decider ()
               uo_triggered_by = "bp3_release";
               uo_decider = decider;
             } in
-            let _ = commit in
             let run_step (deps_acc, retries_acc, fail_details) = function
               | Choice_tool ent ->
+                  let retry = Printf.sprintf "bp3 registry up %s --target local_tool" repo_name in
                   (match up_one_tool ?db_path ~opts:base_opts ent with
                    | Ok ur ->
                        let j = Registry.up_result_to_json ur in
                        if ur.ur_ok then (j :: deps_acc, retries_acc, fail_details)
                        else
-                         let retry = Printf.sprintf "bp3 registry up %s --target local_tool" repo_name in
                          let d = Option.value ~default:"tool rollout failed" ur.ur_detail in
                          (j :: deps_acc, retry :: retries_acc, d :: fail_details)
                    | Error err ->
-                       let ur = {
-                         Registry.ur_name = repo_name;
-                         ur_target = "local_tool";
-                         ur_kind = "local_tool";
-                         ur_ok = false;
-                         ur_built = None;
-                         ur_links = None;
-                         ur_skills_installed = None;
-                         ur_skills_skipped = None;
-                         ur_check = None;
-                         ur_exit_code = Some err.ce_exit;
-                         ur_deployment_id = None;
-                         ur_status = "failed";
-                         ur_detail = Some (err.ce_code ^ ": " ^ err.ce_guidance);
-                         ur_dry_run_plan = None;
-                       } in
-                       let retry = Printf.sprintf "bp3 registry up %s --target local_tool" repo_name in
+                       let ur = failed_up_result_of_err ~name:repo_name ~target:"local_tool" ~kind:"local_tool" err in
                        (Registry.up_result_to_json ur :: deps_acc, retry :: retries_acc, err.ce_guidance :: fail_details))
               | Choice_service (ent, dt) ->
-                  (match up_one_service ?db_path ~opts:base_opts ent dt with
+                  let retry = Printf.sprintf "bp3 registry up %s --target %s --ref %s" repo_name dt.dt_name tag in
+                  let kind = Backpack.target_kind_to_string dt.dt_kind in
+                  (match up_one_service ?db_path ~override_commit:commit ~opts:base_opts ent dt with
                    | Ok ur ->
                        let j = Registry.up_result_to_json ur in
                        if ur.ur_ok then (j :: deps_acc, retries_acc, fail_details)
                        else
-                         let retry = Printf.sprintf "bp3 registry up %s --target %s --ref %s" repo_name dt.dt_name tag in
                          let d = Option.value ~default:"service rollout failed" ur.ur_detail in
                          (j :: deps_acc, retry :: retries_acc, d :: fail_details)
                    | Error err ->
-                       let ur = {
-                         Registry.ur_name = repo_name;
-                         ur_target = dt.dt_name;
-                         ur_kind = Backpack.target_kind_to_string dt.dt_kind;
-                         ur_ok = false;
-                         ur_built = None;
-                         ur_links = None;
-                         ur_skills_installed = None;
-                         ur_skills_skipped = None;
-                         ur_check = None;
-                         ur_exit_code = Some err.ce_exit;
-                         ur_deployment_id = None;
-                         ur_status = "failed";
-                         ur_detail = Some (err.ce_code ^ ": " ^ err.ce_guidance);
-                         ur_dry_run_plan = None;
-                       } in
-                       let retry = Printf.sprintf "bp3 registry up %s --target %s --ref %s" repo_name dt.dt_name tag in
+                       let ur = failed_up_result_of_err ~name:repo_name ~target:dt.dt_name ~kind err in
                        (Registry.up_result_to_json ur :: deps_acc, retry :: retries_acc, err.ce_guidance :: fail_details)) in
             let steps =
               (if has_tool then [ Choice_tool e ] else [])
