@@ -264,7 +264,304 @@ let case_store_crud_and_absent_db_readonly _ =
       let hj = Registry.history_to_json pred_only in
       assert_equal (`Bool true) (Yojson.Safe.Util.member "ok" hj);
       assert_bool "history table renders header"
-        (String.starts_with ~prefix:"ID" (Registry.format_history_table pred_only)))
+        (String.starts_with ~prefix:"ID" (Registry.format_history_table pred_only));
+      (* Also verify :memory: DB with record_in / latest_by_target_in / list_history_in *)
+      Db.with_db ~path:":memory:" (fun db ->
+          let mr =
+            Db.with_tx_immediate db (fun db ->
+                Repo_store.upsert_in db ~root_path:"/r/mem" ~mode:"host"
+                  ~name:"mem-repo" ~ts:"2026-12-12T00:00:00Z" ()) in
+          let mid =
+            Registry_store.record_in db ~repo_id:mr.repo_id ~target:"demo"
+              ~kind:"local_service" ~ref_tag:(Some "v1.0.0") ~commit_sha:(Some "msha")
+              ~status:"ok" ~exit_code:0 ~triggered_by:"test" ~detail:"mem"
+              ~created_at:"2026-12-12T00:00:00Z" in
+          let latest = Registry_store.latest_by_target_in db ~repo_id:mr.repo_id ~target:"demo" in
+          assert_equal (Some mid) (Option.map (fun (r : Registry.deployment_row) -> r.dr_id) latest);
+          let hist = Registry_store.list_history_in db ~repo_name:"mem-repo" () in
+          assert_equal 1 (List.length hist)))
+
+let write_file_perm path perm content =
+  Util.mkdir_p (Filename.dirname path);
+  let oc = open_out_bin path in
+  Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc content);
+  Unix.chmod path perm
+
+let stub_llm_tool_script ~name =
+  Printf.sprintf {|#!/bin/sh
+case "$1" in
+  health)
+    printf '{"ok":true,"status":200,"data":{"status":"ok","version":"0.1.0","binary":"%s"}}\n'
+    exit 0
+    ;;
+  schema)
+    printf '{"ok":true,"status":200,"data":{"version":"1","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0,"caller":2}}}\n'
+    exit 0
+    ;;
+  *)
+    printf '{"ok":false,"status":400,"error":{"code":"E_USAGE","facts":{},"guidance":"bad"}}\n'
+    exit 2
+    ;;
+esac
+|} name
+
+let valid_context_json ~repo ~summary =
+  Printf.sprintf {|{
+  "version": 1,
+  "repo": %S,
+  "summary": %S,
+  "chapters": {
+    "terms": { "terms": [{ "name": "item", "definition": "An item" }] },
+    "rules": {
+      "languages": [{ "name": "bash", "ext": [".sh"], "files": [], "shebang": ["sh"], "runs_in": [], "libs": [] }],
+      "data": { "ext": [".json"], "files": [] },
+      "surfaces": { "bp3_cli": [], "skills": "md", "driven_harnesses": [], "forbidden_without_signoff": [] },
+      "rules": [{ "id": "r1", "severity": "major", "scope": "stack", "enforcement": "owner_signoff", "text": "ok" }],
+      "signoffs": [{ "date": "2026-12-12", "who": "owner", "owner_words": "ok", "signed": "ok" }]
+    }
+  }
+}|} repo summary
+
+let default_up_opts names =
+  {
+    Registry_io.uo_names = names;
+    uo_all = false;
+    uo_entry_type = None;
+    uo_target = None;
+    uo_ref = None;
+    uo_build = false;
+    uo_force = false;
+    uo_harnesses = [ "pi" ];
+    uo_no_check = false;
+    uo_dry_run = false;
+    uo_triggered_by = "registry_up";
+    uo_decider = "agent";
+  }
+
+let case_io_2a_tool_up_conflict_force_dir_refusal_and_skills_dir _ =
+  with_temp_dir (fun d ->
+      let db_path = Filename.concat d "reg.sqlite" in
+      let bdir = Filename.concat d "bin" in
+      let pdir = Filename.concat d "pi-ext" in
+      let ghome = Filename.concat d "home" in
+      let repo_root = Filename.concat d "margin" in
+      let consumer_root = Filename.concat d "book-eater" in
+      let collider_root = Filename.concat d "collider" in
+      Util.mkdir_p bdir;
+      Util.mkdir_p pdir;
+      Util.mkdir_p ghome;
+      (* Fixture 2A llm-tool repo with aliases, skills_dir, pi_extension, provides *)
+      write_file_perm (Filename.concat repo_root "bin/margin") 0o755 (stub_llm_tool_script ~name:"margin");
+      write_file_perm (Filename.concat repo_root "skills/canvas/SKILL.md") 0o644 "---\nname: canvas\ndescription: \"canvas\"\n---\n# Canvas\n";
+      write_file_perm (Filename.concat repo_root "skills/doc/SKILL.md") 0o644 "# Doc body\n";
+      write_file_perm (Filename.concat repo_root "ext/index.ts") 0o644 "export default {};\n";
+      write_file_perm (Filename.concat repo_root "context.json") 0o644 (valid_context_json ~repo:"margin" ~summary:"HCI canvas tool");
+      write_file_perm (Filename.concat repo_root "backpack.json") 0o644
+        {|{"version":1,"repo":"margin","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"margin","aliases":["mg"],"skills_dir":"skills","pi_extension":"ext"},"provides":["hci:canvas:excalidraw"]}|};
+      (* Consumer repo declaring requires *)
+      write_file_perm (Filename.concat consumer_root "backpack.json") 0o644
+        {|{"version":1,"repo":"book-eater","lifecycle":"alpha","requires":["hci:canvas:excalidraw"]}|};
+      (* Colliding repo with overlapping skill name 'canvas' *)
+      write_file_perm (Filename.concat collider_root "bin/collider") 0o755 (stub_llm_tool_script ~name:"collider");
+      write_file_perm (Filename.concat collider_root "skills/canvas/SKILL.md") 0o644 "# Other canvas\n";
+      write_file_perm (Filename.concat collider_root "context.json") 0o644 (valid_context_json ~repo:"collider" ~summary:"Collider");
+      write_file_perm (Filename.concat collider_root "backpack.json") 0o644
+        {|{"version":1,"repo":"collider","lifecycle":"alpha","domain":"llm-tool","tool":{"bin":"collider","skills_dir":"skills"}}|};
+      (* Register repos directly in scratch SQLite DB *)
+      Db.with_db ~path:db_path (fun db ->
+          Db.with_tx_immediate db (fun db ->
+              ignore (Repo_store.upsert_in db ~root_path:repo_root ~mode:"host" ~name:"margin" ~ts:"2026-12-12T00:00:00Z" ());
+              ignore (Repo_store.upsert_in db ~root_path:consumer_root ~mode:"host" ~name:"book-eater" ~ts:"2026-12-12T00:00:00Z" ());
+              ignore (Repo_store.upsert_in db ~root_path:collider_root ~mode:"host" ~name:"collider" ~ts:"2026-12-12T00:00:00Z" ())));
+      (* 1. Foreign regular file at alias -> E_PROTECTED_FILE with zero mutations *)
+      write_file_perm (Filename.concat bdir "mg") 0o755 "#!/bin/sh\necho old\n";
+      (match Registry_io.run_up ~db_path ~bin_dir:bdir ~pi_ext_dir:pdir ~global_home:ghome
+               ~opts:(default_up_opts [ "margin" ]) () with
+       | Error e ->
+           assert_equal Names.e_protected_file e.ce_code;
+           assert_bool "primary link untouched on fail-fast" (not (Sys.file_exists (Filename.concat bdir "margin")))
+       | Ok _ -> assert_failure "expected E_PROTECTED_FILE on foreign file without --force");
+      (* 2. Real directory at primary bin -> refused EVEN with --force *)
+      Util.mkdir_p (Filename.concat bdir "margin");
+      (match Registry_io.run_up ~db_path ~bin_dir:bdir ~pi_ext_dir:pdir ~global_home:ghome
+               ~opts:{ (default_up_opts [ "margin" ]) with uo_force = true } () with
+       | Error e -> assert_equal Names.e_protected_file e.ce_code
+       | Ok _ -> assert_failure "expected E_PROTECTED_FILE on real directory even with --force");
+      Unix.rmdir (Filename.concat bdir "margin");
+      (* 3. --force replaces foreign file, links primary+alias+pi_ext, installs both skills_dir skills, passes 4/4 check *)
+      (match Registry_io.run_up ~db_path ~bin_dir:bdir ~pi_ext_dir:pdir ~global_home:ghome
+               ~opts:{ (default_up_opts [ "margin" ]) with uo_force = true } () with
+       | Error e -> assert_failure ("unexpected error: " ^ e.ce_code ^ " " ^ e.ce_guidance)
+       | Ok [ ur ] ->
+           assert_bool "up ok" ur.ur_ok;
+           assert_equal "ok" ur.ur_status;
+           assert_bool "deployment id recorded" (ur.ur_deployment_id <> None);
+           assert_equal (Filename.concat repo_root "bin/margin") (Unix.readlink (Filename.concat bdir "margin"));
+           assert_equal (Filename.concat repo_root "bin/margin") (Unix.readlink (Filename.concat bdir "mg"));
+           assert_equal (Filename.concat repo_root "ext") (Unix.readlink (Filename.concat pdir "margin"));
+           assert_bool "canvas skill installed" (Sys.file_exists (Filename.concat ghome ".pi/agent/skills/canvas/SKILL.md"));
+           assert_bool "doc skill installed" (Sys.file_exists (Filename.concat ghome ".pi/agent/skills/doc/SKILL.md"))
+       | Ok _ -> assert_failure "expected 1 up_result");
+      (* 4. Cross-repo skill collision refused with E_PROTECTED_FILE *)
+      (match Registry_io.run_up ~db_path ~bin_dir:bdir ~pi_ext_dir:pdir ~global_home:ghome
+               ~opts:(default_up_opts [ "collider" ]) () with
+       | Error e -> assert_equal Names.e_protected_file e.ce_code
+       | Ok _ -> assert_failure "expected E_PROTECTED_FILE on cross-repo skill collision");
+      (* 5. Data-Plane find discovers wired margin *)
+      (match Registry_io.run_find ~db_path ~bin_dir:bdir ~pi_ext_dir:pdir ~provides:"hci:canvas:excalidraw" () with
+       | Error e -> assert_failure ("find failed: " ^ e.ce_guidance)
+       | Ok [ fm ] ->
+           assert_equal "margin" fm.fm_name;
+           assert_bool "wired" fm.fm_wired;
+           assert_equal (Some (Filename.concat bdir "margin")) fm.fm_bin_resolved;
+           assert_equal None fm.fm_remediation_cmd;
+           assert_equal (Some "bp3 tool teach margin") fm.fm_teach_cmd
+       | Ok _ -> assert_failure "expected 1 find match");
+      (* 6. Status --probe checks live HTTP health + requires[] satisfaction on book-eater *)
+      ignore (Registry_io.run_up ~db_path ~bin_dir:bdir ~pi_ext_dir:pdir ~global_home:ghome
+                ~opts:{ (default_up_opts [ "margin" ]) with uo_force = true; uo_harnesses = Skills.all_harnesses } ());
+      (match Registry_io.run_status ~db_path ~bin_dir:bdir ~pi_ext_dir:pdir ~global_home:ghome
+               ~names:[ "margin"; "book-eater" ] ~probe:true () with
+       | Error e -> assert_failure ("status failed: " ^ e.ce_guidance)
+       | Ok (_, _, [ st_m; st_b ]) ->
+           assert_bool "margin status ok" st_m.es_ok;
+           (match st_m.es_tool_health with
+            | Some h -> assert_equal "ok" h.ph_state
+            | None -> assert_failure "expected tool_health on --probe");
+           assert_bool "book-eater requires satisfied" st_b.es_ok;
+           (match st_b.es_requires with
+            | Some [ r ] ->
+                assert_equal "hci:canvas:excalidraw" r.rs_capability;
+                assert_bool "req ok" r.rs_ok;
+                assert_equal [ "margin" ] r.rs_providers
+            | _ -> assert_failure "expected 1 require status")
+       | Ok _ -> assert_failure "expected 2 status entries"))
+
+let case_io_2b_service_deploy_promote_gate_and_rollback _ =
+  with_temp_dir (fun d ->
+      let db_path = Filename.concat d "svc.sqlite" in
+      let svc_root = Filename.concat d "predictor" in
+      let env_log = Filename.concat d "env.log" in
+      Util.mkdir_p svc_root;
+      (* Initialize minimal git repo with a tag v0.1.0 so git helpers resolve cleanly *)
+      let git_ok args =
+        match Registry_io.run_argv_timeout ~timeout_s:5.0 ~cwd:svc_root ~argv:("git" :: args) () with
+        | Ok (0, _) -> ()
+        | _ -> assert_failure ("git failed: " ^ String.concat " " args) in
+      git_ok [ "init"; "-q"; "-b"; "master" ];
+      git_ok [ "config"; "user.email"; "t@t.t" ];
+      git_ok [ "config"; "user.name"; "t" ];
+      write_file_perm (Filename.concat svc_root "deploy.sh") 0o755
+        (Printf.sprintf "#!/bin/sh\nprintf 'ACT=%%s REPO=%%s TGT=%%s REF=%%s TO=%%s SHA=%%s\\n' \"$1\" \"$BP3_DEPLOY_REPO\" \"$BP3_DEPLOY_TARGET\" \"${BP3_DEPLOY_REF:-<unset>}\" \"${TO:-<unset>}\" \"${BP3_DEPLOY_COMMIT:-<unset>}\" >> %s\nexit 0\n" env_log);
+      write_file_perm (Filename.concat svc_root "verify.sh") 0o755 "#!/bin/sh\necho healthy\nexit 0\n";
+      write_file_perm (Filename.concat svc_root "backpack.json") 0o644
+        {|{
+  "version": 1,
+  "repo": "predictor",
+  "lifecycle": "beta",
+  "deployment": {
+    "targets": [
+      {
+        "name": "demo",
+        "kind": "local_service",
+        "trigger": "on_release",
+        "deploy_cmd": ["./deploy.sh", "demo"],
+        "verify_cmd": ["./verify.sh"],
+        "ref_env": "TO",
+        "requires_human_in_beta_prod": false
+      },
+      {
+        "name": "prod",
+        "kind": "remote_service",
+        "trigger": "manual",
+        "promote_from": "demo",
+        "deploy_cmd": ["./deploy.sh", "prod"],
+        "verify_cmd": ["./verify.sh"],
+        "rollback_cmd": ["./deploy.sh", "rollback"],
+        "ref_env": "TO",
+        "requires_human_in_beta_prod": true
+      }
+    ]
+  }
+}|};
+      git_ok [ "add"; "." ];
+      git_ok [ "commit"; "-qm"; "init" ];
+      git_ok [ "tag"; "v0.1.0" ];
+      Db.with_db ~path:db_path (fun db ->
+          Db.with_tx_immediate db (fun db ->
+              ignore (Repo_store.upsert_in db ~root_path:svc_root ~mode:"host" ~name:"predictor" ~ts:"2026-12-12T00:00:00Z" ())));
+      (* 1. prod without human -> E_HUMAN_REQUIRED *)
+      (match Registry_io.run_up ~db_path
+               ~opts:{ (default_up_opts [ "predictor" ]) with uo_target = Some "prod"; uo_decider = "agent" } () with
+       | Error e -> assert_equal Names.e_human_required e.ce_code
+       | Ok _ -> assert_failure "expected E_HUMAN_REQUIRED");
+      (* 2. prod with human before demo -> E_PROMOTE_UNMET *)
+      (match Registry_io.run_up ~db_path
+               ~opts:{ (default_up_opts [ "predictor" ]) with uo_target = Some "prod"; uo_decider = "human" } () with
+       | Error e -> assert_equal Names.e_promote_unmet e.ce_code
+       | Ok _ -> assert_failure "expected E_PROMOTE_UNMET");
+      (* 3. dry-run demo executes ZERO subprocesses and writes ZERO DB rows *)
+      (match Registry_io.run_up ~db_path
+               ~opts:{ (default_up_opts [ "predictor" ]) with uo_target = Some "demo"; uo_dry_run = true } () with
+       | Error e -> assert_failure ("dry-run failed: " ^ e.ce_guidance)
+       | Ok [ ur ] ->
+           assert_equal "dry_run" ur.ur_status;
+           assert_equal None ur.ur_deployment_id;
+           assert_bool "dry-run must not run deploy.sh" (not (Sys.file_exists env_log));
+           assert_equal [] (Registry_store.list_history ~db_path ())
+       | Ok _ -> assert_failure "expected 1 dry-run result");
+      (* 4. deploy demo -> ok *)
+      (match Registry_io.run_up ~db_path
+               ~opts:{ (default_up_opts [ "predictor" ]) with uo_target = Some "demo" } () with
+       | Error e -> assert_failure ("demo up failed: " ^ e.ce_guidance)
+       | Ok [ ur ] ->
+           assert_bool "demo ok" ur.ur_ok;
+           assert_equal "ok" ur.ur_status
+       | Ok _ -> assert_failure "expected 1 demo result");
+      (* 5. promote prod with human -> ok (verified against demo row) *)
+      (match Registry_io.run_up ~db_path
+               ~opts:{ (default_up_opts [ "predictor" ]) with uo_target = Some "prod"; uo_decider = "human" } () with
+       | Error e -> assert_failure ("prod promote failed: " ^ e.ce_guidance)
+       | Ok [ ur ] ->
+           assert_bool "prod ok" ur.ur_ok;
+           assert_equal "ok" ur.ur_status
+       | Ok _ -> assert_failure "expected 1 prod result");
+      (* 6. status --probe runs verify_cmd on both targets *)
+      (match Registry_io.run_status ~db_path ~names:[ "predictor" ] ~probe:true () with
+       | Error e -> assert_failure ("status failed: " ^ e.ce_guidance)
+       | Ok (_, _, [ st ]) ->
+           assert_bool "service status ok" st.es_ok;
+           (match st.es_service_targets with
+            | Some [ d_st; p_st ] ->
+                assert_equal "ok" d_st.sts_state;
+                assert_equal "ok" p_st.sts_state;
+                assert_equal (Some "ok") (Option.map (fun h -> h.Registry.ph_state) d_st.sts_health);
+                assert_equal (Some "ok") (Option.map (fun h -> h.Registry.ph_state) p_st.sts_health)
+            | _ -> assert_failure "expected 2 service target statuses")
+       | Ok _ -> assert_failure "expected 1 status entry");
+      (* 7. rollback --to v0.1.0 exports BP3_DEPLOY_REF & ref_env TO; omitted --to leaves both unset *)
+      (match Registry_io.run_rollback ~db_path ~name:"predictor" ~target:"prod"
+               ~to_ref:(Some "v0.1.0") ~dry_run:false ~decider:"human" () with
+       | Error e -> assert_failure ("rollback --to failed: " ^ e.ce_guidance)
+       | Ok rr ->
+           assert_bool "rb1 ok" rr.rr_ok;
+           assert_equal "rolled_back" rr.rr_status;
+           assert_equal (Some "v0.1.0") rr.rr_ref);
+      (match Registry_io.run_rollback ~db_path ~name:"predictor" ~target:"prod"
+               ~to_ref:None ~dry_run:false ~decider:"human" () with
+       | Error e -> assert_failure ("rollback omitted --to failed: " ^ e.ce_guidance)
+       | Ok rr ->
+           assert_bool "rb2 ok" rr.rr_ok;
+           assert_equal None rr.rr_ref);
+      let log_text = Skills_io.read_file env_log in
+      let has sub =
+        try ignore (Str.search_forward (Str.regexp_string sub) log_text 0); true
+        with Not_found -> false in
+      assert_bool "rollback --to exported REF and TO"
+        (has "ACT=rollback REPO=predictor TGT=prod REF=v0.1.0 TO=v0.1.0");
+      assert_bool "rollback omitted --to unset REF and TO"
+        (has "ACT=rollback REPO=predictor TGT=prod REF=<unset> TO=<unset>");
+      assert_equal 4 (List.length (Registry_store.list_history ~db_path ())))
 
 let case_formatters_smoke _ =
   let cfg =
@@ -301,5 +598,9 @@ let () =
        "case_classify_skill_per_repo_ownership" >:: case_classify_skill_per_repo_ownership;
        "case_service_lifecycle_gate_and_promote_verification" >:: case_service_lifecycle_gate_and_promote_verification;
        "case_store_crud_and_absent_db_readonly" >:: case_store_crud_and_absent_db_readonly;
+       "case_io_2a_tool_up_conflict_force_dir_refusal_and_skills_dir"
+       >:: case_io_2a_tool_up_conflict_force_dir_refusal_and_skills_dir;
+       "case_io_2b_service_deploy_promote_gate_and_rollback"
+       >:: case_io_2b_service_deploy_promote_gate_and_rollback;
        "case_formatters_smoke" >:: case_formatters_smoke;
      ])
