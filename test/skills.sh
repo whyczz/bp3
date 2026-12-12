@@ -1065,6 +1065,16 @@ assert grep -qF 'bp3 tool list|teach|install|check' "$repo/AGENTS.md"
 assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
 assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
 
+# web-automation-domain skills.1: composable domains + web-automation documented across skills and AGENTS.md/CLAUDE.md
+for dir in "${core_dirs[@]}"; do
+  assert grep -qF 'web-automation' "$dir/quest/SKILL.md"
+  assert grep -qF 'web-automation' "$dir/red-ink/SKILL.md"
+done
+for dir in "${dev_dirs[@]}"; do
+  assert grep -qF -- '--domain web-automation' "$dir/using-bp3/SKILL.md"
+done
+assert grep -qF -- '--domain web-automation' "$repo/AGENTS.md"
+
 # induct-yolo-default-and-statusbar (Tickets #65, #63, #60):
 # unattended-by-default /induct, induct-human-in-loop overlay, post-/red-ink /compact, eager follow-ups
 assert test -f "$repo/skills/induct-human-in-loop/SKILL.md"
