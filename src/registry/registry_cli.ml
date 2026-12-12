@@ -157,83 +157,111 @@ let parse_status_args args : (status_args, cli_err) result =
                   else go (pos :: names) ty probe fmt fmt_set rest)) in
   go [] None false "json" false args
 
+type up_acc = {
+  ua_names : string list;
+  ua_all : bool;
+  ua_type : Registry.entry_type option;
+  ua_target : string option;
+  ua_ref : string option;
+  ua_build : bool;
+  ua_force : bool;
+  ua_harness : string option;
+  ua_no_check : bool;
+  ua_dry_run : bool;
+  ua_fmt : string;
+  ua_fmt_set : bool;
+}
+
 let parse_up_args args : (Registry_io.up_opts * string, cli_err) result =
-  let rec go names all ty target ref_opt build force h_opt no_check dry_run fmt fmt_set args =
+  let init = {
+    ua_names = []; ua_all = false; ua_type = None; ua_target = None;
+    ua_ref = None; ua_build = false; ua_force = false; ua_harness = None;
+    ua_no_check = false; ua_dry_run = false; ua_fmt = "json"; ua_fmt_set = false;
+  } in
+  let opt_step acc args =
     match split_opt_value "--type" args with
-    | Some (Error m) -> cli_usage m
+    | Some (Error m) -> Some (cli_usage m)
     | Some (Ok (v, rest)) ->
-        let* t = accept_type ~seen:ty v in
-        go names all (Some t) target ref_opt build force h_opt no_check dry_run fmt fmt_set rest
+        Some (let+ t = accept_type ~seen:acc.ua_type v in ({ acc with ua_type = Some t }, rest))
     | None ->
-        (match split_opt_value "--target" args with
-         | Some (Error m) -> cli_usage m
-         | Some (Ok (v, rest)) ->
-             if target <> None then cli_usage "duplicate flag --target"
-             else if String.trim v = "" then cli_usage "--target must be non-empty"
-             else go names all ty (Some (String.trim v)) ref_opt build force h_opt no_check dry_run fmt fmt_set rest
-         | None ->
-             (match split_opt_value "--ref" args with
-              | Some (Error m) -> cli_usage m
-              | Some (Ok (v, rest)) ->
-                  if ref_opt <> None then cli_usage "duplicate flag --ref"
-                  else if String.trim v = "" then cli_usage "--ref must be non-empty"
-                  else go names all ty target (Some (String.trim v)) build force h_opt no_check dry_run fmt fmt_set rest
-              | None ->
-                  (match split_opt_value "--harness" args with
-                   | Some (Error m) -> cli_usage m
-                   | Some (Ok (v, rest)) ->
-                       if h_opt <> None then cli_usage "duplicate flag --harness"
-                       else go names all ty target ref_opt build force (Some v) no_check dry_run fmt fmt_set rest
-                   | None ->
-                       (match split_opt_value "--format" args with
-                        | Some (Error m) -> cli_usage m
-                        | Some (Ok (v, rest)) ->
-                            let* fmt' = accept_format ~seen:fmt_set v in
-                            go names all ty target ref_opt build force h_opt no_check dry_run fmt' true rest
-                        | None ->
-                            (match args with
-                             | [] ->
-                                 let* harnesses = resolve_harnesses h_opt in
-                                 let rev_names = List.rev names in
-                                 if all && rev_names <> [] then
-                                   cli_usage "cannot combine --all with explicit <name>..."
-                                 else if (not all) && rev_names = [] then
-                                   cli_usage "registry up requires <name>... or --all"
-                                 else
-                                   Ok ({
-                                     Registry_io.uo_names = rev_names;
-                                     uo_all = all;
-                                     uo_entry_type = ty;
-                                     uo_target = target;
-                                     uo_ref = ref_opt;
-                                     uo_build = build;
-                                     uo_force = force;
-                                     uo_harnesses = harnesses;
-                                     uo_no_check = no_check;
-                                     uo_dry_run = dry_run;
-                                     uo_triggered_by = "registry_up";
-                                     uo_decider = Registry_io.current_decider ();
-                                   }, fmt)
-                             | "--all" :: rest ->
-                                 if all then cli_usage "duplicate flag --all"
-                                 else go names true ty target ref_opt build force h_opt no_check dry_run fmt fmt_set rest
-                             | "--build" :: rest ->
-                                 if build then cli_usage "duplicate flag --build"
-                                 else go names all ty target ref_opt true force h_opt no_check dry_run fmt fmt_set rest
-                             | "--force" :: rest ->
-                                 if force then cli_usage "duplicate flag --force"
-                                 else go names all ty target ref_opt build true h_opt no_check dry_run fmt fmt_set rest
-                             | "--no-check" :: rest ->
-                                 if no_check then cli_usage "duplicate flag --no-check"
-                                 else go names all ty target ref_opt build force h_opt true dry_run fmt fmt_set rest
-                             | "--dry-run" :: rest ->
-                                 if dry_run then cli_usage "duplicate flag --dry-run"
-                                 else go names all ty target ref_opt build force h_opt no_check true fmt fmt_set rest
-                             | f :: _ when is_flag f -> cli_usage ("unknown flag for registry up: " ^ f)
-                             | pos :: rest ->
-                                 if not (Store.valid_slug pos) then cli_usage ("invalid repo name: " ^ pos)
-                                 else go (pos :: names) all ty target ref_opt build force h_opt no_check dry_run fmt fmt_set rest))))) in
-  go [] false None None None false false None false false "json" false args
+    match split_opt_value "--target" args with
+    | Some (Error m) -> Some (cli_usage m)
+    | Some (Ok (v, rest)) ->
+        Some (
+          if acc.ua_target <> None then cli_usage "duplicate flag --target"
+          else if String.trim v = "" then cli_usage "--target must be non-empty"
+          else Ok ({ acc with ua_target = Some (String.trim v) }, rest))
+    | None ->
+    match split_opt_value "--ref" args with
+    | Some (Error m) -> Some (cli_usage m)
+    | Some (Ok (v, rest)) ->
+        Some (
+          if acc.ua_ref <> None then cli_usage "duplicate flag --ref"
+          else if String.trim v = "" then cli_usage "--ref must be non-empty"
+          else Ok ({ acc with ua_ref = Some (String.trim v) }, rest))
+    | None ->
+    match split_opt_value "--harness" args with
+    | Some (Error m) -> Some (cli_usage m)
+    | Some (Ok (v, rest)) ->
+        Some (
+          if acc.ua_harness <> None then cli_usage "duplicate flag --harness"
+          else Ok ({ acc with ua_harness = Some v }, rest))
+    | None ->
+    match split_opt_value "--format" args with
+    | Some (Error m) -> Some (cli_usage m)
+    | Some (Ok (v, rest)) ->
+        Some (let+ fmt' = accept_format ~seen:acc.ua_fmt_set v in
+              ({ acc with ua_fmt = fmt'; ua_fmt_set = true }, rest))
+    | None -> None in
+  let rec go acc args =
+    match opt_step acc args with
+    | Some res ->
+        let* (acc', rest) = res in
+        go acc' rest
+    | None ->
+        (match args with
+         | [] ->
+             let* harnesses = resolve_harnesses acc.ua_harness in
+             let rev_names = List.rev acc.ua_names in
+             if acc.ua_all && rev_names <> [] then
+               cli_usage "cannot combine --all with explicit <name>..."
+             else if (not acc.ua_all) && rev_names = [] then
+               cli_usage "registry up requires <name>... or --all"
+             else
+               Ok ({
+                 Registry_io.uo_names = rev_names;
+                 uo_all = acc.ua_all;
+                 uo_entry_type = acc.ua_type;
+                 uo_target = acc.ua_target;
+                 uo_ref = acc.ua_ref;
+                 uo_build = acc.ua_build;
+                 uo_force = acc.ua_force;
+                 uo_harnesses = harnesses;
+                 uo_no_check = acc.ua_no_check;
+                 uo_dry_run = acc.ua_dry_run;
+                 uo_triggered_by = "registry_up";
+                 uo_decider = Registry_io.current_decider ();
+               }, acc.ua_fmt)
+         | "--all" :: rest ->
+             if acc.ua_all then cli_usage "duplicate flag --all"
+             else go { acc with ua_all = true } rest
+         | "--build" :: rest ->
+             if acc.ua_build then cli_usage "duplicate flag --build"
+             else go { acc with ua_build = true } rest
+         | "--force" :: rest ->
+             if acc.ua_force then cli_usage "duplicate flag --force"
+             else go { acc with ua_force = true } rest
+         | "--no-check" :: rest ->
+             if acc.ua_no_check then cli_usage "duplicate flag --no-check"
+             else go { acc with ua_no_check = true } rest
+         | "--dry-run" :: rest ->
+             if acc.ua_dry_run then cli_usage "duplicate flag --dry-run"
+             else go { acc with ua_dry_run = true } rest
+         | f :: _ when is_flag f -> cli_usage ("unknown flag for registry up: " ^ f)
+         | pos :: rest ->
+             if not (Store.valid_slug pos) then cli_usage ("invalid repo name: " ^ pos)
+             else go { acc with ua_names = pos :: acc.ua_names } rest) in
+  go init args
 
 type rollback_args = {
   ra_name : string;
