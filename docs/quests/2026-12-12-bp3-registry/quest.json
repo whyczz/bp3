@@ -15,7 +15,7 @@
         "# 1. Inspect the unified fleet (tools + services) and discover providers by capability",
         "$ bp3 registry list --format table -> lists book-eater, dewey, margin (type=tool) and predictor (type=service) with targets and roots",
         "$ bp3 registry find --provides hci:canvas:excalidraw --format json -> discovers margin with bin_resolved, provides[], summary, and `bp3 tool teach margin` hint",
-        "# 2. Read-only fleet drift & capability satisfaction check (zero subprocesses for tools, never creates BP3_DB)",
+        "$ bp3 registry status --probe --format table -> fast wiring/tag drift check PLUS bounded 5s live health probes (`<bin> health` for tools, `target.verify_cmd` for services; exit 1 on drift or unhealthy probe)",
         "$ bp3 registry status --format table -> flags foreign/broken PATH symlinks, missing Pi ext/skills, unmet requires[], and service tag-vs-master lag (exit 1 on drift)",
         "# 3. Bring 2A live-linked tools up in one shot (atomic symlinks + skills + HTTP check + ledger row)",
         "$ bp3 registry up --all --type tool --build --force --format table -> builds, replaces stale foreign symlinks, links ~/.local/bin + ~/.pi/agent/extensions, installs skills, runs 4/4 HTTP check, logs `deployments` rows (exit 0)",
@@ -115,7 +115,7 @@
         "`backpack.json` additions: `tool` (valid only when `has_domain Llm_tool`): `{ bin?, aliases?: [<bare-name>], build?: [<exe>, ...], skill?: <rel-file>, skills_dir?: <rel-dir>, pi_extension?: <rel-dir> }` (`skill` and `skills_dir` are mutually exclusive -> `E_INVALID_CONFIG`); symmetric root `provides?: [<cap>]` and `requires?: [<cap>]`; root `deployment?: { targets: [{ name, kind: \"local_service\"|\"remote_service\", trigger: \"on_release\"|\"manual\", promote_from?, deploy_cmd: [<exe>, ...], verify_cmd?: [<exe>, ...], rollback_cmd?: [<exe>, ...], env?: {<SAFE_KEY>: <val>}, ref_env?: <SAFE_KEY>, requires_human_in_beta_prod: bool }] }` (`trigger` and `requires_human_in_beta_prod` are required explicit fields -> omitting either returns `E_INVALID_CONFIG`, zero silent defaults). Capability grammar: `^[a-z][a-z0-9-]*(:[a-z0-9][a-z0-9-]*){1,3}$`.",
         "`bp3 registry list [--type tool|service] [--format json|table]` — works outside git repos, read-only, never creates `BP3_DB` (inventory only; use `find --provides` for capability discovery).",
         "`bp3 registry find [<query>] [--provides <cap|prefix*>] [--type tool|service] [--format json|table]` — works outside git repos, read-only, requires at least one of `<query>` or `--provides` (else `E_USAGE` exit 2), matches capabilities (exact > prefix) and keyword over `name`/`provides`/`context.json#summary`.",
-        "`bp3 registry status [<name>...] [--type tool|service] [--format json|table]` — works outside git repos, read-only, never creates `BP3_DB`; strictly zero-subprocess for `type=tool` (live `lstat`/`readlink` + marker check) and bounded read-only `git -C <root> tag -l 'v*' --sort=-v:refname` (5s cap) for `type=service` repos to compare latest semver tag against `deployments`; omitting `<name>...` inspects entire fleet plus `requires[]` satisfaction.",
+        "`bp3 registry status [<name>...] [--type tool|service] [--probe] [--format json|table]` — works outside git repos, read-only, never creates `BP3_DB`; default (`--probe` omitted) is strictly zero-subprocess for `type=tool` (live `lstat`/`readlink` + per-repo skill marker check) and bounded 5s `git -C <root> tag -l 'v*' --sort=-v:refname` for `type=service`; passing `--probe` additionally runs bounded 5s live health probes (`<bin> health` HTTP 200 for `type=tool`, `target.verify_cmd` exit 0 for `type=service`); omitting `<name>...` inspects entire fleet plus `requires[]` satisfaction.",
         "`bp3 registry up (<name>... | --all) [--type tool|service] [--target <t>] [--ref <v>] [--build] [--force] [--harness=...] [--no-check] [--dry-run] [--format json|table]` — canonical repo roots from `Repo_store` (never `/tmp/bp3-desks/`); requires either `<name>...` or `--all` (mutually exclusive; neither or both -> `E_USAGE` exit 2); when a repo has `>1` candidate targets (multiple service targets or dual tool+service), requires `--target <t>` (with `local_tool` addressing the synthesized tool target) or `--type tool` to disambiguate (else `E_USAGE` listing available targets), and `--all --type service` requires `--target <t>` (else `E_USAGE`); when `--ref` is omitted on a service target, resolves `commit_sha` via `git -C <root> rev-parse HEAD` and `ref_tag` via exact-match tag (if any), exporting `BP3_DEPLOY_SHA` (always) and `BP3_DEPLOY_REF` (when tagged); promotion uses declared `deployment.targets[].promote_from` (overridable via `--force`); `--dry-run` emits pure `DryRunPlan` with zero subprocesses.",
         "`bp3 registry rollback <name> --target <t> [--to <ref>] [--dry-run] [--format json|table]` — runs `rollback_cmd` (+ optional `verify_cmd`) for a target declaring `rollback_cmd`, gated by lifecycle & `BP3_DECIDER=human`, and logs `rolled_back` in `deployments`. When `--to <ref>` is passed, exports `BP3_DEPLOY_REF=<ref>` and logs `ref_tag=<ref>`; when omitted, leaves `BP3_DEPLOY_REF` unset so `rollback_cmd` resolves its own previous artifact (e.g. `tags/prod-prev`) and logs `ref_tag=null`.",
         "`bp3 registry history [<name>] [--target <t>] [--last N] [--format json|table]` — read-only query over `bp3.sqlite#deployments` (default `--last 20`, never creates `BP3_DB`).",
@@ -125,7 +125,7 @@
       "outputs": [
         "`bp3 registry list` -> `{ok: true, entries: [{name, root_path, lifecycle, types: [\"tool\"|\"service\"], targets: [{name, kind, trigger, promote_from?}], provides: [string], requires: [string], summary}]}` (exit 0).",
         "`bp3 registry find` -> `{ok: true, count: int, ambiguous: bool, matches: [{name, types, state, wired: bool, bin?, bin_resolved?, provides, summary, teach_cmd?, remediation_cmd?, match_kind: \"exact\"|\"prefix\"|\"keyword\"}]}` sorted by `(match_kind_rank, wired_desc, name_asc)` (exit 0; `bin_resolved` resolves `~/.local/bin/<cmd>` when `wired` else canonical `<root>/bin/<bin>` if executable; `remediation_cmd` is `\"bp3 registry up <name>\"` whenever `wired == false`).",
-        "`bp3 registry status` -> `{ok: bool, bin_dir, pi_ext_dir, entries: [{name, root_path, lifecycle, types, ok, tool_links?: [...], tool_skills?: [...], service_targets?: [{target, kind, state: \"ok\"|\"behind\"|\"never_deployed\"|\"failed\"|\"rolled_back\", deployed_ref?, deployed_sha?, latest_tag?, deployed_at?}], requires?: [{capability, ok, providers: [string]}]}]}` (exit 0 iff all `ok == true`, exit 1 on any drift/unmet `requires`, exit 2 on usage/not-found).",
+        "`bp3 registry status` -> `{ok: bool, probed: bool, bin_dir, pi_ext_dir, entries: [{name, root_path, lifecycle, types, ok, tool_links?: [...], tool_skills?: [...], tool_health?: {state: \"ok\"|\"unhealthy\"|\"skipped\", status?, detail}, service_targets?: [{target, kind, state: \"ok\"|\"behind\"|\"never_deployed\"|\"failed\"|\"rolled_back\", deployed_ref?, deployed_sha?, latest_tag?, deployed_at?, health?: {state: \"ok\"|\"unhealthy\"|\"unconfigured\", exit_code?, detail}}], requires?: [{capability, ok, providers: [string]}]}]}` (exit 0 iff all `ok == true` — including health when `--probe` is set; exit 1 on any drift, unmet `requires`, or unhealthy probe; exit 2 on usage/not-found).",
         "`bp3 registry up` -> `{ok: bool, dry_run: bool, results: [{name, target, kind, ok, built?, links?, skills_installed?, skills_skipped?, check?, exit_code?, deployment_id?, status: \"ok\"|\"failed\"|\"skipped\"|\"dry_run\", detail?}]}` (multi-entry `--all` continues across independent entries so one broken repo never blocks healthy peers; single-entry link planning stays fail-fast before mutation; exits `0` iff all ok, `1` on any failure, `2` on usage/not-found).",
         "`bp3 registry rollback` -> `{ok: bool, dry_run: bool, name, target, ref?, status: \"rolled_back\"|\"failed\"|\"dry_run\", deployment_id?, exit_code, detail}` (exit 0 on ok, 1 on failure, 2 on usage/not-found).",
         "`bp3 registry history` -> `{ok: true, deployments: [{id, repo, target, kind, ref_tag?, commit_sha?, status, exit_code, triggered_by, detail, created_at}]}` (exit 0).",
@@ -133,7 +133,7 @@
       ],
       "error_codes": [
         "E_INVALID_CONFIG (invalid capability grammar, unsafe/colliding `tool.aliases`, empty/unsafe `build`/`deploy_cmd`/`rollback_cmd`, duplicate target names, unknown `promote_from`, or invalid `pi_extension` dir; exit 1)",
-        "E_PROTECTED_FILE (foreign regular file or live foreign symlink at `~/.local/bin/<cmd>` or `~/.pi/agent/extensions/<repo>` without `--force`, unowned `SKILL.md`, or any real directory even with `--force`; exit 1)",
+        "E_PROTECTED_FILE (foreign regular file or live foreign symlink at `~/.local/bin/<cmd>` or `~/.pi/agent/extensions/<repo>` without `--force`, unowned `SKILL.md` or `SKILL.md` owned by a different repo's `<!-- GENERATED by bp3 tool install for <other>` marker, or any real directory even with `--force`; exit 1)",
         "E_HUMAN_REQUIRED (target with `requires_human_in_beta_prod: true` in `beta`/`prod` lifecycle invoked without `BP3_DECIDER=human`; exit 1)",
         "E_PROMOTE_UNMET (`promote_from` target has no `status='ok'` row in `deployments` matching the requested `ref_tag`/`commit_sha` and `--force` not set; exit 1)",
         "E_BUILD_FAILED (zero-shell `tool.build` exited non-zero or timed out; exit 1)",
@@ -334,6 +334,13 @@
         "before": "`tool.skill` installed at most 1 `SKILL.md` (truncating `book-eater`'s 6 skills `tutor/q/a/v/quiz/setup` to 1 file), and `up --all` partial-failure behavior was unspecified",
         "after": "Added `tool.skills_dir` (mutually exclusive with `tool.skill`) to `Backpack.tool_meta` + `Tool_io.run_install`, and pinned `up --all` to continue across independent entries while exiting `1` if any fails",
         "owner_words": "[shadow decision via /auto-red-ink + expert-cli lens; not owner-signed]",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "Add `bp3 registry status --probe` live health check (tools + services) and per-repo skill-marker owner check",
+        "before": "`bp3 registry status` only checked wiring/tag drift with no on-demand live health probe for services, and multi-skill `skills_dir` did not explicitly guard cross-repo skill name collisions",
+        "after": "Added `--probe` flag to `bp3 registry status` running bounded 5s live health checks (`<bin> health` for tools, `target.verify_cmd` for services) and enforced per-repo `for <repo>` marker ownership across `skills_dir` installs",
+        "owner_words": "good call on global skills -> we need to register global skills as well, bp3 registry should auto-install the book eater skills ... add the probe helath check",
         "date": "2026-12-12"
       }
     ],
@@ -565,10 +572,10 @@
           "contract": {
             "inputs": [
               "Env overrides: `BP3_TOOL_BIN_DIR` (`$HOME/.local/bin`), `BP3_TOOL_PI_EXT_DIR` (`$HOME/.pi/agent/extensions`), `BP3_REGISTRY_CMD_TIMEOUT_S` (`120.0`, `1..600`), `BP3_GLOBAL_HOME`.",
-              "Functions: `run_list`, `run_find`, `run_status`, `run_up`, `run_rollback`, `run_history`, `run_on_release ~install_root`."
+              "Functions: `run_list`, `run_find`, `run_status ~probe`, `run_up`, `run_rollback`, `run_history`, `run_on_release ~install_root`."
             ],
             "outputs": [
-              "Read-only `run_list`/`run_find`/`run_status`/`run_history` never create `BP3_DB`; `run_status` is strictly zero-subprocess for `type=tool` and runs a bounded 5s `git -C <root> tag -l 'v*' --sort=-v:refname` for `type=service` repos to read latest semver tag (handles both loose and packed-refs).",
+              "Read-only `run_list`/`run_find`/`run_status`/`run_history` never create `BP3_DB`; `run_status ~probe:false` is strictly zero-subprocess for `type=tool` (checking per-repo skill marker ownership) and runs bounded 5s `git tag` for `type=service`; `run_status ~probe:true` runs bounded 5s live health probes (`<bin> health` HTTP 200 for tools, `target.verify_cmd` exit 0 for services).",
               "`run_up` executes 2A atomic symlinks + skills + check or 2B zero-shell adapter + verify (`--dry-run` returns pure `DryRunPlan` with zero subprocesses) and records an append-only `deployments` row; `run_rollback` passes `BP3_DEPLOY_REF` iff `--to <ref>` is set."
             ],
             "error_codes": [
@@ -646,7 +653,7 @@
         "acceptance": {
           "objective": "Full `bp3 registry` CLI works end-to-end across fixture tool and service repos, passes constraints/concepts lint, and never mutates real `$HOME` or creates absent `BP3_DB` on reads.",
           "prove_by": [
-            "bash test/registry.sh (proves list, find --provides exact/prefix/keyword, read-only status zero DB creation, 2A tool up --all --build --force healing stale foreign symlink + Pi ext + skills + check, requires[] satisfaction, 2B service demo->prod promotion, E_PROMOTE_UNMET, E_HUMAN_REQUIRED in beta/prod, rollback, and history)",
+            "bash test/registry.sh (proves list, find --provides exact/prefix/keyword, read-only status zero DB creation, `status --probe` live health check for both tool HTTP health & service verify_cmd, 2A tool up --all --build --force healing stale foreign symlink + Pi ext + skills_dir multi-skill install + cross-repo skill collision refusal + check, requires[] satisfaction, 2B service demo->prod promotion, E_PROMOTE_UNMET, E_HUMAN_REQUIRED in beta/prod, rollback with ref_env, and history)",
             "bash scripts/check-constraints && bash scripts/check-concepts"
           ],
           "done_when": "`./scripts/receipt` passes green.",
@@ -682,7 +689,7 @@
             "outputs": [
               "Tagged non-`--dry-run` host release (quest, commit, or `--map`) cleans up landed desks first, invokes `on_release` targets permitted by `(lifecycle, target)`, logs `deployments` rows, and emits `deploy_status` (`ok|failed|skipped`) + `deployments[]` + `retry_commands[]` (preserving `installed_prefix`).",
               "When post-tag deploy fails, git tag remains intact and `bp3 release` exits `1` with `ok: false`, `error.code: \"E_DEPLOY_FAILED\"`, `local_tagged: true`, `deploy_status: \"failed\"`, `released_desks`, and exact `retry_commands: [\"bp3 registry up <repo> --target <t> --ref <tag>\"]`.",
-              "Zsh and bash completions complete `bp3 registry list|find|status|up|rollback|history` + flags and `bp3 release --no-deploy`."
+              "Zsh and bash completions complete `bp3 registry list|find|status|up|rollback|history` + flags (including `--probe`) and `bp3 release --no-deploy`."
             ],
             "error_codes": [
               "E_INSTALL_FAILED",
