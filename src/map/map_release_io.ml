@@ -215,6 +215,28 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         ~tag:(Option.value tag_opt ~default:slug) ~prev_tag
         ~promoted:promoted_summaries ~commit_subjects:commits in
 
+    (* Read each promoted quest's quest.json at base_tree once per try_release pass
+       for both pre-CAS closes_tickets validation/rollup and status rewriting. *)
+    let promoted_qjs =
+      List.map (fun q ->
+        let path = Store.quest_json_path q in
+        (q, path, git_show base_tree path)) promoted in
+    let* map_closes_tickets =
+      List.fold_left (fun acc (q, path, raw_opt) ->
+        let* ids_acc = acc in
+        match raw_opt with
+        | None -> Ok ids_acc
+        | Some raw ->
+            (match (Release.parse_quest_json raw).Release.closes_tickets with
+             | Ok ids -> Ok (ids_acc @ ids)
+             | Error errs ->
+                 cli_error Names.e_invalid_spec
+                   (`Assoc [ ("map", json_str slug); ("quest", json_str q);
+                             ("file", json_str path);
+                             ("errors", `List (List.map json_str errs)) ])
+                   ("Invalid closes_tickets in " ^ path ^ ": " ^ String.concat "; " errs) 1))
+        (Ok []) promoted_qjs in
+
     let kept_desk_json (run_id, path, reason) =
       `Assoc [ ("run_id", json_str run_id); ("path", json_str path);
                ("reason", json_str reason) ] in
@@ -227,9 +249,12 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
          else [ ("warnings", `List all_warnings) ]) in
 
     if opts.dry_run then begin
+      let treasons = Release_io.ticket_close_reason ~label:("map " ^ slug) ~tag_opt ~commit:source_tip in
+      let (ticket_fields, ticket_warnings) =
+        Release_io.close_tickets_fields ~dry_run:true ~reason:treasons ~ids:map_closes_tickets in
       let extra_warnings =
         (if manifest_opt = None then [ Backpack.warning_no_repo_config () ] else [])
-        @ clamp_warnings in
+        @ clamp_warnings @ ticket_warnings in
       let (released_desks, kept_desks, branch_deleted, warnings) =
         Worktree.cleanup_map ~slug ~target ~source_tip ~dry_run:true in
       let v = `Assoc ([
@@ -260,19 +285,19 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         ("deployments", `List []);
         ("dry_run", `Bool true);
         ("notes", json_str notes.Release.body);
-      ] @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
+      ] @ ticket_fields
+        @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
       Release_io.emit_verdict ~fmt:opts.fmt v;
       Ok 0
     end else begin
       let quest_files =
-        List.filter_map (fun q ->
-          let qj_path = Store.quest_json_path q in
-          match git_show base_tree qj_path with
+        List.filter_map (fun (_q, qj_path, raw_opt) ->
+          match raw_opt with
           | Some raw ->
               (match Quest_spec.rewrite_quest_status_json ~new_status:"landed" raw with
                | Ok updated when updated <> raw -> Some (qj_path, updated)
                | _ -> None)
-          | None -> None) promoted in
+          | None -> None) promoted_qjs in
       let* map_files =
         let cur_map_raw = Option.value (git_show base_tree lm.lm_path) ~default:lm.lm_raw in
         match Quest_map.rewrite_map_status_json ~new_status:Quest_map.Map_landed cur_map_raw with
@@ -336,6 +361,9 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
           let* () =
             Map_store.promote_map ~root ~slug ~branch:map_branch ~commit_sha:new_tip
               ~decider:"human" ~reason in
+          let treasons = Release_io.ticket_close_reason ~label:("map " ^ slug) ~tag_opt ~commit:new_tip in
+          let (ticket_fields, ticket_warnings) =
+            Release_io.close_tickets_fields ~dry_run:false ~reason:treasons ~ids:map_closes_tickets in
           let* release_url =
             match tag_opt, gh_repo with
             | Some t, Some r ->
@@ -382,7 +410,8 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
               ("deployments", `List pd.pd_deployments);
               ("dry_run", `Bool false);
               ("notes", json_str notes.Release.body);
-            ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
+            ] @ ticket_fields
+              @ cleanup_fields ~extra_warnings:(clamp_warnings @ ticket_warnings) released_desks kept_desks branch_deleted warnings) in
             Release_io.emit_verdict ~fmt:opts.fmt v;
             Ok 0
           end

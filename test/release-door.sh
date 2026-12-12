@@ -539,4 +539,79 @@ echo "$out_ro" | jq -e '.ok == false and .error.code == "E_DB_ERROR"' >/dev/null
 out_ro_ok=$(BP3_DECIDER=human run_bp3 "$r9" release q-ro --no-gh --no-install) || fail "release after restoring DB perms failed: $out_ro_ok"
 echo "$out_ro_ok" | jq -e '.ok == true and .tag == "v0.2.1"' >/dev/null || fail "restored DB release json: $out_ro_ok"; ok
 
+# 13. closes_tickets: dry-run preview, atomic post-CAS closure, non-fatal skips, --commit omission, pre-CAS E_INVALID_SPEC
+t_open=$(run_bp3 "$r9" ticket add --to json-release --from json-release --kind feature --title "open ticket" | jq -r .ticket.id)
+t_claimed=$(run_bp3 "$r9" ticket add --to json-release --from json-release --kind bug --title "claimed ticket" | jq -r .ticket.id)
+run_bp3 "$r9" ticket claim "$t_claimed" --by worker >/dev/null
+t_done=$(run_bp3 "$r9" ticket add --to json-release --from json-release --kind note --title "done ticket" | jq -r .ticket.id)
+run_bp3 "$r9" ticket "done" "$t_done" --reason "already done" >/dev/null
+t_dism=$(run_bp3 "$r9" ticket add --to json-release --from json-release --kind note --title "dismissed ticket" | jq -r .ticket.id)
+run_bp3 "$r9" ticket dismiss "$t_dism" --reason "wontfix" >/dev/null
+mkdir -p "$r9/docs/quests/q-tickets"
+cat > "$r9/docs/quests/q-tickets/quest.json" <<EOF
+{
+  "version": 1,
+  "quest": "q-tickets",
+  "status": "proposed",
+  "title": "Auto-close tickets test",
+  "tldr": "Verifies closes_tickets dry-run preview and post-CAS closure.",
+  "bump": "patch",
+  "closes_tickets": [$t_open, $t_claimed, $t_done, $t_dism, 99999],
+  "chapters": {
+    "nodes": [
+      {"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
+       "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+    ]
+  }
+}
+EOF
+git -C "$r9" add docs/quests/q-tickets/ && git -C "$r9" commit -qm "docs: frame q-tickets"
+run_bp3 "$r9" q c --file docs/quests/q-tickets/quest.json >/dev/null
+echo "ticket work" > "$r9/ticket-work.txt"
+git -C "$r9" add ticket-work.txt && git -C "$r9" commit -qm "feat: ticket work"
+qt_sha=$(git -C "$r9" rev-parse HEAD)
+run_bp3 "$r9" q q-tickets n n1 e handoff --commit "$qt_sha" --reason "done" >/dev/null
+# Dry-run previews closed_tickets & skipped_tickets without mutating tickets
+out_ct_dry=$(run_bp3 "$r9" release q-tickets --dry-run --no-gh --no-install) || fail "closes_tickets dry-run failed: $out_ct_dry"
+echo "$out_ct_dry" | jq -e --argjson a "$t_open" --argjson b "$t_claimed" --argjson c "$t_done" --argjson d "$t_dism" \
+  '.ok == true and .dry_run == true and .closed_tickets == [$a,$b] and .skipped_tickets == [{"id":$c,"reason":"already_done"},{"id":$d,"reason":"already_dismissed"},{"id":99999,"reason":"not_found"}]' >/dev/null || fail "closes_tickets dry-run json: $out_ct_dry"
+tbl_ct_dry=$(run_bp3 "$r9" release q-tickets --dry-run --no-gh --no-install --format table)
+grep -qF "closed_tickets" <<< "$tbl_ct_dry" || fail "table missing closed_tickets: $tbl_ct_dry"
+grep -qF "skipped_tickets" <<< "$tbl_ct_dry" || fail "table missing skipped_tickets: $tbl_ct_dry"
+[ "$(run_bp3 "$r9" ticket read "$t_open" | jq -r .ticket.status)" = "open" ] || fail "dry-run mutated open ticket"
+[ "$(run_bp3 "$r9" ticket read "$t_claimed" | jq -r .ticket.status)" = "claimed" ] || fail "dry-run mutated claimed ticket"
+# Real release closes open & claimed tickets with resolution reason and skips terminal/missing non-fatally
+out_ct_rel=$(BP3_DECIDER=human run_bp3 "$r9" release q-tickets --no-gh --no-install) || fail "closes_tickets release failed: $out_ct_rel"
+echo "$out_ct_rel" | jq -e --argjson a "$t_open" --argjson b "$t_claimed" --argjson c "$t_done" --argjson d "$t_dism" \
+  '.ok == true and .tag == "v0.2.2" and .closed_tickets == [$a,$b] and .skipped_tickets == [{"id":$c,"reason":"already_done"},{"id":$d,"reason":"already_dismissed"},{"id":99999,"reason":"not_found"}]' >/dev/null || fail "closes_tickets release json: $out_ct_rel"
+run_bp3 "$r9" ticket read "$t_open" | jq -e '.ticket.status == "done" and .ticket.resolution_reason == "Landed q-tickets (v0.2.2)"' >/dev/null || fail "open ticket not closed with expected reason"
+run_bp3 "$r9" ticket read "$t_claimed" | jq -e '.ticket.status == "done" and .ticket.resolution_reason == "Landed q-tickets (v0.2.2)"' >/dev/null || fail "claimed ticket not closed with expected reason"
+# --commit mode omits closed_tickets and skipped_tickets
+out_cm_dry=$(run_bp3 "$r9" release --commit HEAD --dry-run --no-gh --no-install) || fail "commit dry-run failed: $out_cm_dry"
+echo "$out_cm_dry" | jq -e '.ok == true and (has("closed_tickets") | not) and (has("skipped_tickets") | not)' >/dev/null || fail "--commit mode leaked ticket fields: $out_cm_dry"
+# Malformed closes_tickets fails E_INVALID_SPEC pre-CAS without advancing master or creating a tag
+mkdir -p "$r9/docs/quests/q-bad-ct"
+cat > "$r9/docs/quests/q-bad-ct/quest.json" <<'EOF'
+{
+  "version": 1, "quest": "q-bad-ct", "status": "proposed",
+  "title": "Bad closes_tickets", "tldr": "t", "bump": "patch",
+  "chapters": {"nodes": [{"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
+    "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}]}
+}
+EOF
+git -C "$r9" add docs/quests/q-bad-ct/ && git -C "$r9" commit -qm "docs: frame q-bad-ct"
+run_bp3 "$r9" q c --file docs/quests/q-bad-ct/quest.json >/dev/null
+jq '.closes_tickets = [0, 5, 5]' "$r9/docs/quests/q-bad-ct/quest.json" > "$r9/docs/quests/q-bad-ct/quest.json.tmp"
+mv "$r9/docs/quests/q-bad-ct/quest.json.tmp" "$r9/docs/quests/q-bad-ct/quest.json"
+git -C "$r9" add docs/quests/q-bad-ct/quest.json && git -C "$r9" commit -qm "chore: corrupt closes_tickets"
+bad_ct_sha=$(git -C "$r9" rev-parse HEAD)
+run_bp3 "$r9" q q-bad-ct n n1 e handoff --commit "$bad_ct_sha" --allow-protected --reason "done" >/dev/null
+m_before_bad=$(git -C "$r9" rev-parse refs/heads/master)
+t_before_bad=$(git -C "$r9" tag -l)
+rc_bad_ct=0; out_bad_ct=$(BP3_DECIDER=human run_bp3 "$r9" release q-bad-ct --no-gh --no-install 2>&1) || rc_bad_ct=$?
+[ "$rc_bad_ct" -eq 1 ] || fail "malformed closes_tickets rc=$rc_bad_ct: $out_bad_ct"
+echo "$out_bad_ct" | jq -e '.ok == false and .error.code == "E_INVALID_SPEC"' >/dev/null || fail "malformed closes_tickets code: $out_bad_ct"
+[ "$(git -C "$r9" rev-parse refs/heads/master)" = "$m_before_bad" ] || fail "malformed closes_tickets moved master!"
+[ "$(git -C "$r9" tag -l)" = "$t_before_bad" ] || fail "malformed closes_tickets created tag!"; ok
+
 echo "release-door tests: ok ($checks checks)"

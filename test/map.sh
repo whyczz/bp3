@@ -748,4 +748,55 @@ mv "$sib/docs/quests/sib-canvas/quest.json.tmp" "$sib/docs/quests/sib-canvas/que
 xwv2=$(xbp3 map wave xrepo-demo)
 echo "$xwv2" | jq -e '.ok == true and ([.launchable[].slug] | sort) == ["xq-mapdep","xq-ready","xq-wait"] and (.warnings | map(select(.code == "W_EXTERNAL_UNLANDED")) | length) == 0' >/dev/null || fail "xrepo map wave after landing: $xwv2"
 
+# 20. closes_tickets rollup on bp3 release --map (dedup across promoted quests, dry-run + post-CAS)
+tmrepo="$work/tmap_repo"
+tmdesks="$work/tmap_desks"
+mkdir -p "$tmrepo/plans" "$tmrepo/docs/maps/tmap" "$tmrepo/docs/quests/tq1" "$tmrepo/docs/quests/tq2" "$tmdesks"
+cp "$root/plans/default.yaml" "$tmrepo/plans/"
+printf '{"version":1,"repo":"tmap-fx","lifecycle":"alpha"}\n' > "$tmrepo/backpack.json"
+printf '0.0.0\n' > "$tmrepo/VERSION"
+git -C "$tmrepo" init -q -b master
+git -C "$tmrepo" config user.email "t@example.com"
+git -C "$tmrepo" config user.name "Tester"
+git -C "$tmrepo" add -A && git -C "$tmrepo" commit -qm "init tmap repo"
+tmbp3() {
+  (cd "$tmrepo" && BP3_ROOT="$tmrepo" BP3_DESKS_DIR="$tmdesks" BP3_DB="$work/tmap_bp3.sqlite" "$bin" "$@")
+}
+tmbp3 repo add "$tmrepo" --name tmap-fx >/dev/null
+mt1=$(tmbp3 ticket add --to tmap-fx --from tmap-fx --kind feature --title "map open" | jq -r .ticket.id)
+mt2=$(tmbp3 ticket add --to tmap-fx --from tmap-fx --kind bug --title "map claimed" | jq -r .ticket.id)
+tmbp3 ticket claim "$mt2" --by worker >/dev/null
+mt3=$(tmbp3 ticket add --to tmap-fx --from tmap-fx --kind note --title "map done" | jq -r .ticket.id)
+tmbp3 ticket "done" "$mt3" --reason "pre-closed" >/dev/null
+cat > "$tmrepo/docs/quests/tq1/quest.json" <<EOF
+{"version":1,"quest":"tq1","status":"proposed","title":"TQ1","tldr":"t1","bump":"minor","closes_tickets":[$mt1,$mt2],"chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$tmrepo/docs/quests/tq2/quest.json" <<EOF
+{"version":1,"quest":"tq2","status":"proposed","title":"TQ2","tldr":"t2","bump":"patch","closes_tickets":[$mt2,$mt3,88888],"chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$tmrepo/docs/maps/tmap/map.json" <<'EOF'
+{"version":1,"id":"tmap","title":"Ticket Map","tldr":"Rolls up closes_tickets","context":"ctx","status":"active","tracks":[{"id":"c","title":"Core"}],"quests":[{"slug":"tq1","track":"c","summary":"Q1","owns":["src/t1/**"]},{"slug":"tq2","track":"c","summary":"Q2","owns":["src/t2/**"]}]}
+EOF
+git -C "$tmrepo" add -A && git -C "$tmrepo" commit -qm "frame tmap quests"
+TMDESK=$(tmbp3 harness desk prepare --map tmap | jq -r .path)
+for tq in tq1 tq2; do
+  tmbp3 q c --file "docs/quests/$tq/quest.json" >/dev/null
+  tdesk=$(tmbp3 harness desk prepare --quest "$tq" --base map/tmap | jq -r .path)
+  mkdir -p "$tdesk/src/$tq" && printf '%s\n' "$tq" > "$tdesk/src/$tq/f.txt"
+  git -C "$tdesk" add -A && git -C "$tdesk" commit -qm "$tq work"
+  tsha=$(git -C "$tdesk" rev-parse HEAD)
+  (cd "$tdesk" && BP3_ROOT="$tdesk" BP3_DESKS_DIR="$tmdesks" BP3_DB="$work/tmap_bp3.sqlite" "$bin" q "$tq" n n1 e handoff --commit "$tsha" --reason "done" >/dev/null)
+  git -C "$TMDESK" merge --no-ff -qm "merge $tq" "quest/$tq"
+  tmbp3 harness desk release --quest "$tq" >/dev/null
+done
+tm_dry=$(tmbp3 release --map tmap --dry-run --no-gh)
+echo "$tm_dry" | jq -e --argjson a "$mt1" --argjson b "$mt2" --argjson c "$mt3" \
+  '.ok == true and .dry_run == true and .closed_tickets == [$a,$b] and .skipped_tickets == [{"id":$c,"reason":"already_done"},{"id":88888,"reason":"not_found"}]' >/dev/null || fail "tmap dry-run: $tm_dry"
+[ "$(tmbp3 ticket read "$mt1" | jq -r .ticket.status)" = "open" ] || fail "tmap dry-run mutated mt1"
+tm_rel=$(BP3_DECIDER=human tmbp3 release --map tmap --no-gh)
+echo "$tm_rel" | jq -e --argjson a "$mt1" --argjson b "$mt2" --argjson c "$mt3" \
+  '.ok == true and .tag == "v0.1.0" and .closed_tickets == [$a,$b] and .skipped_tickets == [{"id":$c,"reason":"already_done"},{"id":88888,"reason":"not_found"}]' >/dev/null || fail "tmap release: $tm_rel"
+tmbp3 ticket read "$mt1" | jq -e '.ticket.status == "done" and .ticket.resolution_reason == "Landed map tmap (v0.1.0)"' >/dev/null || fail "mt1 not closed by map release"
+tmbp3 ticket read "$mt2" | jq -e '.ticket.status == "done" and .ticket.resolution_reason == "Landed map tmap (v0.1.0)"' >/dev/null || fail "mt2 not closed by map release"
+
 echo "map suite: ok"

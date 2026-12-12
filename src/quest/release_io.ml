@@ -560,6 +560,26 @@ let format_table_verdict v =
             "installed_prefix"; "deploy_status"; "released_desks"; "kept_desks";
             "branch_deleted"; "dry_run" ] in
       List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) base_keys;
+      (match List.assoc_opt "closed_tickets" fs with
+       | Some (`List cs) when cs <> [] ->
+           let ids = List.map (function
+             | `Int i -> "#" ^ string_of_int i
+             | other -> Yojson.Safe.to_string other) cs in
+           Printf.printf "%-18s %s\n" "closed_tickets" (String.concat ", " ids)
+       | _ -> ());
+      (match List.assoc_opt "skipped_tickets" fs with
+       | Some (`List ss) when ss <> [] ->
+           let render_s = function
+             | `Assoc sfs ->
+                 let id_s = match List.assoc_opt "id" sfs with
+                   | Some (`Int i) -> "#" ^ string_of_int i | _ -> "?" in
+                 let r_s = match List.assoc_opt "reason" sfs with
+                   | Some (`String r) -> r | _ -> "?" in
+                 Printf.sprintf "%s (%s)" id_s r_s
+             | other -> Yojson.Safe.to_string other in
+           Printf.printf "%-18s %s\n" "skipped_tickets"
+             (String.concat ", " (List.map render_s ss))
+       | _ -> ());
       (match List.assoc_opt "warnings" fs with
        | Some (`List ws) when ws <> [] ->
            let render_w = function
@@ -600,6 +620,33 @@ let load_manifest () =
         ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1
 
 let first_some a b = match a with Some _ -> a | None -> b
+
+let ticket_close_reason ~label ~tag_opt ~commit =
+  let ref_s = match tag_opt with Some t -> t | None -> Release.short_sha commit in
+  Printf.sprintf "Landed %s (%s)" label ref_s
+
+let close_tickets_fields ~dry_run ~reason ~ids =
+  try
+    let res = Ticket_store.auto_close_many ~dry_run ~ids ~reason () in
+    let closed = `List (List.map (fun id -> `Int id) res.Ticket_store.ac_closed) in
+    let skipped =
+      `List (List.map (fun (id, r) ->
+        `Assoc [ ("id", `Int id); ("reason", json_str r) ]) res.Ticket_store.ac_skipped) in
+    ([ ("closed_tickets", closed); ("skipped_tickets", skipped) ], [])
+  with Db.Error (_, v) ->
+    let msg =
+      match v with
+      | `Assoc fs -> (
+          match List.assoc_opt "error" fs with
+          | Some (`Assoc efs) -> (
+              match List.assoc_opt "guidance" efs with
+              | Some (`String g) when g <> "" -> g
+              | _ -> Yojson.Safe.to_string v)
+          | _ -> Yojson.Safe.to_string v)
+      | _ -> Yojson.Safe.to_string v in
+    let warn =
+      `Assoc [ ("code", json_str Names.w_ticket_close_failed); ("message", json_str msg) ] in
+    ([ ("closed_tickets", `List []); ("skipped_tickets", `List []) ], [ warn ])
 
 let do_publish_only opts id =
   let* () =
@@ -716,7 +763,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
     let target_ref = "refs/heads/" ^ target in
 
     (* Mode-specific validation and source resolution *)
-    let* (source_tip, qs_from_st, node_summaries, quest_path_opt, meta_opt) =
+    let* (source_tip, qs_from_st, node_summaries, quest_path_opt, meta_opt, closes_tickets) =
       match opts.quest, opts.commit with
       | Some q, None ->
           let* () = check_slug_r q in
@@ -765,6 +812,14 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
             match git_show src qjson_path with
             | Some raw -> Release.parse_quest_json raw
             | None -> Release.empty_quest_meta in
+          let* ct_ids =
+            match meta.Release.closes_tickets with
+            | Ok ids -> Ok ids
+            | Error errs ->
+                cli_error Names.e_invalid_spec
+                  (`Assoc [ ("quest", json_str q); ("file", json_str qjson_path);
+                            ("errors", `List (List.map json_str errs)) ])
+                  ("Invalid closes_tickets in " ^ qjson_path ^ ": " ^ String.concat "; " errs) 1 in
           let target_qstatus =
             match git_show ("refs/heads/" ^ target) qjson_path with
             | Some raw -> (Release.parse_quest_json raw).Release.status
@@ -783,14 +838,14 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
                 let subj = match s.last_commit with Some c -> commit_subject c | None -> "" in
                 Some { Release.node_id = n; state = s.st; commit = s.last_commit; subject = subj })
               folded in
-          Ok (src, qs.st, summaries, Some qjson_path, Some meta)
+          Ok (src, qs.st, summaries, Some qjson_path, Some meta, ct_ids)
       | None, Some raw_sha ->
           let* full = match resolve_commit raw_sha with
             | Some f -> Ok f
             | None ->
                 cli_error Names.e_commit_mismatch (`Assoc [ ("commit", json_str raw_sha) ])
                   "Commit does not exist; pass a valid commit SHA." 1 in
-          Ok (full, "", [], None, None)
+          Ok (full, "", [], None, None, [])
       | _ -> cli_usage "invalid release arguments" in
 
     (* Effective lifecycle resolution (quest > map > repo; zero silent defaults) *)
@@ -952,9 +1007,15 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
            else [ ("warnings", `List all_warnings) ]) in
 
       if opts.dry_run then begin
+        let (ticket_fields, ticket_warnings) =
+          match opts.quest with
+          | Some q ->
+              let treasons = ticket_close_reason ~label:q ~tag_opt ~commit:source_tip in
+              close_tickets_fields ~dry_run:true ~reason:treasons ~ids:closes_tickets
+          | None -> ([], []) in
         let extra_warnings =
           (if manifest_opt = None then [ Backpack.warning_no_repo_config () ] else [])
-          @ clamp_warnings in
+          @ clamp_warnings @ ticket_warnings in
         let (released_desks, kept_desks, branch_deleted, warnings) =
           match opts.quest with
           | Some q -> Worktree.cleanup_quest ~quest:q ~target ~source_tip ~dry_run:true
@@ -985,7 +1046,8 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           ("deployments", `List []);
           ("dry_run", `Bool true);
           ("notes", json_str notes.Release.body);
-        ] @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
+        ] @ ticket_fields
+          @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
         emit_verdict ~fmt:opts.fmt v;
         Ok 0
       end else begin
@@ -1062,6 +1124,12 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
                              e.ce_guidance target new_tip
                              (match tag_opt with Some t -> " and tagged " ^ t | None -> "") })
               | None -> Ok () in
+            let (ticket_fields, ticket_warnings) =
+              match opts.quest with
+              | Some q ->
+                  let treasons = ticket_close_reason ~label:q ~tag_opt ~commit:new_tip in
+                  close_tickets_fields ~dry_run:false ~reason:treasons ~ids:closes_tickets
+              | None -> ([], []) in
             let* release_url =
               match tag_opt, gh_repo with
               | Some t, Some r ->
@@ -1108,7 +1176,8 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
                 ("deployments", `List pd.pd_deployments);
                 ("dry_run", `Bool false);
                 ("notes", json_str notes.Release.body);
-              ] @ cleanup_fields ~extra_warnings:clamp_warnings released_desks kept_desks branch_deleted warnings) in
+              ] @ ticket_fields
+                @ cleanup_fields ~extra_warnings:(clamp_warnings @ ticket_warnings) released_desks kept_desks branch_deleted warnings) in
               emit_verdict ~fmt:opts.fmt v;
               Ok 0
             end
