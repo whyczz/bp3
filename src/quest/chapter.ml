@@ -672,11 +672,104 @@ let check_node_name (ctx : repo_ctx) =
         else None)
       (Quest_spec.nodes q)
 
+let contains_substr_ci ~haystack ~needle =
+  let h = String.lowercase_ascii haystack in
+  let n = String.lowercase_ascii needle in
+  let hn = String.length h and nn = String.length n in
+  if nn = 0 then true
+  else if nn > hn then false
+  else
+    let rec matches i j = j >= nn || (h.[i + j] = n.[j] && matches i (j + 1)) in
+    let rec scan i =
+      if i + nn > hn then false
+      else if matches i 0 then true
+      else scan (i + 1) in
+    scan 0
+
+let strip_dot_slash p =
+  if String.starts_with ~prefix:"./" p then String.sub p 2 (String.length p - 2) else p
+
+let is_skill_md_path p =
+  match String.split_on_char '/' (strip_dot_slash p) with
+  | [ "skills"; name; "SKILL.md" ] when name <> "" -> true
+  | _ -> false
+
+let is_skill_wiring_path p =
+  let base = Filename.basename (strip_dot_slash p) in
+  base = "skills.ml" || base = "dune"
+
+let mentions_skills_install (n : Quest_spec.node_spec) =
+  contains_substr_ci ~haystack:n.acceptance.done_when ~needle:"skills install"
+  || List.exists
+       (fun s -> contains_substr_ci ~haystack:s ~needle:"skills install")
+       n.acceptance.prove_by
+
+let check_split_skill_wiring (ctx : repo_ctx) =
+  let q = ctx.rc_quest in
+  if not (is_forward_only_quest q) then []
+  else
+    let ns = Quest_spec.nodes q in
+    let deps_tbl = Hashtbl.create (List.length ns) in
+    let wiring_tbl = Hashtbl.create (List.length ns) in
+    List.iter
+      (fun (n : Quest_spec.node_spec) ->
+        let cid = Store.canon_node_id n.id in
+        Hashtbl.replace deps_tbl cid (List.map Store.canon_node_id n.depends_on);
+        let paths = tokenize_paths n.output in
+        Hashtbl.replace wiring_tbl cid (List.exists is_skill_wiring_path paths))
+      ns;
+    let ancestors_of start_cid =
+      let visited = Hashtbl.create (List.length ns) in
+      let rec dfs stack =
+        match stack with
+        | [] -> ()
+        | cid :: rest ->
+            let deps = Option.value (Hashtbl.find_opt deps_tbl cid) ~default:[] in
+            let next =
+              List.filter
+                (fun d ->
+                  if d = start_cid || Hashtbl.mem visited d then false
+                  else (Hashtbl.replace visited d true; true))
+                deps in
+            dfs (next @ rest) in
+      dfs [ start_cid ];
+      visited in
+    let has_wiring cid = Option.value (Hashtbl.find_opt wiring_tbl cid) ~default:false in
+    List.filter_map
+      (fun (n : Quest_spec.node_spec) ->
+        let paths = tokenize_paths n.output in
+        if List.exists is_skill_md_path paths && mentions_skills_install n then
+          let cid = Store.canon_node_id n.id in
+          let up = ancestors_of cid in
+          let upstream_has_wiring =
+            Hashtbl.fold (fun anc _ acc -> acc || has_wiring anc) up false in
+          if has_wiring cid || upstream_has_wiring then None
+          else
+            let downstream_wiring_nodes =
+              List.filter_map
+                (fun (m : Quest_spec.node_spec) ->
+                  let m_cid = Store.canon_node_id m.id in
+                  if m_cid <> cid && (not (Hashtbl.mem up m_cid)) && has_wiring m_cid then
+                    Some m.id
+                  else None)
+                ns in
+            match downstream_wiring_nodes with
+            | [] -> None
+            | holders ->
+                Some
+                  (mk ~evidence:n.id Nodes "chapter.split_skill_wiring" Minor
+                     (Printf.sprintf
+                        "Node %s outputs a SKILL.md and tests 'skills install' in acceptance, but skills.ml/dune wiring is deferred to downstream node(s): %s. Move wiring into %s or an upstream dependency."
+                        n.id (String.concat ", " holders) n.id))
+        else None)
+      ns
+
 let check_nodes (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let ns = Quest_spec.nodes q in
   let tldr_fs = check_node_tldr ctx in
   let name_fs = check_node_name ctx in
+  let split_wiring_fs = check_split_skill_wiring ctx in
   let mix_fs =
     List.filter_map
       (fun (n : Quest_spec.node_spec) ->
@@ -715,7 +808,7 @@ let check_nodes (ctx : repo_ctx) =
            let ch_ts = match n.chapters with Some nc -> node_chapter_texts nc | None -> [] in
            [ n.title; n.intent ] @ Option.to_list n.tldr @ n.notes @ ch_ts)
          ns) in
-  tldr_fs @ name_fs @ mix_fs @ fanout_fs @ alias_fs
+  tldr_fs @ name_fs @ mix_fs @ fanout_fs @ split_wiring_fs @ alias_fs
 
 (* ---------- chapter registry & runners ---------- *)
 

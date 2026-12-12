@@ -56,7 +56,8 @@ let default_preflight_full =
   }
 
 let mk_node ?(id = "node-core-1-engine") ?(node = "core.1") ?(tldr = Some "Implement core engine logic cleanly.")
-    ?(kind = Store.Code) ?(lane = "micro") ?(output = "src/a.ml") ?(intent = "do work") ?(chapters = None) () =
+    ?(kind = Store.Code) ?(lane = "micro") ?(depends_on = []) ?(output = "src/a.ml")
+    ?(intent = "do work") ?(prove_by = [ "make check" ]) ?(done_when = "green") ?(chapters = None) () =
   {
     Quest_spec.id;
     node;
@@ -64,10 +65,10 @@ let mk_node ?(id = "node-core-1-engine") ?(node = "core.1") ?(tldr = Some "Imple
     tldr;
     kind;
     lane;
-    depends_on = [];
+    depends_on;
     intent;
     output;
-    acceptance = { objective = "obj"; prove_by = [ "make check" ]; done_when = "green"; trace = [] };
+    acceptance = { objective = "obj"; prove_by; done_when; trace = [] };
     target = None;
     max_iterations = None;
     notes = [];
@@ -564,9 +565,78 @@ let case_depends_on_cross_repo_chapter_checks _ =
   let fs_soft = Chapter.check_quest ~chapter:Chapter.Scope (mk_ctx ~resolve_dep:(Some resolver) q_soft) in
   assert_bool "unlanded/canceled deps are non-blocking" (not (Chapter.has_blocking fs_soft))
 
+let case_split_skill_wiring_lint _ =
+  (* 1. Positive: Node A outputs SKILL.md + done_when tests skills install; downstream Node B outputs src/skills/skills.ml *)
+  let a_split =
+    mk_node ~id:"node-tutor-1-skill" ~node:"tutor.1" ~output:"skills/tutor/SKILL.md"
+      ~done_when:"bp3 skills install registers tutor cleanly" () in
+  let b_wire =
+    mk_node ~id:"node-tutor-2-wire" ~node:"tutor.2" ~depends_on:[ "node-tutor-1-skill" ]
+      ~output:"src/skills/skills.ml, test/unit/test_skills.ml" () in
+  let fs_split = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ a_split; b_wire ])) in
+  let split_f =
+    List.find_opt (fun (f : Chapter.finding) -> f.f_rule_id = "chapter.split_skill_wiring") fs_split in
+  (match split_f with
+   | None -> assert_failure "expected chapter.split_skill_wiring finding on node-tutor-1-skill"
+   | Some f ->
+       assert_equal Chapter.Nodes f.f_chapter;
+       assert_equal Chapter.Minor f.f_severity;
+       assert_equal (Some "node-tutor-1-skill") f.f_evidence;
+       assert_bool "message names downstream wiring node" (has f.f_message "node-tutor-2-wire"));
+  assert_bool "chapter.split_skill_wiring is non-blocking" (not (Chapter.has_blocking fs_split));
+  (* Also fires via prove_by (case-insensitive) and downstream dune wiring *)
+  let a_prove =
+    mk_node ~id:"node-tutor-1-skill" ~node:"tutor.1" ~output:"skills/tutor/SKILL.md"
+      ~prove_by:[ "make check"; "./bin/bp3 SKILLS INSTALL" ] ~done_when:"green" () in
+  let b_dune =
+    mk_node ~id:"node-tutor-2-dune" ~node:"tutor.2" ~depends_on:[ "node-tutor-1-skill" ]
+      ~output:"src/skills/dune" () in
+  let fs_dune = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ a_prove; b_dune ])) in
+  assert_bool "prove_by + downstream dune emits chapter.split_skill_wiring"
+    (List.exists (fun (f : Chapter.finding) ->
+       f.f_rule_id = "chapter.split_skill_wiring"
+       && f.f_severity = Chapter.Minor
+       && f.f_evidence = Some "node-tutor-1-skill"
+       && has f.f_message "node-tutor-2-dune") fs_dune);
+  (* 2. Negative: wiring in the SAME node -> stays quiet on chapter.split_skill_wiring *)
+  let a_same =
+    mk_node ~id:"node-tutor-1-same" ~node:"tutor.1"
+      ~output:"skills/tutor/SKILL.md, src/skills/skills.ml"
+      ~done_when:"bp3 skills install works" () in
+  let fs_same = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ a_same ])) in
+  assert_bool "same-node wiring stays quiet"
+    (not (List.mem "chapter.split_skill_wiring" (rule_ids fs_same)));
+  (* 3. Negative: wiring in an UPSTREAM node (direct & transitive) -> stays quiet *)
+  let u_wire =
+    mk_node ~id:"node-tutor-1-wire" ~node:"tutor.1" ~output:"src/skills/skills.ml" () in
+  let u_mid =
+    mk_node ~id:"node-tutor-2-docs" ~node:"tutor.2" ~depends_on:[ "node-tutor-1-wire" ]
+      ~output:"docs/notes.md" () in
+  let u_skill =
+    mk_node ~id:"node-tutor-3-skill" ~node:"tutor.3" ~depends_on:[ "node-tutor-2-docs" ]
+      ~output:"skills/tutor/SKILL.md" ~done_when:"bp3 skills install works" () in
+  let fs_up = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ u_wire; u_mid; u_skill ])) in
+  assert_bool "upstream wiring stays quiet"
+    (not (List.mem "chapter.split_skill_wiring" (rule_ids fs_up)));
+  (* 4. Negative: SKILL.md node without mentioning 'skills install' -> stays quiet *)
+  let a_no_install =
+    mk_node ~id:"node-tutor-1-skill" ~node:"tutor.1" ~output:"skills/tutor/SKILL.md"
+      ~prove_by:[ "make check" ] ~done_when:"SKILL.md prose reviewed" () in
+  let fs_no_install =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ a_no_install; b_wire ])) in
+  assert_bool "node without skills install mention stays quiet"
+    (not (List.mem "chapter.split_skill_wiring" (rule_ids fs_no_install)));
+  (* 5. Negative: landed quest skips forward-only lint *)
+  let fs_landed =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes
+      (mk_ctx (mk_quest ~status:(Some "landed") [ a_split; b_wire ])) in
+  assert_bool "landed quest stays quiet"
+    (not (List.mem "chapter.split_skill_wiring" (rule_ids fs_landed)))
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_split_skill_wiring_lint" >:: case_split_skill_wiring_lint;
        "case_llm_tool_domain_alpha_contract_gates" >:: case_llm_tool_domain_alpha_contract_gates;
        "case_depends_on_cross_repo_chapter_checks" >:: case_depends_on_cross_repo_chapter_checks;
        "case_ticket_50_node_blast_wide_advisory" >:: case_ticket_50_node_blast_wide_advisory;
