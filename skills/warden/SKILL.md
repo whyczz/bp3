@@ -12,7 +12,7 @@ waste. Replaces `/trial` as the single landing and self-improvement
 skill.
 
 One output:
-- With `<quest>` (landed or proposed after `/red-ink`): diligence gate (when landing), Landing IIUC + runnable demo (when landing), `bp3 warden <quest>` findings + `planned_gates` + Warden Chapters (`design_followup_unlanded`, `open_questions_survived`, `grade_rule_ids`, `feedback_rollup`, plus red-ink rules `red_ink_slice_thrash`, `red_ink_baseline_rewrite`, `red_ink_lgtm_unverified`, `red_ink_tick_drift`), full-lifecycle `bp3 warden human-log <quest>` insights, standalone `docs/quests/<quest>/feedback.json` when landing, and ranked, evidence-backed harness proposals for owner disposal.
+- With `<quest-or-map>` (landed/proposed quest or map after `/red-ink`): diligence gate (when landing a quest), Landing IIUC + runnable demo (when landing), `bp3 warden <target>` findings + `planned_gates` + Warden Chapters (`design_followup_unlanded`, `open_questions_survived`, `grade_rule_ids`, `feedback_rollup`, plus red-ink rules `red_ink_slice_thrash`, `red_ink_baseline_rewrite`, `red_ink_lgtm_unverified`, `red_ink_tick_drift` across both quests and recursive map `plan:<child>` reviews; fails closed `E_CONFLICT` if a quest and map share a slug), full-lifecycle `bp3 warden human-log <target>` insights, standalone `docs/quests/<quest>/feedback.json` when landing, and ranked, evidence-backed harness proposals for owner disposal.
 - With `--session <id|latest>` (standalone post-`/red-ink` or ad-hoc review): `bp3 warden --session <id|latest>` + `bp3 warden human-log --session <id|latest> [--phase red-ink]` (drilling in with `bp3 warden query`) and ranked, evidence-backed proposals in chat.
 - With no `<quest>`: repo-wide `bp3 warden` sweep (repo invariants + last 5 unreviewed quests without `feedback.json`) and ranked, evidence-backed proposals.
 
@@ -56,10 +56,11 @@ copy, owner as gate) and settle it first.
      when `asciinema` is installed, or run `demo.sh` live and quote
      its observed output.
 2. **Deterministic audit (`bp3 warden`) & full-session human involvement (`human-log` / `query`):**
-   - Run `./bin/bp3 warden <quest>` (or `bp3 warden <quest>` in host
-     mode; discovers quests via `quest.json`, including proposed quests;
+   - Run `./bin/bp3 warden <quest-or-map>` (or `bp3 warden <quest-or-map>` in host
+     mode; discovers quests via `quest.json` and maps via `docs/maps/<m>/map.json`
+     / SQLite `maps` / `red_ink_events`, refusing `E_CONFLICT` if both share a slug;
      use `--session latest`
-     for standalone post-`/red-ink` sessions, or omit `<quest>` for a repo
+     for standalone post-`/red-ink` sessions, or omit target for a repo
      sweep).
    - `bp3 warden` runs Warden Chapters alongside the git/session checks:
      - `design_followup_unlanded` (verifies every `chapters.red_chair`
@@ -89,11 +90,12 @@ copy, owner as gate) and settle it first.
      subsequent slices and `/compact` until `PAUSE_AND_REFLECT` `Resume`);
      fold recurring `scratchpad_gotchas` alongside `findings` and
      `human-log` into ranked harness proposals.
-   - Run `bp3 warden human-log <quest>` (or `--session latest` /
+   - Run `bp3 warden human-log <quest-or-map>` (or `--session latest` /
      `--phase red-ink`; extracts AGY `USER_INPUT` + `ask_question` /
      `AskUserQuestion` `TOOL_RESULT` on `/tmp/bp3-desks/*/drafts/red-ink-*`,
      recognizes `quest.red-ink.json`, `map.red-ink.json`,
-     `quest.2b-reviewed.json`, `bp3 red-ink`, and `feedback.json`) across
+     `quest.2b-reviewed.json`, `bp3 red-ink`, `bp3 map`, and `feedback.json`,
+     keeping recursive map `plan:<child>` turns in-scope) across
      `init -> red-ink -> induct -> fin`, drilling in with
      `bp3 warden query <session-id|latest> --around <step> [--window 5]`,
      and fold recurring friction into ranked proposals.
