@@ -1102,4 +1102,39 @@ assert jq -e '.ok == true and .sessions == [] and (.interactions | length) == 0'
 out_w_cold=$(bp warden --session cold-grade-1 --dir "$work/empty" --pi-dir "$pi_sub" --agy-dir "$work/empty")
 assert jq -e '.ok == true and .human_turns_count == 0' <<< "$out_w_cold" >/dev/null
 
+# 23. Ticket #90: strictly additive post-land test-only commit reports Minor post_land_test_coverage
+# (0 post_land_bugfix), while weakened test line (d > 0) or mixed prod+test reports Major post_land_bugfix.
+git checkout -q -b quest/2026-12-13-qtestcov
+mkdir -p docs/quests/2026-12-13-qtestcov test
+cat > docs/quests/2026-12-13-qtestcov/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-13-qtestcov","status":"proposed","date":"2026-12-13","title":"TestCov","tldr":"Test coverage split.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-tc-1","title":"TC1","tldr":"Land base code.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-13-qtestcov/quest.json && git commit -qm "docs: frame qtestcov"
+bp q c 2026-12-13-qtestcov --file docs/quests/2026-12-13-qtestcov/quest.json >/dev/null
+echo tc_base >> a.txt && git add a.txt && git commit -qm "feat: tc base"
+sha_tc1=$(git rev-parse HEAD)
+bp q 2026-12-13-qtestcov n node-tc-1 e handoff --commit "$sha_tc1" --reason "tc1" >/dev/null
+bp q 2026-12-13-qtestcov n node-tc-1 e grade --verdict ship --reason "clean" >/dev/null
+# 23a. Strictly additive test-only commit (+3 -0 across test/ + *.test.mjs) -> Minor post_land_test_coverage, 0 post_land_bugfix
+printf 'line1\nline2\n' > test/test_materials.ml
+printf 'export const ok = true;\n' > extension.test.mjs
+git add test/test_materials.ml extension.test.mjs && git commit -qm "test: add grader-requested coverage"
+out_tc_add=$(bp warden 2026-12-13-qtestcov --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "1 commits")' <<< "$out_tc_add" >/dev/null
+assert jq -e 'all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_tc_add" >/dev/null
+# 23b. Deleting/modifying an existing test line (+1 -1) -> Major post_land_bugfix
+printf 'line1\nline2_changed\n' > test/test_materials.ml
+git add test/test_materials.ml && git commit -qm "test: weaken existing line"
+out_tc_weak=$(bp warden 2026-12-13-qtestcov --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "1 commits")' <<< "$out_tc_weak" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits")' <<< "$out_tc_weak" >/dev/null
+# 23c. Mixed prod + additive test commit -> Major post_land_bugfix (2 commits)
+echo tc_prod >> a.txt
+printf 'line3\n' >> test/test_materials.ml
+git add a.txt test/test_materials.ml && git commit -qm "fix: prod plus test"
+out_tc_mix=$(bp warden 2026-12-13-qtestcov --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "1 commits")' <<< "$out_tc_mix" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "2 commits")' <<< "$out_tc_mix" >/dev/null
+git checkout -q master
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

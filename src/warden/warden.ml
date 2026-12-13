@@ -73,6 +73,7 @@ type post_land_commit = {
   plc_sha : string;
   plc_subject : string;
   plc_ts : float option;
+  plc_files : (string * (int * int) option) list option;
 }
 
 type quest_evidence = {
@@ -714,6 +715,49 @@ let applied_shas_for_quest ev quest =
   |> List.concat_map (fun fb -> fb.fb_applied_shas)
   |> List.sort_uniq String.compare
 
+let is_test_path raw_path =
+  let p = String.trim raw_path in
+  if p = "" then false
+  else
+    let lower = String.lowercase_ascii p in
+    let base = Filename.basename lower in
+    let is_rejected_file =
+      String.starts_with ~prefix:"scripts/" lower
+      || base = "dune"
+      || base = "dune-project"
+      || List.exists (fun suf -> Filename.check_suffix base suf)
+           [ ".tsv"; ".json"; ".yaml"; ".yml"; ".toml"; ".lock"; ".md" ] in
+    if is_rejected_file then false
+    else
+      let in_test_dir =
+        String.starts_with ~prefix:"test/" lower
+        || String.starts_with ~prefix:"tests/" lower
+        || Tx.contains lower "/test/"
+        || Tx.contains lower "/tests/" in
+      let has_ext =
+        base <> "" && base.[0] <> '.'
+        &&
+        match String.rindex_opt base '.' with
+        | Some i -> i > 0 && i + 1 < String.length base
+        | None -> false in
+      let has_test_basename =
+        (String.starts_with ~prefix:"test_" base && Filename.check_suffix base ".ml")
+        || (has_ext
+            && (Tx.contains base "_test."
+                || Tx.contains base ".test."
+                || Tx.contains base "_spec.")) in
+      in_test_dir || has_test_basename
+
+let is_additive_test_only_commit (c : post_land_commit) =
+  match c.plc_files with
+  | Some (_ :: _ as fs) ->
+      List.for_all
+        (function
+          | (p, Some (a, 0)) -> is_test_path p && a > 0
+          | _ -> false)
+        fs
+  | _ -> false
+
 let plug_post_land_commits ev =
   List.concat_map (fun qe ->
       let (gate_fixes, post_goal_fixes) =
@@ -721,17 +765,24 @@ let plug_post_land_commits ev =
       let applied = applied_shas_for_quest ev qe.qe_quest in
       let unexempt_post =
         List.filter (fun c -> not (is_applied_sha applied c.plc_sha)) post_goal_fixes in
+      let (test_cov_post, bugfix_post) =
+        List.partition is_additive_test_only_commit unexempt_post in
       let f_gate =
         mk_commit_finding ~rule:"human_gate_fix" ~severity:Minor
           ~threshold:"> 0 human-gate commits"
           ~summary_prefix:"commit(s) authored while planned human-gate was open before goal_fin"
           ~quest:qe.qe_quest gate_fixes in
+      let f_test_cov =
+        mk_commit_finding ~rule:"post_land_test_coverage" ~severity:Minor
+          ~threshold:"> 0 additive post-land test-only commits"
+          ~summary_prefix:"additive post-land test-only commit(s) after final node_fin"
+          ~quest:qe.qe_quest test_cov_post in
       let f_post =
         mk_commit_finding ~rule:"post_land_bugfix" ~severity:Major
           ~threshold:"> 0 post-land commits"
           ~summary_prefix:"non-status fix commit(s) after final node_fin"
-          ~quest:qe.qe_quest unexempt_post in
-      List.filter_map Fun.id [ f_gate; f_post ]) ev.ev_quests
+          ~quest:qe.qe_quest bugfix_post in
+      List.filter_map Fun.id [ f_gate; f_test_cov; f_post ]) ev.ev_quests
 
 (* Intentional owner gates: approved --kind human-gate and human-actor nodes
    surfaced cleanly without inflating human_steer defects (warden-planned-gates

@@ -95,11 +95,39 @@ let is_status_only_path q path =
         || (slug = q && (String.starts_with ~prefix:"demo/" rel
                          || String.starts_with ~prefix:"trial/" rel))
 
-let is_release_commit_subject sha =
-  let subj, code = git_out [ "show"; "-s"; "--format=%s"; sha ] in
-  code = 0 &&
-  (String.starts_with ~prefix:"chore(release): v" subj
-   || String.starts_with ~prefix:"chore(promote): " subj)
+let parse_numstat_entries out =
+  let strip_cr s =
+    let n = String.length s in
+    if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s in
+  let lines =
+    String.split_on_char '\n' out
+    |> List.map strip_cr
+    |> List.filter (fun l -> l <> "") in
+  let rec loop acc = function
+    | [] -> Some (List.rev acc)
+    | line :: rest ->
+        (match String.index_opt line '\t' with
+         | None -> None
+         | Some i1 ->
+             (match String.index_from_opt line (i1 + 1) '\t' with
+              | None -> None
+              | Some i2 ->
+                  let a_s = String.sub line 0 i1 in
+                  let d_s = String.sub line (i1 + 1) (i2 - i1 - 1) in
+                  let path = String.sub line (i2 + 1) (String.length line - i2 - 1) in
+                  if path = "" then None
+                  else if a_s = "-" && d_s = "-" then
+                    loop ((path, None) :: acc) rest
+                  else
+                    (match int_of_string_opt a_s, int_of_string_opt d_s with
+                     | Some a, Some d when a >= 0 && d >= 0 ->
+                         loop ((path, Some (a, d)) :: acc) rest
+                     | _ -> None))) in
+  loop [] lines
+
+let is_release_subject subj =
+  String.starts_with ~prefix:"chore(release): v" subj
+  || String.starts_with ~prefix:"chore(promote): " subj
 
 let is_release_only_path q path =
   is_status_only_path q path
@@ -110,17 +138,24 @@ let is_release_only_path q path =
 let file_is_status_only_at ~q ~sha:_ path =
   is_status_only_path q path
 
-let commit_is_status_only q sha =
-  let out, code = git_out [ "diff-tree"; "--no-commit-id"; "--name-only"; "-r"; sha ] in
-  if code <> 0 then true
+(* Single git diff-tree --numstat --no-renames call per post-land commit:
+   - None => exempt status-only or release-only commit
+   - Some None => git failure, malformed numstat, or empty diff (fail closed to Major)
+   - Some (Some entries) => non-exempt commit with per-file numstat entries *)
+let inspect_post_land_commit ~q ~sha ~subj =
+  let out, code = git_out [ "diff-tree"; "--no-commit-id"; "--numstat"; "--no-renames"; "-r"; sha ] in
+  if code <> 0 then Some None
   else
-    let files =
-      String.split_on_char '\n' out
-      |> List.map String.trim
-      |> List.filter (fun s -> s <> "") in
-    files = []
-    || List.for_all (file_is_status_only_at ~q ~sha) files
-    || (is_release_commit_subject sha && List.for_all (is_release_only_path q) files)
+    match parse_numstat_entries out with
+    | None -> Some None
+    | Some [] -> Some None
+    | Some entries ->
+        let files = List.map fst entries in
+        let exempt =
+          List.for_all (file_is_status_only_at ~q ~sha) files
+          || (is_release_subject subj && List.for_all (is_release_only_path q) files) in
+        if exempt then None
+        else Some (Some entries)
 
 let last_land_commit (nodes : Warden.node_evidence list) =
   let all_terminal = nodes <> [] && List.for_all (fun (ne : Warden.node_evidence) ->
@@ -204,9 +239,11 @@ let post_land_commits_for q nodes =
                           | Some i2 ->
                               let ct_s = String.sub ln (i1 + 1) (i2 - i1 - 1) in
                               let subj = String.sub ln (i2 + 1) (String.length ln - i2 - 1) in
-                              if commit_is_status_only q sha then None
-                              else Some { Warden.plc_sha = sha; plc_subject = subj;
-                                          plc_ts = float_of_string_opt ct_s }))
+                              match inspect_post_land_commit ~q ~sha ~subj with
+                              | None -> None
+                              | Some plc_files ->
+                                  Some { Warden.plc_sha = sha; plc_subject = subj;
+                                         plc_ts = float_of_string_opt ct_s; plc_files }))
 
 (* ---------- full-session discovery, human-log & query (warden-planned-gates session.2) ---------- *)
 
@@ -876,22 +913,14 @@ let load_red_ink_human_turns q ~events ~ds ~pds ~ads =
    Binary '-' fields count as 0. Returns None if there are no handoff commits
    or if any unique commit cannot be resolved or parsed. *)
 let parse_numstat_lines out =
-  let lines =
-    String.split_on_char '\n' out
-    |> List.map String.trim
-    |> List.filter (fun l -> l <> "") in
-  let parse_field s =
-    if s = "-" then Some 0 else int_of_string_opt s in
-  let rec loop adds dels = function
-    | [] -> Some (adds, dels)
-    | line :: rest ->
-        (match String.split_on_char '\t' line with
-         | a_s :: d_s :: _ ->
-             (match parse_field a_s, parse_field d_s with
-              | Some a, Some d -> loop (adds + a) (dels + d) rest
-              | _ -> None)
-         | _ -> None) in
-  loop 0 0 lines
+  Option.map
+    (List.fold_left
+       (fun (adds, dels) (_, stat) ->
+          match stat with
+          | Some (a, d) -> (adds + a, dels + d)
+          | None -> (adds, dels))
+       (0, 0))
+    (parse_numstat_entries out)
 
 let handoff_commit_shas (entries : Warden.ledger_entry list) =
   List.filter_map

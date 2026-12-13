@@ -288,7 +288,7 @@ let case_plug_7_desk_leak _ =
   assert_bool "3 refusals fires" (has_rule "desk_leak" (Warden.run (mk_ev [ mk_quest ~nodes:[ mk_ref 3 ] () ])))
 
 let case_plug_8_post_land_bugfix _ =
-  let plc = [ { Warden.plc_sha = "deadbeef123456"; plc_subject = "fix: missed edge case"; plc_ts = None } ] in
+  let plc = [ { Warden.plc_sha = "deadbeef123456"; plc_subject = "fix: missed edge case"; plc_ts = None; plc_files = None } ] in
   let fs = Warden.run (mk_ev [ mk_quest ~post_land:plc () ]) in
   assert_bool "post_land fires" (has_rule "post_land_bugfix" fs);
   let f = find_rule "post_land_bugfix" fs in
@@ -1412,10 +1412,10 @@ let case_human_gate_fix_split_from_post_land_bugfix _ =
         entry ~ts:approve_ts ~to_:"landed" ~reason:"live dogfood ok" "approve";
       ];
       ne_samples = []; ne_diff_churn = None; ne_lane = None; ne_code_files = None } in
-  let c_dogfood = { Warden.plc_sha = "64a932c9999"; plc_subject = "fix: live dogfood tweak"; plc_ts = Some (sec "2026-12-04T10:05:00Z") } in
-  let c_at_bound = { Warden.plc_sha = "77b932c9999"; plc_subject = "fix: exact approve second"; plc_ts = Some (sec "2026-12-04T10:10:00Z") } in
-  let c_post = { Warden.plc_sha = "deadbeef000"; plc_subject = "fix: post-goal_fin hotfix"; plc_ts = Some (sec "2026-12-04T10:15:00Z") } in
-  let c_nots = { Warden.plc_sha = "beefdead000"; plc_subject = "fix: missing ts"; plc_ts = None } in
+  let c_dogfood = { Warden.plc_sha = "64a932c9999"; plc_subject = "fix: live dogfood tweak"; plc_ts = Some (sec "2026-12-04T10:05:00Z"); plc_files = None } in
+  let c_at_bound = { Warden.plc_sha = "77b932c9999"; plc_subject = "fix: exact approve second"; plc_ts = Some (sec "2026-12-04T10:10:00Z"); plc_files = None } in
+  let c_post = { Warden.plc_sha = "deadbeef000"; plc_subject = "fix: post-goal_fin hotfix"; plc_ts = Some (sec "2026-12-04T10:15:00Z"); plc_files = None } in
+  let c_nots = { Warden.plc_sha = "beefdead000"; plc_subject = "fix: missing ts"; plc_ts = None; plc_files = None } in
   (* 1. Pre-goal_fin commits during open human-gate -> human_gate_fix (Minor), 0 post_land_bugfix *)
   let nodes_hg = [ code_node; gate_node ~kind:"human-gate" ~approve_ts:"2026-12-04T10:10:00Z" ] in
   let fs_gate = Warden.run (mk_ev [ mk_quest ~nodes:nodes_hg ~post_land:[ c_dogfood; c_at_bound ] () ]) in
@@ -1469,9 +1469,9 @@ let case_feedback_applied_shas_exempt_post_land_bugfix _ =
   let other_fb =
     Option.get (Warden.parse_feedback_json ~quest:"q-other"
       {|{"quest":"q-other","proposals":[{"disposition":"applied 9999999"}]}|}) in
-  let c1 = { Warden.plc_sha = "c2a8922111111111111111111111111111111111"; plc_subject = "fix(warden): minor 1"; plc_ts = None } in
-  let c2 = { Warden.plc_sha = "DBD7DDF222222222222222222222222222222222"; plc_subject = "fix(warden): minor 2"; plc_ts = None } in
-  let c_unrec = { Warden.plc_sha = "9999999333333333333333333333333333333333"; plc_subject = "fix: unrecorded hotfix"; plc_ts = None } in
+  let c1 = { Warden.plc_sha = "c2a8922111111111111111111111111111111111"; plc_subject = "fix(warden): minor 1"; plc_ts = None; plc_files = None } in
+  let c2 = { Warden.plc_sha = "DBD7DDF222222222222222222222222222222222"; plc_subject = "fix(warden): minor 2"; plc_ts = None; plc_files = None } in
+  let c_unrec = { Warden.plc_sha = "9999999333333333333333333333333333333333"; plc_subject = "fix: unrecorded hotfix"; plc_ts = None; plc_files = None } in
   (* All post-land commits recorded in q-auto feedback.json -> 0 post_land_bugfix *)
   let ev_clean = mk_ev ~feedback_records:[ fb; other_fb ]
       [ mk_quest ~quest:"q-auto" ~nodes:[ clean_node () ] ~post_land:[ c1; c2 ] () ] in
@@ -1516,7 +1516,8 @@ let law_post_land_commit_split_conserves_commits =
         List.mapi (fun i m_opt ->
             { Warden.plc_sha = Printf.sprintf "sha%04d" i;
               plc_subject = "s";
-              plc_ts = Option.map sec m_opt }) raw_ts in
+              plc_ts = Option.map sec m_opt;
+              plc_files = None }) raw_ts in
       let (gate_cs, post_cs) = Warden.classify_post_land_commits [ code_node; gate_node ] commits in
       let conserved = List.length gate_cs + List.length post_cs = List.length commits in
       let gate_ok =
@@ -2275,8 +2276,93 @@ let case_cold_subagent_prompt_and_cd_stripped_cmd_head _ =
   assert_bool "cd-prefixed make check-full triggers full_gate_in_author"
     (has_rule "full_gate_in_author" fs_fg)
 
+let case_additive_test_only_post_land_split_and_fail_closed _ =
+  (* 1. is_test_path acceptance & rejection boundaries *)
+  List.iter (fun p -> assert_bool ("expected test path: " ^ p) (Warden.is_test_path p))
+    [ "test/test_materials.ml"; "tests/unit.py"; "extensions/bp3/test/fsm.test.ts";
+      "pkg/tests/bar.go"; "src/foo_test.go"; "extension.test.mjs"; "test_foo.ml";
+      "bar_spec.rb"; "test/warden.sh" ];
+  List.iter (fun p -> assert_bool ("expected non-test path: " ^ p) (not (Warden.is_test_path p)))
+    [ ""; "src/warden/warden.ml"; "scripts/test_helper.sh"; "test/unit/dune";
+      "test/dune-project"; "test/suites.tsv"; "test/fixture.json"; "test/cfg.yaml";
+      "test/cfg.yml"; "test/cfg.toml"; "test/pkg.lock"; "test/README.md";
+      "foo_test."; ".test.ts" ];
+  (* 2. Shared Warden_io.parse_numstat_entries *)
+  assert_equal
+    (Some [ ("test/test_materials.ml", Some (18, 0)); ("test/img.png", None) ])
+    (Warden_io.parse_numstat_entries "18\t0\ttest/test_materials.ml\n-\t-\ttest/img.png\n");
+  assert_equal None (Warden_io.parse_numstat_entries "bad line without tabs");
+  assert_equal None (Warden_io.parse_numstat_entries "-\t0\ttest/half.bin");
+  assert_equal None (Warden_io.parse_numstat_entries "1\t2\t");
+  (* 3. Strictly additive test-only commit -> Minor post_land_test_coverage, 0 post_land_bugfix *)
+  let mk_plc sha subj files =
+    { Warden.plc_sha = sha; plc_subject = subj; plc_ts = None; plc_files = files } in
+  let c_add_test =
+    mk_plc "aaaa11112222" "test: add materials regression"
+      (Some [ ("test/test_materials.ml", Some (18, 0)); ("extension.test.mjs", Some (5, 0)) ]) in
+  let fs_add = Warden.run (mk_ev [ mk_quest ~post_land:[ c_add_test ] () ]) in
+  assert_bool "fires post_land_test_coverage" (has_rule "post_land_test_coverage" fs_add);
+  assert_bool "does NOT fire post_land_bugfix" (not (has_rule "post_land_bugfix" fs_add));
+  let f_tc = find_rule "post_land_test_coverage" fs_add in
+  assert_equal Warden.Minor f_tc.severity;
+  assert_equal Warden.Git f_tc.layer;
+  assert_equal ~printer:Fun.id "1 commits" f_tc.observed;
+  assert_equal ~printer:Fun.id "git:aaaa111" f_tc.evidence_ref;
+  (* 4. Weakened test line (d > 0), mixed prod+test, config/script, 0-add, binary, empty, and None all fail closed to Major post_land_bugfix *)
+  let fail_closed_cases = [
+    ("weakened test line", Some [ ("test/test_materials.ml", Some (2, 1)) ]);
+    ("mixed prod+test", Some [ ("src/foo.ml", Some (1, 0)); ("test/test_foo.ml", Some (10, 0)) ]);
+    ("test config dune", Some [ ("test/unit/dune", Some (3, 0)) ]);
+    ("scripts/ prefix", Some [ ("scripts/test_helper.sh", Some (5, 0)) ]);
+    ("zero additions", Some [ ("test/test_foo.ml", Some (0, 0)) ]);
+    ("binary test file", Some [ ("test/snapshot.png", None) ]);
+    ("empty file list", Some []);
+    ("missing numstat None", None);
+  ] in
+  List.iter (fun (label, files) ->
+      let c = mk_plc "deadbeef9999" ("test: " ^ label) files in
+      let fs = Warden.run (mk_ev [ mk_quest ~post_land:[ c ] () ]) in
+      assert_bool (label ^ " must fire Major post_land_bugfix")
+        (has_rule "post_land_bugfix" fs && (find_rule "post_land_bugfix" fs).severity = Warden.Major);
+      assert_bool (label ^ " must NOT fire post_land_test_coverage")
+        (not (has_rule "post_land_test_coverage" fs)))
+    fail_closed_cases;
+  (* 5. Both additive test-only and real bugfix emit both rules with accurate counts *)
+  let c_bug = mk_plc "bbbb22223333" "fix: prod edge" (Some [ ("src/a.ml", Some (3, 1)) ]) in
+  let fs_both = Warden.run (mk_ev [ mk_quest ~post_land:[ c_add_test; c_bug ] () ]) in
+  assert_equal ~printer:Fun.id "1 commits" (find_rule "post_land_test_coverage" fs_both).observed;
+  assert_equal ~printer:Fun.id "1 commits" (find_rule "post_land_bugfix" fs_both).observed
+
+let law_additive_test_only_fails_closed =
+  let open QCheck2.Gen in
+  let path_gen =
+    oneof [
+      return "test/unit/test_a.ml";
+      return "extension.test.mjs";
+      return "src/main.ml";
+      return "test/suites.tsv";
+      return "scripts/check.sh";
+    ] in
+  let stat_gen = option (pair (int_range 0 20) (int_range 0 5)) in
+  let files_gen = option (list_size (int_range 0 4) (pair path_gen stat_gen)) in
+  QCheck2.Test.make ~count:200 ~name:"law_additive_test_only_fails_closed" files_gen
+    (fun plc_files ->
+       let c = { Warden.plc_sha = "abcdef1234"; plc_subject = "t"; plc_ts = None; plc_files } in
+       let expected =
+         match plc_files with
+         | Some (_ :: _ as fs) ->
+             List.for_all
+               (function
+                 | (p, Some (a, 0)) -> Warden.is_test_path p && a > 0
+                 | _ -> false)
+               fs
+         | _ -> false in
+       Warden.is_additive_test_only_commit c = expected)
+
 let suite =
   "warden" >::: [
+    "case_additive_test_only_post_land_split_and_fail_closed" >:: case_additive_test_only_post_land_split_and_fail_closed;
+    QCheck_ounit.to_ounit2_test law_additive_test_only_fails_closed;
     "case_cold_subagent_prompt_and_cd_stripped_cmd_head" >:: case_cold_subagent_prompt_and_cd_stripped_cmd_head;
     "case_ticket_61_micro_zero_code_grade_inversion" >:: case_ticket_61_micro_zero_code_grade_inversion;
     "case_ticket_59_qa_turns_and_slash_quest_cmds" >:: case_ticket_59_qa_turns_and_slash_quest_cmds;
