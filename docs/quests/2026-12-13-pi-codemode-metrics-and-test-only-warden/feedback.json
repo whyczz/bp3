@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-pi-codemode-metrics-and-test-only-warden",
+  "date": "2026-12-13",
+  "human_feedback": "Resolved both measurement blindspots on cycle 1 attempt 1 with 0 findings across all 4 cold graders (4/4 verbatim briefs, 38/38 suites, red-first red on both nodes): Pi_tx now attributes helper-composed codemode handoffs from structured toolResult JSON receipts while rejecting read-only bp3 q n r and grade/land verdicts (#89), and Warden collapses post-land commit inspection into a single git diff-tree --numstat --no-renames call feeding plc_files into pure plug_post_land_commits to separate strictly additive test-only commits as Minor post_land_test_coverage while failing closed to Major post_land_bugfix (#90).",
+  "warden_summary": {
+    "sessions_scanned": 5,
+    "human_turns_count": 1,
+    "planned_gates": [],
+    "scratchpad_gotchas": [],
+    "counts": {
+      "by_layer": { "git": 0, "session": 0 },
+      "by_rule": {},
+      "total": 0
+    },
+    "grade_rule_ids": {},
+    "findings": []
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "notes": "1 init turn ('go'); zero mid-quest human turns, zero retries, zero blocks, zero grader or Warden findings."
+  },
+  "proposals": [
+    {
+      "id": "p1-warden-post-land-section-comment",
+      "rank": 1,
+      "title": "List post_land_test_coverage (Minor) in the section comment above is_planned_gate_kind when src/warden/warden.ml is next edited",
+      "evidence": "node-warden-1-additive-test-only-post-land c1 craft FOLLOW-UPS (src/warden/warden.ml:634-639)",
+      "target_files": ["src/warden/warden.ml"],
+      "disposition": "skipped"
+    },
+    {
+      "id": "p2-pi-tx-pretty-json-with-prose",
+      "rank": 2,
+      "title": "Keep compact single-line JSON extraction in Pi_tx.json_objects_of_text (bp3 emits compact JSON; pretty-printed JSON mixed with prose is non-issue today)",
+      "evidence": "node-metrics-1-pi-codemode-handoff-attribution c1 correctness FOLLOW-UPS (src/quest/pi_tx.ml)",
+      "target_files": ["src/quest/pi_tx.ml"],
+      "disposition": "skipped"
+    }
+  ]
+}
