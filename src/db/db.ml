@@ -102,6 +102,12 @@ let resolve_path_of ~bp3_db ~xdg_data_home ~home =
             (Filename.concat (Filename.concat (Filename.concat h ".local") "share") "bp3")
             "bp3.sqlite")
 
+let resolve_default_path () =
+  resolve_path_of
+    ~bp3_db:None
+    ~xdg_data_home:(Sys.getenv_opt "XDG_DATA_HOME")
+    ~home:(Sys.getenv_opt "HOME")
+
 let resolve_path () =
   resolve_path_of
     ~bp3_db:(Sys.getenv_opt "BP3_DB")
@@ -109,9 +115,11 @@ let resolve_path () =
     ~home:(Sys.getenv_opt "HOME")
 
 let is_explicit_db_override ?path () =
-  match path with
-  | Some _ -> true
-  | None -> non_empty (Sys.getenv_opt "BP3_DB") <> None
+  if non_empty (Sys.getenv_opt "BP3_DB") <> None then true
+  else
+    match path with
+    | Some p -> p <> resolve_default_path ()
+    | None -> false
 
 let has_path_prefix ~prefix p =
   let plen = String.length prefix in
@@ -541,13 +549,49 @@ CREATE TABLE repos_v2 (
   exec_sql db "DROP TABLE repos;";
   exec_sql db "ALTER TABLE repos_v2 RENAME TO repos;"
 
-let migrate db =
+let is_self_dev_binary ~self_root ~exe_path =
+  non_empty self_root <> None
+  || contains_substr ~sub:"/_build/" exe_path
+  || has_path_prefix ~prefix:"/tmp/bp3-desks" exe_path
+  || has_path_prefix ~prefix:"/private/tmp/bp3-desks" exe_path
+
+let allow_schema_migrate_of_env = function
+  | Some s ->
+      let v = String.lowercase_ascii (String.trim s) in
+      v = "1" || v = "true"
+  | None -> false
+
+let should_block_self_schema_migrate
+    ?(ephemeral_check = is_ephemeral_path)
+    ~db_path ~default_path ~bp3_db_env ~self_root ~exe_path
+    ~allow_migrate ~cur_ver ~target_ver () =
+  cur_ver > 0
+  && cur_ver < target_ver
+  && non_empty bp3_db_env = None
+  && db_path = default_path
+  && not (ephemeral_check db_path)
+  && not allow_migrate
+  && is_self_dev_binary ~self_root ~exe_path
+
+let migrate_with
+    ?(ephemeral_check = is_ephemeral_path)
+    ~db_path ~default_path ~bp3_db_env ~self_root ~exe_path
+    ~allow_migrate db =
   let ver = query_int db "PRAGMA user_version;" [] in
   if ver = current_version then ()
   else
     with_tx_immediate db (fun db ->
         let ver = query_int db "PRAGMA user_version;" [] in
-        if ver = 0 then begin
+        if
+          should_block_self_schema_migrate ~ephemeral_check ~db_path ~default_path ~bp3_db_env
+            ~self_root ~exe_path ~allow_migrate
+            ~cur_ver:ver ~target_ver:current_version ()
+        then
+          db_error
+            (Printf.sprintf
+               "Refusing auto-migration of shared DB %s from schema v%d to v%d from an unlanded self-mode dev build. Use BP3_DB=<tmp-path> for dev/test isolation, or set BP3_ALLOW_SCHEMA_MIGRATE=1 to explicitly migrate the shared DB."
+               db_path ver current_version)
+        else if ver = 0 then begin
           exec_sql db schema_v2_base_tables_sql;
           exec_sql db schema_v2_new_tables_sql;
           exec_sql db schema_v3_new_tables_sql;
@@ -580,7 +624,18 @@ let migrate db =
         else
           db_error (Printf.sprintf "unsupported DB schema version: %d" ver))
 
-let with_db ?path f =
+let migrate ?db_path db =
+  let p = match db_path with Some p -> p | None -> resolve_path () in
+  migrate_with
+    ~db_path:p
+    ~default_path:(resolve_default_path ())
+    ~bp3_db_env:(Sys.getenv_opt "BP3_DB")
+    ~self_root:(Sys.getenv_opt "BP3_SELF_ROOT")
+    ~exe_path:Sys.executable_name
+    ~allow_migrate:(allow_schema_migrate_of_env (Sys.getenv_opt "BP3_ALLOW_SCHEMA_MIGRATE"))
+    db
+
+let open_db ?path () =
   let p = match path with Some p -> p | None -> resolve_path () in
   if p <> ":memory:" then mkdir_p (Filename.dirname p);
   let db =
@@ -589,15 +644,32 @@ let with_db ?path f =
     | Sqlite3.Error m -> db_error (Printf.sprintf "open %s: %s" p m)
     | Sys_error m -> db_error m
   in
+  try
+    exec_sql db "PRAGMA busy_timeout = 5000;";
+    ignore (query_str db "PRAGMA journal_mode = WAL;" []);
+    exec_sql db "PRAGMA foreign_keys = ON;";
+    migrate ~db_path:p db;
+    db
+  with
+  | Error _ as e ->
+      ignore (Sqlite3.db_close db);
+      raise e
+  | Sqlite3.Error m ->
+      ignore (Sqlite3.db_close db);
+      db_error m
+  | Sys_error m ->
+      ignore (Sqlite3.db_close db);
+      db_error m
+  | Unix.Unix_error (e, fn, arg) ->
+      ignore (Sqlite3.db_close db);
+      db_error (Printf.sprintf "%s %s: %s" fn arg (Unix.error_message e))
+
+let with_db ?path f =
+  let db = open_db ?path () in
   Fun.protect
     ~finally:(fun () -> ignore (Sqlite3.db_close db))
     (fun () ->
-      try
-        exec_sql db "PRAGMA busy_timeout = 5000;";
-        ignore (query_str db "PRAGMA journal_mode = WAL;" []);
-        exec_sql db "PRAGMA foreign_keys = ON;";
-        migrate db;
-        f db
+      try f db
       with
       | Error _ as e -> raise e
       | Sqlite3.Error m -> db_error m

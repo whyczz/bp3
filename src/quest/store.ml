@@ -327,23 +327,9 @@ let open_cached_db () =
   | Some (cached_p, db) when cached_p = p -> db
   | _ ->
       close_cached_db ();
-      if p <> ":memory:" then Db.mkdir_p (Filename.dirname p);
-      let db =
-        try Sqlite3.db_open p
-        with
-        | Sqlite3.Error m -> Db.db_error (Printf.sprintf "open %s: %s" p m)
-        | Sys_error m -> Db.db_error m
-      in
-      (try
-         Db.exec_sql db "PRAGMA busy_timeout = 5000;";
-         ignore (Db.query_str db "PRAGMA journal_mode = WAL;" []);
-         Db.exec_sql db "PRAGMA foreign_keys = ON;";
-         Db.migrate db;
-         db_handle := Some (p, db);
-         db
-       with e ->
-         ignore (Sqlite3.db_close db);
-         raise e)
+      let db = Db.open_db ~path:p () in
+      db_handle := Some (p, db);
+      db
 
 let open_cached_db_if_exists () =
   let p = Db.resolve_path () in

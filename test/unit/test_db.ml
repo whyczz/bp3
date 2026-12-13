@@ -524,6 +524,106 @@ let case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks _ =
            | () -> assert_failure "expected CHECK violation on bogus status"
            | exception Db.Error (1, _) -> ())))
 
+let case_self_mode_schema_migration_guard _ =
+  let shared = "/Users/example/.local/share/bp3/bp3.sqlite" in
+  let dev_exe = "/Users/example/m/bp3/_build/default/src/quest/main.exe" in
+  let desk_exe = "/tmp/bp3-desks/bp3-abc/quests/q/bin/bp3" in
+  let installed_exe = "/Users/example/.local/bin/bp3" in
+  assert_bool "blocks unguarded self-mode upgrade via BP3_SELF_ROOT"
+    (Db.should_block_self_schema_migrate
+       ~db_path:shared ~default_path:shared ~bp3_db_env:None
+       ~self_root:(Some "/Users/example/m/bp3") ~exe_path:installed_exe
+       ~allow_migrate:false ~cur_ver:4 ~target_ver:5 ());
+  assert_bool "blocks unguarded _build dev exe even without BP3_SELF_ROOT"
+    (Db.should_block_self_schema_migrate
+       ~db_path:shared ~default_path:shared ~bp3_db_env:None
+       ~self_root:None ~exe_path:dev_exe
+       ~allow_migrate:false ~cur_ver:4 ~target_ver:5 ());
+  assert_bool "blocks unguarded /tmp/bp3-desks exe"
+    (Db.should_block_self_schema_migrate
+       ~db_path:shared ~default_path:shared ~bp3_db_env:None
+       ~self_root:None ~exe_path:desk_exe
+       ~allow_migrate:false ~cur_ver:4 ~target_ver:5 ());
+  assert_bool "allows installed binary without self_root"
+    (not
+       (Db.should_block_self_schema_migrate
+          ~db_path:shared ~default_path:shared ~bp3_db_env:None
+          ~self_root:None ~exe_path:installed_exe
+          ~allow_migrate:false ~cur_ver:4 ~target_ver:5 ()));
+  assert_bool "allows explicit BP3_ALLOW_SCHEMA_MIGRATE=1"
+    (not
+       (Db.should_block_self_schema_migrate
+          ~db_path:shared ~default_path:shared ~bp3_db_env:None
+          ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
+          ~allow_migrate:true ~cur_ver:4 ~target_ver:5 ()));
+  assert_bool "allows explicit BP3_DB override"
+    (not
+       (Db.should_block_self_schema_migrate
+          ~db_path:shared ~default_path:shared ~bp3_db_env:(Some shared)
+          ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
+          ~allow_migrate:false ~cur_ver:4 ~target_ver:5 ()));
+  assert_bool "allows non-default explicit path"
+    (not
+       (Db.should_block_self_schema_migrate
+          ~db_path:"/Users/example/custom.sqlite" ~default_path:shared ~bp3_db_env:None
+          ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
+          ~allow_migrate:false ~cur_ver:4 ~target_ver:5 ()));
+  assert_bool "allows ephemeral /tmp path"
+    (not
+       (Db.should_block_self_schema_migrate
+          ~db_path:"/tmp/scratch.sqlite" ~default_path:"/tmp/scratch.sqlite" ~bp3_db_env:None
+          ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
+          ~allow_migrate:false ~cur_ver:4 ~target_ver:5 ()));
+  assert_bool "allows fresh init (cur_ver = 0)"
+    (not
+       (Db.should_block_self_schema_migrate
+          ~db_path:shared ~default_path:shared ~bp3_db_env:None
+          ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
+          ~allow_migrate:false ~cur_ver:0 ~target_ver:5 ()));
+  assert_bool "allows already-current schema"
+    (not
+       (Db.should_block_self_schema_migrate
+          ~db_path:shared ~default_path:shared ~bp3_db_env:None
+          ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
+          ~allow_migrate:false ~cur_ver:5 ~target_ver:5 ()));
+  assert_bool "allow_schema_migrate_of_env parses 1/true"
+    (Db.allow_schema_migrate_of_env (Some "1")
+     && Db.allow_schema_migrate_of_env (Some "true")
+     && Db.allow_schema_migrate_of_env (Some " TRUE ")
+     && not (Db.allow_schema_migrate_of_env None)
+     && not (Db.allow_schema_migrate_of_env (Some ""))
+     && not (Db.allow_schema_migrate_of_env (Some "0")));
+  (* Real SQLite v4->v5 refusal & opt-in via Db.migrate_with *)
+  with_temp_dir (fun d ->
+      let p = Filename.concat d "shared-v4.sqlite" in
+      let raw = Sqlite3.db_open p in
+      Fun.protect
+        ~finally:(fun () -> ignore (Sqlite3.db_close raw))
+        (fun () ->
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v2_base_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v2_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v3_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v4_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw "PRAGMA user_version = 4;");
+          (match
+             Db.migrate_with ~db_path:p ~default_path:p ~bp3_db_env:None
+               ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
+               ~allow_migrate:false ~ephemeral_check:(fun _ -> false) raw
+           with
+           | () -> assert_failure "expected E_DB_ERROR refusing unguarded v4->v5 self-mode migration"
+           | exception Db.Error (code, json) ->
+               assert_equal ~printer:string_of_int 1 code;
+               let err_code = Yojson.Safe.Util.(json |> member "error" |> member "code" |> to_string) in
+               let detail = Yojson.Safe.Util.(json |> member "error" |> member "facts" |> member "detail" |> to_string) in
+               assert_equal ~printer:Fun.id "E_DB_ERROR" err_code;
+               assert_bool "detail mentions BP3_ALLOW_SCHEMA_MIGRATE=1"
+                 (Db.contains_substr ~sub:"BP3_ALLOW_SCHEMA_MIGRATE=1" detail));
+          assert_equal ~printer:string_of_int 4 (Db.query_int raw "PRAGMA user_version;" []);
+          Db.migrate_with ~db_path:p ~default_path:p ~bp3_db_env:None
+            ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
+            ~allow_migrate:true ~ephemeral_check:(fun _ -> false) raw;
+          assert_equal ~printer:string_of_int 5 (Db.query_int raw "PRAGMA user_version;" [])))
+
 let () =
   run_test_tt_main
     ("db"
@@ -537,6 +637,7 @@ let () =
             >:: case_v3_to_v4_migration_preserves_data_and_adds_red_ink_events;
             "case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks"
             >:: case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks;
+            "case_self_mode_schema_migration_guard" >:: case_self_mode_schema_migration_guard;
             "case_forward_schema_version_refuses_with_db_error"
             >:: case_forward_schema_version_refuses_with_db_error;
             "case_unwritable_parent_path_refuses_with_db_error"

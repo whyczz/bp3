@@ -263,7 +263,7 @@ let check ?path () =
         let* integrity = verify_integrity_raw db in
         ignore (Db.query_str db "PRAGMA journal_mode = WAL;" []);
         Db.exec_sql db "PRAGMA foreign_keys = ON;";
-        Db.migrate db;
+        Db.migrate ~db_path:p db;
         let fk_rows = Db.query_rows db "PRAGMA foreign_key_check;" [] in
         let* foreign_keys =
           match fk_rows with
