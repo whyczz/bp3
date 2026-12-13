@@ -302,6 +302,89 @@ let case_pi_codemode_casts_handoff _ =
   assert_bool "different codemode scripts sharing prefix get different hashes"
     (List.nth heads 0 <> List.nth heads 1)
 
+let case_pi_codemode_helper_receipt_attribution_and_negatives _ =
+  let cm_call ~id ~ts ~call_id ~code =
+    msg ~id ~ts [
+      ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+      ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s call_id); ("name", s "codemode");
+                                   ("arguments", `Assoc [ ("code", s code) ]) ] ]);
+      ("usage", `Assoc [ ("input", `Int 100); ("output", `Int 25); ("cacheRead", `Int 0);
+                         ("cacheWrite", `Int 0); ("totalTokens", `Int 125) ]) ] in
+  let sha1 = "abcdef1234567890abcdef1234567890abcdef12" in
+  let sha2 = "1234567890abcdef1234567890abcdef12345678" in
+  let t0 = Option.get (Tx.seconds "2026-12-12T10:00:00.000Z") in
+  let t1 = Option.get (Tx.seconds "2026-12-12T10:00:10.000Z") in
+  (* 1. Helper-composed code-node handoff with multi-line stdout + user step right after handoff *)
+  let helper_lines = [
+    header "cm-helper";
+    user ~ts:"2026-12-12T10:00:00.000Z" "run quest";
+    cm_call ~id:"a1" ~ts:"2026-12-12T10:00:05.000Z" ~call_id:"c1"
+      ~code:"await handoffNode(node, sha);";
+    tool_result_text ~id:"r1" ~ts:"2026-12-12T10:00:06.000Z" ~call_id:"c1" ~name:"codemode"
+      ("committed " ^ sha1 ^ "\n"
+       ^ "{\"ok\":true,\"quest\":\"q-help\",\"node\":\"n-code\",\"kind\":\"code\",\"state\":\"handed_off\",\"cycle\":1,\"commit\":\"" ^ sha1 ^ "\"}");
+    user ~ts:"2026-12-12T10:00:10.500Z" "next node please";
+  ] in
+  let tx_help = Pi_tx.parse (Gen.text helper_lines) in
+  assert_bool "helper-composed codemode handoff attributes via receipt"
+    (Pi_tx.casts_handoff tx_help ~quest:"q-help" ~node:"n-code" ~commit:sha1 ~from:t0 ~upto:t1);
+  assert_bool "rejects wrong commit on helper receipt"
+    (not (Pi_tx.casts_handoff tx_help ~quest:"q-help" ~node:"n-code" ~commit:sha2 ~from:t0 ~upto:t1));
+  (* Pi_tx.assign finds handoff_step via result_is_handoff_receipt so post-handoff user msg is excluded *)
+  let ws_help = Pi_tx.assign tx_help [ ("n-code#1", t0, t1) ] in
+  assert_equal ~printer:string_of_int 0 (List.length (List.nth ws_help 0).w_user_steps);
+  (* 2. Direct / research / explore auto-land handoff receipt *)
+  let direct_lines = [
+    header "cm-direct";
+    user ~ts:"2026-12-12T10:00:00.000Z" "run direct";
+    cm_call ~id:"a1" ~ts:"2026-12-12T10:00:05.000Z" ~call_id:"c1"
+      ~code:"await runHelper('handoff');";
+    tool_result_text ~id:"r1" ~ts:"2026-12-12T10:00:06.000Z" ~call_id:"c1" ~name:"codemode"
+      ("{\"ok\":true,\"quest\":\"q-help\",\"node\":\"n-dir\",\"kind\":\"direct\",\"state\":\"landed\",\"fin\":\"node_fin\",\"commit\":\"" ^ sha2 ^ "\"}");
+  ] in
+  let tx_dir = Pi_tx.parse (Gen.text direct_lines) in
+  assert_bool "direct auto-land receipt attributes"
+    (Pi_tx.casts_handoff tx_dir ~quest:"q-help" ~node:"n-dir" ~commit:sha2 ~from:t0 ~upto:t1);
+  (* 3. Negative cases: read-only bp3 q n r, code-node e grade --verdict ship, e land, git show diff, and errored result *)
+  let negatives = [
+    ("read-only bp3 q n r with revisions/grades",
+     "await inspectNode(node);",
+     "{\"ok\":true,\"quest\":\"q-help\",\"node\":\"n-code\",\"kind\":\"code\",\"state\":\"handed_off\",\"commit\":\"" ^ sha1 ^ "\",\"revisions\":[],\"grades\":[]}",
+     false);
+    ("code-node e grade --verdict ship landed receipt",
+     "await castGrade(node, 'ship');",
+     "{\"ok\":true,\"quest\":\"q-help\",\"node\":\"n-code\",\"kind\":\"code\",\"state\":\"landed\",\"fin\":\"node_fin\",\"commit\":\"" ^ sha1 ^ "\"}",
+     false);
+    ("grade receipt with released/quest_fin keys",
+     "await castGrade(node, 'ship');",
+     "{\"ok\":true,\"quest\":\"q-help\",\"node\":\"n-dir\",\"kind\":\"direct\",\"state\":\"landed\",\"fin\":\"node_fin\",\"commit\":\"" ^ sha1 ^ "\",\"released\":true,\"quest_fin\":false}",
+     false);
+    ("non-handoff edge tag e grade in cmd",
+     "bp3 q q-help n n-code e grade --verdict ship --reason ok",
+     "{\"ok\":true,\"quest\":\"q-help\",\"node\":\"n-code\",\"kind\":\"code\",\"state\":\"handed_off\",\"commit\":\"" ^ sha1 ^ "\"}",
+     false);
+    ("git show diff quoting receipt line",
+     "git show HEAD",
+     "+ {\"ok\":true,\"quest\":\"q-help\",\"node\":\"n-code\",\"kind\":\"code\",\"state\":\"handed_off\",\"commit\":\"" ^ sha1 ^ "\"}",
+     false);
+    ("errored toolResult",
+     "await handoffNode(node, sha);",
+     "{\"ok\":true,\"quest\":\"q-help\",\"node\":\"n-code\",\"kind\":\"code\",\"state\":\"handed_off\",\"commit\":\"" ^ sha1 ^ "\"}",
+     true);
+  ] in
+  List.iter (fun (label, code, rtxt, is_err) ->
+      let lines = [
+        header "cm-neg";
+        user ~ts:"2026-12-12T10:00:00.000Z" "work";
+        cm_call ~id:"a1" ~ts:"2026-12-12T10:00:05.000Z" ~call_id:"c1" ~code;
+        tool_result_text ~id:"r1" ~ts:"2026-12-12T10:00:06.000Z" ~call_id:"c1" ~name:"codemode" ~is_err rtxt;
+      ] in
+      let tx = Pi_tx.parse (Gen.text lines) in
+      assert_bool ("must NOT attribute: " ^ label)
+        (not (Pi_tx.casts_handoff tx ~quest:"q-help" ~node:"n-code" ~commit:sha1 ~from:t0 ~upto:t1)
+         && not (Pi_tx.casts_handoff tx ~quest:"q-help" ~node:"n-dir" ~commit:sha1 ~from:t0 ~upto:t1)))
+    negatives
+
 let case_ticket_ping_filtering_across_harnesses _ =
   (* Pure ticket-filing pings -> true *)
   List.iter (fun s ->
@@ -382,6 +465,7 @@ let () =
        "case_pi_cd_stripped_cmd_head_and_intact_grade_steps" >:: case_pi_cd_stripped_cmd_head_and_intact_grade_steps;
        "case_ticket_ping_filtering_across_harnesses" >:: case_ticket_ping_filtering_across_harnesses;
        "case_pi_codemode_casts_handoff" >:: case_pi_codemode_casts_handoff;
+       "case_pi_codemode_helper_receipt_attribution_and_negatives" >:: case_pi_codemode_helper_receipt_attribution_and_negatives;
        "case_a_pi_session_reads_into_the_claude_cost_record" >:: case_a_pi_session_reads_into_the_claude_cost_record;
        "case_self_check_fails_on_a_bad_total_a_missing_count_or_an_unpaired_call" >:: case_self_check_fails_on_a_bad_total_a_missing_count_or_an_unpaired_call;
        "case_junk_lines_are_skipped_never_read_as_zero" >:: case_junk_lines_are_skipped_never_read_as_zero;

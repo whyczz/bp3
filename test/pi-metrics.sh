@@ -73,4 +73,51 @@ hlog=$(bp warden human-log --session pi-auth-1 --pi-dir "$work/pi-sessions" --fo
 expect "human-log ok" "true" "$(jq -r '.ok' <<< "$hlog")"
 expect "human-log captures ask_question" "yes" "$(jq -r '.interactions[] | select(.source == "ask_question") | .human_said' <<< "$hlog")"
 
+# Ticket #89: helper-composed Pi codemode handoff attributes via structured toolResult receipt,
+# while read-only bp3 q n r and e grade --verdict ship sessions do NOT false-attribute.
+mkdir -p "$work/pi-codemode"
+bp q c q-cm --type default >/dev/null
+bp q q-cm c n1 --kind code >/dev/null
+bp q q-cm c n2 --kind code >/dev/null
+t_cm_start=$(now_iso)
+sleep 1
+
+echo cm1 >> a.txt; git add a.txt; git commit -qm cm1
+sha_cm1=$(git rev-parse HEAD)
+t_cm1=$(now_iso)
+cm1_receipt=$(bp q q-cm n n1 e handoff --commit "$sha_cm1" --reason "cm1")
+sleep 1
+bp q q-cm n n1 e grade --verdict ship --reason "ok" >/dev/null
+sleep 1
+
+echo cm2 >> a.txt; git add a.txt; git commit -qm cm2
+sha_cm2=$(git rev-parse HEAD)
+t_cm2=$(now_iso)
+bp q q-cm n n2 e handoff --commit "$sha_cm2" --reason "cm2" >/dev/null
+n2_read=$(bp q q-cm n n2 r)
+sleep 1
+n2_grade=$(bp q q-cm n n2 e grade --verdict ship --reason "ok")
+
+cm1_json_escaped=$(jq -Rs . <<< "$cm1_receipt")
+n2_read_escaped=$(jq -Rs . <<< "$n2_read")
+n2_grade_escaped=$(jq -Rs . <<< "$n2_grade")
+
+cat > "$work/pi-codemode/2026-12-13T10-00-00-000Z_pi-cm-1.jsonl" <<EOF
+{"type":"session","id":"pi-cm-1","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_cm_start","message":{"role":"user","content":"run q-cm"}}
+{"type":"message","id":"a1","timestamp":"$t_cm1","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"cm1","name":"codemode","arguments":{"code":"await handoffNode(node, sha);"}}],"usage":{"input":180,"output":40,"cacheRead":20,"cacheWrite":0,"totalTokens":240}}}
+{"type":"message","id":"r1","timestamp":"$t_cm1","message":{"role":"toolResult","toolCallId":"cm1","toolName":"codemode","content":[{"type":"text","text":$cm1_json_escaped}],"isError":false}}
+{"type":"message","id":"a2","timestamp":"$t_cm2","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"cm2","name":"codemode","arguments":{"code":"await readNode(node);"}}],"usage":{"input":90,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":100}}}
+{"type":"message","id":"r2","timestamp":"$t_cm2","message":{"role":"toolResult","toolCallId":"cm2","toolName":"codemode","content":[{"type":"text","text":$n2_read_escaped}],"isError":false}}
+{"type":"message","id":"a3","timestamp":"$t_cm2","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"cm3","name":"codemode","arguments":{"code":"await gradeNode(node, 'ship');"}}],"usage":{"input":90,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":100}}}
+{"type":"message","id":"r3","timestamp":"$t_cm2","message":{"role":"toolResult","toolCallId":"cm3","toolName":"codemode","content":[{"type":"text","text":$n2_grade_escaped}],"isError":false}}
+EOF
+
+scrape_cm=$(bp q q-cm metrics scrape --pi-dir "$work/pi-codemode")
+expect "cm scrape ok" "true" "$(jq -r '.ok' <<< "$scrape_cm")"
+expect "cm helper handoff n1 authored=1" "1" "$(jq -r '.nodes.n1.authored' <<< "$scrape_cm")"
+expect "cm helper handoff n1 author_missing=0" "0" "$(jq -r '.nodes.n1.author_missing' <<< "$scrape_cm")"
+expect "cm read+grade-only n2 authored=0" "0" "$(jq -r '.nodes.n2.authored' <<< "$scrape_cm")"
+expect "cm read+grade-only n2 author_missing=1" "1" "$(jq -r '.nodes.n2.author_missing' <<< "$scrape_cm")"
+
 echo "pi-metrics tests: ok ($n assertions)"

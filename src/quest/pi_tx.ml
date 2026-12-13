@@ -185,6 +185,64 @@ let cost tx =
 
 (* ---------- author windows (pi-author-metrics-and-hooks pi-tx.1) ---------- *)
 
+let json_objects_of_text rtxt =
+  let trimmed = String.trim rtxt in
+  if trimmed = "" then []
+  else
+    match Yojson.Safe.from_string trimmed with
+    | `Assoc _ as j -> [ j ]
+    | _ -> []
+    | exception Yojson.Json_error _ ->
+        String.split_on_char '\n' rtxt
+        |> List.filter_map (fun line ->
+               let t = String.trim line in
+               if t = "" || t.[0] <> '{' then None
+               else
+                 match Yojson.Safe.from_string t with
+                 | `Assoc _ as j -> Some j
+                 | _ -> None
+                 | exception Yojson.Json_error _ -> None)
+
+let has_key k = function
+  | `Assoc fs -> List.mem_assoc k fs
+  | _ -> false
+
+let handoff_receipt_of_json j =
+  if not (Tx.bool_of "ok" j) then None
+  else if has_key "revisions" j || has_key "grades" j
+          || has_key "released" j || has_key "quest_fin" j then None
+  else
+    let q = String.trim (str "quest" j) in
+    let n = String.trim (str "node" j) in
+    let c = String.trim (str "commit" j) in
+    if q = "" || n = "" || c = "" then None
+    else
+      let st = str "state" j in
+      let fin = str "fin" j in
+      let kind = str "kind" j in
+      if st = "handed_off"
+         || (st = "landed" && fin = "node_fin"
+             && List.mem kind [ "direct"; "research"; "explore" ])
+      then Some (q, n, c)
+      else None
+
+let result_proves_handoff ~quest ~node ~commit rtxt =
+  String.length commit >= 7
+  && List.exists
+       (fun j ->
+          match handoff_receipt_of_json j with
+          | Some (q, n, c) ->
+              q = quest && n = node
+              && (c = commit
+                  || (String.length c >= 7
+                      && (String.starts_with ~prefix:c commit
+                          || String.starts_with ~prefix:commit c)))
+          | None -> false)
+       (json_objects_of_text rtxt)
+
+let result_is_handoff_receipt rtxt =
+  List.exists (fun j -> Option.is_some (handoff_receipt_of_json j)) (json_objects_of_text rtxt)
+
 let result_matches_commit ~quest ~node ~commit rtxt =
   let short = String.sub commit 0 7 in
   match (try Some (Yojson.Safe.from_string (String.trim rtxt)) with Yojson.Json_error _ -> None) with
@@ -196,16 +254,32 @@ let result_matches_commit ~quest ~node ~commit rtxt =
       q_ok && n_ok && c_ok
   | _ -> Tx.contains rtxt commit || Tx.contains rtxt short
 
+let edge_allows_handoff_receipt cmd =
+  match Tx.extract_edge_tag cmd with
+  | None | Some "handoff" -> true
+  | Some _ -> false
+
 let casts_handoff tx ~quest ~node ~commit ~from ~upto =
   let in_window t = t >= from && t < upto +. 1. in
+  let call_results cid =
+    List.filter (fun (rcid, _rtxt, is_err) -> rcid = cid && not is_err) tx.tool_result_texts in
   String.length commit >= 7
   && List.exists (fun (at, _step, cid, cmd) ->
          in_window at
-         && Tx.casts_node cmd ~quest ~node
-         && (Tx.contains cmd (String.sub commit 0 7)
-             || List.exists (fun (rcid, rtxt, is_err) ->
-                    rcid = cid && not is_err && result_matches_commit ~quest ~node ~commit rtxt)
-                  tx.tool_result_texts))
+         &&
+         let results = call_results cid in
+         let direct_match =
+           Tx.casts_node cmd ~quest ~node
+           && (Tx.contains cmd (String.sub commit 0 7)
+               || List.exists (fun (_, rtxt, _) ->
+                      result_matches_commit ~quest ~node ~commit rtxt)
+                    results) in
+         let receipt_match =
+           edge_allows_handoff_receipt cmd
+           && List.exists (fun (_, rtxt, _) ->
+                  result_proves_handoff ~quest ~node ~commit rtxt)
+                results in
+         direct_match || receipt_match)
        tx.bash_calls
 
 type window_spend = {
@@ -245,8 +319,14 @@ let assign tx windows =
           Tx.min_int_opt (List.map (fun (e : Tx.tool_event) -> e.te_step) events) in
         let handoff_step =
           Tx.max_int_opt
-            (List.filter_map (fun (at, step, _cid, cmd) ->
-                 if inside_f w at && Tx.extract_edge_tag cmd = Some "handoff" then Some step
+            (List.filter_map (fun (at, step, cid, cmd) ->
+                 if inside_f w at
+                    && (Tx.extract_edge_tag cmd = Some "handoff"
+                        || (edge_allows_handoff_receipt cmd
+                            && List.exists (fun (rcid, rtxt, is_err) ->
+                                   rcid = cid && not is_err && result_is_handoff_receipt rtxt)
+                                 tx.tool_result_texts))
+                 then Some step
                  else None) tx.bash_calls) in
         (w, key, entries, events, errors, bad, min_step, handoff_step))
       windows in
