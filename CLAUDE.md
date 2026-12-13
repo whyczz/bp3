@@ -50,6 +50,7 @@ src/repo/                machine-local git repo registry (bp3_repo)
 src/ticket/              cross-repo ticket queue (bp3_ticket)
 src/tool/                composable `llm-tool` catalog, HTTP envelope & health/schema conformance checker, bounded teach-card compiler, and non-clobbering global skill installer (bp3_tool)
 src/registry/            unified host registry & deployment plane (`bp3 registry` for 2A live-linked tools, 2B zero-shell service adapters, capability discovery, and SQLite v5 `deployments` ledger; bp3_registry)
+src/log/                 read-only cross-repo activity feed (`bp3 log` over `bp3.sqlite` v5 + bounded read-only git history; bp3_log)
 docs/maps/<slug>/        authored multi-quest map specs (map.json, version 1 with optional typed chapters; read-only `proposed` during execution until `bp3 release --map` stamps `landed` once)
 docs/dossiers/           research records; they inform, never decide
 ```
@@ -88,6 +89,7 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 pass list|render <quest|map|red-ink> --stage <entry|exit> [...]          # render cold planning passes (`backpack.json#planning.passes`) to atomic briefs + 3-line prompt_stubs
 ./bin/bp3 tool list|teach|install|check [<tool>...] [...]                           # catalog, compile <=4KB LLM teach cards, install non-clobbering global SKILL.md, and verify HTTP JSON conformance of `domain="llm-tool"` repos
 ./bin/bp3 registry list|find|status|up|rollback|history [...]                       # unified host registry & deployment plane for 2A live-linked tools, 2B zero-shell service adapters, capability discovery (`provides[]`/`requires[]`), and `deployments` history
+./bin/bp3 log [--last 7d] [--from ...] [--to ...] [--repo ...] [--kind ...] [--milestones] [--branches all|default] [--mine] [--author ...] [--limit N] [--format json|table]  # read-only cross-repo activity feed over `bp3.sqlite` v5 and registered repo git history (works outside git repos; never creates `BP3_DB`)
 ./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (resolves active map from SQLite)
 ./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]  # SQLite map FSM edges (`unlock` requires BP3_DECIDER=human; `map.json` stays read-only `proposed` until release)
 ./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--no-deploy] [--dry-run]  # owner-gated Tiered CAS promote, semver release, and post-tag on_release rollout (full map promote only)
