@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-host-delta-gate-and-tool-teach-wire",
+  "status": "proposed",
+  "date": "2026-12-13",
+  "title": "Host Execution Gate in Delta Briefs and Scoped Tool Teach Wire Contract",
+  "tldr": "Render host execution.gate instead of hardcoded ./scripts/receipt in cycle >= 2 delta briefs (#88) and scope tool teach's Dewey HTTP contract to verified discovery probes or schema-declared data wire format (#93).",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "closes_tickets": [88, 93],
+  "chapters": {
+    "shape": {
+      "problem": "Downstream host repos hit two concrete interop bugs: (1) src/quest/brief.ml:231 hardcodes `./scripts/receipt` in cycle >= 2 delta correctness briefs even when the host repo declares execution.gate in backpack.json and has no ./scripts/receipt (book-eater delta graders hit exit 127, Ticket #88); (2) src/tool/tool.ml:254-259 unconditionally prints the Dewey 4-class HTTP JSON envelope (status + error.guidance) as if every command speaks it, even though bp3 tool check only verifies health and schema probes and mixed-envelope tools like esc3 use {ok, data} / {ok, error:{code, message, facts, hint}} on data ops (Ticket #93).",
+      "goal": "Fix both bugs purely at their roots: resolve the cycle >= 2 delta correctness gate command from Brief.inputs.gate (backpack.json#execution.gate) with fallback to context.json#chapters.grading.gate.command then 'the repo gate' (zero hardcoded ./scripts/receipt), and scope Tool.render_teach_card's automatic Dewey 4-class HTTP JSON wire section strictly to verified live health/schema probes while rendering sd.sd_exit_codes in its own Exit codes section and supporting an optional flat schema.data.data_wire_format declaration.",
+      "demo": [
+        "$ ./bin/bp3 q <q> n <n> brief (cycle 2 on no-receipt host with execution.gate='make check-full') -> Delta re-grade: run `make check-full` (zero `./scripts/receipt` reference)",
+        "$ ./bin/bp3 tool teach <mixed-envelope-tool> -> Discovery probe wire contract scoped to health/schema + Data wire contract + Exit codes rendered from live schema",
+        "$ ./bin/bp3 tool teach <tool> --offline -> Context_fallback omits unverified probe wire contract",
+        "$ make check-full -> all unit + shell suites green including no-receipt host delta fixture and mixed-envelope tool fixture"
+      ],
+      "success_picture": [
+        "Cycle >= 2 Correctness delta briefs in src/quest/brief.ml never hardcode `./scripts/receipt`; they render host execution.gate when present, else context.json#chapters.grading.gate.command, else 'the repo gate', with zero new Brief.inputs fields.",
+        "Unit tests (test/unit/test_brief.ml) and shell E2E fixture (test/g.sh) verify a no-receipt host repo on cycle 2 renders its backpack.json execution.gate cleanly.",
+        "src/tool/tool.ml scopes the automatic Dewey 4-class HTTP JSON wire contract (including fixed Dewey 4-class probe exit codes) strictly to verified live health/schema discovery probes (omitting it on offline Context_fallback), renders sd.sd_exit_codes in its own Exit codes section, and decodes optional schema.data.data_wire_format via Applicative Json_decode.",
+        "Unit tests (test/unit/test_tool.ml) and shell fixture (test/tool.sh) verify a mixed-envelope tool (Dewey health/schema + esc3-style {ok,data}/{ok,error:{code,message,facts,hint}} data ops) passes bp3 tool check 4/4 and renders accurate <=4096B teach cards."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass audited src/quest/brief.ml, src/quest/context_spec.ml, src/quest/main.ml, src/quest/metrics_io.ml, src/tool/tool.ml, src/tool/tool_io.ml, src/tool/tool_cli.ml, test/unit/test_brief.ml, test/unit/test_tool.ml, test/g.sh, and test/tool.sh alongside MCP tool outputSchema, Anthropic agent tool-writing, RFC 9457, clig.dev, and Claude Code verification practices.",
+        "files_read": [
+          "src/quest/brief.ml",
+          "src/quest/context_spec.ml",
+          "src/quest/json_decode.ml",
+          "src/tool/tool.ml",
+          "src/tool/tool_io.ml",
+          "src/tool/tool_cli.ml",
+          "test/unit/test_brief.ml",
+          "test/unit/test_tool.ml",
+          "test/g.sh",
+          "test/tool.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://modelcontextprotocol.io/specification/2025-11-25/server/tools",
+            "takeaway": "Declare output shapes per capability rather than assuming one global wire schema across every command."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/writing-tools-for-agents",
+            "takeaway": "Treat tool teach cards as prompt-engineered contracts; inaccurate error-field docs break LLM caller parsing and self-correction."
+          },
+          {
+            "source": "https://www.rfc-editor.org/rfc/rfc9457",
+            "takeaway": "Standardize a minimal core envelope while explicitly allowing domain extension fields such as message and hint."
+          },
+          {
+            "source": "https://clig.dev/",
+            "takeaway": "Enforce universal stdout/stderr stream hygiene while letting each command declare its specific JSON payload and exit semantics."
+          },
+          {
+            "source": "https://claude.dev/blog/how-the-claude-code-team-thinks-about-verification",
+            "takeaway": "Invoke each repo's own declared verify gate across both initial and delta verification rounds."
+          }
+        ],
+        "constraints_challenged": [
+          "Dropped hardcoded ./scripts/receipt in src/quest/brief.ml:231 — Brief.inputs.gate already carries backpack.json#execution.gate for cycle 1, so delta re-grade uses the same host gate without adding Brief.inputs fields or legacy compat branches.",
+          "Dropped unconditional Dewey 4-class HTTP JSON wire claim over all verbs in src/tool/tool.ml:254-259 — bp3 tool check only probes health and schema, so automatic probe contract is scoped to verified Live_schema health/schema probes and omitted on offline Context_fallback.",
+          "Kept discovery probe Dewey exit codes distinct from schema.data.exit_codes (rendered in its own ## Exit codes section) and capped optional live-schema data-wire declaration to one flat decode_str_or_str_list field (data_wire_format)."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "src/quest/brief.ml: hoist parsed_gov above previous and add pure delta_gate_phrase (~gate ~grading_cmd) resolving execution.gate -> chapters.grading.gate.command -> 'the repo gate'",
+        "test/unit/test_brief.ml & test/g.sh: update cycle-2 assertions and add no-receipt host delta fixture",
+        "src/tool/tool.ml: scope automatic Dewey HTTP wire section (with fixed Dewey probe exit line) to verified Live_schema health/schema probes, omit unverified wire section in Context_fallback, render sd.sd_exit_codes in its own ## Exit codes section, and decode optional schema.data.data_wire_format via Applicative Json_decode",
+        "test/unit/test_tool.ml & test/tool.sh: add mixed-envelope regression fixture (esc3-style data ops + Dewey health/schema probes), offline fallback assertion, exit_codes rendering check, and malformed data_wire_format rejection test"
+      ],
+      "out": [
+        "Changing Brief.inputs record shape or adding legacy delta compat branches to Brief.is_verbatim",
+        "Changing bp3 tool check probe commands (remains binary, health, schema, context)",
+        "Editing context.json#chapters.rules or context.json#chapters.grading (owner-signed protected surfaces)",
+        "Changing static Craft/Red_chair no-build prohibition wording in src/quest/brief.ml:35-69"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 q <quest> n <node> brief (cycle >= 2 with backpack.json#execution.gate and/or context.json#chapters.grading)",
+        "bp3 tool teach <name> [--offline] [--format md|json]",
+        "bp3 tool check <name> [--format json|table]"
+      ],
+      "outputs": [
+        "Cycle >= 2 Correctness brief containing 'Delta re-grade: run `<gate>`' (or 'run the repo gate' if neither gate exists), never hardcoded `./scripts/receipt` on hosts without it",
+        "Live_schema teach card (<=4096B) scoping Dewey 4-class HTTP JSON (and its fixed 4-class exit line) strictly to verified discovery probes (<bin> health, <bin> schema), rendering optional '## Data wire contract' when schema.data.data_wire_format is provided, and rendering declared sd.sd_exit_codes under '## Exit codes'",
+        "Context_fallback (--offline) teach card omitting unverified live probe wire claims"
+      ],
+      "error_codes": [
+        "bp3 tool check fails closed on schema check item if optional schema.data.data_wire_format is present with a non-string / non-string-list JSON value or empty string (Applicative Json_decode error)"
+      ]
+    },
+    "design": {
+      "summary": "Two surgical, zero-schema-churn fixes inside pure OCaml cores: (1) Brief.render_body hoists parsed_gov above previous and resolves the delta correctness gate through pure delta_gate_phrase ~gate ~grading_cmd preferring i.gate (backpack.json#execution.gate), then gc.gc_gate_command (context.json#chapters.grading), then 'the repo gate'; (2) Tool.parse_schema_doc adds one optional flat sd_data_wire : string list field via decode_str_or_str_list, and Tool.render_teach_card moves the Dewey HTTP wire section strictly inside Live_schema scoped to health/schema discovery probes (keeping fixed Dewey probe exit codes), renders optional ## Data wire contract directly below when declared, and renders sd.sd_exit_codes in its own ## Exit codes section.",
+      "data_models": [
+        "Brief.inputs: unchanged (reuses existing gate : string option and context_json : string option)",
+        "Tool.schema_doc: adds sd_data_wire : string list (decoded via opt_field_default \"data_wire_format\" [] (decode_str_or_str_list ~field:\"schema.data.data_wire_format\"))"
+      ],
+      "state_machine": [
+        "Pure stateless render functions: Brief.inputs -> string and Tool.schema_doc option -> (teach_source * string)"
+      ],
+      "functions": [
+        "Brief.delta_gate_phrase : gate:string option -> grading_cmd:string option -> string — returns \"run `\" ^ g ^ \"`\" for trimmed non-empty gate, else grading_cmd, else \"run the repo gate\"",
+        "Tool.parse_schema_doc : Yojson.Safe.t -> (schema_doc, string) result — Applicative decoder adding optional data_wire_format",
+        "Tool.render_exit_codes : (string * int) list -> string — formats live schema exit_codes deterministically for ## Exit codes instead of dropping sd.sd_exit_codes",
+        "Tool.render_teach_card : name:string -> bin:string -> summary:string -> invariants:Concepts.invariant list -> schema_opt:schema_doc option -> teach_source * string"
+      ],
+      "layout": [
+        "src/quest/brief.ml           (hoist parsed_gov + pure delta_gate_phrase helper wired into previous for Correctness)",
+        "test/unit/test_brief.ml      (update cycle-2 test + add no-receipt host execution.gate & None-fallback tests)",
+        "test/g.sh                    (update cycle-2 assertion + add no-receipt host delta fixture)",
+        "src/tool/tool.ml             (sd_data_wire on schema_doc, discovery-scoped wire_section in Live_schema, Data wire contract section, separate Exit codes section)",
+        "test/unit/test_tool.ml       (update schema_doc literals + mixed-envelope, offline fallback, exit_codes, and malformed data_wire_format tests)",
+        "test/tool.sh                 (add mixed-envelope esc3-style regression fixture and assertions)"
+      ],
+      "names": [
+        "delta_gate_phrase — pure helper formatting the cycle >= 2 correctness gate instruction",
+        "data_wire_format — optional string or string-list field in schema.data declaring data-command wire envelope",
+        "sd_data_wire — OCaml record field on Tool.schema_doc holding decoded data_wire_format lines"
+      ],
+      "concepts": [
+        "Host-portable delta gate: cycle >= 2 correctness re-grade runs the repo's own execution.gate instead of bp3's self ./scripts/receipt wrapper.",
+        "Discovery-scoped wire contract: bp3 tool check verifies health and schema probes only, so automatic Dewey 4-class HTTP JSON documentation is scoped to those probes while data commands follow schema.data.data_wire_format / ## Exit codes / verb_docs."
+      ],
+      "pseudocode": [
+        "def delta_gate_phrase(gate: str | None, grading_cmd: str | None) -> str:",
+        "    for cand in (gate, grading_cmd):",
+        "        if cand and cand.strip():",
+        "            return f'run `{cand.strip()}`'",
+        "    return 'run the repo gate'",
+        "",
+        "def render_teach_card(name, bin, summary, invariants, schema: SchemaDoc | None) -> tuple[TeachSource, str]:",
+        "    if schema is None:",
+        "        return ('context_fallback', truncate(4096, [header, discovery_fallback, invariants]))",
+        "    probe_sec = discovery_probe_wire_section(bin)  # fixed Dewey 4-class probe envelope + exit classes for health/schema only",
+        "    data_sec = data_wire_section(schema.data_wire) if schema.data_wire else []",
+        "    exit_sec = exit_codes_section(schema.exit_codes) if schema.exit_codes else []",
+        "    return ('live_schema', truncate(4096, [header, probe_sec, *data_sec, verbs, env, errors, *exit_sec, invariants]))"
+      ],
+      "diagrams": [
+        {
+          "title": "Host Delta Gate & Scoped Teach Card Flow",
+          "format": "ascii",
+          "lines": [
+            "backpack.json#execution.gate --+--> Brief.delta_gate_phrase --> Cycle >= 2 Correctness brief",
+            "context.json#grading.gate    --+",
+            "",
+            "<bin> health + <bin> schema (verified Dewey 4-class HTTP JSON)",
+            "   |-- Live_schema -----> ## Discovery probe wire contract (health & schema — Dewey 4-class HTTP JSON)",
+            "   |                      + optional ## Data wire contract (schema.data.data_wire_format)",
+            "   |                      + ## Verbs / Config / Error codes / ## Exit codes / Invariants (<= 4096B)",
+            "   +-- Context_fallback -> ## Discovery (offline note) + ## Invariants (no unverified wire claim)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a full structured JSON Schema / envelope AST to schema_doc for data commands",
+          "why_rejected": "Over-engineers the <=4096B teach card and duplicates verb_docs; a flat optional decode_str_or_str_list field (matching env_precedence/config_lookup) cleanly expresses custom data envelopes without new validator complexity."
+        },
+        {
+          "option": "Omit data_wire_format entirely and make mixed-envelope tools duplicate their data wire format in context.json invariants",
+          "why_rejected": "Ticket #93 specifically calls out letting live schema declare the data wire format; a 3-line optional decode_str_or_str_list field adds zero breaking change to existing tools while keeping the binary's schema self-describing."
+        },
+        {
+          "option": "Fall back only to i.gate and ignore context.json#chapters.grading.gate.command",
+          "why_rejected": "Repos without backpack.json (including test/g.sh:587) declare their gate in context.json#chapters.grading.gate.command; preferring execution.gate then grading.gate.command then 'the repo gate' serves every repo cleanly."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Host repo has backpack.json#execution.gate='make check-full', no ./scripts/receipt, and no context.json#chapters.grading",
+          "mitigation": "delta_gate_phrase selects execution.gate directly ('run `make check-full`'), proven by unit + shell no-receipt host fixtures."
+        },
+        {
+          "scenario": "Mixed-envelope tool passes health/schema probes but emits {ok,data} / {ok,error:{code,message,facts,hint}} on data ops",
+          "mitigation": "Live_schema teach card scopes Dewey HTTP JSON explicitly to health/schema probes, renders declared data_wire_format directly below, and formats sd.sd_exit_codes separately in ## Exit codes within 4096B."
+        },
+        {
+          "scenario": "Tool schema emits malformed non-string data_wire_format",
+          "mitigation": "Applicative Json_decode rejects it loudly in bp3 tool check instead of silently falling back."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Delta brief gate precedence and zero Brief.inputs churn",
+        "before": "src/quest/brief.ml:231 hardcoded `./scripts/receipt` on cycle >= 2",
+        "after": "Resolve delta gate from Brief.inputs.gate (backpack.json#execution.gate), then context.json#chapters.grading.gate.command, else 'the repo gate' via delta_gate_phrase ~gate ~grading_cmd with zero Brief.inputs changes",
+        "owner_words": "Ticket #88 + Entry/Exit Pass Simplifier & Red Chair",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "Discovery-scoped probe wire contract + separate Exit codes + flat optional data_wire_format",
+        "before": "Tool.render_teach_card printed Dewey 4-class HTTP JSON unconditionally for all commands and dropped sd.sd_exit_codes",
+        "after": "Keep Dewey 4-class envelope & exit line strictly inside ## Discovery probe wire contract for Live_schema health/schema probes, omit in Context_fallback, render sd.sd_exit_codes in separate ## Exit codes, and support optional flat schema.data.data_wire_format",
+        "owner_words": "Ticket #93 + Exit Pass Simplifier #1-#2 & Red Chair #1",
+        "date": "2026-12-13"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit-simplifier-1",
+          "layer": "llm",
+          "rule_id": "simplifier.simplify",
+          "severity": "major",
+          "claim": "sd.sd_exit_codes was complected inside discovery_probe_wire_section even though health/schema probes enforce fixed Dewey 4-class exit codes while schema.data.exit_codes can declare custom tool keys.",
+          "evidence": "src/tool/tool.ml:163-176,204-219,259, test/registry.sh:102",
+          "disposition": "settled",
+          "resolution": "Kept the fixed Dewey 4-class exit line strictly scoped to health/schema inside ## Discovery probe wire contract and moved Tool.render_exit_codes sd.sd_exit_codes to its own ## Exit codes section (also satisfies exit-red-chair-1)."
+        },
+        {
+          "id": "exit-simplifier-2",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "minor",
+          "claim": "Questioned whether optional schema.data.data_wire_format is needed alongside discovery-scoped probes and context.json invariants.",
+          "evidence": "src/tool/tool.ml:20-28,178-202, Ticket #93",
+          "disposition": "settled",
+          "resolution": "Retained as one 3-line optional decode_str_or_str_list field (zero breaking change, directly requested by Ticket #93 so mixed-envelope tools like esc3 stay self-describing via live schema without duplicating wire docs into context.json)."
+        },
+        {
+          "id": "exit-simplifier-3",
+          "layer": "llm",
+          "rule_id": "simplifier.simplify",
+          "severity": "minor",
+          "claim": "Brief.delta_gate_phrase parameter name in design.functions (~grading_opt) diverged from pseudocode (~grading_cmd).",
+          "evidence": "quest.json#chapters.design.functions vs pseudocode",
+          "disposition": "settled",
+          "resolution": "Aligned signature to Brief.delta_gate_phrase : gate:string option -> grading_cmd:string option -> string and noted hoisting parsed_gov above previous."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.craft:craft.applicative-json-decode",
+        "context.json#chapters.craft:craft.explicit-over-implicit",
+        "context.json#chapters.craft:craft.simple-made-easy-density",
+        "context.json#chapters.terms:cold-grader-verbatim"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-brief-1-host-delta-gate",
+        "node": "brief.1",
+        "title": "host-delta-gate",
+        "tldr": "Render host execution.gate instead of hardcoded ./scripts/receipt in cycle >= 2 delta correctness briefs",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Hoist parsed_gov above previous in src/quest/brief.ml and replace hardcoded `./scripts/receipt` at line 231 with a pure delta_gate_phrase ~gate ~grading_cmd helper resolving Brief.inputs.gate (backpack.json#execution.gate) -> context.json#chapters.grading.gate.command -> 'the repo gate' without changing Brief.inputs or Brief.is_verbatim. Update test/unit/test_brief.ml and test/g.sh and add a no-receipt host cycle-2 regression fixture.",
+        "output": "src/quest/brief.ml, test/unit/test_brief.ml, test/g.sh",
+        "acceptance": {
+          "objective": "Prove cycle >= 2 correctness delta briefs render the host repo's execution.gate (or grading gate / generic fallback) and never emit `./scripts/receipt` on a no-receipt host repo.",
+          "prove_by": [
+            "dune test (new unit test in test/unit/test_brief.ml for no-receipt host cycle-2 brief fails before fix)",
+            "./test/g.sh (new no-receipt host cycle-2 fixture fails before fix)",
+            "make check-full"
+          ],
+          "done_when": "No-receipt host cycle-2 unit and shell tests fail before the change and pass after, `./scripts/receipt` is no longer hardcoded in src/quest/brief.ml:231, and make check-full passes.",
+          "trace": [
+            "design trace: Brief.render cycle 2 with gate=Some 'make check-full' and context_json=None -> contains 'Delta re-grade: run `make check-full`' and omits './scripts/receipt'",
+            "design trace: Brief.render cycle 2 with gate=None and grading.gate.command='RUN-THE-GATE' -> contains 'Delta re-grade: run `RUN-THE-GATE`'",
+            "design trace: Brief.render cycle 2 with gate=None and context_json=None -> contains 'Delta re-grade: run the repo gate'"
+          ]
+        }
+      },
+      {
+        "id": "node-tool-1-scoped-teach-wire-contract",
+        "node": "tool.1",
+        "title": "scoped-teach-wire-contract",
+        "tldr": "Scope tool teach Dewey HTTP wire section to verified discovery probes and support optional schema data_wire_format",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Update src/tool/tool.ml so Tool.parse_schema_doc decodes optional schema.data.data_wire_format via Applicative decode_str_or_str_list into sd_data_wire, and Tool.render_teach_card (1) scopes the automatic Dewey 4-class HTTP JSON section (with fixed Dewey 4-class probe exit line) strictly to verified Live_schema health/schema discovery probes, (2) renders ## Data wire contract directly below when sd_data_wire is non-empty, (3) renders sd.sd_exit_codes in its own ## Exit codes section, and (4) omits the unverified probe wire section in Context_fallback. Update schema_doc literals and add mixed-envelope regression tests in test/unit/test_tool.ml and test/tool.sh.",
+        "output": "src/tool/tool.ml, test/unit/test_tool.ml, test/tool.sh",
+        "acceptance": {
+          "objective": "Prove bp3 tool teach scopes Dewey HTTP JSON to verified health/schema discovery probes, renders declared exit_codes and optional data_wire_format for mixed-envelope tools (like esc3), omits unverified wire claims offline, and stays <= 4096B.",
+          "prove_by": [
+            "dune test (new unit tests in test/unit/test_tool.ml for discovery-scoped header, data_wire_format, separate Exit codes, offline fallback, and malformed data_wire_format rejection)",
+            "./test/tool.sh (new mixed-envelope esc3-style fixture passes bp3 tool check 4/4 and bp3 tool teach)",
+            "make check-full"
+          ],
+          "done_when": "Mixed-envelope unit and shell fixtures fail before the change and pass after, offline Context_fallback omits unverified probe wire claims, cards stay <= 4096B, and make check-full passes.",
+          "trace": [
+            "design trace: bp3 tool teach <mixed-tool> -> emits '## Discovery probe wire contract (health & schema — Dewey 4-class HTTP JSON)' + '## Data wire contract' + '## Exit codes'",
+            "design trace: bp3 tool teach <tool> --offline -> source=context_fallback without Dewey probe wire section",
+            "design trace: malformed data_wire_format=123 in schema.data -> parse_schema_doc returns Error"
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,326 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-pi-codemode-metrics-and-test-only-warden",
+  "status": "proposed",
+  "date": "2026-12-13",
+  "title": "Pi Codemode Handoff Attribution and Additive Post-Land Test Coverage Separation",
+  "tldr": "Attribute helper-composed Pi codemode handoffs from structured toolResult receipts (#89) and separate strictly additive post-node test-only commits from Major post_land_bugfix in Warden (#90).",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [89, 90],
+  "chapters": {
+    "shape": {
+      "problem": "On book-eater 2026-12-12-topic-sessions-materials, two measurement blindspots hurt signal: (1) Pi sessions invoking bp3 handoff via a shared codemode helper got 0/15 author windows (author_missing) because Pi_tx.casts_handoff gated unconditionally on literal shell command text via Tx.casts_node (Ticket #89); (2) Warden flagged a purely additive grader-requested test commit (test/test_materials.ml + extension.test.mjs) as Major post_land_bugfix because Warden_io only checked commit_is_status_only and sent zero file/diff stats to Warden (Ticket #90).",
+      "goal": "Attribute helper-composed Pi codemode handoffs purely inside Pi_tx from bp3's existing structured handoff JSON receipt in toolResult (zero schema/ledger/CLI/Metrics_io churn, strictly rejecting read-only bp3 q n r and grade/land receipts), and collapse Warden_io's per-commit git inspection into one --numstat --no-renames call feeding pure Warden.plug_post_land_commits so strictly additive test-only commits report separately as Minor post_land_test_coverage while mixed or weakened test commits remain Major post_land_bugfix.",
+      "demo": [
+        "$ ./test/pi-metrics.sh -> helper-composed Pi codemode handoff attributes author window (authored=1, author_missing=0) while read-only bp3 q n r and e grade --verdict ship do not false-match",
+        "$ ./test/warden.sh -> post-land additive test-only commit reports Minor post_land_test_coverage (post_land_bugfix=0), while deleted/weakened test line or mixed prod+test stays Major post_land_bugfix",
+        "$ make check-full -> all unit + shell suites green"
+      ],
+      "success_picture": [
+        "Pi_tx factors one pure handoff_receipt_of_json helper (ok=true, non-empty quest/node/commit, state='handed_off' OR state='landed' with fin='node_fin' and kind in direct|research|explore, rejecting payloads with revisions/grades/released/quest_fin) used by both Pi_tx.casts_handoff (gated off when Tx.extract_edge_tag cmd is Some e with e <> 'handoff') and Pi_tx.assign (zero signature change to Pi_tx.assign or Metrics_io.author_pass).",
+        "Read-only codemode outputs (bp3 q n r, git show) and same-second e grade --verdict ship / e land verdicts never false-attribute in test/unit/test_pi_tx.ml or test/pi-metrics.sh.",
+        "Warden_io collapses commit_is_status_only and numstat extraction into one `git diff-tree --no-commit-id --numstat --no-renames -r <sha>` call via shared parse_numstat_entries (dropping the redundant git show -s --format=%s call by passing %s subj), populating plc_files : (string * (int * int) option) list option on Warden.post_land_commit (preserving plc_ts : float option).",
+        "Pure Warden.plug_post_land_commits keeps classify_post_land_commits intact and splits unexempt post-goal commits where every touched file satisfies is_test_path with Some (a, 0) and a > 0 into Minor post_land_test_coverage, failing closed to Major post_land_bugfix on mixed prod+test commits, any deleted/modified test line (d > 0), binary stats (None), empty diffs, or missing stats."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass audited src/quest/pi_tx.ml, src/quest/metrics_io.ml, src/quest/tx.ml, src/quest/main.ml, src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_pi_tx.ml, test/unit/test_warden.ml, test/pi-metrics.sh, test/metrics.sh, and test/warden.sh alongside Cloudflare/Anthropic Code Mode, OpenTelemetry GenAI, Levin & Yehudai commit classification, and ImpossibleBench reward-hacking guardrails.",
+        "files_read": [
+          "src/quest/pi_tx.ml",
+          "src/quest/metrics_io.ml",
+          "src/quest/tx.ml",
+          "src/quest/main.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "test/unit/test_pi_tx.ml",
+          "test/unit/test_warden.ml",
+          "test/pi-metrics.sh",
+          "test/warden.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://blog.cloudflare.com/code-mode/",
+            "takeaway": "In Code Mode sandboxes, helper-wrapped tool invocations do not emit raw shell text in prompts, so attribution must inspect runtime execution outputs rather than literal script text."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/code-execution-with-mcp",
+            "takeaway": "Programmatic tool calling collapses shell/tool calls behind helpers; observability must correlate structured invocation receipts rather than regexing wrapper code."
+          },
+          {
+            "source": "https://arxiv.org/abs/1711.05340",
+            "takeaway": "Commit subjects misclassify maintenance intent; combining path filters with structural diff deltas reliably separates test additions from bugfixes."
+          },
+          {
+            "source": "https://arxiv.org/abs/2510.20270",
+            "takeaway": "Agents can fake green runs by deleting or weakening test assertions, so test-only exemptions must enforce strictly additive changes (zero deleted lines, zero prod edits)."
+          }
+        ],
+        "constraints_challenged": [
+          "Cut adding a new SQLite/ledger session correlation ID for #89 — src/quest/main.ml already prints the exact structured JSON receipt on stdout and Pi_tx.parse already captures every codemode toolResult.",
+          "Kept Pi_tx.assign and Metrics_io.author_pass signatures unchanged by factoring quest/node/commit-agnostic handoff_receipt_of_json / result_is_handoff_receipt inside Pi_tx.",
+          "Collapsed per-commit git diff-tree --name-only + git show -s + numstat parsing into one shared parse_numstat_entries helper in Warden_io and used (string * (int * int) option) list option so half-binary numstat states are unrepresentable."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "src/quest/pi_tx.ml: pure json_objects_of_text, handoff_receipt_of_json, result_proves_handoff, and result_is_handoff_receipt wired into Pi_tx.casts_handoff and Pi_tx.assign handoff_step without changing Pi_tx.assign signature",
+        "test/unit/test_pi_tx.ml & test/pi-metrics.sh: positive helper-composed codemode handoff tests (code + direct) and negative read-only bp3 q n r / e grade --verdict ship / git show tests",
+        "src/warden/warden_io.ml: add shared parse_numstat_entries above commit_is_status_only, delete redundant git show -s --format=%s by passing %s subj, collapse commit_is_status_only + commit_numstat into one git diff-tree --no-commit-id --numstat --no-renames -r call, fail closed on git error/empty diff, and populate plc_files on Warden.post_land_commit",
+        "src/warden/warden.ml: add plc_files : (string * (int * int) option) list option (preserving plc_ts : float option), explicit is_test_path, is_additive_test_only_commit, and Minor post_land_test_coverage split on unexempt_post inside plug_post_land_commits (preserving classify_post_land_commits)",
+        "test/unit/test_warden.ml & test/warden.sh: update all 9 post_land_commit record literals + unit/QCheck and real-git fixtures for additive test-only vs weakened test line vs mixed prod+test commits"
+      ],
+      "out": [
+        "Adding new SQLite schema columns, ledger event correlation IDs, or CLI flags on bp3 q handoff",
+        "Modifying Metrics_io.author_pass or Claude_tx/Agy_tx attribution paths",
+        "Language-specific AST parsing of test diff hunks (strict numstat dels = 0 fails closed conservatively)",
+        "Editing extensions/bp3/index.ts or skills/"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 q <quest> metrics scrape (Pi codemode transcripts invoking bp3 handoff through wrapper helpers)",
+        "bp3 warden <quest> [--format json|table]"
+      ],
+      "outputs": [
+        "metrics scrape attributes helper-composed Pi codemode handoffs (authored >= 1, author_missing = 0) with exact handoff_step window slicing",
+        "bp3 warden reports strictly additive post-node test-only commits under rule 'post_land_test_coverage' (severity 'minor') instead of 'post_land_bugfix' (severity 'major'), while mixed prod+test or test-deleting commits stay 'post_land_bugfix' ('major')"
+      ],
+      "error_codes": [
+        "None (both scrape and warden are read-only telemetry/audit commands; malformed/ambiguous receipts, git diff-tree failures, binary entries, and missing stats fail closed)"
+      ]
+    },
+    "design": {
+      "summary": "Keep both fixes strictly inside their pure OCaml cores with minimal I/O plumbing: Pi_tx factors one pure handoff_receipt_of_json parser rejecting read-only (revisions/grades) and grade/land (released/quest_fin or kind='code' landed) payloads so casts_handoff (when edge tag is None or Some 'handoff') and assign (zero signature change) attribute helper-composed codemode handoffs cleanly; Warden_io collapses status-only and numstat inspection into one `git diff-tree --no-commit-id --numstat --no-renames -r <sha>` via shared parse_numstat_entries feeding plc_files : (string * (int * int) option) list option into pure Warden.plug_post_land_commits, which splits unexempt post-goal additive test-only commits into Minor post_land_test_coverage while preserving classify_post_land_commits and failing closed to Major post_land_bugfix.",
+      "data_models": [
+        "Warden.post_land_commit: { plc_sha : string; plc_ts : float option; plc_subject : string; plc_files : (string * (int * int) option) list option } — inner None = binary '-\\t-', outer None = missing/failed stats (both fail closed to Major post_land_bugfix)"
+      ],
+      "state_machine": [
+        "Warden.plug_post_land_commits pipeline (preserving classify_post_land_commits & law_post_land_commit_split_conserves_commits): classify_post_land_commits -> (gate_fixes -> Minor human_gate_fix, post_goal_fixes -> filter applied_shas -> partition is_additive_test_only_commit -> Minor post_land_test_coverage | Major post_land_bugfix)"
+      ],
+      "functions": [
+        "Pi_tx.json_objects_of_text : string -> Yojson.Safe.t list — parses full text or individual JSON lines inside codemode stdout",
+        "Pi_tx.handoff_receipt_of_json : Yojson.Safe.t -> (string * string * string) option — requires ok=true, non-empty (quest, node, commit), absent revisions/grades/released/quest_fin keys, and state='handed_off' OR (state='landed' && fin='node_fin' && kind in direct|research|explore)",
+        "Pi_tx.result_proves_handoff : quest:string -> node:string -> commit:string -> string -> bool — checks handoff_receipt_of_json matches (quest, node, commit exact or >=7 prefix)",
+        "Pi_tx.result_is_handoff_receipt : string -> bool — checks any object in json_objects_of_text satisfies handoff_receipt_of_json (used by Pi_tx.assign without signature change)",
+        "Pi_tx.casts_handoff : tx -> quest:string -> node:string -> commit:string -> from:float -> upto:float -> bool — accepts literal Tx.casts_node + result_matches_commit OR (edge tag is None|Some 'handoff' && result_proves_handoff)",
+        "Warden.is_test_path : string -> bool — rejects scripts/ prefix and config/build files (dune, *.tsv, *.json, *.yaml, *.yml, *.toml, *.lock, *.md); accepts paths starting with test/ or tests/, containing /test/ or /tests/, or basenames matching *_test.*, *.test.*, test_*.ml, *_spec.*",
+        "Warden.is_additive_test_only_commit : post_land_commit -> bool — requires plc_files = Some ((_ :: _) as fs) and List.for_all (function (p, Some (a, 0)) -> is_test_path p && a > 0 | _ -> false) fs",
+        "Warden_io.parse_numstat_entries : string -> (string * (int * int) option) list option — shared pure numstat parser placed above commit_is_status_only (reused by both commit_numstat and node_diff_churn)"
+      ],
+      "layout": [
+        "src/quest/pi_tx.ml           (json_objects_of_text, handoff_receipt_of_json, result_proves_handoff, result_is_handoff_receipt, casts_handoff, assign handoff_step)",
+        "test/unit/test_pi_tx.ml      (helper-composed codemode positive + read-only bp3 q n r / e grade --verdict ship negative unit tests)",
+        "test/pi-metrics.sh           (E2E helper-composed codemode fixture)",
+        "src/warden/warden.ml         (plc_files field preserving plc_ts : float option, is_test_path, is_additive_test_only_commit, plug_post_land_commits split on unexempt_post)",
+        "src/warden/warden_io.ml      (parse_numstat_entries above commit_is_status_only, single git diff-tree --numstat --no-renames -r, reuse %s subj, drop redundant git show)",
+        "test/unit/test_warden.ml     (update all 9 post_land_commit literals + additive test-only / weakened / mixed / binary / None fail-closed unit & QCheck tests)",
+        "test/warden.sh               (real-git fixture testing additive test commit vs weakened test vs mixed prod+test)"
+      ],
+      "names": [
+        "handoff_receipt_of_json — pure single-source receipt extractor in Pi_tx shared by casts_handoff and assign",
+        "plc_files — optional per-file (path, (adds, dels) option) numstat list on Warden.post_land_commit",
+        "post_land_test_coverage — Minor Warden rule for strictly additive post-node test-only regression commits"
+      ],
+      "concepts": [
+        "Structured receipt attribution: proving a helper-wrapped codemode handoff from bp3's own stdout JSON receipt while rejecting read-only and grade/land responses.",
+        "Fail-closed strict additivity: downgrading a post-land test commit out of Major post_land_bugfix only when every touched file satisfies is_test_path with Some (adds, 0) and adds > 0."
+      ],
+      "pseudocode": [
+        "def handoff_receipt_of_json(obj: dict) -> tuple[str, str, str] | None:",
+        "    if obj.get('ok') is not True: return None",
+        "    if any(k in obj for k in ('revisions', 'grades', 'released', 'quest_fin')): return None",
+        "    q, n, c = obj.get('quest', ''), obj.get('node', ''), obj.get('commit', '')",
+        "    if not (q and n and c): return None",
+        "    st, fin, kind = obj.get('state'), obj.get('fin'), obj.get('kind')",
+        "    if st == 'handed_off' or (st == 'landed' and fin == 'node_fin' and kind in ('direct', 'research', 'explore')):",
+        "        return (q, n, c)",
+        "    return None",
+        "",
+        "def is_additive_test_only(c: PostLandCommit) -> bool:",
+        "    if not c.plc_files: return False  # None or [] fails closed",
+        "    return all(is_test_path(p) and stat is not None and stat[0] > 0 and stat[1] == 0 for p, stat in c.plc_files)"
+      ],
+      "diagrams": [
+        {
+          "title": "Codemode Receipt Attribution & Fail-Closed Post-Land Classifier",
+          "format": "ascii",
+          "lines": [
+            "Pi codemode helper -> bp3 q ... e handoff -> toolResult JSON receipt",
+            "   --> Pi_tx.handoff_receipt_of_json (ok=true, quest/node/commit, handed_off | non-code node_fin, !revisions/grades/released/quest_fin)",
+            "   --> Pi_tx.casts_handoff (edge tag None|handoff) + Pi_tx.assign (handoff_step)",
+            "",
+            "Warden_io (1x git diff-tree --numstat --no-renames -r) -> plc_files : (string * (int * int) option) list option",
+            "   --> Warden.classify_post_land_commits (conserved):",
+            "       gate_fixes --------------> Minor human_gate_fix",
+            "       post_goal_fixes -> filter applied_shas -> unexempt_post:",
+            "         all is_test_path & Some (a>0, 0) -> Minor post_land_test_coverage",
+            "         mixed / d>0 / binary / [] / None -> Major post_land_bugfix"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Emit a new session/edge correlation ID in SQLite ledger_events and CLI flags",
+          "why_rejected": "Requires schema/CLI/extension wiring while bp3's existing stdout handoff JSON already uniquely carries ok + quest + node + commit + handoff state inside the exact toolResult captured by Pi_tx."
+        },
+        {
+          "option": "Parse per-language diff hunks to detect weakened assertions (e.g., .skip / xit)",
+          "why_rejected": "Brittle across OCaml, JS/TS, Bash, and Go; strict numstat dels = 0 already catches every edit or deletion of an existing test line while staying 100% language-agnostic."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Same-second bash/codemode e grade --verdict ship or e land emits {ok:true, quest, node, kind:'code', state:'landed', fin:'node_fin', commit}",
+          "mitigation": "casts_handoff refuses receipt matching when Tx.extract_edge_tag cmd is Some e with e <> 'handoff', AND handoff_receipt_of_json rejects released/quest_fin keys and requires kind in direct|research|explore for state='landed'."
+        },
+        {
+          "scenario": "Read-only codemode tool calls bp3 q <q> n <n> r (which returns ok=true, quest, node, commit, state='handed_off')",
+          "mitigation": "handoff_receipt_of_json rejects any JSON object containing 'revisions' or 'grades'."
+        },
+        {
+          "scenario": "Agent weakens an existing test by commenting it out or adding .skip on an existing line, or touches a binary/config/src file",
+          "mitigation": "Replacing any line produces dels >= 1; binary gives None; config/src fails is_test_path; git error/empty diff gives None/Some [] — all fail closed to Major post_land_bugfix."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Zero-schema Pi codemode attribution via strict handoff_receipt_of_json",
+        "before": "Pi_tx.casts_handoff required literal shell syntax via Tx.casts_node cmd, missing all helper-composed codemode handoffs",
+        "after": "Factor handoff_receipt_of_json / result_is_handoff_receipt in Pi_tx (rejecting revisions/grades/released/quest_fin and code-node landed verdicts, and gating casts_handoff off non-handoff edge tags) so casts_handoff and assign work with zero signature or schema churn",
+        "owner_words": "Ticket #89 + Exit Pass Simplifier #1 & Red Chair #1/#2",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "Fail-closed numstat classification for post-land additive test coverage",
+        "before": "All non-status post-land commits emitted Major post_land_bugfix with zero diff-stat visibility and two git subprocesses per commit",
+        "after": "One git diff-tree --numstat --no-renames -r call via shared parse_numstat_entries feeds plc_files : (string * (int * int) option) list option into pure Warden.plug_post_land_commits (preserving classify_post_land_commits), splitting strictly additive test-only commits into Minor post_land_test_coverage",
+        "owner_words": "Ticket #90 + Exit Pass Simplifier #2-#5 & Red Chair #3-#6",
+        "date": "2026-12-13"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit-simplifier-1",
+          "layer": "llm",
+          "rule_id": "simplifier.simplify",
+          "severity": "major",
+          "claim": "Pi_tx.assign has no quest/node/commit parameters so calling result_proves_handoff directly breaks its signature or scope.out.",
+          "evidence": "src/quest/pi_tx.ml:221,246-250, src/quest/metrics_io.ml:587",
+          "disposition": "settled",
+          "resolution": "Factored pure handoff_receipt_of_json + quest-agnostic result_is_handoff_receipt so casts_handoff and assign both reuse one parser with zero signature change (also satisfies exit-red-chair-1)."
+        },
+        {
+          "id": "exit-red-chair-2",
+          "layer": "llm",
+          "rule_id": "red-chair.grade-land-receipt-collision",
+          "severity": "major",
+          "claim": "Accepting state='landed' + fin='node_fin' unconditionally collides with code-node e grade --verdict ship and e land inside the 1s window.",
+          "evidence": "src/quest/main.ml:548-557,836-871,882, src/quest/pi_tx.ml:200",
+          "disposition": "settled",
+          "resolution": "Disabled receipt fallback when Tx.extract_edge_tag cmd is Some e with e <> 'handoff', rejected payloads with released/quest_fin/revisions/grades, and restricted state='landed' receipts to kind in direct|research|explore."
+        },
+        {
+          "id": "exit-red-chair-3",
+          "layer": "llm",
+          "rule_id": "red-chair.warden-record-and-option-type-mismatch",
+          "severity": "major",
+          "claim": "plc_ts is float option (not int) in Warden.post_land_commit and (string * int option * int option) permitted unrepresentable half-binary pairs.",
+          "evidence": "src/warden/warden.ml:75, test/unit/test_warden.ml:291,1415-1519",
+          "disposition": "settled",
+          "resolution": "Preserved plc_ts : float option, collapsed plc_files to (string * (int * int) option) list option (also satisfies exit-simplifier-4), and scheduled updating all 9 record literals in test/unit/test_warden.ml."
+        },
+        {
+          "id": "exit-simplifier-2",
+          "layer": "llm",
+          "rule_id": "simplifier.collapse",
+          "severity": "major",
+          "claim": "parse_numstat_lines returns summed totals with binary '-' mapped to 0 and sits below post_land_commits_for; commit_is_status_only also skipped errored/empty diffs and spawned a redundant git show -s.",
+          "evidence": "src/warden/warden_io.ml:98-124,188-209,878-894",
+          "disposition": "settled",
+          "resolution": "Added shared parse_numstat_entries above commit_is_status_only (reused by commit_numstat and node_diff_churn), passed %s subj to delete redundant git show, and failed closed on git error/empty diff (also satisfies exit-simplifier-3 and exit-red-chair-4)."
+        },
+        {
+          "id": "exit-red-chair-5",
+          "layer": "llm",
+          "rule_id": "red-chair.is-test-path-boundary",
+          "severity": "minor",
+          "claim": "is_test_path did not explicitly specify accepted test/ suffixes and rejected config/script files.",
+          "evidence": "test/warden.sh, test/suites.tsv, extensions/bp3/test/fsm.test.ts",
+          "disposition": "settled",
+          "resolution": "Specified exact is_test_path rules rejecting scripts/ and config/build files (dune, *.tsv, *.json, *.yaml, *.yml, *.toml, *.lock, *.md) while accepting test/, tests/, /test/, /tests/, *_test.*, *.test.*, test_*.ml, and *_spec.*."
+        },
+        {
+          "id": "exit-red-chair-6",
+          "layer": "llm",
+          "rule_id": "red-chair.post-land-split-diagram-order",
+          "severity": "minor",
+          "claim": "Diagram ordered applied_shas before classify_post_land_commits, conflicting with law_post_land_commit_split_conserves_commits.",
+          "evidence": "src/warden/warden.ml:719-734, test/unit/test_warden.ml:1490-1528",
+          "disposition": "settled",
+          "resolution": "Preserved classify_post_land_commits unchanged and applied is_additive_test_only_commit strictly to unexempt_post after applied_shas filtering, aligning state_machine and diagrams."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.craft:craft.small-cohesive-units",
+        "context.json#chapters.craft:craft.explicit-over-implicit",
+        "context.json#chapters.claims:review-loops.agents-delete-or-edit"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-metrics-1-pi-codemode-handoff-attribution",
+        "node": "metrics.1",
+        "title": "pi-codemode-handoff-attribution",
+        "tldr": "Attribute helper-composed Pi codemode handoffs via strict toolResult JSON receipts in Pi_tx",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add pure json_objects_of_text, handoff_receipt_of_json (requiring ok=true, non-empty quest/node/commit, absent revisions/grades/released/quest_fin keys, and state='handed_off' OR state='landed' with fin='node_fin' and kind in direct|research|explore), result_proves_handoff, and result_is_handoff_receipt in src/quest/pi_tx.ml. Wire result_proves_handoff into Pi_tx.casts_handoff (only when Tx.extract_edge_tag cmd is None or Some 'handoff') and wire result_is_handoff_receipt into Pi_tx.assign handoff_step without changing Pi_tx.assign or Metrics_io.author_pass signatures. Add unit tests in test/unit/test_pi_tx.ml and an E2E helper-composed fixture in test/pi-metrics.sh.",
+        "output": "src/quest/pi_tx.ml, test/unit/test_pi_tx.ml, test/pi-metrics.sh",
+        "acceptance": {
+          "objective": "Prove helper-composed Pi codemode handoffs attribute author windows cleanly (both code and direct nodes) while read-only bp3 q n r, git show, and same-second e grade --verdict ship / e land verdicts never false-match.",
+          "prove_by": [
+            "dune test (new unit tests in test/unit/test_pi_tx.ml for helper-composed codemode handoff, multi-line stdout JSON receipt, direct auto-land handoff, and negative bp3 q n r / e grade --verdict ship / git show tests)",
+            "./test/pi-metrics.sh (new helper-composed codemode fixture)",
+            "make check-full"
+          ],
+          "done_when": "Helper-composed codemode unit and shell fixtures fail before the change and pass after, negative read-only and grade/land cases stay false, and make check-full passes.",
+          "trace": [
+            "design trace: Pi codemode call `await handoffNode(node, sha)` returning bp3 handoff JSON -> Pi_tx.casts_handoff = true and author window recorded",
+            "design trace: Pi codemode call returning bp3 q <q> n <n> r JSON (contains revisions/grades) or e grade --verdict ship JSON (kind='code', state='landed') -> Pi_tx.casts_handoff = false"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-1-additive-test-only-post-land",
+        "node": "warden.1",
+        "title": "additive-test-only-post-land",
+        "tldr": "Classify strictly additive post-node test-only commits separately from Major post_land_bugfix in Warden",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add shared pure parse_numstat_entries : string -> (string * (int * int) option) list option above commit_is_status_only in src/warden/warden_io.ml (reused by commit_numstat and node_diff_churn), pass %s subj to delete the redundant git show -s --format=%s call, collapse commit_is_status_only + numstat into one `git diff-tree --no-commit-id --numstat --no-renames -r <sha>` call (failing closed on git error/empty diff), and populate plc_files on Warden.post_land_commit (preserving plc_ts : float option). Add pure is_test_path and is_additive_test_only_commit in src/warden/warden.ml and split unexempt_post inside plug_post_land_commits (preserving classify_post_land_commits) so strictly additive test-only commits emit Minor post_land_test_coverage while mixed, weakened (d > 0), binary (None), empty, or missing-stat commits stay Major post_land_bugfix. Update all 9 post_land_commit literals in test/unit/test_warden.ml and add unit/QCheck + real-git fixtures in test/unit/test_warden.ml and test/warden.sh.",
+        "output": "src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml, test/warden.sh",
+        "acceptance": {
+          "objective": "Prove strictly additive post-node test-only commits emit Minor post_land_test_coverage instead of Major post_land_bugfix, while mixed prod+test, config/script edits, binary diffs, or deleted/modified test lines still emit Major post_land_bugfix.",
+          "prove_by": [
+            "dune test (new unit + QCheck tests in test/unit/test_warden.ml covering additive test-only, weakened test line, mixed prod+test, config/script rejection, binary/empty/None fail-closed, and commit conservation law)",
+            "./test/warden.sh (real git fixture with additive test-only commit vs weakened test commit vs mixed commit)",
+            "make check-full"
+          ],
+          "done_when": "New Warden unit and shell tests fail before the change and pass after, commit-split conservation holds, and make check-full passes.",
+          "trace": [
+            "design trace: post-land commit touching only test/test_foo.ml (+18 -0) -> Minor post_land_test_coverage, post_land_bugfix=0",
+            "design trace: post-land commit touching test/test_foo.ml (+2 -1) -> Major post_land_bugfix",
+            "design trace: post-land commit touching src/foo.ml (+1 -0) + test/test_foo.ml (+10 -0) -> Major post_land_bugfix"
+          ]
+        }
+      }
+    ]
+  }
+}

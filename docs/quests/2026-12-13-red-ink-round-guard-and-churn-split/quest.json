@@ -1,0 +1,379 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-red-ink-round-guard-and-churn-split",
+  "status": "proposed",
+  "date": "2026-12-13",
+  "title": "Live Unrecorded Red-Ink Round Warnings and Pre- vs Post-Shape-LGTM Churn Split",
+  "tldr": "Warn non-blockingly at bp3 red-ink status/advance when multiple owner turns go unrecorded since the last tick (#91), and split pre- vs post-Shape-LGTM baseline churn with concrete changed items in Warden (#92).",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [91, 92],
+  "chapters": {
+    "shape": {
+      "problem": "On predictor 2026-12-12-sports-matchup-and-trees, two /red-ink observability gaps caused noisy or late feedback: (1) Output had 8 human turns and only 1 tick, which went unnoticed until post-quest Warden audit because bp3 red-ink status/advance gave zero live warning of unrecorded owner turns (Ticket #91); (2) Warden flagged 71% baseline rewrite as Major during an exploratory alpha review without separating pre-Shape-LGTM shaping from post-Shape-LGTM late rework or showing which concrete items changed (Ticket #92).",
+      "goal": "Move shared transcript-session loading and cold-grader exclusion into bp3_quest (deleting Warden duplicates while respecting the dune DAG), add a read-only non-blocking unrecorded-rounds warning (slice + step_refs, threshold >= 3 turns, zero fabricated ticks, zero new CLI flags) to bp3 red-ink status and advance, capture Shape-LGTM items/metrics in Advance payload_json on the first advance out of shape, and split Warden's red_ink_baseline_rewrite detector into pre-Shape-LGTM Minor [pre-shape-lgtm] vs post-Shape-LGTM Major [post-shape-lgtm] with concrete dropped/added items.",
+      "demo": [
+        "$ ./bin/bp3 red-ink status <target> (after >=3 unrecorded owner turns since last round) -> JSON/table includes non-blocking warning with slice + step_refs (cold grader turns excluded)",
+        "$ ./bin/bp3 red-ink advance <target> --owner-quote 'LGTM' -> succeeds (exit 0, zero synthetic ticks written) while surfacing unrecorded-rounds warning when triggered, and snapshots Shape-LGTM items in payload_json",
+        "$ ./bin/bp3 warden <q> -> separates pre-Shape-LGTM exploratory refinement (Minor [pre-shape-lgtm]) from post-Shape-LGTM rework (Major [post-shape-lgtm]) and lists concrete dropped/added items",
+        "$ make check-full -> all unit + shell suites green"
+      ],
+      "success_picture": [
+        "Cold-subagent prompt filtering (Tx.is_cold_subagent_prompt, deleting Warden.is_cold_subagent_prompt) and session interaction loaders (session_file, list_all_session_files_in, pick_session_file, find_session_file_in, read_interactions_of_file, is_cold_subagent_turns, load_session_human_turns) live once in bp3_quest and are shared by both Red_ink_io and Warden_io with zero duplication.",
+        "bp3 red-ink status and advance resolve candidate session IDs (BP3_SESSION_ID -> sess.s_session_id -> latest quest_sessions row for Quest or statusline red-ink session for Map, failing open to []) and emit a non-blocking warning (code, slice, count, step_refs, message; omitted from JSON when empty) when >= 3 non-cold owner responses occurred since sess.s_last_round_ts (+2s skew tolerance) on an open non-settled session, never blocking 1-2 turn rounds and never fabricating tick events.",
+        "The first Advance out of 'shape' stores baseline_items and baseline_metrics inside Advance's existing payload_json (zero SQLite schema migration), folded onto Red_ink.session as s_shape_lgtm_items / s_shape_lgtm_metrics (immutable across later Back -> shape -> Advance).",
+        "Red_ink.diff_items returns concrete { di_dropped; di_added; di_ratio }, and Warden's single red_ink_baseline_rewrite detector emits Minor [pre-shape-lgtm] (red-ink:<q>#shape) for pre-Shape-LGTM changes vs Major [post-shape-lgtm] (or Minor [simplification-cut] against s_shape_lgtm_metrics, red-ink:<q>#post-shape) for post-approval rework, listing bounded concrete dropped/added items and preserving legacy full-baseline fallback."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass audited src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, src/red_ink/dune, src/warden/warden.ml, src/warden/warden_io.ml, src/warden/dune, src/quest/tx.ml, src/quest/metrics_io.ml, src/quest/hooks.ml, test/unit/test_red_ink.ml, test/unit/test_warden.ml, test/red-ink.sh, and test/warden.sh alongside Anthropic Building Effective Agents, Claude Code Hooks, IntentFlux, Shape Up, and DORA rework metrics.",
+        "files_read": [
+          "src/red_ink/red_ink.ml",
+          "src/red_ink/red_ink_io.ml",
+          "src/red_ink/dune",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/warden/dune",
+          "src/quest/tx.ml",
+          "src/quest/metrics_io.ml",
+          "src/quest/hooks.ml",
+          "test/unit/test_red_ink.ml",
+          "test/unit/test_warden.ml",
+          "test/red-ink.sh",
+          "test/warden.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://www.anthropic.com/engineering/building-effective-agents",
+            "takeaway": "Deterministic outer state machines must surface step-skipping drift inside the harness rather than relying on prompt compliance alone."
+          },
+          {
+            "source": "https://code.claude.com/docs/en/hooks",
+            "takeaway": "Lifecycle checks inject non-mutating diagnostic warnings from observed session state without fabricating domain ledger events."
+          },
+          {
+            "source": "https://basecamp.com/shapeup",
+            "takeaway": "Exploratory refinement before commitment (shaping) is cheap boundary discovery and must be evaluated distinctly from post-commitment churn."
+          },
+          {
+            "source": "https://dora.dev/guides/dora-metrics/",
+            "takeaway": "Separating unplanned rework from planned iteration with concrete cause attribution yields far higher signal than raw aggregate rewrite percentages."
+          },
+          {
+            "source": "https://arxiv.org/abs/2609.32520",
+            "takeaway": "Explicit item-level requirement diffs prevent intent drift and make spec evolution inspectable."
+          }
+        ],
+        "constraints_challenged": [
+          "Moved is_cold_subagent_prompt (deleting Warden.is_cold_subagent_prompt) and the entire session_file / read_interactions_of_file block out of Warden_io into bp3_quest (Tx + Metrics_io) because src/red_ink/dune sits strictly below src/warden/dune; zero cross-module duplication.",
+          "Folded s_last_round_ts directly onto Red_ink.session instead of a second event-list walk, suppressed warnings on closed or settled sessions, and kept zero new CLI flags on bp3 red-ink status/advance.",
+          "Recorded Shape-LGTM baseline_items + baseline_metrics inside Advance's existing payload_json TEXT column on the first advance out of 'shape' (preserved across Back -> shape -> Advance) because .red-ink.json is uncommitted during /red-ink walks.",
+          "Kept one 'red_ink_baseline_rewrite' Warden rule name with phase tags ([pre-shape-lgtm] Minor vs [post-shape-lgtm] Major) instead of spawning a second rule ID, backed by pure Red_ink.diff_items returning concrete dropped/added items."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "src/quest/tx.ml & src/quest/metrics_io.ml: move is_cold_subagent_prompt to Tx (deleting Warden.is_cold_subagent_prompt) and move session_file / list_all_session_files_in / pick_session_file / find_session_file_in / read_interactions_of_file / is_cold_subagent_turns + load_session_human_turns (?dirs ?pi_dirs ?agy_dirs) into Metrics_io, deleting the duplicate block in Warden_io",
+        "src/red_ink/red_ink.ml & src/red_ink/red_ink_io.ml: fold s_last_round_ts onto Red_ink.session, add pure unrecorded_rounds_warning (threshold >= 3, +2s skew guard, suppressed when closed or settled, structured uw_code/uw_slice/uw_count/uw_step_refs formatted at render time), resolve candidate session IDs (BP3_SESSION_ID -> s_session_id -> quest_sessions / statusline red-ink), and render optional non-blocking warnings on status and pre-transition advance (omitting 'warnings' in JSON when empty)",
+        "src/red_ink/red_ink.ml & src/red_ink/red_ink_io.ml: snapshot baseline_items + baseline_metrics into Advance payload_json when leaving 'shape', fold s_shape_lgtm_items/s_shape_lgtm_metrics on first shape advance only, and back baseline_rewrite_ratio with pure Red_ink.diff_items",
+        "src/warden/warden.ml & src/warden/warden_io.ml: delete Warden.is_cold_subagent_prompt and duplicate session loaders; split plug_red_ink_baseline_rewrite into pre-Shape-LGTM Minor [pre-shape-lgtm] vs post-Shape-LGTM Major [post-shape-lgtm] (or Minor [simplification-cut] against s_shape_lgtm_metrics) with bounded concrete dropped/added item lists and legacy-event fallback",
+        "test/unit/test_red_ink.ml, test/red-ink.sh, test/unit/test_warden.ml, test/warden.sh: update existing Cmd_advance literals (16 sites), Warden.is_cold_subagent_prompt callers, and test/warden.sh:653 (#post-shape), and add full unit and shell fixtures covering both #91 and #92"
+      ],
+      "out": [
+        "Blocking bp3 red-ink advance on unrecorded turns or fabricating synthetic Tick events in red_ink_events",
+        "Adding new SQLite schema versions, tables, or CLI flags on bp3 red-ink status/advance",
+        "Editing skills/red-ink/SKILL.md, skills/warden/SKILL.md, or extensions/bp3/"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 red-ink status [<target>] [--format json|table]",
+        "bp3 red-ink advance <target> --owner-quote '...'",
+        "bp3 warden <quest> [--format json|table]"
+      ],
+      "outputs": [
+        "bp3 red-ink status/advance JSON omits 'warnings' when empty and emits 'warnings': [{code, slice, count, step_refs, message}] (non-blocking, exit 0) whenever >= 3 non-cold owner responses occurred since sess.s_last_round_ts on an open non-settled session; table output prints warning lines",
+        "First Advance from 'shape' stores baseline_items and baseline_metrics in red_ink_events.payload_json",
+        "bp3 warden red_ink_baseline_rewrite emits phase-split findings: Minor [pre-shape-lgtm] (evidence_ref red-ink:<q>#shape) and Major [post-shape-lgtm] (or Minor [simplification-cut] against s_shape_lgtm_metrics, evidence_ref red-ink:<q>#post-shape), each listing bounded concrete dropped/added items"
+      ],
+      "error_codes": [
+        "Unchanged (unrecorded rounds is strictly a non-blocking warning, never an E_ILLEGAL_EDGE error; unreadable or missing transcript dirs fail open cleanly without breaking status/advance)"
+      ]
+    },
+    "design": {
+      "summary": "Unify transcript human-turn loading and cold-subagent filtering in bp3_quest (deleting Warden duplicates) so bp3_red_ink and bp3_warden share one truth; fold s_last_round_ts onto Red_ink.session and compute non-blocking unrecorded-rounds warnings purely from pre-transition session state + resolved session turns at status/advance; and record Shape-LGTM items/metrics on the first shape->output Advance event so Warden's single red_ink_baseline_rewrite detector reports pre- vs post-Shape-LGTM churn separately with concrete dropped/added items via Red_ink.diff_items.",
+      "data_models": [
+        "Red_ink.unrecorded_warning: { uw_code : string; uw_slice : string; uw_count : int; uw_step_refs : int list } — pure structured data, message formatted at render time",
+        "Red_ink.item_diff: { di_dropped : string list; di_added : string list; di_ratio : float }",
+        "Red_ink.session additions: s_last_round_ts : float option; s_shape_lgtm_items : string list option; s_shape_lgtm_metrics : spec_metrics option"
+      ],
+      "state_machine": [
+        "red-ink advance: read pre-transition session -> compute unrecorded_rounds_warning against resolved session turns (suppressed if closed/settled) -> run pure Red_ink.transition (attaching baseline_items/metrics when from_slice='shape') -> append Advance event -> render status + warnings (never writes synthetic Tick)"
+      ],
+      "functions": [
+        "Tx.is_cold_subagent_prompt : string -> bool — moved from Warden (Warden.is_cold_subagent_prompt deleted cleanly)",
+        "Metrics_io.load_session_human_turns : ?dirs:string list -> ?pi_dirs:string list -> ?agy_dirs:string list -> session_id:string -> Tx.human_turn list * transcript_warning list — thin wrapper over moved session_file / find_session_file_in / read_interactions_of_file / is_cold_subagent_turns",
+        "Red_ink.unrecorded_rounds_warning : ?threshold:int -> session -> Tx.human_turn list -> unrecorded_warning option — returns None if closed/settled or s_last_round_ts=None or count < threshold (default 3, +2s skew tolerance); returns slice + step_refs otherwise",
+        "Red_ink.diff_items : baseline:string list -> current:string list -> item_diff — single source of truth backing baseline_rewrite_ratio and concrete item lists",
+        "Warden.plug_red_ink_baseline_rewrite : quest_evidence -> finding list — splits pre-Shape-LGTM (Minor [pre-shape-lgtm]) vs post-Shape-LGTM (Major [post-shape-lgtm] / Minor [simplification-cut] against s_shape_lgtm_metrics) with bounded concrete changed items and legacy fallback"
+      ],
+      "layout": [
+        "src/quest/tx.ml               (move is_cold_subagent_prompt here)",
+        "src/quest/metrics_io.ml       (move session_file / list_all_session_files_in / pick_session_file / find_session_file_in / read_interactions_of_file / is_cold_subagent_turns + load_session_human_turns)",
+        "src/red_ink/red_ink.ml        (s_last_round_ts, unrecorded_warning, unrecorded_rounds_warning, diff_items, s_shape_lgtm_items/metrics on first shape advance, render_status_json/table ?warnings omitting empty warnings)",
+        "src/red_ink/red_ink_io.ml     (candidate session resolution BP3_SESSION_ID -> s_session_id -> quest_sessions/statusline; wire warnings on do_status_r & pre-transition do_advance_r; snapshot items/metrics on shape advance)",
+        "src/warden/warden.ml          (delete Warden.is_cold_subagent_prompt; phase-split plug_red_ink_baseline_rewrite with concrete changed items & s_shape_lgtm_metrics simplification guard)",
+        "src/warden/warden_io.ml       (delete duplicate session loaders and delegate to Metrics_io / Tx)",
+        "test/unit/test_red_ink.ml     (update Cmd_advance literals + unit tests for unrecorded_rounds_warning, closed/settled suppression, diff_items, first-advance Shape-LGTM fold)",
+        "test/red-ink.sh               (live fixture with mocked $HOME transcript verifying status/advance warnings and zero synthetic ticks)",
+        "test/unit/test_warden.ml      (update Cmd_advance & is_cold_subagent_prompt callers + pre- vs post-Shape-LGTM, Back->shape immutability, simplification-cut, concrete items, and legacy fallback tests)",
+        "test/warden.sh                (update line 653 to #post-shape + add phase-split baseline rewrite shell fixture)"
+      ],
+      "names": [
+        "unrecorded_rounds_warning — pure Red_ink detector returning slice + step_refs for unrecorded owner turns",
+        "s_last_round_ts — folded timestamp of the latest Start/Tick/Advance/Back/Resume in the current slice",
+        "s_shape_lgtm_items — folded Shape-LGTM baseline_items captured on the first Advance out of 'shape'",
+        "diff_items — pure Red_ink helper returning concrete { di_dropped; di_added; di_ratio }"
+      ],
+      "concepts": [
+        "Pre- vs post-Shape-LGTM churn: changes before the owner signs off on Shape are exploratory shaping (Minor [pre-shape-lgtm]); changes after the first Shape LGTM are late rework (Major [post-shape-lgtm], or Minor [simplification-cut] when strictly shrinking active scope relative to s_shape_lgtm_metrics).",
+        "Non-blocking unrecorded-round warning: live diagnostic surfaced at status/advance from observed session transcripts without blocking multi-question rounds or mutating red_ink_events."
+      ],
+      "pseudocode": [
+        "def unrecorded_rounds_warning(sess: Session, turns: list[HumanTurn], threshold: int = 3) -> Warning | None:",
+        "    if not is_open(sess) or sess.current_slice == 'settled' or sess.last_round_ts is None:",
+        "        return None",
+        "    unrecorded = [t for t in turns if t.ts is not None and t.ts > sess.last_round_ts + 2.0]",
+        "    if len(unrecorded) < threshold: return None",
+        "    return Warning(code='W_UNRECORDED_ROUNDS', slice=sess.current_slice, count=len(unrecorded), step_refs=[t.step for t in unrecorded])",
+        "",
+        "def plug_red_ink_baseline_rewrite(ev: QuestEvidence) -> list[Finding]:",
+        "    # Phase 1: Start -> first Shape-LGTM (or Start -> current if no Shape LGTM yet) => Minor [pre-shape-lgtm] (#shape) + concrete items",
+        "    # Phase 2: first Shape-LGTM -> current => Major [post-shape-lgtm] (#post-shape) (or Minor [simplification-cut] vs s_shape_lgtm_metrics) + concrete items",
+        "    # Legacy fallback: 'shape' in lgtm_history and s_shape_lgtm_items is None => Major full-baseline (#post-shape) + concrete items (simplification-cut vs s_baseline_metrics)"
+      ],
+      "diagrams": [
+        {
+          "title": "Shared Transcript Loader, Live Round Warning & Phase-Split Churn Audit",
+          "format": "ascii",
+          "lines": [
+            "bp3_quest (Tx.is_cold_subagent_prompt + Metrics_io session/turn loaders)",
+            "   |                                  |",
+            "   v                                  v",
+            "bp3_red_ink                        bp3_warden",
+            "  status / pre-advance               plug_red_ink_baseline_rewrite",
+            "  -> resolve sid (env/sess/db)         Start -----> 1st Shape-LGTM -----> Final",
+            "  -> warn if open & !settled &         | pre-shape-lgtm | post-shape-lgtm |",
+            "     >=3 owner turns since round       | Minor (#shape) | Major (#post)   |",
+            "     (non-blocking, 0 synthetic ticks) | + concrete diff| + concrete diff |"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Block bp3 red-ink advance with E_ILLEGAL_EDGE when unrecorded turns exist",
+          "why_rejected": "Ticket #91 explicitly forbids blocking valid multi-question rounds or fabricating ticks; a non-blocking warning with slice/step_refs preserves owner flow while alerting the agent."
+        },
+        {
+          "option": "Add a second Warden rule name (red_ink_post_shape_rework) or SQLite v6 column",
+          "why_rejected": "Keeps the 4 canonical Warden red-ink rule IDs stable via phase tags ([pre-shape-lgtm] / [post-shape-lgtm]) and stores Shape-LGTM items inside existing Advance payload_json with zero schema migration."
+        },
+        {
+          "option": "Overwrite s_shape_lgtm_items on every subsequent Back -> shape -> Advance",
+          "why_rejected": "Overwriting the first committed Shape LGTM would hide late rework behind a fresh baseline; pinning s_shape_lgtm_items/metrics on the first Advance out of 'shape' keeps post-approval churn honest."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "BP3_SESSION_ID is unset or stale after /compact in Claude/Pi/AGY",
+          "mitigation": "Red_ink_io falls back through BP3_SESSION_ID -> sess.s_session_id -> latest quest_sessions row (Quest) or statusline red-ink file (Map), failing open to [] if none exist."
+        },
+        {
+          "scenario": "bp3 red-ink status <q> is run on an already finished/canceled or settled session",
+          "mitigation": "unrecorded_rounds_warning suppresses warnings when not (Red_ink.is_open sess) or sess.s_current_slice = 'settled'."
+        },
+        {
+          "scenario": "Cold grader or Entry Pass subagent transcript mentions the quest during /red-ink",
+          "mitigation": "Shared Tx.is_cold_subagent_prompt excludes all cold Grade/Pass transcripts before counting owner turns."
+        },
+        {
+          "scenario": "Historical red_ink_events row has Advance from 'shape' without baseline_items in payload_json",
+          "mitigation": "s_shape_lgtm_items = None with 'shape' in s_lgtm_history falls back cleanly to full-baseline Major audit (#post-shape) with concrete changed items and s_baseline_metrics simplification guard."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Move cold-subagent filter and session-turn loaders into bp3_quest (zero duplicates)",
+        "before": "Warden_io owned session-turn reading and Warden owned is_cold_subagent_prompt, unreachable from bp3_red_ink",
+        "after": "Move Tx.is_cold_subagent_prompt (delete Warden copy) and session_file/find_session_file_in/read_interactions_of_file/load_session_human_turns (?dirs ?pi_dirs ?agy_dirs) into Metrics_io, with Red_ink_io resolving BP3_SESSION_ID -> s_session_id -> quest_sessions/statusline",
+        "owner_words": "Ticket #91 + Exit Pass Simplifier #1-#4 & Red Chair #1-#3/#8/#9",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "First-advance Shape-LGTM snapshot in Advance payload_json + phase-split single Warden rule",
+        "before": "red_ink_baseline_rewrite compared Start -> current with opaque percentage only",
+        "after": "Capture baseline_items/metrics on first Advance from 'shape' (immutable across Back->shape->Advance), back baseline_rewrite_ratio with Red_ink.diff_items, check Phase 2 simplification-cut against s_shape_lgtm_metrics, and emit Minor [pre-shape-lgtm] (#shape) vs Major [post-shape-lgtm] (#post-shape) with bounded concrete dropped/added items",
+        "owner_words": "Ticket #92 + Exit Pass Red Chair #4-#7",
+        "date": "2026-12-13"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit-simplifier-1",
+          "layer": "llm",
+          "rule_id": "simplifier.collapse",
+          "severity": "major",
+          "claim": "Metrics_io.load_session_human_turns without moved session_file/read_interactions_of_file primitives and ?dirs overrides would leave Warden_io duplicating transcript loaders.",
+          "evidence": "src/warden/warden_io.ml:213-299,585-588, src/quest/metrics_io.ml:171-286",
+          "disposition": "settled",
+          "resolution": "Moved the entire session_file / find_session_file_in / read_interactions_of_file / is_cold_subagent_turns block into src/quest/metrics_io.ml with optional ?dirs/?pi_dirs/?agy_dirs and deleted Warden_io duplicates (also satisfies exit-red-chair-9)."
+        },
+        {
+          "id": "exit-red-chair-1",
+          "layer": "llm",
+          "rule_id": "red-chair.cli-contract-mismatch",
+          "severity": "major",
+          "claim": "shape.demo and contract.inputs used nonexistent --quote / --map / --format flags on advance/status.",
+          "evidence": "src/red_ink/red_ink_io.ml:497-514,560-572",
+          "disposition": "settled",
+          "resolution": "Updated shape.demo and contract.inputs to exact CLI syntax: `bp3 red-ink status [<target>] [--format json|table]` and `bp3 red-ink advance <target> --owner-quote '...'`."
+        },
+        {
+          "id": "exit-red-chair-2",
+          "layer": "llm",
+          "rule_id": "red-chair.session-id-unset-dead-warning",
+          "severity": "major",
+          "claim": "Relying only on BP3_SESSION_ID / s_session_id leaves the warning dead in normal Claude/Pi/AGY sessions where BP3_SESSION_ID is unset.",
+          "evidence": "src/red_ink/red_ink_io.ml:300-303, src/quest/hooks.ml:704-758,921-929",
+          "disposition": "settled",
+          "resolution": "Specified candidate session resolution in Red_ink_io: BP3_SESSION_ID -> sess.s_session_id -> latest quest_sessions row (Quest) or statusline red-ink file (Map), failing open to []."
+        },
+        {
+          "id": "exit-red-chair-3",
+          "layer": "llm",
+          "rule_id": "red-chair.closed-session-and-run-scoping",
+          "severity": "major",
+          "claim": "Running status on a finished/canceled or settled session could falsely warn on post-red-ink conversation turns, and a separate last_round_ts walk duplicated folding.",
+          "evidence": "src/red_ink/red_ink_io.ml:177-188, src/red_ink/red_ink.ml:398-405",
+          "disposition": "settled",
+          "resolution": "Folded s_last_round_ts directly onto Red_ink.session (also satisfies exit-simplifier-2) and suppressed unrecorded_rounds_warning when closed or settled."
+        },
+        {
+          "id": "exit-red-chair-4",
+          "layer": "llm",
+          "rule_id": "red-chair.breaking-shell-fixture",
+          "severity": "major",
+          "claim": "test/warden.sh:653 asserts red-ink:2026-12-06-qri#shape after advancing out of shape and going back.",
+          "evidence": "test/warden.sh:601-608,650-653",
+          "disposition": "settled",
+          "resolution": "Added updating test/warden.sh:653 to #post-shape explicitly in Node 2 scope and intent."
+        },
+        {
+          "id": "exit-red-chair-5",
+          "layer": "llm",
+          "rule_id": "red-chair.shape-lgtm-fold-and-simplification-baseline",
+          "severity": "major",
+          "claim": "Back -> shape -> Advance could overwrite Shape-LGTM baseline, and Phase 2 checking s_baseline_metrics instead of s_shape_lgtm_metrics would misclassify late rework.",
+          "evidence": "src/warden/warden.ml:1059-1062,1165, test/unit/test_warden.ml:1715-1799",
+          "disposition": "settled",
+          "resolution": "Pinned s_shape_lgtm_items/metrics strictly on the first Advance out of 'shape', checked Phase 2 simplification-cut against s_shape_lgtm_metrics, and preserved s_baseline_metrics for legacy fallback."
+        },
+        {
+          "id": "exit-simplifier-3",
+          "layer": "llm",
+          "rule_id": "simplifier.delete",
+          "severity": "minor",
+          "claim": "Keeping a forwarding shim for Warden.is_cold_subagent_prompt violates alpha simplicity; uw_message duplicated render-time formatting; 16 Cmd_advance literals and 'plug' alias needed cleanup.",
+          "evidence": "src/warden/warden.ml:843-859, test/unit/test_red_ink.ml, test/unit/test_warden.ml",
+          "disposition": "settled",
+          "resolution": "Deleted Warden.is_cold_subagent_prompt cleanly, dropped uw_message from unrecorded_warning (omitting empty warnings in JSON), scheduled all 16 Cmd_advance updates in Node 2, and replaced 'plug' with 'detector' (also satisfies exit-simplifier-4 and exit-red-chair-6/7/8)."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms:ledger-is-truth",
+        "context.json#chapters.craft:craft.small-cohesive-units",
+        "context.json#chapters.craft:craft.explicit-over-implicit",
+        "context.json#chapters.craft:craft.simple-made-easy-density"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-quest-1-shared-session-turn-loader",
+        "node": "quest.1",
+        "title": "shared-session-turn-loader",
+        "tldr": "Move cold-subagent filter and session interaction loaders from Warden into bp3_quest",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Move is_cold_subagent_prompt into src/quest/tx.ml (deleting Warden.is_cold_subagent_prompt and updating callers in test/unit/test_warden.ml) and move session_file / list_all_session_files_in / pick_session_file / find_session_file_in / read_interactions_of_file / is_cold_subagent_turns plus load_session_human_turns (?dirs ?pi_dirs ?agy_dirs) into src/quest/metrics_io.ml (deleting the duplicate block in src/warden/warden_io.ml so Warden_io delegates to Metrics_io). Add focused unit tests for Tx.is_cold_subagent_prompt and Metrics_io.load_session_human_turns.",
+        "output": "src/quest/tx.ml, src/quest/metrics_io.ml, src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml",
+        "acceptance": {
+          "objective": "Prove cold-subagent prompt filtering and session interaction loading live once in bp3_quest with zero duplicates in Warden/Warden_io and full Warden test parity.",
+          "prove_by": [
+            "dune test (updated Tx.is_cold_subagent_prompt tests and zero Warden.is_cold_subagent_prompt references)",
+            "./test/warden.sh",
+            "make check-full"
+          ],
+          "done_when": "Warden.is_cold_subagent_prompt and Warden_io's duplicate session loaders are deleted, Metrics_io.load_session_human_turns (?dirs ?pi_dirs ?agy_dirs) is exposed for bp3_red_ink, and make check-full passes.",
+          "trace": [
+            "design trace: Tx.is_cold_subagent_prompt excludes Grade/Pass subagent transcripts directly in bp3_quest",
+            "design trace: Metrics_io.load_session_human_turns returns filtered human turns and transcript warnings for both Red_ink_io and Warden_io"
+          ]
+        }
+      },
+      {
+        "id": "node-red-ink-1-unrecorded-rounds-warning",
+        "node": "red-ink.1",
+        "title": "unrecorded-rounds-warning",
+        "tldr": "Warn non-blockingly at red-ink status/advance when >= 3 owner turns go unrecorded",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": ["node-quest-1-shared-session-turn-loader"],
+        "intent": "Fold s_last_round_ts onto Red_ink.session, add pure Red_ink.unrecorded_rounds_warning (default threshold >= 3, +2s skew tolerance, suppressed on closed or settled sessions, returning uw_code/uw_slice/uw_count/uw_step_refs formatted at render time), and thread optional ?warnings through Red_ink.render_status_json/table (omitting 'warnings' in JSON when empty). In src/red_ink/red_ink_io.ml, resolve candidate session IDs (BP3_SESSION_ID -> sess.s_session_id -> latest quest_sessions row for Quest or statusline red-ink file for Map, failing open to []) via Metrics_io.load_session_human_turns and evaluate warnings on do_status_r and pre-transition on do_advance_r without blocking or fabricating ticks. Add tests in test/unit/test_red_ink.ml and test/red-ink.sh.",
+        "output": "src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, test/unit/test_red_ink.ml, test/red-ink.sh",
+        "acceptance": {
+          "objective": "Prove bp3 red-ink status and advance warn non-blockingly with slice and step_refs when >= 3 non-cold owner responses lack a recorded round on an open non-settled session, stay silent on 1-2 turn rounds, closed/settled sessions, and cold grader transcripts, and never fabricate ticks.",
+          "prove_by": [
+            "dune test (new unit tests in test/unit/test_red_ink.ml covering threshold, step_refs, closed/settled suppression, cold-grader exclusion, valid 1-2 turn rounds)",
+            "./test/red-ink.sh (mocked $HOME transcript fixture checking warning on status and advance, exit 0, zero synthetic Tick rows)",
+            "make check-full"
+          ],
+          "done_when": "New red-ink unit and shell fixtures fail before the change and pass after, zero synthetic ticks are written, and make check-full passes.",
+          "trace": [
+            "design trace: 4 owner turns after last round -> bp3 red-ink status and advance emit warning {code:'W_UNRECORDED_ROUNDS', slice, count:4, step_refs:[...], message}, exit 0, tick count unchanged",
+            "design trace: 2 owner turns, closed/settled session, or cold grader transcript -> 'warnings' key omitted from JSON"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-2-red-ink-phase-churn-split",
+        "node": "warden-red-ink.1",
+        "title": "red-ink-phase-churn-split",
+        "tldr": "Snapshot Shape-LGTM items on first shape advance and split pre- vs post-Shape-LGTM churn with concrete items in Warden",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": ["node-red-ink-1-unrecorded-rounds-warning"],
+        "intent": "Extend snapshot_artifact and Cmd_advance in src/red_ink/red_ink.ml and src/red_ink/red_ink_io.ml (updating all 16 Cmd_advance test literals across test/unit/test_red_ink.ml and test/unit/test_warden.ml) to attach baseline_items and baseline_metrics in Advance's payload_json when leaving 'shape', folding s_shape_lgtm_items and s_shape_lgtm_metrics strictly on the first Advance out of 'shape' (immutable across later Back -> shape -> Advance). Add pure Red_ink.diff_items backing baseline_rewrite_ratio. Update Warden.plug_red_ink_baseline_rewrite in src/warden/warden.ml to report pre-Shape-LGTM changes separately (Minor [pre-shape-lgtm], red-ink:<q>#shape) from post-Shape-LGTM late rework (Major [post-shape-lgtm] or Minor [simplification-cut] against s_shape_lgtm_metrics, red-ink:<q>#post-shape), listing bounded concrete dropped/added items while preserving legacy full-baseline audit (against s_baseline_metrics) when Shape-LGTM items are absent. Update test/unit/test_red_ink.ml, test/unit/test_warden.ml, and test/warden.sh (including line 653 -> #post-shape).",
+        "output": "src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, src/warden/warden.ml, test/unit/test_red_ink.ml, test/unit/test_warden.ml, test/warden.sh",
+        "acceptance": {
+          "objective": "Prove Warden reports pre-Shape-LGTM exploratory refinement distinctly from post-Shape-LGTM late rework with concrete dropped/added items, keeps first Shape-LGTM immutable across Back -> shape -> Advance, checks Phase 2 simplification-cut against s_shape_lgtm_metrics, and degrades gracefully on historical events without Shape-LGTM snapshots.",
+          "prove_by": [
+            "dune test (unit tests in test/unit/test_red_ink.ml for diff_items + first-advance Shape-LGTM fold, and test/unit/test_warden.ml for pre-shape Minor, post-shape Major, Back->shape immutability, simplification-cut Minor, concrete items, and legacy fallback)",
+            "./test/warden.sh (updated line 653 + end-to-end red-ink phase-split baseline rewrite fixture)",
+            "make check-full"
+          ],
+          "done_when": "Phase-split unit and shell tests fail before the change and pass after, concrete dropped/added items appear in findings, legacy events remain audited, and make check-full passes.",
+          "trace": [
+            "design trace: 71% rewrite before Shape LGTM -> Minor red_ink_baseline_rewrite [pre-shape-lgtm] (red-ink:<q>#shape) listing dropped/added items",
+            "design trace: 60% rewrite after first Shape LGTM -> Major red_ink_baseline_rewrite [post-shape-lgtm] (red-ink:<q>#post-shape) listing dropped/added items",
+            "design trace: legacy events with Shape in lgtm_history but no snapshot -> Major full-baseline audit (#post-shape) with concrete items"
+          ]
+        }
+      }
+    ]
+  }
+}
