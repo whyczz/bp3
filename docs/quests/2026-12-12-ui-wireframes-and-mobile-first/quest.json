@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-12-ui-wireframes-and-mobile-first",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-12",
   "title": "UI Wireframes, Mobile-First Responsive Rails, and Explicit-Boundary Craft",
   "tldr": "Require ASCII UI wireframes on rich-web-ui quests, mandate mobile-first responsive breakpoints and input-safe shortcuts in rich-web-ui context rules, and wire expert-ui + explicit-over-implicit craft into bp3.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [83, 84],
+  "closes_tickets": [ 83, 84 ],
   "chapters": {
     "shape": {
       "problem": "Prose-only UI specs miss responsive breakpoint constraints, mobile ergonomics, and single-key shortcut collisions until implementation; rich-web-ui currently pins desktop multi-pane dockview-core with zero mobile-first breakpoint rules or deterministic ASCII wireframe gate, and bp3 skills/red-ink only dispatches expert-cli.",
@@ -28,17 +28,11 @@
         "mode": "full",
         "summary": "Audited Quest_spec.diagram_spec, Chapter domain/design gates, Context_spec Rich_web_ui fragment, Backpack.domain_posture, context.json#chapters.craft, and skills/{quest,red-ink}/SKILL.md line caps alongside W3C WCAG 2.2 reflow/shortcut guidance, MDN mobile-first responsive design, Playwright mobile emulation, and Anthropic frontend harness verification.",
         "files_read": [
-          "src/quest/chapter.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/backpack.ml",
-          "src/quest/quest_spec.ml",
-          "src/quest/pass.ml",
-          "src/quest/brief.ml",
-          "context.json",
-          "skills/quest/SKILL.md",
-          "skills/red-ink/SKILL.md",
-          "test/unit/test_chapter.ml",
-          "test/unit/test_context_spec.ml",
+          "src/quest/chapter.ml", "src/quest/context_spec.ml",
+          "src/quest/backpack.ml", "src/quest/quest_spec.ml",
+          "src/quest/pass.ml", "src/quest/brief.ml", "context.json",
+          "skills/quest/SKILL.md", "skills/red-ink/SKILL.md",
+          "test/unit/test_chapter.ml", "test/unit/test_context_spec.ml",
           "test/skills.sh"
         ],
         "sota_refs": [
@@ -153,8 +147,7 @@
           "title": "UI Wireframe & Mobile-First Enforcement Pipeline",
           "format": "ascii",
           "lines": [
-            "backpack.json (domains: [rich-web-ui])",
-            "   |",
+            "backpack.json (domains: [rich-web-ui])", "   |",
             "   +--> Context_spec.default_for_domains -> context.json",
             "   |      - invariant: mobile-first-responsive (<768 / 768..1279 / >=1280, 390px)",
             "   |      - grading:   mobile-first-responsive-gate (no overflow-x:hidden clip)",
@@ -349,7 +342,7 @@
         "tldr": "Wire Slice 1 ASCII UI wireframes, optional mockup.html, expert-ui dispatch, and explicit craft into bp3 skills",
         "kind": "code",
         "lane": "micro",
-        "depends_on": ["node-ui-1-wireframe-and-mobile-first-gates"],
+        "depends_on": [ "node-ui-1-wireframe-and-mobile-first-gates" ],
         "intent": "Update global core skills skills/quest/SKILL.md (<=180 lines) and skills/red-ink/SKILL.md (<=200 lines) to require Slice 1 ASCII UI wireframes (mobile + desktop breakpoints) with optional static docs/quests/<quest>/mockup.html, add UI/rich-web-ui -> expert-ui to the red-ink expert index alongside expert-cli, reference craft.explicit-over-implicit, and extend test/skills.sh (which tests global core_skills under isolated BP3_GLOBAL_HOME).",
         "output": "skills/quest/SKILL.md, skills/red-ink/SKILL.md, test/skills.sh",
         "acceptance": {
