@@ -208,7 +208,100 @@ let case_plug_4_vacuous_test_bounce _ =
       "[major] test stays green under mutation";
       "[major] killed 0/1 mutant check" ];
   let fs_ok = Warden.run (mk_ev [ mk_quest ~nodes:[ mk "[major] missing flag validation" ] () ]) in
-  assert_bool "non-vacuous does not fire" (not (has_rule "vacuous_test_bounce" fs_ok))
+  assert_bool "non-vacuous does not fire" (not (has_rule "vacuous_test_bounce" fs_ok));
+  (* Ticket #94: passing mutant receipt in CHECKED/NOT CHECKED/FOLLOW-UPS/GATE must NOT fire *)
+  let predictor_fp_multiline =
+    "VERDICT: needs_fix\n\
+     MECHANICAL: no\n\
+     GATE: exit 0\n\
+     FINDINGS:\n\
+     1. [major] stale desk fingerprints in live sports reports snapshot.\n\
+     2. [major] inventory cardinality assertion expected 4 rows, got 5.\n\
+     CHECKED: All five Parquet mutant families passed.\n\
+     NOT CHECKED: live network mutant replay.\n\
+     FOLLOW-UPS: [minor] document vacuous fixture helper." in
+  let fs_fp_multi = Warden.run (mk_ev [ mk_quest ~nodes:[ mk predictor_fp_multiline ] () ]) in
+  assert_bool "predictor multiline CHECKED mutant receipt does not fire"
+    (not (has_rule "vacuous_test_bounce" fs_fp_multi));
+  let predictor_fp_single =
+    "FINDINGS: 1. [major] stale desk fingerprints; 2. [major] inventory cardinality assertion; CHECKED: All five Parquet mutant families passed." in
+  let fs_fp_single = Warden.run (mk_ev [ mk_quest ~nodes:[ mk predictor_fp_single ] () ]) in
+  assert_bool "predictor single-line CHECKED mutant receipt does not fire"
+    (not (has_rule "vacuous_test_bounce" fs_fp_single));
+  let mixed_case_inline =
+    "FINDINGS: 1. [major] stale desk fingerprints; Checked: All five Parquet mutant families passed." in
+  let fs_mixed = Warden.run (mk_ev [ mk_quest ~nodes:[ mk mixed_case_inline ] () ]) in
+  assert_bool "mixed-case inline '; Checked:' mutant receipt does not fire"
+    (not (has_rule "vacuous_test_bounce" fs_mixed));
+  (* Preamble before CHECKED (no FINDINGS header) drops CHECKED receipt *)
+  let preamble_fp =
+    "[major] stale desk fingerprints and inventory cardinality mismatch; CHECKED: All five Parquet mutant families passed." in
+  let fs_pre_fp = Warden.run (mk_ev [ mk_quest ~nodes:[ mk preamble_fp ] () ]) in
+  assert_bool "preamble before CHECKED drops passing mutant receipt"
+    (not (has_rule "vacuous_test_bounce" fs_pre_fp));
+  let preamble_tp =
+    "[major] terminal-queries test stays green when filter is removed; CHECKED: lint ok" in
+  let fs_pre_tp = Warden.run (mk_ev [ mk_quest ~nodes:[ mk preamble_tp ] () ]) in
+  assert_bool "preamble before CHECKED still fires on vacuous preamble"
+    (has_rule "vacuous_test_bounce" fs_pre_tp);
+  (* Ticket #94 true positives: predictor terminal-queries and terminal-cli FINDINGS *)
+  let predictor_tp_queries =
+    "VERDICT: needs_fix\n\
+     GATE: exit 0\n\
+     FINDINGS:\n\
+     1. [major] node-matchup-10-terminal-queries: vacuous assertion can't fail when query rows are empty.\n\
+     CHECKED: make check-full passed." in
+  let fs_tp_q = Warden.run (mk_ev [ mk_quest ~nodes:[ mk predictor_tp_queries ] () ]) in
+  assert_bool "predictor terminal-queries FINDINGS fires vacuous_test_bounce"
+    (has_rule "vacuous_test_bounce" fs_tp_q);
+  let predictor_tp_cli =
+    "VERDICT: needs_fix\n\
+     FINDINGS:\n\
+     1. [major] node-matchup-11-terminal-cli: CLI test stays green under mutant deletion of exit-code check.\n\
+     CHECKED: formatting ok." in
+  let fs_tp_cli = Warden.run (mk_ev [ mk_quest ~nodes:[ mk predictor_tp_cli ] () ]) in
+  assert_bool "predictor terminal-cli FINDINGS fires vacuous_test_bounce"
+    (has_rule "vacuous_test_bounce" fs_tp_cli);
+  (* Multi-role concatenated reason: CHECKED mutant in role 1 ignored; FINDINGS vacuous in role 2 caught *)
+  let multi_role_fp =
+    "[correctness] FINDINGS: 1. [major] stale desk fingerprints; CHECKED: All five Parquet mutant families passed. | \
+     [craft] FINDINGS: 1. [minor] rename helper; CHECKED: static rules ok" in
+  let fs_mr_fp = Warden.run (mk_ev [ mk_quest ~nodes:[ mk multi_role_fp ] () ]) in
+  assert_bool "multi-role CHECKED mutant does not fire"
+    (not (has_rule "vacuous_test_bounce" fs_mr_fp));
+  let multi_role_tp =
+    "[correctness] FINDINGS: 1. [major] stale desk fingerprints; CHECKED: All five Parquet mutant families passed. | \
+     [craft] FINDINGS: 1. [major] test cannot fail when branch deleted; CHECKED: static rules ok" in
+  let fs_mr_tp = Warden.run (mk_ev [ mk_quest ~nodes:[ mk multi_role_tp ] () ]) in
+  assert_bool "multi-role FINDINGS vacuous still fires"
+    (has_rule "vacuous_test_bounce" fs_mr_tp);
+  (* Mid-prose lowercase 'not checked:' / 'gate:' and word-boundary 'UNCHECKED:' / 'INVESTIGATE:' stay inside FINDINGS *)
+  let mid_prose =
+    "FINDINGS:\n\
+     1. [major] branch not checked: test stays green when error branch is deleted.\n\
+     CHECKED: docs ok." in
+  let fs_mid = Warden.run (mk_ev [ mk_quest ~nodes:[ mk mid_prose ] () ]) in
+  assert_bool "mid-prose lowercase not checked: stays inside FINDINGS"
+    (has_rule "vacuous_test_bounce" fs_mid);
+  let sev_gate =
+    "FINDINGS:\n\
+     1. [major] gate: test stays green when validation is removed.\n\
+     CHECKED: docs ok." in
+  let fs_sev_gate = Warden.run (mk_ev [ mk_quest ~nodes:[ mk sev_gate ] () ]) in
+  assert_bool "lowercase gate: after [major] stays inside FINDINGS"
+    (has_rule "vacuous_test_bounce" fs_sev_gate);
+  let word_boundary =
+    "FINDINGS:\n\
+     1. [major] UNCHECKED: path still passes; INVESTIGATE: mutant test stays green.\n\
+     CHECKED: build ok." in
+  let fs_wb = Warden.run (mk_ev [ mk_quest ~nodes:[ mk word_boundary ] () ]) in
+  assert_bool "word-boundary UNCHECKED:/INVESTIGATE: does not end FINDINGS"
+    (has_rule "vacuous_test_bounce" fs_wb);
+  let extracted_fp = Warden.extract_findings_text predictor_fp_multiline in
+  assert_bool "extract_findings_text excludes CHECKED text"
+    (not (Tx.contains (String.lowercase_ascii extracted_fp) "mutant"));
+  assert_bool "extract_findings_text retains FINDINGS text"
+    (Tx.contains (String.lowercase_ascii extracted_fp) "inventory cardinality")
 
 let case_plug_5_grade_inversion _ =
   (* below 180s floor: 170s vs 50s (3.4x) does NOT fire *)

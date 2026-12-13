@@ -461,12 +461,106 @@ let plug_minor_only_bounce ev =
 (* 4. vacuous_test_bounce: needs_fix mentioning vacuous / mutant / can't-fail tests *)
 let vacuous_terms = [ "can't fail"; "cannot fail"; "stays green"; "mutant"; "vacuous" ]
 
+type section_kind = Findings | Other
+
+(* Canonical Brief.verdict_shape_for section headers, ordered longest-first
+   so "not checked:" always matches before "checked:". *)
+let verdict_section_headers = [
+  ("not checked:", Other);
+  ("follow-ups:", Other);
+  ("mechanical:", Other);
+  ("findings:", Findings);
+  ("rule_ids:", Other);
+  ("verdict:", Other);
+  ("checked:", Other);
+  ("gate:", Other);
+]
+
+let is_ascii_word_char c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+  || (c >= '0' && c <= '9') || c = '_'
+
+let ends_with_severity_tag lower k =
+  let check tag =
+    let tlen = String.length tag in
+    k >= tlen && String.sub lower (k - tlen) tlen = tag in
+  check "[critical]" || check "[major]" || check "[minor]"
+
+let is_header_boundary s lower i =
+  let rec skip_hws j =
+    if j > 0 && (s.[j - 1] = ' ' || s.[j - 1] = '\t') then skip_hws (j - 1)
+    else j in
+  let k = skip_hws i in
+  k = 0 || match s.[k - 1] with
+    | '\n' | '\r' | ';' | '|' -> true
+    | ']' -> not (ends_with_severity_tag lower k)
+    | _ -> false
+
+let is_all_caps_slice s i len =
+  let rec go j =
+    if j >= i + len then true
+    else
+      let c = s.[j] in
+      if c >= 'a' && c <= 'z' then false else go (j + 1) in
+  go i
+
+let matches_at s i prefix =
+  let plen = String.length prefix in
+  let slen = String.length s in
+  if i + plen > slen then false
+  else
+    let rec go j =
+      if j = plen then true
+      else if s.[i + j] <> prefix.[j] then false
+      else go (j + 1) in
+    go 0
+
+(* Extract negative FINDINGS text from structured grader verdict reasons.
+   - If FINDINGS: header(s) appear, join only their spans (excluding CHECKED:,
+     NOT CHECKED:, FOLLOW-UPS:, VERDICT:, MECHANICAL:, RULE_IDS:, GATE:).
+   - If only non-FINDINGS headers appear, take the leading preamble before the
+     first header so passing CHECKED receipts are excluded.
+   - If zero canonical headers appear, return the raw reason unchanged to
+     preserve legacy unsectioned --reason detection. *)
+let extract_findings_text reason =
+  let n = String.length reason in
+  let lower = String.lowercase_ascii reason in
+  let rec scan i acc =
+    if i >= n then List.rev acc
+    else if i > 0 && is_ascii_word_char reason.[i - 1] then scan (i + 1) acc
+    else
+      let matched =
+        List.find_opt (fun (hdr, _) ->
+            let hlen = String.length hdr in
+            matches_at lower i hdr
+            && (is_header_boundary reason lower i || is_all_caps_slice reason i hlen))
+          verdict_section_headers in
+      match matched with
+      | Some (hdr, kind) ->
+          let end_pos = i + String.length hdr in
+          scan end_pos ((i, end_pos, kind) :: acc)
+      | None -> scan (i + 1) acc in
+  match scan 0 [] with
+  | [] -> reason
+  | (first_pos, _, _) :: _ as spans ->
+      let rec collect acc = function
+        | [] -> List.rev acc
+        | [ (_, body_start, Findings) ] ->
+            List.rev (String.sub reason body_start (n - body_start) :: acc)
+        | (_, body_start, Findings) :: ((next_pos, _, _) :: _ as rest) ->
+            collect (String.sub reason body_start (next_pos - body_start) :: acc) rest
+        | _ :: rest -> collect acc rest in
+      (match collect [] spans with
+       | [] -> String.sub reason 0 first_pos
+       | parts -> String.concat "\n" parts)
+
 let plug_vacuous_test_bounce ev =
   List.concat_map (fun qe ->
       List.concat_map (fun ne ->
           List.filter_map (fun (c, e) ->
               if e.le_verdict = "needs_fix" then
-                match List.find_opt (contains_ci e.le_reason) vacuous_terms with
+                let scope = extract_findings_text e.le_reason in
+                match List.find_opt (contains_ci scope) vacuous_terms with
                 | Some term ->
                     Some { rule = "vacuous_test_bounce"; layer = Git; severity = Major;
                            quest = qe.qe_quest; node = ne.ne_node; cycle = c;

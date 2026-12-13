@@ -1161,4 +1161,31 @@ assert jq -e 'any(.findings[]; .rule == "red_ink_baseline_rewrite" and .severity
 assert jq -e 'any(.findings[]; .rule == "red_ink_baseline_rewrite" and .severity == "major" and .evidence_ref == "red-ink:2026-12-13-qphase#post-shape" and (.observed | contains("[post-shape-lgtm]")) and (.summary | contains("shaped problem") and contains("late problem")))' <<< "$out_ph_post" >/dev/null
 rm -f docs/quests/2026-12-13-qphase/quest.red-ink.json
 
+# 25. Ticket #94: vacuous_test_bounce scans FINDINGS sections, ignoring passing mutant receipts in CHECKED
+mkdir -p docs/quests/2026-12-13-qvacuous
+cat > docs/quests/2026-12-13-qvacuous/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-13-qvacuous","status":"proposed","date":"2026-12-13","title":"VacuousScope","tldr":"Findings-scoped vacuous bounce fixture.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-v-fp","title":"VFP","tldr":"False-positive CHECKED mutant receipt.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"node-v-tp","title":"VTP","tldr":"True-positive FINDINGS vacuous test.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-13-qvacuous/quest.json && git commit -qm "docs: frame qvacuous"
+bp q c 2026-12-13-qvacuous --file docs/quests/2026-12-13-qvacuous/quest.json >/dev/null
+echo vfp1 >> a.txt && git add a.txt && git commit -qm "vfp c1"
+sha_vfp=$(git rev-parse HEAD)
+bp q 2026-12-13-qvacuous n node-v-fp e handoff --commit "$sha_vfp" --reason "vfp c1" >/dev/null
+bp q 2026-12-13-qvacuous n node-v-fp e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] stale desk fingerprints\n2. [major] inventory cardinality assertion\nCHECKED: All five Parquet mutant families passed.')" >/dev/null
+echo vfp2 >> a.txt && git add a.txt && git commit -qm "vfp c2"
+sha_vfp2=$(git rev-parse HEAD)
+bp q 2026-12-13-qvacuous n node-v-fp e handoff --commit "$sha_vfp2" --reason "vfp c2" >/dev/null
+bp q 2026-12-13-qvacuous n node-v-fp e grade --verdict ship --reason "clean" >/dev/null
+echo vtp1 >> a.txt && git add a.txt && git commit -qm "vtp c1"
+sha_vtp=$(git rev-parse HEAD)
+bp q 2026-12-13-qvacuous n node-v-tp e handoff --commit "$sha_vtp" --reason "vtp c1" >/dev/null
+bp q 2026-12-13-qvacuous n node-v-tp e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] terminal-cli test stays green under mutant deletion\nCHECKED: build ok')" >/dev/null
+echo vtp2 >> a.txt && git add a.txt && git commit -qm "vtp c2"
+sha_vtp2=$(git rev-parse HEAD)
+bp q 2026-12-13-qvacuous n node-v-tp e handoff --commit "$sha_vtp2" --reason "vtp c2" >/dev/null
+bp q 2026-12-13-qvacuous n node-v-tp e grade --verdict ship --reason "clean" >/dev/null
+out_vac=$(bp warden 2026-12-13-qvacuous --no-sessions)
+assert jq -e 'all(.findings[]; (.rule != "vacuous_test_bounce") or (.node != "node-v-fp"))' <<< "$out_vac" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "vacuous_test_bounce" and .severity == "major" and .node == "node-v-tp" and .evidence_ref == "ledger:node-v-tp:c1")' <<< "$out_vac" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"
