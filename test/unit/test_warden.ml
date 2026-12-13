@@ -2194,9 +2194,9 @@ let case_ticket_61_micro_zero_code_grade_inversion _ =
   assert_equal Warden.Major (find_rule "grade_inversion" fs_nz).severity
 
 let case_cold_subagent_prompt_and_cd_stripped_cmd_head _ =
-  (* 1. Cold subagent prompts: exact Grade and Pass headers match; normal human prompts do NOT *)
+  (* 1. Cold subagent prompts: exact Grade and Pass headers match via Tx; normal human prompts do NOT *)
   List.iter (fun p ->
-      assert_bool ("expected cold subagent prompt: " ^ p) (Warden.is_cold_subagent_prompt p))
+      assert_bool ("expected cold subagent prompt: " ^ p) (Tx.is_cold_subagent_prompt p))
     [ "Grade node-1 [correctness] at abc1234 (full SHA abc1234567890) in quest 2026-12-12-q, cycle 1.\nBrief file: ...";
       "Grade node-1 at abc1234 in quest 2026-12-12-q, cycle 1.";
       "  Grade node-x [craft] at 1234567 (full SHA 1234567890abcdef)\nRead brief.";
@@ -2207,7 +2207,7 @@ let case_cold_subagent_prompt_and_cd_stripped_cmd_head _ =
       "Pass red-ink/entry [codebase-spirit] (quest q)";
       "Pass red-ink/exit [red-chair] (quest q)" ];
   List.iter (fun p ->
-      assert_bool ("expected human prompt NOT filtered: " ^ p) (not (Warden.is_cold_subagent_prompt p)))
+      assert_bool ("expected human prompt NOT filtered: " ^ p) (not (Tx.is_cold_subagent_prompt p)))
     [ "";
       "Grade this PR at the end please";
       "Pass --no-deploy to bp3 release";
@@ -2275,6 +2275,51 @@ let case_cold_subagent_prompt_and_cd_stripped_cmd_head _ =
   let fs_fg = Warden.run (mk_ev [ mk_quest ~nodes:[ clean_node () ] ~traces:[ fg_trace ] () ]) in
   assert_bool "cd-prefixed make check-full triggers full_gate_in_author"
     (has_rule "full_gate_in_author" fs_fg)
+
+let case_metrics_io_load_session_human_turns ctx =
+  let tmp = bracket_tmpdir ctx in
+  let pi_dir = Filename.concat tmp "pi" in
+  let empty_dir = Filename.concat tmp "empty" in
+  Unix.mkdir pi_dir 0o755;
+  Unix.mkdir empty_dir 0o755;
+  let write_file p s =
+    let oc = open_out p in
+    Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc s) in
+  write_file (Filename.concat pi_dir "2026-12-13T10-00-00Z_human-1.jsonl")
+    (String.concat "\n" [
+       {|{"type":"session","version":3,"id":"human-1","timestamp":"2026-12-13T10:00:00Z","cwd":"/tmp"}|};
+       {|{"type":"message","id":"m1","timestamp":"2026-12-13T10:00:05Z","message":{"role":"user","content":[{"type":"text","text":"owner turn 1"}]}}|};
+       {|{"type":"message","id":"m2","timestamp":"2026-12-13T10:00:10Z","message":{"role":"user","content":[{"type":"text","text":"owner turn 2"}]}}|};
+     ] ^ "\n");
+  write_file (Filename.concat pi_dir "2026-12-13T10-05-00Z_cold-1.jsonl")
+    (String.concat "\n" [
+       {|{"type":"session","version":3,"id":"cold-1","timestamp":"2026-12-13T10:05:00Z","cwd":"/tmp"}|};
+       {|{"type":"message","id":"m1","timestamp":"2026-12-13T10:05:05Z","message":{"role":"user","content":[{"type":"text","text":"Grade node-1 [correctness] at abc1234 (full SHA abc1234567890) in quest q, cycle 1."}]}}|};
+     ] ^ "\n");
+  let (turns_h, ws_h) =
+    Metrics_io.load_session_human_turns
+      ~dirs:[ empty_dir ] ~pi_dirs:[ pi_dir ] ~agy_dirs:[ empty_dir ]
+      ~session_id:"human-1" () in
+  assert_equal [] ws_h;
+  assert_equal ~printer:string_of_int 2 (List.length turns_h);
+  assert_equal "owner turn 1" (List.hd turns_h).Tx.ht_human_said;
+  let (turns_c, ws_c) =
+    Metrics_io.load_session_human_turns
+      ~dirs:[ empty_dir ] ~pi_dirs:[ pi_dir ] ~agy_dirs:[ empty_dir ]
+      ~session_id:"cold-1" () in
+  assert_equal [] ws_c;
+  assert_equal [] turns_c;
+  let (turns_empty, ws_empty) =
+    Metrics_io.load_session_human_turns
+      ~dirs:[ empty_dir ] ~pi_dirs:[ pi_dir ] ~agy_dirs:[ empty_dir ]
+      ~session_id:"   " () in
+  assert_equal [] ws_empty;
+  assert_equal [] turns_empty;
+  let (turns_missing, _) =
+    Metrics_io.load_session_human_turns
+      ~dirs:[ empty_dir ] ~pi_dirs:[ pi_dir ] ~agy_dirs:[ empty_dir ]
+      ~session_id:"no-such-sid" () in
+  assert_equal [] turns_missing
 
 let case_additive_test_only_post_land_split_and_fail_closed _ =
   (* 1. is_test_path acceptance & rejection boundaries *)
@@ -2364,6 +2409,7 @@ let suite =
     "case_additive_test_only_post_land_split_and_fail_closed" >:: case_additive_test_only_post_land_split_and_fail_closed;
     QCheck_ounit.to_ounit2_test law_additive_test_only_fails_closed;
     "case_cold_subagent_prompt_and_cd_stripped_cmd_head" >:: case_cold_subagent_prompt_and_cd_stripped_cmd_head;
+    "case_metrics_io_load_session_human_turns" >:: case_metrics_io_load_session_human_turns;
     "case_ticket_61_micro_zero_code_grade_inversion" >:: case_ticket_61_micro_zero_code_grade_inversion;
     "case_ticket_59_qa_turns_and_slash_quest_cmds" >:: case_ticket_59_qa_turns_and_slash_quest_cmds;
     "case_ticket_53_cutover_grade_inversion_weight" >:: case_ticket_53_cutover_grade_inversion_weight;

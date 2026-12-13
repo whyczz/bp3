@@ -247,100 +247,13 @@ let post_land_commits_for q nodes =
 
 (* ---------- full-session discovery, human-log & query (warden-planned-gates session.2) ---------- *)
 
-type session_file = {
-  sf_sid : string;
-  sf_harness : string;
-  sf_path : string;
-  sf_mtime : float;
-}
-
-let file_mtime p = try (Unix.stat p).Unix.st_mtime with Unix.Unix_error _ -> 0.
-
-let stem_of_jsonl path =
-  let b = Filename.basename path in
-  if Filename.check_suffix b ".jsonl" then Filename.chop_suffix b ".jsonl" else b
-
-let pi_sid_of_path path =
-  let b = stem_of_jsonl path in
-  match String.index_opt b '_' with
-  | Some i when i + 1 < String.length b -> String.sub b (i + 1) (String.length b - i - 1)
-  | _ -> b
-
-let list_all_session_files_in ~ds ~pds ~ads =
-  let (agy_pairs, w_agy) =
-    Metrics_io.collect_dir_files Metrics_io.agy_files ads in
-  let agy =
-    List.map (fun (conv, p) ->
-        { sf_sid = conv; sf_harness = "agy"; sf_path = p; sf_mtime = file_mtime p })
-      agy_pairs in
-  let (claude_paths, w_cl) =
-    Metrics_io.collect_dir_files Metrics_io.main_files ds in
-  let claude =
-    List.map (fun p ->
-        { sf_sid = stem_of_jsonl p; sf_harness = "claude"; sf_path = p; sf_mtime = file_mtime p })
-      claude_paths in
-  let (pi_paths, w_pi) =
-    Metrics_io.collect_dir_files Metrics_io.pi_files pds in
-  let pi =
-    List.map (fun p ->
-        { sf_sid = pi_sid_of_path p; sf_harness = "pi"; sf_path = p; sf_mtime = file_mtime p })
-      pi_paths in
-  let seen = Hashtbl.create 32 in
-  let files =
-    List.filter (fun sf ->
-        let k = (sf.sf_harness, sf.sf_sid) in
-        if Hashtbl.mem seen k then false else (Hashtbl.replace seen k (); true))
-      (agy @ claude @ pi) in
-  (files, Metrics_io.dedup_warnings (w_agy @ w_cl @ w_pi))
-
-let list_all_session_files ~dirs ~pi_dirs ~agy_dirs =
-  let (ds, pds, ads, dir_ws) = Metrics_io.resolve_dirs ~dirs ~pi_dirs ~agy_dirs in
-  let (files, scan_ws) = list_all_session_files_in ~ds ~pds ~ads in
-  (files, Metrics_io.dedup_warnings (dir_ws @ scan_ws))
-
-let pick_session_file ~sid files =
-  if sid = "latest" then
-    List.fold_left (fun best sf ->
-        match best with
-        | None -> Some sf
-        | Some b ->
-            if sf.sf_mtime > b.sf_mtime
-               || (sf.sf_mtime = b.sf_mtime && String.compare sf.sf_sid b.sf_sid > 0)
-            then Some sf else Some b) None files
-  else
-    List.find_opt (fun sf -> sf.sf_sid = sid || stem_of_jsonl sf.sf_path = sid) files
-
-let find_session_file_in ~sid ~ds ~pds ~ads =
-  let (files, ws) = list_all_session_files_in ~ds ~pds ~ads in
-  (pick_session_file ~sid files, ws)
-
-let find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
-  let (files, ws) = list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
-  (pick_session_file ~sid files, ws)
-
-let read_full_text_opt path =
-  let full = Filename.concat (Filename.dirname path) "transcript_full.jsonl" in
-  Metrics_io.read_file_opt full
-
-let read_interactions_of_file sf =
+let query_file (sf : Metrics_io.session_file) ~around ~window =
   match Metrics_io.read_file_opt sf.sf_path with
   | None -> []
   | Some text ->
       (match sf.sf_harness with
        | "agy" ->
-           let full_text = read_full_text_opt sf.sf_path in
-           Agy_tx.parse_interactions ?full_text text
-       | "claude" -> Claude_tx.parse_interactions text
-       | "pi" -> Pi_tx.parse_interactions text
-       | _ -> [])
-
-let query_file sf ~around ~window =
-  match Metrics_io.read_file_opt sf.sf_path with
-  | None -> []
-  | Some text ->
-      (match sf.sf_harness with
-       | "agy" ->
-           let full_text = read_full_text_opt sf.sf_path in
+           let full_text = Metrics_io.read_full_text_opt sf.sf_path in
            Agy_tx.query_window ?full_text ~around ~window text
        | "claude" -> Claude_tx.query_window ~around ~window text
        | "pi" -> Pi_tx.query_window ~around ~window text
@@ -486,15 +399,15 @@ let strip_run_prefix run =
   | Some i when i + 1 < String.length run -> String.sub run (i + 1) (String.length run - i - 1)
   | _ -> run
 
-let full_text_for_sf sf =
-  if sf.sf_harness = "agy" then read_full_text_opt sf.sf_path else None
+let full_text_for_sf (sf : Metrics_io.session_file) =
+  if sf.sf_harness = "agy" then Metrics_io.read_full_text_opt sf.sf_path else None
 
-let discover_quest_sessions_with ~allow_retro_scan q all_files =
+let discover_quest_sessions_with ~allow_retro_scan q (all_files : Metrics_io.session_file list) =
   let events = read_quest_session_events q in
   let by_sid = group_events_by_sid events in
   let matched = ref [] in
   let seen = Hashtbl.create 16 in
-  List.iter (fun sf ->
+  List.iter (fun (sf : Metrics_io.session_file) ->
       match Hashtbl.find_opt by_sid sf.sf_sid with
       | Some evs ->
           Hashtbl.replace seen sf.sf_sid ();
@@ -506,7 +419,7 @@ let discover_quest_sessions_with ~allow_retro_scan q all_files =
           matched := (sf, evs, "init", min_ts) :: !matched
       | None -> ()) all_files;
   if allow_retro_scan then
-    List.iter (fun sf ->
+    List.iter (fun (sf : Metrics_io.session_file) ->
         if not (Hashtbl.mem seen sf.sf_sid) then
           match Metrics_io.read_file_opt sf.sf_path with
           | Some text ->
@@ -522,11 +435,11 @@ let discover_quest_sessions_with ~allow_retro_scan q all_files =
   List.rev !matched
 
 let discover_quest_sessions_in ~allow_retro_scan q ~ds ~pds ~ads =
-  let (all_files, ws) = list_all_session_files_in ~ds ~pds ~ads in
+  let (all_files, ws) = Metrics_io.list_all_session_files_in ~ds ~pds ~ads in
   (discover_quest_sessions_with ~allow_retro_scan q all_files, ws)
 
 let discover_quest_sessions ~allow_retro_scan q ~dirs ~pi_dirs ~agy_dirs =
-  let (all_files, ws) = list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
+  let (all_files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
   (discover_quest_sessions_with ~allow_retro_scan q all_files, ws)
 
 let latest_fin_event_ts (evs : Warden.quest_session_event list) =
@@ -583,7 +496,7 @@ let create_session_scan_cache () = {
   sc_markers = Hashtbl.create 16;
 }
 
-let cached_texts cache sf =
+let cached_texts cache (sf : Metrics_io.session_file) =
   match Hashtbl.find_opt cache.sc_texts sf.sf_path with
   | Some pair -> pair
   | None ->
@@ -593,15 +506,15 @@ let cached_texts cache sf =
       Hashtbl.replace cache.sc_texts sf.sf_path pair;
       pair
 
-let cached_turns cache sf =
+let cached_turns cache (sf : Metrics_io.session_file) =
   match Hashtbl.find_opt cache.sc_turns sf.sf_path with
   | Some ts -> ts
   | None ->
-      let ts = read_interactions_of_file sf in
+      let ts = Metrics_io.read_interactions_of_file sf in
       Hashtbl.replace cache.sc_turns sf.sf_path ts;
       ts
 
-let cached_session_markers cache sf =
+let cached_session_markers cache (sf : Metrics_io.session_file) =
   match Hashtbl.find_opt cache.sc_markers sf.sf_path with
   | Some ms -> ms
   | None ->
@@ -619,17 +532,12 @@ let cached_session_markers cache sf =
       Hashtbl.replace cache.sc_markers sf.sf_path merged;
       merged
 
-let is_cold_subagent_turns (turns : Tx.human_turn list) =
-  match turns with
-  | first :: _ -> Warden.is_cold_subagent_prompt first.Tx.ht_human_said
-  | [] -> false
-
 (* Single shared session-turn loader used by load_human_log_quest,
    count_quest_human_turns_fast, and load_red_ink_human_turns so window bounds
    and multi-quest ownership partitioning never drift across callers (Ticket #37). *)
-let load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs ?session_floor ~phase ?after_step () =
+let load_quest_turns_for_session ~cache ~q ~lw ~(sf : Metrics_io.session_file) ~evs ?session_floor ~phase ?after_step () =
   let turns = cached_turns cache sf in
-  if is_cold_subagent_turns turns then []
+  if Metrics_io.is_cold_subagent_turns turns then []
   else
     let floor =
       match session_floor with
@@ -672,8 +580,8 @@ let count_quest_human_turns_fast ~quests ~q_evs ~ds ~pds ~ads =
     let files_by_sid = Hashtbl.create 16 in
     let scan_ws =
       if Hashtbl.length any_sids > 0 then begin
-        let (files, ws) = list_all_session_files_in ~ds ~pds ~ads in
-        List.iter (fun sf ->
+        let (files, ws) = Metrics_io.list_all_session_files_in ~ds ~pds ~ads in
+        List.iter (fun (sf : Metrics_io.session_file) ->
             if Hashtbl.mem any_sids sf.sf_sid then
               let prev = Option.value (Hashtbl.find_opt files_by_sid sf.sf_sid) ~default:[] in
               Hashtbl.replace files_by_sid sf.sf_sid (sf :: prev)) files;
@@ -684,7 +592,7 @@ let count_quest_human_turns_fast ~quests ~q_evs ~ds ~pds ~ads =
     List.iter (fun q ->
         let lw = quest_ledger_window q in
         let seen_paths = Hashtbl.create 8 in
-        let count_sf sf evs =
+        let count_sf (sf : Metrics_io.session_file) evs =
           if not (Hashtbl.mem seen_paths sf.sf_path) then begin
             Hashtbl.replace seen_paths sf.sf_path ();
             let kept = load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs ~phase:None () in
@@ -706,7 +614,7 @@ let count_quest_human_turns_fast ~quests ~q_evs ~ds ~pds ~ads =
                    else "claude" in
                  let sid = strip_run_prefix run in
                  let evs = Option.value (Hashtbl.find_opt events_by_q_sid (q, sid)) ~default:[] in
-                 let sf = { sf_sid = sid; sf_harness = harness; sf_path = p; sf_mtime = 0. } in
+                 let sf = { Metrics_io.sf_sid = sid; sf_harness = harness; sf_path = p; sf_mtime = 0. } in
                  count_sf sf evs) pairs)) quests;
     (Hashtbl.length kept_keys, scan_ws)
 
@@ -716,11 +624,11 @@ let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
   let cache = create_session_scan_cache () in
   let human_discovered =
     List.filter
-      (fun (sf, _, _, _) -> not (is_cold_subagent_turns (cached_turns cache sf)))
+      (fun (sf, _, _, _) -> not (Metrics_io.is_cold_subagent_turns (cached_turns cache sf)))
       discovered in
-  let sessions = List.map (fun (sf, _, _, _) -> sf.sf_sid) human_discovered in
+  let sessions = List.map (fun ((sf : Metrics_io.session_file), _, _, _) -> sf.sf_sid) human_discovered in
   let raw =
-    List.concat_map (fun (sf, evs, fallback, session_floor) ->
+    List.concat_map (fun ((sf : Metrics_io.session_file), evs, fallback, session_floor) ->
         let step_markers =
           if evs <> [] then []
           else
@@ -742,23 +650,24 @@ let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
   (sessions, interactions, truncated, ws)
 
 let find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
-  let (files, ws) = list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
+  let (files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
   if sid <> "latest" then
     let picked =
-      Option.map (fun sf -> (sf, read_interactions_of_file sf)) (pick_session_file ~sid files) in
+      Option.map (fun sf -> (sf, Metrics_io.read_interactions_of_file sf))
+        (Metrics_io.pick_session_file ~sid files) in
     (picked, ws)
   else
     let sorted =
       List.sort
-        (fun a b ->
+        (fun (a : Metrics_io.session_file) (b : Metrics_io.session_file) ->
           let c = Float.compare b.sf_mtime a.sf_mtime in
           if c <> 0 then c else String.compare b.sf_sid a.sf_sid)
         files in
     let picked =
       List.find_map
         (fun sf ->
-          let turns = read_interactions_of_file sf in
-          if is_cold_subagent_turns turns then None else Some (sf, turns))
+          let turns = Metrics_io.read_interactions_of_file sf in
+          if Metrics_io.is_cold_subagent_turns turns then None else Some (sf, turns))
         sorted in
     (picked, ws)
 
@@ -766,8 +675,8 @@ let load_human_log_session sid ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dir
   let (sf_opt, ws) = find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
   match sf_opt with
   | None -> (None, ws)
-  | Some (sf, turns) ->
-      if is_cold_subagent_turns turns then
+  | Some ((sf : Metrics_io.session_file), turns) ->
+      if Metrics_io.is_cold_subagent_turns turns then
         (Some (sf.sf_sid, [], [], false), ws)
       else
         let step_markers =
@@ -789,20 +698,20 @@ let load_human_log_session sid ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dir
         (Some (sf.sf_sid, [ sf.sf_sid ], interactions, truncated), ws)
 
 let load_query_session sid ~around ~window ~dirs ~pi_dirs ~agy_dirs =
-  let (sf_opt, ws) = find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
+  let (sf_opt, ws) = Metrics_io.find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
   match sf_opt with
   | None -> (None, ws)
-  | Some sf -> (Some (sf.sf_sid, sf.sf_harness, query_file sf ~around ~window), ws)
+  | Some (sf : Metrics_io.session_file) -> (Some (sf.sf_sid, sf.sf_harness, query_file sf ~around ~window), ws)
 
 let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
-  let (sf_opt, ws) = find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
+  let (sf_opt, ws) = Metrics_io.find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
   match sf_opt with
   | None -> (None, ws)
-  | Some sf ->
+  | Some (sf : Metrics_io.session_file) ->
       let text = Option.value (Metrics_io.read_file_opt sf.sf_path) ~default:"" in
       let (cost, events, run) = match sf.sf_harness with
         | "agy" ->
-            let full_text = read_full_text_opt sf.sf_path in
+            let full_text = Metrics_io.read_full_text_opt sf.sf_path in
             let tx = Agy_tx.parse ~conv_id:sf.sf_sid ?full_text text in
             (Agy_tx.cost tx, tx.tool_events, "agy:" ^ sf.sf_sid)
         | "claude" ->
@@ -821,8 +730,8 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
         jt_turns = cost.turns; jt_tool_errors = cost.tool_errors;
         jt_events = events; jt_user_steps = [];
       } in
-      let turns = read_interactions_of_file sf in
-      let ht_count = if is_cold_subagent_turns turns then 0 else List.length turns in
+      let turns = Metrics_io.read_interactions_of_file sf in
+      let ht_count = if Metrics_io.is_cold_subagent_turns turns then 0 else List.length turns in
       let qe = {
         Warden.qe_quest = ""; qe_nodes = []; qe_open_desks = [];
         qe_post_land_commits = []; qe_traces = [ tr ];
@@ -876,17 +785,17 @@ let load_red_ink_human_turns q ~events ~ds ~pds ~ads =
     | Ok sess ->
         (match sess.s_session_id with
          | Some sid ->
-             let (sf_opt, w_sid) = find_session_file_in ~sid ~ds ~pds ~ads in
+             let (sf_opt, w_sid) = Metrics_io.find_session_file_in ~sid ~ds ~pds ~ads in
              (match sf_opt with
-              | Some sf ->
-                  if List.exists (fun (d_sf, _, _) -> d_sf.sf_path = sf.sf_path) discovered then ([], w_sid)
+              | Some (sf : Metrics_io.session_file) ->
+                  if List.exists (fun ((d_sf : Metrics_io.session_file), _, _) -> d_sf.sf_path = sf.sf_path) discovered then ([], w_sid)
                   else ([ (sf, [], None) ], w_sid)
               | None -> ([], w_sid))
          | None -> ([], []))
     | Error _ -> ([], []) in
   let dedup_entries =
-    List.fold_left (fun acc (sf, evs, floor) ->
-        if List.exists (fun (x, _, _) -> x.sf_path = sf.sf_path) acc then acc
+    List.fold_left (fun acc ((sf : Metrics_io.session_file), evs, floor) ->
+        if List.exists (fun ((x : Metrics_io.session_file), _, _) -> x.sf_path = sf.sf_path) acc then acc
         else (sf, evs, floor) :: acc)
       [] (discovered @ sid_entries)
     |> List.rev in

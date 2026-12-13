@@ -651,6 +651,109 @@ let collect_dir_files f dirs =
       ([], []) dirs in
   (List.rev fs_rev, dedup_warnings (List.rev ws_rev))
 
+(* ---------- shared session-file discovery & human-turn loaders (Ticket #91) ---------- *)
+
+type session_file = {
+  sf_sid : string;
+  sf_harness : string;
+  sf_path : string;
+  sf_mtime : float;
+}
+
+let file_mtime p = try (Unix.stat p).Unix.st_mtime with Unix.Unix_error _ -> 0.
+
+let stem_of_jsonl path =
+  let b = Filename.basename path in
+  if Filename.check_suffix b ".jsonl" then Filename.chop_suffix b ".jsonl" else b
+
+let pi_sid_of_path path =
+  let b = stem_of_jsonl path in
+  match String.index_opt b '_' with
+  | Some i when i + 1 < String.length b -> String.sub b (i + 1) (String.length b - i - 1)
+  | _ -> b
+
+let list_all_session_files_in ~ds ~pds ~ads =
+  let (agy_pairs, w_agy) = collect_dir_files agy_files ads in
+  let agy =
+    List.map (fun (conv, p) ->
+        { sf_sid = conv; sf_harness = "agy"; sf_path = p; sf_mtime = file_mtime p })
+      agy_pairs in
+  let (claude_paths, w_cl) = collect_dir_files main_files ds in
+  let claude =
+    List.map (fun p ->
+        { sf_sid = stem_of_jsonl p; sf_harness = "claude"; sf_path = p; sf_mtime = file_mtime p })
+      claude_paths in
+  let (pi_paths, w_pi) = collect_dir_files pi_files pds in
+  let pi =
+    List.map (fun p ->
+        { sf_sid = pi_sid_of_path p; sf_harness = "pi"; sf_path = p; sf_mtime = file_mtime p })
+      pi_paths in
+  let seen = Hashtbl.create 32 in
+  let files =
+    List.filter (fun sf ->
+        let k = (sf.sf_harness, sf.sf_sid) in
+        if Hashtbl.mem seen k then false else (Hashtbl.replace seen k (); true))
+      (agy @ claude @ pi) in
+  (files, dedup_warnings (w_agy @ w_cl @ w_pi))
+
+let list_all_session_files ~dirs ~pi_dirs ~agy_dirs =
+  let (ds, pds, ads, dir_ws) = resolve_dirs ~dirs ~pi_dirs ~agy_dirs in
+  let (files, scan_ws) = list_all_session_files_in ~ds ~pds ~ads in
+  (files, dedup_warnings (dir_ws @ scan_ws))
+
+let pick_session_file ~sid files =
+  if sid = "latest" then
+    List.fold_left (fun best sf ->
+        match best with
+        | None -> Some sf
+        | Some b ->
+            if sf.sf_mtime > b.sf_mtime
+               || (sf.sf_mtime = b.sf_mtime && String.compare sf.sf_sid b.sf_sid > 0)
+            then Some sf else Some b) None files
+  else
+    List.find_opt (fun sf -> sf.sf_sid = sid || stem_of_jsonl sf.sf_path = sid) files
+
+let find_session_file_in ~sid ~ds ~pds ~ads =
+  let (files, ws) = list_all_session_files_in ~ds ~pds ~ads in
+  (pick_session_file ~sid files, ws)
+
+let find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
+  let (files, ws) = list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
+  (pick_session_file ~sid files, ws)
+
+let read_full_text_opt path =
+  let full = Filename.concat (Filename.dirname path) "transcript_full.jsonl" in
+  read_file_opt full
+
+let read_interactions_of_file sf =
+  match read_file_opt sf.sf_path with
+  | None -> []
+  | Some text ->
+      (match sf.sf_harness with
+       | "agy" ->
+           let full_text = read_full_text_opt sf.sf_path in
+           Agy_tx.parse_interactions ?full_text text
+       | "claude" -> Claude_tx.parse_interactions text
+       | "pi" -> Pi_tx.parse_interactions text
+       | _ -> [])
+
+let is_cold_subagent_turns (turns : Tx.human_turn list) =
+  match turns with
+  | first :: _ -> Tx.is_cold_subagent_prompt first.Tx.ht_human_said
+  | [] -> false
+
+let load_session_human_turns ?(dirs = []) ?(pi_dirs = []) ?(agy_dirs = []) ~session_id () =
+  let sid = String.trim session_id in
+  if sid = "" then ([], [])
+  else
+    let (sf_opt, ws) = find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
+    match sf_opt with
+    | None -> ([], ws)
+    | Some sf ->
+        let turns = read_interactions_of_file sf in
+        if is_cold_subagent_turns turns then ([], ws)
+        else (turns, ws)
+
 let load_all_inputs ~edges ~dirs ~pi_dirs ~agy_dirs =
   let min_mtime =
     let stamps = List.concat_map (fun (_, es) -> List.filter_map (fun (e : Metrics.edge) -> Tx.seconds e.e_ts) es) edges in

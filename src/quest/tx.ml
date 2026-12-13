@@ -392,3 +392,24 @@ let is_ticket_ping_text s =
   && String.length norm <= 300
   && List.exists (fun p -> contains norm p) ticket_ping_phrases
   && not (List.exists (fun v -> has_word norm v) ticket_ping_steer_verbs)
+
+(* Classify exact bp3 cold grader / planning-pass subagent prompt headers so
+   human-log, human_turns_count, and red-ink round guards exclude headless
+   subagent transcripts without suppressing real human prompts (Tickets #79, #91). *)
+let is_cold_subagent_prompt raw =
+  let s = String.trim raw in
+  let first_line =
+    match String.index_opt s '\n' with
+    | Some i -> String.sub s 0 i
+    | None -> s in
+  let is_grade =
+    String.starts_with ~prefix:"Grade " first_line
+    && contains first_line " at "
+    && (contains first_line " (full SHA " || contains first_line " in quest ") in
+  let is_pass =
+    List.exists
+      (fun prefix -> String.starts_with ~prefix first_line)
+      [ "Pass quest/entry ["; "Pass quest/exit [";
+        "Pass map/entry ["; "Pass map/exit [";
+        "Pass red-ink/entry ["; "Pass red-ink/exit [" ] in
+  is_grade || is_pass
