@@ -327,10 +327,10 @@
         "date": "2026-12-13"
       },
       {
-        "topic": "[SHADOW — auto-red-ink / expert-cli] S2–S9 mechanical design hardening (not owner-signed; see auto-red-ink-record.md)",
-        "before": "Initial quest.json had `Util.epoch_of_iso` typed as `int option` (breaking existing `float option` callers), unparameterized `Gitx.run_argv_timeout`, fail-open `--mine` when git identity unset, mixed present/past-tense `meta.event`, no `E_DB_BUSY` split, and unspecified write-pragma ban in `Db.with_db_readonly`.",
-        "after": "Shadow-settled S2–S9 via `expert-cli` + source inspection: (S2) `E_DB_BUSY` vs `E_DB_ERROR` + `Gitx.unwrap_cli_result` JSON refusals; (S3) fail-closed `author_filter = Unfiltered | Match of string list` + `W_IDENTITY_UNSET` + duplicate single-flag refusal + `--flag=val`; (S4) preserve `Util.epoch_of_iso : string -> float option` and add `Util.epoch_int_of_iso_or_date`; (S5) per-invocation `quest.json` title enrichment; (S6) `Db.with_db_readonly` runs ONLY `PRAGMA busy_timeout = 5000;` (no `journal_mode=WAL`); (S7) parameterized `Gitx.run_argv_timeout` (`stderr_mode`, `cap_mode`, `overrides`, `unset_keys`) with error-preserving wrappers in `Registry_io`/`Tool_io`; (S8) explicit 5-call read-only git safety surface; (S9) uniform past-tense `meta.event`. Unsettled Q1–Q3 recorded in `auto-red-ink-record.md`.",
-        "owner_words": "SHADOW DECISION (auto-red-ink / expert-cli — automatic adoption, not owner-signed; owner may red-ink Q1–Q3 in auto-red-ink-record.md)",
+        "topic": "Owner settlement of expert-cli auto-red-ink walk (S1–S9 and Q1–Q3)",
+        "before": "Shadow decisions S1–S9 and 3 unsettled questions Q1–Q3 (`E_DB_BUSY` exit 1 vs 3, git `--since` buffer, `meta.event` verb tense) were automatically adopted without owner signoff.",
+        "after": "Owner accepted all recommendations: S1–S9 locked as owner-settled, Q1 = Option A (exit 1 with distinct retryable `E_DB_BUSY` code matching `bp3`'s `0/1/2` CLI convention), Q2 = Option A (no `--since`/`--until` on `git log`; pure `%at` windowing in OCaml), and Q3 = Option A (uniform past-tense `meta.event` across `quest`, `red_ink`, `map`, and `ticket`).",
+        "owner_words": "lets take your recommendations, then land",
         "date": "2026-12-13"
       }
     ],

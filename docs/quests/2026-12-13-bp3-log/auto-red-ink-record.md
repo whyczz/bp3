@@ -3,7 +3,7 @@
 - **Date:** 2026-12-13
 - **Lens:** `expert-cli` (headless `/auto-red-ink` walk)
 - **Original snapshot:** `docs/quests/2026-12-13-bp3-log/quest.json` at git commit `d259f067d5a70bc312f46ca977ccb6a9c416e049`
-- **Adoption status:** **Automatic (mechanical, NOT owner-signed).** Shadow decisions below remain labeled **SHADOW**; owner may override any shadow decision or settle Q1–Q3 in a later `/red-ink`.
+- **Adoption status:** **Owner-settled on 2026-12-13** (`owner_words: "lets take your recommendations, then land"`). Shadow decisions S1–S9 and Unsettled Q1–Q3 (Option A on all three) are locked in `quest.json#chapters.decisions[2]`.
 
 ---
 
@@ -23,7 +23,9 @@
 
 ---
 
-## Unsettled Questions (Handoff to Owner / Future `/red-ink`)
+## Unsettled Questions — Owner-Settled (2026-12-13)
+
+All three questions below were settled by the owner on 2026-12-13 (`"lets take your recommendations, then land"`), locking Option A across Q1, Q2, and Q3:
 
 1. **Q1 — Exit code class for transient `E_DB_BUSY` (`1` vs `3`):**
    - *Option A (least-committal shadow choice in adopted copy):* Exit `1` with distinct `error.code = "E_DB_BUSY"` — matches `bp3`'s existing `0/1/2` CLI convention across `db`, `repo`, `registry`, and `main.ml`; callers distinguish retryable vs corrupt via `error.code`.
