@@ -1033,15 +1033,49 @@ let stale_context_claims ~today ?max_age_days (doc : t) =
 
 (* ---------- Deterministic Brief grading renderer ---------- *)
 
-let render_grading_for_brief (g : grading_chapter) =
+let contains_ci haystack needle =
+  let h = String.lowercase_ascii haystack in
+  let n = String.lowercase_ascii needle in
+  let hlen = String.length h and nlen = String.length n in
+  if nlen = 0 then true
+  else if nlen > hlen then false
+  else
+    let rec go i =
+      if i + nlen > hlen then false
+      else if String.sub h i nlen = n then true
+      else go (i + 1) in
+    go 0
+
+let mentions_absent_script ~has_receipt ~has_red_first s =
+  (not has_receipt && contains_ci s "scripts/receipt")
+  || (not has_red_first && contains_ci s "scripts/red-first")
+
+let non_empty_trimmed opt =
+  Option.bind opt (fun s ->
+    let t = String.trim s in
+    if t = "" then None else Some t)
+
+let effective_gate_command ?gate_override ?(has_receipt = true) ?(has_red_first = true) (g : grading_chapter) =
+  if mentions_absent_script ~has_receipt ~has_red_first g.gc_gate_command then
+    non_empty_trimmed gate_override
+  else
+    non_empty_trimmed (Some g.gc_gate_command)
+
+let render_grading_for_brief ?gate_override ?(has_receipt = true) ?(has_red_first = true) (g : grading_chapter) =
   let buf = Buffer.create 512 in
   Printf.bprintf buf "# %s\n\n" g.gc_title;
-  Printf.bprintf buf "## Gate\n- Command: `%s`\n" g.gc_gate_command;
-  if g.gc_gate_notes <> "" then Printf.bprintf buf "- %s\n" g.gc_gate_notes;
+  Buffer.add_string buf "## Gate\n";
+  (match effective_gate_command ?gate_override ~has_receipt ~has_red_first g with
+   | Some cmd -> Printf.bprintf buf "- Command: `%s`\n" cmd
+   | None -> Buffer.add_string buf "- Run the repo's documented test gate.\n");
+  if g.gc_gate_notes <> ""
+     && not (mentions_absent_script ~has_receipt ~has_red_first g.gc_gate_notes) then
+    Printf.bprintf buf "- %s\n" g.gc_gate_notes;
   Printf.bprintf buf "\n## Severity policy\n- needs_fix on: %s\n" (String.concat ", " g.gc_needs_fix_on);
   if g.gc_ship_with_followups_on <> [] then
     Printf.bprintf buf "- ship with FOLLOW-UPS on: %s\n" (String.concat ", " g.gc_ship_with_followups_on);
-  if g.gc_deterministic_first <> "" then
+  if g.gc_deterministic_first <> ""
+     && not (mentions_absent_script ~has_receipt ~has_red_first g.gc_deterministic_first) then
     Printf.bprintf buf "- Deterministic first: %s\n" g.gc_deterministic_first;
   if g.gc_docs_only_commits <> "" then
     Printf.bprintf buf "- Docs-only commits: %s\n" g.gc_docs_only_commits;

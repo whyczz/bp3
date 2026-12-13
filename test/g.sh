@@ -641,7 +641,57 @@ q bf-gate n n1 e handoff --commit "$BF_SHA2" --reason "h2" >/dev/null
 b_host=$(q bf-gate n n1 brief | jq -r '.brief')
 echo "$b_host" | grep -qF "Previous round: ${BF_SHA:0:7} was graded needs_fix. Delta re-grade: run \`echo g-manifest-gate\`, review \`git diff ${BF_SHA:0:7}..${BF_SHA2:0:7}\`" || fail "host cycle 2 delta gate mismatch: $b_host"
 echo "$b_host" | grep -qF "./scripts/receipt" && fail "host cycle 2 delta brief still mentions ./scripts/receipt: $b_host"
-git rm -qf backpack.json bf-fix.txt && git commit -qm "chore: remove temp backpack.json"
+# Ticket #95: host repo lacking scripts/ with bp3-copied context.json#chapters.grading
+# substitutes backpack.json#execution.gate and omits scripts/receipt & scripts/red-first across all roles,
+# then restores them once scripts/receipt and scripts/red-first are committed.
+cat > context.json <<'EOF'
+{
+  "version": 1,
+  "repo": "g-fx",
+  "summary": "Host repo with bp3-copied grading chapter",
+  "chapters": {
+    "terms": {"terms": [{"name": "quest", "definition": "DAG"}]},
+    "rules": {
+      "languages": [{"name": "bash", "ext": [".sh"], "files": [], "shebang": [], "runs_in": [], "libs": []}],
+      "data": {"ext": [".json"], "files": []},
+      "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+      "signoffs": [{"date": "2026-12-13", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+    },
+    "grading": {
+      "title": "Grading host",
+      "gate": {"command": "./scripts/receipt", "notes": "Run from desk alone (runs make check-full and scripts/red-first)."},
+      "severity_policy": {
+        "needs_fix_on": ["critical", "major"],
+        "ship_with_followups_on": ["minor"],
+        "deterministic_first": "scripts/red-first proves changed tests fail on parent code."
+      },
+      "rules": [{"id": "no-rm-rf-var", "severity": "critical", "scope": "code", "enforcement": "grader", "text": "Never rm -rf a var."}]
+    }
+  }
+}
+EOF
+git add context.json && git commit -qm "chore: add bp3-style context.json on host without scripts"
+BF_SHA3=$(git rev-parse HEAD)
+q bf-gate n n1 e grade --verdict needs_fix --mechanical --reason "check host ctx" >/dev/null
+q bf-gate n n1 e handoff --commit "$BF_SHA3" --allow-protected --reason "h3" >/dev/null
+for r in correctness craft red-chair; do
+  b_role=$(q bf-gate n n1 brief --role "$r" | jq -r '.brief')
+  echo "$b_role" | grep -qF "scripts/receipt" && fail "ticket #95 host $r brief leaked scripts/receipt: $b_role"
+  echo "$b_role" | grep -qF "scripts/red-first" && fail "ticket #95 host $r brief leaked scripts/red-first: $b_role"
+done
+b_host_ctx=$(q bf-gate n n1 brief --role correctness | jq -r '.brief')
+echo "$b_host_ctx" | grep -qF -- "- Command: \`echo g-manifest-gate\`" || fail "ticket #95 host brief did not substitute execution.gate: $b_host_ctx"
+mkdir -p scripts
+printf '#!/usr/bin/env bash\necho ok\n' > scripts/receipt
+printf '#!/usr/bin/env bash\necho ok\n' > scripts/red-first
+git add scripts/receipt scripts/red-first && git commit -qm "chore: add scripts/receipt and scripts/red-first"
+BF_SHA4=$(git rev-parse HEAD)
+q bf-gate n n1 e grade --verdict needs_fix --mechanical --reason "check scripts present" >/dev/null
+q bf-gate n n1 e handoff --commit "$BF_SHA4" --allow-protected --reason "h4" >/dev/null
+b_with_scripts=$(q bf-gate n n1 brief --role correctness | jq -r '.brief')
+echo "$b_with_scripts" | grep -qF -- "- Command: \`./scripts/receipt\`" || fail "ticket #95 repo with scripts did not restore ./scripts/receipt: $b_with_scripts"
+echo "$b_with_scripts" | grep -qF "scripts/red-first" || fail "ticket #95 repo with scripts did not restore scripts/red-first: $b_with_scripts"
+git rm -qf backpack.json bf-fix.txt context.json scripts/receipt scripts/red-first && git commit -qm "chore: remove temp backpack.json"
 
 # --- dag-contracts kinds.1: 5 node kinds, human-gate (human & human-approved-llm-yolo), E_PROTECTED_FILE ---
 q c kinds-demo >/dev/null

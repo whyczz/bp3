@@ -14,6 +14,8 @@ type inputs = {
   quest_json : string option;         (* quest.json at commit *)
   context_json : string option;       (* root context.json at commit *)
   gate : string option;               (* execution.gate from backpack.json at commit *)
+  has_receipt : bool;                 (* scripts/receipt present at commit *)
+  has_red_first : bool;               (* scripts/red-first present at commit *)
   lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   lifecycle_note : string option;     (* optional note from backpack.json at commit *)
   blast_radius : Quest_spec.blast_radius option;
@@ -44,11 +46,11 @@ let preamble_for = function
   | Backpack.Craft ->
       "You are a fresh, independent static code-craft reviewer (role: craft). You did not write this commit. \
        Judge it strictly against context.json#chapters.craft rules by reading the diff and touched files — \
-       do NOT run builds, tests, or ./scripts/receipt (the parallel correctness grader owns gate execution)."
+       do NOT run builds, tests, or the repo gate (the parallel correctness grader owns gate execution)."
   | Backpack.Red_chair ->
       "You are a fresh, independent static adversarial reviewer (role: red-chair). You did not write this commit. \
        Attack the change's design, invariants, edge cases, concurrency/failure modes, and blast radius by reading \
-       the diff and touched files — do NOT run builds, tests, or ./scripts/receipt (the parallel correctness grader owns gate execution)."
+       the diff and touched files — do NOT run builds, tests, or the repo gate (the parallel correctness grader owns gate execution)."
 
 let legacy_correctness_preamble =
   "You are a fresh, independent grader. You did not write this commit. \
@@ -71,14 +73,14 @@ let rules_for ~has_craft = function
           "- Prefix every finding with a concrete `craft.<slug>` rule ID (disjoint from `chapters.grading`)." in
       String.concat "\n"
         [ "Rules:";
-          "- Pure read-only static review: make no edits, no commits, no `bp3 q` calls, and do NOT run builds, tests, `dune`, `make`, or `./scripts/receipt`.";
+          "- Pure read-only static review: make no edits, no commits, no `bp3 q` calls, and do NOT run builds, tests, `dune`, `make`, or the repo gate.";
           cite_rule;
           "- Severity gate: cast `needs_fix` ONLY for [critical] or [major] craft rule violations with exact file:line evidence. [minor] nits go under FOLLOW-UPS and the verdict is `ship`.";
           "- Before you finish, `git status --short` must print nothing." ]
   | Backpack.Red_chair ->
       String.concat "\n"
         [ "Rules:";
-          "- Pure read-only static adversarial review: make no edits, no commits, no `bp3 q` calls, and do NOT run builds, tests, `dune`, `make`, or `./scripts/receipt`.";
+          "- Pure read-only static adversarial review: make no edits, no commits, no `bp3 q` calls, and do NOT run builds, tests, `dune`, `make`, or the repo gate.";
           "- Prefix every finding with a concrete `red-chair.<slug>` rule ID and file:line evidence.";
           "- Severity gate: cast `needs_fix` ONLY for [critical] or [major] proven defects, broken invariants, or unhandled failure modes. [minor] nits go under FOLLOW-UPS and the verdict is `ship`.";
           "- Before you finish, `git status --short` must print nothing." ]
@@ -245,8 +247,12 @@ let render_body ~join_line ?preamble ~role ?desk i =
         let p7 = short p in
         let grading_cmd =
           Option.bind (Lazy.force parsed_gov) (fun g ->
-            Option.map (fun (gc : Context_spec.grading_chapter) -> gc.Context_spec.gc_gate_command)
-              g.Context_spec.grading) in
+            Option.bind g.Context_spec.grading (fun gc ->
+              Context_spec.effective_gate_command
+                ?gate_override:i.gate
+                ~has_receipt:i.has_receipt
+                ~has_red_first:i.has_red_first
+                gc)) in
         let gate_step = delta_gate_phrase ~gate:i.gate ~grading_cmd in
         [ "Previous round: " ^ p7 ^ " was graded needs_fix. Delta re-grade: " ^ gate_step ^ ", \
            review `git diff " ^ p7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below), \
@@ -284,7 +290,11 @@ let render_body ~join_line ?preamble ~role ?desk i =
           match Option.bind (Lazy.force parsed_gov) (fun g -> g.Context_spec.grading) with
           | Some gc ->
               "Repo grading rules (context.json#chapters.grading at " ^ c7 ^ "):\n\n"
-              ^ Context_spec.render_grading_for_brief gc
+              ^ Context_spec.render_grading_for_brief
+                  ?gate_override:i.gate
+                  ~has_receipt:i.has_receipt
+                  ~has_red_first:i.has_red_first
+                  gc
           | None ->
               "No context.json#chapters.grading at " ^ c7 ^ ": run the repo's documented test gate and name it." in
         (false, section)
@@ -518,6 +528,8 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     | Ok resolved -> resolved
     | Error (`Ambiguous _) -> None in
   let context_json = show Layout.repo_context_file in
+  let has_receipt = show "scripts/receipt" <> None in
+  let has_red_first = show "scripts/red-first" <> None in
   let agent_doc =
     if show "AGENTS.md" <> None then [ "AGENTS.md" ]
     else if show "CLAUDE.md" <> None then [ "CLAUDE.md" ]
@@ -527,6 +539,8 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     quest_json;
     context_json;
     gate;
+    has_receipt;
+    has_red_first;
     lifecycle;
     lifecycle_note;
     blast_radius;

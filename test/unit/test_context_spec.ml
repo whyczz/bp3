@@ -104,10 +104,56 @@ let case_parse_valid_and_stale_claims_and_brief_render _ =
   let stale_30 = Context_spec.stale_context_claims ~today:"2026-12-01" ~max_age_days:30 doc in
   assert_equal [ "c-edge"; "c-stale" ] stale_30;
   (* Deterministic Brief grading renderer *)
-  let rendered = Context_spec.render_grading_for_brief (Option.get doc.grading) in
+  let gc = Option.get doc.grading in
+  let rendered = Context_spec.render_grading_for_brief gc in
   assert_bool "includes title" (has rendered "# Grading demo");
   assert_bool "includes gate cmd" (has rendered "`./scripts/receipt`");
   assert_bool "includes rule id" (has rendered "`[no-rm-rf-var]`");
+  (* Ticket #95: effective_gate_command + render_grading_for_brief script-presence gating *)
+  let bp3_style_gc = {
+    gc with
+    gc_gate_command = "./scripts/receipt";
+    gc_gate_notes = "Run from desk alone (runs make check-full and scripts/red-first).";
+    gc_deterministic_first = "scripts/red-first proves changed tests fail on parent code.";
+  } in
+  assert_equal (Some "./scripts/receipt")
+    (Context_spec.effective_gate_command ~has_receipt:true ~has_red_first:true bp3_style_gc);
+  assert_equal (Some "make check-full")
+    (Context_spec.effective_gate_command ~gate_override:"  make check-full  "
+       ~has_receipt:false ~has_red_first:false bp3_style_gc);
+  assert_equal None
+    (Context_spec.effective_gate_command ~gate_override:"   "
+       ~has_receipt:false ~has_red_first:false bp3_style_gc);
+  assert_equal None
+    (Context_spec.effective_gate_command ~has_receipt:false ~has_red_first:false bp3_style_gc);
+  assert_equal (Some "./scripts/receipt")
+    (Context_spec.effective_gate_command ~gate_override:"./scripts/receipt"
+       ~has_receipt:false ~has_red_first:false bp3_style_gc);
+  let rendered_host =
+    Context_spec.render_grading_for_brief ~gate_override:"make check-full"
+      ~has_receipt:false ~has_red_first:false bp3_style_gc in
+  assert_bool "host substitutes gate_override" (has rendered_host "- Command: `make check-full`");
+  assert_bool "host omits scripts/receipt" (not (has rendered_host "scripts/receipt"));
+  assert_bool "host omits scripts/red-first" (not (has rendered_host "scripts/red-first"));
+  assert_bool "host omits absent-script gate_notes" (not (has rendered_host "Run from desk alone"));
+  assert_bool "host omits absent-script deterministic_first" (not (has rendered_host "Deterministic first:"));
+  let rendered_blank =
+    Context_spec.render_grading_for_brief ~gate_override:"  \t "
+      ~has_receipt:false ~has_red_first:false bp3_style_gc in
+  assert_bool "blank gate_override uses generic test gate fallback"
+    (has rendered_blank "- Run the repo's documented test gate.");
+  assert_bool "blank gate_override omits scripts/receipt" (not (has rendered_blank "scripts/receipt"));
+  let rendered_partial_rf =
+    Context_spec.render_grading_for_brief ~gate_override:"make check-full"
+      ~has_receipt:false ~has_red_first:true bp3_style_gc in
+  assert_bool "partial red-first only substitutes command" (has rendered_partial_rf "- Command: `make check-full`");
+  assert_bool "partial red-first retains red-first deterministic_first"
+    (has rendered_partial_rf "Deterministic first: scripts/red-first proves");
+  let rendered_partial_rec =
+    Context_spec.render_grading_for_brief ~gate_override:"make check-full"
+      ~has_receipt:true ~has_red_first:false bp3_style_gc in
+  assert_bool "partial receipt only retains ./scripts/receipt" (has rendered_partial_rec "- Command: `./scripts/receipt`");
+  assert_bool "partial receipt only drops red-first lines" (not (has rendered_partial_rec "scripts/red-first"));
   (* Deterministic Brief craft renderer *)
   let craft_ch = Option.get doc.craft in
   assert_equal 1 (List.length craft_ch.crc_rules);

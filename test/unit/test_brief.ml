@@ -33,6 +33,7 @@ let base = { Brief.quest = "q1"; node = "nd"; cycle = 1; commit = sha;
              quest_json = Some sample_qjson;
              context_json = Some sample_ctx_json;
              gate = None;
+             has_receipt = true; has_red_first = true;
              lifecycle = None; lifecycle_note = None; blast_radius = None;
              docs = [ "CLAUDE.md"; "AGENTS.md"; "context.json" ];
              prev = None; others = [] }
@@ -354,6 +355,89 @@ let case_prompt_stub_is_verbatim_and_rejects_tampering _ =
     (Brief.render_prompt_stub ~role:Backpack.Craft ~desk:"/d/g" ~brief_path:"/b/c2-a1-craft.md" i)
     (Brief.prompt_stub_of_rendered ~role:Backpack.Craft ~desk:"/d/g" ~brief_path:"/b/c2-a1-craft.md" ~rendered i)
 
+let case_ticket_95_gate_receipt_and_red_first_on_commit_presence _ =
+  let bp3_copied_ctx = {|{
+    "version": 1,
+    "repo": "esc3",
+    "summary": "Host repo with bp3-copied grading chapter",
+    "chapters": {
+      "terms": {"terms": [{"name": "quest", "definition": "DAG"}]},
+      "rules": {
+        "languages": [{"name": "ocaml", "ext": [".ml"], "files": [], "shebang": [], "runs_in": [], "libs": []}],
+        "data": {"ext": [".json"], "files": []},
+        "surfaces": {"bp3_cli": ["bp3 q"], "skills": "md", "driven_harnesses": ["agy"], "forbidden_without_signoff": []},
+        "signoffs": [{"date": "2026-12-13", "who": "owner", "owner_words": "ok", "signed": "stack"}]
+      },
+      "grading": {
+        "title": "Grading esc3",
+        "gate": {"command": "./scripts/receipt", "notes": "Run from desk alone (runs make check-full and scripts/red-first)."},
+        "severity_policy": {
+          "needs_fix_on": ["critical", "major"],
+          "ship_with_followups_on": ["minor"],
+          "deterministic_first": "scripts/red-first proves changed tests fail on parent code."
+        },
+        "rules": [{"id": "no-rm-rf-var", "severity": "critical", "scope": "code", "enforcement": "grader", "text": "Never rm -rf a var."}]
+      }
+    }
+  }|} in
+  let host_c1 = { base with
+    context_json = Some bp3_copied_ctx;
+    gate = Some "make check-full";
+    has_receipt = false; has_red_first = false;
+  } in
+  let host_c2 = { host_c1 with cycle = 2; prev = Some "1111111aaaa" } in
+  List.iter (fun (label, inp, role) ->
+    let b = Brief.render ~role ~desk:"/d/g" inp in
+    assert_bool (label ^ ": no scripts/receipt") (not (has b "scripts/receipt"));
+    assert_bool (label ^ ": no scripts/red-first") (not (has b "scripts/red-first"));
+    assert_bool (label ^ ": inline is_verbatim") (Brief.is_verbatim b inp);
+    let (_d, stub) = Brief.render_prompt_stub ~role ~desk:"/d/g" ~brief_path:"/b/f.md" inp in
+    assert_bool (label ^ ": stub is_verbatim") (Brief.is_verbatim stub inp))
+    [ ("c1 correctness", host_c1, Backpack.Correctness);
+      ("c2 correctness", host_c2, Backpack.Correctness);
+      ("c1 craft", host_c1, Backpack.Craft);
+      ("c1 red-chair", host_c1, Backpack.Red_chair) ];
+  let b_c1 = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" host_c1 in
+  assert_bool "host c1 renders execution.gate in ## Gate" (has b_c1 "- Command: `make check-full`");
+  let b_c2 = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" host_c2 in
+  assert_bool "host c2 renders execution.gate in Delta re-grade" (has b_c2 "Delta re-grade: run `make check-full`");
+  (* Craft and Red_chair unconditionally say 'the repo gate' even when scripts exist *)
+  let b_craft_bp3 = Brief.render ~role:Backpack.Craft ~desk:"/d/g" { host_c1 with has_receipt = true; has_red_first = true } in
+  assert_bool "craft says the repo gate" (has b_craft_bp3 "the repo gate" && not (has b_craft_bp3 "scripts/receipt"));
+  let b_rc_bp3 = Brief.render ~role:Backpack.Red_chair ~desk:"/d/g" { host_c1 with has_receipt = true; has_red_first = true } in
+  assert_bool "red-chair says the repo gate" (has b_rc_bp3 "the repo gate" && not (has b_rc_bp3 "scripts/receipt"));
+  (* Missing or blank gate + missing scripts falls back to generic repo-gate phrasing *)
+  List.iter (fun g ->
+    let inp = { host_c2 with gate = g } in
+    let b = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" inp in
+    assert_bool "generic ## Gate fallback" (has b "- Run the repo's documented test gate.");
+    assert_bool "generic Delta fallback" (has b "Delta re-grade: run the repo gate,");
+    assert_bool "no scripts/receipt on fallback" (not (has b "scripts/receipt"));
+    assert_bool "fallback is_verbatim" (Brief.is_verbatim b inp))
+    [ None; Some "   " ];
+  (* Explicit execution.gate = "./scripts/receipt" restores it even when scripts/ absent *)
+  let explicit_rec = { host_c2 with gate = Some "./scripts/receipt" } in
+  let b_exp = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" explicit_rec in
+  assert_bool "explicit gate restores ## Gate" (has b_exp "- Command: `./scripts/receipt`");
+  assert_bool "explicit gate restores Delta" (has b_exp "Delta re-grade: run `./scripts/receipt`,");
+  assert_bool "explicit gate still drops absent red-first" (not (has b_exp "scripts/red-first"));
+  assert_bool "explicit gate is_verbatim" (Brief.is_verbatim b_exp explicit_rec);
+  (* Partial script presence *)
+  let only_rf = { host_c1 with has_receipt = false; has_red_first = true } in
+  let b_rf = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" only_rf in
+  assert_bool "only_rf substitutes gate command" (has b_rf "- Command: `make check-full`" && not (has b_rf "scripts/receipt"));
+  assert_bool "only_rf keeps red-first" (has b_rf "scripts/red-first");
+  let only_rec = { host_c1 with has_receipt = true; has_red_first = false } in
+  let b_rec = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" only_rec in
+  assert_bool "only_rec keeps ./scripts/receipt" (has b_rec "- Command: `./scripts/receipt`");
+  assert_bool "only_rec drops red-first" (not (has b_rec "scripts/red-first"));
+  (* Both scripts present (bp3-like) *)
+  let bp3_like = { host_c1 with has_receipt = true; has_red_first = true } in
+  let b_bp3 = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" bp3_like in
+  assert_bool "bp3-like keeps ./scripts/receipt" (has b_bp3 "- Command: `./scripts/receipt`");
+  assert_bool "bp3-like keeps scripts/red-first" (has b_bp3 "scripts/red-first");
+  assert_bool "bp3-like is_verbatim" (Brief.is_verbatim b_bp3 bp3_like)
+
 let () =
   run_test_tt_main
     ("brief" >::: [
@@ -368,6 +452,7 @@ let () =
        "case_specialist_roles_render_and_verbatim_with_legacy_compat" >:: case_specialist_roles_render_and_verbatim_with_legacy_compat;
        "case_node_chapters_render_contract_design_and_decisions_across_roles" >:: case_node_chapters_render_contract_design_and_decisions_across_roles;
        "case_prompt_stub_is_verbatim_and_rejects_tampering" >:: case_prompt_stub_is_verbatim_and_rejects_tampering;
+       "case_ticket_95_gate_receipt_and_red_first_on_commit_presence" >:: case_ticket_95_gate_receipt_and_red_first_on_commit_presence;
        QCheck_ounit.to_ounit2_test law_gates_verbatim_and_join_line;
        "case_is_verbatim_takes_the_render_and_nothing_else" >:: case_is_verbatim_takes_the_render_and_nothing_else;
        QCheck_ounit.to_ounit2_test law_is_verbatim_exact;

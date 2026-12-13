@@ -805,6 +805,7 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
     quest_json = None; context_json = None; docs = [];
     prev = None; others = []; gate = Some "make check-full";
+    has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in
   let p_corr = Brief.render ~role:Backpack.Correctness bi in
