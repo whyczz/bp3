@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-map-check-warden-and-red-ink-handoff",
+  "date": "2026-12-13",
+  "human_feedback": "Unattended /induct-quest execution after owner 'go' nod on Ticket #96; all 4 nodes shipped on cycle 1 with 0 critical/major findings.",
+  "warden_summary": {
+    "scope": "quest",
+    "sessions_scanned": 8,
+    "human_turns_count": 1,
+    "counts": {
+      "total": 2,
+      "by_layer": {
+        "git": 1,
+        "session": 1
+      },
+      "by_rule": {
+        "multi_active_quest": 1,
+        "compact_advisory": 1
+      }
+    },
+    "grade_rule_ids": {
+      "craft.explicit-over-implicit": 1,
+      "craft.small-cohesive-units": 2
+    },
+    "findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "layer": "git",
+        "severity": "major",
+        "classification": "FP-external",
+        "evidence_ref": "repo:docs/quests",
+        "note": "Concurrent separate session had 2026-12-13-bp3-log active in bp3.sqlite; unrelated to this quest."
+      },
+      {
+        "rule_id": "compact_advisory",
+        "layer": "session",
+        "severity": "minor",
+        "classification": "TP",
+        "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/2471f8d3-016b-4f16-9d99-b8b9980fe1fc/.system_generated/logs/transcript.jsonl#step:3178",
+        "note": "Author context reached 444k tok (>= 80% of 500k agy limit) on final micro node node-skills-1-red-ink-map-warden-docs; run /compact before starting the next quest."
+      }
+    ]
+  },
+  "human_log_patterns": [
+    "Single owner 'go' turn (step 2939) launched unattended 4-node /induct-quest with 0 mid-node steers, 7/7 brief_verbatim, and 4/4 cycle-1 ships."
+  ],
+  "rule_ids": [
+    "craft.explicit-over-implicit",
+    "craft.small-cohesive-units"
+  ],
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Use explicit ~root in Warden_io.map_raw_and_child_slugs and share red-ink floor clamping helper",
+      "evidence_ref": "ledger:node-warden-1-map-target-and-red-ink-sessions:c1",
+      "target_files": [
+        "src/warden/warden_io.ml",
+        "src/quest/main.ml"
+      ],
+      "rationale": "Craft grader minor follow-ups on warden.1 noted map_raw_and_child_slugs ignores ~root (calling current_root () via map_json_path) and load_map duplicates ri_floor/clamp_floor from load_red_ink_human_turns; correctness grader noted 3 usage strings in do_warden still say <quest> instead of <quest-or-map>. Left untouched post-land to preserve 0 post_land_bugfix.",
+      "disposition": "skipped"
+    },
+    {
+      "rank": 2,
+      "title": "UTF-8-safe clipping and shared resolve_sha helper in Red_ink.compact_handoff",
+      "evidence_ref": "ledger:node-red-ink-1-compact-slice-handoff:c1",
+      "target_files": [
+        "src/red_ink/red_ink.ml"
+      ],
+      "rationale": "Craft and correctness graders on red-ink.1 noted clip_quote uses byte-based String.sub clean 0 45 (risking UTF-8 split on non-ASCII quotes) and sha fallback is duplicated between render_status_json and compact_handoff. Left untouched post-land to preserve 0 post_land_bugfix.",
+      "disposition": "skipped"
+    },
+    {
+      "rank": 3,
+      "title": "Align remaining 'With no <quest>:' prose line in skills/warden/SKILL.md:17",
+      "evidence_ref": "ledger:node-skills-1-red-ink-map-warden-docs:c1",
+      "target_files": [
+        "skills/warden/SKILL.md"
+      ],
+      "rationale": "Correctness grader minor follow-up on skills.1 noted line 17 still reads 'With no <quest>:' while line 63 says 'omit target'. Governance/skill prose stays owner-disposed.",
+      "disposition": "skipped"
+    }
+  ]
+}
