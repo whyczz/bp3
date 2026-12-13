@@ -1170,7 +1170,7 @@ for dir in "${dev_dirs[@]}"; do
   assert grep -qF 'BP3_LOG_GIT_TIMEOUT_S' "$ub"
   assert grep -qF -- '--milestones' "$ub"
   assert grep -qF -- '--mine' "$ub"
-  assert grep -qF -- '--format json' "$ub"
+  assert grep -qF -- 'and `--format json`' "$ub"
 done
 assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF './bin/bp3 log' "$repo/AGENTS.md"
