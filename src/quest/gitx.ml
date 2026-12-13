@@ -132,6 +132,223 @@ let run_capture ?(env = []) ?(merge_stderr = false) ?input args =
   (String.trim out, code)
 
 let run_status ?env ?input args = snd (run_capture ?env ?input args)
+
+(* ---------- Shared zero-shell dual-fd bounded-timeout subprocess runner ---------- *)
+
+type timeout_stderr_mode = [ `Separate | `Merge | `Discard ]
+type timeout_cap_mode = [ `Unbounded | `Truncate of int | `Abort of int ]
+type timeout_outcome =
+  [ `Ok of int * string * string
+  | `Timeout
+  | `Overflow of int
+  | `Io_err of string
+  | `Spawn_error of string
+  | `Signaled of int
+  | `Stopped of int ]
+
+let rec waitpid_eintr pid =
+  try snd (Unix.waitpid [] pid)
+  with Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_eintr pid
+
+let kill_best_effort pid =
+  try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ()
+
+let close_best_effort fd =
+  try Unix.close fd with Unix.Unix_error _ -> ()
+
+let with_cwd_opt cwd_opt f =
+  match cwd_opt with
+  | None -> f ()
+  | Some cwd ->
+      let orig = Sys.getcwd () in
+      Unix.chdir cwd;
+      Fun.protect
+        ~finally:(fun () -> try Unix.chdir orig with Unix.Unix_error _ -> ())
+        f
+
+let build_child_env_kv ~overrides ~unset_keys =
+  let key_of kv =
+    match String.index_opt kv '=' with
+    | Some i -> String.sub kv 0 i
+    | None -> kv in
+  let override_keys = List.map fst overrides in
+  let inherited =
+    Array.to_list (Unix.environment ())
+    |> List.filter (fun kv ->
+         let k = key_of kv in
+         (not (List.mem k unset_keys)) && (not (List.mem k override_keys))) in
+  let merged_overrides = List.map (fun (k, v) -> k ^ "=" ^ v) overrides in
+  Array.of_list (merged_overrides @ inherited)
+
+let run_argv_timeout
+    ?cwd
+    ?(overrides = [])
+    ?(unset_keys = [])
+    ~stderr_mode
+    ~cap_mode
+    ~timeout_s
+    argv : timeout_outcome =
+  match argv with
+  | [] -> `Spawn_error "empty command argv"
+  | exe :: _ ->
+      let argv_arr = Array.of_list argv in
+      let env_arr = build_child_env_kv ~overrides ~unset_keys in
+      let opened =
+        try
+          let null_in = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+          let out_r, out_w =
+            try Unix.pipe ~cloexec:true ()
+            with Unix.Unix_error _ as ex -> close_best_effort null_in; raise ex in
+          let err_fds =
+            match stderr_mode with
+            | `Merge -> `Merge
+            | `Discard ->
+                let null_err =
+                  try Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0
+                  with Unix.Unix_error _ as ex ->
+                    close_best_effort null_in;
+                    close_best_effort out_r;
+                    close_best_effort out_w;
+                    raise ex in
+                `Discard null_err
+            | `Separate ->
+                let err_r, err_w =
+                  try Unix.pipe ~cloexec:true ()
+                  with Unix.Unix_error _ as ex ->
+                    close_best_effort null_in;
+                    close_best_effort out_r;
+                    close_best_effort out_w;
+                    raise ex in
+                `Separate (err_r, err_w) in
+          Ok (null_in, out_r, out_w, err_fds)
+        with Unix.Unix_error (e, fn, _) ->
+          Error (Printf.sprintf "failed to open pipes (%s: %s)" fn (Unix.error_message e)) in
+      (match opened with
+       | Error msg -> `Spawn_error msg
+       | Ok (null_in, out_r, out_w, err_fds) ->
+           let err_w =
+             match err_fds with
+             | `Merge -> out_w
+             | `Discard null_err -> null_err
+             | `Separate (_, ew) -> ew in
+           let err_r_opt =
+             match err_fds with
+             | `Separate (er, _) -> Some er
+             | `Merge | `Discard _ -> None in
+           let spawn_res =
+             try
+               with_cwd_opt cwd (fun () ->
+                 Ok (Unix.create_process_env exe argv_arr env_arr null_in out_w err_w))
+             with
+             | Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+             | Sys_error m -> Error m in
+           close_best_effort null_in;
+           close_best_effort out_w;
+           (match err_fds with
+            | `Merge -> ()
+            | `Discard null_err -> close_best_effort null_err
+            | `Separate (_, ew) -> close_best_effort ew);
+           match spawn_res with
+           | Error msg ->
+               close_best_effort out_r;
+               Option.iter close_best_effort err_r_opt;
+               `Spawn_error msg
+           | Ok pid ->
+               let set_nb fd =
+                 try Unix.set_nonblock fd with Unix.Unix_error _ -> () in
+               set_nb out_r;
+               Option.iter set_nb err_r_opt;
+               let out_buf = Buffer.create 4096 in
+               let err_buf = Buffer.create 1024 in
+               let chunk = Bytes.create 4096 in
+               let deadline = Unix.gettimeofday () +. timeout_s in
+               let out_open = ref true in
+               let err_open = ref (err_r_opt <> None) in
+               let close_all_readers () =
+                 if !out_open then (close_best_effort out_r; out_open := false);
+                 (match err_r_opt with
+                  | Some er when !err_open -> close_best_effort er; err_open := false
+                  | _ -> ()) in
+               let append_capped buf n =
+                 match cap_mode with
+                 | `Unbounded ->
+                     Buffer.add_subbytes buf chunk 0 n;
+                     `Continue
+                 | `Truncate max_b ->
+                     let avail = max_b - Buffer.length buf in
+                     if avail > 0 then Buffer.add_subbytes buf chunk 0 (min n avail);
+                     `Continue
+                 | `Abort max_b ->
+                     if Buffer.length buf + n > max_b then `Overflow max_b
+                     else (Buffer.add_subbytes buf chunk 0 n; `Continue) in
+               let read_one fd is_out =
+                 match
+                   try `Read (Unix.read fd chunk 0 (Bytes.length chunk))
+                   with
+                   | Unix.Unix_error (Unix.EINTR, _, _) -> `Again
+                   | Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> `Again
+                   | Unix.Unix_error (e, _, _) -> `Err (Unix.error_message e)
+                 with
+                 | `Again -> `Continue
+                 | `Err m -> `Io_err m
+                 | `Read 0 ->
+                     close_best_effort fd;
+                     if is_out then out_open := false else err_open := false;
+                     `Continue
+                 | `Read n ->
+                     let buf = if is_out then out_buf else err_buf in
+                     append_capped buf n in
+               let rec drain () =
+                 let fds =
+                   (if !out_open then [ out_r ] else [])
+                   @ (match err_r_opt with
+                      | Some er when !err_open -> [ er ]
+                      | _ -> []) in
+                 match fds with
+                 | [] -> `Eof
+                 | _ ->
+                     let rem = deadline -. Unix.gettimeofday () in
+                     if rem <= 0.0 then `Timed_out
+                     else
+                       match
+                         try `Ready (Unix.select fds [] [] rem)
+                         with
+                         | Unix.Unix_error (Unix.EINTR, _, _) -> `Retry
+                         | Unix.Unix_error (e, _, _) -> `Io_err (Unix.error_message e)
+                       with
+                       | `Retry -> drain ()
+                       | `Io_err m -> `Io_err m
+                       | `Ready ([], _, _) -> `Timed_out
+                       | `Ready (ready, _, _) ->
+                           let rec step = function
+                             | [] -> drain ()
+                             | fd :: rest ->
+                                 let is_out = (fd = out_r) in
+                                 (match read_one fd is_out with
+                                  | `Continue -> step rest
+                                  | (`Overflow _ | `Io_err _) as stop -> stop) in
+                           step ready in
+               let outcome = Fun.protect ~finally:close_all_readers drain in
+               match outcome with
+               | `Timed_out ->
+                   kill_best_effort pid;
+                   ignore (waitpid_eintr pid);
+                   `Timeout
+               | `Overflow max_b ->
+                   kill_best_effort pid;
+                   ignore (waitpid_eintr pid);
+                   `Overflow max_b
+               | `Io_err m ->
+                   kill_best_effort pid;
+                   ignore (waitpid_eintr pid);
+                   `Io_err m
+               | `Eof ->
+                   (match waitpid_eintr pid with
+                    | Unix.WEXITED code ->
+                        `Ok (code, Buffer.contents out_buf, Buffer.contents err_buf)
+                    | Unix.WSIGNALED s -> `Signaled s
+                    | Unix.WSTOPPED s -> `Stopped s))
+
 let git args = "git" :: "-C" :: !root_ref :: args
 let git_out ?env ?input args = run_capture ?env ?input (git args)
 let git_ok args = run_status (git args) = 0

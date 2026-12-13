@@ -45,8 +45,30 @@ let write_file_atomic path content =
   Sys.rename tmp path
 
 (* ---------- time ---------- *)
-(* UTC ISO-8601 (YYYY-MM-DDTHH:MM:SSZ) -> epoch seconds (Howard Hinnant's civil algorithm). *)
-let epoch_of_iso s =
+let is_leap_year y =
+  (y mod 4 = 0 && y mod 100 <> 0) || (y mod 400 = 0)
+
+let days_in_month y mo =
+  match mo with
+  | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+  | 4 | 6 | 9 | 11 -> 30
+  | 2 -> if is_leap_year y then 29 else 28
+  | _ -> 0
+
+(* Civil UTC date/time -> integer Unix epoch seconds (Howard Hinnant's civil algorithm). *)
+let civil_to_epoch_int ~y ~mo ~d ~hh ~mi ~ss =
+  let y = if mo <= 2 then y - 1 else y in
+  let era = (if y >= 0 then y else y - 399) / 400 in
+  let yoe = y - era * 400 in
+  let mp = (mo + 9) mod 12 in
+  let doy = (153 * mp + 2) / 5 + d - 1 in
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy in
+  let days = era * 146097 + doe - 719468 in
+  ((days * 24 + hh) * 60 + mi) * 60 + ss
+
+(* Parse YYYY-MM-DD (if allow_date), YYYY-MM-DDTHH:MM:SSZ, or
+   YYYY-MM-DDTHH:MM:SS±HH:MM into exact integer UTC Unix epoch seconds. *)
+let parse_iso_int ~allow_date ~allow_offset ~end_of_day s =
   let digit i =
     let c = s.[i] in
     if c < '0' || c > '9' then raise Exit
@@ -55,25 +77,48 @@ let epoch_of_iso s =
     let rec go k acc =
       if k = n then acc else go (k + 1) (acc * 10 + digit (i + k)) in
     go 0 0 in
+  let len = String.length s in
   try
-    if String.length s <> 20 || s.[4] <> '-' || s.[7] <> '-'
-       || s.[10] <> 'T' || s.[13] <> ':' || s.[16] <> ':'
-       || s.[19] <> 'Z' then None
+    if len < 10 || s.[4] <> '-' || s.[7] <> '-' then None
     else
       let y = num 0 4 and mo = num 5 2 and d = num 8 2 in
-      let hh = num 11 2 and mi = num 14 2 and ss = num 17 2 in
-      if mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23
-         || mi > 59 || ss > 60 then None
-      else
-        let y = if mo <= 2 then y - 1 else y in
-        let era = (if y >= 0 then y else y - 399) / 400 in
-        let yoe = y - era * 400 in
-        let mp = (mo + 9) mod 12 in
-        let doy = (153 * mp + 2) / 5 + d - 1 in
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy in
-        let days = era * 146097 + doe - 719468 in
-        Some (float_of_int (((days * 24 + hh) * 60 + mi) * 60 + ss))
-  with _ -> None
+      if mo < 1 || mo > 12 || d < 1 || d > days_in_month y mo then None
+      else if len = 10 then
+        if not allow_date then None
+        else if end_of_day then
+          Some (civil_to_epoch_int ~y ~mo ~d ~hh:23 ~mi:59 ~ss:59)
+        else
+          Some (civil_to_epoch_int ~y ~mo ~d ~hh:0 ~mi:0 ~ss:0)
+      else if (len = 20 || (allow_offset && len = 25))
+              && s.[10] = 'T'
+              && s.[13] = ':' && s.[16] = ':' then
+        let hh = num 11 2 and mi = num 14 2 and ss = num 17 2 in
+        if hh > 23 || mi > 59 || ss > 60 then None
+        else if len = 20 then
+          if s.[19] = 'Z' || (allow_offset && s.[19] = 'z') then
+            Some (civil_to_epoch_int ~y ~mo ~d ~hh ~mi ~ss)
+          else None
+        else
+          let sign_c = s.[19] in
+          if (sign_c <> '+' && sign_c <> '-') || s.[22] <> ':' then None
+          else
+            let oh = num 20 2 and om = num 23 2 in
+            if oh > 23 || om > 59 then None
+            else
+              let offset_s = (oh * 60 + om) * 60 in
+              let local_s = civil_to_epoch_int ~y ~mo ~d ~hh ~mi ~ss in
+              let utc_s =
+                if sign_c = '+' then local_s - offset_s else local_s + offset_s in
+              Some utc_s
+      else None
+  with Exit | Invalid_argument _ -> None
+
+let epoch_int_of_iso_or_date ~end_of_day s =
+  parse_iso_int ~allow_date:true ~allow_offset:true ~end_of_day s
+
+(* UTC ISO-8601 (YYYY-MM-DDTHH:MM:SSZ) -> float epoch seconds. *)
+let epoch_of_iso s =
+  Option.map float_of_int (parse_iso_int ~allow_date:false ~allow_offset:false ~end_of_day:false s)
 
 (* ---------- total Yojson helpers ---------- *)
 let member key j =

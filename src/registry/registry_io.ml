@@ -105,123 +105,31 @@ let atomic_symlink ~target ~dest : (unit, cli_err) result =
 
 (* ---------- Zero-shell bounded subprocess runner ---------- *)
 
-let rec waitpid_eintr pid =
-  try snd (Unix.waitpid [] pid)
-  with Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_eintr pid
-
-let kill_best_effort pid =
-  try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ()
-
-let close_best_effort fd =
-  try Unix.close fd with Unix.Unix_error _ -> ()
-
-let with_cwd ~cwd f =
-  let orig = Sys.getcwd () in
-  Unix.chdir cwd;
-  Fun.protect
-    ~finally:(fun () -> try Unix.chdir orig with Unix.Unix_error _ -> ())
-    f
-
-let build_child_env ~overrides ~unset_keys =
-  let key_of kv =
-    match String.index_opt kv '=' with
-    | Some i -> String.sub kv 0 i
-    | None -> kv in
-  let override_keys = List.map fst overrides in
-  let inherited =
-    Array.to_list (Unix.environment ())
-    |> List.filter (fun kv ->
-         let k = key_of kv in
-         (not (List.mem k unset_keys)) && (not (List.mem k override_keys))) in
-  let merged_overrides =
-    List.map (fun (k, v) -> k ^ "=" ^ v) overrides in
-  Array.of_list (merged_overrides @ inherited)
-
 let run_argv_timeout ?timeout_s ?(overrides = []) ?(unset_keys = []) ~cwd ~argv ()
   : (int * string, string) result =
   match argv with
   | [] -> Error "empty command argv"
-  | exe :: _ ->
+  | _ ->
       let timeout = Option.value timeout_s ~default:(cmd_timeout_s ()) in
-      let argv_arr = Array.of_list argv in
-      let env_arr = build_child_env ~overrides ~unset_keys in
       let label = String.concat " " argv in
-      let pipes_res =
-        try
-          let null_in = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-          let (out_r, out_w) =
-            try Unix.pipe ~cloexec:true ()
-            with Unix.Unix_error _ as ex -> close_best_effort null_in; raise ex in
-          Ok (null_in, out_r, out_w)
-        with Unix.Unix_error (e, fn, _) ->
-          Error (Printf.sprintf "failed to open pipes for `%s` (%s: %s)" label fn (Unix.error_message e)) in
-      match pipes_res with
-      | Error _ as err -> err
-      | Ok (null_in, out_r, out_w) ->
-          let spawn_res =
-            try
-              with_cwd ~cwd (fun () ->
-                Ok (Unix.create_process_env exe argv_arr env_arr null_in out_w out_w))
-            with
-            | Unix.Unix_error (e, _, _) ->
-                Error (Printf.sprintf "failed to exec `%s`: %s" label (Unix.error_message e))
-            | Sys_error m ->
-                Error (Printf.sprintf "failed to chdir/exec `%s`: %s" label m) in
-          close_best_effort null_in;
-          close_best_effort out_w;
-          match spawn_res with
-          | Error _ as err ->
-              close_best_effort out_r;
-              err
-          | Ok pid ->
-              let buf = Buffer.create 4096 in
-              let chunk = Bytes.create 4096 in
-              let deadline = Unix.gettimeofday () +. timeout in
-              let rec drain () =
-                let rem = deadline -. Unix.gettimeofday () in
-                if rem <= 0.0 then `Timed_out
-                else
-                  match
-                    try `Ready (Unix.select [ out_r ] [] [] rem)
-                    with
-                    | Unix.Unix_error (Unix.EINTR, _, _) -> `Retry
-                    | Unix.Unix_error (e, _, _) -> `Io_err (Unix.error_message e)
-                  with
-                  | `Retry -> drain ()
-                  | `Io_err m -> `Io_err m
-                  | `Ready ([], _, _) -> `Timed_out
-                  | `Ready (_, _, _) ->
-                      (match
-                         try `Read (Unix.read out_r chunk 0 (Bytes.length chunk))
-                         with
-                         | Unix.Unix_error (Unix.EINTR, _, _) -> `Again
-                         | Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> `Again
-                         | Unix.Unix_error (e, _, _) -> `Err (Unix.error_message e)
-                       with
-                       | `Again -> drain ()
-                       | `Err m -> `Io_err m
-                       | `Read 0 -> `Eof
-                       | `Read n ->
-                           let avail = max_capture_bytes - Buffer.length buf in
-                           if avail > 0 then Buffer.add_subbytes buf chunk 0 (min n avail);
-                           drain ()) in
-              let outcome = Fun.protect ~finally:(fun () -> close_best_effort out_r) drain in
-              match outcome with
-              | `Timed_out ->
-                  kill_best_effort pid;
-                  ignore (waitpid_eintr pid);
-                  Error (Printf.sprintf "command `%s` timed out after %.1fs" label timeout)
-              | `Io_err m ->
-                  kill_best_effort pid;
-                  ignore (waitpid_eintr pid);
-                  Error (Printf.sprintf "command `%s` read error: %s" label m)
-              | `Eof ->
-                  (match waitpid_eintr pid with
-                   | Unix.WEXITED code -> Ok (code, String.trim (Buffer.contents buf))
-                   | Unix.WSIGNALED s ->
-                       Error (Printf.sprintf "command `%s` killed by signal %d" label s)
-                   | Unix.WSTOPPED s ->
-                       Error (Printf.sprintf "command `%s` stopped by signal %d" label s))
+      match
+        Gitx.run_argv_timeout ~cwd ~overrides ~unset_keys
+          ~stderr_mode:`Merge ~cap_mode:(`Truncate max_capture_bytes)
+          ~timeout_s:timeout argv
+      with
+      | `Ok (code, out, _err) -> Ok (code, String.trim out)
+      | `Timeout ->
+          Error (Printf.sprintf "command `%s` timed out after %.1fs" label timeout)
+      | `Overflow max_b ->
+          Error (Printf.sprintf "command `%s` output exceeded %d byte cap" label max_b)
+      | `Io_err m ->
+          Error (Printf.sprintf "command `%s` read error: %s" label m)
+      | `Spawn_error m ->
+          Error (Printf.sprintf "failed to exec `%s`: %s" label m)
+      | `Signaled s ->
+          Error (Printf.sprintf "command `%s` killed by signal %d" label s)
+      | `Stopped s ->
+          Error (Printf.sprintf "command `%s` stopped by signal %d" label s)
 
 (* ---------- Bounded 5s git helpers ---------- *)
 

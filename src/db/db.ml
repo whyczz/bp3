@@ -82,11 +82,13 @@ let slugify raw =
   if valid_slug s then Ok s
   else Error ("cannot derive a valid slug from: " ^ raw)
 
-let now_ts () =
-  let t = Unix.gmtime (Unix.gettimeofday ()) in
+let format_utc_iso epoch_s =
+  let t = Unix.gmtime (float_of_int epoch_s) in
   Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
     (t.Unix.tm_year + 1900) (t.Unix.tm_mon + 1) t.Unix.tm_mday
     t.Unix.tm_hour t.Unix.tm_min t.Unix.tm_sec
+
+let now_ts () = format_utc_iso (int_of_float (Unix.gettimeofday ()))
 
 let non_empty = function Some s when s <> "" -> Some s | _ -> None
 
@@ -676,6 +678,35 @@ let with_db ?path f =
       | Sys_error m -> db_error m
       | Unix.Unix_error (e, fn, arg) ->
           db_error (Printf.sprintf "%s %s: %s" fn arg (Unix.error_message e)))
+
+(* Strictly read-only DB opener: returns None if path does not exist (never
+   creates files or directories), opens with ~mode:`READONLY, and runs ONLY
+   PRAGMA busy_timeout = 5000 (zero write pragmas such as journal_mode = WAL
+   and zero schema migrations). *)
+let with_db_readonly ?path f =
+  let p = match path with Some p -> p | None -> resolve_path () in
+  if p <> ":memory:" && not (Sys.file_exists p) then None
+  else
+    let db =
+      try
+        if p = ":memory:" then Sqlite3.db_open ":memory:"
+        else Sqlite3.db_open ~mode:`READONLY p
+      with
+      | Sqlite3.Error m -> db_error (Printf.sprintf "open readonly %s: %s" p m)
+      | Sys_error m -> db_error m
+    in
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.db_close db))
+      (fun () ->
+        try
+          exec_sql db "PRAGMA busy_timeout = 5000;";
+          Some (f db)
+        with
+        | Error _ as e -> raise e
+        | Sqlite3.Error m -> db_error m
+        | Sys_error m -> db_error m
+        | Unix.Unix_error (e, fn, arg) ->
+            db_error (Printf.sprintf "%s %s: %s" fn arg (Unix.error_message e)))
 
 type db_counts = {
   repos : int;
