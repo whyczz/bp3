@@ -1,0 +1,370 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-ui-wireframes-and-mobile-first",
+  "status": "proposed",
+  "date": "2026-12-12",
+  "title": "UI Wireframes, Mobile-First Responsive Rails, and Explicit-Boundary Craft",
+  "tldr": "Require ASCII UI wireframes on rich-web-ui quests, mandate mobile-first responsive breakpoints and input-safe shortcuts in rich-web-ui context rules, and wire expert-ui + explicit-over-implicit craft into bp3.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [83, 84],
+  "chapters": {
+    "shape": {
+      "problem": "Prose-only UI specs miss responsive breakpoint constraints, mobile ergonomics, and single-key shortcut collisions until implementation; rich-web-ui currently pins desktop multi-pane dockview-core with zero mobile-first breakpoint rules or deterministic ASCII wireframe gate, and bp3 skills/red-ink only dispatches expert-cli.",
+      "goal": "Gate forward-only non-micro rich-web-ui quests on at least one non-blank ASCII wireframe in chapters.design.diagrams[], encode mobile-first responsive breakpoints (<768px / 768..1279px / >=1280px, zero horizontal overflow at 390px without root overflow-x: hidden clipping, input-safe Vim shortcuts) into rich-web-ui defaults, add craft.explicit-over-implicit once in bp3 context.json#chapters.craft, and wire Slice 1 ASCII wireframes, optional static mockup.html, and expert-ui dispatch into bp3 quest/red-ink skills.",
+      "demo": [
+        "$ bp3 init-repo --lifecycle alpha --domain rich-web-ui  -> seeds mobile-first-responsive invariant and mobile-first-responsive-gate grading rule",
+        "$ bp3 q check 2026-12-12-ui-feature  # in a rich-web-ui repo with empty or whitespace-only diagrams[] -> fails Major domain.missing_ui_wireframe",
+        "$ bp3 q check 2026-12-12-ui-feature  # with ASCII mobile+desktop wireframe in chapters.design.diagrams[] -> ok: true",
+        "$ bp3 pass render quest --stage entry --intent \"Add live chart panel\"  # in rich-web-ui repo -> domain posture includes mobile-first breakpoints and Slice 1 ASCII UI wireframe rule"
+      ],
+      "success_picture": [
+        "bp3 q check and bp3 red-ink finish reject forward-only non-micro rich-web-ui quests lacking a non-blank ASCII entry in chapters.design.diagrams[] with Major domain.missing_ui_wireframe.",
+        "bp3 init-repo --domain rich-web-ui emits 6 invariants (adding mobile-first-responsive) and 3 grading rules (adding mobile-first-responsive-gate), keeping df_craft_rules disjoint from df_grading_rules.",
+        "bp3 context.json#chapters.craft includes craft.explicit-over-implicit (9 rules total) so craft graders and planning passes flag hidden side-door fetches and implicit defaults.",
+        "skills/quest/SKILL.md (<=180 lines) and skills/red-ink/SKILL.md (<=200 lines) require Slice 1 ASCII UI wireframes (+ optional static docs/quests/<quest>/mockup.html), dispatch UI designs to expert-ui alongside expert-cli, and pass make check-full cleanly."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited Quest_spec.diagram_spec, Chapter domain/design gates, Context_spec Rich_web_ui fragment, Backpack.domain_posture, context.json#chapters.craft, and skills/{quest,red-ink}/SKILL.md line caps alongside W3C WCAG 2.2 reflow/shortcut guidance, MDN mobile-first responsive design, Playwright mobile emulation, and Anthropic frontend harness verification.",
+        "files_read": [
+          "src/quest/chapter.ml",
+          "src/quest/context_spec.ml",
+          "src/quest/backpack.ml",
+          "src/quest/quest_spec.ml",
+          "src/quest/pass.ml",
+          "src/quest/brief.ml",
+          "context.json",
+          "skills/quest/SKILL.md",
+          "skills/red-ink/SKILL.md",
+          "test/unit/test_chapter.ml",
+          "test/unit/test_context_spec.ml",
+          "test/skills.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://www.w3.org/TR/WCAG22/",
+            "takeaway": "WCAG 2.2 SC 1.4.10 Reflow requires zero 2D scrolling down to 320 CSS px (narrow exceptions for data tables/diagrams), SC 2.5.8 requires >=24x24 CSS px pointer targets, and SC 2.1.4 requires single-key shortcuts to be focus-scoped or remappable."
+          },
+          {
+            "source": "https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/CSS_layout/Responsive_Design",
+            "takeaway": "Mobile-first min-width progressive enhancement authors narrow single-column base styles first and layers tablet (768px) and desktop (1280px) splits upward."
+          },
+          {
+            "source": "https://playwright.dev/docs/emulation",
+            "takeaway": "Deterministic mobile viewport checks emulate 390x844 touch devices and verify scrollWidth <= clientWidth plus per-element bounding-box right edges without root overflow-x: hidden clipping."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/harness-design-long-running-apps",
+            "takeaway": "Pairing an explicit UI design rubric with live DOM/viewport checks prevents self-evaluation blind spots on layout regressions."
+          }
+        ],
+        "constraints_challenged": [
+          "Rejected adding a new chapters.design.wireframes[] field or diagram_spec.kind enum: existing chapters.design.diagrams[] with format=\"ascii\" already decodes and renders in Brief and Quest_map.",
+          "Rejected prose/path regex sniffing in Chapter: explicit domain-only gating on Backpack.Rich_web_ui matches is_failure_modes_gated with zero false positives on non-UI quests.",
+          "Rejected duplicating mobile-first checks across both df_grading_rules and df_craft_rules: per Brief.ml:57, chapters.craft stays disjoint from chapters.grading (mobile-first-responsive in df_invariants + mobile-first-responsive-gate in df_grading_rules only).",
+          "Rejected adding a bp3 CLI command or schema field for mockup.html: scripts/check-constraints:174 and Store.doc_only_violations already permit zero-dep static docs/quests/<quest>/mockup.html.",
+          "Challenged desktop-only dockview-core assumption in Rich_web_ui: mobile <768px must render stacked/tabbed 100dvh views and hydrate multi-pane splits only at >=768px / >=1280px, forbidding overflow-x: hidden Goodharting at 390px."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Chapter.is_ui_wireframe_gated + domain.missing_ui_wireframe check in src/quest/chapter.ml (for forward-only non-micro Rich_web_ui quests; rejects empty or whitespace-only ASCII lines)",
+        "Mobile-first responsive invariant (mobile-first-responsive) and grading rule (mobile-first-responsive-gate) in src/quest/context_spec.ml (Rich_web_ui fragment) and Backpack.domain_posture Rich_web_ui in src/quest/backpack.ml",
+        "Add craft.explicit-over-implicit once to bp3 context.json#chapters.craft",
+        "Update global core skills skills/quest/SKILL.md and skills/red-ink/SKILL.md for Slice 1 ASCII UI wireframes, optional static mockup.html, expert-ui dispatch, and explicit-over-implicit craft check",
+        "Unit tests (test_chapter.ml, test_context_spec.ml) and shell E2E coverage (test/g.sh, test/install.sh, test/skills.sh)"
+      ],
+      "out": [
+        "Authoring skills/expert-ui/SKILL.md or updating auto-red-ink, design, and code-writer skills in bp3-yap-skills (owned by bp3-yap-skills Quest 3 closing #86, #87, #42)",
+        "Duplicating mobile-first or explicit-over-implicit inside Rich_web_ui df_craft_rules (kept disjoint from df_grading_rules and bp3 context.json)",
+        "Local repo skill re-rendering (.agents/skills/, .claude/skills/, .pi/skills/ hold only dev_skills, never core_skills quest/red-ink)",
+        "Any new bp3 CLI subcommand, HTTP preview server, quest.json schema field, 6th df_terms entry, or 11th Red_ink slice"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 q check <quest> [--chapter design] [--format json|table]",
+        "bp3 red-ink finish <quest>",
+        "bp3 init-repo --lifecycle <alpha|beta|prod> --domain rich-web-ui",
+        "bp3 pass render quest|red-ink --stage entry|exit ..."
+      ],
+      "outputs": [
+        "Chapter finding domain.missing_ui_wireframe (chapter: design, severity: major) when a forward-only non-micro Rich_web_ui quest has zero diagrams with format == \"ascii\" and at least one non-blank line in chapters.design.diagrams[]",
+        "Rich_web_ui context.json containing 6 invariants (adding mobile-first-responsive), 3 grading rules (adding mobile-first-responsive-gate), and existing 3 UI craft rules (disjoint from grading)",
+        "bp3 context.json#chapters.craft containing craft.explicit-over-implicit (9 rules total)",
+        "Updated skills/quest/SKILL.md (<=180 lines) and skills/red-ink/SKILL.md (<=200 lines) with Slice 1 ASCII UI wireframe, optional mockup.html, and expert-ui dispatch"
+      ],
+      "error_codes": [
+        "domain.missing_ui_wireframe (Major chapter finding; causes bp3 q check exit 1 and bp3 red-ink finish E_INVALID_SPEC)",
+        "E_PROTECTED_FILE (requires --allow-protected on ui.1 handoff because context.json#chapters.craft is updated)"
+      ]
+    },
+    "design": {
+      "summary": "Keep UI wireframe enforcement pure and orthogonal: Chapter gates forward-only non-micro Rich_web_ui quests on >=1 non-blank ascii diagram in existing chapters.design.diagrams[]; Context_spec and Backpack embed mobile-first breakpoints (<768px / 768..1279px / >=1280px, 390px zero horizontal overflow without root overflow-x: hidden clipping, min-w-0, input-safe Vim shortcuts) once in Rich_web_ui df_invariants + df_grading_rules + domain_posture; context.json#chapters.craft adds craft.explicit-over-implicit once; and global core skills skills/{quest,red-ink}/SKILL.md concisely wire Slice 1 ASCII UI wireframes, optional static mockup.html, and expert-ui lens dispatch within existing line caps.",
+      "data_models": [
+        "Reuse Quest_spec.diagram_spec { dg_title : string; dg_format : string; dg_lines : string list } unchanged (zero new JSON fields)",
+        "Reuse Context_spec.domain_fragment unchanged; append mobile-first-responsive to df_invariants (6) and mobile-first-responsive-gate to df_grading_rules (3) in fragment_for_domain Rich_web_ui (keeping df_terms at 5 and df_craft_rules at 3)",
+        "Reuse Context_spec.craft_rule with existing scope \"design\" for craft.explicit-over-implicit in bp3 context.json#chapters.craft"
+      ],
+      "state_machine": [
+        "No new FSM states or slices: bp3 red-ink keeps its 10 base_slices; Slice 1 (shape) renders existing chapters.design.diagrams[] ASCII wireframes alongside architecture flow, and bp3 red-ink finish runs Chapter.check_quest which enforces domain.missing_ui_wireframe before atomic adoption."
+      ],
+      "functions": [
+        "Chapter.is_ui_wireframe_gated (ctx : repo_ctx) : bool = List.mem Backpack.Rich_web_ui ctx.rc_domains && is_forward_only_quest ctx.rc_quest && not (is_micro_quest ctx.rc_quest)",
+        "Chapter.has_ascii_diagram (ds_opt : Quest_spec.design_chapter option) : bool = match ds_opt with Some ds -> List.exists (fun d -> d.dg_format = \"ascii\" && List.exists (fun l -> String.trim l <> \"\") d.dg_lines) ds.ds_diagrams | None -> false",
+        "Chapter.check_design appends domain.missing_ui_wireframe (Major) when is_ui_wireframe_gated ctx && not (has_ascii_diagram ds_opt)",
+        "Context_spec.fragment_for_domain ~repo Backpack.Rich_web_ui extends df_invariants (6) and df_grading_rules (3), leaving df_terms (5) and df_craft_rules (3) disjoint and concise",
+        "Backpack.domain_posture Backpack.Rich_web_ui keeps its existing prefix substring and appends mobile-first breakpoints (<768px stacked/tabbed 100dvh -> 768..1279px compact 2-col/drawer -> >=1280px multi-pane Dockview, 390px zero horizontal overflow, input-safe Vim shortcuts) and Slice 1 ASCII UI wireframe guidance"
+      ],
+      "layout": [
+        "src/quest/chapter.ml            (add is_ui_wireframe_gated, has_ascii_diagram, domain.missing_ui_wireframe in check_design)",
+        "src/quest/context_spec.ml       (extend Rich_web_ui df_invariants and df_grading_rules)",
+        "src/quest/backpack.ml           (extend domain_posture Rich_web_ui preserving existing prefix substring)",
+        "context.json                    (append craft.explicit-over-implicit to chapters.craft.rules[])",
+        "skills/quest/SKILL.md           (Slice 1 ASCII UI wireframe + optional mockup.html + mobile-first + expert-ui pointer, <=180 lines)",
+        "skills/red-ink/SKILL.md         (Slice 1 ASCII UI wireframe + optional mockup.html + expert-ui in expert index + explicit-over-implicit check, <=200 lines)",
+        "test/unit/test_chapter.ml       (wireframe gate positive, negative, whitespace-only-fails, mermaid-only-fails, micro/landed-waived tests)",
+        "test/unit/test_context_spec.ml  (update Rich_web_ui invariant/grading assertions + composed counts + bp3 craft.explicit-over-implicit check)",
+        "test/g.sh & test/install.sh     (E2E bp3 q check domain.missing_ui_wireframe + rich-web-ui scaffold assertions)",
+        "test/skills.sh                  (verify expert-ui, mockup.html, wireframe, mobile-first assertions and line caps via isolated BP3_GLOBAL_HOME)"
+      ],
+      "names": [
+        "domain.missing_ui_wireframe — Major Chapter finding rule_id when a forward-only non-micro rich-web-ui quest omits a non-blank ASCII diagram in chapters.design.diagrams[]",
+        "mobile-first-responsive — Rich_web_ui invariant ID in context.json#chapters.terms.invariants",
+        "mobile-first-responsive-gate — Rich_web_ui grading rule ID in context.json#chapters.grading.rules",
+        "craft.explicit-over-implicit — craft rule ID in bp3 context.json#chapters.craft.rules"
+      ],
+      "concepts": [
+        "ASCII UI wireframe: a chapters.design.diagrams[] entry with format=\"ascii\" and non-blank lines showing spatial layout across mobile (<768px) and desktop (>=1280px) breakpoints, distinct from architecture/data-flow diagrams and presented in /red-ink Slice 1.",
+        "Optional static mockup: a zero-dependency, self-contained HTML/SVG artifact at docs/quests/<quest>/mockup.html generated only when the owner asks to test layout feel before /induct.",
+        "Mobile-first progressive enhancement: styling narrow single-column/tabbed 100dvh phone layouts (<768px, zero horizontal overflow at 390px without root overflow-x: hidden clipping) first, then layering tablet (768..1279px) and multi-pane desktop (>=1280px) views."
+      ],
+      "pseudocode": [
+        "def check_ui_wireframe(ctx: RepoCtx) -> list[Finding]:",
+        "    if not ('rich-web-ui' in ctx.domains and is_forward_only(ctx.quest) and not is_micro(ctx.quest)):",
+        "        return []",
+        "    has_ascii = any(d.format == 'ascii' and any(l.strip() for l in d.lines) for d in ctx.quest.design.diagrams)",
+        "    return [] if has_ascii else [Finding('design', 'domain.missing_ui_wireframe', 'major', ...)]"
+      ],
+      "diagrams": [
+        {
+          "title": "UI Wireframe & Mobile-First Enforcement Pipeline",
+          "format": "ascii",
+          "lines": [
+            "backpack.json (domains: [rich-web-ui])",
+            "   |",
+            "   +--> Context_spec.default_for_domains -> context.json",
+            "   |      - invariant: mobile-first-responsive (<768 / 768..1279 / >=1280, 390px)",
+            "   |      - grading:   mobile-first-responsive-gate (no overflow-x:hidden clip)",
+            "   |",
+            "   +--> Backpack.domain_posture -> bp3 pass render (planning entry/exit briefs)",
+            "   |",
+            "   +--> Chapter.check_design -> bp3 q check / bp3 red-ink finish",
+            "          requires >=1 non-blank ascii entry in chapters.design.diagrams[]",
+            "          else -> Major domain.missing_ui_wireframe (blocks finish/check)",
+            "   |",
+            "   +--> skills/{quest,red-ink}/SKILL.md -> Slice 1 ASCII wireframe",
+            "          + optional docs/quests/<q>/mockup.html + expert-ui lens dispatch"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a dedicated chapters.design.wireframes[] array or diagram_spec.kind enum",
+          "why_rejected": "Duplicates chapters.design.diagrams[] which already decodes {title, format, lines} across Quest_spec, Quest_map, and Brief; violates craft.simple-made-easy-density."
+        },
+        {
+          "option": "Add mobile-first rules to both df_grading_rules and df_craft_rules",
+          "why_rejected": "Violates brief.ml:57 separation between correctness grading and static craft rules and causes duplicate findings across parallel graders."
+        },
+        {
+          "option": "Sniff node output paths (web/, libs/ui/web/, .svelte) with substring heuristics in Chapter",
+          "why_rejected": "Brittle prose heuristics diverge from Chapter's explicit domain-only gating pattern (is_failure_modes_gated); non-rich-web-ui UI/TUI quests are covered by /quest, /red-ink, and expert-ui."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Existing Rich_web_ui unit fixtures in test_chapter.ml construct quests with empty ds_diagrams=[]",
+          "mitigation": "Update test_chapter.ml Rich_web_ui fixtures to cover missing-wireframe failure, whitespace-only failure, mermaid-only failure, ascii-wireframe pass, and micro/landed exemptions."
+        },
+        {
+          "scenario": "Agents Goodhart the 390px zero-overflow gate with root overflow-x: hidden clipping off-screen controls",
+          "mitigation": "Explicitly forbid root overflow-x: hidden masking in mobile-first-responsive invariant and mobile-first-responsive-gate grading rule; require min-w-0 flex wrapping and bounding-box checks."
+        },
+        {
+          "scenario": "Skill edits exceed test/skills.sh hard line caps (quest <=180, red-ink <=200) or mutate global user dirs during dev",
+          "mitigation": "Keep bp3 skill edits to concise dispatch pointers (quest and red-ink are global core_skills; never re-render local dev_skills) and verify via isolated BP3_GLOBAL_HOME in test/skills.sh."
+        },
+        {
+          "scenario": "Editing context.json#chapters.craft trips E_PROTECTED_FILE on handoff",
+          "mitigation": "List context.json explicitly in ui.1 output and pass --allow-protected on ui.1 handoff while keeping chapters.rules completely untouched."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "UI wireframe schema placement",
+        "before": "No deterministic wireframe gate; proposed separate wireframes[] or kind field",
+        "after": "Reuse existing chapters.design.diagrams[] with format=\"ascii\" and non-blank lines gated by domain.missing_ui_wireframe on forward-only non-micro Rich_web_ui quests",
+        "owner_words": "Owner approved 3-quest split incorporating Entry & Exit Pass cuts before /induct",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "Single grader surface for mobile-first & explicit-over-implicit",
+        "before": "Draft duplicated mobile-first in both df_grading_rules and df_craft_rules and duplicated craft.explicit-over-implicit into Rich_web_ui",
+        "after": "Keep mobile-first-responsive in df_invariants + mobile-first-responsive-gate in df_grading_rules only; keep craft.explicit-over-implicit once in bp3 context.json#chapters.craft",
+        "owner_words": "Exit Pass Simplifier #1 and #2 alignment with Brief.ml:57",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "Core vs local skill targets in skills.1",
+        "before": "Draft listed .agents/skills/, .claude/skills/, .pi/skills/ in skills.1 output",
+        "after": "Drop local skill dirs: quest and red-ink are global-only core_skills verified by test/skills.sh under isolated BP3_GLOBAL_HOME",
+        "owner_words": "Exit Pass Simplifier #3 and Red Chair #1",
+        "date": "2026-12-12"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry-simplifier-1",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "claim": "Cut any OCaml CLI subcommand, flag, red-ink slice, or quest.json field for mockup.html; scripts/check-constraints:174 already allows static docs/quests/<quest>/mockup.html.",
+          "evidence": "scripts/check-constraints:174, context.json:333-336",
+          "disposition": "settled",
+          "resolution": "Kept mockup.html as a zero-code optional skill convention in skills/{quest,red-ink}/SKILL.md."
+        },
+        {
+          "id": "entry-simplifier-2",
+          "layer": "llm",
+          "rule_id": "simplifier.collapse",
+          "severity": "major",
+          "claim": "Collapse UI wireframes into existing chapters.design.diagrams[] (format=\"ascii\") rather than adding a wireframes[] array or diagram_spec.kind enum.",
+          "evidence": "src/quest/quest_spec.ml:64-68, src/quest/brief.ml:122-130",
+          "disposition": "settled",
+          "resolution": "Chapter.check_design enforces >=1 non-blank ascii diagram in existing ds_diagrams."
+        },
+        {
+          "id": "entry-simplifier-3",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "claim": "Cut prose/path regex sniffing in Chapter and cut any quest.json#ui flag; gate deterministically on Backpack.Rich_web_ui and encode viewport rules in Context_spec.",
+          "evidence": "src/quest/chapter.ml:435-439, src/quest/context_spec.ml:846-932",
+          "disposition": "settled",
+          "resolution": "Adopted explicit Rich_web_ui domain-only gate in Chapter and Rich_web_ui invariant/grading rules in Context_spec."
+        },
+        {
+          "id": "exit-simplifier-1",
+          "layer": "llm",
+          "rule_id": "simplifier.collapse",
+          "severity": "major",
+          "claim": "Collapse duplicate mobile-first grader rules across df_grading_rules and df_craft_rules into one grader surface.",
+          "evidence": "src/quest/context_spec.ml:846-933, src/quest/brief.ml:57",
+          "disposition": "settled",
+          "resolution": "Kept mobile-first-responsive in df_invariants and mobile-first-responsive-gate in df_grading_rules only; dropped duplicate craft.mobile-first-responsive."
+        },
+        {
+          "id": "exit-simplifier-2",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "claim": "Cut craft.explicit-over-implicit from Rich_web_ui df_craft_rules so it is stored once in bp3 context.json#chapters.craft.",
+          "evidence": "src/quest/context_spec.ml:907-932, context.json:1637-1715",
+          "disposition": "settled",
+          "resolution": "Removed craft.explicit-over-implicit from Rich_web_ui df_craft_rules; kept once in bp3 context.json#chapters.craft."
+        },
+        {
+          "id": "exit-red-chair-1",
+          "layer": "llm",
+          "rule_id": "red-chair.core-skills-not-rendered-locally",
+          "severity": "major",
+          "claim": "skills.1 listed .agents/skills/, .claude/skills/, .pi/skills/ even though quest and red-ink are global-only core_skills never rendered locally.",
+          "evidence": "src/skills/skills.ml:5-10, test/skills.sh:27-32, context.json:497-502",
+          "disposition": "settled",
+          "resolution": "Removed local skill directories and re-render wording from skills.1; output is strictly skills/quest/SKILL.md, skills/red-ink/SKILL.md, test/skills.sh."
+        },
+        {
+          "id": "exit-red-chair-2",
+          "layer": "llm",
+          "rule_id": "red-chair.ascii-diagram-blank-lines-goodhart",
+          "severity": "minor",
+          "claim": "has_ascii_diagram checking only d.dg_lines <> [] allows whitespace-only lines: [\"   \"] to bypass domain.missing_ui_wireframe.",
+          "evidence": "src/quest/quest_spec.ml:335-337",
+          "disposition": "settled",
+          "resolution": "Tightened has_ascii_diagram to check d.dg_format = \"ascii\" && List.exists (fun l -> String.trim l <> \"\") d.dg_lines."
+        },
+        {
+          "id": "exit-red-chair-3",
+          "layer": "llm",
+          "rule_id": "red-chair.ui1-prove-by-stale-main-exe",
+          "severity": "minor",
+          "claim": "ui.1 prove_by used dune runtest (which does not build main.exe) before shell suites and skills.1 omitted make check-full.",
+          "evidence": "Makefile:22,29, test/unit/dune:5-15, backpack.json:20",
+          "disposition": "settled",
+          "resolution": "Updated ui.1 prove_by to run make check (builds main.exe + unit tests) + touched shell suites + make check-full, and added make check-full to skills.1 prove_by; trimmed ui.1 output to 8 paths."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "human-llm-interaction.rich-input-beats-typed",
+        "learning-and-org-scale.always-loaded-context-beats",
+        "review-loops.judges-favor-their-own"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-ui-1-wireframe-and-mobile-first-gates",
+        "node": "ui.1",
+        "title": "wireframe-and-mobile-first-gates",
+        "tldr": "Enforce non-blank ASCII UI wireframe gate on rich-web-ui quests and seed mobile-first + explicit craft rules",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add Chapter.domain.missing_ui_wireframe for forward-only non-micro Rich_web_ui quests (requiring >=1 ascii diagram with at least one non-blank line), add mobile-first-responsive invariant + mobile-first-responsive-gate grading rule to Rich_web_ui domain defaults and Backpack.domain_posture, add craft.explicit-over-implicit once to bp3 context.json#chapters.craft (passing --allow-protected on handoff), and add unit + shell E2E coverage.",
+        "output": "src/quest/chapter.ml, src/quest/context_spec.ml, src/quest/backpack.ml, context.json, test/unit/test_chapter.ml, test/unit/test_context_spec.ml, test/g.sh, test/install.sh",
+        "acceptance": {
+          "objective": "Verify bp3 q check enforces non-blank ASCII wireframes on Rich_web_ui quests and bp3 init-repo --domain rich-web-ui emits mobile-first responsive rules cleanly.",
+          "prove_by": [
+            "make check (builds main.exe, runs make lint + dune runtest: test_chapter.ml asserts domain.missing_ui_wireframe fires on empty, whitespace-only, and mermaid-only diagrams[] and clears with non-blank ascii diagram or micro/landed status; test_context_spec.ml asserts 6 Rich_web_ui invariants, 3 grading rules, 3 craft rules, and bp3 context.json has craft.explicit-over-implicit)",
+            "bash test/g.sh && bash test/install.sh && bash test/pass.sh",
+            "make check-full"
+          ],
+          "done_when": "make check, test/g.sh, test/install.sh, test/pass.sh, and make check-full pass with zero regressions, and a forward-only non-micro Rich_web_ui quest without a non-blank ASCII diagram fails bp3 q check with domain.missing_ui_wireframe.",
+          "trace": [
+            "design trace: bp3 q check on Rich_web_ui quest with diagrams=[] or lines=['   '] -> ok:false, findings:[{chapter:design, rule_id:domain.missing_ui_wireframe, severity:major}]",
+            "design trace: add {title:'Mobile + Desktop Wireframe', format:'ascii', lines:['+----+', '| UI |', '+----+']} -> bp3 q check returns ok:true",
+            "design trace: bp3 init-repo --lifecycle alpha --domain rich-web-ui -> context.json contains 6 invariants (mobile-first-responsive) and 3 grading rules (mobile-first-responsive-gate)"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-ui-wireframe-and-expert-lens",
+        "node": "skills.1",
+        "title": "ui-wireframe-and-expert-lens",
+        "tldr": "Wire Slice 1 ASCII UI wireframes, optional mockup.html, expert-ui dispatch, and explicit craft into bp3 skills",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": ["node-ui-1-wireframe-and-mobile-first-gates"],
+        "intent": "Update global core skills skills/quest/SKILL.md (<=180 lines) and skills/red-ink/SKILL.md (<=200 lines) to require Slice 1 ASCII UI wireframes (mobile + desktop breakpoints) with optional static docs/quests/<quest>/mockup.html, add UI/rich-web-ui -> expert-ui to the red-ink expert index alongside expert-cli, reference craft.explicit-over-implicit, and extend test/skills.sh (which tests global core_skills under isolated BP3_GLOBAL_HOME).",
+        "output": "skills/quest/SKILL.md, skills/red-ink/SKILL.md, test/skills.sh",
+        "acceptance": {
+          "objective": "Verify bp3 quest and red-ink skills carry Slice 1 ASCII wireframe, optional mockup.html, mobile-first, and expert-ui dispatch instructions within hard line caps and pass skill linting and full suite.",
+          "prove_by": [
+            "bash test/skills.sh (asserts quest/SKILL.md <= 180 lines, red-ink/SKILL.md <= 200 lines, expert-ui dispatch, ASCII wireframe, mockup.html, and mobile-first wording under isolated BP3_GLOBAL_HOME)",
+            "make lint && make check-full"
+          ],
+          "done_when": "skills/quest/SKILL.md, skills/red-ink/SKILL.md, and test/skills.sh pass make lint, test/skills.sh, and make check-full under line caps with zero global user-dir side effects.",
+          "trace": [
+            "design trace: grep -n 'expert-ui' skills/red-ink/SKILL.md -> matches expert index line alongside expert-cli",
+            "design trace: bash test/skills.sh -> passes all assertions including line caps (quest <= 180, red-ink <= 200)"
+          ]
+        }
+      }
+    ]
+  }
+}
