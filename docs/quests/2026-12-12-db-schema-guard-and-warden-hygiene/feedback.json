@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-db-schema-guard-and-warden-hygiene",
+  "date": "2026-12-12",
+  "human_feedback": "Guarded unlanded self-mode dev builds from auto-migrating shared default bp3.sqlite (with BP3_ALLOW_SCHEMA_MIGRATE=1 opt-in, unified Db.open_db, and preserved Db_backup.check pre-WAL E_DB_CORRUPT), filtered cold Grade/Pass subagent sessions across warden human-log/--session latest/human_turns_count, stripped leading cd prefixes once inside Tx.cmd_head before 80-char slicing, and unified post-/red-ink, post-/red-chair, and node_fin compaction checkpoints in skills/induct-quest/SKILL.md. All 3 nodes shipped on cycle 1 attempt 1 with 0 findings across 5 verbatim cold grader briefs (38/38 suites, red-first red on all 3 nodes).",
+  "warden_summary": {
+    "sessions_scanned": 6,
+    "human_turns_count": 1,
+    "planned_gates": [],
+    "scratchpad_gotchas": [],
+    "counts": {
+      "by_layer": { "git": 0, "session": 0 },
+      "by_rule": {},
+      "total": 0
+    },
+    "grade_rule_ids": {},
+    "findings": []
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "notes": "1 init turn ('go') after /compact; zero mid-quest human turns, zero retries, zero blocks, zero grader findings."
+  },
+  "proposals": [
+    {
+      "id": "p1-single-parse-latest-and-skip-flags",
+      "rank": 1,
+      "title": "Avoid double-parsing the winning session in find_human_session_file and remove redundant k + 2 <= n check in Tx.strip_leading_cd",
+      "evidence": "warden.1 c1 correctness + craft FOLLOW-UPS (src/warden/warden_io.ml, src/quest/tx.ml)",
+      "target_files": ["src/warden/warden_io.ml", "src/quest/tx.ml"],
+      "disposition": "applied 0d7716d"
+    }
+  ]
+}
