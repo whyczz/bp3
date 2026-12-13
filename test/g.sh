@@ -584,7 +584,8 @@ echo fix > fix.txt; git add fix.txt; git commit -qm "bn: fix"; A2=$(git rev-pars
 q brief-demo n bn e handoff --commit "$A2" --reason "fix" >/dev/null
 b=$(q brief-demo n bn brief | jq -r .brief)
 echo "$b" | head -1 | grep -q "cycle 2\.$" || fail "brief cycle 2 line: $b"
-echo "$b" | grep -qF "Previous round: ${A1:0:7} was graded needs_fix. Delta re-grade: run \`./scripts/receipt\`, review \`git diff ${A1:0:7}..${A2:0:7}\` (ignoring other nodes' commits below), and re-verify only the Acceptance gates touched by that diff plus any test deletions." || fail "brief range: $b"
+echo "$b" | grep -qF "Previous round: ${A1:0:7} was graded needs_fix. Delta re-grade: run \`RUN-THE-GATE\`, review \`git diff ${A1:0:7}..${A2:0:7}\` (ignoring other nodes' commits below), and re-verify only the Acceptance gates touched by that diff plus any test deletions." || fail "brief range: $b"
+echo "$b" | grep -qF "./scripts/receipt" && fail "brief hardcoded ./scripts/receipt on non-receipt host: $b"
 echo "$b" | grep -qF "Re-judge the gates in full" && fail "brief still says Re-judge the gates in full: $b"
 echo "$b" | grep -qF "Other nodes' commits in that range: ${B2:0:7} (bn2)." || fail "brief others: $b"
 echo "$b" | grep -q SENTINEL-REASON && fail "brief quotes the author's --reason: $b"
@@ -633,7 +634,14 @@ BF_SHA=$(git rev-parse HEAD)
 q bf-gate n n1 e handoff --commit "$BF_SHA" --reason "h" >/dev/null
 out=$(q bf-gate n n1 brief) || fail "brief with backpack failed: $out"
 echo "$out" | jq -r '.brief' | grep -qF "Repo gate (backpack.json): echo g-manifest-gate" || fail "brief missing Repo gate: $out"
-git rm -qf backpack.json && git commit -qm "chore: remove temp backpack.json"
+# Ticket #88: cycle 2 delta brief on a no-receipt host uses backpack.json#execution.gate, never ./scripts/receipt
+q bf-gate n n1 e grade --verdict needs_fix --mechanical --reason "retry on host" >/dev/null
+echo bf-fix > bf-fix.txt; git add bf-fix.txt; git commit -qm "bf-gate: fix"; BF_SHA2=$(git rev-parse HEAD)
+q bf-gate n n1 e handoff --commit "$BF_SHA2" --reason "h2" >/dev/null
+b_host=$(q bf-gate n n1 brief | jq -r '.brief')
+echo "$b_host" | grep -qF "Previous round: ${BF_SHA:0:7} was graded needs_fix. Delta re-grade: run \`echo g-manifest-gate\`, review \`git diff ${BF_SHA:0:7}..${BF_SHA2:0:7}\`" || fail "host cycle 2 delta gate mismatch: $b_host"
+echo "$b_host" | grep -qF "./scripts/receipt" && fail "host cycle 2 delta brief still mentions ./scripts/receipt: $b_host"
+git rm -qf backpack.json bf-fix.txt && git commit -qm "chore: remove temp backpack.json"
 
 # --- dag-contracts kinds.1: 5 node kinds, human-gate (human & human-approved-llm-yolo), E_PROTECTED_FILE ---
 q c kinds-demo >/dev/null

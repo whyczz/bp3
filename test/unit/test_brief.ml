@@ -71,6 +71,33 @@ let case_cycle_two_shows_the_range_and_other_nodes_never_a_reason _ =
   let none = Brief.render { base with cycle = 2; prev = Some "1111111aaaa" } in
   assert_bool "none" (has none "Other nodes' commits in that range: none.")
 
+let case_cycle_two_delta_gate_prefers_host_execution_gate_and_falls_back _ =
+  assert_equal ~printer:Fun.id "run `make check-full`"
+    (Brief.delta_gate_phrase ~gate:(Some "make check-full") ~grading_cmd:(Some "./scripts/receipt"));
+  assert_equal ~printer:Fun.id "run `RUN-THE-GATE`"
+    (Brief.delta_gate_phrase ~gate:(Some "   ") ~grading_cmd:(Some "RUN-THE-GATE"));
+  assert_equal ~printer:Fun.id "run the repo gate"
+    (Brief.delta_gate_phrase ~gate:None ~grading_cmd:(Some "  "));
+  let host_no_ctx = { base with cycle = 2; prev = Some "1111111aaaa"; gate = Some "make check-full"; context_json = None } in
+  let b_host = Brief.render ~desk:"/d/g" host_no_ctx in
+  assert_bool "host delta uses execution.gate"
+    (has b_host "Previous round: 1111111 was graded needs_fix. Delta re-grade: run `make check-full`, review `git diff 1111111..abc1234`");
+  assert_bool "host delta omits ./scripts/receipt" (not (has b_host "./scripts/receipt"));
+  assert_bool "host delta is_verbatim" (Brief.is_verbatim b_host host_no_ctx);
+  let host_override = { base with cycle = 2; prev = Some "1111111aaaa"; gate = Some "  pytest -q  " } in
+  let b_override = Brief.render ~desk:"/d/g" host_override in
+  assert_bool "backpack gate beats grading.gate.command"
+    (has b_override "Delta re-grade: run `pytest -q`, review `git diff 1111111..abc1234`");
+  assert_bool "overridden delta omits ./scripts/receipt in Delta re-grade"
+    (not (has b_override "Delta re-grade: run `./scripts/receipt`"));
+  assert_bool "overridden delta is_verbatim" (Brief.is_verbatim b_override host_override);
+  let no_gate = { base with cycle = 2; prev = Some "1111111aaaa"; gate = None; context_json = None } in
+  let b_none = Brief.render ~desk:"/d/g" no_gate in
+  assert_bool "missing gate falls back to generic phrase"
+    (has b_none "Previous round: 1111111 was graded needs_fix. Delta re-grade: run the repo gate, review `git diff 1111111..abc1234`");
+  assert_bool "missing gate omits ./scripts/receipt" (not (has b_none "./scripts/receipt"));
+  assert_bool "missing gate is_verbatim" (Brief.is_verbatim b_none no_gate)
+
 let case_missing_files_are_named_not_hidden _ =
   let b = Brief.render { base with quest_json = None; context_json = None; docs = [] } in
   assert_bool "no quest.json" (has b "(no quest.json at abc1234: that is a finding)");
@@ -333,6 +360,7 @@ let () =
        "case_cycle_one_brief_holds_every_part_in_order" >:: case_cycle_one_brief_holds_every_part_in_order;
        "case_desk_adds_one_line" >:: case_desk_adds_one_line;
        "case_cycle_two_shows_the_range_and_other_nodes_never_a_reason" >:: case_cycle_two_shows_the_range_and_other_nodes_never_a_reason;
+       "case_cycle_two_delta_gate_prefers_host_execution_gate_and_falls_back" >:: case_cycle_two_delta_gate_prefers_host_execution_gate_and_falls_back;
        "case_missing_files_are_named_not_hidden" >:: case_missing_files_are_named_not_hidden;
        "case_repo_gate_from_backpack_renders_and_passes_is_verbatim" >:: case_repo_gate_from_backpack_renders_and_passes_is_verbatim;
        "case_lifecycle_blast_radius_and_context_render_verbatim" >:: case_lifecycle_blast_radius_and_context_render_verbatim;

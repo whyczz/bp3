@@ -24,6 +24,18 @@ type inputs = {
 
 let short c = if String.length c > 7 then String.sub c 0 7 else c
 
+let delta_gate_phrase ~gate ~grading_cmd =
+  let non_empty opt =
+    Option.bind opt (fun s ->
+      let t = String.trim s in
+      if t = "" then None else Some t) in
+  match non_empty gate with
+  | Some g -> "run `" ^ g ^ "`"
+  | None ->
+      (match non_empty grading_cmd with
+       | Some g -> "run `" ^ g ^ "`"
+       | None -> "run the repo gate")
+
 let preamble_for = function
   | Backpack.Correctness ->
       "You are a fresh, independent grader (role: correctness). You did not write this commit. Judge it only \
@@ -224,11 +236,19 @@ let render_body ~join_line ?preamble ~role ?desk i =
     ^ (match i.others with
        | [] -> "none."
        | xs -> String.concat ", " (List.map (fun (c, n) -> short c ^ " (" ^ n ^ ")") xs) ^ ".") in
+  let parsed_gov = lazy (
+    Option.bind i.context_json (fun raw -> Result.to_option (Context_spec.parse_string raw))
+  ) in
   let previous = match i.prev, role with
     | None, _ -> []
     | Some p, Backpack.Correctness ->
         let p7 = short p in
-        [ "Previous round: " ^ p7 ^ " was graded needs_fix. Delta re-grade: run `./scripts/receipt`, \
+        let grading_cmd =
+          Option.bind (Lazy.force parsed_gov) (fun g ->
+            Option.map (fun (gc : Context_spec.grading_chapter) -> gc.Context_spec.gc_gate_command)
+              g.Context_spec.grading) in
+        let gate_step = delta_gate_phrase ~gate:i.gate ~grading_cmd in
+        [ "Previous round: " ^ p7 ^ " was graded needs_fix. Delta re-grade: " ^ gate_step ^ ", \
            review `git diff " ^ p7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below), \
            and re-verify only the Acceptance gates touched by that diff plus any test deletions.\n"
           ^ others_line ]
@@ -257,9 +277,6 @@ let render_body ~join_line ?preamble ~role ?desk i =
     | _, Some br when role = Backpack.Red_chair ->
         [ "Blast radius: " ^ Quest_spec.render_blast_radius br ]
     | _ -> [] in
-  let parsed_gov = lazy (
-    Option.bind i.context_json (fun raw -> Result.to_option (Context_spec.parse_string raw))
-  ) in
   let has_craft, role_rules_section =
     match role with
     | Backpack.Correctness ->
