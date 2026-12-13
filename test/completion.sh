@@ -58,6 +58,8 @@ q c toy-drive >/dev/null
 q c demo >/dev/null
 q toy-drive c parser-fix >/dev/null
 q toy-drive c skill-probe >/dev/null
+mkdir -p "$work/repo/docs/maps/demo-map"
+printf '{"version":1,"id":"demo-map","title":"Demo Map","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"c","title":"C"}],"quests":[]}\n' > "$work/repo/docs/maps/demo-map/map.json"
 
 has() { # has <candidates> <word>
   echo "$1" | grep -qx -- "$2" || fail "candidates [$1] missing $2"
@@ -161,7 +163,7 @@ has "$out" add; has "$out" list; has "$out" remove
 out=$(_bp3_candidates ticket "")
 for v in add list read claim unclaim "done" dismiss; do has "$out" "$v"; done
 out=$(_bp3_candidates warden "")
-has "$out" toy-drive; has "$out" --no-sessions; has "$out" --all; has "$out" --last
+has "$out" toy-drive; has "$out" demo-map; has "$out" --no-sessions; has "$out" --all; has "$out" --last
 out=$(_bp3_candidates release "")
 has "$out" toy-drive; has "$out" --map; lacks "$out" --partial; has "$out" --commit; has "$out" --bump; has "$out" --ff-only; has "$out" --no-gh; has "$out" --no-deploy; has "$out" --no-install; has "$out" --dry-run; has "$out" --publish-only
 out=$(_bp3_candidates "")
@@ -191,7 +193,7 @@ has "$out" land; has "$out" prune
 out=$(_bp3_candidates warden "")
 has "$out" human-log; has "$out" query; has "$out" --session
 out=$(_bp3_candidates warden human-log "")
-has "$out" --phase; has "$out" --after-step; has "$out" --limit; has "$out" --session
+has "$out" demo-map; has "$out" --phase; has "$out" --after-step; has "$out" --limit; has "$out" --session
 out=$(_bp3_candidates warden query "")
 has "$out" latest; has "$out" --around; has "$out" --window
 out=$(_bp3_candidates q toy-drive "")
@@ -285,9 +287,9 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand release "")
   has "$out" --map; lacks "$out" --partial; has "$out" --ff-only
   out=$(zcand warden "")
-  has "$out" human-log; has "$out" query; has "$out" --session
+  has "$out" human-log; has "$out" query; has "$out" demo-map; has "$out" --session
   out=$(zcand warden human-log "")
-  has "$out" --phase; has "$out" --after-step; has "$out" --limit
+  has "$out" demo-map; has "$out" --phase; has "$out" --after-step; has "$out" --limit
   out=$(zcand warden query "")
   has "$out" latest; has "$out" --around; has "$out" --window
   out=$(zcand q toy-drive "")

@@ -329,13 +329,13 @@ let latest_quest_session_id_in db ~repo_id ~quest =
     | _ -> None
   with Db.Error _ | Sqlite3.Error _ -> None
 
-let latest_map_statusline_session_id ~root ~map_slug =
+let map_statusline_sessions ~root ~map_slug : string list =
   try
     match Hooks.bp3_common_dir_of root with
-    | None -> None
+    | None -> []
     | Some bp3_common ->
         let sdir = Filename.concat bp3_common Layout.session_to_statusline_subdir in
-        if not (Sys.file_exists sdir && Sys.is_directory sdir) then None
+        if not (Sys.file_exists sdir && Sys.is_directory sdir) then []
         else
           Array.to_list (Sys.readdir sdir)
           |> List.filter_map (fun name ->
@@ -344,16 +344,19 @@ let latest_map_statusline_session_id ~root ~map_slug =
                else None)
           |> List.filter (fun (r : Hooks.session_to_statusline) ->
                r.sts_mode = "red-ink" && r.sts_map = Some map_slug)
-          |> List.fold_left (fun best (r : Hooks.session_to_statusline) ->
-               match best with
-               | None -> Some r
-               | Some b ->
-                   if r.sts_updated_ts > b.sts_updated_ts
-                      || (r.sts_updated_ts = b.sts_updated_ts
-                          && String.compare r.sts_session_id b.sts_session_id > 0)
-                   then Some r else Some b) None
-          |> Option.map (fun (r : Hooks.session_to_statusline) -> r.sts_session_id)
-  with Sys_error _ | Unix.Unix_error _ -> None
+          |> List.sort (fun (a : Hooks.session_to_statusline) (b : Hooks.session_to_statusline) ->
+               let c = Int.compare b.sts_updated_ts a.sts_updated_ts in
+               if c <> 0 then c else String.compare b.sts_session_id a.sts_session_id)
+          |> List.map (fun (r : Hooks.session_to_statusline) -> r.sts_session_id)
+          |> List.fold_left (fun acc sid ->
+               if sid <> "" && not (List.mem sid acc) then sid :: acc else acc) []
+          |> List.rev
+  with Sys_error _ | Unix.Unix_error _ -> []
+
+let latest_map_statusline_session_id ~root ~map_slug =
+  match map_statusline_sessions ~root ~map_slug with
+  | sid :: _ -> Some sid
+  | [] -> None
 
 let candidate_session_ids ~db ~repo_id ~root (sess : Red_ink.session) =
   let fallback =

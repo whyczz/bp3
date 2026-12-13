@@ -35,11 +35,11 @@ let clean_node ?(node = "n1") ?(kind = "code") ?(state = "landed") ?(entries = c
     ne_entries = entries; ne_samples = samples; ne_diff_churn = diff_churn;
     ne_lane = lane; ne_code_files = code_files }
 
-let mk_quest ?(quest = "q1") ?(nodes = [ clean_node () ]) ?(desks = [])
+let mk_quest ?(quest = "q1") ?(target_kind = Red_ink.Quest) ?(nodes = [ clean_node () ]) ?(desks = [])
     ?(post_land = []) ?(traces = []) ?(scratchpad_gotchas = []) ?(quest_spec = None)
     ?(red_ink_events = []) ?(red_ink_current_items = [])
     ?(red_ink_current_metrics = None) ?(red_ink_human_turns = []) () =
-  { Warden.qe_quest = quest; qe_nodes = nodes; qe_open_desks = desks;
+  { Warden.qe_quest = quest; qe_target_kind = target_kind; qe_nodes = nodes; qe_open_desks = desks;
     qe_post_land_commits = post_land; qe_traces = traces;
     qe_scratchpad_gotchas = scratchpad_gotchas;
     qe_quest_spec = quest_spec;
@@ -2604,8 +2604,72 @@ let law_additive_test_only_fails_closed =
          | _ -> false in
        Warden.is_additive_test_only_commit c = expected)
 
+let case_map_target_red_ink_plugs_scope_and_attribution _ =
+  let start_payload =
+    Yojson.Safe.to_string
+      (`Assoc [
+         ("slices", `List [ `String "shape"; `String "tracks"; `String "plan:child-q1"; `String "settled" ]);
+         ("copied_files", `List [ `String "docs/maps/demo-map/map.red-ink.json" ]);
+         ("baseline_items", `List [ `String "orig a"; `String "orig b"; `String "orig c" ]);
+       ]) in
+  let mk_ri seq kind slice payload ts =
+    { Red_ink.ev_seq = seq; ev_ts = ts; ev_kind = kind; ev_slice = slice;
+      ev_payload_json = payload; ev_artifact_sha256 = "abc" } in
+  let events = [
+    mk_ri 1 Red_ink.Start "shape" start_payload "2026-12-13T10:00:00Z";
+    mk_ri 2 Red_ink.Advance "tracks" {|{"from_slice":"shape","owner_quote":"shape lgtm"}|} "2026-12-13T10:02:00Z";
+    mk_ri 3 Red_ink.Back "shape" {|{"from_slice":"tracks","reason":"rethink"}|} "2026-12-13T10:03:00Z";
+  ] in
+  let turns = [
+    { Tx.ht_step = 1; ht_ts = 1797156060.; ht_iso = "2026-12-13T10:01:00Z";
+      ht_source = "user_input"; ht_agent_asked = ""; ht_human_said = "shape lgtm"; ht_nearby_edges = [] };
+  ] in
+  let tr = mk_trace ~node:"(map)" ~cycle:0 ~role:"session" ~run:"pi:map-s1" () in
+  let qe =
+    mk_quest ~quest:"demo-map" ~target_kind:Red_ink.Map ~nodes:[] ~traces:[ tr ]
+      ~red_ink_events:events ~red_ink_current_items:[ "new x"; "new y"; "new z" ]
+      ~red_ink_human_turns:turns () in
+  let ev = mk_ev ~scope:"map" ~active:[] ~human_turns_count:1 [ qe ] in
+  let fs = Warden.run ev in
+  assert_bool "map slice thrash fires" (has_rule "red_ink_slice_thrash" fs);
+  assert_bool "map baseline rewrite fires" (has_rule "red_ink_baseline_rewrite" fs);
+  assert_bool "map verified quote does not fire lgtm_unverified"
+    (not (has_rule "red_ink_lgtm_unverified" fs));
+  let j = Warden.to_json ev fs in
+  assert_equal (`String "map") (Yojson.Safe.Util.member "scope" j);
+  assert_equal (`String "demo-map") (Yojson.Safe.Util.member "map" j);
+  assert_equal (`List []) (Yojson.Safe.Util.member "quests" j);
+  assert_equal (`Int 1) (Yojson.Safe.Util.member "sessions_scanned" j);
+  let tbl = Warden.to_table ev [] in
+  assert_bool "map table header names map" (Tx.contains tbl "warden (map demo-map): 0 findings, 1 session(s) scanned");
+  let hlj = Warden.human_log_to_json ~scope:"map" ~target:"demo-map" ~sessions:[ "map-s1" ] ~interactions:[] ~truncated:false () in
+  assert_equal (`String "map") (Yojson.Safe.Util.member "scope" hlj);
+  assert_equal (`String "demo-map") (Yojson.Safe.Util.member "map" hlj);
+  (* Command attribution recognizes --map, --map=, and bp3 map <verb> <slug> *)
+  assert_equal [ "demo-map" ] (Warden.extract_cmd_quest_targets ~include_slash:false "bp3 red-ink start --map demo-map");
+  assert_equal [ "demo-map" ] (Warden.extract_cmd_quest_targets ~include_slash:false "bp3 red-ink start --map=demo-map");
+  assert_equal [ "demo-map" ] (Warden.extract_cmd_quest_targets ~include_slash:false "bp3 map check --file docs/maps/demo-map/map.red-ink.json demo-map");
+  assert_equal [ "demo-map" ] (Warden.extract_cmd_quest_targets ~include_slash:false "bp3 map check --branch draft/x demo-map");
+  (* Recursive map child-quest markers stay in-scope via extra_in_scope while unrelated foreign quests still drop *)
+  let t_child =
+    { Tx.ht_step = 4; ht_ts = 100.; ht_iso = ""; ht_source = "user_input";
+      ht_agent_asked = ""; ht_human_said = "child lgtm"; ht_nearby_edges = [] } in
+  let t_foreign =
+    { Tx.ht_step = 8; ht_ts = 200.; ht_iso = ""; ht_source = "user_input";
+      ht_agent_asked = ""; ht_human_said = "foreign lgtm"; ht_nearby_edges = [] } in
+  let markers = [
+    { Warden.sm_step = 1; sm_quest = "demo-map" };
+    { Warden.sm_step = 3; sm_quest = "child-q1" };
+    { Warden.sm_step = 9; sm_quest = "unrelated-q" };
+  ] in
+  let kept =
+    Warden.filter_turns_for_quest_in_session ~quest:"demo-map" ~extra_in_scope:[ "child-q1" ]
+      ~markers [ t_child; t_foreign ] in
+  assert_equal [ 4 ] (List.map (fun (t : Tx.human_turn) -> t.ht_step) kept)
+
 let suite =
   "warden" >::: [
+    "case_map_target_red_ink_plugs_scope_and_attribution" >:: case_map_target_red_ink_plugs_scope_and_attribution;
     "case_additive_test_only_post_land_split_and_fail_closed" >:: case_additive_test_only_post_land_split_and_fail_closed;
     QCheck_ounit.to_ounit2_test law_additive_test_only_fails_closed;
     "case_cold_subagent_prompt_and_cd_stripped_cmd_head" >:: case_cold_subagent_prompt_and_cd_stripped_cmd_head;

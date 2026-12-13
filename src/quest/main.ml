@@ -1257,16 +1257,16 @@ let help_worktree = "bp3 worktree - documented alias of bp3 harness desk, machin
 Example: bp3 harness desk prepare my-quest node-1 --run R1\n"
 
 let help_warden = "bp3 warden - two-layer deterministic plug audit & full-session human log (read-only):\n\
-  bp3 warden [<quest> | --session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table]\n\
+  bp3 warden [<quest-or-map> | --session <id|latest>] [--last N|--all] [--no-sessions] [--format json|table]\n\
     [--dir <claude-dir>] [--pi-dir <pi-dir>] [--agy-dir <agy-dir>]\n\
-  bp3 warden human-log (<quest> | --session <id|latest>) [--phase init|red-ink|induct|fin|standalone]\n\
+  bp3 warden human-log (<quest-or-map> | --session <id|latest>) [--phase init|red-ink|induct|fin|standalone]\n\
     [--after-step N] [--limit N] [--format json|table] [--dir <claude-dir>] [--pi-dir <pi-dir>] [--agy-dir <agy-dir>]\n\
   bp3 warden query <session-id|latest> --around <step> [--window N] [--format json|table]\n\
     [--dir <claude-dir>] [--pi-dir <pi-dir>] [--agy-dir <agy-dir>]\n\
-  With <quest>, audits that quest (including proposed quests with docs/quests/<q>/quest.json).\n\
+  With <quest-or-map>, audits that quest (including proposed quest.json) or map (docs/maps/<m>/map.json and red-ink sessions).\n\
   With --session <id|latest>, audits one standalone session (tool_retry_loop + context_bloat only).\n\
-  With no <quest>, runs repo checks plus the last N (default 5) unreviewed real quests; --all sweeps all.\n\
-  Always read-only; exit 0 on clean read, exit 2 on usage/not-found.\n\
+  With no target, runs repo checks plus the last N (default 5) unreviewed real quests; --all sweeps all.\n\
+  Always read-only; exit 0 on clean read, exit 1 on slug conflict (E_CONFLICT), exit 2 on usage/not-found.\n\
 Example: bp3 warden human-log --session latest --format table\n"
 
 let valid_phases = [ "init"; "red-ink"; "induct"; "fin"; "standalone" ]
@@ -1282,6 +1282,21 @@ let not_found_session sid warnings =
        ])
       ("session not found: " ^ sid ^ " (one or more transcript directories were unreadable)")
       2
+
+let resolve_warden_target_or_fail slug =
+  check_slug slug;
+  match Warden_io.resolve_target slug with
+  | Ok target -> target
+  | Error (`Ambiguous s) ->
+      err Names.e_conflict
+        (`Assoc [
+           ("target", json_str s);
+           ("quest_path", json_str (Layout.quests_root ^ "/" ^ s ^ "/" ^ Layout.quest_json_file));
+           ("map_path", json_str (Layout.maps_dir ^ "/" ^ s ^ "/" ^ Layout.map_file));
+         ])
+        (Printf.sprintf "Target %S matches both a quest and a map; disambiguate slug collision." s)
+        1
+  | Error (`Not_found s) -> not_found "quest or map" s
 
 let do_warden_human_log rest =
   if List.exists is_help rest then (print_string help_warden; 0)
@@ -1331,20 +1346,20 @@ let do_warden_human_log rest =
     let quest_opt = match pos with
       | [] -> None
       | [ q ] -> Some q
-      | _ -> usage "bp3 warden human-log takes at most one <quest>" in
+      | _ -> usage "bp3 warden human-log takes at most one <quest-or-map>" in
     match quest_opt, sid_opt with
-    | Some _, Some _ -> usage "pass either <quest> or --session <id|latest>, not both"
-    | None, None -> usage "bp3 warden human-log requires <quest> or --session <id|latest>"
-    | Some q, None ->
-        check_slug q;
-        if fold_quest q = None && not (Warden_io.has_quest_spec q) then not_found "quest" q;
+    | Some _, Some _ -> usage "pass either <quest-or-map> or --session <id|latest>, not both"
+    | None, None -> usage "bp3 warden human-log requires <quest-or-map> or --session <id|latest>"
+    | Some slug, None ->
+        let target = resolve_warden_target_or_fail slug in
+        let scope = match target with `Quest _ -> "quest" | `Map _ -> "map" in
         let (sessions, interactions, truncated, warnings) =
-          Warden_io.load_human_log_quest q ~phase:phase_opt ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs in
+          Warden_io.load_human_log_target target ~phase:phase_opt ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs in
         if fmt = "table" then
-          print_string (Warden.human_log_to_table ~warnings ~scope:"quest" ~target:q ~interactions ~truncated ())
+          print_string (Warden.human_log_to_table ~warnings ~scope ~target:slug ~interactions ~truncated ())
         else
           print_endline (Yojson.Safe.to_string
-            (Warden.human_log_to_json ~warnings ~scope:"quest" ~target:q ~sessions ~interactions ~truncated ()));
+            (Warden.human_log_to_json ~warnings ~scope ~target:slug ~sessions ~interactions ~truncated ()));
         0
     | None, Some sid ->
         (match Warden_io.load_human_log_session sid ~phase:phase_opt ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs with
@@ -1467,15 +1482,16 @@ let do_warden rest =
              else print_endline (Yojson.Safe.to_string (Warden.to_json ev findings));
              0)
     | None ->
-        let (scope, quests) = match quest_opt with
-          | Some q ->
-              check_slug q;
-              if fold_quest q = None && not (Warden_io.has_quest_spec q) then not_found "quest" q;
-              ("quest", [ q ])
+        let (scope, targets) = match quest_opt with
+          | Some slug ->
+              let target = resolve_warden_target_or_fail slug in
+              let scope = match target with `Quest _ -> "quest" | `Map _ -> "map" in
+              (scope, [ target ])
           | None ->
               let last = Option.value last_n ~default:5 in
-              ("repo", Warden_io.select_real_quests ~last ~all:all_flag) in
-        let ev = Warden_io.load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs in
+              let qs = Warden_io.select_real_quests ~last ~all:all_flag in
+              ("repo", List.map (fun q -> `Quest q) qs) in
+        let ev = Warden_io.load ~scope ~targets ~no_sessions ~dirs ~pi_dirs ~agy_dirs in
         let findings = Warden.run ev in
         if fmt = "table" then print_string (Warden.to_table ev findings)
         else print_endline (Yojson.Safe.to_string (Warden.to_json ev findings));
