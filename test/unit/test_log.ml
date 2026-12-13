@@ -240,6 +240,230 @@ let law_sort_idempotent_and_limit_newest =
         drop_k drop rep_all.rep_events = rep_lim.rep_events in
       idempotent && lim_len_ok && trunc_ok && is_suffix)
 
+let with_temp_dir f =
+  let d = Filename.temp_dir "bp3-test-log." "" in
+  let rec rm_rf p =
+    match Unix.lstat p with
+    | { Unix.st_kind = Unix.S_DIR; _ } ->
+        Array.iter
+          (fun e -> rm_rf (Filename.concat p e))
+          (try Sys.readdir p with Sys_error _ -> [||]);
+        (try Unix.rmdir p with Unix.Unix_error _ -> ())
+    | _ -> (try Unix.unlink p with Unix.Unix_error _ -> ())
+    | exception Unix.Unix_error _ -> () in
+  Fun.protect ~finally:(fun () -> rm_rf d) (fun () -> f d)
+
+let run_git_ok ?(env = []) dir args =
+  let overrides =
+    [ ("GIT_CONFIG_NOSYSTEM", "1"); ("GIT_CONFIG_GLOBAL", "/dev/null") ] @ env in
+  match
+    Gitx.run_argv_timeout ~overrides ~stderr_mode:`Separate ~cap_mode:`Unbounded
+      ~timeout_s:10.0 ("git" :: "-C" :: dir :: args)
+  with
+  | `Ok (0, out, _) -> String.trim out
+  | `Ok (c, out, err) ->
+      assert_failure
+        (Printf.sprintf "git %s failed (%d): %s %s" (String.concat " " args) c out err)
+  | _ -> assert_failure ("git failed: " ^ String.concat " " args)
+
+let write_text path content =
+  Util.mkdir_p (Filename.dirname path);
+  let oc = open_out_bin path in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc content)
+
+let case_io_absent_v4_corrupt_and_unknown_repo _ =
+  with_temp_dir (fun d ->
+      let q = base_query ~from_s:1797000000 ~to_s:1797200000 in
+      (* 1. Absent DB -> W_DB_ABSENT, file not created *)
+      let absent = Filename.concat d "absent.sqlite" in
+      (match Log_io.run ~db_path:absent q with
+       | Error e -> assert_failure ("expected Ok on absent DB, got " ^ e.ce_code)
+       | Ok rep ->
+           assert_equal [] rep.rep_events;
+           assert_equal [ "W_DB_ABSENT" ] (List.map (fun (w : Log.warning) -> w.w_code) rep.rep_warnings);
+           assert_bool "absent DB not created" (not (Sys.file_exists absent)));
+      (* 2. Schema v4 DB -> Error E_DB_ERROR exit 1 *)
+      let v4 = Filename.concat d "v4.sqlite" in
+      let raw = Sqlite3.db_open v4 in
+      Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close raw)) (fun () ->
+          ignore (Sqlite3.exec raw "PRAGMA user_version = 4;"));
+      (match Log_io.run ~db_path:v4 q with
+       | Ok _ -> assert_failure "expected E_DB_ERROR on v4 DB"
+       | Error e ->
+           assert_equal ~printer:Fun.id "E_DB_ERROR" e.ce_code;
+           assert_equal ~printer:string_of_int 1 e.ce_exit);
+      (* 3. Corrupt DB -> Error E_DB_ERROR exit 1 *)
+      let corrupt = Filename.concat d "corrupt.sqlite" in
+      write_text corrupt "not-a-sqlite-file";
+      (match Log_io.run ~db_path:corrupt q with
+       | Ok _ -> assert_failure "expected E_DB_ERROR on corrupt DB"
+       | Error e ->
+           assert_equal ~printer:Fun.id "E_DB_ERROR" e.ce_code;
+           assert_equal ~printer:string_of_int 1 e.ce_exit);
+      (* 4. Unknown --repo -> Error E_NOT_FOUND exit 2 *)
+      let v5 = Filename.concat d "v5.sqlite" in
+      ignore (Db.info ~path:v5 ());
+      match Log_io.run ~db_path:v5 { q with repos = [ "no-such-repo" ] } with
+      | Ok _ -> assert_failure "expected E_NOT_FOUND on unknown repo"
+      | Error e ->
+          assert_equal ~printer:Fun.id "E_NOT_FOUND" e.ce_code;
+          assert_equal ~printer:string_of_int 2 e.ce_exit)
+
+let case_io_real_git_sqlite_linking_branches_and_warnings _ =
+  with_temp_dir (fun d ->
+      let db_path = Filename.concat d "bp3.sqlite" in
+      let alpha_dir = Filename.concat d "alpha" in
+      let unborn_dir = Filename.concat d "unborn" in
+      let missing_dir = Filename.concat d "gone" in
+      Unix.mkdir alpha_dir 0o755;
+      Unix.mkdir unborn_dir 0o755;
+      ignore (run_git_ok alpha_dir [ "init"; "-b"; "master" ]);
+      ignore (run_git_ok alpha_dir [ "config"; "user.name"; "Alice" ]);
+      ignore (run_git_ok alpha_dir [ "config"; "user.email"; "alice@example.com" ]);
+      ignore (run_git_ok unborn_dir [ "init"; "-b"; "master" ]);
+      (* Commit 1 on master: backdated author date INSIDE window, committer date AFTER window! *)
+      write_text (Filename.concat alpha_dir "docs/quests/2026-12-12-alpha-q/quest.json")
+        {|{"version":1,"quest":"2026-12-12-alpha-q","title":"Alpha Quest Title","status":"proposed"}|};
+      ignore (run_git_ok alpha_dir [ "add"; "." ]);
+      ignore
+        (run_git_ok
+           ~env:[ ("GIT_AUTHOR_DATE", "2026-12-12T12:00:00Z");
+                  ("GIT_COMMITTER_DATE", "2026-12-20T12:00:00Z") ]
+           alpha_dir [ "commit"; "-m"; "docs(quest): scope alpha-q" ]);
+      let sha1 = run_git_ok alpha_dir [ "rev-parse"; "HEAD" ] in
+      (* Annotated tag v0.1.0 linked to alpha-q + standalone tag v0.1.1 *)
+      ignore
+        (run_git_ok
+           ~env:[ ("GIT_COMMITTER_DATE", "2026-12-12T15:00:00Z") ]
+           alpha_dir [ "tag"; "-a"; "--cleanup=verbatim"; "v0.1.0"; "-m"; "# v0.1.0 \xe2\x80\x94 Alpha Quest Title" ]);
+      ignore
+        (run_git_ok
+           ~env:[ ("GIT_COMMITTER_DATE", "2026-12-12T16:00:00Z") ]
+           alpha_dir [ "tag"; "-a"; "v0.1.1"; "-m"; "Standalone hotfix" ]);
+      (* Commit 2 on feature branch quest/wip by Bob *)
+      ignore (run_git_ok alpha_dir [ "checkout"; "-b"; "quest/wip" ]);
+      write_text (Filename.concat alpha_dir "wip.txt") "hello\n";
+      ignore (run_git_ok alpha_dir [ "add"; "wip.txt" ]);
+      ignore
+        (run_git_ok
+           ~env:[ ("GIT_AUTHOR_NAME", "Bob"); ("GIT_AUTHOR_EMAIL", "bob@example.com");
+                  ("GIT_AUTHOR_DATE", "2026-12-12T17:00:00Z");
+                  ("GIT_COMMITTER_DATE", "2026-12-12T17:00:00Z") ]
+           alpha_dir [ "commit"; "-m"; "feat: wip branch commit" ]);
+      ignore (run_git_ok alpha_dir [ "checkout"; "master" ]);
+      (* Populate SQLite v5 DB *)
+      Db.with_db ~path:db_path (fun db ->
+          let add_repo name path =
+            Db.exec_params db
+              "INSERT INTO repos (name, root_path, mode, added_at, last_seen_at) VALUES (?, ?, 'host', '2026-12-12T00:00:00Z', '2026-12-12T00:00:00Z');"
+              [ Sqlite3.Data.TEXT name; Sqlite3.Data.TEXT path ];
+            Db.query_int db "SELECT repo_id FROM repos WHERE name = ?;" [ Sqlite3.Data.TEXT name ] in
+          let rid_alpha = add_repo "alpha" alpha_dir in
+          ignore (add_repo "unborn" unborn_dir);
+          ignore (add_repo "missing" missing_dir);
+          Db.exec_params db
+            "INSERT INTO quests (repo_id, slug, map_slug, goal_type, status, depends_on_json, started_at, landed_at, release_tag, created_at) \
+             VALUES (?, '2026-12-12-alpha-q', NULL, 'default', 'landed', '[]', '2026-12-12T13:00:00Z', '2026-12-12T15:00:00Z', 'v0.1.0', '2026-12-12T13:00:00Z');"
+            [ Sqlite3.Data.INT (Int64.of_int rid_alpha) ];
+          Db.exec_params db
+            "INSERT INTO ledger_events (repo_id, quest, node, seq, ts, edge, from_st, to_st, cycle, commit_sha, verdict, reason, harness, model, decider, bp3_version) \
+             VALUES (?, '2026-12-12-alpha-q', 'n1', 1, '2026-12-12T12:30:00Z', 'handoff', 'todo', 'handed_off', 1, ?, NULL, 'done', 'agy', 'flash', 'agent', '0.48.1');"
+            [ Sqlite3.Data.INT (Int64.of_int rid_alpha); Sqlite3.Data.TEXT sha1 ];
+          Db.exec_params db
+            "INSERT INTO red_ink_events (repo_id, target_kind, target_slug, seq, kind, slice, payload_json, artifact_sha256, ts) \
+             VALUES (?, 'quest', '2026-12-12-alpha-q', 1, 'finish', 'settled', '{}', 'abc', '2026-12-12T12:45:00Z');"
+            [ Sqlite3.Data.INT (Int64.of_int rid_alpha) ];
+          Db.exec_params db
+            "INSERT INTO map_events (repo_id, map_slug, ts, edge, wave, quest, commit_sha, decider, reason) \
+             VALUES (?, 'm1', '2026-12-12T14:00:00Z', 'wave_pass', 1, NULL, NULL, 'human', 'ok');"
+            [ Sqlite3.Data.INT (Int64.of_int rid_alpha) ];
+          Db.exec_params db
+            "INSERT INTO deployments (repo_id, target, kind, ref_tag, commit_sha, status, exit_code, triggered_by, detail, created_at) \
+             VALUES (?, 'local_tool', 'local_tool', 'v0.1.0', ?, 'ok', 0, 'release', '', '2026-12-12T15:01:00Z');"
+            [ Sqlite3.Data.INT (Int64.of_int rid_alpha); Sqlite3.Data.TEXT sha1 ];
+          (* Tickets: one valid for alpha, one unregistered to_repo, one NULL resolved_at *)
+          Db.exec_params db
+            "INSERT INTO tickets (from_repo, to_repo, kind, title, body, status, resolved_at, created_at) \
+             VALUES ('bp3', 'alpha', 'feature', 'Add alpha log', '', 'done', '2026-12-12T15:05:00Z', '2026-12-12T10:00:00Z');" [];
+          Db.exec_params db
+            "INSERT INTO tickets (from_repo, to_repo, kind, title, body, status, resolved_at, created_at) \
+             VALUES ('bp3', 'unregistered', 'bug', 'Ignore me', '', 'done', '2026-12-12T15:06:00Z', '2026-12-12T10:00:00Z');" [];
+          Db.exec_params db
+            "INSERT INTO tickets (from_repo, to_repo, kind, title, body, status, resolved_at, created_at) \
+             VALUES ('bp3', 'alpha', 'bug', 'Still open', '', 'open', NULL, '2026-12-12T10:00:00Z');" []);
+      let from_s = Option.get (Util.epoch_int_of_iso_or_date ~end_of_day:false "2026-12-12") in
+      let to_s = Option.get (Util.epoch_int_of_iso_or_date ~end_of_day:true "2026-12-12") in
+      let q_all = base_query ~from_s ~to_s in
+      (* Run unfiltered All_local *)
+      (match Log_io.run ~db_path q_all with
+       | Error e -> assert_failure ("unexpected error: " ^ e.ce_code ^ " " ^ e.ce_guidance)
+       | Ok rep ->
+           (* Missing repo warns once; unborn repo produces 0 warnings *)
+           assert_equal [ "W_REPO_UNAVAILABLE" ]
+             (List.map (fun (w : Log.warning) -> w.w_code) rep.rep_warnings);
+           let find_ev pred = List.find_opt pred rep.rep_events in
+           (* Backdated GIT_AUTHOR_DATE commit (committer date 2026-12-20 > to_s) MUST appear! *)
+           assert_bool "backdated author-date commit captured"
+             (find_ev (fun e -> e.ev_kind = Log.Commit && e.ev_ref = Log.short_sha sha1) <> None);
+           (* Feature branch commit appears under All_local *)
+           assert_bool "quest/wip commit captured under All_local"
+             (find_ev (fun e -> e.ev_kind = Log.Commit && e.ev_title = "feat: wip branch commit") <> None);
+           (* Quest-backed release v0.1.0 linked; v0.1.1 null *)
+           let r1 = Option.get (find_ev (fun e -> e.ev_kind = Log.Release && e.ev_ref = "v0.1.0")) in
+           assert_equal (`String "2026-12-12-alpha-q") (List.assoc "quest" r1.ev_meta);
+           assert_equal ~printer:Fun.id "Alpha Quest Title" r1.ev_title;
+           let r2 = Option.get (find_ev (fun e -> e.ev_kind = Log.Release && e.ev_ref = "v0.1.1")) in
+           assert_equal `Null (List.assoc "quest" r2.ev_meta);
+           (* Scoped quest + SQLite started/landed enriched with title *)
+           let q_land =
+             Option.get (find_ev (fun e -> e.ev_id = "bp3:quest:alpha:2026-12-12-alpha-q:landed")) in
+           assert_equal ~printer:Fun.id "Alpha Quest Title" q_land.ev_title;
+           assert_bool "scoped quest captured"
+             (find_ev (fun e -> e.ev_id = "bp3:quest:alpha:2026-12-12-alpha-q:scoped") <> None);
+           (* Past-tense red_ink & map *)
+           let ri = Option.get (find_ev (fun e -> e.ev_kind = Log.Red_ink)) in
+           assert_equal (`String "finished") (List.assoc "event" ri.ev_meta);
+           let mp = Option.get (find_ev (fun e -> e.ev_kind = Log.Map)) in
+           assert_equal (`String "wave_passed") (List.assoc "event" mp.ev_meta);
+           (* Tickets strictly scoped to registered alpha & non-null resolved_at *)
+           let tks = List.filter (fun (e : Log.event) -> e.ev_kind = Log.Ticket) rep.rep_events in
+           assert_equal ~printer:string_of_int 1 (List.length tks);
+           assert_equal ~printer:Fun.id "alpha" (List.hd tks).ev_repo);
+      (* Run --branches default + --mine: excludes Bob's wip commit and keeps Alice's master commit *)
+      (match Log_io.run ~db_path { q_all with branches = Log.Default_only; mine = true; repos = [ "alpha" ] } with
+       | Error e -> assert_failure ("unexpected error: " ^ e.ce_code)
+       | Ok rep ->
+           let commits = List.filter (fun (e : Log.event) -> e.ev_kind = Log.Commit) rep.rep_events in
+           assert_equal ~printer:string_of_int 1 (List.length commits);
+           assert_equal ~printer:Fun.id (Log.short_sha sha1) (List.hd commits).ev_ref);
+      (* Run --mine on a repo with unset git user identity -> fail closed W_IDENTITY_UNSET + 0 commits *)
+      let noid_dir = Filename.concat d "noid" in
+      Unix.mkdir noid_dir 0o755;
+      ignore (run_git_ok noid_dir [ "init"; "-b"; "master" ]);
+      write_text (Filename.concat noid_dir "a.txt") "x\n";
+      ignore (run_git_ok noid_dir [ "add"; "a.txt" ]);
+      ignore
+        (run_git_ok
+           ~env:[ ("GIT_AUTHOR_NAME", "Anon"); ("GIT_AUTHOR_EMAIL", "anon@example.com");
+                  ("GIT_COMMITTER_NAME", "Anon"); ("GIT_COMMITTER_EMAIL", "anon@example.com");
+                  ("GIT_AUTHOR_DATE", "2026-12-12T12:00:00Z");
+                  ("GIT_COMMITTER_DATE", "2026-12-12T12:00:00Z") ]
+           noid_dir [ "commit"; "-m"; "should not leak" ]);
+      Db.with_db ~path:db_path (fun db ->
+          Db.exec_params db
+            "INSERT INTO repos (name, root_path, mode, added_at, last_seen_at) VALUES ('noid', ?, 'host', '2026-12-12T00:00:00Z', '2026-12-12T00:00:00Z');"
+            [ Sqlite3.Data.TEXT noid_dir ]);
+      match
+        Log_io.run ~db_path
+          ~git_env:[ ("GIT_CONFIG_GLOBAL", "/dev/null"); ("GIT_CONFIG_NOSYSTEM", "1") ]
+          { q_all with mine = true; repos = [ "noid" ]; kinds = [ Log.Commit ] }
+      with
+      | Error e -> assert_failure ("unexpected error: " ^ e.ce_code)
+      | Ok rep ->
+          assert_equal [] rep.rep_events;
+          assert_equal [ "W_IDENTITY_UNSET" ]
+            (List.map (fun (w : Log.warning) -> w.w_code) rep.rep_warnings))
+
 let () =
   run_test_tt_main
     ("log"
@@ -250,6 +474,9 @@ let () =
             "case_author_filter_fail_closed" >:: case_author_filter_fail_closed;
             "case_git_plumbing_parsers" >:: case_git_plumbing_parsers;
             "case_link_assemble_and_render" >:: case_link_assemble_and_render;
+            "case_io_absent_v4_corrupt_and_unknown_repo" >:: case_io_absent_v4_corrupt_and_unknown_repo;
+            "case_io_real_git_sqlite_linking_branches_and_warnings"
+            >:: case_io_real_git_sqlite_linking_branches_and_warnings;
             QCheck_ounit.to_ounit2_test law_utc_epoch_iso_roundtrip;
             QCheck_ounit.to_ounit2_test law_offset_normalization_ordering;
             QCheck_ounit.to_ounit2_test law_sort_idempotent_and_limit_newest;
