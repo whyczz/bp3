@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-13-warden-vacuous-bounce-and-brief-receipt-gate",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-13",
   "title": "Findings-Scoped Vacuous Bounce Classification and Repo-Gated Brief Receipt Instructions",
   "tldr": "Restrict Warden vacuous_test_bounce matching to negative FINDINGS sections (#94) and gate ./scripts/receipt and ./scripts/red-first instructions in rendered briefs on commit-tree presence or execution.gate (#95).",
@@ -30,19 +30,12 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Cold Exit Pass (red-chair, simplifier) audited src/warden/warden.ml, src/quest/brief.ml, src/quest/context_spec.ml, src/quest/main.ml, src/quest/metrics_io.ml, src/quest/store.ml, skills/induct-quest/SKILL.md, test/unit/test_warden.ml, test/unit/test_brief.ml, test/unit/test_context_spec.ml, test/unit/test_metrics.ml, test/warden.sh, and test/g.sh alongside LLM-judge rubric artifact research, Meta ACH mutation gating, ImpossibleBench, and harness capability probing.",
         "files_read": [
-          "src/warden/warden.ml",
-          "src/quest/brief.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/main.ml",
-          "src/quest/metrics_io.ml",
-          "src/quest/store.ml",
-          "skills/induct-quest/SKILL.md",
-          "test/unit/test_warden.ml",
-          "test/unit/test_brief.ml",
-          "test/unit/test_context_spec.ml",
-          "test/unit/test_metrics.ml",
-          "test/warden.sh",
-          "test/g.sh"
+          "src/warden/warden.ml", "src/quest/brief.ml",
+          "src/quest/context_spec.ml", "src/quest/main.ml",
+          "src/quest/metrics_io.ml", "src/quest/store.ml",
+          "skills/induct-quest/SKILL.md", "test/unit/test_warden.ml",
+          "test/unit/test_brief.ml", "test/unit/test_context_spec.ml",
+          "test/unit/test_metrics.ml", "test/warden.sh", "test/g.sh"
         ],
         "sota_refs": [
           {
@@ -147,26 +140,22 @@
         "commit-tree capability gating — deriving script availability from Gitx.git_show commit so cold briefs and post-hoc Metrics_io verbatim checks always agree"
       ],
       "pseudocode": [
-        "@dataclass(frozen=True)",
-        "class BriefInputs:",
+        "@dataclass(frozen=True)", "class BriefInputs:",
         "    gate: str | None           # backpack.json#execution.gate at bound commit",
         "    has_receipt: bool          # git_show(commit, 'scripts/receipt') is not None",
         "    has_red_first: bool        # git_show(commit, 'scripts/red-first') is not None",
-        "",
-        "def extract_findings_text(reason: str) -> str:",
+        "", "def extract_findings_text(reason: str) -> str:",
         "    spans = scan_section_headers(reason)  # skip horizontal ws back to 0|'\\n'|';'|'|'|']' or ALL-CAPS",
         "    if not spans:",
         "        return reason                     # legacy unsectioned --reason fallback",
         "    findings = [reason[end:next_pos] for (_, end, kind), next_pos in with_next(spans) if kind == 'Findings']",
-        "    if findings:",
-        "        return '\\n'.join(findings)",
+        "    if findings:", "        return '\\n'.join(findings)",
         "    return reason[:spans[0].pos]          # untagged findings preamble before first CHECKED/OTHER header",
         "",
         "def effective_gate_command(g, *, gate_override: str | None = None, has_receipt=True, has_red_first=True) -> str | None:",
         "    if mentions_absent_script(g.gate_command, has_receipt, has_red_first):",
         "        return non_empty_trimmed(gate_override)",
-        "    return non_empty_trimmed(g.gate_command)",
-        "",
+        "    return non_empty_trimmed(g.gate_command)", "",
         "def render_grading_for_brief(g, *, gate_override: str | None = None, has_receipt=True, has_red_first=True) -> str:",
         "    gate_cmd = effective_gate_command(g, gate_override=gate_override, has_receipt=has_receipt, has_red_first=has_red_first)",
         "    gate_notes = '' if mentions_absent_script(g.gate_notes, has_receipt, has_red_first) else g.gate_notes",
@@ -178,15 +167,12 @@
           "title": "Warden vacuous_test_bounce Findings Scope (#94)",
           "format": "ascii",
           "lines": [
-            "ledger_events (verdict = needs_fix)",
-            "  |",
-            "  v",
+            "ledger_events (verdict = needs_fix)", "  |", "  v",
             "Warden.extract_findings_text(reason)",
             "  +-- no section headers ---------> full reason (legacy fallback)",
             "  +-- has FINDINGS: headers ------> concat FINDINGS spans only (drop CHECKED/FOLLOW-UPS/...)",
             "  +-- only OTHER headers (CHECKED)> leading preamble before first OTHER header",
-            "  |",
-            "  v",
+            "  |", "  v",
             "List.find_opt (contains_ci extracted) vacuous_terms",
             "  +-- Some term -> Major vacuous_test_bounce",
             "  +-- None      -> None (0 false positives on CHECKED mutant receipts)"
@@ -198,8 +184,7 @@
           "lines": [
             "Gitx.git_show commit 'scripts/receipt'   -> i.has_receipt",
             "Gitx.git_show commit 'scripts/red-first' -> i.has_red_first",
-            "backpack.json#execution.gate             -> i.gate",
-            "  |",
+            "backpack.json#execution.gate             -> i.gate", "  |",
             "  +-> Context_spec.effective_gate_command ?gate_override:i.gate ~has_receipt ~has_red_first gc",
             "  |     +-> Context_spec.render_grading_for_brief (## Gate + filtered gate_notes & deterministic_first)",
             "  |     +-> Brief.delta_gate_phrase ~gate:i.gate ~grading_cmd (unchanged signature)",
@@ -387,10 +372,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "context.json#chapters.craft",
-        "context.json#chapters.terms",
+        "context.json#chapters.rules", "context.json#chapters.grading",
+        "context.json#chapters.craft", "context.json#chapters.terms",
         "context.json#chapters.claims"
       ]
     },
@@ -440,14 +423,12 @@
         "acceptance": {
           "objective": "bp3 warden never fires vacuous_test_bounce on passing mutant mentions inside CHECKED/NOT CHECKED/FOLLOW-UPS/GATE sections, while retaining true positives inside FINDINGS and unsectioned legacy reasons.",
           "prove_by": [
-            "dune runtest (test/unit/test_warden.ml)",
-            "bash test/warden.sh",
+            "dune runtest (test/unit/test_warden.ml)", "bash test/warden.sh",
             "make check-full"
           ],
           "done_when": "Unit and shell tests pass with parser fixtures proving: (1) predictor false-positive multiline and single-line shapes ('CHECKED: All five Parquet mutant families passed.' with stale desk fingerprints + inventory cardinality findings, plus '; Checked:' mixed-case inline) produce 0 vacuous_test_bounce findings; (2) predictor true-positive shapes (terminal-queries and terminal-cli vacuous/mutant findings inside FINDINGS:) fire Major vacuous_test_bounce; (3) multi-role concatenated reasons, preamble-before-CHECKED reasons, mid-prose lowercase 'not checked:'/'gate:', and legacy unsectioned reasons all classify accurately.",
           "trace": [
-            "dune exec test/unit/test_warden.exe",
-            "bash test/warden.sh"
+            "dune exec test/unit/test_warden.exe", "bash test/warden.sh"
           ]
         }
       },
@@ -497,14 +478,12 @@
           "objective": "Cold briefs on host repos without scripts/receipt or scripts/red-first never instruct graders to run those missing scripts (even if context.json#chapters.grading references them), while repos shipping those scripts or configuring them in backpack.json#execution.gate retain them and preserve Brief.is_verbatim.",
           "prove_by": [
             "dune runtest (test/unit/test_brief.ml, test/unit/test_context_spec.ml, test/unit/test_metrics.ml)",
-            "bash test/g.sh",
-            "make check-full"
+            "bash test/g.sh", "make check-full"
           ],
           "done_when": "Unit and shell E2E tests pass proving: (1) a host repo commit with no scripts/, execution.gate='make check-full', and bp3-copied context.json renders `make check-full` with zero occurrences of scripts/receipt or scripts/red-first across Correctness (cycle 1 & 2), Craft, and Red_chair briefs; (2) missing or whitespace-only gate + missing scripts falls back cleanly to generic repo-gate phrasing; (3) committing scripts/receipt and scripts/red-first (or configuring execution.gate='./scripts/receipt') restores the gate/receipt instructions; (4) Brief.is_verbatim (inline and prompt_stub) holds in every case.",
           "trace": [
             "dune exec test/unit/test_brief.exe",
-            "dune exec test/unit/test_context_spec.exe",
-            "bash test/g.sh"
+            "dune exec test/unit/test_context_spec.exe", "bash test/g.sh"
           ]
         }
       }
