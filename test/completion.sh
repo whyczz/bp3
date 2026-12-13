@@ -144,6 +144,10 @@ out=$(_bp3_candidates red-ink advance toy-drive "--")
 has "$out" --owner-quote; has "$out" --owner-lgtm
 out=$(_bp3_candidates red-ink finish toy-drive "--")
 has "$out" --cancel
+out=$(_bp3_candidates red-ink status toy-drive --format "")
+has "$out" json; has "$out" table; has "$out" handoff; lacks "$out" tree
+out=$(_bp3_candidates red-ink status toy-drive "--format=h")
+has "$out" --format=handoff
 out=$(_bp3_candidates map "")
 for v in list ls r read diagram check wave start unlock merged wave-pass cancel; do has "$out" "$v"; done
 out=$(_bp3_candidates map r "")
@@ -260,6 +264,10 @@ if command -v zsh >/dev/null 2>&1; then
   has "$out" --owner-quote; has "$out" --owner-lgtm
   out=$(zcand red-ink finish toy-drive "--")
   has "$out" --cancel
+  out=$(zcand red-ink status toy-drive --format "")
+  has "$out" json; has "$out" table; has "$out" handoff; lacks "$out" tree
+  out=$(zcand red-ink status toy-drive "--format=h")
+  has "$out" --format=handoff
   out=$(zcand init-repo "--")
   has "$out" --lifecycle; has "$out" --lifecycle-note
   out=$(zcand init-repo --lifecycle "")

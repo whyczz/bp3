@@ -272,4 +272,47 @@ ri finish demo --cancel >/dev/null || fail "cancel demo #91 failed"
 st_closed=$(BP3_SESSION_ID=conv-ri-live ri status demo) || fail "closed status failed: $st_closed"
 echo "$st_closed" | jq -e '.ok == true and .canceled == true and (has("warnings") | not)' >/dev/null || fail "closed session triggered warning: $st_closed"
 
+# 9. Ticket #96: live artifact_sha256 + map graph_digest in JSON and bounded --format handoff
+st_m0=$(ri start --map m-demo) || fail "start m-demo for #96 failed: $st_m0"
+sha_m0=$(echo "$st_m0" | jq -r .artifact_sha256)
+dg_m0=$(echo "$st_m0" | jq -r .graph_digest)
+ck_m0=$(BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 map check m-demo --file docs/maps/m-demo/map.red-ink.json) || fail "map check --file m0 failed: $ck_m0"
+echo "$st_m0" | jq -e --arg dg "$(echo "$ck_m0" | jq -r .graph_digest)" \
+  '.ok == true and (.artifact_sha256 | test("^[0-9a-f]{32}$")) and .graph_digest == $dg and (has("handoff") | not)' >/dev/null || fail "start m-demo digests: $st_m0"
+
+# Edit map.red-ink.json on disk after start (no tick) -> live status updates both artifact_sha256 and graph_digest immediately
+jq '.quests += [{"slug":"q-extra","track":"core","summary":"Extra","depends_on":["q-prop"],"owns":["src/extra/**"]}]' \
+  docs/maps/m-demo/map.red-ink.json > docs/maps/m-demo/map.red-ink.json.tmp
+mv docs/maps/m-demo/map.red-ink.json.tmp docs/maps/m-demo/map.red-ink.json
+
+st_m1=$(ri status m-demo) || fail "live status m-demo failed: $st_m1"
+sha_m1=$(echo "$st_m1" | jq -r .artifact_sha256)
+dg_m1=$(echo "$st_m1" | jq -r .graph_digest)
+ck_m1=$(BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 map check m-demo --file docs/maps/m-demo/map.red-ink.json) || fail "map check --file m1 failed: $ck_m1"
+[ "$sha_m1" != "$sha_m0" ] || fail "live status did not update artifact_sha256 after disk edit"
+[ "$dg_m1" != "$dg_m0" ] || fail "live status did not update graph_digest after DAG edit"
+[ "$dg_m1" = "$(echo "$ck_m1" | jq -r .graph_digest)" ] || fail "live red-ink graph_digest ($dg_m1) != map check --file digest"
+
+# --format handoff emits raw compact handoff anchored to live digests; --format table omits prose handoff; invalid --format -> E_USAGE
+ho_m1=$(ri status m-demo --format handoff) || fail "status --format handoff failed: $ho_m1"
+printf '%s\n' "$ho_m1" | grep -qF "red-ink handoff: map:m-demo" || fail "handoff missing header: $ho_m1"
+printf '%s\n' "$ho_m1" | grep -qF "artifact_sha256: $sha_m1" || fail "handoff missing live sha: $ho_m1"
+printf '%s\n' "$ho_m1" | grep -qF "graph_digest: $dg_m1" || fail "handoff missing live graph_digest: $ho_m1"
+printf '%s\n' "$ho_m1" | grep -qF "resume: bp3 red-ink status m-demo" || fail "handoff missing resume cmd: $ho_m1"
+
+tbl_m1=$(ri status m-demo --format table) || fail "status --format table failed"
+if printf '%s\n' "$tbl_m1" | grep -qF "red-ink handoff:"; then
+  fail "table format duplicated handoff prose: $tbl_m1"
+fi
+
+rc=0; bad_fmt=$(ri status m-demo --format bogus 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "invalid --format rc=$rc: $bad_fmt"
+echo "$bad_fmt" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "invalid --format code: $bad_fmt"
+
+# Closed session --format handoff prints 1-line terminal summary
+ri finish m-demo --cancel >/dev/null || fail "cancel m-demo #96 failed"
+ho_closed=$(ri status m-demo --format handoff) || fail "closed handoff failed: $ho_closed"
+[ "$(printf '%s\n' "$ho_closed" | wc -l | tr -d ' ')" -eq 1 ] || fail "closed handoff must be 1 line: $ho_closed"
+printf '%s\n' "$ho_closed" | grep -qF "red-ink map:m-demo [canceled]" || fail "closed handoff text: $ho_closed"
+
 echo "red-ink tests: ok"

@@ -20,6 +20,7 @@ _bp3_domain_values='llm-tool web-automation rich-web-ui'
 _bp3_harness_values='pi claude codex muse agy all'
 _bp3_tool_fmt_values='json table'
 _bp3_teach_fmt_values='md json'
+_bp3_red_ink_fmt_values='json table handoff'
 _bp3_registry_type_values='tool service'
 _bp3_role_values='correctness craft red-chair'
 _bp3_stage_values='entry exit'
@@ -113,6 +114,7 @@ _bp3_candidates() {
   case "$prev_last" in
     --format)
       if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_format_values" | _bp3_filter "$cur"
+      elif [ "${words[0]:-}" = 'red-ink' ] && [ "${words[1]:-}" = 'status' ]; then _bp3_words "$_bp3_red_ink_fmt_values" | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then _bp3_words "$_bp3_teach_fmt_values" | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ]; then _bp3_words "$_bp3_tool_fmt_values" | _bp3_filter "$cur"
       else _bp3_words "$_bp3_format_values" | _bp3_filter "$cur"; fi
@@ -141,6 +143,8 @@ _bp3_candidates() {
       local v
       if [ "$in_sp" -eq 1 ]; then
         for v in $_bp3_sp_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
+      elif [ "${words[0]:-}" = 'red-ink' ] && [ "${words[1]:-}" = 'status' ]; then
+        for v in $_bp3_red_ink_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then
         for v in $_bp3_teach_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ]; then

@@ -89,6 +89,7 @@ type session = {
   s_last_round_ts : float option;
   s_last_seq : int;
   s_last_shape_hash : string;
+  s_artifact_sha256 : string;
   s_finished : bool;
   s_canceled : bool;
 }
@@ -328,6 +329,7 @@ let init_from_start ~target_kind ~target_slug (ev : event) =
       s_last_round_ts = Tx.seconds ev.ev_ts;
       s_last_seq = ev.ev_seq;
       s_last_shape_hash = p_str pj "shape_hash";
+      s_artifact_sha256 = ev.ev_artifact_sha256;
       s_finished = false;
       s_canceled = false;
     }
@@ -337,13 +339,17 @@ let round_ts_of (ev : event) fallback =
   | Some _ as t -> t
   | None -> fallback
 
+let sha_of (ev : event) (sess : session) =
+  if ev.ev_artifact_sha256 <> "" then ev.ev_artifact_sha256 else sess.s_artifact_sha256
+
 let apply_event (sess : session) (ev : event) =
   let pj = parse_payload ev.ev_payload_json in
+  let next_sha = sha_of ev sess in
   match ev.ev_kind with
   | Start ->
       (match init_from_start ~target_kind:sess.s_target_kind ~target_slug:sess.s_target_slug ev with
        | Ok s -> s
-       | Error _ -> { sess with s_last_seq = ev.ev_seq })
+       | Error _ -> { sess with s_last_seq = ev.ev_seq; s_artifact_sha256 = next_sha })
   | Tick ->
       let is_pivot = p_bool pj "is_pivot" in
       let turns = sess.s_turns_in_slice + 1 in
@@ -359,6 +365,7 @@ let apply_event (sess : session) (ev : event) =
         s_breaker_state = breaker;
         s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
+        s_artifact_sha256 = next_sha;
         s_last_seq = ev.ev_seq }
   | Advance ->
       let quote = p_str pj "owner_quote" in
@@ -399,6 +406,7 @@ let apply_event (sess : session) (ev : event) =
         s_shape_lgtm_metrics = shape_lgtm_metrics;
         s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
+        s_artifact_sha256 = next_sha;
         s_last_seq = ev.ev_seq }
   | Back ->
       let back_count = sess.s_back_count + 1 in
@@ -417,6 +425,7 @@ let apply_event (sess : session) (ev : event) =
         s_breaker_state = breaker;
         s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
+        s_artifact_sha256 = next_sha;
         s_last_seq = ev.ev_seq }
   | Resume ->
       let next_hash =
@@ -430,16 +439,19 @@ let apply_event (sess : session) (ev : event) =
         s_breaker_state = Clear;
         s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
+        s_artifact_sha256 = next_sha;
         s_last_seq = ev.ev_seq }
   | Finish ->
       { sess with
         s_current_slice = "settled";
         s_breaker_state = Clear;
+        s_artifact_sha256 = next_sha;
         s_finished = true;
         s_last_seq = ev.ev_seq }
   | Cancel ->
       { sess with
         s_breaker_state = Clear;
+        s_artifact_sha256 = next_sha;
         s_canceled = true;
         s_last_seq = ev.ev_seq }
 
@@ -711,7 +723,15 @@ let lgtm_to_json (r : lgtm_record) =
     ("artifact_sha256", `String r.lg_sha256);
   ]
 
-let render_status_json ?downstream_dependents ?(warnings = []) (sess : session) =
+let render_status_json ?downstream_dependents ?artifact_sha256 ?graph_digest ?(warnings = []) (sess : session) =
+  let sha =
+    match artifact_sha256 with
+    | Some s when s <> "" -> s
+    | _ -> sess.s_artifact_sha256 in
+  let dg_pair =
+    match graph_digest with
+    | Some d when d <> "" -> [ ("graph_digest", `String d) ]
+    | _ -> [] in
   let deps_pair =
     match downstream_dependents with
     | Some deps -> [ ("downstream_dependents", `List (List.map (fun s -> `String s) deps)) ]
@@ -731,11 +751,66 @@ let render_status_json ?downstream_dependents ?(warnings = []) (sess : session) 
     ("back_count", `Int sess.s_back_count);
     ("breaker_state", `String (breaker_state_to_string sess.s_breaker_state));
     ("action", `String (action_of_breaker sess.s_breaker_state));
+    ("artifact_sha256", `String sha);
+  ] @ dg_pair @ [
     ("lgtm_history", `List (List.map lgtm_to_json sess.s_lgtm_history));
     ("copied_files", `List (List.map (fun s -> `String s) sess.s_copied_files));
     ("finished", `Bool sess.s_finished);
     ("canceled", `Bool sess.s_canceled);
   ] @ deps_pair @ warnings_pair)
+
+let compact_handoff ?artifact_sha256 ?graph_digest (sess : session) : string =
+  let sha =
+    match artifact_sha256 with
+    | Some s when s <> "" -> s
+    | _ -> sess.s_artifact_sha256 in
+  let short_hex s =
+    if s = "" then "-"
+    else if String.length s > 12 then String.sub s 0 12
+    else s in
+  let kind_s = target_kind_to_string sess.s_target_kind in
+  if not (is_open sess) then
+    let term = if sess.s_finished then "finished" else "canceled" in
+    Printf.sprintf "red-ink %s:%s [%s] sha=%s lgtms=%d\n"
+      kind_s sess.s_target_slug term (short_hex sha) (List.length sess.s_lgtm_history)
+  else
+    let total = List.length sess.s_slices in
+    let idx0 = Option.value (slice_index sess.s_slices sess.s_current_slice) ~default:0 in
+    let cur_k = idx0 + 1 in
+    let next_s = Option.value (next_slice_of sess) ~default:"(final)" in
+    let remaining = List.filteri (fun i _ -> i > idx0) sess.s_slices in
+    let clip_quote s =
+      let clean = normalize_item s in
+      if String.length clean <= 48 then clean
+      else String.sub clean 0 45 ^ "..." in
+    let total_lgtms = List.length sess.s_lgtm_history in
+    let earlier = max 0 (total_lgtms - 5) in
+    let recent = List.filteri (fun i _ -> i >= earlier) sess.s_lgtm_history in
+    let settled_str =
+      if recent = [] then "(none)"
+      else
+        let items =
+          List.map (fun (r : lgtm_record) ->
+              Printf.sprintf "%s=%S" r.lg_slice (clip_quote r.lg_quote)) recent in
+        let prefix = if earlier > 0 then Printf.sprintf "(+%d earlier); " earlier else "" in
+        prefix ^ String.concat "; " items in
+    let rem_str = if remaining = [] then "(none)" else String.concat ", " remaining in
+    let files_str = if sess.s_copied_files = [] then "(none)" else String.concat ", " sess.s_copied_files in
+    let b = Buffer.create 384 in
+    Printf.bprintf b "red-ink handoff: %s:%s (scope=%s, slice %d/%d)\n"
+      kind_s sess.s_target_slug sess.s_scope cur_k total;
+    Printf.bprintf b "current: %s | next: %s | breaker: %s (turns=%d, pivots=%d, backs=%d)\n"
+      sess.s_current_slice next_s (breaker_state_to_string sess.s_breaker_state)
+      sess.s_turns_in_slice sess.s_pivots_in_slice sess.s_back_count;
+    Printf.bprintf b "artifact_sha256: %s\n" (if sha = "" then "-" else sha);
+    (match graph_digest with
+     | Some dg when dg <> "" -> Printf.bprintf b "graph_digest: %s\n" dg
+     | _ -> ());
+    Printf.bprintf b "settled (%d): %s\n" total_lgtms settled_str;
+    Printf.bprintf b "remaining (%d): %s\n" (List.length remaining) rem_str;
+    Printf.bprintf b "copied_files: %s\n" files_str;
+    Printf.bprintf b "resume: bp3 red-ink status %s\n" sess.s_target_slug;
+    Buffer.contents b
 
 let render_status_table ?(warnings = []) (sess : session) =
   let rows = [

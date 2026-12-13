@@ -11,7 +11,7 @@ let help_red_ink =
   bp3 red-ink advance <target> --owner-quote <quote>                 advance slice after verbatim owner LGTM (alias --owner-lgtm)\n\
   bp3 red-ink back <target> --to <slice> --reason <text>             jump back to an earlier slice\n\
   bp3 red-ink resume <target> --diagnosis <text> --owner-quote <q>   clear PAUSE_AND_REFLECT breaker after owner direction\n\
-  bp3 red-ink status [<target>] [--format json|table]                inspect active session (auto-selects sole open session)\n\
+  bp3 red-ink status [<target>] [--format json|table|handoff]        inspect active session or emit compact /compact handoff\n\
   bp3 red-ink finish <target> [--cancel]                             validate & adopt working copies (--cancel discards)\n\
   bp3 red-ink -h | --help\n\n\
 Exit codes:\n\
@@ -62,6 +62,7 @@ let primary_copy_rel (sess : Red_ink.session) =
 type artifact_snapshot = {
   as_sha256 : string;
   as_shape_hash : string;
+  as_graph_digest : string option;
   as_baseline_items : string list option;
   as_baseline_metrics : Red_ink.spec_metrics option;
 }
@@ -69,18 +70,26 @@ type artifact_snapshot = {
 let snapshot_artifact ~root (sess : Red_ink.session) =
   match primary_copy_rel sess with
   | None ->
-      { as_sha256 = ""; as_shape_hash = "";
+      { as_sha256 = ""; as_shape_hash = ""; as_graph_digest = None;
         as_baseline_items = None; as_baseline_metrics = None }
   | Some rel ->
       let abs = Filename.concat root rel in
       match read_file_r abs with
       | Ok raw ->
+          let graph_digest =
+            match sess.s_target_kind with
+            | Red_ink.Map ->
+                (match Quest_map.parse_string raw with
+                 | Ok spec -> Some (Quest_map.graph_digest spec)
+                 | Error _ -> None)
+            | Red_ink.Quest -> None in
           { as_sha256 = sha256_of_string raw;
             as_shape_hash = Red_ink.shape_scope_hash raw;
+            as_graph_digest = graph_digest;
             as_baseline_items = Some (Red_ink.flatten_shape_scope raw);
             as_baseline_metrics = Red_ink.spec_metrics_of_json raw }
       | Error _ ->
-          { as_sha256 = ""; as_shape_hash = "";
+          { as_sha256 = ""; as_shape_hash = ""; as_graph_digest = None;
             as_baseline_items = None; as_baseline_metrics = None }
 
 (* ---------- SQLite v4 persistence ---------- *)
@@ -532,7 +541,8 @@ let do_start_r args : (int, cli_err) result =
             append_event_in db ~repo_id ~target_kind:Red_ink.Map ~target_slug:m ev);
           match Red_ink.fold ~target_kind:Red_ink.Map ~target_slug:m (existing @ [ ev ]) with
           | Ok sess ->
-              Render.print_verdict ~fmt:"json" (Red_ink.render_status_json sess);
+              let graph_digest = Quest_map.graph_digest lm.lm_spec in
+              Render.print_verdict ~fmt:"json" (Red_ink.render_status_json ~graph_digest sess);
               Ok 0
           | Error msg -> cli_error Names.e_db_error (`Assoc []) msg 1))
 
@@ -563,7 +573,8 @@ let apply_transition_r ?(check_unrecorded = false) ~target_slug build_cmd : (int
           Db.with_tx_immediate db (fun db ->
             append_event_in db ~repo_id ~target_kind:sess.s_target_kind ~target_slug:sess.s_target_slug ev);
           let sess' = Red_ink.apply_event sess ev in
-          Render.print_verdict ~fmt:"json" (Red_ink.render_status_json ~warnings sess');
+          Render.print_verdict ~fmt:"json"
+            (Red_ink.render_status_json ?graph_digest:snap.as_graph_digest ~warnings sess');
           Ok 0))
 
 let do_tick_r args : (int, cli_err) result =
@@ -659,7 +670,8 @@ let do_status_r args : (int, cli_err) result =
     | [] -> Ok (target, fmt)
     | "--format" :: v :: rest ->
         if fmt_set then cli_usage "duplicate flag --format"
-        else if v <> "json" && v <> "table" then cli_usage "--format must be json or table"
+        else if v <> "json" && v <> "table" && v <> "handoff" then
+          cli_usage "--format must be json, table, or handoff"
         else parse target v true rest
     | [ "--format" ] -> cli_usage "--format needs a value"
     | f :: _ when String.length f > 0 && f.[0] = '-' -> cli_usage ("unknown flag in bp3 red-ink status: " ^ f)
@@ -679,9 +691,21 @@ let do_status_r args : (int, cli_err) result =
         | None -> cli_not_found "red-ink session" (Option.value target_opt ~default:"(no active session)")
         | Some repo_id ->
             let* sess = resolve_session_in db ~repo_id target_opt in
+            let (live_sha, live_dg) =
+              if Red_ink.is_open sess then
+                let snap = snapshot_artifact ~root sess in
+                let sha_opt = if snap.as_sha256 <> "" then Some snap.as_sha256 else None in
+                (sha_opt, snap.as_graph_digest)
+              else (None, None) in
             let warnings = eval_unrecorded_warnings ~db ~repo_id ~root sess in
-            if fmt = "table" then print_string (Red_ink.render_status_table ~warnings sess)
-            else Render.print_verdict ~fmt:"json" (Red_ink.render_status_json ~warnings sess);
+            (match fmt with
+             | "handoff" ->
+                 print_string (Red_ink.compact_handoff ?artifact_sha256:live_sha ?graph_digest:live_dg sess)
+             | "table" ->
+                 print_string (Red_ink.render_status_table ~warnings sess)
+             | _ ->
+                 Render.print_verdict ~fmt:"json"
+                   (Red_ink.render_status_json ?artifact_sha256:live_sha ?graph_digest:live_dg ~warnings sess));
             Ok 0))
 
 let do_finish_r args : (int, cli_err) result =
@@ -728,7 +752,8 @@ let do_finish_r args : (int, cli_err) result =
           Db.with_tx_immediate db (fun db ->
             append_event_in db ~repo_id ~target_kind:sess.s_target_kind ~target_slug:sess.s_target_slug ev);
           let sess' = Red_ink.apply_event sess ev in
-          Render.print_verdict ~fmt:"json" (Red_ink.render_status_json sess');
+          Render.print_verdict ~fmt:"json"
+            (Red_ink.render_status_json ?graph_digest:snap.as_graph_digest sess');
           Ok 0))
 
 let run = function
