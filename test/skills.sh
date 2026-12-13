@@ -1081,7 +1081,7 @@ assert test -f "$repo/skills/induct-human-in-loop/SKILL.md"
 assert grep -qF 'name: induct-human-in-loop' "$repo/skills/induct-human-in-loop/SKILL.md"
 assert grep -qF 'induct-human-in-loop' "$repo/skills/induct/SKILL.md"
 assert grep -qF 'unattended no-human rails are the default' "$repo/skills/induct/SKILL.md"
-assert grep -qF 'post-`/red-ink` compaction (Ticket #60)' "$repo/skills/induct-quest/SKILL.md"
+assert grep -qF 'Pre-flight & boundary compaction (Tickets #39, #60, #73)' "$repo/skills/induct-quest/SKILL.md"
 assert grep -qF '/compact' "$repo/skills/induct-quest/SKILL.md"
 assert grep -qF 'Ticket #63' "$repo/skills/induct-quest/SKILL.md"
 assert grep -qF 'Eagerly apply concrete follow-ups' "$repo/skills/warden/SKILL.md"
@@ -1151,5 +1151,16 @@ for dir in "${core_dirs[@]}"; do
 done
 assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
 assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
+
+# db-schema-guard-and-warden-hygiene skills.1 (Tickets #39, #60, #73): unified post-/red-ink,
+# post-/red-chair, and node_fin compaction checkpoints in global core skill induct-quest
+for dir in "${core_dirs[@]}"; do
+  iq="$dir/induct-quest/SKILL.md"
+  assert grep -qF 'Pre-flight & boundary compaction (Tickets #39, #60, #73)' "$iq"
+  assert grep -qF '/red-ink' "$iq"
+  assert grep -qF '/red-chair' "$iq"
+  assert grep -qF 'node_fin' "$iq"
+  assert grep -qF 'scratchpad read --active --format md' "$iq"
+done
 
 printf 'skills tests: ok (%s assertions)\n' "$checks"

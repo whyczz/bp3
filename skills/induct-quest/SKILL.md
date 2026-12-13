@@ -11,9 +11,11 @@ Use `induct-quest-yolo` to run one quest this way with no human present (legacy 
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
-## Pre-flight: post-`/red-ink` compaction (Ticket #60)
+## Pre-flight & boundary compaction (Tickets #39, #60, #73)
 
-When chaining `/induct` right after `/red-ink` in the same session, recommend running `/compact` or opening a fresh session first so long `/red-ink` transcript history does not trigger `context_bloat`. When compacting, preserve the quest slug and desk path, then immediately re-read live state via `bp3 q r <quest>` (and `bp3 q <quest> scratchpad read --active --format md` when scratchpad entries exist) instead of relying on compacted memory.
+- **Before starting (post-`/red-ink` or post-`/red-chair`):** when chaining `/induct` right after `/red-ink` or `/red-chair` in the same session, recommend running `/compact` or opening a fresh session first so long planning/review transcript history does not trigger `context_bloat`.
+- **Between heavy nodes (`node_fin` boundary):** on multi-node quests or when context approaches `80%` of the harness window, checkpoint cleanly at `node_fin` with `/compact` before starting the next node.
+- **Re-hydrate from SQLite, never memory:** when compacting, preserve the quest slug and desk path, then immediately re-read live state via `bp3 q r <quest>` (and `bp3 q <quest> scratchpad read --active --format md` when scratchpad entries exist).
 
 ## Procedure
 
@@ -28,9 +30,7 @@ When chaining `/induct` right after `/red-ink` in the same session, recommend ru
    `--prepare-desk`, and author only inside it (desks live centrally under
    `/tmp/bp3-desks/` in self and host modes; override via `BP3_DESKS_DIR`,
    with automatic stale-worktree recovery after reboot).
-   One session per quest: this session runs this quest and no other (if
-   chaining right after a long `/red-ink`, `/compact` or open a fresh session
-   first to avoid `context_bloat`). Run
+   One session per quest: this session runs this quest and no other. Run
    `bp3 q check <quest>` up front when the quest uses `quest.json` chapters
    to verify zero blocking chapter gaps. For live invariants, gotchas, or
    worker handoffs that should survive compaction without dirtying git,
