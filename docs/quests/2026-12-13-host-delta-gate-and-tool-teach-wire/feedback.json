@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-host-delta-gate-and-tool-teach-wire",
+  "date": "2026-12-13",
+  "human_feedback": "Resolved both interop tickets cleanly on cycle 1 attempt 1 with 0 findings across all 4 cold graders (4/4 verbatim briefs, 38/38 suites, red-first red on both nodes): cycle >= 2 Correctness delta briefs now resolve host backpack.json#execution.gate -> context.json#chapters.grading.gate.command -> 'the repo gate' (#88), and bp3 tool teach scopes Dewey 4-class HTTP JSON strictly to verified live health/schema probes, omits unverified wire claims offline, renders declared exit_codes in a separate ## Exit codes section, and supports optional flat schema.data.data_wire_format (#93).",
+  "warden_summary": {
+    "sessions_scanned": 5,
+    "human_turns_count": 1,
+    "planned_gates": [],
+    "scratchpad_gotchas": [],
+    "counts": {
+      "by_layer": { "git": 0, "session": 0 },
+      "by_rule": {},
+      "total": 0
+    },
+    "grade_rule_ids": {
+      "craft.challenge-stale-constraints": 1,
+      "craft.explicit-over-implicit": 1,
+      "craft.simple-made-easy-density": 1,
+      "craft.small-cohesive-units": 1
+    },
+    "findings": []
+  },
+  "human_involvement": {
+    "induct_turns": 0,
+    "notes": "1 init turn ('go') after /compact; zero mid-quest human turns, zero retries, zero blocks, zero grader or Warden findings."
+  },
+  "proposals": [
+    {
+      "id": "p1-hoist-brief-non-empty-opt",
+      "rank": 1,
+      "title": "Hoist local trim-and-non-empty Option.bind helper in src/quest/brief.ml if touched again",
+      "evidence": "node-brief-1-host-delta-gate c1 craft FOLLOW-UPS (src/quest/brief.ml:28-31,127,261,267)",
+      "target_files": ["src/quest/brief.ml"],
+      "disposition": "skipped"
+    }
+  ]
+}
