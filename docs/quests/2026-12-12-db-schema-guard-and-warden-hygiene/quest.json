@@ -1,0 +1,405 @@
+{
+  "version": 1,
+  "quest": "2026-12-12-db-schema-guard-and-warden-hygiene",
+  "status": "proposed",
+  "date": "2026-12-12",
+  "title": "Self-Mode DB Schema Guard, Warden Subagent & Command Hygiene, and Induct Compaction Checkpoints",
+  "tldr": "Guard unlanded self-mode dev builds from auto-migrating shared bp3.sqlite, filter cold subagent prompts from warden human-log, strip leading cd prefixes in cmd_head, and add induct-quest compaction checkpoints.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [78, 79, 80, 73, 39],
+  "chapters": {
+    "shape": {
+      "problem": "Running an unlanded self-mode bp3 dev binary that bumps Db.current_version silently auto-migrates shared ~/.local/share/bp3/bp3.sqlite and locks out sibling desks; bp3 warden human-log counts cold grader/pass Pi subagent prompts as red-ink human input; Tx.cmd_head slices at 80 chars before stripping leading cd <desk> && prefixes, collapsing distinct test runs into false-positive tool_retry_loop findings; and induct-quest lacks compaction checkpoints for post-/red-chair chaining and heavy multi-node boundaries.",
+      "goal": "Block unlanded self-mode dev binaries from auto-migrating the shared default bp3.sqlite unless opted in via BP3_ALLOW_SCHEMA_MIGRATE=1 (unifying open+PRAGMA+migrate in Db.open_db for Db.with_db and Store.open_cached_db while preserving Db_backup.check pre-WAL integrity verification), filter cold Grade/Pass subagent sessions at the shared cached Warden_io boundary, strip leading cd <dir> && / ; prefixes once inside Tx.cmd_head before the 80-char slice, and unify post-/red-ink, post-/red-chair, and node_fin compaction guidance in skills/induct-quest/SKILL.md.",
+      "demo": [
+        "$ BP3_SELF_ROOT=/tmp/bp3-desks/bp3-test/quests/q ./bin/bp3 db info  # against older-schema default bp3.sqlite -> refuses E_DB_ERROR guiding to BP3_DB=<tmp> or BP3_ALLOW_SCHEMA_MIGRATE=1",
+        "$ BP3_ALLOW_SCHEMA_MIGRATE=1 ./bin/bp3 db info  # explicit opt-in -> migrates cleanly",
+        "$ bp3 warden human-log <quest>  # with cold Pi grader ('Grade node [correctness] at abc1234 in quest ...') and pass ('Pass quest/exit [red-chair] (...)') transcripts -> 0 subagent sessions or turns leaked",
+        "$ bp3 warden <quest>  # 3 failing turns running 'cd /tmp/bp3-desks/.../quests/long-slug && bash test/a.sh', '... && bash test/b.sh', '... && bash test/c.sh' -> distinct cmd_heads, 0 false identical-cmd tool_retry_loop"
+      ],
+      "success_picture": [
+        "An unlanded self-mode dev binary refuses to auto-migrate an existing shared non-ephemeral default bp3.sqlite unless BP3_ALLOW_SCHEMA_MIGRATE=1 or an explicit BP3_DB / non-default path is set (including callers passing ~path:(Db.resolve_path ()) such as bp3 db info), while installed binaries and BP3_DB scratch test runs migrate normally.",
+        "Db.with_db and Store.open_cached_db share one Db.open_db helper, and Db_backup.check keeps verify_integrity_raw before WAL/migrate (preserving E_DB_CORRUPT on corrupt files) while calling guard-aware Db.migrate.",
+        "bp3 warden human-log, --session latest, and bp3 warden human_turns_count exclude cold grader ('Grade ... at ... (full SHA | in quest ') and pass ('Pass (quest|map|red-ink)/(entry|exit) [') subagent sessions without double-parsing files, suppressing real human prompts, or breaking Pi_tx.parse metrics joins.",
+        "Tx.cmd_head strips leading cd [-L|-P] <dir> (&& | ;) wrappers once before slicing 80 chars, fixing tool_retry_loop and full_gate_in_author across Claude, AGY, and Pi transcripts.",
+        "skills/induct-quest/SKILL.md covers post-/red-ink, post-/red-chair, and heavy node_fin /compact boundaries in one concise checkpoint flow and passes make check-full."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited Db.migrate and its 3 callers (Db.with_db, Store.open_cached_db, Db_backup.check including pre-WAL verify_integrity_raw and ~path:(Db.resolve_path ()) callers), Warden_io shared session-turn loaders and Pi_tx.parse_interactions, Tx.cmd_head across all 3 transcript parsers and Warden plug_tool_retry_loop/plug_full_gate_in_author, and skills/induct-quest/SKILL.md alongside SQLite PRAGMA user_version docs, Expand-Migrate-Contract, Chroma context-rot, and Anthropic context engineering guidance.",
+        "files_read": [
+          "src/db/db.ml",
+          "src/db/db_backup.ml",
+          "src/quest/store.ml",
+          "src/quest/tx.ml",
+          "src/quest/pi_tx.ml",
+          "src/quest/brief.ml",
+          "src/quest/pass.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "skills/induct-quest/SKILL.md",
+          "test/unit/test_db.ml",
+          "test/unit/test_warden.ml",
+          "test/skills.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://www.sqlite.org/pragma.html#pragma_user_version",
+            "takeaway": "SQLite exposes a single 32-bit user_version integer and delegates migration gating and compatibility enforcement to application startup code."
+          },
+          {
+            "source": "https://martinfowler.com/bliki/ParallelChange.html",
+            "takeaway": "Separating unlanded schema changes from shared live state prevents parallel worktrees from breaking concurrent readers on older builds."
+          },
+          {
+            "source": "https://research.trychroma.com/context-rot",
+            "takeaway": "LLM recall degrades well before hard context windows fill, justifying proactive compaction at clean phase and node_fin boundaries."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents",
+            "takeaway": "Boundary compaction paired with deterministic external state reload (bp3 q r + scratchpad_entries) outperforms monolithic long transcripts."
+          }
+        ],
+        "constraints_challenged": [
+          "Rejected desk-isolated DB forks and dual schema_compat_version columns: a single pure guard in Db.migrate prevents unlanded self-mode auto-migration without splitting control-plane truth.",
+          "Caught explicit_override bypass: callers like Db.info and Db_backup pass ~path:(Db.resolve_path ()), so explicit_override must compare against resolve_default_path () / BP3_DB rather than checking path = Some _.",
+          "Preserved Db_backup.check pre-WAL verify_integrity_raw ordering so corrupt DB files still fail with E_DB_CORRUPT instead of E_DB_ERROR.",
+          "Tightened cold subagent prompt matching to exact bp3 brief/stub signatures ('Grade ... at ... (full SHA | in quest ' and 'Pass (quest|map|red-ink)/(entry|exit) [') and filtered on already-parsed cached turns without double-parsing files.",
+          "Stripped leading cd [-L|-P] <dir> (&& | ;) once inside Tx.cmd_head BEFORE the 80-char slice (no duplicate normalizer in plug_tool_retry_loop) and dropped retired /induct-quest-yolo aliases + non-existent local core skill dirs."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Unified Db.open_db helper (for Db.with_db and Store.open_cached_db), guard-aware Db.migrate_with / Db.migrate (including Db_backup.check after verify_integrity_raw), and pure self-mode schema migration guard (BP3_ALLOW_SCHEMA_MIGRATE=1 opt-in)",
+        "Pure Warden.is_cold_subagent_prompt matcher and shared cached session filtering in src/warden/warden_io.ml (keeping human-log, --session latest, sessions[], ev_human_turns_count, and count_quest_human_turns_fast aligned while leaving Pi_tx.parse metrics intact)",
+        "Pure Tx.strip_leading_cd normalizer called once inside Tx.cmd_head before 80-char truncation (handling quoted paths, -L/-P flags, and zero-whitespace && / ; separators)",
+        "Unified post-/red-ink, post-/red-chair, and node_fin /compact checkpoint rules in global core skill skills/induct-quest/SKILL.md + test/skills.sh",
+        "Unit tests (test_db.ml, test_warden.ml, test_pi_tx.ml) and shell E2E coverage (test/warden.sh, test/db-backup.sh, test/mode.sh, test/skills.sh)"
+      ],
+      "out": [
+        "Forking separate per-desk SQLite files or introducing a second schema_compat_version header",
+        "Modifying Pi extension session directory layout (extensions/bp3/tiers.ts) or altering Pi_tx.parse s_user_steps",
+        "Resurrecting retired /induct-quest-yolo or /induct-yolo aliases or rendering global core skill induct-quest into repo-local .agents/skills/",
+        "Adding any new CLI subcommands, languages, or libraries to context.json#chapters.rules"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "BP3_ALLOW_SCHEMA_MIGRATE=1 (optional env opt-in allowing an unlanded self-mode dev binary to migrate the shared default bp3.sqlite)",
+        "BP3_DB=<path> (explicit DB override, always allowed to migrate)",
+        "bp3 warden [<quest>] and bp3 warden human-log (<quest> | --session <id|latest>)",
+        "skills/induct-quest/SKILL.md"
+      ],
+      "outputs": [
+        "E_DB_ERROR with actionable guidance when an unlanded self-mode dev binary attempts to bump PRAGMA user_version on an existing shared non-ephemeral default bp3.sqlite without BP3_ALLOW_SCHEMA_MIGRATE=1",
+        "bp3 warden human-log omitting cold grader/pass subagent sessions from both sessions[] and interactions[] (and --session latest skipping cold subagents; matching bp3 warden human_turns_count)",
+        "Tx.cmd_head returning the actual command after leading cd [-L|-P] <dir> (&& | ;) (e.g., 'make check' instead of truncated 'cd /tmp/bp3-desks/... && ')",
+        "Updated skills/induct-quest/SKILL.md covering post-/red-ink, post-/red-chair, and heavy node_fin compaction checkpoints"
+      ],
+      "error_codes": [
+        "E_DB_ERROR (exit 1 when an unlanded self-mode dev binary attempts an unguarded shared DB migration, or when DB schema ver > current_version)",
+        "E_DB_CORRUPT (preserved in Db_backup.check when a corrupt file fails verify_integrity_raw before WAL/migrate)"
+      ]
+    },
+    "design": {
+      "summary": "Fix three operational papercuts at their exact owning roots and consolidate induct-quest compaction guidance: (1) Db.open_db centralizes SQLite open/PRAGMA/migrate for Db.with_db and Store.open_cached_db, while Db.migrate_with blocks unlanded self-mode dev builds from auto-migrating the shared default DB without BP3_ALLOW_SCHEMA_MIGRATE=1 (computing explicit_override via BP3_DB or db_path <> resolve_default_path (), and keeping Db_backup.check's verify_integrity_raw strictly before WAL/migrate); (2) Warden.is_cold_subagent_prompt + Warden_io cached turn filtering drops cold Grade/Pass subagent transcripts across human-log, --session latest, and human_turns_count without double-parsing or touching Pi_tx.parse; (3) Tx.strip_leading_cd normalizes leading cd wrappers once inside Tx.cmd_head before the 80-char slice; (4) skills/induct-quest/SKILL.md consolidates /red-ink, /red-chair, and node_fin compaction checkpoints.",
+      "data_models": [
+        "Zero new SQLite tables, columns, or Tx.tool_event fields",
+        "Pure predicate inputs for Db.should_block_self_schema_migrate: db_path, default_path, bp3_db_env, self_root, exe_path, allow_migrate, cur_ver, target_ver"
+      ],
+      "state_machine": [
+        "Db.migrate_with: cur_ver = target_ver -> no-op; cur_ver = 0 -> fresh init; 0 < cur_ver < target_ver -> check should_block_self_schema_migrate (if true -> E_DB_ERROR; else migrate in BEGIN IMMEDIATE); cur_ver > target_ver -> E_DB_ERROR."
+      ],
+      "functions": [
+        "Db.resolve_default_path () : string — resolves default XDG_DATA_HOME/HOME bp3.sqlite path ignoring BP3_DB",
+        "Db.is_self_dev_binary ~self_root ~exe_path : bool — true when self_root is non-empty or exe_path contains \"/_build/\" or is under \"/tmp/bp3-desks/\" or \"/private/tmp/bp3-desks/\"",
+        "Db.should_block_self_schema_migrate ~db_path ~default_path ~bp3_db_env ~self_root ~exe_path ~allow_migrate ?(ephemeral_check = is_ephemeral_path) ~cur_ver ~target_ver : bool — blocks iff 0 < cur_ver < target_ver && bp3_db_env = None && db_path = default_path && not (ephemeral_check db_path) && not allow_migrate && is_self_dev_binary ~self_root ~exe_path",
+        "Db.open_db ?path () : Sqlite3.db — shared open + busy_timeout/WAL/foreign_keys + guard-aware migrate helper reused by Db.with_db and Store.open_cached_db (Db_backup.check keeps verify_integrity_raw before WAL + Db.migrate ~db_path:p)",
+        "Warden.is_cold_subagent_prompt (raw : string) : bool — matches 'Grade ' + ' at ' + (' (full SHA ' | ' in quest ') or 'Pass (quest|map|red-ink)/(entry|exit) ['",
+        "Warden_io.is_cold_subagent_turns (turns : Tx.human_turn list) : bool — filters on already-parsed cached turns inside load_quest_turns_for_session, load_human_log_quest (before building sessions[]), load_human_log_session (and pick_session_file for --session latest), and load_session_evidence",
+        "Tx.strip_leading_cd (s : string) : string — iteratively strips leading `cd [-L|-P] <quoted-or-unquoted-dir> (&& | ;)` wrappers (including zero-whitespace separators) once inside Tx.cmd_head before 80-char truncation"
+      ],
+      "layout": [
+        "src/db/db.ml                 (add resolve_default_path, is_self_dev_binary, should_block_self_schema_migrate, migrate_with, open_db; wire into migrate & with_db)",
+        "src/db/db_backup.ml          (keep verify_integrity_raw before WAL, then call guard-aware Db.migrate ~db_path:p)",
+        "src/quest/store.ml           (reuse Db.open_db in open_cached_db)",
+        "src/quest/tx.ml              (add strip_leading_cd and call once inside cmd_head before 80-char slice)",
+        "src/warden/warden.ml         (add is_cold_subagent_prompt)",
+        "src/warden/warden_io.ml      (filter cold subagent turns using shared cache in load_quest_turns_for_session, load_human_log_quest, load_human_log_session/--session latest, and load_session_evidence)",
+        "skills/induct-quest/SKILL.md (unify post-/red-ink, post-/red-chair, and node_fin compaction checkpoints; remove redundant inline parenthetical)",
+        "test/unit/test_db.ml         (unit tests for should_block_self_schema_migrate matrix + real SQLite v4->v5 blocked/allowed via Db.migrate_with + E_DB_CORRUPT preserved)",
+        "test/unit/test_warden.ml     (unit tests for is_cold_subagent_prompt positive/negative + cd-stripped cmd_head feeding tool_retry_loop and full_gate_in_author)",
+        "test/unit/test_pi_tx.ml      (unit test confirming Pi_tx cmd_head strips cd && / ; / quoted / -P while s_user_steps keeps Grade step intact)",
+        "test/warden.sh & test/skills.sh (E2E cold Pi grader/pass skipped from human-log + induct-quest compaction skill checks)"
+      ],
+      "names": [
+        "BP3_ALLOW_SCHEMA_MIGRATE — explicit env var ('1' or 'true') opting an unlanded self-mode dev binary into migrating the shared default bp3.sqlite",
+        "Db.open_db — shared SQLite opener applying WAL/busy_timeout/foreign_keys pragmas and guarded Db.migrate",
+        "Db.migrate_with — injectable migration entrypoint enabling real SQLite v4->v5 guard tests inside /tmp",
+        "Warden.is_cold_subagent_prompt — pure classifier for exact bp3 Grade/Pass cold subagent brief headers",
+        "Tx.strip_leading_cd — pure shell prefix normalizer stripping leading cd [-L|-P] <dir> (&& | ;) once inside Tx.cmd_head before 80-char slicing"
+      ],
+      "concepts": [
+        "Unlanded self-mode dev build: a bp3 invocation with BP3_SELF_ROOT set or running from _build/ or /tmp/bp3-desks/, distinct from an installed host binary under ~/.local/bin/bp3.",
+        "Cold subagent session: a headless grader or planning-pass transcript whose first user prompt matches bp3's exact Grade/Pass brief signature, excluded from human-involvement logs.",
+        "Boundary compaction: running /compact at clean phase transitions (post-/red-ink, post-/red-chair, or heavy node_fin) and immediately re-hydrating live truth via bp3 q r and scratchpad read."
+      ],
+      "pseudocode": [
+        "def should_block_self_schema_migrate(db_path, default_path, bp3_db_env, self_root, exe_path, allow_migrate, ephemeral_check, cur_ver, target_ver) -> bool:",
+        "    if cur_ver <= 0 or cur_ver >= target_ver or bp3_db_env is not None or db_path != default_path:",
+        "        return False",
+        "    if ephemeral_check(db_path) or allow_migrate:",
+        "        return False",
+        "    return is_self_dev_binary(self_root, exe_path)",
+        "",
+        "def strip_leading_cd(cmd: str) -> str:",
+        "    # repeatedly strip 'cd [-L|-P] <quoted-or-unquoted-token> (&& | ;)' while non-empty command remains",
+        "    while (rest := match_cd_sep(cmd.lstrip())) is not None and rest.strip():",
+        "        cmd = rest",
+        "    return cmd.strip()",
+        "",
+        "def is_cold_subagent_prompt(prompt: str) -> bool:",
+        "    s = prompt.lstrip()",
+        "    is_grade = s.startswith('Grade ') and ' at ' in s and (' (full SHA ' in s or ' in quest ' in s)",
+        "    is_pass = any(s.startswith(f'Pass {sk}/{st} [') for sk in ('quest','map','red-ink') for st in ('entry','exit'))",
+        "    return is_grade or is_pass"
+      ],
+      "diagrams": [
+        {
+          "title": "DB Migration Guard & Warden Hygiene Flow",
+          "format": "ascii",
+          "lines": [
+            "1) DB Guard:  Db.with_db / Store.open_cached_db -> Db.open_db -> PRAGMAs -> Db.migrate",
+            "              Db_backup.check -> verify_integrity_raw (E_DB_CORRUPT) -> WAL -> Db.migrate",
+            "                if 0 < ver < current && db_path == default_path && BP3_DB unset && self_dev && !allow -> E_DB_ERROR",
+            "",
+            "2) Human-Log: cached_turns -> Warden_io.is_cold_subagent_turns (tight Grade/Pass header)",
+            "                skips subagents in human-log, sessions[], --session latest, human_turns_count",
+            "",
+            "3) Retry Key: raw bash cmd -> Tx.strip_leading_cd -> 80-char Tx.cmd_head (all 3 parsers)",
+            "                'cd /tmp/bp3-desks/... && bash test/a.sh' -> 'bash test/a.sh'"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Check Db.is_explicit_db_override ?path () (returns true whenever path = Some _)",
+          "why_rejected": "Silently bypassed by `Db.info`, `Db_backup`, `Warden_io`, `Map_store`, `Worktree`, and `Hooks` which all pass `~path:(Db.resolve_path ())`; comparing `db_path = resolve_default_path ()` with `BP3_DB` unset closes the hole."
+        },
+        {
+          "option": "Route Db_backup.check through Db.open_db before verify_integrity_raw",
+          "why_rejected": "Runs PRAGMA journal_mode = WAL and Db.migrate before verify_integrity_raw, causing corrupt files to raise E_DB_ERROR instead of E_DB_CORRUPT."
+        },
+        {
+          "option": "Strip cd prefixes in both Tx.cmd_head and Warden.plug_tool_retry_loop",
+          "why_rejected": "Redundant: every transcript parser calls Tx.cmd_head, so stripping once before the 80-char slice fixes all parsers and Warden plugs in one place."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Existing tests run ./bin/bp3 (BP3_SELF_ROOT set) against scratch DBs in /tmp or via BP3_DB",
+          "mitigation": "Guard exempts BP3_DB env overrides, non-default paths, and ephemeral paths (/tmp, /var/folders); test_db.ml uses injectable Db.migrate_with to verify real v4->v5 refusal inside /tmp."
+        },
+        {
+          "scenario": "Corrupt non-SQLite file passed to bp3 db check",
+          "mitigation": "Db_backup.check keeps verify_integrity_raw strictly before WAL and guard-aware Db.migrate, preserving E_DB_CORRUPT."
+        },
+        {
+          "scenario": "Human prompt starts with 'Grade this PR at the end' or 'Pass a/b [note]', or --session latest runs right after a cold Pi grade",
+          "mitigation": "Tight exact-signature match ('Grade ... at ... (full SHA | in quest ' and 'Pass (quest|map|red-ink)/(entry|exit) [') spares normal prompts, and --session latest skips cold subagent files."
+        },
+        {
+          "scenario": "Zero-whitespace cd separators (cd /tmp/foo;make check), quoted paths with spaces, -L/-P flags, or bare 'cd /tmp/foo'",
+          "mitigation": "Tx.strip_leading_cd parses optional -L/-P, single/double quotes, and '&&'/';' with optional whitespace, and preserves bare 'cd /tmp/foo' when no command follows."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Self-mode schema migration guard path check & Db_backup.check ordering",
+        "before": "Checked Db.is_explicit_db_override ?path () and routed Db_backup.check through Db.open_db",
+        "after": "Compare db_path = resolve_default_path () with BP3_DB unset; keep Db_backup.check running verify_integrity_raw before WAL and guard-aware Db.migrate",
+        "owner_words": "Exit Pass Red Chair #1 & #2 and Simplifier #1",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "Single-pass cold subagent filtering & single-site cd stripping",
+        "before": "Filtered in discover_quest_sessions_with (uncached) and duplicated cd stripping in plug_tool_retry_loop",
+        "after": "Filter once on cached parsed turns with tight Grade/Pass signatures (+ --session latest skip); strip leading cd once inside Tx.cmd_head",
+        "owner_words": "Exit Pass Simplifier #2 & #3 and Red Chair #4 & #5",
+        "date": "2026-12-12"
+      },
+      {
+        "topic": "Core skill target & independent DAG for skills.1",
+        "before": "skills.1 depended on db.1/warden.1 and listed local .agents/skills/ dirs",
+        "after": "Set skills.1 depends_on=[] and output strictly skills/induct-quest/SKILL.md, test/skills.sh (global core_skills verified under isolated BP3_GLOBAL_HOME)",
+        "owner_words": "Exit Pass Red Chair #3 and Simplifier #4",
+        "date": "2026-12-12"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry-simplifier-1",
+          "layer": "llm",
+          "rule_id": "simplifier.simplify",
+          "severity": "major",
+          "claim": "Guard unlanded self-mode auto-migration in Db.migrate with BP3_ALLOW_SCHEMA_MIGRATE=1 instead of adding desk DB forks or dual compat schemas.",
+          "evidence": "src/db/db.ml:544-600, bin/bp3:14-20",
+          "disposition": "settled",
+          "resolution": "Implemented single pure guard should_block_self_schema_migrate in Db.ml with BP3_ALLOW_SCHEMA_MIGRATE=1 opt-in."
+        },
+        {
+          "id": "exit-red-chair-1",
+          "layer": "llm",
+          "rule_id": "red-chair.explicit-override-bypass",
+          "severity": "critical",
+          "claim": "Db.is_explicit_db_override ?path () returns true whenever path = Some _, silently disabling the guard across Db.info, Db_backup, Warden_io, Map_store, Worktree, and Hooks.",
+          "evidence": "src/db/db.ml:111-114,652-654, src/db/db_backup.ml:216,250",
+          "disposition": "settled",
+          "resolution": "Determine explicit override from BP3_DB being non-empty OR db_path <> resolve_default_path () inside Db.migrate_with / Db.open_db."
+        },
+        {
+          "id": "exit-red-chair-2",
+          "layer": "llm",
+          "rule_id": "red-chair.db-backup-corrupt-order",
+          "severity": "critical",
+          "claim": "Replacing Db_backup.check with Db.open_db runs WAL/migrate before verify_integrity_raw, breaking E_DB_CORRUPT detection.",
+          "evidence": "src/db/db_backup.ml:262-266, test/unit/test_db.ml:246-255, test/db-backup.sh:102-106",
+          "disposition": "settled",
+          "resolution": "Share Db.open_db across Db.with_db and Store.open_cached_db only; keep Db_backup.check calling verify_integrity_raw before WAL and guard-aware Db.migrate ~db_path:p."
+        },
+        {
+          "id": "exit-simplifier-2",
+          "layer": "llm",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "claim": "Drop redundant Tx.strip_leading_cd call inside Warden.plug_tool_retry_loop; stripping once inside Tx.cmd_head fixes all 3 parsers and Warden plugs.",
+          "evidence": "src/quest/tx.ml:205-213, src/warden/warden.ml:808-809",
+          "disposition": "settled",
+          "resolution": "Removed duplicate stripping from Warden.plug_tool_retry_loop; strip once inside Tx.cmd_head before 80-char slice."
+        },
+        {
+          "id": "exit-red-chair-3",
+          "layer": "llm",
+          "rule_id": "red-chair.core-vs-local-skills-target",
+          "severity": "major",
+          "claim": "induct-quest is a global-only core_skill never rendered in .agents/skills/, .claude/skills/, or .pi/skills/.",
+          "evidence": "src/skills/skills.ml:5-10, test/mode.sh:90-103, context.json:497-501",
+          "disposition": "settled",
+          "resolution": "Removed local skill directories and re-render wording from skills.1; output is strictly skills/induct-quest/SKILL.md, test/skills.sh and depends_on=[]."
+        },
+        {
+          "id": "exit-simplifier-3",
+          "layer": "llm",
+          "rule_id": "simplifier.collapse",
+          "severity": "minor",
+          "claim": "Avoid uncached double-parsing in discover_quest_sessions_with; filter on already-parsed cached turns and handle --session latest + ev_human_turns_count.",
+          "evidence": "src/warden/warden_io.ml:264-275,455-485,588-752",
+          "disposition": "settled",
+          "resolution": "Filter via is_cold_subagent_turns on cached turns in load_quest_turns_for_session, load_human_log_quest, load_human_log_session (--session latest skips cold subagents), and load_session_evidence."
+        },
+        {
+          "id": "exit-red-chair-5",
+          "layer": "llm",
+          "rule_id": "red-chair.subagent-prompt-false-positive",
+          "severity": "minor",
+          "claim": "Loose 'Grade ... at ...' / 'Pass .../... [' matcher risks dropping real human prompts.",
+          "evidence": "src/quest/brief.ml:303,313, src/quest/pass.ml:156",
+          "disposition": "settled",
+          "resolution": "Tightened is_cold_subagent_prompt to exact bp3 signatures ('Grade ... at ... (full SHA | in quest ' and 'Pass (quest|map|red-ink)/(entry|exit) [')."
+        },
+        {
+          "id": "exit-red-chair-6",
+          "layer": "llm",
+          "rule_id": "red-chair.test-db-ephemeral-guard-and-cd-flags",
+          "severity": "minor",
+          "claim": "Testing real v4->v5 guard inside /tmp needs injectable Db.migrate_with, and Tx.strip_leading_cd should handle zero-whitespace separators, quoted paths, and -L/-P flags.",
+          "evidence": "src/db/db.ml:123-127, test/unit/test_db.ml:5-17",
+          "disposition": "settled",
+          "resolution": "Exposed Db.migrate_with for test_db.ml and specified quoted paths, -L/-P flags, and zero-whitespace &&/; in Tx.strip_leading_cd."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "engineering-canon.information-hiding-transfers-the",
+        "learning-and-org-scale.always-loaded-context-beats"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-db-1-self-mode-schema-guard",
+        "node": "db.1",
+        "title": "self-mode-schema-guard",
+        "tldr": "Unify Db.open_db and guard unlanded self-mode dev builds from auto-migrating shared bp3.sqlite",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Unify SQLite open/PRAGMA/migrate into Db.open_db across src/db/db.ml and src/quest/store.ml (keeping Db_backup.check running verify_integrity_raw before WAL and guard-aware Db.migrate ~db_path:p), add pure Db.should_block_self_schema_migrate and injectable Db.migrate_with checking db_path = resolve_default_path () && BP3_DB unset (blocking unlanded self-mode dev builds unless BP3_ALLOW_SCHEMA_MIGRATE=1), and cover with unit and shell tests.",
+        "output": "src/db/db.ml, src/db/db_backup.ml, src/quest/store.ml, test/unit/test_db.ml",
+        "acceptance": {
+          "objective": "Verify self-mode DB migration guard blocks unguarded shared default DB upgrades (even via ~path:(Db.resolve_path ())) while allowing explicit BP3_DB, ephemeral paths, installed binaries, BP3_ALLOW_SCHEMA_MIGRATE=1, and preserving E_DB_CORRUPT.",
+          "prove_by": [
+            "make check (test_db.ml covers should_block_self_schema_migrate matrix, real SQLite v4->v5 refusal & BP3_ALLOW_SCHEMA_MIGRATE=1 opt-in via Db.migrate_with, and E_DB_CORRUPT on corrupt files)",
+            "bash test/db-backup.sh && bash test/mode.sh",
+            "make check-full"
+          ],
+          "done_when": "make check, test/db-backup.sh, test/mode.sh, and make check-full pass with zero regressions.",
+          "trace": [
+            "design trace: Db.migrate_with on non-ephemeral default_path with v4 DB, BP3_DB=None, self_root=Some(...), allow_migrate=false -> raises E_DB_ERROR without bumping user_version",
+            "design trace: same call with allow_migrate=true or bp3_db_env=Some(...) -> migrates cleanly to v5; corrupt file in Db_backup.check -> raises E_DB_CORRUPT"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-1-subagent-filter-and-cd-strip",
+        "node": "warden.1",
+        "title": "subagent-filter-and-cd-strip",
+        "tldr": "Filter cold Grade/Pass subagent sessions from human-log and strip leading cd prefixes in Tx.cmd_head",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add Warden.is_cold_subagent_prompt (exact Grade/Pass cold brief headers) and skip cold subagent sessions on cached parsed turns in Warden_io (load_quest_turns_for_session, load_human_log_quest, load_human_log_session including --session latest, and load_session_evidence, leaving Pi_tx.parse metrics intact); add Tx.strip_leading_cd (handling -L/-P, quoted paths, zero-whitespace &&/;) called once inside Tx.cmd_head before 80-char truncation; and add unit + shell E2E coverage.",
+        "output": "src/quest/tx.ml, src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml, test/unit/test_pi_tx.ml, test/warden.sh",
+        "acceptance": {
+          "objective": "Verify human-log, --session latest, and human_turns_count exclude cold Grade/Pass subagent sessions without suppressing normal human prompts or breaking Pi_tx metrics, and cd-prefixed distinct failing commands never collapse into false tool_retry_loop findings.",
+          "prove_by": [
+            "make check (test_warden.ml covers is_cold_subagent_prompt positive/negative + cd-stripped cmd_head feeding tool_retry_loop & full_gate_in_author; test_pi_tx.ml covers cd-stripped cmd_head variants and intact s_user_steps)",
+            "bash test/warden.sh",
+            "make check-full"
+          ],
+          "done_when": "make check, test/warden.sh, and make check-full pass with zero regressions.",
+          "trace": [
+            "design trace: bp3 warden human-log with a Pi session whose first user prompt is 'Grade n1 [correctness] at abc1234 in quest q' -> session skipped from sessions[] and interactions[]",
+            "design trace: Tx.cmd_head 'cd -P \"/tmp/bp3-desks/my desk\" && bash test/g.sh' -> 'bash test/g.sh'"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-induct-compaction-boundaries",
+        "node": "skills.1",
+        "title": "induct-compaction-boundaries",
+        "tldr": "Consolidate post-/red-ink, post-/red-chair, and heavy node_fin compaction checkpoints in induct-quest skill",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [],
+        "intent": "Update global core skill skills/induct-quest/SKILL.md to prompt /compact or a fresh session when chaining /induct after /red-ink or /red-chair (#73) and at heavy node_fin boundaries (#39) while removing the duplicate inline parenthetical, and update test/skills.sh (which verifies global core_skills under isolated BP3_GLOBAL_HOME).",
+        "output": "skills/induct-quest/SKILL.md, test/skills.sh",
+        "acceptance": {
+          "objective": "Verify skills/induct-quest/SKILL.md concisely covers post-/red-ink, post-/red-chair, and node_fin /compact boundaries and passes make lint, test/skills.sh, and make check-full.",
+          "prove_by": [
+            "bash test/skills.sh (asserts post-/red-ink, post-/red-chair, and node_fin compaction checkpoint coverage with zero retired alias resurrection under isolated BP3_GLOBAL_HOME)",
+            "make lint && make check-full"
+          ],
+          "done_when": "skills/induct-quest/SKILL.md and test/skills.sh pass make lint, test/skills.sh, and make check-full cleanly.",
+          "trace": [
+            "design trace: grep -n 'red-chair\\|node_fin' skills/induct-quest/SKILL.md -> matches unified compaction guidance",
+            "design trace: bash test/skills.sh -> passes all assertions"
+          ]
+        }
+      }
+    ]
+  }
+}
