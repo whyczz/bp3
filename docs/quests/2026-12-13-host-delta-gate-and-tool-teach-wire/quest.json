@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-13-host-delta-gate-and-tool-teach-wire",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-13",
   "title": "Host Execution Gate in Delta Briefs and Scoped Tool Teach Wire Contract",
   "tldr": "Render host execution.gate instead of hardcoded ./scripts/receipt in cycle >= 2 delta briefs (#88) and scope tool teach's Dewey HTTP contract to verified discovery probes or schema-declared data wire format (#93).",
   "bump": "patch",
   "lifecycle": "alpha",
-  "closes_tickets": [88, 93],
+  "closes_tickets": [ 88, 93 ],
   "chapters": {
     "shape": {
       "problem": "Downstream host repos hit two concrete interop bugs: (1) src/quest/brief.ml:231 hardcodes `./scripts/receipt` in cycle >= 2 delta correctness briefs even when the host repo declares execution.gate in backpack.json and has no ./scripts/receipt (book-eater delta graders hit exit 127, Ticket #88); (2) src/tool/tool.ml:254-259 unconditionally prints the Dewey 4-class HTTP JSON envelope (status + error.guidance) as if every command speaks it, even though bp3 tool check only verifies health and schema probes and mixed-envelope tools like esc3 use {ok, data} / {ok, error:{code, message, facts, hint}} on data ops (Ticket #93).",
@@ -28,15 +28,10 @@
         "mode": "full",
         "summary": "Entry Pass audited src/quest/brief.ml, src/quest/context_spec.ml, src/quest/main.ml, src/quest/metrics_io.ml, src/tool/tool.ml, src/tool/tool_io.ml, src/tool/tool_cli.ml, test/unit/test_brief.ml, test/unit/test_tool.ml, test/g.sh, and test/tool.sh alongside MCP tool outputSchema, Anthropic agent tool-writing, RFC 9457, clig.dev, and Claude Code verification practices.",
         "files_read": [
-          "src/quest/brief.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/json_decode.ml",
-          "src/tool/tool.ml",
-          "src/tool/tool_io.ml",
-          "src/tool/tool_cli.ml",
-          "test/unit/test_brief.ml",
-          "test/unit/test_tool.ml",
-          "test/g.sh",
+          "src/quest/brief.ml", "src/quest/context_spec.ml",
+          "src/quest/json_decode.ml", "src/tool/tool.ml",
+          "src/tool/tool_io.ml", "src/tool/tool_cli.ml",
+          "test/unit/test_brief.ml", "test/unit/test_tool.ml", "test/g.sh",
           "test/tool.sh"
         ],
         "sota_refs": [
@@ -134,8 +129,7 @@
         "    for cand in (gate, grading_cmd):",
         "        if cand and cand.strip():",
         "            return f'run `{cand.strip()}`'",
-        "    return 'run the repo gate'",
-        "",
+        "    return 'run the repo gate'", "",
         "def render_teach_card(name, bin, summary, invariants, schema: SchemaDoc | None) -> tuple[TeachSource, str]:",
         "    if schema is None:",
         "        return ('context_fallback', truncate(4096, [header, discovery_fallback, invariants]))",
@@ -150,8 +144,7 @@
           "format": "ascii",
           "lines": [
             "backpack.json#execution.gate --+--> Brief.delta_gate_phrase --> Cycle >= 2 Correctness brief",
-            "context.json#grading.gate    --+",
-            "",
+            "context.json#grading.gate    --+", "",
             "<bin> health + <bin> schema (verified Dewey 4-class HTTP JSON)",
             "   |-- Live_schema -----> ## Discovery probe wire contract (health & schema — Dewey 4-class HTTP JSON)",
             "   |                      + optional ## Data wire contract (schema.data.data_wire_format)",
