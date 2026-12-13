@@ -1134,4 +1134,22 @@ for dir in "${dev_dirs[@]}"; do
 done
 assert grep -qF -- '--domain rich-web-ui' "$repo/AGENTS.md"
 
+# ui-wireframes-and-mobile-first skills.1 (Tickets #83, #84, #86, #87): Slice 1 ASCII UI wireframe,
+# optional mockup.html, mobile-first breakpoints, expert-ui dispatch, and craft.explicit-over-implicit
+for dir in "${core_dirs[@]}"; do
+  qf="$dir/quest/SKILL.md" ri="$dir/red-ink/SKILL.md"
+  assert grep -qF 'ASCII UI wireframe' "$qf"
+  assert grep -qF 'mockup.html' "$qf"
+  assert grep -qF 'mobile-first' "$qf"
+  assert grep -qF 'expert-ui' "$qf"
+  assert grep -qF 'craft.explicit-over-implicit' "$qf"
+  assert grep -qF 'ASCII UI wireframe' "$ri"
+  assert grep -qF 'mockup.html' "$ri"
+  assert grep -qF 'mobile-first' "$ri"
+  assert grep -qF 'expert-ui' "$ri"
+  assert grep -qF 'craft.explicit-over-implicit' "$ri"
+done
+assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
+assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"
