@@ -1,0 +1,12 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1797186463,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.631, "o", "== 1. Ticket #95: Host repo without scripts/ gates ./scripts/receipt & scripts/red-first ==\r\n"]
+[0.285, "o", "-- 1a. Host without scripts/ renders backpack.json#execution.gate --\r\n"]
+[0.002, "o", "\r\n## Gate\r\n- Command: `make check-full`\r\n"]
+[0.002, "o", "\r\n"]
+[0.001, "o", "== 2. Ticket #94: Findings-scoped vacuous_test_bounce classification ==\r\n"]
+[0.203, "o", "-- 2a. Committing scripts/receipt + scripts/red-first restores them on correctness brief --\r\n"]
+[0.113, "o", "\r\n## Gate\r\n- Command: `./scripts/receipt`\r\n"]
+[0.019, "o", "-- 2b. bp3 warden ignores CHECKED mutant receipt (node-fp) and catches FINDINGS vacuous defect (node-tp) --\r\n"]
+[0.092, "o", "\u001b[1;39m[\u001b[0m\r\n  \u001b[1;39m{\u001b[0m\r\n    \u001b[1;34m\"node\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"node-tp\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n    \u001b[1;34m\"severity\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"major\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n    \u001b[1;34m\"observed\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"matched \\\"stays green\\\"\"\u001b[0m\u001b[1;39m,\u001b[0m\r\n    \u001b[1;34m\"evidence_ref\"\u001b[0m\u001b[1;39m:\u001b[0m \u001b[0;32m\"ledger:node-tp:c1\"\u001b[0m\r\n  \u001b[1;39m}\u001b[0m\r\n\u001b[1;39m]\u001b[0m\r\n"]
+[0.007, "o", "\r\ndemo: ok\r\n"]
+[0.009, "x", "0"]
