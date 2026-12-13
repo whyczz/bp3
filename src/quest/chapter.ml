@@ -438,6 +438,21 @@ let is_failure_modes_gated (ctx : repo_ctx) =
   && is_forward_only_quest ctx.rc_quest
   && not (is_micro_quest ctx.rc_quest)
 
+let is_ui_wireframe_gated (ctx : repo_ctx) =
+  List.mem Backpack.Rich_web_ui ctx.rc_domains
+  && is_forward_only_quest ctx.rc_quest
+  && not (is_micro_quest ctx.rc_quest)
+
+let has_ascii_diagram (ds_opt : Quest_spec.design_chapter option) =
+  match ds_opt with
+  | Some ds ->
+      List.exists
+        (fun (d : Quest_spec.diagram_spec) ->
+          d.dg_format = "ascii"
+          && List.exists (fun l -> String.trim l <> "") d.dg_lines)
+        ds.ds_diagrams
+  | None -> false
+
 let check_contract (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   let contracts = all_contracts q in
@@ -514,6 +529,11 @@ let check_design (ctx : repo_ctx) =
           [ mk Design "chapter.missing_failure_modes" Major
               "Prod / high-blast-radius / web-automation / rich-web-ui quests must record chapters.design.failure_modes." ]
     else [] in
+  let missing_ui_wireframe =
+    if is_ui_wireframe_gated ctx && not (has_ascii_diagram ds_opt) then
+      [ mk Design "domain.missing_ui_wireframe" Major
+          "Forward-only non-micro rich-web-ui quests must include at least one non-blank ASCII UI wireframe in chapters.design.diagrams[] (format=\"ascii\")." ]
+    else [] in
   let missing_rb =
     if is_high_risk ctx then
       match q.blast_radius with
@@ -523,7 +543,7 @@ let check_design (ctx : repo_ctx) =
               "Prod / high-blast-radius quests must declare blast_radius.rollback." ]
     else [] in
   let texts = match ds_opt with None -> [] | Some ds -> design_chapter_texts ds in
-  missing_alt @ missing_fm @ missing_rb @ check_design_red_ink_dims ctx @ check_avoided_aliases ~chapter:Design ctx texts
+  missing_alt @ missing_fm @ missing_ui_wireframe @ missing_rb @ check_design_red_ink_dims ctx @ check_avoided_aliases ~chapter:Design ctx texts
 
 let check_decisions (ctx : repo_ctx) =
   let q = ctx.rc_quest in

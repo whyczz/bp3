@@ -864,6 +864,10 @@ let fragment_for_domain ~repo = function
             inv_rule =
               "Imperative pane/chart primitives (dockview-core v8.11+, lightweight-charts v5.4+) wire symmetric mount()/unmount() cleanup for listeners, observers, SSE/poll handles, and chart instances.";
             inv_enforced_by = None };
+          { Concepts.inv_id = "mobile-first-responsive";
+            inv_rule =
+              "Author mobile-first (<768px stacked/tabbed 100dvh, zero horizontal overflow at 390px without root overflow-x: hidden clipping, min-w-0 flex wrapping, >=24px/44px touch targets) before layering tablet (768..1279px) and desktop (>=1280px multi-pane Dockview); guard Vim Normal-mode shortcuts against input/textarea/select/contenteditable/IME focus.";
+            inv_enforced_by = None };
         ];
         df_languages = [
           { ls_name = "ocaml";
@@ -902,6 +906,13 @@ let fragment_for_domain ~repo = function
             r_enforcement = "grader";
             r_text =
               "Keep the lockfile-pinned Vite/Svelte 5 toolchain outside libs/ with zero dune file, verify svelte-check passes, and keep dune build / dune test (make check-full) 100% pure OCaml with zero Node or network calls.";
+            r_owner_class = false };
+          { r_id = "mobile-first-responsive-gate";
+            r_severity = "major";
+            r_scope = "code";
+            r_enforcement = "grader";
+            r_text =
+              "Verify mobile-first breakpoints (<768px stacked/tabbed 100dvh, 768..1279px compact 2-col/drawer, >=1280px multi-pane), zero horizontal overflow at 390px without root overflow-x: hidden clipping (min-w-0 flex children + scoped overflow-x: auto only on tables/charts), >=24px/44px touch targets, and input/IME-safe Vim shortcuts.";
             r_owner_class = false };
         ];
         df_craft_rules = [

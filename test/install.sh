@@ -147,7 +147,7 @@ echo base > a.txt; git add .; git commit -qm base
 ui_out=$(bp3 init-repo --lifecycle alpha --domain rich-web-ui) || fail "init-repo rich-web-ui: $ui_out"
 echo "$ui_out" | jq -e '.ok == true and .manifest_created == true and .domains == ["rich-web-ui"] and .context_created == true' >/dev/null || fail "init-repo rich-web-ui verdict: $ui_out"
 jq -e '.domain == "rich-web-ui" and .repo == "term-repo"' backpack.json >/dev/null || fail "rich-web-ui backpack.json: $(cat backpack.json)"
-jq -e '([.chapters.rules.languages[].name] == ["bash","ocaml","node"]) and ([.chapters.terms.invariants[].id] | index("zero-runtime-node-or-cdn") != null and index("csrf-csp-no-unsafe-dom") != null)' context.json >/dev/null || fail "rich-web-ui context.json: $(cat context.json)"
+jq -e '([.chapters.rules.languages[].name] == ["bash","ocaml","node"]) and ([.chapters.terms.invariants[].id] | length == 6 and index("zero-runtime-node-or-cdn") != null and index("csrf-csp-no-unsafe-dom") != null and index("mobile-first-responsive") != null) and ([.chapters.grading.rules[].id] | length == 3 and index("mobile-first-responsive-gate") != null) and ([.chapters.craft.rules[].id] | length == 3)' context.json >/dev/null || fail "rich-web-ui context.json: $(cat context.json)"
 mkdir -p libs/ui web
 printf '(library (name term_ui) (libraries yojson unix))\n' > libs/ui/dune
 printf 'let status = "ok"\n' > libs/ui/server.ml

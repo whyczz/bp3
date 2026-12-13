@@ -1485,4 +1485,30 @@ if qbad=$(q check xdep-bad --chapter scope --format json); then fail "q check xd
 echo "$qbad" | jq -e '.ok == false and any(.findings[]; .rule_id == "chapter.dep_missing_repo" and .severity == "major" and .evidence == "ghost-q:nope")' >/dev/null || fail "q check xdep-bad json: $qbad"
 rm -rf docs/quests/xdep-soft docs/quests/xdep-bad
 
+# --- Ticket #83: rich-web-ui quests require non-blank ASCII wireframe in chapters.design.diagrams[] ---
+ui_repo="$work/ui-wireframe-repo"
+mkdir -p "$ui_repo/docs/quests/ui-missing" "$ui_repo/docs/quests/ui-blank" "$ui_repo/docs/quests/ui-ok"
+cat > "$ui_repo/backpack.json" <<'EOF'
+{"version":1,"repo":"ui-wireframe-repo","lifecycle":"alpha","domain":"rich-web-ui","execution":{"gate":"true"}}
+EOF
+cat > "$ui_repo/docs/quests/ui-missing/quest.json" <<'EOF'
+{"version":1,"quest":"ui-missing","status":"proposed","title":"UI Missing","tldr":"Missing wireframe","bump":"minor","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"success_picture":["s"],"preflight_research":{"mode":"waived","reason":"test"}},"scope":{"in":["a"],"out":["b"]},"contract":{"inputs":["i"],"outputs":["o"],"error_codes":["400"]},"design":{"summary":"s","layout":["web/"],"names":["pane"],"concepts":["viewport"],"alternatives_considered":[{"option":"a","why_rejected":"b"}],"failure_modes":[{"scenario":"overflow","mitigation":"min-w-0"}],"diagrams":[]},"nodes":[{"id":"node-ui-1","title":"Ui pane","tldr":"Build responsive pane.","kind":"code","lane":"standard","intent":"i","output":"web/App.svelte","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$ui_repo/docs/quests/ui-blank/quest.json" <<'EOF'
+{"version":1,"quest":"ui-blank","status":"proposed","title":"UI Blank","tldr":"Blank wireframe","bump":"minor","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"success_picture":["s"],"preflight_research":{"mode":"waived","reason":"test"}},"scope":{"in":["a"],"out":["b"]},"contract":{"inputs":["i"],"outputs":["o"],"error_codes":["400"]},"design":{"summary":"s","layout":["web/"],"names":["pane"],"concepts":["viewport"],"alternatives_considered":[{"option":"a","why_rejected":"b"}],"failure_modes":[{"scenario":"overflow","mitigation":"min-w-0"}],"diagrams":[{"title":"Blank","format":"ascii","lines":["   "]}]},"nodes":[{"id":"node-ui-1","title":"Ui pane","tldr":"Build responsive pane.","kind":"code","lane":"standard","intent":"i","output":"web/App.svelte","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$ui_repo/docs/quests/ui-ok/quest.json" <<'EOF'
+{"version":1,"quest":"ui-ok","status":"proposed","title":"UI Ok","tldr":"Valid wireframe","bump":"minor","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"success_picture":["s"],"preflight_research":{"mode":"waived","reason":"test"}},"scope":{"in":["a"],"out":["b"]},"contract":{"inputs":["i"],"outputs":["o"],"error_codes":["400"]},"design":{"summary":"s","layout":["web/"],"names":["pane"],"concepts":["viewport"],"alternatives_considered":[{"option":"a","why_rejected":"b"}],"failure_modes":[{"scenario":"overflow","mitigation":"min-w-0"}],"diagrams":[{"title":"Mobile + Desktop","format":"ascii","lines":["+------+","| Main |","+------+"]}]},"nodes":[{"id":"node-ui-1","title":"Ui pane","tldr":"Build responsive pane.","kind":"code","lane":"standard","intent":"i","output":"web/App.svelte","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git -C "$ui_repo" init -q -b master
+git -C "$ui_repo" config user.email "t@example.com"
+git -C "$ui_repo" config user.name "Tester"
+git -C "$ui_repo" add -A && git -C "$ui_repo" commit -qm "init ui wireframe repo"
+if ui_miss=$(cd "$ui_repo" && env -u BP3_ROOT BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" q check ui-missing --chapter design --format json); then fail "q check ui-missing unexpectedly passed: $ui_miss"; fi
+echo "$ui_miss" | jq -e '.ok == false and any(.findings[]; .rule_id == "domain.missing_ui_wireframe" and .severity == "major")' >/dev/null || fail "q check ui-missing json: $ui_miss"
+if ui_blk=$(cd "$ui_repo" && env -u BP3_ROOT BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" q check ui-blank --chapter design --format json); then fail "q check ui-blank unexpectedly passed: $ui_blk"; fi
+echo "$ui_blk" | jq -e '.ok == false and any(.findings[]; .rule_id == "domain.missing_ui_wireframe" and .severity == "major")' >/dev/null || fail "q check ui-blank json: $ui_blk"
+ui_good=$(cd "$ui_repo" && env -u BP3_ROOT BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" q check ui-ok --chapter design --format json) || fail "q check ui-ok failed: $ui_good"
+echo "$ui_good" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "q check ui-ok json: $ui_good"
+
 echo "g tests: ok"

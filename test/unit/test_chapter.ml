@@ -531,6 +531,10 @@ let case_domain_alpha_contract_and_failure_mode_gates _ =
          ~domains:[ Backpack.Rich_web_ui ] q_std) in
   assert_bool "rich-web-ui alpha flags chapter.missing_failure_modes"
     (List.mem "chapter.missing_failure_modes" (rule_ids fs_ui_design));
+  assert_bool "rich-web-ui alpha flags domain.missing_ui_wireframe when diagrams=[]"
+    (List.mem "domain.missing_ui_wireframe" (rule_ids fs_ui_design));
+  assert_bool "web-automation alpha does not flag domain.missing_ui_wireframe"
+    (not (List.mem "domain.missing_ui_wireframe" (rule_ids fs_wa_design)));
   let fs_ui_contract =
     Chapter.check_chapter ~chapter_id:Chapter.Contract
       (mk_ctx ~lifecycle:(Some (Backpack.Alpha, Quest_spec.Repo_src))
@@ -545,37 +549,55 @@ let case_domain_alpha_contract_and_failure_mode_gates _ =
   let fm_count =
     List.length (List.filter (fun id -> id = "chapter.missing_failure_modes") (rule_ids fs_prod_wa)) in
   assert_equal 1 fm_count;
-  (* 5. Non-web-automation llm-tool alpha quest does NOT require design.failure_modes *)
+  (* 5. Non-web-automation llm-tool alpha quest does NOT require design.failure_modes or ui wireframe *)
   let fs_lt_design =
     Chapter.check_chapter ~chapter_id:Chapter.Design
       (mk_ctx ~lifecycle:(Some (Backpack.Alpha, Quest_spec.Repo_src))
          ~domains:[ Backpack.Llm_tool ] q_std) in
   assert_bool "llm-tool-only alpha does not require failure_modes"
     (not (List.mem "chapter.missing_failure_modes" (rule_ids fs_lt_design)));
-  (* 6. Satisfied failure_modes + node.chapters[].contract clears both contract and failure_modes gates *)
+  assert_bool "llm-tool-only alpha does not require ui wireframe"
+    (not (List.mem "domain.missing_ui_wireframe" (rule_ids fs_lt_design)));
+  (* 6. Satisfied failure_modes + node.chapters[].contract clears contract/failure_modes;
+        Rich_web_ui also requires a non-blank ascii diagram (whitespace-only & mermaid-only fail) *)
   let nc : Quest_spec.node_chapters = {
     nc_contract = Some { ct_inputs = [ "hands discord ensure-webhook" ]; ct_outputs = [ "200 json" ]; ct_error_codes = [ "403"; "428" ] };
     nc_design = None;
     nc_decisions = [];
   } in
-  let ch_with_fm = Some {
+  let mk_ch_with_diagrams ds_diagrams = Some {
     Quest_spec.ch_nodes = []; ch_shape = None; ch_scope = None; ch_contract = None;
     ch_design = Some {
       ds_summary = Some "s"; ds_data_models = []; ds_state_machine = []; ds_functions = [];
       ds_layout = [ "cmd/" ]; ds_names = [ "hands" ]; ds_concepts = [ "profile" ];
-      ds_pseudocode = []; ds_diagrams = [];
+      ds_pseudocode = []; ds_diagrams;
       ds_alternatives = [ { alt_option = "a"; alt_why_rejected = "b" } ];
       ds_failure_modes = [ { fm_scenario = "out of scope"; fm_mitigation = "return 403 before av" } ];
     };
     ch_decisions = []; ch_red_chair = None;
   } in
-  let q_ok = mk_quest ~chapters:ch_with_fm [ mk_node ~lane:"standard" ~chapters:(Some nc) () ] in
+  let q_ok = mk_quest ~chapters:(mk_ch_with_diagrams []) [ mk_node ~lane:"standard" ~chapters:(Some nc) () ] in
   assert_equal []
     (Chapter.check_chapter ~chapter_id:Chapter.Contract
        (mk_ctx ~domains:[ Backpack.Llm_tool; Backpack.Web_automation ] q_ok));
   assert_equal []
     (Chapter.check_chapter ~chapter_id:Chapter.Design
        (mk_ctx ~domains:[ Backpack.Llm_tool; Backpack.Web_automation ] q_ok));
+  let q_ui_blank_ascii =
+    mk_quest ~chapters:(mk_ch_with_diagrams [ { dg_title = "Empty"; dg_format = "ascii"; dg_lines = [ "   "; "\t" ] } ])
+      [ mk_node ~lane:"standard" ~chapters:(Some nc) () ] in
+  assert_equal [ "domain.missing_ui_wireframe" ]
+    (rule_ids (Chapter.check_chapter ~chapter_id:Chapter.Design (mk_ctx ~domains:[ Backpack.Rich_web_ui ] q_ui_blank_ascii)));
+  let q_ui_mermaid_only =
+    mk_quest ~chapters:(mk_ch_with_diagrams [ { dg_title = "Flow"; dg_format = "mermaid"; dg_lines = [ "graph TD; A-->B" ] } ])
+      [ mk_node ~lane:"standard" ~chapters:(Some nc) () ] in
+  assert_equal [ "domain.missing_ui_wireframe" ]
+    (rule_ids (Chapter.check_chapter ~chapter_id:Chapter.Design (mk_ctx ~domains:[ Backpack.Rich_web_ui ] q_ui_mermaid_only)));
+  let q_ui_valid_ascii =
+    mk_quest ~chapters:(mk_ch_with_diagrams [ { dg_title = "Mobile + Desktop Wireframe"; dg_format = "ascii"; dg_lines = [ "+----+"; "| UI |"; "+----+" ] } ])
+      [ mk_node ~lane:"standard" ~chapters:(Some nc) () ] in
+  assert_equal []
+    (Chapter.check_chapter ~chapter_id:Chapter.Design (mk_ctx ~domains:[ Backpack.Rich_web_ui ] q_ui_valid_ascii));
   (* 7. Micro, landed, and empty-domains alpha quests stay unaffected *)
   let q_micro = mk_quest [ mk_node ~lane:"micro" () ] in
   assert_equal []
@@ -583,11 +605,19 @@ let case_domain_alpha_contract_and_failure_mode_gates _ =
        (mk_ctx ~domains:[ Backpack.Llm_tool; Backpack.Web_automation ] q_micro));
   assert_equal []
     (Chapter.check_chapter ~chapter_id:Chapter.Design
-       (mk_ctx ~domains:[ Backpack.Web_automation ] q_micro));
+       (mk_ctx ~domains:[ Backpack.Web_automation; Backpack.Rich_web_ui ] q_micro));
   let q_landed = mk_quest ~status:(Some "landed") [ mk_node ~lane:"standard" () ] in
   assert_equal []
     (Chapter.check_chapter ~chapter_id:Chapter.Contract
        (mk_ctx ~domains:[ Backpack.Web_automation ] q_landed));
+  let landed_ui_design =
+    rule_ids
+      (Chapter.check_chapter ~chapter_id:Chapter.Design
+         (mk_ctx ~domains:[ Backpack.Rich_web_ui ] q_landed)) in
+  assert_bool "landed rich-web-ui quest is exempt from domain.missing_ui_wireframe"
+    (not (List.mem "domain.missing_ui_wireframe" landed_ui_design));
+  assert_bool "landed rich-web-ui quest is exempt from chapter.missing_failure_modes"
+    (not (List.mem "chapter.missing_failure_modes" landed_ui_design));
   assert_equal []
     (Chapter.check_chapter ~chapter_id:Chapter.Contract
        (mk_ctx ~domains:[] q_std))

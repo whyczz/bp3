@@ -1711,6 +1711,16 @@
           "severity": "minor",
           "enforcement": "design",
           "example": "controller looper calling tick() transitioning Alert: Pending -> Firing -> Resolved"
+        },
+        {
+          "id": "craft.explicit-over-implicit",
+          "scope": "design",
+          "when": "Designing module, CLI, HTTP, or UI boundaries and data dependencies",
+          "prefer": "Explicit, caller-supplied inputs and typed parameters over implicit env reads, hidden side-door fetches, ambient globals, or silent fallback defaults",
+          "avoid": "Silent fallback chains, undeclared env/config lookups, or implicit side-door fetches hidden inside helpers or UI components",
+          "severity": "major",
+          "enforcement": "design",
+          "example": "Pass ~db_path and ~domains explicitly into pure checks instead of reading Sys.getenv_opt or probing globals mid-pipeline"
         }
       ]
     }

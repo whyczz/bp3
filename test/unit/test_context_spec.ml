@@ -194,8 +194,8 @@ let case_bp3_real_context_json_matches_backpack _ =
    | None -> assert_failure "bp3 context.json missing craft chapter"
    | Some cr ->
        assert_bool
-         (Printf.sprintf "has at least 8 craft rules (got %d)" (List.length cr.crc_rules))
-         (List.length cr.crc_rules >= 8);
+         (Printf.sprintf "has at least 9 craft rules (got %d)" (List.length cr.crc_rules))
+         (List.length cr.crc_rules >= 9);
        assert_bool "has applicative json rule"
          (List.exists (fun (r : Context_spec.craft_rule) -> r.cr_id = "craft.applicative-json-decode") cr.crc_rules);
        assert_bool "has challenge-stale-constraints design craft rule"
@@ -209,6 +209,12 @@ let case_bp3_real_context_json_matches_backpack _ =
             r.cr_id = "craft.familiar-mental-models"
             && r.cr_scope = "design"
             && r.cr_severity = "minor"
+            && r.cr_enforcement = "design") cr.crc_rules);
+       assert_bool "has explicit-over-implicit design craft rule"
+         (List.exists (fun (r : Context_spec.craft_rule) ->
+            r.cr_id = "craft.explicit-over-implicit"
+            && r.cr_scope = "design"
+            && r.cr_severity = "major"
             && r.cr_enforcement = "design") cr.crc_rules));
   (match doc.claims with
    | None -> assert_failure "bp3 context.json missing claims chapter"
@@ -294,12 +300,12 @@ let case_default_for_domains_scaffold _ =
         assert_equal doc parsed in
   check_roundtrip ~repo:"demo-tool" [ Backpack.Llm_tool ] ~want_invs:5;
   check_roundtrip ~repo:"demo-wa" [ Backpack.Web_automation ] ~want_invs:5;
-  check_roundtrip ~repo:"demo-ui" [ Backpack.Rich_web_ui ] ~want_invs:5;
+  check_roundtrip ~repo:"demo-ui" [ Backpack.Rich_web_ui ] ~want_invs:6;
   check_roundtrip ~repo:"hands" [ Backpack.Web_automation; Backpack.Llm_tool ] ~want_invs:10;
-  check_roundtrip ~repo:"ui-tool" [ Backpack.Rich_web_ui; Backpack.Llm_tool ] ~want_invs:10;
-  check_roundtrip ~repo:"ui-wa" [ Backpack.Rich_web_ui; Backpack.Web_automation ] ~want_invs:10;
-  check_roundtrip ~repo:"tri" [ Backpack.Rich_web_ui; Backpack.Web_automation; Backpack.Llm_tool ] ~want_invs:15;
-  (* Rich_web_ui seeds ocaml + node (Svelte 5/TS) languages, .css/.html data_ext, and expected rules *)
+  check_roundtrip ~repo:"ui-tool" [ Backpack.Rich_web_ui; Backpack.Llm_tool ] ~want_invs:11;
+  check_roundtrip ~repo:"ui-wa" [ Backpack.Rich_web_ui; Backpack.Web_automation ] ~want_invs:11;
+  check_roundtrip ~repo:"tri" [ Backpack.Rich_web_ui; Backpack.Web_automation; Backpack.Llm_tool ] ~want_invs:16;
+  (* Rich_web_ui seeds ocaml + node (Svelte 5/TS) languages, .css/.html data_ext, mobile-first invariant/grading, and 3 disjoint craft rules *)
   let ui_doc = Option.get (Context_spec.default_for_domains ~repo:"term" ~today:"2026-12-12" [ Backpack.Rich_web_ui ]) in
   let lang_names = List.map (fun (l : Context_spec.lang_spec) -> l.ls_name) ui_doc.rules.rc_languages in
   assert_equal [ "bash"; "ocaml"; "node" ] lang_names;
@@ -309,6 +315,10 @@ let case_default_for_domains_scaffold _ =
   assert_bool "node includes .svelte" (List.mem ".svelte" node_spec.ls_ext);
   assert_bool "node includes dockview-core" (List.mem "dockview-core" node_spec.ls_libs);
   assert_bool "node includes lightweight-charts" (List.mem "lightweight-charts" node_spec.ls_libs);
+  assert_bool "includes mobile-first-responsive invariant"
+    (List.exists (fun (inv : Concepts.invariant) -> inv.inv_id = "mobile-first-responsive") ui_doc.terms.tc_invariants);
+  let grade_ids = List.map (fun (r : Context_spec.rule) -> r.r_id) (Option.get ui_doc.grading).gc_rules in
+  assert_equal [ "csrf-csp-unsafe-dom"; "offline-asset-boundary"; "mobile-first-responsive-gate" ] grade_ids;
   let craft_ids = List.map (fun (c : Context_spec.craft_rule) -> c.cr_id) (Option.get ui_doc.craft).crc_rules in
   assert_equal [ "craft.server-authoritative-rev"; "craft.explicit-pane-teardown"; "craft.svelte5-runes" ] craft_ids
 
