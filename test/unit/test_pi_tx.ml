@@ -356,9 +356,30 @@ let case_ticket_ping_filtering_across_harnesses _ =
   assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
     [ 1; 3 ] (List.map fst csess.s_user_steps)
 
+let case_pi_cd_stripped_cmd_head_and_intact_grade_steps _ =
+  let long_desk = "/tmp/bp3-desks/bp3-3951d199/quests/2026-12-12-very-long-quest-slug-exceeding-eighty-chars" in
+  let lines = [
+    header "cd-1";
+    user ~ts:"2026-11-21T12:00:00.000Z" "work";
+    bash_call ~id:"a1" ~ts:"2026-11-21T12:00:05.000Z" ~call_id:"c1"
+      ~cmd:(Printf.sprintf "cd -P \"%s\" && bash test/g.sh" long_desk) (10, 5, 0, 0);
+    tool_result_text ~id:"r1" ~ts:"2026-11-21T12:00:06.000Z" ~call_id:"c1" ~name:"bash" "ok";
+    bash_call ~id:"a2" ~ts:"2026-11-21T12:00:10.000Z" ~call_id:"c2"
+      ~cmd:"cd /tmp/foo;make check" (10, 5, 0, 0);
+    tool_result_text ~id:"r2" ~ts:"2026-11-21T12:00:11.000Z" ~call_id:"c2" ~name:"bash" "ok";
+  ] in
+  let tx = Pi_tx.parse (Gen.text lines) in
+  assert_equal ~printer:(String.concat "|") [ "bash test/g.sh"; "make check" ]
+    (List.map (fun (e : Tx.tool_event) -> e.te_cmd_head) tx.tool_events);
+  (* Pi_tx.parse keeps cold grader first user step intact for metrics scrape *)
+  let gtx = Pi_tx.parse (Gen.text grader) in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 3 ] (List.map fst gtx.s_user_steps)
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
+       "case_pi_cd_stripped_cmd_head_and_intact_grade_steps" >:: case_pi_cd_stripped_cmd_head_and_intact_grade_steps;
        "case_ticket_ping_filtering_across_harnesses" >:: case_ticket_ping_filtering_across_harnesses;
        "case_pi_codemode_casts_handoff" >:: case_pi_codemode_casts_handoff;
        "case_a_pi_session_reads_into_the_claude_cost_record" >:: case_a_pi_session_reads_into_the_claude_cost_record;

@@ -837,6 +837,27 @@ let plug_tool_retry_loop ev =
                        summary = Printf.sprintf "%s repeated failing command across %d turns (%s)" tr.jt_role c cmd }
             | None -> None) qe.qe_traces) ev.ev_quests
 
+(* Classify exact bp3 cold grader / planning-pass subagent prompt headers so
+   human-log and human_turns_count exclude headless subagent transcripts without
+   suppressing real human prompts (Ticket #79). *)
+let is_cold_subagent_prompt raw =
+  let s = String.trim raw in
+  let first_line =
+    match String.index_opt s '\n' with
+    | Some i -> String.sub s 0 i
+    | None -> s in
+  let is_grade =
+    String.starts_with ~prefix:"Grade " first_line
+    && Tx.contains first_line " at "
+    && (Tx.contains first_line " (full SHA " || Tx.contains first_line " in quest ") in
+  let is_pass =
+    List.exists
+      (fun prefix -> String.starts_with ~prefix first_line)
+      [ "Pass quest/entry ["; "Pass quest/exit [";
+        "Pass map/entry ["; "Pass map/exit [";
+        "Pass red-ink/entry ["; "Pass red-ink/exit [" ] in
+  is_grade || is_pass
+
 (* 10. full_gate_in_author: author window ran `make check-full` > 1x before handoff *)
 let plug_full_gate_in_author ev =
   List.concat_map (fun qe ->

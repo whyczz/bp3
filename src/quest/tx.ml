@@ -201,9 +201,68 @@ let find_from s i sub =
 
 let contains s sub = find_from s 0 sub <> None
 
+(* Strip leading `cd [-L|-P] <dir> (&& | ;)` wrappers iteratively while a
+   non-empty command follows, so long worktree paths do not eat the 80-char
+   cmd_head budget (Ticket #80). Preserves bare `cd <dir>`. *)
+let strip_leading_cd s =
+  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+  let skip_ws str i =
+    let n = String.length str in
+    let rec go k = if k < n && is_ws str.[k] then go (k + 1) else k in
+    go i in
+  let skip_token str i =
+    let n = String.length str in
+    let rec go k =
+      if k >= n then k
+      else match str.[k] with
+        | '\'' ->
+            let rec sq j = if j >= n then n else if str.[j] = '\'' then j + 1 else sq (j + 1) in
+            go (sq (k + 1))
+        | '"' ->
+            let rec dq j =
+              if j >= n then n
+              else if str.[j] = '\\' && j + 1 < n then dq (j + 2)
+              else if str.[j] = '"' then j + 1
+              else dq (j + 1) in
+            go (dq (k + 1))
+        | '\\' when k + 1 < n -> go (k + 2)
+        | c when is_ws c || c = ';' || c = '&' -> k
+        | _ -> go (k + 1) in
+    go i in
+  let strip_once str =
+    let n = String.length str in
+    let i = skip_ws str 0 in
+    if i + 2 >= n || str.[i] <> 'c' || str.[i + 1] <> 'd' || not (is_ws str.[i + 2]) then None
+    else
+      let rec skip_flags k =
+        let k = skip_ws str k in
+        if k + 2 <= n && str.[k] = '-' && (str.[k + 1] = 'L' || str.[k + 1] = 'P' || str.[k + 1] = '-')
+           && (k + 2 < n && is_ws str.[k + 2]) then
+          skip_flags (k + 2)
+        else k in
+      let dir_start = skip_flags (i + 2) in
+      let dir_end = skip_token str dir_start in
+      if dir_end <= dir_start then None
+      else
+        let j = skip_ws str dir_end in
+        let after_sep =
+          if j + 1 < n && str.[j] = '&' && str.[j + 1] = '&' then Some (j + 2)
+          else if j < n && str.[j] = ';' then Some (j + 1)
+          else None in
+        match after_sep with
+        | None -> None
+        | Some rest_start ->
+            let rest = String.trim (String.sub str rest_start (n - rest_start)) in
+            if rest = "" then None else Some rest in
+  let rec loop cur =
+    match strip_once cur with
+    | Some next -> loop next
+    | None -> cur in
+  loop (String.trim s)
+
 (* Compact command head (first 80 printable chars) for Warden rules. *)
 let cmd_head s =
-  let s = String.trim s in
+  let s = strip_leading_cd s in
   let n = min (String.length s) 80 in
   let buf = Buffer.create n in
   for i = 0 to n - 1 do

@@ -2192,8 +2192,92 @@ let case_ticket_61_micro_zero_code_grade_inversion _ =
   assert_bool "None lane + 0 code files still fires grade_inversion" (has_rule "grade_inversion" fs_nz);
   assert_equal Warden.Major (find_rule "grade_inversion" fs_nz).severity
 
+let case_cold_subagent_prompt_and_cd_stripped_cmd_head _ =
+  (* 1. Cold subagent prompts: exact Grade and Pass headers match; normal human prompts do NOT *)
+  List.iter (fun p ->
+      assert_bool ("expected cold subagent prompt: " ^ p) (Warden.is_cold_subagent_prompt p))
+    [ "Grade node-1 [correctness] at abc1234 (full SHA abc1234567890) in quest 2026-12-12-q, cycle 1.\nBrief file: ...";
+      "Grade node-1 at abc1234 in quest 2026-12-12-q, cycle 1.";
+      "  Grade node-x [craft] at 1234567 (full SHA 1234567890abcdef)\nRead brief.";
+      "Pass quest/entry [codebase-spirit] (intent)\nRead brief.";
+      "Pass quest/exit [red-chair] (quest q)";
+      "Pass map/entry [external-sota] (map m)";
+      "Pass map/exit [simplifier] (map m)";
+      "Pass red-ink/entry [codebase-spirit] (quest q)";
+      "Pass red-ink/exit [red-chair] (quest q)" ];
+  List.iter (fun p ->
+      assert_bool ("expected human prompt NOT filtered: " ^ p) (not (Warden.is_cold_subagent_prompt p)))
+    [ "";
+      "Grade this PR at the end please";
+      "Pass --no-deploy to bp3 release";
+      "Pass a/b [note] to the script";
+      "Pass custom/entry [foo] is not a bp3 pass";
+      "Please review Grade node-1 at abc1234 in quest q";
+      "/induct 2026-12-12-q" ];
+  (* 2. Tx.strip_leading_cd & Tx.cmd_head normalize cd wrappers before 80-char slice *)
+  let long_desk = "/tmp/bp3-desks/bp3-3951d199/quests/2026-12-12-very-long-quest-slug-exceeding-eighty-chars" in
+  assert_equal ~printer:Fun.id "bash test/g.sh"
+    (Tx.cmd_head (Printf.sprintf "cd %s && bash test/g.sh" long_desk));
+  assert_equal ~printer:Fun.id "make check"
+    (Tx.cmd_head "cd -P \"/tmp/bp3-desks/my desk\" && make check");
+  assert_equal ~printer:Fun.id "make check"
+    (Tx.cmd_head "cd -L '/tmp/a b';make check");
+  assert_equal ~printer:Fun.id "dune test"
+    (Tx.cmd_head "cd /tmp/foo&&dune test");
+  assert_equal ~printer:Fun.id "make check"
+    (Tx.cmd_head "cd /tmp/a && cd /tmp/b ; make check");
+  assert_equal ~printer:Fun.id "cd /tmp/only-dir"
+    (Tx.cmd_head "cd /tmp/only-dir");
+  (* 3. Distinct failing commands behind a >80-char cd prefix do NOT collapse into tool_retry_loop *)
+  let mk_ev_cmd step turn err cmd =
+    { Tx.te_step = step; te_turn = turn; te_name = "run_command"; te_error = err;
+      te_start = 0.; te_end = 1.; te_cmd_head = Tx.cmd_head cmd } in
+  let distinct_trace = {
+    Tx.jt_node = "n1"; jt_cycle = 1; jt_role = "author"; jt_path = "/tmp/tx.jsonl";
+    jt_run = "agy:s1"; jt_context_end = 10_000; jt_turns = 6; jt_tool_errors = 3;
+    jt_user_steps = [];
+    jt_events = [
+      mk_ev_cmd 1 1 true (Printf.sprintf "cd %s && bash test/a.sh" long_desk);
+      mk_ev_cmd 2 2 false "git status";
+      mk_ev_cmd 3 3 true (Printf.sprintf "cd %s && bash test/b.sh" long_desk);
+      mk_ev_cmd 4 4 false "git status";
+      mk_ev_cmd 5 5 true (Printf.sprintf "cd %s && bash test/c.sh" long_desk);
+    ];
+  } in
+  let fs_distinct = Warden.run (mk_ev [ mk_quest ~nodes:[ clean_node () ] ~traces:[ distinct_trace ] () ]) in
+  assert_bool "distinct cd-prefixed commands do not trigger tool_retry_loop"
+    (not (has_rule "tool_retry_loop" fs_distinct));
+  (* 4. Identical failing command behind cd prefixes still fires tool_retry_loop with stripped cmd *)
+  let same_trace = {
+    distinct_trace with
+    Tx.jt_events = [
+      mk_ev_cmd 1 1 true (Printf.sprintf "cd %s && bash test/a.sh" long_desk);
+      mk_ev_cmd 2 2 false "git status";
+      mk_ev_cmd 3 3 true "cd /tmp/other && bash test/a.sh";
+      mk_ev_cmd 4 4 false "git status";
+      mk_ev_cmd 5 5 true "bash test/a.sh";
+    ];
+  } in
+  let fs_same = Warden.run (mk_ev [ mk_quest ~nodes:[ clean_node () ] ~traces:[ same_trace ] () ]) in
+  assert_bool "identical stripped failing commands trigger tool_retry_loop" (has_rule "tool_retry_loop" fs_same);
+  assert_bool "tool_retry_loop reports stripped command"
+    (Tx.contains (find_rule "tool_retry_loop" fs_same).observed "bash test/a.sh");
+  (* 5. full_gate_in_author detects cd-prefixed make check-full beyond 80 chars *)
+  let fg_trace = {
+    distinct_trace with
+    Tx.jt_tool_errors = 0;
+    jt_events = [
+      mk_ev_cmd 1 1 false (Printf.sprintf "cd %s && make check-full" long_desk);
+      mk_ev_cmd 2 2 false (Printf.sprintf "cd %s && make check-full" long_desk);
+    ];
+  } in
+  let fs_fg = Warden.run (mk_ev [ mk_quest ~nodes:[ clean_node () ] ~traces:[ fg_trace ] () ]) in
+  assert_bool "cd-prefixed make check-full triggers full_gate_in_author"
+    (has_rule "full_gate_in_author" fs_fg)
+
 let suite =
   "warden" >::: [
+    "case_cold_subagent_prompt_and_cd_stripped_cmd_head" >:: case_cold_subagent_prompt_and_cd_stripped_cmd_head;
     "case_ticket_61_micro_zero_code_grade_inversion" >:: case_ticket_61_micro_zero_code_grade_inversion;
     "case_ticket_59_qa_turns_and_slash_quest_cmds" >:: case_ticket_59_qa_turns_and_slash_quest_cmds;
     "case_ticket_53_cutover_grade_inversion_weight" >:: case_ticket_53_cutover_grade_inversion_weight;

@@ -582,25 +582,32 @@ let cached_session_markers cache sf =
       Hashtbl.replace cache.sc_markers sf.sf_path merged;
       merged
 
+let is_cold_subagent_turns (turns : Tx.human_turn list) =
+  match turns with
+  | first :: _ -> Warden.is_cold_subagent_prompt first.Tx.ht_human_said
+  | [] -> false
+
 (* Single shared session-turn loader used by load_human_log_quest,
    count_quest_human_turns_fast, and load_red_ink_human_turns so window bounds
    and multi-quest ownership partitioning never drift across callers (Ticket #37). *)
 let load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs ?session_floor ~phase ?after_step () =
-  let floor =
-    match session_floor with
-    | Some _ as sf_opt -> sf_opt
-    | None ->
-        let event_min_ts = earliest_event_ts evs in
-        let (text_opt, full_text) = cached_texts cache sf in
-        let mention_min_ts =
-          Option.bind text_opt (first_mention_ts ?full_text q) in
-        Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
-  let fin_max_ts = latest_fin_event_ts evs in
-  let (min_ts, max_ts) =
-    Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor:floor ~phase () in
-  let markers = cached_session_markers cache sf in
   let turns = cached_turns cache sf in
-  Warden.filter_turns_for_quest_in_session ~quest:q ?min_ts ?max_ts ?after_step ~markers turns
+  if is_cold_subagent_turns turns then []
+  else
+    let floor =
+      match session_floor with
+      | Some _ as sf_opt -> sf_opt
+      | None ->
+          let event_min_ts = earliest_event_ts evs in
+          let (text_opt, full_text) = cached_texts cache sf in
+          let mention_min_ts =
+            Option.bind text_opt (first_mention_ts ?full_text q) in
+          Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
+    let fin_max_ts = latest_fin_event_ts evs in
+    let (min_ts, max_ts) =
+      Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor:floor ~phase () in
+    let markers = cached_session_markers cache sf in
+    Warden.filter_turns_for_quest_in_session ~quest:q ?min_ts ?max_ts ?after_step ~markers turns
 
 (* O(1) count for default bp3 warden: reads ONLY SQLite quest_sessions
    plus already-joined trace paths — never scans all transcripts on disk.
@@ -670,7 +677,11 @@ let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
   let (discovered, ws) = discover_quest_sessions ~allow_retro_scan:true q ~dirs ~pi_dirs ~agy_dirs in
   let lw = quest_ledger_window q in
   let cache = create_session_scan_cache () in
-  let sessions = List.map (fun (sf, _, _, _) -> sf.sf_sid) discovered in
+  let human_discovered =
+    List.filter
+      (fun (sf, _, _, _) -> not (is_cold_subagent_turns (cached_turns cache sf)))
+      discovered in
+  let sessions = List.map (fun (sf, _, _, _) -> sf.sf_sid) human_discovered in
   let raw =
     List.concat_map (fun (sf, evs, fallback, session_floor) ->
         let step_markers =
@@ -689,32 +700,52 @@ let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
                  i_step = ht.ht_step; i_ts = ht.ht_ts; i_iso = ht.ht_iso;
                  i_source = ht.ht_source; i_agent_asked = ht.ht_agent_asked;
                  i_human_said = ht.ht_human_said; i_nearby_edges = ht.ht_nearby_edges }))
-      discovered in
+      human_discovered in
   let (interactions, truncated) = Warden.build_human_log ?phase ~limit raw in
   (sessions, interactions, truncated, ws)
 
+let find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
+  let (files, ws) = list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
+  if sid <> "latest" then (pick_session_file ~sid files, ws)
+  else
+    let sorted =
+      List.sort
+        (fun a b ->
+          let c = Float.compare b.sf_mtime a.sf_mtime in
+          if c <> 0 then c else String.compare b.sf_sid a.sf_sid)
+        files in
+    let picked =
+      List.find_opt
+        (fun sf -> not (is_cold_subagent_turns (read_interactions_of_file sf)))
+        sorted in
+    (picked, ws)
+
 let load_human_log_session sid ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
-  let (sf_opt, ws) = find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
+  let (sf_opt, ws) = find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
   match sf_opt with
   | None -> (None, ws)
   | Some sf ->
-      let step_markers =
-        match Metrics_io.read_file_opt sf.sf_path with
-        | Some text -> Warden.infer_session_step_phases text
-        | None -> [] in
-      let raw =
-        read_interactions_of_file sf
-        |> Warden.filter_turns_in_window ?after_step
-        |> List.map (fun (ht : Tx.human_turn) ->
-               let turn_phase =
-                 Warden.assign_phase_by_step ~step:ht.ht_step ~markers:step_markers ~fallback:"standalone" in
-               { Warden.i_phase = turn_phase;
-                 i_session_id = sf.sf_sid; i_harness = sf.sf_harness;
-                 i_step = ht.ht_step; i_ts = ht.ht_ts; i_iso = ht.ht_iso;
-                 i_source = ht.ht_source; i_agent_asked = ht.ht_agent_asked;
-                 i_human_said = ht.ht_human_said; i_nearby_edges = ht.ht_nearby_edges }) in
-      let (interactions, truncated) = Warden.build_human_log ?phase ~limit raw in
-      (Some (sf.sf_sid, [ sf.sf_sid ], interactions, truncated), ws)
+      let turns = read_interactions_of_file sf in
+      if is_cold_subagent_turns turns then
+        (Some (sf.sf_sid, [], [], false), ws)
+      else
+        let step_markers =
+          match Metrics_io.read_file_opt sf.sf_path with
+          | Some text -> Warden.infer_session_step_phases text
+          | None -> [] in
+        let raw =
+          turns
+          |> Warden.filter_turns_in_window ?after_step
+          |> List.map (fun (ht : Tx.human_turn) ->
+                 let turn_phase =
+                   Warden.assign_phase_by_step ~step:ht.ht_step ~markers:step_markers ~fallback:"standalone" in
+                 { Warden.i_phase = turn_phase;
+                   i_session_id = sf.sf_sid; i_harness = sf.sf_harness;
+                   i_step = ht.ht_step; i_ts = ht.ht_ts; i_iso = ht.ht_iso;
+                   i_source = ht.ht_source; i_agent_asked = ht.ht_agent_asked;
+                   i_human_said = ht.ht_human_said; i_nearby_edges = ht.ht_nearby_edges }) in
+        let (interactions, truncated) = Warden.build_human_log ?phase ~limit raw in
+        (Some (sf.sf_sid, [ sf.sf_sid ], interactions, truncated), ws)
 
 let load_query_session sid ~around ~window ~dirs ~pi_dirs ~agy_dirs =
   let (sf_opt, ws) = find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
@@ -749,7 +780,8 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
         jt_turns = cost.turns; jt_tool_errors = cost.tool_errors;
         jt_events = events; jt_user_steps = [];
       } in
-      let ht_count = List.length (read_interactions_of_file sf) in
+      let turns = read_interactions_of_file sf in
+      let ht_count = if is_cold_subagent_turns turns then 0 else List.length turns in
       let qe = {
         Warden.qe_quest = ""; qe_nodes = []; qe_open_desks = [];
         qe_post_land_commits = []; qe_traces = [ tr ];

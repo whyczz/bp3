@@ -1070,4 +1070,36 @@ git checkout -q master
 out_wa_unrec=$(bp warden 2026-12-12-qwaveauto --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits")' <<< "$out_wa_unrec" >/dev/null
 
+# 22. Ticket #79: cold Pi grader/pass subagent sessions are excluded from human-log,
+# sessions[], --session latest, and human_turns_count while real human sessions remain.
+pi_sub="$work/pi-subagent-filter"
+mkdir -p "$pi_sub"
+t_sub=$(date -u +%s)
+cat > "$pi_sub/2026-12-12T10-00-00Z_human-sess-1.jsonl" <<EOF
+{"type":"session","version":3,"id":"human-sess-1","timestamp":"$(iso_of "$((t_sub - 10))")","cwd":"/tmp"}
+{"type":"message","id":"m1","timestamp":"$(iso_of "$((t_sub - 8))")","message":{"role":"user","content":[{"type":"text","text":"/induct 2026-12-12-qwaveauto"}]}}
+{"type":"message","id":"m2","timestamp":"$(iso_of "$((t_sub - 6))")","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"ok"}],"usage":{"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":15}}}
+EOF
+cat > "$pi_sub/2026-12-12T10-05-00Z_cold-grade-1.jsonl" <<EOF
+{"type":"session","version":3,"id":"cold-grade-1","timestamp":"$(iso_of "$((t_sub - 5))")","cwd":"/tmp"}
+{"type":"message","id":"m1","timestamp":"$(iso_of "$((t_sub - 4))")","message":{"role":"user","content":[{"type":"text","text":"Grade node-wa-1 [correctness] at abc1234 (full SHA abc1234567890) in quest 2026-12-12-qwaveauto, cycle 1.\\nBrief file: /tmp/brief.md"}]}}
+{"type":"message","id":"m2","timestamp":"$(iso_of "$((t_sub - 3))")","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"VERDICT: ship"}],"usage":{"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":15}}}
+EOF
+cat > "$pi_sub/2026-12-12T10-06-00Z_cold-pass-1.jsonl" <<EOF
+{"type":"session","version":3,"id":"cold-pass-1","timestamp":"$(iso_of "$((t_sub - 2))")","cwd":"/tmp"}
+{"type":"message","id":"m1","timestamp":"$(iso_of "$((t_sub - 1))")","message":{"role":"user","content":[{"type":"text","text":"Pass quest/exit [red-chair] (quest 2026-12-12-qwaveauto)\\nRead brief."}]}}
+{"type":"message","id":"m2","timestamp":"$(iso_of "$t_sub")","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"ok"}],"usage":{"input":10,"output":5,"cacheRead":0,"cacheWrite":0,"totalTokens":15}}}
+EOF
+touch -t 202612121000 "$pi_sub/2026-12-12T10-00-00Z_human-sess-1.jsonl"
+touch -t 202612121005 "$pi_sub/2026-12-12T10-05-00Z_cold-grade-1.jsonl"
+touch -t 202612121006 "$pi_sub/2026-12-12T10-06-00Z_cold-pass-1.jsonl"
+out_hl_q=$(bp warden human-log 2026-12-12-qwaveauto --dir "$work/empty" --pi-dir "$pi_sub" --agy-dir "$work/empty")
+assert jq -e '.ok == true and .sessions == ["human-sess-1"] and (.interactions | length) == 1 and .interactions[0].session_id == "human-sess-1"' <<< "$out_hl_q" >/dev/null
+out_hl_latest=$(bp warden human-log --session latest --dir "$work/empty" --pi-dir "$pi_sub" --agy-dir "$work/empty")
+assert jq -e '.ok == true and .scope == "session" and .session_id == "human-sess-1" and .sessions == ["human-sess-1"] and (.interactions | length) == 1' <<< "$out_hl_latest" >/dev/null
+out_hl_cold=$(bp warden human-log --session cold-grade-1 --dir "$work/empty" --pi-dir "$pi_sub" --agy-dir "$work/empty")
+assert jq -e '.ok == true and .sessions == [] and (.interactions | length) == 0' <<< "$out_hl_cold" >/dev/null
+out_w_cold=$(bp warden --session cold-grade-1 --dir "$work/empty" --pi-dir "$pi_sub" --agy-dir "$work/empty")
+assert jq -e '.ok == true and .human_turns_count == 0' <<< "$out_w_cold" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"
