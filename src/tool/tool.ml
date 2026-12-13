@@ -25,6 +25,7 @@ type schema_doc = {
   sd_exit_codes : (string * int) list;
   sd_env_lines : string list;
   sd_config_lookup : string list;
+  sd_data_wire : string list;
 }
 
 type catalog_entry = {
@@ -196,9 +197,12 @@ let parse_schema_doc data =
            (decode_str_or_str_list ~field:"schema.data.env_precedence")
        and+ sd_config_lookup =
          opt_field_default "config_lookup" []
-           (decode_str_or_str_list ~field:"schema.data.config_lookup") in
+           (decode_str_or_str_list ~field:"schema.data.config_lookup")
+       and+ sd_data_wire =
+         opt_field_default "data_wire_format" []
+           (decode_str_or_str_list ~field:"schema.data.data_wire_format") in
        { sd_version; sd_verbs; sd_verb_docs; sd_error_codes;
-         sd_exit_codes; sd_env_lines; sd_config_lookup }) in
+         sd_exit_codes; sd_env_lines; sd_config_lookup; sd_data_wire }) in
   run dec data |> Result.map_error (String.concat "; ")
 
 let validate_probe_response ~exit_code ~stdout =
@@ -250,16 +254,28 @@ let render_verb_line verb_docs verb =
       Printf.sprintf "- `%s`%s: %s" vd.vd_name usage_s vd.vd_summary
   | None -> Printf.sprintf "- `%s`" verb
 
+let render_exit_codes codes =
+  codes
+  |> List.map (fun (k, n) -> Printf.sprintf "`%s -> %d`" k n)
+  |> String.concat ", "
+
 let render_teach_card ~name ~bin ~summary ~invariants ~schema_opt =
-  let wire_section =
-    String.concat "\n"
-      [ "## Wire contract (Dewey 4-class HTTP JSON)";
-        "- stdout: `{\"ok\":true,\"status\":2xx,\"data\":...}` or `{\"ok\":false,\"status\":4xx|5xx,\"error\":{\"code\":\"E_*\",\"facts\":{},\"guidance\":\"...\"}}`";
-        "- stderr: diagnostics/logs only (never parse stderr as JSON)";
-        "- exit codes: `2xx -> 0` (ok), `4xx -> 2` (caller fix args), `408/424/429/502/503/504 -> 3` (retryable dep/timeout), `5xx -> 1` (internal/IO)" ] in
   let (source, schema_sections) =
     match schema_opt with
     | Some (sd : schema_doc) ->
+        let probe_wire_sec =
+          String.concat "\n"
+            [ "## Discovery probe wire contract (health & schema — Dewey 4-class HTTP JSON)";
+              Printf.sprintf
+                "- verified probes: `%s health` and `%s schema` emit `{\"ok\":true,\"status\":2xx,\"data\":...}` or `{\"ok\":false,\"status\":4xx|5xx,\"error\":{\"code\":\"E_*\",\"facts\":{},\"guidance\":\"...\"}}`"
+                bin bin;
+              "- stderr: diagnostics/logs only (never parse stderr as JSON)";
+              "- probe exit codes: `2xx -> 0` (ok), `4xx -> 2` (caller fix args), `408/424/429/502/503/504 -> 3` (retryable dep/timeout), `5xx -> 1` (internal/IO)" ] in
+        let data_wire_sec =
+          if sd.sd_data_wire = [] then []
+          else
+            [ "## Data wire contract\n"
+              ^ String.concat "\n" (List.map (fun s -> "- " ^ s) sd.sd_data_wire) ] in
         let (shown_verbs, overflow) = take_n max_teach_verbs sd.sd_verbs in
         let verb_lines =
           List.map (render_verb_line sd.sd_verb_docs) shown_verbs
@@ -276,7 +292,11 @@ let render_teach_card ~name ~bin ~summary ~invariants ~schema_opt =
               ^ String.concat "\n" (List.map (fun s -> "- " ^ s) env_items) ] in
         let err_sec =
           [ "## Error codes\n`" ^ String.concat "`, `" sd.sd_error_codes ^ "`" ] in
-        (Live_schema, [ verbs_sec ] @ env_sec @ err_sec)
+        let exit_sec =
+          if sd.sd_exit_codes = [] then []
+          else [ "## Exit codes\n" ^ render_exit_codes sd.sd_exit_codes ] in
+        (Live_schema,
+         [ probe_wire_sec ] @ data_wire_sec @ [ verbs_sec ] @ env_sec @ err_sec @ exit_sec)
     | None ->
         (Context_fallback,
          [ Printf.sprintf "## Discovery\n_Offline / context.json fallback — run `%s health` and `%s schema` when `%s` is available._"
@@ -291,7 +311,7 @@ let render_teach_card ~name ~bin ~summary ~invariants ~schema_opt =
   let header =
     Printf.sprintf "# %s (`%s`)\n\n%s" name bin (String.trim summary) in
   let raw =
-    String.concat "\n\n" ([ header; wire_section ] @ schema_sections @ inv_section) ^ "\n" in
+    String.concat "\n\n" ([ header ] @ schema_sections @ inv_section) ^ "\n" in
   (source, truncate_to_bytes ~max_bytes:max_teach_card_bytes ~bin raw)
 
 let has_tool_generated_marker text =

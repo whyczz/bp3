@@ -92,6 +92,7 @@ let case_teach_card_caps_and_skill_marker_disjoint _ =
     sd_exit_codes = [ ("2xx", 0); ("4xx", 2); ("424", 3); ("500", 1) ];
     sd_env_lines = [ "TOOL_DB > ./tool.sqlite" ];
     sd_config_lookup = [];
+    sd_data_wire = [];
   } in
   let invs = [ { Concepts.inv_id = "stdout-http-json"; inv_rule = "One JSON envelope on stdout."; inv_enforced_by = None } ] in
   let (src, card) =
@@ -99,6 +100,10 @@ let case_teach_card_caps_and_skill_marker_disjoint _ =
       ~invariants:invs ~schema_opt:(Some sd) in
   assert_equal Tool.Live_schema src;
   assert_bool "card <= 4096 bytes" (String.length card <= Tool.max_teach_card_bytes);
+  assert_bool "scopes Dewey contract to health & schema discovery probes"
+    (has card "## Discovery probe wire contract (health & schema — Dewey 4-class HTTP JSON)");
+  assert_bool "renders separate Exit codes section" (has card "## Exit codes\n`2xx -> 0`, `4xx -> 2`, `424 -> 3`, `500 -> 1`");
+  assert_bool "omits Data wire contract when sd_data_wire is empty" (not (has card "## Data wire contract"));
   assert_bool "contains +16 more overflow line" (has card "+16 more");
   assert_bool "contains verb-23" (has card "`verb-23`");
   assert_bool "omits verb-24" (not (has card "`verb-24`"));
@@ -108,6 +113,8 @@ let case_teach_card_caps_and_skill_marker_disjoint _ =
       ~invariants:invs ~schema_opt:None in
   assert_equal Tool.Context_fallback fb_src;
   assert_bool "mentions context.json fallback" (has fb_card "context.json fallback");
+  assert_bool "offline fallback omits unverified Dewey probe wire section"
+    (not (has fb_card "Dewey 4-class HTTP JSON") && not (has fb_card "## Discovery probe wire contract"));
   (* Generated SKILL.md has YAML frontmatter + marker AFTER closing --- and NEVER matches Skills.notice_prefix *)
   let skill = Tool.render_teach_skill ~name:"big-tool" ~description:"Line1\n\"quoted\"" ~body:card in
   let lines = String.split_on_char '\n' skill in
@@ -128,6 +135,57 @@ let case_teach_card_caps_and_skill_marker_disjoint _ =
   assert_bool "marker placed after closing --- on authored skill"
     (String.starts_with ~prefix:Tool.tool_marker_prefix (List.nth alines 4));
   assert_bool "authored skill never matches Skills.notice_prefix" (not (Skills.has_generated_notice rendered_authored))
+
+let case_mixed_envelope_data_wire_and_exit_codes _ =
+  let mixed_schema =
+    Yojson.Safe.from_string
+      {|{
+        "version": "0.9.0",
+        "verbs": ["health", "schema", "plan"],
+        "verb_docs": [{"name": "plan", "summary": "Plan the day", "usage": "esc3 plan"}],
+        "error_codes": ["E_USAGE", "E_CONFLICT"],
+        "exit_codes": {"ok": 0, "usage": 2, "internal": 1},
+        "data_wire_format": [
+          "ok: {\"ok\":true,\"data\":...}",
+          "err: {\"ok\":false,\"error\":{\"code\":\"E_*\",\"message\":\"...\",\"facts\":{},\"hint\":\"...\"}}"
+        ]
+      }|} in
+  (match Tool.parse_schema_doc mixed_schema with
+   | Error e -> assert_failure ("expected mixed schema to parse: " ^ e)
+   | Ok sd ->
+       assert_equal 2 (List.length sd.sd_data_wire);
+       assert_equal [ ("ok", 0); ("usage", 2); ("internal", 1) ] sd.sd_exit_codes;
+       let (src, card) =
+         Tool.render_teach_card ~name:"esc3" ~bin:"esc3" ~summary:"Daily planner."
+           ~invariants:[] ~schema_opt:(Some sd) in
+       assert_equal Tool.Live_schema src;
+       assert_bool "card <= 4096 bytes" (String.length card <= Tool.max_teach_card_bytes);
+       assert_bool "probe wire scoped to health & schema"
+         (has card "## Discovery probe wire contract (health & schema — Dewey 4-class HTTP JSON)");
+       assert_bool "probe wire keeps fixed Dewey probe exit line"
+         (has card "- probe exit codes: `2xx -> 0` (ok), `4xx -> 2`");
+       assert_bool "renders Data wire contract"
+         (has card "## Data wire contract" && has card "\"hint\":\"...\"");
+       assert_bool "renders declared Exit codes separately"
+         (has card "## Exit codes\n`ok -> 0`, `usage -> 2`, `internal -> 1`"));
+  (* Scalar string data_wire_format also supported *)
+  let scalar_schema =
+    Yojson.Safe.from_string
+      {|{"version":"0.1.0","verbs":["health"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0},"data_wire_format":"NDJSON lines on stdout"}|} in
+  (match Tool.parse_schema_doc scalar_schema with
+   | Ok sd -> assert_equal [ "NDJSON lines on stdout" ] sd.sd_data_wire
+   | Error e -> assert_failure ("expected scalar data_wire_format to parse: " ^ e));
+  (* Malformed data_wire_format rejected loudly *)
+  List.iter (fun bad_val ->
+    let j =
+      Yojson.Safe.from_string
+        (Printf.sprintf
+           {|{"version":"0.1.0","verbs":["health"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0},"data_wire_format":%s}|}
+           bad_val) in
+    match Tool.parse_schema_doc j with
+    | Error msg -> assert_bool "mentions data_wire_format" (has msg "data_wire_format")
+    | Ok _ -> assert_failure ("expected malformed data_wire_format error for: " ^ bad_val))
+    [ "123"; {|""|}; {|"   "|}; {|[""]|}; {|[123]|}; "{}" ]
 
 let case_json_and_table_formatters _ =
   let entries = [
@@ -190,6 +248,7 @@ let law_teach_card_always_under_4096_bytes =
          sd_exit_codes = [ ("2xx", 0); ("4xx", 2); ("500", 1) ];
          sd_env_lines = [ "TOOL_ENV=" ^ summary ];
          sd_config_lookup = [ summary ];
+         sd_data_wire = [ summary ];
        } in
        let (_src, card) =
          Tool.render_teach_card ~name:"demo" ~bin:"demo" ~summary
@@ -213,6 +272,7 @@ let () =
        "case_validate_http_envelope" >:: case_validate_http_envelope;
        "case_health_schema_and_probe_parity" >:: case_health_schema_and_probe_parity;
        "case_teach_card_caps_and_skill_marker_disjoint" >:: case_teach_card_caps_and_skill_marker_disjoint;
+       "case_mixed_envelope_data_wire_and_exit_codes" >:: case_mixed_envelope_data_wire_and_exit_codes;
        "case_json_and_table_formatters" >:: case_json_and_table_formatters;
        QCheck_ounit.to_ounit2_test law_exit_class_total_over_http_codes;
        QCheck_ounit.to_ounit2_test law_teach_card_always_under_4096_bytes;

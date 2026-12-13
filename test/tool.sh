@@ -96,6 +96,34 @@ sleep 10
 exit 0
 SH
 
+# Ticket #93: mixed-envelope tool (Dewey HTTP JSON on health/schema probes, custom {ok,data}/{ok,error:{code,message,facts,hint}} on data verbs)
+mk_tool_repo "mock-mixed" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  health)
+    printf '%s\n' '{"ok":true,"status":200,"data":{"status":"ok","version":"0.9.0","binary":"mock-mixed"}}'
+    exit 0 ;;
+  schema)
+    printf '%s\n' '{"ok":true,"status":200,"data":{"version":"0.9.0","verbs":["health","schema","plan"],"verb_docs":[{"name":"plan","summary":"Plan tasks","usage":"mock-mixed plan"}],"error_codes":["E_USAGE","E_CONFLICT"],"exit_codes":{"ok":0,"usage":2,"internal":1},"data_wire_format":["ok: {\"ok\":true,\"data\":...}","err: {\"ok\":false,\"error\":{\"code\":\"E_*\",\"message\":\"...\",\"facts\":{},\"hint\":\"...\"}}"]}}'
+    exit 0 ;;
+  *)
+    printf '%s\n' '{"ok":true,"data":{"planned":true}}'
+    exit 0 ;;
+esac
+SH
+
+mk_tool_repo "mock-bad-wire" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  health)
+    printf '%s\n' '{"ok":true,"status":200,"data":{"status":"ok","version":"0.1.0","binary":"mock-bad-wire"}}'
+    exit 0 ;;
+  schema)
+    printf '%s\n' '{"ok":true,"status":200,"data":{"version":"0.1.0","verbs":["health","schema"],"error_codes":["E_USAGE"],"exit_codes":{"ok":0},"data_wire_format":123}}'
+    exit 0 ;;
+esac
+SH
+
 # Host repo (NOT domain=llm-tool) declaring uses_tools: ["mock-ok"]
 host_dir="$work/repos/host-app"
 mk_git_repo "$host_dir"
@@ -182,7 +210,23 @@ teach_json=$(cd "$host_dir" && bp3 tool teach --format json) || fail "host teach
 echo "$teach_json" | jq -e '.ok == true and .tools[0].name == "mock-ok" and .tools[0].source == "live_schema" and (.tools[0].card | length) <= 4096' >/dev/null || fail "host teach json: $teach_json"
 
 teach_off=$(cd "$work/nogit" && bp3 tool teach mock-ok --offline --format json) || fail "teach offline failed: $teach_off"
-echo "$teach_off" | jq -e '.ok == true and .tools[0].source == "context_fallback" and (.tools[0].card | contains("context.json fallback"))' >/dev/null || fail "teach offline json: $teach_off"
+echo "$teach_off" | jq -e '.ok == true and .tools[0].source == "context_fallback" and (.tools[0].card | contains("context.json fallback")) and (.tools[0].card | contains("Dewey 4-class HTTP JSON") | not)' >/dev/null || fail "teach offline json: $teach_off"
+
+# Ticket #93: mixed-envelope tool passes bp3 tool check 4/4 and renders discovery-scoped wire + Data wire contract + Exit codes
+chk_mix=$(cd "$work/nogit" && bp3 tool check mock-mixed --format json) || fail "check mock-mixed failed: $chk_mix"
+echo "$chk_mix" | jq -e '.ok == true and .results[0].ok == true and all(.results[0].checks[]; .ok == true)' >/dev/null || fail "check mock-mixed json: $chk_mix"
+teach_mix=$(cd "$work/nogit" && bp3 tool teach mock-mixed) || fail "teach mock-mixed failed: $teach_mix"
+echo "$teach_mix" | grep -qF "## Discovery probe wire contract (health & schema — Dewey 4-class HTTP JSON)" || fail "teach mixed missing discovery probe header: $teach_mix"
+echo "$teach_mix" | grep -qF "## Data wire contract" || fail "teach mixed missing Data wire contract: $teach_mix"
+echo "$teach_mix" | grep -qF '"hint":"..."' || fail "teach mixed missing custom error hint wire doc: $teach_mix"
+echo "$teach_mix" | grep -qF "## Exit codes" || fail "teach mixed missing Exit codes section: $teach_mix"
+echo "$teach_mix" | grep -qF "\`ok -> 0\`, \`usage -> 2\`, \`internal -> 1\`" || fail "teach mixed missing exit_codes entries: $teach_mix"
+[ "$(printf '%s' "$teach_mix" | wc -c | tr -d ' ')" -le 4096 ] || fail "teach mixed exceeded 4096B"
+
+# Malformed data_wire_format fails closed in bp3 tool check
+rc=0; chk_bw=$(cd "$work/nogit" && bp3 tool check mock-bad-wire --format json) || rc=$?
+[ "$rc" -eq 1 ] || fail "mock-bad-wire expected rc=1, got $rc: $chk_bw"
+echo "$chk_bw" | jq -e '.ok == false and (.results[0].checks[] | select(.name == "schema") | .ok == false and (.detail | contains("data_wire_format")))' >/dev/null || fail "bad-wire detail: $chk_bw"
 
 # 6. bp3 tool install: global non-clobbering YAML-frontmattered SKILL.md + disjoint marker + idempotent re-run
 inst1=$(cd "$work/nogit" && bp3 tool install mock-ok --harness=all) || fail "tool install all failed: $inst1"
