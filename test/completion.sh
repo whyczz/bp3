@@ -165,7 +165,15 @@ has "$out" toy-drive; has "$out" --no-sessions; has "$out" --all; has "$out" --l
 out=$(_bp3_candidates release "")
 has "$out" toy-drive; has "$out" --map; lacks "$out" --partial; has "$out" --commit; has "$out" --bump; has "$out" --ff-only; has "$out" --no-gh; has "$out" --no-deploy; has "$out" --no-install; has "$out" --dry-run; has "$out" --publish-only
 out=$(_bp3_candidates "")
-has "$out" registry
+has "$out" registry; has "$out" log
+out=$(_bp3_candidates log "")
+for fl in --last --from --to --repo --kind --milestones --branches --mine --author --limit --format; do has "$out" "$fl"; done
+out=$(_bp3_candidates log --kind "")
+for k in release commit quest red_ink map deploy ticket; do has "$out" "$k"; done
+out=$(_bp3_candidates log --branches "")
+has "$out" all; has "$out" default
+out=$(_bp3_candidates log --format "")
+has "$out" json; has "$out" table; lacks "$out" tree
 out=$(_bp3_candidates registry "")
 for v in list find status up rollback history; do has "$out" "$v"; done
 out=$(_bp3_candidates registry status "--")
@@ -239,7 +247,15 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q toy-drive r parser-fix "--f")
   has "$out" --format; has "$out" --fast
   out=$(zcand "")
-  has "$out" map; has "$out" red-ink; has "$out" pass; has "$out" db; has "$out" repo; has "$out" ticket; has "$out" init-repo
+  has "$out" map; has "$out" red-ink; has "$out" pass; has "$out" log; has "$out" db; has "$out" repo; has "$out" ticket; has "$out" init-repo
+  out=$(zcand log "--")
+  for fl in --last --from --to --repo --kind --milestones --branches --mine --author --limit --format; do has "$out" "$fl"; done
+  out=$(zcand log --kind "")
+  for k in release commit quest red_ink map deploy ticket; do has "$out" "$k"; done
+  out=$(zcand log --branches "")
+  has "$out" all; has "$out" default
+  out=$(zcand log --format "")
+  has "$out" json; has "$out" table; lacks "$out" tree
   out=$(zcand pass "")
   has "$out" list; has "$out" render
   out=$(zcand pass list "--")

@@ -114,7 +114,7 @@ _bp3_candidates() {
     --format)
       if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_format_values" | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then _bp3_words "$_bp3_teach_fmt_values" | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ]; then _bp3_words "$_bp3_tool_fmt_values" | _bp3_filter "$cur"
+      elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ] || [ "${words[0]:-}" = 'log' ]; then _bp3_words "$_bp3_tool_fmt_values" | _bp3_filter "$cur"
       else _bp3_words "$_bp3_format_values" | _bp3_filter "$cur"; fi
       return 0 ;;
     --type)
@@ -123,7 +123,11 @@ _bp3_candidates() {
     --verdict) _bp3_words "$_bp3_verdict_values" | _bp3_filter "$cur"; return 0 ;;
     --kind)
       if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_kind_values" | _bp3_filter "$cur"
+      elif [ "${words[0]:-}" = 'log' ]; then printf '%s\n' release commit quest red_ink map deploy ticket | _bp3_filter "$cur"
       else _bp3_words "$_bp3_kind_values" | _bp3_filter "$cur"; fi
+      return 0 ;;
+    --branches)
+      if [ "${words[0]:-}" = 'log' ]; then printf '%s\n' all default | _bp3_filter "$cur"; fi
       return 0 ;;
     --outcome) _bp3_words "$_bp3_outcome_values" | _bp3_filter "$cur"; return 0 ;;
     --lifecycle) _bp3_words "$_bp3_lifecycle_values" | _bp3_filter "$cur"; return 0 ;;
@@ -133,7 +137,7 @@ _bp3_candidates() {
     --role) _bp3_words "$_bp3_role_values" | _bp3_filter "$cur"; return 0 ;;
     --stage) _bp3_words "$_bp3_stage_values" | _bp3_filter "$cur"; return 0 ;;
     --map) _bp3_maps | _bp3_filter "$cur"; return 0 ;;
-    --reason|--commit|--target|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--to|--keep|--quest|--wave|--pivot|--owner-quote|--owner-lgtm|--diagnosis|--intent|--provides|--last) return 0 ;;
+    --reason|--commit|--target|--depends-on|--max-iterations|--note|--file|--branch|--base|--after-step|--key|--id|--refs|--ref|--author|--body|--json|--node|--lifecycle-note|--rule-ids|--desk|--out|--attempt|--release-desk|--to|--from|--repo|--limit|--keep|--quest|--wave|--pivot|--owner-quote|--owner-lgtm|--diagnosis|--intent|--provides|--last) return 0 ;;
   esac
 
   case "$cur" in
@@ -143,7 +147,7 @@ _bp3_candidates() {
         for v in $_bp3_sp_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then
         for v in $_bp3_teach_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ]; then
+      elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ] || [ "${words[0]:-}" = 'log' ]; then
         for v in $_bp3_tool_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
       else
         for v in $_bp3_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
@@ -180,6 +184,8 @@ _bp3_candidates() {
           history) printf '%s\n' --target --last --format -h --help | _bp3_filter "$cur" ;;
           *) printf '%s\n' -h --help | _bp3_filter "$cur" ;;
         esac
+      elif [ "${words[0]}" = 'log' ]; then
+        printf '%s\n' --last --from --to --repo --kind --milestones --branches --mine --author --limit --format -h --help | _bp3_filter "$cur"
       elif [ "${words[0]}" = 'release' ]; then
         printf '%s\n' --map --commit --bump --target --remote --reason --tag --ff-only --no-gh --no-deploy --no-install --dry-run --publish-only --format -h --help | _bp3_filter "$cur"
       elif [ "${words[0]}" = 'red-ink' ]; then
@@ -225,7 +231,9 @@ _bp3_candidates() {
 
   if [ "$has_g" -eq 0 ]; then
     if [ "${#a[@]}" -eq 0 ]; then
-      printf '%s\n' q map red-ink pass tool registry warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+      printf '%s\n' q map red-ink pass tool registry log warden release db repo ticket init init-repo skills harness worktree config | _bp3_filter "$cur"
+    elif [ "${#a[@]}" -ge 1 ] && [ "${a[0]}" = 'log' ]; then
+      printf '%s\n' --last --from --to --repo --kind --milestones --branches --mine --author --limit --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'registry' ]; then
       printf '%s\n' list find status up rollback history -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'registry' ]; then
