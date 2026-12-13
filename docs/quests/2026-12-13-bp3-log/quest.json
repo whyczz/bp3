@@ -1,0 +1,628 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-bp3-log",
+  "status": "proposed",
+  "date": "2026-12-13",
+  "title": "Cross-Repo Activity Feed (`bp3 log` over `bp3.sqlite` and Registered Repo Git History)",
+  "tldr": "Ship read-only top-level `bp3 log` projecting bp3.sqlite milestones and registered repo git tags, scoped quests, and commits into deterministic JSON/table output for humans and downstream ingesters like esc3.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Activity across registered bp3 repositories (git releases, scoped/red-inked/started/landed/canceled quests, map milestones, deployments, resolved tickets, and daily git commits) is currently split between bp3.sqlite and each repository's .git history. Downstream personal-OS ingesters (specifically esc3's `esc3-ingest` control plane) previously had to duplicate git commit scanning in a separate `plugins/ingest/git-work` script with a hand-maintained repo list, while missing bp3 quest/release/red-ink context and double-counting quest-backed releases against git tags.",
+      "goal": "Add a read-only, stateless top-level CLI door **`bp3 log`** backed by a pure-core OCaml library `src/log/` (`bp3_log`) with zero SQLite schema changes (`PRAGMA user_version = 5`): (1) project milestone-boundary events across all registered repos from `bp3.sqlite` across 7 orthogonal domain kinds (`release | commit | quest | red_ink | map | deploy | ticket`) without ever creating an absent `BP3_DB`; (2) move cross-repo git scanning (`git for-each-ref refs/tags`, binary-safe `--numstat` `--no-merges` commits with `--use-mailmap`, and single-pass `git log --diff-filter=A -- docs/quests/*/quest.json` scoped-quest discovery) into `bp3` over one shared dual-fd timeout-bounded subprocess runner (`Gitx.run_argv_timeout`, consolidating `Registry_io` and `Tool_io`); (3) link git release tags to `quests.release_tag` and commits to `ledger_events.commit_sha` in memory so downstream consumers never double-count ships; and (4) emit a deterministic, UTC-epoch-normalized `--format json|table` contract accepting both `YYYY-MM-DD` and full RFC3339 `--from`/`--to` bounds so `esc3`'s `plugins/ingest/bp3` connector can replace `git-work` cleanly without coupling `bp3` to `esc3`.",
+      "demo": [
+        "# 1. Cross-repo activity table across all registered repos (works outside git repos, never creates BP3_DB)",
+        "$ bp3 log --last 7d --milestones --format table -> chronological UTC table of releases, quests (scoped/started/landed/canceled), red-ink boundaries, maps, deploys, and resolved tickets across all registered repos",
+        "# 2. Machine-readable JSON feed for downstream ingesters (e.g., esc3 logical-day UTC window + explicit owner filter)",
+        "$ bp3 log --from 2026-12-12T11:00:00Z --to 2026-12-13T11:00:00Z --mine --format json -> {ok:true, window, repos, truncated:false, events:[{id, ts, ts_s, repo, kind, ref, title, meta}], warnings:[]}",
+        "# 3. Quest-backed release linking & markdown tag-heading cleanup",
+        "$ bp3 log --repo bp3 --kind release --last 7d --format json -> release v0.48.1 carries meta.quest='2026-12-13-warden-vacuous-bounce-and-brief-receipt-gate', meta.sha, and cleaned subject without duplicated '# v0.48.1 — ' prefix",
+        "# 4. Explicit commit filtering (all commits by default; --mine or repeatable --author for explicit identity matching; --branches all|default)",
+        "$ bp3 log --repo esc3 --kind commit --author alice@example.com --branches all --format json -> NUL-delimited --no-merges --numstat commits with {sha, short_sha, author_ts_s, commit_ts_s, author_email, author_name, refs, quest?, files_changed, insertions, deletions, binary_files}",
+        "# 5. Graceful degradation on stale/missing registered repo paths",
+        "$ bp3 log --last 7d --format json -> healthy repos still emit events while missing/non-git paths appear in warnings[] with {code:'W_REPO_UNAVAILABLE', repo, root_path, detail} and exit 0"
+      ],
+      "success_picture": [
+        "`Db.with_db_readonly` opens an existing `bp3.sqlite` read-only (`Fun.protect` close, checking `PRAGMA user_version >= 5`) without running `migrate` or creating an absent DB file, and `Gitx.run_argv_timeout` provides one shared zero-shell dual-fd non-blocking timeout subprocess runner that replaces the duplicate loops in `Registry_io.run_argv_timeout` and `Tool_io.run_probe_timeout`.",
+        "`src/log/` (`bp3_log`: `log.ml`, `log_io.ml`, `log_cli.ml`) stays on SQLite schema v5 (zero schema bump, zero new tables, zero `esc3` coupling), reuses `Util.epoch_of_iso` (extended for `YYYY-MM-DD` and `±HH:MM` offsets) and `Db.format_utc_iso`, enforces `[from_s, to_s]` strictly in pure OCaml on parsed `%at` (never clipping via git's `%ct`-based `--until`), and passes OUnit2 + QCheck2 property laws in `test/unit/test_log.ml`.",
+        "`bp3 log` works outside git repos (`bin/bp3` non-repo fast-path + `src/quest/main.ml` dispatch without `resolve_git_root`), speaks `--format json|table` only, supports `--from`/`--to` (both `YYYY-MM-DD` and RFC3339 with offsets), `--last <N>d|<N>h` (default `7d`), repeatable `--repo`, repeatable `--kind` across 7 orthogonal domain kinds (`release | commit | quest | red_ink | map | deploy | ticket`), `--milestones`, `--branches all|default` (deterministic precedence), `--mine`, and repeatable `--author <email-or-name>`, with zero time env vars (`Clock` invariant preserved).",
+        "Every registered repo is scanned with bounded timeouts (`BP3_LOG_GIT_TIMEOUT_S`, validated `1.0..60.0`, default `5.0s`; unborn-HEAD safe; binary `--numstat` `- -` safe; single-pass `git log --branches --diff-filter=A -- docs/quests/*/quest.json` for scoped quests); stale/missing/non-git paths emit structured `warnings[]` without failing healthy peers, and `Db.Error`/`Sqlite3.Error`/`Sys_error` map cleanly to `E_DB_ERROR` exit 1.",
+        "`bp3 log` is signed into `context.json#chapters.rules.surfaces.bp3_cli` with a dated owner-words entry in `signoffs[]` (committed with `--allow-protected`), documented in `context.json#chapters.terms` (`log` term + `bp3_log` namespace), reserved as `door_log = \"log\"` in `src/quest/names.ml`, added to `src/warden/warden.ml#non_quest_tokens`, wired into `completions/_bp3` + `completions/bp3.bash`, covered by `test/log.sh` in `test/suites.tsv`, and documented in dedicated `skills.1` (`lane: micro`, zero `src/` edits, `HOME=<scratch> BP3_COMPLETIONS_DIR=<scratch>`).",
+        "`./scripts/receipt` (`make check-full` + `scripts/red-first` + test delta) exits 0 across all 6 nodes."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited bp3 (`src/db/db.ml` v5 schema, `src/repo/repo_store.ml`, `src/quest/{store_db,release,release_io,gitx,main,names,util,clock}.ml`, `src/map/map_store.ml`, `src/red_ink/red_ink_io.ml`, `src/registry/{registry_store,registry_io,registry_cli}.ml`, `src/tool/tool_io.ml`, `src/ticket/ticket_store.ml`, `src/warden/warden.ml`, `bin/bp3`, `context.json`, `completions/`, `test/suites.tsv`), sibling `esc3` ingest map (`docs/maps/2026-12-12-esc3-ingest/map.json`, `docs/quests/2026-12-12-esc3-ingest-control-plane/quest.json`), ran a live 7-day read-only dry-run across all 8 registered repos (58 tags, 70 scoped quests, 636 commits, 13 red-ink finishes), and ran the full Pass Sandwich: 3-agent Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) + 2-agent Cold Exit Pass (`red-chair` || `simplifier`). Reconciled every major/minor finding from both passes.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "bin/bp3",
+          "src/db/db.ml",
+          "src/quest/dune",
+          "src/quest/main.ml",
+          "src/quest/names.ml",
+          "src/quest/release.ml",
+          "src/quest/release_io.ml",
+          "src/quest/store_db.ml",
+          "src/quest/gitx.ml",
+          "src/quest/util.ml",
+          "src/quest/clock.ml",
+          "src/red_ink/red_ink.ml",
+          "src/registry/dune",
+          "src/registry/registry_io.ml",
+          "src/registry/registry_cli.ml",
+          "src/tool/tool_io.ml",
+          "src/warden/warden.ml",
+          "test/suites.tsv"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://clig.dev/",
+            "takeaway": "Emit structured JSON strictly on stdout, route diagnostics/warnings cleanly without corrupting JSON stdout, and keep machine-readable output unwrapped."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-for-each-ref",
+            "takeaway": "Use plumbing `git for-each-ref refs/tags/` with `%(creatordate:unix)` (peels annotated tags to taggerdate, falls back to committerdate for lightweight tags) and NUL (`%00`) field delimiters."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-log",
+            "takeaway": "Use `git log --format=format:%x1e...%x00... --use-mailmap --numstat` with Unix epoch `%at`/`%ct` and binary-safe `- -` numstat parsing; note `--since`/`--until` filter on committer date `%ct`, so author-date windowing must happen in OCaml on `%at`."
+          },
+          {
+            "source": "https://www.sqlite.org/wal.html",
+            "takeaway": "Read-only WAL readers must open without silently creating absent DB files or running write migrations, and merge SQLite rows with external git history using a unified UTC epoch sort key with deterministic tie-breakers."
+          },
+          {
+            "source": "https://git-cliff.org/docs/configuration",
+            "takeaway": "Prefer persisted release provenance (`quests.release_tag` and `ledger_events.commit_sha`) over heuristic date-proximity matching so squash-merges, rebases, and `--commit` bugfix tags never produce false links."
+          }
+        ],
+        "constraints_challenged": [
+          "Adopted Entry Pass `simplifier` #1: cut `--format md` so `bp3 log` matches every other `bp3` CLI door (`--format json|table` via `Db.format_table`).",
+          "Adopted Exit Pass `simplifier` #2: collapsed 16 mixed-tense event kinds into 7 orthogonal domain kinds (`release | commit | quest | red_ink | map | deploy | ticket`) with sub-event in `meta.event`/`meta.status` and repeatable-only `--kind`.",
+          "Adopted Exit Pass `simplifier` #1, #3, #5, #6: cut `BP3_LOG_NOW` (preserving `Clock`'s no-time-env-var invariant), cut `default_branch`/`on_default` extra git call, cut `filters{}`/`summary{}` ceremony in favor of `{ok, window, repos, truncated, events, warnings}`, and reused `Util.epoch_of_iso` + `Db.format_utc_iso`.",
+          "Adopted Exit Pass `simplifier` #4 & `red-chair` #3: unified `Registry_io.run_argv_timeout` and `Tool_io.run_probe_timeout` onto ONE shared dual-fd non-blocking `Gitx.run_argv_timeout` (avoiding 64KB pipe deadlock and deleting duplicate loops).",
+          "Adopted Exit Pass `red-chair` #1, #2, #4, #5: dropped git `--until` on `%at`-windowed queries (filtering strictly in pure `Log` on `%at`), caught `Db.Error`/`Sqlite3.Error`/`Sys_error` explicitly in `Log_io.run` with v5 schema version guard, scoped `tickets` strictly by `to_repo` in selected `repos[]` with `resolved_at IS NOT NULL`, and split `cli.1` / `cli.2` (<= 8 files each, with `--allow-protected` on `cli.1`)."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Add `Db.with_db_readonly` (strictly non-creating `~mode:`READONLY` opener with `Fun.protect` close) and `Db.format_utc_iso` in `src/db/db.ml`, extend `Util.epoch_of_iso` in `src/quest/util.ml` for `YYYY-MM-DD` and `±HH:MM` RFC3339 offsets, and lift one shared zero-shell dual-fd non-blocking `Gitx.run_argv_timeout` in `src/quest/gitx.ml` (reused by `src/registry/registry_io.ml` and `src/tool/tool_io.ml`, deleting their duplicate `Unix.select` loops).",
+        "Create pure-core + thin-I/O + CLI library `src/log/` (`bp3_log`: `dune`, `log.ml`, `log_io.ml`, `log_cli.ml`) depending only on `bp3_db bp3_repo bp3_quest yojson unix` (zero `bp3_registry` or `esc3` dependency, zero SQLite schema bump, stays v5).",
+        "Read-only SQLite collectors over schema v5 across registered repos (`repos`, `quests` started/landed, `ledger_events` quest cancel + `commit_sha -> quest` map, `red_ink_events` boundary kinds `start|finish|cancel`, `map_events` boundary edges `start|wave_pass|promote|cancel`, `deployments`, `tickets` where `status IN ('done','dismissed') AND resolved_at IS NOT NULL` scoped strictly to selected `repos[]` by `to_repo`).",
+        "Read-only bounded-timeout `git -C <root>` collectors per registered repo: annotated/lightweight tags (`for-each-ref refs/tags`, linked in memory to `quests.release_tag` with markdown `# <tag> — ` prefix stripped), `--no-merges --use-mailmap --numstat` commits (author date `%at` UTC epoch + committer date `%ct`, binary `- -` safe, `quest` attribution from `ledger_events`, `[from_s, to_s]` enforced in pure OCaml on `%at` with zero `--until` clipping), and single-pass `git log --branches --diff-filter=A -- docs/quests/*/quest.json` scoped-quest discovery (tolerant of unborn HEAD and missing/moved/non-git repos via `warnings[]`).",
+        "Top-level CLI `bp3 log` wired in `src/quest/main.ml` (works outside git repos), `src/quest/dune`, `bin/bp3` non-repo fast-path, `src/quest/names.ml` (`door_log = \"log\"`), `src/warden/warden.ml#non_quest_tokens`, `context.json` (signed `bp3_cli` surface + dated owner-words `signoffs[]` + `terms`/`namespaces`, handed off with `--allow-protected`), plus `cli.2` for `completions/_bp3`, `completions/bp3.bash`, `test/log.sh` in `test/suites.tsv`, and `test/completion.sh`.",
+        "Dedicated `skills.1` node (`lane: micro`, zero `src/` or `scripts/` edits) documenting `bp3 log` in `skills/using-bp3/SKILL.md`, `AGENTS.md`, `CLAUDE.md`, local dev skill renders (using `HOME=<scratch> BP3_COMPLETIONS_DIR=<scratch>`), and `test/skills.sh`."
+      ],
+      "out": [
+        "Editing `~/m/esc3` (implementing `plugins/ingest/bp3` and removing `plugins/ingest/git-work` live in a companion downstream quest in `esc3` consuming `bp3 log --format json`).",
+        "Any `esc3`-specific output formats, NDJSON batch shaping, logical-day `ESC3_DAY_START_HOUR` bucketing, or `esc3` DB/hook invocations inside `bp3`.",
+        "`--format md` renderer inside OCaml (cut per `simplifier.cut`; `bp3 log` outputs `--format json|table` only).",
+        "`BP3_LOG_NOW` environment variable (cut per `Clock` no-time-env-var invariant; tests use explicit `?now_s` in OCaml and explicit `--from`/`--to` in CLI fixtures).",
+        "SQLite schema v6 migrations, new index/cache tables, `kv_config` keys, or background sync/indexing daemons.",
+        "Per-turn `red_ink_events` (`tick`/`advance`/`back`), per-node `ledger_events` (`handoff`/`grade`), or raw `metrics` token/cost dumps in `bp3 log` (covered by `bp3 warden` and `bp3 q <quest> metrics r`).",
+        "Cross-repo write hooks (`post-commit` git hooks or synchronous `bp3` post-event callbacks into external tools)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "`bp3 log [flags]` — works anywhere (inside or outside any git repository); strictly read-only (never creates `BP3_DB`, never mutates any repo).",
+        "Window flags (mutually exclusive: `--last` cannot be combined with `--from` or `--to` -> `E_USAGE` exit 2): `--last <N>d|<N>h` (positive integer `N`, default `7d` when no window flag is given; max `365d` / `8760h`); `--from <YYYY-MM-DD | RFC3339>` (date resolves to `00:00:00Z`; RFC3339 with `Z` or `±HH:MM` normalizes to exact UTC epoch); `--to <YYYY-MM-DD | RFC3339>` (date resolves to `23:59:59Z`; omitting `--to` when `--from` is given defaults to `now`; omitting `--from` when `--to` is given -> `E_USAGE` exit 2; `from_s > to_s` -> `E_USAGE` exit 2).",
+        "Scope & filter flags: repeatable `--repo <name>` (unknown registered repo -> `E_NOT_FOUND` exit 2; omitted = all registered repos); repeatable `--kind <k>` where `<k>` is one of the 7 orthogonal domain kinds `release | commit | quest | red_ink | map | deploy | ticket` (repeatable-only, no CSV splitting; invalid kind -> `E_USAGE` exit 2); `--milestones` shorthand (mutually exclusive with `--kind` -> `E_USAGE`; selects all kinds except `commit`).",
+        "Git commit flags: `--branches all|default` (default `all`, scanning local `refs/heads/*` only — never `refs/remotes/*` — so desk `quest/*` and `draft/*` commits are visible immediately; `default` resolves deterministically via `symbolic-ref refs/remotes/origin/HEAD` if local branch exists, else `refs/heads/master`, else `refs/heads/main`, else current `HEAD`); `--mine` (explicit opt-in resolving each repo's `git -C <root> config user.email` and `user.name` and keeping commits whose mailmapped `%ae` or `%an` matches case-insensitively, surfacing resolved identities in `repos[].author_filter`); repeatable `--author <email-or-name>` (exact case-insensitive match against mailmapped `%ae` or `%an`; combinable with `--mine` as a union); `--limit <N>` (optional positive integer cap on returned `events[]`, returning newest `N` events in ascending order and setting `truncated: true` when total > N).",
+        "Output & runtime knobs: `--format json|table` (default `json`; duplicate or invalid -> `E_USAGE` exit 2); `-h | --help` (exit 0); `BP3_DB` (SQLite path override); `BP3_LOG_GIT_TIMEOUT_S` (optional float in `1.0..60.0`, default `5.0`; non-empty malformed or out-of-range value fails loudly with `E_USAGE` exit 2). Zero time-override env vars (`BP3_LOG_NOW` forbidden per `Clock` invariant)."
+      ],
+      "outputs": [
+        "JSON stdout (`--format json`, default): `{ok: true, window: {from: string, to: string, from_s: int, to_s: int}, repos: [{name, root_path, mode, scanned: bool, author_filter: string[]}], truncated: bool, events: [{id: string, ts: string, ts_s: int, repo: string, kind: string, ref: string, title: string, meta: object}], warnings: [{code: string, repo: string|null, root_path: string|null, detail: string}]}`.",
+        "Event `id` stability (deterministic natural keys for idempotent downstream sync): `bp3:release:<repo>:<tag>`, `bp3:commit:<repo>:<sha40>`, `bp3:quest:<repo>:<slug>:<scoped|started|landed|canceled>`, `bp3:red_ink:<repo>:<target_kind>:<slug>:<seq>`, `bp3:map:<repo>:<map_slug>:<id>`, `bp3:deploy:<repo>:<target>:<id>`, `bp3:ticket:<ticket_id>:<done|dismissed>`.",
+        "Structured `meta` payloads across the 7 orthogonal kinds: `release` -> `{sha, tag_subject, quest: string|null, linked_by: \"quests.release_tag\"|null}`; `commit` -> `{sha, short_sha, author_ts_s, commit_ts_s, author_email, author_name, refs, quest: string|null, files_changed: int, insertions: int, deletions: int, binary_files: int}`; `quest` -> `{event: \"scoped\"|\"started\"|\"landed\"|\"canceled\", status?: string, file_status?: string|null, commit_sha?: string, release_tag?: string|null, map_slug?: string|null, reason?: string}`; `red_ink` -> `{event: \"start\"|\"finish\"|\"cancel\", target_kind: \"quest\"|\"map\", slice: string, seq: int}`; `map` -> `{event: \"start\"|\"wave_pass\"|\"promote\"|\"cancel\", wave: int|null, reason: string}`; `deploy` -> `{target: string, deploy_kind: string, status: string, ref_tag: string|null, commit_sha: string|null, exit_code: int}`; `ticket` -> `{event: \"done\"|\"dismissed\", ticket_id: int, ticket_kind: string, from_repo: string, status: \"done\"|\"dismissed\"}` (with `event.repo = tickets.to_repo`, emitted strictly when `to_repo` is in selected `repos[]` and `resolved_at IS NOT NULL`).",
+        "Deterministic ordering: `events[]` sorted ascending by `(ts_s, repo, kind_rank, id)` so identical inputs always produce byte-identical JSON; `repos[]` sorted by `name ASC`.",
+        "Table stdout (`--format table`): fixed-width columns rendered via `Db.format_table` (`TS`, `REPO`, `KIND`, `REF`, `TITLE`), with any `warnings[]` printed cleanly below the table (never mixed into JSON stdout). Absent `BP3_DB` returns `{ok: true, window, repos: [], truncated: false, events: [], warnings: [{code: \"W_DB_ABSENT\", ...}]}` with exit `0` and 0 files created.",
+        "Exit codes: `0` on clean read (including partial degradation with `warnings[]` or empty results), `1` on SQLite corruption/schema<v5/I/O error (`E_DB_ERROR`), `2` on usage or unknown `--repo` (`E_USAGE`, `E_NOT_FOUND`)."
+      ],
+      "error_codes": [
+        "E_USAGE (exit 2): malformed flag, combining `--last` with `--from`/`--to`, `--to` without `--from`, `from_s > to_s`, invalid date/RFC3339 or duration (`--last 0d`, `--last 999d`), invalid `--kind` (including CSV values), combining `--milestones` with `--kind`, invalid `--branches`, non-positive `--limit`, duplicate `--format`, malformed/out-of-range `BP3_LOG_GIT_TIMEOUT_S`, or unexpected positional argument.",
+        "E_NOT_FOUND (exit 2): `--repo <name>` does not match any repository registered in `bp3.sqlite#repos`.",
+        "E_DB_ERROR (exit 1): `bp3.sqlite` exists but cannot be opened/queried (corrupt, unreadable, or `PRAGMA user_version < 5` requiring `bp3 db check` / migration first).",
+        "W_DB_ABSENT (warning, exit 0): `BP3_DB` file does not exist on disk; `bp3 log` returns an empty feed without creating the file.",
+        "W_REPO_UNAVAILABLE (warning, exit 0): a registered repo's `root_path` is missing, unreadable, or not a git repository; SQLite events for that repo are still emitted and git scanning is skipped for that repo only.",
+        "W_GIT_TIMEOUT (warning, exit 0): a `git -C <root>` subprocess exceeded `BP3_LOG_GIT_TIMEOUT_S` (default 5.0s) and was killed; healthy repos and SQLite events still emit.",
+        "W_GIT_ERROR (warning, exit 0): a `git -C <root>` call exited non-zero unexpectedly (excluding clean unborn-HEAD repos, which return 0 commits with 0 warnings); surfaced in `warnings[]` without aborting the feed."
+      ]
+    },
+    "design": {
+      "summary": "Pure-core + thin-I/O library `src/log/` (`bp3_log`) mirroring `bp3_registry`'s read-only cross-repo architecture without touching SQLite schema v5 or coupling to `esc3`. `Log` (`src/log/log.ml`) owns the 7 orthogonal domain kinds, pure window parsing reusing `Util.epoch_of_iso` + `Db.format_utc_iso`, NUL/RS git plumbing parsers, binary-safe `--numstat` folding, markdown tag-heading stripping, in-memory quest<->release and commit->quest linking, author-date `[from_s, to_s]` filtering, deterministic sorting/truncation, and JSON/table rendering. `Log_io` (`src/log/log_io.ml`) performs strictly read-only SQLite queries via `Db.with_db_readonly` (catching `Db.Error`/`Sqlite3.Error`/`Sys_error` cleanly and checking schema `>= 5`) and bounded-timeout zero-shell `git -C` plumbing via unified dual-fd `Gitx.run_argv_timeout` (also replacing duplicate loops in `Registry_io` and `Tool_io`), converting per-repo filesystem/git failures into structured `warnings[]`. `Log_cli` (`src/log/log_cli.ml`) exposes pure `parse_args` + `run : string list -> int` wired into `main.ml` outside git-root resolution.",
+      "data_models": [
+        "event_kind = Release | Commit | Quest | Red_ink | Map | Deploy | Ticket",
+        "branch_scope = All_local | Default_only",
+        "window = { from_s : int; to_s : int; from_iso : string; to_iso : string }",
+        "query = { window : window; repos : string list; kinds : event_kind list; milestones : bool; branches : branch_scope; mine : bool; authors : string list; limit : int option; fmt : string }",
+        "repo_scan = { rs_name : string; rs_root : string; rs_mode : string; rs_scanned : bool; rs_author_filter : string list }",
+        "warning = { w_code : string; w_repo : string option; w_root : string option; w_detail : string }",
+        "event = { ev_id : string; ev_ts : string; ev_ts_s : int; ev_repo : string; ev_kind : event_kind; ev_ref : string; ev_title : string; ev_meta : (string * Yojson.Safe.t) list }",
+        "raw_tag = { rt_tag : string; rt_ts_s : int; rt_sha : string; rt_subject : string }",
+        "raw_commit = { rc_sha : string; rc_author_ts_s : int; rc_commit_ts_s : int; rc_author_email : string; rc_author_name : string; rc_subject : string; rc_refs : string; rc_files : int; rc_ins : int; rc_dels : int; rc_binary : int }",
+        "raw_scoped = { rq_slug : string; rq_ts_s : int; rq_commit_sha : string; rq_title : string option; rq_status : string option }",
+        "report = { rep_window : window; rep_repos : repo_scan list; rep_events : event list; rep_truncated : bool; rep_warnings : warning list }"
+      ],
+      "state_machine": [
+        "Stateless read-only projection pipeline (zero state mutations, zero DB writes): ParseArgv(now_s=Clock.time ()) -> ValidateTimeoutEnv -> ResolveWindow(from_s <= to_s) -> ReadSqliteReadonly(absent -> W_DB_ABSENT; user_version<5 or Db.Error/Sqlite3.Error/Sys_error -> E_DB_ERROR exit 1) -> FilterRegisteredRepos(unknown --repo -> E_NOT_FOUND exit 2) -> CollectSqliteMilestones(quests, ledger_events, red_ink_events, map_events, deployments, tickets where to_repo in repos[] and resolved_at IS NOT NULL) -> ForEachRepo[CheckDirAndGit -> OptionalMineIdentity -> CollectTags + CollectScopedQuests (no --since/--until %ct clipping) + OptionalCollectCommits (no --until %ct clipping; bounded dual-fd timeout; errors -> warnings[])] -> PureMergeAndLink(release<->quest via release_tag, commit->quest via ledger_events.commit_sha, filter [from_s,to_s] on %at/UTC ts_s, filter kinds & authors, sort ASC, apply --limit newest-N) -> RenderJsonOrTable(exit 0)."
+      ],
+      "functions": [
+        "Db.with_db_readonly : ?path:string -> (Sqlite3.db -> 'a) -> 'a option (returns None if path absent; opens ~mode:`READONLY with busy_timeout=5000 and Fun.protect close without creating file or running migrate)",
+        "Db.format_utc_iso : int -> string (shared UTC epoch -> `YYYY-MM-DDTHH:MM:SSZ` helper, reused by `Db.now_ts` and `Log`)",
+        "Util.epoch_of_iso : string -> int option (extended purely to accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`, and `YYYY-MM-DDTHH:MM:SS±HH:MM` offsets normalized to UTC epoch; plus `Util.epoch_of_date_or_iso ~end_of_day`)",
+        "Gitx.run_argv_timeout : ?cwd:string -> ?env:string list -> ?max_bytes:int -> timeout_s:float -> string list -> [ `Ok of int * string * string | `Timeout | `Spawn_error of string ] (zero-shell `Unix.create_process_env` with dual-fd non-blocking `Unix.select` across both `out_r` and `err_r` until both EOF, optional output cap, `SIGKILL` + `waitpid` cleanup; replaces duplicate loops in `Registry_io` and `Tool_io`)",
+        "Log.parse_duration_s : string -> (int, string) result (parses `<N>d` / `<N>h`, enforcing `1..365d` / `1..8760h`)",
+        "Log.strip_tag_heading : tag:string -> string -> string (strips leading `# <tag> — ` / `# <tag> - ` / `<tag> — ` markdown heading duplication from `bp3 release` annotated tag subjects)",
+        "Log.parse_for_each_ref : string -> raw_tag list (pure NUL-delimited parser over `%(refname:short)%00%(creatordate:unix)%00%(objectname:short)%00%(contents:subject)`)",
+        "Log.parse_git_log_numstat : string -> raw_commit list (pure `%x1e`-record + `%x00`-field + `--numstat` parser handling binary `- -` rows and multi-line safe subjects)",
+        "Log.parse_scoped_quests_log : string -> (string * int * string) list (pure parser over `git log --branches --diff-filter=A --format=format:%x1e%H%x00%at --name-only -- docs/quests/*/quest.json` keeping earliest `ts_s` per slug)",
+        "Log.match_author : filters:string list -> email:string -> name:string -> bool (exact case-insensitive match when `filters` non-empty; true when `filters = []`)",
+        "Log.link_and_assemble : query -> repos:repo_scan list -> sqlite_events:event list -> release_quest_map:(string * string, string) Hashtbl.t -> commit_quest_map:(string * string, string) Hashtbl.t -> raw_git_by_repo:... -> warnings:warning list -> report (pure join, `[from_s, to_s]` window filter on `%at`/UTC `ts_s`, kind & author filters, deterministic sort, `--limit` newest-N slice)",
+        "Log.to_json : report -> Yojson.Safe.t and Log.to_table : report -> string (deterministic JSON and `Db.format_table` renderers)",
+        "Log_io.run : ?db_path:string -> ?now_s:int -> ?timeout_s:float -> Log.query -> (Log.report, Gitx.cli_err) result (explicit parameters per `craft.explicit-over-implicit`; catches `Db.Error`/`Sqlite3.Error`/`Sys_error` -> `E_DB_ERROR` exit 1)",
+        "Log_cli.parse_args : now_s:int -> string list -> (Log.query, Gitx.cli_err) result and Log_cli.run : string list -> int (matches `main.ml` dispatch signature)"
+      ],
+      "layout": [
+        "src/db/db.ml — add `with_db_readonly` and `format_utc_iso` (zero schema bump, stays v5)",
+        "src/quest/util.ml — extend `epoch_of_iso` for `YYYY-MM-DD` and `±HH:MM` RFC3339 offsets",
+        "src/quest/gitx.ml — add shared dual-fd non-blocking `run_argv_timeout`",
+        "src/registry/registry_io.ml & src/tool/tool_io.ml — delegate timeout subprocess calls to shared `Gitx.run_argv_timeout` (delete duplicate `Unix.select` loops)",
+        "src/log/dune — library `bp3_log` (`(wrapped false)`, deps: `bp3_db bp3_repo bp3_quest yojson unix`)",
+        "src/log/log.ml — pure 7-kind model, NUL/RS git plumbing parsers, quest<->release & commit->quest linker, author-date windowing, deterministic sort/limit, JSON & table renderers",
+        "src/log/log_io.ml — thin read-only SQLite v5 + timeout-bounded `git -C` collectors with explicit error mapping and graceful per-repo `warnings[]`",
+        "src/log/log_cli.ml — pure `parse_args` and standalone `run : string list -> int` CLI door (`bp3 log`)",
+        "src/quest/names.ml — add `door_log = \"log\"` to `all_doors`",
+        "src/quest/dune & src/quest/main.ml — link `bp3_log` into `main.exe`, add `bp3 log` to `usage_text`, dispatch `\"log\" :: rest` without `resolve_git_root`",
+        "src/warden/warden.ml — add `\"log\"` to `non_quest_tokens`",
+        "bin/bp3 — add `log` to non-repo fast-path `case`",
+        "context.json — sign `\"bp3 log\"` into `chapters.rules.surfaces.bp3_cli` + dated owner-words `signoffs[]`, add `log` term and `bp3_log` namespace in `chapters.terms`",
+        "completions/_bp3 & completions/bp3.bash — add `log` door and flag completions",
+        "test/unit/dune, test/unit/test_db.ml, test/unit/test_log.ml, test/unit/test_names.ml — OCaml unit + QCheck2 tests",
+        "test/log.sh, test/suites.tsv, test/completion.sh — end-to-end CLI fixture suite and completion assertions",
+        "skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, .agents/.claude/.pi dev renders, test/skills.sh — dedicated `skills.1` documentation node"
+      ],
+      "names": [
+        "`bp3 log`: top-level read-only cross-repo activity feed door (signed in `context.json#chapters.rules.surfaces.bp3_cli`, reserved in `Names.all_doors`)",
+        "`bp3_log` (`src/log/`): pure-core + thin-I/O dune library owning `Log`, `Log_io`, and `Log_cli`",
+        "7 orthogonal `event_kind`s: `release | commit | quest | red_ink | map | deploy | ticket` (with sub-event in `meta.event` / `meta.status`)",
+        "`--milestones`: shorthand selecting all non-commit kinds (`release`, `quest`, `red_ink`, `map`, `deploy`, `ticket`)",
+        "`--mine`: explicit opt-in commit author filter resolving each repo's `git config user.email`/`user.name` and surfacing resolved identities in `repos[].author_filter`",
+        "`--branches all|default`: local branch scope (`all` scans `refs/heads/*` including active desks; `default` resolves deterministically via `origin/HEAD -> master -> main -> HEAD`)",
+        "`W_DB_ABSENT` / `W_REPO_UNAVAILABLE` / `W_GIT_TIMEOUT` / `W_GIT_ERROR`: structured non-fatal warning codes returned in `warnings[]`"
+      ],
+      "concepts": [
+        "Unified UTC Epoch Timeline: every SQLite UTC string (`Z`) and every git Unix timestamp (`%at`, `%(creatordate:unix)`) converts to integer UTC epoch `ts_s` + canonical `YYYY-MM-DDTHH:MM:SSZ` `ts` via shared `Util.epoch_of_iso` / `Db.format_utc_iso` before filtering and sorting — eliminating `-05:00` vs `Z` string-sort bugs and supporting `esc3`'s `ESC3_DAY_START_HOUR` shifted UTC windows directly.",
+        "Author-Date Windowing in Pure OCaml: `git log --since`/`--until` filter on committer date (`%ct`), which silently drops rebased or backdated commits when windowing by author date (`%at`); `Log_io` never passes `--until` to git and enforces `[from_s, to_s]` strictly in pure `Log` on `%at`.",
+        "Explicit Persisted Release Linking: `bp3 log` joins git tags to `quests.release_tag` in memory by `(repo, tag)` and emits `meta.quest` on `release` events (and `meta.release_tag` on `quest` landed events), letting downstream consumers like `esc3` deduplicate quest-backed releases without fragile commit-message regexes.",
+        "Single-Pass Scoped Quest Discovery: instead of walking every historical `quest.json` on disk (O(N) subprocesses, blind to non-checked-out branches), one `git log --branches --diff-filter=A --name-only -- docs/quests/*/quest.json` call per repo discovers newly scoped quests across all local branches in O(1) subprocesses.",
+        "Explicit Over Implicit Author Attribution: default `bp3 log` emits all commits in the window without silently guessing identity; callers that want owner-only commits (such as `esc3`'s `plugins/ingest/bp3` replacing `git-work`) explicitly pass `--mine` or repeatable `--author <id>`, and the resolved filter is echoed in `repos[].author_filter`.",
+        "Graceful Multi-Repo Partial Degradation: one deleted/moved/corrupt registered repo produces a structured `warnings[]` record rather than failing the entire fleet feed."
+      ],
+      "pseudocode": [
+        "def bp3_log(query: Query, db_path: str, timeout_s: float) -> Result[Report, CliErr]:",
+        "    if not os.path.exists(db_path):",
+        "        return Ok(empty_report(query, warnings=[W_DB_ABSENT]))",
+        "    with open_sqlite_readonly(db_path) as db:           # catch Db.Error/Sqlite3/Sys -> E_DB_ERROR",
+        "        assert user_version(db) >= 5                    # else E_DB_ERROR",
+        "        repos = select_repos(db, query.repos)           # unknown --repo -> E_NOT_FOUND",
+        "        sq_events, rel_to_quest, sha_to_quest = collect_sqlite_milestones(db, repos, query.window)",
+        "    git_events, scans, warnings = [], [], []",
+        "    for r in repos:",
+        "        if not is_git_dir(r.root_path):",
+        "            scans.append(unscanned(r)); warnings.append(W_REPO_UNAVAILABLE(r)); continue",
+        "        authors = resolve_authors(r, query.mine, query.authors)  # explicit only",
+        "        if wants_tags(query):    git_events += link_tags(git_tags(r, timeout_s), rel_to_quest)",
+        "        if wants_scoped(query):  git_events += git_scoped_quests(r, timeout_s)           # filter %at in pure Log",
+        "        if wants_commits(query): git_events += link_commits(git_commits(r, query, authors, timeout_s), sha_to_quest)",
+        "    merged = sort_asc(filter_window_and_kind(sq_events + git_events, query))",
+        "    final, truncated = apply_newest_limit(merged, query.limit)",
+        "    return Ok(Report(query.window, scans, final, truncated, warnings))"
+      ],
+      "diagrams": [
+        {
+          "title": "bp3 log Read-Only Cross-Repo Projection Pipeline (Zero esc3 Coupling)",
+          "format": "ascii",
+          "lines": [
+            "  bp3.sqlite (schema v5, mode=ro)       registered repos (.git, dual-fd timeout 5s)",
+            "  ├─ repos                              ├─ git for-each-ref refs/tags (creatordate:unix)",
+            "  ├─ quests (started/landed/release_tag)├─ git log --diff-filter=A docs/quests/*/quest.json",
+            "  ├─ ledger_events (cancel, sha->quest) └─ git log --no-merges --use-mailmap --numstat",
+            "  ├─ red_ink_events (start|finish|cancel)                 │",
+            "  ├─ map_events (start|wave_pass|promote|cancel)          │",
+            "  ├─ deployments & resolved tickets (to_repo in repos[])  │",
+            "  └──────────────────────────┬────────────────────────────┘",
+            "                             ▼",
+            "              src/log/log.ml (pure UTC epoch merge + link)",
+            "              ├─ 7 kinds: release|commit|quest|red_ink|map|deploy|ticket",
+            "              ├─ release <-> quests.release_tag (meta.quest)",
+            "              ├─ commit  <-> ledger_events.commit_sha (meta.quest)",
+            "              ├─ author-date [from_s, to_s] + explicit --mine/--author",
+            "              └─ deterministic ASC sort + --limit + warnings[]",
+            "                             │",
+            "              ┌──────────────┴──────────────┐",
+            "              ▼                             ▼",
+            "      --format table (humans)       --format json (stdout)",
+            "                                            │",
+            "                               (downstream esc3 repo quest)",
+            "                               plugins/ingest/bp3 -> esc3-ingest -> esc3 log"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Keep git commit scanning in esc3's `plugins/ingest/git-work` and only export SQLite milestones from `bp3 log`",
+          "why_rejected": "Forces maintaining a duplicate `repos[]` list in `esc3`'s `ingest.json`, duplicates git plumbing across two repos, and loses `ledger_events.commit_sha -> quest` attribution. Owner explicitly chose to kill `git-work` and move that logic into `bp3`."
+        },
+        {
+          "option": "Add a SQLite v6 `activity_cache` table or background indexing daemon",
+          "why_rejected": "Violates `craft.simple-made-easy-density` and `context.json#chapters.claims` no-daemon invariant; live 7-day dry-run across 8 repos completed cleanly on demand in <1s with zero cache invalidation bugs."
+        },
+        {
+          "option": "Emit `esc3 log` NDJSON directly from `bp3 log --format esc3`",
+          "why_rejected": "Couples `bp3` core to `esc3`'s domain model (`capture_external_id`, `reaches`, `ESC3_DAY_START_HOUR` bucketing). Keeping `bp3 log` domain-neutral JSON lets `esc3`'s thin `plugins/ingest/bp3` adapter own its own projection and `esc3-ingest` NDJSON contract."
+        },
+        {
+          "option": "Ship `--format md` or 16 flat `event_kind` variants inside OCaml `bp3 log`",
+          "why_rejected": "Cut by Entry/Exit `simplifier` passes — all `bp3` doors speak `--format json|table`, and 7 orthogonal domain kinds with `meta.event`/`meta.status` eliminate mixed-tense variant sprawl."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Registered repo directory was deleted, moved, or is not a git repo",
+          "mitigation": "`Log_io` checks `Sys.file_exists && Sys.is_directory` + `git rev-parse --git-dir` per repo; emits `W_REPO_UNAVAILABLE` in `warnings[]`, sets `scanned: false`, still includes any SQLite events for that repo, and continues scanning healthy peers."
+        },
+        {
+          "scenario": "Newly initialized git repo with unborn HEAD (0 commits)",
+          "mitigation": "`git log` / `git rev-parse HEAD` failures on an unborn branch are detected cleanly (not treated as fatal errors), returning 0 commits and 0 spurious warnings."
+        },
+        {
+          "scenario": "Hung git subprocess or >64KB stdout+stderr output from `git log --numstat`",
+          "mitigation": "Every `git -C` call runs via unified zero-shell dual-fd non-blocking `Gitx.run_argv_timeout` (`Unix.select` draining both `out_r` and `err_r` until both EOF, `GIT_TERMINAL_PROMPT=0`, bounded timeout `5.0s` default); timeout kills the child and emits `W_GIT_TIMEOUT` with zero pipe deadlock."
+        },
+        {
+          "scenario": "Rebased/cherry-picked commits or backdated `GIT_AUTHOR_DATE` with `%ct > to_s`",
+          "mitigation": "`Log_io` never passes `--until` (which filters `%ct`) to `git log`, and `Log` enforces `[from_s, to_s]` strictly on parsed `%at`."
+        },
+        {
+          "scenario": "Commit messages contain pipes, tabs, quotes, or multi-line bodies, or commits modify binary files (`- -` in `--numstat`)",
+          "mitigation": "`git log` uses `%x1e` record separator and `%x00` NUL field separator; `--numstat` treats `-` counts as `binary_files += 1` instead of crashing `int_of_string`."
+        },
+        {
+          "scenario": "`BP3_DB` does not exist yet, is corrupt, or is an unmigrated `< v5` schema",
+          "mitigation": "`Db.with_db_readonly` checks `Sys.file_exists` before opening `~mode:`READONLY` (returning `W_DB_ABSENT` without creating a file); `Log_io` checks `PRAGMA user_version >= 5` and catches `Db.Error`/`Sqlite3.Error`/`Sys_error` into `Error (E_DB_ERROR, exit 1)`."
+        },
+        {
+          "scenario": "Timezone skew between `bp3.sqlite` UTC `Z` strings and git local offsets (`-05:00`)",
+          "mitigation": "All git queries request Unix epoch integers (`%at`, `%ct`, `%(creatordate:unix)`), and `Util.epoch_of_iso` normalizes every input offset to UTC epoch `ts_s` before comparison or sorting."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Cross-repo architecture: 2 quests (`bp3 log` in `bp3` + `plugins/ingest/bp3` in `esc3`) and moving `git-work` logic into `bp3`",
+        "before": "Separate `esc3` `plugins/ingest/git-work` scanning a hand-maintained repo list alongside ad-hoc ideas for a `bp3` hook.",
+        "after": "Two cleanly bounded cross-repo quests: (1) `bp3 log` in `bp3` owns all cross-repo SQLite + git tag/commit/scoped-quest scanning with zero `esc3` coupling; (2) a companion `esc3` quest replaces `plugins/ingest/git-work` with `plugins/ingest/bp3` over `bp3 log --format json`.",
+        "owner_words": "1 -> 2 cross-repo quests lgtm / 2 -> uhh kill git-work, i want to move that logic to bp3 / 3 -> ill update the red-ink",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "Sign-off for top-level `bp3 log` CLI surface in `context.json#chapters.rules`",
+        "before": "`bp3_cli` in `context.json#chapters.rules.surfaces` did not include `bp3 log`.",
+        "after": "Add top-level `bp3 log` to `context.json#chapters.rules.surfaces.bp3_cli` with a dated owner-words signoff row (pure OCaml `src/log/`, zero new languages/libraries, zero SQLite schema bump).",
+        "owner_words": "i want a bp3 log -> where we can grab the git releases, quests scoped/redinked/done, etc for all the registered repos (including backpack) ... commits too i think ... 1 -> 2 cross-repo quests lgtm ... write out the quest so i can use it to update the esc3 red ink",
+        "date": "2026-12-13"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry-simplifier-01",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "`--format md` duplicates external digest scripts and breaks uniformity with every other bp3 CLI door (`json|table` only).",
+          "evidence": "Entry Pass [simplifier]; src/registry/registry_cli.ml:42, src/repo/repo_cli.ml:43, src/db/db.ml:758-777",
+          "disposition": "settled",
+          "resolution": "Cut `--format md`; `bp3 log` supports `--format json|table` only."
+        },
+        {
+          "id": "entry-simplifier-02",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Walking `docs/quests/*/quest.json` on disk across all registered repos misses non-checked-out branches and creates O(N) subprocess/filesystem churn.",
+          "evidence": "Entry Pass [simplifier] & [external-sota]; context.json:181-183",
+          "disposition": "settled",
+          "resolution": "Replaced disk walks with one bounded `git log --branches --diff-filter=A --name-only -- docs/quests/*/quest.json` call per repo (plus lenient `Release.parse_quest_json` title lookup when present), keeping live status strictly from `bp3.sqlite`."
+        },
+        {
+          "id": "entry-simplifier-03",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.simplify",
+          "claim": "Implicitly filtering git commits via `git config user.email` violates `craft.explicit-over-implicit` and breaks across multi-email repos.",
+          "evidence": "Entry Pass [simplifier] & [external-sota]; context.json:1716-1724",
+          "disposition": "settled",
+          "resolution": "Made author filtering strictly explicit: unfiltered by default, with opt-in `--mine` (echoing resolved per-repo identities in `repos[].author_filter`) and repeatable exact `--author <email-or-name>` (honoring `--use-mailmap`)."
+        },
+        {
+          "id": "entry-simplifier-04",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "Dumping raw per-turn `red_ink_events`, per-node `ledger_events`, and per-step `map_events` floods the feed with telemetry; schema v5 already stores everything needed.",
+          "evidence": "Entry Pass [simplifier]; src/db/db.ml:7, 338-484",
+          "disposition": "settled",
+          "resolution": "Collapsed SQLite collection strictly to milestone boundaries (`quests`, `red_ink_events` start/finish/cancel, `map_events` start/wave_pass/promote/cancel, `deployments`, resolved `tickets`) with zero schema bump (stays v5)."
+        },
+        {
+          "id": "exit-simplifier-01",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "`BP3_LOG_NOW` env var violates `Clock`'s no-time-env-var invariant and is redundant with `?now_s` and explicit `--from`/`--to`.",
+          "evidence": "Exit Pass [simplifier]; src/quest/clock.ml:4-5",
+          "disposition": "settled",
+          "resolution": "Cut `BP3_LOG_NOW` completely; unit tests pass `?now_s` explicitly into `Log_io.run` and CLI tests use explicit `--from`/`--to` windows."
+        },
+        {
+          "id": "exit-simplifier-02",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "16 mixed-tense `event_kind` variants (`red_ink_started` vs `map_start`, `ticket_done` duplicating `meta.status`) and CSV `--kind` parsing add unnecessary surface bloat.",
+          "evidence": "Exit Pass [simplifier]; chapters.contract",
+          "disposition": "settled",
+          "resolution": "Collapsed to 7 orthogonal domain kinds (`release | commit | quest | red_ink | map | deploy | ticket`) carrying transition/status in `meta.event`/`meta.status` and made `--kind` repeatable-only."
+        },
+        {
+          "id": "exit-simplifier-03",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "claim": "Unconditional `default_branch` probing and `commit.meta.on_default` add an extra per-repo git subprocess while duplicating `--branches default` and `commit.meta.refs`.",
+          "evidence": "Exit Pass [simplifier]; chapters.contract & nodes[io.1]",
+          "disposition": "settled",
+          "resolution": "Cut `default_branch` from `repos[]` and `on_default` from `commit.meta`, removing the extra per-repo default-branch SHA-set git call."
+        },
+        {
+          "id": "exit-simplifier-04",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "claim": "Adding `Gitx.run_argv_timeout` while leaving `Registry_io.run_argv_timeout` and `Tool_io.run_probe_timeout` intact leaves 3 duplicate timeout subprocess loops in `src/`.",
+          "evidence": "Exit Pass [simplifier]; src/registry/registry_io.ml:140-224, src/tool/tool_io.ml:71-160",
+          "disposition": "settled",
+          "resolution": "Consolidated `Registry_io.run_argv_timeout` and `Tool_io.run_probe_timeout` onto the single shared dual-fd `Gitx.run_argv_timeout` in `core.1` and deleted both duplicates."
+        },
+        {
+          "id": "exit-simplifier-05",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.cut",
+          "claim": "Echoing `filters{}` and computing 5 derived `summary{}` fields adds JSON ceremony unmatched by other bp3 doors, and re-implementing UTC calendar math duplicates `Util.epoch_of_iso` / `Db.now_ts`.",
+          "evidence": "Exit Pass [simplifier]; src/quest/util.ml:49-76, src/db/db.ml:85-89",
+          "disposition": "settled",
+          "resolution": "Cut `filters{}` and `summary{}` down to top-level `truncated: bool`, and extended/reused `Util.epoch_of_iso` + `Db.format_utc_iso`."
+        },
+        {
+          "id": "exit-red-chair-01",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.git-since-until-committer-date",
+          "claim": "`git log --since/--until` filters on committer date `%ct`, silently dropping rebased or backdated commits when windowing by author date `%at`.",
+          "evidence": "Exit Pass [red-chair]; git-log documentation & quest.json",
+          "disposition": "settled",
+          "resolution": "Dropped `--until` from all `%at`-windowed git log calls (and omitted `--since` on path-scoped `docs/quests/*/quest.json`), enforcing `[from_s, to_s]` strictly in pure `Log` on parsed `%at`."
+        },
+        {
+          "id": "exit-red-chair-02",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.uncaught-db-error",
+          "claim": "`Db.Error` raised inside `Db.with_db_readonly` is uncaught by `main.ml` (which only catches `Gitx.Verdict`), and skipping `migrate` on `<v5` DBs crashes with missing-table SQL errors.",
+          "evidence": "Exit Pass [red-chair]; src/db/db.ml:42-45, src/quest/main.ml:1979-1982",
+          "disposition": "settled",
+          "resolution": "Wrapped `Db.with_db_readonly` with `Fun.protect` close, checked `PRAGMA user_version >= 5` explicitly, and caught `Db.Error`, `Sqlite3.Error`, and `Sys_error` in `Log_io.run` mapping cleanly to `Error (E_DB_ERROR, exit 1)`."
+        },
+        {
+          "id": "exit-red-chair-03",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.pipe-deadlock-and-cli-signature",
+          "claim": "Separate stdout/stderr pipes risk 64KB deadlock if drained sequentially, and `Log_cli.run` signature mismatched `main.ml`'s `string list -> int` dispatch.",
+          "evidence": "Exit Pass [red-chair]; src/registry/registry_io.ml:10, 164, src/quest/main.ml:1939-1943",
+          "disposition": "settled",
+          "resolution": "Specified dual-fd non-blocking `Unix.select` across both `out_r` and `err_r` until both EOF in `Gitx.run_argv_timeout` (with optional `?max_bytes`), and aligned `Log_cli.run : string list -> int`."
+        },
+        {
+          "id": "exit-red-chair-04",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.tickets-repo-scoping",
+          "claim": "`tickets` has no FK to `repos`, leaving `event.repo`, `--repo` filtering, and `resolved_at IS NOT NULL` semantics underspecified.",
+          "evidence": "Exit Pass [red-chair]; src/db/db.ml:283-296",
+          "disposition": "settled",
+          "resolution": "Locked `event.repo = tickets.to_repo`, SQL `resolved_at IS NOT NULL`, and strict filtering to selected/registered `repos[]`."
+        },
+        {
+          "id": "exit-red-chair-05",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.protected-context-and-fanout",
+          "claim": "`cli.1` edits protected `context.json#chapters.rules` without noting `--allow-protected` and spanned 13 output paths (`chapter.node_blast_wide`).",
+          "evidence": "Exit Pass [red-chair] & `bp3 q check`; src/quest/main.ml:624-637",
+          "disposition": "settled",
+          "resolution": "Added explicit `--allow-protected` instruction on `cli.1` handoff and split completions + `test/log.sh` + `test/suites.tsv` + `test/completion.sh` into dedicated `cli.2` (`<= 8` files per node). Also addressed `red-chair` minors (`BP3_LOG_GIT_TIMEOUT_S` validation, deterministic `--branches default` precedence, and `HOME=<scratch>` isolation in `skills.1`)."
+        },
+        {
+          "id": "fixed-constraints-and-common-sense",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "quest.fixed-passes",
+          "claim": "Constraints & Common-Sense passes: adding top-level `bp3 log` requires owner signoff in `context.json#chapters.rules.surfaces.bp3_cli`, uses zero new languages/libraries/daemons, and differs from daemonized activity trackers by projecting on demand from `bp3.sqlite` + git plumbing.",
+          "evidence": "context.json#chapters.rules & chapters.claims (storage.daemons-that-sync-state)",
+          "disposition": "settled",
+          "resolution": "Owner words captured in `decisions[1]`; `cli.1` updates `context.json#chapters.rules.surfaces.bp3_cli` + `signoffs[]` with `--allow-protected`."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules (pure OCaml stdlib/unix/str/yojson/sqlite3/ounit2/qcheck, owner signoff required for top-level bp3 log)",
+        "context.json#chapters.craft (railway-result-pipelines, explicit-exception-matching, small-cohesive-units, simple-made-easy-density, explicit-over-implicit)",
+        "context.json#chapters.claims (storage.daemons-that-sync-state: no background indexing daemon)",
+        "src/db/db.ml (schema v5 tables: repos, quests, ledger_events, maps, map_events, red_ink_events, deployments, tickets)"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-shared-1-readonly-db-time-and-timeout-prims",
+        "node": "shared.1",
+        "title": "readonly-db-time-and-timeout-prims",
+        "tldr": "Add Db.with_db_readonly/format_utc_iso, offset-aware Util.epoch_of_iso, and unified dual-fd Gitx.run_argv_timeout.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add `Db.with_db_readonly` (`~mode:`READONLY`, `busy_timeout=5000`, `Fun.protect` close, returns `None` if absent without creating file or running `migrate`) and `Db.format_utc_iso` (reused by `Db.now_ts`) in `src/db/db.ml`; extend `Util.epoch_of_iso` in `src/quest/util.ml` to normalize `YYYY-MM-DD`, `Z`, and `±HH:MM` RFC3339 offsets into UTC Unix epoch (plus `Util.epoch_of_date_or_iso ~end_of_day`); add shared zero-shell dual-fd non-blocking `Gitx.run_argv_timeout ?cwd ?env ?max_bytes ~timeout_s argv` in `src/quest/gitx.ml` draining both `out_r` and `err_r` via `Unix.select` until both EOF (preventing 64KB pipe deadlock), and delegate `src/registry/registry_io.ml` and `src/tool/tool_io.ml` to it (deleting both duplicate timeout loops). Pin `Db.with_db_readonly`, `Util.epoch_of_iso` offsets, and dual-fd `Gitx.run_argv_timeout` (>64KB stdout+stderr + timeout) in `test/unit/test_db.ml`.",
+        "output": "src/db/db.ml, src/quest/util.ml, src/quest/gitx.ml, src/registry/registry_io.ml, src/tool/tool_io.ml, test/unit/test_db.ml",
+        "acceptance": {
+          "objective": "Read-only DB open never creates absent files, offset-aware UTC epoch parsing works cleanly, and unified dual-fd `Gitx.run_argv_timeout` replaces both duplicate loops with zero regressions.",
+          "prove_by": [
+            "./scripts/receipt"
+          ],
+          "done_when": "`dune build --root .` compiles with 0 warnings; `test_db.ml` proves `with_db_readonly` returns `None` on absent path without creating any file, `Util.epoch_of_iso` normalizes `±HH:MM` offsets to exact UTC epochs, and `Gitx.run_argv_timeout` handles >64KB output without deadlock and enforces timeout; existing `test/registry.sh` and `test/tool.sh` pass green; `./scripts/receipt` exits 0.",
+          "trace": [
+            "Db.with_db_readonly ~path:'/tmp/nonexistent/bp3.sqlite' f -> None (file still absent)",
+            "Util.epoch_of_iso '2026-12-12T06:00:00-05:00' -> Some (epoch of 2026-12-12T11:00:00Z)"
+          ]
+        }
+      },
+      {
+        "id": "node-core-1-log-pure-model-parsers-and-linker",
+        "node": "core.1",
+        "title": "log-pure-model-parsers-and-linker",
+        "tldr": "Build pure src/log/log.ml 7-kind model, NUL/RS git plumbing parsers, quest-release linker, and JSON/table renderers.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-shared-1-readonly-db-time-and-timeout-prims"
+        ],
+        "intent": "Create `src/log/dune` (`bp3_log`, `(wrapped false)`, deps: `bp3_db bp3_repo bp3_quest yojson unix`) and pure `src/log/log.ml` implementing the 7 orthogonal `event_kind`s (`release | commit | quest | red_ink | map | deploy | ticket`), `parse_duration_s`, `strip_tag_heading`, `%x00`/`%x1e` git plumbing parsers (`parse_for_each_ref`, `parse_git_log_numstat` binary-safe `- -`, `parse_scoped_quests_log`), exact case-insensitive `match_author`, in-memory quest<->release and commit->quest `link_and_assemble` (enforcing `[from_s, to_s]` on `%at`/UTC `ts_s`, deterministic ASC sort, `--limit` newest-N slice), and `to_json` (`{ok, window, repos, truncated, events, warnings}`) / `to_table` (`Db.format_table`). Add OUnit2 + QCheck2 tests in `test/unit/test_log.ml` and register in `test/unit/dune`.",
+        "output": "src/log/dune, src/log/log.ml, test/unit/dune, test/unit/test_log.ml",
+        "acceptance": {
+          "objective": "Pure `Log` parsers, author-date windowing, quest-release linker, and JSON/table renderers pass unit and QCheck2 property laws.",
+          "prove_by": [
+            "./scripts/receipt"
+          ],
+          "done_when": "`dune build --root .` compiles with 0 warnings; `test_log.ml` passes QCheck2 laws (UTC epoch <-> ISO round-trip, offset normalization ordering, deterministic sort idempotency, `--limit` newest-N preservation) plus known cases (7-kind serialization, NUL/RS commit parsing with pipes/quotes/newlines, binary `--numstat` `- -`, `# v0.48.1 — ` tag-subject strip, quest<->release linking, exact case-insensitive author filter); `./scripts/receipt` exits 0.",
+          "trace": [
+            "Log.strip_tag_heading ~tag:'v0.48.1' '# v0.48.1 — Fix bounce' -> 'Fix bounce'",
+            "Log.parse_git_log_numstat <nul-rs-payload-with-binary> -> binary_files=1, insertions/deletions intact"
+          ]
+        }
+      },
+      {
+        "id": "node-io-1-log-sqlite-and-git-collector",
+        "node": "io.1",
+        "title": "log-sqlite-and-git-collector",
+        "tldr": "Implement read-only SQLite v5 milestone and bounded-timeout git -C collectors in src/log/log_io.ml with graceful warnings.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-core-1-log-pure-model-parsers-and-linker"
+        ],
+        "intent": "Create `src/log/log_io.ml` with explicit parameters (`~db_path`, `~now_s`, `~timeout_s`, `Log.query` per `craft.explicit-over-implicit`) returning `(Log.report, Gitx.cli_err) result` over `Syntax.Result_syntax`. Open `bp3.sqlite` via `Db.with_db_readonly` (absent DB -> empty report + `W_DB_ABSENT`, zero DB creation), verify `PRAGMA user_version >= 5` explicitly, and catch `Db.Error`, `Sqlite3.Error`, and `Sys_error` mapping cleanly to `Error (Gitx.cli_error \"E_DB_ERROR\" ... 1)`. Collect milestone boundaries from schema v5: `repos` (filtering `--repo`, returning `E_NOT_FOUND` on unknown name), `quests` (`started_at`, `landed_at`, `release_tag` map), `ledger_events` (`node='' AND edge='delete'` cancels + `commit_sha -> quest` map), `red_ink_events` (`kind IN ('start','finish','cancel')`), `map_events` (`edge IN ('start','wave_pass','promote','cancel')`), `deployments`, and `tickets` (`status IN ('done','dismissed') AND resolved_at IS NOT NULL`, `event.repo = to_repo`, restricted strictly to selected `repos[]`). For each selected repo, run bounded-timeout zero-shell `git -C <root>` calls via `Gitx.run_argv_timeout` (`GIT_TERMINAL_PROMPT=0`): detect missing/non-git dirs (`W_REPO_UNAVAILABLE`), optionally resolve `--mine` (`git config user.email` + `user.name`), collect `for-each-ref refs/tags`, collect single-pass `git log --branches --diff-filter=A --format=format:%x1e%H%x00%at --name-only -- docs/quests/*/quest.json` (no `--since`/`--until` `%ct` clipping; enrich title/status via lenient `Release.parse_quest_json` when present on disk), and collect `--no-merges --use-mailmap --numstat` commits across `--branches all` (`--branches`) or `--branches default` (deterministic precedence: `symbolic-ref refs/remotes/origin/HEAD` local branch -> `master` -> `main` -> `HEAD`, never passing `--until`, filtering `[from_s, to_s]` strictly in pure `Log` on `%at`; unborn-HEAD safe). Pin with temp-SQLite + real temp-git-repo tests in `test/unit/test_log.ml`.",
+        "output": "src/log/log_io.ml, test/unit/test_log.ml",
+        "acceptance": {
+          "objective": "`Log_io.run` projects SQLite v5 milestones and real git repo tags/scoped-quests/commits into one linked UTC-sorted report while degrading gracefully on missing repos, unborn HEAD, backdated author dates, and DB errors.",
+          "prove_by": [
+            "./scripts/receipt"
+          ],
+          "done_when": "`test_log.ml` exercises real temp git repos + temp SQLite v5 DB proving: absent DB emits `W_DB_ABSENT` without creating the file; corrupt or `<v5` DB returns `Error E_DB_ERROR` (exit 1, never uncaught); unknown `--repo` returns `E_NOT_FOUND`; quest-backed tag populates `meta.quest` while standalone tag has `meta.quest=null`; backdated `GIT_AUTHOR_DATE` commit with newer `%ct` is still captured cleanly inside `[from_s, to_s]`; `tickets` filter strictly on `to_repo` in selected `repos[]` with `resolved_at IS NOT NULL`; `--mine` resolves repo `git config` explicitly while unfiltered mode includes all authors; unborn-HEAD repo emits 0 commits and 0 warnings; missing repo emits `W_REPO_UNAVAILABLE` without breaking healthy peers; `./scripts/receipt` exits 0.",
+          "trace": [
+            "Log_io.run ~db_path:missing ... -> Ok { events=[]; warnings=[W_DB_ABSENT] } (db_path still absent)",
+            "Log_io.run ~db_path:v4_db ... -> Error E_DB_ERROR (exit 1)",
+            "Log_io.run ~db_path:tmp_db query(mine=true, branches=All_local) -> linked release + quest(scoped) + filtered commits + W_REPO_UNAVAILABLE for deleted peer"
+          ]
+        }
+      },
+      {
+        "id": "node-cli-1-log-cli-door-and-stack-signoff",
+        "node": "cli.1",
+        "title": "log-cli-door-and-stack-signoff",
+        "tldr": "Wire top-level bp3 log CLI door, main.ml/bin/bp3 dispatch, Warden/Names reservations, and owner signoff in context.json.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-io-1-log-sqlite-and-git-collector"
+        ],
+        "intent": "Create `src/log/log_cli.ml` with pure `parse_args : now_s:int -> string list -> (Log.query, Gitx.cli_err) result` (repeatable `--repo`, repeatable `--kind` over the 7 orthogonal kinds with zero CSV splitting, `--milestones`, `--last`, `--from`, `--to`, `--branches all|default`, `--mine`, repeatable `--author`, `--limit`, `--format json|table`, `-h|--help`), explicit validation of `BP3_LOG_GIT_TIMEOUT_S` (`1.0..60.0` float -> `E_USAGE` exit 2 on invalid; zero time-override env vars), and `run : string list -> int` matching `main.ml` dispatch. Link `bp3_log` into `main.exe` (`src/quest/dune`), dispatch `\"log\" :: rest` in `src/quest/main.ml` outside `resolve_git_root` (matching `db|repo|ticket|tool|registry`), add `log` to `bin/bp3` non-repo fast-path, reserve `door_log = \"log\"` in `src/quest/names.ml`, add `\"log\"` to `src/warden/warden.ml#non_quest_tokens`, update `test/unit/test_names.ml`, and sign `\"bp3 log\"` into `context.json#chapters.rules.surfaces.bp3_cli` with a dated owner-words entry in `signoffs[]` plus `log` term and `bp3_log` namespace in `context.json#chapters.terms`. Note: handoff of this node MUST pass `--allow-protected` because it updates owner-signed `context.json#chapters.rules`.",
+        "output": "src/log/log_cli.ml, src/quest/dune, src/quest/main.ml, src/quest/names.ml, src/warden/warden.ml, bin/bp3, context.json, test/unit/test_names.ml",
+        "acceptance": {
+          "objective": "`bp3 log` is wired and owner-signed as a top-level CLI door working inside and outside git repos, passing `scripts/check-constraints` and unit tests.",
+          "prove_by": [
+            "./scripts/receipt"
+          ],
+          "done_when": "`dune build --root .`, `dune test`, and `./scripts/check-constraints` pass green; `(cd /tmp && BP3_DB=/tmp/absent.sqlite /path/to/bp3 log --format json)` exits 0 with `W_DB_ABSENT` and never creates the file; invalid flags / malformed `BP3_LOG_GIT_TIMEOUT_S` exit 2 with `E_USAGE`; `Names.all_doors` includes `\"log\"`; `./scripts/receipt` exits 0.",
+          "trace": [
+            "(cd /tmp && BP3_DB=/tmp/absent.sqlite bp3 log --format json) -> exit 0, warnings=[W_DB_ABSENT], file still absent",
+            "BP3_LOG_GIT_TIMEOUT_S=bogus bp3 log -> exit 2, E_USAGE",
+            "./scripts/check-constraints -> exit 0"
+          ]
+        }
+      },
+      {
+        "id": "node-cli-2-log-completions-and-fixture-suite",
+        "node": "cli.2",
+        "title": "log-completions-and-fixture-suite",
+        "tldr": "Wire zsh/bash completions for bp3 log and add end-to-end test/log.sh fixture suite in test/suites.tsv.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-cli-1-log-cli-door-and-stack-signoff"
+        ],
+        "intent": "Add `log` top-level door and flag completions (`--last`, `--from`, `--to`, `--repo`, `--kind`, `--milestones`, `--branches`, `--mine`, `--author`, `--limit`, `--format`) to `completions/_bp3` and `completions/bp3.bash`, update `test/completion.sh`, write end-to-end fixture suite `test/log.sh` covering `/tmp` non-repo execution, absent `BP3_DB` non-creation, `--from`/`--to` RFC3339 + date windows, repeatable `--kind` + `--milestones`, `--mine` vs `--author` vs unfiltered, `--branches all|default`, `--limit` + `truncated: true`, quest-backed release linking, missing repo `W_REPO_UNAVAILABLE`, `BP3_LOG_GIT_TIMEOUT_S` validation, `--format json|table`, and `E_USAGE`/`E_NOT_FOUND` exit 2, and register `log` in `test/suites.tsv`.",
+        "output": "completions/_bp3, completions/bp3.bash, test/log.sh, test/suites.tsv, test/completion.sh",
+        "acceptance": {
+          "objective": "`bp3 log` has full shell completions and an end-to-end fixture suite registered in `test/suites.tsv`.",
+          "prove_by": [
+            "./scripts/receipt"
+          ],
+          "done_when": "`./test/log.sh` and `./test/completion.sh` pass green; `test/suites.tsv` registers `log` matching `scripts/check-gates`; `./scripts/receipt` exits 0.",
+          "trace": [
+            "./test/log.sh -> exit 0",
+            "./test/completion.sh -> exit 0"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-document-bp3-log-in-skills-and-guides",
+        "node": "skills.1",
+        "title": "document-bp3-log-in-skills-and-guides",
+        "tldr": "Document bp3 log in skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, local dev skill renders, and test/skills.sh.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-cli-2-log-completions-and-fixture-suite"
+        ],
+        "intent": "Dedicated docs/skills-only node (zero `src/` or `scripts/` edits per `/quest` step 6.6): add `bp3 log` to the command reference and layout table in `skills/using-bp3/SKILL.md`, `AGENTS.md`, and `CLAUDE.md`; update local dev skill renders (`.agents/skills/using-bp3/SKILL.md`, `.claude/skills/using-bp3/SKILL.md`, `.pi/skills/using-bp3/SKILL.md`) using isolated `HOME=<scratch> BP3_COMPLETIONS_DIR=<scratch> ./bin/bp3 skills install` (never touching global `~/.claude`/`~/.gemini`/`~/.muse` or global zsh completions); and verify `test/skills.sh`, `scripts/check-skills`, and `scripts/check-retired-terms.sh` pass.",
+        "output": "skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, test/skills.sh",
+        "acceptance": {
+          "objective": "`bp3 log` is documented consistently across `using-bp3`, `AGENTS.md`, `CLAUDE.md`, and local dev skill renders with zero global HOME/completions side effects.",
+          "prove_by": [
+            "./scripts/receipt"
+          ],
+          "done_when": "`skills/using-bp3/SKILL.md`, `AGENTS.md`, `CLAUDE.md`, and local dev skill renders document `bp3 log`; `scripts/check-skills`, `scripts/check-retired-terms.sh`, and `test/skills.sh` exit 0; `./scripts/receipt` exits 0 with zero `src/` or `scripts/` edits in this commit.",
+          "trace": [
+            "grep 'bp3 log' skills/using-bp3/SKILL.md AGENTS.md CLAUDE.md -> present in all three",
+            "./test/skills.sh -> exit 0"
+          ]
+        }
+      }
+    ]
+  }
+}
