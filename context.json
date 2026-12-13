@@ -122,6 +122,12 @@
           "definition": "Append-only machine-local rollout record in bp3.sqlite schema v5 `deployments` table capturing tool symlinks (`local_tool`) or repo-owned zero-shell service adapter invocations (`local_service`, `remote_service`), separate from immutable git release tags.",
           "code_ref": "src/registry/registry_store.ml",
           "aliases": []
+        },
+        {
+          "name": "log",
+          "definition": "Read-only, stateless cross-repo activity feed (`bp3 log`) projecting bp3.sqlite schema v5 milestones and registered repo git history (tags, scoped quests, commits) across 7 orthogonal domain kinds (`release|commit|quest|red_ink|map|deploy|ticket`) with UTC epoch normalization and deterministic JSON/table output.",
+          "code_ref": "src/log/log.ml",
+          "aliases": []
         }
       ],
       "namespaces": [
@@ -174,6 +180,11 @@
           "name": "bp3_registry",
           "path": "src/registry/",
           "owns": "Unified host registry & deployment plane (`bp3 registry`): composable 2A live-linked tool symlinks, 2B zero-shell service adapters, capability discovery, fleet status/probe, and SQLite v5 deployments ledger."
+        },
+        {
+          "name": "bp3_log",
+          "path": "src/log/",
+          "owns": "Read-only cross-repo activity feed (`bp3 log`) projecting bp3.sqlite schema v5 milestones and bounded-timeout git tags, scoped quests, and commits into deterministic JSON/table output."
         }
       ],
       "invariants": [
@@ -320,7 +331,8 @@
           "bp3 red-ink",
           "bp3 pass",
           "bp3 tool",
-          "bp3 registry"
+          "bp3 registry",
+          "bp3 log"
         ],
         "skills": "markdown, core skills installed user-globally (~/.gemini/config/skills, ~/.claude/skills, ~/.pi/agent/skills, ~/.codex/skills, ~/.muse/skills); bp3 dev skills rendered repo-locally (.claude, .pi, .agents)",
         "driven_harnesses": [
@@ -458,6 +470,12 @@
           "who": "owner",
           "owner_words": "\"or maybe bp3 registry -> single? with a type={service,tool}? just one command? -> yep subverbs are good ... how do i say that \\\"margin is a tool for human computer interaction with .md and .excalidraw\\\", and invert the dependency so book eater can discover it, and use it? -> yep i love it's lock this in\" (framing of `docs/quests/2026-12-12-bp3-registry/quest.json`)",
           "signed": "`bp3 registry` (`list`, `find`, `status`, `up`, `rollback`, `history`) added to `bp3 CLI` in Surfaces (pure OCaml `src/registry/`, additive SQLite v5 `deployments` table, zero new languages/libraries; invokes repo-owned zero-shell service adapters and never runs a daemon or service inside `bp3`)"
+        },
+        {
+          "date": "2026-12-13",
+          "who": "owner",
+          "owner_words": "\"i want a bp3 log -> where we can grab the git releases, quests scoped/redinked/done, etc for all the registered repos (including backpack) ... commits too i think ... 1 -> 2 cross-repo quests lgtm / 2 -> uhh kill git-work, i want to move that logic to bp3 ... lets take your recommendations, then land\" (framing & settlement of `docs/quests/2026-12-13-bp3-log/quest.json`)",
+          "signed": "`bp3 log` added to `bp3 CLI` in Surfaces (read-only pure OCaml `src/log/`, zero new languages/libraries, zero SQLite schema bump, zero daemon/service)"
         }
       ]
     },
