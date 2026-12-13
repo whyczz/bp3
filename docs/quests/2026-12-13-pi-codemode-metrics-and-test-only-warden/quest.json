@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-13-pi-codemode-metrics-and-test-only-warden",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-13",
   "title": "Pi Codemode Handoff Attribution and Additive Post-Land Test Coverage Separation",
   "tldr": "Attribute helper-composed Pi codemode handoffs from structured toolResult receipts (#89) and separate strictly additive post-node test-only commits from Major post_land_bugfix in Warden (#90).",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [89, 90],
+  "closes_tickets": [ 89, 90 ],
   "chapters": {
     "shape": {
       "problem": "On book-eater 2026-12-12-topic-sessions-materials, two measurement blindspots hurt signal: (1) Pi sessions invoking bp3 handoff via a shared codemode helper got 0/15 author windows (author_missing) because Pi_tx.casts_handoff gated unconditionally on literal shell command text via Tx.casts_node (Ticket #89); (2) Warden flagged a purely additive grader-requested test commit (test/test_materials.ml + extension.test.mjs) as Major post_land_bugfix because Warden_io only checked commit_is_status_only and sent zero file/diff stats to Warden (Ticket #90).",
@@ -27,16 +27,10 @@
         "mode": "full",
         "summary": "Entry Pass audited src/quest/pi_tx.ml, src/quest/metrics_io.ml, src/quest/tx.ml, src/quest/main.ml, src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_pi_tx.ml, test/unit/test_warden.ml, test/pi-metrics.sh, test/metrics.sh, and test/warden.sh alongside Cloudflare/Anthropic Code Mode, OpenTelemetry GenAI, Levin & Yehudai commit classification, and ImpossibleBench reward-hacking guardrails.",
         "files_read": [
-          "src/quest/pi_tx.ml",
-          "src/quest/metrics_io.ml",
-          "src/quest/tx.ml",
-          "src/quest/main.ml",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "test/unit/test_pi_tx.ml",
-          "test/unit/test_warden.ml",
-          "test/pi-metrics.sh",
-          "test/warden.sh"
+          "src/quest/pi_tx.ml", "src/quest/metrics_io.ml", "src/quest/tx.ml",
+          "src/quest/main.ml", "src/warden/warden.ml",
+          "src/warden/warden_io.ml", "test/unit/test_pi_tx.ml",
+          "test/unit/test_warden.ml", "test/pi-metrics.sh", "test/warden.sh"
         ],
         "sota_refs": [
           {
@@ -135,9 +129,7 @@
         "    if not (q and n and c): return None",
         "    st, fin, kind = obj.get('state'), obj.get('fin'), obj.get('kind')",
         "    if st == 'handed_off' or (st == 'landed' and fin == 'node_fin' and kind in ('direct', 'research', 'explore')):",
-        "        return (q, n, c)",
-        "    return None",
-        "",
+        "        return (q, n, c)", "    return None", "",
         "def is_additive_test_only(c: PostLandCommit) -> bool:",
         "    if not c.plc_files: return False  # None or [] fails closed",
         "    return all(is_test_path(p) and stat is not None and stat[0] > 0 and stat[1] == 0 for p, stat in c.plc_files)"
