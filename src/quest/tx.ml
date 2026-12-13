@@ -236,8 +236,8 @@ let strip_leading_cd s =
     else
       let rec skip_flags k =
         let k = skip_ws str k in
-        if k + 2 <= n && str.[k] = '-' && (str.[k + 1] = 'L' || str.[k + 1] = 'P' || str.[k + 1] = '-')
-           && (k + 2 < n && is_ws str.[k + 2]) then
+        if k + 2 < n && str.[k] = '-' && (str.[k + 1] = 'L' || str.[k + 1] = 'P' || str.[k + 1] = '-')
+           && is_ws str.[k + 2] then
           skip_flags (k + 2)
         else k in
       let dir_start = skip_flags (i + 2) in

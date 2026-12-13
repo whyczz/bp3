@@ -706,7 +706,10 @@ let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
 
 let find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
   let (files, ws) = list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
-  if sid <> "latest" then (pick_session_file ~sid files, ws)
+  if sid <> "latest" then
+    let picked =
+      Option.map (fun sf -> (sf, read_interactions_of_file sf)) (pick_session_file ~sid files) in
+    (picked, ws)
   else
     let sorted =
       List.sort
@@ -715,8 +718,10 @@ let find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs =
           if c <> 0 then c else String.compare b.sf_sid a.sf_sid)
         files in
     let picked =
-      List.find_opt
-        (fun sf -> not (is_cold_subagent_turns (read_interactions_of_file sf)))
+      List.find_map
+        (fun sf ->
+          let turns = read_interactions_of_file sf in
+          if is_cold_subagent_turns turns then None else Some (sf, turns))
         sorted in
     (picked, ws)
 
@@ -724,8 +729,7 @@ let load_human_log_session sid ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dir
   let (sf_opt, ws) = find_human_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
   match sf_opt with
   | None -> (None, ws)
-  | Some sf ->
-      let turns = read_interactions_of_file sf in
+  | Some (sf, turns) ->
       if is_cold_subagent_turns turns then
         (Some (sf.sf_sid, [], [], false), ws)
       else
