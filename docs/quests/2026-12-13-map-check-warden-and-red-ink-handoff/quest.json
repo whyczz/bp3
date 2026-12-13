@@ -1,0 +1,668 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-map-check-warden-and-red-ink-handoff",
+  "status": "proposed",
+  "date": "2026-12-13",
+  "title": "Artifact-Accurate Map Checks, Map Warden Audits, and Compact Red-Ink Slice Handoffs",
+  "tldr": "Make bp3 map --branch/--file validate the exact reviewed artifact with a canonical graph_digest, support map targets in bp3 warden & human-log, and emit compact per-slice handoffs in bp3 red-ink (#96).",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [ 96 ],
+  "chapters": {
+    "shape": {
+      "problem": "During predictor's terminal map review, three coupled tooling gaps broke review accuracy and auditability (Ticket #96): (1) bp3 map check|r|diagram|wave <slug> --branch <draft-snapshot> ignored --branch when loading map.json (Quest_map_io.load_and_evaluate never forwarded branch_opt to ?ref_override, load_map_from_ref_r silently fell back to checkout disk, and collect_facts_with read checkout quest.json/icebox files first), so checking a draft snapshot validated the stale scout DAG from the local checkout instead of the intended domain DAG, with no explicit --file working-copy check or canonical graph_digest to prove which DAG was checked; (2) bp3 warden <map-slug> and bp3 warden human-log <map-slug> checked only quest ledgers/specs (src/quest/main.ml:1340,1473) and returned E_NOT_FOUND for maps while Warden Layer 1/2 red-ink plugs hardcoded Red_ink.Quest and stripped recursive plan:<child> turns as foreign; (3) long multi-slice /red-ink interviews had no bounded, digest-anchored per-slice handoff summary to carry cleanly across /compact.",
+      "goal": "Fix all three surfaces in pure OCaml with zero new SQLite tables, zero new top-level commands, and zero new dependencies: (1) unify map artifact loading in Quest_map_io via one explicit map_source = Checkout | Ref of string | File of string (fail-closed Ref with strict git-ref fact reads, explicit --file <path> mutually exclusive with --branch <ref>, single load_and_evaluate_r pipeline shared with Red_ink_io.validate_map_copy) and emit canonical Quest_map.graph_digest + source across map check/read/diagram/wave; (2) resolve positional <target> across quests and maps (fail-closed E_CONFLICT on collision) in bp3 warden and bp3 warden human-log, parameterize Warden.quest_evidence and red-ink plugs with qe_target_kind + recursive child-quest in-scope markers, and discover map red-ink sessions via shared statusline + red_ink_events + transcript attribution; (3) emit live artifact_sha256 + optional map graph_digest in bp3 red-ink status/transitions and render bounded Red_ink.compact_handoff via bp3 red-ink status --format handoff.",
+      "demo": [
+        "$ ./bin/bp3 map check predictor-terminal --branch draft/red-ink-map -> validates map.json + quests strictly from draft/red-ink-map with source='branch:draft/red-ink-map:docs/maps/predictor-terminal/map.json' and canonical graph_digest (distinct from checkout scout DAG)",
+        "$ ./bin/bp3 map check predictor-terminal --file docs/maps/predictor-terminal/map.red-ink.json -> validates uncommitted working copy directly and emits identical graph_digest to the committed branch snapshot",
+        "$ ./bin/bp3 map check predictor-terminal --branch draft/x --file docs/maps/predictor-terminal/map.red-ink.json -> refuses E_USAGE (mutually exclusive artifact sources)",
+        "$ ./bin/bp3 warden predictor-terminal && ./bin/bp3 warden human-log predictor-terminal --phase red-ink -> resolves map target (scope='map', map='predictor-terminal'), audits red-ink Layer 1/2 rules (including recursive plan:<child> LGTMs), and extracts map red-ink human turns instead of E_NOT_FOUND",
+        "$ ./bin/bp3 red-ink status predictor-terminal --format handoff -> prints bounded per-slice compaction handoff anchored to live artifact_sha256, graph_digest, k/N progress, last-5 clipped LGTMs, copied_files, and resume command"
+      ],
+      "success_picture": [
+        "Quest_map_io loads maps strictly from one explicit map_source (Checkout | Ref | File) through load_map_from_source_r and load_and_evaluate_r with zero silent checkout fallback on Ref misses, --branch reads map.json/quest.json/icebox strictly from that ref, --file validates any explicit map working copy (mutually exclusive with --branch), and Red_ink_io.validate_map_copy delegates to load_and_evaluate_r.",
+        "Quest_map.graph_digest produces a deterministic RFC-8785-style canonical digest over sorted map DAG structure (id, tracks, overlap_files, sorted quests with slug/track/manual/depends_on/owns/icebox), invariant to JSON key order, whitespace, and SQLite runtime state, exposed once per payload alongside source in check/read/diagram/wave outputs.",
+        "bp3 warden <map-slug> and bp3 warden human-log <map-slug> resolve maps cleanly (failing closed with E_CONFLICT if both quest and map share a slug), run all 4 existing red-ink plugs with qe_target_kind=Map (keeping recursive map plan:<child> markers in-scope), correlate map red-ink sessions via shared statusline/event/transcript helpers, and report accurate sessions_scanned, human_turns_count, and scope='map'.",
+        "bp3 red-ink folds s_artifact_sha256, snapshots live working copies on open status (emitting artifact_sha256 + optional map graph_digest in JSON), and renders bounded purely derived Red_ink.compact_handoff via bp3 red-ink status --format handoff (with a compact 1-line summary on closed sessions), with zsh + bash completion parity.",
+        "skills/red-ink/SKILL.md (<= 200 lines), skills/map/SKILL.md, and skills/warden/SKILL.md document explicit --file working-copy checks with graph_digest, map-targeted bp3 warden, and per-slice --format handoff compaction."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Cold Exit Pass (red-chair, simplifier) audited src/map/{quest_map,quest_map_io,map_release_io}.ml, src/red_ink/{red_ink,red_ink_io}.ml, src/warden/{warden,warden_io}.ml, src/quest/{main,hooks}.ml, completions/{_bp3,bp3.bash}, skills/{red-ink,map,warden}/SKILL.md, and existing test suites alongside RFC 8785 JSON canonicalization, Git object-vs-worktree isolation, Anthropic context engineering, Factory.ai anchored context compression, and OpenTelemetry GenAI session attribution.",
+        "files_read": [
+          "src/map/quest_map_io.ml",
+          "src/map/quest_map.ml",
+          "src/map/map_release_io.ml",
+          "src/red_ink/red_ink.ml",
+          "src/red_ink/red_ink_io.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/quest/main.ml",
+          "src/quest/hooks.ml",
+          "completions/_bp3",
+          "completions/bp3.bash",
+          "skills/red-ink/SKILL.md",
+          "skills/map/SKILL.md",
+          "skills/warden/SKILL.md",
+          "test/completion.sh",
+          "test/skills.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://datatracker.ietf.org/doc/html/rfc8785",
+            "takeaway": "Canonicalize JSON with deterministic key ordering and no insignificant whitespace before digesting so logically identical map DAGs yield an invariant graph_digest across refs and working copies."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-show",
+            "takeaway": "Git ref lookups (git show <ref>:<path>) read committed tree objects only and must fail closed rather than silently falling back to or mixing with checkout working-tree files."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents",
+            "takeaway": "Long multi-turn interviews suffer context rot; compact externalized boundary handoffs preserve settled architectural constraints across /compact without replaying full turn history."
+          },
+          {
+            "source": "https://factory.com/articles/what-is-a-software-factory-architecture",
+            "takeaway": "Anchored iterative compaction summaries must stamp independent artifact digests (artifact_sha256 / graph_digest) so summaries cannot silently drift from edited working copies."
+          },
+          {
+            "source": "https://github.com/open-telemetry/semantic-conventions-genai",
+            "takeaway": "Bind conversation/session attribution to composite workflow targets (maps as well as leaf quests) so multi-turn review sessions and human-in-the-loop logs are auditable per target."
+          }
+        ],
+        "constraints_challenged": [
+          "Collapsed dead ?ref_override, silent checkout disk fallback in load_map_from_ref_r:82-84, redundant check_file_r, and duplicated Red_ink_io.validate_map_copy into one explicit map_source = Checkout | Ref of string | File of string routed through load_map_from_source_r and load_and_evaluate_r (simplifier.collapse).",
+          "Cut any new bespoke working-copy flag (--working-copy / --copy / --red-ink) and cut implicit .red-ink.json auto-discovery on bp3 map; reused existing --file <path> (mutually exclusive with --branch <ref>) per craft.explicit-over-implicit (simplifier.cut).",
+          "Un-complected --branch <ref> fact reads from local checkout disk (reading map.json, quest.json, and icebox entries strictly from <ref>) and computed pure Quest_map.graph_digest over canonical parsed structure using OCaml stdlib Digest (zero new libs) (simplifier.simplify).",
+          "Collapsed map auditing in bp3 warden / human-log onto existing Warden.quest_evidence (adding qe_target_kind : Red_ink.target_kind + child-quest in-scope markers), shared Red_ink_io.map_statusline_sessions, and parameterized Warden_io.load / load_human_log_target instead of parallel map_evidence types or a --map flag (simplifier.collapse).",
+          "Cut any new bp3 red-ink handoff subcommand, SQLite migration, and redundant multi-line handoff prose inside status/transition JSON and table output; kept live artifact_sha256 + optional map graph_digest in JSON and emitted bounded Red_ink.compact_handoff solely via bp3 red-ink status --format handoff (simplifier.cut)."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "src/map/quest_map.ml, src/map/quest_map_io.ml, src/red_ink/red_ink_io.ml, src/quest/hooks.ml: pure canonical Quest_map.graph_digest, map_source = Checkout | Ref of string | File of string, load_map_from_source_r + load_and_evaluate_r (preserving thin load_map_from_ref[_r] wrappers for map_release_io/warden_io), fail-closed --branch <ref> reads (map.json + quest.json + icebox from ref), explicit --file <path> (mutually exclusive with --branch, handled in Hooks.extract_map_read_action), single-placement source + graph_digest in check/read/diagram/wave JSON and check table output, and Red_ink_io.validate_map_copy delegation",
+        "src/warden/warden.ml, src/warden/warden_io.ml, src/quest/main.ml, src/red_ink/red_ink_io.ml: typed quest/map target resolution (E_CONFLICT on collision, E_NOT_FOUND on miss) for bp3 warden <target> and bp3 warden human-log <target>, qe_target_kind on Warden.quest_evidence, recursive map child-quest in-scope marker filtering, shared Red_ink_io.map_statusline_sessions, parameterized Warden_io.load / load_human_log_target, --map/bp3 map command attribution, populated qe_traces + human_turns_count, and scope='map' JSON/table rendering",
+        "src/red_ink/red_ink.ml & src/red_ink/red_ink_io.ml: fold s_artifact_sha256 on Red_ink.session, live snapshot_artifact on open do_status_r, pure bounded Red_ink.compact_handoff anchored to artifact_sha256 and live map graph_digest, exposed via bp3 red-ink status --format handoff (with compact 1-line terminal summary on closed sessions) and artifact_sha256 + optional graph_digest in status/transition JSON",
+        "completions/_bp3, completions/bp3.bash & unit/shell tests: parity updates for bp3 map --file, bp3 warden/_bp3_maps, and bp3 red-ink status --format (json table handoff), plus OUnit2 + shell tests in test/unit/test_map.ml, test/unit/test_warden.ml, test/unit/test_red_ink.ml, test/unit/test_hooks.ml, test/map.sh, test/warden.sh, test/red-ink.sh, test/completion.sh",
+        "skills/red-ink/SKILL.md, skills/map/SKILL.md, skills/warden/SKILL.md: dedicated micro docs node (CORE_SKILLS only, zero repo-local mirrors, skills/red-ink/SKILL.md <= 200 lines)"
+      ],
+      "out": [
+        "Adding any new top-level bp3 CLI command, new bp3 red-ink handoff subverb, or new SQLite tables/schema migrations",
+        "Embedding redundant multi-line handoff prose inside bp3 red-ink JSON or table outputs",
+        "Adding bespoke --working-copy / --red-ink / --map flags where existing --file or positional <target> suffices",
+        "Implicit .red-ink.json auto-discovery inside bp3 map check|r|diagram|wave",
+        "Creating repo-local .agents/skills, .claude/skills, or .pi/skills mirrors for global-only CORE_SKILLS (red-ink, map, warden)",
+        "Adding external cryptographic hash libraries outside context.json#chapters.rules (use OCaml stdlib Digest.to_hex)"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 map r|read|diagram|check|wave [<slug>] [--branch <ref> | --file <path>] [--format ...]",
+        "bp3 warden [<quest-or-map>] [--no-sessions] [--format json|table]",
+        "bp3 warden human-log <quest-or-map> [--phase red-ink|...] [--format json|table]",
+        "bp3 red-ink status [<target>] [--format json|table|handoff]",
+        "bp3 red-ink start|tick|advance|back|resume|finish <target> [...]"
+      ],
+      "outputs": [
+        "bp3 map check and bp3 map wave emit top-level source and graph_digest (32-char lowercase hex canonical digest); bp3 map r|read emits map.source and map.graph_digest; bp3 map diagram --format json emits rollup.map.source and rollup.map.graph_digest once (no top-level duplication); bp3 map check --format table prints source and 12-char digest prefix in its header.",
+        "bp3 map ... --branch <ref> validates map.json, quest.json, and icebox entries strictly from <ref> (never falling back to local checkout); --file <path> validates that exact file (deriving slug from spec.id when positional <slug> omitted, refusing E_INVALID_SPEC on slug mismatch).",
+        "bp3 warden <map-slug> emits ok=true, scope='map', map='<slug>', quests=[], sessions_scanned, human_turns_count, and Layer 1/2 red-ink findings; bp3 warden human-log <map-slug> emits ok=true, scope='map', map='<slug>', sessions[], and interactions[].",
+        "bp3 red-ink status/start/tick/advance/back/resume JSON emit live artifact_sha256 and optional graph_digest (for maps); bp3 red-ink status --format handoff prints the raw bounded compact handoff text for open sessions (or a 1-line terminal summary for finished/canceled sessions)."
+      ],
+      "error_codes": [
+        "E_USAGE (exit 2): combining --branch and --file on bp3 map; invalid --format value on bp3 red-ink status",
+        "E_NOT_FOUND (exit 2): --branch <ref> missing docs/maps/<slug>/map.json on that ref; --file <path> missing on disk; unknown positional <target> in bp3 warden / human-log",
+        "E_INVALID_SPEC (exit 1): --file <path> spec fails parsing or spec.id disagrees with explicit positional <slug>",
+        "E_CONFLICT (exit 1): positional <target> in bp3 warden or bp3 warden human-log matches both an existing quest and an existing map"
+      ]
+    },
+    "design": {
+      "summary": "Three orthogonal OCaml improvements plus a micro skills-doc sync: (1) Quest_map gains pure canonical graph_digest and single-placement source/digest JSON+table fields while Quest_map_io unifies Checkout | Ref | File artifact loading in load_map_from_source_r + load_and_evaluate_r (fail-closed Ref, strict artifact_ref fact reads, --file mutually exclusive with --branch, shared with Red_ink_io.validate_map_copy); (2) Warden_io resolves positional targets across quests and maps (E_CONFLICT on collision), reuses shared Red_ink_io.map_statusline_sessions and parameterized load / load_human_log_target, keeps recursive map child-quest markers in-scope, and feeds existing Warden red-ink plugs parameterized by qe_target_kind; (3) Red_ink folds s_artifact_sha256, snapshots live working copies on open status, and derives bounded per-slice compact_handoff strictly for bp3 red-ink status --format handoff.",
+      "data_models": [
+        "Quest_map_io.map_source = Checkout | Ref of string | File of string",
+        "Quest_map_io.loaded_map adds lm_source : string (canonical descriptor: checkout:<rel> | branch:<ref>:<rel> | file:<path>)",
+        "Warden.quest_evidence adds qe_target_kind : Red_ink.target_kind (Quest for quests, Map for maps)",
+        "Red_ink.session adds s_artifact_sha256 : string (folded from latest event ev_artifact_sha256, overridden with live working-copy hash in open do_status_r)"
+      ],
+      "state_machine": [
+        "Zero new SQLite tables or state transitions; all existing Quest_map, Warden, and Red_ink FSMs remain pure folds over append-only SQLite events."
+      ],
+      "functions": [
+        "Quest_map.graph_digest : t -> string — canonicalizes parsed DAG fields (id, sorted tracks, sorted overlap_files, sorted quests with slug/track/manual/sorted depends_on/sorted owns/sorted icebox) to compact JSON and returns Digest.to_hex (Digest.string canonical).",
+        "Quest_map_io.load_map_from_source_r : root:string -> slug_opt:string option -> source:map_source -> (loaded_map, cli_err) result — single loader resolving omitted slug via Map_store.list_active_maps before Checkout/Ref reads, failing closed E_NOT_FOUND on Ref miss (zero disk fallback), and validating spec.id against optional slug on File (thin load_map_from_ref[_r] wrappers preserved for existing callers).",
+        "Quest_map_io.load_and_evaluate_r : root:string -> ?fast:bool -> slug_opt:string option -> source:map_source -> (loaded_map * live_facts * eval_result * check_result, cli_err) result — single evaluation pipeline shared by do_read, do_diagram, do_check, do_wave, and Red_ink_io.validate_map_copy.",
+        "Red_ink_io.map_statusline_sessions : root:string -> map_slug:string -> string list — shared statusline session-ID discovery ordered newest-first, consumed by both Red_ink_io.latest_map_statusline_session_id and Warden_io.",
+        "Warden_io.resolve_target : string -> ([ `Quest of string | `Map of string ], [ `Ambiguous of string | `Not_found of string ]) result — resolves positional target across quests and maps with fail-closed collision check.",
+        "Warden_io.load / load_human_log_target — parameterized over [ `Quest of string | `Map of string ], loading map red_ink_events (target_kind=Map), map.red-ink.json/map.json items+metrics, child quest slugs for in-scope recursive filtering, qe_traces (jt_role='session'), and accurate human_turns_count.",
+        "Red_ink.compact_handoff : ?artifact_sha256:string -> ?graph_digest:string -> session -> string — derives bounded multi-line compaction handoff for open sessions (target, progress k/N, current/next slice, breaker, sha/digest, last 5 clipped LGTMs + (+N earlier), remaining slices, copied_files, resume command) or a 1-line terminal summary when finished/canceled."
+      ],
+      "layout": [
+        "src/map/quest_map.ml           (add graph_digest, optional ?source + graph_digest in check_json/render_table_check/rollup_json/wave_plan_json)",
+        "src/map/quest_map_io.ml        (add map_source, --file flag, load_map_from_source_r, load_and_evaluate_r, fail-closed Ref + strict artifact_ref fact reads)",
+        "src/quest/hooks.ml             (skip --file value in extract_map_read_action)",
+        "src/red_ink/red_ink_io.ml      (delegate validate_map_copy to Quest_map_io.load_and_evaluate_r; export map_statusline_sessions; wire live snapshot_artifact + graph_digest + --format handoff)",
+        "src/red_ink/red_ink.ml         (fold s_artifact_sha256, add compact_handoff, include artifact_sha256 + optional graph_digest in render_status_json)",
+        "src/warden/warden.ml           (add qe_target_kind, extra_in_scope recursive child-quest filtering, parameterize red-ink plugs, add --map/bp3 map in red_ink_target_of_args & extract_cmd_quest_targets, support scope='map' in to_json/to_table/human_log_to_json)",
+        "src/warden/warden_io.ml        (add resolve_target, parameterize load & load_human_log_target over Quest|Map, populate map qe_traces + human_turns_count + child quest slugs via shared Red_ink_io.map_statusline_sessions)",
+        "src/quest/main.ml              (wire Warden_io.resolve_target into do_warden & do_warden_human_log, update help_warden)",
+        "completions/_bp3 & completions/bp3.bash (parity updates for map --file, warden _bp3_maps, red-ink status --format json|table|handoff)",
+        "skills/{red-ink,map,warden}/SKILL.md (micro docs node; CORE_SKILLS only, <= 200 lines on red-ink)"
+      ],
+      "names": [
+        "map_source — explicit artifact source variant (Checkout | Ref of string | File of string) replacing dead ?ref_override and silent fallback",
+        "graph_digest — canonical 32-char lowercase hex digest of parsed Quest_map.t DAG topology (invariant to formatting and SQLite state)",
+        "compact_handoff — bounded, digest-anchored per-slice handoff text derived purely from Red_ink.session for --format handoff",
+        "qe_target_kind — Red_ink.target_kind field on Warden.quest_evidence allowing existing red-ink plugs to audit both quests and maps"
+      ],
+      "concepts": [
+        "fail-closed artifact source — evaluating a map strictly from the requested Checkout, Git Ref, or File with zero silent fallback across trees",
+        "canonical DAG digest — structural fingerprint (graph_digest) proving two map checks inspected the exact same dependency/owns topology",
+        "anchored slice handoff — bounded, purely derived compaction summary stamped with live artifact_sha256 and graph_digest so long /red-ink interviews survive /compact without drift"
+      ],
+      "pseudocode": [
+        "type MapSource = Checkout | Ref(ref: str) | File(path: str)",
+        "",
+        "def load_and_evaluate_r(root, slug_opt, source: MapSource) -> Result[(LoadedMap, Facts, Eval, Check)]:",
+        "    lm = load_map_from_source_r(root, slug_opt, source)  # Ref uses git show ONLY (E_NOT_FOUND on miss)",
+        "    artifact_ref = source.ref if isinstance(source, Ref) else None",
+        "    facts = collect_facts_with(root, lm.spec, artifact_ref=artifact_ref, map_branch=resolve_branch(source))",
+        "    return Ok((lm, facts, evaluate(lm.spec, facts), check(lm.spec, facts)))",
+        "",
+        "def graph_digest(spec: QuestMap) -> str:",
+        "    canon = canonical_json(spec.id, sorted(spec.tracks), sorted(spec.overlap_files), sorted(spec.quests))",
+        "    return md5_hex(canon)",
+        "",
+        "def resolve_warden_target(slug: str) -> Quest(slug) | Map(slug) | Conflict | NotFound:",
+        "    match (has_quest(slug), has_map(slug)):",
+        "        case (True, True): return Conflict  # E_CONFLICT",
+        "        case (True, False): return Quest(slug)",
+        "        case (False, True): return Map(slug)",
+        "        case (False, False): return NotFound  # E_NOT_FOUND",
+        "",
+        "def compact_handoff(sess: RedInkSession, artifact_sha256: str, graph_digest: str | None) -> str:",
+        "    if not is_open(sess): return f'red-ink {sess.kind}:{sess.slug} [{terminal_state(sess)}] sha={short(artifact_sha256)} lgtms={len(sess.lgtm_history)}'",
+        "    return format_bounded_handoff(sess, artifact_sha256, graph_digest)  # last 5 clipped LGTMs + (+N earlier)"
+      ],
+      "diagrams": [
+        {
+          "title": "Artifact-Accurate Map Check, Map Warden, and Red-Ink Handoff (#96)",
+          "format": "ascii",
+          "lines": [
+            "bp3 map check|r|diagram|wave [<slug>] [--branch <ref> | --file <path>]",
+            "  +-> Checkout --------> root/docs/maps/<slug>/map.json",
+            "  +-> Ref <ref> -------> git show <ref>:... (map.json + quests + icebox; E_NOT_FOUND on miss)",
+            "  +-> File <path> -----> exact working copy (shared with bp3 red-ink finish)",
+            "  |",
+            "  v",
+            "Quest_map.graph_digest(spec) -> {source, graph_digest, errors, warnings, waves}",
+            "",
+            "bp3 warden [human-log] <slug>",
+            "  +-> Warden_io.resolve_target(slug) -> Quest | Map | E_CONFLICT | E_NOT_FOUND",
+            "  +-> Map -> load_target (red_ink_events[Map] + map.red-ink.json + child-quest scope + shared statusline/retro sessions)",
+            "  +-> existing 4 red-ink plugs (parameterized by qe_target_kind)",
+            "",
+            "bp3 red-ink status [<target>] [--format json|table|handoff]",
+            "  +-> json: live artifact_sha256 + optional graph_digest (no prose duplication)",
+            "  +-> handoff: Red_ink.compact_handoff -> bounded compaction block (or 1-line closed summary)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a bespoke --working-copy or --red-ink flag to bp3 map check, or auto-prefer map.red-ink.json",
+          "why_rejected": "Reusing existing --file <path> keeps CLI surface minimal and explicit (craft.explicit-over-implicit, simplifier.cut) while supporting any working copy path (.red-ink.json, .2b-reviewed.json, temp snapshots)."
+        },
+        {
+          "option": "Embed rendered multi-line handoff prose inside every bp3 red-ink JSON and table response",
+          "why_rejected": "Cut during Exit Simplifier pass (simplifier.cut): complects machine JSON with compaction prose and duplicates fields already in JSON; keep live artifact_sha256 + graph_digest in JSON and emit compact_handoff solely via --format handoff."
+        },
+        {
+          "option": "Add a parallel map_evidence type, plug_map_* rules, or --map flag on bp3 warden",
+          "why_rejected": "Warden.quest_evidence already carries all red-ink fields; adding qe_target_kind and positional resolution with E_CONFLICT on collision reuses all 4 existing red-ink plugs with zero duplication (simplifier.collapse)."
+        },
+        {
+          "option": "Add a standalone Quest_map_io.check_file_r and Warden_io.load_human_log_map",
+          "why_rejected": "Collapsed during Exit Simplifier pass into single load_and_evaluate_r and parameterized load / load_human_log_target + shared Red_ink_io.map_statusline_sessions."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Caller passes both --branch <ref> and --file <path> to bp3 map check|r|diagram|wave",
+          "mitigation": "parse_target_flags refuses E_USAGE (exit 2) so artifact source is always unambiguous."
+        },
+        {
+          "scenario": "Caller passes --branch <ref> where docs/maps/<slug>/map.json does not exist on <ref> (even though it exists on local checkout)",
+          "mitigation": "Ref source fails closed with E_NOT_FOUND (exit 2) instead of silently reading local checkout."
+        },
+        {
+          "scenario": "Draft branch modifies both map.json and a referenced quest.json or icebox file compared to local checkout",
+          "mitigation": "collect_facts_with binds quest status, quest spec, has_quest_json, and icebox reads to artifact_ref when Ref source is active, preventing split-brain checkout leakage."
+        },
+        {
+          "scenario": "Recursive map /red-ink session edits docs/quests/<child>/quest.red-ink.json during plan:<child> slices",
+          "mitigation": "Warden passes the map's child quest slugs as extra_in_scope to filter_turns_for_quest_in_session so plan:<child> LGTMs stay in-scope and never false-fire red_ink_lgtm_unverified."
+        },
+        {
+          "scenario": "Both a quest and a map share the same slug when running bp3 warden <slug> or bp3 warden human-log <slug>",
+          "mitigation": "Warden_io.resolve_target fails closed with E_CONFLICT (exit 1) naming both colliding paths rather than silently preferring one."
+        },
+        {
+          "scenario": "Working copy is edited on disk after the last bp3 red-ink tick/advance, or status --format handoff is called on a finished/canceled session",
+          "mitigation": "do_status_r calls snapshot_artifact live for open sessions (updating artifact_sha256 + map graph_digest) and returns a crisp 1-line terminal summary for closed sessions."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Reuse --file <path> and single load_and_evaluate_r pipeline on bp3 map",
+        "before": "bp3 map check ignored --branch when loading map.json, load_map_from_ref_r fell back to checkout disk, and Red_ink_io.validate_map_copy duplicated check logic.",
+        "after": "Unify Checkout | Ref | File in load_map_from_source_r + load_and_evaluate_r (preserving thin load_map_from_ref[_r] wrappers), add --file <path> (mutually exclusive with --branch, handled in Hooks.extract_map_read_action), and emit single-placement source + canonical Quest_map.graph_digest.",
+        "owner_words": "Auto-red-inked via Entry & Exit Pass simplifier.cut/collapse and red-chair checks for Ticket #96.",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "Unified quest/map resolution & recursive child-quest scope in bp3 warden",
+        "before": "bp3 warden <slug> and human-log <slug> refused maps with E_NOT_FOUND, hardcoded Red_ink.Quest, and treated child quest.red-ink.json markers as foreign.",
+        "after": "Resolve positional <slug> across quests and maps (E_CONFLICT on collision), add qe_target_kind + extra_in_scope child quests, share Red_ink_io.map_statusline_sessions, populate map qe_traces + human_turns_count, and emit scope='map', map='<slug>'.",
+        "owner_words": "Auto-red-inked via Entry & Exit Pass simplifier.collapse and red-chair checks for Ticket #96.",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "Live digests in JSON + compact_handoff exclusively via bp3 red-ink status --format handoff",
+        "before": "Red_ink.session did not fold s_artifact_sha256 and initial draft duplicated multi-line handoff prose inside JSON and table outputs.",
+        "after": "Fold s_artifact_sha256, snapshot live working copy on open do_status_r (emitting artifact_sha256 + optional map graph_digest in JSON), and render bounded Red_ink.compact_handoff strictly via --format handoff (with 1-line terminal summary on closed sessions).",
+        "owner_words": "Applied Exit Simplifier cut #1 and Exit Red Chair finding #6.",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "CORE_SKILLS global-only discipline & zsh/bash completion parity",
+        "before": "Initial draft omitted completions/bp3.bash and listed repo-local skill mirrors for CORE_SKILLS.",
+        "after": "Update both completions/_bp3 and completions/bp3.bash across map.1/warden.1/red-ink.1, and limit skills.1 strictly to skills/{red-ink,map,warden}/SKILL.md (<= 200 lines on red-ink).",
+        "owner_words": "Applied Exit Red Chair findings #1, #2, and #8.",
+        "date": "2026-12-13"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "simplifier.collapse",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Dead ?ref_override, silent checkout fallback, standalone check_file_r, and duplicated Red_ink_io.validate_map_copy complected map loading.",
+          "evidence": "src/map/quest_map_io.ml:67-98,393-405,539-556; src/red_ink/red_ink_io.ml:264-284",
+          "disposition": "settled",
+          "resolution": "Collapsed into load_map_from_source_r + load_and_evaluate_r over Checkout | Ref | File (with thin load_map_from_ref[_r] wrappers for external callers)."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "simplifier.cut",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Exit Simplifier: embedding multi-line handoff prose inside bp3 red-ink JSON and table responses duplicates machine state across three surfaces.",
+          "evidence": "src/red_ink/red_ink.ml:714-760",
+          "disposition": "settled",
+          "resolution": "Kept artifact_sha256 + optional map graph_digest in JSON and routed Red_ink.compact_handoff solely through bp3 red-ink status --format handoff."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.cut",
+          "severity": "minor",
+          "layer": "llm",
+          "claim": "Exit Simplifier: hoisting source/graph_digest to top level of diagram --format json duplicates rollup.map.source and rollup.map.graph_digest.",
+          "evidence": "src/map/quest_map_io.ml:528-536; src/map/quest_map.ml:1367-1420",
+          "disposition": "settled",
+          "resolution": "Kept source and graph_digest once inside rollup.map for diagram --format json."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "simplifier.collapse",
+          "severity": "minor",
+          "layer": "llm",
+          "claim": "Exit Simplifier: standalone Warden_io.load_human_log_map and duplicate statusline directory scans repeat Red_ink_io.latest_map_statusline_session_id and load_human_log_quest.",
+          "evidence": "src/red_ink/red_ink_io.ml:340-364; src/warden/warden_io.ml:538-555,621-650",
+          "disposition": "settled",
+          "resolution": "Exported shared Red_ink_io.map_statusline_sessions and parameterized Warden_io.load + load_human_log_target over Quest | Map."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.missing-bash-completion-consumer",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Exit Red Chair: test/completion.sh checks both completions/_bp3 and completions/bp3.bash, including dedicated red-ink status --format values and warden map targets.",
+          "evidence": "test/completion.sh:16-36,71; completions/_bp3; completions/bp3.bash",
+          "disposition": "settled",
+          "resolution": "Updated map.1, warden.1, and red-ink.1 outputs and acceptance criteria to update both completions/_bp3 and completions/bp3.bash in lockstep."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "red-chair.core-skills-not-repo-local",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Exit Red Chair: red-ink, map, and warden are global-only CORE_SKILLS; test/skills.sh:27-32 asserts they do NOT exist under .agents/skills, .claude/skills, or .pi/skills.",
+          "evidence": "test/skills.sh:21-32,992; context.json#chapters.grading.rules[2]",
+          "disposition": "settled",
+          "resolution": "Scoped skills.1 strictly to skills/{red-ink,map,warden}/SKILL.md (<= 200 lines on red-ink), with scratch BP3_GLOBAL_HOME + BP3_COMPLETIONS_DIR for any install check."
+        },
+        {
+          "id": "rc-7",
+          "rule_id": "red-chair.map-load-callers-compile-risk",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Exit Red Chair: removing load_map_from_ref[_r] or making ?source mandatory on rollup_json would break map_release_io.ml:72, warden_io.ml:966, and test_map.ml:433,520.",
+          "evidence": "src/map/map_release_io.ml:72; src/warden/warden_io.ml:966; test/unit/test_map.ml:433,520",
+          "disposition": "settled",
+          "resolution": "Preserved load_map_from_ref[_r] as thin wrappers over load_map_from_source_r and kept ?source optional on Quest_map.rollup_json."
+        },
+        {
+          "id": "rc-8",
+          "rule_id": "red-chair.warden-map-session-counts-and-json",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Exit Red Chair: Warden.to_json/human_log_to_json lacked 'map' key, sessions_scanned reads only qe_traces, and count_quest_human_turns_fast reads only quest_sessions.",
+          "evidence": "src/warden/warden.ml:1630-1635,1735-1741,2445-2448; src/warden/warden_io.ml:561-619",
+          "disposition": "settled",
+          "resolution": "Specified map key in to_json/human_log_to_json, populated qe_traces (jt_role='session') on map targets, and computed ev_human_turns_count from discovered map sessions."
+        },
+        {
+          "id": "rc-9",
+          "rule_id": "red-chair.warden-recursive-map-foreign-markers",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Exit Red Chair: recursive map red-ink sessions edit child quest.red-ink.json files, causing filter_turns_for_quest_in_session to drop plan:<child> LGTMs as foreign; extract_cmd_quest_targets also missed --map.",
+          "evidence": "src/warden/warden.ml:2012-2018,2071-2120,2228-2336",
+          "disposition": "settled",
+          "resolution": "Added extra_in_scope child-quest slugs on map filtering and --map / --map= / bp3 map recognition in extract_cmd_quest_targets."
+        },
+        {
+          "id": "rc-10",
+          "rule_id": "red-chair.red-ink-live-digest-and-closed-handoff",
+          "severity": "major",
+          "layer": "llm",
+          "claim": "Exit Red Chair: Red_ink.session lacked s_artifact_sha256, do_status_r never snapshotted live working copies, and closed-session --format handoff was unspecified.",
+          "evidence": "src/red_ink/red_ink.ml:71-94; src/red_ink/red_ink_io.ml:544-572,662-691",
+          "disposition": "settled",
+          "resolution": "Folded s_artifact_sha256, snapshotted live working copies in open do_status_r, and defined compact 1-line terminal output for closed --format handoff."
+        },
+        {
+          "id": "rc-11",
+          "rule_id": "red-chair.hooks-and-map-omitted-slug-edges",
+          "severity": "minor",
+          "layer": "llm",
+          "claim": "Exit Red Chair: Hooks.extract_map_read_action didn't skip --file value, and load_map_from_source_r must resolve sole active map slug before Ref reads when slug_opt=None.",
+          "evidence": "src/quest/hooks.ml:303-319; src/map/quest_map_io.ml:96-112",
+          "disposition": "settled",
+          "resolution": "Added --file skipping in Hooks.extract_map_read_action and active-map slug resolution before Ref/Checkout reads in load_map_from_source_r."
+        },
+        {
+          "id": "rc-12",
+          "rule_id": "constraints.pass",
+          "severity": "minor",
+          "layer": "deterministic",
+          "claim": "Constraints pass: pure OCaml stdlib + Yojson + SQLite inside existing signed bp3 map, bp3 warden, and bp3 red-ink doors; zero new languages, libraries, top-level verbs, or SQLite migrations.",
+          "evidence": "context.json#chapters.rules",
+          "disposition": "settled",
+          "resolution": "Verified against context.json#chapters.rules; no signoff entry needed."
+        },
+        {
+          "id": "rc-13",
+          "rule_id": "common-sense.pass",
+          "severity": "minor",
+          "layer": "llm",
+          "claim": "Common-sense pass: RFC 8785 canonical digests, strict Git object vs working-tree boundaries, OTel composite-target attribution, and Factory/Anthropic digest-anchored compaction handoffs match industry practice.",
+          "evidence": "context.json#chapters.claims; https://datatracker.ietf.org/doc/html/rfc8785",
+          "disposition": "settled",
+          "resolution": "Aligned directly with canonical digesting, strict ref isolation, and anchored slice handoffs."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.terms",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-map-1-artifact-source-and-graph-digest",
+        "node": "map.1",
+        "title": "artifact-source-and-graph-digest",
+        "tldr": "Make bp3 map --branch/--file evaluate the exact target artifact with fail-closed ref reads and canonical graph_digest (#96).",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Fix bp3 map check|r|diagram|wave --branch <ref> ignoring <ref> when loading map.json/quest facts, add explicit --file <path> working-copy checking via one load_and_evaluate_r pipeline (shared with Red_ink_io.validate_map_copy), update hooks + zsh/bash completions, and emit source + canonical Quest_map.graph_digest.",
+        "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, src/red_ink/red_ink_io.ml, src/quest/hooks.ml, completions/_bp3, completions/bp3.bash, test/unit/test_map.ml, test/unit/test_hooks.ml, test/map.sh, test/completion.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "bp3 map r|read|diagram|check|wave [<slug>] [--branch <ref> | --file <path>] [--format ...]",
+              "Quest_map.graph_digest : Quest_map.t -> string",
+              "Quest_map_io.load_and_evaluate_r : root:string -> ?fast:bool -> slug_opt:string option -> source:map_source -> (loaded_map * live_facts * eval_result * check_result, cli_err) result"
+            ],
+            "outputs": [
+              "bp3 map check and bp3 map wave emit top-level source and graph_digest; bp3 map r|read emits map.source and map.graph_digest; bp3 map diagram --format json emits rollup.map.source and rollup.map.graph_digest once; bp3 map check --format table prints source and 12-char digest prefix.",
+              "bp3 map ... --branch <ref> reads map.json, quest.json, and icebox entries strictly from <ref> (resolving sole active map when slug omitted, never falling back to local checkout).",
+              "bp3 map ... --file <path> validates an explicit working copy (e.g. map.red-ink.json) and produces the exact same graph_digest as an identical committed branch snapshot."
+            ],
+            "error_codes": [
+              "E_USAGE (exit 2) when both --branch and --file are passed",
+              "E_NOT_FOUND (exit 2) when --branch <ref> lacks map.json on <ref> or --file <path> is missing",
+              "E_INVALID_SPEC (exit 1) when --file spec fails validation or spec.id mismatches explicit <slug>"
+            ]
+          },
+          "design": {
+            "summary": "Add pure Quest_map.graph_digest over canonical sorted DAG fields (id, tracks, overlap_files, sorted quests with slug/track/manual/depends_on/owns/icebox); replace dead ?ref_override and silent fallback in Quest_map_io with explicit map_source = Checkout | Ref of string | File of string inside load_map_from_source_r + load_and_evaluate_r (keeping thin load_map_from_ref[_r] wrappers and optional ?source on rollup_json); thread artifact_ref into collect_facts_with so Ref reads stay strictly on <ref>; delegate Red_ink_io.validate_map_copy to load_and_evaluate_r; skip --file value in Hooks.extract_map_read_action; expose --file in both completions/_bp3 and completions/bp3.bash.",
+            "pseudocode": [
+              "def check_map(root, slug_opt, branch_opt, file_opt):",
+              "    if branch_opt and file_opt: raise E_USAGE",
+              "    source = File(file_opt) if file_opt else (Ref(branch_opt) if branch_opt else Checkout)",
+              "    lm, facts, ev, ck = load_and_evaluate_r(root, slug_opt, source)",
+              "    return {ok: ck.ok, map: lm.slug, source: lm.source, graph_digest: graph_digest(lm.spec), ...}"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Single load_and_evaluate_r pipeline and single-placement graph_digest",
+              "before": "Red_ink_io.validate_map_copy duplicated check logic and diagram JSON risked duplicating source/graph_digest.",
+              "after": "Route do_read/do_diagram/do_check/do_wave and validate_map_copy through load_and_evaluate_r; emit source and graph_digest once per JSON payload (rollup.map for read/diagram, top-level for check/wave).",
+              "owner_words": "Applied Exit Simplifier cuts #2 and #3 and Exit Red Chair findings #1, #3, #7.",
+              "date": "2026-12-13"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "bp3 map check|r|diagram|wave strictly evaluates the requested --branch <ref> or --file <path> with zero checkout leakage and emits a formatting-invariant canonical graph_digest.",
+          "prove_by": [
+            "dune exec test/unit/test_map.exe",
+            "dune exec test/unit/test_hooks.exe",
+            "bash test/map.sh",
+            "bash test/completion.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit and shell tests prove: (1) --branch <draft-snapshot> returns the draft branch's waves/errors and graph_digest distinct from the checkout's scout DAG, resolves sole active map when slug omitted, and fails E_NOT_FOUND when map.json is absent on <ref> even if present on checkout; (2) --branch <ref> reads quest.json and icebox files strictly from <ref>; (3) --file docs/maps/<m>/map.red-ink.json validates the uncommitted working copy and matches the exact graph_digest of the same DAG committed on a branch (and invariant to JSON whitespace/key reordering); (4) combining --branch and --file refuses E_USAGE, --file with mismatched <slug> refuses E_INVALID_SPEC, and Hooks.extract_map_read_action skips --file value; (5) Red_ink_io.validate_map_copy enforces map validation via load_and_evaluate_r and both completions/_bp3 and completions/bp3.bash pass test/completion.sh.",
+          "trace": [
+            "dune exec test/unit/test_map.exe",
+            "bash test/map.sh",
+            "bash test/completion.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-1-map-target-and-red-ink-sessions",
+        "node": "warden.1",
+        "title": "map-target-and-red-ink-sessions",
+        "tldr": "Support map targets and associated red-ink sessions in bp3 warden and bp3 warden human-log without duplicating plugs (#96).",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Eliminate E_NOT_FOUND when running bp3 warden <map-slug> or bp3 warden human-log <map-slug>, auditing map red-ink sessions across all 4 Layer 1/2 red-ink plugs (including recursive plan:<child> turns) with fail-closed quest/map collision handling and completion parity.",
+        "output": "src/warden/warden.ml, src/warden/warden_io.ml, src/red_ink/red_ink_io.ml, src/quest/main.ml, completions/_bp3, completions/bp3.bash, test/unit/test_warden.ml, test/warden.sh, test/completion.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "bp3 warden <quest-or-map> [--no-sessions] [--format json|table]",
+              "bp3 warden human-log <quest-or-map> [--phase red-ink|...] [--format json|table]"
+            ],
+            "outputs": [
+              "bp3 warden <map-slug> emits ok=true, scope='map', map='<slug>', quests=[], sessions_scanned, human_turns_count, and Layer 1/2 red-ink findings (red_ink_slice_thrash, red_ink_baseline_rewrite, red_ink_lgtm_unverified, red_ink_tick_drift).",
+              "bp3 warden human-log <map-slug> emits ok=true, scope='map', map='<slug>', sessions[], and interactions[] from associated map red-ink sessions."
+            ],
+            "error_codes": [
+              "E_CONFLICT (exit 1) when positional <slug> matches both a quest and a map",
+              "E_NOT_FOUND (exit 2) when positional <slug> matches neither a quest nor a map"
+            ]
+          },
+          "design": {
+            "summary": "Add Warden_io.resolve_target checking quest vs map (E_CONFLICT on collision, E_NOT_FOUND on miss); export shared Red_ink_io.map_statusline_sessions ~root ~map_slug; add qe_target_kind : Red_ink.target_kind to Warden.quest_evidence and pass it through plug_red_ink_slice_thrash, plug_red_ink_baseline_rewrite, and load_red_ink_human_turns; parameterize Warden_io.load and load_human_log_target over [ `Quest of string | `Map of string ], populating map qe_traces (jt_role='session'), accurate human_turns_count, and extra_in_scope child quest slugs so recursive plan:<child> edits never strip owner LGTMs; recognize --map / --map= / bp3 map in Warden.red_ink_target_of_args and extract_cmd_quest_targets; render scope='map' with map='<slug>' in to_json, to_table, human_log_to_json, and human_log_to_table; add _bp3_maps to warden completions in both completions/_bp3 and completions/bp3.bash.",
+            "pseudocode": [
+              "def do_warden_target(slug):",
+              "    match resolve_target(slug):",
+              "        case Quest(q): ev = load(scope='quest', targets=[Quest(q)])",
+              "        case Map(m):   ev = load(scope='map', targets=[Map(m)])",
+              "        case Conflict: fail(E_CONFLICT)",
+              "        case NotFound: fail(E_NOT_FOUND)"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Single parameterized Warden loader, shared statusline helper, and recursive child-quest scope",
+              "before": "Only quests were accepted by bp3 warden <target> and recursive child quest.red-ink.json edits looked foreign to map turn filtering.",
+              "after": "Parameterize load and load_human_log_target over Quest | Map, share Red_ink_io.map_statusline_sessions, treat map child quests as extra_in_scope for turn filtering, populate qe_traces + human_turns_count, and fail closed E_CONFLICT on slug collision.",
+              "owner_words": "Applied Exit Simplifier cut #4 and Exit Red Chair findings #4, #5, #8.",
+              "date": "2026-12-13"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "bp3 warden <map-slug> and bp3 warden human-log <map-slug> audit maps and their red-ink sessions natively while preserving all existing quest Warden behavior.",
+          "prove_by": [
+            "dune exec test/unit/test_warden.exe",
+            "bash test/warden.sh",
+            "bash test/completion.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit and shell tests prove: (1) bp3 warden <map-slug> resolves an existing map (scope='map', map='<slug>', quests=[]), audits red_ink_slice_thrash, red_ink_baseline_rewrite, red_ink_lgtm_unverified, and red_ink_tick_drift against Red_ink.Map events and map.red-ink.json/map.json, and reports non-zero sessions_scanned and human_turns_count; (2) recursive map plan:<child> edits to docs/quests/<child>/quest.red-ink.json stay in-scope and do not false-fire red_ink_lgtm_unverified; (3) bp3 warden human-log <map-slug> [--phase red-ink] returns interactions from map red-ink sessions matched via s_session_id, statusline sts_map, or --map/docs/maps transcript references; (4) colliding quest + map slug fails closed with E_CONFLICT (exit 1), unknown slug fails E_NOT_FOUND (exit 2), and completions pass test/completion.sh.",
+          "trace": [
+            "dune exec test/unit/test_warden.exe",
+            "bash test/warden.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-red-ink-1-compact-slice-handoff",
+        "node": "red-ink.1",
+        "title": "compact-slice-handoff",
+        "tldr": "Emit live artifact_sha256/graph_digest in bp3 red-ink JSON and bounded compact per-slice handoffs via --format handoff (#96).",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-map-1-artifact-source-and-graph-digest"
+        ],
+        "intent": "Give long /red-ink interviews (especially recursive map reviews) a compact, purely derived per-slice handoff anchored to live artifact_sha256 and map graph_digest via bp3 red-ink status --format handoff without bloating JSON payloads or adding SQLite state.",
+        "output": "src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, completions/_bp3, completions/bp3.bash, test/unit/test_red_ink.ml, test/red-ink.sh, test/completion.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Red_ink.compact_handoff : ?artifact_sha256:string -> ?graph_digest:string -> Red_ink.session -> string",
+              "bp3 red-ink status [<target>] [--format json|table|handoff]",
+              "bp3 red-ink start|tick|advance|back|resume|finish <target> [...]"
+            ],
+            "outputs": [
+              "bp3 red-ink start|tick|advance|back|resume|finish|status JSON emit artifact_sha256 (live working-copy hash on open status) and optional graph_digest (for maps when working copy parses), without duplicating multi-line handoff prose in JSON or table output.",
+              "bp3 red-ink status [<target>] --format handoff prints the raw bounded compact handoff text for open sessions (target, slice k/N, current/next slice, breaker, live artifact_sha256, map graph_digest, last 5 clipped LGTMs + (+N earlier), remaining slices, copied_files, resume command) or a 1-line terminal summary for finished/canceled sessions."
+            ],
+            "error_codes": [
+              "E_USAGE (exit 2) on invalid --format value (expected json, table, or handoff)"
+            ]
+          },
+          "design": {
+            "summary": "Fold s_artifact_sha256 onto Red_ink.session; add pure Red_ink.compact_handoff (?artifact_sha256 ?graph_digest sess) strictly bounding quote length (<= 48 chars) and settled history window (last 5 slices + (+N earlier) count) with a 1-line terminal summary when finished/canceled; call snapshot_artifact ~root sess live in open do_status_r and compute optional map graph_digest via Quest_map.parse_string + Quest_map.graph_digest; expose --format handoff on bp3 red-ink status and add a dedicated red-ink status --format completion branch (json table handoff) in both completions/_bp3 and completions/bp3.bash.",
+            "pseudocode": [
+              "def compact_handoff(sess, artifact_sha256=None, graph_digest=None) -> str:",
+              "    sha = artifact_sha256 or sess.artifact_sha256",
+              "    if not is_open(sess): return f'red-ink {sess.kind}:{sess.slug} [{terminal_state(sess)}] sha={short(sha)} lgtms={len(sess.lgtm_history)}'",
+              "    idx = slice_index(sess.slices, sess.current_slice)",
+              "    settled = last_5_clipped(sess.lgtm_history, max_quote=48)",
+              "    return format_lines(target, progress=f'{idx}/{len(sess.slices)}', current, next_slice, breaker, sha, graph_digest, settled, remaining, copied_files, resume_cmd)"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Live digest in JSON + compact_handoff strictly on --format handoff",
+              "before": "Red_ink.session lacked s_artifact_sha256, do_status_r never snapshotted live disk edits, and initial draft duplicated handoff prose inside JSON and table outputs.",
+              "after": "Fold s_artifact_sha256, snapshot live working copies on open status, emit artifact_sha256 + optional map graph_digest in JSON, and emit compact_handoff solely via --format handoff (with 1-line closed summary).",
+              "owner_words": "Applied Exit Simplifier cut #1 and Exit Red Chair findings #1 and #6.",
+              "date": "2026-12-13"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "Long /red-ink interviews expose live artifact_sha256 + map graph_digest in JSON and emit a bounded, purely derived per-slice compaction handoff via bp3 red-ink status --format handoff.",
+          "prove_by": [
+            "dune exec test/unit/test_red_ink.exe",
+            "bash test/red-ink.sh",
+            "bash test/completion.sh",
+            "make check-full"
+          ],
+          "done_when": "Unit and shell tests prove: (1) Red_ink.compact_handoff stays bounded (<= 5 recent LGTMs shown with '(+N earlier)' and clipped quotes) even on a 12+ slice map session, and renders a 1-line terminal summary when finished/canceled; (2) editing map.red-ink.json after tick/advance immediately updates artifact_sha256 and graph_digest (matching bp3 map check --file) on bp3 red-ink status; (3) bp3 red-ink status --format handoff prints the raw compact handoff block (while JSON/table omit redundant prose handoff) and rejects bogus --format values with E_USAGE; (4) both completions/_bp3 and completions/bp3.bash pass test/completion.sh.",
+          "trace": [
+            "dune exec test/unit/test_red_ink.exe",
+            "bash test/red-ink.sh",
+            "bash test/completion.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-red-ink-map-warden-docs",
+        "node": "skills.1",
+        "title": "red-ink-map-warden-docs",
+        "tldr": "Document --file map checks with graph_digest, map-targeted bp3 warden, and --format handoff in red-ink/map/warden skills (#96).",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-map-1-artifact-source-and-graph-digest",
+          "node-warden-1-map-target-and-red-ink-sessions",
+          "node-red-ink-1-compact-slice-handoff"
+        ],
+        "intent": "Keep skills/red-ink/SKILL.md, skills/map/SKILL.md, and skills/warden/SKILL.md aligned with explicit --file map checks, graph_digest verification, map-targeted bp3 warden, and compact per-slice --format handoff compaction.",
+        "output": "skills/red-ink/SKILL.md, skills/map/SKILL.md, skills/warden/SKILL.md",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "skills/red-ink/SKILL.md",
+              "skills/map/SKILL.md",
+              "skills/warden/SKILL.md"
+            ],
+            "outputs": [
+              "skills/red-ink/SKILL.md (<= 200 lines) documents bp3 map check <m> --file docs/maps/<m>/map.red-ink.json (with graph_digest), bp3 red-ink status --format handoff for per-slice /compact handoffs, and bp3 warden <m> / human-log <m>.",
+              "skills/map/SKILL.md documents --file <path>, fail-closed --branch <ref>, and graph_digest.",
+              "skills/warden/SKILL.md documents bp3 warden <map-slug> and bp3 warden human-log <map-slug>."
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Concise, surgical updates to CORE_SKILLS source files skills/red-ink/SKILL.md (staying <= 200 lines and preserving all phrases asserted by test/skills.sh), skills/map/SKILL.md, and skills/warden/SKILL.md; zero repo-local skill mirrors and zero src/ or scripts/ edits.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Global CORE_SKILLS sources accurately instruct agents on --file working-copy map checks with graph_digest, map-targeted bp3 warden, and compact per-slice --format handoff compaction, passing all skill gates.",
+          "prove_by": [
+            "bash test/skills.sh",
+            "make lint",
+            "make check-full"
+          ],
+          "done_when": "skills/red-ink/SKILL.md (<= 200 lines), skills/map/SKILL.md, and skills/warden/SKILL.md pass ./scripts/check-skills and bash test/skills.sh (with zero repo-local mirrors created under .agents/skills, .claude/skills, or .pi/skills and zero src/ or scripts/ modifications).",
+          "trace": [
+            "./scripts/check-skills skills .pi/skills .agents/skills .claude/skills",
+            "bash test/skills.sh"
+          ]
+        }
+      }
+    ]
+  }
+}
