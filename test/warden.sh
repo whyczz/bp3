@@ -650,7 +650,7 @@ assert jq -e 'all(.interactions[]; .phase == "red-ink")' <<< "$out_ri_hl" >/dev/
 # 18b. Proposed quest Layer 1 (--no-sessions): fires red_ink_slice_thrash & red_ink_baseline_rewrite (both Major)
 out_ri_l1=$(bp warden 2026-12-06-qri --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "red_ink_slice_thrash" and .severity == "major" and .evidence_ref == "red-ink:2026-12-06-qri#shape")' <<< "$out_ri_l1" >/dev/null
-assert jq -e 'any(.findings[]; .rule == "red_ink_baseline_rewrite" and .severity == "major" and .evidence_ref == "red-ink:2026-12-06-qri#shape")' <<< "$out_ri_l1" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "red_ink_baseline_rewrite" and .severity == "major" and .evidence_ref == "red-ink:2026-12-06-qri#post-shape" and (.observed | contains("[post-shape-lgtm]")) and (.summary | contains("dropped:") and contains("added:")))' <<< "$out_ri_l1" >/dev/null
 assert jq -e 'all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_ri_l1" >/dev/null
 
 # 18c. Proposed quest Layer 2 (with AGY transcript): shape ask_question LGTM passes, forged output LGTM caught as Major
@@ -1136,5 +1136,29 @@ out_tc_mix=$(bp warden 2026-12-13-qtestcov --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "1 commits")' <<< "$out_tc_mix" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "2 commits")' <<< "$out_tc_mix" >/dev/null
 git checkout -q master
+
+# 24. Ticket #92: pre- vs post-Shape-LGTM red_ink_baseline_rewrite phase split with concrete changed items
+mkdir -p docs/quests/2026-12-13-qphase
+cat > docs/quests/2026-12-13-qphase/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-13-qphase","status":"proposed","date":"2026-12-13","title":"PhaseSplit","tldr":"Phase-split baseline churn fixture.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"orig problem","goal":"orig goal","success_picture":["orig sp1","orig sp2"]},"scope":{"in":["orig in1","orig in2"],"out":["shared out"]},"nodes":[{"id":"node-ph-1","title":"PH1","tldr":"Land phase fixture.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-13-qphase/quest.json && git commit -qm "docs: frame qphase"
+bp red-ink start --quest 2026-12-13-qphase >/dev/null
+# 24a. Exploratory >50% rewrite BEFORE Shape LGTM -> ONLY Minor [pre-shape-lgtm] (#shape) with concrete items, 0 Major
+cat > docs/quests/2026-12-13-qphase/quest.red-ink.json <<'EOF'
+{"version":1,"quest":"2026-12-13-qphase","status":"proposed","date":"2026-12-13","title":"PhaseSplit","tldr":"Phase-split baseline churn fixture.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"shaped problem","goal":"shaped goal","success_picture":["shaped sp1","shaped sp2"]},"scope":{"in":["shaped in1","shaped in2"],"out":["shared out"]},"nodes":[{"id":"node-ph-1","title":"PH1","tldr":"Land phase fixture.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+bp red-ink advance 2026-12-13-qphase --owner-quote "shape lgtm" >/dev/null
+out_ph_pre=$(bp warden 2026-12-13-qphase --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "red_ink_baseline_rewrite" and .severity == "minor" and .evidence_ref == "red-ink:2026-12-13-qphase#shape" and (.observed | contains("[pre-shape-lgtm]")) and (.summary | contains("orig problem") and contains("shaped problem")))' <<< "$out_ph_pre" >/dev/null
+assert jq -e 'all(.findings[]; (.rule != "red_ink_baseline_rewrite") or (.severity == "minor"))' <<< "$out_ph_pre" >/dev/null
+# 24b. Late >50% rework AFTER Shape LGTM -> Major [post-shape-lgtm] (#post-shape) with concrete items alongside pre-shape Minor
+cat > docs/quests/2026-12-13-qphase/quest.red-ink.json <<'EOF'
+{"version":1,"quest":"2026-12-13-qphase","status":"proposed","date":"2026-12-13","title":"PhaseSplit","tldr":"Phase-split baseline churn fixture.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"late problem","goal":"late goal","success_picture":["late sp1","late sp2"]},"scope":{"in":["late in1","late in2"],"out":["shared out"]},"nodes":[{"id":"node-ph-1","title":"PH1","tldr":"Land phase fixture.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+out_ph_post=$(bp warden 2026-12-13-qphase --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "red_ink_baseline_rewrite" and .severity == "minor" and .evidence_ref == "red-ink:2026-12-13-qphase#shape")' <<< "$out_ph_post" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "red_ink_baseline_rewrite" and .severity == "major" and .evidence_ref == "red-ink:2026-12-13-qphase#post-shape" and (.observed | contains("[post-shape-lgtm]")) and (.summary | contains("shaped problem") and contains("late problem")))' <<< "$out_ph_post" >/dev/null
+rm -f docs/quests/2026-12-13-qphase/quest.red-ink.json
 
 printf 'warden tests: ok (%s assertions)\n' "$checks"

@@ -49,7 +49,7 @@ let case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker _ =
   assert_equal "PAUSE_AND_REFLECT" (Red_ink.action_of_breaker s8.s_breaker_state);
   (* Advance while PAUSE_AND_REFLECT refuses E_ILLEGAL_EDGE *)
   (match Red_ink.transition ~artifact_sha256:"s8" ~ts:"t9" s8
-           (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h4" }) with
+           (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h4"; baseline_items = None; baseline_metrics = None }) with
    | Error (code, _) -> assert_equal Names.e_illegal_edge code
    | Ok _ -> assert_failure "expected E_ILLEGAL_EDGE while PAUSE_AND_REFLECT");
   (* Resume clears breaker and resets counters *)
@@ -63,11 +63,11 @@ let case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation _ =
   let (_, s0) = start_quest_sess ~shape_hash:"h1" () in
   (* Blank --owner-quote refused *)
   (match Red_ink.transition ~artifact_sha256:"sha" ~ts:"t1" s0
-           (Red_ink.Cmd_advance { owner_quote = " "; shape_hash = "h1" }) with
+           (Red_ink.Cmd_advance { owner_quote = " "; shape_hash = "h1"; baseline_items = None; baseline_metrics = None }) with
    | Error (code, _) -> assert_equal Names.e_illegal_edge code
    | Ok _ -> assert_failure "expected E_ILLEGAL_EDGE on blank owner quote");
   (* Advance to Slice 2 (output) *)
-  let (_, s1) = step ~sha:"sha1" ~ts:"t1" s0 (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1" }) in
+  let (_, s1) = step ~sha:"sha1" ~ts:"t1" s0 (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1"; baseline_items = None; baseline_metrics = None }) in
   assert_equal "output" s1.s_current_slice;
   assert_equal 1 (List.length s1.s_lgtm_history);
   (* Mutating shape/scope AFTER leaving Slice 1 auto-increments pivots; 2 pivots -> PAUSE_AND_REFLECT *)
@@ -78,8 +78,8 @@ let case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation _ =
   assert_equal ~printer:string_of_int 2 p2.s_pivots_in_slice;
   assert_equal Red_ink.Pause_and_reflect p2.s_breaker_state;
   (* Back oscillation: 2 backs trigger PAUSE_AND_REFLECT *)
-  let (_, s_out) = step ~sha:"sha" ~ts:"t1" s0 (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1" }) in
-  let (_, s_in) = step ~sha:"sha" ~ts:"t2" s_out (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1" }) in
+  let (_, s_out) = step ~sha:"sha" ~ts:"t1" s0 (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1"; baseline_items = None; baseline_metrics = None }) in
+  let (_, s_in) = step ~sha:"sha" ~ts:"t2" s_out (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1"; baseline_items = None; baseline_metrics = None }) in
   let (_, b1) = step ~sha:"sha" ~ts:"t3" s_in (Red_ink.Cmd_back { target_slice = "output"; reason = "fix output"; shape_hash = "h1" }) in
   assert_equal "output" b1.s_current_slice;
   assert_equal ~printer:string_of_int 1 b1.s_back_count;
@@ -143,7 +143,7 @@ let law_fold_matches_incremental_apply =
             match op with
             | `Tick -> Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h1" }
             | `Pivot -> Red_ink.Cmd_tick { pivot_note = Some "pivot"; shape_hash = "h1" }
-            | `Advance -> Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1" } in
+            | `Advance -> Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "h1"; baseline_items = None; baseline_metrics = None } in
           match Red_ink.transition ~artifact_sha256:"sha" ~ts:"2026-12-06T00:00:01Z" sess cmd with
           | Ok ev -> (evs @ [ ev ], Red_ink.apply_event sess ev)
           | Error _ -> (evs, sess))
@@ -275,9 +275,70 @@ let case_unrecorded_rounds_warning_threshold_skew_and_suppression _ =
   assert_equal None (Red_ink.unrecorded_rounds_warning s_can [ t1; t2; t3 ]);
   assert_equal None (Red_ink.unrecorded_rounds_warning s_settled [ t1; t2; t3 ])
 
+let case_diff_items_and_first_shape_advance_immutability _ =
+  (* 1. Red_ink.diff_items returns normalized dropped/added items and backs baseline_rewrite_ratio *)
+  let d =
+    Red_ink.diff_items
+      ~baseline:[ "  Problem A "; "Goal B"; "In C"; "Out D" ]
+      ~current:[ "problem a"; "goal new"; "in new"; "out new" ] in
+  assert_equal [ "goal b"; "in c"; "out d" ] d.di_dropped;
+  assert_equal [ "goal new"; "in new"; "out new" ] d.di_added;
+  assert_bool "ratio 0.75 matches baseline_rewrite_ratio"
+    (Float.abs (d.di_ratio -. 0.75) < 0.001
+     && d.di_ratio = Red_ink.baseline_rewrite_ratio
+          ~baseline:[ "  Problem A "; "Goal B"; "In C"; "Out D" ]
+          ~current:[ "problem a"; "goal new"; "in new"; "out new" ]);
+  (* 2. First Advance out of 'shape' captures s_shape_lgtm_items/metrics; later Back -> shape -> Advance does NOT overwrite *)
+  let m1 = { Red_ink.sm_active_items = 6; sm_surface_count = 4; sm_compact_bytes = 120 } in
+  let m2 = { Red_ink.sm_active_items = 2; sm_surface_count = 1; sm_compact_bytes = 40 } in
+  let shape_items_1 = [ "shaped problem"; "shaped goal"; "in s"; "out d" ] in
+  let shape_items_2 = [ "reworked problem"; "reworked goal"; "in r"; "out r" ] in
+  let (ev0, s0) = start_quest_sess () in
+  assert_equal None s0.s_shape_lgtm_items;
+  assert_equal None s0.s_shape_lgtm_metrics;
+  let (adv1, s1) =
+    step ~sha:"sha1" ~ts:"2026-12-06T00:01:00Z" s0
+      (Red_ink.Cmd_advance {
+         owner_quote = "shape lgtm";
+         shape_hash = "h2";
+         baseline_items = Some shape_items_1;
+         baseline_metrics = Some m1;
+       }) in
+  assert_equal (Some shape_items_1) s1.s_shape_lgtm_items;
+  assert_equal (Some m1) s1.s_shape_lgtm_metrics;
+  (* Advance from 'output' does not record baseline_items in payload or mutate s_shape_lgtm_items *)
+  let (adv_out, s2) =
+    step ~sha:"sha2" ~ts:"2026-12-06T00:02:00Z" s1
+      (Red_ink.Cmd_advance {
+         owner_quote = "output lgtm";
+         shape_hash = "h2";
+         baseline_items = Some shape_items_2;
+         baseline_metrics = Some m2;
+       }) in
+  assert_equal None (Json_decode.assoc_opt "baseline_items" (Yojson.Safe.from_string adv_out.ev_payload_json));
+  assert_equal (Some shape_items_1) s2.s_shape_lgtm_items;
+  (* Back -> shape -> second Advance out of shape keeps FIRST Shape-LGTM snapshot immutable *)
+  let (bk, s_back) =
+    step ~sha:"sha3" ~ts:"2026-12-06T00:03:00Z" s2
+      (Red_ink.Cmd_back { target_slice = "shape"; reason = "rework"; shape_hash = "h3" }) in
+  let (adv2, s3) =
+    step ~sha:"sha4" ~ts:"2026-12-06T00:04:00Z" s_back
+      (Red_ink.Cmd_advance {
+         owner_quote = "shape lgtm again";
+         shape_hash = "h3";
+         baseline_items = Some shape_items_2;
+         baseline_metrics = Some m2;
+       }) in
+  assert_equal (Some shape_items_1) s3.s_shape_lgtm_items;
+  assert_equal (Some m1) s3.s_shape_lgtm_metrics;
+  (* Full fold matches incremental apply *)
+  let folded = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"demo" [ ev0; adv1; adv_out; bk; adv2 ]) in
+  assert_equal s3 folded
+
 let () =
   run_test_tt_main
     ("red_ink" >::: [
+       "case_diff_items_and_first_shape_advance_immutability" >:: case_diff_items_and_first_shape_advance_immutability;
        "case_unrecorded_rounds_warning_threshold_skew_and_suppression" >:: case_unrecorded_rounds_warning_threshold_skew_and_suppression;
        "case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker" >:: case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker;
        "case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation" >:: case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation;

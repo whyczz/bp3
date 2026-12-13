@@ -83,6 +83,8 @@ type session = {
   s_copied_files : string list;
   s_baseline_items : string list;
   s_baseline_metrics : spec_metrics option;
+  s_shape_lgtm_items : string list option;
+  s_shape_lgtm_metrics : spec_metrics option;
   s_session_id : string option;
   s_last_round_ts : float option;
   s_last_seq : int;
@@ -236,15 +238,26 @@ let shape_scope_hash raw_json =
   if items = [] then ""
   else Digest.to_hex (Digest.string (String.concat "\n" items))
 
-let baseline_rewrite_ratio ~baseline ~current =
+type item_diff = {
+  di_dropped : string list;
+  di_added : string list;
+  di_ratio : float;
+}
+
+let diff_items ~baseline ~current =
   let b = List.map normalize_item baseline |> List.filter (fun s -> s <> "") in
   let c = List.map normalize_item current |> List.filter (fun s -> s <> "") in
   let denom = max (List.length b) (List.length c) in
-  if denom = 0 || b = [] then 0.0
+  if denom = 0 || b = [] then { di_dropped = []; di_added = []; di_ratio = 0.0 }
   else
-    let dropped = List.length (List.filter (fun x -> not (List.mem x c)) b) in
-    let added = List.length (List.filter (fun x -> not (List.mem x b)) c) in
-    float_of_int (max dropped added) /. float_of_int denom
+    let di_dropped = List.filter (fun x -> not (List.mem x c)) b in
+    let di_added = List.filter (fun x -> not (List.mem x b)) c in
+    let di_ratio =
+      float_of_int (max (List.length di_dropped) (List.length di_added)) /. float_of_int denom in
+    { di_dropped; di_added; di_ratio }
+
+let baseline_rewrite_ratio ~baseline ~current =
+  (diff_items ~baseline ~current).di_ratio
 
 (* ---------- payload helpers ---------- *)
 
@@ -309,6 +322,8 @@ let init_from_start ~target_kind ~target_slug (ev : event) =
       s_copied_files = p_str_list pj "copied_files";
       s_baseline_items = p_str_list pj "baseline_items";
       s_baseline_metrics = Option.bind (Json_decode.assoc_opt "baseline_metrics" pj) spec_metrics_of_yojson;
+      s_shape_lgtm_items = None;
+      s_shape_lgtm_metrics = None;
       s_session_id = p_str_opt pj "session_id";
       s_last_round_ts = Tx.seconds ev.ev_ts;
       s_last_seq = ev.ev_seq;
@@ -361,12 +376,27 @@ let apply_event (sess : session) (ev : event) =
         match p_str_opt pj "shape_hash" with
         | Some h -> h
         | None -> sess.s_last_shape_hash in
+      let is_first_shape_advance =
+        from_slice = "shape"
+        && not (List.exists (fun (r : lgtm_record) -> r.lg_slice = "shape") sess.s_lgtm_history) in
+      let (shape_lgtm_items, shape_lgtm_metrics) =
+        if is_first_shape_advance then
+          let items_opt =
+            match Json_decode.assoc_opt "baseline_items" pj with
+            | Some (`List _) -> Some (p_str_list pj "baseline_items")
+            | _ -> None in
+          let metrics_opt =
+            Option.bind (Json_decode.assoc_opt "baseline_metrics" pj) spec_metrics_of_yojson in
+          (items_opt, metrics_opt)
+        else (sess.s_shape_lgtm_items, sess.s_shape_lgtm_metrics) in
       { sess with
         s_current_slice = ev.ev_slice;
         s_turns_in_slice = 0;
         s_pivots_in_slice = 0;
         s_breaker_state = Clear;
         s_lgtm_history = sess.s_lgtm_history @ [ rec_entry ];
+        s_shape_lgtm_items = shape_lgtm_items;
+        s_shape_lgtm_metrics = shape_lgtm_metrics;
         s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
         s_last_seq = ev.ev_seq }
@@ -484,7 +514,12 @@ let next_slice_of (sess : session) =
 
 type transition_cmd =
   | Cmd_tick of { pivot_note : string option; shape_hash : string }
-  | Cmd_advance of { owner_quote : string; shape_hash : string }
+  | Cmd_advance of {
+      owner_quote : string;
+      shape_hash : string;
+      baseline_items : string list option;
+      baseline_metrics : spec_metrics option;
+    }
   | Cmd_back of { target_slice : string; reason : string; shape_hash : string }
   | Cmd_resume of { diagnosis : string; owner_quote : string; shape_hash : string }
   | Cmd_finish of { cancel : bool }
@@ -555,7 +590,7 @@ let transition ~artifact_sha256 ~ts (sess : session) cmd =
           ev_artifact_sha256 = artifact_sha256;
           ev_ts = ts;
         }
-    | Cmd_advance { owner_quote; shape_hash } ->
+    | Cmd_advance { owner_quote; shape_hash; baseline_items; baseline_metrics } ->
         let q = String.trim owner_quote in
         if sess.s_breaker_state = Pause_and_reflect then
           Error (Names.e_illegal_edge,
@@ -569,11 +604,21 @@ let transition ~artifact_sha256 ~ts (sess : session) cmd =
                Error (Names.e_illegal_edge,
                       "already at final slice (" ^ sess.s_current_slice ^ "); run `bp3 red-ink finish`")
            | Some nxt ->
+               let snap_pairs =
+                 if sess.s_current_slice <> "shape" then []
+                 else
+                   (match baseline_items with
+                    | Some items -> [ ("baseline_items", `List (List.map (fun s -> `String s) items)) ]
+                    | None -> [])
+                   @ (match baseline_metrics with
+                      | Some m -> [ ("baseline_metrics", spec_metrics_to_json m) ]
+                      | None -> []) in
                let payload =
                  `Assoc ([
                    ("from_slice", `String sess.s_current_slice);
                    ("owner_quote", `String q);
-                 ] @ non_empty_str_pair "shape_hash" shape_hash) in
+                 ] @ snap_pairs
+                   @ non_empty_str_pair "shape_hash" shape_hash) in
                Ok {
                  ev_seq = next_seq;
                  ev_kind = Advance;

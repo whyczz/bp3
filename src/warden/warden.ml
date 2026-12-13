@@ -1173,10 +1173,36 @@ let plug_red_ink_slice_thrash ev =
                List.rev_map snd hits_rev))
     ev.ev_quests
 
-(* 16. red_ink_baseline_rewrite (Layer 1, Ticket #36 + Ticket #47): compares the
-   start event's flat normalized baseline_items against current shape + scope via
-   Red_ink.baseline_rewrite_ratio (> 0.50). Immune to JSON formatting. Verified
-   shrinking Simplifier cuts downgrade to Minor tagged [simplification-cut]. *)
+(* 16. red_ink_baseline_rewrite (Layer 1, Ticket #36 + Ticket #47 + Ticket #92):
+   separates pre-Shape-LGTM exploratory refinement (Minor [pre-shape-lgtm],
+   #shape) from post-Shape-LGTM late rework (Major [post-shape-lgtm], or Minor
+   [simplification-cut] against s_shape_lgtm_metrics, #post-shape) via pure
+   Red_ink.diff_items, listing bounded concrete dropped/added items. Legacy
+   event logs without a Shape-LGTM snapshot fall back to full-baseline audit
+   against s_baseline_metrics. *)
+let format_diff_items (d : Red_ink.item_diff) =
+  let cap = 3 in
+  let fmt_list label xs =
+    match xs with
+    | [] -> None
+    | _ ->
+        let shown =
+          List.filteri (fun i _ -> i < cap) xs
+          |> List.map (fun s -> Printf.sprintf "%S" (Tx.clip ~max_chars:60 s)) in
+        let extra = List.length xs - cap in
+        let body =
+          String.concat ", " shown
+          ^ (if extra > 0 then Printf.sprintf " (+%d more)" extra else "") in
+        Some (label ^ ": " ^ body) in
+  match List.filter_map Fun.id [ fmt_list "dropped" d.di_dropped; fmt_list "added" d.di_added ] with
+  | [] -> ""
+  | parts -> " [" ^ String.concat "; " parts ^ "]"
+
+let is_simplification_against (qe : quest_evidence) base_metrics_opt =
+  match base_metrics_opt, qe.qe_red_ink_current_metrics with
+  | Some baseline, Some current -> Red_ink.is_simplification_cut ~baseline ~current
+  | _ -> false
+
 let plug_red_ink_baseline_rewrite ev =
   List.concat_map (fun qe ->
       if qe.qe_red_ink_events = [] || qe.qe_red_ink_current_items = [] then []
@@ -1186,27 +1212,64 @@ let plug_red_ink_baseline_rewrite ev =
         | Ok sess ->
             if sess.s_baseline_items = [] then []
             else
-              let ratio =
-                Red_ink.baseline_rewrite_ratio
-                  ~baseline:sess.s_baseline_items
-                  ~current:qe.qe_red_ink_current_items in
-              if ratio > 0.50 then
-                let pct = ratio *. 100. in
-                let is_simp = is_red_ink_simplification_cut qe sess in
-                let tag = if is_simp then " [simplification-cut]" else "" in
-                [ {
+              let has_shape_lgtm =
+                List.exists (fun (r : Red_ink.lgtm_record) -> r.lg_slice = "shape") sess.s_lgtm_history in
+              let mk_pre (d : Red_ink.item_diff) =
+                if d.di_ratio <= 0.50 then None
+                else
+                  let pct = d.di_ratio *. 100. in
+                  Some {
+                    rule = "red_ink_baseline_rewrite";
+                    layer = Git;
+                    severity = Minor;
+                    quest = qe.qe_quest;
+                    node = "";
+                    cycle = 0;
+                    observed = Printf.sprintf "%.0f%% shape/scope rewritten [pre-shape-lgtm]" pct;
+                    threshold = "> 50% shape/scope rewritten";
+                    evidence_ref = Printf.sprintf "red-ink:%s#shape" qe.qe_quest;
+                    summary = Printf.sprintf
+                      "red-ink rewrote %.0f%% of baseline shape/scope before Shape LGTM (> 50%%) [pre-shape-lgtm]%s"
+                      pct (format_diff_items d);
+                  } in
+              let mk_post ~base_metrics_opt ~phase_tag (d : Red_ink.item_diff) =
+                if d.di_ratio <= 0.50 then None
+                else
+                  let pct = d.di_ratio *. 100. in
+                  let is_simp = is_simplification_against qe base_metrics_opt in
+                  let simp_tag = if is_simp then " [simplification-cut]" else "" in
+                  let tags = phase_tag ^ simp_tag in
+                  Some {
                     rule = "red_ink_baseline_rewrite";
                     layer = Git;
                     severity = if is_simp then Minor else Major;
                     quest = qe.qe_quest;
                     node = "";
                     cycle = 0;
-                    observed = Printf.sprintf "%.0f%% shape/scope rewritten%s" pct tag;
+                    observed = Printf.sprintf "%.0f%% shape/scope rewritten%s" pct tags;
                     threshold = "> 50% shape/scope rewritten";
-                    evidence_ref = Printf.sprintf "red-ink:%s#shape" qe.qe_quest;
-                    summary = Printf.sprintf "red-ink rewrote %.0f%% of baseline shape/scope items (> 50%%)%s" pct tag;
-                  } ]
-              else [])
+                    evidence_ref = Printf.sprintf "red-ink:%s#post-shape" qe.qe_quest;
+                    summary = Printf.sprintf
+                      "red-ink rewrote %.0f%% of baseline shape/scope items (> 50%%)%s%s"
+                      pct tags (format_diff_items d);
+                  } in
+              match sess.s_shape_lgtm_items with
+              | Some shape_items ->
+                  let d_pre = Red_ink.diff_items ~baseline:sess.s_baseline_items ~current:shape_items in
+                  let d_post = Red_ink.diff_items ~baseline:shape_items ~current:qe.qe_red_ink_current_items in
+                  List.filter_map Fun.id [
+                    mk_pre d_pre;
+                    mk_post ~base_metrics_opt:sess.s_shape_lgtm_metrics ~phase_tag:" [post-shape-lgtm]" d_post;
+                  ]
+              | None when not has_shape_lgtm ->
+                  let d_pre =
+                    Red_ink.diff_items ~baseline:sess.s_baseline_items ~current:qe.qe_red_ink_current_items in
+                  Option.to_list (mk_pre d_pre)
+              | None ->
+                  (* Legacy event stream without Shape-LGTM snapshot in Advance payload_json *)
+                  let d =
+                    Red_ink.diff_items ~baseline:sess.s_baseline_items ~current:qe.qe_red_ink_current_items in
+                  Option.to_list (mk_post ~base_metrics_opt:sess.s_baseline_metrics ~phase_tag:"" d))
     ev.ev_quests
 
 (* 17 & 18. plug_red_ink_integrity (Layer 2, Ticket #36 + Ticket #48):

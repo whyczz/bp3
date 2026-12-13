@@ -59,14 +59,29 @@ let primary_copy_rel (sess : Red_ink.session) =
        | Red_ink.Quest -> Some (red_ink_copy_of (Store.quest_json_path sess.s_target_slug))
        | Red_ink.Map -> Some (red_ink_copy_of (Quest_map_io.rel_map_path sess.s_target_slug)))
 
+type artifact_snapshot = {
+  as_sha256 : string;
+  as_shape_hash : string;
+  as_baseline_items : string list option;
+  as_baseline_metrics : Red_ink.spec_metrics option;
+}
+
 let snapshot_artifact ~root (sess : Red_ink.session) =
   match primary_copy_rel sess with
-  | None -> ("", "")
+  | None ->
+      { as_sha256 = ""; as_shape_hash = "";
+        as_baseline_items = None; as_baseline_metrics = None }
   | Some rel ->
       let abs = Filename.concat root rel in
       match read_file_r abs with
-      | Ok raw -> (sha256_of_string raw, Red_ink.shape_scope_hash raw)
-      | Error _ -> ("", "")
+      | Ok raw ->
+          { as_sha256 = sha256_of_string raw;
+            as_shape_hash = Red_ink.shape_scope_hash raw;
+            as_baseline_items = Some (Red_ink.flatten_shape_scope raw);
+            as_baseline_metrics = Red_ink.spec_metrics_of_json raw }
+      | Error _ ->
+          { as_sha256 = ""; as_shape_hash = "";
+            as_baseline_items = None; as_baseline_metrics = None }
 
 (* ---------- SQLite v4 persistence ---------- *)
 
@@ -363,7 +378,9 @@ let rec load_first_existing_session_turns = function
       let (sf_opt, _ws) =
         Metrics_io.find_session_file ~sid ~dirs:[] ~pi_dirs:[] ~agy_dirs:[] in
       match sf_opt with
-      | Some _ -> fst (Metrics_io.load_session_human_turns ~session_id:sid ())
+      | Some sf ->
+          let turns = Metrics_io.read_interactions_of_file sf in
+          if Metrics_io.is_cold_subagent_turns turns then [] else turns
       | None -> load_first_existing_session_turns rest
 
 let eval_unrecorded_warnings ~db ~repo_id ~root (sess : Red_ink.session) =
@@ -532,9 +549,9 @@ let apply_transition_r ?(check_unrecorded = false) ~target_slug build_cmd : (int
     Db.with_db ~path:db_path (fun db ->
       let repo_id = Repo_store.resolve_repo_id_for_write_in db ~db_path repo_root in
       let* sess = resolve_session_in db ~repo_id (Some target_slug) in
-      let (artifact_sha256, shape_hash) = snapshot_artifact ~root sess in
-      let cmd = build_cmd ~shape_hash in
-      match Red_ink.transition ~artifact_sha256 ~ts:(now_ts ()) sess cmd with
+      let snap = snapshot_artifact ~root sess in
+      let cmd = build_cmd snap in
+      match Red_ink.transition ~artifact_sha256:snap.as_sha256 ~ts:(now_ts ()) sess cmd with
       | Error (code, msg) ->
           cli_error code
             (`Assoc [
@@ -569,7 +586,8 @@ let do_tick_r args : (int, cli_err) result =
   match target_opt with
   | None -> cli_usage "bp3 red-ink tick requires <target>"
   | Some target_slug ->
-      apply_transition_r ~target_slug (fun ~shape_hash -> Red_ink.Cmd_tick { pivot_note; shape_hash })
+      apply_transition_r ~target_slug (fun snap ->
+        Red_ink.Cmd_tick { pivot_note; shape_hash = snap.as_shape_hash })
 
 let do_advance_r args : (int, cli_err) result =
   let rec parse target quote = function
@@ -587,7 +605,13 @@ let do_advance_r args : (int, cli_err) result =
   | None -> cli_usage "bp3 red-ink advance requires <target>"
   | Some target_slug ->
       let owner_quote = Option.value quote_opt ~default:"" in
-      apply_transition_r ~check_unrecorded:true ~target_slug (fun ~shape_hash -> Red_ink.Cmd_advance { owner_quote; shape_hash })
+      apply_transition_r ~check_unrecorded:true ~target_slug (fun snap ->
+        Red_ink.Cmd_advance {
+          owner_quote;
+          shape_hash = snap.as_shape_hash;
+          baseline_items = snap.as_baseline_items;
+          baseline_metrics = snap.as_baseline_metrics;
+        })
 
 let do_back_r args : (int, cli_err) result =
   let rec parse target to_slice reason = function
@@ -609,7 +633,8 @@ let do_back_r args : (int, cli_err) result =
   | _, None -> cli_usage "bp3 red-ink back requires --to <slice>"
   | Some target_slug, Some target_slice ->
       let reason = Option.value reason_opt ~default:"" in
-      apply_transition_r ~target_slug (fun ~shape_hash -> Red_ink.Cmd_back { target_slice; reason; shape_hash })
+      apply_transition_r ~target_slug (fun snap ->
+        Red_ink.Cmd_back { target_slice; reason; shape_hash = snap.as_shape_hash })
 
 let do_resume_r args : (int, cli_err) result =
   let rec parse target diag quote = function
@@ -631,8 +656,8 @@ let do_resume_r args : (int, cli_err) result =
   | Some target_slug ->
       let diagnosis = Option.value diag_opt ~default:"" in
       let owner_quote = Option.value quote_opt ~default:"" in
-      apply_transition_r ~target_slug (fun ~shape_hash ->
-        Red_ink.Cmd_resume { diagnosis; owner_quote; shape_hash })
+      apply_transition_r ~target_slug (fun snap ->
+        Red_ink.Cmd_resume { diagnosis; owner_quote; shape_hash = snap.as_shape_hash })
 
 let do_status_r args : (int, cli_err) result =
   let rec parse target fmt fmt_set = function
@@ -685,9 +710,9 @@ let do_finish_r args : (int, cli_err) result =
         Db.with_db ~path:db_path (fun db ->
           let repo_id = Repo_store.resolve_repo_id_for_write_in db ~db_path repo_root in
           let* sess = resolve_session_in db ~repo_id (Some target_slug) in
-          let (artifact_sha256, _) = snapshot_artifact ~root sess in
+          let snap = snapshot_artifact ~root sess in
           let* ev =
-            match Red_ink.transition ~artifact_sha256 ~ts:(now_ts ()) sess (Red_ink.Cmd_finish { cancel }) with
+            match Red_ink.transition ~artifact_sha256:snap.as_sha256 ~ts:(now_ts ()) sess (Red_ink.Cmd_finish { cancel }) with
             | Ok ev -> Ok ev
             | Error (code, msg) ->
                 cli_error code

@@ -1191,13 +1191,17 @@ let case_red_ink_layer1_slice_thrash_and_baseline_rewrite _ =
   assert_equal Warden.Major f_th.severity;
   assert_equal Warden.Git f_th.layer;
   assert_equal ~printer:Fun.id "red-ink:q-ri#shape" f_th.evidence_ref;
-  assert_bool ">50% rewrite fires red_ink_baseline_rewrite" (has_rule "red_ink_baseline_rewrite" fs_bad);
+  assert_bool ">50% rewrite before Shape LGTM fires Minor red_ink_baseline_rewrite [pre-shape-lgtm]"
+    (has_rule "red_ink_baseline_rewrite" fs_bad);
   let f_rw = find_rule "red_ink_baseline_rewrite" fs_bad in
-  assert_equal Warden.Major f_rw.severity;
+  assert_equal Warden.Minor f_rw.severity;
+  assert_bool "tagged [pre-shape-lgtm]" (Tx.contains f_rw.observed "[pre-shape-lgtm]");
+  assert_bool "summary names concrete dropped/added items"
+    (Tx.contains f_rw.summary "dropped:" && Tx.contains f_rw.summary "added:");
   assert_equal ~printer:Fun.id "red-ink:q-ri#shape" f_rw.evidence_ref;
   (* Back jump also fires red_ink_slice_thrash *)
   let adv = Result.get_ok (Red_ink.transition ~artifact_sha256:"h1" ~ts:"2026-12-06T10:01:00Z" s0
-      (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "" })) in
+      (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
   let s1 = Red_ink.apply_event s0 adv in
   let back_ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h2" ~ts:"2026-12-06T10:02:00Z" s1
       (Red_ink.Cmd_back { target_slice = "shape"; reason = "reframe"; shape_hash = "" })) in
@@ -1221,11 +1225,11 @@ let case_red_ink_layer2_lgtm_integrity_and_tick_drift _ =
   let s1 = Red_ink.apply_event s0 t1 in
   (* Advance shape with quote coming from AGY ask_question TOOL_RESULT -> MUST pass cleanly! *)
   let adv1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h2" ~ts:"2026-12-06T10:01:00Z" s1
-      (Red_ink.Cmd_advance { owner_quote = "yes ship shape"; shape_hash = "" })) in
+      (Red_ink.Cmd_advance { owner_quote = "yes ship shape"; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
   let s2 = Red_ink.apply_event s1 adv1 in
   (* Advance output with FORGED quote not in human_turns -> MUST fire red_ink_lgtm_unverified! *)
   let adv2 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h3" ~ts:"2026-12-06T10:05:00Z" s2
-      (Red_ink.Cmd_advance { owner_quote = "totally forged lgtm"; shape_hash = "" })) in
+      (Red_ink.Cmd_advance { owner_quote = "totally forged lgtm"; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
   (* In output window (10:01:00 .. 10:05:00): 4 human turns and 0 ticks -> MUST fire red_ink_tick_drift! *)
   let turns = [
     mk_turn 10 "2026-12-06T10:00:45Z" "ask_question" "A1: Yes ship shape!";
@@ -1713,7 +1717,7 @@ let case_red_ink_simplification_cut_downgrade_and_guards _ =
       ~artifact_sha256:"h0" ~ts:"2026-12-10T10:00:00Z" () in
   let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-cut" [ start_ev ]) in
   let adv1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h1" ~ts:"2026-12-10T10:01:00Z" s0
-      (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "" })) in
+      (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
   let s1 = Red_ink.apply_event s0 adv1 in
   let back1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h2" ~ts:"2026-12-10T10:02:00Z" s1
       (Red_ink.Cmd_back { target_slice = "shape"; reason = "simplifier cut"; shape_hash = "" })) in
@@ -1743,7 +1747,7 @@ let case_red_ink_simplification_cut_downgrade_and_guards _ =
       (Red_ink.Cmd_resume { diagnosis = "realign"; owner_quote = "continue"; shape_hash = "" })) in
   let s_res = Red_ink.apply_event s_paused res_ev in
   let adv2 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h4" ~ts:"2026-12-10T10:05:00Z" s_res
-      (Red_ink.Cmd_advance { owner_quote = "ok"; shape_hash = "" })) in
+      (Red_ink.Cmd_advance { owner_quote = "ok"; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
   let s_out2 = Red_ink.apply_event s_res adv2 in
   let back2 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h5" ~ts:"2026-12-10T10:06:00Z" s_out2
       (Red_ink.Cmd_back { target_slice = "shape"; reason = "another cut"; shape_hash = "" })) in
@@ -1768,7 +1772,7 @@ let case_red_ink_simplification_cut_downgrade_and_guards _ =
       (Red_ink.Cmd_resume { diagnosis = "realign"; owner_quote = "continue"; shape_hash = "" })) in
   let s_res0 = Red_ink.apply_event s_pr0 res_from_start in
   let adv_after_pr = Result.get_ok (Red_ink.transition ~artifact_sha256:"h4" ~ts:"2026-12-10T10:05:00Z" s_res0
-      (Red_ink.Cmd_advance { owner_quote = "ok"; shape_hash = "" })) in
+      (Red_ink.Cmd_advance { owner_quote = "ok"; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
   let s_out_after_pr = Red_ink.apply_event s_res0 adv_after_pr in
   let first_back_after_pr = Result.get_ok (Red_ink.transition ~artifact_sha256:"h5" ~ts:"2026-12-10T10:06:00Z" s_out_after_pr
       (Red_ink.Cmd_back { target_slice = "shape"; reason = "simplifier cut"; shape_hash = "" })) in
@@ -1813,7 +1817,7 @@ let case_red_ink_auto_delegation_across_slices_and_resume_reset _ =
   let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-auto" [ start_ev ]) in
   let adv sess ts quote =
     let ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h" ~ts sess
-        (Red_ink.Cmd_advance { owner_quote = quote; shape_hash = "" })) in
+        (Red_ink.Cmd_advance { owner_quote = quote; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
     (ev, Red_ink.apply_event sess ev) in
   let (a_shape, s1) = adv s0 "2026-12-10T10:01:00Z" "lgtm shape" in
   let (a_out, s2) = adv s1 "2026-12-10T10:02:00Z" "lgtm output" in
@@ -1978,7 +1982,7 @@ let case_ticket_51_exit_pass_back_downgrade_and_guards _ =
     if sess.Red_ink.s_current_slice = "settled" then (sess, List.rev acc)
     else
       let ev = Result.get_ok (Red_ink.transition ~artifact_sha256:"h" ~ts:"2026-12-11T10:01:00Z" sess
-          (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = "" })) in
+          (Red_ink.Cmd_advance { owner_quote = "lgtm"; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
       advance_to_settled (Red_ink.apply_event sess ev) (ev :: acc) in
   let (s_settled, adv_evs) = advance_to_settled s0 [] in
   (* 1. Single settled -> plan back (backs=1, osc<2, breaker clear) -> Minor [exit-pass-fix] *)
@@ -2001,7 +2005,7 @@ let case_ticket_51_exit_pass_back_downgrade_and_guards _ =
   (* 3. 2nd settled -> plan back (re-settle then back again) -> stays Major *)
   let s_plan = Red_ink.apply_event s_settled back_plan in
   let adv_plan = Result.get_ok (Red_ink.transition ~artifact_sha256:"h3" ~ts:"2026-12-11T10:03:00Z" s_plan
-      (Red_ink.Cmd_advance { owner_quote = "lgtm plan"; shape_hash = "" })) in
+      (Red_ink.Cmd_advance { owner_quote = "lgtm plan"; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
   let s_settled2 = Red_ink.apply_event s_plan adv_plan in
   let back_plan2 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h4" ~ts:"2026-12-11T10:04:00Z" s_settled2
       (Red_ink.Cmd_back { target_slice = "plan"; reason = "another back"; shape_hash = "" })) in
@@ -2116,7 +2120,7 @@ let case_ticket_59_qa_turns_and_slash_quest_cmds _ =
       ~ts:"2026-12-12T10:00:00Z" () in
   let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-qa" [ start_ev ]) in
   let adv1 = Result.get_ok (Red_ink.transition ~artifact_sha256:"h1" ~ts:"2026-12-12T10:10:00Z" s0
-      (Red_ink.Cmd_advance { owner_quote = "lgtm shape"; shape_hash = "" })) in
+      (Red_ink.Cmd_advance { owner_quote = "lgtm shape"; shape_hash = ""; baseline_items = None; baseline_metrics = None })) in
   let qa_turns = [
     mk_turn 1 "2026-12-12T10:01:00Z" "what files does this touch?";
     mk_turn 2 "2026-12-12T10:02:00Z" "why did we keep joined_trace unchanged";
@@ -2321,6 +2325,109 @@ let case_metrics_io_load_session_human_turns ctx =
       ~session_id:"no-such-sid" () in
   assert_equal [] turns_missing
 
+let case_red_ink_phase_churn_split_and_concrete_items _ =
+  let start_items = [ "orig problem"; "orig goal"; "orig sp1"; "orig in1"; "shared out" ] in
+  let shaped_items = [ "shaped problem"; "shaped goal"; "shaped sp1"; "shaped in1"; "shared out" ] in
+  let rework_items = [ "late problem"; "late goal"; "late sp1"; "late in1"; "shared out" ] in
+  let m_small_start = { Red_ink.sm_active_items = 2; sm_surface_count = 1; sm_compact_bytes = 50 } in
+  let m_big_shape = { Red_ink.sm_active_items = 6; sm_surface_count = 4; sm_compact_bytes = 220 } in
+  let m_shrunk_post = { Red_ink.sm_active_items = 3; sm_surface_count = 2; sm_compact_bytes = 90 } in
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/q-phase/quest.red-ink.json" ]
+      ~baseline_items:start_items ~baseline_metrics:m_small_start
+      ~shape_hash:"h0" ~artifact_sha256:"a0" ~ts:"2026-12-13T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"q-phase" [ start_ev ]) in
+  let adv_shape =
+    Result.get_ok (Red_ink.transition ~artifact_sha256:"a1" ~ts:"2026-12-13T10:01:00Z" s0
+      (Red_ink.Cmd_advance {
+         owner_quote = "shape lgtm";
+         shape_hash = "h1";
+         baseline_items = Some shaped_items;
+         baseline_metrics = Some m_big_shape;
+       })) in
+  let s1 = Red_ink.apply_event s0 adv_shape in
+  (* 1. Pre-Shape-LGTM exploratory rewrite only (0% post-shape drift) -> ONLY Minor [pre-shape-lgtm] (#shape) *)
+  let fs_pre_only =
+    Warden.run (mk_ev [ mk_quest ~quest:"q-phase" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv_shape ]
+      ~red_ink_current_items:shaped_items
+      ~red_ink_current_metrics:(Some m_big_shape) () ]) in
+  let rws_pre = List.filter (fun (f : Warden.finding) -> f.rule = "red_ink_baseline_rewrite") fs_pre_only in
+  assert_equal ~printer:string_of_int 1 (List.length rws_pre);
+  let f_pre = List.hd rws_pre in
+  assert_equal Warden.Minor f_pre.severity;
+  assert_equal ~printer:Fun.id "red-ink:q-phase#shape" f_pre.evidence_ref;
+  assert_bool "pre observed tagged [pre-shape-lgtm]" (Tx.contains f_pre.observed "[pre-shape-lgtm]");
+  assert_bool "pre summary lists dropped and added items"
+    (Tx.contains f_pre.summary "orig problem" && Tx.contains f_pre.summary "shaped problem");
+  (* 2. Both pre-Shape-LGTM (>50%) AND post-Shape-LGTM (>50% non-shrinking) -> Minor #shape AND Major #post-shape *)
+  let fs_both =
+    Warden.run (mk_ev [ mk_quest ~quest:"q-phase" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv_shape ]
+      ~red_ink_current_items:rework_items
+      ~red_ink_current_metrics:(Some m_big_shape) () ]) in
+  let rws_both = List.filter (fun (f : Warden.finding) -> f.rule = "red_ink_baseline_rewrite") fs_both in
+  assert_equal ~printer:string_of_int 2 (List.length rws_both);
+  let f_post =
+    List.find (fun (f : Warden.finding) -> f.evidence_ref = "red-ink:q-phase#post-shape") rws_both in
+  assert_equal Warden.Major f_post.severity;
+  assert_bool "post observed tagged [post-shape-lgtm]" (Tx.contains f_post.observed "[post-shape-lgtm]");
+  assert_bool "post summary lists shaped->late items"
+    (Tx.contains f_post.summary "shaped problem" && Tx.contains f_post.summary "late problem");
+  (* 3. Back -> shape -> 2nd Advance with rework_items cannot erase post-Shape-LGTM Major finding *)
+  let bk =
+    Result.get_ok (Red_ink.transition ~artifact_sha256:"a2" ~ts:"2026-12-13T10:02:00Z" s1
+      (Red_ink.Cmd_back { target_slice = "shape"; reason = "rework"; shape_hash = "h2" })) in
+  let s_bk = Red_ink.apply_event s1 bk in
+  let adv_shape_2 =
+    Result.get_ok (Red_ink.transition ~artifact_sha256:"a3" ~ts:"2026-12-13T10:03:00Z" s_bk
+      (Red_ink.Cmd_advance {
+         owner_quote = "shape lgtm v2";
+         shape_hash = "h2";
+         baseline_items = Some rework_items;
+         baseline_metrics = Some m_big_shape;
+       })) in
+  let fs_imm =
+    Warden.run (mk_ev [ mk_quest ~quest:"q-phase" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv_shape; bk; adv_shape_2 ]
+      ~red_ink_current_items:rework_items
+      ~red_ink_current_metrics:(Some m_big_shape) () ]) in
+  let f_post_imm =
+    List.find (fun (f : Warden.finding) ->
+        f.rule = "red_ink_baseline_rewrite" && f.evidence_ref = "red-ink:q-phase#post-shape") fs_imm in
+  assert_equal Warden.Major f_post_imm.severity;
+  (* 4. Phase 2 simplification-cut checks s_shape_lgtm_metrics (m_big_shape -> m_shrunk_post shrinks even though m_small_start < m_shrunk_post) *)
+  let fs_simp2 =
+    Warden.run (mk_ev [ mk_quest ~quest:"q-phase" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv_shape ]
+      ~red_ink_current_items:rework_items
+      ~red_ink_current_metrics:(Some m_shrunk_post) () ]) in
+  let f_post_simp =
+    List.find (fun (f : Warden.finding) ->
+        f.rule = "red_ink_baseline_rewrite" && f.evidence_ref = "red-ink:q-phase#post-shape") fs_simp2 in
+  assert_equal Warden.Minor f_post_simp.severity;
+  assert_bool "phase 2 simp tagged [simplification-cut]"
+    (Tx.contains f_post_simp.observed "[post-shape-lgtm] [simplification-cut]");
+  (* 5. Legacy fallback: Advance from shape with baseline_items=None still audits Start->current as Major #post-shape with concrete items *)
+  let adv_leg =
+    Result.get_ok (Red_ink.transition ~artifact_sha256:"a1" ~ts:"2026-12-13T10:01:00Z" s0
+      (Red_ink.Cmd_advance {
+         owner_quote = "legacy lgtm";
+         shape_hash = "h1";
+         baseline_items = None;
+         baseline_metrics = None;
+       })) in
+  let fs_leg =
+    Warden.run (mk_ev [ mk_quest ~quest:"q-phase" ~nodes:[]
+      ~red_ink_events:[ start_ev; adv_leg ]
+      ~red_ink_current_items:rework_items () ]) in
+  let f_leg = find_rule "red_ink_baseline_rewrite" fs_leg in
+  assert_equal Warden.Major f_leg.severity;
+  assert_equal ~printer:Fun.id "red-ink:q-phase#post-shape" f_leg.evidence_ref;
+  assert_bool "legacy summary lists concrete items"
+    (Tx.contains f_leg.summary "orig problem" && Tx.contains f_leg.summary "late problem")
+
 let case_additive_test_only_post_land_split_and_fail_closed _ =
   (* 1. is_test_path acceptance & rejection boundaries *)
   List.iter (fun p -> assert_bool ("expected test path: " ^ p) (Warden.is_test_path p))
@@ -2410,6 +2517,7 @@ let suite =
     QCheck_ounit.to_ounit2_test law_additive_test_only_fails_closed;
     "case_cold_subagent_prompt_and_cd_stripped_cmd_head" >:: case_cold_subagent_prompt_and_cd_stripped_cmd_head;
     "case_metrics_io_load_session_human_turns" >:: case_metrics_io_load_session_human_turns;
+    "case_red_ink_phase_churn_split_and_concrete_items" >:: case_red_ink_phase_churn_split_and_concrete_items;
     "case_ticket_61_micro_zero_code_grade_inversion" >:: case_ticket_61_micro_zero_code_grade_inversion;
     "case_ticket_59_qa_turns_and_slash_quest_cmds" >:: case_ticket_59_qa_turns_and_slash_quest_cmds;
     "case_ticket_53_cutover_grade_inversion_weight" >:: case_ticket_53_cutover_grade_inversion_weight;
