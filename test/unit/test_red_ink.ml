@@ -224,9 +224,61 @@ let law_simplification_cut_strict_shrinkage =
                    || c.sm_active_items < b.sm_active_items)) in
       irreflexive && asymmetric && exact_cond)
 
+let case_unrecorded_rounds_warning_threshold_skew_and_suppression _ =
+  let sec iso = Option.get (Tx.seconds iso) in
+  let mk_turn ~step ~ts ?(said = "owner answer") () =
+    { Tx.ht_step = step; ht_ts = sec ts; ht_iso = ts; ht_source = "user_input";
+      ht_agent_asked = "q?"; ht_human_said = said; ht_nearby_edges = [] } in
+  let (_, s0) = start_quest_sess () in
+  assert_equal (Some (sec "2026-12-06T00:00:00Z")) s0.s_last_round_ts;
+  let (_, s_tick) =
+    step ~sha:"s1" ~ts:"2026-12-06T00:01:00Z" s0
+      (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h1" }) in
+  assert_equal (Some (sec "2026-12-06T00:01:00Z")) s_tick.s_last_round_ts;
+  (* 1. Valid 1-2 turn round -> None; 3 turns where 1 is inside +2s skew -> None *)
+  let t_skew = mk_turn ~step:10 ~ts:"2026-12-06T00:01:02Z" () in
+  let t1 = mk_turn ~step:11 ~ts:"2026-12-06T00:01:03Z" () in
+  let t2 = mk_turn ~step:12 ~ts:"2026-12-06T00:01:10Z" () in
+  let t3 = mk_turn ~step:15 ~ts:"2026-12-06T00:01:20Z" () in
+  assert_equal None (Red_ink.unrecorded_rounds_warning s_tick [ t1; t2 ]);
+  assert_equal None (Red_ink.unrecorded_rounds_warning s_tick [ t_skew; t1; t2 ]);
+  (* 2. >= 3 owner turns after last_round_ts + 2.0 -> structured W_UNRECORDED_ROUNDS with slice + step_refs *)
+  let w = Option.get (Red_ink.unrecorded_rounds_warning s_tick [ t_skew; t1; t2; t3 ]) in
+  assert_equal "W_UNRECORDED_ROUNDS" w.uw_code;
+  assert_equal "shape" w.uw_slice;
+  assert_equal 3 w.uw_count;
+  assert_equal [ 11; 12; 15 ] w.uw_step_refs;
+  (* 3. JSON omits warnings when empty and includes structured object when non-empty; table prints warning *)
+  assert_equal None (Json_decode.assoc_opt "warnings" (Red_ink.render_status_json s_tick));
+  let j_warn = Red_ink.render_status_json ~warnings:[ w ] s_tick in
+  (match Json_decode.assoc_opt "warnings" j_warn with
+   | Some (`List [ (`Assoc _ as wj) ]) ->
+       assert_equal (Some (`String "W_UNRECORDED_ROUNDS")) (Json_decode.assoc_opt "code" wj);
+       assert_equal (Some (`String "shape")) (Json_decode.assoc_opt "slice" wj);
+       assert_equal (Some (`Int 3)) (Json_decode.assoc_opt "count" wj);
+       assert_equal (Some (`List [ `Int 11; `Int 12; `Int 15 ])) (Json_decode.assoc_opt "step_refs" wj)
+   | _ -> assert_failure "expected single structured warning in render_status_json");
+  let tbl_warn = Red_ink.render_status_table ~warnings:[ w ] s_tick in
+  assert_bool "table prints warning line" (Tx.contains tbl_warn "warning: W_UNRECORDED_ROUNDS:");
+  (* 4. Cold grader transcript -> None *)
+  let cold_turns = [
+    mk_turn ~step:1 ~ts:"2026-12-06T00:01:05Z"
+      ~said:"Grade node-1 [correctness] at abc1234 (full SHA abc1234567890) in quest q, cycle 1." ();
+    t1; t2; t3;
+  ] in
+  assert_equal None (Red_ink.unrecorded_rounds_warning s_tick cold_turns);
+  (* 5. Closed (finished or canceled) and settled sessions suppress warnings *)
+  let (_, s_fin) = step ~sha:"s2" ~ts:"2026-12-06T00:01:00Z" s_tick (Red_ink.Cmd_finish { cancel = false }) in
+  let (_, s_can) = step ~sha:"s2" ~ts:"2026-12-06T00:01:00Z" s_tick (Red_ink.Cmd_finish { cancel = true }) in
+  let s_settled = { s_tick with s_current_slice = "settled" } in
+  assert_equal None (Red_ink.unrecorded_rounds_warning s_fin [ t1; t2; t3 ]);
+  assert_equal None (Red_ink.unrecorded_rounds_warning s_can [ t1; t2; t3 ]);
+  assert_equal None (Red_ink.unrecorded_rounds_warning s_settled [ t1; t2; t3 ])
+
 let () =
   run_test_tt_main
     ("red_ink" >::: [
+       "case_unrecorded_rounds_warning_threshold_skew_and_suppression" >:: case_unrecorded_rounds_warning_threshold_skew_and_suppression;
        "case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker" >:: case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker;
        "case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation" >:: case_post_shape_auto_pivot_and_owner_quote_and_back_oscillation;
        "case_map_slice_expansion_and_baseline_rewrite_ratio" >:: case_map_slice_expansion_and_baseline_rewrite_ratio;

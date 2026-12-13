@@ -84,10 +84,18 @@ type session = {
   s_baseline_items : string list;
   s_baseline_metrics : spec_metrics option;
   s_session_id : string option;
+  s_last_round_ts : float option;
   s_last_seq : int;
   s_last_shape_hash : string;
   s_finished : bool;
   s_canceled : bool;
+}
+
+type unrecorded_warning = {
+  uw_code : string;
+  uw_slice : string;
+  uw_count : int;
+  uw_step_refs : int list;
 }
 
 let base_slices =
@@ -302,11 +310,17 @@ let init_from_start ~target_kind ~target_slug (ev : event) =
       s_baseline_items = p_str_list pj "baseline_items";
       s_baseline_metrics = Option.bind (Json_decode.assoc_opt "baseline_metrics" pj) spec_metrics_of_yojson;
       s_session_id = p_str_opt pj "session_id";
+      s_last_round_ts = Tx.seconds ev.ev_ts;
       s_last_seq = ev.ev_seq;
       s_last_shape_hash = p_str pj "shape_hash";
       s_finished = false;
       s_canceled = false;
     }
+
+let round_ts_of (ev : event) fallback =
+  match Tx.seconds ev.ev_ts with
+  | Some _ as t -> t
+  | None -> fallback
 
 let apply_event (sess : session) (ev : event) =
   let pj = parse_payload ev.ev_payload_json in
@@ -328,6 +342,7 @@ let apply_event (sess : session) (ev : event) =
         s_turns_in_slice = turns;
         s_pivots_in_slice = pivots;
         s_breaker_state = breaker;
+        s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
         s_last_seq = ev.ev_seq }
   | Advance ->
@@ -352,6 +367,7 @@ let apply_event (sess : session) (ev : event) =
         s_pivots_in_slice = 0;
         s_breaker_state = Clear;
         s_lgtm_history = sess.s_lgtm_history @ [ rec_entry ];
+        s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
         s_last_seq = ev.ev_seq }
   | Back ->
@@ -369,6 +385,7 @@ let apply_event (sess : session) (ev : event) =
         s_back_count = back_count;
         s_oscillations = oscillations;
         s_breaker_state = breaker;
+        s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
         s_last_seq = ev.ev_seq }
   | Resume ->
@@ -381,6 +398,7 @@ let apply_event (sess : session) (ev : event) =
         s_pivots_in_slice = 0;
         s_oscillations = 0;
         s_breaker_state = Clear;
+        s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
         s_last_seq = ev.ev_seq }
   | Finish ->
@@ -404,6 +422,51 @@ let fold ~target_kind ~target_slug (events : event list) =
         (init_from_start ~target_kind ~target_slug start_ev)
 
 let is_open (sess : session) = not sess.s_finished && not sess.s_canceled
+
+(* ---------- live non-blocking unrecorded-rounds guard (Ticket #91) ---------- *)
+
+let default_unrecorded_threshold = 3
+let unrecorded_skew_s = 2.0
+
+let is_cold_turns = function
+  | first :: _ -> Tx.is_cold_subagent_prompt first.Tx.ht_human_said
+  | [] -> false
+
+let unrecorded_rounds_warning ?(threshold = default_unrecorded_threshold)
+    (sess : session) (turns : Tx.human_turn list) : unrecorded_warning option =
+  if not (is_open sess) || sess.s_current_slice = "settled" || is_cold_turns turns then None
+  else
+    match sess.s_last_round_ts with
+    | None -> None
+    | Some last_ts ->
+        let cutoff = last_ts +. unrecorded_skew_s in
+        let unrecorded =
+          List.filter (fun (ht : Tx.human_turn) -> ht.ht_ts > cutoff) turns in
+        let count = List.length unrecorded in
+        if count < threshold then None
+        else
+          let step_refs = List.map (fun (ht : Tx.human_turn) -> ht.ht_step) unrecorded in
+          Some {
+            uw_code = "W_UNRECORDED_ROUNDS";
+            uw_slice = sess.s_current_slice;
+            uw_count = count;
+            uw_step_refs = step_refs;
+          }
+
+let format_unrecorded_warning (w : unrecorded_warning) =
+  let steps = w.uw_step_refs |> List.map string_of_int |> String.concat "," in
+  Printf.sprintf
+    "%s: %d unrecorded owner turns since last round in slice %s (steps %s) — run `bp3 red-ink tick <target>` after each owner response"
+    w.uw_code w.uw_count w.uw_slice steps
+
+let unrecorded_warning_to_json (w : unrecorded_warning) =
+  `Assoc [
+    ("code", `String w.uw_code);
+    ("slice", `String w.uw_slice);
+    ("count", `Int w.uw_count);
+    ("step_refs", `List (List.map (fun s -> `Int s) w.uw_step_refs));
+    ("message", `String (format_unrecorded_warning w));
+  ]
 
 (* ---------- pure FSM transition planners ---------- *)
 
@@ -603,11 +666,14 @@ let lgtm_to_json (r : lgtm_record) =
     ("artifact_sha256", `String r.lg_sha256);
   ]
 
-let render_status_json ?downstream_dependents (sess : session) =
+let render_status_json ?downstream_dependents ?(warnings = []) (sess : session) =
   let deps_pair =
     match downstream_dependents with
     | Some deps -> [ ("downstream_dependents", `List (List.map (fun s -> `String s) deps)) ]
     | None -> [] in
+  let warnings_pair =
+    if warnings = [] then []
+    else [ ("warnings", `List (List.map unrecorded_warning_to_json warnings)) ] in
   `Assoc ([
     ("ok", `Bool true);
     ("target_kind", `String (target_kind_to_string sess.s_target_kind));
@@ -624,9 +690,9 @@ let render_status_json ?downstream_dependents (sess : session) =
     ("copied_files", `List (List.map (fun s -> `String s) sess.s_copied_files));
     ("finished", `Bool sess.s_finished);
     ("canceled", `Bool sess.s_canceled);
-  ] @ deps_pair)
+  ] @ deps_pair @ warnings_pair)
 
-let render_status_table (sess : session) =
+let render_status_table ?(warnings = []) (sess : session) =
   let rows = [
     [ "target"; Printf.sprintf "%s:%s" (target_kind_to_string sess.s_target_kind) sess.s_target_slug ];
     [ "scope"; sess.s_scope ];
@@ -640,4 +706,10 @@ let render_status_table (sess : session) =
     [ "copied_files"; if sess.s_copied_files = [] then "-" else String.concat ", " sess.s_copied_files ];
     [ "state"; if sess.s_finished then "finished" else if sess.s_canceled then "canceled" else "active" ];
   ] in
-  Db.format_table [ "field"; "value" ] rows
+  let tbl = Db.format_table [ "field"; "value" ] rows in
+  if warnings = [] then tbl
+  else
+    let w_lines =
+      List.map (fun w -> "warning: " ^ format_unrecorded_warning w) warnings
+      |> String.concat "\n" in
+    tbl ^ "\n" ^ w_lines ^ "\n"

@@ -302,6 +302,80 @@ let current_session_id () =
   | Some s when String.trim s <> "" -> Some (String.trim s)
   | _ -> None
 
+(* Read-only session ID fallback when BP3_SESSION_ID / s_session_id is unset or stale:
+   Quest -> latest quest_sessions row; Map -> latest statusline red-ink file for the map. *)
+let latest_quest_session_id_in db ~repo_id ~quest =
+  try
+    match
+      Db.query_rows db
+        "SELECT session_id FROM quest_sessions \
+         WHERE repo_id = ? AND quest = ? \
+         ORDER BY last_seen_at DESC LIMIT 1;"
+        [
+          Sqlite3.Data.INT (Int64.of_int repo_id);
+          Sqlite3.Data.TEXT quest;
+        ]
+    with
+    | row :: _ when Array.length row > 0 ->
+        let sid = String.trim (Db.data_to_str row.(0)) in
+        if sid <> "" then Some sid else None
+    | _ -> None
+  with Db.Error _ | Sqlite3.Error _ -> None
+
+let latest_map_statusline_session_id ~root ~map_slug =
+  try
+    match Hooks.bp3_common_dir_of root with
+    | None -> None
+    | Some bp3_common ->
+        let sdir = Filename.concat bp3_common Layout.session_to_statusline_subdir in
+        if not (Sys.file_exists sdir && Sys.is_directory sdir) then None
+        else
+          Array.to_list (Sys.readdir sdir)
+          |> List.filter_map (fun name ->
+               if Filename.check_suffix name ".json" then
+                 Hooks.read_session_to_statusline (Filename.concat sdir name)
+               else None)
+          |> List.filter (fun (r : Hooks.session_to_statusline) ->
+               r.sts_mode = "red-ink" && r.sts_map = Some map_slug)
+          |> List.fold_left (fun best (r : Hooks.session_to_statusline) ->
+               match best with
+               | None -> Some r
+               | Some b ->
+                   if r.sts_updated_ts > b.sts_updated_ts
+                      || (r.sts_updated_ts = b.sts_updated_ts
+                          && String.compare r.sts_session_id b.sts_session_id > 0)
+                   then Some r else Some b) None
+          |> Option.map (fun (r : Hooks.session_to_statusline) -> r.sts_session_id)
+  with Sys_error _ | Unix.Unix_error _ -> None
+
+let candidate_session_ids ~db ~repo_id ~root (sess : Red_ink.session) =
+  let fallback =
+    match sess.s_target_kind with
+    | Red_ink.Quest -> latest_quest_session_id_in db ~repo_id ~quest:sess.s_target_slug
+    | Red_ink.Map -> latest_map_statusline_session_id ~root ~map_slug:sess.s_target_slug in
+  [ current_session_id (); sess.s_session_id; fallback ]
+  |> List.filter_map Fun.id
+  |> List.fold_left (fun acc sid -> if List.mem sid acc then acc else acc @ [ sid ]) []
+
+let rec load_first_existing_session_turns = function
+  | [] -> []
+  | sid :: rest ->
+      let (sf_opt, _ws) =
+        Metrics_io.find_session_file ~sid ~dirs:[] ~pi_dirs:[] ~agy_dirs:[] in
+      match sf_opt with
+      | Some _ -> fst (Metrics_io.load_session_human_turns ~session_id:sid ())
+      | None -> load_first_existing_session_turns rest
+
+let eval_unrecorded_warnings ~db ~repo_id ~root (sess : Red_ink.session) =
+  if not (Red_ink.is_open sess) || sess.s_current_slice = "settled" || sess.s_last_round_ts = None then []
+  else
+    try
+      let turns = load_first_existing_session_turns (candidate_session_ids ~db ~repo_id ~root sess) in
+      match Red_ink.unrecorded_rounds_warning sess turns with
+      | Some w -> [ w ]
+      | None -> []
+    with Db.Error _ | Sqlite3.Error _ | Sys_error _ | Unix.Unix_error _ -> []
+
 let is_map_canceled ~root ~mslug (spec : Quest_map.t) =
   spec.status = Quest_map.Map_canceled
   || match Map_store.get_map ~root mslug with
@@ -450,7 +524,7 @@ let do_start_r args : (int, cli_err) result =
               Ok 0
           | Error msg -> cli_error Names.e_db_error (`Assoc []) msg 1))
 
-let apply_transition_r ~target_slug build_cmd : (int, cli_err) result =
+let apply_transition_r ?(check_unrecorded = false) ~target_slug build_cmd : (int, cli_err) result =
   let root = current_root () in
   let repo_root = Repo_store.resolve_main_root root in
   let db_path = Db.resolve_path () in
@@ -471,10 +545,13 @@ let apply_transition_r ~target_slug build_cmd : (int, cli_err) result =
             ])
             msg 1
       | Ok ev ->
+          let warnings =
+            if check_unrecorded then eval_unrecorded_warnings ~db ~repo_id ~root sess
+            else [] in
           Db.with_tx_immediate db (fun db ->
             append_event_in db ~repo_id ~target_kind:sess.s_target_kind ~target_slug:sess.s_target_slug ev);
           let sess' = Red_ink.apply_event sess ev in
-          Render.print_verdict ~fmt:"json" (Red_ink.render_status_json sess');
+          Render.print_verdict ~fmt:"json" (Red_ink.render_status_json ~warnings sess');
           Ok 0))
 
 let do_tick_r args : (int, cli_err) result =
@@ -510,7 +587,7 @@ let do_advance_r args : (int, cli_err) result =
   | None -> cli_usage "bp3 red-ink advance requires <target>"
   | Some target_slug ->
       let owner_quote = Option.value quote_opt ~default:"" in
-      apply_transition_r ~target_slug (fun ~shape_hash -> Red_ink.Cmd_advance { owner_quote; shape_hash })
+      apply_transition_r ~check_unrecorded:true ~target_slug (fun ~shape_hash -> Red_ink.Cmd_advance { owner_quote; shape_hash })
 
 let do_back_r args : (int, cli_err) result =
   let rec parse target to_slice reason = function
@@ -582,8 +659,9 @@ let do_status_r args : (int, cli_err) result =
         | None -> cli_not_found "red-ink session" (Option.value target_opt ~default:"(no active session)")
         | Some repo_id ->
             let* sess = resolve_session_in db ~repo_id target_opt in
-            if fmt = "table" then print_string (Red_ink.render_status_table sess)
-            else Render.print_verdict ~fmt:"json" (Red_ink.render_status_json sess);
+            let warnings = eval_unrecorded_warnings ~db ~repo_id ~root sess in
+            if fmt = "table" then print_string (Red_ink.render_status_table ~warnings sess)
+            else Render.print_verdict ~fmt:"json" (Red_ink.render_status_json ~warnings sess);
             Ok 0))
 
 let do_finish_r args : (int, cli_err) result =

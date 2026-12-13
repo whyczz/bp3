@@ -5,6 +5,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export BP3_DB="$work/bp3.sqlite"
+export HOME="$work/home"
+mkdir -p "$work/home"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -233,5 +235,41 @@ echo "{not valid json" > docs/maps/m-broken/map.json
 qdep=$(ri start --quest q-landed) || fail "start q-landed failed: $qdep"
 echo "$qdep" | jq -e '.ok == true and .downstream_dependents == ["m-demo:q-prop"]' >/dev/null || fail "downstream_dependents mismatch: $qdep"
 ri finish q-landed --cancel >/dev/null || fail "cancel q-landed failed"
+
+# 8. Ticket #91: live non-blocking W_UNRECORDED_ROUNDS warning on status & advance (zero synthetic ticks)
+ri_brain="$work/home/.gemini/antigravity-cli/brain"
+mkdir -p "$ri_brain/conv-ri-live/.system_generated/logs" "$ri_brain/conv-ri-cold/.system_generated/logs"
+BP3_SESSION_ID=conv-ri-live ri start --quest demo >/dev/null || fail "start demo for #91 failed"
+t_now=$(date -u +%s)
+iso_of() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+cat > "$ri_brain/conv-ri-live/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_now + 5)))","content":"<USER_REQUEST>\nturn 1\n</USER_REQUEST>"}
+{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_now + 10)))","content":"<USER_REQUEST>\nturn 2\n</USER_REQUEST>"}
+{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_now + 15)))","content":"<USER_REQUEST>\nturn 3\n</USER_REQUEST>"}
+{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_now + 20)))","content":"<USER_REQUEST>\nturn 4\n</USER_REQUEST>"}
+EOF
+# status warns non-blockingly in JSON & table with slice + step_refs (works even with BP3_SESSION_ID unset via s_session_id)
+st_w=$(env -u BP3_SESSION_ID BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 red-ink status demo) || fail "status warn failed: $st_w"
+echo "$st_w" | jq -e '.ok == true and (.warnings | length) == 1 and .warnings[0].code == "W_UNRECORDED_ROUNDS" and .warnings[0].slice == "shape" and .warnings[0].count == 4 and .warnings[0].step_refs == [1,2,3,4]' >/dev/null || fail "status warning json: $st_w"
+env -u BP3_SESSION_ID BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 red-ink status demo --format table | grep -qF "warning: W_UNRECORDED_ROUNDS:" || fail "status table missing warning"
+# advance succeeds (exit 0), surfaces the pre-transition warning, and writes ZERO synthetic tick events
+ticks_before=$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM red_ink_events WHERE target_slug='demo' AND kind='tick';")
+adv_w=$(env -u BP3_SESSION_ID BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 red-ink advance demo --owner-quote "lgtm shape") || fail "advance with warning blocked: $adv_w"
+echo "$adv_w" | jq -e '.ok == true and .current_slice == "output" and (.warnings | length) == 1 and .warnings[0].code == "W_UNRECORDED_ROUNDS" and .warnings[0].slice == "shape" and .warnings[0].step_refs == [1,2,3,4]' >/dev/null || fail "advance warning json: $adv_w"
+ticks_after=$(sqlite3 "$BP3_DB" "SELECT COUNT(*) FROM red_ink_events WHERE target_slug='demo' AND kind='tick';")
+[ "$ticks_before" = "$ticks_after" ] || fail "advance fabricated tick events ($ticks_before -> $ticks_after)"
+# Cold grader session set in BP3_SESSION_ID never triggers W_UNRECORDED_ROUNDS
+cat > "$ri_brain/conv-ri-cold/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_now + 5)))","content":"<USER_REQUEST>\nGrade node-1 [correctness] at abc1234 (full SHA abc1234567890) in quest demo, cycle 1.\n</USER_REQUEST>"}
+{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_now + 10)))","content":"<USER_REQUEST>\nextra 1\n</USER_REQUEST>"}
+{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_now + 15)))","content":"<USER_REQUEST>\nextra 2\n</USER_REQUEST>"}
+{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_now + 20)))","content":"<USER_REQUEST>\nextra 3\n</USER_REQUEST>"}
+EOF
+st_cold=$(BP3_SESSION_ID=conv-ri-cold ri status demo) || fail "cold status failed: $st_cold"
+echo "$st_cold" | jq -e '.ok == true and (has("warnings") | not)' >/dev/null || fail "cold session triggered warning: $st_cold"
+# Closed session suppresses warnings
+ri finish demo --cancel >/dev/null || fail "cancel demo #91 failed"
+st_closed=$(BP3_SESSION_ID=conv-ri-live ri status demo) || fail "closed status failed: $st_closed"
+echo "$st_closed" | jq -e '.ok == true and .canceled == true and (has("warnings") | not)' >/dev/null || fail "closed session triggered warning: $st_closed"
 
 echo "red-ink tests: ok"
