@@ -1119,8 +1119,62 @@ let case_cross_repo_check_and_wave_diagnostics _ =
   assert_bool "wave_plan surfaces W_EXTERNAL_UNLANDED warning"
     (List.exists (fun d -> d.Quest_map.d_code = "W_EXTERNAL_UNLANDED") wp.wp_warnings)
 
+let case_graph_digest_canonical_and_renderers _ =
+  let a = must_parse {|{
+    "version": 1, "id": "dg", "title": "Title A", "tldr": "First prose",
+    "context": "ctx A", "status": "proposed",
+    "overlap_files": ["b.ml", "a.ml"],
+    "tracks": [{"id": "t2", "title": "Two"}, {"id": "t1", "title": "One"}],
+    "quests": [
+      {"slug": "q2", "track": "t2", "summary": "second", "depends_on": ["q1", "ext-a"], "owns": ["src/b/**", "src/a/**"], "icebox": ["docs/icebox/2.json", "docs/icebox/1.json"]},
+      {"slug": "q1", "track": "t1", "summary": "first", "manual": true, "depends_on": [], "owns": ["src/core/**"]}
+    ]
+  }|} in
+  let b = must_parse {|{
+    "quests": [
+      {"owns": ["src/core/**"], "depends_on": [], "manual": true, "summary": "rewritten prose", "track": "t1", "slug": "q1"},
+      {"icebox": ["docs/icebox/1.json", "docs/icebox/2.json"], "owns": ["src/a/**", "src/b/**"], "depends_on": ["ext-a", "q1"], "summary": "other prose", "track": "t2", "slug": "q2"}
+    ],
+    "tracks": [{"title": "One renamed", "id": "t1"}, {"title": "Two renamed", "id": "t2"}],
+    "overlap_files": ["a.ml", "b.ml"],
+    "status": "active", "context": "ctx B", "tldr": "Different prose", "title": "Title B", "id": "dg", "version": 1
+  }|} in
+  let c = must_parse {|{
+    "version": 1, "id": "dg", "title": "Title A", "tldr": "First prose",
+    "context": "ctx A", "status": "proposed",
+    "overlap_files": ["a.ml", "b.ml"],
+    "tracks": [{"id": "t1", "title": "One"}, {"id": "t2", "title": "Two"}],
+    "quests": [
+      {"slug": "q1", "track": "t1", "summary": "first", "manual": false, "depends_on": [], "owns": ["src/core/**"]},
+      {"slug": "q2", "track": "t2", "summary": "second", "depends_on": ["q1", "ext-a"], "owns": ["src/a/**", "src/b/**"], "icebox": ["docs/icebox/1.json", "docs/icebox/2.json"]}
+    ]
+  }|} in
+  let da = Quest_map.graph_digest a in
+  let db = Quest_map.graph_digest b in
+  let dc = Quest_map.graph_digest c in
+  assert_equal ~printer:string_of_int 32 (String.length da);
+  assert_equal ~printer:Fun.id da db;
+  assert_bool "structural change alters graph_digest" (da <> dc);
+  let facts = { Quest_map.empty_facts with lf_quest_states = [ ("q1", Proposed); ("q2", Proposed) ] } in
+  let ev = Quest_map.evaluate a facts in
+  let ck = Quest_map.check a facts in
+  let src = "branch:draft/x:docs/maps/dg/map.json" in
+  let rj = Quest_map.rollup_json ~source:src ~path:"docs/maps/dg/map.json" ev ck in
+  assert_equal (`String src) Yojson.Safe.Util.(rj |> member "map" |> member "source");
+  assert_equal (`String da) Yojson.Safe.Util.(rj |> member "map" |> member "graph_digest");
+  let cj = Quest_map.check_json ~source:src ~graph_digest:da ~map_id:"dg" ck in
+  assert_equal (`String src) Yojson.Safe.Util.(cj |> member "source");
+  assert_equal (`String da) Yojson.Safe.Util.(cj |> member "graph_digest");
+  let wj = Quest_map.wave_plan_json ~source:src ~graph_digest:da (Quest_map.wave_plan a facts) in
+  assert_equal (`String src) Yojson.Safe.Util.(wj |> member "source");
+  assert_equal (`String da) Yojson.Safe.Util.(wj |> member "graph_digest");
+  let tbl = Quest_map.render_table_check ~source:src ~graph_digest:da ~map_id:"dg" ck in
+  assert_bool "table check prints source" (contains_sub ~sub:("source:" ^ src) tbl);
+  assert_bool "table check prints 12-char digest" (contains_sub ~sub:("digest:" ^ String.sub da 0 12) tbl)
+
 let suite =
   "quest_map" >::: [
+    "case_graph_digest_canonical_and_renderers" >:: case_graph_digest_canonical_and_renderers;
     "case_cross_repo_check_and_wave_diagnostics" >:: case_cross_repo_check_and_wave_diagnostics;
     "case_cross_repo_dep_parse_and_mermaid" >:: case_cross_repo_dep_parse_and_mermaid;
     "case_parse_valid_and_statuses" >:: case_parse_valid_and_statuses;

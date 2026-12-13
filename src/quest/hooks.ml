@@ -303,7 +303,7 @@ let extract_release_action args =
 let extract_map_read_action args =
   let rec go = function
     | [] -> Some Session_bind_sole_active_map
-    | ("--branch" | "--format") :: _ :: rest -> go rest
+    | ("--branch" | "--format" | "--file") :: _ :: rest -> go rest
     | tok :: rest when starts_with tok "-" -> go rest
     | m :: _ ->
         if valid_slug m then

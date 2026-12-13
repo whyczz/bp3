@@ -1364,8 +1364,38 @@ let map_event_json (e : map_event) =
     ("reason", `String e.me_reason);
   ]
 
-let rollup_json ~path ev (ck : check_result) =
+let graph_digest (spec : t) : string =
+  let sorted_strs xs = List.sort String.compare xs |> List.map (fun s -> `String s) in
+  let tracks =
+    spec.tracks
+    |> List.map (fun tr -> tr.tr_id)
+    |> List.sort String.compare
+    |> List.map (fun id -> `String id) in
+  let quests =
+    spec.quests
+    |> List.sort (fun a b -> String.compare a.q_slug b.q_slug)
+    |> List.map (fun q ->
+         `Assoc [
+           ("depends_on", `List (sorted_strs q.q_depends_on));
+           ("icebox", `List (sorted_strs q.q_icebox));
+           ("manual", `Bool q.q_manual);
+           ("owns", `List (sorted_strs q.q_owns));
+           ("slug", `String q.q_slug);
+           ("track", `String q.q_track);
+         ]) in
+  let canonical =
+    Yojson.Safe.to_string
+      (`Assoc [
+        ("id", `String spec.id);
+        ("overlap_files", `List (sorted_strs spec.overlap_files));
+        ("quests", `List quests);
+        ("tracks", `List tracks);
+      ]) in
+  Digest.to_hex (Digest.string canonical)
+
+let rollup_json ?source ~path ev (ck : check_result) =
   let s = ev.ev_spec in
+  let src = Option.value source ~default:("checkout:" ^ path) in
   `Assoc ([
     ("ok", `Bool true);
     ("map", `Assoc ([
@@ -1380,6 +1410,8 @@ let rollup_json ~path ev (ck : check_result) =
       ("status", `String (map_status_to_string s.status));
       ("lifecycle", opt_str_json (Option.map Backpack.lifecycle_to_string s.lifecycle));
       ("path", `String path);
+      ("source", `String src);
+      ("graph_digest", `String (graph_digest s));
       ("map_branch", opt_str_json ev.ev_map_branch);
       ("current_wave", `Int ev.ev_current_wave);
       ("overlap_files", `List (List.map (fun h -> `String h) s.overlap_files));
@@ -1419,14 +1451,18 @@ let rollup_json ~path ev (ck : check_result) =
     ("warnings", `List (List.map diag_json ck.ck_warnings));
   ])
 
-let check_json ~map_id ck =
-  `Assoc [
+let check_json ?source ?graph_digest ~map_id ck =
+  let extra =
+    (match source with Some s -> [ ("source", `String s) ] | None -> [])
+    @ (match graph_digest with Some d -> [ ("graph_digest", `String d) ] | None -> []) in
+  `Assoc ([
     ("ok", `Bool ck.ck_ok);
     ("map", `String map_id);
+  ] @ extra @ [
     ("errors", `List (List.map diag_json ck.ck_errors));
     ("warnings", `List (List.map diag_json ck.ck_warnings));
     ("waves", `List (List.map (fun w -> `List (List.map (fun x -> `String x) w)) ck.ck_waves));
-  ]
+  ])
 
 let wave_item_json it =
   `Assoc ([
@@ -1438,10 +1474,14 @@ let wave_item_json it =
     ("desk_cmd", `String it.wl_desk_cmd);
   ] @ eff_lc_fields it.wl_effective_lifecycle)
 
-let wave_plan_json wp =
+let wave_plan_json ?source ?graph_digest wp =
+  let extra =
+    (match source with Some s -> [ ("source", `String s) ] | None -> [])
+    @ (match graph_digest with Some d -> [ ("graph_digest", `String d) ] | None -> []) in
   `Assoc ([
     ("ok", `Bool wp.wp_ok);
     ("map", `String wp.wp_map_id);
+  ] @ extra @ [
     ("map_branch", opt_str_json wp.wp_map_branch);
     ("wave", `Int wp.wp_wave);
   ] @ eff_lc_fields wp.wp_effective_lifecycle @ [
@@ -1635,11 +1675,19 @@ let render_table_rollup ev =
    | _ -> ());
   Buffer.contents b
 
-let render_table_check ~map_id ck =
+let render_table_check ?source ?graph_digest ~map_id ck =
   let b = Buffer.create 256 in
-  Printf.bprintf b "map %s check: %s (%d errors, %d warnings)\n"
+  let src_tag = match source with Some s -> " source:" ^ s | None -> "" in
+  let dig_tag =
+    match graph_digest with
+    | Some d ->
+        let prefix = if String.length d > 12 then String.sub d 0 12 else d in
+        " digest:" ^ prefix
+    | None -> "" in
+  Printf.bprintf b "map %s check: %s (%d errors, %d warnings)%s%s\n"
     map_id (if ck.ck_ok then "ok" else "FAIL")
-    (List.length ck.ck_errors) (List.length ck.ck_warnings);
+    (List.length ck.ck_errors) (List.length ck.ck_warnings)
+    src_tag dig_tag;
   let all = ck.ck_errors @ ck.ck_warnings in
   if all <> [] then begin
     let rows = List.map (fun d ->

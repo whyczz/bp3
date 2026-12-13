@@ -145,9 +145,9 @@ has "$out" --cancel
 out=$(_bp3_candidates map "")
 for v in list ls r read diagram check wave start unlock merged wave-pass cancel; do has "$out" "$v"; done
 out=$(_bp3_candidates map r "")
-has "$out" --fast; has "$out" --branch; has "$out" --format
+has "$out" --fast; has "$out" --branch; has "$out" --file; has "$out" --format
 out=$(_bp3_candidates map check "")
-lacks "$out" --fast; has "$out" --branch; has "$out" --format
+lacks "$out" --fast; has "$out" --branch; has "$out" --file; has "$out" --format
 out=$(_bp3_candidates map start "")
 has "$out" --branch; has "$out" --reason
 out=$(_bp3_candidates map unlock "")
@@ -265,9 +265,9 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand map "")
   for v in list ls r read diagram check wave start unlock merged wave-pass cancel; do has "$out" "$v"; done
   out=$(zcand map r "")
-  has "$out" --fast; has "$out" --branch; has "$out" --format
+  has "$out" --fast; has "$out" --branch; has "$out" --file; has "$out" --format
   out=$(zcand map check "")
-  lacks "$out" --fast; has "$out" --branch; has "$out" --format
+  lacks "$out" --fast; has "$out" --branch; has "$out" --file; has "$out" --format
   out=$(zcand map start "")
   has "$out" --branch; has "$out" --reason
   out=$(zcand map unlock "")

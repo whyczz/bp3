@@ -262,26 +262,18 @@ let validate_quest_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
       else Ok ()
 
 let validate_map_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
-  let abs_copy = Filename.concat root rel_copy in
-  let* raw = read_file_r abs_copy in
-  match Quest_map.parse_string raw with
-  | Error errs ->
-      cli_error Names.e_invalid_spec
-        (`Assoc [ ("file", json_str rel_copy); ("errors", `List (List.map json_str errs)) ])
-        ("Invalid map working copy " ^ rel_copy ^ ": " ^ String.concat "; " errs) 1
-  | Ok spec ->
-      let map_branch = Quest_map_io.resolve_map_branch ~root ~slug:spec.id None in
-      let facts = Quest_map_io.collect_facts_with ~fast:false ~root ~spec ~map_branch in
-      let ck = Quest_map.check spec facts in
-      if not ck.ck_ok then
-        cli_error Names.e_invalid_spec
-          (`Assoc [
-            ("file", json_str rel_copy);
-            ("original", json_str orig_rel);
-            ("errors", `List (List.map Quest_map.diag_json ck.ck_errors));
-          ])
-          ("Pre-adopt map check failed for " ^ rel_copy ^ "; resolve errors before finish.") 1
-      else Ok ()
+  let* (_lm, _facts, _ev, ck) =
+    Quest_map_io.load_and_evaluate_r ~root ~fast:false ~slug_opt:None
+      ~source:(Quest_map_io.File rel_copy) in
+  if not ck.ck_ok then
+    cli_error Names.e_invalid_spec
+      (`Assoc [
+        ("file", json_str rel_copy);
+        ("original", json_str orig_rel);
+        ("errors", `List (List.map Quest_map.diag_json ck.ck_errors));
+      ])
+      ("Pre-adopt map check failed for " ^ rel_copy ^ "; resolve errors before finish.") 1
+  else Ok ()
 
 let validate_all_copies ~root copied_files : (unit, cli_err) result =
   let rec go = function

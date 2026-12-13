@@ -184,6 +184,8 @@ let case_extract_session_action_matches_explicit_quest_commands_and_red_ink_edit
     ("bp3 map read --format json --fast demo", "", mbind "demo");
     ("bp3 map wave --branch map/demo demo", "", mbind "demo");
     ("bp3 map check demo", "", mbind "demo");
+    ("bp3 map check --file docs/maps/demo/map.red-ink.json demo", "", mbind "demo");
+    ("bp3 map check --file docs/maps/demo/map.red-ink.json", "", Some Hooks.Session_bind_sole_active_map);
     ("bp3 map diagram demo --format ascii", "", mbind "demo");
     ("bp3 map r", "", Some Hooks.Session_bind_sole_active_map);
     ("bp3 map wave --format json", "", Some Hooks.Session_bind_sole_active_map);

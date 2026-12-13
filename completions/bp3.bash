@@ -277,8 +277,8 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'map' ]; then
       case "${a[1]}" in
         list|ls) printf '%s\n' --format -h --help | _bp3_filter "$cur" ;;
-        r|read) { _bp3_maps; printf '%s\n' --branch --format --fast -h --help; } | _bp3_filter "$cur" ;;
-        diagram|check|wave) { _bp3_maps; printf '%s\n' --branch --format -h --help; } | _bp3_filter "$cur" ;;
+        r|read) { _bp3_maps; printf '%s\n' --branch --file --format --fast -h --help; } | _bp3_filter "$cur" ;;
+        diagram|check|wave) { _bp3_maps; printf '%s\n' --branch --file --format -h --help; } | _bp3_filter "$cur" ;;
         start) { _bp3_maps; printf '%s\n' --branch --reason -h --help; } | _bp3_filter "$cur" ;;
         unlock) { _bp3_maps; printf '%s\n' --quest --reason -h --help; } | _bp3_filter "$cur" ;;
         merged) { _bp3_maps; printf '%s\n' --quest --commit --reason -h --help; } | _bp3_filter "$cur" ;;
