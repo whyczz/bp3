@@ -84,10 +84,10 @@ Never hold slice cursors, turn counts, or LGTM gates in LLM willpower — drive 
 | `bp3 red-ink advance <target> --owner-quote "<quote>"` | Refuses `E_ILLEGAL_EDGE` if quote is blank or breaker is active; records verbatim quote (verified later by Warden `red_ink_lgtm_unverified` against `USER_INPUT` + `ask_question` `TOOL_RESULT`) and advances to next slice (alias `--owner-lgtm`). |
 | `bp3 red-ink back <target> --to <slice> --reason "<why>"` | Jumps back to any earlier slice in `slices[]` (increments back/oscillation counts). |
 | `bp3 red-ink resume <target> --diagnosis "<why>" --owner-quote "<quote>"` | Clears `PAUSE_AND_REFLECT` only after owner diagnosis + direction. |
-| `bp3 red-ink status [<target>] [--format json\|table]` | Inspects current slice, counters, breaker, and LGTM history (auto-selects sole active session when `<target>` omitted). |
-| `bp3 red-ink finish <target> [--cancel]` | Pre-validates every working copy with `bp3 q check` / `bp3 map check`, refuses `E_INVALID_SPEC` on blocking findings, and atomically adopts copies over originals (`--cancel` discards copies). |
+| `bp3 red-ink status [<target>] [--format json\|table\|handoff]` | Inspects current slice, counters, breaker, live `artifact_sha256` (+ map `graph_digest`), and LGTM history (auto-selects sole active session when `<target>` omitted); `--format handoff` emits a bounded compaction summary for `/compact` between slices. |
+| `bp3 red-ink finish <target> [--cancel]` | Pre-validates every working copy with `bp3 q check` / `bp3 map check --file <copy>` (verifying `graph_digest`), refuses `E_INVALID_SPEC` on blocking findings, and atomically adopts copies over originals (`--cancel` discards copies). |
 
-**Map Mode (`--map <m>`):** `start --map <m>` deterministically expands all framed `proposed` quests in wave order into `[shape..plan; plan:<q1>; plan:<q2>; ...; settled]` (`--map-only` omits `plan:<q*>`). Review map-level `chapters: { shape?, contract?, design?, decisions?, red_chair? }` first, then walk each `plan:<q>` sub-slice uniformly before one atomic `bp3 red-ink finish <m>`.
+**Map Mode (`--map <m>`):** `start --map <m>` deterministically expands all framed `proposed` quests in wave order into `[shape..plan; plan:<q1>; plan:<q2>; ...; settled]` (`--map-only` omits `plan:<q*>`). Review map-level `chapters: { shape?, contract?, design?, decisions?, red_chair? }` first, validate uncommitted edits with `bp3 map check <m> --file docs/maps/<m>/map.red-ink.json` (confirming `graph_digest`), carry long interviews across `/compact` with `bp3 red-ink status <m> --format handoff`, then walk each `plan:<q>` sub-slice uniformly before one atomic `bp3 red-ink finish <m>` and `bp3 warden <m>` + `bp3 warden human-log <m> --phase red-ink`.
 
 ## The walk
 

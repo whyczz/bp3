@@ -40,6 +40,43 @@ let has_feedback q =
 let has_quest_spec q =
   Sys.file_exists (quest_json_path q)
 
+let map_json_path m =
+  Filename.concat (current_root ()) (Quest_map_io.rel_map_path m)
+
+let has_quest_target q =
+  Store.fold_quest q <> None || has_quest_spec q
+
+let has_map_target m =
+  let root = current_root () in
+  let has_file = Sys.file_exists (map_json_path m) in
+  let has_sql =
+    match Map_store.get_map ~root m with
+    | Ok (Some _) -> true
+    | _ -> false in
+  let has_ri =
+    Red_ink_io.load_all_events_for_target ~root ~target_kind:Red_ink.Map ~target_slug:m <> [] in
+  has_file || has_sql || has_ri
+
+let resolve_target slug : ([ `Quest of string | `Map of string ], [ `Ambiguous of string | `Not_found of string ]) result =
+  match has_quest_target slug, has_map_target slug with
+  | true, true -> Error (`Ambiguous slug)
+  | true, false -> Ok (`Quest slug)
+  | false, true -> Ok (`Map slug)
+  | false, false -> Error (`Not_found slug)
+
+let map_raw_and_child_slugs ~root:_ m =
+  let m_path = map_json_path m in
+  let ri_path = Red_ink_io.red_ink_copy_of m_path in
+  let raw_opt =
+    match read_opt ri_path with
+    | Some _ as s -> s
+    | None -> read_opt m_path in
+  let child_slugs =
+    match Option.bind raw_opt (fun raw -> Result.to_option (Quest_map.parse_string raw)) with
+    | Some spec -> List.map (fun (q : Quest_map.map_quest_spec) -> q.q_slug) spec.quests
+    | None -> [] in
+  (raw_opt, child_slugs)
+
 (* Select real quests (those with docs/quests/<q>/quest.json AND bp3 state):
    newest first by quest slug, skipping quests with feedback.json unless ~all. *)
 let select_real_quests ~last ~all =
@@ -434,6 +471,62 @@ let discover_quest_sessions_with ~allow_retro_scan q (all_files : Metrics_io.ses
           | None -> ()) all_files;
   List.rev !matched
 
+let discover_map_sessions_with ~root ~m ~events (all_files : Metrics_io.session_file list) =
+  let latest = Red_ink.latest_run_events events in
+  let red_ink_start_ts =
+    match latest with
+    | ev :: _ when ev.ev_kind = Red_ink.Start -> Tx.seconds ev.ev_ts
+    | _ -> None in
+  let event_sids =
+    let from_fold =
+      match Red_ink.fold ~target_kind:Red_ink.Map ~target_slug:m events with
+      | Ok sess -> Option.to_list sess.s_session_id
+      | Error _ -> [] in
+    let from_payloads =
+      List.filter_map (fun (ev : Red_ink.event) ->
+          Red_ink.p_str_opt (Red_ink.parse_payload ev.ev_payload_json) "session_id") latest in
+    from_fold @ from_payloads in
+  let statusline_sids = Red_ink_io.map_statusline_sessions ~root ~map_slug:m in
+  let candidate_sids = List.sort_uniq String.compare (event_sids @ statusline_sids) in
+  let seen = Hashtbl.create 16 in
+  let direct =
+    List.filter_map (fun (sf : Metrics_io.session_file) ->
+        if List.mem sf.sf_sid candidate_sids then begin
+          Hashtbl.replace seen sf.sf_sid ();
+          let full_text = full_text_for_sf sf in
+          let mention_min_ts =
+            Option.bind (Metrics_io.read_file_opt sf.sf_path) (first_mention_ts ?full_text m) in
+          let min_ts =
+            Warden.session_turn_floor ~event_min_ts:red_ink_start_ts ~mention_min_ts () in
+          Some (sf, [], "red-ink", min_ts)
+        end else None)
+      all_files in
+  let retro =
+    List.filter_map (fun (sf : Metrics_io.session_file) ->
+        if Hashtbl.mem seen sf.sf_sid then None
+        else
+          match Metrics_io.read_file_opt sf.sf_path with
+          | Some text ->
+              let full_text = full_text_for_sf sf in
+              if retro_file_targets_quest m ?full_text text then begin
+                Hashtbl.replace seen sf.sf_sid ();
+                let min_ts =
+                  Warden.session_turn_floor ~event_min_ts:None
+                    ~mention_min_ts:(first_mention_ts ~retro:true ?full_text m text) () in
+                Some (sf, [], infer_retro_phase text, min_ts)
+              end else None
+          | None -> None)
+      all_files in
+  direct @ retro
+
+let discover_map_sessions_in ~root ~m ~events ~ds ~pds ~ads =
+  let (all_files, ws) = Metrics_io.list_all_session_files_in ~ds ~pds ~ads in
+  (discover_map_sessions_with ~root ~m ~events all_files, ws)
+
+let discover_map_sessions ~root ~m ~events ~dirs ~pi_dirs ~agy_dirs =
+  let (all_files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
+  (discover_map_sessions_with ~root ~m ~events all_files, ws)
+
 let discover_quest_sessions_in ~allow_retro_scan q ~ds ~pds ~ads =
   let (all_files, ws) = Metrics_io.list_all_session_files_in ~ds ~pds ~ads in
   (discover_quest_sessions_with ~allow_retro_scan q all_files, ws)
@@ -535,7 +628,7 @@ let cached_session_markers cache (sf : Metrics_io.session_file) =
 (* Single shared session-turn loader used by load_human_log_quest,
    count_quest_human_turns_fast, and load_red_ink_human_turns so window bounds
    and multi-quest ownership partitioning never drift across callers (Ticket #37). *)
-let load_quest_turns_for_session ~cache ~q ~lw ~(sf : Metrics_io.session_file) ~evs ?session_floor ~phase ?after_step () =
+let load_quest_turns_for_session ~cache ~q ?(extra_in_scope = []) ~lw ~(sf : Metrics_io.session_file) ~evs ?session_floor ~phase ?after_step () =
   let turns = cached_turns cache sf in
   if Metrics_io.is_cold_subagent_turns turns then []
   else
@@ -552,7 +645,7 @@ let load_quest_turns_for_session ~cache ~q ~lw ~(sf : Metrics_io.session_file) ~
     let (min_ts, max_ts) =
       Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor:floor ~phase () in
     let markers = cached_session_markers cache sf in
-    Warden.filter_turns_for_quest_in_session ~quest:q ?min_ts ?max_ts ?after_step ~markers turns
+    Warden.filter_turns_for_quest_in_session ~quest:q ~extra_in_scope ?min_ts ?max_ts ?after_step ~markers turns
 
 (* O(1) count for default bp3 warden: reads ONLY SQLite quest_sessions
    plus already-joined trace paths — never scans all transcripts on disk.
@@ -618,9 +711,19 @@ let count_quest_human_turns_fast ~quests ~q_evs ~ds ~pds ~ads =
                  count_sf sf evs) pairs)) quests;
     (Hashtbl.length kept_keys, scan_ws)
 
-let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
-  let (discovered, ws) = discover_quest_sessions ~allow_retro_scan:true q ~dirs ~pi_dirs ~agy_dirs in
-  let lw = quest_ledger_window q in
+let load_human_log_target target ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
+  let root = current_root () in
+  let (q, lw, extra_in_scope, discovered, ws) =
+    match target with
+    | `Quest q ->
+        let (disc, ws) = discover_quest_sessions ~allow_retro_scan:true q ~dirs ~pi_dirs ~agy_dirs in
+        (q, quest_ledger_window q, [], disc, ws)
+    | `Map m ->
+        let events =
+          Red_ink_io.load_all_events_for_target ~root ~target_kind:Red_ink.Map ~target_slug:m in
+        let (_, child_slugs) = map_raw_and_child_slugs ~root m in
+        let (disc, ws) = discover_map_sessions ~root ~m ~events ~dirs ~pi_dirs ~agy_dirs in
+        (m, None, child_slugs, disc, ws) in
   let cache = create_session_scan_cache () in
   let human_discovered =
     List.filter
@@ -635,7 +738,7 @@ let load_human_log_quest q ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
             match fst (cached_texts cache sf) with
             | Some text -> Warden.infer_session_step_phases text
             | None -> [] in
-        load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs ?session_floor ~phase ?after_step ()
+        load_quest_turns_for_session ~cache ~q ~extra_in_scope ~lw ~sf ~evs ?session_floor ~phase ?after_step ()
         |> List.map (fun (ht : Tx.human_turn) ->
                let turn_phase =
                  if evs <> [] then Warden.assign_phase ~turn_ts:ht.ht_ts ~events:evs ~fallback
@@ -703,37 +806,41 @@ let load_query_session sid ~around ~window ~dirs ~pi_dirs ~agy_dirs =
   | None -> (None, ws)
   | Some (sf : Metrics_io.session_file) -> (Some (sf.sf_sid, sf.sf_harness, query_file sf ~around ~window), ws)
 
+let trace_of_session_file ~node (sf : Metrics_io.session_file) : Tx.joined_trace =
+  let text = Option.value (Metrics_io.read_file_opt sf.sf_path) ~default:"" in
+  let (cost, events, run) = match sf.sf_harness with
+    | "agy" ->
+        let full_text = Metrics_io.read_full_text_opt sf.sf_path in
+        let tx = Agy_tx.parse ~conv_id:sf.sf_sid ?full_text text in
+        (Agy_tx.cost tx, tx.tool_events, "agy:" ^ sf.sf_sid)
+    | "claude" ->
+        let tx = Claude_tx.parse text in
+        (Claude_tx.cost tx, tx.tool_events, "claude:" ^ sf.sf_sid)
+    | "pi" ->
+        let tx = Pi_tx.parse text in
+        (Pi_tx.cost tx, tx.tool_events, "pi:" ^ sf.sf_sid)
+    | _ ->
+        ({ Tx.wall_s = 0.; active_s = 0.; tool_calls = 0; context_end = 0; tokens_in = 0;
+           tokens_out = 0; tokens_cache_read = 0; tokens_cache_write = 0;
+           model = "unknown"; tool_s = 0.; tool_errors = 0; turns = 0 }, [], sf.sf_sid) in
+  {
+    Tx.jt_node = node; jt_cycle = 0; jt_role = "session";
+    jt_path = sf.sf_path; jt_run = run; jt_context_end = cost.context_end;
+    jt_turns = cost.turns; jt_tool_errors = cost.tool_errors;
+    jt_events = events; jt_user_steps = [];
+  }
+
 let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
   let (sf_opt, ws) = Metrics_io.find_session_file ~sid ~dirs ~pi_dirs ~agy_dirs in
   match sf_opt with
   | None -> (None, ws)
   | Some (sf : Metrics_io.session_file) ->
-      let text = Option.value (Metrics_io.read_file_opt sf.sf_path) ~default:"" in
-      let (cost, events, run) = match sf.sf_harness with
-        | "agy" ->
-            let full_text = Metrics_io.read_full_text_opt sf.sf_path in
-            let tx = Agy_tx.parse ~conv_id:sf.sf_sid ?full_text text in
-            (Agy_tx.cost tx, tx.tool_events, "agy:" ^ sf.sf_sid)
-        | "claude" ->
-            let tx = Claude_tx.parse text in
-            (Claude_tx.cost tx, tx.tool_events, "claude:" ^ sf.sf_sid)
-        | "pi" ->
-            let tx = Pi_tx.parse text in
-            (Pi_tx.cost tx, tx.tool_events, "pi:" ^ sf.sf_sid)
-        | _ ->
-            ({ Tx.wall_s = 0.; active_s = 0.; tool_calls = 0; context_end = 0; tokens_in = 0;
-               tokens_out = 0; tokens_cache_read = 0; tokens_cache_write = 0;
-               model = "unknown"; tool_s = 0.; tool_errors = 0; turns = 0 }, [], sf.sf_sid) in
-      let tr = {
-        Tx.jt_node = "(session)"; jt_cycle = 0; jt_role = "session";
-        jt_path = sf.sf_path; jt_run = run; jt_context_end = cost.context_end;
-        jt_turns = cost.turns; jt_tool_errors = cost.tool_errors;
-        jt_events = events; jt_user_steps = [];
-      } in
+      let tr = trace_of_session_file ~node:"(session)" sf in
       let turns = Metrics_io.read_interactions_of_file sf in
       let ht_count = if Metrics_io.is_cold_subagent_turns turns then 0 else List.length turns in
       let qe = {
-        Warden.qe_quest = ""; qe_nodes = []; qe_open_desks = [];
+        Warden.qe_quest = ""; qe_target_kind = Red_ink.Quest;
+        qe_nodes = []; qe_open_desks = [];
         qe_post_land_commits = []; qe_traces = [ tr ];
         qe_scratchpad_gotchas = [];
         qe_quest_spec = None;
@@ -943,7 +1050,8 @@ let load_quest q ~resolved =
         if red_ink_events = [] then ([], [])
         else load_red_ink_human_turns q ~events:red_ink_events ~ds ~pds ~ads in
   let qe = {
-    Warden.qe_quest = q; qe_nodes = nodes; qe_open_desks = open_desks;
+    Warden.qe_quest = q; qe_target_kind = Red_ink.Quest;
+    qe_nodes = nodes; qe_open_desks = open_desks;
     qe_post_land_commits = post_land; qe_traces = traces;
     qe_scratchpad_gotchas = scratchpad_gotchas;
     qe_quest_spec = quest_spec;
@@ -952,7 +1060,75 @@ let load_quest q ~resolved =
     qe_red_ink_current_metrics = red_ink_current_metrics;
     qe_red_ink_human_turns = red_ink_human_turns;
   } in
-  (qe, Metrics_io.dedup_warnings (w_traces @ w_ri))
+  (qe, None, Metrics_io.dedup_warnings (w_traces @ w_ri))
+
+let load_map m ~resolved =
+  let root = current_root () in
+  let red_ink_events =
+    Red_ink_io.load_all_events_for_target ~root ~target_kind:Red_ink.Map ~target_slug:m in
+  let (raw_opt, child_slugs) = map_raw_and_child_slugs ~root m in
+  let (red_ink_current_items, red_ink_current_metrics) =
+    if red_ink_events = [] then ([], None)
+    else
+      match raw_opt with
+      | Some raw -> (Red_ink.flatten_shape_scope raw, Red_ink.spec_metrics_of_json raw)
+      | None -> ([], None) in
+  let (traces, red_ink_human_turns, ht_count, ws) =
+    match resolved with
+    | None -> ([], [], 0, [])
+    | Some (ds, pds, ads) ->
+        let (discovered, w_disc) = discover_map_sessions_in ~root ~m ~events:red_ink_events ~ds ~pds ~ads in
+        let cache = create_session_scan_cache () in
+        let human_discovered =
+          List.filter
+            (fun (sf, _, _, _) -> not (Metrics_io.is_cold_subagent_turns (cached_turns cache sf)))
+            discovered in
+        let traces =
+          List.map (fun (sf, _, _, _) -> trace_of_session_file ~node:"(map)" sf) human_discovered in
+        let red_ink_start_ts =
+          match Red_ink.latest_run_events red_ink_events with
+          | ev :: _ when ev.ev_kind = Red_ink.Start -> Tx.seconds ev.ev_ts
+          | _ -> None in
+        let ri_floor =
+          Warden.session_turn_floor ~event_min_ts:red_ink_start_ts ~mention_min_ts:None () in
+        let clamp_floor session_floor =
+          match session_floor, ri_floor with
+          | Some a, Some b -> Some (Float.min a b)
+          | (Some _ as a), None -> a
+          | None, b -> b in
+        let ri_turns =
+          if red_ink_events = [] then []
+          else
+            List.concat_map (fun (sf, evs, _, session_floor) ->
+                load_quest_turns_for_session ~cache ~q:m ~extra_in_scope:child_slugs ~lw:None
+                  ~sf ~evs ?session_floor:(clamp_floor session_floor)
+                  ~phase:(Some "red-ink") ())
+              human_discovered in
+        let kept_keys = Hashtbl.create 32 in
+        List.iter (fun ((sf : Metrics_io.session_file), evs, _, session_floor) ->
+            let kept =
+              load_quest_turns_for_session ~cache ~q:m ~extra_in_scope:child_slugs ~lw:None
+                ~sf ~evs ?session_floor ~phase:None () in
+            List.iter (fun (ht : Tx.human_turn) ->
+                Hashtbl.replace kept_keys (sf.sf_sid, ht.ht_step, ht.ht_source) ()) kept)
+          human_discovered;
+        (traces, ri_turns, Hashtbl.length kept_keys, w_disc) in
+  let qe = {
+    Warden.qe_quest = m; qe_target_kind = Red_ink.Map;
+    qe_nodes = []; qe_open_desks = [];
+    qe_post_land_commits = []; qe_traces = traces;
+    qe_scratchpad_gotchas = [];
+    qe_quest_spec = None;
+    qe_red_ink_events = red_ink_events;
+    qe_red_ink_current_items = red_ink_current_items;
+    qe_red_ink_current_metrics = red_ink_current_metrics;
+    qe_red_ink_human_turns = red_ink_human_turns;
+  } in
+  (qe, Some ht_count, ws)
+
+let load_target ~resolved = function
+  | `Quest q -> load_quest q ~resolved
+  | `Map m -> load_map m ~resolved
 
 let load_parallel_waves ~root ~active =
   if List.length active <= 1 then []
@@ -974,7 +1150,7 @@ let load_parallel_waves ~root ~active =
       with Gitx.Verdict _ -> None)
       active_maps
 
-let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
+let load ~scope ~targets ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let (has_cfg, grade_wall_s, execution_graders) =
     match Backpack.load_opt (current_root ()) with
     | Ok (Some cfg) ->
@@ -991,20 +1167,25 @@ let load ~scope ~quests ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
     else
       let (ds, pds, ads, ws) = Metrics_io.resolve_dirs ~dirs ~pi_dirs ~agy_dirs in
       (Some (ds, pds, ads), ws) in
-  let loaded_quests = List.map (load_quest ~resolved) quests in
-  let q_evs = List.map fst loaded_quests in
-  let q_ws = List.concat_map snd loaded_quests in
-  let (ht_count, ht_ws) =
+  let loaded = List.map (load_target ~resolved) targets in
+  let q_evs = List.map (fun (qe, _, _) -> qe) loaded in
+  let map_ht_count =
+    List.fold_left (fun acc (_, c_opt, _) -> acc + Option.value c_opt ~default:0) 0 loaded in
+  let q_ws = List.concat_map (fun (_, _, ws) -> ws) loaded in
+  let quest_slugs =
+    List.filter_map (function `Quest q -> Some q | `Map _ -> None) targets in
+  let (quest_ht_count, ht_ws) =
     match resolved with
     | None -> (0, [])
     | Some (ds, pds, ads) ->
-        count_quest_human_turns_fast ~quests ~q_evs ~ds ~pds ~ads in
-  let fb_records = load_feedback_records ~quests in
+        if quest_slugs = [] then (0, [])
+        else count_quest_human_turns_fast ~quests:quest_slugs ~q_evs ~ds ~pds ~ads in
+  let fb_records = load_feedback_records ~quests:quest_slugs in
   let warnings = Metrics_io.dedup_warnings (dir_ws @ q_ws @ ht_ws) in
   { Warden.ev_scope = scope; ev_active_quests = active;
     ev_parallel_waves = parallel_waves; ev_quests = q_evs;
     ev_has_repo_config = has_cfg; ev_grade_wall_s = grade_wall_s;
     ev_execution_graders = execution_graders;
-    ev_human_turns_count = ht_count;
+    ev_human_turns_count = quest_ht_count + map_ht_count;
     ev_feedback_records = fb_records;
     ev_warnings = warnings }

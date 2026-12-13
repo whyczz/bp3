@@ -799,4 +799,137 @@ echo "$tm_rel" | jq -e --argjson a "$mt1" --argjson b "$mt2" --argjson c "$mt3" 
 tmbp3 ticket read "$mt1" | jq -e '.ticket.status == "done" and .ticket.resolution_reason == "Landed map tmap (v0.1.0)"' >/dev/null || fail "mt1 not closed by map release"
 tmbp3 ticket read "$mt2" | jq -e '.ticket.status == "done" and .ticket.resolution_reason == "Landed map tmap (v0.1.0)"' >/dev/null || fail "mt2 not closed by map release"
 
+# 21. Artifact-accurate --branch <ref>, explicit --file <path>, canonical graph_digest, and fail-closed Ref isolation (#96)
+arepo="$work/art_repo"
+adesks="$work/art_desks"
+mkdir -p "$arepo/plans" "$arepo/docs/maps/pred" "$arepo/docs/quests/q-scout-a" "$arepo/docs/icebox" "$adesks"
+cp "$root/plans/default.yaml" "$arepo/plans/"
+printf '{"version":1,"repo":"art-fx","lifecycle":"alpha"}\n' > "$arepo/backpack.json"
+printf '{"version":1,"quest":"q-scout-a","status":"proposed","title":"Scout A","tldr":"t","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$arepo/docs/quests/q-scout-a/quest.json"
+printf '{"version":1,"slug":"ib-scout","status":"frozen","date":"2026-12-13","promoted":null,"title":"scout ice"}\n' > "$arepo/docs/icebox/ib-scout.json"
+cat > "$arepo/docs/maps/pred/map.json" <<'EOF'
+{
+  "version": 1,
+  "id": "pred",
+  "title": "Scout Map",
+  "tldr": "Initial scout DAG on master",
+  "context": "ctx",
+  "status": "proposed",
+  "tracks": [{"id": "scout", "title": "Scout"}],
+  "quests": [
+    {"slug": "q-scout-a", "track": "scout", "summary": "Scout A", "depends_on": [], "owns": ["src/a/**"]},
+    {"slug": "q-scout-b", "track": "scout", "summary": "Scout B", "depends_on": [], "owns": ["src/b/**"], "icebox": ["docs/icebox/ib-scout.json"], "trigger": "later"}
+  ]
+}
+EOF
+git -C "$arepo" init -q -b master
+git -C "$arepo" config user.email "t@example.com"
+git -C "$arepo" config user.name "Tester"
+git -C "$arepo" add -A && git -C "$arepo" commit -qm "init scout map"
+
+# Branch without map.json to prove fail-closed --branch <ref> (no silent checkout fallback)
+git -C "$arepo" checkout -qb no-map-branch
+git -C "$arepo" rm -q docs/maps/pred/map.json
+git -C "$arepo" commit -qm "remove map on no-map-branch"
+
+# Draft snapshot branch with rewritten domain DAG + branch-only quest.json + branch-only icebox
+git -C "$arepo" checkout -q master
+git -C "$arepo" checkout -qb draft/red-ink-map
+mkdir -p "$arepo/docs/quests/q-dom-1"
+printf '{"version":1,"quest":"q-dom-1","status":"proposed","title":"Dom 1","tldr":"t","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}\n' > "$arepo/docs/quests/q-dom-1/quest.json"
+printf '{"version":1,"slug":"ib-dom","status":"frozen","date":"2026-12-13","promoted":null,"title":"dom ice"}\n' > "$arepo/docs/icebox/ib-dom.json"
+cat > "$arepo/docs/maps/pred/map.json" <<'EOF'
+{
+  "version": 1,
+  "id": "pred",
+  "title": "Domain Map",
+  "tldr": "Rewritten domain DAG on draft branch",
+  "context": "ctx",
+  "status": "proposed",
+  "tracks": [{"id": "domain", "title": "Domain"}],
+  "quests": [
+    {"slug": "q-dom-1", "track": "domain", "summary": "Domain 1", "depends_on": [], "owns": ["src/dom1/**"]},
+    {"slug": "q-dom-2", "track": "domain", "summary": "Domain 2", "depends_on": ["q-dom-1"], "owns": ["src/dom2/**"]},
+    {"slug": "q-dom-ice", "track": "domain", "summary": "Domain Ice", "depends_on": ["q-dom-2"], "owns": [], "icebox": ["docs/icebox/ib-dom.json"], "trigger": "later"}
+  ]
+}
+EOF
+git -C "$arepo" add -A && git -C "$arepo" commit -qm "draft domain DAG"
+git -C "$arepo" checkout -q master
+
+abp3() {
+  (cd "$arepo" && BP3_ROOT="$arepo" BP3_DESKS_DIR="$adesks" BP3_DB="$work/art_bp3.sqlite" "$bin" "$@")
+}
+abp3 map start pred >/dev/null
+
+# Checkout evaluates scout DAG; --branch draft/red-ink-map evaluates domain DAG with distinct graph_digest
+ck_co=$(abp3 map check pred)
+d_co=$(echo "$ck_co" | jq -r .graph_digest)
+echo "$ck_co" | jq -e '.ok == true and .source == "checkout:docs/maps/pred/map.json" and (.graph_digest | test("^[0-9a-f]{32}$")) and .waves == [["q-scout-a"]]' >/dev/null || fail "checkout check: $ck_co"
+
+ck_br=$(abp3 map check pred --branch draft/red-ink-map)
+d_br=$(echo "$ck_br" | jq -r .graph_digest)
+echo "$ck_br" | jq -e '.ok == true and .source == "branch:draft/red-ink-map:docs/maps/pred/map.json" and (.graph_digest | test("^[0-9a-f]{32}$")) and .waves == [["q-dom-1"],["q-dom-2"]]' >/dev/null || fail "branch check: $ck_br"
+[ "$d_co" != "$d_br" ] || fail "checkout and draft branch graph_digest collided: $d_co"
+
+# Omitted slug with --branch resolves sole active map from SQLite
+ck_br_auto=$(abp3 map check --branch draft/red-ink-map)
+echo "$ck_br_auto" | jq -e --arg d "$d_br" '.ok == true and .map == "pred" and .source == "branch:draft/red-ink-map:docs/maps/pred/map.json" and .graph_digest == $d' >/dev/null || fail "omitted slug --branch check: $ck_br_auto"
+
+# Table header prints source and 12-char digest prefix
+ck_tbl=$(abp3 map check pred --branch draft/red-ink-map --format table)
+printf '%s\n' "$ck_tbl" | grep -qF "source:branch:draft/red-ink-map:docs/maps/pred/map.json" || fail "table check missing source: $ck_tbl"
+printf '%s\n' "$ck_tbl" | grep -qF "digest:${d_br:0:12}" || fail "table check missing 12-char digest: $ck_tbl"
+
+# r / diagram / wave read map.json, quest.json, and icebox strictly from --branch (q-dom-1 & ib-dom do not exist on checkout)
+[ ! -f "$arepo/docs/quests/q-dom-1/quest.json" ] || fail "fixture precondition failed: q-dom-1 exists on checkout"
+r_br=$(abp3 map r pred --branch draft/red-ink-map)
+echo "$r_br" | jq -e --arg d "$d_br" '.ok == true and .map.source == "branch:draft/red-ink-map:docs/maps/pred/map.json" and .map.graph_digest == $d and (.quests[] | select(.slug=="q-dom-1") | .has_quest_json == true and .status == "proposed")' >/dev/null || fail "branch r: $r_br"
+
+dg_br=$(abp3 map diagram pred --branch draft/red-ink-map --format json)
+echo "$dg_br" | jq -e --arg d "$d_br" '.ok == true and (has("source") | not) and (has("graph_digest") | not) and .rollup.map.source == "branch:draft/red-ink-map:docs/maps/pred/map.json" and .rollup.map.graph_digest == $d' >/dev/null || fail "branch diagram json: $dg_br"
+
+wv_br=$(abp3 map wave pred --branch draft/red-ink-map)
+echo "$wv_br" | jq -e --arg d "$d_br" '.ok == true and .source == "branch:draft/red-ink-map:docs/maps/pred/map.json" and .graph_digest == $d and ([.launchable[].slug] == ["q-dom-1"])' >/dev/null || fail "branch wave: $wv_br"
+
+# Fail-closed --branch when map.json is absent on ref (even though present on checkout)
+rc=0; out=$(abp3 map check pred --branch no-map-branch 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "missing map on ref rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_NOT_FOUND"' >/dev/null || fail "missing map on ref code: $out"
+
+# --file validates uncommitted working copy with reordered JSON keys -> identical graph_digest to draft branch
+cat > "$arepo/docs/maps/pred/map.red-ink.json" <<'EOF'
+{
+  "quests": [
+    {"trigger": "later", "icebox": ["docs/icebox/ib-scout.json"], "owns": [], "depends_on": ["q-dom-2"], "summary": "reordered", "track": "domain", "slug": "q-dom-ice"},
+    {"owns": ["src/dom2/**"], "depends_on": ["q-dom-1"], "summary": "D2", "track": "domain", "slug": "q-dom-2"},
+    {"owns": ["src/dom1/**"], "depends_on": [], "summary": "D1", "track": "domain", "slug": "q-dom-1"}
+  ],
+  "tracks": [{"title": "Domain Copy", "id": "domain"}],
+  "status": "proposed", "context": "reformatted", "tldr": "copy", "title": "Working Copy", "id": "pred", "version": 1
+}
+EOF
+# Use identical icebox path on checkout so graph_digest matches draft branch identically
+cp "$arepo/docs/icebox/ib-scout.json" "$arepo/docs/icebox/ib-dom.json"
+jq '(.quests[] | select(.slug=="q-dom-ice") | .icebox) = ["docs/icebox/ib-dom.json"]' "$arepo/docs/maps/pred/map.red-ink.json" > "$arepo/docs/maps/pred/map.red-ink.json.tmp"
+mv "$arepo/docs/maps/pred/map.red-ink.json.tmp" "$arepo/docs/maps/pred/map.red-ink.json"
+
+ck_file=$(abp3 map check pred --file docs/maps/pred/map.red-ink.json)
+echo "$ck_file" | jq -e --arg d "$d_br" '.ok == true and .source == "file:docs/maps/pred/map.red-ink.json" and .graph_digest == $d' >/dev/null || fail "--file check: $ck_file"
+ck_file_auto=$(abp3 map check --file docs/maps/pred/map.red-ink.json)
+echo "$ck_file_auto" | jq -e --arg d "$d_br" '.ok == true and .map == "pred" and .source == "file:docs/maps/pred/map.red-ink.json" and .graph_digest == $d' >/dev/null || fail "--file omitted slug check: $ck_file_auto"
+
+# Refusals: --branch + --file -> E_USAGE (exit 2); mismatched slug -> E_INVALID_SPEC (exit 1); missing file -> E_NOT_FOUND (exit 2)
+rc=0; out=$(abp3 map check pred --branch draft/red-ink-map --file docs/maps/pred/map.red-ink.json 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "branch+file rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "branch+file code: $out"
+
+rc=0; out=$(abp3 map check wrong-slug --file docs/maps/pred/map.red-ink.json 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "file mismatched slug rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "file mismatched slug code: $out"
+
+rc=0; out=$(abp3 map check pred --file docs/maps/pred/no-such-copy.json 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "missing --file rc=$rc: $out"
+echo "$out" | jq -e '.error.code == "E_NOT_FOUND"' >/dev/null || fail "missing --file code: $out"
+
 echo "map suite: ok"

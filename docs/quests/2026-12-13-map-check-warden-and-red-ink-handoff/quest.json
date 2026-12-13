@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-13-map-check-warden-and-red-ink-handoff",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-13",
   "title": "Artifact-Accurate Map Checks, Map Warden Audits, and Compact Red-Ink Slice Handoffs",
   "tldr": "Make bp3 map --branch/--file validate the exact reviewed artifact with a canonical graph_digest, support map targets in bp3 warden & human-log, and emit compact per-slice handoffs in bp3 red-ink (#96).",
@@ -30,22 +30,13 @@
         "mode": "full",
         "summary": "Entry Pass (codebase-spirit, external-sota, simplifier) and Cold Exit Pass (red-chair, simplifier) audited src/map/{quest_map,quest_map_io,map_release_io}.ml, src/red_ink/{red_ink,red_ink_io}.ml, src/warden/{warden,warden_io}.ml, src/quest/{main,hooks}.ml, completions/{_bp3,bp3.bash}, skills/{red-ink,map,warden}/SKILL.md, and existing test suites alongside RFC 8785 JSON canonicalization, Git object-vs-worktree isolation, Anthropic context engineering, Factory.ai anchored context compression, and OpenTelemetry GenAI session attribution.",
         "files_read": [
-          "src/map/quest_map_io.ml",
-          "src/map/quest_map.ml",
-          "src/map/map_release_io.ml",
-          "src/red_ink/red_ink.ml",
-          "src/red_ink/red_ink_io.ml",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/quest/main.ml",
-          "src/quest/hooks.ml",
-          "completions/_bp3",
-          "completions/bp3.bash",
-          "skills/red-ink/SKILL.md",
-          "skills/map/SKILL.md",
-          "skills/warden/SKILL.md",
-          "test/completion.sh",
-          "test/skills.sh"
+          "src/map/quest_map_io.ml", "src/map/quest_map.ml",
+          "src/map/map_release_io.ml", "src/red_ink/red_ink.ml",
+          "src/red_ink/red_ink_io.ml", "src/warden/warden.ml",
+          "src/warden/warden_io.ml", "src/quest/main.ml",
+          "src/quest/hooks.ml", "completions/_bp3", "completions/bp3.bash",
+          "skills/red-ink/SKILL.md", "skills/map/SKILL.md",
+          "skills/warden/SKILL.md", "test/completion.sh", "test/skills.sh"
         ],
         "sota_refs": [
           {
@@ -160,25 +151,21 @@
         "anchored slice handoff — bounded, purely derived compaction summary stamped with live artifact_sha256 and graph_digest so long /red-ink interviews survive /compact without drift"
       ],
       "pseudocode": [
-        "type MapSource = Checkout | Ref(ref: str) | File(path: str)",
-        "",
+        "type MapSource = Checkout | Ref(ref: str) | File(path: str)", "",
         "def load_and_evaluate_r(root, slug_opt, source: MapSource) -> Result[(LoadedMap, Facts, Eval, Check)]:",
         "    lm = load_map_from_source_r(root, slug_opt, source)  # Ref uses git show ONLY (E_NOT_FOUND on miss)",
         "    artifact_ref = source.ref if isinstance(source, Ref) else None",
         "    facts = collect_facts_with(root, lm.spec, artifact_ref=artifact_ref, map_branch=resolve_branch(source))",
         "    return Ok((lm, facts, evaluate(lm.spec, facts), check(lm.spec, facts)))",
-        "",
-        "def graph_digest(spec: QuestMap) -> str:",
+        "", "def graph_digest(spec: QuestMap) -> str:",
         "    canon = canonical_json(spec.id, sorted(spec.tracks), sorted(spec.overlap_files), sorted(spec.quests))",
-        "    return md5_hex(canon)",
-        "",
+        "    return md5_hex(canon)", "",
         "def resolve_warden_target(slug: str) -> Quest(slug) | Map(slug) | Conflict | NotFound:",
         "    match (has_quest(slug), has_map(slug)):",
         "        case (True, True): return Conflict  # E_CONFLICT",
         "        case (True, False): return Quest(slug)",
         "        case (False, True): return Map(slug)",
-        "        case (False, False): return NotFound  # E_NOT_FOUND",
-        "",
+        "        case (False, False): return NotFound  # E_NOT_FOUND", "",
         "def compact_handoff(sess: RedInkSession, artifact_sha256: str, graph_digest: str | None) -> str:",
         "    if not is_open(sess): return f'red-ink {sess.kind}:{sess.slug} [{terminal_state(sess)}] sha={short(artifact_sha256)} lgtms={len(sess.lgtm_history)}'",
         "    return format_bounded_handoff(sess, artifact_sha256, graph_digest)  # last 5 clipped LGTMs + (+N earlier)"
@@ -192,11 +179,9 @@
             "  +-> Checkout --------> root/docs/maps/<slug>/map.json",
             "  +-> Ref <ref> -------> git show <ref>:... (map.json + quests + icebox; E_NOT_FOUND on miss)",
             "  +-> File <path> -----> exact working copy (shared with bp3 red-ink finish)",
-            "  |",
-            "  v",
+            "  |", "  v",
             "Quest_map.graph_digest(spec) -> {source, graph_digest, errors, warnings, waves}",
-            "",
-            "bp3 warden [human-log] <slug>",
+            "", "bp3 warden [human-log] <slug>",
             "  +-> Warden_io.resolve_target(slug) -> Quest | Map | E_CONFLICT | E_NOT_FOUND",
             "  +-> Map -> load_target (red_ink_events[Map] + map.red-ink.json + child-quest scope + shared statusline/retro sessions)",
             "  +-> existing 4 red-ink plugs (parameterized by qe_target_kind)",
@@ -417,10 +402,8 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
-        "context.json#chapters.craft",
-        "context.json#chapters.terms",
+        "context.json#chapters.rules", "context.json#chapters.grading",
+        "context.json#chapters.craft", "context.json#chapters.terms",
         "context.json#chapters.claims"
       ]
     },
@@ -477,15 +460,12 @@
           "objective": "bp3 map check|r|diagram|wave strictly evaluates the requested --branch <ref> or --file <path> with zero checkout leakage and emits a formatting-invariant canonical graph_digest.",
           "prove_by": [
             "dune exec test/unit/test_map.exe",
-            "dune exec test/unit/test_hooks.exe",
-            "bash test/map.sh",
-            "bash test/completion.sh",
-            "make check-full"
+            "dune exec test/unit/test_hooks.exe", "bash test/map.sh",
+            "bash test/completion.sh", "make check-full"
           ],
           "done_when": "Unit and shell tests prove: (1) --branch <draft-snapshot> returns the draft branch's waves/errors and graph_digest distinct from the checkout's scout DAG, resolves sole active map when slug omitted, and fails E_NOT_FOUND when map.json is absent on <ref> even if present on checkout; (2) --branch <ref> reads quest.json and icebox files strictly from <ref>; (3) --file docs/maps/<m>/map.red-ink.json validates the uncommitted working copy and matches the exact graph_digest of the same DAG committed on a branch (and invariant to JSON whitespace/key reordering); (4) combining --branch and --file refuses E_USAGE, --file with mismatched <slug> refuses E_INVALID_SPEC, and Hooks.extract_map_read_action skips --file value; (5) Red_ink_io.validate_map_copy enforces map validation via load_and_evaluate_r and both completions/_bp3 and completions/bp3.bash pass test/completion.sh.",
           "trace": [
-            "dune exec test/unit/test_map.exe",
-            "bash test/map.sh",
+            "dune exec test/unit/test_map.exe", "bash test/map.sh",
             "bash test/completion.sh"
           ]
         }
@@ -539,15 +519,12 @@
         "acceptance": {
           "objective": "bp3 warden <map-slug> and bp3 warden human-log <map-slug> audit maps and their red-ink sessions natively while preserving all existing quest Warden behavior.",
           "prove_by": [
-            "dune exec test/unit/test_warden.exe",
-            "bash test/warden.sh",
-            "bash test/completion.sh",
-            "make check-full"
+            "dune exec test/unit/test_warden.exe", "bash test/warden.sh",
+            "bash test/completion.sh", "make check-full"
           ],
           "done_when": "Unit and shell tests prove: (1) bp3 warden <map-slug> resolves an existing map (scope='map', map='<slug>', quests=[]), audits red_ink_slice_thrash, red_ink_baseline_rewrite, red_ink_lgtm_unverified, and red_ink_tick_drift against Red_ink.Map events and map.red-ink.json/map.json, and reports non-zero sessions_scanned and human_turns_count; (2) recursive map plan:<child> edits to docs/quests/<child>/quest.red-ink.json stay in-scope and do not false-fire red_ink_lgtm_unverified; (3) bp3 warden human-log <map-slug> [--phase red-ink] returns interactions from map red-ink sessions matched via s_session_id, statusline sts_map, or --map/docs/maps transcript references; (4) colliding quest + map slug fails closed with E_CONFLICT (exit 1), unknown slug fails E_NOT_FOUND (exit 2), and completions pass test/completion.sh.",
           "trace": [
-            "dune exec test/unit/test_warden.exe",
-            "bash test/warden.sh"
+            "dune exec test/unit/test_warden.exe", "bash test/warden.sh"
           ]
         }
       },
@@ -558,9 +535,7 @@
         "tldr": "Emit live artifact_sha256/graph_digest in bp3 red-ink JSON and bounded compact per-slice handoffs via --format handoff (#96).",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-map-1-artifact-source-and-graph-digest"
-        ],
+        "depends_on": [ "node-map-1-artifact-source-and-graph-digest" ],
         "intent": "Give long /red-ink interviews (especially recursive map reviews) a compact, purely derived per-slice handoff anchored to live artifact_sha256 and map graph_digest via bp3 red-ink status --format handoff without bloating JSON payloads or adding SQLite state.",
         "output": "src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, completions/_bp3, completions/bp3.bash, test/unit/test_red_ink.ml, test/red-ink.sh, test/completion.sh",
         "chapters": {
@@ -602,15 +577,12 @@
         "acceptance": {
           "objective": "Long /red-ink interviews expose live artifact_sha256 + map graph_digest in JSON and emit a bounded, purely derived per-slice compaction handoff via bp3 red-ink status --format handoff.",
           "prove_by": [
-            "dune exec test/unit/test_red_ink.exe",
-            "bash test/red-ink.sh",
-            "bash test/completion.sh",
-            "make check-full"
+            "dune exec test/unit/test_red_ink.exe", "bash test/red-ink.sh",
+            "bash test/completion.sh", "make check-full"
           ],
           "done_when": "Unit and shell tests prove: (1) Red_ink.compact_handoff stays bounded (<= 5 recent LGTMs shown with '(+N earlier)' and clipped quotes) even on a 12+ slice map session, and renders a 1-line terminal summary when finished/canceled; (2) editing map.red-ink.json after tick/advance immediately updates artifact_sha256 and graph_digest (matching bp3 map check --file) on bp3 red-ink status; (3) bp3 red-ink status --format handoff prints the raw compact handoff block (while JSON/table omit redundant prose handoff) and rejects bogus --format values with E_USAGE; (4) both completions/_bp3 and completions/bp3.bash pass test/completion.sh.",
           "trace": [
-            "dune exec test/unit/test_red_ink.exe",
-            "bash test/red-ink.sh",
+            "dune exec test/unit/test_red_ink.exe", "bash test/red-ink.sh",
             "bash test/completion.sh"
           ]
         }
@@ -632,8 +604,7 @@
         "chapters": {
           "contract": {
             "inputs": [
-              "skills/red-ink/SKILL.md",
-              "skills/map/SKILL.md",
+              "skills/red-ink/SKILL.md", "skills/map/SKILL.md",
               "skills/warden/SKILL.md"
             ],
             "outputs": [
@@ -652,9 +623,7 @@
         "acceptance": {
           "objective": "Global CORE_SKILLS sources accurately instruct agents on --file working-copy map checks with graph_digest, map-targeted bp3 warden, and compact per-slice --format handoff compaction, passing all skill gates.",
           "prove_by": [
-            "bash test/skills.sh",
-            "make lint",
-            "make check-full"
+            "bash test/skills.sh", "make lint", "make check-full"
           ],
           "done_when": "skills/red-ink/SKILL.md (<= 200 lines), skills/map/SKILL.md, and skills/warden/SKILL.md pass ./scripts/check-skills and bash test/skills.sh (with zero repo-local mirrors created under .agents/skills, .claude/skills, or .pi/skills and zero src/ or scripts/ modifications).",
           "trace": [

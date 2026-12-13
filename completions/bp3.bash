@@ -20,6 +20,7 @@ _bp3_domain_values='llm-tool web-automation rich-web-ui'
 _bp3_harness_values='pi claude codex muse agy all'
 _bp3_tool_fmt_values='json table'
 _bp3_teach_fmt_values='md json'
+_bp3_red_ink_fmt_values='json table handoff'
 _bp3_registry_type_values='tool service'
 _bp3_role_values='correctness craft red-chair'
 _bp3_stage_values='entry exit'
@@ -113,6 +114,7 @@ _bp3_candidates() {
   case "$prev_last" in
     --format)
       if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_format_values" | _bp3_filter "$cur"
+      elif [ "${words[0]:-}" = 'red-ink' ] && [ "${words[1]:-}" = 'status' ]; then _bp3_words "$_bp3_red_ink_fmt_values" | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then _bp3_words "$_bp3_teach_fmt_values" | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ]; then _bp3_words "$_bp3_tool_fmt_values" | _bp3_filter "$cur"
       else _bp3_words "$_bp3_format_values" | _bp3_filter "$cur"; fi
@@ -141,6 +143,8 @@ _bp3_candidates() {
       local v
       if [ "$in_sp" -eq 1 ]; then
         for v in $_bp3_sp_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
+      elif [ "${words[0]:-}" = 'red-ink' ] && [ "${words[1]:-}" = 'status' ]; then
+        for v in $_bp3_red_ink_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then
         for v in $_bp3_teach_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
       elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ]; then
@@ -277,8 +281,8 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'map' ]; then
       case "${a[1]}" in
         list|ls) printf '%s\n' --format -h --help | _bp3_filter "$cur" ;;
-        r|read) { _bp3_maps; printf '%s\n' --branch --format --fast -h --help; } | _bp3_filter "$cur" ;;
-        diagram|check|wave) { _bp3_maps; printf '%s\n' --branch --format -h --help; } | _bp3_filter "$cur" ;;
+        r|read) { _bp3_maps; printf '%s\n' --branch --file --format --fast -h --help; } | _bp3_filter "$cur" ;;
+        diagram|check|wave) { _bp3_maps; printf '%s\n' --branch --file --format -h --help; } | _bp3_filter "$cur" ;;
         start) { _bp3_maps; printf '%s\n' --branch --reason -h --help; } | _bp3_filter "$cur" ;;
         unlock) { _bp3_maps; printf '%s\n' --quest --reason -h --help; } | _bp3_filter "$cur" ;;
         merged) { _bp3_maps; printf '%s\n' --quest --commit --reason -h --help; } | _bp3_filter "$cur" ;;
@@ -286,9 +290,9 @@ _bp3_candidates() {
         cancel) { _bp3_maps; printf '%s\n' --reason -h --help; } | _bp3_filter "$cur" ;;
       esac
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'warden' ]; then
-      { printf '%s\n' human-log query; _bp3_quests; printf '%s\n' --session --last --all --no-sessions --format -h --help; } | _bp3_filter "$cur"
+      { printf '%s\n' human-log query; _bp3_quests; _bp3_maps; printf '%s\n' --session --last --all --no-sessions --format -h --help; } | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'warden' ] && [ "${a[1]}" = 'human-log' ]; then
-      { _bp3_quests; printf '%s\n' --session --phase --after-step --limit --format -h --help; } | _bp3_filter "$cur"
+      { _bp3_quests; _bp3_maps; printf '%s\n' --session --phase --after-step --limit --format -h --help; } | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'warden' ] && [ "${a[1]}" = 'query' ]; then
       printf '%s\n' latest --around --window --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'release' ]; then

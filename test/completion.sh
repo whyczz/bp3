@@ -58,6 +58,8 @@ q c toy-drive >/dev/null
 q c demo >/dev/null
 q toy-drive c parser-fix >/dev/null
 q toy-drive c skill-probe >/dev/null
+mkdir -p "$work/repo/docs/maps/demo-map"
+printf '{"version":1,"id":"demo-map","title":"Demo Map","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"c","title":"C"}],"quests":[]}\n' > "$work/repo/docs/maps/demo-map/map.json"
 
 has() { # has <candidates> <word>
   echo "$1" | grep -qx -- "$2" || fail "candidates [$1] missing $2"
@@ -142,12 +144,16 @@ out=$(_bp3_candidates red-ink advance toy-drive "--")
 has "$out" --owner-quote; has "$out" --owner-lgtm
 out=$(_bp3_candidates red-ink finish toy-drive "--")
 has "$out" --cancel
+out=$(_bp3_candidates red-ink status toy-drive --format "")
+has "$out" json; has "$out" table; has "$out" handoff; lacks "$out" tree
+out=$(_bp3_candidates red-ink status toy-drive "--format=h")
+has "$out" --format=handoff
 out=$(_bp3_candidates map "")
 for v in list ls r read diagram check wave start unlock merged wave-pass cancel; do has "$out" "$v"; done
 out=$(_bp3_candidates map r "")
-has "$out" --fast; has "$out" --branch; has "$out" --format
+has "$out" --fast; has "$out" --branch; has "$out" --file; has "$out" --format
 out=$(_bp3_candidates map check "")
-lacks "$out" --fast; has "$out" --branch; has "$out" --format
+lacks "$out" --fast; has "$out" --branch; has "$out" --file; has "$out" --format
 out=$(_bp3_candidates map start "")
 has "$out" --branch; has "$out" --reason
 out=$(_bp3_candidates map unlock "")
@@ -161,7 +167,7 @@ has "$out" add; has "$out" list; has "$out" remove
 out=$(_bp3_candidates ticket "")
 for v in add list read claim unclaim "done" dismiss; do has "$out" "$v"; done
 out=$(_bp3_candidates warden "")
-has "$out" toy-drive; has "$out" --no-sessions; has "$out" --all; has "$out" --last
+has "$out" toy-drive; has "$out" demo-map; has "$out" --no-sessions; has "$out" --all; has "$out" --last
 out=$(_bp3_candidates release "")
 has "$out" toy-drive; has "$out" --map; lacks "$out" --partial; has "$out" --commit; has "$out" --bump; has "$out" --ff-only; has "$out" --no-gh; has "$out" --no-deploy; has "$out" --no-install; has "$out" --dry-run; has "$out" --publish-only
 out=$(_bp3_candidates "")
@@ -191,7 +197,7 @@ has "$out" land; has "$out" prune
 out=$(_bp3_candidates warden "")
 has "$out" human-log; has "$out" query; has "$out" --session
 out=$(_bp3_candidates warden human-log "")
-has "$out" --phase; has "$out" --after-step; has "$out" --limit; has "$out" --session
+has "$out" demo-map; has "$out" --phase; has "$out" --after-step; has "$out" --limit; has "$out" --session
 out=$(_bp3_candidates warden query "")
 has "$out" latest; has "$out" --around; has "$out" --window
 out=$(_bp3_candidates q toy-drive "")
@@ -258,6 +264,10 @@ if command -v zsh >/dev/null 2>&1; then
   has "$out" --owner-quote; has "$out" --owner-lgtm
   out=$(zcand red-ink finish toy-drive "--")
   has "$out" --cancel
+  out=$(zcand red-ink status toy-drive --format "")
+  has "$out" json; has "$out" table; has "$out" handoff; lacks "$out" tree
+  out=$(zcand red-ink status toy-drive "--format=h")
+  has "$out" --format=handoff
   out=$(zcand init-repo "--")
   has "$out" --lifecycle; has "$out" --lifecycle-note
   out=$(zcand init-repo --lifecycle "")
@@ -265,9 +275,9 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand map "")
   for v in list ls r read diagram check wave start unlock merged wave-pass cancel; do has "$out" "$v"; done
   out=$(zcand map r "")
-  has "$out" --fast; has "$out" --branch; has "$out" --format
+  has "$out" --fast; has "$out" --branch; has "$out" --file; has "$out" --format
   out=$(zcand map check "")
-  lacks "$out" --fast; has "$out" --branch; has "$out" --format
+  lacks "$out" --fast; has "$out" --branch; has "$out" --file; has "$out" --format
   out=$(zcand map start "")
   has "$out" --branch; has "$out" --reason
   out=$(zcand map unlock "")
@@ -285,9 +295,9 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand release "")
   has "$out" --map; lacks "$out" --partial; has "$out" --ff-only
   out=$(zcand warden "")
-  has "$out" human-log; has "$out" query; has "$out" --session
+  has "$out" human-log; has "$out" query; has "$out" demo-map; has "$out" --session
   out=$(zcand warden human-log "")
-  has "$out" --phase; has "$out" --after-step; has "$out" --limit
+  has "$out" demo-map; has "$out" --phase; has "$out" --after-step; has "$out" --limit
   out=$(zcand warden query "")
   has "$out" latest; has "$out" --around; has "$out" --window
   out=$(zcand q toy-drive "")

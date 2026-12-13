@@ -6,9 +6,15 @@
 open Gitx
 open Syntax.Result_syntax
 
+type map_source =
+  | Checkout
+  | Ref of string
+  | File of string
+
 type loaded_map = {
   lm_slug : string;
-  lm_path : string;        (* repo-relative path: docs/maps/<slug>/map.json *)
+  lm_path : string;        (* repo-relative path or explicit --file path *)
+  lm_source : string;      (* checkout:<rel> | branch:<ref>:<rel> | file:<path> *)
   lm_spec : Quest_map.t;
   lm_raw : string;
 }
@@ -33,7 +39,7 @@ let is_ancestor sha ref_name =
 let rel_map_path slug =
   Layout.maps_dir ^ "/" ^ slug ^ "/" ^ Layout.map_file
 
-let parse_map_file_r ~dir_slug ~rel_path raw : (loaded_map, cli_err) result =
+let parse_map_file_r ~dir_slug ~rel_path ~source raw : (loaded_map, cli_err) result =
   match Quest_map.parse_string raw with
   | Error errs ->
       cli_error Names.e_invalid_spec
@@ -41,17 +47,15 @@ let parse_map_file_r ~dir_slug ~rel_path raw : (loaded_map, cli_err) result =
                   ("errors", `List (List.map json_str errs)) ])
         ("Invalid map spec " ^ rel_path ^ ": " ^ String.concat "; " errs) 1
   | Ok spec ->
-      if spec.id <> dir_slug then
-        cli_error Names.e_invalid_spec
-          (`Assoc [ ("file", json_str rel_path);
-                    ("folder", json_str dir_slug);
-                    ("id", json_str spec.id) ])
-          (Printf.sprintf "Map id %S does not match folder name %S in %s" spec.id dir_slug rel_path) 1
-      else
-        Ok { lm_slug = dir_slug; lm_path = rel_path; lm_spec = spec; lm_raw = raw }
-
-let parse_map_file ~dir_slug ~rel_path raw =
-  unwrap_cli_result (parse_map_file_r ~dir_slug ~rel_path raw)
+      (match dir_slug with
+       | Some expected when spec.id <> expected ->
+           cli_error Names.e_invalid_spec
+             (`Assoc [ ("file", json_str rel_path);
+                       ("folder", json_str expected);
+                       ("id", json_str spec.id) ])
+             (Printf.sprintf "Map id %S does not match expected slug %S in %s" spec.id expected rel_path) 1
+       | _ ->
+           Ok { lm_slug = spec.id; lm_path = rel_path; lm_source = source; lm_spec = spec; lm_raw = raw })
 
 let discover_map_dirs root =
   let base = Filename.concat root Layout.maps_dir in
@@ -64,28 +68,71 @@ let discover_map_dirs root =
          let p = Filename.concat (Filename.concat base entry) Layout.map_file in
          Sys.file_exists p && not (Sys.is_directory p))
 
+let resolve_active_slug_r ~root : (string, cli_err) result =
+  let* active = Map_store.list_active_maps ~root in
+  match active with
+  | [ r ] -> Ok r.Map_store.mr_slug
+  | [] ->
+      cli_error Names.e_not_found
+        (`Assoc [ ("maps_dir", json_str Layout.maps_dir) ])
+        "No active map in bp3.sqlite; run `bp3 map start <slug>`." 2
+  | rs ->
+      let ids = List.map (fun r -> r.Map_store.mr_slug) rs in
+      cli_error Names.e_ambiguous_map
+        (`Assoc [ ("maps", `List (List.map json_str ids)) ])
+        ("Multiple active maps found (" ^ String.concat ", " ids ^ "); pass <slug> explicitly.") 2
+
+let load_map_from_source_r ~root ~slug_opt ~source : (loaded_map, cli_err) result =
+  match source with
+  | Checkout ->
+      let* slug =
+        match slug_opt with
+        | Some s -> Ok s
+        | None -> resolve_active_slug_r ~root in
+      let rel = rel_map_path slug in
+      let abs = Filename.concat root rel in
+      (match read_file_opt abs with
+       | None -> cli_not_found "map" slug
+       | Some raw ->
+           parse_map_file_r ~dir_slug:(Some slug) ~rel_path:rel
+             ~source:("checkout:" ^ rel) raw)
+  | Ref br ->
+      let* () =
+        match resolve_commit br with
+        | Some _ -> Ok ()
+        | None -> cli_not_found "branch" br in
+      let* slug =
+        match slug_opt with
+        | Some s -> Ok s
+        | None -> resolve_active_slug_r ~root in
+      let rel = rel_map_path slug in
+      (match git_show_opt br rel with
+       | None ->
+           cli_error Names.e_not_found
+             (`Assoc [ ("map", json_str slug);
+                       ("branch", json_str br);
+                       ("path", json_str rel) ])
+             (Printf.sprintf "Map %s not found on ref %s (%s)." slug br rel) 2
+       | Some raw ->
+           parse_map_file_r ~dir_slug:(Some slug) ~rel_path:rel
+             ~source:("branch:" ^ br ^ ":" ^ rel) raw)
+  | File path ->
+      let abs = if Filename.is_relative path then Filename.concat root path else path in
+      (match read_file_opt abs with
+       | None -> cli_not_found "file" path
+       | Some raw ->
+           parse_map_file_r ~dir_slug:slug_opt ~rel_path:path
+             ~source:("file:" ^ path) raw)
+
 let load_map_by_slug_r ~root slug : (loaded_map, cli_err) result =
-  let rel = rel_map_path slug in
-  let abs = Filename.concat root rel in
-  match read_file_opt abs with
-  | None -> cli_not_found "map" slug
-  | Some raw -> parse_map_file_r ~dir_slug:slug ~rel_path:rel raw
+  load_map_from_source_r ~root ~slug_opt:(Some slug) ~source:Checkout
 
 let load_map_by_slug ~root slug =
   unwrap_cli_result (load_map_by_slug_r ~root slug)
 
 let load_map_from_ref_r ~root ~slug ref_opt : (loaded_map, cli_err) result =
-  let rel = rel_map_path slug in
-  let raw_opt =
-    match ref_opt with
-    | Some br ->
-        (match git_show_opt br rel with
-         | Some s -> Some s
-         | None -> read_file_opt (Filename.concat root rel))
-    | None -> read_file_opt (Filename.concat root rel) in
-  match raw_opt with
-  | None -> cli_not_found "map" slug
-  | Some raw -> parse_map_file_r ~dir_slug:slug ~rel_path:rel raw
+  let source = match ref_opt with Some br -> Ref br | None -> Checkout in
+  load_map_from_source_r ~root ~slug_opt:(Some slug) ~source
 
 let load_map_from_ref ~root ~slug ref_opt =
   unwrap_cli_result (load_map_from_ref_r ~root ~slug ref_opt)
@@ -93,62 +140,57 @@ let load_map_from_ref ~root ~slug ref_opt =
 let discover_maps ~root =
   List.map (load_map_by_slug ~root) (discover_map_dirs root)
 
-let resolve_map ~root slug_opt =
-  match slug_opt with
-  | Some slug -> load_map_by_slug ~root slug
-  | None ->
-      let active = unwrap_cli_result (Map_store.list_active_maps ~root) in
-      (match active with
-       | [ r ] -> load_map_by_slug ~root r.Map_store.mr_slug
-       | [] ->
-           err Names.e_not_found
-             (`Assoc [ ("maps_dir", json_str Layout.maps_dir) ])
-             "No active map in bp3.sqlite; run `bp3 map start <slug>`." 2
-       | rs ->
-           let ids = List.map (fun r -> r.Map_store.mr_slug) rs in
-           err Names.e_ambiguous_map
-             (`Assoc [ ("maps", `List (List.map json_str ids)) ])
-             ("Multiple active maps found (" ^ String.concat ", " ids ^ "); pass <slug> explicitly.") 2)
-
-let resolve_map_branch ~root ~slug branch_opt =
+let resolve_map_branch_r ~root ~slug branch_opt : (string option, cli_err) result =
   match branch_opt with
   | Some br ->
       (match resolve_commit br with
-       | Some _ -> Some br
-       | None -> not_found "branch" br)
+       | Some _ -> Ok (Some br)
+       | None -> cli_not_found "branch" br)
   | None ->
+      let* row_opt = Map_store.get_map ~root slug in
       let candidate =
-        match unwrap_cli_result (Map_store.get_map ~root slug) with
+        match row_opt with
         | Some r when r.Map_store.mr_branch <> "" -> r.mr_branch
         | _ -> Layout.map_branch slug in
       (match ref_tip ("refs/heads/" ^ candidate) with
-       | Some _ -> Some candidate
+       | Some _ -> Ok (Some candidate)
        | None ->
            (match resolve_commit candidate with
-            | Some _ -> Some candidate
-            | None -> None))
+            | Some _ -> Ok (Some candidate)
+            | None -> Ok None))
+
+let resolve_map_branch ~root ~slug branch_opt =
+  unwrap_cli_result (resolve_map_branch_r ~root ~slug branch_opt)
 
 (* ---------- live quest & icebox readers ---------- *)
 
-let read_quest_fm_status ~root ~map_branch slug =
+let read_quest_fm_status ~root ?(artifact_ref = None) ~map_branch slug =
   let rel_json = Layout.quest_dir slug ^ "/" ^ Layout.quest_json_file in
-  let disk_status =
-    Quest_spec.resolve_status_json (read_file_opt (Filename.concat root rel_json)) in
-  match disk_status with
-  | Some "landed" -> Some "landed"
-  | _ ->
-      (match map_branch with
-       | Some br ->
-           (match Quest_spec.resolve_status_json (git_show_opt br rel_json) with
-            | Some _ as s -> s
-            | None -> disk_status)
-       | None -> disk_status)
+  match artifact_ref with
+  | Some br -> Quest_spec.resolve_status_json (git_show_opt br rel_json)
+  | None ->
+      let disk_status =
+        Quest_spec.resolve_status_json (read_file_opt (Filename.concat root rel_json)) in
+      (match disk_status with
+       | Some "landed" -> Some "landed"
+       | _ ->
+           (match map_branch with
+            | Some br ->
+                (match Quest_spec.resolve_status_json (git_show_opt br rel_json) with
+                 | Some _ as s -> s
+                 | None -> disk_status)
+            | None -> disk_status))
 
-let has_quest_json_file ~root slug =
-  let p = Filename.concat root (Layout.quest_dir slug ^ "/" ^ Layout.quest_json_file) in
-  Sys.file_exists p && not (Sys.is_directory p)
+let has_quest_json_file ~root ?(artifact_ref = None) slug =
+  let rel = Layout.quest_dir slug ^ "/" ^ Layout.quest_json_file in
+  match artifact_ref with
+  | Some br -> git_show_opt br rel <> None
+  | None ->
+      let p = Filename.concat root rel in
+      Sys.file_exists p && not (Sys.is_directory p)
 
-let has_quest_files ~root slug = has_quest_json_file ~root slug
+let has_quest_files ~root ?(artifact_ref = None) slug =
+  has_quest_json_file ~root ~artifact_ref slug
 
 type ledger_summary = {
   ls_rollup : string;
@@ -187,9 +229,9 @@ let read_quest_ledger slug =
         ls_promoted = promoted;
       }
 
-let resolve_quest_status ~root ~map_branch ~has_icebox slug =
-  let fm_status = read_quest_fm_status ~root ~map_branch slug in
-  let has_files = has_quest_files ~root slug in
+let resolve_quest_status ~root ?(artifact_ref = None) ~map_branch ~has_icebox slug =
+  let fm_status = read_quest_fm_status ~root ~artifact_ref ~map_branch slug in
+  let has_files = has_quest_files ~root ~artifact_ref slug in
   let ledger = read_quest_ledger slug in
   let counts = Option.map (fun l -> l.ls_counts) ledger in
   let st =
@@ -219,12 +261,15 @@ let resolve_quest_status ~root ~map_branch ~has_icebox slug =
              else Quest_map.Planned) in
   (st, counts)
 
-let read_quest_spec_opt ~root ~map_branch slug =
+let read_quest_spec_opt ~root ?(artifact_ref = None) ~map_branch slug =
   let rel = Store.quest_json_path slug in
   let raw_opt =
-    match read_file_opt (Filename.concat root rel) with
-    | Some _ as hit -> hit
-    | None -> Option.bind map_branch (fun br -> git_show_opt br rel) in
+    match artifact_ref with
+    | Some br -> git_show_opt br rel
+    | None ->
+        (match read_file_opt (Filename.concat root rel) with
+         | Some _ as hit -> hit
+         | None -> Option.bind map_branch (fun br -> git_show_opt br rel)) in
   Option.bind raw_opt (fun raw -> Result.to_option (Quest_spec.parse_string raw))
 
 let json_status_of_file path =
@@ -288,12 +333,12 @@ let resolve_cross_repo_ref ~repo ~slug =
           | Some st, None | None, Some st -> Dep_ref.Resolved st
           | None, None -> Dep_ref.Unknown_target)
 
-let resolve_dep_ref ~root ~map_branch dep =
+let resolve_dep_ref ~root ?(artifact_ref = None) ~map_branch dep =
   match Dep_ref.parse dep with
   | Error _ -> Dep_ref.Unknown_target
   | Ok (Dep_ref.Local slug) ->
-      if has_quest_files ~root slug || Store.fold_quest slug <> None then
-        let (st, _) = resolve_quest_status ~root ~map_branch ~has_icebox:false slug in
+      if has_quest_files ~root ~artifact_ref slug || Store.fold_quest slug <> None then
+        let (st, _) = resolve_quest_status ~root ~artifact_ref ~map_branch ~has_icebox:false slug in
         Dep_ref.Resolved st
       else Dep_ref.Unknown_target
   | Ok (Dep_ref.Cross_repo { repo; slug }) ->
@@ -313,55 +358,56 @@ let resolve_dep_for_chapter ~root dep : Dep_ref.target_status Dep_ref.resolution
   | Dep_ref.Unknown_target -> Dep_ref.Unknown_target
   | Dep_ref.Ambiguous_target -> Dep_ref.Ambiguous_target
 
-let collect_facts_with ~fast ~root ~spec ~map_branch =
-  let q_states = ref [] in
-  let n_counts = ref [] in
-  let has_qj = ref [] in
-  let q_specs = ref [] in
-  let missing_ib = ref [] in
-  let promoted_ib = ref [] in
-  let repo_lc =
+let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_map.live_facts, cli_err) result =
+  let* repo_lc =
     match Backpack.load_opt root with
-    | Ok (Some cfg) -> Some cfg.Backpack.lifecycle
-    | Ok None -> None
+    | Ok (Some cfg) -> Ok (Some cfg.Backpack.lifecycle)
+    | Ok None -> Ok None
     | Error detail ->
-        err Names.e_invalid_config
+        cli_error Names.e_invalid_config
           (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
           ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
   let internal_slugs = List.map (fun q -> q.Quest_map.q_slug) spec.Quest_map.quests in
-  let ext_deps = ref [] in
-  List.iter (fun q ->
-    let slug = q.Quest_map.q_slug in
-    let (st, counts) = resolve_quest_status ~root ~map_branch ~has_icebox:(q.q_icebox <> []) slug in
-    q_states := (slug, st) :: !q_states;
-    (match counts with Some nc -> n_counts := (slug, nc) :: !n_counts | None -> ());
-    let has_j = has_quest_json_file ~root slug in
-    has_qj := (slug, has_j) :: !has_qj;
-    (match read_quest_spec_opt ~root ~map_branch slug with
-     | Some qs -> q_specs := (slug, qs) :: !q_specs
-     | None -> ());
-    if (not fast) && q.q_icebox <> [] then begin
-      let miss = ref [] and prom = ref [] in
-      List.iter (fun rel_p ->
-        let abs_p = Filename.concat root rel_p in
-        match read_file_opt abs_p with
-        | None -> miss := rel_p :: !miss
-        | Some text ->
-            let entry = Store.parse_icebox_entry slug text in
-            if entry.promoted <> None then prom := rel_p :: !prom)
-        q.q_icebox;
-      if !miss <> [] then missing_ib := (slug, List.rev !miss) :: !missing_ib;
-      if !prom <> [] then promoted_ib := (slug, List.rev !prom) :: !promoted_ib
-    end;
-    List.iter (fun d ->
-      if not (List.mem d internal_slugs) && not (List.mem d !ext_deps) then
-        ext_deps := d :: !ext_deps) q.q_depends_on)
-    spec.quests;
+  let read_icebox rel_p =
+    match artifact_ref with
+    | Some br -> git_show_opt br rel_p
+    | None -> read_file_opt (Filename.concat root rel_p) in
+  let q_states, n_counts, has_qj, q_specs, missing_ib, promoted_ib, ext_deps =
+    List.fold_left
+      (fun (qs_acc, nc_acc, hj_acc, sp_acc, mib_acc, pib_acc, ed_acc) (q : Quest_map.map_quest_spec) ->
+        let slug = q.q_slug in
+        let (st, counts) =
+          resolve_quest_status ~root ~artifact_ref ~map_branch ~has_icebox:(q.q_icebox <> []) slug in
+        let nc_acc = match counts with Some nc -> (slug, nc) :: nc_acc | None -> nc_acc in
+        let has_j = has_quest_json_file ~root ~artifact_ref slug in
+        let sp_acc =
+          match read_quest_spec_opt ~root ~artifact_ref ~map_branch slug with
+          | Some qs -> (slug, qs) :: sp_acc
+          | None -> sp_acc in
+        let mib_acc, pib_acc =
+          if (not fast) && q.q_icebox <> [] then
+            let miss, prom =
+              List.fold_left (fun (m, p) rel_p ->
+                match read_icebox rel_p with
+                | None -> (rel_p :: m, p)
+                | Some text ->
+                    let entry = Store.parse_icebox_entry slug text in
+                    if entry.promoted <> None then (m, rel_p :: p) else (m, p))
+                ([], []) q.q_icebox in
+            ((if miss <> [] then (slug, List.rev miss) :: mib_acc else mib_acc),
+             (if prom <> [] then (slug, List.rev prom) :: pib_acc else pib_acc))
+          else (mib_acc, pib_acc) in
+        let ed_acc =
+          List.fold_left (fun acc d ->
+            if not (List.mem d internal_slugs) && not (List.mem d acc) then d :: acc else acc)
+            ed_acc q.q_depends_on in
+        ((slug, st) :: qs_acc, nc_acc, (slug, has_j) :: hj_acc, sp_acc, mib_acc, pib_acc, ed_acc))
+      ([], [], [], [], [], [], []) spec.quests in
   let ext_states =
     List.map (fun dep ->
-      (dep, resolve_dep_ref ~root ~map_branch dep)) (List.rev !ext_deps) in
-  let runtime_row = unwrap_cli_result (Map_store.get_map ~root spec.Quest_map.id) in
-  let map_events = unwrap_cli_result (Map_store.list_events ~root spec.Quest_map.id) in
+      (dep, resolve_dep_ref ~root ~artifact_ref ~map_branch dep)) (List.rev ext_deps) in
+  let* runtime_row = Map_store.get_map ~root spec.Quest_map.id in
+  let+ map_events = Map_store.list_events ~root spec.Quest_map.id in
   let merge_verified =
     match map_branch with
     | None -> []
@@ -372,14 +418,14 @@ let collect_facts_with ~fast ~root ~spec ~map_branch =
         |> List.sort_uniq String.compare
         |> List.map (fun sha -> (sha, is_ancestor sha br)) in
   {
-    Quest_map.lf_quest_states = List.rev !q_states;
+    Quest_map.lf_quest_states = List.rev q_states;
     lf_external_states = ext_states;
-    lf_node_counts = List.rev !n_counts;
-    lf_has_quest_json = List.rev !has_qj;
-    lf_quest_specs = List.rev !q_specs;
+    lf_node_counts = List.rev n_counts;
+    lf_has_quest_json = List.rev has_qj;
+    lf_quest_specs = List.rev q_specs;
     lf_repo_lifecycle = repo_lc;
-    lf_missing_icebox = List.rev !missing_ib;
-    lf_promoted_icebox = List.rev !promoted_ib;
+    lf_missing_icebox = List.rev missing_ib;
+    lf_promoted_icebox = List.rev promoted_ib;
     lf_map_branch = map_branch;
     lf_runtime_status = Option.map (fun r -> r.Map_store.mr_status) runtime_row;
     lf_current_wave = Option.map (fun r -> r.Map_store.mr_current_wave) runtime_row;
@@ -387,16 +433,21 @@ let collect_facts_with ~fast ~root ~spec ~map_branch =
     lf_merge_verified = merge_verified;
   }
 
+let collect_facts_with ~fast ~root ~spec ~map_branch =
+  unwrap_cli_result (collect_facts_with_r ~fast ~artifact_ref:None ~root ~spec ~map_branch)
+
 let collect_facts ~root ~spec ~map_branch =
   collect_facts_with ~fast:false ~root ~spec ~map_branch
 
-let load_and_evaluate ~root ?ref_override ?(fast = false) ~slug_opt ~branch_opt () =
-  let lm =
-    match slug_opt, ref_override with
-    | Some s, Some r -> load_map_from_ref ~root ~slug:s (Some r)
-    | _ -> resolve_map ~root slug_opt in
-  let map_branch = resolve_map_branch ~root ~slug:lm.lm_slug branch_opt in
-  let facts = collect_facts_with ~fast ~root ~spec:lm.lm_spec ~map_branch in
+let load_and_evaluate_r ~root ~fast ~slug_opt ~source
+    : (loaded_map * Quest_map.live_facts * Quest_map.eval_result * Quest_map.check_result, cli_err) result =
+  let* lm = load_map_from_source_r ~root ~slug_opt ~source in
+  let branch_opt, artifact_ref =
+    match source with
+    | Ref br -> (Some br, Some br)
+    | Checkout | File _ -> (None, None) in
+  let* map_branch = resolve_map_branch_r ~root ~slug:lm.lm_slug branch_opt in
+  let+ facts = collect_facts_with_r ~fast ~artifact_ref ~root ~spec:lm.lm_spec ~map_branch in
   let ev = Quest_map.evaluate lm.lm_spec facts in
   let ck =
     if fast then
@@ -408,16 +459,16 @@ let load_and_evaluate ~root ?ref_override ?(fast = false) ~slug_opt ~branch_opt 
 
 let help_map =
   "bp3 map - multi-quest chains, SQLite active map FSM, parallel waves, and conflict checks:\n\
-  bp3 map list|ls [--format json|table]                                list all maps under docs/maps/\n\
-  bp3 map r|read [<slug>] [--branch <ref>] [--format json|table] [--fast]  live rollup + waves (auto-picks sole SQLite active map)\n\
-  bp3 map diagram [<slug>] [--branch <ref>] [--format ascii|mermaid|json]  generated DAG diagram\n\
-  bp3 map check [<slug>] [--branch <ref>] [--format json|table]        validate acyclicity, refs, merge drift, and same-wave owns overlaps\n\
-  bp3 map wave [<slug>] [--branch <ref>] [--format json|table]         hard-gated wave launch plan\n\
-  bp3 map start <slug> [--branch <ref>]                                activate map in bp3.sqlite (idempotent; keeps map.json read-only)\n\
-  bp3 map unlock <slug> --quest <q> --reason \"...\"                     unlock a manual quest (requires BP3_DECIDER=human)\n\
-  bp3 map merged <slug> --quest <q> --commit <sha> --reason \"...\"      record quest merge commit on map/<slug>\n\
-  bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"    record Stage B Wave Warden pass and advance wave\n\
-  bp3 map cancel <slug> --reason \"...\"                                 cancel active map in bp3.sqlite (BP3_DECIDER=human if any quest blocked)\n\
+  bp3 map list|ls [--format json|table]                                             list all maps under docs/maps/\n\
+  bp3 map r|read [<slug>] [--branch <ref> | --file <path>] [--format json|table] [--fast]  live rollup + waves (auto-picks sole SQLite active map)\n\
+  bp3 map diagram [<slug>] [--branch <ref> | --file <path>] [--format ascii|mermaid|json]  generated DAG diagram\n\
+  bp3 map check [<slug>] [--branch <ref> | --file <path>] [--format json|table]     validate acyclicity, refs, merge drift, and same-wave owns overlaps\n\
+  bp3 map wave [<slug>] [--branch <ref> | --file <path>] [--format json|table]      hard-gated wave launch plan\n\
+  bp3 map start <slug> [--branch <ref>]                                             activate map in bp3.sqlite (idempotent; keeps map.json read-only)\n\
+  bp3 map unlock <slug> --quest <q> --reason \"...\"                                  unlock a manual quest (requires BP3_DECIDER=human)\n\
+  bp3 map merged <slug> --quest <q> --commit <sha> --reason \"...\"                   record quest merge commit on map/<slug>\n\
+  bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"                 record Stage B Wave Warden pass and advance wave\n\
+  bp3 map cancel <slug> --reason \"...\"                                              cancel active map in bp3.sqlite (BP3_DECIDER=human if any quest blocked)\n\
   bp3 map -h | --help\n\n\
 Exit codes:\n\
   0  ok (or check/wave clean)\n\
@@ -438,28 +489,39 @@ let parse_list_flags args =
   loop "json" false args
 
 let parse_target_flags ?(allow_fast = false) ~allowed_fmts ~default_fmt ~cmd args =
-  let rec loop slug branch fmt fmt_set fast = function
-    | [] -> (slug, branch, fmt, fast)
+  let rec loop slug branch file fmt fmt_set fast = function
+    | [] ->
+        let source =
+          match branch, file with
+          | Some _, Some _ -> usage "--branch and --file are mutually exclusive"
+          | Some b, None -> Ref b
+          | None, Some p -> File p
+          | None, None -> Checkout in
+        (slug, source, fmt, fast)
     | "--fast" :: rest ->
         if not allow_fast then usage ("--fast is only supported on bp3 map r|read (not " ^ cmd ^ ")");
         if fast then usage "duplicate flag --fast";
-        loop slug branch fmt fmt_set true rest
+        loop slug branch file fmt fmt_set true rest
     | "--format" :: v :: rest ->
         if fmt_set then usage "duplicate flag --format";
         if not (List.mem v allowed_fmts) then
           usage ("--format must be one of " ^ String.concat "|" allowed_fmts);
-        loop slug branch v true fast rest
+        loop slug branch file v true fast rest
     | [ "--format" ] -> usage "--format needs a value"
     | "--branch" :: b :: rest ->
         if branch <> None then usage "duplicate flag --branch";
-        loop slug (Some b) fmt fmt_set fast rest
+        loop slug (Some b) file fmt fmt_set fast rest
     | [ "--branch" ] -> usage "--branch needs a value"
+    | "--file" :: p :: rest ->
+        if file <> None then usage "duplicate flag --file";
+        loop slug branch (Some p) fmt fmt_set fast rest
+    | [ "--file" ] -> usage "--file needs a value"
     | f :: _ when String.length f > 0 && f.[0] = '-' ->
         usage ("unknown flag in bp3 map " ^ cmd ^ ": " ^ f)
     | pos :: rest ->
         if slug <> None then usage ("unexpected extra positional in bp3 map " ^ cmd ^ ": " ^ pos);
-        loop (Some pos) branch fmt fmt_set fast rest in
-  loop None None default_fmt false false args
+        loop (Some pos) branch file fmt fmt_set fast rest in
+  loop None None None default_fmt false false args
 
 let do_list args =
   let fmt = parse_list_flags args in
@@ -506,18 +568,20 @@ let do_list args =
   end
 
 let do_read args =
-  let (slug_opt, branch_opt, fmt, fast) =
+  let (slug_opt, source, fmt, fast) =
     parse_target_flags ~allow_fast:true ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"r" args in
   let root = current_root () in
-  let (lm, _, ev, ck) = load_and_evaluate ~root ~fast ~slug_opt ~branch_opt () in
+  let (lm, _, ev, ck) = unwrap_cli_result (load_and_evaluate_r ~root ~fast ~slug_opt ~source) in
   if fmt = "table" then (print_string (Quest_map.render_table_rollup ev); 0)
-  else (Render.print_verdict ~skip_version_check:fast ~fmt:"json" (Quest_map.rollup_json ~path:lm.lm_path ev ck); 0)
+  else
+    (Render.print_verdict ~skip_version_check:fast ~fmt:"json"
+       (Quest_map.rollup_json ~source:lm.lm_source ~path:lm.lm_path ev ck); 0)
 
 let do_diagram args =
-  let (slug_opt, branch_opt, fmt, _) =
+  let (slug_opt, source, fmt, _) =
     parse_target_flags ~allowed_fmts:[ "ascii"; "mermaid"; "json" ] ~default_fmt:"ascii" ~cmd:"diagram" args in
   let root = current_root () in
-  let (lm, _, ev, ck) = load_and_evaluate ~root ~slug_opt ~branch_opt () in
+  let (lm, _, ev, ck) = unwrap_cli_result (load_and_evaluate_r ~root ~fast:false ~slug_opt ~source) in
   let generated_at = now_ts () in
   let ascii = Quest_map.render_ascii ~generated_at ev in
   let mermaid = Quest_map.render_mermaid ~generated_at ev in
@@ -532,27 +596,34 @@ let do_diagram args =
         ("ascii", `String ascii);
         ("mermaid", `String mermaid);
         ("shared_diagrams", Quest_map.shared_diagrams_json lm.lm_spec);
-        ("rollup", Quest_map.rollup_json ~path:lm.lm_path ev ck);
+        ("rollup", Quest_map.rollup_json ~source:lm.lm_source ~path:lm.lm_path ev ck);
       ] in
       Render.print_verdict ~fmt:"json" payload; 0
 
 let do_check args =
-  let (slug_opt, branch_opt, fmt, _) =
+  let (slug_opt, source, fmt, _) =
     parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"check" args in
   let root = current_root () in
-  let (lm, _, _, ck) = load_and_evaluate ~root ~slug_opt ~branch_opt () in
-  if fmt = "table" then print_string (Quest_map.render_table_check ~map_id:lm.lm_slug ck)
-  else Render.print_verdict ~fmt:"json" (Quest_map.check_json ~map_id:lm.lm_slug ck);
+  let (lm, _, _, ck) = unwrap_cli_result (load_and_evaluate_r ~root ~fast:false ~slug_opt ~source) in
+  let digest = Quest_map.graph_digest lm.lm_spec in
+  if fmt = "table" then
+    print_string (Quest_map.render_table_check ~source:lm.lm_source ~graph_digest:digest ~map_id:lm.lm_slug ck)
+  else
+    Render.print_verdict ~fmt:"json"
+      (Quest_map.check_json ~source:lm.lm_source ~graph_digest:digest ~map_id:lm.lm_slug ck);
   if ck.ck_ok then 0 else 1
 
 let do_wave args =
-  let (slug_opt, branch_opt, fmt, _) =
+  let (slug_opt, source, fmt, _) =
     parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"wave" args in
   let root = current_root () in
-  let (lm, facts, _, _) = load_and_evaluate ~root ~slug_opt ~branch_opt () in
+  let (lm, facts, _, _) = unwrap_cli_result (load_and_evaluate_r ~root ~fast:false ~slug_opt ~source) in
   let wp = Quest_map.wave_plan lm.lm_spec facts in
+  let digest = Quest_map.graph_digest lm.lm_spec in
   if fmt = "table" then print_string (Quest_map.render_table_wave wp)
-  else Render.print_verdict ~fmt:"json" (Quest_map.wave_plan_json wp);
+  else
+    Render.print_verdict ~fmt:"json"
+      (Quest_map.wave_plan_json ~source:lm.lm_source ~graph_digest:digest wp);
   if wp.wp_ok then 0 else 1
 
 let decider_is_human () =

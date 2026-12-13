@@ -78,6 +78,7 @@ type post_land_commit = {
 
 type quest_evidence = {
   qe_quest : string;
+  qe_target_kind : Red_ink.target_kind;
   qe_nodes : node_evidence list;
   qe_open_desks : desk_info list;
   qe_post_land_commits : post_land_commit list;
@@ -1198,7 +1199,7 @@ let plug_red_ink_slice_thrash ev =
       match Red_ink.latest_run_events qe.qe_red_ink_events with
       | [] -> []
       | start_ev :: rest ->
-          (match Red_ink.init_from_start ~target_kind:Red_ink.Quest ~target_slug:qe.qe_quest start_ev with
+          (match Red_ink.init_from_start ~target_kind:qe.qe_target_kind ~target_slug:qe.qe_quest start_ev with
            | Error _ -> []
            | Ok s0 ->
                let simp_cut = is_red_ink_simplification_cut qe s0 in
@@ -1301,7 +1302,7 @@ let plug_red_ink_baseline_rewrite ev =
   List.concat_map (fun qe ->
       if qe.qe_red_ink_events = [] || qe.qe_red_ink_current_items = [] then []
       else
-        match Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:qe.qe_quest qe.qe_red_ink_events with
+        match Red_ink.fold ~target_kind:qe.qe_target_kind ~target_slug:qe.qe_quest qe.qe_red_ink_events with
         | Error _ -> []
         | Ok sess ->
             if sess.s_baseline_items = [] then []
@@ -1733,11 +1734,18 @@ let to_json ev findings =
   let grade_rules = grade_rule_ids_of ev in
   let fb_rollup = feedback_rollup_of ev in
   let quest_names =
-    if ev.ev_scope = "session" then []
+    if ev.ev_scope = "session" || ev.ev_scope = "map" then []
     else List.map (fun q -> `String q.qe_quest) ev.ev_quests in
+  let map_field =
+    if ev.ev_scope = "map" then
+      match ev.ev_quests with
+      | qe :: _ -> [ ("map", `String qe.qe_quest) ]
+      | [] -> []
+    else [] in
   `Assoc ([
     ("ok", `Bool true);
     ("scope", `String ev.ev_scope);
+  ] @ map_field @ [
     ("quests", `List quest_names);
     ("sessions_scanned", `Int (sessions_scanned ev));
     ("planned_gates", `List (List.map planned_gate_to_json gates));
@@ -1777,8 +1785,13 @@ let to_table ev findings =
   let warn_lines = format_warning_lines ev.ev_warnings in
   let body =
     if findings = [] then
-      Printf.sprintf "warden (%s): 0 findings across %d quest(s), %d session(s) scanned%s%s\n"
-        ev.ev_scope nq ns gate_suffix gotcha_suffix
+      if ev.ev_scope = "map" then
+        let map_slug = match ev.ev_quests with qe :: _ -> qe.qe_quest | [] -> "" in
+        Printf.sprintf "warden (map %s): 0 findings, %d session(s) scanned%s%s\n"
+          map_slug ns gate_suffix gotcha_suffix
+      else
+        Printf.sprintf "warden (%s): 0 findings across %d quest(s), %d session(s) scanned%s%s\n"
+          ev.ev_scope nq ns gate_suffix gotcha_suffix
     else
       let rows = List.map (fun f ->
           [| f.rule; layer_str f.layer; severity_str f.severity;
@@ -2054,14 +2067,17 @@ let is_slash_quest_cmd tok =
   | _ -> false
 
 let red_ink_target_of_args args =
-  let rec find_quest_flag = function
+  let rec find_target_flag = function
     | [] -> None
-    | "--quest" :: slug :: _ when is_valid_quest_slug slug -> Some slug
+    | ("--quest" | "--map") :: slug :: _ when is_valid_quest_slug slug -> Some slug
     | tok :: rest ->
         (match Util.strip_prefix ~prefix:"--quest=" tok with
          | Some slug when is_valid_quest_slug slug -> Some slug
-         | _ -> find_quest_flag rest) in
-  match find_quest_flag args with
+         | _ ->
+             (match Util.strip_prefix ~prefix:"--map=" tok with
+              | Some slug when is_valid_quest_slug slug -> Some slug
+              | _ -> find_target_flag rest)) in
+  match find_target_flag args with
   | Some _ as hit -> hit
   | None ->
       (match args with
@@ -2071,9 +2087,16 @@ let red_ink_target_of_args args =
 let extract_cmd_quest_targets ~include_slash s =
   let tokens = tokenize_cmd_words s in
   let add_if_valid slug acc = if is_valid_quest_slug slug then slug :: acc else acc in
+  let rec find_map_pos = function
+    | [] -> None
+    | ("--branch" | "--file" | "--format" | "--quest" | "--commit" | "--wave" | "--reason") :: _ :: tl ->
+        find_map_pos tl
+    | fl :: tl when String.length fl > 0 && fl.[0] = '-' -> find_map_pos tl
+    | slug :: _ when is_valid_quest_slug slug -> Some slug
+    | _ -> None in
   let rec walk acc = function
     | [] -> List.sort_uniq String.compare acc
-    | "--quest" :: slug :: rest ->
+    | ("--quest" | "--map") :: slug :: rest ->
         walk (add_if_valid slug acc) rest
     | "--file" :: path :: rest ->
         walk (extract_doc_quest_targets path @ acc) rest
@@ -2088,6 +2111,14 @@ let extract_cmd_quest_targets ~include_slash s =
     | tok :: "q" :: slug :: rest
       when is_bp3_cmd_token tok && is_valid_quest_slug slug ->
         walk (slug :: acc) rest
+    | tok :: "map" :: sub :: rest
+      when is_bp3_cmd_token tok
+           && List.mem sub [ "r"; "read"; "diagram"; "check"; "wave"; "start"; "unlock"; "merged"; "wave-pass"; "cancel" ] ->
+        let acc' =
+          match find_map_pos rest with
+          | Some slug -> slug :: acc
+          | None -> acc in
+        walk acc' rest
     | tok :: "warden" :: "human-log" :: slug :: rest
       when is_bp3_cmd_token tok && is_valid_quest_slug slug ->
         walk (slug :: acc) rest
@@ -2113,9 +2144,12 @@ let extract_cmd_quest_targets ~include_slash s =
           match Util.strip_prefix ~prefix:"--quest=" tok with
           | Some slug -> add_if_valid slug acc
           | None ->
-              (match Option.bind (Util.strip_prefix ~prefix:"--draft=" tok) slug_from_draft_value with
-               | Some slug -> slug :: acc
-               | None -> acc) in
+              (match Util.strip_prefix ~prefix:"--map=" tok with
+               | Some slug -> add_if_valid slug acc
+               | None ->
+                   (match Option.bind (Util.strip_prefix ~prefix:"--draft=" tok) slug_from_draft_value with
+                    | Some slug -> slug :: acc
+                    | None -> acc)) in
         walk acc' rest in
   walk [] tokens
 
@@ -2277,11 +2311,11 @@ let project_ts_markers_to_steps ~step_ts ts_markers =
         ts_markers
       |> List.stable_sort (fun a b -> Int.compare a.sm_step b.sm_step)
 
-let owner_is_foreign ~quest ~(turn : Tx.human_turn) ~next_step (markers : step_marker list) =
+let owner_is_foreign ~in_scope ~(turn : Tx.human_turn) ~next_step (markers : step_marker list) =
   let quests_at step =
     List.filter_map (fun m -> if m.sm_step = step then Some m.sm_quest else None) markers in
   match quests_at turn.ht_step with
-  | (_ :: _) as at_step -> not (List.mem quest at_step)
+  | (_ :: _) as at_step -> not (List.exists in_scope at_step)
   | [] ->
       let resp_opt =
         if turn.ht_source <> "user_input" then None
@@ -2293,7 +2327,7 @@ let owner_is_foreign ~quest ~(turn : Tx.human_turn) ~next_step (markers : step_m
                   match next_step with None -> true | Some ns -> m.sm_step < ns in
                 if after_turn && before_next then Some m.sm_quest else None)
               markers in
-          if resp = [] then None else Some (not (List.mem quest resp)) in
+          if resp = [] then None else Some (not (List.exists in_scope resp)) in
       (match resp_opt with
        | Some is_foreign -> is_foreign
        | None ->
@@ -2305,12 +2339,13 @@ let owner_is_foreign ~quest ~(turn : Tx.human_turn) ~next_step (markers : step_m
                   List.filter_map (fun m ->
                       if m.sm_step = last.sm_step then Some m.sm_quest else None)
                     prev in
-                not (List.mem quest at_max)))
+                not (List.exists in_scope at_max)))
 
-let filter_turns_for_quest_in_session ~quest ?min_ts ?max_ts ?after_step ~markers turns =
+let filter_turns_for_quest_in_session ~quest ?(extra_in_scope = []) ?min_ts ?max_ts ?after_step ~markers turns =
+  let in_scope s = s = quest || List.mem s extra_in_scope in
   let sorted_turns =
     List.stable_sort (fun (a : Tx.human_turn) b -> Int.compare a.ht_step b.ht_step) turns in
-  let has_foreign = List.exists (fun m -> m.sm_quest <> quest) markers in
+  let has_foreign = List.exists (fun m -> not (in_scope m.sm_quest)) markers in
   if not has_foreign then
     filter_turns_in_window ?min_ts ?max_ts ?after_step sorted_turns
   else
@@ -2331,7 +2366,7 @@ let filter_turns_for_quest_in_session ~quest ?min_ts ?max_ts ?after_step ~marker
                 && (match max_ts with None -> true | Some hi -> t.ht_ts <= hi)) in
           let keep =
             step_ok && ts_ok
-            && not (owner_is_foreign ~quest ~turn:t ~next_step sorted_markers) in
+            && not (owner_is_foreign ~in_scope ~turn:t ~next_step sorted_markers) in
           collect (if keep then t :: acc else acc) rest in
     collect [] sorted_turns
 
@@ -2445,6 +2480,7 @@ let interaction_to_json it =
 let human_log_to_json ?(warnings = []) ~scope ~target ~sessions ~interactions ~truncated () =
   let id_field =
     if scope = "session" then ("session_id", `String target)
+    else if scope = "map" then ("map", `String target)
     else ("quest", `String target) in
   let ws = Metrics_io.dedup_warnings warnings in
   let warnings_field =

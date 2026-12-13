@@ -1188,4 +1188,68 @@ out_vac=$(bp warden 2026-12-13-qvacuous --no-sessions)
 assert jq -e 'all(.findings[]; (.rule != "vacuous_test_bounce") or (.node != "node-v-fp"))' <<< "$out_vac" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "vacuous_test_bounce" and .severity == "major" and .node == "node-v-tp" and .evidence_ref == "ledger:node-v-tp:c1")' <<< "$out_vac" >/dev/null
 
+# 26. Ticket #96: bp3 warden <map-slug> and human-log <map-slug> with recursive child-quest scope, statusline discovery, and E_CONFLICT
+mkdir -p docs/maps/pred-term docs/quests/child-q1 "$work/pi_map"
+cat > docs/quests/child-q1/quest.json <<'EOF'
+{"version":1,"quest":"child-q1","status":"proposed","date":"2026-12-13","title":"Child Q1","tldr":"Child quest.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-c-1","title":"C1","tldr":"Child node.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > docs/maps/pred-term/map.json <<'EOF'
+{"version":1,"id":"pred-term","title":"Predictor Terminal","tldr":"Map target fixture.","context":"ctx","status":"proposed","tracks":[{"id":"core","title":"Core"}],"quests":[{"slug":"child-q1","track":"core","summary":"Child 1","depends_on":[],"owns":["src/c1/**"]}]}
+EOF
+git add docs/quests/child-q1/quest.json docs/maps/pred-term/map.json && git commit -qm "docs: frame pred-term map"
+
+BP3_SESSION_ID=map-s1 bp red-ink start --map pred-term >/dev/null
+now_iso=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+cat > "$work/pi_map/map-s1.jsonl" <<EOF
+{"type":"session","id":"map-s1","timestamp":"$now_iso"}
+{"type":"message","timestamp":"$now_iso","message":{"role":"user","content":[{"type":"text","text":"bp3 red-ink start --map pred-term shape lgtm"}]}}
+{"type":"message","timestamp":"$now_iso","message":{"role":"assistant","content":[{"type":"toolCall","name":"edit_file","arguments":{"Path":"docs/quests/child-q1/quest.red-ink.json"}}]}}
+{"type":"message","timestamp":"$now_iso","message":{"role":"user","content":[{"type":"text","text":"child q1 plan lgtm"}]}}
+EOF
+BP3_SESSION_ID=map-s1 bp red-ink advance pred-term --owner-quote "shape lgtm" >/dev/null
+BP3_SESSION_ID=map-s1 bp red-ink advance pred-term --owner-quote "child q1 plan lgtm" >/dev/null
+BP3_SESSION_ID=map-s1 bp red-ink back pred-term --to shape --reason "rethink tracks" >/dev/null
+
+out_w_map=$(bp warden pred-term --dir "$work/empty" --pi-dir "$work/pi_map" --agy-dir "$work/empty")
+assert jq -e '.ok == true and .scope == "map" and .map == "pred-term" and .quests == [] and .sessions_scanned >= 1 and .human_turns_count >= 2' <<< "$out_w_map" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "red_ink_slice_thrash")' <<< "$out_w_map" >/dev/null
+assert jq -e 'all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_w_map" >/dev/null
+
+out_hl_map=$(bp warden human-log pred-term --phase red-ink --dir "$work/empty" --pi-dir "$work/pi_map" --agy-dir "$work/empty")
+assert jq -e '.ok == true and .scope == "map" and .map == "pred-term" and (.sessions | index("map-s1") != null) and any(.interactions[]; .human_said | contains("child q1 plan lgtm"))' <<< "$out_hl_map" >/dev/null
+
+# 26b. Statusline-only discovery for a map session without s_session_id or transcript slug mention
+mkdir -p docs/maps/pred-sts .git/bp3/session-to-statusline
+cat > docs/maps/pred-sts/map.json <<'EOF'
+{"version":1,"id":"pred-sts","title":"Statusline Map","tldr":"Statusline map discovery.","context":"ctx","status":"proposed","tracks":[{"id":"core","title":"Core"}],"quests":[]}
+EOF
+cat > .git/bp3/session-to-statusline/sts-map-s2.json <<'EOF'
+{"session_id":"sts-map-s2","target_kind":"map","quest":null,"map":"pred-sts","mode":"red-ink","desk":null,"red_ink_path":"docs/maps/pred-sts/map.red-ink.json","updated_ts":1797156999}
+EOF
+cat > "$work/pi_map/sts-map-s2.jsonl" <<EOF
+{"type":"session","id":"sts-map-s2","timestamp":"$now_iso"}
+{"type":"message","timestamp":"$now_iso","message":{"role":"user","content":[{"type":"text","text":"statusline map looks great"}]}}
+EOF
+out_hl_sts=$(bp warden human-log pred-sts --phase red-ink --dir "$work/empty" --pi-dir "$work/pi_map" --agy-dir "$work/empty")
+assert jq -e '.ok == true and .scope == "map" and .map == "pred-sts" and (.sessions | index("sts-map-s2") != null) and any(.interactions[]; .human_said | contains("statusline map looks great"))' <<< "$out_hl_sts" >/dev/null
+
+# 26c. Colliding quest + map slug fails closed with E_CONFLICT (exit 1); unknown target fails E_NOT_FOUND (exit 2)
+mkdir -p docs/quests/collide-slug docs/maps/collide-slug
+cat > docs/quests/collide-slug/quest.json <<'EOF'
+{"version":1,"quest":"collide-slug","status":"proposed","date":"2026-12-13","title":"Collide Q","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"code","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > docs/maps/collide-slug/map.json <<'EOF'
+{"version":1,"id":"collide-slug","title":"Collide M","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"c","title":"C"}],"quests":[]}
+EOF
+rc_c1=0; out_c1=$(bp warden collide-slug --no-sessions 2>&1) || rc_c1=$?
+assert [ "$rc_c1" -eq 1 ]
+assert jq -e '.error.code == "E_CONFLICT"' <<< "$out_c1" >/dev/null
+rc_c2=0; out_c2=$(bp warden human-log collide-slug --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$work/empty" 2>&1) || rc_c2=$?
+assert [ "$rc_c2" -eq 1 ]
+assert jq -e '.error.code == "E_CONFLICT"' <<< "$out_c2" >/dev/null
+rc_nf=0; out_nf=$(bp warden no-such-target-xyz --no-sessions 2>&1) || rc_nf=$?
+assert [ "$rc_nf" -eq 2 ]
+assert jq -e '.error.code == "E_NOT_FOUND"' <<< "$out_nf" >/dev/null
+rm -rf docs/maps/pred-sts docs/maps/collide-slug docs/quests/collide-slug docs/maps/pred-term/map.red-ink.json docs/quests/child-q1/quest.red-ink.json .git/bp3/session-to-statusline/sts-map-s2.json
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

@@ -335,9 +335,61 @@ let case_diff_items_and_first_shape_advance_immutability _ =
   let folded = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"demo" [ ev0; adv1; adv_out; bk; adv2 ]) in
   assert_equal s3 folded
 
+let case_compact_handoff_bounded_digests_and_closed_summary _ =
+  let slices = Red_ink.slices_for_map ~map_only:false [ "q1"; "q2" ] in
+  assert_equal 13 (List.length slices);
+  let ev0 =
+    Red_ink.make_start_event ~seq:1 ~scope:"map" ~slices
+      ~copied_files:[ "docs/maps/m-big/map.red-ink.json"; "docs/quests/q1/quest.red-ink.json" ]
+      ~baseline_items:[ "a" ] ~shape_hash:"h0" ~artifact_sha256:"sha0000000000000"
+      ~ts:"2026-12-13T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Map ~target_slug:"m-big" [ ev0 ]) in
+  assert_equal "sha0000000000000" s0.s_artifact_sha256;
+  let long_quote =
+    "this is a very long owner approval quote that definitely exceeds forty eight characters in length" in
+  let quotes = [ "q-shape"; "q-output"; "q-inputs"; "q-data"; "q-state"; "q-funcs"; long_quote ] in
+  let (_, s7) =
+    List.fold_left (fun (i, s) quote ->
+        let (_, s') =
+          step ~sha:(Printf.sprintf "sha%012d" i) ~ts:"2026-12-13T10:01:00Z" s
+            (Red_ink.Cmd_advance {
+               owner_quote = quote;
+               shape_hash = "h1";
+               baseline_items = None;
+               baseline_metrics = None;
+             }) in
+        (i + 1, s')) (1, s0) quotes in
+  assert_equal "sha000000000007" s7.s_artifact_sha256;
+  assert_equal "names" s7.s_current_slice;
+  let live_sha = "abcdef0123456789abcdef0123456789" in
+  let live_dg = "11223344556677889900aabbccddeeff" in
+  let j = Red_ink.render_status_json ~artifact_sha256:live_sha ~graph_digest:live_dg s7 in
+  assert_equal (Some (`String live_sha)) (Json_decode.assoc_opt "artifact_sha256" j);
+  assert_equal (Some (`String live_dg)) (Json_decode.assoc_opt "graph_digest" j);
+  assert_equal None (Json_decode.assoc_opt "handoff" j);
+  let ho = Red_ink.compact_handoff ~artifact_sha256:live_sha ~graph_digest:live_dg s7 in
+  assert_bool "handoff header" (Tx.contains ho "red-ink handoff: map:m-big (scope=map, slice 8/13)");
+  assert_bool "handoff current/next" (Tx.contains ho "current: names | next: concepts | breaker: clear");
+  assert_bool "handoff live sha" (Tx.contains ho ("artifact_sha256: " ^ live_sha));
+  assert_bool "handoff graph_digest" (Tx.contains ho ("graph_digest: " ^ live_dg));
+  assert_bool "handoff bounds settled to last 5 with (+2 earlier)" (Tx.contains ho "settled (7): (+2 earlier); ");
+  assert_bool "handoff drops earliest quote beyond window" (not (Tx.contains ho "q-shape"));
+  assert_bool "handoff clips long quote <= 48 chars"
+    (Tx.contains ho "this is a very long owner approval quote that..." && not (Tx.contains ho "characters in length"));
+  assert_bool "handoff remaining" (Tx.contains ho "remaining (5): concepts, plan, plan:q1, plan:q2, settled");
+  assert_bool "handoff copied_files" (Tx.contains ho "copied_files: docs/maps/m-big/map.red-ink.json, docs/quests/q1/quest.red-ink.json");
+  assert_bool "handoff resume cmd" (Tx.contains ho "resume: bp3 red-ink status m-big");
+  let (_, s_fin) = step ~sha:live_sha ~ts:"2026-12-13T10:10:00Z" s7 (Red_ink.Cmd_finish { cancel = false }) in
+  let (_, s_can) = step ~sha:live_sha ~ts:"2026-12-13T10:10:00Z" s7 (Red_ink.Cmd_finish { cancel = true }) in
+  assert_equal ~printer:Fun.id "red-ink map:m-big [finished] sha=abcdef012345 lgtms=7\n"
+    (Red_ink.compact_handoff s_fin);
+  assert_equal ~printer:Fun.id "red-ink map:m-big [canceled] sha=abcdef012345 lgtms=7\n"
+    (Red_ink.compact_handoff s_can)
+
 let () =
   run_test_tt_main
     ("red_ink" >::: [
+       "case_compact_handoff_bounded_digests_and_closed_summary" >:: case_compact_handoff_bounded_digests_and_closed_summary;
        "case_diff_items_and_first_shape_advance_immutability" >:: case_diff_items_and_first_shape_advance_immutability;
        "case_unrecorded_rounds_warning_threshold_skew_and_suppression" >:: case_unrecorded_rounds_warning_threshold_skew_and_suppression;
        "case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker" >:: case_slice1_edits_never_auto_trip_pivot_and_turns_5_8_breaker;
