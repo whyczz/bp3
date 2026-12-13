@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-13-red-ink-round-guard-and-churn-split",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-13",
   "title": "Live Unrecorded Red-Ink Round Warnings and Pre- vs Post-Shape-LGTM Churn Split",
   "tldr": "Warn non-blockingly at bp3 red-ink status/advance when multiple owner turns go unrecorded since the last tick (#91), and split pre- vs post-Shape-LGTM baseline churn with concrete changed items in Warden (#92).",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [91, 92],
+  "closes_tickets": [ 91, 92 ],
   "chapters": {
     "shape": {
       "problem": "On predictor 2026-12-12-sports-matchup-and-trees, two /red-ink observability gaps caused noisy or late feedback: (1) Output had 8 human turns and only 1 tick, which went unnoticed until post-quest Warden audit because bp3 red-ink status/advance gave zero live warning of unrecorded owner turns (Ticket #91); (2) Warden flagged 71% baseline rewrite as Major during an exploratory alpha review without separating pre-Shape-LGTM shaping from post-Shape-LGTM late rework or showing which concrete items changed (Ticket #92).",
@@ -28,19 +28,12 @@
         "mode": "full",
         "summary": "Entry Pass audited src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, src/red_ink/dune, src/warden/warden.ml, src/warden/warden_io.ml, src/warden/dune, src/quest/tx.ml, src/quest/metrics_io.ml, src/quest/hooks.ml, test/unit/test_red_ink.ml, test/unit/test_warden.ml, test/red-ink.sh, and test/warden.sh alongside Anthropic Building Effective Agents, Claude Code Hooks, IntentFlux, Shape Up, and DORA rework metrics.",
         "files_read": [
-          "src/red_ink/red_ink.ml",
-          "src/red_ink/red_ink_io.ml",
-          "src/red_ink/dune",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/warden/dune",
-          "src/quest/tx.ml",
-          "src/quest/metrics_io.ml",
-          "src/quest/hooks.ml",
-          "test/unit/test_red_ink.ml",
-          "test/unit/test_warden.ml",
-          "test/red-ink.sh",
-          "test/warden.sh"
+          "src/red_ink/red_ink.ml", "src/red_ink/red_ink_io.ml",
+          "src/red_ink/dune", "src/warden/warden.ml",
+          "src/warden/warden_io.ml", "src/warden/dune", "src/quest/tx.ml",
+          "src/quest/metrics_io.ml", "src/quest/hooks.ml",
+          "test/unit/test_red_ink.ml", "test/unit/test_warden.ml",
+          "test/red-ink.sh", "test/warden.sh"
         ],
         "sota_refs": [
           {
@@ -315,8 +308,7 @@
           "objective": "Prove cold-subagent prompt filtering and session interaction loading live once in bp3_quest with zero duplicates in Warden/Warden_io and full Warden test parity.",
           "prove_by": [
             "dune test (updated Tx.is_cold_subagent_prompt tests and zero Warden.is_cold_subagent_prompt references)",
-            "./test/warden.sh",
-            "make check-full"
+            "./test/warden.sh", "make check-full"
           ],
           "done_when": "Warden.is_cold_subagent_prompt and Warden_io's duplicate session loaders are deleted, Metrics_io.load_session_human_turns (?dirs ?pi_dirs ?agy_dirs) is exposed for bp3_red_ink, and make check-full passes.",
           "trace": [
@@ -332,7 +324,7 @@
         "tldr": "Warn non-blockingly at red-ink status/advance when >= 3 owner turns go unrecorded",
         "kind": "code",
         "lane": "standard",
-        "depends_on": ["node-quest-1-shared-session-turn-loader"],
+        "depends_on": [ "node-quest-1-shared-session-turn-loader" ],
         "intent": "Fold s_last_round_ts onto Red_ink.session, add pure Red_ink.unrecorded_rounds_warning (default threshold >= 3, +2s skew tolerance, suppressed on closed or settled sessions, returning uw_code/uw_slice/uw_count/uw_step_refs formatted at render time), and thread optional ?warnings through Red_ink.render_status_json/table (omitting 'warnings' in JSON when empty). In src/red_ink/red_ink_io.ml, resolve candidate session IDs (BP3_SESSION_ID -> sess.s_session_id -> latest quest_sessions row for Quest or statusline red-ink file for Map, failing open to []) via Metrics_io.load_session_human_turns and evaluate warnings on do_status_r and pre-transition on do_advance_r without blocking or fabricating ticks. Add tests in test/unit/test_red_ink.ml and test/red-ink.sh.",
         "output": "src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, test/unit/test_red_ink.ml, test/red-ink.sh",
         "acceptance": {
@@ -356,7 +348,7 @@
         "tldr": "Snapshot Shape-LGTM items on first shape advance and split pre- vs post-Shape-LGTM churn with concrete items in Warden",
         "kind": "code",
         "lane": "standard",
-        "depends_on": ["node-red-ink-1-unrecorded-rounds-warning"],
+        "depends_on": [ "node-red-ink-1-unrecorded-rounds-warning" ],
         "intent": "Extend snapshot_artifact and Cmd_advance in src/red_ink/red_ink.ml and src/red_ink/red_ink_io.ml (updating all 16 Cmd_advance test literals across test/unit/test_red_ink.ml and test/unit/test_warden.ml) to attach baseline_items and baseline_metrics in Advance's payload_json when leaving 'shape', folding s_shape_lgtm_items and s_shape_lgtm_metrics strictly on the first Advance out of 'shape' (immutable across later Back -> shape -> Advance). Add pure Red_ink.diff_items backing baseline_rewrite_ratio. Update Warden.plug_red_ink_baseline_rewrite in src/warden/warden.ml to report pre-Shape-LGTM changes separately (Minor [pre-shape-lgtm], red-ink:<q>#shape) from post-Shape-LGTM late rework (Major [post-shape-lgtm] or Minor [simplification-cut] against s_shape_lgtm_metrics, red-ink:<q>#post-shape), listing bounded concrete dropped/added items while preserving legacy full-baseline audit (against s_baseline_metrics) when Shape-LGTM items are absent. Update test/unit/test_red_ink.ml, test/unit/test_warden.ml, and test/warden.sh (including line 653 -> #post-shape).",
         "output": "src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, src/warden/warden.ml, test/unit/test_red_ink.ml, test/unit/test_warden.ml, test/warden.sh",
         "acceptance": {
