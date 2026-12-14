@@ -839,17 +839,42 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
       | Ok () -> ()
       | Error (c, d) -> assert_failure (Printf.sprintf "sample %s invalid: %s %s" s.Metrics.metric c d))
     samples;
-  (* Single role bad_usage -> whole span mismatched *)
+  (* Single role bad_usage with no other verified role -> whole span mismatched *)
   let g_bad = mk_agy_grader ~conv_id:"c_bad" ~prompt:p_craft ~first_ts:(at "10:00:12") ~last_ts:(at "10:01:00") ~bad_usage:1 () in
-  let _, _, t_mis =
+  let s_mis_only, _, t_mis_only =
+    Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_bad ]) in
+  assert_equal 0 (List.length s_mis_only);
+  assert_equal 1 t_mis_only.mismatched;
+  assert_equal 0 t_mis_only.self_checked;
+  assert_bool "mismatched buckets add up" (Metrics.buckets_add_up t_mis_only);
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1 } ]
+    t_mis_only.role_joins;
+  (* Partial verification: correctness verifies while craft fails verify -> correctness written + craft mismatched role_join *)
+  let s_part_mis, _, t_part_mis =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_bad ]) in
-  assert_equal 1 t_mis.mismatched;
-  assert_equal 0 t_mis.self_checked;
-  (* Duplicate same-role claimant -> ambiguous *)
+  assert_equal 12 (List.length s_part_mis);
+  assert_equal 1 t_part_mis.self_checked;
+  assert_equal 0 t_part_mis.mismatched;
+  assert_bool "partial mismatch buckets add up" (Metrics.buckets_add_up t_part_mis);
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1 } ]
+    t_part_mis.role_joins;
+  (* Duplicate same-role claimant alone -> whole span ambiguous; with verified correctness -> partial recovery + role_join *)
   let g_craft_dup = mk_agy_grader ~conv_id:"c2_dup" ~prompt:p_craft ~first_ts:(at "10:00:16") ~last_ts:(at "10:01:10") () in
-  let _, _, t_amb =
+  let s_amb_only, _, t_amb_only =
+    Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_craft; g_craft_dup ]) in
+  assert_equal 0 (List.length s_amb_only);
+  assert_equal 1 t_amb_only.ambiguous;
+  assert_bool "ambiguous-only buckets add up" (Metrics.buckets_add_up t_amb_only);
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2 } ]
+    t_amb_only.role_joins;
+  let s_part_amb, _, t_part_amb =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft; g_craft_dup ]) in
-  assert_equal 1 t_amb.ambiguous;
+  assert_equal 12 (List.length s_part_amb);
+  assert_equal 1 t_part_amb.self_checked;
+  assert_equal 0 t_part_amb.ambiguous;
+  assert_bool "partial ambiguous buckets add up" (Metrics.buckets_add_up t_part_amb);
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2 } ]
+    t_part_amb.role_joins;
   (* Mixed harness: unchecked Claude + self_checked Agy -> unchecked; edited brief counted *)
   let claude_tx = Claude_tx.parse (String.concat "\n" [
       jl [ ("type", `String "user"); ("timestamp", `String (at "10:00:10"));
@@ -862,6 +887,81 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 0 t_mix.self_checked;
   assert_equal 1 t_mix.brief_verbatim;
   assert_equal 1 t_mix.brief_edited
+
+let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_dedupe _ =
+  let sha = "abcdef1234567890abcdef1234567890abcdef12" in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = "" } in
+  let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
+  let sp : Metrics.grade_span = {
+    g_cycle = 1; g_commit = sha; handed_at = at "10:00:00"; graded_at = at "10:05:00";
+  } in
+  let bi : Brief.inputs = {
+    quest = "q1"; node = "n1"; cycle = 1; commit = sha;
+    quest_json = None; context_json = None; docs = [];
+    prev = None; others = []; gate = Some "make check-full";
+    has_receipt = false; has_red_first = false;
+    lifecycle = None; lifecycle_note = None; blast_radius = None;
+  } in
+  (* 1. correctness joins via line-1 join_line while craft joins via non-join-line brief filename prompt *)
+  let g_corr = mk_agy_grader ~conv_id:"c1"
+                 ~prompt:"Grade n1 [correctness] at abcdef1 in quest q1, cycle 1."
+                 ~first_ts:(at "10:00:10") ~last_ts:(at "10:01:00") ~tokens_in:300 () in
+  let g_craft_fn = mk_agy_grader ~conv_id:"c2"
+                     ~prompt:"Cold review instructions:\nRead /tmp/bp3-desks/briefs/q1/brief-n1-c1-craft.md for n1 at abcdef1."
+                     ~first_ts:(at "10:00:12") ~last_ts:(at "10:01:20") ~tokens_in:200 () in
+  let by_role = Metrics_io.claimants_by_role ~quest:"q1" [ g_corr; g_craft_fn ] ~node:"n1" sp in
+  assert_equal [ ("correctness", 1); ("craft", 1) ]
+    (List.map (fun (r, gs) -> (r, List.length gs)) by_role);
+  (* Also recognizes Layout.brief_file_path shape /<node>/c<cycle>-a<attempt>-<role>.md *)
+  let g_rc_fn = mk_agy_grader ~conv_id:"c3"
+                  ~prompt:"Subagent run:\nBrief: /tmp/bp3-desks/repo/briefs/q1/n1/c1-a1-red-chair.md (n1 at abcdef1)"
+                  ~first_ts:(at "10:00:14") ~last_ts:(at "10:01:30") ~tokens_in:100 () in
+  let by_role_rc = Metrics_io.claimants_by_role [ g_corr; g_craft_fn; g_rc_fn ] ~node:"n1" sp in
+  assert_equal [ ("correctness", 1); ("craft", 1); ("red-chair", 1) ]
+    (List.map (fun (r, gs) -> (r, List.length gs)) by_role_rc);
+  (* 2. Explicit expected_roles with craft missing -> correctness written + craft unmeasured role_join *)
+  let samples_part, _, t_part =
+    Metrics_io.grade_pass_with ~expected_roles:[ "correctness"; "craft" ]
+      ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr ]) in
+  assert_equal 12 (List.length samples_part);
+  assert_equal 1 t_part.self_checked;
+  assert_bool "partial unmeasured buckets add up" (Metrics.buckets_add_up t_part);
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0 } ]
+    t_part.role_joins;
+  (match Metrics.tally_json t_part with
+   | `Assoc fs ->
+       assert_bool "role_joins serialized when non-empty" (List.mem_assoc "role_joins" fs);
+       assert_equal 18 (List.length fs)
+   | _ -> assert_failure "expected tally_json object");
+  (* 3. Omitted expected_roles (SQLite-only / omitted-lane quest) -> 0 spurious craft role_joins *)
+  let _, _, t_omit =
+    Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr ]) in
+  assert_equal [] t_omit.role_joins;
+  (match Metrics.tally_json t_omit with
+   | `Assoc fs ->
+       assert_bool "role_joins omitted when empty" (not (List.mem_assoc "role_joins" fs));
+       assert_equal 17 (List.length fs)
+   | _ -> assert_failure "expected tally_json object");
+  (* 4. Partial re-scrape dedupe: same role count under different run_id skips; upgraded roles replaces cycle *)
+  let samples_craft_only, _, _ =
+    Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_craft_fn ]) in
+  let ins_same, skip_same, rep_same =
+    Metrics.plan_grade_upsert ~existing:samples_craft_only samples_part in
+  assert_equal 0 (List.length ins_same);
+  assert_equal 12 skip_same;
+  assert_equal [] rep_same;
+  let samples_both, _, _ =
+    Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft_fn ]) in
+  let ins_up, skip_up, rep_up =
+    Metrics.plan_grade_upsert ~existing:samples_craft_only samples_both in
+  assert_equal 12 (List.length ins_up);
+  assert_equal 0 skip_up;
+  assert_equal [ 1 ] rep_up;
+  let ins_idem, skip_idem, rep_idem =
+    Metrics.plan_grade_upsert ~existing:samples_both samples_both in
+  assert_equal 0 (List.length ins_idem);
+  assert_equal 12 skip_idem;
+  assert_equal [] rep_idem
 
 (* ---------- grade.active_s (2026-11-29-grade-active-seconds metrics.1) ---------- *)
 
@@ -1264,6 +1364,7 @@ let () =
        "case_extract_grade_role_and_claimants_by_role" >:: case_extract_grade_role_and_claimants_by_role;
        "case_aggregate_role_costs_sums_spend_and_maxes_concurrency" >:: case_aggregate_role_costs_sums_spend_and_maxes_concurrency;
        "case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch" >:: case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch;
+       "case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_dedupe" >:: case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_dedupe;
        "case_active_seconds_drops_idle_gaps_and_preserves_long_tool_spans" >:: case_active_seconds_drops_idle_gaps_and_preserves_long_tool_spans;
        "case_grade_active_s_across_claude_pi_and_agy_stalled_and_steady" >:: case_grade_active_s_across_claude_pi_and_agy_stalled_and_steady;
        "case_rollup_reports_grade_active_s_stats" >:: case_rollup_reports_grade_active_s_stats;

@@ -96,6 +96,37 @@ let dedupe ~existing batch =
       if Hashtbl.mem seen (key s) then false else (Hashtbl.replace seen (key s) (); true)) batch in
   (fresh, List.length batch - List.length fresh)
 
+(* Reconcile incoming grade.* samples per (node, cycle) against existing samples:
+   if a cycle already has grade.* rows, replace them only when the new scrape
+   recovers strictly more verified specialist roles (grade.roles), otherwise skip
+   so partial re-scrapes under a different primary run_id never double-count tokens. *)
+let plan_grade_upsert ~existing batch =
+  let is_grade (s : sample) = String.starts_with ~prefix:"grade." s.metric in
+  let grade_batch, other_batch = List.partition is_grade batch in
+  let roles_in_cycle samples c =
+    List.fold_left (fun acc (s : sample) ->
+        if s.cycle = c && s.metric = "grade.roles" then
+          max acc (int_of_float (Float.round s.value))
+        else acc) 1 samples in
+  let existing_grade = List.filter is_grade existing in
+  let cycles =
+    List.sort_uniq Int.compare (List.map (fun (s : sample) -> s.cycle) grade_batch) in
+  let to_insert_grade, pre_skipped, replace_cycles =
+    List.fold_left (fun (ins_acc, skip_acc, rep_acc) c ->
+        let batch_c = List.filter (fun (s : sample) -> s.cycle = c) grade_batch in
+        let exist_c = List.filter (fun (s : sample) -> s.cycle = c) existing_grade in
+        if exist_c = [] then
+          (ins_acc @ batch_c, skip_acc, rep_acc)
+        else
+          let r_old = roles_in_cycle exist_c c in
+          let r_new = roles_in_cycle batch_c c in
+          if r_new > r_old then
+            (ins_acc @ batch_c, skip_acc, c :: rep_acc)
+          else
+            (ins_acc, skip_acc + List.length batch_c, rep_acc))
+      ([], 0, []) cycles in
+  (to_insert_grade @ other_batch, pre_skipped, List.rev replace_cycles)
+
 let to_json s =
   `Assoc [ ("metric", `String s.metric); ("quest", `String s.quest); ("node", `String s.node);
            ("cycle", `Int s.cycle); ("run", `String s.run); ("model", `String s.model);
@@ -187,6 +218,13 @@ let author_spans ~node all =
    samples; skipped_lines counts transcript lines the reader could not
    use (never read as 0). author_bad_usage is the author side of
    mismatched: a window holding a usage-less line writes nothing. *)
+type role_join = {
+  rj_cycle : int;
+  rj_role : string;
+  rj_status : string;    (* "unmeasured" | "ambiguous" | "mismatched" *)
+  rj_claimants : int;
+}
+
 type tally = {
   grades : int; checked : int; unchecked : int; self_checked : int; ambiguous : int;
   mismatched : int; owner_graded : int; written : int; skipped : int;
@@ -194,27 +232,40 @@ type tally = {
   handoffs : int; authored : int; author_missing : int; author_ambiguous : int;
   author_bad_usage : int;
   brief_verbatim : int; brief_edited : int;   (* brief.2: beside the buckets, never one of them *)
+  role_joins : role_join list;                (* orthogonal per-role diagnostics, serialized only when non-empty *)
 }
 
 let zero = { grades = 0; checked = 0; unchecked = 0; self_checked = 0; ambiguous = 0;
              mismatched = 0; owner_graded = 0; written = 0; skipped = 0; skipped_lines = 0;
              handoffs = 0; authored = 0; author_missing = 0; author_ambiguous = 0;
-             author_bad_usage = 0; brief_verbatim = 0; brief_edited = 0 }
+             author_bad_usage = 0; brief_verbatim = 0; brief_edited = 0; role_joins = [] }
 
 let buckets_add_up t =
   t.checked + t.unchecked + t.self_checked + t.ambiguous + t.mismatched + t.owner_graded = t.grades
   && t.authored + t.author_missing + t.author_ambiguous + t.author_bad_usage = t.handoffs
 
+let role_join_to_json rj =
+  `Assoc [
+    ("cycle", `Int rj.rj_cycle);
+    ("role", `String rj.rj_role);
+    ("status", `String rj.rj_status);
+    ("claimants", `Int rj.rj_claimants);
+  ]
+
 let tally_json t =
-  `Assoc [ ("grades", `Int t.grades); ("checked", `Int t.checked); ("unchecked", `Int t.unchecked);
-           ("self_checked", `Int t.self_checked);
-           ("ambiguous", `Int t.ambiguous); ("mismatched", `Int t.mismatched);
-           ("owner", `Int t.owner_graded); ("written", `Int t.written); ("skipped", `Int t.skipped);
-           ("skipped_lines", `Int t.skipped_lines);
-           ("handoffs", `Int t.handoffs); ("authored", `Int t.authored);
-           ("author_missing", `Int t.author_missing); ("author_ambiguous", `Int t.author_ambiguous);
-           ("author_bad_usage", `Int t.author_bad_usage);
-           ("brief_verbatim", `Int t.brief_verbatim); ("brief_edited", `Int t.brief_edited) ]
+  let role_joins_field =
+    if t.role_joins = [] then []
+    else [ ("role_joins", `List (List.map role_join_to_json t.role_joins)) ] in
+  `Assoc ([ ("grades", `Int t.grades); ("checked", `Int t.checked); ("unchecked", `Int t.unchecked);
+            ("self_checked", `Int t.self_checked);
+            ("ambiguous", `Int t.ambiguous); ("mismatched", `Int t.mismatched);
+            ("owner", `Int t.owner_graded); ("written", `Int t.written); ("skipped", `Int t.skipped);
+            ("skipped_lines", `Int t.skipped_lines);
+            ("handoffs", `Int t.handoffs); ("authored", `Int t.authored);
+            ("author_missing", `Int t.author_missing); ("author_ambiguous", `Int t.author_ambiguous);
+            ("author_bad_usage", `Int t.author_bad_usage);
+            ("brief_verbatim", `Int t.brief_verbatim); ("brief_edited", `Int t.brief_edited) ]
+          @ role_joins_field)
 
 (* ---------- the node-cost deriver (derive.1) ---------- *)
 

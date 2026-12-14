@@ -687,6 +687,11 @@ let insert_metrics q node rows =
   with_repo_write (fun db repo_id ->
       Store_db.insert_metrics_in db ~repo_id ~quest:q ~node rows)
 
+let replace_grade_metrics q node ~cycles rows =
+  let node = canon_node_id node in
+  with_repo_write (fun db repo_id ->
+      Store_db.replace_grade_metrics_in db ~repo_id ~quest:q ~node ~cycles rows)
+
 let commit_changes_cached sha ~compute =
   try
     match open_cached_db_if_exists () with

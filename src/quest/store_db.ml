@@ -596,29 +596,46 @@ let read_all_bp3_versions_in db ~repo_id =
 
 (* ---------- metrics table ---------- *)
 
+let insert_metrics_rows_in db ~repo_id ~quest ~node (rows : metric_row list) =
+  List.fold_left
+    (fun (written, skipped) (m : metric_row) ->
+      Db.exec_params db
+        "INSERT OR IGNORE INTO metrics \
+         (repo_id, quest, node, ts, metric, value_json, unit, cycle, run_id, harness, model) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"
+        [
+          Sqlite3.Data.INT (Int64.of_int repo_id);
+          Sqlite3.Data.TEXT quest;
+          Sqlite3.Data.TEXT node;
+          Sqlite3.Data.TEXT m.m_ts;
+          Sqlite3.Data.TEXT m.m_metric;
+          Sqlite3.Data.TEXT m.m_value_json;
+          Sqlite3.Data.TEXT m.m_unit;
+          Sqlite3.Data.INT (Int64.of_int m.m_cycle);
+          Sqlite3.Data.TEXT m.m_run_id;
+          Sqlite3.Data.TEXT m.m_harness;
+          Sqlite3.Data.TEXT m.m_model;
+        ];
+      if Sqlite3.changes db > 0 then (written + 1, skipped) else (written, skipped + 1))
+    (0, 0) rows
+
 let insert_metrics_in db ~repo_id ~quest ~node (rows : metric_row list) =
   Db.with_tx_immediate db (fun db ->
-      List.fold_left
-        (fun (written, skipped) (m : metric_row) ->
+      insert_metrics_rows_in db ~repo_id ~quest ~node rows)
+
+let replace_grade_metrics_in db ~repo_id ~quest ~node ~cycles (rows : metric_row list) =
+  Db.with_tx_immediate db (fun db ->
+      List.iter (fun c ->
           Db.exec_params db
-            "INSERT OR IGNORE INTO metrics \
-             (repo_id, quest, node, ts, metric, value_json, unit, cycle, run_id, harness, model) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"
+            "DELETE FROM metrics \
+             WHERE repo_id = ? AND quest = ? AND node = ? AND cycle = ? AND metric LIKE 'grade.%';"
             [
               Sqlite3.Data.INT (Int64.of_int repo_id);
               Sqlite3.Data.TEXT quest;
               Sqlite3.Data.TEXT node;
-              Sqlite3.Data.TEXT m.m_ts;
-              Sqlite3.Data.TEXT m.m_metric;
-              Sqlite3.Data.TEXT m.m_value_json;
-              Sqlite3.Data.TEXT m.m_unit;
-              Sqlite3.Data.INT (Int64.of_int m.m_cycle);
-              Sqlite3.Data.TEXT m.m_run_id;
-              Sqlite3.Data.TEXT m.m_harness;
-              Sqlite3.Data.TEXT m.m_model;
-            ];
-          if Sqlite3.changes db > 0 then (written + 1, skipped) else (written, skipped + 1))
-        (0, 0) rows)
+              Sqlite3.Data.INT (Int64.of_int c);
+            ]) cycles;
+      insert_metrics_rows_in db ~repo_id ~quest ~node rows)
 
 let read_metrics_in db ~repo_id ~quest ~node =
   Db.query_rows db

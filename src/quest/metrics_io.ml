@@ -54,8 +54,15 @@ let append q node batch =
   match Store.fold_node q node with
   | None -> not_found "node" node
   | Some _ ->
-      let rows = List.map row_of_sample batch in
-      Store.insert_metrics q node rows
+      let existing = read_samples q node in
+      let (to_insert, pre_skipped, replace_cycles) = Metrics.plan_grade_upsert ~existing batch in
+      let rows = List.map row_of_sample to_insert in
+      let (written, ins_skipped) =
+        if replace_cycles = [] then
+          if rows = [] then (0, 0) else Store.insert_metrics q node rows
+        else
+          Store.replace_grade_metrics q node ~cycles:replace_cycles rows in
+      (written, pre_skipped + ins_skipped)
 
 (* ---------- where Claude Code keeps transcripts ---------- *)
 
@@ -362,8 +369,43 @@ let grader_prompt = function
   | Pi (_, tx) -> tx.first_prompt
   | Agy (_, tx) -> tx.first_prompt
 
-let grader_role g =
-  Option.value (Tx.extract_grade_role (grader_prompt g)) ~default:"correctness"
+let role_from_brief_filename ?node ?cycle prompt =
+  let roles = [ "correctness"; "craft"; "red-chair" ] in
+  let pat_for r =
+    let rq = Str.quote r in
+    match node, cycle with
+    | Some n, Some c ->
+        let nq = Str.quote n and cs = string_of_int c in
+        Str.regexp
+          (Printf.sprintf
+             "\\(brief-%s-c%s\\(-a[0-9]+\\)?-%s\\.md\\|/%s/c%s-a[0-9]+-%s\\.md\\)"
+             nq cs rq nq cs rq)
+    | Some n, None ->
+        let nq = Str.quote n in
+        Str.regexp
+          (Printf.sprintf
+             "\\(brief-%s-c[0-9]+\\(-a[0-9]+\\)?-%s\\.md\\|/%s/c[0-9]+-a[0-9]+-%s\\.md\\)"
+             nq rq nq rq)
+    | _ ->
+        Str.regexp
+          (Printf.sprintf
+             "\\(brief-[^ \t\n/]+-c[0-9]+\\(-a[0-9]+\\)?-%s\\.md\\|/c[0-9]+-a[0-9]+-%s\\.md\\)"
+             rq rq) in
+  let has_role r =
+    try ignore (Str.search_forward (pat_for r) prompt 0); true
+    with Not_found -> false in
+  match List.filter has_role roles with
+  | [ r ] -> Some r
+  | _ -> None
+
+let grader_role ?node ?cycle g =
+  let prompt = grader_prompt g in
+  match Tx.extract_grade_role prompt with
+  | Some r -> r
+  | None -> (
+      match role_from_brief_filename ?node ?cycle prompt with
+      | Some r -> r
+      | None -> "correctness")
 
 let joins g ~node (sp : Metrics.grade_span) =
   let prompt, first_ts, last_ts = match g with
@@ -376,9 +418,9 @@ let joins g ~node (sp : Metrics.grade_span) =
 let join_line g ~node (sp : Metrics.grade_span) =
   Tx.join_line_names (grader_prompt g) ~node ~commit:sp.g_commit
 
-let group_by_role (graders : grader list) =
+let group_by_role ?node ?cycle (graders : grader list) =
   let insert acc g =
-    let r = grader_role g in
+    let r = grader_role ?node ?cycle g in
     let rec update = function
       | [] -> [ (r, [ g ]) ]
       | (k, gs) :: rest when k = r -> (k, g :: gs) :: rest
@@ -388,19 +430,27 @@ let group_by_role (graders : grader list) =
   |> List.map (fun (r, gs) -> (r, List.rev gs))
 
 (* Partition claimants by specialist role (correctness | craft | red-chair;
-   legacy untagged defaults to correctness). When multiple claimants exist,
-   prefer those whose first line is the join line; ambiguous only when >= 2
-   claimants share the same role. *)
-let claimants_by_role graders ~node sp =
+   line-1 [<role>] marker falling back to brief-<node>-c<cycle>-<role>.md
+   filename, else correctness) BEFORE applying per-role join_line tie-breaking
+   so a line-1 join in one role never drops a valid sibling role. *)
+let claimants_by_role ?quest graders ~node (sp : Metrics.grade_span) =
   let matched = List.filter (fun g -> joins g ~node sp) graders in
-  let preferred =
-    match matched with
-    | _ :: _ :: _ ->
-        (match List.filter (fun g -> join_line g ~node sp) matched with
-         | (_ :: _) as jl -> jl
-         | [] -> matched)
-    | _ -> matched in
-  group_by_role preferred
+  let narrow_role gs =
+    let after_jl =
+      match gs with
+      | _ :: _ :: _ -> (
+          match List.filter (fun g -> join_line g ~node sp) gs with
+          | (_ :: _) as jl -> jl
+          | [] -> gs)
+      | _ -> gs in
+    match quest, after_jl with
+    | Some q, _ :: _ :: _ -> (
+        match List.filter (fun g -> Tx.contains (grader_prompt g) q) after_jl with
+        | (_ :: _) as qm -> qm
+        | [] -> after_jl)
+    | _ -> after_jl in
+  group_by_role ~node ~cycle:sp.g_cycle matched
+  |> List.map (fun (r, gs) -> (r, narrow_role gs))
 
 let brief_check_inputs brief_i prompt (t : Metrics.tally) =
   if Brief.is_verbatim prompt brief_i then { t with brief_verbatim = t.brief_verbatim + 1 }
@@ -480,53 +530,117 @@ let aggregate_role_costs (first : verified_role) (rest : verified_role list) =
   } in
   (cost, primary.vr_run, latest_at)
 
-let grade_pass_with ~brief_inputs q node edges graders =
+let role_rank = function
+  | "correctness" -> (0, "")
+  | "craft" -> (1, "")
+  | "red-chair" -> (2, "")
+  | r -> (3, r)
+
+let sort_roles roles =
+  List.sort_uniq (fun a b -> compare (role_rank a) (role_rank b)) roles
+
+let explicit_node_lane_of_json ~node j =
+  let canon = Store.canon_node_id node in
+  let nodes =
+    match j with
+    | `Assoc fs -> (
+        match List.assoc_opt "chapters" fs with
+        | Some (`Assoc ch) -> (
+            match List.assoc_opt "nodes" ch with
+            | Some (`List xs) -> xs
+            | _ -> [])
+        | _ -> [])
+    | _ -> [] in
+  List.find_map (fun nj ->
+      match nj with
+      | `Assoc fs ->
+          let id = match List.assoc_opt "id" fs with Some (`String s) -> s | _ -> "" in
+          let alias = match List.assoc_opt "node" fs with Some (`String s) -> s | _ -> "" in
+          if Store.canon_node_id id = canon
+             || (alias <> "" && Store.canon_node_id alias = canon)
+          then
+            match List.assoc_opt "lane" fs with
+            | Some (`String l) when List.mem l Quest_spec.valid_lanes -> Some l
+            | _ -> None
+          else None
+      | _ -> None) nodes
+
+let expected_roles_for_node ~quest ~node =
+  let path =
+    Filename.concat (Filename.concat (current_root ()) (Layout.quest_dir quest))
+      Layout.quest_json_file in
+  match read_file_opt path with
+  | None -> []
+  | Some txt -> (
+      match Yojson.Safe.from_string txt with
+      | j -> (
+          match explicit_node_lane_of_json ~node j with
+          | None -> []
+          | Some lane ->
+              let graders =
+                match Backpack.load_opt (current_root ()) with
+                | Ok (Some cfg) -> cfg.Backpack.execution_graders
+                | Ok None | Error _ -> Backpack.default_execution_graders in
+              Backpack.graders_for_lane ~graders lane
+              |> List.map (fun (r, _) -> Backpack.grade_role_to_string r))
+      | exception Yojson.Json_error _ -> [])
+
+let grade_pass_with ?(expected_roles = []) ~brief_inputs q node edges graders =
   let spans = Metrics.grade_spans edges in
   List.fold_left (fun (batch, traces, (t : Metrics.tally)) (sp : Metrics.grade_span) ->
       let t = { t with grades = t.grades + 1 } in
-      match claimants_by_role (Lazy.force graders) ~node sp with
-      | [] -> (batch, traces, { t with owner_graded = t.owner_graded + 1 })
-      | by_role ->
-          let singles =
-            List.fold_right
-              (fun (role, gs) acc ->
-                match acc, gs with
-                | Some xs, [ g ] -> Some ((role, g) :: xs)
-                | _ -> None)
-              by_role (Some []) in
-          (match singles with
-           | None -> (batch, traces, { t with ambiguous = t.ambiguous + 1 })
-           | Some role_graders ->
-               let results =
-                 List.map (fun (role, g) -> verify_one_grader ~role node sp g) role_graders in
-               let skipped_delta =
-                 List.fold_left (fun acc -> function Ok v -> acc + v.vr_skipped_lines | Error sl -> acc + sl) 0 results in
-               let t = { t with skipped_lines = t.skipped_lines + skipped_delta } in
-               let verified =
-                 List.fold_right
-                   (fun r acc -> match acc, r with Some xs, Ok v -> Some (v :: xs) | _ -> None)
-                   results (Some []) in
-               (match verified with
-                | None | Some [] ->
-                    (batch, traces, { t with mismatched = t.mismatched + 1 })
-                | Some (first :: rest as vrs) ->
-                    let (cost, run, at) = aggregate_role_costs first rest in
-                    let t =
-                      if List.for_all (fun v -> v.vr_kind = `Checked) vrs then { t with checked = t.checked + 1 }
-                      else if List.exists (fun v -> v.vr_kind = `Unchecked) vrs then { t with unchecked = t.unchecked + 1 }
-                      else { t with self_checked = t.self_checked + 1 } in
-                    let brief_i = brief_inputs sp in
-                    let t =
-                      List.fold_left (fun acc v -> brief_check_inputs brief_i v.vr_prompt acc) t vrs in
-                    let new_traces = List.map (fun v -> v.vr_trace) vrs in
-                    (batch @ grade_samples q node sp ~run ~at ~roles:(List.length vrs) cost,
-                     List.rev_append new_traces traces,
-                     t)))) ([], [], Metrics.zero) spans
+      let by_role = claimants_by_role ~quest:q (Lazy.force graders) ~node sp in
+      let roles_to_check = sort_roles (expected_roles @ List.map fst by_role) in
+      let (vrs_rev, issues_rev, skipped_delta, has_mismatched, has_ambiguous) =
+        List.fold_left
+          (fun (v_acc, i_acc, sl_acc, mis_acc, amb_acc) role ->
+            match Option.value (List.assoc_opt role by_role) ~default:[] with
+            | [] ->
+                let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
+                           rj_status = "unmeasured"; rj_claimants = 0 } in
+                (v_acc, rj :: i_acc, sl_acc, mis_acc, amb_acc)
+            | [ g ] -> (
+                match verify_one_grader ~role node sp g with
+                | Ok v -> (v :: v_acc, i_acc, sl_acc + v.vr_skipped_lines, mis_acc, amb_acc)
+                | Error sl ->
+                    let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
+                               rj_status = "mismatched"; rj_claimants = 1 } in
+                    (v_acc, rj :: i_acc, sl_acc + sl, true, amb_acc))
+            | gs ->
+                let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
+                           rj_status = "ambiguous"; rj_claimants = List.length gs } in
+                (v_acc, rj :: i_acc, sl_acc, mis_acc, true))
+          ([], [], 0, false, false) roles_to_check in
+      let vrs = List.rev vrs_rev in
+      let issues = List.rev issues_rev in
+      let t = { t with skipped_lines = t.skipped_lines + skipped_delta;
+                       role_joins = t.role_joins @ issues } in
+      match vrs with
+      | first :: rest ->
+          let (cost, run, at) = aggregate_role_costs first rest in
+          let t =
+            if List.for_all (fun v -> v.vr_kind = `Checked) vrs then { t with checked = t.checked + 1 }
+            else if List.exists (fun v -> v.vr_kind = `Unchecked) vrs then { t with unchecked = t.unchecked + 1 }
+            else { t with self_checked = t.self_checked + 1 } in
+          let brief_i = brief_inputs sp in
+          let t =
+            List.fold_left (fun acc v -> brief_check_inputs brief_i v.vr_prompt acc) t vrs in
+          let new_traces = List.map (fun v -> v.vr_trace) vrs in
+          (batch @ grade_samples q node sp ~run ~at ~roles:(List.length vrs) cost,
+           List.rev_append new_traces traces,
+           t)
+      | [] ->
+          let t =
+            if has_mismatched then { t with mismatched = t.mismatched + 1 }
+            else if has_ambiguous then { t with ambiguous = t.ambiguous + 1 }
+            else { t with owner_graded = t.owner_graded + 1 } in
+          (batch, traces, t)) ([], [], Metrics.zero) spans
 
 let grade_pass q node edges graders =
+  let expected_roles = expected_roles_for_node ~quest:q ~node in
   let brief_inputs (sp : Metrics.grade_span) =
     Brief.inputs ~quest:q ~node ~cycle:sp.g_cycle ~commit:sp.g_commit ~upto:(Some sp.handed_at) in
-  grade_pass_with ~brief_inputs q node edges graders
+  grade_pass_with ~expected_roles ~brief_inputs q node edges graders
 
 (* ---------- author windows (scrape.2 + agy.1) ---------- *)
 
@@ -858,7 +972,11 @@ let scrape_view q ~dirs ~pi_dirs ?(agy_dirs = []) () =
     if warnings = [] then []
     else [ ("warnings", `List (List.map transcript_warning_to_json warnings)) ] in
   (* a number bp3 could not check was not written: a finding, exit 1 *)
-  let unwritten = List.exists (fun (_, (t : Metrics.tally)) -> t.mismatched > 0 || t.author_bad_usage > 0) res in
+  let has_mismatched_role (t : Metrics.tally) =
+    List.exists (fun (rj : Metrics.role_join) -> rj.rj_status = "mismatched") t.role_joins in
+  let unwritten =
+    List.exists (fun (_, (t : Metrics.tally)) ->
+        t.mismatched > 0 || has_mismatched_role t || t.author_bad_usage > 0) res in
   (`Assoc ([ ("ok", `Bool (not unwritten)); ("quest", json_str q);
              ("dirs", `List (List.map json_str ds)); ("pi_dirs", `List (List.map json_str pds));
              ("agy_dirs", `List (List.map json_str ads));

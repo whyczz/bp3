@@ -595,4 +595,70 @@ rc8b=0; out8b=$(q q8 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$wor
 expect "missing dir scrape exits 0" 0 "$rc8b"
 expect "missing dir scrape omits warnings" "false" "$(jq -r 'has("warnings")' <<< "$out8b")"
 
+# --- Ticket #99: partial specialist role recovery, role_joins diagnostics, explicit lane gating, and re-scrape upgrade dedupe ---
+agy9="$work/agy9"
+q c q9 >/dev/null
+mkdir -p docs/quests/q9
+cat > docs/quests/q9/quest.json <<'JSON'
+{
+  "version": 1,
+  "quest": "q9",
+  "status": "proposed",
+  "title": "Q9 Partial Specialist Joins",
+  "tldr": "Verify partial multi-role grade recovery and per-role role_joins diagnostics.",
+  "bump": "patch",
+  "chapters": {
+    "nodes": [
+      {"id": "npart", "title": "npart", "lane": "standard", "intent": "part", "output": "p", "acceptance": {"objective": "p", "prove_by": ["make check"], "done_when": "ok"}},
+      {"id": "namb", "title": "namb", "lane": "standard", "intent": "amb", "output": "a", "acceptance": {"objective": "a", "prove_by": ["make check"], "done_when": "ok"}},
+      {"id": "nomit", "title": "nomit", "intent": "omit", "output": "o", "acceptance": {"objective": "o", "prove_by": ["make check"], "done_when": "ok"}}
+    ]
+  }
+}
+JSON
+git add docs/quests/q9/quest.json; git commit -qm "q9 nodes"
+for node in npart namb nomit; do q q9 c "$node" >/dev/null; done
+sha9p=$(new_commit q9 npart)
+sha9a=$(new_commit q9 namb)
+sha9o=$(new_commit q9 nomit)
+q q9 u npart handoff --commit "$sha9p" --reason work >/dev/null
+q q9 u namb handoff --commit "$sha9a" --reason work >/dev/null
+q q9 u nomit handoff --commit "$sha9o" --reason work >/dev/null
+sec9=$(date -u +%Y-%m-%dT%H:%M:%S)
+mkdir -p "$agy9/c-part-corr/.system_generated/logs" \
+         "$agy9/c-amb-corr/.system_generated/logs" \
+         "$agy9/c-amb-cr1/.system_generated/logs" \
+         "$agy9/c-amb-cr2/.system_generated/logs" \
+         "$agy9/c-omit-corr/.system_generated/logs"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade npart [correctness] at %s in quest q9, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.300Z","model":"gemini-4-flash","input_tokens":300,"cache_read_tokens":0,"output_tokens":20,"tool_calls":[]}\n' "$sec9" "${sha9p:0:7}" "$sec9" > "$agy9/c-part-corr/.system_generated/logs/transcript.jsonl"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade namb [correctness] at %s in quest q9, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.300Z","model":"gemini-4-flash","input_tokens":250,"cache_read_tokens":0,"output_tokens":15,"tool_calls":[]}\n' "$sec9" "${sha9a:0:7}" "$sec9" > "$agy9/c-amb-corr/.system_generated/logs/transcript.jsonl"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade namb [craft] at %s in quest q9, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.400Z","model":"gemini-4-flash","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec9" "${sha9a:0:7}" "$sec9" > "$agy9/c-amb-cr1/.system_generated/logs/transcript.jsonl"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade namb [craft] at %s in quest q9, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.400Z","model":"gemini-4-flash","input_tokens":100,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec9" "${sha9a:0:7}" "$sec9" > "$agy9/c-amb-cr2/.system_generated/logs/transcript.jsonl"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Grade nomit [correctness] at %s in quest q9, cycle 1."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.300Z","model":"gemini-4-flash","input_tokens":150,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[]}\n' "$sec9" "${sha9o:0:7}" "$sec9" > "$agy9/c-omit-corr/.system_generated/logs/transcript.jsonl"
+for node in npart namb nomit; do q q9 u "$node" grade --verdict ship --verify-verdict pass --reason ok >/dev/null; done
+
+rc9=0; out9=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9") || rc9=$?
+expect "q9 partial scrape exits 0 (integrity-only ok)" 0 "$rc9"
+expect "q9 partial scrape ok=true" true "$(jq -r '.ok' <<< "$out9")"
+expect "q9 npart writes correctness + reports craft unmeasured" "1 12 craft:unmeasured:0" \
+  "$(jq -r '.nodes.npart | "\(.self_checked) \(.written) \(.role_joins[0].role):\(.role_joins[0].status):\(.role_joins[0].claimants)"' <<< "$out9")"
+expect "q9 namb writes correctness + reports craft ambiguous" "1 12 craft:ambiguous:2" \
+  "$(jq -r '.nodes.namb | "\(.self_checked) \(.written) \(.role_joins[0].role):\(.role_joins[0].status):\(.role_joins[0].claimants)"' <<< "$out9")"
+expect "q9 nomit (omitted lane) emits no spurious role_joins" "1 false" \
+  "$(jq -r '.nodes.nomit | "\(.self_checked) \(has("role_joins"))"' <<< "$out9")"
+
+# Add craft transcript with non-join-line brief filename prompt, then re-scrape -> replaces cycle-1 grade rows cleanly (no double-count)
+mkdir -p "$agy9/c-part-craft/.system_generated/logs"
+printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Static craft pass:\\nRead /tmp/briefs/brief-npart-c1-craft.md for npart at %s in quest q9."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.500Z","model":"gemini-4-flash","input_tokens":200,"cache_read_tokens":0,"output_tokens":30,"tool_calls":[]}\n' "$sec9" "${sha9p:0:7}" "$sec9" > "$agy9/c-part-craft/.system_generated/logs/transcript.jsonl"
+rc9b=0; out9b=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9") || rc9b=$?
+expect "q9 upgrade rescrape ok" 0 "$rc9b"
+expect "q9 npart upgraded clears role_joins" "1 12 false" \
+  "$(jq -r '.nodes.npart | "\(.self_checked) \(.written) \(has("role_joins"))"' <<< "$out9b")"
+expect "q9 npart sqlite row count stays 12 (no double-count)" 12 "$(metric_count q9 npart)"
+v9=$(q q9 metrics r)
+expect "q9 npart upgraded tokens_in=500 roles=2" "500 2" \
+  "$(jq -r '.nodes.npart.cycles."1".grade | "\(.tokens_in) \(.roles)"' <<< "$v9")"
+out9c=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9")
+expect "q9 third rescrape idempotent" "0 12" "$(jq -r '.nodes.npart | "\(.written) \(.skipped)"' <<< "$out9c")"
+
 echo "metrics tests: ok ($n assertions)"
