@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-13-warden-layer1-classifiers",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-13",
   "title": "Warden Layer-1 Classifier Precision (#98, #101)",
   "tldr": "Refine Warden vacuous_test_bounce and post_land_test_coverage classifiers so fixture-blocked mutant suites and assertion-strengthening test commits do not false-fire Major.",
   "bump": "patch",
   "lifecycle": "alpha",
-  "closes_tickets": [98, 101],
+  "closes_tickets": [ 98, 101 ],
   "chapters": {
     "shape": {
       "problem": "Two Warden Layer-1 Git classifiers produce Major false positives in downstream repos: (1) plug_vacuous_test_bounce matches the bare keyword 'mutant' inside FINDINGS:, flagging fixture-blocked mutant suites that could not start as vacuous assertions (Ticket #98, predictor node-domain-1-migrate-domain-paths:c1); (2) is_additive_test_only_commit requires zero deleted lines (d = 0) from git numstat, forcing assertion-strengthening test follow-ups that replace a weak line with stronger assertions (Ticket #101, book-eater 46ef5a2 4+/1- and 3df64ce 10+/1-) into Major post_land_bugfix instead of Minor post_land_test_coverage.",
@@ -26,13 +26,9 @@
         "mode": "full",
         "summary": "Audited Warden Layer-1 plugs in src/warden/warden.ml (lines 72-77, 462-573, 729-880) and git inspection in src/warden/warden_io.ml (lines 175-284), plus real failing diffs in book-eater commits 46ef5a2 (+4/-1 test/test_skill_contracts.ml replacing literal '--topic' with exact CLI examples) and 3df64ce (+1/-0 extension.test.mjs, +10/-1 test_sessions_lifecycle.ml replacing length check with exact topic list and focus check). Confirmed Stryker/PIT/Google mutation taxonomies separate runner/fixture errors from survived mutants, and TestRefactoringMiner/ImpossibleBench require hunk-level checks so test weakening cannot slip through.",
         "files_read": [
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/warden/dune",
-          "test/unit/test_warden.ml",
-          "test/warden.sh",
-          "context.json",
-          "backpack.json"
+          "src/warden/warden.ml", "src/warden/warden_io.ml",
+          "src/warden/dune", "test/unit/test_warden.ml", "test/warden.sh",
+          "context.json", "backpack.json"
         ],
         "sota_refs": [
           {
@@ -287,8 +283,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
+        "context.json#chapters.rules", "context.json#chapters.craft",
         "context.json#chapters.claims[review-loops.agents-delete-or-edit]",
         "context.json#chapters.claims[review-loops.deterministic-checks-beat-model]"
       ]
@@ -332,9 +327,7 @@
           ],
           "done_when": "Both paired unit and shell regressions pass under make check-full with zero regressions in existing plug_vacuous_test_bounce tests.",
           "trace": [
-            "Ticket #98",
-            "src/warden/warden.ml",
-            "test/unit/test_warden.ml",
+            "Ticket #98", "src/warden/warden.ml", "test/unit/test_warden.ml",
             "test/warden.sh"
           ]
         }
@@ -346,7 +339,7 @@
         "tldr": "Route hunk-verified assertion-strengthening post-land test commits to Minor post_land_test_coverage while keeping weakening and prod edits Major.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": ["node-warden-1-vacuous-mutant-classifier"],
+        "depends_on": [ "node-warden-1-vacuous-mutant-classifier" ],
         "intent": "Extend Warden.post_land_commit with gated plc_patch : string option populated directly by Warden_io.inspect_post_land_commit (returning Warden.post_land_commit option, deleting unused file_is_status_only_at) only when pure Warden.needs_test_patch holds, and verify multi-file -U0 hunks purely in Warden.is_strengthening_test_patch so assertion-strengthening follow-ups (4+/1-, 10+/1-) route to Minor post_land_test_coverage while production, mixed, non-expanding (+1/-1), shorter assertion swaps, binary, missing-patch, and test-weakening diffs stay Major post_land_bugfix.",
         "output": "Updated src/warden/warden.ml (post_land_commit, needs_test_patch, parse_u0_hunks, hunk predicates, is_strengthening_test_patch, is_additive_test_only_commit, updated comment), updated src/warden/warden_io.ml (inspect_post_land_commit returning post_land_commit option with gated -p -U0 fetch, deleted file_is_status_only_at), updated 6 literal sites + unit & QCheck tests in test/unit/test_warden.ml, and git fixture tests in test/warden.sh.",
         "chapters": {
@@ -377,11 +370,8 @@
           ],
           "done_when": "All positive and negative unit, QCheck, and shell regressions pass under make check-full.",
           "trace": [
-            "Ticket #101",
-            "src/warden/warden.ml",
-            "src/warden/warden_io.ml",
-            "test/unit/test_warden.ml",
-            "test/warden.sh"
+            "Ticket #101", "src/warden/warden.ml", "src/warden/warden_io.ml",
+            "test/unit/test_warden.ml", "test/warden.sh"
           ]
         }
       }
