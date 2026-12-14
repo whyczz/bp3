@@ -1137,6 +1137,39 @@ assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity 
 assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "2 commits")' <<< "$out_tc_mix" >/dev/null
 git checkout -q master
 
+# 23d. Ticket #101: hunk-verified 4+/1- and multi-file 10+/1- assertion strengthening -> Minor post_land_test_coverage,
+# while assertion-deletion weakening and mixed prod+test remain Major post_land_bugfix.
+git checkout -q -b quest/2026-12-13-qtest101
+mkdir -p docs/quests/2026-12-13-qtest101 test
+cat > docs/quests/2026-12-13-qtest101/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-13-qtest101","status":"proposed","date":"2026-12-13","title":"TestStrengthen101","tldr":"Assertion strengthening split.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-t101-1","title":"T101","tldr":"Land base code.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+printf 'let check () =\n  let expected = [\n    "--topic";\n  ] in\n  assert_equal 2 (List.length expected)\n' > test/test_101.ml
+printf 'test("base", () => { assert.equal(1, 1); });\n' > extension_101.test.mjs
+git add docs/quests/2026-12-13-qtest101/quest.json test/test_101.ml extension_101.test.mjs && git commit -qm "docs: frame qtest101"
+bp q c 2026-12-13-qtest101 --file docs/quests/2026-12-13-qtest101/quest.json >/dev/null
+echo t101_base >> a.txt && git add a.txt && git commit -qm "feat: t101 base"
+sha_t101=$(git rev-parse HEAD)
+bp q 2026-12-13-qtest101 n node-t101-1 e handoff --commit "$sha_t101" --reason "t101" >/dev/null
+bp q 2026-12-13-qtest101 n node-t101-1 e grade --verdict ship --reason "clean" >/dev/null
+# Commit 1: +4/-1 literal expectation expansion (book-eater 46ef5a2 shape) -> Minor post_land_test_coverage
+printf 'let check () =\n  let expected = [\n    (if true then\n       "be --json sessions search Jacobian --topic ml/karpathy"\n     else\n       "be --json quiz due --topic ml/karpathy");\n  ] in\n  assert_equal 2 (List.length expected)\n' > test/test_101.ml
+git add test/test_101.ml && git commit -qm "test(skills): require exact read examples"
+# Commit 2: multi-file +10/-1 assertion replacement + +1/-0 addition (book-eater 3df64ce shape) -> Minor post_land_test_coverage (2 commits)
+printf 'let check () =\n  let expected = [\n    (if true then\n       "be --json sessions search Jacobian --topic ml/karpathy"\n     else\n       "be --json quiz due --topic ml/karpathy");\n  ] in\n  let focus () = "child" in\n  assert_equal "child" (focus ());\n  let topics = List.sort String.compare expected in\n  assert_equal 1 (List.length topics);\n  assert_equal "child" (focus ())\n' > test/test_101.ml
+printf 'test("base", () => { assert.equal(1, 1); });\ntest("extra", () => { assert.deepEqual([1], [1]); });\n' > extension_101.test.mjs
+git add test/test_101.ml extension_101.test.mjs && git commit -qm "test(study): strengthen assertions"
+out_101_ok=$(bp warden 2026-12-13-qtest101 --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "2 commits")' <<< "$out_101_ok" >/dev/null
+assert jq -e 'all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_101_ok" >/dev/null
+# Commit 3: assertion-deletion weakening padded with non-assertion lines -> Major post_land_bugfix (1 commit)
+printf 'let check () =\n  let expected = [\n    (if true then\n       "be --json sessions search Jacobian --topic ml/karpathy"\n     else\n       "be --json quiz due --topic ml/karpathy");\n  ] in\n  let focus () = "child" in\n  let _ = focus () in\n  let _ = expected in\n  let topics = List.sort String.compare expected in\n  assert_equal 1 (List.length topics);\n  assert_equal "child" (focus ())\n' > test/test_101.ml
+git add test/test_101.ml && git commit -qm "test: drop focus assertion"
+out_101_weak=$(bp warden 2026-12-13-qtest101 --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "2 commits")' <<< "$out_101_weak" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits")' <<< "$out_101_weak" >/dev/null
+git checkout -q master
+
 # 24. Ticket #92: pre- vs post-Shape-LGTM red_ink_baseline_rewrite phase split with concrete changed items
 mkdir -p docs/quests/2026-12-13-qphase
 cat > docs/quests/2026-12-13-qphase/quest.json <<'EOF'

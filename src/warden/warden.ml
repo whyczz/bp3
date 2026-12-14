@@ -74,6 +74,7 @@ type post_land_commit = {
   plc_subject : string;
   plc_ts : float option;
   plc_files : (string * (int * int) option) list option;
+  plc_patch : string option;
 }
 
 type quest_evidence = {
@@ -744,12 +745,16 @@ let plug_desk_leak ev =
               else acc) counts []) qe.qe_nodes in
       desk_findings @ refusal_findings) ev.ev_quests
 
-(* 8. post_land_commits (Ticket #37): split non-status commits after the last
-   commit-bearing code node into:
+(* 8. post_land_commits (Tickets #37, #90, #101): split non-status commits after
+   the last commit-bearing code node into:
    - human_gate_fix (Minor): committed <= trailing_gate_fin_ts while a trailing
      planned human-gate / human-actor node was still open before goal_fin.
-   - post_land_bugfix (Major): committed strictly after goal_fin, or whenever
-     no trailing planned gate exists (or commit timestamp is unavailable). *)
+   - post_land_test_coverage (Minor): unexempt post-goal_fin test-only commits
+     that are either strictly additive (d = 0, a > 0) or hunk-verified
+     net-additive assertion strengthening (d > 0 with plc_patch = Some p).
+   - post_land_bugfix (Major): all remaining unexempt post-goal_fin commits
+     (production edits, mixed diffs, test weakening, non-expanding edits,
+     binary diffs, or missing patch evidence). *)
 let is_planned_gate_kind = function
   | "human-gate" | "human-actor" -> true
   | _ -> false
@@ -861,14 +866,197 @@ let is_test_path raw_path =
                 || Tx.contains base "_spec.")) in
       in_test_dir || has_test_basename
 
+type diff_hunk = {
+  h_removed : string list;
+  h_added : string list;
+}
+
+let needs_test_patch (entries : (string * (int * int) option) list) =
+  match entries with
+  | [] -> false
+  | _ ->
+      let rec go has_del sum_a sum_d = function
+        | [] -> has_del && sum_a > sum_d
+        | (p, Some (a, d)) :: rest when is_test_path p && a > 0 && a >= d ->
+            go (has_del || d > 0) (sum_a + a) (sum_d + d) rest
+        | _ -> false in
+      go false 0 0 entries
+
+let parse_u0_hunks (patch : string) : diff_hunk list option =
+  let lines = String.split_on_char '\n' patch in
+  let flush cur_opt acc =
+    match cur_opt with
+    | None -> acc
+    | Some (rem_rev, add_rev) ->
+        { h_removed = List.rev rem_rev; h_added = List.rev add_rev } :: acc in
+  let rec go in_hunk seen_file seen_hunk_in_file cur_opt acc = function
+    | [] ->
+        if seen_file && not seen_hunk_in_file then None
+        else
+          let hunks = List.rev (flush cur_opt acc) in
+          if hunks = [] then None else Some hunks
+    | raw_ln :: rest ->
+        let n = String.length raw_ln in
+        let ln =
+          if n > 0 && raw_ln.[n - 1] = '\r' then String.sub raw_ln 0 (n - 1)
+          else raw_ln in
+        if String.starts_with ~prefix:"Binary files " ln
+           || String.starts_with ~prefix:"GIT binary patch" ln then None
+        else if String.starts_with ~prefix:"diff --git " ln then
+          if seen_file && not seen_hunk_in_file then None
+          else go false true false None (flush cur_opt acc) rest
+        else if String.starts_with ~prefix:"@@ " ln then
+          go true seen_file true (Some ([], [])) (flush cur_opt acc) rest
+        else if in_hunk && ln <> "\\ No newline at end of file" then
+          (match cur_opt with
+           | Some (rem_rev, add_rev) when String.starts_with ~prefix:"-" ln ->
+               let body = String.sub ln 1 (String.length ln - 1) in
+               go in_hunk seen_file seen_hunk_in_file (Some (body :: rem_rev, add_rev)) acc rest
+           | Some (rem_rev, add_rev) when String.starts_with ~prefix:"+" ln ->
+               let body = String.sub ln 1 (String.length ln - 1) in
+               go in_hunk seen_file seen_hunk_in_file (Some (rem_rev, body :: add_rev)) acc rest
+           | _ -> go in_hunk seen_file seen_hunk_in_file cur_opt acc rest)
+        else
+          go in_hunk seen_file seen_hunk_in_file cur_opt acc rest in
+  go false false false None [] lines
+
+(* Strip balanced OCaml (* ... *) and C/JS /* ... */ block comments across lines
+   while respecting double-quoted strings, then drop blank or line-comment-only
+   ('#', '//') lines so comment padding cannot masquerade as code. *)
+let strip_block_comments_line (ocaml_d, c_in) line =
+  let n = String.length line in
+  let buf = Buffer.create n in
+  let rec go i od ci in_str esc =
+    if i >= n then (od, ci, Buffer.contents buf)
+    else if in_str then
+      let ch = line.[i] in
+      Buffer.add_char buf ch;
+      if esc then go (i + 1) od ci true false
+      else if ch = '\\' then go (i + 1) od ci true true
+      else if ch = '"' then go (i + 1) od ci false false
+      else go (i + 1) od ci true false
+    else if od > 0 then
+      if i + 1 < n && line.[i] = '(' && line.[i + 1] = '*' then
+        go (i + 2) (od + 1) ci false false
+      else if i + 1 < n && line.[i] = '*' && line.[i + 1] = ')' then
+        go (i + 2) (od - 1) ci false false
+      else
+        go (i + 1) od ci false false
+    else if ci then
+      if i + 1 < n && line.[i] = '*' && line.[i + 1] = '/' then
+        go (i + 2) od false false false
+      else
+        go (i + 1) od true false false
+    else if i + 1 < n && line.[i] = '(' && line.[i + 1] = '*' then
+      go (i + 2) 1 ci false false
+    else if i + 1 < n && line.[i] = '/' && line.[i + 1] = '*' then
+      go (i + 2) od true false false
+    else if line.[i] = '"' then begin
+      Buffer.add_char buf '"';
+      go (i + 1) od ci true false
+    end else begin
+      Buffer.add_char buf line.[i];
+      go (i + 1) od ci false false
+    end in
+  go 0 ocaml_d c_in false false
+
+let filter_code_lines lines =
+  let rec go state acc = function
+    | [] -> List.rev acc
+    | line :: rest ->
+        let (od, ci, stripped) = strip_block_comments_line state line in
+        let t = String.trim stripped in
+        let is_comment =
+          t = ""
+          || String.starts_with ~prefix:"#" t
+          || String.starts_with ~prefix:"//" t
+          || t = "*)" || t = "*/" in
+        go (od, ci) (if is_comment then acc else t :: acc) rest in
+  go (0, false) [] lines
+
+let weakening_substrings = [
+  ".skip("; "test.skip"; "it.skip"; "describe.skip";
+  "xit("; "xdescribe("; "xtest(";
+  "pytest.mark.skip"; "@unittest.skip"; "unittest.skip";
+  "t.skip("; "t.skipnow(";
+  "let _ = ()";
+  "expect(true).tobe(true)"; "expect(true).toequal(true)";
+  "assert(true)"; "assert (true)";
+]
+
+let has_weakening_marker raw_line =
+  let t = String.lowercase_ascii (String.trim raw_line) in
+  List.exists (Tx.contains t) weakening_substrings
+  || Tx.has_word t "skip_if"
+  || t = "pass"
+  || String.starts_with ~prefix:"pass " t
+  || String.starts_with ~prefix:"pass#" t
+  || String.starts_with ~prefix:"pass;" t
+  || t = "assert true"
+  || String.starts_with ~prefix:"assert true;" t
+  || (Tx.contains t "assert_bool" && Tx.has_word t "true")
+
+let assertion_tokens = [
+  "assert_"; "qcheck2.test.make"; "assert "; "assert."; "assert(";
+  "expect("; "expect_eq"; "expect "; "self.assert"; "pytest.raises";
+  "alcotest.check";
+]
+
+let is_assertion_line line =
+  let l = String.lowercase_ascii (String.trim line) in
+  List.exists (Tx.contains l) assertion_tokens
+
+let count_assertions lines =
+  List.length (List.filter is_assertion_line lines)
+
+let non_ws_chars lines =
+  List.fold_left (fun acc s ->
+      let n = String.length s in
+      let rec count i c =
+        if i >= n then c
+        else
+          match s.[i] with
+          | ' ' | '\t' | '\r' | '\n' -> count (i + 1) c
+          | _ -> count (i + 1) (c + 1) in
+      acc + count 0 0) 0 lines
+
+let is_strengthening_test_patch (patch : string) =
+  match parse_u0_hunks patch with
+  | None | Some [] -> false
+  | Some hunks ->
+      List.for_all (fun h ->
+          h.h_added <> []
+          && not (List.exists has_weakening_marker h.h_added)
+          &&
+          let add_code = filter_code_lines h.h_added in
+          add_code <> []
+          &&
+          match h.h_removed with
+          | [] -> true
+          | removed ->
+              let rem_code = filter_code_lines removed in
+              let add_a = count_assertions add_code in
+              let rem_a = count_assertions rem_code in
+              List.length add_code > List.length rem_code
+              && add_a >= rem_a
+              && (add_a > rem_a || non_ws_chars add_code > non_ws_chars rem_code))
+        hunks
+
 let is_additive_test_only_commit (c : post_land_commit) =
   match c.plc_files with
   | Some (_ :: _ as fs) ->
-      List.for_all
-        (function
-          | (p, Some (a, 0)) -> is_test_path p && a > 0
-          | _ -> false)
-        fs
+      let strictly_additive =
+        List.for_all
+          (function
+            | (p, Some (a, 0)) -> is_test_path p && a > 0
+            | _ -> false)
+          fs in
+      if strictly_additive then true
+      else if needs_test_patch fs then
+        (match c.plc_patch with
+         | Some patch -> is_strengthening_test_patch patch
+         | None -> false)
+      else false
   | _ -> false
 
 let plug_post_land_commits ev =

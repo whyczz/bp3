@@ -396,7 +396,7 @@ let case_plug_7_desk_leak _ =
   assert_bool "3 refusals fires" (has_rule "desk_leak" (Warden.run (mk_ev [ mk_quest ~nodes:[ mk_ref 3 ] () ])))
 
 let case_plug_8_post_land_bugfix _ =
-  let plc = [ { Warden.plc_sha = "deadbeef123456"; plc_subject = "fix: missed edge case"; plc_ts = None; plc_files = None } ] in
+  let plc = [ { Warden.plc_sha = "deadbeef123456"; plc_subject = "fix: missed edge case"; plc_ts = None; plc_files = None; plc_patch = None } ] in
   let fs = Warden.run (mk_ev [ mk_quest ~post_land:plc () ]) in
   assert_bool "post_land fires" (has_rule "post_land_bugfix" fs);
   let f = find_rule "post_land_bugfix" fs in
@@ -710,7 +710,7 @@ let gen_finding =
   let open QCheck2.Gen in
   let rule = oneof_list [ "multi_active_quest"; "cycle_outlier"; "minor_only_bounce";
                           "vacuous_test_bounce"; "grade_inversion"; "coverage_gap";
-                          "desk_leak"; "human_gate_fix"; "post_land_bugfix"; "tool_retry_loop";
+                          "desk_leak"; "human_gate_fix"; "post_land_test_coverage"; "post_land_bugfix"; "tool_retry_loop";
                           "full_gate_in_author"; "context_bloat"; "human_steer" ] in
   let layer = oneof_list [ Warden.Git; Warden.Session ] in
   let sev = oneof_list [ Warden.Major; Warden.Minor ] in
@@ -1524,10 +1524,10 @@ let case_human_gate_fix_split_from_post_land_bugfix _ =
         entry ~ts:approve_ts ~to_:"landed" ~reason:"live dogfood ok" "approve";
       ];
       ne_samples = []; ne_diff_churn = None; ne_lane = None; ne_code_files = None } in
-  let c_dogfood = { Warden.plc_sha = "64a932c9999"; plc_subject = "fix: live dogfood tweak"; plc_ts = Some (sec "2026-12-04T10:05:00Z"); plc_files = None } in
-  let c_at_bound = { Warden.plc_sha = "77b932c9999"; plc_subject = "fix: exact approve second"; plc_ts = Some (sec "2026-12-04T10:10:00Z"); plc_files = None } in
-  let c_post = { Warden.plc_sha = "deadbeef000"; plc_subject = "fix: post-goal_fin hotfix"; plc_ts = Some (sec "2026-12-04T10:15:00Z"); plc_files = None } in
-  let c_nots = { Warden.plc_sha = "beefdead000"; plc_subject = "fix: missing ts"; plc_ts = None; plc_files = None } in
+  let c_dogfood = { Warden.plc_sha = "64a932c9999"; plc_subject = "fix: live dogfood tweak"; plc_ts = Some (sec "2026-12-04T10:05:00Z"); plc_files = None; plc_patch = None } in
+  let c_at_bound = { Warden.plc_sha = "77b932c9999"; plc_subject = "fix: exact approve second"; plc_ts = Some (sec "2026-12-04T10:10:00Z"); plc_files = None; plc_patch = None } in
+  let c_post = { Warden.plc_sha = "deadbeef000"; plc_subject = "fix: post-goal_fin hotfix"; plc_ts = Some (sec "2026-12-04T10:15:00Z"); plc_files = None; plc_patch = None } in
+  let c_nots = { Warden.plc_sha = "beefdead000"; plc_subject = "fix: missing ts"; plc_ts = None; plc_files = None; plc_patch = None } in
   (* 1. Pre-goal_fin commits during open human-gate -> human_gate_fix (Minor), 0 post_land_bugfix *)
   let nodes_hg = [ code_node; gate_node ~kind:"human-gate" ~approve_ts:"2026-12-04T10:10:00Z" ] in
   let fs_gate = Warden.run (mk_ev [ mk_quest ~nodes:nodes_hg ~post_land:[ c_dogfood; c_at_bound ] () ]) in
@@ -1581,9 +1581,9 @@ let case_feedback_applied_shas_exempt_post_land_bugfix _ =
   let other_fb =
     Option.get (Warden.parse_feedback_json ~quest:"q-other"
       {|{"quest":"q-other","proposals":[{"disposition":"applied 9999999"}]}|}) in
-  let c1 = { Warden.plc_sha = "c2a8922111111111111111111111111111111111"; plc_subject = "fix(warden): minor 1"; plc_ts = None; plc_files = None } in
-  let c2 = { Warden.plc_sha = "DBD7DDF222222222222222222222222222222222"; plc_subject = "fix(warden): minor 2"; plc_ts = None; plc_files = None } in
-  let c_unrec = { Warden.plc_sha = "9999999333333333333333333333333333333333"; plc_subject = "fix: unrecorded hotfix"; plc_ts = None; plc_files = None } in
+  let c1 = { Warden.plc_sha = "c2a8922111111111111111111111111111111111"; plc_subject = "fix(warden): minor 1"; plc_ts = None; plc_files = None; plc_patch = None } in
+  let c2 = { Warden.plc_sha = "DBD7DDF222222222222222222222222222222222"; plc_subject = "fix(warden): minor 2"; plc_ts = None; plc_files = None; plc_patch = None } in
+  let c_unrec = { Warden.plc_sha = "9999999333333333333333333333333333333333"; plc_subject = "fix: unrecorded hotfix"; plc_ts = None; plc_files = None; plc_patch = None } in
   (* All post-land commits recorded in q-auto feedback.json -> 0 post_land_bugfix *)
   let ev_clean = mk_ev ~feedback_records:[ fb; other_fb ]
       [ mk_quest ~quest:"q-auto" ~nodes:[ clean_node () ] ~post_land:[ c1; c2 ] () ] in
@@ -1629,7 +1629,7 @@ let law_post_land_commit_split_conserves_commits =
             { Warden.plc_sha = Printf.sprintf "sha%04d" i;
               plc_subject = "s";
               plc_ts = Option.map sec m_opt;
-              plc_files = None }) raw_ts in
+              plc_files = None; plc_patch = None }) raw_ts in
       let (gate_cs, post_cs) = Warden.classify_post_land_commits [ code_node; gate_node ] commits in
       let conserved = List.length gate_cs + List.length post_cs = List.length commits in
       let gate_ok =
@@ -2555,8 +2555,8 @@ let case_additive_test_only_post_land_split_and_fail_closed _ =
   assert_equal None (Warden_io.parse_numstat_entries "-\t0\ttest/half.bin");
   assert_equal None (Warden_io.parse_numstat_entries "1\t2\t");
   (* 3. Strictly additive test-only commit -> Minor post_land_test_coverage, 0 post_land_bugfix *)
-  let mk_plc sha subj files =
-    { Warden.plc_sha = sha; plc_subject = subj; plc_ts = None; plc_files = files } in
+  let mk_plc ?(patch = None) sha subj files =
+    { Warden.plc_sha = sha; plc_subject = subj; plc_ts = None; plc_files = files; plc_patch = patch } in
   let c_add_test =
     mk_plc "aaaa11112222" "test: add materials regression"
       (Some [ ("test/test_materials.ml", Some (18, 0)); ("extension.test.mjs", Some (5, 0)) ]) in
@@ -2568,19 +2568,152 @@ let case_additive_test_only_post_land_split_and_fail_closed _ =
   assert_equal Warden.Git f_tc.layer;
   assert_equal ~printer:Fun.id "1 commits" f_tc.observed;
   assert_equal ~printer:Fun.id "git:aaaa111" f_tc.evidence_ref;
-  (* 4. Weakened test line (d > 0), mixed prod+test, config/script, 0-add, binary, empty, and None all fail closed to Major post_land_bugfix *)
+  (* 3b. Ticket #101: hunk-verified d>0 assertion strengthening (46ef5a2 +4/-1 and multi-file 3df64ce +10/-1/+1/-0) -> Minor post_land_test_coverage *)
+  let patch_46ef5a2 =
+    "diff --git a/test/test_skill_contracts.ml b/test/test_skill_contracts.ml\n\
+     index d675814..dfe19f0 100644\n\
+     --- a/test/test_skill_contracts.ml\n\
+     +++ b/test/test_skill_contracts.ml\n\
+     @@ -195 +195,4 @@ let check_navigation skill text =\n\
+     -        \"--topic\";\n\
+     +        (if skill = \"tutor\" then\n\
+     +           \"be --json sessions search Jacobian --topic ml/karpathy\"\n\
+     +         else \"be --json quiz due --topic ml/karpathy\");\n\
+     +        \"# literal hash stays code\";\n" in
+  let c_46ef5a2 =
+    mk_plc ~patch:(Some patch_46ef5a2) "46ef5a2735e6" "test(skills): require exact read examples"
+      (Some [ ("test/test_skill_contracts.ml", Some (4, 1)) ]) in
+  let patch_3df64ce =
+    "diff --git a/extensions/book-eater/test/extension.test.mjs b/extensions/book-eater/test/extension.test.mjs\n\
+     index 89141f6..4b6a81e 100644\n\
+     --- a/extensions/book-eater/test/extension.test.mjs\n\
+     +++ b/extensions/book-eater/test/extension.test.mjs\n\
+     @@ -1301,0 +1302 @@ test(\"picker\")\n\
+     +  assert.deepEqual(run(\"sessions\",\"search\",\"parentOnly\"), [parent.sessionId]);\n\
+     diff --git a/test/test_sessions_lifecycle.ml b/test/test_sessions_lifecycle.ml\n\
+     index 537df05..4c4a834 100644\n\
+     --- a/test/test_sessions_lifecycle.ml\n\
+     +++ b/test/test_sessions_lifecycle.ml\n\
+     @@ -178 +178,9 @@ let scoped _ =\n\
+     -      assert_equal 2 (List.length (list [ \"--root\"; root ]));\n\
+     +      ignore (cli [ \"tree\"; \"focus\"; child ]);\n\
+     +      let focus () = cli [ \"tree\"; \"show\" ] |> member \"focus_topic\" |> to_string in\n\
+     +      assert_equal child (focus ());\n\
+     +      let topics = list [ \"--root\"; root ] |> List.map topic_of |> List.sort String.compare in\n\
+     +      assert_equal [ root; child ] topics;\n\
+     @@ -188,0 +196 @@ let scoped _ =\n\
+     +      assert_equal child (focus ());\n" in
+  let c_3df64ce =
+    mk_plc ~patch:(Some patch_3df64ce) "3df64ce9b6e1" "test(study): verify scoped origins and parent capture"
+      (Some [ ("extensions/book-eater/test/extension.test.mjs", Some (1, 0));
+              ("test/test_sessions_lifecycle.ml", Some (10, 1)) ]) in
+  let patch_skip_name =
+    "diff --git a/test/test_edge.ml b/test/test_edge.ml\n\
+     --- a/test/test_edge.ml\n\
+     +++ b/test/test_edge.ml\n\
+     @@ -10 +10,3 @@\n\
+     -  assert_equal 0 (List.length xs);\n\
+     +  let test_skip_empty () = assert_equal [] xs in\n\
+     +  test_skip_empty ();\n\
+     +  assert_equal 0 (List.length xs);\n" in
+  let c_skip_name =
+    mk_plc ~patch:(Some patch_skip_name) "555566667777" "test: add test_skip_empty helper"
+      (Some [ ("test/test_edge.ml", Some (3, 1)) ]) in
+  List.iter (fun (label, c) ->
+      let fs = Warden.run (mk_ev [ mk_quest ~post_land:[ c ] () ]) in
+      assert_bool (label ^ " must fire Minor post_land_test_coverage")
+        (has_rule "post_land_test_coverage" fs && (find_rule "post_land_test_coverage" fs).severity = Warden.Minor);
+      assert_bool (label ^ " must NOT fire post_land_bugfix")
+        (not (has_rule "post_land_bugfix" fs)))
+    [ ("46ef5a2 4+/1-", c_46ef5a2);
+      ("3df64ce multi-file 10+/1-", c_3df64ce);
+      ("legitimate test_skip_empty name", c_skip_name) ];
+  (* 4. Weakened test line (d > 0 without patch or with weakening/non-expanding patch), mixed prod+test, config/script, 0-add, binary, empty, and None all fail closed to Major post_land_bugfix *)
+  let patch_deleted_assert_padded =
+    "diff --git a/test/test_materials.ml b/test/test_materials.ml\n\
+     --- a/test/test_materials.ml\n\
+     +++ b/test/test_materials.ml\n\
+     @@ -10 +10,3 @@\n\
+     -  assert_equal 4 (List.length rows);\n\
+     +  let _ = rows in\n\
+     +  let x = 1 in\n\
+     +  ignore x;\n" in
+  let patch_comment_padded =
+    "diff --git a/test/test_materials.ml b/test/test_materials.ml\n\
+     --- a/test/test_materials.ml\n\
+     +++ b/test/test_materials.ml\n\
+     @@ -10 +10,3 @@\n\
+     -  assert_equal 4 (List.length rows);\n\
+     +  (* comment line 1\n\
+     +     comment line 2 *)\n\
+     +  // js comment\n" in
+  let patch_shorter_assert_swap =
+    "diff --git a/test/test_materials.ml b/test/test_materials.ml\n\
+     --- a/test/test_materials.ml\n\
+     +++ b/test/test_materials.ml\n\
+     @@ -10 +10,2 @@\n\
+     -  assert_equal [ root; child; leaf ] (sorted_topics rows);\n\
+     +  assert_equal 1 1;\n\
+     +  let a = 0 in\n" in
+  let patch_skip_marker =
+    "diff --git a/test/test_materials.ml b/test/test_materials.ml\n\
+     --- a/test/test_materials.ml\n\
+     +++ b/test/test_materials.ml\n\
+     @@ -10 +10,3 @@\n\
+     -  assert_equal 1 x;\n\
+     +  skip_if true \"later\";\n\
+     +  assert_equal 1 x;\n\
+     +  assert_equal 2 y;\n" in
+  let patch_tautology =
+    "diff --git a/test/test_materials.ml b/test/test_materials.ml\n\
+     --- a/test/test_materials.ml\n\
+     +++ b/test/test_materials.ml\n\
+     @@ -10 +10,3 @@\n\
+     -  assert_equal 1 x;\n\
+     +  assert_bool \"ok\" true;\n\
+     +  assert_equal 1 x;\n\
+     +  assert_equal 2 y;\n" in
+  let patch_1_1_swap =
+    "diff --git a/test/test_materials.ml b/test/test_materials.ml\n\
+     --- a/test/test_materials.ml\n\
+     +++ b/test/test_materials.ml\n\
+     @@ -2 +2 @@\n\
+     -line2\n\
+     +line2_changed\n" in
+  let patch_binary =
+    "diff --git a/test/test_materials.ml b/test/test_materials.ml\n\
+     Binary files a/test/test_materials.ml and b/test/test_materials.ml differ\n" in
+  let patch_zero_hunk_file =
+    "diff --git a/test/test_a.ml b/test/test_a.ml\n\
+     --- a/test/test_a.ml\n\
+     +++ b/test/test_a.ml\n\
+     @@ -1 +1,2 @@\n\
+     -assert_equal 1 x;\n\
+     +assert_equal 1 x;\n\
+     +assert_equal 2 y;\n\
+     diff --git a/test/test_b.ml b/test/test_b.ml\n\
+     old mode 100644\n\
+     new mode 100755\n" in
   let fail_closed_cases = [
-    ("weakened test line", Some [ ("test/test_materials.ml", Some (2, 1)) ]);
-    ("mixed prod+test", Some [ ("src/foo.ml", Some (1, 0)); ("test/test_foo.ml", Some (10, 0)) ]);
-    ("test config dune", Some [ ("test/unit/dune", Some (3, 0)) ]);
-    ("scripts/ prefix", Some [ ("scripts/test_helper.sh", Some (5, 0)) ]);
-    ("zero additions", Some [ ("test/test_foo.ml", Some (0, 0)) ]);
-    ("binary test file", Some [ ("test/snapshot.png", None) ]);
-    ("empty file list", Some []);
-    ("missing numstat None", None);
+    ("weakened test line no patch", Some [ ("test/test_materials.ml", Some (2, 1)) ], None);
+    ("deleted assertion padded with non-asserts", Some [ ("test/test_materials.ml", Some (3, 1)) ], Some patch_deleted_assert_padded);
+    ("comment-padded deletion", Some [ ("test/test_materials.ml", Some (3, 1)) ], Some patch_comment_padded);
+    ("shorter equal-assertion swap + padding", Some [ ("test/test_materials.ml", Some (2, 1)) ], Some patch_shorter_assert_swap);
+    ("skip_if marker added", Some [ ("test/test_materials.ml", Some (3, 1)) ], Some patch_skip_marker);
+    ("tautology assert_bool true", Some [ ("test/test_materials.ml", Some (3, 1)) ], Some patch_tautology);
+    ("1-for-1 non-expanding edit", Some [ ("test/test_materials.ml", Some (1, 1)) ], Some patch_1_1_swap);
+    ("binary patch marker", Some [ ("test/test_materials.ml", Some (3, 1)) ], Some patch_binary);
+    ("multi-file with 0-hunk file", Some [ ("test/test_a.ml", Some (2, 1)); ("test/test_b.ml", Some (1, 0)) ], Some patch_zero_hunk_file);
+    ("mixed prod+test", Some [ ("src/foo.ml", Some (1, 0)); ("test/test_foo.ml", Some (10, 0)) ], Some patch_46ef5a2);
+    ("test config dune", Some [ ("test/unit/dune", Some (3, 0)) ], None);
+    ("scripts/ prefix", Some [ ("scripts/test_helper.sh", Some (5, 0)) ], None);
+    ("zero additions", Some [ ("test/test_foo.ml", Some (0, 0)) ], None);
+    ("binary test file", Some [ ("test/snapshot.png", None) ], None);
+    ("empty file list", Some [], None);
+    ("missing numstat None", None, None);
   ] in
-  List.iter (fun (label, files) ->
-      let c = mk_plc "deadbeef9999" ("test: " ^ label) files in
+  List.iter (fun (label, files, patch) ->
+      let c = mk_plc ~patch "deadbeef9999" ("test: " ^ label) files in
       let fs = Warden.run (mk_ev [ mk_quest ~post_land:[ c ] () ]) in
       assert_bool (label ^ " must fire Major post_land_bugfix")
         (has_rule "post_land_bugfix" fs && (find_rule "post_land_bugfix" fs).severity = Warden.Major);
@@ -2605,17 +2738,39 @@ let law_additive_test_only_fails_closed =
     ] in
   let stat_gen = option (pair (int_range 0 20) (int_range 0 5)) in
   let files_gen = option (list_size (int_range 0 4) (pair path_gen stat_gen)) in
-  QCheck2.Test.make ~count:200 ~name:"law_additive_test_only_fails_closed" files_gen
-    (fun plc_files ->
-       let c = { Warden.plc_sha = "abcdef1234"; plc_subject = "t"; plc_ts = None; plc_files } in
+  let good_patch =
+    "diff --git a/test/unit/test_a.ml b/test/unit/test_a.ml\n\
+     --- a/test/unit/test_a.ml\n\
+     +++ b/test/unit/test_a.ml\n\
+     @@ -5 +5,2 @@\n\
+     -assert_equal 1 x;\n\
+     +assert_equal 1 x;\n\
+     +assert_equal 2 y;\n" in
+  let bad_patch =
+    "diff --git a/test/unit/test_a.ml b/test/unit/test_a.ml\n\
+     --- a/test/unit/test_a.ml\n\
+     +++ b/test/unit/test_a.ml\n\
+     @@ -5 +5,2 @@\n\
+     -assert_equal 1 x;\n\
+     +let _ = x;\n\
+     +let _ = y;\n" in
+  let patch_gen = oneof [ return None; return (Some good_patch); return (Some bad_patch) ] in
+  QCheck2.Test.make ~count:250 ~name:"law_additive_test_only_fails_closed" (pair files_gen patch_gen)
+    (fun (plc_files, plc_patch) ->
+       let c = { Warden.plc_sha = "abcdef1234"; plc_subject = "t"; plc_ts = None; plc_files; plc_patch } in
        let expected =
          match plc_files with
          | Some (_ :: _ as fs) ->
-             List.for_all
-               (function
-                 | (p, Some (a, 0)) -> Warden.is_test_path p && a > 0
-                 | _ -> false)
-               fs
+             let strictly_add =
+               List.for_all
+                 (function
+                   | (p, Some (a, 0)) -> Warden.is_test_path p && a > 0
+                   | _ -> false)
+                 fs in
+             if strictly_add then true
+             else if Warden.needs_test_patch fs then
+               plc_patch = Some good_patch
+             else false
          | _ -> false in
        Warden.is_additive_test_only_commit c = expected)
 

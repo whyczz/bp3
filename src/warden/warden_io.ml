@@ -172,27 +172,33 @@ let is_release_only_path q path =
   || path = "src/quest/gitx.ml"
   || path = "VERSION"
 
-let file_is_status_only_at ~q ~sha:_ path =
-  is_status_only_path q path
-
-(* Single git diff-tree --numstat --no-renames call per post-land commit:
+(* Single git diff-tree --numstat --no-renames call per post-land commit,
+   plus a gated -p -U0 fetch only when Warden.needs_test_patch holds:
    - None => exempt status-only or release-only commit
-   - Some None => git failure, malformed numstat, or empty diff (fail closed to Major)
-   - Some (Some entries) => non-exempt commit with per-file numstat entries *)
-let inspect_post_land_commit ~q ~sha ~subj =
+   - Some plc => non-exempt commit (plc_files = None on git/numstat failure,
+     failing closed to Major post_land_bugfix). *)
+let inspect_post_land_commit ~q ~sha ~subj ~ts : Warden.post_land_commit option =
+  let mk plc_files plc_patch =
+    Some { Warden.plc_sha = sha; plc_subject = subj; plc_ts = ts; plc_files; plc_patch } in
   let out, code = git_out [ "diff-tree"; "--no-commit-id"; "--numstat"; "--no-renames"; "-r"; sha ] in
-  if code <> 0 then Some None
+  if code <> 0 then mk None None
   else
     match parse_numstat_entries out with
-    | None -> Some None
-    | Some [] -> Some None
+    | None | Some [] -> mk None None
     | Some entries ->
         let files = List.map fst entries in
         let exempt =
-          List.for_all (file_is_status_only_at ~q ~sha) files
+          List.for_all (is_status_only_path q) files
           || (is_release_subject subj && List.for_all (is_release_only_path q) files) in
         if exempt then None
-        else Some (Some entries)
+        else
+          let plc_patch =
+            if Warden.needs_test_patch entries then
+              let pout, pcode =
+                git_out [ "diff-tree"; "--no-commit-id"; "-p"; "-U0"; "--no-renames"; "-r"; sha ] in
+              if pcode = 0 && String.trim pout <> "" then Some pout else None
+            else None in
+          mk (Some entries) plc_patch
 
 let last_land_commit (nodes : Warden.node_evidence list) =
   let all_terminal = nodes <> [] && List.for_all (fun (ne : Warden.node_evidence) ->
@@ -276,11 +282,8 @@ let post_land_commits_for q nodes =
                           | Some i2 ->
                               let ct_s = String.sub ln (i1 + 1) (i2 - i1 - 1) in
                               let subj = String.sub ln (i2 + 1) (String.length ln - i2 - 1) in
-                              match inspect_post_land_commit ~q ~sha ~subj with
-                              | None -> None
-                              | Some plc_files ->
-                                  Some { Warden.plc_sha = sha; plc_subject = subj;
-                                         plc_ts = float_of_string_opt ct_s; plc_files }))
+                              inspect_post_land_commit ~q ~sha ~subj
+                                ~ts:(float_of_string_opt ct_s)))
 
 (* ---------- full-session discovery, human-log & query (warden-planned-gates session.2) ---------- *)
 
