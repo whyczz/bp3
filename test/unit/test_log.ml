@@ -74,7 +74,13 @@ let case_strip_tag_heading _ =
   assert_equal ~printer:Fun.id "v0.2.0"
     (Log.strip_tag_heading ~tag:"v0.2.0" "# v0.2.0");
   assert_equal ~printer:Fun.id "Plain subject"
-    (Log.strip_tag_heading ~tag:"v1.0.0" "Plain subject")
+    (Log.strip_tag_heading ~tag:"v1.0.0" "Plain subject");
+  assert_equal ~printer:Fun.id "v0.48.10 \xe2\x80\x94 Next release"
+    (Log.strip_tag_heading ~tag:"v0.48.1" "# v0.48.10 \xe2\x80\x94 Next release");
+  assert_equal ~printer:Fun.id "v0.48.1-rc1"
+    (Log.strip_tag_heading ~tag:"v0.48.1" "# v0.48.1-rc1");
+  assert_equal ~printer:Fun.id "Hotfix"
+    (Log.strip_tag_heading ~tag:"v0.48.1" "v0.48.1: Hotfix")
 
 let case_author_filter_fail_closed _ =
   assert_bool "Unfiltered matches any"
@@ -464,6 +470,11 @@ let case_io_real_git_sqlite_linking_branches_and_warnings _ =
           assert_equal [ "W_IDENTITY_UNSET" ]
             (List.map (fun (w : Log.warning) -> w.w_code) rep.rep_warnings))
 
+let case_cli_parse_args_trim_format _ =
+  match Log_cli.parse_args ~now_s:1797187200 [ "--format"; " table " ] with
+  | Ok q -> assert_equal ~printer:Fun.id "table" q.fmt
+  | Error e -> assert_failure ("unexpected error: " ^ e.ce_code)
+
 let () =
   run_test_tt_main
     ("log"
@@ -474,6 +485,7 @@ let () =
             "case_author_filter_fail_closed" >:: case_author_filter_fail_closed;
             "case_git_plumbing_parsers" >:: case_git_plumbing_parsers;
             "case_link_assemble_and_render" >:: case_link_assemble_and_render;
+            "case_cli_parse_args_trim_format" >:: case_cli_parse_args_trim_format;
             "case_io_absent_v4_corrupt_and_unknown_repo" >:: case_io_absent_v4_corrupt_and_unknown_repo;
             "case_io_real_git_sqlite_linking_branches_and_warnings"
             >:: case_io_real_git_sqlite_linking_branches_and_warnings;

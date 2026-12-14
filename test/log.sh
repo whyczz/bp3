@@ -68,10 +68,8 @@ printf '%s\n' '{"version":1,"quest":"2026-12-12-alpha-q","title":"Alpha Feed","s
 git -C "$alpha" add .
 GIT_AUTHOR_DATE="2026-12-12T12:00:00Z" GIT_COMMITTER_DATE="2026-12-20T12:00:00Z" \
   git -C "$alpha" commit -qm "docs(quest): scope alpha feed"
-git -C "$alpha" tag -a --cleanup=verbatim v0.1.0 -m "# v0.1.0 — Alpha Feed" \
-  >/dev/null 2>&1 || true
 GIT_COMMITTER_DATE="2026-12-12T15:00:00Z" \
-  git -C "$alpha" tag -f -a --cleanup=verbatim v0.1.0 -m "# v0.1.0 — Alpha Feed" >/dev/null
+  git -C "$alpha" tag -a --cleanup=verbatim v0.1.0 -m "# v0.1.0 — Alpha Feed" >/dev/null
 GIT_COMMITTER_DATE="2026-12-12T16:00:00Z" \
   git -C "$alpha" tag -a v0.1.1 -m "Standalone fix" >/dev/null
 

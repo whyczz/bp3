@@ -260,6 +260,13 @@ let strip_leading_sep s =
   | Some rest -> String.trim rest
   | None -> s
 
+let has_tag_boundary rest =
+  rest = ""
+  || rest.[0] = ' ' || rest.[0] = '\t'
+  || List.exists
+       (fun prefix -> Option.is_some (Util.strip_prefix ~prefix rest))
+       [ "\xe2\x80\x94"; "\xe2\x80\x93"; "--"; ":" ]
+
 let strip_tag_heading ~tag subject =
   let s = String.trim subject in
   if s = "" then tag
@@ -270,8 +277,8 @@ let strip_tag_heading ~tag subject =
       | None -> s in
     let cleaned =
       match Util.strip_prefix ~prefix:tag s with
-      | Some rest -> strip_leading_sep rest
-      | None -> s in
+      | Some rest when has_tag_boundary rest -> strip_leading_sep rest
+      | _ -> s in
     if cleaned = "" then tag else cleaned
 
 (* ---------- Pure NUL/RS git plumbing parsers ---------- *)

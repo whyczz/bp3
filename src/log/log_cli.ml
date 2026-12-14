@@ -152,9 +152,11 @@ let parse_args ~now_s args : (Log.query, cli_err) result =
                                     | Some (Ok (v, rest)) ->
                                         if acc.rf_fmt <> None then
                                           cli_usage "duplicate flag --format"
-                                        else if v = "json" || v = "table" then
-                                          go { acc with rf_fmt = Some v } rest
-                                        else cli_usage "--format must be json or table"
+                                        else
+                                          let fmt = String.trim v in
+                                          if fmt = "json" || fmt = "table" then
+                                            go { acc with rf_fmt = Some fmt } rest
+                                          else cli_usage "--format must be json or table"
                                     | None -> (
                                         match args with
                                         | [] -> Ok acc

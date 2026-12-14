@@ -25,15 +25,15 @@ let db_err_of_detail detail =
       ("SQLite error: " ^ detail) 1
 
 let detail_of_db_json j =
-  match Yojson.Safe.Util.(j |> member "error" |> member "facts" |> member "detail") with
+  match j |> Util.member "error" |> Util.member "facts" |> Util.member "detail" with
   | `String s when s <> "" -> s
   | _ -> Yojson.Safe.to_string j
 
-let dedup_preserve xs =
+let dedup_preserve ~case_sensitive xs =
   let rec go seen acc = function
     | [] -> List.rev acc
     | x :: rest ->
-        let k = String.lowercase_ascii x in
+        let k = if case_sensitive then x else String.lowercase_ascii x in
         if List.mem k seen then go seen acc rest
         else go (k :: seen) (x :: acc) rest in
   go [] [] xs
@@ -79,7 +79,7 @@ let select_repos ~requested (all : Repo_store.repo list) : (Repo_store.repo list
   match requested with
   | [] -> Ok all
   | names ->
-      let uniq = dedup_preserve names in
+      let uniq = dedup_preserve ~case_sensitive:true names in
       let rec resolve acc = function
         | [] ->
             Ok
@@ -506,7 +506,7 @@ let resolve_repo_author_filter ~git_env ~timeout_s ~(repo : Repo_store.repo) ~(q
               if s = "" then [] else [ s ]
           | _ -> [] in
         read_cfg "user.email" @ read_cfg "user.name" in
-    let combined = dedup_preserve (mine_ids @ query.authors) in
+    let combined = dedup_preserve ~case_sensitive:false (mine_ids @ query.authors) in
     if query.mine && combined = [] then
       let w =
         {
