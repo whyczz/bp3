@@ -2731,34 +2731,39 @@ let infer_execution_step_phases ?full_text text =
    (/auto-red-ink, /red-ink, /quest), /induct kickoff turns (even same-second),
    and unrelated-quest turns while preserving genuine mid-author human steers
    (including legacy direct sessions and sessions that switch quests later). *)
-let bound_author_steer_steps ~quest ~induct_floor_ts ~step_phases ~markers ~turns raw_steps =
+let bound_author_steer_steps ?max_step ~quest ~induct_floor_ts ~step_phases ~markers ~turns raw_steps =
   if raw_steps = [] then []
   else
     let max_raw_step = List.fold_left (fun acc (s, _) -> max acc s) 0 raw_steps in
+    let cap = match max_step with Some m -> max m max_raw_step | None -> max_raw_step in
     let quests_at step =
       List.filter_map (fun (m : step_marker) -> if m.sm_step = step then Some m.sm_quest else None) markers in
     let turn_at step =
       List.find_opt (fun (ht : Tx.human_turn) -> ht.ht_step = step) turns in
+    let is_pure_induct_turn (ht : Tx.human_turn) =
+      text_has_induct_slash ht.ht_human_said
+      && not (text_has_planning_marker ht.ht_human_said) in
     let targeted_user =
       List.filter_map (fun (ht : Tx.human_turn) ->
-          if text_has_induct_slash ht.ht_human_said
+          if ht.ht_step <= cap
+             && is_pure_induct_turn ht
              && List.mem quest (extract_text_quest_targets ht.ht_human_said)
           then Some ht.ht_step
           else None) turns in
     let untargeted_user =
       List.filter_map (fun (ht : Tx.human_turn) ->
-          if ht.ht_step <= max_raw_step
-             && text_has_induct_slash ht.ht_human_said
+          if ht.ht_step <= cap
+             && is_pure_induct_turn ht
              && extract_text_quest_targets ht.ht_human_said = []
           then Some ht.ht_step
           else None) turns in
     let targeted_phase =
       List.filter_map (fun (s, ph) ->
-          if ph = "induct" && List.mem quest (quests_at s) then Some s else None)
+          if s <= cap && ph = "induct" && List.mem quest (quests_at s) then Some s else None)
         step_phases in
     let untargeted_phase =
       List.filter_map (fun (s, ph) ->
-          if ph = "induct" && s <= max_raw_step && quests_at s = [] then Some s else None)
+          if s <= cap && ph = "induct" && quests_at s = [] then Some s else None)
         step_phases in
     let kickoff_step =
       match Tx.max_int_opt targeted_user with
@@ -2794,6 +2799,7 @@ let bound_author_steer_steps ~quest ~induct_floor_ts ~step_phases ~markers ~turn
         | Some ht -> text_has_planning_marker ht.ht_human_said
         | None -> false in
       if turn_plan then true
+      else if kickoff_step <> None then false
       else
         let after_floor =
           match induct_floor_ts with

@@ -1040,8 +1040,12 @@ let bound_author_traces ~quest (traces : Tx.joined_trace list) =
           let step_phases = exec_phases_for sf in
           let markers = cached_session_markers cache sf in
           let turns = cached_turns cache sf in
+          let max_step =
+            List.fold_left (fun acc (e : Tx.tool_event) -> max acc e.te_step)
+              (List.fold_left (fun acc (s, _) -> max acc s) 0 tr.jt_user_steps)
+              tr.jt_events in
           let bounded =
-            Warden.bound_author_steer_steps ~quest ~induct_floor_ts
+            Warden.bound_author_steer_steps ~max_step ~quest ~induct_floor_ts
               ~step_phases ~markers ~turns tr.jt_user_steps in
           { tr with jt_user_steps = bounded })
       traces

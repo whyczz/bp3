@@ -2972,7 +2972,44 @@ let case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_
   (* 5. toolResult stdout quoting /induct or /red-ink does NOT inject fake execution phases *)
   let stdout_noise =
     pi_res ~id:"rn" ~ts:"2026-12-13T10:00:03.000Z" ~cid:"cn" "AGENTS.md mentions /induct and /auto-red-ink and e handoff" in
-  assert_equal [] (Warden.infer_execution_step_phases stdout_noise)
+  assert_equal [] (Warden.infer_execution_step_phases stdout_noise);
+  (* 6. Multi-node session: a later /induct <quest> + desk prepare for n2 must NOT shadow n1's mid-author steer *)
+  let sha_n2 = "1234567890abcdef1234567890abcdef12345678" in
+  let multi_node_text = String.concat "\n" [
+    {|{"type":"session","id":"pi-multi","timestamp":"2026-12-13T10:00:00.000Z","cwd":"/r"}|};
+    pi_user ~id:"u1" ~ts:"2026-12-13T10:00:01.000Z" "start";
+    pi_user ~id:"u2" ~ts:"2026-12-13T10:00:02.000Z" ("/induct " ^ q);
+    pi_cm ~id:"a1" ~ts:"2026-12-13T10:00:03.000Z" ~cid:"c1" ("await tools.bash({ command: 'bp3 harness desk prepare --quest " ^ q ^ "' });");
+    pi_res ~id:"r1" ~ts:"2026-12-13T10:00:03.100Z" ~cid:"c1" "{\"ok\":true}";
+    pi_user ~id:"u3" ~ts:"2026-12-13T10:00:05.000Z" "mid-author steer on n1";
+    pi_cm ~id:"a2" ~ts:"2026-12-13T10:00:08.000Z" ~cid:"c2" ("await tools.bash({ command: 'bp3 q " ^ q ^ " n n1 e handoff --commit " ^ sha ^ "' });");
+    pi_res ~id:"r2" ~ts:"2026-12-13T10:00:08.100Z" ~cid:"c2" ("{\"ok\":true,\"quest\":\"" ^ q ^ "\",\"node\":\"n1\",\"state\":\"handed_off\",\"commit\":\"" ^ sha ^ "\"}");
+    pi_user ~id:"u4" ~ts:"2026-12-13T10:00:12.000Z" ("/induct " ^ q ^ " continue n2");
+    pi_cm ~id:"a3" ~ts:"2026-12-13T10:00:15.000Z" ~cid:"c3" ("await tools.bash({ command: 'bp3 q " ^ q ^ " n n2 e handoff --commit " ^ sha_n2 ^ "' });");
+    pi_res ~id:"r3" ~ts:"2026-12-13T10:00:15.100Z" ~cid:"c3" ("{\"ok\":true,\"quest\":\"" ^ q ^ "\",\"node\":\"n2\",\"state\":\"handed_off\",\"commit\":\"" ^ sha_n2 ^ "\"}");
+  ] in
+  let mn_phases = Warden.infer_execution_step_phases multi_node_text in
+  let (mn_markers, _) = Warden.extract_transcript_quest_markers multi_node_text in
+  let mn_turns = Pi_tx.parse_interactions multi_node_text in
+  let mn_ptx = Pi_tx.parse multi_node_text in
+  let mn_ws =
+    Pi_tx.assign mn_ptx [
+      ("n1#1", Option.get (Tx.seconds "2026-12-13T10:00:01.000Z"), Option.get (Tx.seconds "2026-12-13T10:00:08.000Z"));
+      ("n2#1", Option.get (Tx.seconds "2026-12-13T10:00:10.000Z"), Option.get (Tx.seconds "2026-12-13T10:00:15.000Z"));
+    ] in
+  let w_n1 = List.nth mn_ws 0 and w_n2 = List.nth mn_ws 1 in
+  let n1_max = List.fold_left (fun acc (e : Tx.tool_event) -> max acc e.te_step) 0 w_n1.w_events in
+  let n2_max = List.fold_left (fun acc (e : Tx.tool_event) -> max acc e.te_step) 0 w_n2.w_events in
+  let n1_bounded =
+    Warden.bound_author_steer_steps ~max_step:n1_max ~quest:q ~induct_floor_ts:None
+      ~step_phases:mn_phases ~markers:mn_markers ~turns:mn_turns w_n1.w_user_steps in
+  let n2_bounded =
+    Warden.bound_author_steer_steps ~max_step:n2_max ~quest:q ~induct_floor_ts:None
+      ~step_phases:mn_phases ~markers:mn_markers ~turns:mn_turns w_n2.w_user_steps in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 6 ] (List.map fst n1_bounded);
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [] (List.map fst n2_bounded)
 
 let suite =
   "warden" >::: [
