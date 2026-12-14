@@ -1,0 +1,441 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-pi-metrics-and-author-windows",
+  "status": "proposed",
+  "date": "2026-12-13",
+  "title": "Pi Codemode Metrics, Per-Role Joins & Author-Window Steering Bounds (#99, #100)",
+  "tldr": "Recover Pi codemode author handoffs and partial specialist grade metrics with per-role diagnostics, and exclude pre-induct/foreign-quest turns from Warden human_steer.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [99, 100],
+  "chapters": {
+    "shape": {
+      "problem": "Two transcript-to-metrics/Warden defects affect Pi sessions: (1) Pi codemode handoffs invoking tools.bash with constructed bp3 commands measure 0/8 author handoffs, while multi-role specialist grade scrapes drop whole spans on one missing/ambiguous role and fail to report per-role join gaps (Ticket #99, predictor 2026-12-13-domain-taxonomy-and-topics); (2) when quest registration precedes /auto-red-ink and unrelated quest design before /induct in the same Pi session, Metrics.author_spans starts node 1 at the create edge so Warden plug_human_steer_session flags pre-induct planning and foreign-quest turns as Major human_steer (Ticket #100, book-eater 2026-12-13-study-branches-v2).",
+      "goal": "Link Pi codemode handoffs via verified receipts and toolResult timestamps without breaking diff/read-only negative guards; recover partial multi-role specialist grade metrics with explicit per-role unmeasured/ambiguous diagnostics while preserving scrape_view integrity-only ok semantics; and bound author-window steering to post-induct in-quest turns while preserving true mid-author steers.",
+      "demo": [
+        "$ bp3 q <quest> metrics scrape -> Pi codemode tools.bash handoffs link author metrics and partial specialist grades write verified roles while reporting role_joins diagnostics per role",
+        "$ bp3 warden <quest> -> registration -> /auto-red-ink -> unrelated quest design -> /induct -> mid-author steer reports only the true mid-author steer (0 planning/foreign false positives)"
+      ],
+      "success_picture": [
+        "Pi codemode handoffs with wrapped/prefixed/stringified JSON receipts or multi-command codemode scripts link accurately to author windows using verified receipts and [sc_start, sc_end] timestamps, keeping git-show '+ {...}' diff lines and read-only calls rejected.",
+        "Multi-role grade scraping groups by role before per-role join_line tie-breaking, supports brief-filename role fallback without mutating Tx, writes metrics for verified specialist roles on partial results, preserves Metrics.buckets_add_up and integrity-only scrape_view ok, and surfaces orthogonal per-role role_joins diagnostics.",
+        "Warden plug_human_steer_session excludes pre-induct planning (/auto-red-ink, /red-ink, /quest), /induct kickoff turns, and unrelated-quest design turns while retaining true mid-author human steers in both post-induct and legacy direct sessions.",
+        "Metrics.author_spans preserves its existing ledger-only invariant and make check-full passes across all unit and shell suites."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited Pi transcript parsing in src/quest/pi_tx.ml (lines 46-344), shared helpers in src/quest/tx.ml (lines 97-415), metrics core and scraping in src/quest/metrics.ml (lines 90-217) and src/quest/metrics_io.ml (lines 365-644, 783-867), hooks phase recording in src/quest/hooks.ml (lines 492-573, 858, 921-929), and Warden session/phase/quest-marker partitioning in src/warden/warden.ml (lines 1062-1078, 1889-1986, 2176-2371) and src/warden/warden_io.ml (lines 331-361, 610-648, 995-1063). Confirmed bp3 already tracks quest_sessions phases and transcript step_markers, identified 0-based vs 1-based step mismatch and hooks registration-phase noise, and pinned all existing test/metrics.sh, test/pi-metrics.sh, and test/warden.sh invariants.",
+        "files_read": [
+          "src/quest/pi_tx.ml",
+          "src/quest/tx.ml",
+          "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/quest/hooks.ml",
+          "test/unit/test_pi_tx.ml",
+          "test/unit/test_metrics.ml",
+          "test/unit/test_warden.ml",
+          "test/pi-metrics.sh",
+          "test/metrics.sh",
+          "test/warden.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://github.com/open-telemetry/semantic-conventions-genai",
+            "takeaway": "Correlates agent and nested tool spans via deterministic tool call IDs and timestamps rather than brittle shell-command text regexes."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/code-execution-with-mcp",
+            "takeaway": "Programmatic tool calling composes dynamic command strings and returns wrapped/aggregated results, breaking 1:1 literal bash command parsers."
+          },
+          {
+            "source": "https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md",
+            "takeaway": "Pi persists branching JSONL sessions where tool results carry their own timestamps and non-shell payloads, requiring receipt/timestamp joins rather than first_prompt assumptions."
+          },
+          {
+            "source": "https://arxiv.org/abs/2602.10133",
+            "takeaway": "AgentTrace separates operational execution telemetry from upstream planning/contextual reasoning via explicit phase boundaries."
+          },
+          {
+            "source": "https://arxiv.org/abs/2602.06443",
+            "takeaway": "TrajAD demonstrates that trajectory anomaly/steer scoring requires phase boundary localization so pre-execution design chatter does not trigger runtime intervention alerts."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged bash-only command syntax and assistant-only timestamps in Pi_tx.casts_handoff (src/quest/pi_tx.ml:115, 257-283): codemode scripts run multiple commands and wrap JSON receipts, so receipt matching unpacks structured wrapper fields and non-diff log prefixes while rejecting +/- diff lines, checks [sc_start, sc_end] overlap consistently across casts_handoff and assign, and bypasses bash-only Tx.extract_edge_tag for codemode.",
+          "Challenged cross-role join_line pre-filtering and all-or-nothing span discard in Metrics_io.claimants_by_role / grade_pass_with (src/quest/metrics_io.ml:394-525): grouping by role first, resolving expected lane roles only when explicitly declared in quest.json, recovering partial verified roles, keeping scrape_view ok integrity-only, and emitting orthogonal role_joins diagnostics without bloating flat Metrics.tally counters.",
+          "Challenged maintaining two disconnected human-turn attribution engines and relying on noisy registration-time 'induct' phases: reused Warden's existing step_marker and phase infrastructure with strict execution-kickoff anchoring (never treating 'e handoff', 'q c', 'q r', or 'q check' as kickoff) while leaving Metrics.author_spans untouched."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Upgrade Pi_tx parsed shell calls to shell_call carrying tool name ('bash' | 'codemode') and toolResult sc_end timestamp, join content text blocks with newline, extract embedded/wrapped/stringified bp3 JSON handoff receipts (rejecting +/- diff lines), and keep casts_handoff and assign aligned on [sc_start, sc_end] windows.",
+        "Fix Metrics_io.claimants_by_role (preserving optional ?quest for 2-arg callers) to group by role before per-role join_line tie-breaking, infer role from brief filename fallback in Metrics_io.grader_role (leaving src/quest/tx.ml untouched), recover verified specialist roles on partial results when expected_roles come from an explicit quest.json node lane, keep Metrics.buckets_add_up and integrity-only scrape_view ok intact, handle partial re-scrape dedupe safely, and emit orthogonal per-role role_joins diagnostics.",
+        "Add pure Warden.bound_author_steer_steps reusing Warden.step_marker and explicit induct-onset detection (never treating 'e handoff'/'q c'/'q r'/'q check' as kickoff, aligning 1-based step indices, recognizing /auto-red-ink and /quest in user turns, adding 'codemode' to retro_is_shell_tool, and protecting in-window mid-author steers from forward foreign-quest lookahead), wired read-only in Warden_io.load_quest.",
+        "Add unit and shell regressions for codemode handoffs, partial specialist role joins, and the registration -> /auto-red-ink -> unrelated quest design -> /induct -> true mid-author steer scenario."
+      ],
+      "out": [
+        "No changes to src/quest/tx.ml, Metrics.author_spans ledger invariant, existing 17 scalar tally JSON keys, or scrape_view's integrity-only ok rule.",
+        "No SQLite schema bump, no new CLI verbs, and no external dependencies outside context.json#chapters.rules.",
+        "No Layer-1 vacuous/post-land classifier edits (2026-12-13-warden-layer1-classifiers) or preflight path checks (2026-12-13-historical-preflight-base-check)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Pi JSONL transcripts containing bash and/or codemode toolCall + toolResult entries, specialist grader transcripts (matched via prompt_names_grade + span_in_window, plus brief-filename role fallback in Metrics_io.grader_role), and explicit quest.json node lanes.",
+        "Ledger edges, quest_sessions phase records, inferred step phases, and transcript step_markers for Warden_io.load_quest -> Warden.bound_author_steer_steps."
+      ],
+      "outputs": [
+        "Recovered author.* metrics samples for Pi codemode handoffs and partial verified grade.* metrics samples when one specialist role is unmeasured/ambiguous/mismatched.",
+        "scrape_view JSON keeps integrity-only ok = not (mismatched > 0 || author_bad_usage > 0), preserves all 17 scalar tally keys and buckets_add_up, and adds optional role_joins[] ({cycle, role, status: 'unmeasured'|'ambiguous'|'mismatched', claimants}) whenever any role is not cleanly measured.",
+        "Warden human_steer findings fire solely on genuine mid-author human turns strictly after induct/execution onset and within the target quest."
+      ],
+      "error_codes": [
+        "No new CLI error codes; bp3 q <quest> metrics scrape preserves existing exit 0 / ok=true on coverage gaps (reporting them in tally + role_joins[]) and exit 1 / ok=false strictly on transcript integrity failures (mismatched > 0 || author_bad_usage > 0)."
+      ]
+    },
+    "design": {
+      "summary": "Un-complect the three pipeline stages while preserving pure-core vs thin-I/O separation: (1) Pi_tx parses codemode call/result pairs with sc_end timestamps and unpacks structured/non-diff JSON handoff receipts cleanly across both casts_handoff and assign; (2) Metrics_io resolves each specialist role independently (recording verified roles and reporting unmeasured/ambiguous/mismatched gaps in orthogonal role_joins without breaking ok or buckets_add_up); (3) Warden_io feeds already-loaded quest_sessions phases and transcript step_markers into pure Warden.bound_author_steer_steps so plug_human_steer_session excludes pre-induct planning and unrelated-quest turns while preserving every genuine mid-author steer.",
+      "data_models": [
+        "Pi_tx.shell_call: { sc_start : float; sc_end : float option; sc_step : int; sc_id : string; sc_tool : string; sc_cmd : string } replacing the 4-tuple bash_calls.",
+        "Metrics.role_join: { rj_cycle : int; rj_role : string; rj_status : string; rj_claimants : int } attached as role_joins : role_join list on Metrics.tally (default [] in Metrics.zero; serialized only when non-empty in tally_json / scrape_view)."
+      ],
+      "state_machine": [
+        "Pi codemode handoff match: toolCall(sc_start) + toolResult(sc_end, is_err=false) -> [sc_start, sc_end] overlaps [from, upto+1) -> direct_match (Tx.casts_node + commit) OR receipt_match (unpack structured/non-diff JSON receipts proving (quest, node, commit), bypassing bash-only edge_allows_handoff_receipt when sc_tool='codemode'); Pi_tx.assign uses effective_ts = Option.value sc_end ~default:sc_start for handoff_step and includes the assistant toolCall entry when its toolResult lands inside the window.",
+        "Per-role specialist grade resolution: candidates in [handed_at, graded_at+1) -> group_by_role -> per-role join_line tie-break -> expected_roles = Backpack.graders_for_lane when quest.json explicitly declares node lane, else [] -> for each role in union(expected_roles, observed_roles): 0 claimants => unmeasured, >1 => ambiguous, 1 failing verify => mismatched, 1 passing verify => verified; if verified <> [] write aggregated grade.* samples + increment checked/unchecked/self_checked (preserving buckets_add_up) and append role_joins for any non-verified sibling roles; if verified = [] increment owner_graded / ambiguous / mismatched as before plus role_joins.",
+        "Author steer step filtering: raw jt_user_steps -> compute explicit kickoff_step from user/tool /induct or 'harness desk prepare --quest <q>' (never 'e handoff'/'q c'/'q r'/'q check'; 1-based step alignment) and post-planning induct_floor_ts (ignoring quest_sessions induct recorded before the latest init/red-ink phase) -> drop step <= kickoff_step -> drop turns tagged as pre-induct planning (/auto-red-ink, /red-ink, /quest) -> drop turns whose own step/adjacent pre-handoff command directly targets a foreign quest (never using forward lookahead after handoff to drop an in-window mid-author steer)."
+      ],
+      "functions": [
+        "Pi_tx.json_objects_of_text : string -> Yojson.Safe.t list — parses whole-string JSON, lines starting with '{', explicit non-diff log prefixes ('stdout:', 'output:', 'result:' before '{', strictly rejecting lines starting with '+' or '-'), and nested JSON string fields ('stdout', 'output', 'result', 'text') inside wrapper objects up to depth 2, using explicit Yojson.Json_error matching.",
+        "Pi_tx.casts_handoff & Pi_tx.assign — aligned on [sc_start, sc_end] overlap; for sc_tool = \"codemode\", receipt_match bypasses bash-only edge_allows_handoff_receipt while still requiring verified handoff_receipt_of_json; assign uses effective handoff timestamp (sc_end else sc_start) for handoff_step and includes the toolCall assistant entry when its toolResult falls inside the window.",
+        "Metrics_io.claimants_by_role : ?quest:string -> grader list -> node:string -> Metrics.grade_span -> (string * grader list) list — preserves 2-arg callers via optional ?quest; groups matched claimants by Metrics_io.grader_role (line-1 [<role>] at, falling back to brief-<node>-c<cycle>-<role>.md filename) BEFORE applying join_line_names tie-breaking independently per role.",
+        "Metrics_io.grade_pass_with : ?expected_roles:string list -> brief_inputs:... -> ... — resolves each role independently, writes verified role metrics on partial specialist results (replacing/deduping per (quest, node, cycle) if re-scraped with more verified roles to avoid double-counting tokens), keeps Metrics.buckets_add_up invariant and integrity-only scrape_view ok, and emits Metrics.role_join entries for every unmeasured/ambiguous/mismatched role.",
+        "Warden.bound_author_steer_steps : quest:string -> induct_floor_ts:float option -> step_phases:(int * string) list -> markers:Warden.step_marker list -> turns:Tx.human_turn list -> (int * float) list -> (int * float) list — pure filter using existing Warden.step_marker and 1-based step alignment; excludes turns <= explicit kickoff_step (from /induct or desk prepare --quest <q>, never 'e handoff'/'q c'/'q r'/'q check'), pre-induct planning turns (/auto-red-ink, /red-ink, /quest), and turns directly owned by a foreign quest while retaining genuine post-induct mid-author steers (and preserving legacy sessions with no induct marker).",
+        "Warden.retro_is_shell_tool : string -> bool — add \"codemode\" alongside \"run_command\" | \"bash\" | \"shell\"; add /auto-red-ink and /quest to line_phase_marker scoped to user turns / shell-or-write calls rather than raw stdout."
+      ],
+      "layout": [
+        "src/quest/pi_tx.ml — shell_call record, newline text_of join, structured/non-diff json_objects_of_text, aligned codemode casts_handoff and assign.",
+        "src/quest/metrics.ml — role_join type, tally.role_joins field, tally_json rendering.",
+        "src/quest/metrics_io.ml — role-first claimants_by_role (?quest), brief-filename role fallback in grader_role, partial specialist verification + expected_roles from explicit quest.json node lanes + partial re-scrape dedupe.",
+        "src/warden/warden.ml — pure bound_author_steer_steps, /auto-red-ink and /quest phase recognition (1-based step alignment, no 'e handoff' kickoff), and 'codemode' in retro_is_shell_tool.",
+        "src/warden/warden_io.ml — read-only application of bound_author_steer_steps to author traces in load_quest.",
+        "test/unit/test_pi_tx.ml, test/unit/test_metrics.ml, test/unit/test_warden.ml, test/pi-metrics.sh, test/metrics.sh, test/warden.sh."
+      ],
+      "names": [
+        "shell_call — typed Pi bash/codemode call record carrying start/end timestamps and tool name.",
+        "role_join — orthogonal per-role scrape diagnostic ({cycle, role, status, claimants}).",
+        "bound_author_steer_steps — pure Warden filter aligning author jt_user_steps with induct onset and quest ownership."
+      ],
+      "concepts": [
+        "Receipt-and-timestamp attribution: programmatic tool execution (codemode) obscures literal shell syntax, so verified bp3 JSON receipts + toolResult timestamps are the primary join keys without weakening diff/read-only negative guards.",
+        "Per-role independence: specialist graders (correctness, craft, red-chair) run in parallel and must fail or succeed independently without discarding verified sibling measurements or breaking integrity-only ok semantics.",
+        "Execution-onset steering floor: quest registration (create) and pre-induct design (/auto-red-ink, unrelated quests) are not execution; only explicit execution onset (/induct / desk prepare) opens the author steer window."
+      ],
+      "pseudocode": [
+        "@dataclass(frozen=True)\nclass RoleJoin:\n    rj_cycle: int\n    rj_role: str          # 'correctness' | 'craft' | 'red-chair'\n    rj_status: Literal['unmeasured', 'ambiguous', 'mismatched']\n    rj_claimants: int",
+        "def bound_author_steer_steps(\n    quest: str,\n    induct_floor_ts: float | None,\n    step_phases: list[tuple[int, str]],\n    markers: list[StepMarker],\n    turns: list[HumanTurn],\n    raw_steps: list[tuple[int, float]],\n) -> list[tuple[int, float]]:\n    kickoff_step = find_explicit_induct_kickoff_step(quest, markers, turns)  # /induct or desk prepare, never 'e handoff'\n    return [\n        (step, ts) for (step, ts) in raw_steps\n        if (kickoff_step is None or step > kickoff_step)\n        and (kickoff_step is not None or induct_floor_ts is None or ts > induct_floor_ts)\n        and not is_pre_induct_planning_turn(step, step_phases, turns, kickoff_step)\n        and not is_directly_foreign_turn(quest, step, markers, turns, kickoff_step)\n    ]"
+      ],
+      "diagrams": [
+        {
+          "title": "Pi Transcript -> Metrics & Warden Author-Steer Boundary",
+          "format": "ascii",
+          "lines": [
+            "Pi JSONL (bash + codemode + specialist subagents)",
+            "  |-- Pi_tx.casts_handoff + assign (nested JSON receipt + [sc_start, sc_end]) --> Metrics_io.author_pass",
+            "  |-- Metrics_io.claimants_by_role (role-first -> per-role tie-break -> partial verify + role_joins)",
+            "  +-- Warden_io.load_quest",
+            "         |-- post-planning induct onset + 1-based step_phases + step_markers",
+            "         +-> Warden.bound_author_steer_steps(raw jt_user_steps) --> plug_human_steer_session"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Change Metrics.author_spans to ignore 'create' edges globally",
+          "why_rejected": "Breaks existing ledger-only invariant tested by case_author_spans_start_at_the_previous_quest_edge_but_never_a_resume and loses author token attribution when no separate induct phase event was logged."
+        },
+        {
+          "option": "Flip scrape_view ok=false on unmeasured/ambiguous roles or missing handoffs",
+          "why_rejected": "Breaks existing integrity-only scrape_view contract tested across test/metrics.sh and test/pi-metrics.sh; coverage gaps belong in tally + role_joins[]."
+        },
+        {
+          "option": "Use bare commit+node+cwd fallback or strip arbitrary prefixes before '{' in Pi_tx",
+          "why_rejected": "Breaks git-show '+ {...}' and read-only codemode negative tests in test/unit/test_pi_tx.ml:349-386 and test/pi-metrics.sh:110-121."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A multi-step codemode script runs bp3 q r / e grade first and bp3 q ... e handoff last, returning wrapped stdout JSON, OR git show outputs '+ {\"ok\":true,...}'.",
+          "mitigation": "Pi_tx bypasses bash-only extract_edge_tag for sc_tool='codemode', unpacks wrapper fields/non-diff log prefixes, and strictly rejects '+'/'-' diff lines."
+        },
+        {
+          "scenario": "A codemode toolCall starts slightly before window 'from' while its toolResult lands inside [from, upto+1).",
+          "mitigation": "Both Pi_tx.casts_handoff and Pi_tx.assign evaluate [sc_start, sc_end] consistently and include the spanning assistant entry so w_entries is non-empty."
+        },
+        {
+          "scenario": "Correctness grader verifies while craft is missing or ambiguous in a quest with an explicit standard lane; later a re-scrape finds both roles.",
+          "mitigation": "grade_pass_with writes verified correctness metrics and emits role_joins for craft without breaking ok or buckets_add_up; re-scrape checks existing (quest, node, cycle) grade.roles so upgraded role counts do not double-count tokens."
+        },
+        {
+          "scenario": "hooks.ml recorded phase='induct' during registration (bp3 q c / q r / q check), or a legacy session has no /induct turn and only 'e handoff', or a later turn after handoff switches to another quest.",
+          "mitigation": "bound_author_steer_steps anchors kickoff_step strictly on explicit /induct or desk prepare (never 'e handoff'/'q c'/'q r'/'q check'), ignores quest_sessions induct timestamps before the latest init/red-ink phase, aligns 1-based step indices, and avoids forward-looking foreign-quest lookahead inside [kickoff_step, handoff_step]."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Preserve Metrics.author_spans ledger invariant and scrape_view integrity-only ok",
+        "before": "author_spans starts cycle 1 at quest 'create'; scrape_view ok=false only on mismatched/author_bad_usage.",
+        "after": "Keep both unchanged; apply pure Warden.bound_author_steer_steps at Warden boundary and report per-role coverage gaps in role_joins[].",
+        "owner_words": "confirm",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "Orthogonal role_joins diagnostics vs flat tally counters",
+        "before": "Metrics.tally collapsed multi-role ambiguity/mismatch into scalar node counters with zero role attribution.",
+        "after": "Preserve existing 17 scalar keys and buckets_add_up; add role_joins : role_join list reporting per-role unmeasured/ambiguous/mismatched status.",
+        "owner_words": "confirm",
+        "date": "2026-12-13"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "red-chair.scrape-ok-contract-breaks-suites",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Flipping scrape_view ok=false on unmeasured/ambiguous roles or missing handoffs breaks existing test/metrics.sh and test/pi-metrics.sh integrity-only contracts.",
+          "evidence": "src/quest/metrics_io.ml:860-862, test/metrics.sh:189-196, test/pi-metrics.sh:117-121.",
+          "disposition": "settled",
+          "resolution": "Kept integrity-only ok = not (mismatched > 0 || author_bad_usage > 0), gated expected_roles on explicit quest.json node lanes, and defined exact buckets_add_up semantics with role_joins[]."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "red-chair.prefixed-json-and-codemode-fallback-bypass-negatives",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Arbitrary prefix stripping before '{' and non-receipt commit+node+cwd fallback would break git-show '+ {...}' and read-only codemode negative tests.",
+          "evidence": "test/unit/test_pi_tx.ml:349-386 and test/pi-metrics.sh:110-121.",
+          "disposition": "settled",
+          "resolution": "Cut non-receipt commit+node+cwd fallback; restricted json_objects_of_text to structured wrapper fields and non-diff log prefixes while rejecting '+'/'-' diff lines."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "red-chair.assign-handoff-step-start-vs-end",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Matching sc_start < from <= sc_end only in casts_handoff would leave Pi_tx.assign dropping handoff_step and w_entries.",
+          "evidence": "src/quest/pi_tx.ml:304-331 and src/quest/metrics_io.ml:634-643.",
+          "disposition": "settled",
+          "resolution": "Aligned Pi_tx.assign with casts_handoff using effective timestamp (sc_end else sc_start) and including spanning assistant entries."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.hooks-induct-pollution-and-step-phase-mismatch",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "hooks.ml records 'induct' on q c/r/check, infer_session_step_phases tags 'e handoff' as 'induct' with 0-based indices, and ignores /auto-red-ink.",
+          "evidence": "src/quest/hooks.ml:542,552; src/warden/warden.ml:1932-1963; test/warden.sh:73-95.",
+          "disposition": "settled",
+          "resolution": "Anchored kickoff_step strictly on explicit /induct or desk prepare (1-based aligned), ignored pre-planning quest_sessions induct timestamps, added /auto-red-ink and /quest to user/tool phase detection, and never treated 'e handoff' as kickoff."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.foreign-marker-lookahead-drops-mid-author-steer",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Forward-looking owner_is_foreign drops a valid mid-author steer when a later turn in the same session switches quests.",
+          "evidence": "src/warden/warden.ml:2314-2342.",
+          "disposition": "settled",
+          "resolution": "Replaced unused steer_bounds/extra_in_scope with existing Warden.step_marker and restricted foreign exclusion inside [kickoff_step, handoff_step] to turns directly targeting another quest."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Leave src/quest/tx.ml untouched, keep ?quest optional on claimants_by_role, and drop ungrounded desk-without-commit joins.",
+          "evidence": "src/quest/tx.ml:291-295, src/quest/metrics_io.ml:394-403, test/unit/test_metrics.ml:745,753.",
+          "disposition": "settled",
+          "resolution": "Brief-filename role fallback lives solely in Metrics_io.grader_role; ?quest is optional; tx.ml untouched."
+        },
+        {
+          "id": "rc-7",
+          "rule_id": "red-chair.partial-rescrape-dedupe-risk",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Partial re-scrape under a different primary run key could double-count grade.* rows for the same (node, cycle).",
+          "evidence": "src/quest/metrics.ml:90-97, src/quest/metrics_io.ml:457-481.",
+          "disposition": "settled",
+          "resolution": "Settled in node-metrics-1: check/dedupe partial grade writes per (node, cycle) so re-scraping never double-counts tokens."
+        },
+        {
+          "id": "rc-8",
+          "rule_id": "constraints.fixed-pass",
+          "layer": "deterministic",
+          "severity": "minor",
+          "claim": "Pure OCaml stdlib/unix/str/yojson/sqlite3 only; zero new languages, libraries, or top-level CLI surfaces outside context.json#chapters.rules.",
+          "evidence": "src/quest/dune, src/warden/dune, and context.json#chapters.rules verified.",
+          "disposition": "settled",
+          "resolution": "No owner signoff required."
+        },
+        {
+          "id": "rc-9",
+          "rule_id": "common-sense.fixed-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "OTel GenAI spans, Anthropic code-execution-with-MCP, AgentTrace, and TrajAD converge on receipt/timestamp attribution and phase-bounded trajectory scoring.",
+          "evidence": "External SOTA refs in preflight_research.sota_refs.",
+          "disposition": "settled",
+          "resolution": "Verified clean."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.terms"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-pi-1-codemode-handoff-linking",
+        "node": "pi.1",
+        "title": "codemode-handoff-linking",
+        "tldr": "Recover Pi codemode tools.bash author handoff attribution using nested JSON receipts and aligned start/end timestamps.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Upgrade Pi_tx (src/quest/pi_tx.ml) so codemode handoffs executing tools.bash with dynamically constructed bp3 commands link accurately to author spans across both casts_handoff and assign using verified nested JSON receipts and [sc_start, sc_end] timestamps while keeping git-show diff lines and read-only calls rejected.",
+        "output": "Updated src/quest/pi_tx.ml (shell_call record with sc_tool and sc_end, newline text_of join, structured/non-diff json_objects_of_text rejecting +/- lines, aligned codemode casts_handoff and assign), unit tests in test/unit/test_pi_tx.ml, and shell fixture in test/pi-metrics.sh.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Pi JSONL transcript with codemode toolCall + toolResult entries (wrapped/stringified JSON receipts, non-diff log prefixes, multi-command scripts, toolResult timestamps inside [from, upto+1))"
+            ],
+            "outputs": [
+              "Pi_tx.casts_handoff returns true for verified matching codemode handoffs and false for git-show '+ {...}' diffs, wrong commit/node/quest, or isError=true toolResults; Pi_tx.assign populates non-empty w_entries and accurate handoff_step for spanning codemode calls"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Replace 4-tuple bash_calls with shell_call carrying sc_start, sc_end (from toolResult), sc_step, sc_id, sc_tool, sc_cmd. Join content blocks with newline, unpack top-level JSON, '{'-starting lines, explicit non-diff prefixes ('stdout:', 'output:', 'result:'), and nested JSON string fields ('stdout', 'output', 'result', 'text' depth <= 2) while strictly rejecting '+'/'-' diff lines. Keep direct_match || receipt_match with [sc_start, sc_end] overlap, bypassing bash-only edge_allows_handoff_receipt for sc_tool='codemode'. Align Pi_tx.assign to use effective timestamp (sc_end else sc_start) for handoff_step and include spanning assistant entries.",
+            "pseudocode": [
+              "@dataclass(frozen=True)\nclass ShellCall:\n    sc_start: float\n    sc_end: float | None\n    sc_step: int\n    sc_id: str\n    sc_tool: Literal['bash', 'codemode']\n    sc_cmd: str"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Pi codemode handoffs that previously measured 0/N recover accurate author handoff attribution across both casts_handoff and assign without breaking any negative guard.",
+          "prove_by": [
+            "Unit tests in test/unit/test_pi_tx.ml covering: (1) codemode tools.bash with constructed command + 'stdout: {...}' prefixed JSON receipt; (2) stringified nested JSON wrapper {'stdout': '{\"ok\":true,...}'}; (3) multi-step codemode script running e grade before e handoff; (4) toolCall started before window whose toolResult lands inside [from, upto+1) producing both casts_handoff=true AND non-empty assign w_entries + handoff_step; (5) existing git-show '+ {...}', wrong-commit, wrong-node, read-only, and isError=true negative guards remain rejected (1-4 fail today).",
+            "Shell fixture in test/pi-metrics.sh verifying bp3 q <quest> metrics scrape measures Pi codemode author handoffs with authored=1, author_missing=0 while preserving read-only n2 negative.",
+            "make check-full passes."
+          ],
+          "done_when": "All Pi codemode positive and negative unit + shell regressions pass under make check-full.",
+          "trace": [
+            "Ticket #99",
+            "src/quest/pi_tx.ml",
+            "test/unit/test_pi_tx.ml",
+            "test/pi-metrics.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-metrics-1-partial-specialist-role-joins",
+        "node": "metrics.1",
+        "title": "partial-specialist-role-joins",
+        "tldr": "Recover verified specialist grade metrics on partial multi-role results and emit per-role unmeasured/ambiguous join diagnostics.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": ["node-pi-1-codemode-handoff-linking"],
+        "intent": "Fix Metrics_io specialist role joining so roles are grouped before per-role join_line tie-breaking, brief-filename role fallback works without modifying src/quest/tx.ml, partial multi-role results preserve verified role costs and Metrics.buckets_add_up + integrity-only scrape_view ok, and scrape_view emits orthogonal per-role role_joins diagnostics.",
+        "output": "Updated src/quest/metrics.ml (role_join type, tally.role_joins, tally_json), updated src/quest/metrics_io.ml (role-first claimants_by_role with optional ?quest, brief-filename role fallback in grader_role, partial specialist verification + expected_roles gated on explicit quest.json node lanes + partial re-scrape dedupe), unit tests in test/unit/test_metrics.ml, and shell tests in test/metrics.sh / test/pi-metrics.sh.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Specialist grader transcripts (Pi/Claude/Agy), grade_spans, and optional expected_roles derived only when quest.json explicitly declares the node's lane"
+            ],
+            "outputs": [
+              "Verified specialist roles write grade.* metrics even when a sibling role is unmeasured/ambiguous/mismatched; tally_json preserves all 17 scalar keys, buckets_add_up, and integrity-only ok, and includes role_joins[] listing each affected {cycle, role, status, claimants}"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Group claimants by role (with brief-<node>-c<cycle>-<role>.md filename fallback in Metrics_io.grader_role) before applying join_line tie-breaking per role; resolve each expected/observed role independently; aggregate verified roles when >=1 role verifies (incrementing checked/unchecked/self_checked for buckets_add_up) while appending role_joins for any unmeasured/ambiguous/mismatched sibling; dedupe per (node, cycle) on re-scrape so upgraded role counts never double-count tokens.",
+            "pseudocode": [
+              "def resolve_span_roles(expected_roles, by_role):\n    verified, issues = [], []\n    for role in sorted(set(expected_roles) | set(by_role.keys())):\n        gs = by_role.get(role, [])\n        if len(gs) == 0: issues.append(RoleJoin(cycle, role, 'unmeasured', 0))\n        elif len(gs) > 1: issues.append(RoleJoin(cycle, role, 'ambiguous', len(gs)))\n        else:\n            res = verify_one_grader(role, gs[0])\n            verified.append(res) if res.ok else issues.append(RoleJoin(cycle, role, 'mismatched', 1))\n    return verified, issues"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Partial specialist grade attempts record verified roles instead of dropping the whole cycle and report unmeasured/ambiguous/mismatched roles explicitly per role without breaking existing scrape_view ok or SQLite-only quest fixtures.",
+          "prove_by": [
+            "Unit tests in test/unit/test_metrics.ml: (1) correctness joins via join_line while craft joins via non-join-line prompt/brief filename (today craft gets dropped); (2) correctness verifies while craft is missing or has 2 claimants -> correctness metrics are written, buckets_add_up holds, AND role_joins reports craft unmeasured/ambiguous; (3) SQLite-only / omitted-lane quest emits 0 spurious craft role_joins; (4) partial re-scrape does not double-count tokens.",
+            "Shell fixture in test/metrics.sh asserting role_joins JSON diagnostics, integrity-only ok=true on coverage gaps, and preserved scalar tally keys.",
+            "make check-full passes."
+          ],
+          "done_when": "All partial-specialist and per-role diagnostic tests pass under make check-full.",
+          "trace": [
+            "Ticket #99",
+            "src/quest/metrics.ml",
+            "src/quest/metrics_io.ml",
+            "test/unit/test_metrics.ml",
+            "test/metrics.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-1-exclude-pre-induct-steers",
+        "node": "warden.1",
+        "title": "exclude-pre-induct-steers",
+        "tldr": "Exclude pre-induct planning and unrelated-quest turns from Warden human_steer while retaining genuine mid-author steers.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": ["node-pi-1-codemode-handoff-linking"],
+        "intent": "Bound author-window steering in Warden (src/warden/warden.ml + src/warden/warden_io.ml) using explicit execution-onset detection (/induct or desk prepare --quest <q>, never 'e handoff'/'q c'/'q r'/'q check'), 1-based step alignment, /auto-red-ink and /quest phase recognition, and existing Warden.step_marker so pre-induct planning and unrelated-quest design turns between registration and /induct do not trigger false Major human_steer, while real mid-author steers remain flagged even if a later turn switches quests.",
+        "output": "Updated src/warden/warden.ml (pure bound_author_steer_steps, /auto-red-ink and /quest phase markers scoped to user/tool lines, 1-based step alignment, 'codemode' in retro_is_shell_tool), updated src/warden/warden_io.ml (read-only filtering of author jt_user_steps in load_quest), paired regressions in test/unit/test_warden.ml, and end-to-end fixture in test/warden.sh.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Author joined_trace jt_user_steps, post-planning quest_sessions induct timestamp, 1-based step phases, Warden.step_marker list, and session human turns"
+            ],
+            "outputs": [
+              "Filtered author jt_user_steps containing only post-induct, in-quest, non-kickoff mid-author user turns fed into plug_human_steer_session"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Keep Metrics.author_spans untouched. In Warden, detect explicit kickoff_step from user /induct (or induct-quest/induct-map) or 'harness desk prepare --quest <q>' (never 'e handoff'/'e grade'/'q c'/'q r'/'q check') with 1-based step indices matching Pi_tx/Claude_tx; add /auto-red-ink and /quest to user/tool phase detection and 'codemode' to retro_is_shell_tool; ignore quest_sessions induct timestamps recorded before the latest init/red-ink phase; exclude turns <= kickoff_step, pre-induct planning turns, and turns directly owned by a foreign quest without using forward foreign lookahead inside [kickoff_step, handoff_step].",
+            "pseudocode": [
+              "def bound_author_steer_steps(quest, induct_floor_ts, step_phases, markers, turns, raw_steps):\n    kickoff_step = find_explicit_induct_kickoff_step(quest, markers, turns)\n    return [\n        (step, ts) for (step, ts) in raw_steps\n        if (kickoff_step is None or step > kickoff_step)\n        and (kickoff_step is not None or induct_floor_ts is None or ts > induct_floor_ts)\n        and not is_pre_induct_planning_turn(step, step_phases, turns, kickoff_step)\n        and not is_directly_foreign_turn(quest, step, markers, turns, kickoff_step)\n    ]"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "A session with registration (create) -> /auto-red-ink review -> unrelated quest lifecycle design -> /induct -> true mid-author steer -> handoff emits exactly 1 Major human_steer anchored at the true mid-author steer step (and 0 when no mid-author steer occurs, while preserving legacy direct sessions and later quest switches).",
+          "prove_by": [
+            "Unit regression in test/unit/test_warden.ml executing registration -> /auto-red-ink -> unrelated quest design -> /induct -> true mid-author steer -> handoff (plus a later turn switching to another quest), asserting 0 false planning/foreign steers and 1 true human_steer at the mid-author step (fails today by flagging pre-induct steps).",
+            "Companion unit tests: (1) identical pre-induct sequence with NO mid-author steer -> 0 human_steer findings; (2) legacy direct session with no /induct and only 'e handoff' (matching test/warden.sh:73-95) still catching the true mid-author steer; (3) same-second /induct kickoff excluded cleanly via step > kickoff_step.",
+            "End-to-end fixture in test/warden.sh exercising Pi session with pre-induct /auto-red-ink + foreign quest turns + /induct + true mid-author steer.",
+            "make check-full passes."
+          ],
+          "done_when": "Both unit and shell regressions pass under make check-full without weakening any existing human_steer tests.",
+          "trace": [
+            "Ticket #100",
+            "src/warden/warden.ml",
+            "src/warden/warden_io.ml",
+            "test/unit/test_warden.ml",
+            "test/warden.sh"
+          ]
+        }
+      }
+    ]
+  }
+}

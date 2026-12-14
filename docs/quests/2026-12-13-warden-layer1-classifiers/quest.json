@@ -1,0 +1,390 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-warden-layer1-classifiers",
+  "status": "proposed",
+  "date": "2026-12-13",
+  "title": "Warden Layer-1 Classifier Precision (#98, #101)",
+  "tldr": "Refine Warden vacuous_test_bounce and post_land_test_coverage classifiers so fixture-blocked mutant suites and assertion-strengthening test commits do not false-fire Major.",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "closes_tickets": [98, 101],
+  "chapters": {
+    "shape": {
+      "problem": "Two Warden Layer-1 Git classifiers produce Major false positives in downstream repos: (1) plug_vacuous_test_bounce matches the bare keyword 'mutant' inside FINDINGS:, flagging fixture-blocked mutant suites that could not start as vacuous assertions (Ticket #98, predictor node-domain-1-migrate-domain-paths:c1); (2) is_additive_test_only_commit requires zero deleted lines (d = 0) from git numstat, forcing assertion-strengthening test follow-ups that replace a weak line with stronger assertions (Ticket #101, book-eater 46ef5a2 4+/1- and 3df64ce 10+/1-) into Major post_land_bugfix instead of Minor post_land_test_coverage.",
+      "goal": "Classify explicit test-weakness/mutant-survival findings in plug_vacuous_test_bounce and fail-closed hunk-verified assertion strengthening in is_additive_test_only_commit while preserving Major flags for survived/vacuous mutants, production changes, test weakening, non-assertion edits, and mixed diffs.",
+      "demo": [
+        "$ dune exec test/unit/test_warden.exe -> fixture-blocked mutant suite emits 0 vacuous_test_bounce; survived/0-killed mutant emits Major vacuous_test_bounce",
+        "$ bp3 warden <quest> -> 4+/1- and 10+/1- test-only assertion-strengthening follow-ups route to Minor post_land_test_coverage; prod, mixed, and test-weakening diffs stay Major post_land_bugfix"
+      ],
+      "success_picture": [
+        "plug_vacuous_test_bounce fires on explicit weakness terms ('can't fail', 'cannot fail', 'stays green', 'vacuous', 'tautolog') or 'mutant' paired with an explicit mutant-failure cue ('surviv', 'not killed', 'unkilled', 'escape', 'killed 0/', '0/1', 'fails to kill', 'does not kill', 'doesn't kill', 'did not kill', 'never fail'), never on bare 'mutant' in fixture/startup failure reports or process-kill bugs.",
+        "is_additive_test_only_commit routes both d=0 additive test commits and hunk-verified net-additive assertion-strengthening test commits into the existing Minor post_land_test_coverage rule.",
+        "Production edits, mixed prod+test commits, test-weakening/skip/tautology/deletion commits, equal-assertion shorter-swap padding, non-expanding +1/-1 edits (line2 -> line2_changed), binary diffs, and missing patch evidence fail closed to Major post_land_bugfix.",
+        "make check-full passes across all unit tests and test/warden.sh integration fixtures with zero new CLI flags, config knobs, or external dependencies."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited Warden Layer-1 plugs in src/warden/warden.ml (lines 72-77, 462-573, 729-880) and git inspection in src/warden/warden_io.ml (lines 175-284), plus real failing diffs in book-eater commits 46ef5a2 (+4/-1 test/test_skill_contracts.ml replacing literal '--topic' with exact CLI examples) and 3df64ce (+1/-0 extension.test.mjs, +10/-1 test_sessions_lifecycle.ml replacing length check with exact topic list and focus check). Confirmed Stryker/PIT/Google mutation taxonomies separate runner/fixture errors from survived mutants, and TestRefactoringMiner/ImpossibleBench require hunk-level checks so test weakening cannot slip through.",
+        "files_read": [
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/warden/dune",
+          "test/unit/test_warden.ml",
+          "test/warden.sh",
+          "context.json",
+          "backpack.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://stryker-mutator.io/docs/mutation-testing-elements/mutant-states-and-metrics/",
+            "takeaway": "Separates assertion gaps (Survived, NoCoverage) from environment/fixture failures (CompileError, RuntimeError) so runner failures never penalize test strength."
+          },
+          {
+            "source": "https://arxiv.org/abs/2102.11378",
+            "takeaway": "Practical mutation testing at Google suppresses unviable/runner-noise mutants before surfacing surviving-mutant assertion gaps."
+          },
+          {
+            "source": "https://pitest.org/quickstart/mutators/",
+            "takeaway": "Distinguishes SURVIVED/NO_COVERAGE from NON_VIABLE/RUN_ERROR so broken fixtures do not masquerade as vacuous assertions."
+          },
+          {
+            "source": "https://arxiv.org/abs/2308.09547",
+            "takeaway": "Statement/assertion-level diff classification tracks assertion additions and replacements independently of file-level line churn to separate test hardening from weakening."
+          },
+          {
+            "source": "review-loops.agents-delete-or-edit",
+            "takeaway": "Agents edit or delete assertions to fake green (ImpossibleBench), so any d>0 post-land test classification must inspect diff hunks and fail closed on weakening."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged bare keyword 'mutant' in Warden.vacuous_terms (src/warden/warden.ml:463): replaced with explicit weakness terms plus a single mutant+failure-cue gate rather than layering fragile negation filters or ungrounded rule_ids.",
+          "Challenged strict d=0 numstat gate in Warden.is_additive_test_only_commit (src/warden/warden.ml:851): numstat alone cannot separate assertion-replacement hardening (+4/-1, +10/-1) from test weakening; gated -p -U0 patch fetching on test-only d>0 commits keeps the fast path 1 git call while verifying hunks purely in Warden.",
+          "Challenged adding a new post_land_* rule or CLI/backpack knob: reused the existing Minor post_land_test_coverage rule and zero-config fail-closed OCaml predicates."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Replace bare 'mutant' matching in Warden.plug_vacuous_test_bounce with find_vacuous_signal : string -> string option (weakness_terms + single mutant-gated failure-cue check) and paired unit + shell regressions.",
+        "Add optional plc_patch : string option to Warden.post_land_commit (updating all 6 test/unit/test_warden.ml literal sites), return Warden.post_land_commit option directly from Warden_io.inspect_post_land_commit with gated -p -U0 fetch via pure Warden.needs_test_patch, and verify multi-file -U0 hunks purely in Warden.is_strengthening_test_patch.",
+        "Update stale post-land section comment in src/warden/warden.ml:729-734, delete redundant file_is_status_only_at wrapper in src/warden/warden_io.ml:175-176, add post_land_test_coverage to test_warden.ml gen_finding, and extend QCheck properties to test both None and Some plc_patch."
+      ],
+      "out": [
+        "No new Warden rule names, ungrounded le_rule_ids matching, CLI flags, backpack.json keys, or SQLite schema changes.",
+        "No external AST parsers or new OCaml libraries outside context.json#chapters.rules.",
+        "No session-layer or Pi metrics changes (handled in 2026-12-13-pi-metrics-and-author-windows)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Warden.ledger_entry (le_verdict, le_reason) for plug_vacuous_test_bounce.",
+        "Warden.post_land_commit (plc_sha, plc_subject, plc_ts, plc_files, plc_patch : string option) returned directly by Warden_io.inspect_post_land_commit via git diff-tree --numstat and gated git diff-tree -p -U0 --no-renames."
+      ],
+      "outputs": [
+        "Major vacuous_test_bounce finding only when FINDINGS: (or preamble when no canonical headers exist) matches weakness_terms or ('mutant' paired with an explicit mutant failure cue).",
+        "Minor post_land_test_coverage finding for unexempt post-land test-only commits that are either strictly additive (d=0, a>0) or hunk-verified net-additive assertion strengthening (d>0 with plc_patch = Some p passing is_strengthening_test_patch).",
+        "Major post_land_bugfix finding for all production edits, mixed commits, test weakening/skips/tautologies, shorter equal-assertion swaps, non-expanding edits (+1/-1), binary diffs, git errors, or d>0 commits lacking plc_patch."
+      ],
+      "error_codes": [
+        "No new CLI error codes; Warden remains read-only and exits 0 (fail-closed to Major post_land_bugfix on git diff-tree failure or unparseable patch)."
+      ]
+    },
+    "design": {
+      "summary": "Keep all classification pure inside src/warden/warden.ml and restrict src/warden/warden_io.ml to a single gated git diff-tree -p -U0 call when numstat already proves all touched paths are test files with a>0, some d>0, and net additions > deletions. Both tickets reuse existing rules (vacuous_test_bounce and post_land_test_coverage) with fail-closed defaults and concrete hunk predicates.",
+      "data_models": [
+        "Warden.post_land_commit: add plc_patch : string option (None for d=0, non-test, or failed git diff-tree; Some unified_u0_patch only when needs_test_patch entries holds).",
+        "Internal pure hunk record in Warden: type diff_hunk = { h_removed : string list; h_added : string list } parsed across multi-file unified -U0 diffs."
+      ],
+      "state_machine": [
+        "Post-land commit routing: commit -> inspect_post_land_commit (None => exempt) -> human_gate_fix (Minor) -> feedback applied_shas (exempt) -> is_additive_test_only_commit (Minor post_land_test_coverage) -> fallback (Major post_land_bugfix).",
+        "parse_u0_hunks state: track in_hunk : bool and seen_hunk_in_file : bool; on 'diff --git ' flush active hunk, fail closed if prior file had 0 hunks, and set in_hunk=false; on 'Binary files ' or 'GIT binary patch' return None; on '@@ ' flush prior hunk and set in_hunk=true; ignore '\\ No newline at end of file'; collect '-'/'+' only when in_hunk=true.",
+        "is_additive_test_only_commit: all files is_test_path & a>0 & d=0 => true; else needs_test_patch entries & plc_patch = Some p & is_strengthening_test_patch p => true; else false (fail-closed Major)."
+      ],
+      "functions": [
+        "Warden.find_vacuous_signal : string -> string option — checks weakness_terms ([\"can't fail\"; \"cannot fail\"; \"stays green\"; \"vacuous\"; \"tautolog\"]) first; else if contains_ci scope \"mutant\" then returns first match from mutant_failure_cues ([\"surviv\"; \"not killed\"; \"unkilled\"; \"escape\"; \"killed 0/\"; \"0/1\"; \"fails to kill\"; \"does not kill\"; \"doesn't kill\"; \"did not kill\"; \"never fail\"]) prefixed as \"mutant:\" (never matching bare 'mutant' or unscoped '*_kill' phrases).",
+        "Warden.needs_test_patch : (string * (int * int) option) list -> bool — pure gate returning true iff non-empty, every file satisfies is_test_path p with Some (a, d) where a > 0 and a >= d, at least one file has d > 0, and commit-level sum(a) > sum(d).",
+        "Warden.parse_u0_hunks : string -> diff_hunk list option — multi-file unified -U0 parser with explicit in_hunk state (exits hunk on 'diff --git ', ignores '--- '/'+++ ' headers while in_hunk=false and '\\ No newline at end of file', fails closed with None on Binary files / GIT binary patch, empty diff, or any file section with 0 '@@ ' hunks).",
+        "Warden.is_code_line / block-comment filter, has_weakening_marker, count_assertions, non_ws_chars — concrete pure predicates: (a) strip leading ws and skip blank lines and comment-only lines ('#', '//', '/*', '*/', '(*', '*)', tracking balanced '(* ... *)' / '/* ... */' multi-line block comments so string literals containing '#' or '//' stay code); (b) has_weakening_marker matches token/API-bounded skip/tautology patterns ('.skip(', 'test.skip', 'it.skip', 'describe.skip', 'xit(', 'xdescribe(', 'xtest(', 'skip_if', 'pytest.mark.skip', '@unittest.skip', 't.skip', 'let _ = ()', standalone 'pass', 'assert_bool' + 'true', 'assert true', 'expect(true).tobe(true)') without rejecting legitimate names like test_skip_empty; (c) count_assertions matches concrete cross-stack assertion forms ('assert_', 'qcheck2.test.make', 'assert ', 'assert.', 'assert(', 'expect(', 'expect_eq', 'expect ', 'self.assert', 'pytest.raises', 'alcotest.check'); (d) non_ws_chars counts non-whitespace characters so indentation-only splits cannot pass.",
+        "Warden.is_strengthening_test_patch : string -> bool — pure fail-closed verifier requiring parse_u0_hunks = Some (_ :: _ as hunks) and every hunk to satisfy: h_added <> [], zero added lines matching has_weakening_marker, and whenever h_removed <> []: len(add_code) > len(rem_code), add_assertions >= rem_assertions, AND (add_assertions > rem_assertions || non_ws_chars(add_code) > non_ws_chars(rem_code)).",
+        "Warden_io.inspect_post_land_commit : q:string -> sha:string -> subj:string -> ts:float option -> Warden.post_land_commit option — calls is_status_only_path q directly (deleting file_is_status_only_at), returns None for exempt commits, returns Some { ...; plc_files = None; plc_patch = None } on git/numstat error, and runs git diff-tree --no-commit-id -p -U0 --no-renames -r <sha> only when Warden.needs_test_patch entries holds."
+      ],
+      "layout": [
+        "src/warden/warden.ml — pure Layer-1 classifiers (find_vacuous_signal, needs_test_patch, parse_u0_hunks, hunk predicates, is_strengthening_test_patch, updated post_land_commit, updated comment).",
+        "src/warden/warden_io.ml — inspect_post_land_commit returning Warden.post_land_commit option with gated -p -U0 fetch, deletion of unused file_is_status_only_at wrapper.",
+        "test/unit/test_warden.ml — updated 6 post_land_commit literal sites (lines 384, 1512-1515, 1569-1571, 1614, 2544, 2595), paired OUnit regressions for #98 and #101, post_land_test_coverage in gen_finding, and QCheck properties covering None and Some plc_patch.",
+        "test/warden.sh — end-to-end git repo fixtures for fixture-blocked vs survived mutant and 4+/1-, 10+/1-, weakening, and +1/-1 post-land commits."
+      ],
+      "names": [
+        "find_vacuous_signal — explicit weakness and mutant-failure signal extractor replacing raw vacuous_terms substring lookup.",
+        "plc_patch — optional unified -U0 diff payload on Warden.post_land_commit.",
+        "needs_test_patch — pure numstat pre-filter gating git diff-tree -p -U0 calls.",
+        "is_strengthening_test_patch — pure fail-closed hunk verifier for d>0 test-only commits."
+      ],
+      "concepts": [
+        "Mutant-outcome vs mutant-subject separation: mentioning a mutant suite in a fixture/runner failure is a test-setup defect, not a vacuous assertion.",
+        "Fail-closed hunk strengthening: d=0 test additions pass on numstat alone; d>0 test edits require positive proof from multi-file unified -U0 diff hunks that code/assertions strictly strengthened without skip/tautology markers or assertion loss."
+      ],
+      "pseudocode": [
+        "@dataclass(frozen=True)\nclass PostLandCommit:\n    plc_sha: str\n    plc_subject: str\n    plc_ts: float | None\n    plc_files: list[tuple[str, tuple[int, int] | None]] | None\n    plc_patch: str | None  # populated only when needs_test_patch(plc_files)",
+        "def is_strengthening_test_patch(patch: str) -> bool:\n    hunks = parse_u0_hunks(patch)  # exits in_hunk on 'diff --git ', rejects Binary/0-hunk files\n    if not hunks: return False\n    for h in hunks:\n        if not h.added or any(has_weakening_marker(l) for l in h.added): return False\n        rem_code = filter_code_lines(h.removed)\n        add_code = filter_code_lines(h.added)\n        if h.removed:\n            if len(add_code) <= len(rem_code): return False\n            rem_a, add_a = count_assertions(rem_code), count_assertions(add_code)\n            if add_a < rem_a: return False\n            if not (add_a > rem_a or non_ws_chars(add_code) > non_ws_chars(rem_code)): return False\n    return True"
+      ],
+      "diagrams": [
+        {
+          "title": "Post-Land Test Commit Classification Pipeline",
+          "format": "ascii",
+          "lines": [
+            "post-land commit",
+            "  |-- git diff-tree --numstat --no-renames --> exempt? --> None (ignore)",
+            "  |-- all is_test_path & d=0 & a>0 ----------> Minor post_land_test_coverage (0 extra git calls)",
+            "  |-- needs_test_patch (all test, d>0, a>d) -> git diff-tree -p -U0",
+            "  |      |-- Some patch & is_strengthening_test_patch --> Minor post_land_test_coverage",
+            "  |      +-- None | weakening | non-expanding | binary -> Major post_land_bugfix",
+            "  +-- prod / mixed / git error --------------> Major post_land_bugfix"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Keep bare 'mutant' in vacuous_terms and add a blocklist of fixture-blocked phrases",
+          "why_rejected": "Negation/blocklist filters over a bare subject noun break on every new phrasing of runner/fixture failure; matching explicit weakness terms plus mutant-gated failure cues is shorter and sounder."
+        },
+        {
+          "option": "Relax numstat check to adds > dels for test-only commits without inspecting hunks",
+          "why_rejected": "Vulnerable to test weakening (deleting 1 real assertion and adding 4 lines of comments/skips/tautologies would silently downgrade Major to Minor)."
+        },
+        {
+          "option": "Add a brand-new post_land_test_strengthening Warden rule or ungrounded vacuous rule_ids",
+          "why_rejected": "Fragments existing Minor post_land_test_coverage and invents rule_ids absent from context.json#chapters.grading."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Agent deletes a strict assertion and adds 3 lines of comments, pass/let _ = (), skip markers, or a shorter weaker assertion plus padding.",
+          "mitigation": "is_strengthening_test_patch filters comment-only/block-comment lines, rejects weakening/skip/tautology markers, requires add_assertions >= rem_assertions, and requires add_assertions > rem_assertions or non_ws_chars(add_code) > non_ws_chars(rem_code) on every hunk with removals."
+        },
+        {
+          "scenario": "Multi-file -U0 commit (like book-eater 3df64ce) has '--- a/...' / '+++ b/...' headers between file hunks.",
+          "mitigation": "parse_u0_hunks exits in_hunk on 'diff --git ' and only collects '-'/'+' inside active '@@ ' hunks."
+        },
+        {
+          "scenario": "Grader reports 'mutant suite could not start because old fixtures failed to load' or 'cleanup test does not kill stale worker'.",
+          "mitigation": "Bare 'mutant' is removed and '*_kill' phrases are strictly gated on 'mutant' co-occurrence in find_vacuous_signal."
+        },
+        {
+          "scenario": "git diff-tree -p -U0 fails or commit touches a binary test fixture.",
+          "mitigation": "inspect_post_land_commit returns plc_patch = None and parse_u0_hunks rejects Binary files; both fail closed to Major post_land_bugfix."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Reuse post_land_test_coverage vs new rule",
+        "before": "d=0 additive test commits went to Minor post_land_test_coverage while d>0 assertion strengthening fell to Major post_land_bugfix.",
+        "after": "Both d=0 additive and hunk-verified d>0 assertion-strengthening test commits route to existing Minor post_land_test_coverage.",
+        "owner_words": "confirm",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "Explicit mutant-weakness matching vs bare keyword / ungrounded rule_ids",
+        "before": "vacuous_terms matched bare 'mutant'.",
+        "after": "Drop bare 'mutant' and ungrounded rule_ids; use weakness_terms plus one mutant-gated failure-cue check.",
+        "owner_words": "confirm",
+        "date": "2026-12-13"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Reuse existing Minor post_land_test_coverage and collapse mutant phrases into one mutant-gated failure-cue check.",
+          "evidence": "src/warden/warden.ml:463, 846-880; unscoped '*_kill' phrases could false-fire on process-cleanup bugs.",
+          "disposition": "settled",
+          "resolution": "find_vacuous_signal checks weakness_terms then (contains_ci scope \"mutant\" && List.exists (contains_ci scope) mutant_failure_cues); d>0 strengthening routes to Minor post_land_test_coverage."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Cut bare 'mutant' and ungrounded vacuous rule_id matching from find_vacuous_signal.",
+          "evidence": "context.json#chapters.grading defines zero vacuous* rule IDs; src/quest/brief.ml:71-73 restricts grader --rule-ids to repo book IDs.",
+          "disposition": "settled",
+          "resolution": "Narrowed find_vacuous_signal : string -> string option to scan FINDINGS: text only."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "red-chair.unspecified-hunk-predicates",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Concrete definitions required for is_code_line, has_weakening_marker, count_assertions, and non_ws_chars.",
+          "evidence": "Initial draft left hunk predicates abstract without concrete cross-stack patterns or comment-state rules.",
+          "disposition": "settled",
+          "resolution": "Pinned exact comment/block-comment, token-bounded skip/tautology, assertion prefix, and non-whitespace character rules in design and node-warden-2."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.u0-multifile-hunk-boundary",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "parse_u0_hunks must exit hunk state on 'diff --git ' so multi-file '--- '/'+++ ' headers are not misread as diff lines.",
+          "evidence": "book-eater 3df64ce touches 2 test files; in -U0 diffs next file header follows immediately after previous hunk.",
+          "disposition": "settled",
+          "resolution": "Specified explicit in_hunk + seen_hunk_in_file state machine in parse_u0_hunks, failing closed on Binary files or 0-hunk files."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.equal-assertion-swap-bypass",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Gating char-growth behind rem_a == 0 allowed a shorter/weaker equal-count assertion swap plus padding line to bypass Major.",
+          "evidence": "Initial pseudocode checked total_chars only when rem_a == 0.",
+          "disposition": "settled",
+          "resolution": "Required (add_a > rem_a || non_ws_chars(add_code) > non_ws_chars(rem_code)) on ALL hunks with removals."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Return Warden.post_land_commit option directly from Warden_io.inspect_post_land_commit and delete file_is_status_only_at.",
+          "evidence": "src/warden/warden_io.ml:175-195, 279-283 single caller; avoids illegal (None, Some _) tuple state.",
+          "disposition": "settled",
+          "resolution": "inspect_post_land_commit accepts ~ts and returns Warden.post_land_commit option directly; calls is_status_only_path q."
+        },
+        {
+          "id": "rc-7",
+          "rule_id": "red-chair.unlisted-record-callers-and-qcheck",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "List all 6 test/unit/test_warden.ml post_land_commit literal sites and extend QCheck to generate Some plc_patch.",
+          "evidence": "test/unit/test_warden.ml:384, 1512-1515, 1569-1571, 1614, 2544, 2595.",
+          "disposition": "settled",
+          "resolution": "Enumerated all 6 sites and added QCheck coverage for both None and Some plc_patch in node-warden-2."
+        },
+        {
+          "id": "rc-8",
+          "rule_id": "constraints.fixed-pass",
+          "layer": "deterministic",
+          "severity": "minor",
+          "claim": "Pure OCaml stdlib/str/unix/yojson only; zero new languages, libraries, or top-level CLI surfaces outside context.json#chapters.rules.",
+          "evidence": "src/warden/dune and context.json#chapters.rules verified.",
+          "disposition": "settled",
+          "resolution": "No owner signoff required."
+        },
+        {
+          "id": "rc-9",
+          "rule_id": "common-sense.fixed-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Stryker/PIT/Google mutation taxonomies and ImpossibleBench align with explicit survival classification and hunk-verified strengthening.",
+          "evidence": "External SOTA refs and context.json#chapters.claims[review-loops.agents-delete-or-edit] (<90d old).",
+          "disposition": "settled",
+          "resolution": "Verified clean."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims[review-loops.agents-delete-or-edit]",
+        "context.json#chapters.claims[review-loops.deterministic-checks-beat-model]"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-warden-1-vacuous-mutant-classifier",
+        "node": "warden.1",
+        "title": "vacuous-mutant-classifier",
+        "tldr": "Classify explicit mutant-survival and vacuous-test findings in Warden without false-firing on fixture-blocked mutant suites.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Replace bare 'mutant' matching in Warden.plug_vacuous_test_bounce (src/warden/warden.ml) with pure find_vacuous_signal : string -> string option matching weakness_terms or 'mutant' paired with an explicit mutant-failure cue so fixture/startup blockers on mutant suites and unrelated process-kill bugs never emit vacuous_test_bounce while true weak/vacuous/surviving-mutant bounces still fire Major.",
+        "output": "Updated src/warden/warden.ml (find_vacuous_signal + plug_vacuous_test_bounce), paired unit regressions in test/unit/test_warden.ml, and paired shell fixture regressions in test/warden.sh.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Warden.ledger_entry with le_verdict = \"needs_fix\" and le_reason"
+            ],
+            "outputs": [
+              "Some Major vacuous_test_bounce finding iff find_vacuous_signal (extract_findings_text e.le_reason) returns Some signal"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Remove bare 'mutant' from vacuous_terms. Check weakness_terms ([\"can't fail\"; \"cannot fail\"; \"stays green\"; \"vacuous\"; \"tautolog\"]) first, then gate all mutant_failure_cues ([\"surviv\"; \"not killed\"; \"unkilled\"; \"escape\"; \"killed 0/\"; \"0/1\"; \"fails to kill\"; \"does not kill\"; \"doesn't kill\"; \"did not kill\"; \"never fail\"]) strictly on contains_ci scope \"mutant\".",
+            "pseudocode": [
+              "def find_vacuous_signal(scope: str) -> str | None:\n    for phrase in (\"can't fail\", \"cannot fail\", \"stays green\", \"vacuous\", \"tautolog\"):\n        if contains_ci(scope, phrase): return phrase\n    if contains_ci(scope, \"mutant\"):\n        for cue in (\"surviv\", \"not killed\", \"unkilled\", \"escape\", \"killed 0/\", \"0/1\",\n                    \"fails to kill\", \"does not kill\", \"doesn't kill\", \"did not kill\", \"never fail\"):\n            if contains_ci(scope, cue): return f\"mutant:{cue}\"\n    return None"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Fixture-blocked mutant suite errors and unrelated process-kill bugs produce 0 vacuous_test_bounce findings while survived/unkilled/vacuous mutant findings still emit Major vacuous_test_bounce.",
+          "prove_by": [
+            "Unit tests in test/unit/test_warden.ml: needs_fix FINDINGS 'old fixtures preventing the existing frontier mutant tests from running', 'mutant suite could not start', and 'cleanup test does not kill stale worker' -> 0 vacuous_test_bounce findings (first two fail today because bare 'mutant' matches).",
+            "Paired unit tests in test/unit/test_warden.ml: 'vacuous mutant survived', 'mutant not killed', and existing 'killed 0/1 mutant check' -> Major vacuous_test_bounce.",
+            "Shell fixture in test/warden.sh exercising both fixture-blocked mutant suite (0 vacuous_test_bounce) and survived mutant (Major vacuous_test_bounce).",
+            "make check-full passes."
+          ],
+          "done_when": "Both paired unit and shell regressions pass under make check-full with zero regressions in existing plug_vacuous_test_bounce tests.",
+          "trace": [
+            "Ticket #98",
+            "src/warden/warden.ml",
+            "test/unit/test_warden.ml",
+            "test/warden.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-warden-2-post-land-test-strengthening",
+        "node": "warden.2",
+        "title": "post-land-test-strengthening",
+        "tldr": "Route hunk-verified assertion-strengthening post-land test commits to Minor post_land_test_coverage while keeping weakening and prod edits Major.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": ["node-warden-1-vacuous-mutant-classifier"],
+        "intent": "Extend Warden.post_land_commit with gated plc_patch : string option populated directly by Warden_io.inspect_post_land_commit (returning Warden.post_land_commit option, deleting unused file_is_status_only_at) only when pure Warden.needs_test_patch holds, and verify multi-file -U0 hunks purely in Warden.is_strengthening_test_patch so assertion-strengthening follow-ups (4+/1-, 10+/1-) route to Minor post_land_test_coverage while production, mixed, non-expanding (+1/-1), shorter assertion swaps, binary, missing-patch, and test-weakening diffs stay Major post_land_bugfix.",
+        "output": "Updated src/warden/warden.ml (post_land_commit, needs_test_patch, parse_u0_hunks, hunk predicates, is_strengthening_test_patch, is_additive_test_only_commit, updated comment), updated src/warden/warden_io.ml (inspect_post_land_commit returning post_land_commit option with gated -p -U0 fetch, deleted file_is_status_only_at), updated 6 literal sites + unit & QCheck tests in test/unit/test_warden.ml, and git fixture tests in test/warden.sh.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Warden.post_land_commit with plc_files and optional plc_patch populated via git diff-tree --no-commit-id -p -U0 --no-renames -r <sha> when needs_test_patch entries is true"
+            ],
+            "outputs": [
+              "Minor post_land_test_coverage for strictly additive (d=0) or hunk-verified assertion-strengthening (d>0) test-only commits; Major post_land_bugfix for all other non-exempt post-land commits"
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Gate -p -U0 patch retrieval on pure Warden.needs_test_patch (all is_test_path, all a>0, per-file a>=d, some d>0, total a>d). parse_u0_hunks tracks in_hunk and seen_hunk_in_file across multi-file diffs, exiting in_hunk on 'diff --git ', ignoring '\\ No newline at end of file', and failing closed on Binary files or 0-hunk files. is_strengthening_test_patch applies concrete comment/block-comment filtering, token-bounded skip/tautology weakening detection, multi-stack assertion counting, and requires for every hunk with removals: len(add_code) > len(rem_code), add_a >= rem_a, and (add_a > rem_a || non_ws_chars(add_code) > non_ws_chars(rem_code)).",
+            "pseudocode": [
+              "def parse_u0_hunks(patch: str) -> list[DiffHunk] | None:\n    in_hunk, seen_file, seen_hunk_in_file = False, False, False\n    hunks, cur = [], None\n    for line in patch.splitlines():\n        if line.startswith('Binary files ') or line.startswith('GIT binary patch'): return None\n        if line.startswith('diff --git '):\n            if seen_file and not seen_hunk_in_file: return None\n            if cur is not None: hunks.append(cur); cur = None\n            in_hunk, seen_file, seen_hunk_in_file = False, True, False\n        elif line.startswith('@@ '):\n            if cur is not None: hunks.append(cur)\n            cur, in_hunk, seen_hunk_in_file = DiffHunk([], []), True, True\n        elif in_hunk and line != '\\\\ No newline at end of file':\n            if line.startswith('-'): cur.removed.append(line[1:])\n            elif line.startswith('+'): cur.added.append(line[1:])\n    if seen_file and not seen_hunk_in_file: return None\n    if cur is not None: hunks.append(cur)\n    return hunks or None"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Assertion-strengthening post-land test commits (modeled directly on book-eater 46ef5a2 +4/-1 and 3df64ce +10/-1/+1/-0) emit Minor post_land_test_coverage with 0 Major post_land_bugfix, while prod changes, mixed diffs, test weakening, shorter assertion swaps, comment-padded assertion deletions, +1/-1 line edits, and plc_patch=None remain Major post_land_bugfix.",
+          "prove_by": [
+            "Unit tests in test/unit/test_warden.ml replicating 46ef5a2 (+4/-1 literal expectation expansion) and multi-file 3df64ce (+10/-1 assertion replacement + +1/-0 addition) -> Minor post_land_test_coverage (fails today because d>0 routes to Major post_land_bugfix).",
+            "Unit + QCheck negative regressions (covering both plc_patch=None and plc_patch=Some): production commit, mixed prod+test commit, deleted assertion padded with non-assertion lines/block comments, shorter equal-assertion swap + padding, skip-marker/tautology addition, +1/-1 non-expanding edit, binary diff, and multi-file diff with a 0-hunk file -> Major post_land_bugfix; plus legitimate test_skip_empty addition stays Minor.",
+            "Shell fixtures in test/warden.sh committing real git 4+/1- and multi-file 10+/1- assertion-strengthening diffs (Minor) alongside existing 23b +1/-1 line2_changed, mixed diff, and assertion-deletion weakening diff (Major).",
+            "make check-full passes."
+          ],
+          "done_when": "All positive and negative unit, QCheck, and shell regressions pass under make check-full.",
+          "trace": [
+            "Ticket #101",
+            "src/warden/warden.ml",
+            "src/warden/warden_io.ml",
+            "test/unit/test_warden.ml",
+            "test/warden.sh"
+          ]
+        }
+      }
+    ]
+  }
+}

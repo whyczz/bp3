@@ -1,0 +1,330 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-historical-preflight-base-check",
+  "status": "proposed",
+  "date": "2026-12-13",
+  "title": "Validate Historical Preflight Paths Against Quest Base (#97)",
+  "tldr": "Record quest base commit on create and validate preflight_research.files_read against live desk files or base commit blobs so planned moves never break bp3 q check.",
+  "bump": "patch",
+  "lifecycle": "alpha",
+  "closes_tickets": [97],
+  "chapters": {
+    "shape": {
+      "problem": "bp3 q check and bp3 red-ink finish validate chapters.shape.preflight_research.files_read solely with Sys.file_exists on the current desk (src/quest/main.ml:1616-1618, src/red_ink/red_ink_io.ml:258). When a quest intentionally relocates researched modules (Ticket #97, predictor 2026-12-13-domain-taxonomy-and-topics moving market_profile.ml, terminal_view.ml, terminal_disk.ml after passing bp3 q check at ed4d23b), immutable Quest Books fail with Major chapter.invalid_preflight_research errors.",
+      "goal": "Record the quest's base commit SHA on the existing SQLite 'create' ledger event (zero schema bump, zero quest.json edits) and validate preflight_research.files_read against live regular files OR the resolved quest base/intro commit tree via explicit git -C root cat-file -t = blob while continuing to fail paths that never existed.",
+      "demo": [
+        "$ bp3 q c <quest> --file docs/quests/<quest>/quest.json [--base <ref>] -> validates --base and records resolved base commit SHA on ledger_events create row (schema remains v5)",
+        "$ git mv market_profile.ml terminal/display.ml && git commit ... && bp3 q check <quest> -> ok=true (validated at quest base commit); fabricated path never_existed.ml -> exit 1 chapter.invalid_preflight_research"
+      ],
+      "success_picture": [
+        "bp3 q c and bp3 q c --file accept --base <ref> without requiring --prepare-desk, refuse explicit invalid --base with E_NOT_FOUND before mutating SQLite, and record resolved base commit SHA (explicit --base, else quest.json git intro commit if already committed, else HEAD) in ledger_events.commit_sha on the quest 'create' event with zero SQLite schema version bump.",
+        "Both bp3 q check and bp3 red-ink finish use one shared Store.file_exists_for_quest ~root ~quest helper running explicit git -C root lookups (no cross-repo global Gitx.root_ref pollution) that accepts live regular files or git 'blob' objects at the recorded create commit or quest.json intro commit.",
+        "Planned module relocations pass bp3 q check cleanly without editing immutable Quest Books, while nonexistent paths, '.' / './' / double-slash paths, and directory-only paths (both live and at base) fail chapter.invalid_preflight_research.",
+        "Chapter.repo_ctx stays pure with its single rc_file_exists : (string -> bool) option predicate, Chapter normalizes './' once, and make check-full passes."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Audited pure Chapter.check_preflight_research (src/quest/chapter.ml:57-69, 211-212, 237-311), quest creation and do_q_check (src/quest/main.ml:61-215, 988-989, 1611-1650), Red_ink_io.validate_quest_copy (src/red_ink/red_ink_io.ml:216-261), Gitx plumbing (src/quest/gitx.ml:134-213), Store.create_quest / create_quest_with_nodes (src/quest/store.ml:344-366, 551-572), and SQLite schema v5 pins (src/db/db.ml:7, 309-362). Confirmed ledger_events already has commit_sha TEXT currently populated with None on quest 'create', avoiding a schema v6 migration that would trigger should_block_self_schema_migrate and break 3 schema-v5 test files.",
+        "files_read": [
+          "src/quest/chapter.ml",
+          "src/quest/main.ml",
+          "src/quest/store.ml",
+          "src/quest/store_db.ml",
+          "src/quest/gitx.ml",
+          "src/red_ink/red_ink_io.ml",
+          "src/db/db.ml",
+          "test/unit/test_chapter.ml",
+          "test/g.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://git-scm.com/docs/git-cat-file",
+            "takeaway": "git cat-file -t <commit>:<path> validates historical blob presence directly against a pinned Git tree object without checking out files or reading blob bodies."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-diff",
+            "takeaway": "Heuristic rename detection (--find-renames) drops below similarity thresholds on heavy module splits, making pinned base-commit tree checks strictly more reliable."
+          },
+          {
+            "source": "https://slsa.dev/spec/v1.0/provenance",
+            "takeaway": "Pinning provenance verification to an immutable resolved git commit SHA keeps validation deterministic after the mutable branch head moves."
+          },
+          {
+            "source": "https://nix.dev/concepts/flakes",
+            "takeaway": "Locking mutable refs to an exact commit rev at creation time ensures reproducible checks as the repository evolves."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged adding a base_commit column to SQLite quests (schema v6) or a new quest.json field: existing ledger_events.commit_sha on the quest 'create' event records the exact base SHA with zero schema migration and zero edits to immutable Quest Books.",
+          "Challenged splitting this single cohesive fix into two sequential nodes where node 1 exports helpers with zero callers until node 2: collapsed into one atomic code node.",
+          "Challenged requiring --prepare-desk for --base on bp3 q c and relying solely on create.commit_sha for pre-committed multi-wave quests: relaxing --base, validating it before SQLite write, and checking quest.json git intro commit handles both standalone and multi-wave quests cleanly."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Relax fl.base <> None && not fl.prepare_desk refusal in src/quest/main.ml:178-179, update help_quest_door (src/quest/main.ml:988-989), validate explicit --base via Gitx.resolve_commit BEFORE Store.create_quest / Store.create_quest_with_nodes (refusing invalid explicit --base with E_NOT_FOUND while allowing None on unborn HEAD), and record resolved base_sha (explicit --base -> git intro commit of quest.json if committed -> HEAD) in ledger_events.commit_sha on edge='create'.",
+        "Expose single shared Store.file_exists_for_quest ~root ~quest (inlining SQLite create.commit_sha lookup using Repo_store.resolve_main_root root when root differs from current_root (), running explicit git -C root via Gitx.run_capture to avoid global Gitx.root_ref/tip_cache collisions, checking live regular file Sys.file_exists && not Sys.is_directory -> recorded create commit blob -> quest.json intro commit blob).",
+        "Harden Chapter.is_safe_repo_rel_path / strip_dot_slash to reject '.', './', and empty/double-slash segments and normalize repeated './' once in Chapter.check_preflight_research (src/quest/chapter.ml).",
+        "Wire Store.file_exists_for_quest into both Main.do_q_check (src/quest/main.ml:1640) and Red_ink_io.validate_quest_copy (src/red_ink/red_ink_io.ml:258).",
+        "Add pure unit tests in test/unit/test_chapter.ml (respecting test/unit/test_store.ml's no-git/no-FS rule) and end-to-end relocation, historical-NULL, multi-wave intro-commit, invalid --base, and directory-rejection tests in test/g.sh."
+      ],
+      "out": [
+        "No SQLite schema v6 migration (schema stays v5) and no new quest.json schema fields.",
+        "No git diff --find-renames or git log --follow heuristics, and no git/FS fixtures in pure test/unit/test_store.ml.",
+        "No changes to Warden classifiers or Pi metrics."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 q c [<quest>] [--file docs/quests/<quest>/quest.json] [--base <ref>] resolves base commit SHA before mutating SQLite.",
+        "bp3 q check <quest> and bp3 red-ink finish resolve candidate base commit(s) once per invocation via Store.file_exists_for_quest ~root ~quest and test each normalized safe repo-relative preflight_research.files_read path."
+      ],
+      "outputs": [
+        "Validates true when path exists as a live regular file in the desk OR resolves to a git 'blob' at the quest's recorded create commit or quest.json intro commit.",
+        "Emits Major chapter.invalid_preflight_research when path is unsafe ('.', './', '//', '..'), a directory (live or git 'tree'), or absent in live desk and candidate base commits."
+      ],
+      "error_codes": [
+        "E_NOT_FOUND (exit 2) when bp3 q c / bp3 q c --file is passed an explicit --base <ref> that fails Gitx.resolve_commit (validated before any SQLite write).",
+        "chapter.invalid_preflight_research (Major, exit 1 on bp3 q check) preserved for truly missing, directory, or unsafe paths."
+      ]
+    },
+    "design": {
+      "summary": "Persist the quest base commit in existing ledger_events.commit_sha on edge='create' (via Store.create_quest / Store.create_quest_with_nodes after pre-validating explicit --base), resolve candidate base commits once per check using explicit git -C root plumbing (create.commit_sha and/or git intro commit of quest.json), normalize './' once in pure Chapter.check_preflight_research, and inject Store.file_exists_for_quest into Chapter.repo_ctx.rc_file_exists from both do_q_check and Red_ink_io.validate_quest_copy.",
+      "data_models": [
+        "No new tables or record fields: uses existing ledger_events.commit_sha TEXT on quest-level edge='create' and existing Chapter.repo_ctx.rc_file_exists : (string -> bool) option."
+      ],
+      "state_machine": [
+        "Quest creation: if fl.base = Some r then resolve_commit r else fail E_NOT_FOUND before SQLite write; else if quest.json is already committed in git use its introducing commit SHA else resolve_commit HEAD (None on unborn HEAD) -> Store.create_quest / Store.create_quest_with_nodes ~commit:base_sha.",
+        "Path check closure for (root, quest): collect deduplicated verified candidate base SHAs once ([create.commit_sha; quest.json intro commit] via git -C root) -> for each normalized rel: (Sys.file_exists (root/rel) && not (Sys.is_directory (root/rel))) || List.exists (fun sha -> git -C root cat-file -t sha:rel = 'blob') base_shas."
+      ],
+      "functions": [
+        "Store.create_quest / Store.create_quest_with_nodes — accept optional ?commit:string to persist base_sha in ledger_events.commit_sha on edge='create' (no schema bump).",
+        "Store.file_exists_for_quest : root:string -> quest:string -> (string -> bool) — resolves repo_id via Repo_store.resolve_main_root root when needed, runs explicit git -C root via Gitx.run_capture to gather verified candidate base SHAs (SQLite create.commit_sha + git log --diff-filter=A --format=%H --reverse -- docs/quests/<quest>/quest.json), and returns a closure testing live non-directory file first then git -C root cat-file -t <sha>:<rel> = \"blob\".",
+        "Chapter.strip_dot_slash / Chapter.is_safe_repo_rel_path / Chapter.check_preflight_research — strip repeated leading './', reject '.', './', and empty/double-slash segments, and normalize once before calling rc_file_exists."
+      ],
+      "layout": [
+        "src/quest/store.ml — ?commit param on create_quest / create_quest_with_nodes + shared Store.file_exists_for_quest ~root ~quest.",
+        "src/quest/main.ml — relax --base without --prepare-desk, pre-validate explicit --base (E_NOT_FOUND), pass ~commit:base_sha in do_quest_create and do_quest_create_from_file, update help_quest_door, and wire Store.file_exists_for_quest into do_q_check.",
+        "src/quest/chapter.ml — harden is_safe_repo_rel_path / strip_dot_slash and normalize once before rc_file_exists.",
+        "src/red_ink/red_ink_io.ml — wire Store.file_exists_for_quest into validate_quest_copy (line 258).",
+        "test/unit/test_chapter.ml, test/g.sh."
+      ],
+      "names": [
+        "file_exists_for_quest — shared closure builder for Chapter.repo_ctx.rc_file_exists across do_q_check and Red_ink_io.validate_quest_copy."
+      ],
+      "concepts": [
+        "Pinned base-commit provenance: an immutable Quest Book's preflight_research.files_read records what existed when the quest was framed, so planned module moves (or earlier map waves) cannot retroactively invalidate it.",
+        "Two-tier live-or-base existence check: live regular-file fast path handles newly drafted files before commit; pinned base/intro commit blobs handle relocated files after execution; neither masks fabricated or directory paths."
+      ],
+      "pseudocode": [
+        "def file_exists_for_quest(root: str, quest: str) -> Callable[[str], bool]:\n    base_shas = unique_verified_shas(root, [\n        read_sqlite_create_commit(root, quest),\n        git_intro_commit(root, f'docs/quests/{quest}/quest.json'),\n    ])  # explicit git -C root\n    def exists(rel: str) -> bool:  # already normalized by Chapter.strip_dot_slash\n        full = os.path.join(root, rel)\n        if os.path.exists(full) and not os.path.isdir(full):\n            return True\n        return any(git_cat_file_type(root, f'{sha}:{rel}') == 'blob' for sha in base_shas)\n    return exists"
+      ],
+      "diagrams": [
+        {
+          "title": "Preflight Path Existence Resolution",
+          "format": "ascii",
+          "lines": [
+            "preflight_research.files_read path p",
+            "  |-- Chapter.is_safe_repo_rel_path(p) = false (., ./, //, ..) --> Major chapter.invalid_preflight_research",
+            "  |-- rel = Chapter.strip_dot_slash(p) [normalized once]",
+            "  |-- Sys.file_exists(root/rel) && not Sys.is_directory --------> OK (live regular file fast path)",
+            "  +-- miss -> base_shas = [create.commit_sha; quest.json intro commit] via git -C root [cached per check]",
+            "         |-- any sha has git -C root cat-file -t sha:rel == 'blob' -> OK (historical base)",
+            "         +-- none / absent / 'tree' --------------------------------> Major chapter.invalid_preflight_research"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add base_commit column to SQLite quests table (schema v6) or new field in quest.json",
+          "why_rejected": "Unnecessary schema bump triggering should_block_self_schema_migrate and violating Ticket #97 ('Do not require editing finished Quest Books') when ledger_events.commit_sha already exists on edge='create'."
+        },
+        {
+          "option": "Split into two sequential nodes (store.1 -> chapter.1)",
+          "why_rejected": "Both touched store.ml, main.ml, and test/g.sh while node 1's helpers had zero production callers until node 2; one cohesive node is cleaner."
+        },
+        {
+          "option": "Run git diff --find-renames to track moved files",
+          "why_rejected": "Heuristic similarity matching fails on split/refactored modules and is slower than exact git cat-file -t <base>:<path>."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Pre-fix historical quest (like predictor 2026-12-13-domain-taxonomy-and-topics) has create.commit_sha = NULL, or Wave 2 of a map was committed at C1 and created at C2 after Wave 1 moved files.",
+          "mitigation": "file_exists_for_quest checks both verified create.commit_sha and quest.json's git introducing commit (and create defaults to intro commit when quest.json is already committed and --base is omitted)."
+        },
+        {
+          "scenario": "files_read lists './src/foo.ml', './', '.', 'src//a.ml', or a directory path ('src/quest') present live or at base.",
+          "mitigation": "Chapter rejects '.', './', and '//' and strips repeated './' once; live check rejects Sys.is_directory and base check requires git cat-file -t == 'blob'."
+        },
+        {
+          "scenario": "bp3 q c --file ... --base nonexistent-ref is invoked.",
+          "mitigation": "Validated via Gitx.resolve_commit BEFORE Store.create_quest / create_quest_with_nodes, failing cleanly with E_NOT_FOUND and zero SQLite rows written."
+        },
+        {
+          "scenario": "Caller passes ~root differing from process !Gitx.root_ref (e.g. Red_ink_io or cross-desk checks).",
+          "mitigation": "file_exists_for_quest executes explicit git -C root via Gitx.run_capture and resolves repo_id via Repo_store.resolve_main_root root."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Record base commit on ledger_events create row (no schema v6) and collapse into one node",
+        "before": "do_quest_create and do_quest_create_from_file passed ~commit:None on edge='create' and rejected --base without --prepare-desk.",
+        "after": "Allow --base on create (pre-validated E_NOT_FOUND), persist ~commit:base_sha on edge='create' (defaulting to quest.json intro commit if committed, else HEAD), and check live regular file or base/intro blobs in one cohesive node.",
+        "owner_words": "confirm",
+        "date": "2026-12-13"
+      },
+      {
+        "topic": "Keep Chapter.repo_ctx pure with single rc_file_exists predicate",
+        "before": "Main.do_q_check and Red_ink_io.validate_quest_copy duplicated Sys.file_exists lambdas.",
+        "after": "Both call shared Store.file_exists_for_quest ~root ~quest; Chapter normalizes './' once.",
+        "owner_words": "confirm",
+        "date": "2026-12-13"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Collapse sequential store.1 -> chapter.1 into one cohesive node since both edit store.ml/main.ml/test/g.sh and store.1 had zero callers until chapter.1.",
+          "evidence": "Initial 2-node split duplicated file ownership and left dead helpers on node 1.",
+          "disposition": "settled",
+          "resolution": "Collapsed into single code node node-chapter-1-preflight-base-path-check."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "red-chair.base-flag-refusal-and-order",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "main.ml:178-179 rejects --base without --prepare-desk, do_quest_create ignores fl.base, and invalid --base must fail before SQLite write.",
+          "evidence": "src/quest/main.ml:61-77, 178-180, 988-989; src/quest/worktree.ml:593-597.",
+          "disposition": "settled",
+          "resolution": "Relaxed --base refusal, updated help_quest_door, pre-validated explicit --base with E_NOT_FOUND before create_quest / create_quest_with_nodes."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "red-chair.root-param-ignored-by-gitx",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Gitx.git_out and Store.with_repo_read ignore ~root and rely on global !Gitx.root_ref / tip_cache.",
+          "evidence": "src/quest/gitx.ml:135-136, 153, 192-200; src/quest/store.ml:344-366.",
+          "disposition": "settled",
+          "resolution": "Store.file_exists_for_quest runs explicit git -C root via Gitx.run_capture and resolves repo_id via Repo_store.resolve_main_root root."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.post-commit-create-shadows-intro-base",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Recording HEAD at bp3 q c time would shadow a pre-committed quest.json's intro commit when an earlier map wave relocated files.",
+          "evidence": "Multi-wave /induct-map workflow and src/quest/main.ml:155-181.",
+          "disposition": "settled",
+          "resolution": "When --base is omitted, default create.commit_sha to quest.json's intro commit if committed (else HEAD), AND check both create.commit_sha and intro commit in file_exists_for_quest."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Cut duplicate strip_dot_slash from Store and reject live directories plus '.', './', '//' in Chapter.",
+          "evidence": "src/quest/chapter.ml:211-212, 237-241, 293-297 (Chapter already owns strip_dot_slash and calls Store).",
+          "disposition": "settled",
+          "resolution": "Normalized once in Chapter.check_preflight_research (rejecting '.', './', '//') and checked not (Sys.is_directory full) in Store.file_exists_for_quest."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "red-chair.unit-store-git-boundary",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Keep git/SQLite tests out of pure test/unit/test_store.ml.",
+          "evidence": "test/unit/test_store.ml:1-17 forbids git/process/FS tests.",
+          "disposition": "settled",
+          "resolution": "Placed pure path/normalization unit tests in test/unit/test_chapter.ml and git+SQLite integration tests in test/g.sh."
+        },
+        {
+          "id": "rc-7",
+          "rule_id": "constraints.fixed-pass",
+          "layer": "deterministic",
+          "severity": "minor",
+          "claim": "Pure OCaml + git plumbing only; zero new languages, libraries, or top-level CLI surfaces outside context.json#chapters.rules.",
+          "evidence": "src/quest/dune, src/red_ink/dune, and context.json#chapters.rules verified.",
+          "disposition": "settled",
+          "resolution": "No owner signoff required."
+        },
+        {
+          "id": "rc-8",
+          "rule_id": "common-sense.fixed-pass",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "git cat-file, SLSA provenance, and Nix flakes all validate immutable specs against pinned commit SHAs rather than floating HEAD or heuristic rename diffs.",
+          "evidence": "External SOTA refs in preflight_research.sota_refs.",
+          "disposition": "settled",
+          "resolution": "Verified clean."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.terms"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-chapter-1-preflight-base-path-check",
+        "node": "chapter.1",
+        "title": "preflight-base-path-check",
+        "tldr": "Record quest base commit on create and validate preflight_research.files_read against live regular files or base/intro commit blobs.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Persist resolved base commit SHA in existing ledger_events.commit_sha on quest create (relaxing --base without --prepare-desk, pre-validating explicit --base with E_NOT_FOUND, and defaulting to quest.json's git intro commit if already committed else HEAD), expose shared Store.file_exists_for_quest ~root ~quest using explicit git -C root plumbing, normalize './' and reject '.', './', '//' once in pure Chapter.check_preflight_research, and wire Store.file_exists_for_quest into both Main.do_q_check and Red_ink_io.validate_quest_copy while keeping SQLite schema at v5.",
+        "output": "Updated src/quest/store.ml (?commit on create_quest / create_quest_with_nodes + Store.file_exists_for_quest), src/quest/main.ml (pre-validated --base without --prepare-desk, ~commit:base_sha, help_quest_door, do_q_check wiring), src/quest/chapter.ml (hardened is_safe_repo_rel_path / strip_dot_slash + single normalization before rc_file_exists), src/red_ink/red_ink_io.ml (validate_quest_copy wiring), pure unit tests in test/unit/test_chapter.ml, and end-to-end tests in test/g.sh.",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "bp3 q c [<quest>] [--file docs/quests/<quest>/quest.json] [--base <ref>], bp3 q check <quest>, and bp3 red-ink finish"
+            ],
+            "outputs": [
+              "Quest create persists verified base commit_sha in ledger_events (schema stays v5); bp3 q check and red-ink exit 0 when all files_read paths exist as live regular files or git 'blob' objects at recorded create or quest.json intro commit; exit 1 with chapter.invalid_preflight_research for missing, directory, or unsafe paths"
+            ],
+            "error_codes": [
+              "E_NOT_FOUND",
+              "chapter.invalid_preflight_research"
+            ]
+          },
+          "design": {
+            "summary": "Pre-validate explicit --base via Gitx.resolve_commit before Store.create_quest / create_quest_with_nodes (E_NOT_FOUND on miss, zero partial SQLite rows). Default omitted --base to quest.json's git introducing commit if tracked, else HEAD (None on unborn HEAD). Keep Chapter.repo_ctx unchanged (single rc_file_exists); harden is_safe_repo_rel_path and strip repeated './' once in Chapter.check_preflight_research; implement Store.file_exists_for_quest ~root ~quest running explicit git -C root via Gitx.run_capture to check live regular files (not Sys.is_directory) then git cat-file -t <sha>:<rel> == 'blob' across deduplicated [create.commit_sha; intro_commit].",
+            "pseudocode": [
+              "def file_exists_for_quest(root: str, quest: str) -> Callable[[str], bool]:\n    base_shas = unique_verified_shas(root, [\n        read_sqlite_create_commit(root, quest),\n        git_intro_commit(root, f'docs/quests/{quest}/quest.json'),\n    ])\n    def check(rel: str) -> bool:\n        full = os.path.join(root, rel)\n        if os.path.exists(full) and not os.path.isdir(full): return True\n        return any(git_cat_file_type(root, f'{sha}:{rel}') == 'blob' for sha in base_shas)\n    return check"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "After planned module relocations (Ticket #97) or earlier map-wave moves, bp3 q check passes without editing immutable quest.json while fabricated, directory, and unsafe paths still fail chapter.invalid_preflight_research and invalid explicit --base fails E_NOT_FOUND before SQLite write.",
+          "prove_by": [
+            "Pure unit tests in test/unit/test_chapter.ml verifying repeated './' normalization before rc_file_exists and rejection of '.', './', '//', and missing paths (fails today on './' / '//' edge cases).",
+            "End-to-end regressions in test/g.sh: (1) create quest with files_read citing market_profile.ml, terminal_view.ml, terminal_disk.ml; pass bp3 q check; git mv to terminal/display.ml, terminal/view.ml, terminal/disk.ml and commit; confirm bp3 q check STILL exits 0 without editing quest.json (fails today with 3 chapter.invalid_preflight_research Majors); (2) confirm never_existed.ml and live/base directory paths still fail chapter.invalid_preflight_research; (3) confirm pre-fix historical quest with NULL create commit_sha and pre-committed multi-wave quest created after moves both pass via intro-commit resolution; (4) confirm bp3 q c --file ... --base <sha> works without --prepare-desk and --base badref fails E_NOT_FOUND with zero SQLite rows while schema_version remains 5.",
+            "make check-full passes."
+          ],
+          "done_when": "All pure unit and shell regressions pass under make check-full with SQLite schema_version pinned at 5.",
+          "trace": [
+            "Ticket #97",
+            "src/quest/store.ml",
+            "src/quest/main.ml",
+            "src/quest/chapter.ml",
+            "src/red_ink/red_ink_io.ml",
+            "test/unit/test_chapter.ml",
+            "test/g.sh"
+          ]
+        }
+      }
+    ]
+  }
+}
