@@ -10,7 +10,7 @@ gb="${BP3_Q_BIN:-$root/_build/default/src/quest/main.exe}"
 exec_bin() {
   local bin="$1" target; shift
   case "${1:-}" in
-    db|repo|ticket|init|skills|-h|--help|--version)
+    db|repo|ticket|tool|registry|log|init|skills|-h|--help|--version)
       BP3_SELF_ROOT="$root" exec "$bin" "$@" ;;
     *)
       target="${BP3_ROOT:-}"

@@ -31,6 +31,7 @@ let case_reserved_slugs_derived_from_names_includes_warden _ =
     assert_bool ("verb missing from reserved_slugs: " ^ v) (List.mem v Store.reserved_slugs))
     Names.all_verbs;
   assert_bool "warden must be reserved" (List.mem "warden" Store.reserved_slugs);
+  assert_bool "log must be reserved" (List.mem Names.door_log Store.reserved_slugs);
   assert_bool "approve must be reserved" (List.mem Names.verb_approve Store.reserved_slugs)
 
 let case_retired_verbs_freed_from_reserved_slugs _ =

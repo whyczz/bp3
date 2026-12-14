@@ -624,11 +624,89 @@ let case_self_mode_schema_migration_guard _ =
             ~allow_migrate:true ~ephemeral_check:(fun _ -> false) raw;
           assert_equal ~printer:string_of_int 5 (Db.query_int raw "PRAGMA user_version;" [])))
 
+let case_with_db_readonly_absent_and_existing _ =
+  with_temp_dir (fun d ->
+      let absent = Filename.concat (Filename.concat d "missing-dir") "bp3.sqlite" in
+      let got_absent = Db.with_db_readonly ~path:absent (fun _ -> 1) in
+      assert_equal None got_absent;
+      assert_bool "absent DB file must not be created" (not (Sys.file_exists absent));
+      assert_bool "absent parent dir must not be created"
+        (not (Sys.file_exists (Filename.dirname absent)));
+      let existing = Filename.concat d "ro.sqlite" in
+      ignore (Db.info ~path:existing ());
+      (* Make file read-only (0o444) to prove with_db_readonly issues zero write pragmas/migrations. *)
+      Unix.chmod existing 0o444;
+      Fun.protect
+        ~finally:(fun () -> try Unix.chmod existing 0o644 with Unix.Unix_error _ -> ())
+        (fun () ->
+          let got_ver =
+            Db.with_db_readonly ~path:existing (fun db ->
+                Db.query_int db "PRAGMA user_version;" []) in
+          assert_equal (Some 5) got_ver))
+
+let case_format_utc_iso_and_epoch_int_of_iso_or_date _ =
+  let expected_utc = 1797073200 in (* 2026-12-12T11:00:00Z *)
+  assert_equal ~printer:Fun.id "2026-12-12T11:00:00Z" (Db.format_utc_iso expected_utc);
+  assert_equal (Some (float_of_int expected_utc)) (Util.epoch_of_iso "2026-12-12T11:00:00Z");
+  assert_equal None (Util.epoch_of_iso "2026-12-12T06:00:00-05:00");
+  assert_equal (Some expected_utc)
+    (Util.epoch_int_of_iso_or_date ~end_of_day:false "2026-12-12T06:00:00-05:00");
+  assert_equal (Some expected_utc)
+    (Util.epoch_int_of_iso_or_date ~end_of_day:false "2026-12-12T16:30:00+05:30");
+  assert_equal (Some 1797033600)
+    (Util.epoch_int_of_iso_or_date ~end_of_day:false "2026-12-12");
+  assert_equal (Some 1797119999)
+    (Util.epoch_int_of_iso_or_date ~end_of_day:true "2026-12-12");
+  assert_equal None (Util.epoch_int_of_iso_or_date ~end_of_day:false "2026-02-29");
+  assert_bool "leap day 2024-02-29 valid"
+    (Util.epoch_int_of_iso_or_date ~end_of_day:false "2024-02-29" <> None);
+  assert_equal None (Util.epoch_int_of_iso_or_date ~end_of_day:false "2026-12-12T06:00:00+24:00")
+
+let case_run_argv_timeout_dual_fd_caps_and_timeout _ =
+  (* 1. Dual-fd >64KB stdout AND >64KB stderr simultaneously with zero deadlock. *)
+  let big_cmd =
+    [ "/bin/sh"; "-c";
+      "awk 'BEGIN{s=\"\"; for(i=0;i<100;i++) s=s \"0123456789\"; for(j=0;j<90;j++){ printf \"%s\", s; printf \"%s\", s > \"/dev/stderr\" }}'" ] in
+  (match
+     Gitx.run_argv_timeout ~stderr_mode:`Separate ~cap_mode:`Unbounded ~timeout_s:5.0 big_cmd
+   with
+   | `Ok (0, out, err) ->
+       assert_equal ~printer:string_of_int 90000 (String.length out);
+       assert_equal ~printer:string_of_int 90000 (String.length err)
+   | _ -> assert_failure "expected dual-fd >64KB Ok without deadlock");
+  (* 2. Truncate cap keeps prefix and drains child cleanly. *)
+  let med_cmd =
+    [ "/bin/sh"; "-c";
+      "awk 'BEGIN{for(i=0;i<500;i++) printf \"AAAAAAAAAA\"}'" ] in
+  (match
+     Gitx.run_argv_timeout ~stderr_mode:`Merge ~cap_mode:(`Truncate 128) ~timeout_s:5.0 med_cmd
+   with
+   | `Ok (0, out, "") -> assert_equal ~printer:string_of_int 128 (String.length out)
+   | _ -> assert_failure "expected Truncate 128 Ok");
+  (* 3. Abort cap terminates child on overflow. *)
+  (match
+     Gitx.run_argv_timeout ~stderr_mode:`Discard ~cap_mode:(`Abort 128) ~timeout_s:5.0 med_cmd
+   with
+   | `Overflow 128 -> ()
+   | _ -> assert_failure "expected Overflow 128");
+  (* 4. Timeout kills hung child cleanly. *)
+  match
+    Gitx.run_argv_timeout ~stderr_mode:`Separate ~cap_mode:`Unbounded ~timeout_s:0.2
+      [ "sleep"; "5" ]
+  with
+  | `Timeout -> ()
+  | _ -> assert_failure "expected Timeout"
+
 let () =
   run_test_tt_main
     ("db"
      >::: [
             "case_fresh_init_and_idempotent_reopen" >:: case_fresh_init_and_idempotent_reopen;
+            "case_with_db_readonly_absent_and_existing" >:: case_with_db_readonly_absent_and_existing;
+            "case_format_utc_iso_and_epoch_int_of_iso_or_date"
+            >:: case_format_utc_iso_and_epoch_int_of_iso_or_date;
+            "case_run_argv_timeout_dual_fd_caps_and_timeout"
+            >:: case_run_argv_timeout_dual_fd_caps_and_timeout;
             "case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral"
             >:: case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral;
             "case_v2_to_v3_migration_preserves_data_and_adds_v3_tables"

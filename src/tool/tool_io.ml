@@ -56,108 +56,29 @@ let resolve_binary ~root ~bin =
 
 (* ---------- stderr-safe, timeout-bounded, zero-shell subprocess probe ---------- *)
 
-let rec waitpid_eintr pid =
-  try snd (Unix.waitpid [] pid)
-  with Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_eintr pid
-
-let kill_best_effort pid =
-  try Unix.kill pid Sys.sigkill
-  with Unix.Unix_error _ -> ()
-
-let close_best_effort fd =
-  try Unix.close fd
-  with Unix.Unix_error _ -> ()
-
 let run_probe_timeout ?timeout_s ?(max_bytes = max_probe_stdout_bytes) ~bin ~args ()
   : (int * string, string) result =
   let timeout = Option.value timeout_s ~default:(probe_timeout_s ()) in
-  let argv = Array.of_list (bin :: args) in
-  let cmd_label = String.concat " " (bin :: args) in
+  let argv = bin :: args in
+  let cmd_label = String.concat " " argv in
   match
-    try
-      let null_in = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-      let null_err =
-        try Unix.openfile "/dev/null" [ Unix.O_WRONLY; Unix.O_CLOEXEC ] 0
-        with Unix.Unix_error _ as ex -> close_best_effort null_in; raise ex in
-      let (out_r, out_w) =
-        try Unix.pipe ~cloexec:true ()
-        with Unix.Unix_error _ as ex ->
-          close_best_effort null_in; close_best_effort null_err; raise ex in
-      Ok (null_in, null_err, out_r, out_w)
-    with Unix.Unix_error (e, fn, _) ->
-      Error (Printf.sprintf "failed to open probe pipes (%s: %s)" fn (Unix.error_message e))
+    Gitx.run_argv_timeout
+      ~stderr_mode:`Discard ~cap_mode:(`Abort max_bytes)
+      ~timeout_s:timeout argv
   with
-  | Error msg -> Error msg
-  | Ok (null_in, null_err, out_r, out_w) ->
-      let spawn_res =
-        try Ok (Unix.create_process bin argv null_in out_w null_err)
-        with Unix.Unix_error (e, _, _) ->
-          Error (Printf.sprintf "failed to exec %s: %s" cmd_label (Unix.error_message e)) in
-      close_best_effort null_in;
-      close_best_effort null_err;
-      close_best_effort out_w;
-      match spawn_res with
-      | Error msg ->
-          close_best_effort out_r;
-          Error msg
-      | Ok pid ->
-          let buf = Buffer.create 4096 in
-          let chunk = Bytes.create 4096 in
-          let deadline = Unix.gettimeofday () +. timeout in
-          let rec drain () =
-            let rem = deadline -. Unix.gettimeofday () in
-            if rem <= 0.0 then `Timed_out
-            else
-              match
-                try `Ready (Unix.select [ out_r ] [] [] rem)
-                with
-                | Unix.Unix_error (Unix.EINTR, _, _) -> `Retry
-                | Unix.Unix_error (e, _, _) -> `Io_err (Unix.error_message e)
-              with
-              | `Retry -> drain ()
-              | `Io_err m -> `Io_err m
-              | `Ready ([], _, _) -> `Timed_out
-              | `Ready (_, _, _) ->
-                  (match
-                     try `Read (Unix.read out_r chunk 0 (Bytes.length chunk))
-                     with
-                     | Unix.Unix_error (Unix.EINTR, _, _) -> `Again
-                     | Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> `Again
-                     | Unix.Unix_error (e, _, _) -> `Err (Unix.error_message e)
-                   with
-                   | `Again -> drain ()
-                   | `Err m -> `Io_err m
-                   | `Read 0 -> `Eof
-                   | `Read n ->
-                       if Buffer.length buf + n > max_bytes then `Overflow
-                       else begin
-                         Buffer.add_subbytes buf chunk 0 n;
-                         drain ()
-                       end) in
-          let read_outcome =
-            Fun.protect
-              ~finally:(fun () -> close_best_effort out_r)
-              drain in
-          match read_outcome with
-          | `Timed_out ->
-              kill_best_effort pid;
-              ignore (waitpid_eintr pid);
-              Error (Printf.sprintf "probe `%s` timed out after %.1fs" cmd_label timeout)
-          | `Overflow ->
-              kill_best_effort pid;
-              ignore (waitpid_eintr pid);
-              Error (Printf.sprintf "probe `%s` stdout exceeded %d byte cap" cmd_label max_bytes)
-          | `Io_err m ->
-              kill_best_effort pid;
-              ignore (waitpid_eintr pid);
-              Error (Printf.sprintf "probe `%s` read error: %s" cmd_label m)
-          | `Eof ->
-              (match waitpid_eintr pid with
-               | Unix.WEXITED code -> Ok (code, Buffer.contents buf)
-               | Unix.WSIGNALED s ->
-                   Error (Printf.sprintf "probe `%s` terminated by signal %d" cmd_label s)
-               | Unix.WSTOPPED s ->
-                   Error (Printf.sprintf "probe `%s` stopped by signal %d" cmd_label s))
+  | `Ok (code, out, _err) -> Ok (code, out)
+  | `Timeout ->
+      Error (Printf.sprintf "probe `%s` timed out after %.1fs" cmd_label timeout)
+  | `Overflow max_b ->
+      Error (Printf.sprintf "probe `%s` stdout exceeded %d byte cap" cmd_label max_b)
+  | `Io_err m ->
+      Error (Printf.sprintf "probe `%s` read error: %s" cmd_label m)
+  | `Spawn_error m ->
+      Error (Printf.sprintf "failed to exec %s: %s" cmd_label m)
+  | `Signaled s ->
+      Error (Printf.sprintf "probe `%s` terminated by signal %d" cmd_label s)
+  | `Stopped s ->
+      Error (Printf.sprintf "probe `%s` stopped by signal %d" cmd_label s)
 
 (* ---------- Repo_store live catalog & target loading ---------- *)
 

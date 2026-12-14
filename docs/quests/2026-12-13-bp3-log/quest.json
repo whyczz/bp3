@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-13-bp3-log",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-13",
   "title": "Cross-Repo Activity Feed (`bp3 log` over `bp3.sqlite` and Registered Repo Git History)",
   "tldr": "Ship read-only top-level `bp3 log` projecting bp3.sqlite milestones and registered repo git tags, scoped quests, and commits into deterministic JSON/table output for humans and downstream ingesters like esc3.",
@@ -35,26 +35,14 @@
         "mode": "full",
         "summary": "Audited bp3 (`src/db/db.ml` v5 schema, `src/repo/repo_store.ml`, `src/quest/{store_db,release,release_io,gitx,main,names,util,clock}.ml`, `src/map/map_store.ml`, `src/red_ink/red_ink_io.ml`, `src/registry/{registry_store,registry_io,registry_cli}.ml`, `src/tool/tool_io.ml`, `src/ticket/ticket_store.ml`, `src/warden/warden.ml`, `bin/bp3`, `context.json`, `completions/`, `test/suites.tsv`), sibling `esc3` ingest map (`docs/maps/2026-12-12-esc3-ingest/map.json`, `docs/quests/2026-12-12-esc3-ingest-control-plane/quest.json`), ran a live 7-day read-only dry-run across all 8 registered repos (58 tags, 70 scoped quests, 636 commits, 13 red-ink finishes), ran the full Pass Sandwich (`codebase-spirit` || `external-sota` || `simplifier` Entry Pass + `red-chair` || `simplifier` Cold Exit Pass), and completed an 8-slice headless `/auto-red-ink` walk against `expert-cli` (recorded in `auto-red-ink-record.md`, shadow decisions S1–S9).",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "bin/bp3",
-          "src/db/db.ml",
-          "src/quest/dune",
-          "src/quest/main.ml",
-          "src/quest/names.ml",
-          "src/quest/release.ml",
-          "src/quest/release_io.ml",
-          "src/quest/store_db.ml",
-          "src/quest/gitx.ml",
-          "src/quest/util.ml",
-          "src/quest/clock.ml",
-          "src/red_ink/red_ink.ml",
-          "src/registry/dune",
-          "src/registry/registry_io.ml",
-          "src/registry/registry_cli.ml",
-          "src/tool/tool_io.ml",
-          "src/warden/warden.ml",
-          "test/suites.tsv"
+          "backpack.json", "context.json", "bin/bp3", "src/db/db.ml",
+          "src/quest/dune", "src/quest/main.ml", "src/quest/names.ml",
+          "src/quest/release.ml", "src/quest/release_io.ml",
+          "src/quest/store_db.ml", "src/quest/gitx.ml", "src/quest/util.ml",
+          "src/quest/clock.ml", "src/red_ink/red_ink.ml",
+          "src/registry/dune", "src/registry/registry_io.ml",
+          "src/registry/registry_cli.ml", "src/tool/tool_io.ml",
+          "src/warden/warden.ml", "test/suites.tsv"
         ],
         "sota_refs": [
           {
@@ -216,8 +204,7 @@
         "        repos = select_repos(db, query.repos)           # unknown --repo -> E_NOT_FOUND",
         "        sq_events, rel_to_quest, sha_to_quest = collect_sqlite_milestones(db, repos, query.window)",
         "    git_events, scans, warnings = [], [], []",
-        "    for r in repos:",
-        "        if not is_git_dir(r.root_path):",
+        "    for r in repos:", "        if not is_git_dir(r.root_path):",
         "            scans.append(unscanned(r)); warnings.append(W_REPO_UNAVAILABLE(r)); continue",
         "        af, id_warn = resolve_author_filter(r, query.mine, query.authors)  # Unfiltered | Match ids (fail-closed)",
         "        warnings += id_warn",
@@ -509,9 +496,7 @@
         "output": "src/db/db.ml, src/quest/util.ml, src/quest/gitx.ml, src/registry/registry_io.ml, src/tool/tool_io.ml, test/unit/test_db.ml",
         "acceptance": {
           "objective": "Read-only DB open never creates absent files or issues write pragmas, offset-aware integer UTC epoch parsing leaves existing `float option` callers intact, and parameterized dual-fd `Gitx.run_argv_timeout` replaces both duplicate loops with zero regressions.",
-          "prove_by": [
-            "./scripts/receipt"
-          ],
+          "prove_by": [ "./scripts/receipt" ],
           "done_when": "`dune build --root .` compiles with 0 warnings; `test_db.ml` proves `with_db_readonly` returns `None` on absent path without creating any file and opens an existing read-only file without write pragmas, `Util.epoch_int_of_iso_or_date` normalizes `±HH:MM` offsets to exact UTC epochs while `Util.epoch_of_iso` stays `float option`, and `Gitx.run_argv_timeout` handles >64KB output without deadlock, enforces timeout, and enforces `Abort` vs `Truncate` caps; existing `test/registry.sh` and `test/tool.sh` pass green; `./scripts/receipt` exits 0.",
           "trace": [
             "Db.with_db_readonly ~path:'/tmp/nonexistent/bp3.sqlite' f -> None (file still absent)",
@@ -526,16 +511,12 @@
         "tldr": "Build pure src/log/log.ml 7-kind model, fail-closed author matcher, NUL/RS git parsers, linker, and JSON/table renderers.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-shared-1-readonly-db-time-and-timeout-prims"
-        ],
+        "depends_on": [ "node-shared-1-readonly-db-time-and-timeout-prims" ],
         "intent": "Create `src/log/dune` (`bp3_log`, `(wrapped false)`, deps: `bp3_db bp3_repo bp3_quest yojson unix`) and pure `src/log/log.ml` implementing the 7 orthogonal `event_kind`s (`release | commit | quest | red_ink | map | deploy | ticket`) with uniform past-tense `meta.event`, `author_filter = Unfiltered | Match of string list` (fail-closed `Match [] -> false`), `parse_duration_s`, `strip_tag_heading`, `%x00`/`%x1e` git plumbing parsers (`parse_for_each_ref`, `parse_git_log_numstat` binary-safe `- -`, `parse_scoped_quests_log`), exact case-insensitive `match_author`, in-memory quest<->release and commit->quest `link_and_assemble` (enforcing `[from_s, to_s]` on `%at`/UTC `ts_s`, deterministic ASC sort, `--limit` newest-N slice), and `to_json` (`{ok, window, repos, truncated, events, warnings}`) / `to_table` (`Db.format_table`). Add OUnit2 + QCheck2 tests in `test/unit/test_log.ml` and register in `test/unit/dune`.",
         "output": "src/log/dune, src/log/log.ml, test/unit/dune, test/unit/test_log.ml",
         "acceptance": {
           "objective": "Pure `Log` parsers, fail-closed `author_filter`, author-date windowing, quest-release linker, and JSON/table renderers pass unit and QCheck2 property laws.",
-          "prove_by": [
-            "./scripts/receipt"
-          ],
+          "prove_by": [ "./scripts/receipt" ],
           "done_when": "`dune build --root .` compiles with 0 warnings; `test_log.ml` passes QCheck2 laws (UTC epoch <-> ISO round-trip, offset normalization ordering, deterministic sort idempotency, `--limit` newest-N preservation) plus known cases (7-kind serialization + uniform past-tense `meta.event`, NUL/RS commit parsing with pipes/quotes/newlines, binary `--numstat` `- -`, `# v0.48.1 — ` tag-subject strip, quest<->release linking, `Unfiltered` vs `Match []` fail-closed vs exact case-insensitive `Match ids`); `./scripts/receipt` exits 0.",
           "trace": [
             "Log.strip_tag_heading ~tag:'v0.48.1' '# v0.48.1 — Fix bounce' -> 'Fix bounce'",
@@ -551,16 +532,12 @@
         "tldr": "Implement read-only SQLite v5 milestone and bounded-timeout git -C collectors in src/log/log_io.ml with graceful warnings.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-core-1-log-pure-model-parsers-and-linker"
-        ],
+        "depends_on": [ "node-core-1-log-pure-model-parsers-and-linker" ],
         "intent": "Create `src/log/log_io.ml` with explicit parameters (`~db_path`, `~now_s`, `~timeout_s`, `Log.query` per `craft.explicit-over-implicit`) returning `(Log.report, Gitx.cli_err) result` over `Syntax.Result_syntax`. Open `bp3.sqlite` via `Db.with_db_readonly` (absent DB -> empty report + `W_DB_ABSENT`, zero DB creation), verify `PRAGMA user_version >= 5` explicitly, and catch `Db.Error`, `Sqlite3.Error`, and `Sys_error` mapping lock contention (`BUSY`/`LOCKED`) to `E_DB_BUSY` (exit 1) and corruption/`<v5`/I/O errors to `E_DB_ERROR` (exit 1). Collect milestone boundaries from schema v5: `repos` (filtering `--repo`, returning `E_NOT_FOUND` on unknown name), `quests` (`started_at`, `landed_at`, `release_tag` map, enriching `title` at most once per `(repo, slug)` via lenient `Release.parse_quest_json` when present on disk), `ledger_events` (`node='' AND edge='delete'` cancels + `commit_sha -> quest` map), `red_ink_events` (`start|finish|cancel` -> `started|finished|canceled`), `map_events` (`start|wave_pass|promote|cancel` -> `started|wave_passed|promoted|canceled`), `deployments`, and `tickets` (`status IN ('done','dismissed') AND resolved_at IS NOT NULL`, `event.repo = to_repo`, restricted strictly to selected `repos[]`). For each selected repo, run strictly the 5 read-only zero-shell `git -C <root>` calls via `Gitx.run_argv_timeout` (`stderr_mode:`Separate`, `cap_mode:`Unbounded`, `overrides:[\"GIT_TERMINAL_PROMPT=0\"]`): verify valid repo (`W_REPO_UNAVAILABLE`), optionally resolve `--mine` (`git config user.email` + `user.name`; fail closed with `Match []` + `W_IDENTITY_UNSET` if empty and no `--author`), collect `for-each-ref refs/tags`, collect single-pass `git log --branches --diff-filter=A --format=format:%x1e%H%x00%at --name-only -- docs/quests/*/quest.json` (zero `--since`/`--until` `%ct` clipping), and collect `--no-merges --use-mailmap --numstat` commits across `--branches all` (`--branches`) or `--branches default` (`origin/HEAD -> master -> main -> HEAD`, zero `--until` clipping, `[from_s, to_s]` enforced strictly in pure `Log` on `%at`; unborn-HEAD safe). Pin with temp-SQLite + real temp-git-repo tests in `test/unit/test_log.ml`.",
         "output": "src/log/log_io.ml, test/unit/test_log.ml",
         "acceptance": {
           "objective": "`Log_io.run` projects SQLite v5 milestones and real git repo tags/scoped-quests/commits into one linked UTC-sorted report while failing closed on unset `--mine` identity and degrading gracefully on missing repos, unborn HEAD, backdated author dates, and DB errors.",
-          "prove_by": [
-            "./scripts/receipt"
-          ],
+          "prove_by": [ "./scripts/receipt" ],
           "done_when": "`test_log.ml` exercises real temp git repos + temp SQLite v5 DB proving: absent DB emits `W_DB_ABSENT` without creating the file; corrupt or `<v5` DB returns `Error E_DB_ERROR` (exit 1, never uncaught); unknown `--repo` returns `E_NOT_FOUND`; quest-backed tag populates `meta.quest` while standalone tag has `meta.quest=null`; backdated `GIT_AUTHOR_DATE` commit with newer `%ct` is still captured cleanly inside `[from_s, to_s]`; `tickets` filter strictly on `to_repo` in selected `repos[]` with `resolved_at IS NOT NULL`; `--mine` resolves repo `git config` explicitly and fails closed with `W_IDENTITY_UNSET` + 0 commits when unset while unfiltered mode includes all authors; unborn-HEAD repo emits 0 commits and 0 warnings; missing repo emits `W_REPO_UNAVAILABLE` without breaking healthy peers; `./scripts/receipt` exits 0.",
           "trace": [
             "Log_io.run ~db_path:missing ... -> Ok { events=[]; warnings=[W_DB_ABSENT] } (db_path still absent)",
@@ -576,16 +553,12 @@
         "tldr": "Wire top-level bp3 log CLI door, main.ml/bin/bp3 dispatch, Warden/Names reservations, and owner signoff in context.json.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-io-1-log-sqlite-and-git-collector"
-        ],
+        "depends_on": [ "node-io-1-log-sqlite-and-git-collector" ],
         "intent": "Create `src/log/log_cli.ml` with pure `parse_args : now_s:int -> string list -> (Log.query, Gitx.cli_err) result` supporting both `--flag val` and `--flag=val`, refusing duplicate single-value/boolean flags (`--last`, `--from`, `--to`, `--branches`, `--limit`, `--format`, `--mine`, `--milestones`), accepting repeatable `--repo`, repeatable `--kind` over the 7 orthogonal kinds (zero CSV splitting), and repeatable `--author`, explicit validation of `BP3_LOG_GIT_TIMEOUT_S` (`1.0..60.0` float -> `E_USAGE` exit 2 on invalid; zero time-override env vars), `-h`/`--help` anywhere returning `help_log` (documenting exit codes `0/1/2`) with exit 0, and `run : string list -> int` emitting refusals via `Gitx.unwrap_cli_result` matching `main.ml` dispatch. Link `bp3_log` into `main.exe` (`src/quest/dune`), dispatch `\"log\" :: rest` in `src/quest/main.ml` outside `resolve_git_root` (matching `db|repo|ticket|tool|registry`), add `log` to `bin/bp3` non-repo fast-path, reserve `door_log = \"log\"` in `src/quest/names.ml`, add `\"log\"` to `src/warden/warden.ml#non_quest_tokens`, update `test/unit/test_names.ml`, and sign `\"bp3 log\"` into `context.json#chapters.rules.surfaces.bp3_cli` with a dated owner-words entry in `signoffs[]` plus `log` term and `bp3_log` namespace in `context.json#chapters.terms`. Note: handoff of this node MUST pass `--allow-protected` because it updates owner-signed `context.json#chapters.rules`.",
         "output": "src/log/log_cli.ml, src/quest/dune, src/quest/main.ml, src/quest/names.ml, src/warden/warden.ml, bin/bp3, context.json, test/unit/test_names.ml",
         "acceptance": {
           "objective": "`bp3 log` is wired and owner-signed as a top-level CLI door working inside and outside git repos, passing `scripts/check-constraints` and unit tests.",
-          "prove_by": [
-            "./scripts/receipt"
-          ],
+          "prove_by": [ "./scripts/receipt" ],
           "done_when": "`dune build --root .`, `dune test`, and `./scripts/check-constraints` pass green; `(cd /tmp && BP3_DB=/tmp/absent.sqlite /path/to/bp3 log --format=json)` exits 0 with `W_DB_ABSENT` and never creates the file; duplicate single-value flags or malformed `BP3_LOG_GIT_TIMEOUT_S` exit 2 with `E_USAGE`; `Names.all_doors` includes `\"log\"`; `./scripts/receipt` exits 0.",
           "trace": [
             "(cd /tmp && BP3_DB=/tmp/absent.sqlite bp3 log --format=json) -> exit 0, warnings=[W_DB_ABSENT], file still absent",
@@ -602,20 +575,15 @@
         "tldr": "Wire zsh/bash completions for bp3 log and add end-to-end test/log.sh fixture suite in test/suites.tsv.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-cli-1-log-cli-door-and-stack-signoff"
-        ],
+        "depends_on": [ "node-cli-1-log-cli-door-and-stack-signoff" ],
         "intent": "Add `log` top-level door and flag completions (`--last`, `--from`, `--to`, `--repo`, `--kind`, `--milestones`, `--branches`, `--mine`, `--author`, `--limit`, `--format`) to `completions/_bp3` and `completions/bp3.bash`, update `test/completion.sh`, write end-to-end fixture suite `test/log.sh` covering `/tmp` non-repo execution, absent `BP3_DB` non-creation, `--from`/`--to` RFC3339 + date windows, `--flag=val` syntax, duplicate single-flag refusal, repeatable `--kind` + `--milestones`, fail-closed `--mine` (`W_IDENTITY_UNSET`) vs `--author` vs unfiltered, `--branches all|default`, `--limit` + `truncated: true`, quest-backed release linking, missing repo `W_REPO_UNAVAILABLE`, `BP3_LOG_GIT_TIMEOUT_S` validation, `--format json|table`, and `E_USAGE`/`E_NOT_FOUND` exit 2, and register `log` in `test/suites.tsv`.",
         "output": "completions/_bp3, completions/bp3.bash, test/log.sh, test/suites.tsv, test/completion.sh",
         "acceptance": {
           "objective": "`bp3 log` has full shell completions and an end-to-end fixture suite registered in `test/suites.tsv`.",
-          "prove_by": [
-            "./scripts/receipt"
-          ],
+          "prove_by": [ "./scripts/receipt" ],
           "done_when": "`./test/log.sh` and `./test/completion.sh` pass green; `test/suites.tsv` registers `log` matching `scripts/check-gates`; `./scripts/receipt` exits 0.",
           "trace": [
-            "./test/log.sh -> exit 0",
-            "./test/completion.sh -> exit 0"
+            "./test/log.sh -> exit 0", "./test/completion.sh -> exit 0"
           ]
         }
       },
@@ -626,16 +594,12 @@
         "tldr": "Document bp3 log in skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, local dev skill renders, and test/skills.sh.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-cli-2-log-completions-and-fixture-suite"
-        ],
+        "depends_on": [ "node-cli-2-log-completions-and-fixture-suite" ],
         "intent": "Dedicated docs/skills-only node (zero `src/` or `scripts/` edits per `/quest` step 6.6): add `bp3 log` to the command reference and layout table in `skills/using-bp3/SKILL.md`, `AGENTS.md`, and `CLAUDE.md`; update local dev skill renders (`.agents/skills/using-bp3/SKILL.md`, `.claude/skills/using-bp3/SKILL.md`, `.pi/skills/using-bp3/SKILL.md`) using isolated `HOME=<scratch> BP3_COMPLETIONS_DIR=<scratch> ./bin/bp3 skills install` (never touching global `~/.claude`/`~/.gemini`/`~/.muse` or global zsh completions); and verify `test/skills.sh`, `scripts/check-skills`, and `scripts/check-retired-terms.sh` pass.",
         "output": "skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, test/skills.sh",
         "acceptance": {
           "objective": "`bp3 log` is documented consistently across `using-bp3`, `AGENTS.md`, `CLAUDE.md`, and local dev skill renders with zero global HOME/completions side effects.",
-          "prove_by": [
-            "./scripts/receipt"
-          ],
+          "prove_by": [ "./scripts/receipt" ],
           "done_when": "`skills/using-bp3/SKILL.md`, `AGENTS.md`, `CLAUDE.md`, and local dev skill renders document `bp3 log`; `scripts/check-skills`, `scripts/check-retired-terms.sh`, and `test/skills.sh` exit 0; `./scripts/receipt` exits 0 with zero `src/` or `scripts/` edits in this commit.",
           "trace": [
             "grep 'bp3 log' skills/using-bp3/SKILL.md AGENTS.md CLAUDE.md -> present in all three",

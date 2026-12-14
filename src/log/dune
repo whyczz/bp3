@@ -1,0 +1,7 @@
+; Read-only cross-repo activity feed (`bp3 log`) projecting bp3.sqlite schema v5
+; milestones and registered repo git history (tags, scoped quests, commits).
+; Pure core in Log; thin I/O in Log_io; CLI door in Log_cli.
+(library
+ (name bp3_log)
+ (wrapped false)
+ (libraries bp3_db bp3_repo bp3_quest yojson unix))

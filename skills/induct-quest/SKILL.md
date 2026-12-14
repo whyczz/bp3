@@ -53,7 +53,8 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        `write_file(Overwrite=true)` when rewriting >40% of a file and
        a small python/sed script for mechanical multi-file renames);
        run the **fast inner loop** (`make check` plus touched `test/*.sh`)
-       until green, commit clean, and cast the 1-shot
+       until green, commit clean, run `./scripts/red-first HEAD` when touching
+       `test/` on a fix commit, and cast the 1-shot
        `bp3 q <quest> n <node> e handoff --commit <sha> --prepare-grades --reason "..."`
        (pass `--allow-protected` only when the node intentionally
        updates a protected governance path; otherwise `E_PROTECTED_FILE`

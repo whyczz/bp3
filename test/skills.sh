@@ -1163,4 +1163,17 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'scratchpad read --active --format md' "$iq"
 done
 
+# bp3-log skills.1: bp3 log documented across using-bp3 (+ local dev renders) and byte-identical AGENTS.md/CLAUDE.md
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'bp3 log' "$ub"
+  assert grep -qF 'BP3_LOG_GIT_TIMEOUT_S' "$ub"
+  assert grep -qF -- '--milestones' "$ub"
+  assert grep -qF -- '--mine' "$ub"
+  assert grep -qF -- 'and `--format json`' "$ub"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert grep -qF './bin/bp3 log' "$repo/AGENTS.md"
+assert grep -qF 'src/log/' "$repo/AGENTS.md"
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"
