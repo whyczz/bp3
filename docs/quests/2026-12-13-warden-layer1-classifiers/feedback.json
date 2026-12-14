@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-warden-layer1-classifiers",
+  "date": "2026-12-14",
+  "human_feedback": "Unattended /induct-quest execution after owner 'go' nod on Tickets #98 and #101; both nodes shipped on cycle 1 with 0 critical/major findings and 0 Warden defects.",
+  "warden_summary": {
+    "scope": "quest",
+    "sessions_scanned": 5,
+    "human_turns_count": 1,
+    "counts": {
+      "total": 0,
+      "by_layer": {
+        "git": 0,
+        "session": 0
+      },
+      "by_rule": {}
+    },
+    "grade_rule_ids": {},
+    "findings": []
+  },
+  "human_log_patterns": [
+    "Single owner 'go' turn (step 3365) launched unattended 2-node /induct-quest with 0 mid-node steers, 4/4 brief_verbatim, 2/2 handoffs measured, 2/2 grades measured, and 2/2 cycle-1 ships."
+  ],
+  "rule_ids": [],
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Scope find_vacuous_signal mutant+cue co-occurrence per finding item/line",
+      "evidence_ref": "ledger:node-warden-1-vacuous-mutant-classifier:c1",
+      "target_files": [
+        "src/warden/warden.ml"
+      ],
+      "rationale": "Correctness grader minor follow-up on warden.1 noted find_vacuous_signal checks contains_ci scope \"mutant\" and contains_ci scope cue across the full FINDINGS: string rather than per line/item, so two unrelated numbered findings ('1. mutant suite could not start' + '2. cleanup does not kill worker') could co-occur. Left untouched post-land to preserve 0 post_land_bugfix.",
+      "disposition": "skipped"
+    },
+    {
+      "rank": 2,
+      "title": "Stop block-comment scan at // or # line-comment prefixes and narrow assert_bool true tautology check",
+      "evidence_ref": "ledger:node-warden-2-post-land-test-strengthening:c1",
+      "target_files": [
+        "src/warden/warden.ml",
+        "test/warden.sh"
+      ],
+      "rationale": "Craft and correctness grader minor follow-ups on warden.2 noted (a) strip_block_comments_line scans (* and /* before // or # line comments, (b) assert_bool + has_word true conservatively fails closed on assert_bool messages containing the word 'true', and (c) test/warden.sh:1158 comment says +10/-1 while the shell fixture is +6/-1 (exact +10/-1 is covered in test_warden.ml). All fail closed; left untouched post-land to preserve 0 post_land_bugfix.",
+      "disposition": "skipped"
+    }
+  ]
+}
