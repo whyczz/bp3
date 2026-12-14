@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-13-pi-metrics-and-author-windows",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-13",
   "title": "Pi Codemode Metrics, Per-Role Joins & Author-Window Steering Bounds (#99, #100)",
   "tldr": "Recover Pi codemode author handoffs and partial specialist grade metrics with per-role diagnostics, and exclude pre-induct/foreign-quest turns from Warden human_steer.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [99, 100],
+  "closes_tickets": [ 99, 100 ],
   "chapters": {
     "shape": {
       "problem": "Two transcript-to-metrics/Warden defects affect Pi sessions: (1) Pi codemode handoffs invoking tools.bash with constructed bp3 commands measure 0/8 author handoffs, while multi-role specialist grade scrapes drop whole spans on one missing/ambiguous role and fail to report per-role join gaps (Ticket #99, predictor 2026-12-13-domain-taxonomy-and-topics); (2) when quest registration precedes /auto-red-ink and unrelated quest design before /induct in the same Pi session, Metrics.author_spans starts node 1 at the create edge so Warden plug_human_steer_session flags pre-induct planning and foreign-quest turns as Major human_steer (Ticket #100, book-eater 2026-12-13-study-branches-v2).",
@@ -26,19 +26,12 @@
         "mode": "full",
         "summary": "Audited Pi transcript parsing in src/quest/pi_tx.ml (lines 46-344), shared helpers in src/quest/tx.ml (lines 97-415), metrics core and scraping in src/quest/metrics.ml (lines 90-217) and src/quest/metrics_io.ml (lines 365-644, 783-867), hooks phase recording in src/quest/hooks.ml (lines 492-573, 858, 921-929), and Warden session/phase/quest-marker partitioning in src/warden/warden.ml (lines 1062-1078, 1889-1986, 2176-2371) and src/warden/warden_io.ml (lines 331-361, 610-648, 995-1063). Confirmed bp3 already tracks quest_sessions phases and transcript step_markers, identified 0-based vs 1-based step mismatch and hooks registration-phase noise, and pinned all existing test/metrics.sh, test/pi-metrics.sh, and test/warden.sh invariants.",
         "files_read": [
-          "src/quest/pi_tx.ml",
-          "src/quest/tx.ml",
-          "src/quest/metrics.ml",
-          "src/quest/metrics_io.ml",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/quest/hooks.ml",
-          "test/unit/test_pi_tx.ml",
-          "test/unit/test_metrics.ml",
-          "test/unit/test_warden.ml",
-          "test/pi-metrics.sh",
-          "test/metrics.sh",
-          "test/warden.sh"
+          "src/quest/pi_tx.ml", "src/quest/tx.ml", "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml", "src/warden/warden.ml",
+          "src/warden/warden_io.ml", "src/quest/hooks.ml",
+          "test/unit/test_pi_tx.ml", "test/unit/test_metrics.ml",
+          "test/unit/test_warden.ml", "test/pi-metrics.sh",
+          "test/metrics.sh", "test/warden.sh"
         ],
         "sota_refs": [
           {
@@ -295,8 +288,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
+        "context.json#chapters.rules", "context.json#chapters.craft",
         "context.json#chapters.terms"
       ]
     },
@@ -338,9 +330,7 @@
           ],
           "done_when": "All Pi codemode positive and negative unit + shell regressions pass under make check-full.",
           "trace": [
-            "Ticket #99",
-            "src/quest/pi_tx.ml",
-            "test/unit/test_pi_tx.ml",
+            "Ticket #99", "src/quest/pi_tx.ml", "test/unit/test_pi_tx.ml",
             "test/pi-metrics.sh"
           ]
         }
@@ -352,7 +342,7 @@
         "tldr": "Recover verified specialist grade metrics on partial multi-role results and emit per-role unmeasured/ambiguous join diagnostics.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": ["node-pi-1-codemode-handoff-linking"],
+        "depends_on": [ "node-pi-1-codemode-handoff-linking" ],
         "intent": "Fix Metrics_io specialist role joining so roles are grouped before per-role join_line tie-breaking, brief-filename role fallback works without modifying src/quest/tx.ml, partial multi-role results preserve verified role costs and Metrics.buckets_add_up + integrity-only scrape_view ok, and scrape_view emits orthogonal per-role role_joins diagnostics.",
         "output": "Updated src/quest/metrics.ml (role_join type, tally.role_joins, tally_json), updated src/quest/metrics_io.ml (role-first claimants_by_role with optional ?quest, brief-filename role fallback in grader_role, partial specialist verification + expected_roles gated on explicit quest.json node lanes + partial re-scrape dedupe), unit tests in test/unit/test_metrics.ml, and shell tests in test/metrics.sh / test/pi-metrics.sh.",
         "chapters": {
@@ -382,11 +372,8 @@
           ],
           "done_when": "All partial-specialist and per-role diagnostic tests pass under make check-full.",
           "trace": [
-            "Ticket #99",
-            "src/quest/metrics.ml",
-            "src/quest/metrics_io.ml",
-            "test/unit/test_metrics.ml",
-            "test/metrics.sh"
+            "Ticket #99", "src/quest/metrics.ml", "src/quest/metrics_io.ml",
+            "test/unit/test_metrics.ml", "test/metrics.sh"
           ]
         }
       },
@@ -397,7 +384,7 @@
         "tldr": "Exclude pre-induct planning and unrelated-quest turns from Warden human_steer while retaining genuine mid-author steers.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": ["node-pi-1-codemode-handoff-linking"],
+        "depends_on": [ "node-pi-1-codemode-handoff-linking" ],
         "intent": "Bound author-window steering in Warden (src/warden/warden.ml + src/warden/warden_io.ml) using explicit execution-onset detection (/induct or desk prepare --quest <q>, never 'e handoff'/'q c'/'q r'/'q check'), 1-based step alignment, /auto-red-ink and /quest phase recognition, and existing Warden.step_marker so pre-induct planning and unrelated-quest design turns between registration and /induct do not trigger false Major human_steer, while real mid-author steers remain flagged even if a later turn switches quests.",
         "output": "Updated src/warden/warden.ml (pure bound_author_steer_steps, /auto-red-ink and /quest phase markers scoped to user/tool lines, 1-based step alignment, 'codemode' in retro_is_shell_tool), updated src/warden/warden_io.ml (read-only filtering of author jt_user_steps in load_quest), paired regressions in test/unit/test_warden.ml, and end-to-end fixture in test/warden.sh.",
         "chapters": {
@@ -428,11 +415,8 @@
           ],
           "done_when": "Both unit and shell regressions pass under make check-full without weakening any existing human_steer tests.",
           "trace": [
-            "Ticket #100",
-            "src/warden/warden.ml",
-            "src/warden/warden_io.ml",
-            "test/unit/test_warden.ml",
-            "test/warden.sh"
+            "Ticket #100", "src/warden/warden.ml", "src/warden/warden_io.ml",
+            "test/unit/test_warden.ml", "test/warden.sh"
           ]
         }
       }
