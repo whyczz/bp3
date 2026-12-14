@@ -2133,10 +2133,73 @@ let has_red_ink_marker text =
   || Tx.contains text "--draft=red-ink-"
 
 (* Per-step phase inference for standalone --session and retroactive scans (Ticket #36).
-   Recognizes AGY draft-desk red-ink sessions, map.red-ink.json, and bp3 red-ink CLI
-   commands while preserving fallback ("standalone" / "init") when no markers appear. *)
+   Recognizes AGY draft-desk red-ink sessions, /auto-red-ink, /quest, map.red-ink.json,
+   and bp3 red-ink CLI commands while preserving fallback ("standalone" / "init") when no
+   markers appear. JSON lines are scoped to user prompts and shell/write tool calls so
+   raw toolResult stdout cannot inject false phase transitions. *)
+let phase_is_write_tool name =
+  match String.lowercase_ascii name with
+  | "write_file" | "edit_file" | "write" | "edit" | "multiedit"
+  | "notebookedit" | "replace_file_content" | "multi_replace_file_content"
+  | "write_to_file" -> true
+  | _ -> false
+
+let phase_is_shell_tool name =
+  match String.lowercase_ascii name with
+  | "run_command" | "bash" | "shell" | "codemode" -> true
+  | _ -> false
+
+let json_phase_texts j =
+  let open Yojson.Safe.Util in
+  let str_opt obj k = match member k obj with `String s -> s | _ -> "" in
+  let list_of obj k = match member k obj with `List xs -> xs | _ -> [] in
+  let text_blocks blocks =
+    List.filter_map (fun b ->
+        if str_opt b "type" = "text" then Some (str_opt b "text") else None) blocks in
+  let tool_args_if_relevant ~name args_json =
+    if phase_is_shell_tool name || phase_is_write_tool name then
+      [ Yojson.Safe.to_string args_json ]
+    else [] in
+  match str_opt j "type" with
+  | "USER_INPUT" -> [ str_opt j "content" ]
+  | "PLANNER_RESPONSE" ->
+      List.concat_map (fun tc ->
+          tool_args_if_relevant ~name:(str_opt tc "name") (member "args" tc))
+        (list_of j "tool_calls")
+  | "user" -> (
+      let msg = member "message" j in
+      match member "content" msg with
+      | `String s -> [ s ]
+      | `List blocks -> text_blocks blocks
+      | _ -> [])
+  | "assistant" ->
+      let msg = member "message" j in
+      List.concat_map (fun b ->
+          if str_opt b "type" = "tool_use" then
+            tool_args_if_relevant ~name:(str_opt b "name") (member "input" b)
+          else [])
+        (list_of msg "content")
+  | "message" -> (
+      let msg = member "message" j in
+      match str_opt msg "role" with
+      | "user" -> (
+          match member "content" msg with
+          | `String s -> [ s ]
+          | `List blocks -> text_blocks blocks
+          | _ -> [])
+      | "assistant" ->
+          List.concat_map (fun b ->
+              if str_opt b "type" = "toolCall" then
+                tool_args_if_relevant ~name:(str_opt b "name") (member "arguments" b)
+              else [])
+            (list_of msg "content")
+      | _ -> [])
+  | _ -> []
+
 let line_phase_marker line =
-  if has_red_ink_marker line || Tx.contains line "/red-ink"
+  if has_red_ink_marker line
+     || Tx.contains line "/red-ink"
+     || Tx.contains line "/auto-red-ink"
   then Some "red-ink"
   else if Tx.contains line "e handoff"
           || Tx.contains line "e grade"
@@ -2146,7 +2209,17 @@ let line_phase_marker line =
           || Tx.contains line "bp3 release"
           || Tx.contains line "/warden"
   then Some "fin"
+  else if Tx.contains line "/quest"
+  then Some "init"
   else None
+
+let step_of_transcript_json_raw ~idx j =
+  match Tx.int_of "step_index" j with
+  | Some s -> s
+  | None -> (
+      match str_field "type" j with
+      | "user" | "assistant" | "message" -> idx + 1
+      | _ -> idx)
 
 let infer_session_step_phases text =
   String.split_on_char '\n' text
@@ -2154,19 +2227,17 @@ let infer_session_step_phases text =
          let ln = String.trim raw_line in
          if ln = "" then None
          else
-           match line_phase_marker ln with
-           | None -> None
-           | Some ph ->
-               let step =
-                 try
-                   match Yojson.Safe.from_string ln with
-                   | `Assoc _ as j ->
-                       (match Tx.int_of "step_index" j with
-                        | Some s -> s
-                        | None -> idx)
-                   | _ -> idx
-                 with Yojson.Json_error _ -> idx in
-               Some (step, ph))
+           match Yojson.Safe.from_string ln with
+           | `Assoc _ as j ->
+               let texts = json_phase_texts j in
+               (match List.find_map line_phase_marker texts with
+                | None -> None
+                | Some ph -> Some (step_of_transcript_json_raw ~idx j, ph))
+           | _ -> None
+           | exception Yojson.Json_error _ -> (
+               match line_phase_marker ln with
+               | None -> None
+               | Some ph -> Some (idx + 1, ph)))
   |> List.filter_map Fun.id
   |> List.stable_sort (fun (s1, _) (s2, _) -> Int.compare s1 s2)
 
@@ -2268,7 +2339,8 @@ let is_bp3_cmd_token tok =
 
 let is_slash_quest_cmd tok =
   match String.lowercase_ascii tok with
-  | "/red-ink" | "/induct" | "/induct-human-in-loop" | "/induct-map"
+  | "/red-ink" | "/auto-red-ink" | "/quest"
+  | "/induct" | "/induct-human-in-loop" | "/induct-map"
   | "/induct-yolo" | "/induct-quest" | "/induct-quest-yolo" | "/warden" -> true
   | _ -> false
 
@@ -2372,17 +2444,9 @@ let retro_cmd_targets_quest q s =
 let retro_mentions_quest q s =
   Tx.contains s q && List.mem q (extract_text_quest_targets s)
 
-let retro_is_write_tool name =
-  match String.lowercase_ascii name with
-  | "write_file" | "edit_file" | "write" | "edit" | "multiedit"
-  | "notebookedit" | "replace_file_content" | "multi_replace_file_content"
-  | "write_to_file" -> true
-  | _ -> false
+let retro_is_write_tool name = phase_is_write_tool name
 
-let retro_is_shell_tool name =
-  match String.lowercase_ascii name with
-  | "run_command" | "bash" | "shell" -> true
-  | _ -> false
+let retro_is_shell_tool name = phase_is_shell_tool name
 
 let extract_tool_quest_targets ~name ~args_text =
   let doc_ts = if retro_is_write_tool name then extract_doc_quest_targets args_text else [] in
@@ -2450,13 +2514,7 @@ let extract_line_quest_targets line =
 let retro_line_targets_quest q line =
   Tx.contains line q && List.mem q (extract_line_quest_targets line)
 
-let step_of_transcript_json ~idx j =
-  match Tx.int_of "step_index" j with
-  | Some s -> s
-  | None ->
-      (match str_field "type" j with
-       | "user" | "assistant" | "message" -> idx + 1
-       | _ -> idx)
+let step_of_transcript_json ~idx j = step_of_transcript_json_raw ~idx j
 
 let ts_of_transcript_json j =
   let raw =
@@ -2575,6 +2633,189 @@ let filter_turns_for_quest_in_session ~quest ?(extra_in_scope = []) ?min_ts ?max
             && not (owner_is_foreign ~in_scope ~turn:t ~next_step sorted_markers) in
           collect (if keep then t :: acc else acc) rest in
     collect [] sorted_turns
+
+(* ---------- Author-window steering bounds (Ticket #100) ---------- *)
+
+let is_induct_slash_tok tok =
+  match String.lowercase_ascii tok with
+  | "/induct" | "/induct-quest" | "/induct-map"
+  | "/induct-yolo" | "/induct-quest-yolo" | "/induct-human-in-loop" -> true
+  | _ -> false
+
+let is_planning_slash_tok tok =
+  match String.lowercase_ascii tok with
+  | "/red-ink" | "/auto-red-ink" | "/quest" -> true
+  | _ -> false
+
+let text_has_induct_slash s =
+  List.exists is_induct_slash_tok (tokenize_cmd_words s)
+
+let text_has_planning_marker s =
+  has_red_ink_marker s
+  || List.exists is_planning_slash_tok (tokenize_cmd_words s)
+
+let is_desk_prepare_cmd s =
+  let toks = tokenize_cmd_words s in
+  let rec has_desk_prepare = function
+    | "desk" :: "prepare" :: rest ->
+        List.exists (fun t -> t = "--quest" || String.starts_with ~prefix:"--quest=" t) rest
+    | _ :: rest -> has_desk_prepare rest
+    | [] -> false in
+  has_desk_prepare toks || List.mem "--prepare-desk" toks
+
+(* Return earliest quest_sessions "induct" timestamp strictly after the latest
+   "init" or "red-ink" planning phase (ignoring registration-time "induct"
+   logged by hooks on bp3 q c/r/check before /auto-red-ink). *)
+let post_planning_induct_ts (events : quest_session_event list) =
+  let latest_planning =
+    List.fold_left (fun acc (e : quest_session_event) ->
+        if (e.qse_phase = "init" || e.qse_phase = "red-ink") && e.qse_ts > 0 then
+          match acc with None -> Some e.qse_ts | Some prev -> Some (max prev e.qse_ts)
+        else acc) None events in
+  let earliest_induct =
+    List.fold_left (fun acc (e : quest_session_event) ->
+        let after_plan =
+          match latest_planning with
+          | None -> true
+          | Some p -> e.qse_ts > p in
+        if e.qse_phase = "induct" && e.qse_ts > 0 && after_plan then
+          match acc with None -> Some e.qse_ts | Some prev -> Some (min prev e.qse_ts)
+        else acc) None events in
+  Option.map float_of_int earliest_induct
+
+let execution_phase_of_text text =
+  if has_red_ink_marker text
+     || List.exists (fun t ->
+            let l = String.lowercase_ascii t in
+            l = "/red-ink" || l = "/auto-red-ink") (tokenize_cmd_words text)
+  then Some "red-ink"
+  else if text_has_induct_slash text || is_desk_prepare_cmd text
+  then Some "induct"
+  else if List.exists (fun t -> String.lowercase_ascii t = "/quest") (tokenize_cmd_words text)
+  then Some "init"
+  else if Tx.contains text "feedback.json"
+          || Tx.contains text "bp3 release"
+          || List.exists (fun t -> String.lowercase_ascii t = "/warden") (tokenize_cmd_words text)
+  then Some "fin"
+  else None
+
+(* Strict execution-onset phase scanner for author-window steering bounds:
+   anchors "induct" solely on explicit /induct* user commands or
+   `harness desk prepare --quest` / `--prepare-desk` (never `e handoff`,
+   `e grade`, `q c`, `q r`, or `q check`), using 1-based step alignment. *)
+let infer_execution_step_phases ?full_text text =
+  let resolved =
+    match full_text with
+    | Some _ -> Agy_tx.resolve_agy_lines ?full_text text |> Array.to_list
+    | None ->
+        String.split_on_char '\n' text
+        |> List.mapi (fun idx raw_line ->
+               let ln = String.trim raw_line in
+               if ln = "" then None
+               else
+                 match Yojson.Safe.from_string ln with
+                 | `Assoc _ as j -> Some (idx, j)
+                 | _ -> None
+                 | exception Yojson.Json_error _ -> None) in
+  resolved
+  |> List.filter_map (function
+         | None -> None
+         | Some (idx, j) ->
+             let texts = json_phase_texts j in
+             match List.find_map execution_phase_of_text texts with
+             | None -> None
+             | Some ph -> Some (step_of_transcript_json ~idx j, ph))
+  |> List.stable_sort (fun (s1, _) (s2, _) -> Int.compare s1 s2)
+
+(* Pure author-window steer filter (Ticket #100): excludes pre-induct planning
+   (/auto-red-ink, /red-ink, /quest), /induct kickoff turns (even same-second),
+   and unrelated-quest turns while preserving genuine mid-author human steers
+   (including legacy direct sessions and sessions that switch quests later). *)
+let bound_author_steer_steps ~quest ~induct_floor_ts ~step_phases ~markers ~turns raw_steps =
+  if raw_steps = [] then []
+  else
+    let max_raw_step = List.fold_left (fun acc (s, _) -> max acc s) 0 raw_steps in
+    let quests_at step =
+      List.filter_map (fun (m : step_marker) -> if m.sm_step = step then Some m.sm_quest else None) markers in
+    let turn_at step =
+      List.find_opt (fun (ht : Tx.human_turn) -> ht.ht_step = step) turns in
+    let targeted_user =
+      List.filter_map (fun (ht : Tx.human_turn) ->
+          if text_has_induct_slash ht.ht_human_said
+             && List.mem quest (extract_text_quest_targets ht.ht_human_said)
+          then Some ht.ht_step
+          else None) turns in
+    let untargeted_user =
+      List.filter_map (fun (ht : Tx.human_turn) ->
+          if ht.ht_step <= max_raw_step
+             && text_has_induct_slash ht.ht_human_said
+             && extract_text_quest_targets ht.ht_human_said = []
+          then Some ht.ht_step
+          else None) turns in
+    let targeted_phase =
+      List.filter_map (fun (s, ph) ->
+          if ph = "induct" && List.mem quest (quests_at s) then Some s else None)
+        step_phases in
+    let untargeted_phase =
+      List.filter_map (fun (s, ph) ->
+          if ph = "induct" && s <= max_raw_step && quests_at s = [] then Some s else None)
+        step_phases in
+    let kickoff_step =
+      match Tx.max_int_opt targeted_user with
+      | Some _ as k -> k
+      | None -> (
+          match Tx.max_int_opt targeted_phase with
+          | Some _ as k -> k
+          | None -> (
+              match Tx.max_int_opt untargeted_user with
+              | Some _ as k -> k
+              | None -> Tx.max_int_opt untargeted_phase)) in
+    let sorted_markers =
+      List.stable_sort (fun (a : step_marker) b -> Int.compare a.sm_step b.sm_step) markers in
+    let is_directly_foreign step =
+      let turn_qs =
+        match turn_at step with
+        | Some ht -> extract_text_quest_targets ht.ht_human_said
+        | None -> [] in
+      let own_qs = List.sort_uniq String.compare (quests_at step @ turn_qs) in
+      if own_qs <> [] then not (List.mem quest own_qs)
+      else if kickoff_step <> None then false
+      else
+        let prev = List.filter (fun (m : step_marker) -> m.sm_step < step) sorted_markers in
+        match List.rev prev with
+        | [] -> false
+        | last :: _ ->
+            let at_max =
+              List.filter_map (fun m -> if m.sm_step = last.sm_step then Some m.sm_quest else None) prev in
+            not (List.mem quest at_max) in
+    let is_planning step ts =
+      let turn_plan =
+        match turn_at step with
+        | Some ht -> text_has_planning_marker ht.ht_human_said
+        | None -> false in
+      if turn_plan then true
+      else
+        let after_floor =
+          match induct_floor_ts with
+          | Some floor -> ts > floor
+          | None -> false in
+        if after_floor then false
+        else
+          match assign_phase_by_step ~step ~markers:step_phases ~fallback:"" with
+          | "red-ink" | "init" -> true
+          | _ -> false in
+    List.filter (fun (step, ts) ->
+        let after_onset =
+          match kickoff_step with
+          | Some k -> step > k
+          | None -> (
+              match induct_floor_ts with
+              | Some floor -> ts > floor
+              | None -> true) in
+        after_onset
+        && not (is_planning step ts)
+        && not (is_directly_foreign step))
+      raw_steps
 
 (* Ticket #49: Pure output-layer secret redaction for human-log.
    Sanitizes explicit secret-shaped URLs and tokens before JSON serialization

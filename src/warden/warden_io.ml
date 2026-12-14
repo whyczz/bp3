@@ -995,6 +995,57 @@ let node_code_files (entries : Warden.ledger_entry list) =
               collect (files @ acc) rest in
       collect [] shas
 
+let harness_and_sid_of_run run =
+  match String.index_opt run ':' with
+  | Some i ->
+      let h = String.sub run 0 i in
+      let sid = String.sub run (i + 1) (String.length run - i - 1) in
+      (h, sid)
+  | None -> ("claude", run)
+
+(* Read-only Warden boundary filter (Ticket #100): bound author jt_user_steps
+   to post-induct in-quest turns using already-loaded quest_sessions phases and
+   session transcripts without altering Metrics.author_spans. *)
+let bound_author_traces ~quest (traces : Tx.joined_trace list) =
+  let needs_bound =
+    List.exists (fun (tr : Tx.joined_trace) ->
+        tr.jt_role = "author" && tr.jt_user_steps <> [] && tr.jt_path <> "")
+      traces in
+  if not needs_bound then traces
+  else
+    let q_evs = read_quest_session_events quest in
+    let by_sid = group_events_by_sid q_evs in
+    let cache = create_session_scan_cache () in
+    let phases_cache = Hashtbl.create 8 in
+    let exec_phases_for (sf : Metrics_io.session_file) =
+      match Hashtbl.find_opt phases_cache sf.sf_path with
+      | Some ps -> ps
+      | None ->
+          let (text_opt, full_text) = cached_texts cache sf in
+          let ps =
+            match text_opt with
+            | Some text -> Warden.infer_execution_step_phases ?full_text text
+            | None -> [] in
+          Hashtbl.replace phases_cache sf.sf_path ps;
+          ps in
+    List.map (fun (tr : Tx.joined_trace) ->
+        if tr.jt_role <> "author" || tr.jt_user_steps = [] || tr.jt_path = "" then tr
+        else
+          let (harness, sid) = harness_and_sid_of_run tr.jt_run in
+          let sf : Metrics_io.session_file = {
+            sf_sid = sid; sf_harness = harness; sf_path = tr.jt_path; sf_mtime = 0.;
+          } in
+          let s_evs = Option.value (Hashtbl.find_opt by_sid sid) ~default:[] in
+          let induct_floor_ts = Warden.post_planning_induct_ts s_evs in
+          let step_phases = exec_phases_for sf in
+          let markers = cached_session_markers cache sf in
+          let turns = cached_turns cache sf in
+          let bounded =
+            Warden.bound_author_steer_steps ~quest ~induct_floor_ts
+              ~step_phases ~markers ~turns tr.jt_user_steps in
+          { tr with jt_user_steps = bounded })
+      traces
+
 let load_quest q ~resolved =
   let has_ledger = Store.fold_quest q <> None in
   let quest_spec = load_quest_spec_opt q in
@@ -1028,7 +1079,9 @@ let load_quest q ~resolved =
     | None -> ([], [])
     | Some (ds, pds, ads) ->
         if not has_ledger then ([], [])
-        else Metrics_io.joined_traces q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads in
+        else
+          let (raw_traces, ws) = Metrics_io.joined_traces q ~dirs:ds ~pi_dirs:pds ~agy_dirs:ads in
+          (bound_author_traces ~quest:q raw_traces, ws) in
   let scratchpad_gotchas =
     Scratchpad_io.read_folded q |> Scratchpad.active_gotchas in
   let red_ink_events =

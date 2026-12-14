@@ -1312,4 +1312,78 @@ assert [ "$rc_nf" -eq 2 ]
 assert jq -e '.error.code == "E_NOT_FOUND"' <<< "$out_nf" >/dev/null
 rm -rf docs/maps/pred-sts docs/maps/collide-slug docs/quests/collide-slug docs/maps/pred-term/map.red-ink.json docs/quests/child-q1/quest.red-ink.json .git/bp3/session-to-statusline/sts-map-s2.json
 
+# 27. Ticket #100: Pi session with registration -> /auto-red-ink -> foreign /quest -> /induct -> true mid-author steer -> handoff
+#     emits ONLY the true mid-author steer (0 false planning/foreign steers), and emits 0 steers when no mid-author steer occurs.
+pi_t100="$work/pi_t100"
+mkdir -p "$pi_t100"
+bp q c 2026-12-13-q-t100 --type default >/dev/null
+bp q 2026-12-13-q-t100 c n1 --kind code >/dev/null
+t100_reg=$(date -u +%Y-%m-%dT%H:%M:%S)
+sleep 1
+t100_plan=$(date -u +%Y-%m-%dT%H:%M:%S)
+sleep 1
+t100_induct=$(date -u +%Y-%m-%dT%H:%M:%S)
+sleep 1
+echo t100 > t100.txt && git add t100.txt && git commit -qm "t100 n1"
+sha_t100=$(git rev-parse HEAD)
+t100_ho=$(date -u +%Y-%m-%dT%H:%M:%S)
+t100_receipt=$(bp q 2026-12-13-q-t100 n n1 e handoff --commit "$sha_t100" --reason "t100")
+bp q 2026-12-13-q-t100 n n1 e grade --verdict ship --reason "ok" >/dev/null
+t100_receipt_esc=$(jq -Rs . <<< "$t100_receipt")
+# Plant noisy registration-time "induct" phase BEFORE "red-ink" in quest_sessions
+reg_epoch=$(date -u +%s)
+sqlite3 "$BP3_DB" "
+  INSERT INTO quest_sessions(repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json)
+  SELECT repo_id, '2026-12-13-q-t100', 'pi-t100-steer', 'pi', '$t100_reg.000Z', '$t100_ho.900Z',
+         '[{\"phase\":\"init\",\"ts\":$((reg_epoch - 20))},{\"phase\":\"induct\",\"ts\":$((reg_epoch - 19))},{\"phase\":\"red-ink\",\"ts\":$((reg_epoch - 10))}]'
+  FROM repos LIMIT 1;
+"
+cat > "$pi_t100/2026-12-13T10-00-00-000Z_pi-t100-steer.jsonl" <<EOF
+{"type":"session","id":"pi-t100-steer","timestamp":"${t100_reg}.000Z","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"${t100_reg}.100Z","message":{"role":"user","content":"start session"}}
+{"type":"message","id":"a1","timestamp":"${t100_reg}.200Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c0","name":"codemode","arguments":{"code":"await tools.bash({ command: 'bp3 q c 2026-12-13-q-t100' });"}}],"usage":{"input":50,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":60}}}
+{"type":"message","id":"r0","timestamp":"${t100_reg}.250Z","message":{"role":"toolResult","toolCallId":"c0","toolName":"codemode","content":[{"type":"text","text":"{\\"ok\\":true}"}],"isError":false}}
+{"type":"message","id":"u2","timestamp":"${t100_plan}.100Z","message":{"role":"user","content":"/auto-red-ink 2026-12-13-q-t100"}}
+{"type":"message","id":"u3","timestamp":"${t100_plan}.200Z","message":{"role":"user","content":"tighten slice 2"}}
+{"type":"message","id":"u4","timestamp":"${t100_plan}.300Z","message":{"role":"user","content":"/quest 2026-12-13-foreign-design"}}
+{"type":"message","id":"u5","timestamp":"${t100_plan}.400Z","message":{"role":"user","content":"keep foreign quest alpha"}}
+{"type":"message","id":"u6","timestamp":"${t100_induct}.100Z","message":{"role":"user","content":"/induct 2026-12-13-q-t100"}}
+{"type":"message","id":"u7","timestamp":"${t100_induct}.500Z","message":{"role":"user","content":"stop and handle empty branch"}}
+{"type":"message","id":"a2","timestamp":"${t100_ho}.100Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c1","name":"codemode","arguments":{"code":"await tools.bash({ command: 'bp3 q 2026-12-13-q-t100 n n1 e handoff --commit $sha_t100' });"}}],"usage":{"input":120,"output":25,"cacheRead":0,"cacheWrite":0,"totalTokens":145}}}
+{"type":"message","id":"r2","timestamp":"${t100_ho}.200Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"codemode","content":[{"type":"text","text":$t100_receipt_esc}],"isError":false}}
+{"type":"message","id":"u8","timestamp":"${t100_ho}.900Z","message":{"role":"user","content":"/quest 2026-12-13-later-foreign"}}
+EOF
+out_t100=$(bp warden 2026-12-13-q-t100 --dir "$work/empty" --pi-dir "$pi_t100" --agy-dir "$work/empty")
+assert jq -e '.ok == true and ([.findings[] | select(.rule == "human_steer")] | length) == 1' <<< "$out_t100" >/dev/null
+assert jq -e '([.findings[] | select(.rule == "human_steer")][0].evidence_ref | endswith("#step:10"))' <<< "$out_t100" >/dev/null
+
+# Companion clean quest: same pre-induct /auto-red-ink + foreign quest + /induct, NO mid-author steer -> 0 human_steer findings
+pi_t100_clean="$work/pi_t100_clean"
+mkdir -p "$pi_t100_clean"
+bp q c 2026-12-13-q-t100-clean --type default >/dev/null
+bp q 2026-12-13-q-t100-clean c n1 --kind code >/dev/null
+t100c_plan=$(date -u +%Y-%m-%dT%H:%M:%S)
+sleep 1
+t100c_induct=$(date -u +%Y-%m-%dT%H:%M:%S)
+sleep 1
+echo t100c > t100c.txt && git add t100c.txt && git commit -qm "t100c n1"
+sha_t100c=$(git rev-parse HEAD)
+t100c_ho=$(date -u +%Y-%m-%dT%H:%M:%S)
+t100c_receipt=$(bp q 2026-12-13-q-t100-clean n n1 e handoff --commit "$sha_t100c" --reason "t100c")
+bp q 2026-12-13-q-t100-clean n n1 e grade --verdict ship --reason "ok" >/dev/null
+t100c_receipt_esc=$(jq -Rs . <<< "$t100c_receipt")
+cat > "$pi_t100_clean/2026-12-13T11-00-00-000Z_pi-t100-clean.jsonl" <<EOF
+{"type":"session","id":"pi-t100-clean","timestamp":"${t100c_plan}.000Z","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"${t100c_plan}.100Z","message":{"role":"user","content":"start session"}}
+{"type":"message","id":"a0","timestamp":"${t100c_plan}.120Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c0","name":"codemode","arguments":{"code":"await tools.bash({ command: 'bp3 q c 2026-12-13-q-t100-clean' });"}}],"usage":{"input":50,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":60}}}
+{"type":"message","id":"r0","timestamp":"${t100c_plan}.150Z","message":{"role":"toolResult","toolCallId":"c0","toolName":"codemode","content":[{"type":"text","text":"{\\"ok\\":true}"}],"isError":false}}
+{"type":"message","id":"u2","timestamp":"${t100c_plan}.200Z","message":{"role":"user","content":"/auto-red-ink 2026-12-13-q-t100-clean"}}
+{"type":"message","id":"u3","timestamp":"${t100c_plan}.300Z","message":{"role":"user","content":"/quest 2026-12-13-foreign-design"}}
+{"type":"message","id":"u4","timestamp":"${t100c_induct}.100Z","message":{"role":"user","content":"/induct 2026-12-13-q-t100-clean"}}
+{"type":"message","id":"a1","timestamp":"${t100c_ho}.100Z","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c1","name":"codemode","arguments":{"code":"await tools.bash({ command: 'bp3 q 2026-12-13-q-t100-clean n n1 e handoff --commit $sha_t100c' });"}}],"usage":{"input":120,"output":25,"cacheRead":0,"cacheWrite":0,"totalTokens":145}}}
+{"type":"message","id":"r1","timestamp":"${t100c_ho}.200Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"codemode","content":[{"type":"text","text":$t100c_receipt_esc}],"isError":false}}
+EOF
+out_t100c=$(bp warden 2026-12-13-q-t100-clean --dir "$work/empty" --pi-dir "$pi_t100_clean" --agy-dir "$work/empty")
+assert jq -e '.ok == true and ([.findings[] | select(.rule == "human_steer")] | length) == 0' <<< "$out_t100c" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

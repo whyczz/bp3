@@ -2837,8 +2837,146 @@ let case_map_target_red_ink_plugs_scope_and_attribution _ =
       ~markers [ t_child; t_foreign ] in
   assert_equal [ 4 ] (List.map (fun (t : Tx.human_turn) -> t.ht_step) kept)
 
+let case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second _ =
+  let q = "2026-12-13-study-branches-v2" in
+  let pi_msg ~id ~ts ~role content =
+    Yojson.Safe.to_string
+      (`Assoc [
+         ("type", `String "message"); ("id", `String id); ("timestamp", `String ts);
+         ("message", `Assoc [ ("role", `String role); ("content", content) ]);
+       ]) in
+  let pi_user ~id ~ts txt = pi_msg ~id ~ts ~role:"user" (`String txt) in
+  let pi_cm ~id ~ts ~cid code =
+    Yojson.Safe.to_string
+      (`Assoc [
+         ("type", `String "message"); ("id", `String id); ("timestamp", `String ts);
+         ("message", `Assoc [
+            ("role", `String "assistant"); ("model", `String "claude-sonnet-4-6");
+            ("content", `List [
+               `Assoc [ ("type", `String "toolCall"); ("id", `String cid); ("name", `String "codemode");
+                        ("arguments", `Assoc [ ("code", `String code) ]) ] ]);
+            ("usage", `Assoc [ ("input", `Int 100); ("output", `Int 20);
+                               ("cacheRead", `Int 0); ("cacheWrite", `Int 0); ("totalTokens", `Int 120) ]);
+          ]);
+       ]) in
+  let pi_res ~id ~ts ~cid txt =
+    Yojson.Safe.to_string
+      (`Assoc [
+         ("type", `String "message"); ("id", `String id); ("timestamp", `String ts);
+         ("message", `Assoc [
+            ("role", `String "toolResult"); ("toolCallId", `String cid); ("toolName", `String "codemode");
+            ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String txt) ] ]);
+            ("isError", `Bool false);
+          ]);
+       ]) in
+  assert_bool "codemode recognized as shell tool" (Warden.retro_is_shell_tool "codemode");
+  (* Noisy hooks.ml registration induct BEFORE red-ink must yield post_planning_induct_ts = None *)
+  let noisy_evs : Warden.quest_session_event list = [
+    { qse_sid = "s1"; qse_harness = "pi"; qse_phase = "init"; qse_ts = 1000 };
+    { qse_sid = "s1"; qse_harness = "pi"; qse_phase = "induct"; qse_ts = 1001 };
+    { qse_sid = "s1"; qse_harness = "pi"; qse_phase = "red-ink"; qse_ts = 1005 };
+  ] in
+  assert_equal None (Warden.post_planning_induct_ts noisy_evs);
+  let post_evs = noisy_evs @ [ { qse_sid = "s1"; qse_harness = "pi"; qse_phase = "induct"; qse_ts = 1020 } ] in
+  assert_equal (Some 1020.) (Warden.post_planning_induct_ts post_evs);
+  (* 1. Full Ticket #100 scenario: registration -> /auto-red-ink -> foreign /quest -> /induct -> true steer -> handoff -> later foreign switch *)
+  let sha = "abcdef1234567890abcdef1234567890abcdef12" in
+  let tx_lines = [
+    {|{"type":"session","id":"pi-t100","timestamp":"2026-12-13T10:00:00.000Z","cwd":"/r"}|};
+    pi_user ~id:"u1" ~ts:"2026-12-13T10:00:01.000Z" "kickoff session";
+    pi_cm ~id:"a1" ~ts:"2026-12-13T10:00:02.000Z" ~cid:"c1" ("await tools.bash({ command: 'bp3 q c " ^ q ^ "' });");
+    pi_res ~id:"r1" ~ts:"2026-12-13T10:00:02.200Z" ~cid:"c1" "{\"ok\":true}";
+    pi_user ~id:"u2" ~ts:"2026-12-13T10:00:04.000Z" ("/auto-red-ink " ^ q);
+    pi_user ~id:"u3" ~ts:"2026-12-13T10:00:05.000Z" "lgtm tighten slice 2";
+    pi_user ~id:"u4" ~ts:"2026-12-13T10:00:06.000Z" "/quest 2026-12-13-unrelated-lifecycle";
+    pi_user ~id:"u5" ~ts:"2026-12-13T10:00:07.000Z" "use alpha for unrelated quest";
+    pi_user ~id:"u6" ~ts:"2026-12-13T10:00:10.100Z" ("/induct " ^ q);
+    pi_cm ~id:"a2" ~ts:"2026-12-13T10:00:10.300Z" ~cid:"c2" ("await tools.bash({ command: 'bp3 harness desk prepare --quest " ^ q ^ "' });");
+    pi_res ~id:"r2" ~ts:"2026-12-13T10:00:10.400Z" ~cid:"c2" "{\"ok\":true}";
+    pi_user ~id:"u7" ~ts:"2026-12-13T10:00:12.000Z" "stop and check the empty branch edge case";
+    pi_cm ~id:"a3" ~ts:"2026-12-13T10:00:15.000Z" ~cid:"c3" ("await tools.bash({ command: 'bp3 q " ^ q ^ " n n1 e handoff --commit " ^ sha ^ "' });");
+    pi_res ~id:"r3" ~ts:"2026-12-13T10:00:15.200Z" ~cid:"c3" ("{\"ok\":true,\"quest\":\"" ^ q ^ "\",\"node\":\"n1\",\"state\":\"handed_off\",\"commit\":\"" ^ sha ^ "\"}");
+    pi_user ~id:"u8" ~ts:"2026-12-13T10:00:25.000Z" "/quest 2026-12-13-later-other-quest";
+  ] in
+  let tx_text = String.concat "\n" tx_lines in
+  let step_phases = Warden.infer_execution_step_phases tx_text in
+  let (markers, _) = Warden.extract_transcript_quest_markers tx_text in
+  let turns = Pi_tx.parse_interactions tx_text in
+  let ptx = Pi_tx.parse tx_text in
+  let t_create = Option.get (Tx.seconds "2026-12-13T10:00:02.000Z") in
+  let t_ho = Option.get (Tx.seconds "2026-12-13T10:00:15.000Z") in
+  let raw_ws = Pi_tx.assign ptx [ ("n1#1", t_create, t_ho) ] in
+  let raw_steps = (List.nth raw_ws 0).w_user_steps in
+  (* Pre-bound raw_steps contains pre-induct/foreign/kickoff steps 5,6,7,8,9 AND true steer 12 *)
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 5; 6; 7; 8; 9; 12 ] (List.map fst raw_steps);
+  let bounded =
+    Warden.bound_author_steer_steps ~quest:q ~induct_floor_ts:None
+      ~step_phases ~markers ~turns raw_steps in
+  assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
+    [ 12 ] (List.map fst bounded);
+  let tr : Tx.joined_trace = {
+    jt_node = "n1"; jt_cycle = 1; jt_role = "author"; jt_path = "/tmp/pi-t100.jsonl";
+    jt_run = "pi:pi-t100"; jt_context_end = 1000; jt_turns = 3; jt_tool_errors = 0;
+    jt_events = []; jt_user_steps = bounded;
+  } in
+  let ev = mk_ev [ mk_quest ~quest:q ~nodes:[ clean_node ~node:"n1" () ] ~traces:[ tr ] () ] in
+  let fs = Warden.plug_human_steer_session ev in
+  assert_equal ~printer:string_of_int 1 (List.length fs);
+  assert_equal ~printer:Fun.id "human_steer" (List.hd fs).rule;
+  assert_equal ~printer:Fun.id "tx:/tmp/pi-t100.jsonl#step:12" (List.hd fs).evidence_ref;
+  (* 2. Companion: identical pre-induct sequence with NO mid-author steer -> 0 findings *)
+  let raw_no_steer = List.filter (fun (s, _) -> s <> 12) raw_steps in
+  let bounded_none =
+    Warden.bound_author_steer_steps ~quest:q ~induct_floor_ts:None
+      ~step_phases ~markers ~turns raw_no_steer in
+  assert_equal [] bounded_none;
+  (* 3. Companion: legacy direct session (no /induct, only e handoff, matching test/warden.sh:73-95) keeps steer *)
+  let legacy_text = String.concat "\n" [
+    {|{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-20T00:00:00Z","content":"kickoff quest"}|};
+    {|{"step_index":11,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-23T10:00:05.600Z","content":"mid-node steer fix"}|};
+    {|{"step_index":12,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-23T10:00:05.700Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"./bin/bp3 q 2026-11-23-q1 n na e handoff --commit abc1234 --reason c3\""}}]}|};
+  ] in
+  let leg_phases = Warden.infer_execution_step_phases legacy_text in
+  let (leg_markers, _) = Warden.extract_transcript_quest_markers legacy_text in
+  let leg_turns = Agy_tx.parse_interactions legacy_text in
+  let t_leg = Option.get (Tx.seconds "2026-11-23T10:00:05.600Z") in
+  let leg_bounded =
+    Warden.bound_author_steer_steps ~quest:"2026-11-23-q1" ~induct_floor_ts:None
+      ~step_phases:leg_phases ~markers:leg_markers ~turns:leg_turns [ (11, t_leg) ] in
+  assert_equal [ (11, t_leg) ] leg_bounded;
+  (* 4. Companion: same-second /induct kickoff excluded cleanly via step > kickoff_step while same-second steer kept *)
+  let same_sec_lines = [
+    {|{"type":"session","id":"pi-same","timestamp":"2026-12-13T10:00:00.000Z","cwd":"/r"}|};
+    pi_user ~id:"u1" ~ts:"2026-12-13T10:00:01.000Z" "kickoff";
+    pi_user ~id:"u2" ~ts:"2026-12-13T10:00:10.100Z" ("/induct " ^ q);
+    pi_user ~id:"u3" ~ts:"2026-12-13T10:00:10.600Z" "same-second mid-author steer";
+  ] in
+  let ss_text = String.concat "\n" same_sec_lines in
+  let ss_phases = Warden.infer_execution_step_phases ss_text in
+  let (ss_markers, _) = Warden.extract_transcript_quest_markers ss_text in
+  let ss_turns = Pi_tx.parse_interactions ss_text in
+  let t_ss_kick = Option.get (Tx.seconds "2026-12-13T10:00:10.100Z") in
+  let t_ss_steer = Option.get (Tx.seconds "2026-12-13T10:00:10.600Z") in
+  let t_ss_floor = Option.get (Tx.seconds "2026-12-13T10:00:10.000Z") in
+  let ss_both =
+    Warden.bound_author_steer_steps ~quest:q ~induct_floor_ts:(Some t_ss_floor)
+      ~step_phases:ss_phases ~markers:ss_markers ~turns:ss_turns
+      [ (3, t_ss_kick); (4, t_ss_steer) ] in
+  assert_equal [ (4, t_ss_steer) ] ss_both;
+  let ss_kick_only =
+    Warden.bound_author_steer_steps ~quest:q ~induct_floor_ts:(Some t_ss_floor)
+      ~step_phases:ss_phases ~markers:ss_markers ~turns:ss_turns
+      [ (3, t_ss_kick) ] in
+  assert_equal [] ss_kick_only;
+  (* 5. toolResult stdout quoting /induct or /red-ink does NOT inject fake execution phases *)
+  let stdout_noise =
+    pi_res ~id:"rn" ~ts:"2026-12-13T10:00:03.000Z" ~cid:"cn" "AGENTS.md mentions /induct and /auto-red-ink and e handoff" in
+  assert_equal [] (Warden.infer_execution_step_phases stdout_noise)
+
 let suite =
   "warden" >::: [
+    "case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second" >:: case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second;
     "case_map_target_red_ink_plugs_scope_and_attribution" >:: case_map_target_red_ink_plugs_scope_and_attribution;
     "case_additive_test_only_post_land_split_and_fail_closed" >:: case_additive_test_only_post_land_split_and_fail_closed;
     QCheck_ounit.to_ounit2_test law_additive_test_only_fails_closed;
