@@ -301,7 +301,22 @@ let case_plug_4_vacuous_test_bounce _ =
   assert_bool "extract_findings_text excludes CHECKED text"
     (not (Tx.contains (String.lowercase_ascii extracted_fp) "mutant"));
   assert_bool "extract_findings_text retains FINDINGS text"
-    (Tx.contains (String.lowercase_ascii extracted_fp) "inventory cardinality")
+    (Tx.contains (String.lowercase_ascii extracted_fp) "inventory cardinality");
+  (* Ticket #98: fixture/runner-blocked mutant suites and unrelated process-kill bugs must NOT fire *)
+  List.iter (fun reason ->
+      let fs = Warden.run (mk_ev [ mk_quest ~nodes:[ mk reason ] () ]) in
+      assert_bool ("should not fire: " ^ reason) (not (has_rule "vacuous_test_bounce" fs)))
+    [ "VERDICT: needs_fix\nFINDINGS:\n1. [major] old fixtures preventing the existing frontier mutant tests from running.";
+      "FINDINGS:\n1. [major] mutant suite could not start due to missing test fixture.";
+      "FINDINGS:\n1. [major] cleanup test does not kill stale worker pid on exit." ];
+  (* Ticket #98 paired true positives: explicit mutant-survival/unkilled/vacuous findings MUST fire *)
+  List.iter (fun reason ->
+      let fs = Warden.run (mk_ev [ mk_quest ~nodes:[ mk reason ] () ]) in
+      assert_bool ("should fire: " ^ reason) (has_rule "vacuous_test_bounce" fs))
+    [ "FINDINGS:\n1. [major] vacuous mutant survived after deleting guard.";
+      "FINDINGS:\n1. [major] frontier mutant survived because output assertion only checked length.";
+      "FINDINGS:\n1. [major] mutant not killed when error branch was inverted.";
+      "FINDINGS:\n1. [major] test fails to kill mutant on boundary condition." ]
 
 let case_plug_5_grade_inversion _ =
   (* below 180s floor: 170s vs 50s (3.4x) does NOT fire *)

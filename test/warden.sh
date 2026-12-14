@@ -1188,6 +1188,33 @@ out_vac=$(bp warden 2026-12-13-qvacuous --no-sessions)
 assert jq -e 'all(.findings[]; (.rule != "vacuous_test_bounce") or (.node != "node-v-fp"))' <<< "$out_vac" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "vacuous_test_bounce" and .severity == "major" and .node == "node-v-tp" and .evidence_ref == "ledger:node-v-tp:c1")' <<< "$out_vac" >/dev/null
 
+# 25b. Ticket #98: fixture-blocked mutant suite must NOT fire vacuous_test_bounce; survived mutant MUST fire
+mkdir -p docs/quests/2026-12-13-qmutant98
+cat > docs/quests/2026-12-13-qmutant98/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-13-qmutant98","status":"proposed","date":"2026-12-13","title":"MutantBlockedVsSurvived","tldr":"Paired fixture-blocked vs survived mutant fixture.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-m-blocked","title":"MBlocked","tldr":"Mutant suite blocked by stale fixture.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"node-m-survived","title":"MSurvived","tldr":"Mutant survived weak assertion.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-13-qmutant98/quest.json && git commit -qm "docs: frame qmutant98"
+bp q c 2026-12-13-qmutant98 --file docs/quests/2026-12-13-qmutant98/quest.json >/dev/null
+echo mb1 >> a.txt && git add a.txt && git commit -qm "mb c1"
+sha_mb1=$(git rev-parse HEAD)
+bp q 2026-12-13-qmutant98 n node-m-blocked e handoff --commit "$sha_mb1" --reason "mb c1" >/dev/null
+bp q 2026-12-13-qmutant98 n node-m-blocked e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] old fixtures preventing the existing frontier mutant tests from running; mutant suite could not start.\nCHECKED: lint ok')" >/dev/null
+echo mb2 >> a.txt && git add a.txt && git commit -qm "mb c2"
+sha_mb2=$(git rev-parse HEAD)
+bp q 2026-12-13-qmutant98 n node-m-blocked e handoff --commit "$sha_mb2" --reason "mb c2" >/dev/null
+bp q 2026-12-13-qmutant98 n node-m-blocked e grade --verdict ship --reason "clean" >/dev/null
+echo ms1 >> a.txt && git add a.txt && git commit -qm "ms c1"
+sha_ms1=$(git rev-parse HEAD)
+bp q 2026-12-13-qmutant98 n node-m-survived e handoff --commit "$sha_ms1" --reason "ms c1" >/dev/null
+bp q 2026-12-13-qmutant98 n node-m-survived e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] frontier mutant survived because test did not assert output values.\nCHECKED: build ok')" >/dev/null
+echo ms2 >> a.txt && git add a.txt && git commit -qm "ms c2"
+sha_ms2=$(git rev-parse HEAD)
+bp q 2026-12-13-qmutant98 n node-m-survived e handoff --commit "$sha_ms2" --reason "ms c2" >/dev/null
+bp q 2026-12-13-qmutant98 n node-m-survived e grade --verdict ship --reason "clean" >/dev/null
+out_m98=$(bp warden 2026-12-13-qmutant98 --no-sessions)
+assert jq -e 'all(.findings[]; (.rule != "vacuous_test_bounce") or (.node != "node-m-blocked"))' <<< "$out_m98" >/dev/null
+assert jq -e 'any(.findings[]; .rule == "vacuous_test_bounce" and .severity == "major" and .node == "node-m-survived" and .evidence_ref == "ledger:node-m-survived:c1")' <<< "$out_m98" >/dev/null
+
 # 26. Ticket #96: bp3 warden <map-slug> and human-log <map-slug> with recursive child-quest scope, statusline discovery, and E_CONFLICT
 mkdir -p docs/maps/pred-term docs/quests/child-q1 "$work/pi_map"
 cat > docs/quests/child-q1/quest.json <<'EOF'

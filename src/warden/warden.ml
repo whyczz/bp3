@@ -459,8 +459,26 @@ let plug_minor_only_bounce ev =
                        summary = Printf.sprintf "cycle %d bounced on [minor]-only finding(s)" c }
               else None) (grade_entries_with_cycle ne.ne_entries)) qe.qe_nodes) ev.ev_quests
 
-(* 4. vacuous_test_bounce: needs_fix mentioning vacuous / mutant / can't-fail tests *)
-let vacuous_terms = [ "can't fail"; "cannot fail"; "stays green"; "mutant"; "vacuous" ]
+(* 4. vacuous_test_bounce: needs_fix mentioning vacuous/tautological/can't-fail
+   tests or explicit mutant-survival/unkilled findings (never bare "mutant" or
+   unscoped "*_kill" process-cleanup bugs). *)
+let weakness_terms = [ "can't fail"; "cannot fail"; "stays green"; "vacuous"; "tautolog" ]
+
+let mutant_failure_cues = [
+  "surviv"; "not killed"; "unkilled"; "escape";
+  "killed 0/"; "0/1";
+  "fails to kill"; "does not kill"; "doesn't kill"; "did not kill";
+  "never fail";
+]
+
+let find_vacuous_signal scope =
+  match List.find_opt (contains_ci scope) weakness_terms with
+  | Some term -> Some term
+  | None ->
+      if contains_ci scope "mutant" then
+        Option.map (fun cue -> "mutant:" ^ cue)
+          (List.find_opt (contains_ci scope) mutant_failure_cues)
+      else None
 
 type section_kind = Findings | Other
 
@@ -561,7 +579,7 @@ let plug_vacuous_test_bounce ev =
           List.filter_map (fun (c, e) ->
               if e.le_verdict = "needs_fix" then
                 let scope = extract_findings_text e.le_reason in
-                match List.find_opt (contains_ci scope) vacuous_terms with
+                match find_vacuous_signal scope with
                 | Some term ->
                     Some { rule = "vacuous_test_bounce"; layer = Git; severity = Major;
                            quest = qe.qe_quest; node = ne.ne_node; cycle = c;
