@@ -65,8 +65,8 @@
         "src/log/log_io.ml",
         "src/log/log_cli.ml"
       ],
-      "rationale": "Minor grader follow-ups across core.1/io.1/cli.1: (a) Log.strip_tag_heading strips ~prefix:tag without checking a separator/end boundary (e.g. '# v0.48.10' with tag 'v0.48.1'); (b) Log_io.select_repos deduplicates case-insensitively while matching repo names case-sensitively, and detail_of_db_json uses Yojson.Safe.Util.member instead of total Util.member; (c) Log_cli --format does not String.trim like sibling flags. Left untouched post-land to preserve 0 post_land_bugfix.",
-      "disposition": "skipped"
+      "rationale": "Minor grader follow-ups across core.1/io.1/cli.1: (a) Log.strip_tag_heading strips ~prefix:tag without checking a separator/end boundary (e.g. '# v0.48.10' with tag 'v0.48.1'); (b) Log_io.select_repos deduplicates case-insensitively while matching repo names case-sensitively, and detail_of_db_json uses Yojson.Safe.Util.member instead of total Util.member; (c) Log_cli --format does not String.trim like sibling flags.",
+      "disposition": "applied 0e9470d4"
     },
     {
       "rank": 2,
@@ -76,8 +76,8 @@
         "test/log.sh",
         "test/suites.tsv"
       ],
-      "rationale": "Minor grader follow-ups on cli.2: test/log.sh:71-72 creates v0.1.0 right before overwriting it with git tag -f on line 74, and test/suites.tsv:55 log paths omits src/repo/repo_store.ml and src/quest/release.ml (both imported by Log_io). Left untouched post-land to preserve 0 post_land_bugfix.",
-      "disposition": "skipped"
+      "rationale": "Minor grader follow-ups on cli.2: test/log.sh:71-72 creates v0.1.0 right before overwriting it with git tag -f on line 74, and test/suites.tsv:55 log paths omits src/repo/repo_store.ml and src/quest/release.ml (both imported by Log_io).",
+      "disposition": "applied 0e9470d4"
     },
     {
       "rank": 3,
@@ -86,8 +86,8 @@
       "target_files": [
         "skills/induct-quest/SKILL.md"
       ],
-      "rationale": "Running ./scripts/red-first HEAD locally before handoff on c2 would have caught the vacuous '--format json' substring match in <5s instead of burning a full 35s cold-grader cycle and triggering vacuous_test_bounce + cycle_outlier. Governance/skill prose stays owner-disposed.",
-      "disposition": "skipped"
+      "rationale": "Running ./scripts/red-first HEAD locally before handoff on c2 would have caught the vacuous '--format json' substring match in <5s instead of burning a full 35s cold-grader cycle and triggering vacuous_test_bounce + cycle_outlier.",
+      "disposition": "applied 0e9470d4"
     }
   ]
 }
