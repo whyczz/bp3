@@ -120,4 +120,51 @@ expect "cm helper handoff n1 author_missing=0" "0" "$(jq -r '.nodes.n1.author_mi
 expect "cm read+grade-only n2 authored=0" "0" "$(jq -r '.nodes.n2.authored' <<< "$scrape_cm")"
 expect "cm read+grade-only n2 author_missing=1" "1" "$(jq -r '.nodes.n2.author_missing' <<< "$scrape_cm")"
 
+# Ticket #99: Pi codemode tools.bash with wrapped/prefixed JSON receipt + spanning toolCall/toolResult timestamps.
+mkdir -p "$work/pi-codemode-wrapped"
+t_cmw_call_before=$(now_iso)
+sleep 1
+bp q c q-cmw --type default >/dev/null
+bp q q-cmw c n1 --kind code >/dev/null
+bp q q-cmw c n2 --kind code >/dev/null
+sleep 1
+
+echo cmw1 >> a.txt; git add a.txt; git commit -qm cmw1
+sha_cmw1=$(git rev-parse HEAD)
+t_cmw1_res=$(now_iso)
+cmw1_receipt=$(bp q q-cmw n n1 e handoff --commit "$sha_cmw1" --reason "cmw1")
+sleep 1
+bp q q-cmw n n1 e grade --verdict ship --reason "ok" >/dev/null
+sleep 1
+
+echo cmw2 >> a.txt; git add a.txt; git commit -qm cmw2
+sha_cmw2=$(git rev-parse HEAD)
+t_cmw2=$(now_iso)
+bp q q-cmw n n2 e handoff --commit "$sha_cmw2" --reason "cmw2" >/dev/null
+cmw2_read=$(bp q q-cmw n n2 r)
+sleep 1
+bp q q-cmw n n2 e grade --verdict ship --reason "ok" >/dev/null
+
+cmw1_wrapped=$(jq -cn --arg out "stdout: $cmw1_receipt" '{stdout:$out,exitCode:0}' | jq -Rs .)
+cmw2_wrapped=$(jq -cn --arg out "$cmw2_read" '{stdout:$out,exitCode:0}' | jq -Rs .)
+
+cat > "$work/pi-codemode-wrapped/2026-12-13T11-00-00-000Z_pi-cmw-1.jsonl" <<EOF
+{"type":"session","id":"pi-cmw-1","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_cmw_call_before","message":{"role":"user","content":"run q-cmw"}}
+{"type":"message","id":"a1","timestamp":"$t_cmw_call_before","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"cmw1","name":"codemode","arguments":{"code":"const args=['bp3','q',q,'n',n,'e','handoff','--commit',sha]; return await tools.bash({ command: args.join(' ') });"}}],"usage":{"input":210,"output":45,"cacheRead":15,"cacheWrite":0,"totalTokens":270}}}
+{"type":"message","id":"r1","timestamp":"$t_cmw1_res","message":{"role":"toolResult","toolCallId":"cmw1","toolName":"codemode","content":[{"type":"text","text":$cmw1_wrapped}],"isError":false}}
+{"type":"message","id":"a2","timestamp":"$t_cmw2","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"cmw2","name":"codemode","arguments":{"code":"return await tools.bash({ command: 'bp3 q q-cmw n n2 r' });"}}],"usage":{"input":80,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":90}}}
+{"type":"message","id":"r2","timestamp":"$t_cmw2","message":{"role":"toolResult","toolCallId":"cmw2","toolName":"codemode","content":[{"type":"text","text":$cmw2_wrapped}],"isError":false}}
+EOF
+
+scrape_cmw=$(bp q q-cmw metrics scrape --pi-dir "$work/pi-codemode-wrapped")
+expect "cmw scrape ok" "true" "$(jq -r '.ok' <<< "$scrape_cmw")"
+expect "cmw wrapped+spanning n1 authored=1" "1" "$(jq -r '.nodes.n1.authored' <<< "$scrape_cmw")"
+expect "cmw wrapped+spanning n1 author_missing=0" "0" "$(jq -r '.nodes.n1.author_missing' <<< "$scrape_cmw")"
+expect "cmw read-only n2 authored=0" "0" "$(jq -r '.nodes.n2.authored' <<< "$scrape_cmw")"
+expect "cmw read-only n2 author_missing=1" "1" "$(jq -r '.nodes.n2.author_missing' <<< "$scrape_cmw")"
+
+cmw_read=$(bp q q-cmw metrics r)
+expect "cmw spanning n1 tokens_in=210" "210" "$(jq -r '.nodes.n1.cycles["1"].author.tokens_in' <<< "$cmw_read")"
+
 echo "pi-metrics tests: ok ($n assertions)"

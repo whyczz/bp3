@@ -6,7 +6,23 @@
 (* One usage-bearing entry: an assistant message, a `usage` entry, a
    compaction or branch summary, or a tool result with nested model work.
    All of them count toward pi's own session totals. *)
-type entry = { e_id : string; e_ts : string; e_model : string; e_usage : Tx.usage; e_assistant : bool }
+type entry = {
+  e_id : string;
+  e_ts : string;
+  e_step : int;
+  e_model : string;
+  e_usage : Tx.usage;
+  e_assistant : bool;
+}
+
+type shell_call = {
+  sc_start : float;
+  sc_end : float option;
+  sc_step : int;
+  sc_id : string;
+  sc_tool : string;
+  sc_cmd : string;
+}
 
 type tx = {
   session : string;        (* the header's id; "" when the file has no header *)
@@ -21,7 +37,7 @@ type tx = {
   tool_spans : (float * float) list;   (* [toolCall entry, toolResult entry) per paired call (measure.1) *)
   tool_events : Tx.tool_event list;
   s_user_steps : (int * float) list;   (* (line_1based, epoch_s) of role=user messages *)
-  bash_calls : (float * int * string * string) list;   (* (epoch_s, step, toolCallId, cmd) *)
+  shell_calls : shell_call list;       (* bash / codemode calls paired with toolResult sc_end *)
   tool_result_texts : (string * string * bool) list;   (* (toolCallId, text, is_err) *)
   tool_errors : int;
   skipped_lines : int;     (* not JSON, or JSON that is not an object *)
@@ -46,7 +62,7 @@ let usage_of j =
 let text_of content =
   match content with
   | `String s -> s
-  | `List blocks -> String.concat "" (List.filter_map (fun b ->
+  | `List blocks -> String.concat "\n" (List.filter_map (fun b ->
       if str "type" b = "text" then (match member "text" b with `String s -> Some s | _ -> None) else None) blocks)
   | _ -> ""
 
@@ -66,22 +82,23 @@ let parse text =
   let session = ref "" and cwd = ref "" and first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
   let stamps = ref [] in
   let entries = ref [] and calls = ref [] and results = ref [] and skipped = ref 0 and bad = ref 0 in
-  let bad_stamps = ref [] and bash_calls = ref [] and result_texts = ref [] in
-  let seen_call = Hashtbl.create 64 and call_meta = Hashtbl.create 64 in
+  let bad_stamps = ref [] and raw_shell_calls = ref [] and result_texts = ref [] in
+  let seen_call = Hashtbl.create 64 and call_meta = Hashtbl.create 64 and result_end_at = Hashtbl.create 64 in
   let turn_seq = ref 0 in
   let uses = ref [] and results_at = ref [] and events = ref [] and user_steps = ref [] and tool_errors = ref 0 in
-  let add_usage ~assistant ~model j u_json =
+  let add_usage ~step ~assistant ~model j u_json =
     match usage_of u_json with
-    | Some u -> entries := { e_id = str "id" j; e_ts = str "timestamp" j; e_model = model; e_usage = u;
-                             e_assistant = assistant } :: !entries
+    | Some u -> entries := { e_id = str "id" j; e_ts = str "timestamp" j; e_step = step;
+                             e_model = model; e_usage = u; e_assistant = assistant } :: !entries
     | None ->
         incr bad;
         (match Tx.seconds (str "timestamp" j) with Some at -> bad_stamps := at :: !bad_stamps | None -> ()) in
   List.iteri (fun line_idx line ->
       if String.trim line <> "" then
-        match (try Some (Yojson.Safe.from_string line) with _ -> None) with
+        match (try Some (Yojson.Safe.from_string line) with Yojson.Json_error _ -> None) with
         | Some (`Assoc _ as j) ->
             let ts = str "timestamp" j in
+            let step = line_idx + 1 in
             if ts <> "" && str "type" j <> "session" then last_ts := ts;
             (match str "type" j with
              | "session" -> session := str "id" j; cwd := str "cwd" j
@@ -95,13 +112,13 @@ let parse text =
                        | Some at
                          when String.trim txt <> ""
                               && not (Tx.is_ticket_ping_text txt) ->
-                           user_steps := (line_idx + 1, at) :: !user_steps
+                           user_steps := (step, at) :: !user_steps
                        | _ -> ())
                   | "assistant" ->
                       incr turn_seq;
                       let turn = !turn_seq in
                       (* an assistant message always carries usage: none is a bad read *)
-                      add_usage ~assistant:true ~model:(str "model" m) j (member "usage" m);
+                      add_usage ~step ~assistant:true ~model:(str "model" m) j (member "usage" m);
                       (match member "content" m with
                        | `List blocks -> List.iter (fun b ->
                            if str "type" b = "toolCall" then
@@ -111,9 +128,9 @@ let parse text =
                                let name = str "name" b in
                                let cmd = shell_payload ~name (member "arguments" b) in
                                let start_s = Option.value (Tx.seconds ts) ~default:0. in
-                               Hashtbl.replace call_meta id (name, cmd, start_s, line_idx + 1, turn);
+                               Hashtbl.replace call_meta id (name, cmd, start_s, step, turn);
                                if (name = "bash" || name = "codemode") && cmd <> "" then
-                                 bash_calls := (start_s, line_idx + 1, id, cmd) :: !bash_calls;
+                                 raw_shell_calls := (start_s, step, id, name, cmd) :: !raw_shell_calls;
                                (match Tx.seconds ts with Some at -> uses := (id, at) :: !uses | None -> ()) end) blocks
                        | _ -> ())
                   | "toolResult" ->
@@ -125,29 +142,39 @@ let parse text =
                       if cid <> "" && rtxt <> "" then
                         result_texts := (cid, rtxt, is_err) :: !result_texts;
                       let end_at = Tx.seconds ts in
-                      (match end_at with Some at -> results_at := (cid, at) :: !results_at | None -> ());
+                      (match end_at with
+                       | Some at ->
+                           results_at := (cid, at) :: !results_at;
+                           if cid <> "" && not (Hashtbl.mem result_end_at cid) then
+                             Hashtbl.replace result_end_at cid at
+                       | None -> ());
                       (match Hashtbl.find_opt call_meta cid with
-                       | Some (name, cmd, start_s, step, turn) ->
+                       | Some (name, cmd, start_s, c_step, turn) ->
                            events := { Tx.te_name = name; te_cmd_head = cmd_head_for ~name cmd;
                                        te_error = is_err; te_start = start_s;
                                        te_end = Option.value end_at ~default:start_s;
-                                       te_step = step; te_turn = turn } :: !events
+                                       te_step = c_step; te_turn = turn } :: !events
                        | None -> ());
-                      if member "usage" m <> `Null then add_usage ~assistant:false ~model:"" j (member "usage" m)
+                      if member "usage" m <> `Null then add_usage ~step ~assistant:false ~model:"" j (member "usage" m)
                   | _ -> ())
              | _ ->
                  (* usage, compaction, branch_summary: usage when present *)
-                 if member "usage" j <> `Null then add_usage ~assistant:false ~model:(str "model" j) j (member "usage" j));
+                 if member "usage" j <> `Null then add_usage ~step ~assistant:false ~model:(str "model" j) j (member "usage" j));
             if ts <> "" && str "type" j <> "session" && !first_ts <> "" then
               (match Tx.seconds ts with Some at -> stamps := at :: !stamps | None -> ())
         | _ -> incr skipped)
     (String.split_on_char '\n' text);
+  let shell_calls =
+    List.rev !raw_shell_calls
+    |> List.map (fun (sc_start, sc_step, sc_id, sc_tool, sc_cmd) ->
+           { sc_start; sc_end = Hashtbl.find_opt result_end_at sc_id;
+             sc_step; sc_id; sc_tool; sc_cmd }) in
   { session = !session; cwd = !cwd; first_prompt = !first_prompt; first_ts = !first_ts; last_ts = !last_ts;
     stamps = List.rev !stamps;
     entries = List.rev !entries; tool_calls = List.rev !calls; tool_results = List.rev !results;
     tool_spans = Tx.paired (List.rev !uses) (List.rev !results_at);
     tool_events = List.rev !events; s_user_steps = List.rev !user_steps;
-    bash_calls = List.rev !bash_calls; tool_result_texts = List.rev !result_texts;
+    shell_calls; tool_result_texts = List.rev !result_texts;
     tool_errors = !tool_errors;
     skipped_lines = !skipped; bad_usage = !bad; bad_usage_stamps = List.rev !bad_stamps }
 
@@ -185,23 +212,73 @@ let cost tx =
 
 (* ---------- author windows (pi-author-metrics-and-hooks pi-tx.1) ---------- *)
 
-let json_objects_of_text rtxt =
+let wrapper_fields = [ "stdout"; "output"; "result"; "text" ]
+
+let non_diff_json_candidate line =
+  let t = String.trim line in
+  if t = "" || t.[0] = '+' || t.[0] = '-' then None
+  else if t.[0] = '{' then Some t
+  else
+    let lower = String.lowercase_ascii t in
+    let prefixes = [ "stdout:"; "output:"; "result:" ] in
+    match List.find_opt (fun p -> String.starts_with ~prefix:p lower) prefixes with
+    | Some p ->
+        let plen = String.length p in
+        let rest = String.trim (String.sub t plen (String.length t - plen)) in
+        if rest <> "" && rest.[0] = '{' then Some rest else None
+    | None -> None
+
+let rec expand_json_objects ~depth j =
+  match j with
+  | `Assoc fs ->
+      let nested =
+        if depth >= 2 then []
+        else
+          List.concat_map (fun (k, v) ->
+              if List.mem k wrapper_fields then
+                match v with
+                | `String s -> extract_json_objects ~depth:(depth + 1) s
+                | `Assoc _ as sub -> expand_json_objects ~depth:(depth + 1) sub
+                | `List xs ->
+                    List.concat_map (fun x ->
+                        match x with
+                        | `String s -> extract_json_objects ~depth:(depth + 1) s
+                        | `Assoc _ as sub -> expand_json_objects ~depth:(depth + 1) sub
+                        | _ -> []) xs
+                | _ -> []
+              else []) fs in
+      j :: nested
+  | `List xs when depth < 2 ->
+      List.concat_map (fun x ->
+          match x with
+          | `Assoc _ as sub -> expand_json_objects ~depth:(depth + 1) sub
+          | `String s -> extract_json_objects ~depth:(depth + 1) s
+          | _ -> []) xs
+  | `String s when depth < 2 ->
+      extract_json_objects ~depth:(depth + 1) s
+  | _ -> []
+
+and extract_json_objects ~depth rtxt =
   let trimmed = String.trim rtxt in
   if trimmed = "" then []
   else
-    match Yojson.Safe.from_string trimmed with
-    | `Assoc _ as j -> [ j ]
-    | _ -> []
-    | exception Yojson.Json_error _ ->
-        String.split_on_char '\n' rtxt
-        |> List.filter_map (fun line ->
-               let t = String.trim line in
-               if t = "" || t.[0] <> '{' then None
-               else
-                 match Yojson.Safe.from_string t with
-                 | `Assoc _ as j -> Some j
-                 | _ -> None
-                 | exception Yojson.Json_error _ -> None)
+    let top_objs =
+      match Yojson.Safe.from_string trimmed with
+      | (`Assoc _ | `List _ | `String _) as j -> [ j ]
+      | _ -> []
+      | exception Yojson.Json_error _ ->
+          String.split_on_char '\n' rtxt
+          |> List.filter_map (fun line ->
+                 match non_diff_json_candidate line with
+                 | Some cand -> (
+                     match Yojson.Safe.from_string cand with
+                     | `Assoc _ as j -> Some j
+                     | _ -> None
+                     | exception Yojson.Json_error _ -> None)
+                 | None -> None) in
+    List.concat_map (expand_json_objects ~depth) top_objs
+
+let json_objects_of_text rtxt = extract_json_objects ~depth:0 rtxt
 
 let has_key k = function
   | `Assoc fs -> List.mem_assoc k fs
@@ -245,42 +322,48 @@ let result_is_handoff_receipt rtxt =
 
 let result_matches_commit ~quest ~node ~commit rtxt =
   let short = String.sub commit 0 7 in
-  match (try Some (Yojson.Safe.from_string (String.trim rtxt)) with Yojson.Json_error _ -> None) with
-  | Some (`Assoc _ as j) ->
-      let q_ok = match str "quest" j with "" -> true | q -> q = quest in
-      let n_ok = match str "node" j with "" -> true | n -> n = node in
-      let c_str = str "commit" j in
-      let c_ok = c_str <> "" && (c_str = commit || String.starts_with ~prefix:short c_str) in
-      q_ok && n_ok && c_ok
-  | _ -> Tx.contains rtxt commit || Tx.contains rtxt short
+  match json_objects_of_text rtxt with
+  | _ :: _ as objs ->
+      List.exists (fun j ->
+          let q_ok = match str "quest" j with "" -> true | q -> q = quest in
+          let n_ok = match str "node" j with "" -> true | n -> n = node in
+          let c_str = str "commit" j in
+          let c_ok = c_str <> "" && (c_str = commit || String.starts_with ~prefix:short c_str) in
+          q_ok && n_ok && c_ok) objs
+  | [] -> Tx.contains rtxt commit || Tx.contains rtxt short
 
-let edge_allows_handoff_receipt cmd =
+let edge_allows_handoff_receipt ~tool cmd =
   match Tx.extract_edge_tag cmd with
   | None | Some "handoff" -> true
-  | Some _ -> false
+  | Some _ ->
+      tool = "codemode"
+      && Tx.contains (String.lowercase_ascii cmd) "handoff"
+
+let sc_overlaps ~from ~upto sc =
+  let hi = Float.max sc.sc_start (Option.value sc.sc_end ~default:sc.sc_start) in
+  sc.sc_start < upto +. 1. && hi >= from
 
 let casts_handoff tx ~quest ~node ~commit ~from ~upto =
-  let in_window t = t >= from && t < upto +. 1. in
   let call_results cid =
     List.filter (fun (rcid, _rtxt, is_err) -> rcid = cid && not is_err) tx.tool_result_texts in
   String.length commit >= 7
-  && List.exists (fun (at, _step, cid, cmd) ->
-         in_window at
+  && List.exists (fun sc ->
+         sc_overlaps ~from ~upto sc
          &&
-         let results = call_results cid in
+         let results = call_results sc.sc_id in
          let direct_match =
-           Tx.casts_node cmd ~quest ~node
-           && (Tx.contains cmd (String.sub commit 0 7)
+           Tx.casts_node sc.sc_cmd ~quest ~node
+           && (Tx.contains sc.sc_cmd (String.sub commit 0 7)
                || List.exists (fun (_, rtxt, _) ->
                       result_matches_commit ~quest ~node ~commit rtxt)
                     results) in
          let receipt_match =
-           edge_allows_handoff_receipt cmd
+           edge_allows_handoff_receipt ~tool:sc.sc_tool sc.sc_cmd
            && List.exists (fun (_, rtxt, _) ->
                   result_proves_handoff ~quest ~node ~commit rtxt)
                 results in
          direct_match || receipt_match)
-       tx.bash_calls
+       tx.shell_calls
 
 type window_spend = {
   w_key : string;
@@ -295,22 +378,31 @@ type window_spend = {
 let assign tx windows =
   let taken = Hashtbl.create 256 in
   let inside_f (_, from, upto) t = t >= from && t < upto +. 1. in
+  let overlaps_f (_, from, upto) a b = a < upto +. 1. && Float.max a b >= from in
   let take k = not (Hashtbl.mem taken k) && (Hashtbl.replace taken k (); true) in
   let non_kickoff = match tx.s_user_steps with [] -> [] | _ :: rest -> rest in
   let parsed_entries =
     List.mapi (fun i e -> (i, e, Tx.seconds e.e_ts)) tx.entries in
   let first_pass =
-    List.map (fun ((key, _, _) as w) ->
+    List.map (fun ((key, from, upto) as w) ->
+        let events =
+          List.filteri (fun i (e : Tx.tool_event) ->
+              overlaps_f w e.te_start e.te_end && take ("e" ^ string_of_int i))
+            tx.tool_events in
+        let spanning_steps =
+          let ev_steps = List.map (fun (e : Tx.tool_event) -> e.te_step) events in
+          let sc_steps =
+            List.filter_map (fun sc ->
+                if sc_overlaps ~from ~upto sc then Some sc.sc_step else None)
+              tx.shell_calls in
+          ev_steps @ sc_steps in
         let entries =
           parsed_entries
           |> List.filter_map (fun (i, e, ts_opt) ->
-                 match ts_opt with
-                 | Some t when inside_f w t && take ("m" ^ string_of_int i) -> Some e
-                 | _ -> None) in
-        let events =
-          List.filteri (fun i (e : Tx.tool_event) ->
-              inside_f w e.te_start && take ("e" ^ string_of_int i))
-            tx.tool_events in
+                 let in_w =
+                   (match ts_opt with Some t -> inside_f w t | None -> false)
+                   || List.mem e.e_step spanning_steps in
+                 if in_w && take ("m" ^ string_of_int i) then Some e else None) in
         let errors = List.length (List.filter (fun (e : Tx.tool_event) -> e.te_error) events) in
         let bad =
           List.filteri (fun i t -> inside_f w t && take ("b" ^ string_of_int i))
@@ -319,15 +411,16 @@ let assign tx windows =
           Tx.min_int_opt (List.map (fun (e : Tx.tool_event) -> e.te_step) events) in
         let handoff_step =
           Tx.max_int_opt
-            (List.filter_map (fun (at, step, cid, cmd) ->
-                 if inside_f w at
-                    && (Tx.extract_edge_tag cmd = Some "handoff"
-                        || (edge_allows_handoff_receipt cmd
+            (List.filter_map (fun sc ->
+                 if sc_overlaps ~from ~upto sc
+                    && (Tx.extract_edge_tag sc.sc_cmd = Some "handoff"
+                        || (edge_allows_handoff_receipt ~tool:sc.sc_tool sc.sc_cmd
                             && List.exists (fun (rcid, rtxt, is_err) ->
-                                   rcid = cid && not is_err && result_is_handoff_receipt rtxt)
+                                   rcid = sc.sc_id && not is_err && result_is_handoff_receipt rtxt)
                                  tx.tool_result_texts))
-                 then Some step
-                 else None) tx.bash_calls) in
+                    && take ("h" ^ sc.sc_id)
+                 then Some sc.sc_step
+                 else None) tx.shell_calls) in
         (w, key, entries, events, errors, bad, min_step, handoff_step))
       windows in
   let next_los =
@@ -365,7 +458,7 @@ type window_times = { t_wall : float; t_active : float; t_tool : float }
 let window_times tx ~from ~upto =
   let inside t = t >= from && t < upto +. 1. in
   let stamps = List.filter inside tx.stamps in
-  let spans = List.filter (fun (a, _) -> inside a) tx.tool_spans in
+  let spans = List.filter (fun (a, b) -> a < upto +. 1. && Float.max a b >= from) tx.tool_spans in
   let win_spans = Tx.inter spans [ (from, upto) ] in
   { t_wall = Float.max 0. (upto -. from);
     t_active = if upto > from then Tx.active_seconds ~tool_spans:win_spans stamps else 0.;

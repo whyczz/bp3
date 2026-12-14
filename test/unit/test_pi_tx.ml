@@ -459,9 +459,107 @@ let case_pi_cd_stripped_cmd_head_and_intact_grade_steps _ =
   assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
     [ 3 ] (List.map fst gtx.s_user_steps)
 
+let case_pi_codemode_wrapped_receipts_multistep_and_spanning_window _ =
+  let cm_call ~id ~ts ~call_id ~code =
+    msg ~id ~ts [
+      ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+      ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s call_id); ("name", s "codemode");
+                                   ("arguments", `Assoc [ ("code", s code) ]) ] ]);
+      ("usage", `Assoc [ ("input", `Int 140); ("output", `Int 30); ("cacheRead", `Int 10);
+                         ("cacheWrite", `Int 0); ("totalTokens", `Int 180) ]) ] in
+  let sha = "feedface1234567890abcdef1234567890abcdef" in
+  let receipt =
+    "{\"ok\":true,\"quest\":\"q-cm2\",\"node\":\"n-cm\",\"kind\":\"code\",\"state\":\"handed_off\",\"cycle\":1,\"commit\":\"" ^ sha ^ "\"}" in
+  let t0 = Option.get (Tx.seconds "2026-12-13T10:00:10.000Z") in
+  let t1 = Option.get (Tx.seconds "2026-12-13T10:00:20.000Z") in
+  (* 1. Constructed tools.bash command + 'stdout: {...}' prefixed receipt + multi-block content *)
+  let prefixed_res =
+    msg ~id:"r1" ~ts:"2026-12-13T10:00:15.000Z" [
+      ("role", s "toolResult"); ("toolCallId", s "c1"); ("toolName", s "codemode");
+      ("content", `List [
+        `Assoc [ ("type", s "text"); ("text", s "running dynamic handoff") ];
+        `Assoc [ ("type", s "text"); ("text", s ("stdout: " ^ receipt)) ];
+      ]);
+      ("isError", `Bool false) ] in
+  let tx_pref =
+    Pi_tx.parse (Gen.text [
+      header "cm-pref";
+      user ~ts:"2026-12-13T10:00:10.000Z" "work";
+      cm_call ~id:"a1" ~ts:"2026-12-13T10:00:14.000Z" ~call_id:"c1"
+        ~code:"const cmd = ['bp3','q',q,'n',n,'e','handoff','--commit',sha].join(' '); return await tools.bash({ command: cmd });";
+      prefixed_res;
+    ]) in
+  assert_bool "prefixed stdout: receipt attributes codemode handoff"
+    (Pi_tx.casts_handoff tx_pref ~quest:"q-cm2" ~node:"n-cm" ~commit:sha ~from:t0 ~upto:t1);
+  (* 2. Stringified nested JSON wrapper {"stdout": "{\"ok\":true,...}"} and depth-2 wrapper *)
+  let wrapped_json = Yojson.Safe.to_string (`Assoc [ ("stdout", `String ("ok\n" ^ receipt)); ("exitCode", `Int 0) ]) in
+  let tx_wrap =
+    Pi_tx.parse (Gen.text [
+      header "cm-wrap";
+      user ~ts:"2026-12-13T10:00:10.000Z" "work";
+      cm_call ~id:"a1" ~ts:"2026-12-13T10:00:14.000Z" ~call_id:"c1"
+        ~code:"return await tools.bash({ command: buildCmd() });";
+      tool_result_text ~id:"r1" ~ts:"2026-12-13T10:00:15.000Z" ~call_id:"c1" ~name:"codemode" wrapped_json;
+    ]) in
+  assert_bool "nested stringified stdout JSON wrapper attributes codemode handoff"
+    (Pi_tx.casts_handoff tx_wrap ~quest:"q-cm2" ~node:"n-cm" ~commit:sha ~from:t0 ~upto:t1);
+  let deep_wrapped =
+    Yojson.Safe.to_string (`Assoc [ ("result", `Assoc [ ("output", `String ("result: " ^ receipt)) ]) ]) in
+  let tx_deep =
+    Pi_tx.parse (Gen.text [
+      header "cm-deep";
+      user ~ts:"2026-12-13T10:00:10.000Z" "work";
+      cm_call ~id:"a1" ~ts:"2026-12-13T10:00:14.000Z" ~call_id:"c1" ~code:"return run();";
+      tool_result_text ~id:"r1" ~ts:"2026-12-13T10:00:15.000Z" ~call_id:"c1" ~name:"codemode" deep_wrapped;
+    ]) in
+  assert_bool "depth-2 nested wrapper attributes codemode handoff"
+    (Pi_tx.casts_handoff tx_deep ~quest:"q-cm2" ~node:"n-cm" ~commit:sha ~from:t0 ~upto:t1);
+  (* 3. Multi-step codemode script running e grade before e handoff *)
+  let tx_multi =
+    Pi_tx.parse (Gen.text [
+      header "cm-multi";
+      user ~ts:"2026-12-13T10:00:10.000Z" "work";
+      cm_call ~id:"a1" ~ts:"2026-12-13T10:00:14.000Z" ~call_id:"c1"
+        ~code:"await tools.bash({ command: 'bp3 q q-cm2 n n-prev e grade --verdict ship --reason ok' });\nreturn await tools.bash({ command: 'bp3 q q-cm2 n n-cm e handoff --commit ' + sha });";
+      tool_result_text ~id:"r1" ~ts:"2026-12-13T10:00:15.000Z" ~call_id:"c1" ~name:"codemode" wrapped_json;
+    ]) in
+  assert_bool "multi-step codemode script (e grade before e handoff) attributes"
+    (Pi_tx.casts_handoff tx_multi ~quest:"q-cm2" ~node:"n-cm" ~commit:sha ~from:t0 ~upto:t1);
+  (* 4. toolCall started BEFORE window [t0, t1+1) whose toolResult lands INSIDE [t0, t1+1) *)
+  let tx_span =
+    Pi_tx.parse (Gen.text [
+      header "cm-span";
+      user ~ts:"2026-12-13T10:00:01.000Z" "kickoff";
+      cm_call ~id:"a1" ~ts:"2026-12-13T10:00:08.000Z" ~call_id:"c1"
+        ~code:"return await tools.bash({ command: buildHandoff() });";
+      tool_result_text ~id:"r1" ~ts:"2026-12-13T10:00:15.000Z" ~call_id:"c1" ~name:"codemode" wrapped_json;
+      user ~ts:"2026-12-13T10:00:20.500Z" "post-handoff chatter";
+    ]) in
+  assert_bool "spanning codemode call attributes via toolResult timestamp"
+    (Pi_tx.casts_handoff tx_span ~quest:"q-cm2" ~node:"n-cm" ~commit:sha ~from:t0 ~upto:t1);
+  let ws_span = Pi_tx.assign tx_span [ ("n-cm#1", t0, t1) ] in
+  let w0 = List.nth ws_span 0 in
+  assert_equal ~printer:string_of_int 1 (List.length w0.w_entries);
+  assert_equal ~printer:string_of_int 1 w0.w_tools;
+  assert_equal ~printer:string_of_int 140 (Pi_tx.author_cost w0.w_entries w0.w_tools w0.w_errors).tokens_in;
+  (* Post-handoff user message at step 5 is excluded because handoff_step = Some 3 was detected *)
+  assert_equal ~printer:string_of_int 0 (List.length w0.w_user_steps);
+  (* 5. Negative: wrapped diff lines ('+ {...}' and '- {...}') stay rejected *)
+  let diff_wrap = Yojson.Safe.to_string (`Assoc [ ("stdout", `String ("+ " ^ receipt ^ "\n- " ^ receipt)) ]) in
+  let tx_diff =
+    Pi_tx.parse (Gen.text [
+      header "cm-diff";
+      user ~ts:"2026-12-13T10:00:10.000Z" "work";
+      cm_call ~id:"a1" ~ts:"2026-12-13T10:00:14.000Z" ~call_id:"c1" ~code:"return await tools.bash({ command: 'git show HEAD' });";
+      tool_result_text ~id:"r1" ~ts:"2026-12-13T10:00:15.000Z" ~call_id:"c1" ~name:"codemode" diff_wrap;
+    ]) in
+  assert_bool "wrapped git-show +/- diff lines stay rejected"
+    (not (Pi_tx.casts_handoff tx_diff ~quest:"q-cm2" ~node:"n-cm" ~commit:sha ~from:t0 ~upto:t1))
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
+       "case_pi_codemode_wrapped_receipts_multistep_and_spanning_window" >:: case_pi_codemode_wrapped_receipts_multistep_and_spanning_window;
        "case_pi_cd_stripped_cmd_head_and_intact_grade_steps" >:: case_pi_cd_stripped_cmd_head_and_intact_grade_steps;
        "case_ticket_ping_filtering_across_harnesses" >:: case_ticket_ping_filtering_across_harnesses;
        "case_pi_codemode_casts_handoff" >:: case_pi_codemode_casts_handoff;
