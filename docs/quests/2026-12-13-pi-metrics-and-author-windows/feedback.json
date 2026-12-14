@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "quest": "2026-12-13-pi-metrics-and-author-windows",
+  "date": "2026-12-14",
+  "human_feedback": {
+    "summary": "Unattended /induct of 3-node Quest 2 (Tickets #99, #100); cold correctness grader caught a real multi-node /induct shadowing bug in cycle 1 of node-warden-1, fixed cleanly in cycle 2 via mechanical_delta.",
+    "surprises": [
+      "Cold correctness grader's adversarial multi-node Pi probe caught that unbounded targeted_user/targeted_phase search in Warden.bound_author_steer_steps allowed a later node's /induct <quest> to shadow an earlier node's mid-author steer; fixed in cycle 2 with ?max_step window cap (2d2c5300)."
+    ]
+  },
+  "warden_summary": {
+    "sessions_scanned": 8,
+    "human_turns_count": 1,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_layer": {
+        "git": 0,
+        "session": 1
+      },
+      "by_rule": {
+        "compact_advisory": 1
+      },
+      "total": 1
+    },
+    "grade_rule_ids": {
+      "craft.applicative-json-decode": 1,
+      "craft.explicit-exception-matching": 2,
+      "craft.explicit-over-implicit": 1,
+      "craft.pipeline-over-imperative-loop": 1,
+      "craft.simple-made-easy-density": 2,
+      "craft.small-cohesive-units": 1
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "compact_advisory",
+      "layer": "session",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/2471f8d3-016b-4f16-9d99-b8b9980fe1fc/.system_generated/logs/transcript.jsonl#step:3740",
+      "note": "Author context reached 405k tokens (>= 80% of 500k agy limit) on cycle 2 of the final node; recommend /compact before starting Quest 3."
+    }
+  ],
+  "rule_ids": [
+    "compact_advisory",
+    "craft.simple-made-easy-density"
+  ],
+  "human_involvement": {
+    "total_turns": 1,
+    "patterns": [
+      "Single kickoff turn ('then go /induct quest 2') ran all 3 nodes unattended to goal_fin with 0 human_steer and 7/7 brief_verbatim cold specialist grades."
+    ]
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "title": "Share transcript JSON dispatch helper between json_phase_texts and extract_json_quest_targets, and dedupe run-prefix parsing in warden_io.ml",
+      "target_files": [
+        "src/warden/warden.ml",
+        "src/warden/warden_io.ml"
+      ],
+      "evidence_ref": "craft grader warden.1 c1 follow-up #1 (src/warden/warden.ml:2152-2197, 2456-2505; src/warden/warden_io.ml:998-1004)",
+      "disposition": "skipped",
+      "note": "Non-blocking minor craft cleanup deferred to keep src/ untouched after final node_fin."
+    },
+    {
+      "rank": 2,
+      "title": "Use Json_decode / Backpack.valid_grade_roles in Metrics_io.explicit_node_lane_of_json and role_from_brief_filename, and align plan_grade_upsert doc/grouping",
+      "target_files": [
+        "src/quest/metrics_io.ml",
+        "src/quest/metrics.ml"
+      ],
+      "evidence_ref": "craft grader metrics.1 c1 follow-ups #1-#3 (src/quest/metrics_io.ml:373, 542-566; src/quest/metrics.ml:99-128)",
+      "disposition": "skipped",
+      "note": "Non-blocking minor craft polish deferred to keep src/ untouched after final node_fin."
+    },
+    {
+      "rank": 3,
+      "title": "Switch pre-existing Pi_tx.query_window catch-all to Yojson.Json_error _ and add shell fixture for partial mismatched role_joins in test/metrics.sh",
+      "target_files": [
+        "src/quest/pi_tx.ml",
+        "test/metrics.sh"
+      ],
+      "evidence_ref": "craft grader pi.1 c1 follow-up #1 (src/quest/pi_tx.ml:561); correctness grader metrics.1 c1 follow-up #1",
+      "disposition": "skipped",
+      "note": "Non-blocking minor follow-ups; partial mismatched is already covered by unit test t_part_mis in test/unit/test_metrics.ml."
+    }
+  ]
+}
