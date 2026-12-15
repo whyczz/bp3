@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-13-historical-preflight-base-check",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-13",
   "title": "Validate Historical Preflight Paths Against Quest Base (#97)",
   "tldr": "Record quest base commit on create and validate preflight_research.files_read against live desk files or base commit blobs so planned moves never break bp3 q check.",
   "bump": "patch",
   "lifecycle": "alpha",
-  "closes_tickets": [97],
+  "closes_tickets": [ 97 ],
   "chapters": {
     "shape": {
       "problem": "bp3 q check and bp3 red-ink finish validate chapters.shape.preflight_research.files_read solely with Sys.file_exists on the current desk (src/quest/main.ml:1616-1618, src/red_ink/red_ink_io.ml:258). When a quest intentionally relocates researched modules (Ticket #97, predictor 2026-12-13-domain-taxonomy-and-topics moving market_profile.ml, terminal_view.ml, terminal_disk.ml after passing bp3 q check at ed4d23b), immutable Quest Books fail with Major chapter.invalid_preflight_research errors.",
@@ -26,15 +26,10 @@
         "mode": "full",
         "summary": "Audited pure Chapter.check_preflight_research (src/quest/chapter.ml:57-69, 211-212, 237-311), quest creation and do_q_check (src/quest/main.ml:61-215, 988-989, 1611-1650), Red_ink_io.validate_quest_copy (src/red_ink/red_ink_io.ml:216-261), Gitx plumbing (src/quest/gitx.ml:134-213), Store.create_quest / create_quest_with_nodes (src/quest/store.ml:344-366, 551-572), and SQLite schema v5 pins (src/db/db.ml:7, 309-362). Confirmed ledger_events already has commit_sha TEXT currently populated with None on quest 'create', avoiding a schema v6 migration that would trigger should_block_self_schema_migrate and break 3 schema-v5 test files.",
         "files_read": [
-          "src/quest/chapter.ml",
-          "src/quest/main.ml",
-          "src/quest/store.ml",
-          "src/quest/store_db.ml",
-          "src/quest/gitx.ml",
-          "src/red_ink/red_ink_io.ml",
-          "src/db/db.ml",
-          "test/unit/test_chapter.ml",
-          "test/g.sh"
+          "src/quest/chapter.ml", "src/quest/main.ml", "src/quest/store.ml",
+          "src/quest/store_db.ml", "src/quest/gitx.ml",
+          "src/red_ink/red_ink_io.ml", "src/db/db.ml",
+          "test/unit/test_chapter.ml", "test/g.sh"
         ],
         "sota_refs": [
           {
@@ -269,8 +264,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.craft",
+        "context.json#chapters.rules", "context.json#chapters.craft",
         "context.json#chapters.terms"
       ]
     },
@@ -294,8 +288,7 @@
               "Quest create persists verified base commit_sha in ledger_events (schema stays v5); bp3 q check and red-ink exit 0 when all files_read paths exist as live regular files or git 'blob' objects at recorded create or quest.json intro commit; exit 1 with chapter.invalid_preflight_research for missing, directory, or unsafe paths"
             ],
             "error_codes": [
-              "E_NOT_FOUND",
-              "chapter.invalid_preflight_research"
+              "E_NOT_FOUND", "chapter.invalid_preflight_research"
             ]
           },
           "design": {
@@ -315,13 +308,9 @@
           ],
           "done_when": "All pure unit and shell regressions pass under make check-full with SQLite schema_version pinned at 5.",
           "trace": [
-            "Ticket #97",
-            "src/quest/store.ml",
-            "src/quest/main.ml",
-            "src/quest/chapter.ml",
-            "src/red_ink/red_ink_io.ml",
-            "test/unit/test_chapter.ml",
-            "test/g.sh"
+            "Ticket #97", "src/quest/store.ml", "src/quest/main.ml",
+            "src/quest/chapter.ml", "src/red_ink/red_ink_io.ml",
+            "test/unit/test_chapter.ml", "test/g.sh"
           ]
         }
       }
