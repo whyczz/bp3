@@ -22,6 +22,7 @@ type shell_call = {
   sc_id : string;
   sc_tool : string;
   sc_cmd : string;
+  sc_helper_output : string option;
 }
 
 type tx = {
@@ -78,11 +79,26 @@ let cmd_head_for ~name cmd =
     else "codemode:" ^ String.sub (Digest.to_hex (Digest.string trimmed)) 0 8
   else Tx.cmd_head cmd
 
+(* Only the entire output of a stored-helper invocation can be a dispatch
+   receipt. Never search through logs, diffs, or the helper's JS source. *)
+let stored_helper = Str.regexp {|^\(return +\)?await +eval(load(['"][a-zA-Z0-9_-]+['"]))(|}
+
+let helper_output cmd text =
+  if not (Str.string_match stored_helper (String.trim cmd) 0)
+     || Tx.extract_edge_tag cmd <> None then None
+  else
+    match String.split_on_char '\n' (String.trim text) |> List.filter (fun l -> l <> "") with
+    | [line]
+    | ["Script completed"; _; "Output:"; line] when String.starts_with ~prefix:"[" line ->
+        Some line
+    | _ -> None
+
 let parse text =
   let session = ref "" and cwd = ref "" and first_prompt = ref "" and first_ts = ref "" and last_ts = ref "" in
   let stamps = ref [] in
   let entries = ref [] and calls = ref [] and results = ref [] and skipped = ref 0 and bad = ref 0 in
   let bad_stamps = ref [] and raw_shell_calls = ref [] and result_texts = ref [] in
+  let helper_outputs = Hashtbl.create 8 in
   let seen_call = Hashtbl.create 64 and call_meta = Hashtbl.create 64 and result_end_at = Hashtbl.create 64 in
   let turn_seq = ref 0 in
   let uses = ref [] and results_at = ref [] and events = ref [] and user_steps = ref [] and tool_errors = ref 0 in
@@ -123,7 +139,8 @@ let parse text =
                        | `List blocks -> List.iter (fun b ->
                            if str "type" b = "toolCall" then
                              let id = str "id" b in
-                             if id <> "" && not (Hashtbl.mem seen_call id) then begin
+                             if Hashtbl.mem seen_call id then Hashtbl.replace helper_outputs id None
+                             else if id <> "" then begin
                                Hashtbl.replace seen_call id (); calls := id :: !calls;
                                let name = str "name" b in
                                let cmd = shell_payload ~name (member "arguments" b) in
@@ -150,11 +167,18 @@ let parse text =
                        | None -> ());
                       (match Hashtbl.find_opt call_meta cid with
                        | Some (name, cmd, start_s, c_step, turn) ->
+                           if name = "codemode" then begin
+                             let output =
+                               if not (Hashtbl.mem helper_outputs cid)
+                                  && str "toolName" m = name && member "isError" m = `Bool false
+                               then helper_output cmd rtxt else None in
+                             Hashtbl.replace helper_outputs cid output
+                           end;
                            events := { Tx.te_name = name; te_cmd_head = cmd_head_for ~name cmd;
                                        te_error = is_err; te_start = start_s;
                                        te_end = Option.value end_at ~default:start_s;
                                        te_step = c_step; te_turn = turn } :: !events
-                       | None -> ());
+                       | None -> Hashtbl.replace helper_outputs cid None);
                       if member "usage" m <> `Null then add_usage ~step ~assistant:false ~model:"" j (member "usage" m)
                   | _ -> ())
              | _ ->
@@ -168,7 +192,8 @@ let parse text =
     List.rev !raw_shell_calls
     |> List.map (fun (sc_start, sc_step, sc_id, sc_tool, sc_cmd) ->
            { sc_start; sc_end = Hashtbl.find_opt result_end_at sc_id;
-             sc_step; sc_id; sc_tool; sc_cmd }) in
+             sc_step; sc_id; sc_tool; sc_cmd;
+             sc_helper_output = Option.join (Hashtbl.find_opt helper_outputs sc_id) }) in
   { session = !session; cwd = !cwd; first_prompt = !first_prompt; first_ts = !first_ts; last_ts = !last_ts;
     stamps = List.rev !stamps;
     entries = List.rev !entries; tool_calls = List.rev !calls; tool_results = List.rev !results;
@@ -343,6 +368,53 @@ let sc_overlaps ~from ~upto sc =
   let hi = Float.max sc.sc_start (Option.value sc.sc_end ~default:sc.sc_start) in
   sc.sc_start < upto +. 1. && hi >= from
 
+let positive_suffix prefix s =
+  match Util.strip_prefix ~prefix s with
+  | Some digits when digits <> "" && digits.[0] <> '0' ->
+      String.for_all (function '0' .. '9' -> true | _ -> false) digits
+  | _ -> false
+
+(* The tuple has no quest. Bind its successful start job to the actual
+   Pi child sessions, not just a plausible-looking grade run name. *)
+let helper_proves_handoff ~children ~quest ~node ~cycle ~commit ~upto output =
+  let matches_child run = function
+    | `String id when id <> "" ->
+        (match List.filter (fun tx -> tx.session = id) children with
+         | [tx] ->
+             String.ends_with ~suffix:(Layout.run_desk_dir "/" quest node run) tx.cwd
+             && (let first = List.hd (String.split_on_char '\n' tx.first_prompt) in
+                 String.starts_with ~prefix:("Grade " ^ node ^ " ") first && Tx.has_word first commit)
+             && (match Tx.seconds tx.first_ts with Some t -> t >= upto | None -> false)
+         | _ -> false)
+    | _ -> false in
+  try
+    match Yojson.Safe.from_string output with
+    | `List [`String n; `String sha; `String run; `String job]
+      when n = node && sha = commit && String.length sha = 40 ->
+        let prefix = Printf.sprintf "grade-%s-c%d-a" node cycle in
+        let start = Yojson.Safe.from_string job in
+        let keys = match start with `Assoc fields -> List.map fst fields | _ -> [] in
+        List.sort String.compare keys = ["job_id"; "ok"; "session_ids"]
+        && positive_suffix prefix run && Tx.bool_of "ok" start
+        && positive_suffix "bp3-job-" (str "job_id" start)
+        && (match member "session_ids" start with
+            | `List (_ :: _ as ids) ->
+                List.length (List.sort_uniq compare ids) = List.length ids
+                && List.for_all (matches_child run) ids
+            | _ -> false)
+    | _ -> false
+  with Yojson.Json_error _ -> false
+
+let helper_handoff_steps tx ~children ~quest ~node ~cycle ~commit ~upto =
+  List.filter_map (fun sc ->
+      match sc.sc_helper_output, sc.sc_end with
+      | Some output, Some stop
+        when sc.sc_start > 0. && sc.sc_start <= stop
+             && sc.sc_start < upto +. 1. && stop >= upto
+             && helper_proves_handoff ~children ~quest ~node ~cycle ~commit ~upto output ->
+          Some sc.sc_step
+      | _ -> None) tx.shell_calls
+
 let casts_handoff tx ~quest ~node ~commit ~from ~upto =
   let call_results cid =
     List.filter (fun (rcid, _rtxt, is_err) -> rcid = cid && not is_err) tx.tool_result_texts in
@@ -375,7 +447,7 @@ type window_spend = {
   w_user_steps : (int * float) list;
 }
 
-let assign tx windows =
+let assign ?(helper_step = fun _ -> None) tx windows =
   let taken = Hashtbl.create 256 in
   let inside_f (_, from, upto) t = t >= from && t < upto +. 1. in
   let overlaps_f (_, from, upto) a b = a < upto +. 1. && Float.max a b >= from in
@@ -421,6 +493,9 @@ let assign tx windows =
                     && take ("h" ^ sc.sc_id)
                  then Some sc.sc_step
                  else None) tx.shell_calls) in
+        let handoff_step = match helper_step key with
+          | Some _ as step -> step
+          | None -> handoff_step in
         (w, key, entries, events, errors, bad, min_step, handoff_step))
       windows in
   let next_los =
