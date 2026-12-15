@@ -1569,4 +1569,136 @@ echo "$ui_blk" | jq -e '.ok == false and any(.findings[]; .rule_id == "domain.mi
 ui_good=$(cd "$ui_repo" && env -u BP3_ROOT BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" q check ui-ok --chapter design --format json) || fail "q check ui-ok failed: $ui_good"
 echo "$ui_good" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "q check ui-ok json: $ui_good"
 
+# --- Ticket #97: validate historical preflight_research.files_read against quest base / intro commit ---
+pf_repo="$work/preflight-base-repo"
+pf_db="$work/preflight-base.sqlite"
+mkdir -p "$pf_repo/bin" "$pf_repo/plans" "$pf_repo/legacy_dir" "$pf_repo/docs/quests/pf-reloc"
+cp "$root/bin/bp3" "$pf_repo/bin/"
+cp "$root"/plans/*.yaml "$pf_repo/plans/"
+printf '{"version":1,"repo":"preflight-base-repo","lifecycle":"alpha","execution":{"gate":"true"}}\n' > "$pf_repo/backpack.json"
+printf 'let profile = 1\n' > "$pf_repo/market_profile.ml"
+printf 'let view = 2\n' > "$pf_repo/terminal_view.ml"
+printf 'let disk = 3\n' > "$pf_repo/terminal_disk.ml"
+printf 'let inside = 4\n' > "$pf_repo/legacy_dir/inside.ml"
+cat > "$pf_repo/docs/quests/pf-reloc/quest.json" <<'EOF'
+{"version":1,"quest":"pf-reloc","status":"proposed","date":"2026-12-13","title":"Reloc","tldr":"Relocate terminal modules cleanly.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"Flat files.","goal":"Move modules.","demo":["$ bp3 q check pf-reloc"],"success_picture":["Moves pass check."],"preflight_research":{"mode":"full","summary":"Read terminal modules.","files_read":["market_profile.ml","./terminal_view.ml","././terminal_disk.ml"],"sota_refs":[{"source":"https://git-scm.com/docs/git-cat-file","takeaway":"check blob at base"}]}},"scope":{"in":["move"],"out":["none"]},"design":{"summary":"Move into terminal/.","layout":["terminal/"],"names":["reloc"],"concepts":["base"],"alternatives_considered":[{"option":"edit quest","why_rejected":"immutable"}]},"nodes":[{"id":"node-reloc-1-move","title":"Relocate terminal modules","tldr":"Move market profile and terminal modules into terminal/.","kind":"code","lane":"standard","intent":"move","output":"terminal/display.ml","acceptance":{"objective":"moved","prove_by":["make check"],"done_when":"green"}}]}}
+EOF
+git -C "$pf_repo" init -q -b master
+git -C "$pf_repo" config user.email "t@example.com"
+git -C "$pf_repo" config user.name "Tester"
+git -C "$pf_repo" add -A && git -C "$pf_repo" commit -qm "base: modules and pf-reloc quest"
+C_PF_BASE=$(git -C "$pf_repo" rev-parse HEAD)
+
+pf_bp3() { (cd "$pf_repo" && env -u BP3_ROOT BP3_DB="$pf_db" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" "$@"); }
+
+# 1. Pre-move check passes; create records base commit_sha on create ledger event while schema_version stays 5
+out_pf0=$(pf_bp3 q check pf-reloc --format json) || fail "pre-move q check pf-reloc failed: $out_pf0"
+echo "$out_pf0" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "pre-move q check pf-reloc json: $out_pf0"
+out_pfc=$(pf_bp3 q c pf-reloc --file docs/quests/pf-reloc/quest.json) || fail "q c pf-reloc failed: $out_pfc"
+echo "$out_pfc" | jq -e '.ok == true and .quest == "pf-reloc"' >/dev/null || fail "q c pf-reloc json: $out_pfc"
+[ "$(sqlite3 "$pf_db" "PRAGMA user_version;")" = "5" ] || fail "schema version drifted from 5"
+pf_create_sha=$(sqlite3 "$pf_db" "SELECT commit_sha FROM ledger_events WHERE quest = 'pf-reloc' AND node = '' AND edge = 'create';")
+[ "$pf_create_sha" = "$C_PF_BASE" ] || fail "expected create.commit_sha=$C_PF_BASE, got $pf_create_sha"
+
+# Move all three researched modules without touching quest.json -> q check and red-ink finish STILL pass!
+mkdir -p "$pf_repo/terminal"
+git -C "$pf_repo" mv market_profile.ml terminal/display.ml
+git -C "$pf_repo" mv terminal_view.ml terminal/view.ml
+git -C "$pf_repo" mv terminal_disk.ml terminal/disk.ml
+git -C "$pf_repo" commit -qm "feat: relocate terminal modules"
+out_pf1=$(pf_bp3 q check pf-reloc --format json) || fail "post-move q check pf-reloc failed: $out_pf1"
+echo "$out_pf1" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "post-move q check pf-reloc json: $out_pf1"
+# Red-ink finish parity on relocated quest (validates via shared Store.file_exists_for_quest)
+pf_bp3 red-ink start --quest pf-reloc >/dev/null || fail "red-ink start pf-reloc failed"
+out_pf_ri=$(pf_bp3 red-ink finish pf-reloc) || fail "red-ink finish pf-reloc failed after move: $out_pf_ri"
+echo "$out_pf_ri" | jq -e '.ok == true and .finished == true' >/dev/null || fail "red-ink finish pf-reloc json: $out_pf_ri"
+
+# 2. Fabricated path, live/base directory paths, and unsafe paths still fail chapter.invalid_preflight_research
+mkdir -p "$pf_repo/docs/quests/pf-bad-missing" "$pf_repo/docs/quests/pf-bad-dirs" "$pf_repo/docs/quests/pf-bad-unsafe"
+cat > "$pf_repo/docs/quests/pf-bad-missing/quest.json" <<'EOF'
+{"version":1,"quest":"pf-bad-missing","status":"proposed","date":"2026-12-13","title":"Missing","tldr":"Bad missing path.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"preflight_research":{"mode":"full","summary":"s","files_read":["never_existed.ml"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"nodes":[{"id":"node-bad-1-missing","title":"Missing","tldr":"Check missing preflight file.","kind":"code","lane":"micro","intent":"i","output":"a.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$pf_repo/docs/quests/pf-bad-dirs/quest.json" <<'EOF'
+{"version":1,"quest":"pf-bad-dirs","status":"proposed","date":"2026-12-13","title":"Dirs","tldr":"Reject live and base directories.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"preflight_research":{"mode":"full","summary":"s","files_read":["terminal","legacy_dir"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"nodes":[{"id":"node-bad-1-dirs","title":"Dirs","tldr":"Check directory rejection.","kind":"code","lane":"micro","intent":"i","output":"a.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$pf_repo/docs/quests/pf-bad-unsafe/quest.json" <<'EOF'
+{"version":1,"quest":"pf-bad-unsafe","status":"proposed","date":"2026-12-13","title":"Unsafe","tldr":"Reject unsafe preflight paths.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"preflight_research":{"mode":"full","summary":"s","files_read":[".","./","terminal//display.ml"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"nodes":[{"id":"node-bad-1-unsafe","title":"Unsafe","tldr":"Check unsafe path rejection.","kind":"code","lane":"micro","intent":"i","output":"a.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+if out_miss=$(pf_bp3 q check pf-bad-missing --format json); then fail "never_existed.ml unexpectedly passed: $out_miss"; fi
+echo "$out_miss" | jq -e '.ok == false and any(.findings[]; .rule_id == "chapter.invalid_preflight_research" and .severity == "major" and .evidence == "never_existed.ml")' >/dev/null || fail "pf-bad-missing json: $out_miss"
+# Pin pf-bad-dirs to C_PF_BASE and delete legacy_dir live so terminal tests live-dir rejection and legacy_dir tests base-commit 'tree' rejection
+pf_bp3 q c pf-bad-dirs --file docs/quests/pf-bad-dirs/quest.json --base "$C_PF_BASE" >/dev/null || fail "q c pf-bad-dirs failed"
+git -C "$pf_repo" rm -rqf legacy_dir && git -C "$pf_repo" commit -qm "rm legacy_dir for base-tree check"
+if out_dirs=$(pf_bp3 q check pf-bad-dirs --format json); then fail "directory paths unexpectedly passed: $out_dirs"; fi
+echo "$out_dirs" | jq -e '.ok == false and ([.findings[] | select(.rule_id == "chapter.invalid_preflight_research" and .severity == "major")] | length) == 2' >/dev/null || fail "pf-bad-dirs json: $out_dirs"
+if out_unsafe=$(pf_bp3 q check pf-bad-unsafe --format json); then fail "unsafe paths unexpectedly passed: $out_unsafe"; fi
+echo "$out_unsafe" | jq -e '.ok == false and ([.findings[] | select(.rule_id == "chapter.invalid_preflight_research" and .severity == "major")] | length) == 3' >/dev/null || fail "pf-bad-unsafe json: $out_unsafe"
+
+# 3. Pre-fix historical quest (create.commit_sha = NULL) and pre-committed multi-wave quest created after moves both pass via intro commit
+sqlite3 "$pf_db" "UPDATE ledger_events SET commit_sha = NULL WHERE quest = 'pf-reloc' AND node = '' AND edge = 'create';"
+out_hist=$(pf_bp3 q check pf-reloc --format json) || fail "historical NULL create.commit_sha check failed: $out_hist"
+echo "$out_hist" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "historical NULL check json: $out_hist"
+
+printf 'let wave_mod = 1\n' > "$pf_repo/wave_mod.ml"
+mkdir -p "$pf_repo/docs/quests/pf-wave2" "$pf_repo/docs/quests/pf-wave2-head"
+cat > "$pf_repo/docs/quests/pf-wave2/quest.json" <<'EOF'
+{"version":1,"quest":"pf-wave2","status":"proposed","date":"2026-12-13","title":"Wave2","tldr":"Multi-wave intro commit check.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"preflight_research":{"mode":"full","summary":"s","files_read":["wave_mod.ml"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"nodes":[{"id":"node-wave2-1-work","title":"Wave2","tldr":"Verify multi-wave intro commit resolution.","kind":"code","lane":"micro","intent":"i","output":"a.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > "$pf_repo/docs/quests/pf-wave2-head/quest.json" <<'EOF'
+{"version":1,"quest":"pf-wave2-head","status":"proposed","date":"2026-12-13","title":"Wave2Head","tldr":"Multi-wave explicit HEAD check.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"preflight_research":{"mode":"full","summary":"s","files_read":["wave_mod.ml"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"nodes":[{"id":"node-wave2h-1-work","title":"Wave2Head","tldr":"Verify intro commit fallback even with explicit post-move --base.","kind":"code","lane":"micro","intent":"i","output":"a.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git -C "$pf_repo" add wave_mod.ml docs/quests/pf-wave2/quest.json docs/quests/pf-wave2-head/quest.json
+git -C "$pf_repo" commit -qm "docs: pre-commit wave 2 quests before wave 1 move"
+C_W0=$(git -C "$pf_repo" rev-parse HEAD)
+git -C "$pf_repo" mv wave_mod.ml terminal/wave_mod.ml
+git -C "$pf_repo" commit -qm "feat: wave 1 moves wave_mod"
+C_W1=$(git -C "$pf_repo" rev-parse HEAD)
+pf_bp3 q c pf-wave2 --file docs/quests/pf-wave2/quest.json >/dev/null || fail "q c pf-wave2 failed"
+w2_sha=$(sqlite3 "$pf_db" "SELECT commit_sha FROM ledger_events WHERE quest = 'pf-wave2' AND node = '' AND edge = 'create';")
+[ "$w2_sha" = "$C_W0" ] || fail "pf-wave2 expected intro commit $C_W0, got $w2_sha"
+out_w2=$(pf_bp3 q check pf-wave2 --format json) || fail "q check pf-wave2 failed: $out_w2"
+echo "$out_w2" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "q check pf-wave2 json: $out_w2"
+# Explicit post-move --base HEAD (without --prepare-desk) records C_W1, yet q check STILL passes via intro commit C_W0
+pf_bp3 q c pf-wave2-head --file docs/quests/pf-wave2-head/quest.json --base HEAD >/dev/null || fail "q c pf-wave2-head --base HEAD failed"
+w2h_sha=$(sqlite3 "$pf_db" "SELECT commit_sha FROM ledger_events WHERE quest = 'pf-wave2-head' AND node = '' AND edge = 'create';")
+[ "$w2h_sha" = "$C_W1" ] || fail "pf-wave2-head expected HEAD $C_W1, got $w2h_sha"
+out_w2h=$(pf_bp3 q check pf-wave2-head --format json) || fail "q check pf-wave2-head failed: $out_w2h"
+echo "$out_w2h" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "q check pf-wave2-head json: $out_w2h"
+
+# 4. --base <sha> works without --prepare-desk for untracked quests; invalid --base fails E_NOT_FOUND before SQLite write; unborn HEAD allowed
+mkdir -p "$pf_repo/docs/quests/pf-explicit-base"
+cat > "$pf_repo/docs/quests/pf-explicit-base/quest.json" <<'EOF'
+{"version":1,"quest":"pf-explicit-base","status":"proposed","date":"2026-12-13","title":"ExplicitBase","tldr":"Untracked quest pinned via --base.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"preflight_research":{"mode":"full","summary":"s","files_read":["market_profile.ml"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"nodes":[{"id":"node-expbase-1-work","title":"ExplicitBase","tldr":"Verify explicit --base without --prepare-desk.","kind":"code","lane":"micro","intent":"i","output":"a.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+pf_bp3 q c pf-explicit-base --file docs/quests/pf-explicit-base/quest.json --base "$C_PF_BASE" >/dev/null || fail "q c --file --base without --prepare-desk failed"
+exp_sha=$(sqlite3 "$pf_db" "SELECT commit_sha FROM ledger_events WHERE quest = 'pf-explicit-base' AND node = '' AND edge = 'create';")
+[ "$exp_sha" = "$C_PF_BASE" ] || fail "pf-explicit-base expected $C_PF_BASE, got $exp_sha"
+out_exp=$(pf_bp3 q check pf-explicit-base --format json) || fail "q check pf-explicit-base failed: $out_exp"
+echo "$out_exp" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "q check pf-explicit-base json: $out_exp"
+pf_bp3 q c pf-plain-base --base "$C_PF_BASE" >/dev/null || fail "q c plain --base failed"
+plain_sha=$(sqlite3 "$pf_db" "SELECT commit_sha FROM ledger_events WHERE quest = 'pf-plain-base' AND node = '' AND edge = 'create';")
+[ "$plain_sha" = "$C_PF_BASE" ] || fail "pf-plain-base expected $C_PF_BASE, got $plain_sha"
+
+mkdir -p "$pf_repo/docs/quests/pf-bad-base"
+cat > "$pf_repo/docs/quests/pf-bad-base/quest.json" <<'EOF'
+{"version":1,"quest":"pf-bad-base","status":"proposed","date":"2026-12-13","title":"BadBase","tldr":"Invalid --base refusal.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-badbase-1-work","title":"BadBase","tldr":"Verify invalid --base refuses before SQLite write.","kind":"code","lane":"micro","intent":"i","output":"a.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+rc=0; out_bb=$(pf_bp3 q c pf-bad-base --file docs/quests/pf-bad-base/quest.json --base nonexistent-ref 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "invalid --base --file rc=$rc: $out_bb"
+echo "$out_bb" | jq -e '.ok == false and .error.code == "E_NOT_FOUND"' >/dev/null || fail "invalid --base --file code: $out_bb"
+[ "$(sqlite3 "$pf_db" "SELECT COUNT(*) FROM quests WHERE slug = 'pf-bad-base';")" = "0" ] || fail "invalid --base --file left partial SQLite quest row"
+rc=0; out_bp=$(pf_bp3 q c pf-bad-plain --base nonexistent-ref 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "invalid --base plain rc=$rc: $out_bp"
+echo "$out_bp" | jq -e '.ok == false and .error.code == "E_NOT_FOUND"' >/dev/null || fail "invalid --base plain code: $out_bp"
+[ "$(sqlite3 "$pf_db" "SELECT COUNT(*) FROM quests WHERE slug = 'pf-bad-plain';")" = "0" ] || fail "invalid --base plain left partial SQLite quest row"
+
+unborn_repo="$work/unborn-head-repo"
+unborn_db="$work/unborn-head.sqlite"
+mkdir -p "$unborn_repo/plans"
+cp "$root"/plans/*.yaml "$unborn_repo/plans/"
+git -C "$unborn_repo" init -q -b master
+out_ub=$(cd "$unborn_repo" && env -u BP3_ROOT BP3_DB="$unborn_db" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" q c unborn-q) || fail "q c on unborn HEAD failed: $out_ub"
+echo "$out_ub" | jq -e '.ok == true and .quest == "unborn-q"' >/dev/null || fail "unborn HEAD q c json: $out_ub"
+[ "$(sqlite3 "$unborn_db" "SELECT COALESCE(commit_sha, 'NULL') FROM ledger_events WHERE quest = 'unborn-q' AND node = '' AND edge = 'create';")" = "NULL" ] || fail "unborn HEAD expected NULL commit_sha"
+
 echo "g tests: ok"

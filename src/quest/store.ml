@@ -548,7 +548,13 @@ let mk_event ~edge ~from ~to_ ~cycle ~commit ~verdict ~reason ~id ?checkpoint ?(
 
 (* ---------- SQLite-backed quest & node writes ---------- *)
 
-let create_quest ~slug ?map_slug ~goal_type ~depends_on ~event () =
+let with_commit_opt commit (ev : Store_db.new_event) =
+  match commit with
+  | Some _ as c -> { ev with Store_db.ne_commit_sha = c }
+  | None -> ev
+
+let create_quest ~slug ?map_slug ?commit ~goal_type ~depends_on ~event () =
+  let event = with_commit_opt commit event in
   let ts = event.Store_db.ne_ts in
   let qrow =
     with_repo_write (fun db repo_id ->
@@ -559,7 +565,8 @@ let create_quest ~slug ?map_slug ~goal_type ~depends_on ~event () =
   bump_statusline ~quest:slug ~seq:1;
   qrow
 
-let create_quest_with_nodes ~slug ?map_slug ~goal_type ~depends_on ~quest_event ~nodes () =
+let create_quest_with_nodes ~slug ?map_slug ?commit ~goal_type ~depends_on ~quest_event ~nodes () =
+  let quest_event = with_commit_opt commit quest_event in
   let ts = quest_event.Store_db.ne_ts in
   let res =
     with_repo_write (fun db repo_id ->
@@ -570,6 +577,86 @@ let create_quest_with_nodes ~slug ?map_slug ~goal_type ~depends_on ~quest_event 
   set_active_hint ~quest:slug;
   bump_statusline ~quest:slug ~seq:1;
   res
+
+(* ---------- Quest-base preflight file existence (explicit git -C root) ---------- *)
+
+let resolve_commit_in ~root ref_ =
+  let s = String.trim ref_ in
+  if s = "" then None
+  else
+    let out, code =
+      run_capture [ "git"; "-C"; root; "rev-parse"; "--verify"; "-q"; s ^ "^{commit}" ]
+    in
+    if code = 0 && out <> "" then Some out else None
+
+let quest_intro_commit ~root ~quest =
+  let out, code =
+    run_capture
+      [
+        "git"; "-C"; root; "log"; "--diff-filter=A"; "--format=%H"; "--reverse"; "--";
+        quest_json_path quest;
+      ]
+  in
+  if code <> 0 || out = "" then None
+  else
+    String.split_on_char '\n' out
+    |> List.find_map (fun ln ->
+         let s = String.trim ln in
+         if s = "" then None else Some s)
+
+let read_quest_create_commit ~root ~quest =
+  try
+    match open_cached_db_if_exists () with
+    | None -> None
+    | Some db ->
+        let main_root = Repo_store.resolve_main_root root in
+        (match Repo_store.resolve_repo_id_for_read_in db main_root with
+         | None -> None
+         | Some repo_id ->
+             Store_db.read_quest_events_in db ~repo_id ~quest
+             |> List.find_map (fun (ev : Store_db.ledger_event) ->
+                  if ev.ev_edge = "create" then ev.ev_commit_sha else None))
+  with Db.Error _ | Sqlite3.Error _ -> None
+
+let unique_verified_shas ~root candidates =
+  let add acc opt =
+    match opt with
+    | None -> acc
+    | Some raw ->
+        (match resolve_commit_in ~root raw with
+         | Some sha when not (List.mem sha acc) -> sha :: acc
+         | _ -> acc)
+  in
+  List.rev (List.fold_left add [] candidates)
+
+let git_blob_exists_in ~root ~sha ~rel =
+  let out, code =
+    run_capture [ "git"; "-C"; root; "cat-file"; "-t"; sha ^ ":" ^ rel ]
+  in
+  code = 0 && out = "blob"
+
+(* Shared closure builder for Chapter.repo_ctx.rc_file_exists across
+   Main.do_q_check and Red_ink_io.validate_quest_copy. Expects [rel] to be
+   normalized once by Chapter.strip_dot_slash. *)
+let file_exists_for_quest ~root ~quest =
+  let base_shas =
+    lazy
+      (unique_verified_shas ~root
+         [
+           read_quest_create_commit ~root ~quest;
+           quest_intro_commit ~root ~quest;
+         ])
+  in
+  fun rel ->
+    let full = Filename.concat root rel in
+    let live_regular =
+      try Sys.file_exists full && not (Sys.is_directory full)
+      with Sys_error _ -> false
+    in
+    live_regular
+    || List.exists
+         (fun sha -> git_blob_exists_in ~root ~sha ~rel)
+         (Lazy.force base_shas)
 
 let cancel_quest ~slug ~event =
   let qrow =

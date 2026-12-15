@@ -255,7 +255,7 @@ let validate_quest_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
         rc_bp3_in_bp3 = (Gitx.repo_mode () = "self");
         rc_map_owns = [];
         rc_landed_nodes = [];
-        rc_file_exists = Some (fun rel -> Sys.file_exists (Filename.concat root rel));
+        rc_file_exists = Some (Store.file_exists_for_quest ~root ~quest:spec.Quest_spec.quest);
         rc_map_has_preflight = Some map_has_full_preflight;
         rc_resolve_dep = None;
       } in

@@ -208,8 +208,10 @@ let tokenize_paths s =
   flush ();
   List.rev !out
 
-let strip_dot_slash p =
-  if String.starts_with ~prefix:"./" p then String.sub p 2 (String.length p - 2) else p
+let rec strip_dot_slash p =
+  if String.starts_with ~prefix:"./" p then
+    strip_dot_slash (String.sub p 2 (String.length p - 2))
+  else p
 
 let is_skill_path p =
   String.starts_with ~prefix:"skills/" p
@@ -236,9 +238,15 @@ let is_forward_only_quest (q : Quest_spec.t) =
 
 let is_safe_repo_rel_path p =
   let s = String.trim p in
-  s <> ""
-  && s.[0] <> '/'
-  && not (List.exists (fun seg -> seg = "..") (String.split_on_char '/' s))
+  if s = "" || s.[0] = '/' then false
+  else
+    let norm = strip_dot_slash s in
+    norm <> ""
+    && norm.[0] <> '/'
+    && not
+         (List.exists
+            (fun seg -> seg = "" || seg = "." || seg = "..")
+            (String.split_on_char '/' norm))
 
 let is_http_url s =
   String.starts_with ~prefix:"https://" s || String.starts_with ~prefix:"http://" s
@@ -290,8 +298,9 @@ let check_preflight_research (ctx : repo_ctx) =
                   (mk ~evidence:p Shape "chapter.invalid_preflight_research" Major
                      (Printf.sprintf "preflight_research.files_read path must be a safe repo-relative path: %s" p))
               else
+                let rel = strip_dot_slash p in
                 match ctx.rc_file_exists with
-                | Some exists_fn when not (exists_fn p) ->
+                | Some exists_fn when not (exists_fn rel) ->
                     Some
                       (mk ~evidence:p Shape "chapter.invalid_preflight_research" Major
                          (Printf.sprintf "preflight_research.files_read path does not exist in repo: %s" p))

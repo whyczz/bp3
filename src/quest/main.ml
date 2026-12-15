@@ -58,6 +58,17 @@ let quest_dep_satisfied dep =
   | Ok (Dep_ref.Local slug) -> dep_satisfied slug
   | Error _ -> false
 
+let resolve_create_base_sha ~quest fl =
+  match fl.base with
+  | Some b -> (
+      match resolve_commit b with
+      | Some sha -> Some sha
+      | None -> not_found "base ref" b)
+  | None -> (
+      match quest_intro_commit ~root:(current_root ()) ~quest with
+      | Some sha -> Some sha
+      | None -> resolve_commit "HEAD")
+
 let do_quest_create quest fl id =
   reject_fast fl;
   check_creatable quest;
@@ -69,11 +80,12 @@ let do_quest_create quest fl id =
     | Some s when s <> "" -> String.split_on_char ',' s |> List.map String.trim
     | _ -> [] in
   List.iter check_quest_dep deps;
+  let base_sha = resolve_create_base_sha ~quest fl in
   let event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
-    ~commit:None ~verdict:None ~reason:"" ~id
+    ~commit:base_sha ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
             ("depends_on", `List (List.map json_str deps))] () in
-  ignore (create_quest ~slug:quest ~goal_type:qtype ~depends_on:deps ~event ());
+  ignore (create_quest ~slug:quest ?commit:base_sha ~goal_type:qtype ~depends_on:deps ~event ());
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed")]
 
 let maybe_record_map_quest_started ~root ~quest = function
@@ -152,8 +164,9 @@ let do_quest_create_from_file quest_opt file_path fl id =
         err Names.e_invalid_spec
           (`Assoc [("file", json_str file_path); ("errors", `List (List.map json_str errs))])
           ("Invalid quest.json: " ^ String.concat "; " errs) 1 in
+  let base_sha = resolve_create_base_sha ~quest fl in
   let quest_event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
-    ~commit:None ~verdict:None ~reason:"" ~id
+    ~commit:base_sha ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
             ("spec_file", json_str file_path);
             ("depends_on", `List (List.map json_str qdeps))] () in
@@ -175,9 +188,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
       ns_depends_on = n.depends_on;
       ns_event = nev;
     }) ordered in
-  if fl.base <> None && not fl.prepare_desk then
-    usage "--base requires --prepare-desk";
-  ignore (create_quest_with_nodes ~slug:quest ~goal_type:qtype ~depends_on:qdeps
+  ignore (create_quest_with_nodes ~slug:quest ?commit:base_sha ~goal_type:qtype ~depends_on:qdeps
             ~quest_event ~nodes:node_seeds ());
   let node_summaries = List.map (fun (n : Quest_spec.node_spec) ->
     let st = { (fresh_state ()) with
@@ -985,8 +996,8 @@ let help_q = "bp3 q - quest/node state. Doors:\n\
 Run bp3 q <door> -h for that door's verbs, edges, and flags.\n"
 
 let help_quest_door = "bp3 q <quest door> - verbs:\n\
-  bp3 q c <quest> [--type <goal_type>] [--depends-on <a,b>]    create a quest\n\
-  bp3 q c [<quest>] --file <quest.json> [--prepare-desk [--base <ref>]]  atomically initialize quest + nodes (+ optional quest desk)\n\
+  bp3 q c <quest> [--type <goal_type>] [--depends-on <a,b>] [--base <ref>]  create a quest\n\
+  bp3 q c [<quest>] --file <quest.json> [--base <ref>] [--prepare-desk]     atomically initialize quest + nodes (+ optional quest desk)\n\
   bp3 q r [<quest>] [--format json|table|tree] [--fast]        list quests, or read one (--fast skips diff-tree & repo-wide version scan)\n\
   bp3 q d <quest> --reason <why>                               delete a quest\n\
 Long forms: create, read, delete. Example: bp3 q c my-quest --type default\n"
@@ -1613,9 +1624,6 @@ let do_q_check argv =
             match fold_node quest n with
             | Some (_, ns, _) when ns.st = "landed" -> Some n
             | _ -> None) (list_nodes quest) in
-        let file_exists_in_repo rel =
-          let full = Filename.concat root rel in
-          Sys.file_exists full in
         let map_has_full_preflight map_slug =
           let rel = Layout.maps_dir ^ "/" ^ map_slug ^ "/" ^ Layout.map_file in
           let abs = Filename.concat root rel in
@@ -1637,7 +1645,7 @@ let do_q_check argv =
           rc_bp3_in_bp3 = (repo_mode () = "self");
           rc_map_owns = [];
           rc_landed_nodes = landed_nodes;
-          rc_file_exists = Some file_exists_in_repo;
+          rc_file_exists = Some (Store.file_exists_for_quest ~root ~quest);
           rc_map_has_preflight = Some map_has_full_preflight;
           rc_resolve_dep = Some (Quest_map_io.resolve_dep_for_chapter ~root);
         } in

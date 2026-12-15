@@ -771,9 +771,57 @@ let case_bp3_in_bp3_exempts_skills_ml_only _ =
   assert_bool "bp3_in_bp3 still blocks extra src/ file in check_pre_grade"
     (List.mem "chapter.skill_node_mixed" (rule_ids fs_extra_pre))
 
+let case_preflight_path_normalization_and_safety _ =
+  (* Repeated leading './' is normalized once before invoking rc_file_exists *)
+  let seen = ref [] in
+  let mk_pf_quest files =
+    let ch = Some {
+      Quest_spec.ch_nodes = [];
+      ch_shape = Some {
+        sh_problem = Some "p"; sh_goal = Some "g"; sh_demo = [ "$ bp3 q r" ];
+        sh_success_picture = [];
+        sh_preflight_research = Some (Quest_spec.Preflight_full {
+          pf_summary = "checked";
+          pf_files_read = files;
+          pf_sota_refs = [ { sr_source = "https://example.com/sota"; sr_takeaway = "pin shas" } ];
+          pf_constraints_challenged = [];
+        });
+      };
+      ch_scope = None; ch_contract = None; ch_design = None; ch_decisions = []; ch_red_chair = None;
+    } in
+    mk_quest ~chapters:ch [ mk_node ~lane:"micro" () ] in
+  let q_norm = mk_pf_quest [ "src/a.ml"; "./src/a.ml"; "././src/b.ml" ] in
+  let exists_fn rel =
+    seen := rel :: !seen;
+    rel = "src/a.ml" || rel = "src/b.ml" in
+  let fs_ok =
+    Chapter.check_chapter ~chapter_id:Chapter.Shape
+      (mk_ctx ~file_exists:(Some exists_fn) q_norm) in
+  assert_equal [] fs_ok;
+  assert_equal [ "src/a.ml"; "src/a.ml"; "src/b.ml" ] (List.rev !seen);
+  (* Unsafe paths ('.', './', '././', './.', '//', './/a.ml', interior '/./', trailing '/', '..')
+     are rejected BEFORE calling rc_file_exists, while missing safe paths still fail *)
+  let bad_paths = [
+    "."; "./"; "././"; "./."; "src//a.ml"; ".//a.ml"; "src/./a.ml";
+    "src/a.ml/"; "../escape.ml"; "./../escape.ml"; "/abs/a.ml";
+  ] in
+  let called_on_unsafe = ref [] in
+  let fs_bad =
+    Chapter.check_chapter ~chapter_id:Chapter.Shape
+      (mk_ctx
+         ~file_exists:(Some (fun rel -> called_on_unsafe := rel :: !called_on_unsafe; rel = "src/a.ml"))
+         (mk_pf_quest (bad_paths @ [ "././src/missing.ml" ]))) in
+  assert_equal [ "src/missing.ml" ] !called_on_unsafe;
+  assert_equal (List.length bad_paths + 1) (List.length fs_bad);
+  assert_bool "all findings are Major chapter.invalid_preflight_research"
+    (List.for_all (fun (f : Chapter.finding) ->
+       f.f_rule_id = "chapter.invalid_preflight_research"
+       && f.f_severity = Chapter.Major) fs_bad)
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_preflight_path_normalization_and_safety" >:: case_preflight_path_normalization_and_safety;
        "case_bp3_in_bp3_exempts_skills_ml_only" >:: case_bp3_in_bp3_exempts_skills_ml_only;
        "case_split_skill_wiring_lint" >:: case_split_skill_wiring_lint;
        "case_domain_alpha_contract_and_failure_mode_gates" >:: case_domain_alpha_contract_and_failure_mode_gates;
