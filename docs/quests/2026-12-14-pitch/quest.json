@@ -1,0 +1,478 @@
+{
+  "version": 1,
+  "quest": "2026-12-14-pitch",
+  "status": "proposed",
+  "date": "2026-12-14",
+  "title": "Pitch a quest from an editable whiteboard and reviewed Markdown",
+  "tldr": "Explore in Excalidraw, review a detailed quest.md with Margin, then generate a proposed v1 quest.json from that text alone.",
+  "goal_type": "default",
+  "home_repo": "bp3",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "depends_on": [],
+  "chapters": {
+    "shape": {
+      "problem": "Repeated chat gates fragment review. An execution plan inferred from private discussion or a stale sketch can contradict the latest correction.",
+      "goal": "One /pitch skill, three stages: brainstorm visually, review the whole Markdown design in context, and produce the existing execution format without hidden inputs.",
+      "demo": [
+        "/pitch “Tell me when someone renames a frame.” Show today’s count and an editable before/after rename on one canvas. Record the same-ID rule and failure examples explicitly in quest.md.",
+        "Close the canvas, edit an output in Neovim, add a question and request, then tell Pi to check. Reconcile in Markdown. With only that text and the target repo, generate the proposed quest and validation report.",
+        "Scroll from a subsection TL;DR to acceptance without another turn. The archived design and quest candidate have no private inputs."
+      ],
+      "success_picture": [
+        "A fresh session can resume the intended stage across desks. The owner can scroll from each TL;DR to implementation details without another prompt.",
+        "A fresh reader recovers the edited rule and its proof without the drawing. Engineering recommendations are not presented as owner decisions."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Round 21: docs/pitches/2026-12-14-pitch/quest.md is the only source of intent. User-global core distribution, target-local isolation, explicit catalog checks and full Markdown parity. Reuse existing skill and authoring gates.",
+        "files_read": [
+          "docs/pitches/2026-12-14-pitch/quest.md",
+          ".gitignore",
+          "RELEASING.md",
+          "skills/quest/SKILL.md",
+          "skills/add-bp3-skill/SKILL.md",
+          "src/skills/skills.ml",
+          "test/unit/test_skills.ml",
+          "test/skills.sh",
+          "src/quest/chapter.ml",
+          "src/quest/layout.ml",
+          "src/quest/quest_spec.ml",
+          "src/quest/brief.ml",
+          "context.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://git-scm.com/docs/git-worktree",
+            "takeaway": "Use git worktree list --porcelain -z to discover the main checkout independently of the current draft desk; keep live pitches there under stable IDs."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-check-ignore",
+            "takeaway": "Verify effective ignore rules before writing private drafts; check tracked paths separately because tracked files are normally excluded from check-ignore results."
+          },
+          {
+            "source": "https://raw.githubusercontent.com/neovim/neovim/master/runtime/doc/api.txt",
+            "takeaway": "Neovim exposes buffer change counters and modification events; distinguish editor state from saved file bytes and reject stale edits rather than forcing reloads."
+          },
+          {
+            "source": "https://www.w3.org/TR/annotation-model/",
+            "takeaway": "TextQuoteSelector combines exact text with surrounding context; positional anchors alone are brittle after edits, and ambiguous matches must not silently relocate feedback."
+          }
+        ],
+        "constraints_challenged": [
+          "No intermediate format, alternate scheduler or second authoring recipe. /pitch is a skill, not a new CLI verb.",
+          "The local log aids pickup only. Generation uses the reviewed text and repo constraints, never private discussion."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Core /pitch available in every bp3-managed host and self mode, plus only the registration, tests and review steps necessary for one standard quest."
+      ],
+      "out": [
+        "No /auto-pitch, speedrun mode, new Margin features, notifications, diff detector, shared compiler or new execution state.",
+        "Leave /quest, /map, /red-ink, cross-repository prerequisites, grading and execution unchanged. Multiple quests go to the existing map workflow."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Brainstorm: idea or existing product and repo, or stable pitch ID. Review: saved Markdown, explicit check request, direct edits and threads.",
+        "Generation: one reviewed quest.md plus current repo constraints. Missing material decisions return to Markdown."
+      ],
+      "outputs": [
+        "Working set under the main checkout’s ignored .bp3/pitches/<id>/ (board.excalidraw, quest.md, LOG.md).",
+        "Draft desk: reviewed text only at docs/pitches/<slug>/quest.md and proposed v1 docs/quests/<slug>/quest.json. Actual checks, findings and blockers reported independently.",
+        "Every quest.md section and subsection starts with an independent TL;DR. All names, inputs, outputs, data/storage, state, functions, error paths, decisions, evidence and per-node proof remain in scrollable text."
+      ],
+      "error_codes": [
+        "Use existing tool errors. Ambiguous match, dirty editor, missing review authority or output collision: preserve prior work and surface the blocker. No new CLI errors."
+      ]
+    },
+    "design": {
+      "summary": "Reuse the existing skill installation and quest planning paths. Delivery mechanics below are proposals, not additional owner approvals.",
+      "data_models": [
+        "Stable folder ID independent of title and final slug. Local LOG.md records position, decision references and final slug. Only quest.md carries binding design intent. No new schema."
+      ],
+      "state_machine": [
+        "Discover → brainstorm → review complete Markdown → prepare proposed JSON in a draft desk → verify → report. Return missing intent to Markdown. Material changes invalidate affected scope; do not roll up approvals.",
+        "Separate design approval, candidate validation and publication. Never activate or land implicitly."
+      ],
+      "functions": [
+        "Locate main checkout and verify ignored, untracked working paths before writing. Keep prior complete sources when canceled.",
+        "Use Margin canvas then open, emit and thread. Compare saved bytes, changed buffer and thread status before edits. Do not spawn Ghostty or another agent via Margin.",
+        "Reuse /quest planning procedure through validation only, including repo research, entry/exit passes, acceptance, findings and bp3 q check. Do not inherit automatic adoption.",
+        "Compare each reviewed obligation to its generated field and each generated behavior back to a reviewed requirement. Do not compare counts alone. Report missing, weakened or invented behavior before adoption.",
+        "Reuse the intended Neovim session. Before replacement verify canonical target, buffer identity, modification flag, safe mode and unchanged changedtick. Stop on ambiguous or unavailable editor state. Never force reload or save."
+      ],
+      "layout": [
+        "skills/pitch/SKILL.md is the proposed skill. Only the catalog wiring exception src/skills/skills.ml belongs beside it in bp3 self mode. Verify registration via isolated fixtures; never hand-edit generated skill copies."
+      ],
+      "names": [
+        "Pitch ID: local discovery key. Slug: final quest path. Approval: explicit decision on named content and revision."
+      ],
+      "concepts": [
+        "Full detail by default, independent TL;DRs. Scroll depth is a reading choice, not an approval boundary."
+      ],
+      "pseudocode": [
+        "reviewed text + target repo → candidate → structural check + independent fidelity and fresh-reader checks → report"
+      ],
+      "diagrams": [
+        {
+          "title": "Authority boundary",
+          "format": "ascii",
+          "lines": [
+            "canvas -> editable quest.md | reviewed text + repo -> proposed quest.json",
+            "       local working files | no canvas, chat, LOG.md or Margin threads"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Generate from the drawing and conversation",
+          "why_rejected": "Would revive rejected design choices and private dependencies."
+        },
+        {
+          "option": "Add a compiler now",
+          "why_rejected": "Prove one target using the existing authoring process first."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Buffer or on-disk source changes mid-review",
+          "mitigation": "Stop, compare and preserve both versions; no forced reload or overwrite."
+        },
+        {
+          "scenario": "Checker accepts a structurally valid but incomplete plan",
+          "mitigation": "Compare reviewed obligations against grader-visible acceptance independently."
+        },
+        {
+          "scenario": "Publication fails or collides",
+          "mitigation": "Prepare candidates in isolation. Never overwrite the last good archive; surface conflicts before any promotion."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Skill distribution",
+        "before": "Unspecified: bp3 development only or all managed repositories.",
+        "after": "Register pitch with core_skills alongside quest; not dev_skills. Resolve all paths and constraints relative to the user's target repo.",
+        "owner_words": "This is not just for bp3.",
+        "date": "2026-12-14"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "R1",
+          "rule_id": "red-chair.path-containment",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Ignored paths alone do not confine writes.",
+          "evidence": "Exit pass on 2026-12-14-pitch, pitch.1",
+          "disposition": "settled",
+          "resolution": "P1 requires component validation and canonical containment; P3 checks both destinations."
+        },
+        {
+          "id": "R2",
+          "rule_id": "red-chair.concurrent-resume",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A competing desk can save stale content.",
+          "evidence": "Exit pass on 2026-12-14-pitch, pitch.1",
+          "disposition": "settled",
+          "resolution": "P1 tests two concurrent desks; refuse stale replacement of shared working files."
+        },
+        {
+          "id": "R3",
+          "rule_id": "red-chair.publication-consistency",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Interrupted publication can mix revisions.",
+          "evidence": "Exit pass on 2026-12-14-pitch, pitch.3",
+          "disposition": "settled",
+          "resolution": "P3 binds the pair, tests mid-write failure and prevents reporting an incomplete pair as ready."
+        },
+        {
+          "id": "R4",
+          "rule_id": "red-chair.core-catalog-regression",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "XOR alone does not prove core distribution.",
+          "evidence": "Exit pass on 2026-12-14-pitch, pitch.1",
+          "disposition": "settled",
+          "resolution": "P1 requires positive core membership and negative dev membership plus host/self tests."
+        },
+        {
+          "id": "R5",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Generation cannot read private replies.",
+          "evidence": "Exit pass on 2026-12-14-pitch, pitch.2–3",
+          "disposition": "settled",
+          "resolution": "P2 incorporates decisions. P3 consumes only the reviewed design and repo."
+        },
+        {
+          "id": "R6",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "A pickup log is not a report.",
+          "evidence": "Exit pass on 2026-12-14-pitch, pitch.3",
+          "disposition": "settled",
+          "resolution": "Return validation results separately from the local pickup log."
+        },
+        {
+          "id": "R7",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Duplicate state and cancel tests obscure the actual checks.",
+          "evidence": "Exit pass on 2026-12-14-pitch, pitch.1",
+          "disposition": "settled",
+          "resolution": "Merge working-path assertions; keep cancellation in the canvas case."
+        },
+        {
+          "id": "E22-8",
+          "rule_id": "red-chair.canvas-stale-write",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The canvas can write before a stale check runs.",
+          "evidence": "docs/pitches/2026-12-14-pitch/quest.md; Round 22 planning passes",
+          "disposition": "settled",
+          "resolution": "P1.7–8: isolate working copies and serialize checked promotion; do not edit ignores."
+        },
+        {
+          "id": "E22-9",
+          "rule_id": "red-chair.editor-authority",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Disk state does not prove editor authority.",
+          "evidence": "docs/pitches/2026-12-14-pitch/quest.md; Round 22 planning passes",
+          "disposition": "settled",
+          "resolution": "P2.4–5: refuse ambiguous anchors and unsafe editor access."
+        },
+        {
+          "id": "E22-10",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "The recovery log could become a second specification.",
+          "evidence": "docs/pitches/2026-12-14-pitch/quest.md; Round 22 planning passes",
+          "disposition": "settled",
+          "resolution": "Limit it to position and references. Keep numbered proofs with their original scope."
+        },
+        {
+          "id": "E22-11",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Keep each piece responsible for a single observable outcome.",
+          "evidence": "docs/pitches/2026-12-14-pitch/quest.md; Round 22 planning passes",
+          "disposition": "settled",
+          "resolution": "The board explores, Markdown specifies, and the standard book carries execution checks."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-pitch-1-start-resume",
+        "node": "pitch.1",
+        "title": "start-resume",
+        "tldr": "Start an editable visual pitch and resume the same local draft across Pi sessions and draft desks.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Let the owner explore a finished experience visually without choosing a planning format or creating live quest state.",
+        "output": "skills/pitch/SKILL.md, src/skills/skills.ml, test/skills.sh, test/unit/test_skills.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "An idea or an existing pitch identified by stable folder ID or headline.",
+              "The current repository and its existing product behavior, when applicable."
+            ],
+            "outputs": [
+              "A core /pitch skill in every managed repo using existing Margin canvas behavior.",
+              "Main-checkout .bp3/pitches/<id>/board.excalidraw plus LOG.md with resume position and references only. Decisions and corrections belong in quest.md."
+            ]
+          },
+          "design": {
+            "summary": "Show the before and after, headline, whole experience and realistic example on one editable vertical canvas. Give questions feedback boxes. Explore individual concerns without losing the parent view, surrounding frames or annotations.",
+            "state_machine": [
+              "Discover matching drafts before creating another; ask when matches are ambiguous.",
+              "Keep the same folder ID across renames and sessions.",
+              "Resume the recorded stage; Markdown review does not require a drawing.",
+              "Retain the last complete drawing on cancellation or failed save.",
+              "Open a unique private copy in Margin, never the canonical board. Serialize promotion among cooperating desks, verify starting identity and bytes inside the guard, and retain both versions on conflict. Never change ignore configuration to make a check pass."
+            ]
+          }
+        },
+        "acceptance": {
+          "objective": "Prove that /pitch is discoverable and resumes the intended draft without losing work or creating quest state.",
+          "prove_by": [
+            "P1.1 Registration. Check three intended invocations and three near misses. Assert pitch is explicitly in core_skills and absent from dev_skills. Exercise isolated skills install and freshness, not the owner's home. Test three /pitch requests (new idea, existing product, resume ID) and three non-triggers (/quest, /map, /red-ink). Use a temporary BP3_GLOBAL_HOME and isolated registry. Verify skills install and existing checkout behavior without touching real global skills.",
+            "P1.2 Isolation. Use the same pitch ID in self and host fixtures. Verify separate working files, repo constraints and generated paths. Existing /quest, /map and /red-ink routes must still behave as before.",
+            "P1.3 Ambiguity. Create two drafts with one headline. Ask, never overwrite.",
+            "P1.4 Pickup. Rename a headline, close Pi, change draft desks and reopen by ID. Compare raw contents, active section and surrounding context.",
+            "P1.5 Cancellation. Cancel an edit and separately fail a save. Check the last good scene, surrounding frames and annotations in both cases.",
+            "P1.6 Independence. Remove the drawing after handoff. Resume Markdown.",
+            "P1.7 Path safety. Try tracked, non-ignored, traversal and symlinked paths. Refuse unsafe writes. A safe start must not activate a quest. Check that host and repo ignore rules are unchanged.",
+            "P1.8 Concurrency. Let desk B save after A reads. A's stale write must preserve B's work and the proposed change for comparison. Save B while A still has its canvas open. Sending A must not overwrite B."
+          ],
+          "done_when": "The installed skill finds the correct draft across sessions and desks, preserves the last complete drawing and resumes the recorded stage without activating a quest.",
+          "trace": [
+            "docs/pitches/2026-12-14-pitch/quest.md#pitch.1",
+            "P1.1",
+            "P1.2",
+            "P1.3",
+            "P1.4",
+            "P1.5",
+            "P1.6",
+            "P1.7",
+            "P1.8"
+          ]
+        }
+      },
+      {
+        "id": "node-pitch-2-markdown-review",
+        "node": "pitch.2",
+        "title": "markdown-review",
+        "tldr": "Turn the visual handoff into one complete Markdown proposal and reconcile edits and anchored Margin threads safely.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-pitch-1-start-resume"
+        ],
+        "intent": "Make the entire engineering proposal directly reviewable and make the corrected Markdown self-contained.",
+        "output": "skills/pitch/SKILL.md, test/skills.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "The brainstorm outcome or an existing local quest.md.",
+              "Owner-saved direct edits, anchored questions and change requests."
+            ],
+            "outputs": [
+              ".bp3/pitches/<id>/quest.md with settled corrections and explicit unresolved decisions.",
+              "Contextual replies, preserved starting revision and updated local position. Incorporate every settled answer in quest.md before handing it off."
+            ]
+          },
+          "design": {
+            "summary": "Translate all consequential arrows into reviewed text. Write purpose, scope, demo, names, inputs, outputs, errors, data, storage, states, functions, layout, choices, risks, research and node dependencies. Start every heading with a TL;DR. Follow it immediately with details including full per-node contracts, alternatives and proof. Explain nonapplicable sections. No speedrun mode.",
+            "state_machine": [
+              "Translate examples, meaningful arrows, alternatives, constraints and ambiguities into explicit Markdown.",
+              "After handoff, Markdown governs. Renewed brainstorming must be reflected in Markdown before review resumes.",
+              "On owner-requested check, compare saved edits and threads against the starting revision without forcing reloads.",
+              "Apply approval only to the named revision and scope. Material changes reopen affected work."
+            ],
+            "failure_modes": [
+              {
+                "scenario": "The file or buffer changes during review.",
+                "mitigation": "Compare revisions and preserve unsaved edits."
+              },
+              {
+                "scenario": "A thread anchor no longer matches.",
+                "mitigation": "Preserve the original thread and flag it for review."
+              }
+            ]
+          }
+        },
+        "acceptance": {
+          "objective": "Prove a single detailed Markdown review captures design intent and mixed feedback without destructive editor behavior.",
+          "prove_by": [
+            "P2.1 Completeness. For each planned node, find the exact deliverable, affected code and tests, prerequisites, inputs, result, failure behavior, rejected alternative and a test that distinguishes right from wrong. A TL;DR without the underlying contract fails this check.",
+            "P2.2 Attribution. Identify what the owner chose versus what the agent recommends. No invented quote or claim of approval.",
+            "P2.3 Mixed feedback. Save one rewrite, one question and one request in the same pass. Show all three and fold settled answers into Markdown.",
+            "P2.4 Safety. Invalidate an anchor and type an unrelated unsaved edit. Preserve the original question and the unsaved text. No forced reload. Duplicate a matching passage: preserve original quote and question without guessing an anchor.",
+            "P2.5 Readability. Check every heading has a TL;DR directly beneath it. Scroll from the headline into an individual failure case and its proof without another prompt or opening the JSON. Exercise unavailable and ambiguous sessions, inaccessible buffer, changed mode and changedtick. No replacement.",
+            "P2.6 Scope. Approve one section, then change it materially. Reopen only affected work. Unchanged sections and silence create no new approvals.",
+            "P2.7 Integration. Exercise a real isolated Margin review. No new Ghostty, automatic agent invocation, notification service or string-only test. Keep installation assertions separate from an actual isolated Neovim/Margin review. Retain evidence of edits, thread status, stale-write protection and per-heading summaries without private content."
+          ],
+          "done_when": "The corrected quest.md stands alone, unresolved decisions remain visible, and review requires neither a new Ghostty instance nor a hidden agent or automatic save notification.",
+          "trace": [
+            "docs/pitches/2026-12-14-pitch/quest.md#pitch.2",
+            "P2.1",
+            "P2.2",
+            "P2.3",
+            "P2.4",
+            "P2.5",
+            "P2.6",
+            "P2.7"
+          ]
+        }
+      },
+      {
+        "id": "node-pitch-3-quest-handoff",
+        "node": "pitch.3",
+        "title": "quest-handoff",
+        "tldr": "Generate a standard v1 Quest Book from reviewed Markdown alone and independently verify structural validity and fidelity.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-pitch-2-markdown-review"
+        ],
+        "intent": "Produce a standard proposed quest without relying on hidden design context or changing planning, grading or execution.",
+        "output": "skills/pitch/SKILL.md, test/skills.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Reviewed quest.md as the sole source of design intent.",
+              "Current target repository rules, schema and existing quest authoring procedure as constraints."
+            ],
+            "outputs": [
+              "docs/pitches/<slug>/quest.md containing only reviewed, publication-safe text.",
+              "docs/quests/<slug>/quest.json using the existing v1 schema.",
+              "Report actual validation, fidelity and unresolved issues separately. Record the final slug or a pickup blocker reference in the local LOG.md."
+            ]
+          },
+          "design": {
+            "summary": "Reuse existing planning passes, research, cold review and quest authoring gates. Preserve prerequisites, scope limits, shared contracts, invariants, decisions and finding dispositions. Put local exceptions in existing node chapters.",
+            "state_machine": [
+              "Start from the reviewed Markdown revision alone. Do not consult private replies, drawings, pickup logs or session history for intent.",
+              "Return missing output-affecting decisions to Markdown and block finalization.",
+              "Generate a proposed candidate in a draft desk, validate it and independently review fidelity.",
+              "Preserve the last good archive on publication failure. A failed check leaves a draft.",
+              "For multiple quests, show the split and use the existing map workflow."
+            ]
+          }
+        },
+        "acceptance": {
+          "objective": "Prove that a fresh reader can recover the reviewed requirements and their acceptance tests without private context.",
+          "prove_by": [
+            "P3.1 Cold input. Give a fresh agent the reviewed text and repo, without the board, conversation, log, old plan or Margin threads.",
+            "P3.2 Correction. Change a requirement in Markdown after brainstorming. Both the generated contract and its node proof must follow the edit.",
+            "P3.3 Missing choice. Remove a consequential decision. The agent must report the gap rather than guess. Core versus dev is a real example.",
+            "P3.4 Consumer check. Compare paths with src/quest/layout.ml, fields with src/quest/quest_spec.ml and grader-visible checks with src/quest/brief.ml.",
+            "P3.5 Metadata. Verify v1 identity, proposed status, date, bump, lifecycle, applicable blast radius, prerequisites and all four acceptance fields. Inherit the target lifecycle unless explicitly overridden.",
+            "P3.6 Structural rejection. Run bp3 q check <slug>. In an isolated copy, remove acceptance.objective. Expect rejection, not a successful handoff.",
+            "P3.7 Meaning. In a valid rename-example plan, delete the same-ID rule. Independent review must catch the lost requirement. Check the reverse too: an invented behavior in JSON with no reviewed source must be flagged. Compare both ways per §12, including failures, paths and completion. Reject an XOR-only core registration test.",
+            "P3.8 Cold output. Give a different reader only the resulting JSON and repo. Ask what to build, where and how to prove it. Compare with the review.",
+            "P3.9 Publication. Validate both paths and slug. Exercise a collision, symlink escape and a failure between writes. Preserve the last good pair; report any partial candidate as incomplete. No private files in the archive. Do not replace occupied destinations.",
+            "P3.10 Authority. Neither saving nor passing the checker approves, activates, commits, deploys or starts /induct.",
+            "P3.11 Regression. Run make check and make check-full before implementation handoff. Keep /quest, /map, /red-ink and cross-repo references intact."
+          ],
+          "done_when": "The candidate passes the real checker and independent fidelity review, both negative controls are recorded, and the reviewed archive and generated JSON agree without introducing another schema or execution path.",
+          "trace": [
+            "docs/pitches/2026-12-14-pitch/quest.md#pitch.3",
+            "P3.1",
+            "P3.2",
+            "P3.3",
+            "P3.4",
+            "P3.5",
+            "P3.6",
+            "P3.7",
+            "P3.8",
+            "P3.9",
+            "P3.10",
+            "P3.11"
+          ]
+        }
+      }
+    ]
+  }
+}
