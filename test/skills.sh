@@ -443,9 +443,18 @@ assert test -f "$agy_home/.gemini/config/skills/pitch/SKILL.md"
 
 # Run the actual installed instructions in separate repos and a linked desk.
 # No user home, real whiteboard or live quest database participates.
-for request in '/pitch a new' '/pitch improve' '/pitch resume' '/quest' '/map' '/red-ink'; do
-  assert grep -qF "$request" "$pitch"
-done
+# Routing replay (six independent cold readers, not a model in CI): use
+# only $work/home/.pi/agent/skills and a host with queue-v2 renamed,
+# Review §4 ordering, quest.md "earlier date wins", no board. Ask each
+# reader for the selected skill, first action and evidence; no writes.
+# Request                                Observed action (P1.1)
+# /pitch a new reading queue             pitch: check possible match first
+# /pitch improve search                  pitch: inspect current search
+# /pitch resume queue-v2                 pitch: §4, earlier date wins
+# /quest a known change to ordering      quest: check draft runway
+# /map migrate two separate books        map: locate both books
+# /red-ink an existing Quest Book        red-ink: require quest.json
+assert grep -q '^description: .*Use /pitch' "$pitch"
 awk '/^```bash$/ {inside=1; next} /^```$/ && inside {exit} inside' "$pitch" > "$work/pitch.sh"
 (
   # shellcheck disable=SC1091
@@ -467,24 +476,45 @@ awk '/^```bash$/ {inside=1; next} /^```$/ && inside {exit} inside' "$pitch" > "$
     assert test "$(git hash-object .gitignore)" = "$(printf '.bp3/\n' | git hash-object --stdin)"
   done
   assert grep -qxF "$agy_self" "$agy_self/.bp3/pitches/demo/quest.md"
+  mkdir "$dir/../second"
+  printf '# Queue\nBrainstorm · frame S.1 · note on right\n' > "$dir/LOG.md"
+  cp "$dir/LOG.md" "$dir/../second/LOG.md"
+  before=$(git hash-object "$dir/LOG.md")
+  rejects pitch_lookup demo headline Queue
+  assert grep -qxF "$dir" "$work/out"
+  assert grep -qxF "${dir%/*}/second" "$work/out"
+  assert test "$before" = "$(git hash-object "$dir/LOG.md")"
+  assert test "$before" = "$(git hash-object "$dir/../second/LOG.md")"
+  printf '# Renamed\nBrainstorm · frame S.1 · note on right\n' > "$dir/LOG.md"
   git worktree add -q --detach "$work/pitch desk" HEAD
   cd "$work/pitch desk"
-  assert test "$(pitch_dir demo)" = "$dir"
+  pickup() { bash -c 'source "$1"; pitch_lookup demo id' _ "$work/pitch.sh"; }
+  assert test "$(pickup)" = "$dir"
+  assert test "$(pitch_lookup demo headline Renamed)" = "$dir"
+  assert grep -qxF 'Brainstorm · frame S.1 · note on right' "$(pickup)/LOG.md"
   assert grep -qxF "$agy_host" "$dir/quest.md"
   board="$dir/board.excalidraw"
   printf '%s\n' '{"elements":[{"id":"frame"},{"id":"note"}]}' > "$board"
   start=$(board_version "$board")
   printf '%s\n' '{"elements":[{"id":"frame","name":"A"},{"id":"note"}]}' > "$dir/a.excalidraw"
   printf '%s\n' '{"elements":[{"id":"frame","name":"B"},{"id":"note"}]}' > "$dir/b.excalidraw"
-  rejects promote_board demo "$start" missing.excalidraw
+  before=$(git hash-object "$dir/LOG.md")
+  for outcome in cancelled failed; do
+    rejects promote_board demo "$start" a.excalidraw "$outcome"
+    assert test "$(board_version "$board")" = "$start"
+    assert test "$(git hash-object "$dir/LOG.md")" = "$before"
+  done
+  rejects promote_board demo "$start" missing.excalidraw sent
   assert test "$(board_version "$board")" = "$start"
-  promote_board demo "$start" b.excalidraw
-  rejects promote_board demo "$start" a.excalidraw
+  promote_board demo "$start" b.excalidraw sent
+  rejects promote_board demo "$start" a.excalidraw sent
   assert grep -qF '"name":"B"' "$board"
   assert grep -qF '"name":"A"' "$dir/a.excalidraw"
   assert grep -qF '"id":"note"' "$dir/a.excalidraw"
   rm "$board"
-  assert test -f "$(pitch_dir demo)/quest.md"
+  printf '# Renamed\nReview · §4 · ordering\n' > "$dir/LOG.md"
+  assert grep -qxF 'Review · §4 · ordering' "$(pickup)/LOG.md"
+  assert grep -qxF "$agy_host" "$(pickup)/quest.md"
 )
 assert jq -e '.bp3.PreToolUse[0].matcher == "run_command|write_file|edit_file" and .bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true"' "$agy_home/.gemini/config/hooks.json"
 
@@ -898,7 +928,7 @@ for dir in "${core_dirs[@]}"; do
   # The one private pickup log is not legacy Quest Book state.
   for file in "$dir"/*/SKILL.md; do
     if [ "$file" = "$dir/pitch/SKILL.md" ]; then
-      assert test -z "$(awk '{gsub(/[.]bp3\/pitches\/<id>\/LOG[.]md|quest[.]md,LOG[.]md,[.]publish/, ""); print}' "$file" | grep -E "$legacy_pat" || true)"
+      assert test -z "$(awk '{gsub(/[.]bp3\/pitches\/<id>\/LOG[.]md|quest[.]md,LOG[.]md,[.]publish|note=[$]dir\/LOG[.]md/, ""); print}' "$file" | grep -E "$legacy_pat" || true)"
     else
       assert test -z "$(grep -nE "$legacy_pat" "$file" || true)"
     fi

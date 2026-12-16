@@ -54,6 +54,25 @@ pitch_dir() (
   done
   printf '%s/%s\n' "$main" "$base"
 )
+# List possible pickups without choosing or changing anything.
+pitch_lookup() (
+  local root entry dir note count=0
+  root=$(pitch_dir "$1") || exit 1
+  for entry in "${root%/*}"/*; do
+    [[ -d $entry && ! -L $entry ]] || continue
+    dir=$(pitch_dir "${entry##*/}") || exit 1
+    note=$dir/LOG.md
+    [[ -f $note ]] || continue
+    case $2 in
+      id) [[ $dir == "$root" ]] || continue ;;
+      headline) grep -Fxq -- "# $3" "$note" || continue ;;
+      *) exit 1 ;;
+    esac
+    printf '%s\n' "$dir"
+    count=$((count + 1))
+  done
+  [[ $count == 1 ]]
+)
 board_version() (
   [[ ! -L $1 ]] || exit 1
   if [[ ! -e $1 ]]; then printf 'absent\n'; exit; fi
@@ -61,6 +80,7 @@ board_version() (
   ls -di -- "$1" && git hash-object --no-filters -- "$1"
 )
 promote_board() (
+  [[ $4 == sent ]] || exit 1
   local dir board live
   [[ $3 =~ ^[a-zA-Z0-9_-]+[.]excalidraw$ && $3 != board.excalidraw ]] || exit 1
   dir=$(pitch_dir "$1" ".bp3/pitches/$1/$3") || exit 1
@@ -76,6 +96,14 @@ promote_board() (
 
 For new work, check `pitch_dir "$id"` first, create missing parents safely
 and reserve the final directory with exclusive mkdir. Refuse collisions.
+Use `pitch_lookup "$id" id` or `pitch_lookup "$candidate_id" headline "$title"`
+with a safe proposed ID. It prints matching directories and succeeds only
+for a single match. Read that directory's note and the named source anew;
+never execute notes. Example first lines: `# Reading queue`, then
+`Brainstorm · frame S.1 · annotation on right` or `Review · §4 · ordering`.
+Inspect safe existing drafts with missing or differently formatted notes
+manually before treating any lookup as complete. Stop on unreadable paths.
+Show both IDs and ask on multiple matches; don't create on lookup failure.
 Keep only the headline, stage, active section/frame, issue or decision
 references and final slug in `.bp3/pitches/<id>/LOG.md`. Never treat this
 pickup note as design authority. Resume that position with its surroundings;
@@ -99,7 +127,8 @@ On conflicting evidence ask. Local drafts are not backups.
 3. Run `margin canvas "$dir/$turn"` on the copy. Wait for explicit Send.
    Cancel, timeout, missing Margin or failure: leave stage and board intact.
    On success verify the native scene and review the actual changes, not
-   just counts or a PNG. Run `promote_board "$id" "$start" "$turn"` with
+   just counts or a PNG. Only a successful Send may supply the literal
+   `sent` to `promote_board "$id" "$start" "$turn" sent`, with
    the original version. A conflict or busy guard preserves both versions:
    report their paths and compare before retrying. Never steal the guard.
    Serialize all cooperating writers this way; this cannot exclude arbitrary
