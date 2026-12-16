@@ -323,13 +323,13 @@ let run_install argv =
                     write_json_atomic p j;
                     Printf.printf "installed global hooks -> %s\n%!" p)
               [ claude_plan; agy_plan; muse_plan ];
-            (* 3. Self mode only: render DEV_SKILLS repo-locally & prune local CORE_SKILLS/workflows. *)
+            (* 3. Tracked DEV_SKILLS belong to the checkout, not the installed release. *)
             if (not global_only) && mode = "self" then begin
               List.iter (fun skill ->
                   let src_file = Filename.concat (Filename.concat paths.src_dir skill) "SKILL.md" in
                   if file_exists src_file then
                     List.iter (fun h ->
-                        install_one ~paths ~release_tag ~scope:"local" ~skill ~harness:h ~base:target)
+                        install_one ~paths ~release_tag:None ~scope:"local" ~skill ~harness:h ~base:target)
                       harnesses) Skills.dev_skills;
               List.iter (fun h ->
                   let td = Option.get (Skills.local_harness_target h) in
@@ -369,7 +369,7 @@ let run_check argv =
       let release_tag = current_release_tag paths in
       let checked = ref 0 in
       let stale = ref [] in
-      let check_one ~skill ~base ~rel_dir ~report_prefix =
+      let check_one ~skill ~release_tag ~base ~rel_dir ~report_prefix =
         let src_path = Filename.concat (Filename.concat paths.src_dir skill) "SKILL.md" in
         if file_exists src_path then begin
           incr checked;
@@ -391,7 +391,7 @@ let run_check argv =
       let g_dirs = if existing_global = [] then Skills.global_skill_dirs else existing_global in
       List.iter (fun d ->
           List.iter (fun skill ->
-              check_one ~skill ~base:ghome ~rel_dir:d ~report_prefix:ghome)
+              check_one ~skill ~release_tag ~base:ghome ~rel_dir:d ~report_prefix:ghome)
             Skills.core_skills) g_dirs;
       if mode = "self" then begin
         let existing_local =
@@ -399,7 +399,7 @@ let run_check argv =
         let l_dirs = if existing_local = [] then Skills.local_skill_dirs else existing_local in
         List.iter (fun d ->
             List.iter (fun skill ->
-                check_one ~skill ~base:target ~rel_dir:d ~report_prefix:"")
+                check_one ~skill ~release_tag:None ~base:target ~rel_dir:d ~report_prefix:"")
               Skills.dev_skills) l_dirs
       end;
       let stale_list = List.rev !stale in

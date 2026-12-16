@@ -139,11 +139,23 @@ rm -rf "$work/home/.claude/skills/warden"
 rejects "$root/bin/bp3" skills check
 assert grep -q 'E_RENDER_STALE' "$work/out"
 assert grep -q 'warden/SKILL.md' "$work/out"
+# A tagged global upgrade must accept the checkout's untagged DEV_SKILLS.
+"$root/bin/bp3" skills install --harness=all > /dev/null
+git -C "$root" add .pi/skills .claude/skills .agents/skills
 mkdir -p "$work/share-rel"
 printf '{"tag":"v0.3.1","version":"0.3.1"}\n' > "$work/share-rel/RELEASE"
 BP3_SHARE_DIR="$work/share-rel" rejects "$root/bin/bp3" skills check
 assert grep -q 'E_RENDER_STALE' "$work/out"
+assert jq -e --arg home "$BP3_GLOBAL_HOME/" 'all(.error.facts.stale[]; .render | startswith($home))' "$work/out"
+BP3_SHARE_DIR="$work/share-rel" "$root/bin/bp3" skills install --global --harness=all > /dev/null
+BP3_SHARE_DIR="$work/share-rel" "$root/bin/bp3" skills check > "$work/check-upgrade.json"
+assert jq -e --slurpfile before "$work/check-fresh.json" '.ok and .skills_checked == $before[0].skills_checked' "$work/check-upgrade.json"
+dev=.pi/skills/using-bp3/SKILL.md
+printf '\nchanged body\n' >> "$root/$dev"
+BP3_SHARE_DIR="$work/share-rel" rejects "$root/bin/bp3" skills check
+assert jq -e --arg dev "$dev" '.error.code=="E_RENDER_STALE" and [.error.facts.stale[].render]==[$dev]' "$work/out"
 BP3_SHARE_DIR="$work/share-rel" "$root/bin/bp3" skills install --harness=all > /dev/null
+assert git -C "$root" diff --exit-code -- .pi/skills .claude/skills .agents/skills
 BP3_SHARE_DIR="$work/share-rel" "$root/bin/bp3" skills check > "$work/check-tagged.json"
 assert jq -e '.ok == true and .skills_checked > 0' "$work/check-tagged.json"
 "$root/bin/bp3" skills install --harness=all > /dev/null
