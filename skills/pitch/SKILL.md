@@ -259,3 +259,118 @@ other depths or later revisions. Reopen materially changed obligations only;
 keep unaffected decisions with their original evidence. Ask for one review
 of the finished text; stop on consequential gaps. A new sketch must first
 be reflected in that text.
+
+## Hand off the reviewed text
+
+**TL;DR** Translate one approved revision into the target's existing
+`quest.json`. Prove it still says what the owner reviewed. Stop at proposed.
+
+1. Freeze the exact saved, approved `quest.md` privately. Screen for private
+   content, embedded transcripts and unresolved decisions. Never silently
+   redact: review a cleaned revision first. Record its Git blob ID with
+   `git hash-object --no-filters -- "$file"` for this attempt. No private
+   sources, drawings, PNGs or thread packets go in either published file.
+2. Give a fresh author **only** that text and the target repository at the
+   intended base. Use a clean isolated view without prior candidates. No
+   board, chat, pickup log, raw threads, older generated plan or other
+   session context as intent. Example brief: “Derive one proposed v1 Quest
+   Book. List consequential gaps instead of making choices. Show where each
+   reviewed requirement appears in its contract and proof.” If author
+   isolation is unavailable, pause. If a choice such as core vs dev is
+   missing, return it to Markdown for review. Don't fill gaps from memory.
+3. Follow the current target's `/quest` authoring procedure **through
+   validation only**, not adoption or activation. Inspect `bp3 config`,
+   rules, terms, grading, craft, current implementation, tests, domain and
+   research constraints. Run `bp3 pass render quest --stage entry --intent
+   "<reviewed intent>"` and fan out configured non-skipped prompt stubs
+   verbatim. Investigate conflicts; return any change in intent to review.
+   Use naming and existing conventions, not a new compiler or schema.
+4. Map identity to v1 quest, date, title, tldr, proposed status, goal type,
+   home repo, bump and exact prerequisites. Inherit target lifecycle unless
+   explicitly overridden; check effective lifecycle, applicable blast radius
+   and domain rules. Map purpose/demo/research to shape, boundaries to scope,
+   interface to contract, internals and alternatives to design, attributed
+   choices to decisions and findings to red_chair. Keep shared constraints
+   there; place local exceptions in the node's chapters. Each flat node gets
+   concrete identity, one-line tldr, kind, lane, dependencies, intent, output
+   paths and acceptance: objective, prove_by, done_when, trace. Confirm
+   paths, parser and actual grader visibility against the installed version
+   (bp3 sources: src/quest/layout.ml, quest_spec.ml and brief.ml). A proof
+   only present in prose won't reach a grader.
+5. Prepare a **fresh** target draft desk via `bp3 harness desk prepare
+   --draft <draft-id>`. Verify its checkout, branch, base, clean status and
+   repo identity; never write to master. Stage the pair there with the Bash
+   example below, from that desk's physical root. Pass a validated slug,
+   the frozen clean text, candidate JSON, live Markdown and approved blob
+   ID. Use only regular files from verified locations. Ensure no rival
+   filesystem changes; reject tracked, occupied, ignored or escaping
+   destinations and symlink components. Repeat containment and source
+   checks before writing and after validation.
+
+```bash
+pitch_pair() (
+  local slug=$1 archive plan parent path current
+  [[ $slug =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$ ]] || exit 1
+  [[ $(git rev-parse --show-toplevel) == "$(pwd -P)" && $(git branch --show-current) == draft/* ]] || exit 1
+  for path in "$2" "$3" "$4"; do [[ -f $path && ! -L $path ]] || exit 1; done
+  current=$(git hash-object --no-filters -- "$4") || exit 1
+  [[ $current == "$5" ]] && cmp -s "$2" "$4" || exit 1
+  jq -e --arg slug "$slug" '.version==1 and .quest==$slug and .status=="proposed"' "$3" >/dev/null || exit 1
+  archive=docs/pitches/$slug
+  plan=docs/quests/$slug
+  for parent in docs docs/pitches docs/quests; do
+    [[ ! -L $parent && ( ! -e $parent || -d $parent ) ]] || exit 1
+  done
+  for path in "$archive/quest.md" "$plan/quest.json"; do
+    [[ ! -e ${path%/*} && ! -L ${path%/*} ]] || exit 1
+    git check-ignore -q -- "$path" && exit 1
+    [[ $? == 1 ]] || exit 1
+    current=$(git ls-files -- "${path%/*}") || exit 1
+    [[ -z $current ]] || exit 1
+  done
+  mkdir -p docs/pitches docs/quests || exit 1
+  mkdir "$archive" "$plan" || exit 1
+  for path in "$archive" "$plan"; do
+    [[ $(cd -P "$path" && pwd -P) == "$(pwd -P)/$path" ]] || exit 1
+  done
+  cp -n "$2" "$archive/quest.md" && cmp -s "$2" "$archive/quest.md" &&
+    cp -n "$3" "$plan/quest.json" && cmp -s "$3" "$plan/quest.json" &&
+    cmp -s "$4" "$archive/quest.md" || {
+      printf 'Incomplete draft: %s and %s\n' "$archive" "$plan" >&2
+      exit 1
+    }
+)
+```
+
+The only deliverables are `docs/pitches/<slug>/quest.md` and
+`docs/quests/<slug>/quest.json`. This is not an atomic two-file update.
+On any failure or interruption report the desk, both paths and what was
+actually written. Treat either file alone as **incomplete**. Never adopt,
+overwrite or delete a partial or previous pair. Recover in a fresh desk
+after comparison; consume only a verified matching pair.
+
+### Check structure and meaning independently
+
+**TL;DR** A passing parser is not a fidelity verdict.
+
+- In the candidate desk run `bp3 pass render quest --stage exit --quest
+  <slug>`, fan out all returned stubs verbatim, address findings per
+  `/quest` and record dispositions. Run `bp3 q check <slug>`. Report
+  dependency warnings, real errors and skipped checks. Do not work around
+  hard failures. Recheck the exact final pair after any correction.
+- Compare each reviewed requirement to the actual JSON field and node
+  proof; reverse the comparison to catch inventions. Include inputs,
+  outputs, exclusions, paths, prerequisites, failure behavior and completion.
+  Use an independent reader to attack this comparison. In scratch copies
+  remove acceptance.objective (checker must reject); remove a same-ID
+  condition from a frame rename rule or weaken core membership to XOR
+  (fidelity must reject); add an unrequested behavior (also reject).
+- Give a different cold reader **only the resulting JSON and target repo**
+  with the archive and private sources withheld. Ask what to build, where,
+  and how to prove it. Compare their answer to the reviewed text. Missing
+  or invented behavior blocks handoff even when the structural check passes.
+- Recheck approved bytes, editor state, thread changes and candidate
+  identity. Report the exact pair, checks run, independent findings,
+  unresolved issues and next action. Leave only the final slug or blocker
+  reference in the pickup note. No automatic commit, activation, execution,
+  deployment or release.

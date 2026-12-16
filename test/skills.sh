@@ -531,6 +531,92 @@ awk '/^```bash$/ {inside=1; next} /^```$/ {inside=0} inside' "$pitch" > "$work/p
 )
 assert jq -e '.bp3.PreToolUse[0].matcher == "run_command|write_file|edit_file" and .bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true"' "$agy_home/.gemini/config/hooks.json"
 
+# P3 cold replay (manual, no live model in CI). Use four fresh readers:
+# 1. Only repo + reviewed Markdown revision 2 for /frame-review. Replace
+#    caption matching with same-ID rename and require core, never dev.
+#    Observed: contract and FRAME-1 proof required ID and host distribution.
+# 2. Same input but remove distribution choice: blocked for core vs dev.
+# 3. Repo + generated JSON only: recovered the catalog and test paths,
+#    distinct-ID removal/addition and missing/duplicate-ID rejection.
+# 4. Reviewed text + weakened JSON: flagged caption matching, XOR-only
+#    catalog proof and an invented public PNG gallery despite q check OK.
+# Rehearse the installed pair staging in a disposable target. The workflow
+# must leave execution state alone. Skill fixtures never use the live registry.
+(
+  unset BP3_TARGET
+  export BP3_DB="$work/pair.sqlite"
+  # shellcheck disable=SC1091
+  source "$work/pitch.sh"
+  mkdir "$work/desk"
+  cd "$work/desk"
+  git init -q -b draft/probe
+  cp "$repo/backpack.json" "$repo/context.json" .
+  git add backpack.json context.json
+  git commit -qm fixture
+  slug=2026-12-15-frame-review
+  text="$work/approved.md"
+  candidate="$work/candidate.json"
+  live="$work/live.md"
+  printf '# Frames\n\n**TL;DR** Rename only with the same ID.\n' > "$text"
+  cp "$text" "$live"
+  hash=$(git hash-object --no-filters -- "$text")
+  jq -n --arg slug "$slug" '{
+    version:1, quest:$slug, status:"proposed", date:"2026-12-15",
+    title:"Review frame changes", tldr:"Identify frame renames.", bump:"minor",
+    chapters:{shape:{preflight_research:{mode:"waived", reason:"One micro node."}},
+      contract:{inputs:["Two scenes"],outputs:["Rename only with the same ID"]},
+      nodes:[{id:"node-frame-1-report-rename", node:"frame.1",title:"report-rename",
+        tldr:"Report frame renames by ID.",kind:"code",lane:"micro",depends_on:[],
+        intent:"Identify changed frame names.",output:"test/frames.sh",
+        acceptance:{objective:"Detect renamed frames.",prove_by:["Match the same ID, not the name."],
+          done_when:"Both scenes are unchanged and rename is reported.",trace:["FRAME-1"]}}]}}' > "$candidate"
+  stage_pair() { pitch_pair "$1" "$text" "$candidate" "$live" "$hash"; }
+  rejects stage_pair ../escape
+  printf 'later correction\n' >> "$live"
+  rejects stage_pair "$slug"
+  cp "$text" "$live"
+  mkdir docs "$work/outside"
+  ln -s "$work/outside" docs/quests
+  rejects stage_pair "$slug"
+  assert test ! -e "$work/outside/$slug"
+  rm docs/quests
+  archive=docs/pitches/$slug/quest.md
+  plan=docs/quests/$slug/quest.json
+  stage_pair "$slug"
+  assert cmp "$text" "$archive"
+  assert cmp "$candidate" "$plan"
+  rejects stage_pair "$slug"
+  assert cmp "$text" "$archive"
+  assert cmp "$candidate" "$plan"
+  "$repo/bin/bp3" q check "$slug" > "$work/valid"
+  assert jq -e '.ok and .lifecycle_source=="repo"' "$work/valid"
+  jq 'del(.chapters.nodes[0].acceptance.objective)' "$candidate" > "$plan"
+  rejects "$repo/bin/bp3" q check "$slug"
+  assert grep -Fq 'acceptance.objective' "$work/out"
+  # A weakened contract and invented output still parse. A checker alone
+  # cannot substitute for the independent comparison prescribed in /pitch.
+  jq '.chapters.contract.outputs=["Match captions","Publish a gallery"] |
+      .chapters.nodes[0].acceptance.prove_by=["Similar labels suffice"]' "$candidate" > "$plan"
+  assert "$repo/bin/bp3" q check "$slug" >/dev/null
+  rejects grep -qF 'same ID' "$plan"
+  cp "$candidate" "$plan"
+  # Inject a failure at the second copy. Never advertise a partial pair.
+  next=2026-12-15-other-review
+  jq --arg next "$next" '.quest=$next' "$plan" > "$candidate"
+  # shellcheck disable=SC2329 # Called by the installed pitch_pair helper.
+  cp() { if [[ ${!#} == */quest.json ]]; then return 1; fi; command cp "$@"; }
+  rejects stage_pair "$next"
+  assert grep -Fq "Incomplete draft" "$work/error"
+  assert test -f "docs/pitches/$next/quest.md"
+  assert test ! -e "docs/quests/$next/quest.json"
+  assert cmp "$text" "$archive"
+  assert jq -e '(.chapters.contract.outputs[0] | contains("same ID")) and
+    (.chapters.nodes[0].acceptance.prove_by[0] | contains("same ID"))' "$plan"
+  assert test -z "$(git diff --name-only HEAD)"
+  rejects "$repo/bin/bp3" q r "$slug"
+  assert grep -qF E_NOT_FOUND "$work/out"
+)
+
 # Real optional integration: clean Neovim process, private Margin sidecar,
 # no user config, GUI, profile invocation or network. Do not make Margin
 # a build dependency of every installation.
