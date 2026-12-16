@@ -539,6 +539,15 @@ if command -v margin >/dev/null && command -v nvim >/dev/null; then
     export MARGIN_DATA_DIR="$work/margin" MARGIN_CONFIG="$work/config.json" NVIM_LOG_FILE="$work/nvim.log"
     file="$(cd "$work" && pwd -P)/review.md"
     printf '# Queue\n\n**TL;DR** Sort oldest first.\n\nWhy oldest?\n\nAdd a tie break.\n' > "$file"
+    printf '\n## Failure and proof\n\n**TL;DR** Reject missing time before mutation.\n\nRemove time, expect an error and an unchanged queue.\n' >> "$file"
+    # shellcheck disable=SC2329 # Invoked by assert and rejects.
+    summaries() {
+      awk '/^#+ / {n++; if (getline <= 0) exit 1; if ($0 == "") getline
+        if (!/^\*\*TL;DR\*\* .+/) exit 1} END {if (n < 2) exit 1}' "$1"
+    }
+    assert summaries "$file"
+    grep -v 'Reject missing time' "$file" > "$work/no-summary"
+    rejects summaries "$work/no-summary"
     margin open "$file" >/dev/null
     margin thread "$file" add --kind question --line 5 --body 'Can it reverse?' >/dev/null
     margin thread "$file" add --kind directive --line 7 --body 'Use stable IDs.' >/dev/null
@@ -550,9 +559,24 @@ if command -v margin >/dev/null && command -v nvim >/dev/null; then
     rpc() { nvim --server "$sock" --remote-expr "$1"; }
     # shellcheck disable=SC1091
     source "$work/pitch.sh"
+    rpc 'execute("set noautoread")' >/dev/null
+    cp "$file" "$work/baseline"
+    printf 'External change\n' >> "$file"
+    rejects review_stamp "$sock" "$file"
+    assert test "$(rpc '&modified')" = 0
+    cp "$work/baseline" "$file"
+    rpc 'execute("edit")' >/dev/null
     first=$(review_stamp "$sock" "$file")
     rejects review_stamp "$work/missing.sock" "$file"
-    rejects review_stamp "$sock" "$file" "$sock"
+    (
+      peer="$work/peer.sock"
+      nvim -u NONE -i NONE --headless --listen "$peer" "$file" > "$work/peer.out" 2>&1 &
+      other=$!
+      trap 'kill "$other" 2>/dev/null || true; wait "$other" 2>/dev/null || true' EXIT
+      for _ in {1..100}; do [ ! -S "$peer" ] || break; sleep .05; done
+      assert review_stamp "$peer" "$file" > /dev/null
+      rejects review_stamp "$sock" "$file" "$peer"
+    )
     rejects review_stamp "$sock" "$work/good.md"
     rpc 'setline(3, "**TL;DR** Sort newest first.")' >/dev/null
     rpc 'execute("write")' >/dev/null
@@ -568,13 +592,21 @@ if command -v margin >/dev/null && command -v nvim >/dev/null; then
     saved=$(review_stamp "$sock" "$file")
     quote=$(jq -er '.data.files[0].threads[0].anchor.exact' "$work/packet")
     assert unique_quote "$file" "$quote"
-    printf '%s\n%s\n' "$quote" "$quote" > "$work/ambiguous"
-    rejects unique_quote "$work/ambiguous" "$quote"
-    rejects unique_quote "$file" 'Removed quotation'
-    rpc 'setline(5, "Unsaved revision")' >/dev/null
+    assert summaries "$file"
+    assert grep -qF 'expect an error and an unchanged queue' "$file"
+    rpc 'setline(1, "Unsaved revision")' >/dev/null
+    cp "$file" "$work/submitted"
+    printf '%s\n' "$quote" >> "$file"
+    rejects unique_quote "$file" "$quote"
     rejects review_stamp "$sock" "$file"
-    assert test "$(rpc 'getline(5)')" = 'Unsaved revision'
-    assert grep -qxF 'Why oldest?' "$file"
+    grep -vxF "$quote" "$work/submitted" > "$file"
+    rejects unique_quote "$file" "$quote"
+    rejects review_stamp "$sock" "$file"
+    margin emit "$file" --format json > "$work/unanchored"
+    assert jq -e '.data.files[0].threads[0] | .anchor.exact=="Why oldest?" and
+      .messages[0].body=="Can it reverse?" and (.resolved|not)' "$work/unanchored"
+    assert test "$(rpc 'getline(1)')" = 'Unsaved revision'
+    cp "$work/submitted" "$file"
     rpc 'execute("undo")' >/dev/null
     restored=$(review_stamp "$sock" "$file")
     assert test "$restored" != "$saved"

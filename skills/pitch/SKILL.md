@@ -231,13 +231,19 @@ review_stamp() (
   [[ $# == 2 && -S $1 && -f $2 && ! -L $2 ]] || exit 1
   local state
   state=$(nvim --server "$1" --remote-expr \
-    'json_encode([resolve(expand("%:p")),bufnr("%"),b:changedtick,mode(),&modified,&readonly,&modifiable])') || exit 1
-  jq -ce --arg path "$2" 'select(.[0]==$path and .[3:]==["n",0,0,1])' <<<"$state" || exit 1
+    'json_encode([resolve(expand("%:p")),bufnr("%"),b:changedtick,mode(),&modified,&readonly,&modifiable,&fileformat,&fileencoding,&bomb,readfile(expand("%:p"),"b") ==# getline(1,"$") + (&endofline ? [""] : [])])') || exit 1
+  jq -ce --arg path "$2" 'select(.[0]==$path and .[3:8]==["n",0,0,1,"unix"]
+    and (.[8]=="" or .[8]=="utf-8") and .[9:]==[0,1])' <<<"$state" || exit 1
   board_version "$2"
 )
 ```
 
-Use the canonical absolute filename. Under the same draft guard, recheck
+Pass the confirmed socket then the canonical absolute filename. If several
+sessions could own the review, pass all additional candidates after the file
+to refuse ambiguity and ask the owner. Even a clean buffer may be stale:
+require UTF-8 without BOM, Unix line endings and binary disk equality,
+including the final newline. Repeat the full comparison in the editor at
+the moment of change; use a manual patch for any other encoding or uncertainty. Under the same draft guard, recheck
 the original stamp and thread identities before applying. Make the final
 buffer check and change together inside the editor without yielding, showing
 the diff for the owner to save. If that is not possible, give a patch to
