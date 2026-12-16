@@ -138,7 +138,9 @@ let case_cli_arg_parsing_and_skill_set_completeness _ =
   assert_bool "found repo skills" (List.length entries >= 13);
   List.iter (fun s ->
       assert_bool (s ^ " is a core skill") (List.mem s Skills.core_skills))
-    [ "map"; "induct"; "induct-quest"; "induct-map"; "induct-human-in-loop" ];
+    [ "pitch"; "map"; "induct"; "induct-quest"; "induct-map"; "induct-human-in-loop" ];
+  assert_bool "pitch must reach hosts, not just self"
+    (not (List.mem "pitch" Skills.dev_skills));
   List.iter (fun s ->
       assert_bool (s ^ " is a retired skill") (List.mem s Skills.retired_skills);
       assert_bool (s ^ " is not a core skill") (not (List.mem s Skills.core_skills)))

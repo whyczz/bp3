@@ -24,7 +24,7 @@ for id in add-bp3-skill add-yap-skill using-bp3; do
     assert test -f "$repo/$d/$id/SKILL.md"
   done
 done
-for core in induct induct-quest induct-map induct-human-in-loop quest map icebox naming red-ink warden; do
+for core in induct induct-quest induct-map induct-human-in-loop pitch quest map icebox naming red-ink warden; do
   assert grep -qF 'backpack.json' "$repo/skills/$core/SKILL.md"
   for d in .agents/skills .claude/skills .pi/skills; do
     assert test ! -e "$repo/$d/$core"
@@ -112,6 +112,11 @@ rm -rf "$work/home/.claude/skills/hand-made"
 # Render freshness (followup.2, global.1): checks global CORE_SKILLS + self-local DEV_SKILLS.
 "$root/bin/bp3" skills check > "$work/check-fresh.json"
 assert jq -e '.ok == true and .skills_checked > 0' "$work/check-fresh.json"
+# A drifted global pitch must be detected even in self mode.
+pitch="$work/home/.pi/agent/skills/pitch/SKILL.md"
+printf '\ndrift\n' >> "$pitch"
+rejects "$root/bin/bp3" skills check
+assert grep -qF 'pitch/SKILL.md' "$work/out"
 # Retired Muse JS workflows in self repo are pruned on skills install.
 mkdir -p "$root/.agents/workflows"
 for wf in node-loop induct-grade induct-land induct-node bp3g-node; do
@@ -150,6 +155,7 @@ assert jq -e '.defaultModel == "keep" and .skills == ["/extra","!**/ignored/**",
 for d in .pi/agent/skills .gemini/config/skills .claude/skills .codex/skills .muse/skills; do
   assert test -f "$work/home/$d/induct/SKILL.md"
   assert test -f "$work/home/$d/induct-human-in-loop/SKILL.md"
+  assert grep -qx 'name: pitch' "$work/home/$d/pitch/SKILL.md"
   for retired in traverse traverse-no-human bp3g bp3g-frame bp3g-no-human bp3g-landing-demo induct-inline induct-inline-yolo induct-yolo induct-quest-yolo induct-map-yolo; do
     assert test ! -e "$work/home/$d/$retired"
   done
@@ -433,6 +439,53 @@ touch "$agy_host/README.md"
 git -C "$agy_host" add -A && git -C "$agy_host" commit -qm init
 BP3_GLOBAL_HOME="$agy_home" BP3_TARGET="$agy_host" BP3_COMPLETIONS_DIR="$work/comp-agy" "$repo/bin/bp3" skills install --harness=agy >/dev/null
 assert test ! -e "$agy_host/.agents"
+assert test -f "$agy_home/.gemini/config/skills/pitch/SKILL.md"
+
+# Run the actual installed instructions in separate repos and a linked desk.
+# No user home, real whiteboard or live quest database participates.
+for request in '/pitch a new' '/pitch improve' '/pitch resume' '/quest' '/map' '/red-ink'; do
+  assert grep -qF "$request" "$pitch"
+done
+awk '/^```bash$/ {inside=1; next} /^```$/ && inside {exit} inside' "$pitch" > "$work/pitch.sh"
+(
+  # shellcheck disable=SC1091
+  source "$work/pitch.sh"
+  for project in "$agy_self" "$agy_host"; do
+    cd "$project"
+    rejects pitch_dir demo
+    printf '.bp3/\n' > .gitignore
+    mkdir -p .bp3/pitches/demo
+    dir=$(pitch_dir demo)
+    assert test "$dir" = "$(pwd -P)/.bp3/pitches/demo"
+    printf '%s\n' "$project" > "$dir/quest.md"
+    rejects pitch_dir ../demo
+    ln -s demo .bp3/pitches/link
+    rejects pitch_dir link
+    git add -f .bp3/pitches/demo/quest.md
+    rejects pitch_dir demo
+    git reset -q -- .bp3/pitches/demo/quest.md
+    assert test "$(git hash-object .gitignore)" = "$(printf '.bp3/\n' | git hash-object --stdin)"
+  done
+  assert grep -qxF "$agy_self" "$agy_self/.bp3/pitches/demo/quest.md"
+  git worktree add -q --detach "$work/pitch desk" HEAD
+  cd "$work/pitch desk"
+  assert test "$(pitch_dir demo)" = "$dir"
+  assert grep -qxF "$agy_host" "$dir/quest.md"
+  board="$dir/board.excalidraw"
+  printf '%s\n' '{"elements":[{"id":"frame"},{"id":"note"}]}' > "$board"
+  start=$(board_version "$board")
+  printf '%s\n' '{"elements":[{"id":"frame","name":"A"},{"id":"note"}]}' > "$dir/a.excalidraw"
+  printf '%s\n' '{"elements":[{"id":"frame","name":"B"},{"id":"note"}]}' > "$dir/b.excalidraw"
+  rejects promote_board demo "$start" missing.excalidraw
+  assert test "$(board_version "$board")" = "$start"
+  promote_board demo "$start" b.excalidraw
+  rejects promote_board demo "$start" a.excalidraw
+  assert grep -qF '"name":"B"' "$board"
+  assert grep -qF '"name":"A"' "$dir/a.excalidraw"
+  assert grep -qF '"id":"note"' "$dir/a.excalidraw"
+  rm "$board"
+  assert test -f "$(pitch_dir demo)/quest.md"
+)
 assert jq -e '.bp3.PreToolUse[0].matcher == "run_command|write_file|edit_file" and .bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true"' "$agy_home/.gemini/config/hooks.json"
 
 # fast-agy-induct skills.1 + predictor-tickets-bundle skills.1 (#9, #11a):
@@ -842,7 +895,14 @@ done
 # retire-legacy-md-and-convert-to-json skills.1: strictly JSON-only bp3 books with zero legacy .md compat or --scaffold drift
 legacy_pat='QUEST\.md|NODE\.md|LOG\.md|FEEDBACK\.md|ICEBOX\.md|GRADING\.md|CONSTRAINTS\.md|CONTEXT\.md|docs/concepts\.json|--scaffold|red-ink\.md'
 for dir in "${core_dirs[@]}"; do
-  assert test -z "$(grep -rnE "$legacy_pat" "$dir"/*/SKILL.md || true)"
+  # The one private pickup log is not legacy Quest Book state.
+  for file in "$dir"/*/SKILL.md; do
+    if [ "$file" = "$dir/pitch/SKILL.md" ]; then
+      assert test -z "$(awk '{gsub(/[.]bp3\/pitches\/<id>\/LOG[.]md|quest[.]md,LOG[.]md,[.]publish/, ""); print}' "$file" | grep -E "$legacy_pat" || true)"
+    else
+      assert test -z "$(grep -nE "$legacy_pat" "$file" || true)"
+    fi
+  done
 done
 for dir in "${dev_dirs[@]}"; do
   assert test -z "$(grep -rnE "$legacy_pat" "$dir/using-bp3/SKILL.md" || true)"
