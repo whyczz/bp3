@@ -89,9 +89,20 @@
       "rank": 1,
       "evidence_ref": "metrics:node-pitch-1-start-resume",
       "proposal": "Track missing author samples in the existing Pi codemode handoff ticket #110, not a duplicate.",
-      "target": "src/quest/metrics.ml",
-      "disposition": "skipped",
-      "reason": "Already tracked; no instrumentation changes in this skill quest."
+      "target": "src/quest/pi_tx.ml:casts_handoff and src/quest/metrics_io.ml:author_pass",
+      "disposition": "applied 4f12b10d",
+      "reason": "Tracking only: the original Pitch audit linked all three gaps to existing bp3 ticket #110. The instrumentation fix remains open; no duplicate or inferred author samples.",
+      "ticket": 110,
+      "reproduction": {
+        "read": "bp3 q 2026-12-14-pitch metrics r",
+        "handoffs_by_node": {
+          "node-pitch-1-start-resume": ["11f184fd", "7b5a4e96", "c824f6cf"],
+          "node-pitch-2-markdown-review": ["19f8704b", "91da9958"],
+          "node-pitch-3-quest-handoff": ["ab75faa2"]
+        },
+        "observed": "6/6 grade samples, 0/6 author samples. The codemode helper printed only the first 175 characters of combined commit and handoff output. All six results contained grade preparation but none contained handed_off.",
+        "control": "For future helper calls return the complete structured receipt (ok, quest, node, commit, state) instead of truncating it. Never infer attribution from a commit banner, adjacent session or grade preparation alone. Keep ambiguous joins unmeasured."
+      }
     }
   ]
 }
