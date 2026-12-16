@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "quest": "2026-12-14-pitch",
+  "date": "2026-12-16",
+  "human_feedback": {
+    "summary": "No post-landing owner feedback yet. Owner requested standalone Pitch before the Margin plans.",
+    "surprises": []
+  },
+  "warden_summary": {
+    "sessions_scanned": 8,
+    "human_turns_count": 1,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "coverage_gap": 3,
+        "cycle_outlier": 1
+      },
+      "by_layer": {
+        "git": 4,
+        "session": 0
+      },
+      "total": 4
+    },
+    "grade_rule_ids": {
+      "craft.explicit-over-implicit": 1
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-pitch-1-start-resume:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Three cycles: strengthen pickup proof and distinguish an unreadable note from a mismatch. Fixed by 7b5a4e96 and c824f6cf."
+    },
+    {
+      "rule_id": "coverage_gap",
+      "severity": "minor",
+      "evidence_ref": "metrics:node-pitch-1-start-resume",
+      "observed": "0/3 handoffs measured",
+      "classification": "TP",
+      "assessment": "Author window missing from scrape, not a missing independent verdict. See bp3 ticket #110."
+    },
+    {
+      "rule_id": "coverage_gap",
+      "severity": "minor",
+      "evidence_ref": "metrics:node-pitch-2-markdown-review",
+      "observed": "0/2 handoffs measured",
+      "classification": "TP",
+      "assessment": "Author window missing from scrape, not a missing independent verdict. See bp3 ticket #110."
+    },
+    {
+      "rule_id": "coverage_gap",
+      "severity": "minor",
+      "evidence_ref": "metrics:node-pitch-3-quest-handoff",
+      "observed": "0/1 handoffs measured",
+      "classification": "TP",
+      "assessment": "Author window missing from scrape, not a missing independent verdict. See bp3 ticket #110."
+    }
+  ],
+  "rule_ids": [
+    "coverage_gap",
+    "cycle_outlier"
+  ],
+  "human_involvement": {
+    "total_turns": 1,
+    "patterns": [
+      "The owner expanded the planning follow-up to Margin, not the Pitch execution scope. No human gate or override."
+    ]
+  },
+  "evidence": {
+    "cycles": [
+      3,
+      2,
+      1
+    ],
+    "graded_commits": [
+      "c824f6cf",
+      "91da9958",
+      "ab75faa2"
+    ],
+    "verification": "39/39 suites, eight verbatim specialist briefs, zero edited. Grade wall 625.154s, tools 392.147s. Author timing unavailable.",
+    "cold_replay": "Use demo/frames.md alone for the fresh author and demo/frames.json alone for a separate implementation reader. For the gap test remove all host/core/dev choices; expect clarification. demo/demo.sh demonstrates safe staging and the limits of structural validation. No live model in CI."
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "metrics:node-pitch-1-start-resume",
+      "proposal": "Track missing author samples in the existing Pi codemode handoff ticket #110, not a duplicate.",
+      "target": "src/quest/metrics.ml",
+      "disposition": "skipped",
+      "reason": "Already tracked; no instrumentation changes in this skill quest."
+    }
+  ]
+}

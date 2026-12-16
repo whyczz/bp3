@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "quest": "2026-12-15-frame-review",
+  "status": "proposed",
+  "date": "2026-12-15",
+  "title": "Frame rename review",
+  "tldr": "Propose a core bp3 skill /frame-review for every managed host and self, never dev-only.",
+  "goal_type": "default",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "depends_on": [],
+  "closes_tickets": [],
+  "chapters": {
+    "shape": {
+      "problem": "Similar captions can belong to different frames, making caption-based rename detection unreliable.",
+      "goal": "Provide instructions for local review of frame renames across two saved native Excalidraw scenes.",
+      "demo": [
+        "Review two scenes where active frame f1 changes name from Draft to Final alongside other edits: report f1, Draft, Final.",
+        "Replace f1 with f2 under the same name: removal/addition, not a rename.",
+        "Supply duplicate active frame IDs in one scene: reject before reporting."
+      ],
+      "success_picture": [
+        "Every managed host and self sees /frame-review through the core catalog.",
+        "Only continuing active frames with changed names produce rename reports."
+      ],
+      "preflight_research": {
+        "mode": "waived",
+        "reason": "One micro node reuses the existing skill catalog and setup without a stack change; inspect the local catalog and waive external research."
+      }
+    },
+    "scope": {
+      "in": [
+        "Instructions in skills/frame-review/SKILL.md",
+        "Core registration in src/skills/skills.ml",
+        "Explicit catalog membership tests in test/unit/test_skills.ml",
+        "Local comparison of active frames in two native Excalidraw scenes"
+      ],
+      "out": [
+        "Dev-only registration",
+        "Screenshot review",
+        "Caption similarity matching",
+        "Agent execution",
+        "Review-time writes or network access",
+        "New runtime, CLI or database"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Earlier saved native Excalidraw scene",
+        "Later saved native Excalidraw scene"
+      ],
+      "outputs": [
+        "For each continuing active frame whose name changed, report its ID, old name and new name.",
+        "Different IDs represent removal/addition, not a rename.",
+        "Reject missing or duplicate active frame IDs in either scene before reporting."
+      ],
+      "error_codes": []
+    },
+    "design": {
+      "summary": "Reuse bp3 skill setup to distribute instructions only. Validate active frame identities before comparing names by shared ID.",
+      "data_models": [
+        "Each scene supplies active frames with ID and name.",
+        "A rename consists of frame ID, old name and new name."
+      ],
+      "state_machine": [
+        "Read both scenes -> select active frames -> validate IDs in each scene.",
+        "Missing or duplicate ID -> reject before reporting.",
+        "Valid IDs -> compare continuing frames -> report changed names."
+      ],
+      "functions": [
+        "Select active frames from each saved scene.",
+        "Check that each active frame has an ID unique within its scene.",
+        "Match by ID only and compare old and new names."
+      ],
+      "layout": [
+        "skills/frame-review/SKILL.md: local review instructions and examples",
+        "src/skills/skills.ml: core_skills registration",
+        "test/unit/test_skills.ml: explicit catalog assertions"
+      ],
+      "names": [
+        "/frame-review: public skill",
+        "frame-review: catalog ID",
+        "Skills.core_skills: included",
+        "Skills.dev_skills: excluded"
+      ],
+      "concepts": [
+        "Continuing frame: active in both scenes with the same ID.",
+        "Rename: a continuing frame whose name changed.",
+        "Different IDs indicate removal/addition even when names match."
+      ],
+      "pseudocode": [
+        "before, after = active_frames(earlier), active_frames(later)",
+        "Reject before reporting if either set contains a missing or duplicate ID.",
+        "For each ID shared by before and after:",
+        "  If before[ID].name != after[ID].name: report ID, before[ID].name, after[ID].name"
+      ],
+      "diagrams": [
+        {
+          "title": "Local rename review",
+          "format": "ascii",
+          "lines": [
+            "Two saved scenes -> active frames -> validate IDs",
+            "  invalid -> reject before reporting",
+            "  valid -> shared IDs -> changed names -> ID, old name, new name"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Match captions by similarity.",
+          "why_rejected": "Similar captions can refer to different frames."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "An active frame has a missing or duplicate ID.",
+          "mitigation": "Reject the comparison before reporting."
+        },
+        {
+          "scenario": "A replacement frame retains the old name but has a different ID.",
+          "mitigation": "Treat it as removal/addition, never a rename."
+        },
+        {
+          "scenario": "The skill is registered only for development.",
+          "mitigation": "Assert explicit core membership and absence from dev_skills."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Frame identity, owner revision 2",
+        "before": "Match captions by similarity.",
+        "after": "Compare active frames by ID only.",
+        "owner_words": "Matching captions by similarity was rejected because they can refer to different frames."
+      }
+    ],
+    "red_chair": {
+      "findings": [],
+      "open_questions": [],
+      "context_citations": []
+    },
+    "nodes": [
+      {
+        "id": "node-frame-1-report-rename",
+        "node": "frame.1",
+        "title": "Report rename",
+        "tldr": "Report old and new frame name iff a continuing active frame has the same ID and a changed name.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [],
+        "intent": "Deliver /frame-review as a core instructions-only skill for every managed host and self using the existing skill setup.",
+        "output": "Add skills/frame-review/SKILL.md, register frame-review in core_skills in src/skills/skills.ml and update test/unit/test_skills.ml.",
+        "acceptance": {
+          "objective": "Make local frame rename review available through the core catalog and report only same-ID active-frame name changes.",
+          "prove_by": [
+            "Inspect the existing skill catalog and setup; assert frame-review belongs to Skills.core_skills and not Skills.dev_skills.",
+            "Verify every managed host and self sees the skill through the existing setup.",
+            "Exercise a same-ID rename alongside other edits and check the reported ID and old/new names.",
+            "Exercise the same name with a changed ID and verify removal/addition rather than a rename.",
+            "Exercise duplicate-ID rejection and verify no report precedes rejection; check missing IDs are likewise rejected.",
+            "Review instructions for native-scene-only local operation without writes, network access or agent execution.",
+            "make check-full"
+          ],
+          "done_when": "Every managed host and self sees the core skill, no unowned behavior is introduced, the examples pass and make check-full passes.",
+          "trace": [
+            "FRAME-1"
+          ]
+        }
+      }
+    ]
+  }
+}
