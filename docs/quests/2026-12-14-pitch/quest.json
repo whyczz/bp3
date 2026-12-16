@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-14-pitch",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-14",
   "title": "Pitch a quest from an editable whiteboard and reviewed Markdown",
   "tldr": "Explore in Excalidraw, review a detailed quest.md with Margin, then generate a proposed v1 quest.json from that text alone.",
@@ -27,19 +27,12 @@
         "mode": "full",
         "summary": "Round 21: docs/pitches/2026-12-14-pitch/quest.md is the only source of intent. User-global core distribution, target-local isolation, explicit catalog checks and full Markdown parity. Reuse existing skill and authoring gates.",
         "files_read": [
-          "docs/pitches/2026-12-14-pitch/quest.md",
-          ".gitignore",
-          "RELEASING.md",
-          "skills/quest/SKILL.md",
-          "skills/add-bp3-skill/SKILL.md",
-          "src/skills/skills.ml",
-          "test/unit/test_skills.ml",
-          "test/skills.sh",
-          "src/quest/chapter.ml",
-          "src/quest/layout.ml",
-          "src/quest/quest_spec.ml",
-          "src/quest/brief.ml",
-          "context.json"
+          "docs/pitches/2026-12-14-pitch/quest.md", ".gitignore",
+          "RELEASING.md", "skills/quest/SKILL.md",
+          "skills/add-bp3-skill/SKILL.md", "src/skills/skills.ml",
+          "test/unit/test_skills.ml", "test/skills.sh",
+          "src/quest/chapter.ml", "src/quest/layout.ml",
+          "src/quest/quest_spec.ml", "src/quest/brief.ml", "context.json"
         ],
         "sota_refs": [
           {
@@ -275,8 +268,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.rules",
-        "context.json#chapters.grading",
+        "context.json#chapters.rules", "context.json#chapters.grading",
         "context.json#chapters.craft"
       ]
     },
@@ -327,15 +319,8 @@
           ],
           "done_when": "The installed skill finds the correct draft across sessions and desks, preserves the last complete drawing and resumes the recorded stage without activating a quest.",
           "trace": [
-            "docs/pitches/2026-12-14-pitch/quest.md#pitch.1",
-            "P1.1",
-            "P1.2",
-            "P1.3",
-            "P1.4",
-            "P1.5",
-            "P1.6",
-            "P1.7",
-            "P1.8"
+            "docs/pitches/2026-12-14-pitch/quest.md#pitch.1", "P1.1", "P1.2",
+            "P1.3", "P1.4", "P1.5", "P1.6", "P1.7", "P1.8"
           ]
         }
       },
@@ -346,9 +331,7 @@
         "tldr": "Turn the visual handoff into one complete Markdown proposal and reconcile edits and anchored Margin threads safely.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-pitch-1-start-resume"
-        ],
+        "depends_on": [ "node-pitch-1-start-resume" ],
         "intent": "Make the entire engineering proposal directly reviewable and make the corrected Markdown self-contained.",
         "output": "skills/pitch/SKILL.md, test/skills.sh",
         "chapters": {
@@ -395,14 +378,8 @@
           ],
           "done_when": "The corrected quest.md stands alone, unresolved decisions remain visible, and review requires neither a new Ghostty instance nor a hidden agent or automatic save notification.",
           "trace": [
-            "docs/pitches/2026-12-14-pitch/quest.md#pitch.2",
-            "P2.1",
-            "P2.2",
-            "P2.3",
-            "P2.4",
-            "P2.5",
-            "P2.6",
-            "P2.7"
+            "docs/pitches/2026-12-14-pitch/quest.md#pitch.2", "P2.1", "P2.2",
+            "P2.3", "P2.4", "P2.5", "P2.6", "P2.7"
           ]
         }
       },
@@ -413,9 +390,7 @@
         "tldr": "Generate a standard v1 Quest Book from reviewed Markdown alone and independently verify structural validity and fidelity.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-pitch-2-markdown-review"
-        ],
+        "depends_on": [ "node-pitch-2-markdown-review" ],
         "intent": "Produce a standard proposed quest without relying on hidden design context or changing planning, grading or execution.",
         "output": "skills/pitch/SKILL.md, test/skills.sh",
         "chapters": {
@@ -458,17 +433,8 @@
           ],
           "done_when": "The candidate passes the real checker and independent fidelity review, both negative controls are recorded, and the reviewed archive and generated JSON agree without introducing another schema or execution path.",
           "trace": [
-            "docs/pitches/2026-12-14-pitch/quest.md#pitch.3",
-            "P3.1",
-            "P3.2",
-            "P3.3",
-            "P3.4",
-            "P3.5",
-            "P3.6",
-            "P3.7",
-            "P3.8",
-            "P3.9",
-            "P3.10",
+            "docs/pitches/2026-12-14-pitch/quest.md#pitch.3", "P3.1", "P3.2",
+            "P3.3", "P3.4", "P3.5", "P3.6", "P3.7", "P3.8", "P3.9", "P3.10",
             "P3.11"
           ]
         }
