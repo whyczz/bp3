@@ -57,21 +57,27 @@ pitch_dir() (
 # List possible pickups without choosing or changing anything.
 pitch_lookup() (
   local root entry dir note count=0
-  root=$(pitch_dir "$1") || exit 1
+  root=$(pitch_dir "$1") || exit 2
+  [[ ! -d ${root%/*} || ( -r ${root%/*} && -x ${root%/*} ) ]] || exit 2
   for entry in "${root%/*}"/*; do
     [[ -d $entry && ! -L $entry ]] || continue
-    dir=$(pitch_dir "${entry##*/}") || exit 1
+    [[ -r $entry && -x $entry ]] || exit 2
+    dir=$(pitch_dir "${entry##*/}") || exit 2
     note=$dir/LOG.md
-    [[ -f $note ]] || continue
+    [[ -f $note && -r $note ]] || exit 2
     case $2 in
       id) [[ $dir == "$root" ]] || continue ;;
-      headline) grep -Fxq -- "# $3" "$note" || continue ;;
-      *) exit 1 ;;
+      headline)
+        grep -Fx -- "# $3" "$note" >/dev/null || {
+          [[ $? == 1 ]] && continue
+          exit 2
+        } ;;
+      *) exit 2 ;;
     esac
     printf '%s\n' "$dir"
     count=$((count + 1))
   done
-  [[ $count == 1 ]]
+  case $count in 0) exit 1 ;; 1) exit 0 ;; *) exit 3 ;; esac
 )
 board_version() (
   [[ ! -L $1 ]] || exit 1
@@ -103,7 +109,9 @@ never execute notes. Example first lines: `# Reading queue`, then
 `Brainstorm · frame S.1 · annotation on right` or `Review · §4 · ordering`.
 Inspect safe existing drafts with missing or differently formatted notes
 manually before treating any lookup as complete. Stop on unreadable paths.
-Show both IDs and ask on multiple matches; don't create on lookup failure.
+Status 1 means no matches (allow a confirmed new idea, not resume); 2 means
+incomplete lookup (stop, ignore partial output); 3 means ambiguous (show
+the IDs and ask). Never pick a winner on error.
 Keep only the headline, stage, active section/frame, issue or decision
 references and final slug in `.bp3/pitches/<id>/LOG.md`. Never treat this
 pickup note as design authority. Resume that position with its surroundings;

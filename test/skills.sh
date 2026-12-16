@@ -479,8 +479,21 @@ awk '/^```bash$/ {inside=1; next} /^```$/ && inside {exit} inside' "$pitch" > "$
   mkdir "$dir/../second"
   printf '# Queue\nBrainstorm · frame S.1 · note on right\n' > "$dir/LOG.md"
   cp "$dir/LOG.md" "$dir/../second/LOG.md"
+  # Simulate a read error even when run as root. It must not yield one match.
+  (
+    # shellcheck disable=SC2329 # Invoked indirectly by the sourced pitch_lookup.
+    grep() { if [[ ${!#} == */second/LOG.md ]]; then return 2; fi; command grep "$@"; }
+    rc=0
+    pitch_lookup demo headline Queue > "$work/partial" || rc=$?
+    assert test "$rc" = 2
+  )
+  rc=0
+  pitch_lookup demo headline Missing || rc=$?
+  assert test "$rc" = 1
   before=$(git hash-object "$dir/LOG.md")
-  rejects pitch_lookup demo headline Queue
+  rc=0
+  pitch_lookup demo headline Queue > "$work/out" || rc=$?
+  assert test "$rc" = 3
   assert grep -qxF "$dir" "$work/out"
   assert grep -qxF "${dir%/*}/second" "$work/out"
   assert test "$before" = "$(git hash-object "$dir/LOG.md")"
