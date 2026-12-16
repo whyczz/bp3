@@ -145,3 +145,111 @@ On conflicting evidence ask. Local drafts are not backups.
 4. When the owner is ready, turn each consequential arrow, annotation and
    choice into explicit Markdown. Revisit the picture only by request;
    reflect any changed decision in the text before proceeding.
+
+## Review the whole design in Markdown
+
+In the private directory, create `quest.md` exclusively or resume its current
+revision. This is now the sole design source, not minutes or an outline.
+Write the full version once. Directly beneath **every heading and subsection**
+put a standalone **TL;DR** paragraph, then enough engineering detail to build
+without the board. Let the owner skim or dive in at their pace. No required
+per-section replies or shortened mode.
+
+Cover these in reading order; explain anything not applicable:
+
+- Outcome and demo: concrete before/after, scope, non-goals, examples and
+  completion. Identity, owning repo, date, proposed bump, lifecycle and impact.
+- Interface: names and concepts in plain words, inputs, outputs, defaults,
+  errors, recovery and authority boundaries. Name what each arrow meant.
+- Internals: typed data, storage, paths, ownership, states and legal transitions,
+  functions, side effects and invariants. Include failure paths and concurrency.
+- Evidence: current behavior with file references, research and alternatives
+  with rejection reasons. Separate owner decisions from recommendations,
+  open questions and review findings with dispositions. Never invent quotes.
+- Execution: prerequisites (including repo-qualified dependencies), then one
+  subsection per node with ID, kind, dependencies, exact files and tests,
+  local inputs, results, behavior, exceptions, failure handling and rejected
+  alternative. Name an objective, discriminating positive and negative checks,
+  completion condition and trace back to reviewed requirements. Include the
+  target's real verification commands. A summary alone never passes.
+
+Example of the expected depth, not a template to copy verbatim:
+
+> ### queue.1 · Order the reading list
+>
+> **TL;DR** Newest first, with a stable tie break.
+>
+> Owner correction: newest, not oldest. Proposed tie break: ascending
+> stable ID. No prerequisites. In src/queue.ml sort saved items by time
+> then ID, return ordered IDs and reject missing timestamps before mutation.
+> Input order alone fails across reloads. In test/queue.ml reverse equal-time
+> input, expect identical output, and test missing time leaves state intact.
+> Done when both checks and the target gate pass. Trace: §2 ordering.
+
+### Run one review pass
+
+**TL;DR** Inspect one saved revision and its threads together; never
+overwrite a newer edit.
+
+1. Preserve exact saved bytes privately before `margin open "$file"` (absolute
+   working Markdown path). Reuse the intended Neovim session, never launch
+   Ghostty or attach by recency. If unavailable give the owner the path and
+   `:edit` command; do not silently create another session. Invite direct edits
+   and Margin questions/directives together, then `:w` and “check”.
+2. On explicit check record the editor stamp below, preserve submitted bytes
+   and `margin emit "$file" --format json` privately before changing anything.
+   Compare the saved diff against the preserved start, not only the moving
+   baseline. Recheck the stamp and packet; if changed stop and reconcile.
+   Never use `margin send` or `:Margin send` to contact this conversation.
+3. Treat direct rewrites as the owner's new text, not blanket approval.
+   Answer questions and handle directives separately; incorporate settled
+   answers in Markdown. Reply with `margin thread "$file" reply --id "$thread"
+   --author agent --body "$answer"`. Check the ID, original quote, surrounding
+   context and current text first. Missing or ambiguous anchors (including
+   repeated passages) keep the original question and quote open. Never guess
+   a new location. Resolve only settled threads. For a single-line quote
+   use the following conservative precheck; an exact line alone is not
+   proof of context. Inspect multiline and relocated anchors manually.
+
+```bash
+unique_quote() {
+  [[ -n $2 && $2 != *$'\n'* ]] || return 1
+  local matches
+  matches=$(grep -Fxc -- "$2" "$1") || return 1
+  [[ $matches == 1 ]]
+}
+```
+
+4. Before editing require exactly one confirmed session and the intended
+   current buffer. Capture this Bash stamp twice; any error, different bytes,
+   identity, buffer number, mode or changedtick means stop, preserve both
+   versions and show the conflict. No forced reload, hidden write or overwrite
+   of unsaved edits. A disk diff cannot prove the buffer is safe.
+
+```bash
+review_stamp() (
+  [[ $# == 2 && -S $1 && -f $2 && ! -L $2 ]] || exit 1
+  local state
+  state=$(nvim --server "$1" --remote-expr \
+    'json_encode([resolve(expand("%:p")),bufnr("%"),b:changedtick,mode(),&modified,&readonly,&modifiable])') || exit 1
+  jq -ce --arg path "$2" 'select(.[0]==$path and .[3:]==["n",0,0,1])' <<<"$state" || exit 1
+  board_version "$2"
+)
+```
+
+Use the canonical absolute filename. Under the same draft guard, recheck
+the original stamp and thread identities before applying. Make the final
+buffer check and change together inside the editor without yielding, showing
+the diff for the owner to save. If that is not possible, give a patch to
+apply manually instead. Never replace from disk behind the editor. Re-read
+the saved result and reconcile threads before refreshing any baseline with
+`margin open "$file" --refresh-base`. Retain the prior submission until the
+new baseline is verified. Record the resume position, not a transcript.
+
+Approval requires explicit owner words for the named scope and exact saved
+revision. Save, Send, silence, scrolling, validation and resolving a thread
+confer no approval. Approval never flows to parents, siblings, children,
+other depths or later revisions. Reopen materially changed obligations only;
+keep unaffected decisions with their original evidence. Ask for one review
+of the finished text; stop on consequential gaps. A new sketch must first
+be reflected in that text.

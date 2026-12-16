@@ -455,7 +455,7 @@ assert test -f "$agy_home/.gemini/config/skills/pitch/SKILL.md"
 # /map migrate two separate books        map: locate both books
 # /red-ink an existing Quest Book        red-ink: require quest.json
 assert grep -q '^description: .*Use /pitch' "$pitch"
-awk '/^```bash$/ {inside=1; next} /^```$/ && inside {exit} inside' "$pitch" > "$work/pitch.sh"
+awk '/^```bash$/ {inside=1; next} /^```$/ {inside=0} inside' "$pitch" > "$work/pitch.sh"
 (
   # shellcheck disable=SC1091
   source "$work/pitch.sh"
@@ -530,6 +530,64 @@ awk '/^```bash$/ {inside=1; next} /^```$/ && inside {exit} inside' "$pitch" > "$
   assert grep -qxF "$agy_host" "$(pickup)/quest.md"
 )
 assert jq -e '.bp3.PreToolUse[0].matcher == "run_command|write_file|edit_file" and .bp3.PreToolUse[0].hooks[0].command == "bp3 q hooks || true"' "$agy_home/.gemini/config/hooks.json"
+
+# Real optional integration: clean Neovim process, private Margin sidecar,
+# no user config, GUI, profile invocation or network. Do not make Margin
+# a build dependency of every installation.
+if command -v margin >/dev/null && command -v nvim >/dev/null; then
+  (
+    export MARGIN_DATA_DIR="$work/margin" MARGIN_CONFIG="$work/config.json" NVIM_LOG_FILE="$work/nvim.log"
+    file="$(cd "$work" && pwd -P)/review.md"
+    printf '# Queue\n\n**TL;DR** Sort oldest first.\n\nWhy oldest?\n\nAdd a tie break.\n' > "$file"
+    margin open "$file" >/dev/null
+    margin thread "$file" add --kind question --line 5 --body 'Can it reverse?' >/dev/null
+    margin thread "$file" add --kind directive --line 7 --body 'Use stable IDs.' >/dev/null
+    sock="$work/review.sock"
+    nvim -u NONE -i NONE --headless --listen "$sock" "$file" > "$work/nvim.out" 2>&1 &
+    editor=$!
+    trap 'kill "$editor" 2>/dev/null || true; wait "$editor" 2>/dev/null || true' EXIT
+    for _ in {1..100}; do [ ! -S "$sock" ] || break; sleep .05; done
+    rpc() { nvim --server "$sock" --remote-expr "$1"; }
+    # shellcheck disable=SC1091
+    source "$work/pitch.sh"
+    first=$(review_stamp "$sock" "$file")
+    rejects review_stamp "$work/missing.sock" "$file"
+    rejects review_stamp "$sock" "$file" "$sock"
+    rejects review_stamp "$sock" "$work/good.md"
+    rpc 'setline(3, "**TL;DR** Sort newest first.")' >/dev/null
+    rpc 'execute("write")' >/dev/null
+    submitted=$(review_stamp "$sock" "$file")
+    assert test "$first" != "$submitted"
+    margin emit "$file" --format json > "$work/packet"
+    assert jq -e '.data.files[0] | (.diff | tostring | contains("newest")) and
+      ([.threads[].kind] == ["question","directive"])' "$work/packet"
+    margin thread "$file" reply --id T1 --author agent --body 'Yes. Newest first.' >/dev/null
+    rpc 'setline(7, "Break ties by stable ID.")' >/dev/null
+    rpc 'execute("write")' >/dev/null
+    assert grep -qxF 'Break ties by stable ID.' "$file"
+    saved=$(review_stamp "$sock" "$file")
+    quote=$(jq -er '.data.files[0].threads[0].anchor.exact' "$work/packet")
+    assert unique_quote "$file" "$quote"
+    printf '%s\n%s\n' "$quote" "$quote" > "$work/ambiguous"
+    rejects unique_quote "$work/ambiguous" "$quote"
+    rejects unique_quote "$file" 'Removed quotation'
+    rpc 'setline(5, "Unsaved revision")' >/dev/null
+    rejects review_stamp "$sock" "$file"
+    assert test "$(rpc 'getline(5)')" = 'Unsaved revision'
+    assert grep -qxF 'Why oldest?' "$file"
+    rpc 'execute("undo")' >/dev/null
+    restored=$(review_stamp "$sock" "$file")
+    assert test "$restored" != "$saved"
+    rpc 'execute("normal! v")' >/dev/null
+    rejects review_stamp "$sock" "$file"
+    margin emit "$file" --format json > "$work/after"
+    assert jq -e '.data.files[0].threads[0] | .anchor.exact=="Why oldest?" and
+      .messages[1].author=="agent" and (.resolved|not)' "$work/after"
+    printf 'pitch: isolated Markdown review passed\n'
+  )
+else
+  printf 'pitch: skipped isolated review (needs nvim and margin)\n'
+fi
 
 # fast-agy-induct skills.1 + predictor-tickets-bundle skills.1 (#9, #11a):
 # induct-quest semantic invariants (receipt, severity gate, agy invoke_subagent
