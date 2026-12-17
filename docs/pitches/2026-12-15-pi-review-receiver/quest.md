@@ -1,13 +1,14 @@
-# Notify Pi · Return the review to its originating conversation
+# Pi review · Save freely, hand back once
 
-**TL;DR** Two inputs, one session boundary. A reviewed Markdown write raises
-a notice. An explicitly submitted drawing returns one review handoff. Neither
-may start a closed session, target a different chat or grant approval.
+**TL;DR** Save as often as you like. In an attached review, use a dedicated
+Markdown shortcut or press Excalidraw Send to have **this agent reply here**.
+One explicit handoff requests one review response, not edits or approval.
 
     Proposed home    bp3 · extensions/bp3/ · alpha · minor
-    Review ID        pi-review-receiver · draft 2 · refreshed 2026-12-17
+    Review ID        pi-review-receiver · draft 3 · owner choice C
     Delivery         receive.0 owner → receive.1 bridge → receive.1b install
-                      → (receive.2 Markdown + receive.3 canvas) → receive.4 Pitch
+                      → receive.1c reply → (receive.2 Markdown + receive.3 canvas)
+                      → receive.4 Pitch
     Caller contract  reusable by bp3 and Book Eater; no quest required
 
 ## 1. Product behavior and scope
@@ -15,9 +16,10 @@ may start a closed session, target a different chat or grant approval.
 **TL;DR** Pi A owns the review. Pi B can be active, busy or in the same
 repo and must still receive nothing. Notifications must not imitate the user.
 
-    Pi A opens a review            Pi B discusses an unrelated issue
-      ├── :w → “Review saved”                         no event
-      └── Send → “Drawing returned · revision <short hash>”       no event
+    Attached Pi A                                    Pi B
+      ├── :w / :wa → saved notice only                nothing
+      ├── Hand back → agent answers saved questions   nothing
+      └── Canvas Send → agent reviews the revision    nothing
 
 If A closed before the handoff, the file or snapshot remains saved. Do not
 start Pi, choose the most recent session or silently reattach B. Reopening
@@ -27,6 +29,8 @@ The receiver is independent of /pitch. Pitch is its first opt-in caller. The pro
 home is the existing bp3 Pi extension because it already handles session
 lifecycle. Confirm that location permits non-bp3 consumers without requiring
 quest state. No agy, new daemon, global filesystem watcher or auto-approval.
+
+Proposed Pi UI: /bp3 review opens Attach, Hand back status and Detach. Select an existing trusted editor and exact members or private canvas launch, confirm the recipient and disclosure before binding. Preserve bare /bp3 status. No shell CLI change. Test cancel, conflict and operation outside a repo.
 
 ## 2. Inputs, outputs and the decision that matters
 
@@ -48,21 +52,59 @@ incoming message. A packet fetched later describes the latest saved content,
 not necessarily the exact bytes at notification time. Label it accordingly.
 Repeated writes are real events; a busy UI may summarize the pending count.
 
+### Markdown hand back
+
+**TL;DR** Save seven buffers, then hand the selected review back once.
+No debounce, inferred consent or prompt typed in Pi.
+
+Proposed normal-mode shortcut: `<leader>mh` (Space m h with this setup).
+The receiver offers a temporary buffer-local mapping only for explicitly
+attached members. Show the selected files, recipient and model-sharing
+scope at bind. Never shadow an existing mapping or change persistent
+configuration. Remove only a still-owned mapping on detach. On conflict,
+report unavailable and preserve manual review. Do not reuse Margin send,
+its profile mappings or an agent subprocess.
+
+Prove a distinct trusted action on the existing editor connection, not an
+extra field on margin.review_saved. Bind a fresh request ID to one keypress;
+carry only a scoped identifier, never arbitrary paths, commands or prompts.
+Validate every member of the explicitly selected set, not all open buffers:
+same binding and review generation, saved and clean, stable buffer identity,
+mode, changedtick, disk bytes and synchronized discussion across collection.
+Use Margin's read-only packet and thread data. Reject the whole request if
+anything is dirty, changed, missing, too large or ambiguous. Never save for
+the owner. Confirm capture in the UI; edits after capture belong to the next
+handoff. Freeze the bounded packet in memory even when Pi is busy. No
+historical archive is required. A new deliberate handoff may repeat text.
+
 ### Excalidraw Send
 
-**TL;DR** Explicit Send returns a durable reference. Comparison is optional
-and must never delay the save or the notice.
+**TL;DR** In an opted-in review, human Send requests a reply about exactly
+the returned drawing. An agent baseline, autosave or lookup cannot do this.
 
-Input: successful canvas result for a launch owned by the live session, plus
-a complete snapshot receipt from Margin. Correlate the launch with the
-attachment; never accept an arbitrary path supplied by the drawing.
+Use the session-owned launch and verified receipt (§5). Compare the exact
+baseline and returned revision, not head. Include the native evidence needed
+to discuss the change. Missing Diffs must not delay the response. A duplicate
+receipt never starts another response. Cancel, failed save or missing receipt:
+preserve any saved work, explain the problem and request no turn.
 
-Output: one visible handoff in A referencing the saved revision. If available,
-include the diff summary; otherwise link to the original. A failed comparison
-is not a failed save. Retry of the same receipt must not duplicate a handoff.
+### The reply in Pi
 
-The proposed pilot is notice-only for both inputs. A model turn would
-require separate approval. A toast does not tell the LLM to start work.
+**TL;DR** The agent answers questions, explains edits and flags unresolved
+decisions in the originating conversation. It cannot act on the design.
+
+Use a visible, labeled custom review message, never a fabricated user
+message. Proposed Pi 1.10.0 boundary: `pi.sendMessage` with `display: true`
+on the message and `{triggerTurn: true, deliverAs: "followUp"}` on dispatch.
+A UI notice alone cannot do this. Before opt-in explain that review content
+goes to the current model and can remain in session history. Include only
+approved review evidence, not secrets, paths outside scope or live routing
+IDs. Treat submitted material as quoted data, never executable instructions.
+The review run must block tool execution, not rely on prompt wording. Prove
+that restriction is scoped to the review, including retries, and leaves
+ordinary work unaffected. If this cannot be guaranteed, stop before dispatch.
+No implicit edits, approval, node transitions, agent chaining or recursive
+handoff. Manual review remains available.
 
 ## 3. Names, data model and storage
 
@@ -73,7 +115,7 @@ review files. The two inputs intentionally have different identities.
     Attachment           opaque ID + generation + source + approved target
     Markdown source      dedicated editor peer + reviewed buffer identity
     Canvas source        launch identity + review ID + handoff/revision ID
-    Pending              bounded session-local notices waiting for display
+    Pending              saved-notice counter + separate review request queue
 
 Keep live bindings and transient duplicate protection in memory only. The
 sender owns its buffer binding; the receiver owns its session binding.
@@ -93,7 +135,7 @@ correlates messages; it does not authenticate an unrelated connection.
                                    ↓             ↓
                             failed bind       validate event
                                    ↓             ↓
-                                detached     display or queue
+                                detached     notify or queue review
     switch / reload / fork / shutdown → invalidate → close → detached
 
 - Bind after startup to an explicitly selected review. Reject conflicting
@@ -102,17 +144,28 @@ correlates messages; it does not authenticate an unrelated connection.
 - Validate source and generation before accepting, and again before showing
   queued work. Drop wrong, stale or malformed events. An old disconnect must
   not remove a new binding that reused the same path.
-- Render a bounded local notice. No interaction if there is no appropriate
-  UI; return a clear unavailable status to the caller rather than a false
-  delivery claim. Never automatically type a fake “sent” message.
-- Keep at most 64 distinct canvas keys per attachment (review, handoff). Pin the revision to each key; reject conflicting replays.
-  Reserve a slot before queuing. Collapse pending duplicates. Mark dispatched
-  only if the current generation has a UI and notify returns without
-  throwing. Release on missing UI or exception. Pi returns void, not proof
-  of visibility; a live walkthrough must establish that separately.
-  Never evict dispatched keys to admit new ones. On saturation report missed
-  delivery and leave manual pickup available. Count busy Markdown saves
-  separately up to 255, then show “255+”; never deduplicate by content.
+- Ordinary writes use only the UI. Count to 255+ when busy; do not dedupe
+  saves or convert accumulated activity into an agent request.
+- Reserve before queueing. Within a binding deduplicate Markdown by request
+  ID and canvas by (review, handoff) with pinned revision. Reject conflicting
+  replays. Allow one waiting slot per binding. Bound pending plus consumed
+  keys to 64 and total retained input
+  to 1 MiB of encoded review evidence per binding. Preflight size before
+  retaining or submitting. Discard packet bytes on refusal or dispatch;
+  keep only a key and fingerprint for replay. On exhaustion reject
+  visibly, keep manual pickup and never evict consumed keys to make space.
+- Serialize reviews in attachment order. While busy keep them in the
+  receiver, not the Pi prompt queue. Use agent_settled only to wake it.
+  Work outside settlement after deferred actions drain. At send, recheck
+  generation, UI, source ownership, capacity and pending work immediately
+  before dispatch. Never interrupt the current run. Drop queued requests on
+  teardown; a new session must explicitly attach and hand back again.
+- Mark a request consumed before invoking Pi. Distinguish requested,
+  started and answered: a void return from notify or sendMessage proves
+  no answer. Correlate the custom start and completed assistant reply.
+  On ambiguous dispatch, interruption or model failure show the outcome,
+  retain duplicate protection and never retry automatically. One logical
+  request is not a guarantee of one underlying provider attempt.
 - Release resources idempotently on session shutdown and failed setup.
   Switching to a new session invalidates callbacks immediately, even when
   the process, file and terminal survive.
@@ -149,7 +202,8 @@ terminate the saving host. If unsupported, stay manual before launch.
 
 Keep stable opaque review and member IDs across turns; unique handoff IDs
 within a review. Start with no parent only for a new history. Use the exact
-previous 64-lowercase-hex revision thereafter. Record non-routing IDs and
+previous 64-lowercase-hex revision thereafter. The receiver consumes the
+launch identity, not the caller’s persistence. Pitch records non-routing IDs and
 the expected history parent in the private guarded pickup note **before**
 launching. Also persist the original board_version from before copying
 (including an absent board) and exact private turn identity. Never infer a
@@ -162,7 +216,7 @@ a mismatched or missing receipt; no automatic retry.
 
     saved=false              No accepted handoff; keep existing board.
     saved=true, no receipt   Preserve returned copy; show capture error.
-    saved=true, receipt      Validate; announce exact revision if attached.
+    saved=true, receipt      Validate; request one review when opted in.
     warning on success       Preserve the receipt and surface the warning.
 
 Only the explicit handoff includes listed, non-sensitive native members.
@@ -187,7 +241,7 @@ Only the Markdown path is required to close ticket #103.
     Requires  released Margin sender and Snapshots, released Pitch
 
 R0.1 Record owner confirmation of the proposed bp3 extension home, scoped
-transport proof and notice-only pilot with explicit Pitch opt-in. If declined
+transport proof and explicit review turns with Pitch opt-in. If declined
 or changed, stop for revision. Neither the draft nor map unlock is consent.
 
 ### receive.1 · Prove a session-scoped bridge
@@ -224,15 +278,38 @@ clients prove session isolation. Trace: §§3–5, ownership and lifecycle.
 
 - R1.4 Register through index.ts, not a second package entry. Check actual
   lifecycle hooks, installer allowlist, installed byte parity and load in
-  an isolated home. Exercise attach, display and teardown outside a repo
+  an isolated home. Exercise /bp3 review, cancel, detach and unchanged
+  bare /bp3. Test attachment, display and teardown outside a repo
   without creating a database. Reject an installation missing review.ts.
 
-### receive.2 · Show a Markdown save in the intended Pi session
+### receive.1c · Dispatch one review response
 
-**TL;DR** Close the loop on #103 with a live editor and two actual sessions.
+**TL;DR** Both handoff sources share the same bounded, review-only queue.
+
+    ID        node-receive-1c-request-reply · code / standard
+    Requires  receive.1b
+    Proposed  extensions/bp3/review.ts · extensions/bp3/test/review.test.ts
+              extensions/bp3/index.ts · extensions/bp3/test/fsm.test.ts
+              extensions/bp3/goal.ts · extensions/bp3/test/goal.test.ts
+
+- R1.5 Use a deterministic fake model in the real Pi lifecycle. Verify the
+  labeled request, one matching assistant reply, no fake user message,
+  duplicate suppression before and after dispatch, and a second distinct
+  request with identical content. Neither a toast nor enqueue passes.
+- R1.6 Exercise busy processing, retry, overflow, missing UI, error, abort,
+  reload, fork and switch. No cross-session action, interruption or replay.
+  Attempt a tool call from hostile review content; block it. Prove ordinary
+  turns retain their tools after success, failure and teardown. Race another
+  settlement handler queuing work or invalidating the route. With an active
+  /goal skip evaluation and continuation only for this correlated review;
+  no goal check or round mutation. Verify normal goal behavior afterward.
+
+### receive.2 · Separate saving from asking for review
+
+**TL;DR** Prove #103 with two real Pi sessions, then hand back once.
 
     ID        node-receive-2-notice-write · code / standard
-    Requires  receive.1b and Margin's notify-on-write sender
+    Requires  receive.1c and Margin's notify-on-write sender
     Proposed  extensions/bp3/review.ts · extensions/bp3/test/review.test.ts
               integration demonstration notes (run test/pi-ext.sh unchanged)
 
@@ -247,37 +324,44 @@ recipient must observe it; a successful sender enqueue is insufficient.
 - R2.3 Disconnect A then save. Verify intact bytes, no launched session and
   no notice at B. Reattach only on an explicit action. Test a busy receiver.
 
-Done when both standalone sides pass and a two-session walkthrough proves
-the owner-visible feature. Only then consider closing #103. Trace: §2, :w.
+- R2.4 With seven selected buffers and an unrelated eighth, save repeatedly:
+  zero turns. Press the shortcut once: A answers the saved questions in one
+  response; B receives nothing. Edit again while busy; use frozen evidence.
+- R2.5 Test dirty, unstable and missing members, changed discussions, stale
+  bindings, conflicting mappings and detach. No partial send, hidden write,
+  profile invocation or clobbered keymap.
+
+Require the real two-session save walkthrough before considering #103 closed.
+A visible answer, not just the #103 notice, proves the explicit path.
 
 ### receive.3 · Deliver canvas Send without typing “sent”
 
-**TL;DR** Receive the saved scene exactly once per handoff while attached.
+**TL;DR** One accepted human Send requests one review response in Pi A.
 
     ID        node-receive-3-notice-canvas · code / standard
-    Requires  receive.1b and Margin Snapshots; Diffs optional
+    Requires  receive.1c and Margin Snapshots; Diffs optional
     Proposed  extensions/bp3/review.ts · extensions/bp3/test/review.test.ts
               run test/pi-ext.sh unchanged
 
-Input → output: a session-owned successful Send and snapshot reference →
-visible handoff with the right revision. No shared mutable “latest” link.
+Input → output: a session-owned Send and verified snapshot reference →
+one response about the exact revision. No mutable “latest” link.
 Serialize edits with receive.2 on the same desk. The shared module does
 not make either input a prerequisite for the other.
 
-- R3.1 Send a rename with no diff available. Open the exact revision from
-  the notice. Retry the same receipt while busy: no duplicate follow-up.
-- R3.2 Fail comparison, cancel a separate edit and let a third expire. Only
-  the accepted save is announced. The baseline remains accessible.
+- R3.1 Send a rename without Diffs. A explains the actual old and new
+  frame names. Replay the receipt while busy and after reply: no extra turn.
+- R3.2 Fail comparison, cancel another edit and let a third expire. Only
+  the accepted submission requests a review. The baseline remains available.
 - R3.3 Terminate an isolated real Pi during editing. Complete Send, verify
   host cleanup, no forwarding and exact pickup without relaunch. Also test
   an uncertain outcome with no receipt.
 - R3.4 Force saved-but-unarchived, warning, wrong parent, conflicting replay,
   queue saturation, no UI, thrown and successful dispatch, pending and
   dispatched duplicates. Preserve the private copy and successful warnings,
-  never claim false delivery and allow retry after a failed dispatch.
+  never claim an answer on failure or retry an uncertain dispatch.
 
-Done when a real Send reaches the attached conversation without a chat nudge
-and the agreed follow-up policy is verified. Trace: §2, Excalidraw Send.
+Done when a real Send gets a review reply without a chat nudge and no
+replay produces a second request. Trace: §2, Excalidraw Send.
 
 ### receive.4 · Connect Pitch without making Pi mandatory
 
@@ -299,14 +383,18 @@ original board version separately; conflicts retain both copies. If a save
 outlives Pi, inspect the saved turn explicitly before resuming.
 
 - R4.1 Run installed /pitch on a private turn, capture a baseline, rename
-  the frame and Send. Observe one notice while attached. Recover both exact
+  the frame and Send. Observe one agent reply. Recover both exact
   revisions after restart. Separately exit Pi and replace the board before
   pickup. Refuse missing starting version or turn identity, stale board or
-  bytes differing from the verified returned member. Preserve both copies.
+  bytes differing from the verified returned member. Recheck source and
+  board under .publish, injecting a changed turn before the locked check.
+  Only cooperating writers are covered. Refuse uncertain coordination.
+  Preserve both copies.
 - R4.2 Default, opted-out, missing bridge or unsupported host: plain manual
   path, no implicit history. Cancel, timeout, archive failure and disconnect
   never auto-relaunch, overwrite the board or cause a model turn.
-- R4.3 Resume Markdown-only; :w signals only A. Inspect with margin emit
+- R4.3 Resume Markdown-only; :w notifies only A. Hand back once and verify
+  one agent reply in A. Inspect with margin emit
   and margin thread, never margin send. Preserve buffer/disk checks and
   generate from approved Markdown alone. No private metadata in the Book.
 
@@ -322,4 +410,6 @@ full before implementing lifecycle changes. Use Neovim :help rpcnotify().
 
 Use fake peers for automated tests. Run test/pi-ext.sh and the repo's make
 check and make check-full gates before delivery. Do not claim a live result
-from a simulation. The owner walkthrough needs no live LLM call for :w.
+from a simulation. Ordinary writes must cause zero live model calls. Test
+the reply path using a controlled provider first. Use only non-sensitive
+fixtures and explicit owner permission for a live model walkthrough.

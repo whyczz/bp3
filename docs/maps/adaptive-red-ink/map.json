@@ -4,7 +4,7 @@
   "status": "proposed",
   "lifecycle": "alpha",
   "title": "Adaptive red ink: connect saved reviews to Pi",
-  "tldr": "One remaining bp3 quest: prove isolated Pi notices and an explicit Pitch handoff path. Keep manual review available.",
+  "tldr": "Ordinary saves notify. An explicit Markdown shortcut or attached human Send requests one reply in the originating Pi session. Preserve manual review.",
   "context": "Coordination and prerequisite validation only. Run the remaining receiver as a standalone quest, not a map activation or map release. Pitch v0.52.0, Margin sender v0.4.0 and Snapshots v0.5.0 shipped independently. Diffs is parallel; Live Canvas is optional.",
   "refs": [
     "docs/maps/adaptive-red-ink/map.md",
@@ -21,14 +21,14 @@
           "Margin Snapshots -> Diffs (optional for notices)",
           "Margin sender + Snapshots -> bp3 receiver",
           "bp3 Pitch -> existing v1 quest.json (independent)",
-          "Pitch opt-in -> session-owned Lua handoff -> verified receipt -> Pi notice"
+          "Pitch opt-in -> deliberate Markdown hand back or verified human Send -> one Pi review reply"
         ]
       }
     ],
     "metadata": {
       "integration_checks": [
-        "M4 · Markdown. Bind Pi A, leave B open, move a commented line and :w. Only A sees the notice. No implicit prompt. Close A, save again, no new process.",
-        "M5 · Canvas. Send once, replay a receipt while busy and test a failed diff. One successful handoff. Save with Pi closed and retrieve the same revision explicitly. A canceled drawing does not create an accepted handoff."
+        "M4 · Markdown. Bind A with B open. Repeated saves notify only A, zero model turns. One explicit shortcut hands back the selected saved set; A answers once. No rerouting on close.",
+        "M5 · Canvas. One opted-in human Send gets one reply about the exact revision even without Diffs. Replay while busy or after completion: no extra turn. Cancel, close or missing receipt: no new run; preserve saved work."
       ],
       "companion_repo": "Margin",
       "companion_map": "review-handoffs",
@@ -46,7 +46,7 @@
       "success_picture": [
         "M1: independent resume.",
         "M6: Markdown-only fidelity.",
-        "M4 and M5: isolated UI notices with real providers."
+        "M4 and M5: real session isolation, zero turns on save, one grounded response per accepted explicit handoff."
       ],
       "preflight_research": {
         "mode": "full",
@@ -79,10 +79,11 @@
     "contract": {
       "inputs": [
         "Reviewed Markdown and target repo. Independent receiver: explicitly bound Neovim channel or owned canvas launch.",
-        "Landed external sender and Snapshot Books plus shipped Pitch. Confirm actual installed contracts separately. Prove the custom RPC event and teardown in receive.1 before wiring the listener."
+        "Landed external sender and Snapshot Books plus shipped Pitch. Confirm actual installed contracts separately. Prove the custom RPC event and teardown in receive.1 before wiring the listener.",
+        "Verify status=landed in all three prerequisite Books before execution, including local Pitch. A clean warning list is insufficient."
       ],
       "outputs": [
-        "Bound UI notices and an opt-in Pitch consumer. Existing manual Markdown-only generation remains independent. Test M3 separately when Diffs exists."
+        "Bound save notices, explicit review-only answers and an opt-in Pitch caller. Manual Markdown-only generation remains independent."
       ],
       "error_codes": [
         "Use existing errors. Failed capture or comparison must not roll back a completed editor write. Stale or closed recipient: no rerouting.",
@@ -95,10 +96,10 @@
         "Review ID, immutable revision and parent; separate ephemeral attachment ID scoped to a session generation."
       ],
       "state_machine": [
-        "Accept canvas handoffs only with a verified published receipt. Independent repeated Markdown notices need no receipt. Neither is approval."
+        ":w or :wa → UI only. Dedicated Markdown shortcut or verified human Send → one review-only request in the same attached session. Never approval."
       ],
       "functions": [
-        "Check the exact launched review, handoff, parent, revision and membership; recheck the bound generation before UI dispatch."
+        "Freeze the selected saved packet or verify exact launch and receipt. Check the binding again at idle before invoking the shared reply dispatcher. Never redirect or automatically retry."
       ],
       "layout": [
         "One manual receiver quest; shipped Pitch is an external-to-map prerequisite, not scheduled again. Separate bridge proof, installation, each input and the caller integration."
@@ -184,6 +185,26 @@
           "evidence": "src/map/quest_map.ml",
           "disposition": "settled",
           "resolution": "Block on either external unlanded or canceled status."
+        },
+        {
+          "id": "C1",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The previous map treated a notification as enough for deliberate handoffs.",
+          "evidence": "Owner choice C; docs/maps/adaptive-red-ink/map.md §4",
+          "disposition": "settled",
+          "resolution": "Keep save events UI-only. Test an actual reply in the originating session for each explicit source; no changes to the Margin sender."
+        },
+        {
+          "id": "C2",
+          "rule_id": "red-chair.local-prerequisite",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Local prerequisite status is not guaranteed by cross-repo warnings alone.",
+          "evidence": "Explicit review turns exit review; extensions/bp3/goal.ts and Pi 1.10.0 agent-session.js",
+          "disposition": "settled",
+          "resolution": "Require all three landed Books directly."
         }
       ],
       "open_questions": [],
@@ -206,7 +227,7 @@
       "slug": "2026-12-15-pi-review-receiver",
       "label": "1",
       "track": "pi",
-      "summary": "Manual: confirm home, prove and install session binding, demonstrate both real providers and connect opt-in Pitch. Require two real sessions for #103.",
+      "summary": "Manual: confirm home, prove and install binding, test a shared review dispatcher, both inputs and Pitch. Only explicit handoffs request a response. Require real A/B proof for #103.",
       "depends_on": [
         "2026-12-14-pitch",
         "margin:2026-12-14-notify-pi-on-write",
@@ -220,7 +241,9 @@
         "src/skills/skills.ml",
         "test/pi-e2e.sh",
         "test/skills.sh",
-        "skills/pitch/SKILL.md"
+        "skills/pitch/SKILL.md",
+        "extensions/bp3/goal.ts",
+        "extensions/bp3/test/goal.test.ts"
       ],
       "manual": true
     }

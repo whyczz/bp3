@@ -75,7 +75,8 @@ Failure downstream must never invalidate a completed upstream save.
     Saved Markdown    → :w sender → margin.review_saved {attachment_id}
     Explicit handoff  → Snapshots → review ID + revision + parent receipt
     Two revisions     → Diffs     → report + links to both originals
-    Canvas receipt    → Pi        → one handoff for its live attachment
+    Markdown shortcut → Pi        → one reply about the selected saved set
+    Human Send        → Pi        → one reply about the verified revision
     Reviewed Markdown → /pitch    → proposed v1 JSON + actual check results
 
 A Markdown write is a notification, not an immutable revision. The message
@@ -83,7 +84,12 @@ contains no file contents and no prompt. A user who retrieves its packet
 later sees the current saved file. An explicit canvas handoff instead names
 a specific saved revision. Duplicate receipt delivery must not duplicate it.
 
-Both pilot notices are UI-only. Neither claims the model has read the work.
+Owner choice C: save freely. Only the dedicated Markdown shortcut
+(proposed `<leader>mh`) or an opted-in human canvas Send requests one
+review reply in the attached Pi conversation. The shortcut captures the
+explicitly selected saved review set, not every open file. Never invoke
+Margin send. Wait while busy; discard stale requests, suppress replays
+and do not authorize tools, edits or approval. A toast is not an answer.
 Pitch's current `margin canvas` path returns no history receipt. In bp3,
 receive.4 owns opt-in use of the snapshot-aware launch and Markdown binding.
 Manual review remains the default. Saving, archiving, promoting a board and
@@ -155,11 +161,8 @@ handoffs. The owner's original work must survive every one of them.
 - M3 · Meaning. Rename a frame alongside unrelated text notes, then redirect
   an arrow. Look for the correct IDs and endpoints. A broken comparison is
   not “no changes”. Open both versions without the report.
-- M4 · Markdown. Bind Pi A, leave B open, move a commented line and :w. Only
-  A sees the notice. No implicit prompt. Close A, save again, no new process.
-- M5 · Canvas. Send once, replay a receipt while busy and test a failed diff.
-  One successful handoff. Save with Pi closed and retrieve the same revision
-  explicitly. A canceled drawing does not create an accepted handoff.
+- M4 · Markdown. Bind A with B open. Repeated saves notify only A, zero model turns. One explicit shortcut hands back the selected saved set; A answers once. No rerouting on close.
+- M5 · Canvas. One opted-in human Send gets one reply about the exact revision even without Diffs. Replay while busy or after completion: no extra turn. Cancel, close or missing receipt: no new run; preserve saved work.
 - M6 · Fidelity. Change the requirement in Markdown after brainstorming. A
   fresh reader sees only that text and the target repository. The candidate
   must contain the corrected inputs, outputs, node proofs and negative cases.
@@ -173,8 +176,8 @@ still needs a separate feasibility result and explicit approval.
 
 Open: Diffs’ Lua report boundary, ignored reconciliation fields and size
 bounds, and the result when no member verifies. Confirm the receiver home,
-protocol and manual fallback before relying on integration. A model turn
-would require a separate decision. Do not reopen settled storage policy.
+protocol and manual fallback before relying on integration. Only explicit handoffs request
+a review turn; ordinary writes never do. Do not reopen settled storage policy.
 
 The map and local quest files are planning inputs, not activation. Keep the
 joint M1–M6 walkthrough separate from provider checks. Only a real receiver
