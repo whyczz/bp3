@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "id": "adaptive-red-ink",
+  "status": "proposed",
+  "lifecycle": "alpha",
+  "title": "Adaptive red ink: connect saved reviews to Pi",
+  "tldr": "One remaining bp3 quest: prove isolated Pi notices and an explicit Pitch handoff path. Keep manual review available.",
+  "context": "Coordination and prerequisite validation only. Run the remaining receiver as a standalone quest, not a map activation or map release. Pitch v0.52.0, Margin sender v0.4.0 and Snapshots v0.5.0 shipped independently. Diffs is parallel; Live Canvas is optional.",
+  "refs": [
+    "docs/maps/adaptive-red-ink/map.md",
+    "docs/pitches/2026-12-14-pitch/quest.md",
+    "docs/pitches/2026-12-15-pi-review-receiver/quest.md"
+  ],
+  "shared_context": {
+    "prose": "One visual design, separate owner repos. A handoff is not approval. Keep manual review available on every failure. Ticket #103 remains open until real delivery evidence. No map starts on a save.",
+    "diagrams": [
+      {
+        "title": "Cross-repo contracts",
+        "format": "ascii",
+        "lines": [
+          "Margin Snapshots -> Diffs (optional for notices)",
+          "Margin sender + Snapshots -> bp3 receiver",
+          "bp3 Pitch -> existing v1 quest.json (independent)",
+          "Pitch opt-in -> session-owned Lua handoff -> verified receipt -> Pi notice"
+        ]
+      }
+    ],
+    "metadata": {
+      "integration_checks": [
+        "M4 · Markdown. Bind Pi A, leave B open, move a commented line and :w. Only A sees the notice. No implicit prompt. Close A, save again, no new process.",
+        "M5 · Canvas. Send once, replay a receipt while busy and test a failed diff. One successful handoff. Save with Pi closed and retrieve the same revision explicitly. A canceled drawing does not create an accepted handoff."
+      ],
+      "companion_repo": "Margin",
+      "companion_map": "review-handoffs",
+      "optional": "margin:2026-12-15-live-canvas is a separate, unscheduled proposal; no prerequisite points to it.",
+      "walkthrough": "See map.md §7. Reuse M1, M2 and M6 as regression evidence; M3 belongs to Margin Diffs and M7 to optional Live Canvas."
+    }
+  },
+  "chapters": {
+    "shape": {
+      "problem": "A diagram, Markdown and Pi conversation can drift. Starting another agent or opening the wrong version loses the handoff.",
+      "goal": "Review a complete pitch and receive handoffs in the right Pi session.",
+      "demo": [
+        "Review a frame rename; save an anchored correction; reopen exact versions; inspect the change; verify session isolation and generate from reviewed text."
+      ],
+      "success_picture": [
+        "M1: independent resume.",
+        "M6: Markdown-only fidelity.",
+        "M4 and M5: isolated UI notices with real providers."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Refreshed against bp3 3f798709 and Margin v0.5.0 (486881d). The sender and native snapshot Lua API shipped, not a Pi bridge. The CLI canvas envelope lacks a receipt. The existing Pi allowlist and installation fixtures must ship the module imported by index.ts. Read installed Pi lifecycle docs and examples before any implementation.",
+        "files_read": [
+          "docs/maps/adaptive-red-ink/map.md",
+          "context.json",
+          "backpack.json",
+          "docs/pitches/2026-12-14-pitch/quest.md",
+          "docs/pitches/2026-12-15-pi-review-receiver/quest.md",
+          "skills/pitch/SKILL.md",
+          "src/skills/skills.ml",
+          "docs/quests/2026-12-15-pi-review-receiver/quest.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://git-scm.com/docs/git-check-ignore",
+            "takeaway": "Git omits tracked files from default ignore checks. Verify ignored status and index membership independently before writing private drafts."
+          },
+          {
+            "source": "https://raw.githubusercontent.com/neovim/neovim/master/runtime/doc/api.txt",
+            "takeaway": "Use explicit buffer identity and nvim_buf_get_changedtick alongside saved-content comparison; a disk digest alone cannot establish editor freshness."
+          }
+        ],
+        "constraints_challenged": [
+          "Do not merge cross-repository work into one checkout. Do not wait for a diff to confirm a save. No overlap exemptions for real shared code."
+        ]
+      }
+    },
+    "contract": {
+      "inputs": [
+        "Reviewed Markdown and target repo. Independent receiver: explicitly bound Neovim channel or owned canvas launch.",
+        "Landed external sender and Snapshot Books plus shipped Pitch. Confirm actual installed contracts separately. Prove the custom RPC event and teardown in receive.1 before wiring the listener."
+      ],
+      "outputs": [
+        "Bound UI notices and an opt-in Pitch consumer. Existing manual Markdown-only generation remains independent. Test M3 separately when Diffs exists."
+      ],
+      "error_codes": [
+        "Use existing errors. Failed capture or comparison must not roll back a completed editor write. Stale or closed recipient: no rerouting.",
+        "Stop on E_MISSING_REPO, E_MISSING_REPO_PATH, E_AMBIGUOUS_DEP or E_UNKNOWN_DEP. W_EXTERNAL_UNLANDED or W_DEPENDENCY_CANCELED blocks readiness until landed or the dependency is explicitly revised. Verify deployed behavior separately from status."
+      ]
+    },
+    "design": {
+      "summary": "Keep skill distribution separate from live receiver state.",
+      "data_models": [
+        "Review ID, immutable revision and parent; separate ephemeral attachment ID scoped to a session generation."
+      ],
+      "state_machine": [
+        "Accept canvas handoffs only with a verified published receipt. Independent repeated Markdown notices need no receipt. Neither is approval."
+      ],
+      "functions": [
+        "Check the exact launched review, handoff, parent, revision and membership; recheck the bound generation before UI dispatch."
+      ],
+      "layout": [
+        "One manual receiver quest; shipped Pitch is an external-to-map prerequisite, not scheduled again. Separate bridge proof, installation, each input and the caller integration."
+      ],
+      "names": [
+        "Snapshot means preserved evidence. Notification means UI receipt, not authorization."
+      ],
+      "concepts": [
+        "Only the explicitly bound generation can receive; never infer a recipient from the working directory or foreground chat."
+      ],
+      "failure_modes": [
+        {
+          "scenario": "No live peer",
+          "mitigation": "Preserve the save, expose manual review and do not launch another agent."
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Make every feature depend on every provider",
+          "why_rejected": "Pitch works with manual handoffs. Only joint delivery needs both sender and receiver."
+        }
+      ]
+    },
+    "decisions": [],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "E22-1",
+          "rule_id": "red-chair.release-coupling",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A full map release would couple Pitch to an unproven receiver.",
+          "evidence": "docs/maps/adaptive-red-ink/map.md; Round 22 planning passes",
+          "disposition": "settled",
+          "resolution": "Pitch shipped separately. Only the receiver remains in the scheduling list."
+        },
+        {
+          "id": "E22-2",
+          "rule_id": "red-chair.bridge-preflight",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Provider work could precede transport feasibility.",
+          "evidence": "docs/maps/adaptive-red-ink/map.md; Round 22 planning passes",
+          "disposition": "settled",
+          "resolution": "Providers have shipped independently; demonstrate transport before installing the bp3 receiver, then require joint evidence."
+        },
+        {
+          "id": "E22-3",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Scheduling and acceptance were repeated.",
+          "evidence": "docs/maps/adaptive-red-ink/map.md; Round 22 planning passes",
+          "disposition": "settled",
+          "resolution": "Separate ownership lists from architecture and local proof from the shared walkthrough."
+        },
+        {
+          "id": "E22-4",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Keep each piece responsible for a single observable outcome.",
+          "evidence": "docs/maps/adaptive-red-ink/map.md; Round 22 planning passes",
+          "disposition": "settled",
+          "resolution": "Separate skill distribution from the session-owned receiver."
+        },
+        {
+          "id": "X1",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "One local quest does not need two activation or release paths.",
+          "evidence": "docs/maps/adaptive-red-ink/map.md §6",
+          "disposition": "settled",
+          "resolution": "Keep the manual map as a validation view only. Execute the standalone receiver. M4/M5 are joint checks; other cases stay in the walkthrough."
+        },
+        {
+          "id": "X2",
+          "rule_id": "red-chair.canceled-prerequisite",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "A canceled external prerequisite can emit a different warning.",
+          "evidence": "src/map/quest_map.ml",
+          "disposition": "settled",
+          "resolution": "Block on either external unlanded or canceled status."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft"
+      ]
+    }
+  },
+  "tracks": [
+    {
+      "id": "pi",
+      "title": "Pi receiver",
+      "context": "Prove isolated receipt in the attached Pi session."
+    }
+  ],
+  "overlap_files": [],
+  "quests": [
+    {
+      "slug": "2026-12-15-pi-review-receiver",
+      "label": "1",
+      "track": "pi",
+      "summary": "Manual: confirm home, prove and install session binding, demonstrate both real providers and connect opt-in Pitch. Require two real sessions for #103.",
+      "depends_on": [
+        "2026-12-14-pitch",
+        "margin:2026-12-14-notify-pi-on-write",
+        "margin:2026-12-15-review-snapshots"
+      ],
+      "owns": [
+        "extensions/bp3/review.ts",
+        "extensions/bp3/test/review.test.ts",
+        "extensions/bp3/index.ts",
+        "extensions/bp3/test/fsm.test.ts",
+        "src/skills/skills.ml",
+        "test/pi-e2e.sh",
+        "test/skills.sh",
+        "skills/pitch/SKILL.md"
+      ],
+      "manual": true
+    }
+  ]
+}
