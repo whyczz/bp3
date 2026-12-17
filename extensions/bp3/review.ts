@@ -1,0 +1,308 @@
+// One local Neovim MessagePack-RPC peer per explicitly attached Pi generation.
+// Only the control plane travels here: no editor-supplied paths or commands.
+import { randomUUID } from "node:crypto";
+import { lstatSync, realpathSync } from "node:fs";
+import { createConnection, type Socket } from "node:net";
+import { isAbsolute } from "node:path";
+
+const FRAME_BYTES = 16 * 1024;
+const WAIT_MS = 3000;
+const incomplete = Symbol("fragment");
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function invalid(): never {
+  throw new Error("Invalid Neovim frame");
+}
+
+// MessagePack subset used by channel metadata, scalar API results and notices.
+// Validate sender-controlled lengths before allocating or descending.
+function unpack(bytes: Buffer): { value: unknown; consumed: number } {
+  let offset = 0;
+  let remaining = 256;
+  function take(size: number): number {
+    const start = offset;
+    offset += size;
+    if (offset > FRAME_BYTES) invalid();
+    if (offset > bytes.length) throw incomplete;
+    return start;
+  }
+  function uint(width: number) {
+    return bytes.readUIntBE(take(width), width);
+  }
+  function string(length: number) {
+    const start = take(length);
+    try {
+      return utf8.decode(bytes.subarray(start, offset));
+    } catch {
+      return invalid();
+    }
+  }
+  function read(depth: number): unknown {
+    if (depth > 8 || --remaining < 0) invalid();
+    const tag = uint(1);
+    if (tag < 128) return tag;
+    if (tag >= 224) return tag - 256;
+    if (tag === 0xc0) return null;
+    if (tag === 0xc2 || tag === 0xc3) return tag === 0xc3;
+    if (tag >= 0xcc && tag <= 0xce) return uint(1 << (tag - 0xcc));
+    if (tag >= 0xd0 && tag <= 0xd2) {
+      const width = 1 << (tag - 0xd0);
+      return bytes.readIntBE(take(width), width);
+    }
+    // Ignore valid but irrelevant scalar types (e.g. an unexpected float
+    // in a notice) without poisoning the framing of the next real save.
+    if (tag === 0xca || tag === 0xcb || tag === 0xcf || tag === 0xd3) {
+      take(tag === 0xca ? 4 : 8);
+      return undefined;
+    }
+    if ((tag >= 0xc7 && tag <= 0xc9) || (tag >= 0xd4 && tag <= 0xd8)) {
+      take(1 + (tag < 0xd4 ? uint(1 << (tag - 0xc7)) : 1 << (tag - 0xd4)));
+      return undefined;
+    }
+    if ((tag & 0xe0) === 0xa0) return string(tag & 31);
+    if (tag >= 0xd9 && tag <= 0xdb) return string(uint(1 << (tag - 0xd9)));
+    if (tag >= 0xc4 && tag <= 0xc6) return string(uint(1 << (tag - 0xc4)));
+    const map = (tag >> 4) === 8 || tag === 0xde || tag === 0xdf;
+    const array = (tag >> 4) === 9 || tag === 0xdc || tag === 0xdd;
+    if (!map && !array) invalid();
+    const size = tag < 0xa0 ? tag & 15 : uint(tag & 1 ? 4 : 2);
+    if (size > 64) invalid();
+    if (array) return Array.from({ length: size }, () => read(depth + 1));
+    const result: Record<string, unknown> = Object.create(null);
+    for (let i = 0; i < size; i++) {
+      const key = read(depth + 1);
+      if (typeof key !== "string" || Object.hasOwn(result, key)) invalid();
+      result[key] = read(depth + 1);
+    }
+    return result;
+  }
+  return { value: read(0), consumed: offset };
+}
+
+export class NvimFrames {
+  private readonly bytes = Buffer.alloc(FRAME_BYTES);
+  private used = 0;
+
+  push(chunk: Buffer, receive: (value: unknown) => void) {
+    let start = 0;
+    while (start < chunk.length) {
+      const copied = chunk.copy(this.bytes, this.used, start);
+      if (!copied) invalid();
+      this.used += copied;
+      start += copied;
+      let offset = 0;
+      while (offset < this.used) {
+        let frame;
+        try {
+          frame = unpack(this.bytes.subarray(offset, this.used));
+        } catch (error) {
+          if (error === incomplete) break;
+          throw error;
+        }
+        offset += frame.consumed;
+        receive(frame.value);
+      }
+      this.bytes.copyWithin(0, offset, this.used);
+      this.used -= offset;
+    }
+  }
+}
+
+type Arg = string | number;
+function request(id: number, method: string, args: Arg[]) {
+  const bytes = Buffer.alloc(FRAME_BYTES);
+  let pos = 0;
+  function put(value: Arg) {
+    if (typeof value === "number") {
+      bytes[pos++] = 0xce;
+      pos = bytes.writeUInt32BE(value, pos);
+    } else {
+      const length = Buffer.byteLength(value);
+      if (pos + 3 + length > bytes.length) invalid();
+      bytes[pos++] = 0xda;
+      pos = bytes.writeUInt16BE(length, pos);
+      pos += bytes.write(value, pos);
+    }
+  }
+  if (args.length > 15) invalid();
+  bytes[pos++] = 0x94;
+  bytes[pos++] = 0;
+  put(id);
+  put(method);
+  bytes[pos++] = 0x90 + args.length;
+  for (const arg of args) put(arg);
+  return bytes.subarray(0, pos);
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Single-flight: no unbounded RPC queue, including during connect or teardown.
+class Peer {
+  private readonly socket: Socket;
+  private serial = 0;
+  get live() { return !this.socket.destroyed; }
+  private pending?: { id: number; finish: (ok: boolean, result?: unknown) => void };
+
+  constructor(socket: string, receive: (method: string, args: unknown[]) => void, lost: () => void) {
+    const frames = new NvimFrames();
+    this.socket = createConnection({ path: socket });
+    this.socket.on("data", bytes => {
+      try {
+        frames.push(bytes, frame => {
+          if (!Array.isArray(frame)) return;
+          if (frame.length === 4 && frame[0] === 1 && this.pending && frame[1] === this.pending.id) {
+            this.pending.finish(frame[2] === null, frame[3]);
+          } else if (frame.length === 3 && frame[0] === 2 &&
+              typeof frame[1] === "string" && Array.isArray(frame[2])) {
+            receive(frame[1], frame[2]);
+          }
+        });
+      } catch {
+        this.close();
+      }
+    });
+    this.socket.once("error", () => this.close());
+    this.socket.once("close", () => {
+      this.pending?.finish(false);
+      lost();
+    });
+  }
+
+  call(method: string, ...args: Arg[]): Promise<unknown> {
+    if (this.pending || this.socket.destroyed) return Promise.reject(new Error("Editor unavailable"));
+    const id = ++this.serial;
+    const message = request(id, method, args);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.close(), WAIT_MS);
+      this.pending = { id, finish: (ok, result) => {
+        clearTimeout(timer);
+        this.pending = undefined;
+        if (ok) resolve(result);
+        else reject(new Error("Neovim request failed"));
+      } };
+      this.socket.write(message);
+    });
+  }
+
+  close() {
+    this.socket.destroy();
+    this.pending?.finish(false);
+  }
+}
+
+export type ReviewMember = Readonly<{ buffer: number; file: string }>;
+export type ReviewTarget = Readonly<{ socket: string; members: readonly ReviewMember[] }>;
+export type Binding = Readonly<{
+  channel: number;
+  id: string;
+  members: readonly ReviewMember[];
+  current: () => boolean;
+}>;
+
+function selection(target: ReviewTarget) {
+  if (!isAbsolute(target.socket) || target.socket.includes("\0") || !target.members.length ||
+      target.members.length > 64) throw new Error("Select a local editor and 1–64 saved buffers");
+  const stat = lstatSync(target.socket);
+  if (!stat.isSocket() || stat.uid !== process.getuid?.()) throw new Error("Expected an owned local editor socket");
+  const seen = new Set<number>();
+  return Object.freeze(target.members.map(({ buffer, file }) => {
+    if (!Number.isSafeInteger(buffer) || buffer <= 0 || seen.has(buffer) || !isAbsolute(file)) {
+      throw new Error("Select distinct named buffers");
+    }
+    seen.add(buffer);
+    const real = realpathSync(file);
+    if (!lstatSync(real).isFile()) throw new Error("Select saved files");
+    return Object.freeze({ buffer, file: real });
+  }));
+}
+
+async function checkBuffer(peer: Peer, member: ReviewMember) {
+  const file = await peer.call("nvim_buf_get_name", member.buffer);
+  if (typeof file !== "string" || !isAbsolute(file) || realpathSync(file) !== member.file) {
+    throw new Error("Editor selection changed");
+  }
+}
+
+type Route = { peer: Peer; binding?: Binding; attached: number[]; id: string };
+
+// Construct on session_start, retire synchronously on session_shutdown. Object
+// identity is the generation token; late callbacks cannot target a successor.
+export class ReviewSession {
+  private route?: Route;
+  private retired = false;
+  private readonly onSave: (binding: Binding) => void;
+
+  constructor(onSave: (binding: Binding) => void) {
+    this.onSave = onSave;
+  }
+
+  async bind(target: ReviewTarget): Promise<Binding> {
+    if (this.retired || this.route) throw new Error("Review session unavailable or already bound");
+    const members = selection(target);
+    const peer = new Peer(target.socket, (method, args) => {
+      const binding = route.binding;
+      if (!binding?.current() || method !== "margin.review_saved" || args.length !== 1) return;
+      const event = args[0];
+      if (!record(event) || Object.keys(event).length !== 1 || event.attachment_id !== binding.id) return;
+      try {
+        this.onSave(binding);
+      } catch {
+        // A failed UI notification is not a broken transport or a retry signal.
+      }
+    }, () => {
+      if (this.route === route) this.route = undefined;
+    });
+    const route: Route = { peer, attached: [], id: randomUUID() };
+    this.route = route;
+    try {
+      const info = await peer.call("nvim_get_chan_info", 0);
+      if (!record(info) || info.mode !== "rpc" || info.stream !== "socket" ||
+          typeof info.id !== "number" || !Number.isSafeInteger(info.id) || info.id <= 0) {
+        throw new Error("Not a dedicated Neovim RPC channel");
+      }
+      for (const member of members) {
+        await checkBuffer(peer, member);
+        // Only validated integers and our own UUID enter these fixed API calls.
+        const ok = await peer.call("nvim_eval",
+          `v:lua.require'margin'.attach_review(${member.buffer},${info.id},'${route.id}')`);
+        if (ok !== true) throw new Error("Margin review unavailable or already attached");
+        route.attached.push(member.buffer);
+        await checkBuffer(peer, member);
+      }
+      if (this.route !== route) throw new Error("Review session replaced");
+      const binding = Object.freeze({
+        id: route.id, channel: info.id, members,
+        current: () => this.route === route && !this.retired && peer.live,
+      });
+      route.binding = binding;
+      return binding;
+    } catch (error) {
+      if (this.route === route) await this.detach();
+      throw error;
+    }
+  }
+
+  async detach() {
+    const route = this.route;
+    this.route = undefined;
+    if (!route) return;
+    const timeout = setTimeout(() => route.peer.close(), WAIT_MS);
+    try {
+      for (const buffer of route.attached) {
+        await route.peer.call("nvim_eval", `v:lua.require'margin'.detach_review(${buffer},'${route.id}')`);
+      }
+    } catch {
+      // Margin prunes dead channels at the next bind. Never detach by path.
+    } finally {
+      clearTimeout(timeout);
+      route.peer.close();
+    }
+  }
+
+  close() {
+    this.retired = true;
+    return this.detach();
+  }
+}
