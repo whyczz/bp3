@@ -1020,27 +1020,73 @@ let non_ws_chars lines =
           | _ -> count (i + 1) (c + 1) in
       acc + count 0 0) 0 lines
 
-let is_strengthening_test_patch (patch : string) =
+(* With -U0, lifting a local case table out of a test splits one
+   refactor into an insertion and a shrinking replacement. Require the
+   same loop over the lifted table and new assertions using that table;
+   an unrelated assertion must never offset a deleted check. *)
+let shared_case_table hunks =
+  let declaration = Str.regexp {|^const +\([a-zA-Z_$][a-zA-Z0-9_$]*\) *= *\[$|} in
+  let table = function
+    | decl :: rows when Str.string_match declaration decl 0 ->
+        let name = Str.matched_group 1 decl in
+        (match List.rev rows with
+         | "];" :: (_ :: _ as data) -> Some (name, data)
+         | _ -> None)
+    | _ -> None in
+  let added, edits = List.partition (fun h -> h.h_removed = []) hunks in
+  let additions = List.map (fun h -> h.h_added) added in
+  let uses name line = String.starts_with ~prefix:"for (" line && Tx.contains line (" of " ^ name ^ ")") in
+  (* Keep row order and structure. A string literal may be extended
+     in place (e.g. "miss" -> "missed"), but cases can't disappear. *)
+  let preserves_row before after =
+    let rec compare_parts literal xs ys =
+      match xs, ys with
+      | [], [] -> true
+      | x :: xs, y :: ys ->
+          (x = y || (literal && x <> "" && String.starts_with ~prefix:x y))
+          && compare_parts (not literal) xs ys
+      | _ -> false in
+    compare_parts false (String.split_on_char '"' before) (String.split_on_char '"' after) in
+  let lifted old_name rows loop replacement lines =
+    match table lines with
+    | Some (name, moved) ->
+        let rename = Str.regexp_string (" of " ^ old_name ^ ")") in
+        uses old_name loop && Str.replace_first rename (" of " ^ name ^ ")") loop = replacement
+        && List.length moved = List.length rows
+        && List.for_all2 preserves_row rows moved
+        && List.exists (fun code -> List.exists (uses name) code && count_assertions code > 0) additions
+    | None -> false in
+  match edits with
+  | [h] ->
+      let removed = filter_code_lines h.h_removed in
+      count_assertions removed = 0
+      && (match List.rev removed, h.h_added with
+          | loop :: rest, [replacement] ->
+              (match table (List.rev rest) with
+               | Some (name, rows) -> List.exists (lifted name rows loop replacement) additions
+               | None -> false)
+          | _ -> false)
+  | _ -> false
+
+let is_strengthening_test_patch ~single_file (patch : string) =
   match parse_u0_hunks patch with
   | None | Some [] -> false
   | Some hunks ->
-      List.for_all (fun h ->
-          h.h_added <> []
-          && not (List.exists has_weakening_marker h.h_added)
-          &&
-          let add_code = filter_code_lines h.h_added in
-          add_code <> []
-          &&
-          match h.h_removed with
-          | [] -> true
-          | removed ->
-              let rem_code = filter_code_lines removed in
-              let add_a = count_assertions add_code in
-              let rem_a = count_assertions rem_code in
-              List.length add_code > List.length rem_code
-              && add_a >= rem_a
-              && (add_a > rem_a || non_ws_chars add_code > non_ws_chars rem_code))
-        hunks
+      let strengthens h =
+        match h.h_removed with
+        | [] -> true
+        | removed ->
+            let add_code = h.h_added in
+            let rem_code = filter_code_lines removed in
+            let add_a = count_assertions add_code in
+            let rem_a = count_assertions rem_code in
+            List.length add_code > List.length rem_code
+            && add_a >= rem_a
+            && (add_a > rem_a || non_ws_chars add_code > non_ws_chars rem_code) in
+      let code = List.map (fun h -> { h with h_added = filter_code_lines h.h_added }) hunks in
+      List.for_all (fun h -> not (List.exists has_weakening_marker h.h_added)) hunks
+      && List.for_all (fun h -> h.h_added <> []) code
+      && (List.for_all strengthens code || (single_file && shared_case_table code))
 
 let is_additive_test_only_commit (c : post_land_commit) =
   match c.plc_files with
@@ -1054,7 +1100,7 @@ let is_additive_test_only_commit (c : post_land_commit) =
       if strictly_additive then true
       else if needs_test_patch fs then
         (match c.plc_patch with
-         | Some patch -> is_strengthening_test_patch patch
+         | Some patch -> is_strengthening_test_patch ~single_file:(List.length fs = 1) patch
          | None -> false)
       else false
   | _ -> false

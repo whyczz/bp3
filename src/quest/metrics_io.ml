@@ -676,16 +676,29 @@ let author_pass q all sessions =
     List.sort_uniq compare (List.map fst all)
     |> List.concat_map (fun n -> List.map (fun s -> (n, s)) (Metrics.author_spans ~node:n all))
     |> List.stable_sort (fun (_, (a : Metrics.author_span)) (_, b) -> compare a.a_upto b.a_upto) in
+  let children = List.filter_map (function Pi_s (_, tx) -> Some tx | _ -> None) sessions in
   let found = List.map (fun (n, (sp : Metrics.author_span)) ->
       match Tx.seconds sp.a_from, Tx.seconds sp.a_upto with
       | Some from, Some upto ->
-          (n, sp, List.filter (fun s -> session_casts s ~quest:q ~node:n ~commit:sp.a_commit ~from ~upto) sessions)
+          let claims s =
+            let regular =
+              if session_casts s ~quest:q ~node:n ~commit:sp.a_commit ~from ~upto then [s, None]
+              else [] in
+            (* Keep each dispatch distinct, even within a single session. *)
+            match s with
+            | Pi_s (_, tx) ->
+                Pi_tx.helper_handoff_steps tx ~children ~quest:q ~node:n ~cycle:sp.a_cycle
+                  ~commit:sp.a_commit ~upto
+                |> List.fold_left (fun acc step -> (s, Some step) :: acc) regular
+            | _ -> regular in
+          (n, sp, List.concat_map claims sessions)
       | _ -> (n, sp, [])) spans in
-  let per_session = Hashtbl.create 4 in
+  let per_session = Hashtbl.create 4 and helper_steps = Hashtbl.create 4 in
   List.iter (fun (n, (sp : Metrics.author_span), ss) -> match ss with
-      | [ s ] ->
+      | [ s, step ] ->
           let k = session_key s in
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
+          Option.iter (fun i -> Hashtbl.replace helper_steps key i) step;
           let prev = Option.value (Hashtbl.find_opt per_session k) ~default:(s, []) in
           Hashtbl.replace per_session k (s, snd prev @ [ (key, secs sp.a_from, secs sp.a_upto) ])
       | _ -> ()) found;
@@ -699,7 +712,7 @@ let author_pass q all sessions =
             (Agy_tx.assign ax windows)
       | Pi_s (p, px) ->
           List.iter (fun (w : Pi_tx.window_spend) -> Hashtbl.replace assigned_p w.w_key (p, px, w))
-            (Pi_tx.assign px windows)) per_session;
+            (Pi_tx.assign ~helper_step:(Hashtbl.find_opt helper_steps) px windows)) per_session;
   let out = Hashtbl.create 8 in
   let add n (batch, trs, (t : Metrics.tally)) =
     let (b0, tr0, t0) = Option.value (Hashtbl.find_opt out n) ~default:([], [], Metrics.zero) in
@@ -725,7 +738,7 @@ let author_pass q all sessions =
       match ss with
       | [] -> add n ([], [], { one with author_missing = 1 })
       | _ :: _ :: _ -> add n ([], [], { one with author_ambiguous = 1 })
-      | [ Claude_s _ ] ->
+      | [ Claude_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
           let (path, cs, (w : Claude_tx.window_spend)) = Hashtbl.find assigned_c key in
           if w.w_bad > 0 then add n ([], [], { one with author_bad_usage = 1 }) else
@@ -735,7 +748,7 @@ let author_pass q all sessions =
           let batch, trs = emit_author n sp ~run:("claude:" ^ cs.s_id) ~path c
             ~t_wall:tm.t_wall ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
           add n (batch, trs, { one with authored = 1 })
-      | [ Agy_s _ ] ->
+      | [ Agy_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
           let (path, ax, (w : Agy_tx.window_spend)) = Hashtbl.find assigned_a key in
           if w.w_bad > 0 then add n ([], [], { one with author_bad_usage = 1 }) else
@@ -745,7 +758,7 @@ let author_pass q all sessions =
           let batch, trs = emit_author n sp ~run:("agy:" ^ ax.conv_id) ~path c
             ~t_wall:tm.t_wall ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
           add n (batch, trs, { one with authored = 1 })
-      | [ Pi_s _ ] ->
+      | [ Pi_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
           let (path, px, (w : Pi_tx.window_spend)) = Hashtbl.find assigned_p key in
           if w.w_bad > 0 then add n ([], [], { one with author_bad_usage = 1 }) else

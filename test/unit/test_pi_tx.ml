@@ -302,14 +302,87 @@ let case_pi_codemode_casts_handoff _ =
   assert_bool "different codemode scripts sharing prefix get different hashes"
     (List.nth heads 0 <> List.nth heads 1)
 
+let cm_call ~id ~ts ~call_id ~code =
+  msg ~id ~ts [
+    ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+    ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s call_id); ("name", s "codemode");
+                                 ("arguments", `Assoc [ ("code", s code) ]) ] ]);
+    ("usage", `Assoc [ ("input", `Int 100); ("output", `Int 25); ("cacheRead", `Int 0);
+                       ("cacheWrite", `Int 0); ("totalTokens", `Int 125) ]) ]
+
+let case_stored_helper_handoff _ =
+  let sha = "820c14ab7b401727254ed3b5c3931d2acaf60fe1" in
+  let at time = "2026-12-15T19:14:" ^ time ^ "Z" in
+  let edge time e c =
+    ("nd", { Metrics.e_ts = at time; e_edge = e; e_cycle = 1; e_commit = c; e_to = "" }) in
+  let edges = [ edge "00" "create" None; edge "04" "handoff" (Some sha) ] in
+  let run = "grade-nd-c1-a1" in
+  let child ?(quest = "q") ?(commit = sha) () =
+    let cwd = Layout.run_desk_dir "/tmp/desks" quest "nd" run in
+    let tx = Pi_tx.parse (Gen.text [
+        jline [ ("type", s "session"); ("id", s "grader"); ("cwd", s cwd) ];
+        user ~ts:(at "04.735") ("Grade nd [craft] at 820c14a (full SHA " ^ commit ^ ")");
+      ]) in
+    Metrics_io.Pi_s ("child", tx) in
+  let receipt ?(node = "nd") ?(commit = sha) ?(desk = run) ?(ok = true) () =
+    let job = jline [ ("ok", `Bool ok); ("job_id", s "bp3-job-4");
+                      ("session_ids", `List [s "grader"]) ] in
+    Yojson.Safe.to_string (`List [s node; s commit; s desk; s job]) in
+  let code = "await eval(load('handSE'))(4,'fix(pi): bind evidence')" in
+  let pair ?(cmd = code) ?(start = "03.979") ?(stop = "04.541") ?(is_err = false)
+      ?(tool = "codemode") ?(out = receipt ()) id =
+    let call = cm_call ~id ~ts:(at start) ~call_id:id ~code:cmd in
+    let block text = `Assoc [ ("type", s "text"); ("text", s text) ] in
+    let res = msg ~id:("r" ^ id) ~ts:(at stop) [
+        ("role", s "toolResult"); ("toolCallId", s id); ("toolName", s tool);
+        ("content", `List [ block "Script completed\nWall time 0.6 seconds\nOutput:\n"; block out ]);
+        ("isError", `Bool is_err) ] in
+    [call; res] in
+  let author id lines =
+    Metrics_io.Pi_s (id, Pi_tx.parse (Gen.text
+      ([header id; user ~ts:(at "00") "work"] @ lines @ [user ~ts:(at "04.800") "next"]))) in
+  let collect sessions = Hashtbl.find (Metrics_io.author_pass "q" edges sessions) "nd" in
+  let lines = pair "c1" in
+  let a = author "author" lines and g = child () in
+  let samples, traces, tally = collect [a; g] in
+  assert_equal ~msg:"stored helper measured" ~printer:string_of_int 1 tally.authored;
+  assert_bool "author usage attributed once" (List.exists (fun (m : Metrics.sample) ->
+      m.metric = "author.tokens_in" && m.value = 100. && m.run = "pi:author") samples);
+  assert_equal [] (List.hd traces).Tx.jt_user_steps;
+  let missing label sessions =
+    let batch, _, t = collect sessions in
+    assert_bool label (batch = [] && t.author_missing = 1) in
+  List.iter (fun (label, bad) -> missing label [author "a" bad; g]) [
+    "wrong node", pair ~out:(receipt ~node:"other" ()) "x";
+    "short SHA", pair ~out:(receipt ~commit:"820c14a" ()) "x";
+    "same prefix", pair ~out:(receipt ~commit:("820c14a" ^ String.make 33 '0') ()) "x";
+    "wrong cycle", pair ~out:(receipt ~desk:"grade-nd-c2-a1" ()) "x";
+    "wrong run", pair ~out:(receipt ~desk:"grade-nd-c1-a2" ()) "x";
+    "job failed", pair ~out:(receipt ~ok:false ()) "x";
+    "tool error", pair ~is_err:true "x";
+    "wrong tool", pair ~tool:"bash" "x";
+    "read-back", pair ~cmd:"text(load('handSE'))" "x";
+    "diff", pair ~out:("+" ^ receipt ()) "x";
+    "two receipts", pair ~out:(receipt () ^ "\n" ^ receipt ()) "x";
+    "earlier in author window", pair ~stop:"03.990" "x";
+    "reversed", pair ~start:"04.800" "x";
+    "duplicate call", List.hd lines :: lines;
+    "duplicate result", lines @ List.tl lines;
+    "result before call", List.tl lines @ lines;
+    "grade edge", pair ~cmd:(code ^ "; bp3 q q n nd e grade --verdict ship") "x";
+    "unpaired", [List.hd lines];
+    "stale replay", pair ~start:"05.000" ~stop:"05.030" "x";
+  ];
+  missing "absent child" [a];
+  missing "duplicate child id" [a; g; g];
+  missing "wrong quest" [a; child ~quest:"other" ()];
+  missing "wrong grade" [a; child ~commit:"820c14a" ()];
+  List.iter (fun sessions ->
+      let batch, _, t = collect sessions in
+      assert_bool "competing receipts" (batch = [] && t.author_ambiguous = 1))
+    [[a; author "other" lines; g]; [author "a" (lines @ pair "c2"); g]]
+
 let case_pi_codemode_helper_receipt_attribution_and_negatives _ =
-  let cm_call ~id ~ts ~call_id ~code =
-    msg ~id ~ts [
-      ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
-      ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s call_id); ("name", s "codemode");
-                                   ("arguments", `Assoc [ ("code", s code) ]) ] ]);
-      ("usage", `Assoc [ ("input", `Int 100); ("output", `Int 25); ("cacheRead", `Int 0);
-                         ("cacheWrite", `Int 0); ("totalTokens", `Int 125) ]) ] in
   let sha1 = "abcdef1234567890abcdef1234567890abcdef12" in
   let sha2 = "1234567890abcdef1234567890abcdef12345678" in
   let t0 = Option.get (Tx.seconds "2026-12-12T10:00:00.000Z") in
@@ -563,6 +636,7 @@ let () =
        "case_pi_cd_stripped_cmd_head_and_intact_grade_steps" >:: case_pi_cd_stripped_cmd_head_and_intact_grade_steps;
        "case_ticket_ping_filtering_across_harnesses" >:: case_ticket_ping_filtering_across_harnesses;
        "case_pi_codemode_casts_handoff" >:: case_pi_codemode_casts_handoff;
+       "case_stored_helper_handoff" >:: case_stored_helper_handoff;
        "case_pi_codemode_helper_receipt_attribution_and_negatives" >:: case_pi_codemode_helper_receipt_attribution_and_negatives;
        "case_a_pi_session_reads_into_the_claude_cost_record" >:: case_a_pi_session_reads_into_the_claude_cost_record;
        "case_self_check_fails_on_a_bad_total_a_missing_count_or_an_unpaired_call" >:: case_self_check_fails_on_a_bad_total_a_missing_count_or_an_unpaired_call;

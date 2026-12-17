@@ -2607,6 +2607,36 @@ let case_additive_test_only_post_land_split_and_fail_closed _ =
     mk_plc ~patch:(Some patch_3df64ce) "3df64ce9b6e1" "test(study): verify scoped origins and parent capture"
       (Some [ ("extensions/book-eater/test/extension.test.mjs", Some (1, 0));
               ("test/test_sessions_lifecycle.ml", Some (10, 1)) ]) in
+  (* #107: a local table moves above the test and a new test reuses it. *)
+  let nested = "extensions/book-eater/test/extension.test.mjs" in
+  let lifted_cases =
+    "diff --git a/" ^ nested ^ " b/" ^ nested ^ "\n" ^
+    {|@@ -1,0 +2,5 @@
++const sharedCases = [
++  ["a", 1],
++  ["b", 2],
++  ["missed", 3],
++];
+@@ -5,6 +10 @@
+-  const cases = [
+-    ["a", 1],
+-    ["b", 2],
+-    ["miss", 3],
+-  ];
+-  for (const [key, n] of cases) {
++  for (const [key, n] of sharedCases) {
+|} in
+  let new_test =
+    {|@@ -14,0 +15,5 @@
++test("after restore", () => {
++  for (const [key, n] of sharedCases) {
++    assert.equal(restore(key), n);
++  }
++});
+|} in
+  let nested_files = [ (nested, Some (11, 6)) ] in
+  let c_lifted = mk_plc ~patch:(Some (lifted_cases ^ new_test)) "ed24906" "test: restore"
+      (Some nested_files) in
   let patch_skip_name =
     "diff --git a/test/test_edge.ml b/test/test_edge.ml\n\
      --- a/test/test_edge.ml\n\
@@ -2627,6 +2657,7 @@ let case_additive_test_only_post_land_split_and_fail_closed _ =
         (not (has_rule "post_land_bugfix" fs)))
     [ ("46ef5a2 4+/1-", c_46ef5a2);
       ("3df64ce multi-file 10+/1-", c_3df64ce);
+      ("ed24906 shared cases", c_lifted);
       ("legitimate test_skip_empty name", c_skip_name) ];
   (* 4. Weakened test line (d > 0 without patch or with weakening/non-expanding patch), mixed prod+test, config/script, 0-add, binary, empty, and None all fail closed to Major post_land_bugfix *)
   let patch_deleted_assert_padded =
@@ -2695,6 +2726,17 @@ let case_additive_test_only_post_land_split_and_fail_closed _ =
      old mode 100644\n\
      new mode 100755\n" in
   let fail_closed_cases = [
+    ("runtime extension", Some [ ("extensions/book-eater/extension.mjs", Some (2, 0)) ], None);
+    ("mixed extension", Some (("extensions/book-eater/extension.mjs", Some (1, 0)) :: nested_files),
+     Some (lifted_cases ^ new_test));
+    ("moved cases without new assertions", Some nested_files, Some (lifted_cases ^ "@@ -14,0 +15 @@\n+log(sharedCases);\n"));
+    ("unrelated assertions", Some nested_files, Some (lifted_cases ^ "@@ -14,0 +15 @@\n+assert.equal(other(), 1);\n"));
+    ("dropped case with padding", Some nested_files,
+     Some (Str.global_replace (Str.regexp_string "missed") "unrelated" lifted_cases ^ new_test));
+    ("skip in reused table test", Some nested_files,
+     Some (lifted_cases ^ Str.global_replace (Str.regexp_string "test(") "test.skip(" new_test));
+    ("weakening elsewhere", Some nested_files,
+     Some (lifted_cases ^ new_test ^ "@@ -20 +25 @@\n-assert.equal(x, y);\n+log(x);\n"));
     ("weakened test line no patch", Some [ ("test/test_materials.ml", Some (2, 1)) ], None);
     ("deleted assertion padded with non-asserts", Some [ ("test/test_materials.ml", Some (3, 1)) ], Some patch_deleted_assert_padded);
     ("comment-padded deletion", Some [ ("test/test_materials.ml", Some (3, 1)) ], Some patch_comment_padded);
