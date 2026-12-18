@@ -921,9 +921,11 @@ let load_red_ink_human_turns q ~events ~ds ~pds ~ads =
   let ri_floor = red_ink_floor events in
   let turns =
     List.concat_map (fun (d : discovered_session) ->
-        let (session_floor, scoped_ri_floor) = scoped_floors ~ri_floor d in
-        load_quest_turns_for_session ~cache ~q ~lw ~sf:d.ds_sf ~evs:d.ds_events
-          ?session_floor ?red_ink_floor:scoped_ri_floor ~phase:(Some "red-ink") ())
+        if not d.ds_red_ink_associated then []
+        else
+          let (session_floor, scoped_ri_floor) = scoped_floors ~ri_floor d in
+          load_quest_turns_for_session ~cache ~q ~lw ~sf:d.ds_sf ~evs:d.ds_events
+            ?session_floor ?red_ink_floor:scoped_ri_floor ~phase:(Some "red-ink") ())
       discovered in
   (turns, ws)
 
@@ -1151,10 +1153,12 @@ let load_map m ~resolved =
           if red_ink_events = [] then []
           else
             List.concat_map (fun (d : discovered_session) ->
-                let (session_floor, scoped_ri_floor) = scoped_floors ~ri_floor d in
-                load_quest_turns_for_session ~cache ~q:m ~extra_in_scope:child_slugs ~lw:None
-                  ~sf:d.ds_sf ~evs:d.ds_events
-                  ?session_floor ?red_ink_floor:scoped_ri_floor ~phase:(Some "red-ink") ())
+                if not d.ds_red_ink_associated then []
+                else
+                  let (session_floor, scoped_ri_floor) = scoped_floors ~ri_floor d in
+                  load_quest_turns_for_session ~cache ~q:m ~extra_in_scope:child_slugs ~lw:None
+                    ~sf:d.ds_sf ~evs:d.ds_events
+                    ?session_floor ?red_ink_floor:scoped_ri_floor ~phase:(Some "red-ink") ())
               human_discovered in
         let kept_keys = Hashtbl.create 32 in
         List.iter (fun (d : discovered_session) ->
