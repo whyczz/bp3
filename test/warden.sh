@@ -820,12 +820,12 @@ mkdir -p \
   "$olap_agy/c-corr/.system_generated/logs" \
   "$olap_agy/c-craft/.system_generated/logs" \
   "$olap_agy/c-rc/.system_generated/logs"
-# Author window: ~285s active (260s tool + 25s handoff), 35,914 tok_out, 497k context_end (must clear 500k agy context_bloat)
+# Author window: ~285s active (260s tool + 25s handoff), 35,914 tok_out, 317k context_end (clears 320k advisory / 400k gemini-3-pro ceiling)
 cat > "$olap_agy/c-auth/.system_generated/logs/transcript.jsonl" <<EOF
 {"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T09:59:00Z","content":"kickoff"}
 {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:00:10Z","model":"gemini-3-pro","input_tokens":10000,"output_tokens":15000,"cache_read_tokens":0,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check\""}}]}
 {"step_index":2,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:04:30Z","content":"ok"}
-{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:04:40Z","model":"gemini-3-pro","input_tokens":470000,"output_tokens":20914,"cache_read_tokens":6086,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-10-qolap n node-olap-5 e handoff --commit $short_o5 --reason olap5\""}}]}
+{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:04:40Z","model":"gemini-3-pro","input_tokens":290000,"output_tokens":20914,"cache_read_tokens":6086,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-10-qolap n node-olap-5 e handoff --commit $short_o5 --reason olap5\""}}]}
 {"step_index":4,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:04:55Z","content":"{\"ok\":true,\"state\":\"handed_off\"}"}
 EOF
 # 3-role grade panel: max active_s = 360s (10:05:10..10:11:10 via 240s tool + steps), total tokens_out = 123,085 (3.43x)
@@ -1445,5 +1445,47 @@ stbp q c q-4-2 --file docs/quests/q-4-2/quest.json >/dev/null
 out_st_two=$(stbp warden q-4-1 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "multi_active_quest")' <<< "$out_st_two" >/dev/null
 stbp harness desk release --quest q-3-1 >/dev/null
+
+# 28. Ticket #105: Model-aware context_bloat / compact_advisory thresholds
+mkdir -p docs/quests/2026-12-18-qmctx
+cat > docs/quests/2026-12-18-qmctx/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qmctx","status":"proposed","date":"2026-12-18","title":"ModelCtx","tldr":"Verify model-aware context limits.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-18-qmctx/quest.json && git commit -qm "docs: frame qmctx"
+bp q c 2026-12-18-qmctx --file docs/quests/2026-12-18-qmctx/quest.json >/dev/null
+echo mctx >> a.txt && git add a.txt && git commit -qm "feat: qmctx n1"
+sha_mc=$(git rev-parse HEAD)
+short_mc=${sha_mc:0:7}
+bp q 2026-12-18-qmctx n n1 e handoff --commit "$sha_mc" --reason "mctx" >/dev/null
+bp q 2026-12-18-qmctx n n1 e grade --verdict ship --reason "clean" >/dev/null
+sqlite3 "$BP3_DB" "
+  UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='2026-12-18-qmctx' AND node='n1' AND edge='create';
+  UPDATE ledger_events SET ts='2026-12-18T10:05:00Z' WHERE quest='2026-12-18-qmctx' AND node='n1' AND edge='handoff';
+  UPDATE ledger_events SET ts='2026-12-18T10:06:00Z' WHERE quest='2026-12-18-qmctx' AND node='n1' AND edge='grade';
+"
+run_mctx_case() {
+  local label="$1" model="$2" in_tok="$3"
+  local pdir="$work/mctx-$label"
+  mkdir -p "$pdir"
+  cat > "$pdir/2026-12-18_$label.jsonl" <<EOF
+{"type":"session","version":3,"id":"$label","timestamp":"2026-12-18T09:59:00.000Z","cwd":"$work/repo"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-18T09:59:05.000Z","message":{"role":"user","content":"work"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-18T10:04:40.000Z","message":{"role":"assistant","model":"$model","provider":"test","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"bp3 q 2026-12-18-qmctx n n1 e handoff --commit $short_mc --reason mctx"}}],"usage":{"input":$in_tok,"output":500,"cacheRead":0,"cacheWrite":0,"totalTokens":$((in_tok + 500))}}}
+{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-12-18T10:04:50.000Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"{\"ok\":true,\"state\":\"handed_off\",\"commit\":\"$sha_mc\"}"}],"isError":false}}
+EOF
+  bp warden 2026-12-18-qmctx --dir "$work/empty" --pi-dir "$pdir" --agy-dir "$work/empty"
+}
+out_mc_neon140=$(run_mctx_case neon140 gemini-4-neon 139500)
+assert jq -e 'all(.findings[]; .rule != "compact_advisory" and .rule != "context_bloat")' <<< "$out_mc_neon140" >/dev/null
+out_mc_carbon140=$(run_mctx_case carbon140 carbon 139500)
+assert jq -e 'all(.findings[]; .rule != "compact_advisory" and .rule != "context_bloat")' <<< "$out_mc_carbon140" >/dev/null
+out_mc_neon330=$(run_mctx_case neon330 gemini-4-neon 329500)
+assert jq -e 'any(.findings[]; .rule == "compact_advisory" and (.threshold | contains("320k")) and (.threshold | contains("gemini-4-neon"))) and all(.findings[]; .rule != "context_bloat")' <<< "$out_mc_neon330" >/dev/null
+out_mc_neon410=$(run_mctx_case neon410 gemini-4-neon 409500)
+assert jq -e 'any(.findings[]; .rule == "context_bloat" and (.threshold | contains("400k")) and (.threshold | contains("gemini-4-neon"))) and all(.findings[]; .rule != "compact_advisory")' <<< "$out_mc_neon410" >/dev/null
+out_mc_astra165=$(run_mctx_case astra165 astra 164500)
+assert jq -e 'any(.findings[]; .rule == "compact_advisory" and (.threshold | contains("160k")) and (.threshold | contains("astra"))) and all(.findings[]; .rule != "context_bloat")' <<< "$out_mc_astra165" >/dev/null
+out_mc_sonnet165=$(run_mctx_case sonnet165 claude-sonnet-4-6 164500)
+assert jq -e 'any(.findings[]; .rule == "compact_advisory" and (.threshold | contains("160k")) and (.threshold | contains("claude-sonnet-4-6"))) and all(.findings[]; .rule != "context_bloat")' <<< "$out_mc_sonnet165" >/dev/null
 
 printf 'warden tests: ok (%s assertions)\n' "$checks"

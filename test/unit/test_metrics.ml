@@ -763,6 +763,7 @@ let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
     } in
     let tr : Tx.joined_trace = {
       jt_node = "n1"; jt_cycle = 1; jt_role = "grade"; jt_path = ""; jt_run = run;
+      jt_model = model;
       jt_context_end = ctx; jt_turns = turns; jt_tool_errors = errs; jt_events = []; jt_user_steps = [];
     } in
     { vr_role = role; vr_cost = cost; vr_run = run; vr_at = at_ts; vr_prompt = "";

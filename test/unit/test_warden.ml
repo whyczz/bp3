@@ -65,9 +65,9 @@ let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(step 
     te_start = 100.; te_end = 105.; te_step = step; te_turn = turn }
 
 let mk_trace ?(node = "n1") ?(cycle = 1) ?(role = "author") ?(path = "/tmp/tx.jsonl")
-    ?(run = "agy:s1") ?(ctx = 100_000) ?(turns = 10) ?(errs = 0) ?(events = []) ?(user_steps = []) () =
+    ?(run = "agy:s1") ?(model = "unknown") ?(ctx = 100_000) ?(turns = 10) ?(errs = 0) ?(events = []) ?(user_steps = []) () =
   { Tx.jt_node = node; jt_cycle = cycle; jt_role = role; jt_path = path; jt_run = run;
-    jt_context_end = ctx; jt_turns = turns; jt_tool_errors = errs;
+    jt_model = model; jt_context_end = ctx; jt_turns = turns; jt_tool_errors = errs;
     jt_events = events; jt_user_steps = user_steps }
 
 let rules fs = List.map (fun (f : Warden.finding) -> f.rule) fs
@@ -611,6 +611,57 @@ let case_plug_11_compact_advisory_80pct_threshold _ =
   let adv_findings = List.filter (fun (f : Warden.finding) -> f.rule = "compact_advisory") fs_adv in
   assert_equal ~printer:string_of_int 1 (List.length adv_findings);
   assert_bool "peak 460k kept" (Tx.contains (List.hd adv_findings).observed "460k")
+
+let case_plug_11_model_aware_context_limits _ =
+  let run_one ?(role = "author") ~run ~model ~ctx () =
+    Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~role ~run ~model ~ctx ~turns:10 () ] () ]) in
+  (* 1M-class models (gemini-4-neon, carbon, neon, claude-opus-4-6[1m], claude-sonnet-4-6-1m):
+     400k effective ceiling / 320k advisory -> clear 140k-319k cleanly on any harness *)
+  List.iter (fun (run, model) ->
+      assert_equal ("", 400_000) ("", snd (Warden.context_limit_of_trace (mk_trace ~run ~model ())));
+      let fs_140 = run_one ~run ~model ~ctx:140_000 () in
+      assert_bool (model ^ " 140k no compact_advisory") (not (has_rule "compact_advisory" fs_140));
+      assert_bool (model ^ " 140k no context_bloat") (not (has_rule "context_bloat" fs_140));
+      let fs_319 = run_one ~run ~model ~ctx:319_000 () in
+      assert_bool (model ^ " 319k clean")
+        (not (has_rule "compact_advisory" fs_319) && not (has_rule "context_bloat" fs_319));
+      let fs_330 = run_one ~run ~model ~ctx:330_000 () in
+      assert_bool (model ^ " 330k fires compact_advisory") (has_rule "compact_advisory" fs_330);
+      assert_bool (model ^ " 330k no context_bloat") (not (has_rule "context_bloat" fs_330));
+      let f_adv = find_rule "compact_advisory" fs_330 in
+      assert_equal ~printer:Fun.id (Printf.sprintf ">= 320k tok (80%% of %s limit)" model) f_adv.threshold;
+      let fs_410 = run_one ~run ~model ~ctx:410_000 () in
+      assert_bool (model ^ " 410k fires context_bloat") (has_rule "context_bloat" fs_410);
+      assert_bool (model ^ " 410k does not double-fire compact_advisory") (not (has_rule "compact_advisory" fs_410));
+      assert_equal ~printer:Fun.id (Printf.sprintf "> 400k tok (%s)" model) (find_rule "context_bloat" fs_410).threshold)
+    [ ("pi:p1", "gemini-4-neon");
+      ("pi:p2", "carbon");
+      ("agy:a1", "neon");
+      ("claude:c1", "claude-opus-4-6[1m]");
+      ("pi:p3", "claude-sonnet-4-6-1m");
+      ("agy:a2", "gemini-3-pro") ];
+  (* 200k-class models (astra, claude-sonnet-4-6, gpt-5.4, grok-5): 200k ceiling / 160k advisory *)
+  List.iter (fun (run, model) ->
+      assert_equal ("", 200_000) ("", snd (Warden.context_limit_of_trace (mk_trace ~run ~model ())));
+      let fs_159 = run_one ~run ~model ~ctx:159_000 () in
+      assert_bool (model ^ " 159k clean")
+        (not (has_rule "compact_advisory" fs_159) && not (has_rule "context_bloat" fs_159));
+      let fs_165 = run_one ~run ~model ~ctx:165_000 () in
+      assert_bool (model ^ " 165k fires compact_advisory") (has_rule "compact_advisory" fs_165);
+      assert_bool (model ^ " 165k no context_bloat") (not (has_rule "context_bloat" fs_165));
+      assert_equal ~printer:Fun.id (Printf.sprintf ">= 160k tok (80%% of %s limit)" model)
+        (find_rule "compact_advisory" fs_165).threshold;
+      let fs_210 = run_one ~run ~model ~ctx:210_000 () in
+      assert_bool (model ^ " 210k fires context_bloat") (has_rule "context_bloat" fs_210);
+      assert_equal ~printer:Fun.id (Printf.sprintf "> 200k tok (%s)" model)
+        (find_rule "context_bloat" fs_210).threshold)
+    [ ("pi:p1", "astra");
+      ("claude:c1", "claude-sonnet-4-6");
+      ("pi:p2", "gpt-5.4");
+      ("pi:p3", "grok-5") ];
+  (* Unknown/other models fall back strictly to harness limits (agy 500k, claude/pi 150k) *)
+  assert_equal ("agy", 500_000) (Warden.context_limit_of_trace (mk_trace ~run:"agy:a1" ~model:"unknown" ()));
+  assert_equal ("claude/pi", 150_000) (Warden.context_limit_of_trace (mk_trace ~run:"pi:p1" ~model:"other" ()))
 
 let case_plug_12_human_steer _ =
   (* session mid-node USER_INPUT fires *)
@@ -2348,7 +2399,7 @@ let case_cold_subagent_prompt_and_cd_stripped_cmd_head _ =
       te_start = 0.; te_end = 1.; te_cmd_head = Tx.cmd_head cmd } in
   let distinct_trace = {
     Tx.jt_node = "n1"; jt_cycle = 1; jt_role = "author"; jt_path = "/tmp/tx.jsonl";
-    jt_run = "agy:s1"; jt_context_end = 10_000; jt_turns = 6; jt_tool_errors = 3;
+    jt_run = "agy:s1"; jt_model = "unknown"; jt_context_end = 10_000; jt_turns = 6; jt_tool_errors = 3;
     jt_user_steps = [];
     jt_events = [
       mk_ev_cmd 1 1 true (Printf.sprintf "cd %s && bash test/a.sh" long_desk);
@@ -2960,7 +3011,7 @@ let case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_
     [ 12 ] (List.map fst bounded);
   let tr : Tx.joined_trace = {
     jt_node = "n1"; jt_cycle = 1; jt_role = "author"; jt_path = "/tmp/pi-t100.jsonl";
-    jt_run = "pi:pi-t100"; jt_context_end = 1000; jt_turns = 3; jt_tool_errors = 0;
+    jt_run = "pi:pi-t100"; jt_model = "unknown"; jt_context_end = 1000; jt_turns = 3; jt_tool_errors = 0;
     jt_events = []; jt_user_steps = bounded;
   } in
   let ev = mk_ev [ mk_quest ~quest:q ~nodes:[ clean_node ~node:"n1" () ] ~traces:[ tr ] () ] in
@@ -3160,6 +3211,7 @@ let suite =
     "case_plug_10_full_gate_in_author" >:: case_plug_10_full_gate_in_author;
     "case_plug_11_context_bloat_harness_aware" >:: case_plug_11_context_bloat_harness_aware;
     "case_plug_11_compact_advisory_80pct_threshold" >:: case_plug_11_compact_advisory_80pct_threshold;
+    "case_plug_11_model_aware_context_limits" >:: case_plug_11_model_aware_context_limits;
     "case_plug_12_human_steer" >:: case_plug_12_human_steer;
     "case_human_gate_clean_and_planned_gates" >:: case_human_gate_clean_and_planned_gates;
     "case_standalone_session_scope_and_human_log_query" >:: case_standalone_session_scope_and_human_log_query;

@@ -828,7 +828,7 @@ let trace_of_session_file ~node (sf : Metrics_io.session_file) : Tx.joined_trace
            model = "unknown"; tool_s = 0.; tool_errors = 0; turns = 0 }, [], sf.sf_sid) in
   {
     Tx.jt_node = node; jt_cycle = 0; jt_role = "session";
-    jt_path = sf.sf_path; jt_run = run; jt_context_end = cost.context_end;
+    jt_path = sf.sf_path; jt_run = run; jt_model = cost.model; jt_context_end = cost.context_end;
     jt_turns = cost.turns; jt_tool_errors = cost.tool_errors;
     jt_events = events; jt_user_steps = [];
   }

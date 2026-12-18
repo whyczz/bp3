@@ -32,6 +32,7 @@ type joined_trace = {
   jt_role : string;   (* "grade" | "author" | "session" *)
   jt_path : string;
   jt_run : string;
+  jt_model : string;
   jt_context_end : int;
   jt_turns : int;
   jt_tool_errors : int;

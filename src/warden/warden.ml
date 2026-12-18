@@ -1290,19 +1290,45 @@ let plug_full_gate_in_author ev =
                      summary = Printf.sprintf "author ran make check-full %dx in one cycle; use make check for inner loop" n }
             else None) qe.qe_traces) ev.ev_quests
 
-(* 11. context_bloat / compact_advisory: harness-aware (>150k claude/pi, >500k agy)
-       or turns > 45 emits Minor context_bloat; author context in [80%, 100%] of
-       ctx_limit (400k..500k agy, 120k..150k claude/pi) emits mutually exclusive
+(* 11. context_bloat / compact_advisory (Ticket #105): model-aware effective
+       context ceiling (400k / 320k advisory for 1M-class models to prevent
+       context rot; 200k / 160k advisory for 200k-class models; harness
+       fallback 500k agy / 150k claude/pi strictly when jt_model is unknown or
+       other). Exceeding ctx_limit or turns > 45 emits Minor context_bloat;
+       author context in [80%, 100%] of ctx_limit emits mutually exclusive
        Minor compact_advisory. Deduplicated per (quest, jt_run) keeping highest
-       band then peak context/turns so one multi-node inline author session emits
-       only its highest-band finding, never double-firing both rules. *)
+       band then peak context/turns so one multi-node inline author session
+       emits only its highest-band finding, never double-firing both rules. *)
+let is_1m_model m =
+  m = "neon" || String.starts_with ~prefix:"neon-" m
+  || m = "carbon" || String.starts_with ~prefix:"carbon-" m
+  || String.ends_with ~suffix:"-1m" m
+  || String.ends_with ~suffix:"[1m]" m
+  || String.starts_with ~prefix:"gemini-2.5-" m
+  || String.starts_with ~prefix:"gemini-3-" m
+  || String.starts_with ~prefix:"gemini-4-" m
+
+let is_200k_model m =
+  m = "astra" || String.starts_with ~prefix:"astra-" m
+  || String.starts_with ~prefix:"claude-" m
+  || String.starts_with ~prefix:"gpt-" m
+  || String.starts_with ~prefix:"grok-" m
+
+let context_limit_of_trace (tr : Tx.joined_trace) : string * int =
+  let m = String.lowercase_ascii (String.trim tr.jt_model) in
+  if m = "" || m = "unknown" || m = "other" then
+    if String.starts_with ~prefix:"agy:" tr.jt_run then ("agy", 500_000)
+    else ("claude/pi", 150_000)
+  else if is_1m_model m then (m, 400_000)
+  else if is_200k_model m then (m, 200_000)
+  else if String.starts_with ~prefix:"agy:" tr.jt_run then ("agy", 500_000)
+  else ("claude/pi", 150_000)
+
 let plug_context_bloat ev =
   List.concat_map (fun qe ->
       let best_by_run = Hashtbl.create 8 in
       List.iter (fun (tr : Tx.joined_trace) ->
-          let is_agy = String.starts_with ~prefix:"agy:" tr.jt_run in
-          let harness = if is_agy then "agy" else "claude/pi" in
-          let ctx_limit = if is_agy then 500_000 else 150_000 in
+          let (label, ctx_limit) = context_limit_of_trace tr in
           let advisory_limit = (ctx_limit * 80) / 100 in
           let turn_limit = 45 in
           let last_step = match List.rev tr.jt_events with
@@ -1314,10 +1340,10 @@ let plug_context_bloat ev =
                     { rule = "context_bloat"; layer = Session; severity = Minor;
                       quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                       observed = Printf.sprintf "%dk tok (%d turns)" (tr.jt_context_end / 1000) tr.jt_turns;
-                      threshold = Printf.sprintf "> %dk tok (%s)" (ctx_limit / 1000) harness;
+                      threshold = Printf.sprintf "> %dk tok (%s)" (ctx_limit / 1000) label;
                       evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
                       summary = Printf.sprintf "%s context reached %dk tokens (> %dk %s limit)"
-                                  tr.jt_role (tr.jt_context_end / 1000) (ctx_limit / 1000) harness })
+                                  tr.jt_role (tr.jt_context_end / 1000) (ctx_limit / 1000) label })
             else if tr.jt_turns > turn_limit then
               Some ((2, tr.jt_context_end, tr.jt_turns),
                     { rule = "context_bloat"; layer = Session; severity = Minor;
@@ -1331,10 +1357,10 @@ let plug_context_bloat ev =
                     { rule = "compact_advisory"; layer = Session; severity = Minor;
                       quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                       observed = Printf.sprintf "%dk tok (%d turns)" (tr.jt_context_end / 1000) tr.jt_turns;
-                      threshold = Printf.sprintf ">= %dk tok (80%% of %s limit)" (advisory_limit / 1000) harness;
+                      threshold = Printf.sprintf ">= %dk tok (80%% of %s limit)" (advisory_limit / 1000) label;
                       evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
                       summary = Printf.sprintf "author context reached %dk tokens (>= 80%% of %dk %s limit); run /compact before next node"
-                                  (tr.jt_context_end / 1000) (ctx_limit / 1000) harness })
+                                  (tr.jt_context_end / 1000) (ctx_limit / 1000) label })
             else None in
           match cand with
           | None -> ()

@@ -470,7 +470,7 @@ type verified_role = {
 let mk_verified ~role ~node ~cycle ~path ~run ~cost ~at ~prompt ~events ~kind ~skipped_lines =
   let tr = {
     Tx.jt_node = node; jt_cycle = cycle; jt_role = "grade"; jt_path = path;
-    jt_run = run; jt_context_end = cost.Tx.context_end; jt_turns = cost.turns;
+    jt_run = run; jt_model = cost.Tx.model; jt_context_end = cost.Tx.context_end; jt_turns = cost.turns;
     jt_tool_errors = cost.tool_errors; jt_events = events; jt_user_steps = [];
   } in
   { vr_role = role; vr_cost = cost; vr_run = run; vr_at = at; vr_prompt = prompt;
@@ -727,7 +727,7 @@ let author_pass q all sessions =
                     source = Metrics.author_window.c_name } in
     let mk m v = mkf m (float_of_int v) in
     let tr = { Tx.jt_node = n; jt_cycle = sp.a_cycle; jt_role = "author"; jt_path = path;
-               jt_run = run; jt_context_end = c.context_end; jt_turns = c.turns;
+               jt_run = run; jt_model = c.model; jt_context_end = c.context_end; jt_turns = c.turns;
                jt_tool_errors = c.tool_errors; jt_events = events; jt_user_steps = user_steps } in
     ([ mk "tool_calls" c.tool_calls; mk "tokens_in" c.tokens_in; mk "tokens_out" c.tokens_out;
        mk "tokens_cache_read" c.tokens_cache_read; mk "tokens_cache_write" c.tokens_cache_write;
