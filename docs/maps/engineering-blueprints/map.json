@@ -1,0 +1,470 @@
+{
+  "version": 1,
+  "id": "engineering-blueprints",
+  "status": "proposed",
+  "lifecycle": "alpha",
+  "title": "Engineering blueprints: small changes, independent proof",
+  "tldr": "Let writers and graders pull from one engineering catalog. Keep each change readable, challenge it independently and verify the assembled result.",
+  "context": "bp3 owns reusable engineering practice. Products own domain semantics, signed technology choices, fixtures and verification commands. No required Makefile, background agent, second grading engine or automatic prompt expansion. This map plans bp3 only; no external skill migration or product rollout.",
+  "refs": [
+    "context.json",
+    "backpack.json",
+    "skills/induct-quest/SKILL.md",
+    "skills/induct-map/SKILL.md",
+    "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
+  ],
+  "shared_context": {
+    "prose": "Dogfood from the first node: small diffs, scoped authors where available, cold review, asynchronous reading. Use current gates until their successors are independently verified. No quest certifies its own later merge.",
+    "diagrams": [
+      {
+        "title": "Who pulls what",
+        "format": "ascii",
+        "lines": [
+          "                  one browsable bp3 code catalog",
+          "                     /                       \\",
+          "blueprint -> node -> writer -> commit -> independent graders -> grade",
+          "                                  \\-> read any node asynchronously",
+          "merged candidate -> full gate -> cold red chair (last technical gate)",
+          "                                    |-- optional learning walkthrough, no wait",
+          "                                    `-- separate owner release decision"
+        ]
+      }
+    ]
+  },
+  "chapters": {
+    "shape": {
+      "problem": "Prompting every author with the whole handbook wastes attention. A passing suite or a list of assigned graders does not show that anyone tested the assumptions behind a change.",
+      "goal": "Make knowledge easy to find, the diff easy to read and a ship decision easy to audit. Spend more investigation on risky interactions, not on prompt boilerplate.",
+      "demo": [
+        "In a host with no Makefile, list tests for a bounded CLI query, open a workload by ID, then drop the filters to find competing operations.",
+        "The author returns ten correct rows. The grader checks whether the query scanned the whole table and slowed writes. A fast warm result cannot excuse a failed scan budget. The owner reads the actual query hunk later."
+      ],
+      "success_picture": [
+        "A help-only edit needs neither a new snapshot nor a benchmark. The reader can still recover the whole patch.",
+        "The same query inputs resolve the same guidance for either role. Editing a hint cannot grant stack permission, remove a required check or change an existing grade.",
+        "The map itself demonstrates a delegated patch, an asynchronous read, a clean evidenced verdict and a combined-only regression caught before promotion."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Reuse typed Quest chapters, pure Chapter findings, digest-bound briefs, detached grade desks, ledger revisions and the map wave/release path. The frozen parallel-writer sketch is precedent, not a prerequisite. Recheck active map and owner-approval work when framing shared files.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "src/quest/quest_spec.ml",
+          "src/quest/brief.ml",
+          "src/quest/main.ml",
+          "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml",
+          "src/map/map_release_io.ml",
+          "skills/induct-quest/SKILL.md",
+          "skills/induct-map/SKILL.md",
+          "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://agentskills.io/specification#progressive-disclosure",
+            "takeaway": "Separate discovery metadata from instructions and supporting resources; expose one browsable catalog and pull detail only when needed."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents",
+            "takeaway": "Distinguish an agent's reported actions from independently verified outcomes; combine deterministic checks with judgment where the outcome cannot be mechanically established."
+          },
+          {
+            "source": "https://google.github.io/benchmark/user_guide.html",
+            "takeaway": "Use repeated measurements, dispersion and interleaved baseline/candidate runs to reduce system-state noise; correctness results cannot establish performance."
+          },
+          {
+            "source": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue",
+            "takeaway": "Run required checks on the combined merge candidate, not merely its constituent changes; queue validation needs its own explicit trigger."
+          }
+        ],
+        "constraints_challenged": [
+          "One catalog replaces seed vs hook delivery. Discover by metadata, then pull detail. No per-tool middleware.",
+          "Count independent evidence, not tool calls or findings. Do not mistake an aggregate grade for proof of specialist work.",
+          "Decompose for comprehension even when nobody is waiting. No second scheduler or reader state machine."
+        ]
+      }
+    },
+    "contract": {
+      "inputs": [
+        "Proposed after owner signoff: bp3 code list [--quest Q [--node N]] [--kind coding|testing|profiling|reference]; bp3 code show ID [--quest Q [--node N]]; bp3 code read Q N [--commit SHA]. Use reference for API, source and example lookups. A node always belongs to its named quest. No flags lists the full index.",
+        "Repo Book and manifest at the selected revision; component facets, acceptance and workload IDs from reviewed design. Quest scope unions its nodes; node scope uses inherited and local obligations. Filters intersect, deduplicate and explain matches. Direct ID lookup remains possible outside the recommendation set.",
+        "The grade desk fixes repo, commit, attempt, approved contract and trusted bp3 catalog version. For product repos pin bp3 separately from host SHA. Candidate changes to policy or checks are review subjects, never self-authorization.",
+        "Proposed bp3 q ... e grade --evidence FILE. Coordinator collects results directly from fresh children, not the author. Bind the active grade run (repo, quest, node, commit, cycle, attempt, run ID, contract digest) to the authoritative policy, expected roles and brief digests at handoff. A manual retry gets a fresh run."
+      ],
+      "outputs": [
+        "List stable IDs, brief descriptions, source/version, relevance and authority. Show full examples, references, skills, probe instructions and applicable approved tools on request. List and show are read-only; never execute embedded text. No automatic multi-pack injection or separate context ceiling.",
+        "Optional expertise miss: empty or partial answer with explicit gaps. Mandatory obligations stay visible separately even if filtered out. A missing required input cannot become a pass.",
+        "Reader: lead with actual key hunks, path/symbol/why and a link to the full diff. Explain unfamiliar syntax and design choices in context, with concepts, signal and rough reading time. On the integrated candidate, group changes by node and distinguish learning questions from requested fixes. No findings, verdict or acknowledgment expected from the reader.",
+        "Role result: identity, binding, verdict, challenged assumption, chosen probe, observation with inspectable source or receipt and residual uncertainty. Verify exact set and aggregate before cast; atomically consume the run with evidence and verdict through the existing ledger. No ship via bare grades, aliases or omission of --release-desk. Preserve historical reads and non-grading edges."
+      ],
+      "error_codes": [
+        "E_USAGE (2) malformed scope; E_NOT_FOUND (2) unknown ID, quest, node or revision; E_COMMIT_MISMATCH (1) wrong binding; E_INVALID_SPEC (1) invalid pin. Empty optional matches succeed (0).",
+        "Reject malformed casts without mutation: E_INVALID_SPEC (1) with missing, duplicate, replay, unexpected_role or invalid_proof reason; stale commit is E_COMMIT_MISMATCH (1). Failed obligations require correction. Owner decisions park. Command labels, transcripts and rosters are not proof."
+      ]
+    },
+    "design": {
+      "summary": "One catalog for planning, implementation, measurement and independent review. These are responsibilities, not mandatory agent calls. The reader is a separate consumer. Keep lifecycle checks where decisions already happen.",
+      "data_models": [
+        "Pack: stable ID, version, component facets and searchable entries. Cover libraries and tradeoffs, sample layout, design, coding, tests, profiling and review. Example: list_pending ~limit vs process_data config; extract a shared decoder when callers share semantics, not merely similar syntax.",
+        "For material designs, pin blueprints/blueprint.vN.json beside the Quest Book by relative path and real SHA-256 of exact bytes. V1 has no predecessor; subsequent versions are complete immutable snapshots. Use stable component/check IDs. Bind node references in typed chapters, not duplicate thresholds. Reject traversal, stale pins and implicit latest. Compare full semantics, including workload, limit, comparison direction and contributors; re-review changed obligations.",
+        "Preserve lifecycle-specific blast_radius fields. Rate correctness and perf_radius independently (low, medium, high, critical); unknown is a gap, not low. Do not infer from grader lane or line count. Existing books remain readable; no mass backfill.",
+        "Workload proof: checked revision, check definition digest, representative data and environment, baseline, repeated raw observations, units. Derive variance; read the authoritative budget only from the matched definition. Separate cold/warm latency, CPU, peak RSS, database buffers, logical scans and physical reads. Escalate to competing operations, amplification, saturation and recovery. Never average away a failed limit."
+      ],
+      "state_machine": [
+        "Plan: the existing simplifier explicitly checks one coherent responsibility and a usable acceptance test per node. Aim for about five minutes, 120 changed authored lines and four files. Count generated files, fixtures and mechanical churn separately. Use expected learning value only to isolate teaching-worthy changes. Split unrelated behavior, justify indivisible changes. No hard LOC gate or fat-diff mode.",
+        "Author: choose any relevant entries. Delegate on a known inherited checkpoint when supported; otherwise supply a scoped author packet and record the difference. One writer per isolated desk; no concurrent edits to a shared checkout. Verify Pi and AGY capabilities separately; no implied fork. Keep ownership and handoff with the coordinator.",
+        "Review: fresh parallel specialists inspect the bound change without writer conclusions. Each states the riskiest assumption in its remit, independently selects a counterexample, caller trace, test or measurement and records evidence, result and residual uncertainty before verdict. Go beyond the suggested subset when needed; no quotas or manufactured findings. Only correctness runs the required gate; other roles respect read-only limits.",
+        "Cast: require exactly the expected role results for this node, lane, attempt, commit and contract, including retry rules. Verify matching receipts and actual observations, not author assertions. Use existing grade/ledger path. Keep automatic local landing for eligible ship verdicts. No extra serial judge on every node.",
+        "Read any node asynchronously. Compute observed signal from real changes against the correct parent (including deletions). Fall back to raw diff for bad anchors. Reading is not risk, grade or consent.",
+        "One wave at a time, serial merges. Require full contributor ancestry and matching prior wave pass on current HEAD before terminal quest init or desk preparation mutates state. Revalidate on recording start; interrupted retries must reconcile existing owned state without orphan desks or duplicate dispatch.",
+        "After the terminal merge run the full gate, then a fresh cross-component adversarial review as the final technical gate. The reviewer owns the investigation and must pass the exact combined candidate before it is eligible for promotion. On success offer the owner an optional walkthrough of that same revision, with evidence linked separately. Do not schedule the owner as a grader. An absent reader, a question or an unfinished walkthrough never pauses the pipeline or constitutes consent. An explicit owner request to pause stops the coordinator at the next safe boundary until the owner resumes. This is separate from reading, not an interrupt of in-flight checks.",
+        "Recheck accepted fixes on a new candidate, repeat both gate and adversarial review, then refresh the reading packet. Bind evidence to combined source SHA, target tip and graph. Require fast-forward-only promotion for reviewed maps and verify both refs atomically. Allow only verified deterministic release status/version stamps beyond that source. Drift or a failed compare-and-swap invalidates both results. Preserve separate owner release authorization."
+      ],
+      "functions": [
+        "Resolve one catalog with stable order; distinguish advisory resources from required policy. Briefs may point to discovery before digesting, never append post-render text. No implicit imports from installed personal skills.",
+        "Use bp3 q for state changes and existing grade casts; bp3 code is a read surface. A check listed in the catalog is not evidence that it ran. Retain each host's declared gate. Here run ./scripts/receipt alone on the correctness desk, not a competing make check-full.",
+        "Before enabling the new checks on this map, demonstrate the same requirements with independent evidence on the existing workflow. Use fixtures for stale/absent results and changed candidates. Measure lookup bytes, actual probes, reader time estimates, retry cost and full-gate overhead against unassisted work; do not weaken gates to hit a speed target."
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Discovery",
+        "before": "A seed and a separate hook delivery path.",
+        "after": "Expose the whole catalog. Let each role pull details, optionally filtered by quest, node and kind. Do not require a host Make target."
+      },
+      {
+        "topic": "Diligence",
+        "before": "Configured graders can appear to imply completed checks.",
+        "after": "Require independently selected, risk-proportionate challenges before casting; reserve the last review for interactions on the combined tip."
+      },
+      {
+        "topic": "Owner involvement",
+        "before": "Tie patch size to whether the owner plans to read.",
+        "after": "Keep patches small whether or not the owner reads. At final review the adversarial reviewer owns technical diligence; the human can be the last reader for learning, not the last line of defect detection. Preserve mandatory approvals. New CLI surface requires separate /teach and dated owner-words signoff in context.json before implementation; manual unlock is not that signoff."
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "exit-1",
+          "rule_id": "red-chair.promotion-drift",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Release can merge an unreviewed target or retry after drift.",
+          "evidence": "src/map/map_release_io.ml:163-192,303-346",
+          "disposition": "settled",
+          "resolution": "Require fast-forward-only, verify stamp-only deltas and both tips atomically; invalidate on drift and test retries."
+        },
+        {
+          "id": "exit-2",
+          "rule_id": "red-chair.grade-fixture-closure",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Enforcement would strand existing bare grade fixtures.",
+          "evidence": "test/pi-metrics.sh:45; test/sqlite-engine-e2e.sh:252; test/warden.sh:108",
+          "disposition": "settled",
+          "resolution": "Assign cast callers to grader-diligence; migrate successes and keep omission negatives."
+        },
+        {
+          "id": "exit-3",
+          "rule_id": "red-chair.terminal-dispatch-order",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Checking after desk creation can leave orphaned state.",
+          "evidence": "src/quest/main.ml:215-216,1232-1253; src/map/map_store.ml:192",
+          "disposition": "settled",
+          "resolution": "Preflight both paths, recheck at recording and prove interrupted recovery in integrated-review."
+        },
+        {
+          "id": "exit-4",
+          "rule_id": "red-chair.grade-evidence-transport",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An aggregate verdict has no verifiable role set or replay boundary.",
+          "evidence": "src/quest/cli.ml:39; src/quest/main.ml:801-816",
+          "disposition": "settled",
+          "resolution": "Add run-bound evidence at the existing grade door with atomic consumption, manual retries and alias tests."
+        },
+        {
+          "id": "exit-5",
+          "rule_id": "red-chair.error-contract",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Scope misses and stale evidence lacked stable outcomes.",
+          "evidence": "src/quest/gitx.ml:28-32; src/quest/names.ml:122-139",
+          "disposition": "settled",
+          "resolution": "Specify code, exit and refusal reason. Preserve advisory empty matches."
+        },
+        {
+          "id": "exit-6",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Performance verification depended on optional advice.",
+          "evidence": "workload-proof.depends_on",
+          "disposition": "settled",
+          "resolution": "Use only the pinned blueprint and observations."
+        },
+        {
+          "id": "exit-7",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Reading was split across writer and reader quests.",
+          "evidence": "node-reader and scoped-writers ownership",
+          "disposition": "settled",
+          "resolution": "Give node-reader the complete read path after lookup. Keep delegation independent."
+        },
+        {
+          "id": "exit-8",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "A second stored signal could disagree with the actual diff.",
+          "evidence": "chapters.design.state_machine",
+          "disposition": "settled",
+          "resolution": "Use planning intuition only to split nodes. Derive published signal from the bound patch."
+        },
+        {
+          "id": "exit-9",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Lookup is an action, not a subject.",
+          "evidence": "chapters.contract.inputs",
+          "disposition": "settled",
+          "resolution": "Use list/show for lookup and reference as a subject."
+        },
+        {
+          "id": "exit-10",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Duplicated budgets and variance invite conflicting reports.",
+          "evidence": "chapters.design.data_models",
+          "disposition": "settled",
+          "resolution": "Derive both from authoritative inputs."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft"
+      ]
+    }
+  },
+  "overlap_files": [],
+  "tracks": [
+    {
+      "id": "practice",
+      "title": "Engineering practice",
+      "context": "One catalog, scoped lookup and delegated implementation."
+    },
+    {
+      "id": "design",
+      "title": "Readable changes",
+      "context": "Design identity, decomposition and human reading."
+    },
+    {
+      "id": "proof",
+      "title": "Independent proof",
+      "context": "Measurements and adversarial grading."
+    },
+    {
+      "id": "integration",
+      "title": "Combined candidate",
+      "context": "Verify interaction effects before promotion."
+    }
+  ],
+  "quests": [
+    {
+      "slug": "engineering-catalog",
+      "label": "1.1",
+      "track": "practice",
+      "summary": "Build the pure bp3 practice catalog. Cover CLI and OCaml across design through review, including opposing examples. Prove stable IDs, independent facet composition, partial matches and no implied permission.",
+      "depends_on": [],
+      "owns": [
+        "src/quest/engineering_catalog.ml",
+        "test/unit/test_engineering_catalog.ml",
+        "test/unit/dune"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "readable-blueprints",
+      "label": "1.2",
+      "track": "design",
+      "summary": "Bind reviewed design snapshots to existing Books. Add independent resource risk and an explicit readability step in decomposition. Check a changed budget under the same ID, missing pins, two separable responsibilities and a justified atomic exception.",
+      "depends_on": [],
+      "owns": [
+        "src/quest/quest_spec.ml",
+        "src/quest/blueprint.ml",
+        "src/quest/chapter.ml",
+        "src/quest/pass.ml",
+        "skills/quest/SKILL.md",
+        "skills/red-ink/SKILL.md",
+        "test/unit/test_quest_spec.ml",
+        "test/unit/test_chapter.ml",
+        "test/unit/test_pass.ml",
+        "test/pass.sh",
+        "test/red-ink.sh"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "code-lookup",
+      "label": "2.1",
+      "track": "practice",
+      "summary": "Owner step: teach and sign the proposed bp3 code surface first. Ship read-only list/show over catalog and bound repo context. Prove no-Make host, scoped and unrestricted queries, explicit misses, stale inputs and zero state changes.",
+      "depends_on": [
+        "engineering-catalog",
+        "readable-blueprints"
+      ],
+      "owns": [
+        "context.json",
+        "src/quest/main.ml",
+        "src/quest/cli.ml",
+        "src/quest/names.ml",
+        "src/quest/code_lookup.ml",
+        "src/quest/code_lookup_io.ml",
+        "completions/_bp3",
+        "completions/bp3.bash",
+        "test/completion.sh",
+        "test/code-lookup.sh",
+        "test/suites.tsv",
+        "test/unit/test_main.ml",
+        "README.md"
+      ],
+      "manual": true
+    },
+    {
+      "slug": "workload-proof",
+      "label": "2.2",
+      "track": "proof",
+      "summary": "Resolve workload obligations from pinned checks only and evaluate raw evidence against pinned checks. Prove cold versus warm, resource amplification, mixed load and recovery; distinguish missing, noisy, failing and passing results.",
+      "depends_on": [
+        "readable-blueprints"
+      ],
+      "owns": [
+        "src/quest/workload.ml",
+        "src/quest/workload_evidence.ml",
+        "test/unit/test_workload.ml",
+        "test/unit/dune"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "node-reader",
+      "label": "3.1",
+      "track": "design",
+      "summary": "Deliver bp3 code read and the optional reader skill. Build a read-only node reading packet from existing revisions and actual git changes. Show key hunks first, then the complete diff. Exercise retries, deletions, unavailable symbols and low-signal work without pausing execution.",
+      "depends_on": [
+        "code-lookup"
+      ],
+      "owns": [
+        "src/quest/node_reading.ml",
+        "src/quest/node_reading_io.ml",
+        "src/quest/render.ml",
+        "test/unit/test_render.ml",
+        "src/quest/code_lookup.ml",
+        "src/quest/code_lookup_io.ml",
+        "skills/code-reader/SKILL.md",
+        "src/skills/skills.ml",
+        "test/code-lookup.sh",
+        "test/unit/test_skills.ml"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "scoped-writers",
+      "label": "3.2",
+      "track": "practice",
+      "summary": "Delegate a scoped node in an existing quest desk. Prove actual isolation, author-context transfer, honest fallback, and coordinator-only handoff. Use the catalog without injecting a handbook.",
+      "depends_on": [
+        "code-lookup"
+      ],
+      "owns": [
+        "extensions/bp3/subagent.ts",
+        "extensions/bp3/test/subagent.test.ts",
+        "test/pi-ext.sh",
+        "skills/induct/SKILL.md"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "grader-diligence",
+      "label": "3.3",
+      "track": "proof",
+      "summary": "Give each independent grader the whole catalog and require a role-appropriate challenge before aggregate cast. Bind role results and workload evidence to the actual attempt. Refuse missing, duplicate, stale and unverifiable proof while preserving legitimate clean verdicts. Inventory grade callers, migrate successful fixtures and test bypasses.",
+      "depends_on": [
+        "code-lookup",
+        "workload-proof"
+      ],
+      "owns": [
+        "src/quest/brief.ml",
+        "src/quest/main.ml",
+        "src/quest/store.ml",
+        "src/quest/store_db.ml",
+        "src/quest/grade_evidence.ml",
+        "skills/induct-quest/SKILL.md",
+        "test/unit/test_brief.ml",
+        "test/unit/test_store.ml",
+        "test/skills.sh",
+        "test/g.sh",
+        "test/receipt.sh",
+        "src/quest/cli.ml",
+        "src/quest/worktree.ml",
+        "skills/using-bp3/SKILL.md",
+        "skills/warden/SKILL.md",
+        "test/grade-evidence.sh",
+        "test/suites.tsv",
+        "test/agy-statusline.sh",
+        "test/blocked.sh",
+        "test/completion.sh",
+        "test/diagram.sh",
+        "test/metrics.sh",
+        "test/pi-metrics.sh",
+        "test/ready.sh",
+        "test/sqlite-engine-e2e.sh",
+        "test/warden.sh",
+        "test/worktree.sh",
+        "test/pass.sh",
+        "test/config.sh",
+        "test/release-door.sh"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "integrated-review",
+      "label": "4.1",
+      "track": "integration",
+      "summary": "Verify terminal eligibility and combined workloads. Require the cold adversarial check last, then offer an optional walkthrough of that exact revision. Test no reader, questions without a hold, explicit pause, blocking defects despite human LGTM, and fresh review after fixes. Reject missing contributors, stale tips and duplicate dispatch.",
+      "depends_on": [
+        "node-reader",
+        "scoped-writers",
+        "grader-diligence"
+      ],
+      "owns": [
+        "src/map/quest_map.ml",
+        "src/map/quest_map_io.ml",
+        "src/map/map_store.ml",
+        "src/map/map_release_io.ml",
+        "skills/induct-map/SKILL.md",
+        "skills/induct-human-in-loop/SKILL.md",
+        "test/map.sh",
+        "test/release-door.sh",
+        "test/unit/test_map.ml",
+        "test/engineering-flow.sh",
+        "test/suites.tsv",
+        "src/quest/main.ml",
+        "src/quest/worktree.ml",
+        "src/quest/release_io.ml",
+        "test/worktree.sh",
+        "test/release-sync.sh"
+      ],
+      "manual": false
+    }
+  ]
+}
