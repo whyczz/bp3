@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { ReviewBindingError, ReviewReplies, ReviewSession, type Binding, type ReviewMember } from "./review.ts";
+import { CanvasReview, canvasIds, ReviewBindingError, ReviewReplies, ReviewSession, type Binding, type ReviewMember } from "./review.ts";
 import {
   checkToolCallGuard,
   formatFsmHeader,
@@ -235,6 +235,7 @@ function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
   let busy = false;
   let attached: Binding | undefined;
   let turn: string | undefined;
+  let canvas: CanvasReview | undefined;
   let saves = 0;
   function flush() {
     if (active && attached?.current() && saves && ctx.hasUI) {
@@ -292,14 +293,51 @@ function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
     ctx.ui.notify("Private turn selected; not launched", "info");
   }
 
+  async function canvasAction(command: ExtensionCommandContext, recover: boolean) {
+    if (canvas || attached?.current() || (!recover && !turn)) {
+      ctx.ui.notify("Select a private turn first; detach a previous review before changing it.", "warning");
+      return;
+    }
+    const socket = await ctx.ui.input("Trusted existing Margin Neovim socket");
+    if (!socket || !active) return;
+    const input = await ctx.ui.input("Pickup IDs: review agent-handoff human-handoff previous-revision-or-new");
+    if (!input || !active) return;
+    const ids = canvasIds(input);
+    if (!ids || !path.isAbsolute(socket) || /[\x00-\x1f\x7f]/.test(socket)) {
+      ctx.ui.notify("Invalid socket or pickup IDs. Keep the private copy.", "warning");
+      return;
+    }
+    const prompt = recover ? "Check exact receipts only. No launch and no model request." :
+      "Confirm a fresh private copy and recorded pickup IDs. Archive both versions; Send shares both with this model and can remain in session history.";
+    if (!await ctx.ui.confirm(recover ? "Recover canvas?" : "Launch one canvas?",
+      `${socket}\n${input}\n${recover ? "" : turn}\n${prompt}`) || !active) return;
+    try {
+      const task: CanvasReview = new CanvasReview(socket, ids, message => {
+        if (active && canvas === task && ctx.hasUI) ctx.ui.notify(message, "info");
+      });
+      canvas = task;
+      if (recover) {
+        try { await task.run(); } finally { canvas = undefined; }
+      } else {
+        const request = replies.bind(task.current, () => command.waitForIdle());
+        void task.run(turn, request);
+      }
+    } catch (err) {
+      if (!(err instanceof ReviewBindingError) && !EXPECTED_FS_ERRNOS.has(fsErrnoCode(err) ?? "")) throw err;
+      if (active) ctx.ui.notify("Cannot reach this Margin host; keep the private copy.", "warning");
+    }
+  }
+
   async function menu(command: ExtensionCommandContext) {
     if (!active || !ctx.hasUI || busy) return;
     busy = true;
     try {
-      const choice = await ctx.ui.select("Review in this Pi session", ["Attach", "Select private turn", "Hand back status", "Detach"]);
+      const choice = await ctx.ui.select("Review in this Pi session", ["Attach", "Select private turn", "Launch canvas", "Recover canvas", "Hand back status", "Detach"]);
       if (!choice || !active) return;
       if (choice === "Detach") {
         replies.detach();
+        canvas?.close();
+        canvas = undefined;
         attached = undefined;
         turn = undefined;
         await peer.detach();
@@ -307,6 +345,8 @@ function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
       } else if (choice === "Hand back status") {
         const files = attached?.current() ? attached.members.map(m => m.file).join("\n") : turn;
         ctx.ui.notify(files ? `Selected for this session:\n${files}` : "No attached review", "info");
+      } else if (choice === "Launch canvas" || choice === "Recover canvas") {
+        await canvasAction(command, choice === "Recover canvas");
       } else if (attached?.current() || turn) {
         ctx.ui.notify("Detach the current review before changing the selection", "warning");
       } else if (choice === "Attach") {
@@ -326,6 +366,8 @@ function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
     close() {
       active = false;
       replies.close();
+      canvas?.close();
+      canvas = undefined;
       attached = undefined;
       turn = undefined;
       return peer.close();

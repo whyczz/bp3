@@ -48,7 +48,7 @@ async function until(ready: () => boolean) {
 // Exercise the installed Pi SDK, not a reimplementation of its event loop.
 // Only its own scripted, in-memory provider is used. No host auth or project.
 import { pathToFileURL } from "node:url";
-import { ReviewReplies, REVIEW_TYPE } from "../review.ts";
+import { CanvasReview, canvasIds, ReviewReplies, REVIEW_TYPE } from "../review.ts";
 
 // Test runner prerequisite: the same managed Pi launcher as the interactive
 // host must be on PATH. Never read a user's HOME or accept a second SDK override.
@@ -315,7 +315,7 @@ describe("explicit, single-session review turns", () => {
 
 // Resolve the installed tool, never the owner's config, process or data store.
 // Module in the selected Neovim runtime, not a Node import.
-function editorModule(name: "margin" | "margin.store" | "margin.render" | "margin.core.packet" | "margin.core.sidecar") {
+function editorModule(name: "margin" | "margin.canvas" | "margin.store" | "margin.render" | "margin.core.packet" | "margin.core.sidecar") {
   const module = `'${name}'`;
   return `require${module}`;
 }
@@ -360,40 +360,233 @@ async function editor(run: (socket: string, file: string, expr: (code: string) =
   }
 }
 
+async function recipient(name: string, cwd: string) {
+  const { pi, ai } = await sdk(sdkDirectory(process.env.PATH ?? ""));
+  const installed = process.env.BP3_PI_EXT_VERIFY_DIR || path.resolve(import.meta.dirname, "..");
+  const extension = (await import(pathToFileURL(path.join(installed, "index.ts")).href)).default;
+  const notices: string[] = [];
+  const inputs: string[] = [];
+  const errors: unknown[] = [];
+  const faux = ai.fauxProvider({ tokensPerSecond: 100000 });
+  const modelRuntime = await pi.ModelRuntime.create({ authPath: path.join(cwd, name + ".json"),
+    modelsPath: null, modelsStorePath: path.join(cwd, name), refreshOnCreate: false, allowModelNetwork: false });
+  modelRuntime.registerNativeProvider(faux.provider);
+  const settingsManager = pi.SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
+  const resourceLoader = new pi.DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager,
+    noExtensions: true, noContextFiles: true, noSkills: true, noThemes: true, noPromptTemplates: true,
+    extensionFactories: [extension] });
+  await resourceLoader.reload();
+  const { session } = await pi.createAgentSession({ cwd, agentDir: cwd, resourceLoader,
+    model: faux.getModel(), settingsManager, modelRuntime, sessionManager: pi.SessionManager.inMemory(cwd),
+    tools: [] });
+  const take = async () => inputs.shift();
+  await session.bindExtensions({
+    commandContextActions: { waitForIdle: () => session.waitForIdle() },
+    uiContext: { notify: (msg: string) => notices.push(msg), setStatus() {},
+      select: take, input: take, editor: take, confirm: async () => true },
+    onError: (err: unknown) => errors.push(err),
+  });
+  return { session, notices, faux, inputs, errors, ai };
+}
+
+function drawing(name: string) {
+  return { type: "excalidraw", version: 2, source: "margin",
+    elements: [{ id: "collaboration", type: "frame", name }], appState: {}, files: {} };
+}
+
+function canvasHost(file: string, expr: (code: string) => string) {
+  const turn = path.join(path.dirname(file), "turn.excalidraw");
+  fs.writeFileSync(turn, JSON.stringify(drawing("The collaboration loop")));
+  const target = path.join(path.dirname(file), "log.url");
+  // Only substitute the browser opener. Margin owns the real HTTP server,
+  // native save, atomic history publication and shutdown.
+  expr(`execute("lua ${editorModule("margin.canvas")}.open_browser=function(url) vim.fn.writefile({url},vim.env.NVIM_LOG_FILE..'.url'); return true end")`);
+  async function submit(action = "send") {
+    await until(() => fs.existsSync(target));
+    const url = new URL(fs.readFileSync(target, "utf8").trim());
+    fs.unlinkSync(target);
+    assert.equal(url.hostname, "127.0.0.1");
+    const response = await fetch(url.origin + "/" + action, { method: "POST",
+      headers: { "X-Margin-Token": url.hash.slice(7), "Content-Type": "application/json" },
+      body: JSON.stringify({ scene: drawing("The collaboration flywheel") }) });
+    assert.equal(response.status, 200);
+    await response.text();
+    return url.origin;
+  }
+  return { turn, target, submit };
+}
+
+describe("one-shot Margin history", () => {
+  it("gets one grounded answer from the installed menu and no reply from recovery", async () => {
+    await editor(async (socket, file, expr) => {
+      const { turn, submit } = canvasHost(file, expr);
+      const a = await recipient("canvas", path.dirname(file));
+      const { ai } = a;
+      const ids = "pitch agent1 human1 new";
+      const menu = async (...inputs: string[]) => {
+        a.inputs.push(...inputs);
+        await a.session.prompt("/bp3 review");
+      };
+      try {
+        a.faux.setResponses([(ctx: any) => {
+          const evidence = JSON.stringify(ctx);
+          assert.match(evidence, /The collaboration loop/);
+          assert.match(evidence, /The collaboration flywheel/);
+          assert.doesNotMatch(evidence, /agent1|human1|nvim.sock/);
+          return ai.fauxAssistantMessage("The collaboration loop became The collaboration flywheel");
+        }]);
+        await menu("Select private turn", turn);
+        await menu("Launch canvas", socket, ids);
+        assert.equal(a.faux.state.callCount, 0);
+        await submit();
+        await until(() => a.session.getLastAssistantText()?.includes("became"));
+        await a.session.waitForIdle();
+        assert.equal(a.faux.state.callCount, 1);
+        await menu("Detach");
+        await menu("Recover canvas", socket, ids);
+        assert.match(a.notices.at(-1)!, /Verified baseline/);
+        assert.equal(a.faux.state.callCount, 1);
+        assert.deepEqual(a.errors, []);
+      } finally {
+        a.session.dispose();
+      }
+    });
+  });
+
+  it("keeps the independent host alive when the real Pi SDK process exits before Send", async () => {
+    await editor(async (socket, file, expr) => {
+      const host = canvasHost(file, expr);
+      const ids = canvasIds("after-exit agent human new")!;
+      const cwd = path.dirname(file);
+      const modules = sdkDirectory(process.env.PATH ?? "");
+      const installed = process.env.BP3_PI_EXT_VERIFY_DIR || path.resolve(import.meta.dirname, "..");
+      const script = `
+        const [modules, installed, socket, file] = process.argv.slice(1);
+        const pi = await import(modules + '/pi-coding-agent/dist/index.js');
+        const ai = await import(modules + '/pi-ai/dist/index.js');
+        const {CanvasReview, canvasIds} = await import(installed + '/review.ts');
+        const {installBp3} = await import(installed + '/index.ts');
+        const cwd = process.cwd();
+        const faux = ai.fauxProvider();
+        const modelRuntime = await pi.ModelRuntime.create({authPath:cwd+'/auth.json',modelsPath:null,
+          modelsStorePath:cwd+'/models',refreshOnCreate:false,allowModelNetwork:false});
+        modelRuntime.registerNativeProvider(faux.provider);
+        const settingsManager = pi.SettingsManager.inMemory();
+        let controller;
+        const resourceLoader = new pi.DefaultResourceLoader({cwd,agentDir:cwd,settingsManager,noExtensions:true,
+          noContextFiles:true,noSkills:true,noThemes:true,noPromptTemplates:true,
+          extensionFactories:[api => { controller=installBp3(api); }]});
+        await resourceLoader.reload();
+        const {session} = await pi.createAgentSession({cwd,agentDir:cwd,settingsManager,resourceLoader,
+          modelRuntime,model:faux.getModel(),sessionManager:pi.SessionManager.inMemory(cwd),tools:[]});
+        await session.bindExtensions({uiContext:{notify(){},setStatus(){}}});
+        const turn = new CanvasReview(socket,canvasIds('after-exit agent human new'),console.log);
+        await turn.run(file,controller().bind(turn.current,()=>session.waitForIdle()),10);
+      `;
+      const child = spawn(process.execPath, ["--input-type=module", "-e", script, modules, installed, socket, host.turn],
+        { cwd, env: { ...process.env, HOME: cwd } });
+      const ended = once(child, "close");
+      try {
+        await until(() => fs.existsSync(host.target) || child.exitCode !== null);
+        assert.ok(fs.existsSync(host.target));
+        child.kill("SIGKILL");
+        await ended;
+        const notices: string[] = [];
+        const pickup = () => new CanvasReview(socket, ids, msg => notices.push(msg)).run();
+        await pickup();
+        assert.match(notices.at(-1)!, /uncertain/);
+        const url = await host.submit();
+        await until(() => fs.readFileSync(host.turn, "utf8").includes("flywheel"));
+        await pickup();
+        assert.match(notices.at(-1)!, /Verified baseline.*\nSend [0-9a-f]{64}\nSHA-256 [0-9a-f]{64}; no reply/);
+        await assert.rejects(fetch(url));
+        assert.equal(fs.existsSync(host.target), false);
+      } finally {
+        child.kill("SIGKILL");
+        await ended;
+      }
+    });
+  });
+
+  for (const outcome of ["cancel", "expire", "unarchived", "warning", "comparison", "wrong-parent"]) {
+    it("handles a real canvas " + outcome + " without inferring a second turn", async () => {
+      await editor(async (socket, file, expr) => {
+        const host = canvasHost(file, expr);
+        const ids = canvasIds("errors agent human new")!;
+        const events: string[] = [];
+        const requests: string[] = [];
+        const notify = (m: string) => events.push(m);
+        const review = new CanvasReview(socket, ids, notify);
+        const run = review.run(host.turn, (key) => { requests.push(key); return "queued"; }, outcome === "expire" ? 0.2 : 8);
+        await until(() => fs.existsSync(host.target));
+        const store = editorModule("margin.store");
+        if (outcome === "unarchived") {
+          expr(`execute("lua ${store}.capture=function() return false,{code='E_IO'} end")`);
+        } else if (outcome === "warning") {
+          expr(`execute("lua local s=${store}; local original=s.capture; s.capture=function(...) local ok,v=original(...); return ok,v,{code='E_IO',status=500,facts={},guidance='warning'} end")`);
+        } else if (outcome === "wrong-parent") {
+          expr(`execute("lua local s=${store}; local original=s.lookup_receipt; s.lookup_receipt=function(...) local ok,v=original(...); v.parent='bad'; return ok,v end")`);
+        } else if (outcome === "comparison") {
+          expr(`execute("lua ${store}.read_revision=function() return false,{} end")`);
+        }
+        if (outcome !== "expire") await host.submit(outcome === "cancel" ? "cancel" : "send");
+        await run;
+        assert.equal(requests.length, outcome === "warning" ? 1 : 0, JSON.stringify(events));
+        if (outcome === "cancel" || outcome === "expire") {
+          assert.match(events.at(-1)!, /No accepted/);
+          assert.match(fs.readFileSync(host.turn, "utf8"), /loop/);
+        } else {
+          assert.match(fs.readFileSync(host.turn, "utf8"), /flywheel/);
+          if (outcome === "warning") assert.ok(events.some(m => m.includes("warning")));
+          else assert.match(events.at(-1)!, outcome === "unarchived" ? /not archived/ : /uncertain/);
+        }
+        assert.equal(expr(`luaeval("${store}.lookup_receipt('errors','agent')")`), "true");
+      });
+    });
+  }
+
+  it("verifies a native frame rename once and only looks up exact receipts on pickup", async () => {
+    await editor(async (socket, file, expr) => {
+      const host = canvasHost(file, expr);
+      const ids = canvasIds("round-two baseline human new")!;
+      const events: string[] = [];
+      const packets: string[] = [];
+      const notify = (m: string) => events.push(m);
+      const request = (_: string, text: string) => { packets.push(text); return "queued" as const; };
+      const launch = new CanvasReview(socket, ids, notify);
+      const result = launch.run(host.turn, request, 8);
+      await until(() => events.length > 0);
+      assert.match(events[0], /launch requested/);
+      await launch.run(host.turn, request);
+      await host.submit();
+      await result;
+      assert.match(events.at(-1)!, /Verified canvas Send/);
+      assert.equal(packets.length, 1);
+      assert.match(packets[0], /collaboration loop/);
+      assert.match(packets[0], /collaboration flywheel/);
+      await launch.run(host.turn, request);
+      await new CanvasReview(socket, ids, notify).run(host.turn, request);
+      assert.equal(packets.length, 1);
+      assert.equal(fs.existsSync(host.target), false);
+      fs.unlinkSync(host.turn);
+      await new CanvasReview(socket, ids, notify).run();
+      assert.match(events.at(-1)!, /Verified baseline/);
+      await new CanvasReview(socket, { ...ids, parent: "a".repeat(64) }, notify).run();
+      assert.match(events.at(-1)!, /uncertain/);
+      await new CanvasReview(socket, { ...ids, human: "missing" }, notify).run();
+      assert.match(events.at(-1)!, /uncertain/);
+      assert.equal(packets.length, 1);
+    });
+  });
+});
+
 describe("explicit review binding", () => {
   it("delivers seven saved reviews to A once, not to B, through real Pi and Neovim", async () => {
-    const { pi, ai } = await sdk(sdkDirectory(process.env.PATH ?? ""));
-    const installed = process.env.BP3_PI_EXT_VERIFY_DIR || path.resolve(import.meta.dirname, "..");
-    const extension = (await import(pathToFileURL(path.join(installed, "index.ts")).href)).default;
     await editor(async (socket, file, expr) => {
       const cwd = path.dirname(file);
-      async function recipient(name: string) {
-        const notices: string[] = [];
-        const inputs: string[] = [];
-        const errors: unknown[] = [];
-        const faux = ai.fauxProvider({ tokensPerSecond: 100000 });
-        const modelRuntime = await pi.ModelRuntime.create({ authPath: path.join(cwd, name + ".json"),
-          modelsPath: null, modelsStorePath: path.join(cwd, name), refreshOnCreate: false, allowModelNetwork: false });
-        modelRuntime.registerNativeProvider(faux.provider);
-        const settingsManager = pi.SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
-        const resourceLoader = new pi.DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager,
-          noExtensions: true, noContextFiles: true, noSkills: true, noThemes: true, noPromptTemplates: true,
-          extensionFactories: [extension] });
-        await resourceLoader.reload();
-        const { session } = await pi.createAgentSession({ cwd, agentDir: cwd, resourceLoader,
-          model: faux.getModel(), settingsManager, modelRuntime, sessionManager: pi.SessionManager.inMemory(cwd),
-          tools: [] });
-        const take = async () => inputs.shift();
-        await session.bindExtensions({
-          commandContextActions: { waitForIdle: () => session.waitForIdle() },
-          uiContext: { notify: (msg: string) => notices.push(msg), setStatus() {},
-            select: take, input: take, editor: take, confirm: async () => true },
-          onError: (err: unknown) => errors.push(err),
-        });
-        return { session, notices, faux, inputs, errors };
-      }
-      const a = await recipient("A");
-      const b = await recipient("B");
+      const a = await recipient("A", cwd);
+      const { ai } = a;
+      const b = await recipient("B", cwd);
       const busy = Promise.withResolvers<void>();
       const entered = Promise.withResolvers<void>();
       const press = () => expr("feedkeys('\\mh','xt')");

@@ -208,11 +208,15 @@ class Peer {
   }
 
   call(method: string, ...args: Arg[]): Promise<unknown> {
+    return this.callWithin(WAIT_MS, method, ...args);
+  }
+
+  callWithin(timeout: number, method: string, ...args: Arg[]): Promise<unknown> {
     if (this.pending || this.socket.destroyed) return Promise.reject(new ReviewBindingError("Editor unavailable"));
     const id = ++this.serial;
     const message = request(id, method, args);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.close(), WAIT_MS);
+      const timer = setTimeout(() => this.close(), timeout);
       this.pending = { id, finish: (ok, result) => {
         clearTimeout(timer);
         this.pending = undefined;
@@ -368,10 +372,14 @@ async function packet(route: Route, member: ReviewMember, budget: number) {
   if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 || size > budget) {
     throw new ReviewBindingError("Oversize review");
   }
+  return chunks(route.peer, body, size);
+}
+
+async function chunks(peer: Peer, body: string, size: number) {
   const bytes = Buffer.alloc(size);
   for (let start = 0; start < size; start += 9000) {
     const end = Math.min(start + 9000, size);
-    const part = await luaValue(route.peer, `vim.base64.encode(string.sub(${body},${start + 1},${end}))`);
+    const part = await luaValue(peer, `vim.base64.encode(string.sub(${body},${start + 1},${end}))`);
     if (typeof part !== "string" || bytes.write(part, start, "base64") !== end - start) {
       throw new ReviewBindingError("Incomplete review");
     }
@@ -512,6 +520,166 @@ export class ReviewSession {
   close() {
     this.retired = true;
     return this.detach();
+  }
+}
+
+
+// Caller supplies non-routing pickup identity. Never derive a parent from head.
+export type CanvasIds = Readonly<{ review: string; agent: string; human: string; parent?: string }>;
+const revisionId = /^[0-9a-f]{64}$/;
+
+export function canvasIds(input: string): CanvasIds | undefined {
+  const parts = input.trim().split(/\s+/);
+  if (parts.length !== 4 || !parts.slice(0, 3).every(v => /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(v))) return;
+  const [review, agent, human, parent] = parts;
+  if (agent === human || (parent !== "new" && !revisionId.test(parent))) return;
+  return Object.freeze({ review, agent, human, parent: parent === "new" ? undefined : parent });
+}
+
+const board = { id: "board", kind: "excalidraw", name: "board.excalidraw" };
+
+function hostData(value: unknown) {
+  // Caller paths are data, never source text.
+  return `vim.json.decode(vim.base64.decode('${Buffer.from(JSON.stringify(value)).toString("base64")}'))`;
+}
+
+function requireCanvas(ok: unknown): asserts ok {
+  if (!ok) throw new ReviewBindingError("Canvas handoff unavailable or unverified");
+}
+
+async function hostResult(peer: Peer, expression: string, timeout = WAIT_MS) {
+  const code = "luaeval(" + literal("vim.json.encode(" + expression + ")") + ")";
+  requireCanvas(Buffer.byteLength(code) < FRAME_BYTES - 128);
+  const result = await peer.callWithin(timeout, "nvim_eval", code);
+  requireCanvas(typeof result === "string");
+  const decoded: unknown = JSON.parse(result);
+  requireCanvas(record(decoded));
+  return decoded;
+}
+
+function receipt(value: unknown, review: string, handoff: string, parent?: string) {
+  requireCanvas(record(value) && value.review === review && value.handoff === handoff && value.parent === parent &&
+    typeof value.revision === "string" && revisionId.test(value.revision) && Array.isArray(value.entries) &&
+    value.entries.length === 1 && value.thread_count === 0);
+  const entry = value.entries[0];
+  requireCanvas(record(entry) && entry.kind === board.kind && entry.id === board.id && entry.name === board.name);
+  return value.revision;
+}
+
+async function lookup(peer: Peer, review: string, handoff: string) {
+  const store = editorModule("margin.store");
+  return hostResult(peer, `(select(2,${store}.lookup_receipt(${hostData(review)},${hostData(handoff)})))`);
+}
+
+async function reopen(peer: Peer, ids: CanvasIds, role: "agent" | "human", parent?: string, budget = EVIDENCE_LIMIT) {
+  const handoff = ids[role];
+  const revision = receipt(await lookup(peer, ids.review, handoff), ids.review, handoff, parent);
+  const store = editorModule("margin.store");
+  const ref = hostData(ids.review) + "," + hostData(revision);
+  const manifest = await hostResult(peer, `(select(2,${store}.read_manifest(${ref})))`);
+  requireCanvas(manifest.role === role && manifest.handoff === handoff && manifest.review === ids.review &&
+    manifest.revision === revision && manifest.parent === parent && Array.isArray(manifest.members) && manifest.members.length === 1);
+  const m = manifest.members[0];
+  requireCanvas(record(m) && m.id === board.id && m.kind === board.kind && m.name === board.name &&
+    typeof m.size === "number" && Number.isSafeInteger(m.size) && m.size > 0 && m.size <= budget &&
+    typeof m.digest === "string" && revisionId.test(m.digest));
+  const native = `(select(2,${store}.read_revision(${ref}))).members[1].bytes`;
+  const bytes = await chunks(peer, native, m.size);
+  requireCanvas(createHash("sha256").update(bytes).digest("hex") === m.digest);
+  return { revision, bytes, digest: m.digest };
+}
+
+// The existing selected Neovim owns Margin's one-shot server. Pi owns only
+// this socket. Dropping it cannot cancel the save or tell us its outcome.
+export class CanvasReview {
+  private readonly peer: Peer;
+  private readonly ids: CanvasIds;
+  private readonly notice: (message: string) => void;
+  private active = true;
+  private used = false;
+
+  constructor(socket: string, ids: CanvasIds, notice: (message: string) => void) {
+    requireCanvas(isAbsolute(socket) && !socket.includes("\0"));
+    const stat = lstatSync(socket);
+    requireCanvas(stat.isSocket() && stat.uid === process.getuid?.());
+    this.ids = ids;
+    this.notice = notice;
+    this.peer = new Peer(socket, () => {}, () => {});
+  }
+
+  current = () => this.active;
+
+  close() {
+    this.active = false;
+    this.peer.close();
+  }
+
+  private async send(file: string, timeout: number) {
+    const { ids, peer } = this;
+    const stat = lstatSync(file);
+    requireCanvas(isAbsolute(file) && file.endsWith(".excalidraw") && !file.includes("\0") &&
+      stat.isFile() && stat.nlink === 1 && stat.uid === process.getuid?.() && stat.size <= EVIDENCE_LIMIT);
+    const margin = editorModule("margin");
+    const members = [{ ...board, path: file }];
+    const baseline = { review: ids.review, handoff: ids.agent, role: "agent", parent: ids.parent, members };
+    requireCanvas(await luaValue(peer, `type(${margin}.canvas_handoff) == 'function' and type(${margin}.capture_handoff) == 'function'`) === true);
+    for (const key of [ids.agent, ids.human]) {
+      requireCanvas((await lookup(peer, ids.review, key)).code === "E_NOT_FOUND");
+    }
+    const start = await hostResult(peer, `{result={${margin}.capture_handoff(${hostData(baseline)})}}`);
+    requireCanvas(Array.isArray(start.result) && start.result[0] === true);
+    if (start.result[2]) this.notice("Margin baseline saved with warning");
+    const parent = receipt(start.result[1], ids.review, ids.agent, ids.parent);
+    const before = await reopen(peer, ids, "agent", ids.parent);
+    requireCanvas(before.revision === parent && this.active);
+    const human = { review: ids.review, handoff: ids.human, role: "human", parent, members };
+    const options = hostData({ path: file, timeout_s: timeout });
+    this.notice("Canvas launch requested in the selected Margin host; Send requests a review");
+    const result = await hostResult(peer,
+      `vim.tbl_extend('force',(select(2,${margin}.canvas_handoff(${options},${hostData(human)}))),{canvas=false})`,
+      timeout * 1000 + WAIT_MS);
+    if (result.saved === false) {
+      this.notice("No accepted canvas Send; keep the private turn");
+      return;
+    }
+    requireCanvas(result.saved === true);
+    if (result.warning) this.notice("Margin saved with warning; inspect the receipt");
+    if (!result.receipt) {
+      this.notice("Canvas saved but not archived; keep the private turn");
+      return;
+    }
+    const revision = receipt(result.receipt, ids.review, ids.human, parent);
+    const after = await reopen(peer, ids, "human", parent, EVIDENCE_LIMIT - Buffer.byteLength(before.bytes));
+    requireCanvas(after.revision === revision);
+    return { before, after };
+  }
+
+  async run(file?: string, request?: Markdown["request"], timeout = 900) {
+    if (this.used || !this.active) return;
+    this.used = true;
+    try {
+      if (!file) {
+        const baseline = (await reopen(this.peer, this.ids, "agent", this.ids.parent)).revision;
+        const after = await reopen(this.peer, this.ids, "human", baseline);
+        if (this.active) this.notice(`Verified baseline ${baseline}\nSend ${after.revision}\nSHA-256 ${after.digest}; no reply requested`);
+        return;
+      }
+      requireCanvas(request && request.available?.() !== false);
+      const pair = await this.send(file, timeout);
+      if (!this.active || !pair) return;
+      const { before, after } = pair;
+      requireCanvas(Buffer.byteLength(before.bytes) + Buffer.byteLength(after.bytes) <= EVIDENCE_LIMIT);
+      const key = createHash("sha256").update(JSON.stringify([this.ids.review, this.ids.human])).digest("hex");
+      const evidence = `Excalidraw before:\n${before.bytes}\nHuman Send (${after.revision}):\n${after.bytes}`;
+      const state = request(key, evidence);
+      this.notice(`Verified canvas Send ${after.revision}; review ${state}`);
+    } catch (error) {
+      if (!(error instanceof ReviewBindingError || error instanceof SyntaxError) &&
+          !["ENOENT", "EACCES", "ENOTDIR", "ELOOP", "ERR_ENCODING_INVALID_ENCODED_DATA"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      if (this.active) this.notice("Canvas outcome uncertain or unavailable. Keep the private copy; check exact receipts, never relaunch automatically.");
+    } finally {
+      this.peer.close();
+    }
   }
 }
 
