@@ -336,8 +336,11 @@ let author_spans ~node all =
 type role_join = {
   rj_cycle : int;
   rj_role : string;
-  rj_status : string;    (* "unmeasured" | "ambiguous" | "mismatched" *)
+  rj_status : string;    (* "unmeasured" | "ambiguous" | "mismatched" | "empty_verdict" *)
   rj_claimants : int;
+  rj_reason : string option;
+  rj_attempt : int option;
+  rj_digest : string option;
 }
 
 type tally = {
@@ -360,12 +363,16 @@ let buckets_add_up t =
   && t.authored + t.author_missing + t.author_ambiguous + t.author_bad_usage = t.handoffs
 
 let role_join_to_json rj =
-  `Assoc [
-    ("cycle", `Int rj.rj_cycle);
-    ("role", `String rj.rj_role);
-    ("status", `String rj.rj_status);
-    ("claimants", `Int rj.rj_claimants);
-  ]
+  let opt_str k = function Some v when v <> "" -> [ (k, `String v) ] | _ -> [] in
+  let opt_int k = function Some n -> [ (k, `Int n) ] | None -> [] in
+  `Assoc (
+    [ ("cycle", `Int rj.rj_cycle);
+      ("role", `String rj.rj_role);
+      ("status", `String rj.rj_status);
+      ("claimants", `Int rj.rj_claimants) ]
+    @ opt_str "reason" rj.rj_reason
+    @ opt_int "attempt" rj.rj_attempt
+    @ opt_str "digest" rj.rj_digest)
 
 let tally_json t =
   let role_joins_field =
@@ -487,16 +494,21 @@ let rollup ~edges samples =
     r_grade_spend = spend samples "grade"; r_author_spend = spend samples "author";
     r_author_walls = values samples "author.wall_s"; r_author_actives = values samples "author.active_s" }
 
-let rollup_json r =
+let rollup_json ?partial_grades r =
   let f v = if Float.is_integer v && Float.abs v < 1e15 then `Int (int_of_float v) else `Float v in
   let stats = function
     | [] -> `Null
     | ws -> `Assoc [ ("median", f (Option.get (median ws))); ("min", f (List.fold_left min infinity ws));
                      ("max", f (List.fold_left max neg_infinity ws)); ("sum", f (List.fold_left ( +. ) 0. (List.sort compare ws))) ] in
-  `Assoc [ ("grades", `Int r.r_grades); ("grades_measured", `Int r.r_grades_measured);
-           ("handoffs", `Int r.r_handoffs); ("handoffs_measured", `Int r.r_handoffs_measured);
-           ("grade_wall_s", stats r.r_grade_walls);
-           ("grade_active_s", stats r.r_grade_actives);
-           ("author_wall_s", stats r.r_author_walls); ("author_active_s", stats r.r_author_actives);
-           ("spend", `Assoc [ ("grade", `Assoc (List.map (fun (k, v) -> (k, f v)) r.r_grade_spend));
-                              ("author", `Assoc (List.map (fun (k, v) -> (k, f v)) r.r_author_spend)) ]) ]
+  let partial_field =
+    match partial_grades with
+    | Some n -> [ ("partial_grades", `Int n) ]
+    | None -> [] in
+  `Assoc ([ ("grades", `Int r.r_grades); ("grades_measured", `Int r.r_grades_measured) ]
+          @ partial_field
+          @ [ ("handoffs", `Int r.r_handoffs); ("handoffs_measured", `Int r.r_handoffs_measured);
+              ("grade_wall_s", stats r.r_grade_walls);
+              ("grade_active_s", stats r.r_grade_actives);
+              ("author_wall_s", stats r.r_author_walls); ("author_active_s", stats r.r_author_actives);
+              ("spend", `Assoc [ ("grade", `Assoc (List.map (fun (k, v) -> (k, f v)) r.r_grade_spend));
+                                 ("author", `Assoc (List.map (fun (k, v) -> (k, f v)) r.r_author_spend)) ]) ])

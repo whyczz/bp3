@@ -482,30 +482,96 @@ let mk_verified ~role ~node ~cycle ~path ~run ~cost ~at ~prompt ~events ~kind ~s
   { vr_role = role; vr_cost = cost; vr_run = run; vr_at = at; vr_prompt = prompt;
     vr_trace = tr; vr_kind = kind; vr_skipped_lines = skipped_lines }
 
-let verify_one_grader ~role node (sp : Metrics.grade_span) = function
+let attempt_re = Str.regexp "c[0-9]+-a\\([0-9]+\\)-\\(correctness\\|craft\\|red-chair\\)\\.md"
+let digest_re = Str.regexp "Digest: \\([0-9a-fA-F]+\\)"
+
+let extract_attempt_and_digest prompt =
+  let attempt =
+    try
+      ignore (Str.search_forward attempt_re prompt 0);
+      int_of_string_opt (Str.matched_group 1 prompt)
+    with Not_found -> None in
+  let digest =
+    try
+      ignore (Str.search_forward digest_re prompt 0);
+      let d = String.trim (Str.matched_group 1 prompt) in
+      if d <> "" then Some d else None
+    with Not_found -> None in
+  (attempt, digest)
+
+let extract_stub_desk prompt =
+  match String.split_on_char '\n' prompt with
+  | _ :: l2 :: _ ->
+      Str.split (Str.regexp_string " | ") l2
+      |> List.find_map (Util.strip_prefix ~prefix:"Desk: ")
+  | _ -> None
+
+let check_stub_digest ~role ~brief_i prompt =
+  match brief_i with
+  | None -> Ok ()
+  | Some bi ->
+      let _, digest_opt = extract_attempt_and_digest prompt in
+      (match digest_opt, Backpack.grade_role_of_string role with
+       | Some hex, Some gr ->
+           let desk = extract_stub_desk prompt in
+           let expected = Brief.digest_of (Brief.render ~role:gr ?desk bi) in
+           if hex = expected then Ok () else Error "digest_mismatch"
+       | _ -> Ok ())
+
+let grader_timestamps = function
+  | Claude (_, tx) -> (tx.first_ts, tx.last_ts)
+  | Pi (_, tx) -> (tx.first_ts, tx.last_ts)
+  | Agy (_, tx) -> (tx.first_ts, tx.last_ts)
+
+let is_clean_empty_verdict = function
+  | Pi (_, tx) -> Result.is_ok (Pi_tx.check_integrity tx) && not (Pi_tx.has_verdict_output tx)
+  | Claude _ | Agy _ -> false
+
+let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
+  let verify_digest skipped_lines prompt v =
+    match check_stub_digest ~role ~brief_i prompt with
+    | Ok () -> Ok v
+    | Error reason -> Error (skipped_lines, reason) in
+  match g with
   | Claude (path, tx) ->
       let cost = Claude_tx.cost tx and run = run_of_path path tx in
       let covered r = Claude_tx.parse ?until:(Tx.seconds r.Claude_tx.r_at) (read_file path) in
       (match report_for path tx with
-       | Some r when not (Claude_tx.checks (covered r) r) -> Error tx.skipped_lines
-       | Some _ ->
-           Ok (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
-                 ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Checked ~skipped_lines:tx.skipped_lines)
+       | Some r ->
+           let cut = covered r in
+           if cut.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+           else if not (Claude_tx.agrees (Claude_tx.cost cut) r) then
+             Error (tx.skipped_lines, "report_mismatch")
+           else
+             verify_digest tx.skipped_lines tx.first_prompt
+               (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
+                  ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Checked
+                  ~skipped_lines:tx.skipped_lines)
        | None ->
-           Ok (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
-                 ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Unchecked ~skipped_lines:tx.skipped_lines))
+           if tx.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+           else
+             verify_digest tx.skipped_lines tx.first_prompt
+               (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
+                  ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Unchecked
+                  ~skipped_lines:tx.skipped_lines))
   | Pi (path, tx) ->
-      if Pi_tx.self_checks tx then
-        let cost = Pi_tx.cost tx and run = pi_run_of_path path tx in
-        Ok (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
-              ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked ~skipped_lines:tx.skipped_lines)
-      else Error tx.skipped_lines
+      (match Pi_tx.check_integrity tx with
+       | Error reason -> Error (tx.skipped_lines, reason)
+       | Ok () ->
+           let cost = Pi_tx.cost tx and run = pi_run_of_path path tx in
+           verify_digest tx.skipped_lines tx.first_prompt
+             (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
+                ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked
+                ~skipped_lines:tx.skipped_lines))
   | Agy (path, tx) ->
-      if Agy_tx.self_checks tx then
+      if tx.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+      else if tx.msgs = [] then Error (tx.skipped_lines, "report_mismatch")
+      else
         let cost = Agy_tx.cost tx and run = "agy:" ^ tx.conv_id in
-        Ok (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
-              ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked ~skipped_lines:tx.skipped_lines)
-      else Error tx.skipped_lines
+        verify_digest tx.skipped_lines tx.first_prompt
+          (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
+             ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked
+             ~skipped_lines:tx.skipped_lines)
 
 (* Aggregate parallel multi-role specialist grader costs for one (node, cycle):
    tokens, tool_calls, turns, and tool_errors sum across roles; concurrent wall_s,
@@ -569,34 +635,83 @@ let expected_roles_for_cycle_at ~graders ~quest ~node ~edges ~cycle ~commit =
     else explicit_node_lane_for_cycle ~quest ~node ~commit in
   Metrics.expected_roles_for_cycle ~graders ~explicit_lane ~prev_mechanical
 
+let diagnose_near_miss ~node ~role (sp : Metrics.grade_span) all_graders =
+  let same_role =
+    List.filter (fun g -> grader_role ~node ~cycle:sp.g_cycle g = role) all_graders in
+  let time_miss =
+    List.find_opt (fun g ->
+        let prompt = grader_prompt g in
+        let (first_ts, last_ts) = grader_timestamps g in
+        Tx.prompt_names_grade prompt ~node ~commit:sp.g_commit
+        && not (Tx.span_in_window ~first_ts ~last_ts ~handed_at:sp.handed_at ~graded_at:sp.graded_at))
+      same_role in
+  match time_miss with
+  | Some g ->
+      let (att, dig) = extract_attempt_and_digest (grader_prompt g) in
+      (Some "time_window", att, dig)
+  | None ->
+      let commit_miss =
+        List.find_opt (fun g ->
+            let prompt = grader_prompt g in
+            let (first_ts, last_ts) = grader_timestamps g in
+            Tx.span_in_window ~first_ts ~last_ts ~handed_at:sp.handed_at ~graded_at:sp.graded_at
+            && Tx.has_word prompt node
+            && not (Tx.prompt_names_grade prompt ~node ~commit:sp.g_commit))
+          same_role in
+      (match commit_miss with
+       | Some g ->
+           let (att, dig) = extract_attempt_and_digest (grader_prompt g) in
+           (Some "commit_mismatch", att, dig)
+       | None -> (None, None, None))
+
 let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_inputs q node edges graders =
   let spans = Metrics.grade_spans edges in
   List.fold_left (fun (batch, traces, (t : Metrics.tally)) (sp : Metrics.grade_span) ->
       let t = { t with grades = t.grades + 1 } in
-      let by_role = claimants_by_role ~quest:q (Lazy.force graders) ~node sp in
+      let all_graders = Lazy.force graders in
+      let by_role = claimants_by_role ~quest:q all_graders ~node sp in
       let span_expected =
         match expected_roles_for_span with
         | Some f -> f sp
         | None -> expected_roles in
       let roles_to_check = Metrics.sort_roles (span_expected @ List.map fst by_role) in
+      let brief_i_lazy = lazy (brief_inputs sp) in
       let (vrs_rev, issues_rev, skipped_delta, has_mismatched, has_ambiguous) =
         List.fold_left
           (fun (v_acc, i_acc, sl_acc, mis_acc, amb_acc) role ->
-            match Option.value (List.assoc_opt role by_role) ~default:[] with
+            let raw_claimants = Option.value (List.assoc_opt role by_role) ~default:[] in
+            let clean_empty, substantive_or_bad =
+              List.partition is_clean_empty_verdict raw_claimants in
+            let i_acc =
+              List.fold_left (fun acc g ->
+                  let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
+                  { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
+                    rj_status = "empty_verdict"; rj_claimants = 1;
+                    rj_reason = None; rj_attempt; rj_digest } :: acc)
+                i_acc clean_empty in
+            match substantive_or_bad with
             | [] ->
+                let (rj_reason, rj_attempt, rj_digest) =
+                  if clean_empty <> [] then (None, None, None)
+                  else diagnose_near_miss ~node ~role sp all_graders in
                 let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                           rj_status = "unmeasured"; rj_claimants = 0 } in
+                           rj_status = "unmeasured"; rj_claimants = 0;
+                           rj_reason; rj_attempt; rj_digest } in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, amb_acc)
             | [ g ] -> (
-                match verify_one_grader ~role node sp g with
+                let brief_i = Lazy.force brief_i_lazy in
+                match verify_one_grader ~role ~brief_i node sp g with
                 | Ok v -> (v :: v_acc, i_acc, sl_acc + v.vr_skipped_lines, mis_acc, amb_acc)
-                | Error sl ->
+                | Error (sl, reason) ->
+                    let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
                     let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                               rj_status = "mismatched"; rj_claimants = 1 } in
+                               rj_status = "mismatched"; rj_claimants = 1;
+                               rj_reason = Some reason; rj_attempt; rj_digest } in
                     (v_acc, rj :: i_acc, sl_acc + sl, true, amb_acc))
             | gs ->
                 let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                           rj_status = "ambiguous"; rj_claimants = List.length gs } in
+                           rj_status = "ambiguous"; rj_claimants = List.length gs;
+                           rj_reason = None; rj_attempt = None; rj_digest = None } in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, true))
           ([], [], 0, false, false) roles_to_check in
       let vrs = List.rev vrs_rev in
@@ -610,7 +725,7 @@ let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_input
             if List.for_all (fun v -> v.vr_kind = `Checked) vrs then { t with checked = t.checked + 1 }
             else if List.exists (fun v -> v.vr_kind = `Unchecked) vrs then { t with unchecked = t.unchecked + 1 }
             else { t with self_checked = t.self_checked + 1 } in
-          let brief_i = brief_inputs sp in
+          let brief_i = Lazy.force brief_i_lazy in
           let t =
             List.fold_left (fun acc v -> brief_check_inputs brief_i v.vr_prompt acc) t vrs in
           let new_traces = List.map (fun v -> v.vr_trace) vrs in
@@ -975,16 +1090,6 @@ let node_view ?(coverage_by_cycle = []) samples =
          | None -> [] in
        (string_of_int c, `Assoc (kind_fields @ cov_fields))) cycles)) ]
 
-let with_partial_grades partial_grades = function
-  | `Assoc fs ->
-      let rec insert acc = function
-        | [] -> List.rev (("partial_grades", `Int partial_grades) :: acc)
-        | (("grades_measured", _) as hd) :: tl ->
-            List.rev_append acc (hd :: ("partial_grades", `Int partial_grades) :: tl)
-        | hd :: tl -> insert (hd :: acc) tl in
-      `Assoc (insert [] fs)
-  | other -> other
-
 let coverage_for_node ~graders ~quest ~node ~edges ~samples ~derived =
   let span_commits =
     Metrics.grade_spans edges
@@ -1000,14 +1105,12 @@ let coverage_for_node ~graders ~quest ~node ~edges ~samples ~derived =
        @ List.map fst handoff_commits
        @ List.map (fun (s : Metrics.sample) -> s.cycle) (samples @ derived)) in
   let commit_for c =
-    let raw =
-      match List.assoc_opt c span_commits with
-      | Some sha when sha <> "" -> Some sha
-      | _ ->
-          (match List.assoc_opt c handoff_commits with
-           | Some sha when sha <> "" -> Some sha
-           | _ -> None) in
-    raw in
+    match List.assoc_opt c span_commits with
+    | Some sha when sha <> "" -> Some sha
+    | _ ->
+        (match List.assoc_opt c handoff_commits with
+         | Some sha when sha <> "" -> Some sha
+         | _ -> None) in
   List.filter_map (fun c ->
       let expected =
         expected_roles_for_cycle_at ~graders ~quest ~node ~edges ~cycle:c
@@ -1040,13 +1143,13 @@ let view q =
   let all_samples = List.concat_map (fun (_, _, ss, _, _, _) -> ss) nodes in
   let total_partial = List.fold_left (fun acc (_, _, _, _, _, p) -> acc + p) 0 nodes in
   `Assoc [ ("ok", `Bool true); ("quest", json_str q);
-           ("rollup", with_partial_grades total_partial
-                        (Metrics.rollup_json (Metrics.rollup ~edges:all_edges all_samples)));
+           ("rollup", Metrics.rollup_json ~partial_grades:total_partial
+                        (Metrics.rollup ~edges:all_edges all_samples));
            ("nodes", `Assoc (List.map (fun (n, edges, samples, derived, coverage, partial) ->
                 (n, match node_view ~coverage_by_cycle:coverage (samples @ derived) with
                  | `Assoc fs ->
-                     `Assoc (fs @ [ ("rollup", with_partial_grades partial
-                                                 (Metrics.rollup_json (Metrics.rollup ~edges samples))) ])
+                     `Assoc (fs @ [ ("rollup", Metrics.rollup_json ~partial_grades:partial
+                                                 (Metrics.rollup ~edges samples)) ])
                  | v -> v)) nodes)) ]
 
 let scrape_view q ~dirs ~pi_dirs ?(agy_dirs = []) () =

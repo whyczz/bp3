@@ -633,9 +633,38 @@ let case_pi_codemode_wrapped_receipts_multistep_and_spanning_window _ =
   assert_bool "wrapped git-show +/- diff lines stay rejected"
     (not (Pi_tx.casts_handoff tx_diff ~quest:"q-cm2" ~node:"n-cm" ~commit:sha ~from:t0 ~upto:t1))
 
+let case_pi_check_integrity_and_has_verdict_output _ =
+  let clean = Pi_tx.parse (Gen.text grader) in
+  assert_equal (Ok ()) (Pi_tx.check_integrity clean);
+  assert_bool "clean has verdict output" (Pi_tx.has_verdict_output clean);
+  let swap i line l = List.mapi (fun j x -> if j = i then line else x) l in
+  let bad_u = Pi_tx.parse (Gen.text (swap 6 (assistant ~id:"a2" ~ts:"2026-11-21T12:00:43.500Z"
+    ~u:(usage ~total:999 (120, 5, 0, 0)) (120, 5, 0, 0)) grader)) in
+  assert_equal (Error "bad_usage") (Pi_tx.check_integrity bad_u);
+  assert_bool "self_checks wraps check_integrity (bad_usage)" (not (Pi_tx.self_checks bad_u));
+  let unpaired = Pi_tx.parse (Gen.text (List.filteri (fun j _ -> j <> 4) grader)) in
+  assert_equal (Error "missing_tool_result") (Pi_tx.check_integrity unpaired);
+  assert_bool "self_checks wraps check_integrity (missing_tool_result)" (not (Pi_tx.self_checks unpaired));
+  (* Empty-verdict runs: zero assistant messages or blank/toolCall-only assistant content *)
+  let no_ast = Pi_tx.parse (Gen.text [ header "e0"; user ~ts:"2026-11-21T12:00:01.000Z" "Grade nd at abc1234." ]) in
+  assert_equal (Ok ()) (Pi_tx.check_integrity no_ast);
+  assert_bool "no assistant -> has_verdict_output=false" (not (Pi_tx.has_verdict_output no_ast));
+  let blank_ast = Pi_tx.parse (Gen.text [
+    header "e1";
+    user ~ts:"2026-11-21T12:00:01.000Z" "Grade nd at abc1234.";
+    msg ~id:"a1" ~ts:"2026-11-21T12:00:02.000Z" [
+      ("role", s "assistant"); ("model", s "gpt-6.1-sol");
+      ("content", `List [ `Assoc [ ("type", s "text"); ("text", s "   \n ") ] ]);
+      ("usage", usage (10, 0, 0, 0));
+    ];
+  ]) in
+  assert_equal (Ok ()) (Pi_tx.check_integrity blank_ast);
+  assert_bool "whitespace-only assistant -> has_verdict_output=false" (not (Pi_tx.has_verdict_output blank_ast))
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
+       "case_pi_check_integrity_and_has_verdict_output" >:: case_pi_check_integrity_and_has_verdict_output;
        "case_pi_codemode_wrapped_receipts_multistep_and_spanning_window" >:: case_pi_codemode_wrapped_receipts_multistep_and_spanning_window;
        "case_pi_cd_stripped_cmd_head_and_intact_grade_steps" >:: case_pi_cd_stripped_cmd_head_and_intact_grade_steps;
        "case_ticket_ping_filtering_across_harnesses" >:: case_ticket_ping_filtering_across_harnesses;
