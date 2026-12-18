@@ -265,7 +265,7 @@ async function checkBuffer(peer: Peer, member: ReviewMember) {
 type Route = { peer: Peer; binding?: Binding; attached: number[]; id: string; markdown?: Markdown };
 
 type Markdown = {
-  request: (key: string, evidence: string) => RequestState;
+  request: ((key: string, evidence: string) => RequestState) & { available?: () => boolean };
   status: (message: string) => void;
   seen: Set<string>;
   capture?: Promise<void>;
@@ -277,18 +277,34 @@ function literal(value: string) {
   return "'" + value.replaceAll("'", "''") + "'";
 }
 
-function shortcut(route: Route, buffer: number, remove: boolean) {
-  const channel = route.binding!.channel;
-  const rhs = `<Cmd>call rpcnotify(${channel},'bp3.hand_back','${route.id}',sha256(reltimestr(reltime())))<CR>`;
-  const title = literal("bp3 review " + route.id);
-  if (!remove) {
-    // Neovim checks both local and global mappings in the set operation.
-    return route.peer.call("nvim_eval", `nvim_buf_set_keymap(${buffer},'n','<leader>mh',${literal(rhs)},` +
-      `{'noremap':v:true,'silent':v:true,'unique':v:true,'desc':${title}})`);
-  }
-  const owned = `filter(nvim_buf_get_keymap(${buffer},'n'), {_,m -> get(m,'desc','') ==# ${title} && get(m,'rhs','') ==# ${literal(rhs)}})`;
-  return route.peer.call("nvim_eval", `bufexists(${buffer}) && len(${owned}) == 1 ? ` +
+function shortcutRhs(channel: number, id: string) {
+  return literal(`<Cmd>call rpcnotify(${channel},'bp3.hand_back','${id}',sha256(reltimestr(reltime())))<CR>`);
+}
+
+async function removeShortcut(peer: Peer, buffer: number, channel: number, id: string, deadOnly: boolean) {
+  const rhs = shortcutRhs(channel, id);
+  const title = literal("bp3 review " + id);
+  const owned = `filter(nvim_buf_get_keymap(${buffer},'n'), {_,m -> get(m,'desc','') ==# ${title} && ` +
+    `get(m,'rhs','') ==# ${rhs} && m.noremap && m.silent})`;
+  const dead = deadOnly ? `empty(nvim_get_chan_info(${channel})) && ` : "";
+  await peer.call("nvim_eval", `bufexists(${buffer}) && ${dead}len(${owned}) == 1 ? ` +
     `nvim_buf_del_keymap(${buffer},'n',${owned}[0].lhs) : 0`);
+}
+
+async function shortcut(route: Route, buffer: number) {
+  // An unexpected disconnect leaves no channel through which to unmap.
+  // At explicit reattach only, recover an exact, now-dead predecessor.
+  const candidates = `filter(nvim_buf_get_keymap(${buffer},'n'), {_,m -> get(m,'desc','') =~# '^bp3 review '})`;
+  const previous = await route.peer.call("nvim_eval", `len(${candidates}) == 1 ? strpart(get(${candidates}[0],'rhs',''),0,160) : ''`);
+  const stale = typeof previous === "string" && /^<Cmd>call rpcnotify\((\d{1,10}),'bp3.hand_back','([0-9a-f-]{36})',/.exec(previous);
+  if (stale && Number(stale[1]) > 0 && Number(stale[1]) <= 0xffffffff) {
+    await removeShortcut(route.peer, buffer, Number(stale[1]), stale[2], true);
+  }
+  const rhs = shortcutRhs(route.binding!.channel, route.id);
+  const title = literal("bp3 review " + route.id);
+  // Neovim checks both local and global mappings in the set operation.
+  await route.peer.call("nvim_eval", `nvim_buf_set_keymap(${buffer},'n','<leader>mh',${rhs},` +
+    `{'noremap':v:true,'silent':v:true,'unique':v:true,'desc':${title}})`);
 }
 
 function luaValue(peer: Peer, expression: string) {
@@ -387,7 +403,7 @@ function handBack(route: Route, args: unknown[]) {
   const [id, key] = args;
   if (!source || args.length !== 2 || id !== route.id || typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) return;
   if (source.seen.has(key)) return;
-  if (source.seen.size >= ID_LIMIT || source.capture) {
+  if (source.seen.size >= ID_LIMIT || source.capture || source.request.available?.() === false) {
     source.status("Review busy or full; hand back again or reattach");
     return;
   }
@@ -459,7 +475,7 @@ export class ReviewSession {
     if (!route || route.binding !== binding || route.markdown) throw new ReviewBindingError("Stale review");
     route.markdown = { request, status, seen: new Set() };
     try {
-      for (const member of binding.members) await shortcut(route, member.buffer, false);
+      for (const member of binding.members) await shortcut(route, member.buffer);
     } catch (error) {
       if (binding.current()) await this.detach();
       throw error;
@@ -472,13 +488,19 @@ export class ReviewSession {
     if (!route) return;
     const timeout = setTimeout(() => route.peer.close(), WAIT_MS);
     try {
-      await route.markdown?.capture;
-      for (const buffer of route.attached) {
-        if (route.markdown) await shortcut(route, buffer, true);
-        await route.peer.call("nvim_eval", `v:lua.require${marginModule}.detach_review(${buffer},'${route.id}')`);
+      try {
+        await route.markdown?.capture;
+      } finally {
+        for (const buffer of route.attached) {
+          try {
+            if (route.markdown) await removeShortcut(route.peer, buffer, route.binding!.channel, route.id, false);
+            await route.peer.call("nvim_eval", `v:lua.require${marginModule}.detach_review(${buffer},'${route.id}')`);
+          } catch (error) {
+            if (!(error instanceof ReviewBindingError)) throw error;
+            // Margin prunes dead channels at next bind. Continue other buffers.
+          }
+        }
       }
-    } catch {
-      // Margin prunes dead channels at the next bind. Never detach by path.
     } finally {
       clearTimeout(timeout);
       route.peer.close();
@@ -538,7 +560,7 @@ export class ReviewReplies {
     this.source = source;
     this.idleWait = waitForIdle; // command context belongs to the session, not the selection
     if (!this.closed && !this.ctx.isIdle()) this.wait();
-    return (key: string, evidence: string): RequestState => {
+    const request = (key: string, evidence: string): RequestState => {
       if (this.unobserved && !this.barrier) {
         this.warn("Review unavailable: wait for a normal turn to finish while attached");
         return "unavailable";
@@ -557,6 +579,11 @@ export class ReviewReplies {
       this.schedule();
       return "queued";
     };
+    // The single producer holds source.capture from admission through
+    // submission; once submitted, pending owns that same waiting slot.
+    return Object.assign(request, {
+      available: () => this.eligible(source) && !source.pending && source.accepted.size < ID_LIMIT,
+    });
   }
 
   private eligible(source: ReviewSource) {

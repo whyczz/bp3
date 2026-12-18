@@ -488,6 +488,67 @@ describe("explicit review binding", () => {
     });
   });
 
+  it("recovers only the dead owned shortcut after an unexpected disconnect", async () => {
+    await editor(async (socket, file, expr) => {
+      const target = { socket, members: [{ buffer: 1, file }] };
+      const seen: string[] = [];
+      const review = new ReviewSession(() => seen.push("saved"));
+      const accept = () => { seen.push("submitted"); return "queued" as const; };
+      try {
+        const old = await review.bind(target);
+        await review.shortcuts(old, accept, () => {});
+        expr(`chanclose(${old.channel})`);
+        await until(() => !old.current());
+        expr("setline(1,'saved offline')");
+        assert.throws(() => expr("execute('write')"), /attached Pi RPC channel is closed/);
+        assert.equal(fs.readFileSync(file, "utf8"), "saved offline\n");
+        assert.deepEqual(seen, []);
+        const fresh = await review.bind(target);
+        await review.shortcuts(fresh, accept, () => {});
+        expr("feedkeys('\\mh','xt')");
+        await until(() => seen.length > 0);
+        assert.deepEqual(seen, ["submitted"]);
+        const failure = new TypeError("unexpected capture failure");
+        (review as any).route.markdown.capture = Promise.reject(failure);
+        await assert.rejects(review.detach(), failure);
+        assert.equal(expr("maparg('<leader>mh','n')"), "");
+        assert.ok(!fresh.current());
+      } finally {
+        await review.close();
+      }
+    });
+  });
+
+  it("refuses another large collection while the waiting slot owns the frozen packet", async () => {
+    await editor(async (socket, file, expr) => {
+      const barrier = Promise.withResolvers<void>();
+      const notices: string[] = [];
+      const review = new ReviewSession(() => {});
+      const replies = new ReviewReplies({ sendMessage() { assert.fail("busy"); } }, {
+        hasUI: true, isIdle: () => false, hasPendingMessages: () => false,
+        ui: { notify() {} },
+      } as any);
+      try {
+        fs.writeFileSync(file, "x".repeat(450000) + "\n");
+        expr("execute('edit!')");
+        const bound = await review.bind({ socket, members: [{ buffer: 1, file }] });
+        await review.shortcuts(bound, replies.bind(bound.current, () => barrier.promise), msg => notices.push(msg));
+        expr("feedkeys('\\mh','xt')");
+        await until(() => notices.length === 1);
+        assert.match(notices[0], /captured/);
+        expr(`execute("lua local p=${editorModule("margin.core.packet")}; p.compile=function() vim.g.recollected=1; error('second capture') end")`);
+        expr("feedkeys('\\mh','xt')");
+        await until(() => notices.length === 2);
+        assert.match(notices[1], /busy/);
+        assert.equal(expr("exists('g:recollected')"), "0");
+      } finally {
+        replies.close();
+        barrier.resolve();
+        await review.close();
+      }
+    });
+  });
+
   it("captures a stable selection only on the owned key and respects replacement mappings", async () => {
     await editor(async (socket, file, expr) => {
       const events: string[] = [];
