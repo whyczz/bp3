@@ -228,7 +228,7 @@ General coding in this repo does not need this skill.
 ```
    - Sweep leftover desks/branches anytime with
      `./bin/bp3 harness desk prune [--dry-run]`, and inspect open desks
-     across all registered repos with `./bin/bp3 harness desk list [--quest <q>] [--all]`.
+     across all registered repos with `./bin/bp3 harness desk list [--quest <q>] [--all] [--format json|table|list]`.
    - Map promotion: `BP3_DECIDER=human ./bin/bp3 release --map <slug>`
      atomically CAS-merges `map/<slug>` onto `master` once the full map is
      complete, rolls up max semver bump across promoted `landed_in_map`
@@ -240,6 +240,13 @@ General coding in this repo does not need this skill.
      deletes `map/<slug>` desk & branch.
    - Small bugfix release (no quest): `BP3_DECIDER=human ./bin/bp3
      release --commit <sha>` (defaults to `--bump patch`).
+   - **Release-version provenance (#129):** `bp3 release` only syncs
+     `src/quest/gitx.ml` (self mode) or an existing tracked root `VERSION`
+     file — it never rewrites arbitrary downstream language version literals.
+     Never trust agreeing `<bin> health` and `<bin> schema` probes alone;
+     verify three points independently: (1) intended git tag / source,
+     (2) built release artifact version, and (3) installed `$PATH` binary
+     version (`command -v <bin>`). See `RELEASING.md`.
    - In self mode, tagged releases refresh `$PREFIX` (`share/bp3/RELEASE`)
      and user-global `CORE_SKILLS` + hooks in `~/` (`~/.claude`,
      `~/.gemini/config`, `~/.pi/agent`, `~/.codex`, `~/.muse`). Host repos
@@ -313,8 +320,13 @@ General coding in this repo does not need this skill.
     - `./bin/bp3 registry history [<name>] [--target <t>] [--last N] [--format json|table]` — read-only query over `bp3.sqlite#deployments` (never creates `BP3_DB`).
     - `bp3 release` (`<quest>`, `--commit`, `--map`) invokes `on_release` tool/service rollouts after desk cleanup unless `--no-deploy` (`--no-install` alias) or `BP3_RELEASE_NO_DEPLOY=1` is set, preserving cut git tags and emitting `local_tagged: true`, `deploy_status: "failed"`, and `retry_commands[]` on failure.
 17. Cross-repo activity feed (`bp3 log`, read-only projection over `bp3.sqlite` schema v5 and registered repos' git history):
-    - `./bin/bp3 log [--last <N>d|<N>h] [--from <iso|date>] [--to <iso|date>] [--repo <name>]... [--kind release|commit|quest|red_ink|map|deploy|ticket]... [--milestones] [--branches all|default] [--mine] [--author <id>]... [--limit N] [--format json|table]` — works inside or outside git repos, opens `BP3_DB` strictly read-only (never creates an absent DB; emits `W_DB_ABSENT`), defaults to `--last 7d`, `--branches all`, and `--format json`, and links quest-backed releases (`meta.quest`) and quest-attributed commits (`ledger_events.commit_sha`).
+    - `./bin/bp3 log [--last <N>d|<N>h] [--from <iso|date>] [--to <iso|date>] [--repo <name>]... [--kind release|commit|quest|red_ink|map|deploy|ticket]... [--milestones] [--branches all|default] [--mine] [--author <id>]... [--limit N] [--format json|table]` — works inside or outside git repos, opens `BP3_DB` strictly read-only (never creates an absent DB; emits `W_DB_ABSENT`), defaults to `--last 7d`, `--branches all`, and auto-format (`table` on TTY stdout, `json` on pipe/redirect), and links quest-backed releases (`meta.quest`) and quest-attributed commits (`ledger_events.commit_sha`).
     - Filters & flags: supports `--flag val` and `--flag=val`; refuses duplicate single-value/boolean flags (`E_USAGE`, exit `2`); `--milestones` selects all 6 non-commit kinds; `--mine` fails closed (`W_IDENTITY_UNSET`, 0 commits) when a repo lacks `git config user.email`/`user.name`; `BP3_LOG_GIT_TIMEOUT_S` (`1.0..60.0`, default `5.0`) bounds per-repo read-only git calls (exit `0` ok with optional `warnings[]`, `1` DB error `E_DB_BUSY`/`E_DB_ERROR`, `2` usage/unknown `--repo`).
+18. Standardized CLI output convention & script migration (#123):
+    - Human-facing read/list/status doors (`q r`, `q icebox r`, `q check`, `config`, `db info|check|config [get]`, `repo list`, `ticket list|read`, `harness desk list`, `pass list`, `warden`, `warden human-log|query`, `map list|r|check|wave`, `tool list|check`, `registry list|find|status|history`, `log`) auto-select aligned UTF-8 tables (`Db.format_table`) when `Unix.isatty Unix.stdout` is true (never inferred from `stdin`) and existing single JSON when piped or redirected.
+    - Explicit `--format json|table|list` (accepting both `--format <v>` and `--format=<v>`, fail-fast `E_USAGE` exit `2` on invalid, missing, or duplicate flags before side effects) overrides auto in either direction; `--format list` (one stable ID per line, empty stdout on empty results) is allowed strictly on collection-listing doors (`q r`, `q icebox r`, `harness desk list`, `pass list`, `repo list`, `ticket list`, `map list`/`ls`, `tool list`, `registry list|find`) and refused `E_USAGE` on scalar/single-record/mutating doors.
+    - Machine-only and mutating write doors (`hooks`, `brief`, `pass render`, `db backup`, `db config set|unset`, `release`, `registry up|rollback`, `llm-tool` `health`/`schema`) stay unconditionally single-JSON by default even on interactive TTYs.
+    - Script & agent migration: pass explicit `--format json` on read/list/status commands when running inside an agent PTY (for example `bp3 harness desk list --format json` or `bp3 q r --format json`). External cross-repo handoff (#129): mirror this TTY-table/piped-JSON/`NO_COLOR` convention and the three-point release-version provenance checklist into `bp3-yap-skills/skills/expert-cli/SKILL.md`.
 
 ## Rules
 

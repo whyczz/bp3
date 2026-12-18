@@ -51,6 +51,16 @@ copy, owner as gate) and settle it first.
      `release_kind` (`github` vs `git_tag`), and rendered "What changed"
      notes inside the Landing IIUC. Fix or report any dirty
      `worktree_blockers[]` before asking the owner for release go.
+   - **Three-point release-version provenance check (#129):** `bp3 release`
+     only syncs `src/quest/gitx.ml` (self mode) or a pre-existing tracked
+     root `VERSION` file — never assume it rewrites arbitrary downstream
+     language version literals. For any tagged binary/CLI release, verify
+     independently across three points (never trusting agreeing `health` and
+     `schema` probes alone): (1) intended git tag / source version, (2) built
+     release artifact version, and (3) installed `$PATH` binary version
+     (`command -v <bin>`). (Cross-repo handoff checklist: propagate this
+     check plus TTY-table / piped-JSON / `--format table|list|json` rules to
+     external `bp3-yap-skills/skills/expert-cli/SKILL.md`.)
    - Write `docs/quests/<quest>/demo/demo.sh` (scratch sandbox,
      never this repo's state; exercises happy path, refusal path, and
      recovery where one exists; echoes commands and fails non-zero on

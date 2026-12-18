@@ -96,7 +96,7 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land
 ./bin/bp3 harness desk prepare --map <slug> [--base <ref>]                          # isolated map/<slug> integration desk (auto-starts map in SQLite)
 ./bin/bp3 harness desk prepare --quest <quest> [--base <ref>]                       # isolated quest/<quest> desk (auto-records map quest_started when --base map/<slug>)
-./bin/bp3 harness desk list [--quest <q>] [--all]                                   # list open desks (SQLite `desks` table + live git state; `--all` spans all registered repos)
+./bin/bp3 harness desk list [--quest <q>] [--all] [--format json|table|list]          # list open desks (SQLite `desks` table + live git state; `--all` spans all registered repos)
 ./bin/bp3 q d <quest> --reason "..."   # abort quest: sets SQLite quests.status='canceled' + ledger deleted without dirtying git
 ./bin/bp3 db info [--format json|table]                                             # machine-local SQLite control plane status
 ./bin/bp3 db check [--format json|table]                                            # integrity_check, foreign_key_check, cloud-sync warning, read-only sandbox_hint
@@ -140,3 +140,17 @@ to the exact commit reviewed.
 - Verify with `make check` while working and `make check-full`
   before handoff (the grade/land gate); say plainly what was not run.
   Never claim a gate passed that was dropped or skipped.
+- Standardized CLI output (#123): human-facing read/list/status doors
+  auto-select aligned UTF-8 tables on TTY stdout (`Unix.isatty Unix.stdout`,
+  never `stdin`) and single JSON when piped/redirected, with explicit
+  `--format json|table|list` (`list` strictly on collection doors);
+  machine-only and mutating write doors (`hooks`, `brief`, `pass render`,
+  `db backup`, `db config set|unset`, `release`, `registry up|rollback`,
+  `llm-tool` `health`/`schema`) stay JSON-by-default on TTYs. Pass explicit
+  `--format json` when scripting inside an agent PTY.
+- Three-point release-version provenance (#129): `bp3 release` only syncs
+  `src/quest/gitx.ml` (self mode) or an existing tracked root `VERSION`
+  file (never arbitrary downstream version literals); verify intended git
+  tag, built release artifact, and installed `$PATH` binary independently
+  even when `health` and `schema` agree (cross-repo handoff: update
+  external `bp3-yap-skills/skills/expert-cli/SKILL.md`).

@@ -22,7 +22,8 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 0. **Clean-runway guard:** before writing any file, check the current
    branch. If already inside a non-master worktree (`quest/*` or
    `draft/*`), proceed directly. If on `master`/`main`, run
-   `bp3 harness desk list` and inspect `target_dirty`:
+   `bp3 harness desk list --format json` and inspect `target_dirty`
+   (passing explicit `--format json` so agent PTY runs never receive a table):
    - `target_dirty == false`: write the entry and **commit immediately**
      on `master` in the same turn (0s dirty window; parallel quests
      merge cleanly over `docs/icebox/` drift via CAS `merge-tree`).
