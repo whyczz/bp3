@@ -183,4 +183,54 @@ rm -f "$work/repo/backpack.json"
 if out=$(q c config 2>&1); then fail "quest named config accepted"; fi
 echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "reserved config slug code: $out"
 
+# --- cli-output-standard doors.2: db / repo / ticket --format=val, dup refusal, and --format list ---
+rp() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 repo "$@"; }
+tk() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 ticket "$@"; }
+out_dbi=$(db info --format=json) || fail "db info --format=json failed: $out_dbi"
+echo "$out_dbi" | jq -e '.ok == true' >/dev/null || fail "db info --format=json verdict: $out_dbi"
+out_dbck=$(db check --format=table) || fail "db check --format=table failed: $out_dbck"
+echo "$out_dbck" | grep -q "integrity" || fail "db check --format=table output: $out_dbck"
+out_dbset=$(db config set depth_cap 4 --format=json) || fail "db config set --format=json failed: $out_dbset"
+echo "$out_dbset" | jq -e '.ok == true and .value == "4"' >/dev/null || fail "db config set verdict: $out_dbset"
+for bad_db in \
+  "info --format=json --format table" \
+  "info --format list" \
+  "check --format=list" \
+  "config --format=json --format=table" \
+  "config set depth_cap 5 --format list"; do
+  rc=0
+  # shellcheck disable=SC2086
+  out_b=$(db $bad_db 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "db $bad_db expected exit 2, got $rc: $out_b"
+  echo "$out_b" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "db $bad_db expected E_USAGE: $out_b"
+done
+# repo list --format=list & --format=json & dup refusal
+mkdir -p "$work/extra-repo" && git -C "$work/extra-repo" init -q -b master
+rp add "$work/extra-repo" --name cfg-repo >/dev/null || fail "repo add failed"
+out_rpl=$(rp list --format=list) || fail "repo list --format=list failed: $out_rpl"
+echo "$out_rpl" | grep -qx "cfg-repo" || fail "repo list --format=list missing cfg-repo: $out_rpl"
+out_rpj=$(rp list --format=json) || fail "repo list --format=json failed: $out_rpj"
+echo "$out_rpj" | jq -e '.ok == true and any(.repos[]; .name == "cfg-repo")' >/dev/null || fail "repo list --format=json verdict: $out_rpj"
+rc=0; out_rpd=$(rp list --format=json --format list 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "repo list dup --format expected exit 2, got $rc: $out_rpd"
+echo "$out_rpd" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "repo list dup --format code: $out_rpd"
+# ticket list --format=list (empty + populated), ticket read --format=table, & non-collection list refusal
+out_tkl_empty=$(tk list --to cfg-repo --format=list) || fail "empty ticket list --format=list failed: $out_tkl_empty"
+[ -z "$out_tkl_empty" ] || fail "empty ticket list --format=list expected empty, got: $out_tkl_empty"
+tid=$(tk add --to cfg-repo --from cfg-repo --title "format list check" | jq -r .ticket.id)
+out_tkl=$(tk list --to cfg-repo --format=list) || fail "ticket list --format=list failed: $out_tkl"
+[ "$out_tkl" = "$tid" ] || fail "ticket list --format=list expected $tid, got: $out_tkl"
+out_tkr=$(tk read "$tid" --format=table) || fail "ticket read --format=table failed: $out_tkr"
+echo "$out_tkr" | grep -q "format list check" || fail "ticket read --format=table output: $out_tkr"
+for bad_tk in \
+  "list --format=json --format table" \
+  "read $tid --format=list" \
+  "read $tid --format json --format=table"; do
+  rc=0
+  # shellcheck disable=SC2086
+  out_bt=$(tk $bad_tk 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "ticket $bad_tk expected exit 2, got $rc: $out_bt"
+  echo "$out_bt" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "ticket $bad_tk expected E_USAGE: $out_bt"
+done
+
 echo "config tests: ok"

@@ -33,19 +33,28 @@ Exit codes:
 
 let is_help = function "-h" | "--help" -> true | _ -> false
 
-let parse_format_only args =
-  let rec loop fmt fmt_set = function
-    | [] -> fmt
-    | "--format" :: v :: rest ->
-        if fmt_set then Db.usage "duplicate flag --format";
-        if v <> "json" && v <> "table" then Db.usage "--format must be json or table";
-        loop v true rest
-    | [ "--format" ] -> Db.usage "--format needs a value"
-    | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
-        Db.usage ("unknown flag: " ^ f)
-    | stray :: _ -> Db.usage ("stray positional: " ^ stray)
+let parse_format_only ?(default_tty = "table") ?(default_pipe = "json")
+    ?(stdout_is_tty = Db.stdout_is_tty ()) args =
+  let rec loop fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> Db.usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then Db.usage "duplicate flag --format";
+        loop (Some v) rest
+    | None -> (
+        match args with
+        | [] -> (
+            match
+              Db.resolve_format ~default_tty ~default_pipe ~allowed:[ "json"; "table" ]
+                ~stdout_is_tty fmt_opt
+            with
+            | Ok fmt -> fmt
+            | Error msg -> Db.usage msg)
+        | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
+            Db.usage ("unknown flag: " ^ f)
+        | stray :: _ -> Db.usage ("stray positional: " ^ stray))
   in
-  loop "json" false args
+  loop None args
 
 let parse_backup_flags args =
   let rec loop to_dir keep = function
@@ -130,7 +139,7 @@ let run_config ?db_path = function
       0
   | [ "get" ] -> Db.usage "db config get needs <key>"
   | "set" :: k :: v :: rest ->
-      let fmt = parse_format_only rest in
+      let fmt = parse_format_only ~default_tty:"json" ~default_pipe:"json" rest in
       let saved = Kv_config.set ?db_path k v in
       (match fmt with
        | "table" ->
@@ -143,7 +152,7 @@ let run_config ?db_path = function
       0
   | "set" :: ([] | [ _ ]) -> Db.usage "db config set needs <key> <value>"
   | "unset" :: k :: rest ->
-      let fmt = parse_format_only rest in
+      let fmt = parse_format_only ~default_tty:"json" ~default_pipe:"json" rest in
       let removed = Kv_config.unset ?db_path k in
       (match fmt with
        | "table" ->

@@ -1637,21 +1637,6 @@ let render_mermaid ~generated_at ev =
    | _ -> ());
   Buffer.contents b
 
-let format_rows headers rows =
-  let pad w s =
-    let n = String.length s in
-    if n >= w then s else s ^ String.make (w - n) ' ' in
-  let widths = List.mapi (fun i h ->
-    List.fold_left (fun w row ->
-      match List.nth_opt row i with Some c -> max w (String.length c) | None -> w)
-      (String.length h) rows) headers in
-  let last = List.length headers - 1 in
-  let fmt_line cells =
-    String.concat "  " (List.mapi (fun i c ->
-      if i = last then c
-      else match List.nth_opt widths i with Some w -> pad w c | None -> c) cells) in
-  String.concat "\n" (fmt_line headers :: List.map fmt_line rows) ^ "\n"
-
 let summarize_metadata_value = function
   | `List xs -> Printf.sprintf "[%d items]" (List.length xs)
   | `Assoc fs -> Printf.sprintf "{%d keys}" (List.length fs)
@@ -1678,7 +1663,7 @@ let render_table_rollup ev =
       (if lq.lq_spec.q_manual then "yes" else "-");
       (if lq.lq_spec.q_depends_on = [] then "-" else String.concat "," lq.lq_spec.q_depends_on) ])
     ev.ev_quests in
-  Buffer.add_string b (format_rows [ "track"; "label"; "quest"; "status"; "manual"; "depends_on" ] rows);
+  Buffer.add_string b (Db.format_table [ "track"; "label"; "quest"; "status"; "manual"; "depends_on" ] rows);
   (match s.shared_context with
    | Some sc when sc.sc_prose <> "" || sc.sc_diagrams <> [] || sc.sc_metadata <> [] ->
        Buffer.add_string b "shared_context:\n";
@@ -1719,7 +1704,7 @@ let render_table_check ?source ?graph_digest ~map_id ck =
   if all <> [] then begin
     let rows = List.map (fun d ->
       [ (match d.d_level with Err -> "error" | Warn -> "warn"); d.d_code; d.d_message ]) all in
-    Buffer.add_string b (format_rows [ "level"; "code"; "message" ] rows)
+    Buffer.add_string b (Db.format_table [ "level"; "code"; "message" ] rows)
   end;
   Buffer.contents b
 
@@ -1732,7 +1717,7 @@ let render_table_wave wp =
     (match wp.wp_map_branch with Some br -> " branch:" ^ br | None -> "");
   if not wp.wp_ok then begin
     let rows = List.map (fun d -> [ d.d_code; d.d_message ]) wp.wp_errors in
-    Buffer.add_string b (format_rows [ "code"; "message" ] rows)
+    Buffer.add_string b (Db.format_table [ "code"; "message" ] rows)
   end else begin
     let rows =
       List.map (fun it -> [ "launchable"; it.wl_track; it.wl_slug; it.wl_desk_cmd ]) wp.wp_launchable
@@ -1742,7 +1727,7 @@ let render_table_wave wp =
       @ List.map (fun s -> [ "waiting_promotion"; "-"; s; "merge into map or bp3 release" ]) wp.wp_waiting_promotion
       @ List.map (fun s -> [ "landed_in_map"; "-"; s; "awaiting bp3 release --map" ]) wp.wp_landed_in_map in
     if rows <> [] then
-      Buffer.add_string b (format_rows [ "bucket"; "track"; "quest"; "action" ] rows);
+      Buffer.add_string b (Db.format_table [ "bucket"; "track"; "quest"; "action" ] rows);
     if wp.wp_next_wave_preview <> [] then
       Printf.bprintf b "next_wave_preview: %s\n" (String.concat ", " wp.wp_next_wave_preview)
   end;

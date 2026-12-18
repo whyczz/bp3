@@ -7,7 +7,7 @@ let help_text =
 
 Usage:
   bp3 repo add [<path>] [--name <slug>]      register or refresh a local git repo (default: current repo)
-  bp3 repo list [--format json|table]        list registered repos
+  bp3 repo list [--format json|table|list]   list registered repos
   bp3 repo remove <name>                     unregister a repo (preserves historical tickets)
   bp3 repo -h | --help                       show this help (never touches the DB)
 
@@ -35,19 +35,26 @@ let parse_add_args args =
   in
   loop None None args
 
-let parse_list_flags args =
-  let rec loop fmt fmt_set = function
-    | [] -> fmt
-    | "--format" :: v :: rest ->
-        if fmt_set then Db.usage "duplicate flag --format";
-        if v <> "json" && v <> "table" then Db.usage "--format must be json or table";
-        loop v true rest
-    | [ "--format" ] -> Db.usage "--format needs a value"
-    | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
-        Db.usage ("unknown flag: " ^ f)
-    | stray :: _ -> Db.usage ("stray positional: " ^ stray)
+let parse_list_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args =
+  let rec loop fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> Db.usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then Db.usage "duplicate flag --format";
+        loop (Some v) rest
+    | None -> (
+        match args with
+        | [] -> (
+            match
+              Db.resolve_format ~allowed:[ "json"; "table"; "list" ] ~stdout_is_tty fmt_opt
+            with
+            | Ok fmt -> fmt
+            | Error msg -> Db.usage msg)
+        | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
+            Db.usage ("unknown flag: " ^ f)
+        | stray :: _ -> Db.usage ("stray positional: " ^ stray))
   in
-  loop "json" false args
+  loop None args
 
 let format_list_table repos =
   let rows =
@@ -76,6 +83,9 @@ let run_inner ?db_path = function
       let repos = Repo_store.list ?db_path () in
       (match fmt with
        | "table" -> print_string (format_list_table repos)
+       | "list" ->
+           print_string
+             (Db.format_list (List.map (fun (r : Repo_store.repo) -> r.name) repos))
        | _ ->
            print_endline
              (Yojson.Safe.to_string

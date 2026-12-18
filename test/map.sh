@@ -1065,4 +1065,27 @@ rc=0; ma_rep=$(mabp3 release --map mack --no-gh --ack-session sess-map-1 --ack-s
 [ "$rc" -eq 1 ] || fail "map replay rc=$rc: $ma_rep"
 echo "$ma_rep" | jq -e '.ok == false and .error.code == "E_ACK_REPLAY"' >/dev/null || fail "map replay code: $ma_rep"
 
+# 23. cli-output-standard doors.2: map list --format=list, --format=val parity, dup & list refusal on map/release
+out_ml_list=$(sbp3 map list --format=list) || fail "map list --format=list failed: $out_ml_list"
+[ "$out_ml_list" = "stacked-demo" ] || fail "map list --format=list expected stacked-demo, got: $out_ml_list"
+out_mr_eq=$(sbp3 map r stacked-demo --format=table) || fail "map r --format=table failed: $out_mr_eq"
+echo "$out_mr_eq" | grep -q "stacked-demo" || fail "map r --format=table output: $out_mr_eq"
+out_mc_eq=$(sbp3 map check stacked-demo --format=json) || fail "map check --format=json failed: $out_mc_eq"
+echo "$out_mc_eq" | jq -e '.ok == true' >/dev/null || fail "map check --format=json verdict: $out_mc_eq"
+for bad_m in \
+  "map list --format=json --format table" \
+  "map r stacked-demo --format=list" \
+  "map r stacked-demo --format json --format=table" \
+  "map check stacked-demo --format list" \
+  "map wave stacked-demo --format=list" \
+  "map diagram stacked-demo --format list" \
+  "release --map mack --dry-run --format=list" \
+  "release --map mack --dry-run --format json --format=table"; do
+  rc=0
+  # shellcheck disable=SC2086
+  out_bm=$(sbp3 $bad_m 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "$bad_m expected exit 2, got $rc: $out_bm"
+  echo "$out_bm" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "$bad_m expected E_USAGE: $out_bm"
+done
+
 echo "map suite: ok"
