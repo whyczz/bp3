@@ -5,7 +5,7 @@
   "lifecycle": "alpha",
   "title": "Adaptive red ink: connect saved reviews to Pi",
   "tldr": "Ordinary saves notify. An explicit Markdown shortcut or attached human Send requests one reply in the originating Pi session. Preserve manual review.",
-  "context": "Coordination and prerequisite validation only. Run the remaining receiver as a standalone quest, not a map activation or map release. Pitch v0.52.0, Margin sender v0.4.0 and Snapshots v0.5.0 shipped independently. Diffs is parallel; Live Canvas is optional.",
+  "context": "The Pi receiver shipped independently in bp3 v0.53.0 after Pitch v0.52.0, Margin sender v0.4.0 and Snapshots v0.5.0. Margin Diffs v0.6.0 is independent. This map checks prerequisites only. The live two-session walkthrough for #103 remains open; Live Canvas is optional.",
   "refs": [
     "docs/maps/adaptive-red-ink/map.md",
     "docs/pitches/2026-12-14-pitch/quest.md",
