@@ -85,6 +85,19 @@ board_version() (
   [[ -f $1 ]] || exit 1
   ls -di -- "$1" && git hash-object --no-filters -- "$1"
 )
+# On case-folding filesystems a successful stat is not spelling proof.
+exact_turn() (
+  local entry
+  shopt -u nocasematch
+  [[ $2 =~ ^[A-Za-z0-9_-]+[.]excalidraw$ && -f $1/$2 && ! -L $1/$2 ]] || exit 1
+  [[ ! $1/$2 -ef $1/board.excalidraw ]] || exit 1
+  for entry in "$1"/*.excalidraw; do
+    [[ $entry == "$1/$2" ]] || continue
+    [[ $(find "$entry" -type f -links 1 -print) == "$entry" ]] || exit 1
+    exit 0
+  done
+  exit 1
+)
 # For opted-in turns only. $4 is the exact four-field pickup string.
 turn_ids() (
   local key='[A-Za-z0-9][A-Za-z0-9_-]{0,127}'
@@ -100,7 +113,7 @@ record_turn() (
   mkdir "$dir/.publish" || exit 1
   printf -v cleanup 'rmdir -- %q' "$dir/.publish"
   trap "$cleanup" EXIT
-  [[ $(pitch_dir "$1" "$path" "$path.pickup") == "$dir" && -f $dir/$3 ]] || exit 1
+  [[ $(pitch_dir "$1" "$path" "$path.pickup") == "$dir" ]] && exact_turn "$dir" "$3" || exit 1
   local live
   live=$(board_version "$dir/board.excalidraw") && [[ $live == "$2" ]] || exit 1
   set -C
@@ -112,7 +125,7 @@ pickup_turn() (
   [[ $2 =~ ^review-[A-Za-z0-9_-]+[.]excalidraw$ ]] || exit 1
   path=.bp3/pitches/$1/$2
   dir=$(pitch_dir "$1" "$path" "$path.pickup") || exit 1
-  [[ -f $dir/$2 && -f $dir/$2.pickup ]] || exit 1
+  [[ -f $dir/$2.pickup ]] && exact_turn "$dir" "$2" || exit 1
   local note
   note=$(jq -ces --arg turn "$dir/$2" 'select(length==1) | .[0] |
     select(.turn==$turn and (.start|type=="string" and length>0)
@@ -129,7 +142,12 @@ promote_board() (
   mkdir "$dir/.publish" || exit 1
   printf -v cleanup 'rmdir -- %q' "$dir/.publish"
   trap "$cleanup" EXIT
-  [[ $(pitch_dir "$1" ".bp3/pitches/$1/$3") == "$dir" && -f $dir/$3 ]] || exit 1
+  [[ $(pitch_dir "$1" ".bp3/pitches/$1/$3") == "$dir" ]] && exact_turn "$dir" "$3" || exit 1
+  shopt -u nocasematch
+  case $3 in
+    review-*) ;;
+    [Rr][Ee][Vv][Ii][Ee][Ww]-*) exit 1 ;;
+  esac
   live=$(board_version "$board") || exit 1
   [[ $live == "$2" ]] || exit 1
   if [[ $3 == review-* ]]; then

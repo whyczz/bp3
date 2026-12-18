@@ -552,6 +552,15 @@ awk '/^```bash$/ {inside=1; next} /^```$/ {inside=0} inside' "$pitch" > "$work/p
   sum=$(shasum -a 256 < "$dir/$turn")
   digest=${sum%% *}
   rejects promote_board demo "$start" "$turn" sent
+  printf 'unverified\n' > "$dir/$turn"
+  rejects promote_board demo "$start" Review-one.excalidraw sent
+  rejects promote_board demo "$start" rEvIeW-one.excalidraw sent
+  ln "$dir/$turn" "$dir/alias.excalidraw"
+  rejects promote_board demo "$start" alias.excalidraw sent
+  rm "$dir/alias.excalidraw"
+  assert test ! -e "$board"
+  assert grep -qx unverified "$dir/$turn"
+  printf 'submitted\n' > "$dir/$turn"
   rejects promote_board demo "$start" "$turn" sent "$ids" ""
   rejects promote_board demo "$start" "$turn" sent 'review a b new' "$digest"
   cp "$dir/$turn.pickup" "$work/record"
