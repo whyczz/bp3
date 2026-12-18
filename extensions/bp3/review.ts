@@ -354,7 +354,6 @@ type ReviewHost = Pick<ExtensionContext, "hasUI" | "isIdle" | "hasPendingMessage
 type ReviewWork = { content: string };
 type ReviewSource = {
   current: () => boolean;
-  waitForIdle: () => Promise<void>;
   accepted: Map<string, string>;
   pending?: ReviewWork;
 };
@@ -375,6 +374,9 @@ export class ReviewReplies {
   private closed = false;
   private wake?: NodeJS.Immediate;
   private barrier?: Promise<void>;
+  private idleWait?: () => Promise<void>;
+  private unobserved = false;
+  private customReview = false;
 
   constructor(pi: Pick<ExtensionAPI, "sendMessage">, ctx: ReviewHost) {
     this.pi = pi;
@@ -384,10 +386,16 @@ export class ReviewReplies {
   // A fresh closure is the only producer capability. A stale callback has no
   // way to enqueue onto a later binding, even on the same editor and path.
   bind(current: () => boolean, waitForIdle: () => Promise<void>) {
-    const source: ReviewSource = { current, waitForIdle, accepted: new Map() };
+    const source: ReviewSource = { current, accepted: new Map() };
     this.detach();
     this.source = source;
+    this.idleWait = waitForIdle; // command context belongs to the session, not the selection
+    if (!this.closed && !this.ctx.isIdle()) this.wait();
     return (key: string, evidence: string): RequestState => {
+      if (this.unobserved && !this.barrier) {
+        this.warn("Review unavailable: wait for a normal turn to finish while attached");
+        return "unavailable";
+      }
       if (!this.eligible(source) || !key || key.length > 256 || !evidence) return "unavailable";
       if (Buffer.byteLength(evidence) > EVIDENCE_LIMIT) return "oversize";
       if (!evidence.trim()) return "unavailable";
@@ -414,20 +422,25 @@ export class ReviewReplies {
 
   // Arm the idle barrier while the run is active. During agent_settled Pi
   // already reports idle, but other listeners can still schedule work.
-  private wait(source: ReviewSource) {
+  private wait() {
     if (this.barrier) return;
-    const barrier = source.waitForIdle();
+    // A first attachment inside an unobserved settlement cannot distinguish
+    // that window from genuine idle. Do not infer permission from a timer.
+    this.unobserved = true;
+    if (!this.idleWait) return;
+    const barrier = this.idleWait();
     this.barrier = barrier;
     void barrier.then(() => {
       if (this.barrier !== barrier) return;
       this.barrier = undefined;
       if (!this.ctx.isIdle()) return;
+      this.unobserved = false;
       if (this.run) this.finish(true); // failed preparation: no settled event
       this.schedule();
     }, (error: unknown) => {
       if (this.barrier !== barrier) return;
       this.barrier = undefined;
-      source.pending = undefined;
+      if (this.source) this.source.pending = undefined;
       this.warn("Review unavailable; could not establish idle session");
       if (!(error instanceof Error) || error.constructor !== Error) throw error;
     });
@@ -439,12 +452,12 @@ export class ReviewReplies {
       this.wake = undefined;
       const source = this.source;
       if (!source?.pending || this.barrier || this.run) return;
-      if (!this.eligible(source)) {
+      if (this.unobserved || !this.eligible(source)) {
         source.pending = undefined;
         return;
       }
       if (!this.ctx.isIdle()) {
-        this.wait(source);
+        this.wait();
         return;
       }
       if (this.ctx.hasPendingMessages()) {
@@ -465,21 +478,24 @@ export class ReviewReplies {
         if (!(error instanceof Error) || error.constructor !== Error) throw error;
         return;
       }
-      if (!this.ctx.isIdle()) this.wait(source);
+      if (!this.ctx.isIdle()) this.wait();
       else if (!this.run?.started) this.finish(true);
     });
   }
 
   beforeStart(event: BeforeAgentStartEvent) {
-    if (this.source && !this.ctx.isIdle()) this.wait(this.source);
-    if (event.messageType !== "custom" || event.message.customType !== REVIEW_TYPE) return;
+    // Start tool denial from the actual Pi trigger, even if Pi delivered
+    // a deferred custom message after the local binding was detached.
+    this.customReview = event.messageType === "custom" && event.message.customType === REVIEW_TYPE;
+    if (!this.ctx.isIdle()) this.wait();
+    if (event.messageType !== "custom" || !this.customReview) return;
     const details = event.message.details;
     if (this.run && record(details) && details.id === this.run.id) this.run.started = true;
   }
 
   reviewing() {
     // Deny even during startup or if Pi failed to correlate the details.
-    return this.run !== undefined;
+    return this.customReview || this.run !== undefined;
   }
 
   messageEnd(message: MessageEndEvent["message"]) {
@@ -491,6 +507,7 @@ export class ReviewReplies {
   private finish(aborted: boolean) {
     const run = this.run;
     this.run = undefined;
+    this.customReview = false;
     if (run && (aborted || !run.answered)) this.warn("Review response unconfirmed; not retrying");
   }
 
@@ -509,6 +526,7 @@ export class ReviewReplies {
   close() {
     this.closed = true;
     this.detach();
+    this.idleWait = undefined;
     this.barrier = undefined;
   }
 }

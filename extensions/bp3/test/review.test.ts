@@ -48,13 +48,27 @@ async function until(ready: () => boolean) {
 // Exercise the installed Pi SDK, not a reimplementation of its event loop.
 // Only its own scripted, in-memory provider is used. No host auth or project.
 import { pathToFileURL } from "node:url";
-import { homedir } from "node:os";
 import { ReviewReplies, REVIEW_TYPE } from "../review.ts";
 
-async function sdk() {
-  const root = process.env.PI_MANAGED_INSTALL_ROOT || path.join(homedir(), ".pi/agent/install");
+// Test runner prerequisite: the same managed Pi launcher as the interactive
+// host must be on PATH. Never read a user's HOME or accept a second SDK override.
+function sdkDirectory(search: string) {
+  const pi = search.split(path.delimiter).filter(dir => path.isAbsolute(dir))
+    .map(dir => path.join(dir, "pi")).find(file => fs.existsSync(file));
+  assert.ok(pi, "The managed Pi launcher is required on PATH");
+  const root = path.resolve(fs.realpathSync(pi), "../../install");
   const release = fs.readFileSync(path.join(root, "current-version"), "utf8").trim();
-  const modules = path.join(root, "releases", release, "node_modules/@earendil-works");
+  assert.match(release, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
+  const modules = fs.realpathSync(path.join(root, "releases", release, "node_modules/@earendil-works"));
+  for (const pkg of ["pi-coding-agent", "pi-ai"]) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(modules, pkg, "package.json"), "utf8"));
+    assert.equal(manifest.name, "@earendil-works/" + pkg);
+    if (pkg === "pi-coding-agent") assert.equal(manifest.version, release);
+  }
+  return modules;
+}
+
+async function sdk(modules: string) {
   const load = (pkg: string) => import(pathToFileURL(path.join(modules, pkg, "dist/index.js")).href);
   return { pi: await load("pi-coding-agent"), ai: await load("pi-ai") };
 }
@@ -97,12 +111,10 @@ describe("explicit, single-session review turns", () => {
     assert.match(sent[0], /captured/);
     assert.match(warnings.at(-1)!, /unconfirmed/); // void return, no matching start
     assert.equal(request("fourth", "captured"), "duplicate");
-    for (const why of ["reload", "fork", "switch"]) {
-      const prior = replies.bind(() => true, async () => {});
-      assert.equal(prior(why, "old"), "queued");
-      replies.detach();
-      assert.equal(prior(why, "later"), "unavailable");
-    }
+    const prior = replies.bind(() => true, async () => {});
+    assert.equal(prior("pending", "old"), "queued");
+    replies.detach();
+    assert.equal(prior("detached", "later"), "unavailable");
     await delay(10);
     assert.equal(sent.length, 1);
     replies.close();
@@ -130,6 +142,9 @@ describe("explicit, single-session review turns", () => {
       await new Promise<void>(resolve => setImmediate(resolve));
       assert.equal(request(String(i), evidence), "duplicate");
       assert.equal(replies.reviewing(), false);
+      assert.equal((replies as any).source.pending, undefined);
+      const digest = (replies as any).source.accepted.get(String(i));
+      assert.match(digest, /^[0-9a-f]{64}$/);
     }
     assert.equal(count, 64);
     assert.equal(request("65", "over budget"), "full");
@@ -138,13 +153,53 @@ describe("explicit, single-session review turns", () => {
     assert.equal(request("fresh", "new"), "unavailable");
   });
 
+  it("drops queued replies across registered shutdown and replacement events", async () => {
+    const { installBp3 } = await import("../index.ts");
+    const hooks = new Map<string, Function>();
+    const ctx = { cwd: "/tmp", hasUI: true, isIdle: () => true, hasPendingMessages: () => false,
+      ui: { setStatus() {}, notify() {} } };
+    let sends = 0;
+    const controller = installBp3({
+      on: (event: string, callback: Function) => hooks.set(event, callback),
+      registerTool() {}, registerCommand() {}, sendMessage() { sends++; },
+    } as any);
+    const start = hooks.get("session_start")!;
+    start({}, ctx);
+    // First command arrives during a run whose idle barrier we never owned.
+    hooks.get("before_agent_start")!({ messageType: "user" }, ctx);
+    controller()!.beforeStart({ messageType: "custom", message: { customType: REVIEW_TYPE } } as any);
+    assert.equal(hooks.get("tool_call")!({ toolName: "sentinel" }, ctx).block, true);
+    hooks.get("agent_settled")!({ aborted: false }, ctx);
+    assert.equal(hooks.get("tool_call")!({ toolName: "sentinel" }, ctx), undefined);
+    ctx.isIdle = () => false;
+    hooks.get("before_agent_start")!({ messageType: "user" }, ctx);
+    ctx.isIdle = () => true;
+    hooks.get("agent_settled")!({ aborted: false }, ctx);
+    const late = controller()!.bind(() => true, async () => {});
+    assert.equal(late("late", "evidence"), "unavailable");
+    await hooks.get("session_shutdown")!({ reason: "reload" }, ctx);
+    start({}, ctx);
+    for (const reason of ["reload", "fork", "resume", "new", "quit"]) {
+      const request = controller()!.bind(() => true, async () => {});
+      assert.equal(request(reason, "pending"), "queued");
+      await hooks.get("session_shutdown")!({ reason }, ctx);
+      start({ reason }, ctx);
+      assert.equal(request("delayed", "stale"), "unavailable");
+      await delay(10);
+      assert.equal(sends, 0);
+      assert.equal(hooks.get("tool_call")!({ toolName: "sentinel" }, ctx), undefined);
+    }
+    await hooks.get("session_shutdown")!({ reason: "quit" }, ctx);
+  });
+
   it("uses the actual Pi lifecycle, blocks hostile tool calls only in review and suppresses replays", async () => {
-    const { pi, ai } = await sdk();
+    const { pi, ai } = await sdk(sdkDirectory(process.env.PATH ?? ""));
     const installed = process.env.BP3_PI_EXT_VERIFY_DIR || path.resolve(import.meta.dirname, "..");
     const { installBp3 } = await import(pathToFileURL(path.join(installed, "index.ts")).href);
     const { default: goal } = await import(pathToFileURL(path.join(installed, "goal.ts")).href);
     const cwd = fs.mkdtempSync("/tmp/bp3-reply-");
     let executions = 0, polls = 0;
+    let compete: (() => Promise<void>) | undefined;
     let controller: () => ReviewReplies;
     const warnings: string[] = [];
     const errors: unknown[] = [];
@@ -162,6 +217,7 @@ describe("explicit, single-session review turns", () => {
       extensionFactories: [
         (api: any) => {
           controller = installBp3(api);
+          api.on("agent_settled", async () => { await compete?.(); });
           api.registerTool({
             name: "sentinel", label: "Sentinel", description: "Check execution", parameters: { type: "object", properties: {} },
             async execute() { executions++; return { content: [{ type: "text", text: "Ran" }], details: {} }; },
@@ -213,6 +269,43 @@ describe("explicit, single-session review turns", () => {
       assert.equal(session.getLastAssistantText(), "Ordinary answer");
       assert.deepEqual(errors, []);
       assert.deepEqual(warnings, []);
+      controller!().detach();
+      const before = session.messages.length;
+      faux.appendResponses([ai.fauxAssistantMessage("settling"), attempt(), ai.fauxAssistantMessage("recovered")]);
+      let raced = false;
+      compete = async () => {
+        compete = undefined;
+        const late = controller!().bind(() => true, () => session.waitForIdle());
+        late("late", "must not run");
+        await delay(40);
+        controller!().detach();
+        raced = true;
+      };
+      await session.prompt("race");
+      await session.waitForIdle();
+      assert.ok(raced);
+      assert.equal(session.messages.slice(before).filter((m: any) => m.customType === REVIEW_TYPE).length, 0);
+      assert.equal(executions, 1);
+      await session.prompt("normal after teardown");
+      await session.waitForIdle();
+      assert.equal(executions, 2);
+      assert.equal(session.getLastAssistantText(), "recovered");
+      const next = controller!().bind(() => true, () => session.waitForIdle());
+      for (const reason of ["error", "aborted"]) {
+        const n = executions;
+        const count = warnings.length;
+        faux.appendResponses([ai.fauxAssistantMessage("", { stopReason: reason, errorMessage: "fixture" }),
+          attempt(), ai.fauxAssistantMessage("normal " + reason)]);
+        assert.equal(next(reason, "evidence"), "queued");
+        await until(() => warnings.length > count);
+        await session.waitForIdle();
+        assert.equal(next(reason, "evidence"), "duplicate");
+        await session.prompt("ordinary");
+        await session.waitForIdle();
+        assert.equal(executions, n + 1);
+        assert.equal(session.getLastAssistantText(), "normal " + reason);
+      }
+      assert.deepEqual(errors, []);
     } finally {
       session.dispose();
       fs.rmSync(cwd, { recursive: true, force: true });
