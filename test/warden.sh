@@ -1691,4 +1691,16 @@ EOF
 out_unrel_w=$(bp warden 2026-12-18-qri-unrel --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unrel_agy")
 assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity == "major" and .evidence_ref == "red-ink:2026-12-18-qri-unrel#shape")' <<< "$out_unrel_w" >/dev/null
 
+# Negative regression 2: induct-only session (ds_red_ink_associated = false) with an earlier un-markered "lgtm"
+# turn at Red Ink's timestamp MUST NOT leak into load_red_ink_human_turns or suppress red_ink_lgtm_unverified
+t_ind_later=$((t_rc_now + 7200))
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES ($repo_id, '2026-12-18-qri-unrel', 'conv-induct-only-unrel', 'agy', '$(iso_of "$t_ind_later")', '$(iso_of "$t_ind_later")', '[{\"phase\":\"induct\",\"ts\":$t_ind_later}]');"
+mkdir -p "$unrel_agy/conv-induct-only-unrel/.system_generated/logs"
+cat > "$unrel_agy/conv-induct-only-unrel/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_unrel_iso","content":"<USER_REQUEST>\nlgtm\n</USER_REQUEST>"}
+{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of "$t_ind_later")","content":"<USER_REQUEST>\n/induct 2026-12-18-qri-unrel\n</USER_REQUEST>"}
+EOF
+out_unrel_ind=$(bp warden 2026-12-18-qri-unrel --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unrel_agy")
+assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity == "major" and .evidence_ref == "red-ink:2026-12-18-qri-unrel#shape")' <<< "$out_unrel_ind" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"
