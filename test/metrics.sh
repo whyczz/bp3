@@ -180,8 +180,8 @@ bad_usage_scrape() { # $1 copy name, $2 timestamp of the usage-less line -> "rc 
     rc=0; out=$(BP3_DB="$work/$1.sqlite" q q1 metrics scrape --claude-dir "$work/$1-claude") || rc=$?
     echo "$rc $(jq -r '.nodes.na | "\(.authored) \(.author_bad_usage) \(.written)"' <<< "$out")" )
 }
-expect "usage-less line in na's window: nothing authored, exit 1" "1 0 1 12" "$(bad_usage_scrape bad-in "${na_ts%.100Z}.250Z")"
-expect "usage-less line outside every window: na authored" "0 1 0 22" "$(bad_usage_scrape bad-out 2098-01-01T00:00:00.000Z)"
+expect "usage-less line in na's window: nothing authored, exit 1" "1 0 1 13" "$(bad_usage_scrape bad-in "${na_ts%.100Z}.250Z")"
+expect "usage-less line outside every window: na authored" "0 1 0 23" "$(bad_usage_scrape bad-out 2098-01-01T00:00:00.000Z)"
 
 # --- scrape: buckets, samples, SQLite rows with zero hidden git refs ---
 rollup_before=$(q r q1 | jq -S 'del(.nodes[].timing)')
@@ -189,12 +189,12 @@ na0=$(count na) nb0=$(count nb) nc0=$(count nc)
 out=$(q q1 metrics scrape --claude-dir "$claude")
 expect "scrape ok" true "$(jq -r .ok <<< "$out")"
 expect "na checked against its report" 1 "$(jq -r .nodes.na.checked <<< "$out")"
-expect "na written: 12 grade + 10 author" 22 "$(jq -r .nodes.na.written <<< "$out")"
+expect "na written: 13 grade (12 + 1 role) + 10 author" 23 "$(jq -r .nodes.na.written <<< "$out")"
 expect "na junk line counted, not read as zero" 1 "$(jq -r .nodes.na.skipped_lines <<< "$out")"
 expect "nb owner" 1 "$(jq -r .nodes.nb.owner <<< "$out")"
 expect "nc ambiguous" 1 "$(jq -r .nodes.nc.ambiguous <<< "$out")"
 expect "nc writes nothing" 0 "$(jq -r .nodes.nc.written <<< "$out")"
-expect "na 22 metric rows" $((na0 + 22)) "$(count na)"
+expect "na 23 metric rows" $((na0 + 23)) "$(count na)"
 expect "nb no rows" "$nb0" "$(count nb)"
 expect "nc no rows" "$nc0" "$(count nc)"
 expect "zero hidden bp3 refs" "" "$(git for-each-ref refs/heads/bp3/)"
@@ -225,7 +225,7 @@ expect "quest rollup: handoffs and measured" "3 1" "$(jq -r '"\(.rollup.handoffs
 expect "quest rollup: median grade wall" 0.8 "$(jq -r .rollup.grade_wall_s.median <<< "$view")"
 expect "quest rollup: median grade active" 0.8 "$(jq -r .rollup.grade_active_s.median <<< "$view")"
 expect "na rollup: author cache read" 3000 "$(jq -r .nodes.na.rollup.spend.author.tokens_cache_read <<< "$view")"
-expect "derived timing is never written" 22 "$(count na)"
+expect "derived timing is never written" 23 "$(count na)"
 
 # --- author window: the session that cast na's handoff, counted once ---
 expect "na authored" 1 "$(jq -r .nodes.na.authored <<< "$out")"
@@ -236,13 +236,13 @@ expect "author tool calls" 2 "$(jq -r .tool_calls <<< "$author")"
 expect "author output, last snapshot, no subagent line" 65 "$(jq -r .tokens_out <<< "$author")"
 expect "author cache read" 3000 "$(jq -r .tokens_cache_read <<< "$author")"
 expect "author run is the session" claude:s1 "$(jq -r .run <<< "$author")"
-expect "sink is GENERATED SQLite rows" 22 "$(count na)"
+expect "sink is GENERATED SQLite rows" 23 "$(count na)"
 
 # --- idempotent: a second scrape writes nothing ---
 c_before=$(count na)
 out=$(q q1 metrics scrape --claude-dir "$claude")
 expect "rescrape written" 0 "$(jq -r .nodes.na.written <<< "$out")"
-expect "rescrape skipped" 22 "$(jq -r .nodes.na.skipped <<< "$out")"
+expect "rescrape skipped" 23 "$(jq -r .nodes.na.skipped <<< "$out")"
 expect "rescrape no new rows" "$c_before" "$(count na)"
 
 # --- default dirs: main repo, central desks bucket, and legacy .bp3/worktrees/, nothing else ---
@@ -277,7 +277,7 @@ want_claude=$(printf '%s\n' \
   "$projects/$legacy_home_slug-quests-q1" \
   "$projects/$slug--bp3-worktrees-q1" | LC_ALL=C sort | paste -sd, -)
 expect "default Claude dirs: main + central + legacy home + legacy local only" "$want_claude" "$(jq -r '.dirs | join(",")' <<< "$out")"
-expect "desk transcript already counted" 12 "$(jq -r .nodes.na.skipped <<< "$out")"
+expect "desk transcript already counted" 13 "$(jq -r .nodes.na.skipped <<< "$out")"
 expect "no parent session copied: unchecked" 1 "$(jq -r .nodes.na.unchecked <<< "$out")"
 expect "sibling and other central bucket stay out" 1 "$(jq -r .nodes.nc.owner <<< "$out")"
 
@@ -327,7 +327,7 @@ rc=0; out=$(q q3 metrics scrape --claude-dir "$claude3" --pi-dir "$pi3") || rc=$
 expect "pi: a bad total exits 1" 1 "$rc"
 expect "pi: pi_dirs reported" "$pi3" "$(jq -r '.pi_dirs | join(",")' <<< "$out")"
 expect "pa self_checked, not checked" "1 0 0" "$(jq -r '.nodes.pa | "\(.self_checked) \(.checked) \(.unchecked)"' <<< "$out")"
-expect "pa written: 12 grade samples" 12 "$(jq -r .nodes.pa.written <<< "$out")"
+expect "pa written: 13 grade samples" 13 "$(jq -r .nodes.pa.written <<< "$out")"
 expect "pb claimed by pi and Claude: ambiguous" "1 0" "$(jq -r '.nodes.pb | "\(.ambiguous) \(.written)"' <<< "$out")"
 expect "pc bad total: mismatched, nothing written" "1 0" "$(jq -r '.nodes.pc | "\(.mismatched) \(.written)"' <<< "$out")"
 expect "pd: the join line beats a later mention" "1 0" "$(jq -r '.nodes.pd | "\(.self_checked) \(.ambiguous)"' <<< "$out")"
@@ -443,7 +443,7 @@ for node in va vb vc vd ve vf vg vh; do q q4 u "$node" grade --verdict ship --ve
 rc=0; out=$(q q4 metrics scrape --claude-dir "$work/claude4" --pi-dir "$pi4") || rc=$?
 expect "brief check never fails the scrape" 0 "$rc"
 expect "va: the rendered brief, desk included: verbatim" "1 1 0" "$(jq -r '.nodes.va | "\(.self_checked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out")"
-expect "vb: one added line: edited, grade still written" "1 0 1 12" "$(jq -r '.nodes.vb | "\(.self_checked) \(.brief_verbatim) \(.brief_edited) \(.written)"' <<< "$out")"
+expect "vb: one added line: edited, grade still written" "1 0 1 13" "$(jq -r '.nodes.vb | "\(.self_checked) \(.brief_verbatim) \(.brief_edited) \(.written)"' <<< "$out")"
 expect "vc: each round rendered as of its own handoff: both verbatim" "2 2 0" "$(jq -r '.nodes.vc | "\(.self_checked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out")"
 expect "vd: owner-graded: neither" "1 0 0" "$(jq -r '.nodes.vd | "\(.owner) \(.brief_verbatim) \(.brief_edited)"' <<< "$out")"
 expect "ve: a later handoff in range changes neither side: verbatim" "1 1 0" "$(jq -r '.nodes.ve | "\(.self_checked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out")"
@@ -505,7 +505,7 @@ q q5 u aa grade --verdict ship --verify-verdict pass --reason ok >/dev/null
 rc=0; out=$(q q5 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy5") || rc=$?
 expect "agy scrape ok" 0 "$rc"
 expect "agy agy_dirs reported" "$agy5" "$(jq -r '.agy_dirs | join(",")' <<< "$out")"
-expect "agy aa self_checked and authored" "1 1 22" "$(jq -r '.nodes.aa | "\(.self_checked) \(.authored) \(.written)"' <<< "$out")"
+expect "agy aa self_checked and authored" "1 1 23" "$(jq -r '.nodes.aa | "\(.self_checked) \(.authored) \(.written)"' <<< "$out")"
 v5=$(q q5 metrics r)
 expect "agy grade run, model, tool_errors, turns" "agy:conv-grade gemini-4-neon-medium 1 2" "$(jq -r '.nodes.aa.cycles."1".grade | "\(.run) \(.model) \(.tool_errors) \(.turns)"' <<< "$v5")"
 expect "agy author run, model, turns" "agy:conv-auth gemini-4-neon-medium 1" "$(jq -r '.nodes.aa.cycles."1".author | "\(.run) \(.model) \(.turns)"' <<< "$v5")"
@@ -572,7 +572,7 @@ mkdir -p "$agy7/c-stall/.system_generated/logs"
 } > "$agy7/c-stall/.system_generated/logs/transcript.jsonl"
 rc7=0; out7=$(q q7 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy7") || rc7=$?
 expect "stalled scrape ok" 0 "$rc7"
-expect "stalled self_checked and 12 grade samples" "1 12" "$(jq -r '.nodes.st | "\(.self_checked) \(.written)"' <<< "$out7")"
+expect "stalled self_checked and 13 grade samples" "1 13" "$(jq -r '.nodes.st | "\(.self_checked) \(.written)"' <<< "$out7")"
 v7=$(q q7 metrics r)
 expect "stalled grade wall_s=2230 active_s=182 tool_s=123 roles=1" "2230 182 123 1" "$(jq -r '.nodes.st.cycles."1".grade | "\(.wall_s) \(.active_s) \(.tool_s) \(.roles)"' <<< "$v7")"
 expect "stalled quest rollup grade_wall_s.max=2230 grade_active_s.max=182" "2230 182" "$(jq -r '"\(.rollup.grade_wall_s.max) \(.rollup.grade_active_s.max)"' <<< "$v7")"
@@ -640,9 +640,9 @@ for node in npart namb nomit; do q q9 u "$node" grade --verdict ship --verify-ve
 rc9=0; out9=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9") || rc9=$?
 expect "q9 partial scrape exits 0 (integrity-only ok)" 0 "$rc9"
 expect "q9 partial scrape ok=true" true "$(jq -r '.ok' <<< "$out9")"
-expect "q9 npart writes correctness + reports craft unmeasured" "1 12 craft:unmeasured:0" \
+expect "q9 npart writes correctness + reports craft unmeasured" "1 13 craft:unmeasured:0" \
   "$(jq -r '.nodes.npart | "\(.self_checked) \(.written) \(.role_joins[0].role):\(.role_joins[0].status):\(.role_joins[0].claimants)"' <<< "$out9")"
-expect "q9 namb writes correctness + reports craft ambiguous" "1 12 craft:ambiguous:2" \
+expect "q9 namb writes correctness + reports craft ambiguous" "1 13 craft:ambiguous:2" \
   "$(jq -r '.nodes.namb | "\(.self_checked) \(.written) \(.role_joins[0].role):\(.role_joins[0].status):\(.role_joins[0].claimants)"' <<< "$out9")"
 expect "q9 nomit (omitted lane) emits no spurious role_joins" "1 false" \
   "$(jq -r '.nodes.nomit | "\(.self_checked) \(has("role_joins"))"' <<< "$out9")"
@@ -652,14 +652,14 @@ mkdir -p "$agy9/c-part-craft/.system_generated/logs"
 printf '{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"%s.000Z","content":"Static craft pass:\\nRead /tmp/briefs/brief-npart-c1-craft.md for npart at %s in quest q9."}\n{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"%s.500Z","model":"gemini-4-flash","input_tokens":200,"cache_read_tokens":0,"output_tokens":30,"tool_calls":[]}\n' "$sec9" "${sha9p:0:7}" "$sec9" > "$agy9/c-part-craft/.system_generated/logs/transcript.jsonl"
 rc9b=0; out9b=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9") || rc9b=$?
 expect "q9 upgrade rescrape ok" 0 "$rc9b"
-expect "q9 npart upgraded clears role_joins" "1 12 false" \
+expect "q9 npart upgraded clears role_joins" "1 14 false" \
   "$(jq -r '.nodes.npart | "\(.self_checked) \(.written) \(has("role_joins"))"' <<< "$out9b")"
-expect "q9 npart sqlite row count stays 12 (no double-count)" 12 "$(metric_count q9 npart)"
+expect "q9 npart sqlite row count stays 14 (no double-count)" 14 "$(metric_count q9 npart)"
 v9=$(q q9 metrics r)
 expect "q9 npart upgraded tokens_in=500 roles=2" "500 2" \
   "$(jq -r '.nodes.npart.cycles."1".grade | "\(.tokens_in) \(.roles)"' <<< "$v9")"
 out9c=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9")
-expect "q9 third rescrape idempotent" "0 12" "$(jq -r '.nodes.npart | "\(.written) \(.skipped)"' <<< "$out9c")"
+expect "q9 third rescrape idempotent" "0 14" "$(jq -r '.nodes.npart | "\(.written) \(.skipped)"' <<< "$out9c")"
 
 # --- Ticket #134: human resume --commit <rb> split brief stays brief_verbatim under metrics scrape (same-second safe) ---
 pi10="$work/pi10"
@@ -710,5 +710,61 @@ q q10 u nr grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
 rc10=0; out10=$(q q10 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$pi10" --agy-dir "$work/empty-agy") || rc10=$?
 expect "q10 resume-baseline scrape ok" 0 "$rc10"
 expect "q10 nr cycle 1 + cycle 2 split briefs all verbatim" "2 4 0" "$(jq -r '.nodes.nr | "\(.self_checked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out10")"
+
+# --- Tickets #108 & #113: cycle-aware mechanical_delta roster and partial specialist coverage ---
+pi11="$work/pi11"
+q c q11 >/dev/null
+mkdir -p docs/quests/q11
+cat > docs/quests/q11/quest.json <<'JSON'
+{
+  "version": 1,
+  "quest": "q11",
+  "status": "proposed",
+  "title": "Q11 Cycle Roster and Partial Coverage",
+  "tldr": "Verify mechanical_delta c2 roster and partial 1/2 coverage reporting.",
+  "bump": "patch",
+  "chapters": {
+    "nodes": [
+      {"id": "nm", "title": "nm", "lane": "standard", "intent": "mech", "output": "m.txt",
+       "acceptance": {"objective": "GATE nm", "prove_by": ["make check"], "done_when": "ok"}},
+      {"id": "np", "title": "np", "lane": "standard", "intent": "part", "output": "p.txt",
+       "acceptance": {"objective": "GATE np", "prove_by": ["make check"], "done_when": "ok"}},
+      {"id": "n0", "title": "n0", "lane": "standard", "intent": "zero", "output": "z.txt",
+       "acceptance": {"objective": "GATE n0", "prove_by": ["make check"], "done_when": "ok"}}
+    ]
+  }
+}
+JSON
+git add docs/quests/q11/quest.json; git commit -qm "q11 spec"
+for node in nm np n0; do q q11 c "$node" >/dev/null; done
+echo m1 > m.txt; git add m.txt; git commit -qm "nm c1"; cm1=$(git rev-parse HEAD)
+q q11 u nm handoff --commit "$cm1" --reason "c1" >/dev/null
+sec11a=$(date -u +%Y-%m-%dT%H:%M:%S)
+pi_brief "$pi11" g-nm-c1-corr "$sec11a" "Grade nm [correctness] at ${cm1:0:7} in quest q11, cycle 1."
+pi_brief "$pi11" g-nm-c1-craft "$sec11a" "Grade nm [craft] at ${cm1:0:7} in quest q11, cycle 1."
+q q11 u nm grade --verdict needs_fix --mechanical --reason "fix typo" >/dev/null
+echo m2 > m.txt; git add m.txt; git commit -qm "nm c2"; cm2=$(git rev-parse HEAD)
+q q11 u nm handoff --commit "$cm2" --reason "c2" >/dev/null
+sec11b=$(date -u +%Y-%m-%dT%H:%M:%S)
+pi_brief "$pi11" g-nm-c2-corr "$sec11b" "Grade nm [correctness] at ${cm2:0:7} in quest q11, cycle 2."
+q q11 u nm grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
+echo p1 > p.txt; git add p.txt; git commit -qm "np c1"; cp1=$(git rev-parse HEAD)
+q q11 u np handoff --commit "$cp1" --reason "c1" >/dev/null
+sec11c=$(date -u +%Y-%m-%dT%H:%M:%S)
+pi_brief "$pi11" g-np-c1-corr "$sec11c" "Grade np [correctness] at ${cp1:0:7} in quest q11, cycle 1."
+q q11 u np grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
+echo z1 > z.txt; git add z.txt; git commit -qm "n0 c1"; cz1=$(git rev-parse HEAD)
+q q11 u n0 handoff --commit "$cz1" --reason "c1" >/dev/null
+q q11 u n0 grade --verdict ship --verify-verdict pass --reason "owner" >/dev/null
+rc11=0; out11=$(q q11 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$pi11" --agy-dir "$work/empty-agy") || rc11=$?
+expect "q11 scrape ok" 0 "$rc11"
+expect "q11 nm mechanical_delta c2 yields 0 role_joins" "2 false" "$(jq -r '.nodes.nm | "\(.self_checked) \(has("role_joins"))"' <<< "$out11")"
+expect "q11 np partial 1/2 reports craft unmeasured" "1 craft:unmeasured:0" "$(jq -r '.nodes.np | "\(.self_checked) \(.role_joins[0].role):\(.role_joins[0].status):\(.role_joins[0].claimants)"' <<< "$out11")"
+v11=$(q q11 metrics r)
+expect "q11 quest rollup partial_grades=1" 1 "$(jq -r '.rollup.partial_grades' <<< "$v11")"
+expect "q11 nm c2 coverage complete correctness-only" "correctness true" "$(jq -r '.nodes.nm.cycles."2".coverage | "\(.expected_roles | join(",")) \(.complete)"' <<< "$v11")"
+expect "q11 np c1 retains timing and hides grade.role.* from .grade" "0.7 false" "$(jq -r '.nodes.np.cycles."1".grade | "\(.wall_s) \(has("role.correctness"))"' <<< "$v11")"
+expect "q11 np c1 coverage reports craft missing and complete=false" "craft false 1" "$(jq -r '"\(.nodes.np.cycles."1".coverage.missing_roles | join(",")) \(.nodes.np.cycles."1".coverage.complete) \(.nodes.np.rollup.partial_grades)"' <<< "$v11")"
+expect "q11 n0 0-grade cycle still surfaces coverage" "correctness,craft false" "$(jq -r '.nodes.n0.cycles."1".coverage | "\(.missing_roles | join(",")) \(.complete)"' <<< "$v11")"
 
 echo "metrics tests: ok ($n assertions)"

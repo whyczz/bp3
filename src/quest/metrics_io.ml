@@ -350,16 +350,22 @@ let report_for path tx =
        | Some id -> List.assoc_opt id reports
        | None -> None)
 
-let grade_samples q node (sp : Metrics.grade_span) ~run ~at ~roles (c : Tx.cost) =
+let grade_samples q node (sp : Metrics.grade_span) ~run ~at ~roles ?(role_names = []) (c : Tx.cost) =
   let mk m v = { Metrics.metric = "grade." ^ m; quest = q; node; cycle = sp.g_cycle;
                  run; model = c.model; value = v; at;
                  source = Metrics.grade_transcripts.c_name } in
   let i = float_of_int in
+  let role_rows =
+    role_names
+    |> List.filter (fun r -> List.mem r Backpack.valid_grade_roles)
+    |> Metrics.sort_roles
+    |> List.map (fun r -> mk ("role." ^ r) 1.) in
   [ mk "wall_s" c.wall_s; mk "active_s" c.active_s; mk "tool_calls" (i c.tool_calls); mk "context_end" (i c.context_end);
     mk "tokens_in" (i c.tokens_in); mk "tokens_out" (i c.tokens_out);
     mk "tokens_cache_read" (i c.tokens_cache_read); mk "tokens_cache_write" (i c.tokens_cache_write);
     mk "tool_s" c.tool_s; mk "tool_errors" (i c.tool_errors); mk "turns" (i c.turns);
     mk "roles" (i (max 1 roles)) ]
+  @ role_rows
 
 (* A grade transcript from any harness the scrape reads: Claude, pi, or agy. *)
 type grader = Claude of string * Claude_tx.tx | Pi of string * Pi_tx.tx | Agy of string * Agy_tx.tx
@@ -530,67 +536,49 @@ let aggregate_role_costs (first : verified_role) (rest : verified_role list) =
   } in
   (cost, primary.vr_run, latest_at)
 
-let role_rank = function
-  | "correctness" -> (0, "")
-  | "craft" -> (1, "")
-  | "red-chair" -> (2, "")
-  | r -> (3, r)
+let repo_execution_graders () =
+  match Backpack.load_opt (current_root ()) with
+  | Ok (Some cfg) -> cfg.Backpack.execution_graders
+  | Ok None | Error _ -> Backpack.default_execution_graders
 
-let sort_roles roles =
-  List.sort_uniq (fun a b -> compare (role_rank a) (role_rank b)) roles
+let quest_spec_for_cycle ~quest ~commit =
+  let qpath = Store.quest_json_path quest in
+  let raw_opt =
+    match commit with
+    | Some sha when sha <> "" -> (
+        match git_show sha qpath with
+        | Some _ as hit -> hit
+        | None -> read_file_opt (Filename.concat (current_root ()) qpath))
+    | _ -> read_file_opt (Filename.concat (current_root ()) qpath) in
+  match raw_opt with
+  | None -> None
+  | Some txt -> Result.to_option (Quest_spec.parse_string txt)
 
-let explicit_node_lane_of_json ~node j =
-  let canon = Store.canon_node_id node in
-  let nodes =
-    match j with
-    | `Assoc fs -> (
-        match List.assoc_opt "chapters" fs with
-        | Some (`Assoc ch) -> (
-            match List.assoc_opt "nodes" ch with
-            | Some (`List xs) -> xs
-            | _ -> [])
-        | _ -> [])
-    | _ -> [] in
-  List.find_map (fun nj ->
-      match nj with
-      | `Assoc fs ->
-          let id = match List.assoc_opt "id" fs with Some (`String s) -> s | _ -> "" in
-          let alias = match List.assoc_opt "node" fs with Some (`String s) -> s | _ -> "" in
-          if Store.canon_node_id id = canon
-             || (alias <> "" && Store.canon_node_id alias = canon)
-          then
-            match List.assoc_opt "lane" fs with
-            | Some (`String l) when List.mem l Quest_spec.valid_lanes -> Some l
-            | _ -> None
-          else None
-      | _ -> None) nodes
+let explicit_node_lane_for_cycle ~quest ~node ~commit =
+  match quest_spec_for_cycle ~quest ~commit with
+  | None -> None
+  | Some spec -> (
+      match Quest_spec.find_node spec node with
+      | Some n when n.lane_explicit -> Some n.lane
+      | Some _ | None -> None)
 
-let expected_roles_for_node ~quest ~node =
-  let path =
-    Filename.concat (Filename.concat (current_root ()) (Layout.quest_dir quest))
-      Layout.quest_json_file in
-  match read_file_opt path with
-  | None -> []
-  | Some txt -> (
-      match Yojson.Safe.from_string txt with
-      | j -> (
-          match explicit_node_lane_of_json ~node j with
-          | None -> []
-          | Some lane ->
-              let graders =
-                match Backpack.load_opt (current_root ()) with
-                | Ok (Some cfg) -> cfg.Backpack.execution_graders
-                | Ok None | Error _ -> Backpack.default_execution_graders in
-              Backpack.graders_for_lane ~graders lane
-              |> List.map (fun (r, _) -> Backpack.grade_role_to_string r))
-      | exception Yojson.Json_error _ -> [])
+let expected_roles_for_cycle_at ~graders ~quest ~node ~edges ~cycle ~commit =
+  let prev_mechanical = Metrics.prev_grade_mechanical ~edges ~cycle in
+  let explicit_lane =
+    if prev_mechanical then None
+    else explicit_node_lane_for_cycle ~quest ~node ~commit in
+  Metrics.expected_roles_for_cycle ~graders ~explicit_lane ~prev_mechanical
 
-let grade_pass_with ?(expected_roles = []) ~brief_inputs q node edges graders =
+let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_inputs q node edges graders =
   let spans = Metrics.grade_spans edges in
   List.fold_left (fun (batch, traces, (t : Metrics.tally)) (sp : Metrics.grade_span) ->
       let t = { t with grades = t.grades + 1 } in
       let by_role = claimants_by_role ~quest:q (Lazy.force graders) ~node sp in
-      let roles_to_check = sort_roles (expected_roles @ List.map fst by_role) in
+      let span_expected =
+        match expected_roles_for_span with
+        | Some f -> f sp
+        | None -> expected_roles in
+      let roles_to_check = Metrics.sort_roles (span_expected @ List.map fst by_role) in
       let (vrs_rev, issues_rev, skipped_delta, has_mismatched, has_ambiguous) =
         List.fold_left
           (fun (v_acc, i_acc, sl_acc, mis_acc, amb_acc) role ->
@@ -626,7 +614,8 @@ let grade_pass_with ?(expected_roles = []) ~brief_inputs q node edges graders =
           let t =
             List.fold_left (fun acc v -> brief_check_inputs brief_i v.vr_prompt acc) t vrs in
           let new_traces = List.map (fun v -> v.vr_trace) vrs in
-          (batch @ grade_samples q node sp ~run ~at ~roles:(List.length vrs) cost,
+          let role_names = List.map (fun v -> v.vr_role) vrs in
+          (batch @ grade_samples q node sp ~run ~at ~roles:(List.length vrs) ~role_names cost,
            List.rev_append new_traces traces,
            t)
       | [] ->
@@ -637,10 +626,14 @@ let grade_pass_with ?(expected_roles = []) ~brief_inputs q node edges graders =
           (batch, traces, t)) ([], [], Metrics.zero) spans
 
 let grade_pass q node edges graders =
-  let expected_roles = expected_roles_for_node ~quest:q ~node in
+  let graders_cfg = repo_execution_graders () in
+  let expected_roles_for_span (sp : Metrics.grade_span) =
+    let commit = if sp.g_commit = "" then None else Some sp.g_commit in
+    expected_roles_for_cycle_at ~graders:graders_cfg ~quest:q ~node ~edges
+      ~cycle:sp.g_cycle ~commit in
   let brief_inputs (sp : Metrics.grade_span) =
     Brief.inputs ~quest:q ~node ~cycle:sp.g_cycle ~commit:sp.g_commit ~upto:(Some sp.handed_at) in
-  grade_pass_with ~expected_roles ~brief_inputs q node edges graders
+  grade_pass_with ~expected_roles_for_span ~brief_inputs q node edges graders
 
 (* ---------- author windows (scrape.2 + agy.1) ---------- *)
 
@@ -952,38 +945,108 @@ let scrape q ~dirs ~pi_dirs ?(agy_dirs = []) () =
 
 let num v = if Float.is_integer v && Float.abs v < 1e15 then `Int (int_of_float v) else `Float v
 
-(* nodes -> cycles -> grade|author|timing -> fields; grade and author
-   carry their model and run, timing (derived from the ledger) none *)
-let node_view samples =
-  let cycles = List.sort_uniq compare (List.map (fun (s : Metrics.sample) -> s.cycle) samples) in
+(* nodes -> cycles -> grade|author|timing|coverage -> fields; grade and author
+   carry their model and run, timing (derived from the ledger) none;
+   grade.role.* rows are projected into coverage and filtered out of .grade. *)
+let node_view ?(coverage_by_cycle = []) samples =
+  let cycles =
+    List.sort_uniq compare
+      (List.map (fun (s : Metrics.sample) -> s.cycle) samples
+       @ List.map fst coverage_by_cycle) in
   `Assoc [ ("cycles", `Assoc (List.map (fun c ->
-       let in_c = List.filter (fun (s : Metrics.sample) -> s.cycle = c) samples in
+       let in_c =
+         List.filter (fun (s : Metrics.sample) ->
+             s.cycle = c && not (Metrics.is_grade_role_metric s.metric)) samples in
        let kinds = List.sort_uniq compare (List.map (fun (s : Metrics.sample) ->
            List.hd (String.split_on_char '.' s.metric)) in_c) in
-       (string_of_int c, `Assoc (List.map (fun k ->
-            let mine = List.filter (fun (s : Metrics.sample) ->
-                String.starts_with ~prefix:(k ^ ".") s.metric) in_c in
-            let field (s : Metrics.sample) =
-              (String.sub s.metric (String.length k + 1) (String.length s.metric - String.length k - 1), num s.value) in
-            let first = List.hd mine in
-            if k = "cycle" then ("timing", `Assoc (List.map field mine))
-            else (k, `Assoc (List.map field mine @ [ ("model", json_str first.model); ("run", json_str first.run) ])))
-          kinds))) cycles)) ]
+       let kind_fields =
+         List.map (fun k ->
+           let mine = List.filter (fun (s : Metrics.sample) ->
+               String.starts_with ~prefix:(k ^ ".") s.metric) in_c in
+           let field (s : Metrics.sample) =
+             (String.sub s.metric (String.length k + 1) (String.length s.metric - String.length k - 1), num s.value) in
+           let first = List.hd mine in
+           if k = "cycle" then ("timing", `Assoc (List.map field mine))
+           else (k, `Assoc (List.map field mine @ [ ("model", json_str first.model); ("run", json_str first.run) ])))
+         kinds in
+       let cov_fields =
+         match List.assoc_opt c coverage_by_cycle with
+         | Some cc -> [ ("coverage", Metrics.cycle_coverage_to_json cc) ]
+         | None -> [] in
+       (string_of_int c, `Assoc (kind_fields @ cov_fields))) cycles)) ]
 
-(* derive.1: per node, the stored samples plus the derived timing, and
-   a roll-up; per quest, the roll-up of every node. Nothing derived is
+let with_partial_grades partial_grades = function
+  | `Assoc fs ->
+      let rec insert acc = function
+        | [] -> List.rev (("partial_grades", `Int partial_grades) :: acc)
+        | (("grades_measured", _) as hd) :: tl ->
+            List.rev_append acc (hd :: ("partial_grades", `Int partial_grades) :: tl)
+        | hd :: tl -> insert (hd :: acc) tl in
+      `Assoc (insert [] fs)
+  | other -> other
+
+let coverage_for_node ~graders ~quest ~node ~edges ~samples ~derived =
+  let span_commits =
+    Metrics.grade_spans edges
+    |> List.map (fun (sp : Metrics.grade_span) -> (sp.g_cycle, sp.g_commit)) in
+  let handoff_commits =
+    edges
+    |> List.filter_map (fun (e : Metrics.edge) ->
+           if e.e_edge = "handoff" then Some (e.e_cycle, Option.value e.e_commit ~default:"")
+           else None) in
+  let all_cycles =
+    List.sort_uniq Int.compare
+      (List.map fst span_commits
+       @ List.map fst handoff_commits
+       @ List.map (fun (s : Metrics.sample) -> s.cycle) (samples @ derived)) in
+  let commit_for c =
+    let raw =
+      match List.assoc_opt c span_commits with
+      | Some sha when sha <> "" -> Some sha
+      | _ ->
+          (match List.assoc_opt c handoff_commits with
+           | Some sha when sha <> "" -> Some sha
+           | _ -> None) in
+    raw in
+  List.filter_map (fun c ->
+      let expected =
+        expected_roles_for_cycle_at ~graders ~quest ~node ~edges ~cycle:c
+          ~commit:(commit_for c) in
+      if expected = [] then None
+      else Some (c, Metrics.cycle_coverage ~expected ~samples ~cycle:c))
+    all_cycles
+
+let count_partial_grades ~samples coverage_by_cycle =
+  let has_grade_in c =
+    List.exists (fun (s : Metrics.sample) ->
+        s.cycle = c && String.starts_with ~prefix:"grade." s.metric) samples in
+  List.fold_left (fun acc (c, (cc : Metrics.cycle_coverage)) ->
+      if has_grade_in c && not cc.cc_complete then acc + 1 else acc)
+    0 coverage_by_cycle
+
+(* derive.1: per node, the stored samples plus the derived timing, coverage,
+   and roll-up; per quest, the roll-up of every node. Nothing derived is
    written: it is computed from samples and ledger at each read. *)
 let view q =
+  let graders_cfg = repo_execution_graders () in
   let nodes = List.map (fun n ->
       let edges = Metrics.edges_of_text (node_text q n) in
-      (n, edges, read_samples q n, Metrics.derive_timing ~quest:q ~node:n edges)) (Store.list_nodes q) in
-  let all_edges = List.concat_map (fun (_, es, _, _) -> es) nodes in
-  let all_samples = List.concat_map (fun (_, _, ss, _) -> ss) nodes in
+      let samples = read_samples q n in
+      let derived = Metrics.derive_timing ~quest:q ~node:n edges in
+      let coverage = coverage_for_node ~graders:graders_cfg ~quest:q ~node:n ~edges ~samples ~derived in
+      let partial = count_partial_grades ~samples coverage in
+      (n, edges, samples, derived, coverage, partial)) (Store.list_nodes q) in
+  let all_edges = List.concat_map (fun (_, es, _, _, _, _) -> es) nodes in
+  let all_samples = List.concat_map (fun (_, _, ss, _, _, _) -> ss) nodes in
+  let total_partial = List.fold_left (fun acc (_, _, _, _, _, p) -> acc + p) 0 nodes in
   `Assoc [ ("ok", `Bool true); ("quest", json_str q);
-           ("rollup", Metrics.rollup_json (Metrics.rollup ~edges:all_edges all_samples));
-           ("nodes", `Assoc (List.map (fun (n, edges, samples, derived) ->
-                (n, match node_view (samples @ derived) with
-                 | `Assoc fs -> `Assoc (fs @ [ ("rollup", Metrics.rollup_json (Metrics.rollup ~edges samples)) ])
+           ("rollup", with_partial_grades total_partial
+                        (Metrics.rollup_json (Metrics.rollup ~edges:all_edges all_samples)));
+           ("nodes", `Assoc (List.map (fun (n, edges, samples, derived, coverage, partial) ->
+                (n, match node_view ~coverage_by_cycle:coverage (samples @ derived) with
+                 | `Assoc fs ->
+                     `Assoc (fs @ [ ("rollup", with_partial_grades partial
+                                                 (Metrics.rollup_json (Metrics.rollup ~edges samples))) ])
                  | v -> v)) nodes)) ]
 
 let scrape_view q ~dirs ~pi_dirs ?(agy_dirs = []) () =

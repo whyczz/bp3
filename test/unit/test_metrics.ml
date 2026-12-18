@@ -888,7 +888,10 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 6. (metric_val "grade.tool_calls");
   assert_equal 1. (metric_val "grade.tool_errors");
   assert_equal 3. (metric_val "grade.roles");
-  assert_equal 12 (List.length samples);
+  assert_equal 15 (List.length samples);
+  assert_equal 1. (metric_val "grade.role.correctness");
+  assert_equal 1. (metric_val "grade.role.craft");
+  assert_equal 1. (metric_val "grade.role.red-chair");
   List.iter (fun s ->
       match Metrics.validate s with
       | Ok () -> ()
@@ -907,7 +910,7 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   (* Partial verification: correctness verifies while craft fails verify -> correctness written + craft mismatched role_join *)
   let s_part_mis, _, t_part_mis =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_bad ]) in
-  assert_equal 12 (List.length s_part_mis);
+  assert_equal 13 (List.length s_part_mis);
   assert_equal 1 t_part_mis.self_checked;
   assert_equal 0 t_part_mis.mismatched;
   assert_bool "partial mismatch buckets add up" (Metrics.buckets_add_up t_part_mis);
@@ -924,7 +927,7 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
     t_amb_only.role_joins;
   let s_part_amb, _, t_part_amb =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft; g_craft_dup ]) in
-  assert_equal 12 (List.length s_part_amb);
+  assert_equal 13 (List.length s_part_amb);
   assert_equal 1 t_part_amb.self_checked;
   assert_equal 0 t_part_amb.ambiguous;
   assert_bool "partial ambiguous buckets add up" (Metrics.buckets_add_up t_part_amb);
@@ -978,7 +981,7 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   let samples_part, _, t_part =
     Metrics_io.grade_pass_with ~expected_roles:[ "correctness"; "craft" ]
       ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr ]) in
-  assert_equal 12 (List.length samples_part);
+  assert_equal 13 (List.length samples_part);
   assert_equal 1 t_part.self_checked;
   assert_bool "partial unmeasured buckets add up" (Metrics.buckets_add_up t_part);
   assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0 } ]
@@ -1003,19 +1006,19 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   let ins_same, skip_same, rep_same =
     Metrics.plan_grade_upsert ~existing:samples_craft_only samples_part in
   assert_equal 0 (List.length ins_same);
-  assert_equal 12 skip_same;
+  assert_equal 13 skip_same;
   assert_equal [] rep_same;
   let samples_both, _, _ =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft_fn ]) in
   let ins_up, skip_up, rep_up =
     Metrics.plan_grade_upsert ~existing:samples_craft_only samples_both in
-  assert_equal 12 (List.length ins_up);
+  assert_equal 14 (List.length ins_up);
   assert_equal 0 skip_up;
   assert_equal [ 1 ] rep_up;
   let ins_idem, skip_idem, rep_idem =
     Metrics.plan_grade_upsert ~existing:samples_both samples_both in
   assert_equal 0 (List.length ins_idem);
-  assert_equal 12 skip_idem;
+  assert_equal 14 skip_idem;
   assert_equal [] rep_idem
 
 (* ---------- grade.active_s (2026-11-29-grade-active-seconds metrics.1) ---------- *)
@@ -1480,9 +1483,69 @@ let case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill _ =
   assert_equal 4 skip_again;
   assert_equal [] rep_again
 
+let case_grade_pass_cycle_roster_and_node_view_coverage _ =
+  let sha1 = "abcdef1234567890abcdef1234567890abcdef11" in
+  let sha2 = "abcdef1234567890abcdef1234567890abcdef22" in
+  let mk_e ?(mech = false) ts e c com =
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = c; e_commit = com; e_to = ""; e_decider = ""; e_mechanical = mech } in
+  let edges = [
+    mk_e "10:00:00" "handoff" 1 (Some sha1);
+    mk_e ~mech:true "10:05:00" "grade" 2 None;
+    mk_e "10:10:00" "handoff" 2 (Some sha2);
+    mk_e "10:15:00" "grade" 2 None;
+  ] in
+  let bi sp : Brief.inputs = {
+    quest = "q1"; node = "n1"; cycle = sp.Metrics.g_cycle; commit = sp.Metrics.g_commit;
+    quest_json = None; context_json = None; docs = [];
+    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    has_receipt = false; has_red_first = false;
+    lifecycle = None; lifecycle_note = None; blast_radius = None;
+  } in
+  let g_c1_corr = mk_agy_grader ~conv_id:"c1a" ~prompt:(Printf.sprintf "Grade n1 [correctness] at %s in quest q1, cycle 1." (String.sub sha1 0 7))
+                    ~first_ts:(at "10:00:10") ~last_ts:(at "10:01:00") () in
+  let g_c2_corr = mk_agy_grader ~conv_id:"c2a" ~prompt:(Printf.sprintf "Grade n1 [correctness] at %s in quest q1, cycle 2." (String.sub sha2 0 7))
+                    ~first_ts:(at "10:10:10") ~last_ts:(at "10:11:00") () in
+  let graders_cfg = Backpack.default_execution_graders in
+  let expected_roles_for_span (sp : Metrics.grade_span) =
+    let prev_mechanical = Metrics.prev_grade_mechanical ~edges ~cycle:sp.g_cycle in
+    Metrics.expected_roles_for_cycle ~graders:graders_cfg ~explicit_lane:(Some "standard") ~prev_mechanical in
+  let samples, _, tally =
+    Metrics_io.grade_pass_with ~expected_roles_for_span ~brief_inputs:bi "q1" "n1" edges
+      (lazy [ g_c1_corr; g_c2_corr ]) in
+  (* c1 expects [correctness; craft] -> craft unmeasured; c2 is mechanical_delta -> 0 spurious craft unmeasured *)
+  assert_equal 2 tally.self_checked;
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0 } ]
+    tally.role_joins;
+  (* node_view filters grade.role.* out of cycles[c].grade and surfaces coverage on all cycles including 0-grade cycle 3 *)
+  let cov_by_cycle = [
+    (1, Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples ~cycle:1);
+    (2, Metrics.cycle_coverage ~expected:[ "correctness" ] ~samples ~cycle:2);
+    (3, Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples ~cycle:3);
+  ] in
+  let nv = Metrics_io.node_view ~coverage_by_cycle:cov_by_cycle samples in
+  let open Yojson.Safe.Util in
+  let c1 = member "1" (member "cycles" nv) in
+  let c2 = member "2" (member "cycles" nv) in
+  let c3 = member "3" (member "cycles" nv) in
+  (match member "grade" c1 with
+   | `Assoc fs ->
+       assert_bool "grade.role.correctness filtered out of cycles.1.grade"
+         (not (List.exists (fun (k, _) -> String.starts_with ~prefix:"role." k) fs));
+       assert_bool "cycles.1.grade retains wall_s" (List.mem_assoc "wall_s" fs)
+   | _ -> assert_failure "expected grade object on cycle 1");
+  assert_equal [ `String "craft" ] (to_list (member "missing_roles" (member "coverage" c1)));
+  assert_equal (`Bool false) (member "complete" (member "coverage" c1));
+  assert_equal [] (to_list (member "missing_roles" (member "coverage" c2)));
+  assert_equal (`Bool true) (member "complete" (member "coverage" c2));
+  assert_equal `Null (member "grade" c3);
+  assert_equal [ `String "correctness"; `String "craft" ]
+    (to_list (member "missing_roles" (member "coverage" c3)));
+  assert_equal 1 (Metrics_io.count_partial_grades ~samples cov_by_cycle)
+
 let () =
   run_test_tt_main
     ("metrics" >::: [
+       "case_grade_pass_cycle_roster_and_node_view_coverage" >:: case_grade_pass_cycle_roster_and_node_view_coverage;
        "case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill" >:: case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill;
        "case_metrics_io_unreadable_transcript_dirs_return_empty" >:: case_metrics_io_unreadable_transcript_dirs_return_empty;
        "case_registry_names_each_metric_once_with_a_known_owner" >:: case_registry_names_each_metric_once_with_a_known_owner;

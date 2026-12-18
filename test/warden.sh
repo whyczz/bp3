@@ -844,7 +844,7 @@ cat > "$olap_agy/c-rc/.system_generated/logs/transcript.jsonl" <<EOF
 {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:06:00Z","model":"gemini-3-pro","input_tokens":1000,"output_tokens":40000,"cache_read_tokens":0,"tool_calls":[]}
 EOF
 out_o5_sc=$(bp q 2026-12-10-qolap metrics scrape --claude-dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$olap_agy")
-assert jq -e '.ok == true and .nodes["node-olap-5"].self_checked == 1 and .nodes["node-olap-5"].authored == 1 and .nodes["node-olap-5"].written == 22' <<< "$out_o5_sc" >/dev/null
+assert jq -e '.ok == true and .nodes["node-olap-5"].self_checked == 1 and .nodes["node-olap-5"].authored == 1 and .nodes["node-olap-5"].written == 25' <<< "$out_o5_sc" >/dev/null
 out_o5_mr=$(bp q 2026-12-10-qolap metrics r)
 assert jq -e '.nodes["node-olap-5"].cycles["1"].grade.roles == 3 and .nodes["node-olap-5"].cycles["1"].grade.active_s == 360 and .nodes["node-olap-5"].cycles["1"].grade.tokens_out == 123085' <<< "$out_o5_mr" >/dev/null
 out_o5_w=$(bp warden 2026-12-10-qolap --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$olap_agy")
@@ -1702,5 +1702,50 @@ cat > "$unrel_agy/conv-induct-only-unrel/.system_generated/logs/transcript.jsonl
 EOF
 out_unrel_ind=$(bp warden 2026-12-18-qri-unrel --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unrel_agy")
 assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity == "major" and .evidence_ref == "red-ink:2026-12-18-qri-unrel#shape")' <<< "$out_unrel_ind" >/dev/null
+
+# 32. Tickets #108 & #113: Warden flags partial 1/2 coverage_gap naming craft; 0 findings on mechanical_delta c2 and legacy grade.*-only
+mkdir -p docs/quests/2026-12-18-qcov
+cat > docs/quests/2026-12-18-qcov/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qcov","status":"proposed","date":"2026-12-18","title":"CovRoles","tldr":"Verify partial coverage_gap and mechanical_delta c2.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"npart","title":"Part","tldr":"Partial 1/2 cycle.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"nmech","title":"Mech","tldr":"Mechanical c2 cycle.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"nleg","title":"Leg","tldr":"Legacy 2-role grade.*-only cycle.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-18-qcov/quest.json && git commit -qm "docs: frame qcov"
+bp q c 2026-12-18-qcov --file docs/quests/2026-12-18-qcov/quest.json >/dev/null
+echo cov1 >> a.txt && git add a.txt && git commit -qm "feat: qcov npart"
+sha_cp=$(git rev-parse HEAD)
+bp q 2026-12-18-qcov n npart e handoff --commit "$sha_cp" --reason "c1" >/dev/null
+bp q 2026-12-18-qcov n npart e grade --verdict ship --reason "ok" >/dev/null
+echo cov2 >> a.txt && git add a.txt && git commit -qm "feat: qcov nmech c1"
+sha_cm1=$(git rev-parse HEAD)
+bp q 2026-12-18-qcov n nmech e handoff --commit "$sha_cm1" --reason "c1" >/dev/null
+bp q 2026-12-18-qcov n nmech e grade --verdict needs_fix --mechanical --reason "mech fix" >/dev/null
+echo cov3 >> a.txt && git add a.txt && git commit -qm "feat: qcov nmech c2"
+sha_cm2=$(git rev-parse HEAD)
+bp q 2026-12-18-qcov n nmech e handoff --commit "$sha_cm2" --reason "c2" >/dev/null
+bp q 2026-12-18-qcov n nmech e grade --verdict ship --reason "ok" >/dev/null
+echo cov4 >> a.txt && git add a.txt && git commit -qm "feat: qcov nleg"
+sha_cl=$(git rev-parse HEAD)
+bp q 2026-12-18-qcov n nleg e handoff --commit "$sha_cl" --reason "c1" >/dev/null
+bp q 2026-12-18-qcov n nleg e grade --verdict ship --reason "ok" >/dev/null
+repo_id_cov=$(sqlite3 "$BP3_DB" "SELECT repo_id FROM repos LIMIT 1;")
+sqlite3 "$BP3_DB" "
+  INSERT INTO metrics (repo_id, quest, node, ts, metric, value_json, unit, cycle, run_id, harness, model) VALUES
+    ($repo_id_cov, '2026-12-18-qcov', 'npart', '2026-12-18T12:00:00Z', 'grade.wall_s', '40', 's', 1, 'pi:p1', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'npart', '2026-12-18T12:00:00Z', 'grade.roles', '1', 'count', 1, 'pi:p1', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'npart', '2026-12-18T12:00:00Z', 'grade.role.correctness', '1', 'count', 1, 'pi:p1', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'npart', '2026-12-18T12:00:00Z', 'author.wall_s', '100', 's', 1, 'pi:pa1', 'author-window', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nmech', '2026-12-18T12:01:00Z', 'grade.wall_s', '40', 's', 1, 'pi:m1', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nmech', '2026-12-18T12:01:00Z', 'grade.roles', '2', 'count', 1, 'pi:m1', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nmech', '2026-12-18T12:01:00Z', 'grade.role.correctness', '1', 'count', 1, 'pi:m1', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nmech', '2026-12-18T12:01:00Z', 'grade.role.craft', '1', 'count', 1, 'pi:m1', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nmech', '2026-12-18T12:02:00Z', 'grade.wall_s', '20', 's', 2, 'pi:m2', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nmech', '2026-12-18T12:02:00Z', 'grade.roles', '1', 'count', 2, 'pi:m2', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nmech', '2026-12-18T12:02:00Z', 'grade.role.correctness', '1', 'count', 2, 'pi:m2', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nmech', '2026-12-18T12:01:00Z', 'author.wall_s', '100', 's', 1, 'pi:ma1', 'author-window', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nleg', '2026-12-18T12:03:00Z', 'grade.wall_s', '50', 's', 1, 'pi:l1', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nleg', '2026-12-18T12:03:00Z', 'grade.roles', '2', 'count', 1, 'pi:l1', 'grade-transcripts', 'gemini-4-flash'),
+    ($repo_id_cov, '2026-12-18-qcov', 'nleg', '2026-12-18T12:03:00Z', 'author.wall_s', '100', 's', 1, 'pi:la1', 'author-window', 'gemini-4-flash');
+"
+out_qcov_w=$(bp warden 2026-12-18-qcov --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "coverage_gap" and .node == "npart" and .cycle == 1 and (.observed | contains("craft"))) and all(.findings[]; .rule != "coverage_gap" or .node == "npart")' <<< "$out_qcov_w" >/dev/null
 
 printf 'warden tests: ok (%s assertions)\n' "$checks"
