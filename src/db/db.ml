@@ -1,10 +1,10 @@
-(* db — machine-local SQLite WAL store (schema v5).
+(* db — machine-local SQLite WAL store (schema v6).
    Bottom-layer plumbing: DB path resolution, WAL/busy_timeout/foreign_keys
    pragmas, PRAGMA user_version migrations, transactional helpers, and
    shared CLI verdict/slug/clock/result primitives for bp3_db / bp3_repo /
    bp3_ticket / bp3_quest / bp3_map / bp3_red_ink / bp3_registry. Zero dependency on bp3_quest. *)
 
-let current_version = 5
+let current_version = 6
 
 exception Error of int * Yojson.Safe.t
 
@@ -509,6 +509,33 @@ CREATE INDEX IF NOT EXISTS idx_deployments_repo_target
   ON deployments(repo_id, target, id);
 |}
 
+let schema_v6_new_tables_sql =
+  {|
+CREATE TABLE IF NOT EXISTS release_acks (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_id          INTEGER NOT NULL REFERENCES repos(repo_id),
+  session_id       TEXT NOT NULL,
+  turn_step        INTEGER NOT NULL,
+  preview_digest   TEXT NOT NULL,
+  approver         TEXT NOT NULL,
+  executor_decider TEXT NOT NULL,
+  executor_harness TEXT NOT NULL,
+  executor_model   TEXT NOT NULL,
+  mode             TEXT NOT NULL,
+  target_id        TEXT NOT NULL,
+  release_tag      TEXT,
+  created_at       TEXT NOT NULL,
+  UNIQUE (repo_id, session_id, turn_step)
+);
+
+CREATE INDEX IF NOT EXISTS idx_release_acks_repo
+  ON release_acks(repo_id, created_at);
+|}
+
+let migrate_v5_to_v6 db =
+  exec_sql db schema_v6_new_tables_sql;
+  exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
+
 let upgrade_v1_repos_to_v2 db =
   exec_sql db
     {|
@@ -599,6 +626,7 @@ let migrate_with
           exec_sql db schema_v3_new_tables_sql;
           exec_sql db schema_v4_new_tables_sql;
           exec_sql db schema_v5_new_tables_sql;
+          exec_sql db schema_v6_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 1 then begin
           upgrade_v1_repos_to_v2 db;
@@ -606,19 +634,25 @@ let migrate_with
           exec_sql db schema_v3_new_tables_sql;
           exec_sql db schema_v4_new_tables_sql;
           exec_sql db schema_v5_new_tables_sql;
+          exec_sql db schema_v6_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 2 then begin
           exec_sql db schema_v3_new_tables_sql;
           exec_sql db schema_v4_new_tables_sql;
           exec_sql db schema_v5_new_tables_sql;
+          exec_sql db schema_v6_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 3 then begin
           exec_sql db schema_v4_new_tables_sql;
           exec_sql db schema_v5_new_tables_sql;
+          exec_sql db schema_v6_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
         end else if ver = 4 then begin
           exec_sql db schema_v5_new_tables_sql;
+          exec_sql db schema_v6_new_tables_sql;
           exec_sql db (Printf.sprintf "PRAGMA user_version = %d;" current_version)
+        end else if ver = 5 then begin
+          migrate_v5_to_v6 db
         end else if ver = current_version then ()
         else if ver > current_version then
           db_error
@@ -781,6 +815,78 @@ let info_json (i : db_info) =
       ("warnings", `List (List.map json_str i.warnings));
       ("counts", counts_json i.counts);
     ]
+
+type release_ack_record = {
+  ra_repo_id : int;
+  ra_session_id : string;
+  ra_turn_step : int;
+  ra_preview_digest : string;
+  ra_approver : string;
+  ra_executor_decider : string;
+  ra_executor_harness : string;
+  ra_executor_model : string;
+  ra_mode : string;
+  ra_target_id : string;
+  ra_release_tag : string option;
+  ra_created_at : string;
+}
+
+let claim_release_ack_in db (r : release_ack_record) :
+    (int, [ `Replay | `Db_err of string ]) result =
+  try
+    with_tx_immediate db (fun db ->
+        let exists =
+          query_int db
+            "SELECT COUNT(*) FROM release_acks WHERE repo_id = ? AND session_id = ? AND turn_step = ?;"
+            [
+              Sqlite3.Data.INT (Int64.of_int r.ra_repo_id);
+              Sqlite3.Data.TEXT r.ra_session_id;
+              Sqlite3.Data.INT (Int64.of_int r.ra_turn_step);
+            ]
+        in
+        if exists > 0 then Result.error `Replay
+        else begin
+          let tag_val =
+            match r.ra_release_tag with
+            | Some t -> Sqlite3.Data.TEXT t
+            | None -> Sqlite3.Data.NULL
+          in
+          exec_params db
+            "INSERT INTO release_acks \
+             (repo_id, session_id, turn_step, preview_digest, approver, \
+              executor_decider, executor_harness, executor_model, mode, target_id, \
+              release_tag, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);"
+            [
+              Sqlite3.Data.INT (Int64.of_int r.ra_repo_id);
+              Sqlite3.Data.TEXT r.ra_session_id;
+              Sqlite3.Data.INT (Int64.of_int r.ra_turn_step);
+              Sqlite3.Data.TEXT r.ra_preview_digest;
+              Sqlite3.Data.TEXT r.ra_approver;
+              Sqlite3.Data.TEXT r.ra_executor_decider;
+              Sqlite3.Data.TEXT r.ra_executor_harness;
+              Sqlite3.Data.TEXT r.ra_executor_model;
+              Sqlite3.Data.TEXT r.ra_mode;
+              Sqlite3.Data.TEXT r.ra_target_id;
+              tag_val;
+              Sqlite3.Data.TEXT r.ra_created_at;
+            ];
+          Result.ok (Int64.to_int (Sqlite3.last_insert_rowid db))
+        end)
+  with
+  | Error (_, j) -> Result.error (`Db_err (Yojson.Safe.to_string j))
+  | Sqlite3.Error m -> Result.error (`Db_err m)
+
+let rollback_release_ack_in db ~row_id =
+  with_tx_immediate db (fun db ->
+      exec_params db "DELETE FROM release_acks WHERE id = ?;"
+        [ Sqlite3.Data.INT (Int64.of_int row_id) ])
+
+let claim_release_ack ?path (r : release_ack_record) =
+  with_db ?path (fun db -> claim_release_ack_in db r)
+
+let rollback_release_ack ?path ~row_id () =
+  with_db ?path (fun db -> rollback_release_ack_in db ~row_id)
 
 let pad_to w s =
   let n = String.length s in

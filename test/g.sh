@@ -1591,12 +1591,12 @@ C_PF_BASE=$(git -C "$pf_repo" rev-parse HEAD)
 
 pf_bp3() { (cd "$pf_repo" && env -u BP3_ROOT BP3_DB="$pf_db" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" "$@"); }
 
-# 1. Pre-move check passes; create records base commit_sha on create ledger event while schema_version stays 5
+# 1. Pre-move check passes; create records base commit_sha on create ledger event while schema_version stays 6
 out_pf0=$(pf_bp3 q check pf-reloc --format json) || fail "pre-move q check pf-reloc failed: $out_pf0"
 echo "$out_pf0" | jq -e '.ok == true and .counts.major == 0' >/dev/null || fail "pre-move q check pf-reloc json: $out_pf0"
 out_pfc=$(pf_bp3 q c pf-reloc --file docs/quests/pf-reloc/quest.json) || fail "q c pf-reloc failed: $out_pfc"
 echo "$out_pfc" | jq -e '.ok == true and .quest == "pf-reloc"' >/dev/null || fail "q c pf-reloc json: $out_pfc"
-[ "$(sqlite3 "$pf_db" "PRAGMA user_version;")" = "5" ] || fail "schema version drifted from 5"
+[ "$(sqlite3 "$pf_db" "PRAGMA user_version;")" = "6" ] || fail "schema version drifted from 6"
 pf_create_sha=$(sqlite3 "$pf_db" "SELECT commit_sha FROM ledger_events WHERE quest = 'pf-reloc' AND node = '' AND edge = 'create';")
 [ "$pf_create_sha" = "$C_PF_BASE" ] || fail "expected create.commit_sha=$C_PF_BASE, got $pf_create_sha"
 
