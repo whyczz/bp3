@@ -1172,8 +1172,52 @@ let case_graph_digest_canonical_and_renderers _ =
   assert_bool "table check prints source" (contains_sub ~sub:("source:" ^ src) tbl);
   assert_bool "table check prints 12-char digest" (contains_sub ~sub:("digest:" ^ String.sub da 0 12) tbl)
 
+let case_reconcile_stacked_status_and_commitless_human_quests _ =
+  let anc_of pairs sha br = List.mem (sha, br) pairs in
+  (* 1. Finished quest with non-empty commits merged into target_branch -> Landed even if fm_status=proposed and map_branch=None *)
+  assert_equal Quest_map.Landed
+    (Quest_map.reconcile_stacked_status
+       ~all_ancestors_of:(fun cs br -> List.for_all (fun c -> anc_of [ ("c31", "master") ] c br) cs)
+       ~map_branch:None ~target_branch:(Some "master")
+       ~rollup:"landed" ~landed_commits:[ "c31" ] ~promoted:false ~fm_status:(Some "proposed"));
+  (* Same result when map_branch is Some "map/demo" -> checkout and --branch agree *)
+  assert_equal Quest_map.Landed
+    (Quest_map.reconcile_stacked_status
+       ~all_ancestors_of:(fun cs br -> List.for_all (fun c -> anc_of [ ("c31", "master") ] c br) cs)
+       ~map_branch:(Some "map/demo") ~target_branch:(Some "master")
+       ~rollup:"landed" ~landed_commits:[ "c31" ] ~promoted:false ~fm_status:(Some "proposed"));
+  (* 2. Commit-less human quest (landed_commits = []) MUST NOT jump to Landed via target_branch; stays Landed_in_map on map_branch *)
+  assert_equal Quest_map.Landed_in_map
+    (Quest_map.reconcile_stacked_status
+       ~all_ancestors_of:(fun cs br -> List.for_all (fun c -> anc_of [] c br) cs)
+       ~map_branch:(Some "map/demo") ~target_branch:(Some "master")
+       ~rollup:"landed" ~landed_commits:[] ~promoted:false ~fm_status:(Some "proposed"));
+  assert_equal Quest_map.Ready_to_promote
+    (Quest_map.reconcile_stacked_status
+       ~all_ancestors_of:(fun cs br -> List.for_all (fun c -> anc_of [] c br) cs)
+       ~map_branch:None ~target_branch:(Some "master")
+       ~rollup:"landed" ~landed_commits:[] ~promoted:false ~fm_status:(Some "proposed"));
+  (* 3. Finished quest merged into map_branch only -> Landed_in_map; neither -> Ready_to_promote *)
+  assert_equal Quest_map.Landed_in_map
+    (Quest_map.reconcile_stacked_status
+       ~all_ancestors_of:(fun cs br -> List.for_all (fun c -> anc_of [ ("c1", "map/demo") ] c br) cs)
+       ~map_branch:(Some "map/demo") ~target_branch:(Some "master")
+       ~rollup:"landed" ~landed_commits:[ "c1" ] ~promoted:false ~fm_status:(Some "proposed"));
+  assert_equal Quest_map.Ready_to_promote
+    (Quest_map.reconcile_stacked_status
+       ~all_ancestors_of:(fun _ _ -> false)
+       ~map_branch:(Some "map/demo") ~target_branch:(Some "master")
+       ~rollup:"landed" ~landed_commits:[ "c1" ] ~promoted:false ~fm_status:(Some "proposed"));
+  (* 4. Active unfinished quest stays Active even if target_branch is set *)
+  assert_equal Quest_map.Active
+    (Quest_map.reconcile_stacked_status
+       ~all_ancestors_of:(fun _ _ -> true)
+       ~map_branch:None ~target_branch:(Some "master")
+       ~rollup:"active" ~landed_commits:[ "c1" ] ~promoted:false ~fm_status:(Some "proposed"))
+
 let suite =
   "quest_map" >::: [
+    "case_reconcile_stacked_status_and_commitless_human_quests" >:: case_reconcile_stacked_status_and_commitless_human_quests;
     "case_graph_digest_canonical_and_renderers" >:: case_graph_digest_canonical_and_renderers;
     "case_cross_repo_check_and_wave_diagnostics" >:: case_cross_repo_check_and_wave_diagnostics;
     "case_cross_repo_dep_parse_and_mermaid" >:: case_cross_repo_dep_parse_and_mermaid;

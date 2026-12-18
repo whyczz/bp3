@@ -1386,4 +1386,64 @@ EOF
 out_t100c=$(bp warden 2026-12-13-q-t100-clean --dir "$work/empty" --pi-dir "$pi_t100_clean" --agy-dir "$work/empty")
 assert jq -e '.ok == true and ([.findings[] | select(.rule == "human_steer")] | length) == 0' <<< "$out_t100c" >/dev/null
 
+# 28. Ticket #118: Warden multi_active_quest folds/exempts active goal_fin stacked ancestors (active successor OR merged into target_branch)
+st_repo="$work/stacked-warden-repo"
+st_desks="$work/stacked-warden-desks"
+st_db="$work/stacked-warden.sqlite"
+mkdir -p "$st_repo/bin" "$st_repo/plans" "$st_repo/docs/quests/q-3-1" "$st_repo/docs/quests/q-3-2" "$st_repo/docs/quests/q-4-1" "$st_repo/docs/quests/q-4-2" "$st_desks"
+cp "$root/bin/bp3" "$st_repo/bin/"
+cp "$root"/plans/*.yaml "$st_repo/plans/"
+printf '{"version":1,"repo":"st-warden-fx","lifecycle":"alpha","release":{"target":"master"}}\n' > "$st_repo/backpack.json"
+printf '0.0.0\n' > "$st_repo/VERSION"
+cat > "$st_repo/docs/quests/q-3-1/quest.json" <<'EOF'
+{"version":1,"quest":"q-3-1","status":"proposed","date":"2026-12-18","title":"Q 3.1","tldr":"Base stacked quest.","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+cat > "$st_repo/docs/quests/q-3-2/quest.json" <<'EOF'
+{"version":1,"quest":"q-3-2","status":"proposed","date":"2026-12-18","title":"Q 3.2","tldr":"Stacked successor.","bump":"patch","depends_on":["q-3-1"],"chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"b.txt","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+cat > "$st_repo/docs/quests/q-4-1/quest.json" <<'EOF'
+{"version":1,"quest":"q-4-1","status":"proposed","date":"2026-12-18","title":"Q 4.1","tldr":"Next quest.","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"c.txt","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+cat > "$st_repo/docs/quests/q-4-2/quest.json" <<'EOF'
+{"version":1,"quest":"q-4-2","status":"proposed","date":"2026-12-18","title":"Q 4.2","tldr":"Unrelated active quest.","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"d.txt","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+git -C "$st_repo" init -q -b master
+git -C "$st_repo" config user.email t@t.t
+git -C "$st_repo" config user.name t
+git -C "$st_repo" add -A && git -C "$st_repo" commit -qm "init stacked warden repo"
+
+stbp() {
+  (cd "$st_repo" && env -u BP3_ROOT BP3_DB="$st_db" BP3_DESKS_DIR="$st_desks" BP3_Q_BIN="$work/repo/g-bin" "$st_repo/bin/bp3" "$@")
+}
+
+# Create q-3-1 (unfinished) + q-3-2 -> unfinished ancestor still fires multi_active_quest
+stbp q c q-3-1 --file docs/quests/q-3-1/quest.json >/dev/null
+stbp q c q-3-2 --file docs/quests/q-3-2/quest.json >/dev/null
+out_st_wip=$(stbp warden q-3-2 --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "multi_active_quest")' <<< "$out_st_wip" >/dev/null
+
+# Finish q-3-1 on quest/q-3-1 and stack q-3-2 desk off quest/q-3-1 -> 0 multi_active_quest!
+st_d31=$(stbp harness desk prepare --quest q-3-1 --base master | jq -r .path)
+echo a31 > "$st_d31/a.txt" && git -C "$st_d31" add a.txt && git -C "$st_d31" commit -qm "q-3-1 work"
+st_sha31=$(git -C "$st_d31" rev-parse HEAD)
+(cd "$st_d31" && env -u BP3_ROOT BP3_DB="$st_db" BP3_DESKS_DIR="$st_desks" BP3_Q_BIN="$work/repo/g-bin" "$st_repo/bin/bp3" q q-3-1 n n1 e handoff --commit "$st_sha31" --reason "done 3.1" >/dev/null)
+st_d32=$(stbp harness desk prepare --quest q-3-2 --base quest/q-3-1 | jq -r .path)
+echo b32 > "$st_d32/b.txt" && git -C "$st_d32" add b.txt && git -C "$st_d32" commit -qm "q-3-2 work"
+st_sha32=$(git -C "$st_d32" rev-parse HEAD)
+out_st_active=$(stbp warden q-3-2 --no-sessions)
+assert jq -e 'all(.findings[]; .rule != "multi_active_quest")' <<< "$out_st_active" >/dev/null
+
+# Complete and release q-3-2 onto master (leaving active goal_fin q-3-1 behind), start active q-4-1 -> 0 multi_active_quest!
+(cd "$st_d32" && env -u BP3_ROOT BP3_DB="$st_db" BP3_DESKS_DIR="$st_desks" BP3_Q_BIN="$work/repo/g-bin" "$st_repo/bin/bp3" q q-3-2 n n1 e handoff --commit "$st_sha32" --reason "done 3.2" >/dev/null)
+BP3_DECIDER=human stbp release q-3-2 --no-gh >/dev/null
+stbp q c q-4-1 --file docs/quests/q-4-1/quest.json >/dev/null
+out_st_released=$(stbp warden q-4-1 --no-sessions)
+assert jq -e 'all(.findings[]; .rule != "multi_active_quest")' <<< "$out_st_released" >/dev/null
+
+# Add a second unrelated active quest q-4-2 -> multi_active_quest STILL fires!
+stbp q c q-4-2 --file docs/quests/q-4-2/quest.json >/dev/null
+out_st_two=$(stbp warden q-4-1 --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "multi_active_quest")' <<< "$out_st_two" >/dev/null
+stbp harness desk release --quest q-3-1 >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

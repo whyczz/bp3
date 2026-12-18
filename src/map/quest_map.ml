@@ -263,6 +263,31 @@ let is_runnable = function
   | Active | Ready_to_promote | Proposed | Planned -> true
   | Landed | Landed_in_map | Blocked | Icebox | Canceled -> false
 
+let reconcile_stacked_status ~all_ancestors_of ~map_branch ~target_branch
+    ~rollup ~landed_commits ~promoted ~fm_status : quest_status =
+  match fm_status with
+  | Some "canceled" -> Canceled
+  | Some "landed" -> Landed
+  | _ ->
+      if promoted then Landed
+      else
+        match rollup with
+        | "deleted" -> Canceled
+        | "blocked" -> Blocked
+        | "landed" ->
+            (match target_branch with
+             | Some tb when landed_commits <> [] && all_ancestors_of landed_commits tb ->
+                 Landed
+             | _ ->
+                 (match map_branch with
+                  | Some mb when all_ancestors_of landed_commits mb ->
+                      Landed_in_map
+                  | _ ->
+                      (match fm_status with
+                       | Some ("active" | "proposed") -> Ready_to_promote
+                       | _ -> Landed)))
+        | _ -> Active
+
 (* ---------- JSON helpers ---------- *)
 
 let dedup xs =
@@ -936,7 +961,9 @@ let valid_parallel_wave_group ~active_quests (spec : t) (facts : live_facts) (ev
     if List.length active_in_map < 2 then None
     else
       let in_flight =
-        List.filter (fun s -> not (List.mem s ev.ev_landed_in_map)) active_in_map in
+        List.filter (fun s ->
+            not (List.mem s ev.ev_landed_in_map)
+            && not (List.mem s ev.ev_landed)) active_in_map in
       if List.length in_flight <= 1 then Some active_in_map
       else
         let wave1 = match ev.ev_waves with w :: _ -> w | [] -> [] in

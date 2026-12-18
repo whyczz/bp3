@@ -162,6 +162,23 @@ let resolve_map_branch_r ~root ~slug branch_opt : (string option, cli_err) resul
 let resolve_map_branch ~root ~slug branch_opt =
   unwrap_cli_result (resolve_map_branch_r ~root ~slug branch_opt)
 
+let resolve_target_branch ~root : string option =
+  let configured =
+    match Backpack.load_opt root with
+    | Ok (Some cfg) ->
+        (match cfg.Backpack.release_target with
+         | Some t when String.trim t <> "" -> Some (String.trim t)
+         | _ -> None)
+    | Ok None | Error _ -> None in
+  let candidates =
+    match configured with
+    | Some t -> [ t ]
+    | None -> [ "master"; "main" ] in
+  List.find_opt
+    (fun br ->
+      ref_tip ("refs/heads/" ^ br) <> None || resolve_commit br <> None)
+    candidates
+
 (* ---------- live quest & icebox readers ---------- *)
 
 let read_quest_fm_status ~root ?(artifact_ref = None) ~map_branch slug =
@@ -229,7 +246,16 @@ let read_quest_ledger slug =
         ls_promoted = promoted;
       }
 
-let resolve_quest_status ~root ?(artifact_ref = None) ~map_branch ~has_icebox slug =
+let reconcile_stacked_status ~map_branch ~target_branch ~(ledger : ledger_summary) ~fm_status =
+  Quest_map.reconcile_stacked_status
+    ~all_ancestors_of:(fun commits br -> List.for_all (fun sha -> is_ancestor sha br) commits)
+    ~map_branch ~target_branch
+    ~rollup:ledger.ls_rollup
+    ~landed_commits:ledger.ls_landed_commits
+    ~promoted:ledger.ls_promoted
+    ~fm_status
+
+let resolve_quest_status ~root ?(artifact_ref = None) ~map_branch ~target_branch ~has_icebox slug =
   let fm_status = read_quest_fm_status ~root ~artifact_ref ~map_branch slug in
   let has_files = has_quest_files ~root ~artifact_ref slug in
   let ledger = read_quest_ledger slug in
@@ -240,21 +266,7 @@ let resolve_quest_status ~root ?(artifact_ref = None) ~map_branch ~has_icebox sl
     | Some "landed" -> Quest_map.Landed
     | _ ->
         (match ledger with
-         | Some l ->
-             if l.ls_promoted then Quest_map.Landed
-             else
-             (match l.ls_rollup with
-              | "deleted" -> Quest_map.Canceled
-              | "blocked" -> Quest_map.Blocked
-              | "landed" ->
-                  (match map_branch with
-                   | Some br when List.for_all (fun sha -> is_ancestor sha br) l.ls_landed_commits ->
-                       Quest_map.Landed_in_map
-                   | _ ->
-                       (match fm_status with
-                        | Some ("active" | "proposed") -> Quest_map.Ready_to_promote
-                        | _ -> Quest_map.Landed))
-              | _ -> Quest_map.Active)
+         | Some l -> reconcile_stacked_status ~map_branch ~target_branch ~ledger:l ~fm_status
          | None ->
              if has_files then Quest_map.Proposed
              else if has_icebox then Quest_map.Icebox
@@ -333,19 +345,21 @@ let resolve_cross_repo_ref ~repo ~slug =
           | Some st, None | None, Some st -> Dep_ref.Resolved st
           | None, None -> Dep_ref.Unknown_target)
 
-let resolve_dep_ref ~root ?(artifact_ref = None) ~map_branch dep =
+let resolve_dep_ref ~root ?(artifact_ref = None) ~map_branch ~target_branch dep =
   match Dep_ref.parse dep with
   | Error _ -> Dep_ref.Unknown_target
   | Ok (Dep_ref.Local slug) ->
       if has_quest_files ~root ~artifact_ref slug || Store.fold_quest slug <> None then
-        let (st, _) = resolve_quest_status ~root ~artifact_ref ~map_branch ~has_icebox:false slug in
+        let (st, _) =
+          resolve_quest_status ~root ~artifact_ref ~map_branch ~target_branch ~has_icebox:false slug in
         Dep_ref.Resolved st
       else Dep_ref.Unknown_target
   | Ok (Dep_ref.Cross_repo { repo; slug }) ->
       resolve_cross_repo_ref ~repo ~slug
 
 let resolve_dep_for_chapter ~root dep : Dep_ref.target_status Dep_ref.resolution =
-  match resolve_dep_ref ~root ~map_branch:None dep with
+  let target_branch = resolve_target_branch ~root in
+  match resolve_dep_ref ~root ~map_branch:None ~target_branch dep with
   | Dep_ref.Resolved st ->
       let ts =
         match st with
@@ -359,14 +373,15 @@ let resolve_dep_for_chapter ~root dep : Dep_ref.target_status Dep_ref.resolution
   | Dep_ref.Ambiguous_target -> Dep_ref.Ambiguous_target
 
 let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_map.live_facts, cli_err) result =
-  let* repo_lc =
+  let* repo_cfg_opt =
     match Backpack.load_opt root with
-    | Ok (Some cfg) -> Ok (Some cfg.Backpack.lifecycle)
-    | Ok None -> Ok None
+    | Ok opt -> Ok opt
     | Error detail ->
         cli_error Names.e_invalid_config
           (`Assoc [("file", json_str Layout.manifest_file); ("detail", json_str detail)])
           ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
+  let repo_lc = Option.map (fun (c : Backpack.t) -> c.Backpack.lifecycle) repo_cfg_opt in
+  let target_branch = resolve_target_branch ~root in
   let internal_slugs = List.map (fun q -> q.Quest_map.q_slug) spec.Quest_map.quests in
   let read_icebox rel_p =
     match artifact_ref with
@@ -377,7 +392,8 @@ let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_ma
       (fun (qs_acc, nc_acc, hj_acc, sp_acc, mib_acc, pib_acc, ed_acc) (q : Quest_map.map_quest_spec) ->
         let slug = q.q_slug in
         let (st, counts) =
-          resolve_quest_status ~root ~artifact_ref ~map_branch ~has_icebox:(q.q_icebox <> []) slug in
+          resolve_quest_status ~root ~artifact_ref ~map_branch ~target_branch
+            ~has_icebox:(q.q_icebox <> []) slug in
         let nc_acc = match counts with Some nc -> (slug, nc) :: nc_acc | None -> nc_acc in
         let has_j = has_quest_json_file ~root ~artifact_ref slug in
         let sp_acc =
@@ -405,7 +421,7 @@ let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_ma
       ([], [], [], [], [], [], []) spec.quests in
   let ext_states =
     List.map (fun dep ->
-      (dep, resolve_dep_ref ~root ~artifact_ref ~map_branch dep)) (List.rev ext_deps) in
+      (dep, resolve_dep_ref ~root ~artifact_ref ~map_branch ~target_branch dep)) (List.rev ext_deps) in
   let* runtime_row = Map_store.get_map ~root spec.Quest_map.id in
   let+ map_events = Map_store.list_events ~root spec.Quest_map.id in
   let merge_verified =
@@ -442,11 +458,11 @@ let collect_facts ~root ~spec ~map_branch =
 let load_and_evaluate_r ~root ~fast ~slug_opt ~source
     : (loaded_map * Quest_map.live_facts * Quest_map.eval_result * Quest_map.check_result, cli_err) result =
   let* lm = load_map_from_source_r ~root ~slug_opt ~source in
-  let branch_opt, artifact_ref =
+  let artifact_ref =
     match source with
-    | Ref br -> (Some br, Some br)
-    | Checkout | File _ -> (None, None) in
-  let* map_branch = resolve_map_branch_r ~root ~slug:lm.lm_slug branch_opt in
+    | Ref br -> Some br
+    | Checkout | File _ -> None in
+  let* map_branch = resolve_map_branch_r ~root ~slug:lm.lm_slug None in
   let+ facts = collect_facts_with_r ~fast ~artifact_ref ~root ~spec:lm.lm_spec ~map_branch in
   let ev = Quest_map.evaluate lm.lm_spec facts in
   let ck =

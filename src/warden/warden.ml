@@ -92,10 +92,19 @@ type quest_evidence = {
   qe_red_ink_human_turns : Tx.human_turn list;
 }
 
+type stacked_ancestor_edge = {
+  sa_ancestor : string;
+  sa_successor : string option;
+  sa_ancestor_goal_fin : bool;
+  sa_merged_into_target : bool;
+  sa_is_git_ancestor : bool;
+}
+
 type evidence = {
   ev_scope : string;
   ev_active_quests : string list;
   ev_parallel_waves : string list list;
+  ev_stacked_edges : stacked_ancestor_edge list;
   ev_quests : quest_evidence list;
   ev_has_repo_config : bool;
   ev_grade_wall_s : float option;
@@ -268,9 +277,34 @@ let short_sha s = String.sub s 0 (min 7 (String.length s))
 (* ---------- Layer 1 plugs (git/repo) ---------- *)
 
 (* 1. multi_active_quest: > 1 independent active quest execution unit in bp3.sqlite
-   (active quests sharing a verified disjoint parallel map wave count as 1 unit) *)
-let count_active_units ~active ~parallel_waves =
-  let init_uncovered = List.sort_uniq String.compare active in
+   (active quests sharing a verified disjoint parallel map wave count as 1 unit;
+   active goal_fin ancestors merged into target_branch or folded into an active
+   dependent quest whose git history carries their commits do not count as an
+   extra independent unit). *)
+let count_active_units ~stacked_edges ~active ~parallel_waves =
+  let uniq_active = List.sort_uniq String.compare active in
+  let target_merged =
+    stacked_edges
+    |> List.filter_map (fun (e : stacked_ancestor_edge) ->
+         if e.sa_ancestor_goal_fin && e.sa_merged_into_target then Some e.sa_ancestor
+         else None)
+    |> List.sort_uniq String.compare in
+  let active_after_target =
+    List.filter (fun q -> not (List.mem q target_merged)) uniq_active in
+  let folded_into_succ =
+    stacked_edges
+    |> List.filter_map (fun (e : stacked_ancestor_edge) ->
+         if e.sa_ancestor_goal_fin && e.sa_is_git_ancestor then
+           match e.sa_successor with
+           | Some succ when succ <> e.sa_ancestor && List.mem succ active_after_target ->
+               Some e.sa_ancestor
+           | _ -> None
+         else None)
+    |> List.sort_uniq String.compare in
+  let init_uncovered =
+    let rem = List.filter (fun q -> not (List.mem q folded_into_succ)) active_after_target in
+    if rem = [] && active_after_target <> [] then [ List.hd active_after_target ]
+    else rem in
   let (units, remaining) =
     List.fold_left (fun (units, uncovered) group ->
       let hit =
@@ -290,7 +324,9 @@ let plug_multi_active_quest ev =
   let n = List.length active in
   if n <= 1 then []
   else
-    let units = count_active_units ~active ~parallel_waves:ev.ev_parallel_waves in
+    let units =
+      count_active_units ~stacked_edges:ev.ev_stacked_edges ~active
+        ~parallel_waves:ev.ev_parallel_waves in
     if units > 1 then
       let observed =
         if units = n then Printf.sprintf "%d active quests" n
