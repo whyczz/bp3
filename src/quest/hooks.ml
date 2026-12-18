@@ -263,7 +263,7 @@ let is_bp3_bin tok =
   || (let n = String.length tok in n > 4 && String.sub tok (n - 4) 4 = "/bp3")
 
 let reserved_q_verbs =
-  [ "c"; "create"; "r"; "read"; "check"; "hooks"; "metrics"; "help"; "-h"; "--help"; "version"; "--version" ]
+  [ "c"; "create"; "r"; "read"; "approve"; "check"; "hooks"; "metrics"; "help"; "-h"; "--help"; "version"; "--version" ]
 
 let rec find_flag_value flag = function
   | f :: v :: _ when f = flag -> Some v
@@ -294,7 +294,8 @@ let extract_release_action args =
     | None ->
         let rec go = function
           | [] -> None
-          | ("--bump" | "--target" | "--remote" | "--reason" | "--tag" | "--format") :: _ :: rest ->
+          | ("--bump" | "--target" | "--remote" | "--reason" | "--tag" | "--format"
+            | "--ack-session" | "--ack-step" | "--preview-digest") :: _ :: rest ->
               go rest
           | tok :: rest when starts_with tok "-" -> go rest
           | q :: _ -> if valid_slug q then Some (Session_clear_quest q) else None in

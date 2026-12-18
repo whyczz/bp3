@@ -352,6 +352,167 @@ let case_render_what_changed_for_quest_json_and_doc_only_json _ =
   let bad = Release.parse_quest_json "{invalid" in
   assert_equal Release.empty_quest_meta bad
 
+(* ---------- preview_digest & chat-LGTM owner consent verification (#122) ---------- *)
+
+let sample_scope = {
+  Release.ps_repo = "bp3";
+  ps_mode = "quest";
+  ps_target_id = "2026-12-18-owner-approvals";
+  ps_source_sha = "1111111111111111111111111111111111111111";
+  ps_target_branch = "master";
+  ps_target_base_sha = "2222222222222222222222222222222222222222";
+  ps_tag = Some "v0.54.0";
+  ps_no_gh = false;
+  ps_no_deploy = false;
+  ps_remote = "origin";
+}
+
+let case_preview_digest_changes_on_any_scope_drift _ =
+  let base = Release.preview_digest_of_scope sample_scope in
+  assert_equal ~printer:string_of_int 32 (String.length base);
+  assert_equal ~printer:Fun.id base (Release.preview_digest_of_scope sample_scope);
+  let mutations = [
+    ("repo", { sample_scope with ps_repo = "other" });
+    ("mode", { sample_scope with ps_mode = "map" });
+    ("target_id", { sample_scope with ps_target_id = "2026-12-18-other" });
+    ("source_sha", { sample_scope with ps_source_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
+    ("target_branch", { sample_scope with ps_target_branch = "main" });
+    ("target_base_sha", { sample_scope with ps_target_base_sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" });
+    ("tag_changed", { sample_scope with ps_tag = Some "v0.55.0" });
+    ("tag_none", { sample_scope with ps_tag = None });
+    ("no_gh", { sample_scope with ps_no_gh = true });
+    ("no_deploy", { sample_scope with ps_no_deploy = true });
+    ("remote", { sample_scope with ps_remote = "upstream" });
+  ] in
+  List.iter (fun (label, mutated) ->
+    let d = Release.preview_digest_of_scope mutated in
+    assert_bool ("digest must change on " ^ label) (d <> base))
+    mutations
+
+let law_preview_digest_distinguishes_publish_and_sha_toggles =
+  let open QCheck2.Gen in
+  let sha_gen =
+    string_size ~gen:(oneof_list [ '0'; '1'; '2'; '3'; 'a'; 'b'; 'c'; 'd'; 'e'; 'f' ]) (return 40) in
+  let tag_gen = option (map (fun n -> Printf.sprintf "v0.%d.0" n) (int_range 1 99)) in
+  QCheck2.Test.make ~count:250 ~name:"law_preview_digest_distinguishes_publish_and_sha_toggles"
+    (quad sha_gen sha_gen tag_gen (pair bool bool))
+    (fun (src_sha, base_sha, tag, (no_gh, no_deploy)) ->
+      let s = { sample_scope with
+                ps_source_sha = src_sha; ps_target_base_sha = base_sha;
+                ps_tag = tag; ps_no_gh = no_gh; ps_no_deploy = no_deploy } in
+      let d0 = Release.preview_digest_of_scope s in
+      let d_gh = Release.preview_digest_of_scope { s with ps_no_gh = not no_gh } in
+      let d_dep = Release.preview_digest_of_scope { s with ps_no_deploy = not no_deploy } in
+      let alt_tag = match tag with Some _ -> None | None -> Some "v0.0.1" in
+      let d_tag = Release.preview_digest_of_scope { s with ps_tag = alt_tag } in
+      String.length d0 = 32 && d0 <> d_gh && d0 <> d_dep && d0 <> d_tag)
+
+let mk_turn ?(source = "user_input") ?(ts = 1797600100.0) said = {
+  Tx.ht_step = 10;
+  ht_ts = ts;
+  ht_iso = "2026-12-18T12:01:40Z";
+  ht_source = source;
+  ht_agent_asked = "Ready to release?";
+  ht_human_said = said;
+  ht_nearby_edges = [];
+}
+
+let case_verify_release_consent_turn_matrix _ =
+  let digest = Release.preview_digest_of_scope sample_scope in
+  let valid_prev =
+    Printf.sprintf
+      "Ran bp3 release %s --dry-run: ready_to_release=true tag=v0.54.0 preview_digest=%s"
+      sample_scope.ps_target_id digest in
+  let src_ts = Some 1797600000.0 in
+  (* Accepted explicit owner LGTMs *)
+  List.iter (fun ok_msg ->
+    match Release.verify_release_consent_turn
+            ~target_id:sample_scope.ps_target_id ~tag:sample_scope.ps_tag
+            ~preview_digest:digest ~source_commit_ts:src_ts
+            ~preceding_text:valid_prev (mk_turn ok_msg) with
+    | Ok quote -> assert_equal ~printer:Fun.id (String.trim ok_msg) quote
+    | Error reason -> assert_failure ("expected Ok for " ^ ok_msg ^ ", got Error " ^ reason))
+    [ "LGTM"; "lgtm, ship it!"; "yes, release v0.54.0"; "release v0.54.0"; "go ahead and promote"; "yep"; "ok" ];
+  (* ask_question owner turn also accepted *)
+  (match Release.verify_release_consent_turn
+           ~target_id:sample_scope.ps_target_id ~tag:sample_scope.ps_tag
+           ~preview_digest:digest ~source_commit_ts:src_ts
+           ~preceding_text:valid_prev (mk_turn ~source:"ask_question" "LGTM") with
+   | Ok "LGTM" -> ()
+   | _ -> assert_failure "expected ask_question owner LGTM to succeed");
+  (* Non-owner source rejected *)
+  (match Release.verify_release_consent_turn
+           ~target_id:sample_scope.ps_target_id ~tag:sample_scope.ps_tag
+           ~preview_digest:digest ~source_commit_ts:src_ts
+           ~preceding_text:valid_prev (mk_turn ~source:"assistant" "LGTM") with
+   | Error "not_owner_turn" -> ()
+   | _ -> assert_failure "expected non-owner source rejection");
+  (* Pre-commit LGTM rejected *)
+  (match Release.verify_release_consent_turn
+           ~target_id:sample_scope.ps_target_id ~tag:sample_scope.ps_tag
+           ~preview_digest:digest ~source_commit_ts:src_ts
+           ~preceding_text:valid_prev (mk_turn ~ts:1797599999.0 "LGTM") with
+   | Error "predates_source_commit" -> ()
+   | _ -> assert_failure "expected pre-commit LGTM rejection");
+  (* Missing/wrong preceding preview (e.g. earlier Red Ink LGTM) rejected *)
+  List.iter (fun bad_prev ->
+    match Release.verify_release_consent_turn
+            ~target_id:sample_scope.ps_target_id ~tag:sample_scope.ps_tag
+            ~preview_digest:digest ~source_commit_ts:src_ts
+            ~preceding_text:bad_prev (mk_turn "LGTM") with
+    | Error "missing_release_preview" -> ()
+    | _ -> assert_failure ("expected missing_release_preview for: " ^ bad_prev))
+    [
+      "Red Ink Slice 1: shape looks clean, ready to advance?";
+      "bp3 release other-quest --dry-run tag=v0.54.0 preview_digest=" ^ digest;
+      "bp3 release " ^ sample_scope.ps_target_id ^ " --dry-run tag=v0.99.0 preview_digest=" ^ digest;
+      "bp3 release " ^ sample_scope.ps_target_id ^ " --dry-run tag=v0.54.0 preview_digest=00000000000000000000000000000000";
+    ];
+  (* Quoted, negated, deferred, question, node-approval-only, and non-consent turns rejected with exact tags *)
+  List.iter (fun (msg, want_err, label) ->
+    match Release.verify_release_consent_turn
+            ~target_id:sample_scope.ps_target_id ~tag:sample_scope.ps_tag
+            ~preview_digest:digest ~source_commit_ts:src_ts
+            ~preceding_text:valid_prev (mk_turn msg) with
+    | Error got ->
+        assert_equal ~msg:("wrong error tag for " ^ label ^ ": " ^ msg) ~printer:Fun.id want_err got
+    | Ok _ -> assert_failure ("expected rejection for " ^ label ^ ": " ^ msg))
+    [
+      ("\"LGTM\"", "quoted_or_non_consent", "double-quoted");
+      ("'lgtm'", "quoted_or_non_consent", "single-quoted");
+      ("`lgtm`", "quoted_or_non_consent", "backtick-quoted");
+      ("\xe2\x80\x9cLGTM\xe2\x80\x9d", "quoted_or_non_consent", "smart double-quoted");
+      ("\xe2\x80\x98lgtm\xe2\x80\x99", "quoted_or_non_consent", "smart single-quoted");
+      ("> LGTM", "quoted_or_non_consent", "blockquoted");
+      ("He said \"LGTM\" earlier", "missing_release_consent", "embedded quoted lgtm");
+      ("don't release yet", "negated_or_deferred", "negated don't");
+      ("don\xe2\x80\x99t ship it", "negated_or_deferred", "smart apostrophe don't");
+      ("LGTM if tests pass", "negated_or_deferred", "conditional if");
+      ("ship it when ready", "negated_or_deferred", "conditional when");
+      ("do not ship this", "negated_or_deferred", "negated do not");
+      ("not lgtm, fix tests first", "negated_or_deferred", "negated not lgtm");
+      ("not ok to release", "negated_or_deferred", "negated not ok");
+      ("should not release", "negated_or_deferred", "negated should not");
+      ("never release this", "negated_or_deferred", "negated never");
+      ("not good to go", "negated_or_deferred", "negated not good to go");
+      ("cannot release yet", "negated_or_deferred", "negated cannot");
+      ("can't ship this", "negated_or_deferred", "negated can't");
+      ("please fix the release notes first", "negated_or_deferred", "fix release notes");
+      ("hold the release", "negated_or_deferred", "hold release");
+      ("yes, fix tests", "negated_or_deferred", "yes fix tests");
+      ("lgtm, but change the version", "negated_or_deferred", "conditional caveat");
+      ("wait, hold off", "negated_or_deferred", "deferred wait");
+      ("lgtm?", "negated_or_deferred", "question");
+      ("no, let's check", "negated_or_deferred", "refusal no");
+      ("approve node-ca-1 human-actor", "node_approval_only", "node approval");
+      ("lgtm on red-ink slice 2", "node_approval_only", "red-ink slice");
+      ("bp3 q approve looks fine", "node_approval_only", "bp3 q approve");
+      ("ok let me review the diff first", "negated_or_deferred", "non-consent review");
+      ("the release notes are long", "missing_release_consent", "bare release noun");
+      ("yes, let me think", "missing_release_consent", "non-consent yes");
+      ("thanks for the summary", "missing_release_consent", "non-consent thanks");
+    ]
+
 let () =
   run_test_tt_main
     ("release" >::: [
@@ -367,6 +528,8 @@ let () =
        "case_max_bump_and_render_map_what_changed" >:: case_max_bump_and_render_map_what_changed;
        "case_resolve_bump_pre_prod_soft_clamp" >:: case_resolve_bump_pre_prod_soft_clamp;
        "case_render_what_changed_for_quest_json_and_doc_only_json" >:: case_render_what_changed_for_quest_json_and_doc_only_json;
+       "case_preview_digest_changes_on_any_scope_drift" >:: case_preview_digest_changes_on_any_scope_drift;
+       "case_verify_release_consent_turn_matrix" >:: case_verify_release_consent_turn_matrix;
        QCheck_ounit.to_ounit2_test law_semver_tag_roundtrip;
        QCheck_ounit.to_ounit2_test law_next_semver_is_strictly_greater_and_obeys_reset_laws;
        QCheck_ounit.to_ounit2_test law_non_docs_prefix_never_doc_only;
@@ -374,4 +537,5 @@ let () =
        QCheck_ounit.to_ounit2_test law_classify_drift_monotonic;
        QCheck_ounit.to_ounit2_test law_max_bump_monotonic_and_commutative;
        QCheck_ounit.to_ounit2_test law_resolve_bump_matrix;
+       QCheck_ounit.to_ounit2_test law_preview_digest_distinguishes_publish_and_sha_toggles;
      ])

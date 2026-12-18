@@ -1007,4 +1007,62 @@ echo "$r_stack_co" | jq -e '(.quests[] | select(.slug=="q-3-1") | .status) == "l
 echo "$r_stack_br" | jq -e '(.quests[] | select(.slug=="q-3-1") | .status) == "landed"' >/dev/null || fail "stacked branch q-3-1 not landed: $r_stack_br"
 sbp3 harness desk release --quest q-3-1 >/dev/null
 
+# 22. Ticket #122: acked bp3 release --map records map_events.decider='agent' and release_acks.approver='human' separately
+ma_home="$work/map_ack_home"
+ma_repo="$work/map_ack_repo"
+ma_db="$work/map_ack_bp3.sqlite"
+ma_desks="$work/map_ack_desks"
+mkdir -p "$ma_home" "$ma_repo/plans" "$ma_repo/docs/maps/mack" "$ma_repo/docs/quests/mq1" "$ma_desks"
+cp "$root/plans/default.yaml" "$ma_repo/plans/"
+printf '{"version":1,"repo":"mack-fx","lifecycle":"alpha"}\n' > "$ma_repo/backpack.json"
+printf '0.0.0\n' > "$ma_repo/VERSION"
+cat > "$ma_repo/docs/quests/mq1/quest.json" <<'EOF'
+{"version":1,"quest":"mq1","status":"proposed","title":"MQ1","tldr":"t1","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+cat > "$ma_repo/docs/maps/mack/map.json" <<'EOF'
+{"version":1,"id":"mack","title":"Acked Map","tldr":"Verify acked map release","context":"ctx","status":"proposed","tracks":[{"id":"c","title":"Core"}],"quests":[{"slug":"mq1","track":"c","summary":"Q1","owns":["src/m1/**"]}]}
+EOF
+git -C "$ma_repo" init -q -b master
+git -C "$ma_repo" config user.email "t@example.com"
+git -C "$ma_repo" config user.name "Tester"
+git -C "$ma_repo" add -A && git -C "$ma_repo" commit -qm "init mack repo"
+mabp3() {
+  (cd "$ma_repo" && env -u BP3_ROOT HOME="$ma_home" BP3_DESKS_DIR="$ma_desks" BP3_DB="$ma_db" BP3_HARNESS=pi BP3_MODEL=gpt-5 "$bin" "$@")
+}
+MADESK=$(mabp3 harness desk prepare --map mack | jq -r .path)
+mabp3 q c --file docs/quests/mq1/quest.json >/dev/null
+mqdesk=$(mabp3 harness desk prepare --quest mq1 --base map/mack | jq -r .path)
+mkdir -p "$mqdesk/src/m1" && printf 'm1\n' > "$mqdesk/src/m1/a.txt"
+git -C "$mqdesk" add -A && git -C "$mqdesk" commit -qm "mq1 work"
+mqsha=$(git -C "$mqdesk" rev-parse HEAD)
+(cd "$mqdesk" && env -u BP3_ROOT HOME="$ma_home" BP3_DESKS_DIR="$ma_desks" BP3_DB="$ma_db" BP3_HARNESS=pi BP3_MODEL=gpt-5 "$bin" q mq1 n n1 e handoff --commit "$mqsha" --reason "done" >/dev/null)
+git -C "$MADESK" merge --no-ff -qm "merge mq1" quest/mq1
+mabp3 harness desk release --quest mq1 >/dev/null
+
+ma_dry=$(mabp3 release --map mack --dry-run --no-gh) || fail "mack dry-run failed: $ma_dry"
+echo "$ma_dry" | jq -e '.ok == true and .ready_to_release == true and (.worktree_blockers | length) == 0 and .tag == "v0.1.0" and (.preview_digest | test("^[0-9a-f]{32}$"))' >/dev/null || fail "mack dry-run json: $ma_dry"
+ma_dig=$(echo "$ma_dry" | jq -r .preview_digest)
+
+ma_repo_real=$(cd "$ma_repo" && pwd -P)
+ma_pi_slug="--$(printf '%s' "${ma_repo_real#/}" | tr '/' '-')--"
+ma_pi_dir="$ma_home/.pi/agent/sessions/$ma_pi_slug"
+mkdir -p "$ma_pi_dir"
+ma_ts=$(date -u -v+60S '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d '+60 seconds' '+%Y-%m-%dT%H:%M:%SZ')
+cat > "$ma_pi_dir/2026-12-18T12-00-00Z_sess-map-1.jsonl" <<EOF
+{"type":"session","id":"sess-map-1","timestamp":"$ma_ts"}
+{"type":"message","timestamp":"$ma_ts","message":{"role":"toolResult","toolCallId":"m1","isError":false,"content":[{"type":"text","text":"{\"ok\":true,\"map\":\"mack\",\"tag\":\"v0.1.0\",\"preview_digest\":\"$ma_dig\"}"}]}}
+{"type":"message","timestamp":"$ma_ts","message":{"role":"user","content":[{"type":"text","text":"LGTM"}]}}
+EOF
+
+ma_rel=$(mabp3 release --map mack --no-gh --ack-session sess-map-1 --ack-step 3 --preview-digest "$ma_dig") || fail "acked map release failed: $ma_rel"
+echo "$ma_rel" | jq -e --arg d "$ma_dig" \
+  '.ok == true and .mode == "map" and .tag == "v0.1.0" and .approver == "human" and .executor.decider == "agent" and .ack.session_id == "sess-map-1" and .ack.turn_step == 3 and .ack.preview_digest == $d' >/dev/null || fail "acked map release json: $ma_rel"
+me_dec=$(sqlite3 "$ma_db" "SELECT decider FROM map_events WHERE map_slug='mack' AND edge='promote';")
+[ "$me_dec" = "agent" ] || fail "expected map_events.decider=agent, got $me_dec"
+ra_pair=$(sqlite3 "$ma_db" "SELECT approver || ':' || executor_decider FROM release_acks WHERE mode='map' AND target_id='mack' AND session_id='sess-map-1' AND turn_step=3;")
+[ "$ra_pair" = "human:agent" ] || fail "expected release_acks human:agent, got $ra_pair"
+rc=0; ma_rep=$(mabp3 release --map mack --no-gh --ack-session sess-map-1 --ack-step 3 --preview-digest "$ma_dig" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "map replay rc=$rc: $ma_rep"
+echo "$ma_rep" | jq -e '.ok == false and .error.code == "E_ACK_REPLAY"' >/dev/null || fail "map replay code: $ma_rep"
+
 echo "map suite: ok"

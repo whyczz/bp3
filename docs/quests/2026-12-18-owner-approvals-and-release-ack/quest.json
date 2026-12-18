@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-18-owner-approvals-and-release-ack",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Compact Owner Approvals, Chat-LGTM-Bound Agent Release, and Paste-Safe Human Snippets",
   "tldr": "Ship compact state-bound human-actor approval, preview-digest chat-LGTM release execution with replay protection, and paste-safe Bash approval blocks.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [121, 122, 131],
+  "closes_tickets": [ 121, 122, 131 ],
   "chapters": {
     "shape": {
       "problem": "Live owner signoffs and releases across `osx-layouts` hit three recurring friction points: (1) approving a `human-actor` node required copying a long desk path and wrapped `bp3 q <quest> approve <node> --reason ...` command that split across lines in narrow terminals (`E_USAGE`, #121); (2) even after the owner explicitly replied `LGTM` to a concrete release preview in chat, the owner still had to run a `BP3_DECIDER=human` shell command—and the first attempt failed `E_DIRTY_TREE` in an unrelated checkout even though `--dry-run` had passed (#122); and (3) multi-line approval/resume/release snippets in skills lacked trailing Bash `\\` continuations (or repeated Pi's `!` prefix), breaking copy-paste in narrow Pi terminals (#131).",
@@ -21,8 +21,7 @@
         "# 3. Agent executes release after explicit owner chat LGTM (no BP3_DECIDER=human impersonation, #122)",
         "$ bp3 release 2026-12-17-osx-layouts-v1 --ack-session <sid> --ack-step <step> --preview-digest <digest> -> verifies owner turn + preceding preview + digest + single-use SQLite ack, promotes, records approver='human' and executor separately; replays fail E_ACK_REPLAY",
         "# 4. Paste-safe Bash continuation block in skills (#131)",
-        "!BP3_DECIDER=human bp3 q approve \\",
-        "  --expect-seq 1 \\",
+        "!BP3_DECIDER=human bp3 q approve \\", "  --expect-seq 1 \\",
         "  --reason 'verified live'"
       ],
       "success_picture": [
@@ -36,27 +35,15 @@
         "mode": "full",
         "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/quest/{main,cli,names,store,release,release_io,metrics_io,tx,worktree,hooks}.ml`, `src/map/{map_release_io,map_store}.ml`, `src/db/db.ml`, `completions/`, `skills/`, and `test/`. Applied Terraform Saved Plan Mode and OWASP ASI02 action-bound approval principles with exact stdlib `Digest.to_hex` digests and intermediate-gate-safe node boundaries.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "src/db/db.ml",
-          "src/quest/cli.ml",
-          "src/quest/names.ml",
-          "src/quest/main.ml",
-          "src/quest/store.ml",
-          "src/quest/release.ml",
-          "src/quest/release_io.ml",
-          "src/quest/metrics_io.ml",
-          "src/quest/tx.ml",
-          "src/quest/worktree.ml",
-          "src/quest/hooks.ml",
-          "src/map/map_release_io.ml",
-          "src/map/map_store.ml",
-          "completions/_bp3",
-          "completions/bp3.bash",
-          "skills/warden/SKILL.md",
-          "skills/induct-quest/SKILL.md",
-          "skills/using-bp3/SKILL.md",
-          "test/skills.sh"
+          "backpack.json", "context.json", "src/db/db.ml",
+          "src/quest/cli.ml", "src/quest/names.ml", "src/quest/main.ml",
+          "src/quest/store.ml", "src/quest/release.ml",
+          "src/quest/release_io.ml", "src/quest/metrics_io.ml",
+          "src/quest/tx.ml", "src/quest/worktree.ml", "src/quest/hooks.ml",
+          "src/map/map_release_io.ml", "src/map/map_store.ml",
+          "completions/_bp3", "completions/bp3.bash",
+          "skills/warden/SKILL.md", "skills/induct-quest/SKILL.md",
+          "skills/using-bp3/SKILL.md", "test/skills.sh"
         ],
         "sota_refs": [
           {
@@ -316,8 +303,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "scaling.merging-is-its-own",
-        "review-loops.evidence-not-done-every"
+        "scaling.merging-is-its-own", "review-loops.evidence-not-done-every"
       ]
     },
     "nodes": [
@@ -364,9 +350,7 @@
             "`test/completion.sh` passes with `--show` and `--expect-seq` registered."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #121.",
-          "trace": [
-            "Ticket #121"
-          ]
+          "trace": [ "Ticket #121" ]
         }
       },
       {
@@ -413,9 +397,7 @@
             "OUnit2 tests in `test/unit/test_db.ml` + `test/g.sh`, `test/db-backup.sh`, `test/sqlite-engine-e2e.sh`: v5 DB migrates cleanly to v6, `release_acks` accepts first insert and rejects duplicate `(repo_id, session_id, turn_step)`, and rollback clears failed pre-CAS rows."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first unit proofs and all schema v6 shell suites green.",
-          "trace": [
-            "Ticket #122"
-          ]
+          "trace": [ "Ticket #122" ]
         }
       },
       {
@@ -425,9 +407,7 @@
         "tldr": "Surface dry-run desk blockers and preview_digest, and wire verified chat-LGTM release through quest and map releases.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-ack-1-release-preview-digest-and-ack-store"
-        ],
+        "depends_on": [ "node-ack-1-release-preview-digest-and-ack-store" ],
         "intent": "Wire `Worktree.inspect_info`-based `--dry-run` cleanliness prechecks (`worktree_blockers[]`, `ready_to_release`, `preview_digest`) and verified chat-LGTM execution (`--ack-session`, `--ack-step`, `--preview-digest`) through `Release_io` (`<quest>`, `--commit`) and `Map_release_io` (`--map`) while keeping manual `BP3_DECIDER=human` release and `--publish-only` intact (#122).",
         "output": "src/quest/release_io.ml, src/map/map_release_io.ml, src/quest/hooks.ml, src/quest/tx.ml, completions/_bp3, completions/bp3.bash, test/release-door.sh, test/map.sh",
         "chapters": {
@@ -455,9 +435,7 @@
             "`test/map.sh` fixture verifying acked `--map` release records `approver` and `executor` separately (`map_events.decider = \"agent\"`, `release_acks.approver = \"human\"`)."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs across `test/release-door.sh` and `test/map.sh`.",
-          "trace": [
-            "Ticket #122"
-          ]
+          "trace": [ "Ticket #122" ]
         }
       },
       {
@@ -496,11 +474,7 @@
             "`BP3_DB=$(mktemp) HOME=$(mktemp -d) BP3_COMPLETIONS_DIR=$(mktemp -d) ./bin/bp3 skills install --harness=all` and `make lint` exit 0."
           ],
           "done_when": "`./scripts/receipt` exits 0 with zero edits under `src/` or `scripts/`.",
-          "trace": [
-            "Ticket #121",
-            "Ticket #122",
-            "Ticket #131"
-          ]
+          "trace": [ "Ticket #121", "Ticket #122", "Ticket #131" ]
         }
       }
     ]

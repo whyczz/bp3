@@ -21,17 +21,20 @@ type opts = {
   ff_only : bool;
   dry_run : bool;
   publish_only : bool;
+  ack_session : string option;
+  ack_step : int option;
+  preview_digest : string option;
   fmt : string;
   help : bool;
 }
 
 let help_release =
   "bp3 release - atomic CAS quest/map promotion and semver release (GitHub Release or annotated git tag):\n\
-  \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--format json|table]\n\
-  \  bp3 release --map <slug> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--format json|table]\n\
-  \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--format json|table]\n\
+  \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
+  \  bp3 release --map <slug> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
+  \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
   \  bp3 release (<quest> | --tag <vX.Y.Z>) --publish-only [--target <branch>] [--remote <name>] [--format json|table]\n\
-  Requires BP3_DECIDER=human for any real release (--dry-run is read-only). --no-install is an alias for --no-deploy.\n\
+  Requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest) for real releases (--dry-run is read-only; --publish-only requires BP3_DECIDER=human). --no-install is an alias for --no-deploy.\n\
   Example: BP3_DECIDER=human bp3 release 2026-11-23-quest-promote-release\n"
 
 let parse_args args : (opts, cli_err) result =
@@ -40,6 +43,7 @@ let parse_args args : (opts, cli_err) result =
     remote = "origin"; reason = None; tag = None;
     no_gh = false; no_install = false; ff_only = false;
     dry_run = false; publish_only = false;
+    ack_session = None; ack_step = None; preview_digest = None;
     fmt = "json"; help = false;
   } in
   let rec loop seen_remote seen_fmt acc = function
@@ -66,6 +70,24 @@ let parse_args args : (opts, cli_err) result =
     | "--tag" :: v :: rest ->
         if acc.tag <> None then cli_usage "duplicate flag --tag"
         else loop seen_remote seen_fmt { acc with tag = Some v } rest
+    | "--ack-session" :: v :: rest ->
+        let t = String.trim v in
+        if acc.ack_session <> None then cli_usage "duplicate flag --ack-session"
+        else if t = "" then cli_usage "--ack-session must be non-empty"
+        else if String.lowercase_ascii t = "latest" then
+          cli_usage "--ack-session must name an explicit session id (latest is refused)"
+        else loop seen_remote seen_fmt { acc with ack_session = Some t } rest
+    | "--ack-step" :: v :: rest ->
+        if acc.ack_step <> None then cli_usage "duplicate flag --ack-step"
+        else
+          (match int_of_string_opt v with
+           | Some n when n >= 0 -> loop seen_remote seen_fmt { acc with ack_step = Some n } rest
+           | _ -> cli_usage "--ack-step must be a non-negative integer")
+    | "--preview-digest" :: v :: rest ->
+        let t = String.trim v in
+        if acc.preview_digest <> None then cli_usage "duplicate flag --preview-digest"
+        else if t = "" then cli_usage "--preview-digest must be non-empty"
+        else loop seen_remote seen_fmt { acc with preview_digest = Some t } rest
     | "--format" :: v :: rest ->
         if seen_fmt then cli_usage "duplicate flag --format"
         else if v <> "json" && v <> "table" then cli_usage "--format must be json or table"
@@ -85,14 +107,28 @@ let parse_args args : (opts, cli_err) result =
     | "--publish-only" :: rest ->
         if acc.publish_only then cli_usage "duplicate flag --publish-only"
         else loop seen_remote seen_fmt { acc with publish_only = true } rest
-    | ("--map" | "--commit" | "--bump" | "--target" | "--remote" | "--reason" | "--tag" | "--format") :: [] ->
+    | ("--map" | "--commit" | "--bump" | "--target" | "--remote" | "--reason"
+      | "--tag" | "--format" | "--ack-session" | "--ack-step" | "--preview-digest") :: [] ->
         cli_usage "flag needs a value"
     | f :: _ when String.length f >= 1 && f.[0] = '-' ->
         cli_usage ("unknown flag: " ^ f)
     | pos :: rest ->
         if acc.quest <> None then cli_usage ("unexpected extra positional: " ^ pos)
         else loop seen_remote seen_fmt { acc with quest = Some pos } rest in
-  loop false false init args
+  let* parsed = loop false false init args in
+  if parsed.help then Ok parsed
+  else
+    let any_ack =
+      parsed.ack_session <> None || parsed.ack_step <> None || parsed.preview_digest <> None in
+    let all_ack =
+      parsed.ack_session <> None && parsed.ack_step <> None && parsed.preview_digest <> None in
+    if any_ack && parsed.publish_only then
+      cli_usage "--publish-only requires manual BP3_DECIDER=human and cannot be combined with --ack-session/--ack-step/--preview-digest"
+    else if any_ack && parsed.dry_run then
+      cli_usage "--dry-run cannot be combined with --ack-session/--ack-step/--preview-digest"
+    else if any_ack && not all_ack then
+      cli_usage "--ack-session, --ack-step, and --preview-digest must all be passed together"
+    else Ok parsed
 
 (* Capture both stdout and stderr without going through a shell. *)
 let run_capture_both ?(env = []) ?input args =
@@ -293,6 +329,286 @@ let check_clean_dir dir =
       ("Worktree is dirty (" ^ dir ^ "); commit or clean it before releasing.") 1
   else Ok ()
 
+type worktree_blocker = {
+  wb_path : string;
+  wb_branch : string;
+  wb_changed_count : int;
+}
+
+let worktree_blocker_to_json b =
+  `Assoc [
+    ("path", json_str b.wb_path);
+    ("branch", json_str b.wb_branch);
+    ("changed_count", `Int b.wb_changed_count);
+  ]
+
+(* Reuses Worktree.inspect_info deduplicated by Unix.realpath so --dry-run and
+   real execution report identical dirty checkout blockers. *)
+let collect_worktree_blockers dirs =
+  let seen = Hashtbl.create 8 in
+  dirs
+  |> List.filter_map (fun d ->
+       let real = Worktree.canon d in
+       if Hashtbl.mem seen real then None
+       else begin
+         Hashtbl.replace seen real ();
+         match Worktree.inspect_info real with
+         | Ok info when info.Worktree.idirty ->
+             Some {
+               wb_path = real;
+               wb_branch = info.Worktree.iref;
+               wb_changed_count = info.Worktree.ichanged;
+             }
+         | Ok _ | Error _ -> None
+       end)
+
+let check_worktree_blockers blockers =
+  match blockers with
+  | [] -> Ok ()
+  | first :: _ ->
+      cli_error Names.e_dirty_tree
+        (`Assoc [
+          ("path", json_str first.wb_path);
+          ("worktree_blockers", `List (List.map worktree_blocker_to_json blockers));
+        ])
+        ("Worktree is dirty (" ^ first.wb_path ^ "); commit or clean it before releasing.") 1
+
+let repo_slug_of manifest_opt =
+  match manifest_opt with
+  | Some cfg -> cfg.Backpack.repo
+  | None -> Layout.sanitize_repo_slug (Filename.basename (Worktree.main_root ()))
+
+let commit_epoch sha =
+  let out, code = git_out [ "show"; "-s"; "--format=%ct"; sha ] in
+  if code = 0 then float_of_string_opt (String.trim out) else None
+
+let rec collect_json_strings buf = function
+  | `String s ->
+      Buffer.add_string buf s;
+      Buffer.add_char buf '\n'
+  | `Assoc fs -> List.iter (fun (_, v) -> collect_json_strings buf v) fs
+  | `List xs -> List.iter (collect_json_strings buf) xs
+  | _ -> ()
+
+let raw_step_info ~harness ~line_idx line =
+  match Yojson.Safe.from_string line with
+  | `Assoc _ as j ->
+      (match harness with
+       | "pi" ->
+           if Util.get_str j "type" "" = "message" then
+             let m = Yojson.Safe.Util.member "message" j in
+             let role = Util.get_str m "role" "" in
+             Some (line_idx + 1, role <> "user", j)
+           else None
+       | "claude" ->
+           let typ = Util.get_str j "type" "" in
+           let m = Yojson.Safe.Util.member "message" j in
+           let content = Yojson.Safe.Util.member "content" m in
+           let is_user_msg = typ = "user" && Claude_tx.is_human_user content j in
+           Some (line_idx + 1, not is_user_msg, j)
+       | "agy" ->
+           let step =
+             match Yojson.Safe.Util.member "step_index" j with
+             | `Int n -> n
+             | _ -> line_idx in
+           let typ = Util.get_str j "type" "" in
+           Some (step, typ <> "USER_INPUT", j)
+       | _ -> None)
+  | _ -> None
+  | exception Yojson.Json_error _ -> None
+
+let load_unclipped_preceding_preview (sf : Metrics_io.session_file)
+    ~(turns : Tx.human_turn list) ~turn_step =
+  let prev_human_step =
+    List.fold_left
+      (fun best (t : Tx.human_turn) ->
+         if t.ht_step < turn_step && t.ht_step > best then t.ht_step else best)
+      (-1) turns in
+  let text_opt =
+    match sf.sf_harness with
+    | "agy" ->
+        (match Metrics_io.read_full_text_opt sf.sf_path with
+         | Some full -> Some full
+         | None -> Metrics_io.read_file_opt sf.sf_path)
+    | _ -> Metrics_io.read_file_opt sf.sf_path in
+  match text_opt with
+  | None -> (false, "")
+  | Some text ->
+      let buf = Buffer.create 1024 in
+      let step_exists = ref false in
+      String.split_on_char '\n' text
+      |> List.iteri (fun line_idx raw_ln ->
+             let ln = String.trim raw_ln in
+             if ln <> "" then
+               match raw_step_info ~harness:sf.sf_harness ~line_idx ln with
+               | Some (step, is_non_user, j) ->
+                   if step = turn_step then step_exists := true;
+                   if step > prev_human_step && step < turn_step && is_non_user then
+                     collect_json_strings buf j
+               | None -> ());
+      (!step_exists, Buffer.contents buf)
+
+let check_ack_not_replayed_r ~session_id ~turn_step ~preview_digest =
+  let replayed =
+    Store.with_repo_read ~default:false (fun db repo_id ->
+        Db.query_int db
+          "SELECT COUNT(*) FROM release_acks WHERE repo_id = ? AND session_id = ? AND turn_step = ?;"
+          [
+            Sqlite3.Data.INT (Int64.of_int repo_id);
+            Sqlite3.Data.TEXT session_id;
+            Sqlite3.Data.INT (Int64.of_int turn_step);
+          ] > 0) in
+  if replayed then
+    cli_error Names.e_ack_replay
+      (`Assoc [
+        ("session_id", json_str session_id);
+        ("turn_step", `Int turn_step);
+        ("preview_digest", json_str preview_digest);
+      ])
+      "Owner release ack (session_id, turn_step) was already consumed; re-preview and obtain a new owner confirmation."
+      1
+  else Ok ()
+
+let precheck_ack_replay_opts (opts : opts) =
+  match opts.ack_session, opts.ack_step, opts.preview_digest with
+  | Some sid, Some step, Some dig ->
+      let* () = check_ack_not_replayed_r ~session_id:sid ~turn_step:step ~preview_digest:dig in
+      (match Metrics_io.find_session_file ~sid ~dirs:[] ~pi_dirs:[] ~agy_dirs:[] with
+       | Some sf, _ when sf.sf_sid <> sid ->
+           check_ack_not_replayed_r ~session_id:sf.sf_sid ~turn_step:step ~preview_digest:dig
+       | _ -> Ok ())
+  | _ -> Ok ()
+
+let validate_release_auth ~(opts : opts) ~(id : Store.identity)
+    ~(scope : Release.preview_scope) ~computed_digest ~source_commit_ts :
+    (Release.release_auth, cli_err) result =
+  match opts.ack_session, opts.ack_step, opts.preview_digest with
+  | None, None, None ->
+      if id.decider_human then Ok Release.Manual_human
+      else
+        cli_error Names.e_human_required (`Assoc [ ("mode", json_str scope.ps_mode) ])
+          "Releasing requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest); use --dry-run to preview." 1
+  | Some sid, Some step, Some req_digest ->
+      let* () = check_ack_not_replayed_r ~session_id:sid ~turn_step:step ~preview_digest:req_digest in
+      let* () =
+        if String.lowercase_ascii req_digest = String.lowercase_ascii computed_digest then Ok ()
+        else
+          cli_error Names.e_stale_world
+            (`Assoc [
+              ("expected_digest", json_str req_digest);
+              ("actual_digest", json_str computed_digest);
+              ("target", json_str scope.ps_target_id);
+            ])
+            "Live release state or publish/deploy scope drifted from --preview-digest; re-run bp3 release --dry-run and ask the owner again." 1 in
+      let (sf_opt, _ws) = Metrics_io.find_session_file ~sid ~dirs:[] ~pi_dirs:[] ~agy_dirs:[] in
+      let* sf =
+        match sf_opt with
+        | Some sf -> Ok sf
+        | None -> cli_not_found "ack-session" sid in
+      let* () = check_ack_not_replayed_r ~session_id:sf.sf_sid ~turn_step:step ~preview_digest:req_digest in
+      let raw_turns = Metrics_io.read_interactions_of_file sf in
+      let* () =
+        if Metrics_io.is_cold_subagent_turns raw_turns then
+          cli_error Names.e_ack_invalid
+            (`Assoc [ ("session_id", json_str sid); ("reason", json_str "cold_subagent_session") ])
+            "Referenced session is a cold subagent transcript, not an owner session." 1
+        else Ok () in
+      let (step_exists, preceding_text) =
+        load_unclipped_preceding_preview sf ~turns:raw_turns ~turn_step:step in
+      let* turn =
+        match List.find_opt (fun (t : Tx.human_turn) -> t.ht_step = step) raw_turns with
+        | Some t -> Ok t
+        | None ->
+            if step_exists then
+              cli_error Names.e_ack_invalid
+                (`Assoc [ ("session_id", json_str sid); ("turn_step", `Int step);
+                          ("reason", json_str "not_owner_turn") ])
+                "Referenced transcript step is not an owner-originated human turn." 1
+            else
+              cli_not_found "ack-step" (string_of_int step) in
+      (match Release.verify_release_consent_turn
+               ~target_id:scope.ps_target_id ~tag:scope.ps_tag
+               ~preview_digest:computed_digest ~source_commit_ts ~preceding_text turn with
+       | Ok quote ->
+           Ok (Release.Chat_ack {
+             ap_session_id = sf.sf_sid;
+             ap_turn_step = step;
+             ap_preview_digest = computed_digest;
+             ap_owner_quote = quote;
+             ap_turn_ts = turn.ht_iso;
+           })
+       | Error reason ->
+           cli_error Names.e_ack_invalid
+             (`Assoc [
+               ("session_id", json_str sf.sf_sid);
+               ("turn_step", `Int step);
+               ("reason", json_str reason);
+             ])
+             ("Referenced turn did not provide valid release consent (" ^ reason ^ ").") 1)
+  | _ ->
+      cli_usage "--ack-session, --ack-step, and --preview-digest must all be passed together"
+
+let claim_release_ack_r ~(scope : Release.preview_scope) ~(id : Store.identity) = function
+  | Release.Manual_human -> Ok None
+  | Release.Chat_ack ap ->
+      Store.with_repo_write_r (fun db repo_id ->
+          let record = {
+            Db.ra_repo_id = repo_id;
+            ra_session_id = ap.ap_session_id;
+            ra_turn_step = ap.ap_turn_step;
+            ra_preview_digest = ap.ap_preview_digest;
+            ra_approver = "human";
+            ra_executor_decider = Store.decider_to_string id.decider;
+            ra_executor_harness = id.harness;
+            ra_executor_model = id.model;
+            ra_mode = scope.ps_mode;
+            ra_target_id = scope.ps_target_id;
+            ra_release_tag = scope.ps_tag;
+            ra_created_at = Gitx.now_ts ();
+          } in
+          match Db.claim_release_ack_in db record with
+          | Ok row_id -> Ok (Some row_id)
+          | Error `Replay ->
+              cli_error Names.e_ack_replay
+                (`Assoc [
+                  ("session_id", json_str ap.ap_session_id);
+                  ("turn_step", `Int ap.ap_turn_step);
+                  ("preview_digest", json_str ap.ap_preview_digest);
+                ])
+                "Owner release ack (session_id, turn_step) was already consumed; re-preview and obtain a new owner confirmation."
+                1
+          | Error (`Db_err msg) ->
+              cli_error Names.e_db_error (`Assoc [ ("detail", json_str msg) ])
+                ("Failed to record release ack: " ^ msg) 1)
+
+let rollback_release_ack_opt = function
+  | None -> ()
+  | Some row_id ->
+      ignore
+        (Store.with_repo_write_r (fun db _repo_id ->
+             Db.rollback_release_ack_in db ~row_id;
+             Ok ()))
+
+let executor_json (id : Store.identity) =
+  `Assoc [
+    ("decider", json_str (Store.decider_to_string id.decider));
+    ("harness", json_str id.harness);
+    ("model", json_str id.model);
+  ]
+
+let ack_json (ap : Release.ack_proof) =
+  `Assoc [
+    ("session_id", json_str ap.ap_session_id);
+    ("turn_step", `Int ap.ap_turn_step);
+    ("preview_digest", json_str ap.ap_preview_digest);
+  ]
+
+let auth_verdict_fields ~(id : Store.identity) auth =
+  let ack_v = match auth with Release.Manual_human -> `Null | Release.Chat_ack ap -> ack_json ap in
+  [ ("approver", json_str "human");
+    ("executor", executor_json id);
+    ("ack", ack_v) ]
+
 let quest_promoted_info text =
   String.split_on_char '\n' text
   |> List.fold_left (fun acc ln ->
@@ -481,14 +797,17 @@ let sync_clean_worktrees wts =
   ) wts
 
 let append_quest_promote_line ~quest ~from_st ~commit ~tag ~bump_str ~target
-    ~release_kind ~reason ~id =
+    ~release_kind ~reason ~id ~auth =
+  let auth_extra =
+    [ ("approver", json_str "human"); ("executor", executor_json id) ]
+    @ (match auth with Release.Manual_human -> [] | Release.Chat_ack ap -> [ ("ack", ack_json ap) ]) in
   let event =
     Store.mk_event ~edge:"promote" ~from:from_st ~to_:"landed" ~cycle:1
       ~commit:(Some commit) ~verdict:None ~reason ~id
-      ~extra:[ ("tag", opt_json tag);
-               ("bump", json_str bump_str);
-               ("target", json_str target);
-               ("release_kind", json_str release_kind) ] () in
+      ~extra:([ ("tag", opt_json tag);
+                ("bump", json_str bump_str);
+                ("target", json_str target);
+                ("release_kind", json_str release_kind) ] @ auth_extra) () in
   let+ _ =
     Store.promote_quest_r ~slug:quest ~landed_at:event.Store_db.ne_ts
       ?release_tag:tag ~event () in
@@ -551,14 +870,14 @@ let format_table_verdict v =
             "verified_merged"; "attempts"; "declared_bump"; "bump"; "previous_tag"; "tag";
             "commit"; "release_kind"; "repo"; "release_url";
             "installed_prefix"; "deploy_status"; "released_desks"; "kept_desks";
-            "branch_deleted"; "dry_run" ]
+            "branch_deleted"; "ready_to_release"; "preview_digest"; "approver"; "dry_run" ]
         else
           [ "mode"; "quest"; "lifecycle"; "lifecycle_source";
             "target"; "strategy"; "drift_kind";
             "verified_merged"; "attempts"; "declared_bump"; "bump"; "previous_tag"; "tag";
             "commit"; "release_kind"; "repo"; "release_url";
             "installed_prefix"; "deploy_status"; "released_desks"; "kept_desks";
-            "branch_deleted"; "dry_run" ] in
+            "branch_deleted"; "ready_to_release"; "preview_digest"; "approver"; "dry_run" ] in
       List.iter (fun k -> Printf.printf "%-18s %s\n" k (get k)) base_keys;
       (match List.assoc_opt "closed_tickets" fs with
        | Some (`List cs) when cs <> [] ->
@@ -752,10 +1071,11 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
   else
     let mode = if opts.quest <> None then "quest" else "commit" in
     let* () =
-      if not opts.dry_run && not id.decider_human then
+      if not opts.dry_run && not id.decider_human && opts.ack_session = None then
         cli_error Names.e_human_required (`Assoc [ ("mode", json_str mode) ])
-          "Releasing requires a human decision (BP3_DECIDER=human); use --dry-run to preview." 1
+          "Releasing requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest); use --dry-run to preview." 1
       else Ok () in
+    let* () = if opts.dry_run then Ok () else precheck_ack_replay_opts opts in
     let* manifest_opt = load_manifest () in
     let manifest_target =
       match manifest_opt with Some cfg -> cfg.Backpack.release_target | None -> None in
@@ -919,6 +1239,9 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
       | Some cw -> [ Release.clamp_warning_to_json cw ]
       | None -> [] in
 
+    let repo_name = repo_slug_of manifest_opt in
+    let target_id = Option.value opts.quest ~default:source_tip in
+    let source_commit_ts = commit_epoch source_tip in
     let max_attempts = 3 in
     let rec try_release attempt =
       let* target_tip =
@@ -926,11 +1249,41 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
         | Some s -> Ok s
         | None -> cli_not_found "branch" target in
       let target_wts = worktrees_on_branch target_ref in
+      let blockers = collect_worktree_blockers (current_root () :: target_wts) in
+      let prev_sv = Release.latest_semver_tag (list_v_tags ()) in
+      let prev_tag = Option.map Release.format_tag prev_sv in
+      let next_sv = Release.next_semver prev_sv bump in
+      let next_ver = Option.map Release.format_semver next_sv in
+      let tag_opt = Option.map Release.format_tag next_sv in
+      let gh_repo =
+        if opts.no_gh || tag_opt = None then None
+        else match Release.classify_remote (remote_url opts.remote) with
+          | Release.GitHub r -> Some r
+          | Release.Local_tag -> None in
+      let release_kind =
+        match tag_opt, gh_repo with
+        | None, _ -> "none"
+        | Some _, Some _ -> "github"
+        | Some _, None -> "git_tag" in
+      let scope = {
+        Release.ps_repo = repo_name;
+        ps_mode = mode;
+        ps_target_id = target_id;
+        ps_source_sha = source_tip;
+        ps_target_branch = target;
+        ps_target_base_sha = target_tip;
+        ps_tag = tag_opt;
+        ps_no_gh = opts.no_gh;
+        ps_no_deploy = opts.no_install;
+        ps_remote = opts.remote;
+      } in
+      let preview_digest = Release.preview_digest_of_scope scope in
       let* () =
         if opts.dry_run then Ok ()
-        else
-          let* () = check_clean_dir (current_root ()) in
-          result_iter check_clean_dir target_wts in
+        else check_worktree_blockers blockers in
+      let* auth =
+        if opts.dry_run then Ok Release.Manual_human
+        else validate_release_auth ~opts ~id ~scope ~computed_digest:preview_digest ~source_commit_ts in
 
       let* (strategy, drift, base_tree, parents, verified_merged) =
         if is_ancestor target_tip source_tip then
@@ -963,22 +1316,6 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
                 if opts.dry_run then Ok "none"
                 else verify_merged_tree ~merged_tree ~parents:[ target_tip; source_tip ] ~drift:d ~attempt in
               Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified) in
-
-      let prev_sv = Release.latest_semver_tag (list_v_tags ()) in
-      let prev_tag = Option.map Release.format_tag prev_sv in
-      let next_sv = Release.next_semver prev_sv bump in
-      let next_ver = Option.map Release.format_semver next_sv in
-      let tag_opt = Option.map Release.format_tag next_sv in
-      let gh_repo =
-        if opts.no_gh || tag_opt = None then None
-        else match Release.classify_remote (remote_url opts.remote) with
-          | Release.GitHub r -> Some r
-          | Release.Local_tag -> None in
-      let release_kind =
-        match tag_opt, gh_repo with
-        | None, _ -> "none"
-        | Some _, Some _ -> "github"
-        | Some _, None -> "git_tag" in
 
       let commits = commits_since prev_tag source_tip in
       let notes =
@@ -1044,6 +1381,9 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           ("installed_prefix", `Null);
           ("deploy_status", json_str "skipped");
           ("deployments", `List []);
+          ("ready_to_release", `Bool (blockers = []));
+          ("worktree_blockers", `List (List.map worktree_blocker_to_json blockers));
+          ("preview_digest", json_str preview_digest);
           ("dry_run", `Bool true);
           ("notes", json_str notes.Release.body);
         ] @ ticket_fields
@@ -1096,8 +1436,11 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           if opts.quest <> None then Store.check_write_ready_r ()
           else Ok () in
 
+        let* ack_row_id = claim_release_ack_r ~scope ~id auth in
+
         match try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
         | Error err_s ->
+            rollback_release_ack_opt ack_row_id;
             if attempt >= max_attempts then
               cli_error Names.e_stale_world
                 (`Assoc [ ("target", json_str target); ("tag", opt_json tag_opt);
@@ -1114,7 +1457,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
                     | _ -> "release " ^ q in
                   (match append_quest_promote_line ~quest:q ~from_st:qs_from_st ~commit:new_tip
                            ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
-                           ~release_kind ~reason ~id with
+                           ~release_kind ~reason ~id ~auth with
                    | Ok () -> Ok ()
                    | Error e ->
                        Error { e with
@@ -1174,6 +1517,8 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
                 ("installed_prefix", opt_json installed_prefix);
                 ("deploy_status", json_str pd.pd_status);
                 ("deployments", `List pd.pd_deployments);
+                ("preview_digest", json_str preview_digest);
+              ] @ auth_verdict_fields ~id auth @ [
                 ("dry_run", `Bool false);
                 ("notes", json_str notes.Release.body);
               ] @ ticket_fields

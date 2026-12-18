@@ -14,6 +14,7 @@ type flags = {
   chapter : string option; rule_ids : string list;
   prepare_desk : bool; base : string option;
   prepare_grades : bool; attempt : int option; release_desk : string option;
+  show : bool; expect_seq : int option;
 }
 
 let parse_flags args =
@@ -37,6 +38,7 @@ let parse_flags args =
     | "--base" :: v :: rest -> add acc "base" v rest
     | "--attempt" :: v :: rest -> add acc "attempt" v rest
     | "--release-desk" :: v :: rest -> add acc "release-desk" v rest
+    | "--expect-seq" :: v :: rest -> add acc "expect-seq" v rest
     | "--mechanical" :: rest ->
         if acc.mechanical then usage "duplicate flag --mechanical"
         else loop { acc with mechanical = true } rest
@@ -52,11 +54,14 @@ let parse_flags args =
     | "--prepare-grades" :: rest ->
         if acc.prepare_grades then usage "duplicate flag --prepare-grades"
         else loop { acc with prepare_grades = true } rest
+    | "--show" :: rest ->
+        if acc.show then usage "duplicate flag --show"
+        else loop { acc with show = true } rest
     | "--reason" :: [] | "--commit" :: [] | "--verdict" :: [] | "--target" :: []
     | "--type" :: [] | "--kind" :: [] | "--depends-on" :: [] | "--format" :: []
     | "--verify-verdict" :: [] | "--max-iterations" :: [] | "--outcome" :: []
     | "--note" :: [] | "--file" :: [] | "--chapter" :: [] | "--rule-ids" :: []
-    | "--base" :: [] | "--attempt" :: [] | "--release-desk" :: [] ->
+    | "--base" :: [] | "--attempt" :: [] | "--release-desk" :: [] | "--expect-seq" :: [] ->
         usage "flag needs a value"
     | "--mode" :: _ -> usage mode_flag_usage
     | f :: _ when String.length f >= 7 && String.sub f 0 7 = "--mode=" ->
@@ -113,6 +118,12 @@ let parse_flags args =
         if acc.release_desk <> None then usage "duplicate flag --release-desk"
         else if String.trim v = "" then usage "--release-desk must be non-empty"
         else loop { acc with release_desk = Some v } rest
+    | "expect-seq" ->
+        if acc.expect_seq <> None then usage "duplicate flag --expect-seq"
+        else
+          (match int_of_string_opt v with
+           | Some n when n >= 0 -> loop { acc with expect_seq = Some n } rest
+           | _ -> usage "--expect-seq must be a non-negative integer")
     | "format" ->
         if v <> "json" && v <> "table" && v <> "tree" then usage "--format must be json, table, or tree";
         loop { acc with fmt = v } rest
@@ -129,7 +140,8 @@ let parse_flags args =
          file = None; fast = false;
          chapter = None; rule_ids = [];
          prepare_desk = false; base = None;
-         prepare_grades = false; attempt = None; release_desk = None } args
+         prepare_grades = false; attempt = None; release_desk = None;
+         show = false; expect_seq = None } args
 
 let split_flags args =
   (* separate positionals (before first --flag) from flags; any positional
@@ -160,4 +172,43 @@ let is_verb = function "c" | "create" | "r" | "read" | "u" | "update" | "d" | "d
 
 
 let is_help = function "-h" | "--help" -> true | _ -> false
+
+let reject_approve_flags fl =
+  if fl.show then usage "--show is only valid on bp3 q approve";
+  if fl.expect_seq <> None then usage "--expect-seq is only valid on approve"
+
+type pending_approval = {
+  pa_quest : string;
+  pa_node : string;
+  pa_kind : string;
+  pa_seq : int;
+}
+
+let select_pending_approval ?quest candidates =
+  match candidates with
+  | [ c ] -> Ok c
+  | [] ->
+      let facts, msg =
+        match quest with
+        | Some q ->
+            (`Assoc [ ("quest", json_str q) ],
+             "No pending ready human-actor or human-gate node in quest: " ^ q)
+        | None ->
+            (`Assoc [], "No pending ready human-actor or human-gate node found.") in
+      cli_error Names.e_not_found facts msg 2
+  | many ->
+      let cands_json =
+        `List (List.map (fun c ->
+          `Assoc [
+            ("quest", json_str c.pa_quest);
+            ("node", json_str c.pa_node);
+            ("kind", json_str c.pa_kind);
+            ("seq", `Int c.pa_seq);
+          ]) many) in
+      let facts =
+        match quest with
+        | Some q -> `Assoc [ ("quest", json_str q); ("candidates", cands_json) ]
+        | None -> `Assoc [ ("candidates", cands_json) ] in
+      cli_error Names.e_conflict facts
+        "Multiple pending human approval nodes; pass <quest> <node> explicitly." 1
 

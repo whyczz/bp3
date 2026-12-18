@@ -1560,4 +1560,130 @@ for dir in "${dev_dirs[@]}"; do
   assert grep -qF 'grade.role.<role>' "$ub"
 done
 
+# owner-approvals-and-release-ack skills.1 (Tickets #121, #122, #131):
+# compact bp3 q approve --show/--expect-seq/--commit, chat-LGTM release preview_digest +
+# --ack-session/--ack-step/--preview-digest + worktree_blockers[], and paste-safe Bash blocks.
+for dir in "${core_dirs[@]}"; do
+  iq="$dir/induct-quest/SKILL.md"
+  im="$dir/induct-map/SKILL.md"
+  ih="$dir/induct-human-in-loop/SKILL.md"
+  wd="$dir/warden/SKILL.md"
+  assert grep -qF 'bp3 q approve --show' "$iq"
+  assert grep -qF -- '--expect-seq' "$iq"
+  assert grep -qF 'preview_digest' "$iq"
+  assert grep -qF 'worktree_blockers[]' "$iq"
+  assert grep -qF -- '--ack-session' "$iq"
+  assert grep -qF 'bp3 q approve --show' "$im"
+  assert grep -qF 'preview_digest' "$im"
+  assert grep -qF 'worktree_blockers[]' "$im"
+  assert grep -qF -- '--ack-session' "$im"
+  assert grep -qF 'bp3 q approve --show' "$ih"
+  assert grep -qF -- '--expect-seq' "$ih"
+  assert grep -qF -- '--ack-session' "$ih"
+  assert grep -qF 'preview_digest' "$wd"
+  assert grep -qF 'worktree_blockers[]' "$wd"
+  assert grep -qF -- '--ack-session' "$wd"
+  assert grep -qF -- '--ack-step' "$wd"
+  assert grep -qF -- '--preview-digest' "$wd"
+  assert grep -qF 'release_acks' "$wd"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'bp3 q approve --show' "$ub"
+  assert grep -qF -- '--expect-seq' "$ub"
+  assert grep -qF 'preview_digest' "$ub"
+  assert grep -qF 'worktree_blockers[]' "$ub"
+  assert grep -qF -- '--ack-session' "$ub"
+  assert grep -qF -- '--ack-step' "$ub"
+  assert grep -qF -- '--preview-digest' "$ub"
+  assert grep -qF 'release_acks' "$ub"
+  assert grep -qF 'schema v6' "$ub"
+done
+assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
+assert grep -qF 'release_acks' "$repo/AGENTS.md"
+assert grep -qF 'schema v6' "$repo/AGENTS.md"
+assert grep -qF './bin/bp3 q approve [<quest> [<node>]]' "$repo/AGENTS.md"
+assert grep -qF -- '--ack-session <id> --ack-step <n> --preview-digest <hex>' "$repo/AGENTS.md"
+
+# Deterministic lint for Ticket #131: every fenced bash/sh human command block in skills/
+# must have zero trailing spaces after `\`, `!` strictly on line 1, `\` on every non-final
+# line so it pastes as one single command, and valid `bash -n` syntax.
+check_paste_safe_skill_blocks() {
+  local md="$1" min_blocks="${2:-0}"
+  local in_fence=0 block="" found=0 line trimmed
+  validate_one_block() {
+    local b="$1"
+    if ! printf '%s\n' "$b" | grep -Eq '(bp3[[:space:]]+q[[:space:]]+(approve|.*e[[:space:]]+resume)|bp3[[:space:]]+map[[:space:]]+unlock|bp3[[:space:]]+release)'; then
+      return 0
+    fi
+    found=$((found + 1))
+    local -a lines=()
+    local l
+    while IFS= read -r l; do
+      [ -z "$l" ] && continue
+      [[ "$l" =~ ^[[:space:]]*# ]] && continue
+      lines+=("$l")
+    done <<< "$b"
+    local n="${#lines[@]}" i
+    [ "$n" -gt 0 ] || { echo "$md: empty human command block" >&2; return 1; }
+    for ((i = 0; i < n; i++)); do
+      l="${lines[$i]}"
+      if [[ "$l" =~ \\[[:space:]]+$ ]]; then
+        echo "$md: trailing whitespace after backslash: $l" >&2
+        return 1
+      fi
+      if [ "$i" -gt 0 ] && [[ "$l" =~ ^[[:space:]]*! ]]; then
+        echo "$md: Pi bang (!) allowed only on line 1: $l" >&2
+        return 1
+      fi
+      if [ "$i" -lt $((n - 1)) ] && [[ "$l" != *\\ ]]; then
+        echo "$md: non-final line missing trailing backslash: $l" >&2
+        return 1
+      fi
+    done
+    if ! bash -n <<< "$b" 2>/dev/null; then
+      echo "$md: bash -n syntax check failed on fenced block" >&2
+      return 1
+    fi
+    return 0
+  }
+  while IFS= read -r line || [ -n "$line" ]; do
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    if [ "$in_fence" -eq 0 ]; then
+      if [[ "$trimmed" =~ ^\`\`\`(bash|sh)[[:space:]]*$ ]]; then
+        in_fence=1
+        block=""
+      fi
+    else
+      if [[ "$trimmed" == '```' ]]; then
+        in_fence=0
+        validate_one_block "$block" || return 1
+        block=""
+      else
+        if [ -z "$block" ]; then block="$line"; else block="$block"$'\n'"$line"; fi
+      fi
+    fi
+  done < "$md"
+  if [ "$found" -lt "$min_blocks" ]; then
+    echo "$md: expected at least $min_blocks paste-safe human command blocks, found $found" >&2
+    return 1
+  fi
+  return 0
+}
+
+for md in "$repo"/skills/*/SKILL.md; do
+  assert check_paste_safe_skill_blocks "$md" 0
+done
+for id in induct-quest induct-map induct-human-in-loop warden using-bp3; do
+  assert check_paste_safe_skill_blocks "$repo/skills/$id/SKILL.md" 1
+done
+
+# Negative proofs for paste-safe lint: trailing space after `\`, `!` on line 2, split lines
+printf '```bash\n! BP3_DECIDER=human bp3 q approve \\ \n  --reason "bad"\n```\n' > "$work/bad-trail.md"
+rejects check_paste_safe_skill_blocks "$work/bad-trail.md" 1
+printf '```bash\n! BP3_DECIDER=human bp3 q approve \\\n! --reason "bad"\n```\n' > "$work/bad-bang.md"
+rejects check_paste_safe_skill_blocks "$work/bad-bang.md" 1
+printf '```bash\n! BP3_DECIDER=human bp3 q approve\n  --reason "split"\n```\n' > "$work/bad-split.md"
+rejects check_paste_safe_skill_blocks "$work/bad-split.md" 1
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

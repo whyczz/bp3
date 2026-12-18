@@ -19,8 +19,19 @@ Dispatch `/induct-human-in-loop [target]` identically to `induct` (`skills/induc
 
 ## Interactive rails (overrides on top of default `/induct`)
 
-- **`human-gate` nodes:** stop and present the decision to the owner so they can run `BP3_DECIDER=human bp3 q <quest> approve <node> --reason "..."` instead of casting `BP3_DECIDER=human-approved-llm-yolo`.
-- **`human-actor` nodes:** stop and present the irreducible physical, hardware, AV, secret, or money action to the owner for `BP3_DECIDER=human bp3 q <quest> approve <node> --reason "..."` (leave in `todo`, never cast `e block`, so Warden counts it under `planned_gates` with `0` `human_steer`).
+- **`human-gate` nodes:** stop and present the decision to the owner with compact `bp3 q approve --show` and a paste-safe fenced `bash` block (`--expect-seq` + `--commit`, or explicit `bp3 q <quest> approve <node> --reason "..."` when >1 approvals are pending) instead of casting `BP3_DECIDER=human-approved-llm-yolo`.
+- **`human-actor` nodes:** stop and present the irreducible physical, hardware, AV, secret, or money action to the owner with compact `bp3 q approve --show` and a paste-safe fenced `bash` block (leave in `todo`, never cast `e block`, so Warden counts it under `planned_gates` with `0` `human_steer`):
+
+```bash
+bp3 q approve --show
+```
+
+```bash
+! BP3_DECIDER=human bp3 q approve \
+  --expect-seq "$SEQ" \
+  --commit "$SHA" \
+  --reason "owner approved"
+```
 - **Blocked, cycle-cap, constraints-class `needs_fix`, or scope changes:** stop immediately and report the owed decision or `/teach` pitch to the owner instead of parking and continuing.
 - **No subagent tool:** stop at `handed_off` and show the owner the commit, gate output, and diff stat; the owner judges and this session casts.
 - **Map wave confirmation (`induct-map`):** pause before preparing and launching Wave 1 quest desks to show `launchable` (plus `manual_ready`, `in_flight`, and `needs_framing`) and wait for the owner's nod.
@@ -28,5 +39,6 @@ Dispatch `/induct-human-in-loop [target]` identically to `induct` (`skills/induc
 
 ## Rules
 
-- Every rule of `induct-quest` and `induct-map` still holds: one quest per session (or one map wave at a time), clean commits only, never attest (`BP3_DECIDER` stays unset), never `resume` or `delete`, never promote (`BP3_DECIDER=human bp3 release` stays owner-gated), and never push.
+- Every rule of `induct-quest` and `induct-map` still holds: one quest per session (or one map wave at a time), clean commits only, never attest (`BP3_DECIDER` stays unset), never `resume` or `delete`, never promote without explicit owner chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`) or manual `BP3_DECIDER=human bp3 release`, and never push.
+- Format human-facing `approve`, `resume`, and manual `release` commands as short paste-safe fenced `bash` blocks (trailing `\` with zero trailing spaces, `!` strictly on line 1 for Pi).
 - State moves only through `bp3 q`, `bp3 map`, `bp3 harness desk`, and `bp3 release`.

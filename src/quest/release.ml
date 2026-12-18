@@ -396,3 +396,258 @@ let classify_desk_cleanup = function
   | Desk_missing | Desk_clean -> Release_desk
   | Desk_dirty -> Keep_desk { reason = "dirty"; warning = "W_DESK_DIRTY_KEPT" }
   | Desk_corrupt -> Keep_desk { reason = "cleanup_failed"; warning = "W_DESK_CLEANUP_FAILED" }
+
+(* ---------- Preview digest & chat-LGTM owner consent verification (#122) ---------- *)
+
+type preview_scope = {
+  ps_repo : string;
+  ps_mode : string;
+  ps_target_id : string;
+  ps_source_sha : string;
+  ps_target_branch : string;
+  ps_target_base_sha : string;
+  ps_tag : string option;
+  ps_no_gh : bool;
+  ps_no_deploy : bool;
+  ps_remote : string;
+}
+
+type ack_proof = {
+  ap_session_id : string;
+  ap_turn_step : int;
+  ap_preview_digest : string;
+  ap_owner_quote : string;
+  ap_turn_ts : string;
+}
+
+type release_auth = Manual_human | Chat_ack of ack_proof
+
+let preview_scope_to_json (s : preview_scope) =
+  `Assoc [
+    ("repo", `String s.ps_repo);
+    ("mode", `String s.ps_mode);
+    ("target_id", `String s.ps_target_id);
+    ("source_sha", `String s.ps_source_sha);
+    ("target_branch", `String s.ps_target_branch);
+    ("target_base_sha", `String s.ps_target_base_sha);
+    ("tag", match s.ps_tag with Some t -> `String t | None -> `Null);
+    ("no_gh", `Bool s.ps_no_gh);
+    ("no_deploy", `Bool s.ps_no_deploy);
+    ("remote", `String s.ps_remote);
+  ]
+
+let preview_digest_of_scope (s : preview_scope) =
+  let canonical = Yojson.Safe.to_string (preview_scope_to_json s) in
+  Digest.to_hex (Digest.string canonical)
+
+let is_ascii_letter c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+
+let is_word_char c =
+  is_ascii_letter c || (c >= '0' && c <= '9') || c = '\'' || c = '-' || c = '_'
+
+let normalize_smart_quotes s =
+  let n = String.length s in
+  let buf = Buffer.create n in
+  let rec go i =
+    if i >= n then ()
+    else if i + 2 < n && s.[i] = '\xe2' && s.[i + 1] = '\x80' then
+      match s.[i + 2] with
+      | '\x98' | '\x99' -> Buffer.add_char buf '\''; go (i + 3)
+      | '\x9c' | '\x9d' -> Buffer.add_char buf '"'; go (i + 3)
+      | _ -> Buffer.add_char buf s.[i]; go (i + 1)
+    else begin
+      Buffer.add_char buf s.[i];
+      go (i + 1)
+    end in
+  go 0;
+  Buffer.contents buf
+
+let strip_quoted_segments raw =
+  let norm = normalize_smart_quotes raw in
+  let non_blockquote =
+    String.split_on_char '\n' norm
+    |> List.filter (fun ln ->
+           let t = String.trim ln in
+           not (String.starts_with ~prefix:">" t))
+    |> String.concat "\n" in
+  let n = String.length non_blockquote in
+  let buf = Buffer.create n in
+  let rec go i in_q =
+    if i >= n then ()
+    else
+      let c = non_blockquote.[i] in
+      match in_q with
+      | Some q ->
+          if c = q then (Buffer.add_char buf ' '; go (i + 1) None)
+          else go (i + 1) in_q
+      | None ->
+          if c = '"' || c = '`' then go (i + 1) (Some c)
+          else if c = '\'' && (i = 0 || not (is_ascii_letter non_blockquote.[i - 1])) then
+            go (i + 1) (Some '\'')
+          else begin
+            Buffer.add_char buf c;
+            go (i + 1) None
+          end in
+  go 0 None;
+  Buffer.contents buf
+
+let tokenize_words s =
+  let n = String.length s in
+  let rec go i acc =
+    if i >= n then List.rev acc
+    else if not (is_word_char s.[i]) then go (i + 1) acc
+    else
+      let rec finish j =
+        if j < n && is_word_char s.[j] then finish (j + 1) else j in
+      let j = finish i in
+      let tok = String.sub s i (j - i) in
+      go j (tok :: acc) in
+  go 0 []
+
+let has_phrase_words words phrase =
+  let pwords = tokenize_words phrase in
+  let rec match_prefix xs ys =
+    match xs, ys with
+    | _, [] -> true
+    | x :: xr, y :: yr when x = y -> match_prefix xr yr
+    | _ -> false in
+  let rec scan = function
+    | [] -> false
+    | _ :: tl as all -> match_prefix all pwords || scan tl in
+  pwords <> [] && scan words
+
+let preview_matches_scope ~target_id ~tag ~preview_digest preceding_text =
+  let p_low = String.lowercase_ascii preceding_text in
+  let target_low = String.lowercase_ascii (String.trim target_id) in
+  let digest_low = String.lowercase_ascii (String.trim preview_digest) in
+  let has_digest = digest_low <> "" && Util.contains_sub p_low digest_low in
+  let has_target =
+    target_low <> ""
+    && (Util.contains_sub p_low target_low
+        || (String.length target_low >= 7
+            && Util.contains_sub p_low (String.sub target_low 0 7))) in
+  let has_tag =
+    match tag with
+    | None -> true
+    | Some t ->
+        let t_low = String.lowercase_ascii (String.trim t) in
+        t_low = "" || Util.contains_sub p_low t_low in
+  has_digest && has_target && has_tag
+
+let has_negation_or_question ~raw words =
+  let negation_or_defer_words = [
+    "not"; "never"; "cannot"; "can't"; "cant"; "don't"; "dont";
+    "won't"; "wont"; "shouldn't"; "shouldnt"; "wouldn't"; "wouldnt";
+    "couldn't"; "couldnt"; "didn't"; "didnt"; "doesn't"; "doesnt";
+    "isn't"; "isnt"; "aren't"; "arent";
+    "hold"; "pause"; "defer"; "later"; "wait"; "stop";
+    "cancel"; "abort"; "reject"; "nope"; "nah"; "nack"; "nevermind";
+    "before"; "unless"; "until"; "except"; "without"; "instead";
+    "if"; "when"; "once"; "maybe"; "perhaps"; "assuming"; "provided";
+    "but"; "however"; "first"; "after";
+    "fix"; "change"; "edit"; "update"; "recheck"; "check"; "review";
+    "debug"; "investigate"; "revert"; "rollback"; "skip"; "block";
+  ] in
+  let hard_phrases = [
+    "do not"; "never mind"; "no release"; "no ship"; "no promote";
+  ] in
+  let benign_no_followers = [
+    "gh"; "deploy"; "blockers"; "issues"; "problem"; "problems"; "worries";
+  ] in
+  let rec has_refusal_no = function
+    | [] -> false
+    | [ "no" ] -> true
+    | "no" :: next :: rest ->
+        if List.mem next benign_no_followers then has_refusal_no rest
+        else true
+    | _ :: rest -> has_refusal_no rest in
+  String.contains raw '?'
+  || has_refusal_no words
+  || List.exists (fun w -> List.mem w negation_or_defer_words) words
+  || List.exists (has_phrase_words words) hard_phrases
+
+let looks_like_node_approval_only words =
+  let mentions_release =
+    List.exists (fun w -> List.mem w [ "release"; "promote"; "tag" ]) words in
+  let mentions_node_or_red_ink =
+    has_phrase_words words "bp3 q approve"
+    || List.exists (fun w -> List.mem w [ "human-actor"; "human-gate"; "red-ink"; "slice" ]) words
+    || List.exists (fun w -> w = "node" || w = "nodes" || String.starts_with ~prefix:"node-" w) words in
+  mentions_node_or_red_ink && not mentions_release
+
+let is_all_digits s =
+  let n = String.length s in
+  n > 0 &&
+  (let rec ok i = i >= n || (is_ascii_digit s.[i] && ok (i + 1)) in ok 0)
+
+let is_version_words = function
+  | v :: rest
+    when String.length v >= 2 && v.[0] = 'v'
+         && is_all_digits (String.sub v 1 (String.length v - 1)) ->
+      List.for_all is_all_digits rest
+  | _ -> false
+
+let has_positive_release_ack words =
+  let strong_words = [ "lgtm"; "shipit"; "sgtm" ] in
+  let single_confirm_words = [
+    "yes"; "yep"; "yup"; "ok"; "okay"; "go";
+    "ship"; "approve"; "approved"; "proceed"; "release"; "promote";
+  ] in
+  let strong_phrases = [
+    "ship it"; "ship this"; "ship now";
+    "go ahead"; "go for it"; "go now";
+    "looks good"; "good to go";
+    "good to release"; "good to ship"; "good to promote";
+    "release it"; "release this"; "release now";
+    "promote it"; "promote this"; "promote now";
+    "do it"; "do the release";
+    "let's ship"; "lets ship"; "let's release"; "lets release";
+    "let's promote"; "lets promote";
+    "ok to release"; "ok to ship"; "ok to promote";
+    "approved to release"; "approved to ship"; "approved for release";
+    "approve release"; "approve the release";
+    "yes release"; "yes ship"; "yes promote"; "yes proceed"; "yes approve";
+    "yep release"; "yep ship"; "yep promote";
+    "go release"; "go ship"; "go promote";
+    "please release"; "please ship"; "please promote";
+    "proceed with release"; "proceed with the release";
+  ] in
+  let is_short_confirm = function
+    | [ w ] -> List.mem w single_confirm_words
+    | [ a; b ]
+      when List.mem a [ "yes"; "yep"; "yup"; "ok"; "okay"; "go"; "please" ]
+           && List.mem b [ "please"; "thanks"; "go"; "ship"; "release"; "promote";
+                           "proceed"; "approved"; "approve"; "ahead" ] ->
+        true
+    | a :: rest when List.mem a [ "release"; "ship"; "promote" ] && is_version_words rest ->
+        true
+    | _ -> false in
+  List.exists (fun w -> List.mem w strong_words) words
+  || List.exists (has_phrase_words words) strong_phrases
+  || is_short_confirm words
+
+let verify_release_consent_turn ~target_id ~tag ~preview_digest
+    ~source_commit_ts ~preceding_text (turn : Tx.human_turn) : (string, string) result =
+  if turn.Tx.ht_source <> "user_input" && turn.Tx.ht_source <> "ask_question" then
+    Error "not_owner_turn"
+  else
+    let raw = String.trim turn.Tx.ht_human_said in
+    if raw = "" then Error "empty_owner_turn"
+    else
+      match source_commit_ts with
+      | Some src_ts when turn.Tx.ht_ts <= 0.0 || turn.Tx.ht_ts < src_ts ->
+          Error "predates_source_commit"
+      | _ ->
+          if not (preview_matches_scope ~target_id ~tag ~preview_digest preceding_text) then
+            Error "missing_release_preview"
+          else
+            let unquoted = String.lowercase_ascii (Tx.collapse_ws (strip_quoted_segments raw)) in
+            let words = tokenize_words unquoted in
+            if words = [] then Error "quoted_or_non_consent"
+            else if has_negation_or_question ~raw words then
+              Error "negated_or_deferred"
+            else if looks_like_node_approval_only words then
+              Error "node_approval_only"
+            else if has_positive_release_ack words then Ok raw
+            else Error "missing_release_consent"

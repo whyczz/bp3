@@ -39,7 +39,7 @@ let case_fresh_init_and_idempotent_reopen _ =
       let p = Filename.concat (Filename.concat d "nested") "bp3.sqlite" in
       let i1 = Db.info ~path:p () in
       assert_equal ~printer:Fun.id p i1.db_path;
-      assert_equal ~printer:string_of_int 5 i1.schema_version;
+      assert_equal ~printer:string_of_int 6 i1.schema_version;
       assert_equal ~printer:Fun.id "wal" i1.journal_mode;
       assert_equal ~printer:string_of_int 0 i1.repos_count;
       assert_equal ~printer:string_of_int 0 i1.tickets_open;
@@ -51,7 +51,7 @@ let case_fresh_init_and_idempotent_reopen _ =
       assert_equal [] i1.warnings;
       (* Re-opening an already-migrated DB is idempotent. *)
       let i2 = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 5 i2.schema_version;
+      assert_equal ~printer:string_of_int 6 i2.schema_version;
       assert_equal ~printer:Fun.id "wal" i2.journal_mode)
 
 let case_v1_to_v2_migration_preserves_rows_and_prunes_ephemeral _ =
@@ -132,9 +132,9 @@ PRAGMA user_version = 1;
             "INSERT INTO tickets (from_repo, to_repo, kind, title, body, status, created_at) \
              VALUES ('esc3', 'bp3', 'bug', 'survive v2', 'important', 'open', '2026-12-01T00:00:00Z');"
             []);
-      (* Trigger v1 -> v5 migration via Db.info *)
+      (* Trigger v1 -> v6 migration via Db.info *)
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 5 info.schema_version;
+      assert_equal ~printer:string_of_int 6 info.schema_version;
       assert_equal ~printer:string_of_int 2 info.repos_count;
       assert_equal ~printer:string_of_int 1 info.tickets_open;
       assert_equal ~printer:string_of_int 1 info.tickets_total;
@@ -153,7 +153,7 @@ PRAGMA user_version = 1;
       match Db_backup.check ~path:p () with
       | Error (_, j) -> assert_failure ("check failed: " ^ Yojson.Safe.to_string j)
       | Ok ck ->
-          assert_equal ~printer:string_of_int 5 ck.ck_schema_version;
+          assert_equal ~printer:string_of_int 6 ck.ck_schema_version;
           assert_equal ~printer:Fun.id "ok" ck.ck_integrity;
           assert_equal ~printer:Fun.id "ok" ck.ck_foreign_keys)
 
@@ -287,7 +287,7 @@ let case_cli_info_check_config_and_usage_errors _ =
       assert_equal ~printer:string_of_int 0 rc;
       let j = Yojson.Safe.from_string out in
       assert_bool "ok true" Yojson.Safe.Util.(j |> member "ok" |> to_bool);
-      assert_equal ~printer:string_of_int 5 Yojson.Safe.Util.(j |> member "schema_version" |> to_int);
+      assert_equal ~printer:string_of_int 6 Yojson.Safe.Util.(j |> member "schema_version" |> to_int);
       assert_equal ~printer:Fun.id "wal" Yojson.Safe.Util.(j |> member "journal_mode" |> to_string);
       let rc_t, out_t = capture_stdout (fun () -> Db_cli.run ~db_path:p [ "info"; "--format"; "table" ]) in
       assert_equal ~printer:string_of_int 0 rc_t;
@@ -412,7 +412,7 @@ let case_v2_to_v3_migration_preserves_data_and_adds_v3_tables _ =
              VALUES (?, 'q-keep', NULL, 'default', 'active', '[]', '2026-12-05T00:00:00Z', '2026-12-05T00:00:00Z');"
             [ Sqlite3.Data.INT (Int64.of_int rid) ]);
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 5 info.schema_version;
+      assert_equal ~printer:string_of_int 6 info.schema_version;
       assert_equal ~printer:string_of_int 1 info.repos_count;
       assert_equal ~printer:string_of_int 1 info.counts.quests;
       Db.with_db ~path:p (fun db ->
@@ -424,7 +424,7 @@ let case_v2_to_v3_migration_preserves_data_and_adds_v3_tables _ =
                   "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?;"
                   [ Sqlite3.Data.TEXT tbl ] in
               assert_equal ~msg:("missing migrated table: " ^ tbl) ~printer:string_of_int 1 n)
-            [ "maps"; "map_events"; "scratchpad_entries"; "quest_sessions"; "desks"; "red_ink_events"; "deployments" ]))
+            [ "maps"; "map_events"; "scratchpad_entries"; "quest_sessions"; "desks"; "red_ink_events"; "deployments"; "release_acks" ]))
 
 let case_v3_to_v4_migration_preserves_data_and_adds_red_ink_events _ =
   with_temp_dir (fun d ->
@@ -452,7 +452,7 @@ let case_v3_to_v4_migration_preserves_data_and_adds_red_ink_events _ =
              VALUES (?, 'keep-map', 'active', 'map/keep-map', 1, '2026-12-06T00:00:00Z');"
             [ Sqlite3.Data.INT (Int64.of_int rid) ]);
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 5 info.schema_version;
+      assert_equal ~printer:string_of_int 6 info.schema_version;
       assert_equal ~printer:string_of_int 1 info.repos_count;
       Db.with_db ~path:p (fun db ->
           assert_equal ~printer:string_of_int 1
@@ -464,6 +464,10 @@ let case_v3_to_v4_migration_preserves_data_and_adds_red_ink_events _ =
           assert_equal ~printer:string_of_int 1
             (Db.query_int db
                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'deployments';"
+               []);
+          assert_equal ~printer:string_of_int 1
+            (Db.query_int db
+               "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'release_acks';"
                [])))
 
 let case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks _ =
@@ -493,7 +497,7 @@ let case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks _ =
              VALUES (?, 'quest', 'q-keep', 1, 'start', 'shape', '2026-12-12T00:00:00Z');"
             [ Sqlite3.Data.INT (Int64.of_int rid) ]);
       let info = Db.info ~path:p () in
-      assert_equal ~printer:string_of_int 5 info.schema_version;
+      assert_equal ~printer:string_of_int 6 info.schema_version;
       assert_equal ~printer:string_of_int 1 info.repos_count;
       Db.with_db ~path:p (fun db ->
           assert_equal ~printer:string_of_int 1
@@ -523,6 +527,78 @@ let case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks _ =
            with
            | () -> assert_failure "expected CHECK violation on bogus status"
            | exception Db.Error (1, _) -> ())))
+
+let case_v5_to_v6_migration_and_release_acks_claim_rollback _ =
+  with_temp_dir (fun d ->
+      let p = Filename.concat d "legacy-v5.sqlite" in
+      let raw = Sqlite3.db_open p in
+      Fun.protect
+        ~finally:(fun () -> ignore (Sqlite3.db_close raw))
+        (fun () ->
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v2_base_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v2_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v3_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v4_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw Db.schema_v5_new_tables_sql);
+          assert_equal Sqlite3.Rc.OK (Sqlite3.exec raw "PRAGMA user_version = 5;");
+          Db.exec_params raw
+            "INSERT INTO repos (name, root_path, mode, added_at, last_seen_at) VALUES (?, ?, ?, ?, ?);"
+            [
+              Sqlite3.Data.TEXT "bp3";
+              Sqlite3.Data.TEXT "/Users/example/m/bp3";
+              Sqlite3.Data.TEXT "self";
+              Sqlite3.Data.TEXT "2026-12-18T00:00:00Z";
+              Sqlite3.Data.TEXT "2026-12-18T00:00:00Z";
+            ]);
+      let info = Db.info ~path:p () in
+      assert_equal ~printer:string_of_int 6 info.schema_version;
+      Db.with_db ~path:p (fun db ->
+          let rid = Db.query_int db "SELECT repo_id FROM repos WHERE name = 'bp3';" [] in
+          let rec1 = {
+            Db.ra_repo_id = rid;
+            ra_session_id = "sess-123";
+            ra_turn_step = 42;
+            ra_preview_digest = "0123456789abcdef0123456789abcdef";
+            ra_approver = "human";
+            ra_executor_decider = "agent";
+            ra_executor_harness = "pi";
+            ra_executor_model = "gpt-5";
+            ra_mode = "quest";
+            ra_target_id = "2026-12-18-demo";
+            ra_release_tag = Some "v0.54.0";
+            ra_created_at = "2026-12-18T12:00:00Z";
+          } in
+          let row_id =
+            match Db.claim_release_ack_in db rec1 with
+            | Ok id -> id
+            | Error _ -> assert_failure "expected first claim_release_ack_in to succeed" in
+          (* Duplicate (repo_id, session_id, turn_step) fails Replay even with different preview_digest *)
+          let dup = { rec1 with ra_preview_digest = "fedcba9876543210fedcba9876543210" } in
+          (match Db.claim_release_ack_in db dup with
+           | Error `Replay -> ()
+           | Ok _ -> assert_failure "expected Replay on duplicate (repo_id, session_id, turn_step)"
+           | Error (`Db_err m) -> assert_failure ("unexpected Db_err: " ^ m));
+          (* Rollback clears pre-CAS row so retry succeeds *)
+          Db.rollback_release_ack_in db ~row_id;
+          let row_id2 =
+            match Db.claim_release_ack_in db rec1 with
+            | Ok id -> id
+            | Error _ -> assert_failure "expected claim after rollback to succeed" in
+          assert_bool "new row id > 0" (row_id2 > 0);
+          (* Different turn_step with same preview_digest succeeds (no UNIQUE on preview_digest) *)
+          let step2 = { rec1 with ra_turn_step = 43 } in
+          (match Db.claim_release_ack_in db step2 with
+           | Ok id -> assert_bool "second step id > 0" (id > 0)
+           | Error _ -> assert_failure "expected different turn_step to succeed");
+          (* Verify separate approver/executor fields persisted *)
+          let approver =
+            Db.query_str db "SELECT approver FROM release_acks WHERE id = ?;"
+              [ Sqlite3.Data.INT (Int64.of_int row_id2) ] in
+          let exec_dec =
+            Db.query_str db "SELECT executor_decider FROM release_acks WHERE id = ?;"
+              [ Sqlite3.Data.INT (Int64.of_int row_id2) ] in
+          assert_equal ~printer:Fun.id "human" approver;
+          assert_equal ~printer:Fun.id "agent" exec_dec))
 
 let case_self_mode_schema_migration_guard _ =
   let shared = "/Users/example/.local/share/bp3/bp3.sqlite" in
@@ -622,7 +698,7 @@ let case_self_mode_schema_migration_guard _ =
           Db.migrate_with ~db_path:p ~default_path:p ~bp3_db_env:None
             ~self_root:(Some "/Users/example/m/bp3") ~exe_path:dev_exe
             ~allow_migrate:true ~ephemeral_check:(fun _ -> false) raw;
-          assert_equal ~printer:string_of_int 5 (Db.query_int raw "PRAGMA user_version;" [])))
+          assert_equal ~printer:string_of_int 6 (Db.query_int raw "PRAGMA user_version;" [])))
 
 let case_with_db_readonly_absent_and_existing _ =
   with_temp_dir (fun d ->
@@ -642,7 +718,7 @@ let case_with_db_readonly_absent_and_existing _ =
           let got_ver =
             Db.with_db_readonly ~path:existing (fun db ->
                 Db.query_int db "PRAGMA user_version;" []) in
-          assert_equal (Some 5) got_ver))
+          assert_equal (Some 6) got_ver))
 
 let case_format_utc_iso_and_epoch_int_of_iso_or_date _ =
   let expected_utc = 1797073200 in (* 2026-12-12T11:00:00Z *)
@@ -715,6 +791,8 @@ let () =
             >:: case_v3_to_v4_migration_preserves_data_and_adds_red_ink_events;
             "case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks"
             >:: case_v4_to_v5_migration_preserves_data_and_enforces_deployments_checks;
+            "case_v5_to_v6_migration_and_release_acks_claim_rollback"
+            >:: case_v5_to_v6_migration_and_release_acks_claim_rollback;
             "case_self_mode_schema_migration_guard" >:: case_self_mode_schema_migration_guard;
             "case_forward_schema_version_refuses_with_db_error"
             >:: case_forward_schema_version_refuses_with_db_error;

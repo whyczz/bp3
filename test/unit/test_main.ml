@@ -38,7 +38,8 @@ let case_parse_flags_stores_each_flag_in_its_own_field _ =
   let fl = Cli.parse_flags [ "--reason"; "r"; "--commit"; "c"; "--verdict"; "ship"; "--target"; "t"; "--type"; "spike";
                              "--kind"; "human-gate"; "--allow-protected"; "--file"; "quest.json"; "--fast";
                              "--max-iterations"; "3"; "--outcome"; "inconclusive"; "--note"; "run 1";
-                             "--depends-on"; "a,b"; "--format"; "tree"; "--verify-verdict"; "pass"; "--mechanical" ] in
+                             "--depends-on"; "a,b"; "--format"; "tree"; "--verify-verdict"; "pass"; "--mechanical";
+                             "--show"; "--expect-seq"; "4" ] in
   assert_equal (Some "r") fl.Cli.reason; assert_equal (Some "c") fl.Cli.commit;
   assert_equal (Some "ship") fl.Cli.verdict; assert_equal (Some "t") fl.Cli.target;
   assert_equal (Some "spike") fl.Cli.typ; assert_equal (Some "human-gate") fl.Cli.kind;
@@ -50,7 +51,9 @@ let case_parse_flags_stores_each_flag_in_its_own_field _ =
   assert_equal (Some "a,b") fl.Cli.depends_on;
   assert_equal ~printer:Fun.id "tree" fl.Cli.fmt; assert_equal (Some "pass") fl.Cli.verify_verdict;
   assert_bool "mechanical" fl.Cli.mechanical;
-  assert_bool "allow_protected" fl.Cli.allow_protected
+  assert_bool "allow_protected" fl.Cli.allow_protected;
+  assert_bool "show" fl.Cli.show;
+  assert_equal (Some 4) fl.Cli.expect_seq
 
 let case_parse_flags_refuses_a_second_copy_of_every_valued_flag _ =
   List.iter (fun f ->
@@ -72,7 +75,12 @@ let case_parse_flags_names_what_is_wrong_in_each_refusal _ =
       ([ "--max-iterations"; "abc" ], "--max-iterations must be a positive integer");
       ([ "--max-iterations"; "2"; "--max-iterations"; "3" ], "duplicate flag --max-iterations");
       ([ "--outcome"; "bogus" ], "--outcome must be hit, missed, or inconclusive");
-      ([ "--outcome"; "hit"; "--outcome"; "missed" ], "duplicate flag --outcome") ]
+      ([ "--outcome"; "hit"; "--outcome"; "missed" ], "duplicate flag --outcome");
+      ([ "--show"; "--show" ], "duplicate flag --show");
+      ([ "--expect-seq" ], "flag needs a value");
+      ([ "--expect-seq"; "-1" ], "--expect-seq must be a non-negative integer");
+      ([ "--expect-seq"; "abc" ], "--expect-seq must be a non-negative integer");
+      ([ "--expect-seq"; "1"; "--expect-seq"; "2" ], "duplicate flag --expect-seq") ]
 
 let case_thresholds_of_kv_reads_valid_keys_and_keeps_defaults_otherwise _ =
   let show (x : Config.thresholds) = Printf.sprintf "%d/%d" x.Config.setup_slow_s x.Config.depth_cap in
@@ -184,6 +192,36 @@ let case_classify_prune_result_surfaces_warnings_on_error_or_stale_desks _ =
    | None -> assert_failure "expected prune warning on non-zero exit"
    | Some w -> assert_equal 1 w.pw_exit_code)
 
+let case_reject_approve_flags_refuses_show_and_expect_seq _ =
+  let clean = Cli.parse_flags [ "--reason"; "ok" ] in
+  Cli.reject_approve_flags clean;
+  let fl_show = Cli.parse_flags [ "--show" ] in
+  assert_equal ~printer:Fun.id "E_USAGE" (code (fun () -> Cli.reject_approve_flags fl_show));
+  let fl_seq = Cli.parse_flags [ "--expect-seq"; "1" ] in
+  assert_equal ~printer:Fun.id "E_USAGE" (code (fun () -> Cli.reject_approve_flags fl_seq))
+
+let case_select_pending_approval_handles_zero_one_and_many _ =
+  (match Cli.select_pending_approval [] with
+   | Error e ->
+       assert_equal ~printer:Fun.id Names.e_not_found e.Gitx.ce_code;
+       assert_equal 2 e.Gitx.ce_exit
+   | Ok _ -> assert_failure "expected E_NOT_FOUND on 0 pending");
+  let c1 = { Cli.pa_quest = "q1"; pa_node = "gate-1"; pa_kind = "human-actor"; pa_seq = 1 } in
+  let c2 = { Cli.pa_quest = "q2"; pa_node = "gate-2"; pa_kind = "human-gate"; pa_seq = 2 } in
+  (match Cli.select_pending_approval [ c1 ] with
+   | Ok got ->
+       assert_equal ~printer:Fun.id "q1" got.pa_quest;
+       assert_equal ~printer:Fun.id "gate-1" got.pa_node
+   | Error _ -> assert_failure "expected Ok on sole pending");
+  match Cli.select_pending_approval [ c1; c2 ] with
+  | Error e ->
+      assert_equal ~printer:Fun.id Names.e_conflict e.Gitx.ce_code;
+      assert_equal 1 e.Gitx.ce_exit;
+      let open Yojson.Safe.Util in
+      let cands = e.Gitx.ce_facts |> member "candidates" |> to_list in
+      assert_equal 2 (List.length cands)
+  | Ok _ -> assert_failure "expected E_CONFLICT on 2 pending"
+
 let () =
   run_test_tt_main
     ("main" >::: [
@@ -200,4 +238,6 @@ let () =
        "case_verbs_normalize_long_and_short_spellings_and_help_flags" >:: case_verbs_normalize_long_and_short_spellings_and_help_flags;
        "case_finalize_land_draft_preserves_landed_state_on_cleanup_failure" >:: case_finalize_land_draft_preserves_landed_state_on_cleanup_failure;
        "case_classify_prune_result_surfaces_warnings_on_error_or_stale_desks" >:: case_classify_prune_result_surfaces_warnings_on_error_or_stale_desks;
+       "case_reject_approve_flags_refuses_show_and_expect_seq" >:: case_reject_approve_flags_refuses_show_and_expect_seq;
+       "case_select_pending_approval_handles_zero_one_and_many" >:: case_select_pending_approval_handles_zero_one_and_many;
      ])
