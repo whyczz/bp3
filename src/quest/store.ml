@@ -270,7 +270,8 @@ let fold_ledger text =
         end;
         if to_ <> "" then s.st <- to_;
         s.cycle <- cyc;
-        (match get_opt j "commit" with Some c -> s.last_commit <- Some c; s.bound <- Some c; s.has_bound <- true | None -> ());
+        if edge <> "resume" then
+          (match get_opt j "commit" with Some c -> s.last_commit <- Some c; s.bound <- Some c; s.has_bound <- true | None -> ());
         if edge = "iterate" then s.explore_iterations <- s.explore_iterations + 1;
         if edge = "handoff" then begin
           s.grade_ok <- false; s.verify_ok <- false;

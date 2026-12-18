@@ -605,7 +605,7 @@ let case_author_pass_writes_the_window_times _ =
   let s = Claude_tx.parse_session (String.concat "\n" [
       a_line ~id:"w1" ~tools:[ "t1"; "t2" ] "10:00:05"; r_line ~tool:"t2" "10:00:20"; r_line ~tool:"t1" "10:00:35";
       a_line ~id:"w2" ~stop:"end_turn" "10:02:00"; a_line ~id:"w3" "10:07:00"; cast "10:07:10"; r_line ~tool:"t3" "10:07:40" ]) in
-  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = "" } in
+  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" } in
   let all = [ ("nd", edge "10:00:00" "create" None); ("nd", edge "10:07:40" "handoff" (Some "abc1234def5678abc1234def5678abc1234def56")) ] in
   let out = Metrics_io.author_pass "q1" all [ Metrics_io.Claude_s ("", s) ] in
   let samples, _, (t : Metrics.tally) = Hashtbl.find out "nd" in
@@ -799,12 +799,12 @@ let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
 
 let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = "" } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
     quest_json = None; context_json = None; docs = [];
-    prev = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in
@@ -890,7 +890,7 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
 
 let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_dedupe _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = "" } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let sp : Metrics.grade_span = {
     g_cycle = 1; g_commit = sha; handed_at = at "10:00:00"; graded_at = at "10:05:00";
@@ -898,7 +898,7 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
     quest_json = None; context_json = None; docs = [];
-    prev = None; others = []; gate = Some "make check-full";
+    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
     has_receipt = false; has_red_first = false;
     lifecycle = None; lifecycle_note = None; blast_radius = None;
   } in

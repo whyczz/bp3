@@ -21,7 +21,8 @@ type inputs = {
   blast_radius : Quest_spec.blast_radius option;
   docs : string list;                 (* CLAUDE.md, AGENTS.md, context.json present at commit *)
   prev : string option;               (* commit the last needs_fix judged *)
-  others : (string * string) list;    (* (commit, node): other nodes' bound commits in prev..commit *)
+  resume_baseline : string option;    (* owner-bound human resume --commit baseline after prev *)
+  others : (string * string) list;    (* (commit, node): other nodes' bound commits in (resume_baseline or prev)..commit *)
 }
 
 let short c = if String.length c > 7 then String.sub c 0 7 else c
@@ -224,15 +225,18 @@ let render_body ~join_line ?preamble ~role ?desk i =
     | Some d -> [ "Quest decisions (quest.json at " ^ c7 ^ "):\n\n" ^ d ]
     | None -> [] in
   let spec_line = "- " ^ Store.quest_json_path i.quest in
-  let diff_cmd =
-    match i.prev with
-    | None -> "- `git show " ^ c7 ^ "`"
-    | Some p -> "- `git diff " ^ short p ^ ".." ^ c7 ^ "`" in
+  let diff_lines =
+    match i.prev, i.resume_baseline with
+    | None, _ -> [ "- `git show " ^ c7 ^ "`" ]
+    | Some p, Some rb ->
+        [ "- Signed scope delta: `git diff " ^ short p ^ ".." ^ short rb ^ "`";
+          "- Author delta: `git diff " ^ short rb ^ ".." ^ c7 ^ "`" ]
+    | Some p, None -> [ "- `git diff " ^ short p ^ ".." ^ c7 ^ "`" ] in
   let read_first =
     String.concat "\n"
       ([ "Read first:"; spec_line ]
        @ (if i.docs = [] then [] else [ "- " ^ String.concat ", " i.docs ])
-       @ [ diff_cmd ]) in
+       @ diff_lines) in
   let others_line =
     "Other nodes' commits in that range: "
     ^ (match i.others with
@@ -241,9 +245,27 @@ let render_body ~join_line ?preamble ~role ?desk i =
   let parsed_gov = lazy (
     Option.bind i.context_json (fun raw -> Result.to_option (Context_spec.parse_string raw))
   ) in
-  let previous = match i.prev, role with
-    | None, _ -> []
-    | Some p, Backpack.Correctness ->
+  let previous = match i.prev, i.resume_baseline, role with
+    | None, _, _ -> []
+    | Some p, Some rb, Backpack.Correctness ->
+        let p7 = short p in
+        let rb7 = short rb in
+        let grading_cmd =
+          Option.bind (Lazy.force parsed_gov) (fun g ->
+            Option.bind g.Context_spec.grading (fun gc ->
+              Context_spec.effective_gate_command
+                ?gate_override:i.gate
+                ~has_receipt:i.has_receipt
+                ~has_red_first:i.has_red_first
+                gc)) in
+        let gate_step = delta_gate_phrase ~gate:i.gate ~grading_cmd in
+        [ "Previous round: " ^ p7 ^ " was graded needs_fix; owner resumed at baseline " ^ rb7 ^ ". \
+           Delta re-grade: " ^ gate_step ^ ", audit owner-signed scope changes separately via \
+           Signed scope delta: `git diff " ^ p7 ^ ".." ^ rb7 ^ "`, and apply full owner-class scrutiny \
+           (including any post-baseline edits to context.json/quest.json or test deletions) to \
+           Author delta: `git diff " ^ rb7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below).\n"
+          ^ others_line ]
+    | Some p, None, Backpack.Correctness ->
         let p7 = short p in
         let grading_cmd =
           Option.bind (Lazy.force parsed_gov) (fun g ->
@@ -258,7 +280,15 @@ let render_body ~join_line ?preamble ~role ?desk i =
            review `git diff " ^ p7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below), \
            and re-verify only the Acceptance gates touched by that diff plus any test deletions.\n"
           ^ others_line ]
-    | Some p, (Backpack.Craft | Backpack.Red_chair) ->
+    | Some p, Some rb, (Backpack.Craft | Backpack.Red_chair) ->
+        let p7 = short p in
+        let rb7 = short rb in
+        [ "Previous round: " ^ p7 ^ " was graded needs_fix; owner resumed at baseline " ^ rb7 ^ ". \
+           Static delta review: treat Signed scope delta: `git diff " ^ p7 ^ ".." ^ rb7 ^ "` as \
+           owner-authorized scope changes, and inspect Author delta: `git diff " ^ rb7 ^ ".." ^ c7
+          ^ "` (ignoring other nodes' commits below) and only directly touched functions — do not re-read full untouched files or run builds/tests.\n"
+          ^ others_line ]
+    | Some p, None, (Backpack.Craft | Backpack.Red_chair) ->
         let p7 = short p in
         [ "Previous round: " ^ p7 ^ " was graded needs_fix. Static delta review: inspect `git diff "
           ^ p7 ^ ".." ^ c7 ^ "` (ignoring other nodes' commits below) and only directly touched functions — do not re-read full untouched files or run builds/tests.\n"
@@ -457,10 +487,25 @@ let by upto (e : Metrics.edge) = match upto with Some u -> e.e_ts <= u | None ->
 
 (* A needs_fix (or a verify fail) sends the node back to todo, or to
    blocked at the cap; the line carries the commit it judged. *)
-let last_needs_fix edges =
-  List.fold_left (fun acc (e : Metrics.edge) ->
-      if (e.e_edge = "grade" || e.e_edge = "verify") && (e.e_to = "todo" || e.e_to = "blocked")
-      then (match e.e_commit with Some c -> Some c | None -> acc) else acc) None edges
+let last_needs_fix_with_idx edges =
+  let rec go idx acc = function
+    | [] -> acc
+    | (e : Metrics.edge) :: rest ->
+        let acc =
+          if (e.e_edge = "grade" || e.e_edge = "verify") && (e.e_to = "todo" || e.e_to = "blocked")
+          then (match e.e_commit with Some c -> Some (idx, c) | None -> acc)
+          else acc in
+        go (idx + 1) acc rest in
+  go 0 None edges
+
+let last_needs_fix edges = Option.map snd (last_needs_fix_with_idx edges)
+
+let drop_first n xs =
+  let rec go k = function
+    | [] -> []
+    | _ :: rest when k > 0 -> go (k - 1) rest
+    | l -> l in
+  go n xs
 
 (* The node's own edges before the handoff that bound this commit, in
    ledger order (brief.2): a needs_fix cast in the same second as that
@@ -474,19 +519,56 @@ let before_handoff ~commit ~upto edges =
         go (e :: acc) cut rest in
   match go [] None edges with Some pre -> pre | None -> List.filter (by upto) edges
 
+(* Owner-bound human resume --commit baseline strictly after last_needs_fix
+   in ledger order (same-second safe, Ticket #134). Rejects backwards or
+   divergent baselines so Signed scope delta is never inverted. *)
+let resume_baseline_in_pre ~is_ancestor ~commit pre =
+  match last_needs_fix_with_idx pre with
+  | None -> None
+  | Some (prev_idx, prev_sha) ->
+      let after_prev = drop_first (prev_idx + 1) pre in
+      let last_rb =
+        List.fold_left (fun acc (e : Metrics.edge) ->
+            if e.e_edge = "resume" && e.e_decider = "human" then
+              (match e.e_commit with
+               | Some c when c <> "" -> Some c
+               | _ -> acc)
+            else acc) None after_prev in
+      match last_rb with
+      | Some rb when rb <> prev_sha && (not (is_ancestor rb prev_sha)) && is_ancestor rb commit ->
+          Some rb
+      | _ -> None
+
+let resume_baseline_after_needs_fix ?(is_ancestor = Gitx.is_ancestor) ~commit ~upto edges =
+  let pre = before_handoff ~commit ~upto edges in
+  resume_baseline_in_pre ~is_ancestor ~commit pre
+
+(* Latest human resume --commit recorded since the node's most recent
+   handoff, used by handoff to verify descendant ancestry. *)
+let pending_resume_baseline edges =
+  List.fold_left (fun acc (e : Metrics.edge) ->
+      if e.e_edge = "handoff" then None
+      else if e.e_edge = "resume" && e.e_decider = "human" then
+        (match e.e_commit with Some c when c <> "" -> Some c | _ -> acc)
+      else acc) None edges
+
 (* The stamp of the handoff that bound this commit (brief.2 cycle 2). *)
 let bound_at ~commit ~upto edges =
   List.fold_left (fun acc (e : Metrics.edge) ->
       if e.e_edge = "handoff" && e.e_commit = Some commit && by upto e then Some e.e_ts else acc) None edges
 
-(* Pure: the previous round and the other nodes' commits a brief shows.
-   Both are cut at the handoff that bound this commit, so the verb (run
-   any time after it) and the scrape (as of it) pick the same facts.
-   `in_range p c` says whether c lies in p..commit. *)
-let pick ~node ~commit ~upto ~own ~others ~in_range =
-  let prev = last_needs_fix (before_handoff ~commit ~upto own) in
+(* Pure: the previous round, optional owner resume baseline, and the
+   other nodes' commits a brief shows. Both are cut at the handoff that
+   bound this commit, so the verb (run any time after it) and the scrape
+   (as of it) pick the same facts. `in_range p c` says whether c lies in
+   p..commit. *)
+let pick ~is_ancestor ~node ~commit ~upto ~own ~others ~in_range =
+  let pre = before_handoff ~commit ~upto own in
+  let prev = last_needs_fix pre in
+  let resume_baseline = resume_baseline_in_pre ~is_ancestor ~commit pre in
   let cut = match bound_at ~commit ~upto own with Some ts -> Some ts | None -> upto in
-  let others = match prev with
+  let author_base = match resume_baseline with Some rb -> Some rb | None -> prev in
+  let others = match author_base with
     | None -> []
     | Some p ->
         List.concat_map (fun (n, es) ->
@@ -495,7 +577,7 @@ let pick ~node ~commit ~upto ~own ~others ~in_range =
                 | Some c when e.e_edge = "handoff" && by cut e && in_range p c -> Some (c, n)
                 | _ -> None) es) others
         |> List.sort_uniq compare in
-  (prev, others)
+  (prev, resume_baseline, others)
 
 let rev_range a b =
   let out, code = Gitx.git_out [ "rev-list"; a ^ ".." ^ b ] in
@@ -507,8 +589,8 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     let r = match Hashtbl.find_opt range p with
       | Some r -> r | None -> let r = rev_range p commit in Hashtbl.replace range p r; r in
     List.mem c r in
-  let prev, others =
-    pick ~node ~commit ~upto ~own:(node_edges quest node)
+  let prev, resume_baseline, others =
+    pick ~is_ancestor:Gitx.is_ancestor ~node ~commit ~upto ~own:(node_edges quest node)
       ~others:(List.map (fun n -> (n, node_edges quest n)) (Store.list_nodes quest)) ~in_range in
   let show path = Gitx.git_show commit path in
   let backpack_opt =
@@ -545,4 +627,4 @@ let inputs ~quest ~node ~cycle ~commit ~upto =
     lifecycle_note;
     blast_radius;
     docs;
-    prev; others }
+    prev; resume_baseline; others }

@@ -601,6 +601,14 @@ let do_update quest node edge fl id =
                    ("missing", `List (List.map (fun (d, c) ->
                      `Assoc [("node", json_str d); ("commit", json_str c)]) missing))])
           "Rebase or merge landed dependency commits before handoff." 1;
+      (match Brief.pending_resume_baseline (Metrics.edges_of_text node_text) with
+       | Some rb when not (is_ancestor rb full) ->
+           err Names.e_missing_ancestor
+             (`Assoc [("commit", json_str full);
+                      ("resume_baseline", json_str rb);
+                      ("missing", `List [ `Assoc [("node", json_str node); ("commit", json_str rb)] ])])
+             "Commit does not descend from the human resume baseline; rebase or merge it before handoff." 1
+       | _ -> ());
       let touched = commit_touched_paths full in
       (match s.node_kind with
        | Research | Explore ->
@@ -905,12 +913,22 @@ let do_update quest node edge fl id =
       if not id.decider_human then
         err Names.e_human_required (`Assoc [("quest", json_str quest); ("node", json_str node)])
           "Resume requires a human decision (BP3_DECIDER=human)." 1;
+      let resume_commit =
+        match fl.commit with
+        | None -> None
+        | Some raw ->
+            (match resolve_commit raw with
+             | Some full -> Some full
+             | None -> not_found "commit" raw) in
       let ncyc = if s.has_bound then s.cycle + 1 else s.cycle in
       let ns = { s with st = "todo"; cycle = ncyc; bound = None; has_bound = false;
                  grade_ok = false; verify_ok = false } in
       let event = mk_event ~edge ~from:s.st ~to_:"todo" ~cycle:ncyc
-        ~commit:None ~verdict:None ~reason ~id () in
-      finish ns event
+        ~commit:resume_commit ~verdict:None ~reason ~id () in
+      let base = finish ns event in
+      (match resume_commit, base with
+       | Some c, `Assoc fs -> `Assoc (fs @ [ ("resume_commit", json_str c) ])
+       | _ -> base)
   | _ -> usage ("unknown edge: " ^ edge)
 
 (* ---------- diagram (mvp.4) ---------- *)
@@ -1207,7 +1225,7 @@ let help_update = "bp3 q <quest> u <node> <edge> - edges and their flags:\n\
   approve --reason <why>                   approve a human-gate (human or yolo) or human-actor (human only); short alias: bp3 q <quest> approve <node> --reason <why>\n\
   iterate --note <what>                    record one explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)\n\
   block   --reason <why>                   park for a human decision\n\
-  resume  --reason <why>                   human only: unblock\n\
+  resume  [--commit <sha>] --reason <why>  human only: unblock (optional baseline)\n\
 Shared flags: --format json|table|tree, --target <name>, --kind code|direct|research|explore|human-gate|human-actor, --max-iterations <n>.\n\
 Example: bp3 q my-quest u node-1 handoff --commit abc123 --prepare-grades --reason \"ready\"\n"
 
