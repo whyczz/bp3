@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "quest": "2026-12-15-pi-review-receiver",
+  "date": "2026-12-17",
+  "human_feedback": {
+    "summary": "No owner feedback after node_fin. Explicit handoffs only; no live provider walkthrough or global install.",
+    "surprises": []
+  },
+  "warden_summary": {
+    "sessions_scanned": 25,
+    "human_turns_count": 4,
+    "planned_gates": 1,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "context_bloat": 1,
+        "cycle_outlier": 4,
+        "grade_inversion": 3
+      },
+      "by_layer": {
+        "git": 7,
+        "session": 1
+      },
+      "total": 8
+    },
+    "grade_rule_ids": {
+      "craft.explicit-exception-matching": 3,
+      "craft.explicit-over-implicit": 1
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-receive-1-bind-review",
+      "observed": "grade 840s vs author 379s (2.22x)",
+      "classification": "TP",
+      "assessment": "Grading took longer than authoring. Two cycles; first grade included 602s of tools."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-receive-1-bind-review:c1",
+      "observed": "702s grade active",
+      "classification": "TP",
+      "assessment": "First transport review exceeded the active threshold; malformed notification and teardown proofs required work."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-receive-1b-install-review",
+      "observed": "grade 1198s vs author 471s (2.54x)",
+      "classification": "TP",
+      "assessment": "Three rounds included installed module and lifecycle tests. Grade time is measured, not evidence to waive verification."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-receive-1b-install-review:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Three rounds to narrow exception handling and reject oversized buffer numbers before dialing."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-receive-2-notice-write:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Three rounds to reproduce and close dead-channel, queue and shortcut ownership gaps."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-receive-4-connect-pitch",
+      "observed": "grade 873s vs author 492s (1.77x)",
+      "classification": "TP",
+      "assessment": "Measured grading included a full receipt retry and an independent case-folding reproduction."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-receive-4-connect-pitch:c1",
+      "observed": "729s grade active",
+      "classification": "TP",
+      "assessment": "First receipt failed during suite contention; warden exceeded 60s. Standalone full gate and subsequent complete receipt passed."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--Users-whycz-m-bp3--/2026-12-14T14-23-19-420Z_01a274ef-c17b-70e6-b7b4-73f8bfeb320a.jsonl#step:1482",
+      "observed": "245k tok (24 turns)",
+      "classification": "TP",
+      "assessment": "Long session; the cited step is an induction tool call. This measures context, not a separate human intervention."
+    }
+  ],
+  "human_involvement": {
+    "patterns": [
+      "One planned human-actor confirmation. Four inputs in human-log, steps 1297–1308: LGTM, continue, copyable command with continuations, go. No implicit approval."
+    ],
+    "session": "01a274ef-c17b-70e6-b7b4-73f8bfeb320a"
+  },
+  "verification": {
+    "summary": "All 19 numbered checks covered by owner receipt or offline fixtures. All 6 implementation nodes have commit-bound ship grades. 39/39 suites on final receipt. Demo replays 27 isolated tests, no model network.",
+    "coverage": {
+      "R0.1": "ledger:node-receive-0-confirm-boundary:c1",
+      "R1.1–R1.3": "d63d8e90: real Neovim and Margin, bounded frames and replacement",
+      "R1.4": "9291fc8c: installer byte parity, negative import and session hooks",
+      "R1.5–R1.6": "f6e2db71: scripted Pi SDK tool denial, provider retry, goal isolation, async settlement and recovery",
+      "R2.1–R2.5": "814bc7ce: two Pi SDK sessions and real editor, moved question, busy saves and seven frozen members; owner key preserved",
+      "R3.1–R3.4": "2accf72c: real HTTP Send, cancellation, expiry, SDK process death, recovery, warning and failed archive",
+      "R4.1–R4.3": "1267f6c2: installed Pitch helpers and menu, restart, alias and changed-source refusal, manual and Markdown paths"
+    },
+    "limits": [
+      "No interactive owner walkthrough: Margin ticket #103 remains open.",
+      "A first attachment after an unobserved Pi run can require a normal turn before another handoff. A stale mapping after both unexpected disconnect and a leader change may need manual cleanup.",
+      "No live provider calls, no approval or promotion on handoff."
+    ]
+  },
+  "metrics": {
+    "handoffs_measured": 14,
+    "grades_measured": 14,
+    "brief_verbatim": 24,
+    "brief_edited": 0,
+    "author_wall_s": 3537,
+    "author_active_s": 3236.634,
+    "grade_wall_s": 6750.972,
+    "grade_active_s": 4467.491,
+    "grade_tool_s": 3292.873
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "metrics:node-receive-4-connect-pitch:c1",
+      "target": "src/quest/run_suites.ml; scripts/receipt",
+      "proposal": "Measure parallel versus bounded job counts on the same revision for timeout-prone worktree and warden suites before changing defaults. Preserve all budgets and gates.",
+      "disposition": "skipped",
+      "reason": "Outside receiver ownership. Repeated timeouts under parallel load but no established scheduler defect."
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "ledger:node-receive-2-notice-write:c3",
+      "target": "extensions/bp3/test/review.test.ts",
+      "proposal": "Keep an owner-copy regression for moved shortcuts and reattachment after connection loss.",
+      "disposition": "applied 814bc7ce",
+      "reason": "Fixed and independently verified before final landing."
+    },
+    {
+      "rank": 3,
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--Users-whycz-m-bp3--/2026-12-14T14-23-19-420Z_01a274ef-c17b-70e6-b7b4-73f8bfeb320a.jsonl#step:1482",
+      "target": "src/quest/metrics_io.ml; src/quest/pi_tx.ml",
+      "proposal": "Retain full structured handoff receipts and use the actual grading roster for delta joins.",
+      "disposition": "skipped",
+      "reason": "Existing tickets #108 and #110; no duplicate. Full receipts yielded 14/14 author samples. Scrape still listed four absent craft joins on mechanical deltas. No inferred samples."
+    }
+  ]
+}
