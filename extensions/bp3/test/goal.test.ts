@@ -177,6 +177,15 @@ describe("goal.ts Pi extension wiring", () => {
     assert.equal(sent[0].msg, "/induct q1");
     assert.equal(statuses[statuses.length - 1], "goal 1/5: q1");
 
+    const count = statuses.length;
+    for (const aborted of [false, true]) {
+      handlers.get("before_agent_start")!({ messageType: "custom", message: { customType: "bp3-review" } }, ctx);
+      assert.equal(handlers.get("agent_before_settle")!({ entries: [] }, ctx), undefined);
+      handlers.get("agent_settled")!({ aborted }, ctx);
+      assert.equal(pollCount, 0);
+      assert.equal(statuses.length, count);
+    }
+    handlers.get("before_agent_start")!({ messageType: "user" }, ctx);
     const cont = handlers.get("agent_before_settle")!({ entries: [] }, ctx) as { continue?: boolean };
     assert.equal(cont?.continue, true);
     assert.equal(statuses[statuses.length - 1], "goal 2/5: q1");

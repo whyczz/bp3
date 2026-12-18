@@ -695,7 +695,7 @@ describe("index.ts path canonicalization & blueprint edit projection", () => {
       registerTool: (def: { name: string }) => { tools.push(def.name); },
     };
     bp3Extension(fakePi as unknown as Parameters<typeof bp3Extension>[0]);
-    assert.deepEqual(events, ["session_start", "session_shutdown", "before_agent_start", "tool_call", "tool_execution_end"]);
+    assert.deepEqual(events, ["session_start", "session_shutdown", "before_agent_start", "message_end", "agent_settled", "tool_call", "tool_execution_end"]);
     assert.deepEqual(commands, ["bp3"]);
     assert.deepEqual(tools, ["ask_question"]);
   });

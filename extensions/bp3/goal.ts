@@ -280,11 +280,17 @@ export function evaluateActiveGoal(state: GoalState, cwd: string, deps: GoalRunt
   return applyRoundLimit(state, evaluateBp3MapWaveVerdict(mJson));
 }
 
+import { REVIEW_TYPE } from "./review.ts";
+
 export default function bp3GoalExtension(
   pi: ExtensionAPI,
   deps: GoalRuntimeDeps = defaultGoalDeps,
 ): void {
   let state: GoalState | null = null;
+  let reviewRun = false;
+  pi.on("before_agent_start", event => {
+    reviewRun = event.messageType === "custom" && event.message.customType === REVIEW_TYPE;
+  });
 
   const syncFooter = (ctx: { hasUI: boolean; ui: { setStatus(k: string, v: string | undefined): void } }) => {
     if (ctx.hasUI) {
@@ -323,7 +329,7 @@ export default function bp3GoalExtension(
   });
 
   pi.on("agent_before_settle", (event, ctx) => {
-    if (!state || !state.active) return;
+    if (reviewRun || !state || !state.active) return;
     const decision = evaluateActiveGoal(state, ctx.cwd, deps);
     if (decision.action === "stop") {
       state = null;
@@ -351,6 +357,10 @@ export default function bp3GoalExtension(
   });
 
   pi.on("agent_settled", (event, ctx) => {
+    if (reviewRun) {
+      reviewRun = false;
+      return;
+    }
     if ((event as { aborted?: boolean }).aborted && state?.active) {
       state = null;
       syncFooter(ctx);
@@ -358,6 +368,7 @@ export default function bp3GoalExtension(
   });
 
   pi.on("session_shutdown", () => {
+    reviewRun = false;
     state = null;
   });
 }

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { ReviewBindingError, ReviewSession, type Binding, type ReviewMember } from "./review.ts";
+import { ReviewBindingError, ReviewReplies, ReviewSession, type Binding, type ReviewMember } from "./review.ts";
 import {
   checkToolCallGuard,
   formatFsmHeader,
@@ -229,7 +229,8 @@ function privateTurn(file: string) {
 
 // A command can outlive its session while a dialog is open. Each controller
 // owns exactly one generation; never fetch a new controller after an await.
-function reviewController(ctx: ExtensionContext) {
+function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
+  const replies = new ReviewReplies(pi, ctx);
   let active = true;
   let busy = false;
   let attached: Binding | undefined;
@@ -282,6 +283,7 @@ function reviewController(ctx: ExtensionContext) {
       const choice = await ctx.ui.select("Review in this Pi session", ["Attach", "Select private turn", "Hand back status", "Detach"]);
       if (!choice || !active) return;
       if (choice === "Detach") {
+        replies.detach();
         attached = undefined;
         turn = undefined;
         await peer.detach();
@@ -303,8 +305,10 @@ function reviewController(ctx: ExtensionContext) {
 
   return {
     menu,
+    replies,
     close() {
       active = false;
+      replies.close();
       attached = undefined;
       turn = undefined;
       return peer.close();
@@ -313,6 +317,11 @@ function reviewController(ctx: ExtensionContext) {
 }
 
 export default function bp3Extension(pi: ExtensionAPI): void {
+  installBp3(pi);
+}
+
+// The returned accessor lets isolated SDK callers exercise this same wiring.
+export function installBp3(pi: ExtensionAPI) {
   let review: ReturnType<typeof reviewController> | undefined;
   let state: { repoRoot: string | null; repoName?: string; snap: FsmSnapshot } = { repoRoot: null, snap: {} };
   let retryTracker: RetryTracker | null = null;
@@ -326,7 +335,7 @@ export default function bp3Extension(pi: ExtensionAPI): void {
 
   pi.on("session_start", (_event, ctx) => {
     void review?.close();
-    review = reviewController(ctx);
+    review = reviewController(ctx, pi);
     state = refreshFsmFromCli(ctx.cwd);
     syncUi(ctx);
   });
@@ -338,6 +347,7 @@ export default function bp3Extension(pi: ExtensionAPI): void {
   });
 
   pi.on("before_agent_start", (event) => {
+    review?.replies.beforeStart(event);
     applyFsmSection(
       state.snap,
       event.systemPromptOptions?.sections as Record<string, string> | undefined,
@@ -345,7 +355,12 @@ export default function bp3Extension(pi: ExtensionAPI): void {
     );
   });
 
+  pi.on("message_end", event => { review?.replies.messageEnd(event.message); });
+  pi.on("agent_settled", event => { review?.replies.settled(event.aborted); });
+
   pi.on("tool_call", (event, ctx) => {
+    // This gate also covers tools not visible in the model's loadout.
+    if (review?.replies.reviewing()) return { block: true, reason: "Review only: answer without tools." };
     const input = (event.input ?? {}) as Record<string, unknown>;
     if (event.toolCallId) {
       pendingInputs.set(event.toolCallId, input);
@@ -447,4 +462,5 @@ export default function bp3Extension(pi: ExtensionAPI): void {
       };
     },
   });
+  return () => review?.replies;
 }
