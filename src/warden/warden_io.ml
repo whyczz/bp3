@@ -442,101 +442,119 @@ let strip_run_prefix run =
 let full_text_for_sf (sf : Metrics_io.session_file) =
   if sf.sf_harness = "agy" then Metrics_io.read_full_text_opt sf.sf_path else None
 
-let discover_quest_sessions_with ~allow_retro_scan q (all_files : Metrics_io.session_file list) =
-  let events = read_quest_session_events q in
-  let by_sid = group_events_by_sid events in
-  let matched = ref [] in
-  let seen = Hashtbl.create 16 in
-  List.iter (fun (sf : Metrics_io.session_file) ->
-      match Hashtbl.find_opt by_sid sf.sf_sid with
-      | Some evs ->
-          Hashtbl.replace seen sf.sf_sid ();
-          let event_min_ts = earliest_event_ts evs in
-          let full_text = full_text_for_sf sf in
-          let mention_min_ts =
-            Option.bind (Metrics_io.read_file_opt sf.sf_path) (first_mention_ts ?full_text q) in
-          let min_ts = Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
-          matched := (sf, evs, "init", min_ts) :: !matched
-      | None -> ()) all_files;
-  if allow_retro_scan then
-    List.iter (fun (sf : Metrics_io.session_file) ->
-        if not (Hashtbl.mem seen sf.sf_sid) then
-          match Metrics_io.read_file_opt sf.sf_path with
-          | Some text ->
-              let full_text = full_text_for_sf sf in
-              if retro_file_targets_quest q ?full_text text then begin
-                Hashtbl.replace seen sf.sf_sid ();
-                let min_ts =
-                  Warden.session_turn_floor ~event_min_ts:None
-                    ~mention_min_ts:(first_mention_ts ~retro:true ?full_text q text) () in
-                matched := (sf, [], infer_retro_phase text, min_ts) :: !matched
-              end
-          | None -> ()) all_files;
-  List.rev !matched
+type discovered_session = {
+  ds_sf : Metrics_io.session_file;
+  ds_events : Warden.quest_session_event list;
+  ds_fallback_phase : string;
+  ds_floor : float option;
+  ds_red_ink_associated : bool;
+}
 
-let discover_map_sessions_with ~root ~m ~events (all_files : Metrics_io.session_file list) =
-  let latest = Red_ink.latest_run_events events in
-  let red_ink_start_ts =
-    match latest with
-    | ev :: _ when ev.ev_kind = Red_ink.Start -> Tx.seconds ev.ev_ts
-    | _ -> None in
-  let event_sids =
-    let from_fold =
-      match Red_ink.fold ~target_kind:Red_ink.Map ~target_slug:m events with
-      | Ok sess -> Option.to_list sess.s_session_id
-      | Error _ -> [] in
-    let from_payloads =
-      List.filter_map (fun (ev : Red_ink.event) ->
-          Red_ink.p_str_opt (Red_ink.parse_payload ev.ev_payload_json) "session_id") latest in
-    from_fold @ from_payloads in
-  let statusline_sids = Red_ink_io.map_statusline_sessions ~root ~map_slug:m in
-  let candidate_sids = List.sort_uniq String.compare (event_sids @ statusline_sids) in
-  let seen = Hashtbl.create 16 in
+let red_ink_start_ts_of (events : Red_ink.event list) =
+  match Red_ink.latest_run_events events with
+  | ev :: _ when ev.ev_kind = Red_ink.Start -> Tx.seconds ev.ev_ts
+  | _ -> None
+
+let red_ink_floor (events : Red_ink.event list) : float option =
+  Warden.session_turn_floor ~event_min_ts:(red_ink_start_ts_of events) ~mention_min_ts:None ()
+
+let clamp_floor_opt a b =
+  match a, b with
+  | Some x, Some y -> Some (Float.min x y)
+  | (Some _ as x), None -> x
+  | None, y -> y
+
+let red_ink_session_ids ~target_kind ~target_slug (events : Red_ink.event list) : string list =
+  match Red_ink.fold ~target_kind ~target_slug events with
+  | Ok sess -> sess.s_session_ids
+  | Error _ ->
+      Red_ink.latest_run_events events
+      |> List.filter_map (fun (ev : Red_ink.event) ->
+             Red_ink.p_str_opt (Red_ink.parse_payload ev.ev_payload_json) "session_id")
+      |> List.fold_left (fun acc sid -> if List.mem sid acc then acc else acc @ [ sid ]) []
+
+(* Unified session discovery across quests and maps (Ticket #115): merges
+   recorded Red Ink s_session_ids, quest_sessions (or map statusline sessions),
+   and optional retroactive transcript markers into one deduplicated list,
+   tagging Red-Ink-associated sessions so quest_window_bounds widens strictly
+   for them without bleeding across quests. *)
+let discover_target_sessions_with ~root ~target ~events ~allow_retro_scan
+    (all_files : Metrics_io.session_file list) : discovered_session list =
+  let (slug, by_sid, ri_sids, extra_sids) =
+    match target with
+    | `Quest q ->
+        let evs = read_quest_session_events q in
+        let ri = red_ink_session_ids ~target_kind:Red_ink.Quest ~target_slug:q events in
+        (q, group_events_by_sid evs, ri, ri)
+    | `Map m ->
+        let ri = red_ink_session_ids ~target_kind:Red_ink.Map ~target_slug:m events in
+        let st = Red_ink_io.map_statusline_sessions ~root ~map_slug:m in
+        (m, Hashtbl.create 0, ri, List.sort_uniq String.compare (ri @ st)) in
+  let ri_start_ts = red_ink_start_ts_of events in
+  let seen_path = Hashtbl.create 16 in
+  let seen_sid = Hashtbl.create 16 in
   let direct =
     List.filter_map (fun (sf : Metrics_io.session_file) ->
-        if List.mem sf.sf_sid candidate_sids then begin
-          Hashtbl.replace seen sf.sf_sid ();
+        let q_evs_opt = Hashtbl.find_opt by_sid sf.sf_sid in
+        let in_extra = List.mem sf.sf_sid extra_sids in
+        if (q_evs_opt = None && not in_extra) || Hashtbl.mem seen_path sf.sf_path then None
+        else begin
+          Hashtbl.replace seen_path sf.sf_path ();
+          Hashtbl.replace seen_sid sf.sf_sid ();
+          let base_evs = Option.value q_evs_opt ~default:[] in
+          let has_ri_phase =
+            List.exists (fun (e : Warden.quest_session_event) -> e.qse_phase = "red-ink") base_evs in
+          let is_ri_assoc = in_extra || List.mem sf.sf_sid ri_sids || has_ri_phase in
+          let evs =
+            match is_ri_assoc, base_evs, ri_start_ts with
+            | true, (_ :: _), Some t when not has_ri_phase ->
+                { Warden.qse_sid = sf.sf_sid; qse_harness = sf.sf_harness;
+                  qse_phase = "red-ink"; qse_ts = int_of_float t } :: base_evs
+            | _ -> base_evs in
+          let event_min_ts =
+            clamp_floor_opt (earliest_event_ts evs) (if is_ri_assoc then ri_start_ts else None) in
           let full_text = full_text_for_sf sf in
           let mention_min_ts =
-            Option.bind (Metrics_io.read_file_opt sf.sf_path) (first_mention_ts ?full_text m) in
-          let min_ts =
-            Warden.session_turn_floor ~event_min_ts:red_ink_start_ts ~mention_min_ts () in
-          Some (sf, [], "red-ink", min_ts)
-        end else None)
+            Option.bind (Metrics_io.read_file_opt sf.sf_path) (first_mention_ts ?full_text slug) in
+          let ds_floor = Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
+          let ds_fallback_phase = if is_ri_assoc && evs = [] then "red-ink" else "init" in
+          Some { ds_sf = sf; ds_events = evs; ds_fallback_phase;
+                 ds_floor; ds_red_ink_associated = is_ri_assoc }
+        end)
       all_files in
   let retro =
-    List.filter_map (fun (sf : Metrics_io.session_file) ->
-        if Hashtbl.mem seen sf.sf_sid then None
-        else
-          match Metrics_io.read_file_opt sf.sf_path with
-          | Some text ->
-              let full_text = full_text_for_sf sf in
-              if retro_file_targets_quest m ?full_text text then begin
-                Hashtbl.replace seen sf.sf_sid ();
-                let min_ts =
-                  Warden.session_turn_floor ~event_min_ts:None
-                    ~mention_min_ts:(first_mention_ts ~retro:true ?full_text m text) () in
-                Some (sf, [], infer_retro_phase text, min_ts)
-              end else None
-          | None -> None)
-      all_files in
+    if not allow_retro_scan then []
+    else
+      List.filter_map (fun (sf : Metrics_io.session_file) ->
+          if Hashtbl.mem seen_sid sf.sf_sid || Hashtbl.mem seen_path sf.sf_path then None
+          else
+            match Metrics_io.read_file_opt sf.sf_path with
+            | Some text ->
+                let full_text = full_text_for_sf sf in
+                if retro_file_targets_quest slug ?full_text text then begin
+                  Hashtbl.replace seen_sid sf.sf_sid ();
+                  Hashtbl.replace seen_path sf.sf_path ();
+                  let fallback = infer_retro_phase text in
+                  let is_ri_assoc =
+                    events <> [] && (fallback = "red-ink" || Warden.has_red_ink_marker text) in
+                  let ds_floor =
+                    Warden.session_turn_floor
+                      ~event_min_ts:(if is_ri_assoc then ri_start_ts else None)
+                      ~mention_min_ts:(first_mention_ts ~retro:true ?full_text slug text) () in
+                  Some { ds_sf = sf; ds_events = []; ds_fallback_phase = fallback;
+                         ds_floor; ds_red_ink_associated = is_ri_assoc }
+                end else None
+            | None -> None)
+        all_files in
   direct @ retro
 
-let discover_map_sessions_in ~root ~m ~events ~ds ~pds ~ads =
+let discover_target_sessions_in ~root ~target ~events ~allow_retro_scan ~ds ~pds ~ads =
   let (all_files, ws) = Metrics_io.list_all_session_files_in ~ds ~pds ~ads in
-  (discover_map_sessions_with ~root ~m ~events all_files, ws)
+  (discover_target_sessions_with ~root ~target ~events ~allow_retro_scan all_files, ws)
 
-let discover_map_sessions ~root ~m ~events ~dirs ~pi_dirs ~agy_dirs =
+let discover_target_sessions ~root ~target ~events ~allow_retro_scan ~dirs ~pi_dirs ~agy_dirs =
   let (all_files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
-  (discover_map_sessions_with ~root ~m ~events all_files, ws)
-
-let discover_quest_sessions_in ~allow_retro_scan q ~ds ~pds ~ads =
-  let (all_files, ws) = Metrics_io.list_all_session_files_in ~ds ~pds ~ads in
-  (discover_quest_sessions_with ~allow_retro_scan q all_files, ws)
-
-let discover_quest_sessions ~allow_retro_scan q ~dirs ~pi_dirs ~agy_dirs =
-  let (all_files, ws) = Metrics_io.list_all_session_files ~dirs ~pi_dirs ~agy_dirs in
-  (discover_quest_sessions_with ~allow_retro_scan q all_files, ws)
+  (discover_target_sessions_with ~root ~target ~events ~allow_retro_scan all_files, ws)
 
 let latest_fin_event_ts (evs : Warden.quest_session_event list) =
   List.fold_left (fun acc (e : Warden.quest_session_event) ->
@@ -628,10 +646,11 @@ let cached_session_markers cache (sf : Metrics_io.session_file) =
       Hashtbl.replace cache.sc_markers sf.sf_path merged;
       merged
 
-(* Single shared session-turn loader used by load_human_log_quest,
-   count_quest_human_turns_fast, and load_red_ink_human_turns so window bounds
-   and multi-quest ownership partitioning never drift across callers (Ticket #37). *)
-let load_quest_turns_for_session ~cache ~q ?(extra_in_scope = []) ~lw ~(sf : Metrics_io.session_file) ~evs ?session_floor ~phase ?after_step () =
+(* Single shared session-turn loader used by load_human_log_target,
+   count_quest_human_turns_fast, load_red_ink_human_turns, and load_map so
+   window bounds and multi-quest ownership partitioning never drift across
+   callers (Ticket #37, Ticket #115). *)
+let load_quest_turns_for_session ~cache ~q ?(extra_in_scope = []) ~lw ~(sf : Metrics_io.session_file) ~evs ?session_floor ?red_ink_floor ~phase ?after_step () =
   let turns = cached_turns cache sf in
   if Metrics_io.is_cold_subagent_turns turns then []
   else
@@ -646,7 +665,7 @@ let load_quest_turns_for_session ~cache ~q ?(extra_in_scope = []) ~lw ~(sf : Met
           Warden.session_turn_floor ~event_min_ts ~mention_min_ts () in
     let fin_max_ts = latest_fin_event_ts evs in
     let (min_ts, max_ts) =
-      Warden.quest_window_bounds ~ledger_window:lw ~fin_max_ts ~session_floor:floor ~phase () in
+      Warden.quest_window_bounds ?red_ink_floor ~ledger_window:lw ~fin_max_ts ~session_floor:floor ~phase () in
     let markers = cached_session_markers cache sf in
     Warden.filter_turns_for_quest_in_session ~quest:q ~extra_in_scope ?min_ts ?max_ts ?after_step ~markers turns
 
@@ -716,32 +735,40 @@ let count_quest_human_turns_fast ~quests ~q_evs ~ds ~pds ~ads =
 
 let load_human_log_target target ~phase ~after_step ~limit ~dirs ~pi_dirs ~agy_dirs =
   let root = current_root () in
-  let (q, lw, extra_in_scope, discovered, ws) =
+  let (q, lw, extra_in_scope, events) =
     match target with
     | `Quest q ->
-        let (disc, ws) = discover_quest_sessions ~allow_retro_scan:true q ~dirs ~pi_dirs ~agy_dirs in
-        (q, quest_ledger_window q, [], disc, ws)
+        let evs =
+          Red_ink_io.load_all_events_for_target ~root ~target_kind:Red_ink.Quest ~target_slug:q in
+        (q, quest_ledger_window q, [], evs)
     | `Map m ->
-        let events =
+        let evs =
           Red_ink_io.load_all_events_for_target ~root ~target_kind:Red_ink.Map ~target_slug:m in
         let (_, child_slugs) = map_raw_and_child_slugs ~root m in
-        let (disc, ws) = discover_map_sessions ~root ~m ~events ~dirs ~pi_dirs ~agy_dirs in
-        (m, None, child_slugs, disc, ws) in
+        (m, None, child_slugs, evs) in
+  let (discovered, ws) =
+    discover_target_sessions ~root ~target ~events ~allow_retro_scan:true ~dirs ~pi_dirs ~agy_dirs in
+  let ri_floor = red_ink_floor events in
   let cache = create_session_scan_cache () in
   let human_discovered =
     List.filter
-      (fun (sf, _, _, _) -> not (Metrics_io.is_cold_subagent_turns (cached_turns cache sf)))
+      (fun (d : discovered_session) -> not (Metrics_io.is_cold_subagent_turns (cached_turns cache d.ds_sf)))
       discovered in
-  let sessions = List.map (fun ((sf : Metrics_io.session_file), _, _, _) -> sf.sf_sid) human_discovered in
+  let sessions = List.map (fun (d : discovered_session) -> d.ds_sf.sf_sid) human_discovered in
   let raw =
-    List.concat_map (fun ((sf : Metrics_io.session_file), evs, fallback, session_floor) ->
+    List.concat_map (fun (d : discovered_session) ->
+        let sf = d.ds_sf and evs = d.ds_events and fallback = d.ds_fallback_phase in
         let step_markers =
           if evs <> [] then []
           else
             match fst (cached_texts cache sf) with
             | Some text -> Warden.infer_session_step_phases text
             | None -> [] in
-        load_quest_turns_for_session ~cache ~q ~extra_in_scope ~lw ~sf ~evs ?session_floor ~phase ?after_step ()
+        let scoped_ri_floor = if d.ds_red_ink_associated then ri_floor else None in
+        let session_floor =
+          if d.ds_red_ink_associated then clamp_floor_opt d.ds_floor ri_floor else d.ds_floor in
+        load_quest_turns_for_session ~cache ~q ~extra_in_scope ~lw ~sf ~evs
+          ?session_floor ?red_ink_floor:scoped_ri_floor ~phase ?after_step ()
         |> List.map (fun (ht : Tx.human_turn) ->
                let turn_phase =
                  if evs <> [] then Warden.assign_phase ~turn_ts:ht.ht_ts ~events:evs ~fallback
@@ -884,49 +911,20 @@ let load_feedback_records ~quests =
        | None -> None)
 
 let load_red_ink_human_turns q ~events ~ds ~pds ~ads =
+  let root = current_root () in
   let lw = quest_ledger_window q in
   let cache = create_session_scan_cache () in
-  let (raw_discovered, w1) =
-    discover_quest_sessions_in ~allow_retro_scan:true q ~ds ~pds ~ads in
-  let discovered =
-    List.map (fun (sf, evs, _, session_floor) -> (sf, evs, session_floor)) raw_discovered in
-  let (sid_entries, w2) =
-    match Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:q events with
-    | Ok sess ->
-        (match sess.s_session_id with
-         | Some sid ->
-             let (sf_opt, w_sid) = Metrics_io.find_session_file_in ~sid ~ds ~pds ~ads in
-             (match sf_opt with
-              | Some (sf : Metrics_io.session_file) ->
-                  if List.exists (fun ((d_sf : Metrics_io.session_file), _, _) -> d_sf.sf_path = sf.sf_path) discovered then ([], w_sid)
-                  else ([ (sf, [], None) ], w_sid)
-              | None -> ([], w_sid))
-         | None -> ([], []))
-    | Error _ -> ([], []) in
-  let dedup_entries =
-    List.fold_left (fun acc ((sf : Metrics_io.session_file), evs, floor) ->
-        if List.exists (fun ((x : Metrics_io.session_file), _, _) -> x.sf_path = sf.sf_path) acc then acc
-        else (sf, evs, floor) :: acc)
-      [] (discovered @ sid_entries)
-    |> List.rev in
-  let red_ink_start_ts =
-    match Red_ink.latest_run_events events with
-    | ev :: _ when ev.ev_kind = Red_ink.Start -> Tx.seconds ev.ev_ts
-    | _ -> None in
-  let ri_floor =
-    Warden.session_turn_floor ~event_min_ts:red_ink_start_ts ~mention_min_ts:None () in
-  let clamp_floor session_floor =
-    match session_floor, ri_floor with
-    | Some a, Some b -> Some (Float.min a b)
-    | (Some _ as a), None -> a
-    | None, b -> b in
+  let (discovered, ws) =
+    discover_target_sessions_in ~root ~target:(`Quest q) ~events ~allow_retro_scan:true ~ds ~pds ~ads in
+  let ri_floor = red_ink_floor events in
   let turns =
-    List.concat_map (fun (sf, evs, session_floor) ->
-        load_quest_turns_for_session ~cache ~q ~lw ~sf ~evs
-          ?session_floor:(clamp_floor session_floor)
+    List.concat_map (fun (d : discovered_session) ->
+        load_quest_turns_for_session ~cache ~q ~lw ~sf:d.ds_sf ~evs:d.ds_events
+          ?session_floor:(clamp_floor_opt d.ds_floor ri_floor)
+          ?red_ink_floor:(if d.ds_red_ink_associated then ri_floor else None)
           ~phase:(Some "red-ink") ())
-      dedup_entries in
-  (turns, Metrics_io.dedup_warnings (w1 @ w2))
+      discovered in
+  (turns, ws)
 
 (* Ticket #53: all-or-nothing numstat churn across unique handed-off commits.
    Binary '-' fields count as 0. Returns None if there are no handoff commits
@@ -1137,40 +1135,36 @@ let load_map m ~resolved =
     match resolved with
     | None -> ([], [], 0, [])
     | Some (ds, pds, ads) ->
-        let (discovered, w_disc) = discover_map_sessions_in ~root ~m ~events:red_ink_events ~ds ~pds ~ads in
+        let (discovered, w_disc) =
+          discover_target_sessions_in ~root ~target:(`Map m) ~events:red_ink_events
+            ~allow_retro_scan:true ~ds ~pds ~ads in
         let cache = create_session_scan_cache () in
         let human_discovered =
           List.filter
-            (fun (sf, _, _, _) -> not (Metrics_io.is_cold_subagent_turns (cached_turns cache sf)))
+            (fun (d : discovered_session) -> not (Metrics_io.is_cold_subagent_turns (cached_turns cache d.ds_sf)))
             discovered in
         let traces =
-          List.map (fun (sf, _, _, _) -> trace_of_session_file ~node:"(map)" sf) human_discovered in
-        let red_ink_start_ts =
-          match Red_ink.latest_run_events red_ink_events with
-          | ev :: _ when ev.ev_kind = Red_ink.Start -> Tx.seconds ev.ev_ts
-          | _ -> None in
-        let ri_floor =
-          Warden.session_turn_floor ~event_min_ts:red_ink_start_ts ~mention_min_ts:None () in
-        let clamp_floor session_floor =
-          match session_floor, ri_floor with
-          | Some a, Some b -> Some (Float.min a b)
-          | (Some _ as a), None -> a
-          | None, b -> b in
+          List.map (fun (d : discovered_session) -> trace_of_session_file ~node:"(map)" d.ds_sf) human_discovered in
+        let ri_floor = red_ink_floor red_ink_events in
         let ri_turns =
           if red_ink_events = [] then []
           else
-            List.concat_map (fun (sf, evs, _, session_floor) ->
+            List.concat_map (fun (d : discovered_session) ->
                 load_quest_turns_for_session ~cache ~q:m ~extra_in_scope:child_slugs ~lw:None
-                  ~sf ~evs ?session_floor:(clamp_floor session_floor)
+                  ~sf:d.ds_sf ~evs:d.ds_events
+                  ?session_floor:(clamp_floor_opt d.ds_floor ri_floor)
+                  ?red_ink_floor:(if d.ds_red_ink_associated then ri_floor else None)
                   ~phase:(Some "red-ink") ())
               human_discovered in
         let kept_keys = Hashtbl.create 32 in
-        List.iter (fun ((sf : Metrics_io.session_file), evs, _, session_floor) ->
+        List.iter (fun (d : discovered_session) ->
             let kept =
               load_quest_turns_for_session ~cache ~q:m ~extra_in_scope:child_slugs ~lw:None
-                ~sf ~evs ?session_floor ~phase:None () in
+                ~sf:d.ds_sf ~evs:d.ds_events ?session_floor:d.ds_floor
+                ?red_ink_floor:(if d.ds_red_ink_associated then ri_floor else None)
+                ~phase:None () in
             List.iter (fun (ht : Tx.human_turn) ->
-                Hashtbl.replace kept_keys (sf.sf_sid, ht.ht_step, ht.ht_source) ()) kept)
+                Hashtbl.replace kept_keys (d.ds_sf.sf_sid, ht.ht_step, ht.ht_source) ()) kept)
           human_discovered;
         (traces, ri_turns, Hashtbl.length kept_keys, w_disc) in
   let qe = {

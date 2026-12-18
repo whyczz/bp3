@@ -2478,14 +2478,21 @@ let session_turn_floor ?(pad_s = 120.) ~event_min_ts ~mention_min_ts () =
    Real quests with ledger entries scope to [first_edge_ts - pad, upper] so
    shared multi-quest sessions never starve the 200-row cap on earlier quests
    (Ticket #14). Proposed quests (no ledger) and explicit pre-induct phases
-   (init | red-ink) fall back to session_turn_floor. *)
-let quest_window_bounds ?(pad_s = 120.) ~ledger_window ~fin_max_ts ~session_floor ~phase () =
+   (init | red-ink) fall back to session_turn_floor. When a session is
+   explicitly Red-Ink-associated (Ticket #115), callers pass ?red_ink_floor to
+   widen the lower bound strictly for that session without relaxing unrelated
+   sessions. *)
+let quest_window_bounds ?(pad_s = 120.) ?red_ink_floor ~ledger_window ~fin_max_ts ~session_floor ~phase () =
   let pre_induct = match phase with Some ("init" | "red-ink") -> true | _ -> false in
   match ledger_window with
   | None -> (session_floor, None)
   | Some _ when pre_induct -> (session_floor, None)
   | Some lw ->
-      let min_ts = Some (lw.lw_first_ts -. pad_s) in
+      let base_min = lw.lw_first_ts -. pad_s in
+      let min_ts =
+        match red_ink_floor with
+        | Some ri_lo -> Some (Float.min base_min ri_lo)
+        | None -> Some base_min in
       let max_ts =
         if not lw.lw_terminal then None
         else

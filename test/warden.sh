@@ -723,7 +723,7 @@ cat > "$bleed_agy/conv-c48968f5/.system_generated/logs/transcript_full.jsonl" <<
 EOF
 
 out_qa_hl=$(bp warden human-log 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
-assert jq -e '.ok == true and ([.interactions[].step] == [10, 20, 860])' <<< "$out_qa_hl" >/dev/null
+assert jq -e '.ok == true and ([.interactions[].step] == [1, 2, 10, 20, 860]) and ([.interactions[].phase] == ["red-ink", "red-ink", "induct", "induct", "fin"])' <<< "$out_qa_hl" >/dev/null
 out_qa_w=$(bp warden 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
 assert jq -e '.ok == true and .human_turns_count == 3 and all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_qa_w" >/dev/null
 out_qb_hl=$(bp warden human-log 2026-12-05-qbeta --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
@@ -1615,5 +1615,80 @@ git add src/evidence.ml test/test_tree_cli.ml && git commit -qm "fix: change str
 out_d_neg=$(bp warden 2026-12-18-qdiff --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits") and any(.findings[]; .rule == "post_land_test_coverage" and .observed == "2 commits")' <<< "$out_d_neg" >/dev/null
 git checkout -q master
+
+# 31. Ticket #115: Red Ink session joins across released draft desk + compaction (plus negative unrelated-session LGTM)
+mkdir -p docs/quests/2026-12-18-qri-compact docs/quests/2026-12-18-qri-unrel
+cat > docs/quests/2026-12-18-qri-compact/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qri-compact","status":"proposed","date":"2026-12-18","title":"RedInkCompact","tldr":"Verify Red Ink session join across compaction and draft release.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r","-> ok:true"],"success_picture":["s"],"preflight_research":{"mode":"full","summary":"s","files_read":["a.txt"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["i"],"out":["o"]},"design":{"layout":["a.txt"],"names":["ri.1"],"concepts":["c"],"alternatives_considered":[{"option":"x","why_rejected":"y"}]},"nodes":[{"id":"node-ri-1-compact","node":"ri.1","title":"compact-red-ink-join","tldr":"Land compact red-ink node cleanly.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > docs/quests/2026-12-18-qri-unrel/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qri-unrel","status":"proposed","date":"2026-12-18","title":"RedInkUnrel","tldr":"Verify unrelated session LGTM stays unverified.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r","-> ok:true"],"success_picture":["s"],"preflight_research":{"mode":"full","summary":"s","files_read":["a.txt"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["i"],"out":["o"]},"design":{"layout":["a.txt"],"names":["ri.1"],"concepts":["c"],"alternatives_considered":[{"option":"x","why_rejected":"y"}]},"nodes":[{"id":"node-ri-1-unrel","node":"ri.1","title":"unrel-red-ink-check","tldr":"Land unrel red-ink node cleanly.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-18-qri-compact/quest.json docs/quests/2026-12-18-qri-unrel/quest.json && git commit -qm "docs: frame qri-compact and qri-unrel"
+
+# Run Red Ink on an isolated draft desk across two compacted sessions (s1 via BP3_SESSION_ID, s2 via PI_SESSION_ID), then release the draft desk
+d_ri=$(bp harness desk prepare --draft red-ink-2026-12-18-qri-compact | jq -r .path)
+(cd "$d_ri" && env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-s1 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink start --quest 2026-12-18-qri-compact >/dev/null)
+(cd "$d_ri" && env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-s1 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink tick 2026-12-18-qri-compact >/dev/null)
+(cd "$d_ri" && env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-s1 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink advance 2026-12-18-qri-compact --owner-quote "shape lgtm from s1" >/dev/null)
+(cd "$d_ri" && env -u BP3_SESSION_ID PI_SESSION_ID=pi-ri-s2 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink tick 2026-12-18-qri-compact >/dev/null)
+(cd "$d_ri" && env -u BP3_SESSION_ID PI_SESSION_ID=pi-ri-s2 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink advance 2026-12-18-qri-compact --owner-quote "output lgtm from compacted s2" >/dev/null)
+(cd "$d_ri" && env -u BP3_SESSION_ID PI_SESSION_ID=pi-ri-s2 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink finish 2026-12-18-qri-compact >/dev/null)
+bp harness desk release --draft red-ink-2026-12-18-qri-compact >/dev/null
+
+# Backdate Red Ink events to 2 hours before induct so ledger window would exclude them without red_ink_floor
+t_rc_now=$(date -u +%s)
+t_rc_ri=$((t_rc_now - 7200))
+sqlite3 "$BP3_DB" "
+  UPDATE red_ink_events SET ts='$(iso_of "$t_rc_ri")' WHERE target_slug='2026-12-18-qri-compact' AND seq=1;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 10)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=2;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 20)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=3;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 40)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=4;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 60)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=5;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 70)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=6;
+"
+
+# Induct & land qri-compact later in a third session conv-induct-s3
+bp q c 2026-12-18-qri-compact --file docs/quests/2026-12-18-qri-compact/quest.json >/dev/null
+echo qrc >> a.txt && git add a.txt && git commit -qm "feat: qri-compact n1"
+sha_rc1=$(git rev-parse HEAD)
+bp q 2026-12-18-qri-compact n node-ri-1-compact e handoff --commit "$sha_rc1" --reason "rc1" >/dev/null
+bp q 2026-12-18-qri-compact n node-ri-1-compact e grade --verdict ship --reason "clean" >/dev/null
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES ($repo_id, '2026-12-18-qri-compact', 'conv-induct-s3', 'agy', '$(iso_of "$t_rc_now")', '$(iso_of "$t_rc_now")', '[{\"phase\":\"induct\",\"ts\":$t_rc_now}]');"
+
+rc_agy="$work/rc-agy"
+rc_pi="$work/rc-pi"
+mkdir -p "$rc_agy/conv-ri-s1/.system_generated/logs" "$rc_agy/conv-induct-s3/.system_generated/logs" "$rc_pi"
+cat > "$rc_agy/conv-ri-s1/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_rc_ri + 15)))","content":"<USER_REQUEST>\nshape lgtm from s1\n</USER_REQUEST>"}
+EOF
+cat > "$rc_pi/2026-12-18_pi-ri-s2.jsonl" <<EOF
+{"type":"session","version":3,"id":"pi-ri-s2","timestamp":"$(iso_of $((t_rc_ri + 35)))","cwd":"$work/repo"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"$(iso_of $((t_rc_ri + 50)))","message":{"role":"user","content":"output lgtm from compacted s2"}}
+EOF
+cat > "$rc_agy/conv-induct-s3/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of "$t_rc_now")","content":"<USER_REQUEST>\n/induct 2026-12-18-qri-compact\n</USER_REQUEST>"}
+EOF
+
+out_rc_w=$(bp warden 2026-12-18-qri-compact --dir "$work/empty" --pi-dir "$rc_pi" --agy-dir "$rc_agy")
+assert jq -e '.ok == true and all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_rc_w" >/dev/null
+out_rc_hl=$(bp warden human-log 2026-12-18-qri-compact --dir "$work/empty" --pi-dir "$rc_pi" --agy-dir "$rc_agy")
+assert jq -e '.ok == true and any(.interactions[]; .session_id == "conv-ri-s1" and .phase == "red-ink" and (.human_said | contains("shape lgtm from s1"))) and any(.interactions[]; .session_id == "pi-ri-s2" and .phase == "red-ink" and (.human_said | contains("output lgtm from compacted s2"))) and any(.interactions[]; .session_id == "conv-induct-s3" and .phase == "induct")' <<< "$out_rc_hl" >/dev/null
+
+# Negative regression: unrelated session containing "lgtm" at matching timestamp MUST still fire red_ink_lgtm_unverified
+env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-real BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 red-ink start --quest 2026-12-18-qri-unrel >/dev/null
+env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-real BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 red-ink advance 2026-12-18-qri-unrel --owner-quote "lgtm" >/dev/null
+env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-real BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 red-ink finish 2026-12-18-qri-unrel --cancel >/dev/null
+unrel_agy="$work/unrel-agy"
+mkdir -p "$unrel_agy/conv-ri-real/.system_generated/logs" "$unrel_agy/conv-bystander-lgtm/.system_generated/logs"
+t_unrel_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+cat > "$unrel_agy/conv-ri-real/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_unrel_iso","content":"<USER_REQUEST>\n/red-ink 2026-12-18-qri-unrel\n</USER_REQUEST>"}
+EOF
+cat > "$unrel_agy/conv-bystander-lgtm/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_unrel_iso","content":"<USER_REQUEST>\nlgtm\n</USER_REQUEST>"}
+EOF
+out_unrel_w=$(bp warden 2026-12-18-qri-unrel --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unrel_agy")
+assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity == "major" and .evidence_ref == "red-ink:2026-12-18-qri-unrel#shape")' <<< "$out_unrel_w" >/dev/null
 
 printf 'warden tests: ok (%s assertions)\n' "$checks"

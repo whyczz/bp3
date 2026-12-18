@@ -321,4 +321,14 @@ ho_closed=$(ri status m-demo --format handoff) || fail "closed handoff failed: $
 [ "$(printf '%s\n' "$ho_closed" | wc -l | tr -d ' ')" -eq 1 ] || fail "closed handoff must be 1 line: $ho_closed"
 printf '%s\n' "$ho_closed" | grep -qF "red-ink map:m-demo [canceled]" || fail "closed handoff text: $ho_closed"
 
+# 10. Ticket #115: record resolved session_id on every transition (BP3_SESSION_ID -> PI_SESSION_ID -> quest_sessions)
+repo_id_115=$(sqlite3 "$BP3_DB" "SELECT repo_id FROM repos LIMIT 1;")
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES ($repo_id_115, 'demo', 'sess-qs-fallback-3', 'pi', '2026-12-18T09:00:00Z', '2026-12-18T09:05:00Z', '[{\"phase\":\"red-ink\",\"ts\":1797584400}]');"
+env -u PI_SESSION_ID BP3_SESSION_ID=sess-bp3-1 BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 red-ink start --quest demo >/dev/null || fail "t115 start failed"
+env -u BP3_SESSION_ID PI_SESSION_ID=sess-pi-2 BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 red-ink tick demo >/dev/null || fail "t115 tick failed"
+env -u BP3_SESSION_ID -u PI_SESSION_ID BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 red-ink advance demo --owner-quote "lgtm shape" >/dev/null || fail "t115 advance failed"
+env -u PI_SESSION_ID BP3_SESSION_ID=sess-bp3-4 BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 red-ink finish demo >/dev/null || fail "t115 finish failed"
+sids_115=$(sqlite3 "$BP3_DB" "SELECT json_extract(payload_json, '$.session_id') FROM red_ink_events WHERE target_slug='demo' AND seq >= (SELECT MAX(seq) FROM red_ink_events WHERE target_slug='demo' AND kind='start') ORDER BY seq ASC;" | paste -sd, -)
+[ "$sids_115" = "sess-bp3-1,sess-pi-2,sess-qs-fallback-3,sess-bp3-4" ] || fail "t115 session_ids mismatch: got '$sids_115'"
+
 echo "red-ink tests: ok"

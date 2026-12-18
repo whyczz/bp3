@@ -386,9 +386,40 @@ let case_compact_handoff_bounded_digests_and_closed_summary _ =
   assert_equal ~printer:Fun.id "red-ink map:m-big [canceled] sha=abcdef012345 lgtms=7\n"
     (Red_ink.compact_handoff s_can)
 
+let case_ticket_115_session_ids_collected_across_transitions _ =
+  let ev0 =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/demo/quest.red-ink.json" ]
+      ~baseline_items:[ "a" ] ~shape_hash:"h1" ~session_id:"s1"
+      ~artifact_sha256:"sha0" ~ts:"2026-12-18T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"demo" [ ev0 ]) in
+  assert_equal ~printer:(String.concat ",") [ "s1" ] s0.s_session_ids;
+  let step_sid ?session_id ~ts s cmd =
+    let ev = expect_ok (Red_ink.transition ?session_id ~artifact_sha256:"sha1" ~ts s cmd) in
+    (ev, Red_ink.apply_event s ev) in
+  (* Duplicate session_id is deduped; new compacted session_id appends in order *)
+  let (ev1, s1) = step_sid ~session_id:"s1" ~ts:"2026-12-18T10:01:00Z" s0
+      (Red_ink.Cmd_tick { pivot_note = None; shape_hash = "h1" }) in
+  let (ev2, s2) = step_sid ~session_id:"s2" ~ts:"2026-12-18T10:02:00Z" s1
+      (Red_ink.Cmd_advance { owner_quote = "lgtm shape"; shape_hash = "h1"; baseline_items = None; baseline_metrics = None }) in
+  (* Omitting ?session_id preserves existing lineage *)
+  let (ev3, s3) = step_sid ~ts:"2026-12-18T10:03:00Z" s2
+      (Red_ink.Cmd_back { target_slice = "shape"; reason = "revisit"; shape_hash = "h1" }) in
+  let (ev4, s4) = step_sid ~session_id:"s3" ~ts:"2026-12-18T10:04:00Z" s3
+      (Red_ink.Cmd_advance { owner_quote = "lgtm shape 2"; shape_hash = "h1"; baseline_items = None; baseline_metrics = None }) in
+  let (ev5, s5) = step_sid ~session_id:"s4" ~ts:"2026-12-18T10:05:00Z" s4
+      (Red_ink.Cmd_finish { cancel = false }) in
+  assert_equal ~printer:(String.concat ",") [ "s1"; "s2"; "s3"; "s4" ] s5.s_session_ids;
+  let folded = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"demo" [ ev0; ev1; ev2; ev3; ev4; ev5 ]) in
+  assert_equal ~printer:(String.concat ",") [ "s1"; "s2"; "s3"; "s4" ] folded.s_session_ids;
+  (* Legacy run with no session_id on any event folds cleanly to [] *)
+  let (_, s_legacy) = start_quest_sess () in
+  assert_equal ~printer:(String.concat ",") [] s_legacy.s_session_ids
+
 let () =
   run_test_tt_main
     ("red_ink" >::: [
+       "case_ticket_115_session_ids_collected_across_transitions" >:: case_ticket_115_session_ids_collected_across_transitions;
        "case_compact_handoff_bounded_digests_and_closed_summary" >:: case_compact_handoff_bounded_digests_and_closed_summary;
        "case_diff_items_and_first_shape_advance_immutability" >:: case_diff_items_and_first_shape_advance_immutability;
        "case_unrecorded_rounds_warning_threshold_skew_and_suppression" >:: case_unrecorded_rounds_warning_threshold_skew_and_suppression;

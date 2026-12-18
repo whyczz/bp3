@@ -3358,8 +3358,54 @@ let case_ticket_118_stacked_ancestor_multi_active_quest _ =
     (Warden.count_active_units ~stacked_edges:[ edge_active_succ; edge_32_33 ]
        ~active:[ "q-3-1"; "q-3-2"; "q-3-3" ] ~parallel_waves:[])
 
+let case_ticket_115_red_ink_window_bounds_and_unverified_negative _ =
+  let pair_s (a, b) =
+    let f = function None -> "None" | Some x -> Printf.sprintf "Some(%.1f)" x in
+    f a ^ "," ^ f b in
+  let lw_done = { Warden.lw_first_ts = 5000.; lw_last_ts = 5200.; lw_terminal = true } in
+  (* Red-Ink-associated session widens lower bound to red_ink_floor while keeping terminal upper bound *)
+  assert_equal ~printer:pair_s (Some 2000., Some 5320.)
+    (Warden.quest_window_bounds ~red_ink_floor:2000. ~ledger_window:(Some lw_done)
+       ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Non-Red-Ink session (red_ink_floor omitted) stays strictly at lw_first_ts - pad_s (Ticket #14 isolation) *)
+  assert_equal ~printer:pair_s (Some 4880., Some 5320.)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done)
+       ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Later red_ink_floor never shrinks base_min *)
+  assert_equal ~printer:pair_s (Some 4880., Some 5320.)
+    (Warden.quest_window_bounds ~red_ink_floor:6000. ~ledger_window:(Some lw_done)
+       ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Negative regression: unrelated session containing plain "lgtm" neither matches retro targeting
+     nor satisfies plug_red_ink_lgtm_integrity *)
+  let unrelated_line =
+    {|{"step_index":1,"type":"USER_INPUT","created_at":"2026-12-18T10:00:30Z","content":"lgtm shape"}|} in
+  assert_bool "plain lgtm line does not target quest"
+    (not (Warden.retro_line_targets_quest "2026-12-18-q-unrel" unrelated_line));
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/2026-12-18-q-unrel/quest.red-ink.json" ]
+      ~baseline_items:[ "a" ] ~shape_hash:"h0" ~session_id:"s-ri"
+      ~artifact_sha256:"sha0" ~ts:"2026-12-18T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"2026-12-18-q-unrel" [ start_ev ]) in
+  let adv =
+    Result.get_ok
+      (Red_ink.transition ~session_id:"s-ri" ~artifact_sha256:"sha1" ~ts:"2026-12-18T10:01:00Z" s0
+         (Red_ink.Cmd_advance { owner_quote = "lgtm shape"; shape_hash = "h0"; baseline_items = None; baseline_metrics = None })) in
+  let real_turn = {
+    Tx.ht_step = 1; ht_ts = Option.get (Tx.seconds "2026-12-18T10:00:05Z");
+    ht_iso = "2026-12-18T10:00:05Z"; ht_source = "user_input";
+    ht_agent_asked = ""; ht_human_said = "/red-ink 2026-12-18-q-unrel"; ht_nearby_edges = [];
+  } in
+  let fs =
+    Warden.run
+      (mk_ev [ mk_quest ~quest:"2026-12-18-q-unrel" ~nodes:[]
+                 ~red_ink_events:[ start_ev; adv ] ~red_ink_human_turns:[ real_turn ] () ]) in
+  assert_bool "missing associated LGTM still fires red_ink_lgtm_unverified"
+    (has_rule "red_ink_lgtm_unverified" fs)
+
 let suite =
   "warden" >::: [
+    "case_ticket_115_red_ink_window_bounds_and_unverified_negative" >:: case_ticket_115_red_ink_window_bounds_and_unverified_negative;
     "case_ticket_118_stacked_ancestor_multi_active_quest" >:: case_ticket_118_stacked_ancestor_multi_active_quest;
     "case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second" >:: case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second;
     "case_map_target_red_ink_plugs_scope_and_attribution" >:: case_map_target_red_ink_plugs_scope_and_attribution;
