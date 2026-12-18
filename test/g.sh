@@ -1701,4 +1701,53 @@ out_ub=$(cd "$unborn_repo" && env -u BP3_ROOT BP3_DB="$unborn_db" BP3_Q_BIN="$wo
 echo "$out_ub" | jq -e '.ok == true and .quest == "unborn-q"' >/dev/null || fail "unborn HEAD q c json: $out_ub"
 [ "$(sqlite3 "$unborn_db" "SELECT COALESCE(commit_sha, 'NULL') FROM ledger_events WHERE quest = 'unborn-q' AND node = '' AND edge = 'create';")" = "NULL" ] || fail "unborn HEAD expected NULL commit_sha"
 
+# --- Ticket #132 & #124: strict bp3 q check --file (path, dir, slug, digest, strict flags) & embedded owner signoff lint ---
+mkdir -p "$pf_repo/docs/quests/qc-file-demo"
+cat > "$pf_repo/docs/quests/qc-file-demo/quest.json" <<'EOF'
+{"version":1,"quest":"qc-file-demo","status":"proposed","date":"2026-12-18","title":"File Check Demo","tldr":"Valid canonical quest book.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"Validate canonical quest check behavior.","kind":"code","lane":"micro","intent":"Implement check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}
+EOF
+cat > "$pf_repo/docs/quests/qc-file-demo/quest.red-ink.json" <<'EOF'
+{"version":1,"quest":"qc-file-demo","status":"proposed","date":"2026-12-18","title":"File Check Demo","tldr":"Broken working copy with empty node tldr.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"","kind":"code","lane":"micro","intent":"Implement check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}
+EOF
+cat > "$work/other-slug-quest.json" <<'EOF'
+{"version":1,"quest":"different-quest","status":"proposed","date":"2026-12-18","title":"Other","tldr":"Mismatched slug.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"Valid single-line summary for node.","kind":"code","lane":"micro","intent":"Implement check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}
+EOF
+# 1. Missing file and directory path -> E_NOT_FOUND (exit 2)
+rc=0; out_nf=$(pf_bp3 q check qc-file-demo --file /nonexistent/quest.json 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "q check missing --file rc=$rc: $out_nf"
+echo "$out_nf" | jq -e '.ok == false and .error.code == "E_NOT_FOUND"' >/dev/null || fail "q check missing --file code: $out_nf"
+rc=0; out_dir=$(pf_bp3 q check qc-file-demo --file "$work" 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "q check directory --file rc=$rc: $out_dir"
+echo "$out_dir" | jq -e '.ok == false and .error.code == "E_NOT_FOUND"' >/dev/null || fail "q check directory --file code: $out_dir"
+# 2. Unknown flag & duplicate flag -> E_USAGE (exit 2)
+rc=0; out_unk=$(pf_bp3 q check qc-file-demo --commit abc123 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "q check unknown flag rc=$rc: $out_unk"
+echo "$out_unk" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "q check unknown flag code: $out_unk"
+rc=0; out_dup=$(pf_bp3 q check qc-file-demo --file docs/quests/qc-file-demo/quest.json --file docs/quests/qc-file-demo/quest.red-ink.json 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "q check duplicate --file rc=$rc: $out_dup"
+echo "$out_dup" | jq -e '.ok == false and .error.code == "E_USAGE"' >/dev/null || fail "q check duplicate --file code: $out_dup"
+# 3. Mismatched spec.quest -> E_INVALID_SPEC (exit 1)
+rc=0; out_mis=$(pf_bp3 q check qc-file-demo --file "$work/other-slug-quest.json" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "q check slug mismatch rc=$rc: $out_mis"
+echo "$out_mis" | jq -e '.ok == false and .error.code == "E_INVALID_SPEC" and .error.facts.expected_quest == "qc-file-demo" and .error.facts.actual_quest == "different-quest"' >/dev/null || fail "q check slug mismatch code: $out_mis"
+# 4. Canonical quest.json passes with resolved file & digest; broken relative & absolute working copies fail exit 1 with working copy's file & distinct digest
+out_canon=$(pf_bp3 q check qc-file-demo --format json) || fail "q check canonical failed: $out_canon"
+canon_dig=$(echo "$out_canon" | jq -r .digest)
+echo "$out_canon" | jq -e '.ok == true and (.file | endswith("docs/quests/qc-file-demo/quest.json")) and (.digest | test("^[0-9a-f]{32}$"))' >/dev/null || fail "q check canonical json: $out_canon"
+rc=0; out_rel=$(pf_bp3 q check qc-file-demo --file docs/quests/qc-file-demo/quest.red-ink.json --format json 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "q check broken relative --file rc=$rc: $out_rel"
+rel_dig=$(echo "$out_rel" | jq -r .digest)
+echo "$out_rel" | jq -e '.ok == false and (.file | endswith("docs/quests/qc-file-demo/quest.red-ink.json")) and (.digest | test("^[0-9a-f]{32}$")) and any(.findings[]; .rule_id == "chapter.missing_node_tldr" and .severity == "major")' >/dev/null || fail "q check broken relative --file json: $out_rel"
+[ "$rel_dig" != "$canon_dig" ] || fail "broken working copy digest matched canonical digest"
+rc=0; out_abs=$(pf_bp3 q check qc-file-demo --file "$pf_repo/docs/quests/qc-file-demo/quest.red-ink.json" --format json 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "q check broken absolute --file rc=$rc: $out_abs"
+[ "$(echo "$out_abs" | jq -r .digest)" = "$rel_dig" ] || fail "absolute and relative --file digests differed"
+[ "$(echo "$out_abs" | jq -r .file)" = "$(echo "$out_rel" | jq -r .file)" ] || fail "absolute and relative --file resolved paths differed"
+# 5. Embedded pre-code owner signoff prose emits Minor chapter.embedded_owner_signoff (exit 0)
+cat > "$work/signoff-quest.json" <<'EOF'
+{"version":1,"quest":"qc-file-demo","status":"proposed","date":"2026-12-18","title":"Signoff Lint Demo","tldr":"Check embedded owner signoff lint.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-snap-1-capture","node":"snap.1","title":"snap-capture","tldr":"Capture snapshot after owner signoff.","kind":"code","lane":"micro","intent":"Before snap.1, require owner agreement on retention policy.","output":"src/snap.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}
+EOF
+out_so=$(pf_bp3 q check qc-file-demo --file "$work/signoff-quest.json" --format json) || fail "q check embedded signoff should exit 0 (minor): $out_so"
+echo "$out_so" | jq -e '.ok == true and .counts.minor >= 1 and any(.findings[]; .rule_id == "chapter.embedded_owner_signoff" and .severity == "minor" and .evidence == "node-snap-1-capture")' >/dev/null || fail "q check embedded signoff json: $out_so"
+
 echo "g tests: ok"

@@ -744,43 +744,175 @@ let mentions_skills_install (n : Quest_spec.node_spec) =
        (fun s -> contains_substr_ci ~haystack:s ~needle:"skills install")
        n.acceptance.prove_by
 
+let ancestors_of (ns : Quest_spec.node_spec list) (start_id : string) : (string, bool) Hashtbl.t =
+  let deps_tbl = Hashtbl.create (List.length ns) in
+  List.iter
+    (fun (n : Quest_spec.node_spec) ->
+      Hashtbl.replace deps_tbl (Store.canon_node_id n.id)
+        (List.map Store.canon_node_id n.depends_on))
+    ns;
+  let start_cid = Store.canon_node_id start_id in
+  let visited = Hashtbl.create (List.length ns) in
+  let rec dfs stack =
+    match stack with
+    | [] -> ()
+    | cid :: rest ->
+        let deps = Option.value (Hashtbl.find_opt deps_tbl cid) ~default:[] in
+        let next =
+          List.filter
+            (fun d ->
+              if d = start_cid || Hashtbl.mem visited d then false
+              else (Hashtbl.replace visited d true; true))
+            deps in
+        dfs (next @ rest) in
+  dfs [ start_cid ];
+  visited
+
+let normalize_spaces s =
+  let n = String.length s in
+  let buf = Buffer.create n in
+  let rec go i prev_sp =
+    if i >= n then ()
+    else
+      match s.[i] with
+      | ' ' | '\t' | '\n' | '\r' ->
+          if not prev_sp then Buffer.add_char buf ' ';
+          go (i + 1) true
+      | c ->
+          Buffer.add_char buf c;
+          go (i + 1) false in
+  go 0 true;
+  String.trim (Buffer.contents buf)
+
+let pre_code_owner_signoff_phrases = [
+  "require owner agreement";
+  "requires owner agreement";
+  "require owner approval";
+  "requires owner approval";
+  "require owner signoff";
+  "requires owner signoff";
+  "require owner sign-off";
+  "requires owner sign-off";
+  "require owner confirmation";
+  "requires owner confirmation";
+  "require explicit owner";
+  "requires explicit owner";
+  "require human signoff";
+  "requires human signoff";
+  "require human sign-off";
+  "requires human sign-off";
+  "require human approval";
+  "requires human approval";
+  "get owner agreement";
+  "get owner approval";
+  "get owner signoff";
+  "get owner sign-off";
+  "get owner confirmation";
+  "need owner agreement";
+  "needs owner agreement";
+  "need owner approval";
+  "needs owner approval";
+  "need owner signoff";
+  "needs owner signoff";
+  "need owner sign-off";
+  "needs owner sign-off";
+  "await owner agreement";
+  "await owner approval";
+  "await owner signoff";
+  "await owner sign-off";
+  "awaiting owner agreement";
+  "awaiting owner approval";
+  "awaiting owner signoff";
+  "awaiting owner sign-off";
+  "wait for owner agreement";
+  "wait for owner approval";
+  "wait for owner signoff";
+  "wait for owner sign-off";
+  "owner must approve";
+  "owner must agree";
+  "owner must sign off";
+  "owner must sign-off";
+  "owner must confirm";
+  "owner approval before";
+  "owner agreement before";
+  "owner signoff before";
+  "owner sign-off before";
+  "owner sign off before";
+  "human approval before";
+  "human signoff before";
+  "human sign-off before";
+  "confirm with owner before";
+  "confirm with the owner before";
+  "sign-off from owner before";
+  "signoff from owner before";
+  "sign off from owner before";
+  "approval from owner before";
+]
+
+let matches_pre_code_owner_signoff_phrase prose =
+  let norm = normalize_spaces prose in
+  if norm = "" then false
+  else
+    List.exists
+      (fun phrase -> contains_word_ci ~haystack:norm ~word:phrase)
+      pre_code_owner_signoff_phrases
+
+let check_embedded_owner_signoff (ctx : repo_ctx) =
+  let q = ctx.rc_quest in
+  if not (is_forward_only_quest q) then []
+  else
+    let ns = Quest_spec.nodes q in
+    let kind_tbl = Hashtbl.create (List.length ns) in
+    List.iter
+      (fun (n : Quest_spec.node_spec) ->
+        Hashtbl.replace kind_tbl (Store.canon_node_id n.id) n.kind)
+      ns;
+    List.filter_map
+      (fun (n : Quest_spec.node_spec) ->
+        if n.kind <> Store.Code then None
+        else
+          let up = ancestors_of ns n.id in
+          let has_gate_ancestor =
+            Hashtbl.fold
+              (fun anc _ acc ->
+                acc
+                || match Hashtbl.find_opt kind_tbl anc with
+                   | Some (Store.Human_gate | Store.Human_actor) -> true
+                   | _ -> false)
+              up false in
+          if has_gate_ancestor then None
+          else
+            let prose =
+              strip_code_and_slash_cmds
+                (String.concat "\n" ([ n.intent ] @ Option.to_list n.tldr @ n.notes)) in
+            if matches_pre_code_owner_signoff_phrase prose then
+              Some
+                (mk ~evidence:n.id Nodes "chapter.embedded_owner_signoff" Minor
+                   (Printf.sprintf
+                      "Code node %s embeds a pre-code owner signoff requirement in prose without an upstream human-gate or human-actor dependency; lift the signoff into a dedicated gate node so Warden counts it under planned_gates."
+                      n.id))
+            else None)
+      ns
+
 let check_split_skill_wiring (ctx : repo_ctx) =
   let q = ctx.rc_quest in
   if not (is_forward_only_quest q) then []
   else
     let ns = Quest_spec.nodes q in
-    let deps_tbl = Hashtbl.create (List.length ns) in
     let wiring_tbl = Hashtbl.create (List.length ns) in
     List.iter
       (fun (n : Quest_spec.node_spec) ->
         let cid = Store.canon_node_id n.id in
-        Hashtbl.replace deps_tbl cid (List.map Store.canon_node_id n.depends_on);
         let paths = tokenize_paths n.output in
         Hashtbl.replace wiring_tbl cid (List.exists is_skill_wiring_path paths))
       ns;
-    let ancestors_of start_cid =
-      let visited = Hashtbl.create (List.length ns) in
-      let rec dfs stack =
-        match stack with
-        | [] -> ()
-        | cid :: rest ->
-            let deps = Option.value (Hashtbl.find_opt deps_tbl cid) ~default:[] in
-            let next =
-              List.filter
-                (fun d ->
-                  if d = start_cid || Hashtbl.mem visited d then false
-                  else (Hashtbl.replace visited d true; true))
-                deps in
-            dfs (next @ rest) in
-      dfs [ start_cid ];
-      visited in
     let has_wiring cid = Option.value (Hashtbl.find_opt wiring_tbl cid) ~default:false in
     List.filter_map
       (fun (n : Quest_spec.node_spec) ->
         let paths = tokenize_paths n.output in
         if List.exists is_skill_md_path paths && mentions_skills_install n then
           let cid = Store.canon_node_id n.id in
-          let up = ancestors_of cid in
+          let up = ancestors_of ns n.id in
           let upstream_has_wiring =
             Hashtbl.fold (fun anc _ acc -> acc || has_wiring anc) up false in
           if has_wiring cid || upstream_has_wiring then None
@@ -810,6 +942,7 @@ let check_nodes (ctx : repo_ctx) =
   let tldr_fs = check_node_tldr ctx in
   let name_fs = check_node_name ctx in
   let split_wiring_fs = check_split_skill_wiring ctx in
+  let signoff_fs = check_embedded_owner_signoff ctx in
   let mix_fs =
     List.filter_map
       (fun (n : Quest_spec.node_spec) ->
@@ -848,7 +981,7 @@ let check_nodes (ctx : repo_ctx) =
            let ch_ts = match n.chapters with Some nc -> node_chapter_texts nc | None -> [] in
            [ n.title; n.intent ] @ Option.to_list n.tldr @ n.notes @ ch_ts)
          ns) in
-  tldr_fs @ name_fs @ mix_fs @ fanout_fs @ split_wiring_fs @ alias_fs
+  tldr_fs @ name_fs @ mix_fs @ fanout_fs @ split_wiring_fs @ signoff_fs @ alias_fs
 
 (* ---------- chapter registry & runners ---------- *)
 
@@ -913,8 +1046,10 @@ let finding_to_json f =
   let ev = match f.f_evidence with Some e -> [ ("evidence", `String e) ] | None -> [] in
   `Assoc (base @ ev)
 
-let render_json ~quest ~chapter_opt ~lifecycle findings =
+let render_json ?file ?digest ~quest ~chapter_opt ~lifecycle findings =
   let (c, m, mi) = counts findings in
+  let file_json = match file with Some f -> [ ("file", `String f) ] | None -> [] in
+  let digest_json = match digest with Some d -> [ ("digest", `String d) ] | None -> [] in
   let lc_json =
     match lifecycle with
     | Some (lc, src) ->
@@ -925,13 +1060,14 @@ let render_json ~quest ~chapter_opt ~lifecycle findings =
   `Assoc ([
     ("ok", `Bool (not (has_blocking findings)));
     ("quest", `String quest);
+  ] @ file_json @ digest_json @ [
     ("chapter", (match chapter_opt with Some cid -> `String (chapter_id_to_string cid) | None -> `Null));
   ] @ lc_json @ [
     ("counts", `Assoc [ ("critical", `Int c); ("major", `Int m); ("minor", `Int mi) ]);
     ("findings", `List (List.map finding_to_json findings));
   ])
 
-let render_table ~quest ~chapter_opt ~lifecycle findings =
+let render_table ?file ?digest ~quest ~chapter_opt ~lifecycle findings =
   let (c, m, mi) = counts findings in
   let buf = Buffer.create 256 in
   let scope_s =
@@ -948,6 +1084,10 @@ let render_table ~quest ~chapter_opt ~lifecycle findings =
   Printf.bprintf buf "bp3 q check %s (%s, lifecycle=%s): %s (critical=%d major=%d minor=%d)\n"
     quest scope_s lc_s
     (if has_blocking findings then "FAIL" else "OK") c m mi;
+  (match file, digest with
+   | Some f, Some d -> Printf.bprintf buf "  file: %s (digest=%s)\n" f d
+   | Some f, None -> Printf.bprintf buf "  file: %s\n" f
+   | None, _ -> ());
   List.iter
     (fun f ->
       let ev = match f.f_evidence with Some e -> " [" ^ e ^ "]" | None -> "" in

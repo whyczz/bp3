@@ -1551,10 +1551,70 @@ let do_skills = function
       2
 
 let help_q_check = "bp3 q check - run deterministic Chapter checks on a quest's quest.json (read-only):\n\
-  bp3 q check <quest> [--chapter shape|scope|contract|design|decisions|red_chair|nodes] [--format json|table]\n\
+  bp3 q check <quest> [--file <path>] [--chapter shape|scope|contract|design|decisions|red_chair|nodes] [--format json|table]\n\
+  --file validates an explicit quest JSON file (e.g. quest.red-ink.json) instead of docs/quests/<quest>/quest.json.\n\
   --chapter filters quest.json#chapters.<id> (every check maps 1:1 to a chapter key).\n\
   Exits 0 when 0 critical/major findings exist (minor findings are advisory); exits 1 on blocking findings.\n\
-Example: bp3 q check my-quest --chapter red_chair --format json\n"
+Example: bp3 q check my-quest --file docs/quests/my-quest/quest.red-ink.json --format json\n"
+
+type q_check_opts = {
+  qc_file : string option;
+  qc_chapter : Chapter.chapter_id option;
+  qc_fmt : string;
+}
+
+let parse_q_check_flags args : (q_check_opts, cli_err) result =
+  let parse_chapter v =
+    match Chapter.chapter_id_of_string v with
+    | Some cid -> Ok cid
+    | None ->
+        cli_usage ("unknown --chapter: " ^ v
+                   ^ " (expected shape|scope|contract|design|decisions|red_chair|nodes)") in
+  let parse_fmt v =
+    if v = "json" || v = "table" then Ok v
+    else cli_usage "--format must be json or table for bp3 q check" in
+  let rec loop file_opt ch_opt fmt fmt_set = function
+    | [] -> Ok { qc_file = file_opt; qc_chapter = ch_opt; qc_fmt = fmt }
+    | "--file" :: v :: rest ->
+        if file_opt <> None then cli_usage "duplicate flag --file"
+        else loop (Some v) ch_opt fmt fmt_set rest
+    | "--chapter" :: v :: rest ->
+        if ch_opt <> None then cli_usage "duplicate flag --chapter"
+        else
+          (match parse_chapter v with
+           | Ok cid -> loop file_opt (Some cid) fmt fmt_set rest
+           | Error _ as e -> e)
+    | "--format" :: v :: rest ->
+        if fmt_set then cli_usage "duplicate flag --format"
+        else
+          (match parse_fmt v with
+           | Ok f -> loop file_opt ch_opt f true rest
+           | Error _ as e -> e)
+    | [ ("--file" | "--chapter" | "--format") as f ] ->
+        cli_usage (f ^ " needs a value")
+    | s :: rest when String.starts_with ~prefix:"--file=" s ->
+        let v = String.sub s 7 (String.length s - 7) in
+        if file_opt <> None then cli_usage "duplicate flag --file"
+        else loop (Some v) ch_opt fmt fmt_set rest
+    | s :: rest when String.starts_with ~prefix:"--chapter=" s ->
+        let v = String.sub s 10 (String.length s - 10) in
+        if ch_opt <> None then cli_usage "duplicate flag --chapter"
+        else
+          (match parse_chapter v with
+           | Ok cid -> loop file_opt (Some cid) fmt fmt_set rest
+           | Error _ as e -> e)
+    | s :: rest when String.starts_with ~prefix:"--format=" s ->
+        let v = String.sub s 9 (String.length s - 9) in
+        if fmt_set then cli_usage "duplicate flag --format"
+        else
+          (match parse_fmt v with
+           | Ok f -> loop file_opt ch_opt f true rest
+           | Error _ as e -> e)
+    | f :: _ when String.length f > 0 && f.[0] = '-' ->
+        cli_usage ("unknown flag in bp3 q check: " ^ f)
+    | stray :: _ ->
+        cli_usage ("stray positional in bp3 q check: " ^ stray) in
+  loop None None "json" false args
 
 let do_q_check argv =
   match argv with
@@ -1564,97 +1624,31 @@ let do_q_check argv =
       if List.exists is_help tail then (print_string help_q_check; 0)
       else begin
         check_slug quest;
-        let (pos, fl) = split_flags tail in
-        if pos <> [] then usage "stray positional in bp3 q check";
-        if fl.fmt <> "json" && fl.fmt <> "table" then
-          usage "--format must be json or table for bp3 q check";
-        let chapter_opt =
-          match fl.chapter with
-          | None -> None
-          | Some raw ->
-              (match Chapter.chapter_id_of_string raw with
-               | Some cid -> Some cid
-               | None ->
-                   usage ("unknown --chapter: " ^ raw
-                          ^ " (expected shape|scope|contract|design|decisions|red_chair|nodes)")) in
-        let root = current_root () in
-        let qj_rel = quest_json_path quest in
-        let qj_abs = Filename.concat root qj_rel in
-        let raw_opt =
-          if Sys.file_exists qj_abs && not (Sys.is_directory qj_abs) then
-            Some (read_file_or qj_abs "")
-          else
-            None in
-        let raw =
-          match raw_opt with
-          | Some s when String.trim s <> "" -> s
-          | _ -> not_found "quest" quest in
-        let spec =
-          match Quest_spec.parse_string raw with
-          | Ok s -> s
-          | Error errs ->
-              err Names.e_invalid_spec
-                (`Assoc [ ("file", json_str qj_rel);
-                          ("errors", `List (List.map json_str errs)) ])
-                ("Invalid quest spec " ^ qj_rel ^ ": " ^ String.concat "; " errs) 1 in
-        let repo_cfg_opt =
-          match Backpack.load_opt root with
-          | Ok opt -> opt
-          | Error detail ->
-              err Names.e_invalid_config
-                (`Assoc [ ("file", json_str Layout.manifest_file); ("detail", json_str detail) ])
-                ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
-        let repo_lc = Option.map (fun (c : Backpack.t) -> c.lifecycle) repo_cfg_opt in
-        let expected_repo = Option.map (fun (c : Backpack.t) -> c.repo) repo_cfg_opt in
-        let map_lcs = Brief.enclosing_maps_on_disk ~root ~quest in
-        let lifecycle =
-          match Quest_spec.resolve_lifecycle ~quest_lc:spec.lifecycle ~map_lcs ~repo_lc with
-          | Ok lc -> lc
-          | Error (`Ambiguous _) -> None in
-        let context_opt =
-          match Context_spec.load_opt ?expected_repo root with
-          | Ok opt -> opt
-          | Error errs ->
-              err Names.e_invalid_concepts
-                (`Assoc [ ("file", json_str Layout.repo_context_file);
-                          ("errors", `List (List.map json_str errs)) ])
-                ("Invalid " ^ Layout.repo_context_file ^ ": " ^ String.concat "; " errs) 1 in
-        let landed_nodes =
-          List.filter_map (fun n ->
-            match fold_node quest n with
-            | Some (_, ns, _) when ns.st = "landed" -> Some n
-            | _ -> None) (list_nodes quest) in
-        let map_has_full_preflight map_slug =
-          let rel = Layout.maps_dir ^ "/" ^ map_slug ^ "/" ^ Layout.map_file in
-          let abs = Filename.concat root rel in
-          if not (Sys.file_exists abs) || Sys.is_directory abs then false
-          else
-            match Quest_map.parse_string (read_file_or abs "") with
-            | Ok mspec ->
-                (match Option.bind mspec.Quest_map.chapters (fun ch ->
-                   Option.bind ch.mc_shape (fun sh -> sh.Quest_spec.sh_preflight_research)) with
-                 | Some (Quest_spec.Preflight_full _) -> true
-                 | _ -> false)
-            | Error _ -> false in
-        let ctx = {
-          Chapter.rc_today = Config.today_ymd ();
-          rc_lifecycle = lifecycle;
-          rc_domains = (match repo_cfg_opt with Some c -> c.Backpack.domains | None -> []);
-          rc_context = context_opt;
-          rc_quest = spec;
-          rc_bp3_in_bp3 = (repo_mode () = "self");
-          rc_map_owns = [];
-          rc_landed_nodes = landed_nodes;
-          rc_file_exists = Some (Store.file_exists_for_quest ~root ~quest);
-          rc_map_has_preflight = Some map_has_full_preflight;
-          rc_resolve_dep = Some (Quest_map_io.resolve_dep_for_chapter ~root);
-        } in
-        let findings = Chapter.check_quest ?chapter:chapter_opt ctx in
-        if fl.fmt = "table" then
-          print_string (Chapter.render_table ~quest ~chapter_opt ~lifecycle findings)
+        let open Syntax.Result_syntax in
+        let (opts, res) =
+          unwrap_cli_result
+            (let* opts = parse_q_check_flags tail in
+             let* res =
+               Red_ink_io.validate_quest_file
+                 ~root:(current_root ())
+                 ~quest
+                 ~file_opt:opts.qc_file
+                 ~chapter_opt:opts.qc_chapter in
+             Ok (opts, res)) in
+        if opts.qc_fmt = "table" then
+          print_string
+            (Chapter.render_table
+               ~file:res.cfr_file ~digest:res.cfr_digest
+               ~quest ~chapter_opt:opts.qc_chapter ~lifecycle:res.cfr_lifecycle
+               res.cfr_findings)
         else
-          print_endline (Yojson.Safe.to_string (Chapter.render_json ~quest ~chapter_opt ~lifecycle findings));
-        if Chapter.has_blocking findings then 1 else 0
+          print_endline
+            (Yojson.Safe.to_string
+               (Chapter.render_json
+                  ~file:res.cfr_file ~digest:res.cfr_digest
+                  ~quest ~chapter_opt:opts.qc_chapter ~lifecycle:res.cfr_lifecycle
+                  res.cfr_findings));
+        if Chapter.has_blocking res.cfr_findings then 1 else 0
       end
 
 let run_q argv =
