@@ -172,6 +172,27 @@ let case_node_tldr_surfaces_in_json_table_and_tree_while_preserving_golden _ =
   let ntree = capture (fun () -> Render.render_tree_node single) in
   assert_bool "node tree includes tldr" (Claude_tx.contains ntree "tldr: Implement pure decoder and tests.")
 
+let case_render_table_quests_formats_aligned_quest_rows _ =
+  let payload = Yojson.Safe.from_string {|{
+    "ok": true,
+    "quests": [
+      {"quest": "q-alpha", "state": "proposed", "rollup": "active",
+       "nodes": [{"state": "landed"}, {"state": "todo"}], "ready": ["n2"]},
+      {"quest": "q-beta", "state": "proposed", "rollup": "landed",
+       "nodes": [{"state": "landed"}], "ready": []}
+    ]}|} in
+  let out = capture (fun () -> Render.print_verdict ~fmt:"table" ~skip_version_check:true payload) in
+  let expected =
+    "quest    state     rollup  nodes  ready\n\
+     q-alpha  proposed  active  1/2    n2\n\
+     q-beta   proposed  landed  1/1    -\n"
+  in
+  assert_equal ~printer:Fun.id expected out;
+  let empty = capture (fun () ->
+    Render.print_verdict ~fmt:"table" ~skip_version_check:true
+      (Yojson.Safe.from_string {|{"ok": true, "quests": []}|})) in
+  assert_equal ~printer:Fun.id "quest  state  rollup  nodes  ready\n" empty
+
 let () =
   run_test_tt_main
     ("render" >::: [
@@ -185,6 +206,7 @@ let () =
        "case_emit_mermaid_keeps_wave_dep_and_starved_order_in_a_richer_rollup" >:: case_emit_mermaid_keeps_wave_dep_and_starved_order_in_a_richer_rollup;
        "case_diagram_waves_reads_a_non_list_wave_as_one_id" >:: case_diagram_waves_reads_a_non_list_wave_as_one_id;
        "case_render_table_quest_prints_the_header_and_padded_node_rows" >:: case_render_table_quest_prints_the_header_and_padded_node_rows;
+       "case_render_table_quests_formats_aligned_quest_rows" >:: case_render_table_quests_formats_aligned_quest_rows;
        "case_render_table_node_prints_the_summary_line_and_change_rows" >:: case_render_table_node_prints_the_summary_line_and_change_rows;
        "case_render_table_node_marks_missing_fields_none_dash_and_unknown" >:: case_render_table_node_marks_missing_fields_none_dash_and_unknown;
        "case_merge_warnings_preserves_structured_objects_under_version_ahead" >:: case_merge_warnings_preserves_structured_objects_under_version_ahead;

@@ -358,25 +358,10 @@ let render_tree_node fields =
   Printf.printf "    └── legal: %s\n" (if legal = "" then "none" else legal)
 
 (* ---------- table rendering ---------- *)
-(* Column model per flat shape: widths come from content, so a long
-   path widens the table instead of truncating. Plain ASCII, two
-   spaces between columns, last column unpadded. *)
-let pad_to w s =
-  let n = String.length s in
-  if n >= w then s else s ^ String.make (w - n) ' '
-
+(* Column model per flat shape: widths come from UTF-8 display cells via
+   shared Db.format_table, two spaces between columns, last column unpadded. *)
 let render_rows headers rows =
-  let widths = List.mapi (fun i h ->
-    List.fold_left (fun w row ->
-      match List.nth_opt row i with Some c -> max w (String.length c) | None -> w)
-      (String.length h) rows) headers in
-  let last = List.length headers - 1 in
-  let line cells =
-    String.concat "  " (List.mapi (fun i c ->
-      if i = last then c
-      else match List.nth_opt widths i with Some w -> pad_to w c | None -> c) cells) in
-  Printf.printf "%s\n" (line headers);
-  List.iter (fun row -> Printf.printf "%s\n" (line row)) rows
+  print_string (Db.format_table headers rows)
 
 (* Same counts word as the tree view: [+n um -d] without brackets. *)
 let change_counts = function
@@ -461,6 +446,43 @@ let render_table_node fields =
          | _ -> None) xs in
        render_rows ["change"; "path"] rows
    | _ -> Printf.printf "? changes unknown\n")
+
+let render_table_quests fields =
+  let quests = match List.assoc_opt "quests" fields with Some (`List xs) -> xs | _ -> [] in
+  let rows = List.filter_map (fun item ->
+    match item with
+    | `Assoc fs ->
+        let total, landed =
+          match List.assoc_opt "nodes" fs with
+          | Some (`List ns) ->
+              let l =
+                List.length
+                  (List.filter
+                     (function
+                       | `Assoc nfs ->
+                           (match List.assoc_opt "state" nfs with
+                            | Some (`String "landed") -> true
+                            | _ -> false)
+                       | _ -> false)
+                     ns)
+              in
+              (List.length ns, l)
+          | _ -> (0, 0) in
+        let ready =
+          match List.assoc_opt "ready" fs with
+          | Some (`List (_ :: _ as xs)) ->
+              String.concat ","
+                (List.map (function `String x -> x | o -> Yojson.Safe.to_string o) xs)
+          | _ -> "-" in
+        Some [
+          cell_str fs "quest";
+          cell_str fs "state";
+          cell_str fs "rollup";
+          Printf.sprintf "%d/%d" landed total;
+          ready;
+        ]
+    | _ -> None) quests in
+  render_rows ["quest"; "state"; "rollup"; "nodes"; "ready"] rows
 
 let render_table_icebox fields =
   let entries = match List.assoc_opt "entries" fields with Some (`List xs) -> xs | _ -> [] in
@@ -607,6 +629,8 @@ let print_verdict ~fmt ?(skip_version_check = false) v =
       render_tree fields
   | "tree", `Assoc fields when List.mem_assoc "node" fields ->
       render_tree_node fields
+  | "table", `Assoc fields when List.mem_assoc "quests" fields ->
+      render_table_quests fields
   | "table", `Assoc fields when List.mem_assoc "nodes" fields ->
       render_table_quest fields
   | "table", `Assoc fields when List.mem_assoc "node" fields

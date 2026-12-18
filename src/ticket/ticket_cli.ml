@@ -6,7 +6,7 @@ let help_text =
 
 Usage:
   bp3 ticket add --to <repo> --title <text> [--from <repo>] [--kind bug|feature|note] [--body <text>]
-  bp3 ticket list [--to <repo>] [--from <repo>] [--status open|claimed|done|dismissed|all] [--format json|table]
+  bp3 ticket list [--to <repo>] [--from <repo>] [--status open|claimed|done|dismissed|all] [--format json|table|list]
   bp3 ticket read <id> [--format json|table]
   bp3 ticket claim <id> [--by <owner>]
   bp3 ticket unclaim <id> --reason <text>
@@ -72,50 +72,64 @@ let parse_add_flags args =
   in
   loop None None None None None args
 
-let parse_list_flags args =
-  let rec loop to_r from_r status fmt fmt_set = function
-    | [] -> (to_r, from_r, Option.value ~default:"open" status, fmt)
-    | "--to" :: v :: rest ->
-        if to_r <> None then Db.usage "duplicate flag --to";
-        loop (Some v) from_r status fmt fmt_set rest
-    | [ "--to" ] -> Db.usage "--to needs a value"
-    | "--from" :: v :: rest ->
-        if from_r <> None then Db.usage "duplicate flag --from";
-        loop to_r (Some v) status fmt fmt_set rest
-    | [ "--from" ] -> Db.usage "--from needs a value"
-    | "--status" :: v :: rest ->
-        if status <> None then Db.usage "duplicate flag --status";
-        loop to_r from_r (Some v) fmt fmt_set rest
-    | [ "--status" ] -> Db.usage "--status needs a value"
-    | "--format" :: v :: rest ->
-        if fmt_set then Db.usage "duplicate flag --format";
-        if v <> "json" && v <> "table" then Db.usage "--format must be json or table";
-        loop to_r from_r status v true rest
-    | [ "--format" ] -> Db.usage "--format needs a value"
-    | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
-        Db.usage ("unknown flag: " ^ f)
-    | stray :: _ -> Db.usage ("stray positional: " ^ stray)
+let parse_list_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args =
+  let rec loop to_r from_r status fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> Db.usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then Db.usage "duplicate flag --format";
+        loop to_r from_r status (Some v) rest
+    | None -> (
+        match args with
+        | [] -> (
+            match
+              Db.resolve_format ~allowed:[ "json"; "table"; "list" ] ~stdout_is_tty fmt_opt
+            with
+            | Ok fmt -> (to_r, from_r, Option.value ~default:"open" status, fmt)
+            | Error msg -> Db.usage msg)
+        | "--to" :: v :: rest ->
+            if to_r <> None then Db.usage "duplicate flag --to";
+            loop (Some v) from_r status fmt_opt rest
+        | [ "--to" ] -> Db.usage "--to needs a value"
+        | "--from" :: v :: rest ->
+            if from_r <> None then Db.usage "duplicate flag --from";
+            loop to_r (Some v) status fmt_opt rest
+        | [ "--from" ] -> Db.usage "--from needs a value"
+        | "--status" :: v :: rest ->
+            if status <> None then Db.usage "duplicate flag --status";
+            loop to_r from_r (Some v) fmt_opt rest
+        | [ "--status" ] -> Db.usage "--status needs a value"
+        | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
+            Db.usage ("unknown flag: " ^ f)
+        | stray :: _ -> Db.usage ("stray positional: " ^ stray))
   in
-  loop None None None "json" false args
+  loop None None None None args
 
-let parse_read_args args =
-  let rec loop id_opt fmt fmt_set = function
-    | [] -> (
-        match id_opt with
-        | Some id -> (id, fmt)
-        | None -> Db.usage "ticket read needs <id>")
-    | "--format" :: v :: rest ->
-        if fmt_set then Db.usage "duplicate flag --format";
-        if v <> "json" && v <> "table" then Db.usage "--format must be json or table";
-        loop id_opt v true rest
-    | [ "--format" ] -> Db.usage "--format needs a value"
-    | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
-        Db.usage ("unknown flag: " ^ f)
-    | raw :: rest ->
-        if id_opt <> None then Db.usage ("stray positional: " ^ raw);
-        loop (Some (parse_id raw)) fmt fmt_set rest
+let parse_read_args ?(stdout_is_tty = Db.stdout_is_tty ()) args =
+  let rec loop id_opt fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> Db.usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then Db.usage "duplicate flag --format";
+        loop id_opt (Some v) rest
+    | None -> (
+        match args with
+        | [] -> (
+            let fmt =
+              match Db.resolve_format ~allowed:[ "json"; "table" ] ~stdout_is_tty fmt_opt with
+              | Ok f -> f
+              | Error msg -> Db.usage msg
+            in
+            match id_opt with
+            | Some id -> (id, fmt)
+            | None -> Db.usage "ticket read needs <id>")
+        | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
+            Db.usage ("unknown flag: " ^ f)
+        | raw :: rest ->
+            if id_opt <> None then Db.usage ("stray positional: " ^ raw);
+            loop (Some (parse_id raw)) fmt_opt rest)
   in
-  loop None "json" false args
+  loop None None args
 
 let parse_claim_args args =
   let rec loop id_opt by_opt = function
@@ -219,6 +233,9 @@ let run_inner ?db_path = function
       let ts = Ticket_store.list ?db_path ?to_repo ?from_repo ~status () in
       (match fmt with
        | "table" -> print_string (format_list_table ts)
+       | "list" ->
+           print_string
+             (Db.format_list (List.map (fun (t : Ticket_store.ticket) -> string_of_int t.id) ts))
        | _ ->
            print_endline
              (Yojson.Safe.to_string

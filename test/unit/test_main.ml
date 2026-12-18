@@ -23,16 +23,20 @@ let case_split_flags_separates_positionals_from_flags _ =
   assert_equal [ "n1"; "handoff" ] pos;
   assert_equal (Some "abc") fl.Cli.commit;
   assert_equal (Some "r") fl.Cli.reason;
-  assert_equal ~printer:Fun.id "json" fl.Cli.fmt;
+  assert_equal None fl.Cli.fmt;
   let (_, fl) = Cli.split_flags [ "--mechanical"; "--format"; "table" ] in
   assert_bool "mechanical" fl.Cli.mechanical;
-  assert_equal ~printer:Fun.id "table" fl.Cli.fmt
+  assert_equal (Some "table") fl.Cli.fmt;
+  let (_, fl_eq) = Cli.split_flags [ "--format=list" ] in
+  assert_equal (Some "list") fl_eq.Cli.fmt;
+  let (_, fl_trim) = Cli.split_flags [ "--format"; " table " ] in
+  assert_equal (Some "table") fl_trim.Cli.fmt
 
 let case_split_flags_returns_every_positional_in_order_when_no_flag_follows _ =
   let (pos, fl) = Cli.split_flags [ "quest-1"; "r"; "node-1" ] in
   assert_equal [ "quest-1"; "r"; "node-1" ] pos;
   assert_equal None fl.Cli.reason;
-  assert_equal ~printer:Fun.id "json" fl.Cli.fmt
+  assert_equal None fl.Cli.fmt
 
 let case_parse_flags_stores_each_flag_in_its_own_field _ =
   let fl = Cli.parse_flags [ "--reason"; "r"; "--commit"; "c"; "--verdict"; "ship"; "--target"; "t"; "--type"; "spike";
@@ -49,7 +53,7 @@ let case_parse_flags_stores_each_flag_in_its_own_field _ =
   assert_equal (Some "inconclusive") fl.Cli.outcome;
   assert_equal (Some "run 1") fl.Cli.note;
   assert_equal (Some "a,b") fl.Cli.depends_on;
-  assert_equal ~printer:Fun.id "tree" fl.Cli.fmt; assert_equal (Some "pass") fl.Cli.verify_verdict;
+  assert_equal (Some "tree") fl.Cli.fmt; assert_equal (Some "pass") fl.Cli.verify_verdict;
   assert_bool "mechanical" fl.Cli.mechanical;
   assert_bool "allow_protected" fl.Cli.allow_protected;
   assert_bool "show" fl.Cli.show;
@@ -65,8 +69,12 @@ let case_parse_flags_names_what_is_wrong_in_each_refusal _ =
       assert_equal ~msg:(String.concat " " args) ~printer:Fun.id want (detail (fun () -> Cli.parse_flags args)))
     [ ([ "--reason" ], "flag needs a value"); ([ "--bogus"; "x" ], "unknown flag: --bogus");
       ([ "--reason=a" ], "unknown flag form: --reason=a"); ([ "stray" ], "stray positional: stray");
-      ([ "--mode"; "self" ], Gitx.mode_flag_usage); ([ "--format"; "yaml" ], "--format must be json, table, or tree");
+      ([ "--mode"; "self" ], Gitx.mode_flag_usage);
+      ([ "--format"; "yaml" ], "unsupported --format: yaml (expected json|table|tree|list)");
+      ([ "--format" ], "--format requires a value");
       ([ "--format"; "json"; "--format"; "json" ], "duplicate flag --format");
+      ([ "--format=json"; "--format"; "table" ], "duplicate flag --format");
+      ([ "--format"; "json"; "--format=table" ], "duplicate flag --format");
       ([ "--mechanical"; "--mechanical" ], "duplicate flag --mechanical");
       ([ "--allow-protected"; "--allow-protected" ], "duplicate flag --allow-protected");
       ([ "--scaffold" ], "unknown flag: --scaffold");

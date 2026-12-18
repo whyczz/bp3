@@ -46,76 +46,85 @@ let parse_args args : (opts, cli_err) result =
     ack_session = None; ack_step = None; preview_digest = None;
     fmt = "json"; help = false;
   } in
-  let rec loop seen_remote seen_fmt acc = function
-    | [] -> Ok acc
-    | ("-h" | "--help") :: _ -> Ok { acc with help = true }
-    | "--map" :: v :: rest ->
-        if acc.map <> None then cli_usage "duplicate flag --map"
-        else loop seen_remote seen_fmt { acc with map = Some v } rest
-    | "--commit" :: v :: rest ->
-        if acc.commit <> None then cli_usage "duplicate flag --commit"
-        else loop seen_remote seen_fmt { acc with commit = Some v } rest
-    | "--bump" :: v :: rest ->
-        if acc.bump <> None then cli_usage "duplicate flag --bump"
-        else loop seen_remote seen_fmt { acc with bump = Some v } rest
-    | "--target" :: v :: rest ->
-        if acc.target <> None then cli_usage "duplicate flag --target"
-        else loop seen_remote seen_fmt { acc with target = Some v } rest
-    | "--remote" :: v :: rest ->
-        if seen_remote then cli_usage "duplicate flag --remote"
-        else loop true seen_fmt { acc with remote = v } rest
-    | "--reason" :: v :: rest ->
-        if acc.reason <> None then cli_usage "duplicate flag --reason"
-        else loop seen_remote seen_fmt { acc with reason = Some v } rest
-    | "--tag" :: v :: rest ->
-        if acc.tag <> None then cli_usage "duplicate flag --tag"
-        else loop seen_remote seen_fmt { acc with tag = Some v } rest
-    | "--ack-session" :: v :: rest ->
-        let t = String.trim v in
-        if acc.ack_session <> None then cli_usage "duplicate flag --ack-session"
-        else if t = "" then cli_usage "--ack-session must be non-empty"
-        else if String.lowercase_ascii t = "latest" then
-          cli_usage "--ack-session must name an explicit session id (latest is refused)"
-        else loop seen_remote seen_fmt { acc with ack_session = Some t } rest
-    | "--ack-step" :: v :: rest ->
-        if acc.ack_step <> None then cli_usage "duplicate flag --ack-step"
-        else
-          (match int_of_string_opt v with
-           | Some n when n >= 0 -> loop seen_remote seen_fmt { acc with ack_step = Some n } rest
-           | _ -> cli_usage "--ack-step must be a non-negative integer")
-    | "--preview-digest" :: v :: rest ->
-        let t = String.trim v in
-        if acc.preview_digest <> None then cli_usage "duplicate flag --preview-digest"
-        else if t = "" then cli_usage "--preview-digest must be non-empty"
-        else loop seen_remote seen_fmt { acc with preview_digest = Some t } rest
-    | "--format" :: v :: rest ->
-        if seen_fmt then cli_usage "duplicate flag --format"
-        else if v <> "json" && v <> "table" then cli_usage "--format must be json or table"
-        else loop seen_remote true { acc with fmt = v } rest
-    | "--no-gh" :: rest ->
-        if acc.no_gh then cli_usage "duplicate flag --no-gh"
-        else loop seen_remote seen_fmt { acc with no_gh = true } rest
-    | ("--no-deploy" | "--no-install") :: rest ->
-        if acc.no_install then cli_usage "cannot duplicate or combine --no-deploy and --no-install"
-        else loop seen_remote seen_fmt { acc with no_install = true } rest
-    | "--ff-only" :: rest ->
-        if acc.ff_only then cli_usage "duplicate flag --ff-only"
-        else loop seen_remote seen_fmt { acc with ff_only = true } rest
-    | "--dry-run" :: rest ->
-        if acc.dry_run then cli_usage "duplicate flag --dry-run"
-        else loop seen_remote seen_fmt { acc with dry_run = true } rest
-    | "--publish-only" :: rest ->
-        if acc.publish_only then cli_usage "duplicate flag --publish-only"
-        else loop seen_remote seen_fmt { acc with publish_only = true } rest
-    | ("--map" | "--commit" | "--bump" | "--target" | "--remote" | "--reason"
-      | "--tag" | "--format" | "--ack-session" | "--ack-step" | "--preview-digest") :: [] ->
-        cli_usage "flag needs a value"
-    | f :: _ when String.length f >= 1 && f.[0] = '-' ->
-        cli_usage ("unknown flag: " ^ f)
-    | pos :: rest ->
-        if acc.quest <> None then cli_usage ("unexpected extra positional: " ^ pos)
-        else loop seen_remote seen_fmt { acc with quest = Some pos } rest in
-  let* parsed = loop false false init args in
+  let rec loop seen_remote fmt_opt acc args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> cli_usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then cli_usage "duplicate flag --format"
+        else loop seen_remote (Some v) acc rest
+    | None -> (
+        match args with
+        | [] ->
+            (match
+               Db.resolve_format ~default_tty:"json" ~default_pipe:"json"
+                 ~allowed:[ "json"; "table" ] ~stdout_is_tty:false fmt_opt
+             with
+             | Ok fmt -> Ok { acc with fmt }
+             | Error msg -> cli_usage msg)
+        | ("-h" | "--help") :: _ -> Ok { acc with help = true }
+        | "--map" :: v :: rest ->
+            if acc.map <> None then cli_usage "duplicate flag --map"
+            else loop seen_remote fmt_opt { acc with map = Some v } rest
+        | "--commit" :: v :: rest ->
+            if acc.commit <> None then cli_usage "duplicate flag --commit"
+            else loop seen_remote fmt_opt { acc with commit = Some v } rest
+        | "--bump" :: v :: rest ->
+            if acc.bump <> None then cli_usage "duplicate flag --bump"
+            else loop seen_remote fmt_opt { acc with bump = Some v } rest
+        | "--target" :: v :: rest ->
+            if acc.target <> None then cli_usage "duplicate flag --target"
+            else loop seen_remote fmt_opt { acc with target = Some v } rest
+        | "--remote" :: v :: rest ->
+            if seen_remote then cli_usage "duplicate flag --remote"
+            else loop true fmt_opt { acc with remote = v } rest
+        | "--reason" :: v :: rest ->
+            if acc.reason <> None then cli_usage "duplicate flag --reason"
+            else loop seen_remote fmt_opt { acc with reason = Some v } rest
+        | "--tag" :: v :: rest ->
+            if acc.tag <> None then cli_usage "duplicate flag --tag"
+            else loop seen_remote fmt_opt { acc with tag = Some v } rest
+        | "--ack-session" :: v :: rest ->
+            let t = String.trim v in
+            if acc.ack_session <> None then cli_usage "duplicate flag --ack-session"
+            else if t = "" then cli_usage "--ack-session must be non-empty"
+            else if String.lowercase_ascii t = "latest" then
+              cli_usage "--ack-session must name an explicit session id (latest is refused)"
+            else loop seen_remote fmt_opt { acc with ack_session = Some t } rest
+        | "--ack-step" :: v :: rest ->
+            if acc.ack_step <> None then cli_usage "duplicate flag --ack-step"
+            else
+              (match int_of_string_opt v with
+               | Some n when n >= 0 -> loop seen_remote fmt_opt { acc with ack_step = Some n } rest
+               | _ -> cli_usage "--ack-step must be a non-negative integer")
+        | "--preview-digest" :: v :: rest ->
+            let t = String.trim v in
+            if acc.preview_digest <> None then cli_usage "duplicate flag --preview-digest"
+            else if t = "" then cli_usage "--preview-digest must be non-empty"
+            else loop seen_remote fmt_opt { acc with preview_digest = Some t } rest
+        | "--no-gh" :: rest ->
+            if acc.no_gh then cli_usage "duplicate flag --no-gh"
+            else loop seen_remote fmt_opt { acc with no_gh = true } rest
+        | ("--no-deploy" | "--no-install") :: rest ->
+            if acc.no_install then cli_usage "cannot duplicate or combine --no-deploy and --no-install"
+            else loop seen_remote fmt_opt { acc with no_install = true } rest
+        | "--ff-only" :: rest ->
+            if acc.ff_only then cli_usage "duplicate flag --ff-only"
+            else loop seen_remote fmt_opt { acc with ff_only = true } rest
+        | "--dry-run" :: rest ->
+            if acc.dry_run then cli_usage "duplicate flag --dry-run"
+            else loop seen_remote fmt_opt { acc with dry_run = true } rest
+        | "--publish-only" :: rest ->
+            if acc.publish_only then cli_usage "duplicate flag --publish-only"
+            else loop seen_remote fmt_opt { acc with publish_only = true } rest
+        | ("--map" | "--commit" | "--bump" | "--target" | "--remote" | "--reason"
+          | "--tag" | "--ack-session" | "--ack-step" | "--preview-digest") :: [] ->
+            cli_usage "flag needs a value"
+        | f :: _ when String.length f >= 1 && f.[0] = '-' ->
+            cli_usage ("unknown flag: " ^ f)
+        | pos :: rest ->
+            if acc.quest <> None then cli_usage ("unexpected extra positional: " ^ pos)
+            else loop seen_remote fmt_opt { acc with quest = Some pos } rest) in
+  let* parsed = loop false None init args in
   if parsed.help then Ok parsed
   else
     let any_ack =

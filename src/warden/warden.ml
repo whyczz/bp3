@@ -2422,10 +2422,6 @@ let to_json ev findings =
       ]) fb_rollup));
   ] @ warnings_field)
 
-let pad w s =
-  let n = String.length s in
-  if n >= w then s else s ^ String.make (w - n) ' '
-
 let format_warning_lines warnings =
   Metrics_io.dedup_warnings warnings
   |> List.map (fun w -> Metrics_io.transcript_warning_to_line w ^ "\n")
@@ -2454,18 +2450,12 @@ let to_table ev findings =
           ev.ev_scope nq ns gate_suffix gotcha_suffix
     else
       let rows = List.map (fun f ->
-          [| f.rule; layer_str f.layer; severity_str f.severity;
-             (if f.node <> "" then f.node else if f.quest <> "" then f.quest else "(repo)");
-             (if f.cycle > 0 then Printf.sprintf "c%d" f.cycle else "-");
-             f.observed; f.summary |]) findings in
-      let hdr = [| "RULE"; "LAYER"; "SEV"; "NODE"; "CYCLE"; "OBSERVED"; "SUMMARY" |] in
-      let widths = Array.init 7 (fun i ->
-          List.fold_left (fun acc r -> max acc (String.length r.(i))) (String.length hdr.(i)) rows) in
-      let fmt_row r =
-        Printf.sprintf "%s  %s  %s  %s  %s  %s  %s"
-          (pad widths.(0) r.(0)) (pad widths.(1) r.(1)) (pad widths.(2) r.(2))
-          (pad widths.(3) r.(3)) (pad widths.(4) r.(4)) (pad widths.(5) r.(5)) r.(6) in
-      let table = String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n" in
+          [ f.rule; layer_str f.layer; severity_str f.severity;
+            (if f.node <> "" then f.node else if f.quest <> "" then f.quest else "(repo)");
+            (if f.cycle > 0 then Printf.sprintf "c%d" f.cycle else "-");
+            f.observed; f.summary ]) findings in
+      let hdr = [ "RULE"; "LAYER"; "SEV"; "NODE"; "CYCLE"; "OBSERVED"; "SUMMARY" ] in
+      let table = Db.format_table hdr rows in
       if ng > 0 then
         table ^ Printf.sprintf "(%d open gotcha%s)\n" ng (if ng = 1 then "" else "s")
       else table in
@@ -3418,16 +3408,10 @@ let human_log_to_table ?(warnings = []) ~scope ~target ~interactions ~truncated 
       Printf.sprintf "human-log (%s %s): 0 interactions\n" scope target
     else
       let rows = List.map (fun it ->
-          [| it.i_phase; short_sid it.i_session_id; string_of_int it.i_step;
-             it.i_source; Tx.clip ~max_chars:100 it.i_human_said |]) interactions in
-      let hdr = [| "PHASE"; "SESSION"; "STEP"; "SOURCE"; "HUMAN SAID" |] in
-      let widths = Array.init 5 (fun i ->
-          List.fold_left (fun acc r -> max acc (String.length r.(i))) (String.length hdr.(i)) rows) in
-      let fmt_row r =
-        Printf.sprintf "%s  %s  %s  %s  %s"
-          (pad widths.(0) r.(0)) (pad widths.(1) r.(1)) (pad widths.(2) r.(2))
-          (pad widths.(3) r.(3)) r.(4) in
-      let table = String.concat "\n" (fmt_row hdr :: List.map fmt_row rows) ^ "\n" in
+          [ it.i_phase; short_sid it.i_session_id; string_of_int it.i_step;
+            it.i_source; Tx.clip ~max_chars:100 it.i_human_said ]) interactions in
+      let hdr = [ "PHASE"; "SESSION"; "STEP"; "SOURCE"; "HUMAN SAID" ] in
+      let table = Db.format_table hdr rows in
       if truncated then
         let hint = match List.rev interactions with
           | last :: _ -> Printf.sprintf "(truncated; pass --limit N or --after-step %d for more)\n" last.i_step

@@ -1748,4 +1748,21 @@ sqlite3 "$BP3_DB" "
 out_qcov_w=$(bp warden 2026-12-18-qcov --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "coverage_gap" and .node == "npart" and .cycle == 1 and (.observed | contains("craft"))) and all(.findings[]; .rule != "coverage_gap" or .node == "npart")' <<< "$out_qcov_w" >/dev/null
 
+# 33. cli-output-standard doors.1: warden / human-log / query --format=val, dup & --format list refusal (E_USAGE exit 2)
+out_w_eq=$(bp warden 2026-12-18-qcov --no-sessions --format=table)
+assert grep -q "coverage_gap" <<< "$out_w_eq"
+for bad_w in \
+  "warden 2026-12-18-qcov --no-sessions --format=json --format table" \
+  "warden 2026-12-18-qcov --no-sessions --format list" \
+  "warden human-log 2026-12-04-qalpha --format=json --format table" \
+  "warden human-log 2026-12-04-qalpha --format=list" \
+  "warden query conv-c48968f5 --around 1 --format=json --format table" \
+  "warden query conv-c48968f5 --around 1 --format list"; do
+  rc_bw=0
+  # shellcheck disable=SC2086
+  out_bw=$(bp $bad_w 2>&1) || rc_bw=$?
+  assert test "$rc_bw" -eq 2
+  assert jq -e '.error.code == "E_USAGE"' <<< "$out_bw" >/dev/null
+done
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

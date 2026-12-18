@@ -7,7 +7,7 @@ open Gitx
 type flags = {
   reason : string option; commit : string option; verdict : string option;
   target : string option; typ : string option; kind : string option;
-  depends_on : string option; fmt : string; verify_verdict : string option;
+  depends_on : string option; fmt : string option; verify_verdict : string option;
   mechanical : bool; allow_protected : bool;
   max_iterations : int option; outcome : string option; note : string option;
   file : string option; fast : bool;
@@ -18,59 +18,63 @@ type flags = {
 }
 
 let parse_flags args =
-  let rec loop acc = function
-    | [] -> acc
-    | "--reason" :: v :: rest -> add acc "reason" v rest
-    | "--commit" :: v :: rest -> add acc "commit" v rest
-    | "--verdict" :: v :: rest -> add acc "verdict" v rest
-    | "--target" :: v :: rest -> add acc "target" v rest
-    | "--type" :: v :: rest -> add acc "type" v rest
-    | "--kind" :: v :: rest -> add acc "kind" v rest
-    | "--depends-on" :: v :: rest -> add acc "depends-on" v rest
-    | "--format" :: v :: rest -> add acc "format" v rest
-    | "--verify-verdict" :: v :: rest -> add acc "verify-verdict" v rest
-    | "--max-iterations" :: v :: rest -> add acc "max-iterations" v rest
-    | "--outcome" :: v :: rest -> add acc "outcome" v rest
-    | "--note" :: v :: rest -> add acc "note" v rest
-    | "--file" :: v :: rest -> add acc "file" v rest
-    | "--chapter" :: v :: rest -> add acc "chapter" v rest
-    | "--rule-ids" :: v :: rest -> add acc "rule-ids" v rest
-    | "--base" :: v :: rest -> add acc "base" v rest
-    | "--attempt" :: v :: rest -> add acc "attempt" v rest
-    | "--release-desk" :: v :: rest -> add acc "release-desk" v rest
-    | "--expect-seq" :: v :: rest -> add acc "expect-seq" v rest
-    | "--mechanical" :: rest ->
-        if acc.mechanical then usage "duplicate flag --mechanical"
-        else loop { acc with mechanical = true } rest
-    | "--allow-protected" :: rest ->
-        if acc.allow_protected then usage "duplicate flag --allow-protected"
-        else loop { acc with allow_protected = true } rest
-    | "--fast" :: rest ->
-        if acc.fast then usage "duplicate flag --fast"
-        else loop { acc with fast = true } rest
-    | "--prepare-desk" :: rest ->
-        if acc.prepare_desk then usage "duplicate flag --prepare-desk"
-        else loop { acc with prepare_desk = true } rest
-    | "--prepare-grades" :: rest ->
-        if acc.prepare_grades then usage "duplicate flag --prepare-grades"
-        else loop { acc with prepare_grades = true } rest
-    | "--show" :: rest ->
-        if acc.show then usage "duplicate flag --show"
-        else loop { acc with show = true } rest
-    | "--reason" :: [] | "--commit" :: [] | "--verdict" :: [] | "--target" :: []
-    | "--type" :: [] | "--kind" :: [] | "--depends-on" :: [] | "--format" :: []
-    | "--verify-verdict" :: [] | "--max-iterations" :: [] | "--outcome" :: []
-    | "--note" :: [] | "--file" :: [] | "--chapter" :: [] | "--rule-ids" :: []
-    | "--base" :: [] | "--attempt" :: [] | "--release-desk" :: [] | "--expect-seq" :: [] ->
-        usage "flag needs a value"
-    | "--mode" :: _ -> usage mode_flag_usage
-    | f :: _ when String.length f >= 7 && String.sub f 0 7 = "--mode=" ->
-        usage mode_flag_usage
-    | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
-        (match String.index_opt f '=' with
-         | Some _ -> usage ("unknown flag form: " ^ f)
-         | None -> usage ("unknown flag: " ^ f))
-    | stray :: _ -> usage ("stray positional: " ^ stray)
+  let rec loop acc args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> usage msg
+    | Some (Ok (v, rest)) -> add acc "format" v rest
+    | None -> (
+        match args with
+        | [] -> acc
+        | "--reason" :: v :: rest -> add acc "reason" v rest
+        | "--commit" :: v :: rest -> add acc "commit" v rest
+        | "--verdict" :: v :: rest -> add acc "verdict" v rest
+        | "--target" :: v :: rest -> add acc "target" v rest
+        | "--type" :: v :: rest -> add acc "type" v rest
+        | "--kind" :: v :: rest -> add acc "kind" v rest
+        | "--depends-on" :: v :: rest -> add acc "depends-on" v rest
+        | "--verify-verdict" :: v :: rest -> add acc "verify-verdict" v rest
+        | "--max-iterations" :: v :: rest -> add acc "max-iterations" v rest
+        | "--outcome" :: v :: rest -> add acc "outcome" v rest
+        | "--note" :: v :: rest -> add acc "note" v rest
+        | "--file" :: v :: rest -> add acc "file" v rest
+        | "--chapter" :: v :: rest -> add acc "chapter" v rest
+        | "--rule-ids" :: v :: rest -> add acc "rule-ids" v rest
+        | "--base" :: v :: rest -> add acc "base" v rest
+        | "--attempt" :: v :: rest -> add acc "attempt" v rest
+        | "--release-desk" :: v :: rest -> add acc "release-desk" v rest
+        | "--expect-seq" :: v :: rest -> add acc "expect-seq" v rest
+        | "--mechanical" :: rest ->
+            if acc.mechanical then usage "duplicate flag --mechanical"
+            else loop { acc with mechanical = true } rest
+        | "--allow-protected" :: rest ->
+            if acc.allow_protected then usage "duplicate flag --allow-protected"
+            else loop { acc with allow_protected = true } rest
+        | "--fast" :: rest ->
+            if acc.fast then usage "duplicate flag --fast"
+            else loop { acc with fast = true } rest
+        | "--prepare-desk" :: rest ->
+            if acc.prepare_desk then usage "duplicate flag --prepare-desk"
+            else loop { acc with prepare_desk = true } rest
+        | "--prepare-grades" :: rest ->
+            if acc.prepare_grades then usage "duplicate flag --prepare-grades"
+            else loop { acc with prepare_grades = true } rest
+        | "--show" :: rest ->
+            if acc.show then usage "duplicate flag --show"
+            else loop { acc with show = true } rest
+        | "--reason" :: [] | "--commit" :: [] | "--verdict" :: [] | "--target" :: []
+        | "--type" :: [] | "--kind" :: [] | "--depends-on" :: []
+        | "--verify-verdict" :: [] | "--max-iterations" :: [] | "--outcome" :: []
+        | "--note" :: [] | "--file" :: [] | "--chapter" :: [] | "--rule-ids" :: []
+        | "--base" :: [] | "--attempt" :: [] | "--release-desk" :: [] | "--expect-seq" :: [] ->
+            usage "flag needs a value"
+        | "--mode" :: _ -> usage mode_flag_usage
+        | f :: _ when String.length f >= 7 && String.sub f 0 7 = "--mode=" ->
+            usage mode_flag_usage
+        | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
+            (match String.index_opt f '=' with
+             | Some _ -> usage ("unknown flag form: " ^ f)
+             | None -> usage ("unknown flag: " ^ f))
+        | stray :: _ -> usage ("stray positional: " ^ stray))
   and add acc name v rest =
     match name with
     | "reason" -> if acc.reason <> None then usage "duplicate flag --reason" else loop { acc with reason = Some v } rest
@@ -125,16 +129,18 @@ let parse_flags args =
            | Some n when n >= 0 -> loop { acc with expect_seq = Some n } rest
            | _ -> usage "--expect-seq must be a non-negative integer")
     | "format" ->
-        if v <> "json" && v <> "table" && v <> "tree" then usage "--format must be json, table, or tree";
-        loop { acc with fmt = v } rest
+        if acc.fmt <> None then usage "duplicate flag --format"
+        else
+          (match
+             Db.resolve_format ~allowed:[ "json"; "table"; "tree"; "list" ]
+               ~stdout_is_tty:false (Some v)
+           with
+           | Ok resolved -> loop { acc with fmt = Some resolved } rest
+           | Error msg -> usage msg)
     | _ -> usage ("unknown flag --" ^ name)
   in
-  (* pre-scan for duplicate --format *)
-  let rec count n = function
-    | [] -> n | "--format" :: _ :: r -> count (n + 1) r | _ :: r -> count n r in
-  if count 0 args > 1 then usage "duplicate flag --format";
   loop { reason = None; commit = None; verdict = None; target = None;
-         typ = None; kind = None; depends_on = None; fmt = "json";
+         typ = None; kind = None; depends_on = None; fmt = None;
          verify_verdict = None; mechanical = false; allow_protected = false;
          max_iterations = None; outcome = None; note = None;
          file = None; fast = false;

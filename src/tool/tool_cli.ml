@@ -8,7 +8,7 @@ open Syntax.Result_syntax
 
 let help_tool =
   "bp3 tool - catalog, teach, install, and check llm-tool CLI plugins:\n\
-  bp3 tool list [--format json|table]\n\
+  bp3 tool list [--format json|table|list]\n\
   bp3 tool teach [<tool>...] [--format md|json] [--offline]\n\
   bp3 tool install [<tool>...] [--harness=pi|claude|codex|muse|agy|all | --harness <h>]\n\
   bp3 tool check [<tool>...] [--format json|table]\n\
@@ -27,52 +27,46 @@ let is_help = function "-h" | "--help" -> true | _ -> false
 
 let is_flag s = String.length s > 0 && s.[0] = '-'
 
-let accept_format ~allowed ~seen v =
-  if seen then cli_usage "duplicate flag --format"
-  else if List.mem v allowed then Ok v
-  else cli_usage ("--format must be " ^ String.concat " or " allowed)
+let resolve_fmt_r ?default_tty ?default_pipe ~allowed ~stdout_is_tty fmt_opt =
+  match Db.resolve_format ?default_tty ?default_pipe ~allowed ~stdout_is_tty fmt_opt with
+  | Ok f -> Ok f
+  | Error msg -> cli_usage msg
 
-let split_format_arg = function
-  | "--format" :: v :: rest -> Some (Ok (v, rest))
-  | [ "--format" ] -> Some (Error "missing")
-  | a :: rest when String.starts_with ~prefix:"--format=" a ->
-      let v = String.sub a 9 (String.length a - 9) in
-      Some (Ok (v, rest))
-  | _ -> None
-
-let parse_list_args args : (string, cli_err) result =
-  let allowed = [ "json"; "table" ] in
-  let rec go fmt seen args =
-    match split_format_arg args with
-    | Some (Error _) -> cli_usage "--format requires json or table"
+let parse_list_args ?(stdout_is_tty = Db.stdout_is_tty ()) args : (string, cli_err) result =
+  let allowed = [ "json"; "table"; "list" ] in
+  let rec go fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error m) -> cli_usage m
     | Some (Ok (v, rest)) ->
-        let* fmt' = accept_format ~allowed ~seen v in
-        go fmt' true rest
+        if fmt_opt <> None then cli_usage "duplicate flag --format"
+        else go (Some v) rest
     | None ->
         (match args with
-         | [] -> Ok fmt
+         | [] -> resolve_fmt_r ~allowed ~stdout_is_tty fmt_opt
          | a :: _ -> cli_usage ("unknown argument for tool list: " ^ a)) in
-  go "json" false args
+  go None args
 
-let parse_teach_args args : (string list * string * bool, cli_err) result =
+let parse_teach_args ?(stdout_is_tty = Db.stdout_is_tty ()) args : (string list * string * bool, cli_err) result =
   let allowed = [ "md"; "json" ] in
-  let rec go names fmt fmt_set offline args =
-    match split_format_arg args with
-    | Some (Error _) -> cli_usage "--format requires md or json"
+  let rec go names fmt_opt offline args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error m) -> cli_usage m
     | Some (Ok (v, rest)) ->
-        let* fmt' = accept_format ~allowed ~seen:fmt_set v in
-        go names fmt' true offline rest
+        if fmt_opt <> None then cli_usage "duplicate flag --format"
+        else go names (Some v) offline rest
     | None ->
         (match args with
-         | [] -> Ok (List.rev names, fmt, offline)
+         | [] ->
+             let+ fmt = resolve_fmt_r ~default_tty:"md" ~default_pipe:"md" ~allowed ~stdout_is_tty fmt_opt in
+             (List.rev names, fmt, offline)
          | "--offline" :: rest ->
              if offline then cli_usage "duplicate flag --offline"
-             else go names fmt fmt_set true rest
+             else go names fmt_opt true rest
          | f :: _ when is_flag f -> cli_usage ("unknown flag for tool teach: " ^ f)
          | pos :: rest ->
              if not (Store.valid_slug pos) then cli_usage ("invalid tool name: " ^ pos)
-             else go (pos :: names) fmt fmt_set offline rest) in
-  go [] "md" false false args
+             else go (pos :: names) fmt_opt offline rest) in
+  go [] None false args
 
 let resolve_harnesses h_opt =
   let raw = Option.value h_opt ~default:"all" in
@@ -86,47 +80,50 @@ let resolve_harnesses h_opt =
              raw (String.concat "|" Skills.all_harnesses))
 
 let parse_install_args args : (string list * string list, cli_err) result =
-  let rec go names h_opt = function
-    | [] ->
-        let+ hs = resolve_harnesses h_opt in
-        (List.rev names, hs)
-    | "--harness" :: v :: rest ->
+  let rec go names h_opt args =
+    match Db.split_opt_value "--harness" args with
+    | Some (Error m) -> cli_usage m
+    | Some (Ok (v, rest)) ->
         if h_opt <> None then cli_usage "duplicate flag --harness"
         else go names (Some v) rest
-    | [ "--harness" ] -> cli_usage "--harness requires a value"
-    | a :: rest when String.starts_with ~prefix:"--harness=" a ->
-        if h_opt <> None then cli_usage "duplicate flag --harness"
-        else
-          let v = String.sub a 10 (String.length a - 10) in
-          go names (Some v) rest
-    | f :: _ when is_flag f -> cli_usage ("unknown flag for tool install: " ^ f)
-    | pos :: rest ->
-        if not (Store.valid_slug pos) then cli_usage ("invalid tool name: " ^ pos)
-        else go (pos :: names) h_opt rest in
-  go [] None args
-
-let parse_check_args args : (string list * string, cli_err) result =
-  let allowed = [ "json"; "table" ] in
-  let rec go names fmt fmt_set args =
-    match split_format_arg args with
-    | Some (Error _) -> cli_usage "--format requires json or table"
-    | Some (Ok (v, rest)) ->
-        let* fmt' = accept_format ~allowed ~seen:fmt_set v in
-        go names fmt' true rest
     | None ->
         (match args with
-         | [] -> Ok (List.rev names, fmt)
+         | [] ->
+             let+ hs = resolve_harnesses h_opt in
+             (List.rev names, hs)
+         | f :: _ when is_flag f -> cli_usage ("unknown flag for tool install: " ^ f)
+         | pos :: rest ->
+             if not (Store.valid_slug pos) then cli_usage ("invalid tool name: " ^ pos)
+             else go (pos :: names) h_opt rest) in
+  go [] None args
+
+let parse_check_args ?(stdout_is_tty = Db.stdout_is_tty ()) args : (string list * string, cli_err) result =
+  let allowed = [ "json"; "table" ] in
+  let rec go names fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error m) -> cli_usage m
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then cli_usage "duplicate flag --format"
+        else go names (Some v) rest
+    | None ->
+        (match args with
+         | [] ->
+             let+ fmt = resolve_fmt_r ~allowed ~stdout_is_tty fmt_opt in
+             (List.rev names, fmt)
          | f :: _ when is_flag f -> cli_usage ("unknown flag for tool check: " ^ f)
          | pos :: rest ->
              if not (Store.valid_slug pos) then cli_usage ("invalid tool name: " ^ pos)
-             else go (pos :: names) fmt fmt_set rest) in
-  go [] "json" false args
+             else go (pos :: names) fmt_opt rest) in
+  go [] None args
 
 let do_list args : (int, cli_err) result =
   let* fmt = parse_list_args args in
   let+ entries = Tool_io.load_catalog () in
-  if fmt = "table" then print_string (Tool.format_list_table entries)
-  else print_endline (Yojson.Safe.to_string (Tool.list_to_json entries));
+  (match fmt with
+   | "table" -> print_string (Tool.format_list_table entries)
+   | "list" ->
+       print_string (Db.format_list (List.map (fun (e : Tool.catalog_entry) -> e.ce_name) entries))
+   | _ -> print_endline (Yojson.Safe.to_string (Tool.list_to_json entries)));
   0
 
 let do_teach args : (int, cli_err) result =

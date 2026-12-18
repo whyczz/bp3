@@ -1850,4 +1850,55 @@ echo "$out_conf" | jq -e '.ok == false and .error.code == "E_CONFLICT" and (.err
 out_exp=$(ca_bp3 q approve ca-q2 g-two --show) || fail "explicit approve --show failed: $out_exp"
 echo "$out_exp" | jq -e '.ok == true and .quest == "ca-q2" and .node == "g-two" and .kind == "human-actor"' >/dev/null || fail "explicit approve --show json: $out_exp"
 
+# --- cli-output-standard doors.1: --format=val, dup refusal, --format list on collection doors, E_USAGE on non-collections ---
+out_qr_eq=$(ca_bp3 q r --format=json) || fail "q r --format=json failed: $out_qr_eq"
+echo "$out_qr_eq" | jq -e '.ok == true and (.quests | length) >= 2' >/dev/null || fail "q r --format=json verdict: $out_qr_eq"
+out_qr_list=$(ca_bp3 q r --format=list) || fail "q r --format=list failed: $out_qr_list"
+echo "$out_qr_list" | grep -qx "ca-q1" || fail "q r --format=list missing ca-q1: $out_qr_list"
+echo "$out_qr_list" | grep -qx "ca-q2" || fail "q r --format=list missing ca-q2: $out_qr_list"
+# Non-collection q doors refuse --format list with E_USAGE (exit 2)
+for bad_cmd in \
+  "q r ca-q1 --format list" \
+  "q ca-q1 r --format=list" \
+  "q ca-q1 n node-ca-actor-1 r --format list" \
+  "q c dup-bad --format list" \
+  "q r --format=json --format table" \
+  "q ca-q1 r --format json --format=table"; do
+  rc=0
+  # shellcheck disable=SC2086
+  out_bad=$(ca_bp3 $bad_cmd 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "$bad_cmd expected exit 2, got $rc: $out_bad"
+  echo "$out_bad" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "$bad_cmd expected E_USAGE: $out_bad"
+done
+# Icebox --format list works on listing, refused on exact slug
+mkdir -p "$ca_repo/docs/icebox"
+printf '{"version":1,"slug":"ib-one","date":"2026-12-18","status":"frozen","title":"Icebox One","tldr":"t","context":"c","shape":"s","blockers":[],"promotion_trigger":"p"}\n' > "$ca_repo/docs/icebox/ib-one.json"
+out_ib_list=$(ca_bp3 q icebox r --format=list) || fail "q icebox r --format=list failed: $out_ib_list"
+[ "$out_ib_list" = "ib-one" ] || fail "q icebox r --format=list expected ib-one, got: $out_ib_list"
+out_ib_empty=$(ca_bp3 q icebox r nomatchxyz --format=list) || fail "q icebox r empty --format=list failed: $out_ib_empty"
+[ -z "$out_ib_empty" ] || fail "q icebox r empty --format=list expected empty, got: $out_ib_empty"
+rc=0; out_ib_bad=$(ca_bp3 q icebox r ib-one --format list 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "q icebox r <slug> --format list expected exit 2, got $rc: $out_ib_bad"
+echo "$out_ib_bad" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "q icebox r <slug> --format list code: $out_ib_bad"
+# harness desk list / worktree list: --format=list (run_id), --format=table (target_dirty), dup refusal
+out_dl_list=$(ca_bp3 harness desk list --format=list) || fail "desk list --format=list failed: $out_dl_list"
+echo "$out_dl_list" | grep -qx "quest-ca-q1" || fail "desk list --format=list missing quest-ca-q1: $out_dl_list"
+out_wt_list=$(ca_bp3 worktree list --format list) || fail "worktree list --format list failed: $out_wt_list"
+[ "$out_dl_list" = "$out_wt_list" ] || fail "harness desk list and worktree list diverged: $out_dl_list vs $out_wt_list"
+out_dl_tbl=$(ca_bp3 harness desk list --format=table) || fail "desk list --format=table failed: $out_dl_tbl"
+echo "$out_dl_tbl" | grep -q "target_dirty" || fail "desk list table missing target_dirty: $out_dl_tbl"
+echo "$out_dl_tbl" | grep -q "quest-ca-q1" || fail "desk list table missing quest-ca-q1: $out_dl_tbl"
+rc=0; out_dl_dup=$(ca_bp3 harness desk list --format=json --format table 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "desk list dup --format expected exit 2, got $rc: $out_dl_dup"
+echo "$out_dl_dup" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "desk list dup --format code: $out_dl_dup"
+# pass list: --format=list, --format=table, dup refusal
+out_pl_list=$(ca_bp3 pass list --format=list) || fail "pass list --format=list failed: $out_pl_list"
+echo "$out_pl_list" | grep -qx "entry:codebase-spirit" || fail "pass list --format=list missing entry:codebase-spirit: $out_pl_list"
+echo "$out_pl_list" | grep -qx "exit:red-chair" || fail "pass list --format=list missing exit:red-chair: $out_pl_list"
+out_pl_tbl=$(ca_bp3 pass list --format=table) || fail "pass list --format=table failed: $out_pl_tbl"
+echo "$out_pl_tbl" | grep -q "STAGE" || fail "pass list --format=table missing header: $out_pl_tbl"
+rc=0; out_pl_dup=$(ca_bp3 pass list --format=json --format list 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "pass list dup --format expected exit 2, got $rc: $out_pl_dup"
+echo "$out_pl_dup" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "pass list dup --format code: $out_pl_dup"
+
 echo "g tests: ok"

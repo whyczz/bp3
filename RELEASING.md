@@ -27,6 +27,20 @@ Effective lifecycle resolves via `quest > map > repo` (`backpack.json` `lifecycl
 untagged) and increments from there. Historical commits and quests before adoption
 are never retroactively tagged.
 
+## Version-sync scope & three-point provenance verification (#129)
+
+`bp3 release` intentionally limits automatic version-file syncing to two narrow targets:
+
+- **In `bp3` self mode:** updates `let bp3_version = "..."` in `src/quest/gitx.ml`.
+- **In downstream host repos:** updates a tracked root `VERSION` file **only when `VERSION` already exists** in the repository's base tree.
+- **Not rewritten:** `bp3 release` never rewrites arbitrary downstream language version literals (`Package.swift`, `Cargo.toml`, `package.json`, `pyproject.toml`, or hardcoded Swift/Go/Rust/OCaml/TypeScript constants). Downstream repos either read a tracked root `VERSION` file at build time or bump their own version source before release.
+
+Never treat agreeing `<bin> health` and `<bin> schema` probes alone as release proof — both probes often read the same stale hardcoded constant (e.g., cutting tag `v0.2.0` while both probes report `0.1.0`). Always verify version provenance independently across **three points**:
+
+1. **Intended git tag / source:** confirm the target `vX.Y.Z` tag and the repo's version source (or tracked `VERSION`) match before tagging.
+2. **Built release artifact:** invoke the freshly built binary directly (`./<build-out>/<bin> health` / `schema` / `--version`) and confirm it reports `X.Y.Z` matching the tag.
+3. **Installed `$PATH` executable:** resolve `command -v <bin>` (inspecting symlinks/targets) and invoke the installed binary to confirm its reported version matches both the built artifact and the git tag.
+
 ## Cutting a release
 
 All real releases require `BP3_DECIDER=human`; `--dry-run` is read-only and works without it.

@@ -475,7 +475,7 @@ let load_and_evaluate_r ~root ~fast ~slug_opt ~source
 
 let help_map =
   "bp3 map - multi-quest chains, SQLite active map FSM, parallel waves, and conflict checks:\n\
-  bp3 map list|ls [--format json|table]                                             list all maps under docs/maps/\n\
+  bp3 map list|ls [--format json|table|list]                                        list all maps under docs/maps/\n\
   bp3 map r|read [<slug>] [--branch <ref> | --file <path>] [--format json|table] [--fast]  live rollup + waves (auto-picks sole SQLite active map)\n\
   bp3 map diagram [<slug>] [--branch <ref> | --file <path>] [--format ascii|mermaid|json]  generated DAG diagram\n\
   bp3 map check [<slug>] [--branch <ref> | --file <path>] [--format json|table]     validate acyclicity, refs, merge drift, and same-wave owns overlaps\n\
@@ -493,56 +493,74 @@ Exit codes:\n\
 
 let is_help = function "-h" | "--help" -> true | _ -> false
 
-let parse_list_flags args =
-  let rec loop fmt fmt_set = function
-    | [] -> fmt
-    | "--format" :: v :: rest ->
-        if fmt_set then usage "duplicate flag --format";
-        if v <> "json" && v <> "table" then usage "--format must be json or table";
-        loop v true rest
-    | [ "--format" ] -> usage "--format needs a value"
-    | other :: _ -> usage ("unexpected argument in bp3 map list: " ^ other) in
-  loop "json" false args
+let parse_list_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args =
+  let rec loop fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then usage "duplicate flag --format";
+        loop (Some v) rest
+    | None -> (
+        match args with
+        | [] ->
+            (match Db.resolve_format ~allowed:[ "json"; "table"; "list" ] ~stdout_is_tty fmt_opt with
+             | Ok fmt -> fmt
+             | Error msg -> usage msg)
+        | other :: _ -> usage ("unexpected argument in bp3 map list: " ^ other)) in
+  loop None args
 
-let parse_target_flags ?(allow_fast = false) ~allowed_fmts ~default_fmt ~cmd args =
-  let rec loop slug branch file fmt fmt_set fast = function
-    | [] ->
-        let source =
-          match branch, file with
-          | Some _, Some _ -> usage "--branch and --file are mutually exclusive"
-          | Some b, None -> Ref b
-          | None, Some p -> File p
-          | None, None -> Checkout in
-        (slug, source, fmt, fast)
-    | "--fast" :: rest ->
-        if not allow_fast then usage ("--fast is only supported on bp3 map r|read (not " ^ cmd ^ ")");
-        if fast then usage "duplicate flag --fast";
-        loop slug branch file fmt fmt_set true rest
-    | "--format" :: v :: rest ->
-        if fmt_set then usage "duplicate flag --format";
-        if not (List.mem v allowed_fmts) then
-          usage ("--format must be one of " ^ String.concat "|" allowed_fmts);
-        loop slug branch file v true fast rest
-    | [ "--format" ] -> usage "--format needs a value"
-    | "--branch" :: b :: rest ->
-        if branch <> None then usage "duplicate flag --branch";
-        loop slug (Some b) file fmt fmt_set fast rest
-    | [ "--branch" ] -> usage "--branch needs a value"
-    | "--file" :: p :: rest ->
-        if file <> None then usage "duplicate flag --file";
-        loop slug branch (Some p) fmt fmt_set fast rest
-    | [ "--file" ] -> usage "--file needs a value"
-    | f :: _ when String.length f > 0 && f.[0] = '-' ->
-        usage ("unknown flag in bp3 map " ^ cmd ^ ": " ^ f)
-    | pos :: rest ->
-        if slug <> None then usage ("unexpected extra positional in bp3 map " ^ cmd ^ ": " ^ pos);
-        loop (Some pos) branch file fmt fmt_set fast rest in
-  loop None None None default_fmt false false args
+let parse_target_flags ?(allow_fast = false) ?(default_tty = "table") ?(default_pipe = "json")
+    ~allowed_fmts ~cmd args =
+  let rec loop slug branch file fmt_opt fast args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then usage "duplicate flag --format";
+        loop slug branch file (Some v) fast rest
+    | None -> (
+        match args with
+        | [] ->
+            let fmt =
+              match
+                Db.resolve_format ~default_tty ~default_pipe ~allowed:allowed_fmts
+                  ~stdout_is_tty:(Db.stdout_is_tty ()) fmt_opt
+              with
+              | Ok f -> f
+              | Error msg -> usage msg in
+            let source =
+              match branch, file with
+              | Some _, Some _ -> usage "--branch and --file are mutually exclusive"
+              | Some b, None -> Ref b
+              | None, Some p -> File p
+              | None, None -> Checkout in
+            (slug, source, fmt, fast)
+        | "--fast" :: rest ->
+            if not allow_fast then usage ("--fast is only supported on bp3 map r|read (not " ^ cmd ^ ")");
+            if fast then usage "duplicate flag --fast";
+            loop slug branch file fmt_opt true rest
+        | "--branch" :: b :: rest ->
+            if branch <> None then usage "duplicate flag --branch";
+            loop slug (Some b) file fmt_opt fast rest
+        | [ "--branch" ] -> usage "--branch needs a value"
+        | "--file" :: p :: rest ->
+            if file <> None then usage "duplicate flag --file";
+            loop slug branch (Some p) fmt_opt fast rest
+        | [ "--file" ] -> usage "--file needs a value"
+        | f :: _ when String.length f > 0 && f.[0] = '-' ->
+            usage ("unknown flag in bp3 map " ^ cmd ^ ": " ^ f)
+        | pos :: rest ->
+            if slug <> None then usage ("unexpected extra positional in bp3 map " ^ cmd ^ ": " ^ pos);
+            loop (Some pos) branch file fmt_opt fast rest) in
+  loop None None None None false args
 
 let do_list args =
   let fmt = parse_list_flags args in
   let root = current_root () in
   let maps = discover_maps ~root in
+  if fmt = "list" then begin
+    print_string (Db.format_list (List.map (fun lm -> lm.lm_slug) maps));
+    0
+  end else
   let rows = List.map (fun lm ->
     let map_branch = resolve_map_branch ~root ~slug:lm.lm_slug None in
     let facts = collect_facts ~root ~spec:lm.lm_spec ~map_branch in
@@ -560,7 +578,7 @@ let do_list args =
         string_of_int (List.length ev.ev_in_flight);
         string_of_int (List.length ev.ev_icebox);
         lm.lm_spec.title ]) rows in
-    print_string (Quest_map.format_rows
+    print_string (Db.format_table
       [ "id"; "status"; "branch"; "total"; "landed"; "in_map"; "ready"; "active"; "icebox"; "title" ]
       table_rows);
     0
@@ -585,7 +603,7 @@ let do_list args =
 
 let do_read args =
   let (slug_opt, source, fmt, fast) =
-    parse_target_flags ~allow_fast:true ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"r" args in
+    parse_target_flags ~allow_fast:true ~allowed_fmts:[ "json"; "table" ] ~cmd:"r" args in
   let root = current_root () in
   let (lm, _, ev, ck) = unwrap_cli_result (load_and_evaluate_r ~root ~fast ~slug_opt ~source) in
   if fmt = "table" then (print_string (Quest_map.render_table_rollup ev); 0)
@@ -595,7 +613,8 @@ let do_read args =
 
 let do_diagram args =
   let (slug_opt, source, fmt, _) =
-    parse_target_flags ~allowed_fmts:[ "ascii"; "mermaid"; "json" ] ~default_fmt:"ascii" ~cmd:"diagram" args in
+    parse_target_flags ~default_tty:"ascii" ~default_pipe:"ascii"
+      ~allowed_fmts:[ "ascii"; "mermaid"; "json" ] ~cmd:"diagram" args in
   let root = current_root () in
   let (lm, _, ev, ck) = unwrap_cli_result (load_and_evaluate_r ~root ~fast:false ~slug_opt ~source) in
   let generated_at = now_ts () in
@@ -618,7 +637,7 @@ let do_diagram args =
 
 let do_check args =
   let (slug_opt, source, fmt, _) =
-    parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"check" args in
+    parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~cmd:"check" args in
   let root = current_root () in
   let (lm, _, _, ck) = unwrap_cli_result (load_and_evaluate_r ~root ~fast:false ~slug_opt ~source) in
   let digest = Quest_map.graph_digest lm.lm_spec in
@@ -631,7 +650,7 @@ let do_check args =
 
 let do_wave args =
   let (slug_opt, source, fmt, _) =
-    parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~default_fmt:"json" ~cmd:"wave" args in
+    parse_target_flags ~allowed_fmts:[ "json"; "table" ] ~cmd:"wave" args in
   let root = current_root () in
   let (lm, facts, _, _) = unwrap_cli_result (load_and_evaluate_r ~root ~fast:false ~slug_opt ~source) in
   let wp = Quest_map.wave_plan lm.lm_spec facts in

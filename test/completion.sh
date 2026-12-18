@@ -34,6 +34,13 @@ for shell_file in "$root/completions/_bp3" "$root/completions/bp3.bash"; do
     grep -qw -- "$verb" "$shell_file" || fail "verb $verb not in $shell_file"
     grep -q "\"$verb\"" "$main_ml" || fail "verb $verb not in main.ml/cli.ml"
   done
+  # Internal completion helper pipelines must always pass explicit --format json.
+  grep -qF 'q r --format json' "$shell_file" || fail "_bp3_quests in $shell_file missing --format json"
+  # shellcheck disable=SC2016 # Match literal "$quest" in completion script source.
+  grep -qF 'q "$quest" r --format json' "$shell_file" || fail "_bp3_nodes in $shell_file missing --format json"
+  grep -qF 'map list --format json' "$shell_file" || fail "_bp3_maps in $shell_file missing --format json"
+  grep -qF 'tool list --format json' "$shell_file" || fail "_bp3_tools in $shell_file missing --format json"
+  grep -qF 'registry list --format json' "$shell_file" || fail "_bp3_registry_entries in $shell_file missing --format json"
 done
 grep -q '#compdef bp3' "$root/completions/_bp3" || fail "zsh script lacks #compdef bp3"
 grep -q 'compadd' "$root/completions/_bp3" || fail "zsh script lacks compadd"
@@ -199,9 +206,48 @@ has "$out" desk; has "$out" d; lacks "$out" supervisor; lacks "$out" find-tape
 out=$(_bp3_candidates harness desk "")
 for v in derive create inspect remove prepare check exit release land list prune; do has "$out" "$v"; done
 out=$(_bp3_candidates harness desk list "")
-has "$out" --quest; has "$out" --all
+has "$out" --quest; has "$out" --all; has "$out" --format
 out=$(_bp3_candidates harness desk list "--")
-has "$out" --quest; has "$out" --all
+has "$out" --quest; has "$out" --all; has "$out" --format
+# Collection doors advertise --format json|table|list (and --format=list); non-collections omit list.
+for cmd_words in \
+  "q r" \
+  "q icebox r" \
+  "harness desk list" \
+  "worktree list" \
+  "pass list" \
+  "repo list" \
+  "ticket list" \
+  "map list" \
+  "map ls" \
+  "tool list" \
+  "registry list" \
+  "registry find"; do
+  # shellcheck disable=SC2086
+  out=$(_bp3_candidates $cmd_words --format "")
+  has "$out" json; has "$out" table; has "$out" list
+  # shellcheck disable=SC2086
+  out=$(_bp3_candidates $cmd_words "--format=l")
+  has "$out" "--format=list"
+done
+out=$(_bp3_candidates q r toy-drive --format "")
+has "$out" json; has "$out" table; has "$out" tree; lacks "$out" list
+out=$(_bp3_candidates q toy-drive r parser-fix --format "")
+has "$out" json; has "$out" table; has "$out" tree; lacks "$out" list
+out=$(_bp3_candidates q icebox r my-slug --format "")
+has "$out" json; has "$out" table; lacks "$out" list
+out=$(_bp3_candidates q check toy-drive --format "")
+has "$out" json; has "$out" table; lacks "$out" list
+out=$(_bp3_candidates ticket read 1 --format "")
+has "$out" json; has "$out" table; lacks "$out" list
+out=$(_bp3_candidates tool check mock-ok --format "")
+has "$out" json; has "$out" table; lacks "$out" list
+out=$(_bp3_candidates registry status --format "")
+has "$out" json; has "$out" table; lacks "$out" list
+out=$(_bp3_candidates map r demo-map --format "")
+has "$out" json; has "$out" table; lacks "$out" list
+out=$(_bp3_candidates map diagram demo-map --format "")
+has "$out" ascii; has "$out" mermaid; has "$out" json; lacks "$out" list
 out=$(_bp3_candidates harness d "")
 has "$out" prepare; has "$out" release; has "$out" land; has "$out" prune
 out=$(_bp3_candidates worktree "")
@@ -307,9 +353,39 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand harness desk "")
   has "$out" land
   out=$(zcand harness desk list "")
-  has "$out" --quest; has "$out" --all
+  has "$out" --quest; has "$out" --all; has "$out" --format
   out=$(zcand harness desk list "--")
-  has "$out" --quest; has "$out" --all
+  has "$out" --quest; has "$out" --all; has "$out" --format
+  for cmd_words in \
+    "q r" \
+    "q icebox r" \
+    "harness desk list" \
+    "worktree list" \
+    "pass list" \
+    "repo list" \
+    "ticket list" \
+    "map list" \
+    "map ls" \
+    "tool list" \
+    "registry list" \
+    "registry find"; do
+    # shellcheck disable=SC2086
+    out=$(zcand $cmd_words --format "")
+    has "$out" json; has "$out" table; has "$out" list
+    # shellcheck disable=SC2086
+    out=$(zcand $cmd_words "--format=l")
+    has "$out" "--format=list"
+  done
+  out=$(zcand q r toy-drive --format "")
+  has "$out" json; has "$out" table; has "$out" tree; lacks "$out" list
+  out=$(zcand q icebox r my-slug --format "")
+  has "$out" json; has "$out" table; lacks "$out" list
+  out=$(zcand q check toy-drive --format "")
+  has "$out" json; has "$out" table; lacks "$out" list
+  out=$(zcand ticket read 1 --format "")
+  has "$out" json; has "$out" table; lacks "$out" list
+  out=$(zcand map diagram demo-map --format "")
+  has "$out" ascii; has "$out" mermaid; has "$out" json; lacks "$out" list
   out=$(zcand worktree "")
   has "$out" land
   out=$(zcand release "")

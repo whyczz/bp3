@@ -663,15 +663,15 @@ let fragment_for_domain ~repo = function
         df_invariants = [
           { Concepts.inv_id = "stdout-http-json";
             inv_rule =
-              "Every CLI invocation emits exactly one valid HTTP JSON Response envelope on stdout ({ok, status, data|error}); stderr carries diagnostics only.";
+              "Machine probes (<bin> health, <bin> schema), piped/redirected stdout, and mutating writes emit exactly one valid HTTP JSON Response envelope on stdout ({ok, status, data|error}); human-facing read/list/status commands may default to aligned UTF-8 tables on TTY stdout (isatty(stdout) only, never stdin) with explicit --format table|list|json (--format list on collection commands only) and NO_COLOR compliance for any TTY ANSI styling; stderr carries diagnostics only.";
             inv_enforced_by = None };
           { Concepts.inv_id = "dewey-exit-classes";
             inv_rule =
-              "Exit code always matches the Dewey 4-class HTTP mapping: 2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1.";
+              "Exit code always matches the Dewey 4-class HTTP mapping across every output mode (json, table, list): 2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1.";
             inv_enforced_by = None };
           { Concepts.inv_id = "self-describing-cli";
             inv_rule =
-              "Ship deterministic `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) verbs.";
+              "Ship deterministic `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) verbs; verify release version provenance across three points (intended git tag, built release artifact, and installed $PATH binary) even when health and schema agree, and never assume bp3 release rewrites downstream language version literals.";
             inv_enforced_by = None };
           { Concepts.inv_id = "zero-daemon-composable";
             inv_rule =
@@ -685,29 +685,29 @@ let fragment_for_domain ~repo = function
         df_languages = [];
         df_data_ext = [];
         df_surfaces_cli = [ repo ^ " health"; repo ^ " schema" ];
-        df_forbidden = [ "background daemon"; "interactive TTY prompt"; "unstructured stdout text" ];
+        df_forbidden = [ "background daemon"; "interactive TTY prompt"; "unstructured stdout logs or non-JSON piped/probe output" ];
         df_grading_rules = [
           { r_id = "http-envelope-parity";
             r_severity = "critical";
             r_scope = "code";
             r_enforcement = "grader";
             r_text =
-              "Every CLI path must emit one HTTP JSON envelope on stdout with exit code matching the Dewey 4-class table (2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1).";
+              "Machine probes (health, schema), piped/redirected stdout, and mutating writes must emit one HTTP JSON envelope on stdout; human-facing read/list/status commands may auto-select aligned UTF-8 tables strictly on isatty(stdout) (never stdin) with explicit --format table|list|json (--format list on collections only) and NO_COLOR compliance for TTY styling, while preserving identical Dewey 4-class exit codes (2xx->0, 4xx->2, 408/424/429/502/503/504->3, 5xx->1) in all modes.";
             r_owner_class = false };
           { r_id = "health-schema-verbs";
             r_severity = "major";
             r_scope = "code";
             r_enforcement = "grader";
             r_text =
-              "Keep `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) accurate and in sync with implemented verbs.";
+              "Keep `<bin> health` (status, version, binary) and `<bin> schema` (version, verbs, error_codes, exit_codes) accurate and in sync with implemented verbs; verify three-point release version provenance independently (intended git tag vs built release artifact vs installed $PATH executable) even when health and schema agree, and never assume bp3 release rewrites downstream version literals.";
             r_owner_class = false };
         ];
         df_craft_rules = [
           { cr_id = "craft.stdout-json-only";
             cr_scope = "errors";
             cr_when = "Emitting CLI output or handling failures";
-            cr_prefer = "Single structured HTTP JSON envelope on stdout; route diagnostics to stderr";
-            cr_avoid = "Plain-text stdout errors, stack traces on stdout, or stderr-only error envelopes";
+            cr_prefer = "Single structured HTTP JSON envelope on piped/redirected stdout, probes (health/schema), and writes; aligned UTF-8 tables on TTY stdout via isatty(stdout) with explicit --format table|list|json and NO_COLOR compliance for ANSI styling; route diagnostics to stderr";
+            cr_avoid = "Unstructured stdout logs, stdin-based TTY inference, plain-text stdout errors on pipes/probes, or stderr-only error envelopes";
             cr_severity = "major";
             cr_enforcement = "grader";
             cr_example = None };

@@ -773,6 +773,78 @@ let case_run_argv_timeout_dual_fd_caps_and_timeout _ =
   | `Timeout -> ()
   | _ -> assert_failure "expected Timeout"
 
+let case_split_opt_value_and_resolve_format _ =
+  assert_equal (Some (Ok ("table", [ "--fast" ])))
+    (Db.split_opt_value "--format" [ "--format"; "table"; "--fast" ]);
+  assert_equal (Some (Ok ("json", [ "pos" ])))
+    (Db.split_opt_value "--format" [ "--format=json"; "pos" ]);
+  assert_equal (Some (Ok ("", [])))
+    (Db.split_opt_value "--format" [ "--format=" ]);
+  assert_equal (Some (Error "--format requires a value"))
+    (Db.split_opt_value "--format" [ "--format" ]);
+  assert_equal None
+    (Db.split_opt_value "--format" [ "--other"; "x" ]);
+  let allowed = [ "json"; "table"; "list" ] in
+  assert_equal (Ok "table") (Db.resolve_format ~allowed ~stdout_is_tty:true None);
+  assert_equal (Ok "json") (Db.resolve_format ~allowed ~stdout_is_tty:false None);
+  assert_equal (Ok "json") (Db.resolve_format ~allowed ~stdout_is_tty:true (Some "json"));
+  assert_equal (Ok "table") (Db.resolve_format ~allowed ~stdout_is_tty:false (Some " table "));
+  assert_equal (Ok "list") (Db.resolve_format ~allowed ~stdout_is_tty:true (Some "list"));
+  assert_equal (Ok "json")
+    (Db.resolve_format ~default_tty:"json" ~default_pipe:"json" ~allowed:[ "json"; "table" ]
+       ~stdout_is_tty:true None);
+  (match Db.resolve_format ~allowed ~stdout_is_tty:false (Some "yaml") with
+   | Error m -> assert_bool "mentions yaml" (Db.contains_substr ~sub:"yaml" m)
+   | Ok v -> assert_failure ("expected Error for yaml, got: " ^ v));
+  match Db.resolve_format ~allowed:[ "json"; "table" ] ~stdout_is_tty:true (Some "list") with
+  | Error m -> assert_bool "mentions list" (Db.contains_substr ~sub:"list" m)
+  | Ok v -> assert_failure ("expected Error for disallowed list, got: " ^ v)
+
+let case_display_width_format_table_and_format_list _ =
+  assert_equal ~printer:string_of_int 4 (Db.display_width "abcd");
+  (* Box-drawing ─► (6 UTF-8 bytes) = 2 display cells; em-dash — (3 bytes) = 1 cell *)
+  assert_equal ~printer:string_of_int 2 (Db.display_width "\xe2\x94\x80\xe2\x96\xba");
+  assert_equal ~printer:string_of_int 1 (Db.display_width "\xe2\x80\x94");
+  (* ANSI CSI stripped to 0 width *)
+  assert_equal ~printer:string_of_int 2 (Db.display_width "\x1b[32mok\x1b[0m");
+  (* East Asian wide characters = 2 cells each *)
+  assert_equal ~printer:string_of_int 4 (Db.display_width "\xe4\xb8\xad\xe6\x96\x87");
+  (* Table aligns UTF-8 cells by display width rather than byte length *)
+  let tbl =
+    Db.format_table [ "edge"; "note" ]
+      [ [ "a\xe2\x94\x80\xe2\x96\xbab"; "first" ]; [ "abcd"; "second" ] ]
+  in
+  let expected = "edge  note\na\xe2\x94\x80\xe2\x96\xbab  first\nabcd  second\n" in
+  assert_equal ~printer:Fun.id expected tbl;
+  assert_equal ~printer:Fun.id "" (Db.format_list []);
+  assert_equal ~printer:Fun.id "q1\nq2\n" (Db.format_list [ "q1"; "q2" ])
+
+let law_resolve_format_tty_override_and_list_lines =
+  let open QCheck2.Gen in
+  let allowed = [ "json"; "table"; "list" ] in
+  let fmt_opt = oneof [ return None; map (fun s -> Some s) (oneof_list allowed) ] in
+  let ids_gen = list_size (int_range 0 8) (string_size ~gen:(char_range 'a' 'z') (int_range 1 6)) in
+  QCheck2.Test.make ~count:200 ~name:"law_resolve_format_tty_override_and_list_lines"
+    (triple bool fmt_opt ids_gen)
+    (fun (is_tty, raw, ids) ->
+      let fmt_ok =
+        match Db.resolve_format ~allowed ~stdout_is_tty:is_tty raw, raw with
+        | Ok v, Some r -> v = String.trim r
+        | Ok v, None -> v = (if is_tty then "table" else "json")
+        | Error _, _ -> false
+      in
+      let rendered = Db.format_list ids in
+      let list_ok =
+        if ids = [] then rendered = ""
+        else
+          let lines =
+            String.split_on_char '\n' rendered
+            |> List.filter (fun s -> s <> "")
+          in
+          lines = ids && String.ends_with ~suffix:"\n" rendered
+      in
+      fmt_ok && list_ok)
+
 let () =
   run_test_tt_main
     ("db"
@@ -805,6 +877,10 @@ let () =
             "case_cli_info_check_config_and_usage_errors"
             >:: case_cli_info_check_config_and_usage_errors;
             "case_slugify_and_reserved_slugs" >:: case_slugify_and_reserved_slugs;
+            "case_split_opt_value_and_resolve_format" >:: case_split_opt_value_and_resolve_format;
+            "case_display_width_format_table_and_format_list"
+            >:: case_display_width_format_table_and_format_list;
             QCheck_ounit.to_ounit2_test law_resolve_path_precedence;
             QCheck_ounit.to_ounit2_test law_daily_snapshot_pruning_safety;
+            QCheck_ounit.to_ounit2_test law_resolve_format_tty_override_and_list_lines;
           ])

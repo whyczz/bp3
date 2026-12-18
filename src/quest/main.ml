@@ -12,24 +12,38 @@ let require_reason fl =
 let reject_fast fl =
   if fl.fast then usage "--fast is only valid on read verbs"
 
+let resolve_q_fmt ?(default_tty = "json") ?(default_pipe = "json")
+    ?(allowed = [ "json"; "table"; "tree" ]) fl =
+  match
+    Db.resolve_format ~default_tty ~default_pipe ~allowed
+      ~stdout_is_tty:(Db.stdout_is_tty ()) fl.fmt
+  with
+  | Ok f -> f
+  | Error msg -> usage msg
+
 (* ---------- config door (config.1) ---------- *)
-let parse_config_flags args =
-  let rec loop source fmt fmt_set = function
-    | [] -> (source, fmt)
-    | "--source" :: rest ->
-        if source then usage "duplicate flag --source";
-        loop true fmt fmt_set rest
-    | "--format" :: v :: rest ->
-        if fmt_set then usage "duplicate flag --format";
-        if v <> "json" && v <> "table" then usage "--format must be json or table";
-        loop source v true rest
-    | ["--format"] -> usage "--format needs a value"
-    | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
-        (match String.index_opt f '=' with
-         | Some _ -> usage ("unknown flag form: " ^ f)
-         | None -> usage ("unknown flag: " ^ f))
-    | stray :: _ -> usage ("stray positional: " ^ stray) in
-  loop false "json" false args
+let parse_config_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args =
+  let rec loop source fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then usage "duplicate flag --format";
+        loop source (Some v) rest
+    | None -> (
+        match args with
+        | [] ->
+            (match Db.resolve_format ~allowed:[ "json"; "table" ] ~stdout_is_tty fmt_opt with
+             | Ok fmt -> (source, fmt)
+             | Error msg -> usage msg)
+        | "--source" :: rest ->
+            if source then usage "duplicate flag --source";
+            loop true fmt_opt rest
+        | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
+            (match String.index_opt f '=' with
+             | Some _ -> usage ("unknown flag form: " ^ f)
+             | None -> usage ("unknown flag: " ^ f))
+        | stray :: _ -> usage ("stray positional: " ^ stray)) in
+  loop false None args
 
 let with_warnings ?(extra = []) id is_write fields =
   match warnings_of id is_write @ extra with
@@ -610,9 +624,7 @@ let resolve_pending_approval ~quest ~node : (string * string, cli_err) result =
   | None, Some _ ->
       cli_usage "approve cannot take <node> without <quest>"
 
-let do_approve_show quest node fl =
-  if fl.fmt <> "json" && fl.fmt <> "table" then
-    usage "--format must be json or table for bp3 q approve --show";
+let do_approve_show quest node =
   check_slug quest; check_slug node;
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
   let (nrow, s, _) =
@@ -1078,21 +1090,28 @@ let do_update quest node edge fl id =
 (* Read-only: renders the quest_view rollup snapshot at
    call time and writes no ledger line. ascii/mermaid print
    raw text; json prints the same facts as a verdict. *)
-let parse_diagram_flags args =
-  let rec loop fmt fmt_set = function
-    | [] -> fmt
-    | "--format" :: v :: rest ->
-        if fmt_set then usage "duplicate flag --format";
-        if v <> "ascii" && v <> "mermaid" && v <> "json" then
-          usage "--format must be ascii, mermaid, or json";
-        loop v true rest
-    | ["--format"] -> usage "--format needs a value"
-    | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
-        (match String.index_opt f '=' with
-         | Some _ -> usage ("unknown flag form: " ^ f)
-         | None -> usage ("unknown flag: " ^ f))
-    | stray :: _ -> usage ("stray positional: " ^ stray) in
-  loop "ascii" false args
+let parse_diagram_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args =
+  let rec loop fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then usage "duplicate flag --format";
+        loop (Some v) rest
+    | None -> (
+        match args with
+        | [] ->
+            (match
+               Db.resolve_format ~default_tty:"ascii" ~default_pipe:"ascii"
+                 ~allowed:[ "ascii"; "mermaid"; "json" ] ~stdout_is_tty fmt_opt
+             with
+             | Ok fmt -> fmt
+             | Error msg -> usage msg)
+        | f :: _ when String.length f >= 2 && f.[0] = '-' && f.[1] = '-' ->
+            (match String.index_opt f '=' with
+             | Some _ -> usage ("unknown flag form: " ^ f)
+             | None -> usage ("unknown flag: " ^ f))
+        | stray :: _ -> usage ("stray positional: " ^ stray)) in
+  loop None args
 
 let do_diagram quest tail =
   check_slug quest;
@@ -1129,16 +1148,26 @@ let do_icebox = function
       let (terms, fl) = split_flags rest in
       reject_approve_flags fl;
       let entries = list_icebox_entries () in
-      let print_list () =
-        let hits = List.filter (fun e -> icebox_matches e terms) entries in
-        print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast (`Assoc [("ok", `Bool true);
-          ("entries", `List (List.map icebox_entry_json hits))]); 0 in
-      (match terms with
-       | [slug] ->
-           (match List.find_opt (fun e -> e.slug = slug) entries with
-            | Some e -> print_string e.text; 0
-            | None -> print_list ())
-       | _ -> print_list ())
+      let exact_match =
+        match terms with
+        | [ slug ] -> List.find_opt (fun e -> e.slug = slug) entries
+        | _ -> None in
+      (match exact_match with
+       | Some e ->
+           ignore (resolve_q_fmt ~default_tty:"table" ~default_pipe:"json"
+                     ~allowed:[ "json"; "table"; "tree" ] fl);
+           print_string e.text; 0
+       | None ->
+           let fmt =
+             resolve_q_fmt ~default_tty:"table" ~default_pipe:"json"
+               ~allowed:[ "json"; "table"; "tree"; "list" ] fl in
+           let hits = List.filter (fun e -> icebox_matches e terms) entries in
+           if fmt = "list" then (
+             print_string (Db.format_list (List.map (fun e -> e.slug) hits)); 0
+           ) else (
+             print_verdict ~fmt ~skip_version_check:fl.fast (`Assoc [("ok", `Bool true);
+               ("entries", `List (List.map icebox_entry_json hits))]); 0
+           ))
   | _ -> usage "icebox door verbs are r"
 
 (* ---------- help (docstrings beside dispatch; Node 4) ---------- *)
@@ -1161,7 +1190,7 @@ Run bp3 q <door> -h for that door's verbs, edges, and flags.\n"
 let help_quest_door = "bp3 q <quest door> - verbs:\n\
   bp3 q c <quest> [--type <goal_type>] [--depends-on <a,b>] [--base <ref>]  create a quest\n\
   bp3 q c [<quest>] --file <quest.json> [--base <ref>] [--prepare-desk]     atomically initialize quest + nodes (+ optional quest desk)\n\
-  bp3 q r [<quest>] [--format json|table|tree] [--fast]        list quests, or read one (--fast skips diff-tree & repo-wide version scan)\n\
+  bp3 q r [<quest>] [--format json|table|tree|list] [--fast]   list quests, or read one (--fast skips diff-tree & repo-wide version scan)\n\
   bp3 q d <quest> --reason <why>                               delete a quest\n\
 Long forms: create, read, delete. Example: bp3 q c my-quest --type default\n"
 
@@ -1337,24 +1366,30 @@ let do_scratchpad quest tail id =
                    (`Assoc [ ("ok", `Bool true); ("quest", json_str quest); ("entry", Scratchpad.entry_to_json entry) ]);
                  0)
         | "read" ->
-            let rec parse active_only node_opt kind_opt fmt = function
-              | [] -> (active_only, node_opt, kind_opt, fmt)
-              | "--active" :: tl -> parse true node_opt kind_opt fmt tl
-              | "--node" :: v :: tl -> parse active_only (Some v) kind_opt fmt tl
-              | "--kind" :: v :: tl ->
-                  (match Scratchpad.kind_of_string v with
-                   | Some k -> parse active_only node_opt (Some k) fmt tl
-                   | None -> usage ("--kind must be one of fact, gotcha, handoff, todo, decision: " ^ v))
-              | "--format" :: f :: tl ->
-                  if f <> "json" && f <> "md" then usage ("--format must be json or md: " ^ f);
-                  parse active_only node_opt kind_opt f tl
-              | s :: tl when String.starts_with ~prefix:"--format=" s ->
-                  let f = String.sub s 9 (String.length s - 9) in
-                  if f <> "json" && f <> "md" then usage ("--format must be json or md: " ^ f);
-                  parse active_only node_opt kind_opt f tl
-              | [ ("--node" | "--kind" | "--format") as f ] -> usage (f ^ " needs a value")
-              | f :: _ -> usage ("unknown scratchpad read argument: " ^ f) in
-            let (active_only, node, kind, fmt) = parse false None None "json" rest in
+            let rec parse active_only node_opt kind_opt fmt_opt args =
+              match Db.split_opt_value "--format" args with
+              | Some (Error msg) -> usage msg
+              | Some (Ok (v, tl)) ->
+                  if fmt_opt <> None then usage "duplicate flag --format";
+                  parse active_only node_opt kind_opt (Some v) tl
+              | None -> (
+                  match args with
+                  | [] ->
+                      (match
+                         Db.resolve_format ~default_tty:"json" ~default_pipe:"json"
+                           ~allowed:[ "json"; "md" ] ~stdout_is_tty:(Db.stdout_is_tty ()) fmt_opt
+                       with
+                       | Ok fmt -> (active_only, node_opt, kind_opt, fmt)
+                       | Error msg -> usage msg)
+                  | "--active" :: tl -> parse true node_opt kind_opt fmt_opt tl
+                  | "--node" :: v :: tl -> parse active_only (Some v) kind_opt fmt_opt tl
+                  | "--kind" :: v :: tl ->
+                      (match Scratchpad.kind_of_string v with
+                       | Some k -> parse active_only node_opt (Some k) fmt_opt tl
+                       | None -> usage ("--kind must be one of fact, gotcha, handoff, todo, decision: " ^ v))
+                  | [ ("--node" | "--kind") as f ] -> usage (f ^ " needs a value")
+                  | f :: _ -> usage ("unknown scratchpad read argument: " ^ f)) in
+            let (active_only, node, kind, fmt) = parse false None None None rest in
             let folded = Scratchpad_io.read_folded quest in
             let active = if active_only then Some true else None in
             let shown = Scratchpad.filter ?active ?node ?kind folded in
@@ -1385,7 +1420,7 @@ let help_harness = "bp3 harness - machine-local desks:\n\
   bp3 harness desk land --draft <slug> [--target <branch>]\n\
   bp3 harness desk release --map <slug> [--force]\n\
   bp3 harness desk release --draft <slug> [--force]\n\
-  bp3 harness desk list [--quest <quest>] [--all]\n\
+  bp3 harness desk list [--quest <quest>] [--all] [--format json|table|list]\n\
 Example: bp3 harness desk prepare --quest my-quest\n"
 
 let precheck_map_hooks_for_desk rest =
@@ -1407,21 +1442,33 @@ let record_map_hooks_for_desk rest =
       maybe_record_map_quest_started ~root ~quest (find_base flags)
   | _ -> ()
 
+let run_worktree_cmd rest =
+  precheck_map_hooks_for_desk rest;
+  match rest with
+  | "list" :: lrest ->
+      let (fmt, v) = Worktree.run_list lrest in
+      (match fmt with
+       | "table" -> print_string (Worktree.render_list_table v)
+       | "list" -> print_string (Worktree.render_list_ids v)
+       | _ -> print_verdict ~fmt:"json" v);
+      0
+  | _ ->
+      let v = Worktree.run rest in
+      record_map_hooks_for_desk rest;
+      print_verdict ~fmt:"json" v;
+      0
+
 let do_harness = function
   | [] -> print_string help_harness; 0
   | h :: _ when is_help h -> print_string help_harness; 0
   | ("desk" | "d") :: (h :: _) when is_help h -> print_string help_harness; 0
-  | ("desk" | "d") :: rest ->
-      precheck_map_hooks_for_desk rest;
-      let v = Worktree.run rest in
-      record_map_hooks_for_desk rest;
-      print_verdict ~fmt:"json" v; 0
+  | ("desk" | "d") :: rest -> run_worktree_cmd rest
   | sub :: _ ->
       usage ("bp3 harness supports only: desk <derive|create|inspect|remove|prepare|check|exit|release|land|list> (unknown subcommand: " ^ sub ^ ")")
 
 let help_icebox = "bp3 q icebox r - search frozen icebox entries (read-only):\n\
-  bp3 q icebox r [term...] [--format json|table|tree]   list entries matching all terms\n\
-  bp3 q icebox r <slug>                                 print one entry in full\n\
+  bp3 q icebox r [term...] [--format json|table|tree|list]  list entries matching all terms\n\
+  bp3 q icebox r <slug>                                     print one entry in full\n\
 Example: bp3 q icebox r table completion\n"
 
 let help_worktree = "bp3 worktree - documented alias of bp3 harness desk, machine-local desks, never ledgered:\n\
@@ -1429,7 +1476,7 @@ let help_worktree = "bp3 worktree - documented alias of bp3 harness desk, machin
   bp3 harness desk prepare <quest> <node> --run <run-id> [--commit <sha>] [--path <dir>]\n\
   bp3 harness desk prepare --draft <slug>\n\
   bp3 harness desk land --draft <slug> [--target <branch>]\n\
-  bp3 harness desk list [--quest <quest>] [--all]\n\
+  bp3 harness desk list [--quest <quest>] [--all] [--format json|table|list]\n\
 Example: bp3 harness desk prepare my-quest node-1 --run R1\n"
 
 let help_warden = "bp3 warden - two-layer deterministic plug audit & full-session human log (read-only):\n\
@@ -1477,48 +1524,55 @@ let resolve_warden_target_or_fail slug =
 let do_warden_human_log rest =
   if List.exists is_help rest then (print_string help_warden; 0)
   else
-    let rec parse pos sid_opt phase_opt after_step_opt limit fmt dirs pi_dirs agy_dirs = function
-      | [] -> (List.rev pos, sid_opt, phase_opt, after_step_opt, limit, fmt, List.rev dirs, List.rev pi_dirs, List.rev agy_dirs)
-      | "--session" :: s :: tl ->
-          if sid_opt <> None then usage "duplicate flag --session";
-          parse pos (Some s) phase_opt after_step_opt limit fmt dirs pi_dirs agy_dirs tl
-      | [ "--session" ] -> usage "--session needs a value"
-      | "--phase" :: p :: tl ->
-          if phase_opt <> None then usage "duplicate flag --phase";
-          if not (List.mem p valid_phases) then
-            usage ("--phase must be one of init, red-ink, induct, fin, standalone: " ^ p);
-          parse pos sid_opt (Some p) after_step_opt limit fmt dirs pi_dirs agy_dirs tl
-      | [ "--phase" ] -> usage "--phase needs a value"
-      | "--after-step" :: n :: tl ->
-          if after_step_opt <> None then usage "duplicate flag --after-step";
-          (match int_of_string_opt n with
-           | Some k when k >= 0 -> parse pos sid_opt phase_opt (Some k) limit fmt dirs pi_dirs agy_dirs tl
-           | _ -> usage ("--after-step must be a non-negative integer: " ^ n))
-      | [ "--after-step" ] -> usage "--after-step needs a value"
-      | "--limit" :: n :: tl ->
-          (match int_of_string_opt n with
-           | Some k when k >= 1 -> parse pos sid_opt phase_opt after_step_opt k fmt dirs pi_dirs agy_dirs tl
-           | _ -> usage ("--limit must be a positive integer: " ^ n))
-      | [ "--limit" ] -> usage "--limit needs a value"
-      | "--format" :: f :: tl ->
-          if f <> "json" && f <> "table" then usage ("--format must be json or table: " ^ f);
-          parse pos sid_opt phase_opt after_step_opt limit f dirs pi_dirs agy_dirs tl
-      | [ "--format" ] -> usage "--format needs a value"
-      | s :: tl when String.starts_with ~prefix:"--format=" s ->
-          let f = String.sub s 9 (String.length s - 9) in
-          if f <> "json" && f <> "table" then usage ("--format must be json or table: " ^ f);
-          parse pos sid_opt phase_opt after_step_opt limit f dirs pi_dirs agy_dirs tl
-      | ("--dir" | "--claude-dir") :: d :: tl ->
-          parse pos sid_opt phase_opt after_step_opt limit fmt (d :: dirs) pi_dirs agy_dirs tl
-      | "--pi-dir" :: d :: tl ->
-          parse pos sid_opt phase_opt after_step_opt limit fmt dirs (d :: pi_dirs) agy_dirs tl
-      | "--agy-dir" :: d :: tl ->
-          parse pos sid_opt phase_opt after_step_opt limit fmt dirs pi_dirs (d :: agy_dirs) tl
-      | [ ("--dir" | "--claude-dir" | "--pi-dir" | "--agy-dir") as f ] -> usage (f ^ " needs a value")
-      | f :: _ when String.length f > 0 && f.[0] = '-' -> usage ("unknown warden human-log flag: " ^ f)
-      | p :: tl -> parse (p :: pos) sid_opt phase_opt after_step_opt limit fmt dirs pi_dirs agy_dirs tl in
+    let rec parse pos sid_opt phase_opt after_step_opt limit fmt_opt dirs pi_dirs agy_dirs args =
+      match Db.split_opt_value "--format" args with
+      | Some (Error msg) -> usage msg
+      | Some (Ok (v, tl)) ->
+          if fmt_opt <> None then usage "duplicate flag --format";
+          parse pos sid_opt phase_opt after_step_opt limit (Some v) dirs pi_dirs agy_dirs tl
+      | None -> (
+          match args with
+          | [] ->
+              (match
+                 Db.resolve_format ~allowed:[ "json"; "table" ]
+                   ~stdout_is_tty:(Db.stdout_is_tty ()) fmt_opt
+               with
+               | Ok fmt ->
+                   (List.rev pos, sid_opt, phase_opt, after_step_opt, limit, fmt,
+                    List.rev dirs, List.rev pi_dirs, List.rev agy_dirs)
+               | Error msg -> usage msg)
+          | "--session" :: s :: tl ->
+              if sid_opt <> None then usage "duplicate flag --session";
+              parse pos (Some s) phase_opt after_step_opt limit fmt_opt dirs pi_dirs agy_dirs tl
+          | [ "--session" ] -> usage "--session needs a value"
+          | "--phase" :: p :: tl ->
+              if phase_opt <> None then usage "duplicate flag --phase";
+              if not (List.mem p valid_phases) then
+                usage ("--phase must be one of init, red-ink, induct, fin, standalone: " ^ p);
+              parse pos sid_opt (Some p) after_step_opt limit fmt_opt dirs pi_dirs agy_dirs tl
+          | [ "--phase" ] -> usage "--phase needs a value"
+          | "--after-step" :: n :: tl ->
+              if after_step_opt <> None then usage "duplicate flag --after-step";
+              (match int_of_string_opt n with
+               | Some k when k >= 0 -> parse pos sid_opt phase_opt (Some k) limit fmt_opt dirs pi_dirs agy_dirs tl
+               | _ -> usage ("--after-step must be a non-negative integer: " ^ n))
+          | [ "--after-step" ] -> usage "--after-step needs a value"
+          | "--limit" :: n :: tl ->
+              (match int_of_string_opt n with
+               | Some k when k >= 1 -> parse pos sid_opt phase_opt after_step_opt k fmt_opt dirs pi_dirs agy_dirs tl
+               | _ -> usage ("--limit must be a positive integer: " ^ n))
+          | [ "--limit" ] -> usage "--limit needs a value"
+          | ("--dir" | "--claude-dir") :: d :: tl ->
+              parse pos sid_opt phase_opt after_step_opt limit fmt_opt (d :: dirs) pi_dirs agy_dirs tl
+          | "--pi-dir" :: d :: tl ->
+              parse pos sid_opt phase_opt after_step_opt limit fmt_opt dirs (d :: pi_dirs) agy_dirs tl
+          | "--agy-dir" :: d :: tl ->
+              parse pos sid_opt phase_opt after_step_opt limit fmt_opt dirs pi_dirs (d :: agy_dirs) tl
+          | [ ("--dir" | "--claude-dir" | "--pi-dir" | "--agy-dir") as f ] -> usage (f ^ " needs a value")
+          | f :: _ when String.length f > 0 && f.[0] = '-' -> usage ("unknown warden human-log flag: " ^ f)
+          | p :: tl -> parse (p :: pos) sid_opt phase_opt after_step_opt limit fmt_opt dirs pi_dirs agy_dirs tl) in
     let (pos, sid_opt, phase_opt, after_step, limit, fmt, dirs, pi_dirs, agy_dirs) =
-      parse [] None None None 200 "json" [] [] [] rest in
+      parse [] None None None 200 None [] [] [] rest in
     let quest_opt = match pos with
       | [] -> None
       | [ q ] -> Some q
@@ -1551,37 +1605,44 @@ let do_warden_human_log rest =
 let do_warden_query rest =
   if List.exists is_help rest then (print_string help_warden; 0)
   else
-    let rec parse pos around_opt window fmt dirs pi_dirs agy_dirs = function
-      | [] -> (List.rev pos, around_opt, window, fmt, List.rev dirs, List.rev pi_dirs, List.rev agy_dirs)
-      | "--around" :: n :: tl ->
-          (match int_of_string_opt n with
-           | Some k when k >= 0 -> parse pos (Some k) window fmt dirs pi_dirs agy_dirs tl
-           | _ -> usage ("--around must be a non-negative integer: " ^ n))
-      | [ "--around" ] -> usage "--around needs a value"
-      | "--window" :: n :: tl ->
-          (match int_of_string_opt n with
-           | Some k when k >= 0 -> parse pos around_opt k fmt dirs pi_dirs agy_dirs tl
-           | _ -> usage ("--window must be a non-negative integer: " ^ n))
-      | [ "--window" ] -> usage "--window needs a value"
-      | "--format" :: f :: tl ->
-          if f <> "json" && f <> "table" then usage ("--format must be json or table: " ^ f);
-          parse pos around_opt window f dirs pi_dirs agy_dirs tl
-      | [ "--format" ] -> usage "--format needs a value"
-      | s :: tl when String.starts_with ~prefix:"--format=" s ->
-          let f = String.sub s 9 (String.length s - 9) in
-          if f <> "json" && f <> "table" then usage ("--format must be json or table: " ^ f);
-          parse pos around_opt window f dirs pi_dirs agy_dirs tl
-      | ("--dir" | "--claude-dir") :: d :: tl ->
-          parse pos around_opt window fmt (d :: dirs) pi_dirs agy_dirs tl
-      | "--pi-dir" :: d :: tl ->
-          parse pos around_opt window fmt dirs (d :: pi_dirs) agy_dirs tl
-      | "--agy-dir" :: d :: tl ->
-          parse pos around_opt window fmt dirs pi_dirs (d :: agy_dirs) tl
-      | [ ("--dir" | "--claude-dir" | "--pi-dir" | "--agy-dir") as f ] -> usage (f ^ " needs a value")
-      | f :: _ when String.length f > 0 && f.[0] = '-' -> usage ("unknown warden query flag: " ^ f)
-      | p :: tl -> parse (p :: pos) around_opt window fmt dirs pi_dirs agy_dirs tl in
+    let rec parse pos around_opt window fmt_opt dirs pi_dirs agy_dirs args =
+      match Db.split_opt_value "--format" args with
+      | Some (Error msg) -> usage msg
+      | Some (Ok (v, tl)) ->
+          if fmt_opt <> None then usage "duplicate flag --format";
+          parse pos around_opt window (Some v) dirs pi_dirs agy_dirs tl
+      | None -> (
+          match args with
+          | [] ->
+              (match
+                 Db.resolve_format ~allowed:[ "json"; "table" ]
+                   ~stdout_is_tty:(Db.stdout_is_tty ()) fmt_opt
+               with
+               | Ok fmt ->
+                   (List.rev pos, around_opt, window, fmt,
+                    List.rev dirs, List.rev pi_dirs, List.rev agy_dirs)
+               | Error msg -> usage msg)
+          | "--around" :: n :: tl ->
+              (match int_of_string_opt n with
+               | Some k when k >= 0 -> parse pos (Some k) window fmt_opt dirs pi_dirs agy_dirs tl
+               | _ -> usage ("--around must be a non-negative integer: " ^ n))
+          | [ "--around" ] -> usage "--around needs a value"
+          | "--window" :: n :: tl ->
+              (match int_of_string_opt n with
+               | Some k when k >= 0 -> parse pos around_opt k fmt_opt dirs pi_dirs agy_dirs tl
+               | _ -> usage ("--window must be a non-negative integer: " ^ n))
+          | [ "--window" ] -> usage "--window needs a value"
+          | ("--dir" | "--claude-dir") :: d :: tl ->
+              parse pos around_opt window fmt_opt (d :: dirs) pi_dirs agy_dirs tl
+          | "--pi-dir" :: d :: tl ->
+              parse pos around_opt window fmt_opt dirs (d :: pi_dirs) agy_dirs tl
+          | "--agy-dir" :: d :: tl ->
+              parse pos around_opt window fmt_opt dirs pi_dirs (d :: agy_dirs) tl
+          | [ ("--dir" | "--claude-dir" | "--pi-dir" | "--agy-dir") as f ] -> usage (f ^ " needs a value")
+          | f :: _ when String.length f > 0 && f.[0] = '-' -> usage ("unknown warden query flag: " ^ f)
+          | p :: tl -> parse (p :: pos) around_opt window fmt_opt dirs pi_dirs agy_dirs tl) in
     let (pos, around_opt, window, fmt, dirs, pi_dirs, agy_dirs) =
-      parse [] None 5 "json" [] [] [] rest in
+      parse [] None 5 None [] [] [] rest in
     let sid = match pos with
       | [ s ] -> s
       | [] -> usage "bp3 warden query requires <session-id|latest>"
@@ -1606,38 +1667,45 @@ let do_warden rest =
   | _ ->
   if List.exists is_help rest then (print_string help_warden; 0)
   else
-    let rec parse pos sid_opt last_n all_flag no_sessions fmt dirs pi_dirs agy_dirs = function
-      | [] -> (List.rev pos, sid_opt, last_n, all_flag, no_sessions, fmt, List.rev dirs, List.rev pi_dirs, List.rev agy_dirs)
-      | "--session" :: s :: tl ->
-          if sid_opt <> None then usage "duplicate flag --session";
-          parse pos (Some s) last_n all_flag no_sessions fmt dirs pi_dirs agy_dirs tl
-      | [ "--session" ] -> usage "--session needs a value"
-      | "--all" :: tl -> parse pos sid_opt last_n true no_sessions fmt dirs pi_dirs agy_dirs tl
-      | "--no-sessions" :: tl -> parse pos sid_opt last_n all_flag true fmt dirs pi_dirs agy_dirs tl
-      | "--last" :: n :: tl ->
-          (match int_of_string_opt n with
-           | Some k when k >= 1 -> parse pos sid_opt (Some k) all_flag no_sessions fmt dirs pi_dirs agy_dirs tl
-           | _ -> usage ("--last must be a positive integer: " ^ n))
-      | [ "--last" ] -> usage "--last needs a value"
-      | "--format" :: f :: tl ->
-          if f <> "json" && f <> "table" then usage ("--format must be json or table: " ^ f);
-          parse pos sid_opt last_n all_flag no_sessions f dirs pi_dirs agy_dirs tl
-      | [ "--format" ] -> usage "--format needs a value"
-      | s :: tl when String.starts_with ~prefix:"--format=" s ->
-          let f = String.sub s 9 (String.length s - 9) in
-          if f <> "json" && f <> "table" then usage ("--format must be json or table: " ^ f);
-          parse pos sid_opt last_n all_flag no_sessions f dirs pi_dirs agy_dirs tl
-      | ("--dir" | "--claude-dir") :: d :: tl ->
-          parse pos sid_opt last_n all_flag no_sessions fmt (d :: dirs) pi_dirs agy_dirs tl
-      | "--pi-dir" :: d :: tl ->
-          parse pos sid_opt last_n all_flag no_sessions fmt dirs (d :: pi_dirs) agy_dirs tl
-      | "--agy-dir" :: d :: tl ->
-          parse pos sid_opt last_n all_flag no_sessions fmt dirs pi_dirs (d :: agy_dirs) tl
-      | [ ("--dir" | "--claude-dir" | "--pi-dir" | "--agy-dir") as f ] -> usage (f ^ " needs a value")
-      | f :: _ when String.length f > 0 && f.[0] = '-' -> usage ("unknown warden flag: " ^ f)
-      | p :: tl -> parse (p :: pos) sid_opt last_n all_flag no_sessions fmt dirs pi_dirs agy_dirs tl in
+    let rec parse pos sid_opt last_n all_flag no_sessions fmt_opt dirs pi_dirs agy_dirs args =
+      match Db.split_opt_value "--format" args with
+      | Some (Error msg) -> usage msg
+      | Some (Ok (v, tl)) ->
+          if fmt_opt <> None then usage "duplicate flag --format";
+          parse pos sid_opt last_n all_flag no_sessions (Some v) dirs pi_dirs agy_dirs tl
+      | None -> (
+          match args with
+          | [] ->
+              (match
+                 Db.resolve_format ~allowed:[ "json"; "table" ]
+                   ~stdout_is_tty:(Db.stdout_is_tty ()) fmt_opt
+               with
+               | Ok fmt ->
+                   (List.rev pos, sid_opt, last_n, all_flag, no_sessions, fmt,
+                    List.rev dirs, List.rev pi_dirs, List.rev agy_dirs)
+               | Error msg -> usage msg)
+          | "--session" :: s :: tl ->
+              if sid_opt <> None then usage "duplicate flag --session";
+              parse pos (Some s) last_n all_flag no_sessions fmt_opt dirs pi_dirs agy_dirs tl
+          | [ "--session" ] -> usage "--session needs a value"
+          | "--all" :: tl -> parse pos sid_opt last_n true no_sessions fmt_opt dirs pi_dirs agy_dirs tl
+          | "--no-sessions" :: tl -> parse pos sid_opt last_n all_flag true fmt_opt dirs pi_dirs agy_dirs tl
+          | "--last" :: n :: tl ->
+              (match int_of_string_opt n with
+               | Some k when k >= 1 -> parse pos sid_opt (Some k) all_flag no_sessions fmt_opt dirs pi_dirs agy_dirs tl
+               | _ -> usage ("--last must be a positive integer: " ^ n))
+          | [ "--last" ] -> usage "--last needs a value"
+          | ("--dir" | "--claude-dir") :: d :: tl ->
+              parse pos sid_opt last_n all_flag no_sessions fmt_opt (d :: dirs) pi_dirs agy_dirs tl
+          | "--pi-dir" :: d :: tl ->
+              parse pos sid_opt last_n all_flag no_sessions fmt_opt dirs (d :: pi_dirs) agy_dirs tl
+          | "--agy-dir" :: d :: tl ->
+              parse pos sid_opt last_n all_flag no_sessions fmt_opt dirs pi_dirs (d :: agy_dirs) tl
+          | [ ("--dir" | "--claude-dir" | "--pi-dir" | "--agy-dir") as f ] -> usage (f ^ " needs a value")
+          | f :: _ when String.length f > 0 && f.[0] = '-' -> usage ("unknown warden flag: " ^ f)
+          | p :: tl -> parse (p :: pos) sid_opt last_n all_flag no_sessions fmt_opt dirs pi_dirs agy_dirs tl) in
     let (pos, sid_opt, last_n, all_flag, no_sessions, fmt, dirs, pi_dirs, agy_dirs) =
-      parse [] None None false false "json" [] [] [] rest in
+      parse [] None None false false None [] [] [] rest in
     let quest_opt = match pos with
       | [] -> None
       | [ q ] -> Some q
@@ -1728,58 +1796,52 @@ type q_check_opts = {
   qc_fmt : string;
 }
 
-let parse_q_check_flags args : (q_check_opts, cli_err) result =
+let parse_q_check_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args : (q_check_opts, cli_err) result =
   let parse_chapter v =
     match Chapter.chapter_id_of_string v with
     | Some cid -> Ok cid
     | None ->
         cli_usage ("unknown --chapter: " ^ v
                    ^ " (expected shape|scope|contract|design|decisions|red_chair|nodes)") in
-  let parse_fmt v =
-    if v = "json" || v = "table" then Ok v
-    else cli_usage "--format must be json or table for bp3 q check" in
-  let rec loop file_opt ch_opt fmt fmt_set = function
-    | [] -> Ok { qc_file = file_opt; qc_chapter = ch_opt; qc_fmt = fmt }
-    | "--file" :: v :: rest ->
-        if file_opt <> None then cli_usage "duplicate flag --file"
-        else loop (Some v) ch_opt fmt fmt_set rest
-    | "--chapter" :: v :: rest ->
-        if ch_opt <> None then cli_usage "duplicate flag --chapter"
-        else
-          (match parse_chapter v with
-           | Ok cid -> loop file_opt (Some cid) fmt fmt_set rest
-           | Error _ as e -> e)
-    | "--format" :: v :: rest ->
-        if fmt_set then cli_usage "duplicate flag --format"
-        else
-          (match parse_fmt v with
-           | Ok f -> loop file_opt ch_opt f true rest
-           | Error _ as e -> e)
-    | [ ("--file" | "--chapter" | "--format") as f ] ->
-        cli_usage (f ^ " needs a value")
-    | s :: rest when String.starts_with ~prefix:"--file=" s ->
-        let v = String.sub s 7 (String.length s - 7) in
-        if file_opt <> None then cli_usage "duplicate flag --file"
-        else loop (Some v) ch_opt fmt fmt_set rest
-    | s :: rest when String.starts_with ~prefix:"--chapter=" s ->
-        let v = String.sub s 10 (String.length s - 10) in
-        if ch_opt <> None then cli_usage "duplicate flag --chapter"
-        else
-          (match parse_chapter v with
-           | Ok cid -> loop file_opt (Some cid) fmt fmt_set rest
-           | Error _ as e -> e)
-    | s :: rest when String.starts_with ~prefix:"--format=" s ->
-        let v = String.sub s 9 (String.length s - 9) in
-        if fmt_set then cli_usage "duplicate flag --format"
-        else
-          (match parse_fmt v with
-           | Ok f -> loop file_opt ch_opt f true rest
-           | Error _ as e -> e)
-    | f :: _ when String.length f > 0 && f.[0] = '-' ->
-        cli_usage ("unknown flag in bp3 q check: " ^ f)
-    | stray :: _ ->
-        cli_usage ("stray positional in bp3 q check: " ^ stray) in
-  loop None None "json" false args
+  let rec loop file_opt ch_opt fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> cli_usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then cli_usage "duplicate flag --format"
+        else loop file_opt ch_opt (Some v) rest
+    | None -> (
+        match args with
+        | [] ->
+            (match Db.resolve_format ~allowed:[ "json"; "table" ] ~stdout_is_tty fmt_opt with
+             | Ok fmt -> Ok { qc_file = file_opt; qc_chapter = ch_opt; qc_fmt = fmt }
+             | Error msg -> cli_usage msg)
+        | "--file" :: v :: rest ->
+            if file_opt <> None then cli_usage "duplicate flag --file"
+            else loop (Some v) ch_opt fmt_opt rest
+        | "--chapter" :: v :: rest ->
+            if ch_opt <> None then cli_usage "duplicate flag --chapter"
+            else
+              (match parse_chapter v with
+               | Ok cid -> loop file_opt (Some cid) fmt_opt rest
+               | Error _ as e -> e)
+        | [ ("--file" | "--chapter") as f ] ->
+            cli_usage (f ^ " needs a value")
+        | s :: rest when String.starts_with ~prefix:"--file=" s ->
+            let v = String.sub s 7 (String.length s - 7) in
+            if file_opt <> None then cli_usage "duplicate flag --file"
+            else loop (Some v) ch_opt fmt_opt rest
+        | s :: rest when String.starts_with ~prefix:"--chapter=" s ->
+            let v = String.sub s 10 (String.length s - 10) in
+            if ch_opt <> None then cli_usage "duplicate flag --chapter"
+            else
+              (match parse_chapter v with
+               | Ok cid -> loop file_opt (Some cid) fmt_opt rest
+               | Error _ as e -> e)
+        | f :: _ when String.length f > 0 && f.[0] = '-' ->
+            cli_usage ("unknown flag in bp3 q check: " ^ f)
+        | stray :: _ ->
+            cli_usage ("stray positional in bp3 q check: " ^ stray)) in
+  loop None None None args
 
 let do_q_check argv =
   match argv with
@@ -1849,25 +1911,28 @@ let run_q argv =
             | _ -> usage "approve takes at most <quest> <node>" in
           let (quest, node) = unwrap_cli_result (resolve_pending_approval ~quest:q_opt ~node:n_opt) in
           if fl.show then begin
-            let v = do_approve_show quest node fl in
-            print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast v; 0
+            let fmt = resolve_q_fmt ~default_tty:"table" ~default_pipe:"json" ~allowed:[ "json"; "table" ] fl in
+            let v = do_approve_show quest node in
+            print_verdict ~fmt ~skip_version_check:fl.fast v; 0
           end else begin
+            let fmt = resolve_q_fmt fl in
             let v = do_update quest node Names.edge_approve fl id in
-            print_verdict ~fmt:fl.fmt v; 0
+            print_verdict ~fmt v; 0
           end
       | first :: rest when is_verb first ->
           let verb = normalize_verb first in
           (match verb, rest with
            | "c", tail ->
                let (pos, fl) = split_flags tail in
+               let fmt = resolve_q_fmt fl in
                (match fl.file, pos with
                 | Some fpath, [] ->
-                    let v = do_quest_create_from_file None fpath fl id in print_verdict ~fmt:fl.fmt v; 0
+                    let v = do_quest_create_from_file None fpath fl id in print_verdict ~fmt v; 0
                 | Some fpath, [quest] ->
-                    let v = do_quest_create_from_file (Some quest) fpath fl id in print_verdict ~fmt:fl.fmt v; 0
+                    let v = do_quest_create_from_file (Some quest) fpath fl id in print_verdict ~fmt v; 0
                 | Some _, _ -> usage "stray positional in quest create"
                 | None, [quest] ->
-                    let v = do_quest_create quest fl id in print_verdict ~fmt:fl.fmt v; 0
+                    let v = do_quest_create quest fl id in print_verdict ~fmt v; 0
                 | None, [] -> usage "quest create needs a quest name"
                 | None, _ -> usage "stray positional in quest create")
        | "r", rest ->
@@ -1875,20 +1940,31 @@ let run_q argv =
            reject_approve_flags fl;
            (match pos with
             | [] ->
-                let qs = List.map (fun q ->
-                  let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) q in view) (list_quests ()) in
-                print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
-                  (`Assoc ([("ok", `Bool true); ("quests", `List qs)] @ repo_config_warnings ())); 0
+                let fmt =
+                  resolve_q_fmt ~default_tty:"table" ~default_pipe:"json"
+                    ~allowed:[ "json"; "table"; "tree"; "list" ] fl in
+                if fmt = "list" then (
+                  print_string (Db.format_list (list_quests ())); 0
+                ) else (
+                  let qs = List.map (fun q ->
+                    let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) q in view) (list_quests ()) in
+                  print_verdict ~fmt ~skip_version_check:fl.fast
+                    (`Assoc ([("ok", `Bool true); ("quests", `List qs)] @ repo_config_warnings ())); 0
+                )
             | [q] ->
+                let fmt =
+                  resolve_q_fmt ~default_tty:"table" ~default_pipe:"json"
+                    ~allowed:[ "json"; "table"; "tree" ] fl in
                 let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) ~scoped_nodes:fl.fast q in
-                print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                print_verdict ~fmt ~skip_version_check:fl.fast
                   (`Assoc (("ok", `Bool true) ::
                     (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
             | _ -> usage "quest read takes at most one quest")
        | "d", quest :: tail ->
            let (pos, fl) = split_flags tail in
            if pos <> [] then usage "stray positional in quest delete";
-           let v = do_quest_delete quest fl id in print_verdict ~fmt:fl.fmt v; 0
+           let fmt = resolve_q_fmt fl in
+           let v = do_quest_delete quest fl id in print_verdict ~fmt v; 0
        | "d", [] -> usage "quest delete needs a quest name"
        | _ -> usage "quest door verbs are c, r, d")
   | _q :: "diagram" :: (h :: _) when is_help h -> print_string help_diagram; 0
@@ -1903,7 +1979,8 @@ let run_q argv =
   | quest :: "dep" :: node :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in dep";
-      let v = do_node_dep quest node fl id in print_verdict ~fmt:fl.fmt v; 0
+      let fmt = resolve_q_fmt fl in
+      let v = do_node_dep quest node fl id in print_verdict ~fmt v; 0
   | _quest :: "approve" :: [] -> usage "approve needs <node> --reason <why>"
   | _quest :: "approve" :: node :: _ when String.starts_with ~prefix:"-" node ->
       usage "approve needs <node> --reason <why>"
@@ -1911,27 +1988,33 @@ let run_q argv =
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in approve";
       if fl.show then begin
-        let v = do_approve_show quest node fl in
-        print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast v; 0
+        let fmt = resolve_q_fmt ~default_tty:"table" ~default_pipe:"json" ~allowed:[ "json"; "table" ] fl in
+        let v = do_approve_show quest node in
+        print_verdict ~fmt ~skip_version_check:fl.fast v; 0
       end else begin
+        let fmt = resolve_q_fmt fl in
         let v = do_update quest node Names.edge_approve fl id in
-        print_verdict ~fmt:fl.fmt v; 0
+        print_verdict ~fmt v; 0
       end
   | _g :: "n" :: (h :: _) when is_help h -> print_string help_node_door; 0
   | quest :: "n" :: ("c" | "create") :: node :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in node create";
-      let v = do_node_create quest node fl id in print_verdict ~fmt:fl.fmt v; 0
+      let fmt = resolve_q_fmt fl in
+      let v = do_node_create quest node fl id in print_verdict ~fmt v; 0
   | quest :: "n" :: node :: ("r" | "read") :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in node read";
       reject_approve_flags fl;
+      let fmt =
+        resolve_q_fmt ~default_tty:"table" ~default_pipe:"json"
+          ~allowed:[ "json"; "table"; "tree" ] fl in
       (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
       (match fold_node quest node with
        | None -> not_found "node" node
        | Some (_, s, text) ->
            let tldr = node_tldr_opt ~quest ~node in
-           print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+           print_verdict ~fmt ~skip_version_check:fl.fast
              (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
                 quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: "n" :: node :: v :: tail when v = Names.verb_brief ->
@@ -1939,15 +2022,17 @@ let run_q argv =
   | quest :: "n" :: node :: "e" :: edge :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in nested edge";
+      let fmt = resolve_q_fmt fl in
       let v = do_update quest node edge fl id in
-      print_verdict ~fmt:fl.fmt v; 0
+      print_verdict ~fmt v; 0
   | quest :: "n" :: node :: [] ->
+      let fmt = if Db.stdout_is_tty () then "table" else "json" in
       (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
       (match fold_node quest node with
        | None -> not_found "node" node
        | Some (_, s, text) ->
            let tldr = node_tldr_opt ~quest ~node in
-           print_verdict ~fmt:"json"
+           print_verdict ~fmt
              (node_verdict ?tldr ~history:(history_of_text text) quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: verb_raw :: rest when is_verb verb_raw ->
       let verb = normalize_verb verb_raw in
@@ -1955,15 +2040,19 @@ let run_q argv =
        | "c", node :: tail ->
            let (pos, fl) = split_flags tail in
            if pos <> [] then usage "stray positional in node create";
-           let v = do_node_create quest node fl id in print_verdict ~fmt:fl.fmt v; 0
+           let fmt = resolve_q_fmt fl in
+           let v = do_node_create quest node fl id in print_verdict ~fmt v; 0
        | "c", [] -> usage "node create needs an node name"
        | "r", rest ->
            let (pos, fl) = split_flags rest in
            reject_approve_flags fl;
+           let fmt =
+             resolve_q_fmt ~default_tty:"table" ~default_pipe:"json"
+               ~allowed:[ "json"; "table"; "tree" ] fl in
            (match pos with
             | [] ->
                 let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) ~scoped_nodes:fl.fast quest in
-                print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                print_verdict ~fmt ~skip_version_check:fl.fast
                   (`Assoc (("ok", `Bool true) ::
                     (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
             | [e] ->
@@ -1972,20 +2061,22 @@ let run_q argv =
                  | None -> not_found "node" e
                  | Some (_, s, text) ->
                      let tldr = node_tldr_opt ~quest ~node:e in
-                     print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                     print_verdict ~fmt ~skip_version_check:fl.fast
                        (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
                           quest e s (deps_of_text text) (timing_of_text text)); 0)
             | _ -> usage "node read takes at most one node")
        | "u", node :: edge :: tail ->
            let (pos, fl) = split_flags tail in
            if pos <> [] then usage "stray positional in update";
+           let fmt = resolve_q_fmt fl in
            let v = do_update quest node edge fl id in
-           print_verdict ~fmt:fl.fmt v; 0
+           print_verdict ~fmt v; 0
        | "u", _ -> usage "update needs <node> <edge>"
        | "d", node :: tail ->
            let (pos, fl) = split_flags tail in
            if pos <> [] then usage "stray positional in node delete";
-           let v = do_node_delete quest node fl id in print_verdict ~fmt:fl.fmt v; 0
+           let fmt = resolve_q_fmt fl in
+           let v = do_node_delete quest node fl id in print_verdict ~fmt v; 0
        | "d", [] -> usage "node delete needs an node name"
        | _ -> usage "node door verbs are c, r, u, d")
   | _ -> usage "expected: bp3 q c|r|d ... or bp3 q <quest> c|r|u|d ... (see bp3 q -h)"
@@ -2174,10 +2265,7 @@ let run argv =
   | "worktree" :: (h :: _) when is_help h -> print_string help_worktree; 0
   | "worktree" :: rest ->
       Gitx.resolve_git_root ();
-      precheck_map_hooks_for_desk rest;
-      let v = Worktree.run rest in
-      record_map_hooks_for_desk rest;
-      print_verdict ~fmt:"json" v; 0
+      run_worktree_cmd rest
   | "init-repo" :: rest -> do_init_repo rest
   | _ ->
       prerr_endline usage_text; 2

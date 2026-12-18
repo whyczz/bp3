@@ -1517,7 +1517,7 @@ for dir in "${dev_dirs[@]}"; do
   assert grep -qF 'BP3_LOG_GIT_TIMEOUT_S' "$ub"
   assert grep -qF -- '--milestones' "$ub"
   assert grep -qF -- '--mine' "$ub"
-  assert grep -qF -- 'and `--format json`' "$ub"
+  assert grep -qF -- 'auto-format (`table` on TTY stdout, `json` on pipe/redirect)' "$ub"
 done
 assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF './bin/bp3 log' "$repo/AGENTS.md"
@@ -1604,6 +1604,29 @@ assert grep -qF 'release_acks' "$repo/AGENTS.md"
 assert grep -qF 'schema v6' "$repo/AGENTS.md"
 assert grep -qF './bin/bp3 q approve [<quest> [<node>]]' "$repo/AGENTS.md"
 assert grep -qF -- '--ack-session <id> --ack-step <n> --preview-digest <hex>' "$repo/AGENTS.md"
+
+# cli-output-standard skills.1 (Tickets #123, #129):
+# TTY-table / piped-JSON / --format table|list|json convention + migration note,
+# three-point release-version provenance check, and external expert-cli handoff checklist.
+for dir in "${core_dirs[@]}"; do
+  wd="$dir/warden/SKILL.md"
+  ib="$dir/icebox/SKILL.md"
+  assert grep -qF 'Three-point release-version provenance check (#129)' "$wd"
+  assert grep -qF 'bp3-yap-skills/skills/expert-cli/SKILL.md' "$wd"
+  assert grep -qF 'bp3 harness desk list --format json' "$ib"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'Standardized CLI output convention & script migration (#123)' "$ub"
+  assert grep -qF 'Unix.isatty Unix.stdout' "$ub"
+  assert grep -qF -- '--format json|table|list' "$ub"
+  assert grep -qF 'Release-version provenance (#129)' "$ub"
+  assert grep -qF 'bp3-yap-skills/skills/expert-cli/SKILL.md' "$ub"
+done
+assert grep -qF 'Standardized CLI output (#123)' "$repo/AGENTS.md"
+assert grep -qF 'Three-point release-version provenance (#129)' "$repo/AGENTS.md"
+assert grep -qF 'bp3-yap-skills/skills/expert-cli/SKILL.md' "$repo/AGENTS.md"
+assert grep -qF './bin/bp3 harness desk list [--quest <q>] [--all] [--format json|table|list]' "$repo/AGENTS.md"
 
 # Deterministic lint for Ticket #131: every fenced bash/sh human command block in skills/
 # must have zero trailing spaces after `\`, `!` strictly on line 1, `\` on every non-final

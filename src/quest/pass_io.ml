@@ -8,7 +8,7 @@ open Syntax.Result_syntax
 
 let help_pass =
   "bp3 pass - inspect and render cold planning middleware passes from backpack.json:\n\
-  bp3 pass list [--format json|table]\n\
+  bp3 pass list [--format json|table|list]\n\
   bp3 pass render <quest|map|red-ink> --stage <entry|exit> [--quest <q> | --map <m>] [--intent <text>] [--force]\n\
   bp3 pass -h | --help\n\n\
 Notes:\n\
@@ -128,17 +128,21 @@ let load_custom_prompts ~root (specs : Backpack.pass_spec list) ~should_skip
 
 (* ---------- CLI flag parsing ---------- *)
 
-let parse_list_flags args : (string, cli_err) result =
-  let rec go fmt seen = function
-    | [] -> Ok fmt
-    | "--format" :: v :: rest ->
-        if seen then cli_usage "duplicate flag --format"
-        else if v <> "json" && v <> "table" then
-          cli_usage "--format must be json or table"
-        else go v true rest
-    | [ "--format" ] -> cli_usage "--format requires json or table"
-    | a :: _ -> cli_usage ("unknown argument for pass list: " ^ a) in
-  go "json" false args
+let parse_list_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args : (string, cli_err) result =
+  let rec go fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> cli_usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then cli_usage "duplicate flag --format"
+        else go (Some v) rest
+    | None ->
+        (match args with
+         | [] ->
+             (match Db.resolve_format ~allowed:[ "json"; "table"; "list" ] ~stdout_is_tty fmt_opt with
+              | Ok f -> Ok f
+              | Error msg -> cli_usage msg)
+         | a :: _ -> cli_usage ("unknown argument for pass list: " ^ a)) in
+  go None args
 
 type render_req = {
   rr_skill : Pass.skill_kind;
@@ -219,8 +223,10 @@ let do_list args : (int, cli_err) result =
     match bp_opt with
     | Some cfg -> cfg.Backpack.planning_passes
     | None -> Backpack.default_planning_passes in
-  if fmt = "table" then print_string (Pass.render_list_table pp)
-  else print_endline (Yojson.Safe.to_string (Pass.render_list_json pp));
+  (match fmt with
+   | "table" -> print_string (Pass.render_list_table pp)
+   | "list" -> print_string (Pass.render_list_ids pp)
+   | _ -> print_endline (Yojson.Safe.to_string (Pass.render_list_json pp)));
   Ok 0
 
 let do_render args : (int, cli_err) result =

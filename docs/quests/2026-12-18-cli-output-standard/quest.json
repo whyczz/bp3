@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-18-cli-output-standard",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Standardized CLI Output Convention (TTY Tables, Piped JSON, `--format table|list|json`) & Release-Version Verification Guidance",
   "tldr": "Standardize TTY-table/piped-JSON defaults, unified --format table|list|json parsing, PTY conformance fixtures, and release-version verification guidance.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [123, 129],
+  "closes_tickets": [ 123, 129 ],
   "chapters": {
     "shape": {
       "problem": "Across `bp3` and registered host CLIs, output conventions and release-version checks have drifted in two ways: (1) human-facing list/status commands default to raw JSON even on interactive terminals (forcing humans to pipe through `jq`), `--format` parsing is copy-pasted ~14 times (inconsistently accepting/rejecting `--format=val` and lacking `--format list`), 5 duplicate table formatters pad by raw byte length, and the `llm-tool` scaffold (`context_spec.ml`) blanket-forbids non-JSON stdout even on human-facing TTY calls (#123); and (2) `bp3` CLI/release review guidance does not explicitly state that `bp3 release` only updates `bp3`'s own `src/quest/gitx.ml` (or tracked `VERSION`), allowing downstream tagged binaries (like `osx-layouts v0.2.0` reporting `0.1.0` in both `health` and `schema`) to pass review when both probes agree on a stale hardcoded constant (#129).",
@@ -35,33 +35,16 @@
         "mode": "full",
         "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/db/{db,db_cli}.ml`, `src/quest/{cli,main,render,pass,pass_io,release,release_io,context_spec,worktree}.ml`, `src/warden/{dune,warden}.ml`, `src/repo/repo_cli.ml`, `src/ticket/ticket_cli.ml`, `src/map/{quest_map,quest_map_io}.ml`, `src/tool/{dune,tool,tool_cli}.ml`, `src/registry/registry_cli.ml`, `src/log/log_cli.ml`, `RELEASING.md`, `completions/`, and `test/`. Verified empirically that macOS `script -q /dev/null </dev/null` prepends `^D\\b\\b` under `run-suites` and audited all internal `dune` dependencies.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "RELEASING.md",
-          "src/db/db.ml",
-          "src/db/db_cli.ml",
-          "src/quest/cli.ml",
-          "src/quest/main.ml",
-          "src/quest/render.ml",
-          "src/quest/pass.ml",
-          "src/quest/pass_io.ml",
-          "src/quest/release.ml",
-          "src/quest/release_io.ml",
-          "src/quest/context_spec.ml",
-          "src/quest/worktree.ml",
-          "src/warden/dune",
-          "src/warden/warden.ml",
-          "src/repo/repo_cli.ml",
-          "src/ticket/ticket_cli.ml",
-          "src/map/quest_map.ml",
-          "src/map/quest_map_io.ml",
-          "src/tool/dune",
-          "src/tool/tool.ml",
-          "src/tool/tool_cli.ml",
-          "src/registry/registry_cli.ml",
-          "src/log/log_cli.ml",
-          "completions/_bp3",
-          "completions/bp3.bash",
+          "backpack.json", "context.json", "RELEASING.md", "src/db/db.ml",
+          "src/db/db_cli.ml", "src/quest/cli.ml", "src/quest/main.ml",
+          "src/quest/render.ml", "src/quest/pass.ml", "src/quest/pass_io.ml",
+          "src/quest/release.ml", "src/quest/release_io.ml",
+          "src/quest/context_spec.ml", "src/quest/worktree.ml",
+          "src/warden/dune", "src/warden/warden.ml", "src/repo/repo_cli.ml",
+          "src/ticket/ticket_cli.ml", "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml", "src/tool/dune", "src/tool/tool.ml",
+          "src/tool/tool_cli.ml", "src/registry/registry_cli.ml",
+          "src/log/log_cli.ml", "completions/_bp3", "completions/bp3.bash",
           "test/suites.tsv"
         ],
         "sota_refs": [
@@ -164,8 +147,7 @@
       ],
       "pseudocode": [
         "def resolve_format(stdout_is_tty: bool, allowed: list[str], raw_opt: str | None, default_tty='table', default_pipe='json') -> Result[str, str]:",
-        "    if raw_opt is not None:",
-        "        v = raw_opt.strip()",
+        "    if raw_opt is not None:", "        v = raw_opt.strip()",
         "        return Ok(v) if v in allowed else Err(f'unsupported --format: {v}')",
         "    return Ok(default_tty if stdout_is_tty else default_pipe)"
       ],
@@ -285,9 +267,7 @@
         }
       ],
       "open_questions": [],
-      "context_citations": [
-        "engineering-canon.conway-s-and-hyrum"
-      ]
+      "context_citations": [ "engineering-canon.conway-s-and-hyrum" ]
     },
     "nodes": [
       {
@@ -328,9 +308,7 @@
             "OUnit2 tests in `test/unit/test_main.ml` and `test/unit/test_render.ml` covering `--format=table`, duplicate `--format` refusal, `bp3 q r` table rendering, and golden table parity."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first unit proofs.",
-          "trace": [
-            "Ticket #123"
-          ]
+          "trace": [ "Ticket #123" ]
         }
       },
       {
@@ -369,9 +347,7 @@
             "`test/g.sh` and `test/warden.sh` tests for `--format=json`, duplicate `--format` refusal (`E_USAGE` exit 2), `--format list` on `q r` / `q icebox r` / `harness desk list` / `pass list`, and `E_USAGE` when `--format list` is passed to `q <q> r` or `q <q> n <n> r`."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs.",
-          "trace": [
-            "Ticket #123"
-          ]
+          "trace": [ "Ticket #123" ]
         }
       },
       {
@@ -411,9 +387,7 @@
             "Existing `test/db-backup.sh`, `test/repo.sh`, `test/ticket.sh`, and `test/release-door.sh` remain green."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs.",
-          "trace": [
-            "Ticket #123"
-          ]
+          "trace": [ "Ticket #123" ]
         }
       },
       {
@@ -453,9 +427,7 @@
             "Existing `test/unit/test_log.ml:473`, `test/tool.sh`, `test/registry.sh`, and `test/log.sh` pass cleanly."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs in `test/cli-format.sh`.",
-          "trace": [
-            "Ticket #123"
-          ]
+          "trace": [ "Ticket #123" ]
         }
       },
       {
@@ -465,9 +437,7 @@
         "tldr": "Update llm-tool context scaffold, RELEASING.md, and completions for output conventions and three-point version checks.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-doors-3-wire-tool-registry-log-and-pty-suite"
-        ],
+        "depends_on": [ "node-doors-3-wire-tool-registry-log-and-pty-suite" ],
         "intent": "Harmonize `src/quest/context_spec.ml` (`Llm_tool` fragment) with the TTY-table/piped-JSON convention and downstream `NO_COLOR` guidance (#123), add explicit tag-vs-artifact-vs-installed binary version verification guidance to `context_spec.ml` and `RELEASING.md` (#129), and update shell completions.",
         "output": "src/quest/context_spec.ml, RELEASING.md, completions/_bp3, completions/bp3.bash, test/unit/test_context_spec.ml, test/completion.sh",
         "chapters": {
@@ -493,10 +463,7 @@
             "`test/completion.sh` passes with `--format list` advertised on collection doors and explicit `--format json` in helper pipelines."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #123 and #129.",
-          "trace": [
-            "Ticket #123",
-            "Ticket #129"
-          ]
+          "trace": [ "Ticket #123", "Ticket #129" ]
         }
       },
       {
@@ -518,10 +485,7 @@
             "`test/skills.sh` and `make lint` exit 0."
           ],
           "done_when": "`./scripts/receipt` exits 0 with zero edits under `src/` or `scripts/`.",
-          "trace": [
-            "Ticket #123",
-            "Ticket #129"
-          ]
+          "trace": [ "Ticket #123", "Ticket #129" ]
         }
       }
     ]
