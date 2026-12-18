@@ -117,6 +117,8 @@ let flag_mode = "--mode"
 let flag_lifecycle = "--lifecycle"
 let flag_lifecycle_note = "--lifecycle-note"
 let flag_domain = "--domain"
+let flag_show = "--show"
+let flag_expect_seq = "--expect-seq"
 
 (* ---------- error codes ---------- *)
 let e_usage = "E_USAGE"
@@ -162,6 +164,8 @@ let e_conflict = "E_CONFLICT"
 let e_build_failed = "E_BUILD_FAILED"
 let e_deploy_failed = "E_DEPLOY_FAILED"
 let e_promote_unmet = "E_PROMOTE_UNMET"
+let e_ack_invalid = "E_ACK_INVALID"
+let e_ack_replay = "E_ACK_REPLAY"
 
 (* ---------- warning codes ---------- *)
 let w_no_repo_config = "W_NO_REPO_CONFIG"

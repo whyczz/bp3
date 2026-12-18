@@ -1750,4 +1750,104 @@ EOF
 out_so=$(pf_bp3 q check qc-file-demo --file "$work/signoff-quest.json" --format json) || fail "q check embedded signoff should exit 0 (minor): $out_so"
 echo "$out_so" | jq -e '.ok == true and .counts.minor >= 1 and any(.findings[]; .rule_id == "chapter.embedded_owner_signoff" and .severity == "minor" and .evidence == "node-snap-1-capture")' >/dev/null || fail "q check embedded signoff json: $out_so"
 
+# --- Ticket #121: compact bp3 q approve [<quest> [<node>]] --show & --expect-seq/--commit CAS ---
+ca_repo="$work/compact-approve-repo"
+ca_db="$work/compact-approve.sqlite"
+ca_desks="$work/compact-approve-desks"
+mkdir -p "$ca_repo/plans" "$ca_repo/docs/quests/ca-q1" "$ca_desks"
+cp "$root"/plans/*.yaml "$ca_repo/plans/"
+printf '{"version":1,"repo":"compact-approve-repo","lifecycle":"alpha","execution":{"gate":"true"}}\n' > "$ca_repo/backpack.json"
+cat > "$ca_repo/docs/quests/ca-q1/quest.json" <<'EOF'
+{"version":1,"quest":"ca-q1","status":"proposed","date":"2026-12-18","title":"Compact Approve","tldr":"Verify compact human-actor approval.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"test"}},"nodes":[{"id":"node-ca-actor-1","node":"ca.1","title":"ca-actor","tldr":"Verify hardware action live.","kind":"human-actor","lane":"micro","intent":"Run live check.","output":"docs/ok.md","acceptance":{"objective":"verified","prove_by":["live"],"done_when":"approved"}}]}}
+EOF
+git -C "$ca_repo" init -q -b master
+git -C "$ca_repo" config user.email "t@example.com"
+git -C "$ca_repo" config user.name "Tester"
+git -C "$ca_repo" add -A && git -C "$ca_repo" commit -qm "base compact approve repo"
+C_CA_MASTER=$(git -C "$ca_repo" rev-parse HEAD)
+
+ca_bp3() { (cd "$ca_repo" && env -u BP3_ROOT BP3_DB="$ca_db" BP3_DESKS_DIR="$ca_desks" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" "$@"); }
+
+# 1. Pre-git-root -h works for compact bp3 q approve
+for hargs in "approve -h" "approve --help" "approve ca-q1 -h"; do
+  # shellcheck disable=SC2086
+  out_h=$(cd "$work/outside-git" && BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" q $hargs) || fail "outside-git compact approve help failed: $hargs"
+  echo "$out_h" | grep -q "bp3 q approve" || fail "compact approve help text ($hargs): $out_h"
+done
+
+# 2. 0 pending -> E_NOT_FOUND (exit 2)
+rc=0; out_zero=$(ca_bp3 q approve --show 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "0 pending expected exit 2, got $rc: $out_zero"
+echo "$out_zero" | jq -e '.ok == false and .error.code == "E_NOT_FOUND"' >/dev/null || fail "0 pending code: $out_zero"
+
+# 3. 1 pending with active quest desk whose HEAD differs from master
+out_init=$(ca_bp3 q c ca-q1 --file docs/quests/ca-q1/quest.json --prepare-desk) || fail "ca-q1 init failed: $out_init"
+ca_desk=$(echo "$out_init" | jq -r .desk)
+echo "desk change 1" > "$ca_desk/desk.txt"
+git -C "$ca_desk" add desk.txt && git -C "$ca_desk" commit -qm "desk commit 1"
+C_DESK_1=$(git -C "$ca_desk" rev-parse HEAD)
+C_DESK_1_SHORT=$(git -C "$ca_desk" rev-parse --short=7 HEAD)
+[ "$C_DESK_1" != "$C_CA_MASTER" ] || fail "expected desk HEAD to differ from master"
+
+# --show resolves sole pending node & desk HEAD even from main repo root
+out_show=$(ca_bp3 q approve --show) || fail "compact approve --show failed: $out_show"
+echo "$out_show" | jq -e --arg desk "$ca_desk" --arg hc "$C_DESK_1" \
+  '.ok == true and .quest == "ca-q1" and .node == "node-ca-actor-1" and .kind == "human-actor" and .tldr == "Verify hardware action live." and .desk == $desk and .seq == 1 and .head_commit == $hc' >/dev/null \
+  || fail "compact approve --show json: $out_show"
+out_tbl=$(ca_bp3 q approve --show --format table) || fail "compact approve --show table failed: $out_tbl"
+echo "$out_tbl" | grep -q "node-ca-actor-1" || fail "compact approve --show table: $out_tbl"
+
+# 4. --show and --expect-seq refused on non-approve verbs (E_USAGE, exit 2)
+rc=0; out_nu1=$(ca_bp3 q r --show 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "q r --show expected exit 2, got $rc: $out_nu1"
+echo "$out_nu1" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "q r --show code: $out_nu1"
+rc=0; out_nu2=$(ca_bp3 q ca-q1 n node-ca-actor-1 e block --expect-seq 1 --reason "bad" 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "block --expect-seq expected exit 2, got $rc: $out_nu2"
+echo "$out_nu2" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "block --expect-seq code: $out_nu2"
+
+# 5. human-actor still refuses agent & yolo deciders (E_HUMAN_REQUIRED)
+rc=0; out_ag=$(ca_bp3 q approve --expect-seq 1 --commit "$C_DESK_1_SHORT" --reason "agent try" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "agent compact approve rc=$rc: $out_ag"
+echo "$out_ag" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "agent compact approve: $out_ag"
+rc=0; out_yo=$(BP3_DECIDER=human-approved-llm-yolo ca_bp3 q approve --expect-seq 1 --commit "$C_DESK_1_SHORT" --reason "yolo try" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "yolo compact approve rc=$rc: $out_yo"
+echo "$out_yo" | jq -e '.error.code == "E_HUMAN_REQUIRED" and .error.facts.kind == "human-actor"' >/dev/null || fail "yolo compact approve: $out_yo"
+
+# 6. State drift: advancing seq via dep refuses E_STALE_WORLD with 0 approve ledger writes
+ca_bp3 q ca-q1 dep node-ca-actor-1 --depends-on "" --reason "bump seq" >/dev/null
+events_before=$(sqlite3 "$ca_db" "SELECT COUNT(*) FROM ledger_events WHERE quest='ca-q1' AND node='node-ca-actor-1' AND edge='approve';")
+[ "$events_before" = "0" ] || fail "expected 0 approve events before drift test"
+rc=0; out_stale=$(BP3_DECIDER=human ca_bp3 q approve --expect-seq 1 --commit "$C_DESK_1_SHORT" --reason "stale seq" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "stale seq rc=$rc: $out_stale"
+echo "$out_stale" | jq -e '.error.code == "E_STALE_WORLD" and .error.facts.expected_seq == 1 and .error.facts.actual_seq == 2' >/dev/null || fail "stale seq refusal: $out_stale"
+[ "$(sqlite3 "$ca_db" "SELECT COUNT(*) FROM ledger_events WHERE quest='ca-q1' AND node='node-ca-actor-1' AND edge='approve';")" = "0" ] || fail "E_STALE_WORLD wrote ledger event"
+
+# 7. Commit drift: advancing desk HEAD refuses E_COMMIT_MISMATCH with 0 approve ledger writes
+echo "desk change 2" > "$ca_desk/desk2.txt"
+git -C "$ca_desk" add desk2.txt && git -C "$ca_desk" commit -qm "desk commit 2"
+C_DESK_2=$(git -C "$ca_desk" rev-parse HEAD)
+C_DESK_2_SHORT=$(git -C "$ca_desk" rev-parse --short=7 HEAD)
+rc=0; out_cm=$(BP3_DECIDER=human ca_bp3 q approve --expect-seq 2 --commit "$C_DESK_1_SHORT" --reason "stale commit" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "stale commit rc=$rc: $out_cm"
+echo "$out_cm" | jq -e '.error.code == "E_COMMIT_MISMATCH"' >/dev/null || fail "stale commit refusal: $out_cm"
+[ "$(sqlite3 "$ca_db" "SELECT COUNT(*) FROM ledger_events WHERE quest='ca-q1' AND node='node-ca-actor-1' AND edge='approve';")" = "0" ] || fail "E_COMMIT_MISMATCH wrote ledger event"
+
+# 8. Happy path: updated --expect-seq 2 + short SHA succeeds and persists approved_commit in extra_json
+out_ok=$(BP3_DECIDER=human ca_bp3 q approve --expect-seq 2 --commit "$C_DESK_2_SHORT" --reason "verified live") || fail "compact approve happy path failed: $out_ok"
+echo "$out_ok" | jq -e --arg hc "$C_DESK_2" \
+  '.ok == true and .quest == "ca-q1" and .node == "node-ca-actor-1" and .state == "landed" and .fin == "node_fin" and .commit == null and .decider == "human" and .approved_commit == $hc' >/dev/null \
+  || fail "compact approve happy path json: $out_ok"
+extra_ac=$(sqlite3 "$ca_db" "SELECT json_extract(extra_json, '$.approved_commit') FROM ledger_events WHERE quest='ca-q1' AND node='node-ca-actor-1' AND edge='approve';")
+[ "$extra_ac" = "$C_DESK_2" ] || fail "expected approved_commit=$C_DESK_2 in extra_json, got $extra_ac"
+
+# 9. 2 pending -> E_CONFLICT (exit 1) listing both candidates; explicit <quest> <node> succeeds
+ca_bp3 q c ca-q2 >/dev/null
+ca_bp3 q ca-q2 c g-one --kind human-gate >/dev/null
+ca_bp3 q ca-q2 c g-two --kind human-actor >/dev/null
+rc=0; out_conf=$(ca_bp3 q approve --show 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "2 pending expected exit 1, got $rc: $out_conf"
+echo "$out_conf" | jq -e '.ok == false and .error.code == "E_CONFLICT" and (.error.facts.candidates | length) == 2' >/dev/null || fail "2 pending conflict json: $out_conf"
+out_exp=$(ca_bp3 q approve ca-q2 g-two --show) || fail "explicit approve --show failed: $out_exp"
+echo "$out_exp" | jq -e '.ok == true and .quest == "ca-q2" and .node == "g-two" and .kind == "human-actor"' >/dev/null || fail "explicit approve --show json: $out_exp"
+
 echo "g tests: ok"

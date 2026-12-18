@@ -74,7 +74,11 @@ source "$root/completions/bp3.bash"
 out=$(_bp3_candidates q "toy-")
 has "$out" toy-drive; lacks "$out" demo
 out=$(_bp3_candidates q "")
-has "$out" toy-drive; has "$out" demo; has "$out" check; lacks "$out" r
+has "$out" toy-drive; has "$out" demo; has "$out" check; has "$out" approve; lacks "$out" r
+out=$(_bp3_candidates q approve "")
+has "$out" toy-drive; has "$out" demo; has "$out" --show; has "$out" --expect-seq
+out=$(_bp3_candidates q approve "--")
+has "$out" --show; has "$out" --expect-seq; has "$out" --commit; has "$out" --reason
 out=$(_bp3_candidates q check "")
 has "$out" toy-drive; has "$out" demo
 out=$(_bp3_candidates q check toy-drive "")
@@ -329,7 +333,11 @@ if command -v zsh >/dev/null 2>&1; then
   out=$(zcand q toy-drive scratchpad read --format "")
   has "$out" json; has "$out" md
   out=$(zcand q "")
-  has "$out" check; has "$out" toy-drive
+  has "$out" check; has "$out" approve; has "$out" toy-drive
+  out=$(zcand q approve "")
+  has "$out" toy-drive; has "$out" demo; has "$out" --show; has "$out" --expect-seq
+  out=$(zcand q approve "--")
+  has "$out" --show; has "$out" --expect-seq; has "$out" --commit; has "$out" --reason
   out=$(zcand q check "")
   has "$out" toy-drive; has "$out" demo
   out=$(zcand q check toy-drive --chapter "")

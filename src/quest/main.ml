@@ -71,6 +71,7 @@ let resolve_create_base_sha ~quest fl =
 
 let do_quest_create quest fl id =
   reject_fast fl;
+  reject_approve_flags fl;
   check_creatable quest;
   let qtype = (match fl.typ with Some t -> t | None -> "default") in
   let _ = quest_knobs qtype in
@@ -99,6 +100,7 @@ let maybe_record_map_quest_started ~root ~quest = function
 
 let do_quest_create_from_file quest_opt file_path fl id =
   reject_fast fl;
+  reject_approve_flags fl;
   if not (Sys.file_exists file_path) then
     err Names.e_not_found (`Assoc [("file", json_str file_path)])
       ("Spec file not found: " ^ file_path) 1;
@@ -227,6 +229,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
 
 let do_quest_delete quest fl id =
   reject_fast fl;
+  reject_approve_flags fl;
   check_slug quest;
   let reason = require_reason fl in
   let (qrow, qs, _, _, _) =
@@ -268,6 +271,7 @@ let validate_deps quest self deps =
 
 let do_node_create quest node fl id =
   reject_fast fl;
+  reject_approve_flags fl;
   check_slug quest; check_creatable node;
   let qt = match fold_quest quest with
     | Some (_, _, qt, _, _) -> qt
@@ -317,6 +321,7 @@ let do_node_create quest node fl id =
 
 let do_node_dep quest node fl id =
   reject_fast fl;
+  reject_approve_flags fl;
   check_slug quest; check_slug node;
   let reason = require_reason fl in
   let deps = match fl.depends_on with
@@ -342,6 +347,7 @@ let do_node_dep quest node fl id =
 
 let do_node_delete quest node fl id =
   reject_fast fl;
+  reject_approve_flags fl;
   check_slug quest; check_slug node;
   let reason = require_reason fl in
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
@@ -530,8 +536,112 @@ let quest_rollup_tail quest =
   let fin = dstr fs "fin" = "goal_fin" in
   [ ("quest_ready", `List ready); ("quest_fin", `Bool fin) ]
 
+let approval_target_context quest =
+  let desk =
+    match Worktree.load_record (Worktree.quest_run_id quest) with
+    | Some r ->
+        let p = Worktree.abs_path r.r_path in
+        if Sys.file_exists p && Sys.is_directory p then Some p else None
+    | None -> None in
+  let git_root = Option.value ~default:(current_root ()) desk in
+  let head_commit = Store.resolve_commit_in ~root:git_root "HEAD" in
+  (desk, git_root, head_commit)
+
+let node_tldr_in_root ~root ~quest ~node =
+  let p = Filename.concat root (quest_json_path quest) in
+  if Sys.file_exists p && not (Sys.is_directory p) then
+    let raw = read_file_or p "" in
+    tldr_of_spec (Result.to_option (Quest_spec.parse_string raw)) node
+  else None
+
+let ready_todo_human_nodes ?quest () =
+  let quests =
+    match quest with
+    | Some q -> [ q ]
+    | None -> list_quests () in
+  quests
+  |> List.concat_map (fun q ->
+       match fold_quest q with
+       | Some (qrow, qs, _qt, qdeps, _)
+         when qrow.Store_db.q_status = "active"
+              && qs.st <> "deleted"
+              && List.for_all quest_dep_satisfied qdeps ->
+           list_nodes q
+           |> List.filter_map (fun n ->
+                match fold_node q n with
+                | Some (nrow, s, text)
+                  when s.st = "todo"
+                       && (s.node_kind = Human_actor || s.node_kind = Human_gate) ->
+                    let node_deps = deps_of_text text in
+                    let deps_ok =
+                      List.for_all (fun d ->
+                        match fold_node q d with
+                        | Some (_, ds, _) -> ds.st = "landed" || ds.st = "deleted"
+                        | None -> false) node_deps in
+                    if deps_ok then
+                      Some {
+                        pa_quest = q;
+                        pa_node = n;
+                        pa_kind = node_kind_to_string s.node_kind;
+                        pa_seq = nrow.Store_db.n_seq;
+                      }
+                    else None
+                | _ -> None)
+       | _ -> [])
+
+let resolve_pending_approval ~quest ~node : (string * string, cli_err) result =
+  let open Syntax.Result_syntax in
+  match quest, node with
+  | Some q, Some n ->
+      let* () = check_slug_r q in
+      let* () = check_slug_r n in
+      Ok (q, n)
+  | Some q, None ->
+      let* () = check_slug_r q in
+      let* () =
+        match fold_quest q with
+        | Some _ -> Ok ()
+        | None -> cli_not_found "quest" q in
+      let+ chosen = select_pending_approval ~quest:q (ready_todo_human_nodes ~quest:q ()) in
+      (chosen.pa_quest, chosen.pa_node)
+  | None, None ->
+      let+ chosen = select_pending_approval (ready_todo_human_nodes ()) in
+      (chosen.pa_quest, chosen.pa_node)
+  | None, Some _ ->
+      cli_usage "approve cannot take <node> without <quest>"
+
+let do_approve_show quest node fl =
+  if fl.fmt <> "json" && fl.fmt <> "table" then
+    usage "--format must be json or table for bp3 q approve --show";
+  check_slug quest; check_slug node;
+  (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
+  let (nrow, s, _) =
+    match fold_node quest node with Some v -> v | None -> not_found "node" node in
+  if (s.node_kind <> Human_gate && s.node_kind <> Human_actor) || s.st <> "todo" then
+    illegal_for s.node_kind s.st Names.edge_approve;
+  let (desk, _, head_commit) = approval_target_context quest in
+  let tldr =
+    match desk with
+    | Some d ->
+        (match node_tldr_in_root ~root:d ~quest ~node with
+         | Some _ as t -> t
+         | None -> node_tldr_opt ~quest ~node)
+    | None -> node_tldr_opt ~quest ~node in
+  `Assoc [
+    ("ok", `Bool true);
+    ("quest", json_str quest);
+    ("node", json_str node);
+    ("kind", json_str (node_kind_to_string s.node_kind));
+    ("tldr", opt_str tldr);
+    ("desk", opt_str desk);
+    ("seq", `Int nrow.Store_db.n_seq);
+    ("head_commit", opt_str head_commit);
+  ]
+
 let do_update quest node edge fl id =
   reject_fast fl;
+  if edge <> "approve" then reject_approve_flags fl
+  else if fl.show then usage "--show is only valid on bp3 q approve";
   check_slug quest; check_slug node;
   if not (List.mem edge ["handoff"; "grade"; "land"; "approve"; "iterate"; "block"; "resume"]) then
     usage ("unknown edge: " ^ edge);
@@ -809,11 +919,36 @@ let do_update quest node edge fl id =
       if node_blocked <> [] then
         err Names.e_dependency (`Assoc [("blocked_by", `List (List.map json_str node_blocked))])
           "Node deps are not landed yet." 1;
+      (match fl.expect_seq with
+       | Some exp when exp <> expect_seq ->
+           err Names.e_stale_world
+             (`Assoc [("quest", json_str quest); ("node", json_str node);
+                      ("expected_seq", `Int exp); ("actual_seq", `Int expect_seq)])
+             "Node state advanced since --show; re-run bp3 q approve --show and retry." 1
+       | _ -> ());
+      let (_, git_root, head_commit) = approval_target_context quest in
+      (match fl.commit with
+       | Some raw ->
+           let resolved = Store.resolve_commit_in ~root:git_root raw in
+           (match resolved, head_commit with
+            | Some r, Some hc when r = hc -> ()
+            | _ ->
+                err Names.e_commit_mismatch
+                  (`Assoc [("quest", json_str quest); ("node", json_str node);
+                           ("commit", json_str raw);
+                           ("resolved", opt_str resolved);
+                           ("head_commit", opt_str head_commit)])
+                  "Commit does not match target HEAD; re-run bp3 q approve --show and retry." 1)
+       | None -> ());
+      let commit_extra =
+        match head_commit with
+        | Some c -> [("approved_commit", json_str c)]
+        | None -> [] in
       let ns = { s with bound = None; has_bound = false; last_commit = None;
                         approved_decider = Some decider_str; approved_reason = reason } in
       land_and_advance ~from_state:s.st ~ns ~edge ~verdict:None
-        ~extra:[("decider", json_str decider_str)]
-        ~result_extra:[("decider", json_str decider_str)] ()
+        ~extra:([("decider", json_str decider_str)] @ commit_extra)
+        ~result_extra:([("decider", json_str decider_str)] @ commit_extra) ()
   | "grade" ->
       if s.st <> "handed_off" then illegal_for s.node_kind s.st edge;
       let v = (match fl.verdict with Some v -> v | None -> usage "--verdict is required") in
@@ -992,6 +1127,7 @@ let do_icebox = function
   | verb_raw :: rest when is_verb verb_raw ->
       if normalize_verb verb_raw <> "r" then usage "icebox door is read-only: only r";
       let (terms, fl) = split_flags rest in
+      reject_approve_flags fl;
       let entries = list_icebox_entries () in
       let print_list () =
         let hits = List.filter (fun e -> icebox_matches e terms) entries in
@@ -1008,6 +1144,7 @@ let do_icebox = function
 (* ---------- help (docstrings beside dispatch; Node 4) ---------- *)
 let help_q = "bp3 q - quest/node state. Doors:\n\
   bp3 q c|r|d ...              quest door (create, read, delete)\n\
+  bp3 q approve [<q> [<n>]]    compact owner approval (--show or --expect-seq/--commit --reason)\n\
   bp3 q <quest> c|r|u|d ...    node door for one quest\n\
   bp3 q <quest> n <node> r     read one node (canonical nested address)\n\
   bp3 q <quest> n <node> e <edge> [flags]   take one node's edge (canonical nested address)\n\
@@ -1044,11 +1181,13 @@ let help_dep = "bp3 q <quest> dep <node> - redeclare an node's node deps (mvp.3)
   Deps name nodes in the same quest, are read back from the node ledger, and a cycle refuses at write time (E_DEP_CYCLE) naming the cycle. The dep line is logged with the node state and cycle, so a mid-flight edit stays on the record.\n\
 Example: bp3 q my-quest dep node-2 --depends-on node-1 --reason \"needs node-1 first\"\n"
 
-let help_approve = "bp3 q <quest> approve <node> - short alias for bp3 q <quest> n <node> e approve:\n\
-  bp3 q <quest> approve <node> --reason <why> [--format json|table|tree]\n\
+let help_approve = "bp3 q approve [<quest> [<node>]] / bp3 q <quest> approve <node> - compact human approval:\n\
+  bp3 q approve [<quest> [<node>]] --show [--format json|table]\n\
+  bp3 q approve [<quest> [<node>]] [--expect-seq <n>] [--commit <sha>] --reason <why> [--format json|table|tree]\n\
+  bp3 q <quest> approve <node> [--expect-seq <n>] [--commit <sha>] --reason <why> [--format json|table|tree]\n\
+  Auto-resolves the sole ready todo human-actor or human-gate node when <quest>/<node> are omitted.\n\
   Approves a human-gate (BP3_DECIDER=human or human-approved-llm-yolo) or human-actor (BP3_DECIDER=human only).\n\
-  Routes directly to the same approve edge and checks as `bp3 q <quest> n <node> e approve`.\n\
-Example: BP3_DECIDER=human bp3 q my-quest approve gate-1 --reason \"LGTM\"\n"
+Example: BP3_DECIDER=human bp3 q approve --expect-seq 1 --commit abc1234 --reason \"verified live\"\n"
 
 let help_diagram = "bp3 q <quest> diagram - generated quest diagram from the live rollup (mvp.4):\n\
   bp3 q <quest> diagram [--format ascii|mermaid|json]   emit the diagram (default ascii)\n\
@@ -1689,6 +1828,7 @@ let run_q argv =
   | "icebox" :: (h :: _) when is_help h -> print_string help_icebox; 0
   | "icebox" :: ("r" | "read") :: (h :: _) when is_help h -> print_string help_icebox; 0
   | "icebox" :: rest -> Gitx.resolve_git_root (); do_icebox rest
+  | "approve" :: tail when List.exists is_help tail -> print_string help_approve; 0
   | first :: (h :: _) when is_verb first && is_help h -> print_string help_quest_door; 0
   | _quest :: (h :: _) when is_help h -> print_string help_node_door; 0
   | _quest :: verb_raw :: (h :: _) when is_verb verb_raw && is_help h ->
@@ -1699,6 +1839,22 @@ let run_q argv =
   | _ ->
       Gitx.resolve_git_root ();
       match argv with
+      | "approve" :: tail ->
+          let (pos, fl) = split_flags tail in
+          let (q_opt, n_opt) =
+            match pos with
+            | [] -> (None, None)
+            | [q] -> (Some q, None)
+            | [q; n] -> (Some q, Some n)
+            | _ -> usage "approve takes at most <quest> <node>" in
+          let (quest, node) = unwrap_cli_result (resolve_pending_approval ~quest:q_opt ~node:n_opt) in
+          if fl.show then begin
+            let v = do_approve_show quest node fl in
+            print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast v; 0
+          end else begin
+            let v = do_update quest node Names.edge_approve fl id in
+            print_verdict ~fmt:fl.fmt v; 0
+          end
       | first :: rest when is_verb first ->
           let verb = normalize_verb first in
           (match verb, rest with
@@ -1716,6 +1872,7 @@ let run_q argv =
                 | None, _ -> usage "stray positional in quest create")
        | "r", rest ->
            let (pos, fl) = split_flags rest in
+           reject_approve_flags fl;
            (match pos with
             | [] ->
                 let qs = List.map (fun q ->
@@ -1753,8 +1910,13 @@ let run_q argv =
   | quest :: "approve" :: node :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in approve";
-      let v = do_update quest node Names.edge_approve fl id in
-      print_verdict ~fmt:fl.fmt v; 0
+      if fl.show then begin
+        let v = do_approve_show quest node fl in
+        print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast v; 0
+      end else begin
+        let v = do_update quest node Names.edge_approve fl id in
+        print_verdict ~fmt:fl.fmt v; 0
+      end
   | _g :: "n" :: (h :: _) when is_help h -> print_string help_node_door; 0
   | quest :: "n" :: ("c" | "create") :: node :: tail ->
       let (pos, fl) = split_flags tail in
@@ -1763,6 +1925,7 @@ let run_q argv =
   | quest :: "n" :: node :: ("r" | "read") :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in node read";
+      reject_approve_flags fl;
       (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
       (match fold_node quest node with
        | None -> not_found "node" node
@@ -1796,6 +1959,7 @@ let run_q argv =
        | "c", [] -> usage "node create needs an node name"
        | "r", rest ->
            let (pos, fl) = split_flags rest in
+           reject_approve_flags fl;
            (match pos with
             | [] ->
                 let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) ~scoped_nodes:fl.fast quest in
