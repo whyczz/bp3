@@ -1,0 +1,462 @@
+{
+  "version": 1,
+  "quest": "2026-12-17-zellij-review-invites",
+  "status": "proposed",
+  "date": "2026-12-17",
+  "title": "Invite a Margin review without leaving the current Zellij tab",
+  "tldr": "Pi opens a ready-to-review Markdown tab in the background. Ask for one yourself and it floats. Only explicit handback asks the originating Pi to reply.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "blast_radius": {
+    "surfaces": [
+      "Installed bp3 Pi extension, review controller, opt-in Pitch instructions",
+      "Zellij tab or floating pane, temporary Neovim, existing Margin sidecar and explicit model disclosure"
+    ],
+    "backwards_compat": "Off by default. No change to bp3 CLI, Margin CLI, normal saves, manual attach, canvas, ordinary tabs or non-Pi skills. No dependency on osx-layouts.",
+    "rollback": "Disable invitations and detach in the owning Pi. Keep user editors open, save any edits normally, then quit those editors and restore the prior complete extension and Pitch skill through the installer. No blanket tab, socket or review cleanup."
+  },
+  "chapters": {
+    "shape": {
+      "problem": "The receiver landed in bp3 0.53.0, but Attach still asks for a running editor socket and buffer numbers. The human has to open the design, set up Margin and wire it back to the right conversation. Two Pi panes make guessing the recipient unsafe.",
+      "goal": "Let a Pi skill invite a person to a saved Markdown review in the same Zellij session. Push makes a named background tab. Pull from Pi floats a focused review. Both open the exact file in a disposable Margin Neovim and use the same live receiver.",
+      "demo": [
+        "Once in Pi A: /bp3 review → Enable invitations. Choose a trusted review folder and confirm this session. Continue typing in Pi B.",
+        "A finishes a saved Pitch draft and calls bp3_review_invite. A tab named ● review:quest appears beside work and editor. B keeps focus throughout. No link, socket, buffer number or click. A repeat returns existing without opening or selecting a tab.",
+        "Visit the review when ready. Annotate, :w, then <leader>mh. Save alone produces no turn. One explicit handback requests one review-only answer in A, even with B in front. Wait for the answer before quitting; :q is not submission.",
+        "For a different unbound review, /bp3 review → Float Markdown, select the saved file and confirm. Review in the current tab. :q closes only the clean editor pane. A modified buffer resists normal quit."
+      ],
+      "success_picture": [
+        "Two Pi controllers in the same Zellij session can invite different files concurrently without swapping replies, touching the permanent editor or replacing other panes. One binding per Pi generation, not an inbox database.",
+        "No focus-and-restore trick, unattended input, implicit disclosure or automatic resubmission. The visible tab bar is the inbox. No manual setup per authorized push.",
+        "A failure leaves the saved draft and manual review available. No invocations change quest state, permissions, global configuration or an unrelated working tree."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "bp3 master 99aed438, alpha, no domains or uses_tools. Receiver quest landed; adaptive-red-ink records one landed receiver, not a requirement to start a new map. Prior audit reports no live provider walkthrough. Entry codebase, external and simplicity passes converge on one launcher feeding ReviewSession. CLI help inspected on Zellij 0.46.1 and Neovim 0.12.6; help is not a focus or binding proof. Margin plugin source supports :Margin open and one explicit per-buffer attach; its seven isolated editor suites passed in the earlier exploration. Pi extension command contexts own waitForIdle; a tool context cannot substitute. No relevant stale Repo Book claims.",
+        "files_read": [
+          "AGENTS.md",
+          "backpack.json",
+          "context.json",
+          "RELEASING.md",
+          "extensions/bp3/index.ts",
+          "extensions/bp3/review.ts",
+          "extensions/bp3/test/fsm.test.ts",
+          "src/skills/skills.ml",
+          "test/pi-ext.sh",
+          "test/pi-e2e.sh",
+          "test/skills.sh",
+          "skills/pitch/SKILL.md",
+          "docs/quests/2026-12-15-pi-review-receiver/quest.json",
+          "docs/quests/2026-12-15-pi-review-receiver/feedback.json",
+          "docs/maps/adaptive-red-ink/map.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://zellij.dev/documentation/cli-actions.html#new-tab",
+            "takeaway": "new-tab --no-focus is native, returns a tab ID, and has a close-on-exit option. Verify focus throughout with real clients."
+          },
+          {
+            "source": "https://zellij.dev/documentation/cli-actions.html#new-pane",
+            "takeaway": "new-pane --floating can target a tab; presentation is separate from delivery. Test pane IDs and quit behavior."
+          },
+          {
+            "source": "https://neovim.io/doc/user/remote.html",
+            "takeaway": "Use a private --listen endpoint per launched editor; --remote-ui mirrors an existing editor, which would disturb the repo editor."
+          },
+          {
+            "source": "https://neovim.io/doc/user/starting.html",
+            "takeaway": "Explicitly load trusted Margin in an isolated editor; do not rely on the owner's plugin manager or execute project configuration."
+          }
+        ],
+        "constraints_challenged": [
+          "Manual socket selection was necessary for an external editor, not a privately launched one. Manual Attach remains available.",
+          "Dedicated floating panes for every agent would steal focus. Reserve floats for a user action. Never simulate a background tab by switching back.",
+          "Reuse the single live receiver, existing temporary shortcut and review-only response path. No general hook bus, polling daemon, layout repository, new Margin verb or parallel map."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "bp3 extension only for runtime. One saved local Markdown file per invitation, one active binding per Pi session generation. Support many independent sessions. Pitch is the first skill caller and a separate skill node.",
+        "One-time opt-in per live Pi session and narrow directory for background presentation is a proposed default, not an owner quote. Enabling explains what opens, who receives feedback and when data reaches the model. Explicit pull needs only its own confirmation. No automatic authorization from repo trust or a skill.",
+        "Isolated installed-extension proof, disposable real Zellij and Neovim tests, manual fallback and owner acceptance of the interaction."
+      ],
+      "out": [
+        "No global editor changes, osx-layouts work, standalone mg or /margin alias, cross-repo edits, service, package, web UI, new top-level bp3 command, new host config key, permanent inbox or event database.",
+        "No rich canvas invitations, arbitrary commands, directory scans, multi-file automatic review, attaching a second Pi to a launched editor, forced teardown, automatic edit, approval, archive or quest promotion. Existing manual multi-file review remains supported."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Keep bare /bp3 and /bp3 review. Extend the existing Pi menu with Enable invitations, Disable invitations and Float Markdown. Enable requires an interactive user choosing an existing dedicated absolute review directory, verifying the current Pi and Zellij context, and confirming the disclosure. Never enable through tool input. Disable revokes future pushes and in-flight grants; Detach ends an established binding. Switch, new session, fork, reload or exit revoke both. Show this distinction in status.",
+        "Register one Pi tool bp3_review_invite({file: absolute Markdown path}). Only a current, authorized interactive Pi may push. No mode, socket, receiver, argv, cwd, config or focus inputs. Tool status returns after bounded readiness, never waits for review or calls waitForIdle on its own turn. Capture the enabling command context's session-bound idle callback for ReviewReplies.bind. Reject stale contexts.",
+        "Push file must be a saved regular .md under the authorized root. Reject traversal, symlink components, ambiguous hardlinks, non-files, controls, non-Unix line endings, BOM, NUL, invalid UTF-8 or oversized content before effect. Bound by existing review evidence limits. Revalidate canonical root, file identity and saved content across launch before binding. Pull confirms one exact saved file and recipient via command UI; same validation without requiring background enablement. Show disclosure before the first handback. Derive ● review:<stem> from the basename minus .md: replace runs outside ASCII letters, digits, underscore and hyphen with a hyphen, trim hyphens, cap at 32 characters, use draft if empty. Labels can collide and must never identify a recipient. Explain label visibility at opt-in. No file content in labels.",
+        "Use only the originating Zellij environment and verified session and originating pane, explicit trusted absolute executable paths for Zellij, Neovim and Margin from the host, and existing Margin data/config resolution. Never guess another session from a name prefix, last active client, socket scan, workspace or current directory. Refuse ambiguous or unsupported hosts. Keep the existing manual flow outside Zellij."
+      ],
+      "outputs": [
+        "Proposed Pi tool result: {status: ready | existing | refused | uncertain, label?, reason?}. Match JSON text and details. A visible bounded recipient and file disclosure belongs in the editor and Pi status, not machine logs. No socket, buffer contents, credentials, raw process output or private route IDs in results. Local UI reports the outcome and actual presentation for both paths. No new shell exit contract.",
+        "ready means the requested surface, trusted Margin, exact reviewed buffer, live binding and temporary shortcut are verified. existing means this same invitation is still ready, not a new review. Neither is approval, proof of reading or a reply. Duplicate push never focuses. Pull encountering an existing review reports where to resume it without cloning, moving or reloading it.",
+        "A save is a UI notice only. <leader>mh alone requests the existing bounded review-only reply; :q, dismissal and disconnect request nothing. Preserve dirty-file checks, isolation from automatic continuation, queued-work barriers and failure reporting. Explain that closing before completion can invalidate an undelivered request; never silently resend."
+      ],
+      "error_codes": [
+        "Pi reasons, not new bp3 CLI codes: disabled, invalid_file, outside_scope, busy and unsupported → refused before launch, explain manual action. Cancelled user selection is a no-op.",
+        "launch_failed for proven pre-effect rejection. timeout, lost_owner, bind_failed or ambiguous_launch after possible creation → uncertain; show inspect/detach guidance, suppress automatic retry. Never report ready just because Zellij returned an ID. Existing ReviewBindingError, busy and stale handback outcomes retain their semantics."
+      ]
+    },
+    "design": {
+      "summary": "Two ways to present one saved Markdown buffer. The launcher prepares a tab or a float and proves which editor it started. The existing review controller alone binds it and handles saves, submission, detachment and answers. Status is observational: never create a pane, implicitly rebind or repair on read.",
+      "data_models": [
+        "Invite = presentation (background tab or user float), canonical file and parent, safe label, owner generation, exact origin Zellij session and pane. Capture owner and terminal context internally. Keep the opt-in root and command idle callback only in the owning controller. Never write these into quest state.",
+        "Reuse ReviewTarget {socket, members:[{buffer,file}]}, Binding.current(), ReviewSession, ReviewReplies and existing reply keys. Distinguish tab ID, pane ID, buffer number and live Pi generation. A label is never an identity. No new receiver or durable response queue.",
+        "One pending/live slot per controller covers manual Attach, canvas selection, push and pull. Coalesce identical in-flight calls and revalidate a ready match. Refuse a different request while occupied. To avoid two launcher-owned editors racing across Pi processes, atomically reserve a private per-user directory keyed by SHA-256 of the canonical absolute pathname (not bytes, inode, title or buffer number) before spawn. Store only short-lived launch correlation and the private editor endpoint, not review contents. Not a registry: address only that file, no scans. File identity and content checks are separate admission facts. A save, including atomic replacement, cannot release the pathname; distinct paths with identical content remain independent."
+      ],
+      "state_machine": [
+        "Off → enabled by explicit interactive grant → off on disable or lifecycle end. Float → one explicit request, never a grant. Every async completion must check the captured generation and authorization, including after a cancelled prompt or tool abort.",
+        "Idle → validating → reserved → creating → verifying → attached. Claim the controller slot synchronously before any competing attach or invitation can pass. Pre-effect failure releases only owned reservations. A duplicate joins the first bounded result. A live duplicate returns existing only on renewed proof. No reload, focus, input or second bind.",
+        "On readiness bind to this same controller, not the foreground tab. Keep save notices independent of handback. Tool completion never waits for a human or an idle agent. Handback while Pi is busy uses the existing single waiting slot, evidence capture, idle callback, stale/replay checks and tool fence. Never treat an invitation as a user prompt.",
+        "Detach, editor exit, session replacement or loss of transport invalidate delivery and dispose owned bindings. Never force-quit, unload a buffer, delete user files, clear Margin, kill a tab or replace an unrelated mapping. A detached editor can remain open. A clean normal quit uses Zellij close-on-exit. No implicit reattach.",
+        "Before opening the file, the disposable Neovim assumes ownership of its unique reservation token and installs normal-exit cleanup independent of Pi. Use a fixed editor exit hook limited to removing its own unique marker and then the empty claim directory; no recursive deletion, no removing a successor. Verify this before ready. Post-spawn uncertainty → retain exclusion while the editor may be alive, show recovery guidance and stop. Only proven pre-spawn failure lets the launcher release directly; normal editor exit releases automatically even if Pi has exited; a dead Pi or missing socket alone is insufficient. For orphaned reservations document explicit owner recovery with all associated writers stopped; never auto-reap by age. Recovery is not delivery. Unrelated files remain usable."
+      ],
+      "functions": [
+        "Separate pure authorize/choose/transition functions from host observations and effects. Inject bounded argv runner, clock and editor checks. Use the existing typed failure conventions. Enforce a single 10-second startup deadline including verification, bounded stdout/stderr (1 MiB per call), cancellation and no unbounded retries. Never interpolate user text into shell, Ex, Lua or KDL. Reject unsafe paths or missing runtime; no auto-install.",
+        "Check native session targeting and support before spawning. Push uses new-tab --no-focus --close-on-exit --name LABEL --cwd PARENT -- NVIM ...; pull uses new-pane --floating --close-on-exit --tab-id ORIGIN_TAB --cwd PARENT -- NVIM ... from the user's current pane. Preserve caller socket directory and exact server identity. Require the native primitive; never create then refocus. Use structured tab/pane state, not titles, coordinates or command-line scraping. Prove origin and result in a disposable real session before wiring production. Unsupported variants fall back to manual review only.",
+        "Launch one dedicated Neovim with a short private owner-only --listen path, trusted isolated startup, no project rc, modelines or user hooks, explicit trusted Margin runtime, Markdown type, and :Margin open without refresh. Use fixed startup operations and file argv after --. Do not edit the repo's main editor, suppress existing edit conflicts, send keys to the shell or call :Margin send. Surface the effective handback key, file and recipient inside the review without modifying Markdown. The review title does not promise readiness.",
+        "Resolve the actual buffer through the launched editor's bounded RPC channel. Verify server, editor-to-pane correlation, exact canonical file, clean loaded Markdown, current Margin review and origin lifetime. Before ready verify receiver-compatible saved bytes and a bounded valid baseline and sidecar using the existing stamp checks. Do not consume a handback key or submit a packet. Use existing peer binding and shortcut ownership with partial rollback. Never guess buffer 1. Preserve checked manual Attach and Canvas paths. Do not auto-dismiss on handback; leave follow-up possible.",
+        "At Pitch’s review opening step, preserve the exact private starting bytes first. Then choose one opener: if authorized invoke bp3_review_invite once for that saved candidate instead of manual open. ready/existing means already open; uncertain or busy means inspect only, never launch or reload. If disabled or unavailable before any effects keep the existing manual path and existing-editor reuse. Never overwrite a preserved start on duplicate, save or retry. Stop for feedback without holding a tool call. Handback is neither approval nor a request to revise. Preserve manual check, stamp/packet verification and existing promotion rules."
+      ],
+      "layout": [
+        "extensions/bp3/index.ts: existing reviewController and Pi command/tool registration. extensions/bp3/review.ts: reuse bounded peer, binding, shortcuts and review-only dispatcher. extensions/bp3/invite.ts: proposed private launch adapter and pure selection logic; not a standalone extension entrypoint.",
+        "extensions/bp3/test/: launcher, controller, installed extension and real editor fixtures. src/skills/skills.ml pi_extension_files, test/skills.sh and test/pi-e2e.sh: complete installer inventory, no new build dependency.",
+        "skills/pitch/SKILL.md plus its contract tests in a separate skill node. docs/quests/2026-12-17-zellij-review-invites/demo/: isolated native walkthrough, results and failure recovery."
+      ],
+      "names": [
+        "Invitation = request to present a review, never a submission. Push = agent-created background tab. Pull = user-requested floating pane.",
+        "Grant = revocable permission to present from one trusted directory in one live Pi. Binding = existing verified editor-to-Pi route. Handback = explicit request for a review-only reply."
+      ],
+      "concepts": [
+        "One disposable editor per active invited document. Disposable means not the permanent editor, never expendable unsaved work.",
+        "Presentation, save notification, model disclosure and approval are separate. A Zellij tab ID cannot authorize a reply."
+      ],
+      "pseudocode": [
+        "request = authorize(source, grant, file, owner, origin)",
+        "slot = reserve_or_join(request); if joined: return bounded_result(slot)",
+        "surface = launch_once(request); target = verify(surface, request)",
+        "binding = existing_controller.attach(target, owner, idle_from_command)",
+        "return ready only while current; deliver later only through existing explicit handback"
+      ],
+      "diagrams": [
+        {
+          "title": "Zellij presentation and receiver ownership",
+          "format": "ascii",
+          "lines": [
+            "[work: Pi A | Pi B] [editor] [● review:auth]  <- A pushes; B stays focused",
+            "[work: Pi B + floating Margin]               <- B pulls a different file",
+            "save -> local notice      hand back -> owning Pi only      close -> no turn"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Mirror the repo editor using --remote-ui",
+          "why_rejected": "The earlier two-UI check showed shared buffer focus and terminal dimensions. A second UI would disturb unrelated work."
+        },
+        {
+          "option": "Always float or jump to the new review",
+          "why_rejected": "An agent would steal the keyboard while the owner works in another pane."
+        },
+        {
+          "option": "Use margin send, a daemon or a new inbox",
+          "why_rejected": "Would bypass the live Pi binding or duplicate native tabs and the shipped receiver."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Tab exists but editor startup stalls, Margin is missing or shortcut conflicts",
+          "mitigation": "Never claim ready. Preserve surviving editor and original draft; no fallback launch or forced close."
+        },
+        {
+          "scenario": "Pi A leaves while attaching; B is active",
+          "mitigation": "Reject stale completion, retire only the old binding and never route to B."
+        },
+        {
+          "scenario": "Same file requested during launch or while modified",
+          "mitigation": "Coalesce within one controller, refuse competing owners and never reload a review."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Direction",
+        "before": "One-way opener or detached agent invocation.",
+        "after": "Bidirectional integration through the originating Pi session; retain explicit handback.",
+        "owner_words": "C",
+        "date": "2026-12-17"
+      },
+      {
+        "topic": "Presentation",
+        "before": "Manual links, tab creation and socket selection.",
+        "after": "Push prepares a named tab without focus; pull floats. No automatic model turn on save.",
+        "owner_words": "like we invite thru zellij, instead of forcing me to click, make a new zellij tab/etc",
+        "date": "2026-12-17"
+      },
+      {
+        "topic": "Scope of approval",
+        "before": "Interaction sketch.",
+        "after": "Propose a quest, not rollout. Grant granularity and exact API names are design proposals.",
+        "owner_words": "yep that looks great, pls /quest that out",
+        "date": "2026-12-17"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "A new executable surface or runtime library would require signoff.",
+          "evidence": "context.json#chapters.rules signs Node builtins in extensions/bp3, existing installer and Pi.",
+          "disposition": "settled",
+          "resolution": "Use the existing Pi extension and external native CLIs as optional user capabilities only. No new top-level bp3 CLI, language, build dependency, bundled Lua, daemon or global settings. Stop for /teach and dated approval if any additional signed surface is required."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A terminal multiplexer already knows how to present a review.",
+          "evidence": "Zellij action help and upstream CLI actions; no relevant stale claims.",
+          "disposition": "settled",
+          "resolution": "Use native no-focus tabs and floats instead of a dashboard. Keep an explicit receiver because focus cannot identify a Pi."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Two presentations could duplicate review logic.",
+          "evidence": "Entry passes and ReviewSession.bind.",
+          "disposition": "settled",
+          "resolution": "One path to a verified ReviewTarget, one controller, two launch choices."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A durable invitation service would duplicate the live controller.",
+          "evidence": "ReviewSession.current and the existing handback replay guard.",
+          "disposition": "settled",
+          "resolution": "Only a transient file exclusion and one live controller slot, no history, daemon or second receiver."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "craft.simple-made-easy-density: opening an editor, saving, asking for feedback and approval are independent.",
+          "evidence": "The existing Pitch manual opt-in and receiver contract.",
+          "disposition": "settled",
+          "resolution": "Keep authorization explicit, automatic presentation scoped, save local and handback deliberate."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "red-chair.focus",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Creating then restoring focus can redirect keystrokes.",
+          "evidence": "Native --no-focus capability; user wants no click.",
+          "disposition": "settled",
+          "resolution": "Require real two-client proof; disable unsupported launch, no compensating focus action."
+        },
+        {
+          "id": "rc-7",
+          "rule_id": "red-chair.ownership",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Agent-controlled file selection could disturb unrelated work or target the wrong Pi.",
+          "evidence": "Two active conversations and one current route per controller.",
+          "disposition": "settled",
+          "resolution": "Owner-granted scope only; no target controls from the tool. Pin generation and file; refuse collisions and late completions."
+        },
+        {
+          "id": "rc-8",
+          "rule_id": "red-chair.receiver-compatibility",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A CRLF or BOM document can open but fail handback.",
+          "evidence": "Cold review and review.ts stamp require unix and no bomb.",
+          "disposition": "settled",
+          "resolution": "Reject incompatible bytes before creating an editor and prove receiver compatibility before ready."
+        },
+        {
+          "id": "rc-9",
+          "rule_id": "red-chair.reservation-identity",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A digest of contents conflates duplicates and loses exclusion on edits.",
+          "evidence": "Cold review: identical bytes can name different drafts.",
+          "disposition": "settled",
+          "resolution": "Hash canonical pathname only. Test identical content, atomic saves and independent worktrees."
+        },
+        {
+          "id": "rc-10",
+          "rule_id": "red-chair.pitch-review-baseline",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A second opener changes the comparison baseline.",
+          "evidence": "skills/pitch/SKILL.md review step 1 preserves starting bytes before manual open.",
+          "disposition": "settled",
+          "resolution": "Preserve first, then use one authorized or manual path. No duplicate opening on uncertain or busy."
+        },
+        {
+          "id": "rc-11",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A human gate cannot implement the integrated demo.",
+          "evidence": "Both cold passes found missing ownership of the runnable proof.",
+          "disposition": "settled",
+          "resolution": "invite.2 commits and executes it; invite.4 judges the replay."
+        },
+        {
+          "id": "rc-12",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A reservation must not require Pi to survive a normal editor exit.",
+          "evidence": "Cold simplifier: independent editor lifetime.",
+          "disposition": "settled",
+          "resolution": "Require normal editor-owned cleanup with a token-specific marker and Pi-first teardown proof. Reserve manual recovery for crashes or ambiguity."
+        },
+        {
+          "id": "rc-13",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Tool-controlled titles and redundant presentation add ambiguity.",
+          "evidence": "Only the agent pushes and labels cannot identify the recipient.",
+          "disposition": "settled",
+          "resolution": "One file argument, generated bounded label and local presentation reporting."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms",
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-invite-1-launch-review-without-stealing-focus",
+        "node": "invite.1",
+        "title": "launch-review-without-stealing-focus",
+        "tldr": "Prove native background tabs and focused floats in a disposable Zellij session before connecting Pi.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Prove native background tabs and focused floats in a disposable Zellij session before connecting Pi.",
+        "output": "A bounded invitation launcher with deterministic tests and a runnable isolated native proof.",
+        "acceptance": {
+          "objective": "A bounded invitation launcher with deterministic tests and a runnable isolated native proof.",
+          "prove_by": [
+            "First show the missing launcher and a failing focus/target fixture. Use a real isolated Zellij server with two attached clients and disposable Neovim + trusted Margin. Record actual versions, tab/pane IDs, correct file and review readiness. Observe focus throughout creation while typing and navigating, not only at the end. Reject create-then-restore. Stop if exact targeting or no-focus cannot be proven.",
+            "Exercise a foreground float in the caller tab, clean quit, dirty quit refusal, spaces and quotes in paths, symlinks, scope escape, CRLF and BOM (invalid_file before spawn), missing runtime, changed file, wrong session, bad IDs, timeout and cancellation. Confirm no edits to target bytes or global config. Bound probes and avoid leaking launch metadata.",
+            "Prove atomic exclusion for two simultaneous owners of one file, independent same-basename files with identical content in different directories, exclusion across edits and atomic saves, no reload on duplicate, release on proven clean exit, and conservative recovery for a lost acknowledgement or editor that outlives Pi. Stop Pi first, verify a surviving editor still excludes competitors, then quit normally and prove automatic release, reinvitation and stale cleanup isolation. Teardown only owned disposable fixtures."
+          ],
+          "done_when": "Show a red test for new behavior, then green targeted tests and unchanged preservation checks. Run ./scripts/receipt from the desk alone, report all four lines and exit 0. Real proof cannot be replaced by a fake or skip.",
+          "trace": [
+            "extensions/bp3",
+            "extensions/bp3/test",
+            "docs/quests/2026-12-17-zellij-review-invites/demo"
+          ]
+        }
+      },
+      {
+        "id": "node-invite-2-bind-invites-to-originating-pi",
+        "node": "invite.2",
+        "title": "bind-invites-to-originating-pi",
+        "tldr": "Connect the agent tool and user float to the same receiver, including consent, deduplication and installed delivery.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-invite-1-launch-review-without-stealing-focus"
+        ],
+        "intent": "Connect the agent tool and user float to the same receiver, including consent, deduplication and installed delivery.",
+        "output": "Working push and pull in an isolated installed bp3 extension, preserving manual review and canvas.",
+        "acceptance": {
+          "objective": "Working push and pull in an isolated installed bp3 extension, preserving manual review and canvas.",
+          "prove_by": [
+            "Test absent tool before implementation. Update allowlists and exact tool inventory. Load the installed copy under a temporary home, including missing-module rejection. Cover current command-context waitForIdle on a tool-originated launch, unauthorized/no-UI refusal, disable, cancel, scope change, stale reload and competing manual or canvas attachment.",
+            "In distinct Pi A and B controllers invite different Markdown files. B stays focused. Verify exact editor and member, leader mapping, title, recipient disclosure, readiness and correct command cwd. Concurrent duplicate requests coalesce, rename and dirty buffer survive. No implicit pop-to-front. Quit cleanly and deliberately reinvite.",
+            "Use real Neovim and the receiver harness with a deterministic model double. Save repeatedly: no model request. Explicit handback while busy: after idle one review-only answer in A, none in B, no tools or goal advance. Exercise dirty submission, replay, early disconnect, shortcut conflict, failed bind and shutdown mid-launch. Preserve manual Attach, canvas and outside-repo behavior.",
+            "Demonstrate bash test/pi-ext.sh and isolated installation inventory checks in test/skills.sh and test/pi-e2e.sh; do not install globally. Commit and run the one-command walkthrough under this quest’s demo/ before handoff: compose invite.1’s isolated native fixture with two installed Pi sessions using deterministic responses, push and pull, automated focus/recipient/save/handback assertions, redacted reporting and teardown. A skipped or fake-only native demo fails."
+          ],
+          "done_when": "Show a red test for new behavior, then green targeted tests and unchanged preservation checks. Run ./scripts/receipt from the desk alone, report all four lines and exit 0. Real proof cannot be replaced by a fake or skip.",
+          "trace": [
+            "extensions/bp3/index.ts",
+            "extensions/bp3/review.ts",
+            "extensions/bp3/test",
+            "src/skills/skills.ml",
+            "test/pi-ext.sh",
+            "test/skills.sh",
+            "test/pi-e2e.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-invite-3-invite-review-from-pitch",
+        "node": "invite.3",
+        "title": "invite-review-from-pitch",
+        "tldr": "Teach Pitch to offer its saved Markdown through the new tool while retaining manual review.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-invite-2-bind-invites-to-originating-pi"
+        ],
+        "intent": "Teach Pitch to offer its saved Markdown through the new tool while retaining manual review.",
+        "output": "A standalone Pitch skill change and regression checks; no runtime or scripts/ edits.",
+        "acceptance": {
+          "objective": "A standalone Pitch skill change and regression checks; no runtime or scripts/ edits.",
+          "prove_by": [
+            "Add a failing skill assertion that the installed Pi instructions name bp3_review_invite, the saved candidate only, explicit directory enablement, no duplicate invitation on save, handback semantics and manual fallback. Check opt-out, unavailable tool, non-Pi and ambiguous launch. Assert exact baseline preservation before either opener, one opener only, no second open on ready/existing and inspect-only on uncertainty or busy. No fabricated approvals or disclosure.",
+            "Exercise installation into an isolated home and review the rendered skill. Confirm separate revision approval, dirty-writer refusal, canvas and clean Markdown-only generation remain intact."
+          ],
+          "done_when": "Verify the Pitch contract and installation fixtures. Run ./scripts/receipt from the desk alone, report all four lines and exit 0. Real proof cannot be replaced by a fake or skip.",
+          "trace": [
+            "skills/pitch/SKILL.md",
+            "test/skills.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-invite-4-verify-two-pi-review-handoff",
+        "node": "invite.4",
+        "title": "verify-two-pi-review-handoff",
+        "tldr": "Verify the human experience: keep typing in B, review A when ready, then request one reply in A.",
+        "kind": "human-actor",
+        "lane": "standard",
+        "depends_on": [
+          "node-invite-3-invite-review-from-pitch"
+        ],
+        "intent": "Verify the human experience: keep typing in B, review A when ready, then request one reply in A.",
+        "output": "Owner-observed, redacted evidence of the real Zellij interaction and an isolated end-to-end reply.",
+        "acceptance": {
+          "objective": "Owner-observed, redacted evidence of the real Zellij interaction and an isolated end-to-end reply.",
+          "prove_by": [
+            "Owner starts the committed invite.2 command in an isolated environment and inspects its redacted focus, routing, reply and teardown evidence. No setup coding, real workspaces, paid calls or global install at this step.",
+            "Owner judges keyboard continuity, discoverability, recipient and disclosure clarity, proposed directory scope and focused pull. Verify no launch before opt-in, no additional clicks once enabled, and no hidden model request on save or close. Denial or uncertain focus blocks release."
+          ],
+          "done_when": "Owner confirms the isolated demo and scoped opt-in interaction with a redacted report. No auto-approval, global install or use of private work.",
+          "trace": [
+            "docs/quests/2026-12-17-zellij-review-invites/demo",
+            "extensions/bp3/test"
+          ]
+        }
+      }
+    ]
+  }
+}
