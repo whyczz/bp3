@@ -11,8 +11,17 @@ Relative to `docs/quests/2026-12-17-zellij-review-invites/`:
 - Recovery: `quest.before-auto-red-ink.json` (the source was untracked), SHA-256 `6dcd3d1ee8c33be9e2e77b68b785c840ec2316b097bee94d6aeaf00c59cefabb`.
 - Automatic adoption SHA-256 (before the design rebase): `961d5a8e94d968ced08022fa8787ba4cf127c497ade904af20b50fc6fb59fad7`.
 - After the 2026-12-18 design rebase: `a9b877d0404d5e3fa3eccfef6dd6d58abfdf65e574c77d2a3affb9dc4d006a42`.
+- After the induction rebase: `12e12a3acddde5990662baef801f50bd37bf02aabf1db76e1f81195ddcc1258e`.
 
-## Owner-requested design rebase — 2026-12-18
+## Active tiling induction — 2026-12-18
+
+This supersedes the first rebase below. Reference: `osx-layouts@000cf83` (the revised Quest Book) and `0f554d9` (landed tiling.1 on the induction branch), not an assumed release or the in-progress test edits.
+
+- One client starts on **💬 chat** (Pi), with **📝 editor** (Neovim) and **⚙️ service** (idle repo shell). These are fixture defaults only. Split chat to run a second Pi. A push adds one review tab, a pull floats, and neither operation repairs closed tabs or starts a service.
+- The public Zellij CLI gives point-in-time routing observations within the inherited private namespace, not a server-process fingerprint. Refuse known mismatches before launch and stop on uncertain effects. Only the current Pi generation and bound Neovim route can accept a handback. Never recreate a route by name.
+- The optional Ghostty activity title is separate from the Zellij session and invitation labels. Neither a status refresh nor a client reconnect is an invitation. No dependency on the title hook, host switch or release.
+
+## First design rebase — 2026-12-18 (historical)
 
 Reference: `osx-layouts@707076c:docs/quests/2026-12-18-zellij-owns-tiling-and-tabs/quest.json`. This is a proposed contract, not a released prerequisite. The user selected the bp3 invitation design, not a Git history rewrite or a change to the osx-layouts quest. The eight shadow rounds below remain the historical review.
 
@@ -92,7 +101,7 @@ Each row names the missing capability at baseline 99aed438. Existing receiver te
 
 | Intent | Inspectable output | Failing-today acceptance | Depends on |
 |---|---|---|---|
-| Respect the managed session boundary | Isolated stock 0.46.1 private namespace, attached-client count, pane IDs, dirty-buffer and reply counts | One client, two Pi panes and a renamed starter: push once, reconnect and verify the same review without another launch or answer. A replacement server or default-namespace decoy receives nothing. | invite.1 → invite.2 |
+| Respect the managed session boundary | Stock 0.46.1 private namespace, role tabs, focus and reply counts | Split and rename chat; preserve editor and the idle shell. Reconnect without a new launch or answer. A title change cannot change delivery. A new server cannot inherit a dead binding. A missing namespace cannot fall back to a decoy. | invite.1 → invite.2 |
 | Preserve focus with two clients and a narrow tab bar (separate stress case) | Redacted focus and keystroke trace, surface IDs, narrow/wide status captures | An automatic push opens exactly one background review without redirecting input. A user pull floats. Reading status adds no launch, binding or delivery. No launcher exists today. | invite.1 native fixture; invite.2 for status |
 | Reuse an edited review and distinguish lost acknowledgement | Tool JSON and details, launch count, editor ID, modified bit and byte comparison | Duplicate on dirty content yields existing without reload. Timeout before creation refuses; timeout after possible creation is uncertain and never reopens. No invitation verdicts exist today. | invite.1 → invite.2 |
 | Revoke during launch and disconnect during editing | Redacted transition trace, binding counts, edited buffer, reservation and exit evidence | Disable/re-enable same path during verification. Old work cannot attach or retire the successor. Disconnect with dirty text, save and quit normally, then reinvite exactly once. No grant or reservation lifecycle exists today. | invite.1 → invite.2 |
