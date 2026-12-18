@@ -7,22 +7,31 @@ import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { NvimFrames, ReviewSession } from "../review.ts";
 
-const saved = Buffer.from("9302b36d617267696e2e7265766965775f73617665649181ad6174746163686d656e745f6964a570726f6265", "hex");
+const wire = (hex: string) => Buffer.from(hex, "hex");
+const saved = wire("9302b36d617267696e2e7265766965775f73617665649181ad6174746163686d656e745f6964a570726f6265");
 
 describe("bounded Neovim MessagePack stream", () => {
   it("decodes the real wire shape split at every byte and coalesced with a response", () => {
     const frames = new NvimFrames();
     const seen: unknown[] = [];
     for (const byte of saved) frames.push(Buffer.of(byte), frame => seen.push(frame));
-    frames.push(Buffer.concat([saved, Buffer.from("940101c0c3", "hex")]), frame => seen.push(frame));
+    frames.push(Buffer.concat([saved, wire("940101c0c3")]), frame => seen.push(frame));
     const expected = [2, "margin.review_saved", [{ attachment_id: "probe" }]];
     assert.equal(JSON.stringify(seen), JSON.stringify([expected, expected, [1, 1, null, true]]));
   });
 
-  it("refuses size bombs, duplicate fields, malformed UTF-8 and excess nesting before dispatch", () => {
-    for (const hex of ["dbffffffff", "ddffffffff", "dfffffffef", "82a16101a16102", "a1ff", "91".repeat(16)]) {
-      const frames = new NvimFrames();
-      assert.throws(() => frames.push(Buffer.from(hex, "hex"), () => {}), /Invalid Neovim frame/);
+  it("refuses impossible lengths and corrupt framing before allocation", () => {
+    for (const hex of ["dbffffffff", "ddffffffff", "dfffffffef", "c1"]) {
+      assert.throws(() => new NvimFrames().push(wire(hex), () => {}), /Invalid Neovim frame/);
+    }
+  });
+
+  it("skips inadmissible payloads without losing the next notification boundary", () => {
+    for (const hex of ["82a16101a16102", "a1ff", "91".repeat(900) + "c0", "dc0041" + "00".repeat(65)]) {
+      const seen: unknown[] = [];
+      new NvimFrames().push(Buffer.concat([wire(hex), saved]), value => seen.push(value));
+      assert.equal(seen.length, 1);
+      assert.equal((seen[0] as unknown[])[1], "margin.review_saved");
     }
   });
 });
@@ -96,10 +105,12 @@ describe("explicit review binding", () => {
         expr(`rpcnotify(${first.channel}, 'margin.review_saved', {'attachment_id':'${first.id}', 'text':'extra'})`);
         expr(`rpcnotify(${first.channel}, 'margin.review_saved', {'attachment_id':'${first.id}'}, 2)`);
         expr(`rpcnotify(${first.channel}, 'margin.review_saved', {'attachment_id':1.5})`);
+        expr(`rpcnotify(${first.channel}, 'margin.review_saved', {'attachment_id':repeat([0],65)})`);
         expr(`rpcnotify(${first.channel}, 'other', {'attachment_id':'${first.id}'})`);
         expr("execute('write')");
         await until(() => received.length >= 2);
         assert.deepEqual(received, ["A", "A"]);
+        assert.ok(first.current());
         await a.close();
         await a.close();
         await assert.rejects(a.bind(target));
@@ -127,17 +138,44 @@ describe("explicit review binding", () => {
         expr("execute('write')"); // synchronous subprocess; socket callback still pending
         await session.detach();
         assert.equal(live.current(), false);
-        for (const reason of ["switch", "reload", "fork", "shutdown"]) {
-          const next = new ReviewSession(() => { calls++; });
-          const pending = next.bind({ socket, members: [member] });
-          const rejected = assert.rejects(pending, undefined, reason);
-          await next.close();
-          await rejected;
-        }
+        const next = new ReviewSession(() => { calls++; });
+        const rejected = assert.rejects(next.bind({ socket, members: [member] }));
+        await next.close();
+        await rejected;
         assert.equal(calls, 0);
       } finally {
         await session.close();
       }
     });
   });
+
+  for (const reason of ["switch", "reload", "fork", "shutdown"]) {
+    it(`retires a queued save on ${reason} and closes the dedicated channel`, async () => {
+      await editor(async (socket, file, expr) => {
+        const seen: string[] = [];
+        const target = { socket, members: [{ buffer: 1, file }] };
+        const old = new ReviewSession(() => seen.push("stale"));
+        const first = await old.bind(target);
+        expr("execute('write')");
+        await old.close();
+        await old.close();
+        assert.equal(first.current(), false);
+        // The editor processes this after the old channel closes. A stale
+        // channel would still accept the send instead of returning zero.
+        assert.equal(expr(`empty(nvim_get_chan_info(${first.channel}))`), "1");
+        assert.deepEqual(seen, []);
+        if (reason === "shutdown") return;
+        const successor = new ReviewSession(() => seen.push(reason));
+        try {
+          const live = await successor.bind(target);
+          assert.notEqual(live.id, first.id);
+          expr("execute('write')");
+          await until(() => seen.length > 0);
+          assert.deepEqual(seen, [reason]);
+        } finally {
+          await successor.close();
+        }
+      });
+    });
+  }
 });

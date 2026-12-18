@@ -10,13 +10,18 @@ const WAIT_MS = 3000;
 const incomplete = Symbol("fragment");
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
+// Vim's v:lua syntax requires a single-quoted module literal.
+const marginModule = "'margin'";
+class InvalidFrame extends Error {}
+
 function invalid(): never {
-  throw new Error("Invalid Neovim frame");
+  throw new InvalidFrame("Invalid Neovim frame");
 }
 
 // MessagePack subset used by channel metadata, scalar API results and notices.
 // Validate sender-controlled lengths before allocating or descending.
-function unpack(bytes: Buffer): { value: unknown; consumed: number } {
+function unpack(bytes: Buffer) {
+  let rejected = false;
   let offset = 0;
   let remaining = 256;
   function take(size: number): number {
@@ -31,14 +36,19 @@ function unpack(bytes: Buffer): { value: unknown; consumed: number } {
   }
   function string(length: number) {
     const start = take(length);
+    if (rejected) return "";
     try {
       return utf8.decode(bytes.subarray(start, offset));
-    } catch {
-      return invalid();
+    } catch (error) {
+      if (!(error instanceof TypeError) || (error as NodeJS.ErrnoException).code !== "ERR_ENCODING_INVALID_ENCODED_DATA") throw error;
+      rejected = true;
+      return "";
     }
   }
-  function read(depth: number): unknown {
-    if (depth > 8 || --remaining < 0) invalid();
+
+  // Scalars have no children. A collection header indicates how many
+  // child tokens must follow, even when we decline to materialize them.
+  function token() {
     const tag = uint(1);
     if (tag < 128) return tag;
     if (tag >= 224) return tag - 256;
@@ -66,17 +76,41 @@ function unpack(bytes: Buffer): { value: unknown; consumed: number } {
     const array = (tag >> 4) === 9 || tag === 0xdc || tag === 0xdd;
     if (!map && !array) invalid();
     const size = tag < 0xa0 ? tag & 15 : uint(tag & 1 ? 4 : 2);
-    if (size > 64) invalid();
+    const children = map ? 2 * size : size;
+    if (children > FRAME_BYTES - offset) invalid();
+    return { size, children, array };
+  }
+
+  function read(depth: number): unknown {
+    const value = token();
+    if (value === null || typeof value !== "object") return value;
+    const { children, size, array } = value;
+    if (rejected || depth >= 8 || size > 64 || children > remaining) {
+      rejected = true;
+      // Flat skip, including nested containers. Never recurse or allocate a
+      // sender-sized array just to find the next valid notification.
+      let left = children;
+      while (left > 0) {
+        const child = token();
+        left--;
+        if (child && typeof child === "object") left += child.children;
+        if (left > FRAME_BYTES - offset) invalid();
+      }
+      return undefined;
+    }
+    remaining -= children;
     if (array) return Array.from({ length: size }, () => read(depth + 1));
     const result: Record<string, unknown> = Object.create(null);
     for (let i = 0; i < size; i++) {
       const key = read(depth + 1);
-      if (typeof key !== "string" || Object.hasOwn(result, key)) invalid();
-      result[key] = read(depth + 1);
+      const field = read(depth + 1);
+      if (typeof key !== "string" || Object.hasOwn(result, key)) rejected = true;
+      else result[key] = field;
     }
     return result;
   }
-  return { value: read(0), consumed: offset };
+  const value = read(0);
+  return { value, consumed: offset, rejected };
 }
 
 export class NvimFrames {
@@ -100,7 +134,7 @@ export class NvimFrames {
           throw error;
         }
         offset += frame.consumed;
-        receive(frame.value);
+        if (!frame.rejected) receive(frame.value);
       }
       this.bytes.copyWithin(0, offset, this.used);
       this.used -= offset;
@@ -159,7 +193,8 @@ class Peer {
             receive(frame[1], frame[2]);
           }
         });
-      } catch {
+      } catch (error) {
+        if (!(error instanceof InvalidFrame)) throw error;
         this.close();
       }
     });
@@ -266,7 +301,7 @@ export class ReviewSession {
         await checkBuffer(peer, member);
         // Only validated integers and our own UUID enter these fixed API calls.
         const ok = await peer.call("nvim_eval",
-          `v:lua.require'margin'.attach_review(${member.buffer},${info.id},'${route.id}')`);
+          `v:lua.require${marginModule}.attach_review(${member.buffer},${info.id},'${route.id}')`);
         if (ok !== true) throw new Error("Margin review unavailable or already attached");
         route.attached.push(member.buffer);
         await checkBuffer(peer, member);
@@ -291,7 +326,7 @@ export class ReviewSession {
     const timeout = setTimeout(() => route.peer.close(), WAIT_MS);
     try {
       for (const buffer of route.attached) {
-        await route.peer.call("nvim_eval", `v:lua.require'margin'.detach_review(${buffer},'${route.id}')`);
+        await route.peer.call("nvim_eval", `v:lua.require${marginModule}.detach_review(${buffer},'${route.id}')`);
       }
     } catch {
       // Margin prunes dead channels at the next bind. Never detach by path.
