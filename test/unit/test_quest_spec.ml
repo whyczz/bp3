@@ -624,9 +624,23 @@ let case_closes_tickets_validation_and_diff_guard _ =
   assert_invalid "duplicate ticket" (mk "[69, 70, 69]") "duplicate";
   assert_invalid "non-array closes_tickets" (mk "69") "must be an array"
 
+let case_sha256 _ =
+  (* Fixed hashlib vectors, including the one- and two-block padding boundary. *)
+  [ "", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    "abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    "abc\n", "edeaaff3f1774ad2888673770c6d64097e391bc362d7d6fb34982ddf0efd18cb";
+    String.make 55 'a', "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318";
+    String.make 56 'a', "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a";
+    String.make 64 'a', "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb";
+    String.make 1000 'a', "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3";
+    String.init 256 Char.chr, "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880" ]
+  |> List.iter (fun (bytes, digest) ->
+         assert_equal ~printer:Fun.id digest (Blueprint.sha256 bytes))
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
+       "case_sha256" >:: case_sha256;
        "case_dep_ref_and_cross_repo_quest_deps" >:: case_dep_ref_and_cross_repo_quest_deps;
        "case_closes_tickets_validation_and_diff_guard" >:: case_closes_tickets_validation_and_diff_guard;
        "case_parse_valid_spec_and_render_acceptance" >:: case_parse_valid_spec_and_render_acceptance;
