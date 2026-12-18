@@ -888,8 +888,97 @@ let claim_release_ack ?path (r : release_ack_record) =
 let rollback_release_ack ?path ~row_id () =
   with_db ?path (fun db -> rollback_release_ack_in db ~row_id)
 
+let split_opt_value flag args =
+  let prefix = flag ^ "=" in
+  match args with
+  | f :: v :: rest when f = flag -> Some (Ok (v, rest))
+  | [ f ] when f = flag -> Some (Error (flag ^ " requires a value"))
+  | a :: rest when String.starts_with ~prefix a ->
+      let plen = String.length prefix in
+      let v = String.sub a plen (String.length a - plen) in
+      Some (Ok (v, rest))
+  | _ -> None
+
+let stdout_is_tty () =
+  try Unix.isatty Unix.stdout with Unix.Unix_error _ -> false
+
+let resolve_format ?(default_tty = "table") ?(default_pipe = "json")
+    ~allowed ~stdout_is_tty = function
+  | Some raw ->
+      let v = String.trim raw in
+      if List.mem v allowed then Ok v
+      else
+        Error
+          (Printf.sprintf "unsupported --format: %s (expected %s)"
+             v (String.concat "|" allowed))
+  | None ->
+      let chosen = if stdout_is_tty then default_tty else default_pipe in
+      if List.mem chosen allowed then Ok chosen
+      else
+        Error
+          (Printf.sprintf "unsupported default format: %s (expected %s)"
+             chosen (String.concat "|" allowed))
+
+let uchar_width u =
+  let cp = Uchar.to_int u in
+  if cp < 0x20 || (cp >= 0x7f && cp < 0xa0) then 0
+  else if
+    (cp >= 0x0300 && cp <= 0x036f)
+    || (cp >= 0x1ab0 && cp <= 0x1aff)
+    || (cp >= 0x1dc0 && cp <= 0x1dff)
+    || (cp >= 0x200b && cp <= 0x200f)
+    || (cp >= 0x202a && cp <= 0x202e)
+    || (cp >= 0x2060 && cp <= 0x206f)
+    || (cp >= 0x20d0 && cp <= 0x20ff)
+    || (cp >= 0xfe00 && cp <= 0xfe0f)
+    || (cp >= 0xfe20 && cp <= 0xfe2f)
+    || cp = 0xfeff
+  then 0
+  else if
+    (cp >= 0x1100 && cp <= 0x115f)
+    || cp = 0x2329 || cp = 0x232a
+    || (cp >= 0x2e80 && cp <= 0x303e)
+    || (cp >= 0x3040 && cp <= 0xa4cf)
+    || (cp >= 0xac00 && cp <= 0xd7a3)
+    || (cp >= 0xf900 && cp <= 0xfaff)
+    || (cp >= 0xfe10 && cp <= 0xfe19)
+    || (cp >= 0xfe30 && cp <= 0xfe6f)
+    || (cp >= 0xff00 && cp <= 0xff60)
+    || (cp >= 0xffe0 && cp <= 0xffe6)
+    || (cp >= 0x1f300 && cp <= 0x1f9ff)
+    || (cp >= 0x1fa00 && cp <= 0x1faff)
+    || (cp >= 0x20000 && cp <= 0x2fffd)
+    || (cp >= 0x30000 && cp <= 0x3fffd)
+  then 2
+  else 1
+
+let display_width s =
+  let len = String.length s in
+  let rec skip_csi i =
+    if i >= len then len
+    else
+      let c = Char.code s.[i] in
+      if c >= 0x40 && c <= 0x7e then i + 1
+      else skip_csi (i + 1)
+  in
+  let rec loop i acc =
+    if i >= len then acc
+    else if s.[i] = '\x1b' then
+      if i + 1 < len && s.[i + 1] = '[' then loop (skip_csi (i + 2)) acc
+      else loop (i + 1) acc
+    else
+      let d = String.get_utf_8_uchar s i in
+      let step = max 1 (Uchar.utf_decode_length d) in
+      let w =
+        if Uchar.utf_decode_is_valid d then uchar_width (Uchar.utf_decode_uchar d)
+        else 1
+      in
+      loop (i + step) (acc + w)
+  in
+  loop 0 0
+
 let pad_to w s =
-  let n = String.length s in
+  let n = display_width s in
   if n >= w then s else s ^ String.make (w - n) ' '
 
 let format_table headers rows =
@@ -898,8 +987,8 @@ let format_table headers rows =
       (fun i h ->
         List.fold_left
           (fun w row ->
-            match List.nth_opt row i with Some c -> max w (String.length c) | None -> w)
-          (String.length h) rows)
+            match List.nth_opt row i with Some c -> max w (display_width c) | None -> w)
+          (display_width h) rows)
       headers
   in
   let last = List.length headers - 1 in
@@ -912,3 +1001,7 @@ let format_table headers rows =
          cells)
   in
   String.concat "\n" (fmt_line headers :: List.map fmt_line rows) ^ "\n"
+
+let format_list = function
+  | [] -> ""
+  | xs -> String.concat "\n" xs ^ "\n"

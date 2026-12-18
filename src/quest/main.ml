@@ -12,6 +12,15 @@ let require_reason fl =
 let reject_fast fl =
   if fl.fast then usage "--fast is only valid on read verbs"
 
+let resolve_q_fmt ?(default_tty = "json") ?(default_pipe = "json")
+    ?(allowed = [ "json"; "table"; "tree" ]) fl =
+  match
+    Db.resolve_format ~default_tty ~default_pipe ~allowed
+      ~stdout_is_tty:(Db.stdout_is_tty ()) fl.fmt
+  with
+  | Ok f -> f
+  | Error msg -> usage msg
+
 (* ---------- config door (config.1) ---------- *)
 let parse_config_flags args =
   let rec loop source fmt fmt_set = function
@@ -611,8 +620,7 @@ let resolve_pending_approval ~quest ~node : (string * string, cli_err) result =
       cli_usage "approve cannot take <node> without <quest>"
 
 let do_approve_show quest node fl =
-  if fl.fmt <> "json" && fl.fmt <> "table" then
-    usage "--format must be json or table for bp3 q approve --show";
+  ignore (resolve_q_fmt ~allowed:[ "json"; "table" ] fl);
   check_slug quest; check_slug node;
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
   let (nrow, s, _) =
@@ -1128,10 +1136,11 @@ let do_icebox = function
       if normalize_verb verb_raw <> "r" then usage "icebox door is read-only: only r";
       let (terms, fl) = split_flags rest in
       reject_approve_flags fl;
+      let fmt = resolve_q_fmt fl in
       let entries = list_icebox_entries () in
       let print_list () =
         let hits = List.filter (fun e -> icebox_matches e terms) entries in
-        print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast (`Assoc [("ok", `Bool true);
+        print_verdict ~fmt ~skip_version_check:fl.fast (`Assoc [("ok", `Bool true);
           ("entries", `List (List.map icebox_entry_json hits))]); 0 in
       (match terms with
        | [slug] ->
@@ -1849,46 +1858,51 @@ let run_q argv =
             | _ -> usage "approve takes at most <quest> <node>" in
           let (quest, node) = unwrap_cli_result (resolve_pending_approval ~quest:q_opt ~node:n_opt) in
           if fl.show then begin
+            let fmt = resolve_q_fmt ~allowed:[ "json"; "table" ] fl in
             let v = do_approve_show quest node fl in
-            print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast v; 0
+            print_verdict ~fmt ~skip_version_check:fl.fast v; 0
           end else begin
+            let fmt = resolve_q_fmt fl in
             let v = do_update quest node Names.edge_approve fl id in
-            print_verdict ~fmt:fl.fmt v; 0
+            print_verdict ~fmt v; 0
           end
       | first :: rest when is_verb first ->
           let verb = normalize_verb first in
           (match verb, rest with
            | "c", tail ->
                let (pos, fl) = split_flags tail in
+               let fmt = resolve_q_fmt fl in
                (match fl.file, pos with
                 | Some fpath, [] ->
-                    let v = do_quest_create_from_file None fpath fl id in print_verdict ~fmt:fl.fmt v; 0
+                    let v = do_quest_create_from_file None fpath fl id in print_verdict ~fmt v; 0
                 | Some fpath, [quest] ->
-                    let v = do_quest_create_from_file (Some quest) fpath fl id in print_verdict ~fmt:fl.fmt v; 0
+                    let v = do_quest_create_from_file (Some quest) fpath fl id in print_verdict ~fmt v; 0
                 | Some _, _ -> usage "stray positional in quest create"
                 | None, [quest] ->
-                    let v = do_quest_create quest fl id in print_verdict ~fmt:fl.fmt v; 0
+                    let v = do_quest_create quest fl id in print_verdict ~fmt v; 0
                 | None, [] -> usage "quest create needs a quest name"
                 | None, _ -> usage "stray positional in quest create")
        | "r", rest ->
            let (pos, fl) = split_flags rest in
            reject_approve_flags fl;
+           let fmt = resolve_q_fmt fl in
            (match pos with
             | [] ->
                 let qs = List.map (fun q ->
                   let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) q in view) (list_quests ()) in
-                print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                print_verdict ~fmt ~skip_version_check:fl.fast
                   (`Assoc ([("ok", `Bool true); ("quests", `List qs)] @ repo_config_warnings ())); 0
             | [q] ->
                 let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) ~scoped_nodes:fl.fast q in
-                print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                print_verdict ~fmt ~skip_version_check:fl.fast
                   (`Assoc (("ok", `Bool true) ::
                     (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
             | _ -> usage "quest read takes at most one quest")
        | "d", quest :: tail ->
            let (pos, fl) = split_flags tail in
            if pos <> [] then usage "stray positional in quest delete";
-           let v = do_quest_delete quest fl id in print_verdict ~fmt:fl.fmt v; 0
+           let fmt = resolve_q_fmt fl in
+           let v = do_quest_delete quest fl id in print_verdict ~fmt v; 0
        | "d", [] -> usage "quest delete needs a quest name"
        | _ -> usage "quest door verbs are c, r, d")
   | _q :: "diagram" :: (h :: _) when is_help h -> print_string help_diagram; 0
@@ -1903,7 +1917,8 @@ let run_q argv =
   | quest :: "dep" :: node :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in dep";
-      let v = do_node_dep quest node fl id in print_verdict ~fmt:fl.fmt v; 0
+      let fmt = resolve_q_fmt fl in
+      let v = do_node_dep quest node fl id in print_verdict ~fmt v; 0
   | _quest :: "approve" :: [] -> usage "approve needs <node> --reason <why>"
   | _quest :: "approve" :: node :: _ when String.starts_with ~prefix:"-" node ->
       usage "approve needs <node> --reason <why>"
@@ -1911,27 +1926,31 @@ let run_q argv =
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in approve";
       if fl.show then begin
+        let fmt = resolve_q_fmt ~allowed:[ "json"; "table" ] fl in
         let v = do_approve_show quest node fl in
-        print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast v; 0
+        print_verdict ~fmt ~skip_version_check:fl.fast v; 0
       end else begin
+        let fmt = resolve_q_fmt fl in
         let v = do_update quest node Names.edge_approve fl id in
-        print_verdict ~fmt:fl.fmt v; 0
+        print_verdict ~fmt v; 0
       end
   | _g :: "n" :: (h :: _) when is_help h -> print_string help_node_door; 0
   | quest :: "n" :: ("c" | "create") :: node :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in node create";
-      let v = do_node_create quest node fl id in print_verdict ~fmt:fl.fmt v; 0
+      let fmt = resolve_q_fmt fl in
+      let v = do_node_create quest node fl id in print_verdict ~fmt v; 0
   | quest :: "n" :: node :: ("r" | "read") :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in node read";
       reject_approve_flags fl;
+      let fmt = resolve_q_fmt fl in
       (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
       (match fold_node quest node with
        | None -> not_found "node" node
        | Some (_, s, text) ->
            let tldr = node_tldr_opt ~quest ~node in
-           print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+           print_verdict ~fmt ~skip_version_check:fl.fast
              (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
                 quest node s (deps_of_text text) (timing_of_text text)); 0)
   | quest :: "n" :: node :: v :: tail when v = Names.verb_brief ->
@@ -1939,8 +1958,9 @@ let run_q argv =
   | quest :: "n" :: node :: "e" :: edge :: tail ->
       let (pos, fl) = split_flags tail in
       if pos <> [] then usage "stray positional in nested edge";
+      let fmt = resolve_q_fmt fl in
       let v = do_update quest node edge fl id in
-      print_verdict ~fmt:fl.fmt v; 0
+      print_verdict ~fmt v; 0
   | quest :: "n" :: node :: [] ->
       (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
       (match fold_node quest node with
@@ -1955,15 +1975,17 @@ let run_q argv =
        | "c", node :: tail ->
            let (pos, fl) = split_flags tail in
            if pos <> [] then usage "stray positional in node create";
-           let v = do_node_create quest node fl id in print_verdict ~fmt:fl.fmt v; 0
+           let fmt = resolve_q_fmt fl in
+           let v = do_node_create quest node fl id in print_verdict ~fmt v; 0
        | "c", [] -> usage "node create needs an node name"
        | "r", rest ->
            let (pos, fl) = split_flags rest in
            reject_approve_flags fl;
+           let fmt = resolve_q_fmt fl in
            (match pos with
             | [] ->
                 let (view, _, _, _) = quest_view ~include_changes:(not fl.fast) ~scoped_nodes:fl.fast quest in
-                print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                print_verdict ~fmt ~skip_version_check:fl.fast
                   (`Assoc (("ok", `Bool true) ::
                     (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
             | [e] ->
@@ -1972,20 +1994,22 @@ let run_q argv =
                  | None -> not_found "node" e
                  | Some (_, s, text) ->
                      let tldr = node_tldr_opt ~quest ~node:e in
-                     print_verdict ~fmt:fl.fmt ~skip_version_check:fl.fast
+                     print_verdict ~fmt ~skip_version_check:fl.fast
                        (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
                           quest e s (deps_of_text text) (timing_of_text text)); 0)
             | _ -> usage "node read takes at most one node")
        | "u", node :: edge :: tail ->
            let (pos, fl) = split_flags tail in
            if pos <> [] then usage "stray positional in update";
+           let fmt = resolve_q_fmt fl in
            let v = do_update quest node edge fl id in
-           print_verdict ~fmt:fl.fmt v; 0
+           print_verdict ~fmt v; 0
        | "u", _ -> usage "update needs <node> <edge>"
        | "d", node :: tail ->
            let (pos, fl) = split_flags tail in
            if pos <> [] then usage "stray positional in node delete";
-           let v = do_node_delete quest node fl id in print_verdict ~fmt:fl.fmt v; 0
+           let fmt = resolve_q_fmt fl in
+           let v = do_node_delete quest node fl id in print_verdict ~fmt v; 0
        | "d", [] -> usage "node delete needs an node name"
        | _ -> usage "node door verbs are c, r, u, d")
   | _ -> usage "expected: bp3 q c|r|d ... or bp3 q <quest> c|r|u|d ... (see bp3 q -h)"
