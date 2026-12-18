@@ -65,9 +65,9 @@ let ev_tool ?(name = "run_command") ?(cmd = "make check") ?(err = false) ?(step 
     te_start = 100.; te_end = 105.; te_step = step; te_turn = turn }
 
 let mk_trace ?(node = "n1") ?(cycle = 1) ?(role = "author") ?(path = "/tmp/tx.jsonl")
-    ?(run = "agy:s1") ?(ctx = 100_000) ?(turns = 10) ?(errs = 0) ?(events = []) ?(user_steps = []) () =
+    ?(run = "agy:s1") ?(model = "unknown") ?(ctx = 100_000) ?(turns = 10) ?(errs = 0) ?(events = []) ?(user_steps = []) () =
   { Tx.jt_node = node; jt_cycle = cycle; jt_role = role; jt_path = path; jt_run = run;
-    jt_context_end = ctx; jt_turns = turns; jt_tool_errors = errs;
+    jt_model = model; jt_context_end = ctx; jt_turns = turns; jt_tool_errors = errs;
     jt_events = events; jt_user_steps = user_steps }
 
 let rules fs = List.map (fun (f : Warden.finding) -> f.rule) fs
@@ -157,7 +157,40 @@ let case_plug_2_cycle_outlier _ =
   let v_slow = clean_node ~samples:[ sample "grade.wall_s" 650.; sample "author.wall_s" 700. ] () in
   let fs3 = Warden.run (mk_ev ~grade_wall_s:600. [ mk_quest ~nodes:[ v_slow ] () ]) in
   assert_bool "650s fires under 600s cap" (has_rule "cycle_outlier" fs3);
-  assert_equal ~printer:Fun.id "> 600s grade wall" (find_rule "cycle_outlier" fs3).threshold
+  assert_equal ~printer:Fun.id "> 600s grade wall" (find_rule "cycle_outlier" fs3).threshold;
+  (* Ticket #133: needs_fix -> block -> owner resume -> ship has 2 handed-off attempts
+     + 1 blocked-only cycle -> emits human_steer, 0 false cycle_outlier *)
+  let blocked_c = clean_node ~entries:[
+      entry ~ts:"2026-12-18T10:00:00Z" ~to_:"todo" ~cycle:1 "create";
+      entry ~ts:"2026-12-18T10:05:00Z" ~cycle:1 ~to_:"handed_off" ~commit:"1111111" "handoff";
+      entry ~ts:"2026-12-18T10:06:00Z" ~cycle:2 ~to_:"todo" ~verdict:"needs_fix" ~reason:"[major] fix" "grade";
+      entry ~ts:"2026-12-18T10:08:00Z" ~cycle:2 ~to_:"blocked" ~reason:"waiting on owner" "block";
+      entry ~ts:"2026-12-18T13:26:04Z" ~cycle:3 ~to_:"todo" ~reason:"owner resumed" "resume";
+      entry ~ts:"2026-12-18T13:30:04Z" ~cycle:3 ~to_:"handed_off" ~commit:"3333333" "handoff";
+      entry ~ts:"2026-12-18T13:32:04Z" ~cycle:3 ~to_:"landed" ~verdict:"ship" "grade";
+    ] () in
+  let att = Warden.classify_node_attempts blocked_c.ne_entries in
+  assert_equal ~printer:string_of_int 3 att.as_max_cycle;
+  assert_equal [ 1; 3 ] att.as_handoff_cycles;
+  assert_equal [ 2 ] att.as_blocked_only_cycles;
+  let fs_blk = Warden.run (mk_ev [ mk_quest ~nodes:[ blocked_c ] () ]) in
+  assert_bool "blocked-only cycle emits human_steer" (has_rule "human_steer" fs_blk);
+  assert_bool "blocked-only cycle emits 0 cycle_outlier" (not (has_rule "cycle_outlier" fs_blk));
+  (* 3 real handed-off attempts PLUS 1 blocked-only cycle still fires cycle_outlier and surfaces both *)
+  let three_plus_blk = clean_node ~entries:[
+      entry ~to_:"todo" ~cycle:1 "create";
+      entry ~cycle:1 ~to_:"handed_off" ~commit:"1111111" "handoff";
+      entry ~cycle:2 ~to_:"todo" ~verdict:"needs_fix" ~reason:"[major] a" "grade";
+      entry ~cycle:2 ~to_:"blocked" ~reason:"owner pause" "block";
+      entry ~cycle:3 ~to_:"todo" ~reason:"resumed" "resume";
+      entry ~cycle:3 ~to_:"handed_off" ~commit:"3333333" "handoff";
+      entry ~cycle:4 ~to_:"todo" ~verdict:"needs_fix" ~reason:"[major] b" "grade";
+      entry ~cycle:4 ~to_:"handed_off" ~commit:"4444444" "handoff";
+      entry ~cycle:4 ~to_:"landed" ~verdict:"ship" "grade";
+    ] () in
+  let fs_3b = Warden.run (mk_ev [ mk_quest ~nodes:[ three_plus_blk ] () ]) in
+  assert_bool "3 attempts + 1 blocked-only fires cycle_outlier" (has_rule "cycle_outlier" fs_3b);
+  assert_equal ~printer:Fun.id "3 attempt cycles (1 blocked-only)" (find_rule "cycle_outlier" fs_3b).observed
 
 let case_plug_missing_repo_config _ =
   let ev_miss = mk_ev ~has_repo_config:false [ mk_quest () ] in
@@ -366,7 +399,60 @@ let case_plug_5_grade_inversion _ =
   let fs_hbr = Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ hbr_over ] () ]) in
   assert_bool "3-role > 75k & > 4.5x still inverts" (has_rule "grade_inversion" fs_hbr);
   assert_equal ~printer:Fun.id "> 75k & grade.tokens_out > 4.5x author (3 roles)"
-    (find_rule "grade_inversion" fs_hbr).threshold
+    (find_rule "grade_inversion" fs_hbr).threshold;
+  (* Ticket #117: 1/3 partial author coverage pairs strictly on matched cycle c1
+     for BOTH time and tokens_out — never sums all 3 grade cycles against 1 author cycle *)
+  let partial_time_no_inv = clean_node ~samples:[
+      sample ~cycle:1 "grade.active_s" 100.; sample ~cycle:1 "author.active_s" 150.;
+      sample ~cycle:2 "grade.active_s" 120.;
+      sample ~cycle:3 "grade.active_s" 140.;
+    ] () in
+  assert_bool "1/3 partial author time does not fabricate grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ partial_time_no_inv ] () ]))));
+  let partial_tok_no_inv = clean_node ~samples:[
+      sample ~cycle:1 "grade.tokens_out" 12_000.; sample ~cycle:1 "author.tokens_out" 15_000.;
+      sample ~cycle:2 "grade.tokens_out" 15_000.;
+      sample ~cycle:3 "grade.tokens_out" 18_000.;
+    ] () in
+  assert_bool "1/3 partial author tokens_out does not fabricate grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ partial_tok_no_inv ] () ]))));
+  (* 0/3 paired cycles (grade on c1, author only on c2) declines cleanly *)
+  let zero_paired = clean_node ~samples:[
+      sample ~cycle:1 "grade.active_s" 250.; sample ~cycle:1 "grade.tokens_out" 40_000.;
+      sample ~cycle:2 "author.active_s" 80.; sample ~cycle:2 "author.tokens_out" 5_000.;
+    ] () in
+  assert_bool "0 paired cycles declines grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ zero_paired ] () ]))));
+  (* 1/3 paired where c1 itself genuinely inverts DOES fire and reports 1/3 cycles;
+     also verifies unpaired c2 grade.roles=3 does not dilute c1's paired role count *)
+  let partial_tok_real_inv = clean_node ~samples:[
+      sample ~cycle:1 "grade.tokens_out" 30_000.; sample ~cycle:1 "author.tokens_out" 10_000.;
+      sample ~cycle:1 "grade.roles" 1.;
+      sample ~cycle:2 "grade.tokens_out" 20_000.; sample ~cycle:2 "grade.roles" 3.;
+      sample ~cycle:3 "grade.tokens_out" 20_000.;
+    ] () in
+  let fs_pt = Warden.run (mk_ev [ mk_quest ~nodes:[ partial_tok_real_inv ] () ]) in
+  assert_bool "1/3 genuine paired token inversion fires" (has_rule "grade_inversion" fs_pt);
+  let f_pt = find_rule "grade_inversion" fs_pt in
+  assert_bool "reports 1/3 paired coverage" (Tx.contains f_pt.observed "1/3 cycles");
+  assert_bool "uses paired c1 n_roles=1 not unpaired c2 n_roles=3" (not (Tx.contains f_pt.threshold "3 roles"));
+  (* 3/3 paired time & token inversions report 3/3 cycles *)
+  let three_of_three_time = clean_node ~samples:[
+      sample ~cycle:1 "grade.active_s" 90.; sample ~cycle:1 "author.active_s" 40.;
+      sample ~cycle:2 "grade.active_s" 90.; sample ~cycle:2 "author.active_s" 40.;
+      sample ~cycle:3 "grade.active_s" 90.; sample ~cycle:3 "author.active_s" 40.;
+    ] () in
+  let fs_3t = Warden.run (mk_ev [ mk_quest ~nodes:[ three_of_three_time ] () ]) in
+  assert_bool "3/3 paired time inversion fires" (has_rule "grade_inversion" fs_3t);
+  assert_bool "3/3 time reports 3/3 paired cycles" (Tx.contains (find_rule "grade_inversion" fs_3t).summary "3/3 paired cycles");
+  let three_of_three_tok = clean_node ~samples:[
+      sample ~cycle:1 "grade.tokens_out" 12_000.; sample ~cycle:1 "author.tokens_out" 5_000.;
+      sample ~cycle:2 "grade.tokens_out" 12_000.; sample ~cycle:2 "author.tokens_out" 5_000.;
+      sample ~cycle:3 "grade.tokens_out" 12_000.; sample ~cycle:3 "author.tokens_out" 5_000.;
+    ] () in
+  let fs_3k = Warden.run (mk_ev [ mk_quest ~nodes:[ three_of_three_tok ] () ]) in
+  assert_bool "3/3 paired token inversion fires" (has_rule "grade_inversion" fs_3k);
+  assert_bool "3/3 tok reports 3/3 paired cycles" (Tx.contains (find_rule "grade_inversion" fs_3k).summary "3/3 paired cycles")
 
 let case_plug_6_coverage_gap _ =
   (* modern quest with 0 samples fires *)
@@ -611,6 +697,57 @@ let case_plug_11_compact_advisory_80pct_threshold _ =
   let adv_findings = List.filter (fun (f : Warden.finding) -> f.rule = "compact_advisory") fs_adv in
   assert_equal ~printer:string_of_int 1 (List.length adv_findings);
   assert_bool "peak 460k kept" (Tx.contains (List.hd adv_findings).observed "460k")
+
+let case_plug_11_model_aware_context_limits _ =
+  let run_one ?(role = "author") ~run ~model ~ctx () =
+    Warden.run (mk_ev [ mk_quest ~traces:[ mk_trace ~role ~run ~model ~ctx ~turns:10 () ] () ]) in
+  (* 1M-class models (gemini-4-neon, carbon, neon, claude-opus-4-6[1m], claude-sonnet-4-6-1m):
+     400k effective ceiling / 320k advisory -> clear 140k-319k cleanly on any harness *)
+  List.iter (fun (run, model) ->
+      assert_equal ("", 400_000) ("", snd (Warden.context_limit_of_trace (mk_trace ~run ~model ())));
+      let fs_140 = run_one ~run ~model ~ctx:140_000 () in
+      assert_bool (model ^ " 140k no compact_advisory") (not (has_rule "compact_advisory" fs_140));
+      assert_bool (model ^ " 140k no context_bloat") (not (has_rule "context_bloat" fs_140));
+      let fs_319 = run_one ~run ~model ~ctx:319_000 () in
+      assert_bool (model ^ " 319k clean")
+        (not (has_rule "compact_advisory" fs_319) && not (has_rule "context_bloat" fs_319));
+      let fs_330 = run_one ~run ~model ~ctx:330_000 () in
+      assert_bool (model ^ " 330k fires compact_advisory") (has_rule "compact_advisory" fs_330);
+      assert_bool (model ^ " 330k no context_bloat") (not (has_rule "context_bloat" fs_330));
+      let f_adv = find_rule "compact_advisory" fs_330 in
+      assert_equal ~printer:Fun.id (Printf.sprintf ">= 320k tok (80%% of %s limit)" model) f_adv.threshold;
+      let fs_410 = run_one ~run ~model ~ctx:410_000 () in
+      assert_bool (model ^ " 410k fires context_bloat") (has_rule "context_bloat" fs_410);
+      assert_bool (model ^ " 410k does not double-fire compact_advisory") (not (has_rule "compact_advisory" fs_410));
+      assert_equal ~printer:Fun.id (Printf.sprintf "> 400k tok (%s)" model) (find_rule "context_bloat" fs_410).threshold)
+    [ ("pi:p1", "gemini-4-neon");
+      ("pi:p2", "carbon");
+      ("agy:a1", "neon");
+      ("claude:c1", "claude-opus-4-6[1m]");
+      ("pi:p3", "claude-sonnet-4-6-1m");
+      ("agy:a2", "gemini-3-pro") ];
+  (* 200k-class models (astra, claude-sonnet-4-6, gpt-5.4, grok-5): 200k ceiling / 160k advisory *)
+  List.iter (fun (run, model) ->
+      assert_equal ("", 200_000) ("", snd (Warden.context_limit_of_trace (mk_trace ~run ~model ())));
+      let fs_159 = run_one ~run ~model ~ctx:159_000 () in
+      assert_bool (model ^ " 159k clean")
+        (not (has_rule "compact_advisory" fs_159) && not (has_rule "context_bloat" fs_159));
+      let fs_165 = run_one ~run ~model ~ctx:165_000 () in
+      assert_bool (model ^ " 165k fires compact_advisory") (has_rule "compact_advisory" fs_165);
+      assert_bool (model ^ " 165k no context_bloat") (not (has_rule "context_bloat" fs_165));
+      assert_equal ~printer:Fun.id (Printf.sprintf ">= 160k tok (80%% of %s limit)" model)
+        (find_rule "compact_advisory" fs_165).threshold;
+      let fs_210 = run_one ~run ~model ~ctx:210_000 () in
+      assert_bool (model ^ " 210k fires context_bloat") (has_rule "context_bloat" fs_210);
+      assert_equal ~printer:Fun.id (Printf.sprintf "> 200k tok (%s)" model)
+        (find_rule "context_bloat" fs_210).threshold)
+    [ ("pi:p1", "astra");
+      ("claude:c1", "claude-sonnet-4-6");
+      ("pi:p2", "gpt-5.4");
+      ("pi:p3", "grok-5") ];
+  (* Unknown/other models fall back strictly to harness limits (agy 500k, claude/pi 150k) *)
+  assert_equal ("agy", 500_000) (Warden.context_limit_of_trace (mk_trace ~run:"agy:a1" ~model:"unknown" ()));
+  assert_equal ("claude/pi", 150_000) (Warden.context_limit_of_trace (mk_trace ~run:"pi:p1" ~model:"other" ()))
 
 let case_plug_12_human_steer _ =
   (* session mid-node USER_INPUT fires *)
@@ -2348,7 +2485,7 @@ let case_cold_subagent_prompt_and_cd_stripped_cmd_head _ =
       te_start = 0.; te_end = 1.; te_cmd_head = Tx.cmd_head cmd } in
   let distinct_trace = {
     Tx.jt_node = "n1"; jt_cycle = 1; jt_role = "author"; jt_path = "/tmp/tx.jsonl";
-    jt_run = "agy:s1"; jt_context_end = 10_000; jt_turns = 6; jt_tool_errors = 3;
+    jt_run = "agy:s1"; jt_model = "unknown"; jt_context_end = 10_000; jt_turns = 6; jt_tool_errors = 3;
     jt_user_steps = [];
     jt_events = [
       mk_ev_cmd 1 1 true (Printf.sprintf "cd %s && bash test/a.sh" long_desk);
@@ -2767,7 +2904,111 @@ let case_additive_test_only_post_land_split_and_fail_closed _ =
   let c_bug = mk_plc "bbbb22223333" "fix: prod edge" (Some [ ("src/a.ml", Some (3, 1)) ]) in
   let fs_both = Warden.run (mk_ev [ mk_quest ~post_land:[ c_add_test; c_bug ] () ]) in
   assert_equal ~printer:Fun.id "1 commits" (find_rule "post_land_test_coverage" fs_both).observed;
-  assert_equal ~printer:Fun.id "1 commits" (find_rule "post_land_bugfix" fs_both).observed
+  assert_equal ~printer:Fun.id "1 commits" (find_rule "post_land_bugfix" fs_both).observed;
+  (* 6. Ticket #111: comment-only OCaml production edit (including 'a type vars & nested comments) + test probes -> Minor post_land_test_coverage;
+        string-literal edit containing (* comment *), unbalanced comment, or code change -> Major post_land_bugfix *)
+  assert_equal
+    (Warden.ocaml_code_tokens "val map : ('a -> 'b) -> 'a list -> 'b list (* old *)")
+    (Warden.ocaml_code_tokens "val map : ('a -> 'b) -> 'a list -> 'b list (* new (* nested *) *)");
+  assert_bool "string literal containing (* stays distinct"
+    (Warden.ocaml_code_tokens "let s = \"(* old comment *)\""
+     <> Warden.ocaml_code_tokens "let s = \"(* new comment *)\"");
+  assert_bool "quoted string literal containing (* stays distinct"
+    (Warden.ocaml_code_tokens "let s = {|(* old *)|}"
+     <> Warden.ocaml_code_tokens "let s = {|(* new *)|}");
+  assert_equal None (Warden.ocaml_code_tokens "(* unterminated comment");
+  assert_equal None (Warden.ocaml_code_tokens "let x = 1 *)");
+  let patch_111_ok =
+    "diff --git a/src/evidence.ml b/src/evidence.ml\n\
+     --- a/src/evidence.ml\n\
+     +++ b/src/evidence.ml\n\
+     @@ -12 +12,2 @@\n\
+     -let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* old *)\n\
+     +(* Clarify polymorphic fold invariant (don't mutate acc) *)\n\
+     +let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* new *)\n\
+     diff --git a/test/test_tree_cli.ml b/test/test_tree_cli.ml\n\
+     --- a/test/test_tree_cli.ml\n\
+     +++ b/test/test_tree_cli.ml\n\
+     @@ -40,0 +41,3 @@\n\
+     +let case_tree_probe _ =\n\
+     +  assert_equal 2 (List.length (run_tree ()));\n\
+     +  assert_equal \"root\" (tree_root ())\n" in
+  let c_111_ok =
+    mk_plc ~patch:(Some patch_111_ok) "111aaaa00001" "test: tree probes + doc comment"
+      (Some [ ("src/evidence.ml", Some (2, 1)); ("test/test_tree_cli.ml", Some (3, 0)) ]) in
+  let fs_111_ok = Warden.run (mk_ev [ mk_quest ~post_land:[ c_111_ok ] () ]) in
+  assert_bool "#111 comment-only OCaml + test fires Minor post_land_test_coverage"
+    (has_rule "post_land_test_coverage" fs_111_ok && not (has_rule "post_land_bugfix" fs_111_ok));
+  let patch_111_str =
+    "diff --git a/src/evidence.ml b/src/evidence.ml\n\
+     --- a/src/evidence.ml\n\
+     +++ b/src/evidence.ml\n\
+     @@ -12 +12 @@\n\
+     -let banner = \"(* old comment *)\"\n\
+     +let banner = \"(* new comment *)\"\n\
+     diff --git a/test/test_tree_cli.ml b/test/test_tree_cli.ml\n\
+     --- a/test/test_tree_cli.ml\n\
+     +++ b/test/test_tree_cli.ml\n\
+     @@ -40,0 +41,2 @@\n\
+     +let case_tree_probe _ =\n\
+     +  assert_equal 2 (List.length (run_tree ()))\n" in
+  let c_111_str =
+    mk_plc ~patch:(Some patch_111_str) "111bbbb00002" "fix: change string banner"
+      (Some [ ("src/evidence.ml", Some (1, 1)); ("test/test_tree_cli.ml", Some (2, 0)) ]) in
+  let fs_111_str = Warden.run (mk_ev [ mk_quest ~post_land:[ c_111_str ] () ]) in
+  assert_bool "#111 string-literal edit stays Major post_land_bugfix"
+    (has_rule "post_land_bugfix" fs_111_str && not (has_rule "post_land_test_coverage" fs_111_str));
+  (* 7. Ticket #112: existing test/test_progress.ml with +16/-2 non-assertion fixture replacements -> Minor post_land_test_coverage;
+        dropping/replacing an assertion in hunk 1 even with extra assertions in hunk 2 -> Major post_land_bugfix *)
+  let patch_112_ok =
+    "diff --git a/test/test_progress.ml b/test/test_progress.ml\n\
+     --- a/test/test_progress.ml\n\
+     +++ b/test/test_progress.ml\n\
+     @@ -8,2 +8,2 @@\n\
+     -let mk_fixture name =\n\
+     -  { name; score = 1 }\n\
+     +let mk_fixture ?(score = 1) name =\n\
+     +  { name; score }\n\
+     @@ -40,0 +40,14 @@\n\
+     +let case_progress_edge_a _ =\n\
+     +  let f1 = mk_fixture ~score:3 \"a\" in\n\
+     +  assert_equal 3 f1.score;\n\
+     +  assert_equal \"a\" f1.name\n\
+     +let case_progress_edge_b _ =\n\
+     +  let f2 = mk_fixture ~score:5 \"b\" in\n\
+     +  assert_equal 5 f2.score;\n\
+     +  assert_equal \"b\" f2.name\n\
+     +let case_progress_edge_c _ =\n\
+     +  let f3 = mk_fixture ~score:7 \"c\" in\n\
+     +  assert_equal 7 f3.score;\n\
+     +  assert_equal \"c\" f3.name;\n\
+     +  let f4 = mk_fixture ~score:9 \"d\" in\n\
+     +  assert_equal 9 f4.score\n" in
+  let c_112_ok =
+    mk_plc ~patch:(Some patch_112_ok) "112aaaa00001" "test(progress): extend fixture + 3 cases"
+      (Some [ ("test/test_progress.ml", Some (16, 2)) ]) in
+  let fs_112_ok = Warden.run (mk_ev [ mk_quest ~post_land:[ c_112_ok ] () ]) in
+  assert_bool "#112 non-assertion OCaml fixture replacement + growth fires Minor post_land_test_coverage"
+    (has_rule "post_land_test_coverage" fs_112_ok && not (has_rule "post_land_bugfix" fs_112_ok));
+  let patch_112_drop_assert =
+    "diff --git a/test/test_progress.ml b/test/test_progress.ml\n\
+     --- a/test/test_progress.ml\n\
+     +++ b/test/test_progress.ml\n\
+     @@ -15 +15 @@\n\
+     -  assert_equal 1 (count_done xs);\n\
+     +  ignore (count_done xs);\n\
+     @@ -40,0 +40,5 @@\n\
+     +let case_progress_extra _ =\n\
+     +  assert_equal 1 1;\n\
+     +  assert_equal 2 2;\n\
+     +  assert_equal 3 3;\n\
+     +  assert_equal 4 4\n" in
+  let c_112_bad =
+    mk_plc ~patch:(Some patch_112_drop_assert) "112bbbb00002" "test: drop assertion in hunk 1"
+      (Some [ ("test/test_progress.ml", Some (6, 1)) ]) in
+  let fs_112_bad = Warden.run (mk_ev [ mk_quest ~post_land:[ c_112_bad ] () ]) in
+  assert_bool "#112 dropped assertion in hunk 1 stays Major post_land_bugfix even with extra assertions in hunk 2"
+    (has_rule "post_land_bugfix" fs_112_bad && not (has_rule "post_land_test_coverage" fs_112_bad))
 
 let law_additive_test_only_fails_closed =
   let open QCheck2.Gen in
@@ -2811,9 +3052,13 @@ let law_additive_test_only_fails_closed =
                    | _ -> false)
                  fs in
              if strictly_add then true
-             else if Warden.needs_test_patch fs then
-               plc_patch = Some good_patch
-             else false
+             else
+               let matches_good_patch =
+                 match fs with
+                 | [ ("test/unit/test_a.ml", Some (a, _)) ] when a > 0 ->
+                     plc_patch = Some good_patch
+                 | _ -> false in
+               matches_good_patch
          | _ -> false in
        Warden.is_additive_test_only_commit c = expected)
 
@@ -2960,7 +3205,7 @@ let case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_
     [ 12 ] (List.map fst bounded);
   let tr : Tx.joined_trace = {
     jt_node = "n1"; jt_cycle = 1; jt_role = "author"; jt_path = "/tmp/pi-t100.jsonl";
-    jt_run = "pi:pi-t100"; jt_context_end = 1000; jt_turns = 3; jt_tool_errors = 0;
+    jt_run = "pi:pi-t100"; jt_model = "unknown"; jt_context_end = 1000; jt_turns = 3; jt_tool_errors = 0;
     jt_events = []; jt_user_steps = bounded;
   } in
   let ev = mk_ev [ mk_quest ~quest:q ~nodes:[ clean_node ~node:"n1" () ] ~traces:[ tr ] () ] in
@@ -3113,8 +3358,54 @@ let case_ticket_118_stacked_ancestor_multi_active_quest _ =
     (Warden.count_active_units ~stacked_edges:[ edge_active_succ; edge_32_33 ]
        ~active:[ "q-3-1"; "q-3-2"; "q-3-3" ] ~parallel_waves:[])
 
+let case_ticket_115_red_ink_window_bounds_and_unverified_negative _ =
+  let pair_s (a, b) =
+    let f = function None -> "None" | Some x -> Printf.sprintf "Some(%.1f)" x in
+    f a ^ "," ^ f b in
+  let lw_done = { Warden.lw_first_ts = 5000.; lw_last_ts = 5200.; lw_terminal = true } in
+  (* Red-Ink-associated session widens lower bound to red_ink_floor while keeping terminal upper bound *)
+  assert_equal ~printer:pair_s (Some 2000., Some 5320.)
+    (Warden.quest_window_bounds ~red_ink_floor:2000. ~ledger_window:(Some lw_done)
+       ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Non-Red-Ink session (red_ink_floor omitted) stays strictly at lw_first_ts - pad_s (Ticket #14 isolation) *)
+  assert_equal ~printer:pair_s (Some 4880., Some 5320.)
+    (Warden.quest_window_bounds ~ledger_window:(Some lw_done)
+       ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Later red_ink_floor never shrinks base_min *)
+  assert_equal ~printer:pair_s (Some 4880., Some 5320.)
+    (Warden.quest_window_bounds ~red_ink_floor:6000. ~ledger_window:(Some lw_done)
+       ~fin_max_ts:None ~session_floor:(Some 400.) ~phase:None ());
+  (* Negative regression: unrelated session containing plain "lgtm" neither matches retro targeting
+     nor satisfies plug_red_ink_lgtm_integrity *)
+  let unrelated_line =
+    {|{"step_index":1,"type":"USER_INPUT","created_at":"2026-12-18T10:00:30Z","content":"lgtm shape"}|} in
+  assert_bool "plain lgtm line does not target quest"
+    (not (Warden.retro_line_targets_quest "2026-12-18-q-unrel" unrelated_line));
+  let start_ev =
+    Red_ink.make_start_event ~seq:1 ~scope:"quest" ~slices:(Red_ink.slices_for_quest ())
+      ~copied_files:[ "docs/quests/2026-12-18-q-unrel/quest.red-ink.json" ]
+      ~baseline_items:[ "a" ] ~shape_hash:"h0" ~session_id:"s-ri"
+      ~artifact_sha256:"sha0" ~ts:"2026-12-18T10:00:00Z" () in
+  let s0 = Result.get_ok (Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:"2026-12-18-q-unrel" [ start_ev ]) in
+  let adv =
+    Result.get_ok
+      (Red_ink.transition ~session_id:"s-ri" ~artifact_sha256:"sha1" ~ts:"2026-12-18T10:01:00Z" s0
+         (Red_ink.Cmd_advance { owner_quote = "lgtm shape"; shape_hash = "h0"; baseline_items = None; baseline_metrics = None })) in
+  let real_turn = {
+    Tx.ht_step = 1; ht_ts = Option.get (Tx.seconds "2026-12-18T10:00:05Z");
+    ht_iso = "2026-12-18T10:00:05Z"; ht_source = "user_input";
+    ht_agent_asked = ""; ht_human_said = "/red-ink 2026-12-18-q-unrel"; ht_nearby_edges = [];
+  } in
+  let fs =
+    Warden.run
+      (mk_ev [ mk_quest ~quest:"2026-12-18-q-unrel" ~nodes:[]
+                 ~red_ink_events:[ start_ev; adv ] ~red_ink_human_turns:[ real_turn ] () ]) in
+  assert_bool "missing associated LGTM still fires red_ink_lgtm_unverified"
+    (has_rule "red_ink_lgtm_unverified" fs)
+
 let suite =
   "warden" >::: [
+    "case_ticket_115_red_ink_window_bounds_and_unverified_negative" >:: case_ticket_115_red_ink_window_bounds_and_unverified_negative;
     "case_ticket_118_stacked_ancestor_multi_active_quest" >:: case_ticket_118_stacked_ancestor_multi_active_quest;
     "case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second" >:: case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second;
     "case_map_target_red_ink_plugs_scope_and_attribution" >:: case_map_target_red_ink_plugs_scope_and_attribution;
@@ -3160,6 +3451,7 @@ let suite =
     "case_plug_10_full_gate_in_author" >:: case_plug_10_full_gate_in_author;
     "case_plug_11_context_bloat_harness_aware" >:: case_plug_11_context_bloat_harness_aware;
     "case_plug_11_compact_advisory_80pct_threshold" >:: case_plug_11_compact_advisory_80pct_threshold;
+    "case_plug_11_model_aware_context_limits" >:: case_plug_11_model_aware_context_limits;
     "case_plug_12_human_steer" >:: case_plug_12_human_steer;
     "case_human_gate_clean_and_planned_gates" >:: case_human_gate_clean_and_planned_gates;
     "case_standalone_session_scope_and_human_log_query" >:: case_standalone_session_scope_and_human_log_query;

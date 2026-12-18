@@ -85,9 +85,13 @@ let case_junk_lines_are_skipped_never_read_as_zero _ =
 
 let case_model_ok_knows_four_families_and_nothing_else _ =
   List.iter (fun m -> assert_bool m (Metrics.model_ok m))
-    [ "gpt-6.1-sol"; "claude-opus-5-5"; "gemini-3-pro"; "grok-5"; "unknown"; "other" ];
+    [ "gpt-6.1-sol"; "claude-opus-5-5"; "claude-opus-4-6[1m]"; "claude-sonnet-4-6-1m";
+      "gemini-3-pro"; "gemini-4-neon"; "grok-5"; "carbon"; "astra"; "neon";
+      "neon-medium"; "carbon-high"; "astra-low"; "unknown"; "other" ];
   List.iter (fun m -> assert_bool m (not (Metrics.model_ok m)))
-    [ "sk-proj-abc"; "GPT-6"; "gpt 6"; "gpt-"; "openai/gpt-6"; "mlx-local-qwen"; "gpt-6\nsecret" ];
+    [ "sk-proj-abc"; "GPT-6"; "gpt 6"; "gpt-"; "claude-[1m]"; "unknown[1m]";
+      "other[1m]"; "[1m]"; "claude-opus[2m]"; "claude-opus[1m][1m]";
+      "openai/gpt-6"; "claude-opus/1m"; "carbon 1m"; "mlx-local-qwen"; "gpt-6\nsecret" ];
   let tx = Pi_tx.parse (Gen.text [ header "g2"; user ~ts:"2026-11-21T12:00:01.000Z" "x";
                                    assistant ~model:"mlx-local-qwen" ~id:"a1" ~ts:"2026-11-21T12:00:02.000Z" (1, 1, 0, 0) ]) in
   assert_equal ~printer:Fun.id "other" (Pi_tx.cost tx).model

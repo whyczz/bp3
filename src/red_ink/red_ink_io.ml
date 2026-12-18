@@ -415,12 +415,15 @@ let adopt_all_copies ~root copied_files : (unit, cli_err) result =
 
 (* ---------- CLI subcommands ---------- *)
 
-let current_session_id () =
+let env_session_id () =
   match Sys.getenv_opt "BP3_SESSION_ID" with
   | Some s when String.trim s <> "" -> Some (String.trim s)
-  | _ -> None
+  | _ ->
+      (match Sys.getenv_opt "PI_SESSION_ID" with
+       | Some s when String.trim s <> "" -> Some (String.trim s)
+       | _ -> None)
 
-(* Read-only session ID fallback when BP3_SESSION_ID / s_session_id is unset or stale:
+(* Read-only session ID fallback when BP3_SESSION_ID / PI_SESSION_ID is unset:
    Quest -> latest quest_sessions row; Map -> latest statusline red-ink file for the map. *)
 let latest_quest_session_id_in db ~repo_id ~quest =
   try
@@ -469,13 +472,22 @@ let latest_map_statusline_session_id ~root ~map_slug =
   | sid :: _ -> Some sid
   | [] -> None
 
+let resolve_transition_session_id ~db ~repo_id ~root ~target_kind ~target_slug =
+  match env_session_id () with
+  | Some _ as sid -> sid
+  | None ->
+      (match target_kind with
+       | Red_ink.Quest -> latest_quest_session_id_in db ~repo_id ~quest:target_slug
+       | Red_ink.Map -> latest_map_statusline_session_id ~root ~map_slug:target_slug)
+
 let candidate_session_ids ~db ~repo_id ~root (sess : Red_ink.session) =
   let fallback =
     match sess.s_target_kind with
     | Red_ink.Quest -> latest_quest_session_id_in db ~repo_id ~quest:sess.s_target_slug
     | Red_ink.Map -> latest_map_statusline_session_id ~root ~map_slug:sess.s_target_slug in
-  [ current_session_id (); sess.s_session_id; fallback ]
-  |> List.filter_map Fun.id
+  (Option.to_list (env_session_id ())
+   @ List.rev sess.s_session_ids
+   @ Option.to_list fallback)
   |> List.fold_left (fun acc sid -> if List.mem sid acc then acc else acc @ [ sid ]) []
 
 let rec load_first_existing_session_turns = function
@@ -576,10 +588,13 @@ let do_start_r args : (int, cli_err) result =
               | Ok s -> Ok (s.s_last_seq + 1)
               | Error _ -> Ok 1 in
             let* () = write_file_r copy_abs raw in
+            let session_id =
+              resolve_transition_session_id ~db ~repo_id ~root
+                ~target_kind:Red_ink.Quest ~target_slug:q in
             let ev =
               Red_ink.make_start_event ~seq:next_seq ~scope:"quest" ~slices
                 ~copied_files:[ copy_rel ] ~baseline_items ?baseline_metrics ~shape_hash
-                ?session_id:(current_session_id ()) ~artifact_sha256 ~ts:(now_ts ()) () in
+                ?session_id ~artifact_sha256 ~ts:(now_ts ()) () in
             Db.with_tx_immediate db (fun db ->
               append_event_in db ~repo_id ~target_kind:Red_ink.Quest ~target_slug:q ev);
             match Red_ink.fold ~target_kind:Red_ink.Quest ~target_slug:q (existing @ [ ev ]) with
@@ -635,9 +650,12 @@ let do_start_r args : (int, cli_err) result =
                 copy_quests rest in
           let* () = copy_quests quest_pairs in
           let scope = if map_only then "map-only" else "map" in
+          let session_id =
+            resolve_transition_session_id ~db ~repo_id ~root
+              ~target_kind:Red_ink.Map ~target_slug:m in
           let ev =
             Red_ink.make_start_event ~seq:next_seq ~scope ~slices ~copied_files
-              ~baseline_items ?baseline_metrics ~shape_hash ?session_id:(current_session_id ())
+              ~baseline_items ?baseline_metrics ~shape_hash ?session_id
               ~artifact_sha256 ~ts:(now_ts ()) () in
           Db.with_tx_immediate db (fun db ->
             append_event_in db ~repo_id ~target_kind:Red_ink.Map ~target_slug:m ev);
@@ -658,7 +676,10 @@ let apply_transition_r ?(check_unrecorded = false) ~target_slug build_cmd : (int
       let* sess = resolve_session_in db ~repo_id (Some target_slug) in
       let snap = snapshot_artifact ~root sess in
       let cmd = build_cmd snap in
-      match Red_ink.transition ~artifact_sha256:snap.as_sha256 ~ts:(now_ts ()) sess cmd with
+      let session_id =
+        resolve_transition_session_id ~db ~repo_id ~root
+          ~target_kind:sess.s_target_kind ~target_slug:sess.s_target_slug in
+      match Red_ink.transition ?session_id ~artifact_sha256:snap.as_sha256 ~ts:(now_ts ()) sess cmd with
       | Error (code, msg) ->
           cli_error code
             (`Assoc [
@@ -832,8 +853,11 @@ let do_finish_r args : (int, cli_err) result =
           let repo_id = Repo_store.resolve_repo_id_for_write_in db ~db_path repo_root in
           let* sess = resolve_session_in db ~repo_id (Some target_slug) in
           let snap = snapshot_artifact ~root sess in
+          let session_id =
+            resolve_transition_session_id ~db ~repo_id ~root
+              ~target_kind:sess.s_target_kind ~target_slug:sess.s_target_slug in
           let* ev =
-            match Red_ink.transition ~artifact_sha256:snap.as_sha256 ~ts:(now_ts ()) sess (Red_ink.Cmd_finish { cancel }) with
+            match Red_ink.transition ?session_id ~artifact_sha256:snap.as_sha256 ~ts:(now_ts ()) sess (Red_ink.Cmd_finish { cancel }) with
             | Ok ev -> Ok ev
             | Error (code, msg) ->
                 cli_error code

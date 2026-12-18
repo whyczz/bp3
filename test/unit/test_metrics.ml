@@ -23,7 +23,7 @@ let case_registry_names_each_metric_once_with_a_known_owner _ =
       assert_bool (r.name ^ " has an unknown owner") (List.memq r.owner Metrics.collectors)) Metrics.registry;
   List.iter (fun m -> assert_bool m (Metrics.find m <> None))
     [ "grade.wall_s"; "grade.active_s"; "grade.tool_calls"; "grade.context_end"; "grade.tokens_cache_read";
-      "author.tool_calls"; "author.tokens_cache_write"; "cycle.todo_s"; "cycle.handed_off_s" ]
+      "author.tool_calls"; "author.tokens_cache_write"; "cycle.todo_s"; "cycle.handed_off_s"; "cycle.blocked_s" ]
 
 let case_validate_refuses_each_bad_sample_with_its_code _ =
   List.iter (fun (label, s, want) -> assert_equal ~msg:label ~printer:Fun.id want (code (Metrics.validate s)))
@@ -471,9 +471,62 @@ let case_cycle_timing_splits_todo_and_handed_off _ =
   assert_equal ~msg:"cycle 1: create to handoff" ~printer:p (4318, 662) (at 1 "todo", at 1 "handed_off");
   assert_equal ~msg:"the cap block, cycle 3" ~printer:string_of_int 75035 (at 3 "blocked");
   let ss = Metrics.derive_timing ~quest:"q" ~node:"node-a" (Metrics.edges_of_text rules4) in
-  assert_equal ~printer:string_of_int 8 (List.length ss);
+  assert_equal ~printer:string_of_int 12 (List.length ss);
+  let blk3 =
+    List.find (fun (s : Metrics.sample) -> s.cycle = 3 && s.metric = "cycle.blocked_s") ss in
+  assert_equal ~printer:string_of_float 75035. blk3.value;
   List.iter (fun (s : Metrics.sample) ->
       assert_equal ~msg:"derived samples refuse a write" ~printer:Fun.id "E_METRIC_DERIVED" (code (Metrics.validate s))) ss
+
+let case_blocked_dwell_subtracted_from_author_wall_s _ =
+  (* Ticket #133: needs_fix -> block (11884s) -> owner resume -> handoff -> ship:
+     author.wall_s excludes the 11884s blocked dwell while timing.blocked_s records 11884. *)
+  let edge ts e c to_ commit =
+    { Metrics.e_ts = ts; e_edge = e; e_cycle = c; e_commit = commit; e_to = to_; e_decider = "" } in
+  let sha1 = "1111111111111111111111111111111111111111" in
+  let sha2 = "2222222222222222222222222222222222222222" in
+  let edges = [
+    edge "2026-12-18T10:00:00Z" "create" 1 "todo" None;
+    edge "2026-12-18T10:05:00Z" "handoff" 1 "handed_off" (Some sha1);
+    edge "2026-12-18T10:06:00Z" "grade" 2 "todo" None;
+    edge "2026-12-18T10:08:00Z" "block" 2 "blocked" None;
+    edge "2026-12-18T13:26:04Z" "resume" 3 "todo" None;
+    edge "2026-12-18T13:30:04Z" "handoff" 3 "handed_off" (Some sha2);
+    edge "2026-12-18T13:32:04Z" "grade" 3 "landed" None;
+  ] in
+  let ivs = Metrics.blocked_intervals edges in
+  assert_equal ~printer:string_of_int 1 (List.length ivs);
+  let t_from = Option.get (Tx.seconds "2026-12-18T10:08:00Z") in
+  let t_upto = Option.get (Tx.seconds "2026-12-18T13:30:04Z") in
+  assert_equal ~printer:string_of_float 240. (Metrics.subtract_blocked_s ~blocked:ivs ~from:t_from ~upto:t_upto);
+  let derived = Metrics.derive_timing ~quest:"q-blk" ~node:"nd" edges in
+  let blk2 = List.find (fun (s : Metrics.sample) -> s.cycle = 2 && s.metric = "cycle.blocked_s") derived in
+  assert_equal ~printer:string_of_float 11884. blk2.value;
+  (* author_pass writes author.wall_s = 240 (excluding 11884s blocked dwell) *)
+  let jline fields = Yojson.Safe.to_string (`Assoc fields) in
+  let cast_line id hms sha =
+    jline [ ("type", `String "assistant"); ("timestamp", `String ("2026-12-18T" ^ hms ^ ".000Z"));
+            ("isSidechain", `Bool false); ("sessionId", `String "s-blk");
+            ("message", `Assoc [ ("id", `String id); ("model", `String "claude-sonnet-4-6"); ("stop_reason", `String "tool_use");
+                                 ("content", `List [ `Assoc [ ("type", `String "tool_use"); ("id", `String ("t-" ^ id)); ("name", `String "Bash");
+                                                              ("input", `Assoc [ ("command", `String ("bp3 q q-blk n nd e handoff --commit " ^ String.sub sha 0 7)) ]) ] ]);
+                                 ("usage", `Assoc [ ("input_tokens", `Int 10); ("output_tokens", `Int 5);
+                                                    ("cache_read_input_tokens", `Int 0); ("cache_creation_input_tokens", `Int 0) ]) ]) ] in
+  let res_line tid hms =
+    jline [ ("type", `String "user"); ("timestamp", `String ("2026-12-18T" ^ hms ^ ".000Z"));
+            ("isSidechain", `Bool false);
+            ("message", `Assoc [ ("content", `List [ `Assoc [ ("type", `String "tool_result"); ("tool_use_id", `String tid);
+                                                              ("content", `String "{\"ok\":true,\"state\":\"handed_off\"}") ] ]) ]) ] in
+  let sess = Claude_tx.parse_session (String.concat "\n" [
+      cast_line "m1" "10:04:50" sha1; res_line "t-m1" "10:04:55";
+      cast_line "m2" "13:29:50" sha2; res_line "t-m2" "13:29:55";
+    ]) in
+  let all = List.map (fun e -> ("nd", e)) edges in
+  let out = Metrics_io.author_pass "q-blk" all [ Metrics_io.Claude_s ("/tmp/s-blk.jsonl", sess) ] in
+  let samples, _, tally = Hashtbl.find out "nd" in
+  assert_equal ~printer:string_of_int 2 tally.authored;
+  let w3 = List.find (fun (s : Metrics.sample) -> s.cycle = 3 && s.metric = "author.wall_s") samples in
+  assert_equal ~printer:string_of_float 240. w3.value
 
 let iso t = let g = Unix.gmtime t in
   Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ" (g.tm_year + 1900) (g.tm_mon + 1) g.tm_mday g.tm_hour g.tm_min g.tm_sec
@@ -763,6 +816,7 @@ let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
     } in
     let tr : Tx.joined_trace = {
       jt_node = "n1"; jt_cycle = 1; jt_role = "grade"; jt_path = ""; jt_run = run;
+      jt_model = model;
       jt_context_end = ctx; jt_turns = turns; jt_tool_errors = errs; jt_events = []; jt_user_steps = [];
     } in
     { vr_role = role; vr_cost = cost; vr_run = run; vr_at = at_ts; vr_prompt = "";
@@ -1342,6 +1396,7 @@ let () =
        "case_casts_handoff_by_the_result_commit_or_a_command_prefix_inside_the_window" >:: case_casts_handoff_by_the_result_commit_or_a_command_prefix_inside_the_window;
        "case_a_line_without_a_message_never_stops_the_reader" >:: case_a_line_without_a_message_never_stops_the_reader;
        "case_cycle_timing_splits_todo_and_handed_off" >:: case_cycle_timing_splits_todo_and_handed_off;
+       "case_blocked_dwell_subtracted_from_author_wall_s" >:: case_blocked_dwell_subtracted_from_author_wall_s;
        "case_rollup_reports_median_grade_wall_and_spend" >:: case_rollup_reports_median_grade_wall_and_spend;
        QCheck_ounit.to_ounit2_test law_cycle_dwell_sums_to_the_rollup_dwell;
        QCheck_ounit.to_ounit2_test law_rollup_ignores_sample_order;

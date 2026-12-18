@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-18-warden-signal-calibration",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Warden Signal Calibration: Model-Aware Context Limits, OCaml Coverage Diffs, Red Ink Joins, and Cycle Pairing",
   "tldr": "Calibrate bp3 warden with model-aware context limits, OCaml comment/fixture coverage classification, Red Ink session joins, paired grade_inversion, and blocked-cycle separation.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [105, 111, 112, 115, 117, 133],
+  "closes_tickets": [ 105, 111, 112, 115, 117, 133 ],
   "chapters": {
     "shape": {
       "problem": "Real quest runs across Margin, Book Eater, and Predictor exposed six systematic false-positive and attribution gaps in `bp3 warden` and author timing: (1) `plug_context_bloat` hardcodes 120k/150k limits by harness prefix rather than the session's actual model, firing noisy `compact_advisory`/`context_bloat` alerts on 1M-context models (#105); (2) `plug_post_land_commits` flags test additions accompanied by an OCaml comment-only production edit as `major post_land_bugfix` (#111) and rejects test-only OCaml fixture extensions containing replacement lines (#112); (3) `load_red_ink_human_turns` misses owner Red Ink turns after draft release or session compaction, firing six false `red_ink_lgtm_unverified` hits (#115); (4) `plug_grade_inversion` sums grade durations and tokens across all cycles against partial author timing (`1/3`), fabricating `grade_inversion` (#117); and (5) `plug_cycle_outlier` counts blocked-only cycles as rework while `author.wall_s` charges blocked dwell time to authoring (#133).",
@@ -33,20 +33,12 @@
         "mode": "full",
         "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/warden/{warden,warden_io}.ml`, `src/quest/{tx,metrics,metrics_io,claude_tx,pi_tx,agy_tx,hooks,main}.ml`, and `src/red_ink/{red_ink,red_ink_io}.ml`. Grounded model ceilings in Chroma Context Rot + Claude Code 1M auto-compaction (~400k ceiling), OTel session propagation for Red Ink joins, structural token-normalized diffing for OCaml comments/fixtures, and flow-efficiency wait vs active time separation.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/quest/tx.ml",
-          "src/quest/metrics.ml",
-          "src/quest/metrics_io.ml",
-          "src/quest/pi_tx.ml",
-          "src/quest/claude_tx.ml",
-          "src/quest/agy_tx.ml",
-          "src/quest/hooks.ml",
-          "src/quest/main.ml",
-          "src/red_ink/red_ink.ml",
-          "src/red_ink/red_ink_io.ml"
+          "backpack.json", "context.json", "src/warden/warden.ml",
+          "src/warden/warden_io.ml", "src/quest/tx.ml",
+          "src/quest/metrics.ml", "src/quest/metrics_io.ml",
+          "src/quest/pi_tx.ml", "src/quest/claude_tx.ml",
+          "src/quest/agy_tx.ml", "src/quest/hooks.ml", "src/quest/main.ml",
+          "src/red_ink/red_ink.ml", "src/red_ink/red_ink_io.ml"
         ],
         "sota_refs": [
           {
@@ -317,9 +309,7 @@
             "OUnit2 tests in `test/unit/test_pi_tx.ml`: `model_ok` accepts `carbon`, `astra`, `neon`, `claude-opus-4-6[1m]` while rejecting `/` and whitespace."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #105.",
-          "trace": [
-            "Ticket #105"
-          ]
+          "trace": [ "Ticket #105" ]
         }
       },
       {
@@ -329,9 +319,7 @@
         "tldr": "Pair grade_inversion per cycle on time and tokens_out, count handoff attempts in cycle_outlier, and subtract blocked dwell.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-bloat-1-model-aware-context-thresholds"
-        ],
+        "depends_on": [ "node-bloat-1-model-aware-context-thresholds" ],
         "intent": "Resolve #117 (per-cycle pairing of both time and `tokens_out` in `plug_grade_inversion`) and #133 (handoff-derived attempt count in `plug_cycle_outlier`, blocked-dwell subtraction from `author.wall_s`, and `cycle.blocked_s` in `Metrics.registry`).",
         "output": "src/quest/metrics.ml, src/quest/metrics_io.ml, src/warden/warden.ml, test/unit/test_metrics.ml, test/unit/test_warden.ml, test/warden.sh",
         "chapters": {
@@ -357,10 +345,7 @@
             "OUnit2 + `test/unit/test_metrics.ml` fixtures for `needs_fix -> block (11884s) -> owner resume -> ship` vs 3 actual graded attempts: blocked-only case emits `human_steer`, 0 `cycle_outlier`, `author.wall_s` excludes 11884s, `timing.blocked_s = 11884`, and `law_cycle_dwell_sums_to_the_rollup_dwell` passes."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #117 and #133.",
-          "trace": [
-            "Ticket #117",
-            "Ticket #133"
-          ]
+          "trace": [ "Ticket #117", "Ticket #133" ]
         }
       },
       {
@@ -403,10 +388,7 @@
             "Existing fail-closed tests (`test_warden.ml:2733-2817`) and QCheck `law_additive_test_only_fails_closed` pass."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #111 and #112.",
-          "trace": [
-            "Ticket #111",
-            "Ticket #112"
-          ]
+          "trace": [ "Ticket #111", "Ticket #112" ]
         }
       },
       {
@@ -448,9 +430,7 @@
             "Negative regression in `test/unit/test_warden.ml` + `test/warden.sh`: an unrelated session containing `lgtm` still fires `red_ink_lgtm_unverified`."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #115.",
-          "trace": [
-            "Ticket #115"
-          ]
+          "trace": [ "Ticket #115" ]
         }
       }
     ]

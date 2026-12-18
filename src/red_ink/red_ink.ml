@@ -85,7 +85,7 @@ type session = {
   s_baseline_metrics : spec_metrics option;
   s_shape_lgtm_items : string list option;
   s_shape_lgtm_metrics : spec_metrics option;
-  s_session_id : string option;
+  s_session_ids : string list;
   s_last_round_ts : float option;
   s_last_seq : int;
   s_last_shape_hash : string;
@@ -295,6 +295,12 @@ let latest_run_events (events : event list) =
     | ev :: rest -> go (ev :: acc) rest in
   go [] events
 
+let append_session_id ids = function
+  | Some s ->
+      let s = String.trim s in
+      if s = "" || List.mem s ids then ids else ids @ [ s ]
+  | None -> ids
+
 let init_from_start ~target_kind ~target_slug (ev : event) =
   if ev.ev_kind <> Start then Error "first event in red-ink run must be start"
   else
@@ -325,7 +331,7 @@ let init_from_start ~target_kind ~target_slug (ev : event) =
       s_baseline_metrics = Option.bind (Json_decode.assoc_opt "baseline_metrics" pj) spec_metrics_of_yojson;
       s_shape_lgtm_items = None;
       s_shape_lgtm_metrics = None;
-      s_session_id = p_str_opt pj "session_id";
+      s_session_ids = append_session_id [] (p_str_opt pj "session_id");
       s_last_round_ts = Tx.seconds ev.ev_ts;
       s_last_seq = ev.ev_seq;
       s_last_shape_hash = p_str pj "shape_hash";
@@ -345,11 +351,12 @@ let sha_of (ev : event) (sess : session) =
 let apply_event (sess : session) (ev : event) =
   let pj = parse_payload ev.ev_payload_json in
   let next_sha = sha_of ev sess in
+  let next_sids = append_session_id sess.s_session_ids (p_str_opt pj "session_id") in
   match ev.ev_kind with
   | Start ->
       (match init_from_start ~target_kind:sess.s_target_kind ~target_slug:sess.s_target_slug ev with
        | Ok s -> s
-       | Error _ -> { sess with s_last_seq = ev.ev_seq; s_artifact_sha256 = next_sha })
+       | Error _ -> { sess with s_session_ids = next_sids; s_last_seq = ev.ev_seq; s_artifact_sha256 = next_sha })
   | Tick ->
       let is_pivot = p_bool pj "is_pivot" in
       let turns = sess.s_turns_in_slice + 1 in
@@ -363,6 +370,7 @@ let apply_event (sess : session) (ev : event) =
         s_turns_in_slice = turns;
         s_pivots_in_slice = pivots;
         s_breaker_state = breaker;
+        s_session_ids = next_sids;
         s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
         s_artifact_sha256 = next_sha;
@@ -404,6 +412,7 @@ let apply_event (sess : session) (ev : event) =
         s_lgtm_history = sess.s_lgtm_history @ [ rec_entry ];
         s_shape_lgtm_items = shape_lgtm_items;
         s_shape_lgtm_metrics = shape_lgtm_metrics;
+        s_session_ids = next_sids;
         s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
         s_artifact_sha256 = next_sha;
@@ -423,6 +432,7 @@ let apply_event (sess : session) (ev : event) =
         s_back_count = back_count;
         s_oscillations = oscillations;
         s_breaker_state = breaker;
+        s_session_ids = next_sids;
         s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
         s_artifact_sha256 = next_sha;
@@ -437,6 +447,7 @@ let apply_event (sess : session) (ev : event) =
         s_pivots_in_slice = 0;
         s_oscillations = 0;
         s_breaker_state = Clear;
+        s_session_ids = next_sids;
         s_last_round_ts = round_ts_of ev sess.s_last_round_ts;
         s_last_shape_hash = next_hash;
         s_artifact_sha256 = next_sha;
@@ -445,12 +456,14 @@ let apply_event (sess : session) (ev : event) =
       { sess with
         s_current_slice = "settled";
         s_breaker_state = Clear;
+        s_session_ids = next_sids;
         s_artifact_sha256 = next_sha;
         s_finished = true;
         s_last_seq = ev.ev_seq }
   | Cancel ->
       { sess with
         s_breaker_state = Clear;
+        s_session_ids = next_sids;
         s_artifact_sha256 = next_sha;
         s_canceled = true;
         s_last_seq = ev.ev_seq }
@@ -568,11 +581,12 @@ let make_start_event ~seq ~scope ~slices ~copied_files ~baseline_items ?baseline
     ev_ts = ts;
   }
 
-let transition ~artifact_sha256 ~ts (sess : session) cmd =
+let transition ?session_id ~artifact_sha256 ~ts (sess : session) cmd =
   if not (is_open sess) then
     Error (Names.e_illegal_edge, "red-ink session is already closed (" ^ sess.s_target_slug ^ ")")
   else
     let next_seq = sess.s_last_seq + 1 in
+    let sid_pair = opt_str_pair "session_id" session_id in
     match cmd with
     | Cmd_tick { pivot_note; shape_hash } ->
         let shape_mutated_post_shape =
@@ -593,7 +607,8 @@ let transition ~artifact_sha256 ~ts (sess : session) cmd =
             ("is_pivot", `Bool is_pivot);
             ("breaker_state", `String (breaker_state_to_string breaker));
           ] @ opt_str_pair "pivot_note" pivot_note
-            @ non_empty_str_pair "shape_hash" shape_hash) in
+            @ non_empty_str_pair "shape_hash" shape_hash
+            @ sid_pair) in
         Ok {
           ev_seq = next_seq;
           ev_kind = Tick;
@@ -630,7 +645,8 @@ let transition ~artifact_sha256 ~ts (sess : session) cmd =
                    ("from_slice", `String sess.s_current_slice);
                    ("owner_quote", `String q);
                  ] @ snap_pairs
-                   @ non_empty_str_pair "shape_hash" shape_hash) in
+                   @ non_empty_str_pair "shape_hash" shape_hash
+                   @ sid_pair) in
                Ok {
                  ev_seq = next_seq;
                  ev_kind = Advance;
@@ -653,7 +669,8 @@ let transition ~artifact_sha256 ~ts (sess : session) cmd =
                  `Assoc ([
                    ("from_slice", `String sess.s_current_slice);
                    ("reason", `String r);
-                 ] @ non_empty_str_pair "shape_hash" shape_hash) in
+                 ] @ non_empty_str_pair "shape_hash" shape_hash
+                   @ sid_pair) in
                Ok {
                  ev_seq = next_seq;
                  ev_kind = Back;
@@ -681,7 +698,8 @@ let transition ~artifact_sha256 ~ts (sess : session) cmd =
             `Assoc ([
               ("diagnosis", `String d);
               ("owner_quote", `String q);
-            ] @ non_empty_str_pair "shape_hash" shape_hash) in
+            ] @ non_empty_str_pair "shape_hash" shape_hash
+              @ sid_pair) in
           Ok {
             ev_seq = next_seq;
             ev_kind = Resume;
@@ -696,7 +714,7 @@ let transition ~artifact_sha256 ~ts (sess : session) cmd =
             ev_seq = next_seq;
             ev_kind = Cancel;
             ev_slice = sess.s_current_slice;
-            ev_payload_json = Yojson.Safe.to_string (`Assoc [ ("canceled", `Bool true) ]);
+            ev_payload_json = Yojson.Safe.to_string (`Assoc ([ ("canceled", `Bool true) ] @ sid_pair));
             ev_artifact_sha256 = artifact_sha256;
             ev_ts = ts;
           }
@@ -708,7 +726,7 @@ let transition ~artifact_sha256 ~ts (sess : session) cmd =
             ev_seq = next_seq;
             ev_kind = Finish;
             ev_slice = "settled";
-            ev_payload_json = Yojson.Safe.to_string (`Assoc [ ("adopted", `Bool true) ]);
+            ev_payload_json = Yojson.Safe.to_string (`Assoc ([ ("adopted", `Bool true) ] @ sid_pair));
             ev_artifact_sha256 = artifact_sha256;
             ev_ts = ts;
           }

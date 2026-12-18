@@ -351,10 +351,12 @@ let plug_missing_repo_config ev =
         evidence_ref = "repo:" ^ Layout.manifest_file;
         summary = Layout.manifest_file ^ " missing at repo root; run bp3 init-repo" } ]
 
-(* 2. cycle_outlier: max_cycle > 2 or any cycle's grade time (preferring
-      grade.active_s per cycle, falling back to grade.wall_s) > limit, where
-      limit is explicit ev.ev_grade_wall_s verbatim (Some cap) or role-scaled
-      default (300s for 1-2 roles, 300 + 150 * (n_roles - 2) for >= 3). *)
+(* 2. cycle_outlier (Ticket #133): > 2 distinct handed-off attempt cycles
+      (never raw grade.le_cycle or blocked-only cycles) or any cycle's grade
+      time (preferring grade.active_s per cycle, falling back to grade.wall_s)
+      > limit, where limit is explicit ev.ev_grade_wall_s verbatim (Some cap)
+      or role-scaled default (300s for 1-2 roles, 300 + 150 * (n_roles - 2)
+      for >= 3). *)
 type time_kind = Active | Wall | Mixed
 
 let time_label = function Active -> "active" | Wall -> "wall" | Mixed -> "mixed"
@@ -369,30 +371,54 @@ let pick_cycle_time ~prefix ~cycle (samples : Metrics.sample list) =
   | Some v -> Some (v, Active)
   | None -> Option.map (fun v -> (v, Wall)) (max_of (prefix ^ ".wall_s"))
 
-let pick_node_time_sum ~prefix ~require_positive_active (samples : Metrics.sample list) =
+let sum_cycle_metric ~cycle metric (samples : Metrics.sample list) =
+  List.fold_left (fun acc (s : Metrics.sample) ->
+      if s.cycle = cycle && s.metric = metric then acc +. s.value else acc) 0. samples
+
+let cycle_time_for ~prefix ~require_positive_active ~cycle (samples : Metrics.sample list) =
   let act_m = prefix ^ ".active_s" and wall_m = prefix ^ ".wall_s" in
-  let cycles =
-    samples
-    |> List.filter_map (fun (s : Metrics.sample) ->
-           if s.metric = act_m || s.metric = wall_m then Some s.cycle else None)
+  let has_act = List.exists (fun (s : Metrics.sample) -> s.cycle = cycle && s.metric = act_m) samples in
+  let act_v = if has_act then sum_cycle_metric ~cycle act_m samples else 0. in
+  if has_act && (not require_positive_active || act_v > 0.) then
+    Some (act_v, Active)
+  else if List.exists (fun (s : Metrics.sample) -> s.cycle = cycle && s.metric = wall_m) samples then
+    Some (sum_cycle_metric ~cycle wall_m samples, Wall)
+  else None
+
+let kind_of_paired ~prefix ~require_positive_active cycles samples =
+  let any_act, any_wall =
+    List.fold_left (fun (a, w) c ->
+        match cycle_time_for ~prefix ~require_positive_active ~cycle:c samples with
+        | Some (_, Active) -> (true, w)
+        | Some (_, Wall) -> (a, true)
+        | _ -> (a, w)) (false, false) cycles in
+  match any_act, any_wall with
+  | true, true -> Mixed
+  | true, false -> Active
+  | false, _ -> Wall
+
+type attempt_summary = {
+  as_max_cycle : int;
+  as_handoff_cycles : int list;
+  as_blocked_only_cycles : int list;
+}
+
+let classify_node_attempts (entries : ledger_entry list) : attempt_summary =
+  let non_refused = List.filter (fun e -> not e.le_refused) entries in
+  let as_max_cycle =
+    List.fold_left (fun acc e -> max acc e.le_cycle) 0 non_refused in
+  let as_handoff_cycles =
+    non_refused
+    |> List.filter_map (fun e -> if e.le_edge = "handoff" then Some e.le_cycle else None)
     |> List.sort_uniq Int.compare in
-  let total, any_active, any_wall =
-    List.fold_left (fun (total, any_active, any_wall) c ->
-        let sum_cycle metric =
-          List.fold_left (fun acc (s : Metrics.sample) ->
-              if s.cycle = c && s.metric = metric then acc +. s.value else acc) 0. samples in
-        let has_act = List.exists (fun (s : Metrics.sample) -> s.cycle = c && s.metric = act_m) samples in
-        let act_v = if has_act then sum_cycle act_m else 0. in
-        let use_act = has_act && (not require_positive_active || act_v > 0.) in
-        if use_act then (total +. act_v, true, any_wall)
-        else (total +. sum_cycle wall_m, any_active, true))
-      (0., false, false) cycles in
-  let kind =
-    match any_active, any_wall with
-    | true, true -> Mixed
-    | true, false -> Active
-    | false, _ -> Wall in
-  (total, kind)
+  let blocked_cycles =
+    non_refused
+    |> List.filter_map (fun e ->
+           if e.le_edge = "block" || e.le_to = "blocked" then Some e.le_cycle else None)
+    |> List.sort_uniq Int.compare in
+  let as_blocked_only_cycles =
+    List.filter (fun c -> not (List.mem c as_handoff_cycles)) blocked_cycles in
+  { as_max_cycle; as_handoff_cycles; as_blocked_only_cycles }
 
 (* Pure Layer-1 role and grade-wall resolution (Ticket #40):
    Prefer persisted grade.roles samples (pure SQLite metrics, identical under
@@ -433,11 +459,9 @@ let effective_grade_wall_s ~explicit ~n_roles =
 let plug_cycle_outlier ev =
   List.concat_map (fun qe ->
       List.filter_map (fun ne ->
-          let non_refused = List.filter (fun e -> not e.le_refused) ne.ne_entries in
-          let max_cycle = List.fold_left (fun acc e ->
-              if e.le_edge = "handoff" || e.le_edge = "grade" || e.le_edge = "land" then
-                max acc e.le_cycle
-              else acc) 0 non_refused in
+          let att = classify_node_attempts ne.ne_entries in
+          let n_attempts = List.length att.as_handoff_cycles in
+          let last_attempt_cycle = List.fold_left max 0 att.as_handoff_cycles in
           let grade_cycles =
             ne.ne_samples
             |> List.filter_map (fun (s : Metrics.sample) ->
@@ -458,16 +482,25 @@ let plug_cycle_outlier ev =
                           if (v -. limit) > (best_v -. best_lim) then Some (c, v, kind, limit) else acc
                     else acc)
               None grade_cycles in
-          if max_cycle > 2 then
+          if n_attempts > 2 then
             let extra = match slow_over with
               | Some (_, v, kind, _) -> Printf.sprintf " (max grade %s %.0fs)" (time_label kind) v
               | None -> "" in
+            let n_blocked = List.length att.as_blocked_only_cycles in
+            let observed =
+              if n_blocked = 0 then Printf.sprintf "%d cycles" n_attempts
+              else Printf.sprintf "%d attempt cycles (%d blocked-only)" n_attempts n_blocked in
+            let summary =
+              if n_blocked = 0 then Printf.sprintf "node took %d cycles%s" n_attempts extra
+              else
+                Printf.sprintf "node took %d handed-off attempts (%d blocked-only cycle%s)%s"
+                  n_attempts n_blocked (if n_blocked = 1 then "" else "s") extra in
             Some { rule = "cycle_outlier"; layer = Git; severity = Major;
-                   quest = qe.qe_quest; node = ne.ne_node; cycle = max_cycle;
-                   observed = Printf.sprintf "%d cycles" max_cycle;
+                   quest = qe.qe_quest; node = ne.ne_node; cycle = last_attempt_cycle;
+                   observed;
                    threshold = "> 2 cycles";
-                   evidence_ref = Printf.sprintf "ledger:%s:c%d" ne.ne_node max_cycle;
-                   summary = Printf.sprintf "node took %d cycles%s" max_cycle extra }
+                   evidence_ref = Printf.sprintf "ledger:%s:c%d" ne.ne_node last_attempt_cycle;
+                   summary }
           else match slow_over with
             | Some (c, v, kind, limit) ->
                 let lbl = time_label kind in
@@ -659,30 +692,81 @@ let is_micro_zero_code (ne : node_evidence) =
       String.lowercase_ascii (String.trim lane) = "micro"
   | _ -> false
 
+let paired_cycle_metrics (samples : Metrics.sample list) (cycles : int list) :
+    (int * float * float) list * (int * float * float) list =
+  let uniq_cycles = List.sort_uniq Int.compare cycles in
+  let t_pairs =
+    List.filter_map (fun c ->
+        match cycle_time_for ~prefix:"grade" ~require_positive_active:false ~cycle:c samples,
+              cycle_time_for ~prefix:"author" ~require_positive_active:true ~cycle:c samples with
+        | Some (g, _), Some (a, _) when g > 0. && a > 0. -> Some (c, g, a)
+        | _ -> None) uniq_cycles in
+  let k_pairs =
+    List.filter_map (fun c ->
+        let g = sum_cycle_metric ~cycle:c "grade.tokens_out" samples in
+        let a = sum_cycle_metric ~cycle:c "author.tokens_out" samples in
+        if g > 0. && a > 0. then Some (c, g, a) else None) uniq_cycles in
+  (t_pairs, k_pairs)
+
 let plug_grade_inversion ev =
   List.concat_map (fun qe ->
       List.filter_map (fun ne ->
           if is_micro_zero_code ne then None
           else
-          let (gt, g_kind) = pick_node_time_sum ~prefix:"grade" ~require_positive_active:false ne.ne_samples in
-          let (at, a_kind) = pick_node_time_sum ~prefix:"author" ~require_positive_active:true ne.ne_samples in
-          let go = Metrics.sum_metric ne.ne_samples "grade.tokens_out" in
-          let ao = Metrics.sum_metric ne.ne_samples "author.tokens_out" in
-          let n_roles = effective_role_count ~graders:ev.ev_execution_graders qe ne in
+          let all_cycles =
+            ne.ne_samples
+            |> List.map (fun (s : Metrics.sample) -> s.cycle)
+            |> List.sort_uniq Int.compare in
+          let (t_pairs, k_pairs) = paired_cycle_metrics ne.ne_samples all_cycles in
+          let total_t =
+            all_cycles
+            |> List.filter (fun c ->
+                   match cycle_time_for ~prefix:"grade" ~require_positive_active:false ~cycle:c ne.ne_samples with
+                   | Some (g, _) when g > 0. -> true
+                   | _ -> false)
+            |> List.length
+            |> max (List.length t_pairs) in
+          let total_k =
+            all_cycles
+            |> List.filter (fun c -> sum_cycle_metric ~cycle:c "grade.tokens_out" ne.ne_samples > 0.)
+            |> List.length
+            |> max (List.length k_pairs) in
+          let gt = List.fold_left (fun acc (_, g, _) -> acc +. g) 0. t_pairs in
+          let at = List.fold_left (fun acc (_, _, a) -> acc +. a) 0. t_pairs in
+          let go = List.fold_left (fun acc (_, g, _) -> acc +. g) 0. k_pairs in
+          let ao = List.fold_left (fun acc (_, _, a) -> acc +. a) 0. k_pairs in
+          let paired_k_cycles = List.map (fun (c, _, _) -> c) k_pairs in
+          let n_roles =
+            let paired_samples =
+              List.filter (fun (s : Metrics.sample) -> List.mem s.cycle paired_k_cycles) ne.ne_samples in
+            match max_roles_in_samples paired_samples with
+            | Some n -> n
+            | None -> node_role_count ~graders:ev.ev_execution_graders qe ne.ne_node in
           let role_mult = float_of_int n_roles in
           let cut_mult = cutover_tok_mult ne.ne_diff_churn in
           let tok_mult = 1.5 *. role_mult *. cut_mult in
-          let time_inv = gt > 180. && at > 0. && gt > 1.5 *. at in
-          let tok_inv = tok_inverted ~diff_churn:ne.ne_diff_churn ~grade_out:go ~author_out:ao ~n_roles in
+          let time_inv = t_pairs <> [] && gt > 180. && at > 0. && gt > 1.5 *. at in
+          let tok_inv =
+            k_pairs <> []
+            && tok_inverted ~diff_churn:ne.ne_diff_churn ~grade_out:go ~author_out:ao ~n_roles in
           if time_inv then
+            let paired_t_cycles = List.map (fun (c, _, _) -> c) t_pairs in
+            let g_kind = kind_of_paired ~prefix:"grade" ~require_positive_active:false paired_t_cycles ne.ne_samples in
+            let a_kind = kind_of_paired ~prefix:"author" ~require_positive_active:true paired_t_cycles ne.ne_samples in
             let ratio = gt /. at in
+            let n_t = List.length t_pairs in
+            let observed =
+              if n_t < total_t then
+                Printf.sprintf "grade %.0fs vs author %.0fs (%.2fx; %d/%d cycles)" gt at ratio n_t total_t
+              else
+                Printf.sprintf "grade %.0fs vs author %.0fs (%.2fx)" gt at ratio in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
-                   observed = Printf.sprintf "grade %.0fs vs author %.0fs (%.2fx)" gt at ratio;
+                   observed;
                    threshold = "> 180s & > 1.5x author";
                    evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
-                   summary = Printf.sprintf "grading %s (%.0fs) exceeded 1.5x author %s (%.0fs)"
-                               (time_label g_kind) gt (time_label a_kind) at }
+                   summary = Printf.sprintf "grading %s (%.0fs) exceeded 1.5x author %s (%.0fs) across %d/%d paired cycles"
+                               (time_label g_kind) gt (time_label a_kind) at n_t total_t }
           else if tok_inv then
             let mult_s = fmt_mult tok_mult in
             let floor_k = 25. *. role_mult *. cut_mult in
@@ -695,13 +779,19 @@ let plug_grade_inversion ev =
                 Printf.sprintf "> %s & grade.tokens_out > %s author (%d roles)%s"
                   floor_s mult_s n_roles cut_tag
               else Printf.sprintf "> %s & grade.tokens_out > %s author%s" floor_s mult_s cut_tag in
+            let n_k = List.length k_pairs in
+            let observed =
+              if n_k < total_k then
+                Printf.sprintf "grade %.0f vs author %.0f tok_out (%d/%d cycles)" go ao n_k total_k
+              else
+                Printf.sprintf "grade %.0f vs author %.0f tok_out" go ao in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
-                   observed = Printf.sprintf "grade %.0f vs author %.0f tok_out" go ao;
+                   observed;
                    threshold;
                    evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
-                   summary = Printf.sprintf "grader output tokens (%.0f) exceeded %s author output tokens (%.0f)"
-                     go mult_s ao }
+                   summary = Printf.sprintf "grader output tokens (%.0f) exceeded %s author output tokens (%.0f) across %d/%d paired cycles"
+                     go mult_s ao n_k total_k }
           else None) qe.qe_nodes) ev.ev_quests
 
 (* 6. coverage_gap: grade/handoff edges > 0 with 0 samples; skips legacy pre-metrics quests *)
@@ -907,30 +997,52 @@ type diff_hunk = {
   h_added : string list;
 }
 
-let needs_test_patch (entries : (string * (int * int) option) list) =
-  match entries with
-  | [] -> false
-  | _ ->
-      let rec go has_del sum_a sum_d = function
-        | [] -> has_del && sum_a > sum_d
-        | (p, Some (a, d)) :: rest when is_test_path p && a > 0 && a >= d ->
-            go (has_del || d > 0) (sum_a + a) (sum_d + d) rest
-        | _ -> false in
-      go false 0 0 entries
+type ocaml_tok =
+  | Ident of string
+  | Str of string
+  | Char of string
+  | Sym of string
 
-let parse_u0_hunks (patch : string) : diff_hunk list option =
+let is_ocaml_path raw_path =
+  let lower = String.lowercase_ascii (String.trim raw_path) in
+  Filename.check_suffix lower ".ml" || Filename.check_suffix lower ".mli"
+
+let diff_git_header_path ln =
+  let prefix = "diff --git " in
+  let plen = String.length prefix in
+  if not (String.starts_with ~prefix ln) then None
+  else
+    let rest = String.sub ln plen (String.length ln - plen) in
+    let len = String.length rest in
+    if String.starts_with ~prefix:"a/" rest && len >= 7 && (len - 5) mod 2 = 0 then
+      let n = (len - 5) / 2 in
+      let a_path = String.sub rest 2 n in
+      let sep = String.sub rest (2 + n) 3 in
+      let b_path = String.sub rest (5 + n) n in
+      if sep = " b/" && a_path = b_path && a_path <> "" then Some a_path else None
+    else None
+
+let parse_u0_hunks (patch : string) : (string * diff_hunk list) list option =
   let lines = String.split_on_char '\n' patch in
-  let flush cur_opt acc =
+  let flush_hunk cur_opt hunks_rev =
     match cur_opt with
-    | None -> acc
+    | None -> hunks_rev
     | Some (rem_rev, add_rev) ->
-        { h_removed = List.rev rem_rev; h_added = List.rev add_rev } :: acc in
-  let rec go in_hunk seen_file seen_hunk_in_file cur_opt acc = function
+        { h_removed = List.rev rem_rev; h_added = List.rev add_rev } :: hunks_rev in
+  let flush_file path_opt hunks_rev cur_opt files_rev =
+    match path_opt with
+    | None -> Ok files_rev
+    | Some p ->
+        let hunks = List.rev (flush_hunk cur_opt hunks_rev) in
+        if p = "" || hunks = [] then Error ()
+        else if List.exists (fun (ep, _) -> ep = p) files_rev then Error ()
+        else Ok ((p, hunks) :: files_rev) in
+  let rec go in_hunk cur_path hunks_rev cur_hunk files_rev = function
     | [] ->
-        if seen_file && not seen_hunk_in_file then None
-        else
-          let hunks = List.rev (flush cur_opt acc) in
-          if hunks = [] then None else Some hunks
+        (match flush_file cur_path hunks_rev cur_hunk files_rev with
+         | Error () -> None
+         | Ok [] -> None
+         | Ok fs -> Some (List.rev fs))
     | raw_ln :: rest ->
         let n = String.length raw_ln in
         let ln =
@@ -939,22 +1051,154 @@ let parse_u0_hunks (patch : string) : diff_hunk list option =
         if String.starts_with ~prefix:"Binary files " ln
            || String.starts_with ~prefix:"GIT binary patch" ln then None
         else if String.starts_with ~prefix:"diff --git " ln then
-          if seen_file && not seen_hunk_in_file then None
-          else go false true false None (flush cur_opt acc) rest
+          (match flush_file cur_path hunks_rev cur_hunk files_rev with
+           | Error () -> None
+           | Ok files_rev' ->
+               go false (diff_git_header_path ln) [] None files_rev' rest)
+        else if (not in_hunk) && String.starts_with ~prefix:"+++ b/" ln then
+          let p = String.sub ln 6 (String.length ln - 6) in
+          go false (Some p) hunks_rev cur_hunk files_rev rest
+        else if (not in_hunk) && String.starts_with ~prefix:"--- a/" ln && cur_path = None then
+          let p = String.sub ln 6 (String.length ln - 6) in
+          go false (Some p) hunks_rev cur_hunk files_rev rest
         else if String.starts_with ~prefix:"@@ " ln then
-          go true seen_file true (Some ([], [])) (flush cur_opt acc) rest
+          if cur_path = None then None
+          else go true cur_path (flush_hunk cur_hunk hunks_rev) (Some ([], [])) files_rev rest
         else if in_hunk && ln <> "\\ No newline at end of file" then
-          (match cur_opt with
+          (match cur_hunk with
            | Some (rem_rev, add_rev) when String.starts_with ~prefix:"-" ln ->
                let body = String.sub ln 1 (String.length ln - 1) in
-               go in_hunk seen_file seen_hunk_in_file (Some (body :: rem_rev, add_rev)) acc rest
+               go in_hunk cur_path hunks_rev (Some (body :: rem_rev, add_rev)) files_rev rest
            | Some (rem_rev, add_rev) when String.starts_with ~prefix:"+" ln ->
                let body = String.sub ln 1 (String.length ln - 1) in
-               go in_hunk seen_file seen_hunk_in_file (Some (rem_rev, body :: add_rev)) acc rest
-           | _ -> go in_hunk seen_file seen_hunk_in_file cur_opt acc rest)
+               go in_hunk cur_path hunks_rev (Some (rem_rev, body :: add_rev)) files_rev rest
+           | _ -> go in_hunk cur_path hunks_rev cur_hunk files_rev rest)
         else
-          go in_hunk seen_file seen_hunk_in_file cur_opt acc rest in
-  go false false false None [] lines
+          go in_hunk cur_path hunks_rev cur_hunk files_rev rest in
+  go false None [] None [] lines
+
+(* Pure OCaml stdlib lexical normalizer (Ticket #111): strips whitespace and
+   balanced nested (* ... *) comments while preserving string literals verbatim
+   and lexing polymorphic type variables ('a) cleanly without misreading them
+   as character literals. Fails closed (None) on unterminated comments/strings
+   or stray comment closers. *)
+let ocaml_code_tokens (src : string) : ocaml_tok list option =
+  let n = String.length src in
+  let is_ws = function ' ' | '\t' | '\r' | '\n' -> true | _ -> false in
+  let is_digit = function '0' .. '9' -> true | _ -> false in
+  let is_oct = function '0' .. '7' -> true | _ -> false in
+  let is_hex = function '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false in
+  let is_ident_start = function 'a' .. 'z' | 'A' .. 'Z' | '_' -> true | _ -> false in
+  let is_ident_cont = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> true | _ -> false in
+  let is_qstr_id = function 'a' .. 'z' | '_' -> true | _ -> false in
+  let match_qstr_open i =
+    if i >= n || src.[i] <> '{' then None
+    else
+      let rec scan j =
+        if j >= n then None
+        else if src.[j] = '|' then Some (String.sub src (i + 1) (j - i - 1), j + 1)
+        else if is_qstr_id src.[j] then scan (j + 1)
+        else None in
+      scan (i + 1) in
+  let scan_qstr id start =
+    let closer = "|" ^ id ^ "}" in
+    let clen = String.length closer in
+    match Tx.find_from src start closer with
+    | None -> None
+    | Some k -> Some (String.sub src start (k - start), k + clen) in
+  let scan_dstr start =
+    let rec go i =
+      if i >= n then None
+      else if src.[i] = '\\' then
+        if i + 1 < n then go (i + 2) else None
+      else if src.[i] = '"' then Some (String.sub src start (i - start), i + 1)
+      else go (i + 1) in
+    go start in
+  let match_char_lit i =
+    if i + 2 >= n || src.[i] <> '\'' then None
+    else if src.[i + 1] = '\\' then
+      if i + 3 < n && src.[i + 3] = '\''
+         && (match src.[i + 2] with 'n' | 't' | 'r' | 'b' | '\\' | '\'' | '"' | ' ' -> true | _ -> false)
+      then Some (i + 4)
+      else if i + 5 < n && is_digit src.[i + 2] && is_digit src.[i + 3] && is_digit src.[i + 4] && src.[i + 5] = '\''
+      then Some (i + 6)
+      else if i + 5 < n && src.[i + 2] = 'x' && is_hex src.[i + 3] && is_hex src.[i + 4] && src.[i + 5] = '\''
+      then Some (i + 6)
+      else if i + 6 < n && src.[i + 2] = 'o' && is_oct src.[i + 3] && is_oct src.[i + 4] && is_oct src.[i + 5] && src.[i + 6] = '\''
+      then Some (i + 7)
+      else None
+    else if src.[i + 1] <> '\'' && src.[i + 1] <> '\n' && src.[i + 2] = '\'' then
+      Some (i + 3)
+    else None in
+  let skip_comment start =
+    let rec go i depth =
+      if depth = 0 then Some i
+      else if i >= n then None
+      else if i + 1 < n && src.[i] = '(' && src.[i + 1] = '*' then
+        go (i + 2) (depth + 1)
+      else if i + 1 < n && src.[i] = '*' && src.[i + 1] = ')' then
+        go (i + 2) (depth - 1)
+      else if src.[i] = '\'' then
+        (match match_char_lit i with
+         | Some next_i -> go next_i depth
+         | None -> go (i + 1) depth)
+      else if src.[i] = '"' then
+        (match scan_dstr (i + 1) with
+         | Some (_, next_i) -> go next_i depth
+         | None -> None)
+      else if src.[i] = '{' then
+        (match match_qstr_open i with
+         | Some (id, body_start) ->
+             (match scan_qstr id body_start with
+              | Some (_, next_i) -> go next_i depth
+              | None -> None)
+         | None -> go (i + 1) depth)
+      else go (i + 1) depth in
+    go start 1 in
+  let rec lex i acc =
+    if i >= n then Some (List.rev acc)
+    else if is_ws src.[i] then lex (i + 1) acc
+    else if i + 1 < n && src.[i] = '(' && src.[i + 1] = '*' then
+      (match skip_comment (i + 2) with
+       | Some next_i -> lex next_i acc
+       | None -> None)
+    else if i + 1 < n && src.[i] = '*' && src.[i + 1] = ')' then
+      None
+    else if src.[i] = '"' then
+      (match scan_dstr (i + 1) with
+       | Some (s, next_i) -> lex next_i (Str s :: acc)
+       | None -> None)
+    else if src.[i] = '{' then
+      (match match_qstr_open i with
+       | Some (id, body_start) ->
+           (match scan_qstr id body_start with
+            | Some (s, next_i) -> lex next_i (Str s :: acc)
+            | None -> None)
+       | None -> lex (i + 1) (Sym "{" :: acc))
+    else if src.[i] = '\'' then
+      (match match_char_lit i with
+       | Some next_i -> lex next_i (Char (String.sub src i (next_i - i)) :: acc)
+       | None -> lex (i + 1) (Sym "'" :: acc))
+    else if is_ident_start src.[i] then
+      let rec stop j = if j < n && is_ident_cont src.[j] then stop (j + 1) else j in
+      let j = stop (i + 1) in
+      lex j (Ident (String.sub src i (j - i)) :: acc)
+    else if is_digit src.[i] then
+      let rec stop j =
+        if j < n && (is_ident_cont src.[j] || src.[j] = '.') then stop (j + 1) else j in
+      let j = stop (i + 1) in
+      lex j (Ident (String.sub src i (j - i)) :: acc)
+    else
+      lex (i + 1) (Sym (String.make 1 src.[i]) :: acc) in
+  lex 0 []
+
+let is_comment_only_ocaml_hunks (hunks : diff_hunk list) : bool =
+  hunks <> []
+  && List.for_all (fun (h : diff_hunk) ->
+         match ocaml_code_tokens (String.concat "\n" h.h_removed),
+               ocaml_code_tokens (String.concat "\n" h.h_added) with
+         | Some rt, Some at -> rt = at
+         | _ -> false) hunks
 
 (* Strip balanced OCaml (* ... *) and C/JS /* ... */ block comments across lines
    while respecting double-quoted strings, then drop blank or line-comment-only
@@ -1104,25 +1348,41 @@ let shared_case_table hunks =
           | _ -> false)
   | _ -> false
 
-let is_strengthening_test_patch ~single_file (patch : string) =
-  match parse_u0_hunks patch with
-  | None | Some [] -> false
-  | Some hunks ->
-      let strengthens h =
-        match h.h_removed with
-        | [] -> true
-        | removed ->
-            let add_code = h.h_added in
-            let rem_code = filter_code_lines removed in
-            let add_a = count_assertions add_code in
-            let rem_a = count_assertions rem_code in
-            List.length add_code > List.length rem_code
-            && add_a >= rem_a
-            && (add_a > rem_a || non_ws_chars add_code > non_ws_chars rem_code) in
-      let code = List.map (fun h -> { h with h_added = filter_code_lines h.h_added }) hunks in
-      List.for_all (fun h -> not (List.exists has_weakening_marker h.h_added)) hunks
-      && List.for_all (fun h -> h.h_added <> []) code
-      && (List.for_all strengthens code || (single_file && shared_case_table code))
+let is_strengthening_test_file ~single_file (path, (hunks : diff_hunk list)) =
+  hunks <> []
+  && List.for_all (fun h -> not (List.exists has_weakening_marker h.h_added)) hunks
+  &&
+  let code =
+    List.map (fun h -> { h_removed = filter_code_lines h.h_removed; h_added = filter_code_lines h.h_added }) hunks in
+  if not (List.for_all (fun h -> h.h_added <> []) code) then false
+  else
+    let strict_strengthens h =
+      match h.h_removed with
+      | [] -> true
+      | rem_code ->
+          let add_code = h.h_added in
+          let add_a = count_assertions add_code in
+          let rem_a = count_assertions rem_code in
+          List.length add_code > List.length rem_code
+          && add_a >= rem_a
+          && (add_a > rem_a || non_ws_chars add_code > non_ws_chars rem_code) in
+    let ocaml_fixture_strengthens () =
+      let all_add = List.concat_map (fun h -> h.h_added) code in
+      let all_rem = List.concat_map (fun h -> h.h_removed) code in
+      let file_grows =
+        List.length all_add > List.length all_rem
+        && non_ws_chars all_add > non_ws_chars all_rem in
+      file_grows
+      && List.for_all (fun h ->
+             if count_assertions h.h_removed > 0 then strict_strengthens h
+             else true) code in
+    List.for_all strict_strengthens code
+    || (is_ocaml_path path && ocaml_fixture_strengthens ())
+    || (single_file && shared_case_table code)
+
+let is_strengthening_test_files ~single_file (files : (string * diff_hunk list) list) =
+  files <> []
+  && List.for_all (is_strengthening_test_file ~single_file) files
 
 let is_additive_test_only_commit (c : post_land_commit) =
   match c.plc_files with
@@ -1134,11 +1394,33 @@ let is_additive_test_only_commit (c : post_land_commit) =
             | _ -> false)
           fs in
       if strictly_additive then true
-      else if needs_test_patch fs then
-        (match c.plc_patch with
-         | Some patch -> is_strengthening_test_patch ~single_file:(List.length fs = 1) patch
-         | None -> false)
-      else false
+      else
+        let has_test = List.exists (fun (p, _) -> is_test_path p) fs in
+        let stats_valid =
+          List.for_all
+            (function
+              | (p, Some (a, _)) when is_test_path p -> a > 0
+              | (_, Some _) -> true
+              | (_, None) -> false)
+            fs in
+        if not (has_test && stats_valid) then false
+        else
+          (match c.plc_patch with
+           | None -> false
+           | Some patch ->
+               (match parse_u0_hunks patch with
+                | None -> false
+                | Some file_hunks ->
+                    let file_paths = List.map fst fs |> List.sort String.compare in
+                    let patch_paths = List.map fst file_hunks |> List.sort String.compare in
+                    if file_paths <> patch_paths then false
+                    else
+                      let test_files, prod_files =
+                        List.partition (fun (p, _) -> is_test_path p) file_hunks in
+                      test_files <> []
+                      && List.for_all (fun (p, hunks) ->
+                             is_ocaml_path p && is_comment_only_ocaml_hunks hunks) prod_files
+                      && is_strengthening_test_files ~single_file:(List.length fs = 1) test_files))
   | _ -> false
 
 let plug_post_land_commits ev =
@@ -1290,19 +1572,42 @@ let plug_full_gate_in_author ev =
                      summary = Printf.sprintf "author ran make check-full %dx in one cycle; use make check for inner loop" n }
             else None) qe.qe_traces) ev.ev_quests
 
-(* 11. context_bloat / compact_advisory: harness-aware (>150k claude/pi, >500k agy)
-       or turns > 45 emits Minor context_bloat; author context in [80%, 100%] of
-       ctx_limit (400k..500k agy, 120k..150k claude/pi) emits mutually exclusive
+(* 11. context_bloat / compact_advisory (Ticket #105): model-aware effective
+       context ceiling (400k / 320k advisory for 1M-class models to prevent
+       context rot; 200k / 160k advisory for 200k-class models; harness
+       fallback 500k agy / 150k claude/pi strictly when jt_model is unknown or
+       other). Exceeding ctx_limit or turns > 45 emits Minor context_bloat;
+       author context in [80%, 100%] of ctx_limit emits mutually exclusive
        Minor compact_advisory. Deduplicated per (quest, jt_run) keeping highest
-       band then peak context/turns so one multi-node inline author session emits
-       only its highest-band finding, never double-firing both rules. *)
+       band then peak context/turns so one multi-node inline author session
+       emits only its highest-band finding, never double-firing both rules. *)
+let is_1m_model m =
+  m = "neon" || String.starts_with ~prefix:"neon-" m
+  || m = "carbon" || String.starts_with ~prefix:"carbon-" m
+  || String.ends_with ~suffix:"-1m" m
+  || String.ends_with ~suffix:"[1m]" m
+  || String.starts_with ~prefix:"gemini-2.5-" m
+  || String.starts_with ~prefix:"gemini-3-" m
+  || String.starts_with ~prefix:"gemini-4-" m
+
+let is_200k_model m =
+  m = "astra" || String.starts_with ~prefix:"astra-" m
+  || String.starts_with ~prefix:"claude-" m
+  || String.starts_with ~prefix:"gpt-" m
+  || String.starts_with ~prefix:"grok-" m
+
+let context_limit_of_trace (tr : Tx.joined_trace) : string * int =
+  let m = String.lowercase_ascii (String.trim tr.jt_model) in
+  if is_1m_model m then (m, 400_000)
+  else if is_200k_model m then (m, 200_000)
+  else if String.starts_with ~prefix:"agy:" tr.jt_run then ("agy", 500_000)
+  else ("claude/pi", 150_000)
+
 let plug_context_bloat ev =
   List.concat_map (fun qe ->
       let best_by_run = Hashtbl.create 8 in
       List.iter (fun (tr : Tx.joined_trace) ->
-          let is_agy = String.starts_with ~prefix:"agy:" tr.jt_run in
-          let harness = if is_agy then "agy" else "claude/pi" in
-          let ctx_limit = if is_agy then 500_000 else 150_000 in
+          let (label, ctx_limit) = context_limit_of_trace tr in
           let advisory_limit = (ctx_limit * 80) / 100 in
           let turn_limit = 45 in
           let last_step = match List.rev tr.jt_events with
@@ -1314,10 +1619,10 @@ let plug_context_bloat ev =
                     { rule = "context_bloat"; layer = Session; severity = Minor;
                       quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                       observed = Printf.sprintf "%dk tok (%d turns)" (tr.jt_context_end / 1000) tr.jt_turns;
-                      threshold = Printf.sprintf "> %dk tok (%s)" (ctx_limit / 1000) harness;
+                      threshold = Printf.sprintf "> %dk tok (%s)" (ctx_limit / 1000) label;
                       evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
                       summary = Printf.sprintf "%s context reached %dk tokens (> %dk %s limit)"
-                                  tr.jt_role (tr.jt_context_end / 1000) (ctx_limit / 1000) harness })
+                                  tr.jt_role (tr.jt_context_end / 1000) (ctx_limit / 1000) label })
             else if tr.jt_turns > turn_limit then
               Some ((2, tr.jt_context_end, tr.jt_turns),
                     { rule = "context_bloat"; layer = Session; severity = Minor;
@@ -1331,10 +1636,10 @@ let plug_context_bloat ev =
                     { rule = "compact_advisory"; layer = Session; severity = Minor;
                       quest = qe.qe_quest; node = tr.jt_node; cycle = tr.jt_cycle;
                       observed = Printf.sprintf "%dk tok (%d turns)" (tr.jt_context_end / 1000) tr.jt_turns;
-                      threshold = Printf.sprintf ">= %dk tok (80%% of %s limit)" (advisory_limit / 1000) harness;
+                      threshold = Printf.sprintf ">= %dk tok (80%% of %s limit)" (advisory_limit / 1000) label;
                       evidence_ref = Printf.sprintf "tx:%s#step:%d" tr.jt_path last_step;
                       summary = Printf.sprintf "author context reached %dk tokens (>= 80%% of %dk %s limit); run /compact before next node"
-                                  (tr.jt_context_end / 1000) (ctx_limit / 1000) harness })
+                                  (tr.jt_context_end / 1000) (ctx_limit / 1000) label })
             else None in
           match cand with
           | None -> ()
@@ -2173,14 +2478,21 @@ let session_turn_floor ?(pad_s = 120.) ~event_min_ts ~mention_min_ts () =
    Real quests with ledger entries scope to [first_edge_ts - pad, upper] so
    shared multi-quest sessions never starve the 200-row cap on earlier quests
    (Ticket #14). Proposed quests (no ledger) and explicit pre-induct phases
-   (init | red-ink) fall back to session_turn_floor. *)
-let quest_window_bounds ?(pad_s = 120.) ~ledger_window ~fin_max_ts ~session_floor ~phase () =
+   (init | red-ink) fall back to session_turn_floor. When a session is
+   explicitly Red-Ink-associated (Ticket #115), callers pass ?red_ink_floor to
+   widen the lower bound strictly for that session without relaxing unrelated
+   sessions. *)
+let quest_window_bounds ?(pad_s = 120.) ?red_ink_floor ~ledger_window ~fin_max_ts ~session_floor ~phase () =
   let pre_induct = match phase with Some ("init" | "red-ink") -> true | _ -> false in
   match ledger_window with
   | None -> (session_floor, None)
   | Some _ when pre_induct -> (session_floor, None)
   | Some lw ->
-      let min_ts = Some (lw.lw_first_ts -. pad_s) in
+      let base_min = lw.lw_first_ts -. pad_s in
+      let min_ts =
+        match red_ink_floor with
+        | Some ri_lo -> Some (Float.min base_min ri_lo)
+        | None -> Some base_min in
       let max_ts =
         if not lw.lw_terminal then None
         else

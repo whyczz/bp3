@@ -723,7 +723,7 @@ cat > "$bleed_agy/conv-c48968f5/.system_generated/logs/transcript_full.jsonl" <<
 EOF
 
 out_qa_hl=$(bp warden human-log 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
-assert jq -e '.ok == true and ([.interactions[].step] == [10, 20, 860])' <<< "$out_qa_hl" >/dev/null
+assert jq -e '.ok == true and ([.interactions[].step] == [1, 2, 10, 20, 860]) and ([.interactions[].phase] == ["red-ink", "red-ink", "induct", "induct", "fin"])' <<< "$out_qa_hl" >/dev/null
 out_qa_w=$(bp warden 2026-12-04-qalpha --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
 assert jq -e '.ok == true and .human_turns_count == 3 and all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_qa_w" >/dev/null
 out_qb_hl=$(bp warden human-log 2026-12-05-qbeta --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$bleed_agy")
@@ -820,12 +820,12 @@ mkdir -p \
   "$olap_agy/c-corr/.system_generated/logs" \
   "$olap_agy/c-craft/.system_generated/logs" \
   "$olap_agy/c-rc/.system_generated/logs"
-# Author window: ~285s active (260s tool + 25s handoff), 35,914 tok_out, 497k context_end (must clear 500k agy context_bloat)
+# Author window: ~285s active (260s tool + 25s handoff), 35,914 tok_out, 317k context_end (clears 320k advisory / 400k gemini-3-pro ceiling)
 cat > "$olap_agy/c-auth/.system_generated/logs/transcript.jsonl" <<EOF
 {"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T09:59:00Z","content":"kickoff"}
 {"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:00:10Z","model":"gemini-3-pro","input_tokens":10000,"output_tokens":15000,"cache_read_tokens":0,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"make check\""}}]}
 {"step_index":2,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:04:30Z","content":"ok"}
-{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:04:40Z","model":"gemini-3-pro","input_tokens":470000,"output_tokens":20914,"cache_read_tokens":6086,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-10-qolap n node-olap-5 e handoff --commit $short_o5 --reason olap5\""}}]}
+{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:04:40Z","model":"gemini-3-pro","input_tokens":290000,"output_tokens":20914,"cache_read_tokens":6086,"tool_calls":[{"name":"run_command","args":{"CommandLine":"\"bp3 q 2026-12-10-qolap n node-olap-5 e handoff --commit $short_o5 --reason olap5\""}}]}
 {"step_index":4,"source":"TOOL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T10:04:55Z","content":"{\"ok\":true,\"state\":\"handed_off\"}"}
 EOF
 # 3-role grade panel: max active_s = 360s (10:05:10..10:11:10 via 240s tool + steps), total tokens_out = 123,085 (3.43x)
@@ -1445,5 +1445,262 @@ stbp q c q-4-2 --file docs/quests/q-4-2/quest.json >/dev/null
 out_st_two=$(stbp warden q-4-1 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "multi_active_quest")' <<< "$out_st_two" >/dev/null
 stbp harness desk release --quest q-3-1 >/dev/null
+
+# 28. Ticket #105: Model-aware context_bloat / compact_advisory thresholds
+mkdir -p docs/quests/2026-12-18-qmctx
+cat > docs/quests/2026-12-18-qmctx/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qmctx","status":"proposed","date":"2026-12-18","title":"ModelCtx","tldr":"Verify model-aware context limits.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-18-qmctx/quest.json && git commit -qm "docs: frame qmctx"
+bp q c 2026-12-18-qmctx --file docs/quests/2026-12-18-qmctx/quest.json >/dev/null
+echo mctx >> a.txt && git add a.txt && git commit -qm "feat: qmctx n1"
+sha_mc=$(git rev-parse HEAD)
+short_mc=${sha_mc:0:7}
+bp q 2026-12-18-qmctx n n1 e handoff --commit "$sha_mc" --reason "mctx" >/dev/null
+bp q 2026-12-18-qmctx n n1 e grade --verdict ship --reason "clean" >/dev/null
+sqlite3 "$BP3_DB" "
+  UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='2026-12-18-qmctx' AND node='n1' AND edge='create';
+  UPDATE ledger_events SET ts='2026-12-18T10:05:00Z' WHERE quest='2026-12-18-qmctx' AND node='n1' AND edge='handoff';
+  UPDATE ledger_events SET ts='2026-12-18T10:06:00Z' WHERE quest='2026-12-18-qmctx' AND node='n1' AND edge='grade';
+"
+run_mctx_case() {
+  local label="$1" model="$2" in_tok="$3"
+  local pdir="$work/mctx-$label"
+  mkdir -p "$pdir"
+  cat > "$pdir/2026-12-18_$label.jsonl" <<EOF
+{"type":"session","version":3,"id":"$label","timestamp":"2026-12-18T09:59:00.000Z","cwd":"$work/repo"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-18T09:59:05.000Z","message":{"role":"user","content":"work"}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-18T10:04:40.000Z","message":{"role":"assistant","model":"$model","provider":"test","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"bp3 q 2026-12-18-qmctx n n1 e handoff --commit $short_mc --reason mctx"}}],"usage":{"input":$in_tok,"output":500,"cacheRead":0,"cacheWrite":0,"totalTokens":$((in_tok + 500))}}}
+{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-12-18T10:04:50.000Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"{\"ok\":true,\"state\":\"handed_off\",\"commit\":\"$sha_mc\"}"}],"isError":false}}
+EOF
+  bp warden 2026-12-18-qmctx --dir "$work/empty" --pi-dir "$pdir" --agy-dir "$work/empty"
+}
+out_mc_neon140=$(run_mctx_case neon140 gemini-4-neon 139500)
+assert jq -e 'all(.findings[]; .rule != "compact_advisory" and .rule != "context_bloat")' <<< "$out_mc_neon140" >/dev/null
+out_mc_carbon140=$(run_mctx_case carbon140 carbon 139500)
+assert jq -e 'all(.findings[]; .rule != "compact_advisory" and .rule != "context_bloat")' <<< "$out_mc_carbon140" >/dev/null
+out_mc_neon330=$(run_mctx_case neon330 gemini-4-neon 329500)
+assert jq -e 'any(.findings[]; .rule == "compact_advisory" and (.threshold | contains("320k")) and (.threshold | contains("gemini-4-neon"))) and all(.findings[]; .rule != "context_bloat")' <<< "$out_mc_neon330" >/dev/null
+out_mc_neon410=$(run_mctx_case neon410 gemini-4-neon 409500)
+assert jq -e 'any(.findings[]; .rule == "context_bloat" and (.threshold | contains("400k")) and (.threshold | contains("gemini-4-neon"))) and all(.findings[]; .rule != "compact_advisory")' <<< "$out_mc_neon410" >/dev/null
+out_mc_astra165=$(run_mctx_case astra165 astra 164500)
+assert jq -e 'any(.findings[]; .rule == "compact_advisory" and (.threshold | contains("160k")) and (.threshold | contains("astra"))) and all(.findings[]; .rule != "context_bloat")' <<< "$out_mc_astra165" >/dev/null
+out_mc_sonnet165=$(run_mctx_case sonnet165 claude-sonnet-4-6 164500)
+assert jq -e 'any(.findings[]; .rule == "compact_advisory" and (.threshold | contains("160k")) and (.threshold | contains("claude-sonnet-4-6"))) and all(.findings[]; .rule != "context_bloat")' <<< "$out_mc_sonnet165" >/dev/null
+
+# 29. Tickets #117 & #133: paired grade_inversion + blocked-only cycle separation & timing.blocked_s
+mkdir -p docs/quests/2026-12-18-qcycles
+cat > docs/quests/2026-12-18-qcycles/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qcycles","status":"proposed","date":"2026-12-18","title":"CyclesCal","tldr":"Verify paired grade_inversion and blocked-cycle separation.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"nblk","title":"BlockedNode","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"ninv","title":"PartialInv","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-18-qcycles/quest.json && git commit -qm "docs: frame qcycles"
+bp q c 2026-12-18-qcycles --file docs/quests/2026-12-18-qcycles/quest.json >/dev/null
+echo blk1 >> a.txt && git add a.txt && git commit -qm "feat: nblk c1"
+sha_b1=$(git rev-parse HEAD)
+bp q 2026-12-18-qcycles n nblk e handoff --commit "$sha_b1" --reason "c1" >/dev/null
+bp q 2026-12-18-qcycles n nblk e grade --verdict needs_fix --reason "[major] fix edge" >/dev/null
+bp q 2026-12-18-qcycles n nblk e block --reason "owner pause" >/dev/null
+BP3_DECIDER=human bp q 2026-12-18-qcycles n nblk e resume --reason "owner resumed" >/dev/null
+# Simulate cycle bump on resume (as when blocked while bound) and exact 11884s blocked dwell
+echo blk2 >> a.txt && git add a.txt && git commit -qm "feat: nblk c2"
+sha_b2=$(git rev-parse HEAD)
+bp q 2026-12-18-qcycles n nblk e handoff --commit "$sha_b2" --reason "c2" >/dev/null
+bp q 2026-12-18-qcycles n nblk e grade --verdict ship --reason "clean" >/dev/null
+sqlite3 "$BP3_DB" "
+  UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='create';
+  UPDATE ledger_events SET ts='2026-12-18T10:05:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='handoff' AND commit_sha='$sha_b1';
+  UPDATE ledger_events SET ts='2026-12-18T10:06:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='grade' AND verdict='needs_fix';
+  UPDATE ledger_events SET ts='2026-12-18T10:08:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='block';
+  UPDATE ledger_events SET ts='2026-12-18T13:26:04Z', cycle=3 WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='resume';
+  UPDATE ledger_events SET ts='2026-12-18T13:30:04Z', cycle=3 WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='handoff' AND commit_sha='$sha_b2';
+  UPDATE ledger_events SET ts='2026-12-18T13:32:04Z', cycle=3 WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='grade' AND verdict='ship';
+"
+# Node ninv: 3 grade cycles, only 1 author cycle measured -> must NOT fabricate grade_inversion
+echo inv1 >> a.txt && git add a.txt && git commit -qm "feat: ninv c1"
+sha_i1=$(git rev-parse HEAD)
+bp q 2026-12-18-qcycles n ninv e handoff --commit "$sha_i1" --reason "i1" >/dev/null
+bp q 2026-12-18-qcycles n ninv e grade --verdict ship --reason "ok" >/dev/null
+repo_id_qc=$(sqlite3 "$BP3_DB" "SELECT repo_id FROM repos LIMIT 1;")
+sqlite3 "$BP3_DB" "
+  INSERT INTO metrics (repo_id, quest, node, ts, metric, value_json, unit, cycle, run_id, harness, model) VALUES
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:00:00Z', 'grade.active_s', '100', 's', 1, 'pi:g1', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:00:00Z', 'author.active_s', '150', 's', 1, 'pi:a1', 'author-window', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:05:00Z', 'grade.active_s', '120', 's', 2, 'pi:g2', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:10:00Z', 'grade.active_s', '140', 's', 3, 'pi:g3', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:00:00Z', 'grade.tokens_out', '12000', 'tokens', 1, 'pi:g1', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:00:00Z', 'author.tokens_out', '15000', 'tokens', 1, 'pi:a1', 'author-window', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:05:00Z', 'grade.tokens_out', '15000', 'tokens', 2, 'pi:g2', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:10:00Z', 'grade.tokens_out', '18000', 'tokens', 3, 'pi:g3', 'grade-transcripts', 'gemini-4-neon');
+"
+out_qc_m=$(bp q 2026-12-18-qcycles metrics r)
+assert jq -e '.nodes.nblk.cycles["2"].timing.blocked_s == 11884' <<< "$out_qc_m" >/dev/null
+out_qc_w=$(bp warden 2026-12-18-qcycles --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "human_steer" and .node == "nblk") and all(.findings[]; .rule != "cycle_outlier" and .rule != "grade_inversion")' <<< "$out_qc_w" >/dev/null
+
+# 30. Tickets #111 & #112: comment-only OCaml prod + tests and OCaml fixture replacements
+mkdir -p docs/quests/2026-12-18-qdiff src test
+cat > docs/quests/2026-12-18-qdiff/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qdiff","status":"proposed","date":"2026-12-18","title":"DiffCal","tldr":"Verify OCaml comment and fixture coverage classification.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"src/evidence.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > src/evidence.ml <<'EOF'
+let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* old *)
+let banner = "(* old comment *)"
+EOF
+cat > test/test_progress.ml <<'EOF'
+let mk_fixture name =
+  (name, 1)
+let check_base () =
+  assert_equal 1 (snd (mk_fixture "a"))
+EOF
+git add docs/quests/2026-12-18-qdiff/quest.json src/evidence.ml test/test_progress.ml && git commit -qm "docs: frame qdiff"
+bp q c 2026-12-18-qdiff --file docs/quests/2026-12-18-qdiff/quest.json >/dev/null
+git checkout -q -b quest/2026-12-18-qdiff
+echo "let v = 1" >> src/evidence.ml
+git add src/evidence.ml && git commit -qm "feat: qdiff n1"
+sha_d1=$(git rev-parse HEAD)
+bp q 2026-12-18-qdiff n n1 e handoff --commit "$sha_d1" --reason "d1" >/dev/null
+bp q 2026-12-18-qdiff n n1 e grade --verdict ship --reason "clean" >/dev/null
+
+# Commit 1 (#111): comment-only edit in src/evidence.ml (with 'a signature) + new probe in test/test_tree_cli.ml -> Minor post_land_test_coverage
+cat > src/evidence.ml <<'EOF'
+(* Clarified polymorphic signature (don't mutate acc) *)
+let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* new *)
+let banner = "(* old comment *)"
+let v = 1
+EOF
+cat > test/test_tree_cli.ml <<'EOF'
+let case_tree_probe _ =
+  assert_equal 1 1
+EOF
+git add src/evidence.ml test/test_tree_cli.ml && git commit -qm "test(tree): add probes + clarify comment"
+out_d_111=$(bp warden 2026-12-18-qdiff --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "1 commits") and all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_d_111" >/dev/null
+
+# Commit 2 (#112): existing test/test_progress.ml with +16/-2 non-assertion fixture replacement -> Minor post_land_test_coverage (2 commits total)
+cat > test/test_progress.ml <<'EOF'
+let mk_fixture ?(score = 1) name =
+  (name, score)
+let check_base () =
+  assert_equal 1 (snd (mk_fixture "a"))
+let case_p1 _ =
+  let x = mk_fixture ~score:2 "b" in
+  assert_equal 2 (snd x);
+  assert_equal "b" (fst x)
+let case_p2 _ =
+  let x = mk_fixture ~score:3 "c" in
+  assert_equal 3 (snd x);
+  assert_equal "c" (fst x)
+let case_p3 _ =
+  let x = mk_fixture ~score:4 "d" in
+  assert_equal 4 (snd x);
+  assert_equal "d" (fst x)
+let case_p4 _ =
+  let x = mk_fixture ~score:5 "e" in
+  assert_equal 5 (snd x);
+  assert_equal "e" (fst x)
+EOF
+git add test/test_progress.ml && git commit -qm "test(progress): extend fixture and add 4 cases"
+out_d_112=$(bp warden 2026-12-18-qdiff --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "2 commits") and all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_d_112" >/dev/null
+
+# Commit 3 (#111 negative): string-literal edit containing (* comment *) -> Major post_land_bugfix
+cat > src/evidence.ml <<'EOF'
+(* Clarified polymorphic signature (don't mutate acc) *)
+let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* new *)
+let banner = "(* new comment *)"
+let v = 1
+EOF
+echo 'let case_tree_probe2 _ = assert_equal 2 2' >> test/test_tree_cli.ml
+git add src/evidence.ml test/test_tree_cli.ml && git commit -qm "fix: change string literal"
+out_d_neg=$(bp warden 2026-12-18-qdiff --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits") and any(.findings[]; .rule == "post_land_test_coverage" and .observed == "2 commits")' <<< "$out_d_neg" >/dev/null
+git checkout -q master
+
+# 31. Ticket #115: Red Ink session joins across released draft desk + compaction (plus negative unrelated-session LGTM)
+mkdir -p docs/quests/2026-12-18-qri-compact docs/quests/2026-12-18-qri-unrel
+cat > docs/quests/2026-12-18-qri-compact/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qri-compact","status":"proposed","date":"2026-12-18","title":"RedInkCompact","tldr":"Verify Red Ink session join across compaction and draft release.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r","-> ok:true"],"success_picture":["s"],"preflight_research":{"mode":"full","summary":"s","files_read":["a.txt"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["i"],"out":["o"]},"design":{"layout":["a.txt"],"names":["ri.1"],"concepts":["c"],"alternatives_considered":[{"option":"x","why_rejected":"y"}]},"nodes":[{"id":"node-ri-1-compact","node":"ri.1","title":"compact-red-ink-join","tldr":"Land compact red-ink node cleanly.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > docs/quests/2026-12-18-qri-unrel/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qri-unrel","status":"proposed","date":"2026-12-18","title":"RedInkUnrel","tldr":"Verify unrelated session LGTM stays unverified.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r","-> ok:true"],"success_picture":["s"],"preflight_research":{"mode":"full","summary":"s","files_read":["a.txt"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["i"],"out":["o"]},"design":{"layout":["a.txt"],"names":["ri.1"],"concepts":["c"],"alternatives_considered":[{"option":"x","why_rejected":"y"}]},"nodes":[{"id":"node-ri-1-unrel","node":"ri.1","title":"unrel-red-ink-check","tldr":"Land unrel red-ink node cleanly.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-18-qri-compact/quest.json docs/quests/2026-12-18-qri-unrel/quest.json && git commit -qm "docs: frame qri-compact and qri-unrel"
+
+# Run Red Ink on an isolated draft desk across two compacted sessions (s1 via BP3_SESSION_ID, s2 via PI_SESSION_ID), then release the draft desk
+d_ri=$(bp harness desk prepare --draft red-ink-2026-12-18-qri-compact | jq -r .path)
+(cd "$d_ri" && env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-s1 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink start --quest 2026-12-18-qri-compact >/dev/null)
+(cd "$d_ri" && env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-s1 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink tick 2026-12-18-qri-compact >/dev/null)
+(cd "$d_ri" && env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-s1 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink advance 2026-12-18-qri-compact --owner-quote "shape lgtm from s1" >/dev/null)
+(cd "$d_ri" && env -u BP3_SESSION_ID PI_SESSION_ID=pi-ri-s2 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink tick 2026-12-18-qri-compact >/dev/null)
+(cd "$d_ri" && env -u BP3_SESSION_ID PI_SESSION_ID=pi-ri-s2 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink advance 2026-12-18-qri-compact --owner-quote "output lgtm from compacted s2" >/dev/null)
+(cd "$d_ri" && env -u BP3_SESSION_ID PI_SESSION_ID=pi-ri-s2 BP3_DB="$BP3_DB" BP3_Q_BIN="$work/repo/g-bin" "$work/repo/bin/bp3" red-ink finish 2026-12-18-qri-compact >/dev/null)
+bp harness desk release --draft red-ink-2026-12-18-qri-compact >/dev/null
+
+# Backdate Red Ink events to 2 hours before induct so ledger window would exclude them without red_ink_floor
+t_rc_now=$(date -u +%s)
+t_rc_ri=$((t_rc_now - 7200))
+sqlite3 "$BP3_DB" "
+  UPDATE red_ink_events SET ts='$(iso_of "$t_rc_ri")' WHERE target_slug='2026-12-18-qri-compact' AND seq=1;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 10)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=2;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 20)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=3;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 40)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=4;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 60)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=5;
+  UPDATE red_ink_events SET ts='$(iso_of $((t_rc_ri + 70)))' WHERE target_slug='2026-12-18-qri-compact' AND seq=6;
+"
+
+# Induct & land qri-compact later in a third session conv-induct-s3
+bp q c 2026-12-18-qri-compact --file docs/quests/2026-12-18-qri-compact/quest.json >/dev/null
+echo qrc >> a.txt && git add a.txt && git commit -qm "feat: qri-compact n1"
+sha_rc1=$(git rev-parse HEAD)
+bp q 2026-12-18-qri-compact n node-ri-1-compact e handoff --commit "$sha_rc1" --reason "rc1" >/dev/null
+bp q 2026-12-18-qri-compact n node-ri-1-compact e grade --verdict ship --reason "clean" >/dev/null
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES ($repo_id, '2026-12-18-qri-compact', 'conv-induct-s3', 'agy', '$(iso_of "$t_rc_now")', '$(iso_of "$t_rc_now")', '[{\"phase\":\"induct\",\"ts\":$t_rc_now}]');"
+
+rc_agy="$work/rc-agy"
+rc_pi="$work/rc-pi"
+mkdir -p "$rc_agy/conv-ri-s1/.system_generated/logs" "$rc_agy/conv-induct-s3/.system_generated/logs" "$rc_pi"
+cat > "$rc_agy/conv-ri-s1/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of $((t_rc_ri + 15)))","content":"<USER_REQUEST>\nshape lgtm from s1\n</USER_REQUEST>"}
+EOF
+cat > "$rc_pi/2026-12-18_pi-ri-s2.jsonl" <<EOF
+{"type":"session","version":3,"id":"pi-ri-s2","timestamp":"$(iso_of $((t_rc_ri + 35)))","cwd":"$work/repo"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"$(iso_of $((t_rc_ri + 50)))","message":{"role":"user","content":"output lgtm from compacted s2"}}
+EOF
+cat > "$rc_agy/conv-induct-s3/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":10,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of "$t_rc_now")","content":"<USER_REQUEST>\n/induct 2026-12-18-qri-compact\n</USER_REQUEST>"}
+EOF
+
+out_rc_w=$(bp warden 2026-12-18-qri-compact --dir "$work/empty" --pi-dir "$rc_pi" --agy-dir "$rc_agy")
+assert jq -e '.ok == true and all(.findings[]; .rule != "red_ink_lgtm_unverified")' <<< "$out_rc_w" >/dev/null
+out_rc_hl=$(bp warden human-log 2026-12-18-qri-compact --dir "$work/empty" --pi-dir "$rc_pi" --agy-dir "$rc_agy")
+assert jq -e '.ok == true and any(.interactions[]; .session_id == "conv-ri-s1" and .phase == "red-ink" and (.human_said | contains("shape lgtm from s1"))) and any(.interactions[]; .session_id == "pi-ri-s2" and .phase == "red-ink" and (.human_said | contains("output lgtm from compacted s2"))) and any(.interactions[]; .session_id == "conv-induct-s3" and .phase == "induct")' <<< "$out_rc_hl" >/dev/null
+
+# Negative regression: unrelated session containing "lgtm" at matching timestamp MUST still fire red_ink_lgtm_unverified
+env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-real BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 red-ink start --quest 2026-12-18-qri-unrel >/dev/null
+env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-real BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 red-ink advance 2026-12-18-qri-unrel --owner-quote "lgtm" >/dev/null
+env -u PI_SESSION_ID BP3_SESSION_ID=conv-ri-real BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 red-ink finish 2026-12-18-qri-unrel --cancel >/dev/null
+unrel_agy="$work/unrel-agy"
+mkdir -p "$unrel_agy/conv-ri-real/.system_generated/logs" "$unrel_agy/conv-bystander-lgtm/.system_generated/logs"
+t_unrel_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+cat > "$unrel_agy/conv-ri-real/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_unrel_iso","content":"<USER_REQUEST>\n/red-ink 2026-12-18-qri-unrel\n</USER_REQUEST>"}
+EOF
+cat > "$unrel_agy/conv-bystander-lgtm/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_unrel_iso","content":"<USER_REQUEST>\nlgtm\n</USER_REQUEST>"}
+EOF
+out_unrel_w=$(bp warden 2026-12-18-qri-unrel --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unrel_agy")
+assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity == "major" and .evidence_ref == "red-ink:2026-12-18-qri-unrel#shape")' <<< "$out_unrel_w" >/dev/null
+
+# Negative regression 2: induct-only session (ds_red_ink_associated = false) starting within pad_s=120s
+# with an earlier un-markered "lgtm" turn MUST NOT leak into load_red_ink_human_turns or suppress red_ink_lgtm_unverified
+t_ind_later=$((t_rc_now + 60))
+sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES ($repo_id, '2026-12-18-qri-unrel', 'conv-induct-only-unrel', 'agy', '$(iso_of "$t_ind_later")', '$(iso_of "$t_ind_later")', '[{\"phase\":\"induct\",\"ts\":$t_ind_later}]');"
+mkdir -p "$unrel_agy/conv-induct-only-unrel/.system_generated/logs"
+cat > "$unrel_agy/conv-induct-only-unrel/.system_generated/logs/transcript.jsonl" <<EOF
+{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$t_unrel_iso","content":"<USER_REQUEST>\nlgtm\n</USER_REQUEST>"}
+{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"$(iso_of "$t_ind_later")","content":"<USER_REQUEST>\n/induct 2026-12-18-qri-unrel\n</USER_REQUEST>"}
+EOF
+out_unrel_ind=$(bp warden 2026-12-18-qri-unrel --dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$unrel_agy")
+assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity == "major" and .evidence_ref == "red-ink:2026-12-18-qri-unrel#shape")' <<< "$out_unrel_ind" >/dev/null
 
 printf 'warden tests: ok (%s assertions)\n' "$checks"
