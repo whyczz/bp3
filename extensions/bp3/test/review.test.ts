@@ -488,6 +488,33 @@ describe("explicit review binding", () => {
     });
   });
 
+  it("preserves an owner copy on F9 through disconnect, reattachment and detach", async () => {
+    await editor(async (socket, file, expr) => {
+      const review = new ReviewSession(() => {});
+      const target = { socket, members: [{ buffer: 1, file }] };
+      try {
+        expr("execute(\"let g:mapleader=' '\")");
+        const old = await review.bind(target);
+        await review.shortcuts(old, () => "queued", () => {});
+        expr(`execute("lua local m=vim.fn.maparg('<leader>mh','n',false,true); vim.api.nvim_buf_set_keymap(1,'n','<F9>',m.rhs,{desc=m.desc,noremap=true,silent=true})")`);
+        const copy = expr("maparg('<F9>','n')");
+        assert.match(copy, /bp3.hand_back/);
+        expr("execute('nunmap <buffer> <leader>mh')");
+        expr(`chanclose(${old.channel})`);
+        await until(() => !old.current());
+        const fresh = await review.bind(target);
+        await review.shortcuts(fresh, () => "queued", () => {});
+        assert.equal(expr("maparg('<F9>','n')"), copy);
+        expr("execute(\"let g:mapleader=','\")");
+        await review.detach();
+        assert.equal(expr("maparg(' mh','n')"), "");
+        assert.equal(expr("maparg('<F9>','n')"), copy);
+      } finally {
+        await review.close();
+      }
+    });
+  });
+
   it("recovers only the dead owned shortcut after an unexpected disconnect", async () => {
     await editor(async (socket, file, expr) => {
       const target = { socket, members: [{ buffer: 1, file }] };

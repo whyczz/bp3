@@ -283,7 +283,7 @@ function shortcutRhs(channel: number, id: string) {
 
 async function removeShortcut(peer: Peer, buffer: number, channel: number, id: string, deadOnly: boolean) {
   const rhs = shortcutRhs(channel, id);
-  const title = literal("bp3 review " + id);
+  const title = `(${literal("bp3 review " + id + " ")} . sha256(m.lhsraw))`;
   const owned = `filter(nvim_buf_get_keymap(${buffer},'n'), {_,m -> get(m,'desc','') ==# ${title} && ` +
     `get(m,'rhs','') ==# ${rhs} && m.noremap && m.silent})`;
   const dead = deadOnly ? `empty(nvim_get_chan_info(${channel})) && ` : "";
@@ -294,14 +294,16 @@ async function removeShortcut(peer: Peer, buffer: number, channel: number, id: s
 async function shortcut(route: Route, buffer: number) {
   // An unexpected disconnect leaves no channel through which to unmap.
   // At explicit reattach only, recover an exact, now-dead predecessor.
-  const candidates = `filter(nvim_buf_get_keymap(${buffer},'n'), {_,m -> get(m,'desc','') =~# '^bp3 review '})`;
+  const candidates = `filter(nvim_buf_get_keymap(${buffer},'n'), {_,m -> get(m,'desc','') =~# '^bp3 review ' && ` +
+    `m.lhsraw ==# nvim_replace_termcodes('<leader>mh',v:true,v:true,v:true)})`;
   const previous = await route.peer.call("nvim_eval", `len(${candidates}) == 1 ? strpart(get(${candidates}[0],'rhs',''),0,160) : ''`);
   const stale = typeof previous === "string" && /^<Cmd>call rpcnotify\((\d{1,10}),'bp3.hand_back','([0-9a-f-]{36})',/.exec(previous);
   if (stale && Number(stale[1]) > 0 && Number(stale[1]) <= 0xffffffff) {
     await removeShortcut(route.peer, buffer, Number(stale[1]), stale[2], true);
   }
   const rhs = shortcutRhs(route.binding!.channel, route.id);
-  const title = literal("bp3 review " + route.id);
+  // Pin the actual mapped bytes at creation, even if mapleader changes.
+  const title = `${literal("bp3 review " + route.id + " ")} . sha256(nvim_replace_termcodes('<leader>mh',v:true,v:true,v:true))`;
   // Neovim checks both local and global mappings in the set operation.
   await route.peer.call("nvim_eval", `nvim_buf_set_keymap(${buffer},'n','<leader>mh',${rhs},` +
     `{'noremap':v:true,'silent':v:true,'unique':v:true,'desc':${title}})`);
