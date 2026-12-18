@@ -42,11 +42,12 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
   let* slug = match opts.map with Some s -> Ok s | None -> cli_usage "--map needs a map slug" in
   let* () = check_slug_r slug in
   let* () =
-    if not opts.dry_run && not id.decider_human then
+    if not opts.dry_run && not id.decider_human && opts.ack_session = None then
       cli_error Names.e_human_required
         (`Assoc [ ("mode", json_str "map"); ("map", json_str slug) ])
-        "Releasing a map requires a human decision (BP3_DECIDER=human); use --dry-run to preview." 1
+        "Releasing a map requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest); use --dry-run to preview." 1
     else Ok () in
+  let* () = if opts.dry_run then Ok () else Release_io.precheck_ack_replay_opts opts in
 
   let* manifest_opt = Release_io.load_manifest () in
   let manifest_target =
@@ -65,8 +66,8 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
   let* () =
     if opts.dry_run then Ok ()
     else
-      let* () = Release_io.check_clean_dir (current_root ()) in
-      result_iter Release_io.check_clean_dir map_wts in
+      Release_io.check_worktree_blockers
+        (Release_io.collect_worktree_blockers (current_root () :: map_wts)) in
 
   let root = current_root () in
   let lm = Quest_map_io.load_map_from_ref ~root ~slug (Some map_branch) in
@@ -145,6 +146,8 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       else None) lm.lm_spec.quests in
 
   let map_status_after = Quest_map.map_status_to_string Quest_map.Map_landed in
+  let repo_name = Release_io.repo_slug_of manifest_opt in
+  let source_commit_ts = Release_io.commit_epoch source_tip in
 
   let max_attempts = 3 in
   let rec try_release attempt =
@@ -153,12 +156,44 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       | Some s -> Ok s
       | None -> cli_not_found "branch" target in
     let target_wts = Release_io.worktrees_on_branch target_ref in
+    let blockers =
+      Release_io.collect_worktree_blockers (current_root () :: target_wts @ map_wts) in
+    let prev_sv = Release.latest_semver_tag (Release_io.list_v_tags ()) in
+    let prev_tag = Option.map Release.format_tag prev_sv in
+    let next_sv = Release.next_semver prev_sv bump in
+    let next_ver = Option.map Release.format_semver next_sv in
+    let tag_opt = Option.map Release.format_tag next_sv in
+    let gh_repo =
+      if opts.no_gh || tag_opt = None then None
+      else match Release.classify_remote (Release_io.remote_url opts.remote) with
+        | Release.GitHub r -> Some r
+        | Release.Local_tag -> None in
+    let release_kind =
+      match tag_opt, gh_repo with
+      | None, _ -> "none"
+      | Some _, Some _ -> "github"
+      | Some _, None -> "git_tag" in
+    let scope = {
+      Release.ps_repo = repo_name;
+      ps_mode = "map";
+      ps_target_id = slug;
+      ps_source_sha = source_tip;
+      ps_target_branch = target;
+      ps_target_base_sha = target_tip;
+      ps_tag = tag_opt;
+      ps_no_gh = opts.no_gh;
+      ps_no_deploy = opts.no_install;
+      ps_remote = opts.remote;
+    } in
+    let preview_digest = Release.preview_digest_of_scope scope in
     let* () =
       if opts.dry_run then Ok ()
+      else Release_io.check_worktree_blockers blockers in
+    let* auth =
+      if opts.dry_run then Ok Release.Manual_human
       else
-        let* () = Release_io.check_clean_dir (current_root ()) in
-        let* () = result_iter Release_io.check_clean_dir target_wts in
-        result_iter Release_io.check_clean_dir map_wts in
+        Release_io.validate_release_auth ~opts ~id ~scope
+          ~computed_digest:preview_digest ~source_commit_ts in
 
     let* (strategy, drift, base_tree, parents, verified_merged) =
       if is_ancestor target_tip source_tip then
@@ -190,22 +225,6 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
               if opts.dry_run then Ok "none"
               else Release_io.verify_merged_tree ~merged_tree ~parents:[ target_tip; source_tip ] ~drift:d ~attempt in
             Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified) in
-
-    let prev_sv = Release.latest_semver_tag (Release_io.list_v_tags ()) in
-    let prev_tag = Option.map Release.format_tag prev_sv in
-    let next_sv = Release.next_semver prev_sv bump in
-    let next_ver = Option.map Release.format_semver next_sv in
-    let tag_opt = Option.map Release.format_tag next_sv in
-    let gh_repo =
-      if opts.no_gh || tag_opt = None then None
-      else match Release.classify_remote (Release_io.remote_url opts.remote) with
-        | Release.GitHub r -> Some r
-        | Release.Local_tag -> None in
-    let release_kind =
-      match tag_opt, gh_repo with
-      | None, _ -> "none"
-      | Some _, Some _ -> "github"
-      | Some _, None -> "git_tag" in
 
     let commits = Release_io.commits_since prev_tag source_tip in
     let notes =
@@ -283,6 +302,9 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         ("installed_prefix", `Null);
         ("deploy_status", json_str "skipped");
         ("deployments", `List []);
+        ("ready_to_release", `Bool (blockers = []));
+        ("worktree_blockers", `List (List.map Release_io.worktree_blocker_to_json blockers));
+        ("preview_digest", json_str preview_digest);
         ("dry_run", `Bool true);
         ("notes", json_str notes.Release.body);
       ] @ ticket_fields
@@ -336,9 +358,11 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         | None -> Ok None in
 
       let* () = Store.check_write_ready_r () in
+      let* ack_row_id = Release_io.claim_release_ack_r ~scope ~id auth in
 
       match Release_io.try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
       | Error err_s ->
+          Release_io.rollback_release_ack_opt ack_row_id;
           if attempt >= max_attempts then
             cli_error Names.e_stale_world
               (`Assoc [ ("target", json_str target); ("tag", Release_io.opt_json tag_opt);
@@ -356,11 +380,12 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
               | Some (_, qs, _, _, qtext) when Release_io.quest_promoted_info qtext = None ->
                   Release_io.append_quest_promote_line ~quest:q ~from_st:qs.st ~commit:new_tip
                     ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
-                    ~release_kind ~reason ~id
+                    ~release_kind ~reason ~id ~auth
               | _ -> Ok ()) promoted in
+          let decider = Store.decider_to_string id.decider in
           let* () =
             Map_store.promote_map ~root ~slug ~branch:map_branch ~commit_sha:new_tip
-              ~decider:"human" ~reason in
+              ~decider ~reason in
           let treasons = Release_io.ticket_close_reason ~label:("map " ^ slug) ~tag_opt ~commit:new_tip in
           let (ticket_fields, ticket_warnings) =
             Release_io.close_tickets_fields ~dry_run:false ~reason:treasons ~ids:map_closes_tickets in
@@ -372,7 +397,6 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
             | _ -> Ok None in
           let (released_desks, kept_desks, branch_deleted, warnings) =
             Worktree.cleanup_map ~slug ~target ~source_tip:new_tip ~dry_run:false in
-          let decider = Store.decider_to_string id.decider in
           let* (installed_prefix, pd) =
             Release_io.run_post_tag_deploy ?on_release_deploy ~opts ~target_wts ~tag_opt
               ~next_ver ~new_tip ~decider () in
@@ -408,6 +432,8 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
               ("installed_prefix", Release_io.opt_json installed_prefix);
               ("deploy_status", json_str pd.pd_status);
               ("deployments", `List pd.pd_deployments);
+              ("preview_digest", json_str preview_digest);
+            ] @ Release_io.auth_verdict_fields ~id auth @ [
               ("dry_run", `Bool false);
               ("notes", json_str notes.Release.body);
             ] @ ticket_fields

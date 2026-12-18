@@ -614,4 +614,133 @@ echo "$out_bad_ct" | jq -e '.ok == false and .error.code == "E_INVALID_SPEC"' >/
 [ "$(git -C "$r9" rev-parse refs/heads/master)" = "$m_before_bad" ] || fail "malformed closes_tickets moved master!"
 [ "$(git -C "$r9" tag -l)" = "$t_before_bad" ] || fail "malformed closes_tickets created tag!"; ok
 
+# 14. Ticket #122: dry-run worktree_blockers + preview_digest, chat-LGTM acked release, pre-CAS retry, replay guard
+ack_home="$work/ack_home"
+ack_repo="$work/ack_repo"
+ack_db="$work/ack_bp3.sqlite"
+ack_desks="$work/ack_desks"
+mkdir -p "$ack_home" "$ack_repo/plans" "$ack_repo/docs/quests/q-ack" "$ack_desks"
+cp "$root"/plans/*.yaml "$ack_repo/plans/"
+printf '{"version":1,"repo":"ack-fx","lifecycle":"alpha","execution":{"gate":"true"}}\n' > "$ack_repo/backpack.json"
+printf '0.0.0\n' > "$ack_repo/VERSION"
+cat > "$ack_repo/docs/quests/q-ack/quest.json" <<'EOF'
+{
+  "version": 1, "quest": "q-ack", "status": "proposed",
+  "title": "Chat-LGTM Ack Release", "tldr": "End-to-end acked release fixture.",
+  "bump": "minor",
+  "chapters": {"nodes": [{"id": "n1", "title": "N1", "kind": "direct", "intent": "i", "output": "o",
+    "acceptance": {"objective": "o", "prove_by": ["true"], "done_when": "d"}}]}
+}
+EOF
+git -C "$ack_repo" init -q -b master
+git -C "$ack_repo" config user.email "t@example.com"
+git -C "$ack_repo" config user.name "Tester"
+git -C "$ack_repo" add -A && git -C "$ack_repo" commit -qm "base ack repo"
+
+ack_bp3() {
+  (cd "$ack_repo" && env -u BP3_ROOT HOME="$ack_home" BP3_DB="$ack_db" BP3_DESKS_DIR="$ack_desks" BP3_HARNESS=pi BP3_MODEL=gpt-5 BP3_Q_BIN="$qbin" "$root/bin/bp3" "$@")
+}
+
+ack_bp3 q c q-ack --file docs/quests/q-ack/quest.json >/dev/null
+qack_desk=$(ack_bp3 harness desk prepare --quest q-ack --base master | jq -r .path)
+printf 'feature work\n' > "$qack_desk/feat.txt"
+git -C "$qack_desk" add feat.txt && git -C "$qack_desk" commit -qm "feat: q-ack work"
+qack_sha=$(git -C "$qack_desk" rev-parse HEAD)
+(cd "$qack_desk" && env -u BP3_ROOT HOME="$ack_home" BP3_DB="$ack_db" BP3_DESKS_DIR="$ack_desks" BP3_HARNESS=pi BP3_MODEL=gpt-5 BP3_Q_BIN="$qbin" "$root/bin/bp3" q q-ack n n1 e handoff --commit "$qack_sha" --reason "done" >/dev/null)
+# Advance master with a disjoint code commit so merge path exercises verify_merged_tree
+printf 'master drift\n' > "$ack_repo/master-code.txt"
+git -C "$ack_repo" add master-code.txt && git -C "$ack_repo" commit -qm "chore: disjoint master commit"
+
+# 14a. Dirty checkout surfaced in --dry-run (deduplicated worktree_blockers[], ready_to_release=false) and fails E_DIRTY_TREE on apply
+printf 'uncommitted\n' > "$ack_repo/dirty.tmp"
+out_dirty_dry=$(ack_bp3 release q-ack --dry-run --no-gh --no-deploy) || fail "dirty dry-run should still exit 0: $out_dirty_dry"
+echo "$out_dirty_dry" | jq -e '.ok == true and .dry_run == true and .ready_to_release == false and (.worktree_blockers | length) == 1 and .worktree_blockers[0].branch == "master" and .worktree_blockers[0].changed_count == 1 and (.preview_digest | test("^[0-9a-f]{32}$"))' >/dev/null || fail "dirty dry-run json: $out_dirty_dry"
+dirty_digest=$(echo "$out_dirty_dry" | jq -r .preview_digest)
+rc=0; out_dirty_apply=$(ack_bp3 release q-ack --no-gh --no-deploy --ack-session sess-ack-1 --ack-step 6 --preview-digest "$dirty_digest" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "dirty ack apply rc=$rc: $out_dirty_apply"
+echo "$out_dirty_apply" | jq -e '.ok == false and .error.code == "E_DIRTY_TREE" and (.error.facts.worktree_blockers | length) == 1' >/dev/null || fail "dirty ack apply code: $out_dirty_apply"
+rm -f "$ack_repo/dirty.tmp"
+
+# 14b. Clean checkout -> ready_to_release=true + deterministic preview_digest
+out_clean_dry=$(ack_bp3 release q-ack --dry-run --no-gh --no-deploy) || fail "clean dry-run failed: $out_clean_dry"
+echo "$out_clean_dry" | jq -e '.ok == true and .ready_to_release == true and (.worktree_blockers | length) == 0 and .tag == "v0.1.0" and (.preview_digest | test("^[0-9a-f]{32}$"))' >/dev/null || fail "clean dry-run json: $out_clean_dry"
+ack_digest=$(echo "$out_clean_dry" | jq -r .preview_digest)
+
+# Create HOME-isolated Pi transcript fixture under $ack_home/.pi/agent/sessions/<pi-slug>/
+ack_repo_real=$(cd "$ack_repo" && pwd -P)
+pi_slug="--$(printf '%s' "${ack_repo_real#/}" | tr '/' '-')--"
+pi_sdir="$ack_home/.pi/agent/sessions/$pi_slug"
+mkdir -p "$pi_sdir"
+pi_ts_after=$(date -u -v+60S '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d '+60 seconds' '+%Y-%m-%dT%H:%M:%SZ')
+cat > "$pi_sdir/2026-12-18T12-00-00Z_sess-ack-1.jsonl" <<EOF
+{"type":"session","id":"sess-ack-1","timestamp":"$pi_ts_after"}
+{"type":"message","timestamp":"$pi_ts_after","message":{"role":"assistant","content":[{"type":"text","text":"Red Ink Slice 1 shape looks clean."}]}}
+{"type":"message","timestamp":"$pi_ts_after","message":{"role":"user","content":[{"type":"text","text":"LGTM"}]}}
+{"type":"message","timestamp":"$pi_ts_after","message":{"role":"toolResult","toolCallId":"c1","isError":false,"content":[{"type":"text","text":"{\"ok\":true,\"quest\":\"q-ack\",\"tag\":\"v0.1.0\",\"preview_digest\":\"$ack_digest\"}"}]}}
+{"type":"message","timestamp":"$pi_ts_after","message":{"role":"assistant","content":[{"type":"text","text":"Release preview for q-ack v0.1.0 (preview_digest $ack_digest). Ready to ship?"}]}}
+{"type":"message","timestamp":"$pi_ts_after","message":{"role":"user","content":[{"type":"text","text":"LGTM, ship it!"}]}}
+{"type":"message","timestamp":"$pi_ts_after","message":{"role":"toolResult","toolCallId":"c2","isError":false,"content":[{"type":"text","text":"{\"ok\":true,\"quest\":\"q-ack\",\"tag\":\"v0.1.0\",\"preview_digest\":\"$ack_digest\"}"}]}}
+{"type":"message","timestamp":"$pi_ts_after","message":{"role":"user","content":[{"type":"text","text":"\"LGTM\""}]}}
+{"type":"message","timestamp":"$pi_ts_after","message":{"role":"toolResult","toolCallId":"c3","isError":false,"content":[{"type":"text","text":"{\"ok\":true,\"quest\":\"q-ack\",\"tag\":\"v0.1.0\",\"preview_digest\":\"$ack_digest\"}"}]}}
+{"type":"message","timestamp":"$pi_ts_after","message":{"role":"user","content":[{"type":"text","text":"approve node-n1 human-actor"}]}}
+EOF
+
+# 14c. Usage & invalid ack rejections (latest, --publish-only + ack, generic earlier LGTM, quoted LGTM, node approval, assistant step, scope drift)
+rc=0; out_lat=$(ack_bp3 release q-ack --no-gh --no-deploy --ack-session latest --ack-step 6 --preview-digest "$ack_digest" 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "latest rc=$rc: $out_lat"
+echo "$out_lat" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "latest code: $out_lat"
+rc=0; out_po=$(ack_bp3 release q-ack --publish-only --ack-session sess-ack-1 --ack-step 6 --preview-digest "$ack_digest" 2>&1) || rc=$?
+[ "$rc" -eq 2 ] || fail "publish-only + ack rc=$rc: $out_po"
+echo "$out_po" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "publish-only + ack code: $out_po"
+# Step 3: earlier generic Red Ink LGTM (no preceding release preview) -> E_ACK_INVALID
+rc=0; out_gen=$(ack_bp3 release q-ack --no-gh --no-deploy --ack-session sess-ack-1 --ack-step 3 --preview-digest "$ack_digest" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "generic LGTM rc=$rc: $out_gen"
+echo "$out_gen" | jq -e '.error.code == "E_ACK_INVALID" and .error.facts.reason == "missing_release_preview"' >/dev/null || fail "generic LGTM code: $out_gen"
+# Step 5: assistant turn (not owner turn) -> E_ACK_INVALID
+rc=0; out_asst=$(ack_bp3 release q-ack --no-gh --no-deploy --ack-session sess-ack-1 --ack-step 5 --preview-digest "$ack_digest" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "assistant step rc=$rc: $out_asst"
+echo "$out_asst" | jq -e '.error.code == "E_ACK_INVALID" and .error.facts.reason == "not_owner_turn"' >/dev/null || fail "assistant step code: $out_asst"
+# Step 8: quoted "LGTM" -> E_ACK_INVALID
+rc=0; out_q=$(ack_bp3 release q-ack --no-gh --no-deploy --ack-session sess-ack-1 --ack-step 8 --preview-digest "$ack_digest" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "quoted LGTM rc=$rc: $out_q"
+echo "$out_q" | jq -e '.error.code == "E_ACK_INVALID"' >/dev/null || fail "quoted LGTM code: $out_q"
+# Step 10: node approval only -> E_ACK_INVALID
+rc=0; out_na=$(ack_bp3 release q-ack --no-gh --no-deploy --ack-session sess-ack-1 --ack-step 10 --preview-digest "$ack_digest" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "node approval rc=$rc: $out_na"
+echo "$out_na" | jq -e '.error.code == "E_ACK_INVALID" and .error.facts.reason == "node_approval_only"' >/dev/null || fail "node approval code: $out_na"
+# Toggling --no-deploy changes scope -> E_STALE_WORLD
+rc=0; out_sw=$(ack_bp3 release q-ack --no-gh --ack-session sess-ack-1 --ack-step 6 --preview-digest "$ack_digest" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "scope toggle rc=$rc: $out_sw"
+echo "$out_sw" | jq -e '.error.code == "E_STALE_WORLD"' >/dev/null || fail "scope toggle code: $out_sw"
+
+# 14d. Pre-CAS failure (verify_merged_tree fails) does NOT burn the ack; retry with passing verify succeeds!
+rc=0; out_vf=$(BP3_RELEASE_VERIFY_CMD=false ack_bp3 release q-ack --no-gh --no-deploy --ack-session sess-ack-1 --ack-step 6 --preview-digest "$ack_digest" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "pre-CAS verify failure rc=$rc: $out_vf"
+echo "$out_vf" | jq -e '.error.code == "E_VERIFY_FAILED"' >/dev/null || fail "pre-CAS verify failure code: $out_vf"
+[ "$(sqlite3 "$ack_db" "SELECT COUNT(*) FROM release_acks;")" = "0" ] || fail "pre-CAS verify failure burned release_acks row!"
+
+# 14e. Valid owner turn executes release WITHOUT BP3_DECIDER=human, recording approver & executor separately
+out_ack_ok=$(BP3_RELEASE_VERIFY_CMD=true ack_bp3 release q-ack --no-gh --no-deploy --ack-session sess-ack-1 --ack-step 6 --preview-digest "$ack_digest") || fail "acked release failed: $out_ack_ok"
+echo "$out_ack_ok" | jq -e --arg d "$ack_digest" \
+  '.ok == true and .tag == "v0.1.0" and .approver == "human" and .executor.decider == "agent" and .executor.harness == "pi" and .executor.model == "gpt-5" and .ack.session_id == "sess-ack-1" and .ack.turn_step == 6 and .ack.preview_digest == $d' >/dev/null || fail "acked release json: $out_ack_ok"
+ack_row_cnt=$(sqlite3 "$ack_db" "SELECT COUNT(*) FROM release_acks WHERE session_id='sess-ack-1' AND turn_step=6 AND approver='human' AND executor_decider='agent' AND mode='quest' AND target_id='q-ack' AND release_tag='v0.1.0';")
+[ "$ack_row_cnt" = "1" ] || fail "expected 1 release_acks row, got $ack_row_cnt"
+led_extra=$(sqlite3 "$ack_db" "SELECT json_extract(extra_json, '$.approver') || ':' || json_extract(extra_json, '$.executor.decider') || ':' || json_extract(extra_json, '$.ack.session_id') FROM ledger_events WHERE quest='q-ack' AND edge='promote';")
+[ "$led_extra" = "human:agent:sess-ack-1" ] || fail "unexpected promote extra_json: $led_extra"
+
+# 14f. Duplicate invocation after promote fails E_ACK_REPLAY
+rc=0; out_rep=$(ack_bp3 release q-ack --no-gh --no-deploy --ack-session sess-ack-1 --ack-step 6 --preview-digest "$ack_digest" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "replay rc=$rc: $out_rep"
+echo "$out_rep" | jq -e '.ok == false and .error.code == "E_ACK_REPLAY"' >/dev/null || fail "replay code: $out_rep"
+
+# 14g. Commit drift on --commit acked release fails E_STALE_WORLD
+out_c_dry=$(ack_bp3 release --commit HEAD --dry-run --no-gh --no-deploy) || fail "commit dry-run failed: $out_c_dry"
+c_dig=$(echo "$out_c_dry" | jq -r .preview_digest)
+c_head=$(git -C "$ack_repo" rev-parse HEAD)
+printf 'drift commit\n' > "$ack_repo/drift2.txt"
+git -C "$ack_repo" add drift2.txt && git -C "$ack_repo" commit -qm "chore: drift after dry-run"
+rc=0; out_cd=$(ack_bp3 release --commit "$c_head" --no-gh --no-deploy --ack-session sess-ack-1 --ack-step 99 --preview-digest "$c_dig" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "commit drift rc=$rc: $out_cd"
+echo "$out_cd" | jq -e '.error.code == "E_STALE_WORLD"' >/dev/null || fail "commit drift code: $out_cd"; ok
+
 echo "release-door tests: ok ($checks checks)"

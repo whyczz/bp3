@@ -102,14 +102,17 @@ let extract_edge_tag cmd =
   let is_help_tok t = t = "-h" || t = "--help" in
   let is_quest_verb t =
     List.mem t [ "c"; "create"; "r"; "read"; "u"; "update"; "d"; "delete" ] in
+  let is_help_or_show t = is_help_tok t || t = "--show" in
   let rec go = function
     | "e" :: edge :: _ when List.mem edge Names.all_edges -> Some edge
     | ("u" | "update") :: _node :: edge :: _ when List.mem edge Names.all_edges -> Some edge
+    | "q" :: "approve" :: rest when not (List.exists is_help_or_show rest) ->
+        Some Names.edge_approve
     | "q" :: quest :: "approve" :: node :: rest
       when not (String.starts_with ~prefix:"-" quest)
            && not (is_quest_verb quest)
            && not (String.starts_with ~prefix:"-" node)
-           && not (List.exists is_help_tok rest) ->
+           && not (List.exists is_help_or_show rest) ->
         Some Names.edge_approve
     | _ :: rest -> go rest
     | [] -> None in
