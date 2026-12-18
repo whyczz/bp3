@@ -1,0 +1,60 @@
+(* Practice IDs belong to the catalog, not to a wording or a pack version. *)
+open Syntax.Result_syntax
+
+type kind = Coding | Testing | Profiling | Reference
+
+type entry = {
+  id : string;
+  kind : kind;
+  summary : string;
+  example : string;
+  counterexample : string;
+  rationale : string;
+  reference : string;
+  probe : string;
+}
+
+type pack = { id : string; version : int; entries : entry list }
+type row = { pack_id : string; version : int; entry : entry }
+
+module By_id = Map.Make (String)
+
+type catalog = { versions : int By_id.t; rows : row By_id.t }
+
+let valid_id id =
+  let alnum = function 'a' .. 'z' | '0' .. '9' -> true | _ -> false in
+  String.split_on_char '-' id
+  |> List.for_all (fun part -> part <> "" && String.for_all alnum part)
+
+let blank_field entry =
+  [ "summary", entry.summary; "example", entry.example;
+    "counterexample", entry.counterexample; "rationale", entry.rationale;
+    "reference", entry.reference; "probe", entry.probe ]
+  |> List.find_opt (fun (_, text) -> String.for_all (function ' ' | '\t' .. '\r' -> true | _ -> false) text)
+
+let rec add_entries pack rows = function
+  | [] -> Ok rows
+  | (entry : entry) :: rest ->
+      if not (valid_id entry.id) then Error ("invalid entry id: " ^ entry.id)
+      else if By_id.mem entry.id rows then Error ("duplicate entry id: " ^ entry.id)
+      else match blank_field entry with
+        | Some (field, _) -> Error (entry.id ^ ": blank " ^ field)
+        | None ->
+            let row = { pack_id = pack.id; version = pack.version; entry } in
+            add_entries pack (By_id.add entry.id row rows) rest
+
+let build packs =
+  let rec collect catalog = function
+    | [] -> Ok catalog
+    | pack :: rest ->
+        if not (valid_id pack.id) then Error ("invalid pack id: " ^ pack.id)
+        else if By_id.mem pack.id catalog.versions then Error ("duplicate pack id: " ^ pack.id)
+        else if pack.version <= 0 then Error (pack.id ^ ": nonpositive version")
+        else if pack.entries = [] then Error (pack.id ^ ": empty entries")
+        else
+          let* rows = add_entries pack catalog.rows pack.entries in
+          let versions = By_id.add pack.id pack.version catalog.versions in
+          collect { versions; rows } rest in
+  collect { versions = By_id.empty; rows = By_id.empty } packs
+
+let find catalog id = By_id.find_opt id catalog.rows
