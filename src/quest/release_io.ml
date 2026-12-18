@@ -1319,7 +1319,9 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
                 "git merge-tree failed while preparing CAS merge." 1
           | Ok merged_tree ->
               let d = match git_drifted_files ~source_tip ~target_tip with
-                | Ok drifted -> Release.classify_drift ~quest:opts.quest drifted
+                | Ok drifted ->
+                    Release.classify_drift ~quest:opts.quest ~repo_mode:(repo_mode ())
+                      ~blob_pair:(fun _ -> (None, None)) drifted
                 | Error () -> Release.Code in
               let* verified =
                 if opts.dry_run then Ok "none"

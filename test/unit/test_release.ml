@@ -86,6 +86,25 @@ let sample_meta = {
 (* ---------- gitx.ml version sync ---------- *)
 
 let case_sync_bp3_version_replaces_exact_line_and_fails_closed _ =
+  assert_equal (Some "0.58.0")
+    (Release.extract_bp3_version_literal "let bp3_version = \"0.58.0\"");
+  assert_equal (Some "1.2.3")
+    (Release.extract_bp3_version_literal "  let bp3_version = \"1.2.3\"  ");
+  List.iter (fun bad ->
+    assert_equal ~msg:("must reject literal: " ^ bad) None
+      (Release.extract_bp3_version_literal bad))
+    [
+      "let bp3_version = \"0.58.0\"; evil \"x\"";
+      "let bp3_version = \" 0.58.0 \"";
+      "let bp3_version = \"0.58.0 \"";
+      "let bp3_version = \" 0.58.0\"";
+      "let bp3_version = \"0.58.0\" (* comment *)";
+      "let bp3_version = \"v0.58.0\"";
+      "let bp3_version = \"0.58.0-rc1\"";
+      "let bp3_version = \"0.02.0\"";
+      "let bp3_version = \"\"";
+      "let other = \"0.58.0\"";
+    ];
   let src = "(* header *)\nlet bp3_version = \"0.2.0\"\nlet x = 1\n" in
   (match Release.sync_bp3_version ~new_version:"0.3.0" src with
    | Ok out ->
@@ -94,6 +113,12 @@ let case_sync_bp3_version_replaces_exact_line_and_fails_closed _ =
   (match Release.sync_bp3_version ~new_version:"0.3.0" "let other = 1\n" with
    | Error _ -> ()
    | Ok _ -> assert_failure "expected missing error");
+  (match Release.sync_bp3_version ~new_version:"0.3.0" "let bp3_version = \"0.2.0\"; evil \"x\"\n" with
+   | Error _ -> ()
+   | Ok _ -> assert_failure "expected crafted trailing code error");
+  (match Release.sync_bp3_version ~new_version:"0.3.0" "let bp3_version = \" 0.2.0 \"\n" with
+   | Error _ -> ()
+   | Ok _ -> assert_failure "expected whitespace-padded version error");
   let dup = "let bp3_version = \"0.2.0\"\nlet bp3_version = \"0.2.0\"\n" in
   (match Release.sync_bp3_version ~new_version:"0.3.0" dup with
    | Error _ -> ()
@@ -143,15 +168,115 @@ let case_is_doc_only_path_and_classify_drift _ =
     [ "src/quest/main.ml"; "test/worktree.sh"; "skills/quest/SKILL.md"; "AGENTS.md";
       "CLAUDE.md"; "CONSTRAINTS.md"; "Makefile"; "plans/default.yaml";
       "docs/icebox/../src/x.ml"; "/docs/icebox/a.md"; "docs/icebox/"; "" ];
+  let no_blobs _ = (None, None) in
   assert_equal Release.Doc_only
-    (Release.classify_drift ~quest:q [ "docs/icebox/a.md"; "docs/quests/other/QUEST.md" ]);
+    (Release.classify_drift ~quest:q ~repo_mode:"self" ~blob_pair:no_blobs
+       [ "docs/icebox/a.md"; "docs/quests/other/QUEST.md" ]);
   assert_equal Release.Code
-    (Release.classify_drift ~quest:q [ "docs/icebox/a.md"; "src/quest/main.ml" ]);
+    (Release.classify_drift ~quest:q ~repo_mode:"self" ~blob_pair:no_blobs
+       [ "docs/icebox/a.md"; "src/quest/main.ml" ]);
   assert_equal "none" (Release.drift_kind_to_string Release.None_drift);
   assert_equal "doc_only" (Release.drift_kind_to_string Release.Doc_only);
   assert_equal "code" (Release.drift_kind_to_string Release.Code);
   assert_bool "makefile has lint" (Release.makefile_has_target ~target:"lint" "check: lint\nlint:\n\techo ok\n");
   assert_bool "makefile lacks check-full" (not (Release.makefile_has_target ~target:"check-full" "check: lint\n"))
+
+let case_pure_version_bump_and_classify_drift _ =
+  let q = Some "2026-12-18-my-q" in
+  let gitx_v1 = "(* gitx *)\nlet bp3_version = \"0.58.0\"\nlet x = 1\n" in
+  let gitx_v2 = "(* gitx *)\nlet bp3_version = \"0.59.0\"\nlet x = 1\n" in
+  let pair_of ~path b a p = if p = path then (b, a) else (None, None) in
+  (* Positive: self-mode pure bp3_version bump + doc-only paths -> Doc_only *)
+  assert_bool "self gitx pure bump"
+    (Release.is_pure_version_bump ~repo_mode:"self" ~path:"src/quest/gitx.ml"
+       ~before:(Some gitx_v1) ~after:(Some gitx_v2));
+  assert_equal Release.Doc_only
+    (Release.classify_drift ~quest:q ~repo_mode:"self"
+       ~blob_pair:(pair_of ~path:"src/quest/gitx.ml" (Some gitx_v1) (Some gitx_v2))
+       [ "docs/quests/other/quest.json"; "src/quest/gitx.ml" ]);
+  (* Positive: host-mode pure VERSION bump (with or without trailing newline) -> Doc_only *)
+  assert_bool "host VERSION pure bump with newline"
+    (Release.is_pure_version_bump ~repo_mode:"host" ~path:"VERSION"
+       ~before:(Some "0.58.0\n") ~after:(Some "0.59.0\n"));
+  assert_bool "host VERSION pure bump without newline"
+    (Release.is_pure_version_bump ~repo_mode:"host" ~path:"VERSION"
+       ~before:(Some "0.58.0") ~after:(Some "0.59.0\n"));
+  assert_equal Release.Doc_only
+    (Release.classify_drift ~quest:q ~repo_mode:"host"
+       ~blob_pair:(pair_of ~path:"VERSION" (Some "0.58.0\n") (Some "0.59.0\n"))
+       [ "docs/quests/other/quest.json"; "VERSION" ]);
+  (* Lazy blob_pair: never invoked for doc-only or non-candidate paths *)
+  let blob_calls = ref 0 in
+  let counting_pair _ = incr blob_calls; (None, None) in
+  assert_equal Release.Doc_only
+    (Release.classify_drift ~quest:q ~repo_mode:"self" ~blob_pair:counting_pair
+       [ "docs/icebox/idea.json" ]);
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"self" ~blob_pair:counting_pair
+       [ "src/quest/main.ml" ]);
+  assert_equal 0 !blob_calls;
+  (* Negative: trailing code on bp3_version line -> Code *)
+  let gitx_trailing = "(* gitx *)\nlet bp3_version = \"0.59.0\"; evil \"x\"\nlet x = 1\n" in
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"self"
+       ~blob_pair:(pair_of ~path:"src/quest/gitx.ml" (Some gitx_v1) (Some gitx_trailing))
+       [ "src/quest/gitx.ml" ]);
+  (* Negative: whitespace-padded " 0.58.0 " in gitx.ml -> Code *)
+  let gitx_padded = "(* gitx *)\nlet bp3_version = \" 0.58.0 \"\nlet x = 1\n" in
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"self"
+       ~blob_pair:(pair_of ~path:"src/quest/gitx.ml" (Some gitx_v1) (Some gitx_padded))
+       [ "src/quest/gitx.ml" ]);
+  (* Negative: second line changed in gitx.ml -> Code *)
+  let gitx_extra = "(* gitx *)\nlet bp3_version = \"0.59.0\"\nlet x = 2\n" in
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"self"
+       ~blob_pair:(pair_of ~path:"src/quest/gitx.ml" (Some gitx_v1) (Some gitx_extra))
+       [ "src/quest/gitx.ml" ]);
+  (* Negative: host-mode gitx.ml -> Code *)
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"host"
+       ~blob_pair:(pair_of ~path:"src/quest/gitx.ml" (Some gitx_v1) (Some gitx_v2))
+       [ "src/quest/gitx.ml" ]);
+  (* Negative: self-mode VERSION -> Code *)
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"self"
+       ~blob_pair:(pair_of ~path:"VERSION" (Some "0.58.0\n") (Some "0.59.0\n"))
+       [ "VERSION" ]);
+  (* Negative: whitespace-padded / multi-line / non-semver VERSION -> Code *)
+  List.iter (fun (label, bad_ver) ->
+    assert_equal ~msg:("bad VERSION must be Code: " ^ label) Release.Code
+      (Release.classify_drift ~quest:q ~repo_mode:"host"
+         ~blob_pair:(pair_of ~path:"VERSION" (Some "0.58.0\n") (Some bad_ver))
+         [ "VERSION" ]))
+    [
+      ("leading space", " 0.59.0\n");
+      ("trailing space", "0.59.0 \n");
+      ("crlf", "0.59.0\r\n");
+      ("blank second line", "0.59.0\n\n");
+      ("two versions", "0.59.0\n0.60.0\n");
+      ("v prefix", "v0.59.0\n");
+      ("prerelease", "0.59.0-rc1\n");
+      ("empty", "");
+    ];
+  (* Negative: missing or added blob -> Code *)
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"host"
+       ~blob_pair:(pair_of ~path:"VERSION" None (Some "0.59.0\n"))
+       [ "VERSION" ]);
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"host"
+       ~blob_pair:(pair_of ~path:"VERSION" (Some "0.58.0\n") None)
+       [ "VERSION" ]);
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"self"
+       ~blob_pair:(pair_of ~path:"src/quest/gitx.ml" None (Some gitx_v2))
+       [ "src/quest/gitx.ml" ]);
+  (* Negative: own quest.json alongside pure bump -> Code *)
+  assert_equal Release.Code
+    (Release.classify_drift ~quest:q ~repo_mode:"self"
+       ~blob_pair:(pair_of ~path:"src/quest/gitx.ml" (Some gitx_v1) (Some gitx_v2))
+       [ "docs/quests/2026-12-18-my-q/quest.json"; "src/quest/gitx.ml" ])
 
 (* ---------- QCheck2 properties ---------- *)
 
@@ -181,11 +306,50 @@ let law_classify_drift_monotonic =
       (map (fun s -> "src/" ^ s ^ ".ml")
         (string_size ~gen:(char_range 'a' 'z') (int_range 1 8))))
     (fun (docs, code_file) ->
-      Release.classify_drift ~quest:(Some "q1") docs = Release.Doc_only
-      && Release.classify_drift ~quest:(Some "q1") (code_file :: docs) = Release.Code)
+      let no_blobs _ = (None, None) in
+      Release.classify_drift ~quest:(Some "q1") ~repo_mode:"self" ~blob_pair:no_blobs docs = Release.Doc_only
+      && Release.classify_drift ~quest:(Some "q1") ~repo_mode:"self" ~blob_pair:no_blobs (code_file :: docs) = Release.Code)
 
 let gen_sv =
   QCheck2.Gen.(map3 sv (int_range 0 99) (int_range 0 99) (int_range 0 99))
+
+let law_pure_version_bump_fail_closed =
+  let open QCheck2.Gen in
+  let ident_gen = string_size ~gen:(char_range 'a' 'z') (int_range 1 8) in
+  QCheck2.Test.make ~count:300 ~name:"law_pure_version_bump_fail_closed"
+    ~print:(fun (v1, v2, id) ->
+      Printf.sprintf "%s -> %s (%s)" (Release.format_semver v1) (Release.format_semver v2) id)
+    (triple gen_sv gen_sv ident_gen)
+    (fun (v1, v2, id) ->
+      let s1 = Release.format_semver v1 and s2 = Release.format_semver v2 in
+      let g1 = Printf.sprintf "let header = \"%s\"\nlet bp3_version = \"%s\"\nlet tail = 1\n" id s1 in
+      let g2 = Printf.sprintf "let header = \"%s\"\nlet bp3_version = \"%s\"\nlet tail = 1\n" id s2 in
+      let g2_trail = Printf.sprintf "let header = \"%s\"\nlet bp3_version = \"%s\"; %s \"x\"\nlet tail = 1\n" id s2 id in
+      let g2_pad = Printf.sprintf "let header = \"%s\"\nlet bp3_version = \" %s \"\nlet tail = 1\n" id s2 in
+      let g2_code = Printf.sprintf "let header = \"%s_x\"\nlet bp3_version = \"%s\"\nlet tail = 1\n" id s2 in
+      let self_ok =
+        Release.classify_drift ~quest:(Some "q1") ~repo_mode:"self"
+          ~blob_pair:(fun _ -> (Some g1, Some g2)) [ "src/quest/gitx.ml" ] = Release.Doc_only in
+      let self_rejects =
+        Release.classify_drift ~quest:(Some "q1") ~repo_mode:"self"
+          ~blob_pair:(fun _ -> (Some g1, Some g2_trail)) [ "src/quest/gitx.ml" ] = Release.Code
+        && Release.classify_drift ~quest:(Some "q1") ~repo_mode:"self"
+             ~blob_pair:(fun _ -> (Some g1, Some g2_pad)) [ "src/quest/gitx.ml" ] = Release.Code
+        && Release.classify_drift ~quest:(Some "q1") ~repo_mode:"self"
+             ~blob_pair:(fun _ -> (Some g1, Some g2_code)) [ "src/quest/gitx.ml" ] = Release.Code
+        && Release.classify_drift ~quest:(Some "q1") ~repo_mode:"host"
+             ~blob_pair:(fun _ -> (Some g1, Some g2)) [ "src/quest/gitx.ml" ] = Release.Code in
+      let host_ok =
+        Release.classify_drift ~quest:(Some "q1") ~repo_mode:"host"
+          ~blob_pair:(fun _ -> (Some (s1 ^ "\n"), Some (s2 ^ "\n"))) [ "VERSION" ] = Release.Doc_only in
+      let host_rejects =
+        Release.classify_drift ~quest:(Some "q1") ~repo_mode:"host"
+          ~blob_pair:(fun _ -> (Some (s1 ^ "\n"), Some (" " ^ s2 ^ "\n"))) [ "VERSION" ] = Release.Code
+        && Release.classify_drift ~quest:(Some "q1") ~repo_mode:"host"
+             ~blob_pair:(fun _ -> (Some (s1 ^ "\n"), Some (s2 ^ "\n" ^ id ^ "\n"))) [ "VERSION" ] = Release.Code
+        && Release.classify_drift ~quest:(Some "q1") ~repo_mode:"self"
+             ~blob_pair:(fun _ -> (Some (s1 ^ "\n"), Some (s2 ^ "\n"))) [ "VERSION" ] = Release.Code in
+      self_ok && self_rejects && host_ok && host_rejects)
 
 let gen_active_bump =
   QCheck2.Gen.oneof_list [ Release.Major; Release.Minor; Release.Patch ]
@@ -524,6 +688,7 @@ let () =
        "case_sync_bp3_version_replaces_exact_line_and_fails_closed" >:: case_sync_bp3_version_replaces_exact_line_and_fails_closed;
        "case_render_what_changed_quest_and_commit" >:: case_render_what_changed_quest_and_commit;
        "case_is_doc_only_path_and_classify_drift" >:: case_is_doc_only_path_and_classify_drift;
+       "case_pure_version_bump_and_classify_drift" >:: case_pure_version_bump_and_classify_drift;
        "case_classify_desk_cleanup_covers_all_states" >:: case_classify_desk_cleanup_covers_all_states;
        "case_max_bump_and_render_map_what_changed" >:: case_max_bump_and_render_map_what_changed;
        "case_resolve_bump_pre_prod_soft_clamp" >:: case_resolve_bump_pre_prod_soft_clamp;
@@ -535,6 +700,7 @@ let () =
        QCheck_ounit.to_ounit2_test law_non_docs_prefix_never_doc_only;
        QCheck_ounit.to_ounit2_test law_dotdot_never_doc_only;
        QCheck_ounit.to_ounit2_test law_classify_drift_monotonic;
+       QCheck_ounit.to_ounit2_test law_pure_version_bump_fail_closed;
        QCheck_ounit.to_ounit2_test law_max_bump_monotonic_and_commutative;
        QCheck_ounit.to_ounit2_test law_resolve_bump_matrix;
        QCheck_ounit.to_ounit2_test law_preview_digest_distinguishes_publish_and_sha_toggles;

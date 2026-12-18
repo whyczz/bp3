@@ -31,10 +31,6 @@ let is_doc_only_path ~quest path =
              (match quest with Some q -> slug <> q | None -> true)
          | _ -> false)
 
-let classify_drift ~quest drifted_files =
-  if List.for_all (is_doc_only_path ~quest) drifted_files then Doc_only
-  else Code
-
 let makefile_has_target ~target text =
   let prefix = target ^ ":" in
   String.split_on_char '\n' text
@@ -274,27 +270,70 @@ let classify_remote = function
 
 (* ---------- version file rewriting ---------- *)
 
-let is_bp3_version_line l =
-  let t = String.trim l in
-  let prefix = "let bp3_version = \"" in
-  let plen = String.length prefix and tlen = String.length t in
-  tlen > plen && String.sub t 0 plen = prefix && t.[tlen - 1] = '"'
+let extract_bp3_version_literal line =
+  let t = String.trim line in
+  match Util.strip_prefix ~prefix:"let bp3_version = \"" t with
+  | None -> None
+  | Some rest ->
+      let len = String.length rest in
+      if len < 2 || rest.[len - 1] <> '"' then None
+      else
+        let ver = String.sub rest 0 (len - 1) in
+        if ver <> String.trim ver then None
+        else
+          match parse_semver_str ver with
+          | Some _ -> Some ver
+          | None -> None
 
 let sync_bp3_version ~new_version text =
-  let lines = String.split_on_char '\n' text in
-  let matches = ref 0 in
-  let updated =
-    List.map
-      (fun l ->
-        if is_bp3_version_line l then begin
-          incr matches;
-          Printf.sprintf "let bp3_version = \"%s\"" new_version
-        end else l)
-      lines in
-  match !matches with
-  | 1 -> Ok (String.concat "\n" updated)
+  let (matches, rev_updated) =
+    String.split_on_char '\n' text
+    |> List.fold_left
+         (fun (count, acc) l ->
+           match extract_bp3_version_literal l with
+           | Some _ ->
+               (count + 1, Printf.sprintf "let bp3_version = \"%s\"" new_version :: acc)
+           | None -> (count, l :: acc))
+         (0, []) in
+  match matches with
+  | 1 -> Ok (String.concat "\n" (List.rev rev_updated))
   | 0 -> Error "src/quest/gitx.ml: let bp3_version = \"...\" line not found"
   | n -> Error (Printf.sprintf "src/quest/gitx.ml: expected 1 bp3_version line, found %d" n)
+
+let is_strict_version_file blob =
+  let n = String.length blob in
+  let s =
+    if n > 0 && blob.[n - 1] = '\n' then String.sub blob 0 (n - 1) else blob in
+  not (String.contains s '\n')
+  && s = String.trim s
+  && parse_semver_str s <> None
+
+let is_version_candidate ~repo_mode path =
+  (repo_mode = "self" && path = "src/quest/gitx.ml")
+  || (repo_mode <> "self" && path = "VERSION")
+
+let is_pure_version_bump ~repo_mode ~path ~before ~after =
+  match before, after with
+  | Some b, Some a ->
+      if repo_mode = "self" && path = "src/quest/gitx.ml" then
+        (match sync_bp3_version ~new_version:"0.0.0" b,
+               sync_bp3_version ~new_version:"0.0.0" a with
+         | Ok nb, Ok na -> String.equal nb na
+         | _ -> false)
+      else if repo_mode <> "self" && path = "VERSION" then
+        is_strict_version_file b && is_strict_version_file a
+      else false
+  | _ -> false
+
+let classify_drift ~quest ~repo_mode ~blob_pair drifted_files =
+  let is_safe path =
+    if is_doc_only_path ~quest path then true
+    else if is_version_candidate ~repo_mode path then
+      let (before, after) = blob_pair path in
+      is_pure_version_bump ~repo_mode ~path ~before ~after
+    else false in
+  if List.for_all is_safe drifted_files then Doc_only
+  else Code
 
 (* ---------- "What changed" renderers ---------- *)
 
