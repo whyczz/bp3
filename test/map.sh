@@ -1088,4 +1088,60 @@ for bad_m in \
   echo "$out_bm" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "$bad_m expected E_USAGE: $out_bm"
 done
 
+# 24. Tickets #137/#138: map release shares prepare_merge_and_verify (pure VERSION bump -> Doc_only lint) and clean stdout / conditional TTY stderr progress
+mv_repo="$work/map_ver_repo"
+mv_desks="$work/map_ver_desks"
+mv_db="$work/map_ver_bp3.sqlite"
+mkdir -p "$mv_repo/plans" "$mv_repo/docs/maps/m-ver" "$mv_repo/docs/quests/mvq1" "$mv_repo/docs/icebox" "$mv_desks"
+cp "$root/plans/default.yaml" "$mv_repo/plans/"
+printf '{"version":1,"repo":"mver-fx","lifecycle":"alpha"}\n' > "$mv_repo/backpack.json"
+printf '0.1.0\n' > "$mv_repo/VERSION"
+printf 'lint:\n\t@true\n' > "$mv_repo/Makefile"
+cat > "$mv_repo/docs/quests/mvq1/quest.json" <<'EOF'
+{"version":1,"quest":"mvq1","status":"proposed","title":"MVQ1","tldr":"t1","bump":"minor","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+cat > "$mv_repo/docs/maps/m-ver/map.json" <<'EOF'
+{"version":1,"id":"m-ver","title":"Version Drift Map","tldr":"Verify shared prepare_merge_and_verify + TTY stderr progress","context":"ctx","status":"proposed","tracks":[{"id":"c","title":"Core"}],"quests":[{"slug":"mvq1","track":"c","summary":"Q1","owns":["src/mv/**"]}]}
+EOF
+git -C "$mv_repo" init -q -b master
+git -C "$mv_repo" config user.email "t@example.com"
+git -C "$mv_repo" config user.name "Tester"
+git -C "$mv_repo" add -A && git -C "$mv_repo" commit -qm "init m-ver repo"
+git -C "$mv_repo" tag -a v0.1.0 -m "v0.1.0"
+
+mvbp3() {
+  (cd "$mv_repo" && BP3_ROOT="$mv_repo" BP3_DESKS_DIR="$mv_desks" BP3_DB="$mv_db" "$bin" "$@")
+}
+
+MVDESK=$(mvbp3 harness desk prepare --map m-ver | jq -r .path)
+mvbp3 q c --file docs/quests/mvq1/quest.json >/dev/null
+mvqdesk=$(mvbp3 harness desk prepare --quest mvq1 --base map/m-ver | jq -r .path)
+mkdir -p "$mvqdesk/src/mv" && printf 'mv1\n' > "$mvqdesk/src/mv/a.txt"
+git -C "$mvqdesk" add -A && git -C "$mvqdesk" commit -qm "mvq1 work"
+mvqsha=$(git -C "$mvqdesk" rev-parse HEAD)
+(cd "$mvqdesk" && BP3_ROOT="$mvqdesk" BP3_DESKS_DIR="$mv_desks" BP3_DB="$mv_db" "$bin" q mvq1 n n1 e handoff --commit "$mvqsha" --reason "done" >/dev/null)
+git -C "$MVDESK" merge --no-ff -qm "merge mvq1" quest/mvq1
+mvbp3 harness desk release --quest mvq1 >/dev/null
+
+# Advance master with a pure VERSION bump + doc-only icebox file -> map release must classify Doc_only (lint) and skip BP3_RELEASE_VERIFY_CMD=false
+printf '0.2.0\n' > "$mv_repo/VERSION"
+printf '{"version":1,"slug":"ib-side","status":"frozen","date":"2026-12-18","promoted":null,"title":"side"}\n' > "$mv_repo/docs/icebox/ib-side.json"
+git -C "$mv_repo" add VERSION docs/icebox/ib-side.json && git -C "$mv_repo" commit -qm "chore(release): v0.2.0 version bump + icebox"
+git -C "$mv_repo" tag -a v0.2.0 -m "v0.2.0"
+
+mv_out="$work/mv-pty.stdout"
+# shellcheck disable=SC2016 # intentional positional args inside sh -c
+mv_err=$(
+  cd "$mv_repo" && BP3_ROOT="$mv_repo" BP3_DESKS_DIR="$mv_desks" BP3_DB="$mv_db" \
+    BP3_DECIDER=human BP3_RELEASE_VERIFY_CMD="false" \
+    script -q /dev/null sh -c '"$1" release --map m-ver --no-gh --no-deploy >"$2"' _ "$bin" "$mv_out" </dev/null
+)
+mv_err=$(printf '%s' "$mv_err" | tr -d '\r')
+jq -e '.ok == true and .mode == "map" and .tag == "v0.3.0" and .strategy == "merge" and .drift_kind == "doc_only" and .verified_merged == "lint"' "$mv_out" >/dev/null || fail "m-ver PTY release stdout not clean JSON: $(cat "$mv_out")"
+printf '%s\n' "$mv_err" | grep -qF "bp3 release: verify:" || fail "m-ver PTY stderr missing verify tick: $mv_err"
+printf '%s\n' "$mv_err" | grep -qF "bp3 release: cas:" || fail "m-ver PTY stderr missing cas tick: $mv_err"
+if printf '%s\n' "$mv_err" | grep -qE "bp3 release: (publish|deploy):"; then
+  fail "m-ver PTY --no-gh --no-deploy emitted phantom publish/deploy tick: $mv_err"
+fi
+
 echo "map suite: ok"

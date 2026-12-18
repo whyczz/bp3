@@ -743,4 +743,161 @@ rc=0; out_cd=$(ack_bp3 release --commit "$c_head" --no-gh --no-deploy --ack-sess
 [ "$rc" -eq 1 ] || fail "commit drift rc=$rc: $out_cd"
 echo "$out_cd" | jq -e '.error.code == "E_STALE_WORLD"' >/dev/null || fail "commit drift code: $out_cd"; ok
 
+# --- 15. Fast version-bump drift (#137) & conditional TTY stderr phase progress (#138) ---
+
+# 15a. Host-mode stacked release after pure VERSION bump skips BP3_RELEASE_VERIFY_CMD=false (drift_kind=doc_only, verified_merged=lint)
+r10="$work/stacked-host-ver"
+make_host_repo "$r10"
+printf '0.5.0\n' > "$r10/VERSION"
+printf 'lint:\n\t@true\n' > "$r10/Makefile"
+git -C "$r10" add VERSION Makefile && git -C "$r10" commit -qm "chore: host VERSION and Makefile lint"
+git -C "$r10" tag -a v0.5.0 -m "v0.5.0"
+base_r10=$(git -C "$r10" rev-parse master)
+
+git -C "$r10" checkout -q -b quest/qh1 "$base_r10"
+land_one_node "$r10" qh1 n1 "feat: qh1" "minor"
+git -C "$r10" checkout -q -b quest/qh2 quest/qh1
+land_one_node "$r10" qh2 n1 "feat: qh2 stacked" "minor"
+git -C "$r10" checkout -q master
+
+out_qh1=$(BP3_DECIDER=human run_bp3 "$r10" release qh1 --no-gh --no-deploy) || fail "qh1 release failed: $out_qh1"
+echo "$out_qh1" | jq -e '.ok == true and .tag == "v0.6.0" and .strategy == "fast_forward"' >/dev/null || fail "qh1 json: $out_qh1"
+[ "$(cat "$r10/VERSION")" = "0.6.0" ] || fail "qh1 VERSION mismatch"
+
+# Stacked qh2: master drifted only by qh1/quest.json (status=landed) + pure VERSION 0.5.0->0.6.0 -> doc_only + fast lint!
+out_qh2=$(BP3_RELEASE_VERIFY_CMD="false" BP3_DECIDER=human run_bp3 "$r10" release qh2 --no-gh --no-deploy 2>"$work/qh2.err") || fail "stacked host VERSION qh2 failed: $out_qh2"
+echo "$out_qh2" | jq -e '.ok == true and .tag == "v0.7.0" and .strategy == "merge" and .drift_kind == "doc_only" and .verified_merged == "lint"' >/dev/null || fail "qh2 json: $out_qh2"
+[ ! -s "$work/qh2.err" ] || fail "non-TTY stderr must emit 0 bytes, got: $(cat "$work/qh2.err")"
+[ "$(cat "$r10/VERSION")" = "0.7.0" ] || fail "qh2 VERSION mismatch"; ok
+
+# Host-mode negative: multi-line/corrupt VERSION drift fails closed to Code (E_VERIFY_FAILED)
+m_r10=$(git -C "$r10" rev-parse master)
+git -C "$r10" checkout -q -b quest/qh3 "$m_r10"
+land_one_node "$r10" qh3 n1 "feat: qh3" "patch"
+git -C "$r10" checkout -q master
+printf '0.7.1\nextra\n' > "$r10/VERSION"
+git -C "$r10" add VERSION && git -C "$r10" commit -qm "chore: corrupt multiline VERSION"
+if out_qh3=$(BP3_RELEASE_VERIFY_CMD="false" BP3_DECIDER=human run_bp3 "$r10" release qh3 --no-gh --no-deploy 2>&1); then fail "corrupt VERSION drift accepted"; fi
+echo "$out_qh3" | jq -e '.error.code == "E_VERIFY_FAILED" and .error.facts.drift_kind == "code"' >/dev/null || fail "corrupt VERSION code: $out_qh3"; ok
+
+# 15b. Self-mode stacked release: pure bp3_version bump -> Doc_only (lint); non-version edit in gitx.ml -> Code (E_VERIFY_FAILED)
+r11="$work/stacked-self-gitx"
+make_host_repo "$r11"
+mkdir -p "$r11/src/quest" "$r11/bin"
+printf '(* header *)\nlet bp3_version = "0.2.0"\nlet helper = 1\n' > "$r11/src/quest/gitx.ml"
+cp "$root/bin/bp3" "$r11/bin/bp3"
+printf 'lint:\n\t@true\n' > "$r11/Makefile"
+git -C "$r11" add . && git -C "$r11" commit -qm "chore: self repo base"
+git -C "$r11" tag -a v0.2.0 -m "v0.2.0"
+base_r11=$(git -C "$r11" rev-parse master)
+
+git -C "$r11" checkout -q -b quest/qs1 "$base_r11"
+land_one_node "$r11" qs1 n1 "feat: qs1" "minor"
+git -C "$r11" checkout -q -b quest/qs2 quest/qs1
+land_one_node "$r11" qs2 n1 "feat: qs2 stacked" "minor"
+git -C "$r11" checkout -q master
+
+out_qs1=$(BP3_DECIDER=human run_bp3 "$r11" release qs1 --no-gh --no-deploy) || fail "qs1 release failed: $out_qs1"
+echo "$out_qs1" | jq -e '.ok == true and .tag == "v0.3.0"' >/dev/null || fail "qs1 json: $out_qs1"
+grep -q 'let bp3_version = "0.3.0"' "$r11/src/quest/gitx.ml" || fail "qs1 gitx.ml not bumped"
+
+# Stacked qs2 skips BP3_RELEASE_VERIFY_CMD=false with drift_kind=doc_only and verified_merged=lint
+out_qs2=$(BP3_RELEASE_VERIFY_CMD="false" BP3_DECIDER=human run_bp3 "$r11" release qs2 --no-gh --no-deploy) || fail "stacked self gitx qs2 failed: $out_qs2"
+echo "$out_qs2" | jq -e '.ok == true and .tag == "v0.4.0" and .strategy == "merge" and .drift_kind == "doc_only" and .verified_merged == "lint"' >/dev/null || fail "qs2 json: $out_qs2"
+grep -q 'let bp3_version = "0.4.0"' "$r11/src/quest/gitx.ml" || fail "qs2 gitx.ml not bumped"; ok
+
+# Non-version edit in src/quest/gitx.ml on master MUST fail closed to Code and trigger E_VERIFY_FAILED
+m_r11=$(git -C "$r11" rev-parse master)
+git -C "$r11" checkout -q -b quest/qs3 "$m_r11"
+land_one_node "$r11" qs3 n1 "feat: qs3" "patch"
+git -C "$r11" checkout -q master
+printf '(* header *)\nlet bp3_version = "0.4.1"\nlet helper = 2\n' > "$r11/src/quest/gitx.ml"
+git -C "$r11" add src/quest/gitx.ml && git -C "$r11" commit -qm "fix: real code change in gitx.ml"
+if out_qs3=$(BP3_RELEASE_VERIFY_CMD="false" BP3_DECIDER=human run_bp3 "$r11" release qs3 --no-gh --no-deploy 2>&1); then fail "non-version gitx.ml edit accepted"; fi
+echo "$out_qs3" | jq -e '.error.code == "E_VERIFY_FAILED" and .error.facts.drift_kind == "code"' >/dev/null || fail "non-version gitx.ml code: $out_qs3"; ok
+
+# 15c. PTY-attached stderr emits phase lines strictly for executed phases while redirected stdout stays pure JSON; --dry-run stays quiet on PTY
+bare_pty="$work/pty-bare.git"
+git init -q --bare "$bare_pty"
+r12="$work/pty-progress"
+make_host_repo "$r12"
+git -C "$r12" remote add origin "https://github.com/whyczz/demo-gh.git"
+git -C "$r12" config "url.$bare_pty.insteadOf" "https://github.com/whyczz/demo-gh.git"
+git -C "$r12" push -q -u origin master
+mkdir -p "$work/gh-state-pty"
+m_r12=$(git -C "$r12" rev-parse master)
+
+# Prepare q-pty-merge (diverged code drift -> verify + cas + publish, no deploy)
+git -C "$r12" checkout -q -b quest/q-pty-merge "$m_r12"
+land_one_node "$r12" q-pty-merge n1 "feat: pty merge" "minor"
+git -C "$r12" checkout -q master
+echo "code drift" > "$r12/drift-code.txt"
+git -C "$r12" add drift-code.txt && git -C "$r12" commit -qm "chore: code drift on master"
+git -C "$r12" push -q origin master
+
+# Helper: run bp3 release with stderr on a real PTY while redirecting stdout to a file.
+run_pty_stderr() { # dir stdout_file args...
+  local d=$1 out_f=$2; shift 2
+  # shellcheck disable=SC2016 # intentional positional args inside sh -c
+  (cd "$d" && BP3_ROOT="$d" script -q /dev/null sh -c 'bin=$1; out=$2; shift 2; "$bin" "$@" >"$out"' _ "$qbin" "$out_f" "$@" </dev/null) | tr -d '\r'
+}
+
+# --dry-run on PTY emits pure JSON and zero progress lines on stderr
+bs=$(printf '\010')
+pty_dry_out="$work/pty-dry.stdout"
+pty_dry_err=$(run_pty_stderr "$r12" "$pty_dry_out" release q-pty-merge --dry-run)
+pty_dry_err=$(printf '%s' "$pty_dry_err" | sed "1s/^\^D${bs}${bs}//")
+jq -e '.ok == true and .dry_run == true' "$pty_dry_out" >/dev/null || fail "PTY dry-run stdout not clean JSON: $(cat "$pty_dry_out")"
+if printf '%s\n' "$pty_dry_err" | grep -qF "bp3 release:"; then
+  fail "PTY --dry-run emitted progress lines on stderr: $pty_dry_err"
+fi; ok
+
+# Real PTY release with merge + verify + GitHub publish + --no-deploy
+pty_m_out="$work/pty-merge.stdout"
+pty_m_err=$(BP3_DECIDER=human BP3_RELEASE_VERIFY_CMD="true" GH_STATE="$work/gh-state-pty" PATH="$work/fakebin:$PATH" \
+  run_pty_stderr "$r12" "$pty_m_out" release q-pty-merge --no-deploy)
+jq -e '.ok == true and .tag == "v0.1.0" and .strategy == "merge" and .verified_merged == "custom" and .release_kind == "github"' "$pty_m_out" >/dev/null || fail "PTY merge stdout not clean JSON: $(cat "$pty_m_out")"
+printf '%s\n' "$pty_m_err" | grep -qF "bp3 release: verify:" || fail "PTY merge stderr missing verify tick: $pty_m_err"
+printf '%s\n' "$pty_m_err" | grep -qF "bp3 release: cas:" || fail "PTY merge stderr missing cas tick: $pty_m_err"
+printf '%s\n' "$pty_m_err" | grep -qF "bp3 release: publish:" || fail "PTY merge stderr missing publish tick: $pty_m_err"
+if printf '%s\n' "$pty_m_err" | grep -qF "bp3 release: deploy:"; then
+  fail "PTY merge --no-deploy emitted phantom deploy tick: $pty_m_err"
+fi; ok
+
+# Real PTY fast-forward release with --no-gh --no-deploy emits ONLY cas (zero verify/publish/deploy ticks)
+land_one_node "$r12" q-pty-ff n1 "feat: pty ff" "patch"
+pty_ff_out="$work/pty-ff.stdout"
+pty_ff_err=$(BP3_DECIDER=human run_pty_stderr "$r12" "$pty_ff_out" release q-pty-ff --no-gh --no-deploy)
+jq -e '.ok == true and .tag == "v0.1.1" and .strategy == "fast_forward"' "$pty_ff_out" >/dev/null || fail "PTY ff stdout not clean JSON: $(cat "$pty_ff_out")"
+printf '%s\n' "$pty_ff_err" | grep -qF "bp3 release: cas:" || fail "PTY ff stderr missing cas tick: $pty_ff_err"
+if printf '%s\n' "$pty_ff_err" | grep -qE "bp3 release: (verify|publish|deploy):"; then
+  fail "PTY ff --no-gh --no-deploy emitted phantom skipped-phase tick: $pty_ff_err"
+fi; ok
+
+# Real PTY --publish-only emits ONLY publish (zero verify/cas/deploy ticks) while stdout stays pure JSON
+pty_po_out="$work/pty-po.stdout"
+pty_po_err=$(BP3_DECIDER=human GH_STATE="$work/gh-state-pty" PATH="$work/fakebin:$PATH" \
+  run_pty_stderr "$r12" "$pty_po_out" release q-pty-ff --publish-only)
+jq -e '.ok == true and .publish_only == true and .tag == "v0.1.1"' "$pty_po_out" >/dev/null || fail "PTY publish-only stdout not clean JSON: $(cat "$pty_po_out")"
+printf '%s\n' "$pty_po_err" | grep -qF "bp3 release: publish:" || fail "PTY publish-only stderr missing publish tick: $pty_po_err"
+if printf '%s\n' "$pty_po_err" | grep -qE "bp3 release: (verify|cas|deploy):"; then
+  fail "PTY publish-only emitted phantom non-publish tick: $pty_po_err"
+fi; ok
+
+# Real PTY self-mode release WITH deploy enabled emits cas + deploy (zero verify/publish ticks)
+mkdir -p "$r11/scripts"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$r11/scripts/install-bp3.sh"
+chmod +x "$r11/scripts/install-bp3.sh"
+git -C "$r11" add scripts/install-bp3.sh && git -C "$r11" commit -qm "chore: stub install script"
+land_one_node "$r11" qs-deploy n1 "feat: deploy tick" "patch"
+pty_dep_out="$work/pty-dep.stdout"
+pty_dep_err=$(BP3_DECIDER=human PREFIX="$work/pty-prefix" BP3_RELEASE_ARTIFACT="$qbin" \
+  run_pty_stderr "$r11" "$pty_dep_out" release qs-deploy --no-gh)
+jq -e '.ok == true and .tag == "v0.4.1" and .deploy_status == "ok"' "$pty_dep_out" >/dev/null || fail "PTY deploy stdout not clean JSON: $(cat "$pty_dep_out")"
+printf '%s\n' "$pty_dep_err" | grep -qF "bp3 release: cas:" || fail "PTY deploy stderr missing cas tick: $pty_dep_err"
+printf '%s\n' "$pty_dep_err" | grep -qF "bp3 release: deploy:" || fail "PTY deploy stderr missing deploy tick: $pty_dep_err"
+if printf '%s\n' "$pty_dep_err" | grep -qE "bp3 release: (verify|publish):"; then
+  fail "PTY deploy emitted phantom verify/publish tick: $pty_dep_err"
+fi; ok
+
 echo "release-door tests: ok ($checks checks)"

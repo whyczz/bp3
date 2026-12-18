@@ -148,6 +148,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
   let map_status_after = Quest_map.map_status_to_string Quest_map.Map_landed in
   let repo_name = Release_io.repo_slug_of manifest_opt in
   let source_commit_ts = Release_io.commit_epoch source_tip in
+  let progress = Release_io.mk_progress ~dry_run:opts.dry_run in
 
   let max_attempts = 3 in
   let rec try_release attempt =
@@ -196,37 +197,9 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
           ~computed_digest:preview_digest ~source_commit_ts in
 
     let* (strategy, drift, base_tree, parents, verified_merged) =
-      if is_ancestor target_tip source_tip then
-        Ok ("fast_forward", Release.None_drift, source_tip, [ source_tip ], "none")
-      else
-        let* () =
-          if opts.ff_only then
-            cli_error Names.e_not_fast_forward
-              (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
-                        ("source_tip", json_str source_tip) ])
-              ("Target branch " ^ target ^ " moved ahead of " ^ map_branch ^ " (--ff-only).") 1
-          else Ok () in
-        match Release_io.git_merge_tree ~ours:target_tip ~theirs:source_tip with
-        | Error (`Conflict cs) ->
-            cli_error Names.e_merge_conflict
-              (`Assoc [ ("target", json_str target); ("target_tip", json_str target_tip);
-                        ("source_tip", json_str source_tip);
-                        ("conflicts", `List (List.map json_str cs)) ])
-              ("In-memory merge of " ^ map_branch ^ " into " ^ target ^ " conflicted; resolve conflicts and retry.") 1
-        | Error (`Git_error detail) ->
-            cli_error Names.e_stale_world
-              (`Assoc [ ("target", json_str target); ("detail", json_str detail) ])
-              "git merge-tree failed while preparing map CAS merge." 1
-        | Ok merged_tree ->
-            let d = match Release_io.git_drifted_files ~source_tip ~target_tip with
-              | Ok drifted ->
-                  Release.classify_drift ~quest:None ~repo_mode:(repo_mode ())
-                    ~blob_pair:(fun _ -> (None, None)) drifted
-              | Error () -> Release.Code in
-            let* verified =
-              if opts.dry_run then Ok "none"
-              else Release_io.verify_merged_tree ~merged_tree ~parents:[ target_tip; source_tip ] ~drift:d ~attempt in
-            Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified) in
+      Release_io.prepare_merge_and_verify ~quest:None ~target ~source_label:map_branch
+        ~source_tip ~target_tip ~ff_only:opts.ff_only ~dry_run:opts.dry_run
+        ~attempt ~progress in
 
     let commits = Release_io.commits_since prev_tag source_tip in
     let notes =
@@ -362,6 +335,10 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       let* () = Store.check_write_ready_r () in
       let* ack_row_id = Release_io.claim_release_ack_r ~scope ~id auth in
 
+      progress
+        (match tag_opt with
+         | Some t -> Printf.sprintf "cas: updating %s and tagging %s..." target t
+         | None -> Printf.sprintf "cas: updating %s..." target);
       match Release_io.try_atomic_cas_update ~target ~new_tip ~old_target_tip:target_tip ~tag_opt ~tag_obj_opt with
       | Error err_s ->
           Release_io.rollback_release_ack_opt ack_row_id;
@@ -396,12 +373,13 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
             | Some t, Some r ->
                 Release_io.push_and_create_gh_release ~remote:opts.remote ~target ~tag:t ~repo:r
                   ~title:notes.Release.title ~body:notes.Release.body ~commit:new_tip
+                  ~progress
             | _ -> Ok None in
           let (released_desks, kept_desks, branch_deleted, warnings) =
             Worktree.cleanup_map ~slug ~target ~source_tip:new_tip ~dry_run:false in
           let* (installed_prefix, pd) =
             Release_io.run_post_tag_deploy ?on_release_deploy ~opts ~target_wts ~tag_opt
-              ~next_ver ~new_tip ~decider () in
+              ~next_ver ~new_tip ~decider ~progress () in
           if pd.pd_status = "failed" then begin
             let v =
               Release_io.deploy_failure_verdict ~tag_opt ~commit:new_tip
