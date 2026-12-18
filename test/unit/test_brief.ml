@@ -128,7 +128,7 @@ let case_is_verbatim_takes_the_render_and_nothing_else _ =
 
 let case_previous_round_is_cut_at_the_bound_handoff _ =
   let e ts edge commit to_ = { Metrics.e_ts = "2026-11-22T10:00:" ^ ts ^ "Z"; e_edge = edge; e_cycle = 1;
-                               e_commit = Some commit; e_to = to_; e_decider = "" } in
+                               e_commit = Some commit; e_to = to_; e_decider = ""; e_mechanical = false } in
   let own = [ e "00" "create" "" "todo"; e "05" "handoff" "c1" "handed_off"; e "05" "grade" "c1" "todo";
               e "09" "handoff" "c2" "handed_off" ] in
   let others = [ ("nd", own); ("nx", [ e "07" "handoff" "x" "handed_off" ]); ("ny", [ e "11" "handoff" "x2" "handed_off" ]) ] in
@@ -146,7 +146,7 @@ let case_resume_baseline_splits_deltas_and_preserves_verbatim _ =
   let c2_sha   = sha in
   let mk ?(decider = "agent") ts edge commit to_ =
     { Metrics.e_ts = "2026-12-18T10:00:" ^ ts ^ "Z"; e_edge = edge; e_cycle = 1;
-      e_commit = commit; e_to = to_; e_decider = decider } in
+      e_commit = commit; e_to = to_; e_decider = decider; e_mechanical = false } in
   (* Same-second needs_fix -> human resume --commit rb -> handoff c2 *)
   let same_sec = [
     mk "00" "create" None "todo";

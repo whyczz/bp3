@@ -18,6 +18,15 @@ let collectors = [ grade_transcripts; author_window; node_cost ]
 type row = { name : string; unit_ : string; agg : agg; owner : collector }
 
 let tokens = [ "tokens_in"; "tokens_out"; "tokens_cache_read"; "tokens_cache_write" ]
+let grade_role_prefix = "grade.role."
+let grade_role_metric role = grade_role_prefix ^ role
+let is_grade_role_metric m = String.starts_with ~prefix:grade_role_prefix m
+let role_of_grade_role_metric m =
+  if is_grade_role_metric m then
+    let n = String.length grade_role_prefix in
+    Some (String.sub m n (String.length m - n))
+  else None
+
 let rows owner prefix specs =
   List.map (fun (f, unit_, agg) -> { name = prefix ^ "." ^ f; unit_; agg; owner }) specs
 
@@ -25,6 +34,7 @@ let registry =
   rows grade_transcripts "grade"
     ([ ("wall_s", "s", Sum); ("active_s", "s", Sum); ("tool_calls", "count", Sum); ("context_end", "tokens", Max);
        ("tool_s", "s", Sum); ("tool_errors", "count", Sum); ("turns", "count", Sum); ("roles", "count", Max) ]
+     @ List.map (fun r -> ("role." ^ r, "count", Max)) Backpack.valid_grade_roles
      @ List.map (fun t -> (t, "tokens", Sum)) tokens)
   @ rows author_window "author"
       ([ ("tool_calls", "count", Sum); ("wall_s", "s", Sum); ("active_s", "s", Sum);
@@ -105,11 +115,15 @@ let dedupe ~existing batch =
   (fresh, List.length batch - List.length fresh)
 
 (* Reconcile incoming grade.* samples per (node, cycle) against existing samples:
-   if a cycle already has grade.* rows, replace them only when the new scrape
-   recovers strictly more verified specialist roles (grade.roles), otherwise skip
-   so partial re-scrapes under a different primary run_id never double-count tokens. *)
+   if a cycle already has grade.* rows, replace them when the new scrape recovers
+   strictly more verified specialist roles (grade.roles), or when existing rows
+   lack grade.role.* and the new batch supplies grade.role.* without losing roles
+   (backfill for legacy rows); otherwise skip so partial re-scrapes under a
+   different primary run_id never double-count tokens. *)
 let plan_grade_upsert ~existing batch =
   let is_grade (s : sample) = String.starts_with ~prefix:"grade." s.metric in
+  let has_role_sample samples =
+    List.exists (fun (s : sample) -> is_grade_role_metric s.metric) samples in
   let grade_batch, other_batch = List.partition is_grade batch in
   let roles_in_cycle samples c =
     List.fold_left (fun acc (s : sample) ->
@@ -128,7 +142,9 @@ let plan_grade_upsert ~existing batch =
         else
           let r_old = roles_in_cycle exist_c c in
           let r_new = roles_in_cycle batch_c c in
-          if r_new > r_old then
+          let backfill =
+            (not (has_role_sample exist_c)) && has_role_sample batch_c && r_new >= r_old in
+          if r_new > r_old || backfill then
             (ins_acc @ batch_c, skip_acc, c :: rep_acc)
           else
             (ins_acc, skip_acc + List.length batch_c, rep_acc))
@@ -168,6 +184,7 @@ type edge = {
   e_commit : string option;
   e_to : string;
   e_decider : string;
+  e_mechanical : bool;
 }
 
 (* Edge and state names fold as the engine folds them (Store), so the
@@ -180,12 +197,94 @@ let edges_of_text text =
            try
              let j = Yojson.Safe.from_string l in
              let open Yojson.Safe.Util in
-             Some { e_ts = to_string (member "ts" j); e_edge = Store.fold_edge (to_string (member "edge" j));
+             let e_edge = Store.fold_edge (to_string (member "edge" j)) in
+             let e_mechanical =
+               e_edge = "grade"
+               && member "verdict" j = `String "needs_fix"
+               && member "fix_class" j = `String "mechanical" in
+             Some { e_ts = to_string (member "ts" j); e_edge;
                     e_cycle = (match member "cycle" j with `Int c -> c | _ -> 1);
                     e_commit = to_string_option (member "commit" j);
                     e_to = (match member "to" j with `String s -> Store.fold_state_name s | _ -> "");
-                    e_decider = (match member "decider" j with `String s -> s | _ -> "") }
-           with _ -> None)
+                    e_decider = (match member "decider" j with `String s -> s | _ -> "");
+                    e_mechanical }
+           with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None)
+
+let role_rank = function
+  | "correctness" -> (0, "")
+  | "craft" -> (1, "")
+  | "red-chair" -> (2, "")
+  | r -> (3, r)
+
+let sort_roles roles =
+  List.sort_uniq (fun a b -> compare (role_rank a) (role_rank b)) roles
+
+(* Whether the grade immediately preceding [cycle] was a mechanical needs_fix.
+   Matches main.ml's c2+ mechanical_delta dispatch rule for any cycle. *)
+let prev_grade_mechanical ~edges ~cycle =
+  if cycle < 2 then false
+  else
+    let rec go last_mech = function
+      | [] -> last_mech
+      | e :: _ when e.e_edge = "handoff" && e.e_cycle = cycle -> last_mech
+      | e :: rest when e.e_edge = "grade" -> go e.e_mechanical rest
+      | _ :: rest -> go last_mech rest in
+    go false edges
+
+(* Single pure per-cycle lane/roster resolver shared by main.ml, metrics_io.ml,
+   and warden.ml (Ticket #108). *)
+let expected_lane_for_cycle ~explicit_lane ~prev_mechanical =
+  if prev_mechanical then Some "mechanical_delta"
+  else explicit_lane
+
+let expected_roles_for_cycle ~graders ~explicit_lane ~prev_mechanical =
+  match expected_lane_for_cycle ~explicit_lane ~prev_mechanical with
+  | None -> []
+  | Some lane ->
+      Backpack.graders_for_lane ~graders lane
+      |> List.map (fun (r, _) -> Backpack.grade_role_to_string r)
+      |> sort_roles
+
+type cycle_coverage = {
+  cc_expected : string list;
+  cc_measured : string list;
+  cc_missing : string list;
+  cc_complete : bool;
+}
+
+let cycle_coverage ~expected ~samples ~cycle =
+  let expected = sort_roles expected in
+  let in_c = List.filter (fun (s : sample) -> s.cycle = cycle) samples in
+  let explicit_measured =
+    in_c
+    |> List.filter_map (fun (s : sample) ->
+           if s.value >= 1. then role_of_grade_role_metric s.metric else None)
+    |> sort_roles in
+  let has_grade =
+    List.exists (fun (s : sample) ->
+        String.starts_with ~prefix:"grade." s.metric && not (is_grade_role_metric s.metric)) in_c in
+  let grade_roles_opt =
+    List.fold_left (fun acc (s : sample) ->
+        if s.metric = "grade.roles" && s.value >= 1. then
+          let n = int_of_float (Float.round s.value) in
+          Some (match acc with None -> n | Some prev -> max prev n)
+        else acc) None in_c in
+  let measured =
+    if explicit_measured <> [] then explicit_measured
+    else if has_grade && expected <> [] then
+      let legacy_roles = Option.value grade_roles_opt ~default:1 in
+      if legacy_roles >= List.length expected then expected else []
+    else [] in
+  let missing = List.filter (fun r -> not (List.mem r measured)) expected in
+  { cc_expected = expected; cc_measured = measured; cc_missing = missing; cc_complete = (missing = []) }
+
+let cycle_coverage_to_json cc =
+  `Assoc [
+    ("expected_roles", `List (List.map (fun s -> `String s) cc.cc_expected));
+    ("measured_roles", `List (List.map (fun s -> `String s) cc.cc_measured));
+    ("missing_roles", `List (List.map (fun s -> `String s) cc.cc_missing));
+    ("complete", `Bool cc.cc_complete);
+  ]
 
 
 (* One grade and the handoff it judged. A needs_fix grade line carries

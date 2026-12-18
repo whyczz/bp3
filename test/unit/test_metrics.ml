@@ -23,6 +23,7 @@ let case_registry_names_each_metric_once_with_a_known_owner _ =
       assert_bool (r.name ^ " has an unknown owner") (List.memq r.owner Metrics.collectors)) Metrics.registry;
   List.iter (fun m -> assert_bool m (Metrics.find m <> None))
     [ "grade.wall_s"; "grade.active_s"; "grade.tool_calls"; "grade.context_end"; "grade.tokens_cache_read";
+      "grade.role.correctness"; "grade.role.craft"; "grade.role.red-chair";
       "author.tool_calls"; "author.tokens_cache_write"; "cycle.todo_s"; "cycle.handed_off_s"; "cycle.blocked_s" ]
 
 let case_validate_refuses_each_bad_sample_with_its_code _ =
@@ -482,7 +483,7 @@ let case_blocked_dwell_subtracted_from_author_wall_s _ =
   (* Ticket #133: needs_fix -> block (11884s) -> owner resume -> handoff -> ship:
      author.wall_s excludes the 11884s blocked dwell while timing.blocked_s records 11884. *)
   let edge ts e c to_ commit =
-    { Metrics.e_ts = ts; e_edge = e; e_cycle = c; e_commit = commit; e_to = to_; e_decider = "" } in
+    { Metrics.e_ts = ts; e_edge = e; e_cycle = c; e_commit = commit; e_to = to_; e_decider = ""; e_mechanical = false } in
   let sha1 = "1111111111111111111111111111111111111111" in
   let sha2 = "2222222222222222222222222222222222222222" in
   let edges = [
@@ -658,7 +659,7 @@ let case_author_pass_writes_the_window_times _ =
   let s = Claude_tx.parse_session (String.concat "\n" [
       a_line ~id:"w1" ~tools:[ "t1"; "t2" ] "10:00:05"; r_line ~tool:"t2" "10:00:20"; r_line ~tool:"t1" "10:00:35";
       a_line ~id:"w2" ~stop:"end_turn" "10:02:00"; a_line ~id:"w3" "10:07:00"; cast "10:07:10"; r_line ~tool:"t3" "10:07:40" ]) in
-  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" } in
+  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false } in
   let all = [ ("nd", edge "10:00:00" "create" None); ("nd", edge "10:07:40" "handoff" (Some "abc1234def5678abc1234def5678abc1234def56")) ] in
   let out = Metrics_io.author_pass "q1" all [ Metrics_io.Claude_s ("", s) ] in
   let samples, _, (t : Metrics.tally) = Hashtbl.find out "nd" in
@@ -853,7 +854,7 @@ let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
 
 let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
@@ -944,7 +945,7 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
 
 let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_dedupe _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let sp : Metrics.grade_span = {
     g_cycle = 1; g_commit = sha; handed_at = at "10:00:00"; graded_at = at "10:05:00";
@@ -1375,9 +1376,114 @@ let case_metrics_io_unreadable_transcript_dirs_return_empty _ =
       let w0 = List.hd ws in
       assert_equal [ w0 ] (Metrics_io.dedup_warnings [ w0; w0 ]))
 
+let case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill _ =
+  (* 1. Mechanical edge parsing + prev_grade_mechanical across cycles *)
+  let ledger = Gen.text [
+      Gen.edge ~ts:"2026-12-18T10:00:00Z" "create" "" "todo";
+      Gen.edge ~ts:"2026-12-18T10:05:00Z" ~commit:"aaaaaaa" "handoff" "todo" "handed_off";
+      jline [ ("ts", `String "2026-12-18T10:06:00Z"); ("edge", `String "grade"); ("cycle", `Int 2);
+              ("to", `String "todo"); ("verdict", `String "needs_fix"); ("fix_class", `String "mechanical") ];
+      Gen.edge ~ts:"2026-12-18T10:10:00Z" ~cycle:2 ~commit:"bbbbbbb" "handoff" "todo" "handed_off";
+      jline [ ("ts", `String "2026-12-18T10:11:00Z"); ("edge", `String "grade"); ("cycle", `Int 3);
+              ("to", `String "todo"); ("verdict", `String "needs_fix") ];
+      Gen.edge ~ts:"2026-12-18T10:15:00Z" ~cycle:3 ~commit:"ccccccc" "handoff" "todo" "handed_off";
+      jline [ ("ts", `String "2026-12-18T10:16:00Z"); ("edge", `String "grade"); ("cycle", `Int 3);
+              ("to", `String "landed"); ("verdict", `String "ship") ];
+    ] in
+  let edges = Metrics.edges_of_text ledger in
+  assert_equal false (Metrics.prev_grade_mechanical ~edges ~cycle:1);
+  assert_equal true (Metrics.prev_grade_mechanical ~edges ~cycle:2);
+  assert_equal false (Metrics.prev_grade_mechanical ~edges ~cycle:3);
+  (* 2. expected_lane_for_cycle & expected_roles_for_cycle *)
+  let graders = Backpack.default_execution_graders in
+  assert_equal (Some "standard")
+    (Metrics.expected_lane_for_cycle ~explicit_lane:(Some "standard") ~prev_mechanical:false);
+  assert_equal (Some "mechanical_delta")
+    (Metrics.expected_lane_for_cycle ~explicit_lane:(Some "standard") ~prev_mechanical:true);
+  assert_equal None
+    (Metrics.expected_lane_for_cycle ~explicit_lane:None ~prev_mechanical:false);
+  assert_equal (Some "mechanical_delta")
+    (Metrics.expected_lane_for_cycle ~explicit_lane:None ~prev_mechanical:true);
+  assert_equal [ "correctness"; "craft" ]
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:(Some "standard") ~prev_mechanical:false);
+  assert_equal [ "correctness" ]
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:(Some "standard") ~prev_mechanical:true);
+  assert_equal [ "correctness"; "craft"; "red-chair" ]
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:(Some "high-blast-radius") ~prev_mechanical:false);
+  assert_equal [ "correctness" ]
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:(Some "high-blast-radius") ~prev_mechanical:true);
+  assert_equal []
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:None ~prev_mechanical:false);
+  (* 3. grade.role.* samples validate *)
+  List.iter (fun role ->
+      let s = sample ~metric:(Metrics.grade_role_metric role) ~value:1. () in
+      assert_equal ~msg:role ~printer:Fun.id "ok" (code (Metrics.validate s)))
+    [ "correctness"; "craft"; "red-chair" ];
+  (* 4. cycle_coverage: partial 1/2, complete mechanical_delta, 0-grade, legacy grade.*-only *)
+  let s_part = [
+    sample ~cycle:1 ~metric:"grade.wall_s" ~value:40. ();
+    sample ~cycle:1 ~metric:"grade.roles" ~value:1. ();
+    sample ~cycle:1 ~metric:"grade.role.correctness" ~value:1. ();
+  ] in
+  let cc_part = Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples:s_part ~cycle:1 in
+  assert_equal [ "correctness"; "craft" ] cc_part.cc_expected;
+  assert_equal [ "correctness" ] cc_part.cc_measured;
+  assert_equal [ "craft" ] cc_part.cc_missing;
+  assert_equal false cc_part.cc_complete;
+  let cc_mech = Metrics.cycle_coverage ~expected:[ "correctness" ] ~samples:s_part ~cycle:1 in
+  assert_equal [ "correctness" ] cc_mech.cc_measured;
+  assert_equal [] cc_mech.cc_missing;
+  assert_equal true cc_mech.cc_complete;
+  let cc_zero = Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples:[] ~cycle:1 in
+  assert_equal [] cc_zero.cc_measured;
+  assert_equal [ "correctness"; "craft" ] cc_zero.cc_missing;
+  assert_equal false cc_zero.cc_complete;
+  let s_legacy_ok = [
+    sample ~cycle:1 ~metric:"grade.wall_s" ~value:50. ();
+    sample ~cycle:1 ~metric:"grade.roles" ~value:2. ();
+  ] in
+  let cc_leg_ok = Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples:s_legacy_ok ~cycle:1 in
+  assert_equal [ "correctness"; "craft" ] cc_leg_ok.cc_measured;
+  assert_equal [] cc_leg_ok.cc_missing;
+  assert_equal true cc_leg_ok.cc_complete;
+  let s_legacy_part = [
+    sample ~cycle:1 ~metric:"grade.wall_s" ~value:50. ();
+    sample ~cycle:1 ~metric:"grade.roles" ~value:1. ();
+  ] in
+  let cc_leg_part = Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples:s_legacy_part ~cycle:1 in
+  assert_equal [] cc_leg_part.cc_measured;
+  assert_equal [ "correctness"; "craft" ] cc_leg_part.cc_missing;
+  assert_equal false cc_leg_part.cc_complete;
+  let cc_json = Metrics.cycle_coverage_to_json cc_part in
+  let open Yojson.Safe.Util in
+  assert_equal [ `String "craft" ] (to_list (member "missing_roles" cc_json));
+  assert_equal (`Bool false) (member "complete" cc_json);
+  (* 5. plan_grade_upsert backfill when r_new = r_old and existing lacks grade.role.* *)
+  let batch_backfill = [
+    sample ~cycle:1 ~run:"pi:r2" ~metric:"grade.wall_s" ~value:50. ();
+    sample ~cycle:1 ~run:"pi:r2" ~metric:"grade.roles" ~value:2. ();
+    sample ~cycle:1 ~run:"pi:r2" ~metric:"grade.role.correctness" ~value:1. ();
+    sample ~cycle:1 ~run:"pi:r2" ~metric:"grade.role.craft" ~value:1. ();
+  ] in
+  let ins_bf, skip_bf, rep_bf = Metrics.plan_grade_upsert ~existing:s_legacy_ok batch_backfill in
+  assert_equal 4 (List.length ins_bf);
+  assert_equal 0 skip_bf;
+  assert_equal [ 1 ] rep_bf;
+  (* Backfill never downgrades r_new < r_old *)
+  let ins_down, skip_down, rep_down = Metrics.plan_grade_upsert ~existing:s_legacy_ok s_part in
+  assert_equal 0 (List.length ins_down);
+  assert_equal 3 skip_down;
+  assert_equal [] rep_down;
+  (* Once grade.role.* exists, same-role-count re-scrape is skipped *)
+  let ins_again, skip_again, rep_again = Metrics.plan_grade_upsert ~existing:batch_backfill batch_backfill in
+  assert_equal 0 (List.length ins_again);
+  assert_equal 4 skip_again;
+  assert_equal [] rep_again
+
 let () =
   run_test_tt_main
     ("metrics" >::: [
+       "case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill" >:: case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill;
        "case_metrics_io_unreadable_transcript_dirs_return_empty" >:: case_metrics_io_unreadable_transcript_dirs_return_empty;
        "case_registry_names_each_metric_once_with_a_known_owner" >:: case_registry_names_each_metric_once_with_a_known_owner;
        "case_validate_refuses_each_bad_sample_with_its_code" >:: case_validate_refuses_each_bad_sample_with_its_code;

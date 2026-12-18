@@ -134,6 +134,7 @@ type node_spec = {
   tldr : string option;
   kind : Store.node_kind;
   lane : string;
+  lane_explicit : bool;
   depends_on : string list;
   intent : string;
   output : string;
@@ -511,8 +512,8 @@ let decode_node idx : node_spec Json_decode.t =
                | None -> Error [ label ^ " has invalid kind: " ^ k ])
           | _ -> Error [ label ^ ".kind must be a string" ]) in
       let decode_lane =
-        opt_field_default "lane" "standard" (function
-          | `String l when List.mem l valid_lanes -> Ok l
+        opt_field_default "lane" ("standard", false) (function
+          | `String l when List.mem l valid_lanes -> Ok (l, true)
           | `String l -> Error [ label ^ " has invalid lane: " ^ l ]
           | _ -> Error [ label ^ ".lane must be a string" ]) in
       let decode_deps obj =
@@ -544,13 +545,13 @@ let decode_node idx : node_spec Json_decode.t =
         opt_field "tldr" (function
           | `String s -> Ok s
           | _ -> Error [ label ^ ".tldr must be a string" ]) in
-      (let* (id, node, title, tldr, kind, lane, depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) =
+      (let* (id, node, title, tldr, kind, (lane, lane_explicit), depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) =
          let+ id = decode_id
          and+ node = decode_node_num
          and+ title = req_non_empty_string ~scope:label "title"
          and+ tldr = decode_node_tldr
          and+ kind = decode_kind
-         and+ lane = decode_lane
+         and+ lane_pair = decode_lane
          and+ depends_on = decode_deps
          and+ intent = req_non_empty_string ~scope:label "intent"
          and+ output = req_non_empty_string ~scope:label "output"
@@ -560,11 +561,11 @@ let decode_node idx : node_spec Json_decode.t =
          and+ notes = string_list_field ~allow_empty:true "notes"
          and+ chapters = decode_node_chapters ~label
          and+ acceptance = decode_acceptance ~prefix:label in
-         (id, node, title, tldr, kind, lane, depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) in
+         (id, node, title, tldr, kind, lane_pair, depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) in
        fun _ ->
          Result.map
            (fun () ->
-             { id; node; title; tldr; kind; lane; depends_on; intent; output;
+             { id; node; title; tldr; kind; lane; lane_explicit; depends_on; intent; output;
                acceptance; target; max_iterations; notes; chapters })
            (check_explore kind target)) j
   | _ -> Error [ prefix ^ " must be an object" ]
@@ -874,7 +875,12 @@ let topo_sort (nodes : node_spec list) =
 
 let find_node spec node_id =
   let want = Store.canon_node_id node_id in
-  List.find_opt (fun n -> Store.canon_node_id n.id = want) spec.chapters.ch_nodes
+  match List.find_opt (fun n -> Store.canon_node_id n.id = want) spec.chapters.ch_nodes with
+  | Some _ as hit -> hit
+  | None ->
+      List.find_opt
+        (fun n -> n.node <> "" && Store.canon_node_id n.node = want)
+        spec.chapters.ch_nodes
 
 let render_acceptance n =
   let a = n.acceptance in

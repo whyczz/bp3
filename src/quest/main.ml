@@ -421,33 +421,31 @@ let do_brief quest node tail =
             ("role", json_str (Backpack.grade_role_to_string role));
             ("brief", json_str rendered) ] @ out_fields)
 
-let last_grade_was_mechanical text =
-  let hist = history_of_text text in
-  match List.rev hist.grades with
-  | g :: _ -> g.gr_verdict = "needs_fix" && g.gr_mechanical
-  | [] -> false
-
-let node_lane_at_commit ~quest ~node ~commit =
+let node_explicit_lane_at_commit ~quest ~node ~commit =
   match git_show commit (quest_json_path quest) with
-  | None -> ("standard", None)
+  | None -> (None, None)
   | Some raw ->
       (match Quest_spec.parse_string raw with
        | Error errs ->
-           ("standard",
+           (None,
             Some ("quest.json parse error at commit, defaulted lane to standard: " ^ String.concat "; " errs))
        | Ok spec ->
-           (match List.find_opt (fun (n : Quest_spec.node_spec) -> n.id = node) (Quest_spec.nodes spec) with
-            | Some n -> (n.lane, None)
-            | None -> ("standard", None)))
+           (match Quest_spec.find_node spec node with
+            | Some n when n.lane_explicit -> (Some n.lane, None)
+            | Some _ | None -> (None, None)))
 
 let prepare_grades_after_handoff ~quest ~node ~commit ~cycle ~attempt ~prev_was_mechanical =
   let open Syntax.Result_syntax in
   let run_id = Printf.sprintf "grade-%s-c%d-a%d" node cycle attempt in
   let* prep = Worktree.do_prepare quest node run_id (Some commit) None in
   let desk = Util.get_str prep "path" "" in
-  let (lane, lane_warning) =
-    if cycle >= 2 && prev_was_mechanical then ("mechanical_delta", None)
-    else node_lane_at_commit ~quest ~node ~commit in
+  let prev_mechanical = cycle >= 2 && prev_was_mechanical in
+  let (explicit_lane, lane_warning) =
+    if prev_mechanical then (None, None)
+    else node_explicit_lane_at_commit ~quest ~node ~commit in
+  let lane =
+    Option.value ~default:"standard"
+      (Metrics.expected_lane_for_cycle ~explicit_lane ~prev_mechanical) in
   let execution_graders =
     match Backpack.load_opt (current_root ()) with
     | Ok (Some cfg) -> cfg.Backpack.execution_graders
@@ -738,7 +736,8 @@ let do_update quest node edge fl id =
         if not fl.prepare_grades then base_json
         else
           let attempt = Option.value fl.attempt ~default:1 in
-          let prev_was_mechanical = last_grade_was_mechanical node_text in
+          let prev_was_mechanical =
+            Metrics.prev_grade_mechanical ~edges:(Metrics.edges_of_text node_text) ~cycle:ns.cycle in
           (match prepare_grades_after_handoff ~quest ~node ~commit:full ~cycle:ns.cycle
                    ~attempt ~prev_was_mechanical with
            | Ok prep ->
