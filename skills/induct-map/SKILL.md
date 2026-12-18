@@ -23,9 +23,14 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    `E_CYCLE`, or `E_UNKNOWN_DEP`), stop and report the exact diagnostics.
 2. **Empty launchable check:** if `launchable` is empty, skip straight to
    Step 7 (Stage B E2E Wave Warden) reporting `landed_in_map`,
-   `waiting_promotion`, `manual_ready` (unlockable by owner via
-   `BP3_DECIDER=human bp3 map unlock <slug> --quest <q> --reason "..."`),
-   and `needs_framing`.
+   `waiting_promotion`, `manual_ready` (unlockable by owner via a paste-safe
+   `bp3 map unlock <slug>` block), and `needs_framing`:
+
+```bash
+! BP3_DECIDER=human bp3 map unlock "$SLUG" \
+  --quest "$QUEST" \
+  --reason "ready to launch"
+```
 3. **Wave launch (unattended default vs `/induct-human-in-loop`):** by default,
    launch the Wave 1 `launchable` set directly once `bp3 map wave` passes.
    Under `/induct-human-in-loop`, pause here to show `launchable` (plus
@@ -73,27 +78,43 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
 7. **Stage B — ONE unified E2E Wave Warden for the human:** re-read
    `bp3 map r <slug>`, `bp3 map check <slug>`, `bp3 map wave <slug>`,
    `bp3 harness desk list`, and `bp3 release --map <slug> --dry-run` (when
-   the map is ready to promote). Deliver one consolidated Wave Warden report
-   containing:
+   the map is ready to promote; surfaces `ready_to_release`,
+   `worktree_blockers[]`, and `preview_digest`). Deliver one consolidated
+   Wave Warden report containing:
    - wave summary: quests now `landed_in_map`, per-quest diligence/demos,
      and Stage A `wave-auto` SHAs (if any);
    - parked tracks: blocked quests, `starved` dependents, `manual_ready`
-     quests, and parked `human-actor` nodes with the exact owner action;
+     quests, and parked `human-actor` nodes with compact `bp3 q approve --show`
+     and a paste-safe `BP3_DECIDER=human bp3 q approve` block (`--expect-seq`,
+     `--commit`, trailing `\` with zero trailing spaces, `!` only on line 1);
    - `yolo_approvals` across the wave (if any);
    - `<= 3` deduplicated wave-level proposals parked as `pending-owner`
      for owner disposal;
    - exact next steps: dispose any proposals on `map/<slug>` and re-invoke
      `/induct <slug>` (or `/induct-human-in-loop <slug>`) for the next wave, OR
-     promote the completed map onto `master` once on explicit owner go via
-     `BP3_DECIDER=human bp3 release --map <slug>`.
+     promote the completed map onto `master` once on explicit owner go — either
+     via chat-LGTM acked release (`bp3 release --map <slug> --ack-session <id> --ack-step <n> --preview-digest <digest>`,
+     recording `approver: "human"` in `release_acks` and real `executor` in
+     `map_events.decider`) after the owner replies LGTM to the `--dry-run`
+     preview, or via the owner's manual paste-safe command:
+
+```bash
+! BP3_DECIDER=human bp3 release \
+  --map "$SLUG"
+```
 
 ## Rules
 
 - Always one wave at a time; never loop across waves in a single run.
 - Main checkout (`master`) stays untouched until the entire map is done and
-  the owner runs `BP3_DECIDER=human bp3 release --map <slug>`.
+  released on explicit owner go (chat-LGTM acked `bp3 release --map` or
+  manual `BP3_DECIDER=human bp3 release --map <slug>`).
 - Always merge quest branches into `map/<slug>` serially with
   `git merge --no-ff`; never `rebase` graded commits.
 - Never attest (`BP3_DECIDER=human` is never set), never auto-approve
-  `human-actor` or `bp3 map unlock`, never promote, and never push.
+  `human-actor` or `bp3 map unlock`, never promote without explicit owner
+  chat-LGTM ack or owner manual run, and never push.
+- Format all human-facing `approve`, `unlock`, and manual `release` commands as
+  short paste-safe fenced `bash` blocks (trailing `\` with zero trailing
+  spaces, `!` strictly on line 1 for Pi).
 - State moves only through `bp3 q`, `bp3 map`, `bp3 harness desk`, and `bp3 release`.

@@ -45,9 +45,12 @@ copy, owner as gate) and settle it first.
      the settled one-diagram map, decision record (`before -> after`),
      files touched, exact verification run (and what was not run),
      and deliberately open items.
-   - Run `bp3 release <quest> --dry-run` (read-only) to preview the
-     next semver tag, `release_kind` (`github` vs `git_tag`), and
-     rendered "What changed" notes inside the Landing IIUC.
+   - Run `bp3 release <quest> --dry-run` (read-only) to surface
+     `ready_to_release`, deduplicated `worktree_blockers[]`
+     (`Worktree.inspect_info`), `preview_digest`, the next semver tag,
+     `release_kind` (`github` vs `git_tag`), and rendered "What changed"
+     notes inside the Landing IIUC. Fix or report any dirty
+     `worktree_blockers[]` before asking the owner for release go.
    - Write `docs/quests/<quest>/demo/demo.sh` (scratch sandbox,
      never this repo's state; exercises happy path, refusal path, and
      recovery where one exists; echoes commands and fails non-zero on
@@ -163,13 +166,33 @@ copy, owner as gate) and settle it first.
        `docs/icebox/` via `/icebox` or frame as a follow-up quest via
        `/quest`, and record the path in `feedback.json`.
      - **Skip / defer:** mark `skipped` in `feedback.json`.
-     - **Promote / release (owner go only):** run
-       `BP3_DECIDER=human bp3 release <quest>` (or
-       `BP3_DECIDER=human ./bin/bp3 release <quest>` in self mode) to
-       atomically CAS-move `master`, tag `vX.Y.Z`, publish the
-       GitHub Release (or local tag), and auto-release clean quest
-       desks and merged `quest/<slug>` branches
-       (`bp3 harness desk prune [--dry-run]` sweeps any leftovers).
+     - **Promote / release (owner go only):** two verified paths atomically
+       CAS-move `master`, tag `vX.Y.Z`, publish the GitHub Release (or local
+       tag), and auto-release clean quest desks and merged `quest/<slug>`
+       branches (`bp3 harness desk prune [--dry-run]` sweeps any leftovers):
+       1. **Chat-LGTM acked release (Ticket #122):** after presenting the
+          `--dry-run` preview (`target`, `tag`, `preview_digest`,
+          `ready_to_release: true`) and receiving an explicit owner release
+          LGTM turn in chat, the agent executes with `BP3_DECIDER` unset
+          (recording separate `approver: "human"` and `executor` in SQLite v6
+          `release_acks`; never `--ack-session latest`; `--publish-only`
+          remains strictly manual `BP3_DECIDER=human`):
+
+```bash
+bp3 release "$QUEST" \
+  --ack-session "$SESSION_ID" \
+  --ack-step "$STEP" \
+  --preview-digest "$DIGEST"
+```
+
+       2. **Manual owner release:** present `BP3_DECIDER=human bp3 release <quest>`
+          (or `BP3_DECIDER=human ./bin/bp3 release <quest>` in self mode) as a
+          short paste-safe fenced `bash` block (trailing `\` with zero trailing
+          spaces, `!` strictly on line 1 for Pi):
+
+```bash
+! BP3_DECIDER=human bp3 release "$QUEST"
+```
      - **Backup SQLite state at landing (when configured):** check
        `bp3 db config get backup_dir`; when `backup_dir` is set, run
        `bp3 db backup` to capture an integrity-checked snapshot of
@@ -181,7 +204,9 @@ copy, owner as gate) and settle it first.
   eagerly apply concrete, verified 1–2 file non-governance follow-ups and
   file cross-repo `bp3` tickets, but never auto-edit owner-signed stack
   rules (`context.json#chapters.rules`), governance prose
-  (`AGENTS.md`/`CLAUDE.md`/skills), never promote (`BP3_DECIDER=human bp3 release`),
+  (`AGENTS.md`/`CLAUDE.md`/skills), never set `BP3_DECIDER=human`, never
+  promote without explicit owner chat-LGTM ack (`--ack-session`, `--ack-step`,
+  `--preview-digest`) or manual owner `BP3_DECIDER=human bp3 release`,
   and never push without explicit owner approval.
 - **Deterministic findings only:** every finding traces back to
   `bp3 warden` output or a cited git/ledger/transcript artifact —

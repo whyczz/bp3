@@ -67,7 +67,7 @@ General coding in this repo does not need this skill.
    `./bin/bp3 q d <quest> --reason "..."` aborts a quest by setting SQLite
    `quests.status = 'canceled'` without dirtying git. `quest.json` and
    `feedback.json` are authored (live ledger, metrics, scratchpad, sessions,
-   desks, `red_ink_events`, and `deployments` live in `bp3.sqlite`, schema v5). `goal_type` is the plan in
+   desks, `red_ink_events`, `deployments`, and `release_acks` live in `bp3.sqlite`, schema v6). `goal_type` is the plan in
    `plans/` (default: up to ten review rounds). Who executes (the
    engine) is not a `bp3 q` flag.
 3. Dependencies are set at create with `--depends-on` (quest
@@ -103,25 +103,43 @@ General coding in this repo does not need this skill.
      `handoff --commit <sha> --outcome hit|missed|inconclusive`
      enforces the same docs-only + downstream-`todo` rules and
      auto-lands.
-   - `human-gate`: `bp3 q <quest> approve <node> --reason "<why>"` (short
-     alias for `e approve --reason "<why>"`) lands with no commit
+   - `human-gate`: `bp3 q approve [<quest> [<node>]] --reason "<why>"` (or
+     explicit `bp3 q <quest> approve <node> --reason "<why>"`, short alias for
+     `e approve --reason "<why>"`) lands with no commit
      when `BP3_DECIDER=human` (or `BP3_DECIDER=human-approved-llm-yolo`
      under default unattended `induct`, surfaced in `bp3 q r <quest>`
      `yolo_approvals`). Model planned owner decisions and waits as
      `--kind human-gate` nodes (surfaced in `bp3 warden`
      `planned_gates`, `0` `human_steer`); reserve `e block` strictly
      for unplanned mid-node blockers (`Major human_steer`).
-   - `human-actor`: `bp3 q <quest> approve <node> --reason "<why>"` (short
-     alias for `e approve --reason "<why>"`) lands with no commit
-     strictly under `BP3_DECIDER=human` (refuses
-     `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`; counted in
-     `bp3 warden` `planned_gates` with `0` `human_steer`) for
-     irreducible physical, hardware, AV, secret, or money actions.
+   - `human-actor`: inspect the sole pending approval with
+     `bp3 q approve --show [--format json|table]` (`{ok, quest, node, kind, tldr, desk, seq, head_commit}`)
+     and land strictly under `BP3_DECIDER=human` with optional `--expect-seq <n>`
+     and `--commit <sha>` CAS checks (refuses `human-approved-llm-yolo` with
+     `E_HUMAN_REQUIRED`; `E_STALE_WORLD`/`E_COMMIT_MISMATCH` on drift;
+     counted in `bp3 warden` `planned_gates` with `0` `human_steer`;
+     format human commands as paste-safe fenced `bash` blocks with trailing `\`
+     and `!` strictly on line 1 for Pi):
+
+```bash
+! BP3_DECIDER=human bp3 q approve \
+  --expect-seq "$SEQ" \
+  --commit "$SHA" \
+  --reason "verified physical action"
+```
+
    `resume` is strictly human-only (`BP3_DECIDER=human`) and accepts optional
-   `--commit <sha>` (`BP3_DECIDER=human bp3 q <quest> n <node> e resume --commit <sha> --reason "<why>"`)
+   `--commit <sha>` (`e resume --commit <sha> --reason "<why>"`)
    to bind an owner scope-merge baseline without overwriting `nodes.last_commit`
    (splits `Signed scope delta` vs `Author delta` in grading briefs and enforces
-   descendant ancestry at `handoff`), and
+   descendant ancestry at `handoff`):
+
+```bash
+! BP3_DECIDER=human bp3 q "$QUEST" n "$NODE" e resume \
+  --commit "$SHA" \
+  --reason "merged signed scope update"
+```
+
    `delete` (`./bin/bp3 q <quest> d <node>`) is the owner's
    call (the engine requires a human only to delete a blocked
    node). Every move, `d` included, needs `--reason` (or `--note` for
@@ -167,21 +185,47 @@ General coding in this repo does not need this skill.
    a finding to report, not a failed step. Its samples
    live in `bp3.sqlite` `metrics`, GENERATED like `ledger_events`:
    never hand-edit it.
-9. Promote and release only on explicit owner go (`BP3_DECIDER=human`):
-   - Quest promotion: `BP3_DECIDER=human ./bin/bp3 release <quest>`
-     (preview anytime with `--dry-run`, override level with
-     `--bump major|minor|patch|none`, force local tag with `--no-gh`,
-     skip post-tag rollout/install with `--no-deploy` (`--no-install` alias), or recover failed
-     GitHub publishing with `--publish-only`); in `alpha` or `beta`
-     effective lifecycle, declared `bump: major` is soft-clamped to
-     `minor` with `W_PRE_PROD_MAJOR_CLAMPED` unless explicit `--bump
-     major` is passed. After promotion,
-     release atomically auto-closes open/claimed tickets declared in
-     `quest.json#closes_tickets` post-CAS (emitting `closed_tickets`,
-     non-fatal `skipped_tickets`, and `W_TICKET_CLOSE_FAILED` on DB error;
-     previewed read-only on `--dry-run`, omitted on `--commit`), then
-     auto-releases clean quest/grade desks and deletes merged
-     local `quest/<slug>` branches (skipping dirty desks).
+9. Promote and release only on explicit owner go (either manual
+   `BP3_DECIDER=human` or verified chat-LGTM ack via `--ack-session <id> --ack-step <n> --preview-digest <digest>`):
+   - Preview first: `./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) --dry-run`
+     is read-only and surfaces `ready_to_release`, deduplicated
+     `worktree_blockers[]` (`Worktree.inspect_info`), and deterministic
+     `preview_digest` (binding repo, target, SHAs, tag, `--no-gh`, `--no-deploy`,
+     and remote).
+   - Chat-LGTM acked release (Ticket #122): after the owner replies LGTM in chat
+     to that `--dry-run` preview, the agent may execute with `BP3_DECIDER` unset
+     using `--ack-session <id> --ack-step <n> --preview-digest <digest>` (refuses
+     `--ack-session latest` and `--publish-only` with `E_USAGE`, dirty checkouts
+     with `E_DIRTY_TREE`, scope/SHA drift with `E_STALE_WORLD`, invalid/generic
+     turns with `E_ACK_INVALID`, and duplicate turns with `E_ACK_REPLAY`; claims
+     append-only SQLite v6 `release_acks` post-verify with pre-CAS rollback and
+     records `approver: "human"` separately from `executor` and `map_events.decider`):
+
+```bash
+./bin/bp3 release "$QUEST" \
+  --ack-session "$SESSION_ID" \
+  --ack-step "$STEP" \
+  --preview-digest "$DIGEST"
+```
+
+   - Manual owner release (paste-safe fenced `bash` blocks; trailing `\` with zero
+     trailing spaces, `!` strictly on line 1 for Pi):
+     - Quest promotion: `BP3_DECIDER=human ./bin/bp3 release <quest>`
+       (override level with `--bump major|minor|patch|none`, force local tag with
+       `--no-gh`, skip post-tag rollout/install with `--no-deploy` (`--no-install`
+       alias), or recover failed GitHub publishing with manual `--publish-only`);
+       in `alpha` or `beta` effective lifecycle, declared `bump: major` is
+       soft-clamped to `minor` with `W_PRE_PROD_MAJOR_CLAMPED` unless explicit
+       `--bump major` is passed. After promotion, release atomically auto-closes
+       open/claimed tickets declared in `quest.json#closes_tickets` post-CAS
+       (emitting `closed_tickets`, non-fatal `skipped_tickets`, and
+       `W_TICKET_CLOSE_FAILED` on DB error; previewed read-only on `--dry-run`,
+       omitted on `--commit`), then auto-releases clean quest/grade desks and
+       deletes merged local `quest/<slug>` branches (skipping dirty desks).
+
+```bash
+! BP3_DECIDER=human ./bin/bp3 release "$QUEST"
+```
    - Sweep leftover desks/branches anytime with
      `./bin/bp3 harness desk prune [--dry-run]`, and inspect open desks
      across all registered repos with `./bin/bp3 harness desk list [--quest <q>] [--all]`.

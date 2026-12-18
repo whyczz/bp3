@@ -39,7 +39,7 @@ docs/icebox/*.json       authored: frozen future-quest sketches
 docs/quests/<quest>/     one folder per quest, flat, never moved
   quest.json             authored: Quest Book (version 1; status-immutable `proposed` during execution until `bp3 release` stamps `landed`; date, bump, chapters: { nodes, shape, scope, contract, design, decisions, red_chair }; optional depth-2 node.chapters: { contract, design, decisions })
   feedback.json          authored: post-quest human feedback, Warden audit, proposals, disposition
-~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v5; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets, maps, map_events, scratchpad_entries, quest_sessions, desks, red_ink_events, deployments
+~/.local/share/bp3/bp3.sqlite   GENERATED: machine-local SQLite WAL store (schema v6; `BP3_DB` override): repos, quests, nodes, ledger_events (append-only truth; projects revisions[] and grades[]), metrics, kv_config, commit_changes_cache, tickets, maps, map_events, scratchpad_entries, quest_sessions, desks, red_ink_events, deployments, release_acks
 plans/<type>.yaml        goal_type plans (default: up to ten review rounds)
 src/quest/main.ml        the state engine + shared Chapter pipeline (OCaml, yojson + unix)
 src/map/                 multi-quest Map engine (bp3_map: pure Quest_map + SQLite Map_store + Quest_map_io)
@@ -77,7 +77,7 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 q <quest> n <node> r         # read one node (includes ledger-projected revisions[] and grades[])
 ./bin/bp3 q <quest> n <node> e handoff --commit <sha> [--prepare-grades [--attempt N]] [--allow-protected] [--outcome hit|missed|inconclusive] --reason "..."   # checks clean tree, dep ancestry (E_MISSING_ANCESTOR), protected/docs-only (E_PROTECTED_FILE / E_DOC_ONLY_NODE); --prepare-grades prepares detached grade desk + sibling brief files + 3-line prompt_stub
 ./bin/bp3 q <quest> n <node> e iterate --note "..."                    # explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)
-./bin/bp3 q <quest> approve <node> --reason "..."                       # short alias for `n <node> e approve --reason "..."` (human-gate: human or yolo; human-actor: human only)
+./bin/bp3 q approve [<quest> [<node>]] [--show] [--expect-seq <n>] [--commit <sha>] --reason "..."  # compact auto-resolved approve (or `bp3 q <quest> approve <node> --reason "..."`, short alias for `n <node> e approve --reason "..."`; human-gate: human or yolo; human-actor: human only)
 ./bin/bp3 q <quest> n <node> e grade --verdict ship|needs_fix [--rule-ids a,b] [--release-desk <run_id>] --reason "..."   # auto-lands on ship under default land: auto; --release-desk verifies HEAD+clean before casting, releases desk, returns quest_ready + quest_fin
 ./bin/bp3 q <quest> n <node> e land --reason "..."                     # opt-in land: manual plans only
 ./bin/bp3 q <quest> n <node> brief [--role correctness|craft|red-chair] [--desk <path>] [--out <path>]   # role-scoped cold brief from the bound commit (context.json#chapters.grading / chapters.craft + quest.json); --out writes file + returns 3-line digest-verified prompt_stub
@@ -92,7 +92,7 @@ folder; a quest's path survives its whole life.
 ./bin/bp3 log [--last 7d] [--from ...] [--to ...] [--repo ...] [--kind ...] [--milestones] [--branches all|default] [--mine] [--author ...] [--limit N] [--format json|table]  # read-only cross-repo activity feed over `bp3.sqlite` v5 and registered repo git history (works outside git repos; never creates `BP3_DB`)
 ./bin/bp3 map list|ls|r|read|diagram|check|wave [<slug>] [--branch <ref>] [--format ...]  # multi-quest DAG, waves, and owns conflict checks (resolves active map from SQLite)
 ./bin/bp3 map start|unlock|merged|wave-pass|cancel <slug> [...]  # SQLite map FSM edges (`unlock` requires BP3_DECIDER=human; `map.json` stays read-only `proposed` until release)
-./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--no-deploy] [--dry-run]  # owner-gated Tiered CAS promote, semver release, and post-tag on_release rollout (full map promote only)
+./bin/bp3 release (<quest> | --map <slug> | --commit <sha>) [--bump ...] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--ack-session <id> --ack-step <n> --preview-digest <hex>]  # owner-gated or chat-LGTM-acked Tiered CAS promote, semver release, and post-tag on_release rollout (`--dry-run` surfaces `worktree_blockers[]` + `preview_digest`)
 ./bin/bp3 harness desk prepare|land|release --draft <slug> [--target <branch>]      # isolated draft worktree & CAS rebase land
 ./bin/bp3 harness desk prepare --map <slug> [--base <ref>]                          # isolated map/<slug> integration desk (auto-starts map in SQLite)
 ./bin/bp3 harness desk prepare --quest <quest> [--base <ref>]                       # isolated quest/<quest> desk (auto-records map quest_started when --base map/<slug>)
