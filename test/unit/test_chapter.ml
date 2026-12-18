@@ -818,9 +818,78 @@ let case_preflight_path_normalization_and_safety _ =
        f.f_rule_id = "chapter.invalid_preflight_research"
        && f.f_severity = Chapter.Major) fs_bad)
 
+let case_embedded_owner_signoff_lint _ =
+  (* 1. Positive: forward-only code node embedding pre-code owner-signoff prose without gate ancestor -> Minor *)
+  let ungated =
+    mk_node ~id:"node-snap-1-capture" ~node:"snap.1"
+      ~intent:"Before snap.1, require owner agreement on the snapshot retention contract." () in
+  let fs_pos = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ ungated ])) in
+  (match List.find_opt (fun (f : Chapter.finding) -> f.f_rule_id = "chapter.embedded_owner_signoff") fs_pos with
+   | None -> assert_failure "expected chapter.embedded_owner_signoff on un-gated code node"
+   | Some f ->
+       assert_equal Chapter.Nodes f.f_chapter;
+       assert_equal Chapter.Minor f.f_severity;
+       assert_equal (Some "node-snap-1-capture") f.f_evidence);
+  assert_bool "chapter.embedded_owner_signoff is non-blocking" (not (Chapter.has_blocking fs_pos));
+  (* Must NOT fire inside check_pre_grade *)
+  let pre_fs =
+    Chapter.check_pre_grade ~changed_files:[ "src/a.ml" ] ~node_spec:ungated
+      ~ctx:(mk_ctx (mk_quest [ ungated ])) in
+  assert_bool "check_pre_grade stays quiet on embedded_owner_signoff"
+    (not (List.mem "chapter.embedded_owner_signoff" (rule_ids pre_fs)));
+  (* 2. Negative: direct human-gate ancestor suppresses finding *)
+  let hgate = mk_node ~id:"node-gate-1-signoff" ~node:"gate.1" ~kind:Store.Human_gate () in
+  let gated_direct =
+    mk_node ~id:"node-snap-1-capture" ~node:"snap.1" ~depends_on:[ "node-gate-1-signoff" ]
+      ~intent:"Before snap.1, require owner agreement on the snapshot retention contract." () in
+  let fs_gate =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ hgate; gated_direct ])) in
+  assert_bool "human-gate ancestor clears embedded_owner_signoff"
+    (not (List.mem "chapter.embedded_owner_signoff" (rule_ids fs_gate)));
+  (* 3. Negative: transitive human-actor ancestor suppresses finding *)
+  let hactor = mk_node ~id:"node-actor-1-auth" ~node:"actor.1" ~kind:Store.Human_actor () in
+  let mid = mk_node ~id:"node-prep-1-setup" ~node:"prep.1" ~depends_on:[ "node-actor-1-auth" ] () in
+  let gated_trans =
+    mk_node ~id:"node-snap-2-write" ~node:"snap.2" ~depends_on:[ "node-prep-1-setup" ]
+      ~tldr:(Some "Get owner approval before writing snapshot artifacts.") () in
+  let fs_actor =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ hactor; mid; gated_trans ])) in
+  assert_bool "transitive human-actor ancestor clears embedded_owner_signoff"
+    (not (List.mem "chapter.embedded_owner_signoff" (rule_ids fs_actor)));
+  (* 4. Negative: backticked code tokens and descriptive non-imperative prose stay quiet *)
+  let code_tok =
+    mk_node ~id:"node-lint-1-signoff" ~node:"lint.1"
+      ~intent:"Validate `owner_signoff` and `require owner agreement` helpers in advisory pre-code owner-signoff lint."
+      ~tldr:(Some "Add advisory `owner_signoff` lint for un-gated pre-code signoff prose.") () in
+  let fs_code = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ code_tok ])) in
+  assert_bool "backticked owner_signoff and descriptive lint prose stay quiet"
+    (not (List.mem "chapter.embedded_owner_signoff" (rule_ids fs_code)));
+  (* 5. Negative: non-code nodes and historical landed quests stay quiet *)
+  let research_n =
+    mk_node ~id:"node-res-1-spike" ~node:"res.1" ~kind:Store.Research
+      ~intent:"Before coding, require owner agreement on tradeoffs." () in
+  let fs_res = Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest [ research_n ])) in
+  assert_bool "research node stays quiet"
+    (not (List.mem "chapter.embedded_owner_signoff" (rule_ids fs_res)));
+  let fs_landed =
+    Chapter.check_chapter ~chapter_id:Chapter.Nodes (mk_ctx (mk_quest ~status:(Some "landed") [ ungated ])) in
+  assert_bool "landed quest stays quiet"
+    (not (List.mem "chapter.embedded_owner_signoff" (rule_ids fs_landed)));
+  (* 6. Lifted ancestors_of + render_json file/digest fields *)
+  let up = Chapter.ancestors_of [ hactor; mid; gated_trans ] "node-snap-2-write" in
+  assert_bool "ancestors_of includes direct dep" (Hashtbl.mem up "node-prep-1-setup");
+  assert_bool "ancestors_of includes transitive dep" (Hashtbl.mem up "node-actor-1-auth");
+  assert_bool "ancestors_of excludes self" (not (Hashtbl.mem up "node-snap-2-write"));
+  let j =
+    Chapter.render_json ~file:"/tmp/demo/quest.red-ink.json" ~digest:"deadbeef"
+      ~quest:"demo" ~chapter_opt:None ~lifecycle:None [] in
+  assert_equal (`String "/tmp/demo/quest.red-ink.json") (Yojson.Safe.Util.member "file" j);
+  assert_equal (`String "deadbeef") (Yojson.Safe.Util.member "digest" j)
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_embedded_owner_signoff_lint" >:: case_embedded_owner_signoff_lint;
        "case_preflight_path_normalization_and_safety" >:: case_preflight_path_normalization_and_safety;
        "case_bp3_in_bp3_exempts_skills_ml_only" >:: case_bp3_in_bp3_exempts_skills_ml_only;
        "case_split_skill_wiring_lint" >:: case_split_skill_wiring_lint;

@@ -661,4 +661,54 @@ expect "q9 npart upgraded tokens_in=500 roles=2" "500 2" \
 out9c=$(q q9 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$work/empty-pi" --agy-dir "$agy9")
 expect "q9 third rescrape idempotent" "0 12" "$(jq -r '.nodes.npart | "\(.written) \(.skipped)"' <<< "$out9c")"
 
+# --- Ticket #134: human resume --commit <rb> split brief stays brief_verbatim under metrics scrape (same-second safe) ---
+pi10="$work/pi10"
+q c q10 >/dev/null
+mkdir -p docs/quests/q10
+cat > docs/quests/q10/quest.json <<'JSON'
+{
+  "version": 1,
+  "quest": "q10",
+  "status": "proposed",
+  "title": "Q10 Resume Baseline Verbatim",
+  "tldr": "Verify split brief stays verbatim under metrics scrape.",
+  "bump": "patch",
+  "chapters": {
+    "nodes": [
+      {"id": "nr", "title": "nr", "lane": "standard", "intent": "nr", "output": "nr.txt",
+       "acceptance": {"objective": "GATE nr", "prove_by": ["make check"], "done_when": "ok"}}
+    ]
+  }
+}
+JSON
+git add docs/quests/q10/quest.json; git commit -qm "q10 spec"
+q q10 c nr >/dev/null
+echo "v1" > nr.txt; git add nr.txt; git commit -qm "nr c1"; c10_1=$(git rev-parse HEAD)
+q q10 u nr handoff --commit "$c10_1" --reason "c1" >/dev/null
+b10_c1=$(q q10 n nr brief --role correctness --desk /tmp | jq -r .brief)
+b10_c1_craft=$(q q10 n nr brief --role craft --desk /tmp | jq -r .brief)
+sec10_1=$(date -u +%Y-%m-%dT%H:%M:%S)
+pi_brief "$pi10" grade-nr-c1 "$sec10_1" "$b10_c1"
+pi_brief "$pi10" grade-nr-c1-craft "$sec10_1" "$b10_c1_craft"
+q q10 u nr grade --verdict needs_fix --reason "wait for owner" >/dev/null
+q q10 u nr block --reason "owner scope merge" >/dev/null
+sed 's/GATE nr/GATE nr signed/' docs/quests/q10/quest.json > docs/quests/q10/quest.json.tmp
+mv docs/quests/q10/quest.json.tmp docs/quests/q10/quest.json
+git add docs/quests/q10/quest.json; git commit -qm "owner signed q10"; rb10=$(git rev-parse HEAD)
+BP3_DECIDER=human q q10 u nr resume --commit "$rb10" --reason "owner merged scope" >/dev/null
+echo "v2" > nr.txt; git add nr.txt; git commit -qm "nr c2"; c10_2=$(git rev-parse HEAD)
+q q10 u nr handoff --commit "$c10_2" --reason "c2" >/dev/null
+b10_corr=$(q q10 n nr brief --role correctness --desk /tmp | jq -r .brief)
+b10_craft=$(q q10 n nr brief --role craft --desk /tmp | jq -r .brief)
+expect "q10 correctness brief splits Signed scope delta in Read first + Previous round" 2 "$(grep -cF "Signed scope delta: \`git diff ${c10_1:0:7}..${rb10:0:7}\`" <<< "$b10_corr" || true)"
+expect "q10 correctness brief splits Author delta in Read first + Previous round" 2 "$(grep -cF "Author delta: \`git diff ${rb10:0:7}..${c10_2:0:7}\`" <<< "$b10_corr" || true)"
+expect "q10 craft brief splits Author delta in Read first + Previous round" 2 "$(grep -cF "Author delta: \`git diff ${rb10:0:7}..${c10_2:0:7}\`" <<< "$b10_craft" || true)"
+sec10=$(date -u +%Y-%m-%dT%H:%M:%S)
+pi_brief "$pi10" grade-nr-corr "$sec10" "$b10_corr"
+pi_brief "$pi10" grade-nr-craft "$sec10" "$b10_craft"
+q q10 u nr grade --verdict ship --verify-verdict pass --reason "ok" >/dev/null
+rc10=0; out10=$(q q10 metrics scrape --claude-dir "$work/empty-cl" --pi-dir "$pi10" --agy-dir "$work/empty-agy") || rc10=$?
+expect "q10 resume-baseline scrape ok" 0 "$rc10"
+expect "q10 nr cycle 1 + cycle 2 split briefs all verbatim" "2 4 0" "$(jq -r '.nodes.nr | "\(.self_checked) \(.brief_verbatim) \(.brief_edited)"' <<< "$out10")"
+
 echo "metrics tests: ok ($n assertions)"

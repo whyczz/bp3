@@ -1523,4 +1523,22 @@ assert cmp -s "$repo/AGENTS.md" "$repo/CLAUDE.md"
 assert grep -qF './bin/bp3 log' "$repo/AGENTS.md"
 assert grep -qF 'src/log/' "$repo/AGENTS.md"
 
+# stacked-maps-checks-and-resume-delta skills.1 (Tickets #124, #132, #134):
+# q check --file + digest, chapter.embedded_owner_signoff, and human resume --commit baselines
+for dir in "${core_dirs[@]}"; do
+  ri="$dir/red-ink/SKILL.md" iq="$dir/induct-quest/SKILL.md"
+  assert grep -qF 'bp3 q check <quest> [--file <path>]' "$ri"
+  assert grep -qF 'chapter.embedded_owner_signoff' "$ri"
+  assert grep -qF 'bp3 q check <quest> [--file <path>]' "$iq"
+  assert grep -qF 'e resume --commit <sha>' "$iq"
+  assert grep -qF 'Signed scope delta' "$iq"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF './bin/bp3 q check <quest> [--file <path>]' "$ub"
+  assert grep -qF 'chapter.embedded_owner_signoff' "$ub"
+  assert grep -qF 'e resume --commit <sha>' "$ub"
+  assert grep -qF 'Signed scope delta' "$ub"
+done
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

@@ -153,7 +153,14 @@ let to_text samples =
 
 (* ---------- ledger edges, as the collectors join them ---------- *)
 
-type edge = { e_ts : string; e_edge : string; e_cycle : int; e_commit : string option; e_to : string }
+type edge = {
+  e_ts : string;
+  e_edge : string;
+  e_cycle : int;
+  e_commit : string option;
+  e_to : string;
+  e_decider : string;
+}
 
 (* Edge and state names fold as the engine folds them (Store), so the
    deriver below sees the ledger the rollup sees. *)
@@ -168,7 +175,8 @@ let edges_of_text text =
              Some { e_ts = to_string (member "ts" j); e_edge = Store.fold_edge (to_string (member "edge" j));
                     e_cycle = (match member "cycle" j with `Int c -> c | _ -> 1);
                     e_commit = to_string_option (member "commit" j);
-                    e_to = (match member "to" j with `String s -> Store.fold_state_name s | _ -> "") }
+                    e_to = (match member "to" j with `String s -> Store.fold_state_name s | _ -> "");
+                    e_decider = (match member "decider" j with `String s -> s | _ -> "") }
            with _ -> None)
 
 

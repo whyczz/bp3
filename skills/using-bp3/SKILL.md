@@ -27,11 +27,13 @@ General coding in this repo does not need this skill.
    `./bin/bp3 q r` (every quest), `./bin/bp3 q <quest> n <node> r`
    (one node, including chronological `revisions[]` and `grades[]`
    projected read-only from `bp3.sqlite` `ledger_events`), and
-   `./bin/bp3 q check <quest> [--chapter <id>] [--format json|table]`
-   (deterministic Chapter pipeline over `quest.json#chapters.<id>` +
-   Repo Book `context.json`, including `chapters.shape.preflight_research`,
-   all 10 `/red-ink` dimensions, required single-line node `tldr`, and
-   concrete descriptive node names; `bp3 q r <quest>` surfaces node `tldr`
+   `./bin/bp3 q check <quest> [--file <path>] [--chapter <id>] [--format json|table]`
+   (strict flags returning resolved `file` + `digest`; deterministic Chapter
+   pipeline over `quest.json#chapters.<id>` + Repo Book `context.json`,
+   including `chapters.shape.preflight_research`, all 10 `/red-ink`
+   dimensions, required single-line node `tldr`, concrete descriptive node
+   names, and advisory `Minor` `chapter.embedded_owner_signoff` lint for
+   un-gated pre-code owner signoffs; `bp3 q r <quest>` surfaces node `tldr`
    in JSON/table/tree output). Never query or edit `bp3.sqlite` by hand to
    decide anything.
 2. Start a quest with `./bin/bp3 q c <quest> --type <goal_type>`,
@@ -114,7 +116,11 @@ General coding in this repo does not need this skill.
      `human-approved-llm-yolo` with `E_HUMAN_REQUIRED`; counted in
      `bp3 warden` `planned_gates` with `0` `human_steer`) for
      irreducible physical, hardware, AV, secret, or money actions.
-   `resume` is strictly human-only (`BP3_DECIDER=human`), and
+   `resume` is strictly human-only (`BP3_DECIDER=human`) and accepts optional
+   `--commit <sha>` (`BP3_DECIDER=human bp3 q <quest> n <node> e resume --commit <sha> --reason "<why>"`)
+   to bind an owner scope-merge baseline without overwriting `nodes.last_commit`
+   (splits `Signed scope delta` vs `Author delta` in grading briefs and enforces
+   descendant ancestry at `handoff`), and
    `delete` (`./bin/bp3 q <quest> d <node>`) is the owner's
    call (the engine requires a human only to delete a blocked
    node). Every move, `d` included, needs `--reason` (or `--note` for

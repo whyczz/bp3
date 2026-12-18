@@ -36,7 +36,7 @@ let base = { Brief.quest = "q1"; node = "nd"; cycle = 1; commit = sha;
              has_receipt = true; has_red_first = true;
              lifecycle = None; lifecycle_note = None; blast_radius = None;
              docs = [ "CLAUDE.md"; "AGENTS.md"; "context.json" ];
-             prev = None; others = [] }
+             prev = None; resume_baseline = None; others = [] }
 
 let has s sub = Claude_tx.contains s sub
 let lines s = String.split_on_char '\n' s
@@ -128,16 +128,135 @@ let case_is_verbatim_takes_the_render_and_nothing_else _ =
 
 let case_previous_round_is_cut_at_the_bound_handoff _ =
   let e ts edge commit to_ = { Metrics.e_ts = "2026-11-22T10:00:" ^ ts ^ "Z"; e_edge = edge; e_cycle = 1;
-                               e_commit = Some commit; e_to = to_ } in
+                               e_commit = Some commit; e_to = to_; e_decider = "" } in
   let own = [ e "00" "create" "" "todo"; e "05" "handoff" "c1" "handed_off"; e "05" "grade" "c1" "todo";
               e "09" "handoff" "c2" "handed_off" ] in
   let others = [ ("nd", own); ("nx", [ e "07" "handoff" "x" "handed_off" ]); ("ny", [ e "11" "handoff" "x2" "handed_off" ]) ] in
   let in_range p c = p = "c1" && (c = "x" || c = "x2") in
-  let pick commit upto = Brief.pick ~node:"nd" ~commit ~upto ~own ~others ~in_range in
-  let show (p, os) = Option.value ~default:"none" p ^ " | " ^ String.concat "," (List.map (fun (c, n) -> c ^ "(" ^ n ^ ")") os) in
+  let pick commit upto = Brief.pick ~is_ancestor:(fun _ _ -> false) ~node:"nd" ~commit ~upto ~own ~others ~in_range in
+  let show (p, _, os) = Option.value ~default:"none" p ^ " | " ^ String.concat "," (List.map (fun (c, n) -> c ^ "(" ^ n ^ ")") os) in
   assert_equal ~printer:Fun.id "none | " (show (pick "c1" (Some "2026-11-22T10:00:05Z")));
   assert_equal ~printer:Fun.id "c1 | x(nx)" (show (pick "c2" (Some "2026-11-22T10:00:09Z")));
   assert_equal ~printer:Fun.id "c1 | x(nx)" (show (pick "c2" None))
+
+let case_resume_baseline_splits_deltas_and_preserves_verbatim _ =
+  let prev_sha = "1111111aaaa00000000000000000000000000000" in
+  let rb_sha   = "2222222bbbb00000000000000000000000000000" in
+  let old_sha  = "0000000aaaa00000000000000000000000000000" in
+  let c2_sha   = sha in
+  let mk ?(decider = "agent") ts edge commit to_ =
+    { Metrics.e_ts = "2026-12-18T10:00:" ^ ts ^ "Z"; e_edge = edge; e_cycle = 1;
+      e_commit = commit; e_to = to_; e_decider = decider } in
+  (* Same-second needs_fix -> human resume --commit rb -> handoff c2 *)
+  let same_sec = [
+    mk "00" "create" None "todo";
+    mk "05" "handoff" (Some prev_sha) "handed_off";
+    mk "05" "grade" (Some prev_sha) "blocked";
+    mk ~decider:"human" "05" "resume" (Some rb_sha) "todo";
+    mk "05" "handoff" (Some c2_sha) "handed_off";
+  ] in
+  (* Linear history: old_sha < prev_sha < rb_sha < c2_sha *)
+  let rank = function
+    | s when s = old_sha -> 0
+    | s when s = prev_sha -> 1
+    | s when s = rb_sha -> 2
+    | s when s = c2_sha -> 3
+    | _ -> -1 in
+  let is_ancestor a b =
+    let ra = rank a and rb = rank b in
+    ra >= 0 && rb >= 0 && ra <= rb in
+  let rb_picked =
+    Brief.resume_baseline_after_needs_fix ~is_ancestor ~commit:c2_sha ~upto:None same_sec in
+  assert_equal (Some rb_sha) rb_picked;
+  let rb_at_upto =
+    Brief.resume_baseline_after_needs_fix ~is_ancestor ~commit:c2_sha
+      ~upto:(Some "2026-12-18T10:00:05Z") same_sec in
+  assert_equal (Some rb_sha) rb_at_upto;
+  (* pick scopes others to rb..c2 when resume_baseline is active *)
+  let others = [
+    ("nd", same_sec);
+    ("n_in_signed", [ mk "05" "handoff" (Some "in-signed") "handed_off" ]);
+    ("n_in_author", [ mk "05" "handoff" (Some "in-author") "handed_off" ]);
+  ] in
+  let in_range base_c c =
+    (base_c = prev_sha && (c = "in-signed" || c = "in-author"))
+    || (base_c = rb_sha && c = "in-author") in
+  let (p, rb, os) =
+    Brief.pick ~is_ancestor ~node:"nd" ~commit:c2_sha ~upto:None ~own:same_sec ~others ~in_range in
+  assert_equal (Some prev_sha) p;
+  assert_equal (Some rb_sha) rb;
+  assert_equal [ ("in-author", "n_in_author") ] os;
+  (* Pre-prev baseline (ancestor of prev) is rejected *)
+  let backwards = [
+    mk "00" "create" None "todo";
+    mk "05" "handoff" (Some prev_sha) "handed_off";
+    mk "05" "grade" (Some prev_sha) "blocked";
+    mk ~decider:"human" "05" "resume" (Some old_sha) "todo";
+    mk "05" "handoff" (Some c2_sha) "handed_off";
+  ] in
+  assert_equal None
+    (Brief.resume_baseline_after_needs_fix ~is_ancestor ~commit:c2_sha ~upto:None backwards);
+  (* Non-human resume is rejected *)
+  let non_human = [
+    mk "00" "create" None "todo";
+    mk "05" "handoff" (Some prev_sha) "handed_off";
+    mk "05" "grade" (Some prev_sha) "blocked";
+    mk ~decider:"agent" "05" "resume" (Some rb_sha) "todo";
+    mk "05" "handoff" (Some c2_sha) "handed_off";
+  ] in
+  assert_equal None
+    (Brief.resume_baseline_after_needs_fix ~is_ancestor ~commit:c2_sha ~upto:None non_human);
+  (* pending_resume_baseline tracks human resume before handoff and clears on handoff *)
+  let before_c2 = [
+    mk "00" "create" None "todo";
+    mk "05" "handoff" (Some prev_sha) "handed_off";
+    mk "05" "grade" (Some prev_sha) "blocked";
+    mk ~decider:"human" "05" "resume" (Some rb_sha) "todo";
+  ] in
+  assert_equal (Some rb_sha) (Brief.pending_resume_baseline before_c2);
+  assert_equal None (Brief.pending_resume_baseline same_sec);
+  (* Rendered brief splits BOTH Read first: and Previous round: across all 3 roles and stays is_verbatim *)
+  let split_i = { base with cycle = 2; prev = Some prev_sha; resume_baseline = Some rb_sha; others = [] } in
+  List.iter (fun role ->
+    let b = Brief.render ~role ~desk:"/d/g" split_i in
+    assert_bool "Read first has Signed scope delta"
+      (has b "- Signed scope delta: `git diff 1111111..2222222`");
+    assert_bool "Read first has Author delta"
+      (has b "- Author delta: `git diff 2222222..abc1234`");
+    assert_bool "does not collapse into prev..commit"
+      (not (has b "git diff 1111111..abc1234"));
+    assert_bool "Previous round mentions owner baseline"
+      (has b "owner resumed at baseline 2222222");
+    assert_bool "inline is_verbatim" (Brief.is_verbatim b split_i);
+    let (_d, stub) = Brief.render_prompt_stub ~role ~desk:"/d/g" ~brief_path:"/b/r.md" split_i in
+    assert_bool "stub is_verbatim" (Brief.is_verbatim stub split_i))
+    [ Backpack.Correctness; Backpack.Craft; Backpack.Red_chair ];
+  (* Legacy fallback when resume_baseline = None keeps prev..commit *)
+  let legacy_i = { base with cycle = 2; prev = Some prev_sha; resume_baseline = None } in
+  let b_leg = Brief.render ~role:Backpack.Correctness ~desk:"/d/g" legacy_i in
+  assert_bool "legacy keeps prev..commit" (has b_leg "- `git diff 1111111..abc1234`");
+  assert_bool "legacy omits Signed scope delta" (not (has b_leg "Signed scope delta"));
+  assert_bool "legacy is_verbatim" (Brief.is_verbatim b_leg legacy_i);
+  (* Store.fold_ledger never leaks resume commit into s.last_commit, s.bound, or s.has_bound *)
+  let ledger_after_handoff = String.concat "\n" [
+    {|{"ts":"2026-12-18T10:00:00Z","edge":"create","to":"todo","cycle":1}|};
+    Printf.sprintf {|{"ts":"2026-12-18T10:00:05Z","edge":"handoff","to":"handed_off","cycle":1,"commit":%S}|} prev_sha;
+    Printf.sprintf {|{"ts":"2026-12-18T10:00:05Z","edge":"grade","to":"blocked","cycle":1,"verdict":"needs_fix","commit":%S}|} prev_sha;
+    Printf.sprintf {|{"ts":"2026-12-18T10:00:05Z","edge":"resume","to":"todo","cycle":2,"decider":"human","commit":%S}|} rb_sha;
+  ] in
+  let (st1, _, _) = Store.fold_ledger ledger_after_handoff in
+  assert_equal (Some prev_sha) st1.Store.last_commit;
+  assert_equal None st1.Store.bound;
+  assert_equal false st1.Store.has_bound;
+  let ledger_before_handoff = String.concat "\n" [
+    {|{"ts":"2026-12-18T10:00:00Z","edge":"create","to":"todo","cycle":1}|};
+    {|{"ts":"2026-12-18T10:00:01Z","edge":"block","to":"blocked","cycle":1,"reason":"wait"}|};
+    Printf.sprintf {|{"ts":"2026-12-18T10:00:02Z","edge":"resume","to":"todo","cycle":1,"decider":"human","commit":%S}|} rb_sha;
+  ] in
+  let (st0, _, _) = Store.fold_ledger ledger_before_handoff in
+  assert_equal None st0.Store.last_commit;
+  assert_equal None st0.Store.bound;
+  assert_equal false st0.Store.has_bound
 
 let law_is_verbatim_exact =
   let open QCheck2.Gen in
@@ -457,4 +576,5 @@ let () =
        "case_is_verbatim_takes_the_render_and_nothing_else" >:: case_is_verbatim_takes_the_render_and_nothing_else;
        QCheck_ounit.to_ounit2_test law_is_verbatim_exact;
        "case_previous_round_is_cut_at_the_bound_handoff" >:: case_previous_round_is_cut_at_the_bound_handoff;
+       "case_resume_baseline_splits_deltas_and_preserves_verbatim" >:: case_resume_baseline_splits_deltas_and_preserves_verbatim;
      ])

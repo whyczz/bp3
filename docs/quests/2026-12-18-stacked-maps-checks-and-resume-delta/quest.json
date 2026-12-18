@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-18-stacked-maps-checks-and-resume-delta",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Stacked Map Reconciliation, Strict `q check --file` & Signoff Lint, and Owner-Bound Resume Baselines",
   "tldr": "Reconcile stacked quest releases in map check and Warden, validate q check --file and pre-code signoff prose, and isolate owner-signed resume deltas in grading briefs.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [118, 120, 124, 132, 134],
+  "closes_tickets": [ 118, 120, 124, 132, 134 ],
   "chapters": {
     "shape": {
       "problem": "Multi-quest Predictor and Margin workflows uncovered five related correctness gaps across stacked maps, `bp3 q check`, and resumed-node grading: (1) `bp3 warden` flags finished stacked quest ancestors awaiting explicit promotion (or shipped via a released dependent quest) as independent `multi_active_quest` units (#118); (2) after releasing a dependent stacked quest (3.2 carrying 3.1), `bp3 map check --branch master` passes while checkout `bp3 map check` fails with `E_OWNS_OVERLAP` because `artifact_ref` and `map_branch` are complected (#120); (3) `bp3 q check` silently ignores `--file` via the shared `Cli.split_flags` grab-bag, masking invalid Red Ink working copies behind the valid canonical book (#132); (4) `bp3 q check` does not nudge authors when a `code` node embeds pre-implementation owner-signoff prose instead of a `human-gate`/`human-actor` dep (#124); and (5) when an owner authorizes a scope merge before resuming a blocked node, `Brief.pick` diffs `prev..commit`, dumping owner-signed rules/acceptance changes into the author's delta and causing false owner-class `needs_fix` bounces (#134).",
@@ -36,21 +36,12 @@
         "mode": "full",
         "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/map/{quest_map,quest_map_io,map_release_io}.ml`, `src/warden/{warden,warden_io}.ml`, `src/quest/{chapter,main,cli,store,metrics,brief}.ml`, `src/red_ink/{dune,red_ink_io}.ml`, `completions/`, and `test/unit/test_pi_tx.ml`. Grounded stacked reconciliation in git-spice / Invoker review-ready trunk separation, strict flag/digest checks in clig.dev / SLSA, explicit approval boundaries in Temporal HITL, and post-merge interdiff separation in `git range-diff`.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "src/map/quest_map.ml",
-          "src/map/quest_map_io.ml",
-          "src/map/map_release_io.ml",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "src/quest/chapter.ml",
-          "src/quest/main.ml",
-          "src/quest/cli.ml",
-          "src/quest/store.ml",
-          "src/quest/metrics.ml",
-          "src/quest/brief.ml",
-          "src/red_ink/dune",
-          "src/red_ink/red_ink_io.ml",
+          "backpack.json", "context.json", "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml", "src/map/map_release_io.ml",
+          "src/warden/warden.ml", "src/warden/warden_io.ml",
+          "src/quest/chapter.ml", "src/quest/main.ml", "src/quest/cli.ml",
+          "src/quest/store.ml", "src/quest/metrics.ml", "src/quest/brief.ml",
+          "src/red_ink/dune", "src/red_ink/red_ink_io.ml",
           "test/unit/test_pi_tx.ml"
         ],
         "sota_refs": [
@@ -166,8 +157,7 @@
         "def pick_resume_baseline(edges_before_handoff, prev_idx, prev_sha, commit):",
         "    after_prev = edges_before_handoff[prev_idx + 1:]",
         "    cands = [e.commit for e in after_prev if e.edge == 'resume' and e.decider == 'human' and e.commit]",
-        "    if not cands: return None",
-        "    rb = cands[-1]",
+        "    if not cands: return None", "    rb = cands[-1]",
         "    return rb if (rb != prev_sha and not is_ancestor(rb, prev_sha) and is_ancestor(rb, commit)) else None"
       ],
       "diagrams": [
@@ -328,10 +318,7 @@
             "`test/warden.sh` + `test/unit/test_warden.ml` regression: finished stacked ancestor 3.1 with active successor 3.2 OR released successor 3.2 alongside active 4.1 produces 0 `multi_active_quest`; two unrelated active quests or an unfinished ancestor still fire `multi_active_quest`."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #118 and #120.",
-          "trace": [
-            "Ticket #118",
-            "Ticket #120"
-          ]
+          "trace": [ "Ticket #118", "Ticket #120" ]
         }
       },
       {
@@ -376,10 +363,7 @@
             "OUnit2 tests in `test/unit/test_chapter.ml`: `code` node with `'Before snap.1, require owner agreement...'` and no gate dep -> `Minor chapter.embedded_owner_signoff`; same node with `human-gate` or `human-actor` ancestor -> 0 findings; backticked `` `owner_signoff` `` -> 0 findings."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #124 and #132.",
-          "trace": [
-            "Ticket #124",
-            "Ticket #132"
-          ]
+          "trace": [ "Ticket #124", "Ticket #132" ]
         }
       },
       {
@@ -389,9 +373,7 @@
         "tldr": "Bind owner resume baseline via e resume --commit without clobbering last_commit and split brief deltas in ledger order.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-check-1-strict-q-check-file-and-signoff-lint"
-        ],
+        "depends_on": [ "node-check-1-strict-q-check-file-and-signoff-lint" ],
         "intent": "Resolve #134 so an owner-authorized scope merge committed before resuming a blocked node is audited separately (`Signed scope delta`) from the author's post-resume implementation (`Author delta`) in both `Read first:` and `Previous round:`, without clobbering `s.last_commit` or suppressing unsigned/post-baseline protected-path findings.",
         "output": "src/quest/store.ml, src/quest/main.ml, src/quest/metrics.ml, src/quest/brief.ml, test/unit/test_brief.ml, test/unit/test_pi_tx.ml, test/blocked.sh, test/metrics.sh",
         "chapters": {
@@ -419,9 +401,7 @@
             "`test/blocked.sh` + `test/metrics.sh` end-to-end fixtures: owner merges dated signoff + acceptance at `<rb>`, resumes with `BP3_DECIDER=human ... e resume --commit <rb>`, author commits 4 owned files -> brief isolates the 4 owned files in `Author delta`; author editing acceptance after `<rb>` appears inside `Author delta`; handoff not descending from `<rb>` fails `E_MISSING_ANCESTOR`."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #134.",
-          "trace": [
-            "Ticket #134"
-          ]
+          "trace": [ "Ticket #134" ]
         }
       },
       {
@@ -445,10 +425,7 @@
           ],
           "done_when": "`./scripts/receipt` exits 0 with zero edits under `src/` or `scripts/`.",
           "trace": [
-            "Ticket #118",
-            "Ticket #120",
-            "Ticket #124",
-            "Ticket #132",
+            "Ticket #118", "Ticket #120", "Ticket #124", "Ticket #132",
             "Ticket #134"
           ]
         }

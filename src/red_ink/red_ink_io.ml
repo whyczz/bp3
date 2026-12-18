@@ -211,64 +211,166 @@ let resolve_session_in db ~repo_id target_opt : (Red_ink.session, cli_err) resul
        | [], s :: _ -> Ok s
        | [], [] -> cli_not_found "red-ink session" slug)
 
-(* ---------- pre-adopt validation ---------- *)
+(* ---------- pre-adopt & q check shared validation ---------- *)
 
-let validate_quest_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
-  let abs_copy = Filename.concat root rel_copy in
-  let* raw = read_file_r abs_copy in
-  match Quest_spec.parse_string raw with
-  | Error errs ->
-      cli_error Names.e_invalid_spec
-        (`Assoc [ ("file", json_str rel_copy); ("errors", `List (List.map json_str errs)) ])
-        ("Invalid quest working copy " ^ rel_copy ^ ": " ^ String.concat "; " errs) 1
-  | Ok spec ->
-      let repo_cfg_opt =
-        match Backpack.load_opt root with Ok opt -> opt | Error _ -> None in
-      let repo_lc = Option.map (fun (c : Backpack.t) -> c.lifecycle) repo_cfg_opt in
-      let expected_repo = Option.map (fun (c : Backpack.t) -> c.repo) repo_cfg_opt in
-      let map_lcs = Brief.enclosing_maps_on_disk ~root ~quest:spec.quest in
-      let lifecycle =
-        match Quest_spec.resolve_lifecycle ~quest_lc:spec.lifecycle ~map_lcs ~repo_lc with
-        | Ok lc -> lc
-        | Error (`Ambiguous _) -> None in
-      let context_opt =
-        match Context_spec.load_opt ?expected_repo root with Ok opt -> opt | Error _ -> None in
-      let map_has_full_preflight map_slug =
-        let mrel = Quest_map_io.rel_map_path map_slug in
-        let mcopy = Filename.concat root (red_ink_copy_of mrel) in
-        let mpath = if Sys.file_exists mcopy then mcopy else Filename.concat root mrel in
-        if not (Sys.file_exists mpath) || Sys.is_directory mpath then false
-        else
-          match Quest_map.parse_string (read_file_or mpath "") with
-          | Ok mspec ->
-              (match Option.bind mspec.Quest_map.chapters (fun ch ->
-                 Option.bind ch.mc_shape (fun sh -> sh.Quest_spec.sh_preflight_research)) with
-               | Some (Quest_spec.Preflight_full _) -> true
-               | _ -> false)
-          | Error _ -> false in
-      let ctx = {
-        Chapter.rc_today = Config.today_ymd ();
-        rc_lifecycle = lifecycle;
-        rc_domains = (match repo_cfg_opt with Some c -> c.Backpack.domains | None -> []);
-        rc_context = context_opt;
-        rc_quest = spec;
-        rc_bp3_in_bp3 = (Gitx.repo_mode () = "self");
-        rc_map_owns = [];
-        rc_landed_nodes = [];
-        rc_file_exists = Some (Store.file_exists_for_quest ~root ~quest:spec.Quest_spec.quest);
-        rc_map_has_preflight = Some map_has_full_preflight;
-        rc_resolve_dep = None;
-      } in
-      let findings = Chapter.check_quest ctx in
-      if Chapter.has_blocking findings then
+type check_file_result = {
+  cfr_file : string;
+  cfr_digest : string;
+  cfr_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
+  cfr_findings : Chapter.finding list;
+}
+
+let resolve_quest_file_path ~root ~quest file_opt =
+  match file_opt with
+  | None ->
+      let rel = Store.quest_json_path quest in
+      (rel, Filename.concat root rel, false)
+  | Some raw ->
+      let p = String.trim raw in
+      if p = "" then ("", "", true)
+      else if not (Filename.is_relative p) then (p, p, true)
+      else
+        let from_cwd = Filename.concat (Sys.getcwd ()) p in
+        let from_root = Filename.concat root p in
+        if Sys.file_exists from_cwd then (p, from_cwd, true)
+        else (p, from_root, true)
+
+let validate_quest_file ~root ~quest ~file_opt ~chapter_opt : (check_file_result, cli_err) result =
+  let (display_p, abs_path, explicit_file) = resolve_quest_file_path ~root ~quest file_opt in
+  let missing_err () =
+    if explicit_file then
+      cli_error Names.e_not_found
+        (`Assoc [ ("file", json_str display_p) ])
+        ("Quest file not found or is a directory: " ^ display_p) 2
+    else
+      cli_not_found "quest" quest in
+  let* () =
+    if abs_path = "" || not (Sys.file_exists abs_path) || Sys.is_directory abs_path then
+      missing_err ()
+    else Ok () in
+  let* raw =
+    try
+      let ic = open_in_bin abs_path in
+      Fun.protect ~finally:(fun () -> close_in_noerr ic)
+        (fun () -> Ok (really_input_string ic (in_channel_length ic)))
+    with Sys_error m ->
+      if explicit_file then
+        cli_error Names.e_not_found
+          (`Assoc [ ("file", json_str display_p) ])
+          ("Cannot read quest file " ^ display_p ^ ": " ^ m) 2
+      else
+        cli_not_found "quest" quest in
+  let* () =
+    if (not explicit_file) && String.trim raw = "" then cli_not_found "quest" quest
+    else Ok () in
+  let resolved_file = try Unix.realpath abs_path with Unix.Unix_error _ -> abs_path in
+  let digest = sha256_of_string raw in
+  let* spec =
+    match Quest_spec.parse_string raw with
+    | Ok s -> Ok s
+    | Error errs ->
         cli_error Names.e_invalid_spec
           (`Assoc [
-            ("file", json_str rel_copy);
-            ("original", json_str orig_rel);
-            ("findings", `List (List.map Chapter.finding_to_json findings));
+            ("file", json_str resolved_file);
+            ("digest", json_str digest);
+            ("errors", `List (List.map json_str errs));
           ])
-          ("Pre-adopt quest check failed for " ^ rel_copy ^ "; resolve blocking findings before finish.") 1
-      else Ok ()
+          ("Invalid quest spec " ^ resolved_file ^ ": " ^ String.concat "; " errs) 1 in
+  let* () =
+    if spec.Quest_spec.quest <> quest then
+      let msg =
+        Printf.sprintf "Quest slug mismatch in %s: expected %S, got %S"
+          resolved_file quest spec.Quest_spec.quest in
+      cli_error Names.e_invalid_spec
+        (`Assoc [
+          ("file", json_str resolved_file);
+          ("digest", json_str digest);
+          ("expected_quest", json_str quest);
+          ("actual_quest", json_str spec.Quest_spec.quest);
+          ("errors", `List [ json_str msg ]);
+        ])
+        msg 1
+    else Ok () in
+  let* repo_cfg_opt =
+    match Backpack.load_opt root with
+    | Ok opt -> Ok opt
+    | Error detail ->
+        cli_error Names.e_invalid_config
+          (`Assoc [ ("file", json_str Layout.manifest_file); ("detail", json_str detail) ])
+          ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
+  let repo_lc = Option.map (fun (c : Backpack.t) -> c.lifecycle) repo_cfg_opt in
+  let expected_repo = Option.map (fun (c : Backpack.t) -> c.repo) repo_cfg_opt in
+  let map_lcs = Brief.enclosing_maps_on_disk ~root ~quest in
+  let lifecycle =
+    match Quest_spec.resolve_lifecycle ~quest_lc:spec.lifecycle ~map_lcs ~repo_lc with
+    | Ok lc -> lc
+    | Error (`Ambiguous _) -> None in
+  let* context_opt =
+    match Context_spec.load_opt ?expected_repo root with
+    | Ok opt -> Ok opt
+    | Error errs ->
+        cli_error Names.e_invalid_concepts
+          (`Assoc [
+            ("file", json_str Layout.repo_context_file);
+            ("errors", `List (List.map json_str errs));
+          ])
+          ("Invalid " ^ Layout.repo_context_file ^ ": " ^ String.concat "; " errs) 1 in
+  let landed_nodes =
+    try
+      List.filter_map (fun n ->
+        match Store.fold_node quest n with
+        | Some (_, ns, _) when ns.Store.st = "landed" -> Some n
+        | _ -> None) (Store.list_nodes quest)
+    with Db.Error _ | Sqlite3.Error _ -> [] in
+  let map_has_full_preflight map_slug =
+    let mrel = Quest_map_io.rel_map_path map_slug in
+    let mcopy = Filename.concat root (red_ink_copy_of mrel) in
+    let mpath = if Sys.file_exists mcopy then mcopy else Filename.concat root mrel in
+    if not (Sys.file_exists mpath) || Sys.is_directory mpath then false
+    else
+      match Quest_map.parse_string (read_file_or mpath "") with
+      | Ok mspec ->
+          (match Option.bind mspec.Quest_map.chapters (fun ch ->
+             Option.bind ch.mc_shape (fun sh -> sh.Quest_spec.sh_preflight_research)) with
+           | Some (Quest_spec.Preflight_full _) -> true
+           | _ -> false)
+      | Error _ -> false in
+  let ctx = {
+    Chapter.rc_today = Config.today_ymd ();
+    rc_lifecycle = lifecycle;
+    rc_domains = (match repo_cfg_opt with Some c -> c.Backpack.domains | None -> []);
+    rc_context = context_opt;
+    rc_quest = spec;
+    rc_bp3_in_bp3 = (Gitx.repo_mode () = "self");
+    rc_map_owns = [];
+    rc_landed_nodes = landed_nodes;
+    rc_file_exists = Some (Store.file_exists_for_quest ~root ~quest);
+    rc_map_has_preflight = Some map_has_full_preflight;
+    rc_resolve_dep = Some (Quest_map_io.resolve_dep_for_chapter ~root);
+  } in
+  let findings = Chapter.check_quest ?chapter:chapter_opt ctx in
+  Ok {
+    cfr_file = resolved_file;
+    cfr_digest = digest;
+    cfr_lifecycle = lifecycle;
+    cfr_findings = findings;
+  }
+
+let validate_quest_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
+  let expected_quest = Filename.basename (Filename.dirname orig_rel) in
+  let* res =
+    validate_quest_file ~root ~quest:expected_quest
+      ~file_opt:(Some rel_copy) ~chapter_opt:None in
+  if Chapter.has_blocking res.cfr_findings then
+    cli_error Names.e_invalid_spec
+      (`Assoc [
+        ("file", json_str res.cfr_file);
+        ("digest", json_str res.cfr_digest);
+        ("original", json_str orig_rel);
+        ("findings", `List (List.map Chapter.finding_to_json res.cfr_findings));
+      ])
+      ("Pre-adopt quest check failed for " ^ rel_copy ^ "; resolve blocking findings before finish.") 1
+  else Ok ()
 
 let validate_map_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =
   let* (_lm, _facts, _ev, ck) =

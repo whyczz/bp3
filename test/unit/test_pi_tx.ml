@@ -314,7 +314,7 @@ let case_stored_helper_handoff _ =
   let sha = "820c14ab7b401727254ed3b5c3931d2acaf60fe1" in
   let at time = "2026-12-15T19:14:" ^ time ^ "Z" in
   let edge time e c =
-    ("nd", { Metrics.e_ts = at time; e_edge = e; e_cycle = 1; e_commit = c; e_to = "" }) in
+    ("nd", { Metrics.e_ts = at time; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" }) in
   let edges = [ edge "00" "create" None; edge "04" "handoff" (Some sha) ] in
   let run = "grade-nd-c1-a1" in
   let child ?(quest = "q") ?(commit = sha) () =

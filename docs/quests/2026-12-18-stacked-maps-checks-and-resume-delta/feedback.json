@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-stacked-maps-checks-and-resume-delta",
+  "date": "2026-12-18",
+  "human_feedback": {
+    "summary": "Unattended /induct run under default no-human rails (0 human turns). Pending owner review and release decision.",
+    "surprises": []
+  },
+  "warden_summary": {
+    "sessions_scanned": 12,
+    "human_turns_count": 0,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "compact_advisory": 1,
+        "cycle_outlier": 2,
+        "grade_inversion": 3
+      },
+      "by_layer": {
+        "git": 5,
+        "session": 1
+      },
+      "total": 6
+    },
+    "grade_rule_ids": {}
+  },
+  "findings": [
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-check-1-strict-q-check-file-and-signoff-lint",
+      "observed": "grade 662s vs author 387s (1.71x)",
+      "classification": "TP",
+      "assessment": "First full build + 39-suite ./scripts/receipt + scratch CLI adversarial probe inside cold correctness grade desk exceeded 1.5x author active time."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-check-1-strict-q-check-file-and-signoff-lint:c1",
+      "observed": "662s grade active",
+      "classification": "TP",
+      "assessment": "Cycle-1 grade active time exceeded 600s during cold dune compilation and 39-suite run-suites execution."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-skills-1-document-check-file-and-resume-baseline",
+      "observed": "grade 184s vs author 100s (1.84x)",
+      "classification": "TP",
+      "assessment": "Micro docs node took 100s to author while mandatory 39-suite ./scripts/receipt + red-first + scratch clone check took 184s."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-stack-1-reconcile-stacked-map-and-warden-ancestors",
+      "observed": "grade 1184s vs author 731s (1.62x)",
+      "classification": "TP",
+      "assessment": "Four grade cycles across mechanical fixes summed to 1184s active grading time."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-stack-1-reconcile-stacked-map-and-warden-ancestors:c4",
+      "observed": "4 cycles",
+      "classification": "TP",
+      "assessment": "Three mechanical bounces: (c1) pre-existing test/agy-statusline.sh committed mq1 onto master before branching map/demo-map; (c2) test-only fix commit used fix(test): instead of test(...): prefix causing scripts/red-first failure; (c3) eager subprocess fan-out in Warden_io.load_stacked_edges pushed test/warden.sh past its 60s budget under concurrent grading load (resolved in c4 400a408d, cutting warden suite from 44.4s to 30.1s)."
+    },
+    {
+      "rule_id": "compact_advisory",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/d2cbd459-79bb-4531-a4e5-1e443b8d2c9e/.system_generated/logs/transcript.jsonl#step:162",
+      "observed": "488k tok (26 turns)",
+      "classification": "TP",
+      "assessment": "Author session hit 488k tokens during stack.1 c1 before automatic context compaction kicked in."
+    }
+  ],
+  "human_involvement": {
+    "patterns": [
+      "Zero human turns during unattended /induct execution (0 human_steer, 0 planned_gates)."
+    ],
+    "session": "d2cbd459-79bb-4531-a4e5-1e443b8d2c9e"
+  },
+  "verification": {
+    "summary": "All 4 nodes landed at node_fin with commit-bound ship verdicts, 39/39 suites green on final ./scripts/receipt, 11/11 grader briefs verbatim (0 edited), 8/8 grades and 8/8 handoffs measured, and runnable demo.sh verified.",
+    "coverage": {
+      "check.1": "f51191c2 (c1 ship; 39/39 suites, red-first red ocaml; Tickets #124, #132)",
+      "resume.1": "cc81d33a + e116d92c (c2 ship; 39/39 suites, red-first red ocaml on cc81d33a & green test-only on e116d92c; Ticket #134)",
+      "stack.1": "38dabfbd + e116d92c + 400a408d (c4 ship; 39/39 suites wall 51.6s, red-first red ocaml on 38dabfbd; Tickets #118, #120)",
+      "skills.1": "751dee89 (c1 ship; 39/39 suites, red-first red skills, scratch skills install clean)"
+    },
+    "limits": [
+      "Interactive zsh compdef runtime not exercised (bash _bp3_candidates and static completion checks ran via test/completion.sh).",
+      "Optional isolated nvim+margin pitch sub-check in test/skills.sh skipped because nvim/margin are absent in this environment."
+    ]
+  },
+  "metrics": {
+    "handoffs_measured": 8,
+    "grades_measured": 8,
+    "brief_verbatim": 11,
+    "brief_edited": 0,
+    "author_wall_s": 2184,
+    "author_active_s": 1733,
+    "grade_wall_s": 2774,
+    "grade_active_s": 2774,
+    "grade_tool_s": 713
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "ledger:node-stack-1-reconcile-stacked-map-and-warden-ancestors:c4",
+      "target": "src/warden/warden_io.ml",
+      "proposal": "Lazily resolve target_branch and dependent quest tips in Warden_io.load_stacked_edges and use railway Quest_map_io.resolve_map_branch_r in load_non_canceled_maps.",
+      "disposition": "applied 400a408d",
+      "reason": "Fixed during stack.1 c4; cut test/warden.sh run-suites wall time from 44.4s to 30.1s (50% of 60s budget) and closed two craft minor follow-ups."
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "ledger:node-stack-1-reconcile-stacked-map-and-warden-ancestors:c2",
+      "target": "skills/induct-quest/SKILL.md",
+      "proposal": "Remind authors that pure test-fixture fix commits touching only test/ must use a test: / test(...) subject prefix so scripts/red-first classifies them as test-only.",
+      "disposition": "skipped",
+      "reason": "Governance/skill prose edit requires owner disposal; already enforced deterministically by running ./scripts/red-first HEAD before handoff."
+    },
+    {
+      "rank": 3,
+      "evidence_ref": "metrics:node-resume-1-owner-bound-resume-baseline-grading-delta",
+      "target": "src/quest/metrics_io.ml",
+      "proposal": "Account for mechanical_delta cycles (correctness-only lane) when computing expected_roles_for_node so metrics scrape does not report spurious craft:unmeasured role_joins on mechanical delta retries.",
+      "disposition": "skipped",
+      "reason": "Pre-existing behavior tracked outside this quest's scope (observed on resume.1 c2 and stack.1 c2-c4)."
+    },
+    {
+      "rank": 4,
+      "evidence_ref": "ledger:node-skills-1-document-check-file-and-resume-baseline:c1",
+      "target": "AGENTS.md; CLAUDE.md",
+      "proposal": "Add [--file <path>] to the ./bin/bp3 q check command line in AGENTS.md and CLAUDE.md (keep byte-identical).",
+      "disposition": "skipped",
+      "reason": "Governance docs (AGENTS.md/CLAUDE.md) are owner-disposed per warden rules and outside skills.1 output."
+    }
+  ]
+}

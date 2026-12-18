@@ -48,11 +48,12 @@ let mk_quest ?(quest = "q1") ?(target_kind = Red_ink.Quest) ?(nodes = [ clean_no
     qe_red_ink_current_metrics = red_ink_current_metrics;
     qe_red_ink_human_turns = red_ink_human_turns }
 
-let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(parallel_waves = []) ?(has_repo_config = true)
+let mk_ev ?(scope = "quest") ?(active = [ "q1" ]) ?(parallel_waves = []) ?(stacked_edges = [])
+    ?(has_repo_config = true)
     ?grade_wall_s ?(execution_graders = Backpack.default_execution_graders)
     ?(human_turns_count = 0) ?(feedback_records = []) ?(warnings = []) quests =
   { Warden.ev_scope = scope; ev_active_quests = active;
-    ev_parallel_waves = parallel_waves; ev_quests = quests;
+    ev_parallel_waves = parallel_waves; ev_stacked_edges = stacked_edges; ev_quests = quests;
     ev_has_repo_config = has_repo_config; ev_grade_wall_s = grade_wall_s;
     ev_execution_graders = execution_graders;
     ev_human_turns_count = human_turns_count;
@@ -1801,9 +1802,9 @@ let law_count_active_units_bounds =
     (fun (active, waves) ->
       let uniq = List.sort_uniq String.compare active in
       let n = List.length uniq in
-      let u = Warden.count_active_units ~active ~parallel_waves:waves in
-      let u_none = Warden.count_active_units ~active ~parallel_waves:[] in
-      let u_all = Warden.count_active_units ~active ~parallel_waves:[ uniq ] in
+      let u = Warden.count_active_units ~stacked_edges:[] ~active ~parallel_waves:waves in
+      let u_none = Warden.count_active_units ~stacked_edges:[] ~active ~parallel_waves:[] in
+      let u_all = Warden.count_active_units ~stacked_edges:[] ~active ~parallel_waves:[ uniq ] in
       u >= 0 && u <= n && u_none = n && (if n >= 2 then u_all = 1 else u_all = n))
 
 let case_red_ink_simplification_cut_downgrade_and_guards _ =
@@ -3053,8 +3054,68 @@ let case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_
   assert_equal ~printer:(fun xs -> String.concat "," (List.map string_of_int xs))
     [] (List.map fst n2_bounded)
 
+let case_ticket_118_stacked_ancestor_multi_active_quest _ =
+  (* 1. Finished stacked ancestor 3.1 folded into active dependent 3.2 -> 1 unit, 0 findings *)
+  let edge_active_succ = {
+    Warden.sa_ancestor = "q-3-1";
+    sa_successor = Some "q-3-2";
+    sa_ancestor_goal_fin = true;
+    sa_merged_into_target = false;
+    sa_is_git_ancestor = true;
+  } in
+  assert_equal 1
+    (Warden.count_active_units ~stacked_edges:[ edge_active_succ ]
+       ~active:[ "q-3-1"; "q-3-2" ] ~parallel_waves:[]);
+  assert_equal []
+    (Warden.run (mk_ev ~active:[ "q-3-1"; "q-3-2" ] ~stacked_edges:[ edge_active_succ ] [ mk_quest () ]));
+  (* 2. Finished stacked ancestor 3.1 merged into target_branch (after 3.2 released) alongside active 4.1 -> 1 unit, 0 findings *)
+  let edge_target = {
+    Warden.sa_ancestor = "q-3-1";
+    sa_successor = None;
+    sa_ancestor_goal_fin = true;
+    sa_merged_into_target = true;
+    sa_is_git_ancestor = false;
+  } in
+  assert_equal 1
+    (Warden.count_active_units ~stacked_edges:[ edge_target ]
+       ~active:[ "q-3-1"; "q-4-1" ] ~parallel_waves:[]);
+  assert_equal []
+    (Warden.run (mk_ev ~active:[ "q-3-1"; "q-4-1" ] ~stacked_edges:[ edge_target ] [ mk_quest () ]));
+  (* 3. Merged ancestor 3.1 alongside TWO unrelated active quests 4.1 + 4.2 -> 2 units -> fires multi_active_quest *)
+  let fs_two_unrel =
+    Warden.run (mk_ev ~active:[ "q-3-1"; "q-4-1"; "q-4-2" ] ~stacked_edges:[ edge_target ] [ mk_quest () ]) in
+  assert_bool "two unrelated active quests still fire multi_active_quest"
+    (has_rule "multi_active_quest" fs_two_unrel);
+  assert_equal ~printer:Fun.id "3 active quests (2 independent units)"
+    (find_rule "multi_active_quest" fs_two_unrel).observed;
+  (* 4. Unfinished ancestor (sa_ancestor_goal_fin = false) does NOT fold -> fires multi_active_quest *)
+  let edge_wip = { edge_active_succ with sa_ancestor_goal_fin = false } in
+  assert_equal 2
+    (Warden.count_active_units ~stacked_edges:[ edge_wip ]
+       ~active:[ "q-3-1"; "q-3-2" ] ~parallel_waves:[]);
+  assert_bool "unfinished ancestor still fires multi_active_quest"
+    (has_rule "multi_active_quest"
+       (Warden.run (mk_ev ~active:[ "q-3-1"; "q-3-2" ] ~stacked_edges:[ edge_wip ] [ mk_quest () ])));
+  (* 5. Finished ancestor whose commits are NOT git ancestors of successor or target -> fires multi_active_quest *)
+  let edge_disjoint = { edge_active_succ with sa_is_git_ancestor = false } in
+  assert_equal 2
+    (Warden.count_active_units ~stacked_edges:[ edge_disjoint ]
+       ~active:[ "q-3-1"; "q-3-2" ] ~parallel_waves:[]);
+  (* 6. Multi-hop chain 3.1 -> 3.2 -> 3.3 collapses to 1 unit *)
+  let edge_32_33 = {
+    Warden.sa_ancestor = "q-3-2";
+    sa_successor = Some "q-3-3";
+    sa_ancestor_goal_fin = true;
+    sa_merged_into_target = false;
+    sa_is_git_ancestor = true;
+  } in
+  assert_equal 1
+    (Warden.count_active_units ~stacked_edges:[ edge_active_succ; edge_32_33 ]
+       ~active:[ "q-3-1"; "q-3-2"; "q-3-3" ] ~parallel_waves:[])
+
 let suite =
   "warden" >::: [
+    "case_ticket_118_stacked_ancestor_multi_active_quest" >:: case_ticket_118_stacked_ancestor_multi_active_quest;
     "case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second" >:: case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second;
     "case_map_target_red_ink_plugs_scope_and_attribution" >:: case_map_target_red_ink_plugs_scope_and_attribution;
     "case_additive_test_only_post_land_split_and_fail_closed" >:: case_additive_test_only_post_land_split_and_fail_closed;

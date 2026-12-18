@@ -854,7 +854,7 @@ let load_session_evidence sid ~dirs ~pi_dirs ~agy_dirs =
       } in
       let ev = {
         Warden.ev_scope = "session"; ev_active_quests = [];
-        ev_parallel_waves = []; ev_quests = [ qe ];
+        ev_parallel_waves = []; ev_stacked_edges = []; ev_quests = [ qe ];
         ev_has_repo_config = true; ev_grade_wall_s = None;
         ev_execution_graders = Backpack.default_execution_graders;
         ev_human_turns_count = ht_count;
@@ -1210,6 +1210,139 @@ let load_parallel_waves ~root ~active =
       with Gitx.Verdict _ -> None)
       active_maps
 
+let load_non_canceled_maps ~root =
+  Quest_map_io.discover_map_dirs root
+  |> List.filter_map (fun slug ->
+       let map_branch =
+         match Quest_map_io.resolve_map_branch_r ~root ~slug None with
+         | Ok mb -> mb
+         | Error _ -> None in
+       let lm_res =
+         match map_branch with
+         | Some _ ->
+             (match Quest_map_io.load_map_from_ref_r ~root ~slug map_branch with
+              | Ok _ as ok -> ok
+              | Error _ -> Quest_map_io.load_map_by_slug_r ~root slug)
+         | None -> Quest_map_io.load_map_by_slug_r ~root slug in
+       match lm_res with
+       | Error _ -> None
+       | Ok lm ->
+           let canceled =
+             lm.lm_spec.status = Quest_map.Map_canceled
+             || match Map_store.get_map ~root slug with
+                | Ok (Some r) -> r.mr_status = Quest_map.Map_canceled
+                | Ok None | Error _ -> false in
+           if canceled then None else Some lm.lm_spec)
+
+let quest_tip_refs q =
+  let work_tip = Option.to_list (ref_tip ("refs/heads/" ^ Layout.work_branch q)) in
+  let base_tip =
+    match Store.fold_quest q with
+    | Some (_, qs, _, _, _) -> Option.to_list qs.Store.last_commit
+    | None -> [] in
+  let node_tips =
+    Store.list_nodes q
+    |> List.filter_map (fun n ->
+         match Store.fold_node q n with
+         | Some (_, s, _) -> s.Store.last_commit
+         | None -> None) in
+  List.sort_uniq String.compare (work_tip @ base_tip @ node_tips)
+
+let local_dep_slug dep =
+  match Dep_ref.parse dep with
+  | Ok (Dep_ref.Local slug) -> Some slug
+  | Ok (Dep_ref.Cross_repo _) | Error _ -> None
+
+let quest_is_landed q =
+  match quest_status_on_disk q with
+  | Some "landed" -> true
+  | _ ->
+      (match Store.fold_quest q with
+       | Some (qrow, _, _, _, qtext) ->
+           qrow.Store_db.q_status = "landed" || Release_io.quest_promoted_info qtext <> None
+       | None -> false)
+
+let deps_of_quest ~maps succ =
+  let from_ledger =
+    match Store.fold_quest succ with
+    | Some (_, _, _, deps, _) -> List.filter_map local_dep_slug deps
+    | None -> [] in
+  let from_spec =
+    match load_quest_spec_opt succ with
+    | Some spec -> List.filter_map local_dep_slug spec.Quest_spec.depends_on
+    | None -> [] in
+  let from_maps =
+    List.concat_map (fun (m : Quest_map.t) ->
+      match List.find_opt (fun (q : Quest_map.map_quest_spec) -> q.q_slug = succ) m.quests with
+      | Some mq -> List.filter_map local_dep_slug mq.q_depends_on
+      | None -> []) maps in
+  List.sort_uniq String.compare (from_ledger @ from_spec @ from_maps)
+  |> List.filter (fun d -> d <> succ)
+
+let load_stacked_edges ~root ~active : Warden.stacked_ancestor_edge list =
+  let uniq_active = List.sort_uniq String.compare active in
+  if List.length uniq_active <= 1 then []
+  else
+    let goal_fin_ancestors =
+      List.filter_map (fun anc ->
+        match Quest_map_io.read_quest_ledger anc with
+        | Some l when l.ls_rollup = "landed" && l.ls_landed_commits <> [] ->
+            Some (anc, l.ls_landed_commits)
+        | _ -> None) uniq_active in
+    if goal_fin_ancestors = [] then []
+    else
+      let maps = load_non_canceled_maps ~root in
+      let map_slugs =
+        List.concat_map (fun (m : Quest_map.t) ->
+          List.map (fun (q : Quest_map.map_quest_spec) -> q.q_slug) m.quests) maps in
+      let all_quests =
+        List.sort_uniq String.compare (uniq_active @ Store.list_quests () @ quest_dirs () @ map_slugs) in
+      let deps_by_quest = List.map (fun q -> (q, deps_of_quest ~maps q)) all_quests in
+      let target_branch = lazy (Quest_map_io.resolve_target_branch ~root) in
+      let tips_cache : (string, string list) Hashtbl.t = Hashtbl.create 4 in
+      let tips_of succ =
+        match Hashtbl.find_opt tips_cache succ with
+        | Some refs -> refs
+        | None ->
+            let refs = quest_tip_refs succ in
+            Hashtbl.replace tips_cache succ refs;
+            refs in
+      List.concat_map (fun (anc, commits) ->
+        let dependents =
+          List.filter_map (fun (succ, deps) ->
+            if succ <> anc && List.mem anc deps then Some succ else None) deps_by_quest in
+        if dependents = [] then []
+        else
+          let has_landed_dependent = List.exists quest_is_landed dependents in
+          let merged_into_target =
+            has_landed_dependent
+            && match Lazy.force target_branch with
+               | Some tb -> List.for_all (fun c -> is_ancestor c tb) commits
+               | None -> false in
+          let target_edge =
+            if merged_into_target then
+              [ { Warden.sa_ancestor = anc;
+                  sa_successor = None;
+                  sa_ancestor_goal_fin = true;
+                  sa_merged_into_target = true;
+                  sa_is_git_ancestor = false } ]
+            else [] in
+          let succ_edges =
+            List.filter_map (fun succ ->
+              if not (List.mem succ uniq_active) then None
+              else
+                let b_refs = tips_of succ in
+                let is_git_anc =
+                  List.exists (fun br -> List.for_all (fun c -> is_ancestor c br) commits) b_refs in
+                Some {
+                  Warden.sa_ancestor = anc;
+                  sa_successor = Some succ;
+                  sa_ancestor_goal_fin = true;
+                  sa_merged_into_target = merged_into_target;
+                  sa_is_git_ancestor = is_git_anc;
+                }) dependents in
+          target_edge @ succ_edges) goal_fin_ancestors
+
 let load ~scope ~targets ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let (has_cfg, grade_wall_s, execution_graders) =
     match Backpack.load_opt (current_root ()) with
@@ -1222,6 +1355,7 @@ let load ~scope ~targets ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
           ("Invalid " ^ Layout.manifest_file ^ ": " ^ detail) 1 in
   let active = active_quests () in
   let parallel_waves = load_parallel_waves ~root:(current_root ()) ~active in
+  let stacked_edges = load_stacked_edges ~root:(current_root ()) ~active in
   let (resolved, dir_ws) =
     if no_sessions then (None, [])
     else
@@ -1243,7 +1377,7 @@ let load ~scope ~targets ~no_sessions ~dirs ~pi_dirs ~agy_dirs =
   let fb_records = load_feedback_records ~quests:quest_slugs in
   let warnings = Metrics_io.dedup_warnings (dir_ws @ q_ws @ ht_ws) in
   { Warden.ev_scope = scope; ev_active_quests = active;
-    ev_parallel_waves = parallel_waves; ev_quests = q_evs;
+    ev_parallel_waves = parallel_waves; ev_stacked_edges = stacked_edges; ev_quests = q_evs;
     ev_has_repo_config = has_cfg; ev_grade_wall_s = grade_wall_s;
     ev_execution_graders = execution_graders;
     ev_human_turns_count = quest_ht_count + map_ht_count;

@@ -157,9 +157,15 @@ echo "$adv" | jq -e '.current_slice == "output" and .turns_in_slice == 0 and (.l
 bk=$(ri back demo --to shape --reason "revisit shape") || fail "back failed: $bk"
 echo "$bk" | jq -e '.current_slice == "shape" and .back_count == 1' >/dev/null || fail "back json: $bk"
 
-# 4. Pre-adopt check refuses broken copy on finish without overwriting original
+# 4. Pre-adopt check refuses broken copy on finish without overwriting original,
+#    and `bp3 q check --file` validates the exact same working copy with matching digest
 cp docs/quests/demo/quest.red-ink.json "$work/good-copy.json"
 jq '.chapters.nodes[0].tldr = ""' docs/quests/demo/quest.red-ink.json > "$work/bad.tmp" && mv "$work/bad.tmp" docs/quests/demo/quest.red-ink.json
+st_bad=$(ri status demo) || fail "status on broken copy failed: $st_bad"
+bad_sha=$(echo "$st_bad" | jq -r .artifact_sha256)
+rc=0; qck_bad=$(BP3_Q_BIN="$work/repo/bp3-bin" ./bin/bp3 q check demo --file docs/quests/demo/quest.red-ink.json --format json 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "q check --file on broken red-ink copy rc=$rc: $qck_bad"
+echo "$qck_bad" | jq -e --arg sha "$bad_sha" '.ok == false and (.file | endswith("docs/quests/demo/quest.red-ink.json")) and .digest == $sha and any(.findings[]; .rule_id == "chapter.missing_node_tldr")' >/dev/null || fail "q check --file broken copy json: $qck_bad"
 rc=0; bad_fin=$(ri finish demo 2>&1) || rc=$?
 [ "$rc" -eq 1 ] || fail "broken finish rc=$rc: $bad_fin"
 echo "$bad_fin" | jq -e '.error.code == "E_INVALID_SPEC"' >/dev/null || fail "broken finish code: $bad_fin"

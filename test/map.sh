@@ -932,4 +932,79 @@ rc=0; out=$(abp3 map check pred --file docs/maps/pred/no-such-copy.json 2>&1) ||
 [ "$rc" -eq 2 ] || fail "missing --file rc=$rc: $out"
 echo "$out" | jq -e '.error.code == "E_NOT_FOUND"' >/dev/null || fail "missing --file code: $out"
 
+# 22. Ticket #120: stacked 3.1 -> 3.2 release reconciles 3.1 identically across checkout `bp3 map check` and `--branch master`
+srepo="$work/stacked_repo"
+sdesks="$work/stacked_desks"
+mkdir -p "$srepo/plans" "$srepo/docs/maps/stacked-demo" "$srepo/docs/quests/q-3-1" "$srepo/docs/quests/q-3-2" "$srepo/docs/quests/q-4-1" "$sdesks"
+cp "$root/plans/default.yaml" "$root/plans/direct.yaml" "$srepo/plans/"
+printf '{"version":1,"repo":"stacked-fx","lifecycle":"alpha","release":{"target":"master"}}\n' > "$srepo/backpack.json"
+printf '0.0.0\n' > "$srepo/VERSION"
+cat > "$srepo/docs/quests/q-3-1/quest.json" <<'EOF'
+{"version":1,"quest":"q-3-1","status":"proposed","date":"2026-12-18","title":"Q 3.1","tldr":"Base stacked quest.","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"src/shared/a.ml","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+cat > "$srepo/docs/quests/q-3-2/quest.json" <<'EOF'
+{"version":1,"quest":"q-3-2","status":"proposed","date":"2026-12-18","title":"Q 3.2","tldr":"Dependent stacked quest.","bump":"patch","depends_on":["q-3-1"],"chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"src/feat/b.ml","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+cat > "$srepo/docs/quests/q-4-1/quest.json" <<'EOF'
+{"version":1,"quest":"q-4-1","status":"proposed","date":"2026-12-18","title":"Q 4.1","tldr":"Follow-up overlapping 3.1 owns.","bump":"patch","chapters":{"nodes":[{"id":"n1","title":"N1","kind":"direct","intent":"i","output":"src/shared/c.ml","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}
+EOF
+cat > "$srepo/docs/maps/stacked-demo/map.json" <<'EOF'
+{
+  "version": 1,
+  "id": "stacked-demo",
+  "title": "Stacked Demo Map",
+  "tldr": "Verify stacked release checkout vs --branch master agreement.",
+  "context": "Ticket #120 regression.",
+  "status": "proposed",
+  "tracks": [{"id": "core", "title": "Core"}],
+  "quests": [
+    {"slug": "q-3-1", "track": "core", "summary": "Base 3.1", "depends_on": [], "owns": ["src/shared/**"]},
+    {"slug": "q-3-2", "track": "core", "summary": "Stacked 3.2", "depends_on": ["q-3-1"], "owns": ["src/feat/**"]},
+    {"slug": "q-4-1", "track": "core", "summary": "Next 4.1 overlapping 3.1", "depends_on": [], "owns": ["src/shared/**"]}
+  ]
+}
+EOF
+git -C "$srepo" init -q -b master
+git -C "$srepo" config user.email "t@example.com"
+git -C "$srepo" config user.name "Tester"
+git -C "$srepo" add -A && git -C "$srepo" commit -qm "init stacked map"
+
+sbp3() {
+  (cd "$srepo" && BP3_ROOT="$srepo" BP3_DESKS_DIR="$sdesks" BP3_DB="$work/stacked_bp3.sqlite" "$bin" "$@")
+}
+
+# While q-3-1 is unfinished (proposed/active), q-3-1 and q-4-1 overlap in wave 1 -> E_OWNS_OVERLAP
+rc=0; ov_before=$(sbp3 map check stacked-demo 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "stacked pre-release overlap expected rc=1, got $rc: $ov_before"
+echo "$ov_before" | jq -e '.ok == false and any(.errors[]; .code == "E_OWNS_OVERLAP")' >/dev/null || fail "stacked pre-release overlap code: $ov_before"
+
+# Complete q-3-1 on quest/q-3-1 (goal_fin, never directly released so quest.json remains proposed on disk)
+sbp3 q c q-3-1 --file docs/quests/q-3-1/quest.json >/dev/null
+d31=$(sbp3 harness desk prepare --quest q-3-1 --base master | jq -r .path)
+mkdir -p "$d31/src/shared" && printf 'let a = 1\n' > "$d31/src/shared/a.ml"
+git -C "$d31" add -A && git -C "$d31" commit -qm "q-3-1 work"
+sha31=$(git -C "$d31" rev-parse HEAD)
+(cd "$d31" && BP3_ROOT="$d31" BP3_DESKS_DIR="$sdesks" BP3_DB="$work/stacked_bp3.sqlite" "$bin" q q-3-1 n n1 e handoff --commit "$sha31" --reason "done 3.1" >/dev/null)
+
+# Stack q-3-2 on quest/q-3-1, complete, and release q-3-2 onto master (shipping q-3-1 commits with it)
+sbp3 q c q-3-2 --file docs/quests/q-3-2/quest.json >/dev/null
+d32=$(sbp3 harness desk prepare --quest q-3-2 --base quest/q-3-1 | jq -r .path)
+mkdir -p "$d32/src/feat" && printf 'let b = 2\n' > "$d32/src/feat/b.ml"
+git -C "$d32" add -A && git -C "$d32" commit -qm "q-3-2 work"
+sha32=$(git -C "$d32" rev-parse HEAD)
+(cd "$d32" && BP3_ROOT="$d32" BP3_DESKS_DIR="$sdesks" BP3_DB="$work/stacked_bp3.sqlite" "$bin" q q-3-2 n n1 e handoff --commit "$sha32" --reason "done 3.2" >/dev/null)
+BP3_DECIDER=human sbp3 release q-3-2 --no-gh >/dev/null || fail "stacked release q-3-2 failed"
+jq -e '.status == "proposed"' "$srepo/docs/quests/q-3-1/quest.json" >/dev/null || fail "q-3-1 quest.json should remain proposed on disk"
+
+# BOTH checkout `bp3 map check` and `--branch master` MUST agree: ok=true, 0 E_OWNS_OVERLAP, waves=[["q-4-1"]], q-3-1 landed
+ck_stack_co=$(sbp3 map check stacked-demo) || fail "checkout map check failed after stacked release: $ck_stack_co"
+ck_stack_br=$(sbp3 map check stacked-demo --branch master) || fail "--branch master map check failed after stacked release: $ck_stack_br"
+echo "$ck_stack_co" | jq -e '.ok == true and (.errors | length) == 0 and .waves == [["q-4-1"]]' >/dev/null || fail "stacked checkout check json: $ck_stack_co"
+echo "$ck_stack_br" | jq -e '.ok == true and (.errors | length) == 0 and .waves == [["q-4-1"]]' >/dev/null || fail "stacked branch check json: $ck_stack_br"
+r_stack_co=$(sbp3 map r stacked-demo)
+r_stack_br=$(sbp3 map r stacked-demo --branch master)
+echo "$r_stack_co" | jq -e '(.quests[] | select(.slug=="q-3-1") | .status) == "landed"' >/dev/null || fail "stacked checkout q-3-1 not landed: $r_stack_co"
+echo "$r_stack_br" | jq -e '(.quests[] | select(.slug=="q-3-1") | .status) == "landed"' >/dev/null || fail "stacked branch q-3-1 not landed: $r_stack_br"
+sbp3 harness desk release --quest q-3-1 >/dev/null
+
 echo "map suite: ok"
