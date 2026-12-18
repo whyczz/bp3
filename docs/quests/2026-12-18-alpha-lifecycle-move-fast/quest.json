@@ -1,0 +1,448 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-alpha-lifecycle-move-fast",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Alpha-Stage Repos: MOVE FAST Defaults & Ship-Before-Dogfooding",
+  "tldr": "Align alpha lifecycle posture, cold grader/pass briefs, breaking-change release notes, and skills to prefer simple breaking changes and ship before dogfooding.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [136],
+  "chapters": {
+    "shape": {
+      "problem": "Even in repos with effective lifecycle=alpha, bp3 cold Red_chair graders unconditionally attack rollback paths and render blast_radius, planning passes require trailing human-actor gates for host-side config or optional migrations, release notes omit breaking-change callouts when major bumps clamp to minor, and skills still encourage pre-release temp-desk owner smoke tests and repeated push/approval prompts that slow down alpha iteration.",
+      "goal": "Make effective lifecycle=alpha (resolved strictly via quest > map > repo, never app type or version number) default to MOVE FAST: prefer the simplest breaking change with zero compat shims/migration helpers/rollback busywork, call out breaking changes in release notes, separate shipping code from changing a live machine, dogfood the installed command post-release, preserve owner approval for destructive data/config changes, and leave beta/prod policy untouched.",
+      "demo": [
+        "$ bp3 q <alpha-quest> n <node> brief --role red-chair  # lifecycle=alpha focus rejects compat-shim/rollback busywork while keeping destructive-change safety",
+        "$ BP3_DECIDER=human bp3 release <alpha-verb-removal-quest>  # soft-clamps major->minor, emits ## Breaking changes in notes, ships cleanly in one authorized shot with no compat shim or migration prerequisite"
+      ],
+      "success_picture": [
+        "Effective lifecycle=alpha posture (Backpack.lifecycle_posture Alpha) explicitly encodes MOVE FAST: simplest breaking change, no compat shims/migrations/rollback for hypothetical users, ship before dogfooding via installed command, and preserved owner approval for destructive data/config changes.",
+        "Cold Red_chair grader briefs and Pass red-chair briefs gate rollback/compat/blast_radius/non-destructive human-actor pressure on lifecycle, keeping beta, prod, and None strict and unchanged.",
+        "Release notes for quest and map releases with declared_bump=major or effective_bump=major (including alpha-clamped minor releases) include a clear ## Breaking changes section right before ## What changed with zero quest.json schema change.",
+        "Skills separate shipping code from live-machine changes in alpha, dogfood the installed binary post-release, keep unrun live checks explicit (never marked complete by release), and leave beta/prod policy unchanged."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry and Exit Passes audited Backpack.lifecycle_posture (src/quest/backpack.ml), Quest_spec.resolve_lifecycle (src/quest/quest_spec.ml), Brief (src/quest/brief.ml), Pass (src/quest/pass.ml), Release (src/quest/release.ml), Release_io (src/quest/release_io.ml), Map_release_io (src/map/map_release_io.ml), skills/*, and test/skills.sh. Exit Pass trimmed skills.1 to the 4 friction-bearing skills (dropping using-bp3, induct-map, RELEASING.md and avoiding dev-skill render drift), made ?(breaking=false) erasable before ~commit_subjects, dropped unused lifecycle_source from Brief/Pass helpers, parallelized posture.1 and notes.1, and pinned test/skills.sh and test_pass.ml invariants.",
+        "files_read": [
+          "src/quest/backpack.ml",
+          "src/quest/brief.ml",
+          "src/quest/pass.ml",
+          "src/quest/release.ml",
+          "src/quest/release_io.ml",
+          "src/map/map_release_io.ml",
+          "src/quest/quest_spec.ml",
+          "skills/quest/SKILL.md",
+          "skills/red-ink/SKILL.md",
+          "skills/induct-quest/SKILL.md",
+          "skills/warden/SKILL.md",
+          "test/skills.sh",
+          "test/unit/test_pass.ml",
+          "test/unit/test_brief.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://semver.org/",
+            "takeaway": "SemVer 2.0.0 major version zero (0.y.z) designates initial development where breaking changes require zero compat shims or deprecation windows."
+          },
+          {
+            "source": "https://dora.dev/capabilities/streamlining-change-approval/",
+            "takeaway": "Repeated manual approval tollbooths slow delivery and increase batch risk; automated gates plus lightweight single-point approval outperform multi-step ceremony."
+          },
+          {
+            "source": "https://martinfowler.com/articles/feature-toggles.html",
+            "takeaway": "Separating code shipping from live environment rollout lets teams ship verified code continuously without blocking on optional host changes."
+          },
+          {
+            "source": "https://martinfowler.com/bliki/Yagni.html",
+            "takeaway": "Speculative compatibility shims, migration scripts, and rollback harnesses for hypothetical users add permanent maintenance tax for zero value."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged adding new backpack.json keys, quest.json fields, or a parallel --yolo release-auth bypass: effective_lifecycle + Backpack.lifecycle_posture + unified validate_release_auth already provide the single source of truth.",
+          "Challenged unconditional rollback-path/blast_radius rendering in Brief (src/quest/brief.ml:313,340-342) and unconditional host-config human-actor demands in Pass (src/quest/pass.ml:286) under alpha lifecycle.",
+          "Challenged touching using-bp3/induct-map/RELEASING.md: scoped skills.1 strictly to the 4 skills carrying pre-release smoke/push/human-actor friction."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Update Backpack.lifecycle_posture Alpha in src/quest/backpack.ml (leaving Beta and Prod untouched)",
+        "Lifecycle-gate Red_chair focus and br_para in src/quest/brief.ml and red-chair lens guidance in src/quest/pass.ml",
+        "Add erasable ?(breaking = false) parameter to Release.render_what_changed_for, render_what_changed, and render_map_what_changed (placed before ~commit_subjects) emitting ## Breaking changes right before ## What changed when declared_bump = Major || bump = Major",
+        "Dedicated skills.1 micro node updating strictly skills/{quest,red-ink,induct-quest,warden}/SKILL.md and test/skills.sh"
+      ],
+      "out": [
+        "No new backpack.json keys, quest.json fields, SQLite columns, or CLI flags",
+        "No edits to skills/using-bp3/SKILL.md, skills/induct-map/SKILL.md, RELEASING.md, or .agents/.claude/.pi dev-skill renders",
+        "No changes to Release.render_commit_what_changed (--commit mode)",
+        "No bypass of unified validate_release_auth (BP3_DECIDER=human or single verified chat-LGTM release_acks) and no changes to beta or prod lifecycle rules",
+        "No silent lifecycle default when backpack.json or lifecycle is absent (preserves E_LIFECYCLE_MISSING and lifecycle-single-source invariant)"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Effective lifecycle resolved strictly via quest > map > repo (Backpack.Alpha | Beta | Prod; never inferred from app type or version number)",
+        "Existing quest.json bump and CLI --bump override (breaking = (declared_bump = Major || bump = Major)) plus unified release auth (BP3_DECIDER=human or --ack-session/--ack-step/--preview-digest)"
+      ],
+      "outputs": [
+        "Updated Alpha lifecycle posture rendered into every planning pass brief and cold grader brief",
+        "Lifecycle-scoped Red_chair brief focus and br_para suppression under Alpha; beta/prod/None keep strict rollback & blast_radius checks",
+        "Quest and map release notes include ## Breaking changes right before ## What changed whenever breaking=true (including alpha-clamped minor releases)",
+        "Skills encode ship-before-dogfooding, installed-command dogfooding, explicit unrun live checks, and single-shot authorized alpha shipping while preserving pinned test/skills.sh invariants"
+      ],
+      "error_codes": [
+        "E_LIFECYCLE_MISSING (unchanged: missing lifecycle never defaults to alpha)",
+        "E_HUMAN_REQUIRED (unchanged: unauthorized release without BP3_DECIDER=human or verified chat-LGTM ack, and human-actor destructive gates)",
+        "W_PRE_PROD_MAJOR_CLAMPED (unchanged: emitted when declared major bump clamps to minor in alpha/beta)"
+      ]
+    },
+    "design": {
+      "summary": "Concentrate the alpha MOVE FAST contract in Backpack.lifecycle_posture Alpha, pass explicit Backpack.lifecycle option into Brief and Pass helpers, add an erasable ?(breaking = false) parameter to Release quest/map notes renderers with zero schema churn, and ship minimal surgical updates to the 4 friction-bearing skills in a dedicated skills.1 micro node.",
+      "data_models": [
+        "Reuse Backpack.lifecycle = Alpha | Beta | Prod (zero new config keys or quest.json fields)",
+        "Erasable ?(breaking = false) (and optional ?(clamped = false)) boolean parameter placed before ~commit_subjects on Release.render_what_changed_for, render_what_changed, and render_map_what_changed"
+      ],
+      "state_machine": [
+        "Lifecycle resolution stays strictly quest > map > repo (None -> E_LIFECYCLE_MISSING; never inferred from 0.x version or app type)",
+        "Alpha shipping flow: automated gates pass -> single release authorization (BP3_DECIDER=human or chat-LGTM ack) -> bp3 release promotes, tags, pushes, installs -> owner dogfoods installed command post-release -> unrun live checks reported explicitly, real failures tracked as follow-ups"
+      ],
+      "functions": [
+        "Backpack.lifecycle_posture : lifecycle -> string (expanded Alpha MOVE FAST posture; Beta and Prod unchanged)",
+        "Brief.red_chair_focus : lifecycle:Backpack.lifecycle option -> string",
+        "Pass.builtin_lens_body : pass_id:string -> stage:stage -> lifecycle:Backpack.lifecycle option -> string",
+        "Release.render_what_changed_for : ?breaking:bool -> ?clamped:bool -> quest_path:string -> quest:string -> tag:string -> prev_tag:string option -> meta:quest_meta -> nodes:node_summary list -> commit_subjects:string list -> release_notes",
+        "Release.render_what_changed : ?breaking:bool -> ?clamped:bool -> quest:string -> tag:string -> prev_tag:string option -> meta:quest_meta -> nodes:node_summary list -> commit_subjects:string list -> release_notes",
+        "Release.render_map_what_changed : ?breaking:bool -> ?clamped:bool -> map_id:string -> map_title:string -> map_tldr:string -> map_path:string -> tag:string -> prev_tag:string option -> promoted:map_quest_summary list -> commit_subjects:string list -> release_notes"
+      ],
+      "layout": [
+        "src/quest/backpack.ml: canonical Alpha MOVE FAST posture",
+        "src/quest/brief.ml & src/quest/pass.ml: lifecycle-aware Red_chair grader focus, Alpha br_para skip, and Alpha red-chair pass gate",
+        "src/quest/release.ml, src/quest/release_io.ml, src/map/map_release_io.ml: ## Breaking changes section right before ## What changed for breaking=true",
+        "skills/{quest,red-ink,induct-quest,warden}/SKILL.md & test/skills.sh: dedicated skills.1 micro node",
+        "test/unit/{test_backpack,test_brief,test_pass,test_release}.ml, test/release-door.sh, test/skills.sh: unit and fixture regression coverage"
+      ],
+      "names": [
+        "Backpack.lifecycle_posture (single source of truth for alpha/beta/prod posture)",
+        "red_chair_focus (pure lifecycle-gated Red_chair brief focus helper taking Backpack.lifecycle option)",
+        "## Breaking changes (release notes callout section placed right before ## What changed when breaking=true)"
+      ],
+      "concepts": [
+        "Separate code shipping from live-machine mutation: in alpha, verified code ships via bp3 release once authorized without waiting on optional migrations or temp-desk owner smoke tests, while destructive data/config mutations remain strictly owner-gated.",
+        "Installed-binary dogfooding: alpha users try the released build through the normal installed command rather than temporary desks; unrun live checks stay explicit and are never marked complete by release."
+      ],
+      "pseudocode": [
+        "def red_chair_focus(lc: Lifecycle | None) -> str:",
+        "    if lc == 'alpha':",
+        "        return 'Attack correctness, state/concurrency invariants, error boundaries, and destructive data/config safety; do NOT demand backwards-compat shims, migration helpers, or rollback tooling for hypothetical users.'",
+        "    return 'Attack assumptions, state/concurrency invariants, error boundaries, and rollback/failure paths across the diff and quest decisions.'",
+        "def render_breaking_section(breaking: bool, clamped: bool) -> str:",
+        "    if not breaking: return ''",
+        "    note = 'This release includes breaking changes (declared major bump, clamped to minor under pre-prod lifecycle).' if clamped else 'This release includes breaking changes (declared major bump).'",
+        "    return f'## Breaking changes\\n- {note}\\n\\n'"
+      ],
+      "diagrams": [
+        {
+          "title": "Alpha MOVE FAST separation: code ship vs live-machine changes",
+          "format": "ascii",
+          "lines": [
+            "effective_lifecycle (quest > map > repo)",
+            "  |-- alpha --> Backpack.lifecycle_posture Alpha",
+            "  |               +--> Pass & Brief: no compat shims / migrations / rollback busywork",
+            "  |               +--> bp3 release (1x auth, automated gates): land + tag + push + install",
+            "  |               |      +--> breaking=true -> '## Breaking changes' before '## What changed'",
+            "  |               +--> Post-release: dogfood installed binary; explicit unrun live checks",
+            "  |               +--> Destructive data/config changes -> STILL explicit human-actor gate",
+            "  +-- beta|prod --> UNCHANGED (blast_radius, compat/rollback checks, strict service gates)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a backpack.json alpha_move_fast boolean or --yolo release-auth bypass",
+          "why_rejected": "Redundant config knob and weakens owner release authorization; unified validate_release_auth already supports 1-shot human or chat-LGTM release while lifecycle already distinguishes alpha."
+        },
+        {
+          "option": "Add a breaking_changes[] schema field to quest.json",
+          "why_rejected": "Unnecessary schema churn: breaking=(declared_bump=Major || bump=Major) plus existing title/tldr/nodes cleanly triggers the ## Breaking changes release-note callout."
+        },
+        {
+          "option": "Also edit skills/using-bp3/SKILL.md, skills/induct-map/SKILL.md, and RELEASING.md",
+          "why_rejected": "Those files carry zero pre-release smoke/compat friction and touching using-bp3 churns 3 local dev-skill renders unnecessarily."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Beta, prod, or None lifecycle inherits alpha's relaxed compat/rollback rules",
+          "mitigation": "Gate every relaxation strictly on matching Some Backpack.Alpha; unit and shell tests assert beta, prod, and None keep existing strict behavior."
+        },
+        {
+          "scenario": "Existing test_pass.ml:53-54 fails because it runs under Alpha and checks for 'External-setup hard-stop gate' and kind=\"human-actor\"",
+          "mitigation": "Preserve both exact substrings in the Alpha branch of Pass.builtin_lens_body while scoping alpha human-actor to destructive data/config or irreducible external credentials/secrets/money."
+        },
+        {
+          "scenario": "Edits to skills/{quest,red-ink,induct-quest,warden}/SKILL.md violate test/skills.sh pinned substrings, line caps, or bash-block lint",
+          "mitigation": "Preserve pinned Ticket #68 substrings ('require a trailing `human-actor` node' and 'host-side config keys'), stay within line caps (quest <= 180, red-ink <= 200), avoid 'make check' on gate lines, and verify with test/skills.sh."
+        },
+        {
+          "scenario": "Optional ?breaking arg at the end of all-labeled OCaml functions is non-erasable and breaks existing callers",
+          "mitigation": "Place ?(breaking = false) ?(clamped = false) before ~commit_subjects (or before trailing non-optional labeled args followed by positional/distinct call shape; specifically place before ~commit_subjects and confirm all existing callers compile unchanged)."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Single-shot unified release authorization preserved in alpha",
+        "before": "Ambiguous whether alpha needed a separate release auth bypass or simply fewer surrounding prompts",
+        "after": "Keep unified validate_release_auth (BP3_DECIDER=human or chat-LGTM release_acks) and remove redundant pre-release temp-desk smoke tests, optional migration blockers, and secondary push prompts",
+        "owner_words": "Ticket #136: When release is authorized and automated gates pass, let the agent land, push and release without repeated approval prompts. Do not make optional migration, owner smoke or future features prerequisites for that release.",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Breaking-change release notes without quest.json schema change",
+        "before": "Alpha clamped declared_bump=major to minor without calling out breaking changes in rendered notes",
+        "after": "Render ## Breaking changes section right before ## What changed whenever breaking = (declared_bump = Major || bump = Major), noting pre-prod clamp when applicable",
+        "owner_words": "Ticket #136: Prefer the simplest breaking change... Call out the break in release notes.",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-entry-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "evidence": "src/quest/backpack.ml:20-23, src/quest/release_io.ml:491-558,1083-1086",
+          "claim": "Zero new backpack.json keys, quest.json fields, CLI flags, SQLite columns, or parallel --yolo release-auth bypass",
+          "disposition": "settled",
+          "resolution": "Adopted: extend Backpack.lifecycle_posture Alpha and condition Brief/Pass/Release notes strictly on existing effective_lifecycle and breaking bump."
+        },
+        {
+          "id": "rc-exit-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "evidence": "skills/using-bp3/SKILL.md:47-50, skills/induct-map/SKILL.md:51-64, RELEASING.md:11-22",
+          "claim": "Cut using-bp3, induct-map, and RELEASING.md from skills.1 (also resolving dev-skill render drift in .{agents,claude,pi}/skills/using-bp3/SKILL.md)",
+          "disposition": "settled",
+          "resolution": "Adopted: scoped skills.1 strictly to skills/{quest,red-ink,induct-quest,warden}/SKILL.md and test/skills.sh."
+        },
+        {
+          "id": "rc-exit-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.ocaml-optional-arg-and-notes-contract",
+          "evidence": "src/quest/release.ml:304-360, test/unit/test_release.ml:119,231,326",
+          "claim": "Make optional ?(breaking = false) ?(clamped = false) erasable in OCaml, specify exact ## Breaking changes placement/body, and trigger on declared_bump=Major || bump=Major",
+          "disposition": "settled",
+          "resolution": "Adopted: placed ?(breaking=false) ?(clamped=false) before non-optional labeled args with explicit unit/caller verification, placed ## Breaking changes right before ## What changed, and computed breaking=(declared_bump=Major || bump=Major)."
+        },
+        {
+          "id": "rc-exit-3",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.skills-pinned-guards-and-demo-gap",
+          "evidence": "test/skills.sh:284-286,1339-1340,1457-1463,1499-1500,1634-1702, skills/warden/SKILL.md:64-70,217-220",
+          "claim": "Preserve pinned test/skills.sh substrings, line caps, and bash-block lint while explicitly scoping warden/induct-quest demo.sh and push lines for alpha",
+          "disposition": "settled",
+          "resolution": "Adopted: pinned exact substring, line-cap, and alpha warden/induct-quest scoping requirements in skills.1."
+        },
+        {
+          "id": "rc-exit-4",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.simplify",
+          "evidence": "src/quest/brief.ml:313,340-342, src/quest/pass.ml:245, test/unit/test_pass.ml:53-54",
+          "claim": "Take Backpack.lifecycle option (not lifecycle_source) in Brief/Pass helpers, skip br_para under Alpha uniformly, keep test_pass.ml substrings, and parallelize posture.1 and notes.1",
+          "disposition": "settled",
+          "resolution": "Adopted: clean Backpack.lifecycle option signatures, Alpha br_para skip, preserved test_pass.ml substrings, and notes.1 depends_on=[]."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules: pure OCaml + Markdown skills, zero new languages, libraries, or top-level CLI doors",
+        "context.json#chapters.craft: craft.explicit-over-implicit, craft.simple-made-easy-density, craft.challenge-stale-constraints",
+        "context.json#chapters.claims: common-sense pass compared against SemVer 0.y.z, DORA change approval, Fowler Feature Toggles, and YAGNI — lifecycle-bound posture gives alpha speed without compromising beta/prod safety"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-posture-1-alpha-posture-brief-and-pass-rails",
+        "node": "posture.1",
+        "title": "alpha-posture-brief-and-pass-rails",
+        "tldr": "Update Alpha lifecycle posture and gate Red_chair grader and pass briefs on Backpack.lifecycle option without altering beta or prod.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Expand Backpack.lifecycle_posture Alpha with MOVE FAST defaults and lifecycle-gate Brief (red_chair_focus + Alpha br_para skip) and Pass (red-chair external-setup human-actor rule preserving test_pass.ml substrings) using Backpack.lifecycle option so alpha rejects compat-shim/rollback/migration busywork while preserving destructive data/config safety and beta/prod/None strictness.",
+        "output": "src/quest/backpack.ml, src/quest/brief.ml, src/quest/pass.ml, test/unit/test_backpack.ml, test/unit/test_brief.ml, test/unit/test_pass.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Resolved effective lifecycle (Backpack.lifecycle option mapped via Option.map fst at Brief/Pass call sites)"
+            ],
+            "outputs": [
+              "Alpha posture and Red_chair/Pass briefs explicitly allow simple breaking changes without compat shims, migration helpers, or rollback tooling for hypothetical users, skip br_para under Alpha, and preserve destructive data/config approvals",
+              "Beta, Prod, and None briefs remain unchanged"
+            ],
+            "error_codes": [
+              "Pure string/brief rendering (zero new error codes)"
+            ]
+          },
+          "design": {
+            "summary": "Make Backpack.lifecycle_posture Alpha the canonical statement and pass ~lifecycle:(Option.map fst i.lifecycle) into Brief.red_chair_focus and Pass.builtin_lens_body; skip br_para when i.lifecycle = Some (Backpack.Alpha, _); preserve 'External-setup hard-stop gate' and kind=\"human-actor\" in Pass Alpha branch.",
+            "pseudocode": [
+              "val red_chair_focus : lifecycle:Backpack.lifecycle option -> string",
+              "val builtin_lens_body : pass_id:string -> stage:stage -> lifecycle:Backpack.lifecycle option -> string"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Preserve Beta/Prod/None fail-closed defaults and test_pass.ml contract",
+              "before": "Brief Red_chair and Pass red-chair emitted one identical prompt for all lifecycles and Brief rendered br_para for Red_chair even under Alpha",
+              "after": "Only explicit Some Backpack.Alpha relaxes compat-shim/rollback/blast_radius/non-destructive human-actor guidance (keeping 'External-setup hard-stop gate' + kind=\"human-actor\" for destructive/external-credential gates); Beta, Prod, and None stay unchanged",
+              "owner_words": "Ticket #136: No change to beta or production defaults.",
+              "date": "2026-12-18"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "Unit tests prove alpha posture, Red_chair briefs, and Pass red-chair briefs enforce MOVE FAST while beta/prod/None remain unchanged.",
+          "prove_by": [
+            "test/unit/test_backpack.ml asserts Alpha posture states simplest breaking change, no compat shims/migrations/rollback, ship before dogfooding, and destructive data/config owner approval, while Beta and Prod stay unchanged",
+            "test/unit/test_brief.ml asserts Red_chair brief under Alpha rejects compat-shim/rollback busywork, skips Blast radius:, and preserves destructive-change checks, while Beta/Prod/None still include rollback/failure paths and Blast radius:",
+            "test/unit/test_pass.ml asserts red-chair pass brief under Alpha keeps 'External-setup hard-stop gate' and kind=\"human-actor\" scoped to destructive data/config or external credentials/secrets/money, while Beta/Prod/None keep existing wording"
+          ],
+          "done_when": "make check is green and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS.",
+          "trace": [
+            "src/quest/backpack.ml",
+            "src/quest/brief.ml",
+            "src/quest/pass.ml",
+            "test/unit/test_backpack.ml",
+            "test/unit/test_brief.ml",
+            "test/unit/test_pass.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-notes-1-alpha-breaking-change-release-notes",
+        "node": "notes.1",
+        "title": "alpha-breaking-change-release-notes",
+        "tldr": "Emit Breaking changes section in quest and map release notes when breaking=true including alpha-clamped minor releases.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add erasable ?(breaking = false) ?(clamped = false) parameters to Release.render_what_changed_for, render_what_changed, and render_map_what_changed to emit ## Breaking changes right before ## What changed, pass ~breaking:(declared_bump = Major || bump = Major) ~clamped:(clamp_warn <> None) from Release_io and Map_release_io, and prove an alpha verb-removal quest ships cleanly in one authorized release while beta/prod policy is unchanged.",
+        "output": "src/quest/release.ml, src/quest/release_io.ml, src/map/map_release_io.ml, test/unit/test_release.ml, test/release-door.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Existing quest.json bump, CLI --bump override, and clamp_warn"
+            ],
+            "outputs": [
+              "Quest and map release notes include ## Breaking changes right before ## What changed when declared_bump = Major || bump = Major (including alpha-clamped minor releases)",
+              "Minor/patch/none releases omit ## Breaking changes"
+            ],
+            "error_codes": [
+              "Unchanged (W_PRE_PROD_MAJOR_CLAMPED continues to fire on clamped major)"
+            ]
+          },
+          "design": {
+            "summary": "Place ?(breaking = false) ?(clamped = false) before existing labeled parameters on Release.render_what_changed_for, render_what_changed, and render_map_what_changed (keeping existing callers compiling unchanged; add trailing () only if needed for OCaml erasure) and render ## Breaking changes right before ## What changed.",
+            "pseudocode": [
+              "let breaking = declared_bump = Release.Major || bump = Release.Major in",
+              "let clamped = clamp_warn <> None in",
+              "Release.render_what_changed_for ~breaking ~clamped ~quest_path ~quest ~tag ~prev_tag ~meta ~nodes ~commit_subjects"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Trigger breaking-change note from declared_bump=Major || bump=Major",
+              "before": "Alpha clamped major->minor with W_PRE_PROD_MAJOR_CLAMPED in JSON only; rendered release notes did not call out the break",
+              "after": "Rendered quest/map release notes include ## Breaking changes right before ## What changed whenever declared_bump=Major or explicit --bump major, mentioning pre-prod clamp when clamped=true",
+              "owner_words": "Ticket #136: Prefer the simplest breaking change... Call out the break in release notes.",
+              "date": "2026-12-18"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "An alpha repo removing CLI verbs (declared bump=major clamped to minor) ships cleanly in one authorized bp3 release with a Breaking changes callout and zero compat shim or migration gate, while beta/prod remain unchanged.",
+          "prove_by": [
+            "test/unit/test_release.ml verifies ## Breaking changes appears right before ## What changed iff breaking=true (for both quest and map notes, covering clamped=true and clamped=false)",
+            "test/release-door.sh adds an alpha verb-removal fixture quest (declared bump=major, no blast_radius, no compat shim) verifying single-shot authorized release clamps to minor, emits W_PRE_PROD_MAJOR_CLAMPED, includes ## Breaking changes in notes, and leaves beta/prod fixtures unchanged"
+          ],
+          "done_when": "make check-full passes and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS.",
+          "trace": [
+            "src/quest/release.ml",
+            "src/quest/release_io.ml",
+            "src/map/map_release_io.ml",
+            "test/unit/test_release.ml",
+            "test/release-door.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-alpha-move-fast-skill-rails",
+        "node": "skills.1",
+        "title": "alpha-move-fast-skill-rails",
+        "tldr": "Update quest, red-ink, induct-quest, and warden skills for alpha ship-before-dogfooding and installed-binary dogfooding.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-posture-1-alpha-posture-brief-and-pass-rails",
+          "node-notes-1-alpha-breaking-change-release-notes"
+        ],
+        "intent": "Apply surgical, non-duplicated updates strictly to skills/{quest,red-ink,induct-quest,warden}/SKILL.md and test/skills.sh so alpha repos prefer simple breaking changes, ship after automated gates + single release auth without temp-desk owner smoke or optional migration blockers or secondary push prompts, dogfood the installed command post-release, keep unrun live checks explicit (never marked complete by release), and preserve all pinned test/skills.sh substrings, line caps, and beta/prod + destructive-change guardrails.",
+        "output": "skills/{quest,red-ink,induct-quest,warden}/SKILL.md, test/skills.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "skills/{quest,red-ink,induct-quest,warden}/SKILL.md and test/skills.sh"
+            ],
+            "outputs": [
+              "Surgical alpha MOVE FAST rules across the 4 friction-bearing skills with zero src/ edits and zero dev-skill render churn",
+              "Preserves pinned substrings ('require a trailing `human-actor` node', 'host-side config keys'), line caps (quest <= 180, red-ink <= 200), gate-line lint, and paste-safe bash blocks",
+              "test/skills.sh validates alpha ship-before-dogfooding, installed-binary dogfooding, explicit unrun live checks, and unchanged beta/prod rules"
+            ],
+            "error_codes": [
+              "check-skills / check-retired-terms / test/skills.sh exit 0"
+            ]
+          },
+          "design": {
+            "summary": "Let Backpack.lifecycle_posture Alpha remain the canonical statement and make minimal surgical edits to the conflicting pre-release demo.sh/smoke, repeated push-prompt, and non-destructive human-actor lines in quest, red-ink, induct-quest, and warden SKILL.md, verified by test/skills.sh.",
+            "pseudocode": [
+              "alpha: automated gates + 1x release auth -> bp3 release (land+tag+push+install) -> dogfood installed command -> explicit unrun live checks & follow-ups",
+              "beta|prod & destructive data/config: unchanged explicit owner gates"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Surgical 4-skill scope with zero dev-skill churn",
+              "before": "warden/SKILL.md:64-70,217-220 and induct-quest/SKILL.md:158-159 treated pre-release demo.sh/smoke and separate push confirmation uniformly across all lifecycles",
+              "after": "Dedicated skills.1 micro node updates only skills/{quest,red-ink,induct-quest,warden}/SKILL.md and test/skills.sh, qualifying alpha ship-before-dogfooding alongside preserved Ticket #68 and beta/prod guards",
+              "owner_words": "Ticket #136: Separate shipping code from changing a live machine... Dogfood the released build through the normal installed command, not a temporary branch or desk.",
+              "date": "2026-12-18"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "The 4 friction-bearing skills reflect alpha MOVE FAST ship-before-dogfooding without regressing test/skills.sh pins, line caps, or beta/prod/destructive-change guardrails.",
+          "prove_by": [
+            "test/skills.sh passes with assertions for alpha MOVE FAST breaking-change default, ship-before-dogfooding via installed command, single-shot authorized push/release without temp-desk owner smoke or optional migration blockers, explicit unrun live checks (never marked complete by release), and preserved beta/prod + destructive-change owner approvals",
+            "make lint (check-skills, check-retired-terms, check-constraints) exits 0, quest/SKILL.md <= 180 lines, red-ink/SKILL.md <= 200 lines, and git diff --name-only HEAD~1..HEAD touches only skills/{quest,red-ink,induct-quest,warden}/SKILL.md and test/skills.sh"
+          ],
+          "done_when": "make check-full passes and git diff --name-only HEAD~1..HEAD touches only skills/{quest,red-ink,induct-quest,warden}/SKILL.md and test/skills.sh.",
+          "trace": [
+            "skills/quest/SKILL.md",
+            "skills/red-ink/SKILL.md",
+            "skills/induct-quest/SKILL.md",
+            "skills/warden/SKILL.md",
+            "test/skills.sh"
+          ]
+        }
+      }
+    ]
+  }
+}

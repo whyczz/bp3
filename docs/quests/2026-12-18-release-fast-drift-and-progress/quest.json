@@ -1,0 +1,399 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-release-fast-drift-and-progress",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Fast Version-Bump Drift & Live stderr Phase Progress in bp3 release",
+  "tldr": "Skip redundant make check-full when master drift is pure release version-bump + doc-only, and stream live phase progress to TTY stderr during bp3 release.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [137, 138],
+  "chapters": {
+    "shape": {
+      "problem": "Releasing stacked bp3 quests took 90-120s each because prior releases bump a single bp3_version literal in src/quest/gitx.ml (or tracked VERSION), causing filename-only drift detection to classify master drift as Code and re-run all 40 make check-full suites in an ephemeral _release-verify desk while buffering all output silently so the terminal looks frozen.",
+      "goal": "Classify pure release version-bump diffs alongside doc-only paths as Doc_only so stacked releases skip redundant check-full (running fast make lint), and emit live single-line phase progress to TTY stderr while keeping stdout strictly clean JSON and non-TTY/dry-run invocations silent.",
+      "demo": [
+        "$ BP3_DECIDER=human bp3 release <stacked-quest>  # stderr (TTY): phase ticks (verify lint -> cas -> publish -> deploy); stdout: pure JSON with drift_kind=doc_only, verified_merged=lint",
+        "$ bp3 release <stacked-quest> --dry-run | jq .ok  # stdout: true; stderr: empty (0 bytes)"
+      ],
+      "success_picture": [
+        "Stacked quest or map release after a pure version-bump release (bp3_version literal in src/quest/gitx.ml in self mode, or semver VERSION in host mode, plus doc-only paths) classifies as Doc_only and skips full check-full.",
+        "Any non-version edit in src/quest/gitx.ml, whitespace-padded or multi-line or non-semver VERSION edit, added/deleted version file, or mode mismatch fails closed to Code and runs full verify_merged_tree.",
+        "Interactive TTY bp3 release emits flushed single-line phase progress to stderr only for executed phases (verify, CAS/tag, push/GitHub release, post-tag deploy/install across quest, commit, --map, and --publish-only).",
+        "Stdout stays clean parseable JSON (or explicit --format table) with zero progress bytes; --dry-run and non-TTY stderr emit zero progress lines."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry and Exit Passes audited Release (src/quest/release.ml), Release_io (src/quest/release_io.ml), Map_release_io (src/map/map_release_io.ml), Db.stdout_is_tty (src/db/db.ml), and unit/fixture suites. Key simplifications: mutate Release.classify_drift in place keeping 3-variant drift_kind (Doc_only already runs fast make lint), delete is_bp3_version_line in favor of strict extract_bp3_version_literal inside sync_bp3_version, collapse the full merge/drift/verify block across release_io.ml and map_release_io.ml into Release_io.prepare_merge_and_verify, and fold TTY gating into a single Release_io.mk_progress ~dry_run emitter fired only for executed phases.",
+        "files_read": [
+          "src/quest/release.ml",
+          "src/quest/release_io.ml",
+          "src/map/map_release_io.ml",
+          "src/db/db.ml",
+          "test/unit/test_release.ml",
+          "test/release-door.sh",
+          "test/cli-format.sh",
+          "test/map.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://clig.dev/#output",
+            "takeaway": "Route human progress exclusively to stderr gated on isatty(stderr), print prompt phase transitions, and keep stdout strictly clean machine-readable output."
+          },
+          {
+            "source": "https://no-color.org/",
+            "takeaway": "Emit plain text phase lines with zero ANSI color/control escape sequences so NO_COLOR and dumb terminals work cleanly by construction."
+          },
+          {
+            "source": "https://graphite.com/docs/merge-queue",
+            "takeaway": "Stack-aware promotion avoids O(N * full_suite) re-verification when stacked branches differ only by base-branch release metadata."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-patch-id",
+            "takeaway": "Filename-only diff checks cannot distinguish a 1-line version literal bump from arbitrary code edits in the same file; inspect exact normalized blob content fail-closed."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged adding a 4th drift_kind variant or JSON field: existing Doc_only already routes to fast make lint and preserves test/release-door.sh contracts.",
+          "Challenged keeping legacy wrapper functions under alpha: mutate Release.classify_drift and git_drifted_files in place and delete is_bp3_version_line so zero dead helpers remain.",
+          "Challenged parsing git diff -U0 hunks: comparing merge-base vs target_tip blobs purely with strict sync_bp3_version normalization eliminates diff-parser fragility and closes trailing-code and whitespace loopholes.",
+          "Challenged adding --progress/--quiet flags or spinner threads: a stateless Release_io.mk_progress ~dry_run emitter covers all release modes cleanly with zero CLI surface bloat."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Strict pure OCaml version-bump literal validation (no whitespace/trailing-code loopholes) and in-place Release.classify_drift upgrade in src/quest/release.ml",
+        "Shared Release_io.prepare_merge_and_verify helper in src/quest/release_io.ml replacing the duplicated 30-line merge+drift+verify block in Release_io.run_result and Map_release_io.run",
+        "Stateless Release_io.mk_progress ~dry_run stderr phase emitter firing only on executed phases across quest, commit, --map, and --publish-only",
+        "Unit + QCheck tests in test/unit/test_release.ml and fixture tests (host VERSION, self gitx.ml, PTY stderr/JSON stdout, quiet dry-run/pipe) in test/release-door.sh and test/map.sh"
+      ],
+      "out": [
+        "No new drift_kind variant, CLI flags (--progress/--quiet), backpack.json keys, or SQLite schema changes",
+        "No SIGINT process-group signal-handler rewrite for child make check-full subtrees",
+        "No changes to docs/maps/* classification in is_doc_only_path",
+        "No raw streaming of child make/gh stdout/stderr (keeps run_capture_merged deadlock protection and structured error.facts.detail)"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Existing bp3 release <quest> | --map <slug> | --commit <sha> | --publish-only CLI flags (zero new flags)",
+        "merge-base(target_tip, source_tip) and target_tip git blobs for candidate version files (src/quest/gitx.ml in self mode, VERSION in host mode)",
+        "Explicit ~repo_mode:string, ~blob_pair, and ~progress:(string -> unit) parameters passed into pure and I/O helpers"
+      ],
+      "outputs": [
+        "Existing bp3 release JSON (default) or --format table verdict on stdout with zero progress bytes mixed into stdout",
+        "drift_kind='doc_only' and verified_merged='lint' (or 'skipped_no_gate') when target drift consists solely of doc-only paths plus pure version-bump blob diffs",
+        "drift_kind='code' and verified_merged='full' (or 'custom') whenever any non-version line, whitespace-padded/non-semver VERSION, missing blob, or wrong-mode version file drifted",
+        "Flushed plain-text single-line phase progress on stderr strictly when (not dry_run) && Unix.isatty Unix.stderr and only for phases that actually execute"
+      ],
+      "error_codes": [
+        "E_VERIFY_FAILED (unchanged: merged tree fails make lint or make check-full)",
+        "E_MERGE_CONFLICT (unchanged: in-memory git merge-tree conflict)",
+        "E_STALE_WORLD (unchanged: git plumbing or CAS conflict)",
+        "E_REMOTE_REJECTED / E_GH_FAILED / E_INSTALL_FAILED (unchanged: post-CAS push/publish/install failures)"
+      ]
+    },
+    "design": {
+      "summary": "Mutate Release.classify_drift in place to support pure blob-pair version-bump classification (deleting is_bp3_version_line in favor of strict extract_bp3_version_literal), collapse the duplicated merge/drift/verify block across Release_io and Map_release_io into Release_io.prepare_merge_and_verify, and emit conditional TTY stderr phase lines via Release_io.mk_progress ~dry_run.",
+      "data_models": [
+        "Reuse Release.drift_kind = None_drift | Doc_only | Code (zero new variants or JSON fields)",
+        "blob_pair callback type: string -> (string option * string option) passed explicitly into pure Release.classify_drift"
+      ],
+      "state_machine": [
+        "Drift classification: drifted_files -> if every path is is_doc_only_path ~quest or (is_version_candidate ~repo_mode path && is_pure_version_bump ~repo_mode ~path ~before ~after) then Doc_only else Code",
+        "Conditional stderr progress phases (only when enabled = not dry_run && isatty(stderr)): verify (inside verify_merged_tree when cmd_opt <> None) -> cas (before atomic update-ref) -> publish (inside push_and_create_gh_release) -> deploy (inside run_post_tag_deploy when not skip && tag_opt <> None)"
+      ],
+      "functions": [
+        "Release.extract_bp3_version_literal : string -> string option (strictly matches let bp3_version = \"<semver>\" with ver = String.trim ver and parse_semver_str; replaces and deletes is_bp3_version_line)",
+        "Release.is_pure_version_bump : repo_mode:string -> path:string -> before:string option -> after:string option -> bool",
+        "Release.classify_drift : quest:string option -> repo_mode:string -> blob_pair:(string -> string option * string option) -> string list -> drift_kind",
+        "Release_io.mk_progress : dry_run:bool -> (string -> unit) (folds explicit Unix.Unix_error-guarded Unix.isatty Unix.stderr check; flushed plain-text stderr writer or no-op)",
+        "Release_io.prepare_merge_and_verify : quest:string option -> target:string -> source_label:string -> source_tip:string -> target_tip:string -> ff_only:bool -> dry_run:bool -> attempt:int -> progress:(string -> unit) -> (string * Release.drift_kind * string * string list * string, cli_err) result"
+      ],
+      "layout": [
+        "src/quest/release.ml: strict extract_bp3_version_literal, sync_bp3_version using it (delete is_bp3_version_line), is_pure_version_bump, and updated classify_drift",
+        "src/quest/release_io.ml: mk_progress ~dry_run, git_drifted_files returning (mb, files), prepare_merge_and_verify, and conditional phase emissions inside verify_merged_tree, CAS, push_and_create_gh_release, and run_post_tag_deploy",
+        "src/map/map_release_io.ml: call Release_io.prepare_merge_and_verify and pass Release_io.mk_progress ~dry_run through verify/CAS/publish/deploy",
+        "test/unit/test_release.ml, test/release-door.sh, test/map.sh: unit, property, self-mode & host-mode stacked fixtures, and PTY/pipe tests"
+      ],
+      "names": [
+        "extract_bp3_version_literal (strict no-trim semver literal extractor replacing is_bp3_version_line)",
+        "is_pure_version_bump (pure blob-pair predicate gated on repo_mode + path)",
+        "classify_drift (mutated in place to accept explicit ~repo_mode and ~blob_pair)",
+        "prepare_merge_and_verify (single shared merge/drift/verify pipeline across quest and map releases)",
+        "mk_progress (single TTY-gated stderr phase callback, zero ambient globals)"
+      ],
+      "concepts": [
+        "Fail-closed blob normalization: sync_bp3_version ~new_version:\"0.0.0\" using extract_bp3_version_literal validates single-line strict semver matching and byte-for-byte identity of every other line in one pass.",
+        "Conditional stream discipline: stdout carries only the machine verdict; stderr emits plain-text TTY phase lines strictly for steps that execute, staying silent on --dry-run and non-TTY."
+      ],
+      "pseudocode": [
+        "def is_strict_version_file(blob: str) -> bool:",
+        "    s = blob[:-1] if blob.endswith('\\n') else blob",
+        "    return ('\\n' not in s) and (s == s.strip()) and (parse_semver_str(s) is not None)",
+        "def is_pure_version_bump(repo_mode: str, path: str, before: str | None, after: str | None) -> bool:",
+        "    if before is None or after is None: return False",
+        "    if repo_mode == 'self' and path == 'src/quest/gitx.ml':",
+        "        return sync_bp3_version('0.0.0', before) == sync_bp3_version('0.0.0', after) (both Ok)",
+        "    if repo_mode != 'self' and path == 'VERSION':",
+        "        return is_strict_version_file(before) and is_strict_version_file(after)",
+        "    return False",
+        "def mk_progress(dry_run: bool) -> Callable[[str], None]:",
+        "    enabled = (not dry_run) and stderr_is_tty()",
+        "    return (lambda msg: eprintln_flush(f'bp3 release: {msg}')) if enabled else (lambda _: None)"
+      ],
+      "diagrams": [
+        {
+          "title": "Shared prepare_merge_and_verify & conditional TTY stderr progress",
+          "format": "ascii",
+          "lines": [
+            "Release_io.prepare_merge_and_verify (shared by quest, commit, and --map)",
+            "  |-- is_ancestor? -> fast_forward (None_drift, no verify phase tick)",
+            "  +-- else -> git merge-tree -> git_drifted_files -> Release.classify_drift",
+            "        |-- all doc-only or is_pure_version_bump? -> Doc_only -> make lint (~1s)",
+            "        +-- else -> Code -> make check-full (fail-closed)",
+            "  v",
+            "stderr (only if !dry_run && isatty(stderr), skipped phases stay silent):",
+            "  [verify if cmd_opt<>None] -> [cas] -> [publish if push+gh] -> [deploy if not skip]",
+            "stdout (always clean): single JSON verdict (or --format table)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Parse unified git diff -U0 hunks to detect version-line changes",
+          "why_rejected": "Brittle against diff header/context formatting and easy to bypass; normalizing two full blobs with sync_bp3_version is shorter, pure, and mathematically fail-closed."
+        },
+        {
+          "option": "Add a 4th drift_kind variant or keep legacy classify_drift wrapper alongside classify_drift_with_blobs",
+          "why_rejected": "Unnecessary schema/code churn under alpha: Doc_only already runs fast make lint and mutating classify_drift in place leaves zero dead wrappers."
+        },
+        {
+          "option": "Stream raw make check-full / gh stdout+stderr directly to terminal",
+          "why_rejected": "Breaks structured error.facts.detail capture and risks >64KB stderr pipe deadlocks; phase lines give clear liveness while preserving run_capture_merged."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Crafted line in src/quest/gitx.ml such as let bp3_version = \"0.58.0\"; evil \"x\" or whitespace-padded \" 0.58.0 \"",
+          "mitigation": "extract_bp3_version_literal requires the trimmed line after prefix to be strictly <semver>\" with ver = String.trim ver and parse_semver_str ver <> None."
+        },
+        {
+          "scenario": "Host-mode repo edits src/quest/gitx.ml or self-mode repo edits VERSION",
+          "mitigation": "is_pure_version_bump gates src/quest/gitx.ml strictly to repo_mode=\"self\" and VERSION strictly to repo_mode<>\"self\"."
+        },
+        {
+          "scenario": "test/cli-format.sh runs bp3 release --dry-run under script -q /dev/null PTY which merges stdout+stderr",
+          "mitigation": "mk_progress disables all stderr output whenever dry_run is true, so PTY --dry-run stdout+stderr remains pure JSON."
+        },
+        {
+          "scenario": "VERSION has multiple lines, leading/trailing spaces, or version file is added/deleted",
+          "mitigation": "Require both before and after blobs to exist and strip at most one trailing '\\n' with s = String.trim s && not (String.contains s '\\n') before parse_semver_str; otherwise fail closed to Code."
+        },
+        {
+          "scenario": "Skipped release phases (fast_forward, --no-gh, --no-deploy) print phantom progress ticks",
+          "mitigation": "Emit verify inside verify_merged_tree only when cmd_opt <> None, publish inside push_and_create_gh_release, and deploy inside run_post_tag_deploy only when not skip && tag_opt <> None."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Drift classification target for pure version bumps",
+        "before": "Any edit to src/quest/gitx.ml or VERSION classified as Code (runs full check-full)",
+        "after": "Pure version-bump blob diffs alongside doc-only paths classify as existing Doc_only (runs fast make lint); all other edits fail closed to Code",
+        "owner_words": "Ticket #137: Classify pure release-version-bump diffs (only bp3_version literal in src/quest/gitx.ml or tracked root VERSION alongside doc-only/quest.json status stamps) as Doc_only (or fast lint), while keeping full verify_merged_tree whenever any real code line or non-version file drifted.",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Progress output channel and gating",
+        "before": "bp3 release runs silently for 90-120s while buffering subprocesses",
+        "after": "Stateless plain-text flushed phase lines on stderr strictly when (not dry_run) && Unix.isatty Unix.stderr and only for phases that execute; stdout remains pure JSON",
+        "owner_words": "Ticket #138: Emit concise, timestamped or phase-labeled progress lines to stderr when stderr is a TTY while keeping stdout strictly clean single JSON.",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-entry-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "evidence": "src/quest/release.ml:7-12, src/quest/release_io.ml:719-733",
+          "claim": "Keep existing 3-variant drift_kind (None_drift | Doc_only | Code) and zero new CLI flags",
+          "disposition": "settled",
+          "resolution": "Adopted: classify pure version bumps as Doc_only and gate stderr progress solely on mk_progress ~dry_run."
+        },
+        {
+          "id": "rc-exit-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "evidence": "src/quest/release_io.ml:1297-1327, src/map/map_release_io.ml:198-227",
+          "claim": "Collapse the full 30-line merge/drift/verify block across Release_io.run_result and Map_release_io.run and drop redundant ~parents",
+          "disposition": "settled",
+          "resolution": "Adopted: replaced classify_and_verify_merge with single Release_io.prepare_merge_and_verify covering is_ancestor, --ff-only, git_merge_tree, classify_drift, and verify_merged_tree."
+        },
+        {
+          "id": "rc-exit-2",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "simplifier.delete",
+          "evidence": "src/quest/release.ml:34-36,277-297, src/quest/release_io.ml:704-715",
+          "claim": "Mutate Release.classify_drift and git_drifted_files in place, delete is_bp3_version_line, and fold stderr_is_tty into mk_progress ~dry_run",
+          "disposition": "settled",
+          "resolution": "Adopted: single-pass sync_bp3_version via extract_bp3_version_literal, zero dead wrappers, and single mk_progress ~dry_run helper."
+        },
+        {
+          "id": "rc-exit-3",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.semver-trim-loophole",
+          "evidence": "src/quest/release.ml:182-188",
+          "claim": "Release.parse_semver_str calls String.trim, so padded whitespace inside bp3_version or VERSION would slip through unless explicitly rejected",
+          "disposition": "settled",
+          "resolution": "Adopted: require ver = String.trim ver in extract_bp3_version_literal and strip at most one trailing newline with s = String.trim s && not (String.contains s '\\n') for VERSION."
+        },
+        {
+          "id": "rc-exit-4",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.self-mode-stacked-fixture-gap",
+          "evidence": "test/release-door.sh:310-330",
+          "claim": "Prove self-mode stacked drift (src/quest/gitx.ml) end-to-end in test/release-door.sh in addition to host-mode VERSION",
+          "disposition": "settled",
+          "resolution": "Adopted: added self-mode stacked drift + non-version gitx.ml failure case to node-phase-1 prove_by."
+        },
+        {
+          "id": "rc-exit-5",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.conditional-phase-ticks",
+          "evidence": "src/quest/release_io.ml:237-254,718-742,1020-1022,1298-1327,1485-1498",
+          "claim": "Emit phase ticks only when each step actually executes so skipped steps never emit phantom progress lines",
+          "disposition": "settled",
+          "resolution": "Adopted: verify emits inside verify_merged_tree only when cmd_opt <> None, publish inside push_and_create_gh_release, deploy inside run_post_tag_deploy only when not skip && tag_opt <> None."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules: pure OCaml (stdlib, unix, yojson, ounit2, qcheck-core) with zero new languages, libraries, or top-level CLI doors",
+        "context.json#chapters.craft: craft.small-cohesive-units, craft.explicit-exception-matching, craft.explicit-over-implicit, craft.simple-made-easy-density",
+        "context.json#chapters.claims: common-sense pass compared against GitHub/Graphite merge queues and clig.dev/NO_COLOR — blob-pair normalization + conditional TTY stderr phase ticks match SOTA without daemons or extra deps"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-drift-1-pure-version-bump-classifier",
+        "node": "drift.1",
+        "title": "pure-version-bump-classifier",
+        "tldr": "Upgrade Release.classify_drift in place with fail-closed strict version-bump blob comparison and unit/property tests.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Replace is_bp3_version_line with strict extract_bp3_version_literal in sync_bp3_version, implement is_pure_version_bump, and update Release.classify_drift in place (taking explicit ~repo_mode and ~blob_pair, updating the two callers in Release_io/Map_release_io or test_release.ml cleanly so make check stays green) with comprehensive OUnit and QCheck tests.",
+        "output": "src/quest/release.ml, src/quest/release_io.ml, src/map/map_release_io.ml, test/unit/test_release.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "quest:string option, repo_mode:string, blob_pair:(string -> string option * string option), drifted_files:string list"
+            ],
+            "outputs": [
+              "Release.drift_kind (Doc_only when every drifted file is doc-only or a valid mode-matched pure version bump; Code otherwise)"
+            ],
+            "error_codes": [
+              "Pure fail-closed boolean/variant return (never raises)"
+            ]
+          },
+          "design": {
+            "summary": "Keep all blob comparison pure in src/quest/release.ml: delete is_bp3_version_line, have sync_bp3_version match extract_bp3_version_literal l <> None (rejecting trailing tokens and padded whitespace), compare normalized blobs in one pass for self-mode src/quest/gitx.ml, and validate single-line no-trim semver for host-mode VERSION. Pass a minimal no-blob stub at the two call sites if not yet wired in phase.1 so dune build/test stays green.",
+            "pseudocode": [
+              "val extract_bp3_version_literal : string -> string option",
+              "val is_pure_version_bump : repo_mode:string -> path:string -> before:string option -> after:string option -> bool",
+              "val classify_drift : quest:string option -> repo_mode:string -> blob_pair:(string -> string option * string option) -> string list -> drift_kind"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Reject padded whitespace, multi-line VERSION, and trailing tokens on bp3_version",
+              "before": "is_bp3_version_line checked only prefix and final quote; parse_semver_str trimmed whitespace",
+              "after": "extract_bp3_version_literal enforces exact no-trim semver literal with zero trailing characters and replaces is_bp3_version_line; VERSION strips at most one trailing newline and enforces no-trim single-line semver",
+              "owner_words": "Fail closed on any non-version edit in gitx.ml or VERSION (Ticket #137)",
+              "date": "2026-12-18"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "Pure Release classifier treats pure self-mode gitx.ml or host-mode VERSION bumps + doc-only paths as Doc_only and rejects every crafted non-version edit as Code.",
+          "prove_by": [
+            "dune test passes with new OUnit + QCheck cases in test/unit/test_release.ml",
+            "Negative tests prove: trailing code on bp3_version line -> Code; whitespace-padded \" 0.58.0 \" -> Code; second line changed in gitx.ml -> Code; host-mode gitx.ml -> Code; self-mode VERSION -> Code; whitespace-padded/multi-line/non-semver VERSION -> Code; missing/added blob -> Code; own quest.json -> Code"
+          ],
+          "done_when": "make check is green and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS on test/unit/test_release.ml.",
+          "trace": [
+            "src/quest/release.ml",
+            "test/unit/test_release.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-phase-1-shared-merge-verify-and-stderr-progress",
+        "node": "phase.1",
+        "title": "shared-merge-verify-and-stderr-progress",
+        "tldr": "Collapse quest and map merge-drift verification into Release_io.prepare_merge_and_verify and wire conditional TTY stderr progress.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": ["node-drift-1-pure-version-bump-classifier"],
+        "intent": "Replace duplicated merge/drift/verify logic across Release_io and Map_release_io with Release_io.prepare_merge_and_verify using live merge-base/target_tip blobs, add Release_io.mk_progress ~dry_run emitting conditional flushed plain-text stderr phase ticks for executed steps across quest, commit, --map, and --publish-only, and prove self-mode, host-mode, and PTY/pipe contracts in shell fixtures.",
+        "output": "src/quest/release_io.ml, src/map/map_release_io.ml, test/release-door.sh, test/map.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Standard bp3 release <quest> | --map <slug> | --commit <sha> | --publish-only invocations"
+            ],
+            "outputs": [
+              "Stacked release after pure version-bump drift (host VERSION or self src/quest/gitx.ml) returns drift_kind='doc_only' and verified_merged='lint' (or 'skipped_no_gate') without running full check-full",
+              "Real code drift in gitx.ml, VERSION, or another src/ file still returns drift_kind='code' and runs full verify_merged_tree",
+              "TTY stderr emits flushed phase lines strictly for executed phases (verify, cas, publish, deploy) while stdout stays clean JSON; non-TTY, --dry-run, and skipped phases emit zero stderr progress"
+            ],
+            "error_codes": [
+              "E_VERIFY_FAILED when merged tree fails lint or full verification"
+            ]
+          },
+          "design": {
+            "summary": "Update git_drifted_files to return Ok (mb, files), extract Release_io.prepare_merge_and_verify covering is_ancestor, --ff-only, git_merge_tree, Release.classify_drift (lazily calling git_show mb/target_tip), and verify_merged_tree, add single mk_progress ~dry_run emitter, and call from Release_io.run_result, do_publish_only, and Map_release_io.run.",
+            "pseudocode": [
+              "let mk_progress ~dry_run = let on = (not dry_run) && (try Unix.isatty Unix.stderr with Unix.Unix_error _ -> false) in fun msg -> if on then Printf.eprintf \"bp3 release: %s\\n%!\" msg",
+              "val prepare_merge_and_verify : quest:string option -> target:string -> source_label:string -> source_tip:string -> target_tip:string -> ff_only:bool -> dry_run:bool -> attempt:int -> progress:(string -> unit) -> (string * Release.drift_kind * string * string list * string, cli_err) result"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "PTY testing of separate stdout and stderr",
+              "before": "script -q /dev/null merges stdout and stderr onto one PTY",
+              "after": "Redirect stdout to a temp file while running bp3 release with stderr attached to a PTY (script -q /dev/null sh -c 'bp3 release ... >\"$out\"') to prove stderr shows phase ticks while stdout parses cleanly with jq",
+              "owner_words": "Ticket #138 acceptance: TTY release shows live phase transitions on stderr, stdout parses cleanly with jq, and non-TTY/dry-run invocations stay quiet.",
+              "date": "2026-12-18"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "End-to-end fixture tests prove stacked pure-version-bump releases (host VERSION and self src/quest/gitx.ml) skip check-full, real edits still trigger check-full, TTY stderr streams only executed phase lines while stdout stays pure JSON, and non-TTY/dry-run stays quiet.",
+          "prove_by": [
+            "test/release-door.sh verifies: (a) host-mode stacked release after VERSION bump skips BP3_RELEASE_VERIFY_CMD=false with drift_kind=doc_only; (b) self-mode stacked release after pure bp3_version bump in src/quest/gitx.ml skips BP3_RELEASE_VERIFY_CMD=false with drift_kind=doc_only while a non-version edit in src/quest/gitx.ml fails E_VERIFY_FAILED with drift_kind=code; (c) PTY-attached stderr prints bp3 release: phase lines for executed phases only while redirected stdout parses cleanly via jq .ok == true; (d) non-TTY stderr and --dry-run emit zero phase lines",
+            "test/map.sh verifies map release shares prepare_merge_and_verify and clean stdout contract",
+            "test/cli-format.sh stays green (PTY --dry-run remains pure JSON)"
+          ],
+          "done_when": "make check-full passes across all suites and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS.",
+          "trace": [
+            "src/quest/release_io.ml",
+            "src/map/map_release_io.ml",
+            "test/release-door.sh",
+            "test/map.sh"
+          ]
+        }
+      }
+    ]
+  }
+}

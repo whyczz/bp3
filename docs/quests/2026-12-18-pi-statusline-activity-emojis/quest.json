@@ -1,0 +1,345 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-pi-statusline-activity-emojis",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Verified Quest Activity Emojis in the bp3 Pi Statusline",
+  "tldr": "Display verified lifecycle emojis (⏳ 🔍 🔧 🟡 🛑 ✅) and grapheme-safe narrow compaction in extensions/bp3/statusline.ts without guessing from title text.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [135],
+  "chapters": {
+    "shape": {
+      "problem": "The bp3 Pi footer statusline renders plain slug and [node:state] text without glanceable activity indicators, drops lifecycle fields (state, rollup, kind, cycle) already emitted by bp3 q r, leaves deleted nodes inside activeNodes, can show stale [fin] when a kept desk belongs to an already-landed quest, and has no grapheme-safe compaction on narrow terminals.",
+      "goal": "Match the osx-layouts Ghostty title emoji vocabulary (⏳ working, 🔍 grading, 🔧 fixing, 🟡 awaiting human input, 🛑 blocked, ✅ finished but not yet landed on master) in extensions/bp3/statusline.ts using strictly verified lifecycle and Pi runtime evidence, while keeping /bp3 report intact and handling narrow terminals cleanly.",
+      "demo": [
+        "$ node --test extensions/bp3/test/fsm.test.ts  # verifies all 6 emojis, transitions, idle/missing evidence, (+N), narrow widths, and ✅ removal on confirmed landing",
+        "Pi footer example: bp3(osx-layouts): 🔍 zellij-owns-tiling-and-tabs [node:handed_off] (+1)"
+      ],
+      "success_picture": [
+        "Pi statusline displays ⏳ working, 🔍 grading, 🔧 fixing, 🟡 awaiting human input, 🛑 blocked, and ✅ finished (not yet landed on master) solely from verified bp3 q r lifecycle fields and live Pi session hook evidence.",
+        "Zero guessing when evidence is missing: untouched todo alone never renders ⏳, a future dependency-blocked human-gate/human-actor never renders 🟡, and single-node landing never renders ✅.",
+        "Deleted nodes are excluded from activeNodes so quests finishing with landed + deleted nodes emit ✅, and confirmed quest landing on master (state === 'landed' or desk cleanup) removes ✅ immediately.",
+        "Existing readable quest/node context, (+N) extra quest count, map:<slug> w<N>, red-ink:<slice>(<turns>), and detailed /bp3 report remain intact; narrow terminals compact gracefully on grapheme boundaries with displayWidth <= maxWidth unconditionally."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry and Exit Passes audited extensions/bp3/{fsm.ts,statusline.ts,index.ts,test/fsm.test.ts}, src/quest/render.ml, and src/skills/skills.ml. bp3 q r <quest> already emits obj.state, obj.rollup, obj.ready, n.kind, and n.cycle, so zero OCaml, SQLite, or pi_extension_files allowlist changes are needed. Exit Pass collapsed the two serial nodes into one cohesive 4-file node, dropped redundant fin and QuestActivityState union, caught that deleted nodes must be filtered from activeNodes so ✅ fires cleanly, ensured defaultFocus fallback during ask_question on a code node, and pinned an unconditional ultra-narrow fallback order.",
+        "files_read": [
+          "extensions/bp3/fsm.ts",
+          "extensions/bp3/statusline.ts",
+          "extensions/bp3/index.ts",
+          "extensions/bp3/test/fsm.test.ts",
+          "src/quest/render.ml",
+          "src/skills/skills.ml",
+          "test/pi-ext.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://mitchellh.com/writing/program-status-osc7501",
+            "takeaway": "Terminal status surfaces fail when inferring state from title heuristics; authoritative lifecycle events must drive explicit states and clear deterministically on completion."
+          },
+          {
+            "source": "https://unicode.org/reports/tr51",
+            "takeaway": "Emoji presentation sequences occupy 2 terminal columns and astral code points use UTF-16 surrogate pairs; narrow compaction must segment via Intl.Segmenter grapheme clusters."
+          },
+          {
+            "source": "https://github.com/badlogic/pi-mono",
+            "takeaway": "Pi ctx.ui.setStatus shares a single footer row across extensions; keeping statusline presentation compact and width-aware avoids truncation bugs on narrow panes."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged adding OCaml/SQLite fields or per-node bp3 q n r subprocesses: Render.quest_view already emits state, rollup, ready, kind, and cycle in one bp3 q r call.",
+          "Challenged splitting one cohesive 4-file extensions/bp3/ change into two serial nodes: collapsed into a single statusline.1 node.",
+          "Challenged storing redundant fin alongside rollup and unused QuestActivityState union: Render.quest_view derives fin directly from rollup === 'landed', and emoji + focusNode carry the full contract.",
+          "Challenged adding Ghostty/Zellij probing or external npm string-width deps: pure Intl.Segmenter + existing 7 Pi hooks stay 100% inside the signed zero-dep node:* stack."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Parse optional questState, rollup, kind, and cycle in extensions/bp3/fsm.ts, exclude deleted nodes from activeNodes, and clear landed/deleted/canceled quests",
+        "Pure classifyQuestActivity emoji classifier and grapheme-safe narrow compaction in extensions/bp3/statusline.ts",
+        "Track ephemeral busy (before_agent_start..agent_settled), awaitingInput (ask_question execute), explicit terminal width, and explicit --format json CLI flags in extensions/bp3/index.ts",
+        "Comprehensive unit and extension tests in extensions/bp3/test/fsm.test.ts run by test/pi-ext.sh"
+      ],
+      "out": [
+        "No OCaml CLI, SQLite, or src/skills/skills.ml allowlist changes",
+        "No Ghostty, Zellij, OSC escape sequence, or background polling timer dependencies",
+        "No changes to formatBp3Report (/bp3 detailed output), formatFsmHeader, or checkToolCallGuard semantics",
+        "No multi-quest bp3 q r polling loop when unbound at repo root (if a kept dirty desk of a landed quest is nonDraftDesks[0], statusline treats it as idle until pruned)",
+        "No external npm dependencies (zero runtime/dev packages in extensions/bp3/package.json)"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 q r <quest> --format json verdict fields: state, rollup, ready[], nodes[]{node, kind, state, cycle, legal_edges}",
+        "Explicit StatuslineOptions passed to renderStatusline(snap, repoName?, opts?): { busy?: boolean; awaitingInput?: boolean; maxWidth?: number }"
+      ],
+      "outputs": [
+        "Footer string: bp3(<repo>): [<emoji> ]<slug> <tag>[ (+N)][ | map:<slug>[ w<N>]][ | red-ink:<slice>(<turns>)]",
+        "Exact emoji mapping: ✅ finished_unlanded (when activeNodes empty & rollup==='landed') | 🛑 blocked > 🟡 awaiting human input > 🔍 grading > 🔧 fixing > ⏳ working; omitted when evidence is absent",
+        "Idle string bp3(<repo>): idle (or undefined without repoName) once quest is confirmed landed/deleted/canceled and no map/red-ink is active",
+        "Unconditional displayWidth <= maxWidth (counting emoji clusters as 2 columns) for all finite maxWidth >= 0"
+      ],
+      "error_codes": [
+        "Pure presentation layer: missing or malformed CLI fields degrade cleanly to omitting the emoji or returning idle without throwing"
+      ]
+    },
+    "design": {
+      "summary": "Extend pure FsmSnapshot with minimal optional CLI-emitted lifecycle fields (questState, rollup, kind, cycle), filter deleted nodes from activeNodes, keep ephemeral Pi runtime signals in StatuslineOptions, centralize emoji precedence + grapheme-safe compaction in statusline.ts, and wire existing Pi hooks with optional ctx guards in index.ts.",
+      "data_models": [
+        "QuestNodeProjection: { node: string; state: string; legalEdges: readonly string[]; kind?: string; cycle?: number }",
+        "QuestProjection: { slug: string; desk: string; boundToCwd: boolean; activeQuestCount?: number; questState?: string; rollup?: string; readyNodes: readonly string[]; activeNodes: readonly QuestNodeProjection[] }",
+        "QuestActivity: { readonly emoji?: string; readonly focusNode?: QuestNodeProjection }",
+        "StatuslineOptions: { readonly busy?: boolean; readonly awaitingInput?: boolean; readonly maxWidth?: number }"
+      ],
+      "state_machine": [
+        "parseQuestProjection: questState in {'landed','deleted','canceled'} || rollup === 'deleted' -> undefined (clears ✅ even if a dirty desk remains); activeNodes filters state !== 'landed' && state !== 'deleted'",
+        "classifyQuestActivity priority: (1) questState in {'landed','deleted','canceled'} -> {}; (2) activeNodes.length === 0 && rollup === 'landed' -> { emoji: '✅' }; (3) node with state==='blocked' -> { emoji: '🛑', focusNode: b }; (4) awaitingInput===true OR ready todo node with kind in {'human-gate','human-actor'} -> { emoji: '🟡', focusNode: h ?? defaultFocus(q) }; (5) node with state==='handed_off' -> { emoji: '🔍', focusNode: g }; (6) ready todo node with cycle > 1 -> { emoji: '🔧', focusNode: f }; (7) busy===true with ready non-human todo node or approved node -> { emoji: '⏳', focusNode: w }; (8) otherwise { focusNode: defaultFocus(q) }",
+        "Pi runtime hook transitions in index.ts: session_start resets busy=false, awaitingInput=false; session_shutdown resets busy=false, awaitingInput=false (no ctx required); before_agent_start -> busy=true + syncUi(ctx); agent_settled -> busy=false, awaitingInput=false + syncUi(ctx); ask_question execute -> try { awaitingInput=true; syncUi(ctx) } finally { awaitingInput=false; syncUi(ctx) }"
+      ],
+      "functions": [
+        "parseQuestProjection(matched, questJson): QuestProjection | undefined (parses optional state/rollup/kind/cycle; filters state !== 'landed' && state !== 'deleted'; returns undefined on landed/deleted/canceled)",
+        "classifyQuestActivity(quest, opts?): QuestActivity",
+        "displayWidth(text): number (Intl.Segmenter grapheme width: emoji=2, ASCII=1)",
+        "compactStatusline(prefix, questPart, extraParts, maxWidth): string (progressive date-strip -> drop red-ink/map/(+N)/tag -> drop (repo) to bp3: -> grapheme-truncate with … so displayWidth <= maxWidth unconditionally)",
+        "renderStatusline(snap, repoName?, opts?): string | undefined"
+      ],
+      "layout": [
+        "extensions/bp3/fsm.ts: optional lifecycle fields, deleted-node filtering, and confirmed-landing clearing",
+        "extensions/bp3/statusline.ts: pure classifyQuestActivity, emoji rendering, and unconditional grapheme-safe narrow compaction",
+        "extensions/bp3/index.ts: runtime busy/awaitingInput tracking on existing 7 hooks with optional ctx?.hasUI guard, explicit maxWidth from process.stdout.columns, explicit --format json in refreshFsmFromCli",
+        "extensions/bp3/test/fsm.test.ts: full unit + hook-wiring test coverage"
+      ],
+      "names": [
+        "QuestActivity ({ emoji?, focusNode? } single classifier return type)",
+        "StatuslineOptions (un-complects ephemeral runtime + width inputs from CLI FsmSnapshot)",
+        "classifyQuestActivity (single pure precedence classifier)",
+        "displayWidth / truncateGraphemes (zero-dep Intl.Segmenter column-width helpers)"
+      ],
+      "concepts": [
+        "Verified lifecycle evidence: never infer emojis from slug/title text or untouched todo; 🔧 requires ledger cycle > 1 on a ready todo node, 🟡 requires readyNodes membership (or active ask_question), ⏳ requires live busy hook state on an active non-human node, and ✅ requires activeNodes.length === 0 && rollup === 'landed' while not confirmed landed on master.",
+        "Single-hook parity: reuse the exact 7 registered Pi hook names in index.ts with optional ctx guards so existing hook-registration and review/subagent tests stay green."
+      ],
+      "pseudocode": [
+        "def classify_quest_activity(q: QuestProjection, opts: StatuslineOptions) -> QuestActivity:",
+        "    if q.quest_state in ('landed', 'deleted', 'canceled') or q.rollup == 'deleted': return QuestActivity()",
+        "    if not q.active_nodes and q.rollup == 'landed': return QuestActivity(emoji='✅')",
+        "    if (b := find(q.active_nodes, state='blocked')):",
+        "        return QuestActivity(emoji='🛑', focus_node=b)",
+        "    h = find_ready_human(q)",
+        "    if opts.awaiting_input or h:",
+        "        return QuestActivity(emoji='🟡', focus_node=h or default_focus(q))",
+        "    if (g := find(q.active_nodes, state='handed_off')):",
+        "        return QuestActivity(emoji='🔍', focus_node=g)",
+        "    if (f := find_ready_todo_with_cycle_gt_1(q)):",
+        "        return QuestActivity(emoji='🔧', focus_node=f)",
+        "    if opts.busy and (w := find_active_working_non_human(q)):",
+        "        return QuestActivity(emoji='⏳', focus_node=w)",
+        "    return QuestActivity(focus_node=default_focus(q))"
+      ],
+      "diagrams": [
+        {
+          "title": "Evidence flow from bp3 CLI + Pi hooks into pure statusline",
+          "format": "ascii",
+          "lines": [
+            "bp3 q r --format json --> fsm.ts (state, rollup, ready, activeNodes[!landed&&!deleted: kind,state,cycle])",
+            "Pi hooks (index.ts)   --> StatuslineOptions { busy, awaitingInput, maxWidth }",
+            "                                |",
+            "                                v",
+            "                   statusline.ts::classifyQuestActivity",
+            "             ✅(all landed/deleted) | 🛑 > 🟡 > 🔍 > 🔧 > ⏳ > (no emoji)",
+            "                                |",
+            "                                v",
+            "   compact (strip date -> drop secondary -> drop (repo) -> grapheme truncate <= maxWidth)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Store busy/awaitingInput inside FsmSnapshot or add fin + QuestActivityState duplicates",
+          "why_rejected": "Complects ephemeral Pi UI turn state with persistent CLI-derived FSM projection and duplicates rollup==='landed' / emoji 1:1."
+        },
+        {
+          "option": "Infer ⏳ working whenever a node is in state === 'todo'",
+          "why_rejected": "Explicitly violates Ticket #135: freshly created or idle quests have ready todo nodes with no agent running."
+        },
+        {
+          "option": "Split fsm.ts and statusline.ts into two serial nodes",
+          "why_rejected": "Zero parallelism or standalone value; collapsing into one cohesive 4-file node eliminates redundant serial overhead."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Quest finishes with some nodes landed and one node deleted via bp3 q d",
+          "mitigation": "fsm.ts filters state !== 'landed' && state !== 'deleted' so activeNodes is empty and rollup === 'landed' emits ✅."
+        },
+        {
+          "scenario": "ask_question executes while a code node is todo (no ready human-gate node)",
+          "mitigation": "classifyQuestActivity falls back to focusNode = h ?? defaultFocus(q) so footer renders 🟡 <slug> [<code-node>:todo], never [fin]."
+        },
+        {
+          "scenario": "Future human-gate or human-actor node is todo but blocked on an upstream code node",
+          "mitigation": "Require quest.readyNodes.includes(node.node) before classifying as 🟡."
+        },
+        {
+          "scenario": "Quest finishes and is promoted via bp3 release, but a dirty quest desk was kept on disk",
+          "mitigation": "parseQuestProjection returns undefined whenever questState in {'landed','deleted','canceled'} || rollup === 'deleted', clearing ✅ immediately."
+        },
+        {
+          "scenario": "Ultra-narrow terminal (e.g. maxWidth=12 or 30) cannot fit full prefix + emoji + slug",
+          "mitigation": "Compact progressively: strip date prefix -> drop red-ink/map/(+N)/tag -> shorten bp3(<repo>): to bp3: -> grapheme-truncate with … via Intl.Segmenter so displayWidth <= maxWidth unconditionally without splitting emojis."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Evidence threshold for 🔧 fixing",
+        "before": "cycle was omitted from QuestNodeProjection so rework todo was indistinguishable from fresh todo",
+        "after": "A ready todo node with verified ledger cycle > 1 classifies as 🔧 fixing regardless of live busy flag, while untouched todo (cycle <= 1 or omitted) requires live busy === true for ⏳ working",
+        "owner_words": "Ticket #135: Use verified lifecycle evidence, not title text: todo alone is not working, a future human gate is not waiting and node completion is not quest completion.",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Strict separation of CLI snapshot vs runtime UI options",
+        "before": "renderStatusline(snap, repoName?) took only CLI projection",
+        "after": "renderStatusline(snap, repoName?, opts?: StatuslineOptions) keeps FsmSnapshot purely CLI-derived and /bp3 report intact",
+        "owner_words": "Ticket #135: leave the detailed /bp3 report intact; presentation only; no Ghostty or Zellij dependency.",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-entry-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.cut",
+          "evidence": "src/quest/render.ml:115-123,210-231, src/skills/skills.ml:18-22",
+          "claim": "Zero OCaml/SQLite/allowlist changes — bp3 q r already emits state, rollup, ready, kind, and cycle",
+          "disposition": "settled",
+          "resolution": "Adopted: 100% scoped to extensions/bp3/{fsm.ts,statusline.ts,index.ts,test/fsm.test.ts}."
+        },
+        {
+          "id": "rc-exit-1",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "simplifier.collapse",
+          "evidence": "extensions/bp3/{fsm.ts,statusline.ts,index.ts,test/fsm.test.ts}",
+          "claim": "Collapse serial fsm.1 -> statusline.1 into one cohesive 4-file node and drop redundant fin / QuestActivityState duplicates",
+          "disposition": "settled",
+          "resolution": "Adopted: single statusline.1 node, rollup-only finish detection, and single QuestActivity { emoji?, focusNode? } type."
+        },
+        {
+          "id": "rc-exit-2",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.deleted-nodes-block-finished-emoji",
+          "evidence": "src/quest/render.ml:212, extensions/bp3/fsm.ts:179",
+          "claim": "Deleted nodes stay in activeNodes and suppress ✅ on finished quests unless filtered alongside landed",
+          "disposition": "settled",
+          "resolution": "Adopted: fsm.ts filters state !== 'landed' && state !== 'deleted' and test covers landed + deleted nodes emitting ✅."
+        },
+        {
+          "id": "rc-exit-3",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.awaiting-input-and-blocked-rollup-drop-focus-tag",
+          "evidence": "extensions/bp3/statusline.ts:13",
+          "claim": "Short-circuiting awaitingInput during ask_question on a code node left focusNode undefined and rendered [fin]",
+          "disposition": "settled",
+          "resolution": "Adopted: focusNode falls back to h ?? defaultFocus(q) and test covers ask_question while a code node is todo."
+        },
+        {
+          "id": "rc-exit-4",
+          "layer": "llm",
+          "severity": "major",
+          "rule_id": "red-chair.narrow-width-invariant-vs-prefix-preservation",
+          "evidence": "extensions/bp3/statusline.ts:4-28",
+          "claim": "Guarantee displayWidth <= maxWidth unconditionally even when maxWidth < length of bp3(<repo>): <emoji>",
+          "disposition": "settled",
+          "resolution": "Adopted: explicit ultra-narrow fallback order (strip date -> drop secondary -> drop (repo) to bp3: -> grapheme-truncate <= maxWidth)."
+        },
+        {
+          "id": "rc-exit-5",
+          "layer": "llm",
+          "severity": "minor",
+          "rule_id": "red-chair.canceled-state-and-index-ctx",
+          "evidence": "extensions/bp3/index.ts:428,434,444, src/quest/store.ml:486,666",
+          "claim": "Guard parseQuestProjection on canceled/rollup==='deleted', handle approved nodes under busy, and guard optional ctx in index.ts hooks",
+          "disposition": "settled",
+          "resolution": "Adopted: added canceled/deleted guards, approved-node busy support, and ctx?.hasUI null-safe checks in index.ts."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules: TypeScript strictly scoped to extensions/bp3/ with node:* and @earendil-works/* only, zero npm deps",
+        "context.json#chapters.craft: craft.small-cohesive-units, craft.explicit-over-implicit, craft.simple-made-easy-density",
+        "context.json#chapters.claims: common-sense pass compared against OSC 7501 and UTS #51 grapheme width — explicit lifecycle projection + Intl.Segmenter avoids fragile terminal heuristics"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-statusline-1-activity-emojis-and-narrow-layout",
+        "node": "statusline.1",
+        "title": "activity-emojis-and-narrow-layout",
+        "tldr": "Parse verified lifecycle fields in fsm.ts, render activity emojis with grapheme-safe compaction in statusline.ts, and wire Pi hooks in index.ts.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Extend fsm.ts to parse optional state, rollup, kind, and cycle (filtering deleted nodes from activeNodes and clearing landed/deleted/canceled quests), implement pure classifyQuestActivity and unconditional grapheme-safe narrow compaction in statusline.ts, wire busy/awaitingInput/maxWidth and explicit --format json in index.ts without changing formatBp3Report or the 7 registered Pi hook names, and cover every transition and edge case in fsm.test.ts.",
+        "output": "extensions/bp3/fsm.ts, extensions/bp3/statusline.ts, extensions/bp3/index.ts, extensions/bp3/test/fsm.test.ts",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "bp3 q r <quest> --format json (state, rollup, ready[], nodes[]{node, kind, state, cycle, legal_edges})",
+              "renderStatusline(snap, repoName?, opts?: { busy?, awaitingInput?, maxWidth? })"
+            ],
+            "outputs": [
+              "Formatted footer with verified emoji (✅ | 🛑 > 🟡 > 🔍 > 🔧 > ⏳) or plain text when evidence is absent, matching bp3(osx-layouts): 🔍 slug [node:handed_off] (+1)",
+              "Unconditional displayWidth <= maxWidth on grapheme boundaries for all finite maxWidth >= 0",
+              "formatBp3Report(snap) and registered Pi hook list unchanged"
+            ],
+            "error_codes": [
+              "Pure parser/formatter: missing or malformed fields degrade cleanly without throwing"
+            ]
+          },
+          "design": {
+            "summary": "Keep FsmSnapshot strictly CLI-derived (optional questState, rollup, kind, cycle; filter state !== 'landed' && state !== 'deleted'; clear on landed/deleted/canceled), centralize emoji precedence + defaultFocus fallback + Intl.Segmenter compaction in statusline.ts, and wire busy/awaitingInput/maxWidth in index.ts with optional ctx?.hasUI guards.",
+            "pseudocode": [
+              "export interface QuestActivity { readonly emoji?: string; readonly focusNode?: QuestNodeProjection }",
+              "export interface StatuslineOptions { readonly busy?: boolean; readonly awaitingInput?: boolean; readonly maxWidth?: number }",
+              "export function classifyQuestActivity(quest: QuestProjection, opts?: StatuslineOptions): QuestActivity",
+              "export function renderStatusline(snap: FsmSnapshot, repoName?: string, opts?: StatuslineOptions): string | undefined"
+            ]
+          },
+          "decisions": [
+            {
+              "topic": "Preserve exact Pi hook list, optional ctx safety, and /bp3 report",
+              "before": "index.ts called syncUi only on session_start, bp3 bash tool_execution_end, and /bp3",
+              "after": "Existing before_agent_start, agent_settled, session_shutdown, and ask_question execute update busy/awaitingInput and call syncUi(ctx) with ctx?.hasUI guards; registered hook names and formatBp3Report remain unchanged",
+              "owner_words": "Ticket #135: leave the detailed /bp3 report intact; cover transitions, idle, multiple quests, narrow terminals and removal of ✅ on confirmed landing.",
+              "date": "2026-12-18"
+            }
+          ]
+        },
+        "acceptance": {
+          "objective": "Pi statusline renders exact verified activity emojis across all lifecycle transitions, handles narrow terminals without breaking emojis or exceeding maxWidth, clears ✅ on confirmed landing, and keeps /bp3 intact.",
+          "prove_by": [
+            "extensions/bp3/test/fsm.test.ts verifies all 6 emojis (⏳ 🔍 🔧 🟡 🛑 ✅), exact priority order, and landed+deleted nodes emitting ✅",
+            "Negative tests verify: untouched todo while idle emits NO ⏳; future non-ready human-gate/human-actor emits NO 🟡; partial node landing emits NO ✅; empty activeNodes without rollup==='landed' emits NO ✅; confirmed landing (state==='landed'/'deleted'/'canceled') clears ✅ to idle",
+            "Tests verify ask_question on a code node keeps [node:todo] with 🟡 (never [fin]), (+N) multi-quest suffix, map/red-ink preservation, narrow & ultra-narrow widths (displayWidth <= maxWidth with intact emoji graphemes), live index.ts hook transitions, and unchanged formatBp3Report"
+          ],
+          "done_when": "make check-full (including test/pi-ext.sh and test/pi-e2e.sh) passes and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS.",
+          "trace": [
+            "extensions/bp3/fsm.ts",
+            "extensions/bp3/statusline.ts",
+            "extensions/bp3/index.ts",
+            "extensions/bp3/test/fsm.test.ts"
+          ]
+        }
+      }
+    ]
+  }
+}
