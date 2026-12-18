@@ -363,9 +363,14 @@ let render_list_table (pp : Backpack.planning_passes) =
       match p.ps_prompt_file with
       | Some f -> f
       | None -> "(builtin)" in
-    Printf.sprintf "%-6s  %-18s  %-10s  %s" stage_label p.ps_id model src in
-  let lines =
-    [ Printf.sprintf "%-6s  %-18s  %-10s  %s" "STAGE" "PASS" "MODEL" "SOURCE" ]
-    @ List.map (row "entry") pp.pp_entry
+    [ stage_label; p.ps_id; model; src ] in
+  let rows =
+    List.map (row "entry") pp.pp_entry
     @ List.map (row "exit") pp.pp_exit in
-  String.concat "\n" lines ^ "\n"
+  Db.format_table [ "STAGE"; "PASS"; "MODEL"; "SOURCE" ] rows
+
+let render_list_ids (pp : Backpack.planning_passes) =
+  let ids =
+    List.map (fun (p : Backpack.pass_spec) -> "entry:" ^ p.ps_id) pp.pp_entry
+    @ List.map (fun (p : Backpack.pass_spec) -> "exit:" ^ p.ps_id) pp.pp_exit in
+  Db.format_list ids

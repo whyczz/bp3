@@ -32,7 +32,14 @@ if out=$(c --source --source 2>&1); then fail "dup --source accepted"; fi
 echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "dup --source code: $out"
 if out=$(c --bogus 2>&1); then fail "unknown flag accepted"; fi
 echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "unknown flag code: $out"
-if out=$(c --format=json 2>&1); then fail "--flag=value accepted"; fi
+if out=$(c --source=1 2>&1); then fail "unknown --flag=value accepted"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "unknown --flag=value code: $out"
+out=$(c --format=json) || fail "config --format=json rejected: $out"
+echo "$out" | jq -e '.ok == true' >/dev/null || fail "config --format=json verdict: $out"
+if out=$(c --format=json --format table 2>&1); then fail "dup --format accepted"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "dup --format code: $out"
+if out=$(c --format list 2>&1); then fail "config --format list accepted"; fi
+echo "$out" | jq -e '.error.code == "E_USAGE"' >/dev/null || fail "config --format list code: $out"
 if out=$(c stray 2>&1); then fail "stray positional accepted"; fi
 if out=$(c --format xml 2>&1); then fail "bad --format value accepted"; fi
 [ ! -e "$store" ] || fail "usage errors created the store"

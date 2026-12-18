@@ -1161,18 +1161,77 @@ let parse_prepare_flags args =
     | f :: _ -> cli_usage ("unknown flag: " ^ f) in
   loop None None None args
 
-let parse_list_flags args =
-  let rec loop quest all_repos = function
-    | [] -> Ok (quest, all_repos)
-    | "--quest" :: v :: rest ->
-        if quest <> None then cli_usage "duplicate flag --quest"
-        else loop (Some v) all_repos rest
-    | "--all" :: rest ->
-        if all_repos then cli_usage "duplicate flag --all"
-        else loop quest true rest
-    | ["--quest"] -> cli_usage "--quest needs a value"
-    | f :: _ -> cli_usage ("unknown flag: " ^ f) in
-  loop None false args
+let parse_list_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args =
+  let rec loop quest all_repos fmt_opt args =
+    match Db.split_opt_value "--format" args with
+    | Some (Error msg) -> cli_usage msg
+    | Some (Ok (v, rest)) ->
+        if fmt_opt <> None then cli_usage "duplicate flag --format"
+        else loop quest all_repos (Some v) rest
+    | None ->
+        (match args with
+         | [] ->
+             (match Db.resolve_format ~allowed:[ "json"; "table"; "list" ] ~stdout_is_tty fmt_opt with
+              | Ok fmt -> Ok (quest, all_repos, fmt)
+              | Error msg -> cli_usage msg)
+         | "--quest" :: v :: rest ->
+             if quest <> None then cli_usage "duplicate flag --quest"
+             else loop (Some v) all_repos fmt_opt rest
+         | "--all" :: rest ->
+             if all_repos then cli_usage "duplicate flag --all"
+             else loop quest true fmt_opt rest
+         | ["--quest"] -> cli_usage "--quest needs a value"
+         | f :: _ -> cli_usage ("unknown flag: " ^ f)) in
+  loop None false None args
+
+let render_list_table = function
+  | `Assoc fs ->
+      let is_all =
+        match List.assoc_opt "all" fs with Some (`Bool true) -> true | _ -> false in
+      let wts =
+        match List.assoc_opt "worktrees" fs with Some (`List xs) -> xs | _ -> [] in
+      let str_of m k =
+        match List.assoc_opt k m with Some (`String s) -> s | _ -> "-" in
+      let state_of m =
+        match List.assoc_opt "missing" m, List.assoc_opt "dirty" m, List.assoc_opt "changed_count" m with
+        | Some (`Bool true), _, _ -> "missing"
+        | _, Some (`Bool true), Some (`Int n) -> Printf.sprintf "dirty(%d)" n
+        | _, Some (`Bool true), _ -> "dirty"
+        | _, Some (`Bool false), _ -> "clean"
+        | _ -> "-" in
+      let headers =
+        if is_all then [ "REPO"; "RUN_ID"; "QUEST"; "NODE"; "REF"; "STATE"; "PATH" ]
+        else [ "RUN_ID"; "QUEST"; "NODE"; "REF"; "STATE"; "PATH" ] in
+      let rows =
+        List.filter_map (function
+          | `Assoc m ->
+              let base = [
+                str_of m "run_id"; str_of m "quest"; str_of m "node";
+                str_of m "ref"; state_of m; str_of m "path";
+              ] in
+              Some (if is_all then str_of m "repo" :: base else base)
+          | _ -> None) wts in
+      let tbl = Db.format_table headers rows in
+      let target_line =
+        match List.assoc_opt "target_branch" fs, List.assoc_opt "target_dirty" fs with
+        | Some tb_j, Some (`Bool td) ->
+            let tb = match tb_j with `String s -> s | _ -> "-" in
+            Printf.sprintf "target: %s (target_dirty: %b)\n" tb td
+        | _ -> "" in
+      target_line ^ tbl
+  | other -> Yojson.Safe.to_string other ^ "\n"
+
+let render_list_ids = function
+  | `Assoc fs ->
+      let wts =
+        match List.assoc_opt "worktrees" fs with Some (`List xs) -> xs | _ -> [] in
+      let ids =
+        List.filter_map (function
+          | `Assoc m ->
+              (match List.assoc_opt "run_id" m with Some (`String s) -> Some s | _ -> None)
+          | _ -> None) wts in
+      Db.format_list ids
+  | _ -> ""
 
 let parse_draft_release_flags args =
   let rec loop draft force = function
@@ -1494,7 +1553,7 @@ let run_result = function
       let* force = parse_force rest in
       do_exit force
   | "list" :: rest ->
-      let* (quest_filter, all_repos) = parse_list_flags rest in
+      let* (quest_filter, all_repos, _fmt) = parse_list_flags rest in
       if all_repos then do_list_all quest_filter
       else do_list quest_filter
   | v :: rest when v = Names.verb_prune ->
@@ -1520,3 +1579,10 @@ let run_result = function
   | [] -> cli_usage "worktree needs a verb: derive, create, inspect, remove, prepare, check, exit, release, land, list, or prune"
 
 let run args = unwrap_cli_result (run_result args)
+
+let run_list rest =
+  let (quest_filter, all_repos, fmt) = unwrap_cli_result (parse_list_flags rest) in
+  let v =
+    unwrap_cli_result
+      (if all_repos then do_list_all quest_filter else do_list quest_filter) in
+  (fmt, v)
