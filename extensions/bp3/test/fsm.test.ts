@@ -452,6 +452,170 @@ describe("ask.ts runAskQuestion", () => {
   });
 });
 
+
+// Use the isolated installer output under test/pi-e2e.sh and the same
+// lifecycle against the source module under test/pi-ext.sh.
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { setTimeout as wait } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+
+function reviewFixture(extension: typeof bp3Extension, cwd: string) {
+  const hooks = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+  let command: (args: string, ctx: unknown) => Promise<void>;
+  const notifications: string[] = [];
+  const answers: string[] = [];
+  const ctx = {
+    cwd, hasUI: true,
+    ui: {
+      setStatus() {},
+      select: async () => answers.shift(),
+      input: async () => answers.shift(),
+      editor: async () => answers.shift(),
+      confirm: async () => answers.shift() === "yes",
+      notify: (message: string) => notifications.push(message),
+    },
+  };
+  extension({
+    on(name: string, callback: (event: unknown, ctx: unknown) => unknown) {
+      assert.equal(hooks.has(name), false);
+      hooks.set(name, callback);
+    },
+    registerTool() {},
+    registerCommand(name: string, def: { handler: typeof command }) {
+      assert.equal(name, "bp3");
+      command = def.handler;
+    },
+  } as unknown as Parameters<typeof bp3Extension>[0]);
+  return {
+    notifications,
+    ctx,
+    start: (reason = "startup") => hooks.get("session_start")!({ reason }, ctx),
+    stop: (reason = "quit") => hooks.get("session_shutdown")!({ reason }, ctx),
+    status: () => command("", ctx),
+    async menu(...choices: string[]) {
+      answers.push(...choices);
+      await command("review", ctx);
+      assert.deepEqual(answers, []);
+    },
+  };
+}
+
+describe("Pi review installation and lifecycle", () => {
+  const installed = process.env.BP3_PI_EXT_VERIFY_DIR ?? path.resolve(import.meta.dirname, "..");
+  const load = async (dir: string) => (await import(pathToFileURL(path.join(dir, "index.ts")).href)).default;
+
+  it("fails to load without the allowlisted review module", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "missing-review-"));
+    try {
+      for (const name of fs.readdirSync(installed)) {
+        if (name === "review.ts" || !(name.endsWith(".ts") || name === "package.json")) continue;
+        fs.copyFileSync(path.join(installed, name), path.join(dir, name));
+      }
+      await assert.rejects(load(dir), /Cannot find module .*review\.ts/);
+    } finally {
+      fs.rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  it("keeps bare status, cancellation and stale dialogs separate from review selection", async () => {
+    const dir = fs.mkdtempSync("/tmp/pi-review-menu-");
+    const ui = reviewFixture(await load(installed), dir);
+    try {
+      await ui.start();
+      await ui.status();
+      assert.equal(ui.notifications.length, 1);
+      await ui.menu();
+      await ui.menu("Attach");
+      const turn = path.join(dir, "turn.excalidraw");
+      fs.writeFileSync(turn, "{}");
+      await ui.menu("Select private turn", turn, "no");
+      assert.equal(ui.notifications.length, 1);
+      await ui.menu("Select private turn", turn, "yes");
+      await ui.menu("Hand back status");
+      assert.ok(ui.notifications.at(-1)?.includes(turn));
+      await ui.menu("Detach");
+      const before = ui.notifications.length;
+      ui.ctx.ui.confirm = async () => { await ui.stop("reload"); await ui.start("reload"); return true; };
+      await ui.menu("Select private turn", turn);
+      assert.equal(ui.notifications.length, before);
+      await ui.menu("Hand back status");
+      assert.equal(ui.notifications.at(-1), "No attached review");
+    } finally {
+      await ui.stop();
+      fs.rmSync(dir, { force: true, recursive: true });
+    }
+  });
+
+  it("attaches, displays and tears down outside a repo across real Pi hook invocations", async () => {
+    const root = fs.mkdtempSync("/tmp/pi-review-live-");
+    const socket = path.join(root, "nvim.sock");
+    const file = path.join(root, "draft.md");
+    const db = path.join(root, "no-db.sqlite");
+    const prev = process.env.BP3_DB;
+    const ext = await load(installed);
+    const a = reviewFixture(ext, root);
+    const b = reviewFixture(ext, root);
+    const args = ["-u", "NONE", "-i", "NONE", "-n", "--headless"];
+    const env = { ...process.env, MARGIN_DATA_DIR: path.join(root, "data"),
+      MARGIN_CONFIG: path.join(root, "config"), NVIM_LOG_FILE: path.join(root, "log") };
+    const bin = (process.env.PATH ?? "").split(path.delimiter).filter(dir => path.isAbsolute(dir))
+      .map(dir => path.join(dir, "margin")).find(file => fs.existsSync(file));
+    assert.ok(bin);
+    const margin = path.dirname(path.dirname(fs.realpathSync(bin)));
+    fs.writeFileSync(file, "# Edited\n");
+    const proc = spawn("nvim", [...args, "--listen", socket, "--cmd", "set rtp^=" + margin.replace(/ /g, "\\ "),
+      file, "-c", "runtime plugin/margin.lua", "-c", "set ft=markdown", "-c", "Margin open", "-c", "echo 'READY'"], { cwd: root, env });
+    const closed = once(proc, "close");
+    let log = "";
+    proc.stderr.on("data", data => { log += data; });
+    function write() {
+      execFileSync("nvim", [...args, "--server", socket, "--remote-expr", "execute('write')"],
+        { timeout: 3000, cwd: root, env, stdio: "ignore" });
+    }
+    const attach = ["Attach", socket, "1 " + file, "yes"];
+    try {
+      process.env.BP3_DB = db;
+      for (let i = 0; i < 150 && !log.includes("READY"); i++) await wait(20);
+      assert.match(log, /READY/);
+      await a.start();
+      await b.start();
+      await a.menu(...attach);
+      assert.match(a.notifications.at(-1)!, /attached to this session/);
+      await b.menu(...attach);
+      assert.match(b.notifications.at(-1)!, /Cannot attach/);
+      for (const reason of ["reload", "resume", "fork", "new", "quit"]) {
+        a.notifications.length = 0;
+        write();
+        for (let i = 0; i < 100 && a.notifications.length === 0; i++) await wait(10);
+        assert.deepEqual(a.notifications, ["Review saved"]);
+        write(); // pending at shutdown, must not reach either generation
+        await a.stop(reason);
+        await a.stop(reason);
+        assert.deepEqual(a.notifications, ["Review saved"]);
+        if (reason === "quit") break;
+        await a.start(reason);
+        await a.menu(...attach);
+        assert.match(a.notifications.at(-1)!, /attached to this session/);
+      }
+      assert.equal(b.notifications.length, 1);
+      await b.menu(...attach);
+      assert.match(b.notifications.at(-1)!, /attached to this session/);
+      await b.menu("Detach");
+      assert.equal(b.notifications.at(-1), "Review detached");
+      assert.equal(fs.existsSync(db), false);
+    } finally {
+      await a.stop();
+      await b.stop();
+      if (prev === undefined) delete process.env.BP3_DB;
+      else process.env.BP3_DB = prev;
+      proc.kill("SIGKILL");
+      await closed;
+      fs.rmSync(root, { force: true, recursive: true });
+    }
+  });
+});
+
 describe("index.ts path canonicalization & blueprint edit projection", () => {
   it("resolves .. traversal and symlink escapes against real filesystem paths", () => {
     const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bp3-ext-")));
@@ -496,7 +660,7 @@ describe("index.ts path canonicalization & blueprint edit projection", () => {
     );
   });
 
-  it("registers ask_question tool, /bp3 command, and 4 lifecycle hooks cleanly", () => {
+  it("registers ask_question tool, /bp3 command, and lifecycle hooks cleanly", () => {
     const events: string[] = [];
     const commands: string[] = [];
     const tools: string[] = [];
@@ -506,7 +670,7 @@ describe("index.ts path canonicalization & blueprint edit projection", () => {
       registerTool: (def: { name: string }) => { tools.push(def.name); },
     };
     bp3Extension(fakePi as unknown as Parameters<typeof bp3Extension>[0]);
-    assert.deepEqual(events, ["session_start", "before_agent_start", "tool_call", "tool_execution_end"]);
+    assert.deepEqual(events, ["session_start", "session_shutdown", "before_agent_start", "tool_call", "tool_execution_end"]);
     assert.deepEqual(commands, ["bp3"]);
     assert.deepEqual(tools, ["ask_question"]);
   });

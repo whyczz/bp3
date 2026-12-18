@@ -3,7 +3,8 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { ReviewSession, type Binding, type ReviewMember } from "./review.ts";
 import {
   checkToolCallGuard,
   formatFsmHeader,
@@ -203,7 +204,116 @@ const AskQuestionSchema = {
   required: ["prompt"],
 } as const;
 
+function parseMembers(input: string): ReviewMember[] | undefined {
+  if (input.length > 65536) return;
+  const lines = input.replace(/\n$/, "").split("\n", 65);
+  if (lines.length > 64) return;
+  const members: ReviewMember[] = [];
+  for (const line of lines) {
+    const match = /^([1-9]\d*)\s+(\/[^\x00-\x1f\x7f]+)$/.exec(line);
+    if (!match || !Number.isSafeInteger(Number(match[1]))) return;
+    members.push({ buffer: Number(match[1]), file: match[2] });
+  }
+  return members;
+}
+
+function privateTurn(file: string) {
+  if (!path.isAbsolute(file) || !file.endsWith(".excalidraw") || /[\x00-\x1f\x7f]/.test(file)) return;
+  try {
+    const stat = fs.lstatSync(file);
+    if (stat.isFile() && stat.uid === process.getuid?.()) return fs.realpathSync(file);
+  } catch (err) {
+    if (!EXPECTED_FS_ERRNOS.has(fsErrnoCode(err) ?? "")) throw err;
+  }
+}
+
+// A command can outlive its session while a dialog is open. Each controller
+// owns exactly one generation; never fetch a new controller after an await.
+function reviewController(ctx: ExtensionContext) {
+  let active = true;
+  let busy = false;
+  let attached: Binding | undefined;
+  let turn: string | undefined;
+  const peer = new ReviewSession(binding => {
+    if (active && binding.current() && ctx.hasUI) ctx.ui.notify("Review saved", "info");
+  });
+
+  async function attach() {
+    const socket = await ctx.ui.input("Trusted Neovim socket (see :echo v:servername)");
+    if (!socket || !active) return;
+    const input = await ctx.ui.editor("Selected reviews: one buffer number and absolute path per line (see :ls)");
+    if (!input || !active) return;
+    const members = parseMembers(input);
+    if (!members || !path.isAbsolute(socket) || /[\x00-\x1f\x7f]/.test(socket)) {
+      ctx.ui.notify("Use an absolute socket and lines like 3 /path/to/review.md", "warning");
+      return;
+    }
+    const files = members.map(m => `${m.buffer} ${m.file}`).join("\n");
+    if (!await ctx.ui.confirm("Attach to this Pi session?",
+      `${socket}\n${files}\nSaves only notify. Explicit handoffs share this set with the model and may remain in chat history.`) || !active) return;
+    try {
+      attached = await peer.bind({ socket, members });
+    } catch (err) {
+      if (!(err instanceof Error) || err instanceof TypeError || err instanceof ReferenceError) throw err;
+      if (active) ctx.ui.notify("Cannot attach these reviews. Check the editor, buffer names and existing attachments.", "warning");
+      return;
+    }
+    if (active && attached.current()) ctx.ui.notify("Review attached to this session", "info");
+  }
+
+  async function selectTurn() {
+    const file = await ctx.ui.input("Absolute path to a private Excalidraw turn copy");
+    if (!active || !file) return;
+    const selected = privateTurn(file);
+    if (!selected) {
+      ctx.ui.notify("Choose an existing private .excalidraw copy", "warning");
+      return;
+    }
+    if (!await ctx.ui.confirm("Select for this Pi session?",
+      `${selected}\nExplicit Send shares this turn with the model and can remain in chat history.`) || !active) return;
+    turn = selected;
+    ctx.ui.notify("Private turn selected; not launched", "info");
+  }
+
+  async function menu() {
+    if (!active || !ctx.hasUI || busy) return;
+    busy = true;
+    try {
+      const choice = await ctx.ui.select("Review in this Pi session", ["Attach", "Select private turn", "Hand back status", "Detach"]);
+      if (!choice || !active) return;
+      if (choice === "Detach") {
+        attached = undefined;
+        turn = undefined;
+        await peer.detach();
+        if (active) ctx.ui.notify("Review detached", "info");
+      } else if (choice === "Hand back status") {
+        const files = attached?.current() ? attached.members.map(m => m.file).join("\n") : turn;
+        ctx.ui.notify(files ? `Selected for this session:\n${files}` : "No attached review", "info");
+      } else if (attached?.current() || turn) {
+        ctx.ui.notify("Detach the current review before changing the selection", "warning");
+      } else if (choice === "Attach") {
+        await attach();
+      } else if (choice === "Select private turn") {
+        await selectTurn();
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  return {
+    menu,
+    close() {
+      active = false;
+      attached = undefined;
+      turn = undefined;
+      return peer.close();
+    },
+  };
+}
+
 export default function bp3Extension(pi: ExtensionAPI): void {
+  let review: ReturnType<typeof reviewController> | undefined;
   let state: { repoRoot: string | null; repoName?: string; snap: FsmSnapshot } = { repoRoot: null, snap: {} };
   let retryTracker: RetryTracker | null = null;
   const pendingInputs = new Map<string, Record<string, unknown>>();
@@ -215,8 +325,16 @@ export default function bp3Extension(pi: ExtensionAPI): void {
   };
 
   pi.on("session_start", (_event, ctx) => {
+    void review?.close();
+    review = reviewController(ctx);
     state = refreshFsmFromCli(ctx.cwd);
     syncUi(ctx);
+  });
+
+  pi.on("session_shutdown", () => {
+    const old = review;
+    review = undefined;
+    return old?.close();
   });
 
   pi.on("before_agent_start", (event) => {
@@ -301,8 +419,12 @@ export default function bp3Extension(pi: ExtensionAPI): void {
   });
 
   pi.registerCommand("bp3", {
-    description: "Refresh and display live Backpack 3 (bp3) quest, map, and red-ink status",
-    handler: async (_args, ctx) => {
+    description: "Display live Backpack 3 status, or /bp3 review to manage the current session's review",
+    handler: async (args, ctx) => {
+      if (args.trim() === "review") {
+        await review?.menu();
+        return;
+      }
       state = refreshFsmFromCli(ctx.cwd);
       syncUi(ctx);
       const report = formatBp3Report(state.snap);

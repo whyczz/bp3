@@ -28,8 +28,8 @@ done
 # 1. Install global Pi skills + first-party Pi extension into isolated home.
 assert "$bp3_bin" skills install --global --harness=pi >/dev/null
 
-# 2. All 9 extension files are installed byte-identically and package.json wires all 3 entrypoints.
-for f in package.json index.ts fsm.ts statusline.ts ask.ts hooks.ts subagent.ts tiers.ts goal.ts; do
+# 2. All 10 extension files are installed byte-identically and package.json wires all 3 entrypoints.
+for f in package.json index.ts fsm.ts statusline.ts ask.ts hooks.ts subagent.ts tiers.ts goal.ts review.ts; do
   assert test -f "$ext_dir/$f"
   assert cmp -s "$root/extensions/bp3/$f" "$ext_dir/$f"
 done

@@ -19,7 +19,7 @@ let pi_extension_target = ".pi/agent/extensions/bp3"
 
 let pi_extension_files =
   [ "package.json"; "index.ts"; "fsm.ts"; "statusline.ts"; "ask.ts";
-    "hooks.ts"; "subagent.ts"; "tiers.ts"; "goal.ts" ]
+    "hooks.ts"; "subagent.ts"; "tiers.ts"; "goal.ts"; "review.ts" ]
 
 let workflows_dir = ".agents/workflows"
 let notice_prefix = "<!-- GENERATED from skills/"

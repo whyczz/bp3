@@ -1326,7 +1326,7 @@ assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
 pi_only_home="$work/pi-only-home"
 claude_only_home="$work/claude-only-home"
 BP3_GLOBAL_HOME="$pi_only_home" BP3_SELF_ROOT="$repo" "$BP3_Q_BIN" skills install --global --harness=pi >/dev/null
-for f in package.json index.ts fsm.ts statusline.ts ask.ts hooks.ts subagent.ts tiers.ts goal.ts; do
+for f in package.json index.ts fsm.ts statusline.ts ask.ts hooks.ts subagent.ts tiers.ts goal.ts review.ts; do
   assert test -f "$pi_only_home/.pi/agent/extensions/bp3/$f"
 done
 assert jq -e '.pi.extensions == ["./index.ts", "./subagent.ts", "./goal.ts"]' "$pi_only_home/.pi/agent/extensions/bp3/package.json" >/dev/null
