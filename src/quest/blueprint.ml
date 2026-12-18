@@ -51,3 +51,154 @@ let sha256 bytes =
     round 0 state.(0) state.(1) state.(2) state.(3) state.(4) state.(5) state.(6) state.(7)
   done;
   Array.to_list state |> List.map (Printf.sprintf "%08lx") |> String.concat ""
+
+(* ---------- complete snapshots ---------- *)
+
+type phase = Cold | Warm | Mixed | Saturation | Recovery
+type load = { volume : int; concurrency : int; mix : (string * int) list }
+type workload = {
+  operation : string; fixture : string; environment : string; phase : phase; load : load;
+}
+type metric_name =
+  | Latency | Cpu | Recovery_time | Peak_rss | Buffers | Logical_scans
+  | Physical_reads | Throughput
+type comparison = Absolute | Amplification
+type metric = { name : metric_name; comparison : comparison }
+type direction = At_most | At_least
+type check = {
+  check_id : string; workload : workload; metric : metric; direction : direction;
+  limit : float; repeats : int; max_spread : float; contributors : (string * string) list;
+}
+type component = { component_id : string; facets : string list; checks : check list }
+type snapshot = { version : int; components : component list }
+
+let raw_unit = function
+  | Latency | Cpu | Recovery_time -> "ms"
+  | Peak_rss -> "bytes"
+  | Buffers | Logical_scans | Physical_reads -> "count"
+  | Throughput -> "ops/s"
+
+let compared_unit m =
+  match m.comparison with Absolute -> raw_unit m.name | Amplification -> "x"
+
+open Json_decode
+
+let exact field pred =
+  string ~field |> with_check pred (fun s -> field ^ " invalid: " ^ s)
+
+let identifier field =
+  exact field (fun s -> Store.valid_slug s && not (List.mem "" (String.split_on_char '-' s)))
+
+let valid_digest s =
+  String.length s = 64 &&
+  String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) s
+
+let enum name cases =
+  let* s = field name (string ~field:name) in
+  match List.assoc_opt s cases with
+  | Some x -> succeed x
+  | None -> fail (name ^ " invalid: " ^ s)
+
+let bounded name low high =
+  field name (int ~field:name)
+  |> with_check (fun n -> low <= n && n <= high)
+       (fun _ -> Printf.sprintf "%s outside %d..%d" name low high)
+
+(* Canonical order makes set comparisons independent of declaration order. *)
+let unique_list name key item =
+  let+ xs = (fun j ->
+    Result.bind (list_items ~field:name (fun _ -> item) j)
+      (check_unique ~kind:name key)) in
+  List.sort (fun a b -> compare (key a) (key b)) xs
+
+let nonempty name = with_check ((<>) []) (fun _ -> name ^ " must not be empty")
+let pair_key (a,b) = a ^ "/" ^ b
+
+let decode_mix =
+  strict_object ~scope:"mix" ~allowed:["operation";"weight"]
+    (let+ op = field "operation" (identifier "operation")
+     and+ weight = bounded "weight" 1 100 in op, weight)
+
+let decode_load =
+  strict_object ~scope:"load" ~allowed:["volume";"concurrency";"mix"]
+    (let+ volume = bounded "volume" 1 2147483647
+     and+ concurrency = bounded "concurrency" 1 2147483647
+     and+ mix = field "mix" (unique_list "mix" fst decode_mix) in
+     {volume; concurrency; mix})
+  |> with_check (fun l ->
+       List.fold_left (fun n (_,w) -> n + w) 0 l.mix = 100 &&
+       List.for_all (fun (_,w) ->
+         Int64.(rem (mul (of_int l.volume) (of_int w)) 100L = 0L)) l.mix)
+       (fun _ -> "mix must total 100 and yield whole operation counts")
+
+let decode_workload =
+  strict_object ~scope:"workload"
+    ~allowed:["operation";"fixture";"environment";"phase";"load"]
+    (let+ operation = field "operation" (identifier "operation")
+     and+ fixture = field "fixture" (exact "fixture" valid_digest)
+     and+ environment = field "environment" (exact "environment" valid_digest)
+     and+ phase = enum "phase" ["cold",Cold; "warm",Warm; "mixed",Mixed;
+                                 "saturation",Saturation; "recovery",Recovery]
+     and+ load = field "load" decode_load in
+     {operation; fixture; environment; phase; load})
+  |> with_check (fun w -> List.mem_assoc w.operation w.load.mix &&
+       (w.phase <> Mixed || (w.load.concurrency >= 2 && List.length w.load.mix >= 2)))
+       (fun _ -> "mix requires primary operation and, when mixed, concurrent competition")
+
+let decode_metric =
+  strict_object ~scope:"metric" ~allowed:["name";"comparison"]
+    (let+ name = enum "name"
+       ["latency",Latency; "cpu",Cpu; "recovery_time",Recovery_time;
+        "peak_rss",Peak_rss; "buffers",Buffers; "logical_scans",Logical_scans;
+        "physical_reads",Physical_reads; "throughput",Throughput]
+     and+ comparison = enum "comparison" ["absolute",Absolute; "amplification",Amplification] in
+     {name; comparison})
+
+let budget metric name =
+  match compared_unit metric with
+  | "bytes" | "count" -> map float_of_int (bounded name 0 9007199254740991)
+  | _ ->
+      field name (function
+        | `Int n -> Ok (float_of_int n)
+        | `Float f -> Ok f
+        | `Intlit s -> Ok (float_of_string s)
+        | _ -> Error [name ^ " must be a number"])
+      |> with_check (fun f -> Float.is_finite f && f >= 0.)
+           (fun _ -> name ^ " must be finite and nonnegative")
+
+let decode_contributor =
+  let slug name = field name (exact name (fun s ->
+    Store.valid_slug s && not (List.mem s Store.reserved_slugs))) in
+  strict_object ~scope:"contributor" ~allowed:["quest";"node"]
+    (let+ q = slug "quest" and+ n = slug "node" in q,n)
+
+let decode_check =
+  let policy =
+    let* metric = field "metric" decode_metric in
+    let+ limit = budget metric "limit" and+ max_spread = budget metric "max_spread" in
+    metric,limit,max_spread in
+  strict_object ~scope:"check"
+    ~allowed:["id";"workload";"metric";"direction";"limit";"repeats";"max_spread";"contributors"]
+    (let+ check_id = field "id" (identifier "id")
+     and+ workload = field "workload" decode_workload
+     and+ metric,limit,max_spread = policy
+     and+ direction = enum "direction" ["at_most",At_most; "at_least",At_least]
+     and+ repeats = bounded "repeats" 2 10000
+     and+ contributors = field "contributors"
+       (unique_list "contributors" pair_key decode_contributor |> nonempty "contributors") in
+     {check_id; workload; metric; direction; limit; repeats; max_spread; contributors})
+
+let decode_component =
+  strict_object ~scope:"component" ~allowed:["id";"facets";"checks"]
+    (let+ component_id = field "id" (identifier "id")
+     and+ facets = field "facets" (unique_list "facets" Fun.id (identifier "facet"))
+     and+ checks = field "checks" (unique_list "checks" (fun c -> c.check_id) decode_check) in
+     {component_id; facets; checks})
+
+let decode_snapshot =
+  run_string (strict_object ~scope:"snapshot" ~allowed:["version";"components"]
+    (let+ version = bounded "version" 1 2147483647
+     and+ components = field "components"
+       (unique_list "components" (fun c -> c.component_id) decode_component
+        |> nonempty "components") in
+     {version; components}))

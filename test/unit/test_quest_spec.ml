@@ -637,9 +637,63 @@ let case_sha256 _ =
   |> List.iter (fun (bytes, digest) ->
          assert_equal ~printer:Fun.id digest (Blueprint.sha256 bytes))
 
+let replace_once from into s =
+  let re = Str.regexp_string from in
+  let _ = Str.search_forward re s 0 in
+  Str.replace_first re into s
+
+let scan = {|
+  {"id":"scan","direction":"at_most","limit":100,"max_spread":0,"repeats":2,
+   "workload":{"operation":"read","phase":"mixed",
+    "fixture":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "environment":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "load":{"volume":5,"concurrency":2,"mix":[
+      {"operation":"read","weight":80},{"operation":"write","weight":20}]}},
+   "metric":{"name":"logical_scans","comparison":"absolute"},
+   "contributors":[{"quest":"2026-11-27-demo","node":"node-r-1-research"}]}|}
+
+let snapshot version =
+  Printf.sprintf {|{"version":%d,"components":[
+    {"id":"queue","facets":["query"],"checks":[%s]},
+    {"id":"cache","facets":[],"checks":[%s]}]}|} version scan
+    (replace_once "absolute" "amplification" scan)
+
+let decoded = function Ok x -> x | Error es -> assert_failure (String.concat "; " es)
+
+let case_snapshot _ =
+  let open Blueprint in
+  let raw = snapshot 1 in
+  let s = decoded (decode_snapshot raw) in
+  assert_equal 1 s.version;
+  assert_equal [("cache","scan","x"); ("queue","scan","count")]
+    (List.map (fun c -> let check = List.hd c.checks in
+       c.component_id, check.check_id, compared_unit check.metric) s.components);
+  let change value = replace_once "\"limit\":100" ("\"limit\":" ^ value) raw in
+  let largest = decoded (decode_snapshot (change "9007199254740991")) in
+  assert_equal 9007199254740991. (List.hd (List.nth largest.components 1).checks).limit;
+  let reject s = assert_bool s (Result.is_error (decode_snapshot s)) in
+  reject (change "9007199254740992");
+  reject (change "100.0");
+  reject (change "-1");
+  reject {|{"version":2,"components":[{"id":"queue"}]}|};
+  List.iter (fun (a,b) -> reject (replace_once a b raw))
+    [ "queue","cache"; "queue","queue-"; "scan"," scan";
+      scan, scan ^ "," ^ scan; "\"query\"", "\"query\",\"query\"";
+      "\"limit\":100", "\"limit\":1,\"limit\":100";
+      "\"volume\":5", "\"volume\":3"; "concurrency\":2","concurrency\":1";
+      "weight\":80","weight\":70"; "write","read"; "read","absent";
+      "aaaaaaaa","Aaaaaaaa"; "bbbbbbbb","b"; "logical_scans","other";
+      "\"name\"", "\"unit\":\"ms\",\"name\""; "absolute","relative";
+      "repeats\":2","repeats\":10001"; "max_spread\":0","max_spread\":0.5";
+      "mixed","hot"; "at_most","less";
+      "node-r-1-research","r.1";
+      {|{"quest":"2026-11-27-demo","node":"node-r-1-research"}|}, "" ];
+  reject (replace_once "logical_scans" "cpu" (change "1e999"))
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
+       "case_snapshot" >:: case_snapshot;
        "case_sha256" >:: case_sha256;
        "case_dep_ref_and_cross_repo_quest_deps" >:: case_dep_ref_and_cross_repo_quest_deps;
        "case_closes_tickets_validation_and_diff_guard" >:: case_closes_tickets_validation_and_diff_guard;
