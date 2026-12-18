@@ -244,7 +244,7 @@ function selection(target: ReviewTarget) {
   if (!stat.isSocket() || stat.uid !== process.getuid?.()) throw new ReviewBindingError("Expected an owned local editor socket");
   const seen = new Set<number>();
   return Object.freeze(target.members.map(({ buffer, file }) => {
-    if (!Number.isSafeInteger(buffer) || buffer <= 0 || seen.has(buffer) || !isAbsolute(file)) {
+    if (!Number.isSafeInteger(buffer) || buffer <= 0 || buffer > 0xffffffff || seen.has(buffer) || !isAbsolute(file)) {
       throw new ReviewBindingError("Select distinct named buffers");
     }
     seen.add(buffer);

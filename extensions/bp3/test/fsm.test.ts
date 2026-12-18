@@ -601,6 +601,10 @@ describe("Pi review installation and lifecycle", () => {
       assert.match(log, /READY/);
       await a.start();
       await b.start();
+      await a.menu("Attach", socket, "4294967296 " + file, "yes");
+      assert.match(a.notifications.at(-1)!, /Cannot attach/);
+      await a.menu("Hand back status");
+      assert.equal(a.notifications.at(-1), "No attached review");
       await a.menu(...attach);
       assert.match(a.notifications.at(-1)!, /attached to this session/);
       await b.menu(...attach);
