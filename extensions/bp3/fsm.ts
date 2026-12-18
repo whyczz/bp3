@@ -13,6 +13,8 @@ export interface QuestNodeProjection {
   readonly node: string;
   readonly state: string;
   readonly legalEdges: readonly string[];
+  readonly kind?: string;
+  readonly cycle?: number;
 }
 
 export interface QuestProjection {
@@ -20,6 +22,8 @@ export interface QuestProjection {
   readonly desk: string;
   readonly boundToCwd: boolean;
   readonly activeQuestCount?: number;
+  readonly questState?: string;
+  readonly rollup?: string;
   readonly readyNodes: readonly string[];
   readonly activeNodes: readonly QuestNodeProjection[];
 }
@@ -155,6 +159,15 @@ function isResolvedQuestDesk(v: DeskEntry | ResolvedQuestDesk): v is ResolvedQue
   return "desk" in v && "boundToCwd" in v;
 }
 
+const TERMINAL_QUEST_STATES = new Set(["landed", "deleted", "canceled"]);
+
+export function isTerminalQuest(quest: Pick<QuestProjection, "questState" | "rollup">): boolean {
+  return (
+    (quest.questState !== undefined && TERMINAL_QUEST_STATES.has(quest.questState)) ||
+    quest.rollup === "deleted"
+  );
+}
+
 function parseQuestProjection(
   matched: DeskEntry | ResolvedQuestDesk | null,
   questJson: unknown,
@@ -166,6 +179,9 @@ function parseQuestProjection(
   if (matchedDesk.isDraft) return undefined;
   const obj = asObj(questJson);
   if (!obj || obj.ok !== true) return undefined;
+  const questState = asStr(obj.state);
+  const rollup = asStr(obj.rollup);
+  if (isTerminalQuest({ questState, rollup })) return undefined;
   const slug = asStr(obj.quest) ?? matchedDesk.quest;
   const readyNodes = asStrList(obj.ready);
   const activeNodes: QuestNodeProjection[] = [];
@@ -176,11 +192,15 @@ function parseQuestProjection(
       const node = asStr(n.node);
       const state = asStr(n.state);
       if (!node || !state) continue;
-      if (state !== "landed") {
+      if (state !== "landed" && state !== "deleted") {
+        const kind = asStr(n.kind);
+        const cycle = asNum(n.cycle);
         activeNodes.push({
           node,
           state,
           legalEdges: asStrList(n.legal_edges),
+          ...(kind !== undefined ? { kind } : {}),
+          ...(cycle !== undefined ? { cycle } : {}),
         });
       }
     }
@@ -190,6 +210,8 @@ function parseQuestProjection(
     desk: matchedDesk.path,
     boundToCwd,
     ...(activeQuestCount !== undefined ? { activeQuestCount } : {}),
+    ...(questState !== undefined ? { questState } : {}),
+    ...(rollup !== undefined ? { rollup } : {}),
     readyNodes,
     activeNodes,
   };
