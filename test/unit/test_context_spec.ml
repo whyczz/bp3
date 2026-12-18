@@ -366,7 +366,40 @@ let case_default_for_domains_scaffold _ =
   let grade_ids = List.map (fun (r : Context_spec.rule) -> r.r_id) (Option.get ui_doc.grading).gc_rules in
   assert_equal [ "csrf-csp-unsafe-dom"; "offline-asset-boundary"; "mobile-first-responsive-gate" ] grade_ids;
   let craft_ids = List.map (fun (c : Context_spec.craft_rule) -> c.cr_id) (Option.get ui_doc.craft).crc_rules in
-  assert_equal [ "craft.server-authoritative-rev"; "craft.explicit-pane-teardown"; "craft.svelte5-runes" ] craft_ids
+  assert_equal [ "craft.server-authoritative-rev"; "craft.explicit-pane-teardown"; "craft.svelte5-runes" ] craft_ids;
+  (* Llm_tool harmonizes TTY tables / --format table|list|json / NO_COLOR (#123) and three-point release version verification (#129) *)
+  let tool_doc = Option.get (Context_spec.default_for_domains ~repo:"demo-tool" ~today:"2026-12-18" [ Backpack.Llm_tool ]) in
+  let find_inv id = List.find (fun (i : Concepts.invariant) -> i.inv_id = id) tool_doc.terms.tc_invariants in
+  let stdout_inv = find_inv "stdout-http-json" in
+  assert_bool "stdout-http-json allows TTY tables via isatty(stdout)" (has stdout_inv.inv_rule "isatty(stdout)");
+  assert_bool "stdout-http-json rejects stdin inference" (has stdout_inv.inv_rule "never stdin");
+  assert_bool "stdout-http-json names --format table|list|json" (has stdout_inv.inv_rule "--format table|list|json");
+  assert_bool "stdout-http-json names NO_COLOR" (has stdout_inv.inv_rule "NO_COLOR");
+  let self_inv = find_inv "self-describing-cli" in
+  assert_bool "self-describing-cli checks three-point version provenance"
+    (has self_inv.inv_rule "intended git tag"
+     && has self_inv.inv_rule "built release artifact"
+     && has self_inv.inv_rule "installed $PATH");
+  assert_bool "self-describing-cli warns bp3 release does not rewrite downstream literals"
+    (has self_inv.inv_rule "never assume bp3 release rewrites downstream");
+  assert_bool "forbidden list drops blanket unstructured stdout text"
+    (not (List.mem "unstructured stdout text" tool_doc.rules.rc_surfaces_forbidden));
+  let tool_grading = (Option.get tool_doc.grading).gc_rules in
+  let env_rule = List.find (fun (r : Context_spec.rule) -> r.r_id = "http-envelope-parity") tool_grading in
+  assert_bool "http-envelope-parity permits TTY tables + NO_COLOR"
+    (has env_rule.r_text "isatty(stdout)" && has env_rule.r_text "--format table|list|json" && has env_rule.r_text "NO_COLOR");
+  let hs_rule = List.find (fun (r : Context_spec.rule) -> r.r_id = "health-schema-verbs") tool_grading in
+  assert_bool "health-schema-verbs enforces three-point release version verification"
+    (has hs_rule.r_text "intended git tag"
+     && has hs_rule.r_text "built release artifact"
+     && has hs_rule.r_text "installed $PATH"
+     && has hs_rule.r_text "never assume bp3 release rewrites downstream");
+  let tool_craft = (Option.get tool_doc.craft).crc_rules in
+  let json_craft = List.find (fun (c : Context_spec.craft_rule) -> c.cr_id = "craft.stdout-json-only") tool_craft in
+  assert_bool "craft.stdout-json-only covers TTY tables + NO_COLOR and rejects stdin inference"
+    (has json_craft.cr_prefer "TTY stdout"
+     && has json_craft.cr_prefer "NO_COLOR"
+     && has json_craft.cr_avoid "stdin-based TTY inference")
 
 let law_governance_json_roundtrip =
   let open QCheck2.Gen in

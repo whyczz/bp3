@@ -19,6 +19,8 @@ _bp3_lifecycle_values='alpha beta prod'
 _bp3_domain_values='llm-tool web-automation rich-web-ui'
 _bp3_harness_values='pi claude codex muse agy all'
 _bp3_tool_fmt_values='json table'
+_bp3_collection_fmt_values='json table list'
+_bp3_map_diagram_fmt_values='ascii mermaid json'
 _bp3_teach_fmt_values='md json'
 _bp3_red_ink_fmt_values='json table handoff'
 _bp3_registry_type_values='tool service'
@@ -61,21 +63,21 @@ _bp3_quests() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  "$cmd" q r 2>/dev/null | jq -r '.quests[]?.quest // empty' 2>/dev/null || true
+  "$cmd" q r --format json 2>/dev/null | jq -r '.quests[]?.quest // empty' 2>/dev/null || true
 }
 
 _bp3_nodes() {
   local cmd quest="$1"
   cmd="$(_bp3_cmd)" || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  "$cmd" q "$quest" r 2>/dev/null | jq -r '.nodes[]?.node // empty' 2>/dev/null || true
+  "$cmd" q "$quest" r --format json 2>/dev/null | jq -r '.nodes[]?.node // empty' 2>/dev/null || true
 }
 
 _bp3_maps() {
   local cmd
   cmd="$(_bp3_cmd)" || return 0
   command -v jq >/dev/null 2>&1 || return 0
-  "$cmd" map list 2>/dev/null | jq -r '.maps[]?.id // empty' 2>/dev/null || true
+  "$cmd" map list --format json 2>/dev/null | jq -r '.maps[]?.id // empty' 2>/dev/null || true
 }
 
 _bp3_tools() {
@@ -99,6 +101,70 @@ _bp3_is_verb() {
   esac
 }
 
+_bp3_has_positional_after() {
+  # _bp3_has_positional_after <start_idx> <end_idx> <words...> (0-based bash indices)
+  local start="$1" end="$2"
+  shift 2
+  local -a ws=("$@")
+  local i skip=0 tok
+  for ((i = start; i <= end; i++)); do
+    tok="${ws[$i]:-}"
+    if [ "$skip" -eq 1 ]; then skip=0; continue; fi
+    case "$tok" in
+      --format|--reason|--commit|--verdict|--verify-verdict|--target|--type|--kind|--max-iterations|--outcome|--note|--file|--depends-on|--mode|--chapter|--rule-ids|--base|--attempt|--release-desk|--expect-seq|--branch|--quest|--to|--from|--repo|--limit|--keep|--provides|--last)
+        skip=1 ;;
+      -*|'') ;;
+      *) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+_bp3_format_values_for() {
+  # Print allowed --format values for the command in words[0..end] (in_sp=$1 end=$2)
+  local in_sp_flag="$1" end="$2"
+  shift 2
+  local -a ws=("$@")
+  local w0="${ws[0]:-}" w1="${ws[1]:-}" w2="${ws[2]:-}"
+  if [ "$in_sp_flag" -eq 1 ]; then
+    _bp3_words "$_bp3_sp_format_values"
+  elif [ "$w0" = 'red-ink' ] && [ "$w1" = 'status' ]; then
+    _bp3_words "$_bp3_red_ink_fmt_values"
+  elif [ "$w0" = 'tool' ] && [ "$w1" = 'teach' ]; then
+    _bp3_words "$_bp3_teach_fmt_values"
+  elif [ "$w0" = 'map' ] && [ "$w1" = 'diagram' ]; then
+    _bp3_words "$_bp3_map_diagram_fmt_values"
+  elif { [ "$w0" = 'tool' ] && [ "$w1" = 'list' ]; } \
+    || { [ "$w0" = 'registry' ] && { [ "$w1" = 'list' ] || [ "$w1" = 'find' ]; }; } \
+    || { [ "$w0" = 'map' ] && { [ "$w1" = 'list' ] || [ "$w1" = 'ls' ]; }; } \
+    || { [ "$w0" = 'repo' ] && [ "$w1" = 'list' ]; } \
+    || { [ "$w0" = 'ticket' ] && [ "$w1" = 'list' ]; } \
+    || { [ "$w0" = 'pass' ] && [ "$w1" = 'list' ]; } \
+    || { [ "$w0" = 'harness' ] && { [ "$w1" = 'desk' ] || [ "$w1" = 'd' ]; } && [ "$w2" = 'list' ]; } \
+    || { [ "$w0" = 'worktree' ] && [ "$w1" = 'list' ]; }; then
+    _bp3_words "$_bp3_collection_fmt_values"
+  elif [ "$w0" = 'q' ] && { [ "$w1" = 'r' ] || [ "$w1" = 'read' ]; }; then
+    if _bp3_has_positional_after 2 "$end" "${ws[@]}"; then
+      _bp3_words "$_bp3_format_values"
+    else
+      _bp3_words "$_bp3_collection_fmt_values"
+    fi
+  elif [ "$w0" = 'q' ] && [ "$w1" = 'icebox' ] && { [ "$w2" = 'r' ] || [ "$w2" = 'read' ]; }; then
+    if _bp3_has_positional_after 3 "$end" "${ws[@]}"; then
+      _bp3_words "$_bp3_tool_fmt_values"
+    else
+      _bp3_words "$_bp3_collection_fmt_values"
+    fi
+  elif [ "$w0" = 'tool' ] || [ "$w0" = 'registry' ] || [ "$w0" = 'log' ] || [ "$w0" = 'release' ] \
+    || [ "$w0" = 'config' ] || [ "$w0" = 'db' ] || [ "$w0" = 'warden' ] || [ "$w0" = 'ticket' ] || [ "$w0" = 'map' ]; then
+    _bp3_words "$_bp3_tool_fmt_values"
+  elif [ "$w0" = 'q' ] && { [ "$w1" = 'check' ] || [ "$w1" = 'approve' ]; }; then
+    _bp3_words "$_bp3_tool_fmt_values"
+  else
+    _bp3_words "$_bp3_format_values"
+  fi
+}
+
 _bp3_candidates() {
   local -a words=("$@")
   local n=${#words[@]} cur='' prev_last=''
@@ -113,12 +179,7 @@ _bp3_candidates() {
 
   case "$prev_last" in
     --format)
-      if [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_format_values" | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'red-ink' ] && [ "${words[1]:-}" = 'status' ]; then _bp3_words "$_bp3_red_ink_fmt_values" | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then _bp3_words "$_bp3_teach_fmt_values" | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ] || [ "${words[0]:-}" = 'log' ] || [ "${words[0]:-}" = 'release' ]; then _bp3_words "$_bp3_tool_fmt_values" | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'q' ] && [ "${words[1]:-}" = 'approve' ] && printf '%s\n' "${words[@]}" | grep -qx -- '--show'; then _bp3_words "$_bp3_tool_fmt_values" | _bp3_filter "$cur"
-      else _bp3_words "$_bp3_format_values" | _bp3_filter "$cur"; fi
+      _bp3_format_values_for "$in_sp" "$((n - 3))" "${words[@]}" | _bp3_filter "$cur"
       return 0 ;;
     --type)
       if [ "${words[0]:-}" = 'registry' ]; then _bp3_words "$_bp3_registry_type_values" | _bp3_filter "$cur"; fi
@@ -146,17 +207,9 @@ _bp3_candidates() {
   case "$cur" in
     --format=*)
       local v
-      if [ "$in_sp" -eq 1 ]; then
-        for v in $_bp3_sp_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'red-ink' ] && [ "${words[1]:-}" = 'status' ]; then
-        for v in $_bp3_red_ink_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'tool' ] && [ "${words[1]:-}" = 'teach' ]; then
-        for v in $_bp3_teach_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
-      elif [ "${words[0]:-}" = 'tool' ] || [ "${words[0]:-}" = 'registry' ] || [ "${words[0]:-}" = 'log' ]; then
-        for v in $_bp3_tool_fmt_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
-      else
-        for v in $_bp3_format_values; do printf '%s\n' "--format=$v"; done | _bp3_filter "$cur"
-      fi
+      while IFS= read -r v; do
+        [ -n "$v" ] && printf '%s\n' "--format=$v"
+      done < <(_bp3_format_values_for "$in_sp" "$((n - 2))" "${words[@]}") | _bp3_filter "$cur"
       return 0 ;;
     --harness=*)
       local v
@@ -212,7 +265,7 @@ _bp3_candidates() {
         esac
       elif [ "${words[0]}" = 'db' ] && [ "${words[1]:-}" = 'backup' ]; then printf '%s\n' --to --keep -h --help | _bp3_filter "$cur"
       elif { [ "${words[0]}" = 'harness' ] && { [ "${words[1]:-}" = 'desk' ] || [ "${words[1]:-}" = 'd' ]; } && [ "${words[2]:-}" = 'list' ]; } || { [ "${words[0]}" = 'worktree' ] && [ "${words[1]:-}" = 'list' ]; }; then
-        printf '%s\n' --quest --all -h --help | _bp3_filter "$cur"
+        printf '%s\n' --quest --all --format -h --help | _bp3_filter "$cur"
       elif [ "${words[0]}" = 'q' ] && [ "${words[1]:-}" = 'check' ]; then printf '%s\n' --file --chapter --format -h --help | _bp3_filter "$cur"
       elif [ "${words[0]}" = 'q' ] && [ "${words[1]:-}" = 'approve' ]; then printf '%s\n' --show --expect-seq --commit --reason --format -h --help | _bp3_filter "$cur"
       elif [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_flags" | _bp3_filter "$cur"
@@ -346,11 +399,11 @@ _bp3_candidates() {
     elif [ "${#a[@]}" -eq 2 ] && [ "${a[0]}" = 'harness' ] && { [ "${a[1]}" = 'desk' ] || [ "${a[1]}" = 'd' ]; }; then
       printf '%s\n' derive create inspect remove prepare check exit release land list prune | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 3 ] && [ "${a[0]}" = 'harness' ] && { [ "${a[1]}" = 'desk' ] || [ "${a[1]}" = 'd' ]; } && [ "${a[2]}" = 'list' ]; then
-      printf '%s\n' --quest --all -h --help | _bp3_filter "$cur"
+      printf '%s\n' --quest --all --format -h --help | _bp3_filter "$cur"
     elif [ "${#a[@]}" -eq 1 ] && [ "${a[0]}" = 'worktree' ]; then
       printf '%s\n' derive create inspect remove prepare check exit release land list prune | _bp3_filter "$cur"
     elif [ "${#a[@]}" -ge 2 ] && [ "${a[0]}" = 'worktree' ] && [ "${a[1]}" = 'list' ]; then
-      printf '%s\n' --quest --all -h --help | _bp3_filter "$cur"
+      printf '%s\n' --quest --all --format -h --help | _bp3_filter "$cur"
     fi
     return 0
   fi
