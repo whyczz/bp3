@@ -173,7 +173,7 @@ let is_release_only_path q path =
   || path = "VERSION"
 
 (* Single git diff-tree --numstat --no-renames call per post-land commit,
-   plus a gated -p -U0 fetch only when Warden.needs_test_patch holds:
+   plus a gated -p -U0 fetch whenever at least one touched file is a test path:
    - None => exempt status-only or release-only commit
    - Some plc => non-exempt commit (plc_files = None on git/numstat failure,
      failing closed to Major post_land_bugfix). *)
@@ -193,7 +193,7 @@ let inspect_post_land_commit ~q ~sha ~subj ~ts : Warden.post_land_commit option 
         if exempt then None
         else
           let plc_patch =
-            if Warden.needs_test_patch entries then
+            if List.exists (fun (p, _) -> Warden.is_test_path p) entries then
               let pout, pcode =
                 git_out [ "diff-tree"; "--no-commit-id"; "-p"; "-U0"; "--no-renames"; "-r"; sha ] in
               if pcode = 0 && String.trim pout <> "" then Some pout else None

@@ -2904,7 +2904,111 @@ let case_additive_test_only_post_land_split_and_fail_closed _ =
   let c_bug = mk_plc "bbbb22223333" "fix: prod edge" (Some [ ("src/a.ml", Some (3, 1)) ]) in
   let fs_both = Warden.run (mk_ev [ mk_quest ~post_land:[ c_add_test; c_bug ] () ]) in
   assert_equal ~printer:Fun.id "1 commits" (find_rule "post_land_test_coverage" fs_both).observed;
-  assert_equal ~printer:Fun.id "1 commits" (find_rule "post_land_bugfix" fs_both).observed
+  assert_equal ~printer:Fun.id "1 commits" (find_rule "post_land_bugfix" fs_both).observed;
+  (* 6. Ticket #111: comment-only OCaml production edit (including 'a type vars & nested comments) + test probes -> Minor post_land_test_coverage;
+        string-literal edit containing (* comment *), unbalanced comment, or code change -> Major post_land_bugfix *)
+  assert_equal
+    (Warden.ocaml_code_tokens "val map : ('a -> 'b) -> 'a list -> 'b list (* old *)")
+    (Warden.ocaml_code_tokens "val map : ('a -> 'b) -> 'a list -> 'b list (* new (* nested *) *)");
+  assert_bool "string literal containing (* stays distinct"
+    (Warden.ocaml_code_tokens "let s = \"(* old comment *)\""
+     <> Warden.ocaml_code_tokens "let s = \"(* new comment *)\"");
+  assert_bool "quoted string literal containing (* stays distinct"
+    (Warden.ocaml_code_tokens "let s = {|(* old *)|}"
+     <> Warden.ocaml_code_tokens "let s = {|(* new *)|}");
+  assert_equal None (Warden.ocaml_code_tokens "(* unterminated comment");
+  assert_equal None (Warden.ocaml_code_tokens "let x = 1 *)");
+  let patch_111_ok =
+    "diff --git a/src/evidence.ml b/src/evidence.ml\n\
+     --- a/src/evidence.ml\n\
+     +++ b/src/evidence.ml\n\
+     @@ -12 +12,2 @@\n\
+     -let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* old *)\n\
+     +(* Clarify polymorphic fold invariant (don't mutate acc) *)\n\
+     +let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* new *)\n\
+     diff --git a/test/test_tree_cli.ml b/test/test_tree_cli.ml\n\
+     --- a/test/test_tree_cli.ml\n\
+     +++ b/test/test_tree_cli.ml\n\
+     @@ -40,0 +41,3 @@\n\
+     +let case_tree_probe _ =\n\
+     +  assert_equal 2 (List.length (run_tree ()));\n\
+     +  assert_equal \"root\" (tree_root ())\n" in
+  let c_111_ok =
+    mk_plc ~patch:(Some patch_111_ok) "111aaaa00001" "test: tree probes + doc comment"
+      (Some [ ("src/evidence.ml", Some (2, 1)); ("test/test_tree_cli.ml", Some (3, 0)) ]) in
+  let fs_111_ok = Warden.run (mk_ev [ mk_quest ~post_land:[ c_111_ok ] () ]) in
+  assert_bool "#111 comment-only OCaml + test fires Minor post_land_test_coverage"
+    (has_rule "post_land_test_coverage" fs_111_ok && not (has_rule "post_land_bugfix" fs_111_ok));
+  let patch_111_str =
+    "diff --git a/src/evidence.ml b/src/evidence.ml\n\
+     --- a/src/evidence.ml\n\
+     +++ b/src/evidence.ml\n\
+     @@ -12 +12 @@\n\
+     -let banner = \"(* old comment *)\"\n\
+     +let banner = \"(* new comment *)\"\n\
+     diff --git a/test/test_tree_cli.ml b/test/test_tree_cli.ml\n\
+     --- a/test/test_tree_cli.ml\n\
+     +++ b/test/test_tree_cli.ml\n\
+     @@ -40,0 +41,2 @@\n\
+     +let case_tree_probe _ =\n\
+     +  assert_equal 2 (List.length (run_tree ()))\n" in
+  let c_111_str =
+    mk_plc ~patch:(Some patch_111_str) "111bbbb00002" "fix: change string banner"
+      (Some [ ("src/evidence.ml", Some (1, 1)); ("test/test_tree_cli.ml", Some (2, 0)) ]) in
+  let fs_111_str = Warden.run (mk_ev [ mk_quest ~post_land:[ c_111_str ] () ]) in
+  assert_bool "#111 string-literal edit stays Major post_land_bugfix"
+    (has_rule "post_land_bugfix" fs_111_str && not (has_rule "post_land_test_coverage" fs_111_str));
+  (* 7. Ticket #112: existing test/test_progress.ml with +16/-2 non-assertion fixture replacements -> Minor post_land_test_coverage;
+        dropping/replacing an assertion in hunk 1 even with extra assertions in hunk 2 -> Major post_land_bugfix *)
+  let patch_112_ok =
+    "diff --git a/test/test_progress.ml b/test/test_progress.ml\n\
+     --- a/test/test_progress.ml\n\
+     +++ b/test/test_progress.ml\n\
+     @@ -8,2 +8,2 @@\n\
+     -let mk_fixture name =\n\
+     -  { name; score = 1 }\n\
+     +let mk_fixture ?(score = 1) name =\n\
+     +  { name; score }\n\
+     @@ -40,0 +40,14 @@\n\
+     +let case_progress_edge_a _ =\n\
+     +  let f1 = mk_fixture ~score:3 \"a\" in\n\
+     +  assert_equal 3 f1.score;\n\
+     +  assert_equal \"a\" f1.name\n\
+     +let case_progress_edge_b _ =\n\
+     +  let f2 = mk_fixture ~score:5 \"b\" in\n\
+     +  assert_equal 5 f2.score;\n\
+     +  assert_equal \"b\" f2.name\n\
+     +let case_progress_edge_c _ =\n\
+     +  let f3 = mk_fixture ~score:7 \"c\" in\n\
+     +  assert_equal 7 f3.score;\n\
+     +  assert_equal \"c\" f3.name;\n\
+     +  let f4 = mk_fixture ~score:9 \"d\" in\n\
+     +  assert_equal 9 f4.score\n" in
+  let c_112_ok =
+    mk_plc ~patch:(Some patch_112_ok) "112aaaa00001" "test(progress): extend fixture + 3 cases"
+      (Some [ ("test/test_progress.ml", Some (16, 2)) ]) in
+  let fs_112_ok = Warden.run (mk_ev [ mk_quest ~post_land:[ c_112_ok ] () ]) in
+  assert_bool "#112 non-assertion OCaml fixture replacement + growth fires Minor post_land_test_coverage"
+    (has_rule "post_land_test_coverage" fs_112_ok && not (has_rule "post_land_bugfix" fs_112_ok));
+  let patch_112_drop_assert =
+    "diff --git a/test/test_progress.ml b/test/test_progress.ml\n\
+     --- a/test/test_progress.ml\n\
+     +++ b/test/test_progress.ml\n\
+     @@ -15 +15 @@\n\
+     -  assert_equal 1 (count_done xs);\n\
+     +  ignore (count_done xs);\n\
+     @@ -40,0 +40,5 @@\n\
+     +let case_progress_extra _ =\n\
+     +  assert_equal 1 1;\n\
+     +  assert_equal 2 2;\n\
+     +  assert_equal 3 3;\n\
+     +  assert_equal 4 4\n" in
+  let c_112_bad =
+    mk_plc ~patch:(Some patch_112_drop_assert) "112bbbb00002" "test: drop assertion in hunk 1"
+      (Some [ ("test/test_progress.ml", Some (6, 1)) ]) in
+  let fs_112_bad = Warden.run (mk_ev [ mk_quest ~post_land:[ c_112_bad ] () ]) in
+  assert_bool "#112 dropped assertion in hunk 1 stays Major post_land_bugfix even with extra assertions in hunk 2"
+    (has_rule "post_land_bugfix" fs_112_bad && not (has_rule "post_land_test_coverage" fs_112_bad))
 
 let law_additive_test_only_fails_closed =
   let open QCheck2.Gen in
@@ -2948,9 +3052,13 @@ let law_additive_test_only_fails_closed =
                    | _ -> false)
                  fs in
              if strictly_add then true
-             else if Warden.needs_test_patch fs then
-               plc_patch = Some good_patch
-             else false
+             else
+               let matches_good_patch =
+                 match fs with
+                 | [ ("test/unit/test_a.ml", Some (a, _)) ] when a > 0 ->
+                     plc_patch = Some good_patch
+                 | _ -> false in
+               matches_good_patch
          | _ -> false in
        Warden.is_additive_test_only_commit c = expected)
 

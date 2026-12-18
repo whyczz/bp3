@@ -1537,4 +1537,83 @@ assert jq -e '.nodes.nblk.cycles["2"].timing.blocked_s == 11884' <<< "$out_qc_m"
 out_qc_w=$(bp warden 2026-12-18-qcycles --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "human_steer" and .node == "nblk") and all(.findings[]; .rule != "cycle_outlier" and .rule != "grade_inversion")' <<< "$out_qc_w" >/dev/null
 
+# 30. Tickets #111 & #112: comment-only OCaml prod + tests and OCaml fixture replacements
+mkdir -p docs/quests/2026-12-18-qdiff src test
+cat > docs/quests/2026-12-18-qdiff/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qdiff","status":"proposed","date":"2026-12-18","title":"DiffCal","tldr":"Verify OCaml comment and fixture coverage classification.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"src/evidence.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+cat > src/evidence.ml <<'EOF'
+let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* old *)
+let banner = "(* old comment *)"
+EOF
+cat > test/test_progress.ml <<'EOF'
+let mk_fixture name =
+  (name, 1)
+let check_base () =
+  assert_equal 1 (snd (mk_fixture "a"))
+EOF
+git add docs/quests/2026-12-18-qdiff/quest.json src/evidence.ml test/test_progress.ml && git commit -qm "docs: frame qdiff"
+bp q c 2026-12-18-qdiff --file docs/quests/2026-12-18-qdiff/quest.json >/dev/null
+git checkout -q -b quest/2026-12-18-qdiff
+echo "let v = 1" >> src/evidence.ml
+git add src/evidence.ml && git commit -qm "feat: qdiff n1"
+sha_d1=$(git rev-parse HEAD)
+bp q 2026-12-18-qdiff n n1 e handoff --commit "$sha_d1" --reason "d1" >/dev/null
+bp q 2026-12-18-qdiff n n1 e grade --verdict ship --reason "clean" >/dev/null
+
+# Commit 1 (#111): comment-only edit in src/evidence.ml (with 'a signature) + new probe in test/test_tree_cli.ml -> Minor post_land_test_coverage
+cat > src/evidence.ml <<'EOF'
+(* Clarified polymorphic signature (don't mutate acc) *)
+let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* new *)
+let banner = "(* old comment *)"
+let v = 1
+EOF
+cat > test/test_tree_cli.ml <<'EOF'
+let case_tree_probe _ =
+  assert_equal 1 1
+EOF
+git add src/evidence.ml test/test_tree_cli.ml && git commit -qm "test(tree): add probes + clarify comment"
+out_d_111=$(bp warden 2026-12-18-qdiff --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "1 commits") and all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_d_111" >/dev/null
+
+# Commit 2 (#112): existing test/test_progress.ml with +16/-2 non-assertion fixture replacement -> Minor post_land_test_coverage (2 commits total)
+cat > test/test_progress.ml <<'EOF'
+let mk_fixture ?(score = 1) name =
+  (name, score)
+let check_base () =
+  assert_equal 1 (snd (mk_fixture "a"))
+let case_p1 _ =
+  let x = mk_fixture ~score:2 "b" in
+  assert_equal 2 (snd x);
+  assert_equal "b" (fst x)
+let case_p2 _ =
+  let x = mk_fixture ~score:3 "c" in
+  assert_equal 3 (snd x);
+  assert_equal "c" (fst x)
+let case_p3 _ =
+  let x = mk_fixture ~score:4 "d" in
+  assert_equal 4 (snd x);
+  assert_equal "d" (fst x)
+let case_p4 _ =
+  let x = mk_fixture ~score:5 "e" in
+  assert_equal 5 (snd x);
+  assert_equal "e" (fst x)
+EOF
+git add test/test_progress.ml && git commit -qm "test(progress): extend fixture and add 4 cases"
+out_d_112=$(bp warden 2026-12-18-qdiff --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_test_coverage" and .severity == "minor" and .observed == "2 commits") and all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_d_112" >/dev/null
+
+# Commit 3 (#111 negative): string-literal edit containing (* comment *) -> Major post_land_bugfix
+cat > src/evidence.ml <<'EOF'
+(* Clarified polymorphic signature (don't mutate acc) *)
+let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* new *)
+let banner = "(* new comment *)"
+let v = 1
+EOF
+echo 'let case_tree_probe2 _ = assert_equal 2 2' >> test/test_tree_cli.ml
+git add src/evidence.ml test/test_tree_cli.ml && git commit -qm "fix: change string literal"
+out_d_neg=$(bp warden 2026-12-18-qdiff --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "post_land_bugfix" and .severity == "major" and .observed == "1 commits") and any(.findings[]; .rule == "post_land_test_coverage" and .observed == "2 commits")' <<< "$out_d_neg" >/dev/null
+git checkout -q master
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"
