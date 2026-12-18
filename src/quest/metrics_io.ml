@@ -713,6 +713,15 @@ let author_pass q all sessions =
       | Pi_s (p, px) ->
           List.iter (fun (w : Pi_tx.window_spend) -> Hashtbl.replace assigned_p w.w_key (p, px, w))
             (Pi_tx.assign ~helper_step:(Hashtbl.find_opt helper_steps) px windows)) per_session;
+  let blocked_by_node = Hashtbl.create 8 in
+  List.sort_uniq compare (List.map fst all)
+  |> List.iter (fun n ->
+         let node_edges =
+           List.filter_map (fun (m, e) -> if m = n then Some e else None) all in
+         Hashtbl.replace blocked_by_node n (Metrics.blocked_intervals node_edges));
+  let wall_without_blocked n (sp : Metrics.author_span) =
+    let blocked = Option.value (Hashtbl.find_opt blocked_by_node n) ~default:[] in
+    Metrics.subtract_blocked_s ~blocked ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
   let out = Hashtbl.create 8 in
   let add n (batch, trs, (t : Metrics.tally)) =
     let (b0, tr0, t0) = Option.value (Hashtbl.find_opt out n) ~default:([], [], Metrics.zero) in
@@ -746,7 +755,7 @@ let author_pass q all sessions =
           let c = Claude_tx.author_cost ~tool_errors:w.w_errors w.w_msgs w.w_tools in
           let tm = Claude_tx.window_times cs ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
           let batch, trs = emit_author n sp ~run:("claude:" ^ cs.s_id) ~path c
-            ~t_wall:tm.t_wall ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
+            ~t_wall:(wall_without_blocked n sp) ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
           add n (batch, trs, { one with authored = 1 })
       | [ Agy_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
@@ -756,7 +765,7 @@ let author_pass q all sessions =
           let c = Agy_tx.author_cost w.w_msgs w.w_tools w.w_errors in
           let tm = Agy_tx.window_times ax ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
           let batch, trs = emit_author n sp ~run:("agy:" ^ ax.conv_id) ~path c
-            ~t_wall:tm.t_wall ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
+            ~t_wall:(wall_without_blocked n sp) ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
           add n (batch, trs, { one with authored = 1 })
       | [ Pi_s _, _ ] ->
           let key = n ^ "|" ^ string_of_int sp.a_cycle ^ "|" ^ sp.a_upto in
@@ -766,7 +775,7 @@ let author_pass q all sessions =
           let c = Pi_tx.author_cost w.w_entries w.w_tools w.w_errors in
           let tm = Pi_tx.window_times px ~from:(secs sp.a_from) ~upto:(secs sp.a_upto) in
           let batch, trs = emit_author n sp ~run:(pi_run_of_path path px) ~path c
-            ~t_wall:tm.t_wall ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
+            ~t_wall:(wall_without_blocked n sp) ~t_active:tm.t_active ~t_tool:tm.t_tool w.w_events w.w_user_steps in
           add n (batch, trs, { one with authored = 1 })) found;
   out
 

@@ -30,7 +30,7 @@ let registry =
       ([ ("tool_calls", "count", Sum); ("wall_s", "s", Sum); ("active_s", "s", Sum);
          ("tool_s", "s", Sum); ("tool_errors", "count", Sum); ("turns", "count", Sum) ]
        @ List.map (fun t -> (t, "tokens", Sum)) tokens)
-  @ rows node_cost "cycle" [ ("todo_s", "s", Last); ("handed_off_s", "s", Last) ]
+  @ rows node_cost "cycle" [ ("todo_s", "s", Last); ("handed_off_s", "s", Last); ("blocked_s", "s", Last) ]
 
 let find name = List.find_opt (fun r -> r.name = name) registry
 
@@ -303,9 +303,44 @@ let cycle_dwell edges =
   go moves;
   List.sort compare (Hashtbl.fold (fun (c, st) s acc -> (c, st, s) :: acc) tbl [])
 
-(* The deriver's samples: cycle.todo_s and cycle.handed_off_s per cycle
-   the node spent time in. Computed on read, never written (a Deriver's
-   metrics refuse writes). *)
+(* Intervals [block_ts, exit_ts) where a node sat in the blocked state,
+   so author.wall_s can subtract owner-wait dwell without altering
+   author_spans transcript boundaries (Ticket #133). *)
+let blocked_intervals (edges : edge list) : (float * float) list =
+  let timed =
+    List.filter_map (fun (e : edge) ->
+        match Tx.seconds e.e_ts with
+        | Some t -> Some (t, e)
+        | None -> None) edges in
+  let rec go opened acc = function
+    | [] -> Tx.merge (List.rev acc)
+    | (t, e) :: rest ->
+        let enters_block = e.e_to = "blocked" || e.e_edge = "block" in
+        let exits_block =
+          (e.e_to <> "" && e.e_to <> "blocked")
+          || e.e_edge = "resume" || e.e_edge = "delete" in
+        (match opened with
+         | None ->
+             if enters_block then go (Some t) acc rest
+             else go None acc rest
+         | Some t0 ->
+             if enters_block then go (Some t0) acc rest
+             else if exits_block then
+               let acc = if t > t0 then (t0, t) :: acc else acc in
+               go None acc rest
+             else go (Some t0) acc rest) in
+  go None [] timed
+
+let subtract_blocked_s ~blocked ~from ~upto =
+  let raw = Float.max 0. (upto -. from) in
+  if blocked = [] || upto <= from then raw
+  else
+    let overlap = Tx.measure (Tx.inter blocked [ (from, upto) ]) in
+    Float.max 0. (Tx.ms (raw -. overlap))
+
+(* The deriver's samples: cycle.todo_s, cycle.handed_off_s, and cycle.blocked_s
+   per cycle the node spent time in. Computed on read, never written (a
+   Deriver's metrics refuse writes). *)
 let derive_timing ~quest ~node edges =
   let d = cycle_dwell edges in
   let cycles = List.sort_uniq compare (List.map (fun (c, _, _) -> c) d) in
@@ -315,7 +350,7 @@ let derive_timing ~quest ~node edges =
           let secs = List.fold_left (fun acc (c', st', s) -> if c' = c && st' = st then acc + s else acc) 0 d in
           { metric = "cycle." ^ st ^ "_s"; quest; node; cycle = c; run = "ledger"; model = "unknown";
             value = float_of_int secs; at = last_ts; source = node_cost.c_name })
-        [ "todo"; "handed_off" ]) cycles
+        [ "todo"; "handed_off"; "blocked" ]) cycles
 
 let median xs =
   match List.sort compare xs with

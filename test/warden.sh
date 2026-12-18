@@ -1488,4 +1488,53 @@ assert jq -e 'any(.findings[]; .rule == "compact_advisory" and (.threshold | con
 out_mc_sonnet165=$(run_mctx_case sonnet165 claude-sonnet-4-6 164500)
 assert jq -e 'any(.findings[]; .rule == "compact_advisory" and (.threshold | contains("160k")) and (.threshold | contains("claude-sonnet-4-6"))) and all(.findings[]; .rule != "context_bloat")' <<< "$out_mc_sonnet165" >/dev/null
 
+# 29. Tickets #117 & #133: paired grade_inversion + blocked-only cycle separation & timing.blocked_s
+mkdir -p docs/quests/2026-12-18-qcycles
+cat > docs/quests/2026-12-18-qcycles/quest.json <<'EOF'
+{"version":1,"quest":"2026-12-18-qcycles","status":"proposed","date":"2026-12-18","title":"CyclesCal","tldr":"Verify paired grade_inversion and blocked-cycle separation.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"nblk","title":"BlockedNode","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"ninv","title":"PartialInv","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+EOF
+git add docs/quests/2026-12-18-qcycles/quest.json && git commit -qm "docs: frame qcycles"
+bp q c 2026-12-18-qcycles --file docs/quests/2026-12-18-qcycles/quest.json >/dev/null
+echo blk1 >> a.txt && git add a.txt && git commit -qm "feat: nblk c1"
+sha_b1=$(git rev-parse HEAD)
+bp q 2026-12-18-qcycles n nblk e handoff --commit "$sha_b1" --reason "c1" >/dev/null
+bp q 2026-12-18-qcycles n nblk e grade --verdict needs_fix --reason "[major] fix edge" >/dev/null
+bp q 2026-12-18-qcycles n nblk e block --reason "owner pause" >/dev/null
+BP3_DECIDER=human bp q 2026-12-18-qcycles n nblk e resume --reason "owner resumed" >/dev/null
+# Simulate cycle bump on resume (as when blocked while bound) and exact 11884s blocked dwell
+echo blk2 >> a.txt && git add a.txt && git commit -qm "feat: nblk c2"
+sha_b2=$(git rev-parse HEAD)
+bp q 2026-12-18-qcycles n nblk e handoff --commit "$sha_b2" --reason "c2" >/dev/null
+bp q 2026-12-18-qcycles n nblk e grade --verdict ship --reason "clean" >/dev/null
+sqlite3 "$BP3_DB" "
+  UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='create';
+  UPDATE ledger_events SET ts='2026-12-18T10:05:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='handoff' AND commit_sha='$sha_b1';
+  UPDATE ledger_events SET ts='2026-12-18T10:06:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='grade' AND verdict='needs_fix';
+  UPDATE ledger_events SET ts='2026-12-18T10:08:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='block';
+  UPDATE ledger_events SET ts='2026-12-18T13:26:04Z', cycle=3 WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='resume';
+  UPDATE ledger_events SET ts='2026-12-18T13:30:04Z', cycle=3 WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='handoff' AND commit_sha='$sha_b2';
+  UPDATE ledger_events SET ts='2026-12-18T13:32:04Z', cycle=3 WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='grade' AND verdict='ship';
+"
+# Node ninv: 3 grade cycles, only 1 author cycle measured -> must NOT fabricate grade_inversion
+echo inv1 >> a.txt && git add a.txt && git commit -qm "feat: ninv c1"
+sha_i1=$(git rev-parse HEAD)
+bp q 2026-12-18-qcycles n ninv e handoff --commit "$sha_i1" --reason "i1" >/dev/null
+bp q 2026-12-18-qcycles n ninv e grade --verdict ship --reason "ok" >/dev/null
+repo_id_qc=$(sqlite3 "$BP3_DB" "SELECT repo_id FROM repos LIMIT 1;")
+sqlite3 "$BP3_DB" "
+  INSERT INTO metrics (repo_id, quest, node, ts, metric, value_json, unit, cycle, run_id, harness, model) VALUES
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:00:00Z', 'grade.active_s', '100', 's', 1, 'pi:g1', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:00:00Z', 'author.active_s', '150', 's', 1, 'pi:a1', 'author-window', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:05:00Z', 'grade.active_s', '120', 's', 2, 'pi:g2', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:10:00Z', 'grade.active_s', '140', 's', 3, 'pi:g3', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:00:00Z', 'grade.tokens_out', '12000', 'tokens', 1, 'pi:g1', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:00:00Z', 'author.tokens_out', '15000', 'tokens', 1, 'pi:a1', 'author-window', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:05:00Z', 'grade.tokens_out', '15000', 'tokens', 2, 'pi:g2', 'grade-transcripts', 'gemini-4-neon'),
+    ($repo_id_qc, '2026-12-18-qcycles', 'ninv', '2026-12-18T11:10:00Z', 'grade.tokens_out', '18000', 'tokens', 3, 'pi:g3', 'grade-transcripts', 'gemini-4-neon');
+"
+out_qc_m=$(bp q 2026-12-18-qcycles metrics r)
+assert jq -e '.nodes.nblk.cycles["2"].timing.blocked_s == 11884' <<< "$out_qc_m" >/dev/null
+out_qc_w=$(bp warden 2026-12-18-qcycles --no-sessions)
+assert jq -e 'any(.findings[]; .rule == "human_steer" and .node == "nblk") and all(.findings[]; .rule != "cycle_outlier" and .rule != "grade_inversion")' <<< "$out_qc_w" >/dev/null
+
 printf 'warden tests: ok (%s assertions)\n' "$checks"

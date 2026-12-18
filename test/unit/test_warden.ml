@@ -157,7 +157,40 @@ let case_plug_2_cycle_outlier _ =
   let v_slow = clean_node ~samples:[ sample "grade.wall_s" 650.; sample "author.wall_s" 700. ] () in
   let fs3 = Warden.run (mk_ev ~grade_wall_s:600. [ mk_quest ~nodes:[ v_slow ] () ]) in
   assert_bool "650s fires under 600s cap" (has_rule "cycle_outlier" fs3);
-  assert_equal ~printer:Fun.id "> 600s grade wall" (find_rule "cycle_outlier" fs3).threshold
+  assert_equal ~printer:Fun.id "> 600s grade wall" (find_rule "cycle_outlier" fs3).threshold;
+  (* Ticket #133: needs_fix -> block -> owner resume -> ship has 2 handed-off attempts
+     + 1 blocked-only cycle -> emits human_steer, 0 false cycle_outlier *)
+  let blocked_c = clean_node ~entries:[
+      entry ~ts:"2026-12-18T10:00:00Z" ~to_:"todo" ~cycle:1 "create";
+      entry ~ts:"2026-12-18T10:05:00Z" ~cycle:1 ~to_:"handed_off" ~commit:"1111111" "handoff";
+      entry ~ts:"2026-12-18T10:06:00Z" ~cycle:2 ~to_:"todo" ~verdict:"needs_fix" ~reason:"[major] fix" "grade";
+      entry ~ts:"2026-12-18T10:08:00Z" ~cycle:2 ~to_:"blocked" ~reason:"waiting on owner" "block";
+      entry ~ts:"2026-12-18T13:26:04Z" ~cycle:3 ~to_:"todo" ~reason:"owner resumed" "resume";
+      entry ~ts:"2026-12-18T13:30:04Z" ~cycle:3 ~to_:"handed_off" ~commit:"3333333" "handoff";
+      entry ~ts:"2026-12-18T13:32:04Z" ~cycle:3 ~to_:"landed" ~verdict:"ship" "grade";
+    ] () in
+  let att = Warden.classify_node_attempts blocked_c.ne_entries in
+  assert_equal ~printer:string_of_int 3 att.as_max_cycle;
+  assert_equal [ 1; 3 ] att.as_handoff_cycles;
+  assert_equal [ 2 ] att.as_blocked_only_cycles;
+  let fs_blk = Warden.run (mk_ev [ mk_quest ~nodes:[ blocked_c ] () ]) in
+  assert_bool "blocked-only cycle emits human_steer" (has_rule "human_steer" fs_blk);
+  assert_bool "blocked-only cycle emits 0 cycle_outlier" (not (has_rule "cycle_outlier" fs_blk));
+  (* 3 real handed-off attempts PLUS 1 blocked-only cycle still fires cycle_outlier and surfaces both *)
+  let three_plus_blk = clean_node ~entries:[
+      entry ~to_:"todo" ~cycle:1 "create";
+      entry ~cycle:1 ~to_:"handed_off" ~commit:"1111111" "handoff";
+      entry ~cycle:2 ~to_:"todo" ~verdict:"needs_fix" ~reason:"[major] a" "grade";
+      entry ~cycle:2 ~to_:"blocked" ~reason:"owner pause" "block";
+      entry ~cycle:3 ~to_:"todo" ~reason:"resumed" "resume";
+      entry ~cycle:3 ~to_:"handed_off" ~commit:"3333333" "handoff";
+      entry ~cycle:4 ~to_:"todo" ~verdict:"needs_fix" ~reason:"[major] b" "grade";
+      entry ~cycle:4 ~to_:"handed_off" ~commit:"4444444" "handoff";
+      entry ~cycle:4 ~to_:"landed" ~verdict:"ship" "grade";
+    ] () in
+  let fs_3b = Warden.run (mk_ev [ mk_quest ~nodes:[ three_plus_blk ] () ]) in
+  assert_bool "3 attempts + 1 blocked-only fires cycle_outlier" (has_rule "cycle_outlier" fs_3b);
+  assert_equal ~printer:Fun.id "3 attempt cycles (1 blocked-only)" (find_rule "cycle_outlier" fs_3b).observed
 
 let case_plug_missing_repo_config _ =
   let ev_miss = mk_ev ~has_repo_config:false [ mk_quest () ] in
@@ -366,7 +399,60 @@ let case_plug_5_grade_inversion _ =
   let fs_hbr = Warden.run (mk_ev [ mk_quest ~quest_spec:(Some hbr_spec) ~nodes:[ hbr_over ] () ]) in
   assert_bool "3-role > 75k & > 4.5x still inverts" (has_rule "grade_inversion" fs_hbr);
   assert_equal ~printer:Fun.id "> 75k & grade.tokens_out > 4.5x author (3 roles)"
-    (find_rule "grade_inversion" fs_hbr).threshold
+    (find_rule "grade_inversion" fs_hbr).threshold;
+  (* Ticket #117: 1/3 partial author coverage pairs strictly on matched cycle c1
+     for BOTH time and tokens_out — never sums all 3 grade cycles against 1 author cycle *)
+  let partial_time_no_inv = clean_node ~samples:[
+      sample ~cycle:1 "grade.active_s" 100.; sample ~cycle:1 "author.active_s" 150.;
+      sample ~cycle:2 "grade.active_s" 120.;
+      sample ~cycle:3 "grade.active_s" 140.;
+    ] () in
+  assert_bool "1/3 partial author time does not fabricate grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ partial_time_no_inv ] () ]))));
+  let partial_tok_no_inv = clean_node ~samples:[
+      sample ~cycle:1 "grade.tokens_out" 12_000.; sample ~cycle:1 "author.tokens_out" 15_000.;
+      sample ~cycle:2 "grade.tokens_out" 15_000.;
+      sample ~cycle:3 "grade.tokens_out" 18_000.;
+    ] () in
+  assert_bool "1/3 partial author tokens_out does not fabricate grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ partial_tok_no_inv ] () ]))));
+  (* 0/3 paired cycles (grade on c1, author only on c2) declines cleanly *)
+  let zero_paired = clean_node ~samples:[
+      sample ~cycle:1 "grade.active_s" 250.; sample ~cycle:1 "grade.tokens_out" 40_000.;
+      sample ~cycle:2 "author.active_s" 80.; sample ~cycle:2 "author.tokens_out" 5_000.;
+    ] () in
+  assert_bool "0 paired cycles declines grade_inversion"
+    (not (has_rule "grade_inversion" (Warden.run (mk_ev [ mk_quest ~nodes:[ zero_paired ] () ]))));
+  (* 1/3 paired where c1 itself genuinely inverts DOES fire and reports 1/3 cycles;
+     also verifies unpaired c2 grade.roles=3 does not dilute c1's paired role count *)
+  let partial_tok_real_inv = clean_node ~samples:[
+      sample ~cycle:1 "grade.tokens_out" 30_000.; sample ~cycle:1 "author.tokens_out" 10_000.;
+      sample ~cycle:1 "grade.roles" 1.;
+      sample ~cycle:2 "grade.tokens_out" 20_000.; sample ~cycle:2 "grade.roles" 3.;
+      sample ~cycle:3 "grade.tokens_out" 20_000.;
+    ] () in
+  let fs_pt = Warden.run (mk_ev [ mk_quest ~nodes:[ partial_tok_real_inv ] () ]) in
+  assert_bool "1/3 genuine paired token inversion fires" (has_rule "grade_inversion" fs_pt);
+  let f_pt = find_rule "grade_inversion" fs_pt in
+  assert_bool "reports 1/3 paired coverage" (Tx.contains f_pt.observed "1/3 cycles");
+  assert_bool "uses paired c1 n_roles=1 not unpaired c2 n_roles=3" (not (Tx.contains f_pt.threshold "3 roles"));
+  (* 3/3 paired time & token inversions report 3/3 cycles *)
+  let three_of_three_time = clean_node ~samples:[
+      sample ~cycle:1 "grade.active_s" 90.; sample ~cycle:1 "author.active_s" 40.;
+      sample ~cycle:2 "grade.active_s" 90.; sample ~cycle:2 "author.active_s" 40.;
+      sample ~cycle:3 "grade.active_s" 90.; sample ~cycle:3 "author.active_s" 40.;
+    ] () in
+  let fs_3t = Warden.run (mk_ev [ mk_quest ~nodes:[ three_of_three_time ] () ]) in
+  assert_bool "3/3 paired time inversion fires" (has_rule "grade_inversion" fs_3t);
+  assert_bool "3/3 time reports 3/3 paired cycles" (Tx.contains (find_rule "grade_inversion" fs_3t).summary "3/3 paired cycles");
+  let three_of_three_tok = clean_node ~samples:[
+      sample ~cycle:1 "grade.tokens_out" 12_000.; sample ~cycle:1 "author.tokens_out" 5_000.;
+      sample ~cycle:2 "grade.tokens_out" 12_000.; sample ~cycle:2 "author.tokens_out" 5_000.;
+      sample ~cycle:3 "grade.tokens_out" 12_000.; sample ~cycle:3 "author.tokens_out" 5_000.;
+    ] () in
+  let fs_3k = Warden.run (mk_ev [ mk_quest ~nodes:[ three_of_three_tok ] () ]) in
+  assert_bool "3/3 paired token inversion fires" (has_rule "grade_inversion" fs_3k);
+  assert_bool "3/3 tok reports 3/3 paired cycles" (Tx.contains (find_rule "grade_inversion" fs_3k).summary "3/3 paired cycles")
 
 let case_plug_6_coverage_gap _ =
   (* modern quest with 0 samples fires *)

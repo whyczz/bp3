@@ -351,10 +351,12 @@ let plug_missing_repo_config ev =
         evidence_ref = "repo:" ^ Layout.manifest_file;
         summary = Layout.manifest_file ^ " missing at repo root; run bp3 init-repo" } ]
 
-(* 2. cycle_outlier: max_cycle > 2 or any cycle's grade time (preferring
-      grade.active_s per cycle, falling back to grade.wall_s) > limit, where
-      limit is explicit ev.ev_grade_wall_s verbatim (Some cap) or role-scaled
-      default (300s for 1-2 roles, 300 + 150 * (n_roles - 2) for >= 3). *)
+(* 2. cycle_outlier (Ticket #133): > 2 distinct handed-off attempt cycles
+      (never raw grade.le_cycle or blocked-only cycles) or any cycle's grade
+      time (preferring grade.active_s per cycle, falling back to grade.wall_s)
+      > limit, where limit is explicit ev.ev_grade_wall_s verbatim (Some cap)
+      or role-scaled default (300s for 1-2 roles, 300 + 150 * (n_roles - 2)
+      for >= 3). *)
 type time_kind = Active | Wall | Mixed
 
 let time_label = function Active -> "active" | Wall -> "wall" | Mixed -> "mixed"
@@ -369,30 +371,54 @@ let pick_cycle_time ~prefix ~cycle (samples : Metrics.sample list) =
   | Some v -> Some (v, Active)
   | None -> Option.map (fun v -> (v, Wall)) (max_of (prefix ^ ".wall_s"))
 
-let pick_node_time_sum ~prefix ~require_positive_active (samples : Metrics.sample list) =
+let sum_cycle_metric ~cycle metric (samples : Metrics.sample list) =
+  List.fold_left (fun acc (s : Metrics.sample) ->
+      if s.cycle = cycle && s.metric = metric then acc +. s.value else acc) 0. samples
+
+let cycle_time_for ~prefix ~require_positive_active ~cycle (samples : Metrics.sample list) =
   let act_m = prefix ^ ".active_s" and wall_m = prefix ^ ".wall_s" in
-  let cycles =
-    samples
-    |> List.filter_map (fun (s : Metrics.sample) ->
-           if s.metric = act_m || s.metric = wall_m then Some s.cycle else None)
+  let has_act = List.exists (fun (s : Metrics.sample) -> s.cycle = cycle && s.metric = act_m) samples in
+  let act_v = if has_act then sum_cycle_metric ~cycle act_m samples else 0. in
+  if has_act && (not require_positive_active || act_v > 0.) then
+    Some (act_v, Active)
+  else if List.exists (fun (s : Metrics.sample) -> s.cycle = cycle && s.metric = wall_m) samples then
+    Some (sum_cycle_metric ~cycle wall_m samples, Wall)
+  else None
+
+let kind_of_paired ~prefix ~require_positive_active cycles samples =
+  let any_act, any_wall =
+    List.fold_left (fun (a, w) c ->
+        match cycle_time_for ~prefix ~require_positive_active ~cycle:c samples with
+        | Some (_, Active) -> (true, w)
+        | Some (_, Wall) -> (a, true)
+        | _ -> (a, w)) (false, false) cycles in
+  match any_act, any_wall with
+  | true, true -> Mixed
+  | true, false -> Active
+  | false, _ -> Wall
+
+type attempt_summary = {
+  as_max_cycle : int;
+  as_handoff_cycles : int list;
+  as_blocked_only_cycles : int list;
+}
+
+let classify_node_attempts (entries : ledger_entry list) : attempt_summary =
+  let non_refused = List.filter (fun e -> not e.le_refused) entries in
+  let as_max_cycle =
+    List.fold_left (fun acc e -> max acc e.le_cycle) 0 non_refused in
+  let as_handoff_cycles =
+    non_refused
+    |> List.filter_map (fun e -> if e.le_edge = "handoff" then Some e.le_cycle else None)
     |> List.sort_uniq Int.compare in
-  let total, any_active, any_wall =
-    List.fold_left (fun (total, any_active, any_wall) c ->
-        let sum_cycle metric =
-          List.fold_left (fun acc (s : Metrics.sample) ->
-              if s.cycle = c && s.metric = metric then acc +. s.value else acc) 0. samples in
-        let has_act = List.exists (fun (s : Metrics.sample) -> s.cycle = c && s.metric = act_m) samples in
-        let act_v = if has_act then sum_cycle act_m else 0. in
-        let use_act = has_act && (not require_positive_active || act_v > 0.) in
-        if use_act then (total +. act_v, true, any_wall)
-        else (total +. sum_cycle wall_m, any_active, true))
-      (0., false, false) cycles in
-  let kind =
-    match any_active, any_wall with
-    | true, true -> Mixed
-    | true, false -> Active
-    | false, _ -> Wall in
-  (total, kind)
+  let blocked_cycles =
+    non_refused
+    |> List.filter_map (fun e ->
+           if e.le_edge = "block" || e.le_to = "blocked" then Some e.le_cycle else None)
+    |> List.sort_uniq Int.compare in
+  let as_blocked_only_cycles =
+    List.filter (fun c -> not (List.mem c as_handoff_cycles)) blocked_cycles in
+  { as_max_cycle; as_handoff_cycles; as_blocked_only_cycles }
 
 (* Pure Layer-1 role and grade-wall resolution (Ticket #40):
    Prefer persisted grade.roles samples (pure SQLite metrics, identical under
@@ -433,11 +459,9 @@ let effective_grade_wall_s ~explicit ~n_roles =
 let plug_cycle_outlier ev =
   List.concat_map (fun qe ->
       List.filter_map (fun ne ->
-          let non_refused = List.filter (fun e -> not e.le_refused) ne.ne_entries in
-          let max_cycle = List.fold_left (fun acc e ->
-              if e.le_edge = "handoff" || e.le_edge = "grade" || e.le_edge = "land" then
-                max acc e.le_cycle
-              else acc) 0 non_refused in
+          let att = classify_node_attempts ne.ne_entries in
+          let n_attempts = List.length att.as_handoff_cycles in
+          let last_attempt_cycle = List.fold_left max 0 att.as_handoff_cycles in
           let grade_cycles =
             ne.ne_samples
             |> List.filter_map (fun (s : Metrics.sample) ->
@@ -458,16 +482,25 @@ let plug_cycle_outlier ev =
                           if (v -. limit) > (best_v -. best_lim) then Some (c, v, kind, limit) else acc
                     else acc)
               None grade_cycles in
-          if max_cycle > 2 then
+          if n_attempts > 2 then
             let extra = match slow_over with
               | Some (_, v, kind, _) -> Printf.sprintf " (max grade %s %.0fs)" (time_label kind) v
               | None -> "" in
+            let n_blocked = List.length att.as_blocked_only_cycles in
+            let observed =
+              if n_blocked = 0 then Printf.sprintf "%d cycles" n_attempts
+              else Printf.sprintf "%d attempt cycles (%d blocked-only)" n_attempts n_blocked in
+            let summary =
+              if n_blocked = 0 then Printf.sprintf "node took %d cycles%s" n_attempts extra
+              else
+                Printf.sprintf "node took %d handed-off attempts (%d blocked-only cycle%s)%s"
+                  n_attempts n_blocked (if n_blocked = 1 then "" else "s") extra in
             Some { rule = "cycle_outlier"; layer = Git; severity = Major;
-                   quest = qe.qe_quest; node = ne.ne_node; cycle = max_cycle;
-                   observed = Printf.sprintf "%d cycles" max_cycle;
+                   quest = qe.qe_quest; node = ne.ne_node; cycle = last_attempt_cycle;
+                   observed;
                    threshold = "> 2 cycles";
-                   evidence_ref = Printf.sprintf "ledger:%s:c%d" ne.ne_node max_cycle;
-                   summary = Printf.sprintf "node took %d cycles%s" max_cycle extra }
+                   evidence_ref = Printf.sprintf "ledger:%s:c%d" ne.ne_node last_attempt_cycle;
+                   summary }
           else match slow_over with
             | Some (c, v, kind, limit) ->
                 let lbl = time_label kind in
@@ -659,30 +692,81 @@ let is_micro_zero_code (ne : node_evidence) =
       String.lowercase_ascii (String.trim lane) = "micro"
   | _ -> false
 
+let paired_cycle_metrics (samples : Metrics.sample list) (cycles : int list) :
+    (int * float * float) list * (int * float * float) list =
+  let uniq_cycles = List.sort_uniq Int.compare cycles in
+  let t_pairs =
+    List.filter_map (fun c ->
+        match cycle_time_for ~prefix:"grade" ~require_positive_active:false ~cycle:c samples,
+              cycle_time_for ~prefix:"author" ~require_positive_active:true ~cycle:c samples with
+        | Some (g, _), Some (a, _) when g > 0. && a > 0. -> Some (c, g, a)
+        | _ -> None) uniq_cycles in
+  let k_pairs =
+    List.filter_map (fun c ->
+        let g = sum_cycle_metric ~cycle:c "grade.tokens_out" samples in
+        let a = sum_cycle_metric ~cycle:c "author.tokens_out" samples in
+        if g > 0. && a > 0. then Some (c, g, a) else None) uniq_cycles in
+  (t_pairs, k_pairs)
+
 let plug_grade_inversion ev =
   List.concat_map (fun qe ->
       List.filter_map (fun ne ->
           if is_micro_zero_code ne then None
           else
-          let (gt, g_kind) = pick_node_time_sum ~prefix:"grade" ~require_positive_active:false ne.ne_samples in
-          let (at, a_kind) = pick_node_time_sum ~prefix:"author" ~require_positive_active:true ne.ne_samples in
-          let go = Metrics.sum_metric ne.ne_samples "grade.tokens_out" in
-          let ao = Metrics.sum_metric ne.ne_samples "author.tokens_out" in
-          let n_roles = effective_role_count ~graders:ev.ev_execution_graders qe ne in
+          let all_cycles =
+            ne.ne_samples
+            |> List.map (fun (s : Metrics.sample) -> s.cycle)
+            |> List.sort_uniq Int.compare in
+          let (t_pairs, k_pairs) = paired_cycle_metrics ne.ne_samples all_cycles in
+          let total_t =
+            all_cycles
+            |> List.filter (fun c ->
+                   match cycle_time_for ~prefix:"grade" ~require_positive_active:false ~cycle:c ne.ne_samples with
+                   | Some (g, _) when g > 0. -> true
+                   | _ -> false)
+            |> List.length
+            |> max (List.length t_pairs) in
+          let total_k =
+            all_cycles
+            |> List.filter (fun c -> sum_cycle_metric ~cycle:c "grade.tokens_out" ne.ne_samples > 0.)
+            |> List.length
+            |> max (List.length k_pairs) in
+          let gt = List.fold_left (fun acc (_, g, _) -> acc +. g) 0. t_pairs in
+          let at = List.fold_left (fun acc (_, _, a) -> acc +. a) 0. t_pairs in
+          let go = List.fold_left (fun acc (_, g, _) -> acc +. g) 0. k_pairs in
+          let ao = List.fold_left (fun acc (_, _, a) -> acc +. a) 0. k_pairs in
+          let paired_k_cycles = List.map (fun (c, _, _) -> c) k_pairs in
+          let n_roles =
+            let paired_samples =
+              List.filter (fun (s : Metrics.sample) -> List.mem s.cycle paired_k_cycles) ne.ne_samples in
+            match max_roles_in_samples paired_samples with
+            | Some n -> n
+            | None -> node_role_count ~graders:ev.ev_execution_graders qe ne.ne_node in
           let role_mult = float_of_int n_roles in
           let cut_mult = cutover_tok_mult ne.ne_diff_churn in
           let tok_mult = 1.5 *. role_mult *. cut_mult in
-          let time_inv = gt > 180. && at > 0. && gt > 1.5 *. at in
-          let tok_inv = tok_inverted ~diff_churn:ne.ne_diff_churn ~grade_out:go ~author_out:ao ~n_roles in
+          let time_inv = t_pairs <> [] && gt > 180. && at > 0. && gt > 1.5 *. at in
+          let tok_inv =
+            k_pairs <> []
+            && tok_inverted ~diff_churn:ne.ne_diff_churn ~grade_out:go ~author_out:ao ~n_roles in
           if time_inv then
+            let paired_t_cycles = List.map (fun (c, _, _) -> c) t_pairs in
+            let g_kind = kind_of_paired ~prefix:"grade" ~require_positive_active:false paired_t_cycles ne.ne_samples in
+            let a_kind = kind_of_paired ~prefix:"author" ~require_positive_active:true paired_t_cycles ne.ne_samples in
             let ratio = gt /. at in
+            let n_t = List.length t_pairs in
+            let observed =
+              if n_t < total_t then
+                Printf.sprintf "grade %.0fs vs author %.0fs (%.2fx; %d/%d cycles)" gt at ratio n_t total_t
+              else
+                Printf.sprintf "grade %.0fs vs author %.0fs (%.2fx)" gt at ratio in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
-                   observed = Printf.sprintf "grade %.0fs vs author %.0fs (%.2fx)" gt at ratio;
+                   observed;
                    threshold = "> 180s & > 1.5x author";
                    evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
-                   summary = Printf.sprintf "grading %s (%.0fs) exceeded 1.5x author %s (%.0fs)"
-                               (time_label g_kind) gt (time_label a_kind) at }
+                   summary = Printf.sprintf "grading %s (%.0fs) exceeded 1.5x author %s (%.0fs) across %d/%d paired cycles"
+                               (time_label g_kind) gt (time_label a_kind) at n_t total_t }
           else if tok_inv then
             let mult_s = fmt_mult tok_mult in
             let floor_k = 25. *. role_mult *. cut_mult in
@@ -695,13 +779,19 @@ let plug_grade_inversion ev =
                 Printf.sprintf "> %s & grade.tokens_out > %s author (%d roles)%s"
                   floor_s mult_s n_roles cut_tag
               else Printf.sprintf "> %s & grade.tokens_out > %s author%s" floor_s mult_s cut_tag in
+            let n_k = List.length k_pairs in
+            let observed =
+              if n_k < total_k then
+                Printf.sprintf "grade %.0f vs author %.0f tok_out (%d/%d cycles)" go ao n_k total_k
+              else
+                Printf.sprintf "grade %.0f vs author %.0f tok_out" go ao in
             Some { rule = "grade_inversion"; layer = Git; severity = Major;
                    quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
-                   observed = Printf.sprintf "grade %.0f vs author %.0f tok_out" go ao;
+                   observed;
                    threshold;
                    evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
-                   summary = Printf.sprintf "grader output tokens (%.0f) exceeded %s author output tokens (%.0f)"
-                     go mult_s ao }
+                   summary = Printf.sprintf "grader output tokens (%.0f) exceeded %s author output tokens (%.0f) across %d/%d paired cycles"
+                     go mult_s ao n_k total_k }
           else None) qe.qe_nodes) ev.ev_quests
 
 (* 6. coverage_gap: grade/handoff edges > 0 with 0 samples; skips legacy pre-metrics quests *)
@@ -1316,10 +1406,7 @@ let is_200k_model m =
 
 let context_limit_of_trace (tr : Tx.joined_trace) : string * int =
   let m = String.lowercase_ascii (String.trim tr.jt_model) in
-  if m = "" || m = "unknown" || m = "other" then
-    if String.starts_with ~prefix:"agy:" tr.jt_run then ("agy", 500_000)
-    else ("claude/pi", 150_000)
-  else if is_1m_model m then (m, 400_000)
+  if is_1m_model m then (m, 400_000)
   else if is_200k_model m then (m, 200_000)
   else if String.starts_with ~prefix:"agy:" tr.jt_run then ("agy", 500_000)
   else ("claude/pi", 150_000)
