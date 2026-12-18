@@ -1,0 +1,508 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-owner-approvals-and-release-ack",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Compact Owner Approvals, Chat-LGTM-Bound Agent Release, and Paste-Safe Human Snippets",
+  "tldr": "Ship compact state-bound human-actor approval, preview-digest chat-LGTM release execution with replay protection, and paste-safe Bash approval blocks.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [121, 122, 131],
+  "chapters": {
+    "shape": {
+      "problem": "Live owner signoffs and releases across `osx-layouts` hit three recurring friction points: (1) approving a `human-actor` node required copying a long desk path and wrapped `bp3 q <quest> approve <node> --reason ...` command that split across lines in narrow terminals (`E_USAGE`, #121); (2) even after the owner explicitly replied `LGTM` to a concrete release preview in chat, the owner still had to run a `BP3_DECIDER=human` shell command—and the first attempt failed `E_DIRTY_TREE` in an unrelated checkout even though `--dry-run` had passed (#122); and (3) multi-line approval/resume/release snippets in skills lacked trailing Bash `\\` continuations (or repeated Pi's `!` prefix), breaking copy-paste in narrow Pi terminals (#131).",
+      "goal": "Remove human approval and release copy-paste friction without weakening bp3's human-consent boundary: (1) extend the existing signed `bp3 q` door with compact `bp3 q approve [<quest> [<node>]]` auto-resolving the sole ready `todo` `human-actor`/`human-gate` node, showing a concise bound summary (`ok`, `quest`, `node`, `kind`, `tldr`, `desk`, `seq`, `head_commit`), and enforcing `--expect-seq` / `--commit` CAS drift checks via `resolve_commit` under `BP3_DECIDER=human` (#121); (2) surface deduplicated `worktree_blockers[]` (via `Worktree.inspect_info`) and a deterministic `preview_digest` (`Digest.to_hex (Digest.string ...)`) in pure read-only `bp3 release --dry-run` (for `<quest>`, `--map`, and `--commit`; keeping `--publish-only` strictly manual), then let agents execute `bp3 release --ack-session <id> --ack-step <n> --preview-digest <digest>` once an owner-originated transcript turn after a concrete release preview confirms that exact preview, claiming single-use replay rejection in append-only SQLite v6 `release_acks` strictly at CAS promotion (never burning acks on pre-CAS failures) and recording `approver`, `executor`, `session_id`, and `turn_step` separately with zero `BP3_DECIDER=human` impersonation (#122); and (3) standardize all human-run skill snippets on paste-safe Bash `\\`-continued fenced blocks with deterministic lint enforcement (#131).",
+      "demo": [
+        "# 1. Compact state-bound human-actor review & approve (#121)",
+        "$ bp3 q approve --show -> {ok:true, quest, node, kind:'human-actor', tldr, desk, seq:1, head_commit:'a4fba1d'}",
+        "$ BP3_DECIDER=human bp3 q approve --expect-seq 1 --commit a4fba1d --reason 'verified live' -> lands node; fails E_STALE_WORLD or E_COMMIT_MISMATCH on state drift",
+        "# 2. Release preview surfaces dirty checkouts & deterministic preview_digest before asking (#122)",
+        "$ bp3 release 2026-12-17-osx-layouts-v1 --dry-run -> {ok:true, ready_to_release:false, worktree_blockers:[{path, branch, changed_count}], preview_digest:'<digest>'}",
+        "# 3. Agent executes release after explicit owner chat LGTM (no BP3_DECIDER=human impersonation, #122)",
+        "$ bp3 release 2026-12-17-osx-layouts-v1 --ack-session <sid> --ack-step <step> --preview-digest <digest> -> verifies owner turn + preceding preview + digest + single-use SQLite ack, promotes, records approver='human' and executor separately; replays fail E_ACK_REPLAY",
+        "# 4. Paste-safe Bash continuation block in skills (#131)",
+        "!BP3_DECIDER=human bp3 q approve \\",
+        "  --expect-seq 1 \\",
+        "  --reason 'verified live'"
+      ],
+      "success_picture": [
+        "`bp3 q approve [<quest> [<node>]]` auto-resolves the sole ready `todo` `human-actor`/`human-gate` node (refusing 0 with `E_NOT_FOUND` and >1 with `E_CONFLICT`), handles pre-git-root `-h`, prints real fields `{ok, quest, node, kind, tldr, desk, seq, head_commit}` with `--show`, resolves `--commit` via `resolve_commit` consistently with `--show`, rejects `--show`/`--expect-seq` on non-approve verbs, and updates completions in `approve.1` with zero new top-level CLI doors (#121).",
+        "`bp3 release --dry-run` (for `<quest>`, `--map`, and `--commit`; keeping `--publish-only` strictly manual `BP3_DECIDER=human`) stays read-only while reusing `Worktree.inspect_info` (deduplicated by `Unix.realpath`) to return `worktree_blockers[]`, `ready_to_release`, and deterministic `preview_digest` (`Digest.to_hex (Digest.string ...)`) bound to `(repo, mode, target, source_sha, target_branch, target_base_sha, tag, no_gh, no_deploy, remote)` (#122).",
+        "`bp3 release --ack-session <id> --ack-step <n> --preview-digest <digest>` rejects `--ack-session latest`, verifies `turn.ht_ts >= source_tip` epoch and a preceding unclipped transcript release preview matching `target_id`/`tag`/`preview_digest` alongside an owner-originated `Tx.human_turn` (rejecting cold subagents, assistant text, quoted LGTMs, node approvals, stale/drifted SHAs, changed publish/deploy scope, and dirty checkouts), runs `merge-tree`/`verify_merged_tree`/`mktag` before claiming single-use `UNIQUE(repo_id, session_id, turn_step)` in append-only SQLite v6 `release_acks` (rolling back on pre-ref-move CAS failure so valid acks are never burned), records `approver`/`executor`/`ack` separately across quest and map releases, and preserves manual `BP3_DECIDER=human` releases (#122).",
+        "All human-facing `approve`, `resume`, and manual `release` snippets across `skills/` (plus local `using-bp3` renders) use short fenced Bash blocks with trailing `\\` (zero trailing spaces) and `!` only on line 1 in Pi, verified by deterministic lint in `test/skills.sh` (#131).",
+        "`./scripts/receipt` (`make check-full`, `scripts/red-first`, test delta) exits 0 across all 4 nodes."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/quest/{main,cli,names,store,release,release_io,metrics_io,tx,worktree,hooks}.ml`, `src/map/{map_release_io,map_store}.ml`, `src/db/db.ml`, `completions/`, `skills/`, and `test/`. Applied Terraform Saved Plan Mode and OWASP ASI02 action-bound approval principles with exact stdlib `Digest.to_hex` digests and intermediate-gate-safe node boundaries.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "src/db/db.ml",
+          "src/quest/cli.ml",
+          "src/quest/names.ml",
+          "src/quest/main.ml",
+          "src/quest/store.ml",
+          "src/quest/release.ml",
+          "src/quest/release_io.ml",
+          "src/quest/metrics_io.ml",
+          "src/quest/tx.ml",
+          "src/quest/worktree.ml",
+          "src/quest/hooks.ml",
+          "src/map/map_release_io.ml",
+          "src/map/map_store.ml",
+          "completions/_bp3",
+          "completions/bp3.bash",
+          "skills/warden/SKILL.md",
+          "skills/induct-quest/SKILL.md",
+          "skills/using-bp3/SKILL.md",
+          "test/skills.sh"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://developer.hashicorp.com/terraform/cli/commands/apply",
+            "takeaway": "Saved Plan Mode binds execution strictly to an immutable reviewed plan artifact/digest and fails closed on state drift or changed execution scope."
+          },
+          {
+            "source": "https://genai.owasp.org/asi02-tool-misuse-and-exploitation/",
+            "takeaway": "High-impact agent tool calls require action-level authorization bound to a pre-execution preview so prompt injection or confused-deputy loops cannot mutate parameters after human consent."
+          },
+          {
+            "source": "https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment",
+            "takeaway": "Bind release/deployment approvals to exact commit SHAs, target branches, and single-use execution provenance while recording approver and executor separately."
+          },
+          {
+            "source": "https://openai.github.io/openai-agents-python/human_in_the_loop/",
+            "takeaway": "Bind HITL approvals to structured interrupted-state identifiers rather than trusting raw assistant-quoted strings."
+          },
+          {
+            "source": "https://www.gnu.org/software/bash/manual/html_node/Escape-Character.html",
+            "takeaway": "Bash treats `\\` as line continuation only when immediately followed by `\\n`; any trailing whitespace breaks multi-line pasted commands."
+          }
+        ],
+        "constraints_challenged": [
+          "Adopted Entry & Exit `simplifier`: extended signed `bp3 q approve` (zero new doors), dropped phantom `evidence`/`confirm_cmd` from `--show`, dropped `--publish-only` from `--dry-run`/`--ack-*` (preserving `release_io.ml:743`), dropped test-only `--dirs` CLI flags (isolating tests via `HOME`), standardized `preview_digest` on stdlib `Digest.to_hex (Digest.string ...)`, and reused `Worktree.inspect_info` (realpath-deduplicated) for `worktree_blockers[]`.",
+          "Adopted Exit `red-chair` #1 & #2: moved `completions/_bp3` + `completions/bp3.bash` + `test/completion.sh` into `approve.1` (satisfying `test/completion.sh:22-25` on `cli.ml`), and included `test/g.sh`, `test/db-backup.sh`, and `test/sqlite-engine-e2e.sh` in `ack.1` for the SQLite v5->v6 bump.",
+          "Adopted Exit `simplifier` #2 & `red-chair` #4/#5: kept `release_acks` strictly append-only keyed by `UNIQUE(repo_id, session_id, turn_step)` (dropping `UNIQUE(repo_id, preview_digest)`, mutable `result_status`, and non-existent `map_events.extra_json`), and claimed `release_acks` strictly after `verify_merged_tree`/`mktag` with rollback on pre-ref-move CAS failure.",
+          "Adopted Exit `red-chair` #6: rejected `--ack-session latest`, enforced `turn.ht_ts >= source_tip` epoch, and verified a preceding unclipped transcript preview matching `target_id`/`tag`/`preview_digest` so an earlier generic LGTM (e.g. Red Ink) can never authorize a release."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Extend `bp3 q approve [<quest> [<node>]]` with zero-arg auto-resolution of the sole ready `todo` `human-actor`/`human-gate` node (`E_NOT_FOUND` / `E_CONFLICT`), pre-git-root `-h`, read-only `--show` (`ok`, `quest`, `node`, `kind`, `tldr`, `desk`, `seq`, `head_commit`), `--expect-seq` / `--commit` CAS checks (`resolve_commit`, matching `--show` target), `reject_approve_flags` on non-approve verbs, and updated shell completions (#121).",
+        "Compute deterministic `preview_digest` (`Digest.to_hex (Digest.string ...)`) in `Release`, add pure owner-turn + preceding-preview consent verification (`verify_release_consent_turn`, rejecting `--ack-session latest`, pre-commit turns, quoted/node/assistant turns), and add append-only SQLite schema v6 `release_acks` table (`UNIQUE(repo_id, session_id, turn_step)`, updating v5->v6 assertions in `test/g.sh`, `test/db-backup.sh`, `test/sqlite-engine-e2e.sh`) (#122).",
+        "Reuse `Worktree.inspect_info` (realpath-deduplicated) during `--dry-run` (`<quest>`, `--map`, `--commit`) to surface `worktree_blockers[]` and `ready_to_release`, wire `--ack-session`, `--ack-step`, `--preview-digest` through `Release_io` and `Map_release_io` (claiming `release_acks` strictly after `verify_merged_tree`/`mktag` with pre-ref-move rollback, replacing hardcoded `~decider:\"human\"` in `Map_release_io`, updating `Hooks.extract_release_action` and `Tx.extract_edge_tag`), and preserve manual `BP3_DECIDER=human` release and `--publish-only` (#122).",
+        "Dedicated `skills.1` node (`lane: micro`, zero `src/` edits) updating `skills/{induct-quest,induct-map,induct-human-in-loop,warden,using-bp3}/SKILL.md`, local `using-bp3` renders, `AGENTS.md`, `CLAUDE.md`, and adding paste-safe Bash continuation lint checks in `test/skills.sh` (#131)."
+      ],
+      "out": [
+        "Adding a new top-level `bp3 approve` CLI door, a `release_previews` SQLite table, `map_events.extra_json`, or test-only `--dirs` CLI flags on `bp3 release`.",
+        "Wiring `--dry-run` or `--ack-*` onto `--publish-only` (stays strictly manual `BP3_DECIDER=human` recovery).",
+        "Allowing `human-actor` nodes to be approved by agents or `human-approved-llm-yolo` (approval remains strictly `BP3_DECIDER=human`).",
+        "Accepting unverified chat claims (`--reason \"owner said lgtm\"`) or `--ack-session latest` without transcript-backed owner turn + preceding preview + `preview_digest` + single-use replay guard."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "`bp3 q approve [<quest> [<node>]] --show [--format json|table]` — read-only compact summary of the pending human approval target.",
+        "`BP3_DECIDER=human bp3 q approve [<quest> [<node>]] [--expect-seq <n>] [--commit <sha>] --reason <text>` — executes human approval with optional CAS sequence and `resolve_commit`-verified HEAD checks.",
+        "`bp3 release (<quest> | --map <slug> | --commit <sha>) --dry-run [flags]` — read-only preview emitting `ready_to_release`, `worktree_blockers[]`, and `preview_digest`.",
+        "`bp3 release (<quest> | --map <slug> | --commit <sha>) --ack-session <id> --ack-step <n> --preview-digest <digest>` — agent-executed release verified against a real owner chat LGTM turn following a concrete release preview (test fixtures isolate transcripts via `HOME`, zero production `--dirs` flags).",
+        "`BP3_DECIDER=human bp3 release ...` (and `--publish-only`) — manual owner release preserved unchanged."
+      ],
+      "outputs": [
+        "`bp3 q approve --show`: `{ok: true, quest, node, kind, tldr, desk, seq, head_commit}`.",
+        "`bp3 release --dry-run`: adds `ready_to_release: bool`, `worktree_blockers: [{path, branch, changed_count}]`, and `preview_digest: string` alongside all existing preview fields.",
+        "`bp3 release` (acked): verdict JSON, `release_acks` row, and quest `promote` `ledger_events.extra_json` record `approver: \"human\"`, `executor: {decider, harness, model}`, `ack: {session_id, turn_step, preview_digest}` (`map_events.decider` records `Store.decider_to_string id.decider`, not hardcoded `human`).",
+        "Skill human-command snippets: fenced `bash` blocks with trailing `\\` (zero trailing spaces) on every non-final line and `!` only on line 1 for Pi."
+      ],
+      "error_codes": [
+        "`E_USAGE` (exit 2): `--show`/`--expect-seq` passed to non-approve verbs, `--ack-session latest`, or `--dry-run --publish-only`.",
+        "`E_NOT_FOUND` (exit 2): zero pending ready `human-actor`/`human-gate` nodes on zero-arg `bp3 q approve`, or `--ack-session` / `--ack-step` not found.",
+        "`E_CONFLICT` (exit 1): multiple pending ready `human-actor`/`human-gate` nodes on zero-arg `bp3 q approve` (facts list candidates).",
+        "`E_STALE_WORLD` (exit 1): `--expect-seq` mismatch on `bp3 q approve`, or live release state/scope no longer matches `--preview-digest` (must re-preview and re-ask).",
+        "`E_COMMIT_MISMATCH` (exit 1): resolved `--commit <sha>` does not match target `head_commit` on `bp3 q approve`.",
+        "`E_ACK_INVALID` (exit 1): referenced turn is not an owner-originated `Tx.human_turn`, came from a cold subagent, predates `source_tip`, lacks a preceding release preview matching `target_id`/`tag`/`preview_digest`, is quoted/assistant text, or is a node approval.",
+        "`E_ACK_REPLAY` (exit 1): `(repo_id, session_id, turn_step)` was already consumed in `release_acks`.",
+        "`E_DIRTY_TREE` (exit 1): target/current checkout is dirty at execution time (already surfaced in `--dry-run` `worktree_blockers[]`).",
+        "`E_HUMAN_REQUIRED` (exit 1): neither `BP3_DECIDER=human` nor complete valid `--ack-session`/`--ack-step`/`--preview-digest` provided."
+      ]
+    },
+    "design": {
+      "summary": "Keep `--dry-run` stateless via stdlib `Digest.to_hex` `preview_digest` + `Worktree.inspect_info`, keep owner-turn extraction on `Metrics_io.load_session_human_turns` + unclipped preceding-preview verification, add one lean append-only SQLite v6 `release_acks` table claimed strictly at CAS promotion, and extend `bp3 q approve` in place with zero new top-level CLI doors.",
+      "data_models": [
+        "type preview_scope = { ps_repo : string; ps_mode : string; ps_target_id : string; ps_source_sha : string; ps_target_branch : string; ps_target_base_sha : string; ps_tag : string option; ps_no_gh : bool; ps_no_deploy : bool; ps_remote : string }",
+        "type ack_proof = { ap_session_id : string; ap_turn_step : int; ap_preview_digest : string; ap_owner_quote : string; ap_turn_ts : string }",
+        "type release_auth = Manual_human | Chat_ack of ack_proof",
+        "SQLite schema v6 append-only table `release_acks`: (id INTEGER PRIMARY KEY, repo_id INTEGER NOT NULL, session_id TEXT NOT NULL, turn_step INTEGER NOT NULL, preview_digest TEXT NOT NULL, approver TEXT NOT NULL, executor_decider TEXT NOT NULL, executor_harness TEXT NOT NULL, executor_model TEXT NOT NULL, mode TEXT NOT NULL, target_id TEXT NOT NULL, release_tag TEXT, created_at TEXT NOT NULL, UNIQUE(repo_id, session_id, turn_step))"
+      ],
+      "state_machine": [
+        "`bp3 q approve` resolution: pre-git-root `-h` -> print help; 0 args -> scan active quests' `todo` `human-actor`/`human-gate` nodes with satisfied deps -> 0 => `E_NOT_FOUND`, 1 => resolved, >1 => `E_CONFLICT`; resolve `head_commit` consistently via `resolve_commit` against the quest desk (when active) else `HEAD`; `--show` => print `{ok, quest, node, kind, tldr, desk, seq, head_commit}` + exit 0; else require `BP3_DECIDER=human` (for `human-actor`), verify `--expect-seq = n_seq` (`E_STALE_WORLD`) and resolved `--commit = head_commit` (`E_COMMIT_MISMATCH`), land node recording `approved_commit` in `extra_json`.",
+        "Acked `bp3 release` (`<quest>`, `--map`, `--commit`): compute `preview_scope` + `preview_digest` + `Worktree.inspect_info` `worktree_blockers[]` (realpath-deduplicated) -> if `--dry-run`, return read-only JSON (`ready_to_release = (blockers = [])`) -> on real run without `BP3_DECIDER=human`, validate `--ack-session` (`<> \"latest\"`), `--ack-step`, `--preview-digest = computed_digest` (`E_STALE_WORLD`), `blockers = []` (`E_DIRTY_TREE`), owner `Tx.human_turn` (`ht_ts >= source_tip` epoch + preceding transcript preview matching `target_id`/`tag`/`preview_digest` -> else `E_ACK_INVALID`), run `merge-tree`/`verify_merged_tree`/`plumbing_commit`/`mktag`, claim `(repo_id, session_id, turn_step)` in `release_acks` inside `BEGIN IMMEDIATE` (`E_ACK_REPLAY` on dup), run `try_atomic_cas_update` (deleting the pending `release_acks` row if CAS fails with zero git ref moves so valid acks are never burned)."
+      ],
+      "functions": [
+        "Release.preview_digest_of_scope : preview_scope -> string (canonical JSON serialization -> stdlib `Digest.to_hex (Digest.string ...)`)",
+        "Release.verify_release_consent_turn : target_id:string -> tag:string option -> preview_digest:string -> source_commit_ts:float option -> preceding_text:string -> Tx.human_turn -> (string, string) result",
+        "Db.migrate_v5_to_v6 : Sqlite3.db -> unit (additive `CREATE TABLE IF NOT EXISTS release_acks ...`, `PRAGMA user_version = 6`)",
+        "Release_io.collect_worktree_blockers : string list -> (string * string * int) list (reuses `Worktree.inspect_info` deduplicated by `Unix.realpath`)",
+        "Release_io.validate_release_auth : opts -> preview_scope -> source_commit_ts:float option -> (release_auth, cli_err) result and Release_io.claim_release_ack / rollback_release_ack",
+        "Main.resolve_pending_approval : quest:string option -> node:string option -> (string * string, cli_err) result and Main.reject_approve_flags : Cli.flags -> unit"
+      ],
+      "layout": [
+        "src/quest/cli.ml & src/quest/names.ml — add `--expect-seq`, `--show`, `E_STALE_WORLD`, `E_ACK_INVALID`, `E_ACK_REPLAY`",
+        "src/quest/main.ml — compact `bp3 q approve [<quest> [<node>]]` auto-resolution, pre-git-root `-h`, `--show` summary, consistent `resolve_commit` `head_commit` + `--expect-seq`/`--commit` CAS checks, and `reject_approve_flags` on non-approve commands",
+        "src/db/db.ml — additive SQLite schema v6 append-only `release_acks` table (`UNIQUE(repo_id, session_id, turn_step)`), updating v5->v6 assertions in `test/g.sh`, `test/db-backup.sh`, and `test/sqlite-engine-e2e.sh`",
+        "src/quest/release.ml — pure `preview_scope`, `preview_digest_of_scope` (`Digest.to_hex`), and `verify_release_consent_turn` (timestamp + preceding-preview + non-quoted consent checks)",
+        "src/quest/release_io.ml, src/map/map_release_io.ml, src/quest/hooks.ml, src/quest/tx.ml — reuse `Worktree.inspect_info` for `--dry-run` `worktree_blockers[]`, wire `validate_release_auth` + post-verify `release_acks` claim/rollback across `<quest>`/`--map`/`--commit`, replace hardcoded `~decider:\"human\"` in `Map_release_io`, and recognize new release/approve forms in `Hooks.extract_release_action` and `Tx.extract_edge_tag`",
+        "completions/_bp3 & completions/bp3.bash — add `--show`/`--expect-seq` in `approve.1` and `--ack-session`/`--ack-step`/`--preview-digest` in `release.1`",
+        "test/unit/{test_main,test_db,test_release}.ml & test/{g,db-backup,sqlite-engine-e2e,release-door,map,completion}.sh — unit and end-to-end fixtures",
+        "skills/{induct-quest,induct-map,induct-human-in-loop,warden,using-bp3}/SKILL.md, .agents/.claude/.pi local renders, AGENTS.md, CLAUDE.md, test/skills.sh — dedicated `skills.1` node (#131)"
+      ],
+      "names": [
+        "`bp3 q approve [<quest> [<node>]] --show | --expect-seq <n>`: compact owner approval door under signed `bp3 q`.",
+        "`preview_digest`: deterministic stdlib `Digest.to_hex` hash binding `(repo, mode, target, source_sha, target_branch, target_base_sha, tag, no_gh, no_deploy, remote)`.",
+        "`worktree_blockers[]` & `ready_to_release`: read-only cleanliness diagnostics via `Worktree.inspect_info` emitted by `bp3 release --dry-run` before asking the owner.",
+        "`release_acks`: append-only SQLite v6 table keyed by `UNIQUE(repo_id, session_id, turn_step)` enforcing single-use replay rejection and separate `(approver, executor, session_id, turn_step)` audit.",
+        "`E_STALE_WORLD` / `E_ACK_INVALID` / `E_ACK_REPLAY`: explicit refusal codes for drift, invalid/forged consent, and replay."
+      ],
+      "concepts": [
+        "Saved-Plan Preview Digest: `--dry-run` stays 100% read-only yet produces a deterministic `Digest.to_hex` of the exact SHAs, tag, and publish/deploy scope; any drift between preview and execution fails `E_STALE_WORLD` before git refs move.",
+        "Preview-Contextualized Owner Provenance: agent execution never impersonates `BP3_DECIDER=human`; `bp3 release` verifies an actual owner-originated `Tx.human_turn` occurring after `source_tip` and directly after a concrete release preview in the same explicit session (rejecting `--ack-session latest`, assistant text, cold subagents, quoted LGTMs, and generic Red Ink/node approvals).",
+        "CAS-Aligned Single-Use Replay Guard: claiming `(repo_id, session_id, turn_step)` strictly after `verify_merged_tree`/`mktag` (with rollback if CAS fails before any ref moves) prevents replay without permanently burning valid acks on transient pre-CAS failures.",
+        "Paste-Safe Continuation Blocks: short fenced Bash blocks with trailing `\\` (zero trailing spaces) and `!` only on line 1 in Pi guarantee a single atomic command on narrow-terminal copy-paste."
+      ],
+      "pseudocode": [
+        "def run_acked_release(opts: Opts, scope: PreviewScope, src_ts: float | None):",
+        "    blockers = collect_worktree_blockers(realpath_dedup([cwd] + target_wts))",
+        "    digest = preview_digest_of_scope(scope)",
+        "    if opts.dry_run: return Ok(preview_json(scope, digest, blockers))",
+        "    if blockers: return Err(E_DIRTY_TREE, blockers=blockers)",
+        "    auth = validate_release_auth(opts, scope, digest, src_ts)?  # rejects latest, pre-src_ts, missing preview, quoted/node LGTM",
+        "    commit_and_tag = build_and_verify_tree_and_tag(scope)?    # merge-tree + verify_merged_tree + mktag BEFORE claiming ack",
+        "    ack_row = claim_release_ack_tx(db, scope, auth)?          # UNIQUE(repo_id, session_id, turn_step) -> E_ACK_REPLAY",
+        "    match try_atomic_cas_update(commit_and_tag):",
+        "        case Err(e): rollback_release_ack(db, ack_row); return Err(e)",
+        "        case Ok(res): return Ok(record_and_emit(res, auth))"
+      ],
+      "diagrams": [
+        {
+          "title": "Preview-Bound Chat-LGTM Release Flow (#122)",
+          "format": "ascii",
+          "lines": [
+            "  Agent runs `bp3 release <q> --dry-run` (read-only)",
+            "        ├─ Worktree.inspect_info -> worktree_blockers[] != [] -> surface BEFORE asking owner",
+            "        └─ ready_to_release=true + preview_digest=<digest>",
+            "                    │ (agent presents concrete preview in chat)",
+            "                    ▼",
+            "  Owner replies `LGTM` at (session_id, turn_step)",
+            "                    ▼",
+            "  Agent runs `bp3 release <q> --ack-session <sid> --ack-step <n> --preview-digest <digest>`",
+            "        ├─ 1. Reject latest; recompute preview_digest -> drift => E_STALE_WORLD",
+            "        ├─ 2. Check worktree_blockers == [] -> dirty => E_DIRTY_TREE",
+            "        ├─ 3. Verify owner Tx.human_turn (>= source_tip + preceding preview) -> else E_ACK_INVALID",
+            "        ├─ 4. merge-tree + verify_merged_tree + mktag",
+            "        ├─ 5. Claim (repo_id, session_id, turn_step) in SQLite release_acks -> dup => E_ACK_REPLAY",
+            "        └─ 6. Atomic CAS promote (rollback ack on pre-ref-move fail) + separate approver/executor"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a new top-level `bp3 approve` door and `approval_requests` SQLite table for #121",
+          "why_rejected": "Requires a new signed top-level CLI surface and mutable request table; extending existing `bp3 q approve [<quest> [<node>]]` with `--show`/`--expect-seq`/`--commit` reuses `nodes.n_seq` CAS with zero new doors or tables."
+        },
+        {
+          "option": "Add `UNIQUE(repo_id, preview_digest)` and claim `release_acks` before `verify_merged_tree`",
+          "why_rejected": "Permanently poisons a valid `preview_digest` and burns an owner ack if `verify_merged_tree` or a transient lock fails before any git ref moves; keying strictly by `UNIQUE(repo_id, session_id, turn_step)` and claiming post-verify with pre-ref-move rollback is safe and retryable."
+        },
+        {
+          "option": "Let the agent pass `BP3_DECIDER=human --reason 'owner said lgtm'` after chat approval",
+          "why_rejected": "Indistinguishable from impersonation, vulnerable to prompt injection, has no replay guard, and conflates approver with executor (explicitly rejected by Ticket #122)."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "An agent supplies an earlier generic `\"LGTM\"` turn from Red Ink or node approval as release consent",
+          "mitigation": "`verify_release_consent_turn` enforces `turn.ht_ts >= source_tip` epoch and scans unclipped preceding transcript steps for a concrete release preview matching `target_id`/`tag`/`preview_digest`, rejecting earlier generic LGTMs with `E_ACK_INVALID`."
+        },
+        {
+          "scenario": "A commit lands on `master` or `--no-gh`/`--no-deploy` is toggled between `--dry-run` and execution",
+          "mitigation": "Recomputed `preview_digest` differs from `--preview-digest`; `bp3 release` refuses `E_STALE_WORLD` before touching git refs."
+        },
+        {
+          "scenario": "`verify_merged_tree` or a transient git ref lock fails before git refs move",
+          "mitigation": "`release_acks` is claimed only after `verify_merged_tree`/`mktag` and rolled back if `try_atomic_cas_update` fails with zero ref moves, while successful releases enforce `E_ACK_REPLAY` permanently."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "No new top-level CLI door for #121",
+        "before": "Approving `human-actor` required typing full `BP3_DECIDER=human bp3 q <quest> approve <node> --reason ...` with no state-drift check.",
+        "after": "Extend signed `bp3 q approve [<quest> [<node>]]` with auto-resolution, `--show` (`ok`, `quest`, `node`, `kind`, `tldr`, `desk`, `seq`, `head_commit`), and `--expect-seq`/`--commit` CAS verification.",
+        "owner_words": "\"all 5, quest up\" + \"imo separate quests, and 122, 134 bundled imo\"",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Stateless `--dry-run` + append-only SQLite v6 `release_acks` for #122",
+        "before": "Owner always had to run a `BP3_DECIDER=human` shell command for `bp3 release`, and `--dry-run` skipped cleanliness checks.",
+        "after": "`--dry-run` stays read-only, surfaces `Worktree.inspect_info` `worktree_blockers[]` + `Digest.to_hex` `preview_digest` (excluding manual `--publish-only`), and `bp3 release` verifies owner transcript turns + preceding preview + single-use `(repo_id, session_id, turn_step)` replay guard.",
+        "owner_words": "\"all 5, quest up\" + Ticket #122: \"you should be able to bp3 release once you get a human lgtm ack\"",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "red-chair.intermediate-completion-break",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Adding --show and --expect-seq to src/quest/cli.ml in approve.1 without updating completions breaks test/completion.sh:22-25 during make check-full.",
+          "evidence": "test/completion.sh:22-25, src/quest/cli.ml:19-132",
+          "disposition": "settled",
+          "resolution": "Moved `completions/_bp3`, `completions/bp3.bash`, and `test/completion.sh` updates for `--show`/`--expect-seq` directly into `approve.1`."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "red-chair.intermediate-schema-v6-break",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Bumping Db.current_version from 5 to 6 in ack.1 breaks hardcoded schema_version == 5 assertions in test/g.sh, test/db-backup.sh, and test/sqlite-engine-e2e.sh.",
+          "evidence": "test/g.sh:1599, test/db-backup.sh:33,93, test/sqlite-engine-e2e.sh:372,383",
+          "disposition": "settled",
+          "resolution": "Added `test/g.sh`, `test/db-backup.sh`, and `test/sqlite-engine-e2e.sh` to `ack.1.output` to update schema_version assertions from 5 to 6."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "--publish-only contradicts --dry-run (release_io.ml:743), phantom evidence/confirm_cmd do not exist on node_spec, and test-only --dirs flags pollute production bp3 release CLI.",
+          "evidence": "src/quest/release_io.ml:651-744, src/quest/quest_spec.ml:130-145",
+          "disposition": "settled",
+          "resolution": "Kept `--publish-only` strictly manual `BP3_DECIDER=human`, dropped phantom `evidence`/`confirm_cmd` from `--show`, and isolated `test/release-door.sh` via `HOME` instead of `--dirs` flags."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.ack-burned-before-cas",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Claiming UNIQUE(repo_id, preview_digest) before verify_merged_tree/CAS burns valid acks on pre-CAS failures, and map_events has no extra_json column.",
+          "evidence": "src/db/db.ml:403-417, src/quest/release_io.ml:391-445,1100-1105",
+          "disposition": "settled",
+          "resolution": "Keyed append-only `release_acks` strictly by `UNIQUE(repo_id, session_id, turn_step)`, dropped `map_events.extra_json` (recording real decider in `map_events.decider`), and claimed `release_acks` strictly post-verify with rollback on pre-ref-move CAS failure."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.generic-lgtm-replay-gap",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Generic earlier LGTM turns (e.g. Red Ink) or --ack-session latest could spoof release consent when ht_agent_asked is clipped to 300 chars.",
+          "evidence": "src/quest/tx.ml:49, src/quest/metrics_io.ml:832",
+          "disposition": "settled",
+          "resolution": "Node `ack.1` and `release.1` reject `--ack-session latest`, require `ht_ts >= source_tip` epoch, and verify an unclipped preceding release preview matching `target_id`/`tag`/`preview_digest`."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "red-chair.approve-cwd-head-and-flag-leaks",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "bp3 q approve --commit needs resolve_commit parity with --show, non-approve verbs must reject --show/--expect-seq, and skills.1 must sync local using-bp3 renders + BP3_DB isolation.",
+          "evidence": "src/quest/main.ml:12-13,808,1676-1677, test/skills.sh:21-26,1342-1352",
+          "disposition": "settled",
+          "resolution": "Settled in `approve.1` (consistent `resolve_commit`, `reject_approve_flags`, pre-git-root `-h`) and `skills.1` (3 local `using-bp3` renders + `BP3_DB=$(mktemp)` + updated `test/skills.sh` assertions)."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "scaling.merging-is-its-own",
+        "review-loops.evidence-not-done-every"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-approve-1-compact-human-actor-approve-and-cas",
+        "node": "approve.1",
+        "title": "compact-human-actor-approve-and-cas",
+        "tldr": "Add compact auto-resolved bp3 q approve --show and --expect-seq/--commit CAS checks with completion parity.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Eliminate long fragile `human-actor` approval commands (#121) by extending `bp3 q approve [<quest> [<node>]]` with sole-pending auto-resolution, pre-git-root `-h`, compact `--show` review output, `--expect-seq` / `--commit` CAS verification via `resolve_commit`, `reject_approve_flags` on non-approve verbs, and completion updates.",
+        "output": "src/quest/cli.ml, src/quest/names.ml, src/quest/main.ml, completions/_bp3, completions/bp3.bash, test/unit/test_main.ml, test/g.sh, test/completion.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 q approve [<quest> [<node>]] --show [--format json|table]` and `BP3_DECIDER=human bp3 q approve [<quest> [<node>]] [--expect-seq <n>] [--commit <sha>] --reason <text>`."
+            ],
+            "outputs": [
+              "Compact JSON/table summary `{ok, quest, node, kind, tldr, desk, seq, head_commit}` and `approve` ledger event preserving `approved_commit` in `extra_json`."
+            ],
+            "error_codes": [
+              "`E_USAGE` (`--show`/`--expect-seq` on non-approve verbs), `E_NOT_FOUND` (0 pending), `E_CONFLICT` (>1 pending), `E_STALE_WORLD` (`--expect-seq` drift), `E_COMMIT_MISMATCH` (`--commit` drift), `E_HUMAN_REQUIRED` (non-human decider on `human-actor`)."
+            ]
+          },
+          "design": {
+            "summary": "Add `--show` and `--expect-seq` to `Cli.flags` + `completions/_bp3`/`completions/bp3.bash`, add pre-git-root `-h` arm and `reject_approve_flags` on non-approve verbs in `main.ml`, implement `resolve_pending_approval`, resolve `head_commit` consistently via `resolve_commit` against the active quest desk else `HEAD`, verify `n_seq` and `head_commit` before landing, and record `approved_commit` in `extra_json`.",
+            "pseudocode": [
+              "def resolve_pending_approval(q_opt, n_opt):",
+              "    if q_opt and n_opt: return Ok((q_opt, n_opt))",
+              "    cands = ready_todo_human_nodes(filter_quest=q_opt)",
+              "    if len(cands) == 0: return Err(E_NOT_FOUND)",
+              "    if len(cands) > 1: return Err(E_CONFLICT, candidates=cands)",
+              "    return Ok(cands[0])"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove zero-arg `bp3 q approve --show` and `BP3_DECIDER=human bp3 q approve --expect-seq <n> --commit <sha>` succeed on a sole pending `human-actor`, refuse non-human deciders, refuse changed seq/commit state, reject `--show`/`--expect-seq` on non-approve verbs, and keep `test/completion.sh` green.",
+          "prove_by": [
+            "OUnit2 + `test/g.sh` tests for 0 pending (`E_NOT_FOUND`), 1 pending (`--show` + approve with short SHA via `resolve_commit`), 2 pending (`E_CONFLICT`), and `--show`/`--expect-seq` refused on non-approve verbs (`E_USAGE`).",
+            "State-drift tests in `test/g.sh`: advancing `seq` or `head_commit` between `--show` and `approve` refuses `E_STALE_WORLD` / `E_COMMIT_MISMATCH` with 0 ledger writes; `human-actor` still refuses agent/yolo (`E_HUMAN_REQUIRED`).",
+            "`test/completion.sh` passes with `--show` and `--expect-seq` registered."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #121.",
+          "trace": [
+            "Ticket #121"
+          ]
+        }
+      },
+      {
+        "id": "node-ack-1-release-preview-digest-and-ack-store",
+        "node": "ack.1",
+        "title": "release-preview-digest-and-ack-store",
+        "tldr": "Add stdlib Digest preview_digest, owner-turn + preview consent verifier, and append-only SQLite v6 release_acks table.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-approve-1-compact-human-actor-approve-and-cas"
+        ],
+        "intent": "Build the pure security core and SQLite v6 append-only replay table for chat-LGTM-bound releases (#122), keeping all existing schema_version shell tests green on this intermediate node.",
+        "output": "src/db/db.ml, src/quest/release.ml, test/unit/test_db.ml, test/unit/test_release.ml, test/g.sh, test/db-backup.sh, test/sqlite-engine-e2e.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`preview_scope` record (repo, mode, target, source_sha, target_branch, target_base_sha, tag, no_gh, no_deploy, remote), `source_commit_ts`, preceding transcript preview text, and owner-originated `Tx.human_turn`."
+            ],
+            "outputs": [
+              "Deterministic hex `preview_digest` (`Digest.to_hex (Digest.string ...)`), pure consent verification result `(owner_quote, reason) result`, and append-only SQLite schema v6 `release_acks` table keyed by `UNIQUE(repo_id, session_id, turn_step)`."
+            ],
+            "error_codes": [
+              "`E_STALE_WORLD`, `E_ACK_INVALID`, `E_ACK_REPLAY` (already reserved in `Names`)."
+            ]
+          },
+          "design": {
+            "summary": "Add additive `migrate_v5_to_v6` creating append-only `release_acks` (`UNIQUE(repo_id, session_id, turn_step)`, plus `claim_release_ack` / `rollback_release_ack`) in `src/db/db.ml`, update hardcoded schema_version 5->6 assertions in `test/g.sh`, `test/db-backup.sh`, and `test/sqlite-engine-e2e.sh`, and add pure `Release.preview_digest_of_scope` + `Release.verify_release_consent_turn` (checking `ht_ts >= source_commit_ts`, preceding release preview match, and non-quoted/non-node positive release consent).",
+            "pseudocode": [
+              "def verify_release_consent_turn(scope, src_ts, preceding_text, turn: HumanTurn) -> Result[str, str]:",
+              "    if turn.source not in ('user_input', 'ask_question'): return Err('not_owner_turn')",
+              "    if src_ts is not None and turn.ht_ts < src_ts: return Err('predates_source_commit')",
+              "    if not preview_matches_scope(preceding_text, scope): return Err('missing_release_preview')",
+              "    if is_quoted_or_negated(turn.human_said) or looks_like_node_approval_only(turn.human_said): return Err('not_release_consent')",
+              "    return Ok(turn.human_said) if has_positive_release_ack(turn.human_said) else Err('missing_release_consent')"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove `preview_digest_of_scope` changes on any SHA/tag/publish/deploy drift, `verify_release_consent_turn` rejects generic earlier LGTMs (missing preview or pre-commit), quoted/negated/node-only turns while accepting explicit owner release LGTM, and SQLite v5->v6 migration enforces single-use `(repo_id, session_id, turn_step)` uniqueness.",
+          "prove_by": [
+            "OUnit2 + QCheck tests in `test/unit/test_release.ml`: toggling `no_gh`, `no_deploy`, `source_sha`, `target_base_sha`, or `tag` strictly changes `preview_digest`; earlier generic `lgtm` without matching preceding preview, pre-commit `lgtm`, quoted `\"lgtm\"`, `don't release`, and node-approval text all fail `verify_release_consent_turn`.",
+            "OUnit2 tests in `test/unit/test_db.ml` + `test/g.sh`, `test/db-backup.sh`, `test/sqlite-engine-e2e.sh`: v5 DB migrates cleanly to v6, `release_acks` accepts first insert and rejects duplicate `(repo_id, session_id, turn_step)`, and rollback clears failed pre-CAS rows."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first unit proofs and all schema v6 shell suites green.",
+          "trace": [
+            "Ticket #122"
+          ]
+        }
+      },
+      {
+        "id": "node-release-1-wire-acked-release-for-quests-and-maps",
+        "node": "release.1",
+        "title": "wire-acked-release-for-quests-and-maps",
+        "tldr": "Surface dry-run desk blockers and preview_digest, and wire verified chat-LGTM release through quest and map releases.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-ack-1-release-preview-digest-and-ack-store"
+        ],
+        "intent": "Wire `Worktree.inspect_info`-based `--dry-run` cleanliness prechecks (`worktree_blockers[]`, `ready_to_release`, `preview_digest`) and verified chat-LGTM execution (`--ack-session`, `--ack-step`, `--preview-digest`) through `Release_io` (`<quest>`, `--commit`) and `Map_release_io` (`--map`) while keeping manual `BP3_DECIDER=human` release and `--publish-only` intact (#122).",
+        "output": "src/quest/release_io.ml, src/map/map_release_io.ml, src/quest/hooks.ml, src/quest/tx.ml, completions/_bp3, completions/bp3.bash, test/release-door.sh, test/map.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 release (<quest> | --map <slug> | --commit <sha>) --dry-run` and `bp3 release ... --ack-session <id> --ack-step <n> --preview-digest <digest>` (plus manual `BP3_DECIDER=human` and `--publish-only`)."
+            ],
+            "outputs": [
+              "Read-only `--dry-run` reports `ready_to_release`, deduplicated `worktree_blockers[]`, and `preview_digest`; real acked release verifies owner turn + preceding preview, builds/verifies merged tree before claiming `release_acks`, rolls back on pre-ref-move CAS failure, and records `approver: \"human\"`, `executor`, `session_id`, and `turn_step` separately (replacing hardcoded `~decider:\"human\"` in `Map_release_io`)."
+            ],
+            "error_codes": [
+              "`E_USAGE` (`--ack-session latest` or `--dry-run --publish-only`), `E_HUMAN_REQUIRED`, `E_STALE_WORLD`, `E_ACK_INVALID`, `E_ACK_REPLAY`, `E_DIRTY_TREE`."
+            ]
+          },
+          "design": {
+            "summary": "Reuse `Worktree.inspect_info` (deduplicated by `Unix.realpath`) in `--dry-run` and real runs, wire `validate_release_auth` (using `Metrics_io.load_session_human_turns` + unclipped preceding-step preview scan, refusing `--ack-session latest`) + post-verify `claim_release_ack` with pre-ref-move rollback across `Release_io` and `Map_release_io`, update `Hooks.extract_release_action`, `Tx.extract_edge_tag`, and shell completions.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove the full chat-LGTM release matrix end-to-end across quests and maps (using `HOME`-isolated transcript fixtures): happy path, dirty checkout surfaced in `--dry-run`, stale/wrong/generic-LGTM/latest ack, changed publish scope, pre-CAS retry without burning ack, post-promote replay rejection, and manual owner release.",
+          "prove_by": [
+            "`test/release-door.sh` fixtures (`HOME=\"$work/home\"`): (1) dirty checkout surfaces `ready_to_release=false` + deduplicated `worktree_blockers[]` in `--dry-run` and fails `E_DIRTY_TREE` on apply; (2) valid owner turn after release preview + matching `preview_digest` releases without `BP3_DECIDER=human` and records separate `approver` and `executor`; (3) `--ack-session latest`, generic earlier LGTM, quoted/node-approval ack fail `E_USAGE`/`E_ACK_INVALID`; (4) commit drift or toggling `--no-gh`/`--no-deploy` fails `E_STALE_WORLD`; (5) duplicate invocation after promote fails `E_ACK_REPLAY`; (6) manual `BP3_DECIDER=human` release and `--publish-only` still succeed.",
+            "`test/map.sh` fixture verifying acked `--map` release records `approver` and `executor` separately (`map_events.decider = \"agent\"`, `release_acks.approver = \"human\"`)."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs across `test/release-door.sh` and `test/map.sh`.",
+          "trace": [
+            "Ticket #122"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-paste-safe-approval-and-acked-release-skills",
+        "node": "skills.1",
+        "title": "paste-safe-approval-and-acked-release-skills",
+        "tldr": "Update skills and local renders for compact approve, chat-LGTM release, and paste-safe Bash continuation blocks.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-approve-1-compact-human-actor-approve-and-cas",
+          "node-release-1-wire-acked-release-for-quests-and-maps"
+        ],
+        "intent": "Resolve #131 and align Warden/Induct/using-bp3 skill guidance (plus local `using-bp3` dev renders) with #121 and #122 (zero `src/` or `scripts/` edits per step 6.6).",
+        "output": "skills/{induct-quest,induct-map,induct-human-in-loop,warden,using-bp3}/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "All human-facing `approve`, `resume`, and manual `release` command blocks in bp3 skills."
+            ],
+            "outputs": [
+              "Short fenced Bash blocks with trailing `\\` (zero trailing spaces) on every non-final line, `!` strictly on line 1 for Pi, intact quoted arguments, plus documented chat-LGTM release preview/ack flow."
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Replace wrapped inline `BP3_DECIDER=human ...` snippets across the 5 skill files, local `using-bp3` renders, and `AGENTS.md`/`CLAUDE.md` with paste-safe `\\`-continued fenced Bash blocks + compact `bp3 q approve` + chat-LGTM `bp3 release` flow, sync `test/skills.sh:1342-1352`, and add a deterministic lint check in `test/skills.sh` verifying zero trailing spaces after `\\` and single-line-1 `!` usage.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove every human approval/resume/release snippet in bp3 skills is paste-safe in a narrow Pi terminal (running as exactly one Bash command with intact arguments) and passes skill lint/install tests in scratch HOME + BP3_DB.",
+          "prove_by": [
+            "`test/skills.sh` parses fenced human command blocks in `skills/`, verifying zero trailing spaces after `\\`, `!` only on line 1, and `bash -n` syntax validity as one single command.",
+            "`BP3_DB=$(mktemp) HOME=$(mktemp -d) BP3_COMPLETIONS_DIR=$(mktemp -d) ./bin/bp3 skills install --harness=all` and `make lint` exit 0."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with zero edits under `src/` or `scripts/`.",
+          "trace": [
+            "Ticket #121",
+            "Ticket #122",
+            "Ticket #131"
+          ]
+        }
+      }
+    ]
+  }
+}

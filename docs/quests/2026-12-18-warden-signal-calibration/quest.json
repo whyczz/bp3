@@ -1,0 +1,458 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-warden-signal-calibration",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Warden Signal Calibration: Model-Aware Context Limits, OCaml Coverage Diffs, Red Ink Joins, and Cycle Pairing",
+  "tldr": "Calibrate bp3 warden with model-aware context limits, OCaml comment/fixture coverage classification, Red Ink session joins, paired grade_inversion, and blocked-cycle separation.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [105, 111, 112, 115, 117, 133],
+  "chapters": {
+    "shape": {
+      "problem": "Real quest runs across Margin, Book Eater, and Predictor exposed six systematic false-positive and attribution gaps in `bp3 warden` and author timing: (1) `plug_context_bloat` hardcodes 120k/150k limits by harness prefix rather than the session's actual model, firing noisy `compact_advisory`/`context_bloat` alerts on 1M-context models (#105); (2) `plug_post_land_commits` flags test additions accompanied by an OCaml comment-only production edit as `major post_land_bugfix` (#111) and rejects test-only OCaml fixture extensions containing replacement lines (#112); (3) `load_red_ink_human_turns` misses owner Red Ink turns after draft release or session compaction, firing six false `red_ink_lgtm_unverified` hits (#115); (4) `plug_grade_inversion` sums grade durations and tokens across all cycles against partial author timing (`1/3`), fabricating `grade_inversion` (#117); and (5) `plug_cycle_outlier` counts blocked-only cycles as rework while `author.wall_s` charges blocked dwell time to authoring (#133).",
+      "goal": "Eliminate all six calibration bugs inside `src/warden/`, `src/red_ink/`, and `src/quest/` with zero SQLite schema bump, zero skill-prose bloat, and zero weakened safety checks: (1) thread `jt_model` onto `Tx.joined_trace`, accept exact 1M/200k model IDs cleanly in `Metrics.model_ok`, and derive `compact_advisory`/`context_bloat` from `context_limit_of_trace` (`400k` effective ceiling / `320k` advisory for 1M-class models to prevent context rot, `200k` / `160k` for 200k-class models, harness fallback only when model is unknown) (#105); (2) pair BOTH time (`1.5x` multiplier preserved) and `tokens_out` strictly per cycle in `plug_grade_inversion` (deleting `pick_node_time_sum`) (#117), count attempt cycles strictly from `handoff` cycles (never raw `grade.le_cycle`) in `plug_cycle_outlier`, subtract ledger `blocked` dwell via `Tx.measure (Tx.inter ...)` from `author.wall_s`, and register `cycle.blocked_s` in `Metrics.registry` (#133); (3) delete `Warden.needs_test_patch` and `is_strengthening_test_patch` in favor of file-split diff inspection with an OCaml lexical token normalizer (`'a` type-var & string-safe) for comment-only production deltas (#111) and per-hunk assertion non-weakening + file-level net code growth on non-assertion OCaml fixture hunks (#112); and (4) replace `Red_ink.s_session_id` with `s_session_ids : string list` populated via `BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in` on every transition and unify `load_human_log_target`, `load_red_ink_human_turns`, and `load_map` onto one shared scoped loader (#115).",
+      "demo": [
+        "# 1. Model-aware context thresholds (#105): 1M model at 140k emits 0 findings; 200k model at 165k fires compact_advisory; 1M at 330k fires compact_advisory",
+        "$ bp3 warden <quest> --format json -> 0 context_bloat on gemini-4-neon@140k; fires on astra/200k@165k and neon@330k+",
+        "# 2. Paired-cycle grade_inversion (#117) and blocked-only cycle separation (#133)",
+        "$ bp3 warden <quest> && bp3 q <quest> metrics r -> 1/3 partial author cycle pairs c1 only (time + tokens_out); needs_fix -> block -> resume -> ship shows 2 handed-off attempts + 1 blocked-only cycle (0 false cycle_outlier) and excludes blocked dwell from author.wall_s",
+        "# 3. OCaml comment-only + test-fixture post-land classification (#111, #112)",
+        "$ bp3 warden <quest> --format json -> comment-only src/*.ml + test/*.ml and test-only fixture extension classify as minor post_land_test_coverage; string-literal or weakened-assertion edit stays major post_land_bugfix",
+        "# 4. Red Ink session join across draft cleanup & compaction (#115)",
+        "$ bp3 warden <quest> && bp3 warden human-log <quest> -> joins recorded red_ink_events session_ids across compaction/draft release without bleeding into unrelated quests or accepting unrelated-session LGTM"
+      ],
+      "success_picture": [
+        "`Tx.joined_trace` carries `jt_model` (`Metrics.model_ok` accepts exact 1M/200k names and `-1m`/`[1m]` suffixes without opening `/` or whitespace), and `Warden.context_limit_of_trace` computes model-aware `compact_advisory` (`80%` of effective limit) and `context_bloat` (`400k` for 1M-class models, `200k` for 200k-class models, harness fallback only when unknown), with `test/warden.sh:823-828`, `test/unit/test_warden.ml:498-575`, and `test/unit/test_pi_tx.ml:86-93` updated cleanly (#105).",
+        "`plug_grade_inversion` pairs BOTH time (`1.5 * sum_a`) and `tokens_out` strictly on cycles with positive grade and author measurements (deleting `pick_node_time_sum`, computing `n_roles` over paired cycles) and reports `paired/total` coverage (#117); `plug_cycle_outlier` counts distinct `handoff` attempt cycles (preserving `observed = \"%d cycles\"` when `blocked_only_cycles = []` and preserving `human_steer`), `author.wall_s` subtracts overlapping `blocked` intervals via `Tx.measure (Tx.inter ...)`, and `cycle.blocked_s` is registered in `Metrics.registry` (#133).",
+        "Duplicate `Warden.needs_test_patch` and `is_strengthening_test_patch` are deleted in favor of file-split `parse_u0_hunks` + `ocaml_code_tokens` (`'a` type-var safe, string-preserving, balanced-delimiter verified) (#111) + per-hunk assertion non-weakening with file-level net code growth for `rem_a = 0` OCaml fixture hunks while preserving JS `shared_case_table` and fail-closed `plc_files` coverage (#112).",
+        "`Red_ink.session` replaces `s_session_id` with `s_session_ids : string list` folded in `apply_event` (resolving `BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in / latest_map_statusline_session_id` on every transition, zero schema bump), and `load_human_log_target`, `load_red_ink_human_turns`, and `load_map` share one `discover_target_sessions` + `red_ink_floor` loader widening `quest_window_bounds` strictly for Red-Ink-associated sessions (#115).",
+        "`./scripts/receipt` (`make check-full`, `scripts/red-first`, test delta) exits 0 across all 4 code nodes (no unnecessary `skills.1` node)."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/warden/{warden,warden_io}.ml`, `src/quest/{tx,metrics,metrics_io,claude_tx,pi_tx,agy_tx,hooks,main}.ml`, and `src/red_ink/{red_ink,red_ink_io}.ml`. Grounded model ceilings in Chroma Context Rot + Claude Code 1M auto-compaction (~400k ceiling), OTel session propagation for Red Ink joins, structural token-normalized diffing for OCaml comments/fixtures, and flow-efficiency wait vs active time separation.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/quest/tx.ml",
+          "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml",
+          "src/quest/pi_tx.ml",
+          "src/quest/claude_tx.ml",
+          "src/quest/agy_tx.ml",
+          "src/quest/hooks.ml",
+          "src/quest/main.ml",
+          "src/red_ink/red_ink.ml",
+          "src/red_ink/red_ink_io.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://research.trychroma.com/context-rot",
+            "takeaway": "Effective context degrades non-uniformly well before nominal 1M limits due to attention dilution; linear 80% of 1M (800k) is too high, so 1M-class models need a sub-linear effective ceiling."
+          },
+          {
+            "source": "https://platform.claude.com/docs/en/build-with-claude/compaction",
+            "takeaway": "Production coding harnesses cap 1M-context auto-compaction near ~400k tokens rather than 800k to prevent context rot and prompt-cache cost spikes."
+          },
+          {
+            "source": "https://opentelemetry.io/docs/specs/semconv/gen-ai/",
+            "takeaway": "Propagate explicit `session.id` across compaction and draft-desk boundaries instead of relying solely on brittle post-hoc timestamp/slug heuristics."
+          },
+          {
+            "source": "https://dora.dev/",
+            "takeaway": "Separate blocked/queue wait time from active service time and pair numerators/denominators per unit so missing telemetry and blocked waits never masquerade as rework or inversion."
+          },
+          {
+            "source": "https://github.com/Wilfred/difftastic",
+            "takeaway": "Token-stream normalization with comments stripped and string literals preserved eliminates comment-only false positives without hiding real code/string edits."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged Ticket #105's naive 80%-of-1M (800k) threshold using Chroma Context Rot + Claude Code 1M compaction docs: use `400k` effective ceiling (`320k` advisory) for 1M-class models and `200k` (`160k` advisory) for 200k-class models, updating `test/warden.sh:823-828` (`gemini-3-pro@497k`) and `test/unit/test_warden.ml:498-575`.",
+          "Adopted Exit `simplifier` #1 & #2 & #3: cut unnecessary `skills.1` node (zero CLI flag/error/skill-threshold drift), cut `type context_budget` in favor of `context_limit_of_trace : Tx.joined_trace -> string * int`, and replaced `Red_ink.s_session_id` outright with `s_session_ids : string list` folded in `apply_event`.",
+          "Adopted Exit `red-chair` #1, #4, #5, #6: preserved per-hunk assertion non-weakening & JS `shared_case_table` while relaxing only `rem_a = 0` OCaml fixture hunks (#112); paired BOTH time (`1.5 * sum_a`) and `tokens_out` in `plug_grade_inversion` (#117); derived attempt cycles from `handoff` edges (never raw `grade.le_cycle`); and resolved Red Ink transition `session_id` via `BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in` since real sessions often leave `BP3_SESSION_ID` unset."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Add `jt_model : string` to `Tx.joined_trace`, accept exact 1M/200k model IDs and `-1m`/`[1m]` suffixes in `Metrics.model_ok` (`test_pi_tx.ml`), and replace harness-prefix hardcoding with pure `Warden.context_limit_of_trace` (updating `test/warden.sh:823-828` and `test/unit/test_warden.ml:498-575`) (#105).",
+        "Pair BOTH time (`1.5 * sum_a`) and `tokens_out` per cycle in `Warden.plug_grade_inversion` (deleting `pick_node_time_sum`) (#117); count handed-off attempt cycles (never raw `grade.le_cycle`) in `Warden.plug_cycle_outlier`, subtract overlapping ledger `blocked` intervals via `Tx.measure (Tx.inter ...)` from `author.wall_s`, and register `cycle.blocked_s` in `Metrics.registry` (#133).",
+        "Delete duplicate `Warden.needs_test_patch` and `is_strengthening_test_patch`, split `parse_u0_hunks` per file (requiring every `plc_files` entry to match a parsed diff section), add `'a`-safe string-preserving `ocaml_code_tokens` for comment-only `.ml`/`.mli` deltas (#111), and keep per-hunk assertion non-weakening + JS `shared_case_table` while relaxing `rem_a = 0` OCaml fixture hunks to file-level net code growth (#112).",
+        "Replace `Red_ink.s_session_id` with `s_session_ids : string list` folded in `apply_event`, resolve transition `session_id` via `BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in / latest_map_statusline_session_id` on every transition, and unify `load_human_log_target`, `load_red_ink_human_turns`, and `load_map` onto one `discover_target_sessions` + `red_ink_floor` helper widening `quest_window_bounds` strictly for Red-Ink-associated sessions (#115)."
+      ],
+      "out": [
+        "SQLite schema v6 migrations or new SQLite tables.",
+        "Adding external OCaml parser/lexer libraries (`ocamllex`, `ppx`, `menhir`) outside signed `context.json#chapters.rules`.",
+        "Suppressing `human_steer` warnings, real 3-attempt rework `cycle_outlier` warnings, or weakened-assertion `post_land_bugfix` scrutiny.",
+        "Unnecessary `skills/` edits (zero skill files hardcode the calibrated internal heuristics and zero CLI flags/error codes change)."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "`bp3 warden [<quest>] [--last N|--all] [--no-sessions] [--format json|table]` — evaluates Layer 1 ledger/git evidence and Layer 2 joined traces.",
+        "`bp3 warden human-log (<quest> | --session <id|latest>) [--phase red-ink]` — extracts owner turns for the target quest or session.",
+        "`bp3 red-ink start|tick|advance|back|resume|finish <target> [...]` — stamps resolved `session_id` (`BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in / latest_map_statusline_session_id`) into `red_ink_events.payload_json`.",
+        "`bp3 q <quest> metrics r` / `scrape` — computes `author.wall_s` excluding ledger `blocked` dwell intervals and derives `cycle.blocked_s`."
+      ],
+      "outputs": [
+        "`compact_advisory` / `context_bloat`: emits model label, effective context limit, and `80%` advisory threshold in finding details.",
+        "`post_land_test_coverage` (minor) vs `post_land_bugfix` (major): test + comment-only OCaml production deltas and non-weakening test-only OCaml fixture replacements classify as `post_land_test_coverage`; uncertain, string-changing, or assertion-weakening edits stay `post_land_bugfix`.",
+        "`red_ink_lgtm_unverified`: joins all recorded `red_ink_events` `s_session_ids` + scoped `quest_sessions` across draft release and compaction; `bp3 warden human-log <quest>` includes pre-induct Red Ink turns strictly for Red-Ink-associated sessions.",
+        "`grade_inversion`: pairs BOTH time (`1.5 * sum_a`) and `tokens_out` strictly on matched cycles, reports `paired/total` cycles in `observed`/`summary`, and declines when `paired = 0`.",
+        "`cycle_outlier`: triggers on `> 2` handed-off attempt cycles (preserving `observed = \"%d cycles\"` when `blocked_only_cycles = []`), surfaces handoffs and blocked-only cycles when present, and `metrics r` shows `author.wall_s` excluding blocked dwell plus `timing.blocked_s`."
+      ],
+      "error_codes": [
+        "Read-only audit contract unchanged: `bp3 warden` exits `0` cleanly with findings array; no new CLI error codes or exit classes."
+      ]
+    },
+    "design": {
+      "summary": "Keep all six calibrations strictly inside pure OCaml (`Warden`, `Metrics`, `Red_ink`, `Tx`) plus minimal thin-I/O plumbing (`Warden_io`, `Metrics_io`, `Red_ink_io`) with zero new libraries, zero SQLite schema changes, and zero skill-prose bloat.",
+      "data_models": [
+        "Tx.joined_trace += jt_model : string",
+        "type ocaml_tok = Ident of string | Str of string | Char of string | Sym of string  (* comments & whitespace stripped; 'a lexes as Sym \"'\" + Ident \"a\" *)",
+        "Red_ink.session: replace `s_session_id : string option` with `s_session_ids : string list` folded in `Red_ink.apply_event`",
+        "type attempt_summary = { as_max_cycle : int; as_handoff_cycles : int list; as_blocked_only_cycles : int list }"
+      ],
+      "state_machine": [
+        "Context limit resolution (`context_limit_of_trace : Tx.joined_trace -> string * int`): 1M-class (`neon`, `carbon`, `*-1m`, `*[1m]`, `gemini-2.5-*`, `gemini-3-*`, `gemini-4-*`) -> `(model, 400_000)` (`advisory = 320_000`); 200k-class (`astra`, `claude-*`, `gpt-*`, `grok-*`) -> `(model, 200_000)` (`advisory = 160_000`); `\"unknown\"|\"other\"|\"\"` -> harness fallback (`(\"agy\", 500_000)` else `(\"claude/pi\", 150_000)`).",
+        "Post-land commit classification: fetch `-p -U0` whenever any touched file satisfies `is_test_path` -> split `parse_u0_hunks` per file and require every `plc_files` path to match a parsed diff section -> every non-test file must be `.ml`/`.mli` with identical `ocaml_code_tokens` before & after (fail-closed false on ambiguity or unbalanced delimiters) -> every test file must have zero `has_weakening_marker` on added lines, keep per-hunk assertion non-weakening (`add_a >= rem_a`, `non_ws_chars` tie-breaker when `add_a = rem_a && rem_a > 0`) and JS `shared_case_table`, and allow `rem_a = 0` non-assertion hunks when file-level net code growth is positive.",
+        "Red Ink turn loading: unify `load_human_log_target`, `load_red_ink_human_turns`, and `load_map` onto `discover_target_sessions` + `red_ink_floor` merging `Red_ink.s_session_ids` + `quest_sessions` + scoped transcript markers -> widen `quest_window_bounds` lower bound by `red_ink_start_ts` strictly for Red-Ink-associated sessions -> verify owner LGTM strictly within associated session slice boundaries."
+      ],
+      "functions": [
+        "Warden.context_limit_of_trace : Tx.joined_trace -> string * int (with `advisory_limit = (ctx_limit * 80) / 100` computed once in `plug_context_bloat`)",
+        "Warden.ocaml_code_tokens : string -> ocaml_tok list option (pure OCaml stdlib lexer handling nested `(* ... *)`, double-quoted strings with escapes, valid single-char/escape `'c'` literals vs `'a` type vars, and `{id|...|id}` quoted strings; returns `None` on unterminated comment/string)",
+        "Warden.is_comment_only_ocaml_hunks : hunk list -> bool and Warden.is_strengthening_test_files : single_file:bool -> (string * hunk list) list -> bool (deleting `needs_test_patch` and `is_strengthening_test_patch`)",
+        "Warden.classify_node_attempts : ledger_entry list -> attempt_summary (derives attempt cycles strictly from `handoff` edges, never raw `grade.le_cycle`)",
+        "Warden.paired_cycle_metrics : Metrics.sample list -> int list -> (int * float * float) list * (int * float * float) list (pairs BOTH time and `tokens_out` per cycle)",
+        "Metrics.blocked_intervals : edge list -> (float * float) list and Metrics.subtract_blocked_s : blocked:(float * float) list -> from:float -> upto:float -> float (via `Tx.measure (Tx.inter blocked [ (from, upto) ])`)",
+        "Warden_io.discover_target_sessions & Warden_io.red_ink_floor (shared across `load_human_log_target`, `load_red_ink_human_turns`, and `load_map`)"
+      ],
+      "layout": [
+        "src/quest/tx.ml — add `jt_model : string` to `joined_trace`",
+        "src/quest/metrics.ml — allow exact 1M/200k model IDs & `-1m`/`[1m]` suffixes in `model_ok`, register `(\"blocked_s\", \"s\", Last)`, add `blocked_intervals` & `subtract_blocked_s` via `Tx.inter`/`Tx.measure`",
+        "src/quest/metrics_io.ml — populate `jt_model` in `mk_verified`/`emit_author` and subtract overlapping `blocked` intervals from `author.wall_s`",
+        "src/warden/warden.ml — `context_limit_of_trace` (#105), per-cycle time + `tokens_out` `plug_grade_inversion` deleting `pick_node_time_sum` (#117), handoff-derived `plug_cycle_outlier` (#133), file-split `ocaml_code_tokens` + `is_strengthening_test_files` deleting `needs_test_patch`/`is_strengthening_test_patch` (#111, #112), and scoped Red Ink lower-bound windowing (#115)",
+        "src/warden/warden_io.ml — populate `jt_model` in `trace_of_session_file`, fetch `-p -U0` whenever any file is a test path, and unify `load_human_log_target`/`load_red_ink_human_turns`/`load_map` onto `discover_target_sessions` + `red_ink_floor`",
+        "src/red_ink/red_ink.ml & src/red_ink/red_ink_io.ml — replace `s_session_id` with `s_session_ids : string list`, keep `?session_id` optional on `transition`, and resolve `BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in / latest_map_statusline_session_id` on every transition",
+        "test/unit/{test_warden,test_metrics,test_pi_tx,test_red_ink}.ml & test/{warden,red-ink}.sh — unit + QCheck + fixture regressions"
+      ],
+      "names": [
+        "`context_limit_of_trace`: pure model-aware `(label, ctx_limit)` resolver with harness fallback when unknown.",
+        "`ocaml_code_tokens`: pure OCaml stdlib comment-stripping lexical normalizer (`'a` type-var safe, string-preserving).",
+        "`attempt_summary`: pure separation of FSM `cycle`, `handoff` attempt cycles, and blocked-only cycles.",
+        "`s_session_ids`: deduplicated session lineage folded directly inside `Red_ink.apply_event` (replacing `s_session_id`).",
+        "`cycle.blocked_s`: derived per-cycle blocked dwell metric registered in `Metrics.registry`."
+      ],
+      "concepts": [
+        "Sub-Linear Effective Context Ceiling: 1M-context models degrade well before 800k (Context Rot), so model-aware thresholds scale to `400k` ceiling / `320k` advisory for 1M-class and `200k` / `160k` for 200k-class rather than blindly silencing bloat up to 800k.",
+        "Fail-Closed Structural Diffing: compare comment-stripped OCaml token streams with strings intact and `'a` type vars preserved; keep per-hunk assertion non-weakening and relax only `rem_a = 0` OCaml fixture hunks to file-level net code growth.",
+        "Event-Sourced Red Ink Lineage: every `red-ink` CLI transition resolves its active session (`BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in`) into `red_ink_events.payload_json` and folds into `s_session_ids`, giving deterministic cross-compaction joins without accepting unrelated sessions or bleeding across quests.",
+        "Flow-Efficiency Cycle Accounting: pair BOTH time (`1.5 * sum_a`) and `tokens_out` strictly on matched cycles, count only `handoff` cycles toward `cycle_outlier`, and exclude `blocked` dwell from `author.wall_s` via `Tx.measure (Tx.inter ...)`."
+      ],
+      "pseudocode": [
+        "def plug_grade_inversion(samples, cycles):",
+        "    t_pairs = [(c, g, a) for c in cycles if (g := grade_time(c)) > 0 and (a := author_time(c)) > 0]",
+        "    k_pairs = [(c, g, a) for c in cycles if (g := grade_tokens_out(c)) > 0 and (a := author_tokens_out(c)) > 0]",
+        "    time_inv = t_pairs and (sum_g := sum(g for _, g, _ in t_pairs)) > 180 and sum_g > 1.5 * sum(a for _, _, a in t_pairs)",
+        "    tok_inv = k_pairs and (sum_gk := sum(g for _, g, _ in k_pairs)) > 2000 and sum_gk > 1.5 * sum(a for _, _, a in k_pairs)",
+        "    return emit_inversion(t_pairs, k_pairs) if (time_inv or tok_inv) else []"
+      ],
+      "diagrams": [
+        {
+          "title": "Warden Signal Calibration Seams (Zero Schema Bump)",
+          "format": "ascii",
+          "lines": [
+            "  Tx.joined_trace (+jt_model) ──► context_limit_of_trace (1M->320k/400k, 200k->160k/200k)",
+            "  metrics + ledger_events ──────► per-cycle paired time (1.5x) & tokens_out grade_inversion (#117)",
+            "                            └──► handoff-derived cycle_outlier + Tx.inter blocked_s subtraction (#133)",
+            "  git diff-tree -p -U0 ─────────► file-split OCaml token norm (#111) + non-weakening fixture check (#112)",
+            "  red_ink_events (s_session_ids)► unified discover_target_sessions + scoped red_ink_floor (#115)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Set 1M-context `compact_advisory` linearly to 800k (80% of 1M)",
+          "why_rejected": "Directly contradicts Chroma Context Rot research and Claude Code's ~400k 1M compaction ceiling; a 320k advisory / 400k bloat ceiling clears the 120k-150k false-positive band while still catching context rot."
+        },
+        {
+          "option": "Add a SQLite schema v6 `red_ink_sessions` join table or keep duplicate `s_session_id` + `s_session_ids`",
+          "why_rejected": "`red_ink_events.payload_json` already exists per transition; replacing `s_session_id` outright with `s_session_ids` folded in `apply_event` gives exact lineage with zero schema bump and zero duplicate scans."
+        },
+        {
+          "option": "Relax assertion checks from per-hunk to commit-level sum for #112",
+          "why_rejected": "Allows deleting an assertion in hunk 1 and offsetting it with a trivial assertion in hunk 2 (breaking `test/unit/test_warden.ml:2733-2749`); keeping per-hunk assertion non-weakening and relaxing only `rem_a = 0` fixture hunks preserves fail-closed safety."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A production OCaml edit contains polymorphic type variables (`'a -> 'b`) or edits a multi-line string literal containing `(*`",
+          "mitigation": "`ocaml_code_tokens` lexes `'...'` as `Char` only for valid single-char/escape literals (else `Sym \"'\"`), preserves string literals verbatim, and verifies balanced delimiters / file context before classifying comment-only."
+        },
+        {
+          "scenario": "Real Pi/Claude/AGY sessions run `bp3 red-ink` without `BP3_SESSION_ID` exported",
+          "mitigation": "`red_ink_io.ml` resolves `BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in / latest_map_statusline_session_id` on every transition so lineage is captured even when `BP3_SESSION_ID` is unset."
+        },
+        {
+          "scenario": "Widening `quest_window_bounds` by `red_ink_start_ts` could bleed turns across two quests in the same session (Ticket #14)",
+          "mitigation": "Widening applies strictly to Red-Ink-associated sessions and slice bounds; unrelated sessions or other quests keep exact ledger bounds."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "1M-context effective ceiling vs naive 80% of 1M (#105)",
+        "before": "Hardcoded 120k/150k thresholds by harness prefix (`agy:` 500k, else 150k), firing falsely on 1M models at 130k.",
+        "after": "Model-aware `context_limit_of_trace` using sub-linear effective ceiling (`320k` advisory / `400k` bloat for 1M-class models; `160k` / `200k` for 200k-class models; harness fallback only when model unknown).",
+        "owner_words": "\"all 5, quest up\" + Ticket #105: \"1M-context models like neon/carbon should not fire compact_advisory/context_bloat at 120k-150k, while smaller-window models like astra or 200k-class models should still trigger at ~80% of their context limit\"",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Blocked-dwell subtraction vs changing `author_spans` (#133)",
+        "before": "`author.wall_s` equaled raw `upto - from`, charging 11,884s of blocked wait to authoring.",
+        "after": "Preserve `author_spans` transcript boundaries so pre-block author messages stay attributed, subtract overlapping ledger `blocked` intervals via `Tx.measure (Tx.inter ...)` from `author.wall_s`, and register `cycle.blocked_s`.",
+        "owner_words": "\"all 5, quest up\" + Ticket #133: \"separate blocked wait from author elapsed time\"",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Adding a skills.1 node for internal Warden threshold/heuristic calibrations creates skill-prose bloat with zero CLI flag/error changes.",
+          "evidence": "skills/warden/SKILL.md:81-112, skills/red-ink/SKILL.md:84",
+          "disposition": "settled",
+          "resolution": "Cut `skills.1` completely; quest ships strictly as 4 focused code nodes (`bloat.1`, `cycles.1`, `diff.1`, `redink.1`)."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "red-chair.diff-test-regressions",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Commit-level assertion sums break 4 fail-closed tests in test_warden.ml and deleting needs_test_patch breaks test_warden.ml:2813.",
+          "evidence": "test/unit/test_warden.ml:2733-2749,2813",
+          "disposition": "settled",
+          "resolution": "Node `diff.1` preserves per-hunk assertion non-weakening + JS `shared_case_table`, relaxes only `rem_a = 0` OCaml fixture hunks to file-level net growth, verifies every `plc_files` path appears in `plc_patch`, and updates `test_warden.ml:2813`."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "red-chair.context-bloat-fixture-break",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Setting 1M effective ceiling to 400k breaks test/warden.sh:823-828 (gemini-3-pro@497k) and test_warden.ml:498-575, and model_ok edits affect test_pi_tx.ml:86-93.",
+          "evidence": "test/warden.sh:823-828, test/unit/test_warden.ml:498-575, test/unit/test_pi_tx.ml:86-93",
+          "disposition": "settled",
+          "resolution": "Node `bloat.1` updates `test/warden.sh:823-828`, `test_warden.ml:498-575`, and `test_pi_tx.ml:86-93` explicitly alongside exact model allowlist rules."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.grade-inversion-token-branch",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Pairing only time and dropping the 1.5x multiplier leaves tokens_out unpaired; raw grade.le_cycle carries cycle + 1 on needs_fix.",
+          "evidence": "src/warden/warden.ml:249-250,401-404,633-640, test/unit/test_metrics.ml:474",
+          "disposition": "settled",
+          "resolution": "Node `cycles.1` pairs BOTH time (`1.5 * sum_a`) and `tokens_out`, derives attempt cycles strictly from `handoff` edges, preserves `observed = \"%d cycles\"` when `blocked_only_cycles = []`, registers `cycle.blocked_s`, and updates `test_metrics.ml:474`."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.red-ink-session-id-env-unset",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Real Pi/Claude/AGY sessions leave BP3_SESSION_ID unset, s_session_id + s_session_ids duplicates lineage, and unwidened/over-widened quest_window_bounds risks Ticket #14 multi-quest bleed.",
+          "evidence": "src/red_ink/red_ink.ml:88, src/red_ink/red_ink_io.ml:316-378, src/warden/warden_io.ml:477-523,717-756,886-929",
+          "disposition": "settled",
+          "resolution": "Node `redink.1` replaces `s_session_id` outright with `s_session_ids`, resolves `BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in`, unifies all three session loaders, and widens `quest_window_bounds` strictly for Red-Ink-associated sessions."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "review-loops.agents-fake-green-by",
+        "review-loops.evidence-not-done-every"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-bloat-1-model-aware-context-thresholds",
+        "node": "bloat.1",
+        "title": "model-aware-context-thresholds",
+        "tldr": "Thread jt_model onto joined_trace and compute model-aware compact_advisory/context_bloat thresholds with sub-linear 1M ceiling.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Resolve #105 by threading `jt_model` onto `Tx.joined_trace`, accepting exact 1M/200k model IDs and `-1m`/`[1m]` suffixes in `Metrics.model_ok`, and replacing harness-prefix limits with pure `Warden.context_limit_of_trace`.",
+        "output": "src/quest/tx.ml, src/quest/metrics.ml, src/quest/metrics_io.ml, src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_pi_tx.ml, test/unit/test_warden.ml, test/warden.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Joined traces carrying `jt_model` (1M-class, 200k-class, or `unknown`/`other`)."
+            ],
+            "outputs": [
+              "`compact_advisory` (`80%` of effective limit) and `context_bloat` (`100%` of effective limit) using `400k` for 1M-class models (`320k` advisory), `200k` for 200k-class models (`160k` advisory), and harness fallback (`agy` 500k, else 150k) strictly when `jt_model` is unknown."
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Add `jt_model : string` to `Tx.joined_trace`, populate it in `metrics_io.ml` and `warden_io.ml`, allow exact 1M/200k model names (and `-1m`/`[1m]`) in `Metrics.model_ok` without permitting `/` or whitespace, add `Warden.context_limit_of_trace : Tx.joined_trace -> string * int`, and update `test/warden.sh:823-828`, `test/unit/test_warden.ml:498-575`, and `test/unit/test_pi_tx.ml:86-93`.",
+            "pseudocode": [
+              "def context_limit_of_trace(tr: JoinedTrace) -> tuple[str, int]:",
+              "    if is_1m_model(tr.jt_model): return (tr.jt_model, 400_000)",
+              "    if is_200k_model(tr.jt_model): return (tr.jt_model, 200_000)",
+              "    return ('agy', 500_000) if tr.jt_run.startswith('agy:') else ('default', 150_000)"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove 1M-class models clear 120k-150k without false advisories while firing at 320k/400k, 200k-class models fire at 160k/200k, unknown models preserve harness fallback, and `model_ok` rejects unsafe characters.",
+          "prove_by": [
+            "OUnit2 tests in `test/unit/test_warden.ml` and `test/warden.sh`: `gemini-4-neon`/`carbon` at 140k -> 0 findings, at 330k -> `compact_advisory`, at 410k -> `context_bloat`; `astra`/`claude-sonnet` at 165k -> `compact_advisory`; unknown model preserves `agy` 500k / default 150k fallback.",
+            "OUnit2 tests in `test/unit/test_pi_tx.ml`: `model_ok` accepts `carbon`, `astra`, `neon`, `claude-opus-4-6[1m]` while rejecting `/` and whitespace."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #105.",
+          "trace": [
+            "Ticket #105"
+          ]
+        }
+      },
+      {
+        "id": "node-cycles-1-paired-inversion-and-blocked-cycle-timing",
+        "node": "cycles.1",
+        "title": "paired-inversion-and-blocked-cycle-timing",
+        "tldr": "Pair grade_inversion per cycle on time and tokens_out, count handoff attempts in cycle_outlier, and subtract blocked dwell.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-bloat-1-model-aware-context-thresholds"
+        ],
+        "intent": "Resolve #117 (per-cycle pairing of both time and `tokens_out` in `plug_grade_inversion`) and #133 (handoff-derived attempt count in `plug_cycle_outlier`, blocked-dwell subtraction from `author.wall_s`, and `cycle.blocked_s` in `Metrics.registry`).",
+        "output": "src/quest/metrics.ml, src/quest/metrics_io.ml, src/warden/warden.ml, test/unit/test_metrics.ml, test/unit/test_warden.ml, test/warden.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Stored per-cycle `grade.*`/`author.*` metric rows and node ledger events (`handoff`, `grade`, `block`, `resume`)."
+            ],
+            "outputs": [
+              "Per-cycle paired `grade_inversion` (time `1.5 * sum_a` + `tokens_out`, `paired/total` coverage, declining when `paired = 0`); `cycle_outlier` counting distinct `handoff` cycles (preserving `observed = \"%d cycles\"` when `blocked_only_cycles = []`); `author.wall_s` excluding blocked dwell via `Tx.inter` + `timing.blocked_s`."
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Delete `pick_node_time_sum`, pair BOTH time (`1.5x`) and `tokens_out` per cycle in `plug_grade_inversion` (with `n_roles` over paired cycles), derive attempt cycles from `handoff` edges in `classify_node_attempts`, register `(\"blocked_s\", \"s\", Last)` in `Metrics.registry` (updating `test/unit/test_metrics.ml:474`), and compute `subtract_blocked_s` via `Tx.measure (Tx.inter blocked [ (from, upto) ])`.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove 1/3 partial author cycles never fabricate `grade_inversion` on time or `tokens_out`, and prove `needs_fix -> block -> resume -> ship` triggers `human_steer` without false `cycle_outlier` or blocked-wait inflation in `author.wall_s` while 3 real attempts still trigger `cycle_outlier`.",
+          "prove_by": [
+            "OUnit2 1/3 and 3/3 `grade_inversion` fixtures in `test/unit/test_warden.ml` testing BOTH time and `tokens_out` branches.",
+            "OUnit2 + `test/unit/test_metrics.ml` fixtures for `needs_fix -> block (11884s) -> owner resume -> ship` vs 3 actual graded attempts: blocked-only case emits `human_steer`, 0 `cycle_outlier`, `author.wall_s` excludes 11884s, `timing.blocked_s = 11884`, and `law_cycle_dwell_sums_to_the_rollup_dwell` passes."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #117 and #133.",
+          "trace": [
+            "Ticket #117",
+            "Ticket #133"
+          ]
+        }
+      },
+      {
+        "id": "node-diff-1-ocaml-comment-and-fixture-coverage-classifier",
+        "node": "diff.1",
+        "title": "ocaml-comment-and-fixture-coverage-classifier",
+        "tldr": "Classify tests plus comment-only OCaml deltas and test-only OCaml fixture replacements as coverage while failing closed.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-cycles-1-paired-inversion-and-blocked-cycle-timing"
+        ],
+        "intent": "Fix #111 (test edits + comment-only OCaml production delta) and #112 (test-only OCaml fixture extensions with replacement lines) in pure `Warden` without weakening per-hunk assertion scrutiny, JS `shared_case_table`, or fail-closed `plc_files` matching.",
+        "output": "src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_warden.ml, test/warden.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Post-land commit file numstat + `git diff-tree -p -U0` patch fetched whenever at least one touched file is a test path."
+            ],
+            "outputs": [
+              "Classifies test + comment-only `.ml`/`.mli` deltas and non-weakening test-only OCaml fixture replacements as minor `post_land_test_coverage`; keeps string edits, code edits, unmatched `plc_files`, or weakened assertions as major `post_land_bugfix`."
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Delete `Warden.needs_test_patch` and `is_strengthening_test_patch` (updating `test/unit/test_warden.ml:2813`), split `parse_u0_hunks` per file (verifying every `plc_files` path matches a parsed diff section), implement `'a`-safe string-preserving `ocaml_code_tokens`, and keep per-hunk assertion non-weakening + JS `shared_case_table` while relaxing only `rem_a = 0` OCaml fixture hunks to file-level net code growth.",
+            "pseudocode": [
+              "def is_comment_only_ocaml(removed: list[str], added: list[str]) -> bool:",
+              "    rt, at = ocaml_code_tokens(removed), ocaml_code_tokens(added)",
+              "    return rt is not None and at is not None and rt == at"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove #111 and #112 regressions classify as `post_land_test_coverage` while `'a` type vars work cleanly, string-literal edits containing `(*` stay `post_land_bugfix`, and all existing fail-closed assertion tests pass.",
+          "prove_by": [
+            "OUnit2 + `test/warden.sh` regression for #111: comment-only edit in `src/evidence.ml` (including polymorphic `'a` signature lines) + probes in `test/test_tree_cli.ml` -> `post_land_test_coverage`; string-literal edit containing `(* comment *)` -> `major post_land_bugfix`.",
+            "OUnit2 + `test/warden.sh` regression for #112: existing `test/test_progress.ml` with 16 insertions + 2 non-assertion fixture replacements -> `post_land_test_coverage`; replacing/dropping an assertion in hunk 1 even with extra assertions in hunk 2 -> `major post_land_bugfix`.",
+            "Existing fail-closed tests (`test_warden.ml:2733-2817`) and QCheck `law_additive_test_only_fails_closed` pass."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #111 and #112.",
+          "trace": [
+            "Ticket #111",
+            "Ticket #112"
+          ]
+        }
+      },
+      {
+        "id": "node-redink-1-join-red-ink-sessions-across-compaction",
+        "node": "redink.1",
+        "title": "join-red-ink-sessions-across-compaction",
+        "tldr": "Persist Red Ink session_ids across every transition and unify Warden Red Ink turn loading across compaction and draft release.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-diff-1-ocaml-comment-and-fixture-coverage-classifier"
+        ],
+        "intent": "Fix #115 so owner Red Ink approvals stay reliably joined to quest audits and `bp3 warden human-log <quest>` even after draft desk release and session compaction (and when `BP3_SESSION_ID` is unset), without bleeding across quests or accepting an unrelated session's `lgtm`.",
+        "output": "src/red_ink/red_ink.ml, src/red_ink/red_ink_io.ml, src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_red_ink.ml, test/unit/test_warden.ml, test/red-ink.sh, test/warden.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`red_ink_events` rows carrying resolved `session_id` (`BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in / latest_map_statusline_session_id`) in `payload_json`, `quest_sessions`, and harness session transcripts."
+            ],
+            "outputs": [
+              "`bp3 warden <quest>` verifies owner LGTM across all recorded `s_session_ids` + scoped `quest_sessions` after draft cleanup and compaction; `bp3 warden human-log <quest>` includes pre-induct Red Ink turns strictly for Red-Ink-associated sessions."
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Replace `Red_ink.s_session_id` outright with `s_session_ids : string list` folded in `apply_event` (keeping `?session_id` optional on `Red_ink.transition`), resolve `BP3_SESSION_ID -> PI_SESSION_ID -> latest_quest_session_id_in / latest_map_statusline_session_id` in `red_ink_io.ml` on every transition, and unify `load_human_log_target`, `load_red_ink_human_turns`, and `load_map` onto one `discover_target_sessions` + `red_ink_floor` helper.",
+            "pseudocode": [
+              "def resolve_transition_session_id(env, quest_sessions, statusline):",
+              "    return env.get('BP3_SESSION_ID') or env.get('PI_SESSION_ID') or latest_quest_session_id_in(quest_sessions) or statusline"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove owner Red Ink LGTMs survive draft desk cleanup, compaction, and unset `BP3_SESSION_ID` without false `red_ink_lgtm_unverified` or multi-quest bleed, while unrelated session LGTMs are always rejected.",
+          "prove_by": [
+            "OUnit2 + `test/red-ink.sh` test verifying `s_session_ids` collects distinct session IDs across `start`, `tick`, `advance`, and `finish` (including fallback via `PI_SESSION_ID` / `quest_sessions` when `BP3_SESSION_ID` is unset).",
+            "OUnit2 + `test/warden.sh` regression where Red Ink ran on a released draft desk and compacted across two sessions -> `bp3 warden <quest>` reports 0 `red_ink_lgtm_unverified` and `bp3 warden human-log <quest>` returns the Red Ink turns without bleeding into another quest (`test/warden.sh:365-390`).",
+            "Negative regression in `test/unit/test_warden.ml` + `test/warden.sh`: an unrelated session containing `lgtm` still fires `red_ink_lgtm_unverified`."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #115.",
+          "trace": [
+            "Ticket #115"
+          ]
+        }
+      }
+    ]
+  }
+}

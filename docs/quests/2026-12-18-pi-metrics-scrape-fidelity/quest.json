@@ -1,0 +1,540 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-pi-metrics-scrape-fidelity",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Pi Metrics Scrape Fidelity, Partial Specialist Coverage, and Empty-Verdict Retry Handling",
+  "tldr": "Make Pi metrics scraping cycle-roster-aware, expose exact mismatch invariants and partial specialist coverage, detect empty exit-0 verdicts, and bind codemode handoffs by session.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [108, 109, 110, 113, 114],
+  "chapters": {
+    "shape": {
+      "problem": "Field runs across Book Eater quests exposed five compounding gaps in Pi metrics scraping and specialist accounting: (1) `metrics_io.ml` resolves one static expected-role roster from the working tree's `quest.json` per node, so `mechanical_delta` follow-up cycles falsely report `craft` as `unmeasured` (#108); (2) `verify_one_grader` collapses distinct verification failures into an opaque `Error tx.skipped_lines`, leaving operators blind to which invariant failed after delayed Pi waits (#109); (3) Pi `codemode` helpers calling literal `bp3 q ... e handoff` via `tools.bash` leave author windows unattributed (`coverage_gap`) because transcript tool calls record only the helper invocation (#110); (4) when 1 of 2 expected specialist roles joins cleanly, `metrics r` and `bp3 warden` still look 100% complete (`13/13 grades measured`) while silently dropping the missing role (#113); and (5) `extensions/bp3/subagent.ts` falls back `parsed.finalText || stderr.trim()` on exit 0, masking warning-only empty runs so a fresh `a2` retry collides with `a1` as `ambiguous` (#114).",
+      "goal": "Upgrade the Pi metrics scrape and specialist-join pipeline across `src/quest/`, `src/warden/`, and `extensions/bp3/` with zero SQLite schema bump: (1) share one pure cycle-aware lane/roster resolver (`Metrics.expected_lane_for_cycle`) over ledger `fix_class = mechanical` history and bound-commit `quest.json` across `main.ml`, `metrics_io.ml`, and `warden.ml` (#108); (2) record closed-enum `grade.role.<role>` samples in the existing `metrics` table (filtering them out of `cycles[c].grade` and backfilling legacy cycles via `plan_grade_upsert`) so `metrics r` and `bp3 warden` surface partial specialist coverage (`expected_roles`, `measured_roles`, `missing_roles`) alongside valid timings without imputing data or breaking legacy rows (#113); (3) return typed mismatch reasons (`bad_usage`, `missing_tool_result`, `report_mismatch`, `time_window`, `commit_mismatch`, `digest_mismatch`) plus optional `attempt`/`digest` on `Metrics.role_join` (#109); (4) separate `stderr` from `final_text` with an explicit `missing_verdict` flag in `extensions/bp3/subagent.ts`, check integrity before isolating empty non-verdict runs so integrity errors never hide behind exit 0, and join one fresh retry cleanly while duplicate valid verdicts stay `ambiguous` (#114); and (5) bind Pi `session_id` via `PI_SESSION_ID` (already stripped from child subagents by `tiers.ts`, sanitized via `Hooks.sanitize_session_id`) on the `handoff` edge in `ledger_events.extra_json` so `author_pass` joins codemode helper handoffs strictly by `session_id` when bound without guessing across parallel desks (#110).",
+      "demo": [
+        "# 1. Cycle-aware mechanical_delta roster (#108): c1 mechanical needs_fix -> c2 handoff runs correctness only",
+        "$ bp3 q <quest> metrics scrape --pi-dir <fixture> -> c2 expects [correctness] only, 0 spurious craft unmeasured in role_joins",
+        "# 2. Explicit mismatch invariant diagnostics (#109): delayed Pi wait / unpaired toolCall / bad usage",
+        "$ bp3 q <quest> metrics scrape --pi-dir <fixture> -> role_joins[{cycle, role, status:'mismatched', claimants:1, reason:'missing_tool_result'|'bad_usage'|'time_window'|...}]",
+        "# 3. Partial specialist coverage surfaced in metrics r & Warden (#113)",
+        "$ bp3 q <quest> metrics r -> rollup shows grades_measured, partial_grades, and per-cycle coverage:{expected_roles, measured_roles, missing_roles, complete}; bp3 warden flags partial coverage_gap",
+        "# 4. Empty exit-0 specialist verdict vs valid retry (#114)",
+        "$ bp3_subagent wait -> {exit_code:0, final_text:'', missing_verdict:true, stderr:'session warning'}; scrape records status:'empty_verdict' for a1 and joins single valid a2 ship cleanly",
+        "# 5. Session-bound codemode handoff attribution (#110)",
+        "$ PI_SESSION_ID=<sid> bp3 q <quest> n <node> e handoff --commit <sha> --reason '...' -> author_pass joins nested tools.bash codemode helper strictly by session_id; missing/ambiguous sessions remain unmeasured"
+      ],
+      "success_picture": [
+        "One pure cycle-aware resolver `Metrics.expected_lane_for_cycle` + `Metrics.expected_roles_for_cycle` (driven by bound-commit `quest.json` lane via `Quest_spec.find_node` + preceding cycle `gr_mechanical` + `backpack.json#execution.graders`) is shared by `main.ml`, `metrics_io.ml`, and `warden.ml`, eliminating `explicit_node_lane_of_json` (#108).",
+        "Closed-enum `grade.role.correctness`, `grade.role.craft`, and `grade.role.red-chair` samples in the existing SQLite `metrics` table (schema v5 unchanged, filtered out of `cycles[c].grade`, with legacy-row fallback and `plan_grade_upsert` backfill) expose exact `measured_roles` and `missing_roles` in `bp3 q <quest> metrics r` (even on 0-grade cycles) and `bp3 warden` without rerunning assignments or imputing timings (#113).",
+        "`Metrics.role_join` exposes exact `reason` (plus optional `attempt` and `digest`) for every `mismatched` or `unmeasured` near-miss specialist join, integrity checks run before empty-verdict isolation, and regression tests cover recovery after delayed Pi waits without relaxing strict matching invariants (#109).",
+        "`extensions/bp3/subagent.ts` never conflates `stderr` into `final_text`, emits `missing_verdict: true` when exit 0 produces no assistant verdict, and `metrics_io.ml` filters clean (`bad_usage = 0 && unpaired = 0`) empty-verdict attempts into `status = \"empty_verdict\"` diagnostics before ambiguity collapse so a single valid fresh retry joins while duplicate valid verdicts remain `ambiguous` (#114).",
+        "`bp3 q <quest> n <node> e handoff` persists sanitized `PI_SESSION_ID` (injected per-tool-call by `extensions/bp3/index.ts`, never mutating global `process.env` across concurrent instances, and already stripped from child subagents by `tiers.ts`) in `ledger_events.extra_json`, allowing `Metrics_io.author_pass` to attribute nested `tools.bash` codemode helper handoffs strictly by `session_id` (legacy fallback gated strictly to `session_id = None`) (#110).",
+        "`./scripts/receipt` (`make check-full`, `scripts/red-first`, test delta) exits 0 across all 5 nodes."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/quest/{metrics,metrics_io,pi_tx,tx,brief,main,store,quest_spec,backpack,hooks}.ml`, `src/warden/{warden,warden_io}.ml`, and `extensions/bp3/{subagent,tiers,index}.ts`. Confirmed all 5 tickets stem from three shared root seams: static node-level role resolution, opaque/lossy verifier + stderr-as-verdict fallback, and post-hoc codemode command scraping without session-to-handoff binding.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml",
+          "src/quest/pi_tx.ml",
+          "src/quest/tx.ml",
+          "src/quest/brief.ml",
+          "src/quest/main.ml",
+          "src/quest/store.ml",
+          "src/quest/quest_spec.ml",
+          "src/quest/backpack.ml",
+          "src/quest/hooks.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "extensions/bp3/subagent.ts",
+          "extensions/bp3/tiers.ts",
+          "extensions/bp3/index.ts"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://github.com/open-telemetry/semantic-conventions-genai",
+            "takeaway": "Correlate orchestrator-to-subagent runs via explicit runtime span context (`gen_ai.conversation.id`, `gen_ai.agent.id`) rather than post-hoc prompt/timestamp regex heuristics across async boundaries."
+          },
+          {
+            "source": "https://blog.cloudflare.com/code-mode-give-agents-an-entire-api-in-1000-tokens/",
+            "takeaway": "When agents wrap tool calls inside `codemode` helpers, preserve observability by binding structured receipts/session metadata at the host execution boundary instead of regex-parsing user JS."
+          },
+          {
+            "source": "https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents",
+            "takeaway": "Separate transcript trajectory from verified outcome artifacts: an exit-0 subagent run with warning-only stderr and zero assistant verdict must be flagged distinctly from a scored result."
+          },
+          {
+            "source": "https://inspect.aisi.org.uk/",
+            "takeaway": "Separate infrastructure errors from valid evaluations, isolate retried attempts from duplicate scores, and keep partial/unscored denominators explicit in rollups."
+          },
+          {
+            "source": "review-loops.evidence-not-done-every",
+            "takeaway": "Every commit and cycle must record exact verification provenance rather than masking partial specialist coverage behind aggregate totals."
+          }
+        ],
+        "constraints_challenged": [
+          "Adopted Entry & Exit `simplifier`: collapsed three diverging lane/expected-role resolvers onto one pure `Metrics.expected_lane_for_cycle` + `expected_roles_for_cycle` using `Quest_spec.find_node` and bound-commit `quest.json` + preceding `fix_class = mechanical` ledger events.",
+          "Adopted Exit `simplifier` #1 & `red-chair` #2: cut `BP3_SESSION_ID` from `author.1` in favor of `PI_SESSION_ID` only (already stripped from child subagents by `extensions/bp3/tiers.ts:27-35`), injected per-tool-call (zero global `process.env` mutation) and sanitized via `Hooks.sanitize_session_id`.",
+          "Adopted Exit `simplifier` #3 & `red-chair` #6: strict branch in `match_author_sessions` — when `span.session_id = Some sid`, match strictly by `tx.session = sid` with zero fallback to `casts_handoff`/`helper_handoff_steps`; gate legacy matching strictly on `span.session_id = None`.",
+          "Adopted Exit `simplifier` #4 & `red-chair` #3/#4: check integrity (`bad_usage = 0 && unpaired = 0`) BEFORE isolating `empty_verdict` so integrity failures never hide behind exit 0; collapse `Pi_tx.check_integrity` to `(unit, string) result` keeping `Pi_tx.self_checks` as a derived wrapper; preserve legacy `grade.*` cycles without `grade.role.*` and allow `plan_grade_upsert` backfill."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Expose `lane_explicit : bool` on `Quest_spec.node_spec` (updating `test_quest_spec.ml` and `test_chapter.ml` literals), add `Metrics.expected_lane_for_cycle` + `expected_roles_for_cycle` + `grade.role.{correctness,craft,red-chair}` + `plan_grade_upsert` backfill, and unify `main.ml` (`Quest_spec.find_node`), `metrics_io.ml`, and `warden.ml` (#108, #113).",
+        "Record closed-enum `grade.role.<role>` rows in existing `metrics` (filtered out of `cycles[c].grade`), expose per-cycle `coverage: {expected_roles, measured_roles, missing_roles, complete}` (even on 0-grade cycles) and `partial_grades` in `metrics r`, preserve legacy `grade.*`-only cycles, and flag missing roles on partial cycles in `Warden` `coverage_gap` (updating `test/warden.sh:847`) (#113).",
+        "Replace opaque `Error tx.skipped_lines` in `Metrics_io.verify_one_grader` with exact `reason` strings rendered on `Metrics.role_join` (`reason`, optional `attempt`, optional `digest`), keeping `Pi_tx.self_checks` as a derived wrapper and running integrity checks before empty-verdict isolation, plus delayed-Pi-wait regression fixtures (#109).",
+        "Separate `stderr` from `final_text` in `extensions/bp3/subagent.ts` with explicit `missing_verdict: bool`; isolate clean empty/warning-only specialist runs into `status = \"empty_verdict\"` `role_joins` diagnostics (omitting redundant `reason`) before ambiguity collapse so one valid fresh retry joins while duplicate valid verdicts remain `ambiguous` (#114).",
+        "Bind sanitized `PI_SESSION_ID` (injected per-tool-call by `extensions/bp3/index.ts`, already stripped from child subagents by `tiers.ts`) on `handoff` in `ledger_events.extra_json`, parse `e_session_id` in `Metrics.edges_of_text`, and join strictly by `session_id` when bound (legacy `casts_handoff` fallback strictly on `session_id = None`) (#110).",
+        "Dedicated `skills.1` documentation node (`lane: micro`, zero `src/` edits) updating `skills/using-bp3/SKILL.md`, `skills/induct-quest/SKILL.md`, local dev renders, and `test/skills.sh` while preserving existing test anchors."
+      ],
+      "out": [
+        "SQLite schema v6 migrations or any new SQLite tables.",
+        "Relaxing strict transcript verification (`bad_usage`, paired `tool_calls`, commit/digest/window checks) or imputing missing specialist timings.",
+        "Reading `BP3_SESSION_ID` on `handoff` or mutating global `process.env` across concurrent `installBp3` instances.",
+        "Adding automatic retry loops or stateful retry scheduling inside `extensions/bp3/subagent.ts` (coordinators remain in charge of retrying).",
+        "Guessing author sessions from adjacent timestamps or unrelated parallel desks when no explicit session or receipt binding exists."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "`bp3 q <quest> metrics scrape [--dir <d>] [--pi-dir <d>] [--agy-dir <d>]` — reads ledger edges, bound-commit `quest.json`, `backpack.json#execution.graders`, and harness transcripts.",
+        "`bp3 q <quest> metrics r` — read-only rollup over stored `metrics` rows + derived cycle timing + per-cycle expected/measured/missing role coverage.",
+        "`bp3 q <quest> n <node> e handoff --commit <sha> --reason <text> [...]` — captures sanitized `PI_SESSION_ID` (injected per-tool-call by `extensions/bp3/index.ts`; invalid values ignored cleanly without blocking handoff) into `ledger_events.extra_json`.",
+        "`bp3_subagent` `run` / `wait` (`extensions/bp3/subagent.ts`) — parses Pi JSONL stdout independently from process `stderr`."
+      ],
+      "outputs": [
+        "`Metrics.role_join` JSON: `{cycle, role, status: \"unmeasured\"|\"mismatched\"|\"ambiguous\"|\"empty_verdict\", claimants, reason?: string, attempt?: int, digest?: string}` (`reason` emitted for `mismatched` and `unmeasured` near-misses; omitted when tautological on `status = \"empty_verdict\"`; `attempt`/`digest` emitted when parsed from the brief header).",
+        "`bp3 q <quest> metrics r` JSON: preserves all existing rollup and per-cycle timing/token fields (filtering `grade.role.*` out of `cycles[c].grade`) while adding `partial_grades` on rollup and per-cycle `coverage: {expected_roles, measured_roles, missing_roles, complete: bool}` whenever expected roles are declared (including 0-grade cycles).",
+        "`bp3 warden <quest>` JSON: retains valid timings while emitting a `coverage_gap` finding naming the exact missing specialist role(s) on partial-role cycles (`1/2`, `2/3`, etc.), using the cycle's actual `mechanical_delta` roster and preserving legacy `grade.*`-only cycles.",
+        "`SubagentResult` JSON (`extensions/bp3/subagent.ts`): `{session_id, exit_code, final_text, missing_verdict: bool, stderr?: string, tokens_in, tokens_out, wall_s}` (`final_text` is strictly assistant output, never `stderr`).",
+        "`bp3 q <quest> metrics scrape` exit codes unchanged: `0` when zero integrity mismatches (`mismatched` / `author_bad_usage`), `1` when any integrity mismatch prevented writing a sample."
+      ],
+      "error_codes": [
+        "Scrape exit `1` (`ok: false`): emitted when any specialist role has `status = \"mismatched\"` (with explicit `reason`: `bad_usage` | `missing_tool_result` | `report_mismatch` | `time_window` | `commit_mismatch` | `digest_mismatch`) or `author_bad_usage > 0`.",
+        "Scrape exit `0` (`ok: true`) with structured `role_joins[]` diagnostics: emitted for `unmeasured`, clean `empty_verdict` (`bad_usage = 0 && unpaired = 0`, non-blocking when superseded by a single valid retry), or `ambiguous` (`>= 2` valid claimants).",
+        "`SubagentResult.missing_verdict = true` (even when `exit_code = 0`): signals zero assistant verdict text (e.g. session-creation warning on stderr only) so the coordinator does not mistake stderr for a grade."
+      ]
+    },
+    "design": {
+      "summary": "Keep all persistence inside SQLite schema v5 (`ledger_events.extra_json` and closed-enum `metrics` rows) and keep pure classification/join logic in `src/quest/metrics.ml`, `src/quest/pi_tx.ml`, and `src/warden/warden.ml` separated from thin I/O in `metrics_io.ml` and `extensions/bp3/`.",
+      "data_models": [
+        "type role_join = { rj_cycle : int; rj_role : string; rj_status : string; rj_claimants : int; rj_reason : string option; rj_attempt : int option; rj_digest : string option }",
+        "type cycle_coverage = { cc_expected : string list; cc_measured : string list; cc_missing : string list; cc_complete : bool }",
+        "type edge = { e_ts : string; e_edge : string; e_cycle : int; e_commit : string option; e_to : string; e_mechanical : bool; e_session_id : string option }",
+        "Quest_spec.node_spec += lane_explicit : bool  (* keeps 8 existing .lane readers intact while distinguishing omitted vs explicit lane *)",
+        "interface SubagentResult { session_id: string; exit_code: number; final_text: string; missing_verdict: boolean; stderr?: string; tokens_in: number; tokens_out: number; wall_s: number }"
+      ],
+      "state_machine": [
+        "Per-cycle expected lane/roster: `expected_lane_for_cycle ~explicit_lane ~prev_mechanical` returns `Some \"mechanical_delta\"` when `prev_mechanical`, else `explicit_lane`; `Backpack.graders_for_lane` maps lane -> `(role * tier) list` identically for `main.ml`, `metrics_io.ml`, and `warden.ml`.",
+        "Per-role claimant resolution: filter prompt/commit matches -> extract `(attempt, digest)` from brief header -> check integrity FIRST (`bad_usage = 0 && unpaired = 0`) so corrupt empty runs stay `mismatched` (exit 1) -> partition clean empty-verdict transcripts (`status = \"empty_verdict\"`, no redundant `reason`) from substantive claimants -> `0` substantive => `unmeasured` (+ near-miss `time_window`/`commit_mismatch`/`digest_mismatch` reason); `1` substantive => `verify_one_grader` -> `Ok verified` | `Error reason` (`mismatched`); `>= 2` substantive => `ambiguous`.",
+        "Author handoff binding: `handoff` edge records sanitized `PI_SESSION_ID` in `ledger_events.extra_json` -> in `author_pass`, if `span.session_id = Some sid` match strictly by `tx.session = sid` (+ span overlap, ZERO fallback to `casts_handoff`/`helper_handoff_steps`); if `span.session_id = None` run legacy `casts_handoff`/`helper_handoff_steps`."
+      ],
+      "functions": [
+        "Metrics.expected_lane_for_cycle : explicit_lane:string option -> prev_mechanical:bool -> string option and Metrics.expected_roles_for_cycle : graders:Backpack.execution_graders -> explicit_lane:string option -> prev_mechanical:bool -> string list",
+        "Metrics.cycle_coverage : expected:string list -> samples:sample list -> cycle:int -> cycle_coverage (with legacy fallback when `grade.*` exists, `grade.role.*` is absent, and `grade.roles >= List.length expected`)",
+        "Metrics.plan_grade_upsert : existing:sample list -> sample list -> sample list * int * int list (qualifies existing cycles lacking `grade.role.*` for backfill even when `r_new = r_old`)",
+        "Pi_tx.check_integrity : tx -> (unit, string) result (`\"bad_usage\"` | `\"missing_tool_result\"`), with `Pi_tx.self_checks tx = Result.is_ok (check_integrity tx)`",
+        "Pi_tx.has_verdict_output : tx -> bool (true iff at least one assistant message produced non-empty text)",
+        "Metrics_io.extract_attempt_and_digest : string -> int option * string option (parses `c<N>-a<M>-<role>.md` and `Digest: <hex>` from existing brief stub)",
+        "Metrics_io.verify_one_grader : role:string -> string -> Metrics.grade_span -> grader -> (verified_role, int * string) result",
+        "Warden.partial_grade_roles : node_evidence -> (int * string list * string list) list"
+      ],
+      "layout": [
+        "src/quest/quest_spec.ml — preserve `lane_explicit : bool` on `node_spec` (updating `test/unit/test_quest_spec.ml` and `test/unit/test_chapter.ml`)",
+        "src/quest/metrics.ml — add `grade.role.{correctness,craft,red-chair}` to `registry`, extend `edge` (`e_mechanical`, `e_session_id`), `role_join` (`rj_reason`, `rj_attempt`, `rj_digest`), `expected_lane_for_cycle`, `expected_roles_for_cycle`, `cycle_coverage`, and `plan_grade_upsert` backfill",
+        "src/quest/main.ml — reuse `expected_lane_for_cycle` + `Quest_spec.find_node` in `prepare_grades_after_handoff`; persist sanitized `PI_SESSION_ID` in `handoff` `extra_json`",
+        "src/quest/metrics_io.ml — delete `explicit_node_lane_of_json`, emit `grade.role.*` rows (filtered out of `cycles[c].grade`), surface `coverage` on all cycles (including 0-grade) in `view`, check integrity before isolating clean `empty_verdict` retries, surface exact mismatch `reason`, and enforce strict `session_id` branching in `author_pass`",
+        "src/quest/pi_tx.ml — `check_integrity : tx -> (unit, string) result` + `self_checks` wrapper + `has_verdict_output`",
+        "src/warden/warden.ml — reuse cycle-aware expected roster in `effective_cycle_roles` and flag missing roles in `plug_coverage_gap` with legacy `grade.*`-only compatibility",
+        "extensions/bp3/subagent.ts & extensions/bp3/index.ts — separate `stderr` from `final_text` with `missing_verdict` in `subagent.ts`, and pass active `PI_SESSION_ID` per-tool-call in `index.ts` (zero global `process.env` leak)",
+        "skills/using-bp3/SKILL.md, skills/induct-quest/SKILL.md, .agents/.claude/.pi local renders, test/skills.sh — dedicated `skills.1` node"
+      ],
+      "names": [
+        "`grade.role.<role>`: closed-enum metric sample (`grade.role.correctness`, `grade.role.craft`, `grade.role.red-chair`, value `1.0`) recording which specialist roles actually verified in a cycle.",
+        "`expected_lane_for_cycle` / `expected_roles_for_cycle`: single pure lane/roster resolver shared by `main.ml`, `metrics_io.ml`, and `warden.ml`.",
+        "`missing_verdict`: boolean field on `SubagentResult` distinguishing exit-0 runs with zero assistant text from valid grader responses.",
+        "`role_joins[].reason`: closed snake_case failure invariant (`bad_usage`, `missing_tool_result`, `report_mismatch`, `time_window`, `commit_mismatch`, `digest_mismatch`).",
+        "`coverage`: per-cycle object in `metrics r` (`expected_roles`, `measured_roles`, `missing_roles`, `complete`)."
+      ],
+      "concepts": [
+        "Cycle-Bound Historical Roster: expected grader lane/roles are a pure function of `(cycle, prev_grade.mechanical, bound_commit.quest_json#lane, backpack.json#execution.graders)` — never a single live-tree node constant.",
+        "Integrity-First Empty-Attempt Isolation: check `bad_usage` and paired `tool_calls` first so corrupt empty runs still fail `mismatched` (exit 1); only clean exit-0 runs with zero assistant text isolate into `status = \"empty_verdict\"` so one fresh retry (`a2`) joins cleanly while two substantive verdicts stay `ambiguous`.",
+        "Host-Boundary `PI_SESSION_ID` Binding: `extensions/bp3/tiers.ts` already strips `PI_SESSION_ID` from child subagents; binding sanitized `PI_SESSION_ID` directly on the `handoff` ledger event eliminates regex guessing over arbitrary `codemode` JS wrappers with zero fallback cross-talk when bound.",
+        "Legacy-Safe Role Coverage: `grade.role.*` rows live inside existing `metrics` (filtered out of `cycles[c].grade`), `plan_grade_upsert` backfills existing cycles lacking `grade.role.*`, and legacy `grade.*`-only rows never trigger false `coverage_gap` when `grade.roles` already satisfies the cycle roster."
+      ],
+      "pseudocode": [
+        "def resolve_cycle_roles(span: GradeSpan, claimants: list[Grader], expected: list[str]):",
+        "    verified, joins = [], []",
+        "    for role in sort_roles(expected + list(claimants.keys())):",
+        "        clean_empty, substantive_or_bad = partition(lambda g: integrity_ok(g) and not has_verdict_output(g), claimants[role])",
+        "        for e in clean_empty:",
+        "            joins.append(RoleJoin(span.cycle, role, status='empty_verdict', claimants=1, attempt=e.attempt, digest=e.digest))",
+        "        if len(substantive_or_bad) == 0:",
+        "            joins.append(RoleJoin(span.cycle, role, status='unmeasured', claimants=0, reason=diagnose_near_miss(span, role)))",
+        "        elif len(substantive_or_bad) == 1:",
+        "            match verify_one_grader(role, span, substantive_or_bad[0]):",
+        "                case Ok(v): verified.append(v)",
+        "                case Err(reason): joins.append(RoleJoin(span.cycle, role, status='mismatched', claimants=1, reason=reason))",
+        "        else:",
+        "            joins.append(RoleJoin(span.cycle, role, status='ambiguous', claimants=len(substantive_or_bad)))",
+        "    return verified, joins"
+      ],
+      "diagrams": [
+        {
+          "title": "Pi Metrics Scrape & Specialist Coverage Pipeline",
+          "format": "ascii",
+          "lines": [
+            "  ledger_events (extra_json: session_id, fix_class=mechanical) + quest.json@commit",
+            "                                │",
+            "        ┌───────────────────────┴───────────────────────┐",
+            "        ▼                                               ▼",
+            "  expected_lane_for_cycle                      author_pass:",
+            "  (c2 mechanical -> mechanical_delta)          ├─ session_id = Some sid -> strict sid match only",
+            "        │                                      └─ session_id = None -> legacy casts_handoff",
+            "        ▼                                               │",
+            "  check_integrity FIRST (bad_usage/unpaired -> mismatched exit 1)",
+            "  then isolate clean empty_verdict vs substantive",
+            "        ├─ 1 substantive -> verify_one_grader -> Ok(grade.* + grade.role.<r>) | Err(reason)",
+            "        ├─ 0 substantive -> unmeasured (+ near-miss reason)",
+            "        └─ 2+ substantive -> ambiguous",
+            "        │",
+            "        ▼",
+            "  metrics r (coverage on all cycles; grade.role.* filtered from .grade) + bp3 warden"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a SQLite schema v6 `grade_role_coverage` table storing expected and missing roles at scrape time",
+          "why_rejected": "Complects derived config with stored facts and requires a schema bump; closed-enum `grade.role.<role>` rows in existing `metrics` plus pure `expected_lane_for_cycle` on read keep expected vs measured strictly un-complected."
+        },
+        {
+          "option": "Read both `PI_SESSION_ID` and `BP3_SESSION_ID` on `handoff`",
+          "why_rejected": "`extensions/bp3/tiers.ts:27-35` strips `PI_SESSION_ID` from child subagents, NOT `BP3_SESSION_ID`; reading `BP3_SESSION_ID` would leak coordinator sessions into child subagents and complect `/red-ink` statusline state."
+        },
+        {
+          "option": "Auto-pick the latest attempt (`max attempt`) when multiple claimants exist for one role (#114)",
+          "why_rejected": "Would silently swallow genuine double-grading bugs where two substantive verdicts exist on the same commit; only clean empty/no-verdict attempts (`missing_verdict`) are isolated before ambiguity checks."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "An empty-text Pi run also has `bad_usage > 0` or an unpaired `toolCall`",
+          "mitigation": "Integrity checks run BEFORE `empty_verdict` isolation, so corrupt empty runs still fail as `status = \"mismatched\"` (exit 1) rather than hiding behind exit 0."
+        },
+        {
+          "scenario": "A `handoff` event has `session_id = Some sid`, but that session file is absent from `--pi-dir` while an unrelated session overlaps the timestamp window",
+          "mitigation": "`match_author_sessions` branches strictly on `span.session_id`: `Some sid` matches only `tx.session = sid` and never falls back to `casts_handoff`, keeping missing bound sessions `author_missing`."
+        },
+        {
+          "scenario": "Existing `bp3.sqlite` quests or tests have `grade.*` rows without `grade.role.*` rows",
+          "mitigation": "Legacy fallback treats cycles with `grade.*`, zero `grade.role.*`, and `grade.roles >= expected` as complete (zero false `coverage_gap`), and `plan_grade_upsert` allows re-scrape backfill when `grade.role.*` rows are absent."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Per-cycle expected lane/roster source (#108)",
+        "before": "Metrics scrape read a single static node lane from working-tree `quest.json` for all cycles, flagging `craft` unmeasured on `mechanical_delta` cycles.",
+        "after": "One pure `Metrics.expected_lane_for_cycle` + `expected_roles_for_cycle` shared by `main.ml` (`Quest_spec.find_node`), `metrics_io.ml`, and `warden.ml` resolves each cycle from preceding `grade.mechanical` + bound-commit `quest.json`.",
+        "owner_words": "\"all 5, quest up\" + Ticket #108: \"select the historical lane from the preceding grade/actual handoff roster, not the original standard roster\"",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Partial specialist coverage without schema bump (#113)",
+        "before": "`grade.roles` stored only a count, hiding missing specialist roles in `metrics r` and `bp3 warden`.",
+        "after": "Emit closed-enum `grade.role.<role>` samples in existing `metrics` (filtered out of `cycles[c].grade`, with legacy fallback and `plan_grade_upsert` backfill) and project `expected_roles`, `measured_roles`, `missing_roles`, and `partial_grades` on read.",
+        "owner_words": "\"all 5, quest up\" + Ticket #113: \"retain valid timings but expose partial-role counts and missing role in metrics r and Warden\"",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Three diverging lane/expected-role resolvers in main.ml, metrics_io.ml, and warden.ml would drift on mechanical_delta cycles.",
+          "evidence": "src/quest/main.ml:424-455, src/quest/metrics_io.ml:542-586, src/warden/warden.ml:364-388",
+          "disposition": "settled",
+          "resolution": "Collapsed onto `Metrics.expected_lane_for_cycle` + `expected_roles_for_cycle` with `Quest_spec.find_node` in `roster.1` and deleted `explicit_node_lane_of_json`."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Reading BP3_SESSION_ID on handoff leaks parent coordinator sessions into child subagents (tiers.ts strips PI_SESSION_ID only) and global process.env mutation causes cross-talk.",
+          "evidence": "extensions/bp3/tiers.ts:27-35, extensions/bp3/index.ts:383,471",
+          "disposition": "settled",
+          "resolution": "Node `author.1` uses `PI_SESSION_ID` strictly, injects per-tool-call without global `process.env` mutation, sanitizes via `Hooks.sanitize_session_id`, and drops unneeded `src/quest/store.ml`."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "red-chair.empty-verdict-swallows-integrity",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Isolating empty_verdict before checking integrity would mask bad_usage/unpaired toolCalls as exit 0, and replacing Pi_tx.self_checks breaks existing test callers.",
+          "evidence": "test/unit/test_pi_tx.ml:57-111, test/unit/test_metrics.ml:1072",
+          "disposition": "settled",
+          "resolution": "Node `joins.1` runs `Pi_tx.check_integrity` before isolating clean `empty_verdict` attempts, keeps `Pi_tx.self_checks` as a derived wrapper, drops redundant `reason = \"empty_verdict\"`, and removes unneeded `extensions/bp3/tiers.ts`."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.legacy-grade-role-compat",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Pre-existing grade.* rows without grade.role.* and plan_grade_upsert r_new <= r_old guard would trigger false coverage_gap and block backfill; node_view would leak grade.role.* into cycles[c].grade.",
+          "evidence": "test/unit/test_warden.ml:1697-1748, src/quest/metrics.ml:103-128, src/quest/metrics_io.ml:948-963",
+          "disposition": "settled",
+          "resolution": "Nodes `roster.1` and `coverage.1` filter `grade.role.*` out of `cycles[c].grade`, add legacy `grade.*`-only fallback in `cycle_coverage`/`Warden`, emit `coverage` on 0-grade cycles, and allow `plan_grade_upsert` backfill when `grade.role.*` is absent."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.missing-node-outputs",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Adding lane_explicit to Quest_spec.node_spec breaks test_quest_spec.ml and test_chapter.ml, grade.role.* rows change test/warden.sh:847 written count, and author.1 needs src/quest/metrics.ml.",
+          "evidence": "test/unit/test_quest_spec.ml:190, test/unit/test_chapter.ml:61, test/warden.sh:847",
+          "disposition": "settled",
+          "resolution": "Split `roster.1` and `coverage.1` with exact affected test files (`test_quest_spec.ml`, `test_chapter.ml`, `test/warden.sh`), and added `src/quest/metrics.ml` to `author.1`."
+        },
+        {
+          "id": "rc-6",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Falling back from bound span.session_id = Some sid to legacy casts_handoff allows cross-desk misattribution when a bound session file is absent.",
+          "evidence": "src/quest/metrics_io.ml:673-771",
+          "disposition": "settled",
+          "resolution": "Node `author.1` branches strictly on `span.session_id`: `Some sid` matches only `tx.session = sid` with zero legacy fallback; `None` runs legacy matching."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "review-loops.evidence-not-done-every",
+        "orchestration.exact-work-lives-in",
+        "storage.databases-show-up-with"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-roster-1-cycle-lane-resolver-and-role-metrics",
+        "node": "roster.1",
+        "title": "cycle-lane-resolver-and-role-metrics",
+        "tldr": "Add explicit-lane tracking, shared expected_lane_for_cycle, grade.role.* registry rows, and plan_grade_upsert backfill.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Build the pure cycle-aware lane/roster core and `grade.role.*` metric definitions (#108, #113) while keeping intermediate builds and all record-literal tests green.",
+        "output": "src/quest/quest_spec.ml, src/quest/metrics.ml, src/quest/main.ml, test/unit/test_quest_spec.ml, test/unit/test_chapter.ml, test/unit/test_metrics.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Bound-commit `quest.json` node lane (`lane_explicit`), ledger `grade` events (`fix_class = mechanical`), and `backpack.json#execution.graders`."
+            ],
+            "outputs": [
+              "`Metrics.expected_lane_for_cycle`, `Metrics.expected_roles_for_cycle`, `Metrics.cycle_coverage` (with legacy `grade.*`-only fallback), `grade.role.{correctness,craft,red-chair}` in `Metrics.registry`, and `plan_grade_upsert` backfill when `grade.role.*` is missing."
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Add `lane_explicit : bool` to `Quest_spec.node_spec` (updating `test_quest_spec.ml` and `test_chapter.ml`), add pure `expected_lane_for_cycle`, `expected_roles_for_cycle`, `cycle_coverage`, `grade.role.*` registry entries, and `plan_grade_upsert` backfill in `src/quest/metrics.ml`, and switch `src/quest/main.ml#prepare_grades_after_handoff` to `Quest_spec.find_node` + `expected_lane_for_cycle`.",
+            "pseudocode": [
+              "def expected_lane_for_cycle(explicit_lane: str | None, prev_mechanical: bool) -> str | None:",
+              "    return 'mechanical_delta' if prev_mechanical else explicit_lane"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove `expected_lane_for_cycle` switches c2+ after `mechanical` `needs_fix` to `mechanical_delta`, `cycle_coverage` computes exact missing roles with legacy compatibility, and `plan_grade_upsert` backfills cycles missing `grade.role.*`.",
+          "prove_by": [
+            "OUnit2 tests in `test/unit/test_metrics.ml` covering `expected_lane_for_cycle`, `cycle_coverage` (partial 1/2, complete `mechanical_delta`, 0-grade, legacy `grade.*`-only), and `plan_grade_upsert` backfill when `r_new = r_old`.",
+            "Updated `test/unit/test_quest_spec.ml` and `test/unit/test_chapter.ml` record literals compile and pass."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first unit proofs.",
+          "trace": [
+            "Ticket #108",
+            "Ticket #113"
+          ]
+        }
+      },
+      {
+        "id": "node-coverage-1-wire-cycle-roster-and-partial-coverage",
+        "node": "coverage.1",
+        "title": "wire-cycle-roster-and-partial-coverage",
+        "tldr": "Wire per-cycle mechanical_delta rosters and partial specialist coverage into metrics scrape, metrics r, and Warden.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-roster-1-cycle-lane-resolver-and-role-metrics"
+        ],
+        "intent": "Delete `explicit_node_lane_of_json`, emit `grade.role.*` samples on scrape (filtered out of `cycles[c].grade`), expose per-cycle `coverage` (including 0-grade cycles) and `partial_grades` in `metrics r`, and flag partial specialist coverage in `bp3 warden` (#108, #113).",
+        "output": "src/quest/metrics_io.ml, src/warden/warden.ml, test/unit/test_metrics.ml, test/unit/test_warden.ml, test/metrics.sh, test/warden.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Per-cycle bound-commit `quest.json` + ledger `gr_mechanical` + stored `grade.*` and `grade.role.*` rows."
+            ],
+            "outputs": [
+              "`metrics r` adds `partial_grades` and per-cycle `coverage: {expected_roles, measured_roles, missing_roles, complete}` (filtering `grade.role.*` out of `cycles[c].grade`); `bp3 warden` flags partial `coverage_gap` naming missing roles while treating legacy `grade.*`-only complete cycles cleanly."
+            ],
+            "error_codes": [
+              "Preserves `scrape_view` exit 0 on `unmeasured`/`ambiguous` partial coverage and exit 1 on integrity `mismatched`."
+            ]
+          },
+          "design": {
+            "summary": "Wire `Metrics.expected_roles_for_cycle` and `grade.role.*` emission in `Metrics_io.grade_pass`, filter `grade.role.` keys out of `node_view` `grade` object, project `coverage` across all cycles in `Metrics_io.view`, and wire `Warden.effective_cycle_roles` + `plug_coverage_gap` (updating `test/warden.sh:847` written count).",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Verify `mechanical_delta` c2 cycles produce 0 spurious `craft` `unmeasured` diagnostics and partial 1/2 specialist cycles report missing roles in both `metrics r` and `bp3 warden` while preserving valid timings and legacy fixtures.",
+          "prove_by": [
+            "OUnit2 + `test/metrics.sh` fixture: c1 `needs_fix --mechanical` -> c2 `correctness`-only handoff yields 0 `craft` `role_joins` issues; standard-lane 1/2 cycle retains `correctness` timing AND reports `coverage.missing_roles = [\"craft\"]`, `coverage.complete = false`, `rollup.partial_grades = 1` without leaking `role.correctness` into `cycles[c].grade`.",
+            "OUnit2 + `test/warden.sh` fixture: `bp3 warden` flags `coverage_gap` naming `craft` on partial 1/2 cycle, 0 findings on complete `mechanical_delta` c2 and legacy `grade.*`-only cycles."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #108 and #113.",
+          "trace": [
+            "Ticket #108",
+            "Ticket #113"
+          ]
+        }
+      },
+      {
+        "id": "node-joins-1-mismatch-diagnostics-and-empty-verdict-retry",
+        "node": "joins.1",
+        "title": "mismatch-diagnostics-and-empty-verdict-retry",
+        "tldr": "Expose exact mismatch reasons on role_joins, flag empty exit-0 Pi verdicts, and join single fresh retries cleanly.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-coverage-1-wire-cycle-roster-and-partial-coverage"
+        ],
+        "intent": "Expose exact violated invariants on `Metrics.role_join` (#109), separate `stderr` from `final_text` with `missing_verdict` in `extensions/bp3/subagent.ts` (#114), and isolate clean empty-verdict runs after integrity checks so one fresh retry joins while corrupt empty runs stay `mismatched` and duplicate valid verdicts stay `ambiguous`.",
+        "output": "src/quest/pi_tx.ml, src/quest/metrics.ml, src/quest/metrics_io.ml, extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts, test/unit/test_metrics.ml, test/unit/test_pi_tx.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Pi/Claude/Agy grader transcripts with brief headers (`Brief file:` / `Digest:`), plus Pi subprocess stdout JSONL and stderr in `extensions/bp3/subagent.ts`."
+            ],
+            "outputs": [
+              "`role_joins[]` entries include `reason` (`bad_usage`, `missing_tool_result`, `report_mismatch`, `time_window`, `commit_mismatch`, `digest_mismatch`) for `mismatched`/`unmeasured` near-misses, `status = \"empty_verdict\"` (without redundant `reason`) for clean empty runs, and optional `attempt`/`digest`; `SubagentResult` emits `missing_verdict: bool` with separate `stderr`."
+            ],
+            "error_codes": [
+              "Integrity failures (including empty runs with `bad_usage > 0` or unpaired `toolCall`) keep `scrape_view` exit 1 (`ok: false`); clean `empty_verdict` + 1 valid retry joins cleanly (exit 0); `>= 2` valid verdicts remain `ambiguous`."
+            ]
+          },
+          "design": {
+            "summary": "Add `Pi_tx.check_integrity : tx -> (unit, string) result` (keeping `Pi_tx.self_checks` as a derived wrapper) and `Pi_tx.has_verdict_output`, thread exact failure reasons through `verify_one_grader` + near-miss diagnostics, run integrity checks before isolating clean empty-verdict claimants in `grade_pass_with`, and separate `stderr` from `final_text` in `extensions/bp3/subagent.ts`.",
+            "pseudocode": [
+              "def finish_subagent(parsed, stderr, exit_code):",
+              "    final_text = parsed.final_text",
+              "    return SubagentResult(exit_code=exit_code, final_text=final_text, missing_verdict=(final_text.strip() == ''), stderr=stderr.strip() or None)"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove exact failed invariants appear in `role_joins[].reason` (including delayed Pi wait recovery without relaxing checks), corrupt empty runs still fail exit 1, and a clean warning-only exit-0 run plus one fresh `a2` ship joins cleanly while two valid ships stay `ambiguous`.",
+          "prove_by": [
+            "Node test in `extensions/bp3/test/subagent.test.ts` (via `test/pi-ext.sh`) proving exit 0 with stderr warning and empty stdout returns `final_text === \"\"`, `missing_verdict === true`, and `stderr` populated.",
+            "OUnit2 tests in `test/unit/test_metrics.ml` and `test/unit/test_pi_tx.ml` covering each mismatch invariant (`bad_usage`, `missing_tool_result`, `time_window`, `digest_mismatch`, `report_mismatch`), delayed Pi wait recovery, and corrupt empty run staying `mismatched` (exit 1).",
+            "OUnit2 tests in `test/unit/test_metrics.ml` proving 1 clean empty-verdict `a1` + 1 valid `a2` ship records `status = \"empty_verdict\"` for `a1` and joins `a2`, while 2 valid ships on the same commit remain `ambiguous` (`claimants = 2`)."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs across OCaml unit tests and `test/pi-ext.sh`.",
+          "trace": [
+            "Ticket #109",
+            "Ticket #114"
+          ]
+        }
+      },
+      {
+        "id": "node-author-1-session-bound-codemode-handoffs",
+        "node": "author.1",
+        "title": "session-bound-codemode-handoffs",
+        "tldr": "Persist sanitized PI_SESSION_ID on handoff events and join codemode helper handoffs strictly by session_id.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-coverage-1-wire-cycle-roster-and-partial-coverage"
+        ],
+        "intent": "Attribute Pi author windows reliably when handoffs run through `codemode` helpers calling `tools.bash` (#110) by binding sanitized `PI_SESSION_ID` at the `handoff` ledger edge and matching strictly by `session_id` when bound.",
+        "output": "src/quest/metrics.ml, src/quest/main.ml, src/quest/pi_tx.ml, src/quest/metrics_io.ml, extensions/bp3/index.ts, test/unit/test_pi_tx.ml, test/pi-metrics.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`PI_SESSION_ID` injected per-tool-call by `extensions/bp3/index.ts` (already stripped from child subagents by `extensions/bp3/tiers.ts`), sanitized via `Hooks.sanitize_session_id` on `handoff`."
+            ],
+            "outputs": [
+              "`handoff` ledger event `extra_json` records `session_id` when valid; `Metrics_io.author_pass` joins strictly by `tx.session = sid` when `span.session_id = Some sid` (never falling back to `casts_handoff`), and runs legacy matching only when `span.session_id = None`."
+            ],
+            "error_codes": [
+              "Invalid `PI_SESSION_ID` values are ignored cleanly (never block `handoff`); missing bound sessions or ambiguous unbound joins stay `author_missing` / `author_ambiguous`."
+            ]
+          },
+          "design": {
+            "summary": "Pass `PI_SESSION_ID` per-tool-call in `extensions/bp3/index.ts` (zero global `process.env` mutation across concurrent instances), persist sanitized `session_id` in `handoff_extra` in `src/quest/main.ml`, project `e_session_id` in `Metrics.edges_of_text`, and branch strictly on `span.session_id` in `Metrics_io.author_pass`.",
+            "pseudocode": [
+              "def match_author_sessions(span: AuthorSpan, sessions: list[AuthorSession]) -> list[AuthorSession]:",
+              "    if span.session_id is not None:",
+              "        return [s for s in sessions if s.session_id == span.session_id and s.overlaps(span)]",
+              "    return legacy_casts_or_helper_matches(span, sessions)"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Verify nested `tools.bash` codemode helper handoffs join cleanly to their author Pi session across parallel quest desks, missing bound sessions stay `author_missing` without cross-attribution, and ambiguous unbound sessions stay unmeasured.",
+          "prove_by": [
+            "OUnit2 + `test/pi-metrics.sh` fixture with a codemode helper invocation (no expanded `bp3 q ... handoff` text) and `session_id` on the handoff event -> `authored = 1`, `author_missing = 0`.",
+            "Parallel quest desk fixture with two active Pi sessions -> each desk binds strictly to its own `session_id`; removing the bound session file yields `author_missing = 1` (zero fallback onto the overlapping peer).",
+            "Negative fixture with `session_id = None` and two adjacent sessions -> stays `author_missing` or `author_ambiguous`."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs in `test/unit/test_pi_tx.ml` and `test/pi-metrics.sh`.",
+          "trace": [
+            "Ticket #110"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-document-metrics-fidelity-and-retries",
+        "node": "skills.1",
+        "title": "document-metrics-fidelity-and-retries",
+        "tldr": "Document cycle-aware coverage, role_joins mismatch diagnostics, and missing_verdict retries in bp3 skills.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-joins-1-mismatch-diagnostics-and-empty-verdict-retry",
+          "node-author-1-session-bound-codemode-handoffs"
+        ],
+        "intent": "Update bp3 skill docs so induct conductors and operators know how `missing_verdict` retries, `role_joins[].reason`, and `metrics r` partial coverage work while preserving existing `test/skills.sh` anchors (zero `src/` edits per step 6.6).",
+        "output": "skills/using-bp3/SKILL.md, skills/induct-quest/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, test/skills.sh",
+        "acceptance": {
+          "objective": "Keep core and local dev skill docs aligned with the new `metrics scrape`/`metrics r`/`missing_verdict` contract and pass skill lint/install tests in scratch HOME + BP3_DB.",
+          "prove_by": [
+            "`BP3_DB=$(mktemp) HOME=$(mktemp -d) BP3_COMPLETIONS_DIR=$(mktemp -d) ./bin/bp3 skills install --harness=all` renders cleanly with zero drift.",
+            "`test/skills.sh` (preserving existing anchors at lines 323-398) and `make lint` pass."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with zero edits under `src/` or `scripts/`.",
+          "trace": [
+            "Ticket #108",
+            "Ticket #109",
+            "Ticket #110",
+            "Ticket #113",
+            "Ticket #114"
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,458 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-stacked-maps-checks-and-resume-delta",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Stacked Map Reconciliation, Strict `q check --file` & Signoff Lint, and Owner-Bound Resume Baselines",
+  "tldr": "Reconcile stacked quest releases in map check and Warden, validate q check --file and pre-code signoff prose, and isolate owner-signed resume deltas in grading briefs.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [118, 120, 124, 132, 134],
+  "chapters": {
+    "shape": {
+      "problem": "Multi-quest Predictor and Margin workflows uncovered five related correctness gaps across stacked maps, `bp3 q check`, and resumed-node grading: (1) `bp3 warden` flags finished stacked quest ancestors awaiting explicit promotion (or shipped via a released dependent quest) as independent `multi_active_quest` units (#118); (2) after releasing a dependent stacked quest (3.2 carrying 3.1), `bp3 map check --branch master` passes while checkout `bp3 map check` fails with `E_OWNS_OVERLAP` because `artifact_ref` and `map_branch` are complected (#120); (3) `bp3 q check` silently ignores `--file` via the shared `Cli.split_flags` grab-bag, masking invalid Red Ink working copies behind the valid canonical book (#132); (4) `bp3 q check` does not nudge authors when a `code` node embeds pre-implementation owner-signoff prose instead of a `human-gate`/`human-actor` dep (#124); and (5) when an owner authorizes a scope merge before resuming a blocked node, `Brief.pick` diffs `prev..commit`, dumping owner-signed rules/acceptance changes into the author's delta and causing false owner-class `needs_fix` bounces (#134).",
+      "goal": "Fix all five DAG, check, and resume-delta invariants with zero SQLite schema bump and zero new JSON book manifest keys: (1) keep `artifact_ref` solely on JSON artifact readers, pass `~map_branch ~target_branch` cleanly into `Quest_map_io.reconcile_stacked_status` (preserving commit-less human quests on `map_branch` while gating `target_branch` -> `Landed` on non-empty `ls_landed_commits`), and align `Warden.plug_multi_active_quest` (keeping `count_active_units : ... -> int`) to fold/exempt active `goal_fin` ancestors whose commits are ancestors of `target_branch` OR of an active dependent quest (#118, #120); (2) replace `Cli.split_flags` in `do_q_check` with a strict flag parser (`--file`, `--chapter`, `--format`), host shared `validate_quest_file` cleanly with `Red_ink_io` (supporting relative/absolute paths, treating directories/missing files as `E_NOT_FOUND` exit 2, refusing `spec.quest <> quest` with `E_INVALID_SPEC` exit 1, and returning resolved `file` + `digest`), and add `--file` to `bp3 q check` completions (#132); (3) lift `ancestors_of` in `src/quest/chapter.ml` and add a `Minor` `Nodes` lint (`chapter.embedded_owner_signoff`) on un-gated pre-code signoff `code` nodes (#124); and (4) allow optional `--commit <sha>` on `BP3_DECIDER=human` `e resume` while guarding `Store.fold_ledger` so `resume` never overwrites `s.last_commit`/`s.bound`/`s.has_bound`, select `resume_baseline` in ledger order after `last_needs_fix` (same-second safe, enforcing `not (is_ancestor rb prev)` and `is_ancestor rb commit`), and split BOTH `Read first:` and `Previous round:` into `Signed scope delta` vs `Author delta` while preserving `Brief.is_verbatim` (#134).",
+      "demo": [
+        "# 1. Stacked map reconciliation (#120) & Warden stacked ancestor grouping (#118)",
+        "$ bp3 map check predictor-terminal && bp3 map check predictor-terminal --branch master -> both projections agree (0 E_OWNS_OVERLAP for ancestor 3.1 shipped via 3.2)",
+        "$ bp3 warden --format json -> 0 false multi_active_quest for finished stacked ancestor (whether successor is active or already released on target_branch); still warns on two unrelated active quests",
+        "# 2. Strict bp3 q check --file with path + digest (#132) & pre-code owner-signoff lint (#124)",
+        "$ bp3 q check <quest> --file /nonexistent/quest.json -> E_NOT_FOUND (exit 2)",
+        "$ bp3 q check <quest> --file docs/quests/<quest>/quest.red-ink.json -> validates exact working copy (rejecting mismatched spec.quest) and returns {file, digest, findings:[...]}",
+        "$ bp3 q check <quest> -> emits minor chapter.embedded_owner_signoff when a code node requires pre-code owner signoff without a human-gate/human-actor ancestor",
+        "# 3. Owner-bound resume baseline & separate signed scope delta (#134)",
+        "$ BP3_DECIDER=human bp3 q <quest> n <node> e resume --commit <owner_merge_sha> --reason 'authorized scope merge'",
+        "$ bp3 q <quest> n <node> brief -> renders 'Signed scope delta: git diff <prev>..<owner_merge_sha>' separately from 'Author delta: git diff <owner_merge_sha>..<commit>' in both Read first and Previous round"
+      ],
+      "success_picture": [
+        "`Quest_map_io` keeps `artifact_ref` solely on artifact readers and passes `~map_branch ~target_branch` into `reconcile_stacked_status`, gating `target_branch` -> `Landed` on non-empty `ls_landed_commits` while preserving commit-less human quests as `Landed_in_map`, so checkout `bp3 map check` and `--branch master` agree without rewriting historical books (#120).",
+        "`Warden.plug_multi_active_quest` (keeping `count_active_units : ... -> int`) exempts/folds active `goal_fin` ancestors (non-empty `ls_landed_commits`) whose commits are ancestors of `target_branch` OR of an active dependent quest while preserving `multi_active_quest` on unrelated or unfinished active quests (#118).",
+        "`bp3 q check` parses only `--file`, `--chapter`, `--format` (refusing unknown flags `E_USAGE` exit 2), shares one validator with `Red_ink_io.validate_quest_copy` handling relative/absolute paths and directories (`E_NOT_FOUND` exit 2) and rejecting `spec.quest <> quest` (`E_INVALID_SPEC` exit 1), returns resolved `file` + `digest`, and updates completions for `--file` (#132).",
+        "`Chapter.check_nodes` lifts `ancestors_of` once and emits a `Minor` `chapter.embedded_owner_signoff` finding only on forward-only `code` nodes with no `human-gate`/`human-actor` ancestor whose non-code prose embeds explicit pre-code owner-signoff requirements (#124).",
+        "`BP3_DECIDER=human ... e resume --commit <sha>` records an owner-authorized resume baseline without clobbering `s.last_commit`/`s.bound`/`s.has_bound` in `Store.fold_ledger`, enforces `is_ancestor` at `handoff`, projects `e_decider` in `Metrics.edge` (updating `test/unit/test_pi_tx.ml`), selects `resume_baseline` in ledger order after `last_needs_fix` (same-second safe, `not (is_ancestor rb prev)`), and splits BOTH `Read first:` and `Previous round:` into `Signed scope delta` vs `Author delta` while preserving `Brief.is_verbatim` (#134).",
+        "`./scripts/receipt` (`make check-full`, `scripts/red-first`, test delta) exits 0 across all 4 nodes."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/map/{quest_map,quest_map_io,map_release_io}.ml`, `src/warden/{warden,warden_io}.ml`, `src/quest/{chapter,main,cli,store,metrics,brief}.ml`, `src/red_ink/{dune,red_ink_io}.ml`, `completions/`, and `test/unit/test_pi_tx.ml`. Grounded stacked reconciliation in git-spice / Invoker review-ready trunk separation, strict flag/digest checks in clig.dev / SLSA, explicit approval boundaries in Temporal HITL, and post-merge interdiff separation in `git range-diff`.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml",
+          "src/map/map_release_io.ml",
+          "src/warden/warden.ml",
+          "src/warden/warden_io.ml",
+          "src/quest/chapter.ml",
+          "src/quest/main.ml",
+          "src/quest/cli.ml",
+          "src/quest/store.ml",
+          "src/quest/metrics.ml",
+          "src/quest/brief.ml",
+          "src/red_ink/dune",
+          "src/red_ink/red_ink_io.ml",
+          "test/unit/test_pi_tx.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://abhinav.github.io/git-spice",
+            "takeaway": "Distinguish downstack ancestors already merged into trunk from independent upstack work via explicit git ancestry and trunk reconciliation rather than branch-local status alone."
+          },
+          {
+            "source": "https://docs.temporal.io/evaluate/development-features/human-in-the-loop",
+            "takeaway": "Model mandatory pre-implementation human approvals as explicit blocking gate nodes strictly upstream of side-effecting code nodes, never embedded in code-node prose."
+          },
+          {
+            "source": "https://clig.dev/",
+            "takeaway": "Fail loudly with non-zero exit on unsupported flags or missing files rather than silently falling back to a default file."
+          },
+          {
+            "source": "https://slsa.dev",
+            "takeaway": "Bind validated external artifacts (such as Red Ink working copies) by both resolved path and cryptographic content digest."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-range-diff",
+            "takeaway": "Separate upstream/owner scope merges from author fixes across a resumed review baseline so interdiff grading audits both cleanly without false owner-class bounces."
+          }
+        ],
+        "constraints_challenged": [
+          "Adopted Entry & Exit `simplifier`: separated `artifact_ref` (file reader only) from `~map_branch ~target_branch` in `reconcile_stacked_status`, kept `Warden.count_active_units` returning `int`, cut any `--baseline` flag / SQLite schema bump in favor of `e resume --commit <sha>`, and kept v1 JSON book schemas untouched.",
+          "Adopted Exit `red-chair` #1 & #2: added `src/quest/store.ml` (guarding `fold_ledger` so `resume` with `commit` never overwrites `s.last_commit`/`s.bound`/`s.has_bound`) and `test/unit/test_pi_tx.ml` (`Metrics.edge` literal) to `resume.1.output`.",
+          "Adopted Exit `red-chair` #3 & #4: selected `resume_baseline` in ledger order over `before_handoff` after `last_needs_fix` (same-second safe), enforced `not (is_ancestor rb prev)` alongside `rb <> prev && is_ancestor rb commit`, and explicitly split BOTH `Read first:` and `Previous round:`.",
+          "Adopted Exit `red-chair` #5, #6, #7: gated only `target_branch` -> `Landed` on `ls_landed_commits <> []` (preserving commit-less human quests in `Landed_in_map`), allowed `Warden` to exempt active `goal_fin` ancestors merged into `target_branch` even after successor release, and handled relative/absolute paths, directories (`E_NOT_FOUND`), `spec.quest <> quest` (`E_INVALID_SPEC`), and `Red_ink_io` dune layering in `check.1`."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Keep `artifact_ref` solely on artifact readers, pass `~map_branch ~target_branch` to `Quest_map_io.reconcile_stacked_status` (gating `target_branch` -> `Landed` on non-empty `ls_landed_commits` while preserving commit-less human quests as `Landed_in_map`) so checkout and `--branch master` agree (#120), and align `Warden.plug_multi_active_quest` (keeping `count_active_units : ... -> int`) to fold/exempt active `goal_fin` ancestors whose commits are ancestors of `target_branch` OR of an active dependent quest (#118).",
+        "Replace `Cli.split_flags` in `do_q_check` with a strict `--file`/`--chapter`/`--format` parser, host shared `validate_quest_file` in `Red_ink_io` (handling relative/absolute paths and directories as `E_NOT_FOUND` exit 2, rejecting `spec.quest <> quest` as `E_INVALID_SPEC` exit 1, returning resolved `file` + `digest`), and add `--file` to `bp3 q check` completions (#132).",
+        "Lift `ancestors_of` once in `src/quest/chapter.ml` and add `Minor` `Nodes` lint `chapter.embedded_owner_signoff` for forward-only `code` nodes with pre-code owner-signoff phrases and no `human-gate`/`human-actor` ancestor (#124).",
+        "Allow optional `--commit <sha>` on `BP3_DECIDER=human` `e resume` (`main.ml`), guard `Store.fold_ledger` (`store.ml`) so `resume` never clobbers `s.last_commit`/`s.bound`/`s.has_bound`, enforce `is_ancestor` at `handoff`, project `e_decider` in `Metrics.edge` (updating `test_pi_tx.ml`), select `resume_baseline` in ledger order after `last_needs_fix` (same-second safe, `not (is_ancestor rb prev)`), and render separate `Signed scope delta` vs `Author delta` in BOTH `Read first:` and `Previous round:` in `Brief.render_body` (#134).",
+        "Dedicated `skills.1` documentation node (`lane: micro`, zero `src/` edits) updating `skills/red-ink/SKILL.md`, `skills/induct-quest/SKILL.md`, `skills/using-bp3/SKILL.md`, local renders, and `test/skills.sh`."
+      ],
+      "out": [
+        "New SQLite schema migrations, new `quests.status` enum values, or new `quest.json`/`map.json`/`backpack.json` keys.",
+        "Rewriting historical committed `quest.json` books or re-releasing shipped ancestor quests to reconcile #120.",
+        "Making `chapter.embedded_owner_signoff` blocking (`Major`/`Critical`) or running it inside `check_pre_grade`.",
+        "Suppressing owner-class `needs_fix` findings when the author modifies `context.json#chapters.rules|grading` or node Acceptance gates in `rb..commit`."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "`bp3 map check [<slug>] [--branch <ref>] [--file <path>] [--format json|table]` — evaluates checkout vs explicit `--branch` with consistent stacked-ancestor reconciliation.",
+        "`bp3 warden [<quest>] [--format json|table]` — folds/exempts active `goal_fin` stacked ancestors merged into `target_branch` or an active dependent quest.",
+        "`bp3 q check <quest> [--file <path>] [--chapter <id>] [--format json|table]` — strict flag parsing; validates relative or absolute `--file` (rejecting missing/dir files and mismatched `spec.quest`).",
+        "`BP3_DECIDER=human bp3 q <quest> n <node> e resume [--commit <sha>] --reason <text>` — binds optional verified git commit as owner-signed resume baseline without clobbering `last_commit`.",
+        "`bp3 q <quest> n <node> brief [--role correctness|craft|red-chair]` — renders separate signed scope delta and author delta when a valid human resume baseline sits after `last_needs_fix`."
+      ],
+      "outputs": [
+        "`bp3 map check` (checkout and `--branch master`): identical membership & `E_OWNS_OVERLAP` verdict for stacked quests already shipped onto `target_branch` (while preserving commit-less human quests on `map_branch`).",
+        "`bp3 q check` JSON: includes resolved `file` and hex `digest` of validated bytes; emits `Minor` `chapter.embedded_owner_signoff` on un-gated pre-code signoff `code` nodes.",
+        "`bp3 q <quest> n <node> brief`: when `resume_baseline = Some rb` (from `human` `resume --commit <rb>` strictly after `last_needs_fix` in ledger order, `rb <> prev`, `not (is_ancestor rb prev)`, `is_ancestor rb commit`), splits BOTH `Read first:` and `Previous round:` into `Signed scope delta: git diff <prev>..<rb>` and `Author delta: git diff <rb>..<commit>`, preserving exact legacy output and `Brief.is_verbatim` when `resume_baseline = None`."
+      ],
+      "error_codes": [
+        "`E_USAGE` (exit 2): unsupported or duplicate flags passed to `bp3 q check`.",
+        "`E_NOT_FOUND` (exit 2): `--file <path>` passed to `bp3 q check` does not exist, is a directory, or is unreadable; or `--commit <sha>` on `e resume` cannot be resolved.",
+        "`E_INVALID_SPEC` (exit 1): `--file <path>` passed to `bp3 q check <quest>` fails parsing or has `spec.quest <> quest`.",
+        "`E_HUMAN_REQUIRED` (exit 1): `e resume [--commit <sha>]` attempted without `BP3_DECIDER=human`.",
+        "`E_MISSING_ANCESTOR` (exit 1): `handoff --commit <sha>` is not a descendant of the node's owner-bound `resume` baseline commit."
+      ]
+    },
+    "design": {
+      "summary": "Keep `artifact_ref` strictly on JSON readers and pass `~map_branch ~target_branch` into stacked-ancestor reconciliation, unify `q check` and `Red_ink_io` file validation inside `Red_ink_io` with strict 3-flag parsing and slug/path/digest checks, lift `ancestors_of` once in `Chapter`, and thread owner-bound `e resume --commit` baselines safely through `Store.fold_ledger`, `Metrics.edge`, and ledger-ordered `Brief` delta splitting.",
+      "data_models": [
+        "type stacked_ancestor_edge = { sa_ancestor : string; sa_successor : string option; sa_ancestor_goal_fin : bool; sa_merged_into_target : bool; sa_is_git_ancestor : bool }",
+        "type check_file_result = { cfr_file : string; cfr_digest : string; cfr_findings : Chapter.finding list }",
+        "Metrics.edge += e_decider : string",
+        "Brief.inputs += resume_baseline : string option  (* commit SHA from most recent human resume strictly after last_needs_fix in ledger order *)"
+      ],
+      "state_machine": [
+        "Map quest status reconciliation (`reconcile_stacked_status ~map_branch ~target_branch ~ledger ~fm_status`): if `fm_status` is not `landed`/`canceled` and ledger `ls_rollup = \"landed\"`: (1) if `ls_landed_commits <> []` and `target_branch` exists and all commits are ancestors of `target_branch` -> `Landed`; (2) else if `map_branch` exists and `List.for_all (fun c -> is_ancestor c map_branch) ls_landed_commits` (preserving commit-less human quests `[]`) -> `Landed_in_map`; (3) else `Ready_to_promote`.",
+        "Warden `multi_active_quest` grouping (#118): active `goal_fin` quest `A` (with non-empty `ls_landed_commits`) is exempt/folded when either (a) all landed commits of `A` are ancestors of `target_branch` (already shipped via a released successor), OR (b) `B` is an active dependent of `A` and all landed commits of `A` are ancestors of `B`'s tip/landed commits; `count_active_units` continues returning `int`.",
+        "Resumed-node brief delta (#134): walk `before_handoff ~commit ~upto own` in ledger order -> find `last_needs_fix` (`prev`) -> scan subsequent events in ledger order for the last `resume` with `e_decider = \"human\"` and `e_commit = Some rb` -> accept `Some rb` iff `rb <> prev && not (is_ancestor rb prev) && is_ancestor rb commit` -> split BOTH `Read first:` and `Previous round:` into `Signed scope delta: git diff <prev>..<rb>` + `Author delta: git diff <rb>..<commit>` (computing `others` within `<rb>..<commit>`); else render legacy `git diff <prev>..<commit>` unchanged."
+      ],
+      "functions": [
+        "Quest_map_io.reconcile_stacked_status : map_branch:string option -> target_branch:string option -> ledger:ledger_summary -> fm_status:string option -> Quest_map.quest_status",
+        "Warden.count_active_units : stacked_edges:stacked_ancestor_edge list -> parallel_waves:string list list -> string list -> int",
+        "Main.parse_q_check_flags : string list -> (q_check_opts, cli_err) result (strict parser: `--file`, `--chapter`, `--format` only)",
+        "Red_ink_io.validate_quest_file : root:string -> quest:string -> file_opt:string option -> chapter_opt:Chapter.chapter_id option -> (check_file_result, cli_err) result (handles relative/absolute paths, rejects directories/missing as `E_NOT_FOUND` exit 2, rejects `spec.quest <> quest` as `E_INVALID_SPEC` exit 1)",
+        "Chapter.ancestors_of : Quest_spec.node_spec list -> string -> (string, bool) Hashtbl.t and Chapter.check_embedded_owner_signoff : repo_ctx -> finding list",
+        "Brief.resume_baseline_after_needs_fix : commit:string -> upto:string option -> Metrics.edge list -> string option (ledger-ordered, same-second safe)"
+      ],
+      "layout": [
+        "src/map/quest_map_io.ml & src/map/quest_map.ml — keep `artifact_ref` on readers only, pass `~map_branch ~target_branch` to `reconcile_stacked_status`, preserve commit-less human quests (#120)",
+        "src/warden/warden.ml & src/warden/warden_io.ml — load stacked-ancestor `target_branch` + active-successor ancestry and keep `count_active_units : ... -> int` (#118)",
+        "src/quest/chapter.ml — lift `ancestors_of` helper and add `Minor` `chapter.embedded_owner_signoff` lint in `check_nodes` (#124)",
+        "src/quest/main.ml & src/red_ink/red_ink_io.ml & completions/{_bp3,bp3.bash} — strict `parse_q_check_flags`, shared `Red_ink_io.validate_quest_file` returning resolved `file` + `digest` (`E_NOT_FOUND` on dir/missing, `E_INVALID_SPEC` on slug mismatch), `--file` completions (#132), and optional `--commit <sha>` on `BP3_DECIDER=human` `e resume` + ancestry check at `handoff` (#134)",
+        "src/quest/store.ml — guard `fold_ledger` so `edge = \"resume\"` with `commit = Some rb` never overwrites `s.last_commit`, `s.bound`, or `s.has_bound` (#134)",
+        "src/quest/metrics.ml & src/quest/brief.ml — add `e_decider` to `Metrics.edge` (updating `test/unit/test_pi_tx.ml`), add ledger-ordered `resume_baseline` (`not (is_ancestor rb prev)`) to `Brief.inputs`, and split BOTH `Read first:` and `Previous round:` while preserving `Brief.is_verbatim` (#134)",
+        "test/unit/{test_map,test_warden,test_chapter,test_brief,test_metrics,test_pi_tx}.ml & test/{map,warden,g,red-ink,blocked,metrics}.sh — regressions for all 5 tickets",
+        "skills/{red-ink,induct-quest,using-bp3}/SKILL.md, .agents/.claude/.pi local renders, test/skills.sh — dedicated `skills.1` node"
+      ],
+      "names": [
+        "`reconcile_stacked_status`: pure+git reconciliation taking `~map_branch` and `~target_branch` separately from `artifact_ref`.",
+        "`chapter.embedded_owner_signoff`: advisory `Minor` `Nodes` lint nudging authors to lift pre-code owner signoffs into explicit `human-gate`/`human-actor` nodes.",
+        "`Red_ink_io.validate_quest_file`: single shared Quest Book check helper returning resolved `file` path and `digest` for both `bp3 q check` and `Red_ink_io`.",
+        "`resume_baseline`: optional owner-bound git SHA on `e resume --commit <sha>` separating `Signed scope delta` from `Author delta` in grading briefs without clobbering `last_commit`."
+      ],
+      "concepts": [
+        "Three-Ref Map Separation: `artifact_ref` (where to read JSON files), `map_branch` (`map/<slug>` integration branch), and `target_branch` (`master`/`main` release trunk) stay un-complected so checkout and `--branch master` projections agree while preserving commit-less human quests.",
+        "Explicit Gate Modeling: mandatory pre-code owner signoffs belong in `human-gate`/`human-actor` nodes upstream of `code` nodes so Warden classifies them as `planned_gates` rather than `Major human_steer`.",
+        "Digest-Bound Check Provenance: `bp3 q check [--file <path>]` refuses unknown flags, missing/directory files, and mismatched `spec.quest`, and reports exact resolved `file` + `digest`.",
+        "Ledger-Ordered Owner Resume Baseline: only a `BP3_DECIDER=human` `resume --commit <sha>` strictly after `last_needs_fix` (and strictly forward of `prev`, `not (is_ancestor rb prev)`) splits `Read first:` and `Previous round:` into `Signed scope delta` vs `Author delta` while keeping `Store.fold_ledger`'s `last_commit` untouched."
+      ],
+      "pseudocode": [
+        "def pick_resume_baseline(edges_before_handoff, prev_idx, prev_sha, commit):",
+        "    after_prev = edges_before_handoff[prev_idx + 1:]",
+        "    cands = [e.commit for e in after_prev if e.edge == 'resume' and e.decider == 'human' and e.commit]",
+        "    if not cands: return None",
+        "    rb = cands[-1]",
+        "    return rb if (rb != prev_sha and not is_ancestor(rb, prev_sha) and is_ancestor(rb, commit)) else None"
+      ],
+      "diagrams": [
+        {
+          "title": "Owner-Bound Resume Baseline Delta Split (#134)",
+          "format": "ascii",
+          "lines": [
+            "  prev (last needs_fix) ──[owner scope merge]──► rb (human resume --commit <rb>) ──[author fix]──► commit (handoff)",
+            "  |<───────── Signed scope delta ─────────────>|                                 |<─── Author delta ───>|",
+            "       (audited separately; not ancestor of prev)                                 (full owner-class scrutiny)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Add a new `bp3 q <quest> n <node> e resume --baseline <sha>` flag and a new `resume_baseline` column in `ledger_events`",
+          "why_rejected": "`--commit` and `ledger_events.commit_sha` already exist and `resume` currently hardcodes `~commit:None`; reusing `--commit` on `resume` (with `Store.fold_ledger` guarded so `last_commit` is not overwritten) avoids flag proliferation and SQLite schema migration."
+        },
+        {
+          "option": "Select `resume_baseline` via strict timestamp comparison `prev_ts < e.ts <= upto_ts`",
+          "why_rejected": "`now_ts` has 1-second UTC resolution, so `needs_fix` and `resume --commit` within the same second (common in automated tests) would silently drop `<rb>`; ledger-order scanning after `last_needs_fix` is exact and same-second safe."
+        },
+        {
+          "option": "Exempt all ancestor quests in `Warden.plug_multi_active_quest` regardless of whether they finished",
+          "why_rejected": "Would hide genuine concurrent edits on an unfinished ancestor quest; requiring `goal_fin` (`ls_rollup = \"landed\"`) plus git ancestry into `target_branch` or an active successor preserves real multi-active warnings."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A human passes an older pre-cycle-1 commit as `resume --commit <rb>` (ancestor of `prev`)",
+          "mitigation": "`not (is_ancestor rb prev)` rejects backwards baselines cleanly so `Signed scope delta` is never inverted and cycle-1 work is never duplicated."
+        },
+        {
+          "scenario": "Successor quest 3.2 is released via `bp3 release 3.2` (leaving active `goal_fin` ancestor 3.1 behind alongside unrelated active quest 4.1)",
+          "mitigation": "`Warden.plug_multi_active_quest` exempts active `goal_fin` quest 3.1 because its non-empty `ls_landed_commits` are ancestors of `target_branch`."
+        },
+        {
+          "scenario": "`bp3 q check foo --file /tmp/bar/quest.json` points to a directory, missing file, or another quest's JSON (`spec.quest = \"bar\"`)",
+          "mitigation": "`Red_ink_io.validate_quest_file` handles relative & absolute paths, rejects missing/directory paths with `E_NOT_FOUND` (exit 2), and rejects `spec.quest <> quest` with `E_INVALID_SPEC` (exit 1)."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Validate `--file` in `bp3 q check` and reject unknown flags (#132)",
+        "before": "`do_q_check` used shared `Cli.split_flags` and silently ignored `--file` and 16 unrelated flags.",
+        "after": "Strict `[--file|--chapter|--format]` parser in `do_q_check` sharing `Red_ink_io.validate_quest_file` returning resolved `file` path + `digest`.",
+        "owner_words": "\"all 5, quest up\" + Ticket #132: \"Reject unsupported flags nonzero or validate the requested file, returning its resolved path and digest\"",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Reuse `resume --commit <sha>` for owner-bound resume baseline (#134)",
+        "before": "`resume` hardcoded `~commit:None`, so `Brief.pick` always diffed `prev..commit` across owner-authorized scope merges.",
+        "after": "Optional `--commit <sha>` on `BP3_DECIDER=human` `e resume` records the owner-bound baseline on the `resume` ledger event (without clobbering `s.last_commit`) and splits `Signed scope delta` from `Author delta` in `Brief`.",
+        "owner_words": "\"all 5, quest up\" + \"imo separate quests, and 122, 134 bundled imo\"",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "red-chair.missing-test-fixture-consumer",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Adding e_decider to Metrics.edge without updating test/unit/test_pi_tx.ml:317 breaks dune test / make check-full on resume.1.",
+          "evidence": "test/unit/test_pi_tx.ml:317, src/quest/metrics.ml:156",
+          "disposition": "settled",
+          "resolution": "Added `test/unit/test_pi_tx.ml` to `resume.1.output` and updated its `Metrics.edge` literal."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "red-chair.resume-clobbers-last-commit",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Store.fold_ledger unconditionally sets s.last_commit <- Some c when any event carries commit, leaking resume baseline into nodes.last_commit / todo / block.",
+          "evidence": "src/quest/store.ml:273,289, src/quest/store_db.ml:520-521",
+          "disposition": "settled",
+          "resolution": "Added `src/quest/store.ml` to `resume.1.output` and guarded `fold_ledger` so `edge = \"resume\"` never overwrites `s.last_commit`, `s.bound`, or `s.has_bound`."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "red-chair.same-second-resume-baseline",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Timestamp filtering prev_ts < e.ts drops same-second resume baselines, and missing not (is_ancestor rb prev) allows inverted baselines.",
+          "evidence": "src/quest/gitx.ml:444-448, src/quest/brief.ml:227-265,465-475",
+          "disposition": "settled",
+          "resolution": "Node `resume.1` selects `resume_baseline` in ledger order strictly after `last_needs_fix`, enforces `not (is_ancestor rb prev) && is_ancestor rb commit`, and specifies both `Read first:` and `Previous round:` rendering."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.commitless-human-quest-reconcile",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Gating all reconcile branches on non-empty ls_landed_commits breaks commit-less human quests on map_branch, and Warden must also exempt goal_fin ancestors merged into target_branch after successor release.",
+          "evidence": "src/map/quest_map_io.ml:250-252, test/map.sh:188-192, src/warden/warden_io.ml:35",
+          "disposition": "settled",
+          "resolution": "Node `stack.1` gates only `target_branch` -> `Landed` on `ls_landed_commits <> []`, keeps `Warden.count_active_units : ... -> int`, passes `~map_branch ~target_branch` directly, and exempts active `goal_fin` ancestors merged into `target_branch` OR an active successor."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.q-check-file-path-and-slug",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Shared validate_quest_file must respect bp3_quest -> bp3_map -> bp3_red_ink dune order, support relative/absolute --file paths, treat directories as E_NOT_FOUND, reject spec.quest <> quest, and add --file to completions.",
+          "evidence": "src/red_ink/dune:2, src/red_ink/red_ink_io.ml:216-262, completions/_bp3:362",
+          "disposition": "settled",
+          "resolution": "Node `check.1` hosts `validate_quest_file` in `Red_ink_io`, handles relative/absolute paths and directories (`E_NOT_FOUND` exit 2), rejects `spec.quest <> quest` (`E_INVALID_SPEC` exit 1), and adds `--file` to `bp3 q check` completions."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "scaling.merging-is-its-own",
+        "human-llm-interaction.humans-judge-choices-and",
+        "review-loops.evidence-not-done-every"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-stack-1-reconcile-stacked-map-and-warden-ancestors",
+        "node": "stack.1",
+        "title": "reconcile-stacked-map-and-warden-ancestors",
+        "tldr": "Separate map artifact/map/target refs and reconcile finished stacked quest ancestors across map check and Warden.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Resolve #120 (`bp3 map check` checkout vs `--branch master` mismatch after stacked release, preserving commit-less human quests) and #118 (`Warden` `multi_active_quest` exempting/folding active `goal_fin` ancestors merged into `target_branch` or an active dependent quest).",
+        "output": "src/map/quest_map_io.ml, src/map/quest_map.ml, src/warden/warden.ml, src/warden/warden_io.ml, test/unit/test_map.ml, test/unit/test_warden.ml, test/map.sh, test/warden.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "Map DAG `depends_on`, ledger rollups (`ls_rollup = \"landed\"`, `ls_landed_commits`), and git ancestry against `target_branch`, `map_branch`, and active successor quests."
+            ],
+            "outputs": [
+              "Identical `bp3 map check` verdicts between checkout and `--branch master` (zero bogus `E_OWNS_OVERLAP` for ancestors shipped via a dependent release, preserving commit-less human quests on `map_branch`); `Warden` (`count_active_units : ... -> int`) exempts/folds active `goal_fin` ancestors merged into `target_branch` or an active successor while keeping `multi_active_quest` for unrelated or unfinished active quests."
+            ],
+            "error_codes": [
+              "Preserves `E_OWNS_OVERLAP` for genuinely concurrent in-flight quests."
+            ]
+          },
+          "design": {
+            "summary": "Keep `artifact_ref` solely on artifact readers, pass `~map_branch ~target_branch` into `Quest_map_io.reconcile_stacked_status` (gating only `target_branch` -> `Landed` on `ls_landed_commits <> []`), and pass `stacked_ancestor_edge` (`sa_merged_into_target` + `sa_is_git_ancestor`) into `Warden.count_active_units : ... -> int`.",
+            "pseudocode": [
+              "def reconcile_stacked_status(map_branch, target_branch, ledger, fm_status):",
+              "    if ledger.rollup == 'landed':",
+              "        if ledger.landed_commits and target_branch and all_ancestors(ledger.landed_commits, target_branch): return Landed",
+              "        if map_branch and all_ancestors(ledger.landed_commits, map_branch): return Landed_in_map",
+              "        return Ready_to_promote"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove checkout and `--branch master` `bp3 map check` agree on a stacked 3.1 -> 3.2 release (while preserving commit-less human quests), and prove Warden exempts finished stacked ancestors whether successor 3.2 is active or already released while still warning on unrelated active quests.",
+          "prove_by": [
+            "`test/map.sh` + `test/unit/test_map.ml` regression: 3.1 reaches `goal_fin`, 3.2 depends on 3.1 and releases to `master` (leaving 3.1 `proposed` on disk), fresh 4.1 overlaps 3.1's `owns` -> BOTH `bp3 map check` and `bp3 map check --branch master` pass; commit-less human quest regression (`test/map.sh:188-192`) stays green.",
+            "`test/warden.sh` + `test/unit/test_warden.ml` regression: finished stacked ancestor 3.1 with active successor 3.2 OR released successor 3.2 alongside active 4.1 produces 0 `multi_active_quest`; two unrelated active quests or an unfinished ancestor still fire `multi_active_quest`."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #118 and #120.",
+          "trace": [
+            "Ticket #118",
+            "Ticket #120"
+          ]
+        }
+      },
+      {
+        "id": "node-check-1-strict-q-check-file-and-signoff-lint",
+        "node": "check.1",
+        "title": "strict-q-check-file-and-signoff-lint",
+        "tldr": "Validate --file with path/digest/slug check in bp3 q check, reject unknown flags, and add pre-code signoff lint.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Resolve #132 (strict `bp3 q check` flags + shared `Red_ink_io.validate_quest_file` handling relative/absolute paths, directories, and `spec.quest` mismatch, returning resolved path + digest + updated completions) and #124 (advisory `Minor` lint for un-gated pre-code owner-signoff prose).",
+        "output": "src/quest/chapter.ml, src/quest/main.ml, src/red_ink/red_ink_io.ml, completions/_bp3, completions/bp3.bash, test/unit/test_chapter.ml, test/g.sh, test/red-ink.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 q check <quest> [--file <path>] [--chapter <id>] [--format json|table]`."
+            ],
+            "outputs": [
+              "JSON output includes resolved `file` and hex `digest` of validated bytes; `Chapter.check_nodes` emits `Minor` `chapter.embedded_owner_signoff` when applicable."
+            ],
+            "error_codes": [
+              "`E_USAGE` (exit 2) on unknown/duplicate flags; `E_NOT_FOUND` (exit 2) on missing or directory `--file`; `E_INVALID_SPEC` (exit 1) on invalid JSON or `spec.quest <> quest`; exit 1 on blocking findings in the supplied file."
+            ]
+          },
+          "design": {
+            "summary": "Replace `Cli.split_flags` in `do_q_check` with strict `parse_q_check_flags`, host shared `validate_quest_file` in `Red_ink_io` (respecting `bp3_quest -> bp3_map -> bp3_red_ink` dune order, handling relative/absolute paths and directories as `E_NOT_FOUND` exit 2, refusing `spec.quest <> quest` as `E_INVALID_SPEC` exit 1, returning `file` + `digest`), add `--file` to `bp3 q check` completions, lift `ancestors_of` once in `Chapter`, and add `check_embedded_owner_signoff` after `strip_code_and_slash_cmds`.",
+            "pseudocode": [
+              "def check_embedded_owner_signoff(nodes):",
+              "    for n in nodes:",
+              "        if n.kind == Code and not has_human_gate_or_actor_ancestor(n, nodes):",
+              "            prose = strip_code_and_slash_cmds(n.intent + ' ' + n.tldr)",
+              "            if matches_pre_code_owner_signoff_phrase(prose):",
+              "                yield Minor('chapter.embedded_owner_signoff', n.id)"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove missing/directory `--file` exits 2, mismatched `spec.quest` exits 1, invalid Red Ink working copy cannot be masked by a valid canonical book, unknown flags exit 2, and un-gated pre-code owner-signoff prose emits minor `chapter.embedded_owner_signoff` without false-positiving on code tokens or gated nodes.",
+          "prove_by": [
+            "`test/g.sh` + `test/red-ink.sh` tests: `bp3 q check <q> --file /nonexistent` and `--file /tmp` exit 2 (`E_NOT_FOUND`); `--file` with another quest's slug exits 1 (`E_INVALID_SPEC`); `--commit abc` exits 2 (`E_USAGE`); valid canonical `quest.json` + broken absolute/relative `quest.red-ink.json` passed via `--file` fails exit 1 and reports the working copy's resolved `file` and `digest`.",
+            "OUnit2 tests in `test/unit/test_chapter.ml`: `code` node with `'Before snap.1, require owner agreement...'` and no gate dep -> `Minor chapter.embedded_owner_signoff`; same node with `human-gate` or `human-actor` ancestor -> 0 findings; backticked `` `owner_signoff` `` -> 0 findings."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #124 and #132.",
+          "trace": [
+            "Ticket #124",
+            "Ticket #132"
+          ]
+        }
+      },
+      {
+        "id": "node-resume-1-owner-bound-resume-baseline-grading-delta",
+        "node": "resume.1",
+        "title": "owner-bound-resume-baseline-grading-delta",
+        "tldr": "Bind owner resume baseline via e resume --commit without clobbering last_commit and split brief deltas in ledger order.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-check-1-strict-q-check-file-and-signoff-lint"
+        ],
+        "intent": "Resolve #134 so an owner-authorized scope merge committed before resuming a blocked node is audited separately (`Signed scope delta`) from the author's post-resume implementation (`Author delta`) in both `Read first:` and `Previous round:`, without clobbering `s.last_commit` or suppressing unsigned/post-baseline protected-path findings.",
+        "output": "src/quest/store.ml, src/quest/main.ml, src/quest/metrics.ml, src/quest/brief.ml, test/unit/test_brief.ml, test/unit/test_pi_tx.ml, test/blocked.sh, test/metrics.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`BP3_DECIDER=human bp3 q <quest> n <node> e resume [--commit <sha>] --reason <text>` and `bp3 q <quest> n <node> brief`."
+            ],
+            "outputs": [
+              "`resume` ledger event records verified `commit_sha` while `Store.fold_ledger` keeps `s.last_commit`/`s.bound`/`s.has_bound` un-clobbered; `handoff` verifies ancestry of the resume baseline; `Brief.render_body` splits BOTH `Read first:` and `Previous round:` into `Signed scope delta: git diff <prev>..<rb>` and `Author delta: git diff <rb>..<commit>` when a valid `human` resume baseline sits after `last_needs_fix` in ledger order (`not (is_ancestor rb prev)`)."
+            ],
+            "error_codes": [
+              "`E_HUMAN_REQUIRED` on non-human `resume`; `E_NOT_FOUND` on unresolvable `--commit`; `E_MISSING_ANCESTOR` when `handoff` commit is not a descendant of the resume baseline."
+            ]
+          },
+          "design": {
+            "summary": "Guard `Store.fold_ledger` (`store.ml:273,289`) so `edge = \"resume\"` never overwrites `s.last_commit`/`s.bound`/`s.has_bound`, accept optional `--commit <sha>` on `BP3_DECIDER=human` `e resume` in `main.ml`, verify ancestry at `handoff`, project `e_decider` in `Metrics.edge` (updating `test/unit/test_pi_tx.ml:317`), select `resume_baseline` in ledger order over `before_handoff` after `last_needs_fix` enforcing `rb <> prev && not (is_ancestor rb prev) && is_ancestor rb commit`, and update BOTH `Read first:` and `Previous round:` in `Brief.render_body` while preserving `Brief.is_verbatim`.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove an owner-bound `resume --commit` (even within the same UTC second as `needs_fix`) cleanly splits `Read first:` and `Previous round:` without clobbering `nodes.last_commit`, rejects backwards pre-`prev` baselines, preserves `Brief.is_verbatim` in `metrics scrape`, and flags post-baseline author edits to `context.json`/`quest.json` inside `Author delta`.",
+          "prove_by": [
+            "OUnit2 tests in `test/unit/test_brief.ml` and `test/unit/test_pi_tx.ml`: authorized human `resume --commit <rb>` (including same-second timestamp) splits `Read first:` and `Previous round:` into `Signed scope delta` (`prev..rb`) and `Author delta` (`rb..commit`); pre-`prev` `<rb>` or non-human `resume` renders legacy `prev..commit`; `Store.fold_node` does not leak `<rb>` into `s.last_commit`; `Brief.is_verbatim` stays true.",
+            "`test/blocked.sh` + `test/metrics.sh` end-to-end fixtures: owner merges dated signoff + acceptance at `<rb>`, resumes with `BP3_DECIDER=human ... e resume --commit <rb>`, author commits 4 owned files -> brief isolates the 4 owned files in `Author delta`; author editing acceptance after `<rb>` appears inside `Author delta`; handoff not descending from `<rb>` fails `E_MISSING_ANCESTOR`."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #134.",
+          "trace": [
+            "Ticket #134"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-document-check-file-and-resume-baseline",
+        "node": "skills.1",
+        "title": "document-check-file-and-resume-baseline",
+        "tldr": "Document bp3 q check --file, pre-code signoff lint, and human resume --commit baselines in bp3 skills.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-stack-1-reconcile-stacked-map-and-warden-ancestors",
+          "node-resume-1-owner-bound-resume-baseline-grading-delta"
+        ],
+        "intent": "Keep Red Ink, Induct, and using-bp3 skill docs aligned with `q check --file`, `chapter.embedded_owner_signoff`, and `e resume --commit <sha>` (zero `src/` edits per step 6.6).",
+        "output": "skills/red-ink/SKILL.md, skills/induct-quest/SKILL.md, skills/using-bp3/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, test/skills.sh",
+        "acceptance": {
+          "objective": "Update core and local dev skill docs cleanly and pass skill install/lint checks in scratch HOME + BP3_DB.",
+          "prove_by": [
+            "`BP3_DB=$(mktemp) HOME=$(mktemp -d) BP3_COMPLETIONS_DIR=$(mktemp -d) ./bin/bp3 skills install --harness=all` renders cleanly.",
+            "`test/skills.sh` and `make lint` exit 0."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with zero edits under `src/` or `scripts/`.",
+          "trace": [
+            "Ticket #118",
+            "Ticket #120",
+            "Ticket #124",
+            "Ticket #132",
+            "Ticket #134"
+          ]
+        }
+      }
+    ]
+  }
+}

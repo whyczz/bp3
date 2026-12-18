@@ -1,0 +1,529 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-cli-output-standard",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Standardized CLI Output Convention (TTY Tables, Piped JSON, `--format table|list|json`) & Release-Version Verification Guidance",
+  "tldr": "Standardize TTY-table/piped-JSON defaults, unified --format table|list|json parsing, PTY conformance fixtures, and release-version verification guidance.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [123, 129],
+  "chapters": {
+    "shape": {
+      "problem": "Across `bp3` and registered host CLIs, output conventions and release-version checks have drifted in two ways: (1) human-facing list/status commands default to raw JSON even on interactive terminals (forcing humans to pipe through `jq`), `--format` parsing is copy-pasted ~14 times (inconsistently accepting/rejecting `--format=val` and lacking `--format list`), 5 duplicate table formatters pad by raw byte length, and the `llm-tool` scaffold (`context_spec.ml`) blanket-forbids non-JSON stdout even on human-facing TTY calls (#123); and (2) `bp3` CLI/release review guidance does not explicitly state that `bp3 release` only updates `bp3`'s own `src/quest/gitx.ml` (or tracked `VERSION`), allowing downstream tagged binaries (like `osx-layouts v0.2.0` reporting `0.1.0` in both `health` and `schema`) to pass review when both probes agree on a stale hardcoded constant (#129).",
+      "goal": "Establish one reusable CLI output and release-version verification convention across `bp3`, its `llm-tool` scaffold, and its conformance tests without adding any new language, external library, or top-level CLI surface: (1) extract one pure shared `--format` splitter (`Db.split_opt_value`, collapsing `registry_cli`/`log_cli`/`tool_cli`) and resolver (`Db.resolve_format ?(default_tty=\"table\") ?(default_pipe=\"json\") ~allowed ~stdout_is_tty raw_opt`) with whitespace-trimmed fail-fast duplicate/invalid validation before side effects, plus one pure UTF-8/ANSI-cell-aware `Db.format_table` (zero implicit env reads) replacing duplicate table loops (#123); (2) wire TTY-aligned table / piped-JSON defaults across human-facing read/list/status doors (`Unix.isatty Unix.stdout` only — never `stdin`), add `--format list` strictly to collection-listing commands (refusing `--format list` with `E_USAGE` on scalar/single-record/mutating commands), and keep machine-only and mutating write doors (`hooks`, `brief`, `pass render`, `db backup`, `db config set|unset`, `release`, `registry up|rollback`, `llm-tool` `health`/`schema`) defaulting to single-JSON on TTYs (#123); (3) add a shared POSIX `script(1)` PTY/pipe/redirect conformance suite (`test/cli-format.sh`, handling macOS `</dev/null` `^D\\b\\b` prefix) (#123); and (4) update `context_spec.ml` (`Llm_tool` fragment), `RELEASING.md`, completions, and bp3 skills to document the output convention and three-point release-version provenance verification (with explicit handoff checklist for external `bp3-yap-skills/skills/expert-cli/SKILL.md`) (#129).",
+      "demo": [
+        "# 1. Interactive TTY defaults to aligned table; pipe/redirect defaults to existing single JSON (#123)",
+        "$ script -q /dev/null ./bin/bp3 repo list -> aligned UTF-8-safe table on TTY stdout",
+        "$ ./bin/bp3 repo list | jq .ok -> true (unchanged JSON wire schema when piped)",
+        "# 2. Explicit --format json|table|list overrides auto in either direction (both --format v and --format=v)",
+        "$ ./bin/bp3 ticket list --format=list -> one stable ticket id per line (empty stdout on empty list)",
+        "$ ./bin/bp3 repo list --format=bogus -> E_USAGE (exit 2) before side effects; duplicate --format -> E_USAGE (exit 2)",
+        "# 3. Machine-only and mutating doors stay unconditionally JSON by default even on a TTY",
+        "$ script -q /dev/null ./bin/bp3 pass render quest --stage entry --intent '...' -> single JSON object",
+        "# 4. Release-version verification guidance in llm-tool scaffold & RELEASING.md (#129)",
+        "$ ./bin/bp3 init-repo --lifecycle alpha --domain llm-tool -> generated context.json includes TTY/pipe output convention + tag-vs-artifact-vs-installed version parity check"
+      ],
+      "success_picture": [
+        "One shared pure `Db.split_opt_value` + `Db.resolve_format` (trimming whitespace to preserve `test_log.ml:473`) + pure UTF-8/ANSI-strip `Db.display_width` / `Db.format_table` / `Db.format_list` replaces ~14 duplicate `--format` parsers and 5 duplicate table formatters (`Render`, `Pass`, `Warden`, `Quest_map`, `Tool`) with zero implicit `NO_COLOR` env reads inside pure `Db` (#123).",
+        "Human-facing read/list/status doors (`q r`, `q icebox r`, `q check`, `config`, `db info|check|config [get]`, `repo list`, `ticket list|read`, `harness desk list`, `pass list`, `warden`, `warden human-log|query`, `map list|r|check|wave`, `tool list|check`, `registry list|find|status|history`, `log`) default to aligned table when `Unix.isatty Unix.stdout` is true and single JSON when piped/redirected; collection-listing doors support `--format list` (and `q r` gets a real `Db.format_table` quests renderer while non-collection `q` doors refuse `--format list` with `E_USAGE`); domain-specific formats stay intact; and machine-only / mutating write doors (`hooks`, `brief`, `pass render`, `db backup`, `db config set|unset`, `release`, `registry up|rollback`, `llm-tool` `health`/`schema`) stay JSON-by-default on TTYs (#123).",
+        "Shared PTY/pipe/redirect conformance suite (`test/cli-format.sh`, registered in `test/suites.tsv`, handling macOS `script -q /dev/null </dev/null` `^D\\b\\b` + `\\r` normalization and verified via `./scripts/run-suites --only cli-format`) proves TTY, pipe, redirect, empty results, error exit-class parity, and explicit overrides with zero unlisted tools (#123).",
+        "`src/quest/context_spec.ml` (`Llm_tool` fragment), `RELEASING.md`, completions, and bp3 skills (`skills.1`) document the standardized CLI output convention (including downstream `NO_COLOR` guidance) and explicit three-point release-version provenance verification (tagged commit vs built artifact vs installed `$PATH` binary even when `health` and `schema` agree) (#129).",
+        "`./scripts/receipt` (`make check-full`, `scripts/red-first`, test delta) exits 0 across all 6 nodes."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/db/{db,db_cli}.ml`, `src/quest/{cli,main,render,pass,pass_io,release,release_io,context_spec,worktree}.ml`, `src/warden/{dune,warden}.ml`, `src/repo/repo_cli.ml`, `src/ticket/ticket_cli.ml`, `src/map/{quest_map,quest_map_io}.ml`, `src/tool/{dune,tool,tool_cli}.ml`, `src/registry/registry_cli.ml`, `src/log/log_cli.ml`, `RELEASING.md`, `completions/`, and `test/`. Verified empirically that macOS `script -q /dev/null </dev/null` prepends `^D\\b\\b` under `run-suites` and audited all internal `dune` dependencies.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "RELEASING.md",
+          "src/db/db.ml",
+          "src/db/db_cli.ml",
+          "src/quest/cli.ml",
+          "src/quest/main.ml",
+          "src/quest/render.ml",
+          "src/quest/pass.ml",
+          "src/quest/pass_io.ml",
+          "src/quest/release.ml",
+          "src/quest/release_io.ml",
+          "src/quest/context_spec.ml",
+          "src/quest/worktree.ml",
+          "src/warden/dune",
+          "src/warden/warden.ml",
+          "src/repo/repo_cli.ml",
+          "src/ticket/ticket_cli.ml",
+          "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml",
+          "src/tool/dune",
+          "src/tool/tool.ml",
+          "src/tool/tool_cli.ml",
+          "src/registry/registry_cli.ml",
+          "src/log/log_cli.ml",
+          "completions/_bp3",
+          "completions/bp3.bash",
+          "test/suites.tsv"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://clig.dev/",
+            "takeaway": "Default TTY stdout to human-readable tables and piped stdout to structured JSON via isatty(stdout), route diagnostics to stderr, and expose explicit format flags so scripts never rely on TTY detection."
+          },
+          {
+            "source": "https://clispec.dev/",
+            "takeaway": "Enforce strict stdout-data vs stderr-diagnostics separation, uniform exit codes across output modes, and explicit format advertisement in help and schema."
+          },
+          {
+            "source": "https://cli.github.com/manual/gh_help_formatting",
+            "takeaway": "Project one canonical data model to aligned tables for humans and explicit JSON for automation without leaking styling or truncation into pipes."
+          },
+          {
+            "source": "https://no-color.org/",
+            "takeaway": "Respect non-empty NO_COLOR when a CLI emits ANSI styling on TTYs, and measure Unicode display width after stripping ANSI escapes rather than raw byte length."
+          },
+          {
+            "source": "https://reproducible-builds.org/docs/source-date-epoch/",
+            "takeaway": "Verify version metadata across tagged source, built release artifact, and installed executable independently rather than trusting agreeing self-reported probes alone."
+          }
+        ],
+        "constraints_challenged": [
+          "Adopted Exit `simplifier` #1, #2, #3: cut dead `list_item_projection` and `fmt_policy` wrapper types; collapsed 3 existing splitters onto ONE `Db.split_opt_value : string -> string list -> (string * string list, string) result option`; cut implicit `NO_COLOR` env inspection from pure `Db.format_table` (keeping `NO_COLOR` purely as downstream `context_spec.ml` guidance).",
+          "Adopted Exit `simplifier` #4/#5 & `red-chair` #4/#5/#7/#8: kept mutating writes (`bp3 release`, `bp3 db config set|unset`, `bp3 registry up|rollback`) unconditionally JSON-by-default on TTYs, wired `bp3 warden`/`human-log`/`query` + `src/warden/dune` (`bp3_db`) + `warden.ml` table loops, added a real `Db.format_table` renderer for `bp3 q r` with per-command `--format list` validation, and wired `Worktree.parse_list_flags` at both `main.ml:1253` and `main.ml:1996` (`--format list` emitting `run_id`).",
+          "Adopted Exit `red-chair` #1, #2, #3, #6: included `src/quest/main.ml` in `format.1` so `Cli.flags.fmt : string option` compiles on every intermediate node; added `src/tool/dune` (`bp3_db`) to `doors.3`; preserved `String.trim` in `Db.resolve_format` for `test/unit/test_log.ml:473`; and stripped macOS `script -q /dev/null </dev/null` `^D\\b\\b` prefix alongside `\\r` in `test/cli-format.sh`."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Add pure `Db.split_opt_value`, `Db.resolve_format ?(default_tty=\"table\") ?(default_pipe=\"json\") ~allowed ~stdout_is_tty raw_opt` (trimming whitespace), pure ANSI-CSI-stripped UTF-8 `Db.display_width`, `Db.format_table`, and `Db.format_list`; switch `Cli.flags.fmt` to `string option` with `--format=val` + duplicate refusal and update `main.ml` callers + `Render` (`bp3 q r` table renderer) (#123).",
+        "Wire `Unix.isatty Unix.stdout`-based auto-format (`table` on TTY, `json` on pipe/redirect) and `--format list` (collection doors only) across `main.ml` (`q r`, `q icebox r`, `q check`, `config`, `diagram`, `scratchpad read`, `warden`, `warden human-log|query`), `worktree.ml` (`harness desk list` / `worktree list`, emitting `run_id` in `list` mode and `target_dirty` in table), `warden.ml` (`src/warden/dune` + `bp3_db`), `pass.ml`/`pass_io.ml`, `db_cli.ml` (keeping `db config set|unset` and `db backup` JSON-by-default), `repo_cli.ml`, `ticket_cli.ml`, `release_io.ml` (JSON-by-default with `Db.split_opt_value` + explicit `--format table`), `quest_map.ml`/`quest_map_io.ml`, `tool.ml`/`tool_cli.ml` (`src/tool/dune` + `bp3_db`), `registry_cli.ml` (keeping `up|rollback` JSON-by-default), and `log_cli.ml` (#123).",
+        "Add shared POSIX `script(1)` PTY/pipe/redirect conformance suite `test/cli-format.sh` (registered in `test/suites.tsv`, handling macOS `</dev/null` `^D\\b\\b` + `\\r` normalization and verified via `./scripts/run-suites --only cli-format`) (#123).",
+        "Update `src/quest/context_spec.ml` (`Llm_tool` fragment: TTY table vs piped/probe JSON, downstream `NO_COLOR` guidance, and three-point tag-vs-artifact-vs-installed binary version check), `RELEASING.md`, and shell completions (#123, #129).",
+        "Dedicated `skills.1` documentation node (`lane: micro`, zero `src/` edits) updating `skills/using-bp3/SKILL.md`, `skills/warden/SKILL.md`, `skills/icebox/SKILL.md` (explicit `--format json` on desk list where needed), `AGENTS.md`, `CLAUDE.md`, local `using-bp3` renders, and `test/skills.sh` with the migration note, release-version provenance checklist, and explicit handoff checklist for external `bp3-yap-skills/skills/expert-cli/SKILL.md` (#123, #129)."
+      ],
+      "out": [
+        "Directly editing external repositories (`osx-layouts` pilot `ol`, or `bp3-yap-skills/skills/expert-cli/SKILL.md` which lives outside this git repo — tracked cleanly as cross-repo follow-ups).",
+        "Making `bp3 release` rewrite arbitrary downstream language version constants (explicitly ruled out by Ticket #129).",
+        "Adding Python, `expect`, `uucp`, or any unlisted library to `context.json#chapters.rules`.",
+        "Reading `NO_COLOR` inside pure `Db.format_table` (violates `craft.explicit-over-implicit` and `bp3` emits zero ANSI escapes).",
+        "Switching machine-only or mutating write doors (`hooks`, `brief`, `pass render`, `db backup`, `db config set|unset`, `release`, `registry up|rollback`, `llm-tool` `health`/`schema`) to table output by default on TTYs."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Every `--format`-accepting `bp3` door accepts both `--format <fmt>` and `--format=<fmt>` via `Db.split_opt_value` (with `String.trim`), rejecting missing, repeated, or unsupported formats with `E_USAGE` (exit 2) strictly before any side effect.",
+        "When `--format` is omitted on human-facing read/list/status doors, format resolves strictly from `Unix.isatty Unix.stdout` (`true -> table`, `false -> json`; `Unix.stdin` is never consulted)."
+      ],
+      "outputs": [
+        "`--format json`: existing single-object JSON wire schema on stdout (unchanged across pipes, redirects, and explicit overrides).",
+        "`--format table`: pure UTF-8 display-width aligned table rendered via shared `Db.format_table` with zero stdout log noise and zero private path leakage.",
+        "`--format list` (strictly collection-listing commands: `q r`, `q icebox r`, `map list`, `tool list`, `registry list|find`, `repo list`, `ticket list`, `harness desk list` emitting `run_id`, `pass list`): one stable identifier per line (`0` lines on empty results); refused with `E_USAGE` (exit 2) on scalar/single-record/mutating commands (`q r <quest>`, `q <q> r`, `q <q> n <n> r`, `q icebox r <slug>`, etc.).",
+        "Machine-only and mutating write doors (`hooks`, `brief`, `pass render`, `db backup`, `db config set|unset`, `release`, `registry up|rollback`, `llm-tool` `health`/`schema`): default to single JSON on stdout regardless of TTY (retaining explicit `--format table` where already supported).",
+        "Errors: identical exit classes (`0`, `1`, `2`) in all output modes."
+      ],
+      "error_codes": [
+        "`E_USAGE` (exit 2): unsupported `--format` value (including `--format list` on non-collection commands), missing `--format` argument, or repeated `--format` flag — validated before any I/O or mutation."
+      ]
+    },
+    "design": {
+      "summary": "Put the shared pure option splitter (`Db.split_opt_value`), format resolver (`Db.resolve_format`), UTF-8/ANSI-strip cell width (`Db.display_width`), `Db.format_table`, and `Db.format_list` in bottom-layer `bp3_db` (`src/db/db.ml`) so every library (`bp3_quest`, `bp3_warden`, `bp3_map`, `bp3_tool`, `bp3_registry`, `bp3_log`, `bp3_repo`, `bp3_ticket`) calls one canonical pure primitive with explicit `~stdout_is_tty:bool` passed at the CLI edge (`craft.explicit-over-implicit`).",
+      "data_models": [
+        "Cli.flags.fmt : string option  (* None = auto-resolve at CLI edge via Unix.isatty Unix.stdout; main.ml updated in format.1 *)"
+      ],
+      "state_machine": [
+        "ParseArgv(Db.split_opt_value) -> RejectDuplicateOrMissingFormat (E_USAGE exit 2 before side effects) -> Db.resolve_format(~stdout_is_tty, ~allowed, ?default_tty, ?default_pipe, raw_opt) (E_USAGE exit 2 on invalid) -> ExecuteCommandOnce -> ProjectResult(json | table | list) -> ExitWithModeInvariantCode."
+      ],
+      "functions": [
+        "Db.split_opt_value : string -> string list -> (string * string list, string) result option (collapses `registry_cli.ml:29`, `log_cli.ml:27`, and `tool_cli.ml:35` onto one splitter)",
+        "Db.resolve_format : ?default_tty:string -> ?default_pipe:string -> allowed:string list -> stdout_is_tty:bool -> string option -> (string, string) result (applies `String.trim`, preserving `test_log.ml:473`)",
+        "Db.display_width : string -> int (pure ANSI-CSI strip + UTF-8 display-cell width with zero external libraries)",
+        "Db.format_table : headers:string list -> rows:string list list -> string (pure, uses `display_width`, zero implicit env reads)",
+        "Db.format_list : string list -> string (joins stable IDs with trailing newline, `\"\"` for `[]`)"
+      ],
+      "layout": [
+        "src/db/db.ml — add `split_opt_value`, `resolve_format`, `display_width`, upgraded pure `format_table`, and `format_list`",
+        "src/quest/cli.ml, src/quest/render.ml, src/quest/main.ml — switch `Cli.flags.fmt` to `string option` accepting `--format=val` + duplicate refusal, update `main.ml` callers immediately in `format.1`, delegate `Render` tables to `Db.format_table`, and add quests table renderer for `bp3 q r`",
+        "`src/quest/worktree.ml`, `src/warden/dune`, `src/warden/warden.ml`, `src/quest/pass.ml`, `src/quest/pass_io.ml` — wire `Worktree.parse_list_flags` at both `main.ml:1253` and `main.ml:1996`, add `bp3_db` to `src/warden/dune`, delete duplicate `warden.ml`/`pass.ml` table loops, route `warden`/`diagram`/`scratchpad read` through `Db.split_opt_value` + `Db.resolve_format`",
+        "src/db/db_cli.ml, src/repo/repo_cli.ml, src/ticket/ticket_cli.ml, src/quest/release_io.ml, src/map/{quest_map,quest_map_io}.ml — wire `Db.split_opt_value` + `Db.resolve_format` + `Db.format_table` + `--format list`, keeping `db config set|unset`, `db backup`, and `release` JSON-by-default on TTYs",
+        "src/tool/{dune,tool,tool_cli}.ml, src/registry/registry_cli.ml, src/log/log_cli.ml — link `bp3_db` in `src/tool/dune`, collapse all 3 splitters onto `Db.split_opt_value`, wire `Db.resolve_format` + `Db.format_table` + `--format list`, keep `registry up|rollback` JSON-by-default, and add `test/cli-format.sh` in `test/suites.tsv`",
+        "src/quest/context_spec.ml, RELEASING.md, completions/{_bp3,bp3.bash} — update `Llm_tool` fragment (TTY table vs piped/probe JSON, downstream `NO_COLOR`, three-point release-version check), `RELEASING.md`, and completions",
+        "skills/{using-bp3,warden,icebox}/SKILL.md, .agents/.claude/.pi local renders, AGENTS.md, CLAUDE.md, test/skills.sh — dedicated `skills.1` node"
+      ],
+      "names": [
+        "`Db.split_opt_value`: single shared `--flag v` / `--flag=v` parser in bottom-layer `bp3_db`.",
+        "`Db.resolve_format`: single pure TTY/pipe/override format resolver in bottom-layer `bp3_db`.",
+        "`--format list`: one-item-per-line stable identifier projection strictly on collection-listing doors.",
+        "`Db.display_width`: pure ANSI-CSI-stripped UTF-8 display-cell width helper for aligned terminal tables.",
+        "`test/cli-format.sh`: shared POSIX `script(1)` PTY/pipe/redirect conformance suite verifying the output convention across `bp3`."
+      ],
+      "concepts": [
+        "Stdout-Only TTY Auto-Selection: `Unix.isatty Unix.stdout` (never `stdin`) switches human-facing read/list/status doors between aligned `table` (TTY) and existing single `json` (pipe/redirect), while explicit `--format` overrides in either direction.",
+        "Machine-Only & Write-Door Isolation: hooks, cold briefs, planning pass renders, `llm-tool` `health`/`schema`, and mutating write doors (`db backup`, `db config set|unset`, `release`, `registry up|rollback`) default to single JSON even when invoked inside an agent PTY.",
+        "Validate Before Side Effects: malformed, missing, or repeated `--format` (including `--format list` on non-collection commands) fails `E_USAGE` (exit 2) during pure argv parsing before any DB or git work runs.",
+        "Three-Point Version Verification (#129): never trust agreeing `health`/`schema` probes alone; verify (1) target git tag, (2) built release artifact version, and (3) installed `$PATH` binary version independently."
+      ],
+      "pseudocode": [
+        "def resolve_format(stdout_is_tty: bool, allowed: list[str], raw_opt: str | None, default_tty='table', default_pipe='json') -> Result[str, str]:",
+        "    if raw_opt is not None:",
+        "        v = raw_opt.strip()",
+        "        return Ok(v) if v in allowed else Err(f'unsupported --format: {v}')",
+        "    return Ok(default_tty if stdout_is_tty else default_pipe)"
+      ],
+      "diagrams": [
+        {
+          "title": "Unified CLI Output Dispatch (bp3 & llm-tool Convention)",
+          "format": "ascii",
+          "lines": [
+            "  argv (--format v | --format=v | omitted) via Db.split_opt_value",
+            "        │",
+            "        ▼ (pure pre-side-effect validation: dup/missing/invalid -> E_USAGE exit 2)",
+            "  Db.resolve_format(~stdout_is_tty:(Unix.isatty Unix.stdout))",
+            "        ├─ Machine-only & write doors (hooks, brief, release, db set/backup, health, schema) -> JSON default",
+            "        └─ Human-facing read/list/status door:",
+            "             ├─ explicit --format json|table|list -> requested projection (list only on collections)",
+            "             ├─ omitted + stdout is TTY          -> pure aligned Db.format_table",
+            "             └─ omitted + stdout piped/file      -> existing single JSON"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Infer human vs machine mode from `Unix.isatty Unix.stdin`",
+          "why_rejected": "Explicitly rejected by Ticket #123 and `clig.dev`: piped stdin (`cmd < input`) viewed on a terminal still expects human output, whereas `cmd | jq` with interactive stdin expects JSON."
+        },
+        {
+          "option": "Use Python `pty` or `expect` for PTY conformance tests",
+          "why_rejected": "Both `python` and `expect` are unlisted in `context.json#chapters.rules` and rejected by `scripts/check-constraints`; macOS/POSIX `script -q /dev/null` is signed under `posix`."
+        },
+        {
+          "option": "Read `NO_COLOR` inside pure `Db.format_table` and add `list_item_projection`/`fmt_policy` records",
+          "why_rejected": "`bp3` emits zero ANSI escapes (making `NO_COLOR` a dead implicit env read violating `craft.explicit-over-implicit`), and `list_item_projection`/`fmt_policy` add needless type ceremony over optional `default_tty`/`default_pipe` params."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A coding agent runs a mutating or machine-only `bp3` command inside a PTY without passing `--format json`",
+          "mitigation": "Machine-only and mutating write doors (`hooks`, `brief`, `pass render`, `db backup`, `db config set|unset`, `release`, `registry up|rollback`) stay JSON-by-default on TTYs; skills and completions pass explicit `--format json` on read/list doors."
+        },
+        {
+          "scenario": "Under `scripts/run-suites` (`stdin` bound to `/dev/null`), macOS `script -q /dev/null` prepends literal `^D\\b\\b` (`0x5e 0x44 0x08 0x08`) and `\\r\\n` to stdout",
+          "mitigation": "`test/cli-format.sh`'s PTY helper feeds non-EOF stdin or strips `^D\\b\\b` alongside `\\r`, and is verified under `./scripts/run-suites --only cli-format`."
+        },
+        {
+          "scenario": "Wide UTF-8 cells (`─dep─►`, em-dashes) misalign table columns",
+          "mitigation": "`Db.display_width` computes pure ANSI-CSI-stripped UTF-8 display-cell width rather than `String.length` bytes."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Separate machine-only & write doors from TTY-table human read doors (#123)",
+        "before": "Every `bp3` door hardcoded default `fmt = \"json\"`, ignoring `isatty(stdout)`, and `context_spec.ml` banned non-JSON stdout globally for `llm-tool`.",
+        "after": "Human-facing read/list/status doors default to `table` on TTY stdout and `json` when piped/redirected, collection doors add `--format list`, and machine-only / mutating write doors stay JSON-by-default on TTYs.",
+        "owner_words": "\"all 5, quest up\" + Ticket #123: \"Human-facing commands choose an aligned table when stdout is a TTY, a single existing JSON response for pipes/files. Do not infer from stdin. Preserve machine-only entry points\"",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Release-version provenance guidance without downstream literal rewriting (#129)",
+        "before": "`context_spec.ml` and `RELEASING.md` did not warn reviewers that `bp3 release` does not rewrite arbitrary downstream version constants.",
+        "after": "Document three-point verification (tagged source, built artifact, installed `$PATH` binary) in `context_spec.ml`, `RELEASING.md`, and bp3 skills, plus an explicit cross-repo handoff checklist for `bp3-yap-skills/skills/expert-cli/SKILL.md`.",
+        "owner_words": "\"all 5, quest up\" + Ticket #129: \"checks the release artifact against the intended tag and the installed executable against the artifact, and does not assume release rewrites downstream version literals\"",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "rc-1",
+          "rule_id": "red-chair.intermediate-build-break",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Changing Cli.flags.fmt to string option in format.1 without updating 18 call sites in src/quest/main.ml breaks dune build on format.1.",
+          "evidence": "src/quest/cli.ml:10, src/quest/main.ml:1569-1804",
+          "disposition": "settled",
+          "resolution": "Added `src/quest/main.ml` directly to `format.1.output` (moving `pass.ml`/`pass_io.ml` to `doors.1`) so every intermediate node compiles and passes `make check-full`."
+        },
+        {
+          "id": "rc-2",
+          "rule_id": "red-chair.missing-dune-dep",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Migrating src/tool/tool.ml and tool_cli.ml to Db.resolve_format/Db.format_table requires linking bp3_db in src/tool/dune, and test/unit/test_log.ml:473 asserts whitespace trimming on --format.",
+          "evidence": "src/tool/dune:4,7, test/unit/test_log.ml:473-476",
+          "disposition": "settled",
+          "resolution": "Added `src/tool/dune` (linking `bp3_db`, updating stale comment) to `doors.3.output`, and preserved `String.trim` in `Db.resolve_format`."
+        },
+        {
+          "id": "rc-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "list_item_projection and fmt_policy are dead ceremony, Db.split_flag_value introduces a 4th incompatible splitter, and NO_COLOR inside pure Db.format_table violates craft.explicit-over-implicit.",
+          "evidence": "src/registry/registry_cli.ml:29-38, src/log/log_cli.ml:27-36, src/tool/tool_cli.ml:35-41",
+          "disposition": "settled",
+          "resolution": "Cut `list_item_projection`, `fmt_policy`, and `NO_COLOR` env inspection from `Db.format_table`; standardized on `Db.split_opt_value` and direct optional params on `Db.resolve_format`."
+        },
+        {
+          "id": "rc-4",
+          "rule_id": "red-chair.mutating-tty-contradiction",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Mutating write commands (release, db config set|unset, registry up|rollback) must stay JSON-by-default on TTYs, bp3 warden/human-log/query and diagram/scratchpad read need explicit assignment, and bp3 q r needs a real table renderer + per-command --format list guard.",
+          "evidence": "src/quest/main.ml:920-934,1183-1189,1338-1464,1700-1704, src/warden/warden.ml:2048-2060",
+          "disposition": "settled",
+          "resolution": "Split door wiring into `doors.1` (`q`/`worktree`/`warden`/`pass`), `doors.2` (`db`/`repo`/`ticket`/`release`/`map`), and `doors.3` (`tool`/`registry`/`log`/PTY suite), keeping all write doors JSON-by-default."
+        },
+        {
+          "id": "rc-5",
+          "rule_id": "red-chair.pty-eof-control-d",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Under scripts/run-suites (stdin=/dev/null), macOS script -q /dev/null prepends ^D\\b\\b (0x5e 0x44 0x08 0x08) to stdout, breaking jq in PTY tests if only \\r is stripped.",
+          "evidence": "src/quest/run_suites.ml:156-158",
+          "disposition": "settled",
+          "resolution": "Node `doors.3` strips `^D\\b\\b` alongside `\\r` (or feeds non-EOF stdin) in `test/cli-format.sh` and verifies via `./scripts/run-suites --only cli-format`."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "engineering-canon.conway-s-and-hyrum"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-format-1-shared-format-resolver-and-table-primitive",
+        "node": "format.1",
+        "title": "shared-format-resolver-and-table-primitive",
+        "tldr": "Build shared Db.split_opt_value, Db.resolve_format, UTF-8 Db.format_table, Db.format_list, and q r table renderer.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Create the single reusable pure CLI output primitive in `src/db/db.ml`, migrate `Cli.flags.fmt` to `string option` (accepting `--format=val` + duplicate refusal) with all `main.ml` callers compiling cleanly, and add a `Db.format_table`-backed quests table renderer in `Render` (#123).",
+        "output": "src/db/db.ml, src/quest/cli.ml, src/quest/render.ml, src/quest/main.ml, test/unit/test_db.ml, test/unit/test_main.ml, test/unit/test_render.ml",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`~stdout_is_tty:bool`, `~allowed`, optional `?default_tty`/`?default_pipe`, and optional `--format <v>` / `--format=<v>` argv values."
+            ],
+            "outputs": [
+              "Pure resolved format string (trimmed), pure ANSI-CSI-stripped UTF-8 aligned table string (`Db.format_table`), or one-item-per-line list string (`Db.format_list`)."
+            ],
+            "error_codes": [
+              "`E_USAGE` (exit 2) on missing, unsupported, or repeated `--format` flags."
+            ]
+          },
+          "design": {
+            "summary": "Add pure `split_opt_value`, `resolve_format` (with `String.trim`), `display_width`, upgraded pure `format_table` (zero env reads), and `format_list` to `src/db/db.ml`; switch `Cli.flags.fmt` to `string option` with `--format=val` + duplicate refusal; update `main.ml` call sites so `make check-full` stays green; delegate `Render` tables to `Db.format_table` and add a proper `bp3 q r` quests table renderer.",
+            "pseudocode": [
+              "def format_list(ids: list[str]) -> str:",
+              "    return '' if not ids else '\\n'.join(ids) + '\\n'"
+            ]
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove `Db.split_opt_value` and `Db.resolve_format` handle TTY/pipe defaults, whitespace trimming, and explicit overrides cleanly, `Cli.parse_flags` accepts `--format=val` and rejects duplicates, `Db.format_table` aligns multi-byte UTF-8 cells, and `main.ml` compiles cleanly.",
+          "prove_by": [
+            "OUnit2 + QCheck tests in `test/unit/test_db.ml`: TTY vs pipe default resolution, explicit override both ways, trimmed values (`\" table \"`), unsupported/duplicate refusal, UTF-8 display-width alignment (`─►`, em-dash), empty list -> `\"\"`.",
+            "OUnit2 tests in `test/unit/test_main.ml` and `test/unit/test_render.ml` covering `--format=table`, duplicate `--format` refusal, `bp3 q r` table rendering, and golden table parity."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first unit proofs.",
+          "trace": [
+            "Ticket #123"
+          ]
+        }
+      },
+      {
+        "id": "node-doors-1-wire-q-worktree-warden-and-pass-doors",
+        "node": "doors.1",
+        "title": "wire-q-worktree-warden-and-pass-doors",
+        "tldr": "Wire TTY/pipe/list output across q, config, desk list, warden, and pass doors with per-command list validation.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-format-1-shared-format-resolver-and-table-primitive"
+        ],
+        "intent": "Adopt `Db.split_opt_value` + `Db.resolve_format ~stdout_is_tty:(Unix.isatty Unix.stdout)` + `Db.format_table` across `q`, `config`, `diagram`, `scratchpad read`, `harness desk list`/`worktree list`, `warden`/`human-log`/`query`, and `pass list`, refusing `--format list` on non-collection doors and keeping machine-only doors JSON (#123).",
+        "output": "src/quest/main.ml, src/quest/worktree.ml, src/warden/dune, src/warden/warden.ml, src/quest/pass.ml, src/quest/pass_io.ml, test/g.sh, test/warden.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`Unix.isatty Unix.stdout` + explicit `--format` (`--format v` or `--format=v`) on `q r`, `q icebox r`, `q check`, `config`, `diagram`, `scratchpad read`, `harness desk list`, `warden`/`human-log`/`query`, and `pass list`."
+            ],
+            "outputs": [
+              "Aligned table on TTY, single JSON on pipe/redirect, `--format list` strictly on `q r`, `q icebox r`, `harness desk list` (`run_id`), and `pass list` (refused `E_USAGE` on `q r <q>`, `q <q> r`, `q <q> n <n> r`, `q icebox r <slug>`, and mutating `q` verbs); `hooks`, `brief`, and `pass render` stay unconditionally JSON."
+            ],
+            "error_codes": [
+              "`E_USAGE` (exit 2) before side effects on invalid, missing, duplicate, or disallowed `--format`."
+            ]
+          },
+          "design": {
+            "summary": "Add `Worktree.parse_list_flags` + table (`target_dirty` included)/list (`run_id`) renderers wired at both `main.ml:1253` and `main.ml:1996`; add `bp3_db` to `src/warden/dune` and collapse `warden.ml:2048-2060,3008-3015` + `pass.ml:356-371` onto `Db.format_table`; route `main.ml`'s `q`, `config`, `diagram` (`~default_tty:\"ascii\"`), `scratchpad read` (`~default_tty:\"json\"`), and 3 `warden` parsers through `Db.split_opt_value` + `Db.resolve_format`.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove `q`, `config`, `harness desk list`, `warden`, and `pass list` validate `--format` before side effects, refuse `--format list` on non-collection doors, support `--format=val`, and keep machine-only doors JSON.",
+          "prove_by": [
+            "`test/g.sh` and `test/warden.sh` tests for `--format=json`, duplicate `--format` refusal (`E_USAGE` exit 2), `--format list` on `q r` / `q icebox r` / `harness desk list` / `pass list`, and `E_USAGE` when `--format list` is passed to `q <q> r` or `q <q> n <n> r`."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs.",
+          "trace": [
+            "Ticket #123"
+          ]
+        }
+      },
+      {
+        "id": "node-doors-2-wire-db-repo-ticket-release-and-map-doors",
+        "node": "doors.2",
+        "title": "wire-db-repo-ticket-release-and-map-doors",
+        "tldr": "Wire shared format parsing and TTY/pipe/list output across db, repo, ticket, release, and map doors.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-doors-1-wire-q-worktree-warden-and-pass-doors"
+        ],
+        "intent": "Adopt `Db.split_opt_value` + `Db.resolve_format` + `Db.format_table` across `db`, `repo`, `ticket`, `release` (keeping write doors JSON-by-default), and `map` (deleting `Quest_map.format_rows`) (#123).",
+        "output": "src/db/db_cli.ml, src/repo/repo_cli.ml, src/ticket/ticket_cli.ml, src/quest/release_io.ml, src/map/quest_map.ml, src/map/quest_map_io.ml, test/config.sh, test/map.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 db info|check|config`, `bp3 repo list`, `bp3 ticket list|read`, `bp3 release`, `bp3 map list|r|check|wave|diagram`."
+            ],
+            "outputs": [
+              "Human read doors default to table on TTY and JSON on pipe; `repo list`, `ticket list`, and `map list` support `--format list`; mutating write doors (`db config set|unset`, `db backup`, `release`) stay JSON-by-default on TTYs (retaining explicit `--format table` on `release`); `map diagram` keeps `ascii|mermaid|json`."
+            ],
+            "error_codes": [
+              "`E_USAGE` (exit 2) before side effects on invalid/missing/duplicate `--format`."
+            ]
+          },
+          "design": {
+            "summary": "Replace hand-rolled `--format` loops in `db_cli.ml`, `repo_cli.ml`, `ticket_cli.ml`, `release_io.ml`, and `quest_map_io.ml` with `Db.split_opt_value` + `Db.resolve_format`, delete `Quest_map.format_rows` in favor of `Db.format_table`, update `test/config.sh` for `--format=json` parity, and verify `--format list` on `repo list`/`ticket list`/`map list`.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove `db`, `repo`, `ticket`, `release`, and `map` share uniform `--format` validation, support `--format list` on collection commands, and keep write doors JSON-by-default.",
+          "prove_by": [
+            "`test/config.sh` and `test/map.sh` updated for `--format=json`, duplicate `--format` refusal (`E_USAGE`), and `--format list` on `repo list`, `ticket list`, and `map list`.",
+            "Existing `test/db-backup.sh`, `test/repo.sh`, `test/ticket.sh`, and `test/release-door.sh` remain green."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs.",
+          "trace": [
+            "Ticket #123"
+          ]
+        }
+      },
+      {
+        "id": "node-doors-3-wire-tool-registry-log-and-pty-suite",
+        "node": "doors.3",
+        "title": "wire-tool-registry-log-and-pty-suite",
+        "tldr": "Wire shared format/table primitives across tool, registry, and log doors and ship the POSIX PTY conformance suite.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-doors-2-wire-db-repo-ticket-release-and-map-doors"
+        ],
+        "intent": "Link `bp3_db` in `src/tool/dune`, collapse `tool_cli.ml`/`registry_cli.ml`/`log_cli.ml` splitters onto `Db.split_opt_value` + `Db.resolve_format`, delete `Tool.format_list_table`, and ship `test/cli-format.sh` proving PTY/pipe/redirect conformance under `scripts/run-suites` (#123).",
+        "output": "src/tool/dune, src/tool/tool.ml, src/tool/tool_cli.ml, src/registry/registry_cli.ml, src/log/log_cli.ml, test/cli-format.sh, test/suites.tsv",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 tool list|check|teach`, `bp3 registry list|find|status|up|rollback|history`, `bp3 log` invoked via POSIX PTY (`script -q /dev/null`), pipe, and file redirect."
+            ],
+            "outputs": [
+              "Aligned tables on TTY, unchanged single JSON on pipe/redirect, `--format list` on `tool list` and `registry list|find`, `registry up|rollback` JSON-by-default on TTYs, and `tool teach` preserving `md|json`."
+            ],
+            "error_codes": [
+              "Identical exit codes (`0`, `1`, `2`) across JSON, table, and list modes; pre-side-effect `E_USAGE` (exit 2) on bad/duplicate `--format`."
+            ]
+          },
+          "design": {
+            "summary": "Add `bp3_db` to `src/tool/dune` (updating stale comment), delete duplicate splitters and `Tool.format_list_table` in favor of `Db.split_opt_value` + `Db.resolve_format` + `Db.format_table`, and create `test/cli-format.sh` stripping macOS `script </dev/null` `^D\\b\\b` + `\\r` while testing PTY table, pipe JSON, redirect JSON, empty results, error exit-class parity, machine-only/write JSON defaults, and explicit overrides.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove TTY->table, pipe->JSON, redirect->JSON, explicit `--format json|table|list` overrides, empty results, error exit-class parity, and machine-only/write JSON preservation end-to-end under `./scripts/run-suites --only cli-format`.",
+          "prove_by": [
+            "`test/cli-format.sh` registered in `test/suites.tsv` passes under `./scripts/run-suites --only cli-format` (handling macOS `script -q /dev/null </dev/null` `^D\\b\\b` cleanly) with zero unlisted tools (`scripts/check-constraints` green).",
+            "Existing `test/unit/test_log.ml:473`, `test/tool.sh`, `test/registry.sh`, and `test/log.sh` pass cleanly."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs in `test/cli-format.sh`.",
+          "trace": [
+            "Ticket #123"
+          ]
+        }
+      },
+      {
+        "id": "node-domain-1-llm-tool-scaffold-and-release-version-guide",
+        "node": "domain.1",
+        "title": "llm-tool-scaffold-and-release-version-guide",
+        "tldr": "Update llm-tool context scaffold, RELEASING.md, and completions for output conventions and three-point version checks.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-doors-3-wire-tool-registry-log-and-pty-suite"
+        ],
+        "intent": "Harmonize `src/quest/context_spec.ml` (`Llm_tool` fragment) with the TTY-table/piped-JSON convention and downstream `NO_COLOR` guidance (#123), add explicit tag-vs-artifact-vs-installed binary version verification guidance to `context_spec.ml` and `RELEASING.md` (#129), and update shell completions.",
+        "output": "src/quest/context_spec.ml, RELEASING.md, completions/_bp3, completions/bp3.bash, test/unit/test_context_spec.ml, test/completion.sh",
+        "chapters": {
+          "contract": {
+            "inputs": [
+              "`bp3 init-repo --lifecycle alpha --domain llm-tool` and shell completions."
+            ],
+            "outputs": [
+              "`Llm_tool` fragment distinguishes human-facing TTY tables (`--format table|list|json`, `NO_COLOR`) from strict JSON probes (`health`/`schema`/piped stdout), and embeds the three-point release-version check (tag vs built artifact vs installed `$PATH` binary) without assuming `bp3 release` rewrites downstream literals."
+            ],
+            "error_codes": []
+          },
+          "design": {
+            "summary": "Refine `Context_spec.fragment_for_domain Backpack.Llm_tool` (`df_invariants`, `df_forbidden`, `health-schema-verbs`), document `bp3 release`'s exact version-sync scope and three-point verification in `RELEASING.md`, and advertise `--format list` (while keeping internal completion pipelines explicitly `--format json`) in `completions/_bp3` and `completions/bp3.bash`.",
+            "pseudocode": []
+          },
+          "decisions": []
+        },
+        "acceptance": {
+          "objective": "Prove `bp3 init-repo --domain llm-tool` emits the harmonized output + version-provenance rules, `RELEASING.md` documents three-point verification clearly, and zsh/bash completions advertise `list` while keeping piped JSON safe.",
+          "prove_by": [
+            "OUnit2 tests in `test/unit/test_context_spec.ml` asserting `Llm_tool` fragment permits human TTY tables alongside strict probe/piped JSON and includes tag-vs-artifact-vs-installed version verification guidance.",
+            "`test/completion.sh` passes with `--format list` advertised on collection doors and explicit `--format json` in helper pipelines."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #123 and #129.",
+          "trace": [
+            "Ticket #123",
+            "Ticket #129"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-document-cli-output-and-release-version-handoff",
+        "node": "skills.1",
+        "title": "document-cli-output-and-release-version-handoff",
+        "tldr": "Document CLI output conventions, script migration, and three-point release-version verification in bp3 skills.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-domain-1-llm-tool-scaffold-and-release-version-guide"
+        ],
+        "intent": "Update bp3 skills and agent docs with the TTY/pipe/`--format` migration guide (including explicit `--format json` in `skills/icebox/SKILL.md` where needed) (#123) and release-version provenance checklist plus external `bp3-yap-skills/skills/expert-cli/SKILL.md` handoff note (#129), with zero `src/` edits per step 6.6.",
+        "output": "skills/{using-bp3,warden,icebox}/SKILL.md, .agents/skills/using-bp3/SKILL.md, .claude/skills/using-bp3/SKILL.md, .pi/skills/using-bp3/SKILL.md, AGENTS.md, CLAUDE.md, test/skills.sh",
+        "acceptance": {
+          "objective": "Keep bp3 skill docs and local dev renders aligned with the CLI output convention and three-point release-version audit, passing skill lint/install tests in scratch HOME + BP3_DB.",
+          "prove_by": [
+            "`BP3_DB=$(mktemp) HOME=$(mktemp -d) BP3_COMPLETIONS_DIR=$(mktemp -d) ./bin/bp3 skills install --harness=all` renders cleanly.",
+            "`test/skills.sh` and `make lint` exit 0."
+          ],
+          "done_when": "`./scripts/receipt` exits 0 with zero edits under `src/` or `scripts/`.",
+          "trace": [
+            "Ticket #123",
+            "Ticket #129"
+          ]
+        }
+      }
+    ]
+  }
+}
