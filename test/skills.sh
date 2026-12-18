@@ -537,6 +537,53 @@ awk '/^```bash$/ {inside=1; next} /^```$/ {inside=0} inside' "$pitch" > "$work/p
   assert grep -qF '"name":"A"' "$dir/a.excalidraw"
   assert grep -qF '"id":"note"' "$dir/a.excalidraw"
   rm "$board"
+  # The installed skill must recover the original version and exact turn;
+  # latest disk state, a copied record or a receipt alone never authorize mv.
+  turn=review-one.excalidraw
+  ids='review agent-1 human-1 new'
+  start=$(board_version "$board")
+  printf 'before\n' > "$dir/$turn"
+  rejects record_turn demo "$start" "$turn" 'review repeated repeated new'
+  rejects record_turn demo "$start" "$turn" 'review a b HEAD'
+  record_turn demo "$start" "$turn" "$ids"
+  rejects record_turn demo "$start" "$turn" "$ids"
+  assert test "$(jq -r .start <<<"$(pickup_turn demo "$turn")")" = absent
+  printf 'submitted\n' > "$dir/$turn"
+  sum=$(shasum -a 256 < "$dir/$turn")
+  digest=${sum%% *}
+  rejects promote_board demo "$start" "$turn" sent
+  rejects promote_board demo "$start" "$turn" sent "$ids" ""
+  rejects promote_board demo "$start" "$turn" sent 'review a b new' "$digest"
+  cp "$dir/$turn.pickup" "$work/record"
+  for field in turn start ids; do
+    jq "del(.$field)" "$work/record" > "$dir/$turn.pickup"
+    rejects pickup_turn demo "$turn"
+    rejects promote_board demo "$start" "$turn" sent "$ids" "$digest"
+  done
+  cp "$work/record" "$dir/$turn.pickup"
+  mkdir "$dir/.publish"
+  rejects promote_board demo "$start" "$turn" sent "$ids" "$digest"
+  rmdir "$dir/.publish"
+  printf 'competing\n' > "$board"
+  rejects promote_board demo "$start" "$turn" sent "$ids" "$digest"
+  rejects promote_board demo "$(board_version "$board")" "$turn" sent "$ids" "$digest"
+  assert grep -qx competing "$board"
+  assert grep -qx submitted "$dir/$turn"
+  rm "$board"
+  (
+    # shellcheck disable=SC2329 # Interpose at lock acquisition.
+    mkdir() { command mkdir "$@" && printf 'late mutation\n' > "$dir/$turn"; }
+    rejects promote_board demo "$start" "$turn" sent "$ids" "$digest"
+  )
+  assert grep -qx 'late mutation' "$dir/$turn"
+  assert test ! -e "$board"
+  printf 'submitted\n' > "$dir/$turn"
+  promote_board demo "$start" "$turn" sent "$ids" "$digest"
+  assert grep -qx submitted "$board"
+  rm "$board"
+  assert grep -qF 'By default run `margin canvas' "$pitch"
+  assert grep -qF 'Space m h' "$pitch"
+  assert grep -qF 'Store.lookup_receipt' "$pitch"
   printf '# Renamed\nReview · §4 · ordering\n' > "$dir/LOG.md"
   assert grep -qxF 'Review · §4 · ordering' "$(pickup)/LOG.md"
   assert grep -qxF "$agy_host" "$(pickup)/quest.md"

@@ -417,12 +417,29 @@ function canvasHost(file: string, expr: (code: string) => string) {
 }
 
 describe("one-shot Margin history", () => {
-  it("gets one grounded answer from the installed menu and no reply from recovery", async () => {
+  it("runs the installed Pitch handoff, recovers exact receipts and promotes only guarded bytes", async () => {
     await editor(async (socket, file, expr) => {
-      const { turn, submit } = canvasHost(file, expr);
-      const a = await recipient("canvas", path.dirname(file));
-      const { ai } = a;
+      const host = canvasHost(file, expr);
+      const cwd = path.dirname(file);
+      const installed = process.env.BP3_PI_EXT_VERIFY_DIR;
+      const skill = installed ? path.resolve(installed, "../../skills/pitch/SKILL.md") :
+        path.resolve(import.meta.dirname, "../../../skills/pitch/SKILL.md");
+      const source = fs.readFileSync(skill, "utf8");
+      const helpers = [...source.matchAll(/^`{3}bash\n([\s\S]*?)^`{3}$/gm)].map(m => m[1]).join("\n");
+      const pitch = (command: string, ...args: string[]) => execFileSync("bash",
+        ["-c", "set -eu; umask 077\n" + helpers + "\n" + command, "pitch", ...args],
+        { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
       const ids = "pitch agent1 human1 new";
+      pitch("git init -q; printf '/.bp3/pitches/\\n' > .gitignore; mkdir -p .bp3/pitches/demo");
+      const dir = pitch("pitch_dir demo");
+      const turn = path.join(dir, "review-one.excalidraw");
+      const board = path.join(dir, "board.excalidraw");
+      fs.copyFileSync(host.turn, board);
+      const start = pitch('board_version "$1"', board);
+      fs.copyFileSync(board, turn, fs.constants.COPYFILE_EXCL);
+      pitch('record_turn demo "$1" review-one.excalidraw "$2"', start, ids);
+      const a = await recipient("canvas", cwd);
+      const { ai } = a;
       const menu = async (...inputs: string[]) => {
         a.inputs.push(...inputs);
         await a.session.prompt("/bp3 review");
@@ -438,13 +455,37 @@ describe("one-shot Margin history", () => {
         await menu("Select private turn", turn);
         await menu("Launch canvas", socket, ids);
         assert.equal(a.faux.state.callCount, 0);
-        await submit();
+        await host.submit();
         await until(() => a.session.getLastAssistantText()?.includes("became"));
         await a.session.waitForIdle();
         assert.equal(a.faux.state.callCount, 1);
         await menu("Detach");
-        await menu("Recover canvas", socket, ids);
-        assert.match(a.notices.at(-1)!, /Verified baseline/);
+        const note = JSON.parse(pitch("pickup_turn demo review-one.excalidraw"));
+        assert.deepEqual(note, { ids, start, turn });
+        const fresh = await recipient("pickup", cwd);
+        try {
+          fresh.inputs.push("Recover canvas", socket, note.ids);
+          await fresh.session.prompt("/bp3 review");
+          const verified = fresh.notices.at(-1)!;
+          assert.match(verified, /Verified baseline [a-f0-9]{64}\nSend [a-f0-9]{64}/);
+          const digest = verified.match(/SHA-256 ([a-f0-9]{64})/)![1];
+          assert.equal(fresh.faux.state.callCount, 0);
+          const promote = () => pitch('promote_board demo "$1" review-one.excalidraw sent "$2" "$3"',
+            note.start, note.ids, digest);
+          const submitted = fs.readFileSync(turn);
+          fs.appendFileSync(turn, " ");
+          assert.throws(promote, (failure: any) => {
+            assert.equal(failure.stderr, "");
+            return true;
+          });
+          assert.match(fs.readFileSync(board, "utf8"), /collaboration loop/);
+          fs.writeFileSync(turn, submitted);
+          promote();
+          assert.deepEqual(fs.readFileSync(board), submitted);
+          assert.deepEqual(fresh.errors, []);
+        } finally {
+          fresh.session.dispose();
+        }
         assert.equal(a.faux.state.callCount, 1);
         assert.deepEqual(a.errors, []);
       } finally {

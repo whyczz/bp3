@@ -85,17 +85,62 @@ board_version() (
   [[ -f $1 ]] || exit 1
   ls -di -- "$1" && git hash-object --no-filters -- "$1"
 )
+# For opted-in turns only. $4 is the exact four-field pickup string.
+turn_ids() (
+  local key='[A-Za-z0-9][A-Za-z0-9_-]{0,127}'
+  local pattern="^($key) ($key) ($key) (new|[0-9a-f]{64})$"
+  [[ $1 =~ $pattern && ${BASH_REMATCH[2]} != "${BASH_REMATCH[3]}" ]]
+)
+record_turn() (
+  local dir path cleanup
+  umask 077
+  [[ $3 =~ ^review-[A-Za-z0-9_-]+[.]excalidraw$ && -n $2 ]] && turn_ids "$4" || exit 1
+  path=.bp3/pitches/$1/$3
+  dir=$(pitch_dir "$1" "$path" "$path.pickup") || exit 1
+  mkdir "$dir/.publish" || exit 1
+  printf -v cleanup 'rmdir -- %q' "$dir/.publish"
+  trap "$cleanup" EXIT
+  [[ $(pitch_dir "$1" "$path" "$path.pickup") == "$dir" && -f $dir/$3 ]] || exit 1
+  local live
+  live=$(board_version "$dir/board.excalidraw") && [[ $live == "$2" ]] || exit 1
+  set -C
+  jq -cn --arg turn "$dir/$3" --arg start "$2" --arg ids "$4" \
+    '{turn:$turn,start:$start,ids:$ids}' > "$dir/$3.pickup"
+)
+pickup_turn() (
+  local dir path
+  [[ $2 =~ ^review-[A-Za-z0-9_-]+[.]excalidraw$ ]] || exit 1
+  path=.bp3/pitches/$1/$2
+  dir=$(pitch_dir "$1" "$path" "$path.pickup") || exit 1
+  [[ -f $dir/$2 && -f $dir/$2.pickup ]] || exit 1
+  local note
+  note=$(jq -ces --arg turn "$dir/$2" 'select(length==1) | .[0] |
+    select(.turn==$turn and (.start|type=="string" and length>0)
+    and (.ids|type=="string") and (keys==["ids","start","turn"]))' "$dir/$2.pickup") || exit 1
+  turn_ids "$(jq -er .ids <<<"$note")" || exit 1
+  printf '%s\n' "$note"
+)
 promote_board() (
   [[ $4 == sent ]] || exit 1
-  local dir board live
+  local dir board live note sum cleanup
   [[ $3 =~ ^[a-zA-Z0-9_-]+[.]excalidraw$ && $3 != board.excalidraw ]] || exit 1
   dir=$(pitch_dir "$1" ".bp3/pitches/$1/$3") || exit 1
   board=$dir/board.excalidraw
   mkdir "$dir/.publish" || exit 1
-  trap 'rmdir "$dir/.publish"' EXIT
+  printf -v cleanup 'rmdir -- %q' "$dir/.publish"
+  trap "$cleanup" EXIT
   [[ $(pitch_dir "$1" ".bp3/pitches/$1/$3") == "$dir" && -f $dir/$3 ]] || exit 1
   live=$(board_version "$board") || exit 1
   [[ $live == "$2" ]] || exit 1
+  if [[ $3 == review-* ]]; then
+    [[ $# == 6 && $6 =~ ^[0-9a-f]{64}$ ]] || exit 1
+    note=$(pickup_turn "$1" "$3") || exit 1
+    jq -e --arg start "$2" --arg ids "$5" '.start==$start and .ids==$ids' <<<"$note" >/dev/null || exit 1
+    sum=$(shasum -a 256 < "$dir/$3") || exit 1
+    [[ ${sum%% *} == "$6" ]] || exit 1
+  else
+    [[ $# == 4 ]] || exit 1
+  fi
   mv -- "$dir/$3" "$board"
 )
 ```
@@ -132,7 +177,7 @@ On conflicting evidence ask. Local drafts are not backups.
    Check text fit and arrow endpoints. Zoom from orientation to shape,
    internals and execution as useful. Answer detours, then return to the
    same frame. No turn budget, forced interrogation or cascading approvals.
-3. Run `margin canvas "$dir/$turn"` on the copy. Wait for explicit Send.
+3. By default run `margin canvas "$dir/$turn"` on the copy. Wait for explicit Send.
    Cancel, timeout, missing Margin or failure: leave stage and board intact.
    On success verify the native scene and review the actual changes, not
    just counts or a PNG. Only a successful Send may supply the literal
@@ -145,6 +190,61 @@ On conflicting evidence ask. Local drafts are not backups.
 4. When the owner is ready, turn each consequential arrow, annotation and
    choice into explicit Markdown. Revisit the picture only by request;
    reflect any changed decision in the text before proceeding.
+
+## Optional handoff to this Pi conversation
+
+**TL;DR** Default to plain canvas or manual “check”. Only after explicit
+opt-in for this review, use Pi's `/bp3 review` menu. No new terminal or
+editor. Never reattach automatically. Explain first: selected saved contents
+go to this session's model, may remain in its transcript and cost tokens.
+The reply reviews only: no tools, edits, approvals, promotion or next stage.
+Do not share secrets. No supported receiver or independent trusted Margin
+v0.5+ host **before** launch? Stay manual, without history. Never launch
+twice if an outcome might already exist.
+
+**Canvas instead of step 3.** Ask separately to preserve both native
+revisions in Margin history. Only proceed with cooperating writers and
+a trusted existing Neovim host that will outlive Pi. Use a unique
+`review-<nonce>.excalidraw` private copy (reserved prefix); never reuse it.
+Keep a stable opaque review ID. Use fresh opaque agent and human handoff IDs
+on each round. The one member is always `board` named `board.excalidraw`.
+Set `ids="$review $agent $human $parent"`, with `new` only for empty
+history, otherwise the previous verified 64-lowercase-hex revision. With
+the **original** pre-copy start, run `record_turn "$id" "$start" "$turn" "$ids"`
+before launch. Stop on any error. The private adjacent pickup record is
+non-routing data, not a script. Do not store sockets or session IDs.
+
+Have the owner choose **Select private turn**, then **Launch canvas** in
+`/bp3 review`, entering that trusted socket and exact four fields. The
+receiver calls `Margin.capture_handoff` and then `Margin.canvas_handoff`;
+only a verified human Send requests an answer. A first attachment after
+an unobserved run may require a normal Pi turn before handoff is available.
+Never interrupt the saving host on disconnect. Cancel, timeout, no receipt,
+failed archive or uncertain outcome: preserve both copies, no automatic
+relaunch, promotion or reply. A missing receipt on pickup is not Cancel.
+
+On a separate explicit pickup, load `note=$(pickup_turn "$id" "$turn")`.
+Read `.start` and `.ids` with `jq -er`; never resample the starting board.
+Detach any old route. Use **Recover canvas** in the same trusted host with
+the recorded IDs: read-only `Store.lookup_receipt` plus `Store.read_revision`,
+not the latest head. Verify both exact revisions and parent chain, inspect
+the returned native scene and independently compare its SHA-256 to the
+private file. Only after confirming the actual Send, exact turn, history
+and coordination, run `promote_board "$id" "$start" "$turn" sent "$ids" "$digest"`
+with the verified returned SHA-256. Never trust a notice as approval. The
+guard rechecks both files and the original pickup under `.publish`.
+Any missing metadata, disagreement or uncertain writer: stop; keep both.
+No routing or recovery data belongs in the reviewed Markdown or Quest Book.
+
+**Markdown without a board.** On explicit opt-in, choose **Attach** in
+`/bp3 review`; confirm this session, existing socket and exact saved buffer
+numbers and paths. `:w` and `:wa` notify only, never archive or request an
+answer. In normal mode use the temporary `<leader>mh` (Space m h with a
+Space leader) once for the whole selection. Wait for capture confirmation;
+later edits need another handoff. On conflict, unavailable review or dirty
+buffers use manual check below. **Detach** ends the route. Review answers
+are not permission to edit; use a separate requested pass below for
+`margin emit` and `margin thread`. Continue from reviewed Markdown alone.
 
 ## Review the whole design in Markdown
 
