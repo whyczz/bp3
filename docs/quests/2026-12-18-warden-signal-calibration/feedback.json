@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-warden-signal-calibration",
+  "date": "2026-12-18",
+  "human_feedback": {
+    "summary": "Unattended /induct run stacked on quest/2026-12-18-stacked-maps-checks-and-resume-delta under default no-human rails (0 human turns). Pending owner review and release decision.",
+    "surprises": []
+  },
+  "warden_summary": {
+    "sessions_scanned": 13,
+    "human_turns_count": 0,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "context_bloat": 1,
+        "cycle_outlier": 1,
+        "multi_active_quest": 1
+      },
+      "by_layer": {
+        "git": 2,
+        "session": 1
+      },
+      "total": 3
+    },
+    "grade_rule_ids": {
+      "craft.pipeline-over-imperative-loop": 1,
+      "craft.simple-made-easy-density": 2,
+      "craft.small-cohesive-units": 2
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "multi_active_quest",
+      "severity": "major",
+      "evidence_ref": "repo:docs/quests",
+      "observed": "2 active quests",
+      "classification": "FP_CONTEXT",
+      "assessment": "Quest 5 was intentionally stacked via --base quest/2026-12-18-stacked-maps-checks-and-resume-delta over Quest 4's finished branch without declaring depends_on in quest.json (independently spec'd sibling quests stacked operationally)."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-redink-1-join-red-ink-sessions-across-compaction:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Two real correctness catches on Red Ink session scoping: (c1) load_red_ink_human_turns and load_map clamped session_floor to ri_floor even when ds_red_ink_associated=false (fixed via shared scoped_floors in 88026633); (c2) induct-only sessions starting within pad_s=120s of Red Ink still leaked into load_red_ink_human_turns and load_map ri_turns (fixed by skipping ds_red_ink_associated=false in 8aa17e98)."
+    },
+    {
+      "rule_id": "context_bloat",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/e26b6311-47d2-4195-94a7-4b5b513c4910/.system_generated/logs/transcript.jsonl#step:240",
+      "observed": "419k tok (20 turns)",
+      "classification": "TP",
+      "assessment": "Dogfooded the new #105 model-aware ceiling (> 400k tok for gemini-4-neon-high): authoring 3 consecutive code nodes plus starting node 4 in one session crossed 400k right at diff.1 before automatic context compaction kicked in; zero false compact_advisory/context_bloat fired on any 100k-182k cycle."
+    }
+  ],
+  "human_involvement": {
+    "patterns": [
+      "Zero human turns during unattended /induct execution (0 human_steer, 0 planned_gates).",
+      "12/12 grader briefs delivered verbatim (0 edited), 6/6 grades and 6/6 handoffs measured cleanly."
+    ],
+    "session": "e26b6311-47d2-4195-94a7-4b5b513c4910"
+  },
+  "verification": {
+    "summary": "All 4 code nodes landed at node_fin with commit-bound ship verdicts, 39/39 suites green on final ./scripts/receipt, 12/12 grader briefs verbatim, 6/6 grades and 6/6 handoffs measured, 0 post_land_bugfix, and runnable demo.sh verified.",
+    "coverage": {
+      "bloat.1": "dba513b1 (c1 ship; 39/39 suites, red-first red ocaml; Ticket #105)",
+      "cycles.1": "4dd18c86 (c1 ship; 39/39 suites, red-first red ocaml; Tickets #117, #133)",
+      "diff.1": "b84798de (c1 ship; 39/39 suites, red-first red ocaml; Tickets #111, #112)",
+      "redink.1": "9e40a351 + 88026633 + 8aa17e98 (c3 ship; 39/39 suites wall 64.0s, red-first red warden, adversarial map probe clean; Ticket #115)"
+    },
+    "limits": [
+      "latest_map_statusline_session_id fallback on map targets with both BP3_SESSION_ID and PI_SESSION_ID unset was verified statically in src/red_ink/red_ink_io.ml and covered by quest fallback tests rather than a separate live map statusline shell probe."
+    ]
+  },
+  "metrics": {
+    "handoffs_measured": 6,
+    "grades_measured": 6,
+    "brief_verbatim": 12,
+    "brief_edited": 0,
+    "author_wall_s": 3142,
+    "author_active_s": 2245,
+    "grade_wall_s": 1346,
+    "grade_active_s": 1346
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "ledger:node-redink-1-join-red-ink-sessions-across-compaction:c3",
+      "target": "src/warden/warden_io.ml",
+      "proposal": "Extract a small shared helper (load_red_ink_turns_for_discovered) for the 6-line ds_red_ink_associated filter + scoped_floors + load_quest_turns_for_session ~phase:(Some \"red-ink\") block shared between load_red_ink_human_turns and load_map.",
+      "disposition": "skipped",
+      "reason": "Deferred minor craft follow-up from redink.1 c3; left unapplied post-land to keep post_land_bugfix strictly at 0."
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "ledger:node-cycles-1-paired-inversion-and-blocked-cycle-timing:c1",
+      "target": "src/quest/metrics_io.ml; src/warden/warden.ml; test/unit/test_pi_tx.ml",
+      "proposal": "Clean up minor craft follow-ups from bloat.1/cycles.1: replace blocked_by_node Hashtbl in metrics_io.ml with pure assoc/Map lookup, drop unused as_max_cycle field from attempt_summary if unneeded, and rename case_model_ok_knows_four_families_and_nothing_else in test_pi_tx.ml.",
+      "disposition": "skipped",
+      "reason": "Minor non-blocking polish across 3 files; deferred post-land to preserve 0 post_land_bugfix."
+    },
+    {
+      "rank": 3,
+      "evidence_ref": "repo:docs/quests",
+      "target": "src/warden/warden_io.ml",
+      "proposal": "Consider whether load_stacked_edges should recognize an operationally stacked active quest (--base quest/<goal_fin_ancestor>) via git ancestry even when quest.json omits depends_on, or require explicit depends_on to suppress multi_active_quest.",
+      "disposition": "skipped",
+      "reason": "Design tradeoff (fail-closed explicit depends_on vs implicit branch ancestry); owner-disposed."
+    }
+  ]
+}
