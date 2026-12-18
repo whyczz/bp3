@@ -468,31 +468,44 @@ let case_verify_release_consent_turn_matrix _ =
       "bp3 release " ^ sample_scope.ps_target_id ^ " --dry-run tag=v0.99.0 preview_digest=" ^ digest;
       "bp3 release " ^ sample_scope.ps_target_id ^ " --dry-run tag=v0.54.0 preview_digest=00000000000000000000000000000000";
     ];
-  (* Quoted, negated, question, node-approval-only, and non-consent turns rejected *)
-  List.iter (fun (msg, label) ->
+  (* Quoted, negated, deferred, question, node-approval-only, and non-consent turns rejected with exact tags *)
+  List.iter (fun (msg, want_err, label) ->
     match Release.verify_release_consent_turn
             ~target_id:sample_scope.ps_target_id ~tag:sample_scope.ps_tag
             ~preview_digest:digest ~source_commit_ts:src_ts
             ~preceding_text:valid_prev (mk_turn msg) with
-    | Error _ -> ()
+    | Error got ->
+        assert_equal ~msg:("wrong error tag for " ^ label ^ ": " ^ msg) ~printer:Fun.id want_err got
     | Ok _ -> assert_failure ("expected rejection for " ^ label ^ ": " ^ msg))
     [
-      ("\"LGTM\"", "double-quoted");
-      ("'lgtm'", "single-quoted");
-      ("`lgtm`", "backtick-quoted");
-      ("> LGTM", "blockquoted");
-      ("He said \"LGTM\" earlier", "embedded quoted lgtm");
-      ("don't release yet", "negated don't");
-      ("do not ship this", "negated do not");
-      ("not lgtm, fix tests first", "negated not lgtm");
-      ("wait, hold off", "deferred wait");
-      ("lgtm?", "question");
-      ("no, let's check", "refusal no");
-      ("approve node-ca-1 human-actor", "node approval");
-      ("lgtm on red-ink slice 2", "red-ink slice");
-      ("bp3 q approve looks fine", "bp3 q approve");
-      ("ok let me review the diff first", "non-consent ok");
-      ("thanks for the summary", "non-consent thanks");
+      ("\"LGTM\"", "quoted_or_non_consent", "double-quoted");
+      ("'lgtm'", "quoted_or_non_consent", "single-quoted");
+      ("`lgtm`", "quoted_or_non_consent", "backtick-quoted");
+      ("> LGTM", "quoted_or_non_consent", "blockquoted");
+      ("He said \"LGTM\" earlier", "missing_release_consent", "embedded quoted lgtm");
+      ("don't release yet", "negated_or_deferred", "negated don't");
+      ("do not ship this", "negated_or_deferred", "negated do not");
+      ("not lgtm, fix tests first", "negated_or_deferred", "negated not lgtm");
+      ("not ok to release", "negated_or_deferred", "negated not ok");
+      ("should not release", "negated_or_deferred", "negated should not");
+      ("never release this", "negated_or_deferred", "negated never");
+      ("not good to go", "negated_or_deferred", "negated not good to go");
+      ("cannot release yet", "negated_or_deferred", "negated cannot");
+      ("can't ship this", "negated_or_deferred", "negated can't");
+      ("please fix the release notes first", "negated_or_deferred", "fix release notes");
+      ("hold the release", "negated_or_deferred", "hold release");
+      ("yes, fix tests", "negated_or_deferred", "yes fix tests");
+      ("lgtm, but change the version", "negated_or_deferred", "conditional caveat");
+      ("wait, hold off", "negated_or_deferred", "deferred wait");
+      ("lgtm?", "negated_or_deferred", "question");
+      ("no, let's check", "negated_or_deferred", "refusal no");
+      ("approve node-ca-1 human-actor", "node_approval_only", "node approval");
+      ("lgtm on red-ink slice 2", "node_approval_only", "red-ink slice");
+      ("bp3 q approve looks fine", "node_approval_only", "bp3 q approve");
+      ("ok let me review the diff first", "negated_or_deferred", "non-consent review");
+      ("the release notes are long", "missing_release_consent", "bare release noun");
+      ("yes, let me think", "missing_release_consent", "non-consent yes");
+      ("thanks for the summary", "missing_release_consent", "non-consent thanks");
     ]
 
 let () =

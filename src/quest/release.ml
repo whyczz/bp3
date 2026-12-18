@@ -518,28 +518,35 @@ let preview_matches_scope ~target_id ~tag ~preview_digest preceding_text =
   has_digest && has_target && has_tag
 
 let has_negation_or_question ~raw ~unquoted words =
-  let trimmed_unq = String.trim unquoted in
-  let ends_q =
-    let n = String.length trimmed_unq in
-    n > 0 && trimmed_unq.[n - 1] = '?' in
-  let raw_trim = String.trim raw in
-  let raw_ends_q =
-    let n = String.length raw_trim in
-    n > 0 && raw_trim.[n - 1] = '?' in
-  let hard_phrases = [
-    "don't"; "dont"; "do not"; "not yet"; "not ready"; "not lgtm";
-    "not approved"; "no release"; "hold off"; "hold on"; "cancel";
-    "abort"; "reject"; "nope"; "nah"; "nack"; "nevermind"; "never mind";
-    "don't ship"; "do not ship"; "don't release"; "do not release";
-    "don't promote"; "do not promote"; "wait"; "stop"; "not now";
+  let has_q s = String.contains s '?' in
+  let negation_or_defer_words = [
+    "not"; "never"; "cannot"; "can't"; "cant"; "don't"; "dont";
+    "won't"; "wont"; "shouldn't"; "shouldnt"; "wouldn't"; "wouldnt";
+    "couldn't"; "couldnt"; "didn't"; "didnt"; "doesn't"; "doesnt";
+    "isn't"; "isnt"; "aren't"; "arent";
+    "hold"; "pause"; "defer"; "later"; "wait"; "stop";
+    "cancel"; "abort"; "reject"; "nope"; "nah"; "nack"; "nevermind";
+    "before"; "unless"; "until"; "except"; "without"; "instead";
+    "but"; "however"; "first"; "after";
+    "fix"; "change"; "edit"; "update"; "recheck"; "check"; "review";
+    "debug"; "investigate"; "revert"; "rollback"; "skip"; "block";
   ] in
-  let starts_with_refusal_no =
-    match words with
+  let hard_phrases = [
+    "do not"; "never mind"; "no release"; "no ship"; "no promote";
+  ] in
+  let benign_no_followers = [
+    "gh"; "deploy"; "blockers"; "issues"; "problem"; "problems"; "worries";
+  ] in
+  let rec has_refusal_no = function
+    | [] -> false
     | [ "no" ] -> true
-    | "no" :: next :: _ ->
-        not (List.mem next [ "gh"; "deploy"; "blockers"; "issues"; "problem"; "problems"; "worries" ])
-    | _ -> false in
-  ends_q || raw_ends_q || starts_with_refusal_no
+    | "no" :: next :: rest ->
+        if List.mem next benign_no_followers then has_refusal_no rest
+        else true
+    | _ :: rest -> has_refusal_no rest in
+  has_q unquoted || has_q raw
+  || has_refusal_no words
+  || List.exists (fun w -> List.mem w negation_or_defer_words) words
   || List.exists (has_phrase_words words) hard_phrases
 
 let looks_like_node_approval_only words =
@@ -552,21 +559,42 @@ let looks_like_node_approval_only words =
   mentions_node_or_red_ink && not mentions_release
 
 let has_positive_release_ack words =
-  let strong_words = [ "lgtm"; "shipit" ] in
-  let release_action_words = [ "approve"; "approved"; "ship"; "release"; "promote"; "proceed" ] in
-  let strong_phrases = [
-    "ship it"; "go ahead"; "looks good"; "good to go";
-    "good to release"; "good to ship"; "release it"; "promote it";
-    "let's ship"; "lets ship"; "let's release"; "lets release";
-    "ok to release"; "ok to ship"; "yes release"; "yes ship"; "yes promote";
+  let strong_words = [ "lgtm"; "shipit"; "sgtm" ] in
+  let single_confirm_words = [
+    "yes"; "yep"; "yup"; "ok"; "okay"; "go";
+    "ship"; "approve"; "approved"; "proceed"; "release"; "promote";
   ] in
-  let short_confirm_heads = [ "yes"; "yep"; "yup"; "ok"; "okay"; "go"; "sgtm" ] in
+  let strong_phrases = [
+    "ship it"; "ship this"; "ship now";
+    "go ahead"; "go for it"; "go now";
+    "looks good"; "good to go";
+    "good to release"; "good to ship"; "good to promote";
+    "release it"; "release this"; "release now";
+    "promote it"; "promote this"; "promote now";
+    "do it"; "do the release";
+    "let's ship"; "lets ship"; "let's release"; "lets release";
+    "let's promote"; "lets promote";
+    "ok to release"; "ok to ship"; "ok to promote";
+    "approved to release"; "approved to ship"; "approved for release";
+    "approve release"; "approve the release";
+    "yes release"; "yes ship"; "yes promote"; "yes proceed"; "yes approve";
+    "yep release"; "yep ship"; "yep promote";
+    "go release"; "go ship"; "go promote";
+    "please release"; "please ship"; "please promote";
+    "proceed with release"; "proceed with the release";
+  ] in
+  let is_short_confirm_pair = function
+    | [ a; b ] ->
+        (List.mem a [ "yes"; "yep"; "yup"; "ok"; "okay"; "go"; "please" ]
+         && List.mem b [ "please"; "thanks"; "go"; "ship"; "release"; "promote";
+                         "proceed"; "approved"; "approve"; "ahead" ])
+        || (List.mem a [ "release"; "ship"; "promote" ] && String.starts_with ~prefix:"v" b)
+    | _ -> false in
   List.exists (fun w -> List.mem w strong_words) words
   || List.exists (has_phrase_words words) strong_phrases
-  || List.exists (fun w -> List.mem w release_action_words) words
-  || (List.length words >= 1
-      && List.length words <= 3
-      && List.mem (List.hd words) short_confirm_heads)
+  || (match words with
+      | [ w ] -> List.mem w single_confirm_words
+      | _ -> is_short_confirm_pair words)
 
 let verify_release_consent_turn ~target_id ~tag ~preview_digest
     ~source_commit_ts ~preceding_text (turn : Tx.human_turn) : (string, string) result =
