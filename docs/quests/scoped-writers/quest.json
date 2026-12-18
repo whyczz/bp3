@@ -1,0 +1,530 @@
+{
+  "version": 1,
+  "quest": "scoped-writers",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Delegate one scoped change",
+  "tldr": "Let a child author a small patch in an existing quest desk while the coordinator keeps the only write and handoff path.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "blast_radius": {
+    "surfaces": [
+      "bp3_subagent synchronous writer requests",
+      "The selected quest desk and tracked text target",
+      "Optional /induct author delegation"
+    ],
+    "backwards_compat": "Requests without writer keep current modes, environment, output, cancellation and grader behavior. Old hosts stay inline. No persisted schema change.",
+    "rollback": "Stop new delegations. Confirm child close and reconcile any outstanding claim and unstaged change before resuming inline. Revert the writer and router changes through normal review, verify make check-full and restore the prior verified extension and skill together. Never discard desk edits or rewrite ledger history."
+  },
+  "chapters": {
+    "shape": {
+      "problem": "A new session can lack the reason for a change. Giving it bash to compensate also gives it the ability to commit and move quest state.",
+      "goal": "Transfer enough context for one correct edit, prove which context arrived, and refuse concurrent or out-of-scope work.",
+      "demo": [
+        "In a clean quest desk choose a ready code node that changes a bound in one file. Optionally pull a testing example with bp3 code list --quest Q --node N --kind testing then bp3 code show ID --quest Q --node N.",
+        "Delegate the replacement. Inspect transfer=packet with reason or transfer=inherited with checkpoint proof, one unstaged diff and no handoff. A concurrent request through a symlink gets writer_busy before spawn.",
+        "Coordinator inspects the patch and runs the existing checks. The cold grader sees the commit, never the writer’s conversation."
+      ],
+      "success_picture": [
+        "A real tool-less child proposes the intended change from scoped facts. Only the parent edits the desk; only the coordinator can commit, hand off or cast a grade. Another desk remains untouched.",
+        "An unsupported harness reports inline work instead of inventing an inherited session or a delegation."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "engineering-blueprints 3.2 (practice, wave 3, manual=false). Only map dependency: code-lookup on the passed map tip, not a sibling release on master. Require its separate human-actor /teach decision and dated actual owner words in context.json#chapters.rules.signoffs for bp3 code before implementation. Unlock is not consent. Entry bp3-job-3 codebase-spirit 273b66fd-0c71-4870-85a6-ba3280989885; external-sota 0ffc760f-65bb-4a58-928c-8f2d1ae064fc; simplifier 64c10f4e-084e-4b3e-9673-63b01f4eaa7c. Pi --help distinguishes --fork from --session-id. Installed agy --help exposes resume, not a verified isolated fork. Neither help output is a transfer test. Cold exit bp3-job-4 red-chair 3248cba2-afa4-4a9c-ad9d-ccbc7157865c; simplifier 9b42d4b7-4a48-40f1-a76a-1ccc4182641d.",
+        "files_read": [
+          "docs/maps/engineering-blueprints/map.json",
+          "backpack.json",
+          "context.json",
+          "Makefile",
+          "test/suites.tsv",
+          "scripts/receipt",
+          "src/quest/quest_spec.ml",
+          "RELEASING.md",
+          "extensions/bp3/subagent.ts",
+          "extensions/bp3/test/subagent.test.ts",
+          "test/pi-ext.sh",
+          "skills/induct/SKILL.md",
+          "extensions/bp3/tiers.ts",
+          "docs/icebox/2026-12-04-parallel-coder-subworkers.json",
+          "skills/induct-quest/SKILL.md",
+          "skills/induct-map/SKILL.md",
+          "src/quest/worktree.ml",
+          "test/pi-e2e.sh",
+          "test/skills.sh",
+          "scripts/red-first"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/cli.md",
+            "takeaway": "Fork a specific session into a new one; selecting a session ID can reopen existing state. Disable tools explicitly."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-worktree",
+            "takeaway": "Git desk locks protect administrative operations, not exclusive editing."
+          },
+          {
+            "source": "https://nodejs.org/api/child_process.html#event-close",
+            "takeaway": "Signaling is not completion. Wait for child close before releasing the slot."
+          }
+        ],
+        "constraints_challenged": [
+          "The frozen swarm sketch is not being promoted. No parallel authors inside one checkout or implicit parent transcript.",
+          "The read,bash preset still allows arbitrary writes. Restrict the delegated interface to a single replacement returned as data."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "extensions/bp3/subagent.ts",
+        "extensions/bp3/test/subagent.test.ts",
+        "test/pi-ext.sh",
+        "skills/induct/SKILL.md"
+      ],
+      "out": [
+        "New desk types, other harness adapters, changes to tiers.ts, induct-quest or induct-map, CLI implementation, reader, graders, ledger and release.",
+        "No network or paid inference in deterministic suites. No claim of OS isolation against arbitrary same-user processes."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Optional writer object on the existing bp3_subagent task for action=run only. One task, mode=leaf, cwd=coordinator’s current registered quest desk, prompt=bounded author instruction, writer={quest,node,base,path}. Use canonical IDs and full clean HEAD for base, not a policy selector. Resolve cwd aliases before comparing with the host execution context; never let the task select another registered desk. No caller checkpoint, fork arguments, session_id, tools, brief_path, brief_digest, background start or coordinator mode. Detect writer by field presence on any task before generic dispatch or brief reads; validate the exact writer shape even outside the schema. Reject null, mixed batches and unsupported actions, never downgrade to ordinary leaf. Ordinary tasks retain their exact defaults.",
+        "Require the entire reviewed node output to be a nonempty comma-separated list of unique literal paths with optional ASCII spaces around commas only. Each slash-separated segment matches [A-Za-z0-9_][A-Za-z0-9_.-]*. Require exact case-sensitive membership in this list, the mapped quest’s literal owns and tracked Git paths. No prose, substring, glob, empty or dot segments. Unsupported shapes stay inline; a mismatched request is refused. Pin repo, desk run, clean SHA, ready code node and reviewed acceptance including mandatory checks. Preserve applicable component/check IDs from the explicit relative self-contained versioned blueprint and its exact-byte SHA-256; no implicit latest, new pin or copied budget. Invalid required input stops delegation.",
+        "Optional advisory lookup by coordinator: bp3 code list [--quest Q [--node N]] [--kind coding|testing|profiling|reference], bp3 code show ID [--quest Q [--node N]]. Supply only requested relevant details, never blanket advice. Workload proof comes from pinned checks, never the catalog."
+      ],
+      "outputs": [
+        "Return the existing result envelope including session_id, plus parent binding, transfer=packet|inherited with reason or checkpoint digest, and after SHA-256. Derive path and before hash from binding. Omit raw proposal and witness from final_text; give a short status. Sole successful effect: one unstaged replacement. No automatic commit, state edge, grade, skill installation or advice injection.",
+        "Inline is a coordinator report, never a successful child result. Before dispatch, unsupported scope, oversize packet or unavailable isolation means keep work inline and report why. If detected by the extension return invalid_args with the specific preflight reason and no spawn. Never send writer to an older tool that could ignore it. No inline retry on a refused binding, contention or uncertain child."
+      ],
+      "error_codes": [
+        "Existing extension response {ok:false,error,detail}: invalid_args for unsupported shape; writer_busy for held or uncertain claim; writer_scope for wrong binding, drift or unsafe path; writer_context for invalid checkpoint or missing witness; writer_failed for canceled, nonzero or malformed response. Detail distinguishes no apply from a change or uncertain result requiring inspection; never echo the raw reply. No new bp3 CLI errors."
+      ]
+    },
+    "design": {
+      "summary": "The child authors text. The parent extension enforces one replacement. The coordinator reviews the actual diff before continuing the existing node procedure.",
+      "data_models": [
+        "Local WriterTask extends the imported SubagentTask structurally inside subagent.ts. Binding = canonical repo and desk, run_id, created_ts, map ID and quest_started SHA, Q, N, cycle, base SHA, exact path, source SHA-256, acceptance digest and random request ID. Build it in the parent. No new persisted state.",
+        "Return binding to the coordinator only. Packet = request_id, relative path, complete target text, reviewed intent, acceptance, explicit constraints and requested references. Encode the task prompt as data in this packet, never raw argv options. Bound to 64 KiB UTF-8 total; oversize routes inline before dispatch, never truncate. Reply = {request_id,old_text,new_text,witness?}. Match request_id exactly. Require witness only on a fork and forbid it otherwise. Require one nonempty old_text match including overlapping occurrences; splice new_text literally, without replacement-string expansion. Reject NUL, malformed encoding, ambiguous matches and unchanged output. Limit reply to 64 KiB.",
+        "Checkpoint input is private to the parent, never a task field or ambient path. Only a trusted host that created an isolated author session may supply its frozen bytes directly to the registry through constructor injection. At creation the host binds role=author, repo, desk run and creation time, map ID and quest_started SHA, Q, N, cycle, base, target and acceptance digest to SHA-256 of exact bytes and hash of a one-use random witness inside that session. Match all facts before fork. Neither a matching caller hash nor the witness confers authority."
+      ],
+      "state_machine": [
+        "Eligible → exclusive claim → revalidate → spawn exactly one author → wait for close → validate response and re-read binding → apply once or refuse → release. Revocation before rename forbids apply, including shutdown and registry cancellation. After rename preserve the edit and report any uncertainty. No second writer until close and reconciliation of the parent apply.",
+        "No checkpoint or unsupported fork with safe fresh Pi available → packet plus reason. With a verified checkpoint, fork its private frozen bytes. Failure or mismatch after choosing fork is an error, not silent retry. AGY --continue/--conversation are not isolated forks: use the scoped packet inline unless an independently verified safe route exists.",
+        "After return: coordinator compares actual diff and intended edit, checks scope, runs normal gates, commits cleanly and performs handoff. A failed result or unexpected edit stops handoff; preserve evidence, never auto-clean. No packet, witness or author conclusion enters grader briefs."
+      ],
+      "functions": [
+        "Use trusted bp3 and Git via argv in the host desk, not a checkout wrapper. Clear ambient Git redirects and BP3_ROOT; retain the coordinator’s DB and desks roots. Match bp3 harness desk list --quest Q (one live (quest) row, path, run_id, created_ts, ref=quest/Q, not detached, missing or orphan) and bp3 q r Q --fast (not deleted, N in ready, todo code, same cycle). Require a clean index and desk, including untracked files. Reject protected governance, non-regular Git modes, symlinks below the canonical root and ambiguous paths.",
+        "Resolve the sole active map via bp3 map r --branch <base> and require Q in in_flight. Require an unambiguous quest_started event for Q in map_events. Its commit_sha must be the reviewed dispatch ancestor of base; the event records dispatch, not approval. Compare regular Map and Quest Book blobs there and at base before using owns and node output; reject drift. On pinned work compare snapshot bytes too. Use only the required projection of trusted bp3 code list --quest Q --node N at the matching repo and base for inherited and local references. It neither approves the binding nor selects advice. No credible dispatch reference → ineligible. Repeat admission under claim before apply.",
+        "Claim with exclusive mkdir in git rev-parse --absolute-git-dir for this desk, random owner token, never inside tracked files. Hold through process close and parent apply. Only owner removes its claim; unknown or crash residue parks for reconciliation, no timed stealing. This guards cooperating scoped launches, not arbitrary local editors.",
+        "Reuse SubagentRegistry, buildChildEnv and createPiSpawner. For writers, pass only needed runtime/model environment and depth after buildChildEnv; its denylist alone retains arbitrary parent variables. Use fresh UUID, --no-tools --no-mcp --no-extensions --no-skills --no-context-files, no continuation. Use --no-session on fresh packet runs only, never with --fork. Verify capability before dispatch. Use --fork on a private copy of the verified bytes only for the inherited route. Require matching witness there, never send its value in the packet. Keep ordinary leaf and coordinator argv unchanged. This checkout has no trusted checkpoint producer: production defaults to packet with reason no_verified_author_checkpoint. Exercise the inherited branch with an injected trusted producer in tests; do not claim production fork support without host provenance and a real transfer demonstration. No new host configuration.",
+        "For writers parse bounded JSONL without the ordinary parser’s stderr fallback; require a complete final assistant reply, no tool calls, errors or truncated tail. Prepare adjacent exclusive temp preserving mode. Recheck the binding including desk identity and target bytes. The desk list may now report dirty: independently require Git status to be clean except for that exact owned temp; never ignore any other change. Check cancellation, rename synchronously, then verify actual bytes and status. Never execute the response. Preserve conflicting edits and stop on detected drift or ambiguous completion; no reset.",
+        "Pass the tool’s AbortSignal into the writer branch. Latch cancellation before signaling the child; suppress apply even on exit 0. Only confirmed no-spawn or child close permits cleanup. A runtime error, kill or job deletion is not close. Hold on uncertainty. The final synchronous check and rename form the coordinator’s decision boundary; cancellation observed after rename stops handoff, not an automatic rollback."
+      ],
+      "layout": [
+        "extensions/bp3/subagent.ts: local request validation, admission, existing registry/spawner integration and bounded apply. No edits to tiers.ts or package manifest.",
+        "extensions/bp3/test/subagent.test.ts: pure cases, injected spawn and real child/desk tests. test/pi-ext.sh: drive existing native test runner with a disposable bp3 fixture and keep installed checks intact.",
+        "skills/induct/SKILL.md only: optional authoring overlay for routed requests. On opt-in forward only the author-step instruction to a wave’s quest coordinator. That coordinator stays the author of record; the tool returns an edit for inspection, never a second induction loop. Direct induct-quest stays inline by default."
+      ],
+      "names": [
+        "Writer = child choosing an edit. Coordinator = existing session that owns the desk and handoff. Claim = temporary exclusion for a scoped call, not quest state.",
+        "Inherited means a verified checkpoint reached a fresh child. Packet means only explicit scoped facts. Inline means no delegated work."
+      ],
+      "concepts": [
+        "Scope limits what may change. Context explains why. Neither creates permission to grade or release."
+      ],
+      "diagrams": [
+        {
+          "title": "One desk, one write path",
+          "format": "ascii",
+          "lines": [
+            "coordinator -> claim -> packet or verified fork -> tool-less leaf",
+            "     ^                                               |",
+            "     +-- inspect diff <- parent validates and applies <-+",
+            "     +-- checks -> clean commit -> handoff -> fresh roles"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Give the author read,bash and ask it not to commit.",
+          "why_rejected": "A prompt cannot enforce that boundary. Return inert text instead."
+        },
+        {
+          "option": "Reuse the last session or create author desks.",
+          "why_rejected": "One guesses provenance; the other duplicates scheduling."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Two processes ask for the same desk using different paths.",
+          "mitigation": "Canonical identity and exclusive creation. Exercise a delayed close and a stale token. Never equate a sent signal with termination."
+        },
+        {
+          "scenario": "A mocked process passes without a real edit or a real fork.",
+          "mitigation": "Use a scratch Git repo, private BP3_DB and BP3_DESKS_DIR, a real prepared quest desk and a real local child with deterministic JSONL. Verify cwd, context marker, disk bytes, sibling sentinel, HEAD, index and public q projections. This proves transport, not vendor behavior. Before claiming live inheritance, independently demonstrate a known-only checkpoint fact affecting the edit in a disposable Pi run. Record AGY separately; unknown stays inline."
+        },
+        {
+          "scenario": "An unrelated editor races the last check.",
+          "mitigation": "The claim serializes cooperating callers only. Detect drift up to the final check. Rename is atomic visibility, not a conditional update against arbitrary processes. Require an exclusive desk; if external editing is suspected, stop for reconciliation."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Existing gates",
+        "before": "Author packet could masquerade as proof.",
+        "after": "Per node: make check during authoring, focused proofs, then make check-full before handoff. Cold roles per backpack.json lane challenge independently on the bound commit; only correctness runs ./scripts/receipt alone in the grade desk (exit 0, four lines, red-first or justified n/a). Require all mandatory checks and role evidence before grade; bind repo, quest, node, SHA, cycle, attempt, run, contract and brief digests. Fresh run on retry. Use current verified rails until successors are independently proven; never self-certify."
+      },
+      {
+        "topic": "Decomposition",
+        "before": "Thread changes throughout the harness.",
+        "after": "Aim for one independently testable behavior, about five minutes, 120 authored changed lines and four files. Count fixtures and mechanical churn separately. Inspect the 64 KiB packet bound independently: oversize targets such as the full extension may require inline work. Split unrelated changes before handoff; justify indivisible ones, never waive a gate for size. Serialize edits to the same files even when pure cases have no data dependency."
+      },
+      {
+        "topic": "Final authority",
+        "before": "A passing node could imply a passing map.",
+        "after": "integrated-review owns the combined tip: full gate then independent cold red chair as last technical gate, both repeated after fixes. Only then offer optional nonblocking learning on that revision. Reading, silence and questions are neither approval nor pause. Explicit pause takes effect at the next safe boundary until resume; release requires separate authorization."
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "constraints",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Writer support could introduce another CLI or harness dependency.",
+          "evidence": "context.json#chapters.rules",
+          "disposition": "settled",
+          "resolution": "Stay in existing bp3_subagent, signed node:* modules, Bash fixture and Markdown. No new CLI or checkpoint service."
+        },
+        {
+          "id": "practice",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Multiple agents editing one feature can conflict.",
+          "evidence": "context.json#chapters.claims orchestration.several-writers-on-one (2026-11-19)",
+          "disposition": "settled",
+          "resolution": "One isolated author proposal per desk. The coordinator alone applies, verifies and advances state."
+        },
+        {
+          "id": "entry-scheduler",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The frozen sketch adds a second desk lifecycle.",
+          "evidence": "docs/icebox/2026-12-04-parallel-coder-subworkers.json",
+          "disposition": "settled",
+          "resolution": "No new desk type, queue, parallel same-desk writers or metrics schema."
+        },
+        {
+          "id": "entry-context",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A session ID proves neither transfer nor exclusivity.",
+          "evidence": "extensions/bp3/tiers.ts:113-133",
+          "disposition": "settled",
+          "resolution": "Verify checkpoint content separately from exclusive desk ownership and report packet fallback."
+        },
+        {
+          "id": "entry-tools",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A shell-capable leaf can call handoff despite instructions.",
+          "evidence": "extensions/bp3/subagent.ts; extensions/bp3/tiers.ts",
+          "disposition": "settled",
+          "resolution": "Give the author data, not a shell. Parent validates one replacement, not arbitrary patches or commands."
+        },
+        {
+          "id": "entry-router",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "The router is not a second execution loop.",
+          "evidence": "skills/induct/SKILL.md; skills/induct-quest/SKILL.md:47-67",
+          "disposition": "settled",
+          "resolution": "Keep existing author, grading and scheduling boundaries; reuse the registered pi-ext suite."
+        },
+        {
+          "id": "abort",
+          "rule_id": "red-chair.cancellation-boundary",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Tool abort and process errors can precede close.",
+          "evidence": "extensions/bp3/subagent.ts:208-214,463-473",
+          "disposition": "settled",
+          "resolution": "Latch AbortSignal, wait for confirmed close and test abort through registered execute."
+        },
+        {
+          "id": "paths",
+          "rule_id": "red-chair.literal-ownership",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Node output permits arbitrary prose.",
+          "evidence": "src/quest/quest_spec.ml:556",
+          "disposition": "settled",
+          "resolution": "Require a whole-field literal list and exact intersection with owns and tracked files. Refuse ambiguity."
+        },
+        {
+          "id": "race",
+          "rule_id": "red-chair.apply-race",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Ordinary rename cannot exclude arbitrary concurrent editors.",
+          "evidence": "write.6 validation boundary",
+          "disposition": "settled",
+          "resolution": "Limit guarantees to cooperating writers; test contention through rename and drift before final validation."
+        },
+        {
+          "id": "origin",
+          "rule_id": "red-chair.checkpoint-authority",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Caller hashes cannot attest an author role.",
+          "evidence": "writer input and write.5",
+          "disposition": "settled",
+          "resolution": "No task checkpoints. Only a trusted producing host may inject scope-bound bytes. Absent that, report packet."
+        },
+        {
+          "id": "binding",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A tool-less child needs no parent authority details.",
+          "evidence": "design.data_models",
+          "disposition": "settled",
+          "resolution": "Keep full binding on the coordinator side; disclose only scoped author facts to the child."
+        },
+        {
+          "id": "reply",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "A repeated path creates a second target selector.",
+          "evidence": "write.2 reply",
+          "disposition": "settled",
+          "resolution": "Reject child paths; use parent binding."
+        },
+        {
+          "id": "result",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Result duplicates session, path and before hash.",
+          "evidence": "extensions/bp3/subagent.ts:25",
+          "disposition": "settled",
+          "resolution": "Extend existing result with binding, transfer and after digest only."
+        },
+        {
+          "id": "order",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Concurrent authors could modify the same files.",
+          "evidence": "write.1–write.4 outputs",
+          "disposition": "settled",
+          "resolution": "Serialize all runtime nodes. Only the conditional router instructions are independent of final wiring."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms",
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.grading",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-write-1-bind-author-scope",
+        "node": "write.1",
+        "title": "bind-author-scope",
+        "tldr": "Derive one eligible text target from a ready node, its map ownership and a clean quest desk.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Build pure admission over explicit desk, rollup, Book and Git facts. Select an exact tracked path rather than guessing which prose names a file.",
+        "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts",
+        "acceptance": {
+          "objective": "Distinguish the author's registered desk and target from another branch or node.",
+          "prove_by": [
+            "./test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "Table tests refuse grade, draft, orphan, dirty, detached or duplicate desks, non-ready or wrong quest/node, stale HEAD, symlinks, path traversal, ambiguous ownership and untracked files. One mapped literal path passes. Reject a task targeting a different valid desk, a canceled quest, changed start Book/owns, wrong cycle and a stale pin. Include prose with an embedded filename, a prefix collision, case mismatch, duplicate and trailing comma.",
+          "trace": [
+            "engineering-blueprints 3.2 · scoped-writers",
+            "extensions/bp3/subagent.ts",
+            "extensions/bp3/test/subagent.test.ts"
+          ]
+        }
+      },
+      {
+        "id": "node-write-2-validate-text-change",
+        "node": "write.2",
+        "title": "validate-text-change",
+        "tldr": "Accept only a unique replacement in the selected file, never shell text, a verdict or a commit.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-write-1-bind-author-scope"
+        ],
+        "intent": "Define the pure reply decoder and replacement on pinned source bytes. Keep the returned proposal inert.",
+        "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts",
+        "acceptance": {
+          "objective": "Make the only accepted output a local change the coordinator can inspect.",
+          "prove_by": [
+            "./test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "A real UTF-8 change preserves unaffected bytes and final newline semantics. Prove literal $& replacement. Reject any path field, bad JSON, extra keys, overlapping, multiple or missing matches, no-op, stale request_id, oversized reply and commit or handoff fields.",
+          "trace": [
+            "engineering-blueprints 3.2 · scoped-writers",
+            "extensions/bp3/subagent.ts",
+            "extensions/bp3/test/subagent.test.ts"
+          ]
+        }
+      },
+      {
+        "id": "node-write-3-claim-quest-desk",
+        "node": "write.3",
+        "title": "claim-quest-desk",
+        "tldr": "Exclude competing scoped authors across processes until the first child has closed.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-write-2-validate-text-change"
+        ],
+        "intent": "Wrap the run in exclusive creation and ownership-checked cleanup in the canonical per-desk Git directory. Reuse existing shutdown handling.",
+        "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts",
+        "acceptance": {
+          "objective": "Prove real exclusion rather than counting sessions.",
+          "prove_by": [
+            "./test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "Two processes race through an alias and real path using a barrier: exactly one enters; a second desk proceeds. A canceled but unclosed child keeps the claim. Throw, failed spawn and normal close clean up only their own claim; ambiguous stale claims refuse. Simulate a post-spawn error followed by delayed close; no early cleanup.",
+          "trace": [
+            "engineering-blueprints 3.2 · scoped-writers",
+            "extensions/bp3/subagent.ts",
+            "extensions/bp3/test/subagent.test.ts"
+          ]
+        }
+      },
+      {
+        "id": "node-write-4-deliver-author-packet",
+        "node": "write.4",
+        "title": "deliver-author-packet",
+        "tldr": "Give a fresh tool-less Pi leaf a bounded packet and require a matching, inspectable reply.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-write-3-claim-quest-desk"
+        ],
+        "intent": "Use the existing Pi spawner and sanitized environment. Add writer-only handling for assistant output and process close, keeping generic job semantics unchanged. Keep the path internal until write.6.",
+        "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts",
+        "acceptance": {
+          "objective": "Prove the child receives the source and acceptance but no authority to run a command.",
+          "prove_by": [
+            "./test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "A real local child returns a change computed from a packet-only value. Assert exact argv, fresh ID, cwd, sanitized env and absent parent-only sentinel. Exercise the 64 KiB byte boundary with multibyte input. Refuse injection via task flags, stderr-only JSON, a valid earlier message followed by a truncated final one, cancellation and a nonzero exit. Existing pass, depth, grade and cancellation tests stay green.",
+          "trace": [
+            "engineering-blueprints 3.2 · scoped-writers",
+            "extensions/bp3/subagent.ts",
+            "extensions/bp3/test/subagent.test.ts"
+          ]
+        }
+      },
+      {
+        "id": "node-write-5-verify-pi-checkpoint",
+        "node": "write.5",
+        "title": "verify-pi-checkpoint",
+        "tldr": "Fork a verified author checkpoint only when supported and report the mode actually observed.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-write-4-deliver-author-packet"
+        ],
+        "intent": "Use a frozen, explicitly supplied Pi author checkpoint with independent transfer evidence. Distinguish no support from invalid provenance.",
+        "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts",
+        "acceptance": {
+          "objective": "Show that a fresh session ID, advertised flag and reused directory do not establish inheritance.",
+          "prove_by": [
+            "./test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "Fixture-only marker absent from prompt reaches the child through the snapshot; later parent marker does not. Refuse mismatched hash, wrong scope, missing marker and failed fork. Missing capability uses packet with reason. AGY resume is never passed as a fork. Reject correctly hashed grader and wrong-node snapshots, even with a valid witness. No trusted host → packet; supplying a checkpoint in task JSON → invalid_args.",
+          "trace": [
+            "engineering-blueprints 3.2 · scoped-writers",
+            "extensions/bp3/subagent.ts",
+            "extensions/bp3/test/subagent.test.ts"
+          ]
+        }
+      },
+      {
+        "id": "node-write-6-apply-scoped-change",
+        "node": "write.6",
+        "title": "apply-scoped-change",
+        "tldr": "Connect the author request to one guarded desk edit and return control before any commit.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-write-5-verify-pi-checkpoint"
+        ],
+        "intent": "Expose the tested path only on a single synchronous run. Exercise the registered extension in a real scratch quest desk via the existing runner, not a new suite.",
+        "output": "extensions/bp3/subagent.ts, extensions/bp3/test/subagent.test.ts, test/pi-ext.sh",
+        "acceptance": {
+          "objective": "Demonstrate that only the coordinator can turn an observed change into a handoff.",
+          "prove_by": [
+            "make check",
+            "./test/pi-ext.sh",
+            "./test/pi-e2e.sh",
+            "make check-full"
+          ],
+          "done_when": "Prepare the scratch desk off an active fixture map with committed Book, plan and tiny gate. Through registered execute reject writer=null, mixed and background batches with zero spawns. One valid child changes exactly the fixture file via the parent. Index, HEAD, other desks and public node state stay unchanged. At barriers before final validation race base, path and readiness; detect drift without overwrite. Between validation and rename a competing scoped claim must still fail. Abort through registered execute while the child delays close, then returns valid output; no apply or early reacquisition. Only the fixture coordinator commits and hands off; assert one revision. Preserve installed entrypoint verification.",
+          "trace": [
+            "engineering-blueprints 3.2 · scoped-writers",
+            "extensions/bp3/subagent.ts",
+            "extensions/bp3/test/subagent.test.ts",
+            "test/pi-ext.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-route-scoped-author",
+        "node": "skills.1",
+        "title": "route-scoped-author",
+        "tldr": "Offer one optional author pass inside /induct and preserve the coordinator’s normal verification and handoff.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-write-5-verify-pi-checkpoint"
+        ],
+        "intent": "Change only the router. Explain selecting one eligible code change, pulling guidance, passing context, checking returned bytes and falling back honestly. Keep direct induct-quest defaults. Specify the opt-in only when the installed tool advertises writer support and passes isolation checks; otherwise stay inline. This conditional router rule is safe before write.6 exposes the request.",
+        "output": "skills/induct/SKILL.md",
+        "acceptance": {
+          "objective": "Demonstrate the optional route without copying the execution procedure.",
+          "prove_by": [
+            "grep -F 'bp3 code list' skills/induct/SKILL.md",
+            "grep -F 'bp3 code show' skills/induct/SKILL.md",
+            "./scripts/check-skills skills",
+            "./test/skills.sh",
+            "./test/pi-ext.sh",
+            "make check-full"
+          ],
+          "done_when": "Using the documented examples, trace a supported Pi desk, AGY without verified fork, a direct quest, an old extension and a failed delegation. Verify advisory lookup is optional and never grants stack permission, no second author starts, and only the coordinator enters the unchanged handoff procedure.",
+          "trace": [
+            "engineering-blueprints 3.2 · scoped-writers",
+            "skills/induct/SKILL.md"
+          ]
+        }
+      }
+    ]
+  }
+}

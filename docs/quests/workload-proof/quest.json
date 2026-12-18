@@ -1,0 +1,517 @@
+{
+  "version": 1,
+  "quest": "workload-proof",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Workload proof: test every pinned budget",
+  "tldr": "Evaluate raw baseline and candidate measurements against approved checks without letting a fast result hide a failed or missing one.",
+  "bump": "minor",
+  "home_repo": "bp3",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "Ten correct rows arrive in 3 ms. Did warm caches conceal a scan? Did competing writes slow down? Was the same operation even measured after overload?",
+      "goal": "Give graders a deterministic result per mandatory workload check. Separate defects in the evidence from measured breaches. Do not ask the advisory catalog what must pass.",
+      "demo": [
+        "dune exec --root . test/unit/test_workload.exe → fixture: warm read [3,3,4] ms passes 5; logical scans [90,101,90] fail 100 even though the mean passes. Absent cold samples remain missing.",
+        "On the same run, paired reads [10,10,10] → [12,15,12] breach 1.4x. A mixed run offering no writes is invalid. Valid mixed write latency can independently fail.",
+        "After saturation, no recovery series is missing, [80,130,80] ms fails 100, and [80,95,80] is noisy at max_spread 10. Only complete comparable repeats within every required bound pass."
+      ],
+      "success_picture": [
+        "A label, success flag, suggested probe or stale receipt cannot discharge an obligation.",
+        "A retry gets a new binding. A combined candidate cannot reuse constituent results.",
+        "Tests are deterministic OCaml fixtures; no benchmark process, wall clock or host Makefile requirement."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Wave 2 follows only readable-blueprints via the map. Its proposed typed checks supply scope and policy. No workload modules exist yet. Dune discovers library modules; register one additional unit test without replacing prior entries. The grade branch already checks commits, not raw evidence. Entry: codebase-spirit aa694756-7b63-4958-8b10-ec3af0658dee; external-sota b951003f-d140-40f0-b6de-ab6e12f9c383; simplifier 794072b3-ea63-4cd2-8739-ef2bb9c6213d.",
+        "files_read": [
+          "docs/maps/engineering-blueprints/map.json",
+          "backpack.json",
+          "context.json",
+          "RELEASING.md",
+          "Makefile",
+          "scripts/receipt",
+          "scripts/red-first",
+          "test/suites.tsv",
+          "src/quest/dune",
+          "test/unit/dune",
+          "src/quest/json_decode.ml",
+          "src/quest/quest_spec.ml",
+          "src/quest/main.ml",
+          "skills/induct-quest/SKILL.md",
+          "skills/induct-map/SKILL.md",
+          "src/quest/brief.ml",
+          "test/unit/test_json_decode.ml",
+          "test/unit/test_brief.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://google.github.io/benchmark/user_guide.html",
+            "takeaway": "Retain repeated raw measurements and interleave comparable baseline and candidate runs; do not count warmup."
+          },
+          {
+            "source": "https://www.sqlite.org/c3ref/c_stmtstatus_counter.html",
+            "takeaway": "Full-scan steps can expose work hidden by low elapsed time."
+          },
+          {
+            "source": "https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/",
+            "takeaway": "Throughput-dependent request generation can hide saturation. Check offered work independently of completions."
+          },
+          {
+            "source": "https://sre.google/sre-book/addressing-cascading-failures/",
+            "takeaway": "Measure recovery after reducing load; never infer recovery from saturation results."
+          }
+        ],
+        "constraints_challenged": [
+          "Reuse resolved checks, not a second schema or advisory hint. Alpha needs no legacy evidence parser.",
+          "Do not trust a submitted variance or permit a noisy series to erase a breach.",
+          "Evaluate supplied observations only. Collection, replay protection, grade and integration remain separate."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Pure selection of pinned checks, strict observation decoding, attempt comparison, paired measurements and complete per-check reports. The map orders the upstream dependency; no landed sibling on master is required.",
+        "Map 2.2 (proof); exact owns: src/quest/workload.ml, src/quest/workload_evidence.ml, test/unit/test_workload.ml, test/unit/dune.",
+        "Follow the engineering-blueprints map for mandatory cold role evidence before grade and final integration. Author gate: make check, then make check-full before handoff. Correctness alone runs ./scripts/receipt on the detached grade desk and reports exit plus all four lines."
+      ],
+      "out": [
+        "No imports from engineering-catalog or code-lookup, benchmark runner, grade protocol, skill, persistent state or new scheduler. grader-diligence owns cold evidence collection and atomic cast; integrated-review owns fresh combined proof.",
+        "No new CLI surface."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Trusted: each owning quest's approved Unpinned or Pinned binding from readable-blueprints. For Pinned use the verified pin and Blueprint.resolve's effective references and definitions. Select all inherited and local check references, not every check in a referenced component or a role's subset. Only approved absence yields an empty set; a dropped pin or unresolved obligation is an error.",
+        "Trusted: immutable expected binding from the caller. For required workloads freeze the approved baseline commit before collection. Cumulative checks use a fixed reviewed reference across changes; a moving parent is only for explicitly incremental comparisons. Never infer it from measurements. For a grade bind repo, quest, node, checked commit, cycle, attempt, run ID, contract digest and frozen policy/role and brief identities. For integration bind repo, map, combined source SHA, target tip, map DAG digest, review run and contract digest. Treat caller authority as opaque; do not recreate the grade ledger.",
+        "Untrusted: the raw workload part of independently collected evidence. Require the exact checked revision, binding, definition identity, representative data and environment, baseline identity, phase and operation context, units and indexed pairs. The caller verifies provenance and retains inspectable raw receipts. Resolve grade checks[] references or combined captures into one envelope per attempt, preserving observed identities and duplicates. Reject mixed headers; never stamp expected values onto unbound samples. No author summaries."
+      ],
+      "outputs": [
+        "Stable ordered per-scope results with observed values, derived dispersion, breached indices, reasons and unresolved checks. Keep every defect; do not return a ship verdict.",
+        "Only an error-free set of Passing results meets mandatory workload checks. A verified empty set with no series is not applicable; no baseline or envelope is required. Validate any supplied envelope and reject unexpected series. Other required checks remain mandatory."
+      ],
+      "error_codes": [
+        "Return structured reasons, not CLI verdicts. Callers map a wrong checked SHA to E_COMMIT_MISMATCH (1), malformed, duplicate, unexpected or incomparable samples to E_INVALID_SPEC (1). Run lifecycle refusals (grade replay or stale map attempt) belong to the caller. Never mutate on refusal.",
+        "Missing, Noisy or invalid proof blocks either grade even alongside Failing; retain the breach for correction. With complete valid, non-noisy proof any breach requires needs_fix. At integration any defect blocks entry to final review. Callers own those decisions."
+      ]
+    },
+    "design": {
+      "summary": "Workload selects the checks from verified scope. Workload_evidence validates the offered measurement set and applies the same arithmetic to each check. Neither consults advice, looks up a desk or grades a node.",
+      "data_models": [
+        "Key = (owning quest, component ID, check ID). Use the verified definition for each selected key, including workload, metric, comparison, direction, repeats, max_spread, limit and contributors. Inherit Blueprint's unit mapping. The same local ID under another component is unrelated.",
+        "definition_digest = lowercase SHA-256 over the UTF-8 bytes of 'bp3-check-v1' then NUL-separated pin.sha256, quest, component, check (a single NUL between fields, none after the last). Reuse Blueprint's exact-byte primitive. The pin commits to every definition byte; conservative invalidation on unrelated snapshot edits is intentional. No JSON reserialization or brief hash.",
+        "One envelope = {binding,revision,baseline,series:[Series]}. binding is a nonblank opaque string identifying the entire frozen context, not a bare run ID. Compare identity strings byte for byte without trimming. revision and baseline are full Git commit IDs. The outer collector authenticates the source and binds every series to that envelope.",
+        "Series = {quest,component,check,definition_digest,unit,pairs:[{index,baseline,candidate}]}. Each side is {fixture,environment,phase,operation,concurrency,offered,value}. Use the raw metric unit on both sides, never x for an amplification input. offered is an array of unique {operation,count} entries. No embedded budget, direction, variance, result or unrecognized key.",
+        "Each index is an integer in 1..repeats, once only. For counts and bytes accept only JSON integer tokens 0..9007199254740991, including absolute limits and absolute max_spread. Validate before conversion, never via rounded floats. Use integer comparisons on absolute values. All other observations and ratio comparisons use finite nonnegative binary64. Reject zero denominators, nonfinite intermediates or positive ratios underflowing to zero. No implicit zeros."
+      ],
+      "state_machine": [
+        "Resolve the entire approved set before reading evidence. Deduplicate only identical key and definition digest; conflicting pins for one owner or unresolvable required references fail closed. Combined consumers supply the complete approved union with contributor ancestry already verified, never just the passing node subset. Defensively reject impossible definitions before admitting proof: volume × each mix weight must be divisible by 100 in Int64. Enforce integral bounds on absolute count and byte budgets.",
+        "For required work an absent submission leaves every check Missing. Reject unreadable JSON or an invalid outer envelope/binding before attributing any measurement. Otherwise partition by scoped key, then by repeat index, before validating individual bodies. Quarantine every copy of a duplicate key or index; report malformed or unexpected entries by path. Preserve valid siblings and their confirmed breaches. An absent series or fewer than repeats valid pairs is Missing. Invalid proof remains an independent refusal, never a measured breach.",
+        "Before counting a pair, match the series definition_digest and raw unit, then both sides' fixture, environment, phase, primary operation and concurrency to the pinned workload. Validate offered counts against volume and mix, not successful responses. Compare exact integer proportions using Int64, bounding each count and total by 2147483647. No extra or missing operations. The fixture profile fixes the arrival schedule, representative data and warmup/reset procedure. A recovery profile identifies its preceding overload and the return-to-normal criterion. The collector must substantiate this sequence and timing from the receipt; aggregate counts alone cannot prove it.",
+        "Compare each absolute candidate or paired candidate/baseline ratio inclusively to the pinned limit. Zero denominator is invalid for amplification only. No pooling phases, metrics, operations or retries. A single violation fails, even when noisy. Compute spread = max−min on compared samples and population variance = sum((x−mean)^2)/n in index order. No submitted summaries. Strictly greater than max_spread is noisy; equality is allowed.",
+        "Results per key are a set of Missing, Noisy, Failing reasons or Passing alone. With zero samples do not compute statistics. Mark noise when at least two valid samples show excessive spread. Keep errors separately; no malformed or incomplete set can be treated as success."
+      ],
+      "functions": [
+        "Workload.required ~approved returns deterministic keyed obligations or errors. Never infer checks from risk, path, grader lane or catalog. Reuse Blueprint resolution rather than parsing snapshots.",
+        "Workload_evidence.decode validates the outer object and retains raw series with Json_decode.value. Use Json_decode.string for exact identities; retain numeric tokens until the matched metric fixes the type. Validate expected identity before interpreting them. Keep each series and each pair as its own result: strict let+/and+ within one object, indexed result lists across siblings. Do not use an all-or-nothing list decoder for independently attributable results. Reject unknown and duplicate JSON keys. No ambient reads.",
+        "compare_pair returns a measured value or reason. evaluate folds indexed pairs once per check, preserving violations; report in key order including omissions. grade and integration callers decide refusal, correction and single-use consumption."
+      ],
+      "layout": [
+        "src/quest/workload.ml — typed obligation selection and identity.",
+        "src/quest/workload_evidence.ml — raw decoding, validation and per-check arithmetic.",
+        "test/unit/test_workload.ml — inline OUnit cases and deterministic permutation laws; test/unit/dune — append test_workload without losing earlier registrations."
+      ],
+      "names": [
+        "obligation — one mandatory scoped definition. Pair — a baseline and candidate observation for the same repetition.",
+        "spread — range in compared units. Variance describes dispersion, not the acceptance budget."
+      ],
+      "concepts": [
+        "Evidence quality and budget compliance are separate. A short sample can already prove a breach.",
+        "A profile describes the conditions to reproduce. Matching a label cannot authenticate a measurement."
+      ],
+      "pseudocode": [
+        "let* required = Workload.required ~approved in",
+        "let* raw_series = match raw with None -> Ok [] | Some envelope -> validate_envelope ~expected envelope in",
+        "let groups, errors = partition_unique ~required raw_series in",
+        "report ~errors (List.map (evaluate_check groups) required)"
+      ],
+      "diagrams": [
+        {
+          "title": "Two inputs, no catalog",
+          "format": "ascii",
+          "lines": [
+            "approved scope -> mandatory keys + limits --+",
+            "                                           +-> per-check reasons -> caller",
+            "expected run + raw samples -> validate ----+"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "One evaluator per metric family.",
+          "why_rejected": "Phase and operation are data. Duplicated evaluators would disagree on omissions and noise."
+        },
+        {
+          "option": "Trust a tool's success or average.",
+          "why_rejected": "One budget breach can disappear in an average and an obsolete command can still exit zero."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Fast warm reads, expensive scans.",
+          "mitigation": "Keep independent results for cold, warm, logical scans, buffers and physical reads."
+        },
+        {
+          "scenario": "Writes disappear as reads slow.",
+          "mitigation": "Compare offered counts against the pinned mix on both sides. Require the collector's schedule receipt."
+        },
+        {
+          "scenario": "Prior attempt pasted under a new heading.",
+          "mitigation": "Match the expected binding, revision and definition. Downstream verifies actual receipts and atomically consumes the run."
+        },
+        {
+          "scenario": "A malformed series sits beside a proven scan breach.",
+          "mitigation": "Retain both invalid_proof and Failing. A bad outer identity invalidates attribution for the entire submission."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Dependency",
+        "before": "Let recommendations choose probes to count.",
+        "after": "Consume the approved set only. Discovery may change without changing proof.",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Statistics",
+        "before": "Replace samples with an average and one aggregate status.",
+        "after": "Keep all breaches. Derive population variance and range; use only the pinned range tolerance.",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Scope",
+        "before": "Run benchmarks or reimplement cast authorization here.",
+        "after": "Pure fixture-driven checks. The caller owns measurement integrity, role evidence and attempt lifetime.",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Cumulative regression reference",
+        "before": "Moving to the latest parent on every run can hide slow cumulative regressions.",
+        "after": "For cumulative regression checks pin an independently reviewed reference commit before collecting either side. Respect explicit host policy for incremental comparisons. With no approved reference for a required cumulative check, report missing proof; never infer a baseline from HEAD, the parent or samples.",
+        "owner_words": "use your recommendations for the open decisions",
+        "date": "2026-12-18"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "node-checks-1-select-pinned-checks",
+        "node": "checks.1",
+        "title": "select-pinned-checks",
+        "tldr": "Select every mandatory scoped check from approved Blueprint values.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Register the unit suite and derive stable check identity from the verified pin and scoped key.",
+        "output": "src/quest/workload.ml, test/unit/test_workload.ml, test/unit/dune",
+        "acceptance": {
+          "objective": "Select every mandatory scoped check from approved Blueprint values.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_workload.exe",
+            "dune runtest --root . test/unit"
+          ],
+          "done_when": "Distinguish the same scan ID across components and across owning quests. Union shared and local once; a component alone selects no checks. Reject conflicting or unresolved obligations. Verify a fixed digest vector and changed-limit repin. Approved legacy absence is empty; lost resolution is not. No catalog inputs. Reject impossible volume 3 at 80/20; accept 5. Refuse out-of-range count policy.",
+          "trace": [
+            "readable-blueprints: Blueprint.resolve",
+            "test/unit/dune"
+          ]
+        }
+      },
+      {
+        "id": "node-proof-1-decode-raw-pairs",
+        "node": "proof.1",
+        "title": "decode-raw-pairs",
+        "tldr": "Decode paired raw samples without accepting budgets or derived claims.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-checks-1-select-pinned-checks"
+        ],
+        "intent": "Decode each observation object independently. Keep raw indexed siblings until their identities are known.",
+        "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
+        "acceptance": {
+          "objective": "Decode paired raw samples without accepting budgets or derived claims.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_workload.exe"
+          ],
+          "done_when": "Decode one well-formed pair and accumulate independent errors for unknown limit, reported variance, duplicate keys, malformed counts, negative or nonfinite values. Reject incomplete pair objects. Empty pairs remain distinguishable from invalid JSON. Accept 9007199254740991 as an integer count; reject 9007199254740992 and 9007199254740993 without rounding.",
+          "trace": [
+            "Json_decode.strict_object",
+            "test/unit/test_json_decode.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-proof-2-match-attempt-and-scope",
+        "node": "proof.2",
+        "title": "match-attempt-and-scope",
+        "tldr": "Match observations to the frozen attempt and the full required set.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-proof-1-decode-raw-pairs"
+        ],
+        "intent": "Compare trusted binding, revisions and definition identity. Join series to obligations without silent overwrite.",
+        "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
+        "acceptance": {
+          "objective": "Match observations to the frozen attempt and the full required set.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_workload.exe"
+          ],
+          "done_when": "Reject a stale retry at the same commit, changed contract, padded binding, wrong baseline (including the immediately preceding commit substituted for a fixed cumulative reference), node proof at integration, another component's digest, duplicate index, duplicate or unexpected series. Omit the envelope: approved empty scope returns not applicable, required checks are Missing. Short series stay Missing. Permutations preserve keyed results; error paths track input positions. A bad outer binding attributes no values. Quarantine both duplicates while retaining valid siblings.",
+          "trace": [
+            "map contract.inputs: grade binding",
+            "Workload.required"
+          ]
+        }
+      },
+      {
+        "id": "node-proof-3-verify-offered-load",
+        "node": "proof.3",
+        "title": "verify-offered-load",
+        "tldr": "Reject incomparable workload profiles and missing competing operations.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-proof-2-match-attempt-and-scope"
+        ],
+        "intent": "Check both sides of each pair against the pinned workload and canonical raw unit.",
+        "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
+        "acceptance": {
+          "objective": "Reject incomparable workload profiles and missing competing operations.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_workload.exe"
+          ],
+          "done_when": "Refuse phase swaps, stale data or environment, bytes for counts, reduced concurrency, wrong operation, duplicate mix entries and 100 reads replacing 80 reads plus 20 writes. Accept the exact mix in either order. Recovery cannot borrow saturation evidence.",
+          "trace": [
+            "map design: mixed load and recovery",
+            "readable-blueprints: workload.load"
+          ]
+        }
+      },
+      {
+        "id": "node-measure-1-compare-paired-samples",
+        "node": "measure.1",
+        "title": "compare-paired-samples",
+        "tldr": "Check each absolute or amplification sample against its pinned direction.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-proof-2-match-attempt-and-scope"
+        ],
+        "intent": "Keep arithmetic independent of phase. Use only the matching policy and validate finite results.",
+        "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
+        "acceptance": {
+          "objective": "Check each absolute or amplification sample against its pinned direction.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_workload.exe"
+          ],
+          "done_when": "Inclusive equality passes both directions. Reject zero amplification baseline and overflow. Baseline zero is valid for absolute CPU. Latency success does not excuse a scan breach. Peak RSS, buffer counts, logical scans and physical reads cannot substitute for one another. Count 9007199254740991 breaches 9007199254740990. Larger unsupported inputs cannot pass via float conversion.",
+          "trace": [
+            "map design: resource measures",
+            "Workload_evidence.compare_pair"
+          ]
+        }
+      },
+      {
+        "id": "node-measure-2-report-every-breach",
+        "node": "measure.2",
+        "title": "report-every-breach",
+        "tldr": "Report missing, noisy and failing checks together without hiding breaches.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-proof-3-verify-offered-load",
+          "node-measure-1-compare-paired-samples"
+        ],
+        "intent": "Fold validated pairs in index order and test the complete report through public functions.",
+        "output": "src/quest/workload_evidence.ml, test/unit/test_workload.ml",
+        "acceptance": {
+          "objective": "Report missing, noisy and failing checks together without hiding breaches.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_workload.exe",
+            "dune runtest --root . test/unit"
+          ],
+          "done_when": "For [2,4] variance is 1 and spread is 2. Check equality and exceedance at the spread threshold. A short noisy series with a breach retains Missing, Noisy and Failing. A complete noisy breach retains both Noisy and Failing. Cover warm pass plus cold omission, failed scans, amplified reads, slow mixed writes, saturation throughput floor, delayed recovery and a complete passing run. No averaging or order dependence. A valid scan breach plus a malformed adjacent series or pair retains Failing and invalid_proof, refusing cast.",
+          "trace": [
+            "shape.demo",
+            "map workload-proof acceptance"
+          ]
+        }
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "entry-1",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Advisory discovery can change mandatory coverage.",
+          "evidence": "map design.data_models",
+          "disposition": "settled",
+          "resolution": "Use verified scopes only; never infer from catalog or risk."
+        },
+        {
+          "id": "entry-2",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Evidence could relax its own budget or report invented variance.",
+          "evidence": "map red_chair.exit-10",
+          "disposition": "settled",
+          "resolution": "Strict raw fields only. Compute population variance and range; take policy only from matched definitions."
+        },
+        {
+          "id": "entry-3",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Phase-specific evaluators repeat comparison rules.",
+          "evidence": "map design: proof",
+          "disposition": "settled",
+          "resolution": "Use one pair comparison and a single fold. Nodes split by testable responsibility, not metric."
+        },
+        {
+          "id": "entry-4",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An aggregate can hide missing, noisy and failing results.",
+          "evidence": "shape.demo",
+          "disposition": "settled",
+          "resolution": "Preserve every supported reason, even on short series. Test breaches with noisy neighbors."
+        },
+        {
+          "id": "entry-5",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A second runner or cast store would duplicate authority.",
+          "evidence": "src/quest/main.ml:801; map quests",
+          "disposition": "settled",
+          "resolution": "Only compare expected binding. Downstream collects, authenticates and consumes attempts."
+        },
+        {
+          "id": "entry-6",
+          "rule_id": "red-chair.offered-work",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Fewer offered writes can make an overloaded reader look fast.",
+          "evidence": "k6 open vs closed workloads",
+          "disposition": "settled",
+          "resolution": "Validate the actual offered mix, require independent schedule evidence, and measure recovery separately."
+        },
+        {
+          "id": "entry-7",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "A node per metric or a standalone framework adds ceremony.",
+          "evidence": "map decomposition guidance",
+          "disposition": "settled",
+          "resolution": "Keep two modules. Split the proposed single evaluation change into independently provable decoding, identity, comparability, arithmetic and reporting."
+        },
+        {
+          "id": "constraints",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "A benchmark dependency would require owner signoff.",
+          "evidence": "context.json#chapters.rules",
+          "disposition": "settled",
+          "resolution": "Use existing OCaml, Yojson and OUnit. No runner, CLI, new library or owner claim."
+        },
+        {
+          "id": "common-sense",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Why not use an ordinary benchmark summary?",
+          "evidence": "review-loops.deterministic-checks-beat-model; review-loops.flaky-tests-train-the",
+          "disposition": "settled",
+          "resolution": "Tool summaries cannot bind an attempt or prove every repeat met its limit. Keep raw pairs and make retries explicit."
+        },
+        {
+          "id": "exit-1",
+          "rule_id": "red-chair.partial-decode",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An invalid neighbor can erase a confirmed breach.",
+          "evidence": "src/quest/json_decode.ml:15; red-chair 85a9a1f7-aa8f-40ab-bbdd-6b18a3544022",
+          "disposition": "settled",
+          "resolution": "Validate the envelope first; keep sibling results independently. measure.2 proves simultaneous breach and refusal."
+        },
+        {
+          "id": "exit-2",
+          "rule_id": "red-chair.unrealizable-mix",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Volume three cannot implement an 80/20 offered load.",
+          "evidence": "readable-blueprints workload.load; red-chair 85a9a1f7-aa8f-40ab-bbdd-6b18a3544022",
+          "disposition": "settled",
+          "resolution": "Require exact divisibility upstream and in checks.1. Test volume three versus five."
+        },
+        {
+          "id": "exit-3",
+          "rule_id": "red-chair.numeric-precision",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Binary64 conflates adjacent large integer counts.",
+          "evidence": "design.data_models; red-chair 85a9a1f7-aa8f-40ab-bbdd-6b18a3544022",
+          "disposition": "settled",
+          "resolution": "Constrain integer inputs before conversion in both Books. Test the largest accepted adjacent pair and both unsupported magnitudes."
+        },
+        {
+          "id": "exit-4",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Two roots conditionally edit the same registration.",
+          "evidence": "checks.1; proof.1; simplifier 66d858c1-a077-423d-84f2-babed12d7fd5",
+          "disposition": "settled",
+          "resolution": "Only checks.1 registers tests. Require it before proof.1 and drop the transitive prerequisite. Branch at proof.2."
+        },
+        {
+          "id": "exit-5",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Execution rules obscure the evaluator's lifecycle.",
+          "evidence": "design.state_machine; simplifier 66d858c1-a077-423d-84f2-babed12d7fd5",
+          "disposition": "settled",
+          "resolution": "Remove both entries and refer to the map from scope."
+        },
+        {
+          "id": "exit-6",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Lookup approval is not measurement policy.",
+          "evidence": "scope.out; simplifier 66d858c1-a077-423d-84f2-babed12d7fd5",
+          "disposition": "settled",
+          "resolution": "Keep the no-CLI boundary only."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "craft.simple-made-easy-density",
+        "craft.explicit-over-implicit",
+        "review-loops.deterministic-checks-beat-model",
+        "review-loops.flaky-tests-train-the"
+      ]
+    }
+  }
+}

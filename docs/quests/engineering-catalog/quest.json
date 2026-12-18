@@ -1,0 +1,366 @@
+{
+  "version": 1,
+  "quest": "engineering-catalog",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "A pure catalog of engineering practices",
+  "tldr": "Give writers and graders the same browsable CLI and OCaml examples without deciding what the host allows or what passed.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "A bundled handbook obscures the example a reviewer needs. A CLI can be written in another language; OCaml can serve something other than a CLI.",
+      "goal": "Select useful practices independently by component facet and kind. Return the reasons and what is missing, not a verdict.",
+      "demo": [
+        "In test_engineering_catalog: select facets [cli; ocaml] and kind testing → cli-exits and ocaml-decode once each. Replace ocaml with rust → cli-exits, gap rust.",
+        "With only cli recommended, find ocaml-layout by ID → compare a shared decoder with separate decoders. Find absent → None. Neither action changes the recommendation set."
+      ],
+      "success_picture": [
+        "A stable ID survives wording changes. Reordering or repeating requests changes neither results nor explanations.",
+        "An author discovers a library tradeoff, a grader finds a counterexample, and neither receives permission, a budget or evidence from this module."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Wave 1.1 has no dependencies. The unwrapped bp3_quest library includes new modules automatically. Reuse Suites.select’s single ordered pass and OUnit cases, not its exception on unknown filters. Alpha, no domains or tool imports. Entry: codebase-spirit, external-sota, simplifier.",
+        "files_read": [
+          "docs/maps/engineering-blueprints/map.json",
+          "backpack.json",
+          "context.json",
+          "RELEASING.md",
+          "Makefile",
+          "scripts/receipt",
+          "scripts/red-first",
+          "src/quest/quest_spec.ml",
+          "src/quest/chapter.ml",
+          "src/quest/dune",
+          "test/unit/dune",
+          "skills/induct-quest/SKILL.md",
+          "src/quest/suites.ml",
+          "test/unit/test_suites.ml",
+          "src/quest/concepts.ml",
+          "test/unit/test_concepts.ml",
+          "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/sarif-support-for-code-scanning",
+            "takeaway": "Like stable ruleId values, practice IDs must not follow display text or order."
+          },
+          {
+            "source": "https://www.algolia.com/doc/api-reference/api-parameters/facetFilters",
+            "takeaway": "Spell out OR within requested facets and AND across independent filters."
+          },
+          {
+            "source": "https://doc.rust-lang.org/clippy/configuration.html",
+            "takeaway": "Grouping practices and enforcing rules are distinct decisions."
+          }
+        ],
+        "constraints_challenged": [
+          "No CLI-by-language matrix, one catalog of independent packs.",
+          "Keep examples as OCaml values. No schema loader, per-role seed, prompt expansion or global skill import.",
+          "Do not revive the frozen parallel-writer sketch as a prerequisite."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Map engineering-blueprints 1.1 (practice). Exact owns:",
+        "src/quest/engineering_catalog.ml",
+        "test/unit/test_engineering_catalog.ml",
+        "test/unit/dune"
+      ],
+      "out": [
+        "No door, git or disk reads, registry, policy evaluation, prompt delivery, skill or CLI changes. code-lookup owns list/show and binds revisions.",
+        "No changes to mandatory checks, blueprint pins, workload proof or grade state. Workload proof consumes pinned definitions and observations, never this catalog."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Explicit pack list, optional kind (coding | testing | profiling | reference), scope All or Facets of exact lower-case strings. find takes an exact stable entry ID independent of scope."
+      ],
+      "outputs": [
+        "select returns advisory rows in entry ID order and sorted distinct missing facets. Each row carries the full entry and its pack ID and version. code-lookup joins that facet to components and nodes, marks unrestricted scope once and reports the sorted pack IDs/versions from the whole validated catalog, not just hits.",
+        "find returns the same row or None. Only callers project summaries, relevance and host references. No policy, evidence or mutable state in either result."
+      ],
+      "error_codes": [
+        "Internal only: invalid catalog → Error with offending field/ID; never first-wins. Unknown ID → None. Unsupported or empty scope → successful empty/partial selection, not an exception. No exit codes."
+      ]
+    },
+    "design": {
+      "summary": "One module, two versioned packs, one validation pass. A pack covers one facet. Iterate entries once rather than constructing a cross-product of requests.",
+      "data_models": [
+        "Pack = {id; version: positive int; entries}. The pack ID is its facet (cli or ocaml), not a repo domain. Source is bp3/Engineering_catalog. Version starts at 1; bump on content changes; never repurpose an ID.",
+        "Entry = {id; kind; summary; example; counterexample; rationale; reference; probe}. Pack and entry IDs match [a-z0-9]+(-[a-z0-9]+)*; entry IDs are unique across packs. Details are inert text. The only kinds are Coding, Testing, Profiling and Reference.",
+        "v1 CLI: cli-layout (reference: parser/library choice, layout and API), cli-limit (coding: bounded arguments), cli-exits (testing: output and error exits), cli-scan (profiling: scan vs result count, competing writes).",
+        "v1 OCaml: ocaml-layout (reference: module boundaries, library choice and shared semantics), ocaml-names (coding: explicit inputs), ocaml-decode (testing: accumulated field errors), ocaml-alloc (profiling: peak retention vs latency). Each includes an independent review probe and opposing examples."
+      ],
+      "state_machine": [
+        "No runtime transitions. Build → validate → immutable rows; selection and detail lookup are independent reads. Reject conflicting definitions, deduplicate requests."
+      ],
+      "functions": [
+        "build packs → result: reject duplicate pack or entry IDs, invalid IDs/versions, empty packs and blank fields; sort rows by entry ID.",
+        "select catalog ~scope ~kind → rows, gaps. Normalize requested facets as a set; OR across them, intersect kind. Gaps = requested facets without any surviving row, even if that pack has other kinds. All has no requested facets. Facets [] matches nothing; caller can explain missing scope metadata. Explain using pack ID and any explicit kind, not stored reason strings.",
+        "find catalog id → row option; no selection required. Do not inspect environment, role, installed tools, host or ledger."
+      ],
+      "layout": [
+        "src/quest/engineering_catalog.ml — data, validation, selection and find in bp3_quest.",
+        "test/unit/test_engineering_catalog.ml — OUnit fixtures and permutation laws; register in test/unit/dune."
+      ],
+      "names": [
+        "Pack — versioned practices for one facet.",
+        "Facet — independent component property such as cli or ocaml.",
+        "Kind — subject of an entry, not a node kind. Gap — requested facet with no matching practice."
+      ],
+      "concepts": [
+        "Advice describes a possible probe. Only actual measurements against a reviewed check can satisfy an obligation.",
+        "Opposing examples teach the boundary: prefer list_pending ~limit over process_data config; share a decoder for equal semantics, not similar syntax."
+      ],
+      "pseudocode": [
+        "rows = sort_by_id(validate(packs))",
+        "hits = [r for r in rows if in_scope(r.pack.id) and kind_matches(r.kind)]",
+        "gaps = sorted(requested_facets - covered_facets(hits))"
+      ],
+      "diagrams": [
+        {
+          "title": "Two reads of the same values",
+          "format": "ascii",
+          "lines": [
+            "CLI + OCaml -> validated rows -> select(scope, kind) -> hits + gaps",
+            "                             `-> find(id)            -> detail or None"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "One pack per CLI/language pair",
+          "why_rejected": "Duplicates examples and loses independent recommendations."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Two packs declare the same entry.",
+          "mitigation": "Reject before selection; never silently deduplicate conflicting data."
+        },
+        {
+          "scenario": "Advice names a tool the host has not approved.",
+          "mitigation": "Provide inert tradeoffs only. Signed policy and mandatory checks are outside the type."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Identity",
+        "before": "IDs derived from prose or order.",
+        "after": "Stable IDs and explicit versions; validate definitions, normalize requests.",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Delivery",
+        "before": "A separate handbook per role.",
+        "after": "One catalog; consumers pull details. No automatic import or authorization.",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "review-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Catalog advice could be mistaken for stack approval.",
+          "evidence": "context.json#chapters.rules; map §1.1",
+          "disposition": "settled",
+          "resolution": "Only existing OCaml and OUnit; no new surface, library or permission field."
+        },
+        {
+          "id": "review-2",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Grouping practices can inadvertently prescribe enforcement.",
+          "evidence": "engineering-canon.style-guides-transfer-as; Clippy configuration",
+          "disposition": "settled",
+          "resolution": "Treat groups as discovery only. Retain deterministic gates."
+        },
+        {
+          "id": "review-3",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Intersecting component facets drops valid independent advice.",
+          "evidence": "Entry simplifier and codebase-spirit; map contract.inputs",
+          "disposition": "settled",
+          "resolution": "Union CLI and OCaml rows, then intersect kind; test exact IDs and gaps."
+        },
+        {
+          "id": "review-4",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Discovery, proof and authority could become one operation.",
+          "evidence": "Entry simplifier; map quests 1.1, 2.1 and 2.2",
+          "disposition": "settled",
+          "resolution": "No I/O, permission booleans or evidence. Even direct lookup is advisory."
+        },
+        {
+          "id": "review-5",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Separate schema, indexing and infrastructure nodes would add ceremony.",
+          "evidence": "Entry simplifier; src/quest/dune",
+          "disposition": "settled",
+          "resolution": "Register tests with the first executable example. Split content from selection to keep the examples reviewable."
+        },
+        {
+          "id": "review-6",
+          "rule_id": "red-chair.unowned-demo",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The demo could pass only on fixtures.",
+          "evidence": "Exit red-chair; catalog.2 and catalog.3",
+          "disposition": "settled",
+          "resolution": "Run the advertised selections and out-of-scope lookup on real packs in catalog.3."
+        },
+        {
+          "id": "review-7",
+          "rule_id": "red-chair.validation-coverage",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Invalid packs lacked field-level negatives.",
+          "evidence": "Exit red-chair; catalog.1",
+          "disposition": "settled",
+          "resolution": "Add malformed IDs, empty packs, nonpositive versions, whitespace and both collision scopes."
+        },
+        {
+          "id": "review-8",
+          "rule_id": "red-chair.match-reasons",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "The right IDs could carry the wrong explanations.",
+          "evidence": "Exit red-chair; catalog.2",
+          "disposition": "settled",
+          "resolution": "Assert exact explanations including unrestricted and reordered requests."
+        },
+        {
+          "id": "review-9",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Map execution policy hid a stateless design.",
+          "evidence": "Exit simplifier; map design.state_machine",
+          "disposition": "settled",
+          "resolution": "Keep only construction and reads here. Map governs attempt-bound cold evidence before grade, mandatory checks and final review."
+        },
+        {
+          "id": "review-10",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Per-hit reason fields duplicate the query and row.",
+          "evidence": "Exit simplifier; contract.outputs",
+          "disposition": "settled",
+          "resolution": "Derive rather than persist reasons."
+        },
+        {
+          "id": "review-11",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Sibling writers would collide on the same files.",
+          "evidence": "Exit simplifier; catalog.2 and catalog.3",
+          "disposition": "settled",
+          "resolution": "Serialize through a real dependency: published examples need the selector test."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "engineering-canon.hickey-simple-made-easy",
+        "engineering-canon.style-guides-transfer-as"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-catalog-1-validate-practice-ids",
+        "node": "catalog.1",
+        "title": "validate-practice-ids",
+        "tldr": "Validate immutable packs and find an entry by stable ID without consulting recommendations.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Build the small typed catalog and register OUnit with two fixture packs. Pin identity independently of editorial text.",
+        "output": "src/quest/engineering_catalog.ml, test/unit/test_engineering_catalog.ml, test/unit/dune",
+        "acceptance": {
+          "objective": "Validate immutable packs and find an entry by stable ID without consulting recommendations.",
+          "prove_by": [
+            "make check",
+            "dune exec --root . test/unit/test_engineering_catalog.exe"
+          ],
+          "done_when": "Errors identify offending ID or field for malformed IDs, duplicate packs, repeated entries within or across packs, empty packs, blank or whitespace-only details and nonpositive versions. Reordered and reworded fixtures retain IDs; reject doubled or trailing hyphens. Absent IDs yield None.",
+          "trace": [
+            "case_catalog_identity",
+            "case_invalid_packs",
+            "case_find_missing"
+          ]
+        }
+      },
+      {
+        "id": "node-catalog-2-compose-practice-facets",
+        "node": "catalog.2",
+        "title": "compose-practice-facets",
+        "tldr": "Select by facet union and kind intersection, including explicit partial and empty matches.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-catalog-1-validate-practice-ids"
+        ],
+        "intent": "Filter canonical rows once; derive reasons from request and row.",
+        "output": "src/quest/engineering_catalog.ml, test/unit/test_engineering_catalog.ml",
+        "acceptance": {
+          "objective": "Select by facet union and kind intersection, including explicit partial and empty matches.",
+          "prove_by": [
+            "make check",
+            "dune exec --root . test/unit/test_engineering_catalog.exe"
+          ],
+          "done_when": "Fixture CLI-only, OCaml-only, combined, unknown, mixed, empty and unrestricted cases match exact rows and gaps. A supported facet lacking the kind is a gap. Duplicate and reversed requests are identical. For All, All plus kind, facet-only and facet plus kind, assert exact pack provenance and derived match reasons, invariant under reordering. Even with zero hits the full pack inventory is unchanged and find returns the same row as unrestricted selection.",
+          "trace": [
+            "case_facet_intersection",
+            "law_selection_order",
+            "case_detail_outside_scope"
+          ]
+        }
+      },
+      {
+        "id": "node-catalog-3-contrast-cli-and-ocaml",
+        "node": "catalog.3",
+        "title": "contrast-cli-and-ocaml",
+        "tldr": "Publish both practice packs with opposing examples and review probes for every subject.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-catalog-2-compose-practice-facets"
+        ],
+        "intent": "Author the eight named entries. Exercise the published catalog via select and independently via find.",
+        "output": "src/quest/engineering_catalog.ml, test/unit/test_engineering_catalog.ml",
+        "acceptance": {
+          "objective": "Publish both practice packs with opposing examples and review probes for every subject.",
+          "prove_by": [
+            "make check",
+            "dune exec --root . test/unit/test_engineering_catalog.exe"
+          ],
+          "done_when": "Assert exact v1 ID/kind pairs in both packs, distinct opposed examples and concrete rationales. Check decoder extraction versus separation and bounded result versus scan. A library example yields only advisory data, never an approval, verdict or check receipt. On built-ins, testing over cli + ocaml gives [cli-exits, ocaml-decode], no gaps; cli + rust gives [cli-exits], gap rust. CLI-only still allows find ocaml-layout.",
+          "trace": [
+            "case_builtin_inventory",
+            "case_opposing_examples",
+            "case_advisory_detail",
+            "case_builtin_selection"
+          ]
+        }
+      }
+    ]
+  }
+}

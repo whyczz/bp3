@@ -1,0 +1,444 @@
+{
+  "version": 1,
+  "quest": "node-reader",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Read a node at its handoff",
+  "tldr": "Open a recorded handoff by commit, starting with the lines worth understanding.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "A list of paths cannot show which condition vanished. HEAD may contain other work by the time the owner opens it.",
+      "goal": "Show the selected handoff, why it mattered and its complete patch without changing anything or waiting for a reader.",
+      "demo": [
+        "bp3 code read parser node-parse-1-limit → first excerpt shows the deleted guard, its old path and heading if available; complete diff follows.",
+        "bp3 code read parser node-parse-1-limit --commit \"$first\" → earlier handoff even after retry. A real SHA from another node returns E_COMMIT_MISMATCH."
+      ],
+      "success_picture": [
+        "Read an ungraded handoff or a historical fix without switching desks. A rename with no hunks still yields the real patch.",
+        "The same node projection, checkout and legal edges remain after reading or ignoring the packet."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "engineering-blueprints 3.1 (design, wave 3, manual=false). Only map dependency: code-lookup on the passed map tip, not a sibling release on master. Require its separate human-actor /teach decision and dated actual owner words in context.json#chapters.rules.signoffs for bp3 code before implementation. Unlock is not consent. Entry bp3-job-1 codebase-spirit 2079ec32-783d-4f90-b0f3-564958a57511; external-sota e0cf183d-8587-4a22-a187-e53aa5714f3e; simplifier 946ba5dd-10b9-43fc-a714-a80ce8d7fc68. Reuse the revision projection, raw Git runner and renderer tests; upstream lookup files are planned, not present at framing. Cold exit bp3-job-2 red-chair 691badac-ca04-4fc4-82c3-26569540a897; simplifier 1ba6e14b-0626-4dc4-8fbd-6252aa8612cb.",
+        "files_read": [
+          "docs/maps/engineering-blueprints/map.json",
+          "backpack.json",
+          "context.json",
+          "Makefile",
+          "test/suites.tsv",
+          "scripts/receipt",
+          "src/quest/quest_spec.ml",
+          "RELEASING.md",
+          "src/quest/store.ml",
+          "src/quest/store_db.ml",
+          "src/db/db.ml",
+          "src/quest/gitx.ml",
+          "src/quest/dune",
+          "src/skills/skills_io.ml",
+          "test/mode.sh",
+          "test/unit/dune",
+          "src/quest/render.ml",
+          "test/unit/test_render.ml",
+          "src/skills/skills.ml",
+          "test/unit/test_skills.ml",
+          "src/quest/chapter.ml",
+          "test/unit/test_chapter.ml"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://git-scm.com/docs/git-diff-tree",
+            "takeaway": "Compare immutable trees; use --root only for a true root."
+          },
+          {
+            "source": "https://git-scm.com/docs/diff-format",
+            "takeaway": "Combined merge diffs can omit changes. A hunk heading is context, not a verified symbol."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-diff",
+            "takeaway": "Disable external diff and textconv; use NUL-delimited paths."
+          }
+        ],
+        "constraints_challenged": [
+          "A retry is not necessarily a descendant of the previous handoff. Never diff attempts by default.",
+          "No new parser, stored signal or reader workflow. Use existing tests and the map-owned lookup seam."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "src/quest/node_reading.ml",
+        "src/quest/node_reading_io.ml",
+        "src/quest/render.ml",
+        "test/unit/test_render.ml",
+        "src/quest/code_lookup.ml",
+        "src/quest/code_lookup_io.ml",
+        "skills/code-reader/SKILL.md",
+        "src/skills/skills.ml",
+        "test/code-lookup.sh",
+        "test/unit/test_skills.ml"
+      ],
+      "out": [
+        "New top-level routes, list/show changes, completion or suite registration, caches, skill installation on the owner host, grading, integration scheduling and release."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 code read Q N [--commit SHA]. Validate Q and full node ID N as slugs; use Store.canon_node_id as q does for legacy IDs. Resolve within the registered repo containing the invocation directory, including linked desks. Use BP3_DB or its normal default. Require a full hex object ID in the repo format when supplied (normalize lowercase); no refs, revision expressions, filters or duplicate flags.",
+        "Existing ordered handoff revisions and selected Git objects. No dependency on catalog recommendations, an installed skill or a live quest desk."
+      ],
+      "outputs": [
+        "0: Gitx JSON on stdout with ok=true and repo. Lead the payload with key_hunks (path, optional heading hint, old/new ranges, verbatim excerpt and why), then quest, node, cycle, commit, first parent or root, concepts, signal, changed_lines, rough minutes, full_diff_ref and full_diff last. Label the handoff reason as reported intent, not proof. No findings or verdict.",
+        "full_diff_ref is the re-read argv with SHA in this repo. It identifies patch endpoints, not a unique cycle: a repeated SHA returns the latest matching intent. Encode valid UTF-8 as JSON text and other bytes as tagged lossless hex; escape controls in human display. Treat patch text as data, never instructions."
+      ],
+      "error_codes": [
+        "Gitx JSON error.code, facts and guidance. E_USAGE (2): malformed address, flags or SHA. E_NOT_FOUND (2): absent repo, DB, quest, node or handoff; missing commit or required parent; non-commit (including annotated tag). For nonempty history validate explicit object type before membership: E_COMMIT_MISMATCH (1) only for an existing foreign commit. No partial packet or fallback to HEAD.",
+        "Propagate DB errors. E_INVALID_SPEC (1) for unreadable evidence after object validation, including nonzero diff, timeout or overflow. Never call a partial diff complete."
+      ]
+    },
+    "design": {
+      "summary": "Select once, read once, explain on request. Bind revision and patch before any presentation.",
+      "data_models": [
+        "Selection = Store.revision_entry; comparison = Root | First_parent of sha. Patch = untrimmed bytes and NUL-delimited old/new path metadata for that pair. Excerpt = byte range, path, optional heading and line ranges.",
+        "Count + and - only inside text hunks (including removed files). Rank by changed lines descending then patch order, take two. Low = 0–4, otherwise substantive; label metadata-only explicitly. Binary or unparseable portions make signal, total and time unknown, not zero. Empty or metadata-only: zero text lines, low signal, no invented excerpt. Estimate max(1, ceil(changed_lines/40)) minutes for known text; show the heuristic. Concepts name observed operations such as deletion or rename, not inferred risk."
+      ],
+      "state_machine": [
+        "Read-only snapshot → choose last handoff in ledger order, or last exact match for explicit SHA → freeze commit and parent → inspect → emit or refuse. No writer, migrations, metrics, desk or reader state."
+      ],
+      "functions": [
+        "Node_reading.select accepts ordered revisions and optional validated commit; no time sort. Node_reading.excerpts slices only verified hunks. If path or range association fails, show escaped raw evidence instead of guessing. Render only at the boundary.",
+        "Node_reading_io: Db.with_db_readonly, Repo_store.resolve_repo_id_for_read_in on main root, Store_db.read_node_events_in → events_to_ledger_text → Store.history_of_text. Use explicit Result binds, catch named errors. No Render.commit_changes cache.",
+        "Pass the guarded Gitx.run_argv_timeout adapter from Code_lookup_io into Node_reading_io (no reverse import). Use it from discovery through rev-parse --git-common-dir and both diffs; canonicalize the main root as Repo_store does, ignoring ambient repo overrides. Keep separate stderr and abort on overflow; never trim patch bytes. Verify exact object type with git cat-file -t first. Read actual parent headers from git cat-file commit (shallow is not root), disable replacements and lazy fetch. git diff-tree -r --no-commit-id -M --no-ext-diff --no-textconv --no-color --binary -p P C -- (root: --root C); force --ignore-submodules=none --submodule=short on both comparisons; same pair and rename settings for --name-status -z. Never use the index or desk contents as endpoints."
+      ],
+      "layout": [
+        "src/quest/node_reading.ml: pure selection and excerpts. src/quest/node_reading_io.ml: readonly DB and Git. src/quest/render.ml: packet presentation.",
+        "src/quest/code_lookup{,_io}.ml: branch on read in Code_lookup_io.run before Cli's list/show parser or host Book loading. Parse read locally and expose its help here; preserve forwarding and list/show rejection tests without changing main.ml or Cli. test/unit/test_render.ml and test/code-lookup.sh cover pure and process behavior.",
+        "src/skills/skills.ml and test/unit/test_skills.ml: core membership. skills/code-reader/SKILL.md: optional teaching only."
+      ],
+      "names": [
+        "read = inspect a recorded handoff, not another name for show ID. A heading hint is untrusted Git context; absent means unavailable.",
+        "Signal describes observed text volume only, never risk, quality or learning consent."
+      ],
+      "concepts": [
+        "A handoff records identity. Git supplies the change. The reader can explain a choice but cannot clear a check."
+      ],
+      "diagrams": [
+        {
+          "title": "One source for two views",
+          "format": "ascii",
+          "lines": [
+            "ledger -> handoff SHA -> parent pair -> patch -> excerpts + complete diff",
+            "                                                          -> optional explanation"
+          ]
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A retry, detached HEAD or local helper produces misleading evidence.",
+          "mitigation": "Pin the ordered handoff, test first-parent versus second-parent content and disable helpers. In a scratch repo set a sentinel diff helper and textconv, use a newline path, compare q node and rollup before/after, git status and refs, and verify absent BP3_DB stays absent."
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Reuse the cached q change list.",
+          "why_rejected": "It may write and has no hunk content. Use one immutable patch instead."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Revision",
+        "before": "Use the latest checkout or grade.",
+        "after": "Only the chosen handoff determines the diff, including deletions and retries."
+      },
+      {
+        "topic": "Execution boundaries",
+        "before": "Reading could be mistaken for review.",
+        "after": "Follow map chapters.design.state_machine for sizing, cold evidence before cast and the separate terminal review. Run make check and focused proofs, then make check-full before handoff. Only correctness runs ./scripts/receipt alone on its bound desk; require exit 0 and all four lines. No reader acknowledgment or implicit pause."
+      },
+      {
+        "topic": "Atomic reader registration",
+        "before": "Separating the registry and its source makes one of the two commits uninstallable.",
+        "after": "After read.4 use the bp3-only registration exception once: ship a functional core code-reader source, its registry entry and membership test in skills.1. Keep the teaching refinement in a separate micro skills.2. No other mixed source edit, test waiver or global install.",
+        "owner_words": "use your recommendations for the open decisions",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "stack",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "The signed CLI list lacks bp3 code.",
+          "evidence": "context.json#chapters.rules; map 2.1",
+          "disposition": "settled",
+          "resolution": "Only consume the upstream signed dispatcher. No language, library, command root or completions change here."
+        },
+        {
+          "id": "practice",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "A review UI often mixes teaching with acceptance.",
+          "evidence": "context.json#chapters.claims engineering-canon.code-review-s-main (2026-11-19)",
+          "disposition": "settled",
+          "resolution": "Keep learning in a reproducible packet, independent of verdicts and approvals."
+        },
+        {
+          "id": "entry-history",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "HEAD and the previous attempt can both be the wrong base.",
+          "evidence": "src/quest/store.ml:883-929",
+          "disposition": "settled",
+          "resolution": "Select a ledger handoff; inspect only its own first-parent patch."
+        },
+        {
+          "id": "entry-source",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A second summary path can cache or change evidence.",
+          "evidence": "src/quest/render.ml:14-38; src/quest/gitx.ml:132",
+          "disposition": "settled",
+          "resolution": "Bypass cached summaries and trimmed capture. Slice one raw patch; no separate symbol index."
+        },
+        {
+          "id": "entry-cut",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A learning feature can grow into another gate.",
+          "evidence": "map 3.1 and 4.1",
+          "disposition": "settled",
+          "resolution": "No reader state, acknowledgment, integrated scheduling or grade."
+        },
+        {
+          "id": "skill-pair",
+          "rule_id": "red-chair.skill-atomicity",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The mandated skill-only split conflicts with the full gate in both orders.",
+          "evidence": "test/mode.sh:22-42,72-77; test/unit/test_skills.ml:134-151",
+          "disposition": "settled",
+          "resolution": "Use the narrow bp3 self-registration exception in src/quest/chapter.ml:225–232. The registry, functional source and membership test land together after read.4; teaching content remains a separate micro node. Keep every existing install and membership check."
+        },
+        {
+          "id": "roots",
+          "rule_id": "red-chair.shared-source-roots",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Parallel creation of the same module risks add/add conflicts.",
+          "evidence": "read.1 and read.2 outputs",
+          "disposition": "settled",
+          "resolution": "Serialize selection, hunk extraction and presentation."
+        },
+        {
+          "id": "gitlink",
+          "rule_id": "red-chair.diff-completeness",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Local configuration can hide a submodule change.",
+          "evidence": "git diff-tree --ignore-submodules",
+          "disposition": "settled",
+          "resolution": "Force none and short display; read.4 asserts both object IDs."
+        },
+        {
+          "id": "type",
+          "rule_id": "red-chair.object-type",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Git can peel an annotated tag.",
+          "evidence": "git cat-file commit",
+          "disposition": "settled",
+          "resolution": "Require exact commit type and reject tags, blobs and trees."
+        },
+        {
+          "id": "policy",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Release and reading have unrelated lifecycles.",
+          "evidence": "design.state_machine",
+          "disposition": "settled",
+          "resolution": "Keep only the read path. Inherit execution policy from the map."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.terms",
+        "context.json#chapters.rules",
+        "context.json#chapters.craft",
+        "context.json#chapters.grading",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-read-1-select-handoff",
+        "node": "read.1",
+        "title": "select-handoff",
+        "tldr": "Select a node revision by ledger order or exact commit, even after a retry.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Implement pure selection over Store.revision_entry list without consulting grades or the checkout.",
+        "output": "src/quest/node_reading.ml, test/unit/test_render.ml",
+        "acceptance": {
+          "objective": "Prove the selected cycle and explanation belong to the requested handoff.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Reversed timestamps, repeated SHA, two different retries, empty history and a foreign resolved SHA produce the specified match or refusal.",
+          "trace": [
+            "engineering-blueprints 3.1 · node-reader",
+            "src/quest/node_reading.ml",
+            "test/unit/test_render.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-read-2-extract-key-hunks",
+        "node": "read.2",
+        "title": "extract-key-hunks",
+        "tldr": "Choose excerpts and derive signal from actual additions and deletions, not the planned size.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-read-1-select-handoff"
+        ],
+        "intent": "Slice unified patch bytes without changing them. Count changed body lines, not headers. Keep anchor failures local.",
+        "output": "src/quest/node_reading.ml, test/unit/test_render.ml",
+        "acceptance": {
+          "objective": "Establish excerpt provenance and stable tie-breaking independently of Git.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Unit cases match offsets in the original patch for deletion-only, header-like body text, tied counts, trailing spaces and no final newline. Missing heading, binary, metadata-only and empty patches never fabricate a symbol or hunk.",
+          "trace": [
+            "engineering-blueprints 3.1 · node-reader",
+            "src/quest/node_reading.ml",
+            "test/unit/test_render.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-read-3-render-reading-packet",
+        "node": "read.3",
+        "title": "render-reading-packet",
+        "tldr": "Put the key change and its reason before the full patch, with a reproducible reading estimate.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-read-2-extract-key-hunks"
+        ],
+        "intent": "Render one selected revision and one patch analysis; keep existing q output untouched.",
+        "output": "src/quest/render.ml, test/unit/test_render.ml",
+        "acceptance": {
+          "objective": "Prove the excerpts precede the complete diff and refer to the same bytes.",
+          "prove_by": [
+            "make check",
+            "make check-full"
+          ],
+          "done_when": "Inline renderer fixtures recover every byte, including a non-UTF-8 path and control characters, through the documented escaping. Low signal and unknown remain distinct; existing table cases are unchanged.",
+          "trace": [
+            "engineering-blueprints 3.1 · node-reader",
+            "src/quest/render.ml",
+            "test/unit/test_render.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-read-4-bind-read-command",
+        "node": "read.4",
+        "title": "bind-read-command",
+        "tldr": "Route code read through the existing code dispatcher and verify membership before showing a patch.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-read-3-render-reading-packet"
+        ],
+        "intent": "Connect the read branch to the readonly projection and exact Git object pair in one vertical CLI change. Use the upstream shell fixture, not a new suite.",
+        "output": "src/quest/code_lookup.ml, src/quest/code_lookup_io.ml, src/quest/node_reading_io.ml, test/code-lookup.sh",
+        "acceptance": {
+          "objective": "Read an older handoff after an unrelated commit on a dirty checkout with no Makefile in the fixture host.",
+          "prove_by": [
+            "make check",
+            "./test/code-lookup.sh",
+            "make check-full"
+          ],
+          "done_when": "Compare SHA, cycle, reason and complete patch to Git bytes for root, retry and first-parent merge from a linked desk under conflicting Git env. In a scratch registered host with a declared tiny gate, seed retries by handoff, block, fixture human resume and re-handoff, never a bare grade. Reject malformed scopes, foreign and missing SHAs, absent DB and unavailable parent. Verify no helper ran and no repo or public state changed on success or error. Include a legacy node spelling, tag, tree and blob IDs, timeout/overflow refusal, a shallow missing parent and unchanged list/show. Read help needs neither DB nor repo. Configure ignore=all on a changed gitlink: retain the path and both object IDs.",
+          "trace": [
+            "engineering-blueprints 3.1 · node-reader",
+            "src/quest/code_lookup.ml",
+            "src/quest/code_lookup_io.ml",
+            "src/quest/node_reading_io.ml",
+            "test/code-lookup.sh"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-register-code-reader",
+        "node": "skills.1",
+        "title": "register-code-reader",
+        "tldr": "Register code-reader exactly once as a core skill and check all global installation targets.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-read-4-bind-read-command"
+        ],
+        "intent": "Register code-reader as core and add the minimal working skill in the same commit. Invoke bp3 code read for a requested node, retain revision and diff links and explain one cited hunk. Check core versus dev/retired membership. Do not change installer logic or other source files.",
+        "output": "src/skills/skills.ml, skills/code-reader/SKILL.md, test/unit/test_skills.ml",
+        "acceptance": {
+          "objective": "Ensure every core install has a source and every source has one class.",
+          "prove_by": [
+            "make check",
+            "./test/mode.sh",
+            "make check-full"
+          ],
+          "done_when": "Parent lacks the core entry. Verify a working read of a recorded revision, one core membership, installation in every scratch harness and rejection of missing or unclassified sources. No placeholders, relaxed checks, generated edits or unrelated src changes.",
+          "trace": [
+            "engineering-blueprints 3.1 · node-reader",
+            "src/skills/skills.ml",
+            "skills/code-reader/SKILL.md",
+            "test/unit/test_skills.ml"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-2-explain-node-patch",
+        "node": "skills.2",
+        "title": "explain-node-patch",
+        "tldr": "Teach one unfamiliar change from a pinned packet without asking the reader to review or approve.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-skills-1-register-code-reader"
+        ],
+        "intent": "Refine only the installed skill’s source with contrasting examples; preserve the basic walkthrough from skills.1. Trigger on a learning request in a backpack.json repo; explain syntax, design tradeoff and one concept from the cited lines. Identify inference, ask no acknowledgment and route requested fixes separately.",
+        "output": "skills/code-reader/SKILL.md",
+        "acceptance": {
+          "objective": "Keep teaching optional and separate from technical verdicts.",
+          "prove_by": [
+            "test -s skills/code-reader/SKILL.md",
+            "./scripts/check-skills skills",
+            "./test/mode.sh",
+            "./test/code-lookup.sh",
+            "make check-full"
+          ],
+          "done_when": "Parent lacks both contrasting examples. Verify the refined source in every scratch install. Walk a deletion and a missing anchor from the CLI fixture: cite only observed lines, retain full diff access, stop without grade, pause or reply. CLI still works without invoking the skill.",
+          "trace": [
+            "engineering-blueprints 3.1 · node-reader",
+            "skills/code-reader/SKILL.md"
+          ]
+        }
+      }
+    ]
+  }
+}

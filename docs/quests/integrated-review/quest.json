@@ -1,0 +1,760 @@
+{
+  "version": 1,
+  "quest": "integrated-review",
+  "status": "proposed",
+  "date": "2026-12-18",
+  "title": "Review the assembled map before promotion",
+  "tldr": "Prove the terminal merge with the full gate and a fresh red chair. Offer a walkthrough without making the owner a grader.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "chapters": {
+    "shape": {
+      "problem": "A wave number can advance without a matching check. A map release can then combine a reviewed source with a different target and retry. Neither green node grades nor a human LGTM cover that result.",
+      "goal": "Dispatch the terminal quest once from a proven base. Review the actual combined revision after it merges, then promote only that revision plus verified release stamps.",
+      "demo": [
+        "./test/engineering-flow.sh → two individually green contributors exceed a mixed-load limit together; no terminal pass and no release.",
+        "Fix the interaction. Full gate passes, fresh red chair finds a different blocking caller. Human LGTM still cannot promote. Fix, rerun both and offer the new SHA for reading.",
+        "bp3 release --map engineering-blueprints --ff-only --dry-run → show the reviewed source and target or the precise blocker without spending the result."
+      ],
+      "success_picture": [
+        "Bad ancestry or a stale wave pass cannot initialize a terminal quest or allocate a desk. Interrupted preparation is recoverable without a second writer.",
+        "Only a green full gate followed by independent cross-component review makes a candidate technically eligible. Reading, pausing and releasing are separate decisions.",
+        "Moving either ref or losing a promotion race forces a new gate and new reviewer, even on retry."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Alpha, no domains or tool dependencies. The active map's committed Book matches master and map/engineering-blueprints at framing. Wave 3 must finish before this terminal starts. Reconcile concurrent approval and stacked-map work against actual main.ml and release code, not their proposed APIs. Entry: codebase-spirit f25852a0-8c18-4305-95e3-4ae51983e320; external-sota 8cbf1b2f-11dc-472c-ab0d-6a855c69fe02; simplifier f3fbb7b8-3b61-4114-a5ea-5080877c398b.",
+        "files_read": [
+          "docs/maps/engineering-blueprints/map.json",
+          "backpack.json",
+          "context.json",
+          "RELEASING.md",
+          "Makefile",
+          "test/suites.tsv",
+          "src/map/quest_map.ml",
+          "src/map/quest_map_io.ml",
+          "src/map/map_store.ml",
+          "src/map/map_release_io.ml",
+          "src/quest/main.ml",
+          "src/quest/release_io.ml",
+          "src/quest/worktree.ml",
+          "src/quest/quest_spec.ml",
+          "src/db/db.ml",
+          "skills/induct-map/SKILL.md",
+          "skills/induct-human-in-loop/SKILL.md",
+          "test/unit/test_map.ml",
+          "test/map.sh",
+          "test/worktree.sh",
+          "test/release-door.sh",
+          "test/release-sync.sh",
+          "test/registry.sh",
+          "test/sqlite-engine-e2e.sh",
+          "test/skills.sh",
+          "docs/quests/2026-12-18-owner-approvals-and-release-ack/quest.json",
+          "docs/quests/2026-12-18-stacked-maps-checks-and-resume-delta/quest.json",
+          "docs/icebox/2026-12-04-parallel-coder-subworkers.json"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue",
+            "takeaway": "Trigger combined checks on the assembled change, not its parts."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-update-ref",
+            "takeaway": "Verify one ref while conditionally advancing another and creating the tag in a single transaction."
+          },
+          {
+            "source": "https://git-scm.com/docs/git-merge-base",
+            "takeaway": "Check ancestry per contributor; distinguish false from Git errors."
+          }
+        ],
+        "constraints_challenged": [
+          "A current_wave counter is not a receipt. Validate actual events, source and parents.",
+          "A verified merged tree is still the wrong candidate if assembled after the final review.",
+          "A learning question neither pauses work nor authorizes release."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "engineering-blueprints 4.1 (integration), after node-reader + scoped-writers + grader-diligence on the map branch only. Exact map owns are listed in blast_radius.surfaces as a boundary, not an edit quota.",
+        "Eligibility, recoverable dispatch, combined proof, final adversarial review, optional learning and promotion safeguards."
+      ],
+      "out": [
+        "No new top-level command, dependency, database migration, map edits, workload evaluator, reader implementation, transcript parser, release authorization shortcut or new scheduler.",
+        "Manual code-lookup owns the separate human-actor /teach and dated signoff for bp3 code. Consume node-reader only after that path. Never treat map unlock as signoff."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 map wave M --branch map/M; bp3 q c Q --file docs/quests/Q/quest.json --prepare-desk --base map/M; bp3 harness desk prepare --quest Q --base map/M. For terminal Q require the canonical base, including create without --prepare-desk. Bare create cannot supply the approved Book. Apply to create aliases and `bp3 worktree` alike; reject overrides of the approved plan or dependencies.",
+        "Serial git merge --no-ff then bp3 map merged M --quest Q --commit S [--supersedes PREVIOUS_MERGE] --reason WHY. Reviewed maps require bp3 map wave-pass M --wave W --commit S --reason WHY --evidence FILE. Strict JSON by phase: open {phase}, gate {phase,attempt,gate,checks}, terminal review {phase,attempt,review}. Attempt is the opening event ID; gate, checks and review are relative references to coordinator-retained artifacts for that opening, not commands or pass bits. Reject duplicate/unknown keys, escapes, symlinks or changed bindings. Keep ordinary map calls and help distinct.",
+        "Owner pause and resume are explicit requests, independent of viewing. bp3 release --map M [--ff-only] [--dry-run] always enforces fast-forward for reviewed maps. Keep actual release behind the existing human authorization check."
+      ],
+      "outputs": [
+        "0: JSON on stdout. Wave projection excludes ineligible terminals from launchable and reports blockers. Init alone returns dispatch=false. Only the first recorded desk start returns dispatch=true. Matching retries resume owned partial work or return dispatch=false for a recorded start, never another launch.",
+        "Open returns attempt and bound candidate before checks. Nonterminal gate success returns wave_pass. Terminal gate success → review_pending with bound desk, brief file, digest, three-line stub and attempt. Only a checked ship response returns terminal wave_pass and technical eligibility. Report blockers with evidence separately from any learning packet.",
+        "After success offer a read-only packet grouped by quest/node, explaining key hunks, available heading hints, concepts and estimated reading time with the complete diff available. No reader assignment, grade, acknowledgment or required response. Preview shows S, target ref/tip T, `graph_digest`, proof reference and stamp plan."
+      ],
+      "error_codes": [
+        "Gitx error.code, facts (phase, attempt and mismatch when known) and guidance. E_ILLEGAL_EDGE (1) on writes to canceled or landed maps, no claim or ref mutation. E_USAGE (2) malformed flags; E_NOT_FOUND (2) unknown map or ref; E_NOT_READY (1) missing contributors, wave pass, reviewer or authorization to dispatch; E_INVALID_SPEC (1) malformed proof, pin or duplicate; E_COMMIT_MISMATCH (1) incorrect bound SHA.",
+        "E_VERIFY_FAILED (1) failed gate, budget, blocking review or unexpected stamp. E_WORKTREE (1) conflicting or dirty desk. E_NOT_FAST_FORWARD (1) divergent target. E_STALE_WORLD (1) changed facts, superseded attempt or lost ref race. E_HUMAN_REQUIRED (1) missing release authority. Refusals cannot advance a wave, start a writer or promote."
+      ]
+    },
+    "design": {
+      "summary": "Use one eligibility predicate and the existing event log. Dispatch checks the input to terminal work. A different check after its merge covers the output. Neither technical result grants release authority.",
+      "diagrams": [
+        {
+          "title": "The terminal quest never certifies its own future merge",
+          "format": "ascii",
+          "lines": [
+            "prior pass at H + complete ancestry → terminal desk at H → serial merge S",
+            "(S, T, map topology, checks) → full gate + combined workloads → fresh cold red chair",
+            "  failure → fix at S′ and repeat both           | ship",
+            "                                    optional read at S (no wait)",
+            "                                    owner authorization → atomic promotion"
+          ]
+        }
+      ],
+      "data_models": [
+        "Reviewed map convention: reserve the existing integration track for one terminal sink whose transitive dependencies cover every other quest. This is the only such track in the repo. Determine policy from the approved target Book before explicit start or automatic map desk creation; pin at activation. Never infer policy from a candidate title, mutable checkout or optional release flag. Require an engine policy pin for every reviewed write. For this already-active map only, explicitly re-run bp3 map start M as a one-time bootstrap with the trusted engine after external verification. Compare the approved map on the configured target to the map branch and bind its commit, track and topology without duplicating activation. No lazy adoption. Reject removed tracks or target overrides against the pin. A missing or conflicting baseline for an integration map fails closed. Ordinary maps retain current behavior.",
+        "Candidate = repo, map, terminal, wave, full source ref/S, approved target ref/T, `Quest_map.graph_digest`, ordered contributor→merge and graded-tip identities, policy revision and required definition digests. Validate Book and gate bytes separately: `graph_digest` covers topology, not prose or workload semantics. Bind each attempt to its opening event ID.",
+        "Map_store alone encodes typed records in the existing map_events schema. No new SQL edges: wave_start opens a numbered wave operation (policy pin, allocation, gate, review, supersession, invalidation or promotion claim); wave_pass completes verified checks. Use a strict versioned tagged union at the storage boundary in the reason column; expose the human reason separately. Preserve ordinary fold behavior and never increment a wave for control records. The first engine-only policy opening fixes a lower-bound event ID. Ignore all prior reason text, even valid-looking proof JSON. Require a later matching opening and completion, with immutable IDs, subject and normalized observations; wrap arbitrary caller prose as data only. No unchecked writer may emit those pairs.",
+        "Use Blueprint.verify and resolve on each independently approved Book and relative blueprints/blueprint.vN.json; compare against S, including pin bytes, scope, ratings and contributor (quest,node) ancestry. Union inherited and local checks by (owning quest,component,check); deduplicate identical definitions only. Reject drift, traversal or missing required pins. Give Workload_evidence the exact envelope {binding,revision:S,baseline,series} with upstream definition digests and raw pairs. Bind repo, map, S, T, `graph_digest`, opening and contract digest; freeze the approved comparison baseline at opening, retaining the reviewed reference for cumulative checks. Never substitute T or a submitted baseline for that reference. Require all Passing or verified empty with no series. Empty means not applicable, never waiver of the gate. No catalog or isolated grades as proof.",
+        "Reuse the grade evidence challenge shape: fresh child ID, attempt and brief digest, assumption, independently chosen interaction probe, inspectable observation, residual uncertainty, findings and verdict. Match a direct result to the coordinator's retained dispatch (actual child ID, brief digest and attempt), not writer summaries. Validate retained outputs and committed anchors; no claim of cryptographic agent identity."
+      ],
+      "state_machine": [
+        "Before launch resolve active membership from registered maps and their approved revisions, not just --base. For terminal Q require unique membership, canonical base map/M, active map and correct wave, matching latest prior wave_pass for W−1 at exact current map HEAD H after all required merges, matching map topology, manual unlock if applicable and complete ancestry. Walk the serial first-parent chain. Each merge must have exactly two parents, the previous map tip and that quest's actual branch tip at merge. Prove all its landed commits reachable through that tip and check ledger completion independently of Landed_in_map. Preserve commitless approvals and distinguish Stage A feedback from grades; route code fixes through evidenced nodes, not ungraded wave-auto commits. Reject missing, canceled, duplicated or misattributed contributors.",
+        "Apply before any quest create, branch, desk or start write through all spellings. Require matching --file bytes at H on create; separate desk requests require matching initialized state. Pin H for creation, not ambient HEAD. Serialize competing preparations by repo and map with a process-scoped advisory lock; reacquire facts under lock and recheck active map, event sequence, topology, desk and fresh ref at start recording inside the existing immediate transaction. Do not cache ref reads across checks.",
+        "After preflight reserve the request via wave_start with map, Q, H, spec, expected path and branch. Init-only stops after seeding; only desk preparation may record quest_started. Allow only owned matching partial state: same map, Q, create SHA, spec, desk record, path and branch. Complete missing stages without duplicating rows. Reconcile an interrupted Git allocation only against a recorded reservation for that exact path/base; remove only a newly owned clean unused allocation on late refusal. Never reset or delete foreign or dirty work. One quest_started grants dispatch; ambiguous loss after start requires checking the existing session, not automatic redispatch.",
+        "After serial merges open one attempt on the clean wave tip, superseding prior proof for that wave even at identical SHA. Recheck S, T, fast-forward ancestry, topology, contributor and policy bindings at every phase. The coordinator runs approved execution.gate once (here make check-full, not the node receipt) and collects required workloads. Bind retained command, exit, actual output, clean HEAD before/after and observations to the opening. Reject stale captures even at the same S. Nonterminal waves need the gate for their own tip, with checks=null (no terminal series). Reject skipped waves; replace a bare legacy pass only by rerunning that gate on its exact tip without double advancement. Terminal additionally requires all combined workloads on S. Missing, noisy or breached checks close the attempt without review or walkthrough. Use a tiny gate in fixture hosts, never recursive make.",
+        "Only after gate acceptance issue a new digest-bound cold brief for S in a detached desk. The coordinator sends the exact stub to a fresh independent read-only leaf, not a writer or prior grader. No writer rationale or prior verdict. The reviewer independently challenges an interaction via a static caller trace, retained evidence or a reasoned counterexample. No test runs, edits, state commands or grade cast. Missing measurements go back to a fresh gate, not a reviewer-run suite. Missing reviewer parks; never substitute the owner. A blocker defeats human LGTM. Only a fresh, complete response with no critical/major issue may record final wave_pass; minor follow-ups can ship. Bind review to the opening event, S, T, topology, strict gate identity and definition digests. Reject self-labeled ship, repeated child, challenge before gate or superseded response. On failure close the attempt without advancing the wave. Bind the detached review desk path and digest to the attempt when gate success opens review. Before dispatch, recover only a matching allocation and reproduce exactly the same brief. Grant dispatch once with a conditional append; if delivery is ambiguous supersede the attempt and repeat the gate with a fresh reviewer. Dispose only the owned clean detached desk; report dirty conflicts.",
+        "After ship offer an optional walkthrough of the exact T..S diff. Group by quest/node; bp3 code read Q N --commit C explains a landed handoff, not S itself. Check excerpts against the combined change; label superseded lines and integration-only deltas separately. Skip commitless nodes; on missing packets or anchors fall back to the raw combined diff. Link evidence separately. Route requested fixes to correction, not learning. No further technical grader or gate. Stage B reports results only. No reader, question, silence or unfinished read changes state. Explicit pause stops the coordinator at the next safe boundary, never interrupts a running check. Wait for explicit resume, revalidate, never infer release consent. The skills own this action table, not a reader FSM: absent/question/incomplete → continue; explicit pause → finish current check then hold; outstanding hold → retain across handoff; explicit resume → revalidate and continue. No chat parsing. Keep the separate interactive confirmations. No release instruction while held.",
+        "For an accepted correction exclude a live claim, invalidate the old proof and packet before work, and block promotion while any member is unfinished. First verify an independently reviewed correction scope naming the original and preserving its roles, acceptance and every check. If the existing path cannot express that coverage, keep promotion parked and reframe the affected Book before creating a node. Only with proven coverage add a fresh code node in the affected unpromoted quest via bp3 q Q c N --kind code --depends-on ORIGINAL. This orders work, not inheritance: ad hoc standard grading must cover the original required roles and acceptance or park for reviewed replan. Preserve every original check in the combined union. Reuse the owned quest branch, fast-forward cleanly to S without rebasing or redispatching terminal initialization, then hand off and grade the correction with evidence. Merge serially with --no-ff, then bp3 map merged M --quest Q --commit S′ --supersedes PREVIOUS_MERGE --reason WHY. Only a new graded second parent with first parent S may supersede that contributor’s current merge. Check S-to-graded-tip paths against original owns and recheck completion; preserve history and replace just its effective entry. Plain duplicates refuse. No claim may coexist with a correction. Repeat full gate and combined obligations, dispatch another fresh red chair last, then refresh the packet only on ship. For reviewed maps rechecking the same terminal wave replaces the proof without incrementing twice. No incremental review shortcut.",
+        "Release preview and execution validate the latest unspent matching proof, active map, contributors and existing full-map completion rules. Read approved inputs and stamp sources as exact Git blob bytes, never trimmed git_show or checkout fallbacks. Require T ancestor of S even without --ff-only. No release-time merge. Recompute permitted status and version bytes from S; compare the entire proposed tree, paths, modes and parent against that deterministic transform. Never accept arbitrary edits in a whitelisted file.",
+        "Immediately before real promotion consume the verified proof by persisting a claim under expected sequence with S, T, expected stamped tip and tag object. Exclude cancellation and all competing map mutations until settled. Serialize claim through completion with the same per-map process lock. Only the claimant or its recovery may finalize. Atomically verify source ref S, update target from T and create any tag via one git update-ref --stdin transaction. Never retry on a new target. Record observed drift on a mutating check or failed comparison as a durable invalidation. An interrupted claim also spends both checks. A preview is read-only; unobserved away-and-back movements cannot be detected from Git SHAs alone. Fresh gate plus review required even for the same SHA. Dry-run never consumes. After success retain ordinary promotion, ticket, publication and deployment order. On authorized recovery under lock inspect an outstanding claim before normal unspent-proof or clean-target checks. Exact stamped tip and expected tag (if any) prove CAS success: reconcile missing ledger steps once, never promote again. Never reset a changed checkout or replay uncertain publication or installation. If still at T with no new tag, close failed and require fresh proof. Mixed or ambiguous facts park for owner reconciliation; never clear a live claim. A known transaction failure closes spent even on a tag collision."
+      ],
+      "functions": [
+        "Quest_map.terminal_eligibility is pure over fixed facts; share it between projections and both write paths. Quest_map_io reads exact refs and decodes evidence via Json_decode let+/and+. Use Result let* and explicit Git/IO failures.",
+        "Main passes resolved inputs to the desk code, never a dependency from bp3_quest back to bp3_map. Map_store checks event order before appending in its transaction; Db.with_tx_immediate commits returned Error values, so validate before writing and roll back partial writes on failure. Map_release_io passes a source verification to Release_io's atomic ref helper.",
+        "Main injects the map guard into Release_io alongside on_map. Refuse alternate promotion of active reviewed members or candidates via single-quest or --commit, including descendants carrying the unpromoted work. Preserve unrelated releases and Stage A informational previews without implying authority."
+      ],
+      "layout": [
+        "src/map/quest_map.ml: decisions. quest_map_io.ml: bound facts and wave-pass IO. map_store.ml: conditional append.",
+        "src/quest/main.ml and the named desk module: dispatch. Keep each five-file correction or release fence atomic: splitting its entry guard from the checked transition leaves a bypass. src/map/map_release_io.ml and src/quest/release_io.ml: promotion.",
+        "test/unit/test_map.ml and test/engineering-flow.sh: pure and isolated integration cases. Two induction skills own the human protocol."
+      ],
+      "names": [
+        "H = proven pre-terminal base; S = combined source after terminal merge; T = target tip seen by both checks.",
+        "dispatch = one writer launch grant, not a readiness hint. review_pending = gate complete, final challenge outstanding. Opening = one proof attempt, not a grade run."
+      ],
+      "concepts": [
+        "Ancestry establishes inclusion, not interaction safety. Checks cover one candidate.",
+        "Reading teaches. Explicit pause controls coordination. Owner authorization permits release. None replaces technical review."
+      ],
+      "pseudocode": [
+        "require eligible(facts(H)); prepare_owned(H); record_start_if_current(H)",
+        "gate = verify_combined(candidate, observations); review = cold_challenge(candidate, gate.id)",
+        "require current(candidate, gate, review) and authorized; consume_once(); promote_if_refs_match(S, T)"
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Use the last node's grade or a release-time smoke test",
+          "why_rejected": "Neither exercises the actual merge after every component lands."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Target moves after review",
+          "mitigation": "Invalidate proof and repeat both checks on a new fast-forward candidate."
+        },
+        {
+          "scenario": "One merge event points to another contributor's ancestor",
+          "mitigation": "Prove ledger and merge parentage per contributor."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Scope",
+        "before": "Existing maps and fixture hosts accept ordinary wave passes.",
+        "after": "Require integrated proof for the pinned integration track only, with no command-line opt-out.",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Bootstrap",
+        "before": "The new checks cannot certify their own introduction.",
+        "after": "Use the prior trusted workflow with independent external evidence from the first wave. Before enabling these checks compare lookup bytes, real probes, estimated reading time, retry cost and gate duration with unassisted work. No speed-based waiver. Demonstrate missing and stale cases before enabling new enforcement. For this map the prior workflow verifies wave 3 at H and launches the terminal once. Freeze H through terminal development. After independent verification of the new build, before terminal merge, explicitly pin via map start, reconcile the one existing start against H without dispatch, and rerun the prior gate at H with evidence. Park on ambiguity; never certify past dispatch retroactively or mix old writers with the pinned engine. Then merge and run the full gate and fresh final review on S; never import a bare pass as proof.",
+        "date": "2026-12-18"
+      },
+      {
+        "topic": "Correction coverage",
+        "before": "A new standard node can depend on an original without inheriting its review obligations.",
+        "after": "Require a reviewed link to the affected node and at least its original role coverage, acceptance and workload obligations. When equivalence is not demonstrated, withhold promotion and reframe the affected Book before attempting the fix. Repeat gate and cold review on the corrected candidate.",
+        "owner_words": "use your recommendations for the open decisions",
+        "date": "2026-12-18"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "frame-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "New event types or a review service would expand ownership.",
+          "evidence": "src/db/db.ml:403–419; context.json#chapters.rules",
+          "disposition": "settled",
+          "resolution": "Keep existing map events, signed OCaml and Bash, no new top-level surface."
+        },
+        {
+          "id": "frame-2",
+          "rule_id": "common-sense.combined",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A merge can break independently green changes.",
+          "evidence": "context.json#chapters.claims scaling.merging-is-its-own",
+          "disposition": "settled",
+          "resolution": "Like a merge queue, check the assembled revision; unlike automatic promotion, retain separate owner release."
+        },
+        {
+          "id": "frame-3",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Readiness flags diverge from facts.",
+          "evidence": "src/map/quest_map.ml:1188",
+          "disposition": "settled",
+          "resolution": "One pure predicate, no new scheduler or reader state."
+        },
+        {
+          "id": "frame-4",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Retrying release can promote another tree.",
+          "evidence": "src/map/map_release_io.ml:163–192,340–347",
+          "disposition": "settled",
+          "resolution": "Require two-ref fast-forward promotion with deterministic stamps and single-use proof."
+        },
+        {
+          "id": "exit-1",
+          "rule_id": "red-chair.claim-cancel-race",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Cancellation between the claim and Git update can split state.",
+          "evidence": "src/map/map_store.ml:240–260 · dab62b47-9e7f-4a14-bdbf-f0eea02e271e",
+          "disposition": "settled",
+          "resolution": "Fence all map mutations during claim; release.4 proves crash recovery on both sides of CAS."
+        },
+        {
+          "id": "exit-2",
+          "rule_id": "red-chair.ref-aba",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Two SHA reads cannot detect an unseen move away and back.",
+          "evidence": "src/quest/release_io.ml:464 · dab62b47-9e7f-4a14-bdbf-f0eea02e271e",
+          "disposition": "settled",
+          "resolution": "Test durable invalidation after observed drift, not an unavailable ref-generation guarantee."
+        },
+        {
+          "id": "exit-3",
+          "rule_id": "red-chair.legacy-envelope",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Legacy free text can look like verified JSON.",
+          "evidence": "src/map/quest_map_io.ml:775 · dab62b47-9e7f-4a14-bdbf-f0eea02e271e",
+          "disposition": "settled",
+          "resolution": "Require an engine-only policy pin then matched openings and completions after that event ID. Reject forged history."
+        },
+        {
+          "id": "exit-4",
+          "rule_id": "red-chair.fix-provenance",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A duplicate merge is not proof of a correction.",
+          "evidence": "src/map/map_store.ml:218 · dab62b47-9e7f-4a14-bdbf-f0eea02e271e",
+          "disposition": "settled",
+          "resolution": "fix.1 validates the superseded merge and a fresh graded parent; preserve history, invalidate the old pass."
+        },
+        {
+          "id": "exit-5",
+          "rule_id": "red-chair.review-desk-recovery",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Interruption can duplicate review dispatch.",
+          "evidence": "gate.1 · dab62b47-9e7f-4a14-bdbf-f0eea02e271e",
+          "disposition": "settled",
+          "resolution": "gate.3 binds recovery to the opening, supersedes ambiguous delivery and protects dirty desks."
+        },
+        {
+          "id": "exit-6",
+          "rule_id": "red-chair.error-contract",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Canceled-map refusal was unspecified.",
+          "evidence": "test/map.sh:379–409 · dab62b47-9e7f-4a14-bdbf-f0eea02e271e",
+          "disposition": "settled",
+          "resolution": "Retain E_ILLEGAL_EDGE and test non-consumption."
+        },
+        {
+          "id": "exit-7",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Untyped reason strings could conceal a second event protocol.",
+          "evidence": "src/db/db.ml:403–419 · ab2e06d5-8a58-4512-9132-1d899d3ea69f",
+          "disposition": "settled",
+          "resolution": "The schema fixes edge names outside this quest’s owns. Use one strict typed codec in Map_store for existing opening/completion edges. Keep prose separate and expose only decoded records. Do not migrate the schema."
+        },
+        {
+          "id": "exit-8",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "The proposed reader decision has no production OCaml caller.",
+          "evidence": "skills/induct-human-in-loop/SKILL.md · ab2e06d5-8a58-4512-9132-1d899d3ea69f",
+          "disposition": "settled",
+          "resolution": "Delete reader.1. Keep the explicit coordinator action table and scripted acceptance in guide.1 and flow.1."
+        },
+        {
+          "id": "exit-9",
+          "rule_id": "simplifier.simplify",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Lazy adoption creates a second trust path.",
+          "evidence": "src/map/map_store.ml:154 · ab2e06d5-8a58-4512-9132-1d899d3ea69f",
+          "disposition": "settled",
+          "resolution": "Require a trusted pin; bootstrap the existing map once through explicit start."
+        },
+        {
+          "id": "exit-10",
+          "rule_id": "simplifier.collapse",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Preflight alone would expose an unsafe intermediate path.",
+          "evidence": "src/quest/main.ml:191–216 · ab2e06d5-8a58-4512-9132-1d899d3ea69f",
+          "disposition": "settled",
+          "resolution": "Separate read-only checks from guarded effects for reviewability. Only start.2 enables eligible writes, all together."
+        },
+        {
+          "id": "exit-11",
+          "rule_id": "simplifier.delete",
+          "layer": "llm",
+          "severity": "minor",
+          "claim": "Mechanical traces and repeated objectives add no information.",
+          "evidence": "src/quest/quest_spec.ml:480 · ab2e06d5-8a58-4512-9132-1d899d3ea69f",
+          "disposition": "settled",
+          "resolution": "Keep required objectives but name the negative property and trace the relevant transition."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.grading",
+        "context.json#chapters.craft",
+        "context.json#chapters.claims"
+      ]
+    },
+    "nodes": [
+      {
+        "node": "basis.1",
+        "title": "pin-integration-policy",
+        "id": "node-basis-1-pin-integration-policy",
+        "tldr": "Identify reviewed maps from a trusted revision, never a mutable candidate.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Use the integration track and validate its unique terminal. Preserve legacy event reads. Reject a branch that erases the requirement.",
+        "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_store.ml, test/unit/test_map.ml",
+        "acceptance": {
+          "objective": "Protect reviewed-map selection from branch edits.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_map.exe"
+          ],
+          "done_when": "A valid terminal covers all other contributors. Two sinks, missing pin, an edited track and altered topology refuse; ordinary maps retain legacy behavior. Reviewed writes reject an unpinned active map. Explicit bootstrap occurs once; a legacy reason containing forged envelope JSON never counts.",
+          "trace": [
+            "approved start revision → terminal sink"
+          ]
+        }
+      },
+      {
+        "node": "proof.1",
+        "title": "bind-combined-checks",
+        "id": "node-proof-1-bind-combined-checks",
+        "tldr": "Resolve combined obligations without inheriting isolated grade outcomes.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Compare the union of approved scoped checks and contributor identities with raw evidence on S through the upstream evaluator.",
+        "output": "src/map/quest_map.ml, test/unit/test_map.ml",
+        "acceptance": {
+          "objective": "Recompute every combined limit from fresh observations.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_map.exe"
+          ],
+          "done_when": "Two isolated passes still fail together under mixed load. Missing recovery, changed definition, stale data or missing contributor is not a pass. Same local ID under two quests stays distinct. Verified empty accepts no extra series; missing pins cannot masquerade as empty.",
+          "trace": [
+            "scoped definitions + S → workload evaluation"
+          ]
+        }
+      },
+      {
+        "node": "wave.1",
+        "title": "verify-contributors",
+        "id": "node-wave-1-verify-contributors",
+        "tldr": "Match each recorded merge with its own graded ancestor and prior wave proof.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-basis-1-pin-integration-policy"
+        ],
+        "intent": "Derive gate eligibility from the event fold and exact ref facts; distinguish missing ancestry from a Git error.",
+        "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, test/unit/test_map.ml",
+        "acceptance": {
+          "objective": "Disprove inclusion based on the current wave counter alone.",
+          "prove_by": [
+            "dune exec --root . test/unit/test_map.exe"
+          ],
+          "done_when": "Missing middle sibling, duplicated contributor, wrong parent, wrong wave, stale HEAD, older pass followed by another merge and incomplete evidence all refuse.",
+          "trace": [
+            "ledger tips → merge parents → H"
+          ]
+        }
+      },
+      {
+        "node": "wave.2",
+        "title": "record-wave-proof",
+        "id": "node-wave-2-record-wave-proof",
+        "tldr": "Accept prior-wave receipts only for the current assembled tip.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-wave-1-verify-contributors",
+          "node-proof-1-bind-combined-checks"
+        ],
+        "intent": "Extend wave-pass with evidence. Recheck the active wave, source and topology before conditional append. Support verified replacement of a legacy prior pass.",
+        "output": "src/map/quest_map_io.ml, src/map/map_store.ml, test/map.sh",
+        "acceptance": {
+          "objective": "Pin the preceding gate to its real event and SHA.",
+          "prove_by": [
+            "./test/map.sh"
+          ],
+          "done_when": "A reason, command label, future wave, stale commit or same-S capture from a spent attempt cannot advance. A fresh receipt unblocks exactly its wave. A replacement never advances twice.",
+          "trace": [
+            "verified gate at H → prior wave_pass"
+          ]
+        }
+      },
+      {
+        "node": "start.1",
+        "title": "guard-terminal-init",
+        "id": "node-start-1-guard-terminal-init",
+        "tldr": "Run the same terminal check before any quest or desk side effect.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-wave-2-record-wave-proof"
+        ],
+        "intent": "Expose refusal reasons in the wave projection. Resolve bare, declarative, alias and desk requests to one preflight. Refuse ineligible requests now; keep eligible terminal writes closed until start.2 wires the whole operation.",
+        "output": "src/quest/main.ml, src/map/quest_map_io.ml, test/map.sh",
+        "acceptance": {
+          "objective": "Prevent side effects from ineligible requests.",
+          "prove_by": [
+            "./test/map.sh"
+          ],
+          "done_when": "With no matching pass, omitted or spoofed base and alternate spelling still fail. Compare CLI rollup, desk list, filesystem and git refs before and after: no residue.",
+          "trace": [
+            "all create and desk spellings → same preflight"
+          ]
+        }
+      },
+      {
+        "node": "start.2",
+        "title": "recover-terminal-desk",
+        "id": "node-start-2-recover-terminal-desk",
+        "tldr": "Reconcile only an owned interrupted preparation and issue one dispatch.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-start-1-guard-terminal-init"
+        ],
+        "intent": "Enable all eligible paths together behind one locked preparation. Reserve, revalidate at recording and reconcile matching state only.",
+        "output": "src/quest/main.ml, src/quest/worktree.ml, src/map/map_store.ml, test/worktree.sh",
+        "acceptance": {
+          "objective": "Recover one allocation without redispatching a writer.",
+          "prove_by": [
+            "./test/worktree.sh",
+            "./test/map.sh"
+          ],
+          "done_when": "Init-only then desk dispatches once. Stop after reservation, quest creation and desk allocation separately. Each retry converges. Race two starts: one dispatch, one start. Late drift or cancellation leaves no unowned desk; dirty and foreign desks survive.",
+          "trace": [
+            "reservation → matching desk → conditional quest_started"
+          ]
+        }
+      },
+      {
+        "node": "gate.1",
+        "title": "open-final-review",
+        "id": "node-gate-1-open-final-review",
+        "tldr": "Open a cold review only after the full gate and all combined checks pass.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-wave-2-record-wave-proof"
+        ],
+        "intent": "Bind an immutable candidate and retain observations before generating the detached review desk and stub. No wave advancement yet.",
+        "output": "src/map/quest_map_io.ml, src/map/map_store.ml, test/map.sh",
+        "acceptance": {
+          "objective": "Prove checks complete before dispatch.",
+          "prove_by": [
+            "./test/map.sh"
+          ],
+          "done_when": "Gate rc≠0, warm-only proof, forked target and stale observations issue no review. Success returns one digest-verifiable brief and review_pending, not a terminal pass.",
+          "trace": [
+            "gate receipt + observations → review_pending"
+          ]
+        }
+      },
+      {
+        "node": "gate.2",
+        "title": "verify-final-challenge",
+        "id": "node-gate-2-verify-final-challenge",
+        "tldr": "Reject incomplete, recycled or blocking interaction challenges before wave pass.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-gate-1-open-final-review"
+        ],
+        "intent": "Require the fresh direct child result for this exact opening. Use the existing grade evidence shape, not another per-node cast.",
+        "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_store.ml, test/map.sh",
+        "acceptance": {
+          "objective": "Make the final review a blocking decision.",
+          "prove_by": [
+            "./test/map.sh"
+          ],
+          "done_when": "Early, replayed, wrong-attempt, unlaunched, prior grader and author results fail. Move T between gate and review: no pass. Major despite LGTM closes the attempt. A clean independent probe records one pass; same-wave rerun needs a fresh gate and child.",
+          "trace": [
+            "matching opening + child challenge → wave_pass"
+          ]
+        }
+      },
+      {
+        "node": "gate.3",
+        "title": "recover-review-desk",
+        "id": "node-gate-3-recover-review-desk",
+        "tldr": "Bind final-review desk recovery and dispatch to the opening event.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-gate-2-verify-final-challenge"
+        ],
+        "intent": "Recover pre-dispatch failures only. Treat uncertain delivery as spent.",
+        "output": "src/map/map_store.ml, src/map/quest_map_io.ml, src/quest/worktree.ml, test/worktree.sh",
+        "acceptance": {
+          "objective": "Prove one reviewer assignment per opening.",
+          "prove_by": [
+            "./test/worktree.sh"
+          ],
+          "done_when": "Interrupt after opening, allocation and brief write. Recover one clean matching desk. Ambiguous delivery needs a fresh gate; preserve dirty or unrelated desks.",
+          "trace": [
+            "opening → detached desk → at most one dispatch"
+          ]
+        }
+      },
+      {
+        "node": "fix.1",
+        "title": "supersede-merge",
+        "id": "node-fix-1-supersede-merge",
+        "tldr": "Record a graded correction without erasing a prior contributor merge.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-gate-2-verify-final-challenge"
+        ],
+        "intent": "Fence correction start against claims, invalidate at node creation and verify --supersedes ancestry, current merge, scope and new grade.",
+        "output": "src/map/quest_map.ml, src/map/quest_map_io.ml, src/map/map_store.ml, src/quest/main.ml, test/map.sh",
+        "acceptance": {
+          "objective": "Reject arbitrary replacement of a contributor.",
+          "prove_by": [
+            "./test/map.sh"
+          ],
+          "done_when": "A dependency alone, missing mapping, dropped acceptance, weaker roles or missing workload checks cannot start an ad hoc fix. Park promotion for reviewed reframing. Reject wrong prior merge, ungraded second parent, out-of-scope delta and duplicates. No release between correction start and remerge. Valid replacement preserves both events and requires fresh proof for S′.",
+          "trace": [
+            "graded correction → replacement merge → new candidate"
+          ]
+        }
+      },
+      {
+        "node": "release.1",
+        "title": "verify-stamp-tree",
+        "id": "node-release-1-verify-stamp-tree",
+        "tldr": "Compare the proposed promotion tree with deterministic stamps applied to S.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-basis-1-pin-integration-policy"
+        ],
+        "intent": "Use existing status and version transforms. Check exact bytes, modes, path set and parent rather than a filename allowlist.",
+        "output": "src/map/map_release_io.ml, src/quest/release_io.ml, test/release-door.sh",
+        "acceptance": {
+          "objective": "Reject a hidden edit in an otherwise allowed file.",
+          "prove_by": [
+            "./test/release-door.sh"
+          ],
+          "done_when": "Allow only expected Book statuses and exact self or host version changes. Reject extra content even inside a status file, changed mode, unexpected parent and missing stamp.",
+          "trace": [
+            "reviewed S → expected stamped tree"
+          ]
+        }
+      },
+      {
+        "node": "release.2",
+        "title": "verify-both-refs",
+        "id": "node-release-2-verify-both-refs",
+        "tldr": "Conditionally advance target and tag only while the reviewed source still matches.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-release-1-verify-stamp-tree"
+        ],
+        "intent": "Extend the existing update-ref transaction with source verification. Exercise a real competing ref change, not a timing sleep.",
+        "output": "src/quest/release_io.ml, src/map/map_release_io.ml, test/release-door.sh",
+        "acceptance": {
+          "objective": "Prove neither ref can move between preview and promotion unnoticed at CAS.",
+          "prove_by": [
+            "./test/release-door.sh"
+          ],
+          "done_when": "Move source alone or target alone immediately before transaction, or collide on the tag. No partial update. Ordinary non-map release still works.",
+          "trace": [
+            "verify source + compare target + create tag"
+          ]
+        }
+      },
+      {
+        "node": "release.3",
+        "title": "consume-reviewed-pass",
+        "id": "node-release-3-consume-reviewed-pass",
+        "tldr": "Require current, unspent evidence for reviewed promotion and remove merge retries.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-gate-2-verify-final-challenge",
+          "node-release-2-verify-both-refs",
+          "node-fix-1-supersede-merge"
+        ],
+        "intent": "Enforce identical preview and release checks, then consume before real CAS. Prevent alternate release doors bypassing the reviewed map. Keep real reviewed writes fail-closed until release.4 enables the recovery fence.",
+        "output": "src/map/map_release_io.ml, src/map/map_store.ml, src/quest/main.ml, src/quest/release_io.ml, test/map.sh",
+        "acceptance": {
+          "objective": "Prevent promotion with missing or spent proof.",
+          "prove_by": [
+            "./test/map.sh",
+            "./test/release-door.sh",
+            "./test/release-sync.sh"
+          ],
+          "done_when": "Preview twice without consumption. Reject no proof, wrong target, direct member or combined commit release and divergence without --ff-only. Real reviewed promotion stays closed before the claim fence.",
+          "trace": [
+            "owner authorization + matching proof → one claim"
+          ]
+        }
+      },
+      {
+        "node": "release.4",
+        "title": "recover-promotion-claim",
+        "id": "node-release-4-recover-promotion-claim",
+        "tldr": "Exclude competing mutations while reconciling Git and the map ledger.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-release-3-consume-reviewed-pass"
+        ],
+        "intent": "Persist expected tip and tag, fence cancellation and resume only a provably completed promotion.",
+        "output": "src/map/map_release_io.ml, src/map/map_store.ml, test/map.sh, test/release-sync.sh",
+        "acceptance": {
+          "objective": "Prevent a canceled map with an advanced target.",
+          "prove_by": [
+            "./test/map.sh",
+            "./test/release-sync.sh"
+          ],
+          "done_when": "A barrier immediately after claim blocks cancellation. Kill after CAS, rerun under lock and finalize once. A failed CAS spends both checks even with unchanged refs. Owner-only success installs once. Canceled and landed maps preserve E_ILLEGAL_EDGE without mutation.",
+          "trace": [
+            "claim → atomic ref change → ledger reconciliation"
+          ]
+        }
+      },
+      {
+        "node": "guide.1",
+        "title": "offer-learning-walkthrough",
+        "id": "node-guide-1-offer-learning-walkthrough",
+        "tldr": "Give the coordinator an exact sequence from terminal dispatch to optional reading.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-gate-3-recover-review-desk",
+          "node-start-2-recover-terminal-desk"
+        ],
+        "intent": "Skill edits only. Keep serial merges and Stage A; on reviewed maps route code fixes through graded nodes. Run the independent static red chair last, report Stage B without a new gate. Neither interactive nor unattended mode substitutes owner judgment.",
+        "output": "skills/induct-map/SKILL.md, skills/induct-human-in-loop/SKILL.md",
+        "acceptance": {
+          "objective": "Distinguish each owner action from grading in both skills.",
+          "prove_by": [
+            "./test/skills.sh",
+            "grep -F 'review_pending' skills/induct-map/SKILL.md",
+            "grep -F 'walkthrough' skills/induct-human-in-loop/SKILL.md"
+          ],
+          "done_when": "Examples show the retry sequence, failure without a reviewer, optional exact-revision packet, separate evidence link, question versus explicit hold, safe resumption and distinct owner release. Walk the action table with no reader, unfinished reading, an unanswered question and explicit pause during gate. Remove the overlay’s owner-as-grader fallback for mandatory cold reviews. Only explicit hold persists after the gate; resume grants no release.",
+          "trace": [
+            "review result → optional offer → separate authorization"
+          ]
+        }
+      },
+      {
+        "node": "flow.1",
+        "title": "prove-terminal-sequence",
+        "id": "node-flow-1-prove-terminal-sequence",
+        "tldr": "Exercise a combined-only defect, fix, cold recheck and owner release in isolation.",
+        "kind": "code",
+        "lane": "high-blast-radius",
+        "depends_on": [
+          "node-guide-1-offer-learning-walkthrough",
+          "node-release-4-recover-promotion-claim"
+        ],
+        "intent": "Register a scratch-host suite with isolated refs, BP3_DB, desks, completions and install roots. Use deterministic child fixtures and a small declared gate, never recursive make. Distinguish fixture proof from live review.",
+        "output": "test/engineering-flow.sh, test/suites.tsv",
+        "acceptance": {
+          "objective": "Observe the complete negative and recovery paths.",
+          "prove_by": [
+            "./test/engineering-flow.sh",
+            "make check-full"
+          ],
+          "done_when": "Exercise explicit bootstrap at H with one existing start, no redispatch or double advancement. Trace the ordered checks with and without a reader. Show a node hunk changed by integration and a missing packet without blocking release. Test questions, unfinished reading, explicit hold during check and explicit resume with scripted coordinator turns against the skills. Confirm no reading event grants release. Exercise superseding a graded fix, repeat gate and review, refresh the packet. After recorded drift restore refs: old proof still fails. Match a newly approved release with no effects on the real host.",
+          "trace": [
+            "combined failure → fix → repeat checks → fresh packet"
+          ]
+        }
+      }
+    ]
+  },
+  "blast_radius": {
+    "surfaces": [
+      "src/map/quest_map.ml",
+      "src/map/quest_map_io.ml",
+      "src/map/map_store.ml",
+      "src/map/map_release_io.ml",
+      "skills/induct-map/SKILL.md",
+      "skills/induct-human-in-loop/SKILL.md",
+      "test/map.sh",
+      "test/release-door.sh",
+      "test/unit/test_map.ml",
+      "test/engineering-flow.sh",
+      "test/suites.tsv",
+      "src/quest/main.ml",
+      "src/quest/worktree.ml",
+      "src/quest/release_io.ml",
+      "test/worktree.sh",
+      "test/release-sync.sh"
+    ],
+    "backwards_compat": "Only reviewed maps require new evidence and fast-forward promotion. Preserve legacy reads and ordinary map and release fixtures.",
+    "rollback": "Stop reviewed dispatch and promotion. Revert CLI and skills together without deleting map history. Hold reviewed maps until independent proof is repeated; reconcile any completed ref transaction before retry."
+  }
+}
