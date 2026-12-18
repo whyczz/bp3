@@ -219,7 +219,7 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
         if (active > peak) peak = active;
         setTimeout(() => {
           active--;
-          resolve({ session_id: sid, exit_code: 0, final_text: "ok-" + sid, tokens_in: 10, tokens_out: 5, wall_s: 0.01 });
+          resolve({ session_id: sid, exit_code: 0, final_text: "ok-" + sid, missing_verdict: false, tokens_in: 10, tokens_out: 5, wall_s: 0.01 });
         }, 15);
       }),
     });
@@ -243,7 +243,7 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
         spawned++;
         return {
           kill: () => {},
-          promise: Promise.resolve({ session_id: sid, exit_code: 0, final_text: "ok", tokens_in: 1, tokens_out: 1, wall_s: 0 }),
+          promise: Promise.resolve({ session_id: sid, exit_code: 0, final_text: "ok", missing_verdict: false, tokens_in: 1, tokens_out: 1, wall_s: 0 }),
         };
       };
       const reg = new SubagentRegistry(spawner, {});
@@ -266,12 +266,12 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
       let done!: (r: SubagentResult) => void;
       const promise = new Promise<SubagentResult>((resolve) => {
         done = resolve;
-        resolvers.push(() => resolve({ session_id: sid, exit_code: 0, final_text: "done", tokens_in: 1, tokens_out: 1, wall_s: 0 }));
+        resolvers.push(() => resolve({ session_id: sid, exit_code: 0, final_text: "done", missing_verdict: false, tokens_in: 1, tokens_out: 1, wall_s: 0 }));
       });
       return {
         kill: () => {
           kills++;
-          done({ session_id: sid, exit_code: 130, final_text: "killed", tokens_in: 0, tokens_out: 0, wall_s: 0 });
+          done({ session_id: sid, exit_code: 130, final_text: "killed", missing_verdict: true, tokens_in: 0, tokens_out: 0, wall_s: 0 });
         },
         promise,
       };
@@ -312,7 +312,7 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
       let done!: (r: SubagentResult) => void;
       const promise = new Promise<SubagentResult>((resolve) => { done = resolve; });
       return {
-        kill: () => done({ session_id: sid, exit_code: 130, final_text: "killed", tokens_in: 0, tokens_out: 0, wall_s: 0 }),
+        kill: () => done({ session_id: sid, exit_code: 130, final_text: "killed", missing_verdict: true, tokens_in: 0, tokens_out: 0, wall_s: 0 }),
         promise,
       };
     };
@@ -360,6 +360,7 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
           session_id: sid,
           exit_code: 0,
           final_text: "ok",
+          missing_verdict: false,
           tokens_in: 1,
           tokens_out: 1,
           wall_s: 0,
@@ -493,6 +494,8 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
     const utf8Res = await utf8Handle.promise;
     assert.equal(utf8Res.exit_code, 0);
     assert.equal(utf8Res.final_text, "shipped 🚀 日本語");
+    assert.equal(utf8Res.missing_verdict, false);
+    assert.equal(utf8Res.stderr, undefined);
     assert.equal(utf8Res.final_text.includes("\uFFFD"), false);
     assert.equal(utf8Res.tokens_in, 12);
     assert.equal(utf8Res.tokens_out, 7);
@@ -507,8 +510,22 @@ describe("subagent.ts SubagentRegistry & Pi extension", () => {
     const errHandle = nodeSpawner(["-e", stderrScript], os.tmpdir(), "stderr-1", process.env);
     const errRes = await errHandle.promise;
     assert.equal(errRes.exit_code, 2);
-    assert.equal(errRes.final_text.endsWith("TAIL_MARKER"), true);
-    assert.equal(errRes.final_text.length, 32 * 1024);
+    assert.equal(errRes.final_text, "");
+    assert.equal(errRes.missing_verdict, true);
+    assert.equal(errRes.stderr?.endsWith("TAIL_MARKER"), true);
+    assert.equal(errRes.stderr?.length, 32 * 1024);
+
+    // Ticket #114: exit 0 with stderr warning and empty stdout must NOT conflate stderr into final_text
+    const emptyExit0Script = `
+      process.stderr.write("Warning: session warning only\\n");
+      process.exit(0);
+    `;
+    const emptyHandle = nodeSpawner(["-e", emptyExit0Script], os.tmpdir(), "empty-0", process.env);
+    const emptyRes = await emptyHandle.promise;
+    assert.equal(emptyRes.exit_code, 0);
+    assert.equal(emptyRes.final_text, "");
+    assert.equal(emptyRes.missing_verdict, true);
+    assert.equal(emptyRes.stderr, "Warning: session warning only");
   });
 
   it("kills child and spawned grandchild via POSIX process group on cancel", async () => {

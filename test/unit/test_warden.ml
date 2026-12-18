@@ -9,10 +9,12 @@ let sample ?(quest = "q1") ?(node = "n1") ?(cycle = 1) ?(run = "agy:c1")
   { Metrics.metric; quest; node; cycle; run; model; value; at; source }
 
 let entry ?(ts = "2026-11-23T12:00:00Z") ?(to_ = "") ?(cycle = 1) ?commit
-    ?(verdict = "") ?(reason = "") ?(refused = false) ?(err = "") ?(rule_ids = []) edge =
+    ?(verdict = "") ?(reason = "") ?(refused = false) ?(err = "") ?(rule_ids = [])
+    ?(mechanical = false) edge =
   { Warden.le_ts = ts; le_edge = edge; le_to = to_; le_cycle = cycle;
     le_commit = commit; le_verdict = verdict; le_reason = reason;
-    le_refused = refused; le_error_code = err; le_rule_ids = rule_ids }
+    le_refused = refused; le_error_code = err; le_rule_ids = rule_ids;
+    le_mechanical = mechanical }
 
 let clean_entries ?(ts = "2026-11-23T12:00:00Z") () = [
   entry ~ts ~to_:"todo" "create";
@@ -3403,8 +3405,68 @@ let case_ticket_115_red_ink_window_bounds_and_unverified_negative _ =
   assert_bool "missing associated LGTM still fires red_ink_lgtm_unverified"
     (has_rule "red_ink_lgtm_unverified" fs)
 
+let case_partial_specialist_coverage_and_mechanical_delta_roster _ =
+  let spec_raw =
+    {|{"version":1,"quest":"q-cov","status":"proposed","title":"Cov","tldr":"t","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[
+      {"id":"npart","title":"Part","tldr":"Partial 1/2 cycle.","kind":"code","lane":"standard","intent":"i","output":"a.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},
+      {"id":"nmech","title":"Mech","tldr":"Mechanical c2 cycle.","kind":"code","lane":"standard","intent":"i","output":"b.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},
+      {"id":"nleg","title":"Leg","tldr":"Legacy grade-only cycle.","kind":"code","lane":"standard","intent":"i","output":"c.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}
+    ]}}|} in
+  let spec = Result.get_ok (Quest_spec.parse_string spec_raw) in
+  (* 1. Standard node with 1/2 roles measured -> flags coverage_gap naming craft *)
+  let n_part = clean_node ~node:"npart" ~lane:(Some "standard")
+    ~samples:[
+      sample ~node:"npart" ~cycle:1 "grade.wall_s" 50.;
+      sample ~node:"npart" ~cycle:1 "grade.roles" 1.;
+      sample ~node:"npart" ~cycle:1 "grade.role.correctness" 1.;
+      sample ~node:"npart" ~cycle:1 "author.wall_s" 100.;
+    ] () in
+  (* 2. Standard node: c1 mechanical needs_fix (both roles), c2 correctness-only -> 0 coverage_gap *)
+  let n_mech = clean_node ~node:"nmech" ~lane:(Some "standard")
+    ~entries:[
+      entry ~ts:"2026-12-18T10:00:00Z" ~cycle:1 ~to_:"todo" "create";
+      entry ~ts:"2026-12-18T10:05:00Z" ~cycle:1 ~to_:"handed_off" ~commit:"aaaaaaa" "handoff";
+      entry ~ts:"2026-12-18T10:06:00Z" ~cycle:2 ~to_:"todo" ~verdict:"needs_fix" ~mechanical:true ~reason:"mech" "grade";
+      entry ~ts:"2026-12-18T10:10:00Z" ~cycle:2 ~to_:"handed_off" ~commit:"bbbbbbb" "handoff";
+      entry ~ts:"2026-12-18T10:11:00Z" ~cycle:2 ~to_:"landed" ~verdict:"ship" ~reason:"ok" "grade";
+    ]
+    ~samples:[
+      sample ~node:"nmech" ~cycle:1 "grade.wall_s" 50.;
+      sample ~node:"nmech" ~cycle:1 "grade.roles" 2.;
+      sample ~node:"nmech" ~cycle:1 "grade.role.correctness" 1.;
+      sample ~node:"nmech" ~cycle:1 "grade.role.craft" 1.;
+      sample ~node:"nmech" ~cycle:1 "author.wall_s" 100.;
+      sample ~node:"nmech" ~cycle:2 "grade.wall_s" 30.;
+      sample ~node:"nmech" ~cycle:2 "grade.roles" 1.;
+      sample ~node:"nmech" ~cycle:2 "grade.role.correctness" 1.;
+      sample ~node:"nmech" ~cycle:2 "author.wall_s" 40.;
+    ] () in
+  (* 3. Legacy grade.*-only cycle with grade.roles = 2 and zero grade.role.* -> 0 coverage_gap *)
+  let n_leg = clean_node ~node:"nleg" ~lane:(Some "standard")
+    ~samples:[
+      sample ~node:"nleg" ~cycle:1 "grade.wall_s" 60.;
+      sample ~node:"nleg" ~cycle:1 "grade.roles" 2.;
+      sample ~node:"nleg" ~cycle:1 "author.wall_s" 120.;
+    ] () in
+  let qe = mk_quest ~quest:"q-cov" ~quest_spec:(Some spec) ~nodes:[ n_part; n_mech; n_leg ] () in
+  let fs = Warden.run (mk_ev [ qe ]) in
+  let cov_fs = List.filter (fun (f : Warden.finding) -> f.rule = "coverage_gap") fs in
+  assert_equal ~printer:string_of_int 1 (List.length cov_fs);
+  let f = List.hd cov_fs in
+  assert_equal ~printer:Fun.id "npart" f.node;
+  assert_equal ~printer:string_of_int 1 f.cycle;
+  assert_bool "finding names missing craft role" (Tx.contains f.observed "craft");
+  assert_bool "finding reports 1/2 roles" (Tx.contains f.observed "1/2");
+  (* effective_cycle_roles uses mechanical_delta (1 role) on c2 when grade.roles is absent *)
+  let n_mech_no_roles = { n_mech with ne_samples = [] } in
+  assert_equal 1
+    (Warden.effective_cycle_roles ~graders:Backpack.default_execution_graders qe n_mech_no_roles ~cycle:2);
+  assert_equal 2
+    (Warden.effective_cycle_roles ~graders:Backpack.default_execution_graders qe n_mech_no_roles ~cycle:1)
+
 let suite =
   "warden" >::: [
+    "case_partial_specialist_coverage_and_mechanical_delta_roster" >:: case_partial_specialist_coverage_and_mechanical_delta_roster;
     "case_ticket_115_red_ink_window_bounds_and_unverified_negative" >:: case_ticket_115_red_ink_window_bounds_and_unverified_negative;
     "case_ticket_118_stacked_ancestor_multi_active_quest" >:: case_ticket_118_stacked_ancestor_multi_active_quest;
     "case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second" >:: case_ticket_100_bound_author_steer_steps_pre_induct_foreign_legacy_and_same_second;

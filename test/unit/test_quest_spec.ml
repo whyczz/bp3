@@ -92,9 +92,18 @@ let case_parse_valid_spec_and_render_acceptance _ =
       assert_equal 4 (List.length (Quest_spec.nodes spec));
       let ex = Option.get (Quest_spec.find_node spec "node-ex-1-probe") in
       assert_equal Store.Explore ex.kind;
+      assert_equal "standard" ex.lane;
+      assert_equal true ex.lane_explicit;
       assert_equal (Some "p99 < 50ms") ex.target;
       assert_equal (Some 2) ex.max_iterations;
       let r1 = Option.get (Quest_spec.find_node spec "node-r-1-research") in
+      assert_equal "micro" r1.lane;
+      assert_equal true r1.lane_explicit;
+      let r1_alias = Option.get (Quest_spec.find_node spec "r.1") in
+      assert_equal r1.id r1_alias.id;
+      let c1 = Option.get (Quest_spec.find_node spec "node-c-1-build") in
+      assert_equal "standard" c1.lane;
+      assert_equal false c1.lane_explicit;
       let acc = Quest_spec.render_acceptance r1 in
       assert_bool "trace included" (has acc "Design trace:" && has acc "$ bp3 q demo n r1 e handoff -> landed");
       assert_bool "objective included" (has acc "- **objective:** Ground downstream spec");
@@ -188,7 +197,7 @@ let law_topo_sort_places_every_dep_before_dependent =
   let open QCheck2.Gen in
   let mk_node id deps =
     { Quest_spec.id; node = id; title = id; tldr = None; kind = Store.Code; lane = "standard";
-      depends_on = deps; intent = "i"; output = "o";
+      lane_explicit = true; depends_on = deps; intent = "i"; output = "o";
       acceptance = { objective = "o"; prove_by = ["p"]; done_when = "d"; trace = [] };
       target = None; max_iterations = None; notes = []; chapters = None } in
   let dag_gen =

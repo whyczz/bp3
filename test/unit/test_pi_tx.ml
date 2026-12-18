@@ -318,7 +318,7 @@ let case_stored_helper_handoff _ =
   let sha = "820c14ab7b401727254ed3b5c3931d2acaf60fe1" in
   let at time = "2026-12-15T19:14:" ^ time ^ "Z" in
   let edge time e c =
-    ("nd", { Metrics.e_ts = at time; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" }) in
+    ("nd", { Metrics.e_ts = at time; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None }) in
   let edges = [ edge "00" "create" None; edge "04" "handoff" (Some sha) ] in
   let run = "grade-nd-c1-a1" in
   let child ?(quest = "q") ?(commit = sha) () =
@@ -633,9 +633,131 @@ let case_pi_codemode_wrapped_receipts_multistep_and_spanning_window _ =
   assert_bool "wrapped git-show +/- diff lines stay rejected"
     (not (Pi_tx.casts_handoff tx_diff ~quest:"q-cm2" ~node:"n-cm" ~commit:sha ~from:t0 ~upto:t1))
 
+let case_pi_check_integrity_and_has_verdict_output _ =
+  let clean = Pi_tx.parse (Gen.text grader) in
+  assert_equal (Ok ()) (Pi_tx.check_integrity clean);
+  assert_bool "clean has verdict output" (Pi_tx.has_verdict_output clean);
+  let swap i line l = List.mapi (fun j x -> if j = i then line else x) l in
+  let bad_u = Pi_tx.parse (Gen.text (swap 6 (assistant ~id:"a2" ~ts:"2026-11-21T12:00:43.500Z"
+    ~u:(usage ~total:999 (120, 5, 0, 0)) (120, 5, 0, 0)) grader)) in
+  assert_equal (Error "bad_usage") (Pi_tx.check_integrity bad_u);
+  assert_bool "self_checks wraps check_integrity (bad_usage)" (not (Pi_tx.self_checks bad_u));
+  let unpaired = Pi_tx.parse (Gen.text (List.filteri (fun j _ -> j <> 4) grader)) in
+  assert_equal (Error "missing_tool_result") (Pi_tx.check_integrity unpaired);
+  assert_bool "self_checks wraps check_integrity (missing_tool_result)" (not (Pi_tx.self_checks unpaired));
+  (* Empty-verdict runs: zero assistant messages or blank/toolCall-only assistant content *)
+  let no_ast = Pi_tx.parse (Gen.text [ header "e0"; user ~ts:"2026-11-21T12:00:01.000Z" "Grade nd at abc1234." ]) in
+  assert_equal (Ok ()) (Pi_tx.check_integrity no_ast);
+  assert_bool "no assistant -> has_verdict_output=false" (not (Pi_tx.has_verdict_output no_ast));
+  let blank_ast = Pi_tx.parse (Gen.text [
+    header "e1";
+    user ~ts:"2026-11-21T12:00:01.000Z" "Grade nd at abc1234.";
+    msg ~id:"a1" ~ts:"2026-11-21T12:00:02.000Z" [
+      ("role", s "assistant"); ("model", s "gpt-6.1-sol");
+      ("content", `List [ `Assoc [ ("type", s "text"); ("text", s "   \n ") ] ]);
+      ("usage", usage (10, 0, 0, 0));
+    ];
+  ]) in
+  assert_equal (Ok ()) (Pi_tx.check_integrity blank_ast);
+  assert_bool "whitespace-only assistant -> has_verdict_output=false" (not (Pi_tx.has_verdict_output blank_ast))
+
+let case_session_bound_codemode_handoffs _ =
+  let sha1 = "aa11bb22cc33dd44ee55ff6677889900aabbccdd" in
+  let sha2 = "11223344556677889900aabbccddeeff00112233" in
+  let at time = "2026-12-18T12:00:" ^ time ^ "Z" in
+  (* 1. edges_of_text parses session_id and author_spans propagates a_session_id *)
+  let ledger_text =
+    String.concat "\n" [
+      {|{"ts":"2026-12-18T12:00:00Z","edge":"create","cycle":1,"to":"todo"}|};
+      Printf.sprintf {|{"ts":"2026-12-18T12:00:10Z","edge":"handoff","cycle":1,"commit":"%s","to":"handed_off","session_id":"pi-desk-a"}|} sha1;
+    ] in
+  let parsed_edges = Metrics.edges_of_text ledger_text in
+  let spans = Metrics.author_spans ~node:"n1" (List.map (fun e -> ("n1", e)) parsed_edges) in
+  assert_equal ~printer:string_of_int 1 (List.length spans);
+  assert_equal (Some "pi-desk-a") (List.hd spans).a_session_id;
+  (* 2. Codemode helper invocation without expanded bp3 handoff text or JSON receipt
+        joins strictly by session_id *)
+  let make_opaque_cm_session ~sid ~ts_start ~ts_call ~ts_res ~tokens_in =
+    let call =
+      msg ~id:("a_" ^ sid) ~ts:(at ts_call) [
+        ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+        ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s ("c_" ^ sid)); ("name", s "codemode");
+                                     ("arguments", `Assoc [ ("code", s "await runHelper('submit');") ]) ] ]);
+        ("usage", `Assoc [ ("input", `Int tokens_in); ("output", `Int 20); ("cacheRead", `Int 0);
+                           ("cacheWrite", `Int 0); ("totalTokens", `Int (tokens_in + 20)) ]) ] in
+    let res = tool_result_text ~id:("r_" ^ sid) ~ts:(at ts_res) ~call_id:("c_" ^ sid) ~name:"codemode" "ok" in
+    Metrics_io.Pi_s (sid ^ ".jsonl", Pi_tx.parse (Gen.text [ header sid; user ~ts:(at ts_start) "work"; call; res ])) in
+  let sess_a = make_opaque_cm_session ~sid:"pi-desk-a" ~ts_start:"01" ~ts_call:"05" ~ts_res:"10" ~tokens_in:111 in
+  let sess_b = make_opaque_cm_session ~sid:"pi-desk-b" ~ts_start:"01" ~ts_call:"05" ~ts_res:"10" ~tokens_in:222 in
+  (* Peer session that even casts a legacy handoff for n1 — bound span must NEVER fall back to it *)
+  let peer_legacy_cast =
+    let call =
+      msg ~id:"a_peer" ~ts:(at "05") [
+        ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+        ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s "c_peer"); ("name", s "bash");
+                                     ("arguments", `Assoc [ ("command", s ("bp3 q q-par n n1 e handoff --commit " ^ sha1 ^ " --reason x")) ]) ] ]);
+        ("usage", `Assoc [ ("input", `Int 333); ("output", `Int 20); ("cacheRead", `Int 0);
+                           ("cacheWrite", `Int 0); ("totalTokens", `Int 353) ]) ] in
+    let res = tool_result_text ~id:"r_peer" ~ts:(at "10") ~call_id:"c_peer" ~name:"bash"
+        ("{\"ok\":true,\"quest\":\"q-par\",\"node\":\"n1\",\"state\":\"handed_off\",\"commit\":\"" ^ sha1 ^ "\"}") in
+    Metrics_io.Pi_s ("pi-desk-b.jsonl", Pi_tx.parse (Gen.text [ header "pi-desk-b"; user ~ts:(at "01") "work"; call; res ])) in
+  let mk_edge ?sid node time e c =
+    (node, { Metrics.e_ts = at time; e_edge = e; e_cycle = 1; e_commit = c; e_to = "";
+             e_decider = ""; e_mechanical = false; e_session_id = sid }) in
+  let par_edges = [
+    mk_edge "n1" "00" "create" None;
+    mk_edge "n2" "00" "create" None;
+    mk_edge ~sid:"pi-desk-a" "n1" "10" "handoff" (Some sha1);
+    mk_edge ~sid:"pi-desk-b" "n2" "10" "handoff" (Some sha2);
+  ] in
+  let res_both = Metrics_io.author_pass "q-par" par_edges [ sess_a; sess_b ] in
+  let samples_a, _, tally_a = Hashtbl.find res_both "n1" in
+  let samples_b, _, tally_b = Hashtbl.find res_both "n2" in
+  assert_equal ~msg:"desk a authored" ~printer:string_of_int 1 tally_a.authored;
+  assert_equal ~msg:"desk a missing" ~printer:string_of_int 0 tally_a.author_missing;
+  assert_bool "desk a tokens_in=111"
+    (List.exists (fun (m : Metrics.sample) -> m.metric = "author.tokens_in" && m.value = 111. && m.run = "pi:pi-desk-a") samples_a);
+  assert_equal ~msg:"desk b authored" ~printer:string_of_int 1 tally_b.authored;
+  assert_bool "desk b tokens_in=222"
+    (List.exists (fun (m : Metrics.sample) -> m.metric = "author.tokens_in" && m.value = 222. && m.run = "pi:pi-desk-b") samples_b);
+  (* 3. Removing bound session yields author_missing = 1 with ZERO fallback onto overlapping peer *)
+  let res_removed = Metrics_io.author_pass "q-par" par_edges [ peer_legacy_cast ] in
+  let samples_miss, _, tally_miss = Hashtbl.find res_removed "n1" in
+  assert_equal ~msg:"missing bound session stays author_missing=1" ~printer:string_of_int 1 tally_miss.author_missing;
+  assert_equal ~msg:"no fallback authored=0" ~printer:string_of_int 0 tally_miss.authored;
+  assert_equal [] samples_miss;
+  (* 4. Bound session outside time window does not match *)
+  let sess_a_late = make_opaque_cm_session ~sid:"pi-desk-a" ~ts_start:"30" ~ts_call:"35" ~ts_res:"40" ~tokens_in:111 in
+  let _, _, tally_late = Hashtbl.find (Metrics_io.author_pass "q-par" par_edges [ sess_a_late ]) "n1" in
+  assert_equal ~msg:"non-overlapping bound session stays author_missing=1" ~printer:string_of_int 1 tally_late.author_missing;
+  (* 5. Negative unbound (session_id = None) with two opaque adjacent sessions stays author_missing *)
+  let unbound_edges = [
+    mk_edge "n1" "00" "create" None;
+    mk_edge "n1" "10" "handoff" (Some sha1);
+  ] in
+  let _, _, tally_unbound = Hashtbl.find (Metrics_io.author_pass "q-par" unbound_edges [ sess_a; sess_b ]) "n1" in
+  assert_equal ~msg:"unbound opaque sessions stay author_missing=1" ~printer:string_of_int 1 tally_unbound.author_missing;
+  (* Unbound with two legacy-matching sessions stays author_ambiguous = 1 *)
+  let peer_legacy_2 =
+    let call =
+      msg ~id:"a_peer2" ~ts:(at "06") [
+        ("role", s "assistant"); ("model", s "claude-sonnet-4-6");
+        ("content", `List [ `Assoc [ ("type", s "toolCall"); ("id", s "c_peer2"); ("name", s "bash");
+                                     ("arguments", `Assoc [ ("command", s ("bp3 q q-par n n1 e handoff --commit " ^ sha1 ^ " --reason y")) ]) ] ]);
+        ("usage", `Assoc [ ("input", `Int 444); ("output", `Int 20); ("cacheRead", `Int 0);
+                           ("cacheWrite", `Int 0); ("totalTokens", `Int 464) ]) ] in
+    let res = tool_result_text ~id:"r_peer2" ~ts:(at "10") ~call_id:"c_peer2" ~name:"bash"
+        ("{\"ok\":true,\"quest\":\"q-par\",\"node\":\"n1\",\"state\":\"handed_off\",\"commit\":\"" ^ sha1 ^ "\"}") in
+    Metrics_io.Pi_s ("pi-desk-c.jsonl", Pi_tx.parse (Gen.text [ header "pi-desk-c"; user ~ts:(at "01") "work"; call; res ])) in
+  let _, _, tally_ambig =
+    Hashtbl.find (Metrics_io.author_pass "q-par" unbound_edges [ peer_legacy_cast; peer_legacy_2 ]) "n1" in
+  assert_equal ~msg:"unbound competing legacy casts stay author_ambiguous=1" ~printer:string_of_int 1 tally_ambig.author_ambiguous
+
 let () =
   run_test_tt_main
     ("pi_tx" >::: [
+       "case_session_bound_codemode_handoffs" >:: case_session_bound_codemode_handoffs;
+       "case_pi_check_integrity_and_has_verdict_output" >:: case_pi_check_integrity_and_has_verdict_output;
        "case_pi_codemode_wrapped_receipts_multistep_and_spanning_window" >:: case_pi_codemode_wrapped_receipts_multistep_and_spanning_window;
        "case_pi_cd_stripped_cmd_head_and_intact_grade_steps" >:: case_pi_cd_stripped_cmd_head_and_intact_grade_steps;
        "case_ticket_ping_filtering_across_harnesses" >:: case_ticket_ping_filtering_across_harnesses;

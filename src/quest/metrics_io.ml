@@ -350,16 +350,22 @@ let report_for path tx =
        | Some id -> List.assoc_opt id reports
        | None -> None)
 
-let grade_samples q node (sp : Metrics.grade_span) ~run ~at ~roles (c : Tx.cost) =
+let grade_samples q node (sp : Metrics.grade_span) ~run ~at ~roles ?(role_names = []) (c : Tx.cost) =
   let mk m v = { Metrics.metric = "grade." ^ m; quest = q; node; cycle = sp.g_cycle;
                  run; model = c.model; value = v; at;
                  source = Metrics.grade_transcripts.c_name } in
   let i = float_of_int in
+  let role_rows =
+    role_names
+    |> List.filter (fun r -> List.mem r Backpack.valid_grade_roles)
+    |> Metrics.sort_roles
+    |> List.map (fun r -> mk ("role." ^ r) 1.) in
   [ mk "wall_s" c.wall_s; mk "active_s" c.active_s; mk "tool_calls" (i c.tool_calls); mk "context_end" (i c.context_end);
     mk "tokens_in" (i c.tokens_in); mk "tokens_out" (i c.tokens_out);
     mk "tokens_cache_read" (i c.tokens_cache_read); mk "tokens_cache_write" (i c.tokens_cache_write);
     mk "tool_s" c.tool_s; mk "tool_errors" (i c.tool_errors); mk "turns" (i c.turns);
     mk "roles" (i (max 1 roles)) ]
+  @ role_rows
 
 (* A grade transcript from any harness the scrape reads: Claude, pi, or agy. *)
 type grader = Claude of string * Claude_tx.tx | Pi of string * Pi_tx.tx | Agy of string * Agy_tx.tx
@@ -476,30 +482,96 @@ let mk_verified ~role ~node ~cycle ~path ~run ~cost ~at ~prompt ~events ~kind ~s
   { vr_role = role; vr_cost = cost; vr_run = run; vr_at = at; vr_prompt = prompt;
     vr_trace = tr; vr_kind = kind; vr_skipped_lines = skipped_lines }
 
-let verify_one_grader ~role node (sp : Metrics.grade_span) = function
+let attempt_re = Str.regexp "c[0-9]+-a\\([0-9]+\\)-\\(correctness\\|craft\\|red-chair\\)\\.md"
+let digest_re = Str.regexp "Digest: \\([0-9a-fA-F]+\\)"
+
+let extract_attempt_and_digest prompt =
+  let attempt =
+    try
+      ignore (Str.search_forward attempt_re prompt 0);
+      int_of_string_opt (Str.matched_group 1 prompt)
+    with Not_found -> None in
+  let digest =
+    try
+      ignore (Str.search_forward digest_re prompt 0);
+      let d = String.trim (Str.matched_group 1 prompt) in
+      if d <> "" then Some d else None
+    with Not_found -> None in
+  (attempt, digest)
+
+let extract_stub_desk prompt =
+  match String.split_on_char '\n' prompt with
+  | _ :: l2 :: _ ->
+      Str.split (Str.regexp_string " | ") l2
+      |> List.find_map (Util.strip_prefix ~prefix:"Desk: ")
+  | _ -> None
+
+let check_stub_digest ~role ~brief_i prompt =
+  match brief_i with
+  | None -> Ok ()
+  | Some bi ->
+      let _, digest_opt = extract_attempt_and_digest prompt in
+      (match digest_opt, Backpack.grade_role_of_string role with
+       | Some hex, Some gr ->
+           let desk = extract_stub_desk prompt in
+           let expected = Brief.digest_of (Brief.render ~role:gr ?desk bi) in
+           if hex = expected then Ok () else Error "digest_mismatch"
+       | _ -> Ok ())
+
+let grader_timestamps = function
+  | Claude (_, tx) -> (tx.first_ts, tx.last_ts)
+  | Pi (_, tx) -> (tx.first_ts, tx.last_ts)
+  | Agy (_, tx) -> (tx.first_ts, tx.last_ts)
+
+let is_clean_empty_verdict = function
+  | Pi (_, tx) -> Result.is_ok (Pi_tx.check_integrity tx) && not (Pi_tx.has_verdict_output tx)
+  | Claude _ | Agy _ -> false
+
+let verify_one_grader ~role ?brief_i node (sp : Metrics.grade_span) g =
+  let verify_digest skipped_lines prompt v =
+    match check_stub_digest ~role ~brief_i prompt with
+    | Ok () -> Ok v
+    | Error reason -> Error (skipped_lines, reason) in
+  match g with
   | Claude (path, tx) ->
       let cost = Claude_tx.cost tx and run = run_of_path path tx in
       let covered r = Claude_tx.parse ?until:(Tx.seconds r.Claude_tx.r_at) (read_file path) in
       (match report_for path tx with
-       | Some r when not (Claude_tx.checks (covered r) r) -> Error tx.skipped_lines
-       | Some _ ->
-           Ok (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
-                 ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Checked ~skipped_lines:tx.skipped_lines)
+       | Some r ->
+           let cut = covered r in
+           if cut.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+           else if not (Claude_tx.agrees (Claude_tx.cost cut) r) then
+             Error (tx.skipped_lines, "report_mismatch")
+           else
+             verify_digest tx.skipped_lines tx.first_prompt
+               (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
+                  ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Checked
+                  ~skipped_lines:tx.skipped_lines)
        | None ->
-           Ok (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
-                 ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Unchecked ~skipped_lines:tx.skipped_lines))
+           if tx.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+           else
+             verify_digest tx.skipped_lines tx.first_prompt
+               (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
+                  ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Unchecked
+                  ~skipped_lines:tx.skipped_lines))
   | Pi (path, tx) ->
-      if Pi_tx.self_checks tx then
-        let cost = Pi_tx.cost tx and run = pi_run_of_path path tx in
-        Ok (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
-              ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked ~skipped_lines:tx.skipped_lines)
-      else Error tx.skipped_lines
+      (match Pi_tx.check_integrity tx with
+       | Error reason -> Error (tx.skipped_lines, reason)
+       | Ok () ->
+           let cost = Pi_tx.cost tx and run = pi_run_of_path path tx in
+           verify_digest tx.skipped_lines tx.first_prompt
+             (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
+                ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked
+                ~skipped_lines:tx.skipped_lines))
   | Agy (path, tx) ->
-      if Agy_tx.self_checks tx then
+      if tx.bad_usage > 0 then Error (tx.skipped_lines, "bad_usage")
+      else if tx.msgs = [] then Error (tx.skipped_lines, "report_mismatch")
+      else
         let cost = Agy_tx.cost tx and run = "agy:" ^ tx.conv_id in
-        Ok (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
-              ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked ~skipped_lines:tx.skipped_lines)
-      else Error tx.skipped_lines
+        verify_digest tx.skipped_lines tx.first_prompt
+          (mk_verified ~role ~node ~cycle:sp.g_cycle ~path ~run ~cost ~at:tx.last_ts
+             ~prompt:tx.first_prompt ~events:tx.tool_events ~kind:`Self_checked
+             ~skipped_lines:tx.skipped_lines)
 
 (* Aggregate parallel multi-role specialist grader costs for one (node, cycle):
    tokens, tool_calls, turns, and tool_errors sum across roles; concurrent wall_s,
@@ -530,85 +602,116 @@ let aggregate_role_costs (first : verified_role) (rest : verified_role list) =
   } in
   (cost, primary.vr_run, latest_at)
 
-let role_rank = function
-  | "correctness" -> (0, "")
-  | "craft" -> (1, "")
-  | "red-chair" -> (2, "")
-  | r -> (3, r)
+let repo_execution_graders () =
+  match Backpack.load_opt (current_root ()) with
+  | Ok (Some cfg) -> cfg.Backpack.execution_graders
+  | Ok None | Error _ -> Backpack.default_execution_graders
 
-let sort_roles roles =
-  List.sort_uniq (fun a b -> compare (role_rank a) (role_rank b)) roles
+let quest_spec_for_cycle ~quest ~commit =
+  let qpath = Store.quest_json_path quest in
+  let raw_opt =
+    match commit with
+    | Some sha when sha <> "" -> (
+        match git_show sha qpath with
+        | Some _ as hit -> hit
+        | None -> read_file_opt (Filename.concat (current_root ()) qpath))
+    | _ -> read_file_opt (Filename.concat (current_root ()) qpath) in
+  match raw_opt with
+  | None -> None
+  | Some txt -> Result.to_option (Quest_spec.parse_string txt)
 
-let explicit_node_lane_of_json ~node j =
-  let canon = Store.canon_node_id node in
-  let nodes =
-    match j with
-    | `Assoc fs -> (
-        match List.assoc_opt "chapters" fs with
-        | Some (`Assoc ch) -> (
-            match List.assoc_opt "nodes" ch with
-            | Some (`List xs) -> xs
-            | _ -> [])
-        | _ -> [])
-    | _ -> [] in
-  List.find_map (fun nj ->
-      match nj with
-      | `Assoc fs ->
-          let id = match List.assoc_opt "id" fs with Some (`String s) -> s | _ -> "" in
-          let alias = match List.assoc_opt "node" fs with Some (`String s) -> s | _ -> "" in
-          if Store.canon_node_id id = canon
-             || (alias <> "" && Store.canon_node_id alias = canon)
-          then
-            match List.assoc_opt "lane" fs with
-            | Some (`String l) when List.mem l Quest_spec.valid_lanes -> Some l
-            | _ -> None
-          else None
-      | _ -> None) nodes
+let explicit_node_lane_for_cycle ~quest ~node ~commit =
+  match quest_spec_for_cycle ~quest ~commit with
+  | None -> None
+  | Some spec -> (
+      match Quest_spec.find_node spec node with
+      | Some n when n.lane_explicit -> Some n.lane
+      | Some _ | None -> None)
 
-let expected_roles_for_node ~quest ~node =
-  let path =
-    Filename.concat (Filename.concat (current_root ()) (Layout.quest_dir quest))
-      Layout.quest_json_file in
-  match read_file_opt path with
-  | None -> []
-  | Some txt -> (
-      match Yojson.Safe.from_string txt with
-      | j -> (
-          match explicit_node_lane_of_json ~node j with
-          | None -> []
-          | Some lane ->
-              let graders =
-                match Backpack.load_opt (current_root ()) with
-                | Ok (Some cfg) -> cfg.Backpack.execution_graders
-                | Ok None | Error _ -> Backpack.default_execution_graders in
-              Backpack.graders_for_lane ~graders lane
-              |> List.map (fun (r, _) -> Backpack.grade_role_to_string r))
-      | exception Yojson.Json_error _ -> [])
+let expected_roles_for_cycle_at ~graders ~quest ~node ~edges ~cycle ~commit =
+  let prev_mechanical = Metrics.prev_grade_mechanical ~edges ~cycle in
+  let explicit_lane =
+    if prev_mechanical then None
+    else explicit_node_lane_for_cycle ~quest ~node ~commit in
+  Metrics.expected_roles_for_cycle ~graders ~explicit_lane ~prev_mechanical
 
-let grade_pass_with ?(expected_roles = []) ~brief_inputs q node edges graders =
+let diagnose_near_miss ~node ~role (sp : Metrics.grade_span) all_graders =
+  let same_role =
+    List.filter (fun g -> grader_role ~node ~cycle:sp.g_cycle g = role) all_graders in
+  let time_miss =
+    List.find_opt (fun g ->
+        let prompt = grader_prompt g in
+        let (first_ts, last_ts) = grader_timestamps g in
+        Tx.prompt_names_grade prompt ~node ~commit:sp.g_commit
+        && not (Tx.span_in_window ~first_ts ~last_ts ~handed_at:sp.handed_at ~graded_at:sp.graded_at))
+      same_role in
+  match time_miss with
+  | Some g ->
+      let (att, dig) = extract_attempt_and_digest (grader_prompt g) in
+      (Some "time_window", att, dig)
+  | None ->
+      let commit_miss =
+        List.find_opt (fun g ->
+            let prompt = grader_prompt g in
+            let (first_ts, last_ts) = grader_timestamps g in
+            Tx.span_in_window ~first_ts ~last_ts ~handed_at:sp.handed_at ~graded_at:sp.graded_at
+            && Tx.has_word prompt node
+            && not (Tx.prompt_names_grade prompt ~node ~commit:sp.g_commit))
+          same_role in
+      (match commit_miss with
+       | Some g ->
+           let (att, dig) = extract_attempt_and_digest (grader_prompt g) in
+           (Some "commit_mismatch", att, dig)
+       | None -> (None, None, None))
+
+let grade_pass_with ?(expected_roles = []) ?expected_roles_for_span ~brief_inputs q node edges graders =
   let spans = Metrics.grade_spans edges in
   List.fold_left (fun (batch, traces, (t : Metrics.tally)) (sp : Metrics.grade_span) ->
       let t = { t with grades = t.grades + 1 } in
-      let by_role = claimants_by_role ~quest:q (Lazy.force graders) ~node sp in
-      let roles_to_check = sort_roles (expected_roles @ List.map fst by_role) in
+      let all_graders = Lazy.force graders in
+      let by_role = claimants_by_role ~quest:q all_graders ~node sp in
+      let span_expected =
+        match expected_roles_for_span with
+        | Some f -> f sp
+        | None -> expected_roles in
+      let roles_to_check = Metrics.sort_roles (span_expected @ List.map fst by_role) in
+      let brief_i_lazy = lazy (brief_inputs sp) in
       let (vrs_rev, issues_rev, skipped_delta, has_mismatched, has_ambiguous) =
         List.fold_left
           (fun (v_acc, i_acc, sl_acc, mis_acc, amb_acc) role ->
-            match Option.value (List.assoc_opt role by_role) ~default:[] with
+            let raw_claimants = Option.value (List.assoc_opt role by_role) ~default:[] in
+            let clean_empty, substantive_or_bad =
+              List.partition is_clean_empty_verdict raw_claimants in
+            let i_acc =
+              List.fold_left (fun acc g ->
+                  let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
+                  { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
+                    rj_status = "empty_verdict"; rj_claimants = 1;
+                    rj_reason = None; rj_attempt; rj_digest } :: acc)
+                i_acc clean_empty in
+            match substantive_or_bad with
             | [] ->
+                let (rj_reason, rj_attempt, rj_digest) =
+                  if clean_empty <> [] then (None, None, None)
+                  else diagnose_near_miss ~node ~role sp all_graders in
                 let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                           rj_status = "unmeasured"; rj_claimants = 0 } in
+                           rj_status = "unmeasured"; rj_claimants = 0;
+                           rj_reason; rj_attempt; rj_digest } in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, amb_acc)
             | [ g ] -> (
-                match verify_one_grader ~role node sp g with
+                let brief_i = Lazy.force brief_i_lazy in
+                match verify_one_grader ~role ~brief_i node sp g with
                 | Ok v -> (v :: v_acc, i_acc, sl_acc + v.vr_skipped_lines, mis_acc, amb_acc)
-                | Error sl ->
+                | Error (sl, reason) ->
+                    let (rj_attempt, rj_digest) = extract_attempt_and_digest (grader_prompt g) in
                     let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                               rj_status = "mismatched"; rj_claimants = 1 } in
+                               rj_status = "mismatched"; rj_claimants = 1;
+                               rj_reason = Some reason; rj_attempt; rj_digest } in
                     (v_acc, rj :: i_acc, sl_acc + sl, true, amb_acc))
             | gs ->
                 let rj = { Metrics.rj_cycle = sp.g_cycle; rj_role = role;
-                           rj_status = "ambiguous"; rj_claimants = List.length gs } in
+                           rj_status = "ambiguous"; rj_claimants = List.length gs;
+                           rj_reason = None; rj_attempt = None; rj_digest = None } in
                 (v_acc, rj :: i_acc, sl_acc, mis_acc, true))
           ([], [], 0, false, false) roles_to_check in
       let vrs = List.rev vrs_rev in
@@ -622,11 +725,12 @@ let grade_pass_with ?(expected_roles = []) ~brief_inputs q node edges graders =
             if List.for_all (fun v -> v.vr_kind = `Checked) vrs then { t with checked = t.checked + 1 }
             else if List.exists (fun v -> v.vr_kind = `Unchecked) vrs then { t with unchecked = t.unchecked + 1 }
             else { t with self_checked = t.self_checked + 1 } in
-          let brief_i = brief_inputs sp in
+          let brief_i = Lazy.force brief_i_lazy in
           let t =
             List.fold_left (fun acc v -> brief_check_inputs brief_i v.vr_prompt acc) t vrs in
           let new_traces = List.map (fun v -> v.vr_trace) vrs in
-          (batch @ grade_samples q node sp ~run ~at ~roles:(List.length vrs) cost,
+          let role_names = List.map (fun v -> v.vr_role) vrs in
+          (batch @ grade_samples q node sp ~run ~at ~roles:(List.length vrs) ~role_names cost,
            List.rev_append new_traces traces,
            t)
       | [] ->
@@ -637,10 +741,14 @@ let grade_pass_with ?(expected_roles = []) ~brief_inputs q node edges graders =
           (batch, traces, t)) ([], [], Metrics.zero) spans
 
 let grade_pass q node edges graders =
-  let expected_roles = expected_roles_for_node ~quest:q ~node in
+  let graders_cfg = repo_execution_graders () in
+  let expected_roles_for_span (sp : Metrics.grade_span) =
+    let commit = if sp.g_commit = "" then None else Some sp.g_commit in
+    expected_roles_for_cycle_at ~graders:graders_cfg ~quest:q ~node ~edges
+      ~cycle:sp.g_cycle ~commit in
   let brief_inputs (sp : Metrics.grade_span) =
     Brief.inputs ~quest:q ~node ~cycle:sp.g_cycle ~commit:sp.g_commit ~upto:(Some sp.handed_at) in
-  grade_pass_with ~expected_roles ~brief_inputs q node edges graders
+  grade_pass_with ~expected_roles_for_span ~brief_inputs q node edges graders
 
 (* ---------- author windows (scrape.2 + agy.1) ---------- *)
 
@@ -661,11 +769,58 @@ let session_key = function
   | Agy_s (_, tx) -> "agy:" ^ tx.conv_id
   | Pi_s (path, tx) -> pi_run_of_path path tx
 
+let session_id_of = function
+  | Claude_s (_, s) -> s.s_id
+  | Agy_s (_, tx) -> tx.conv_id
+  | Pi_s (path, tx) ->
+      if tx.session <> "" then tx.session
+      else
+        let b = Filename.basename path in
+        let stem = if Filename.check_suffix b ".jsonl" then Filename.chop_suffix b ".jsonl" else b in
+        (match String.index_opt stem '_' with
+         | Some i when i + 1 < String.length stem -> String.sub stem (i + 1) (String.length stem - i - 1)
+         | _ -> stem)
+
+let session_overlaps ~from ~upto = function
+  | Pi_s (_, px) -> Pi_tx.overlaps ~from ~upto px
+  | Claude_s (_, cs) ->
+      List.exists (fun (t, _) -> t >= from && t < upto +. 1.) cs.s_marks
+      || List.exists (fun (e : Tx.tool_event) ->
+             e.te_start < upto +. 1. && Float.max e.te_start e.te_end >= from) cs.s_events
+  | Agy_s (_, ax) ->
+      List.exists (fun t -> t >= from && t < upto +. 1.) ax.stamps
+      || List.exists (fun (a, b) -> a < upto +. 1. && Float.max a b >= from) ax.tool_spans
+
 let session_casts s ~quest ~node ~commit ~from ~upto =
   match s with
   | Claude_s (_, cs) -> Claude_tx.casts_handoff cs ~quest ~node ~commit ~from ~upto
   | Agy_s (_, ax) -> Agy_tx.casts_handoff ax ~quest ~node ~commit ~from ~upto
   | Pi_s (_, px) -> Pi_tx.casts_handoff px ~quest ~node ~commit ~from ~upto
+
+(* Match one author span to its owning session(s).
+   When the handoff ledger event bound a sanitized PI_SESSION_ID, match strictly
+   by session_id + time overlap with zero fallback to legacy casts_handoff (#110).
+   Legacy spans (a_session_id = None) continue using casts_handoff/helper matching. *)
+let match_author_sessions ~quest ~node ~(sp : Metrics.author_span) ~from ~upto ~children sessions =
+  match sp.a_session_id with
+  | Some sid ->
+      List.filter_map (fun s ->
+          if session_id_of s = sid && session_overlaps ~from ~upto s
+          then Some (s, None)
+          else None) sessions
+  | None ->
+      let claims s =
+        let regular =
+          if session_casts s ~quest ~node ~commit:sp.a_commit ~from ~upto then [s, None]
+          else [] in
+        (* Keep each dispatch distinct, even within a single session. *)
+        match s with
+        | Pi_s (_, tx) ->
+            Pi_tx.helper_handoff_steps tx ~children ~quest ~node ~cycle:sp.a_cycle
+              ~commit:sp.a_commit ~upto
+            |> List.fold_left (fun acc step -> (s, Some step) :: acc) regular
+        | _ -> regular in
+      List.concat_map claims sessions
 
 (* Every handoff of the quest, in time order, finds the one session
    that cast it; each session's windows are then assigned together so
@@ -680,18 +835,7 @@ let author_pass q all sessions =
   let found = List.map (fun (n, (sp : Metrics.author_span)) ->
       match Tx.seconds sp.a_from, Tx.seconds sp.a_upto with
       | Some from, Some upto ->
-          let claims s =
-            let regular =
-              if session_casts s ~quest:q ~node:n ~commit:sp.a_commit ~from ~upto then [s, None]
-              else [] in
-            (* Keep each dispatch distinct, even within a single session. *)
-            match s with
-            | Pi_s (_, tx) ->
-                Pi_tx.helper_handoff_steps tx ~children ~quest:q ~node:n ~cycle:sp.a_cycle
-                  ~commit:sp.a_commit ~upto
-                |> List.fold_left (fun acc step -> (s, Some step) :: acc) regular
-            | _ -> regular in
-          (n, sp, List.concat_map claims sessions)
+          (n, sp, match_author_sessions ~quest:q ~node:n ~sp ~from ~upto ~children sessions)
       | _ -> (n, sp, [])) spans in
   let per_session = Hashtbl.create 4 and helper_steps = Hashtbl.create 4 in
   List.iter (fun (n, (sp : Metrics.author_span), ss) -> match ss with
@@ -952,38 +1096,96 @@ let scrape q ~dirs ~pi_dirs ?(agy_dirs = []) () =
 
 let num v = if Float.is_integer v && Float.abs v < 1e15 then `Int (int_of_float v) else `Float v
 
-(* nodes -> cycles -> grade|author|timing -> fields; grade and author
-   carry their model and run, timing (derived from the ledger) none *)
-let node_view samples =
-  let cycles = List.sort_uniq compare (List.map (fun (s : Metrics.sample) -> s.cycle) samples) in
+(* nodes -> cycles -> grade|author|timing|coverage -> fields; grade and author
+   carry their model and run, timing (derived from the ledger) none;
+   grade.role.* rows are projected into coverage and filtered out of .grade. *)
+let node_view ?(coverage_by_cycle = []) samples =
+  let cycles =
+    List.sort_uniq compare
+      (List.map (fun (s : Metrics.sample) -> s.cycle) samples
+       @ List.map fst coverage_by_cycle) in
   `Assoc [ ("cycles", `Assoc (List.map (fun c ->
-       let in_c = List.filter (fun (s : Metrics.sample) -> s.cycle = c) samples in
+       let in_c =
+         List.filter (fun (s : Metrics.sample) ->
+             s.cycle = c && not (Metrics.is_grade_role_metric s.metric)) samples in
        let kinds = List.sort_uniq compare (List.map (fun (s : Metrics.sample) ->
            List.hd (String.split_on_char '.' s.metric)) in_c) in
-       (string_of_int c, `Assoc (List.map (fun k ->
-            let mine = List.filter (fun (s : Metrics.sample) ->
-                String.starts_with ~prefix:(k ^ ".") s.metric) in_c in
-            let field (s : Metrics.sample) =
-              (String.sub s.metric (String.length k + 1) (String.length s.metric - String.length k - 1), num s.value) in
-            let first = List.hd mine in
-            if k = "cycle" then ("timing", `Assoc (List.map field mine))
-            else (k, `Assoc (List.map field mine @ [ ("model", json_str first.model); ("run", json_str first.run) ])))
-          kinds))) cycles)) ]
+       let kind_fields =
+         List.map (fun k ->
+           let mine = List.filter (fun (s : Metrics.sample) ->
+               String.starts_with ~prefix:(k ^ ".") s.metric) in_c in
+           let field (s : Metrics.sample) =
+             (String.sub s.metric (String.length k + 1) (String.length s.metric - String.length k - 1), num s.value) in
+           let first = List.hd mine in
+           if k = "cycle" then ("timing", `Assoc (List.map field mine))
+           else (k, `Assoc (List.map field mine @ [ ("model", json_str first.model); ("run", json_str first.run) ])))
+         kinds in
+       let cov_fields =
+         match List.assoc_opt c coverage_by_cycle with
+         | Some cc -> [ ("coverage", Metrics.cycle_coverage_to_json cc) ]
+         | None -> [] in
+       (string_of_int c, `Assoc (kind_fields @ cov_fields))) cycles)) ]
 
-(* derive.1: per node, the stored samples plus the derived timing, and
-   a roll-up; per quest, the roll-up of every node. Nothing derived is
+let coverage_for_node ~graders ~quest ~node ~edges ~samples ~derived =
+  let span_commits =
+    Metrics.grade_spans edges
+    |> List.map (fun (sp : Metrics.grade_span) -> (sp.g_cycle, sp.g_commit)) in
+  let handoff_commits =
+    edges
+    |> List.filter_map (fun (e : Metrics.edge) ->
+           if e.e_edge = "handoff" then Some (e.e_cycle, Option.value e.e_commit ~default:"")
+           else None) in
+  let all_cycles =
+    List.sort_uniq Int.compare
+      (List.map fst span_commits
+       @ List.map fst handoff_commits
+       @ List.map (fun (s : Metrics.sample) -> s.cycle) (samples @ derived)) in
+  let commit_for c =
+    match List.assoc_opt c span_commits with
+    | Some sha when sha <> "" -> Some sha
+    | _ ->
+        (match List.assoc_opt c handoff_commits with
+         | Some sha when sha <> "" -> Some sha
+         | _ -> None) in
+  List.filter_map (fun c ->
+      let expected =
+        expected_roles_for_cycle_at ~graders ~quest ~node ~edges ~cycle:c
+          ~commit:(commit_for c) in
+      if expected = [] then None
+      else Some (c, Metrics.cycle_coverage ~expected ~samples ~cycle:c))
+    all_cycles
+
+let count_partial_grades ~samples coverage_by_cycle =
+  let has_grade_in c =
+    List.exists (fun (s : Metrics.sample) ->
+        s.cycle = c && String.starts_with ~prefix:"grade." s.metric) samples in
+  List.fold_left (fun acc (c, (cc : Metrics.cycle_coverage)) ->
+      if has_grade_in c && not cc.cc_complete then acc + 1 else acc)
+    0 coverage_by_cycle
+
+(* derive.1: per node, the stored samples plus the derived timing, coverage,
+   and roll-up; per quest, the roll-up of every node. Nothing derived is
    written: it is computed from samples and ledger at each read. *)
 let view q =
+  let graders_cfg = repo_execution_graders () in
   let nodes = List.map (fun n ->
       let edges = Metrics.edges_of_text (node_text q n) in
-      (n, edges, read_samples q n, Metrics.derive_timing ~quest:q ~node:n edges)) (Store.list_nodes q) in
-  let all_edges = List.concat_map (fun (_, es, _, _) -> es) nodes in
-  let all_samples = List.concat_map (fun (_, _, ss, _) -> ss) nodes in
+      let samples = read_samples q n in
+      let derived = Metrics.derive_timing ~quest:q ~node:n edges in
+      let coverage = coverage_for_node ~graders:graders_cfg ~quest:q ~node:n ~edges ~samples ~derived in
+      let partial = count_partial_grades ~samples coverage in
+      (n, edges, samples, derived, coverage, partial)) (Store.list_nodes q) in
+  let all_edges = List.concat_map (fun (_, es, _, _, _, _) -> es) nodes in
+  let all_samples = List.concat_map (fun (_, _, ss, _, _, _) -> ss) nodes in
+  let total_partial = List.fold_left (fun acc (_, _, _, _, _, p) -> acc + p) 0 nodes in
   `Assoc [ ("ok", `Bool true); ("quest", json_str q);
-           ("rollup", Metrics.rollup_json (Metrics.rollup ~edges:all_edges all_samples));
-           ("nodes", `Assoc (List.map (fun (n, edges, samples, derived) ->
-                (n, match node_view (samples @ derived) with
-                 | `Assoc fs -> `Assoc (fs @ [ ("rollup", Metrics.rollup_json (Metrics.rollup ~edges samples)) ])
+           ("rollup", Metrics.rollup_json ~partial_grades:total_partial
+                        (Metrics.rollup ~edges:all_edges all_samples));
+           ("nodes", `Assoc (List.map (fun (n, edges, samples, derived, coverage, partial) ->
+                (n, match node_view ~coverage_by_cycle:coverage (samples @ derived) with
+                 | `Assoc fs ->
+                     `Assoc (fs @ [ ("rollup", Metrics.rollup_json ~partial_grades:partial
+                                                 (Metrics.rollup ~edges samples)) ])
                  | v -> v)) nodes)) ]
 
 let scrape_view q ~dirs ~pi_dirs ?(agy_dirs = []) () =

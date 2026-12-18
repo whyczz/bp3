@@ -25,6 +25,8 @@ export interface SubagentResult {
   readonly session_id: string;
   readonly exit_code: number;
   readonly final_text: string;
+  readonly missing_verdict: boolean;
+  readonly stderr?: string;
   readonly tokens_in: number;
   readonly tokens_out: number;
   readonly wall_s: number;
@@ -195,11 +197,14 @@ export function createPiSpawner(
         terminator.clearTimer();
         const parsed = parser.finish();
         const wallS = Math.round(((Date.now() - startMs) / 1000) * 1000) / 1000;
-        const finalText = parsed.finalText || stderr.trim();
+        const finalText = parsed.finalText;
+        const trimmedStderr = stderr.trim();
         resolve({
           session_id: sessionId,
           exit_code: code,
           final_text: finalText,
+          missing_verdict: finalText.trim() === "",
+          ...(trimmedStderr !== "" ? { stderr: trimmedStderr } : {}),
           tokens_in: parsed.tokensIn,
           tokens_out: parsed.tokensOut,
           wall_s: wallS,
@@ -282,6 +287,7 @@ export class SubagentRegistry {
           session_id: sessionIds[idx],
           exit_code: 130,
           final_text: "canceled",
+          missing_verdict: true,
           tokens_in: 0,
           tokens_out: 0,
           wall_s: 0,

@@ -167,4 +167,84 @@ expect "cmw read-only n2 author_missing=1" "1" "$(jq -r '.nodes.n2.author_missin
 cmw_read=$(bp q q-cmw metrics r)
 expect "cmw spanning n1 tokens_in=210" "210" "$(jq -r '.nodes.n1.cycles["1"].author.tokens_in' <<< "$cmw_read")"
 
+# Ticket #110: session-bound codemode helper handoffs via PI_SESSION_ID (strict session_id match,
+# zero fallback onto overlapping peer, invalid PI_SESSION_ID ignored without blocking handoff).
+mkdir -p "$work/pi-bound"
+bp q c q-bound-a --type default >/dev/null
+bp q q-bound-a c n1 --kind code >/dev/null
+bp q c q-bound-b --type default >/dev/null
+bp q q-bound-b c n1 --kind code >/dev/null
+bp q c q-unbound --type default >/dev/null
+bp q q-unbound c n1 --kind code >/dev/null
+t_b_start=$(now_iso)
+sleep 1
+
+echo ba1 >> a.txt; git add a.txt; git commit -qm ba1
+sha_ba1=$(git rev-parse HEAD)
+t_ba1=$(now_iso)
+PI_SESSION_ID=pi-bound-a bp q q-bound-a n n1 e handoff --commit "$sha_ba1" --reason "bound a" >/dev/null
+PI_SESSION_ID=pi-bound-b bp q q-bound-b n n1 e handoff --commit "$sha_ba1" --reason "bound b" >/dev/null
+# Invalid PI_SESSION_ID must not block handoff and must be omitted from ledger
+PI_SESSION_ID="../bad id" bp q q-unbound n n1 e handoff --commit "$sha_ba1" --reason "invalid sid" >/dev/null
+sleep 1
+bp q q-bound-a n n1 e grade --verdict ship --reason "ok" >/dev/null
+bp q q-bound-b n n1 e grade --verdict ship --reason "ok" >/dev/null
+bp q q-unbound n n1 e grade --verdict ship --reason "ok" >/dev/null
+
+# Opaque codemode helper calls: no expanded bp3 handoff command, no handoff JSON receipt.
+cat > "$work/pi-bound/2026-12-18T12-00-00-000Z_pi-bound-a.jsonl" <<EOF
+{"type":"session","id":"pi-bound-a","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_b_start","message":{"role":"user","content":"run q-bound-a"}}
+{"type":"message","id":"a1","timestamp":"$t_ba1","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c1","name":"codemode","arguments":{"code":"await runOpaqueHelper();"}}],"usage":{"input":130,"output":25,"cacheRead":0,"cacheWrite":0,"totalTokens":155}}}
+{"type":"message","id":"r1","timestamp":"$t_ba1","message":{"role":"toolResult","toolCallId":"c1","toolName":"codemode","content":[{"type":"text","text":"done"}],"isError":false}}
+EOF
+
+# Peer session pi-bound-b ALSO contains a legacy bash handoff string for q-bound-a to prove zero fallback.
+cat > "$work/pi-bound/2026-12-18T12-00-00-000Z_pi-bound-b.jsonl" <<EOF
+{"type":"session","id":"pi-bound-b","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_b_start","message":{"role":"user","content":"run q-bound-b"}}
+{"type":"message","id":"a1","timestamp":"$t_ba1","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c2","name":"codemode","arguments":{"code":"await runOpaqueHelperB();"}}],"usage":{"input":240,"output":35,"cacheRead":0,"cacheWrite":0,"totalTokens":275}}}
+{"type":"message","id":"r1","timestamp":"$t_ba1","message":{"role":"toolResult","toolCallId":"c2","toolName":"codemode","content":[{"type":"text","text":"done"}],"isError":false}}
+EOF
+
+scrape_ba=$(bp q q-bound-a metrics scrape --pi-dir "$work/pi-bound")
+expect "bound-a scrape ok" "true" "$(jq -r '.ok' <<< "$scrape_ba")"
+expect "bound-a authored=1" "1" "$(jq -r '.nodes.n1.authored' <<< "$scrape_ba")"
+expect "bound-a author_missing=0" "0" "$(jq -r '.nodes.n1.author_missing' <<< "$scrape_ba")"
+read_ba=$(bp q q-bound-a metrics r)
+expect "bound-a run=pi:pi-bound-a" "pi:pi-bound-a" "$(jq -r '.nodes.n1.cycles["1"].author.run' <<< "$read_ba")"
+expect "bound-a tokens_in=130" "130" "$(jq -r '.nodes.n1.cycles["1"].author.tokens_in' <<< "$read_ba")"
+
+scrape_bb=$(bp q q-bound-b metrics scrape --pi-dir "$work/pi-bound")
+expect "bound-b scrape ok" "true" "$(jq -r '.ok' <<< "$scrape_bb")"
+expect "bound-b authored=1" "1" "$(jq -r '.nodes.n1.authored' <<< "$scrape_bb")"
+read_bb=$(bp q q-bound-b metrics r)
+expect "bound-b run=pi:pi-bound-b" "pi:pi-bound-b" "$(jq -r '.nodes.n1.cycles["1"].author.run' <<< "$read_bb")"
+expect "bound-b tokens_in=240" "240" "$(jq -r '.nodes.n1.cycles["1"].author.tokens_in' <<< "$read_bb")"
+
+# Unbound quest (invalid PI_SESSION_ID ignored) with two overlapping opaque sessions stays author_missing=1
+scrape_unb=$(bp q q-unbound metrics scrape --pi-dir "$work/pi-bound")
+expect "unbound invalid-sid authored=0" "0" "$(jq -r '.nodes.n1.authored' <<< "$scrape_unb")"
+expect "unbound invalid-sid author_missing=1" "1" "$(jq -r '.nodes.n1.author_missing' <<< "$scrape_unb")"
+
+# Remove bound session pi-bound-a (even if peer has legacy match for q-bound-miss) -> author_missing=1, zero fallback
+mkdir -p "$work/pi-bound-missing"
+bp q c q-bound-miss --type default >/dev/null
+bp q q-bound-miss c n1 --kind code >/dev/null
+t_miss_start=$(now_iso)
+sleep 1
+t_miss=$(now_iso)
+PI_SESSION_ID=pi-bound-a bp q q-bound-miss n n1 e handoff --commit "$sha_ba1" --reason "bound miss" >/dev/null
+sleep 1
+bp q q-bound-miss n n1 e grade --verdict ship --reason "ok" >/dev/null
+cat > "$work/pi-bound-missing/2026-12-18T12-00-00-000Z_pi-bound-b.jsonl" <<EOF
+{"type":"session","id":"pi-bound-b","cwd":"$work/repo"}
+{"type":"message","id":"u1","timestamp":"$t_miss_start","message":{"role":"user","content":"peer"}}
+{"type":"message","id":"a1","timestamp":"$t_miss","message":{"role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"toolCall","id":"c3","name":"bash","arguments":{"command":"bp3 q q-bound-miss n n1 e handoff --commit $sha_ba1 --reason peer"}}],"usage":{"input":999,"output":10,"cacheRead":0,"cacheWrite":0,"totalTokens":1009}}}
+{"type":"message","id":"r1","timestamp":"$t_miss","message":{"role":"toolResult","toolCallId":"c3","toolName":"bash","content":[{"type":"text","text":"{\\"ok\\":true,\\"quest\\":\\"q-bound-miss\\",\\"node\\":\\"n1\\",\\"state\\":\\"handed_off\\",\\"commit\\":\\"$sha_ba1\\"}"}],"isError":false}}
+EOF
+scrape_miss=$(bp q q-bound-miss metrics scrape --pi-dir "$work/pi-bound-missing")
+expect "bound-miss authored=0 (zero fallback)" "0" "$(jq -r '.nodes.n1.authored' <<< "$scrape_miss")"
+expect "bound-miss author_missing=1" "1" "$(jq -r '.nodes.n1.author_missing' <<< "$scrape_miss")"
+
 echo "pi-metrics tests: ok ($n assertions)"

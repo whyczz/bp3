@@ -205,6 +205,13 @@ it never words the grader's brief either.
   - `high-blast-radius` nodes -> `correctness`: `"flash"`, `craft`: `"pro"`, `red-chair`: `"pro"`
   - `c2+` mechanical delta re-grades (`mechanical_delta`, following a `--mechanical`
     `needs_fix`) -> `correctness`: `Model: "flash"`
+  When Pi's `bp3_subagent` returns `missing_verdict: true` (exit `0` with
+  empty `final_text` and separate `stderr`), never treat `stderr` warnings
+  as a verdict: re-dispatch that single role once on a fresh attempt
+  (`--attempt 2` / `a2`) with a fresh `--session-id`. Integrity-clean
+  empty runs isolate as `status: "empty_verdict"` so the single fresh
+  retry joins cleanly, while corrupt empty runs fail `mismatched` and two
+  substantive verdicts stay `ambiguous`.
 - **Single aggregated cast**: at the cast boundary, wait for EVERY
   specialist role spawned for the attempt and collapse all role verdicts
   into ONE 1-shot
@@ -250,7 +257,13 @@ it never words the grader's brief either.
   claim the same role), and each author window by its handoff cast. It writes
   wall, active and tool seconds for authors, and wall and tool
   seconds for graders, and counts `brief_verbatim` or
-  `brief_edited`. The scrape writes `bp3.sqlite` `metrics` samples and
+  `brief_edited`. Per-cycle rosters resolve historically (so `c2+`
+  `mechanical_delta` cycles expect `correctness` only), partial
+  specialist coverage surfaces in `metrics r` (`coverage`,
+  `partial_grades`) and `bp3 warden` (`coverage_gap`), failed joins
+  expose exact invariants in `role_joins[].reason`, and
+  `PI_SESSION_ID`-bound `codemode` handoffs join strictly by
+  `session_id`. The scrape writes `bp3.sqlite` `metrics` samples and
   moves no edge; it is evidence, never a gate: a `mismatched` grade
   is reported, and so is an edited brief; neither changes the
   verdict or blocks the land.

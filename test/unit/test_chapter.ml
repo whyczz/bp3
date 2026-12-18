@@ -65,6 +65,7 @@ let mk_node ?(id = "node-core-1-engine") ?(node = "core.1") ?(tldr = Some "Imple
     tldr;
     kind;
     lane;
+    lane_explicit = true;
     depends_on;
     intent;
     output;

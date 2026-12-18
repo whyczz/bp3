@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-18-pi-metrics-scrape-fidelity",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Pi Metrics Scrape Fidelity, Partial Specialist Coverage, and Empty-Verdict Retry Handling",
   "tldr": "Make Pi metrics scraping cycle-roster-aware, expose exact mismatch invariants and partial specialist coverage, detect empty exit-0 verdicts, and bind codemode handoffs by session.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [108, 109, 110, 113, 114],
+  "closes_tickets": [ 108, 109, 110, 113, 114 ],
   "chapters": {
     "shape": {
       "problem": "Field runs across Book Eater quests exposed five compounding gaps in Pi metrics scraping and specialist accounting: (1) `metrics_io.ml` resolves one static expected-role roster from the working tree's `quest.json` per node, so `mechanical_delta` follow-up cycles falsely report `craft` as `unmeasured` (#108); (2) `verify_one_grader` collapses distinct verification failures into an opaque `Error tx.skipped_lines`, leaving operators blind to which invariant failed after delayed Pi waits (#109); (3) Pi `codemode` helpers calling literal `bp3 q ... e handoff` via `tools.bash` leave author windows unattributed (`coverage_gap`) because transcript tool calls record only the helper invocation (#110); (4) when 1 of 2 expected specialist roles joins cleanly, `metrics r` and `bp3 warden` still look 100% complete (`13/13 grades measured`) while silently dropping the missing role (#113); and (5) `extensions/bp3/subagent.ts` falls back `parsed.finalText || stderr.trim()` on exit 0, masking warning-only empty runs so a fresh `a2` retry collides with `a1` as `ambiguous` (#114).",
@@ -36,23 +36,13 @@
         "mode": "full",
         "summary": "Completed full Entry Pass (`codebase-spirit` || `external-sota` || `simplifier`) and Cold Exit Pass (`red-chair` || `simplifier`) over `src/quest/{metrics,metrics_io,pi_tx,tx,brief,main,store,quest_spec,backpack,hooks}.ml`, `src/warden/{warden,warden_io}.ml`, and `extensions/bp3/{subagent,tiers,index}.ts`. Confirmed all 5 tickets stem from three shared root seams: static node-level role resolution, opaque/lossy verifier + stderr-as-verdict fallback, and post-hoc codemode command scraping without session-to-handoff binding.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "src/quest/metrics.ml",
-          "src/quest/metrics_io.ml",
-          "src/quest/pi_tx.ml",
-          "src/quest/tx.ml",
-          "src/quest/brief.ml",
-          "src/quest/main.ml",
-          "src/quest/store.ml",
-          "src/quest/quest_spec.ml",
-          "src/quest/backpack.ml",
-          "src/quest/hooks.ml",
-          "src/warden/warden.ml",
-          "src/warden/warden_io.ml",
-          "extensions/bp3/subagent.ts",
-          "extensions/bp3/tiers.ts",
-          "extensions/bp3/index.ts"
+          "backpack.json", "context.json", "src/quest/metrics.ml",
+          "src/quest/metrics_io.ml", "src/quest/pi_tx.ml", "src/quest/tx.ml",
+          "src/quest/brief.ml", "src/quest/main.ml", "src/quest/store.ml",
+          "src/quest/quest_spec.ml", "src/quest/backpack.ml",
+          "src/quest/hooks.ml", "src/warden/warden.ml",
+          "src/warden/warden_io.ml", "extensions/bp3/subagent.ts",
+          "extensions/bp3/tiers.ts", "extensions/bp3/index.ts"
         ],
         "sota_refs": [
           {
@@ -202,8 +192,7 @@
             "  then isolate clean empty_verdict vs substantive",
             "        ├─ 1 substantive -> verify_one_grader -> Ok(grade.* + grade.role.<r>) | Err(reason)",
             "        ├─ 0 substantive -> unmeasured (+ near-miss reason)",
-            "        └─ 2+ substantive -> ambiguous",
-            "        │",
+            "        └─ 2+ substantive -> ambiguous", "        │",
             "        ▼",
             "  metrics r (coverage on all cycles; grade.role.* filtered from .grade) + bp3 warden"
           ]
@@ -320,8 +309,7 @@
       "open_questions": [],
       "context_citations": [
         "review-loops.evidence-not-done-every",
-        "orchestration.exact-work-lives-in",
-        "storage.databases-show-up-with"
+        "orchestration.exact-work-lives-in", "storage.databases-show-up-with"
       ]
     },
     "nodes": [
@@ -361,10 +349,7 @@
             "Updated `test/unit/test_quest_spec.ml` and `test/unit/test_chapter.ml` record literals compile and pass."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first unit proofs.",
-          "trace": [
-            "Ticket #108",
-            "Ticket #113"
-          ]
+          "trace": [ "Ticket #108", "Ticket #113" ]
         }
       },
       {
@@ -404,10 +389,7 @@
             "OUnit2 + `test/warden.sh` fixture: `bp3 warden` flags `coverage_gap` naming `craft` on partial 1/2 cycle, 0 findings on complete `mechanical_delta` c2 and legacy `grade.*`-only cycles."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs covering #108 and #113.",
-          "trace": [
-            "Ticket #108",
-            "Ticket #113"
-          ]
+          "trace": [ "Ticket #108", "Ticket #113" ]
         }
       },
       {
@@ -452,10 +434,7 @@
             "OUnit2 tests in `test/unit/test_metrics.ml` proving 1 clean empty-verdict `a1` + 1 valid `a2` ship records `status = \"empty_verdict\"` for `a1` and joins `a2`, while 2 valid ships on the same commit remain `ambiguous` (`claimants = 2`)."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs across OCaml unit tests and `test/pi-ext.sh`.",
-          "trace": [
-            "Ticket #109",
-            "Ticket #114"
-          ]
+          "trace": [ "Ticket #109", "Ticket #114" ]
         }
       },
       {
@@ -501,9 +480,7 @@
             "Negative fixture with `session_id = None` and two adjacent sessions -> stays `author_missing` or `author_ambiguous`."
           ],
           "done_when": "`./scripts/receipt` exits 0 with red-first proofs in `test/unit/test_pi_tx.ml` and `test/pi-metrics.sh`.",
-          "trace": [
-            "Ticket #110"
-          ]
+          "trace": [ "Ticket #110" ]
         }
       },
       {
@@ -527,10 +504,7 @@
           ],
           "done_when": "`./scripts/receipt` exits 0 with zero edits under `src/` or `scripts/`.",
           "trace": [
-            "Ticket #108",
-            "Ticket #109",
-            "Ticket #110",
-            "Ticket #113",
+            "Ticket #108", "Ticket #109", "Ticket #110", "Ticket #113",
             "Ticket #114"
           ]
         }

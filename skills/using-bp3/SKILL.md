@@ -145,9 +145,21 @@ General coding in this repo does not need this skill.
    gate); report exactly what ran.
 8. Measure with `./bin/bp3 q <quest> metrics r`: what each grade
    and author cycle cost (wall, tool calls, tokens), each
-   cycle's time in todo and handed_off, and node and quest
+   cycle's time in todo and handed_off, per-cycle specialist
+   `coverage` (`expected_roles`, `measured_roles`, `missing_roles`,
+   `complete`) plus rollup `partial_grades` (projected from
+   cycle-aware `mechanical_delta` rosters and `grade.role.<role>`
+   samples, with missing roles surfaced in `bp3 warden`
+   `coverage_gap`), and node and quest
    roll-ups. `./bin/bp3 q <quest> metrics scrape` collects from
-   Claude Code, pi, and agy transcripts and is safe to re-run; it exits 1
+   Claude Code, pi, and agy transcripts and is safe to re-run; it
+   joins `PI_SESSION_ID`-bound `codemode` handoffs strictly by
+   `session_id` (zero legacy fallback when bound), isolates clean
+   exit-0 no-text runs as `status: "empty_verdict"` so one fresh
+   retry joins cleanly, reports exact violated invariants in
+   `role_joins[].reason` (`bad_usage`, `missing_tool_result`,
+   `report_mismatch`, `time_window`, `commit_mismatch`,
+   `digest_mismatch`), and exits 1
    when a number could not be checked and was not written (a
    grade transcript that disagrees with the harness report, or
    an author window holding a usage-less line), which is

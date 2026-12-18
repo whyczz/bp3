@@ -398,7 +398,14 @@ describe("statusline.ts & hooks.ts", () => {
 
 import * as os from "node:os";
 import { runAskQuestion, type AskUi } from "../ask.ts";
-import bp3Extension, { applyFsmSection, canonicalizePath, computeNextBlueprintContent } from "../index.ts";
+import bp3Extension, {
+  applyFsmSection,
+  canonicalizePath,
+  computeNextBlueprintContent,
+  injectSessionIdCommand,
+  installBp3,
+  sanitizeSessionId,
+} from "../index.ts";
 
 describe("ask.ts runAskQuestion", () => {
   const noopUi: AskUi = {
@@ -726,5 +733,58 @@ describe("index.ts path canonicalization & blueprint edit projection", () => {
     assert.equal(updateRetryTracker(t, "dune test", false), null);
     assert.equal(isNodeFinOutput('{"ok":true,"fin":"node_fin"}'), true);
     assert.equal(isNodeFinOutput('{"ok":true,"state":"handed_off"}'), false);
+  });
+
+  it("injects sanitized PI_SESSION_ID per bash tool_call across concurrent instances without mutating process.env", () => {
+    assert.equal(sanitizeSessionId("sess-123_a.b"), "sess-123_a.b");
+    assert.equal(sanitizeSessionId("../escape"), undefined);
+    assert.equal(sanitizeSessionId("has space"), undefined);
+    assert.equal(sanitizeSessionId("bad';echo hi"), undefined);
+    assert.equal(injectSessionIdCommand("bp3 q r", "sess-1"), "export PI_SESSION_ID='sess-1'\nbp3 q r");
+    assert.equal(
+      injectSessionIdCommand("export PI_SESSION_ID='sess-1'\nbp3 q r", "sess-1"),
+      "export PI_SESSION_ID='sess-1'\nbp3 q r",
+    );
+    assert.equal(injectSessionIdCommand("bp3 q r", "../bad"), "bp3 q r");
+
+    const prevEnv = process.env.PI_SESSION_ID;
+    delete process.env.PI_SESSION_ID;
+    try {
+      const makeInst = () => {
+        const hooks = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+        installBp3({
+          on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => { hooks.set(name, fn); },
+          registerCommand: () => {},
+          registerTool: () => {},
+        } as unknown as Parameters<typeof installBp3>[0]);
+        return hooks;
+      };
+      const hooksA = makeInst();
+      const hooksB = makeInst();
+      const inputA: Record<string, unknown> = { command: "bp3 q q1 n n1 e handoff --commit abc" };
+      const inputB: Record<string, unknown> = { command: "bp3 q q2 n n2 e handoff --commit def" };
+      const badInput: Record<string, unknown> = { command: "echo hi" };
+
+      hooksA.get("tool_call")!(
+        { type: "tool_call", toolName: "bash", toolCallId: "tc-a", parentToolCallId: "cm-1", input: inputA },
+        { cwd: "/tmp", sessionManager: { getSessionId: () => "pi-sess-A" } },
+      );
+      hooksB.get("tool_call")!(
+        { type: "tool_call", toolName: "bash", toolCallId: "tc-b", input: inputB },
+        { cwd: "/tmp", sessionManager: { getSessionId: () => "pi-sess-B" } },
+      );
+      hooksA.get("tool_call")!(
+        { type: "tool_call", toolName: "bash", toolCallId: "tc-bad", input: badInput },
+        { cwd: "/tmp", sessionManager: { getSessionId: () => "../bad id" } },
+      );
+
+      assert.equal(inputA.command, "export PI_SESSION_ID='pi-sess-A'\nbp3 q q1 n n1 e handoff --commit abc");
+      assert.equal(inputB.command, "export PI_SESSION_ID='pi-sess-B'\nbp3 q q2 n n2 e handoff --commit def");
+      assert.equal(badInput.command, "echo hi");
+      assert.equal(process.env.PI_SESSION_ID, undefined);
+    } finally {
+      if (prevEnv !== undefined) process.env.PI_SESSION_ID = prevEnv;
+      else delete process.env.PI_SESSION_ID;
+    }
   });
 });

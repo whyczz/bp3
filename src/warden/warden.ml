@@ -34,6 +34,7 @@ type ledger_entry = {
   le_refused : bool;
   le_error_code : string;
   le_rule_ids : string list;
+  le_mechanical : bool;
 }
 
 type feedback_record = {
@@ -241,19 +242,23 @@ let entries_of_text text =
              let reason = str_field "reason" j in
              let err_code = extract_error_code j raw_edge reason in
              let refused = raw_edge = "refused" || bool_field "refused" j || err_code <> "" in
+             let verdict = str_field "verdict" j in
+             let le_mechanical =
+               edge = "grade" && verdict = "needs_fix" && str_field "fix_class" j = "mechanical" in
              Some {
                le_ts = str_field "ts" j;
                le_edge = edge;
                le_to = Store.fold_state_name (str_field "to" j);
                le_cycle = int_field "cycle" 1 j;
                le_commit = str_opt_field "commit" j;
-               le_verdict = str_field "verdict" j;
+               le_verdict = verdict;
                le_reason = reason;
                le_refused = refused;
                le_error_code = err_code;
                le_rule_ids = str_list_field "rule_ids" j;
+               le_mechanical;
              }
-           with _ -> None)
+           with Yojson.Json_error _ -> None)
 
 (* Pair each grade entry with the cycle of its preceding handoff so
    needs_fix lines (which carry cycle + 1 in bp3 ledgers) report the
@@ -443,10 +448,55 @@ let effective_role_count ~graders (qe : quest_evidence) (ne : node_evidence) =
   | Some n -> n
   | None -> node_role_count ~graders qe ne.ne_node
 
+let metrics_edges_of_entries (entries : ledger_entry list) : Metrics.edge list =
+  entries
+  |> List.filter (fun e -> not e.le_refused)
+  |> List.map (fun e ->
+         { Metrics.e_ts = e.le_ts; e_edge = e.le_edge; e_cycle = e.le_cycle;
+           e_commit = e.le_commit; e_to = e.le_to; e_decider = "";
+           e_mechanical = e.le_mechanical;
+           e_session_id = None })
+
+let node_explicit_lane (qe : quest_evidence) (ne : node_evidence) =
+  match Option.bind qe.qe_quest_spec (fun spec -> Quest_spec.find_node spec ne.ne_node) with
+  | Some ns -> if ns.Quest_spec.lane_explicit then Some ns.Quest_spec.lane else None
+  | None -> None
+
+let expected_roles_for_node_cycle ~graders (qe : quest_evidence) (ne : node_evidence) ~cycle =
+  let edges = metrics_edges_of_entries ne.ne_entries in
+  let prev_mechanical = Metrics.prev_grade_mechanical ~edges ~cycle in
+  let explicit_lane =
+    if prev_mechanical then None else node_explicit_lane qe ne in
+  Metrics.expected_roles_for_cycle ~graders ~explicit_lane ~prev_mechanical
+
 let effective_cycle_roles ~graders (qe : quest_evidence) (ne : node_evidence) ~cycle =
   match max_roles_in_samples ~cycle ne.ne_samples with
   | Some n -> n
-  | None -> effective_role_count ~graders qe ne
+  | None ->
+      (match expected_roles_for_node_cycle ~graders qe ne ~cycle with
+       | (_ :: _) as rs -> List.length rs
+       | [] -> effective_role_count ~graders qe ne)
+
+let partial_grade_roles ~graders (qe : quest_evidence) (ne : node_evidence) :
+    (int * string list * string list) list =
+  let edges = metrics_edges_of_entries ne.ne_entries in
+  let grade_cycles =
+    Metrics.grade_spans edges
+    |> List.map (fun (sp : Metrics.grade_span) -> sp.g_cycle)
+    |> List.sort_uniq Int.compare in
+  List.filter_map (fun cycle ->
+      let has_grade_c =
+        List.exists (fun (s : Metrics.sample) ->
+            s.cycle = cycle && String.starts_with ~prefix:"grade." s.metric) ne.ne_samples in
+      if not has_grade_c then None
+      else
+        let expected = expected_roles_for_node_cycle ~graders qe ne ~cycle in
+        if expected = [] then None
+        else
+          let cc = Metrics.cycle_coverage ~expected ~samples:ne.ne_samples ~cycle in
+          if cc.cc_complete then None
+          else Some (cycle, cc.cc_measured, cc.cc_missing))
+    grade_cycles
 
 let effective_grade_wall_s ~explicit ~n_roles =
   match explicit with
@@ -809,7 +859,7 @@ let plug_coverage_gap ev =
   List.concat_map (fun qe ->
       if is_legacy_pre_metrics qe then []
       else
-        List.filter_map (fun ne ->
+        List.concat_map (fun ne ->
             let non_refused = List.filter (fun e -> not e.le_refused) ne.ne_entries in
             let n_grades = List.length (List.filter (fun e -> e.le_edge = "grade") non_refused) in
             let n_handoffs = List.length (List.filter (fun e -> e.le_edge = "handoff") non_refused) in
@@ -819,18 +869,35 @@ let plug_coverage_gap ev =
                 String.starts_with ~prefix:"author." s.metric) ne.ne_samples in
             let miss_g = n_grades > 0 && not has_grade_sample in
             let miss_a = n_handoffs > 0 && not has_author_sample in
-            if miss_g || miss_a then
-              let parts =
-                (if miss_g then [ Printf.sprintf "0/%d grades" n_grades ] else [])
-                @ (if miss_a then [ Printf.sprintf "0/%d handoffs" n_handoffs ] else []) in
-              let obs = String.concat ", " parts ^ " measured" in
-              Some { rule = "coverage_gap"; layer = Git; severity = Minor;
-                     quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
-                     observed = obs;
-                     threshold = "> 0 samples per grade/handoff";
-                     evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
-                     summary = Printf.sprintf "metrics missing for node (%s)" obs }
-            else None) qe.qe_nodes) ev.ev_quests
+            let base =
+              if miss_g || miss_a then
+                let parts =
+                  (if miss_g then [ Printf.sprintf "0/%d grades" n_grades ] else [])
+                  @ (if miss_a then [ Printf.sprintf "0/%d handoffs" n_handoffs ] else []) in
+                let obs = String.concat ", " parts ^ " measured" in
+                [ { rule = "coverage_gap"; layer = Git; severity = Minor;
+                    quest = qe.qe_quest; node = ne.ne_node; cycle = 0;
+                    observed = obs;
+                    threshold = "> 0 samples per grade/handoff";
+                    evidence_ref = Printf.sprintf "metrics:%s" ne.ne_node;
+                    summary = Printf.sprintf "metrics missing for node (%s)" obs } ]
+              else [] in
+            let partial =
+              partial_grade_roles ~graders:ev.ev_execution_graders qe ne
+              |> List.map (fun (cycle, measured, missing) ->
+                     let exp_n = List.length measured + List.length missing in
+                     let meas_n = List.length measured in
+                     let miss_str = String.concat ", " missing in
+                     let obs =
+                       Printf.sprintf "%d/%d roles measured (missing: %s)" meas_n exp_n miss_str in
+                     { rule = "coverage_gap"; layer = Git; severity = Minor;
+                       quest = qe.qe_quest; node = ne.ne_node; cycle;
+                       observed = obs;
+                       threshold = "all expected specialist roles measured";
+                       evidence_ref = Printf.sprintf "metrics:%s:c%d" ne.ne_node cycle;
+                       summary =
+                         Printf.sprintf "partial specialist grade coverage on cycle %d (%s)" cycle obs }) in
+            base @ partial) qe.qe_nodes) ev.ev_quests
 
 (* 7. desk_leak: unreleased grade-* desk for landed/deleted node, or >=3 identical E_* refusals *)
 let plug_desk_leak ev =

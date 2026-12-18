@@ -1541,4 +1541,23 @@ for dir in "${dev_dirs[@]}"; do
   assert grep -qF 'Signed scope delta' "$ub"
 done
 
+# pi-metrics-scrape-fidelity skills.1 (Tickets #108, #109, #110, #113, #114):
+# cycle-aware coverage/partial_grades, role_joins[].reason, missing_verdict retries, and PI_SESSION_ID binding
+for dir in "${core_dirs[@]}"; do
+  iq="$dir/induct-quest/SKILL.md"
+  assert grep -qF 'missing_verdict: true' "$iq"
+  assert grep -qF 'empty_verdict' "$iq"
+  assert grep -qF 'role_joins[].reason' "$iq"
+  assert grep -qF 'partial_grades' "$iq"
+  assert grep -qF 'PI_SESSION_ID' "$iq"
+done
+for dir in "${dev_dirs[@]}"; do
+  ub="$dir/using-bp3/SKILL.md"
+  assert grep -qF 'partial_grades' "$ub"
+  assert grep -qF 'role_joins[].reason' "$ub"
+  assert grep -qF 'empty_verdict' "$ub"
+  assert grep -qF 'PI_SESSION_ID' "$ub"
+  assert grep -qF 'grade.role.<role>' "$ub"
+done
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

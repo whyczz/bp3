@@ -23,6 +23,7 @@ let case_registry_names_each_metric_once_with_a_known_owner _ =
       assert_bool (r.name ^ " has an unknown owner") (List.memq r.owner Metrics.collectors)) Metrics.registry;
   List.iter (fun m -> assert_bool m (Metrics.find m <> None))
     [ "grade.wall_s"; "grade.active_s"; "grade.tool_calls"; "grade.context_end"; "grade.tokens_cache_read";
+      "grade.role.correctness"; "grade.role.craft"; "grade.role.red-chair";
       "author.tool_calls"; "author.tokens_cache_write"; "cycle.todo_s"; "cycle.handed_off_s"; "cycle.blocked_s" ]
 
 let case_validate_refuses_each_bad_sample_with_its_code _ =
@@ -482,7 +483,7 @@ let case_blocked_dwell_subtracted_from_author_wall_s _ =
   (* Ticket #133: needs_fix -> block (11884s) -> owner resume -> handoff -> ship:
      author.wall_s excludes the 11884s blocked dwell while timing.blocked_s records 11884. *)
   let edge ts e c to_ commit =
-    { Metrics.e_ts = ts; e_edge = e; e_cycle = c; e_commit = commit; e_to = to_; e_decider = "" } in
+    { Metrics.e_ts = ts; e_edge = e; e_cycle = c; e_commit = commit; e_to = to_; e_decider = ""; e_mechanical = false; e_session_id = None } in
   let sha1 = "1111111111111111111111111111111111111111" in
   let sha2 = "2222222222222222222222222222222222222222" in
   let edges = [
@@ -658,7 +659,7 @@ let case_author_pass_writes_the_window_times _ =
   let s = Claude_tx.parse_session (String.concat "\n" [
       a_line ~id:"w1" ~tools:[ "t1"; "t2" ] "10:00:05"; r_line ~tool:"t2" "10:00:20"; r_line ~tool:"t1" "10:00:35";
       a_line ~id:"w2" ~stop:"end_turn" "10:02:00"; a_line ~id:"w3" "10:07:00"; cast "10:07:10"; r_line ~tool:"t3" "10:07:40" ]) in
-  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" } in
+  let edge ts e c = { Metrics.e_ts = "2026-11-22T" ^ ts ^ "Z"; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
   let all = [ ("nd", edge "10:00:00" "create" None); ("nd", edge "10:07:40" "handoff" (Some "abc1234def5678abc1234def5678abc1234def56")) ] in
   let out = Metrics_io.author_pass "q1" all [ Metrics_io.Claude_s ("", s) ] in
   let samples, _, (t : Metrics.tally) = Hashtbl.find out "nd" in
@@ -853,7 +854,7 @@ let case_aggregate_role_costs_sums_spend_and_maxes_concurrency _ =
 
 let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let bi : Brief.inputs = {
     quest = "q1"; node = "n1"; cycle = 1; commit = sha;
@@ -887,7 +888,10 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 6. (metric_val "grade.tool_calls");
   assert_equal 1. (metric_val "grade.tool_errors");
   assert_equal 3. (metric_val "grade.roles");
-  assert_equal 12 (List.length samples);
+  assert_equal 15 (List.length samples);
+  assert_equal 1. (metric_val "grade.role.correctness");
+  assert_equal 1. (metric_val "grade.role.craft");
+  assert_equal 1. (metric_val "grade.role.red-chair");
   List.iter (fun s ->
       match Metrics.validate s with
       | Ok () -> ()
@@ -901,16 +905,18 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 1 t_mis_only.mismatched;
   assert_equal 0 t_mis_only.self_checked;
   assert_bool "mismatched buckets add up" (Metrics.buckets_add_up t_mis_only);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1 } ]
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1;
+                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None } ]
     t_mis_only.role_joins;
   (* Partial verification: correctness verifies while craft fails verify -> correctness written + craft mismatched role_join *)
   let s_part_mis, _, t_part_mis =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_bad ]) in
-  assert_equal 12 (List.length s_part_mis);
+  assert_equal 13 (List.length s_part_mis);
   assert_equal 1 t_part_mis.self_checked;
   assert_equal 0 t_part_mis.mismatched;
   assert_bool "partial mismatch buckets add up" (Metrics.buckets_add_up t_part_mis);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1 } ]
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "mismatched"; rj_claimants = 1;
+                   rj_reason = Some "bad_usage"; rj_attempt = None; rj_digest = None } ]
     t_part_mis.role_joins;
   (* Duplicate same-role claimant alone -> whole span ambiguous; with verified correctness -> partial recovery + role_join *)
   let g_craft_dup = mk_agy_grader ~conv_id:"c2_dup" ~prompt:p_craft ~first_ts:(at "10:00:16") ~last_ts:(at "10:01:10") () in
@@ -919,15 +925,17 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
   assert_equal 0 (List.length s_amb_only);
   assert_equal 1 t_amb_only.ambiguous;
   assert_bool "ambiguous-only buckets add up" (Metrics.buckets_add_up t_amb_only);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2 } ]
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2;
+                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
     t_amb_only.role_joins;
   let s_part_amb, _, t_part_amb =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft; g_craft_dup ]) in
-  assert_equal 12 (List.length s_part_amb);
+  assert_equal 13 (List.length s_part_amb);
   assert_equal 1 t_part_amb.self_checked;
   assert_equal 0 t_part_amb.ambiguous;
   assert_bool "partial ambiguous buckets add up" (Metrics.buckets_add_up t_part_amb);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2 } ]
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "ambiguous"; rj_claimants = 2;
+                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
     t_part_amb.role_joins;
   (* Mixed harness: unchecked Claude + self_checked Agy -> unchecked; edited brief counted *)
   let claude_tx = Claude_tx.parse (String.concat "\n" [
@@ -944,7 +952,7 @@ let case_grade_pass_multi_role_verbatim_buckets_ambiguity_and_mismatch _ =
 
 let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_dedupe _ =
   let sha = "abcdef1234567890abcdef1234567890abcdef12" in
-  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = "" } in
+  let edge ts e c = { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
   let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:05:00" "grade" None ] in
   let sp : Metrics.grade_span = {
     g_cycle = 1; g_commit = sha; handed_at = at "10:00:00"; graded_at = at "10:05:00";
@@ -977,10 +985,11 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   let samples_part, _, t_part =
     Metrics_io.grade_pass_with ~expected_roles:[ "correctness"; "craft" ]
       ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr ]) in
-  assert_equal 12 (List.length samples_part);
+  assert_equal 13 (List.length samples_part);
   assert_equal 1 t_part.self_checked;
   assert_bool "partial unmeasured buckets add up" (Metrics.buckets_add_up t_part);
-  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0 } ]
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0;
+                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
     t_part.role_joins;
   (match Metrics.tally_json t_part with
    | `Assoc fs ->
@@ -1002,19 +1011,19 @@ let case_role_first_claimants_brief_fallback_partial_unmeasured_and_rescrape_ded
   let ins_same, skip_same, rep_same =
     Metrics.plan_grade_upsert ~existing:samples_craft_only samples_part in
   assert_equal 0 (List.length ins_same);
-  assert_equal 12 skip_same;
+  assert_equal 13 skip_same;
   assert_equal [] rep_same;
   let samples_both, _, _ =
     Metrics_io.grade_pass_with ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy [ g_corr; g_craft_fn ]) in
   let ins_up, skip_up, rep_up =
     Metrics.plan_grade_upsert ~existing:samples_craft_only samples_both in
-  assert_equal 12 (List.length ins_up);
+  assert_equal 14 (List.length ins_up);
   assert_equal 0 skip_up;
   assert_equal [ 1 ] rep_up;
   let ins_idem, skip_idem, rep_idem =
     Metrics.plan_grade_upsert ~existing:samples_both samples_both in
   assert_equal 0 (List.length ins_idem);
-  assert_equal 12 skip_idem;
+  assert_equal 14 skip_idem;
   assert_equal [] rep_idem
 
 (* ---------- grade.active_s (2026-11-29-grade-active-seconds metrics.1) ---------- *)
@@ -1375,9 +1384,322 @@ let case_metrics_io_unreadable_transcript_dirs_return_empty _ =
       let w0 = List.hd ws in
       assert_equal [ w0 ] (Metrics_io.dedup_warnings [ w0; w0 ]))
 
+let case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill _ =
+  (* 1. Mechanical edge parsing + prev_grade_mechanical across cycles *)
+  let ledger = Gen.text [
+      Gen.edge ~ts:"2026-12-18T10:00:00Z" "create" "" "todo";
+      Gen.edge ~ts:"2026-12-18T10:05:00Z" ~commit:"aaaaaaa" "handoff" "todo" "handed_off";
+      jline [ ("ts", `String "2026-12-18T10:06:00Z"); ("edge", `String "grade"); ("cycle", `Int 2);
+              ("to", `String "todo"); ("verdict", `String "needs_fix"); ("fix_class", `String "mechanical") ];
+      Gen.edge ~ts:"2026-12-18T10:10:00Z" ~cycle:2 ~commit:"bbbbbbb" "handoff" "todo" "handed_off";
+      jline [ ("ts", `String "2026-12-18T10:11:00Z"); ("edge", `String "grade"); ("cycle", `Int 3);
+              ("to", `String "todo"); ("verdict", `String "needs_fix") ];
+      Gen.edge ~ts:"2026-12-18T10:15:00Z" ~cycle:3 ~commit:"ccccccc" "handoff" "todo" "handed_off";
+      jline [ ("ts", `String "2026-12-18T10:16:00Z"); ("edge", `String "grade"); ("cycle", `Int 3);
+              ("to", `String "landed"); ("verdict", `String "ship") ];
+    ] in
+  let edges = Metrics.edges_of_text ledger in
+  assert_equal false (Metrics.prev_grade_mechanical ~edges ~cycle:1);
+  assert_equal true (Metrics.prev_grade_mechanical ~edges ~cycle:2);
+  assert_equal false (Metrics.prev_grade_mechanical ~edges ~cycle:3);
+  (* 2. expected_lane_for_cycle & expected_roles_for_cycle *)
+  let graders = Backpack.default_execution_graders in
+  assert_equal (Some "standard")
+    (Metrics.expected_lane_for_cycle ~explicit_lane:(Some "standard") ~prev_mechanical:false);
+  assert_equal (Some "mechanical_delta")
+    (Metrics.expected_lane_for_cycle ~explicit_lane:(Some "standard") ~prev_mechanical:true);
+  assert_equal None
+    (Metrics.expected_lane_for_cycle ~explicit_lane:None ~prev_mechanical:false);
+  assert_equal (Some "mechanical_delta")
+    (Metrics.expected_lane_for_cycle ~explicit_lane:None ~prev_mechanical:true);
+  assert_equal [ "correctness"; "craft" ]
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:(Some "standard") ~prev_mechanical:false);
+  assert_equal [ "correctness" ]
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:(Some "standard") ~prev_mechanical:true);
+  assert_equal [ "correctness"; "craft"; "red-chair" ]
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:(Some "high-blast-radius") ~prev_mechanical:false);
+  assert_equal [ "correctness" ]
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:(Some "high-blast-radius") ~prev_mechanical:true);
+  assert_equal []
+    (Metrics.expected_roles_for_cycle ~graders ~explicit_lane:None ~prev_mechanical:false);
+  (* 3. grade.role.* samples validate *)
+  List.iter (fun role ->
+      let s = sample ~metric:(Metrics.grade_role_metric role) ~value:1. () in
+      assert_equal ~msg:role ~printer:Fun.id "ok" (code (Metrics.validate s)))
+    [ "correctness"; "craft"; "red-chair" ];
+  (* 4. cycle_coverage: partial 1/2, complete mechanical_delta, 0-grade, legacy grade.*-only *)
+  let s_part = [
+    sample ~cycle:1 ~metric:"grade.wall_s" ~value:40. ();
+    sample ~cycle:1 ~metric:"grade.roles" ~value:1. ();
+    sample ~cycle:1 ~metric:"grade.role.correctness" ~value:1. ();
+  ] in
+  let cc_part = Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples:s_part ~cycle:1 in
+  assert_equal [ "correctness"; "craft" ] cc_part.cc_expected;
+  assert_equal [ "correctness" ] cc_part.cc_measured;
+  assert_equal [ "craft" ] cc_part.cc_missing;
+  assert_equal false cc_part.cc_complete;
+  let cc_mech = Metrics.cycle_coverage ~expected:[ "correctness" ] ~samples:s_part ~cycle:1 in
+  assert_equal [ "correctness" ] cc_mech.cc_measured;
+  assert_equal [] cc_mech.cc_missing;
+  assert_equal true cc_mech.cc_complete;
+  let cc_zero = Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples:[] ~cycle:1 in
+  assert_equal [] cc_zero.cc_measured;
+  assert_equal [ "correctness"; "craft" ] cc_zero.cc_missing;
+  assert_equal false cc_zero.cc_complete;
+  let s_legacy_ok = [
+    sample ~cycle:1 ~metric:"grade.wall_s" ~value:50. ();
+    sample ~cycle:1 ~metric:"grade.roles" ~value:2. ();
+  ] in
+  let cc_leg_ok = Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples:s_legacy_ok ~cycle:1 in
+  assert_equal [ "correctness"; "craft" ] cc_leg_ok.cc_measured;
+  assert_equal [] cc_leg_ok.cc_missing;
+  assert_equal true cc_leg_ok.cc_complete;
+  let s_legacy_part = [
+    sample ~cycle:1 ~metric:"grade.wall_s" ~value:50. ();
+    sample ~cycle:1 ~metric:"grade.roles" ~value:1. ();
+  ] in
+  let cc_leg_part = Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples:s_legacy_part ~cycle:1 in
+  assert_equal [] cc_leg_part.cc_measured;
+  assert_equal [ "correctness"; "craft" ] cc_leg_part.cc_missing;
+  assert_equal false cc_leg_part.cc_complete;
+  let cc_json = Metrics.cycle_coverage_to_json cc_part in
+  let open Yojson.Safe.Util in
+  assert_equal [ `String "craft" ] (to_list (member "missing_roles" cc_json));
+  assert_equal (`Bool false) (member "complete" cc_json);
+  (* 5. plan_grade_upsert backfill when r_new = r_old and existing lacks grade.role.* *)
+  let batch_backfill = [
+    sample ~cycle:1 ~run:"pi:r2" ~metric:"grade.wall_s" ~value:50. ();
+    sample ~cycle:1 ~run:"pi:r2" ~metric:"grade.roles" ~value:2. ();
+    sample ~cycle:1 ~run:"pi:r2" ~metric:"grade.role.correctness" ~value:1. ();
+    sample ~cycle:1 ~run:"pi:r2" ~metric:"grade.role.craft" ~value:1. ();
+  ] in
+  let ins_bf, skip_bf, rep_bf = Metrics.plan_grade_upsert ~existing:s_legacy_ok batch_backfill in
+  assert_equal 4 (List.length ins_bf);
+  assert_equal 0 skip_bf;
+  assert_equal [ 1 ] rep_bf;
+  (* Backfill never downgrades r_new < r_old *)
+  let ins_down, skip_down, rep_down = Metrics.plan_grade_upsert ~existing:s_legacy_ok s_part in
+  assert_equal 0 (List.length ins_down);
+  assert_equal 3 skip_down;
+  assert_equal [] rep_down;
+  (* Once grade.role.* exists, same-role-count re-scrape is skipped *)
+  let ins_again, skip_again, rep_again = Metrics.plan_grade_upsert ~existing:batch_backfill batch_backfill in
+  assert_equal 0 (List.length ins_again);
+  assert_equal 4 skip_again;
+  assert_equal [] rep_again
+
+let case_grade_pass_cycle_roster_and_node_view_coverage _ =
+  let sha1 = "abcdef1234567890abcdef1234567890abcdef11" in
+  let sha2 = "abcdef1234567890abcdef1234567890abcdef22" in
+  let mk_e ?(mech = false) ts e c com =
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = c; e_commit = com; e_to = ""; e_decider = ""; e_mechanical = mech; e_session_id = None } in
+  let edges = [
+    mk_e "10:00:00" "handoff" 1 (Some sha1);
+    mk_e ~mech:true "10:05:00" "grade" 2 None;
+    mk_e "10:10:00" "handoff" 2 (Some sha2);
+    mk_e "10:15:00" "grade" 2 None;
+  ] in
+  let bi sp : Brief.inputs = {
+    quest = "q1"; node = "n1"; cycle = sp.Metrics.g_cycle; commit = sp.Metrics.g_commit;
+    quest_json = None; context_json = None; docs = [];
+    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    has_receipt = false; has_red_first = false;
+    lifecycle = None; lifecycle_note = None; blast_radius = None;
+  } in
+  let g_c1_corr = mk_agy_grader ~conv_id:"c1a" ~prompt:(Printf.sprintf "Grade n1 [correctness] at %s in quest q1, cycle 1." (String.sub sha1 0 7))
+                    ~first_ts:(at "10:00:10") ~last_ts:(at "10:01:00") () in
+  let g_c2_corr = mk_agy_grader ~conv_id:"c2a" ~prompt:(Printf.sprintf "Grade n1 [correctness] at %s in quest q1, cycle 2." (String.sub sha2 0 7))
+                    ~first_ts:(at "10:10:10") ~last_ts:(at "10:11:00") () in
+  let graders_cfg = Backpack.default_execution_graders in
+  let expected_roles_for_span (sp : Metrics.grade_span) =
+    let prev_mechanical = Metrics.prev_grade_mechanical ~edges ~cycle:sp.g_cycle in
+    Metrics.expected_roles_for_cycle ~graders:graders_cfg ~explicit_lane:(Some "standard") ~prev_mechanical in
+  let samples, _, tally =
+    Metrics_io.grade_pass_with ~expected_roles_for_span ~brief_inputs:bi "q1" "n1" edges
+      (lazy [ g_c1_corr; g_c2_corr ]) in
+  (* c1 expects [correctness; craft] -> craft unmeasured; c2 is mechanical_delta -> 0 spurious craft unmeasured *)
+  assert_equal 2 tally.self_checked;
+  assert_equal [ { Metrics.rj_cycle = 1; rj_role = "craft"; rj_status = "unmeasured"; rj_claimants = 0;
+                   rj_reason = None; rj_attempt = None; rj_digest = None } ]
+    tally.role_joins;
+  (* node_view filters grade.role.* out of cycles[c].grade and surfaces coverage on all cycles including 0-grade cycle 3 *)
+  let cov_by_cycle = [
+    (1, Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples ~cycle:1);
+    (2, Metrics.cycle_coverage ~expected:[ "correctness" ] ~samples ~cycle:2);
+    (3, Metrics.cycle_coverage ~expected:[ "correctness"; "craft" ] ~samples ~cycle:3);
+  ] in
+  let nv = Metrics_io.node_view ~coverage_by_cycle:cov_by_cycle samples in
+  let open Yojson.Safe.Util in
+  let c1 = member "1" (member "cycles" nv) in
+  let c2 = member "2" (member "cycles" nv) in
+  let c3 = member "3" (member "cycles" nv) in
+  (match member "grade" c1 with
+   | `Assoc fs ->
+       assert_bool "grade.role.correctness filtered out of cycles.1.grade"
+         (not (List.exists (fun (k, _) -> String.starts_with ~prefix:"role." k) fs));
+       assert_bool "cycles.1.grade retains wall_s" (List.mem_assoc "wall_s" fs)
+   | _ -> assert_failure "expected grade object on cycle 1");
+  assert_equal [ `String "craft" ] (to_list (member "missing_roles" (member "coverage" c1)));
+  assert_equal (`Bool false) (member "complete" (member "coverage" c1));
+  assert_equal [] (to_list (member "missing_roles" (member "coverage" c2)));
+  assert_equal (`Bool true) (member "complete" (member "coverage" c2));
+  assert_equal `Null (member "grade" c3);
+  assert_equal [ `String "correctness"; `String "craft" ]
+    (to_list (member "missing_roles" (member "coverage" c3)));
+  assert_equal 1 (Metrics_io.count_partial_grades ~samples cov_by_cycle)
+
+let case_mismatch_reasons_delayed_wait_and_empty_verdict_retry _ =
+  let sha = "abcdef1234567890abcdef1234567890abcdef12" in
+  let other_sha = "9999999234567890abcdef1234567890abcdef99" in
+  let edge ts e c =
+    { Metrics.e_ts = at ts; e_edge = e; e_cycle = 1; e_commit = c; e_to = ""; e_decider = ""; e_mechanical = false; e_session_id = None } in
+  let edges = [ edge "10:00:00" "handoff" (Some sha); edge "10:10:00" "grade" None ] in
+  let bi : Brief.inputs = {
+    quest = "q1"; node = "n1"; cycle = 1; commit = sha;
+    quest_json = None; context_json = None; docs = [];
+    prev = None; resume_baseline = None; others = []; gate = Some "make check-full";
+    has_receipt = false; has_red_first = false;
+    lifecycle = None; lifecycle_note = None; blast_radius = None;
+  } in
+  let valid_digest, valid_stub_a1 =
+    Brief.prompt_stub_of_rendered ~role:Backpack.Craft ~desk:"/tmp/d1"
+      ~brief_path:"/tmp/bp3-desks/r/briefs/q1/n1/c1-a1-craft.md"
+      ~rendered:(Brief.render ~role:Backpack.Craft ~desk:"/tmp/d1" bi) bi in
+  let valid_digest_a2, valid_stub_a2 =
+    Brief.prompt_stub_of_rendered ~role:Backpack.Craft ~desk:"/tmp/d2"
+      ~brief_path:"/tmp/bp3-desks/r/briefs/q1/n1/c1-a2-craft.md"
+      ~rendered:(Brief.render ~role:Backpack.Craft ~desk:"/tmp/d2" bi) bi in
+  let bad_digest = "00000000000000000000000000000000" in
+  let bad_stub =
+    Str.global_replace (Str.regexp_string valid_digest) bad_digest valid_stub_a1 in
+  (* 1. extract_attempt_and_digest parses brief stub *)
+  assert_equal (Some 1, Some valid_digest) (Metrics_io.extract_attempt_and_digest valid_stub_a1);
+  assert_equal (Some 2, Some valid_digest_a2) (Metrics_io.extract_attempt_and_digest valid_stub_a2);
+  assert_equal (None, None) (Metrics_io.extract_attempt_and_digest "Grade n1 [craft] at abcdef1.");
+  let mk_pi_grader ~sid ~prompt ?(ts0 = "10:00:10") ?(ts1 = "10:01:00") ?(text = Some "VERDICT: ship")
+      ?(bad_usage = false) ?(unpaired_tool = false) ?(stall_ts = None) () =
+    let u =
+      if bad_usage then
+        `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0);
+                 ("cacheWrite", `Int 0); ("totalTokens", `Int 999) ]
+      else
+        `Assoc [ ("input", `Int 10); ("output", `Int 5); ("cacheRead", `Int 0);
+                 ("cacheWrite", `Int 0); ("totalTokens", `Int 15) ] in
+    let hdr = jline [ ("type", `String "session"); ("version", `Int 3); ("id", `String sid);
+                      ("timestamp", `String (at ts0)); ("cwd", `String "/tmp/d") ] in
+    let usr = jline [ ("type", `String "message"); ("id", `String "u1"); ("timestamp", `String (at ts0));
+                      ("message", `Assoc [ ("role", `String "user"); ("content", `String prompt) ]) ] in
+    let body =
+      match text, unpaired_tool, bad_usage with
+      | None, false, false -> []
+      | _, true, _ ->
+          [ jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at ts1));
+                    ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                         ("content", `List (
+                                           `Assoc [ ("type", `String "toolCall"); ("id", `String "tc1");
+                                                    ("name", `String "bash"); ("arguments", `Assoc []) ]
+                                           :: (match text with Some s -> [ `Assoc [ ("type", `String "text"); ("text", `String s) ] ] | None -> [])));
+                                         ("usage", u) ]) ] ]
+      | _, false, _ ->
+          let stall_lines =
+            match stall_ts with
+            | None -> []
+            | Some st ->
+                [ jline [ ("type", `String "message"); ("id", `String "as1"); ("timestamp", `String (at st));
+                          ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                               ("content", `List [ `Assoc [ ("type", `String "text"); ("text", `String "working") ] ]);
+                                               ("usage", u) ]) ] ] in
+          let content_blocks =
+            match text with
+            | Some s -> [ `Assoc [ ("type", `String "text"); ("text", `String s) ] ]
+            | None -> [] in
+          stall_lines @
+          [ jline [ ("type", `String "message"); ("id", `String "a1"); ("timestamp", `String (at ts1));
+                    ("message", `Assoc [ ("role", `String "assistant"); ("model", `String "gpt-6.1-sol");
+                                         ("content", `List content_blocks); ("usage", u) ]) ] ] in
+    Metrics_io.Pi ("/tmp/" ^ sid ^ ".jsonl", Pi_tx.parse (Gen.text (hdr :: usr :: body))) in
+  let run_with ?(expected = [ "craft" ]) gs =
+    Metrics_io.grade_pass_with ~expected_roles:expected ~brief_inputs:(fun _ -> bi) "q1" "n1" edges (lazy gs) in
+  (* 2. Every mismatch reason: bad_usage, missing_tool_result, digest_mismatch, report_mismatch, time_window, commit_mismatch *)
+  let _, _, t_bu = run_with [ mk_pi_grader ~sid:"p-bu" ~prompt:valid_stub_a1 ~bad_usage:true () ] in
+  assert_equal 1 t_bu.mismatched;
+  assert_equal (Some "bad_usage") (List.hd t_bu.role_joins).rj_reason;
+  assert_equal (Some 1) (List.hd t_bu.role_joins).rj_attempt;
+  let _, _, t_mtr = run_with [ mk_pi_grader ~sid:"p-mtr" ~prompt:valid_stub_a1 ~unpaired_tool:true () ] in
+  assert_equal 1 t_mtr.mismatched;
+  assert_equal (Some "missing_tool_result") (List.hd t_mtr.role_joins).rj_reason;
+  let _, _, t_dig = run_with [ mk_pi_grader ~sid:"p-dig" ~prompt:bad_stub () ] in
+  assert_equal 1 t_dig.mismatched;
+  assert_equal (Some "digest_mismatch") (List.hd t_dig.role_joins).rj_reason;
+  assert_equal (Some bad_digest) (List.hd t_dig.role_joins).rj_digest;
+  let agy_empty = Metrics_io.Agy ("/tmp/ag-e.jsonl",
+    Agy_tx.parse ~conv_id:"ag-e" (jline [
+      ("step_index", `Int 0); ("type", `String "SYSTEM_MESSAGE");
+      ("created_at", `String (at "10:00:10")); ("content", `String valid_stub_a1) ])) in
+  let _, _, t_rep = run_with [ agy_empty ] in
+  assert_equal 1 t_rep.mismatched;
+  assert_equal (Some "report_mismatch") (List.hd t_rep.role_joins).rj_reason;
+  let _, _, t_tw = run_with [ mk_pi_grader ~sid:"p-late" ~prompt:valid_stub_a1 ~ts0:"10:00:10" ~ts1:"10:12:00" () ] in
+  assert_equal 1 t_tw.owner_graded;
+  assert_equal "unmeasured" (List.hd t_tw.role_joins).rj_status;
+  assert_equal (Some "time_window") (List.hd t_tw.role_joins).rj_reason;
+  assert_equal (Some 1) (List.hd t_tw.role_joins).rj_attempt;
+  let wrong_commit_prompt = Printf.sprintf "Grade n1 [craft] at %s in quest q1, cycle 1." (String.sub other_sha 0 7) in
+  let _, _, t_cm = run_with [ mk_pi_grader ~sid:"p-cm" ~prompt:wrong_commit_prompt () ] in
+  assert_equal "unmeasured" (List.hd t_cm.role_joins).rj_status;
+  assert_equal (Some "commit_mismatch") (List.hd t_cm.role_joins).rj_reason;
+  (* 3. Delayed Pi wait recovery: long stall inside window finishes before graded_at -> joins cleanly *)
+  let s_del, _, t_del = run_with [ mk_pi_grader ~sid:"p-del" ~prompt:valid_stub_a1
+    ~ts0:"10:00:10" ~stall_ts:(Some "10:00:20") ~ts1:"10:05:20" () ] in
+  assert_equal 1 t_del.self_checked;
+  assert_equal [] t_del.role_joins;
+  let wall_del = (List.find (fun (s : Metrics.sample) -> s.metric = "grade.wall_s") s_del).value in
+  let act_del = (List.find (fun (s : Metrics.sample) -> s.metric = "grade.active_s") s_del).value in
+  assert_equal 310. wall_del;
+  assert_equal 10. act_del;
+  (* 4. Corrupt empty Pi run (bad_usage or unpaired toolCall + zero assistant text) stays mismatched (never isolated as empty_verdict) *)
+  let _, _, t_corrupt_empty = run_with [ mk_pi_grader ~sid:"p-ce" ~prompt:valid_stub_a1 ~text:None ~bad_usage:true () ] in
+  assert_equal 1 t_corrupt_empty.mismatched;
+  assert_equal 1 (List.length t_corrupt_empty.role_joins);
+  assert_equal "mismatched" (List.hd t_corrupt_empty.role_joins).rj_status;
+  assert_equal (Some "bad_usage") (List.hd t_corrupt_empty.role_joins).rj_reason;
+  let _, _, t_corrupt_unpaired = run_with [ mk_pi_grader ~sid:"p-cu" ~prompt:valid_stub_a1 ~text:None ~unpaired_tool:true () ] in
+  assert_equal 1 t_corrupt_unpaired.mismatched;
+  assert_equal "mismatched" (List.hd t_corrupt_unpaired.role_joins).rj_status;
+  assert_equal (Some "missing_tool_result") (List.hd t_corrupt_unpaired.role_joins).rj_reason;
+  (* 5. Clean empty-verdict a1 + 1 valid a2 ship -> records empty_verdict for a1 (no reason key in JSON) and joins a2 cleanly *)
+  let g_empty_a1 = mk_pi_grader ~sid:"p-e1" ~prompt:valid_stub_a1 ~text:None ~ts0:"10:00:10" ~ts1:"10:00:12" () in
+  let g_valid_a2 = mk_pi_grader ~sid:"p-v2" ~prompt:valid_stub_a2 ~text:(Some "VERDICT: ship") ~ts0:"10:01:00" ~ts1:"10:01:30" () in
+  let s_retry, _, t_retry = run_with [ g_empty_a1; g_valid_a2 ] in
+  assert_equal 1 t_retry.self_checked;
+  assert_equal 0 t_retry.ambiguous;
+  assert_equal 0 t_retry.mismatched;
+  assert_equal 13 (List.length s_retry);
+  assert_equal 1 (List.length t_retry.role_joins);
+  let rj_ev = List.hd t_retry.role_joins in
+  assert_equal "empty_verdict" rj_ev.rj_status;
+  assert_equal 1 rj_ev.rj_claimants;
+  assert_equal None rj_ev.rj_reason;
+  assert_equal (Some 1) rj_ev.rj_attempt;
+  (match Metrics.role_join_to_json rj_ev with
+   | `Assoc fs ->
+       assert_bool "empty_verdict omits redundant reason" (not (List.mem_assoc "reason" fs));
+       assert_equal (Some (`Int 1)) (List.assoc_opt "attempt" fs)
+   | _ -> assert_failure "expected role_join object");
+  (* 6. Two valid substantive ships on the same commit remain ambiguous (claimants = 2) *)
+  let g_valid_a1 = mk_pi_grader ~sid:"p-v1" ~prompt:valid_stub_a1 ~text:(Some "VERDICT: ship") ~ts0:"10:00:10" ~ts1:"10:00:30" () in
+  let s_dup, _, t_dup = run_with [ g_valid_a1; g_valid_a2 ] in
+  assert_equal 0 (List.length s_dup);
+  assert_equal 1 t_dup.ambiguous;
+  assert_equal "ambiguous" (List.hd t_dup.role_joins).rj_status;
+  assert_equal 2 (List.hd t_dup.role_joins).rj_claimants
+
 let () =
   run_test_tt_main
     ("metrics" >::: [
+       "case_mismatch_reasons_delayed_wait_and_empty_verdict_retry" >:: case_mismatch_reasons_delayed_wait_and_empty_verdict_retry;
+       "case_grade_pass_cycle_roster_and_node_view_coverage" >:: case_grade_pass_cycle_roster_and_node_view_coverage;
+       "case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill" >:: case_expected_lane_cycle_coverage_and_plan_grade_upsert_backfill;
        "case_metrics_io_unreadable_transcript_dirs_return_empty" >:: case_metrics_io_unreadable_transcript_dirs_return_empty;
        "case_registry_names_each_metric_once_with_a_known_owner" >:: case_registry_names_each_metric_once_with_a_known_owner;
        "case_validate_refuses_each_bad_sample_with_its_code" >:: case_validate_refuses_each_bad_sample_with_its_code;

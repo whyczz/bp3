@@ -41,6 +41,7 @@ type tx = {
   shell_calls : shell_call list;       (* bash / codemode calls paired with toolResult sc_end *)
   tool_result_texts : (string * string * bool) list;   (* (toolCallId, text, is_err) *)
   tool_errors : int;
+  has_assistant_text : bool;
   skipped_lines : int;     (* not JSON, or JSON that is not an object *)
   bad_usage : int;         (* usage lacking a count, or whose totalTokens is not their sum *)
   bad_usage_stamps : float list;   (* epoch seconds of rejected usage entries *)
@@ -102,6 +103,7 @@ let parse text =
   let seen_call = Hashtbl.create 64 and call_meta = Hashtbl.create 64 and result_end_at = Hashtbl.create 64 in
   let turn_seq = ref 0 in
   let uses = ref [] and results_at = ref [] and events = ref [] and user_steps = ref [] and tool_errors = ref 0 in
+  let has_assistant_text = ref false in
   let add_usage ~step ~assistant ~model j u_json =
     match usage_of u_json with
     | Some u -> entries := { e_id = str "id" j; e_ts = str "timestamp" j; e_step = step;
@@ -133,6 +135,8 @@ let parse text =
                   | "assistant" ->
                       incr turn_seq;
                       let turn = !turn_seq in
+                      if String.trim (text_of (member "content" m)) <> "" then
+                        has_assistant_text := true;
                       (* an assistant message always carries usage: none is a bad read *)
                       add_usage ~step ~assistant:true ~model:(str "model" m) j (member "usage" m);
                       (match member "content" m with
@@ -201,12 +205,21 @@ let parse text =
     tool_events = List.rev !events; s_user_steps = List.rev !user_steps;
     shell_calls; tool_result_texts = List.rev !result_texts;
     tool_errors = !tool_errors;
+    has_assistant_text = !has_assistant_text;
     skipped_lines = !skipped; bad_usage = !bad; bad_usage_stamps = List.rev !bad_stamps }
 
 (* The read agrees with itself: every usage line added up, and every
-   tool call has its result. Wall time has no check (quest.json). *)
-let self_checks tx =
-  tx.bad_usage = 0 && List.for_all (fun c -> List.mem c tx.tool_results) tx.tool_calls
+   tool call has its result. Returns exact violated invariant on failure;
+   wall time has no check (quest.json, Ticket #109). *)
+let check_integrity tx =
+  if tx.bad_usage > 0 then Error "bad_usage"
+  else if not (List.for_all (fun c -> List.mem c tx.tool_results) tx.tool_calls) then
+    Error "missing_tool_result"
+  else Ok ()
+
+let self_checks tx = Result.is_ok (check_integrity tx)
+
+let has_verdict_output tx = tx.has_assistant_text
 
 (* Tx.cost's meaning, field by field: wall is the span from the
    first user message to the last entry; context_end and model come from
@@ -367,6 +380,11 @@ let edge_allows_handoff_receipt ~tool cmd =
 let sc_overlaps ~from ~upto sc =
   let hi = Float.max sc.sc_start (Option.value sc.sc_end ~default:sc.sc_start) in
   sc.sc_start < upto +. 1. && hi >= from
+
+let overlaps ~from ~upto tx =
+  List.exists (fun t -> t >= from && t < upto +. 1.) tx.stamps
+  || List.exists (fun (a, b) -> a < upto +. 1. && Float.max a b >= from) tx.tool_spans
+  || List.exists (sc_overlaps ~from ~upto) tx.shell_calls
 
 let positive_suffix prefix s =
   match Util.strip_prefix ~prefix s with
