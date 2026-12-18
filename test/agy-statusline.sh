@@ -564,13 +564,13 @@ git -C "$map_repo" init -q -b master
 git -C "$map_repo" config user.email test@bp3
 git -C "$map_repo" config user.name test
 git -C "$map_repo" add -A && git -C "$map_repo" commit -qm "init map fixture"
-echo map > "$map_repo/work.txt"
-git -C "$map_repo" add work.txt && git -C "$map_repo" commit -qm "mq1 work"
-m_sha="$(git -C "$map_repo" rev-parse HEAD)"
 
-# Prepare map/demo-map worktree + finish mq1 (landed_in_map) + start mq2 (active)
+# Prepare map/demo-map worktree + finish mq1 on map/demo-map only (landed_in_map) + start mq2 (active)
 map_wt="$work/wt-map-demo"
 git -C "$map_repo" worktree add -q -b map/demo-map "$map_wt"
+echo map > "$map_wt/work.txt"
+git -C "$map_wt" add work.txt && git -C "$map_wt" commit -qm "mq1 work"
+m_sha="$(git -C "$map_wt" rev-parse HEAD)"
 (cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q c mq1 >/dev/null)
 (cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q mq1 c n1 --kind direct >/dev/null)
 (cd "$map_repo" && BP3_ROOT="$map_repo" BP3_Q_BIN="$map_repo/_build/default/src/quest/main.exe" ./bin/bp3 q mq1 n n1 e handoff --commit "$m_sha" --reason "ok" >/dev/null)
