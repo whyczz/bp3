@@ -466,7 +466,7 @@ function reviewFixture(extension: typeof bp3Extension, cwd: string) {
   const notifications: string[] = [];
   const answers: string[] = [];
   const ctx = {
-    cwd, hasUI: true,
+    cwd, hasUI: true, isIdle: () => true, waitForIdle: async () => {}, hasPendingMessages: () => false,
     ui: {
       setStatus() {},
       select: async () => answers.shift(),

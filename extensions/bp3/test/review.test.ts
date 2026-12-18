@@ -314,6 +314,12 @@ describe("explicit, single-session review turns", () => {
 });
 
 // Resolve the installed tool, never the owner's config, process or data store.
+// Module in the selected Neovim runtime, not a Node import.
+function editorModule(name: "margin" | "margin.store" | "margin.render" | "margin.core.packet" | "margin.core.sidecar") {
+  const module = `'${name}'`;
+  return `require${module}`;
+}
+
 function marginRoot() {
   for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
     const bin = path.join(dir, "margin");
@@ -355,6 +361,179 @@ async function editor(run: (socket: string, file: string, expr: (code: string) =
 }
 
 describe("explicit review binding", () => {
+  it("delivers seven saved reviews to A once, not to B, through real Pi and Neovim", async () => {
+    const { pi, ai } = await sdk(sdkDirectory(process.env.PATH ?? ""));
+    const installed = process.env.BP3_PI_EXT_VERIFY_DIR || path.resolve(import.meta.dirname, "..");
+    const extension = (await import(pathToFileURL(path.join(installed, "index.ts")).href)).default;
+    await editor(async (socket, file, expr) => {
+      const cwd = path.dirname(file);
+      async function recipient(name: string) {
+        const notices: string[] = [];
+        const inputs: string[] = [];
+        const errors: unknown[] = [];
+        const faux = ai.fauxProvider({ tokensPerSecond: 100000 });
+        const modelRuntime = await pi.ModelRuntime.create({ authPath: path.join(cwd, name + ".json"),
+          modelsPath: null, modelsStorePath: path.join(cwd, name), refreshOnCreate: false, allowModelNetwork: false });
+        modelRuntime.registerNativeProvider(faux.provider);
+        const settingsManager = pi.SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } });
+        const resourceLoader = new pi.DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager,
+          noExtensions: true, noContextFiles: true, noSkills: true, noThemes: true, noPromptTemplates: true,
+          extensionFactories: [extension] });
+        await resourceLoader.reload();
+        const { session } = await pi.createAgentSession({ cwd, agentDir: cwd, resourceLoader,
+          model: faux.getModel(), settingsManager, modelRuntime, sessionManager: pi.SessionManager.inMemory(cwd),
+          tools: [] });
+        const take = async () => inputs.shift();
+        await session.bindExtensions({
+          commandContextActions: { waitForIdle: () => session.waitForIdle() },
+          uiContext: { notify: (msg: string) => notices.push(msg), setStatus() {},
+            select: take, input: take, editor: take, confirm: async () => true },
+          onError: (err: unknown) => errors.push(err),
+        });
+        return { session, notices, faux, inputs, errors };
+      }
+      const a = await recipient("A");
+      const b = await recipient("B");
+      const busy = Promise.withResolvers<void>();
+      const entered = Promise.withResolvers<void>();
+      const press = () => expr("feedkeys('\\mh','xt')");
+      try {
+        const files = [file];
+        for (let i = 2; i <= 8; i++) {
+          const next = path.join(cwd, i + ".md");
+          fs.writeFileSync(next, "# Member " + i + "\n");
+          files.push(next);
+          expr(`execute("edit ${next}\\nset ft=markdown\\nMargin open")`);
+        }
+        assert.equal(expr("maparg('<leader>mh','n')"), "");
+        expr("execute('buffer 1')");
+        const members = files.slice(0, 7).map((f, i) => (i + 1) + " " + f).join("\n");
+        a.inputs.push("Attach", socket, members);
+        await a.session.prompt("/bp3 review");
+        assert.match(a.notices.at(-1)!, /attached/);
+        expr(`luaeval("${editorModule("margin")}.add_thread(1,'question',1,1,'Which heading moved?')")`);
+        expr("append(0,'# Intro')");
+        expr("execute('write')");
+        expr("execute('write')");
+        expr("execute('wall')");
+        await until(() => a.notices.filter(n => n === "Review saved").length >= 2);
+        assert.equal(a.faux.state.callCount, 0);
+        assert.equal(b.faux.state.callCount, 0);
+        a.faux.setResponses([async () => {
+          entered.resolve();
+          await busy.promise;
+          return ai.fauxAssistantMessage("previous work");
+        }, (context: any) => {
+          const submitted = JSON.stringify(context);
+          assert.match(submitted, /Which heading moved/);
+          assert.match(submitted, /Thread only/);
+          assert.match(submitted, /L2/);
+          for (let i = 2; i <= 7; i++) assert.match(submitted, new RegExp("Member " + i));
+          assert.doesNotMatch(submitted, /Member 8|later change/);
+          return ai.fauxAssistantMessage("Draft moved to line 2");
+        }]);
+        const ordinary = a.session.prompt("previous task");
+        await entered.promise;
+        expr("execute('write')");
+        expr(`luaeval("${editorModule("margin")}.reply_thread(1,'T1','Thread only')")`);
+        expr("execute('write')");
+        expr("execute('for i in range(260) | silent write | endfor')");
+        press();
+        await until(() => a.notices.some(n => /captured|refused|not submitted/.test(n)));
+        assert.match(a.notices.at(-1)!, /captured/);
+        assert.equal(a.faux.state.callCount, 1);
+        expr("setline(1,'later change')");
+        expr("execute('write')");
+        busy.resolve();
+        await ordinary;
+        await until(() => a.session.getLastAssistantText() === "Draft moved to line 2");
+        await a.session.waitForIdle();
+        assert.equal(a.faux.state.callCount, 2);
+        assert.ok(a.notices.includes("Review saves: 255+"));
+        assert.equal(a.session.messages.filter((m: any) => m.customType === REVIEW_TYPE).length, 1);
+        assert.deepEqual(b.notices, []);
+        assert.equal(b.faux.state.callCount, 0);
+        expr("execute('buffer 8')");
+        assert.equal(expr("maparg('<leader>mh','n')"), "");
+        expr("execute('buffer 1')");
+        const refuse = async () => {
+          const previous = a.notices.length;
+          press();
+          await until(() => a.notices.length > previous);
+          assert.match(a.notices.at(-1)!, /refused/);
+          assert.equal(a.faux.state.callCount, 2);
+        };
+        fs.writeFileSync(files[6], "clean buffer diverged on disk\n");
+        await refuse();
+        fs.writeFileSync(files[6], "# Member 7\n");
+        // Change discussion during collection via the real Margin API.
+        expr(`execute("lua local p=${editorModule("margin.core.packet")}; local compile=p.compile; p.compile=function(entries) p.compile=compile; ${editorModule("margin")}.reply_thread(1,'T1','during capture'); return compile(entries) end")`);
+        await refuse();
+        fs.unlinkSync(files[5]);
+        await refuse();
+        a.inputs.push("Detach");
+        await a.session.prompt("/bp3 review");
+        assert.equal(expr("maparg('<leader>mh','n')"), "");
+        const count = a.notices.length;
+        expr("execute('write')");
+        await delay(30);
+        assert.equal(a.notices.length, count);
+        assert.equal(fs.readFileSync(file, "utf8"), "later change\n# Draft\n");
+        assert.deepEqual([...a.errors, ...b.errors], []);
+      } finally {
+        busy.resolve();
+        a.session.dispose();
+        b.session.dispose();
+      }
+    });
+  });
+
+  it("captures a stable selection only on the owned key and respects replacement mappings", async () => {
+    await editor(async (socket, file, expr) => {
+      const events: string[] = [];
+      const evidence: string[] = [];
+      const received: string[] = [];
+      const review = new ReviewSession(() => received.push("saved"));
+      const target = { socket, members: [{ buffer: 1, file }] };
+      const status = (msg: string) => events.push(msg);
+      const submit = (_: string, text: string) => { evidence.push(text); return "queued" as const; };
+      const press = () => expr("feedkeys('\\mh','xt')");
+      try {
+        expr("execute('nnoremap <leader>mh :echo 1<CR>')");
+        const conflict = await review.bind(target);
+        await assert.rejects(review.shortcuts(conflict, submit, status));
+        assert.match(expr("maparg('<leader>mh','n')"), /echo 1/);
+        expr("execute('nunmap <leader>mh')");
+        const bound = await review.bind(target);
+        await review.shortcuts(bound, submit, status);
+        assert.match(expr("maparg('<leader>mh','n')"), /bp3.hand_back/);
+        expr(`luaeval("${editorModule("margin")}.add_thread(1,'question',1,1,'What changed?')")`);
+        expr("append(0,'# Added')");
+        expr("execute('write')");
+        await until(() => received.length === 1);
+        assert.deepEqual(evidence, []);
+        press();
+        await until(() => events.length === 1);
+        assert.match(events[0], /captured/);
+        assert.match(evidence[0], /What changed/);
+        assert.match(evidence[0], /L2/);
+        assert.match(evidence[0], /Added/);
+        assert.doesNotMatch(evidence[0], /attachment_id|conversation_id/);
+        expr("setline(1,'dirty')");
+        press();
+        await until(() => events.length === 2);
+        assert.match(events[1], /refused/);
+        assert.equal(evidence.length, 1);
+        assert.equal(fs.readFileSync(file, "utf8"), "# Added\n# Draft\n");
+        expr("execute('nnoremap <buffer> <leader>mh :echo 2<CR>')");
+        await review.detach();
+        assert.match(expr("maparg('<leader>mh','n')"), /echo 2/);
+      } finally {
+        await review.close();
+      }
+    });
+  });
+
   it("routes real Margin saves to one generation only and rejects a competing binding", async () => {
     await editor(async (socket, file, expr) => {
       const received: string[] = [];

@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { ReviewBindingError, ReviewReplies, ReviewSession, type Binding, type ReviewMember } from "./review.ts";
 import {
   checkToolCallGuard,
@@ -235,11 +235,20 @@ function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
   let busy = false;
   let attached: Binding | undefined;
   let turn: string | undefined;
+  let saves = 0;
+  function flush() {
+    if (active && attached?.current() && saves && ctx.hasUI) {
+      ctx.ui.notify(saves === 1 ? "Review saved" : `Review saves: ${saves === 255 ? "255+" : saves}`, "info");
+    }
+    saves = 0;
+  }
   const peer = new ReviewSession(binding => {
-    if (active && binding.current() && ctx.hasUI) ctx.ui.notify("Review saved", "info");
+    if (!active || !binding.current() || !ctx.hasUI) return;
+    saves = Math.min(255, saves + 1);
+    if (ctx.isIdle?.() !== false) flush();
   });
 
-  async function attach() {
+  async function attach(command: ExtensionCommandContext) {
     const socket = await ctx.ui.input("Trusted Neovim socket (see :echo v:servername)");
     if (!socket || !active) return;
     const input = await ctx.ui.editor("Selected reviews: one buffer number and absolute path per line (see :ls)");
@@ -253,13 +262,20 @@ function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
     if (!await ctx.ui.confirm("Attach to this Pi session?",
       `${socket}\n${files}\nSaves only notify. Explicit handoffs share this set with the model and may remain in chat history.`) || !active) return;
     try {
+      saves = 0;
       attached = await peer.bind({ socket, members });
+      const submit = replies.bind(attached.current, () => command.waitForIdle());
+      await peer.shortcuts(attached, submit, message => {
+        if (active && ctx.hasUI) ctx.ui.notify(message, "info");
+      });
     } catch (err) {
       if (!(err instanceof ReviewBindingError) && !EXPECTED_FS_ERRNOS.has(fsErrnoCode(err) ?? "")) throw err;
-      if (active) ctx.ui.notify("Cannot attach these reviews. Check the editor, buffer names and existing attachments.", "warning");
+      replies.detach();
+      await peer.detach();
+      if (active) ctx.ui.notify("Cannot attach these reviews. Check the editor, selected files and <leader>mh conflicts.", "warning");
       return;
     }
-    if (active && attached.current()) ctx.ui.notify("Review attached to this session", "info");
+    if (active && attached.current()) ctx.ui.notify("Review attached to this session; <leader>mh hands back the saved set", "info");
   }
 
   async function selectTurn() {
@@ -276,7 +292,7 @@ function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
     ctx.ui.notify("Private turn selected; not launched", "info");
   }
 
-  async function menu() {
+  async function menu(command: ExtensionCommandContext) {
     if (!active || !ctx.hasUI || busy) return;
     busy = true;
     try {
@@ -294,7 +310,7 @@ function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
       } else if (attached?.current() || turn) {
         ctx.ui.notify("Detach the current review before changing the selection", "warning");
       } else if (choice === "Attach") {
-        await attach();
+        await attach(command);
       } else if (choice === "Select private turn") {
         await selectTurn();
       }
@@ -305,6 +321,7 @@ function reviewController(ctx: ExtensionContext, pi: ExtensionAPI) {
 
   return {
     menu,
+    flush,
     replies,
     close() {
       active = false;
@@ -356,7 +373,10 @@ export function installBp3(pi: ExtensionAPI) {
   });
 
   pi.on("message_end", event => { review?.replies.messageEnd(event.message); });
-  pi.on("agent_settled", event => { review?.replies.settled(event.aborted); });
+  pi.on("agent_settled", event => {
+    review?.replies.settled(event.aborted);
+    review?.flush();
+  });
 
   pi.on("tool_call", (event, ctx) => {
     // This gate also covers tools not visible in the model's loadout.
@@ -437,7 +457,7 @@ export function installBp3(pi: ExtensionAPI) {
     description: "Display live Backpack 3 status, or /bp3 review to manage the current session's review",
     handler: async (args, ctx) => {
       if (args.trim() === "review") {
-        await review?.menu();
+        await review?.menu(ctx);
         return;
       }
       state = refreshFsmFromCli(ctx.cwd);

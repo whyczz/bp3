@@ -262,7 +262,138 @@ async function checkBuffer(peer: Peer, member: ReviewMember) {
   }
 }
 
-type Route = { peer: Peer; binding?: Binding; attached: number[]; id: string };
+type Route = { peer: Peer; binding?: Binding; attached: number[]; id: string; markdown?: Markdown };
+
+type Markdown = {
+  request: (key: string, evidence: string) => RequestState;
+  status: (message: string) => void;
+  seen: Set<string>;
+  capture?: Promise<void>;
+};
+
+// Fixed Neovim API expressions only. No editor plugin, Lua handler, arbitrary
+// command, file name or notification value is interpolated into an RPC.
+function literal(value: string) {
+  return "'" + value.replaceAll("'", "''") + "'";
+}
+
+function shortcut(route: Route, buffer: number, remove: boolean) {
+  const channel = route.binding!.channel;
+  const rhs = `<Cmd>call rpcnotify(${channel},'bp3.hand_back','${route.id}',sha256(reltimestr(reltime())))<CR>`;
+  const title = literal("bp3 review " + route.id);
+  if (!remove) {
+    // Neovim checks both local and global mappings in the set operation.
+    return route.peer.call("nvim_eval", `nvim_buf_set_keymap(${buffer},'n','<leader>mh',${literal(rhs)},` +
+      `{'noremap':v:true,'silent':v:true,'unique':v:true,'desc':${title}})`);
+  }
+  const owned = `filter(nvim_buf_get_keymap(${buffer},'n'), {_,m -> get(m,'desc','') ==# ${title} && get(m,'rhs','') ==# ${literal(rhs)}})`;
+  return route.peer.call("nvim_eval", `bufexists(${buffer}) && len(${owned}) == 1 ? ` +
+    `nvim_buf_del_keymap(${buffer},'n',${owned}[0].lhs) : 0`);
+}
+
+function luaValue(peer: Peer, expression: string) {
+  return peer.call("nvim_eval", "luaeval(" + literal(expression) + ")");
+}
+
+// Module in the selected Neovim runtime, not a Node import.
+function editorModule(name: "margin" | "margin.store" | "margin.render" | "margin.core.packet" | "margin.core.sidecar") {
+  const module = `'${name}'`;
+  return `require${module}`;
+}
+
+function reviewReads(buffer: number) {
+  const binding = `${editorModule("margin")}._bindings[${buffer}]`;
+  const path = binding + ".realpath";
+  const store = `${editorModule("margin.store")}`;
+  const dir = `${store}.session_dir(nil,${path})`;
+  const base = `${store}.base_path(${dir})`;
+  const side = `${store}.sidecar_path(${dir})`;
+  const read = (file: string) => `(select(2,${store}.read_file(${file})))`;
+  const discussion = `(select(2,${store}.read_sidecar(${dir})))`;
+  return { binding, path, store, dir, base, side, discussion, read };
+}
+
+async function stamp(route: Route, member: ReviewMember) {
+  const { buffer: b } = member;
+  const { binding, path, store, dir, base, side, discussion, read } = reviewReads(b);
+  const bo = `vim.bo[${b}]`;
+  const size = (p: string) => `vim.uv.fs_lstat(${p}).type == 'file' and vim.uv.fs_lstat(${p}).size <= ${EVIDENCE_LIMIT}`;
+  const live = `${editorModule("margin.render")}.live_line_map(${b})`;
+  const sync = `(select(2,${editorModule("margin.core.sidecar")}.sync_anchors(${discussion},${read(path)},${live})))`;
+  const text = `table.concat(vim.api.nvim_buf_get_lines(${b},0,-1,true),'\\n') .. (${bo}.endofline and '\\n' or '')`;
+  const checks = [
+    "vim.fn.mode(1) == 'n'", `vim.api.nvim_buf_is_loaded(${b})`, `not ${bo}.modified`,
+    `${bo}.buftype == ''`, `${bo}.fileformat == 'unix'`, `not ${bo}.bomb`,
+    `${binding}.attachment_id == '${route.id}'`, `${binding}.channel == ${route.binding!.channel}`,
+    `vim.uv.fs_realpath(vim.api.nvim_buf_get_name(${b})) == ${path}`,
+    `${store}.pin_matches(${dir},${binding}.pin)`, size(path), size(base), size(side),
+    `vim.api.nvim_buf_get_offset(${b},vim.api.nvim_buf_line_count(${b})) <= ${EVIDENCE_LIMIT + 1}`,
+    `(${text}) == ${read(path)}`, `${discussion}.path == ${path}`, `vim.deep_equal(${discussion},${sync})`,
+  ];
+  const hash = (p: string) => `vim.fn.sha256(${read(p)})`;
+  const result = await luaValue(route.peer, checks.join(" and ") +
+    ` and {vim.api.nvim_buf_get_changedtick(${b}),${hash(path)},${hash(base)},${hash(side)},vim.fn.sha256(${path})}`);
+  if (!Array.isArray(result) || result.length !== 5 || result[4] !== createHash("sha256").update(member.file).digest("hex")) {
+    throw new ReviewBindingError("Review changed or not saved");
+  }
+  return JSON.stringify(result);
+}
+
+async function packet(route: Route, member: ReviewMember, budget: number) {
+  const { path, base, discussion, read } = reviewReads(member.buffer);
+  const api = `${editorModule("margin.core.packet")}`;
+  const entry = `{path=vim.fs.basename(${path}),sidecar=${discussion},base_text=${read(base)},current_text=${read(path)}}`;
+  const rendered = `${api}.to_markdown(${api}.compile({${entry}}))`;
+  // Include saved context as well as Margin's edits and anchored open questions.
+  const body = `(${rendered} .. '\\nSaved text:\\n' .. ${read(path)})`;
+  const size = await luaValue(route.peer, "#" + body);
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 || size > budget) {
+    throw new ReviewBindingError("Oversize review");
+  }
+  const bytes = Buffer.alloc(size);
+  for (let start = 0; start < size; start += 9000) {
+    const end = Math.min(start + 9000, size);
+    const part = await luaValue(route.peer, `vim.base64.encode(string.sub(${body},${start + 1},${end}))`);
+    if (typeof part !== "string" || bytes.write(part, start, "base64") !== end - start) {
+      throw new ReviewBindingError("Incomplete review");
+    }
+  }
+  return utf8.decode(bytes);
+}
+
+async function capture(route: Route, source: Markdown, key: string) {
+  const binding = route.binding!;
+  const before = [];
+  try {
+    for (const member of binding.members) before.push(await stamp(route, member));
+    let evidence = "";
+    for (const member of binding.members) {
+      evidence += await packet(route, member, EVIDENCE_LIMIT - Buffer.byteLength(evidence) - 1) + "\n";
+    }
+    for (const [i, member] of binding.members.entries()) {
+      if (before[i] !== await stamp(route, member)) throw new ReviewBindingError("Selection changed");
+    }
+    if (!binding.current()) return;
+    const result = source.request(key, evidence);
+    source.status(result === "queued" ? "Review captured for this session" : "Review not submitted: " + result);
+  } catch (error) {
+    if (!(error instanceof ReviewBindingError) && (error as NodeJS.ErrnoException).code !== "ERR_ENCODING_INVALID_ENCODED_DATA") throw error;
+    if (binding.current()) source.status("Review refused: check saved files, size, anchors and attachment");
+  }
+}
+
+function handBack(route: Route, args: unknown[]) {
+  const source = route.markdown;
+  const [id, key] = args;
+  if (!source || args.length !== 2 || id !== route.id || typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) return;
+  if (source.seen.has(key)) return;
+  if (source.seen.size >= ID_LIMIT || source.capture) {
+    source.status("Review busy or full; hand back again or reattach");
+    return;
+  }
+  source.seen.add(key);
+  source.capture = capture(route, source, key).finally(() => { source.capture = undefined; });
+}
 
 // Construct on session_start, retire synchronously on session_shutdown. Object
 // identity is the generation token; late callbacks cannot target a successor.
@@ -280,7 +411,9 @@ export class ReviewSession {
     const members = selection(target);
     const peer = new Peer(target.socket, (method, args) => {
       const binding = route.binding;
-      if (!binding?.current() || method !== "margin.review_saved" || args.length !== 1) return;
+      if (!binding?.current()) return;
+      if (method === "bp3.hand_back") return handBack(route, args);
+      if (method !== "margin.review_saved" || args.length !== 1) return;
       const event = args[0];
       if (!record(event) || Object.keys(event).length !== 1 || event.attachment_id !== binding.id) return;
       try {
@@ -321,13 +454,27 @@ export class ReviewSession {
     }
   }
 
+  async shortcuts(binding: Binding, request: Markdown["request"], status: Markdown["status"]) {
+    const route = this.route;
+    if (!route || route.binding !== binding || route.markdown) throw new ReviewBindingError("Stale review");
+    route.markdown = { request, status, seen: new Set() };
+    try {
+      for (const member of binding.members) await shortcut(route, member.buffer, false);
+    } catch (error) {
+      if (binding.current()) await this.detach();
+      throw error;
+    }
+  }
+
   async detach() {
     const route = this.route;
     this.route = undefined;
     if (!route) return;
     const timeout = setTimeout(() => route.peer.close(), WAIT_MS);
     try {
+      await route.markdown?.capture;
       for (const buffer of route.attached) {
+        if (route.markdown) await shortcut(route, buffer, true);
         await route.peer.call("nvim_eval", `v:lua.require${marginModule}.detach_review(${buffer},'${route.id}')`);
       }
     } catch {
