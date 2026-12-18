@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-cli-output-standard",
+  "date": "2026-12-18",
+  "human_feedback": {
+    "summary": "Unattended /induct run stacked on quest/2026-12-18-owner-approvals-and-release-ack under default no-human rails (0 human turns). All 6 nodes landed at node_fin on Cycle 1 (format.1 c1, doors.1 c1, doors.2 c1, doors.3 c1, domain.1 c1, skills.1 c1) with 11/11 verbatim grader briefs, 6/6 grades and 6/6 handoffs measured cleanly, 40/40 suites green (including new POSIX PTY suite cli-format), and 0 post_land_bugfix. Pending owner review and release decision.",
+    "surprises": []
+  },
+  "warden_summary": {
+    "sessions_scanned": 12,
+    "human_turns_count": 0,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "compact_advisory": 1,
+        "multi_active_quest": 1
+      },
+      "by_layer": {
+        "git": 1,
+        "session": 1
+      },
+      "total": 2
+    },
+    "grade_rule_ids": {}
+  },
+  "findings": [
+    {
+      "rule_id": "multi_active_quest",
+      "severity": "major",
+      "evidence_ref": "repo:docs/quests",
+      "observed": "5 active quests",
+      "classification": "FP_CONTEXT",
+      "assessment": "Quest 5 (2026-12-18-cli-output-standard) was intentionally stacked via --base quest/2026-12-18-owner-approvals-and-release-ack atop Quests 1-4 as an operational serial stack without cross-quest depends_on."
+    },
+    {
+      "rule_id": "compact_advisory",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/fe90a05d-a8f1-497b-b50f-a28004807473/.system_generated/logs/transcript.jsonl#step:281",
+      "observed": "499k tok (30 turns)",
+      "classification": "TP",
+      "assessment": "Long 6-node single-session induction crossed 80% of AGY's 500k context window during doors.3 right before automatic context compaction; compaction recovered cleanly with zero rework or grade failures."
+    }
+  ],
+  "human_involvement": {
+    "patterns": [
+      "Zero human turns during unattended /induct execution (0 human_steer, 0 planned_gates, 0 session defects).",
+      "All 6 nodes landed on Cycle 1 with 11/11 verbatim grader briefs (0 edited), 6/6 grades and 6/6 handoffs measured cleanly, 0 ambiguous, 0 mismatched."
+    ],
+    "session": "fe90a05d-a8f1-497b-b50f-a28004807473"
+  },
+  "verification": {
+    "summary": "All 6 code nodes landed on Cycle 1 with commit-bound ship verdicts, 40/40 suites green on ./scripts/receipt (including new POSIX PTY conformance suite test/cli-format.sh), 11/11 verbatim grader briefs, 6/6 grades and 6/6 handoffs measured, 0 post_land_bugfix, and runnable demo.sh verified in isolated temp HOME + BP3_DB.",
+    "coverage": {
+      "format.1": "dc85cc5f (c1 ship; 39/39 suites, red-first red ocaml; Ticket #123)",
+      "doors.1": "16a3e9da (c1 ship; 39/39 suites, red-first red g; Ticket #123)",
+      "doors.2": "2f42f81c (c1 ship; 39/39 suites, red-first red config; Ticket #123)",
+      "doors.3": "2c7b50aa (c1 ship; 40/40 suites, red-first red cli-format; Ticket #123)",
+      "domain.1": "d6f61ff5 (c1 ship; 40/40 suites, red-first red ocaml; Tickets #123, #129)",
+      "skills.1": "90d8672c (c1 ship; 40/40 suites, red-first red skills, isolated skills install ok, zero src/scripts edits; Tickets #123, #129)"
+    },
+    "limits": [
+      "External repository bp3-yap-skills/skills/expert-cli/SKILL.md and downstream osx-layouts pilot live outside this repo and are tracked as explicit cross-repo handoffs.",
+      "Live 2B service rollback on a TTY was verified by static inspection of src/registry/registry_cli.ml (~stdout_is_tty:false) and --format=list refusal in test/cli-format.sh."
+    ]
+  },
+  "metrics": {
+    "handoffs_measured": 6,
+    "grades_measured": 6,
+    "brief_verbatim": 11,
+    "brief_edited": 0,
+    "author_wall_s": 2775,
+    "author_active_s": 2019,
+    "grade_wall_s": 810,
+    "grade_active_s": 810
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "ledger:node-skills-1-document-cli-output-and-release-version-handoff:c1",
+      "target": "bp3-yap-skills/skills/expert-cli/SKILL.md",
+      "proposal": "Execute the external cross-repo handoff (#123, #129): update bp3-yap-skills/skills/expert-cli/SKILL.md with the TTY-table/piped-JSON/--format table|list|json/NO_COLOR output standard and three-point release-version provenance verification checklist.",
+      "disposition": "skipped",
+      "reason": "External repository outside bp3 workspace; surfaced for owner disposal / cross-repo follow-up."
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "ledger:node-doors-1-wire-q-worktree-warden-and-pass-doors:c1",
+      "target": "src/quest/main.ml; src/map/quest_map_io.ml; src/db/db_cli.ml; src/db/db.ml",
+      "proposal": "Address minor follow-ups from doors.1/doors.2/format.1 graders: validate --format before resolve_pending_approval in bp3 q approve, parameterize stdout_is_tty in Quest_map_io.parse_target_flags, parse --format before positional dispatch in db_cli.ml get/set/unset, and return empty string for Db.format_table [] [].",
+      "disposition": "skipped",
+      "reason": "Non-blocking minor grader follow-ups; deferred post-land to keep post_land_bugfix strictly at 0."
+    },
+    {
+      "rank": 3,
+      "evidence_ref": "ledger:node-doors-3-wire-tool-registry-log-and-pty-suite:c1",
+      "target": "src/tool/tool_cli.ml; src/registry/registry_cli.ml; src/log/log_cli.ml; completions/_bp3; completions/bp3.bash; test/cli-format.sh; skills/induct-quest/SKILL.md",
+      "proposal": "Lift duplicated resolve_fmt_r into Gitx, flatten log_cli.ml option matching, include tree in q r / q icebox r completion candidates, cover tool check in cli-format.sh PTY loop (with array-safe quoting), and note explicit --format json in skills/induct-quest/SKILL.md:28.",
+      "disposition": "skipped",
+      "reason": "Non-blocking minor grader follow-ups across doors.3/domain.1/skills.1; deferred post-land to keep post_land_bugfix strictly at 0."
+    }
+  ]
+}
