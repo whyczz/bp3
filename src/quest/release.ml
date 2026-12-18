@@ -446,9 +446,27 @@ let is_ascii_letter c =
 let is_word_char c =
   is_ascii_letter c || (c >= '0' && c <= '9') || c = '\'' || c = '-' || c = '_'
 
+let normalize_smart_quotes s =
+  let n = String.length s in
+  let buf = Buffer.create n in
+  let rec go i =
+    if i >= n then ()
+    else if i + 2 < n && s.[i] = '\xe2' && s.[i + 1] = '\x80' then
+      match s.[i + 2] with
+      | '\x98' | '\x99' -> Buffer.add_char buf '\''; go (i + 3)
+      | '\x9c' | '\x9d' -> Buffer.add_char buf '"'; go (i + 3)
+      | _ -> Buffer.add_char buf s.[i]; go (i + 1)
+    else begin
+      Buffer.add_char buf s.[i];
+      go (i + 1)
+    end in
+  go 0;
+  Buffer.contents buf
+
 let strip_quoted_segments raw =
+  let norm = normalize_smart_quotes raw in
   let non_blockquote =
-    String.split_on_char '\n' raw
+    String.split_on_char '\n' norm
     |> List.filter (fun ln ->
            let t = String.trim ln in
            not (String.starts_with ~prefix:">" t))
@@ -517,8 +535,7 @@ let preview_matches_scope ~target_id ~tag ~preview_digest preceding_text =
         t_low = "" || Util.contains_sub p_low t_low in
   has_digest && has_target && has_tag
 
-let has_negation_or_question ~raw ~unquoted words =
-  let has_q s = String.contains s '?' in
+let has_negation_or_question ~raw words =
   let negation_or_defer_words = [
     "not"; "never"; "cannot"; "can't"; "cant"; "don't"; "dont";
     "won't"; "wont"; "shouldn't"; "shouldnt"; "wouldn't"; "wouldnt";
@@ -527,6 +544,7 @@ let has_negation_or_question ~raw ~unquoted words =
     "hold"; "pause"; "defer"; "later"; "wait"; "stop";
     "cancel"; "abort"; "reject"; "nope"; "nah"; "nack"; "nevermind";
     "before"; "unless"; "until"; "except"; "without"; "instead";
+    "if"; "when"; "once"; "maybe"; "perhaps"; "assuming"; "provided";
     "but"; "however"; "first"; "after";
     "fix"; "change"; "edit"; "update"; "recheck"; "check"; "review";
     "debug"; "investigate"; "revert"; "rollback"; "skip"; "block";
@@ -544,7 +562,7 @@ let has_negation_or_question ~raw ~unquoted words =
         if List.mem next benign_no_followers then has_refusal_no rest
         else true
     | _ :: rest -> has_refusal_no rest in
-  has_q unquoted || has_q raw
+  String.contains raw '?'
   || has_refusal_no words
   || List.exists (fun w -> List.mem w negation_or_defer_words) words
   || List.exists (has_phrase_words words) hard_phrases
@@ -557,6 +575,18 @@ let looks_like_node_approval_only words =
     || List.exists (fun w -> List.mem w [ "human-actor"; "human-gate"; "red-ink"; "slice" ]) words
     || List.exists (fun w -> w = "node" || w = "nodes" || String.starts_with ~prefix:"node-" w) words in
   mentions_node_or_red_ink && not mentions_release
+
+let is_all_digits s =
+  let n = String.length s in
+  n > 0 &&
+  (let rec ok i = i >= n || (is_ascii_digit s.[i] && ok (i + 1)) in ok 0)
+
+let is_version_words = function
+  | v :: rest
+    when String.length v >= 2 && v.[0] = 'v'
+         && is_all_digits (String.sub v 1 (String.length v - 1)) ->
+      List.for_all is_all_digits rest
+  | _ -> false
 
 let has_positive_release_ack words =
   let strong_words = [ "lgtm"; "shipit"; "sgtm" ] in
@@ -583,18 +613,19 @@ let has_positive_release_ack words =
     "please release"; "please ship"; "please promote";
     "proceed with release"; "proceed with the release";
   ] in
-  let is_short_confirm_pair = function
-    | [ a; b ] ->
-        (List.mem a [ "yes"; "yep"; "yup"; "ok"; "okay"; "go"; "please" ]
-         && List.mem b [ "please"; "thanks"; "go"; "ship"; "release"; "promote";
-                         "proceed"; "approved"; "approve"; "ahead" ])
-        || (List.mem a [ "release"; "ship"; "promote" ] && String.starts_with ~prefix:"v" b)
+  let is_short_confirm = function
+    | [ w ] -> List.mem w single_confirm_words
+    | [ a; b ]
+      when List.mem a [ "yes"; "yep"; "yup"; "ok"; "okay"; "go"; "please" ]
+           && List.mem b [ "please"; "thanks"; "go"; "ship"; "release"; "promote";
+                           "proceed"; "approved"; "approve"; "ahead" ] ->
+        true
+    | a :: rest when List.mem a [ "release"; "ship"; "promote" ] && is_version_words rest ->
+        true
     | _ -> false in
   List.exists (fun w -> List.mem w strong_words) words
   || List.exists (has_phrase_words words) strong_phrases
-  || (match words with
-      | [ w ] -> List.mem w single_confirm_words
-      | _ -> is_short_confirm_pair words)
+  || is_short_confirm words
 
 let verify_release_consent_turn ~target_id ~tag ~preview_digest
     ~source_commit_ts ~preceding_text (turn : Tx.human_turn) : (string, string) result =
@@ -614,7 +645,7 @@ let verify_release_consent_turn ~target_id ~tag ~preview_digest
             let unquoted = String.lowercase_ascii (Tx.collapse_ws (strip_quoted_segments raw)) in
             let words = tokenize_words unquoted in
             if words = [] then Error "quoted_or_non_consent"
-            else if has_negation_or_question ~raw ~unquoted words then
+            else if has_negation_or_question ~raw words then
               Error "negated_or_deferred"
             else if looks_like_node_approval_only words then
               Error "node_approval_only"

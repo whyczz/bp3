@@ -432,7 +432,7 @@ let case_verify_release_consent_turn_matrix _ =
             ~preceding_text:valid_prev (mk_turn ok_msg) with
     | Ok quote -> assert_equal ~printer:Fun.id (String.trim ok_msg) quote
     | Error reason -> assert_failure ("expected Ok for " ^ ok_msg ^ ", got Error " ^ reason))
-    [ "LGTM"; "lgtm, ship it!"; "yes, release v0.54.0"; "go ahead and promote"; "yep"; "ok" ];
+    [ "LGTM"; "lgtm, ship it!"; "yes, release v0.54.0"; "release v0.54.0"; "go ahead and promote"; "yep"; "ok" ];
   (* ask_question owner turn also accepted *)
   (match Release.verify_release_consent_turn
            ~target_id:sample_scope.ps_target_id ~tag:sample_scope.ps_tag
@@ -481,9 +481,14 @@ let case_verify_release_consent_turn_matrix _ =
       ("\"LGTM\"", "quoted_or_non_consent", "double-quoted");
       ("'lgtm'", "quoted_or_non_consent", "single-quoted");
       ("`lgtm`", "quoted_or_non_consent", "backtick-quoted");
+      ("\xe2\x80\x9cLGTM\xe2\x80\x9d", "quoted_or_non_consent", "smart double-quoted");
+      ("\xe2\x80\x98lgtm\xe2\x80\x99", "quoted_or_non_consent", "smart single-quoted");
       ("> LGTM", "quoted_or_non_consent", "blockquoted");
       ("He said \"LGTM\" earlier", "missing_release_consent", "embedded quoted lgtm");
       ("don't release yet", "negated_or_deferred", "negated don't");
+      ("don\xe2\x80\x99t ship it", "negated_or_deferred", "smart apostrophe don't");
+      ("LGTM if tests pass", "negated_or_deferred", "conditional if");
+      ("ship it when ready", "negated_or_deferred", "conditional when");
       ("do not ship this", "negated_or_deferred", "negated do not");
       ("not lgtm, fix tests first", "negated_or_deferred", "negated not lgtm");
       ("not ok to release", "negated_or_deferred", "negated not ok");
