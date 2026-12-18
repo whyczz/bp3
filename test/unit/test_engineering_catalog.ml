@@ -19,7 +19,7 @@ let catalog packs =
 let case_catalog_identity _ =
   let original = catalog [ cli; ocaml ] in
   let reordered = catalog [ ocaml; { cli with entries = [ limit; exits ] } ] in
-  let edited = { exits with summary = "Check usage errors" } in
+  let edited = { exits with summary = "\u{3000}確認\u{3000}" } in
   let revised = catalog [ { cli with version = 4; entries = [ edited ] }; ocaml ] in
   List.iter (fun c ->
       assert_equal (Some { pack_id = "cli"; version = 2; entry = exits }) (find c "exits");
@@ -51,7 +51,9 @@ let case_invalid_packs _ =
       "counterexample", { exits with counterexample = "\t" };
       "rationale", { exits with rationale = " \n" };
       "reference", { exits with reference = "\r" };
-      "probe", { exits with probe = " \t\011\012 " } ]
+      "probe", { exits with probe = " \t\011\012 " };
+      "probe", { exits with probe = "\u{00a0}" };
+      "summary", { exits with summary = "\u{2001}\t\u{202f}\u{3000}" } ]
 
 let case_find_missing _ =
   let c = catalog [ cli; ocaml ] in

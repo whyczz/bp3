@@ -26,11 +26,25 @@ let valid_id id =
   String.split_on_char '-' id
   |> List.for_all (fun part -> part <> "" && String.for_all alnum part)
 
+(* Unicode White_Space, including nonbreaking and ideographic spaces. *)
+let whitespace = function
+  | 0x20 | 0x85 | 0xa0 | 0x1680 | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 -> true
+  | n -> (0x09 <= n && n <= 0x0d) || (0x2000 <= n && n <= 0x200a)
+
+let blank text =
+  let rec loop i =
+    if i = String.length text then true
+    else
+      let d = String.get_utf_8_uchar text i in
+      whitespace (Uchar.to_int (Uchar.utf_decode_uchar d))
+      && loop (i + Uchar.utf_decode_length d) in
+  loop 0
+
 let blank_field entry =
   [ "summary", entry.summary; "example", entry.example;
     "counterexample", entry.counterexample; "rationale", entry.rationale;
     "reference", entry.reference; "probe", entry.probe ]
-  |> List.find_opt (fun (_, text) -> String.for_all (function ' ' | '\t' .. '\r' -> true | _ -> false) text)
+  |> List.find_opt (fun (_, text) -> blank text)
 
 let rec add_entries pack rows = function
   | [] -> Ok rows
