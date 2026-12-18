@@ -703,7 +703,16 @@ let do_update quest node edge fl id =
       let ns_base = { s with bound = Some full; has_bound = true; last_commit = Some full;
                       grade_ok = false; verify_ok = false;
                       explore_outcome = (match outcome_opt with Some _ -> outcome_opt | None -> s.explore_outcome) } in
-      let handoff_extra = match outcome_opt with Some o -> [("outcome", json_str o)] | None -> [] in
+      let handoff_session_extra =
+        match Sys.getenv_opt "PI_SESSION_ID" with
+        | Some raw ->
+            (match Hooks.sanitize_session_id raw with
+             | Some sid -> [("session_id", json_str sid)]
+             | None -> [])
+        | None -> [] in
+      let handoff_extra =
+        (match outcome_opt with Some o -> [("outcome", json_str o)] | None -> [])
+        @ handoff_session_extra in
       let handoff_res_extra = if s.node_kind = Explore then [("explore", explore_json ns_base)] else [] in
       let skip_grade =
         (not knobs.grade_required) ||

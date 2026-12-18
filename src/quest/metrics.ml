@@ -185,6 +185,7 @@ type edge = {
   e_to : string;
   e_decider : string;
   e_mechanical : bool;
+  e_session_id : string option;
 }
 
 (* Edge and state names fold as the engine folds them (Store), so the
@@ -202,12 +203,17 @@ let edges_of_text text =
                e_edge = "grade"
                && member "verdict" j = `String "needs_fix"
                && member "fix_class" j = `String "mechanical" in
+             let e_session_id =
+               match to_string_option (member "session_id" j) with
+               | Some s when String.trim s <> "" -> Some (String.trim s)
+               | _ -> None in
              Some { e_ts = to_string (member "ts" j); e_edge;
                     e_cycle = (match member "cycle" j with `Int c -> c | _ -> 1);
                     e_commit = to_string_option (member "commit" j);
                     e_to = (match member "to" j with `String s -> Store.fold_state_name s | _ -> "");
                     e_decider = (match member "decider" j with `String s -> s | _ -> "");
-                    e_mechanical }
+                    e_mechanical;
+                    e_session_id }
            with Yojson.Json_error _ | Yojson.Safe.Util.Type_error _ -> None)
 
 let role_rank = function
@@ -310,7 +316,13 @@ let grade_spans edges =
    pipelined authoring while a prior node grades in the background is not
    sliced off when the prior node's verdict is cast right before handoff.
    Same-node grade edges (needs_fix bounces) remain boundaries. *)
-type author_span = { a_cycle : int; a_commit : string; a_from : string; a_upto : string }
+type author_span = {
+  a_cycle : int;
+  a_commit : string;
+  a_from : string;
+  a_upto : string;
+  a_session_id : string option;
+}
 
 let author_spans ~node all =
   List.filter_map (fun (n, e) ->
@@ -322,7 +334,8 @@ let author_spans ~node all =
               || (m <> node && (x.e_edge = "grade" || x.e_edge = "land")) in
             if (not skip) && x.e_ts < e.e_ts && x.e_ts > acc then x.e_ts else acc) "" all in
         Some { a_cycle = e.e_cycle; a_commit = Option.value e.e_commit ~default:"";
-               a_from = (if from = "" then e.e_ts else from); a_upto = e.e_ts }) all
+               a_from = (if from = "" then e.e_ts else from); a_upto = e.e_ts;
+               a_session_id = e.e_session_id }) all
 
 (* What one scrape did to one node. Every grade lands in exactly one
    outcome bucket (checked, unchecked, self_checked, ambiguous,

@@ -381,6 +381,11 @@ let sc_overlaps ~from ~upto sc =
   let hi = Float.max sc.sc_start (Option.value sc.sc_end ~default:sc.sc_start) in
   sc.sc_start < upto +. 1. && hi >= from
 
+let overlaps ~from ~upto tx =
+  List.exists (fun t -> t >= from && t < upto +. 1.) tx.stamps
+  || List.exists (fun (a, b) -> a < upto +. 1. && Float.max a b >= from) tx.tool_spans
+  || List.exists (sc_overlaps ~from ~upto) tx.shell_calls
+
 let positive_suffix prefix s =
   match Util.strip_prefix ~prefix s with
   | Some digits when digits <> "" && digits.[0] <> '0' ->

@@ -23,6 +23,32 @@ import { emitHookEvent } from "./hooks.ts";
 import { runAskQuestion, type AskQuestionParams } from "./ask.ts";
 
 const EXPECTED_FS_ERRNOS = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "EISDIR"]);
+const VALID_SESSION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+// Mirrors OCaml Hooks.sanitize_session_id so PI_SESSION_ID is safe for both
+// per-tool-call shell export and bp3 ledger binding without global process.env mutation.
+export function sanitizeSessionId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > 128 ||
+    trimmed.startsWith(".") ||
+    trimmed.includes("..") ||
+    !VALID_SESSION_ID_RE.test(trimmed)
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+export function injectSessionIdCommand(command: string, sessionId: unknown): string {
+  const sid = sanitizeSessionId(sessionId);
+  if (!sid) return command;
+  const prefix = `export PI_SESSION_ID='${sid}'`;
+  if (command === prefix || command.startsWith(prefix + "\n")) return command;
+  return `${prefix}\n${command}`;
+}
 
 function fsErrnoCode(err: unknown): string | undefined {
   if (err instanceof Error && "code" in err && typeof (err as NodeJS.ErrnoException).code === "string") {
@@ -425,7 +451,16 @@ export function installBp3(pi: ExtensionAPI) {
     if (review?.replies.reviewing()) return { block: true, reason: "Review only: answer without tools." };
     const input = (event.input ?? {}) as Record<string, unknown>;
     if (event.toolCallId) {
-      pendingInputs.set(event.toolCallId, input);
+      pendingInputs.set(event.toolCallId, { ...input });
+    }
+    if (event.toolName === "bash" && typeof input.command === "string") {
+      // Pass active PI_SESSION_ID per-tool-call (direct bash + codemode tools.bash)
+      // without mutating global process.env across concurrent installBp3 instances (#110).
+      const sid = sanitizeSessionId(ctx.sessionManager?.getSessionId?.());
+      if (sid) {
+        input.command = injectSessionIdCommand(input.command, sid);
+      }
+      return;
     }
     if (event.toolName !== "edit" && event.toolName !== "write") return;
     const rawPath = typeof input.path === "string" ? input.path : undefined;

@@ -769,11 +769,58 @@ let session_key = function
   | Agy_s (_, tx) -> "agy:" ^ tx.conv_id
   | Pi_s (path, tx) -> pi_run_of_path path tx
 
+let session_id_of = function
+  | Claude_s (_, s) -> s.s_id
+  | Agy_s (_, tx) -> tx.conv_id
+  | Pi_s (path, tx) ->
+      if tx.session <> "" then tx.session
+      else
+        let b = Filename.basename path in
+        let stem = if Filename.check_suffix b ".jsonl" then Filename.chop_suffix b ".jsonl" else b in
+        (match String.index_opt stem '_' with
+         | Some i when i + 1 < String.length stem -> String.sub stem (i + 1) (String.length stem - i - 1)
+         | _ -> stem)
+
+let session_overlaps ~from ~upto = function
+  | Pi_s (_, px) -> Pi_tx.overlaps ~from ~upto px
+  | Claude_s (_, cs) ->
+      List.exists (fun (t, _) -> t >= from && t < upto +. 1.) cs.s_marks
+      || List.exists (fun (e : Tx.tool_event) ->
+             e.te_start < upto +. 1. && Float.max e.te_start e.te_end >= from) cs.s_events
+  | Agy_s (_, ax) ->
+      List.exists (fun t -> t >= from && t < upto +. 1.) ax.stamps
+      || List.exists (fun (a, b) -> a < upto +. 1. && Float.max a b >= from) ax.tool_spans
+
 let session_casts s ~quest ~node ~commit ~from ~upto =
   match s with
   | Claude_s (_, cs) -> Claude_tx.casts_handoff cs ~quest ~node ~commit ~from ~upto
   | Agy_s (_, ax) -> Agy_tx.casts_handoff ax ~quest ~node ~commit ~from ~upto
   | Pi_s (_, px) -> Pi_tx.casts_handoff px ~quest ~node ~commit ~from ~upto
+
+(* Match one author span to its owning session(s).
+   When the handoff ledger event bound a sanitized PI_SESSION_ID, match strictly
+   by session_id + time overlap with zero fallback to legacy casts_handoff (#110).
+   Legacy spans (a_session_id = None) continue using casts_handoff/helper matching. *)
+let match_author_sessions ~quest ~node ~(sp : Metrics.author_span) ~from ~upto ~children sessions =
+  match sp.a_session_id with
+  | Some sid ->
+      List.filter_map (fun s ->
+          if session_id_of s = sid && session_overlaps ~from ~upto s
+          then Some (s, None)
+          else None) sessions
+  | None ->
+      let claims s =
+        let regular =
+          if session_casts s ~quest ~node ~commit:sp.a_commit ~from ~upto then [s, None]
+          else [] in
+        (* Keep each dispatch distinct, even within a single session. *)
+        match s with
+        | Pi_s (_, tx) ->
+            Pi_tx.helper_handoff_steps tx ~children ~quest ~node ~cycle:sp.a_cycle
+              ~commit:sp.a_commit ~upto
+            |> List.fold_left (fun acc step -> (s, Some step) :: acc) regular
+        | _ -> regular in
+      List.concat_map claims sessions
 
 (* Every handoff of the quest, in time order, finds the one session
    that cast it; each session's windows are then assigned together so
@@ -788,18 +835,7 @@ let author_pass q all sessions =
   let found = List.map (fun (n, (sp : Metrics.author_span)) ->
       match Tx.seconds sp.a_from, Tx.seconds sp.a_upto with
       | Some from, Some upto ->
-          let claims s =
-            let regular =
-              if session_casts s ~quest:q ~node:n ~commit:sp.a_commit ~from ~upto then [s, None]
-              else [] in
-            (* Keep each dispatch distinct, even within a single session. *)
-            match s with
-            | Pi_s (_, tx) ->
-                Pi_tx.helper_handoff_steps tx ~children ~quest:q ~node:n ~cycle:sp.a_cycle
-                  ~commit:sp.a_commit ~upto
-                |> List.fold_left (fun acc step -> (s, Some step) :: acc) regular
-            | _ -> regular in
-          (n, sp, List.concat_map claims sessions)
+          (n, sp, match_author_sessions ~quest:q ~node:n ~sp ~from ~upto ~children sessions)
       | _ -> (n, sp, [])) spans in
   let per_session = Hashtbl.create 4 and helper_steps = Hashtbl.create 4 in
   List.iter (fun (n, (sp : Metrics.author_span), ss) -> match ss with

@@ -454,7 +454,8 @@ let metrics_edges_of_entries (entries : ledger_entry list) : Metrics.edge list =
   |> List.map (fun e ->
          { Metrics.e_ts = e.le_ts; e_edge = e.le_edge; e_cycle = e.le_cycle;
            e_commit = e.le_commit; e_to = e.le_to; e_decider = "";
-           e_mechanical = e.le_mechanical })
+           e_mechanical = e.le_mechanical;
+           e_session_id = None })
 
 let node_explicit_lane (qe : quest_evidence) (ne : node_evidence) =
   match Option.bind qe.qe_quest_spec (fun spec -> Quest_spec.find_node spec ne.ne_node) with
