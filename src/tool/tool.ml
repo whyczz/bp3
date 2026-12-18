@@ -397,17 +397,15 @@ let list_to_json entries =
 let format_list_table entries =
   if entries = [] then "No registered llm-tool repos found.\n"
   else
-    let header = Printf.sprintf "%-18s  %-14s  %-9s  %-5s  %s" "TOOL" "BIN" "LIFECYCLE" "AVAIL" "SUMMARY" in
     let rows =
       List.map (fun (e : catalog_entry) ->
         let avail = if e.ce_bin_resolved <> None then "yes" else "no" in
         let sum =
           let t = String.trim e.ce_summary in
           if String.length t > 64 then String.sub t 0 61 ^ "..." else t in
-        Printf.sprintf "%-18s  %-14s  %-9s  %-5s  %s"
-          e.ce_name e.ce_bin (Backpack.lifecycle_to_string e.ce_lifecycle) avail sum)
+        [ e.ce_name; e.ce_bin; Backpack.lifecycle_to_string e.ce_lifecycle; avail; sum ])
         entries in
-    String.concat "\n" (header :: rows) ^ "\n"
+    Db.format_table [ "TOOL"; "BIN"; "LIFECYCLE"; "AVAIL"; "SUMMARY" ] rows
 
 let teach_result_to_json (tr : teach_result) =
   `Assoc [

@@ -24,17 +24,6 @@ let help_log =
 
 let is_help = function "-h" | "--help" -> true | _ -> false
 
-let split_opt_value flag args =
-  let prefix = flag ^ "=" in
-  match args with
-  | f :: v :: rest when f = flag -> Some (Ok (v, rest))
-  | [ f ] when f = flag -> Some (Error (flag ^ " requires a value"))
-  | a :: rest when String.starts_with ~prefix a ->
-      let plen = String.length prefix in
-      let v = String.sub a plen (String.length a - plen) in
-      Some (Ok (v, rest))
-  | _ -> None
-
 let parse_timeout_env () : (float, cli_err) result =
   match Sys.getenv_opt "BP3_LOG_GIT_TIMEOUT_S" with
   | None -> Ok Log_io.default_git_timeout_s
@@ -78,34 +67,34 @@ let empty_raw =
     rf_fmt = None;
   }
 
-let parse_args ~now_s args : (Log.query, cli_err) result =
+let parse_args ?(stdout_is_tty = Db.stdout_is_tty ()) ~now_s args : (Log.query, cli_err) result =
   let rec go acc args =
-    match split_opt_value "--last" args with
+    match Db.split_opt_value "--last" args with
     | Some (Error m) -> cli_usage m
     | Some (Ok (v, rest)) ->
         if acc.rf_last <> None then cli_usage "duplicate flag --last"
         else go { acc with rf_last = Some v } rest
     | None -> (
-        match split_opt_value "--from" args with
+        match Db.split_opt_value "--from" args with
         | Some (Error m) -> cli_usage m
         | Some (Ok (v, rest)) ->
             if acc.rf_from <> None then cli_usage "duplicate flag --from"
             else go { acc with rf_from = Some v } rest
         | None -> (
-            match split_opt_value "--to" args with
+            match Db.split_opt_value "--to" args with
             | Some (Error m) -> cli_usage m
             | Some (Ok (v, rest)) ->
                 if acc.rf_to <> None then cli_usage "duplicate flag --to"
                 else go { acc with rf_to = Some v } rest
             | None -> (
-                match split_opt_value "--repo" args with
+                match Db.split_opt_value "--repo" args with
                 | Some (Error m) -> cli_usage m
                 | Some (Ok (v, rest)) ->
                     let s = String.trim v in
                     if s = "" then cli_usage "--repo must be non-empty"
                     else go { acc with rf_repos = acc.rf_repos @ [ s ] } rest
                 | None -> (
-                    match split_opt_value "--kind" args with
+                    match Db.split_opt_value "--kind" args with
                     | Some (Error m) -> cli_usage m
                     | Some (Ok (v, rest)) -> (
                         match Log.kind_of_string (String.trim v) with
@@ -116,7 +105,7 @@ let parse_args ~now_s args : (Log.query, cli_err) result =
                                  "invalid --kind %S (expected one of: release|commit|quest|red_ink|map|deploy|ticket; repeatable, no CSV)"
                                  v))
                     | None -> (
-                        match split_opt_value "--branches" args with
+                        match Db.split_opt_value "--branches" args with
                         | Some (Error m) -> cli_usage m
                         | Some (Ok (v, rest)) ->
                             if acc.rf_branches <> None then cli_usage "duplicate flag --branches"
@@ -127,14 +116,14 @@ let parse_args ~now_s args : (Log.query, cli_err) result =
                                   cli_usage
                                     (Printf.sprintf "invalid --branches %S (expected all or default)" v))
                         | None -> (
-                            match split_opt_value "--author" args with
+                            match Db.split_opt_value "--author" args with
                             | Some (Error m) -> cli_usage m
                             | Some (Ok (v, rest)) ->
                                 let s = String.trim v in
                                 if s = "" then cli_usage "--author must be non-empty"
                                 else go { acc with rf_authors = acc.rf_authors @ [ s ] } rest
                             | None -> (
-                                match split_opt_value "--limit" args with
+                                match Db.split_opt_value "--limit" args with
                                 | Some (Error m) -> cli_usage m
                                 | Some (Ok (v, rest)) ->
                                     if acc.rf_limit <> None then cli_usage "duplicate flag --limit"
@@ -147,16 +136,12 @@ let parse_args ~now_s args : (Log.query, cli_err) result =
                                             (Printf.sprintf
                                                "invalid --limit %S (expected positive integer)" v))
                                 | None -> (
-                                    match split_opt_value "--format" args with
+                                    match Db.split_opt_value "--format" args with
                                     | Some (Error m) -> cli_usage m
                                     | Some (Ok (v, rest)) ->
                                         if acc.rf_fmt <> None then
                                           cli_usage "duplicate flag --format"
-                                        else
-                                          let fmt = String.trim v in
-                                          if fmt = "json" || fmt = "table" then
-                                            go { acc with rf_fmt = Some fmt } rest
-                                          else cli_usage "--format must be json or table"
+                                        else go { acc with rf_fmt = Some v } rest
                                     | None -> (
                                         match args with
                                         | [] -> Ok acc
@@ -170,6 +155,10 @@ let parse_args ~now_s args : (Log.query, cli_err) result =
                                         | a :: _ ->
                                             cli_usage ("unknown argument for bp3 log: " ^ a)))))))))) in
   let* rf = go empty_raw args in
+  let* fmt =
+    match Db.resolve_format ~allowed:[ "json"; "table" ] ~stdout_is_tty rf.rf_fmt with
+    | Ok f -> Ok f
+    | Error msg -> cli_usage msg in
   if rf.rf_milestones && rf.rf_kinds <> [] then
     cli_usage "--milestones cannot be combined with --kind"
   else
@@ -189,7 +178,7 @@ let parse_args ~now_s args : (Log.query, cli_err) result =
         mine = rf.rf_mine;
         authors = rf.rf_authors;
         limit = rf.rf_limit;
-        fmt = Option.value rf.rf_fmt ~default:"json";
+        fmt;
       }
 
 let do_log args : (int, cli_err) result =
