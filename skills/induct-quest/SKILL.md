@@ -31,8 +31,8 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    `/tmp/bp3-desks/` in self and host modes; override via `BP3_DESKS_DIR`,
    with automatic stale-worktree recovery after reboot).
    One session per quest: this session runs this quest and no other. Run
-   `bp3 q check <quest>` up front when the quest uses `quest.json` chapters
-   to verify zero blocking chapter gaps. For live invariants, gotchas, or
+   `bp3 q check <quest> [--file <path>]` up front when the quest uses `quest.json` chapters
+   to verify zero blocking chapter gaps (returns resolved `file` + `digest`). For live invariants, gotchas, or
    worker handoffs that should survive compaction without dirtying git,
    write `bp3 q <quest> scratchpad add ...` (close via `scratchpad resolve`)
    and reload right after compaction with
@@ -118,7 +118,11 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
      `land: manual` plan stopped in `approved`);
    - `blocked`: park by default (so other ready nodes keep moving, reporting
      the owed decision in the Check-in report); under `/induct-human-in-loop`,
-     stop and report the owed decision immediately.
+     stop and report the owed decision immediately. When the owner unblocks a
+     node after merging a signed scope or rule change, they can run
+     `BP3_DECIDER=human bp3 q <quest> n <node> e resume --commit <sha> --reason "..."`
+     so the next grading brief splits `Signed scope delta` from `Author delta`
+     and `handoff` enforces descendant ancestry.
    Wait for a grader only when nothing is left to author.
 3. Use `grade_prep` / `quest_ready` / `quest_fin` returned by the 1-shot
    edges (or re-read `bp3 q r <quest>` after manual edges). A refusal is
