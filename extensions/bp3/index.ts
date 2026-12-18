@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { ReviewSession, type Binding, type ReviewMember } from "./review.ts";
+import { ReviewBindingError, ReviewSession, type Binding, type ReviewMember } from "./review.ts";
 import {
   checkToolCallGuard,
   formatFsmHeader,
@@ -254,7 +254,7 @@ function reviewController(ctx: ExtensionContext) {
     try {
       attached = await peer.bind({ socket, members });
     } catch (err) {
-      if (!(err instanceof Error) || err instanceof TypeError || err instanceof ReferenceError) throw err;
+      if (!(err instanceof ReviewBindingError) && !EXPECTED_FS_ERRNOS.has(fsErrnoCode(err) ?? "")) throw err;
       if (active) ctx.ui.notify("Cannot attach these reviews. Check the editor, buffer names and existing attachments.", "warning");
       return;
     }

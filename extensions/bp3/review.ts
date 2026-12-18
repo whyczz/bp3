@@ -13,6 +13,7 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 // Vim's v:lua syntax requires a single-quoted module literal.
 const marginModule = "'margin'";
 class InvalidFrame extends Error {}
+export class ReviewBindingError extends Error {}
 
 function invalid(): never {
   throw new InvalidFrame("Invalid Neovim frame");
@@ -206,7 +207,7 @@ class Peer {
   }
 
   call(method: string, ...args: Arg[]): Promise<unknown> {
-    if (this.pending || this.socket.destroyed) return Promise.reject(new Error("Editor unavailable"));
+    if (this.pending || this.socket.destroyed) return Promise.reject(new ReviewBindingError("Editor unavailable"));
     const id = ++this.serial;
     const message = request(id, method, args);
     return new Promise((resolve, reject) => {
@@ -215,7 +216,7 @@ class Peer {
         clearTimeout(timer);
         this.pending = undefined;
         if (ok) resolve(result);
-        else reject(new Error("Neovim request failed"));
+        else reject(new ReviewBindingError("Neovim request failed"));
       } };
       this.socket.write(message);
     });
@@ -238,17 +239,17 @@ export type Binding = Readonly<{
 
 function selection(target: ReviewTarget) {
   if (!isAbsolute(target.socket) || target.socket.includes("\0") || !target.members.length ||
-      target.members.length > 64) throw new Error("Select a local editor and 1–64 saved buffers");
+      target.members.length > 64) throw new ReviewBindingError("Select a local editor and 1–64 saved buffers");
   const stat = lstatSync(target.socket);
-  if (!stat.isSocket() || stat.uid !== process.getuid?.()) throw new Error("Expected an owned local editor socket");
+  if (!stat.isSocket() || stat.uid !== process.getuid?.()) throw new ReviewBindingError("Expected an owned local editor socket");
   const seen = new Set<number>();
   return Object.freeze(target.members.map(({ buffer, file }) => {
     if (!Number.isSafeInteger(buffer) || buffer <= 0 || seen.has(buffer) || !isAbsolute(file)) {
-      throw new Error("Select distinct named buffers");
+      throw new ReviewBindingError("Select distinct named buffers");
     }
     seen.add(buffer);
     const real = realpathSync(file);
-    if (!lstatSync(real).isFile()) throw new Error("Select saved files");
+    if (!lstatSync(real).isFile()) throw new ReviewBindingError("Select saved files");
     return Object.freeze({ buffer, file: real });
   }));
 }
@@ -256,7 +257,7 @@ function selection(target: ReviewTarget) {
 async function checkBuffer(peer: Peer, member: ReviewMember) {
   const file = await peer.call("nvim_buf_get_name", member.buffer);
   if (typeof file !== "string" || !isAbsolute(file) || realpathSync(file) !== member.file) {
-    throw new Error("Editor selection changed");
+    throw new ReviewBindingError("Editor selection changed");
   }
 }
 
@@ -274,7 +275,7 @@ export class ReviewSession {
   }
 
   async bind(target: ReviewTarget): Promise<Binding> {
-    if (this.retired || this.route) throw new Error("Review session unavailable or already bound");
+    if (this.retired || this.route) throw new ReviewBindingError("Review session unavailable or already bound");
     const members = selection(target);
     const peer = new Peer(target.socket, (method, args) => {
       const binding = route.binding;
@@ -295,18 +296,18 @@ export class ReviewSession {
       const info = await peer.call("nvim_get_chan_info", 0);
       if (!record(info) || info.mode !== "rpc" || info.stream !== "socket" ||
           typeof info.id !== "number" || !Number.isSafeInteger(info.id) || info.id <= 0) {
-        throw new Error("Not a dedicated Neovim RPC channel");
+        throw new ReviewBindingError("Not a dedicated Neovim RPC channel");
       }
       for (const member of members) {
         await checkBuffer(peer, member);
         // Only validated integers and our own UUID enter these fixed API calls.
         const ok = await peer.call("nvim_eval",
           `v:lua.require${marginModule}.attach_review(${member.buffer},${info.id},'${route.id}')`);
-        if (ok !== true) throw new Error("Margin review unavailable or already attached");
+        if (ok !== true) throw new ReviewBindingError("Margin review unavailable or already attached");
         route.attached.push(member.buffer);
         await checkBuffer(peer, member);
       }
-      if (this.route !== route) throw new Error("Review session replaced");
+      if (this.route !== route) throw new ReviewBindingError("Review session replaced");
       const binding = Object.freeze({
         id: route.id, channel: info.id, members,
         current: () => this.route === route && !this.retired && peer.live,

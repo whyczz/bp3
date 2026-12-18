@@ -518,6 +518,27 @@ describe("Pi review installation and lifecycle", () => {
     }
   });
 
+  it("reports an absent editor but propagates unrelated attachment faults", async () => {
+    const root = fs.mkdtempSync("/tmp/pi-review-errors-");
+    const ui = reviewFixture(await load(installed), root);
+    const { ReviewSession } = await import(pathToFileURL(path.join(installed, "review.ts")).href);
+    const original = ReviewSession.prototype.bind;
+    const bind = () => ui.menu("Attach", path.join(root, "absent"), "1 /document.md", "yes");
+    try {
+      await ui.start();
+      await bind();
+      assert.match(ui.notifications.at(-1)!, /Cannot attach/);
+      for (const fault of [new RangeError("unexpected"), Object.assign(new Error("broken disk"), { code: "EIO" })]) {
+        ReviewSession.prototype.bind = async () => { throw fault; };
+        await assert.rejects(bind, (error: unknown) => error === fault);
+      }
+    } finally {
+      ReviewSession.prototype.bind = original;
+      await ui.stop();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps bare status, cancellation and stale dialogs separate from review selection", async () => {
     const dir = fs.mkdtempSync("/tmp/pi-review-menu-");
     const ui = reviewFixture(await load(installed), dir);
