@@ -517,13 +517,14 @@ describe("one-shot Margin history", () => {
         const requests: string[] = [];
         const notify = (m: string) => events.push(m);
         const review = new CanvasReview(socket, ids, notify);
+        if (outcome === "warning") {
+          expr(`execute("lua local s=${editorModule("margin.store")}; local original=s.capture; s.capture=function(...) local ok,v=original(...); return ok,v,{code='E_IO',status=500,facts={bytes='private fixture'},guidance='restore editor working directory'} end")`);
+        }
         const run = review.run(host.turn, (key) => { requests.push(key); return "queued"; }, outcome === "expire" ? 0.2 : 8);
         await until(() => fs.existsSync(host.target));
         const store = editorModule("margin.store");
         if (outcome === "unarchived") {
           expr(`execute("lua ${store}.capture=function() return false,{code='E_IO'} end")`);
-        } else if (outcome === "warning") {
-          expr(`execute("lua local s=${store}; local original=s.capture; s.capture=function(...) local ok,v=original(...); return ok,v,{code='E_IO',status=500,facts={},guidance='warning'} end")`);
         } else if (outcome === "wrong-parent") {
           expr(`execute("lua local s=${store}; local original=s.lookup_receipt; s.lookup_receipt=function(...) local ok,v=original(...); v.parent='bad'; return ok,v end")`);
         } else if (outcome === "comparison") {
@@ -537,8 +538,13 @@ describe("one-shot Margin history", () => {
           assert.match(fs.readFileSync(host.turn, "utf8"), /loop/);
         } else {
           assert.match(fs.readFileSync(host.turn, "utf8"), /flywheel/);
-          if (outcome === "warning") assert.ok(events.some(m => m.includes("warning")));
-          else assert.match(events.at(-1)!, outcome === "unarchived" ? /not archived/ : /uncertain/);
+          if (outcome === "warning") {
+            assert.deepEqual(events.filter(m => m.includes("warning")), [
+              "Margin baseline warning: E_IO: restore editor working directory",
+              "Margin Send warning: E_IO: restore editor working directory",
+            ]);
+            assert.doesNotMatch(events.join(" "), /private fixture/);
+          } else assert.match(events.at(-1)!, outcome === "unarchived" ? /not archived/ : /uncertain/);
         }
         assert.equal(expr(`luaeval("${store}.lookup_receipt('errors','agent')")`), "true");
       });

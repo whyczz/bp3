@@ -268,8 +268,9 @@ async function checkBuffer(peer: Peer, member: ReviewMember) {
 
 type Route = { peer: Peer; binding?: Binding; attached: number[]; id: string; markdown?: Markdown };
 
+type ReviewRequest = ((key: string, evidence: string) => RequestState) & { available?: () => boolean };
 type Markdown = {
-  request: ((key: string, evidence: string) => RequestState) & { available?: () => boolean };
+  request: ReviewRequest;
   status: (message: string) => void;
   seen: Set<string>;
   capture?: Promise<void>;
@@ -480,7 +481,7 @@ export class ReviewSession {
     }
   }
 
-  async shortcuts(binding: Binding, request: Markdown["request"], status: Markdown["status"]) {
+  async shortcuts(binding: Binding, request: ReviewRequest, status: Markdown["status"]) {
     const route = this.route;
     if (!route || route.binding !== binding || route.markdown) throw new ReviewBindingError("Stale review");
     route.markdown = { request, status, seen: new Set() };
@@ -614,6 +615,17 @@ export class CanvasReview {
     this.peer.close();
   }
 
+  private warning(stage: string, warning: unknown) {
+    if (!warning) return;
+    // Margin returns warnings separately from its immutable receipt. Only
+    // surface the public diagnostic, never facts or the submitted scene.
+    const message = record(warning) && typeof warning.code === "string" && /^E_[A-Z_]+$/.test(warning.code) &&
+      typeof warning.guidance === "string"
+      ? warning.code + ": " + warning.guidance.replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
+      : "unrecognized warning";
+    this.notice(`Margin ${stage} warning: ${message}`);
+  }
+
   private async send(file: string, timeout: number) {
     const { ids, peer } = this;
     const stat = lstatSync(file);
@@ -628,7 +640,7 @@ export class CanvasReview {
     }
     const start = await hostResult(peer, `{result={${margin}.capture_handoff(${hostData(baseline)})}}`);
     requireCanvas(Array.isArray(start.result) && start.result[0] === true);
-    if (start.result[2]) this.notice("Margin baseline saved with warning");
+    this.warning("baseline", start.result[2]);
     const parent = receipt(start.result[1], ids.review, ids.agent, ids.parent);
     const before = await reopen(peer, ids, "agent", ids.parent);
     requireCanvas(before.revision === parent && this.active);
@@ -643,7 +655,7 @@ export class CanvasReview {
       return;
     }
     requireCanvas(result.saved === true);
-    if (result.warning) this.notice("Margin saved with warning; inspect the receipt");
+    this.warning("Send", result.warning);
     if (!result.receipt) {
       this.notice("Canvas saved but not archived; keep the private turn");
       return;
@@ -654,7 +666,7 @@ export class CanvasReview {
     return { before, after };
   }
 
-  async run(file?: string, request?: Markdown["request"], timeout = 900) {
+  async run(file?: string, request?: ReviewRequest, timeout = 900) {
     if (this.used || !this.active) return;
     this.used = true;
     try {
