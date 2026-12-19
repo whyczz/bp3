@@ -95,3 +95,69 @@ let project host scope =
   | Cli.All -> Ok (outcome [] [] [])
   | Cli.Quest q -> scoped q None
   | Cli.Node (q, n) -> scoped q (Some n)
+
+module Catalog = Engineering_catalog
+
+let catalog_info catalog =
+  let pack (id, version) = `Assoc ["id", json_str id; "version", `Int version] in
+  `Assoc ["bp3_version", json_str bp3_version;
+          "packs", `List (List.map pack (Catalog.inventory catalog))]
+
+let scope_json = function
+  | Cli.All -> json_str "unrestricted"
+  | Cli.Quest q -> `Assoc ["quest", json_str q]
+  | Cli.Node (q,n) -> `Assoc ["quest", json_str q; "node", json_str n]
+
+let reason c facet =
+  let opt = function None -> `Null | Some x -> json_str x in
+  `Assoc ["component", opt c.id; "nodes", strings (List.sort String.compare c.nodes);
+          "facet", opt facet]
+
+let gaps components missing =
+  components |> List.concat_map (fun c ->
+    match c.facets with
+    | [] -> [reason c None]
+    | fs -> List.filter_map (fun f ->
+        if List.mem f missing then Some (reason c (Some f)) else None) fs)
+
+let summary scope components (row : Catalog.row) =
+  let e = row.entry in
+  let kind = List.find (fun (_,k) -> k = e.kind) Cli.code_kinds |> fst in
+  let reasons = components |> List.filter_map (fun c ->
+    if List.mem row.pack_id c.facets then Some (reason c (Some row.pack_id)) else None) in
+  let relevance = if scope <> Cli.All && reasons = [] then json_str "outside_scope"
+    else `List reasons in
+  ["id", json_str e.id; "kind", json_str kind; "summary", json_str e.summary;
+   "source", json_str row.pack_id; "version", `Int row.version; "relevance", relevance]
+
+let host_tools (manifest : Backpack.t) =
+  let declarations = match manifest.tool with
+    | None -> []
+    | Some t -> ["tool.bin", t.tm_bin; "tool.skill", t.tm_skill; "tool.skills_dir", t.tm_skills_dir]
+        |> List.filter_map (fun (key,v) -> Option.map (fun s -> key, json_str s) v) in
+  `Assoc (["source", json_str "backpack.json"; "uses_tools", strings manifest.uses_tools]
+          @ declarations)
+
+let answer ~catalog host (query : Cli.code_query) =
+  let* {required; components} = project host query.scope in
+  let scope = match query.scope with
+    | Cli.All -> Catalog.All
+    | _ -> Catalog.Facets (List.concat_map (fun c -> c.facets) components) in
+  let kind = match query.action with Cli.List k -> k | Cli.Show _ -> None in
+  let rows, missing = Catalog.select catalog ~scope ~kind in
+  let fields = summary query.scope components in
+  let+ payload = match query.action with
+    | Cli.List _ -> Ok ("entries", `List (List.map (fun row -> `Assoc (fields row)) rows))
+    | Cli.Show id ->
+        match Catalog.find catalog id with
+        | None -> cli_not_found "id" id
+        | Some row ->
+            let e = row.entry in
+            Ok ("entry", `Assoc (fields row @
+              ["example", json_str e.example; "counterexample", json_str e.counterexample;
+               "rationale", json_str e.rationale; "reference", json_str e.reference;
+               "probe", json_str e.probe; "host_tools", host_tools host.manifest])) in
+  `Assoc ["ok", `Bool true; "repo", json_str host.manifest.repo; "commit", json_str host.commit;
+          "catalog", catalog_info catalog; "scope", scope_json query.scope;
+          "authority", json_str "advisory"; payload; "required", required;
+          "gaps", `List (gaps components missing)]

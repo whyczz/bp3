@@ -344,9 +344,82 @@ let case_missing_scope _ =
   List.iter (fun k -> assert_equal (`String "undeclared") (member k p.required))
     ["execution.gate";"grading.gate"]
 
+let lookup_catalog = match Engineering_catalog.(build builtins) with
+  | Ok c -> c | Error msg -> failwith msg
+
+let lookup_answer host scope action =
+  Code_lookup.answer ~catalog:lookup_catalog host {Cli.scope; action} |> lookup_ok
+
+let case_lookup_relevance _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) in
+  let list scope kind = lookup_answer host scope (Cli.List kind) in
+  let rows j = member "entries" j |> to_list in
+  let ids j = List.map (fun r -> member "id" r |> to_string) (rows j) in
+  let all = list Cli.All None and q = Cli.Quest "queue" in
+  let expected = ["cli-exits";"cli-layout";"cli-limit";"cli-scan";
+                  "ocaml-alloc";"ocaml-decode";"ocaml-layout";"ocaml-names"] in
+  assert_equal expected (ids all);
+  assert_equal (`String "unrestricted") (member "scope" all);
+  assert_equal (`List []) (member "gaps" all);
+  let combined = list q None and filtered = list q (Some Engineering_catalog.Testing) in
+  assert_equal expected (ids combined);
+  assert_equal ["cli-exits";"ocaml-decode"] (ids filtered);
+  let reason component nodes facet = `Assoc ["component",`String component;
+    "nodes",Code_lookup.strings nodes; "facet",`String facet] in
+  let front = reason "front" ["first";"second"] in
+  assert_equal (`List [reason "back" ["second"] "cli";front "cli"])
+    (List.hd (rows filtered) |> member "relevance");
+  assert_equal (`List [front "missing"]) (member "gaps" combined);
+  assert_equal (member "required" combined) (member "required" filtered);
+  assert_equal (member "gaps" combined) (member "gaps" filtered);
+  assert_equal ["cli-exits"] (ids (list (Cli.Node ("queue","first")) (Some Testing)));
+  let book = lookup_ok (Code_lookup.resolve_book ~quest:"code" ~commit:lookup_commit ~blob:None
+    (parsed (Quest_spec.parse_string legacy_book))) in
+  let empty = lookup_answer {host with book=Some book} (Cli.Quest "code") (Cli.List None) in
+  assert_equal [] (ids empty);
+  assert_equal (`List [`Assoc ["component",`Null; "nodes",Code_lookup.strings ["code"]; "facet",`Null]])
+    (member "gaps" empty)
+
+let case_show_outside _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) and scope = Cli.Node ("queue","first") in
+  let listed = lookup_answer host scope (Cli.List None) in
+  let detail = lookup_answer host scope (Cli.Show "ocaml-layout") in
+  let entry = member "entry" detail in
+  assert_equal (`String "outside_scope") (member "relevance" entry);
+  assert_equal (member "required" listed) (member "required" detail);
+  assert_equal (member "gaps" listed) (member "gaps" detail);
+  assert_bool "detail" (member "probe" entry |> to_string <> "");
+  refused "E_NOT_FOUND" (Code_lookup.answer ~catalog:lookup_catalog host {scope;action=Show "absent"})
+
+let case_advice_not_policy _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) in
+  let host = {host with manifest={host.manifest with uses_tools=["example"]}} in
+  let listed = lookup_answer host Cli.All (Cli.List None) in
+  let detail = lookup_answer host Cli.All (Cli.Show "cli-exits") in
+  let entry = member "entry" detail in
+  assert_equal (`Assoc ["source",`String "backpack.json";"uses_tools",Code_lookup.strings ["example"]])
+    (member "host_tools" entry);
+  assert_equal (member "required" listed) (member "required" detail);
+  let rec count = function
+    | `Assoc pairs -> List.fold_left (fun n (k,v) -> n + Bool.to_int (k="authority") + count v) 0 pairs
+    | `List xs -> List.fold_left (fun n v -> n + count v) 0 xs
+    | _ -> 0 in
+  List.iter (fun j ->
+    assert_equal 1 (count j);
+    assert_equal (`String "advisory") (member "authority" j);
+    assert_equal `Null (member "approved" j)) [listed;detail;];
+  assert_equal `Null (member "approved" entry);
+  assert_equal `Null (member "entries" listed |> to_list |> List.hd |> member "probe")
+
 let () =
   run_test_tt_main
     ("main" >::: [
+       "case_lookup_relevance" >:: case_lookup_relevance;
+       "case_show_outside" >:: case_show_outside;
+       "case_advice_not_policy" >:: case_advice_not_policy;
        "case_scoped_checks" >:: case_scoped_checks;
        "case_missing_scope" >:: case_missing_scope;
        "case_code_argv" >:: case_code_argv;
