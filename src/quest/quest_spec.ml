@@ -723,6 +723,35 @@ let decode_spec : t Json_decode.t =
 
 let nodes spec = spec.chapters.ch_nodes
 
+let blueprint_scopes spec =
+  let defaults = spec.chapters.ch_design in
+  let project n =
+    let local = node_design n in
+    let rating axis =
+      match Option.bind local axis with None -> Option.bind defaults axis | some -> some in
+    let declarations = List.filter_map declaration [defaults; local] in
+    let checks_used = List.concat_map (fun b -> b.Blueprint.check_refs) declarations
+      |> List.sort_uniq compare in
+    let components_used =
+      List.map fst checks_used @ List.concat_map (fun b -> b.Blueprint.component_refs) declarations
+      |> List.sort_uniq compare in
+    { Blueprint.node_id=n.id; components_used; checks_used;
+      correctness_radius=rating (fun d -> d.ds_correctness_radius);
+      perf_radius=rating (fun d -> d.ds_perf_radius) } in
+  List.map project (nodes spec)
+
+let resolve_blueprint ~quest ~revision ~blob spec =
+  let open Syntax.Result_syntax in
+  if spec.quest <> quest then Error ["wrong_source: docs/quests/" ^ quest ^ "/quest.json"]
+  else
+    let* chapters = check_placement spec.chapters in
+    match quest_pin chapters with
+    | None -> Ok Blueprint.Unpinned
+    | Some pin ->
+        let* verified = Blueprint.verify ~quest ~revision ~pin ~blob in
+        let+ resolved = Blueprint.resolve verified (blueprint_scopes spec) in
+        Blueprint.Pinned resolved
+
 let parse_json j = Json_decode.run decode_spec j
 
 let parse_string raw = Json_decode.run_string decode_spec raw

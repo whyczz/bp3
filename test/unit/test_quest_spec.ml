@@ -728,9 +728,69 @@ let case_design_pin _ =
       {|"chapters":{"design":|},{|"chapters":{"design":{},"design":|},"duplicate";
       {|"blueprint":|},{|"blueprint":null,"blueprint":|},"duplicate" ]
 
+let owner = "2026-11-27-demo"
+let revision = String.make 40 '1'
+let first_id = "node-r-1-research"
+let second_id = "node-ex-1-probe"
+
+let blob version bytes : Blueprint.blob =
+  { revision; mode = "100644"; bytes;
+    repo_path = Printf.sprintf "docs/quests/%s/blueprints/blueprint.v%d.json" owner version }
+
+let pinned_book version bytes =
+  let pin = pin_json version (Blueprint.sha256 bytes) in
+  let quest = Printf.sprintf
+    {|{"blueprint":{"pin":%s,"components":["cache"]},"correctness_radius":"low","perf_radius":"medium"}|} pin in
+  let local = {|{"blueprint":{|} ^ scan_refs ^ {|},"perf_radius":"high"}|} in
+  with_design ~quest ~local
+  |> replace_once {|"node": "ex.1"|} ({|"chapters":{"design":|} ^ local ^ {|},"node": "ex.1"|})
+
+let resolve_book raw selected =
+  let spec = decoded (Quest_spec.parse_string raw) in
+  Quest_spec.resolve_blueprint ~quest:owner ~revision ~blob:selected spec
+
+let expect_error label = function
+  | Error es -> assert_bool (String.concat "; " es) (List.exists (fun e -> has e label) es)
+  | Ok _ -> assert_failure ("expected " ^ label)
+
+let case_resolve_blueprint _ =
+  let open Blueprint in
+  let bytes = snapshot 2 in
+  let book = pinned_book 2 bytes and b = blob 2 bytes in
+  let binding = decoded (resolve_book book (Some b)) in
+  let r = match binding with Pinned r -> r | Unpinned -> assert_failure "lost pin" in
+  let one = List.hd (decoded (obligations r)) in
+  assert_equal 1 (List.length (decoded (obligations r)));
+  assert_equal (owner,"queue","scan") one.key;
+  assert_equal (List.sort compare [first_id;second_id]) one.referrers;
+  assert_equal [owner,first_id] one.definition.contributors;
+  assert_equal [first_id] (List.hd (decoded (obligations ~node:first_id r))).referrers;
+  assert_equal [] (decoded (obligations ~node:"node-g-1-gate" r));
+  expect_error "unknown_ref" (obligations ~node:"r.1" r);
+  let first = List.find (fun n -> n.node_id = first_id) r.scopes in
+  assert_equal ["cache";"queue"] first.components_used;
+  assert_equal (Some Low,Some High) (first.correctness_radius,first.perf_radius);
+  let inherited = replace_once {|"components":["cache"]|} scan_refs book in
+  let all = match decoded (resolve_book inherited (Some b)) with
+    | Pinned x -> decoded (obligations x) | _ -> assert_failure "lost inherited" in
+  assert_equal 4 (List.length (List.hd all).referrers);
+  expect_error "missing_blob" (resolve_book book None);
+  List.iter (fun wrong -> expect_error "wrong_source" (resolve_book book (Some wrong)))
+    [{b with revision=String.make 40 '2'}; {b with mode="120000"};
+     {b with repo_path=replace_once owner "other" b.repo_path}];
+  expect_error "wrong_source" (resolve_book (replace_once owner "other" book) (Some b));
+  expect_error "invalid_snapshot" (resolve_book (pinned_book 1 bytes) (Some (blob 1 bytes)));
+  expect_error "digest_mismatch" (resolve_book book (Some {b with bytes=bytes ^ "\n"}));
+  expect_error "correctness_radius" (resolve_book
+    (replace_once {|"correctness_radius":"low",|} "" book) (Some b));
+  expect_error "queue/absent" (resolve_book (replace_once "scan" "absent" book) (Some b));
+  let dangling = replace_once first_id "absent" bytes in
+  expect_error "absent" (resolve_book (pinned_book 2 dangling) (Some (blob 2 dangling)))
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
+       "case_resolve_blueprint" >:: case_resolve_blueprint;
        "case_design_pin" >:: case_design_pin;
        "case_snapshot" >:: case_snapshot;
        "case_sha256" >:: case_sha256;

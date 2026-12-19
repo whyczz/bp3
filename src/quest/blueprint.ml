@@ -254,3 +254,91 @@ let decode_declaration : declaration Json_decode.t =
      and+ component_refs = refs "components" Fun.id (identifier "component")
      and+ check_refs = refs "checks" pair_key decode_ref in
      {pin; component_refs; check_refs})
+
+(* ---------- Selected revision, never a worktree fallback ---------- *)
+
+type blob = { revision : string; repo_path : string; mode : string; bytes : string }
+
+module Verified : sig
+  type t = private { quest : string; revision : string; pin : pin; snapshot : snapshot }
+  val verify : quest:string -> revision:string -> pin:pin -> blob:blob option ->
+    (t, string list) result
+end = struct
+  type t = { quest : string; revision : string; pin : pin; snapshot : snapshot }
+
+  let verify ~quest ~revision ~pin ~(blob : blob option) =
+    let path = "docs/quests/" ^ quest ^ "/" ^ pin.path in
+    let error code = Error [code ^ ": " ^ path] in
+    let full_sha = (String.length revision = 40 || String.length revision = 64) &&
+      String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) revision in
+    match blob with
+    | None -> error "missing_blob"
+    | Some b when not (Store.valid_slug quest && full_sha) ||
+        revision <> b.revision || b.repo_path <> path ||
+        not (List.mem b.mode ["100644";"100755"]) -> error "wrong_source"
+    | Some b when sha256 b.bytes <> pin.sha256 -> error "digest_mismatch"
+    | Some b ->
+        match decode_snapshot b.bytes with
+        | Error es -> Error (("invalid_snapshot: " ^ path) :: es)
+        | Ok snapshot when version_of_path pin.path <> Some snapshot.version ->
+            error "invalid_snapshot"
+        | Ok snapshot -> Ok {quest; revision; pin; snapshot}
+end
+
+let verify = Verified.verify
+
+type node_scope = {
+  node_id : string;
+  components_used : string list;
+  checks_used : (string * string) list;
+  correctness_radius : radius option;
+  perf_radius : radius option;
+}
+
+let missing_axes n =
+  ["correctness_radius",n.correctness_radius; "perf_radius",n.perf_radius]
+  |> List.filter_map (function name,None -> Some name | _,Some _ -> None)
+
+type resolved = { verified : Verified.t; scopes : node_scope list }
+type binding = Unpinned | Pinned of resolved
+type obligation = {
+  key : string * string * string;
+  definition : check;
+  referrers : string list;
+}
+
+let definitions (v : Verified.t) =
+  List.concat_map (fun c ->
+    List.map (fun d -> (c.component_id,d.check_id),d) c.checks) v.snapshot.components
+
+let resolve (verified : Verified.t) scopes =
+  let defs = definitions verified in
+  let unknown name = "unknown_ref: " ^ name in
+  let gaps n =
+    let missing = List.map (fun axis -> n.node_id ^ ": missing " ^ axis) (missing_axes n) in
+    let components = List.filter_map (fun id ->
+      if List.exists (fun c -> c.component_id = id) verified.snapshot.components then None
+      else Some (unknown id)) n.components_used in
+    let checks = List.filter_map (fun pair ->
+      if List.mem_assoc pair defs then None else Some (unknown (pair_key pair))) n.checks_used in
+    missing @ components @ checks in
+  let dangling = List.concat_map (fun (pair,d) ->
+    List.filter_map (fun (q,id) ->
+      if q = verified.quest && not (List.exists (fun n -> n.node_id = id) scopes)
+      then Some (unknown (pair_key pair ^ " contributor " ^ id)) else None)
+      d.contributors) defs in
+  match dangling @ List.concat_map gaps scopes with
+  | [] -> Ok {verified; scopes=List.sort (fun a b -> compare a.node_id b.node_id) scopes}
+  | es -> Error es
+
+let obligations ?node r =
+  let selected = List.filter (fun n ->
+    match node with None -> true | Some id -> n.node_id = id) r.scopes in
+  match node,selected with
+  | Some id,[] -> Error ["unknown_ref: " ^ id]
+  | _ ->
+      Ok (definitions r.verified |> List.filter_map (fun ((component,check) as pair,definition) ->
+        let referrers = List.filter_map (fun n ->
+          if List.mem pair n.checks_used then Some n.node_id else None) selected in
+        if referrers = [] then None
+        else Some {key=(r.verified.quest,component,check); definition; referrers}))
