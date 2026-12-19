@@ -890,9 +890,27 @@ let case_embedded_owner_signoff_lint _ =
   assert_equal (`String "/tmp/demo/quest.red-ink.json") (Yojson.Safe.Util.member "file" j);
   assert_equal (`String "deadbeef") (Yojson.Safe.Util.member "digest" j)
 
+let case_blueprint_radii _ =
+  let design raw = Result.get_ok (Json_decode.run_string Quest_spec.decode_design_chapter raw) in
+  let d = design (Printf.sprintf
+    {|{"blueprint":{"pin":{"path":"blueprints/blueprint.v1.json","sha256":"%s"}},"correctness_radius":"low"}|}
+    (String.make 64 'a')) in
+  let local = design {|{"perf_radius":"high"}|} in
+  let rated = mk_node ~chapters:(Some {nc_contract=None; nc_design=Some local; nc_decisions=[]}) () in
+  let check nodes =
+    let q = mk_quest nodes in
+    let ctx = mk_ctx ~file_exists:(Some (fun _ -> assert_failure "no blob lookup"))
+      {q with chapters={q.chapters with ch_design=Some d}} in
+    Chapter.check_design ctx in
+  assert_equal [] (check [rated]);
+  let fs = check [rated;mk_node ~id:"node-help-1-text" ()] in
+  assert_equal ["chapter.missing_perf_radius"] (rule_ids fs);
+  assert_bool "sibling does not fill gap" (Chapter.has_blocking fs)
+
 let () =
   run_test_tt_main
     ("chapter" >::: [
+       "case_blueprint_radii" >:: case_blueprint_radii;
        "case_embedded_owner_signoff_lint" >:: case_embedded_owner_signoff_lint;
        "case_preflight_path_normalization_and_safety" >:: case_preflight_path_normalization_and_safety;
        "case_bp3_in_bp3_exempts_skills_ml_only" >:: case_bp3_in_bp3_exempts_skills_ml_only;
