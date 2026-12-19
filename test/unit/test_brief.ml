@@ -557,10 +557,39 @@ let case_ticket_95_gate_receipt_and_red_first_on_commit_presence _ =
   assert_bool "bp3-like keeps scripts/red-first" (has b_bp3 "scripts/red-first");
   assert_bool "bp3-like is_verbatim" (Brief.is_verbatim b_bp3 bp3_like)
 
+let case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none _ =
+  let br = { Quest_spec.br_surfaces = [ "src/quest/" ]; br_backwards_compat = "json-only"; br_rollback = Some "revert commit" } in
+  let with_lc lc = { base with lifecycle = lc; blast_radius = Some br } in
+  let i_alpha = with_lc (Some (Backpack.Alpha, Quest_spec.Quest_src)) in
+  let b_alpha = Brief.render ~role:Backpack.Red_chair ~desk:"/d/g" i_alpha in
+  assert_bool "alpha red-chair rejects compat-shim/rollback busywork"
+    (has b_alpha "do NOT demand backwards-compat shims, migration helpers, or rollback tooling for hypothetical users");
+  assert_bool "alpha red-chair preserves destructive data/config safety"
+    (has b_alpha "destructive data/config safety");
+  assert_bool "alpha red-chair omits rollback/failure paths"
+    (not (has b_alpha "rollback/failure paths"));
+  assert_bool "alpha red-chair skips Blast radius:"
+    (not (has b_alpha "Blast radius:"));
+  assert_bool "alpha red-chair is_verbatim" (Brief.is_verbatim b_alpha i_alpha);
+  List.iter (fun (label, lc) ->
+    let inp = with_lc lc in
+    let b = Brief.render ~role:Backpack.Red_chair ~desk:"/d/g" inp in
+    assert_bool (label ^ " red-chair keeps rollback/failure paths")
+      (has b "rollback/failure paths");
+    assert_bool (label ^ " red-chair keeps Blast radius:")
+      (has b "Blast radius: surfaces=src/quest/; backwards_compat=json-only; rollback=revert commit");
+    assert_bool (label ^ " red-chair omits alpha relaxation")
+      (not (has b "do NOT demand backwards-compat shims"));
+    assert_bool (label ^ " red-chair is_verbatim") (Brief.is_verbatim b inp))
+    [ ("beta", Some (Backpack.Beta, Quest_spec.Repo_src));
+      ("prod", Some (Backpack.Prod, Quest_spec.Repo_src));
+      ("none", None) ]
+
 let () =
   run_test_tt_main
     ("brief" >::: [
        "case_cycle_one_brief_holds_every_part_in_order" >:: case_cycle_one_brief_holds_every_part_in_order;
+       "case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none" >:: case_red_chair_lifecycle_gating_alpha_vs_beta_prod_none;
        "case_desk_adds_one_line" >:: case_desk_adds_one_line;
        "case_cycle_two_shows_the_range_and_other_nodes_never_a_reason" >:: case_cycle_two_shows_the_range_and_other_nodes_never_a_reason;
        "case_cycle_two_delta_gate_prefers_host_execution_gate_and_falls_back" >:: case_cycle_two_delta_gate_prefers_host_execution_gate_and_falls_back;

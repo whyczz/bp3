@@ -245,10 +245,39 @@ let law_multi_custom_prompts_isolated =
             | _ -> false)
        | _ -> false)
 
+let case_red_chair_pass_lifecycle_gating_alpha_vs_beta_prod_none _ =
+  let rc_spec = List.hd Backpack.default_planning_passes.pp_exit in
+  let exit_base = { base_inp with stage = Pass.Exit; intent = None } in
+  let alpha_body = Pass.render_brief rc_spec { exit_base with lifecycle = Some (Backpack.Alpha, Quest_spec.Repo_src) } in
+  assert_bool "alpha red-chair pass keeps External-setup hard-stop gate"
+    (has alpha_body "External-setup hard-stop gate");
+  assert_bool "alpha red-chair pass keeps kind=\"human-actor\""
+    (has alpha_body "kind=\"human-actor\"");
+  assert_bool "alpha red-chair pass scopes human-actor to destructive/credentials"
+    (has alpha_body "ONLY for destructive data/config mutations or irreducible external credentials/accounts/secrets/money");
+  assert_bool "alpha red-chair pass rejects optional migrations / non-destructive host config / temp-desk smoke"
+    (has alpha_body "never for optional migrations, non-destructive host config, or temp-desk owner smoke tests");
+  assert_bool "alpha red-chair pass rejects compat-shim/rollback busywork"
+    (has alpha_body "do NOT demand backwards-compat shims, migration helpers, or rollback tooling for hypothetical users");
+  List.iter (fun (label, lc) ->
+    let body = Pass.render_brief rc_spec { exit_base with lifecycle = lc } in
+    assert_bool (label ^ " red-chair pass keeps External-setup hard-stop gate")
+      (has body "External-setup hard-stop gate");
+    assert_bool (label ^ " red-chair pass keeps host-side config keys wording")
+      (has body "new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys");
+    assert_bool (label ^ " red-chair pass keeps crash/rollback vector")
+      (has body "Concurrency, crash/rollback, path safety");
+    assert_bool (label ^ " red-chair pass omits alpha relaxation")
+      (not (has body "do NOT demand backwards-compat shims")))
+    [ ("beta", Some (Backpack.Beta, Quest_spec.Repo_src));
+      ("prod", Some (Backpack.Prod, Quest_spec.Repo_src));
+      ("none", None) ]
+
 let () =
   run_test_tt_main
     ("pass" >::: [
        "case_builtin_entry_and_exit_lenses" >:: case_builtin_entry_and_exit_lenses;
+       "case_red_chair_pass_lifecycle_gating_alpha_vs_beta_prod_none" >:: case_red_chair_pass_lifecycle_gating_alpha_vs_beta_prod_none;
        "case_optional_lifecycle_omitted_when_none" >:: case_optional_lifecycle_omitted_when_none;
        "case_domain_and_uses_tools_posture" >:: case_domain_and_uses_tools_posture;
        "case_multi_custom_prompts_lookup" >:: case_multi_custom_prompts_lookup;

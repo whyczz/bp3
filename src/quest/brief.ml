@@ -39,6 +39,13 @@ let delta_gate_phrase ~gate ~grading_cmd =
        | Some g -> "run `" ^ g ^ "`"
        | None -> "run the repo gate")
 
+let red_chair_focus ~lifecycle =
+  match lifecycle with
+  | Some Backpack.Alpha ->
+      "Adversarial review focus: attack correctness, state/concurrency invariants, error boundaries, and destructive data/config safety; do NOT demand backwards-compat shims, migration helpers, or rollback tooling for hypothetical users."
+  | Some (Backpack.Beta | Backpack.Prod) | None ->
+      "Adversarial review focus: attack assumptions, state/concurrency invariants, error boundaries, and rollback/failure paths across the diff and quest decisions."
+
 let preamble_for = function
   | Backpack.Correctness ->
       "You are a fresh, independent grader (role: correctness). You did not write this commit. Judge it only \
@@ -308,9 +315,10 @@ let render_body ~join_line ?preamble ~role ?desk i =
             posture note_part ]
     | None -> [] in
   let br_para = match i.lifecycle, i.blast_radius with
+    | Some (Backpack.Alpha, _), _ -> []
     | Some ((Backpack.Beta | Backpack.Prod), _), Some br ->
         [ "Blast radius: " ^ Quest_spec.render_blast_radius br ]
-    | _, Some br when role = Backpack.Red_chair ->
+    | None, Some br when role = Backpack.Red_chair ->
         [ "Blast radius: " ^ Quest_spec.render_blast_radius br ]
     | _ -> [] in
   let has_craft, role_rules_section =
@@ -338,8 +346,7 @@ let render_body ~join_line ?preamble ~role ?desk i =
              (false,
               "No context.json#chapters.craft at " ^ c7 ^ ": judge general railway/FP clarity and flag only critical/major maintainability defects."))
     | Backpack.Red_chair ->
-        (false,
-         "Adversarial review focus: attack assumptions, state/concurrency invariants, error boundaries, and rollback/failure paths across the diff and quest decisions.") in
+        (false, red_chair_focus ~lifecycle:(Option.map fst i.lifecycle)) in
   let preamble_text = Option.value preamble ~default:(preamble_for role) in
   String.concat "\n\n"
     ([ join_line; preamble_text; rules_for ~has_craft role ]

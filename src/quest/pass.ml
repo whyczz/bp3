@@ -242,7 +242,7 @@ let simplifier_rules_lines =
     "- `simplifier.delete` — delete existing dead code, obsolete compat shims, or prose ceremony";
     "Deletion-test certification: if nothing can be cut or simplified, explicitly emit `0 cuts found — every piece load-bearing` with brief evidence." ]
 
-let builtin_lens_body ~pass_id ~stage =
+let builtin_lens_body ~pass_id ~stage ~lifecycle =
   match pass_id, stage with
   | "codebase-spirit", _ ->
       String.concat "\n"
@@ -275,16 +275,24 @@ let builtin_lens_body ~pass_id ~stage =
          @ simplifier_rules_lines
          @ [ "Output shape (per finding): `[severity: critical|major|minor] [rule_id: simplifier.{cut|collapse|simplify|delete}] <claim> — <file:line or chapter path evidence> -> <exact cut/collapse/simplification>`." ])
   | "red-chair", _ ->
+      let lifecycle_vectors =
+        match lifecycle with
+        | Some Backpack.Alpha ->
+            [ "- `context.json#chapters.rules` violations (unlisted languages, libraries, or unsigned top-level CLI surfaces) and `lifecycle-single-source` edge cases (`blast_radius` is skipped in alpha).";
+              "- Concurrency, destructive data/config safety, path safety, and desk cleanliness (`E_DIRTY_TREE`) failure modes; do NOT demand backwards-compat shims, migration helpers, or rollback tooling for hypothetical users.";
+              "- External-setup hard-stop gate: in alpha, require a trailing `kind=\"human-actor\"` node ONLY for destructive data/config mutations or irreducible external credentials/accounts/secrets/money — never for optional migrations, non-destructive host config, or temp-desk owner smoke tests." ]
+        | Some (Backpack.Beta | Backpack.Prod) | None ->
+            [ "- `context.json#chapters.rules` violations (unlisted languages, libraries, or unsigned top-level CLI surfaces) and `lifecycle-single-source` / `blast_radius` edge cases.";
+              "- Concurrency, crash/rollback, path safety, and desk cleanliness (`E_DIRTY_TREE`) failure modes.";
+              "- External-setup hard-stop gate: if the quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys, require a trailing `kind=\"human-actor\"` node so unattended `/induct` pauses for owner provisioning before demo/release." ] in
       String.concat "\n"
-        [ "Role: Cold Red Chair Adversarial Reviewer (Exit Pass).";
-          "Mission: Cold adversarial audit of the drafted Quest/Map Book directly against the repository codebase. Assume the author missed a consumer, a test fixture, a failure path, or a signed stack rule.";
-          "Attack vectors:";
-          "- Missing consumers or test fixtures that would break `make check-full` on an intermediate node.";
-          "- Contract/CLI ambiguities, missing error codes (`E_*`), or illegal state transitions.";
-          "- `context.json#chapters.rules` violations (unlisted languages, libraries, or unsigned top-level CLI surfaces) and `lifecycle-single-source` / `blast_radius` edge cases.";
-          "- Concurrency, crash/rollback, path safety, and desk cleanliness (`E_DIRTY_TREE`) failure modes.";
-          "- External-setup hard-stop gate: if the quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys, require a trailing `kind=\"human-actor\"` node so unattended `/induct` pauses for owner provisioning before demo/release.";
-          "Output shape (per finding, ready for `chapters.red_chair.findings[]`): `[severity: critical|major|minor] [rule_id: red-chair.<slug>] <claim> — <exact file:line or chapter evidence> -> <exact resolution>`." ]
+        ([ "Role: Cold Red Chair Adversarial Reviewer (Exit Pass).";
+           "Mission: Cold adversarial audit of the drafted Quest/Map Book directly against the repository codebase. Assume the author missed a consumer, a test fixture, a failure path, or a signed stack rule.";
+           "Attack vectors:";
+           "- Missing consumers or test fixtures that would break `make check-full` on an intermediate node.";
+           "- Contract/CLI ambiguities, missing error codes (`E_*`), or illegal state transitions." ]
+         @ lifecycle_vectors
+         @ [ "Output shape (per finding, ready for `chapters.red_chair.findings[]`): `[severity: critical|major|minor] [rule_id: red-chair.<slug>] <claim> — <exact file:line or chapter evidence> -> <exact resolution>`." ])
   | other, _ ->
       Printf.sprintf "Role: Custom Planning Pass (%s)." other
 
@@ -306,7 +314,8 @@ let render_brief (spec : Backpack.pass_spec) (inp : render_input) =
     | Some body, None ->
         Printf.sprintf "Custom lens (%s):\n\n%s" spec.ps_id (String.trim body)
     | None, _ ->
-        builtin_lens_body ~pass_id:spec.ps_id ~stage:inp.stage in
+        builtin_lens_body ~pass_id:spec.ps_id ~stage:inp.stage
+          ~lifecycle:(Option.map fst inp.lifecycle) in
   String.concat "\n\n"
     ([ header; readonly_rules ]
      @ render_lifecycle_para inp
