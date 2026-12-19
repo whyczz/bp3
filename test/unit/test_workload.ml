@@ -127,7 +127,8 @@ let case_decode _ =
     String.sub bad 1 (String.length bad - 1) in
   let es = errors (decode bad) in
   List.iter (contains es) ["unknown key pair.limit";"unknown key pair.variance";
-    "duplicate key pair.index";"count";"baseline";"candidate"];
+    "duplicate key pair.index";"baseline: offered[0]: count must be an integer";
+    "baseline: value outside";"candidate: value must be an integer"];
   let siblings = raw [bad;sample 2 "5"] |> List.map (E.decode_pair scan.definition.metric) in
   match siblings with
   | [Error _; Ok p] -> assert_equal 2 p.index
@@ -333,7 +334,15 @@ let case_dispersion _ =
   let a = plan [check ~name:"cpu" "cpu"] ["cpu"] in
   let overflow = evaluate a [measured a "cpu" ["0";"1e300";"0"]] in
   assert_bool "nonfinite variance" (overflow.invalid_proof <> []);
-  assert_equal [2] (result overflow "cpu").breaches
+  let cpu = result overflow "cpu" in
+  assert_equal [2] cpu.breaches;
+  assert_equal [E.Noisy;E.Failing] cpu.reasons;
+  assert_equal None cpu.variance;
+  assert_bool "overflow blocks" (not (E.satisfied overflow));
+  let wide = plan [check ~name:"cpu" ~limit:"1e301" ~spread:"1e301" "cpu"] ["cpu"] in
+  let invalid = evaluate wide [measured wide "cpu" ["0";"1e300";"0"]] in
+  assert_bool "no false pass" (invalid.invalid_proof <> [] && not (E.satisfied invalid));
+  assert_equal [] (result invalid "cpu").reasons
 
 let case_partial_report _ =
   let a = plan [check "scan"] ["scan"] in

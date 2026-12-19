@@ -269,11 +269,11 @@ let evaluate_check m =
       invalid (String.concat "/" [q;c;id]) "nonfinite variance" :: errors
     else errors in
   let reasons = [
-    Missing,List.length samples < d.repeats || invalid_stats;
+    Missing,List.length samples < d.repeats;
     Noisy,Option.fold ~none:false ~some:(fun s -> s > d.max_spread) spread;
     Failing,breaches <> []]
     |> List.filter_map (fun (status,applies) -> if applies then Some status else None) in
-  let reasons = if reasons = [] then [Passing] else reasons in
+  let reasons = if reasons = [] && not invalid_stats then [Passing] else reasons in
   {key=m.obligation.key;samples;breaches;spread;variance;reasons},errors
 
 let evaluate ~approved ~expected raw =
