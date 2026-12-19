@@ -68,12 +68,52 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 | 4 | Names first (with `naming` — bp3 vocabulary + architectural mental models, reconciled against `context.json#chapters.terms`) | every CLI verb, flag, state, table, and term defined cleanly before nodes spend it |
 | 5 | Draft the auto-red-inked Quest Book `docs/quests/<date>-<slug>/quest.json` (`version: 1`, `status: "proposed"`, `date`, `bump: major \| minor \| patch \| none` per `RELEASING.md`, optional `lifecycle: alpha \| beta \| prod`, stage-gated `blast_radius`, and `chapters: { nodes, shape, scope, contract, design, decisions, red_chair }` with `shape.preflight_research`, `shape.demo[]`, `design.{layout[], names[], concepts[]}`, and optional depth-2 `node.chapters: { contract, design, decisions }`; nested `node.chapters.nodes` is forbidden). Resolve lifecycle via `quest > map > repo` (refuse `E_LIFECYCLE_MISSING` if unresolved): `alpha` skips `blast_radius` (non-micro domain quests — `domain="llm-tool"`, `web-automation`, and/or `rich-web-ui` — still require `contract` inputs/outputs + `error_codes` (`domain.missing_error_codes`), `web-automation` / `rich-web-ui` also require `design.failure_modes`, and `rich-web-ui` or UI quests include a Slice 1 ASCII UI wireframe for mobile `<768px` + desktop `>=1280px` mobile-first layout in `chapters.design.diagrams[]` (`domain.missing_ui_wireframe`, dispatching UI review to `expert-ui`, with optional static `docs/quests/<quest>/mockup.html` only when requested)), `beta` requires `surfaces` + `backwards_compat`, `prod` requires `+ rollback`; `bp3 release` soft-clamps pre-prod `major -> minor` (`W_PRE_PROD_MAJOR_CLAMPED`) unless `--bump major`. Leave SQLite (`bp3.sqlite`) uninitialized until `/induct` (`quest.json` stays status-immutable `proposed` until `bp3 release` stamps `landed` once) | `quest.json` passes `bp3 q check <quest>` cleanly with zero open questions |
 | 6 | Break into **2–4 node wide DAGs** with concrete descriptive node names (never `sub.1`/`node.1`/`part-1`), required 1-line `tldr` (20..160 chars, non-duplicate of title), and failing-today acceptance; mark docs/skills-only nodes `lane: micro` | a check that cannot fail gets rewritten; `chapter.missing_node_tldr` and `chapter.vague_node_name` clean |
-| 6.5 | Diligence gate per node: design settled (no open questions), acceptance fails today, acceptance gates defined up front | unsettled nodes go through `/red-ink` before `/induct` |
+| 6.5 | Apply **Readable nodes and material designs** below, even if Entry skipped. Settle design and acceptance before coding; repeat after any Exit cuts | unsettled nodes go through `/red-ink` before `/induct` |
 | 6.6 | Skill changes ride as their own node: any touch to `skills/` gets a dedicated skill-change node (zero `src/` or `scripts/` edits) | never fold skill edits into a code node or edit inline during framing (except explicit `/add-yap-skill` or `/add-bp3-skill`) |
 | 6.7 | Human touchpoints are irreducible: name only what a human must give (approval, secret, money, judgment); script everything a machine can observe so a live run is one command the human starts and the approval they give | never ask a human to do low-value clicks/typing a script can check |
 | 7 | Exit Pass: run `bp3 pass render quest --stage exit --quest <quest>` and fan out returned `prompt_stub`s verbatim in parallel (`red-chair` \|\| `simplifier` + any custom passes) on every chapter plus two fixed passes recorded in `chapters.red_chair` (`simplifier.*` cuts + `craft.simple-made-easy-density`) and checked with `bp3 q check <quest>`. The **constraints pass**: does the plan add a language, library or surface outside `context.json#chapters.rules`? Each addition needs a `/teach` pitch and the owner's words before approval. The **common-sense pass**: how would another team build this (`context.json#chapters.claims`), and why do we differ? Re-run a claim's saved search first when it is older than 90 days | cuts applied, both fixed passes recorded, `bp3 q check <quest>` exits `0` |
 | 7.5 | Red-chair the source itself (icebox entry or owner prompt): every **critical or major** concern is either settled by a recorded design change or appended as a **follow-up node** whose acceptance proves it | zero critical/major concerns left in prose |
-| 8 | Stage fat nodes as substeps (`mvp.1.1`, `mvp.1.2`, ...) only when needed | each substep passes on its own |
+
+## Readable nodes and material designs
+
+Give each implementation node **one responsibility and a test that fails today**.
+Split independently provable behavior, even in a tiny diff. Otherwise record
+in `chapters.decisions` the invariant a split would break:
+
+- Split a query change from unrelated help. One test expects ten correct rows
+  within 100 logical scans; another checks that `--help` lists the option.
+  Either can fail while the other passes.
+- Keep a new required record field with all its constructors: either half
+  alone fails to compile. Build all callers and assert each constructor sets
+  the expected value. Split any independent behavior that uses the field.
+
+Aim for five minutes of review, 120 changed authored lines and four files,
+not quotas. Estimate generated, fixture and mechanical churn separately.
+Learning value can suggest a split; it never sets risk or makes a reader a gate.
+
+**Does behavior depend on a reviewed component design or a mandatory
+measurement?** If so, pin it, even in alpha. Help alone needs neither a
+snapshot nor a benchmark. For material work:
+
+1. Write a complete `blueprints/blueprint.vN.json` beside the Quest Book
+   (relative to its directory; start at 1, increase for replacements, no
+   patches). Define components and their checks there, including workload,
+   metric, limits, repetitions, spread and contributors. Put `pin: {path,
+   sha256}` in `chapters.design.blueprint`. Reference components by ID and
+   checks by `{component, check}` in its `components` and `checks` lists.
+   Node designs can add references, never replace inherited ones, repin or
+   set local thresholds. Selecting a component alone selects no checks.
+2. Rate `chapters.design.correctness_radius` and `perf_radius` (resource
+   exposure) independently: `low`, `medium`, `high` or `critical`. Each node
+   must resolve both via quest defaults or per-axis node design overrides.
+   Correct results can still cost a million scans. Don't infer ratings from
+   size or lane, or substitute them for lifecycle `blast_radius`.
+3. Commit the complete snapshot and its pinned Book **together** in the
+   planning commit. Before landing, verify the regular Git blob at that
+   revision: exact path and version, SHA-256 of unchanged bytes (64 lowercase
+   hex digits), and all referenced pairs. Stop on a missing or mismatched
+   blob. `bp3 q check` checks structure, not bytes or approval; take changed
+   obligations through `/red-ink`.
 
 ## Promotion from the icebox
 
