@@ -161,3 +161,89 @@ let answer ~catalog host (query : Cli.code_query) =
           "catalog", catalog_info catalog; "scope", scope_json query.scope;
           "authority", json_str "advisory"; payload; "required", required;
           "gaps", `List (gaps components missing)]
+
+let decode path = function Ok value -> Ok value | Error errors -> invalid path errors
+
+let parse_host ~commit ~manifest ~context =
+  let* manifest = Backpack.parse manifest |> Result.map_error (fun e -> [e])
+    |> decode Layout.manifest_file in
+  let+ context = Context_spec.parse_string ~expected_repo:manifest.repo context
+    |> decode Layout.repo_context_file in
+  {manifest; context; commit; book=None}
+
+let parse_book host ~quest bytes =
+  let* () = Store.check_slug_r quest in
+  let path = Store.quest_json_path quest in
+  let* spec = Quest_spec.parse_string bytes |> decode path in
+  if spec.quest <> quest then invalid path ["unexpected quest: " ^ spec.quest]
+  else if spec.home_repo <> "" && spec.home_repo <> host.manifest.repo then
+    invalid path ["unexpected home_repo: " ^ spec.home_repo]
+  else Ok spec
+
+let attach host ~quest ~blob spec =
+  let+ book = resolve_book ~quest ~commit:host.commit ~blob spec in
+  {host with book=Some book}
+
+(* The coordinator supplies trusted build evidence, never the host manifest. *)
+type approval = {
+  approved : host;
+  artifact_sha256 : string;
+  version : string;
+  packs : (string * int) list;
+}
+
+let compare_field field expected observed =
+  if expected = observed then Ok ()
+  else cli_error Names.e_commit_mismatch
+    (`Assoc ["field", json_str field; "expected", expected; "observed", observed])
+    "Use the approved inputs or request a new review." 1
+
+let policy host =
+  let open Yojson.Safe.Util in
+  let chapters = Context_spec.to_json host.context |> member "chapters" in
+  let digest name = member name chapters |> Yojson.Safe.to_string |> Blueprint.sha256 |> json_str in
+  `Assoc ["execution.gate", gate host.manifest.execution_gate;
+          "grading.gate", gate (Option.map (fun g -> g.Context_spec.gc_gate_command) host.context.grading);
+          "rules_sha256", digest "rules"; "grading_sha256", digest "grading"; "craft_sha256", digest "craft"]
+
+let book_contract book =
+  let rating = function
+    | None -> `Null | Some Blueprint.Low -> json_str "low" | Some Medium -> json_str "medium"
+    | Some High -> json_str "high" | Some Critical -> json_str "critical" in
+  let scope (s : Blueprint.node_scope) =
+    `Assoc ["node", json_str s.node_id; "components", strings s.components_used;
+            "checks", `List (List.map (fun (c,k) -> strings [c;k]) s.checks_used);
+            "correctness_radius", rating s.correctness_radius; "perf_radius", rating s.perf_radius] in
+  match book with
+  | None -> `Null
+  | Some b ->
+      let pin = match b.binding with
+        | Blueprint.Unpinned -> `Null
+        | Blueprint.Pinned r ->
+            let p = r.verified.pin in
+            `Assoc ["path", json_str p.path; "sha256", json_str p.sha256] in
+      `Assoc ["quest", json_str b.spec.quest; "pin", pin;
+              "acceptance", `List (List.map acceptance (Quest_spec.nodes b.spec));
+              "scopes", `List (List.map scope (Quest_spec.blueprint_scopes b.spec))]
+
+let verify ~expected ~catalog ~artifact_sha256 host =
+  let prior = expected.approved in
+  let* () = compare_field "repo" (json_str prior.manifest.repo) (json_str host.manifest.repo) in
+  let* () = compare_field "commit" (json_str prior.commit) (json_str host.commit) in
+  let* () = if Blueprint.valid_digest artifact_sha256 then Ok ()
+    else invalid "artifact_sha256" ["expected a SHA-256 digest"] in
+  let* () = compare_field "artifact_sha256" (json_str expected.artifact_sha256) (json_str artifact_sha256) in
+  let* () = compare_field "bp3_version" (json_str expected.version) (json_str bp3_version) in
+  let packs xs = `Assoc (List.map (fun (id,v) -> id, `Int v) xs) in
+  let* () = compare_field "packs" (packs expected.packs) (packs (Catalog.inventory catalog)) in
+  let* () = compare_field "policy" (policy prior) (policy host) in
+  let binding = function None -> Blueprint.Unpinned | Some book -> book.binding in
+  let review = Blueprint.compare_review ~approved:(binding prior.book) ~proposed:(binding host.book) in
+  let* () = compare_field "book" (book_contract prior.book) (book_contract host.book) in
+  match review with
+  | Ok {review_required=false; _} -> Ok ()
+  | _ -> compare_field "blueprint.review_required" (`Bool false) (`Bool true)
+
+let bound_answer ~expected ~catalog ~artifact_sha256 host query =
+  let* () = verify ~expected ~catalog ~artifact_sha256 host in
+  answer ~catalog host query

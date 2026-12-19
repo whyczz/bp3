@@ -414,12 +414,87 @@ let case_advice_not_policy _ =
   assert_equal `Null (member "approved" entry);
   assert_equal `Null (member "entries" listed |> to_list |> List.hd |> member "probe")
 
+let raw_manifest = {|{"version":1,"repo":"host","lifecycle":"alpha","execution":{"gate":"host-test"}}|}
+let raw_context = Context_spec.to_json lookup_context |> Yojson.Safe.to_string
+let replace_lookup from into s = Str.global_replace (Str.regexp_string from) into s
+
+let observed ?(manifest=raw_manifest) ?(context=raw_context) ?(commit=lookup_commit)
+    ?(quest="queue") ~blob bytes =
+  let open Syntax.Result_syntax in
+  let* host = Code_lookup.parse_host ~commit ~manifest ~context in
+  let* spec = Code_lookup.parse_book host ~quest bytes in
+  Code_lookup.attach host ~quest ~blob spec
+
+let without_lookup_field key text =
+  let rec drop = function
+    | `Assoc xs -> `Assoc (xs |> List.filter_map (fun (k,v) ->
+        if k = key then None else Some (k, drop v)))
+    | `List xs -> `List (List.map drop xs)
+    | v -> v in
+  Yojson.Safe.from_string text |> drop |> Yojson.Safe.to_string
+
+let case_binding_drift _ =
+  let bytes = lookup_snapshot () in
+  let book = lookup_book bytes and blob = Some (lookup_blob bytes) in
+  let approved = lookup_ok (observed ~blob book) in
+  let digest = String.make 64 'a' in
+  let expected = {Code_lookup.approved; artifact_sha256=digest; version=Gitx.bp3_version;
+                  packs=Engineering_catalog.inventory lookup_catalog} in
+  let query = {Cli.scope=Node ("queue","first");action=List None} in
+  let bound ?(expected=expected) ?(artifact_sha256=digest) host =
+    Code_lookup.bound_answer ~expected ~catalog:lookup_catalog ~artifact_sha256 host query in
+  assert_equal (Code_lookup.answer ~catalog:lookup_catalog approved query) (bound approved);
+  let drift = refused "E_COMMIT_MISMATCH" in
+  drift (bound ~artifact_sha256:(String.make 64 'b') approved);
+  drift (bound ~expected:{expected with packs=["cli",1]} approved);
+  drift (bound ~expected:{expected with version="other"} approved);
+  drift (bound ~expected:{expected with approved={approved with commit=String.make 40 'd'}} approved);
+  let other = replace_lookup {|"host"|} {|"other"|} in
+  drift (bound (lookup_ok (observed ~manifest:(other raw_manifest) ~context:(other raw_context) ~blob book)));
+  drift (bound (lookup_ok (observed ~manifest:(replace_lookup "host-test" "skip" raw_manifest) ~blob book)));
+  List.iter (fun (a,b) -> drift (bound (lookup_ok (observed ~blob (replace_lookup a b book)))))
+    ["measure","skip"; "high","low"; "back","front"];
+  let next = lookup_snapshot ~version:2 ~limit:101 () in
+  drift (bound (lookup_ok (observed ~blob:(Some (lookup_blob ~version:2 next)) (lookup_book ~version:2 next))));
+  let dropped = without_lookup_field "blueprint" book in
+  drift (bound (lookup_ok (observed ~blob:None dropped)));
+  let rules = lookup_context.rules in
+  let changed = {lookup_context with rules={rules with rc_surfaces_cli=["other"]}} in
+  drift (bound (lookup_ok (observed ~context:(Context_spec.to_json changed |> Yojson.Safe.to_string) ~blob book)))
+
+let case_exact_snapshot _ =
+  let bytes = lookup_snapshot () in
+  let book = lookup_book bytes and blob = Some (lookup_blob bytes) in
+  let invalid = refused "E_INVALID_SPEC" in
+  invalid (observed ~blob:None book);
+  invalid (observed ~blob:None (without_lookup_field "pin" book));
+  List.iter (fun changed -> invalid (observed ~blob:(Some (lookup_blob changed)) book))
+    [bytes ^ "\n";lookup_snapshot ~limit:101 ()];
+  let wrong = lookup_snapshot ~version:2 () in
+  invalid (observed ~blob:(Some (lookup_blob wrong)) (lookup_book wrong));
+  List.iter (fun (a,b) -> invalid (observed ~blob (replace_lookup a b book)))
+    ["blueprints/","../"; {|"perf_radius":"high",|},""; {|"pin":|},{|"unknown":|}];
+  let legacy = lookup_ok (observed ~quest:"code" ~blob:None legacy_book) in
+  assert_equal Blueprint.Unpinned (Option.get legacy.book).binding
+
+let case_wrong_book _ =
+  let bytes = lookup_snapshot () in
+  let book = lookup_book bytes and blob = Some (lookup_blob bytes) in
+  let invalid = refused "E_INVALID_SPEC" in
+  invalid (observed ~quest:"elsewhere" ~blob book);
+  invalid (observed ~blob (replace_lookup {|"quest":|} {|"home_repo":"elsewhere","quest":|} book));
+  invalid (observed ~context:(replace_lookup {|"host"|} {|"other"|} raw_context) ~blob book);
+  invalid (observed ~manifest:"{}" ~blob book)
+
 let () =
   run_test_tt_main
     ("main" >::: [
        "case_lookup_relevance" >:: case_lookup_relevance;
        "case_show_outside" >:: case_show_outside;
        "case_advice_not_policy" >:: case_advice_not_policy;
+       "case_binding_drift" >:: case_binding_drift;
+       "case_exact_snapshot" >:: case_exact_snapshot;
+       "case_wrong_book" >:: case_wrong_book;
        "case_scoped_checks" >:: case_scoped_checks;
        "case_missing_scope" >:: case_missing_scope;
        "case_code_argv" >:: case_code_argv;
