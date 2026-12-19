@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "quest": "2026-12-18-release-fast-drift-and-progress",
+  "date": "2026-12-18",
+  "human_feedback": {
+    "summary": "Unattended /induct-quest run under default no-human rails (0 human turns). Both nodes landed at node_fin (drift.1 c1 ship, phase.1 c2 ship after mechanical test/suites.tsv hang-guard budget fix), 5/5 grader briefs delivered verbatim (0 edited), 3/3 grades and 3/3 handoffs measured cleanly, 0 session findings, and 40/40 suites green in ./scripts/receipt.",
+    "surprises": [
+      "Pre-existing 60s budget_s for warden in test/suites.tsv (57s standalone runtime) killed warden at 60.0s under parallel make check-full, causing a mechanical cycle-2 fix in phase.1 and inflating drift.1's grade active time."
+    ]
+  },
+  "warden_summary": {
+    "sessions_scanned": 6,
+    "human_turns_count": 0,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "grade_inversion": 1,
+        "multi_active_quest": 1
+      },
+      "by_layer": {
+        "git": 2,
+        "session": 0
+      },
+      "total": 2
+    },
+    "grade_rule_ids": {}
+  },
+  "findings": [
+    {
+      "rule_id": "multi_active_quest",
+      "severity": "major",
+      "evidence_ref": "repo:docs/quests",
+      "observed": "4 active quests (3 independent units)",
+      "classification": "FP_CONTEXT",
+      "assessment": "Other active quests in the repo (2026-12-18-pi-statusline-activity-emojis, engineering-catalog, readable-blueprints) are independent concurrent tracks owned outside this session."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-drift-1-pure-version-bump-classifier",
+      "observed": "grade 469s vs author 291s (1.61x)",
+      "classification": "TP",
+      "assessment": "Root cause was pre-existing 60s hang-guard budgets in test/suites.tsv killing warden/worktree under parallel make check-full during drift.1 grading, forcing standalone re-runs. Fixed in c0ba23a5 (phase.1 c2), after which ./scripts/receipt ran 40/40 green in 88.7s."
+    }
+  ],
+  "human_involvement": {
+    "patterns": [
+      "Zero human turns during unattended /induct-quest execution (0 human_steer, 0 planned_gates, 0 session findings).",
+      "5/5 grader briefs delivered verbatim (brief_edited=0); 3/3 grades and 3/3 handoffs measured cleanly (0 ambiguous, 0 mismatched)."
+    ],
+    "session": "1c2cc0f9-9e46-4058-9386-40abf7bbd0b0"
+  },
+  "verification": {
+    "summary": "Both code nodes landed at node_fin with commit-bound ship verdicts; final ./scripts/receipt exited 0 with 40/40 suites green in 88.7s; red-first verified red (ocaml) on ecec2c62, red (release-door) on 4f782e45, and green (test-only) on c0ba23a5; runnable demo/demo.sh and demo.cast verified in an isolated scratch sandbox.",
+    "coverage": {
+      "drift.1": "ecec2c62 (c1 ship; correctness + craft; strict extract_bp3_version_literal, pure is_pure_version_bump, in-place Release.classify_drift, OUnit + QCheck2, 8/8 adversarial probes)",
+      "phase.1": "4f782e45 + c0ba23a5 (c2 ship; craft c1 ship, correctness c2 ship on mechanical_delta; shared Release_io.prepare_merge_and_verify, Release_io.mk_progress ~dry_run, test/release-door.sh 59 checks, test/map.sh, test/cli-format.sh, test/suites.tsv budgets, 40/40 check-full green)"
+    },
+    "limits": [
+      "Live GitHub remote push/release creation (gh release create) was exercised against a local bare remote and stubbed gh CLI in test/release-door.sh rather than github.com.",
+      "bp3 release --format table with live PTY stderr progress was not exercised separately from --dry-run table and live JSON PTY runs."
+    ]
+  },
+  "metrics": {
+    "handoffs_measured": 3,
+    "grades_measured": 3,
+    "brief_verbatim": 5,
+    "brief_edited": 0,
+    "author_wall_s": 2353,
+    "author_active_s": 816,
+    "grade_wall_s": 2676,
+    "grade_active_s": 1210
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "metrics:node-drift-1-pure-version-bump-classifier",
+      "target": "test/suites.tsv",
+      "proposal": "Raise hang-guard budget_s for heavy fixture suites (warden 60->180, release-door 60->150, map 60->120, worktree 60->120) per red-ink R2' so parallel make check-full never kills passing suites under load.",
+      "disposition": "applied c0ba23a521fa5451e157301e4ec4e99dac485b47",
+      "reason": "Applied during phase.1 cycle 2; immediately dropped ./scripts/receipt to 40/40 green in 88.7s."
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "ledger:node-phase-1-shared-merge-verify-and-stderr-progress:c1",
+      "target": "src/quest/release_io.ml; src/map/map_release_io.ml",
+      "proposal": "Deduplicate the 4-line cas: progress formatting before try_atomic_cas_update by passing ~progress directly into try_atomic_cas_update, and check valid tool config in has_host_on_release_deploy when Llm_tool domain is declared without a tool block.",
+      "disposition": "skipped",
+      "reason": "Non-blocking minor polish noted by phase.1 craft grader; deferred post-land to keep post_land_bugfix strictly at 0."
+    }
+  ]
+}
