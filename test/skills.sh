@@ -1709,4 +1709,36 @@ rejects check_paste_safe_skill_blocks "$work/bad-bang.md" 1
 printf '```bash\n! BP3_DECIDER=human bp3 q approve\n  --reason "split"\n```\n' > "$work/bad-split.md"
 rejects check_paste_safe_skill_blocks "$work/bad-split.md" 1
 
+# alpha-lifecycle-move-fast skills.1 (Ticket #136): MOVE FAST breaking-change default,
+# ship-before-dogfooding via installed command, single-shot authorized push/release without
+# temp-desk owner smoke or optional migration blockers, explicit unrun live checks, and
+# preserved beta/prod + destructive-change owner approvals (with line caps intact).
+for dir in "${core_dirs[@]}"; do
+  qf="$dir/quest/SKILL.md"
+  ri="$dir/red-ink/SKILL.md"
+  iq="$dir/induct-quest/SKILL.md"
+  wd="$dir/warden/SKILL.md"
+  assert grep -qF 'MOVE FAST' "$qf"
+  assert grep -qF 'simplest breaking change' "$qf"
+  assert grep -qF '## Breaking changes' "$qf"
+  assert grep -qF 'destructive data/config' "$qf"
+  assert grep -qF 'MOVE FAST' "$ri"
+  assert grep -qF 'simplest breaking change' "$ri"
+  assert grep -qF 'installed command' "$ri"
+  assert grep -qF 'destructive data/config' "$ri"
+  assert grep -qF 'temp-desk owner smoke tests' "$iq"
+  assert grep -qF 'installed command' "$iq"
+  assert grep -qF 'unrun live checks' "$iq"
+  assert grep -qF 'never marked complete by release' "$iq"
+  assert grep -qF 'destructive data/config' "$iq"
+  assert grep -qF 'Alpha MOVE FAST' "$wd"
+  assert grep -qF 'temp-desk owner smoke' "$wd"
+  assert grep -qF 'installed command' "$wd"
+  assert grep -qF 'unrun live checks' "$wd"
+  assert grep -qF 'never mark them complete by release' "$wd"
+  assert grep -qF 'destructive data/config' "$wd"
+done
+assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
+assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

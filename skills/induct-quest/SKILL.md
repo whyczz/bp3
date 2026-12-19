@@ -165,7 +165,14 @@ bp3 q approve --show
    explicit owner approval (either owner chat LGTM bound via
    `--ack-session`/`--ack-step`/`--preview-digest`, or manual
    `BP3_DECIDER=human bp3 release <quest>`) and owner-signed stack rules
-   (`context.json#chapters.rules`) strictly owner-gated.
+   (`context.json#chapters.rules`) strictly owner-gated. In `lifecycle: alpha`
+   (MOVE FAST, Ticket #136), separate code shipping from live-machine mutation:
+   do NOT block shipping on temp-desk owner smoke tests or optional migrations;
+   once automated gates pass and single-shot release authorization is given,
+   `bp3 release <quest>` lands, tags, pushes, and installs in one shot with no
+   secondary push prompts, owner dogfoods the installed command post-release,
+   and any unrun live checks stay explicit (never marked complete by release);
+   `beta`/`prod` and destructive data/config approvals stay unchanged.
 
 `ready` already means every dependency has landed, so a node
 authored while another is graded never depends on it. Casting
@@ -310,7 +317,7 @@ it never words the grader's brief either.
 
 Unattended no-human rails are on by default (layer `/induct-human-in-loop` to pause for owner confirmation instead):
 
-- **Never attest as human**: `BP3_DECIDER=human` is never set (keep `BP3_DECIDER` unset everywhere except `human-approved-llm-yolo` on `human-gate` `approve`). Never take `resume` or `delete`, never promote, never push. Promote only after explicit owner go — either verified chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`, never `latest`) or the owner's own manual `BP3_DECIDER=human bp3 release`.
+- **Never attest as human**: `BP3_DECIDER=human` is never set (keep `BP3_DECIDER` unset everywhere except `human-approved-llm-yolo` on `human-gate` `approve`). Never take `resume` or `delete`, never promote, never push unprompted. Promote only after explicit owner go — either verified chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`, never `latest`) or the owner's own manual `BP3_DECIDER=human bp3 release`, which in `alpha` executes land, tag, push, and install in one shot without repeated approval prompts.
 - **Paste-safe human commands (Ticket #131)**: format every human-facing `approve`, `resume`, or manual `release` command as a short fenced `bash` block with trailing `\` (zero trailing spaces) on every non-final line, `!` strictly on line 1 for Pi (never repeated on continuation lines), and intact quoted arguments so narrow terminals paste and run it as one single command.
 - **Park, never page**: park `human-actor` (in `todo`, never `e block`), `blocked` nodes, constraints-class `needs_fix` (with `/teach` pitch), scope/acceptance-gate edits, or missing subagent tool (use pi only when named, else park at `handed_off`; never self-grade). Independent ready nodes keep moving; parking starves only dependents.
 - **Budget**: optional stated budget in grades or wall minutes; when spent, start no new author step or grade, cast finished verdicts at the next cast boundary, and stop.

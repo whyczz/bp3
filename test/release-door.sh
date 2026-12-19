@@ -900,4 +900,50 @@ if printf '%s\n' "$pty_dep_err" | grep -qE "bp3 release: (verify|publish):"; the
   fail "PTY deploy emitted phantom verify/publish tick: $pty_dep_err"
 fi; ok
 
+# --- 16. Alpha MOVE FAST verb-removal fixture (#136): major->minor clamp + ## Breaking changes vs unchanged beta/prod ---
+r13="$work/alpha-move-fast"
+make_host_repo "$r13"
+printf '{"version":1,"repo":"alpha-fx","lifecycle":"alpha","execution":{"gate":"true"}}\n' > "$r13/backpack.json"
+printf '0.1.0\n' > "$r13/VERSION"
+git -C "$r13" add backpack.json VERSION && git -C "$r13" commit -qm "chore: alpha backpack and VERSION"
+git -C "$r13" tag -a v0.1.0 -m "v0.1.0"
+
+# Alpha verb-removal quest: declared bump=major, NO blast_radius, NO compat shim -> ships in 1 authorized release
+mkdir -p "$r13/docs/quests/q-drop-verb"
+cat > "$r13/docs/quests/q-drop-verb/quest.json" <<'EOF'
+{
+  "version": 1, "quest": "q-drop-verb", "status": "proposed", "date": "2026-12-18",
+  "title": "Remove legacy CLI verb", "tldr": "Drop deprecated verb cleanly with zero compat shim.",
+  "bump": "major",
+  "chapters": {"nodes": [{"id": "n1", "title": "drop-verb", "tldr": "Remove legacy verb directly without shim.", "kind": "direct", "intent": "remove verb", "output": "work.txt",
+    "acceptance": {"objective": "verb removed", "prove_by": ["true"], "done_when": "green"}}]}
+}
+EOF
+git -C "$r13" add docs/quests/q-drop-verb/ && git -C "$r13" commit -qm "docs: frame q-drop-verb"
+run_bp3 "$r13" q c q-drop-verb --file docs/quests/q-drop-verb/quest.json >/dev/null
+printf 'verb removed\n' > "$r13/work.txt"
+git -C "$r13" add work.txt && git -C "$r13" commit -qm "feat!: remove legacy CLI verb"
+drop_sha=$(git -C "$r13" rev-parse HEAD)
+run_bp3 "$r13" q q-drop-verb n n1 e handoff --commit "$drop_sha" --reason "removed verb" >/dev/null
+out_alpha=$(BP3_DECIDER=human run_bp3 "$r13" release q-drop-verb --no-gh --no-deploy) || fail "alpha verb-removal release failed: $out_alpha"
+echo "$out_alpha" | jq -e '.ok == true and .lifecycle == "alpha" and .declared_bump == "major" and .bump == "minor" and .tag == "v0.2.0" and (.warnings | any(.code == "W_PRE_PROD_MAJOR_CLAMPED"))' >/dev/null || fail "alpha verb-removal json: $out_alpha"
+alpha_notes=$(echo "$out_alpha" | jq -r .notes)
+printf '%s\n' "$alpha_notes" | grep -qF "## Breaking changes" || fail "alpha notes missing Breaking changes: $alpha_notes"
+printf '%s\n' "$alpha_notes" | grep -qF "clamped to minor under pre-prod lifecycle" || fail "alpha notes missing clamp detail: $alpha_notes"
+awk '/^## Breaking changes$/{b=NR} /^## What changed$/{w=NR} END{exit !(b>0 && w>0 && b<w)}' <<< "$alpha_notes" || fail "Breaking changes must precede What changed: $alpha_notes"
+# Minor alpha quest omits ## Breaking changes
+land_one_node "$r13" q-minor-alpha n1 "feat: small polish" "minor"
+out_alpha_minor=$(BP3_DECIDER=human run_bp3 "$r13" release q-minor-alpha --no-gh --no-deploy) || fail "alpha minor release failed: $out_alpha_minor"
+echo "$out_alpha_minor" | jq -e '.ok == true and .tag == "v0.3.0" and (.notes | contains("## Breaking changes") | not)' >/dev/null || fail "alpha minor should omit Breaking changes: $out_alpha_minor"
+# Prod major quest keeps major bump (0 clamp warning) and still emits ## Breaking changes
+printf '{"version":1,"repo":"prod-fx","lifecycle":"prod","execution":{"gate":"true"}}\n' > "$r13/backpack.json"
+git -C "$r13" add backpack.json && git -C "$r13" commit -qm "chore: switch to prod lifecycle"
+land_one_node "$r13" q-prod-major n1 "feat!: prod breaking change" "major"
+out_prod_major=$(BP3_DECIDER=human run_bp3 "$r13" release q-prod-major --no-gh --no-deploy) || fail "prod major release failed: $out_prod_major"
+echo "$out_prod_major" | jq -e '.ok == true and .lifecycle == "prod" and .declared_bump == "major" and .bump == "major" and .tag == "v1.0.0" and ((.warnings // []) | any(.code == "W_PRE_PROD_MAJOR_CLAMPED") | not)' >/dev/null || fail "prod major json: $out_prod_major"
+prod_notes=$(echo "$out_prod_major" | jq -r .notes)
+printf '%s\n' "$prod_notes" | grep -qF "## Breaking changes" || fail "prod major notes missing Breaking changes: $prod_notes"
+if printf '%s\n' "$prod_notes" | grep -qF "clamped to minor"; then fail "prod major notes must not mention clamp: $prod_notes"; fi
+awk '/^## Breaking changes$/{b=NR} /^## What changed$/{w=NR} END{exit !(b>0 && w>0 && b<w)}' <<< "$prod_notes" || fail "prod Breaking changes must precede What changed: $prod_notes"; ok
+
 echo "release-door tests: ok ($checks checks)"

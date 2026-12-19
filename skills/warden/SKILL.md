@@ -68,6 +68,16 @@ copy, owner as gate) and settle it first.
      `asciinema rec --overwrite --headless -c ./demo.sh demo.cast`
      when `asciinema` is installed, or run `demo.sh` live and quote
      its observed output.
+   - **Alpha MOVE FAST (`lifecycle: alpha`, Ticket #136):** separate shipping
+     code from changing a live machine — do NOT make temp-desk owner smoke
+     tests or optional migrations prerequisites for `bp3 release`. Once
+     automated gates pass and single-shot release authorization is given,
+     `bp3 release` lands, tags, pushes, and installs in one shot (emitting
+     `## Breaking changes` when breaking); dogfood the released build
+     post-release via the normal installed command, report any unrun live checks
+     explicitly (never mark them complete by release), and keep explicit owner
+     approval for destructive data/config changes (`beta`/`prod` policy
+     unchanged).
 2. **Deterministic audit (`bp3 warden`) & full-session human involvement (`human-log` / `query`):**
    - Run `./bin/bp3 warden <quest-or-map>` (or `bp3 warden <quest-or-map>` in host
      mode; discovers quests via `quest.json` and maps via `docs/maps/<m>/map.json`
@@ -217,7 +227,9 @@ bp3 release "$QUEST" \
   (`AGENTS.md`/`CLAUDE.md`/skills), never set `BP3_DECIDER=human`, never
   promote without explicit owner chat-LGTM ack (`--ack-session`, `--ack-step`,
   `--preview-digest`) or manual owner `BP3_DECIDER=human bp3 release`,
-  and never push without explicit owner approval.
+  and never push outside an authorized `bp3 release` without explicit owner
+  approval (in `alpha`, one authorized `bp3 release` lands, tags, pushes, and
+  installs without repeated approval prompts).
 - **Deterministic findings only:** every finding traces back to
   `bp3 warden` output or a cited git/ledger/transcript artifact —
   never fabricated prose complaints.

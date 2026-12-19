@@ -340,12 +340,27 @@ let classify_drift ~quest ~repo_mode ~blob_pair drifted_files =
 let short_sha sha =
   if String.length sha >= 7 then String.sub sha 0 7 else sha
 
-let render_what_changed_for ~quest_path ~quest ~tag ~prev_tag ~(meta : quest_meta) ~nodes ~commit_subjects =
+let breaking_flags ~declared_bump ~bump ~clamp_warn =
+  (declared_bump = Major || bump = Major, clamp_warn <> None)
+
+let render_breaking_section ~breaking ~clamped =
+  if not breaking then ""
+  else
+    let note =
+      if clamped then
+        "This release includes breaking changes (declared major bump, clamped to minor under pre-prod lifecycle)."
+      else
+        "This release includes breaking changes (major bump)." in
+    "## Breaking changes\n- " ^ note ^ "\n\n"
+
+let render_what_changed_for ?(breaking = false) ?(clamped = false)
+    ~quest_path ~quest ~tag ~prev_tag ~(meta : quest_meta) ~nodes ~commit_subjects () =
   let title =
     if meta.title <> "" then Printf.sprintf "%s — %s" tag meta.title else tag in
   let buf = Buffer.create 256 in
   Printf.bprintf buf "# %s\n\n" title;
   if meta.tldr <> "" then Printf.bprintf buf "%s\n\n" meta.tldr;
+  Buffer.add_string buf (render_breaking_section ~breaking ~clamped);
   Buffer.add_string buf "## What changed\n";
   (match nodes with
    | _ :: _ ->
@@ -367,9 +382,11 @@ let render_what_changed_for ~quest_path ~quest ~tag ~prev_tag ~(meta : quest_met
   Printf.bprintf buf "Previous tag: %s\n" (Option.value prev_tag ~default:"none");
   { tag; title; body = Buffer.contents buf }
 
-let render_what_changed ~quest ~tag ~prev_tag ~(meta : quest_meta) ~nodes ~commit_subjects =
-  render_what_changed_for ~quest_path:(Printf.sprintf "docs/quests/%s/quest.json" quest)
-    ~quest ~tag ~prev_tag ~meta ~nodes ~commit_subjects
+let render_what_changed ?(breaking = false) ?(clamped = false)
+    ~quest ~tag ~prev_tag ~(meta : quest_meta) ~nodes ~commit_subjects () =
+  render_what_changed_for ~breaking ~clamped
+    ~quest_path:(Printf.sprintf "docs/quests/%s/quest.json" quest)
+    ~quest ~tag ~prev_tag ~meta ~nodes ~commit_subjects ()
 
 let render_commit_what_changed ~sha ~subject ~body ~tag ~prev_tag ~commit_subjects =
   let subj = String.trim subject in
@@ -395,14 +412,16 @@ type map_quest_summary = {
   mq_summary : string;
 }
 
-let render_map_what_changed ~map_id ~map_title ~map_tldr ~map_path
-    ~tag ~prev_tag ~promoted ~commit_subjects =
+let render_map_what_changed ?(breaking = false) ?(clamped = false)
+    ~map_id ~map_title ~map_tldr ~map_path
+    ~tag ~prev_tag ~promoted ~commit_subjects () =
   let title =
     if String.trim map_title <> "" then Printf.sprintf "%s — %s" tag (String.trim map_title)
     else Printf.sprintf "%s — %s" tag map_id in
   let buf = Buffer.create 256 in
   Printf.bprintf buf "# %s\n\n" title;
   if String.trim map_tldr <> "" then Printf.bprintf buf "%s\n\n" (String.trim map_tldr);
+  Buffer.add_string buf (render_breaking_section ~breaking ~clamped);
   Buffer.add_string buf "## What changed\n";
   (match promoted with
    | _ :: _ ->

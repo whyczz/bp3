@@ -621,10 +621,32 @@ let law_render_parse_roundtrip_and_line_cap =
            && Backpack.execution_graders_equal parsed.execution_graders cfg.execution_graders
        | Error _ -> false)
 
+let case_alpha_move_fast_posture_and_unchanged_beta_prod _ =
+  let has s sub =
+    try ignore (Str.search_forward (Str.regexp_string sub) s 0); true
+    with Not_found -> false in
+  let alpha = Backpack.lifecycle_posture Backpack.Alpha in
+  assert_bool "alpha names MOVE FAST" (has alpha "MOVE FAST");
+  assert_bool "alpha prefers simplest breaking change" (has alpha "simplest breaking change");
+  assert_bool "alpha rejects compat shims/migrations/rollback"
+    (has alpha "no backwards-compat shims, migration helpers, or rollback tooling for hypothetical users");
+  assert_bool "alpha skips blast_radius" (has alpha "blast_radius skipped");
+  assert_bool "alpha ships before dogfooding via installed command"
+    (has alpha "ship before dogfooding via the installed command");
+  assert_bool "alpha preserves destructive data/config owner approval"
+    (has alpha "explicit owner approval for destructive data/config changes");
+  assert_equal ~printer:Fun.id
+    "dogfooding: rewrites allowed, no strict backwards compat (trailing version may matter), blast_radius required"
+    (Backpack.lifecycle_posture Backpack.Beta);
+  assert_equal ~printer:Fun.id
+    "live users/capital: strict backwards compat, migrations, and rollback required; blast_radius emphasized"
+    (Backpack.lifecycle_posture Backpack.Prod)
+
 let () =
   run_test_tt_main
     ("backpack" >::: [
        "case_minimal_manifest" >:: case_minimal_manifest;
+       "case_alpha_move_fast_posture_and_unchanged_beta_prod" >:: case_alpha_move_fast_posture_and_unchanged_beta_prod;
        "case_execution_graders_overrides_and_refusals" >:: case_execution_graders_overrides_and_refusals;
        "case_planning_passes_and_prompt_file_validation" >:: case_planning_passes_and_prompt_file_validation;
        "case_legacy_grade_key_migration_hint" >:: case_legacy_grade_key_migration_hint;
