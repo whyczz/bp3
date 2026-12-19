@@ -77,39 +77,30 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 ## Readable nodes and material designs
 
 Give each implementation node **one responsibility and a test that fails today**.
-Split independently provable behavior, even in a tiny diff. Otherwise record
-in `chapters.decisions` the invariant a split would break:
+Split independently provable behavior, even in a tiny diff. Otherwise record in `chapters.decisions` the invariant a split would break:
 
 - Split a query change from unrelated help. One test expects ten correct rows
-  within 100 logical scans; another checks that `--help` lists the option.
-  Either can fail while the other passes.
-- Keep a new required record field with all its constructors: either half
-  alone fails to compile. Build all callers and assert each constructor sets
+  within 100 logical scans; another checks that `--help` lists the option. Either can fail while the other passes.
+- Keep a new required record field with all its constructors: either half alone fails to compile. Build all callers and assert each constructor sets
   the expected value. Split any independent behavior that uses the field.
 
-Aim for five minutes of review, 120 changed authored lines and four files,
-not quotas. Estimate generated, fixture and mechanical churn separately.
+Aim for five minutes of review, 120 changed authored lines and four files, not quotas. Estimate generated, fixture and mechanical churn separately.
 Learning value can suggest a split; it never sets risk or makes a reader a gate.
 
-**Does behavior depend on a reviewed component design or a mandatory
-measurement?** If so, pin it, even in alpha. Help alone needs neither a
+**Does behavior depend on a reviewed component design or a mandatory measurement?** If so, pin it, even in alpha. Help alone needs neither a
 snapshot nor a benchmark. For material work:
 
 1. Write a complete `blueprints/blueprint.vN.json` beside the Quest Book
    (relative to its directory; start at 1, increase for replacements, no
    patches). Define components and their checks there, including workload,
-   metric, limits, repetitions, spread and contributors. Put `pin: {path,
-   sha256}` in `chapters.design.blueprint`. Reference components by ID and
+   metric, limits, repetitions, spread and contributors. Put `pin: {path, sha256}` in `chapters.design.blueprint`. Reference components by ID and
    checks by `{component, check}` in its `components` and `checks` lists.
-   Node designs can add references, never replace inherited ones, repin or
-   set local thresholds. Selecting a component alone selects no checks.
-2. Rate `chapters.design.correctness_radius` and `perf_radius` (resource
-   exposure) independently: `low`, `medium`, `high` or `critical`. Each node
+   Node designs can add references, never replace inherited ones, repin or set local thresholds. Selecting a component alone selects no checks.
+2. Rate `chapters.design.correctness_radius` and `perf_radius` (resource exposure) independently: `low`, `medium`, `high` or `critical`. Each node
    must resolve both via quest defaults or per-axis node design overrides.
    Correct results can still cost a million scans. Don't infer ratings from
    size or lane, or substitute them for lifecycle `blast_radius`.
-3. Commit the complete snapshot and its pinned Book **together** in the
-   planning commit. Before landing, verify the regular Git blob at that
+3. Commit the complete snapshot and its pinned Book **together** in the planning commit. Before landing, verify the regular Git blob at that
    revision: exact path and version, SHA-256 of unchanged bytes (64 lowercase
    hex digits), and all referenced pairs. Stop on a missing or mismatched
    blob. `bp3 q check` checks structure, not bytes or approval; take changed
