@@ -539,7 +539,7 @@ _bp3() {
   local line
   while IFS= read -r line; do
     [ -n "$line" ] && cands+=("$line")
-  done < <(_bp3_candidates "${words[2,-1]}" 2>/dev/null)
+  done < <(_bp3_candidates "${(@)words[2,-1]}" 2>/dev/null)
   if [ "${#cands[@]}" -gt 0 ] && (( $+builtins[compadd] )); then
     compadd -a cands
   fi

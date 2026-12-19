@@ -313,6 +313,23 @@ for k in backup_dir backup_keep setup_slow_s depth_cap; do has "$out" "$k"; done
 if command -v zsh >/dev/null 2>&1; then
   zcand() { zsh -c 'source "$1"; shift; _bp3_candidates "$@"' _ "$root/completions/_bp3" "$@"; }
   code_traces zcand
+  # Capture the actual entry point, including a trailing empty word.
+  zentry() {
+    # shellcheck disable=SC2016 # Expand the array named by compadd -a inside zsh.
+    zsh -fc '
+      zmodload zsh/complete
+      source "$1"; shift
+      compadd() { print -rl -- "${(@P)2}"; }
+      words=(bp3 "$@")
+      _bp3
+    ' _ "$root/completions/_bp3" "$@"
+  }
+  out=$(zentry code "")
+  has "$out" list; has "$out" show
+  out=$(zentry code list --kind te)
+  [[ $out == testing ]] || fail "zsh entry lost word boundaries: $out"
+  out=$(zentry code show cli-exits --quest queue "")
+  [[ $out == --node ]] || fail "zsh entry lost scope: $out"
   out=$(zcand q "toy-")
   has "$out" toy-drive; lacks "$out" demo
   out=$(zcand q toy-drive r "")
