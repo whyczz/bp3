@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "quest": "workload-proof",
+  "date": "2026-12-19",
+  "human_feedback": {
+    "summary": "Wave 2 Stage A before map integration. No post-land owner feedback or approval."
+  },
+  "warden_summary": {
+    "sessions_scanned": 19,
+    "human_turns_count": 3,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "cycle_outlier": 2,
+        "grade_inversion": 1
+      },
+      "by_layer": {
+        "git": 3,
+        "session": 0
+      },
+      "total": 3
+    },
+    "grade_rule_ids": {}
+  },
+  "findings": [
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-measure-1-compare-paired-samples",
+      "observed": "grade 1380s vs author 775s (1.78x)",
+      "classification": "TP",
+      "assessment": "712.159 + 667.390 grade seconds vs 163.302 + 611.637 author active. Unchanged 8b431615 passed the full receipt in c2."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-measure-1-compare-paired-samples:c1",
+      "observed": "712s grade active",
+      "classification": "TP",
+      "assessment": "Three c1 receipt failures. Correctness isolated a 60s Warden timeout; red-first and seven focused cases passed."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-proof-3-verify-offered-load:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Two timeout-only needs_fix cycles, then a clean c3 receipt at d583575a. No offered-load changes between cycles."
+    }
+  ],
+  "human_involvement": {
+    "patterns": [
+      "Launch, continuation and explicit resumption after early worker exit. Preserved the initial selector and suite registration. No approval or change of scope."
+    ],
+    "yolo_approvals": []
+  },
+  "verification": {
+    "summary": "goal_fin; no open questions, review copies or chapter findings. Six bound ship grades with receipt exit 0, 40/40 and red-first red (ocaml). No grade desks remain.",
+    "coverage": {
+      "checks.1": "fc0bbbce c1: pinned scope union, legacy absence, digest, count and mix boundaries.",
+      "proof.1": "d2a28b92 c1: strict raw fields, sibling retention and exact integer bounds.",
+      "proof.2": "edec95b4 needs_fix -> 5d797a50 c2 ship: frozen header, duplicate quarantine, ambiguous identity order and preserved sibling breaches. Craft digest verified with Brief.trim_trailing_nl.",
+      "measure.1": "8b431615 c2: inclusive limits, finite ratios, exact counts and distinct metrics.",
+      "proof.3": "d583575a c3: raw units and exact two-sided profiles, offered mix and recovery isolation.",
+      "measure.2": "f06ab05b c1: ordered population variance, simultaneous reasons, invalid neighbors and seven-check recovery."
+    },
+    "demo": "dune exec --root . test/unit/test_workload.exe: 11/11. Scratch demo.cast: case_demo, case_partial_report, case_dispersion, case_offered passed. Warm 3,3,4 passes; scans 90,101,90 and reads 12,15,12 over 10 breach at #2. Missing cold and recovery, wrong mix and malformed siblings block acceptance. Corrected seven-check run passes.",
+    "limits": [
+      "No measurement collection or provenance verification. No map integration, release or owner decision. Demo recording stays in ignored build scratch per ownership."
+    ]
+  },
+  "metrics": {
+    "handoffs_measured": 10,
+    "grades_measured": 10,
+    "partial_grades": 0,
+    "author_wall_s": 8597,
+    "author_active_s": 6925.801,
+    "grade_wall_s": 3972.534,
+    "brief_verbatim": 18,
+    "brief_edited": 0,
+    "mismatched": 0,
+    "ambiguous": 0,
+    "grade_tool_s": 3131.723
+  },
+  "wave_auto": [
+    {
+      "sha": "e7d70794145448f0e914b498ebfe1439ed54c406",
+      "files": [
+        "src/quest/workload_evidence.ml",
+        "test/unit/test_workload.ml"
+      ],
+      "verification": "case_dispersion red before fix. Focused 11/11, make check, make check-full 40/40, ./scripts/red-first HEAD red (ocaml)."
+    }
+  ],
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "metrics:node-measure-1-compare-paired-samples:c1",
+      "target": "test/warden.sh; test/suites.tsv",
+      "proposal": "Profile the slow Warden fixtures and split independent groups into isolated suites; retain all assertions and the existing timeout. The same gate timed out on proof.3 twice. Outside ownership.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "ledger:node-measure-2-report-every-breach:c1",
+      "target": "src/quest/workload_evidence.ml; test/unit/test_workload.ml",
+      "proposal": "Keep unavailable variance in invalid_proof without claiming missing observations or a pass.",
+      "disposition": "applied e7d70794145448f0e914b498ebfe1439ed54c406 (wave-auto)"
+    },
+    {
+      "rank": 3,
+      "evidence_ref": "ledger:node-proof-1-decode-raw-pairs:c1",
+      "target": "test/unit/test_workload.ml",
+      "proposal": "Assert independent offered-count and value diagnostics for both sides.",
+      "disposition": "applied e7d70794145448f0e914b498ebfe1439ed54c406 (wave-auto)"
+    }
+  ]
+}
