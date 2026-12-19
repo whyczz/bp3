@@ -75,9 +75,37 @@ lacks() {
   if echo "$1" | grep -qx -- "$2"; then fail "candidates [$1] unexpectedly has $2"; fi
 }
 
+code_traces() {
+  local candidates=$1 out
+  out=$("$candidates" "")
+  has "$out" code
+  out=$("$candidates" code "")
+  has "$out" list; has "$out" show; lacks "$out" read; lacks "$out" --commit
+  out=$("$candidates" code list "--")
+  has "$out" --quest; has "$out" --kind; lacks "$out" --node; lacks "$out" --commit
+  out=$("$candidates" code list --quest scratchpad --kind "")
+  [[ $out == $'coding\ntesting\nprofiling\nreference' ]] || fail "$candidates: wrong code kinds: $out"
+  out=$("$candidates" code list --kind "te")
+  [[ $out == testing ]] || fail "$candidates: kind prefix"
+  out=$("$candidates" code list --kind coding --quest queue "")
+  [[ $out == --node ]] || fail "$candidates: expected only --node"
+  out=$("$candidates" code show cli-exits "--")
+  has "$out" --quest; lacks "$out" --node; lacks "$out" --kind; lacks "$out" --commit
+  out=$("$candidates" code show cli-exits --quest queue "")
+  [[ $out == --node ]] || fail "$candidates: show scope"
+  [[ -z $("$candidates" code show cli-exits --kind "") ]] || fail "kind values on show"
+  [[ -z $("$candidates" code show cli-exits --quest queue --node first "") ]] || fail "duplicate options"
+  [[ -z $("$candidates" code read "--") ]] || fail "reader options"
+  out=$("$candidates" q toy-drive c new-node --kind "")
+  has "$out" code; lacks "$out" coding
+  out=$("$candidates" log --kind "")
+  has "$out" commit; lacks "$out" testing
+}
+
 # --- bash traces ---
 # shellcheck disable=SC1091
 source "$root/completions/bp3.bash"
+code_traces _bp3_candidates
 out=$(_bp3_candidates q "toy-")
 has "$out" toy-drive; lacks "$out" demo
 out=$(_bp3_candidates q "")
@@ -284,6 +312,24 @@ for k in backup_dir backup_keep setup_slow_s depth_cap; do has "$out" "$k"; done
 # --- zsh traces (same candidate logic) ---
 if command -v zsh >/dev/null 2>&1; then
   zcand() { zsh -c 'source "$1"; shift; _bp3_candidates "$@"' _ "$root/completions/_bp3" "$@"; }
+  code_traces zcand
+  # Capture the actual entry point, including a trailing empty word.
+  zentry() {
+    # shellcheck disable=SC2016 # Expand the array named by compadd -a inside zsh.
+    zsh -fc '
+      zmodload zsh/complete
+      source "$1"; shift
+      compadd() { print -rl -- "${(@P)2}"; }
+      words=(bp3 "$@")
+      _bp3
+    ' _ "$root/completions/_bp3" "$@"
+  }
+  out=$(zentry code "")
+  has "$out" list; has "$out" show
+  out=$(zentry code list --kind te)
+  [[ $out == testing ]] || fail "zsh entry lost word boundaries: $out"
+  out=$(zentry code show cli-exits --quest queue "")
+  [[ $out == --node ]] || fail "zsh entry lost scope: $out"
   out=$(zcand q "toy-")
   has "$out" toy-drive; lacks "$out" demo
   out=$(zcand q toy-drive r "")
