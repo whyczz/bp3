@@ -194,14 +194,14 @@ function refreshFsmFromCli(cwd: string): { repoRoot: string | null; repoName?: s
   const info = findRepoInfo(cwd);
   if (!info) return { repoRoot: null, snap: {} };
   const canonicalCwd = canonicalizePath(cwd, cwd);
-  const desks = parseDeskList(runBp3Json(["harness", "desk", "list"], cwd));
+  const desks = parseDeskList(runBp3Json(["harness", "desk", "list", "--format", "json"], cwd));
   const resolvedDesk = resolveActiveQuestDesk(canonicalCwd, info.repoRoot, desks);
   const questJson =
     resolvedDesk && !resolvedDesk.desk.isDraft
-      ? runBp3Json(["q", "r", resolvedDesk.desk.quest], cwd)
+      ? runBp3Json(["q", "r", resolvedDesk.desk.quest, "--format", "json"], cwd)
       : null;
-  const mapJson = runBp3Json(["map", "r"], cwd);
-  const redInkJson = runBp3Json(["red-ink", "status"], cwd);
+  const mapJson = runBp3Json(["map", "r", "--format", "json"], cwd);
+  const redInkJson = runBp3Json(["red-ink", "status", "--format", "json"], cwd);
   return {
     repoRoot: info.repoRoot,
     repoName: info.repoName,
@@ -410,40 +410,65 @@ export function installBp3(pi: ExtensionAPI) {
   let review: ReturnType<typeof reviewController> | undefined;
   let state: { repoRoot: string | null; repoName?: string; snap: FsmSnapshot } = { repoRoot: null, snap: {} };
   let retryTracker: RetryTracker | null = null;
+  let busy = false;
+  let awaitingInput = false;
   const pendingInputs = new Map<string, Record<string, unknown>>();
 
-  const syncUi = (ctx: { hasUI: boolean; ui: { setStatus(k: string, v: string | undefined): void } }) => {
-    if (ctx.hasUI) {
-      ctx.ui.setStatus("bp3", renderStatusline(state.snap, state.repoName));
+  const currentMaxWidth = (): number | undefined => {
+    const cols = process.stdout.columns;
+    return typeof cols === "number" && Number.isFinite(cols) && cols > 0 ? cols : undefined;
+  };
+
+  type UiCtx = { hasUI?: boolean; ui?: { setStatus?: (k: string, v: string | undefined) => void } } | undefined;
+
+  const syncUi = (ctx: UiCtx) => {
+    if (ctx?.hasUI && typeof ctx.ui?.setStatus === "function") {
+      ctx.ui.setStatus(
+        "bp3",
+        renderStatusline(state.snap, state.repoName, {
+          busy,
+          awaitingInput,
+          maxWidth: currentMaxWidth(),
+        }),
+      );
     }
   };
 
   pi.on("session_start", (_event, ctx) => {
     void review?.close();
     review = reviewController(ctx, pi);
+    busy = false;
+    awaitingInput = false;
     state = refreshFsmFromCli(ctx.cwd);
     syncUi(ctx);
   });
 
   pi.on("session_shutdown", () => {
+    busy = false;
+    awaitingInput = false;
     const old = review;
     review = undefined;
     return old?.close();
   });
 
-  pi.on("before_agent_start", (event) => {
+  pi.on("before_agent_start", (event, ctx) => {
+    busy = true;
     review?.replies.beforeStart(event);
     applyFsmSection(
       state.snap,
       event.systemPromptOptions?.sections as Record<string, string> | undefined,
       retryTracker,
     );
+    syncUi(ctx);
   });
 
   pi.on("message_end", event => { review?.replies.messageEnd(event.message); });
-  pi.on("agent_settled", event => {
+  pi.on("agent_settled", (event, ctx) => {
+    busy = false;
+    awaitingInput = false;
     review?.replies.settled(event.aborted);
     review?.flush();
+    syncUi(ctx);
   });
 
   pi.on("tool_call", (event, ctx) => {
@@ -552,11 +577,18 @@ export function installBp3(pi: ExtensionAPI) {
     description: "Ask the owner a structured question with selectable options or freeform input in Pi TUI.",
     parameters: AskQuestionSchema as unknown as Parameters<ExtensionAPI["registerTool"]>[0]["parameters"],
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      const res = await runAskQuestion(params as AskQuestionParams, ctx.ui, ctx.hasUI);
-      return {
-        content: [{ type: "text", text: JSON.stringify(res) }],
-        details: res,
-      };
+      awaitingInput = true;
+      syncUi(ctx);
+      try {
+        const res = await runAskQuestion(params as AskQuestionParams, ctx.ui, ctx.hasUI);
+        return {
+          content: [{ type: "text", text: JSON.stringify(res) }],
+          details: res,
+        };
+      } finally {
+        awaitingInput = false;
+        syncUi(ctx);
+      }
     },
   });
   return () => review?.replies;

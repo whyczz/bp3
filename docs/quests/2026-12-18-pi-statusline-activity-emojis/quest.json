@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-18-pi-statusline-activity-emojis",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Verified Quest Activity Emojis in the bp3 Pi Statusline",
   "tldr": "Display verified lifecycle emojis (⏳ 🔍 🔧 🟡 🛑 ✅) and grapheme-safe narrow compaction in extensions/bp3/statusline.ts without guessing from title text.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [135],
+  "closes_tickets": [ 135 ],
   "chapters": {
     "shape": {
       "problem": "The bp3 Pi footer statusline renders plain slug and [node:state] text without glanceable activity indicators, drops lifecycle fields (state, rollup, kind, cycle) already emitted by bp3 q r, leaves deleted nodes inside activeNodes, can show stale [fin] when a kept desk belongs to an already-landed quest, and has no grapheme-safe compaction on narrow terminals.",
@@ -26,13 +26,9 @@
         "mode": "full",
         "summary": "Entry and Exit Passes audited extensions/bp3/{fsm.ts,statusline.ts,index.ts,test/fsm.test.ts}, src/quest/render.ml, and src/skills/skills.ml. bp3 q r <quest> already emits obj.state, obj.rollup, obj.ready, n.kind, and n.cycle, so zero OCaml, SQLite, or pi_extension_files allowlist changes are needed. Exit Pass collapsed the two serial nodes into one cohesive 4-file node, dropped redundant fin and QuestActivityState union, caught that deleted nodes must be filtered from activeNodes so ✅ fires cleanly, ensured defaultFocus fallback during ask_question on a code node, and pinned an unconditional ultra-narrow fallback order.",
         "files_read": [
-          "extensions/bp3/fsm.ts",
-          "extensions/bp3/statusline.ts",
-          "extensions/bp3/index.ts",
-          "extensions/bp3/test/fsm.test.ts",
-          "src/quest/render.ml",
-          "src/skills/skills.ml",
-          "test/pi-ext.sh"
+          "extensions/bp3/fsm.ts", "extensions/bp3/statusline.ts",
+          "extensions/bp3/index.ts", "extensions/bp3/test/fsm.test.ts",
+          "src/quest/render.ml", "src/skills/skills.ml", "test/pi-ext.sh"
         ],
         "sota_refs": [
           {
@@ -128,8 +124,7 @@
         "    if not q.active_nodes and q.rollup == 'landed': return QuestActivity(emoji='✅')",
         "    if (b := find(q.active_nodes, state='blocked')):",
         "        return QuestActivity(emoji='🛑', focus_node=b)",
-        "    h = find_ready_human(q)",
-        "    if opts.awaiting_input or h:",
+        "    h = find_ready_human(q)", "    if opts.awaiting_input or h:",
         "        return QuestActivity(emoji='🟡', focus_node=h or default_focus(q))",
         "    if (g := find(q.active_nodes, state='handed_off')):",
         "        return QuestActivity(emoji='🔍', focus_node=g)",
@@ -333,10 +328,8 @@
           ],
           "done_when": "make check-full (including test/pi-ext.sh and test/pi-e2e.sh) passes and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS.",
           "trace": [
-            "extensions/bp3/fsm.ts",
-            "extensions/bp3/statusline.ts",
-            "extensions/bp3/index.ts",
-            "extensions/bp3/test/fsm.test.ts"
+            "extensions/bp3/fsm.ts", "extensions/bp3/statusline.ts",
+            "extensions/bp3/index.ts", "extensions/bp3/test/fsm.test.ts"
           ]
         }
       }

@@ -16,7 +16,13 @@ import {
   type DeskEntry,
   type FsmSnapshot,
 } from "../fsm.ts";
-import { formatBp3Report, renderStatusline } from "../statusline.ts";
+import {
+  classifyQuestActivity,
+  displayWidth,
+  formatBp3Report,
+  renderStatusline,
+  truncateGraphemes,
+} from "../statusline.ts";
 import { emitHookEvent, type PiHookPayload } from "../hooks.ts";
 
 const pkgPath = path.resolve(import.meta.dirname, "..", "package.json");
@@ -785,6 +791,610 @@ describe("index.ts path canonicalization & blueprint edit projection", () => {
     } finally {
       if (prevEnv !== undefined) process.env.PI_SESSION_ID = prevEnv;
       else delete process.env.PI_SESSION_ID;
+    }
+  });
+});
+
+function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+describe("statusline.ts verified activity emojis & narrow compaction", () => {
+  const desk: DeskEntry = {
+    runId: "quest-zellij",
+    quest: "zellij-owns-tiling-and-tabs",
+    path: "/tmp/desks/quests/zellij-owns-tiling-and-tabs",
+    ref: "quest/zellij-owns-tiling-and-tabs",
+    isDraft: false,
+  };
+
+  it("parses optional questState, rollup, kind, cycle and excludes deleted nodes from activeNodes", () => {
+    const snap = parseFsmVerdicts(
+      desk,
+      {
+        ok: true,
+        quest: "zellij-owns-tiling-and-tabs",
+        state: "proposed",
+        rollup: "landed",
+        ready: [],
+        nodes: [
+          { node: "n1", kind: "code", state: "landed", cycle: 1, legal_edges: [] },
+          { node: "n2", kind: "code", state: "deleted", cycle: 1, legal_edges: [] },
+        ],
+      },
+      null,
+      null,
+    );
+    assert.ok(snap.quest);
+    assert.equal(snap.quest.questState, "proposed");
+    assert.equal(snap.quest.rollup, "landed");
+    assert.deepEqual(snap.quest.activeNodes, []);
+    assert.equal(renderStatusline(snap, "osx-layouts"), "bp3(osx-layouts): ✅ zellij-owns-tiling-and-tabs [fin]");
+  });
+
+  it("renders all 6 verified emojis and preserves (+N), map, red-ink, and /bp3 report", () => {
+    const baseQuest = {
+      slug: "zellij-owns-tiling-and-tabs",
+      desk: desk.path,
+      boundToCwd: false,
+      activeQuestCount: 2,
+      questState: "proposed",
+      rollup: "active",
+      readyNodes: ["node"],
+    };
+
+    // ⏳ working (requires busy === true on ready non-human todo or approved)
+    const todoSnap: FsmSnapshot = {
+      quest: {
+        ...baseQuest,
+        activeNodes: [{ node: "node", kind: "code", state: "todo", cycle: 1, legalEdges: ["handoff"] }],
+      },
+      map: { slug: "pi-native", wave: 1, status: "active" },
+      redInk: { target: "pi-native", slice: "design", turns: 2, state: "ok" },
+    };
+    assert.equal(
+      renderStatusline(todoSnap, "osx-layouts", { busy: true }),
+      "bp3(osx-layouts): ⏳ zellij-owns-tiling-and-tabs [node:todo] (+1) | map:pi-native w1 | red-ink:design(2)",
+    );
+
+    // ⏳ working on approved node when busy === true, omitted when idle
+    const approvedSnap: FsmSnapshot = {
+      quest: {
+        ...baseQuest,
+        activeQuestCount: 1,
+        readyNodes: [],
+        activeNodes: [{ node: "node", kind: "code", state: "approved", cycle: 1, legalEdges: ["land"] }],
+      },
+    };
+    assert.equal(
+      renderStatusline(approvedSnap, "osx-layouts", { busy: true }),
+      "bp3(osx-layouts): ⏳ zellij-owns-tiling-and-tabs [node:approved]",
+    );
+    assert.equal(
+      renderStatusline(approvedSnap, "osx-layouts", { busy: false }),
+      "bp3(osx-layouts): zellij-owns-tiling-and-tabs [node:approved]",
+    );
+
+    // 🔍 grading (handed_off)
+    const gradingSnap: FsmSnapshot = {
+      quest: {
+        ...baseQuest,
+        readyNodes: [],
+        activeNodes: [{ node: "node", kind: "code", state: "handed_off", cycle: 1, legalEdges: ["grade"] }],
+      },
+    };
+    assert.equal(
+      renderStatusline(gradingSnap, "osx-layouts"),
+      "bp3(osx-layouts): 🔍 zellij-owns-tiling-and-tabs [node:handed_off] (+1)",
+    );
+
+    // 🔧 fixing (ready todo with cycle > 1, even when idle)
+    const fixingSnap: FsmSnapshot = {
+      quest: {
+        ...baseQuest,
+        activeQuestCount: 1,
+        activeNodes: [{ node: "node", kind: "code", state: "todo", cycle: 2, legalEdges: ["handoff"] }],
+      },
+    };
+    assert.equal(
+      renderStatusline(fixingSnap, "osx-layouts", { busy: false }),
+      "bp3(osx-layouts): 🔧 zellij-owns-tiling-and-tabs [node:todo]",
+    );
+
+    // 🟡 awaiting human input (ready human-gate and ready human-actor)
+    for (const kind of ["human-gate", "human-actor"]) {
+      const humanSnap: FsmSnapshot = {
+        quest: {
+          ...baseQuest,
+          activeQuestCount: 1,
+          readyNodes: ["gate"],
+          activeNodes: [{ node: "gate", kind, state: "todo", cycle: 1, legalEdges: ["approve"] }],
+        },
+      };
+      assert.equal(
+        renderStatusline(humanSnap, "osx-layouts"),
+        "bp3(osx-layouts): 🟡 zellij-owns-tiling-and-tabs [gate:todo]",
+      );
+    }
+
+    // 🛑 blocked
+    const blockedSnap: FsmSnapshot = {
+      quest: {
+        ...baseQuest,
+        activeQuestCount: 1,
+        readyNodes: [],
+        activeNodes: [{ node: "node", kind: "code", state: "blocked", cycle: 2, legalEdges: ["resume"] }],
+      },
+    };
+    assert.equal(
+      renderStatusline(blockedSnap, "osx-layouts"),
+      "bp3(osx-layouts): 🛑 zellij-owns-tiling-and-tabs [node:blocked]",
+    );
+
+    // ✅ finished unlanded (activeNodes empty and rollup === "landed")
+    const finishedSnap: FsmSnapshot = {
+      quest: {
+        ...baseQuest,
+        activeQuestCount: 1,
+        rollup: "landed",
+        readyNodes: [],
+        activeNodes: [],
+      },
+    };
+    assert.equal(
+      renderStatusline(finishedSnap, "osx-layouts"),
+      "bp3(osx-layouts): ✅ zellij-owns-tiling-and-tabs [fin]",
+    );
+
+    // Detailed /bp3 report remains intact (no emoji decoration, full node details)
+    const rep = formatBp3Report(todoSnap);
+    assert.equal(
+      rep,
+      [
+        "bp3 live status:",
+        "  quest : zellij-owns-tiling-and-tabs (+1)",
+        `  desk  : ${desk.path}`,
+        "  ready : node",
+        "  node  : node [todo] -> handoff",
+        "  map   : pi-native [active] (wave 1)",
+        "  red-ink: pi-native slice=design state=ok turns=2",
+      ].join("\n"),
+    );
+  });
+
+  it("enforces exact precedence: 🛑 > 🟡 > 🔍 > 🔧 > ⏳", () => {
+    const nodes = [
+      { node: "n_work", kind: "code", state: "todo", cycle: 1, legalEdges: ["handoff"] },
+      { node: "n_fix", kind: "code", state: "todo", cycle: 3, legalEdges: ["handoff"] },
+      { node: "n_grade", kind: "code", state: "handed_off", cycle: 1, legalEdges: ["grade"] },
+      { node: "n_gate", kind: "human-gate", state: "todo", cycle: 1, legalEdges: ["approve"] },
+      { node: "n_block", kind: "code", state: "blocked", cycle: 1, legalEdges: ["resume"] },
+    ];
+    const mk = (slice: typeof nodes) => ({
+      slug: "q1",
+      desk: "/tmp/d",
+      boundToCwd: true,
+      questState: "proposed",
+      rollup: "active",
+      readyNodes: ["n_work", "n_fix", "n_gate"],
+      activeNodes: slice,
+    });
+
+    assert.equal(classifyQuestActivity(mk(nodes), { busy: true, awaitingInput: true }).emoji, "🛑");
+    assert.equal(classifyQuestActivity(mk(nodes), { busy: true, awaitingInput: true }).focusNode?.node, "n_block");
+
+    assert.equal(classifyQuestActivity(mk(nodes.slice(0, 4)), { busy: true }).emoji, "🟡");
+    assert.equal(classifyQuestActivity(mk(nodes.slice(0, 4)), { busy: true }).focusNode?.node, "n_gate");
+
+    assert.equal(classifyQuestActivity(mk(nodes.slice(0, 3)), { busy: true }).emoji, "🔍");
+    assert.equal(classifyQuestActivity(mk(nodes.slice(0, 3)), { busy: true }).focusNode?.node, "n_grade");
+
+    assert.equal(classifyQuestActivity(mk(nodes.slice(0, 2)), { busy: true }).emoji, "🔧");
+    assert.equal(classifyQuestActivity(mk(nodes.slice(0, 2)), { busy: true }).focusNode?.node, "n_fix");
+
+    assert.equal(classifyQuestActivity(mk(nodes.slice(0, 1)), { busy: true }).emoji, "⏳");
+    assert.equal(classifyQuestActivity(mk(nodes.slice(0, 1)), { busy: true }).focusNode?.node, "n_work");
+  });
+
+  it("never guesses when evidence is missing and clears ✅ on confirmed landing/deletion/cancellation", () => {
+    // 1. Untouched todo while idle -> NO ⏳
+    const idleTodo = parseFsmVerdicts(
+      desk,
+      {
+        ok: true,
+        quest: "q1",
+        state: "proposed",
+        rollup: "active",
+        ready: ["n1"],
+        nodes: [{ node: "n1", kind: "code", state: "todo", cycle: 1, legal_edges: ["handoff"] }],
+      },
+      null,
+      null,
+    );
+    assert.equal(renderStatusline(idleTodo, "bp3"), "bp3(bp3): q1 [n1:todo]");
+    assert.equal(renderStatusline(idleTodo, "bp3", { busy: false }), "bp3(bp3): q1 [n1:todo]");
+
+    // 2. Future dependency-blocked human-gate/human-actor (not in readyNodes) -> NO 🟡
+    const futureHuman = parseFsmVerdicts(
+      desk,
+      {
+        ok: true,
+        quest: "q1",
+        state: "proposed",
+        rollup: "active",
+        ready: ["n1"],
+        nodes: [
+          { node: "n1", kind: "code", state: "todo", cycle: 1, legal_edges: ["handoff"] },
+          { node: "g1", kind: "human-gate", state: "todo", cycle: 1, legal_edges: ["approve"] },
+          { node: "a1", kind: "human-actor", state: "todo", cycle: 1, legal_edges: ["approve"] },
+        ],
+      },
+      null,
+      null,
+    );
+    assert.equal(renderStatusline(futureHuman, "bp3"), "bp3(bp3): q1 [n1:todo]");
+    assert.equal(renderStatusline(futureHuman, "bp3", { busy: true }), "bp3(bp3): ⏳ q1 [n1:todo]");
+
+    // 3. Non-ready todo with cycle > 1 -> NO 🔧
+    const nonReadyRework = parseFsmVerdicts(
+      desk,
+      {
+        ok: true,
+        quest: "q1",
+        state: "proposed",
+        rollup: "active",
+        ready: [],
+        nodes: [{ node: "n2", kind: "code", state: "todo", cycle: 3, legal_edges: [] }],
+      },
+      null,
+      null,
+    );
+    assert.equal(renderStatusline(nonReadyRework, "bp3", { busy: true }), "bp3(bp3): q1 [n2:todo]");
+
+    // 4. Partial node landing (1 landed + 1 todo) -> NO ✅
+    const partialLand = parseFsmVerdicts(
+      desk,
+      {
+        ok: true,
+        quest: "q1",
+        state: "proposed",
+        rollup: "active",
+        ready: ["n2"],
+        nodes: [
+          { node: "n1", kind: "code", state: "landed", cycle: 1, legal_edges: [] },
+          { node: "n2", kind: "code", state: "todo", cycle: 1, legal_edges: ["handoff"] },
+        ],
+      },
+      null,
+      null,
+    );
+    assert.equal(renderStatusline(partialLand, "bp3"), "bp3(bp3): q1 [n2:todo]");
+
+    // 5. Empty activeNodes without rollup === "landed" -> NO ✅
+    const emptyNoRollup: FsmSnapshot = {
+      quest: {
+        slug: "q1",
+        desk: desk.path,
+        boundToCwd: true,
+        questState: "proposed",
+        rollup: "active",
+        readyNodes: [],
+        activeNodes: [],
+      },
+    };
+    assert.equal(renderStatusline(emptyNoRollup, "bp3"), "bp3(bp3): q1 [fin]");
+
+    // 6. ask_question (awaitingInput) on a code node keeps [n1:todo] with 🟡, never [fin]
+    assert.equal(
+      renderStatusline(idleTodo, "bp3", { busy: true, awaitingInput: true }),
+      "bp3(bp3): 🟡 q1 [n1:todo]",
+    );
+
+    // 7. Confirmed landing / deletion / cancellation clears ✅ immediately to idle
+    for (const terminal of [
+      { state: "landed", rollup: "landed" },
+      { state: "deleted", rollup: "deleted" },
+      { state: "canceled", rollup: "active" },
+      { state: "proposed", rollup: "deleted" },
+    ]) {
+      const parsed = parseFsmVerdicts(
+        desk,
+        { ok: true, quest: "q1", ...terminal, ready: [], nodes: [] },
+        null,
+        null,
+      );
+      assert.equal(parsed.quest, undefined);
+      assert.equal(renderStatusline(parsed, "bp3"), "bp3(bp3): idle");
+      assert.equal(renderStatusline(parsed), undefined);
+
+      // Direct snapshot without parseFsmVerdicts also clears cleanly
+      const direct: FsmSnapshot = {
+        quest: {
+          slug: "q1",
+          desk: desk.path,
+          boundToCwd: true,
+          questState: terminal.state,
+          rollup: terminal.rollup,
+          readyNodes: [],
+          activeNodes: [],
+        },
+      };
+      assert.deepEqual(classifyQuestActivity(direct.quest!), {});
+      assert.equal(renderStatusline(direct, "bp3"), "bp3(bp3): idle");
+      assert.equal(renderStatusline(direct), undefined);
+    }
+  });
+
+  it("compacts progressively on grapheme boundaries with displayWidth <= maxWidth unconditionally", () => {
+    assert.equal(displayWidth("⏳🔍🔧🟡🛑✅"), 12);
+    assert.equal(displayWidth("bp3: 🔍 abc…"), 12);
+    assert.equal(truncateGraphemes("bp3: 🔍 slug", 8), "bp3: 🔍…");
+    assert.equal(truncateGraphemes("bp3: 🔍 slug", 7), "bp3: …");
+    assert.equal(truncateGraphemes("bp3: 🔍 slug", 1), "…");
+    assert.equal(truncateGraphemes("bp3: 🔍 slug", 0), "");
+
+    const snap: FsmSnapshot = {
+      quest: {
+        slug: "2026-12-18-zellij-owns-tiling-and-tabs",
+        desk: desk.path,
+        boundToCwd: false,
+        activeQuestCount: 2,
+        questState: "proposed",
+        rollup: "active",
+        readyNodes: [],
+        activeNodes: [{ node: "node", kind: "code", state: "handed_off", cycle: 1, legalEdges: ["grade"] }],
+      },
+      map: { slug: "pi-native", wave: 1, status: "active" },
+      redInk: { target: "pi-native", slice: "design", turns: 2, state: "ok" },
+    };
+
+    const full = renderStatusline(snap, "osx-layouts")!;
+    assert.equal(
+      full,
+      "bp3(osx-layouts): 🔍 2026-12-18-zellij-owns-tiling-and-tabs [node:handed_off] (+1) | map:pi-native w1 | red-ink:design(2)",
+    );
+
+    // Date stripped first while preserving secondary segments
+    const dateStripped = renderStatusline(snap, "osx-layouts", { maxWidth: displayWidth(full) - 2 })!;
+    assert.equal(
+      dateStripped,
+      "bp3(osx-layouts): 🔍 zellij-owns-tiling-and-tabs [node:handed_off] (+1) | map:pi-native w1 | red-ink:design(2)",
+    );
+
+    // Drop red-ink, keep map
+    const droppedRedInk = renderStatusline(snap, "osx-layouts", { maxWidth: displayWidth(dateStripped) - 2 })!;
+    assert.equal(
+      droppedRedInk,
+      "bp3(osx-layouts): 🔍 zellij-owns-tiling-and-tabs [node:handed_off] (+1) | map:pi-native w1",
+    );
+
+    // Drop map, keep (+1)
+    const droppedMap = renderStatusline(snap, "osx-layouts", { maxWidth: displayWidth(droppedRedInk) - 2 })!;
+    assert.equal(
+      droppedMap,
+      "bp3(osx-layouts): 🔍 zellij-owns-tiling-and-tabs [node:handed_off] (+1)",
+    );
+
+    // Drop (+1), keep [node:handed_off]
+    const droppedMore = renderStatusline(snap, "osx-layouts", { maxWidth: displayWidth(droppedMap) - 2 })!;
+    assert.equal(
+      droppedMore,
+      "bp3(osx-layouts): 🔍 zellij-owns-tiling-and-tabs [node:handed_off]",
+    );
+
+    // Drop [node:handed_off], keep (repo)
+    const droppedTag = renderStatusline(snap, "osx-layouts", { maxWidth: displayWidth(droppedMore) - 2 })!;
+    assert.equal(droppedTag, "bp3(osx-layouts): 🔍 zellij-owns-tiling-and-tabs");
+
+    // Drop (repo) to bp3:
+    const droppedRepo = renderStatusline(snap, "osx-layouts", { maxWidth: 40 })!;
+    assert.equal(droppedRepo, "bp3: 🔍 zellij-owns-tiling-and-tabs");
+
+    // Sweep every ultra-narrow and narrow width 0..130: invariant holds unconditionally
+    for (let w = 0; w <= 130; w++) {
+      const rendered = renderStatusline(snap, "osx-layouts", { maxWidth: w })!;
+      assert.ok(displayWidth(rendered) <= w, `width ${displayWidth(rendered)} exceeded ${w}: ${rendered}`);
+      assert.equal(hasLoneSurrogate(rendered), false, `lone surrogate at width ${w}: ${rendered}`);
+    }
+
+    // Idle compaction also respects maxWidth unconditionally
+    const idleSnap: FsmSnapshot = {};
+    assert.equal(renderStatusline(idleSnap, "very-long-repo-name", { maxWidth: 10 }), "bp3: idle");
+    assert.equal(renderStatusline(idleSnap, "very-long-repo-name", { maxWidth: 5 }), "bp3:…");
+    assert.equal(renderStatusline(idleSnap, "very-long-repo-name", { maxWidth: 0 }), "");
+  });
+});
+
+describe("index.ts live Pi hook wiring for activity emojis", () => {
+  it("drives ⏳, 🟡, 🔍, ✅, idle, --format json, and stdout width across Pi hooks", async () => {
+    const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bp3-statusline-hooks-")));
+    const binDir = path.join(tmp, "bin");
+    const repoDir = path.join(tmp, "repo");
+    const deskDir = path.join(tmp, "desk");
+    const stateFile = path.join(tmp, "quest.json");
+    const argsLog = path.join(tmp, "args.log");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(deskDir, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: repoDir });
+    fs.writeFileSync(path.join(repoDir, "backpack.json"), JSON.stringify({ repo: "osx-layouts" }));
+
+    const stubBp3 = path.join(binDir, "bp3");
+    fs.writeFileSync(
+      stubBp3,
+      `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> ${JSON.stringify(argsLog)}
+case "$1 $2" in
+  "harness desk")
+    printf '{"ok":true,"worktrees":[{"run_id":"quest-q1","quest":"2026-12-18-zellij-tabs","path":%s,"ref":"quest/2026-12-18-zellij-tabs","node":"(quest)"}]}\\n' ${JSON.stringify(JSON.stringify(deskDir))}
+    ;;
+  "q r")
+    cat ${JSON.stringify(stateFile)}
+    ;;
+  "map r")
+    printf '{"ok":false}\\n'
+    ;;
+  "red-ink status")
+    printf '{"ok":false}\\n'
+    ;;
+  *)
+    printf '{"ok":true}\\n'
+    ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+
+    const writeQuest = (obj: Record<string, unknown>) => {
+      fs.writeFileSync(stateFile, JSON.stringify(obj));
+    };
+
+    const prevPath = process.env.PATH;
+    const prevColsDesc = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+    process.env.PATH = `${binDir}${path.delimiter}${prevPath ?? ""}`;
+
+    try {
+      const hooks = new Map<string, (event: unknown, ctx?: unknown) => unknown>();
+      let askExec: ((id: string, params: unknown, signal: unknown, onUpdate: unknown, ctx: unknown) => Promise<unknown>) | undefined;
+      installBp3({
+        on: (name: string, fn: (event: unknown, ctx?: unknown) => unknown) => { hooks.set(name, fn); },
+        registerCommand: () => {},
+        registerTool: (def: { name: string; execute: typeof askExec }) => {
+          if (def.name === "ask_question") askExec = def.execute;
+        },
+      } as unknown as Parameters<typeof installBp3>[0]);
+
+      const statuses: Array<string | undefined> = [];
+      let resolveSelect: ((value: string | undefined) => void) | undefined;
+      let rejectSelect: ((err: Error) => void) | undefined;
+      const ctx = {
+        cwd: repoDir,
+        hasUI: true,
+        isIdle: () => true,
+        waitForIdle: async () => {},
+        hasPendingMessages: () => false,
+        sessionManager: { getSessionId: () => "sess-status" },
+        ui: {
+          setStatus: (_k: string, v: string | undefined) => { statuses.push(v); },
+          select: () => new Promise<string | undefined>((res, rej) => { resolveSelect = res; rejectSelect = rej; }),
+          input: async () => undefined,
+          notify: () => {},
+        },
+      };
+
+      writeQuest({
+        ok: true,
+        quest: "2026-12-18-zellij-tabs",
+        state: "proposed",
+        rollup: "active",
+        ready: ["n1"],
+        nodes: [{ node: "n1", kind: "code", state: "todo", cycle: 1, legal_edges: ["handoff"] }],
+      });
+
+      // 1. session_start: untouched todo emits NO ⏳, passes --format json to CLI
+      hooks.get("session_start")!({ reason: "startup" }, ctx);
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): 2026-12-18-zellij-tabs [n1:todo]");
+      const logged = fs.readFileSync(argsLog, "utf8").trim().split("\n");
+      assert.ok(logged.includes("harness desk list --format json"));
+      assert.ok(logged.includes("q r 2026-12-18-zellij-tabs --format json"));
+      assert.ok(logged.includes("map r --format json"));
+      assert.ok(logged.includes("red-ink status --format json"));
+
+      // 2. before_agent_start: sets busy -> ⏳
+      hooks.get("before_agent_start")!({}, ctx);
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): ⏳ 2026-12-18-zellij-tabs [n1:todo]");
+
+      // 3. ask_question execute: shows 🟡 with [n1:todo] while awaiting, restores ⏳ on resolve
+      const askPromise = askExec!("tc-1", { prompt: "Pick?", options: [{ label: "A" }] }, undefined, undefined, ctx);
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): 🟡 2026-12-18-zellij-tabs [n1:todo]");
+      resolveSelect!("A");
+      await askPromise;
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): ⏳ 2026-12-18-zellij-tabs [n1:todo]");
+
+      // 3b. ask_question rejection still clears awaitingInput in finally
+      const failPromise = askExec!("tc-2", { prompt: "Pick?", options: [{ label: "A" }] }, undefined, undefined, ctx);
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): 🟡 2026-12-18-zellij-tabs [n1:todo]");
+      rejectSelect!(new Error("ui closed"));
+      await assert.rejects(failPromise, /ui closed/);
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): ⏳ 2026-12-18-zellij-tabs [n1:todo]");
+
+      // 4. tool_execution_end after bp3 handoff -> 🔍
+      writeQuest({
+        ok: true,
+        quest: "2026-12-18-zellij-tabs",
+        state: "proposed",
+        rollup: "active",
+        ready: [],
+        nodes: [{ node: "n1", kind: "code", state: "handed_off", cycle: 1, legal_edges: ["grade"] }],
+      });
+      hooks.get("tool_call")!({ toolName: "bash", toolCallId: "b1", input: { command: "bp3 q handoff" } }, ctx);
+      await hooks.get("tool_execution_end")!({ toolName: "bash", toolCallId: "b1", isError: false, resultText: "" }, ctx);
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): 🔍 2026-12-18-zellij-tabs [n1:handed_off]");
+
+      // 5. agent_settled clears busy; next refresh back to todo shows plain text (no ⏳)
+      writeQuest({
+        ok: true,
+        quest: "2026-12-18-zellij-tabs",
+        state: "proposed",
+        rollup: "active",
+        ready: ["n1"],
+        nodes: [{ node: "n1", kind: "code", state: "todo", cycle: 1, legal_edges: ["handoff"] }],
+      });
+      hooks.get("agent_settled")!({ aborted: false }, ctx);
+      hooks.get("tool_call")!({ toolName: "bash", toolCallId: "b2", input: { command: "bp3 q r" } }, ctx);
+      await hooks.get("tool_execution_end")!({ toolName: "bash", toolCallId: "b2", isError: false, resultText: "" }, ctx);
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): 2026-12-18-zellij-tabs [n1:todo]");
+
+      // 6. Finished unlanded -> ✅, then confirmed landed -> idle
+      writeQuest({
+        ok: true,
+        quest: "2026-12-18-zellij-tabs",
+        state: "proposed",
+        rollup: "landed",
+        ready: [],
+        nodes: [{ node: "n1", kind: "code", state: "landed", cycle: 1, legal_edges: [] }],
+      });
+      hooks.get("tool_call")!({ toolName: "bash", toolCallId: "b3", input: { command: "bp3 q grade" } }, ctx);
+      await hooks.get("tool_execution_end")!({ toolName: "bash", toolCallId: "b3", isError: false, resultText: "" }, ctx);
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): ✅ 2026-12-18-zellij-tabs [fin]");
+
+      // 6b. Narrow process.stdout.columns triggers compaction in index.ts
+      Object.defineProperty(process.stdout, "columns", { value: 24, configurable: true, writable: true });
+      hooks.get("before_agent_start")!({}, ctx);
+      assert.ok(displayWidth(statuses.at(-1)!) <= 24);
+      assert.equal(hasLoneSurrogate(statuses.at(-1)!), false);
+
+      writeQuest({
+        ok: true,
+        quest: "2026-12-18-zellij-tabs",
+        state: "landed",
+        rollup: "landed",
+        ready: [],
+        nodes: [{ node: "n1", kind: "code", state: "landed", cycle: 1, legal_edges: [] }],
+      });
+      hooks.get("tool_call")!({ toolName: "bash", toolCallId: "b4", input: { command: "bp3 release" } }, ctx);
+      await hooks.get("tool_execution_end")!({ toolName: "bash", toolCallId: "b4", isError: false, resultText: "" }, ctx);
+      assert.equal(statuses.at(-1), "bp3(osx-layouts): idle");
+
+      // 7. Missing ctx on hooks and session_shutdown never throw
+      assert.doesNotThrow(() => hooks.get("before_agent_start")!({}));
+      assert.doesNotThrow(() => hooks.get("agent_settled")!({ aborted: true }));
+      await hooks.get("session_shutdown")!({ reason: "quit" });
+    } finally {
+      process.env.PATH = prevPath;
+      if (prevColsDesc) Object.defineProperty(process.stdout, "columns", prevColsDesc);
+      else delete (process.stdout as { columns?: number }).columns;
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });
