@@ -260,7 +260,41 @@ let case_distinct_metrics _ =
         assert_bool "breach" (ok (E.compare_pair c.obligation.definition p)).breached)
       else assert_equal [] c.observations) m.checks) required
 
+let case_offered _ =
+  let run ?(unit="count") o a b =
+    matched [o] (Some (envelope [series ~unit o [pair 1 a b]])) in
+  let refused m =
+    assert_bool "invalid" (paths m <> []);
+    assert_equal [] (indices (List.hd m.checks)) in
+  let good = side "1" in
+  let reverse = side ~mix:{|{"operation":"write","count":20},{"operation":"read","count":80}|} "1" in
+  List.iter (fun (a,b) ->
+    let m = run scan a b in
+    assert_equal [] (paths m);
+    assert_equal [1] (indices (List.hd m.checks))) [good,reverse;reverse,good];
+  refused (run ~unit:"bytes" scan good good);
+  let load mix = side ~mix "1" in
+  List.iter (fun bad ->
+    refused (run scan good bad);
+    refused (run scan bad good))
+    [side ~phase:"cold" "1"; side ~data:environment "1"; side ~env:fixture "1";
+     side ~workers:1 "1"; side ~op:"write" "1";
+     load {|{"operation":"read","count":100}|};
+     load (offered "100" "0");load (offered "40" "10");
+     load (offered "2147483647" "1");load (offered "2147483648" "20");
+     load (offered "80" "20" ^ {|,{"operation":"write","count":0}|});
+     load (offered "80" "20" ^ {|,{"operation":"other","count":0}|})];
+  let recovery = one (check ~phase:"recovery" ~name:"recovery_time" "metric") in
+  let returning = side ~phase:"recovery" "1" in
+  refused (run ~unit:"ms" recovery returning (side ~phase:"saturation" "1"));
+  let ratio = one (check ~comparison:"amplification" "metric") in
+  refused (run ~unit:"x" ratio good good);
+  let small = one (check ~volume:5 "metric") in
+  let exact = load (offered "4" "1") in
+  assert_equal [] (paths (run small exact exact))
+
 let () = run_test_tt_main ("workload" >::: [
+  "case_offered" >:: case_offered;
   "case_compare" >:: case_compare;
   "case_distinct_metrics" >:: case_distinct_metrics;
   "case_ambiguous_identity" >:: case_ambiguous_identity;

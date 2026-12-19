@@ -120,11 +120,32 @@ let unique_items prefix identity items =
             group acc (List.fold_left mark errors (item::copies)) xs in
   group [] (List.concat bad) (List.sort (fun (k,_) (l,_) -> compare k l) entries)
 
+(* The verified mix totals 100 and yields whole counts. Exact sorted list
+   equality also bounds the total by volume and rules out extra operations,
+   including duplicates with zero count, without summing untrusted inputs. *)
+let profile_errors (w : Blueprint.workload) name (s : side) =
+  let offered = List.map (fun (operation,weight) ->
+    operation,Int64.(to_int (div (mul (of_int w.load.volume) (of_int weight)) 100L)))
+    w.load.mix in
+  [ "fixture",s.fixture = w.fixture; "environment",s.environment = w.environment;
+    "phase",s.phase = w.phase; "operation",s.operation = w.operation;
+    "concurrency",s.concurrency = w.load.concurrency;
+    "offered",List.sort compare s.offered = offered ]
+  |> List.filter_map (fun (field,matches) ->
+       if matches then None else Some (name ^ "." ^ field ^ " mismatch"))
+
+let comparable_pair (d : Blueprint.check) raw =
+  Result.bind (decode_pair d.metric raw) (fun p ->
+    match profile_errors d.workload "baseline" p.baseline @
+          profile_errors d.workload "candidate" p.candidate with
+    | [] -> Ok p
+    | es -> Error es)
+
 let match_pairs (d : Blueprint.check) path pairs =
   let entries, errors = unique_items (path ^ ".pairs") (unambiguous ["index"] pair_index) pairs in
   List.fold_left (fun (good,errors) (i,(path,raw)) ->
     if i < 1 || i > d.repeats then good,invalid path "index outside repeats" :: errors
-    else match decode_pair d.metric raw with
+    else match comparable_pair d raw with
       | Error es -> good,diagnostics path es @ errors
       | Ok p -> (path,p)::good,errors) ([],errors) entries
   |> fun (good,errors) -> List.rev good,errors
@@ -134,6 +155,8 @@ let match_series (o : Workload.obligation) (path,raw) =
   | Error es -> [],diagnostics path es
   | Ok s when s.definition_digest <> o.definition_digest ->
       [],[invalid path "definition_digest mismatch"]
+  | Ok s when s.unit <> Blueprint.raw_unit o.definition.metric.name ->
+      [],[invalid path "raw unit mismatch"]
   | Ok s -> match_pairs o.definition path s.pairs
 
 let bound_series (expected : expected) = function
