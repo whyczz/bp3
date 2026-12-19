@@ -31,6 +31,7 @@ type ledger_entry = {
   le_commit : string option;
   le_verdict : string;
   le_reason : string;
+  le_decider : string;
   le_refused : bool;
   le_error_code : string;
   le_rule_ids : string list;
@@ -48,6 +49,7 @@ type planned_gate = {
   pg_node : string;
   pg_kind : string;
   pg_cycle : int;
+  pg_decider : string;
   pg_reason : string;
 }
 
@@ -253,6 +255,7 @@ let entries_of_text text =
                le_commit = str_opt_field "commit" j;
                le_verdict = verdict;
                le_reason = reason;
+               le_decider = str_field "decider" j;
                le_refused = refused;
                le_error_code = err_code;
                le_rule_ids = str_list_field "rule_ids" j;
@@ -453,7 +456,7 @@ let metrics_edges_of_entries (entries : ledger_entry list) : Metrics.edge list =
   |> List.filter (fun e -> not e.le_refused)
   |> List.map (fun e ->
          { Metrics.e_ts = e.le_ts; e_edge = e.le_edge; e_cycle = e.le_cycle;
-           e_commit = e.le_commit; e_to = e.le_to; e_decider = "";
+           e_commit = e.le_commit; e_to = e.le_to; e_decider = e.le_decider;
            e_mechanical = e.le_mechanical;
            e_session_id = None })
 
@@ -1528,7 +1531,7 @@ let planned_gates_of ev =
                 if not e.le_refused && e.le_edge = "approve" && e.le_to = "landed" then
                   Some { pg_quest = qe.qe_quest; pg_node = ne.ne_node;
                          pg_kind = ne.ne_kind; pg_cycle = e.le_cycle;
-                         pg_reason = e.le_reason }
+                         pg_decider = e.le_decider; pg_reason = e.le_reason }
                 else None) ne.ne_entries) qe.qe_nodes) ev.ev_quests
 
 (* Layer-1 side of human_steer: explicit block edges / blocked escalations
@@ -2331,6 +2334,7 @@ let planned_gate_to_json pg =
     ("node", `String pg.pg_node);
     ("kind", `String pg.pg_kind);
     ("cycle", `Int pg.pg_cycle);
+    ("decider", `String pg.pg_decider);
     ("reason", `String pg.pg_reason);
   ]
 

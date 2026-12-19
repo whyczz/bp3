@@ -9,10 +9,11 @@ let sample ?(quest = "q1") ?(node = "n1") ?(cycle = 1) ?(run = "agy:c1")
   { Metrics.metric; quest; node; cycle; run; model; value; at; source }
 
 let entry ?(ts = "2026-11-23T12:00:00Z") ?(to_ = "") ?(cycle = 1) ?commit
-    ?(verdict = "") ?(reason = "") ?(refused = false) ?(err = "") ?(rule_ids = [])
+    ?(verdict = "") ?(reason = "") ?(decider = "") ?(refused = false) ?(err = "") ?(rule_ids = [])
     ?(mechanical = false) edge =
   { Warden.le_ts = ts; le_edge = edge; le_to = to_; le_cycle = cycle;
     le_commit = commit; le_verdict = verdict; le_reason = reason;
+    le_decider = decider;
     le_refused = refused; le_error_code = err; le_rule_ids = rule_ids;
     le_mechanical = mechanical }
 
@@ -785,7 +786,7 @@ let case_human_gate_clean_and_planned_gates _ =
   let gate_n = clean_node ~node:"av-gate" ~kind:"human-gate" ~samples:[] ~entries:[
       entry ~to_:"todo" "create";
       entry ~cycle:1 ~to_:"blocked" ~reason:"waiting" "block";
-      entry ~cycle:1 ~to_:"landed" ~reason:"AV signed off" "approve";
+      entry ~cycle:1 ~to_:"landed" ~decider:"human" ~reason:"AV signed off" "approve";
     ] () in
   let gate_tr = mk_trace ~node:"av-gate" ~role:"author" ~user_steps:[ (5, 1795400000.) ] () in
   let ev = mk_ev [ mk_quest ~nodes:[ gate_n ] ~traces:[ gate_tr ] () ] in
@@ -796,18 +797,20 @@ let case_human_gate_clean_and_planned_gates _ =
   let pg = List.hd pgs in
   assert_equal ~printer:Fun.id "av-gate" pg.pg_node;
   assert_equal ~printer:Fun.id "human-gate" pg.pg_kind;
+  assert_equal ~printer:Fun.id "human" pg.pg_decider;
   assert_equal ~printer:Fun.id "AV signed off" pg.pg_reason;
   let j = Warden.to_json ev fs in
   let open Yojson.Safe.Util in
   let j_pgs = member "planned_gates" j |> to_list in
   assert_equal ~printer:string_of_int 1 (List.length j_pgs);
+  assert_equal ~printer:Fun.id "human" (List.hd j_pgs |> member "decider" |> to_string);
   assert_equal ~printer:Fun.id "AV signed off" (List.hd j_pgs |> member "reason" |> to_string);
   let tbl1 = Warden.to_table ev fs in
   assert_bool "singular planned gate suffix" (Tx.contains tbl1 "(1 planned gate)");
   let gate_n2 = clean_node ~node:"smoke-gate" ~kind:"human-actor" ~samples:[] ~entries:[
       entry ~to_:"todo" "create";
       entry ~cycle:1 ~to_:"blocked" ~reason:"waiting for AV" "block";
-      entry ~cycle:1 ~to_:"landed" ~reason:"AV command approved" "approve";
+      entry ~cycle:1 ~to_:"landed" ~decider:"human-lgtm-from-llm-session" ~reason:"AV command approved" "approve";
     ] () in
   let actor_tr = mk_trace ~node:"smoke-gate" ~role:"author" ~user_steps:[ (8, 1795400100.) ] () in
   let ev2 = mk_ev [ mk_quest ~nodes:[ gate_n; gate_n2 ] ~traces:[ gate_tr; actor_tr ] () ] in
@@ -816,6 +819,11 @@ let case_human_gate_clean_and_planned_gates _ =
   let pgs2 = Warden.planned_gates_of ev2 in
   assert_equal ~printer:string_of_int 2 (List.length pgs2);
   assert_equal ~printer:Fun.id "human-actor" (List.nth pgs2 1).pg_kind;
+  assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" (List.nth pgs2 1).pg_decider;
+  let j2 = Warden.to_json ev2 fs2 in
+  let j2_pgs = member "planned_gates" j2 |> to_list in
+  assert_equal ~printer:Fun.id "human" (List.nth j2_pgs 0 |> member "decider" |> to_string);
+  assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" (List.nth j2_pgs 1 |> member "decider" |> to_string);
   let tbl2 = Warden.to_table ev2 fs2 in
   assert_bool "plural planned gates suffix" (Tx.contains tbl2 "(2 planned gates)")
 
@@ -823,14 +831,16 @@ let case_human_gate_clean_and_planned_gates _ =
 
 let case_entries_of_text_and_json_table_formatting _ =
   let text = String.concat "\n" [
-      {|{"ts":"2026-11-23T12:00:00Z","edge":"handoff","from":"todo","to":"handed_off","cycle":1,"commit":"abc1234","verdict":null,"reason":"ok"}|};
-      {|{"ts":"2026-11-23T12:05:00Z","edge":"grade","from":"handed_off","to":"todo","cycle":2,"commit":"abc1234","verdict":"needs_fix","reason":"[minor] nit"}|};
+      {|{"ts":"2026-11-23T12:00:00Z","edge":"handoff","from":"todo","to":"handed_off","cycle":1,"commit":"abc1234","verdict":null,"reason":"ok","decider":"agent"}|};
+      {|{"ts":"2026-11-23T12:05:00Z","edge":"grade","from":"handed_off","to":"todo","cycle":2,"commit":"abc1234","verdict":"needs_fix","reason":"[minor] nit","decider":"agent"}|};
       {|{"ts":"2026-11-23T12:06:00Z","edge":"refused","code":"E_DIRTY_TREE","reason":"dirty"}|};
+      {|{"ts":"2026-11-23T12:07:00Z","edge":"approve","from":"todo","to":"landed","cycle":1,"decider":"human-lgtm-from-llm-session","reason":"owner lgtm"}|};
     ] in
   let es = Warden.entries_of_text text in
-  assert_equal ~printer:string_of_int 3 (List.length es);
+  assert_equal ~printer:string_of_int 4 (List.length es);
   assert_bool "3rd entry is refused" (List.nth es 2).le_refused;
   assert_equal ~printer:Fun.id "E_DIRTY_TREE" (List.nth es 2).le_error_code;
+  assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" (List.nth es 3).le_decider;
   let ev = mk_ev ~active:[ "q1"; "q2" ] [ mk_quest () ] in
   let fs = Warden.run ev in
   let j = Warden.to_json ev fs in

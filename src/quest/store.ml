@@ -25,17 +25,19 @@ let check_creatable_r s =
 
 let check_creatable s = unwrap_cli_result (check_creatable_r s)
 
-type decider = Agent | Human | Human_approved_llm_yolo
+type decider = Agent | Human | Human_approved_llm_yolo | Human_lgtm_from_llm_session
 
 let decider_of_string = function
   | Some "human" -> Human
   | Some "human-approved-llm-yolo" -> Human_approved_llm_yolo
+  | Some "human-lgtm-from-llm-session" -> Human_lgtm_from_llm_session
   | _ -> Agent
 
 let decider_to_string = function
   | Agent -> "agent"
   | Human -> "human"
   | Human_approved_llm_yolo -> "human-approved-llm-yolo"
+  | Human_lgtm_from_llm_session -> "human-lgtm-from-llm-session"
 
 type identity = {
   harness : string; model : string; decider : decider; decider_human : bool;

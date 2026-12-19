@@ -19,8 +19,8 @@ Dispatch `/induct-human-in-loop [target]` identically to `induct` (`skills/induc
 
 ## Interactive rails (overrides on top of default `/induct`)
 
-- **`human-gate` nodes:** stop and present the decision to the owner with compact `bp3 q approve --show` and a paste-safe fenced `bash` block (`--expect-seq` + `--commit`, or explicit `bp3 q <quest> approve <node> --reason "..."` when >1 approvals are pending) instead of casting `BP3_DECIDER=human-approved-llm-yolo`.
-- **`human-actor` nodes:** stop and present the irreducible physical, hardware, AV, secret, or money action to the owner with compact `bp3 q approve --show` and a paste-safe fenced `bash` block (leave in `todo`, never cast `e block`, so Warden counts it under `planned_gates` with `0` `human_steer`):
+- **`human-gate` nodes:** stop and present the decision to the owner with compact `bp3 q approve --show` and a paste-safe fenced `bash` block (`--expect-seq` + `--commit`, or explicit `bp3 q <quest> approve <node> --reason "..."` when >1 approvals are pending) instead of casting `BP3_DECIDER=human-approved-llm-yolo`. If the owner gives explicit LGTM in-session asking you to record it, cast `BP3_DECIDER=human-lgtm-from-llm-session bp3 q approve` (never autonomous; never spoof `BP3_DECIDER=human`).
+- **`human-actor` nodes:** stop and present the irreducible physical, hardware, AV, secret, or money action to the owner with compact `bp3 q approve --show` and a paste-safe fenced `bash` block (leave in `todo`, never cast `e block`, so Warden counts it under `planned_gates` with `0` `human_steer`). Once the owner confirms completion and gives explicit LGTM in-session asking you to record the approval, cast `BP3_DECIDER=human-lgtm-from-llm-session bp3 q approve` with `--expect-seq` and `--commit`:
 
 ```bash
 bp3 q approve --show

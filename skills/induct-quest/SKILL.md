@@ -92,17 +92,25 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        (surfaced in `bp3 q r <quest>` under `yolo_approvals`). Under `/induct-human-in-loop`,
        stop and present the decision to the owner using compact `bp3 q approve --show`
        and a paste-safe `BP3_DECIDER=human bp3 q approve` block (or explicit
-       `bp3 q <quest> approve <node> --reason "..."` when >1 pending approvals exist).
+       `bp3 q <quest> approve <node> --reason "..."` when >1 pending approvals exist);
+       if the owner replies with explicit LGTM in-session asking you to record it, cast
+       `BP3_DECIDER=human-lgtm-from-llm-session bp3 q approve --expect-seq "$SEQ" --commit "$SHA" --reason "..."`
+       (never autonomous; persisted distinctly in ledger, `bp3 q r` `approvals[]`, and Warden `planned_gates[].decider`).
        Planned owner waits and decisions belong in `--kind human-gate` nodes (surfaced in Warden
        `planned_gates`, `0` `human_steer`); keep `e block` strictly for
        unplanned blockers;
      - `human-actor`: ALWAYS park in `todo` for the owner (never cast
-       `human-approved-llm-yolo` — refuses `E_HUMAN_REQUIRED` — and never cast `e block`,
+       `human-approved-llm-yolo` — refuses `E_HUMAN_REQUIRED` — never cast
+       `human-lgtm-from-llm-session` autonomously without explicit owner LGTM in-session,
+       and never cast `e block`,
        so Warden counts it under `planned_gates` with `0` `human_steer`); keep independent
        ready nodes moving and present the irreducible physical, hardware, AV, secret, or
        money action in the Check-in report with compact `bp3 q approve --show` and a
        paste-safe fenced `bash` block (`--expect-seq` + `--commit` CAS check, or explicit
-       `bp3 q <quest> approve <node> --reason "..."` when >1 approvals are pending):
+       `bp3 q <quest> approve <node> --reason "..."` when >1 approvals are pending). Once
+       the owner confirms completion and gives explicit LGTM in-session asking the agent to
+       approve, cast `BP3_DECIDER=human-lgtm-from-llm-session bp3 q approve --expect-seq "$SEQ" --commit "$SHA" --reason "..."`
+       (never spoof `BP3_DECIDER=human`):
 
 ```bash
 bp3 q approve --show
@@ -317,7 +325,7 @@ it never words the grader's brief either.
 
 Unattended no-human rails are on by default (layer `/induct-human-in-loop` to pause for owner confirmation instead):
 
-- **Never attest as human**: `BP3_DECIDER=human` is never set (keep `BP3_DECIDER` unset everywhere except `human-approved-llm-yolo` on `human-gate` `approve`). Never take `resume` or `delete`, never promote, never push unprompted. Promote only after explicit owner go — either verified chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`, never `latest`) or the owner's own manual `BP3_DECIDER=human bp3 release`, which in `alpha` executes land, tag, push, and install in one shot without repeated approval prompts.
+- **Never attest as human**: `BP3_DECIDER=human` is never set (keep `BP3_DECIDER` unset everywhere except `human-approved-llm-yolo` on `human-gate` `approve`, or `human-lgtm-from-llm-session` on `human-gate`/`human-actor` `approve` strictly after explicit owner LGTM in-session). Never take `resume` or `delete`, never promote, never push unprompted. Promote only after explicit owner go — either verified chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`, never `latest`) or the owner's own manual `BP3_DECIDER=human bp3 release`, which in `alpha` executes land, tag, push, and install in one shot without repeated approval prompts.
 - **Paste-safe human commands (Ticket #131)**: format every human-facing `approve`, `resume`, or manual `release` command as a short fenced `bash` block with trailing `\` (zero trailing spaces) on every non-final line, `!` strictly on line 1 for Pi (never repeated on continuation lines), and intact quoted arguments so narrow terminals paste and run it as one single command.
 - **Park, never page**: park `human-actor` (in `todo`, never `e block`), `blocked` nodes, constraints-class `needs_fix` (with `/teach` pitch), scope/acceptance-gate edits, or missing subagent tool (use pi only when named, else park at `handed_off`; never self-grade). Independent ready nodes keep moving; parking starves only dependents.
 - **Budget**: optional stated budget in grades or wall minutes; when spent, start no new author step or grade, cast finished verdicts at the next cast boundary, and stop.

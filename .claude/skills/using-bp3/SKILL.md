@@ -106,19 +106,26 @@ General coding in this repo does not need this skill.
    - `human-gate`: `bp3 q approve [<quest> [<node>]] --reason "<why>"` (or
      explicit `bp3 q <quest> approve <node> --reason "<why>"`, short alias for
      `e approve --reason "<why>"`) lands with no commit
-     when `BP3_DECIDER=human` (or `BP3_DECIDER=human-approved-llm-yolo`
-     under default unattended `induct`, surfaced in `bp3 q r <quest>`
-     `yolo_approvals`). Model planned owner decisions and waits as
+     when `BP3_DECIDER=human` (direct terminal), `BP3_DECIDER=human-lgtm-from-llm-session`
+     (agent-recorded **only after explicit owner LGTM in-session**, never autonomous),
+     or `BP3_DECIDER=human-approved-llm-yolo`
+     under default unattended `induct` (surfaced in `bp3 q r <quest>`
+     `yolo_approvals`; all approvals surface with their distinct `decider` in
+     `bp3 q r <quest>` `approvals[]` / `nodes[].approval` and `bp3 warden`
+     `planned_gates[].decider`). Model planned owner decisions and waits as
      `--kind human-gate` nodes (surfaced in `bp3 warden`
      `planned_gates`, `0` `human_steer`); reserve `e block` strictly
      for unplanned mid-node blockers (`Major human_steer`).
    - `human-actor`: inspect the sole pending approval with
      `bp3 q approve --show [--format json|table]` (`{ok, quest, node, kind, tldr, desk, seq, head_commit}`)
-     and land strictly under `BP3_DECIDER=human` with optional `--expect-seq <n>`
+     and land under `BP3_DECIDER=human` (direct terminal) or
+     `BP3_DECIDER=human-lgtm-from-llm-session` (**only after explicit owner LGTM
+     in-session**, never autonomous) with optional `--expect-seq <n>`
      and `--commit <sha>` CAS checks (refuses `human-approved-llm-yolo` with
      `E_HUMAN_REQUIRED`; `E_STALE_WORLD`/`E_COMMIT_MISMATCH` on drift;
-     counted in `bp3 warden` `planned_gates` with `0` `human_steer`;
-     format human commands as paste-safe fenced `bash` blocks with trailing `\`
+     surfaced distinctly in ledger, `bp3 q r` `approvals[]`, and `bp3 warden`
+     `planned_gates[].decider` with `0` `human_steer`;
+     format manual owner commands as paste-safe fenced `bash` blocks with trailing `\`
      and `!` strictly on line 1 for Pi):
 
 ```bash

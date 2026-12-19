@@ -782,11 +782,15 @@ if out=$(BP3_DECIDER=human-approved-llm-yolo q kinds-demo n ka1 e approve --reas
 echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED" and .error.facts.kind == "human-actor"' >/dev/null || fail "yolo approve on human-actor code: $out"
 out=$(BP3_DECIDER=human q kinds-demo n ka1 e approve --reason "owner ran AV command")
 echo "$out" | jq -e '.ok == true and .kind == "human-actor" and .state == "landed" and .fin == "node_fin" and .decider == "human" and .commit == null' >/dev/null || fail "human-actor approve: $out"
-# Strictly scoped: resume on blocked node rejects BP3_DECIDER=human-approved-llm-yolo!
+# Strictly scoped: resume on blocked node rejects BP3_DECIDER=human-approved-llm-yolo and human-lgtm-from-llm-session!
 q kinds-demo c kblk >/dev/null
 q kinds-demo n kblk e block --reason "stuck" >/dev/null
 if out=$(BP3_DECIDER=human-approved-llm-yolo q kinds-demo n kblk e resume --reason "try yolo resume" 2>&1); then fail "yolo decider allowed resume"; fi
 echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "yolo decider resume refusal: $out"
+if out=$(BP3_DECIDER=human-lgtm-from-llm-session q kinds-demo n kblk e resume --reason "try session lgtm resume" 2>&1); then fail "session lgtm decider allowed resume"; fi
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "session lgtm decider resume refusal: $out"
+if out=$(BP3_DECIDER=human-lgtm-from-llm-session q kinds-demo d kblk --reason "try session lgtm delete blocked" 2>&1); then fail "session lgtm decider allowed delete blocked"; fi
+echo "$out" | jq -e '.error.code == "E_HUMAN_REQUIRED"' >/dev/null || fail "session lgtm decider delete blocked refusal: $out"
 
 # --- dag-contracts research.1: Research + Explore docs-only, downstream todo NODE.md, iterate bound, outcome ---
 out=$(q kinds-demo c r1 --kind research)
@@ -1849,6 +1853,39 @@ rc=0; out_conf=$(ca_bp3 q approve --show 2>&1) || rc=$?
 echo "$out_conf" | jq -e '.ok == false and .error.code == "E_CONFLICT" and (.error.facts.candidates | length) == 2' >/dev/null || fail "2 pending conflict json: $out_conf"
 out_exp=$(ca_bp3 q approve ca-q2 g-two --show) || fail "explicit approve --show failed: $out_exp"
 echo "$out_exp" | jq -e '.ok == true and .quest == "ca-q2" and .node == "g-two" and .kind == "human-actor"' >/dev/null || fail "explicit approve --show json: $out_exp"
+
+# 10. Ticket #143: BP3_DECIDER=human-lgtm-from-llm-session on human-gate & human-actor + help + distinct ledger/q r surfacing
+out_ap_h=$(ca_bp3 q approve -h) || fail "q approve -h failed"
+echo "$out_ap_h" | grep -qF "human-lgtm-from-llm-session" || fail "q approve -h missing human-lgtm-from-llm-session: $out_ap_h"
+echo "$out_ap_h" | grep -qF "never autonomous" || fail "q approve -h missing never autonomous guidance: $out_ap_h"
+# Preserves --expect-seq and --commit CAS checks under human-lgtm-from-llm-session
+rc=0; out_lgtm_stale=$(BP3_DECIDER=human-lgtm-from-llm-session ca_bp3 q approve ca-q2 g-two --expect-seq 99 --commit "$C_CA_MASTER" --reason "bad seq" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "lgtm stale seq rc=$rc: $out_lgtm_stale"
+echo "$out_lgtm_stale" | jq -e '.error.code == "E_STALE_WORLD"' >/dev/null || fail "lgtm stale seq code: $out_lgtm_stale"
+rc=0; out_lgtm_cm=$(BP3_DECIDER=human-lgtm-from-llm-session ca_bp3 q approve ca-q2 g-two --expect-seq 1 --commit "$C_DESK_2" --reason "bad commit" 2>&1) || rc=$?
+[ "$rc" -eq 1 ] || fail "lgtm commit mismatch rc=$rc: $out_lgtm_cm"
+echo "$out_lgtm_cm" | jq -e '.error.code == "E_COMMIT_MISMATCH"' >/dev/null || fail "lgtm commit mismatch code: $out_lgtm_cm"
+# Succeeds on human-actor (explicit) and human-gate (auto-resolved once sole pending)
+out_lgtm_actor=$(BP3_DECIDER=human-lgtm-from-llm-session ca_bp3 q approve ca-q2 g-two --expect-seq 1 --commit "$C_CA_MASTER" --reason "owner confirmed Caps->Option in chat") || fail "lgtm approve human-actor failed: $out_lgtm_actor"
+echo "$out_lgtm_actor" | jq -e --arg hc "$C_CA_MASTER" \
+  '.ok == true and .kind == "human-actor" and .state == "landed" and .fin == "node_fin" and .decider == "human-lgtm-from-llm-session" and .approved_commit == $hc' >/dev/null \
+  || fail "lgtm approve human-actor json: $out_lgtm_actor"
+out_lgtm_gate=$(BP3_DECIDER=human-lgtm-from-llm-session ca_bp3 q approve --expect-seq 1 --commit "$C_CA_MASTER" --reason "owner LGTM on gate in chat") || fail "lgtm approve human-gate failed: $out_lgtm_gate"
+echo "$out_lgtm_gate" | jq -e '.ok == true and .quest == "ca-q2" and .node == "g-one" and .kind == "human-gate" and .state == "landed" and .decider == "human-lgtm-from-llm-session"' >/dev/null \
+  || fail "lgtm approve human-gate json: $out_lgtm_gate"
+# SQLite ledger persists decider=human-lgtm-from-llm-session distinctly (not human)
+lgtm_db_dec=$(sqlite3 "$ca_db" "SELECT decider FROM ledger_events WHERE quest='ca-q2' AND node='g-two' AND edge='approve';")
+[ "$lgtm_db_dec" = "human-lgtm-from-llm-session" ] || fail "expected ledger decider=human-lgtm-from-llm-session, got $lgtm_db_dec"
+# bp3 q r <quest> and bp3 q <quest> n <node> r surface distinct decider without conflating with human or yolo_approvals
+out_qr_lgtm=$(ca_bp3 q r ca-q2 --format json) || fail "q r ca-q2 failed: $out_qr_lgtm"
+echo "$out_qr_lgtm" | jq -e '.yolo_approvals == [] and (.approvals | length) == 2 and any(.approvals[]; .node == "g-two" and .kind == "human-actor" and .decider == "human-lgtm-from-llm-session") and any(.approvals[]; .node == "g-one" and .kind == "human-gate" and .decider == "human-lgtm-from-llm-session") and any(.nodes[]; .node == "g-two" and .approval.decider == "human-lgtm-from-llm-session")' >/dev/null \
+  || fail "q r ca-q2 distinct approval decider: $out_qr_lgtm"
+out_nr_lgtm=$(ca_bp3 q ca-q2 n g-two r --format json) || fail "q ca-q2 n g-two r failed: $out_nr_lgtm"
+echo "$out_nr_lgtm" | jq -e '.approval.decider == "human-lgtm-from-llm-session" and .approval.reason == "owner confirmed Caps->Option in chat"' >/dev/null \
+  || fail "q n r distinct approval decider: $out_nr_lgtm"
+out_qr_human=$(ca_bp3 q r ca-q1 --format json) || fail "q r ca-q1 failed: $out_qr_human"
+echo "$out_qr_human" | jq -e 'any(.approvals[]; .node == "node-ca-actor-1" and .decider == "human") and any(.nodes[]; .node == "node-ca-actor-1" and .approval.decider == "human")' >/dev/null \
+  || fail "q r ca-q1 human decider: $out_qr_human"
 
 # --- cli-output-standard doors.1: --format=val, dup refusal, --format list on collection doors, E_USAGE on non-collections ---
 out_qr_eq=$(ca_bp3 q r --format=json) || fail "q r --format=json failed: $out_qr_eq"

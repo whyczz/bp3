@@ -592,6 +592,8 @@ let case_node_kind_roundtrip_and_legal_edges _ =
 let case_decider_of_string_maps_human_and_yolo_and_defaults_agent _ =
   assert_equal Store.Human (Store.decider_of_string (Some "human"));
   assert_equal Store.Human_approved_llm_yolo (Store.decider_of_string (Some "human-approved-llm-yolo"));
+  assert_equal Store.Human_lgtm_from_llm_session (Store.decider_of_string (Some "human-lgtm-from-llm-session"));
+  assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" (Store.decider_to_string Store.Human_lgtm_from_llm_session);
   assert_equal Store.Agent (Store.decider_of_string (Some "yolo"));
   assert_equal Store.Agent (Store.decider_of_string None)
 
@@ -616,7 +618,15 @@ let case_fold_reads_node_kind_and_human_gate_yolo_approval _ =
   assert_equal Store.Human_gate s_gate.Store.node_kind;
   assert_equal "landed" s_gate.Store.st;
   assert_equal (Some "human-approved-llm-yolo") s_gate.Store.approved_decider;
-  assert_equal "picked B" s_gate.Store.approved_reason
+  assert_equal "picked B" s_gate.Store.approved_reason;
+  let (s_lgtm, _, _) = Store.fold_ledger (text [
+    line [ jstr "edge" "create"; jstr "to" "todo"; jstr "node_kind" "human-actor" ];
+    line [ jstr "edge" "approve"; jstr "from" "todo"; jstr "to" "landed";
+           jstr "decider" "human-lgtm-from-llm-session"; jstr "reason" "owner confirmed live" ] ]) in
+  assert_equal Store.Human_actor s_lgtm.Store.node_kind;
+  assert_equal "landed" s_lgtm.Store.st;
+  assert_equal (Some "human-lgtm-from-llm-session") s_lgtm.Store.approved_decider;
+  assert_equal "owner confirmed live" s_lgtm.Store.approved_reason
 
 let case_doc_only_violations_enforces_docs_prefix_and_todo_node_md _ =
   let states = function

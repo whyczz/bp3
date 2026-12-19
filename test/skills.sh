@@ -1741,4 +1741,17 @@ done
 assert test "$(wc -l < "$repo/skills/quest/SKILL.md")" -le 180
 assert test "$(wc -l < "$repo/skills/red-ink/SKILL.md")" -le 200
 
+# Ticket #143: BP3_DECIDER=human-lgtm-from-llm-session documented across skills & AGENTS/CLAUDE
+for dir in "${core_dirs[@]}"; do
+  assert grep -qF 'human-lgtm-from-llm-session' "$dir/induct-quest/SKILL.md"
+  assert grep -qF 'human-lgtm-from-llm-session' "$dir/induct-human-in-loop/SKILL.md"
+  assert grep -qF 'human-lgtm-from-llm-session' "$dir/induct-map/SKILL.md"
+  assert grep -qF 'human-lgtm-from-llm-session' "$dir/quest/SKILL.md"
+done
+for dir in "${dev_dirs[@]}"; do
+  assert grep -qF 'human-lgtm-from-llm-session' "$dir/using-bp3/SKILL.md"
+done
+assert grep -qF 'human-lgtm-from-llm-session' "$repo/AGENTS.md"
+assert grep -qF 'human-lgtm-from-llm-session' "$repo/CLAUDE.md"
+
 printf 'skills tests: ok (%s assertions)\n' "$checks"

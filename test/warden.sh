@@ -232,9 +232,9 @@ bp q 2026-11-23-q3 c ngate --kind human-gate >/dev/null
 BP3_DECIDER=human bp q 2026-11-23-q3 n ngate e approve --reason "go with option B" >/dev/null
 out_gate=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e 'all(.findings[]; .rule != "human_steer")' <<< "$out_gate" >/dev/null
-assert jq -e 'any(.planned_gates[]; .quest == "2026-11-23-q3" and .node == "ngate" and .kind == "human-gate" and .cycle == 1 and .reason == "go with option B")' <<< "$out_gate" >/dev/null
+assert jq -e 'any(.planned_gates[]; .quest == "2026-11-23-q3" and .node == "ngate" and .kind == "human-gate" and .cycle == 1 and .decider == "human" and .reason == "go with option B")' <<< "$out_gate" >/dev/null
 
-# Clean quest with only an approved human-gate -> 0 findings and table shows "(1 planned gate)"
+# Clean quest with approved human-gate (human) + human-actor (human-lgtm-from-llm-session) -> 0 findings, distinct deciders in planned_gates[]
 mkdir -p docs/quests/2026-11-26-qgate
 printf '{"version":1,"quest":"2026-11-26-qgate","status":"proposed","title":"qgate","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-26-qgate/quest.json
 bp q c 2026-11-26-qgate --type default >/dev/null
@@ -244,9 +244,14 @@ printf '{"version":1,"quest":"2026-11-23-q1","status":"landed","title":"q1","tld
 printf '{"version":1,"quest":"2026-11-23-q2","status":"landed","title":"q2","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q2/quest.json
 sqlite3 "$BP3_DB" "UPDATE quests SET status='landed' WHERE slug IN ('2026-11-23-q1','2026-11-23-q2','2026-11-23-q3');"
 out_qgate=$(bp warden 2026-11-26-qgate --no-sessions)
-assert jq -e '.ok == true and (.findings | length) == 0 and (.planned_gates | length) == 1 and .planned_gates[0].node == "av-gate" and .planned_gates[0].reason == "AV approved"' <<< "$out_qgate" >/dev/null
+assert jq -e '.ok == true and (.findings | length) == 0 and (.planned_gates | length) == 1 and .planned_gates[0].node == "av-gate" and .planned_gates[0].decider == "human" and .planned_gates[0].reason == "AV approved"' <<< "$out_qgate" >/dev/null
 tbl_qgate=$(bp warden 2026-11-26-qgate --no-sessions --format table)
 assert grep -qF "(1 planned gate)" <<< "$tbl_qgate"
+# Ticket #143: human-actor approved via BP3_DECIDER=human-lgtm-from-llm-session surfaces distinctly from human
+bp q 2026-11-26-qgate c av-actor --kind human-actor >/dev/null
+BP3_DECIDER=human-lgtm-from-llm-session bp q 2026-11-26-qgate n av-actor e approve --reason "owner LGTM in chat" >/dev/null
+out_qgate2=$(bp warden 2026-11-26-qgate --no-sessions)
+assert jq -e '.ok == true and (.findings | length) == 0 and (.planned_gates | length) == 2 and any(.planned_gates[]; .node == "av-gate" and .decider == "human") and any(.planned_gates[]; .node == "av-actor" and .kind == "human-actor" and .decider == "human-lgtm-from-llm-session" and .reason == "owner LGTM in chat")' <<< "$out_qgate2" >/dev/null
 
 # 10. gate.1: proposed quest with quest.json only (no bp3 q c yet) succeeds cleanly
 mkdir -p docs/quests/2026-11-26-qproposed

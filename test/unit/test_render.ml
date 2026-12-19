@@ -193,6 +193,30 @@ let case_render_table_quests_formats_aligned_quest_rows _ =
       (Yojson.Safe.from_string {|{"ok": true, "quests": []}|})) in
   assert_equal ~printer:Fun.id "quest  state  rollup  nodes  ready\n" empty
 
+let case_node_json_surfaces_approval_decider_distinctly _ =
+  let open Yojson.Safe.Util in
+  let unapproved = { (Store.fresh_state ()) with Store.node_kind = Store.Human_actor; st = "todo" } in
+  let j0 = Render.node_json ~include_changes:false "q1" "a1" unapproved [] (Store.timing_of_text "") in
+  assert_equal `Null (member "approval" j0);
+  let approved_lgtm = {
+    (Store.fresh_state ()) with
+    Store.node_kind = Store.Human_actor; st = "landed";
+    approved_decider = Some "human-lgtm-from-llm-session";
+    approved_reason = "owner LGTM in chat";
+  } in
+  let j1 = Render.node_json ~include_changes:false "q1" "a1" approved_lgtm [] (Store.timing_of_text "") in
+  let ap1 = member "approval" j1 in
+  assert_equal ~printer:Fun.id "human-lgtm-from-llm-session" (ap1 |> member "decider" |> to_string);
+  assert_equal ~printer:Fun.id "owner LGTM in chat" (ap1 |> member "reason" |> to_string);
+  let approved_human = {
+    (Store.fresh_state ()) with
+    Store.node_kind = Store.Human_gate; st = "landed";
+    approved_decider = Some "human";
+    approved_reason = "direct terminal sign-off";
+  } in
+  let j2 = Render.node_json ~include_changes:false "q1" "g1" approved_human [] (Store.timing_of_text "") in
+  assert_equal ~printer:Fun.id "human" (j2 |> member "approval" |> member "decider" |> to_string)
+
 let () =
   run_test_tt_main
     ("render" >::: [
@@ -214,4 +238,5 @@ let () =
        "case_node_json_include_changes_false_skips_git_diff_and_emits_null" >:: case_node_json_include_changes_false_skips_git_diff_and_emits_null;
        "case_node_verdict_emits_history_while_node_json_stays_slim" >:: case_node_verdict_emits_history_while_node_json_stays_slim;
        "case_node_tldr_surfaces_in_json_table_and_tree_while_preserving_golden" >:: case_node_tldr_surfaces_in_json_table_and_tree_while_preserving_golden;
+       "case_node_json_surfaces_approval_decider_distinctly" >:: case_node_json_surfaces_approval_decider_distinctly;
      ])

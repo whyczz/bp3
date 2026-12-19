@@ -112,6 +112,11 @@ let node_json ?(include_changes = true) ?tldr _q e s deps (t : timing) =
     match tldr with
     | Some s when String.trim s <> "" -> [ ("tldr", json_str (String.trim s)) ]
     | _ -> [] in
+  let approval_field =
+    match s.approved_decider with
+    | Some d ->
+        [ ("approval", `Assoc [ ("decider", json_str d); ("reason", json_str s.approved_reason) ]) ]
+    | None -> [] in
   let base = [
     ("node", json_str e); ("kind", json_str (node_kind_to_string s.node_kind));
     ("state", json_str s.st); ("fin", node_fin s); ("cycle", `Int s.cycle);
@@ -131,7 +136,7 @@ let node_json ?(include_changes = true) ?tldr _q e s deps (t : timing) =
        ("checkpoint", (match s.blocked_checkpoint with Some c -> json_str c | None -> `Null));
        ("since", json_str s.blocked_since)] else `Null));
     ("changes", changes); (* null = unsure or skipped under --fast *)
-  ] @ tldr_field in
+  ] @ tldr_field @ approval_field in
   let fields =
     if s.node_kind = Explore then base @ [("explore", explore_json s)]
     else base in
@@ -198,6 +203,16 @@ let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =
           ("checkpoint", (match s.blocked_checkpoint with Some c -> json_str c | None -> `Null));
           ("cycle", `Int s.cycle); ("since", json_str s.blocked_since);
         ]) else None) node_states in
+      let approvals = List.filter_map (fun (e, s) ->
+        match s.approved_decider with
+        | Some d ->
+            Some (`Assoc [
+              ("node", json_str e);
+              ("kind", json_str (node_kind_to_string s.node_kind));
+              ("decider", json_str d);
+              ("reason", json_str s.approved_reason);
+            ])
+        | None -> None) node_states in
       let yolo_approvals = List.filter_map (fun (e, s) ->
         match s.approved_decider with
         | Some d when d = decider_to_string Human_approved_llm_yolo ->
@@ -226,6 +241,7 @@ let quest_view ?(include_changes = true) ?(scoped_nodes = false) q =
         ("starved", `List (List.map (fun (b, ids) ->
            `Assoc [("blocked", json_str b); ("starved", `List (List.map json_str ids))]) starved));
         ("setup", `List []);
+        ("approvals", `List approvals);
         ("yolo_approvals", `List yolo_approvals);
         ("rollup", json_str rollup); ("fin", fin); ("inbox", `List inbox);
       ],

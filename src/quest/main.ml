@@ -908,14 +908,15 @@ let do_update quest node edge fl id =
       if (s.node_kind <> Human_gate && s.node_kind <> Human_actor) || s.st <> "todo" then
         illegal_for s.node_kind s.st edge;
       let decider_str = match s.node_kind, id.decider with
-        | (Human_gate | Human_actor), Human -> decider_to_string Human
+        | (Human_gate | Human_actor), (Human | Human_lgtm_from_llm_session) ->
+            decider_to_string id.decider
         | Human_gate, Human_approved_llm_yolo -> decider_to_string Human_approved_llm_yolo
         | Human_actor, (Human_approved_llm_yolo | Agent) ->
             err Names.e_human_required (`Assoc [("quest", json_str quest); ("node", json_str node); ("kind", json_str "human-actor")])
-              "Approving a human-actor requires BP3_DECIDER=human (human-approved-llm-yolo is refused)." 1
+              "Approving a human-actor requires BP3_DECIDER=human or BP3_DECIDER=human-lgtm-from-llm-session (after explicit owner LGTM in-session; human-approved-llm-yolo is refused)." 1
         | Human_gate, Agent ->
             err Names.e_human_required (`Assoc [("quest", json_str quest); ("node", json_str node)])
-              "Approving a human-gate requires BP3_DECIDER=human (or BP3_DECIDER=human-approved-llm-yolo under /induct)." 1
+              "Approving a human-gate requires BP3_DECIDER=human, BP3_DECIDER=human-lgtm-from-llm-session (after explicit owner LGTM in-session), or BP3_DECIDER=human-approved-llm-yolo under /induct." 1
         | (Code | Direct | Research | Explore), _ ->
             illegal_for s.node_kind s.st edge in
       let blocked_by = List.filter (fun d -> not (quest_dep_satisfied d)) deps in
@@ -1215,7 +1216,10 @@ let help_approve = "bp3 q approve [<quest> [<node>]] / bp3 q <quest> approve <no
   bp3 q approve [<quest> [<node>]] [--expect-seq <n>] [--commit <sha>] --reason <why> [--format json|table|tree]\n\
   bp3 q <quest> approve <node> [--expect-seq <n>] [--commit <sha>] --reason <why> [--format json|table|tree]\n\
   Auto-resolves the sole ready todo human-actor or human-gate node when <quest>/<node> are omitted.\n\
-  Approves a human-gate (BP3_DECIDER=human or human-approved-llm-yolo) or human-actor (BP3_DECIDER=human only).\n\
+  Deciders:\n\
+    BP3_DECIDER=human                        direct owner terminal sign-off (human-gate & human-actor)\n\
+    BP3_DECIDER=human-lgtm-from-llm-session  agent-recorded approval ONLY after explicit owner LGTM in-session (human-gate & human-actor; never autonomous)\n\
+    BP3_DECIDER=human-approved-llm-yolo      autonomous /induct decision (human-gate only; refused on human-actor)\n\
 Example: BP3_DECIDER=human bp3 q approve --expect-seq 1 --commit abc1234 --reason \"verified live\"\n"
 
 let help_diagram = "bp3 q <quest> diagram - generated quest diagram from the live rollup (mvp.4):\n\
@@ -1404,7 +1408,7 @@ let help_update = "bp3 q <quest> u <node> <edge> - edges and their flags:\n\
   handoff --commit <sha> [--allow-protected] [--prepare-grades [--attempt N]] [--outcome hit|missed|inconclusive] --reason <why>    bind a clean commit\n\
   grade   --verdict ship|needs_fix [--verify-verdict pass|fail] [--mechanical] [--rule-ids a,b] [--release-desk <run_id>] --reason <why>   auto-lands on ship\n\
   land    --reason <why>                   land an approved node (land: manual plans)\n\
-  approve --reason <why>                   approve a human-gate (human or yolo) or human-actor (human only); short alias: bp3 q <quest> approve <node> --reason <why>\n\
+  approve --reason <why>                   approve a human-gate (human, human-lgtm-from-llm-session, or yolo) or human-actor (human or human-lgtm-from-llm-session); short alias: bp3 q <quest> approve <node> --reason <why>\n\
   iterate --note <what>                    record one explore iteration (refuses E_EXPLORE_BOUND at --max-iterations)\n\
   block   --reason <why>                   park for a human decision\n\
   resume  [--commit <sha>] --reason <why>  human only: unblock (optional baseline)\n\

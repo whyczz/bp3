@@ -86,7 +86,9 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
    - parked tracks: blocked quests, `starved` dependents, `manual_ready`
      quests, and parked `human-actor` nodes with compact `bp3 q approve --show`
      and a paste-safe `BP3_DECIDER=human bp3 q approve` block (`--expect-seq`,
-     `--commit`, trailing `\` with zero trailing spaces, `!` only on line 1);
+     `--commit`, trailing `\` with zero trailing spaces, `!` only on line 1; if
+     the owner later gives explicit LGTM in-session asking you to record it, cast
+     `BP3_DECIDER=human-lgtm-from-llm-session bp3 q approve`, never autonomous);
    - `yolo_approvals` across the wave (if any);
    - `<= 3` deduplicated wave-level proposals parked as `pending-owner`
      for owner disposal;
@@ -112,7 +114,8 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
 - Always merge quest branches into `map/<slug>` serially with
   `git merge --no-ff`; never `rebase` graded commits.
 - Never attest (`BP3_DECIDER=human` is never set), never auto-approve
-  `human-actor` or `bp3 map unlock`, never promote without explicit owner
+  `human-actor` (use `BP3_DECIDER=human-lgtm-from-llm-session` only after explicit owner LGTM in-session)
+  or `bp3 map unlock`, never promote without explicit owner
   chat-LGTM ack or owner manual run, and never push.
 - Format all human-facing `approve`, `unlock`, and manual `release` commands as
   short paste-safe fenced `bash` blocks (trailing `\` with zero trailing
