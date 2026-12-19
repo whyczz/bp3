@@ -73,6 +73,67 @@ let case_required _ =
     [check ~volume:3 "scan"; check ~limit:"9007199254740992" "scan";
      check ~spread:"1.5" "scan"]
 
+module E = Workload_evidence
+
+let baseline = String.make 40 '2'
+let binding = "repo/product/reader/1/1/run/contract/policy/brief"
+let envelope ?(token=binding) ?(rev=revision) ?(base=baseline) series =
+  Printf.sprintf {|{"binding":"%s","revision":"%s","baseline":"%s","series":[%s]}|}
+    token rev base (String.concat "," series)
+
+let series ?(unit="count") ?digest o pairs =
+  let quest,component,id = o.key in
+  Printf.sprintf {|{"quest":"%s","component":"%s","check":"%s",
+      "definition_digest":"%s","unit":"%s","pairs":[%s]}|}
+    quest component id (Option.value ~default:o.definition_digest digest)
+    unit (String.concat "," pairs)
+
+let offered reads writes =
+  Printf.sprintf {|{"operation":"read","count":%s},{"operation":"write","count":%s}|}
+    reads writes
+
+let side ?(data=fixture) ?(env=environment) ?(phase="mixed") ?(op="read")
+    ?(workers=2) ?(mix=offered "80" "20") value =
+  Printf.sprintf {|{"fixture":"%s","environment":"%s","phase":"%s","operation":"%s",
+    "concurrency":%d,"offered":[%s],"value":%s}|} data env phase op workers mix value
+
+let pair i a b =
+  Printf.sprintf {|{"index":%d,"baseline":%s,"candidate":%s}|} i a b
+
+let sample i n = pair i (side "10") (side n)
+let scan = List.hd (select [check "scan"] ["scan"])
+
+let errors = function Error es -> es | Ok _ -> assert_failure "unexpected success"
+let contains es fragment =
+  let msg = String.concat "; " es in
+  assert_bool (fragment ^ " missing from " ^ msg)
+    (try ignore (Str.search_forward (Str.regexp_string fragment) msg 0); true
+     with Not_found -> false)
+
+let case_decode _ =
+  let raw pairs =
+    let env = ok (E.decode (envelope [series scan pairs])) in
+    (ok (E.decode_series (List.hd env.series))).pairs in
+  assert_equal [] (raw []);
+  reject "invalid JSON" (E.decode "{");
+  let decode s = E.decode_pair scan.definition.metric (Yojson.Safe.from_string s) in
+  let big = ok (decode (sample 1 "9007199254740991")) in
+  assert_equal (E.Count 9007199254740991) big.candidate.value;
+  List.iter (fun n -> reject n (decode (sample 1 n)))
+    ["9007199254740992";"9007199254740993";"1.0";"-1";"1e400";"null"];
+  reject "incomplete" (decode {|{"index":1}|});
+  let bad = pair 1 (side ~mix:(offered "1.5" "20") "-1") (side "1e400") in
+  let bad = {|{"limit":1,"variance":0,"index":2,|} ^
+    String.sub bad 1 (String.length bad - 1) in
+  let es = errors (decode bad) in
+  List.iter (contains es) ["unknown key pair.limit";"unknown key pair.variance";
+    "duplicate key pair.index";"count";"baseline";"candidate"];
+  let siblings = raw [bad;sample 2 "5"] |> List.map (E.decode_pair scan.definition.metric) in
+  match siblings with
+  | [Error _; Ok p] -> assert_equal 2 p.index
+  | _ -> assert_failure "lost raw sibling"
+
 let () = run_test_tt_main ("workload" >::: [
+  "case_decode" >:: case_decode;
   "case_required" >:: case_required;
 ])
