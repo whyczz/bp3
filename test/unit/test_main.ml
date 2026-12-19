@@ -506,22 +506,24 @@ let case_read_git_plan _ =
         let oid = String.make 40 (Char.chr (49+i)) in
         [root, ["ls-tree";"-z";"-l";lookup_commit;"--";path], tree_record "100644" oid path bytes;
          root, ["cat-file";"blob";oid], bytes]) |> List.concat) in
+  let ambient = ["GIT_DIR";"GIT_WORK_TREE";"GIT_COMMON_DIR";"GIT_INDEX_FILE";
+                 "GIT_OBJECT_DIRECTORY";"GIT_ALTERNATE_OBJECT_DIRECTORIES";
+                 "GIT_TRACE";"GIT_TRACE_PACKET";"GIT_TRACE2";"GIT_TRACE2_EVENT"] in
+  let env = List.map (fun k -> k ^ "=/host/trace") ambient |> Array.of_list in
   let pending = ref plan in
   let run ~overrides ~unset_keys ~stderr_mode ~cap_mode ~timeout_s argv =
     assert_equal `Separate stderr_mode;
     assert_bool "bounded" (timeout_s > 0. && match cap_mode with `Abort n -> n > 0);
     List.iter (fun pair -> assert_bool (fst pair) (List.mem pair overrides))
       ["GIT_NO_REPLACE_OBJECTS","1";"GIT_NO_LAZY_FETCH","1";"GIT_OPTIONAL_LOCKS","0"];
-    List.iter (fun k -> assert_bool k (List.mem k unset_keys))
-      ["GIT_DIR";"GIT_WORK_TREE";"GIT_COMMON_DIR";"GIT_INDEX_FILE";
-       "GIT_OBJECT_DIRECTORY";"GIT_ALTERNATE_OBJECT_DIRECTORIES"];
+    List.iter (fun k -> assert_bool k (List.mem k unset_keys)) ambient;
     match !pending with
     | [] -> assert_failure "extra Git invocation"
     | (dir,args,bytes)::rest ->
         pending := rest;
         assert_equal ("git"::"--no-lazy-fetch"::"-C"::dir::args) argv;
         git_ok bytes in
-  let host = lookup_ok (Code_lookup_io.load ~run ~cwd (Cli.Quest "queue")) in
+  let host = lookup_ok (Code_lookup_io.load ~env ~run ~cwd (Cli.Quest "queue")) in
   assert_equal [] !pending;
   assert_equal lookup_commit host.commit;
   assert_equal (observed ~blob:(Some (lookup_blob snapshot)) (lookup_book snapshot)) (Ok host)
@@ -531,7 +533,7 @@ let read_fixture entry outcome =
     | _::_::_::_::"ls-tree"::_ -> entry
     | _::_::_::_::"cat-file"::_ -> outcome
     | _ -> assert_failure "unexpected Git invocation" in
-  Code_lookup_io.read_blob ~run ~root:"/host" ~commit:lookup_commit "context.json"
+  Code_lookup_io.read_blob ~env:[||] ~run ~root:"/host" ~commit:lookup_commit "context.json"
 
 let fixture_entry mode bytes = tree_record mode (String.make 40 'a') "context.json" bytes
 

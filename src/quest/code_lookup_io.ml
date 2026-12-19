@@ -6,14 +6,14 @@ open Code_lookup
 let run_git ~overrides ~unset_keys ~stderr_mode ~cap_mode ~timeout_s argv =
   run_argv_timeout ~overrides ~unset_keys ~stderr_mode ~cap_mode ~timeout_s argv
 
-let git ~run ~cwd ~path ?missing args =
+let git ~env ~run ~cwd ~path ?missing args =
   let overrides = ["GIT_NO_LAZY_FETCH","1"; "GIT_NO_REPLACE_OBJECTS","1";
                    "GIT_OPTIONAL_LOCKS","0"; "GIT_LITERAL_PATHSPECS","1"] in
-  let unset_keys = ["GIT_DIR"; "GIT_COMMON_DIR"; "GIT_WORK_TREE"; "GIT_INDEX_FILE";
-                    "GIT_OBJECT_DIRECTORY"; "GIT_ALTERNATE_OBJECT_DIRECTORIES";
-                    "GIT_NAMESPACE"; "GIT_CEILING_DIRECTORIES"; "GIT_SHALLOW_FILE";
-                    "GIT_CONFIG_COUNT"; "GIT_CONFIG_PARAMETERS"; "GIT_GLOB_PATHSPECS";
-                    "GIT_NOGLOB_PATHSPECS"; "GIT_ICASE_PATHSPECS"] in
+  (* Trace destinations can write even during rev-parse. Inherit no Git knobs. *)
+  let unset_keys = Array.to_list env |> List.filter_map (fun pair ->
+    if String.starts_with ~prefix:"GIT_" pair then
+      Option.map (String.sub pair 0) (String.index_opt pair '=')
+    else None) in
   match run ~overrides ~unset_keys ~stderr_mode:`Separate ~cap_mode:(`Abort (16 * 1024 * 1024))
           ~timeout_s:5. ("git" :: "--no-lazy-fetch" :: "-C" :: cwd :: args) with
   | `Ok (0, bytes, _) -> Ok bytes
@@ -35,10 +35,10 @@ let object_id s =
   (String.length s = 40 || String.length s = 64) &&
   String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) s
 
-let resolve ~run ~cwd =
-  let* root = git ~run ~cwd ~path:cwd ~missing:"repository" ["rev-parse";"--show-toplevel"] in
+let resolve ~env ~run ~cwd =
+  let* root = git ~env ~run ~cwd ~path:cwd ~missing:"repository" ["rev-parse";"--show-toplevel"] in
   let* root = record cwd root in
-  let* sha = git ~run ~cwd:root ~path:"HEAD" ~missing:"commit"
+  let* sha = git ~env ~run ~cwd:root ~path:"HEAD" ~missing:"commit"
       ["rev-parse";"--verify";"HEAD^{commit}"] in
   let* commit = record "HEAD" sha in
   if object_id commit then Ok (root, commit) else invalid "HEAD" ["invalid commit ID"]
@@ -56,8 +56,8 @@ let tree_entry path raw =
        | _ -> bad ())
   | _ -> bad ()
 
-let read_blob ~run ~root ~commit ?quest path =
-  let read = git ~run ~cwd:root ~path in
+let read_blob ~env ~run ~root ~commit ?quest path =
+  let read = git ~env ~run ~cwd:root ~path in
   let* entry = read ["ls-tree";"-z";"-l";commit;"--";path] in
   match entry, quest with
   | "", Some q -> cli_not_found "quest" q
@@ -67,9 +67,9 @@ let read_blob ~run ~root ~commit ?quest path =
       if String.length bytes <> size then invalid path ["incomplete blob"]
       else Ok {Blueprint.revision=commit; repo_path=path; mode; bytes}
 
-let load ~run ~cwd scope =
-  let* root, commit = resolve ~run ~cwd in
-  let read = read_blob ~run ~root ~commit in
+let load ~env ~run ~cwd scope =
+  let* root, commit = resolve ~env ~run ~cwd in
+  let read = read_blob ~env ~run ~root ~commit in
   let* manifest = read Layout.manifest_file in
   let* context = read Layout.repo_context_file in
   let* host = parse_host ~commit ~manifest:manifest.bytes ~context:context.bytes in
