@@ -220,3 +220,65 @@ let compare_pair (d : Blueprint.check) (p : pair) =
     | Measure f -> Float.compare f d.limit in
   let breached = match d.direction with At_most -> order > 0 | At_least -> order < 0 in
   Ok {compared;breached}
+
+(* ---------- Complete report, not a grade ---------- *)
+
+type status = Passing | Missing | Noisy | Failing
+type sample = { repeat : int; baseline : value; candidate : value; compared : value }
+type check_result = {
+  key : Workload.key; samples : sample list; breaches : int list;
+  spread : float option; variance : float option; reasons : status list;
+}
+type report = { results : check_result list; invalid_proof : defect list }
+
+let satisfied r =
+  r.invalid_proof = [] && List.for_all (fun c -> c.reasons = [Passing]) r.results
+
+(* Center before computing the mean: adjacent large integer counts can
+   have a half-integral mean that binary64 cannot represent unshifted. *)
+let dispersion samples =
+  match samples with
+  | [] -> None,None
+  | first::_ ->
+      let origin = as_float first.compared in
+      let values = List.map (fun s -> as_float s.compared) samples in
+      let low,high = List.fold_left (fun (lo,hi) x -> min lo x,max hi x) (origin,origin) values in
+      let offsets = List.map (fun x -> x -. origin) values in
+      let n = float_of_int (List.length offsets) in
+      let mean = List.fold_left (+.) 0. offsets /. n in
+      let variance = List.fold_left (fun sum x ->
+        let delta = x -. mean in sum +. delta *. delta) 0. offsets /. n in
+      Some (high -. low), (if Float.is_finite variance then Some variance else None)
+
+let evaluate_check m =
+  let d = m.obligation.definition in
+  let collect (samples,breaches,errors) (path,(p : pair)) =
+    match compare_pair d p with
+    | Error es -> samples,breaches,diagnostics path es @ errors
+    | Ok {compared;breached} ->
+        let sample = {repeat=p.index;baseline=p.baseline.value;
+                      candidate=p.candidate.value;compared} in
+        sample::samples,(if breached then p.index::breaches else breaches),errors in
+  let samples,breaches,errors = List.fold_left collect ([],[],[]) m.observations in
+  let samples = List.rev samples and breaches = List.rev breaches in
+  let spread,variance = dispersion samples in
+  let invalid_stats = samples <> [] && variance = None in
+  let errors =
+    if invalid_stats then
+      let q,c,id = m.obligation.key in
+      invalid (String.concat "/" [q;c;id]) "nonfinite variance" :: errors
+    else errors in
+  let reasons = [
+    Missing,List.length samples < d.repeats || invalid_stats;
+    Noisy,Option.fold ~none:false ~some:(fun s -> s > d.max_spread) spread;
+    Failing,breaches <> []]
+    |> List.filter_map (fun (status,applies) -> if applies then Some status else None) in
+  let reasons = if reasons = [] then [Passing] else reasons in
+  {key=m.obligation.key;samples;breaches;spread;variance;reasons},errors
+
+let evaluate ~approved ~expected raw =
+  let open Syntax.Result_syntax in
+  let+ required = Workload.required ~approved in
+  let submission = match_attempt ~expected ~required raw in
+  let results,errors = List.map evaluate_check submission.checks |> List.split in
+  {results;invalid_proof=submission.invalid_proof @ List.concat errors}

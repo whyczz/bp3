@@ -293,7 +293,110 @@ let case_offered _ =
   let exact = load (offered "4" "1") in
   assert_equal [] (paths (run small exact exact))
 
+let plan specs ids =
+  [approved "product" specs [scope "reader" (List.map (fun id -> "db",id) ids)]]
+
+let evaluate approved rows =
+  ok (E.evaluate ~approved ~expected (Some (envelope rows)))
+
+let measured approved id values =
+  let o = List.find (fun o -> o.key = ("product","db",id)) (ok (required ~approved)) in
+  let w = o.definition.workload in
+  let phase = match w.phase with
+    | Warm -> "warm" | Cold -> "cold" | Saturation -> "saturation"
+    | Mixed -> "mixed" | Recovery -> "recovery" in
+  let obs = side ~phase ~op:w.operation in
+  let pairs = List.mapi (fun i n -> pair (i+1) (obs "10") (obs n)) values in
+  series ~unit:(raw_unit o.definition.metric.name) o (List.rev pairs)
+
+let result (report : E.report) id =
+  List.find (fun (r : E.check_result) -> r.key = ("product","db",id)) report.results
+
+let case_dispersion _ =
+  let run spread repeats values =
+    let a = plan [check ~limit:"3" ~spread ~repeats "scan"] ["scan"] in
+    result (evaluate a [measured a "scan" values]) "scan" in
+  let equal = run "2" 2 ["2";"4"] in
+  assert_equal (Some 2.) equal.spread;
+  assert_equal (Some 1.) equal.variance;
+  assert_equal [E.Failing] equal.reasons;
+  assert_equal [2] equal.breaches;
+  assert_equal [1,E.Count 2;2,E.Count 4]
+    (List.map (fun (s : E.sample) -> s.repeat,s.compared) equal.samples);
+  assert_equal [E.Noisy;E.Failing] (run "1" 2 ["2";"4"]).reasons;
+  assert_equal [E.Missing;E.Noisy;E.Failing] (run "1" 3 ["2";"4"]).reasons;
+  assert_equal [1;3] (run "1" 3 ["4";"2";"5"]).breaches;
+  let empty = run "1" 2 [] in
+  assert_equal (None,None,[E.Missing]) (empty.spread,empty.variance,empty.reasons);
+  let adjacent = run "1" 2 ["9007199254740990";"9007199254740991"] in
+  assert_equal (Some 0.25) adjacent.variance;
+  let a = plan [check ~name:"cpu" "cpu"] ["cpu"] in
+  let overflow = evaluate a [measured a "cpu" ["0";"1e300";"0"]] in
+  assert_bool "nonfinite variance" (overflow.invalid_proof <> []);
+  assert_equal [2] (result overflow "cpu").breaches
+
+let case_partial_report _ =
+  let a = plan [check "scan"] ["scan"] in
+  let rows = [sample 1 "101";sample 2 "90";sample 3 "90"] in
+  let bad entries =
+    let r = evaluate a entries in
+    assert_bool "invalid proof" (r.invalid_proof <> [] && not (E.satisfied r));
+    let scan = result r "scan" in
+    assert_equal [1] scan.breaches;
+    assert_bool "breach retained" (List.mem E.Failing scan.reasons);
+    scan.reasons in
+  assert_equal (evaluate a [series scan rows]) (evaluate a [series scan (List.rev rows)]);
+  assert_equal [E.Failing] (bad ["null";series scan rows]);
+  assert_equal [E.Missing;E.Failing]
+    (bad [series scan [sample 1 "101";sample 2 "-1";sample 3 "90"]]);
+  let ratio = plan [check ~comparison:"amplification" ~limit:"1" "ratio"] ["ratio"] in
+  let o = List.hd (ok (required ~approved:ratio)) in
+  let r = evaluate ratio [series o [pair 1 (side "0") (side "1");sample 2 "11";sample 3 "9"]] in
+  assert_equal [E.Missing;E.Failing] (result r "ratio").reasons;
+  assert_equal ["series[0].pairs[0]"] (List.map (fun e -> e.E.path) r.invalid_proof);
+  let absent = ok (E.evaluate ~approved:["product",Unpinned]
+    ~expected:{expected with baseline=None} None) in
+  assert_equal [] absent.results;
+  assert_bool "not applicable" (E.satisfied absent);
+  reject "never infer approval" (E.evaluate ~approved:[] ~expected None)
+
+let case_demo _ =
+  let specs = [
+    check ~name:"latency" ~phase:"warm" ~limit:"5" "warm";
+    check ~name:"latency" ~phase:"cold" "cold";
+    check ~name:"logical_scans" "scan";
+    check ~name:"physical_reads" ~comparison:"amplification" ~limit:"1.4" "reads";
+    check ~name:"latency" ~operation:"write" "writes";
+    check ~name:"throughput" ~phase:"saturation" ~direction:"at_least" "rate";
+    check ~name:"recovery_time" ~phase:"recovery" ~spread:"10" "recovery"] in
+  let ids = ["warm";"cold";"scan";"reads";"writes";"rate";"recovery"] in
+  let a = plan specs ids in
+  let row = measured a in
+  let warm = row "warm" ["3";"3";"4"] in
+  let failing = [warm;row "scan" ["90";"101";"90"];row "reads" ["12";"15";"12"];
+    row "writes" ["95";"105";"95"];row "rate" ["100";"99";"101"]] in
+  let r = evaluate a failing in
+  assert_equal [] r.invalid_proof;
+  assert_bool "not satisfied" (not (E.satisfied r));
+  assert_equal [E.Passing] (result r "warm").reasons;
+  List.iter (fun id -> assert_equal [E.Missing] (result r id).reasons) ["cold";"recovery"];
+  List.iter (fun id -> assert_equal [2] (result r id).breaches) ["scan";"reads";"writes";"rate"];
+  assert_equal r (evaluate a (List.rev failing));
+  let recovery ns = result (evaluate a [row "recovery" ns]) "recovery" in
+  assert_equal [E.Noisy;E.Failing] (recovery ["80";"130";"80"]).reasons;
+  assert_equal [E.Noisy] (recovery ["80";"95";"80"]).reasons;
+  let passing = [warm;row "cold" ["40";"50";"55"];row "scan" ["90";"100";"90"];
+    row "reads" ["12";"14";"12"];row "writes" ["95";"100";"95"];
+    row "rate" ["105";"100";"101"];row "recovery" ["80";"90";"80"]] in
+  let accepted = evaluate a passing in
+  assert_equal 7 (List.length accepted.results);
+  assert_bool "all pass" (E.satisfied accepted);
+  assert_bool "malformed extra blocks" (not (E.satisfied (evaluate a ("null"::passing))))
+
 let () = run_test_tt_main ("workload" >::: [
+  "case_dispersion" >:: case_dispersion;
+  "case_partial_report" >:: case_partial_report;
+  "case_demo" >:: case_demo;
   "case_offered" >:: case_offered;
   "case_compare" >:: case_compare;
   "case_distinct_metrics" >:: case_distinct_metrics;
