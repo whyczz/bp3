@@ -678,6 +678,24 @@ let case_verify_release_consent_turn_matrix _ =
     ]
 
 let case_render_breaking_changes_section_quest_and_map _ =
+  let dummy_cw = {
+    Release.cw_code = Names.w_pre_prod_major_clamped;
+    cw_declared_bump = Release.Major;
+    cw_effective_bump = Release.Minor;
+    cw_lifecycle = Backpack.Alpha;
+    cw_lifecycle_source = Quest_spec.Repo_src;
+    cw_message = "clamped";
+  } in
+  assert_equal (true, true)
+    (Release.breaking_flags ~declared_bump:Release.Major ~bump:Release.Minor ~clamp_warn:(Some dummy_cw));
+  assert_equal (true, false)
+    (Release.breaking_flags ~declared_bump:Release.Major ~bump:Release.Major ~clamp_warn:None);
+  assert_equal (true, false)
+    (Release.breaking_flags ~declared_bump:Release.Minor ~bump:Release.Major ~clamp_warn:None);
+  assert_equal (false, false)
+    (Release.breaking_flags ~declared_bump:Release.Minor ~bump:Release.Minor ~clamp_warn:None);
+  assert_equal (false, false)
+    (Release.breaking_flags ~declared_bump:Release.Patch ~bump:Release.Patch ~clamp_warn:None);
   let nodes = [
     { Release.node_id = "n1"; state = "landed";
       commit = Some "abcdef1234567890"; subject = "feat!: drop old verb" };

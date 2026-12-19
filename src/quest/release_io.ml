@@ -1374,8 +1374,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           ~attempt ~progress in
 
       let commits = commits_since prev_tag source_tip in
-      let breaking = declared_bump = Release.Major || bump = Release.Major in
-      let clamped = clamp_warn <> None in
+      let breaking, clamped = Release.breaking_flags ~declared_bump ~bump ~clamp_warn in
       let notes =
         match opts.quest, meta_opt with
         | Some q, Some meta ->

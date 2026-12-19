@@ -340,6 +340,9 @@ let classify_drift ~quest ~repo_mode ~blob_pair drifted_files =
 let short_sha sha =
   if String.length sha >= 7 then String.sub sha 0 7 else sha
 
+let breaking_flags ~declared_bump ~bump ~clamp_warn =
+  (declared_bump = Major || bump = Major, clamp_warn <> None)
+
 let render_breaking_section ~breaking ~clamped =
   if not breaking then ""
   else
