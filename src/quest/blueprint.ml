@@ -342,3 +342,39 @@ let obligations ?node r =
           if List.mem pair n.checks_used then Some n.node_id else None) selected in
         if referrers = [] then None
         else Some {key=(r.verified.quest,component,check); definition; referrers}))
+
+(* ---------- Integrity is not approval ---------- *)
+
+type scope = Component of string | Check of (string * string) | Node of string
+type review = { review_required : bool; changed_scopes : scope list }
+
+let changed_scopes approved proposed =
+  let entries project = function
+    | Unpinned -> []
+    | Pinned r -> project r in
+  let changes project =
+    let before = entries project approved and after = entries project proposed in
+    List.map fst (before @ after)
+    |> List.sort_uniq compare
+    |> List.filter (fun key -> List.assoc_opt key before <> List.assoc_opt key after) in
+  let components r = List.map (fun c -> Component c.component_id,c.facets)
+      r.verified.snapshot.components in
+  let checks r = List.map (fun (pair,d) -> Check pair,d) (definitions r.verified) in
+  let nodes r = List.map (fun n -> Node n.node_id,n) r.scopes in
+  changes components @ changes checks @ changes nodes
+
+let compare_review ~approved ~proposed =
+  let delta ~new_pin =
+    let changed_scopes = changed_scopes approved proposed in
+    Ok {review_required=new_pin || changed_scopes <> []; changed_scopes} in
+  match approved,proposed with
+  | Unpinned,Unpinned -> delta ~new_pin:false
+  | Unpinned,Pinned _ | Pinned _,Unpinned -> delta ~new_pin:true
+  | Pinned a,Pinned b ->
+      let prior = a.verified and candidate = b.verified in
+      let version = candidate.snapshot.version in
+      let new_pin = prior.pin <> candidate.pin in
+      if prior.quest <> candidate.quest then Error ["wrong_source: " ^ candidate.quest]
+      else if new_pin && version <= prior.snapshot.version then
+        Error ["replacement requires a higher version: " ^ candidate.pin.path]
+      else delta ~new_pin

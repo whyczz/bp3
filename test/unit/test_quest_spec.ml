@@ -787,9 +787,44 @@ let case_resolve_blueprint _ =
   let dangling = replace_once first_id "absent" bytes in
   expect_error "absent" (resolve_book (pinned_book 2 dangling) (Some (blob 2 dangling)))
 
+let case_review _ =
+  let open Blueprint in
+  let side v bytes edit =
+    decoded (resolve_book (edit (pinned_book v bytes)) (Some (blob v bytes))) in
+  let v1 = snapshot 1 and v2 = snapshot 2 in
+  let base = side 1 v1 Fun.id and next = side 2 v2 Fun.id in
+  let legacy = decoded (resolve_book sample_valid None) in
+  let compare approved proposed = decoded (compare_review ~approved ~proposed) in
+  let unchanged = {review_required=false; changed_scopes=[]} in
+  assert_equal unchanged (compare legacy legacy);
+  assert_equal unchanged (compare base base);
+  let added = compare legacy base in
+  assert_bool "addition" added.review_required;
+  assert_bool "includes unreferenced checks" (List.mem (Check ("cache","scan")) added.changed_scopes);
+  assert_equal added (compare base legacy);
+  expect_error "missing_blob" (resolve_book (pinned_book 1 v1) None);
+  assert_equal {review_required=true; changed_scopes=[]} (compare base next);
+  expect_error "version" (compare_review ~approved:next ~proposed:base);
+  let raise_limit = replace_once "\"limit\":100" "\"limit\":10000" in
+  expect_error "digest_mismatch"
+    (resolve_book (pinned_book 1 v1) (Some (blob 1 (raise_limit v1))));
+  expect_error "version" (compare_review ~approved:base ~proposed:(side 1 (raise_limit v1) Fun.id));
+  let changed scopes proposed =
+    assert_equal {review_required=true; changed_scopes=scopes} (compare base proposed) in
+  List.iter (fun edit -> changed [Check ("queue","scan")] (side 2 (edit v2) Fun.id))
+    [raise_limit; replace_once "mixed" "warm"; replace_once "at_most" "at_least";
+     replace_once first_id second_id; replace_once "absolute" "amplification";
+     replace_once "\"repeats\":2" "\"repeats\":3"];
+  changed [Component "queue"] (side 2 (replace_once "query" "reader" v2) Fun.id);
+  changed [Node first_id] (side 1 v1 (replace_once "high" "critical"));
+  changed [Node first_id] (side 1 v1 (replace_once scan_refs {|"checks":[]|}));
+  let no_cache_check = replace_once (replace_once "absolute" "amplification" scan) "" v2 in
+  changed [Check ("cache","scan")] (side 2 no_cache_check Fun.id)
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
+       "case_review" >:: case_review;
        "case_resolve_blueprint" >:: case_resolve_blueprint;
        "case_design_pin" >:: case_design_pin;
        "case_snapshot" >:: case_snapshot;
