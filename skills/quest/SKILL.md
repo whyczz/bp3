@@ -90,11 +90,11 @@ Learning value can suggest a split; it never sets risk or makes a reader a gate.
 **Does behavior depend on a reviewed component design or a mandatory measurement?** If so, pin it, even in alpha. Help alone needs neither a
 snapshot nor a benchmark. For material work:
 
-1. Write a complete `blueprints/blueprint.vN.json` beside the Quest Book
-   (relative to its directory; start at 1, increase for replacements, no
-   patches). Define components and their checks there, including workload,
-   metric, limits, repetitions, spread and contributors. Put `pin: {path, sha256}` in `chapters.design.blueprint`. Reference components by ID and
-   checks by `{component, check}` in its `components` and `checks` lists.
+1. Write a complete `blueprints/blueprint.vN.json` relative to the Quest Book directory (start at 1, increase for replacements, no patches).
+   Give each component an `id`, `facets` and `checks`. Each check defines `id`, `workload`, `metric`, `direction`, `limit`,
+   `repeats`, `max_spread` and `contributors` (pairs of quest slug and full node ID).
+   In `chapters.design.blueprint`, put `pin: {path, sha256}` and list the applicable `components` by ID and
+   `checks` by `{component, check}`.
    Node designs can add references, never replace inherited ones, repin or set local thresholds. Selecting a component alone selects no checks.
 2. Rate `chapters.design.correctness_radius` and `perf_radius` (resource exposure) independently: `low`, `medium`, `high` or `critical`. Each node
    must resolve both via quest defaults or per-axis node design overrides.
