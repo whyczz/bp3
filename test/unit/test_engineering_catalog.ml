@@ -60,10 +60,74 @@ let case_find_missing _ =
   List.iter (fun id -> assert_equal None (find c id))
     [ "absent"; "cli"; "Exits"; "exits "; "exit"; "" ]
 
+let limit_row = { pack_id = "cli"; version = 2; entry = limit }
+let exits_row = { pack_id = "cli"; version = 2; entry = exits }
+let decode_row = { pack_id = "ocaml"; version = 3; entry = decode }
+let all_rows = [ limit_row; decode_row; exits_row ]
+
+let case_facet_intersection _ =
+  let c = catalog [ ocaml; cli ] in
+  let check scope kind rows gaps =
+    assert_equal (rows, gaps) (select c ~scope ~kind) in
+  check All None all_rows [];
+  check All (Some Testing) [ decode_row; exits_row ] [];
+  check All (Some Profiling) [] [];
+  check (Facets []) None [] [];
+  check (Facets [ "cli" ]) None [ limit_row; exits_row ] [];
+  check (Facets [ "ocaml" ]) None [ decode_row ] [];
+  check (Facets [ "cli"; "ocaml" ]) (Some Testing) [ decode_row; exits_row ] [];
+  check (Facets [ "rust"; "CLI" ]) None [] [ "CLI"; "rust" ];
+  check (Facets [ "rust"; "cli" ]) (Some Testing) [ exits_row ] [ "rust" ];
+  check (Facets [ "rust"; "ocaml"; "cli" ]) (Some Coding) [ limit_row ] [ "ocaml"; "rust" ]
+
+(* A caller explains hits from provenance and the explicit filters alone. *)
+let explained c scope kind =
+  let rows, gaps = select c ~scope ~kind in
+  let reason row =
+    let facet = match scope with All -> None | Facets _ -> Some row.pack_id in
+    let subject = Option.map (fun _ -> row.entry.kind) kind in
+    row.entry.id, row.pack_id, row.version, facet, subject in
+  List.map reason rows, gaps
+
+let law_selection_order _ =
+  let facets = [ "rust"; "cli"; "ocaml"; "go" ] in
+  let queries = [ facets; List.rev facets; facets @ facets ] in
+  List.iter (fun c ->
+      let unrestricted = [ "1-limit", "cli", 2, None, None;
+                           "decode", "ocaml", 3, None, None;
+                           "exits", "cli", 2, None, None ] in
+      let testing = [ "decode", "ocaml", 3, None, Some Testing;
+                      "exits", "cli", 2, None, Some Testing ] in
+      assert_equal (unrestricted, []) (explained c All None);
+      assert_equal (testing, []) (explained c All (Some Testing));
+      List.iter (fun request ->
+          let scope = Facets request in
+          let gaps = [ "go"; "rust" ] in
+          assert_equal (all_rows, gaps) (select c ~scope ~kind:None);
+          assert_equal ([ "1-limit", "cli", 2, Some "cli", None;
+                          "decode", "ocaml", 3, Some "ocaml", None;
+                          "exits", "cli", 2, Some "cli", None ], gaps)
+            (explained c scope None);
+          assert_equal ([ "decode", "ocaml", 3, Some "ocaml", Some Testing;
+                          "exits", "cli", 2, Some "cli", Some Testing ], gaps)
+            (explained c scope (Some Testing))) queries)
+    [ catalog [ cli; ocaml ]; catalog [ ocaml; { cli with entries = List.rev cli.entries } ] ]
+
+let case_detail_outside_scope _ =
+  let c = catalog [ ocaml; cli ] in
+  let rows, _ = select c ~scope:All ~kind:None in
+  assert_equal ([], [ "ocaml" ]) (select c ~scope:(Facets [ "ocaml" ]) ~kind:(Some Coding));
+  assert_equal [ "cli", 2; "ocaml", 3 ] (inventory c);
+  List.iter (fun row -> assert_equal (Some row) (find c row.entry.id)) rows;
+  assert_equal (all_rows, []) (select c ~scope:All ~kind:None)
+
 let () =
   run_test_tt_main
     ("engineering_catalog" >::: [
        "case_catalog_identity" >:: case_catalog_identity;
        "case_invalid_packs" >:: case_invalid_packs;
        "case_find_missing" >:: case_find_missing;
+       "case_facet_intersection" >:: case_facet_intersection;
+       "law_selection_order" >:: law_selection_order;
+       "case_detail_outside_scope" >:: case_detail_outside_scope;
      ])

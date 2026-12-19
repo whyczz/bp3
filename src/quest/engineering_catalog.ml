@@ -72,3 +72,21 @@ let build packs =
   collect { versions = By_id.empty; rows = By_id.empty } packs
 
 let find catalog id = By_id.find_opt id catalog.rows
+let inventory catalog = By_id.bindings catalog.versions
+
+type scope = All | Facets of string list
+
+module Facet = Set.Make (String)
+
+let select catalog ~scope ~kind =
+  let requested = match scope with
+    | All -> Facet.empty
+    | Facets ids -> Facet.of_list ids in
+  (* Membership uses the original request: a hit closes a gap, not the facet. *)
+  let collect _ row (hits, gaps) =
+    if (scope = All || Facet.mem row.pack_id requested)
+       && (match kind with None -> true | Some k -> row.entry.kind = k)
+    then row :: hits, Facet.remove row.pack_id gaps
+    else hits, gaps in
+  let hits, gaps = By_id.fold collect catalog.rows ([], requested) in
+  List.rev hits, Facet.elements gaps
