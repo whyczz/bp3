@@ -77,3 +77,82 @@ let decode_pair metric =
     (let+ index = pair_index and+ baseline = decode_side metric "baseline"
      and+ candidate = decode_side metric "candidate" in
      {index; baseline; candidate})
+
+(* ---------- Attempt and scope ---------- *)
+
+type expected = { binding : string; revision : string; baseline : string option }
+type reason = Commit_mismatch | Invalid of string
+type defect = { path : string; reason : reason }
+type matched = { obligation : Workload.obligation; observations : (string * pair) list }
+type submission = { checks : matched list; invalid_proof : defect list }
+
+let not_applicable s = s.checks = [] && s.invalid_proof = []
+let missing m = List.length m.observations < m.obligation.definition.repeats
+let invalid path msg = {path; reason=Invalid msg}
+let diagnostics path = List.map (invalid path)
+
+(* Group by identity before decoding bodies. Even a malformed duplicate
+   disqualifies its otherwise valid twin. Paths always refer to input order. *)
+let unique_items prefix identity items =
+  let entries, bad = items
+    |> List.mapi (fun i raw ->
+         let path = Printf.sprintf "%s[%d]" prefix i in
+         match identity raw with
+         | Ok key -> Ok (key,(path,raw))
+         | Error es -> Error (diagnostics path es))
+    |> List.partition_map (function Ok x -> Either.Left x | Error es -> Either.Right es) in
+  let rec group acc errors = function
+    | [] -> List.rev acc, errors
+    | (key,item) :: rest ->
+        let rec same copies = function
+          | (k,x) :: xs when k = key -> same (x::copies) xs
+          | xs -> copies,xs in
+        match same [] rest with
+        | [],xs -> group ((key,item)::acc) errors xs
+        | copies,xs ->
+            let mark errors (path,_) = invalid path "duplicate identity" :: errors in
+            group acc (List.fold_left mark errors (item::copies)) xs in
+  group [] (List.concat bad) (List.sort (fun (k,_) (l,_) -> compare k l) entries)
+
+let match_pairs (d : Blueprint.check) path pairs =
+  let entries, errors = unique_items (path ^ ".pairs") pair_index pairs in
+  List.fold_left (fun (good,errors) (i,(path,raw)) ->
+    if i < 1 || i > d.repeats then good,invalid path "index outside repeats" :: errors
+    else match decode_pair d.metric raw with
+      | Error es -> good,diagnostics path es @ errors
+      | Ok p -> (path,p)::good,errors) ([],errors) entries
+  |> fun (good,errors) -> List.rev good,errors
+
+let match_series (o : Workload.obligation) (path,raw) =
+  match decode_series raw with
+  | Error es -> [],diagnostics path es
+  | Ok s when s.definition_digest <> o.definition_digest ->
+      [],[invalid path "definition_digest mismatch"]
+  | Ok s -> match_pairs o.definition path s.pairs
+
+let bound_series (expected : expected) = function
+  | None -> [],[]
+  | Some raw ->
+      match decode raw with
+      | Error es -> [],diagnostics "envelope" es
+      | Ok env ->
+          let defects = List.filter_map Fun.id [
+            (if expected.binding = env.binding then None else Some (invalid "binding" "wrong attempt"));
+            (if expected.revision = env.revision then None
+             else Some {path="revision"; reason=Commit_mismatch});
+            (if expected.baseline = Some env.baseline then None
+             else Some (invalid "baseline" "not the approved reference"))] in
+          if defects = [] then env.series,[] else [],defects
+
+let match_attempt ~expected ~(required : Workload.obligation list) raw =
+  let series,outer = bound_series expected raw in
+  let entries,bad = unique_items "series" series_key series in
+  let unexpected = entries |> List.filter_map (fun (key,(path,_)) ->
+    if List.exists (fun (o : Workload.obligation) -> o.key = key) required then None
+    else Some (invalid path "unexpected series")) in
+  let checks,errors = required |> List.map (fun (obligation : Workload.obligation) ->
+    let observations,errors = match List.assoc_opt obligation.key entries with
+      | None -> [],[]
+      | Some item -> match_series obligation item in
+    {obligation;observations},errors) |> List.split in
+  {checks; invalid_proof=outer @ bad @ unexpected @ List.concat errors}

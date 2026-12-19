@@ -133,7 +133,72 @@ let case_decode _ =
   | [Error _; Ok p] -> assert_equal 2 p.index
   | _ -> assert_failure "lost raw sibling"
 
+let expected : E.expected = {binding; revision; baseline=Some baseline}
+let matched ?(attempt=expected) required raw =
+  E.match_attempt ~expected:attempt ~required raw
+let indices (m : E.matched) =
+  List.map (fun (_,p) -> p.E.index) m.observations
+let paths (m : E.submission) = List.map (fun e -> e.E.path) m.invalid_proof
+
+let case_attempt _ =
+  let none = matched ~attempt:{expected with baseline=None} [] None in
+  assert_bool "approved absence" (E.not_applicable none);
+  let missing = matched [scan] None in
+  assert_bool "required" (not (E.not_applicable missing));
+  assert_bool "missing" (E.missing (List.hd missing.checks));
+  let samples = [sample 1 "1"; sample 2 "2"; sample 3 "3"] in
+  let observations = [series scan samples] in
+  let raw = Some (envelope observations) in
+  let full = matched [scan] raw in
+  assert_equal [] full.invalid_proof;
+  assert_bool "complete" (not (E.missing (List.hd full.checks)));
+  assert_equal [1;2;3] (indices (List.hd full.checks));
+  let refuse m =
+    assert_bool "invalid" (paths m <> []);
+    List.iter (fun c -> assert_equal [] (indices c)) m.checks in
+  List.iter (fun binding -> refuse (matched ~attempt:{expected with binding} [scan] raw))
+    [binding ^ "/retry";binding ^ "/contract2";"map/combined";" " ^ binding];
+  refuse (matched ~attempt:{expected with baseline=None} [scan] raw);
+  refuse (matched [scan] (Some (envelope ~base:(String.make 40 '3') observations)));
+  refuse (matched [scan] (Some (envelope ~token:" " observations)));
+  refuse (matched [scan] (Some "{"));
+  let wrong = matched [scan] (Some (envelope ~rev:baseline observations)) in
+  refuse wrong;
+  assert_equal [E.Commit_mismatch] (List.map (fun e -> e.E.reason) wrong.invalid_proof);
+  let unexpected = matched [] raw in
+  refuse unexpected;
+  assert_bool "not empty proof" (not (E.not_applicable unexpected));
+  let cache = {scan with key=("product","cache","scan")} in
+  let digest = definition_digest ~sha256:fixture cache.key in
+  refuse (matched [scan] (Some (envelope [series ~digest scan samples])))
+
+let case_partition _ =
+  let other = List.hd (select [check "other"] ["other"]) in
+  let run xs = matched [other;scan] (Some (envelope xs)) in
+  let good = series other [sample 1 "5"] in
+  let s = series scan [sample 2 "7";sample 1 "6"] in
+  let short = run [s;good] in
+  assert_equal [] (paths short);
+  assert_bool "short" (List.for_all E.missing short.checks);
+  let keys m = List.map (fun (c : E.matched) ->
+    c.obligation.key,indices c) m.E.checks in
+  assert_equal [other.key,[1];scan.key,[1;2]] (keys short);
+  assert_equal (keys short) (keys (run [good;series scan [sample 1 "6";sample 2 "7"]]));
+  let dup = run [s;good;series ~digest:"stale" scan []] in
+  assert_equal [other.key,[1];scan.key,[]] (keys dup);
+  assert_equal ["series[0]";"series[2]"] (List.sort compare (paths dup));
+  let dup = run [good;series scan [sample 2 "7";sample 1 "6";{|{"index":2}|};
+                                   sample 0 "3";sample 4 "3"]] in
+  assert_equal [other.key,[1];scan.key,[1]] (keys dup);
+  assert_equal ["series[1].pairs[0]";"series[1].pairs[2]";"series[1].pairs[3]";
+                "series[1].pairs[4]"] (List.sort compare (paths dup));
+  let bad = run ["null";s] in
+  assert_equal [other.key,[];scan.key,[1;2]] (keys bad);
+  assert_bool "position" (List.for_all ((=) "series[0]") (paths bad) && paths bad <> [])
+
 let () = run_test_tt_main ("workload" >::: [
+  "case_attempt" >:: case_attempt;
+  "case_partition" >:: case_partition;
   "case_decode" >:: case_decode;
   "case_required" >:: case_required;
 ])
