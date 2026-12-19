@@ -263,9 +263,92 @@ let case_code_kind _ =
   assert_equal (Some "code") (Cli.parse_flags ["--kind"; "code"]).kind;
   assert_equal "E_USAGE" (code (fun () -> Cli.parse_flags ["--quest"; "code"]))
 
+let parsed = function Ok x -> x | Error es -> assert_failure (String.concat "; " es)
+let lookup_ok = function Ok x -> x | Error e -> assert_failure (Yojson.Safe.to_string e.Gitx.ce_facts)
+let refused expected = function
+  | Error e -> assert_equal expected e.Gitx.ce_code
+  | Ok _ -> assert_failure ("expected " ^ expected)
+
+let lookup_commit = String.make 40 'c'
+let lookup_context =
+  Option.get (Context_spec.default_for_domains ~repo:"host" ~today:"2026-12-19" [Backpack.Llm_tool])
+let lookup_manifest = match Backpack.parse
+  {|{"version":1,"repo":"host","lifecycle":"alpha","execution":{"gate":"host-test"}}|} with
+  | Ok m -> m | Error e -> failwith e
+
+let lookup_snapshot ?(version=1) ?(limit=100) () =
+  let scan = Printf.sprintf {|{"id":"scan","direction":"at_most","limit":%d,"max_spread":0,"repeats":2,
+    "workload":{"operation":"read","phase":"mixed","fixture":"%s","environment":"%s",
+      "load":{"volume":5,"concurrency":2,"mix":[{"operation":"read","weight":80},{"operation":"write","weight":20}]}},
+    "metric":{"name":"logical_scans","comparison":"absolute"},
+    "contributors":[{"quest":"queue","node":"first"}]}|} limit (String.make 64 'a') (String.make 64 'b') in
+  Printf.sprintf {|{"version":%d,"components":[
+    {"id":"front","facets":["cli","missing"],"checks":[%s]},
+    {"id":"back","facets":["ocaml","cli"],"checks":[%s]}]}|} version scan scan
+
+let lookup_book ?(version=1) ?(check="scan") bytes =
+  Printf.sprintf {|{"version":1,"quest":"queue","title":"Demo","tldr":"Queue","bump":"none",
+    "chapters":{"design":{"correctness_radius":"low","perf_radius":"high","blueprint":{
+      "pin":{"path":"blueprints/blueprint.v%d.json","sha256":"%s"},
+      "checks":[{"component":"front","check":"%s"}]}},
+    "nodes":[{"id":"first","title":"Query","intent":"Read","output":"Row",
+      "acceptance":{"objective":"Bound","prove_by":["probe"],"done_when":"ok"}},
+      {"id":"second","title":"Write","intent":"Write","output":"Row",
+      "chapters":{"design":{"blueprint":{"checks":[{"component":"back","check":"scan"}]}}},
+      "acceptance":{"objective":"Bound","prove_by":["measure"],"done_when":"ok"}}]}}|}
+    version (Blueprint.sha256 bytes) check
+
+let lookup_blob ?(version=1) bytes =
+  {Blueprint.revision=lookup_commit; mode="100644"; bytes;
+   repo_path=Printf.sprintf "docs/quests/queue/blueprints/blueprint.v%d.json" version}
+
+let lookup_host ?(check="scan") () =
+  let bytes = lookup_snapshot () in
+  let spec = parsed (Quest_spec.parse_string (lookup_book ~check bytes)) in
+  Result.map (fun book -> {Code_lookup.manifest=lookup_manifest; context=lookup_context;
+    commit=lookup_commit; book=Some book})
+    (Code_lookup.resolve_book ~quest:"queue" ~commit:lookup_commit ~blob:(Some (lookup_blob bytes)) spec)
+
+let case_scoped_checks _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) in
+  let required scope = (lookup_ok (Code_lookup.project host scope)).required in
+  let all = required (Cli.Quest "queue") in
+  assert_equal (`String "host-test") (member "execution.gate" all);
+  assert_equal (`String (Option.get lookup_context.grading).gc_gate_command) (member "grading.gate" all);
+  let checks j = member "checks" j |> to_list in
+  assert_equal ["back","scan";"front","scan"] (List.map (fun c ->
+    member "component" c |> to_string, member "check" c |> to_string) (checks all));
+  let first = List.nth (checks all) 1 in
+  assert_equal (Code_lookup.strings ["first";"second"]) (member "referrers" first);
+  assert_equal ["first"] (member "contributors" first |> to_list |> List.map (fun j -> member "node" j |> to_string));
+  assert_equal (`String lookup_commit) (first |> member "definition" |> member "commit");
+  let one = required (Cli.Node ("queue","first")) in
+  assert_equal 1 (List.length (checks one));
+  assert_equal (Code_lookup.strings ["first"]) (List.hd (checks one) |> member "referrers");
+  assert_equal 1 (List.length (member "acceptance" one |> to_list))
+
+let case_missing_scope _ =
+  let open Yojson.Safe.Util in
+  let host = lookup_ok (lookup_host ()) in
+  refused "E_NOT_FOUND" (Code_lookup.project host (Cli.Node ("queue","code")));
+  refused "E_INVALID_SPEC" (lookup_host ~check:"absent" ());
+  let book = lookup_ok (Code_lookup.resolve_book ~quest:"code" ~commit:lookup_commit ~blob:None
+    (parsed (Quest_spec.parse_string legacy_book))) in
+  let legacy = {host with book=Some book; manifest={host.manifest with execution_gate=None};
+    context={host.context with grading=None}} in
+  let p = lookup_ok (Code_lookup.project legacy (Cli.Quest "code")) in
+  assert_equal [] (List.hd p.components).facets;
+  assert_equal (Code_lookup.strings ["legacy-test"])
+    (p.required |> member "acceptance" |> to_list |> List.hd |> member "prove_by");
+  List.iter (fun k -> assert_equal (`String "undeclared") (member k p.required))
+    ["execution.gate";"grading.gate"]
+
 let () =
   run_test_tt_main
     ("main" >::: [
+       "case_scoped_checks" >:: case_scoped_checks;
+       "case_missing_scope" >:: case_missing_scope;
        "case_code_argv" >:: case_code_argv;
        "case_code_refusals" >:: case_code_refusals;
        "case_code_kind" >:: case_code_kind;
