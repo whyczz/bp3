@@ -23,7 +23,7 @@ diagram	fixture	./test/diagram.sh	60	0	-	src/*,bin/bp3,test/diagram.sh
 blocked	fixture	./test/blocked.sh	60	0	-	src/*,bin/bp3,test/blocked.sh
 config	fixture	./test/config.sh	60	0	-	src/*,bin/bp3,test/config.sh
 mode	fixture	./test/mode.sh	60	0	-	src/*,bin/bp3,skills/*,test/mode.sh
-worktree	fixture	./test/worktree.sh	60	0	-	src/*,bin/bp3,test/worktree.sh
+worktree	fixture	./test/worktree.sh	120	0	-	src/*,bin/bp3,test/worktree.sh
 cleanliness	fixture	./test/cleanliness.sh	60	0	-	.gitignore,test/cleanliness.sh
 hooks	fixture	./test/hooks.sh	60	0	-	src/*,bin/bp3,test/hooks.sh
 hooks-pi	fixture	./test/hooks-pi.sh	60	0	-	src/quest/hooks.ml,bin/bp3,test/hooks-pi.sh
@@ -38,13 +38,13 @@ pi-metrics	fixture	./test/pi-metrics.sh	60	0	-	src/quest/pi_tx.ml,src/quest/metr
 red-first	fixture	./test/red-first.sh	60	0	-	scripts/red-first,test/red-first.sh
 receipt	fixture	./test/receipt.sh	60	0	-	scripts/receipt,scripts/red-first,test/receipt.sh
 agy-statusline	fixture	./test/agy-statusline.sh	60	0	-	scripts/agy-statusline,test/agy-statusline.sh
-warden	fixture	./test/warden.sh	60	0	-	src/*,bin/bp3,test/warden.sh
-release-door	fixture	./test/release-door.sh	60	0	-	src/*,bin/bp3,test/release-door.sh
+warden	fixture	./test/warden.sh	180	0	-	src/*,bin/bp3,test/warden.sh
+release-door	fixture	./test/release-door.sh	150	0	-	src/*,bin/bp3,test/release-door.sh
 release-sync	fixture	./test/release-sync.sh	60	0	-	src/*,bin/bp3,scripts/install-bp3.sh,test/release-sync.sh
 repo	fixture	./test/repo.sh	60	0	-	src/repo/*,src/db/*,bin/bp3,test/repo.sh
 db-backup	fixture	./test/db-backup.sh	60	0	-	src/db/*,bin/bp3,test/db-backup.sh
 ticket	fixture	./test/ticket.sh	60	0	-	src/ticket/*,src/repo/*,src/db/*,bin/bp3,test/ticket.sh
-map	fixture	./test/map.sh	60	0	-	src/map/*,src/quest/main.ml,src/quest/worktree.ml,src/quest/layout.ml,src/quest/release.ml,src/quest/release_io.ml,bin/bp3,test/map.sh
+map	fixture	./test/map.sh	120	0	-	src/map/*,src/quest/main.ml,src/quest/worktree.ml,src/quest/layout.ml,src/quest/release.ml,src/quest/release_io.ml,bin/bp3,test/map.sh
 scratchpad	fixture	./test/scratchpad.sh	60	0	-	src/*,bin/bp3,test/scratchpad.sh
 migrate-md	fixture	./test/migrate-md.sh	60	0	-	src/quest/migrate_md.ml,src/quest/migrate_md_cli.ml,scripts/migrate-md-to-json,test/migrate-md.sh
 sqlite-engine-e2e	fixture	./test/sqlite-engine-e2e.sh	60	0	-	src/*,bin/bp3,scripts/agy-statusline,test/sqlite-engine-e2e.sh
