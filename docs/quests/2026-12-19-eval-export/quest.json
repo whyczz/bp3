@@ -1,0 +1,225 @@
+{
+  "version": 1,
+  "quest": "2026-12-19-eval-export",
+  "status": "proposed",
+  "date": "2026-12-19",
+  "title": "Export reviewed training examples",
+  "tldr": "Produce supervised examples and preference pairs only from explicitly authorized, current evidence.",
+  "bump": "minor",
+  "chapters": {
+    "shape": {
+      "goal": "Produce supervised examples and preference pairs only from explicitly authorized, current evidence.",
+      "preflight_research": {
+        "mode": "waived",
+        "reason": "Shared map preflight includes the installed consumer probe and Cap source survey.",
+        "from_map": "2026-12-19-bp3-owns-shared-evals-lib"
+      },
+      "problem": "A correction is not permission to train. A route is not necessarily the model’s output: Cap predicts topics and tags, then derives destinations.",
+      "demo": [
+        "No grant → no row. Current Sft grant → one prompt/completion. Dpo grant → chosen and rejected only when distinct.",
+        "A new run or revision invalidates the old grant."
+      ],
+      "success_picture": [
+        "Every row uses an exact approved historical prompt and valid host targets. No implied approval from passing."
+      ]
+    },
+    "scope": {
+      "in": [
+        "Typed projection, explicit exclusions, fixed training formats, bounded deterministic output."
+      ],
+      "out": [
+        "Reconstructing prompts, uploading, file or database writes, training, policy inferred from raw JSON."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "A consistent host snapshot: one latest observation per case, optional format-specific grant and an explicit encoder for the requested export. The host authorizes this operation before calling either projection; a stored grant alone never triggers export."
+      ],
+      "outputs": [
+        "Typed Sft or Dpo examples ordered by case ID, with exclusion counts kept separately. Derive emitted count from examples. Optional serializer returns UTF-8 JSON lines (empty = zero bytes), never a diagnostic or metadata line."
+      ],
+      "error_codes": [
+        "Error Duplicate_case, Invalid_text or Too_large → no batch. Skip Pending_review | Not_granted | Stale_grant | No_context | Ambiguous | Unrepresentable | Identical."
+      ]
+    },
+    "design": {
+      "layout": [
+        "evals/export.ml",
+        "evals/export.mli",
+        "test/unit/eval_export/**"
+      ],
+      "summary": "Separate typed projections with one eligibility check. Only the optional serializer knows JSON. No review dependency.",
+      "data_models": [
+        "type sft = { prompt : string; completion : string }. type dpo = { prompt : string; chosen : string; rejected : string }. A supervised example does not require a rejected prediction.",
+        "type 'a batch = { examples : 'a list; skipped : counts }. Host encoder builds one approved target against an exact original prompt or returns No_context, Ambiguous or Unrepresentable."
+      ],
+      "state_machine": [
+        "Stateless. Capture all inputs from the same read snapshot. A later edit or replay excludes future exports until fresh approval. Already released bytes cannot be recalled."
+      ],
+      "functions": [
+        "Bp3.Export.project_sft and project_dpo take explicit typed encoders and return sft batch or dpo batch results. Both authorize before invoking encoders. Only Dpo means the reviewer explicitly preferred the answer over the original.",
+        "sft_jsonl / dpo_jsonl are pure optional serializers. Validate every emitted field as UTF-8. No replacement characters on malformed input; return Invalid_text."
+      ],
+      "names": [
+        "Sft = supervised fine-tuning; Dpo = direct preference optimization; rejection = original model output on the same input."
+      ],
+      "concepts": [
+        "The host owns prompt fidelity. A route correction with no unique topic-level target cannot be used as a training label."
+      ],
+      "pseudocode": [
+        "Sort by case ID, reject adjacent duplicates before filtering. One reason per case: Pending_review → Not_granted (absent/wrong format) → Stale_grant (different stamp) → host exclusion → Identical (Dpo only).",
+        "Before allocating an encoded line, scan for exact escaped UTF-8 length including punctuation and LF, decrementing remaining capacity without overflow. No partial buffer on error."
+      ],
+      "diagrams": [
+        {
+          "title": "Release path",
+          "format": "ascii",
+          "lines": [
+            "typed snapshots --> permission --> host targets --> Sft or Dpo lines"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Derive training data from the terminal screen.",
+          "why_rejected": "The current vocabulary and displayed routing do not prove what the model saw."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Oversized export or broken sink",
+          "mitigation": "A serializer refuses before allocating a line beyond the remaining 64 MiB batch allowance. The host handles writes and final flush and must discard a partial destination."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Format",
+        "before": "Any reviewed answer is exportable.",
+        "after": "Only one explicitly granted format per exact stamp. Dpo requires conscious preference and distinct model outputs.",
+        "date": "2026-12-19"
+      },
+      {
+        "topic": "Shadow review: bounded-serialization",
+        "before": "Early serialization can exhaust memory and treat malformed text as valid.",
+        "after": "Keep projections typed, require no negative for Sft, account for escaped bytes before allocation and test invalid input and exclusion precedence.",
+        "date": "2026-12-19"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "node-export-1-filter-authorized-runs",
+        "node": "export.1",
+        "title": "filter-authorized-runs",
+        "tldr": "Check grants against the current run, revision and requested format before encoding.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Write evals/export.mli first, then a typed caller and tests, then export.ml. Check duplicate identity before filtering. Expose two typed projections with a common authorization function, one exclusion per case. Test Sft with no rejected target, stale stamp, overlapping refusals and unrepresentable labels.",
+        "output": "evals/export.ml and .mli, test/unit/eval_export",
+        "acceptance": {
+          "objective": "Check grants against the current run, revision and requested format before encoding.",
+          "prove_by": [
+            "dune runtest test/unit/eval_export",
+            "Count encoder calls for pending, denied, stale and wrong-format rows.",
+            "make check; make check-full",
+            "Check emitted + exclusions = input count, duplicate precedence even on two denied rows, and grant invalidation on replay with preserved revision.",
+            "Document which exclusions prevent a call to the encoder. Exercise the public projection with one approved example and one denied example whose encoder must never run."
+          ],
+          "done_when": "No unauthorized call occurs. Replay and regrade invalidate previously usable grants.",
+          "trace": [
+            "evals/export.ml and .mli, test/unit/eval_export",
+            "export.1"
+          ]
+        }
+      },
+      {
+        "id": "node-export-2-encode-model-targets",
+        "node": "export.2",
+        "title": "encode-model-targets",
+        "tldr": "Serialize model targets as deterministic supervised examples or explicit preference pairs.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-export-1-filter-authorized-runs"
+        ],
+        "intent": "Serialize typed rows only. Bound actual encoded output including escaping and LF; no placeholder decoding or implicit stdout. Keep serializer independent of selection.",
+        "output": "evals/export.ml and .mli, test/unit/eval_export",
+        "acceptance": {
+          "objective": "Serialize model targets as deterministic supervised examples or explicit preference pairs.",
+          "prove_by": [
+            "dune runtest test/unit/eval_export",
+            "Decode the golden rows and verify exact field sets. Reverse input; compare bytes. Check 67,108,864 bytes including LF and one byte over.",
+            "make check; make check-full",
+            "Inject invalid UTF-8 into every target field and a single oversized escape-heavy row. Check Invalid_text and Too_large without emitting a partial batch."
+          ],
+          "done_when": "No equal DPO pair, IDs or metadata leak into rows. Denied duplicates still fail and no invalid batch emits a prefix.",
+          "trace": [
+            "evals/export.ml and .mli, test/unit/eval_export",
+            "export.2"
+          ]
+        }
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "review-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Does this change authorize a command or add a dependency?",
+          "evidence": "context.json#chapters.rules; scripts/check-constraints:250-258",
+          "disposition": "settled",
+          "resolution": "Use existing OCaml, Dune and signed libraries only. No foreign writes or new command."
+        },
+        {
+          "id": "review-2",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "How do we keep the interface readable?",
+          "evidence": "Map README and export.1",
+          "disposition": "settled",
+          "resolution": "The Sft and Dpo records list the exact fields a reviewer approves."
+        },
+        {
+          "id": "review-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "What can be deleted?",
+          "evidence": "Scope and entry simplifier: bounded-serialization",
+          "disposition": "settled",
+          "resolution": "Provider registries, ambient history and automatic grants."
+        },
+        {
+          "id": "review-4",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Can the engine know about an application?",
+          "evidence": "eval-consumer acceptance, proof.1 and proof.2",
+          "disposition": "settled",
+          "resolution": "Keep route labels, storage, prompts and CLI behavior outside shared code. Compile the interface with unrelated domains."
+        },
+        {
+          "id": "exit-1",
+          "rule_id": "red-chair.bounded-serialization",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Early serialization can exhaust memory and treat malformed text as valid.",
+          "evidence": "Cold exit against docs/quests/2026-12-19-eval-export/quest.json",
+          "disposition": "settled",
+          "resolution": "Keep projections typed, require no negative for Sft, account for escaped bytes before allocation and test invalid input and exclusion precedence."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.craft",
+        "context.json#chapters.rules",
+        "context.json#chapters.terms"
+      ]
+    }
+  }
+}

@@ -1,0 +1,227 @@
+{
+  "version": 1,
+  "quest": "2026-12-19-eval-consumer",
+  "status": "proposed",
+  "date": "2026-12-19",
+  "title": "Prove the installed library with Cap",
+  "tldr": "Compile a separate consumer against the installed package and check routing semantics against real Cap source.",
+  "bump": "none",
+  "chapters": {
+    "shape": {
+      "goal": "Compile a separate consumer against the installed package and check routing semantics against real Cap source.",
+      "preflight_research": {
+        "mode": "waived",
+        "reason": "Shared map preflight includes the installed consumer probe and Cap source survey.",
+        "from_map": "2026-12-19-bp3-owns-shared-evals-lib"
+      },
+      "problem": "A local Dune test can pass even when the package cannot be installed. Cap also needs domain-specific comparison, not generic equality.",
+      "demo": [
+        "Build @install; install bp3 into a private prefix; link a separate project using (libraries bp3.evals).",
+        "Run Cap routing fixtures offline. Pending, ignored tags, exact tags and swapped mailboxes must match the existing scorer."
+      ],
+      "success_picture": [
+        "A clean consumer sees only installed interfaces. A newcomer can read one page and build the example.",
+        "A dated proof distinguishes the actual source check from the later production Cap rollout."
+      ]
+    },
+    "scope": {
+      "in": [
+        "Standalone compile proof, reproducible typed example, optional-source harness and required pinned Cap evidence before handoff."
+      ],
+      "out": [
+        "Editing Cap, modifying a global switch, publishing opam packages, real inputs, provider inference, running production databases."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Fresh temporary prefix and independent Dune root, explicit path to local Cap checkout containing 220495857581abad01d70d8b537d02ed20e7af3a. Use git archive or git show at that commit, never the working tree.",
+        "The probe allocates its own empty private prefix and two workspace roots. Run an installed-only test under the normal runtest alias by copying explicitly declared Dune inputs into a disposable producer root, never recursively building the parent. Set each child cwd and --root, clear inherited Dune workspace variables, and clean up on every exit."
+      ],
+      "outputs": [
+        "OCaml test executable(s), self-contained caller example and concise installation/ownership guide. Report version, source hash, loaded library path and test outcomes without private data."
+      ],
+      "error_codes": [
+        "Fail on an ambient library, unexpected installed units, missing pinned input in the real proof, mismatch or skipped proof. Routine repository tests do not require sibling repositories."
+      ]
+    },
+    "design": {
+      "layout": [
+        "evals/README.md",
+        "test/unit/eval_consumer/**"
+      ],
+      "summary": "Tests in bp3; no cross-repository mutations. One hermetic synthetic caller plus an explicitly invoked real-source probe. All test logic in OCaml; use Dune stanzas and direct argv for build commands.",
+      "data_models": [
+        "Routing maps typed routes, unmatched topics and tags option. Keep address/topic pairs intact. No leaked Cap types in the public signature."
+      ],
+      "state_machine": [
+        "Fresh prefix → install → inspect metadata → compile outside workspace → compare to pinned sources → cleanup. Never write to a global switch."
+      ],
+      "functions": [
+        "Consumer uses module Routing_eval = Bp3.Evals.Make (Routing). Supply a typed adapter at the edge to Classifier.preview and Eval.score. Separately test the shared transitions with an in-memory host.",
+        "Record exact origin and compiler version. Only --cap PATH is optional; proof.2 requires it. Missing or unrelated errors are not evidence of the expected negative."
+      ],
+      "names": [
+        "Consumer = separate Dune project; parity = same verdict and differences for the same inputs."
+      ],
+      "concepts": [
+        "Dune link name, package name and OCaml module path are distinct. Source compatibility proves neither an installed Cap binary nor approval for a new command."
+      ],
+      "pseudocode": [
+        "Build a disposable consumer using the installed prefix; verify origin, exercise typed calls, compare expected fixtures, remove temporary files."
+      ],
+      "diagrams": [
+        {
+          "title": "External proof",
+          "format": "ascii",
+          "lines": [
+            "bp3 checkout --> temp prefix --> different Dune root",
+            "                                  + pinned Cap modules"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Use only a workspace test.",
+          "why_rejected": "It could silently use private modules or an ambient install."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "An ambient install hides a broken package.",
+          "mitigation": "Require an isolated negative build, fresh positive root, verified origin and a repeatable typed caller. No global pin."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Adoption",
+        "before": "Treat an example app as a deployed integration.",
+        "after": "Prove consumption against pinned real source; keep command rollout and package authorization in Cap.",
+        "date": "2026-12-19"
+      },
+      {
+        "topic": "Shadow review: dune-environment-leak",
+        "before": "dune exec can inject workspace libraries, and naive equality misses routing order rules.",
+        "after": "Sanitize search paths; reject ambient positives. Compare permuted lists and multiple differences against pinned Cap.",
+        "date": "2026-12-19"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "node-proof-1-link-external-consumer",
+        "node": "proof.1",
+        "title": "link-external-consumer",
+        "tldr": "Compile a fresh caller using only the installed public library and its declared dependencies.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Create isolated roots. Run in-workspace typed smoke tests routinely. Provide an OCaml external probe invoked outside nested Dune builds; reject ambient fallback and test the negative case without the prefix. The synthetic caller is the compiled guide example and second domain. Run unconditionally. Use a clean env allowlist: no inherited DUNE_SOURCEROOT, INSIDE_DUNE, workspace paths or OCAMLPATH. Supply the selected toolchain and only the new prefix for bp3.evals.",
+        "output": "test/unit/eval_consumer",
+        "acceptance": {
+          "objective": "Compile a fresh caller using only the installed public library and its declared dependencies.",
+          "prove_by": [
+            "dune runtest test/unit/eval_consumer",
+            "dune exec test/unit/eval_consumer/probe.exe",
+            "make check; make check-full",
+            "Prove the regular runtest alias exercises the installed-only path by breaking public_name in an isolated test copy. A local private library or stale site installation cannot satisfy the probe.",
+            "Clean negative consumer must fail specifically with Library \"bp3.evals\" not found. If ambient packages interfere, fail the proof, not a false success. Verify the positive build resolves inside the intended prefix.",
+            "Build the guide caller using only the installed public interfaces. In a separate negative fixture, reference a real implementation helper omitted from its .mli. Require an unbound value diagnostic naming that helper, not a missing package or unrelated error."
+          ],
+          "done_when": "Independent project links and exercises all three modules; no bp3_quest dependency. Missing intended prefix fails closed.",
+          "trace": [
+            "test/unit/eval_consumer",
+            "proof.1"
+          ]
+        }
+      },
+      {
+        "id": "node-proof-2-verify-cap-routing",
+        "node": "proof.2",
+        "title": "verify-cap-routing",
+        "tldr": "Prove compatibility with pinned Cap code and write the short OCaml adoption guide.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-proof-1-link-external-consumer"
+        ],
+        "intent": "Extract classifier.ml, eval.ml and store.ml into the temporary project. Exercise synthetic predictions and corrected answers, no DB. Reuse the compiled example from proof.1 and add only pinned Cap parity here. Document following Cap work including signed surfaces, storage and exact prompt capture.",
+        "output": "test/unit/eval_consumer + evals/README.md",
+        "acceptance": {
+          "objective": "Prove compatibility with pinned Cap code and write the short OCaml adoption guide.",
+          "prove_by": [
+            "dune runtest test/unit/eval_consumer",
+            "dune exec test/unit/eval_consumer/probe.exe -- --cap \"$CAP_CHECKOUT\"",
+            "Compare pass/fail and exact reasons for pending, correct, ignored tags, explicit empty tags, swapped routes and unmatched topics. Report SHA and install path.",
+            "make check; make check-full",
+            "Include permuted mailbox, topic and tag order (must pass) plus a simultaneous routes/unmatched/tags mismatch (compare exact ordered reasons with Cap)."
+          ],
+          "done_when": "A pinned-source transcript and compiled documentation example exist. A missing checkout blocks this proof, not ordinary CI. No claim that cap evals has shipped.",
+          "trace": [
+            "test/unit/eval_consumer + evals/README.md",
+            "proof.2"
+          ]
+        }
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "review-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Does this change authorize a command or add a dependency?",
+          "evidence": "context.json#chapters.rules; scripts/check-constraints:250-258",
+          "disposition": "settled",
+          "resolution": "Use existing OCaml, Dune and signed libraries only. No foreign writes or new command."
+        },
+        {
+          "id": "review-2",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "How do we keep the interface readable?",
+          "evidence": "Map README and proof.1",
+          "disposition": "settled",
+          "resolution": "Compile the one-page caller example as the unrelated domain; reuse it in the guide."
+        },
+        {
+          "id": "review-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "What can be deleted?",
+          "evidence": "Scope and entry simplifier: dune-environment-leak",
+          "disposition": "settled",
+          "resolution": "Global installation, source vendoring and live user data."
+        },
+        {
+          "id": "review-4",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Can the engine know about an application?",
+          "evidence": "eval-consumer acceptance, proof.1 and proof.2",
+          "disposition": "settled",
+          "resolution": "Keep route labels, storage, prompts and CLI behavior outside shared code. Compile the interface with unrelated domains."
+        },
+        {
+          "id": "exit-1",
+          "rule_id": "red-chair.dune-environment-leak",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "dune exec can inject workspace libraries, and naive equality misses routing order rules.",
+          "evidence": "Cold exit against docs/quests/2026-12-19-eval-consumer/quest.json",
+          "disposition": "settled",
+          "resolution": "Sanitize search paths; reject ambient positives. Compare permuted lists and multiple differences against pinned Cap."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.craft",
+        "context.json#chapters.rules",
+        "context.json#chapters.terms"
+      ]
+    }
+  }
+}

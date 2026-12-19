@@ -1,0 +1,276 @@
+{
+  "version": 1,
+  "id": "2026-12-19-bp3-owns-shared-evals-lib",
+  "title": "Shared evals as a native OCaml library",
+  "tldr": "Link bp3.evals into an app without inheriting the quest engine, another database or a CLI.",
+  "status": "proposed",
+  "context": "Native OCaml first. In the bp3 checkout, evals/ is the library; consumers link bp3.evals. First host: Cap. Consumer adoption stays in its own repo and needs its own authorization.",
+  "refs": [
+    "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md",
+    "dune-project",
+    "context.json"
+  ],
+  "shared_context": {
+    "prose": "Start with the map README. Write each public .mli first, then a caller and tests, then the .ml. Keep domain state and effects in the app. No user data in tests.",
+    "diagrams": [
+      {
+        "title": "Dependency direction",
+        "format": "ascii",
+        "lines": [
+          "Host: domain types + existing storage + CLI",
+          "                 |  links bp3.evals",
+          "                 v",
+          "        Bp3.Review    Bp3.Export",
+          "                 \\    /",
+          "                Bp3.Evals",
+          "No calls back into bp3. No shared database."
+        ]
+      }
+    ]
+  },
+  "tracks": [
+    {
+      "id": "engine",
+      "title": "Typed evaluation",
+      "context": "Installable package and common types."
+    },
+    {
+      "id": "features",
+      "title": "Independent features",
+      "context": "Both use the shared evidence and scoring types. Neither depends on the other."
+    },
+    {
+      "id": "proof",
+      "title": "Consumption",
+      "context": "Out-of-tree integration against the installed package."
+    }
+  ],
+  "overlap_files": [],
+  "quests": [
+    {
+      "slug": "2026-12-19-eval-cases",
+      "label": "1.1",
+      "track": "engine",
+      "summary": "Give every host the same typed scoring and comparison rules while keeping domain judgments local.",
+      "depends_on": [],
+      "owns": [
+        "dune-project",
+        "evals/dune",
+        "evals/evals.ml",
+        "evals/evals.mli",
+        "test/unit/eval_cases/**"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-19-eval-export",
+      "label": "2.1",
+      "track": "features",
+      "summary": "Produce supervised examples and preference pairs only from explicitly authorized, current evidence.",
+      "depends_on": [
+        "2026-12-19-eval-cases"
+      ],
+      "owns": [
+        "evals/export.ml",
+        "evals/export.mli",
+        "test/unit/eval_export/**"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-19-eval-review",
+      "label": "2.2",
+      "track": "features",
+      "summary": "Reuse one terminal review loop without taking ownership of the host’s editor, predictions or storage.",
+      "depends_on": [
+        "2026-12-19-eval-cases"
+      ],
+      "owns": [
+        "evals/review.ml",
+        "evals/review.mli",
+        "test/unit/eval_review/**"
+      ],
+      "manual": false
+    },
+    {
+      "slug": "2026-12-19-eval-consumer",
+      "label": "3.1",
+      "track": "proof",
+      "summary": "Compile a separate consumer against the installed package and check routing semantics against real Cap source.",
+      "depends_on": [
+        "2026-12-19-eval-export",
+        "2026-12-19-eval-review"
+      ],
+      "owns": [
+        "evals/README.md",
+        "test/unit/eval_consumer/**"
+      ],
+      "manual": false
+    }
+  ],
+  "chapters": {
+    "shape": {
+      "problem": "A standalone tool forces Cap to import its own data into a second store. Exact JSON equality also loses the distinction between ignored and empty tags.",
+      "goal": "Link bp3.evals into an app without inheriting the quest engine, another database or a CLI.",
+      "demo": [
+        "In Cap: add bp3.evals to libraries, then module Eval = Bp3.Evals.Make (Routing).",
+        "A pending run gets a corrected answer and fails. A replay passes; the older run remains inspectable. No delivery or training occurs.",
+        "Future host UX: cap evals opens a typed review. Today cap eval tui remains the actual command."
+      ],
+      "success_picture": [
+        "One readable signature and one worked consumer. No installed quest engine, second source of truth, JSON adapter protocol or standalone app.",
+        "Both feature branches build independently. External consumer proves the package is usable; the separate Cap rollout must prove the actual command.",
+        "Routine dune runtest includes an isolated installation test. The real Cap source probe is additional handoff evidence, never silently skipped."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "bp3 8fb687fc, alpha, no domains/tools. Cap 2204958 src/{classifier,eval,store,terminal,eval_tui,cli}.ml and test/{classify,mail_eval,tui}.sh: one key per case, replay adds runs, deliveries reference runs. The prior proposed producer contract in esc3 is an optional edge format. Direct Dune installation and typed scoring tested with real Cap sources; see the map README. A consumer inside the same Dune workspace would not prove installation.",
+        "files_read": [
+          "backpack.json",
+          "context.json",
+          "dune-project",
+          "Makefile",
+          "scripts/check-constraints",
+          "scripts/red-first",
+          "src/quest/dune",
+          "src/db/db.ml",
+          "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://dune.readthedocs.io/en/stable/reference/dune/library.html",
+            "takeaway": "public_name identifies the installable library; name sets its OCaml wrapper. Test both outside the workspace."
+          },
+          {
+            "source": "https://huggingface.co/docs/trl/en/dataset_formats",
+            "takeaway": "Explicit prompt/completion or prompt/chosen/rejected are output formats, not core types."
+          }
+        ],
+        "constraints_challenged": [
+          "Slash is for the directory. Dune 3.25 rejected bp3/evals as a package. Package bp3 with public_name bp3.evals and name bp3 worked.",
+          "Sharing logic does not require sharing SQL, hosting a service or adding bp3 commands. JSON is not a domain type.",
+          "Mixed domain hooks are unnecessary. A scoring-only host need not supply a terminal, model, training codec or persistence."
+        ]
+      }
+    },
+    "contract": {
+      "inputs": [
+        "Typed domain module, host-owned evidence, explicit effects and optional export authorization."
+      ],
+      "outputs": [
+        "Installed Dune library bp3.evals, namespace Bp3, typed verdicts, terminal review and deterministic training rows."
+      ],
+      "error_codes": [
+        "Library results, not exit codes. Hosts translate stale, unavailable, invalid and output failures at their own boundary."
+      ]
+    },
+    "design": {
+      "summary": "Use one wrapped library with automatic module discovery. Only wave 1 edits Dune metadata. Wave 2 adds disjoint module pairs; neither depends on the other. Wave 3 exercises the installed result.",
+      "data_models": [
+        "A case is one input. A run is one prediction. A review contains the current human answer. A grant is permission for one format at one run and review revision."
+      ],
+      "state_machine": [
+        "The host increments the review revision on every grade or permission change, including withdrawal. Replay preserves that revision and answer, but issues a fresh run ID. Either change invalidates earlier grants."
+      ],
+      "functions": [
+        "Bp3.Evals.Make(D).score and compare; Bp3.Review.step and run; Bp3.Export.project_sft and project_dpo."
+      ],
+      "layout": [
+        "evals/ at checkout root. All public modules have .mli files and a worked OCaml call. No separate framework or service."
+      ],
+      "names": [
+        "bp3 = Dune package; bp3.evals = link name; Bp3.Evals = OCaml module."
+      ],
+      "concepts": [
+        "A functor takes a module of types and functions and builds a specialized module. The app supplies meaning; the library controls common transitions."
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Interface first",
+        "before": "A caller may have to read the implementation to learn the API.",
+        "after": "Design each .mli before its .ml. Document the types, effects and failure cases. Test the public contract through a caller and keep helpers private.",
+        "owner_words": "lgtm, let's write this up",
+        "date": "2026-12-19"
+      },
+      {
+        "topic": "Native consumption",
+        "before": "Private libraries, generic JSON imports and standalone CLI.",
+        "after": "Direct Dune dependency, typed interfaces and host command. No new approval implied for Cap.",
+        "date": "2026-12-19"
+      },
+      {
+        "topic": "Distribution",
+        "before": "Assume opam pinning already works.",
+        "after": "Prove a local Dune install first. No tracked .opam files, publication or global switch changes. Pinning remains future work.",
+        "date": "2026-12-19"
+      },
+      {
+        "topic": "Shadow review: installed-proof-gate",
+        "before": "An in-workspace compilation could mask broken installation.",
+        "after": "Make the isolated installed-only smoke part of routine runtest, with mandatory pinned Cap handoff separately.",
+        "date": "2026-12-19"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "review-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Does this change authorize a command or add a dependency?",
+          "evidence": "context.json#chapters.rules; scripts/check-constraints:250-258",
+          "disposition": "settled",
+          "resolution": "No new third-party dependency or bp3 command. Before exposing the first public library, resolve the owner signoff under context.json#chapters.rules separately. Cap must sign its own dependency and command. This plan changes neither Repo Book."
+        },
+        {
+          "id": "review-2",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "How do we keep the interface readable?",
+          "evidence": "Map README and consumer proof.1",
+          "disposition": "settled",
+          "resolution": "One package, three public modules, no CLI; see README naming table."
+        },
+        {
+          "id": "review-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "What can be deleted?",
+          "evidence": "Scope and entry simplifier: installed-proof-gate",
+          "disposition": "settled",
+          "resolution": "Delete the standalone CLI, separate database and mandatory JSON bridge."
+        },
+        {
+          "id": "review-4",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Can the engine know about an application?",
+          "evidence": "eval-consumer acceptance, proof.1 and proof.2",
+          "disposition": "settled",
+          "resolution": "Keep route labels, storage, prompts and CLI behavior outside shared code. Compile the interface with unrelated domains."
+        },
+        {
+          "id": "exit-1",
+          "rule_id": "red-chair.installed-proof-gate",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An in-workspace compilation could mask broken installation.",
+          "evidence": "Cold exit against docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
+          "disposition": "settled",
+          "resolution": "Make the isolated installed-only smoke part of routine runtest, with mandatory pinned Cap handoff separately."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.craft",
+        "context.json#chapters.rules",
+        "context.json#chapters.terms"
+      ]
+    }
+  }
+}

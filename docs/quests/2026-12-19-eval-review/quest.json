@@ -1,0 +1,242 @@
+{
+  "version": 1,
+  "quest": "2026-12-19-eval-review",
+  "status": "proposed",
+  "date": "2026-12-19",
+  "title": "Review cases in the host application",
+  "tldr": "Reuse one terminal review loop without taking ownership of the host’s editor, predictions or storage.",
+  "bump": "minor",
+  "chapters": {
+    "shape": {
+      "goal": "Reuse one terminal review loop without taking ownership of the host’s editor, predictions or storage.",
+      "preflight_research": {
+        "mode": "waived",
+        "reason": "Shared map preflight includes the installed consumer probe and Cap source survey.",
+        "from_map": "2026-12-19-bp3-owns-shared-evals-lib"
+      },
+      "problem": "Cap already owns a store and route editor. A second database or generic JSON form would lose replay history and native choices.",
+      "demo": [
+        "Future Cap host: cap evals → select lift instead of plan → confirm grade only → original run fails; replay appends a run.",
+        "If another reviewer saved first, the open editor discards its draft and reloads."
+      ],
+      "success_picture": [
+        "A second domain supplies different choices without editing the library. Cancel, stale and EOF cannot commit a grade."
+      ]
+    },
+    "scope": {
+      "in": [
+        "Pure review state, typed host effects, native editor, terminal IO, reviewed answer and grant changes."
+      ],
+      "out": [
+        "Database schema, CLI parsing, model execution, delivery, Cap changes or a separate app."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Current typed observation + host-rendered evidence and editor choices. Host implements load, save, replay and key/answer conversion. Interactive input requires a terminal; host checks availability."
+      ],
+      "outputs": [
+        "Pure transitions and explicit effects. Terminal keys on stdin, screen on stderr, typed summary returned to the host for stdout. No capture text on stdout."
+      ],
+      "error_codes": [
+        "Typed Stale | Busy | Missing | Invalid_answer | Unavailable. Never retry a decision automatically. A stale draft is dropped, not silently applied."
+      ]
+    },
+    "design": {
+      "layout": [
+        "evals/review.ml",
+        "evals/review.mli",
+        "test/unit/eval_review/**"
+      ],
+      "summary": "Bp3.Review is an OCaml state machine with a thin terminal driver. The app supplies functions in a typed record. It keeps the database, model, domain choices, custom editor and status translation.",
+      "data_models": [
+        "state = { selected : observation; screen : screen; help : bool }. screen = Browse | Edit of draft | Grant of answer | Confirm of decision. Help is a nonrecursive overlay. Derive every expected stamp from selected only.",
+        "Decision = Save of answer * format option | Withdraw. None is grade only; Dpo means explicitly preferring the reviewed model target. Withdraw preserves the answer.",
+        "Effect = Load of navigation | Save_expected of stamp * decision | Replay_expected of stamp | Quit. navigation = First | Previous of case_id | Next of case_id | Reload of case_id. Typed outcomes only. The host snapshots the ordered ID queue at start, not a mutable cursor in a database."
+      ],
+      "state_machine": [
+        "Browse → Edit → Grant → Confirm. Only explicit confirmation emits Save_expected. Withdrawal also requires confirmation. Cancel, q and EOF discard local work.",
+        "Host atomically compares the latest run and revision with the displayed stamp, updates answer + permission together and increments revision. Bind any new grant to the resulting stamp. Reject unauthorized or ambiguous grants without a write.",
+        "Replay uses the host classifier outside a transaction. Recheck stamp before appending. Keep the key, change the latest run and clear permission. Never deliver.",
+        "First selects the first pending item or reports empty. j/k step next/previous, clamped at bounds. Skip and successful grade advance; at the last item finish with a summary. Replay success and stale save discard the draft and reload the same case. Replay failure keeps the displayed evidence. A vanished case advances without saving. Withdrawal preserves the answer and increments revision.",
+        "On writes: Stale → reload the same case; Missing → advance; Busy or Invalid_answer → Browse on prior observation with warning; Unavailable → exit with typed error. On loads: empty/end → summary, vanished item → advance; other errors → typed exit. No automatic replay or save retry."
+      ],
+      "functions": [
+        "step : state -> key -> state * effect option; run ~host ~terminal → (summary,error) result. Parameterize observations and callbacks with host types. Clear confirmation before dispatch; another save requires a new confirmation.",
+        "Host normal keys: j/k move, a accept predicted, e edit, s skip, r replay, w withdraw, ? help, q quit. In edit, host consumes editor keys; Esc unwinds one level. Confirm defaults to cancel."
+      ],
+      "names": [
+        "Draft = local uncommitted selection; stamp = the version the reviewer actually saw."
+      ],
+      "concepts": [
+        "The library requests a save. Only the host can perform the atomic change in its existing store. No transaction spans user input or inference."
+      ],
+      "pseudocode": [
+        "render current view → read key → step → dispatch optional effect → reload on success or stale. Restore terminal with Fun.protect."
+      ],
+      "diagrams": [
+        {
+          "title": "Narrow terminal, 40 columns",
+          "format": "ascii",
+          "lines": [
+            "c1 run r1   pending",
+            "Did three sets",
+            "predicted: plan",
+            "answer: lift",
+            "[e] edit [s] skip [?] help"
+          ]
+        },
+        {
+          "title": "Wide terminal, 100 columns",
+          "format": "ascii",
+          "lines": [
+            "c1/r1 | Did three sets | predicted: plan | answer: lift",
+            "j/k move  a accept  e edit  s skip  r replay  w withdraw  ? help  q quit"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Own a second SQLite database.",
+          "why_rejected": "Cap deliveries reference its runs. Duplicating ownership breaks the relation."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Unsafe private terminal content or abrupt exit",
+          "mitigation": "Escape controls, wrap/page long values, stack below 80 columns, restore terminal and previous handlers on exceptions, EOF and handled signals. No refresh of stale drafts."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Editor",
+        "before": "The shared app edits generic JSON.",
+        "after": "The host defines typed choices. Reuse the review loop, not the application’s vocabulary.",
+        "date": "2026-12-19"
+      },
+      {
+        "topic": "Shadow review: unbound-observation",
+        "before": "Confirmation could target a newer observation or remain armed after callback failure.",
+        "after": "Carry the immutable observation in state. Specify navigation and recovery per error. Interrupt an isolated child to verify cleanup.",
+        "date": "2026-12-19"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "node-review-1-guard-review-effects",
+        "node": "review.1",
+        "title": "guard-review-effects",
+        "tldr": "Drive native editing, replay and permission changes with an explicit typed state machine.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Write evals/review.mli first, then a typed caller and tests, then review.ml. Expose the transition and typed callbacks. Use an in-memory host with competing writers; unknown commands must not cause a save.",
+        "output": "evals/review.ml and .mli, test/unit/eval_review",
+        "acceptance": {
+          "objective": "Drive native editing, replay and permission changes with an explicit typed state machine.",
+          "prove_by": [
+            "dune runtest test/unit/eval_review",
+            "Race two saves, replay during an edit, and withdraw on a custom key. Compare the complete host state after each step.",
+            "make check; make check-full",
+            "Use three cases: attempt both bounds, skip the middle, hit stale on the last, replay twice and check fresh IDs, withdraw, then finish. Check empty and vanished selections.",
+            "Change the latest run between edit and confirmation; capture the submitted original stamp. Inject every error at save/replay, assert next state and exactly one callback.",
+            "Document which keys only change local state and which request a host effect. Exercise step from a caller: cancellation emits no write and confirmation carries the displayed stamp."
+          ],
+          "done_when": "Only one writer wins. Replaying retains the key and invalidates permission. Cancel and stale input cannot mutate state.",
+          "trace": [
+            "evals/review.ml and .mli, test/unit/eval_review",
+            "review.1"
+          ]
+        }
+      },
+      {
+        "id": "node-review-2-drive-terminal-review",
+        "node": "review.2",
+        "title": "drive-terminal-review",
+        "tldr": "Render native choices and safely return terminal control to the application.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-review-1-guard-review-effects"
+        ],
+        "intent": "Use explicit terminal callbacks for keys, dimensions and display. Supply an OCaml Unix terminal driver or host binding; keep domain rendering separate. Document help and all active keys.",
+        "output": "evals/review.ml and .mli, test/unit/eval_review",
+        "acceptance": {
+          "objective": "Render native choices and safely return terminal control to the application.",
+          "prove_by": [
+            "dune runtest test/unit/eval_review",
+            "Run 40/100-column scripted screens with control characters, editor focus, quit, EOF and simulated failures. Assert cleanup and stream ownership.",
+            "make check; make check-full",
+            "In an isolated OCaml Unix child install a sentinel handler; interrupt the review driver. Verify previous signal handler and terminal settings restored. Exercise the host terminal binding on a real terminal as well as injected IO."
+          ],
+          "done_when": "No private screen reaches stdout. The same transition code runs for two domains, no generic JSON editor or package CLI.",
+          "trace": [
+            "evals/review.ml and .mli, test/unit/eval_review",
+            "review.2"
+          ]
+        }
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "review-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Does this change authorize a command or add a dependency?",
+          "evidence": "context.json#chapters.rules; scripts/check-constraints:250-258",
+          "disposition": "settled",
+          "resolution": "Use existing OCaml, Dune and signed libraries only. No foreign writes or new command."
+        },
+        {
+          "id": "review-2",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "How do we keep the interface readable?",
+          "evidence": "Map README and review.1",
+          "disposition": "settled",
+          "resolution": "Read the state and transition beside the two terminal layouts; test both widths."
+        },
+        {
+          "id": "review-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "What can be deleted?",
+          "evidence": "Scope and entry simplifier: unbound-observation",
+          "disposition": "settled",
+          "resolution": "Separate review DB, generic form language and implicit retries."
+        },
+        {
+          "id": "review-4",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Can the engine know about an application?",
+          "evidence": "eval-consumer acceptance, proof.1 and proof.2",
+          "disposition": "settled",
+          "resolution": "Keep route labels, storage, prompts and CLI behavior outside shared code. Compile the interface with unrelated domains."
+        },
+        {
+          "id": "exit-1",
+          "rule_id": "red-chair.unbound-observation",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Confirmation could target a newer observation or remain armed after callback failure.",
+          "evidence": "Cold exit against docs/quests/2026-12-19-eval-review/quest.json",
+          "disposition": "settled",
+          "resolution": "Carry the immutable observation in state. Specify navigation and recovery per error. Interrupt an isolated child to verify cleanup."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.craft",
+        "context.json#chapters.rules",
+        "context.json#chapters.terms"
+      ]
+    }
+  }
+}

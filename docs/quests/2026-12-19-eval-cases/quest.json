@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "quest": "2026-12-19-eval-cases",
+  "status": "proposed",
+  "date": "2026-12-19",
+  "title": "Publish the typed scoring interface",
+  "tldr": "Give every host the same typed scoring and comparison rules while keeping domain judgments local.",
+  "bump": "minor",
+  "chapters": {
+    "shape": {
+      "goal": "Give every host the same typed scoring and comparison rules while keeping domain judgments local.",
+      "preflight_research": {
+        "mode": "waived",
+        "reason": "Shared map preflight includes the installed consumer probe and Cap source survey.",
+        "from_map": "2026-12-19-bp3-owns-shared-evals-lib"
+      },
+      "problem": "The shared package needs to score routes and unrelated labels without treating answers as JSON. Dune private names alone cannot be linked from another checkout.",
+      "demo": [
+        "module Eval = Bp3.Evals.Make (Routing)",
+        "Eval.score prediction None → Pending. Some answer with tags=None ignores tags; Some [] requires no tags."
+      ],
+      "success_picture": [
+        "A separate domain uses a different answer and difference type without a core change. The package installs locally, without a new CLI."
+      ]
+    },
+    "scope": {
+      "in": [
+        "One installable library; typed scoring, comparison and evidence identifiers."
+      ],
+      "out": [
+        "Routing, IO, SQL, provider calls, shell, enrollment of consumer dependencies and opam release."
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Dune project bp3, (package (name bp3)), evals/dune (library (name bp3) (public_name bp3.evals) (libraries yojson unix)). Keep standard module discovery.",
+        "Domain defines prediction, answer, difference and differences : prediction -> answer -> difference list. No JSON, Obj, untyped string verdicts or storage handle in this signature."
+      ],
+      "outputs": [
+        "The exact scoring signature in the map README plus the shared observation types and comparison below. Read evals.mli first."
+      ],
+      "error_codes": [
+        "Pending is missing review, not failure. A mismatched comparison returns Error Different_case or Error Different_revision."
+      ]
+    },
+    "design": {
+      "layout": [
+        "dune-project",
+        "evals/dune",
+        "evals/evals.ml",
+        "evals/evals.mli",
+        "test/unit/eval_cases/**"
+      ],
+      "summary": "Reference implementation starts with an explicit .mli. Use short documented variants and records, no PPX, registries, first-class module packing or generated glue.",
+      "data_models": [
+        "type case_id = Case_id of string; type run_id = Run_id of string; type revision = Revision of int. Distinct types, no interchangeable ID parameters.",
+        "type stamp = { case_id : case_id; run_id : run_id; revision : revision }. The host never reuses a case ID in its store or a run ID within a case. Revision starts at 0 and increases on every grade or permission change, even withdrawal. Every stamp refers to immutable evidence.",
+        "type 'p run = { stamp : stamp; prediction : 'p }. type ('p, 'a) observation = { run : 'p run; answer : 'a option }. Replay preserves the case, key and review revision; allocate a fresh run ID before exposing a replay.",
+        "type format = Sft | Dpo; type grant = { stamp : stamp; format : format }. No grant is the default. Run and revision bind any permission to the evidence that was shown."
+      ],
+      "state_machine": [
+        "Unanswered → Pending. Reviewed → Pass on no differences, Fail (first,rest) otherwise. Compare runs against the same case and same reviewed key.",
+        "On replay, applying an old grant to the new latest stamp must fail. Old and new runs can still be compared under one common current answer."
+      ],
+      "functions": [
+        "Make(D).score : D.prediction -> D.answer option -> D.difference verdict.",
+        "Make(D).compare : before:D.prediction run -> after:D.prediction run -> answer:D.answer option -> (change, comparison_error) result. The host supplies two runs projected at one review revision and its one authoritative key. Reject different case, then different revision, then None → Ok Unreviewed. Score both with the key; return Improved, Regressed, Still_passing or Still_failing."
+      ],
+      "names": [
+        "difference = one domain-specific mismatch; stamp = case, run and review revision."
+      ],
+      "concepts": [
+        "Type safety: a run identifier cannot be passed where a case identifier is required. Fail always carries at least one reason."
+      ],
+      "pseudocode": [
+        "match answer with None -> Pending | Some key -> match D.differences prediction key with [] -> Pass | first :: rest -> Fail (first, rest)"
+      ],
+      "diagrams": [
+        {
+          "title": "Pure scoring",
+          "format": "ascii",
+          "lines": [
+            "prediction + optional answer --> Domain.differences when reviewed --> verdict"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Generic structural equality",
+          "why_rejected": "Cap ignores tags on request; equality is not grading."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "A new public wrapper conflicts with bp3 internals.",
+          "mitigation": "Reserve Bp3 as the only wrapper. Test @install and reject exported quest, database and CLI units."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Naming",
+        "before": "bp3/evals as a literal dependency.",
+        "after": "Use the verified package, public name and wrapper spelling from the map README.",
+        "date": "2026-12-19"
+      },
+      {
+        "topic": "Shadow review: comparison-key",
+        "before": "Two answers would make comparison ambiguous and reusable run IDs could revive grants.",
+        "after": "Compare two stamped predictions with one explicit key. Require fresh run IDs and version the entire review including withdrawals.",
+        "date": "2026-12-19"
+      }
+    ],
+    "nodes": [
+      {
+        "id": "node-case-1-install-typed-scorer",
+        "node": "case.1",
+        "title": "install-typed-scorer",
+        "tldr": "Publish a tiny functor that exposes domain-specific verdicts through an installed Dune library.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Prerequisite: verify owner signoff for publishing bp3.evals in the Repo Book; stop if missing. Write evals/evals.mli first, then a typed caller and tests, then evals.ml. Use the map README scoring signature. Declare the root package, keep the quest engine private and compile two unrelated domains. Include a compile-fail fixture with the wrong answer type.",
+        "output": "dune-project, evals/dune, evals/evals.ml and .mli, test/unit/eval_cases",
+        "acceptance": {
+          "objective": "Publish a tiny functor that exposes domain-specific verdicts through an installed Dune library.",
+          "prove_by": [
+            "dune build @install",
+            "dune runtest test/unit/eval_cases",
+            "In a subshell allocate PRIVATE_PREFIX=$(mktemp -d) or stop. dune install --prefix \"$PRIVATE_PREFIX\" bp3; inspect META and contents. Clean up only this temporary prefix.",
+            "make check; make check-full",
+            "Document when score calls differences. Test that None returns Pending without calling it and that a reviewed mismatch preserves every reason in order."
+          ],
+          "done_when": "The two domains compile; a mismatched answer does not. A fail cannot carry an empty list of reasons. Only bp3.evals is public.",
+          "trace": [
+            "dune-project, evals/dune, evals/evals.ml and .mli, test/unit/eval_cases",
+            "case.1"
+          ]
+        }
+      },
+      {
+        "id": "node-case-2-compare-typed-runs",
+        "node": "case.2",
+        "title": "compare-typed-runs",
+        "tldr": "Compare two predictions on one reviewed case and expose typed identities for downstream modules.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [
+          "node-case-1-install-typed-scorer"
+        ],
+        "intent": "Add stamp, observation, grant and comparison. Document all public constructors and demonstrate a replay in OCaml. Store no answers or verdicts here.",
+        "output": "evals/evals.ml and .mli, test/unit/eval_cases",
+        "acceptance": {
+          "objective": "Compare two predictions on one reviewed case and expose typed identities for downstream modules.",
+          "prove_by": [
+            "dune runtest test/unit/eval_cases",
+            "Test both mismatch errors, missing key and all four pass/fail transitions. Compile-fail on a swapped run/case ID.",
+            "make check; make check-full",
+            "Use one typed answer for both predictions. Test fresh replay at constant revision, regrade and withdrawal advancing revision, and rejection of mixed revisions even when the key did not change."
+          ],
+          "done_when": "Different case or revision never yields improvement. Same-key replay distinguishes a regression from an unchanged failure.",
+          "trace": [
+            "evals/evals.ml and .mli, test/unit/eval_cases",
+            "case.2"
+          ]
+        }
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "review-1",
+          "rule_id": "constraints-signoff",
+          "layer": "llm",
+          "severity": "critical",
+          "claim": "Does this change authorize a command or add a dependency?",
+          "evidence": "context.json#chapters.rules; scripts/check-constraints:250-258",
+          "disposition": "settled",
+          "resolution": "No new third-party dependency or bp3 command. Before exposing the first public library, resolve the owner signoff under context.json#chapters.rules separately. Cap must sign its own dependency and command. This plan changes neither Repo Book."
+        },
+        {
+          "id": "review-2",
+          "rule_id": "common-sense",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "How do we keep the interface readable?",
+          "evidence": "Map README and case.1",
+          "disposition": "settled",
+          "resolution": "The public signature and compiler-negative test distinguish predictions and answers."
+        },
+        {
+          "id": "review-3",
+          "rule_id": "simplifier.cut",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "What can be deleted?",
+          "evidence": "Scope and entry simplifier: comparison-key",
+          "disposition": "settled",
+          "resolution": "JSON-as-an-interface and generic exact match."
+        },
+        {
+          "id": "review-4",
+          "rule_id": "craft.simple-made-easy-density",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Can the engine know about an application?",
+          "evidence": "eval-consumer acceptance, proof.1 and proof.2",
+          "disposition": "settled",
+          "resolution": "Keep route labels, storage, prompts and CLI behavior outside shared code. Compile the interface with unrelated domains."
+        },
+        {
+          "id": "exit-1",
+          "rule_id": "red-chair.comparison-key",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Two answers would make comparison ambiguous and reusable run IDs could revive grants.",
+          "evidence": "Cold exit against docs/quests/2026-12-19-eval-cases/quest.json",
+          "disposition": "settled",
+          "resolution": "Compare two stamped predictions with one explicit key. Require fresh run IDs and version the entire review including withdrawals."
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.craft",
+        "context.json#chapters.rules",
+        "context.json#chapters.terms"
+      ]
+    }
+  }
+}
