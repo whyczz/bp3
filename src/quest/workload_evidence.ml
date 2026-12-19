@@ -93,6 +93,12 @@ let diagnostics path = List.map (invalid path)
 
 (* Group by identity before decoding bodies. Even a malformed duplicate
    disqualifies its otherwise valid twin. Paths always refer to input order. *)
+let unambiguous fields identity = function
+  | `Assoc entries as raw ->
+      let keys = List.filter (fun (k,_) -> List.mem k fields) entries in
+      Result.bind (check_no_dup_keys ~scope:"identity" (`Assoc keys)) (fun () -> identity raw)
+  | raw -> identity raw
+
 let unique_items prefix identity items =
   let entries, bad = items
     |> List.mapi (fun i raw ->
@@ -115,7 +121,7 @@ let unique_items prefix identity items =
   group [] (List.concat bad) (List.sort (fun (k,_) (l,_) -> compare k l) entries)
 
 let match_pairs (d : Blueprint.check) path pairs =
-  let entries, errors = unique_items (path ^ ".pairs") pair_index pairs in
+  let entries, errors = unique_items (path ^ ".pairs") (unambiguous ["index"] pair_index) pairs in
   List.fold_left (fun (good,errors) (i,(path,raw)) ->
     if i < 1 || i > d.repeats then good,invalid path "index outside repeats" :: errors
     else match decode_pair d.metric raw with
@@ -146,7 +152,8 @@ let bound_series (expected : expected) = function
 
 let match_attempt ~expected ~(required : Workload.obligation list) raw =
   let series,outer = bound_series expected raw in
-  let entries,bad = unique_items "series" series_key series in
+  let entries,bad = unique_items "series"
+    (unambiguous ["quest";"component";"check"] series_key) series in
   let unexpected = entries |> List.filter_map (fun (key,(path,_)) ->
     if List.exists (fun (o : Workload.obligation) -> o.key = key) required then None
     else Some (invalid path "unexpected series")) in

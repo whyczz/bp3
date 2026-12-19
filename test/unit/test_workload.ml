@@ -196,7 +196,26 @@ let case_partition _ =
   assert_equal [other.key,[];scan.key,[1;2]] (keys bad);
   assert_bool "position" (List.for_all ((=) "series[0]") (paths bad) && paths bad <> [])
 
+let case_ambiguous_identity _ =
+  let other = List.hd (select [check "other"] ["other"]) in
+  let run xs = matched [other;scan] (Some (envelope xs)) in
+  let valid = [sample 1 "10";sample 2 "101";sample 3 "20"] in
+  let good = series other [sample 1 "5"] in
+  let expect path m =
+    assert_equal [path] (paths m);
+    assert_equal [[1];[1;2;3]] (List.map indices m.checks);
+    let _,p = List.nth (List.nth m.checks 1).observations 1 in
+    assert_equal (E.Count 101) p.candidate.value in
+  List.iter (fun bad ->
+    expect "series[1].pairs[3]" (run [good;series scan (valid @ [bad])]))
+    [{|{"index":1,"index":2}|};{|{"index":2,"index":1}|}];
+  List.iter (fun bad ->
+    expect "series[0]" (run [bad;good;series scan valid]))
+    [{|{"quest":"product","component":"db","check":"scan","check":"other"}|};
+     {|{"quest":"product","component":"db","check":"other","check":"scan"}|}]
+
 let () = run_test_tt_main ("workload" >::: [
+  "case_ambiguous_identity" >:: case_ambiguous_identity;
   "case_attempt" >:: case_attempt;
   "case_partition" >:: case_partition;
   "case_decode" >:: case_decode;
