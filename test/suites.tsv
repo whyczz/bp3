@@ -21,6 +21,7 @@ g	fixture	./test/g.sh	150	0	-	src/*,bin/bp3,test/g.sh
 ready	fixture	./test/ready.sh	60	0	-	src/*,bin/bp3,test/ready.sh
 diagram	fixture	./test/diagram.sh	60	0	-	src/*,bin/bp3,test/diagram.sh
 blocked	fixture	./test/blocked.sh	60	0	-	src/*,bin/bp3,test/blocked.sh
+code-lookup	fixture	./test/code-lookup.sh	60	0	-	src/*,bin/bp3,context.json,test/code-lookup.sh,test/suites.tsv
 config	fixture	./test/config.sh	60	0	-	src/*,bin/bp3,test/config.sh
 mode	fixture	./test/mode.sh	60	0	-	src/*,bin/bp3,skills/*,test/mode.sh
 worktree	fixture	./test/worktree.sh	60	0	-	src/*,bin/bp3,test/worktree.sh

@@ -84,3 +84,27 @@ let load ~env ~run ~cwd scope =
         | None -> Ok None
         | Some pin -> let+ blob = read (Layout.quest_dir quest ^ "/" ^ pin.path) in Some blob in
       attach host ~quest ~blob spec
+
+let list_help =
+  "bp3 code list [--quest Q [--node N]] [--kind coding|testing|profiling|reference]\n\
+   List advisory summaries and required checks at HEAD. Example: bp3 code list --kind testing"
+
+let show_help =
+  "bp3 code show ID [--quest Q [--node N]]\n\
+   Explain one practice, even outside scope. Example: bp3 code show cli-exits"
+
+let discover ~cwd argv =
+  let* query = Cli.parse_code argv in
+  let* host = load ~env:(Unix.environment ()) ~run:run_git ~cwd query.scope in
+  let* catalog = match Catalog.build Catalog.builtins with
+    | Ok catalog -> Ok catalog
+    | Error msg -> invalid "catalog" [msg] in
+  answer ~catalog host query
+
+let run ~cwd argv =
+  (match argv with
+   | [h] when Cli.is_help h -> print_endline (list_help ^ "\n" ^ show_help)
+   | ["list";h] when Cli.is_help h -> print_endline list_help
+   | ["show";h] when Cli.is_help h -> print_endline show_help
+   | _ -> discover ~cwd argv |> unwrap_cli_result |> Yojson.Safe.to_string |> print_endline);
+  0
