@@ -1,13 +1,13 @@
 {
   "version": 1,
   "quest": "2026-12-18-release-fast-drift-and-progress",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-18",
   "title": "Fast Version-Bump Drift & Live stderr Phase Progress in bp3 release",
   "tldr": "Skip redundant make check-full when master drift is pure release version-bump + doc-only, and stream live phase progress to TTY stderr during bp3 release.",
   "bump": "minor",
   "lifecycle": "alpha",
-  "closes_tickets": [137, 138],
+  "closes_tickets": [ 137, 138 ],
   "chapters": {
     "shape": {
       "problem": "Releasing stacked bp3 quests took 90-120s each because prior releases bump a single bp3_version literal in src/quest/gitx.ml (or tracked VERSION), causing filename-only drift detection to classify master drift as Code and re-run all 40 make check-full suites in an ephemeral _release-verify desk while buffering all output silently so the terminal looks frozen.",
@@ -26,14 +26,10 @@
         "mode": "full",
         "summary": "Entry and Exit Passes audited Release (src/quest/release.ml), Release_io (src/quest/release_io.ml), Map_release_io (src/map/map_release_io.ml), Db.stdout_is_tty (src/db/db.ml), and unit/fixture suites. Key simplifications: mutate Release.classify_drift in place keeping 3-variant drift_kind (Doc_only already runs fast make lint), delete is_bp3_version_line in favor of strict extract_bp3_version_literal inside sync_bp3_version, collapse the full merge/drift/verify block across release_io.ml and map_release_io.ml into Release_io.prepare_merge_and_verify, and fold TTY gating into a single Release_io.mk_progress ~dry_run emitter fired only for executed phases.",
         "files_read": [
-          "src/quest/release.ml",
-          "src/quest/release_io.ml",
-          "src/map/map_release_io.ml",
-          "src/db/db.ml",
-          "test/unit/test_release.ml",
-          "test/release-door.sh",
-          "test/cli-format.sh",
-          "test/map.sh"
+          "src/quest/release.ml", "src/quest/release_io.ml",
+          "src/map/map_release_io.ml", "src/db/db.ml",
+          "test/unit/test_release.ml", "test/release-door.sh",
+          "test/cli-format.sh", "test/map.sh"
         ],
         "sota_refs": [
           {
@@ -331,10 +327,7 @@
             "Negative tests prove: trailing code on bp3_version line -> Code; whitespace-padded \" 0.58.0 \" -> Code; second line changed in gitx.ml -> Code; host-mode gitx.ml -> Code; self-mode VERSION -> Code; whitespace-padded/multi-line/non-semver VERSION -> Code; missing/added blob -> Code; own quest.json -> Code"
           ],
           "done_when": "make check is green and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS on test/unit/test_release.ml.",
-          "trace": [
-            "src/quest/release.ml",
-            "test/unit/test_release.ml"
-          ]
+          "trace": [ "src/quest/release.ml", "test/unit/test_release.ml" ]
         }
       },
       {
@@ -344,7 +337,7 @@
         "tldr": "Collapse quest and map merge-drift verification into Release_io.prepare_merge_and_verify and wire conditional TTY stderr progress.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": ["node-drift-1-pure-version-bump-classifier"],
+        "depends_on": [ "node-drift-1-pure-version-bump-classifier" ],
         "intent": "Replace duplicated merge/drift/verify logic across Release_io and Map_release_io with Release_io.prepare_merge_and_verify using live merge-base/target_tip blobs, add Release_io.mk_progress ~dry_run emitting conditional flushed plain-text stderr phase ticks for executed steps across quest, commit, --map, and --publish-only, and prove self-mode, host-mode, and PTY/pipe contracts in shell fixtures.",
         "output": "src/quest/release_io.ml, src/map/map_release_io.ml, test/release-door.sh, test/map.sh",
         "chapters": {
@@ -387,10 +380,8 @@
           ],
           "done_when": "make check-full passes across all suites and ./scripts/red-first HEAD reports BASE_FAIL_HEAD_PASS.",
           "trace": [
-            "src/quest/release_io.ml",
-            "src/map/map_release_io.ml",
-            "test/release-door.sh",
-            "test/map.sh"
+            "src/quest/release_io.ml", "src/map/map_release_io.ml",
+            "test/release-door.sh", "test/map.sh"
           ]
         }
       }
