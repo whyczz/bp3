@@ -163,3 +163,37 @@ let match_attempt ~expected ~(required : Workload.obligation list) raw =
       | Some item -> match_series obligation item in
     {obligation;observations},errors) |> List.split in
   {checks; invalid_proof=outer @ bad @ unexpected @ List.concat errors}
+
+(* ---------- Per-repeat comparison ---------- *)
+
+type comparison = { compared : value; breached : bool }
+
+let as_float = function Count n -> float_of_int n | Measure n -> n
+
+let valid_value (metric : Blueprint.metric) v =
+  match Blueprint.raw_unit metric.name,v with
+  | ("count" | "bytes"), Count n -> n >= 0 && n <= 9007199254740991
+  | ("count" | "bytes"), Measure _ | _, Count _ -> false
+  | _, Measure f -> Float.is_finite f && f >= 0.
+
+let compare_pair (d : Blueprint.check) (p : pair) =
+  let open Syntax.Result_syntax in
+  let a = p.baseline.value and b = p.candidate.value in
+  let* compared =
+    if not (valid_value d.metric a && valid_value d.metric b) then
+      Error ["invalid raw measure"]
+    else match d.metric.comparison with
+      | Absolute -> Ok b
+      | Amplification ->
+          let base = as_float a and candidate = as_float b in
+          if base = 0. then Error ["zero amplification baseline"]
+          else
+            let ratio = candidate /. base in
+            if not (Float.is_finite ratio) || (candidate > 0. && ratio = 0.) then
+              Error ["amplification outside numeric range"]
+            else Ok (Measure ratio) in
+  let order = match compared with
+    | Count n -> Int.compare n (int_of_float d.limit)
+    | Measure f -> Float.compare f d.limit in
+  let breached = match d.direction with At_most -> order > 0 | At_least -> order < 0 in
+  Ok {compared;breached}

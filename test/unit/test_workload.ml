@@ -214,7 +214,55 @@ let case_ambiguous_identity _ =
     [{|{"quest":"product","component":"db","check":"scan","check":"other"}|};
      {|{"quest":"product","component":"db","check":"other","check":"scan"}|}]
 
+let one spec = List.hd (select [spec] ["metric"])
+let compare_sample o a b =
+  let raw = Yojson.Safe.from_string (pair 1 (side a) (side b)) in
+  Result.bind (E.decode_pair o.definition.metric raw) (E.compare_pair o.definition)
+
+let case_compare _ =
+  let absolute = one (check ~name:"cpu" ~limit:"3" "metric") in
+  let amplification = one (check ~name:"latency" ~comparison:"amplification"
+    ~limit:"1.5" "metric") in
+  let test o a b value breached =
+    let result = ok (compare_sample o a b) in
+    assert_equal value result.compared;
+    assert_equal ~printer:string_of_bool breached result.breached in
+  test absolute "0" "3" (E.Measure 3.) false;
+  test absolute "0" "4" (E.Measure 4.) true;
+  test amplification "2" "3" (E.Measure 1.5) false;
+  test amplification "2" "4" (E.Measure 2.) true;
+  let floor = one (check ~direction:"at_least" "metric") in
+  test floor "1" "100" (E.Count 100) false;
+  test floor "1" "99" (E.Count 99) true;
+  List.iter (fun (a,b) -> reject "invalid ratio" (compare_sample amplification a b))
+    ["0","1";"1e-300","1e300";"1e300","1e-300";"1","1e400"];
+  let cap = one (check ~limit:"9007199254740990" "metric") in
+  test cap "0" "9007199254740991" (E.Count 9007199254740991) true;
+  List.iter (fun n -> reject n (compare_sample cap "0" n))
+    ["9007199254740992";"9007199254740993"];
+  let reads = one (check ~name:"physical_reads" ~comparison:"amplification"
+    ~limit:"1.4" "metric") in
+  test reads "10" "15" (E.Measure 1.5) true;
+  reject "fractional raw count" (compare_sample reads "1" "1.5");
+  test scan "1" "101" (E.Count 101) true
+
+let case_distinct_metrics _ =
+  let names = ["buffers";"logical_scans";"peak_rss";"physical_reads"] in
+  let ids = ["buffers";"scans";"rss";"reads"] in
+  let required = select (List.map2 (fun name id -> check ~name id) names ids) ids in
+  List.iter (fun o ->
+    let unit = raw_unit o.definition.metric.name in
+    let m = matched required (Some (envelope [series ~unit o [sample 1 "101"]])) in
+    assert_equal [] (paths m);
+    List.iter (fun (c : E.matched) ->
+      if c.obligation.key = o.key then (
+        let _,p = List.hd c.observations in
+        assert_bool "breach" (ok (E.compare_pair c.obligation.definition p)).breached)
+      else assert_equal [] c.observations) m.checks) required
+
 let () = run_test_tt_main ("workload" >::: [
+  "case_compare" >:: case_compare;
+  "case_distinct_metrics" >:: case_distinct_metrics;
   "case_ambiguous_identity" >:: case_ambiguous_identity;
   "case_attempt" >:: case_attempt;
   "case_partition" >:: case_partition;
