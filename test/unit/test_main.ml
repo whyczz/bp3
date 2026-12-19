@@ -515,7 +515,8 @@ let case_read_git_plan _ =
     assert_equal `Separate stderr_mode;
     assert_bool "bounded" (timeout_s > 0. && match cap_mode with `Abort n -> n > 0);
     List.iter (fun pair -> assert_bool (fst pair) (List.mem pair overrides))
-      ["GIT_NO_REPLACE_OBJECTS","1";"GIT_NO_LAZY_FETCH","1";"GIT_OPTIONAL_LOCKS","0"];
+      ["GIT_NO_REPLACE_OBJECTS","1";"GIT_NO_LAZY_FETCH","1";"GIT_OPTIONAL_LOCKS","0";
+       "GIT_TRACE2","0";"GIT_TRACE2_EVENT","0";"GIT_TRACE2_PERF","0"];
     List.iter (fun k -> assert_bool k (List.mem k unset_keys)) ambient;
     match !pending with
     | [] -> assert_failure "extra Git invocation"

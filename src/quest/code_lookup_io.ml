@@ -8,7 +8,8 @@ let run_git ~overrides ~unset_keys ~stderr_mode ~cap_mode ~timeout_s argv =
 
 let git ~env ~run ~cwd ~path ?missing args =
   let overrides = ["GIT_NO_LAZY_FETCH","1"; "GIT_NO_REPLACE_OBJECTS","1";
-                   "GIT_OPTIONAL_LOCKS","0"; "GIT_LITERAL_PATHSPECS","1"] in
+                   "GIT_OPTIONAL_LOCKS","0"; "GIT_LITERAL_PATHSPECS","1";
+                   "GIT_TRACE2","0"; "GIT_TRACE2_EVENT","0"; "GIT_TRACE2_PERF","0"] in
   (* Trace destinations can write even during rev-parse. Inherit no Git knobs. *)
   let unset_keys = Array.to_list env |> List.filter_map (fun pair ->
     if String.starts_with ~prefix:"GIT_" pair then
