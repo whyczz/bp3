@@ -445,6 +445,10 @@ let case_binding_drift _ =
     Code_lookup.bound_answer ~expected ~catalog:lookup_catalog ~artifact_sha256 host query in
   assert_equal (Code_lookup.answer ~catalog:lookup_catalog approved query) (bound approved);
   let drift = refused "E_COMMIT_MISMATCH" in
+  let literal = lookup_ok (observed ~manifest:(replace_lookup "host-test" "undeclared" raw_manifest)
+    ~blob book) in
+  let absent = lookup_ok (observed ~manifest:(without_lookup_field "execution" raw_manifest) ~blob book) in
+  drift (bound ~expected:{expected with approved=literal} absent);
   drift (bound ~artifact_sha256:(String.make 64 'b') approved);
   drift (bound ~expected:{expected with packs=["cli",1]} approved);
   drift (bound ~expected:{expected with version="other"} approved);

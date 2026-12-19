@@ -202,6 +202,7 @@ let policy host =
   let open Yojson.Safe.Util in
   let chapters = Context_spec.to_json host.context |> member "chapters" in
   let digest name = member name chapters |> Yojson.Safe.to_string |> Blueprint.sha256 |> json_str in
+  let gate = function None -> `Null | Some command -> json_str command in
   `Assoc ["execution.gate", gate host.manifest.execution_gate;
           "grading.gate", gate (Option.map (fun g -> g.Context_spec.gc_gate_command) host.context.grading);
           "rules_sha256", digest "rules"; "grading_sha256", digest "grading"; "craft_sha256", digest "craft"]
