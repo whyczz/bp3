@@ -202,3 +202,55 @@ let decode_snapshot =
        (unique_list "components" (fun c -> c.component_id) decode_component
         |> nonempty "components") in
      {version; components}))
+
+(* ---------- Book declarations ---------- *)
+
+type radius = Low | Medium | High | Critical
+type pin = { path : string; sha256 : string }
+type declaration = {
+  pin : pin option;
+  component_refs : string list;
+  check_refs : (string * string) list;
+}
+
+let version_of_path path =
+  let prefix = "blueprints/blueprint.v" and suffix = ".json" in
+  let start = String.length prefix in
+  let len = String.length path - start - String.length suffix in
+  if len <= 0 || len > 10 || not (String.starts_with ~prefix path && String.ends_with ~suffix path)
+  then None
+  else
+    let digits = String.sub path start len in
+    match int_of_string_opt digits with
+    | Some n when n > 0 && n <= 2147483647 && string_of_int n = digits -> Some n
+    | _ -> None
+
+let decode_pin =
+  strict_object ~scope:"pin" ~allowed:["path";"sha256"]
+    (let+ path = field "path" (exact "path" (fun p -> Option.is_some (version_of_path p)))
+     and+ sha256 = field "sha256" (exact "sha256" valid_digest) in
+     {path; sha256})
+
+(* Unlike legacy opt_field, null is not omission. *)
+let optional name dec j =
+  match assoc_opt name j with None -> Ok None | Some v -> Result.map Option.some (dec v)
+
+let radius name =
+  optional name (function
+    | `String "low" -> Ok Low | `String "medium" -> Ok Medium
+    | `String "high" -> Ok High | `String "critical" -> Ok Critical
+    | _ -> Error [name ^ " must be low, medium, high or critical"])
+
+let decode_ref =
+  strict_object ~scope:"reference" ~allowed:["component";"check"]
+    (let+ component = field "component" (identifier "component")
+     and+ check = field "check" (identifier "check") in component,check)
+
+let decode_declaration : declaration Json_decode.t =
+  let refs name key dec =
+    map (Option.value ~default:[]) (optional name (unique_list name key dec)) in
+  strict_object ~scope:"blueprint" ~allowed:["pin";"components";"checks"]
+    (let+ pin = optional "pin" decode_pin
+     and+ component_refs = refs "components" Fun.id (identifier "component")
+     and+ check_refs = refs "checks" pair_key decode_ref in
+     {pin; component_refs; check_refs})

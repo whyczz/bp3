@@ -177,6 +177,7 @@ let case_standard_and_prod_lifecycle_chapter_requirements _ =
       ds_diagrams = [];
       ds_alternatives = [ { alt_option = "alt"; alt_why_rejected = "no" } ];
       ds_failure_modes = [ { fm_scenario = "fail"; fm_mitigation = "retry" } ];
+      ds_blueprint = None; ds_correctness_radius = None; ds_perf_radius = None;
     };
     ch_decisions = [];
     ch_red_chair = Some { rc_findings = []; rc_open_questions = []; rc_context_citations = [ "c-fresh" ] };
@@ -346,6 +347,7 @@ let case_node_chapters_avoided_aliases_checked _ =
       ds_functions = []; ds_layout = []; ds_names = []; ds_concepts = [];
       ds_pseudocode = []; ds_diagrams = [];
       ds_alternatives = []; ds_failure_modes = [];
+      ds_blueprint = None; ds_correctness_radius = None; ds_perf_radius = None;
     };
     nc_decisions = [];
   } in
@@ -574,6 +576,7 @@ let case_domain_alpha_contract_and_failure_mode_gates _ =
       ds_pseudocode = []; ds_diagrams;
       ds_alternatives = [ { alt_option = "a"; alt_why_rejected = "b" } ];
       ds_failure_modes = [ { fm_scenario = "out of scope"; fm_mitigation = "return 403 before av" } ];
+      ds_blueprint = None; ds_correctness_radius = None; ds_perf_radius = None;
     };
     ch_decisions = []; ch_red_chair = None;
   } in

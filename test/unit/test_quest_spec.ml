@@ -690,9 +690,48 @@ let case_snapshot _ =
       {|{"quest":"2026-11-27-demo","node":"node-r-1-research"}|}, "" ];
   reject (replace_once "logical_scans" "cpu" (change "1e999"))
 
+let pin_json version digest =
+  Printf.sprintf {|{"path":"blueprints/blueprint.v%d.json","sha256":"%s"}|} version digest
+
+let with_design ~quest ~local =
+  sample_valid
+  |> replace_once {|"nodes": [|} ({|"design":|} ^ quest ^ {|,"nodes": [|})
+  |> replace_once {|"node": "r.1"|} ({|"chapters":{"design":|} ^ local ^ {|},"node": "r.1"|})
+
+let scan_refs = {|"checks":[{"component":"queue","check":"scan"}]|}
+
+let case_design_pin _ =
+  let pin = pin_json 1 (String.make 64 'a') in
+  let quest = {|{"blueprint":{"pin":|} ^ pin ^ {|},"correctness_radius":"low"}|} in
+  let local = {|{"blueprint":{|} ^ scan_refs ^ {|},"perf_radius":"high"}|} in
+  let raw = with_design ~quest ~local in
+  let spec = decoded (Quest_spec.parse_string raw) in
+  let d = Option.get spec.chapters.ch_design in
+  assert_equal (Some Blueprint.Low) d.ds_correctness_radius;
+  assert_equal None d.ds_perf_radius;
+  let n = List.hd spec.chapters.ch_nodes in
+  let nd = Option.get (Option.get n.chapters).nc_design in
+  assert_equal (Some Blueprint.High) nd.ds_perf_radius;
+  assert_equal [("queue","scan")] (Option.get nd.ds_blueprint).check_refs;
+  assert_invalid "local pin" (with_design ~quest ~local:quest) "pin";
+  assert_invalid "missing pin" (with_design ~quest:"{}" ~local) "pin";
+  assert_invalid "quest pin" (with_design ~quest:local ~local:"{}") "pin";
+  List.iter (fun (a,b,msg) -> assert_invalid a (replace_once a b raw) msg)
+    [ "blueprints/","../blueprints/","path"; "blueprints/","/blueprints/","path";
+      "v1.json","latest.json","path"; "v1.json","v01.json","path";
+      "v1.json","v0.json","path"; "aaaa","Aaaa","sha256";
+      {|"low"|},"null","correctness_radius"; "high","severe","perf_radius";
+      pin,"null","pin"; scan_refs,{|"checks":null|},"checks";
+      scan_refs,scan_refs ^ "," ^ scan_refs,"duplicate";
+      {|"check":"scan"|},{|"check":"scan","limit":1|},"unknown key";
+      {|"chapters": {|},{|"chapters": {}, "chapters": {|},"duplicate";
+      {|"chapters":{"design":|},{|"chapters":{"design":{},"design":|},"duplicate";
+      {|"blueprint":|},{|"blueprint":null,"blueprint":|},"duplicate" ]
+
 let () =
   run_test_tt_main
     ("quest_spec" >::: [
+       "case_design_pin" >:: case_design_pin;
        "case_snapshot" >:: case_snapshot;
        "case_sha256" >:: case_sha256;
        "case_dep_ref_and_cross_repo_quest_deps" >:: case_dep_ref_and_cross_repo_quest_deps;
