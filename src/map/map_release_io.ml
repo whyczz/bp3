@@ -202,12 +202,14 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         ~attempt ~progress in
 
     let commits = Release_io.commits_since prev_tag source_tip in
+    let breaking = declared_bump = Release.Major || bump = Release.Major in
+    let clamped = clamp_warn <> None in
     let notes =
-      Release.render_map_what_changed
+      Release.render_map_what_changed ~breaking ~clamped
         ~map_id:slug ~map_title:lm.lm_spec.title ~map_tldr:lm.lm_spec.tldr
         ~map_path:lm.lm_path
         ~tag:(Option.value tag_opt ~default:slug) ~prev_tag
-        ~promoted:promoted_summaries ~commit_subjects:commits in
+        ~promoted:promoted_summaries ~commit_subjects:commits () in
 
     (* Read each promoted quest's quest.json at base_tree once per try_release pass
        for both pre-CAS closes_tickets validation/rollup and status rewriting. *)

@@ -1374,14 +1374,16 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           ~attempt ~progress in
 
       let commits = commits_since prev_tag source_tip in
+      let breaking = declared_bump = Release.Major || bump = Release.Major in
+      let clamped = clamp_warn <> None in
       let notes =
         match opts.quest, meta_opt with
         | Some q, Some meta ->
             let quest_path =
               Option.value quest_path_opt ~default:(Store.quest_json_path q) in
-            Release.render_what_changed_for ~quest_path ~quest:q
+            Release.render_what_changed_for ~breaking ~clamped ~quest_path ~quest:q
               ~tag:(Option.value tag_opt ~default:q) ~prev_tag ~meta
-              ~nodes:node_summaries ~commit_subjects:commits
+              ~nodes:node_summaries ~commit_subjects:commits ()
         | _ ->
             Release.render_commit_what_changed ~sha:source_tip
               ~subject:(commit_subject source_tip) ~body:(commit_body source_tip)

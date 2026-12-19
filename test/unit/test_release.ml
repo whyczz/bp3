@@ -134,7 +134,7 @@ let case_render_what_changed_quest_and_commit _ =
   ] in
   let r =
     Release.render_what_changed ~quest:"2026-11-23-quest-promote-release"
-      ~tag:"v0.3.0" ~prev_tag:(Some "v0.2.0") ~meta ~nodes ~commit_subjects:[] in
+      ~tag:"v0.3.0" ~prev_tag:(Some "v0.2.0") ~meta ~nodes ~commit_subjects:[] () in
   assert_equal "v0.3.0" r.Release.tag;
   assert_bool "has title" (contains_sub r.Release.body "# v0.3.0 — quest-promote-release: atomic CAS");
   assert_bool "has tldr" (contains_sub r.Release.body "Tie quest promotion to a semver tag");
@@ -142,7 +142,7 @@ let case_render_what_changed_quest_and_commit _ =
   assert_bool "has prev tag" (contains_sub r.Release.body "Previous tag: v0.2.0");
   let r_json =
     Release.render_what_changed_for ~quest_path:"docs/quests/json-only/quest.json"
-      ~quest:"json-only" ~tag:"v0.4.0" ~prev_tag:(Some "v0.3.0") ~meta ~nodes ~commit_subjects:[] in
+      ~quest:"json-only" ~tag:"v0.4.0" ~prev_tag:(Some "v0.3.0") ~meta ~nodes ~commit_subjects:[] () in
   assert_bool "json-only quest footer uses quest.json"
     (contains_sub r_json.Release.body "Quest: `docs/quests/json-only/quest.json`");
 
@@ -400,7 +400,7 @@ let case_max_bump_and_render_map_what_changed _ =
         { Release.mq_slug = "q1"; mq_label = Some "1.0"; mq_summary = "First quest" };
         { Release.mq_slug = "q2"; mq_label = None; mq_summary = "Second quest" };
       ]
-      ~commit_subjects:[] in
+      ~commit_subjects:[] () in
   assert_equal "v0.4.0 — Demo Map" notes.Release.title;
   assert_bool "has q1 bullet" (contains_sub notes.Release.body "- `q1` (1.0): First quest");
   assert_bool "has q2 bullet" (contains_sub notes.Release.body "- `q2`: Second quest");
@@ -490,7 +490,7 @@ let case_render_what_changed_for_quest_json_and_doc_only_json _ =
     Release.render_what_changed_for
       ~quest_path:"docs/quests/demo-json/quest.json"
       ~quest:"demo-json" ~tag:"v0.3.0" ~prev_tag:(Some "v0.2.0")
-      ~meta ~nodes:[] ~commit_subjects:[ "feat: json quest" ] in
+      ~meta ~nodes:[] ~commit_subjects:[ "feat: json quest" ] () in
   assert_equal "v0.3.0 — JSON Quest Title" notes.Release.title;
   assert_bool "cites quest.json" (contains_sub notes.Release.body "Quest: `docs/quests/demo-json/quest.json`");
   assert_bool "includes tldr" (contains_sub notes.Release.body "JSON-first release summary.");
@@ -677,10 +677,72 @@ let case_verify_release_consent_turn_matrix _ =
       ("thanks for the summary", "missing_release_consent", "non-consent thanks");
     ]
 
+let case_render_breaking_changes_section_quest_and_map _ =
+  let nodes = [
+    { Release.node_id = "n1"; state = "landed";
+      commit = Some "abcdef1234567890"; subject = "feat!: drop old verb" };
+  ] in
+  let promoted = [
+    { Release.mq_slug = "q-break"; mq_label = Some "1.0"; mq_summary = "Remove old verb" };
+  ] in
+  let want_clamped =
+    "## Breaking changes\n- This release includes breaking changes (declared major bump, clamped to minor under pre-prod lifecycle).\n\n## What changed\n" in
+  let want_unclamped =
+    "## Breaking changes\n- This release includes breaking changes (major bump).\n\n## What changed\n" in
+  (* Default / breaking=false omits ## Breaking changes even if clamped=true *)
+  let q_def =
+    Release.render_what_changed ~quest:"q-minor" ~tag:"v0.2.0" ~prev_tag:(Some "v0.1.0")
+      ~meta:sample_meta ~nodes ~commit_subjects:[] () in
+  assert_bool "quest default omits Breaking changes" (not (contains_sub q_def.Release.body "## Breaking changes"));
+  let q_false_clamped =
+    Release.render_what_changed_for ~breaking:false ~clamped:true
+      ~quest_path:"docs/quests/q-minor/quest.json"
+      ~quest:"q-minor" ~tag:"v0.2.0" ~prev_tag:(Some "v0.1.0")
+      ~meta:sample_meta ~nodes ~commit_subjects:[] () in
+  assert_bool "quest breaking=false clamped=true omits Breaking changes"
+    (not (contains_sub q_false_clamped.Release.body "## Breaking changes"));
+  let m_def =
+    Release.render_map_what_changed ~map_id:"m1" ~map_title:"M1" ~map_tldr:"tldr"
+      ~map_path:"docs/maps/m1/map.json" ~tag:"v0.2.0" ~prev_tag:(Some "v0.1.0")
+      ~promoted ~commit_subjects:[] () in
+  assert_bool "map default omits Breaking changes" (not (contains_sub m_def.Release.body "## Breaking changes"));
+  (* breaking=true, clamped=true -> right before ## What changed with pre-prod clamp wording *)
+  let q_clamped =
+    Release.render_what_changed ~breaking:true ~clamped:true
+      ~quest:"q-break" ~tag:"v0.2.0" ~prev_tag:(Some "v0.1.0")
+      ~meta:sample_meta ~nodes ~commit_subjects:[] () in
+  assert_bool "quest breaking+clamped block right before What changed"
+    (contains_sub q_clamped.Release.body want_clamped);
+  let m_clamped =
+    Release.render_map_what_changed ~breaking:true ~clamped:true
+      ~map_id:"m1" ~map_title:"M1" ~map_tldr:"tldr"
+      ~map_path:"docs/maps/m1/map.json" ~tag:"v0.2.0" ~prev_tag:(Some "v0.1.0")
+      ~promoted ~commit_subjects:[] () in
+  assert_bool "map breaking+clamped block right before What changed"
+    (contains_sub m_clamped.Release.body want_clamped);
+  (* breaking=true, clamped=false -> right before ## What changed without clamp wording *)
+  let q_major =
+    Release.render_what_changed_for ~breaking:true ~clamped:false
+      ~quest_path:"docs/quests/q-break/quest.json"
+      ~quest:"q-break" ~tag:"v1.0.0" ~prev_tag:(Some "v0.1.0")
+      ~meta:sample_meta ~nodes ~commit_subjects:[] () in
+  assert_bool "quest breaking unclamped block right before What changed"
+    (contains_sub q_major.Release.body want_unclamped);
+  assert_bool "quest unclamped omits pre-prod clamp text"
+    (not (contains_sub q_major.Release.body "clamped to minor"));
+  let m_major =
+    Release.render_map_what_changed ~breaking:true ~clamped:false
+      ~map_id:"m1" ~map_title:"M1" ~map_tldr:"tldr"
+      ~map_path:"docs/maps/m1/map.json" ~tag:"v1.0.0" ~prev_tag:(Some "v0.1.0")
+      ~promoted ~commit_subjects:[] () in
+  assert_bool "map breaking unclamped block right before What changed"
+    (contains_sub m_major.Release.body want_unclamped)
+
 let () =
   run_test_tt_main
     ("release" >::: [
        "case_parse_bump_accepts_four_levels_and_rejects_others" >:: case_parse_bump_accepts_four_levels_and_rejects_others;
+       "case_render_breaking_changes_section_quest_and_map" >:: case_render_breaking_changes_section_quest_and_map;
        "case_parse_semver_tag_is_strict" >:: case_parse_semver_tag_is_strict;
        "case_latest_semver_tag_uses_numeric_order_and_ignores_noise" >:: case_latest_semver_tag_uses_numeric_order_and_ignores_noise;
        "case_next_semver_covers_all_bumps_from_none_and_some" >:: case_next_semver_covers_all_bumps_from_none_and_some;
