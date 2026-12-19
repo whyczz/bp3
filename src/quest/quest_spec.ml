@@ -78,6 +78,9 @@ type failure_mode_spec = {
 }
 
 type design_chapter = {
+  ds_blueprint : Blueprint.declaration option;
+  ds_correctness_radius : Blueprint.radius option;
+  ds_perf_radius : Blueprint.radius option;
   ds_summary : string option;
   ds_data_models : string list;
   ds_state_machine : string list;
@@ -361,7 +364,11 @@ let decode_obj_list ~field:name item_dec : 'a list Json_decode.t =
 let decode_design_chapter : design_chapter Json_decode.t =
   let open Json_decode in
   object_ ~scope:"chapters.design"
-    (let+ ds_summary = decode_optional_str ~field:"summary"
+    (let+ () = check_no_dup_keys ~scope:"chapters.design"
+     and+ ds_blueprint = Blueprint.optional "blueprint" Blueprint.decode_declaration
+     and+ ds_correctness_radius = Blueprint.radius "correctness_radius"
+     and+ ds_perf_radius = Blueprint.radius "perf_radius"
+     and+ ds_summary = decode_optional_str ~field:"summary"
      and+ ds_data_models = string_list_field ~allow_empty:true "data_models"
      and+ ds_state_machine = string_list_field ~allow_empty:true "state_machine"
      and+ ds_functions = string_list_field ~allow_empty:true "functions"
@@ -374,7 +381,8 @@ let decode_design_chapter : design_chapter Json_decode.t =
      and+ ds_failure_modes = decode_obj_list ~field:"failure_modes" decode_failure_mode_spec in
      { ds_summary; ds_data_models; ds_state_machine; ds_functions;
        ds_layout; ds_names; ds_concepts; ds_pseudocode;
-       ds_diagrams; ds_alternatives; ds_failure_modes })
+       ds_diagrams; ds_alternatives; ds_failure_modes;
+       ds_blueprint; ds_correctness_radius; ds_perf_radius })
 
 let decode_decision_entry idx : decision_entry Json_decode.t =
   let open Json_decode in
@@ -546,7 +554,8 @@ let decode_node idx : node_spec Json_decode.t =
           | `String s -> Ok s
           | _ -> Error [ label ^ ".tldr must be a string" ]) in
       (let* (id, node, title, tldr, kind, (lane, lane_explicit), depends_on, intent, output, target, max_iterations, (), notes, chapters, acceptance) =
-         let+ id = decode_id
+         let+ () = check_no_dup_keys ~scope:label
+         and+ id = decode_id
          and+ node = decode_node_num
          and+ title = req_non_empty_string ~scope:label "title"
          and+ tldr = decode_node_tldr
@@ -602,6 +611,24 @@ let decode_nodes_array ~field = function
        | Ok ns -> validate_nodes_graph ns
        | Error _ as e -> e)
   | _ -> Error [ field ^ " must be a non-empty array" ]
+
+let node_design (n : node_spec) = Option.bind n.chapters (fun c -> c.nc_design)
+let declaration design = Option.bind design (fun d -> d.ds_blueprint)
+let quest_pin chapters =
+  Option.bind (declaration chapters.ch_design) (fun b -> b.pin)
+
+let check_placement chapters =
+  let pinned = Option.is_some (quest_pin chapters) in
+  let errors =
+    List.filter_map (fun n ->
+      match declaration (node_design n) with
+      | Some {pin=Some _; _} -> Some (n.id ^ ": local blueprint pin forbidden")
+      | Some _ when not pinned -> Some (n.id ^ ": blueprint requires a quest pin")
+      | _ -> None) chapters.ch_nodes in
+  let errors =
+    if not pinned && Option.is_some (declaration chapters.ch_design)
+    then "quest blueprint requires a pin" :: errors else errors in
+  match errors with [] -> Ok chapters | _ -> Error errors
 
 let decode_chapters : chapters Json_decode.t =
   let open Json_decode in
@@ -673,7 +700,8 @@ let decode_spec : t Json_decode.t =
         Error [ "nodes must live inside chapters.nodes, not at the top level of quest.json (run scripts/migrate-md-to-json)" ] in
   function
   | `Assoc _ as root ->
-      (let+ version = decode_version
+      (let+ () = check_no_dup_keys ~scope:""
+       and+ version = decode_version
        and+ quest = decode_quest
        and+ status = decode_optional_status
        and+ date = decode_optional_date
@@ -688,12 +716,41 @@ let decode_spec : t Json_decode.t =
        and+ closes_tickets =
          opt_field_default "closes_tickets" [] (pos_unique_ints ~field:"closes_tickets")
        and+ () = check_no_top_nodes
-       and+ chapters = decode_chapters in
+       and+ chapters = (fun j -> Result.bind (decode_chapters j) check_placement) in
        { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
          lifecycle; blast_radius; depends_on; closes_tickets; chapters }) root
   | _ -> Error [ "quest.json root must be a JSON object" ]
 
 let nodes spec = spec.chapters.ch_nodes
+
+let blueprint_scopes spec =
+  let defaults = spec.chapters.ch_design in
+  let project n =
+    let local = node_design n in
+    let rating axis =
+      match Option.bind local axis with None -> Option.bind defaults axis | some -> some in
+    let declarations = List.filter_map declaration [defaults; local] in
+    let checks_used = List.concat_map (fun b -> b.Blueprint.check_refs) declarations
+      |> List.sort_uniq compare in
+    let components_used =
+      List.map fst checks_used @ List.concat_map (fun b -> b.Blueprint.component_refs) declarations
+      |> List.sort_uniq compare in
+    { Blueprint.node_id=n.id; components_used; checks_used;
+      correctness_radius=rating (fun d -> d.ds_correctness_radius);
+      perf_radius=rating (fun d -> d.ds_perf_radius) } in
+  List.map project (nodes spec)
+
+let resolve_blueprint ~quest ~revision ~blob spec =
+  let open Syntax.Result_syntax in
+  if spec.quest <> quest then Error ["wrong_source: docs/quests/" ^ quest ^ "/quest.json"]
+  else
+    let* chapters = check_placement spec.chapters in
+    match quest_pin chapters with
+    | None -> Ok Blueprint.Unpinned
+    | Some pin ->
+        let* verified = Blueprint.verify ~quest ~revision ~pin ~blob in
+        let+ resolved = Blueprint.resolve verified (blueprint_scopes spec) in
+        Blueprint.Pinned resolved
 
 let parse_json j = Json_decode.run decode_spec j
 

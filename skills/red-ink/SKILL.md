@@ -113,6 +113,34 @@ Start Slice 1 (`Shape (10k-ft)`) by leading with **The 10k-ft TL;DR**: (1) **one
 | Internals: concepts | coined vocabulary reconciled against `context.json#chapters.terms` |
 | Plan (nodes) | concrete descriptive node names + 1-line `tldr`, DAG railway, failing-today acceptance & test split (`plan:<q>` sub-slices in Map Mode); lift mandatory pre-code owner signoffs into explicit upstream `human-gate`/`human-actor` nodes (`chapter.embedded_owner_signoff`), and **require a trailing `human-actor` node** whenever a quest introduces new external accounts, webhooks, Discord/Slack channels, secrets, or host-side config keys |
 
+### Challenge each Quest Book, even when Entry skips
+
+**Inputs → design: what did the owner actually review?** If behavior depends on a reviewed component design or a mandatory measurement, require a complete
+snapshot and a quest-level `chapters.design.blueprint.pin`, even in alpha. Help alone needs neither. Check for removed obligations, too:
+
+1. Trace the last approval to independent review evidence naming the exact Book commit and pin. Read `docs/quests/<q>/quest.json` and its named blob
+   at **that SHA**, not the working copy, current branch tip or proposed
+   digest. With no trustworthy baseline, review the entire proposed binding afresh; never assume it is unchanged.
+2. Verify each declared pin against its own snapshot. Compare the approved pair with the proposed `.red-ink.json` and exact candidate bytes. Require
+   a regular file, Book-relative `blueprints/blueprint.vN.json`, matching version and SHA-256 of unmodified bytes. Stop on missing, invalid or
+   mismatched data; a broken pin is not removal. Reject downgrades and changed bytes under the same version.
+3. Compare all components, facets and scoped checks side by side, including deletions, workload, metric, direction, limit, repeats, spread and
+   contributors. Trace inherited plus local references per node. Check both
+   effective `correctness_radius` and `perf_radius` (resource exposure) for every pinned node; one never predicts the other.
+4. Record the baseline SHA and pin (or lack of evidence), changed scopes and affected nodes in `chapters.decisions`. Reopen affected slices for fresh
+   owner review, even for reference or rating changes under an unchanged pin.
+   Adding, removing or replacing a pin requires review even with no semantic difference. Recheck after edits and verify the adopted Book and snapshot
+   together at the planning commit before landing. Neither `q check` nor `red-ink finish` proves byte identity or approval.
+
+Example: the approved SHA's v1 caps `queue/scan` at 100. A complete v2 repinned to 10000 passes byte verification but changes the budget under the
+same ID. Reopen the workload decision for every referring node; an unrelated `archive/scan` does not inherit the new limit.
+
+**Plan and each `plan:<q>`: can one part fail independently?** Require one responsibility and a test that fails today per implementation node. Split a
+query from unrelated help: test ten correct rows within the scan budget and independently test the option appears in `--help`. Keep a required record
+field with its constructors only with a reason in `chapters.decisions` (neither half compiles alone) and a test (build callers and assert the new
+value from each constructor). Aim for five minutes of review, 120 changed authored lines and four files, not hard limits. Count generated, fixture and
+mechanical churn separately. Learning value may suggest a split, never a risk rating or a wait for a reader.
+
 ## Round shape & 100% confidence gate (per slice)
 
 | Phase | Carries |

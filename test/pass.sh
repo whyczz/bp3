@@ -76,7 +76,12 @@ cat > docs/quests/demo-q/quest.json <<'JSON'
         { "id": "rc-1", "rule_id": "simplifier.cut", "severity": "major", "claim": "Cut dead flag" }
       ]
     },
-    "nodes": []
+    "nodes": [
+      {"id":"node-query-1-budget","intent":"Bound query scans and rewrite unrelated help.",
+       "acceptance":{"prove_by":["check scan count","check help text"]}},
+      {"id":"node-type-1-record","intent":"Add a record field and update required constructors.",
+       "acceptance":{"prove_by":["compile and check constructed values"]}}
+    ]
   }
 }
 JSON
@@ -86,6 +91,14 @@ echo "$out_exit" | jq -e '.ok == true and .stage == "exit" and .target == "quest
 exit_simp=$(echo "$out_exit" | jq -r '.passes[1].brief_path')
 grep -qF "Lifecycle: alpha (source: repo)" "$exit_simp" || fail "lifecycle missing in exit brief"
 grep -qF "Deletion-First Cut List" "$exit_simp" || fail "exit simplifier heading missing"
+
+# Exercise delivery, not a simulated reviewer verdict.
+grep -qF 'docs/quests/demo-q/quest.json' "$exit_simp" || fail "missing sample Book"
+grep -qF 'propose a concrete split' "$exit_simp" || fail "missing split question"
+grep -qF 'test that fails today' "$exit_simp" || fail "missing proof per responsibility"
+grep -qF 'invariant' "$exit_simp" || fail "missing indivisibility challenge"
+grep -qF 'guidance, not gates' "$exit_simp" || fail "hard size gate"
+echo "exit simplifier: $(grep -F 'propose a concrete split' "$exit_simp")"
 
 # 4. red-ink Entry auto-skips populated preflight_research & simplifier.*, overridden by --force
 out_ri=$(p render red-ink --stage entry --quest demo-q) || fail "red-ink entry failed: $out_ri"

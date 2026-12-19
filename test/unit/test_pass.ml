@@ -53,6 +53,12 @@ let case_builtin_entry_and_exit_lenses _ =
   assert_bool "red-chair body checks external-setup trailing human-actor gate (#68)"
     (has rc_body "External-setup hard-stop gate" && has rc_body "kind=\"human-actor\"");
   let simp_exit = Option.get (List.nth exit_planned 1).pp_brief in
+  List.iter (fun cue ->
+    assert_bool cue (has se_body cue && has simp_exit cue);
+    assert_bool "simplifier only" (not (has rc_body cue)))
+    ["one responsibility"; "test that fails today"; "propose a concrete split";
+     "invariant"; "guidance, not gates"; "120 changed authored lines"];
+  assert_equal (Some (Brief.digest_of simp_exit)) (List.nth exit_planned 1).pp_digest;
   assert_bool "simplifier exit has deletion-first cut list" (has simp_exit "Deletion-First Cut List");
   assert_bool "simplifier exit has 0 cuts certification" (has simp_exit "0 cuts found — every piece load-bearing")
 
