@@ -490,9 +490,75 @@ let case_wrong_book _ =
   invalid (observed ~context:(replace_lookup {|"host"|} {|"other"|} raw_context) ~blob book);
   invalid (observed ~manifest:"{}" ~blob book)
 
+let git_ok bytes = `Ok (0, bytes, "ignored diagnostic")
+let tree_record mode oid path bytes =
+  Printf.sprintf "%s blob %s %7d\t%s\000" mode oid (String.length bytes) path
+
+let case_read_git_plan _ =
+  let cwd = "/caller/sub" and root = "/caller " in
+  let snapshot = lookup_snapshot () ^ "\n" in
+  let files = ["backpack.json", raw_manifest; "context.json", raw_context;
+               "docs/quests/queue/quest.json", lookup_book snapshot;
+               (lookup_blob snapshot).repo_path, snapshot] in
+  let plan = [(cwd, ["rev-parse";"--show-toplevel"], root ^ "\n");
+              (root, ["rev-parse";"--verify";"HEAD^{commit}"], lookup_commit ^ "\n")]
+    @ (files |> List.mapi (fun i (path,bytes) ->
+        let oid = String.make 40 (Char.chr (49+i)) in
+        [root, ["ls-tree";"-z";"-l";lookup_commit;"--";path], tree_record "100644" oid path bytes;
+         root, ["cat-file";"blob";oid], bytes]) |> List.concat) in
+  let pending = ref plan in
+  let run ~overrides ~unset_keys ~stderr_mode ~cap_mode ~timeout_s argv =
+    assert_equal `Separate stderr_mode;
+    assert_bool "bounded" (timeout_s > 0. && match cap_mode with `Abort n -> n > 0);
+    List.iter (fun pair -> assert_bool (fst pair) (List.mem pair overrides))
+      ["GIT_NO_REPLACE_OBJECTS","1";"GIT_NO_LAZY_FETCH","1";"GIT_OPTIONAL_LOCKS","0"];
+    List.iter (fun k -> assert_bool k (List.mem k unset_keys))
+      ["GIT_DIR";"GIT_WORK_TREE";"GIT_COMMON_DIR";"GIT_INDEX_FILE";
+       "GIT_OBJECT_DIRECTORY";"GIT_ALTERNATE_OBJECT_DIRECTORIES"];
+    match !pending with
+    | [] -> assert_failure "extra Git invocation"
+    | (dir,args,bytes)::rest ->
+        pending := rest;
+        assert_equal ("git"::"--no-lazy-fetch"::"-C"::dir::args) argv;
+        git_ok bytes in
+  let host = lookup_ok (Code_lookup_io.load ~run ~cwd (Cli.Quest "queue")) in
+  assert_equal [] !pending;
+  assert_equal lookup_commit host.commit;
+  assert_equal (observed ~blob:(Some (lookup_blob snapshot)) (lookup_book snapshot)) (Ok host)
+
+let read_fixture entry outcome =
+  let run ~overrides:_ ~unset_keys:_ ~stderr_mode:_ ~cap_mode:_ ~timeout_s:_ = function
+    | _::_::_::_::"ls-tree"::_ -> entry
+    | _::_::_::_::"cat-file"::_ -> outcome
+    | _ -> assert_failure "unexpected Git invocation" in
+  Code_lookup_io.read_blob ~run ~root:"/host" ~commit:lookup_commit "context.json"
+
+let fixture_entry mode bytes = tree_record mode (String.make 40 'a') "context.json" bytes
+
+let case_raw_blob_bytes _ =
+  let bytes = "  value\000\r\n\n" in
+  let b = lookup_ok (read_fixture (git_ok (fixture_entry "100755" bytes)) (git_ok bytes)) in
+  assert_equal bytes b.bytes;
+  assert_equal "100755" b.mode
+
+let case_incomplete_git_reads _ =
+  let bytes = raw_context in
+  let entry = fixture_entry "100644" bytes in
+  let reject = refused "E_INVALID_SPEC" in
+  List.iter (fun outcome ->
+    reject (read_fixture outcome (git_ok bytes));
+    reject (read_fixture (git_ok entry) outcome))
+    [`Timeout;`Overflow 10;`Ok (128,bytes,"missing");`Io_err "failed"];
+  List.iter (fun raw -> reject (read_fixture (git_ok raw) (git_ok bytes)))
+    ["";fixture_entry "120000" bytes;String.sub entry 0 (String.length entry - 1);entry ^ entry];
+  reject (read_fixture (git_ok (fixture_entry "100644" (bytes ^ "\n"))) (git_ok bytes))
+
 let () =
   run_test_tt_main
     ("main" >::: [
+       "case_read_git_plan" >:: case_read_git_plan;
+       "case_raw_blob_bytes" >:: case_raw_blob_bytes;
+       "case_incomplete_git_reads" >:: case_incomplete_git_reads;
        "case_lookup_relevance" >:: case_lookup_relevance;
        "case_show_outside" >:: case_show_outside;
        "case_advice_not_policy" >:: case_advice_not_policy;
