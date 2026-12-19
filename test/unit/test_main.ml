@@ -230,9 +230,45 @@ let case_select_pending_approval_handles_zero_one_and_many _ =
       assert_equal 2 (List.length cands)
   | Ok _ -> assert_failure "expected E_CONFLICT on 2 pending"
 
+let case_code_argv _ =
+  let open Cli in
+  let open Engineering_catalog in
+  assert_equal (Ok { scope = All; action = List None }) (parse_code [ "list" ]);
+  List.iter (fun (k, kind) ->
+    let expected = Ok { scope = Node ("queue", "n"); action = List (Some kind) } in
+    assert_equal expected (parse_code [ "list"; "--quest"; "queue"; "--node"; "n"; "--kind"; k ]);
+    assert_equal expected (parse_code [ "list"; "--kind"; k; "--node"; "n"; "--quest"; "queue" ]))
+    [ "coding", Coding; "testing", Testing; "profiling", Profiling; "reference", Reference ];
+  assert_equal (Ok { scope = Quest "code"; action = Show "cli-exits" })
+    (parse_code [ "show"; "cli-exits"; "--quest"; "code" ])
+
+let case_code_refusals _ =
+  List.iter (fun args ->
+    match Cli.parse_code args with
+    | Error e -> assert_equal ("E_USAGE", 2) (e.ce_code, e.ce_exit)
+    | Ok _ -> assert_failure (String.concat " " args))
+    [ []; ["read"]; ["list"; "extra"]; ["show"]; ["show"; "../a"]; ["show"; "a"; "--kind"; "coding"];
+      ["list"; "--node"; "n"]; ["list"; "--quest"; ".."]; ["list"; "--kind"; "code"];
+      ["list"; "--quest"]; ["list"; "--kind"]; ["show"; "a"; "--node"];
+      ["list"; "--quest"; "q1"; "--quest"; "q2"]; ["list"; "--kind"; "testing"; "--kind"; "testing"];
+      ["show"; "a"; "--quest"; "x"; "--node"; "n"; "--node"; "n"]; ["list"; "--commit"; "x"] ]
+
+let legacy_book = {|{"version":1,"quest":"code","title":"Legacy","tldr":"Example","bump":"none",
+  "chapters":{"nodes":[{"id":"code","title":"Build","kind":"code","intent":"Run","output":"Result",
+    "acceptance":{"objective":"Check","prove_by":["legacy-test"],"done_when":"green"}}]}}|}
+
+let case_code_kind _ =
+  assert_equal "code" Names.door_code;
+  assert_bool "legacy slugs" (Result.is_ok (Quest_spec.parse_string legacy_book));
+  assert_equal (Some "code") (Cli.parse_flags ["--kind"; "code"]).kind;
+  assert_equal "E_USAGE" (code (fun () -> Cli.parse_flags ["--quest"; "code"]))
+
 let () =
   run_test_tt_main
     ("main" >::: [
+       "case_code_argv" >:: case_code_argv;
+       "case_code_refusals" >:: case_code_refusals;
+       "case_code_kind" >:: case_code_kind;
        "case_split_flags_separates_positionals_from_flags" >:: case_split_flags_separates_positionals_from_flags;
        "case_split_flags_returns_every_positional_in_order_when_no_flag_follows" >:: case_split_flags_returns_every_positional_in_order_when_no_flag_follows;
        "case_parse_flags_stores_each_flag_in_its_own_field" >:: case_parse_flags_stores_each_flag_in_its_own_field;

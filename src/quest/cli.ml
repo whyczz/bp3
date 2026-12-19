@@ -218,3 +218,40 @@ let select_pending_approval ?quest candidates =
       cli_error Names.e_conflict facts
         "Multiple pending human approval nodes; pass <quest> <node> explicitly." 1
 
+type code_scope = All | Quest of string | Node of string * string
+type code_action = List of Engineering_catalog.kind option | Show of string
+type code_query = { scope : code_scope; action : code_action }
+
+let code_kinds =
+  let open Engineering_catalog in
+  [ "coding", Coding; "testing", Testing; "profiling", Profiling; "reference", Reference ]
+
+let parse_code argv =
+  let open Syntax.Result_syntax in
+  let rec flags action quest node = function
+    | [] ->
+        let+ scope = match quest, node with
+          | None, None -> Ok All
+          | Some q, None -> Ok (Quest q)
+          | Some q, Some n -> Ok (Node (q, n))
+          | None, Some _ -> cli_usage "--node requires --quest" in
+        { scope; action }
+    | "--quest" :: q :: rest when quest = None ->
+        let* () = Store.check_slug_r q in
+        flags action (Some q) node rest
+    | "--node" :: n :: rest when node = None ->
+        let* () = Store.check_slug_r n in
+        flags action quest (Some n) rest
+    | "--kind" :: k :: rest when action = List None ->
+        (match List.assoc_opt k code_kinds with
+         | Some kind -> flags (List (Some kind)) quest node rest
+         | None -> cli_usage ("unknown --kind: " ^ k))
+    | arg :: _ -> cli_usage ("unexpected, incomplete or duplicate argument: " ^ arg) in
+  match argv with
+  | verb :: rest when verb = Names.verb_list -> flags (List None) None None rest
+  | "show" :: id :: rest when Engineering_catalog.valid_id id -> flags (Show id) None None rest
+  | "show" :: id :: _ -> cli_usage ("invalid practice id: " ^ id)
+  | [ "show" ] -> cli_usage "show requires a practice id"
+  | arg :: _ -> cli_usage ("unknown code verb: " ^ arg)
+  | [] -> cli_usage "expected code list or show"
+
