@@ -273,6 +273,17 @@ let packet_bytes _ =
   let binary = packet "M\000x\000" "diff --git a/x b/x\nGIT binary patch\n\255" in
   assert_equal (`String "unknown") (member "signal" binary);
   assert_equal [`Null; `Null] (List.map (fun k -> member k binary) ["changed_lines"; "rough_minutes"]);
+  let invalid = packet "A\000x\000" "diff --git a/x b/x\n@@ -0,0 +1 @@\n+\255\n" in
+  let decode value =
+    assert_equal (`String "hex") (member "encoding" value);
+    let digits = member "hex" value |> to_string in
+    String.init (String.length digits / 2) (fun i ->
+        Char.chr (int_of_string ("0x" ^ String.sub digits (2*i) 2))) in
+  let excerpt = invalid |> member "key_hunks" |> index 0 in
+  let full = decode (member "full_diff" invalid) in
+  let slice = String.sub full (member "offset" excerpt |> to_int) (member "length" excerpt |> to_int) in
+  assert_equal "@@ -0,0 +1 @@\n+\255\n" slice;
+  assert_equal slice (decode (member "excerpt" excerpt));
   let hex = binary |> member "full_diff" |> member "hex" |> to_string in
   assert_equal "64696666202d2d67697420612f7820622f780a4749542062696e6172792070617463680aff" hex
 
