@@ -366,7 +366,15 @@ for dir in "${core_dirs[@]}"; do
   assert grep -q '^  `pi -p --tools read,bash --session-id <fresh id> "<cold brief>"`\.$' "$ic"
   assert grep -q '^  session per grade: a fresh `--session-id` each time, never$' "$ic"
   assert grep -q 'whose first line names the node id$' "$ic"
-  assert grep -q 'The verdict is the printed text, cast as returned\.' "$ic"
+  if grep -qF -- '--evidence' "$ic"; then
+    assert grep -qF -- 'grade --evidence' "$ic"
+    assert grep -qF -- 'prepare-grades --attempt' "$ic"
+  else
+    assert grep -q 'The verdict is the printed text, cast as returned\.' "$ic"
+    assert grep -qF -- 'grade --verdict' "$ic"
+    assert grep -qF '`bp3 q <quest> n <node> brief --desk <grade desk path>` and pass' "$ic"
+    assert grep -qF '`bp3 harness desk prepare <quest> <node> --run grade-<node>-c<cycle>-a<attempt> --commit <sha>`.' "$ic"
+  fi
   assert grep -q 'fresh grader in the background' "$ic"
 done
 
@@ -375,9 +383,9 @@ done
 # the cast boundary, verify-then-cast, and one session per quest.
 for dir in "${core_dirs[@]}"; do
   ic="$dir/induct-quest/SKILL.md"
-  assert grep -qF '`bp3 q <quest> n <node> brief --desk <grade desk path>` and pass' "$ic"
+
   assert grep -qF 'its `brief` text verbatim, adding nothing and leaving nothing' "$ic"
-  assert grep -qF '`bp3 harness desk prepare <quest> <node> --run grade-<node>-c<cycle>-a<attempt> --commit <sha>`.' "$ic"
+
   assert grep -q 'at the \*\*cast boundary\*\* (right after that handoff, or when' "$ic"
   assert grep -q '^- \*\*Verify, then cast\*\*: before casting a verdict, check its grade$' "$ic"
   assert grep -q '^- One quest per session; one node being authored at a time;$' "$ic"
