@@ -765,7 +765,7 @@ export default function bp3SubagentExtension(
         concurrency?: number;
       };
       let res: RegistryResponse;
-      if (Array.isArray(p.tasks) && p.tasks.some(t => t && typeof t === "object" && "checkpoint" in t)) {
+      if (hasWriter(p.tasks ?? [])) {
         res = {ok:false,error:"invalid_args",detail:"caller checkpoint forbidden"};
       } else if (p.action === "run") {
         res = await registry.run(p.tasks ?? [], p.concurrency ?? DEFAULT_CONCURRENCY);

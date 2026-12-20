@@ -274,6 +274,34 @@ it("only inherits a frozen author checkpoint with independent one-use evidence",
   }
 });
 
+function registered(registry: SubagentRegistry) {
+  type Execute = (id:string, params:unknown, signal?:AbortSignal, update?:unknown,
+    ctx?:{cwd:string}) => Promise<{details:Record<string,unknown>}>;
+  let execute!: Execute;
+  bp3SubagentExtension({on() {}, registerTool(def:{execute:Execute}) {execute=def.execute;}} as never,registry);
+  return async (params:unknown, cwd?:string, signal?:AbortSignal) =>
+    (await execute("fixture",params,signal,undefined,cwd ? {cwd} : undefined)).details;
+}
+
+it("rejects caller checkpoints before even looking up a background handle", async () => {
+  let kills=0, spawns=0;
+  const execute = registered(new SubagentRegistry(() => {
+    spawns++;
+    return {kill:()=>{kills++;},promise:new Promise(()=>{})};
+  },{},{}));
+  const ordinary = {prompt:"edit",cwd:"/desk"};
+  const {job_id} = await execute({action:"start",tasks:[ordinary]});
+  for (const fields of [{checkpoint:{}},{writer:{...writer,checkpoint:{}}}]) {
+    for (const action of ["cancel","wait","start","run"]) {
+      const res = await execute({action,job_id,tasks:[{...ordinary,...fields}]});
+      assert.equal(res.error,"invalid_args");
+    }
+  }
+  assert.equal(spawns,1);
+  assert.equal(kills,0);
+  assert.equal((await execute({action:"cancel",job_id})).killed,1);
+});
+
 describe("tiers.ts pure subagent helpers", () => {
   it("resolves flash and pro tier models from config", () => {
     const cfg = { flash: "gemini-2.5-flash", pro: "claude-opus-4-6" };
