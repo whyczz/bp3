@@ -151,6 +151,56 @@ it("holds after cancellation and runtime error until close; parks unknown residu
   await assert.rejects(enter(), /writer_busy/);
 });
 
+import { authorPacket, launchWriter, writerEnv } from "../subagent.ts";
+
+function fakePi(dir: string, body: string) {
+  const file = path.join(dir,"pi");
+  fs.writeFileSync(file,`#!${process.execPath}
+const args = process.argv.slice(2);
+const p = JSON.parse(args.at(-1));
+const change = {request_id:p.request_id, old_text:p.source, new_text:p.required.acceptance[0].objective};
+const event = () => [JSON.stringify({type:"session",id:args[args.indexOf("--session-id")+1]}),
+  JSON.stringify({type:"message_end",message:{role:"assistant",stopReason:"stop",
+  content:[{type:"text",text:JSON.stringify(change)}]}}),
+  JSON.stringify({type:"agent_settled",aborted:false})].join("\\n");
+${body}`,{mode:0o700});
+  return createPiSpawner(file);
+}
+
+it("delivers only a bounded packet to a real tool-less local process", async t => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"packet-")));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  const f = fixtureScope();
+  const b = {...bindWriter(writer,f,"request"),desk:dir};
+  const packet = (p:string) => authorPacket(b,f,p);
+  const limit = 65536 - Buffer.byteLength(packet("a")) + 1;
+  const full = "猫".repeat(Math.floor(limit/3)) + "a".repeat(limit%3);
+  assert.equal(Buffer.byteLength(packet(full)),65536);
+  assert.throws(() => packet(full+"x"),/invalid_args/);
+  const env = writerEnv({PATH:process.env.PATH, SECRET:"parent", BP3_DECIDER:"human"});
+  assert.deepEqual(env,{PATH:process.env.PATH,BP3_SUBAGENT_DEPTH:"1"});
+  const run = (body:string, signal = new AbortController().signal) =>
+    launchWriter(fakePi(dir,body),b,packet("--tools bash"),env,signal,() => {});
+  const result = await run(`
+    if (process.env.SECRET || process.env.BP3_DECIDER || process.cwd() !== ${JSON.stringify(dir)}) process.exit(2);
+    require("node:fs").writeFileSync("args",JSON.stringify(args));
+    console.log(event());`);
+  assert.match(result.session_id,/^[0-9a-f-]{36}$/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,"args"),"utf8")),
+    ["-p","--mode","json","--no-tools","--no-mcp","--no-extensions","--no-skills",
+     "--no-context-files","--no-prompt-templates","--no-approve","--session-id",result.session_id,
+     "--no-session",packet("--tools bash")]);
+  assert.equal(replaceOnce(f.source,"request",result.final_text),"edit");
+  for (const body of ["console.error(event())", "console.log(event().split('\\n').slice(0,2).join('\\n'))", "console.log(event()); process.stdout.write('{')",
+    "console.log(event()); process.exitCode=1", "console.log(event());console.log(JSON.stringify({type:'tool_execution_start'}))"]) {
+    await assert.rejects(run(body),/writer_failed/);
+  }
+  const controller = new AbortController();
+  const canceled = run("console.log(event())", controller.signal);
+  controller.abort();
+  await assert.rejects(canceled,/writer_failed/);
+});
+
 describe("tiers.ts pure subagent helpers", () => {
   it("resolves flash and pro tier models from config", () => {
     const cfg = { flash: "gemini-2.5-flash", pro: "claude-opus-4-6" };

@@ -151,6 +151,103 @@ export async function withWriterClaim<T>(gitDir: string, work: (
 }
 
 
+const isolation = ["--no-tools","--no-mcp","--no-extensions","--no-skills",
+  "--no-context-files","--no-prompt-templates","--no-approve"];
+export function authorPacket(binding: Binding, facts: ScopeFacts, prompt: string) {
+  const {intent} = only(facts.nodes.filter(n => n.id === binding.node));
+  const packet = JSON.stringify({request_id:binding.request_id, path:binding.path,
+    source:facts.source, intent, instruction:prompt, required:facts.required,
+    constraints:"Return JSON only: {request_id,old_text,new_text}. One unique literal replacement. No tools."});
+  if (!validText(prompt) || !prompt.trim() || !validText(facts.source) ||
+      Buffer.byteLength(packet) > WRITER_LIMIT) throw new Error("invalid_args: invalid or oversized author packet");
+  return packet;
+}
+
+function writerOutput(sessionId: string) {
+  // Bound the entire event stream too, including duplicated streaming deltas.
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  return {
+    push(chunk: Buffer) {
+      bytes += chunk.length;
+      if (bytes <= 32 * WRITER_LIMIT) chunks.push(chunk);
+    },
+    finish() {
+      if (bytes > 32 * WRITER_LIMIT) return "";
+      const raw = Buffer.concat(chunks);
+      const text = raw.toString();
+      if (!raw.equals(Buffer.from(text)) || !text.endsWith("\n")) return "";
+      let reply = "";
+      let header = false, settled = false;
+      for (const line of text.trimEnd().split("\n")) {
+        let event;
+        try { event = JSON.parse(line); }
+        catch (err) {
+          if (err instanceof SyntaxError) return "";
+          throw err;
+        }
+        if (settled || typeof event?.type !== "string" || event.aborted || event.error || /tool|error/i.test(event.type) ||
+            /tool|error/i.test(event.assistantMessageEvent?.type) ||
+            event.message?.role === "toolResult" || event.message?.errorMessage) return "";
+        if (!header) {
+          if (event.type !== "session" || event.id !== sessionId) return "";
+          header = true;
+          continue;
+        }
+        if (event.type === "session") return "";
+        if (event.type === "agent_settled") settled = event.aborted === false;
+        if (event.type === "message_update" || event.type === "turn_start") reply = "";
+        if (event.message?.role !== "assistant") continue;
+        if (event.type === "message_start") reply = "";
+        if (event.type !== "message_end") continue;
+        const {content,stopReason} = event.message;
+        if (stopReason !== "stop" || !Array.isArray(content) ||
+            content.some(c => !c || c.type !== "thinking" && (c.type !== "text" || !validText(c.text)))) return "";
+        reply = content.filter(c => c.type === "text").map(c => c.text).join("");
+      }
+      return settled && Buffer.byteLength(reply) <= WRITER_LIMIT ? reply : "";
+    },
+  };
+}
+
+export function writerEnv(parent: NodeJS.ProcessEnv) {
+  const depth = parseSubagentDepth(parent);
+  if (!depth.ok) throw new Error("invalid_args: invalid depth");
+  const clean = buildChildEnv(parent, depth.depth + 1);
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of ["PATH","HOME","TMPDIR","LANG","BP3_SUBAGENT_DEPTH"]) {
+    if (clean[key] !== undefined) env[key] = clean[key];
+  }
+  return env;
+}
+
+export function launchWriter(spawnPi: SubagentSpawner, binding: Binding, packet: string,
+  env: NodeJS.ProcessEnv, signal: AbortSignal, track: (closed: Promise<void>) => void) {
+  const sid = randomUUID();
+  if (signal.aborted) throw new Error("writer_failed");
+  const args = ["-p","--mode","json",...isolation,"--session-id",sid,"--no-session",packet];
+  const child = spawnPi(args, binding.desk, sid, env, true);
+  if (!child.closed) {
+    track(Promise.reject(new Error("writer_busy")));
+    throw new Error("writer_busy");
+  }
+  track(child.closed);
+  const cancel = () => child.kill();
+  signal.addEventListener("abort", cancel, {once:true});
+  if (signal.aborted) cancel();
+  return (async () => {
+    try {
+      const result = await child.promise;
+      await child.closed;
+      if (signal.aborted || result.exit_code !== 0 || !result.final_text || result.session_id !== sid)
+        throw new Error("writer_failed");
+      return result;
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  })();
+}
+
 export interface SubagentResult {
   readonly session_id: string;
   readonly exit_code: number;
@@ -173,6 +270,7 @@ export type SubagentSpawner = (
   cwd: string,
   sessionId: string,
   env?: NodeJS.ProcessEnv,
+  writer?: boolean,
 ) => SpawnHandle;
 
 export type RegistryResponse =
@@ -299,7 +397,7 @@ export function createPiSpawner(
   command: string = "pi",
   killGraceMs: number = DEFAULT_KILL_GRACE_MS,
 ): SubagentSpawner {
-  return (args, cwd, sessionId, env) => {
+  return (args, cwd, sessionId, env, writer) => {
     const startMs = Date.now();
     const child = spawn(command, [...args], {
       cwd,
@@ -309,10 +407,12 @@ export function createPiSpawner(
     });
     const parser = createPiJsonLineParser();
     let stderr = "";
-    child.stdout.setEncoding("utf8");
+    const strict = writer ? writerOutput(sessionId) : undefined;
+    if (!strict) child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => {
-      parser.push(chunk);
+    child.stdout.on("data", (chunk: string | Buffer) => {
+      if (strict) strict.push(chunk as Buffer);
+      else parser.push(chunk as string);
     });
     child.stderr.on("data", (chunk: string) => {
       stderr = appendTail(stderr, chunk, MAX_STDERR_BYTES);
@@ -328,14 +428,14 @@ export function createPiSpawner(
         terminator.clearTimer();
         const parsed = parser.finish();
         const wallS = Math.round(((Date.now() - startMs) / 1000) * 1000) / 1000;
-        const finalText = parsed.finalText;
+        const finalText = strict ? strict.finish() : parsed.finalText;
         const trimmedStderr = stderr.trim();
         resolve({
           session_id: sessionId,
           exit_code: code,
           final_text: finalText,
           missing_verdict: finalText.trim() === "",
-          ...(trimmedStderr !== "" ? { stderr: trimmedStderr } : {}),
+          ...(!writer && trimmedStderr !== "" ? { stderr: trimmedStderr } : {}),
           tokens_in: parsed.tokensIn,
           tokens_out: parsed.tokensOut,
           wall_s: wallS,
