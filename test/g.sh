@@ -39,6 +39,7 @@ echo pass > gate.input
 git add fixture-gate gate.input backpack.json && git commit -qm "chore: add backpack.json"
 out=$(q r) || fail "q r with backpack failed"
 echo "$out" | jq -e '.ok == true and all((.warnings // [])[]; (type != "object") or (.code != "W_NO_REPO_CONFIG"))' >/dev/null || fail "q r still warned with backpack.json: $out"
+gate_rev=$(git rev-parse HEAD)
 ./fixture-gate || fail "scratch gate rejected good input"
 echo fail > gate.input
 if ./fixture-gate; then fail "scratch gate accepted bad input"; fi
@@ -1242,6 +1243,7 @@ echo "$out_q" | jq -e 'all(.nodes[]; (has("revisions") | not) and (has("grades")
 [ -z "$(git for-each-ref refs/heads/bp3/)" ] || fail "hist-demo created hidden bp3/* refs"
 
 # --- fsm.1: 1-shot q c --file --prepare-desk, brief --out, handoff --prepare-grades, grade --release-desk ---
+git checkout "$gate_rev" -- backpack.json fixture-gate gate.input
 mkdir -p docs/quests/oneshot-q
 cat > docs/quests/oneshot-q/quest.json <<'JSON'
 {
@@ -1281,6 +1283,10 @@ cat > docs/quests/oneshot-q/quest.json <<'JSON'
 }
 JSON
 git add docs/quests/oneshot-q/quest.json && git commit -qm "docs: add oneshot-q spec"
+git show HEAD:backpack.json | jq -e '.execution.gate == "./fixture-gate"' >/dev/null || fail "missing creation gate"
+git ls-tree HEAD fixture-gate | grep -q '^100755 ' || fail "gate not committed executable"
+git cat-file -e HEAD:plans/default.yaml || fail "missing creation plan"
+./fixture-gate || fail "restored gate failed"
 os_init=$(q c --file docs/quests/oneshot-q/quest.json --prepare-desk) || fail "q c --prepare-desk: $os_init"
 os_desk=$(echo "$os_init" | jq -r '.desk')
 echo "$os_init" | jq -e '.ok == true and .quest == "oneshot-q" and (.desk | length > 0) and .ready == ["node-a-1-core"]' >/dev/null || fail "oneshot init json: $os_init"

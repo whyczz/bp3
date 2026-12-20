@@ -368,7 +368,7 @@ for dir in "${core_dirs[@]}"; do
   assert grep -q 'whose first line names the node id$' "$ic"
   if grep -qF -- '--evidence' "$ic"; then
     assert grep -qF -- 'grade --evidence' "$ic"
-    assert grep -qF -- 'prepare-grades --attempt' "$ic"
+    assert grep -qF -- 'n <node> prepare-grades --attempt' "$ic"
   else
     assert grep -q 'The verdict is the printed text, cast as returned\.' "$ic"
     assert grep -qF -- 'grade --verdict' "$ic"
