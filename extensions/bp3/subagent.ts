@@ -102,7 +102,12 @@ export function replaceOnce(source: string, request: string, reply: string, witn
   const failed = new Error("writer_failed");
   if (!validText(source) || !validText(reply) || Buffer.byteLength(reply) > WRITER_LIMIT) throw failed;
   let change: unknown;
-  try { change = JSON.parse(reply); } catch { throw failed; }
+  try {
+    change = JSON.parse(reply);
+  } catch (err) {
+    if (err instanceof SyntaxError) throw failed;
+    throw err;
+  }
   const keys = ["request_id", "old_text", "new_text"];
   if (witnessHash !== undefined) {
     keys.push("witness");
