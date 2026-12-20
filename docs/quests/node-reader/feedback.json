@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "quest": "node-reader",
+  "date": "2026-12-19",
+  "human_feedback": [],
+  "warden_summary": {
+    "sessions_scanned": 15,
+    "human_turns_count": 2,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "cycle_outlier": 2
+      },
+      "by_layer": {
+        "git": 2,
+        "session": 0
+      },
+      "total": 2
+    },
+    "grade_rule_ids": {
+      "craft.railway-result-pipelines": 1
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-read-2-extract-key-hunks:c1",
+      "observed": "921s grade active",
+      "classification": "TP",
+      "assessment": "Above 600s active. Grader reported full-gate retries; no budget or gate changes."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-read-3-render-reading-packet:c1",
+      "observed": "1394s grade active",
+      "classification": "TP",
+      "assessment": "Above 600s active. Grader reported full-gate retries; no budget or gate changes."
+    }
+  ],
+  "human_involvement": "Two execution prompts, including restart after a no-change exit. No owner approval or post-land feedback.",
+  "diligence": {
+    "design": "Settled, no open questions or review copy.",
+    "review": "Six final ledger ships match exact node commits. Type-change alignment and Result error propagation corrected in cycle 2.",
+    "verification": [
+      "make check; focused proofs; all six final cold receipts passed 41/41.",
+      "Scratch demo: one guard line removed, low signal, patch matches Git despite dirty checkout. Five scratch harnesses matched source.",
+      "Wave-auto make check-full passed 41/41."
+    ],
+    "limits": "Stage A only. No real install, merge or release."
+  },
+  "metrics": {
+    "grades": 8,
+    "grades_measured": 8,
+    "partial_grades": 0,
+    "handoffs": 8,
+    "handoffs_measured": 8,
+    "brief_verbatim": 14,
+    "brief_edited": 0,
+    "author_wall_s": 13091,
+    "author_active_s": 6455.445,
+    "grade_wall_s": 6272.002,
+    "grade_tool_s": 3410.199
+  },
+  "wave_auto": [
+    "4d5f0d1a011729bccaf5f73f4c576875ea3223ba"
+  ],
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "metrics:node-read-2-extract-key-hunks:c1; metrics:node-read-3-render-reading-packet:c1",
+      "target": "scripts/receipt, test/warden.sh",
+      "proposal": "Join the existing code-lookup timing investigation. Retain failed suite timings and profile concurrent Warden runs without relaxing gates.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "grade:node-read-3-render-reading-packet:c1",
+      "target": "test/unit/test_render.ml",
+      "proposal": "Decode tagged hex and reconstruct excerpts from packet offsets.",
+      "disposition": "applied 4d5f0d1a011729bccaf5f73f4c576875ea3223ba (wave-auto)"
+    },
+    {
+      "rank": 3,
+      "evidence_ref": "grade:node-read-4-bind-read-command:c1",
+      "target": "test/code-lookup.sh",
+      "proposal": "Extend the latest-merge conflicting Git environment assertions to explicit root and retry reads. Shared with code-lookup.",
+      "disposition": "pending-owner"
+    }
+  ]
+}
