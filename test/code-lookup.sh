@@ -91,6 +91,7 @@ for cli in "$bin" "$root/bin/bp3"; do
     (cd "$where" && "$cli" code "$flag") > "$work/help"
     grep -Fq 'bp3 code list' "$work/help"
     grep -Fq 'bp3 code show ID' "$work/help"
+    (cd "$where" && "$cli" code read "$flag") | grep -F 'bp3 code read Q N [--commit SHA]' >/dev/null
     for verb in list show; do
       (cd "$where" && "$cli" code "$verb" "$flag") > "$work/help"
       grep -Fq "bp3 code $verb" "$work/help"
@@ -204,3 +205,134 @@ cmp "$work/objects" "$work/current"
 git ls-remote origin >/dev/null 2>&1 || true
 [[ -e $work/fetched ]]
 printf 'code-lookup: ok (binary + wrapper, no Makefile, no gate, no fetch, no mutation)\n'
+
+
+# A second host has real handoffs but no catalog, Makefile or installed skills.
+unset BP3_ROOT
+where=$work/reader
+export BP3_DB=$work/reader.sqlite
+cli=$bin
+mkdir "$where"
+cd "$where"
+git init -q -b master
+git config user.name fixture
+git config user.email fixture@example.invalid
+cp -R "$root/plans" .
+echo '{"version":1,"repo":"reader","lifecycle":"alpha","execution":{"gate":"test -f guard"}}' > backpack.json
+printf 'keep\nremove guard\n' > guard
+echo 'guard diff=sentinel' > .gitattributes
+git add .
+git commit -qm original
+first=$(git rev-parse HEAD)
+refuse 2 E_NOT_FOUND read demo node-test
+[[ ! -e $BP3_DB ]]
+q() { BP3_ROOT="$where" "$bin" q "$@"; }
+q c demo >/dev/null
+q demo c node-test >/dev/null
+refuse 2 E_NOT_FOUND read demo node-test
+edge() { q demo n node-test e "$@" >/dev/null; }
+edge handoff --commit "$first" --reason original
+edge block --reason retry
+BP3_DECIDER=human edge resume --reason fixture
+git switch -qc side
+echo side > side
+git add side
+git commit -qm side
+side=$(git rev-parse HEAD)
+git switch -q master
+echo keep > guard
+git update-index --add --cacheinfo "160000,$first,link"
+mkdir link
+git add guard
+git commit -qm delete
+retry=$(git rev-parse HEAD)
+edge handoff --commit "$retry" --reason removal
+edge block --reason merge
+BP3_DECIDER=human edge resume --reason fixture
+git merge --no-ff --no-commit side
+git update-index --cacheinfo "160000,$side,link"
+git commit -qm merge
+merge=$(git rev-parse HEAD)
+edge handoff --commit "$merge" --reason combined
+git commit --allow-empty -qm unrelated
+git tag -am tag annotated "$first"
+git config diff.ignoreSubmodules all
+git config diff.submodule log
+git config diff.external "touch $work/helper"
+git config diff.sentinel.textconv "touch $work/helper"
+desk=$work/linked
+git worktree add -q --detach "$desk" HEAD
+echo dirty >> "$desk/guard"
+state() {
+  q demo n node-test r | jq -Sc '{state,cycle,commit,revisions,grades,legal_edges}'
+  git --no-optional-locks -C "$desk" status --porcelain
+  git show-ref --head
+  shasum "$desk/guard" "$desk/backpack.json"
+}
+state > "$work/prior"
+where=$desk
+compare_patch() {
+  git diff-tree -r --no-commit-id -M --no-ext-diff --no-textconv --no-color \
+    --ignore-submodules=none --submodule=short --binary -p "$@" -- > "$work/patch"
+  jq -j .full_diff "$work/out" | cmp - "$work/patch"
+}
+for cli in "$bin" "$root/bin/bp3"; do
+  GIT_DIR="$host/.git" GIT_WORK_TREE="$host" BP3_ROOT="$root" call 0 read demo exp-test
+  expect --arg m "$merge" --arg p "$retry" --arg a "$first" --arg b "$side" '
+    .commit==$m and .first_parent==$p and .cycle==3 and .reported_intent=="combined" and
+    (.full_diff|contains("link") and contains($a) and contains($b))'
+  compare_patch "$retry" "$merge"
+  call 0 read demo node-test --commit "$first"
+  expect --arg c "$first" '.commit==$c and .cycle==1 and .first_parent=="root" and .reported_intent=="original"'
+  compare_patch --root "$first"
+  call 0 read demo node-test --commit "$(echo "$retry" | tr a-f A-F)"
+  expect --arg c "$retry" '.commit==$c and .cycle==2 and .reported_intent=="removal" and
+    any(.key_hunks[]; .path=="guard" and (.excerpt|contains("-remove guard")))'
+  compare_patch "$first" "$retry"
+done
+cli=$bin
+refuse 2 E_USAGE read ../demo node-test
+refuse 2 E_USAGE read demo bad/node
+refuse 2 E_USAGE read demo node-test --kind testing
+refuse 2 E_USAGE read demo node-test --commit "$first" --commit "$retry"
+for id in HEAD HEAD~1 "${first:0:7}" "$first$first"; do
+  refuse 2 E_USAGE read demo node-test --commit "$id"
+done
+for id in annotated HEAD:guard 'HEAD^{tree}'; do
+  refuse 2 E_NOT_FOUND read demo node-test --commit "$(git rev-parse "$id")"
+done
+refuse 2 E_NOT_FOUND read demo node-test --commit 0000000000000000000000000000000000000000
+refuse 1 E_COMMIT_MISMATCH read demo node-test --commit "$side"
+refuse 2 E_NOT_FOUND read absent node-test
+refuse 2 E_NOT_FOUND read demo absent
+mkdir "$work/probe"
+export REAL_GIT
+REAL_GIT=$(command -v git)
+cat > "$work/probe/git" <<'PROBE'
+#!/bin/sh
+case " $* " in
+  *' diff-tree '*)
+    case "$PROBE" in
+      timeout) exec sleep 10 ;;
+      overflow) exec dd if=/dev/zero bs=1048576 count=17 ;;
+      failure) echo partial; exit 1 ;;
+    esac ;;
+esac
+exec "$REAL_GIT" "$@"
+PROBE
+chmod +x "$work/probe/git"
+for mode in timeout overflow failure; do
+  PATH="$work/probe:$PATH" PROBE=$mode refuse 1 E_INVALID_SPEC read demo node-test
+  expect 'has("full_diff")|not'
+done
+echo "$merge" > .git/shallow
+obj=".git/objects/${retry:0:2}/${retry:2}"
+mv "$obj" "$work/parent"
+refuse 2 E_NOT_FOUND read demo node-test
+mv "$work/parent" "$obj"
+rm .git/shallow
+where=$work/reader
+state > "$work/post"
+cmp "$work/prior" "$work/post"
+[[ ! -e $work/helper && ! -e Makefile ]]
+printf 'code read: root, deletion, first-parent merge and refusals; unchanged state\n'

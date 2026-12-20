@@ -248,3 +248,19 @@ let verify ~expected ~catalog ~artifact_sha256 host =
 let bound_answer ~expected ~catalog ~artifact_sha256 host query =
   let* () = verify ~expected ~catalog ~artifact_sha256 host in
   answer ~catalog host query
+
+let read_help =
+  "bp3 code read Q N [--commit SHA]\n\
+   Read a recorded handoff by full object ID (default: latest). Binary strings use tagged hex.\n\
+   Example: bp3 code read parser node-parse-1-limit"
+
+let parse_read args =
+  let address quest node commit =
+    let* () = Store.check_slug_r quest in
+    let* () = Store.check_slug_r node in
+    Ok (quest, Store.canon_node_id node, commit) in
+  match args with
+  | [quest; node] -> address quest node None
+  | [quest; node; "--commit"; sha] ->
+      address quest node (Some (String.lowercase_ascii sha))
+  | _ -> cli_usage read_help

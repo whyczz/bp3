@@ -101,9 +101,16 @@ let discover ~cwd argv =
     | Error msg -> invalid "catalog" [msg] in
   answer ~catalog host query
 
+let read_node ~cwd args =
+  let* quest, node, commit = parse_read args in
+  let git = git ~env:(Unix.environment ()) ~run:run_git ~cwd in
+  Node_reading_io.read ~git ~record ~object_id ~cwd ~quest ~node ~commit
+
 let run ~cwd argv =
   (match argv with
-   | [h] when Cli.is_help h -> print_endline (list_help ^ "\n" ^ show_help)
+   | [h] when Cli.is_help h -> print_endline (list_help ^ "\n" ^ show_help ^ "\n" ^ read_help)
+   | ["read";h] when Cli.is_help h -> print_endline read_help
+   | "read" :: args -> read_node ~cwd args |> unwrap_cli_result |> Yojson.Safe.to_string |> print_endline
    | ["list";h] when Cli.is_help h -> print_endline list_help
    | ["show";h] when Cli.is_help h -> print_endline show_help
    | _ -> discover ~cwd argv |> unwrap_cli_result |> Yojson.Safe.to_string |> print_endline);
