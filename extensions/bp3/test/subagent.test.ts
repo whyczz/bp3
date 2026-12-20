@@ -55,6 +55,27 @@ it("binds one reviewed tracked target to the current live desk and cycle", () =>
 });
 
 
+import { replaceOnce } from "../subagent.ts";
+
+it("splices exactly one UTF-8 replacement as data, including literal dollar signs", () => {
+  const proposal = {request_id:"id", old_text:"猫", new_text:"$&🍵"};
+  const change = (source: string, extra = {}) =>
+    replaceOnce(source, "id", JSON.stringify({...proposal, ...extra}));
+  assert.equal(change("\ufeff猫\r\n"), "\ufeff$&🍵\r\n");
+  assert.equal(change("猫!"), "$&🍵!");
+  assert.equal(change("a猫", {new_text:""}), "a");
+  for (const extra of [{path:"x"}, {commit:true}, {handoff:true}, {witness:"unused"}, {foo:0},
+    {request_id:"old"}, {old_text:""}, {new_text:"猫"}, {new_text:null}, {new_text:"\0"},
+    {new_text:"\ud800"}, {new_text:"猫".repeat(22000)}]) {
+    assert.throws(() => change("猫", extra), /writer_failed/);
+  }
+  for (const s of ["猫猫", "absent", "猫\0", "猫\ud800"]) assert.throws(() => change(s));
+  assert.throws(() => change("aaa", {old_text:"aa"}));
+  for (const raw of ["null", "[]", "{}", "{", "git commit", JSON.stringify(proposal)+"!"]) {
+    assert.throws(() => replaceOnce("猫", "id", raw), /writer_failed/);
+  }
+});
+
 describe("tiers.ts pure subagent helpers", () => {
   it("resolves flash and pro tier models from config", () => {
     const cfg = { flash: "gemini-2.5-flash", pro: "claude-opus-4-6" };

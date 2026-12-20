@@ -89,6 +89,34 @@ export function revalidateWriter(binding: Binding, facts: ScopeFacts) {
   scope(isDeepStrictEqual(current, binding));
 }
 
+const WRITER_LIMIT = 64 * 1024;
+function validText(value: unknown): value is string {
+  return typeof value === "string" && !value.includes("\0") && Buffer.from(value).toString() === value;
+}
+function exactKeys(value: unknown, keys: string[]): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value) &&
+    isDeepStrictEqual(Object.keys(value).sort(), [...keys].sort());
+}
+
+export function replaceOnce(source: string, request: string, reply: string, witnessHash?: string): string {
+  const failed = new Error("writer_failed");
+  if (!validText(source) || !validText(reply) || Buffer.byteLength(reply) > WRITER_LIMIT) throw failed;
+  let change: unknown;
+  try { change = JSON.parse(reply); } catch { throw failed; }
+  const keys = ["request_id", "old_text", "new_text"];
+  if (witnessHash !== undefined) {
+    keys.push("witness");
+    const witness = (change as {witness?: unknown} | null)?.witness;
+    if (!validText(witness) || hash(witness) !== witnessHash) throw new Error("writer_context");
+  }
+  if (!exactKeys(change, keys) || change.request_id !== request) throw failed;
+  const {old_text, new_text} = change;
+  if (!validText(old_text) || !old_text || !validText(new_text) || old_text === new_text) throw failed;
+  const at = source.indexOf(old_text);
+  if (at < 0 || source.indexOf(old_text, at + 1) !== -1) throw failed;
+  return source.slice(0, at) + new_text + source.slice(at + old_text.length);
+}
+
 export interface SubagentResult {
   readonly session_id: string;
   readonly exit_code: number;
