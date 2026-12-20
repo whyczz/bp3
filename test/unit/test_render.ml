@@ -250,9 +250,36 @@ let type_change _ =
   assert_equal [replacement; deleted]
     (List.map (fun h -> String.sub patch h.offset h.length) p.key_hunks)
 
+let packet_bytes _ =
+  let open Yojson.Safe.Util in
+  let packet status patch =
+    let result = Render.reading_packet ~repo:"repo" ~quest:"q" ~node:"node-n"
+        ~revision:(revision 2 "abc" "" "intent\027") ~parent:None ~status ~patch in
+    let json = Yojson.Safe.to_string result in
+    assert_bool "escaped" (not (String.contains json '\027'));
+    let parsed = Yojson.Safe.from_string json in
+    let fields = keys parsed in
+    assert_equal "full_diff" (List.hd (List.rev fields));
+    assert_equal ["ok"; "repo"; "key_hunks"] (List.take 3 fields);
+    parsed in
+  let patch = "diff --git a/x b/x\n@@ -0,0 +1 @@\n+é\027\t  \n" in
+  let p = packet "A\000\255\001\000" patch in
+  assert_equal patch (member "full_diff" p |> to_string);
+  let h = member "key_hunks" p |> index 0 in
+  assert_equal "ff01" (h |> member "path" |> member "hex" |> to_string);
+  assert_equal "@@ -0,0 +1 @@\n+é\027\t  \n" (h |> member "excerpt" |> to_string);
+  assert_equal (`String "low") (member "signal" p);
+  assert_equal (`Int 1) (member "rough_minutes" p);
+  let binary = packet "M\000x\000" "diff --git a/x b/x\nGIT binary patch\n\255" in
+  assert_equal (`String "unknown") (member "signal" binary);
+  assert_equal [`Null; `Null] (List.map (fun k -> member k binary) ["changed_lines"; "rough_minutes"]);
+  let hex = binary |> member "full_diff" |> member "hex" |> to_string in
+  assert_equal "64696666202d2d67697420612f7820622f780a4749542062696e6172792070617463680aff" hex
+
 let () =
   run_test_tt_main
     ("render" >::: [
+       "packet_bytes" >:: packet_bytes;
        "type_change" >:: type_change;
        "patch_evidence" >:: patch_evidence;
        "select_handoff" >:: select_handoff;
