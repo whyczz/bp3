@@ -192,6 +192,9 @@ it("delivers only a bounded packet to a real tool-less local process", async t =
      "--no-session",packet("--tools bash")]);
   assert.equal(replaceOnce(f.source,"request",result.final_text),"edit");
   for (const body of ["console.error(event())", "console.log(event().split('\\n').slice(0,2).join('\\n'))", "console.log(event()); process.stdout.write('{')",
+    `console.log(event().split("\\n").slice(0,2).join("\\n"));
+     console.log(JSON.stringify({type:"message_start",message:{role:"assistant"}}));
+     console.log(JSON.stringify({type:"agent_settled",aborted:false}));`,
     "console.log(event()); process.exitCode=1", "console.log(event());console.log(JSON.stringify({type:'tool_execution_start'}))"]) {
     await assert.rejects(run(body),/writer_failed/);
   }
