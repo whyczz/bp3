@@ -236,9 +236,24 @@ let patch_evidence _ =
   let mixed = excerpts ~status:"D\000a\000M\000b\000" (a ^ removed ^ b ^ large) in
   assert_equal ["b"; "a"] (List.map (fun h -> h.path) mixed.key_hunks)
 
+let type_change _ =
+  let deleted = "@@ -1 +0,0 @@\n-old\n" in
+  let added = "@@ -0,0 +1 @@\n+target\n" in
+  let replacement = "@@ -1 +1 @@\n-before\n+after\n" in
+  let patch = "diff --git a/a b/a\ndeleted file mode 100644\n" ^ deleted ^
+              "diff --git a/a b/a\nnew file mode 120000\n" ^ added ^
+              "diff --git a/b b/b\n" ^ replacement in
+  let open Node_reading in
+  let p = excerpts ~status:"T\000a\000M\000b\000" patch in
+  assert_equal (Some 4) p.changed_lines;
+  assert_equal ["b"; "a"] (List.map (fun h -> h.path) p.key_hunks);
+  assert_equal [replacement; deleted]
+    (List.map (fun h -> String.sub patch h.offset h.length) p.key_hunks)
+
 let () =
   run_test_tt_main
     ("render" >::: [
+       "type_change" >:: type_change;
        "patch_evidence" >:: patch_evidence;
        "select_handoff" >:: select_handoff;
        "case_short_commit_keeps_seven_characters_and_dashes_a_missing_commit" >:: case_short_commit_keeps_seven_characters_and_dashes_a_missing_commit;

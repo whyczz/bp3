@@ -29,7 +29,10 @@ let paths status =
         let concept = match op with
           | "A" -> "addition" | "D" -> "deletion" | "T" -> "type change"
           | _ -> "modification" in
-        loop ((path, concept) :: acc) rest
+        (* Git emits one T status but separate deletion and creation patches. *)
+        let section = path, concept in
+        let acc = if op = "T" then section :: acc else acc in
+        loop (section :: acc) rest
     | _ -> None
   in loop [] (String.split_on_char '\000' status)
 
