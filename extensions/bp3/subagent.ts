@@ -133,7 +133,7 @@ export async function withWriterClaim<T>(gitDir: string, work: (
     fs.mkdirSync(dir, {mode:0o700});
     fs.writeFileSync(owner, "", {flag:"wx", mode:0o600});
   } catch (err) {
-    if (fsErrnoCode(err)) throw busy;
+    if (fsErrnoCode(err) === "EEXIST") throw busy;
     throw err;
   }
   const verify = () => {

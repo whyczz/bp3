@@ -125,12 +125,23 @@ it("holds after cancellation and runtime error until close; parks unknown residu
       track(close.promise);
       throw new Error(kind);
     });
+    const rejected = assert.rejects(run, new RegExp(kind));
+    await new Promise<void>(resolve => setImmediate(resolve));
     await assert.rejects(enter(), /writer_busy/);
     close.resolve();
-    await assert.rejects(run, new RegExp(kind));
+    await rejected;
     await enter();
   }
   await assert.rejects(withWriterClaim(dir, async () => { throw new Error("no spawn"); }), /no spawn/);
+  await enter();
+  const file = path.join(dir,"not-a-directory");
+  fs.writeFileSync(file,"");
+  await assert.rejects(withWriterClaim(file, async () => {}), {code:"ENOTDIR"});
+  await withWriterClaim(dir, async track => {
+    const child = createPiSpawner(path.join(dir,"absent"))([],dir,"id");
+    track(child.closed!);
+    assert.notEqual((await child.promise).exit_code,0);
+  });
   await enter();
   const lock = path.join(dir,"bp3-writer");
   await assert.rejects(withWriterClaim(dir, async () => {
