@@ -212,6 +212,14 @@ let challenge ~role policy i =
     Printf.sprintf {|{"role":"%s","binding":"<desk>","verdict":"ship","findings":[],"assumption":"...","probe":"...","observation":"...","proof":{"kind":"source","path":"...","first":1,"last":1,"excerpt":"..."},"uncertainty":"..."}|} (Backpack.grade_role_to_string role)
   ]
 
+let prepared_grading (g : Context_spec.grading_chapter) =
+  let rule (r : Context_spec.rule) =
+    Printf.sprintf "- `[%s]` (%s, %s%s): %s" r.r_id r.r_severity r.r_enforcement
+      (if r.r_owner_class then ", owner-class" else "") r.r_text in
+  String.concat "\n" (("Needs fix on: " ^ String.concat ", " g.gc_needs_fix_on)
+    :: ("Ship with minor findings on: " ^ String.concat ", " g.gc_ship_with_followups_on)
+    :: List.map rule g.gc_rules)
+
 let render_body ~join_line ?preamble ?prepared ~role ?desk i =
   let c7 = short i.commit in
   let approved = match prepared with None -> c7 | Some p -> p.basis_commit in
@@ -350,11 +358,13 @@ let render_body ~join_line ?preamble ?prepared ~role ?desk i =
           match Option.bind (Lazy.force parsed_gov) (fun g -> g.Context_spec.grading) with
           | Some gc ->
               "Repo grading rules (context.json#chapters.grading at " ^ approved ^ "):\n\n"
-              ^ Context_spec.render_grading_for_brief
+              ^ (match prepared with Some _ -> prepared_grading gc
+                 | None -> Context_spec.render_grading_for_brief
                   ?gate_override:i.gate
                   ~has_receipt:i.has_receipt
                   ~has_red_first:i.has_red_first
-                  gc
+                  gc)
+          | None when Option.is_some prepared -> "No grading chapter at " ^ approved
           | None ->
               "No context.json#chapters.grading at " ^ c7 ^ ": run the repo's documented test gate and name it." in
         (false, section)
@@ -379,8 +389,12 @@ let render_body ~join_line ?preamble ?prepared ~role ?desk i =
           | Backpack.Correctness -> [gates_heading ^ "\n\n" ^ gates]
           | _ -> ["Read approved acceptance as static context only; never execute its commands."] in
         delta, [], acceptance, challenge ~role policy i in
+  let rules = rules_for ~has_craft role in
+  let rules = match prepared with
+    | None -> rules
+    | Some _ -> Str.global_replace (Str.regexp_string "go under FOLLOW-UPS") "go in findings" rules in
   String.concat "\n\n"
-    ([ join_line; preamble_text; rules_for ~has_craft role ]
+    ([ join_line; preamble_text; rules ]
      @ (match desk with Some d -> [ desk_line d i.commit ] | None -> [])
      @ [ read_first ] @ gates_para
      @ node_contract_para
@@ -461,7 +475,7 @@ let stub_is_verbatim ?prepared trimmed i =
                     | Some p, Some d, Some hex when desk_shape p && desk_shape d && is_hex32 hex ->
                         hex = digest_of (render ?prepared ~role ~desk:d i)
                     | _ -> false)
-               | [ bf; dg ] ->
+               | [ bf; dg ] when Option.is_none prepared ->
                    (match Util.strip_prefix ~prefix:"Brief file: " bf,
                           Util.strip_prefix ~prefix:"Digest: " dg with
                     | Some p, Some hex when desk_shape p && is_hex32 hex ->
@@ -482,8 +496,9 @@ let is_verbatim ?prepared prompt i =
           if desk_shape d then Some d else None
       | _ -> None in
     match Option.bind (Tx.extract_grade_role prompt) Backpack.grade_role_of_string with
+    | _ when Option.is_some prepared && Option.is_none desk -> false
     | Some role -> p = trim_trailing_nl (render ?prepared ~role ?desk i)
-    | None -> p = trim_trailing_nl (render_legacy_untagged ?desk i)
+    | None -> Option.is_none prepared && p = trim_trailing_nl (render_legacy_untagged ?desk i)
 
 (* ---------- enclosing map discovery (disk & bound commit) ---------- *)
 

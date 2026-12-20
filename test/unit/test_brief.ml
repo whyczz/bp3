@@ -567,13 +567,21 @@ let case_prepared_challenges _ =
     let rendered = Brief.render ~prepared ~role ~desk i in
     let digest, stub = Brief.prompt_stub_of_rendered ~role ~desk ~brief_path:"/tmp/brief" ~rendered i in
     assert_equal digest (Brief.digest_of rendered);
+    let _, old_stub = Brief.prompt_stub_of_rendered ~role ~brief_path:"/tmp/brief"
+      ~rendered:(Brief.render ~role i) i in
+    assert_bool "historical stub" (Brief.is_verbatim old_stub i);
+    assert_bool "no historical stub" (not (Brief.is_verbatim ~prepared old_stub i));
+    assert_bool "no historical body" (not (Brief.is_verbatim ~prepared (Brief.render_legacy_untagged ~desk i) i));
+    assert_bool "desk required" (not (Brief.is_verbatim ~prepared (Brief.render ~prepared ~role i) i));
+    let conflict = Brief.render ~prepared ~role ~desk {i with gate=Some "wrong"; context_json=None} in
+    assert_bool "no gate fallback" (not (has conflict "documented test gate" || has conflict "wrong"));
     assert_bool "prepared stub" (Brief.is_verbatim ~prepared stub i);
     assert_bool "prepared body" (Brief.is_verbatim ~prepared rendered i);
     assert_bool "reject append" (not (Brief.is_verbatim ~prepared (stub ^ "more") i));
     assert_bool "bound obligations" (not (Brief.is_verbatim ~prepared:{prepared with mandatory=[]} stub i));
     List.iter (fun part -> assert_bool part (has rendered part))
       ["bp3 code list"; "bp3 code show ID"; "acceptance-1"; "load-2"; "assumption"; "uncertainty"; "\"proof\"" ];
-    assert_bool "one shape" (not (has rendered "VERDICT:" || has rendered "re-verify only"));
+    assert_bool "one shape" (not (has rendered "FOLLOW-UPS" || has rendered "## Gate" || has rendered "VERDICT:" || has rendered "re-verify only"));
     assert_equal (role = Backpack.Correctness) (has rendered "run ./scripts/receipt");
     assert_bool "legacy" (Brief.is_verbatim (Brief.render ~role ~desk i) i))
     Backpack.[Correctness; Craft; Red_chair]
