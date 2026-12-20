@@ -1082,6 +1082,14 @@ let grade_roles _ =
       ~blob:(function "lib.ml" -> Some "let f =\n  check x\n  check y\n" | _ -> None)
       ~captured:(fun _ -> true) {binding_id="attempt";results} in
   assert_bool "real trace" (Result.is_ok (check [b;c]));
+  let packet first second =
+    let correctness = Str.global_replace (Str.regexp_string "\"craft\"") "\"correctness\"" raw in
+    Printf.sprintf {|{"binding":"attempt","results":[
+      {"child_id":"%s","brief_digest":"one","answer":%s},
+      {"child_id":"%s","brief_digest":"two","answer":%s}]}|} first correctness second raw
+    |> Json_decode.run_string decode |> Result.get_ok in
+  assert_equal {binding_id="attempt";results=[c;b]} (packet "a" "b");
+  assert_equal (Error "invalid_proof") (check (packet "b" "a").results);
   assert_equal (Error "missing") (check [c]);
   assert_equal (Error "duplicate") (check [c;b;b]);
   assert_equal (Error "replay") (check ~previous:["b"] [c;b]);
