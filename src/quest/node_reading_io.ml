@@ -12,9 +12,14 @@ let history root quest node =
         if revisions = [] then cli_not_found "handoff" (quest ^ "/" ^ node)
         else Ok (repo.name, revisions)
     | _ -> cli_not_found "repository" root in
-  match Store.wrap_db_exn (fun () -> Db.with_db_readonly lookup) with
-  | None -> cli_not_found "database" "bp3"
-  | Some result -> result
+  try
+    match Db.with_db_readonly lookup with
+    | None -> cli_not_found "database" "bp3"
+    | Some result -> result
+  with
+  | Db.Error (code, json) -> Store.cli_error_of_db_error code json
+  | Sqlite3.Error m ->
+      cli_error Names.e_db_error (`Assoc ["detail", json_str m]) ("SQLite error: " ^ m) 1
 
 let parent_of ~valid sha bytes =
   match String.split_on_char '\n' bytes with
