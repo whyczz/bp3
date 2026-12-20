@@ -12,6 +12,48 @@ import {
   verifyBriefDigest,
 } from "../tiers.ts";
 
+import { bindWriter } from "../subagent.ts";
+
+const writer = {quest:"q", node:"n", base:"a".repeat(40), path:"src/a.ts"};
+function fixtureScope() {
+  const acceptance = {objective:"edit", prove_by:["test"], done_when:"green", trace:["src"]};
+  return {
+    repo:"repo", host:"/desk", cwd:"/desk", head:writer.base, branch:"quest/q",
+    desks:[{quest:"q", node:"(quest)", path:"/desk", ref:"quest/q", run_id:"quest-q",
+      created_ts:1, detached:false, orphan:false, missing:false, dirty:false}],
+    rollup:{quest:"q", ready:["n"], rollup:"active", nodes:[{node:"n", kind:"code", state:"todo", cycle:1}]},
+    map:"m", inFlight:["q"], starts:[writer.base], ancestor:true,
+    owners:[{slug:"q", owns:[writer.path]}], bookQuest:"q",
+    nodes:[{id:"n", kind:"code", intent:"edit", output:"src/a.ts , src/b.ts", acceptance}],
+    reviewed:"digest", current:"digest", clean:true, tracked:writer.path, regular:true,
+    source:"x", required:{acceptance:[{node:"n", ...acceptance}], checks:[]}
+  };
+}
+
+it("binds one reviewed tracked target to the current live desk and cycle", () => {
+  const f = fixtureScope();
+  const bound = bindWriter(writer, f, "id");
+  assert.equal(bound.path, writer.path);
+  for (const desk of [{node:"grade"}, {node:"draft"}, {orphan:true}, {dirty:true},
+    {detached:true}, {missing:true}, {quest:"other"}]) {
+    assert.throws(() => bindWriter(writer, {...f, desks:[{...f.desks[0], ...desk}]}, "id"));
+  }
+  for (const delta of [{desks:f.desks.concat(f.desks)}, {cwd:"/other"}, {clean:false},
+    {head:"stale"}, {regular:false}, {tracked:""}, {current:"changed owns/book"},
+    {starts:[]}, {ancestor:false}, {pin:"new",snapshot:"old"}, {inFlight:[]},
+    {owners:[...f.owners,{slug:"z", owns:[writer.path]}]}, {bookQuest:"wrong"},
+    ...[{ready:[]}, {rollup:"canceled"}, {quest:"wrong"}, {nodes:[]}].map(d => ({rollup:{...f.rollup,...d}}))]) {
+    assert.throws(() => bindWriter(writer, {...f,...delta}, "id"), /writer_scope/);
+  }
+  for (const output of ["edit src/a.ts", "src/a.tsx", "src/A.ts", "src/a.ts,", "src/a.ts,src/a.ts",
+    "src/a.ts,../x", "src/a.ts,*.ts", "src/a.ts,src//b", " src/a.ts"]) {
+    assert.throws(() => bindWriter(writer, {...f,nodes:[{...f.nodes[0],output}]}, "id"));
+  }
+  f.rollup.nodes[0].cycle++;
+  assert.notDeepEqual(bindWriter(writer, f, "id"), bound);
+});
+
+
 describe("tiers.ts pure subagent helpers", () => {
   it("resolves flash and pro tier models from config", () => {
     const cfg = { flash: "gemini-2.5-flash", pro: "claude-opus-4-6" };

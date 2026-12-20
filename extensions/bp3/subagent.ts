@@ -5,7 +5,7 @@
 // routing, pre-spawn brief_digest verification, sanitized child env, UTF-8
 // streaming JSONL parsing, POSIX process-group cancellation, and session_shutdown cleanup.
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -20,6 +20,66 @@ import {
   type SubagentTask,
   type TierConfig,
 } from "./tiers.ts";
+
+type Writer = { quest: string; node: string; base: string; path: string };
+type WriterTask = SubagentTask & { writer: Writer };
+type Desk = { quest: string; node: string; path: string; ref: string; run_id: string;
+  created_ts: number; detached: boolean; orphan: boolean; missing: boolean; dirty: boolean };
+type LiveNode = { node: string; kind: string; state: string; cycle: number };
+type Review = { id: string; kind: string; intent: string; output: string;
+  acceptance: { objective: string; prove_by: string[]; done_when: string; trace: string[] } };
+type ScopeFacts = {
+  repo: string; host: string; cwd: string; head: string; branch: string; desks: Desk[];
+  rollup: { quest: string; ready: string[]; rollup: string; nodes: LiveNode[] };
+  map: string; inFlight: string[]; starts: string[]; ancestor: boolean;
+  owners: { slug: string; owns: string[] }[]; bookQuest: string; nodes: Review[];
+  reviewed: string; current: string; pin?: string; snapshot?: string;
+  clean: boolean; temp?: string; tracked: string; regular: boolean; source: string;
+  required: { acceptance: (Review["acceptance"] & {node: string})[]; checks: unknown[] };
+};
+
+const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
+const literal = (p: string) => typeof p === "string" &&
+  p.split("/").every(part => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(part));
+const governance = /^(?:scripts\/(?:receipt|red-first)$|(?:context|backpack)\.json$|(?:AGENTS|CLAUDE)\.md$|(?:plans|docs\/(?:maps|quests))\/)/;
+function scope(ok: unknown): asserts ok {
+  if (!ok) throw new Error("writer_scope");
+}
+function only<T>(rows: T[]): T {
+  scope(rows.length === 1);
+  return rows[0];
+}
+
+export function bindWriter(w: Writer, f: ScopeFacts, request_id: string) {
+  const { quest, node, base, path } = w;
+  const desk = only(f.desks.filter(d => d.node === "(quest)"));
+  scope(desk.quest === quest && desk.ref === "quest/" + quest && desk.ref === f.branch &&
+    desk.path === f.host && f.cwd === f.host && desk.detached === false &&
+    desk.orphan === false && desk.missing === false && desk.dirty === !!f.temp &&
+    desk.run_id && Number.isSafeInteger(desk.created_ts) && f.clean && base === f.head);
+  const live = only(f.rollup.nodes.filter(n => n.node === node));
+  scope(f.rollup.quest === quest && f.rollup.rollup === "active" && f.rollup.ready.includes(node) &&
+    live.kind === "code" && live.state === "todo" && Number.isSafeInteger(live.cycle) && live.cycle > 0);
+  const start = only(f.starts);
+  scope(f.inFlight.includes(quest) && f.ancestor && f.current === f.reviewed &&
+    f.bookQuest === quest && f.pin === f.snapshot);
+  const review = only(f.nodes.filter(n => n.id === node));
+  const paths = review.output.split(/ *, */);
+  scope(review.kind === "code" && paths.every(literal) && new Set(paths).size === paths.length &&
+    paths.includes(path) && f.tracked === path && !governance.test(path) && f.regular);
+  const owner = only(f.owners.filter(o => o.slug === quest));
+  scope(owner.owns.filter(p => p === path).length === 1 &&
+    !f.owners.some(o => o !== owner && o.owns.includes(path)));
+  const a = only(f.required.acceptance);
+  scope(a.node === node && a.objective === review.acceptance.objective &&
+    a.done_when === review.acceptance.done_when && Array.isArray(f.required.checks) &&
+    JSON.stringify(a.prove_by) === JSON.stringify(review.acceptance.prove_by) &&
+    JSON.stringify(a.trace) === JSON.stringify(review.acceptance.trace));
+  return { ...w, repo: f.repo, desk: f.host, run_id: desk.run_id, created_ts: desk.created_ts,
+    map: f.map, quest_started: start, cycle: live.cycle, request_id, before: hash(f.source),
+    acceptance: hash(JSON.stringify([f.reviewed, f.pin, f.required])) };
+}
+
 
 export interface SubagentResult {
   readonly session_id: string;
