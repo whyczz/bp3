@@ -205,3 +205,58 @@ module Basis = struct
     Ok (Review (knobs,{request=r;gate;review_lane;roles;acceptance;approved;required;
                        contract_digest=fingerprint r files;differences}))
 end
+
+type decision = {
+  outcome:string; verification:string; rules:string list; all_mechanical:bool;
+}
+type refusal = Owner_class | Invalid_proof of string list
+
+let evaluate_workload ~expected ~required raw =
+  let open Workload_evidence in
+  let submission = match_attempt ~expected ~required raw in
+  let results, errors = List.map evaluate_check submission.checks |> List.split in
+  {results;invalid_proof=submission.invalid_proof @ List.concat errors}
+
+let workload_errors (report:Workload_evidence.report) =
+  let open Workload_evidence in
+  let defects = List.map (fun d -> d.path ^ ": " ^ match d.reason with
+    | Commit_mismatch -> "commit_mismatch" | Invalid msg -> msg) report.invalid_proof in
+  let incomplete = List.concat_map (fun c ->
+    let q,k,id = c.key in
+    List.filter_map (function Missing -> Some (q^"/"^k^"/"^id^": missing")
+      | Noisy -> Some (q^"/"^k^"/"^id^": noisy") | _ -> None) c.reasons) report.results in
+  defects @ incomplete
+
+let aggregate ~roles ~acceptance ~checks ~gate_passed ~required ~expected ~workload answers =
+  let report = evaluate_workload ~expected ~required workload in
+  let findings = List.concat_map (fun a -> a.findings) answers in
+  let blocking f = List.mem f.severity ["critical";"major"] in
+  let blockers = List.filter blocking findings in
+  let consistent a = a.verdict = (if List.exists blocking a.findings then "needs_fix" else "ship") in
+  let roster = List.map (fun a -> a.role) answers in
+  let errors = List.filter_map Fun.id [
+    (if List.mem Backpack.Correctness roles && not (duplicate roles) &&
+        List.sort compare roles = List.sort compare roster then None else Some "roster");
+    (if List.for_all consistent answers then None else Some "inconsistent verdict");
+    (if List.sort compare acceptance = List.sort compare (List.map fst checks)
+      then None else Some "acceptance");
+    (if required = [] && workload <> None then Some "unexpected workload" else None)
+  ] @ workload_errors report in
+  if List.exists (fun f -> f.owner_class) findings then Error Owner_class
+  else if errors <> [] then
+    let breaches = List.filter_map (fun (c:Workload_evidence.check_result) ->
+      let q,k,id = c.key in
+      if c.breaches = [] then None else Some (q^"/"^k^"/"^id^": breach")) report.results in
+    Error (Invalid_proof (errors @ breaches))
+  else
+    let passed = gate_passed && List.for_all snd checks && Workload_evidence.satisfied report in
+    Ok { outcome=(if passed && blockers=[] then "ship" else "needs_fix");
+         verification=(if passed then "pass" else "fail");
+         rules=List.map (fun f -> f.rule) findings |> List.sort_uniq String.compare;
+         all_mechanical=passed && blockers<>[] && List.for_all (fun f -> f.mechanical) blockers }
+
+let assert_flags d ~verdict ~verify ~mechanical ~rules =
+  let agrees expected = function None -> true | Some v -> v = expected in
+  if agrees d.outcome verdict && agrees d.verification verify &&
+     (not mechanical || d.all_mechanical) && agrees d.rules (Option.map (List.sort String.compare) rules)
+  then Ok d else Error (Invalid_proof ["aggregate mismatch"])

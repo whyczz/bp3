@@ -1152,6 +1152,51 @@ let grade_basis _ =
   assert_bool "approved skip needs no manifest"
     (match resolve_case ~config:None ~plan:"grade.required: false" r with Ok (Skip _) -> true | _ -> false)
 
+let grade_decision _ =
+  let open Grade_evidence in
+  let expected = Workload_evidence.{binding="attempt";revision=String.make 40 'b';
+    baseline=Some (String.make 40 'a')} in
+  let major = {severity="major";rule="bug";owner_class=false;mechanical=true;detail="bug"} in
+  let minor = {major with severity="minor";mechanical=false;rule="nit"} in
+  let answer verdict findings = {role=Backpack.Correctness;binding="desk";verdict;findings;
+    assumption="a";probe="p";observation="o";uncertainty="u";
+    proof=Source {path="a";first=1;last=1;excerpt="x"}} in
+  let ship = answer "ship" [minor] and fix = answer "needs_fix" [major;minor] in
+  let decide ?(checks=["a",true]) ?(gate_passed=true) ?(required=[]) ?workload a =
+    aggregate ~roles:[Backpack.Correctness] ~acceptance:["a"] ~checks ~gate_passed
+      ~required ~expected ~workload [a] in
+  let d = Result.get_ok (decide ship) in
+  assert_equal ("ship",false) (d.outcome,d.all_mechanical);
+  let d = Result.get_ok (decide fix) in
+  assert_equal ("needs_fix",true,["bug";"nit"]) (d.outcome,d.all_mechanical,d.rules);
+  assert_bool "flags cannot override" (Result.is_error (assert_flags d ~verdict:(Some "ship")
+    ~verify:None ~mechanical:false ~rules:None));
+  assert_equal (Error Owner_class) (decide (answer "needs_fix" [{major with owner_class=true}]));
+  assert_bool "inconsistent" (Result.is_error (decide (answer "ship" [major])));
+  assert_bool "missing" (Result.is_error (decide ~checks:[] fix));
+  let failed = Result.get_ok (decide ~gate_passed:false fix) in
+  assert_equal ("fail",false) (failed.verification,failed.all_mechanical);
+  let required = Result.get_ok (Basis.required_for_node ~quest:"q1" ~node:"second" (shared_binding ())) in
+  let o = List.hd required in
+  let side value = Printf.sprintf {|{"fixture":"%s","environment":"%s","phase":"cold",
+    "operation":"read","concurrency":2,"offered":[{"operation":"read","count":5}],"value":%d}|}
+    (String.make 64 'a') (String.make 64 'b') value in
+  let packet ?(digest=o.definition_digest) ?(baseline=String.make 40 'a') n =
+    Printf.sprintf {|{"binding":"attempt","revision":"%s","baseline":"%s","series":[
+      {"quest":"q1","component":"queue","check":"scan","definition_digest":"%s",
+       "unit":"count","pairs":[{"index":1,"baseline":%s,"candidate":%s},
+       {"index":2,"baseline":%s,"candidate":%s}]}]}|} expected.revision baseline digest
+       (side 50) (side 101) (side 50) (side n) in
+  let run workload = decide ~required ~workload ship in
+  let breach = Result.get_ok (run (packet 101)) in
+  assert_equal ("needs_fix","fail",false) (breach.outcome,breach.verification,breach.all_mechanical);
+  assert_bool "definition" (Result.is_error (run (packet ~digest:"other" 101)));
+  assert_bool "baseline" (Result.is_error (run (packet ~baseline:expected.revision 101)));
+  match run (packet 99) with
+  | Error (Invalid_proof errors) -> assert_bool "noise retains breach"
+      (List.mem "q1/queue/scan: breach" errors && List.mem "q1/queue/scan: noisy" errors)
+  | _ -> assert_failure "noisy proof accepted"
+
 let grade_roles _ =
   let open Grade_evidence in
   let raw = {|{"role":"craft","binding":"/desk","verdict":"ship","findings":[],
@@ -1194,6 +1239,7 @@ let () =
   run_test_tt_main
     ("store" >::: [
        "grade_basis" >:: grade_basis;
+       "grade_decision" >:: grade_decision;
        "grade_roles" >:: grade_roles;
        "case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time" >:: case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time;
        "case_fold_reads_a_legacy_submitted_line_as_handed_off" >:: case_fold_reads_a_legacy_submitted_line_as_handed_off;
