@@ -1063,6 +1063,51 @@ let law_store_db_commit_changes_cache_immutable =
               !calls = 1 && r1 = Some paths && r2 = Some paths)
             uniq))
 
+let grade_basis _ =
+  let open Grade_evidence.Basis in
+  let r = {repo="repo";quest="q1";node="nd";commit=String.make 40 'b';
+    revision=String.make 40 'a';cycle=1;quest_type="default";node_type="default";
+    kind=Store.Code;lane="standard";declaration_digest=None;mechanical_from=None;
+    executable_digest=Blueprint.sha256 "installed"} in
+  let book = {|{"version":1,"quest":"q1","status":"active","title":"Q1","tldr":"summary",
+    "bump":"minor","chapters":{"nodes":[{"id":"nd","node":"x.1","title":"Nd",
+    "intent":"build","output":"src/x.ml","acceptance":{"objective":"check",
+    "prove_by":["test -f x"],"done_when":"checked"}}]}}|} in
+  let manifest = {|{"version":1,"repo":"repo","lifecycle":"alpha","execution":{"gate":"./gate"}}|} in
+  let r = {r with declaration_digest=Some (Blueprint.sha256 book)} in
+  let resolve_case ?(plan=default_plan) ?(spec=Some book) ?(config=Some manifest) request =
+    let read revision repo_path =
+      let candidate = revision = r.commit in
+      let raw = match repo_path with
+        | "plans/default.yaml" -> Some (if candidate then "grade.required: false" else plan)
+        | "backpack.json" -> config
+        | "docs/quests/q1/quest.json" when candidate ->
+            Some (Str.global_replace (Str.regexp_string {|"test -f x"|}) "" book)
+        | "docs/quests/q1/quest.json" -> spec
+        | _ -> None in
+      Ok (Option.map (fun bytes -> Blueprint.{revision;repo_path;bytes;mode="100644"}) raw) in
+    resolve ~read request in
+  let review = function Ok (Review (_,p)) -> p | Error e -> assert_failure (String.concat ";" e)
+    | Ok (Skip _) -> assert_failure "candidate bypassed grading" in
+  let p = review (resolve_case r) in
+  assert_equal ["test -f x"] p.acceptance;
+  assert_equal ["plans/default.yaml";"docs/quests/q1/quest.json"] p.differences;
+  assert_equal [Backpack.Correctness;Backpack.Craft] (List.map fst p.roles);
+  let denied x = assert_bool "untrusted" (Result.is_error x) in
+  denied (resolve_case ~config:None r);
+  denied (resolve_case ~plan:"grade.required: false\ngrade.required: true" r);
+  denied (resolve_case {r with revision=""});
+  denied (resolve_case {r with lane="micro"});
+  denied (resolve_case {r with node="fix";declaration_digest=None});
+  denied (resolve_case ~spec:None r);
+  let adhoc = {r with declaration_digest=None;cycle=3} in
+  let lane previous = (review (resolve_case ~spec:None {adhoc with mechanical_from=previous})).review_lane in
+  assert_equal "standard" (lane None);
+  assert_equal "standard" (lane (Some 1));
+  assert_equal "mechanical_delta" (lane (Some 2));
+  assert_bool "approved skip needs no manifest"
+    (match resolve_case ~config:None ~plan:"grade.required: false" r with Ok (Skip _) -> true | _ -> false)
+
 let grade_roles _ =
   let open Grade_evidence in
   let raw = {|{"role":"craft","binding":"/desk","verdict":"ship","findings":[],
@@ -1104,6 +1149,7 @@ let grade_roles _ =
 let () =
   run_test_tt_main
     ("store" >::: [
+       "grade_basis" >:: grade_basis;
        "grade_roles" >:: grade_roles;
        "case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time" >:: case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time;
        "case_fold_reads_a_legacy_submitted_line_as_handed_off" >:: case_fold_reads_a_legacy_submitted_line_as_handed_off;

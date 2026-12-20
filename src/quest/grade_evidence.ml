@@ -96,3 +96,107 @@ let verify ~binding ~desk ~dispatch ~previous ~blob ~captured packet =
   else if not (List.mem Backpack.Correctness expected) || List.length roles <> List.length expected then Error "missing"
   else if not (List.for_all valid packet.results) then Error "invalid_proof"
   else Ok (List.map (fun r -> r.answer) packet.results)
+
+(* Policy input is a revision-bound reader. Missing and unreadable are distinct. *)
+module Basis = struct
+  open Syntax.Result_syntax
+  type request = {
+    repo:string; quest:string; node:string; commit:string; cycle:int; revision:string;
+    quest_type:string; node_type:string; kind:Store.node_kind; lane:string;
+    declaration_digest:string option; mechanical_from:int option; executable_digest:string;
+  }
+  type review = {
+    request:request; gate:string; review_lane:string; roles:Backpack.role_map;
+    acceptance:string list; approved:Blueprint.binding; required:Workload.obligation list;
+    contract_digest:string; differences:string list;
+  }
+  type t = Skip of Store.knobs | Review of Store.knobs * review
+
+  let park path = Error ["untrusted_policy: " ^ path]
+  let require path = function None -> park path | Some x -> Ok x
+  let bytes = Option.map (fun (b:Blueprint.blob) -> b.bytes)
+  let checked read revision path =
+    let* blob = read revision path in
+    match blob with
+    | Some (b:Blueprint.blob) when b.revision <> revision || b.repo_path <> path ||
+        not (List.mem b.mode ["100644";"100755"]) -> park path
+    | _ -> Ok blob
+
+  let scope r manifest read = function
+    | None -> Ok ([], Blueprint.Unpinned, [])
+    | Some ((spec:Quest_spec.t),(n:Quest_spec.node_spec)) ->
+        if spec.home_repo <> "" && spec.home_repo <> manifest.Backpack.repo then park "repo mismatch"
+        else
+          let* blob, pins = match Quest_spec.quest_pin spec.chapters with
+            | None -> Ok (None, [])
+            | Some pin ->
+                let path = Layout.quest_dir r.quest ^ "/" ^ pin.path in
+                let+ blob = read path in blob, [path,blob] in
+          let* approved = Quest_spec.resolve_blueprint ~quest:r.quest ~revision:r.revision ~blob spec in
+          let approved = match approved with
+            | Blueprint.Unpinned -> Blueprint.Unpinned
+            | Pinned scope -> Blueprint.Pinned {scope with scopes=List.filter
+                (fun (s:Blueprint.node_scope) -> s.node_id = n.id) scope.scopes} in
+          Ok (n.acceptance.prove_by, approved, pins)
+
+  let fingerprint r files =
+    let versions = List.map (fun (p:Engineering_catalog.pack) -> p.id, p.version)
+      Engineering_catalog.builtins in
+    let inputs = List.map (fun (path,b) -> path, Option.map
+      (fun (x:Blueprint.blob) -> x.mode, Blueprint.sha256 x.bytes) b) files in
+    let json = `List [
+      `String r.repo; `String r.quest; `String r.node; `String r.revision;
+      `String r.commit; `Int r.cycle; `String r.executable_digest;
+      `String r.lane; `String (Store.node_kind_to_string r.kind);
+      (match r.mechanical_from with None -> `Null | Some cycle -> `Int cycle);
+      `Assoc (List.map (fun (k,v) -> k,`Int v) versions);
+      `Assoc (List.map (fun (p,b) -> p, match b with None -> `Null
+        | Some (mode,hash) -> `List [`String mode;`String hash]) inputs)] in
+    Blueprint.sha256 (Yojson.Safe.to_string json)
+
+  let resolve ~read r =
+    if not (Code_lookup_io.object_id r.revision && Code_lookup_io.object_id r.commit &&
+            Blueprint.valid_digest r.executable_digest) || r.repo = "" || r.cycle < 1
+    then park "missing identity" else
+    let approved_file = checked read r.revision in
+    let plan_path = Store.plan_path ~quest_type:r.quest_type ~node_type:r.node_type in
+    let* plan = approved_file plan_path in
+    let* raw = require plan_path (bytes plan) in
+    let* knobs = Store.approved_knobs raw in
+    let path = Store.quest_json_path r.quest in
+    let* book = approved_file path in
+    let* declaration = match bytes book, r.declaration_digest with
+      | None, None -> Ok None
+      | Some raw, Some digest when digest = Blueprint.sha256 raw ->
+          let* spec = Quest_spec.parse_string raw in
+          let* n = require "unreviewed correction" (Quest_spec.find_node spec r.node) in
+          if spec.quest = r.quest && spec.goal_type = r.quest_type && n.kind = r.kind &&
+             n.lane = r.lane && Store.canon_node_id n.id = Store.canon_node_id r.node
+          then Ok (Some (spec,n)) else park "declaration mismatch"
+      | _ -> park "unreviewed scope" in
+    if not knobs.grade_required || r.kind <> Store.Code then Ok (Skip knobs) else
+    let* manifest = approved_file Layout.manifest_file in
+    let* raw = require Layout.manifest_file (bytes manifest) in
+    let* cfg = Backpack.parse raw |> Result.map_error (fun e -> [e]) in
+    let* gate = require "gate" cfg.execution_gate in
+    let* context = approved_file Layout.repo_context_file in
+    let* () = match bytes context with None -> Ok () | Some raw ->
+      let+ _ = Context_spec.parse_string ~expected_repo:cfg.repo raw in () in
+    let* acceptance, approved, pins = scope r cfg approved_file declaration in
+    let* required = Workload.required ~approved:[r.quest, approved] in
+    let review_lane = if r.cycle >= 2 && r.mechanical_from = Some (r.cycle - 1)
+      then "mechanical_delta" else r.lane in
+    let roles = Backpack.graders_for_lane ~graders:cfg.execution_graders review_lane in
+    if String.trim gate = "" || not (List.mem r.lane ["standard";"micro";"high-blast-radius"]) ||
+       not (List.mem_assoc Backpack.Correctness roles) then park "gate or roster" else
+    let files = [plan_path,plan; Layout.manifest_file,manifest; Layout.repo_context_file,context;
+                 path,book] @ pins in
+    let changed (path,original) =
+      match checked read r.commit path with
+      | Ok candidate -> Option.map (fun (b:Blueprint.blob) -> b.mode,b.bytes) candidate <>
+                        Option.map (fun (b:Blueprint.blob) -> b.mode,b.bytes) original
+      | Error _ -> true in
+    let differences = List.filter changed files |> List.map fst in
+    Ok (Review (knobs,{request=r;gate;review_lane;roles;acceptance;approved;required;
+                       contract_digest=fingerprint r files;differences}))
+end

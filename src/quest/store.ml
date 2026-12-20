@@ -174,9 +174,36 @@ let load_plan_file path =
 
 let quest_knobs quest_type = load_plan_file ("plans/" ^ quest_type ^ ".yaml")
 
+let plan_path ~quest_type ~node_type =
+  if node_type = "default" || node_type = "" then "plans/" ^ quest_type ^ ".yaml"
+  else "plans/node-" ^ node_type ^ ".yaml"
+
 let effective_knobs ~quest_type ~node_type =
-  if node_type = "default" || node_type = "" then quest_knobs quest_type
-  else load_plan_file ("plans/node-" ^ node_type ^ ".yaml")
+  load_plan_file (plan_path ~quest_type ~node_type)
+
+(* Unlike interactive defaults, an ambiguous committed plan cannot grant a skip. *)
+let approved_knobs text =
+  let lines = String.split_on_char '\n' text
+    |> List.map strip_yaml_comment |> List.filter (fun s -> String.trim s <> "") in
+  let rec validate parent seen = function
+    | [] -> seen <> []
+    | line :: rest ->
+        let nested = leading_spaces line > 0 in
+        match String.split_on_char ':' line |> List.map String.trim with
+        | [key; value] when not nested || parent <> "" ->
+            let name = if nested then parent ^ "." ^ key else key in
+            let valid = match name,value with
+              | ("grade" | "verify"), "" -> true
+              | "verify", ("optional" | "none" | "required") -> true
+              | ("grade.required" | "verify.required"), ("true" | "false") -> true
+              | "goal_type", s -> s <> ""
+              | "land", ("manual" | "auto") -> true
+              | "max_cycles", s -> Option.fold ~none:false ~some:(fun i -> i >= 0) (int_of_string_opt s)
+              | _ -> false in
+            let parent = if nested then parent else if value = "" then name else "" in
+            valid && not (List.mem name seen) && validate parent (name::seen) rest
+        | _ -> false in
+  if validate "" [] lines then Ok (plan_knobs_from_text text) else Error ["untrusted_policy: plan"]
 
 (* ---------- ledger fold ---------- *)
 type node_state = {

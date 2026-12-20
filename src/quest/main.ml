@@ -185,6 +185,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
     ~commit:base_sha ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
             ("spec_file", json_str file_path);
+            ("spec_sha256", json_str (Blueprint.sha256 raw));
             ("depends_on", `List (List.map json_str qdeps))] () in
   let node_seeds = List.map (fun (n : Quest_spec.node_spec) ->
     let explore_extra =
