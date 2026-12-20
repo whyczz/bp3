@@ -133,6 +133,13 @@ let plan_setting knobs name value =
   | "land", ("manual" | "auto") -> Some (name,{knobs with auto_land=value="auto"})
   | _ -> None
 
+let strict_plan_line line =
+  let rec scan i =
+    if i = String.length line then line
+    else if line.[i] = '#' && (i = 0 || List.mem line.[i-1] [' ';'\t'])
+    then String.sub line 0 i else scan (i+1) in
+  scan 0
+
 let decode_plan ~strict text =
   let defaults = {max_cycles=1;grade_required=true;verify_required=true;auto_land=true} in
   let invalid = Error ["untrusted_policy: plan"] in
@@ -140,10 +147,11 @@ let decode_plan ~strict text =
     | [] -> if strict && (seen = [] || parent <> "") then invalid else Ok knobs
     | line :: rest ->
         let nested = leading_spaces line > 0 in
-        let skip () = if strict then invalid else loop knobs "" seen rest in
+        let section = if nested then parent else "" in
+        let skip () = if strict then invalid else loop knobs section seen rest in
         match String.split_on_char ':' line |> List.map String.trim with
         | ("stages" | "edges") :: _ -> invalid
-        | [("grade" | "verify") as key; ""] when not nested && parent = "" ->
+        | [("grade" | "verify") as key; ""] when not nested && (not strict || parent = "") ->
             loop knobs key seen rest
         | [key;value] when not strict || nested = (parent <> "") ->
             let name = if nested && parent <> "" then parent ^ "." ^ key else key in
@@ -151,9 +159,9 @@ let decode_plan ~strict text =
              | None -> skip ()
              | Some (canonical,next) ->
                  if strict && List.mem canonical seen then invalid
-                 else loop next "" (canonical::seen) rest)
+                 else loop next (if strict then "" else section) (canonical::seen) rest)
         | _ -> skip () in
-  String.split_on_char '\n' text |> List.map strip_yaml_comment
+  String.split_on_char '\n' text |> List.map (if strict then strict_plan_line else strip_yaml_comment)
   |> List.filter (fun s -> String.trim s <> "") |> loop defaults "" []
 
 let plan_knobs_from_text text =
