@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "quest": "scoped-writers",
+  "date": "2026-12-20",
+  "human_feedback": {
+    "summary": "Wave 3 Stage A. No post-land feedback or approval."
+  },
+  "warden_summary": {
+    "sessions_scanned": 30,
+    "human_turns_count": 3,
+    "planned_gates": 0,
+    "scratchpad_gotchas": 0,
+    "counts": {
+      "by_rule": {
+        "cycle_outlier": 3,
+        "full_gate_in_author": 2,
+        "grade_inversion": 1,
+        "multi_active_quest": 1,
+        "tool_retry_loop": 1,
+        "vacuous_test_bounce": 1
+      },
+      "by_layer": {
+        "git": 6,
+        "session": 3
+      },
+      "total": 9
+    },
+    "grade_rule_ids": {
+      "craft.explicit-exception-matching": 3,
+      "craft.explicit-over-implicit": 2,
+      "red-chair.host-error-boundary": 1,
+      "red-chair.ledger-identity": 1,
+      "red-chair.literal-ownership": 1,
+      "red-chair.optional-owns": 1,
+      "red-chair.reviewed-objects": 1
+    }
+  },
+  "findings": [
+    {
+      "rule_id": "multi_active_quest",
+      "severity": "major",
+      "evidence_ref": "repo:docs/quests",
+      "observed": "8 active quests (2 independent units)",
+      "classification": "TP",
+      "assessment": "Repository-wide active units, not concurrent authors in this desk."
+    },
+    {
+      "rule_id": "grade_inversion",
+      "severity": "major",
+      "evidence_ref": "metrics:node-write-1-bind-author-scope",
+      "observed": "grade 1052s vs author 617s (1.71x)",
+      "classification": "TP",
+      "assessment": "Scope review exceeded author time; initial receipt timeouts reported."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "metrics:node-write-1-bind-author-scope:c1",
+      "observed": "629s grade active",
+      "classification": "TP",
+      "assessment": "Measured outlier. Scope receipt retried; packet and checkpoint each needed three cycles."
+    },
+    {
+      "rule_id": "vacuous_test_bounce",
+      "severity": "major",
+      "evidence_ref": "ledger:node-write-3-claim-quest-desk:c1",
+      "observed": "matched \"vacuous\"",
+      "classification": "TP",
+      "assessment": "Delayed-close test sampled too early; repaired in 0d0d4bdf."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-write-4-deliver-author-packet:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Measured outlier. Scope receipt retried; packet and checkpoint each needed three cycles."
+    },
+    {
+      "rule_id": "cycle_outlier",
+      "severity": "major",
+      "evidence_ref": "ledger:node-write-5-verify-pi-checkpoint:c3",
+      "observed": "3 cycles",
+      "classification": "TP",
+      "assessment": "Measured outlier. Scope receipt retried; packet and checkpoint each needed three cycles."
+    },
+    {
+      "rule_id": "tool_retry_loop",
+      "severity": "major",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-scoped-writers--/2026-12-19T23-53-11-370Z_9cd78c66-3c42-413b-a29e-7e2ef3e5dcb4.jsonl#step:116",
+      "observed": "5 consecutive failing turns",
+      "classification": "TP",
+      "assessment": "Repeated failures during claim recovery; no gate waiver."
+    },
+    {
+      "rule_id": "full_gate_in_author",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-scoped-writers--/2026-12-19T23-53-11-370Z_9cd78c66-3c42-413b-a29e-7e2ef3e5dcb4.jsonl#step:124",
+      "observed": "2x make check-full",
+      "classification": "TP",
+      "assessment": "Quest Book decisions require full verification before handoff as well as the cold receipt."
+    },
+    {
+      "rule_id": "full_gate_in_author",
+      "severity": "minor",
+      "evidence_ref": "tx:/Users/whycz/.pi/agent/sessions/--private-tmp-bp3-desks-bp3-3951d199-quests-scoped-writers--/2026-12-20T02-37-26-477Z_385e3fcf-3030-4303-9bae-f342bb797a25.jsonl#step:103",
+      "observed": "2x make check-full",
+      "classification": "TP",
+      "assessment": "Quest Book decisions require full verification before handoff as well as the cold receipt."
+    }
+  ],
+  "human_involvement": {
+    "patterns": [
+      "Launch, restart and recovery instructions. Continue in the prepared desk, preserve interrupted edits and serialize full gates."
+    ],
+    "yolo_approvals": []
+  },
+  "verification": {
+    "summary": "goal_fin. No open questions, review copies or chapter findings. Seven bound ship grades with successful 41/41 receipts. 15/15 grades and handoffs measured, 28 verbatim briefs, zero edited, no partial grades.",
+    "coverage": {
+      "write.1": "e8c021f6 c2 ship: Distinguish the author's registered desk and target from another branch or node.",
+      "write.2": "57a01813 c2 ship: Make the only accepted output a local change the coordinator can inspect.",
+      "write.3": "0d0d4bdf c2 ship: Prove real exclusion rather than counting sessions.",
+      "write.4": "33408427 c3 ship: Prove the child receives the source and acceptance but no authority to run a command.",
+      "write.5": "e1195d0c c3 ship: Show that a fresh session ID, advertised flag and reused directory do not establish inheritance.",
+      "write.6": "51026c5c c2 ship: Demonstrate that only the coordinator can turn an observed change into a handoff.",
+      "skills.1": "c51bec4e c1 ship: Demonstrate the optional route without copying the execution procedure."
+    },
+    "demo": "Scratch demo.sh and demo.cast: 3/3 packet, frozen checkpoint fixture, registered execute on a disposable active map. One unstaged edit, unchanged index and HEAD; only fixture coordinator hands off one revision.",
+    "limits": [
+      "No live inference, production inheritance or AGY fork claimed. Installed bp3 lacks code list; scratch uses the built candidate. No installation.",
+      "Standalone dry-run to master: E_MERGE_CONFLICT context.json. No merge attempted; map integration and owner release remain separate."
+    ],
+    "wave_auto": "make check, ./test/pi-ext.sh 86/86, execution.gate make check-full 41/41 (59.3s)."
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "target": "extensions/bp3/subagent.ts; extensions/bp3/test/subagent.test.ts",
+      "evidence_ref": "ledger:node-write-6-apply-scoped-change:c2",
+      "proposal": "Bound adjacent staging names, classify ENAMETOOLONG and normalize ./ like the map. Exercise long names and dot-slash in scratch.",
+      "disposition": "applied 58b800064c5c751e0da3c483bda89a732894a043 (wave-auto)"
+    },
+    {
+      "rank": 2,
+      "target": "extensions/bp3/test/subagent.test.ts",
+      "evidence_ref": "ledger:node-write-2-validate-text-change:c2",
+      "proposal": "Assert unexpected parser errors propagate unchanged.",
+      "disposition": "applied 58b800064c5c751e0da3c483bda89a732894a043 (wave-auto)"
+    },
+    {
+      "rank": 3,
+      "target": "test/warden.sh; src/quest/run_suites.ml",
+      "evidence_ref": "ledger:node-write-4-deliver-author-packet:c1",
+      "proposal": "Profile Warden under contention and retain per-suite failure evidence for cold receipts without changing budgets or gates.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 4,
+      "target": "context.json",
+      "evidence_ref": "release:dry-run:58b80006",
+      "proposal": "Reconcile the standalone master conflict at map integration; keep signed rules owner-controlled.",
+      "disposition": "pending-owner"
+    }
+  ]
+}
