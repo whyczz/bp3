@@ -195,6 +195,9 @@ it("delivers only a bounded packet to a real tool-less local process", async t =
     `console.log(event().split("\\n").slice(0,2).join("\\n"));
      console.log(JSON.stringify({type:"message_start",message:{role:"assistant"}}));
      console.log(JSON.stringify({type:"agent_settled",aborted:false}));`,
+    ...["message_start","message_end"].map(type => `console.log(event().split("\\n").slice(0,2).join("\\n"));
+     console.log(JSON.stringify({type:"${type}"}));
+     console.log(JSON.stringify({type:"agent_settled",aborted:false}));`),
     "console.log(event()); process.exitCode=1", "console.log(event());console.log(JSON.stringify({type:'tool_execution_start'}))"]) {
     await assert.rejects(run(body),/writer_failed/);
   }

@@ -197,8 +197,11 @@ function writerOutput(sessionId: string) {
         if (event.type === "session") return "";
         if (event.type === "agent_settled") settled = event.aborted === false;
         if (event.type === "message_update" || event.type === "turn_start") reply = "";
+        if (event.type === "message_start" || event.type === "message_end") {
+          reply = "";
+          if (event.message?.role !== "assistant" && event.message?.role !== "user") return "";
+        }
         if (event.message?.role !== "assistant") continue;
-        if (event.type === "message_start") reply = "";
         if (event.type !== "message_end") continue;
         const {content,stopReason} = event.message;
         if (stopReason !== "stop" || !Array.isArray(content) ||
