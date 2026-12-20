@@ -1088,6 +1088,10 @@ let grade_basis _ =
   let obligations node = Grade_evidence.Basis.required_for_node ~quest:"q1" ~node shared in
   assert_equal 1 (List.length (Result.get_ok (obligations "second")));
   assert_equal (Ok []) (obligations "third");
+  List.iter (fun s -> assert_bool s (Result.is_error (Store.approved_knobs s)))
+    ["grade:\n  required:false";"grade.required:false";"grade:\n\trequired: false"];
+  assert_bool "mapping" (not (Result.get_ok
+    (Store.approved_knobs "grade:\n  required: false")).grade_required);
   let nested = "verify:\n  required: true\n  grade.required: false" in
   assert_bool "nested override ignored" (Store.plan_knobs_from_text nested).grade_required;
   assert_bool "reject nested override" (Result.is_error (Store.approved_knobs nested));

@@ -120,7 +120,7 @@ let leading_spaces s =
 
 let plan_setting knobs name value =
   match name, value with
-  | "goal_type", s when s <> "" -> Some ("goal_type",knobs)
+  | "goal_type", s when valid_slug s -> Some ("goal_type",knobs)
   | "max_cycles", s ->
       Option.bind (int_of_string_opt s) (fun n ->
         if n < 0 then None else Some (name,{knobs with max_cycles=n}))
@@ -140,6 +140,13 @@ let strict_plan_line line =
     then String.sub line 0 i else scan (i+1) in
   scan 0
 
+let mapping_line line =
+  let n = String.length line in
+  let clean = String.for_all (fun c -> c >= ' ' && c <> '\127') line in
+  clean && match String.index_opt line ':' with
+  | Some i -> i + 1 = n || line.[i+1] = ' '
+  | None -> false
+
 let decode_plan ~strict text =
   let defaults = {max_cycles=1;grade_required=true;verify_required=true;auto_land=true} in
   let invalid = Error ["untrusted_policy: plan"] in
@@ -149,6 +156,7 @@ let decode_plan ~strict text =
         let nested = leading_spaces line > 0 in
         let section = if nested then parent else "" in
         let skip () = if strict then invalid else loop knobs section seen rest in
+        if strict && not (mapping_line line) then invalid else
         match String.split_on_char ':' line |> List.map String.trim with
         | ("stages" | "edges") :: _ -> invalid
         | [("grade" | "verify") as key; ""] when not nested && (not strict || parent = "") ->
