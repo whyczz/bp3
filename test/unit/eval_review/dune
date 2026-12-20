@@ -1,0 +1,5 @@
+(test
+ (name test_review)
+ (modules test_review)
+ (libraries bp3.evals ounit2)
+ (action (run %{test} -runner sequential)))
