@@ -142,8 +142,7 @@ let strict_plan_line line =
 
 let mapping_line line =
   let n = String.length line in
-  let clean = String.for_all (fun c -> c >= ' ' && c <> '\127') line in
-  clean && match String.index_opt line ':' with
+  match String.index_opt line ':' with
   | Some i -> i + 1 = n || line.[i+1] = ' '
   | None -> false
 
@@ -169,6 +168,9 @@ let decode_plan ~strict text =
                  if strict && List.mem canonical seen then invalid
                  else loop next (if strict then "" else section) (canonical::seen) rest)
         | _ -> skip () in
+  let text = if strict then Str.global_replace (Str.regexp_string "\r\n") "\n" text else text in
+  let printable c = c = '\n' || (c >= ' ' && c <> '\127') in
+  if strict && not (String.is_valid_utf_8 text && String.for_all printable text) then invalid else
   String.split_on_char '\n' text |> List.map (if strict then strict_plan_line else strip_yaml_comment)
   |> List.filter (fun s -> String.trim s <> "") |> loop defaults "" []
 

@@ -1090,6 +1090,10 @@ let grade_basis _ =
   assert_equal (Ok []) (obligations "third");
   List.iter (fun s -> assert_bool s (Result.is_error (Store.approved_knobs s)))
     ["grade:\n  required:false";"grade.required:false";"grade:\n\trequired: false"];
+  assert_bool "hidden conflict" (Result.is_error (Store.approved_knobs
+    "# review\rgrade.required: true\ngrade:\n  required: false\n"));
+  assert_equal (Store.approved_knobs "grade:\n  required: false\n")
+    (Store.approved_knobs "grade:\r\n  required: false\r\n");
   assert_bool "mapping" (not (Result.get_ok
     (Store.approved_knobs "grade:\n  required: false")).grade_required);
   let nested = "verify:\n  required: true\n  grade.required: false" in
