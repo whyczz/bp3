@@ -22,4 +22,5 @@ dune build @install
     echo "rejected: $fixture ($expected)"
   }
   reject wrong_answer int
+  reject swapped_ids case_id
 )
