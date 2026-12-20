@@ -1063,7 +1063,37 @@ let law_store_db_commit_changes_cache_immutable =
               !calls = 1 && r1 = Some paths && r2 = Some paths)
             uniq))
 
+let shared_binding () =
+  let open Blueprint in
+  let bytes = {|{"version":1,"components":[{"id":"queue","facets":["query"],"checks":[
+    {"id":"scan","direction":"at_most","limit":100,"max_spread":0,"repeats":2,
+     "workload":{"operation":"read","phase":"cold",
+       "fixture":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "environment":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "load":{"volume":5,"concurrency":2,"mix":[{"operation":"read","weight":100}]}},
+     "metric":{"name":"logical_scans","comparison":"absolute"},
+     "contributors":[{"quest":"q1","node":"first"}]}]}]}|} in
+  let revision = String.make 40 'a' in
+  let pin = {path="blueprints/blueprint.v1.json";sha256=sha256 bytes} in
+  let blob = Some {revision;repo_path="docs/quests/q1/" ^ pin.path;mode="100644";bytes} in
+  let get = function Ok v -> v | Error es -> assert_failure (String.concat ";" es) in
+  let verified = get (verify ~quest:"q1" ~revision ~pin ~blob) in
+  let scope node_id = {node_id;components_used=["queue"];
+    checks_used=(if node_id="third" then [] else ["queue","scan"]);
+    correctness_radius=Some Low;perf_radius=Some Medium} in
+  Pinned (get (resolve verified (List.map scope ["first";"second";"third"])))
+
 let grade_basis _ =
+  let shared = shared_binding () in
+  let obligations node = Grade_evidence.Basis.required_for_node ~quest:"q1" ~node shared in
+  assert_equal 1 (List.length (Result.get_ok (obligations "second")));
+  assert_equal (Ok []) (obligations "third");
+  let verify text = (Result.get_ok (Store.approved_knobs text)).verify_required in
+  assert_bool "dotted false" (not (verify "verify.required: false"));
+  assert_bool "dotted true" (verify "verify.required: true");
+  List.iter (fun text -> assert_bool text (Result.is_error (Store.approved_knobs text)))
+    ["verify: optional\nverify.required: true";"verify.required: true\nverify:\n  required: false"];
+
   let open Grade_evidence.Basis in
   let r = {repo="repo";quest="q1";node="nd";commit=String.make 40 'b';
     revision=String.make 40 'a';cycle=1;quest_type="default";node_type="default";

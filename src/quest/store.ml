@@ -118,53 +118,50 @@ let leading_spaces s =
   let rec go i = if i < n && (s.[i] = ' ' || s.[i] = '\t') then go (i + 1) else i in
   go 0
 
+let plan_setting knobs name value =
+  match name, value with
+  | "goal_type", s when s <> "" -> Some ("goal_type",knobs)
+  | "max_cycles", s ->
+      Option.bind (int_of_string_opt s) (fun n ->
+        if n < 0 then None else Some (name,{knobs with max_cycles=n}))
+  | "grade.required", ("true" | "false") ->
+      Some (name,{knobs with grade_required=value="true"})
+  | "verify.required", ("true" | "false") ->
+      Some (name,{knobs with verify_required=value="true"})
+  | "verify", ("optional" | "none" | "required") ->
+      Some ("verify.required",{knobs with verify_required=value="required"})
+  | "land", ("manual" | "auto") -> Some (name,{knobs with auto_land=value="auto"})
+  | _ -> None
+
+let decode_plan ~strict text =
+  let defaults = {max_cycles=1;grade_required=true;verify_required=true;auto_land=true} in
+  let invalid = Error ["untrusted_policy: plan"] in
+  let rec loop knobs parent seen = function
+    | [] -> if strict && (seen = [] || parent <> "") then invalid else Ok knobs
+    | line :: rest ->
+        let nested = leading_spaces line > 0 in
+        let skip () = if strict then invalid else loop knobs "" seen rest in
+        match String.split_on_char ':' line |> List.map String.trim with
+        | ("stages" | "edges") :: _ -> invalid
+        | [("grade" | "verify") as key; ""] when not nested && parent = "" ->
+            loop knobs key seen rest
+        | [key;value] when not strict || nested = (parent <> "") ->
+            let name = if nested && parent <> "" then parent ^ "." ^ key else key in
+            (match plan_setting knobs name value with
+             | None -> skip ()
+             | Some (canonical,next) ->
+                 if strict && List.mem canonical seen then invalid
+                 else loop next "" (canonical::seen) rest)
+        | _ -> skip () in
+  String.split_on_char '\n' text |> List.map strip_yaml_comment
+  |> List.filter (fun s -> String.trim s <> "") |> loop defaults "" []
+
 let plan_knobs_from_text text =
-  let lines = String.split_on_char '\n' text in
-  let max_cycles = ref 1 in
-  let grade_required = ref true in
-  let verify_required = ref true in
-  let auto_land = ref true in
-  let section = ref "" in
-  List.iter (fun raw ->
-    let clean = strip_yaml_comment raw in
-    let indent = leading_spaces clean in
-    let t = String.trim clean in
-    if t <> "" then begin
-      if t = "stages:" || String.starts_with ~prefix:"stages:" t ||
-         t = "edges:" || String.starts_with ~prefix:"edges:" t then
-        err Names.e_invalid_plan (`Assoc []) "Plan contains stages:/edges: keys; plans carry knobs only." 1;
-      match String.index_opt t ':' with
-      | None -> ()
-      | Some idx ->
-          let key = String.trim (String.sub t 0 idx) in
-          let value = String.trim (String.sub t (idx + 1) (String.length t - idx - 1)) in
-          if indent = 0 || !section = "" then begin
-            if indent = 0 then section := (if value = "" then key else "");
-            (match key with
-             | "max_cycles" -> (match int_of_string_opt value with Some n -> max_cycles := n | None -> ())
-             | "grade.required" ->
-                 if value = "false" then grade_required := false
-                 else if value = "true" then grade_required := true
-             | "verify" ->
-                 if value = "optional" || value = "none" then verify_required := false
-             | "land" ->
-                 if value = "manual" then auto_land := false
-                 else if value = "auto" then auto_land := true
-             | _ -> ())
-          end else begin
-            match (!section, key) with
-            | ("grade", "required") ->
-                if value = "false" then grade_required := false
-                else if value = "true" then grade_required := true
-            | ("verify", "required") ->
-                if value = "false" then verify_required := false
-                else if value = "true" then verify_required := true
-            | _ -> ()
-          end
-    end
-  ) lines;
-  { max_cycles = !max_cycles; grade_required = !grade_required;
-    verify_required = !verify_required; auto_land = !auto_land }
+  match decode_plan ~strict:false text with
+  | Ok knobs -> knobs
+  | Error _ -> err Names.e_invalid_plan (`Assoc []) "Plan contains stages:/edges: keys; plans carry knobs only." 1
+
+let approved_knobs = decode_plan ~strict:true
 
 let load_plan_file path =
   let full = Filename.concat (current_root ()) path in
@@ -180,30 +177,6 @@ let plan_path ~quest_type ~node_type =
 
 let effective_knobs ~quest_type ~node_type =
   load_plan_file (plan_path ~quest_type ~node_type)
-
-(* Unlike interactive defaults, an ambiguous committed plan cannot grant a skip. *)
-let approved_knobs text =
-  let lines = String.split_on_char '\n' text
-    |> List.map strip_yaml_comment |> List.filter (fun s -> String.trim s <> "") in
-  let rec validate parent seen = function
-    | [] -> seen <> []
-    | line :: rest ->
-        let nested = leading_spaces line > 0 in
-        match String.split_on_char ':' line |> List.map String.trim with
-        | [key; value] when not nested || parent <> "" ->
-            let name = if nested then parent ^ "." ^ key else key in
-            let valid = match name,value with
-              | ("grade" | "verify"), "" -> true
-              | "verify", ("optional" | "none" | "required") -> true
-              | ("grade.required" | "verify.required"), ("true" | "false") -> true
-              | "goal_type", s -> s <> ""
-              | "land", ("manual" | "auto") -> true
-              | "max_cycles", s -> Option.fold ~none:false ~some:(fun i -> i >= 0) (int_of_string_opt s)
-              | _ -> false in
-            let parent = if nested then parent else if value = "" then name else "" in
-            valid && not (List.mem name seen) && validate parent (name::seen) rest
-        | _ -> false in
-  if validate "" [] lines then Ok (plan_knobs_from_text text) else Error ["untrusted_policy: plan"]
 
 (* ---------- ledger fold ---------- *)
 type node_state = {

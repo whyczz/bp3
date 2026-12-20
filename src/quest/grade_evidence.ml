@@ -133,11 +133,16 @@ module Basis = struct
                 let path = Layout.quest_dir r.quest ^ "/" ^ pin.path in
                 let+ blob = read path in blob, [path,blob] in
           let* approved = Quest_spec.resolve_blueprint ~quest:r.quest ~revision:r.revision ~blob spec in
-          let approved = match approved with
-            | Blueprint.Unpinned -> Blueprint.Unpinned
-            | Pinned scope -> Blueprint.Pinned {scope with scopes=List.filter
-                (fun (s:Blueprint.node_scope) -> s.node_id = n.id) scope.scopes} in
           Ok (n.acceptance.prove_by, approved, pins)
+
+  let required_for_node ~quest ~node approved =
+    let* all = Workload.required ~approved:[quest,approved] in
+    match approved with
+    | Blueprint.Unpinned -> Ok []
+    | Pinned resolved ->
+        let+ local = Blueprint.obligations ~node resolved in
+        List.filter (fun (o:Workload.obligation) ->
+          List.exists (fun (b:Blueprint.obligation) -> b.key = o.key) local) all
 
   let fingerprint r files =
     let versions = List.map (fun (p:Engineering_catalog.pack) -> p.id, p.version)
@@ -183,7 +188,7 @@ module Basis = struct
     let* () = match bytes context with None -> Ok () | Some raw ->
       let+ _ = Context_spec.parse_string ~expected_repo:cfg.repo raw in () in
     let* acceptance, approved, pins = scope r cfg approved_file declaration in
-    let* required = Workload.required ~approved:[r.quest, approved] in
+    let* required = required_for_node ~quest:r.quest ~node:r.node approved in
     let review_lane = if r.cycle >= 2 && r.mechanical_from = Some (r.cycle - 1)
       then "mechanical_delta" else r.lane in
     let roles = Backpack.graders_for_lane ~graders:cfg.execution_graders review_lane in
