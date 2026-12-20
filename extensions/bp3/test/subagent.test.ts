@@ -76,6 +76,70 @@ it("splices exactly one UTF-8 replacement as data, including literal dollar sign
   }
 });
 
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { withWriterClaim } from "../subagent.ts";
+
+it("serializes real and aliased claims across processes until a barrier opens", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),"claim-"));
+  t.after(() => fs.rmSync(root,{recursive:true,force:true}));
+  const alias = root + "-link";
+  fs.symlinkSync(root, alias);
+  t.after(() => fs.unlinkSync(alias));
+  const module = new URL("../subagent.ts", import.meta.url);
+  const workers = [root, alias].map(dir => spawn(process.execPath, ["--input-type=module", "-e", `
+    const { withWriterClaim } = await import(process.argv[2]);
+    import { once } from "node:events";
+    process.send("ready");
+    await once(process, "message");
+    try {
+      await withWriterClaim(process.argv[1], async () => {
+        process.send("entered");
+        await once(process, "message");
+      });
+    } catch (err) { process.send(err.message); }
+    process.disconnect();
+  `,dir,module.href], {stdio:["ignore","ignore","inherit","ipc"]}));
+  t.after(() => workers.forEach(w => w.kill()));
+  const exits = workers.map(w => once(w,"close"));
+  await Promise.all(workers.map(w => once(w,"message")));
+  const outcomes = await Promise.all(workers.map(async w => {
+    w.send("go");
+    return (await once(w,"message"))[0];
+  }));
+  assert.deepEqual([...outcomes].sort(), ["entered","writer_busy"]);
+  const other = fs.mkdtempSync(path.join(root,"other"));
+  await withWriterClaim(other, async () => {});
+  workers[outcomes.indexOf("entered")].send("release");
+  for (const [code] of await Promise.all(exits)) assert.equal(code,0);
+  await withWriterClaim(root, async () => {});
+});
+
+it("holds after cancellation and runtime error until close; parks unknown residue", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),"writer-"));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  const enter = () => withWriterClaim(dir, async () => {});
+  for (const kind of ["cancel","runtime"]) {
+    const close = Promise.withResolvers<void>();
+    const run = withWriterClaim(dir, async track => {
+      track(close.promise);
+      throw new Error(kind);
+    });
+    await assert.rejects(enter(), /writer_busy/);
+    close.resolve();
+    await assert.rejects(run, new RegExp(kind));
+    await enter();
+  }
+  await assert.rejects(withWriterClaim(dir, async () => { throw new Error("no spawn"); }), /no spawn/);
+  await enter();
+  const lock = path.join(dir,"bp3-writer");
+  await assert.rejects(withWriterClaim(dir, async () => {
+    fs.renameSync(lock,lock+".old");
+    fs.mkdirSync(lock);
+  }), /writer_busy/);
+  await assert.rejects(enter(), /writer_busy/);
+});
+
 describe("tiers.ts pure subagent helpers", () => {
   it("resolves flash and pro tier models from config", () => {
     const cfg = { flash: "gemini-2.5-flash", pro: "claude-opus-4-6" };

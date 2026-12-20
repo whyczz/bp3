@@ -122,6 +122,35 @@ export function replaceOnce(source: string, request: string, reply: string, witn
   return source.slice(0, at) + new_text + source.slice(at + old_text.length);
 }
 
+// The git directory belongs to the worktree, not the shared repository.
+export async function withWriterClaim<T>(gitDir: string, work: (
+  track: (closed: Promise<void>) => void, verify: () => void
+) => Promise<T>): Promise<T> {
+  const dir = path.join(fs.realpathSync(gitDir), "bp3-writer");
+  const owner = path.join(dir, randomUUID());
+  const busy = new Error("writer_busy");
+  try {
+    fs.mkdirSync(dir, {mode:0o700});
+    fs.writeFileSync(owner, "", {flag:"wx", mode:0o600});
+  } catch (err) {
+    if (fsErrnoCode(err)) throw busy;
+    throw err;
+  }
+  const verify = () => {
+    if (!fs.existsSync(owner)) throw busy;
+  };
+  let closed: Promise<void> | undefined;
+  try {
+    return await work(done => { closed = done; }, verify);
+  } finally {
+    if (closed) await closed;
+    verify();
+    fs.unlinkSync(owner);
+    fs.rmdirSync(dir);
+  }
+}
+
+
 export interface SubagentResult {
   readonly session_id: string;
   readonly exit_code: number;
@@ -135,6 +164,7 @@ export interface SubagentResult {
 
 export interface SpawnHandle {
   readonly kill: () => void;
+  readonly closed?: Promise<void>;
   readonly promise: Promise<SubagentResult>;
 }
 
@@ -320,7 +350,8 @@ export function createPiSpawner(
       });
     });
 
-    return { kill: terminator.kill, promise };
+    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+    return { kill: terminator.kill, promise, closed };
   };
 }
 
