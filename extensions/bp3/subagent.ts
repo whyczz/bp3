@@ -257,13 +257,15 @@ type Checkpoint = {
   role: "author"; scope: Omit<Binding,"request_id">; bytes: Buffer;
   digest: string; witnessHash: string;
 };
-type Producer = (binding: Readonly<Binding>) => Checkpoint | undefined;
-const consumed = new Set<string>();
+type CheckpointAuthority = {
+  snapshot(binding: Readonly<Binding>): Checkpoint | undefined;
+  consume(witnessHash: string): boolean;
+};
 
 export async function proposeChange(binding: Binding, facts: ScopeFacts, prompt: string,
   spawner: SubagentSpawner, env: NodeJS.ProcessEnv, signal: AbortSignal,
-  track: (closed: Promise<void>) => void, canFork: boolean, produce?: Producer) {
-  const checkpoint = produce?.(Object.freeze({...binding}));
+  track: (closed: Promise<void>) => void, canFork: boolean, authority?: CheckpointAuthority) {
+  const checkpoint = authority?.snapshot(Object.freeze({...binding}));
   const {request_id, ...bound} = binding;
   const context = new Error("writer_context");
   let snapshot: Buffer | undefined;
@@ -272,7 +274,7 @@ export async function proposeChange(binding: Binding, facts: ScopeFacts, prompt:
         !Buffer.isBuffer(checkpoint.bytes) || !checkpoint.bytes.length ||
         !/^[a-f0-9]{64}$/.test(checkpoint.witnessHash)) throw context;
     snapshot = Buffer.from(checkpoint.bytes);
-    if (hash(snapshot) !== checkpoint.digest || consumed.has(checkpoint.witnessHash)) throw context;
+    if (hash(snapshot) !== checkpoint.digest) throw context;
   }
   const inherited = canFork && !!checkpoint;
   const packet = authorPacket(binding,facts,prompt,inherited);
@@ -280,7 +282,7 @@ export async function proposeChange(binding: Binding, facts: ScopeFacts, prompt:
   let fork: string | undefined;
   try {
     if (canFork && checkpoint && snapshot) {
-      consumed.add(checkpoint.witnessHash);
+      if (!authority?.consume(checkpoint.witnessHash)) throw context;
       dir = fs.mkdtempSync(path.join(os.tmpdir(),"bp3-author-"));
       fork = path.join(dir,"snapshot.jsonl");
       fs.writeFileSync(fork,snapshot,{flag:"wx",mode:0o600});
@@ -301,7 +303,7 @@ export async function proposeChange(binding: Binding, facts: ScopeFacts, prompt:
 }
 
 function hasWriter(tasks: readonly SubagentTask[]) {
-  return Array.isArray(tasks) && tasks.some(t => t && typeof t === "object" && "writer" in t);
+  return Array.isArray(tasks) && tasks.some(t => t && typeof t === "object" && ("writer" in t || "checkpoint" in t));
 }
 
 export interface SubagentResult {
@@ -763,7 +765,9 @@ export default function bp3SubagentExtension(
         concurrency?: number;
       };
       let res: RegistryResponse;
-      if (p.action === "run") {
+      if (Array.isArray(p.tasks) && p.tasks.some(t => t && typeof t === "object" && "checkpoint" in t)) {
+        res = {ok:false,error:"invalid_args",detail:"caller checkpoint forbidden"};
+      } else if (p.action === "run") {
         res = await registry.run(p.tasks ?? [], p.concurrency ?? DEFAULT_CONCURRENCY);
       } else if (p.action === "start") {
         res = registry.start(p.tasks ?? [], p.concurrency ?? DEFAULT_CONCURRENCY);

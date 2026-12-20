@@ -222,9 +222,14 @@ it("only inherits a frozen author checkpoint with independent one-use evidence",
     const bytes = Buffer.from(JSON.stringify({witness}));
     return {role:"author" as const,scope,bytes,digest:digest(bytes),witnessHash:digest(witness)};
   };
-  const run = (cp:ReturnType<typeof checkpoint>|undefined, body:string, fork=true) =>
+  const used = new Set<string>();
+  const run = (cp:ReturnType<typeof checkpoint>|undefined, body:string, fork=true, consumed=used) =>
     proposeChange(b,f,"edit",fakePi(dir,body),writerEnv({}),new AbortController().signal,
-      () => {},fork,cp ? () => cp : undefined);
+      () => {},fork,cp ? {snapshot:() => cp, consume(key:string) {
+        if (consumed.has(key)) return false;
+        consumed.add(key);
+        return true;
+      }} : undefined);
   const cp = checkpoint();
   const parent = path.join(dir,"live.jsonl");
   fs.writeFileSync(parent,cp.bytes);
@@ -243,7 +248,10 @@ it("only inherits a frozen author checkpoint with independent one-use evidence",
   assert.equal(proof.next,JSON.parse(cp.bytes.toString()).witness.slice(0,6));
   assert.equal(proof.result.transfer,"inherited");
   assert.ok(!JSON.stringify(proof.result).includes(JSON.parse(cp.bytes.toString()).witness));
-  await assert.rejects(run(cp,"console.log(event())"),/writer_context/);
+  await assert.rejects(run(cp,'require("node:fs").writeFileSync("spawned","");console.log(event())'),/writer_context/);
+  const other = await run(cp,`change.witness = JSON.parse(require("node:fs").readFileSync(args[args.indexOf("--fork")+1])).witness;
+    console.log(event());`,true,new Set());
+  assert.equal(other.result.transfer,"inherited");
   for (const delta of [{role:"grader" as const},{scope:{...scope,node:"other"}},{digest:"bad"}]) {
     await assert.rejects(run({...checkpoint(),...delta} as typeof cp,
       'require("node:fs").writeFileSync("spawned","");console.log(event())'),/writer_context/);
@@ -260,7 +268,10 @@ it("only inherits a frozen author checkpoint with independent one-use evidence",
   }
   const registry = new SubagentRegistry(() => assert.fail("no spawn"),{}, {});
   const task = {prompt:"edit",cwd:dir,writer:{...writer,checkpoint:cp}};
-  assert.equal((await registry.run([task])).ok,false);
+  for (const input of [task,{prompt:"edit",cwd:dir,checkpoint:cp}]) {
+    const res = await registry.run([input]);
+    assert.ok(!res.ok && res.error === "invalid_args");
+  }
 });
 
 describe("tiers.ts pure subagent helpers", () => {
