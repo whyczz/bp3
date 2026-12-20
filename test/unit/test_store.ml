@@ -652,6 +652,12 @@ let case_fold_reads_explore_target_max_iterations_iterate_count_and_outcome _ =
 
 (* ---------- samples: real ledgers, one per era ---------- *)
 
+(* dune exec runs at repo root; dune test runs beside samples/. *)
+let read_sample name =
+  if Sys.file_exists "test/unit/samples" then
+    In_channel.with_open_bin (Filename.concat "test/unit/samples" name) In_channel.input_all
+  else Gen.read_sample name
+
 let case_fold_reads_the_exp_era_sample_with_submitted_edges_as_landed_in_cycle_1 _ =
   let s = fold (read_sample "exp-era.ledger.jsonl") in
   assert_equal ~printer:Fun.id "landed" s.Store.st;
@@ -1057,9 +1063,40 @@ let law_store_db_commit_changes_cache_immutable =
               !calls = 1 && r1 = Some paths && r2 = Some paths)
             uniq))
 
+let grade_roles _ =
+  let open Grade_evidence in
+  let raw = {|{"role":"craft","binding":"/desk","verdict":"ship","findings":[],
+    "assumption":"caller can skip validation","probe":"trace both branches",
+    "observation":"both branches call check","uncertainty":"other callers",
+    "proof":{"kind":"source","path":"lib.ml","first":2,"last":3,"excerpt":"  check x\n  check y"}}|} in
+  let decode_one = Json_decode.run_string challenge in
+  let craft = Result.get_ok (decode_one raw) in
+  assert_bool "duplicate field" (Result.is_error (decode_one
+    (String.sub raw 0 (String.length raw - 1) ^ {|,"role":"craft"}|})));
+  let make specialist child digest = {specialist;child;digest;model="flash"} in
+  let dispatch = [make Correctness "a" "one"; make Craft "b" "two"] in
+  let c = {answer={craft with role=Correctness};child_id="a";brief_digest="one"} in
+  let b = {answer=craft;child_id="b";brief_digest="two"} in
+  let check ?(previous=[]) results =
+    verify ~binding:"attempt" ~desk:"/desk" ~dispatch ~previous
+      ~blob:(function "lib.ml" -> Some "let f =\n  check x\n  check y\n" | _ -> None)
+      ~captured:(fun _ -> true) {binding_id="attempt";results} in
+  assert_bool "real trace" (Result.is_ok (check [b;c]));
+  assert_equal (Error "missing") (check [c]);
+  assert_equal (Error "duplicate") (check [c;b;b]);
+  assert_equal (Error "replay") (check ~previous:["b"] [c;b]);
+  assert_equal (Error "unexpected_role") (check [c;{b with answer={craft with role=Red_chair}}]);
+  assert_equal (Error "duplicate") (check [c;{b with child_id="a"}]);
+  assert_equal (Error "invalid_proof") (check [c;{b with brief_digest="one"}]);
+  let reject proof = assert_equal (Error "invalid_proof")
+    (check [c;{b with answer={craft with proof}}]) in
+  reject (Run {command="test";exit=0;output="ok";receipt="ok"});
+  reject (Source {path="lib.ml";first=2;last=3;excerpt="check x\n  check y"})
+
 let () =
   run_test_tt_main
     ("store" >::: [
+       "grade_roles" >:: grade_roles;
        "case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time" >:: case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time;
        "case_fold_reads_a_legacy_submitted_line_as_handed_off" >:: case_fold_reads_a_legacy_submitted_line_as_handed_off;
        "case_fold_maps_legacy_review_and_check_edges_to_grade_and_verify" >:: case_fold_maps_legacy_review_and_check_edges_to_grade_and_verify;
