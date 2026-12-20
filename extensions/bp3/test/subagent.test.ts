@@ -57,6 +57,12 @@ it("binds one reviewed tracked target to the current live desk and cycle", () =>
 
 import { replaceOnce } from "../subagent.ts";
 
+it("does not misclassify unexpected parser exceptions as bad proposals", t => {
+  const failure = new Error("parser fault");
+  t.mock.method(JSON,"parse",()=>{throw failure;});
+  assert.throws(()=>replaceOnce("x","id","{}"),err=>err===failure);
+});
+
 it("splices exactly one UTF-8 replacement as data, including literal dollar signs", () => {
   const proposal = {request_id:"id", old_text:"猫", new_text:"$&🍵"};
   const change = (source: string, extra = {}) =>
@@ -323,7 +329,9 @@ it("applies one scoped edit through registered execute in a disposable map", asy
   const bp = (...args:string[]) => JSON.parse(cmd(repo,"bp3",...args));
   const put = (name:string,value:unknown) => fs.writeFileSync(repo+"/"+name,JSON.stringify(value));
   fs.copyFileSync("plans/default.yaml",repo+"/plans/default.yaml");
-  const gate = "grep -qx edit src/a.ts";
+  // Adjacent staging must also work near the filesystem component limit.
+  const target = "src/"+"a".repeat(215)+".ts";
+  const gate = "grep -qx edit "+target;
   put("backpack.json",{version:1,repo:"fixture",lifecycle:"alpha",execution:{gate}});
   const ctx = JSON.parse(fs.readFileSync("context.json","utf8"));
   ctx.repo="fixture";
@@ -333,15 +341,15 @@ it("applies one scoped edit through registered execute in a disposable map", asy
   fs.mkdirSync(repo+"/src/shared");
   for (const name of shared) fs.writeFileSync(repo+"/"+name,"x");
   put("docs/maps/demo/map.json",{version:1,id:"demo",status:"proposed",title:"Demo",tldr:"Demo",
-    overlap_files:["src/comm?n.*"],
+    overlap_files:["./","src/comm?n.*"],
     context:"Scratch",tracks:[{id:"core",title:"Core"}],quests:[{slug:"queue",track:"core",
-      label:"1.1",summary:"Edit",depends_on:[],owns:[writer.path,...shared]},
+      label:"1.1",summary:"Edit",depends_on:[],owns:[target,...shared]},
       {slug:"other",track:"core",label:"1.2",summary:"Later",depends_on:["queue"],owns:["src/shared/**"]},
       {slug:"none-yet",track:"core",label:"1.3",summary:"Later",depends_on:["other"],owns:null}]});
   put("docs/quests/queue/quest.json",{version:1,quest:"queue",date:"2026-12-19",title:"Edit",tldr:"Edit",
     bump:"patch",status:"proposed",chapters:{nodes:[{id:"node-edit-1",kind:"code",title:"Edit",intent:"Edit",
-      output:[writer.path,...shared].join(", "),acceptance:{objective:"edit",prove_by:[gate],done_when:"green",trace:["src"]}}]}});
-  fs.writeFileSync(repo+"/"+writer.path,"x");
+      output:[target,...shared].join(", "),acceptance:{objective:"edit",prove_by:[gate],done_when:"green",trace:["src"]}}]}});
+  fs.writeFileSync(repo+"/"+target,"x");
   const init = (...args:string[]) => cmd(repo,"git",...args);
   init("init","-q","-b","master");
   init("config","user.email","test@example.invalid");
@@ -353,8 +361,8 @@ it("applies one scoped edit through registered execute in a disposable map", asy
   bp("q","c","--file","docs/quests/queue/quest.json");
   const git = (...args:string[]) => cmd(cwd,"git",...args);
   const base = git("rev-parse","HEAD");
-  const file = cwd+"/"+writer.path;
-  const task = {writer:{...writer,base,quest:"queue",node:"node-edit-1"},cwd,mode:"leaf",prompt:"replace"};
+  const file = cwd+"/"+target;
+  const task = {writer:{...writer,path:target,base,quest:"queue",node:"node-edit-1"},cwd,mode:"leaf",prompt:"replace"};
   const request = {action:"run",tasks:[task]};
   const state = () => bp("q","queue","n","node-edit-1","r");
   const before = state();
@@ -429,14 +437,14 @@ it("applies one scoped edit through registered execute in a disposable map", asy
   assert.equal(result.reason,"no_verified_author_checkpoint");
   assert.equal(result.after,createHash("sha256").update("edit").digest("hex"));
   assert.equal(fs.readFileSync(file,"utf8"),"edit");
-  assert.equal(git("diff","--name-only"),writer.path);
+  assert.equal(git("diff","--name-only"),target);
   assert.equal(git("diff","--cached","--name-only"),"");
   assert.equal(git("rev-parse","HEAD"),base);
-  for (const root of [map,repo]) assert.equal(fs.readFileSync(root+"/"+writer.path,"utf8"),"x");
+  for (const root of [map,repo]) assert.equal(fs.readFileSync(root+"/"+target,"utf8"),"x");
   assert.deepEqual(state().revisions,before.revisions);
   assert.equal(state().state,before.state);
-  cmd(cwd,"grep","-qx","edit",writer.path);
-  git("add",writer.path); git("commit","-qm","fixture edit");
+  cmd(cwd,"grep","-qx","edit",target);
+  git("add",target); git("commit","-qm","fixture edit");
   const commit=git("rev-parse","HEAD");
   task.writer.base=commit;
   compete=()=>{};

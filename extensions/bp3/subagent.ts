@@ -67,7 +67,7 @@ function matchesOwnership(pattern:string, target:string) {
     }
     return offsets.has(input.length);
   }
-  const normalized = pattern.trim().replace(/\/$/,"/**");
+  const normalized = pattern.trim().replace(/^(?:\.\/)+/,"").replace(/\/$/,"/**");
   const parts = normalized.split("/").filter(s=>s && s!==".");
   return matches(parts,target.split("/"),"**",(p,s) =>
     matches([...p],[...s],"*",(a,b)=>a==="?" || a===b));
@@ -563,7 +563,7 @@ function writerTask(params: unknown): WriterTask {
 function expectedHostFailure(err: Error) {
   const code = fsErrnoCode(err);
   return (code && (EXPECTED_FS_ERRNOS.has(code) ||
-    ["EEXIST","ELOOP","EROFS","ENOSPC","EIO","ETIMEDOUT","ENOBUFS"].includes(code))) ||
+    ["ENAMETOOLONG","EEXIST","ELOOP","EROFS","ENOSPC","EIO","ETIMEDOUT","ENOBUFS"].includes(code))) ||
     ("status" in err && "output" in err && "pid" in err);
 }
 
@@ -704,7 +704,7 @@ export class SubagentRegistry {
         active();
         this.host.beforeValidation?.();
         const file = path.join(binding.desk,binding.path);
-        const temp = binding.path+".bp3-"+randomUUID();
+        const temp = path.join(path.dirname(binding.path),"bp3-"+randomUUID());
         const staged = path.join(binding.desk,temp);
         scope(fs.realpathSync(file) === file);
         const mode = fs.statSync(file).mode & 0o777;
