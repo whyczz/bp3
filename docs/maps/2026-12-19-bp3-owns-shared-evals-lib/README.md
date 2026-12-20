@@ -78,7 +78,9 @@ module Make (D : Domain) = struct
 end
 ```
 
-Only `score` is public on the resulting module. A caller trying to use
+In the first node (`case.1`), `score` is the only public function on the
+resulting module. `case.2` adds `compare` for two runs against one reviewed
+answer. Neither node exposes the helper. A caller trying to use
 `Bp3.Evals.verdict_of_differences` gets an unbound value error. Changing
 that helper is our business; changing `score` is also the caller's business.
 

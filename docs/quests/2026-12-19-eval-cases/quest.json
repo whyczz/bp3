@@ -10,14 +10,31 @@
     "shape": {
       "goal": "Give every host the same typed scoring and comparison rules while keeping domain judgments local.",
       "preflight_research": {
-        "mode": "waived",
-        "reason": "Shared map preflight includes the installed consumer probe and Cap source survey.",
-        "from_map": "2026-12-19-bp3-owns-shared-evals-lib"
+        "mode": "full",
+        "summary": "bp3 473e7489, alpha. A scorer needs one key, not two stored verdicts. Keep the domain callback singular; host owns time and identity.",
+        "files_read": [
+          "scripts/check-constraints",
+          "dune-project",
+          "test/unit/dune",
+          "context.json",
+          "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
+          "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://dune.readthedocs.io/en/stable/reference/dune/library.html",
+            "takeaway": "Test link name and wrapper separately; automatic module discovery keeps feature edits disjoint."
+          }
+        ],
+        "constraints_challenged": [
+          "A signed internal name does not authorize publication. Keep the explicit prerequisite."
+        ]
       },
       "problem": "The shared package needs to score routes and unrelated labels without treating answers as JSON. Dune private names alone cannot be linked from another checkout.",
       "demo": [
         "module Eval = Bp3.Evals.Make (Routing)",
-        "Eval.score prediction None → Pending. Some answer with tags=None ignores tags; Some [] requires no tags."
+        "Eval.score prediction None → Pending. Some answer with tags=None ignores tags; Some [] requires no tags.",
+        "Compare failing r1 against passing r2 at revision 3 → Ok Improved. Pass the same run twice → Error Same_run even without an answer."
       ],
       "success_picture": [
         "A separate domain uses a different answer and difference type without a core change. The package installs locally, without a new CLI."
@@ -28,19 +45,19 @@
         "One installable library; typed scoring, comparison and evidence identifiers."
       ],
       "out": [
-        "Routing, IO, SQL, provider calls, shell, enrollment of consumer dependencies and opam release."
+        "Host revision allocation and grant enforcement, routing, IO, SQL, inference, shell commands, enrolling consumer dependencies and opam release."
       ]
     },
     "contract": {
       "inputs": [
-        "Dune project bp3, (package (name bp3)), evals/dune (library (name bp3) (public_name bp3.evals) (libraries yojson unix)). Keep standard module discovery.",
-        "Domain defines prediction, answer, difference and differences : prediction -> answer -> difference list. No JSON, Obj, untyped string verdicts or storage handle in this signature."
+        "Declare (package (name bp3)) in dune-project and (library (name bp3) (public_name bp3.evals)) in evals/dune. Standard discovery, no external runtime dependencies.",
+        "Domain defines prediction, answer, difference and differences : prediction -> answer -> difference list. No JSON, Obj, untyped string verdicts or storage handle in this signature. Require deterministic differences with stable reason order. The host supplies one current answer, not one per run."
       ],
       "outputs": [
-        "The exact scoring signature in the map README plus the shared observation types and comparison below. Read evals.mli first."
+        "case.1 exposes the README scoring contract. case.2 adds stamp_of, the evidence types and Make(D).compare. A comparison reports a direction or stability, never a numeric score."
       ],
       "error_codes": [
-        "Pending is missing review, not failure. A mismatched comparison returns Error Different_case or Error Different_revision."
+        "A missing key is Pending (comparison: Ok Unreviewed). Comparison errors in priority order: Different_case, Different_revision, Same_run."
       ]
     },
     "design": {
@@ -54,20 +71,22 @@
       "summary": "Reference implementation starts with an explicit .mli. Use short documented variants and records, no PPX, registries, first-class module packing or generated glue.",
       "data_models": [
         "type case_id = Case_id of string; type run_id = Run_id of string; type revision = Revision of int. Distinct types, no interchangeable ID parameters.",
-        "type stamp = { case_id : case_id; run_id : run_id; revision : revision }. The host never reuses a case ID in its store or a run ID within a case. Revision starts at 0 and increases on every grade or permission change, even withdrawal. Every stamp refers to immutable evidence.",
-        "type 'p run = { stamp : stamp; prediction : 'p }. type ('p, 'a) observation = { run : 'p run; answer : 'a option }. Replay preserves the case, key and review revision; allocate a fresh run ID before exposing a replay.",
-        "type format = Sft | Dpo; type grant = { stamp : stamp; format : format }. No grant is the default. Run and revision bind any permission to the evidence that was shown."
+        "type stamp = { case_id : case_id; run_id : run_id; revision : revision }. Case IDs never repeat in a store, run IDs never repeat within a case. Revision starts at 0 and counts committed review decisions, including regrant and withdrawal. Replay is not a decision: it preserves revision and changes run ID.",
+        "type 'p run = { case_id : case_id; run_id : run_id; prediction : 'p }. type ('p, 'a) observation = { run : 'p run; revision : revision; answer : 'a option }. A run is immutable; the observation projects it at one review revision. stamp_of observation copies both IDs and the revision.",
+        "type format = Sft | Dpo; type grant = { stamp : stamp; format : format }. No grant is the default. Run and revision bind any permission to the evidence that was shown.",
+        "type change = Unreviewed | Improved | Regressed | Still_passing | Still_failing. type comparison_error = Different_case | Different_revision | Same_run. A run projected at a revision is a pair, not a second persisted run."
       ],
       "state_machine": [
         "Unanswered → Pending. Reviewed → Pass on no differences, Fail (first,rest) otherwise. Compare runs against the same case and same reviewed key.",
-        "On replay, applying an old grant to the new latest stamp must fail. Old and new runs can still be compared under one common current answer."
+        "Regrade projects the same run at a new revision. Replay projects a new run at the same revision. Both change stamp_of. Grant enforcement belongs to Export."
       ],
       "functions": [
         "Make(D).score : D.prediction -> D.answer option -> D.difference verdict.",
-        "Make(D).compare : before:D.prediction run -> after:D.prediction run -> answer:D.answer option -> (change, comparison_error) result. The host supplies two runs projected at one review revision and its one authoritative key. Reject different case, then different revision, then None → Ok Unreviewed. Score both with the key; return Improved, Regressed, Still_passing or Still_failing."
+        "Make(D).compare : before:(D.prediction run * revision) -> after:(D.prediction run * revision) -> answer:D.answer option -> (change, comparison_error) result. The host projects both runs at one current review revision, supplying one authoritative key. Check case, revision, distinct run IDs, then optional answer. Use score once per side on the shared key; never recompute differences to explain a change. Pass/Pass → Still_passing; Fail/Pass → Improved; Pass/Fail → Regressed; Fail/Fail → Still_failing.",
+        "stamp_of : ('p,'a) observation -> stamp. Only the host allocates IDs and revisions. It must reject exhaustion rather than wrap. Make(D).score never consults time, state or structural equality."
       ],
       "names": [
-        "difference = one domain-specific mismatch; stamp = case, run and review revision."
+        "run = immutable prediction with case and run IDs; observation = a run at a review revision with an optional answer; stamp = both IDs plus that revision."
       ],
       "concepts": [
         "Type safety: a run identifier cannot be passed where a case identifier is required. Fail always carries at least one reason."
@@ -127,7 +146,7 @@
           "prove_by": [
             "dune build @install",
             "dune runtest test/unit/eval_cases",
-            "In a subshell allocate PRIVATE_PREFIX=$(mktemp -d) or stop. dune install --prefix \"$PRIVATE_PREFIX\" bp3; inspect META and contents. Clean up only this temporary prefix.",
+            "In a subshell use PRIVATE_PREFIX=$(mktemp -d) || exit 1 before dune install --prefix \"$PRIVATE_PREFIX\" bp3. Inspect installed package metadata, not build artifacts; clean only that prefix on exit. Compile-negative fixtures run separately from process-free unit tests.",
             "make check; make check-full",
             "Document when score calls differences. Test that None returns Pending without calling it and that a reviewed mismatch preserves every reason in order."
           ],
@@ -156,9 +175,10 @@
             "dune runtest test/unit/eval_cases",
             "Test both mismatch errors, missing key and all four pass/fail transitions. Compile-fail on a swapped run/case ID.",
             "make check; make check-full",
-            "Use one typed answer for both predictions. Test fresh replay at constant revision, regrade and withdrawal advancing revision, and rejection of mixed revisions even when the key did not change."
+            "Use explicit IDs and revisions, not a fake store. Project old and new runs at one revision. Reject mixed cases before mixed revisions, then reject identical run IDs. No callback on an error or absent key; two on reviewed, distinct runs.",
+            "Table-test the same two distinct run IDs in both directions with one key: reverse Improved ↔ Regressed, keep both stable states. A fresh replay preserves revision; an explicit withdrawal preserves the run ID."
           ],
-          "done_when": "Different case or revision never yields improvement. Same-key replay distinguishes a regression from an unchanged failure.",
+          "done_when": "A valid replay can improve or regress. Changing the review revision changes stamp_of but not the immutable run; another case, revision or self-pair never yields improvement.",
           "trace": [
             "evals/evals.ml and .mli, test/unit/eval_cases",
             "case.2"
@@ -176,7 +196,7 @@
           "claim": "Does this change authorize a command or add a dependency?",
           "evidence": "context.json#chapters.rules; scripts/check-constraints:250-258",
           "disposition": "settled",
-          "resolution": "No new third-party dependency or bp3 command. Before exposing the first public library, resolve the owner signoff under context.json#chapters.rules separately. Cap must sign its own dependency and command. This plan changes neither Repo Book."
+          "resolution": "Owner signed the public bp3.evals OCaml library on 2026-12-20 in context.json#chapters.rules.signoffs. No new third-party dependency or bp3 command. Cap must sign its own dependency and command."
         },
         {
           "id": "review-2",
@@ -196,7 +216,7 @@
           "claim": "What can be deleted?",
           "evidence": "Scope and entry simplifier: comparison-key",
           "disposition": "settled",
-          "resolution": "JSON-as-an-interface and generic exact match."
+          "resolution": "Delete unused runtime dependencies, duplicate scoring and host mutation simulations; compare via score on supplied revisions."
         },
         {
           "id": "review-4",
@@ -217,6 +237,16 @@
           "evidence": "Cold exit against docs/quests/2026-12-19-eval-cases/quest.json",
           "disposition": "settled",
           "resolution": "Compare two stamped predictions with one explicit key. Require fresh run IDs and version the entire review including withdrawals."
+        },
+        {
+          "id": "cold-replay-revision",
+          "rule_id": "red-chair.replay-revision",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A grant cleared by replay could be mistaken for a new human decision.",
+          "evidence": "case.2 and review.1",
+          "disposition": "settled",
+          "resolution": "Count explicit decisions only. Use stamp_of fixtures to prove independent changes; test grant rejection in Export."
         }
       ],
       "open_questions": [],

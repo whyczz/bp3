@@ -10,14 +10,29 @@
     "shape": {
       "goal": "Produce supervised examples and preference pairs only from explicitly authorized, current evidence.",
       "preflight_research": {
-        "mode": "waived",
-        "reason": "Shared map preflight includes the installed consumer probe and Cap source survey.",
-        "from_map": "2026-12-19-bp3-owns-shared-evals-lib"
+        "mode": "full",
+        "summary": "bp3 473e7489, alpha. An encoder must never run on denied evidence, including duplicates. Byte limits apply to emitted JSON, not input length.",
+        "files_read": [
+          "test/unit/dune",
+          "context.json",
+          "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
+          "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://www.rfc-editor.org/rfc/rfc8259.txt",
+            "takeaway": "Define one UTF-8 escaping policy for sizing and emitting. Cross-check with an independent parser."
+          }
+        ],
+        "constraints_challenged": [
+          "Separate two typed projections; no universal row or training backend."
+        ]
       },
       "problem": "A correction is not permission to train. A route is not necessarily the model’s output: Cap predicts topics and tags, then derives destinations.",
       "demo": [
         "No grant → no row. Current Sft grant → one prompt/completion. Dpo grant → chosen and rejected only when distinct.",
-        "A new run or revision invalidates the old grant."
+        "A new run or revision invalidates the old grant.",
+        "Sft bytes for one approved example: {\"prompt\":\"plan\",\"completion\":\"lift\"} followed by LF. An empty batch is zero bytes."
       ],
       "success_picture": [
         "Every row uses an exact approved historical prompt and valid host targets. No implied approval from passing."
@@ -28,18 +43,20 @@
         "Typed projection, explicit exclusions, fixed training formats, bounded deterministic output."
       ],
       "out": [
-        "Reconstructing prompts, uploading, file or database writes, training, policy inferred from raw JSON."
+        "Reconstructing prompts, deciding consent, IO, uploading, training, or adding fields inferred from raw JSON."
       ]
     },
     "contract": {
       "inputs": [
-        "A consistent host snapshot: one latest observation per case, optional format-specific grant and an explicit encoder for the requested export. The host authorizes this operation before calling either projection; a stored grant alone never triggers export."
+        "A consistent host snapshot: one latest observation per case, optional format-specific grant and an explicit encoder for the requested export. The host authorizes this operation before calling either projection; a stored grant alone never triggers export.",
+        "The host freezes the approved prompt and targets (or immutable historical inputs with a pinned encoder that reproduces exactly those bytes) under the grant stamp. Never substitute today's encoder settings. Missing snapshot → No_context; non-unique target → Ambiguous; changed or unrepresentable target → Unrepresentable."
       ],
       "outputs": [
-        "Typed Sft or Dpo examples ordered by case ID, with exclusion counts kept separately. Derive emitted count from examples. Optional serializer returns UTF-8 JSON lines (empty = zero bytes), never a diagnostic or metadata line."
+        "Order examples by bytewise case ID. Read skipped counts from the private batch and derive emitted count from examples. The serializer returns only UTF-8 JSON lines; empty means zero bytes.",
+        "Compact JSON, keys in order prompt/completion or prompt/chosen/rejected. No BOM or spaces outside strings. Escape quote and backslash, all U+0000..001F as lowercase six-byte \\u00xx escapes (one backslash on wire); keep other UTF-8 including slash literal. One LF after every object."
       ],
       "error_codes": [
-        "Error Duplicate_case, Invalid_text or Too_large → no batch. Skip Pending_review | Not_granted | Stale_grant | No_context | Ambiguous | Unrepresentable | Identical."
+        "Projection: Duplicate_case of case_id. Serialization: Invalid_text | Too_large. Skips: Pending_review | Not_granted | Stale_grant | No_context | Ambiguous | Unrepresentable | Identical."
       ]
     },
     "design": {
@@ -51,24 +68,26 @@
       "summary": "Separate typed projections with one eligibility check. Only the optional serializer knows JSON. No review dependency.",
       "data_models": [
         "type sft = { prompt : string; completion : string }. type dpo = { prompt : string; chosen : string; rejected : string }. A supervised example does not require a rejected prediction.",
-        "type 'a batch = { examples : 'a list; skipped : counts }. Host encoder builds one approved target against an exact original prompt or returns No_context, Ambiguous or Unrepresentable."
+        "type 'a batch = private { examples : 'a list; skipped : counts }. Callers can inspect but cannot construct or replace the examples. Only projection creates a batch. This prevents accidental bypass, not a malicious host.",
+        "type ('p,'a) candidate = { observation : ('p,'a) Evals.observation; grant : Evals.grant option }. type encoder_error = No_context | Ambiguous | Unrepresentable. counts is a record of zero-initialized integers pending_review, not_granted, stale_grant, no_context, ambiguous, unrepresentable and identical."
       ],
       "state_machine": [
         "Stateless. Capture all inputs from the same read snapshot. A later edit or replay excludes future exports until fresh approval. Already released bytes cannot be recalled."
       ],
       "functions": [
-        "Bp3.Export.project_sft and project_dpo take explicit typed encoders and return sft batch or dpo batch results. Both authorize before invoking encoders. Only Dpo means the reviewer explicitly preferred the answer over the original.",
-        "sft_jsonl / dpo_jsonl are pure optional serializers. Validate every emitted field as UTF-8. No replacement characters on malformed input; return Invalid_text."
+        "project_sft : encode:('p Evals.run -> 'a -> (sft, encoder_error) result) -> ('p,'a) candidate list -> (sft batch, projection_error) result. project_dpo has the same shape with dpo instead of sft. Infer format from function, not a flag. Call the matching encoder once with the reviewed answer only after checking the stamp. Read immutable approved evidence by run and key via the supplied encoder closure over the same snapshot, not a live query. Dpo rejects identical targets after encoding.",
+        "sft_jsonl : sft batch -> (string, serialization_error) result. dpo_jsonl has the analogous type. Preserve batch order, never include counts. No writes or flush."
       ],
       "names": [
-        "Sft = supervised fine-tuning; Dpo = direct preference optimization; rejection = original model output on the same input."
+        "Sft = supervised fine-tuning; Dpo = direct preference optimization; rejection = original model output on the same input.",
+        "encoder_error = one reason the host cannot supply targets; skipped = all exclusions, including authorization failures decided by the projection."
       ],
       "concepts": [
         "The host owns prompt fidelity. A route correction with no unique topic-level target cannot be used as a training label."
       ],
       "pseudocode": [
-        "Sort by case ID, reject adjacent duplicates before filtering. One reason per case: Pending_review → Not_granted (absent/wrong format) → Stale_grant (different stamp) → host exclusion → Identical (Dpo only).",
-        "Before allocating an encoded line, scan for exact escaped UTF-8 length including punctuation and LF, decrementing remaining capacity without overflow. No partial buffer on error."
+        "Sort by raw case ID using String.compare. Reject the first repeated ID in sorted order before invoking any encoder. First applicable skip: Pending_review → Not_granted (absent or wrong format) → Stale_grant (any stamp component differs from stamp_of) → encoder exclusion → Identical (Dpo, String.equal chosen rejected).",
+        "Two passes over a single escape routine. First count exact bytes against 67,108,864 including LF, then allocate and fill only if the whole batch fits. Invalid UTF-8 is an error, never replacement. No giant intermediate escaped string. First failure in wire order wins. For each input scalar validate UTF-8 before debiting its encoded width. Debiting punctuation or a valid escape beyond remaining capacity immediately returns Too_large; do not inspect later fields."
       ],
       "diagrams": [
         {
@@ -124,7 +143,9 @@
             "Count encoder calls for pending, denied, stale and wrong-format rows.",
             "make check; make check-full",
             "Check emitted + exclusions = input count, duplicate precedence even on two denied rows, and grant invalidation on replay with preserved revision.",
-            "Document which exclusions prevent a call to the encoder. Exercise the public projection with one approved example and one denied example whose encoder must never run."
+            "Document which exclusions prevent a call to the encoder. Exercise the public projection with one approved example and one denied example whose encoder must never run.",
+            "Send a duplicate pair after a valid row; the counting encoder must still have zero calls. Exercise each skip reason, wrong case with same run and revision, shuffled IDs, and two IDs with equal prompts.",
+            "Replay at the same revision and withdrawal on the same run both deny a previous grant. No candidate for either case may invoke an encoder. Test a missing approval snapshot separately from an invalid target."
           ],
           "done_when": "No unauthorized call occurs. Replay and regrade invalidate previously usable grants.",
           "trace": [
@@ -151,9 +172,11 @@
             "dune runtest test/unit/eval_export",
             "Decode the golden rows and verify exact field sets. Reverse input; compare bytes. Check 67,108,864 bytes including LF and one byte over.",
             "make check; make check-full",
-            "Inject invalid UTF-8 into every target field and a single oversized escape-heavy row. Check Invalid_text and Too_large without emitting a partial batch."
+            "Inject invalid UTF-8 into every target field and a single oversized escape-heavy row. Check Invalid_text and Too_large without emitting a partial batch.",
+            "Compare literal golden bytes for all control characters, slash, quotes, backslash and non-ASCII. Parse independently using Yojson in tests only. Test a multi-row sum over the cap and a zero-byte empty batch.",
+            "Put invalid text before and after the first capacity breach. Confirm Invalid_text first and Too_large first respectively."
           ],
-          "done_when": "No equal DPO pair, IDs or metadata leak into rows. Denied duplicates still fail and no invalid batch emits a prefix.",
+          "done_when": "Only promised keys and exact bytes in row order. Malformed or oversized input yields a typed error and no partial string.",
           "trace": [
             "evals/export.ml and .mli, test/unit/eval_export",
             "export.2"
@@ -191,7 +214,7 @@
           "claim": "What can be deleted?",
           "evidence": "Scope and entry simplifier: bounded-serialization",
           "disposition": "settled",
-          "resolution": "Provider registries, ambient history and automatic grants."
+          "resolution": "Separate two typed projections; no universal row or training backend."
         },
         {
           "id": "review-4",
@@ -212,6 +235,26 @@
           "evidence": "Cold exit against docs/quests/2026-12-19-eval-export/quest.json",
           "disposition": "settled",
           "resolution": "Keep projections typed, require no negative for Sft, account for escaped bytes before allocation and test invalid input and exclusion precedence."
+        },
+        {
+          "id": "cold-forgeable-batch",
+          "rule_id": "red-chair.forgeable-batch",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A list or public batch permits bypassing projection when serializing.",
+          "evidence": "export.1 + proof.1",
+          "disposition": "settled",
+          "resolution": "Retain a private batch instead of the suggested bare list. Verify the installed signature rejects construction and update; counts are readable, never serialized."
+        },
+        {
+          "id": "cold-encoder-exclusion-domain",
+          "rule_id": "red-chair.encoder-exclusion-domain",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "An encoder could misreport a policy denial or an identical supervised pair.",
+          "evidence": "export.1 + proof.1",
+          "disposition": "settled",
+          "resolution": "Use encoder_error with only the three encoding failures; only the projection assigns a skip reason."
         }
       ],
       "open_questions": [],

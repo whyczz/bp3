@@ -103,7 +103,8 @@
       ],
       "owns": [
         "evals/README.md",
-        "test/unit/eval_consumer/**"
+        "test/eval_consumer/**",
+        "test/suites.tsv"
       ],
       "manual": false
     }
@@ -120,7 +121,7 @@
       "success_picture": [
         "One readable signature and one worked consumer. No installed quest engine, second source of truth, JSON adapter protocol or standalone app.",
         "Both feature branches build independently. External consumer proves the package is usable; the separate Cap rollout must prove the actual command.",
-        "Routine dune runtest includes an isolated installation test. The real Cap source probe is additional handoff evidence, never silently skipped."
+        "An isolated caller fails without the intended install and succeeds with it; pinned parity is independently reproducible."
       ],
       "preflight_research": {
         "mode": "full",
@@ -134,7 +135,9 @@
           "scripts/red-first",
           "src/quest/dune",
           "src/db/db.ml",
-          "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md"
+          "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md",
+          "test/unit/dune",
+          "test/suites.tsv"
         ],
         "sota_refs": [
           {
@@ -165,24 +168,26 @@
       ]
     },
     "design": {
-      "summary": "Use one wrapped library with automatic module discovery. Only wave 1 edits Dune metadata. Wave 2 adds disjoint module pairs; neither depends on the other. Wave 3 exercises the installed result.",
+      "summary": "Use one wrapped library with automatic module discovery. Only wave 1 edits package metadata. Wave 2 adds disjoint module pairs; neither depends on the other. Wave 3 exercises the installed result.",
       "data_models": [
         "A case is one input. A run is one prediction. A review contains the current human answer. A grant is permission for one format at one run and review revision."
       ],
       "state_machine": [
-        "The host increments the review revision on every grade or permission change, including withdrawal. Replay preserves that revision and answer, but issues a fresh run ID. Either change invalidates earlier grants."
+        "The host increments revision on an explicit review decision (grade, regrant or withdrawal). Replay is not a review: it changes run ID, retains the answer and revision, and clears permission. Neither transition can carry forward an old grant."
       ],
       "functions": [
         "Bp3.Evals.Make(D).score and compare; Bp3.Review.step and run; Bp3.Export.project_sft and project_dpo."
       ],
       "layout": [
-        "evals/ at checkout root. All public modules have .mli files and a worked OCaml call. No separate framework or service."
+        "One wrapped library in evals/. Publish only Evals, Review and Export under Bp3 with a documented .mli and worked call for each. The host owns storage, terminal acquisition and side effects. Reporting reads evidence without writing it.",
+        "Only Consumer edits test/suites.tsv (slow tier). The other quests keep fast tests under test/unit and run any process probes separately. No concurrent edits to test infrastructure."
       ],
       "names": [
         "bp3 = Dune package; bp3.evals = link name; Bp3.Evals = OCaml module."
       ],
       "concepts": [
-        "A functor takes a module of types and functions and builds a specialized module. The app supplies meaning; the library controls common transitions."
+        "A functor takes a module of types and functions and builds a specialized module. The app supplies meaning; the library controls common transitions.",
+        "Read across the books: Cases names the observation. Review requests a change against its stamp. Export accepts only the approved snapshot. Consumer proves these public types fit together without linking private code."
       ]
     },
     "decisions": [
@@ -202,13 +207,7 @@
       {
         "topic": "Distribution",
         "before": "Assume opam pinning already works.",
-        "after": "Prove a local Dune install first. No tracked .opam files, publication or global switch changes. Pinning remains future work.",
-        "date": "2026-12-19"
-      },
-      {
-        "topic": "Shadow review: installed-proof-gate",
-        "before": "An in-workspace compilation could mask broken installation.",
-        "after": "Make the isolated installed-only smoke part of routine runtest, with mandatory pinned Cap handoff separately.",
+        "after": "Prove local installation without opam publication, global pinning or a tracked opam file. The installed-only proof runs as a slow suite in make check-full, not in dune runtest. Require pinned Cap parity separately at proof.2 handoff.",
         "date": "2026-12-19"
       }
     ],
@@ -222,7 +221,7 @@
           "claim": "Does this change authorize a command or add a dependency?",
           "evidence": "context.json#chapters.rules; scripts/check-constraints:250-258",
           "disposition": "settled",
-          "resolution": "No new third-party dependency or bp3 command. Before exposing the first public library, resolve the owner signoff under context.json#chapters.rules separately. Cap must sign its own dependency and command. This plan changes neither Repo Book."
+          "resolution": "Owner signed the public bp3.evals OCaml library on 2026-12-20 in context.json#chapters.rules.signoffs. No new third-party dependency or bp3 command. Cap must sign its own dependency and command."
         },
         {
           "id": "review-2",
@@ -240,7 +239,7 @@
           "layer": "llm",
           "severity": "major",
           "claim": "What can be deleted?",
-          "evidence": "Scope and entry simplifier: installed-proof-gate",
+          "evidence": "shape.preflight_research.constraints_challenged: sharing logic requires neither SQL nor a service.",
           "disposition": "settled",
           "resolution": "Delete the standalone CLI, separate database and mandatory JSON bridge."
         },
@@ -262,7 +261,7 @@
           "claim": "An in-workspace compilation could mask broken installation.",
           "evidence": "Cold exit against docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
           "disposition": "settled",
-          "resolution": "Make the isolated installed-only smoke part of routine runtest, with mandatory pinned Cap handoff separately."
+          "resolution": "Distribution is the sole gate policy. Consumer owns the suite row; unit tests spawn no processes."
         }
       ],
       "open_questions": [],

@@ -476,6 +476,12 @@
           "who": "owner",
           "owner_words": "\"i want a bp3 log -> where we can grab the git releases, quests scoped/redinked/done, etc for all the registered repos (including backpack) ... commits too i think ... 1 -> 2 cross-repo quests lgtm / 2 -> uhh kill git-work, i want to move that logic to bp3 ... lets take your recommendations, then land\" (framing & settlement of `docs/quests/2026-12-13-bp3-log/quest.json`)",
           "signed": "`bp3 log` added to `bp3 CLI` in Surfaces (read-only pure OCaml `src/log/`, zero new languages/libraries, zero SQLite schema bump, zero daemon/service)"
+        },
+        {
+          "date": "2026-12-20",
+          "who": "owner",
+          "owner_words": "Yes — sign bp3.evals and run Wave 1",
+          "signed": "Public OCaml library `bp3.evals` in package `bp3` (repo-owned `evals/`, typed `.mli` interfaces, no new third-party runtime dependency or command). Wave 1: `2026-12-19-eval-cases` only. Does not authorize Cap changes, package publication to a registry or a release."
         }
       ]
     },

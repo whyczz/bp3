@@ -10,9 +10,24 @@
     "shape": {
       "goal": "Reuse one terminal review loop without taking ownership of the host’s editor, predictions or storage.",
       "preflight_research": {
-        "mode": "waived",
-        "reason": "Shared map preflight includes the installed consumer probe and Cap source survey.",
-        "from_map": "2026-12-19-bp3-owns-shared-evals-lib"
+        "mode": "full",
+        "summary": "bp3 473e7489, alpha. A key-only transition cannot handle a stale write. Keep completions in the same reducer and terminal acquisition in one scope.",
+        "files_read": [
+          "test/unit/dune",
+          "test/suites.tsv",
+          "context.json",
+          "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
+          "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://ocaml.org/manual/5.3/api/Fun.html",
+            "takeaway": "Protect the lifetime of acquired resources; bracket each acquisition so partial setup is safe."
+          }
+        ],
+        "constraints_challenged": [
+          "No async scheduler for a synchronous review session; no controlling-terminal mutation in unit tests."
+        ]
       },
       "problem": "Cap already owns a store and route editor. A second database or generic JSON form would lose replay history and native choices.",
       "demo": [
@@ -33,13 +48,15 @@
     },
     "contract": {
       "inputs": [
-        "Current typed observation + host-rendered evidence and editor choices. Host implements load, save, replay and key/answer conversion. Interactive input requires a terminal; host checks availability."
+        "Current typed observation + host-rendered evidence and editor choices. Host implements load, save, replay and key/answer conversion. Only terminal acquisition decides availability.",
+        "The editor previews the exact host evidence including preferred and rejected outputs for Dpo. The host must bind that preview to this draft and observation; a later change to encoding or context requires a fresh decision. A model target must be unique and Dpo alternatives distinct."
       ],
       "outputs": [
-        "Pure transitions and explicit effects. Terminal keys on stdin, screen on stderr, typed summary returned to the host for stdout. No capture text on stdout."
+        "Pure step returns state. The driver returns Ok summary or Error (error, summary), including acknowledged counts even after a failed reload. Terminal binding takes keys on stdin and displays on stderr. Only the host may write a public summary to stdout.",
+        "Successful summary: grades, withdrawals, replays, skips. Count only acknowledged writes and explicit skips. No evidence text in returned diagnostics."
       ],
       "error_codes": [
-        "Typed Stale | Busy | Missing | Invalid_answer | Unavailable. Never retry a decision automatically. A stale draft is dropped, not silently applied."
+        "Host: Stale | Busy | Missing | Invalid_answer | Unavailable. Driver: Protocol_error on an impossible reply; Not_interactive when terminal acquisition is refused. No fallback to piped stdin or stdout."
       ]
     },
     "design": {
@@ -50,48 +67,63 @@
       ],
       "summary": "Bp3.Review is an OCaml state machine with a thin terminal driver. The app supplies functions in a typed record. It keeps the database, model, domain choices, custom editor and status translation.",
       "data_models": [
-        "state = { selected : observation; screen : screen; help : bool }. screen = Browse | Edit of draft | Grant of answer | Confirm of decision. Help is a nonrecursive overlay. Derive every expected stamp from selected only.",
-        "Decision = Save of answer * format option | Withdraw. None is grade only; Dpo means explicitly preferring the reviewed model target. Withdraw preserves the answer.",
-        "Effect = Load of navigation | Save_expected of stamp * decision | Replay_expected of stamp | Quit. navigation = First | Previous of case_id | Next of case_id | Reload of case_id. Typed outcomes only. The host snapshots the ordered ID queue at start, not a mutable cursor in a database."
+        "state = { phase : phase; summary : summary; help : bool }. phase = Start | Ready of selection * screen | Waiting of request * selection option | Finished | Failed of error. Selection contains the immutable observation and optional grant. Parameterize by prediction, answer and draft types.",
+        "screen = Browse | Edit of draft | Grant of answer | Confirm of decision. decision = Save of answer * (format * preview) option | Withdraw. A preview is immutable host evidence for those exact targets. Save (answer, None) grades and clears old permission; Withdraw only clears permission.",
+        "request = Load of navigation | Save_expected of stamp * decision | Replay_expected of stamp. navigation = First | Move_previous of case_id | Move_next of case_id | Advance of case_id | Reload of case_id. Host snapshots a unique ordered queue once. Responses: Loaded of (selection option, error) result | Saved of (unit,error) result | Replayed of (unit,error) result.",
+        "event = Begin | Key of key | Reply of response | Eof. Summary: grades, withdrawals, replays and skips. A retained selection exists in Waiting only to recover a failed write or a clamped move. Never use it as a fallback on reload."
       ],
       "state_machine": [
-        "Browse → Edit → Grant → Confirm. Only explicit confirmation emits Save_expected. Withdrawal also requires confirmation. Cancel, q and EOF discard local work.",
-        "Host atomically compares the latest run and revision with the displayed stamp, updates answer + permission together and increments revision. Bind any new grant to the resulting stamp. Reject unauthorized or ambiguous grants without a write.",
-        "Replay uses the host classifier outside a transaction. Recheck stamp before appending. Keep the key, change the latest run and clear permission. Never deliver.",
-        "First selects the first pending item or reports empty. j/k step next/previous, clamped at bounds. Skip and successful grade advance; at the last item finish with a summary. Replay success and stale save discard the draft and reload the same case. Replay failure keeps the displayed evidence. A vanished case advances without saving. Withdrawal preserves the answer and increments revision.",
-        "On writes: Stale → reload the same case; Missing → advance; Busy or Invalid_answer → Browse on prior observation with warning; Unavailable → exit with typed error. On loads: empty/end → summary, vanished item → advance; other errors → typed exit. No automatic replay or save retry."
+        "Begin → Waiting (Load First). First selects the first item in the frozen queue (pending by default; reviewed too on request). Browse: j/k move, s skip, a stages the host-converted prediction, e starts a draft, r requests replay of the displayed stamp, w stages withdrawal for a current grant. No implicit save on accept or edit.",
+        "Grant: Enter or g stages grade only, s stages Sft, d explicitly prefers the reviewed target over the prediction for Dpo. Require a host preview of the exact targets before selecting a format; disabled choices explain why and stay in Grant. Confirm: only y sends Save_expected with the displayed stamp. Enter or n cancels to Browse. On y revalidate the preview against the grant's evidence; if it changed, return Stale without writing. Atomically validate and commit answer and permission at the next revision, rejecting ambiguity without mutation.",
+        "Replay checks the stamp before inference and atomically rechecks before appending. Keep case, key and revision, allocate a fresh run ID, clear permission and never deliver. No transaction spans editor input or inference.",
+        "Loaded (Ok None): First or Advance → Finished; Move_next or Move_previous → keep prior Browse at the bound. Skip and acknowledged grade request Advance. Manual movement and Advance use the same host lookup, skipping deleted IDs. Reload returns Missing rather than None on deletion.",
+        "Save/Replay success: grade advances, replay or withdrawal reloads, increment only the corresponding counter. Stale → Reload; Missing → Advance; Busy or Invalid_answer → prior Browse with warning; Unavailable → Failed. Unavailable → Failed. Never auto-retry a write.",
+        "Load errors: Missing on Reload → Advance from the vanished ID. Any other load error → Failed with the actual error and accumulated summary. Never restore a pre-write observation on load failure. Unexpected reply kind, unsolicited reply or empty successful Reload → Protocol_error. Ignore keys while Waiting; the synchronous driver reads no keys there.",
+        "Increment skips on explicit s from Browse only. Help is local to the current screen and closes before dispatch. Ignore unknown keys. For a current grant, w leads to Confirm Withdraw without editing the answer. A regrant counts as a grade. Always compare the displayed stamp atomically before any withdrawal."
       ],
       "functions": [
-        "step : state -> key -> state * effect option; run ~host ~terminal → (summary,error) result. Parameterize observations and callbacks with host types. Clear confirmation before dispatch; another save requires a new confirmation.",
-        "Host normal keys: j/k move, a accept predicted, e edit, s skip, r replay, w withdraw, ? help, q quit. In edit, host consumes editor keys; Esc unwinds one level. Confirm defaults to cancel."
+        "step ~editor : state -> event -> state. Pure. edit_key returns Continue draft | Submit answer | Cancel | Invalid message; only Submit exits Edit into Grant. Browse a converts the prediction directly into Grant or shows a conversion error. A failed prediction conversion or invalid edit explains the problem without writing. run ~host ~terminal → (summary, error * summary) result consumes the request stored in Waiting exactly once and feeds the matching reply to step.",
+        "Host provides load, save_expected and replay_expected callbacks. Terminal binding owns tty acquisition, reading, sizing, stderr display and restoration, bracketed around the loop. Driver never reads global terminal state. Use explicit dimensions and escaped plain text in the renderer. Capture stamp_of from the selected observation, never a refreshed selection. Keep the driver synchronous; no concurrency framework or callback queue.",
+        "Outside Edit, ? toggles help; help consumes all keys except ? or Esc to close. In Edit, Esc cancels, printable q, ? and j belong to the host editor. Outside Edit, q quits and Esc discards the staged decision. EOF always terminates without another write."
       ],
       "names": [
-        "Draft = local uncommitted selection; stamp = the version the reviewer actually saw."
+        "Draft = local uncommitted selection; stamp = the version the reviewer actually saw.",
+        "Move_next is manual; Advance follows a decision or skip. A reply is the synchronous result of one outstanding request."
       ],
       "concepts": [
         "The library requests a save. Only the host can perform the atomic change in its existing store. No transaction spans user input or inference."
       ],
       "pseudocode": [
-        "render current view → read key → step → dispatch optional effect → reload on success or stale. Restore terminal with Fun.protect."
+        "Begin → step. Dispatch only the request in Waiting, feed its reply directly back into step. Render/read only in Ready. Stop in Finished or Failed. Terminal binding restores each acquired resource even if the next acquisition fails."
       ],
       "diagrams": [
         {
           "title": "Narrow terminal, 40 columns",
           "format": "ascii",
           "lines": [
-            "c1 run r1   pending",
+            "c1/r1  pending",
             "Did three sets",
             "predicted: plan",
-            "answer: lift",
-            "[e] edit [s] skip [?] help"
+            "draft: lift",
+            "[e] edit  [s] skip  [?] keys"
           ]
         },
         {
           "title": "Wide terminal, 100 columns",
           "format": "ascii",
           "lines": [
-            "c1/r1 | Did three sets | predicted: plan | answer: lift",
-            "j/k move  a accept  e edit  s skip  r replay  w withdraw  ? help  q quit"
+            "c1/r1 | Did three sets | predicted: plan | draft: lift",
+            "j/k move   a accept   e edit   s skip   r replay   w withdraw   ? help   q quit"
+          ]
+        },
+        {
+          "title": "Grant confirmation, 40 columns",
+          "format": "ascii",
+          "lines": [
+            "c1/r1  rev 3   save + Dpo",
+            "prompt: Did three sets",
+            "preferred: lift   rejected: plan",
+            "[y] approve   [Enter] cancel"
           ]
         }
       ],
@@ -141,7 +173,11 @@
             "make check; make check-full",
             "Use three cases: attempt both bounds, skip the middle, hit stale on the last, replay twice and check fresh IDs, withdraw, then finish. Check empty and vanished selections.",
             "Change the latest run between edit and confirmation; capture the submitted original stamp. Inject every error at save/replay, assert next state and exactly one callback.",
-            "Document which keys only change local state and which request a host effect. Exercise step from a caller: cancellation emits no write and confirmation carries the displayed stamp."
+            "Document which keys only change local state and which request a host effect. Exercise step from a caller: cancellation emits no write and confirmation carries the displayed stamp.",
+            "Trace Begin, every request, reply and summary. Inject keys during Waiting, wrong reply kind, Busy after Confirm and a revision-only race. Dispatch exactly once; loss of permission cannot be overwritten by stale confirmation.",
+            "Feed the same empty next lookup after j, skip and grade at the last item: stay, finish, finish. Inject every load error after an acknowledged write. Verify prior evidence cannot return and summary counts the write exactly once.",
+            "Trace Submit → Grant → grade only/Sft/Dpo, unavailable preview, withdrawal, cancellation and default No. Only y on Confirm saves.",
+            "Change only the host preview between Grant and confirmation: expect Stale, zero commits, no silent downgrade to grade-only."
           ],
           "done_when": "Only one writer wins. Replaying retains the key and invalidates permission. Cancel and stale input cannot mutate state.",
           "trace": [
@@ -160,7 +196,7 @@
         "depends_on": [
           "node-review-1-guard-review-effects"
         ],
-        "intent": "Use explicit terminal callbacks for keys, dimensions and display. Supply an OCaml Unix terminal driver or host binding; keep domain rendering separate. Document help and all active keys.",
+        "intent": "Supply a terminal-independent driver and an injected, scoped terminal binding. Include an OCaml Unix binding in the test harness, not the public library. Keep typed editor keys and domain rendering separate. Show shortcuts and help on both layouts.",
         "output": "evals/review.ml and .mli, test/unit/eval_review",
         "acceptance": {
           "objective": "Render native choices and safely return terminal control to the application.",
@@ -168,7 +204,8 @@
             "dune runtest test/unit/eval_review",
             "Run 40/100-column scripted screens with control characters, editor focus, quit, EOF and simulated failures. Assert cleanup and stream ownership.",
             "make check; make check-full",
-            "In an isolated OCaml Unix child install a sentinel handler; interrupt the review driver. Verify previous signal handler and terminal settings restored. Exercise the host terminal binding on a real terminal as well as injected IO."
+            "Run a separate OCaml Unix child probe outside dune runtest. Restore a sentinel handler after handled interrupt. With a real terminal compare settings before and after. Unit tests use a fake terminal and inject failure after each acquisition, plus EOF, callback failure and exception.",
+            "Exercise editor q/?/j vs Browse, help overlay, Esc and default No. Test a long control-bearing label and a narrow screen; only the injected display receives private text."
           ],
           "done_when": "No private screen reaches stdout. The same transition code runs for two domains, no generic JSON editor or package CLI.",
           "trace": [
@@ -208,7 +245,7 @@
           "claim": "What can be deleted?",
           "evidence": "Scope and entry simplifier: unbound-observation",
           "disposition": "settled",
-          "resolution": "Separate review DB, generic form language and implicit retries."
+          "resolution": "No async scheduler for a synchronous review session; no controlling-terminal mutation in unit tests."
         },
         {
           "id": "review-4",
@@ -229,6 +266,36 @@
           "evidence": "Cold exit against docs/quests/2026-12-19-eval-review/quest.json",
           "disposition": "settled",
           "resolution": "Carry the immutable observation in state. Specify navigation and recovery per error. Interrupt an isolated child to verify cleanup."
+        },
+        {
+          "id": "cold-navigation-intent",
+          "rule_id": "red-chair.navigation-intent",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A final manual move and a final auto-advance need different responses to the same empty lookup.",
+          "evidence": "review.1 last-item traces",
+          "disposition": "settled",
+          "resolution": "Store intent once in Waiting. Dispatch from state only and count only acknowledged mutations."
+        },
+        {
+          "id": "cold-load-error-totality",
+          "rule_id": "red-chair.load-error-totality",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "A failed post-write reload might re-expose obsolete evidence.",
+          "evidence": "review.1 error matrix",
+          "disposition": "settled",
+          "resolution": "Separate load and write recovery; retain counters but no actionable stale selection on failed loads."
+        },
+        {
+          "id": "cold-grant-transition",
+          "rule_id": "red-chair.grant-transition",
+          "layer": "llm",
+          "severity": "major",
+          "claim": "Editor submission, grant choice and confirmation were underspecified.",
+          "evidence": "review.1 key traces",
+          "disposition": "settled",
+          "resolution": "Typed editor results, preview-gated choices and an explicit negative default lead to one write path."
         }
       ],
       "open_questions": [],
