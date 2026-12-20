@@ -153,11 +153,11 @@ export async function withWriterClaim<T>(gitDir: string, work: (
 
 const isolation = ["--no-tools","--no-mcp","--no-extensions","--no-skills",
   "--no-context-files","--no-prompt-templates","--no-approve"];
-export function authorPacket(binding: Binding, facts: ScopeFacts, prompt: string) {
+export function authorPacket(binding: Binding, facts: ScopeFacts, prompt: string, inherited = false) {
   const {intent} = only(facts.nodes.filter(n => n.id === binding.node));
   const packet = JSON.stringify({request_id:binding.request_id, path:binding.path,
     source:facts.source, intent, instruction:prompt, required:facts.required,
-    constraints:"Return JSON only: {request_id,old_text,new_text}. One unique literal replacement. No tools."});
+    constraints:`Return JSON only: {request_id,old_text,new_text${inherited ? ",witness" : ""}}. One unique literal replacement. No tools.`});
   if (!validText(prompt) || !prompt.trim() || !validText(facts.source) ||
       Buffer.byteLength(packet) > WRITER_LIMIT) throw new Error("invalid_args: invalid or oversized author packet");
   return packet;
@@ -225,10 +225,10 @@ export function writerEnv(parent: NodeJS.ProcessEnv) {
 }
 
 export function launchWriter(spawnPi: SubagentSpawner, binding: Binding, packet: string,
-  env: NodeJS.ProcessEnv, signal: AbortSignal, track: (closed: Promise<void>) => void) {
+  env: NodeJS.ProcessEnv, signal: AbortSignal, track: (closed: Promise<void>) => void, fork?: string) {
   const sid = randomUUID();
   if (signal.aborted) throw new Error("writer_failed");
-  const args = ["-p","--mode","json",...isolation,"--session-id",sid,"--no-session",packet];
+  const args = ["-p","--mode","json",...isolation,"--session-id",sid,...(fork ? ["--fork",fork] : ["--no-session"]),packet];
   const child = spawnPi(args, binding.desk, sid, env, true);
   if (!child.closed) {
     track(Promise.reject(new Error("writer_busy")));
@@ -249,6 +249,59 @@ export function launchWriter(spawnPi: SubagentSpawner, binding: Binding, packet:
       signal.removeEventListener("abort", cancel);
     }
   })();
+}
+
+// Only the host can attest the origin of these bytes. Never deserialize this
+// record from a task, the environment or a session chosen by a caller.
+type Checkpoint = {
+  role: "author"; scope: Omit<Binding,"request_id">; bytes: Buffer;
+  digest: string; witnessHash: string;
+};
+type Producer = (binding: Readonly<Binding>) => Checkpoint | undefined;
+const consumed = new Set<string>();
+
+export async function proposeChange(binding: Binding, facts: ScopeFacts, prompt: string,
+  spawner: SubagentSpawner, env: NodeJS.ProcessEnv, signal: AbortSignal,
+  track: (closed: Promise<void>) => void, canFork: boolean, produce?: Producer) {
+  const checkpoint = produce?.(Object.freeze({...binding}));
+  const {request_id, ...bound} = binding;
+  const context = new Error("writer_context");
+  let snapshot: Buffer | undefined;
+  if (checkpoint) {
+    if (checkpoint.role !== "author" || !isDeepStrictEqual(checkpoint.scope,bound) ||
+        !Buffer.isBuffer(checkpoint.bytes) || !checkpoint.bytes.length ||
+        !/^[a-f0-9]{64}$/.test(checkpoint.witnessHash)) throw context;
+    snapshot = Buffer.from(checkpoint.bytes);
+    if (hash(snapshot) !== checkpoint.digest || consumed.has(checkpoint.witnessHash)) throw context;
+  }
+  const inherited = canFork && !!checkpoint;
+  const packet = authorPacket(binding,facts,prompt,inherited);
+  let dir: string | undefined;
+  let fork: string | undefined;
+  try {
+    if (canFork && checkpoint && snapshot) {
+      consumed.add(checkpoint.witnessHash);
+      dir = fs.mkdtempSync(path.join(os.tmpdir(),"bp3-author-"));
+      fork = path.join(dir,"snapshot.jsonl");
+      fs.writeFileSync(fork,snapshot,{flag:"wx",mode:0o600});
+    }
+    const result = await launchWriter(spawner,binding,packet,env,signal,track,fork)
+      .catch((err: unknown) => {
+        if (fork && err instanceof Error && err.message === "writer_failed") throw context;
+        throw err;
+      });
+    const next = replaceOnce(facts.source, request_id, result.final_text,
+      inherited ? checkpoint?.witnessHash : undefined);
+    const transfer = inherited ? {transfer:"inherited",checkpoint_digest:checkpoint?.digest}
+      : {transfer:"packet",reason:checkpoint ? "fork_unsupported" : "no_verified_author_checkpoint"};
+    return {next, result:{...result, ...transfer, binding, final_text:"replacement validated"}};
+  } finally {
+    if (dir) fs.rmSync(dir,{recursive:true,force:true});
+  }
+}
+
+function hasWriter(tasks: readonly SubagentTask[]) {
+  return Array.isArray(tasks) && tasks.some(t => t && typeof t === "object" && "writer" in t);
 }
 
 export interface SubagentResult {
@@ -535,6 +588,7 @@ export class SubagentRegistry {
     if (!Array.isArray(tasks) || tasks.length === 0) {
       return { ok: false, error: "invalid_args", detail: "tasks must be a non-empty array" };
     }
+    if (hasWriter(tasks)) return {ok:false,error:"invalid_args",detail:"writer requires scoped dispatch"};
     const depthRes = parseSubagentDepth(this.parentEnv);
     const seenSessionIds = new Set<string>();
     for (const task of tasks) {

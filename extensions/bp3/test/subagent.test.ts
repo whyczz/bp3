@@ -207,6 +207,62 @@ it("delivers only a bounded packet to a real tool-less local process", async t =
   await assert.rejects(canceled,/writer_failed/);
 });
 
+import { createHash, randomUUID } from "node:crypto";
+import { proposeChange } from "../subagent.ts";
+
+it("only inherits a frozen author checkpoint with independent one-use evidence", async t => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"fork-")));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  const f = fixtureScope();
+  const b = {...bindWriter(writer,f,"request"),desk:dir};
+  const {request_id, ...scope} = b;
+  const digest = (s:string|Buffer) => createHash("sha256").update(s).digest("hex");
+  const checkpoint = () => {
+    const witness = randomUUID();
+    const bytes = Buffer.from(JSON.stringify({witness}));
+    return {role:"author" as const,scope,bytes,digest:digest(bytes),witnessHash:digest(witness)};
+  };
+  const run = (cp:ReturnType<typeof checkpoint>|undefined, body:string, fork=true) =>
+    proposeChange(b,f,"edit",fakePi(dir,body),writerEnv({}),new AbortController().signal,
+      () => {},fork,cp ? () => cp : undefined);
+  const cp = checkpoint();
+  const parent = path.join(dir,"live.jsonl");
+  fs.writeFileSync(parent,cp.bytes);
+  cp.bytes = fs.readFileSync(parent);
+  fs.appendFileSync(parent,"later-marker");
+  const proof = await run(cp,`
+    const fs = require("node:fs");
+    const file = args[args.indexOf("--fork")+1];
+    const frozen = fs.readFileSync(file,"utf8");
+    const {witness} = JSON.parse(frozen);
+    if (args.join(" ").includes(witness) || frozen.includes("later-marker") || !fs.readFileSync("live.jsonl","utf8").endsWith("later-marker") ||
+        args.includes("--no-session") || (fs.statSync(file).mode & 0o077)) process.exit(3);
+    change.witness = witness;
+    change.new_text = witness.slice(0,6);
+    console.log(event());`);
+  assert.equal(proof.next,JSON.parse(cp.bytes.toString()).witness.slice(0,6));
+  assert.equal(proof.result.transfer,"inherited");
+  assert.ok(!JSON.stringify(proof.result).includes(JSON.parse(cp.bytes.toString()).witness));
+  await assert.rejects(run(cp,"console.log(event())"),/writer_context/);
+  for (const delta of [{role:"grader" as const},{scope:{...scope,node:"other"}},{digest:"bad"}]) {
+    await assert.rejects(run({...checkpoint(),...delta} as typeof cp,
+      'require("node:fs").writeFileSync("spawned","");console.log(event())'),/writer_context/);
+  }
+  assert.ok(!fs.existsSync(path.join(dir,"spawned")));
+  await assert.rejects(run(checkpoint(),"console.log(event())"),/writer_context/);
+  await assert.rejects(run(checkpoint(),"process.exit(1)"),/writer_context/);
+  for (const input of [undefined,checkpoint()]) {
+    const {result} = await run(input,`
+      if (!args.includes("--no-session") || args.some(a=>["--continue","--conversation","--fork"].includes(a))) process.exit(1);
+      console.log(event());`,!input);
+    assert.equal(result.transfer,"packet");
+    assert.equal(result.reason,input ? "fork_unsupported" : "no_verified_author_checkpoint");
+  }
+  const registry = new SubagentRegistry(() => assert.fail("no spawn"),{}, {});
+  const task = {prompt:"edit",cwd:dir,writer:{...writer,checkpoint:cp}};
+  assert.equal((await registry.run([task])).ok,false);
+});
+
 describe("tiers.ts pure subagent helpers", () => {
   it("resolves flash and pro tier models from config", () => {
     const cfg = { flash: "gemini-2.5-flash", pro: "claude-opus-4-6" };
