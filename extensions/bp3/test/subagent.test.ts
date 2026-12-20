@@ -12,7 +12,7 @@ import {
   verifyBriefDigest,
 } from "../tiers.ts";
 
-import { bindWriter } from "../subagent.ts";
+import { bindWriter, revalidateWriter } from "../subagent.ts";
 
 const writer = {quest:"q", node:"n", base:"a".repeat(40), path:"src/a.ts"};
 function fixtureScope() {
@@ -49,8 +49,9 @@ it("binds one reviewed tracked target to the current live desk and cycle", () =>
     "src/a.ts,../x", "src/a.ts,*.ts", "src/a.ts,src//b", " src/a.ts"]) {
     assert.throws(() => bindWriter(writer, {...f,nodes:[{...f.nodes[0],output}]}, "id"));
   }
+  revalidateWriter(bound, f);
   f.rollup.nodes[0].cycle++;
-  assert.notDeepEqual(bindWriter(writer, f, "id"), bound);
+  assert.throws(() => revalidateWriter(bound, f), /writer_scope/);
 });
 
 

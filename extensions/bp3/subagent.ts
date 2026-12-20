@@ -4,6 +4,7 @@
 // concurrency, background start/wait/cancel handles, flash/pro + --thinking
 // routing, pre-spawn brief_digest verification, sanitized child env, UTF-8
 // streaming JSONL parsing, POSIX process-group cancellation, and session_shutdown cleanup.
+import { isDeepStrictEqual } from "node:util";
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
@@ -80,6 +81,13 @@ export function bindWriter(w: Writer, f: ScopeFacts, request_id: string) {
     acceptance: hash(JSON.stringify([f.reviewed, f.pin, f.required])) };
 }
 
+
+type Binding = ReturnType<typeof bindWriter>;
+export function revalidateWriter(binding: Binding, facts: ScopeFacts) {
+  const {quest, node, base, path, request_id} = binding;
+  const current = bindWriter({quest, node, base, path}, facts, request_id);
+  scope(isDeepStrictEqual(current, binding));
+}
 
 export interface SubagentResult {
   readonly session_id: string;
