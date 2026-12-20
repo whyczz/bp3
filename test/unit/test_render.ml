@@ -193,9 +193,26 @@ let case_render_table_quests_formats_aligned_quest_rows _ =
       (Yojson.Safe.from_string {|{"ok": true, "quests": []}|})) in
   assert_equal ~printer:Fun.id "quest  state  rollup  nodes  ready\n" empty
 
+let revision rev_cycle rev_commit rev_ts rev_reason : Store.revision_entry =
+  { rev_cycle; rev_commit; rev_ts; rev_reason; rev_outcome = None }
+
+let select_handoff _ =
+  let open Node_reading in
+  let a = revision 1 "a" "03" "original"
+  and b = revision 2 "b" "02" "fix"
+  and c = revision 3 "a" "01" "restored" in
+  let history = [a; b; c] in
+  assert_equal (Error No_handoff) (select [] (Some "a"));
+  assert_equal (Error Commit_mismatch) (select history (Some "d"));
+  assert_equal (Ok b) (select [a; b] None);
+  assert_equal (Ok b) (select history (Some "b"));
+  assert_equal (Ok c) (select history None);
+  assert_equal (Ok c) (select history (Some "a"))
+
 let () =
   run_test_tt_main
     ("render" >::: [
+       "select_handoff" >:: select_handoff;
        "case_short_commit_keeps_seven_characters_and_dashes_a_missing_commit" >:: case_short_commit_keeps_seven_characters_and_dashes_a_missing_commit;
        "case_change_counts_tallies_added_updated_and_removed_paths" >:: case_change_counts_tallies_added_updated_and_removed_paths;
        "case_diagram_waves_reads_each_wave_as_a_list_of_ids" >:: case_diagram_waves_reads_each_wave_as_a_list_of_ids;
