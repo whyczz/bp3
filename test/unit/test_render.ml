@@ -209,9 +209,37 @@ let select_handoff _ =
   assert_equal (Ok c) (select history None);
   assert_equal (Ok c) (select history (Some "a"))
 
+let patch_evidence _ =
+  let open Node_reading in
+  let a = "diff --git a/a b/a\ndeleted file mode 100644\n--- a/a\n+++ /dev/null\n"
+  and b = "diff --git a/b b/b\n--- a/b\n+++ b/b\n" in
+  let removed = "@@ -1,2 +0,0 @@ guard\n--- header  \n-old\n"
+  and added = "@@ -0,0 +1,2 @@\n+++ header\n+new  " in
+  let patch = a ^ removed ^ b ^ added in
+  let packet = excerpts ~status:"D\000a\000M\000b\000" patch in
+  assert_equal (Some 4) packet.changed_lines;
+  assert_equal ["a"; "b"] (List.map (fun h -> h.path) packet.key_hunks);
+  List.iter2 (fun expected h ->
+      assert_equal expected (String.sub patch h.offset h.length))
+    [removed; added] packet.key_hunks;
+  assert_equal [Some "guard"; None] (List.map (fun h -> h.heading) packet.key_hunks);
+  let check status patch count =
+    let p = excerpts ~status patch in
+    assert_equal count p.changed_lines;
+    assert_equal [] p.key_hunks in
+  check "" "" (Some 0);
+  check "R100\000a\000b\000" "diff --git a/a b/b\nsimilarity index 100%\nrename from a\nrename to b\n" (Some 0);
+  check "M\000b\000" (b ^ "GIT binary patch\n") None;
+  check "M\000b\000" (b ^ "@@ -1 +1 @@\n+x\n") None;
+  check "" patch None;
+  let large = "@@ -1 +1,2 @@\n-x\n+y\n+z\n" in
+  let mixed = excerpts ~status:"D\000a\000M\000b\000" (a ^ removed ^ b ^ large) in
+  assert_equal ["b"; "a"] (List.map (fun h -> h.path) mixed.key_hunks)
+
 let () =
   run_test_tt_main
     ("render" >::: [
+       "patch_evidence" >:: patch_evidence;
        "select_handoff" >:: select_handoff;
        "case_short_commit_keeps_seven_characters_and_dashes_a_missing_commit" >:: case_short_commit_keeps_seven_characters_and_dashes_a_missing_commit;
        "case_change_counts_tallies_added_updated_and_removed_paths" >:: case_change_counts_tallies_added_updated_and_removed_paths;
