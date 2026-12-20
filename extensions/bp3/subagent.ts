@@ -5,7 +5,7 @@
 // routing, pre-spawn brief_digest verification, sanitized child env, UTF-8
 // streaming JSONL parsing, POSIX process-group cancellation, and session_shutdown cleanup.
 import { isDeepStrictEqual } from "node:util";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -42,7 +42,7 @@ type ScopeFacts = {
 const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 const literal = (p: string) => typeof p === "string" &&
   p.split("/").every(part => /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(part));
-const governance = /^(?:scripts\/(?:receipt|red-first)$|(?:context|backpack)\.json$|(?:AGENTS|CLAUDE)\.md$|(?:plans|docs\/(?:maps|quests))\/)/;
+const governance = /^(?:skills\/|scripts\/(?:receipt|red-first)$|(?:context|backpack)\.json$|(?:AGENTS|CLAUDE)\.md$|(?:plans|docs\/(?:maps|quests))\/)/;
 function scope(ok: unknown): asserts ok {
   if (!ok) throw new Error("writer_scope");
 }
@@ -308,6 +308,7 @@ function hasWriter(tasks: readonly SubagentTask[]) {
 
 export interface SubagentResult {
   readonly session_id: string;
+  readonly after?: string;
   readonly exit_code: number;
   readonly final_text: string;
   readonly missing_verdict: boolean;
@@ -515,6 +516,108 @@ export function createPiSpawner(
 
 export const defaultPiSpawner: SubagentSpawner = createPiSpawner();
 
+type WriterHost = {
+  authority?: CheckpointAuthority;
+  // Fixtures can supply a local transport and interleave a competing edit.
+  capability?: () => {fork:boolean};
+  beforeValidation?: () => void;
+  beforeRename?: () => void;
+};
+
+function writerTask(params: unknown): WriterTask {
+  const bad = new Error("invalid_args: expected run with one leaf writer, no checkpoint or options");
+  if (!exactKeys(params,["action","tasks"]) || params.action !== "run" ||
+      !Array.isArray(params.tasks) || params.tasks.length !== 1) throw bad;
+  const task = params.tasks[0];
+  if (!exactKeys(task,["prompt","cwd","mode","writer"]) || task.mode !== "leaf" ||
+      !validText(task.cwd) || !path.isAbsolute(task.cwd) || !validText(task.prompt) ||
+      !task.prompt.trim() || !exactKeys(task.writer,["quest","node","base","path"])) throw bad;
+  const {quest,node,base,path:target} = task.writer;
+  if (![quest,node].every(id => validText(id) && /^[a-z0-9][a-z0-9_-]*$/.test(id)) ||
+      !validText(base) || !/^[0-9a-f]{40}$/.test(base) || !validText(target) || !literal(target)) throw bad;
+  return task as unknown as WriterTask;
+}
+
+function hostTools(cwd: string, parent: NodeJS.ProcessEnv) {
+  const host = fs.realpathSync(cwd);
+  const childEnv = writerEnv(parent);
+  const env = {...childEnv};
+  for (const key of ["BP3_DB","BP3_DESKS_DIR","BP3_GLOBAL_HOME"]) {
+    if (parent[key]) env[key] = parent[key];
+  }
+  env.PATH = (env.PATH ?? "").split(path.delimiter).filter(p =>
+    path.isAbsolute(p) && fs.existsSync(p) && !fs.realpathSync(p).startsWith(host+"/") &&
+    fs.realpathSync(p) !== host).join(path.delimiter);
+  const run = (cmd:string, args:string[], dir=host, vars=env) =>
+    execFileSync(cmd,args,{cwd:dir,env:vars,stdio:["ignore","pipe","pipe"],timeout:15000,maxBuffer:8*1024*1024});
+  const git = (...args:string[]) => run("git",args).toString().replace(/\n$/,"");
+  const bp3 = (...args:string[]) => {
+    const data = JSON.parse(run("bp3",args).toString());
+    scope(data.ok === true);
+    return data;
+  };
+  childEnv.PATH = env.PATH;
+  function capability() {
+    let help: string[];
+    try {
+      help = run("pi",["--help"],os.tmpdir(),childEnv).toString().split(/\s+/);
+    } catch (err) {
+      if (err instanceof Error && (fsErrnoCode(err) || "status" in err))
+        throw new Error("invalid_args: cannot verify Pi isolation");
+      throw err;
+    }
+    if (![...isolation,"--session-id","--no-session"].every(flag =>
+        help.includes(flag) || help.includes(flag+","))) throw new Error("invalid_args: Pi isolation unavailable");
+    return {fork:help.includes("--fork")};
+  }
+  return {host,childEnv,git,bp3,run,capability};
+}
+
+function readScope(tools:ReturnType<typeof hostTools>, task:WriterTask, temp?:string):ScopeFacts {
+  const {host,git,bp3,run} = tools;
+  const {quest,node,base,path:target} = task.writer;
+  scope(git("rev-parse","--show-toplevel") === host && git("rev-parse","HEAD") === base);
+  const mapState = bp3("map","r","--branch",base);
+  const map = mapState.map.id;
+  scope(literal(map) && !map.includes("/") && mapState.map.status === "active");
+  const start = only<string>(mapState.map_events.filter((e:{edge:string;quest:string}) =>
+    e.edge === "quest_started" && e.quest === quest).map((e:{commit_sha:string}) => e.commit_sha));
+  scope(/^[0-9a-f]{40}$/.test(start));
+  git("merge-base","--is-ancestor",start,base);
+  function reviewed(file:string) {
+    const entry = git("ls-tree",base,"--",file);
+    scope(/^100(644|755) blob /.test(entry) && entry === git("ls-tree",start,"--",file));
+    return run("git",["show",base+":"+file]);
+  }
+  const bookDir = "docs/quests/"+quest+"/";
+  const m = reviewed("docs/maps/"+map+"/map.json"), q = reviewed(bookDir+"quest.json");
+  const spec = JSON.parse(m.toString()), book = JSON.parse(q.toString());
+  scope(spec.id === map && !(spec.overlap_files ?? []).includes(target));
+  const pin = book.chapters.design?.blueprint?.pin;
+  const snapshot = pin && hash(reviewed(bookDir+pin.path));
+  const lookup = bp3("code","list","--quest",quest,"--node",node);
+  const repo = JSON.parse(git("show",base+":backpack.json")).repo;
+  scope(lookup.repo === repo && lookup.commit === base && lookup.scope.quest === quest && lookup.scope.node === node);
+  const desks = bp3("harness","desk","list","--quest",quest).worktrees.map((d:Desk) =>
+    d.node === "(quest)" ? {...d,path:fs.realpathSync(d.path)} : d);
+  const rollup = bp3("q","r",quest,"--fast");
+  const file = path.join(host,target);
+  const entry = git("ls-tree",base,"--",target);
+  scope(git("ls-files","-v","--",target) === "H "+target);
+  scope(/^100(644|755) blob /.test(entry) && entry.endsWith("\t"+target) &&
+    fs.realpathSync(file) === file && fs.lstatSync(file).isFile());
+  const bytes = fs.readFileSync(file);
+  const source = bytes.toString();
+  scope(bytes.equals(Buffer.from(source)) && bytes.equals(run("git",["show",base+":"+target])));
+  const digest = hash(hash(m)+hash(q));
+  const status = git("status","--porcelain=v1","-z","--untracked-files=all");
+  return {repo,host,cwd:fs.realpathSync(task.cwd),head:git("rev-parse","HEAD"),
+    branch:git("symbolic-ref","--short","HEAD"),desks,rollup,map,inFlight:mapState.in_flight,
+    starts:[start],ancestor:true,owners:spec.quests,bookQuest:book.quest,nodes:book.chapters.nodes,
+    reviewed:digest,current:digest,pin:pin?.sha256,snapshot,temp,
+    clean:status === (temp ? "?? "+temp+"\0" : ""),tracked:target,regular:true,source,required:lookup.required};
+}
+
 interface TrackedJob {
   readonly id: string;
   readonly handles: Set<SpawnHandle>;
@@ -533,10 +636,85 @@ export class SubagentRegistry {
     spawner: SubagentSpawner = defaultPiSpawner,
     tierConfig: TierConfig = loadTierConfig(),
     parentEnv: NodeJS.ProcessEnv = process.env,
+    host: WriterHost = {},
   ) {
+    this.host = host;
     this.spawner = spawner;
     this.tierConfig = tierConfig;
     this.parentEnv = parentEnv;
+  }
+
+  private readonly host: WriterHost;
+  private readonly writers = new Map<string,AbortController>();
+
+  async write(params:unknown, cwd:string|undefined, signal?:AbortSignal):Promise<RegistryResponse> {
+    const id = "bp3-sync-"+(++this.jobSeq);
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const active = () => { if (controller.signal.aborted) throw new Error("writer_failed"); };
+    let applied = false;
+    try {
+      const input = writerTask(params);
+      const task = {...input,writer:{...input.writer}};
+      if (!cwd) throw new Error("invalid_args: missing host desk");
+      this.writers.set(id,controller);
+      signal?.addEventListener("abort",cancel,{once:true});
+      if (signal?.aborted) cancel();
+      active();
+      const tools = hostTools(cwd,this.parentEnv);
+      const gitDir = tools.git("rev-parse","--absolute-git-dir");
+      if (fs.existsSync(path.join(gitDir,"bp3-writer"))) throw new Error("writer_busy");
+      const binding = bindWriter(task.writer,readScope(tools,task),randomUUID());
+      const {fork} = (this.host.capability ?? tools.capability)();
+      return await withWriterClaim<RegistryResponse>(gitDir,async (track,verify) => {
+        const facts = readScope(tools,task);
+        revalidateWriter(binding,facts);
+        const {next,result} = await proposeChange(binding,facts,task.prompt,this.spawner,
+          tools.childEnv,controller.signal,track,fork,this.host.authority);
+        active();
+        this.host.beforeValidation?.();
+        const file = path.join(binding.desk,binding.path);
+        const temp = binding.path+".bp3-"+randomUUID();
+        const staged = path.join(binding.desk,temp);
+        scope(fs.realpathSync(file) === file);
+        const mode = fs.statSync(file).mode & 0o777;
+        const fd = fs.openSync(staged,"wx",0o600);
+        try {
+          try {
+            fs.writeFileSync(fd,next);
+            fs.fchmodSync(fd,mode);
+          } finally { fs.closeSync(fd); }
+          revalidateWriter(binding,readScope(tools,task,temp));
+          this.host.beforeRename?.();
+          verify();
+          scope(fs.realpathSync(staged) === staged && hash(fs.readFileSync(staged)) === hash(next) &&
+            fs.realpathSync(file) === file && hash(fs.readFileSync(file)) === binding.before);
+          active();
+          fs.renameSync(staged,file);
+          applied = true;
+          const after = hash(fs.readFileSync(file));
+          scope(after === hash(next) && tools.git("rev-parse","HEAD") === binding.base &&
+            tools.git("status","--porcelain=v1","-z","--untracked-files=all") === " M "+binding.path+"\0");
+          return {ok:true,results:[{...result,after,final_text:"unstaged replacement applied; inspect diff"}]};
+        } finally {
+          if (!applied && fs.existsSync(staged) && fs.realpathSync(staged) === staged &&
+              hash(fs.readFileSync(staged)) === hash(next)) fs.unlinkSync(staged);
+        }
+      });
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      const message = err.message;
+      if (!applied && !/^writer_(busy|scope|context|failed)$|^invalid_args:/.test(message) &&
+          !(err instanceof SyntaxError) && !fsErrnoCode(err) && !("status" in err)) throw err;
+      const error = /^writer_(busy|scope|context|failed)$/.test(message) ? message :
+        message.startsWith("invalid_args:") ? "invalid_args" : "writer_scope";
+      const detail = applied ? "change applied; inspect desk before continuing" :
+        error === "invalid_args" ? message : "no apply; inspect desk before continuing";
+      return {ok:false,error,detail};
+    } finally {
+      signal?.removeEventListener("abort",cancel);
+      this.writers.delete(id);
+    }
   }
 
   private launchBatch(
@@ -680,6 +858,11 @@ export class SubagentRegistry {
   }
 
   cancel(jobId: string): RegistryResponse {
+    const writer = this.writers.get(jobId);
+    if (writer) {
+      writer.abort();
+      return {ok:true,job_id:jobId,killed:1};
+    }
     const job = this.jobs.get(jobId);
     if (!job) {
       return { ok: false, error: "unknown_job", detail: `Unknown job_id: ${jobId}` };
@@ -696,7 +879,8 @@ export class SubagentRegistry {
   }
 
   shutdownAll(): number {
-    let killed = 0;
+    let killed = this.writers.size;
+    for (const writer of this.writers.values()) writer.abort();
     for (const job of this.jobs.values()) {
       job.canceled = true;
       for (const h of job.handles) {
@@ -721,6 +905,9 @@ const SubagentToolSchema = {
       items: {
         type: "object",
         properties: {
+          writer: {type:"object",additionalProperties:false,
+            properties:{quest:{type:"string"},node:{type:"string"},base:{type:"string"},path:{type:"string"}},
+            required:["quest","node","base","path"]},
           prompt: { type: "string" },
           cwd: { type: "string" },
           mode: {
@@ -755,9 +942,9 @@ export default function bp3SubagentExtension(
     name: "bp3_subagent",
     label: "bp3 Subagent",
     description:
-      "Spawn isolated Pi subagent children (run | start | wait | cancel) in leaf (default, --no-extensions) or depth-capped coordinator mode (extensions ON, depth <= 1) with flash/pro + --thinking routing and pre-spawn brief_digest verification.",
+      "Spawn isolated Pi subagent children (run | start | wait | cancel) in leaf (default, --no-extensions) or depth-capped coordinator mode (extensions ON, depth <= 1) with flash/pro + --thinking routing and pre-spawn brief_digest verification. Optional writer: one synchronous leaf run, no tools, coordinator inspects unstaged edit.",
     parameters: SubagentToolSchema as unknown as Parameters<ExtensionAPI["registerTool"]>[0]["parameters"],
-    async execute(_toolCallId, rawParams) {
+    async execute(_toolCallId, rawParams, signal, _update, ctx) {
       const p = (rawParams ?? {}) as {
         action?: string;
         tasks?: SubagentTask[];
@@ -766,7 +953,7 @@ export default function bp3SubagentExtension(
       };
       let res: RegistryResponse;
       if (hasWriter(p.tasks ?? [])) {
-        res = {ok:false,error:"invalid_args",detail:"caller checkpoint forbidden"};
+        res = await registry.write(p,ctx?.cwd,signal);
       } else if (p.action === "run") {
         res = await registry.run(p.tasks ?? [], p.concurrency ?? DEFAULT_CONCURRENCY);
       } else if (p.action === "start") {

@@ -157,6 +157,10 @@ function fakePi(dir: string, body: string) {
   const file = path.join(dir,"pi");
   fs.writeFileSync(file,`#!${process.execPath}
 const args = process.argv.slice(2);
+if (args[0] === "--help") {
+  console.log("--no-tools --no-mcp --no-extensions --no-skills --no-context-files --no-prompt-templates --no-approve --session-id --no-session");
+  process.exit(0);
+}
 const p = JSON.parse(args.at(-1));
 const change = {request_id:p.request_id, old_text:p.source, new_text:p.required.acceptance[0].objective};
 const event = () => [JSON.stringify({type:"session",id:args[args.indexOf("--session-id")+1]}),
@@ -300,6 +304,124 @@ it("rejects caller checkpoints before even looking up a background handle", asyn
   assert.equal(spawns,1);
   assert.equal(kills,0);
   assert.equal((await execute({action:"cancel",job_id})).killed,1);
+});
+
+import { execFileSync } from "node:child_process";
+
+it("applies one scoped edit through registered execute in a disposable map", async t => {
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"writer-map-")));
+  t.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
+  const repo = path.join(scratch,"repo");
+  const bin = path.join(scratch,"bin");
+  for (const folder of [bin,repo+"/docs/maps/demo",repo+"/docs/quests/queue",repo+"/src",repo+"/plans"])
+    fs.mkdirSync(folder,{recursive:true});
+  fs.symlinkSync(process.env.BP3_WRITER_TEST_BIN ?? path.resolve("_build/default/src/quest/main.exe"),bin+"/bp3");
+  const env = {PATH:bin+":"+process.env.PATH,HOME:scratch,BP3_DB:scratch+"/state.sqlite",
+    BP3_DESKS_DIR:scratch+"/desks"};
+  const cmd = (cwd:string, tool:string,...args:string[]) =>
+    execFileSync(tool,args,{env,cwd,encoding:"utf8"}).trim();
+  const bp = (...args:string[]) => JSON.parse(cmd(repo,"bp3",...args));
+  const put = (name:string,value:unknown) => fs.writeFileSync(repo+"/"+name,JSON.stringify(value));
+  fs.copyFileSync("plans/default.yaml",repo+"/plans/default.yaml");
+  const gate = "grep -qx edit src/a.ts";
+  put("backpack.json",{version:1,repo:"fixture",lifecycle:"alpha",execution:{gate}});
+  const ctx = JSON.parse(fs.readFileSync("context.json","utf8"));
+  ctx.repo="fixture";
+  ctx.chapters.grading.gate.command=gate;
+  put("context.json",ctx);
+  put("docs/maps/demo/map.json",{version:1,id:"demo",status:"proposed",title:"Demo",tldr:"Demo",
+    context:"Scratch",tracks:[{id:"core",title:"Core"}],quests:[{slug:"queue",track:"core",
+      label:"1.1",summary:"Edit",depends_on:[],owns:[writer.path]}]});
+  put("docs/quests/queue/quest.json",{version:1,quest:"queue",date:"2026-12-19",title:"Edit",tldr:"Edit",
+    bump:"patch",status:"proposed",chapters:{nodes:[{id:"node-edit-1",kind:"code",title:"Edit",intent:"Edit",
+      output:writer.path,acceptance:{objective:"edit",prove_by:[gate],done_when:"green",trace:["src"]}}]}});
+  fs.writeFileSync(repo+"/"+writer.path,"x");
+  const init = (...args:string[]) => cmd(repo,"git",...args);
+  init("init","-q","-b","master");
+  init("config","user.email","test@example.invalid");
+  init("config","user.name","Fixture");
+  init("add","."); init("commit","-qm","fixture");
+  const map = bp("harness","desk","prepare","--map","demo").path;
+  const cwd = fs.realpathSync(bp("harness","desk","prepare","--quest","queue","--base","map/demo").path);
+  bp("q","c","--file","docs/quests/queue/quest.json");
+  const git = (...args:string[]) => cmd(cwd,"git",...args);
+  const base = git("rev-parse","HEAD");
+  const file = cwd+"/"+writer.path;
+  const task = {writer:{...writer,base,quest:"queue",node:"node-edit-1"},cwd,mode:"leaf",prompt:"replace"};
+  const request = {action:"run",tasks:[task]};
+  const state = () => bp("q","queue","n","node-edit-1","r");
+  const before = state();
+  let spawns=0, barrier=()=>{}, compete=()=>{};
+  const child = fakePi(bin,"console.log(event())");
+  const registry = new SubagentRegistry((...args)=>{spawns++;return child(...args);},{},env,
+    {beforeValidation:()=>barrier(),beforeRename:()=>compete()});
+  const execute = registered(registry);
+  const run = () => execute(request,cwd);
+  for (const bad of [{tasks:[{...task,writer:null}]},{tasks:[task,task]},{action:"start"},
+      ...[{tools:"all"},{checkpoint:{}},{mode:"coordinator"},{session_id:"reuse"},{brief_path:"missing"}]
+        .map(extra=>({tasks:[{...task,...extra}]}))]) {
+    assert.equal((await execute({...request,...bad},cwd)).error,"invalid_args");
+  }
+  assert.equal(spawns,0);
+  let close!:()=>void;
+  const closed = new Promise<void>(resolve=>{close=resolve;});
+  let started!:()=>void;
+  const ready = new Promise<void>(resolve=>{started=resolve;});
+  let killed=false;
+  const delayed = registered(new SubagentRegistry((...args)=>{
+    const actual=child(...args);
+    started();
+    return {...actual,kill:()=>{killed=true;},closed:Promise.all([closed,actual.closed]).then(()=>{})};
+  },{},env,{capability:()=>({fork:false})}));
+  const abort = new AbortController();
+  const pending = delayed(request,cwd,abort.signal);
+  await Promise.race([ready,pending.then(r=>assert.fail(JSON.stringify(r)))]);
+  abort.abort();
+  assert.ok(killed);
+  assert.equal((await run()).error,"writer_busy");
+  close();
+  assert.equal((await pending).error,"writer_failed");
+  assert.equal(fs.readFileSync(file,"utf8"),"x");
+  barrier=()=>fs.writeFileSync(file,"external");
+  assert.equal((await run()).error,"writer_scope");
+  assert.equal(fs.readFileSync(file,"utf8"),"external");
+  fs.writeFileSync(file,"x");
+  barrier=()=>git("commit","--allow-empty","-qm","drift");
+  assert.equal((await run()).error,"writer_scope");
+  assert.notEqual(git("rev-parse","HEAD"),base);
+  git("reset","--soft",base);
+  barrier=()=>{};
+  let competing:ReturnType<typeof run>|undefined;
+  compete=()=>{competing=run();};
+  const response=await run();
+  assert.equal(response.ok,true,JSON.stringify(response));
+  assert.equal((await competing)?.error,"writer_busy");
+  const [result]=response.results as Record<string,unknown>[];
+  assert.equal(result.transfer,"packet");
+  assert.equal(result.reason,"no_verified_author_checkpoint");
+  assert.equal(result.after,createHash("sha256").update("edit").digest("hex"));
+  assert.equal(fs.readFileSync(file,"utf8"),"edit");
+  assert.equal(git("diff","--name-only"),writer.path);
+  assert.equal(git("diff","--cached","--name-only"),"");
+  assert.equal(git("rev-parse","HEAD"),base);
+  for (const root of [map,repo]) assert.equal(fs.readFileSync(root+"/"+writer.path,"utf8"),"x");
+  assert.deepEqual(state().revisions,before.revisions);
+  assert.equal(state().state,before.state);
+  cmd(cwd,"grep","-qx","edit",writer.path);
+  git("add",writer.path); git("commit","-qm","fixture edit");
+  const commit=git("rev-parse","HEAD");
+  task.writer.base=commit;
+  compete=()=>{};
+  fakePi(bin,'change.new_text="second";console.log(event())');
+  let handed=false;
+  barrier=()=>{
+    cmd(cwd,"bp3","q","queue","n","node-edit-1","e","handoff","--commit",commit,"--reason","fixture coordinator");
+    handed=true;
+  };
+  assert.equal((await run()).error,"writer_scope");
+  assert.ok(handed);
+  assert.equal(state().revisions.length,1);
+  assert.equal(fs.readFileSync(file,"utf8"),"edit");
 });
 
 describe("tiers.ts pure subagent helpers", () => {

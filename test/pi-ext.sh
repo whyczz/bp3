@@ -13,7 +13,11 @@ if [ ${#tests[@]} -eq 0 ]; then
   exit 1
 fi
 
-node --test "${tests[@]}"
+# The writer test creates its own map, ledger and worktrees with this build.
+# No fallback to the installed bp3 or the operator's database.
+writer_bin="$root/_build/default/src/quest/main.exe"
+[ -x "$writer_bin" ] || { echo 'pi-ext: build src/quest/main.exe first' >&2; exit 1; }
+BP3_WRITER_TEST_BIN="$writer_bin" node --test "${tests[@]}"
 
 if [ -n "${BP3_PI_EXT_VERIFY_DIR:-}" ]; then
   node --input-type=module -e '
