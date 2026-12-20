@@ -316,7 +316,7 @@ it("applies one scoped edit through registered execute in a disposable map", asy
   for (const folder of [bin,repo+"/docs/maps/demo",repo+"/docs/quests/queue",repo+"/src",repo+"/plans"])
     fs.mkdirSync(folder,{recursive:true});
   fs.symlinkSync(process.env.BP3_WRITER_TEST_BIN ?? path.resolve("_build/default/src/quest/main.exe"),bin+"/bp3");
-  const env = {PATH:bin+":"+process.env.PATH,HOME:scratch,BP3_DB:scratch+"/state.sqlite",
+  const env = {PATH:bin+":"+process.env.PATH,HOME:scratch,XDG_DATA_HOME:scratch+"/xdg",
     BP3_DESKS_DIR:scratch+"/desks"};
   const cmd = (cwd:string, tool:string,...args:string[]) =>
     execFileSync(tool,args,{env,cwd,encoding:"utf8"}).trim();
@@ -329,18 +329,25 @@ it("applies one scoped edit through registered execute in a disposable map", asy
   ctx.repo="fixture";
   ctx.chapters.grading.gate.command=gate;
   put("context.json",ctx);
+  const shared = ["src/shared/a.ts","src/common.ts"];
+  fs.mkdirSync(repo+"/src/shared");
+  for (const name of shared) fs.writeFileSync(repo+"/"+name,"x");
   put("docs/maps/demo/map.json",{version:1,id:"demo",status:"proposed",title:"Demo",tldr:"Demo",
+    overlap_files:["src/comm?n.*"],
     context:"Scratch",tracks:[{id:"core",title:"Core"}],quests:[{slug:"queue",track:"core",
-      label:"1.1",summary:"Edit",depends_on:[],owns:[writer.path]}]});
+      label:"1.1",summary:"Edit",depends_on:[],owns:[writer.path,...shared]},
+      {slug:"other",track:"core",label:"1.2",summary:"Later",depends_on:["queue"],owns:["src/shared/**"]},
+      {slug:"none-yet",track:"core",label:"1.3",summary:"Later",depends_on:["other"],owns:null}]});
   put("docs/quests/queue/quest.json",{version:1,quest:"queue",date:"2026-12-19",title:"Edit",tldr:"Edit",
     bump:"patch",status:"proposed",chapters:{nodes:[{id:"node-edit-1",kind:"code",title:"Edit",intent:"Edit",
-      output:writer.path,acceptance:{objective:"edit",prove_by:[gate],done_when:"green",trace:["src"]}}]}});
+      output:[writer.path,...shared].join(", "),acceptance:{objective:"edit",prove_by:[gate],done_when:"green",trace:["src"]}}]}});
   fs.writeFileSync(repo+"/"+writer.path,"x");
   const init = (...args:string[]) => cmd(repo,"git",...args);
   init("init","-q","-b","master");
   init("config","user.email","test@example.invalid");
   init("config","user.name","Fixture");
   init("add","."); init("commit","-qm","fixture");
+  bp("repo","add");
   const map = bp("harness","desk","prepare","--map","demo").path;
   const cwd = fs.realpathSync(bp("harness","desk","prepare","--quest","queue","--base","map/demo").path);
   bp("q","c","--file","docs/quests/queue/quest.json");
@@ -357,11 +364,32 @@ it("applies one scoped edit through registered execute in a disposable map", asy
     {beforeValidation:()=>barrier(),beforeRename:()=>compete()});
   const execute = registered(registry);
   const run = () => execute(request,cwd);
-  for (const bad of [{tasks:[{...task,writer:null}]},{tasks:[task,task]},{action:"start"},
+  const ordinary = {cwd,prompt:"ordinary"};
+  for (const bad of [{tasks:[ordinary,task]},{tasks:[task,ordinary]},{tasks:[{...task,writer:null}]},{tasks:[task,task]},{action:"start"},
       ...[{tools:"all"},{checkpoint:{}},{mode:"coordinator"},{session_id:"reuse"},{brief_path:"missing"}]
         .map(extra=>({tasks:[{...task,...extra}]}))]) {
     assert.equal((await execute({...request,...bad},cwd)).error,"invalid_args");
   }
+  for (const target of shared) {
+    const res = await execute({action:"run",tasks:[{...task,writer:{...task.writer,path:target}}]},cwd);
+    assert.equal(res.error,"writer_scope");
+  }
+  for (const PATH of [undefined,"",cwd]) {
+    const unsafe = registered(new SubagentRegistry(child,{}, {...env,PATH}));
+    assert.equal((await unsafe(request,cwd)).error,"invalid_args");
+  }
+  const bug = registered(new SubagentRegistry(child,{},env,{capability:()=>assert.fail("fixture bug")}));
+  await assert.rejects(bug(request,cwd),/fixture bug/);
+  const book = "docs/quests/queue/quest.json";
+  fs.appendFileSync(cwd+"/"+book,"\n");
+  git("commit","-qam","book drift");
+  const drift = git("rev-parse","HEAD");
+  git("replace",base,drift);
+  task.writer.base=drift;
+  assert.equal((await run()).error,"writer_scope");
+  git("replace","-d",base);
+  git("reset","--keep",base);
+  task.writer.base=base;
   assert.equal(spawns,0);
   let close!:()=>void;
   const closed = new Promise<void>(resolve=>{close=resolve;});

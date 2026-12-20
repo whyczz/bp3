@@ -51,6 +51,28 @@ function only<T>(rows: T[]): T {
   return rows[0];
 }
 
+// Match only against an already validated literal, following Quest_map.glob_matches.
+// Each frontier holds the input offsets reachable after the current pattern token.
+function matchesOwnership(pattern:string, target:string) {
+  function matches(tokens:string[], input:string[], star:string, one:(p:string,s:string)=>boolean) {
+    let offsets = new Set([0]);
+    for (const p of tokens) {
+      const next = new Set<number>();
+      for (const i of offsets) {
+        if (p === star) {
+          for (let j=i; j<=input.length; j++) next.add(j);
+        } else if (i<input.length && one(p,input[i])) next.add(i+1);
+      }
+      offsets = next;
+    }
+    return offsets.has(input.length);
+  }
+  const normalized = pattern.trim().replace(/\/$/,"/**");
+  const parts = normalized.split("/").filter(s=>s && s!==".");
+  return matches(parts,target.split("/"),"**",(p,s) =>
+    matches([...p],[...s],"*",(a,b)=>a==="?" || a===b));
+}
+
 export function bindWriter(w: Writer, f: ScopeFacts, request_id: string) {
   const { quest, node, base, path } = w;
   const desk = only(f.desks.filter(d => d.node === "(quest)"));
@@ -70,7 +92,7 @@ export function bindWriter(w: Writer, f: ScopeFacts, request_id: string) {
     paths.includes(path) && f.tracked === path && !governance.test(path) && f.regular);
   const owner = only(f.owners.filter(o => o.slug === quest));
   scope(owner.owns.filter(p => p === path).length === 1 &&
-    !f.owners.some(o => o !== owner && o.owns.includes(path)));
+    !f.owners.some(o => o !== owner && o.owns.some(pattern=>matchesOwnership(pattern,path))));
   const a = only(f.required.acceptance);
   scope(a.node === node && a.objective === review.acceptance.objective &&
     a.done_when === review.acceptance.done_when && Array.isArray(f.required.checks) &&
@@ -538,16 +560,24 @@ function writerTask(params: unknown): WriterTask {
   return task as unknown as WriterTask;
 }
 
+function expectedHostFailure(err: Error) {
+  const code = fsErrnoCode(err);
+  return (code && (EXPECTED_FS_ERRNOS.has(code) ||
+    ["EEXIST","ELOOP","EROFS","ENOSPC","EIO","ETIMEDOUT","ENOBUFS"].includes(code))) ||
+    ("status" in err && "output" in err && "pid" in err);
+}
+
 function hostTools(cwd: string, parent: NodeJS.ProcessEnv) {
   const host = fs.realpathSync(cwd);
   const childEnv = writerEnv(parent);
-  const env = {...childEnv};
-  for (const key of ["BP3_DB","BP3_DESKS_DIR","BP3_GLOBAL_HOME"]) {
+  const env:NodeJS.ProcessEnv = {...childEnv,GIT_NO_REPLACE_OBJECTS:"1"};
+  for (const key of ["BP3_DB","BP3_DESKS_DIR","BP3_GLOBAL_HOME","XDG_DATA_HOME"]) {
     if (parent[key]) env[key] = parent[key];
   }
   env.PATH = (env.PATH ?? "").split(path.delimiter).filter(p =>
     path.isAbsolute(p) && fs.existsSync(p) && !fs.realpathSync(p).startsWith(host+"/") &&
     fs.realpathSync(p) !== host).join(path.delimiter);
+  if (!env.PATH) throw new Error("invalid_args: no trusted host PATH");
   const run = (cmd:string, args:string[], dir=host, vars=env) =>
     execFileSync(cmd,args,{cwd:dir,env:vars,stdio:["ignore","pipe","pipe"],timeout:15000,maxBuffer:8*1024*1024});
   const git = (...args:string[]) => run("git",args).toString().replace(/\n$/,"");
@@ -562,7 +592,7 @@ function hostTools(cwd: string, parent: NodeJS.ProcessEnv) {
     try {
       help = run("pi",["--help"],os.tmpdir(),childEnv).toString().split(/\s+/);
     } catch (err) {
-      if (err instanceof Error && (fsErrnoCode(err) || "status" in err))
+      if (err instanceof Error && expectedHostFailure(err))
         throw new Error("invalid_args: cannot verify Pi isolation");
       throw err;
     }
@@ -592,7 +622,7 @@ function readScope(tools:ReturnType<typeof hostTools>, task:WriterTask, temp?:st
   const bookDir = "docs/quests/"+quest+"/";
   const m = reviewed("docs/maps/"+map+"/map.json"), q = reviewed(bookDir+"quest.json");
   const spec = JSON.parse(m.toString()), book = JSON.parse(q.toString());
-  scope(spec.id === map && !(spec.overlap_files ?? []).includes(target));
+  scope(spec.id === map && !(spec.overlap_files ?? []).some((p:string)=>matchesOwnership(p,target)));
   const pin = book.chapters.design?.blueprint?.pin;
   const snapshot = pin && hash(reviewed(bookDir+pin.path));
   const lookup = bp3("code","list","--quest",quest,"--node",node);
@@ -613,7 +643,7 @@ function readScope(tools:ReturnType<typeof hostTools>, task:WriterTask, temp?:st
   const status = git("status","--porcelain=v1","-z","--untracked-files=all");
   return {repo,host,cwd:fs.realpathSync(task.cwd),head:git("rev-parse","HEAD"),
     branch:git("symbolic-ref","--short","HEAD"),desks,rollup,map,inFlight:mapState.in_flight,
-    starts:[start],ancestor:true,owners:spec.quests,bookQuest:book.quest,nodes:book.chapters.nodes,
+    starts:[start],ancestor:true,owners:spec.quests.map((q:{slug:string;owns?:string[]})=>({slug:q.slug,owns:q.owns ?? []})),bookQuest:book.quest,nodes:book.chapters.nodes,
     reviewed:digest,current:digest,pin:pin?.sha256,snapshot,temp,
     clean:status === (temp ? "?? "+temp+"\0" : ""),tracked:target,regular:true,source,required:lookup.required};
 }
@@ -704,8 +734,11 @@ export class SubagentRegistry {
     } catch (err) {
       if (!(err instanceof Error)) throw err;
       const message = err.message;
-      if (!applied && !/^writer_(busy|scope|context|failed)$|^invalid_args:/.test(message) &&
-          !(err instanceof SyntaxError) && !fsErrnoCode(err) && !("status" in err)) throw err;
+      if (!/^writer_(busy|scope|context|failed)$|^invalid_args:/.test(message) &&
+          !(err instanceof SyntaxError) && !expectedHostFailure(err)) {
+        if (applied) throw new Error("change applied; inspect desk before continuing",{cause:err});
+        throw err;
+      }
       const error = /^writer_(busy|scope|context|failed)$/.test(message) ? message :
         message.startsWith("invalid_args:") ? "invalid_args" : "writer_scope";
       const detail = applied ? "change applied; inspect desk before continuing" :
