@@ -121,9 +121,10 @@ git -C "$fx" add plans/default.yaml Makefile backpack.json
 git -C "$fx" commit -qm policy
 review() { (cd "$fx" && BP3_ROOT="$fx" "$repo/_build/default/src/quest/main.exe" q "$@"); }
 review c producer >/dev/null
-for change in recipe receipt gate; do
+for change in recipe shadow receipt gate; do
   review producer c "$change-node" >/dev/null
   case "$change" in
+    shadow) printf 'check-full:\n\ttrue\n' > "$fx/GNUmakefile"; git -C "$fx" add GNUmakefile ;;
     recipe) printf 'check-full:\n\ttrue\n' > "$fx/Makefile" ;;
     receipt) printf '#!/bin/sh\nexit 0\n' > "$fx/scripts/receipt" ;;
     gate) printf '%s\n' '{"version":1,"repo":"receipt-fx","lifecycle":"alpha","execution":{"gate":"true"}}' > "$fx/backpack.json" ;;
@@ -135,5 +136,24 @@ for change in recipe receipt gate; do
   jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
   git -C "$fx" revert --no-edit HEAD >/dev/null
 done
+
+printf '%s\n' '{"version":1,"repo":"receipt-fx","lifecycle":"alpha","execution":{"gate":"sh scripts/check"}}' > "$fx/backpack.json"
+printf 'test -s app.txt\n' > "$fx/scripts/check"
+git -C "$fx" rm -q Makefile
+git -C "$fx" add scripts/check backpack.json
+git -C "$fx" commit -qm 'use interpreter gate'
+review c interpreter >/dev/null
+review interpreter c clean-node >/dev/null
+review interpreter c changed-node >/dev/null
+echo next >> "$fx/app.txt"
+git -C "$fx" commit -qam candidate
+review interpreter n clean-node e handoff --commit "$(git -C "$fx" rev-parse HEAD)" --prepare-grades --reason ready |
+  jq -e '.grade_prep.binding.gate_command=="sh scripts/check"' >/dev/null
+echo true > "$fx/scripts/check"
+git -C "$fx" commit -qam 'change script'
+rc=0
+out=$(review interpreter n changed-node e handoff --commit "$(git -C "$fx" rev-parse HEAD)" --prepare-grades --reason ready) || rc=$?
+expect "replaced interpreter script" 1 "$rc"
+jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
 
 echo "receipt tests: ok ($n assertions)"

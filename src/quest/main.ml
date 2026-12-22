@@ -655,33 +655,56 @@ module Review = struct
     Filename.is_relative path && not (String.contains path '\000') &&
     List.for_all (fun part -> not (List.mem part ["";".";".."])) (String.split_on_char '/' path)
 
+  let makefiles = ["GNUmakefile";"makefile";"Makefile"]
+
+  let rec selected_makefile revision = function
+    | [] -> park "missing Make producer"
+    | path::rest ->
+        let* blob = read revision path in
+        match blob with Some _ -> Ok path | None -> selected_makefile revision rest
+
+  let producer_paths (r:review) command =
+    let local path executable =
+      let path = Option.value (Util.strip_prefix ~prefix:"./" path) ~default:path in
+      if safe_path path && not (String.starts_with ~prefix:"-" path) then Ok [path,executable]
+      else park "unsupported local gate" in
+    match String.split_on_char ' ' r.gate |> List.filter ((<>) "") with
+    | ["make";target] when valid_slug target ->
+        let* approved = selected_makefile r.request.revision makefiles in
+        let* candidate = selected_makefile r.request.commit makefiles in
+        if approved <> candidate then park "Make producer changed"
+        else Ok ((approved,false)::(if command = "./scripts/receipt" then
+          ["scripts/receipt",true;"scripts/red-first",true] else []))
+    | ["true"] -> Ok [] (* explicit external command, no repository producer *)
+    | [("sh"|"bash"|"python3"|"node");path] -> local path false
+    | [path] when String.starts_with ~prefix:"./" path -> local path true
+    | _ -> park "unresolved gate producer"
+
   let producers (r:review) command =
-    let first = String.split_on_char ' ' r.gate |> List.hd in
-    let required =
-      if command = "./scripts/receipt" then ["scripts/receipt";"scripts/red-first";"Makefile"]
-      else if first = "make" then ["Makefile"]
-      else if String.starts_with ~prefix:"./" first then [String.sub first 2 (String.length first-2)]
-      else [] in
+    let* required = producer_paths r command in
     let request = r.request in
     let* candidate = read request.commit Layout.manifest_file in
     let* manifest = require Layout.manifest_file (bytes candidate) in
     let* cfg = Backpack.parse manifest |> Result.map_error (fun m -> [m]) in
     if cfg.execution_gate <> Some r.gate then park "gate changed" else
-    let one path =
+    let one (path,executable) =
       let* () = if safe_path path then Ok () else park path in
       let* original = read request.revision path in
       let* candidate = read request.commit path in
       let* original = require path original in
       let* candidate = require path candidate in
       if original.mode <> candidate.mode || original.bytes <> candidate.bytes ||
-         (path <> "Makefile" && candidate.mode <> "100755") then park path
+         (executable && candidate.mode <> "100755") then park path
       else Ok (path,original) in
     Grade_evidence.Observations.traverse one required
 
   let verify_producers desk files =
     let check (path,(blob:Blueprint.blob)) =
+      let selected = if not (List.mem path makefiles) then Some path else
+        let entries = Array.to_list (Sys.readdir desk) in
+        List.find_opt (fun file -> List.mem file entries) makefiles in
       let file = Filename.concat desk path in
-      if Unix.realpath file <> Filename.concat (Unix.realpath desk) path ||
+      if selected <> Some path || Unix.realpath file <> Filename.concat (Unix.realpath desk) path ||
          (Unix.lstat file).st_kind <> Unix.S_REG then untrusted [path] else
       let* bytes = read_file_r file in
       if bytes = blob.bytes then Ok () else untrusted [path] in
@@ -712,10 +735,17 @@ module Review = struct
         List.exists (fun suffix -> String.ends_with ~suffix p) ["_test.ml";"_test.sh";".test.ts"] ||
         (String.starts_with ~prefix:"test_" (Filename.basename p) && Filename.check_suffix p ".ml") in
       let tests = List.filter test (lines changed) in
-      let runnable p = String.starts_with ~prefix:"test/unit/" p ||
+      let parent = commit ^ "^" in
+      let* project = read parent "dune-project" in
+      let* selector = read parent "scripts/check-changed.sh" in
+      let* table = read (if List.mem "test/suites.tsv" tests then commit else parent) "test/suites.tsv" in
+      let* selected = match selector,table with
+        | Some {mode="100755";_},Some t when tests <> [] -> suite_selected ~table:t.bytes tests
+        | _ -> Ok false in
+      let runnable p = (project <> None && String.starts_with ~prefix:"test/unit/" p) ||
         (String.starts_with ~prefix:"test/" p && Filename.check_suffix p ".sh") in
       let na = if tests = [] then Some "no test files changed"
-        else if List.exists runnable tests then None else Some "no runnable test suite matched" in
+        else if selected || List.exists runnable tests then None else Some "no runnable test suite matched" in
       let kind k = String.starts_with ~prefix:(k^":") subject || String.starts_with ~prefix:(k^"(") subject in
       let green = if kind "refactor" then Some "refactor"
         else if kind "test" && List.for_all test (lines all) then Some "test-only" else None in
@@ -725,7 +755,7 @@ module Review = struct
     let reason = match details with
       | (("duplicate"|"missing"|"unexpected_role"|"replay") as name)::_ -> name
       | _ -> "invalid_proof" in
-    let code = if List.mem "commit_mismatch" details then Names.e_commit_mismatch else Names.e_invalid_spec in
+    let code = if List.exists (fun s -> s = "commit_mismatch" || String.ends_with ~suffix:": commit_mismatch" s) details then Names.e_commit_mismatch else Names.e_invalid_spec in
     cli_error code (`Assoc ["reason",json_str reason;"details",strings details])
       "Retain complete original proof for this prepared attempt." 1
 
@@ -779,13 +809,12 @@ module Review = struct
     let support = match workload with None -> Ok () | Some raw ->
       support ~binding:id ~required:r.required raw (List.assoc "measurements.json" files) in
     let errors = match support with Ok () -> [] | Error es -> es in
-    let* decision = match aggregate ~policy:r.policy ~roles:(List.map fst r.roles)
+    let* decision = match aggregate ~support_errors:errors ~policy:r.policy ~roles:(List.map fst r.roles)
       ~acceptance:r.acceptance ~checks ~gate_passed ~required:r.required ~expected ~workload answers with
       | Error (Owner_class es) -> cli_error Names.e_human_required
-          (`Assoc ["reason",json_str "owner_class"; "details",strings (es @ errors)])
+          (`Assoc ["reason",json_str "owner_class"; "details",strings es])
           "Block for human review." 1
-      | Error (Invalid_proof es) -> invalid (es @ errors)
-      | Ok _ when errors <> [] -> invalid errors
+      | Error (Invalid_proof es) -> invalid es
       | Ok d -> Ok d in
     let results = List.map (fun d -> `Assoc ["child_id",json_str d.child;
       "brief_digest",json_str d.digest; "answer",Yojson.Safe.from_string (List.assoc (result_name d) files)]) launches in
@@ -799,8 +828,6 @@ module Review = struct
   let _verify_observations ~row ~s ~history ~path binding =
     let* knobs,r,command = approved row s history in
     let* index = read_index binding path in
-    let* () = if command = "./scripts/receipt" && Sys.getenv_opt "BP3_RECEIPT_GATE" <> None
-      then invalid ["receipt override"] else Ok () in
     let state = review_state history in
     let* prior = match state.bindings with
       | current::rest when current = binding -> previous {state with bindings=rest}

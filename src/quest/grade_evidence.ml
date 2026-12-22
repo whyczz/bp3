@@ -247,7 +247,7 @@ let workload_errors (report:Workload_evidence.report) =
       | Noisy -> Some (q^"/"^k^"/"^id^": noisy") | _ -> None) c.reasons) report.results in
   defects @ incomplete
 
-let aggregate ~(policy:Basis.rule_policy) ~roles ~acceptance ~checks ~gate_passed ~required ~expected ~workload answers =
+let aggregate ?(support_errors=[]) ~(policy:Basis.rule_policy) ~roles ~acceptance ~checks ~gate_passed ~required ~expected ~workload answers =
   let report = evaluate_workload ~expected ~required workload in
   let findings = List.concat_map (fun a -> a.findings) answers in
   let owner = List.exists (fun f ->
@@ -268,7 +268,7 @@ let aggregate ~(policy:Basis.rule_policy) ~roles ~acceptance ~checks ~gate_passe
     (if List.sort compare acceptance = List.sort compare (List.map fst checks)
       then None else Some "acceptance");
     (if required = [] && workload <> None then Some "unexpected workload" else None)
-  ] @ classification_errors @ workload_errors report in
+  ] @ classification_errors @ workload_errors report @ support_errors in
   if owner || errors <> [] then
     let breaches = List.filter_map (fun (c:Workload_evidence.check_result) ->
       let q,k,id = c.key in
@@ -423,6 +423,31 @@ module Observations = struct
       d.specialist = Backpack.Correctness && child = d.child) launches) then Error ["capture attribution"]
     else Ok ({binding_id=binding;results},runs)
 
+  let mandatory ~gate ~command ~acceptance runs =
+    let applicable (c:capture) =
+      List.filter (fun check -> check = c.command ||
+        (c.command = command && check = gate)) acceptance in
+    let valid (c:capture) =
+      c.exit >= 0 && c.exit <= 255 && List.sort compare c.checks = List.sort compare (applicable c) in
+    let executions = List.filter (fun (c:capture) -> applicable c <> []) runs in
+    if not (List.for_all valid runs) ||
+       duplicate (List.map (fun (c:capture) -> c.command) executions) then Error ["ambiguous acceptance"]
+    else Ok (List.concat_map (fun (c:capture) -> List.map (fun k -> k,c.exit = 0) c.checks) runs)
+
+  (* check-changed uses shell globs: '*' crosses directory separators. *)
+  let suite_selected ~table paths =
+    let matches glob =
+      let parts = String.split_on_char '*' glob |> List.map Str.quote in
+      let pattern = Str.regexp (String.concat ".*" parts ^ "$") in
+      glob <> "-" && List.exists (fun p -> Str.string_match pattern p 0) paths in
+    try
+      let rows = Suites.parse_table ~file:"test/suites.tsv" table in
+      if List.exists (fun (r:Suites.row) -> String.contains r.paths '[' || String.contains r.paths '?') rows
+      then Error ["unsupported suite glob"] else
+      Ok (List.exists (fun (r:Suites.row) -> r.tier = "unit" ||
+        List.exists matches (String.split_on_char ',' r.paths)) rows)
+    with Suites.Table_error msg -> Error [msg]
+
   let inspect ~binding ~desk ~blob ~previous ~launches ~packet ~runs ~(review:Basis.review) ~command ~receipt =
     let captured (r:run) = List.exists (fun (c:capture) ->
       r.command = c.command && r.exit = c.exit && r.output = c.output &&
@@ -433,14 +458,9 @@ module Observations = struct
     | [] -> Error ["missing"]
     | gate::others ->
         let* passed = gate_result ~command ~receipt gate in
-        let valid (c:capture) = c.exit >= 0 && c.exit <= 255 &&
-          List.for_all (fun check -> check = c.command ||
-            (c == gate && List.mem check [review.gate;command])) c.checks in
-        if not (List.for_all valid runs) ||
-           List.exists (fun (c:capture) -> c.command = command || c.command = review.gate) others ||
+        let* checks = mandatory ~gate:review.gate ~command ~acceptance:review.acceptance runs in
+        if List.exists (fun (c:capture) -> c.command = command || c.command = review.gate) others ||
            not (List.exists (fun (c:capture) -> c.probe) others)
         then Error ["invalid acceptance or missing probe"] else
-        let checks = List.concat_map (fun (c:capture) ->
-          List.map (fun k -> k,c.exit = 0) c.checks) runs in
         Ok (answers,passed,checks)
 end

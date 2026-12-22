@@ -1273,6 +1273,10 @@ let grade_decision _ =
   assert_bool "reversed timing" (not (Observations.recovery recovery sample (Some (5,3))));
   assert_bool "ordered recovery" (Observations.recovery recovery sample (Some (3,5)));
   let combined = packet ~extra:[pass] 101 in
+  assert_equal (Error (Invalid_proof ["missing recovery timing";"q1/queue/scan: breach"]))
+    (aggregate ~policy ~support_errors:["missing recovery timing"] ~roles:[Backpack.Correctness]
+      ~acceptance:["a"] ~checks:["a",true] ~gate_passed:true ~required:(warm::required)
+      ~expected ~workload:(Some combined) [ship]);
   let both = Result.get_ok (decide ~required:(warm::required) ~workload:combined ship) in
   assert_equal ~msg:"warm pass cannot mask cold breach" ("needs_fix","fail")
     (both.outcome,both.verification);
@@ -1294,7 +1298,16 @@ let grade_observations _ =
   let delta = "tests: 1 file(s) changed (+2/-0 lines under test/)" in
   let expected = {header;delta;green=None;na=None} in
   let command = "./scripts/receipt" in
+  let table = "ext\tfixture\trun\t5\t0\t-\textensions/bp3/test/*,test/suites.tsv\n" in
+  List.iter (fun path -> assert_equal (Ok true) (suite_selected ~table [path]))
+    ["test/suites.tsv";"extensions/bp3/test/fsm.test.ts"];
+  assert_equal (Ok false) (suite_selected ~table ["test/unclaimed.txt"]);
   let gate = {command;exit=0;output="";checks=[];probe=false} in
+  let ok = {gate with command="./check";checks=["./check"]} in
+  let failed = {ok with checks=[];exit=1} in
+  let verify_runs = mandatory ~gate:command ~command ~acceptance:["./check"] in
+  assert_equal (Ok ["./check",true]) (verify_runs [gate;ok]);
+  assert_bool "hidden mandatory failure" (Result.is_error (verify_runs [gate;failed;ok]));
   let run exit rc red = {gate with exit; output=String.concat "\n"
     [header;"check-full: rc="^rc^" result";"red-first: "^red;delta;""]} in
   let verify = receipt_result expected in
