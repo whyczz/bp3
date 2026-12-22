@@ -1192,12 +1192,18 @@ SH
   cat > "$tool/bin/probe-tool" <<'SH'
 #!/bin/sh
 [ "$*" = health ] || exit 8
+if [ "$MODE" = conflicting ]; then
+  echo '{"ok":true,"status":200,"data":{"binary":"probe-tool","version":"1","status":"healthy","status":"unhealthy"}}'
+  exit 0
+fi
 printf '{"ok":true,"status":200,"data":{"binary":"probe-tool","version":"1","status":"%s"}}\n' "$MODE"
 SH
   chmod +x "$tool/bin/probe-tool"
   jq '.prerequisites=[{argv:["probe-tool","health"],remediation:"Start provider"}]' "$book" > "$fixture"
   rc=0; out=$(MODE=unhealthy probe --probe) || rc=$?
   [[ $rc == 1 && $out == *prerequisite.failed* ]] || fail "unhealthy: $out"
+  rc=0; out=$(MODE=conflicting probe --probe) || rc=$?
+  [[ $rc == 1 && $out == *prerequisite.failed* ]] || fail "conflicting status: $out"
   MODE=healthy probe --probe | jq -e '.ok' >/dev/null || fail "healthy tool failed"
   if q r ch-demo >/dev/null 2>&1; then fail "check initialized quest"; fi
   rm relative/bp3
