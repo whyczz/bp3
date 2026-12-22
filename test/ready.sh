@@ -5,6 +5,8 @@
 # with fixed timestamps through git plumbing.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/repo/bin" "$work/repo/plans"
@@ -15,10 +17,11 @@ sed 's/^max_cycles: .*/max_cycles: 1/' "$work/repo/plans/default.yaml" > "$work/
 cd "$work/repo"
 git init -q -b master
 git config user.email t@t.t; git config user.name t
+fixture_policy ready-fx
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
-export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
+export BP3_DB="$work/bp3.sqlite" BP3_DESKS_DIR="$work/desks"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -36,7 +39,7 @@ commit_on_node() { # $1 quest $2 node $3 path $4 content -> new commit sha
 land_node() { # $1 quest $2 node $3 path
   local c; c=$(commit_on_node "$1" "$2" "$3" "content-$2")
   q "$1" u "$2" handoff --commit "$c" --reason work >/dev/null
-  q "$1" u "$2" grade --verdict ship --reason ok >/dev/null
+  fixture_grade q "$1" u "$2" grade --verdict ship --reason ok >/dev/null
 }
 node_ledger() {
   sqlite3 -json "$BP3_DB" "SELECT ts, edge, from_st, to_st, cycle, commit_sha, verdict, reason, harness, model, decider, bp3_version, run_id, checkpoint, extra_json FROM ledger_events WHERE quest='$1' AND node='$2' ORDER BY id;" \
@@ -157,7 +160,7 @@ CA=$(commit_on_node serial sl-a sa.txt "A"); CB=$(commit_on_node serial sl-b sb.
 for e in sl-a sl-b; do
   c=$CA; [ "$e" = sl-b ] && c=$CB
   q serial u "$e" handoff --commit "$c" --reason work >/dev/null
-  q serial u "$e" grade --verdict ship --reason ok >/dev/null
+  fixture_grade q serial u "$e" grade --verdict ship --reason ok >/dev/null
 done
 out=$(q serial u sl-a land --reason first)
 echo "$out" | jq -e '.state == "landed"' >/dev/null || fail "first land: $out"
@@ -187,11 +190,11 @@ qdep_refused() { # why
 }
 qdep_refused "every dependency node todo"
 q qdep-a u e2 handoff --commit "$QD" --reason w >/dev/null
-q qdep-a u e2 grade --verdict ship --reason ok >/dev/null
+fixture_grade q qdep-a u e2 grade --verdict ship --reason ok >/dev/null
 q qdep-a u e2 land --reason "landed" >/dev/null
 q qdep-a d e3 --reason "dropped" >/dev/null
 q qdep-a u e1 handoff --commit "$QD" --reason w >/dev/null
-q qdep-a u e1 grade --verdict ship --reason ok >/dev/null
+fixture_grade q qdep-a u e1 grade --verdict ship --reason ok >/dev/null
 qdep_refused "one dependency node approved but not landed"
 q qdep-a u e1 land --reason "landed" >/dev/null
 out=$(q qdep-b u e1 handoff --commit "$QD" --reason w) || fail "handoff refused once every dependency node was landed or deleted: $out"

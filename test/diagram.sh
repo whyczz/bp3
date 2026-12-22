@@ -4,6 +4,8 @@
 # both formats must carry the rollup facts of the same moment.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/repo/bin" "$work/repo/plans"
@@ -14,10 +16,11 @@ sed 's/^max_cycles: .*/max_cycles: 1/' "$work/repo/plans/default.yaml" > "$work/
 cd "$work/repo"
 git init -q -b master
 git config user.email t@t.t; git config user.name t
+fixture_policy diagram-fx
 echo base > a.txt; git add .; git commit -qm base
 
 export BP3_HARNESS=muse-code BP3_MODEL=test-model
-export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
+export BP3_DB="$work/bp3.sqlite" BP3_DESKS_DIR="$work/desks"
 q() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -35,7 +38,7 @@ commit_on_node() { # $1 quest $2 node $3 path $4 content -> new commit sha
 land_node() { # $1 quest $2 node $3 path
   local c; c=$(commit_on_node "$1" "$2" "$3" "content-$2")
   q "$1" u "$2" handoff --commit "$c" --reason work >/dev/null
-  q "$1" u "$2" grade --verdict ship --reason ok >/dev/null
+  fixture_grade q "$1" u "$2" grade --verdict ship --reason ok >/dev/null
 }
 
 # --- diamond: waves, deps, landed marker, honest labels ---
