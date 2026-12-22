@@ -689,8 +689,11 @@ module Review = struct
       let words = Str.split (Str.regexp "[^a-zA-Z0-9_]+") line in
       not (List.exists (fun word ->
         List.mem (String.lowercase_ascii word) ["make";"make_command";"gmake";"bmake";"eval"]) words) in
+    (* A leading tab need not start a recipe before the first target. *)
+    let directive = Str.regexp "^\\([-s]?include\\|-?load\\)\\([ \t]\\|$\\)" in
     let supported raw =
       let line = String.trim raw in
+      not (Str.string_match directive line 0) &&
       not (String.ends_with ~suffix:"\\" line) &&
       (line = "" || String.starts_with ~prefix:"#" line ||
        Str.string_match target line 0 ||
