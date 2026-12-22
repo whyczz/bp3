@@ -1,0 +1,260 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-induct-preflight",
+  "status": "proposed",
+  "date": "2026-12-22",
+  "title": "Check quest readiness before induction",
+  "tldr": "Stop before quest work when a declared external CLI is absent, unsupported or unhealthy. Report the fix without installing anything.",
+  "bump": "minor",
+  "closes_tickets": [
+    72
+  ],
+  "chapters": {
+    "shape": {
+      "problem": "Margin lost 18,831 seconds waiting for the installed bp3 tool command after induction had already started (#72).",
+      "goal": "Make the external CLI readiness check explicit and rerunnable before initialization, recovery or wave dispatch.",
+      "demo": [
+        "$ bp3 q check my-quest --probe --format json -> ok:false, failed command and remediation when installed bp3 lacks tool list",
+        "$ bp3 q check my-quest -> static checks only"
+      ],
+      "success_picture": [
+        "The same trusted book reports ready after the owner fixes the missing CLI. No quest is started by a probe."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry passes examined the existing Chapter pipeline, registry probes, Gitx bounds and induction procedures. A capability listing alone cannot prove the installed command works.",
+        "files_read": [
+          "src/quest/main.ml",
+          "src/quest/quest_spec.ml",
+          "src/quest/gitx.ml",
+          "src/red_ink/red_ink_io.ml",
+          "skills/induct-quest/SKILL.md",
+          "skills/induct-map/SKILL.md"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://kubernetes.io/docs/concepts/workloads/pods/probes/",
+            "takeaway": "Check readiness before admitting work, independently of any repair."
+          },
+          {
+            "source": "https://go.dev/blog/path-security",
+            "takeaway": "Skip implicit current-directory executable lookup."
+          }
+        ],
+        "constraints_challenged": [
+          "Do not treat shell-free argv as permission to run arbitrary commands. Restrict checks to reviewed bp3 read operations."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Quest Book prerequisites, explicit q check --probe, authoring and induction skills, test coverage"
+      ],
+      "out": [
+        "Auto-repair, fleet-wide checks, a new command surface or daemon, running probes from static readers or ordinary q c"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "Optional top-level prerequisites: up to eight strict {argv, remediation} objects. Only bp3 tool list --format json or <registered llm-tool slug> health. Use trusted books, installed bp3 and trusted registered tools.",
+        "Explicit --probe runs after full validation, supports --file, refuses --chapter and repeated flags."
+      ],
+      "outputs": [
+        "Same Chapter verdict and digest. On failure identify command, reason and remediation as a blocking finding. Never print child output.",
+        "Exit 0 plus ok:true/tools array for tool list, or valid HTTP health envelope with data.status \"ok\" or \"healthy\". Stable prerequisite.missing, prerequisite.timeout, prerequisite.failed findings."
+      ],
+      "error_codes": [
+        "0 ready (including absent or empty list), 1 invalid book or unhealthy, 2 usage."
+      ]
+    },
+    "design": {
+      "summary": "Reuse the static Chapter verdict and append live Scope findings only in q check. Check installed bp3 on absolute PATH entries, not a local fallback. Bound each direct child to five seconds even after output EOF; discard output with bounded memory. Use absolute-only PATH for installed bp3 and child environment. For tool health resolve only the registered canonical binary, not an arbitrary executable. Bound stdout at 1 MiB.",
+      "data_models": [
+        "Decode the two argv forms into a closed probe variant plus nonblank remediation; never execute book argv directly."
+      ],
+      "state_machine": [
+        "Static validation -> requested live checks -> ready or stop. No writes to quest state."
+      ],
+      "functions": [
+        "Applicative decoder checks strict fields, lengths and allowed tuples. Gitx.run_argv_timeout runs probes without a shell. Chapter renders findings."
+      ],
+      "layout": [
+        "src/quest/quest_spec.ml owns input",
+        "src/quest/main.ml dispatches, src/red_ink/red_ink_io.ml supplies validated data",
+        "skills/quest and skills/induct-* own planning and execution order"
+      ],
+      "names": [
+        "prerequisites: external CLI checks",
+        "--probe: same live opt-in as registry status"
+      ],
+      "concepts": [
+        "Readiness is a point-in-time health check, not an approval or an install."
+      ],
+      "pseudocode": [
+        "if probe and not blocking: append findings from declared checks"
+      ],
+      "diagrams": [
+        {
+          "title": "Entry",
+          "format": "ascii",
+          "lines": [
+            "book -> static check -> optional probe -> verdict"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Run any declared argv or probe the entire registry",
+          "why_rejected": "Untrusted commands and unrelated failures are not quest readiness."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Later launchable quest is unhealthy",
+          "mitigation": "Check the complete launchable set from the map desk before preparing any quest desk."
+        },
+        {
+          "scenario": "Child closes stdout then hangs",
+          "mitigation": "Keep deadline through waitpid and reap the child."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Readiness not installation",
+        "before": "Discovery without a launch check",
+        "after": "Probe only declared external dependencies before work; never probe the intended deliverable.",
+        "owner_words": "that should be a \"healthcheck\" almost",
+        "date": "2026-12-22"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "constraints-signoff",
+          "rule_id": "constraints-signoff",
+          "claim": "Avoid new top-level surfaces.",
+          "evidence": "context.json#chapters.rules",
+          "resolution": "Use existing bp3 q, OCaml, Unix and Yojson.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "common-sense",
+          "rule_id": "common-sense",
+          "claim": "Readiness should not change the machine.",
+          "evidence": "Ticket #72 and registry status --probe",
+          "resolution": "Report the remedy only.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "simplifier.collapse",
+          "rule_id": "simplifier.collapse",
+          "claim": "Avoid three probe implementations.",
+          "evidence": "craft.simple-made-easy-density",
+          "resolution": "One q check flag, invoked by both induction paths.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.health-semantics",
+          "rule_id": "red-chair.health-semantics",
+          "claim": "Conformance alone accepts unhealthy.",
+          "evidence": "src/tool/tool.ml",
+          "resolution": "Require positive status, and test unhealthy exit zero.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.nested-timeout",
+          "rule_id": "red-chair.nested-timeout",
+          "claim": "Two nested probes race the outer deadline.",
+          "evidence": "src/tool/tool_io.ml",
+          "resolution": "Check health directly, not through tool check; enforce one direct child deadline.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.inherited-path",
+          "rule_id": "red-chair.inherited-path",
+          "claim": "Child PATH can include relative entries.",
+          "evidence": "src/tool/tool_io.ml",
+          "resolution": "Filter child PATH, use canonical registered binary.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "simplifier.simplify",
+          "rule_id": "simplifier.simplify",
+          "claim": "Free-form argv is too broad.",
+          "evidence": "Exit review",
+          "resolution": "Retain the approved wire example, but decode into two fixed operations. Only consume bounded JSON to distinguish unhealthy from exit zero.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        }
+      ],
+      "open_questions": [],
+      "context_citations": []
+    },
+    "nodes": [
+      {
+        "id": "node-check-1-probe-quest-prerequisites",
+        "node": "check.1",
+        "title": "probe-quest-prerequisites",
+        "tldr": "Run only declared CLI readiness checks on explicit request and report actionable blocking failures.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Decode strict prerequisites, protect them on research edits, check the validated book via q check --probe, and keep ordinary reads static. Cover CLI, bounds, and compatibility with tests and completions.",
+        "output": "src/quest, src/red_ink/red_ink_io.ml, completions, test",
+        "acceptance": {
+          "objective": "Run only declared CLI readiness checks on explicit request and report actionable blocking failures.",
+          "prove_by": [
+            "Stub installed bp3 on PATH: healthy, missing, unsupported, noisy and closed-pipe timeout. Verify JSON/table failures, no leaked output or quest initialization.",
+            "Reject malformed or unsafe declarations without spawning. Preserve --file digest and existing books.",
+            "make check; make check-full",
+            "Exercise registered tool health including unhealthy exit zero and skip relative PATH entries."
+          ],
+          "done_when": "Decode strict prerequisites, protect them on research edits, check the validated book via q check --probe, and keep ordinary reads static. Cover CLI, bounds, and compatibility with tests and completions.",
+          "trace": [
+            "src/quest, src/red_ink/red_ink_io.ml, completions, test",
+            "#72"
+          ]
+        }
+      },
+      {
+        "id": "node-skills-1-gate-induction-on-readiness",
+        "node": "skills.1",
+        "title": "gate-induction-on-readiness",
+        "tldr": "Teach authors to declare external checks and gate fresh, recovered and wave work before quest preparation.",
+        "kind": "code",
+        "lane": "micro",
+        "depends_on": [
+          "node-check-1-probe-quest-prerequisites"
+        ],
+        "intent": "Update source skills with the supported checks and retry policy. Verify ordering for single and wave execution; no implicit installations.",
+        "output": "skills/quest, skills/induct-quest, skills/induct-map, test/skills.sh",
+        "acceptance": {
+          "objective": "Teach authors to declare external checks and gate fresh, recovered and wave work before quest preparation.",
+          "prove_by": [
+            "Assert the probe instructions precede creation/recovery and the first wave quest desk.",
+            "make check; make check-full"
+          ],
+          "done_when": "Update source skills with the supported checks and retry policy. Verify ordering for single and wave execution; no implicit installations.",
+          "trace": [
+            "skills/quest, skills/induct-quest, skills/induct-map, test/skills.sh",
+            "#72"
+          ]
+        }
+      }
+    ]
+  }
+}
