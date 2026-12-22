@@ -869,6 +869,47 @@ let case_store_db_quest_node_crud_and_atomic_rollback _ =
       assert_equal ~printer:string_of_int 1
         (List.length (Store_db.read_metrics_in db ~repo_id ~quest:"demo-q" ~node:"node-1-a")))
 
+let case_review_reservations _ =
+  with_mem_repo_db (fun db repo_id ->
+    let quest = "q" and node = "n" and ts = "2026-12-05T00:00:00Z" in
+    let ok = function Ok x -> x | Error e -> assert_failure e.Gitx.ce_code in
+    let stale = function Error e -> assert_equal Names.e_stale_world e.Gitx.ce_code
+      | Ok _ -> assert_failure "expected stale reservation" in
+    ignore (ok (Store_db.create_quest_in db ~repo_id ~slug:quest ~goal_type:"default"
+      ~depends_on:[] ~ts ~event:(mk_ev "create") ()));
+    ignore (ok (Store_db.create_node_in db ~repo_id ~quest ~node ~kind:"code" ~lane:"standard"
+      ~depends_on:[] ~ts ~event:(mk_ev "create")));
+    let events () = Store_db.read_node_events_in db ~repo_id ~quest ~node in
+    let history () = Store.history_of_text (Store_db.events_to_ledger_text (events ())) in
+    let handoff = ok (Store_db.append_node_event_in db ~repo_id ~quest ~node ~expect_seq:1
+      ~next_state:"handed_off" ~next_cycle:1 ~next_last_commit:"abc"
+      ~event:(mk_ev ~from_st:"todo" ~to_st:"handed_off" ~commit_sha:"abc" "handoff") ()) in
+    let before = history () in
+    let append row attempt = Store.append_attempt_in db ~id:(Store.identity ()) ~row ~attempt in
+    let binding attempt = `Assoc ["quest",`String quest; "node",`String node; "cycle",`Int 1;
+      "attempt",`Int attempt; "commit",`String "abc";
+      "run_id",`String (Store.grade_run_id ~node ~cycle:1 ~attempt)] in
+    stale (append handoff 2 Reserve);
+    let r1 = ok (append handoff 1 Reserve) in
+    stale (append handoff 1 Reserve);
+    let p1 = ok (append r1 1 (Prepare (binding 1))) in
+    let r2 = ok (append p1 2 Reserve) in
+    assert_equal (Store.Reserved 2) (Store.review_state (events ())).preparation;
+    stale (append r2 1 (Prepare (binding 1)));
+    stale (append r2 2 (Prepare (binding 1)));
+    let p2 = ok (append r2 2 (Prepare (binding 2))) in
+    assert_equal 6 p2.n_seq;
+    let state = Store.review_state (events ()) in
+    assert_equal (Store.Prepared (2,binding 2)) state.preparation;
+    assert_equal [binding 2;binding 1] state.bindings;
+    assert_equal 3 state.next_attempt;
+    assert_equal before (history ());
+    let blocked = ok (Store_db.append_node_event_in db ~repo_id ~quest ~node ~expect_seq:6
+      ~next_state:"blocked" ~next_cycle:1
+      ~event:(mk_ev ~from_st:"handed_off" ~to_st:"blocked" "block") ()) in
+    assert_equal Store.Idle (Store.review_state (events ())).preparation;
+    stale (append blocked 3 Reserve))
+
 let case_store_db_seq_cas_and_statusline_cache _ =
   with_mem_repo_db (fun db repo_id ->
       ignore
@@ -1350,6 +1391,7 @@ let () =
        "case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges" >:: case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges;
        QCheck_ounit.to_ounit2_test law_history_of_text_preserves_order_and_graded_cycles;
        "case_store_db_quest_node_crud_and_atomic_rollback" >:: case_store_db_quest_node_crud_and_atomic_rollback;
+       "case_review_reservations" >:: case_review_reservations;
        "case_store_db_seq_cas_and_statusline_cache" >:: case_store_db_seq_cas_and_statusline_cache;
        "case_store_db_commit_changes_none_not_cached" >:: case_store_db_commit_changes_none_not_cached;
        QCheck_ounit.to_ounit2_test law_store_db_seq_cas_enforces_exact_sequence;

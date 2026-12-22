@@ -507,8 +507,31 @@ let create_quest_with_nodes_in db ~repo_id ~slug ?map_slug ~goal_type ~depends_o
       in
       seed_all [] nodes)
 
+let read_node_events_in db ~repo_id ~quest ~node =
+  Db.query_rows db
+    ("SELECT " ^ event_select_cols
+     ^ " FROM ledger_events WHERE repo_id = ? AND quest = ? AND node = ? ORDER BY id ASC;")
+    [
+      Sqlite3.Data.INT (Int64.of_int repo_id);
+      Sqlite3.Data.TEXT quest;
+      Sqlite3.Data.TEXT node;
+    ]
+  |> List.map row_to_event
+
+let check_review_in db ~repo_id ~quest ~node cur = function
+  | None -> Ok ()
+  | Some check ->
+      match get_quest_in db ~repo_id ~slug:quest with
+      | Some { q_status = "active"; _ } when cur.n_state = "handed_off" ->
+          check cur (read_node_events_in db ~repo_id ~quest ~node)
+      | _ ->
+          Gitx.cli_error Names.e_stale_world
+            (`Assoc ["reason", `String "inactive_review"; "node", `String node])
+            "Review no longer active; re-read." 1
+
 let append_node_event_in db ~repo_id ~quest ~node ~expect_seq ~next_state ~next_cycle
-    ?next_last_commit ~event () =
+    ?next_last_commit ?review_guard ~event () =
+  let open Syntax.Result_syntax in
   with_tx_result db (fun db ->
       match get_node_in db ~repo_id ~quest ~node with
       | None -> Gitx.cli_not_found "node" node
@@ -516,6 +539,7 @@ let append_node_event_in db ~repo_id ~quest ~node ~expect_seq ~next_state ~next_
           if cur.n_seq <> expect_seq then
             stale_world_err ~quest ~node ~expected_seq:expect_seq ~actual_seq:cur.n_seq
           else
+            let* () = check_review_in db ~repo_id ~quest ~node cur review_guard in
             let next_seq = cur.n_seq + 1 in
             let last_commit =
               match next_last_commit with Some _ as c -> c | None -> cur.n_last_commit
@@ -571,17 +595,6 @@ let read_quest_events_in db ~repo_id ~quest =
     ("SELECT " ^ event_select_cols
      ^ " FROM ledger_events WHERE repo_id = ? AND quest = ? AND node = '' ORDER BY id ASC;")
     [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT quest ]
-  |> List.map row_to_event
-
-let read_node_events_in db ~repo_id ~quest ~node =
-  Db.query_rows db
-    ("SELECT " ^ event_select_cols
-     ^ " FROM ledger_events WHERE repo_id = ? AND quest = ? AND node = ? ORDER BY id ASC;")
-    [
-      Sqlite3.Data.INT (Int64.of_int repo_id);
-      Sqlite3.Data.TEXT quest;
-      Sqlite3.Data.TEXT node;
-    ]
   |> List.map row_to_event
 
 let read_all_bp3_versions_in db ~repo_id =

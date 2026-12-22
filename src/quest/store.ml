@@ -745,6 +745,67 @@ let create_node ~quest ~node ~kind ~lane ~depends_on ~event =
   bump_statusline ~quest ~seq:row.n_seq;
   row
 
+(* Grade attempts share the handed-off revision. A reservation invalidates
+   the previous binding before any filesystem work starts. *)
+type preparation = Idle | Reserved of int | Prepared of int * Yojson.Safe.t
+type review_state = {
+  review_cycle : int;
+  next_attempt : int;
+  preparation : preparation;
+  bindings : Yojson.Safe.t list; (* newest first, including superseded launches *)
+}
+
+let grade_run_id ~node ~cycle ~attempt =
+  Printf.sprintf "grade-%s-c%d-a%d" node cycle attempt
+
+let review_state events =
+  let initial = { review_cycle=1; next_attempt=1; preparation=Idle; bindings=[] } in
+  let step s (ev:Store_db.ledger_event) =
+    let s = if ev.ev_cycle = s.review_cycle then s
+      else { s with review_cycle=ev.ev_cycle; next_attempt=1; preparation=Idle } in
+    let j = Store_db.event_to_json ev in
+    let attempt = get_int j "attempt" 0 in
+    match fold_edge ev.ev_edge, s.preparation with
+    | "reserve_grade", _ ->
+        { s with next_attempt=attempt+1; preparation=Reserved attempt }
+    | "prepare_grade", Reserved n when n = attempt ->
+        let binding = member "binding" j in
+        { s with preparation=Prepared (n,binding); bindings=binding :: s.bindings }
+    | ("handoff" | "resume" | "grade" | "block" | "delete" | "prepare_grade"), _ ->
+        { s with preparation=Idle }
+    | _ -> s
+  in
+  List.fold_left step initial events
+
+type review_step = Reserve | Prepare of Yojson.Safe.t
+
+let append_attempt_in db ~(row:Store_db.node_row) ~id ~attempt step =
+  let node = row.n_node and cycle = row.n_cycle in
+  let edge, fields = match step with
+    | Reserve -> "reserve_grade", []
+    | Prepare binding -> "prepare_grade", ["binding", binding] in
+  let review_guard (cur:Store_db.node_row) events =
+    let s = review_state events in
+    let run_id = grade_run_id ~node ~cycle ~attempt in
+    let valid = match step with
+      | Reserve -> attempt = s.next_attempt
+      | Prepare binding ->
+          s.preparation = Reserved attempt &&
+          get_str binding "run_id" "" = run_id &&
+          get_int binding "attempt" 0 = attempt &&
+          get_int binding "cycle" 0 = cycle &&
+          get_str binding "quest" "" = row.n_quest &&
+          get_str binding "node" "" = node &&
+          get_opt binding "commit" = cur.n_last_commit in
+    if valid && cur.n_cycle = cycle && cur.n_last_commit <> None then Ok ()
+    else cli_error Names.e_stale_world
+      (`Assoc ["reason", `String "attempt"; "expected_attempt", `Int s.next_attempt])
+      "Re-read the current review and next attempt." 1 in
+  let event = mk_event ~edge ~from:"handed_off" ~to_:"handed_off" ~cycle
+    ~commit:None ~verdict:None ~reason:edge ~id ~extra:(("attempt", `Int attempt)::fields) () in
+  Store_db.append_node_event_in db ~repo_id:row.n_repo_id ~quest:row.n_quest ~node
+    ~expect_seq:row.n_seq ~next_state:"handed_off" ~next_cycle:cycle ~review_guard ~event ()
+
 let append_node_event ~quest ~node ~expect_seq ~next_state ~next_cycle ?next_last_commit ~event () =
   let node = canon_node_id node in
   let row =
