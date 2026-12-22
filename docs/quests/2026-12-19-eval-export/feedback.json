@@ -1,0 +1,67 @@
+{
+  "quest": "2026-12-19-eval-export",
+  "stage": "A",
+  "map": "2026-12-19-bp3-owns-shared-evals-lib",
+  "wave": 2,
+  "human_post_land_feedback": [],
+  "diligence": {
+    "design": "Settled: no working copy, open questions or q check findings. A reviewed answer alone grants nothing. The host authorizes export and supplies frozen evidence; the library returns bytes, never writes them.",
+    "export.1": {
+      "commit": "9159015e9f14d81aadc37fee1a7e71d86e6f02c2",
+      "grade": "cycle 1, recovered attempt 2: correctness ship, craft ship; one original handoff and one grade",
+      "sessions": {"correctness": "e6cf8a1a-c35f-4093-91cb-dee816635ff6", "craft": "238c1b5f-ec0a-47b5-95c9-8084eb6058ec"},
+      "observed": "5/5 tests: one approved Sft call; zero calls for pending, denied, wrong format, wrong case, replay, regrade, withdrawal and duplicate preflight. All skip counts balance, distinct Dpo targets retain case order even with equal prompts. Detached probe rejected duplicate NUL-containing IDs before encoding."
+    },
+    "export.2": {
+      "commit": "768a15bb1de63157fdbd06646e1a4e08bf59fa0e",
+      "grade": "cycle 1, attempt 1: correctness ship, craft ship",
+      "sessions": {"correctness": "2b893ff5-6f31-4a85-92a5-1dbc3ab74ca8", "craft": "4dc02586-1d0e-4856-ad49-4a2d83647826"},
+      "observed": "9/9 tests: reversed inputs matched literal Sft and Dpo lines; Yojson decoded exact keys and values. Covered all controls, quote, slash, backslash, Unicode, zero bytes for empty, malformed UTF-8 in each field, 67,108,864 bytes including LF, one over, cumulative and escape overflow, and first error in wire order. Detached Dpo probe confirmed exact fit and precedence with U+10FFFF."
+    },
+    "gates": "Both detached correctness graders passed dune runtest test/unit/eval_export --force and make check. Both receipts exited 0: make check-full 40/40 (73.9s, 63.6s), red-first red (ocaml). No grader follow-ups.",
+    "demo": "opam exec -- docs/quests/2026-12-19-eval-export/demo/demo.sh and demo/demo.cast: scratch bp3.evals caller exited 0. No grant, replay and revision change emitted nothing; fresh grants produced plan/lift and plan/lift/keep. Identical targets emitted nothing."
+  },
+  "warden": {
+    "sessions_scanned": 4,
+    "counts": {"by_layer": {"git": 2, "session": 0}, "by_rule": {"coverage_gap": 1, "multi_active_quest": 1}, "total": 2},
+    "grade_rule_ids": {},
+    "planned_gates": [],
+    "scratchpad_gotchas": []
+  },
+  "findings": [
+    {
+      "rule_id": "coverage_gap",
+      "severity": "minor",
+      "classification": "TP",
+      "evidence_ref": "metrics:node-export-1-filter-authorized-runs",
+      "observed": "0/1 grades measured",
+      "assessment": "Two transcript claimants per role after desk loss and retry. Scrape correctly left timing ambiguous. The fresh c1-a2 verdicts bind the original SHA; this is not a missing ledger grade. Export.2 measured both roles with two verbatim briefs and zero edits."
+    },
+    {
+      "rule_id": "multi_active_quest",
+      "severity": "major",
+      "classification": "TP",
+      "evidence_ref": "repo:docs/quests",
+      "observed": "11 active quests (3 independent units)",
+      "assessment": "Repo-wide concurrency: map list shows shared evals and engineering-blueprints active; q r also lists 2026-12-22-induct-preflight. No integration action taken here."
+    }
+  ],
+  "human_involvement": "human-log: launch, parent continuation and recovery instruction after temporary desks disappeared (tx:37c14da4-9b5f-41b5-b6f5-7079b6c2efb9:5). No scope changes, resume or approvals.",
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "metrics:node-export-1-filter-authorized-runs",
+      "target": "src/quest/metrics_io.ml:712-715 and test/metrics.sh",
+      "proposal": "Report attempt IDs alongside ambiguous role counts for recovered desks. Add a two-attempt fixture and keep both samples unmeasured unless a unique binding is proved.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "repo:docs/quests",
+      "target": "Stage B integration scheduling",
+      "proposal": "Coordinate integration order across the three active units. Keep the existing warning and separate quest desks.",
+      "disposition": "pending-owner"
+    }
+  ],
+  "wave_auto": []
+}
