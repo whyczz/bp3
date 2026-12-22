@@ -230,7 +230,11 @@ let record_quest_started ~root ~slug ~quest ~wave ~commit_sha ~events ~verify =
   with_repo_write_r ~root (fun db repo_id ->
       let* r = require_active_in db ~repo_id ~slug ~edge:"quest_started" in
       let current = list_events_in db ~repo_id ~slug in
-      if r.mr_current_wave <> wave || current <> events then
+      (* A sibling desk changes no dependency or unlock. Only compare
+         checkpoint evidence; deduplicate starts against the full log. *)
+      let evidence = List.filter (fun e ->
+        e.Quest_map.me_edge <> "quest_started" || e.me_wave <> Some wave) in
+      if r.mr_current_wave <> wave || evidence current <> evidence events then
         cli_error Names.e_stale_world (`Assoc [ "map", json_str slug ])
           "Map changed during desk preparation. Re-read the current wave." 1
       else

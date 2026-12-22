@@ -212,6 +212,19 @@ if git -C "$repo" show-ref --verify --quiet refs/heads/quest/q3 || bp3_cmd q r q
   fail "premature q3 state"
 fi
 bp3_cmd map r demo | jq -e 'all(.map_events[]; .quest!="q3")' >/dev/null || fail "premature start"
+# A same-wave sibling start changes neither the frontier nor the base.
+pids=()
+for member in q-human q-manual q2; do
+  bp3_cmd harness desk prepare --quest "$member" --base map/demo > "$work/$member.start" &
+  pids+=("$!")
+done
+for pid in "${pids[@]}"; do
+  wait "$pid" || fail "concurrent sibling preparation failed"
+done
+bp3_cmd map r demo | jq -e '
+  [.map_events[] | select(.edge=="quest_started" and .wave==1) | .quest] | sort
+  == ["q-human","q-manual","q1","q2"]' >/dev/null || fail "missing or duplicate sibling starts"
+
 # The ready DAG layer changes before the barrier; never launch q3 early.
 for member in q-human q-manual q2 q-planned; do
   bp3_cmd q c "$member" >/dev/null
