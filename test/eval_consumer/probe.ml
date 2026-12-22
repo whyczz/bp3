@@ -84,8 +84,8 @@ let negatives ~env dir public =
     |> reject name (file :: expected)
   in
   let* () = check "helper" ["Unbound value"; "Bp3.Evals.verdict_of_differences"] in
-  let* () = check "answer" ["prediction"; "expected of type"; "answer"] in
-  let* () = check "batch" ["private type"; "batch"] in
+  let* () = check "answer" ["Numbers.prediction"; "expected of type"; "Numbers.answer"] in
+  let* () = check "batch" ["private type"; "Bp3.Export.batch"] in
   check "encoder" ["Not_granted"; "encoder_error"]
 
 type mode = Routine | Parity of string
