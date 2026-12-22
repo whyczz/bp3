@@ -1215,7 +1215,7 @@ let grade_decision _ =
   let doc = review_context () in
   let policy = Basis.rule_policy (Some doc) in
   let decide ?(checks=["a",true]) ?(gate_passed=true) ?(required=[]) ?workload a =
-    aggregate ~policy ~roles:[Backpack.Correctness] ~acceptance:["a"] ~checks ~gate_passed
+    aggregate ~support_errors:[] ~policy ~roles:[Backpack.Correctness] ~acceptance:["a"] ~checks ~gate_passed
       ~required ~expected ~workload [a] in
   let d = Result.get_ok (decide ship) in
   assert_equal ("ship",false) (d.outcome,d.all_mechanical);
@@ -1240,7 +1240,7 @@ let grade_decision _ =
     (assert_flags empty ~verdict:None ~verify:None ~mechanical:true ~rules:None));
   let craft = {(answer "needs_fix" [{major with rule="craft.issue";mechanical=false}])
                with role=Backpack.Craft} in
-  let mixed = Result.get_ok (aggregate ~policy ~roles:[Backpack.Correctness;Backpack.Craft]
+  let mixed = Result.get_ok (aggregate ~support_errors:[] ~policy ~roles:[Backpack.Correctness;Backpack.Craft]
     ~acceptance:["a"] ~checks:["a",true] ~gate_passed:true ~required:[] ~expected
     ~workload:None [fix;craft]) in
   assert_equal ("needs_fix",false) (mixed.outcome,mixed.all_mechanical);

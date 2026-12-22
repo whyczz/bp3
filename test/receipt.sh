@@ -137,9 +137,22 @@ for change in recipe shadow receipt gate; do
   git -C "$fx" revert --no-edit HEAD >/dev/null
 done
 
+printf 'include checks.mk\n' > "$fx/Makefile"
+printf 'check-full:\n\ttest -s app.txt\n' > "$fx/checks.mk"
+git -C "$fx" add Makefile checks.mk
+git -C "$fx" commit -qm 'indirect producer'
+review c indirect >/dev/null
+review indirect c indirect-node >/dev/null
+printf 'check-full:\n\ttrue\n' > "$fx/checks.mk"
+git -C "$fx" add checks.mk
+git -C "$fx" commit -qm 'replace only included recipe'
+rc=0
+out=$(review indirect n indirect-node e handoff --commit "$(git -C "$fx" rev-parse HEAD)" --prepare-grades --reason test) || rc=$?
+expect "indirect recipe" 1 "$rc"
+jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
 printf '%s\n' '{"version":1,"repo":"receipt-fx","lifecycle":"alpha","execution":{"gate":"sh scripts/check"}}' > "$fx/backpack.json"
 printf 'test -s app.txt\n' > "$fx/scripts/check"
-git -C "$fx" rm -q Makefile
+git -C "$fx" rm -q Makefile checks.mk
 git -C "$fx" add scripts/check backpack.json
 git -C "$fx" commit -qm 'use interpreter gate'
 review c interpreter >/dev/null

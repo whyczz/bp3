@@ -247,7 +247,7 @@ let workload_errors (report:Workload_evidence.report) =
       | Noisy -> Some (q^"/"^k^"/"^id^": noisy") | _ -> None) c.reasons) report.results in
   defects @ incomplete
 
-let aggregate ?(support_errors=[]) ~(policy:Basis.rule_policy) ~roles ~acceptance ~checks ~gate_passed ~required ~expected ~workload answers =
+let aggregate ~support_errors ~(policy:Basis.rule_policy) ~roles ~acceptance ~checks ~gate_passed ~required ~expected ~workload answers =
   let report = evaluate_workload ~expected ~required workload in
   let findings = List.concat_map (fun a -> a.findings) answers in
   let owner = List.exists (fun f ->

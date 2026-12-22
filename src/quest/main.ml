@@ -680,6 +680,15 @@ module Review = struct
     | [path] when String.starts_with ~prefix:"./" path -> local path true
     | _ -> park "unresolved gate producer"
 
+  (* Only self-contained Make producers are resolvable. Do not execute
+     Make to discover dependencies while inspecting an unreviewed tree. *)
+  let indirect_make bytes =
+    String.split_on_char '\n' bytes |> List.exists (fun line ->
+      let line = String.trim line in
+      List.exists (fun prefix -> String.starts_with ~prefix line)
+        ["include"; "-include"; "sinclude"; "load"; "-load"] ||
+      Tx.contains line "$(eval" || Tx.contains line "${eval")
+
   let producers (r:review) command =
     let* required = producer_paths r command in
     let request = r.request in
@@ -693,7 +702,8 @@ module Review = struct
       let* candidate = read request.commit path in
       let* original = require path original in
       let* candidate = require path candidate in
-      if original.mode <> candidate.mode || original.bytes <> candidate.bytes ||
+      if (List.mem path makefiles && indirect_make original.bytes) ||
+         original.mode <> candidate.mode || original.bytes <> candidate.bytes ||
          (executable && candidate.mode <> "100755") then park path
       else Ok (path,original) in
     Grade_evidence.Observations.traverse one required
