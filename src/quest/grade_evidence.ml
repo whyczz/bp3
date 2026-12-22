@@ -105,7 +105,24 @@ module Basis = struct
     quest_type:string; node_type:string; kind:Store.node_kind; lane:string;
     declaration_digest:string option; mechanical_from:int option; executable_digest:string;
   }
+  type rule_policy = { owners:string list; severities:(string * string) list }
+
+  (* Keep every declaration: the same ID can appear in both stack and grading.
+     A second declaration must never shadow an owner requirement. *)
+  let rule_policy = function
+    | None -> {owners=[]; severities=[]}
+    | Some (doc:Context_spec.t) ->
+        let open Context_spec in
+        let rules = doc.rules.rc_rules @
+          (match doc.grading with None -> [] | Some g -> g.gc_rules) in
+        let owners = List.filter_map (fun r ->
+          if r.r_owner_class || r.r_enforcement = "owner_signoff" then Some r.r_id else None) rules in
+        let craft = match doc.craft with None -> [] | Some c ->
+          List.map (fun r -> r.cr_id, r.cr_severity) c.crc_rules in
+        {owners; severities=craft @ List.map (fun r -> r.r_id, r.r_severity) rules}
+
   type review = {
+    policy:rule_policy;
     request:request; gate:string; review_lane:string; roles:Backpack.role_map;
     acceptance:string list; approved:Blueprint.binding; required:Workload.obligation list;
     contract_digest:string; differences:string list;
@@ -185,8 +202,11 @@ module Basis = struct
     let* cfg = Backpack.parse raw |> Result.map_error (fun e -> [e]) in
     let* gate = require "gate" cfg.execution_gate in
     let* context = approved_file Layout.repo_context_file in
-    let* () = match bytes context with None -> Ok () | Some raw ->
-      let+ _ = Context_spec.parse_string ~expected_repo:cfg.repo raw in () in
+    let* policy = match bytes context with
+      | None -> Ok (rule_policy None)
+      | Some raw ->
+          let+ doc = Context_spec.parse_string ~expected_repo:cfg.repo raw in
+          rule_policy (Some doc) in
     let* acceptance, approved, pins = scope r cfg approved_file declaration in
     let* required = required_for_node ~quest:r.quest ~node:r.node approved in
     let review_lane = if r.cycle >= 2 && r.mechanical_from = Some (r.cycle - 1)
@@ -202,14 +222,14 @@ module Basis = struct
                         Option.map (fun (b:Blueprint.blob) -> b.mode,b.bytes) original
       | Error _ -> true in
     let differences = List.filter changed files |> List.map fst in
-    Ok (Review (knobs,{request=r;gate;review_lane;roles;acceptance;approved;required;
+    Ok (Review (knobs,{request=r;policy;gate;review_lane;roles;acceptance;approved;required;
                        contract_digest=fingerprint r files;differences}))
 end
 
 type decision = {
   outcome:string; verification:string; rules:string list; all_mechanical:bool;
 }
-type refusal = Owner_class | Invalid_proof of string list
+type refusal = Owner_class of string list | Invalid_proof of string list
 
 let evaluate_workload ~expected ~required raw =
   let open Workload_evidence in
@@ -227,9 +247,16 @@ let workload_errors (report:Workload_evidence.report) =
       | Noisy -> Some (q^"/"^k^"/"^id^": noisy") | _ -> None) c.reasons) report.results in
   defects @ incomplete
 
-let aggregate ~roles ~acceptance ~checks ~gate_passed ~required ~expected ~workload answers =
+let aggregate ~(policy:Basis.rule_policy) ~roles ~acceptance ~checks ~gate_passed ~required ~expected ~workload answers =
   let report = evaluate_workload ~expected ~required workload in
   let findings = List.concat_map (fun a -> a.findings) answers in
+  let owner = List.exists (fun f ->
+    f.owner_class || List.mem (String.trim f.rule) policy.owners) findings in
+  let classification_errors = List.filter_map (fun f ->
+    let id = String.trim f.rule in
+    if id <> f.rule then Some ("invalid rule: " ^ f.rule)
+    else if List.exists (fun (key,severity) -> key = id && severity <> f.severity) policy.severities
+    then Some ("severity mismatch: " ^ id) else None) findings in
   let blocking f = List.mem f.severity ["critical";"major"] in
   let blockers = List.filter blocking findings in
   let consistent a = a.verdict = (if List.exists blocking a.findings then "needs_fix" else "ship") in
@@ -241,13 +268,13 @@ let aggregate ~roles ~acceptance ~checks ~gate_passed ~required ~expected ~workl
     (if List.sort compare acceptance = List.sort compare (List.map fst checks)
       then None else Some "acceptance");
     (if required = [] && workload <> None then Some "unexpected workload" else None)
-  ] @ workload_errors report in
-  if List.exists (fun f -> f.owner_class) findings then Error Owner_class
-  else if errors <> [] then
+  ] @ classification_errors @ workload_errors report in
+  if owner || errors <> [] then
     let breaches = List.filter_map (fun (c:Workload_evidence.check_result) ->
       let q,k,id = c.key in
       if c.breaches = [] then None else Some (q^"/"^k^"/"^id^": breach")) report.results in
-    Error (Invalid_proof (errors @ breaches))
+    let diagnostics = errors @ breaches in
+    Error (if owner then Owner_class diagnostics else Invalid_proof diagnostics)
   else
     let passed = gate_passed && List.for_all snd checks && Workload_evidence.satisfied report in
     Ok { outcome=(if passed && blockers=[] then "ship" else "needs_fix");

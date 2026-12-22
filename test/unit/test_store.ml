@@ -1083,6 +1083,10 @@ let shared_binding () =
     correctness_radius=Some Low;perf_radius=Some Medium} in
   Pinned (get (resolve verified (List.map scope ["first";"second";"third"])))
 
+let review_context () =
+  Context_spec.default_for_domains ~repo:"repo" ~today:"2026-12-19" [Backpack.Llm_tool]
+  |> Option.get
+
 let grade_basis _ =
   let shared = shared_binding () in
   let obligations node = Grade_evidence.Basis.required_for_node ~quest:"q1" ~node shared in
@@ -1125,6 +1129,8 @@ let grade_basis _ =
       let raw = match repo_path with
         | "plans/default.yaml" -> Some (if candidate then "grade.required: false" else plan)
         | "backpack.json" -> config
+        | "context.json" when not candidate ->
+            Some (Yojson.Safe.to_string (Context_spec.to_json (review_context ())))
         | "docs/quests/q1/quest.json" when candidate ->
             Some (Str.global_replace (Str.regexp_string {|"test -f x"|}) "" book)
         | "docs/quests/q1/quest.json" -> spec
@@ -1135,7 +1141,9 @@ let grade_basis _ =
     | Ok (Skip _) -> assert_failure "candidate bypassed grading" in
   let p = review (resolve_case r) in
   assert_equal ["test -f x"] p.acceptance;
-  assert_equal ["plans/default.yaml";"docs/quests/q1/quest.json"] p.differences;
+  assert_equal ["plans/default.yaml";"context.json";"docs/quests/q1/quest.json"] p.differences;
+  assert_bool "candidate cannot remove the approved owner rule"
+    (List.mem "constraints-signoff" p.policy.owners);
   assert_equal [Backpack.Correctness;Backpack.Craft] (List.map fst p.roles);
   let denied x = assert_bool "untrusted" (Result.is_error x) in
   denied (resolve_case ~config:None r);
@@ -1162,8 +1170,10 @@ let grade_decision _ =
     assumption="a";probe="p";observation="o";uncertainty="u";
     proof=Source {path="a";first=1;last=1;excerpt="x"}} in
   let ship = answer "ship" [minor] and fix = answer "needs_fix" [major;minor] in
+  let doc = review_context () in
+  let policy = Basis.rule_policy (Some doc) in
   let decide ?(checks=["a",true]) ?(gate_passed=true) ?(required=[]) ?workload a =
-    aggregate ~roles:[Backpack.Correctness] ~acceptance:["a"] ~checks ~gate_passed
+    aggregate ~policy ~roles:[Backpack.Correctness] ~acceptance:["a"] ~checks ~gate_passed
       ~required ~expected ~workload [a] in
   let d = Result.get_ok (decide ship) in
   assert_equal ("ship",false) (d.outcome,d.all_mechanical);
@@ -1171,22 +1181,55 @@ let grade_decision _ =
   assert_equal ("needs_fix",true,["bug";"nit"]) (d.outcome,d.all_mechanical,d.rules);
   assert_bool "flags cannot override" (Result.is_error (assert_flags d ~verdict:(Some "ship")
     ~verify:None ~mechanical:false ~rules:None));
-  assert_equal (Error Owner_class) (decide (answer "needs_fix" [{major with owner_class=true}]));
+  assert_equal (Error (Owner_class [])) (decide (answer "needs_fix" [{major with owner_class=true}]));
+  let signoff = {major with rule="constraints-signoff";severity="critical"} in
+  let owner_fix = answer "needs_fix" [signoff] in
+  assert_equal ~msg:"approved owner rule cannot become a mechanical fix"
+    (Error (Owner_class [])) (decide owner_fix);
+  assert_equal ~msg:"approved owner rule cannot become an advisory"
+    (Error (Owner_class ["severity mismatch: constraints-signoff"]))
+    (decide (answer "ship" [{signoff with severity="minor"}]));
+  let rule = List.hd (Option.get doc.grading).gc_rules in
+  let downgraded = {minor with rule=rule.r_id} in
+  assert_equal (Error (Invalid_proof ["severity mismatch: " ^ rule.r_id]))
+    (decide (answer "ship" [downgraded]));
+  let empty = Result.get_ok (decide (answer "ship" [])) in
+  assert_bool "no mechanical waiver without blockers" (Result.is_error
+    (assert_flags empty ~verdict:None ~verify:None ~mechanical:true ~rules:None));
+  let craft = {(answer "needs_fix" [{major with rule="craft.issue";mechanical=false}])
+               with role=Backpack.Craft} in
+  let mixed = Result.get_ok (aggregate ~policy ~roles:[Backpack.Correctness;Backpack.Craft]
+    ~acceptance:["a"] ~checks:["a",true] ~gate_passed:true ~required:[] ~expected
+    ~workload:None [fix;craft]) in
+  assert_equal ("needs_fix",false) (mixed.outcome,mixed.all_mechanical);
   assert_bool "inconsistent" (Result.is_error (decide (answer "ship" [major])));
   assert_bool "missing" (Result.is_error (decide ~checks:[] fix));
   let failed = Result.get_ok (decide ~gate_passed:false fix) in
   assert_equal ("fail",false) (failed.verification,failed.all_mechanical);
   let required = Result.get_ok (Basis.required_for_node ~quest:"q1" ~node:"second" (shared_binding ())) in
   let o = List.hd required in
-  let side value = Printf.sprintf {|{"fixture":"%s","environment":"%s","phase":"cold",
-    "operation":"read","concurrency":2,"offered":[{"operation":"read","count":5}],"value":%d}|}
-    (String.make 64 'a') (String.make 64 'b') value in
-  let packet ?(digest=o.definition_digest) ?(baseline=String.make 40 'a') n =
-    Printf.sprintf {|{"binding":"attempt","revision":"%s","baseline":"%s","series":[
-      {"quest":"q1","component":"queue","check":"scan","definition_digest":"%s",
-       "unit":"count","pairs":[{"index":1,"baseline":%s,"candidate":%s},
-       {"index":2,"baseline":%s,"candidate":%s}]}]}|} expected.revision baseline digest
-       (side 50) (side 101) (side 50) (side n) in
+  let series ~phase ~check ~digest first second =
+    let side value = Printf.sprintf {|{"fixture":"%s","environment":"%s","phase":"%s",
+      "operation":"read","concurrency":2,"offered":[{"operation":"read","count":5}],"value":%d}|}
+      (String.make 64 'a') (String.make 64 'b') phase value in
+    Printf.sprintf {|{"quest":"q1","component":"queue","check":"%s","definition_digest":"%s",
+      "unit":"count","pairs":[{"index":1,"baseline":%s,"candidate":%s},
+      {"index":2,"baseline":%s,"candidate":%s}]}|} check digest
+      (side 50) (side first) (side 50) (side second) in
+  let packet ?(digest=o.definition_digest) ?(baseline=String.make 40 'a') ?(extra=[]) n =
+    let cold = series ~phase:"cold" ~check:"scan" ~digest 101 n in
+    Printf.sprintf {|{"binding":"attempt","revision":"%s","baseline":"%s","series":[%s]}|}
+      expected.revision baseline (String.concat "," (cold :: extra)) in
+  let warm = Workload.{key=("q1","queue","warm_scan");definition_digest=Blueprint.sha256 "warm";
+    definition={o.definition with check_id="warm_scan";
+      workload={o.definition.workload with phase=Blueprint.Warm}}} in
+  let pass = series ~phase:"warm" ~check:"warm_scan" ~digest:warm.definition_digest 50 50 in
+  let combined = packet ~extra:[pass] 101 in
+  let both = Result.get_ok (decide ~required:(warm::required) ~workload:combined ship) in
+  assert_equal ~msg:"warm pass cannot mask cold breach" ("needs_fix","fail")
+    (both.outcome,both.verification);
+  assert_equal (Error (Owner_class ["q1/queue/scan: noisy";"q1/queue/scan: breach"]))
+    (decide ~required ~workload:(packet 99) owner_fix);
   let run workload = decide ~required ~workload ship in
   let breach = Result.get_ok (run (packet 101)) in
   assert_equal ("needs_fix","fail",false) (breach.outcome,breach.verification,breach.all_mechanical);
