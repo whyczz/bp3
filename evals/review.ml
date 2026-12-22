@@ -175,3 +175,112 @@ let step ~editor state = function
       match state.phase with
       | Ready (item, screen) -> on_key editor state item screen key
       | _ -> state
+
+type ('p, 'a, 'd) view = {
+  evidence : ('p, 'a) observation -> string;
+  answer : 'a -> string;
+  draft : 'd -> string;
+}
+
+let format_name = function Sft -> "Sft" | Dpo -> "Dpo"
+
+let shortcuts item = function
+  | Browse ->
+      ["[j/k] move  [s] skip  [r] replay"; "[a] accept  [e] edit"] @
+      (match current_grant item with None -> [] | Some _ -> ["[w] withdraw"])
+  | Edit _ -> ["[Esc] cancel"]
+  | Grant _ -> ["[Enter/g] grade only"; "[s] Sft  [d] Dpo  [Esc] cancel"]
+  | Confirm _ -> ["[y] approve  [Enter] cancel"; "[n/Esc] cancel"]
+
+let staged view screen =
+  let answer a = "answer: " ^ String.escaped (view.answer a) in
+  match screen with
+  | Browse -> []
+  | Edit d -> ["draft: " ^ String.escaped (view.draft d)]
+  | Grant a -> ["choose permission"; answer a]
+  | Confirm Withdraw -> ["withdraw permission"]
+  | Confirm (Save (a, None)) -> ["grade only (clear permission)"; answer a]
+  | Confirm (Save (a, Some (format, p))) ->
+      ["save + " ^ format_name format; answer a;
+       "prompt: " ^ String.escaped p.prompt;
+       "preferred: " ^ String.escaped p.preferred] @
+      (match p.rejected with None -> [] | Some r -> ["rejected: " ^ String.escaped r])
+
+let fields view state item screen =
+  let controls = shortcuts item screen in
+  if state.help then
+    "[?/Esc] close help" :: controls @ ["[q] quit outside help";
+      "Only y on confirmation saves."; "Sft: one target."; "Dpo: prefer answer over prediction."]
+  else
+    let o = item.observation in
+    let Case_id id = o.run.case_id and Run_id run = o.run.run_id and Revision rev = o.revision in
+    let status = match o.answer with None -> "pending" | Some _ -> "reviewed" in
+    let title = Printf.sprintf "%s/%s  rev %d  %s" (String.escaped id) (String.escaped run) rev status in
+    [title; String.escaped (view.evidence o)] @
+    (match o.answer with None -> [] | Some a -> ["current answer: " ^ String.escaped (view.answer a)]) @
+    (match current_grant item with None -> [] | Some f -> ["permission: " ^ format_name f]) @
+    staged view screen @
+    (match state.warning with None -> [] | Some w -> ["warning: " ^ String.escaped w]) @
+    controls @ (match screen with Edit _ -> [] | _ -> ["[?] help  [q] quit"])
+
+(* Never split a field just to pack it beside another one. After escaping,
+   every displayed byte occupies one column. *)
+let layout columns fields =
+  let width = max 1 columns in
+  let out = Buffer.create 256 in
+  let rec wrap text start =
+    let remaining = String.length text - start in
+    Buffer.add_substring out text start (min width remaining);
+    if remaining > width then (Buffer.add_char out '\n'; wrap text (start + width))
+    else remaining
+  in
+  let append used text =
+    if width >= 80 && used > 0 && used + 3 + String.length text <= width then (
+      Buffer.add_string out " | ";
+      Buffer.add_string out text;
+      used + 3 + String.length text)
+    else (
+      if Buffer.length out > 0 then Buffer.add_char out '\n';
+      wrap text 0)
+  in
+  ignore (List.fold_left append 0 fields);
+  Buffer.contents out
+
+let render ~columns ~view state =
+  match state.phase with
+  | Ready (item, screen) -> layout columns (fields view state item screen)
+  | _ -> ""
+
+type io = {
+  columns : unit -> int;
+  display : string -> (unit, error) result;
+  read_key : unit -> (key option, error) result;
+}
+
+type terminal = {
+  with_terminal : 'a. (io -> 'a) -> ('a, error) result;
+}
+
+let next_event io frame =
+  let ( let* ) = Result.bind in
+  let* () = io.display frame in
+  let* key = io.read_key () in
+  Ok (match key with None -> Eof | Some key -> Key key)
+
+let run ~host ~editor ~view ~terminal =
+  let rec loop io state =
+    let advance event = loop io (step ~editor state event) in
+    match state.phase with
+    | Start -> advance Begin
+    | Waiting (request, _) -> advance (Reply (respond ~host request))
+    | Ready _ ->
+        let frame = render ~columns:(io.columns ()) ~view state in
+        (match next_event io frame with
+         | Ok event -> advance event
+         | Error error -> Error (error, state.summary))
+    | Finished -> Ok state.summary
+    | Failed error -> Error (error, state.summary)
+  in
+  match terminal.with_terminal (fun io -> loop io initial) with
+  | Error error -> Error (error, initial.summary)
+  | Ok result -> result

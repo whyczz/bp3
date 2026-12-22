@@ -85,3 +85,37 @@ val step : editor:('p, 'a, 'd) editor -> ('p, 'a, 'd) state -> ('p, 'a) event ->
     Esc closes help or discards the draft. EOF stops. Ignore keys in Waiting;
     feed exactly one matching reply before reading more input. Only successful
     replies count writes. A stale write reloads, never retries. *)
+
+type ('p, 'a, 'd) view = {
+  evidence : ('p, 'a) observation -> string;
+  answer : 'a -> string;
+  draft : 'd -> string;
+}
+(** Pure labels: show the source and prediction in [evidence], and include
+    the host's native choices and keys in [draft]. No terminal formatting. *)
+
+val render : columns:int -> view:('p, 'a, 'd) view -> ('p, 'a, 'd) state -> string
+(** Plain text for the private display only. Quote host bytes using
+    [String.escaped], stack fields below 80 columns and wrap without dropping
+    evidence. Nonpositive widths mean one column. Empty outside Ready. *)
+
+type io = {
+  columns : unit -> int;
+  display : string -> (unit, error) result;
+  read_key : unit -> (key option, error) result;
+}
+
+type terminal = {
+  with_terminal : 'a. (io -> 'a) -> ('a, error) result;
+}
+(** Acquire once before loading. Refuse non-terminal stdin or stderr with
+    [Error Not_interactive]. Otherwise call the continuation once, returning
+    its result in [Ok]. Bracket each acquisition separately, restoring modes
+    and handlers even on partial setup, exceptions and handled interrupts.
+    Read stdin ([Ok None] for EOF), size and display on stderr, never stdout. *)
+
+val run : host:('p, 'a) host -> editor:('p, 'a, 'd) editor ->
+  view:('p, 'a, 'd) view -> terminal:terminal -> (summary, error * summary) result
+(** Dispatch one request at a time. Only Ready displays and reads input.
+    Failures retain acknowledged counts, not evidence. Exceptions propagate
+    through the terminal scope. Only the host may publish a summary. *)

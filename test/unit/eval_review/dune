@@ -3,3 +3,16 @@
  (modules test_review)
  (libraries bp3.evals ounit2)
  (action (run %{test} -runner sequential)))
+
+(test
+ (name test_terminal)
+ (modules test_terminal)
+ (libraries bp3.evals ounit2)
+ (action (run %{test} -runner sequential)))
+
+; Separate process, never part of runtest. On macOS run under a private tty:
+; script -q /dev/null _build/default/test/unit/eval_review/terminal_probe.exe
+(executable
+ (name terminal_probe)
+ (modules terminal_probe)
+ (libraries bp3.evals unix))
