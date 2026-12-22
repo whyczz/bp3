@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "quest": "2026-12-19-eval-review",
+  "stage": "A",
+  "map": "2026-12-19-bp3-owns-shared-evals-lib",
+  "wave": 2,
+  "human_post_land_feedback": [],
+  "diligence": {
+    "design": "q check: 0 critical, major or minor; no open questions or review copies. Quest Book unchanged.",
+    "result": "goal_fin; both code nodes landed in two cycles. No approvals or parked nodes.",
+    "nodes": [
+      {
+        "node": "node-review-1-guard-review-effects",
+        "grades": ["9b7cb16b needs_fix (correctness, craft ship; recovered c1-a2)", "feb8f7fb ship (mechanical_delta correctness)"],
+        "observed": "6 reducer cases: queue bounds and disappearing selections, protocol and error matrix, cancel/default No, stale stamp and preview races, competing saves, replay with live Dpo permission, regrant and withdrawal. The new trace checks the complete store independently.",
+        "receipt": "feb8f7fb exit 0; make check-full 40/40; red-first green (test-only). Both node 1 commits initially returned check-full: rc=2 make: *** [check-full] Error 1. Standalone full gates and unchanged receipts then passed. Failing suite and cause unknown."
+      },
+      {
+        "node": "node-review-2-drive-terminal-review",
+        "grades": ["2591c37c needs_fix (correctness, craft ship)", "53551d14 ship (correctness and craft)"],
+        "observed": "6 terminal cases: two typed domains, 40/100-column layouts, modal keys, EOF, partial acquisition, callback/IO failure and cleanup. Reproduced indistinguishable Dpo targets at 100 columns before quoting; distinct at 7/40/100 after. Separate Unix child refused noninteractive input, displayed on stderr with empty stdout and restored terminal settings and prior SIGINT handler on a disposable PTY.",
+        "receipt": "53551d14 exit 0; make check-full 40/40, red-first red (ocaml); make check and dune runtest test/unit/eval_review --force passed 12/12."
+      }
+    ],
+    "demo": "demo/demo.sh and demo/demo.cast: scratch build, 6 + 6 tests, Not_interactive, isolated SIGINT recovery; exit 0. No physical terminal, Cap or live host data used."
+  },
+  "warden": {
+    "sessions_scanned": 7,
+    "human_turns_count": 3,
+    "counts": {
+      "by_layer": {"git": 3, "session": 0},
+      "by_rule": {"grade_inversion": 1, "multi_active_quest": 1, "vacuous_test_bounce": 1},
+      "total": 3
+    },
+    "grade_rule_ids": {},
+    "planned_gates": [],
+    "scratchpad_gotchas": []
+  },
+  "findings": [
+    {
+      "rule_id": "vacuous_test_bounce", "severity": "major", "classification": "TP",
+      "evidence_ref": "ledger:node-review-1-guard-review-effects:c1",
+      "assessment": "Replays started without permission. Resolved during grading at feb8f7fb, not a post-grade follow-up."
+    },
+    {
+      "rule_id": "grade_inversion", "severity": "major", "classification": "TP",
+      "evidence_ref": "metrics:node-review-1-guard-review-effects",
+      "assessment": "501s grading vs 80s authoring (6.26x) on the one measurable pair. Includes full verification and reruns for a test-only change."
+    },
+    {
+      "rule_id": "multi_active_quest", "severity": "major", "classification": "TP",
+      "evidence_ref": "repo:docs/quests",
+      "assessment": "Repo-wide: 11 active quests, 3 independent units after grouping. Not evidence of overlap in this quest; leave coordination to the parent."
+    }
+  ],
+  "human_involvement": "human-log: 3 inputs in 3 sessions (launch, continue, recovery). Recovery required retaining the exact handoff and replacing the lost grade desk, not resuming or reinitializing. No post-land owner decision.",
+  "metrics": {
+    "handoffs_measured": 4, "grades_measured": 3, "grades": 4, "partial_grades": 0,
+    "brief_verbatim": 5, "brief_edited": 0,
+    "author_wall_s": 1261, "author_active_s": 1244.955,
+    "measured_grade_wall_s": 933.834, "measured_grade_tool_s": 609.241,
+    "note": "Node 1 cycle 1 was unmeasured: two transcript claimants per role across a1 and a2. Only the fresh a2 verdicts were cast. No attribution inferred."
+  },
+  "proposals": [
+    {
+      "rank": 1,
+      "target": "scripts/receipt",
+      "evidence": ["metrics:node-review-1-guard-review-effects", "ledger:node-review-1-guard-review-effects:c1", "ledger:node-review-1-guard-review-effects:c2"],
+      "change": "Test a failing suite and preserve its name on the receipt failure line before the temporary log is deleted. Keep the gate, four lines and failure status intact.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "target": "src/quest/main.ml (grade cast_extra), src/quest/metrics_io.ml and recovery fixtures",
+      "evidence": ["metrics:node-review-1-guard-review-effects", "tx:4a29a04f-c38e-4fbe-b3b5-02a85e046549:5"],
+      "change": "Bind the verified --release-desk run ID to the grade and test lost-desk retries against that attempt. Preserve ambiguity when proof is absent or two claims match the selected attempt.",
+      "disposition": "pending-owner"
+    }
+  ],
+  "wave_auto": []
+}
