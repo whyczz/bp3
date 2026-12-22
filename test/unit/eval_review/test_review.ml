@@ -187,6 +187,35 @@ let case_competing_writers _ =
   check_phase (reload cleared) (dispatch host req (Some cleared) old);
   assert_equal expected !db
 
+let case_replay_grant _ =
+  let granted = reviewed first "custom" (Some Dpo) in
+  let db, host = store granted in
+  let original = loaded begin_load (Some granted) in
+  let ack = dispatch host (Replay_expected (stamp granted)) (Some granted)
+    (keys original "r") in
+  let run = { case_id = Case_id "1"; run_id = Run_id "2"; prediction = "plan" } in
+  let fresh = { observation = { run; answer = Some "custom"; revision = Revision 1 };
+                grant = None } in
+  let history = [granted.observation.run] in
+  assert_equal (fresh, history) !db;
+  assert_equal { zero with replays = 1 } ack.summary;
+  let reload = dispatch host (Load (Reload run.case_id)) None in
+  let current = reload ack in
+  check_phase (browse fresh) (keys current "w");
+  let save = Save ("lift", Some (Dpo, evidence)) in
+  let edit = step (keys current "el") (Key Enter) in
+  let saved = dispatch host (Save_expected (stamp fresh, save)) (Some fresh)
+    (keys edit "dy") in
+  check_phase (advance fresh) saved;
+  let renewed = reviewed fresh "lift" (Some Dpo) in
+  assert_equal (renewed, history) !db;
+  let next = dispatch host (Load First) None begin_load in
+  let withdrawn = dispatch host (Save_expected (stamp renewed, Withdraw)) (Some renewed)
+    (keys next "wy") in
+  let cleared = reviewed renewed "lift" None in
+  assert_equal (cleared, history) !db;
+  check_phase (browse cleared) (reload withdrawn)
+
 let case_queue _ =
   let middle = item "2" and last = item "3" in
   let db, host = store last in
@@ -235,5 +264,6 @@ let () =
     "request protocol" >:: case_protocol;
     "write and load errors" >:: case_errors;
     "competing writers" >:: case_competing_writers;
+    "replay clears a live grant" >:: case_replay_grant;
     "three cases" >:: case_queue;
   ])
