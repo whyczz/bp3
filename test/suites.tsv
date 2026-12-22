@@ -18,6 +18,7 @@
 # The OCaml unit tests run through `dune test` (make check), not as a row.
 skills	fixture	./test/skills.sh	60	1	-	skills/*,.pi/skills/*,.agents/skills/*,.claude/skills/*,bin/bp3,test/skills.sh
 g	fixture	./test/g.sh	150	0	-	src/*,bin/bp3,test/g.sh
+grade-evidence	slow	./test/grade-evidence.sh	60	0	concurrent grade writers	src/*,test/grade-evidence.sh
 ready	fixture	./test/ready.sh	60	0	-	src/*,bin/bp3,test/ready.sh
 diagram	fixture	./test/diagram.sh	60	0	-	src/*,bin/bp3,test/diagram.sh
 blocked	fixture	./test/blocked.sh	60	0	-	src/*,bin/bp3,test/blocked.sh
