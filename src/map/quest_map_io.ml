@@ -805,6 +805,27 @@ let check_tip ~branch ~tip =
   | _ -> cli_error Names.e_stale_world (`Assoc [ "branch", json_str branch ])
            "Integration branch moved. Re-read the wave and rerun verification." 1
 
+(* Check before creating a quest or worktree; bind the post-prepare event
+   to that same plan. A legacy early desk is not proof of wave membership. *)
+let prepare_quest_start ~root ~slug ~quest =
+  let* row = Map_store.get_map ~root slug in
+  match row with
+  | None -> Ok (fun () -> Ok ())
+  | Some r when r.mr_status <> Quest_map.Map_active ->
+      Map_store.illegal_map_edge_r ~slug ~status:r.mr_status ~edge:"quest_started"
+  | Some r ->
+      let* tip, events, plan = checkpoint_plan ~root ~slug in
+      let verify branch =
+        if branch <> Layout.map_branch slug || not (List.mem quest plan.wp_members)
+           || List.exists (fun it -> it.Quest_map.wl_slug = quest) plan.wp_manual_ready then
+          cli_error Names.e_not_ready
+            (`Assoc [ "quest", json_str quest; "map", json_str slug; "wave", `Int plan.wp_wave ])
+            "Prepare only unlocked current wave members. Re-read map wave." 1
+        else check_tip ~branch ~tip in
+      let+ () = verify r.mr_branch in
+      fun () -> Map_store.record_quest_started ~root ~slug ~quest ~wave:plan.wp_wave
+                  ~commit_sha:tip ~events ~verify
+
 let check_integration ~quest ~commit_sha ~tip =
   let invalid () =
     cli_error Names.e_not_ready

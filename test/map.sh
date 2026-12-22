@@ -197,6 +197,21 @@ bp3_cmd map check demo | jq -e 'all(.warnings[]; .code != "W_MAP_MERGE_DRIFT")' 
 refuse_checkpoint E_NOT_READY wave-pass demo --wave 1 --commit "$M1_SHA" --reason partial
 bp3_cmd map r demo | jq -e '.landed_in_map==["q1"] and .map.current_wave==1 and .passed_waves==[]' >/dev/null || fail "partial pass advanced"
 
+# Neither desk entry path may record future work or create quest state.
+for mode in desk init; do
+  rc=0
+  if [ "$mode" = desk ]; then
+    out=$(bp3_cmd harness desk prepare --quest q3 --base map/demo) || rc=$?
+  else
+    out=$(bp3_cmd q c --file docs/quests/q3/quest.json --prepare-desk --base map/demo) || rc=$?
+  fi
+  [ "$rc" = 1 ] || fail "early $mode: $out"
+  jq -e '.error.code=="E_NOT_READY"' <<< "$out" >/dev/null || fail "$out"
+done
+if git -C "$repo" show-ref --verify --quiet refs/heads/quest/q3 || bp3_cmd q r q3 >/dev/null 2>&1; then
+  fail "premature q3 state"
+fi
+bp3_cmd map r demo | jq -e 'all(.map_events[]; .quest!="q3")' >/dev/null || fail "premature start"
 # The ready DAG layer changes before the barrier; never launch q3 early.
 for member in q-human q-manual q2 q-planned; do
   bp3_cmd q c "$member" >/dev/null
@@ -227,6 +242,10 @@ rc=0; out=$(bp3_cmd map wave demo) || rc=$?
 [ "$rc" = 1 ] || fail "drifted pass still launchable"
 jq -e '.launchable==[] and any(.errors[]; .code=="E_STALE_WORLD")' <<< "$out" >/dev/null || fail "missing pass drift: $out"
 git -C "$MDESK" reset -q --hard "$head"
+
+bp3_cmd harness desk prepare --quest q3 --base map/demo >/dev/null
+bp3_cmd map r demo | jq -e 'any(.map_events[]; .quest=="q3" and .edge=="quest_started" and .wave==2)' >/dev/null || fail "q3 start after pass"
+bp3_cmd harness desk release --quest q3 >/dev/null
 
 # 9. Diagrams: ascii, mermaid, json (no shared_context -> empty shared_diagrams)
 bp3_cmd map diagram demo --format ascii | grep -q "map demo diagram" || fail "diagram ascii"
@@ -355,8 +374,10 @@ for q in w1a w1b; do
   qsha=$(git -C "$qdesk" rev-parse HEAD)
   (cd "$qdesk" && BP3_ROOT="$qdesk" BP3_DESKS_DIR="$rdesks" BP3_DB="$work/rel_bp3.sqlite" "$bin" q "$q" n n1 e handoff --commit "$qsha" --reason "done" >/dev/null)
   git -C "$RMDESK" merge --no-ff -qm "merge $q" "quest/$q"
+  rbp3 map merged rel-demo --quest "$q" --commit "$(git -C "$RMDESK" rev-parse HEAD)" --reason integrated >/dev/null
   rbp3 harness desk release --quest "$q" >/dev/null
 done
+rbp3 map wave-pass rel-demo --wave 1 --commit "$(git -C "$RMDESK" rev-parse HEAD)" --reason verified >/dev/null
 
 # 13. Full release refused with E_MAP_INCOMPLETE while w2 is unfinished; --partial is removed (E_USAGE exit 2)
 rc=0; out=$(BP3_DECIDER=human rbp3 release --map rel-demo --no-gh 2>&1) || rc=$?
@@ -693,6 +714,8 @@ git -C "$jq1desk" add -A && git -C "$jq1desk" commit -qm "jq1 work"
 jq1sha=$(git -C "$jq1desk" rev-parse HEAD)
 (cd "$jq1desk" && BP3_ROOT="$jq1desk" BP3_DESKS_DIR="$jdesks" BP3_DB="$work/json_bp3.sqlite" "$bin" q jq1 n n1 e handoff --commit "$jq1sha" --reason "done" >/dev/null)
 git -C "$JMDESK" merge --no-ff -qm "merge jq1" quest/jq1
+jbp3 map merged json-demo --quest jq1 --commit "$(git -C "$JMDESK" rev-parse HEAD)" --reason integrated >/dev/null
+jbp3 map wave-pass json-demo --wave 1 --commit "$(git -C "$JMDESK" rev-parse HEAD)" --reason verified >/dev/null
 jbp3 harness desk release --quest jq1 >/dev/null
 
 jbp3 q c --file docs/quests/jq2/quest.json >/dev/null

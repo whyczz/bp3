@@ -103,14 +103,13 @@ let do_quest_create quest fl id =
   ignore (create_quest ~slug:quest ?commit:base_sha ~goal_type:qtype ~depends_on:deps ~event ());
   with_warnings id true [("ok", `Bool true); ("quest", json_str quest); ("state", json_str "proposed")]
 
-let maybe_record_map_quest_started ~root ~quest = function
-  | Some b when String.starts_with ~prefix:"map/" b ->
-      let mslug = String.sub b 4 (String.length b - 4) in
-      if valid_slug mslug then
-        unwrap_cli_result
-          (Map_store.record_quest_started ~root ~slug:mslug ~quest
-             ?commit_sha:(resolve_commit b) ())
-  | _ -> ()
+let prepare_map_start ~quest base =
+  match Option.bind base (Util.strip_prefix ~prefix:"map/") with
+  | Some slug when valid_slug slug ->
+      let record = unwrap_cli_result
+          (Quest_map_io.prepare_quest_start ~root:(current_root ()) ~slug ~quest) in
+      (fun () -> unwrap_cli_result (record ()))
+  | _ -> (fun () -> ())
 
 let do_quest_create_from_file quest_opt file_path fl id =
   reject_fast fl;
@@ -181,6 +180,8 @@ let do_quest_create_from_file quest_opt file_path fl id =
           (`Assoc [("file", json_str file_path); ("errors", `List (List.map json_str errs))])
           ("Invalid quest.json: " ^ String.concat "; " errs) 1 in
   let base_sha = resolve_create_base_sha ~quest fl in
+  let record_start =
+    if fl.prepare_desk then prepare_map_start ~quest fl.base else (fun () -> ()) in
   let quest_event = mk_event ~edge:"create" ~from:"" ~to_:"proposed" ~cycle:1
     ~commit:base_sha ~verdict:None ~reason:"" ~id
     ~extra:[("goal_type", json_str qtype);
@@ -229,7 +230,7 @@ let do_quest_create_from_file quest_opt file_path fl id =
     if not fl.prepare_desk then []
     else
       let prep = unwrap_cli_result (Worktree.do_prepare_quest ?base:fl.base quest) in
-      maybe_record_map_quest_started ~root:(current_root ()) ~quest fl.base;
+      record_start ();
       let desk_path = Util.get_str prep "path" "" in
       let ready_ids =
         ordered
@@ -1428,26 +1429,17 @@ let help_harness = "bp3 harness - machine-local desks:\n\
 Example: bp3 harness desk prepare --quest my-quest\n"
 
 let precheck_map_hooks_for_desk rest =
-  match rest with
-  | "prepare" :: "--map" :: slug :: _ when valid_slug slug ->
-      unwrap_cli_result (Map_store.check_can_start ~root:(current_root ()) ~slug)
-  | _ -> ()
-
-let record_map_hooks_for_desk rest =
   let root = current_root () in
-  let rec find_base = function
-    | "--base" :: b :: _ -> Some b
-    | _ :: tl -> find_base tl
-    | [] -> None in
   match rest with
   | "prepare" :: "--map" :: slug :: _ when valid_slug slug ->
-      unwrap_cli_result (Map_store.start_if_needed ~root ~slug ~branch:(Layout.map_branch slug))
-  | "prepare" :: "--quest" :: quest :: flags when valid_slug quest ->
-      maybe_record_map_quest_started ~root ~quest (find_base flags)
-  | _ -> ()
+      unwrap_cli_result (Map_store.check_can_start ~root ~slug);
+      (fun () -> unwrap_cli_result (Map_store.start_if_needed ~root ~slug ~branch:(Layout.map_branch slug)))
+  | "prepare" :: "--quest" :: quest :: [ "--base"; base ] when valid_slug quest ->
+      prepare_map_start ~quest (Some base)
+  | _ -> (fun () -> ())
 
 let run_worktree_cmd rest =
-  precheck_map_hooks_for_desk rest;
+  let record_start = precheck_map_hooks_for_desk rest in
   match rest with
   | "list" :: lrest ->
       let (fmt, v) = Worktree.run_list lrest in
@@ -1458,7 +1450,7 @@ let run_worktree_cmd rest =
       0
   | _ ->
       let v = Worktree.run rest in
-      record_map_hooks_for_desk rest;
+      record_start ();
       print_verdict ~fmt:"json" v;
       0
 

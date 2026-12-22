@@ -1251,7 +1251,7 @@ let wave_frontier ev facts =
          integrated q && List.assoc_opt q facts.lf_quest_states = Some Landed_in_map) members
     && List.for_all (fun e ->
          e.me_wave <> Some ev.ev_current_wave
-         || not (List.mem e.me_edge [ "quest_started"; "quest_merged" ])
+         || e.me_edge <> "quest_merged"
          || (match e.me_quest with Some q -> List.mem q members | None -> false)) ev.ev_map_events
     && List.for_all (fun lq ->
          not (List.mem lq.lq_spec.q_slug members) || not lq.lq_spec.q_manual

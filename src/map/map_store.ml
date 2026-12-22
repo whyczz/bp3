@@ -191,19 +191,6 @@ let start_if_needed ~root ~slug ~branch : (unit, cli_err) result =
     ()
   else Ok ()
 
-let record_quest_started ~root ~slug ~quest ?commit_sha () : (unit, cli_err) result =
-  let db_path = Db.resolve_path () in
-  if db_path <> ":memory:" && not (Sys.file_exists db_path) then Ok ()
-  else
-    with_repo_write_r ~root (fun db repo_id ->
-        match get_map_in db ~repo_id slug with
-        | Some r when r.mr_status = Quest_map.Map_active ->
-            append_event_in db ~repo_id ~slug ~edge:"quest_started"
-              ~wave:r.mr_current_wave ~quest ?commit_sha ~decider:"auto"
-              ~reason:"quest desk started on map branch" ();
-            Ok ()
-        | _ -> Ok ())
-
 let require_active_in db ~repo_id ~slug ~edge =
   match get_map_in db ~repo_id slug with
   | Some r when r.mr_status = Quest_map.Map_active -> Ok r
@@ -238,6 +225,22 @@ let checkpoint ~root ~slug ~edge ~quest ~wave ~commit_sha ~events ~verify append
       | None ->
           let* () = verify r.mr_branch in
           Ok (append db repo_id r, wave, false))
+
+let record_quest_started ~root ~slug ~quest ~wave ~commit_sha ~events ~verify =
+  with_repo_write_r ~root (fun db repo_id ->
+      let* r = require_active_in db ~repo_id ~slug ~edge:"quest_started" in
+      let current = list_events_in db ~repo_id ~slug in
+      if r.mr_current_wave <> wave || current <> events then
+        cli_error Names.e_stale_world (`Assoc [ "map", json_str slug ])
+          "Map changed during desk preparation. Re-read the current wave." 1
+      else
+        let+ () = verify r.mr_branch in
+        if not (List.exists (fun e ->
+          e.Quest_map.me_edge = "quest_started" && e.me_wave = Some wave
+          && e.me_quest = Some quest) current) then
+          append_event_in db ~repo_id ~slug ~edge:"quest_started"
+            ~wave ~quest ~commit_sha ~decider:"auto"
+            ~reason:"quest desk started on map branch" ())
 
 let record_merged ~root ~slug ~quest ~wave ~commit_sha ~decider ~reason ~events ~verify =
   checkpoint ~root ~slug ~edge:"quest_merged" ~quest:(Some quest) ~wave ~commit_sha
