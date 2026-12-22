@@ -1,0 +1,76 @@
+# Use bp3.evals from OCaml
+
+The Dune **package** is `bp3`. Link its **library** `bp3.evals` and call
+`Bp3.Evals`, `Bp3.Review` and `Bp3.Export`. There is no bp3 service or shared database.
+
+## Run the example
+
+From the bp3 checkout, with OCaml and Dune on PATH:
+
+```sh
+eval "$(opam env)"
+dune exec test/eval_consumer/probe.exe
+```
+
+The probe builds `@install`, runs `dune install --prefix "$prefix" bp3` in a
+temporary producer and checks that a separate project cannot build without it.
+It then sets `OCAMLPATH="$prefix/lib"` for a new project and builds
+[example.ml](../test/eval_consumer/example.ml) with this exact `dune` file:
+
+```dune
+(executable
+ (name example)
+ (modules example)
+ (libraries bp3.evals))
+```
+
+Both projects use `(lang dune 3.0)`. The probe checks the installed compiler
+path and removes the private prefix on exit. In an existing app, add
+`bp3.evals` to your executable's libraries after arranging an authorized install.
+
+1. [Evals](evals.mli): supply prediction, answer and difference types plus a
+   deterministic comparison in `Arithmetic`. `Bp3.Evals.Make (Arithmetic)`
+   returns a scorer. No answer means pending; no differences means pass.
+2. [Review](review.mli): the example accepts a guess, selects supervised
+   fine-tuning (Sft) and confirms. The host checks case, run, revision and
+   exact preview before one atomic save. Grading alone grants nothing.
+3. [Export](export.mli): on a separately authorized export, the host supplies
+   one consistent snapshot and an encoder. The example emits one row.
+   A replay changes only the run ID: the old grant now skips before encoding.
+
+## Optional: compare with Cap
+
+Set `CAP_CHECKOUT` to a local Git repository containing the revision below.
+With Git supporting `--no-lazy-fetch` and OCaml packages `yojson` and `sqlite3`:
+
+```sh
+dune exec test/eval_consumer/probe.exe -- --cap "$CAP_CHECKOUT"
+```
+
+**2026-12-22 UTC** · OCaml 5.3.0 · Dune 3.25.0 · Cap
+`220495857581abad01d70d8b537d02ed20e7af3a` · private install
+`<prefix>/lib/bp3/evals`. Routine checks passed. Parity also passed:
+[Routing](../test/eval_consumer/parity.ml) and Cap agreed on every verdict
+and ordered reason below. A `fail` here is an expected grading result.
+
+```text
+pending: pending
+correct: pass
+ignored-tags: pass
+empty-tags: fail tags
+swapped-routes: fail routes
+unmatched: fail unmatched
+permuted: pass
+combined: fail routes unmatched tags
+```
+
+Only pinned `src/{classifier,eval,store}.ml` blobs are read, without replacement
+or fetch. No working files, Cap builds, model calls or database access.
+Omitted tags are ignored; an empty list requires no tags. Order is immaterial,
+but swapping topics between addresses changes the pairs.
+
+This is source compatibility, **not** a rollout. Cap still owns inference,
+storage, replay, delivery and permissions. Adoption needs Cap's authorization
+for the dependency and any new command (`cap evals` has not shipped), plus
+exact prompt and target capture at inference/review time. Skip missing
+snapshots rather than rebuilding them from current settings.
