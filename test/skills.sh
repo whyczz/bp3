@@ -1102,6 +1102,24 @@ assert grep -qF 'W_PRE_PROD_MAJOR_CLAMPED' "$repo/docs/designs/map-spec-v1.md"
 assert grep -qF 'blast_radius' "$repo/docs/designs/map-spec-v1.md"
 assert grep -qF 'docs/concepts.json' "$repo/docs/designs/map-spec-v1.md"
 
+# #72: source and installed skills must gate both fresh and recovery paths.
+for dir in "${core_dirs[@]}"; do
+  qf="$dir/quest/SKILL.md" iq="$dir/induct-quest/SKILL.md" im="$dir/induct-map/SKILL.md"
+  assert grep -qF '"prerequisites":' "$qf"
+  assert grep -qF '"remediation":' "$qf"
+  assert grep -qF '["bp3","tool","list","--format","json"]' "$qf"
+  assert grep -qF '["margin","health"]' "$qf"
+  assert grep -qF 'initialization or recovery' "$iq"
+  assert grep -qF 'whole wave' "$im"
+  for f in "$iq" "$im"; do
+    assert awk '
+      /bp3 q check <(quest|q)> --probe --format json/ { checked=1 }
+      /bp3 q c |bp3 harness desk prepare --quest/ { if (!checked) exit 1; prepared=1 }
+      END { if (!checked || !prepared) exit 1 }
+    ' "$f"
+  done
+done
+
 # map-shared-context skills.1: /map shared_context authoring & /induct-map wave-brief injection
 for dir in "${core_dirs[@]}"; do
   mp="$dir/map/SKILL.md" im="$dir/induct-map/SKILL.md"

@@ -31,8 +31,15 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
   --quest "$QUEST" \
   --reason "ready to launch"
 ```
-3. **Wave launch (unattended default vs `/induct-human-in-loop`):** by default,
-   launch the Wave 1 `launchable` set directly once `bp3 map wave` passes.
+3. **Wave health check (unattended default vs `/induct-human-in-loop`):**
+   From the map desk run `bp3 q check <q> --probe --format json` for
+   **every** trusted book in `launchable` before preparing the first quest
+   desk or dispatching any worker. Check the exact book to be executed
+   (for recovery use the quest branch copy via `--file <path>`).
+   Require exit 0 and `ok:true` for the entire set. Otherwise stop the
+   whole wave, report the failing quest, diagnostic and remediation; never
+   auto-install, execute remediation text or block a node. After repair
+   rerun wave selection and health checks. Recheck if the books change.
    Under `/induct-human-in-loop`, pause here to show `launchable` (plus
    `manual_ready`, `in_flight`, and `needs_framing`) and get the owner's
    nod before launching desks.

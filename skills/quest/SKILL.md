@@ -94,6 +94,26 @@ Display name: `<milestone>.<number> - <slug>` (ID `node-<milestone>-<number>-<sl
 
 ## Declarative `quest.json` (`version: 1`, single source of truth)
 
+**External CLI health checks (#72).** During Entry research, identify commands
+that must already work **before** this quest starts. Declare only those in
+optional top-level `prerequisites` (0–8). Omit it when none are needed.
+These are the only supported forms; adapt the registered tool slug and
+single-line remediation, not the command shape:
+
+```json
+"prerequisites": [
+  {"argv":["bp3","tool","list","--format","json"],"remediation":"Upgrade the installed bp3 to a build with tool support."},
+  {"argv":["margin","health"],"remediation":"Check the registered Margin installation."}
+]
+```
+
+The first checks installed `bp3` on PATH; the second runs the registered
+llm-tool's canonical binary and requires a valid health response with
+`data.status` equal to `ok` or `healthy`. Never probe the feature this
+quest will build, unrelated tools, or arbitrary commands. Plan unsupported
+prerequisites explicitly instead. Planning uses static `bp3 q check`;
+`/induct` adds `--probe` on the trusted book before work.
+
 **Default for new quests:** author `docs/quests/<quest>/quest.json`, validate via `bp3 q check <quest> [--chapter <id>]`, and initialize SQLite atomically at `/induct` via `bp3 q c [<quest>] --file docs/quests/<quest>/quest.json` (validates full DAG + stage-gated `blast_radius`, refusing `E_INVALID_SPEC` / `E_LIFECYCLE_MISSING` with zero partial rows). Live execution history (`revisions[]`, `grades[]`), `scratchpad_entries`, and `red_ink_events` live solely in `bp3.sqlite`; post-quest review lives in `feedback.json`.
 
 ```json

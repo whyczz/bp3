@@ -19,7 +19,19 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
 
 ## Procedure
 
-1. Run `bp3 q r <quest>`. If it returns `E_NOT_FOUND` and
+1. Run `bp3 q r <quest>`. **Health check before initialization or recovery:**
+   for a trusted Quest Book run `bp3 q check <quest> --probe --format json`
+   before creating state, preparing or restoring a desk, or resuming work.
+   Use the exact book to be executed: on recovery use the quest desk's
+   copy or pass `--file <path>` for a snapshot from the quest branch if
+   the desk is missing. Only genuinely bookless legacy quests skip this.
+   This includes the static `bp3 q check <quest> [--file <path>]` checks
+   and returns the resolved `file` and `digest`. Recheck if the book changes.
+   Require exit 0 and `ok:true`. Otherwise stop, report the diagnostic and
+   remediation, and retry the check after repair. Never auto-install, run
+   remediation text, or block a node for a failed prerequisite.
+
+   If the initial read returns `E_NOT_FOUND` and
    `docs/quests/<quest>/quest.json` exists, initialize the quest, create
    all declared node branches, and prepare the quest desk in **one shot**
    with
@@ -30,9 +42,8 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
    `--prepare-desk`, and author only inside it (desks live centrally under
    `/tmp/bp3-desks/` in self and host modes; override via `BP3_DESKS_DIR`,
    with automatic stale-worktree recovery after reboot).
-   One session per quest: this session runs this quest and no other. Run
-   `bp3 q check <quest> [--file <path>]` up front when the quest uses `quest.json` chapters
-   to verify zero blocking chapter gaps (returns resolved `file` + `digest`). For live invariants, gotchas, or
+   One session per quest: this session runs this quest and no other.
+   For live invariants, gotchas, or
    worker handoffs that should survive compaction without dirtying git,
    write `bp3 q <quest> scratchpad add ...` (close via `scratchpad resolve`)
    and reload right after compaction with
