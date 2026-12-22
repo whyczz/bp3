@@ -1,15 +1,12 @@
 {
   "version": 1,
   "quest": "2026-12-22-induct-waves",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-22",
   "title": "Run remaining map waves without a restart prompt",
   "tldr": "Plain /induct advances between verified waves, pausing only for required input or when safe progress stops. Keep single-wave and interactive modes explicit.",
   "bump": "minor",
-  "closes_tickets": [
-    146,
-    147
-  ],
+  "closes_tickets": [ 146, 147 ],
   "chapters": {
     "shape": {
       "problem": "Book Eater would require seven needless restarts across eight waves. A merge can also make a successor appear ready before its predecessor wave passes.",
@@ -25,12 +22,9 @@
         "mode": "full",
         "summary": "Entry passes checked map event folding, branch ancestry, SQLite writes, skill routing and existing map and skill fixtures. The live engineering-blueprints map has no launchable quests but two waiting promotions.",
         "files_read": [
-          "src/map/quest_map.ml",
-          "src/map/map_store.ml",
-          "src/map/quest_map_io.ml",
-          "skills/induct-map/SKILL.md",
-          "test/map.sh",
-          "test/skills.sh"
+          "src/map/quest_map.ml", "src/map/map_store.ml",
+          "src/map/quest_map_io.ml", "skills/induct-map/SKILL.md",
+          "test/map.sh", "test/skills.sh"
         ],
         "sota_refs": [
           {
@@ -97,8 +91,7 @@
           "format": "ascii",
           "lines": [
             "read -> work -> verify -> pass -> read",
-            "          |           |",
-            "       park       stop if red"
+            "          |           |", "       park       stop if red"
           ]
         }
       ],
@@ -235,8 +228,7 @@
           "done_when": "Derive active wave membership from dependencies and passed merge events. Show unrecorded integrations, reject invalid or partial passes and make exact merge/pass retries harmless. Use the integration branch and serialize writes.",
           "trace": [
             "src/map, test/map.sh, test/unit/test_map.ml or test/sqlite-engine-e2e.sh",
-            "#146",
-            "#147"
+            "#146", "#147"
           ]
         }
       },
@@ -247,9 +239,7 @@
         "tldr": "Run all remaining waves and batch required input while preserving interactive and one-wave runs.",
         "kind": "code",
         "lane": "micro",
-        "depends_on": [
-          "node-map-1-guard-wave-checkpoints"
-        ],
+        "depends_on": [ "node-map-1-guard-wave-checkpoints" ],
         "intent": "Update routing, map execution, quest cross-references and the interactive overlay. Test the rendered policy for advisory continuation, required action, gate failure, no progress, one-wave mode and terminal preview.",
         "output": "skills/induct*, test/skills.sh",
         "acceptance": {
@@ -259,11 +249,7 @@
             "make check; make check-full"
           ],
           "done_when": "Update routing, map execution, quest cross-references and the interactive overlay. Test the rendered policy for advisory continuation, required action, gate failure, no progress, one-wave mode and terminal preview.",
-          "trace": [
-            "skills/induct*, test/skills.sh",
-            "#146",
-            "#147"
-          ]
+          "trace": [ "skills/induct*, test/skills.sh", "#146", "#147" ]
         }
       }
     ]
