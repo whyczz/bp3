@@ -683,14 +683,20 @@ module Review = struct
   (* Only self-contained Make producers are resolvable. Do not execute
      Make to discover dependencies while inspecting an unreviewed tree. *)
   let indirect_make bytes =
-    String.split_on_char '\n' bytes |> List.exists (fun line ->
-      let line = String.trim line in
-      let directive = Str.string_match
-        (Str.regexp "^[-s]?include[ \t]+\\|^-?load[ \t]+") line 0 in
+    let target = Str.regexp "^[a-zA-Z0-9_.-]+:[ a-zA-Z0-9_.-]*$" in
+    let assignment = Str.regexp "^\\(export[ ]+\\)?[A-Z_]+ *[:?]?=" in
+    let direct line =
       let words = Str.split (Str.regexp "[^a-zA-Z0-9_]+") line in
-      not (String.starts_with ~prefix:"#" line) &&
-      (directive || List.exists (fun word ->
-        List.mem (String.lowercase_ascii word) ["make";"gmake";"bmake";"eval"]) words))
+      not (List.exists (fun word ->
+        List.mem (String.lowercase_ascii word) ["make";"make_command";"gmake";"bmake";"eval"]) words) in
+    let supported raw =
+      let line = String.trim raw in
+      not (String.ends_with ~suffix:"\\" line) &&
+      (line = "" || String.starts_with ~prefix:"#" line ||
+       Str.string_match target line 0 ||
+       (direct line && (String.starts_with ~prefix:"\t" raw ||
+                        Str.string_match assignment line 0))) in
+    not (List.for_all supported (String.split_on_char '\n' bytes))
 
   let producers (r:review) command =
     let* required = producer_paths r command in

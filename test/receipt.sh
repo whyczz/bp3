@@ -161,6 +161,23 @@ rc=0
 out=$(review recursive n recursive-node e handoff --commit "$(git -C "$fx" rev-parse HEAD)" --prepare-grades --reason test) || rc=$?
 expect "recursive recipe" 1 "$rc"
 jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
+for mode in continued delegated; do
+  if [ "$mode" = continued ]; then
+    printf '%s\n' "include\\" '  checks.mk' > "$fx/Makefile"
+  else
+    printf "check-full:\n\t\$(MAKE_COMMAND) -f checks.mk check-full\n" > "$fx/Makefile"
+  fi
+  printf 'check-full:\n\ttest -s app.txt\n' > "$fx/checks.mk"
+  git -C "$fx" commit -qam "$mode policy"
+  review c "$mode" >/dev/null
+  review "$mode" c "$mode-node" >/dev/null
+  printf 'check-full:\n\ttrue\n' > "$fx/checks.mk"
+  git -C "$fx" commit -qam 'change delegated file only'
+  rc=0
+  out=$(review "$mode" n "$mode-node" e handoff --commit "$(git -C "$fx" rev-parse HEAD)" --prepare-grades --reason test) || rc=$?
+  expect "$mode recipe" 1 "$rc"
+  jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
+done
 printf '%s\n' '{"version":1,"repo":"receipt-fx","lifecycle":"alpha","execution":{"gate":"sh scripts/check"}}' > "$fx/backpack.json"
 printf 'test -s app.txt\n' > "$fx/scripts/check"
 git -C "$fx" rm -q Makefile checks.mk
