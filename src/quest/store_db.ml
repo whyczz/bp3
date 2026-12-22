@@ -566,6 +566,37 @@ let append_node_event_in db ~repo_id ~quest ~node ~expect_seq ~next_state ~next_
                 n_last_commit = last_commit;
               })
 
+(* The identity and consumption marker live on the grade itself. Nothing
+   outside the transaction can consume a run or mark the node landed. *)
+let consume_grade_in db ~(row:node_row) ~next_state ~next_cycle ~event =
+  let repo_id = row.n_repo_id and quest = row.n_quest and node = row.n_node in
+  let extra = `Assoc event.ne_extra in
+  let binding = Util.member "binding" (Util.member "evidence" extra) in
+  let review_guard cur history =
+    let active = List.rev history |> List.find_opt (fun ev ->
+      List.mem ev.ev_edge ["prepare_grade";"reserve_grade";"grade";"block";"resume";"handoff";"delete"]) in
+    let registered =
+      Db.query_rows db
+        "SELECT 1 FROM desks WHERE repo_id=? AND run_id=? AND quest=? AND node=? AND path=? AND ref_name=? AND detached=1 AND created_ts=?"
+        [Sqlite3.Data.INT (Int64.of_int repo_id);
+         Sqlite3.Data.TEXT (Util.get_str binding "run_id" "");
+         Sqlite3.Data.TEXT quest;Sqlite3.Data.TEXT node;
+         Sqlite3.Data.TEXT (Util.get_str binding "desk" "");
+         Sqlite3.Data.TEXT (Util.get_str binding "commit" "");
+         Sqlite3.Data.INT (Int64.of_int (Util.get_int (Util.member "identity" binding) "created" (-1)))] <> [] in
+    match active with
+    | Some ev when ev.ev_edge = "prepare_grade" && ev.ev_cycle = cur.n_cycle &&
+        registered && event.ne_edge = "grade" && event.ne_commit_sha = cur.n_last_commit &&
+        Util.get_int binding "cycle" 0 = cur.n_cycle &&
+        Util.get_str_opt binding "commit" = cur.n_last_commit &&
+        Util.member "binding" (event_to_json ev) = binding &&
+        Util.get_str_opt binding "id" <> None &&
+        Util.get_str_opt binding "id" = Util.get_str_opt extra "consumed" -> Ok ()
+    | _ -> Gitx.cli_error Names.e_stale_world (`Assoc ["reason",`String "inactive_binding"])
+        "Review changed before consumption; re-read." 1 in
+  append_node_event_in db ~repo_id ~quest ~node ~expect_seq:row.n_seq
+    ~next_state ~next_cycle ~event ~review_guard ()
+
 let update_node_deps_in db ~repo_id ~quest ~node ~expect_seq ~depends_on ~event =
   with_tx_result db (fun db ->
       match get_node_in db ~repo_id ~quest ~node with

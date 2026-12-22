@@ -5,7 +5,7 @@
 open Gitx
 
 type flags = {
-  reason : string option; commit : string option; verdict : string option;
+  evidence : string option; reason : string option; commit : string option; verdict : string option;
   target : string option; typ : string option; kind : string option;
   depends_on : string option; fmt : string option; verify_verdict : string option;
   mechanical : bool; allow_protected : bool;
@@ -139,7 +139,7 @@ let parse_flags args =
            | Error msg -> usage msg)
     | _ -> usage ("unknown flag --" ^ name)
   in
-  loop { reason = None; commit = None; verdict = None; target = None;
+  loop { evidence = None; reason = None; commit = None; verdict = None; target = None;
          typ = None; kind = None; depends_on = None; fmt = None;
          verify_verdict = None; mechanical = false; allow_protected = false;
          max_iterations = None; outcome = None; note = None;
@@ -160,6 +160,26 @@ let split_flags args =
   let (pos, fl) = go [] [] args in
   (pos, parse_flags fl)
 
+(* Evidence belongs to the grade edge, never to the generic quest flags.
+   Validate the edge grammar before delegating shared value decoding. *)
+let edge_flags edge args =
+  if edge <> "grade" then split_flags args else
+  let rec collect evidence rev = function
+    | [] -> evidence,List.rev rev
+    | "--mechanical"::tail -> collect evidence ("--mechanical"::rev) tail
+    | (("--evidence"|"--verdict"|"--verify-verdict"|"--rule-ids"|"--release-desk"|
+        "--reason"|"--commit"|"--format") as flag)::v::tail
+        when String.trim v <> "" && not (String.starts_with ~prefix:"--" v) ->
+        if flag <> "--evidence" then collect evidence (v::flag::rev) tail
+        else if evidence <> None then usage "duplicate flag --evidence"
+        else collect (Some v) rev tail
+    | f::tail when String.starts_with ~prefix:"--format=" f -> collect evidence (f::rev) tail
+    | flag::_ -> usage ("misplaced grade flag or missing value: " ^ flag) in
+  let evidence,shared = collect None [] args in
+  let parsed = parse_flags shared in
+  (match parsed.verdict with None | Some ("ship"|"needs_fix") -> () | _ -> usage "invalid verdict");
+  (match parsed.verify_verdict with None | Some ("pass"|"fail") -> () | _ -> usage "invalid verification");
+  [],{parsed with evidence}
 
 let parse_dep_list = function
   | Some s when s <> "" ->

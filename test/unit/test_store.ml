@@ -869,6 +869,48 @@ let case_store_db_quest_node_crud_and_atomic_rollback _ =
       assert_equal ~printer:string_of_int 1
         (List.length (Store_db.read_metrics_in db ~repo_id ~quest:"demo-q" ~node:"node-1-a")))
 
+let case_consume_grade _ =
+  with_mem_repo_db (fun db repo_id ->
+    let quest = "grade" and node = "n" and ts = "2026-12-05T00:00:00Z" in
+    let ok = function Ok x -> x | Error e -> assert_failure e.Gitx.ce_code in
+    ignore (ok (Store_db.create_quest_in db ~repo_id ~slug:quest ~goal_type:"default"
+      ~depends_on:[] ~ts ~event:(mk_ev "create") ()));
+    ignore (ok (Store_db.create_node_in db ~repo_id ~quest ~node ~kind:"code" ~lane:"standard"
+      ~depends_on:[] ~ts ~event:(mk_ev "create")));
+    let events () = Store_db.read_node_events_in db ~repo_id ~quest ~node in
+    let handoff = ok (Store_db.append_node_event_in db ~repo_id ~quest ~node ~expect_seq:1
+      ~next_state:"handed_off" ~next_cycle:1 ~next_last_commit:"abc"
+      ~event:(mk_ev ~from_st:"todo" ~to_st:"handed_off" ~commit_sha:"abc" "handoff") ()) in
+    let run = Store.grade_run_id ~node ~cycle:1 ~attempt:1 in
+    let binding = `Assoc ["id",`String "b";"quest",`String quest;"node",`String node;
+      "cycle",`Int 1;"attempt",`Int 1;"run_id",`String run;"commit",`String "abc";
+      "desk",`String "/grade";"identity",`Assoc ["created",`Int 12]] in
+    let step row step = ok (Store.append_attempt_in db ~row ~id:(fixed_id None) ~attempt:1 step) in
+    let row = step (step handoff Reserve) (Prepare binding) in
+    let cast row =
+      let event = mk_ev ~from_st:"handed_off" ~to_st:"landed" ~commit_sha:"abc"
+        ~verdict:"ship" ~extra:["consumed",`String "b";"evidence",`Assoc ["binding",binding]] "grade" in
+      Store_db.consume_grade_in db ~row ~next_state:"landed" ~next_cycle:1 ~event in
+    let before = events () in
+    assert_bool "no registered desk" (Result.is_error (cast row));
+    Db.exec_params db
+      "INSERT INTO desks(repo_id,run_id,kind,quest,node,path,ref_name,detached,created_ts) VALUES (?,?,'grade','grade','n','/grade','abc',1,12)"
+      [Sqlite3.Data.INT (Int64.of_int repo_id);Sqlite3.Data.TEXT run];
+    Db.exec_sql db "CREATE TEMP TRIGGER abort_grade BEFORE UPDATE ON nodes BEGIN SELECT RAISE(ABORT,'rollback before update'); END";
+    (try ignore (cast row); assert_failure "write did not abort" with Db.Error _ -> ());
+    Db.exec_sql db "DROP TRIGGER abort_grade";
+    assert_equal before (events ());
+    assert_equal (Some row) (Store_db.get_node_in db ~repo_id ~quest ~node);
+    assert_equal "landed" (ok (cast row)).n_state;
+    (match cast row with
+     | Error e -> assert_equal Names.e_stale_world e.Gitx.ce_code
+     | Ok _ -> assert_failure "stale sequence consumed twice");
+    assert_equal Store.Idle (Store.review_state (events ())).preparation;
+    assert_equal 5 (List.length (events ()));
+    let last = Store_db.event_to_json (List.hd (List.rev (events ()))) in
+    assert_equal binding (Util.member "binding" (Util.member "evidence" last));
+    assert_equal (`String "b") (Util.member "consumed" last))
+
 let case_review_reservations _ =
   with_mem_repo_db (fun db repo_id ->
     let quest = "q" and node = "n" and ts = "2026-12-05T00:00:00Z" in
@@ -1436,6 +1478,7 @@ let () =
        "case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges" >:: case_history_of_text_folds_revisions_grades_cycles_and_legacy_edges;
        QCheck_ounit.to_ounit2_test law_history_of_text_preserves_order_and_graded_cycles;
        "case_store_db_quest_node_crud_and_atomic_rollback" >:: case_store_db_quest_node_crud_and_atomic_rollback;
+       "case_consume_grade" >:: case_consume_grade;
        "case_review_reservations" >:: case_review_reservations;
        "case_store_db_seq_cas_and_statusline_cache" >:: case_store_db_seq_cas_and_statusline_cache;
        "case_store_db_commit_changes_none_not_cached" >:: case_store_db_commit_changes_none_not_cached;
