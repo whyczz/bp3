@@ -111,4 +111,29 @@ if echo "$err_out" | grep -q "already running"; then
 fi
 n=$((n + 2))
 
+# The approved producer, not just its label, must survive the candidate.
+export BP3_DB="$work/review.sqlite" BP3_DESKS_DIR="$work/review-desks"
+mkdir -p "$fx/plans"
+cp "$repo/plans/default.yaml" "$fx/plans/"
+printf '%s\n' '{"version":1,"repo":"receipt-fx","lifecycle":"alpha","execution":{"gate":"make check-full"}}' > "$fx/backpack.json"
+printf 'check-full:\n\ttest -s app.txt\n' > "$fx/Makefile"
+git -C "$fx" add plans/default.yaml Makefile backpack.json
+git -C "$fx" commit -qm policy
+review() { (cd "$fx" && BP3_ROOT="$fx" "$repo/_build/default/src/quest/main.exe" q "$@"); }
+review c producer >/dev/null
+for change in recipe receipt gate; do
+  review producer c "$change-node" >/dev/null
+  case "$change" in
+    recipe) printf 'check-full:\n\ttrue\n' > "$fx/Makefile" ;;
+    receipt) printf '#!/bin/sh\nexit 0\n' > "$fx/scripts/receipt" ;;
+    gate) printf '%s\n' '{"version":1,"repo":"receipt-fx","lifecycle":"alpha","execution":{"gate":"true"}}' > "$fx/backpack.json" ;;
+  esac
+  git -C "$fx" commit -qam "replace $change"
+  rc=0
+  out=$(review producer n "$change-node" e handoff --commit "$(git -C "$fx" rev-parse HEAD)" --prepare-grades --allow-protected --reason test) || rc=$?
+  expect "$change parks" 1 "$rc"
+  jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
+  git -C "$fx" revert --no-edit HEAD >/dev/null
+done
+
 echo "receipt tests: ok ($n assertions)"

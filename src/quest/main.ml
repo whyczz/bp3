@@ -612,7 +612,7 @@ module Review = struct
     if Some id <> get_opt binding "id" || List.length launches <> List.length roles ||
        duplicate (List.map (fun d -> d.specialist) launches) || duplicate children ||
        not (List.for_all matches launches) then Error ["inconsistent dispatch"]
-    else Ok (launches,children)
+    else Ok (launches,children,raw)
 
   let previous state =
     let collect acc binding =
@@ -620,7 +620,7 @@ module Review = struct
       if Util.get_int binding "cycle" 0 <> state.review_cycle then Ok ids
       else if Util.member "previous" binding <> strings ids then untrusted ["changed dispatch history"]
       else
-        let* _,children = dispatch binding |> trust in
+        let* _,children,_ = dispatch binding |> trust in
         if Grade_evidence.duplicate (ids @ children) then untrusted ["reused child"]
         else Ok (ids @ children) in
     List.fold_left collect (Ok []) (List.rev state.bindings)
@@ -651,11 +651,173 @@ module Review = struct
       brief_path,rendered,fields,stub in
     Ok (List.map role r.roles)
 
-  let publish row id attempt (r:review) previous gate_command =
+  let safe_path path =
+    Filename.is_relative path && not (String.contains path '\000') &&
+    List.for_all (fun part -> not (List.mem part ["";".";".."])) (String.split_on_char '/' path)
+
+  let producers (r:review) command =
+    let first = String.split_on_char ' ' r.gate |> List.hd in
+    let required =
+      if command = "./scripts/receipt" then ["scripts/receipt";"scripts/red-first";"Makefile"]
+      else if first = "make" then ["Makefile"]
+      else if String.starts_with ~prefix:"./" first then [String.sub first 2 (String.length first-2)]
+      else [] in
+    let request = r.request in
+    let* candidate = read request.commit Layout.manifest_file in
+    let* manifest = require Layout.manifest_file (bytes candidate) in
+    let* cfg = Backpack.parse manifest |> Result.map_error (fun m -> [m]) in
+    if cfg.execution_gate <> Some r.gate then park "gate changed" else
+    let one path =
+      let* () = if safe_path path then Ok () else park path in
+      let* original = read request.revision path in
+      let* candidate = read request.commit path in
+      let* original = require path original in
+      let* candidate = require path candidate in
+      if original.mode <> candidate.mode || original.bytes <> candidate.bytes ||
+         (path <> "Makefile" && candidate.mode <> "100755") then park path
+      else Ok (path,original) in
+    Grade_evidence.Observations.traverse one required
+
+  let verify_producers desk files =
+    let check (path,(blob:Blueprint.blob)) =
+      let file = Filename.concat desk path in
+      if Unix.realpath file <> Filename.concat (Unix.realpath desk) path ||
+         (Unix.lstat file).st_kind <> Unix.S_REG then untrusted [path] else
+      let* bytes = read_file_r file in
+      if bytes = blob.bytes then Ok () else untrusted [path] in
+    result_iter check files
+
+  let receipt_facts commit =
+    let git args =
+      let out,rc = git_out args in
+      if rc = 0 then Ok out else Error ["receipt git read"] in
+    let* subject = git ["show";"-s";"--format=%s";commit] in
+    let header = "receipt " ^ Brief.short commit ^ " " ^ subject in
+    let open Grade_evidence.Observations in
+    let* roots = git ["rev-list";"--parents";"-n";"1";commit] in
+    if roots = commit then Ok {header;delta="tests: initial commit";na=Some "root commit";green=None}
+    else
+      let diff flags paths = git (["diff"] @ flags @ [commit^"^";commit;"--"] @ paths) in
+      let* stats = diff ["--numstat"] ["test/";"extensions/bp3/test/"] in
+      let lines raw = String.split_on_char '\n' raw |> List.filter ((<>) "") in
+      let count s = Option.value (int_of_string_opt s) ~default:0 in
+      let files,added,deleted = List.fold_left (fun ((n,a,d) as acc) line ->
+        match String.split_on_char '\t' line with
+        | plus::minus::_ -> n+1,a+count plus,d+count minus
+        | _ -> acc) (0,0,0) (lines stats) in
+      let delta = Printf.sprintf "tests: %d file(s) changed (+%d/-%d lines under test/)" files added deleted in
+      let* changed = diff ["--name-only";"--diff-filter=AM"] [] in
+      let* all = diff ["--name-only"] [] in
+      let test p = String.starts_with ~prefix:"test/" p ||
+        List.exists (fun suffix -> String.ends_with ~suffix p) ["_test.ml";"_test.sh";".test.ts"] ||
+        (String.starts_with ~prefix:"test_" (Filename.basename p) && Filename.check_suffix p ".ml") in
+      let tests = List.filter test (lines changed) in
+      let runnable p = String.starts_with ~prefix:"test/unit/" p ||
+        (String.starts_with ~prefix:"test/" p && Filename.check_suffix p ".sh") in
+      let na = if tests = [] then Some "no test files changed"
+        else if List.exists runnable tests then None else Some "no runnable test suite matched" in
+      let kind k = String.starts_with ~prefix:(k^":") subject || String.starts_with ~prefix:(k^"(") subject in
+      let green = if kind "refactor" then Some "refactor"
+        else if kind "test" && List.for_all test (lines all) then Some "test-only" else None in
+      Ok {header;delta;na;green}
+
+  let invalid details =
+    let reason = match details with
+      | (("duplicate"|"missing"|"unexpected_role"|"replay") as name)::_ -> name
+      | _ -> "invalid_proof" in
+    let code = if List.mem "commit_mismatch" details then Names.e_commit_mismatch else Names.e_invalid_spec in
+    cli_error code (`Assoc ["reason",json_str reason;"details",strings details])
+      "Retain complete original proof for this prepared attempt." 1
+
+  let checked = function Ok v -> Ok v | Error details -> invalid details
+
+  let verify_briefs binding =
+    let roles = match Util.member "roles" binding with `List xs -> xs | _ -> [] in
+    let check role =
+      let path = Util.get_str role "brief_path" "" in
+      if not (regular path) then invalid ["missing";path] else
+      let* rendered = read_file_r path in
+      if get_opt role "sha256" = Some (Blueprint.sha256 rendered) &&
+         get_opt role "brief_digest" = Some (Brief.digest_of rendered)
+      then Ok () else invalid ["brief_digest";path] in
+    result_iter check roles
+
+  let read_index binding path =
+    let dir = Util.get_str binding "directory" "" in
+    let name = Filename.basename path in
+    if path <> Filename.concat dir name || name <> "evidence.json" then invalid ["index path"]
+    else
+      let* raw = artifact binding name |> checked in
+      let* idx = Json_decode.run_string Grade_evidence.Observations.index raw |> checked in
+      if Some idx.commit <> get_opt binding "commit" then invalid ["commit_mismatch"]
+      else if Some idx.binding <> get_opt binding "id" then invalid ["replay"]
+      else Ok idx
+
+  let verify_files (r:review) binding idx previous command =
+    let open Grade_evidence in
+    let open Observations in
+    let* launches,_,dispatch_bytes = dispatch binding |> checked in
+    let* () = if List.exists (fun d -> d.child = "not-launched") launches then invalid ["missing"] else Ok () in
+    let* names = references ~required:r.required launches idx |> checked in
+    let* raw = artifact binding "retained.json" |> checked in
+    let* id,hashes = Json_decode.run_string (retained names) raw |> checked in
+    let* () = if id <> idx.binding then invalid ["replay"] else Ok () in
+    let read_file name = if name = "dispatch.json" then Ok dispatch_bytes else artifact binding name in
+    let* files = collect ~read:read_file ~hashes |> checked in
+    let* packet,runs = unpack ~files ~binding:id ~commit:idx.commit ~launches |> checked in
+    let* receipt = if command = "./scripts/receipt" then
+        let+ facts = receipt_facts idx.commit |> checked in Some facts
+      else Ok None in
+    let blob path = if safe_path path then
+      match read idx.commit path with Ok b -> bytes b | Error _ -> None else None in
+    let desk = Util.get_str binding "desk" "" in
+    let* answers,gate_passed,checks = inspect ~desk ~blob ~previous ~launches
+      ~binding:id ~packet ~runs ~review:r ~command ~receipt |> checked in
+    let workload = List.assoc_opt "workload.json" files in
+    let expected = Workload_evidence.{binding=id; revision=idx.commit;
+      baseline=get_opt (Util.member "basis" binding) "baseline"} in
+    let support = match workload with None -> Ok () | Some raw ->
+      support ~binding:id ~required:r.required raw (List.assoc "measurements.json" files) in
+    let errors = match support with Ok () -> [] | Error es -> es in
+    let* decision = match aggregate ~policy:r.policy ~roles:(List.map fst r.roles)
+      ~acceptance:r.acceptance ~checks ~gate_passed ~required:r.required ~expected ~workload answers with
+      | Error (Owner_class es) -> cli_error Names.e_human_required
+          (`Assoc ["reason",json_str "owner_class"; "details",strings (es @ errors)])
+          "Block for human review." 1
+      | Error (Invalid_proof es) -> invalid (es @ errors)
+      | Ok _ when errors <> [] -> invalid errors
+      | Ok d -> Ok d in
+    let results = List.map (fun d -> `Assoc ["child_id",json_str d.child;
+      "brief_digest",json_str d.digest; "answer",Yojson.Safe.from_string (List.assoc (result_name d) files)]) launches in
+    let evidence = `Assoc ["binding",binding; "results",`List results;
+      "gate_passed",`Bool gate_passed; "checks",`List (List.map (fun (name,ok) ->
+        `Assoc ["check",json_str name;"passed",`Bool ok]) checks);
+      "retained",Yojson.Safe.from_string raw] in
+    Ok (decision,evidence)
+
+  (* Staged verifier: the next node connects both grade finish paths. *)
+  let _verify_observations ~row ~s ~history ~path binding =
+    let* knobs,r,command = approved row s history in
+    let* index = read_index binding path in
+    let* () = if command = "./scripts/receipt" && Sys.getenv_opt "BP3_RECEIPT_GATE" <> None
+      then invalid ["receipt override"] else Ok () in
+    let state = review_state history in
+    let* prior = match state.bindings with
+      | current::rest when current = binding -> previous {state with bindings=rest}
+      | _ -> invalid ["replay"] in
+    let* () = if strings prior = Util.member "previous" binding then Ok () else invalid ["changed history"] in
+    let* () = verify_briefs binding in
+    let* files = producers r command |> trust in
+    let* () = verify_producers (Util.get_str binding "desk" "") files in
+    let+ decision,evidence = verify_files r binding index prior command in
+    knobs,decision,evidence
+
+  let publish row id attempt (r:review) previous gate_command producers =
     let q = r.request in
     let run_id = grade_run_id ~node:q.node ~cycle:q.cycle ~attempt in
     let* record,identity = Worktree.fresh_grade ~quest:q.quest ~node:q.node ~run_id ~commit:q.commit in
     let desk = record.Worktree.r_path in
+    let* () = verify_producers desk producers in
 
     let* rendered = render r ~desk ~attempt ~gate_command
       |> trust in
@@ -692,9 +854,10 @@ module Review = struct
           Store_db.stale_world_err ~quest ~node ~expected_seq:seq ~actual_seq:row.n_seq
       | _ -> Ok () in
     let* _,r,command = approved row s history in
+    let* files = producers r command |> trust in
     let* previous = previous (review_state history) in
     let* reserved = append row id attempt Reserve in
-    publish reserved id attempt r previous command
+    publish reserved id attempt r previous command files
 
   let run ~quest ~node ~attempt ~id ~expect_seq =
     let result =

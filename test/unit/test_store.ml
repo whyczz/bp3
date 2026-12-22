@@ -1266,6 +1266,12 @@ let grade_decision _ =
     definition={o.definition with check_id="warm_scan";
       workload={o.definition.workload with phase=Blueprint.Warm}}} in
   let pass = series ~phase:"warm" ~check:"warm_scan" ~digest:warm.definition_digest 50 50 in
+  let recovery = {o.definition with workload={o.definition.workload with phase=Blueprint.Recovery}} in
+  let sample = Workload_evidence.{fixture="fx";environment="env";phase=Blueprint.Recovery;
+    operation="read";concurrency=2;offered=["read",5];value=Count 50} in
+  assert_bool "missing recovery timing" (not (Observations.recovery recovery sample None));
+  assert_bool "reversed timing" (not (Observations.recovery recovery sample (Some (5,3))));
+  assert_bool "ordered recovery" (Observations.recovery recovery sample (Some (3,5)));
   let combined = packet ~extra:[pass] 101 in
   let both = Result.get_ok (decide ~required:(warm::required) ~workload:combined ship) in
   assert_equal ~msg:"warm pass cannot mask cold breach" ("needs_fix","fail")
@@ -1281,6 +1287,30 @@ let grade_decision _ =
   | Error (Invalid_proof errors) -> assert_bool "noise retains breach"
       (List.mem "q1/queue/scan: breach" errors && List.mem "q1/queue/scan: noisy" errors)
   | _ -> assert_failure "noisy proof accepted"
+
+let grade_observations _ =
+  let open Grade_evidence.Observations in
+  let header = "receipt 1234567 fix: gate" in
+  let delta = "tests: 1 file(s) changed (+2/-0 lines under test/)" in
+  let expected = {header;delta;green=None;na=None} in
+  let command = "./scripts/receipt" in
+  let gate = {command;exit=0;output="";checks=[];probe=false} in
+  let run exit rc red = {gate with exit; output=String.concat "\n"
+    [header;"check-full: rc="^rc^" result";"red-first: "^red;delta;""]} in
+  let verify = receipt_result expected in
+  let reject x = assert_bool "not a measurement" (Result.is_error (verify x)) in
+  assert_equal (Ok true) (verify (run 0 "0" "red (ocaml)"));
+  assert_equal (Ok false) (verify (run 1 "2" "red (ocaml)"));
+  assert_equal (Ok false) (verify (run 1 "0" "FAIL (changed tests passed on parent abc1234)"));
+  reject (run 0 "2" "red (ocaml)");
+  reject (run 1 "0" "red (ocaml)");
+  reject (run 0 "0" "n/a (no test files changed)");
+  reject {gate with exit=2;output="receipt: another ./scripts/receipt is already running"};
+  reject {gate with output="GATE: exit 0"};
+  let files = ["gate",Blueprint.sha256 "pass"] in
+  assert_bool "changed after retention" (Result.is_error (collect ~hashes:files ~read:(fun _ -> Ok "fail")));
+  assert_equal (Ok true) (gate_result ~command:"./host" ~receipt:None {gate with command="./host"});
+  assert_bool "gate label alone" (Result.is_error (gate_result ~command:"./host" ~receipt:None gate))
 
 let grade_roles _ =
   let open Grade_evidence in
@@ -1325,6 +1355,7 @@ let () =
     ("store" >::: [
        "grade_basis" >:: grade_basis;
        "grade_decision" >:: grade_decision;
+       "grade_observations" >:: grade_observations;
        "grade_roles" >:: grade_roles;
        "case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time" >:: case_fold_walks_create_handoff_grade_land_one_prefix_at_a_time;
        "case_fold_reads_a_legacy_submitted_line_as_handed_off" >:: case_fold_reads_a_legacy_submitted_line_as_handed_off;

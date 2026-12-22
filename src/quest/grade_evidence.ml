@@ -287,3 +287,160 @@ let assert_flags d ~verdict ~verify ~mechanical ~rules =
   if agrees d.outcome verdict && agrees d.verification verify &&
      (not mechanical || d.all_mechanical) && agrees d.rules (Option.map (List.sort String.compare) rules)
   then Ok d else Error (Invalid_proof ["aggregate mismatch"])
+
+(* Collection and verification use different files. The caller's index never
+   supplies hashes or child IDs; the coordinator seals the exact bytes. *)
+module Observations = struct
+  type index = { version:int; binding:string; commit:string; results:string list;
+                 captures:string; workload:string option }
+  let index : index Json_decode.t = strict_object ~scope:"evidence"
+    ~allowed:["version";"binding";"commit";"results";"captures";"workload"]
+    (let+ version = number "version" and+ binding = exact "binding" and+ commit = exact "commit"
+     and+ results = string_list_field ~allow_empty:false "results"
+     and+ captures = exact "captures" and+ workload = opt_field "workload" (string ~field:"workload") in
+     {version;binding;commit;results;captures;workload})
+
+  type capture = { command:string; exit:int; output:string; checks:string list; probe:bool }
+  let capture : capture Json_decode.t = strict_object ~scope:"capture" ~allowed:["command";"exit";"output";"checks";"probe"]
+    (let+ command = exact "command" and+ exit = number "exit"
+     and+ output = field "output" (string ~field:"output")
+     and+ checks = string_list_field ~allow_empty:true "checks" and+ probe = flag "probe" in
+     {command;exit;output;checks;probe})
+  let captures : (string * string * string * Yojson.Safe.t * capture list) Json_decode.t = strict_object ~scope:"captures"
+    ~allowed:["binding";"child_id";"head";"receipt_override";"runs"]
+    (let+ id = exact "binding" and+ child = exact "child_id" and+ head = exact "head"
+     and+ override = field "receipt_override" value
+     and+ runs = field "runs" (non_empty_list ~field:"runs" (fun _ -> capture)) in
+     id,child,head,override,runs)
+
+  let retained names =
+    let digest name = field name (with_check Blueprint.valid_digest
+      (fun _ -> "invalid digest: " ^ name) (string ~field:name)) in
+    let files = List.fold_right (fun name rest ->
+      let+ hash = digest name and+ rest = rest in (name,hash)::rest) names (succeed []) in
+    strict_object ~scope:"retained" ~allowed:["binding";"files"]
+      (let+ id = exact "binding" and+ hashes = field "files"
+        (strict_object ~scope:"files" ~allowed:names files) in id,hashes)
+
+  let result_name d = Backpack.grade_role_to_string d.specialist ^ ".json"
+  let result_names launches = List.map result_name launches
+  let references ~required launches idx =
+    let names = result_names launches in
+    let workload = if required = [] then [] else ["workload.json";"measurements.json"] in
+    if duplicate (idx.captures::idx.results @ Option.to_list idx.workload) then Error ["duplicate"]
+    else if idx.version <> 1 || idx.captures <> "captures.json" ||
+            idx.workload <> List.nth_opt workload 0 then Error ["invalid_proof"]
+    else if List.exists (fun name -> not (List.mem name names)) idx.results then Error ["unexpected_role"]
+    else if List.length names <> List.length idx.results then Error ["missing"]
+    else Ok ("dispatch.json"::"captures.json"::names @ workload)
+
+  type receipt = { header:string; delta:string; na:string option; green:string option }
+  let receipt_result expected (c:capture) =
+    let bad = Error ["incomplete or inconsistent receipt"] in
+    let detail prefix s = String.starts_with ~prefix s && String.ends_with ~suffix:")" s &&
+      String.length s > String.length prefix + 1 in
+    match String.split_on_char '\n' c.output with
+    | [header;gate;red;delta;""] when header = expected.header && delta = expected.delta ->
+        (match String.split_on_char ' ' gate with
+         | "check-full:"::rc::summary when String.trim (String.concat " " summary) <> "" ->
+             let code = List.init 256 (fun n -> "rc=" ^ string_of_int n) in
+             let failed = detail "red-first: FAIL (" red in
+             let valid = match expected.na with
+               | Some why -> red = "red-first: n/a (" ^ why ^ ")"
+               | None -> failed || (match expected.green with
+                 | None -> detail "red-first: red (" red
+                 | Some why -> red = "red-first: green (" ^ why ^ ")") in
+             let pass = rc = "rc=0" && not failed in
+             if valid && List.mem rc code && c.exit = (if pass then 0 else 1)
+             then Ok pass else bad
+         | _ -> bad)
+    | _ -> bad
+
+  let gate_result ~command ~receipt (gate:capture) =
+    if gate.command <> command || gate.exit < 0 || gate.exit > 255 then Error ["gate command or exit"]
+    else match receipt with
+      | None -> Ok (gate.exit = 0)
+      | Some expected -> receipt_result expected gate
+
+  (* Independently captured samples include the applied load and environment.
+     Recovery observations also need ordered timestamps for each side. *)
+  let timing : (int * int) Json_decode.t = strict_object ~scope:"timing" ~allowed:["start_ms";"recovered_ms"]
+    (let+ start = number "start_ms" and+ recovered = number "recovered_ms" in start,recovered)
+  let measurement : (Workload.key * Yojson.Safe.t * (int * int) option * (int * int) option) Json_decode.t = strict_object ~scope:"measurement"
+    ~allowed:["quest";"component";"check";"pair";"baseline_time";"candidate_time"]
+    (let+ key = Workload_evidence.series_key and+ pair = field "pair" value
+     and+ base = opt_field "baseline_time" timing and+ candidate = opt_field "candidate_time" timing in
+     key,pair,base,candidate)
+  let measurements : (string * (Workload.key * Yojson.Safe.t * (int * int) option * (int * int) option) list) Json_decode.t = strict_object ~scope:"measurements" ~allowed:["binding";"samples"]
+    (let+ id = exact "binding" and+ samples = field "samples"
+      (list_items ~field:"samples" (fun _ -> measurement)) in id,samples)
+
+  let recovery (d:Blueprint.check) (side:Workload_evidence.side) time =
+    match d.workload.phase,d.metric.name,time with
+    | (Recovery,_,None | _,Recovery_time,None) -> false
+    | _,_,None -> true
+    | _,metric,Some (start,stop) -> start >= 0 && stop > start &&
+        (metric <> Recovery_time || side.value = Workload_evidence.Measure (float_of_int (stop-start)))
+
+  open Syntax.Result_syntax
+  let rec traverse f = function
+    | [] -> Ok []
+    | x::xs -> let* y = f x in let+ ys = traverse f xs in y::ys
+
+  let support ~binding ~required raw observations =
+    let* env = Workload_evidence.decode raw in
+    let* series = traverse Workload_evidence.decode_series env.series in
+    let* id,samples = run_string measurements observations in
+    let pairs = List.concat_map (fun (s:Workload_evidence.series) ->
+      List.map (fun pair -> s.key,pair) s.pairs) series in
+    let valid (key,raw,base,candidate) =
+      match List.find_opt (fun (o:Workload.obligation) -> o.key = key) required with
+      | None -> false
+      | Some o ->
+          match Workload_evidence.decode_pair o.definition.metric raw with
+          | Error _ -> false
+          | Ok p -> recovery o.definition p.baseline base && recovery o.definition p.candidate candidate in
+    if id = binding && List.sort compare pairs =
+        List.sort compare (List.map (fun (key,pair,_,_) -> key,pair) samples)
+       && List.for_all valid samples then Ok ()
+    else Error ["missing workload observations or recovery timing"]
+
+  let collect ~read ~hashes =
+    traverse (fun (name,hash) ->
+      let* bytes = read name in
+      if Blueprint.sha256 bytes <> hash then Error ["altered " ^ name]
+      else Ok (name,bytes)) hashes
+
+  let unpack ~files ~binding ~commit ~launches =
+    let* results = traverse (fun d ->
+      let raw = List.assoc (result_name d) files in
+      let* answer = run_string challenge raw in
+      if answer.role <> d.specialist then Error ["unexpected_role"]
+      else Ok {child_id=d.child;brief_digest=d.digest;answer}) launches in
+    let* id,child,head,override,runs = run_string captures (List.assoc "captures.json" files) in
+    if head <> commit then Error ["commit_mismatch"]
+    else if id <> binding || override <> `Null || not (List.exists (fun d ->
+      d.specialist = Backpack.Correctness && child = d.child) launches) then Error ["capture attribution"]
+    else Ok ({binding_id=binding;results},runs)
+
+  let inspect ~binding ~desk ~blob ~previous ~launches ~packet ~runs ~(review:Basis.review) ~command ~receipt =
+    let captured (r:run) = List.exists (fun (c:capture) ->
+      r.command = c.command && r.exit = c.exit && r.output = c.output &&
+      r.receipt = Blueprint.sha256 c.output) runs in
+    let* answers = verify ~binding ~desk ~dispatch:launches ~previous
+      ~blob ~captured packet |> Result.map_error (fun msg -> [msg]) in
+    match runs with
+    | [] -> Error ["missing"]
+    | gate::others ->
+        let* passed = gate_result ~command ~receipt gate in
+        let valid (c:capture) = c.exit >= 0 && c.exit <= 255 &&
+          List.for_all (fun check -> check = c.command ||
+            (c == gate && List.mem check [review.gate;command])) c.checks in
+        if not (List.for_all valid runs) ||
+           List.exists (fun (c:capture) -> c.command = command || c.command = review.gate) others ||
+           not (List.exists (fun (c:capture) -> c.probe) others)
+        then Error ["invalid acceptance or missing probe"] else
+        let checks = List.concat_map (fun (c:capture) ->
+          List.map (fun k -> k,c.exit = 0) c.checks) runs in
+        Ok (answers,passed,checks)
+end
