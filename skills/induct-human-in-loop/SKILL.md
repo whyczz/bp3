@@ -5,7 +5,7 @@ description: "Layer interactive human-in-the-loop confirmation pauses on top of 
 
 # Induct, human in the loop (overlay)
 
-Use when invoked as `/induct-human-in-loop [target]` to run a single quest or one map wave interactively with human confirmation pauses. By default, `/induct`, `/induct-quest`, and `/induct-map` run unattended under no-human rails; this overlay layers interactive pauses on top of them without duplicating their numbered procedures.
+Use when invoked as `/induct-human-in-loop [target]` to run a single quest or a map interactively with human confirmation pauses. By default, `/induct`, `/induct-quest`, and `/induct-map` run unattended under no-human rails; this overlay layers interactive pauses on top of them without duplicating their numbered procedures.
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
@@ -34,11 +34,11 @@ bp3 q approve --show
 ```
 - **Blocked, cycle-cap, constraints-class `needs_fix`, or scope changes:** stop immediately and report the owed decision or `/teach` pitch to the owner instead of parking and continuing.
 - **No subagent tool:** stop at `handed_off` and show the owner the commit, gate output, and diff stat; the owner judges and this session casts.
-- **Map wave confirmation (`induct-map`):** pause before preparing and launching Wave 1 quest desks to show `launchable` (plus `manual_ready`, `in_flight`, and `needs_framing`) and wait for the owner's nod.
+- **Map wave confirmation (`induct-map`):** pause before preparing or resuming each wave to show `launchable` (plus `manual_ready`, `in_flight`, and `needs_framing`) and wait for the owner's nod.
 - **Follow-up and Warden proposal disposal:** present concrete follow-ups and Warden proposals to the owner for explicit disposal instead of auto-applying `wave-auto` or eager follow-up commits.
 
 ## Rules
 
-- Every rule of `induct-quest` and `induct-map` still holds: one quest per session (or one map wave at a time), clean commits only, never attest (`BP3_DECIDER` stays unset), never `resume` or `delete`, never promote without explicit owner chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`) or manual `BP3_DECIDER=human bp3 release`, and never push.
+- Every rule of `induct-quest` and `induct-map` still holds: one quest per worker, one confirmation per wave, clean commits only, never attest (`BP3_DECIDER` stays unset), never `resume` or `delete`, never promote without explicit owner chat-LGTM ack (`--ack-session`, `--ack-step`, `--preview-digest`) or manual `BP3_DECIDER=human bp3 release`, and never push.
 - Format human-facing `approve`, `resume`, and manual `release` commands as short paste-safe fenced `bash` blocks (trailing `\` with zero trailing spaces, `!` strictly on line 1 for Pi).
 - State moves only through `bp3 q`, `bp3 map`, `bp3 harness desk`, and `bp3 release`.

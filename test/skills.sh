@@ -994,7 +994,7 @@ done
 
 # quest-maps map.5 + Ticket #65: 4-skill default-unattended induct layout
 # (induct, induct-quest, induct-map, induct-human-in-loop), human-actor park rails,
-# 1-wave-at-a-time induct-map onto map/<slug>, Stage A owns-scoped Warden apply,
+# Continuous induct-map onto map/<slug>, Stage A owns-scoped Warden apply,
 # and Stage B unified E2E Wave Warden.
 for dir in "${core_dirs[@]}"; do
   ir="$dir/induct/SKILL.md" ih="$dir/induct-human-in-loop/SKILL.md"
@@ -1015,8 +1015,45 @@ for dir in "${core_dirs[@]}"; do
   assert grep -qF 'ALWAYS park in `todo`' "$iq"
   assert grep -qF 'E_HUMAN_REQUIRED' "$iq"
   assert grep -qF '`human-actor`' "$ih"
-  # induct-map 1-wave-at-a-time onto map/<slug> + Stage A owns-scoped apply & Stage B Warden
-  assert grep -qF 'always one wave at a time' "$im"
+  # #146/#147: execute the actual installed decision, not a second controller.
+  for skill in "$ir" "$im"; do
+    assert grep -qF 'all remaining waves' "$skill"
+    assert grep -qF -- '--one-wave' "$skill"
+    assert test -z "$(grep -E -- 'never loop|--all-waves|one unattended wave|Re-invoke' "$skill" || true)"
+  done
+  assert grep -qF 'each wave' "$ih"
+  assert grep -qF 'map worker' "$iq"
+  assert grep -qF 'after every pass' "$im"
+  assert grep -qF 'even if it has independent work' "$im"
+  assert grep -qF 'bp3 release --map <slug> --dry-run' "$im"
+  assert grep -qF 'never merge twice' "$im"
+  assert awk '/Stage B — ONE/ { audit=NR } /bp3 map wave-pass/ { pass=NR }
+    END { exit !(audit && pass > audit) }' "$im"
+  policy=$(awk '/^```jq$/ { inside=1; next } inside && /^```$/ { exit } inside' "$im")
+  assert test -n "$policy"
+  # shellcheck disable=SC2016 # jq variables belong to the filter.
+  assert jq -en "def decide: ($policy);"'
+    def green: {failed:false,required:[],ready_for_gate:true,verified:true,
+                passed:false,one_wave:false};
+    def saved: green + {passed:true,complete:false};
+    def expect($value; $answer): ($value | decide) == $answer;
+    expect(green; "pass") and
+    expect(green + {advisory:["optional"]}; "pass") and
+    expect(green + {required:["owner action"],ready_for_gate:false}; "handoff") and
+    expect(saved + {required:["required Warden decision"]}; "handoff") and
+    expect(green + {required:["approve","unlock"],independent:true}; "handoff") and
+    expect(green + {failed:true}; "stop") and
+    expect(green + {verified:false}; "stop") and
+    expect(green + {ready_for_gate:false}; "stop") and
+    expect({}; "stop") and
+    expect(saved + {one_wave:true}; "checkpoint") and
+    expect(saved + {complete:true,one_wave:true}; "preview") and
+    expect(saved + {passed:null}; "stop") and
+    all((1,4); . as $start |
+      [range($start;9) as $wave |
+        (saved + {wave:$wave,complete:($wave==8),advisory:["optional"]} | decide)]
+      == ([range($start;8) | "continue"] + ["preview"]))
+  ' >/dev/null
   assert grep -qF 'bp3 harness desk prepare --map <slug>' "$im"
   assert grep -qF 'bp3 map wave <slug>' "$im"
   assert grep -qF 'bp3 harness desk prepare --quest <q> --base map/<slug>' "$im"

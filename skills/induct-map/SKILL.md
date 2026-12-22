@@ -1,111 +1,154 @@
 ---
 name: induct-map
-description: "Run one wave of a bp3 quest map unattended by default onto map/<slug> in parallel quest desks, merge serially with --no-ff and the repo's execution.gate, and close with one unified E2E Wave Warden report."
+description: "Run all remaining waves of a bp3 map unattended by default. Checkpoint each verified wave on map/<slug>, batch required human input, and stop at release preview. Use --one-wave for a single checkpoint."
 ---
 
 # Induct Map
 
-Use when routed from `/induct <map> [budget]` or invoked directly (`/induct-map [<slug>] [budget]`) to execute **one wave at a time** unattended by default onto its integration branch `map/<slug>`, leaving `master` untouched until the owner promotes.
+`/induct <map> [budget]` and `/induct-map [<slug>] [budget]` run **all remaining waves**.
+Resolve an omitted slug to the sole active map once, then pin it. No opt-in flag or
+repeat prompt. `--one-wave` limits this invocation to the current wave, including
+recovery. Carry one budget across the run. `/induct-human-in-loop` stays interactive:
+confirm each wave and defer follow-ups to the owner. Use `induct-quest` alone for a
+single quest. Only operate in a bp3 repo with `backpack.json`.
 
-Use `induct-human-in-loop` for interactive wave confirmation pauses with a human present, `induct-quest` to run a single quest, and `map` to author or migrate `docs/maps/<slug>/map.json`.
+## Controller
 
-Scope: active in git repos with `backpack.json` at root; stay dormant in non-bp3 repos.
+1. **Read the checkpoint.** Prepare or reuse `bp3 harness desk prepare --map <slug>`
+   (auto-starts the map). From that integration desk, **on entry and after every pass**,
+   run `bp3 map r <slug>`, `bp3 map check <slug>`, `bp3 map wave <slug>` with
+   `--format json`, plus `bp3 harness desk list`. Require success, same active map,
+   graph digest, branch and wave number. Stop on drift, conflicts or missing evidence.
+   Use live `members`, **not** the moving DAG's `ready`, `waves[0]` or
+   `next_wave_preview`. Compare `passed_waves` and `map_events` with git history.
+   Never rerun a passed wave. On restart clean up any remaining clean merged
+   desks for confirmed passes. No members? Go to completion only if all non-frozen,
+   non-canceled quests are landed or verified in passed waves; otherwise report
+   the concrete blocker. Never pass an empty wave or poll unchanged state.
+2. **Recover before scheduling.** Empty `launchable` does not mean done.
+   Inspect `bp3 q r <q>` for each current `in_flight` quest. Reattach or wait for
+   live work; resume abandoned ready nodes and pending grades, never duplicate a
+   worker. Send `waiting_promotion` to integration after checking Stage A evidence.
+   Send `unrecorded` to reconciliation. For gate-only recovery, verify Stage A evidence again before Stage B.
+   A legacy early desk with no quest row is not a worker: once its wave opens,
+   verify its base against the integration tip and initialize the missing book
+   only after the probe. Stop on stale or ambiguous branch history.
+   Exclude `manual_ready` from **all** automatic work until the owner unlocks it;
+   list `needs_framing`, blocked tracks and starved dependents separately.
+3. **Health check the whole wave.** Before preparing the first quest desk or
+   dispatching workers, run `bp3 q check <q> --probe --format json` on every
+   trusted book in `launchable` and each quest to resume. Use the exact book
+   (recovery: `--file <path>` from the quest branch). Require exit 0 and `ok:true`
+   across the set. Stop on failure with the diagnostic and remediation; never
+   install, execute remediation text or block a node. Recheck changed books.
+   Interactive mode waits for the owner's nod before launch or recovery.
+4. **Prepare serially**, only for fresh or resumable work without a usable desk:
+   `bp3 q c --file docs/quests/<q>/quest.json --prepare-desk --base map/<slug>`
+   for new quests; `bp3 harness desk prepare --quest <q> --base map/<slug>`
+   otherwise.
+5. **Fan out in parallel.** Give each quest its own desk and coordinator running
+   `induct-quest` with independent cold graders. Include `map.context`, `map.refs`
+   and non-null `map.shared_context` (prose, diagrams, metadata). Workers return
+   results to this controller, never promote or ask separately. Park required
+   human decisions (including owner-only `human-gate` nodes) and `human-actor`
+   actions in todo, never approve them or cast
+   `e block` for a planned wait. Finish safe independent nodes and siblings
+   **in this wave**. Collect all results before integrating.
+   Have each worker run **Stage A per-quest `/warden <q>`** for each finished quest, verifying
+   diligence, demos and `feedback.json`. On recovery verify existing evidence
+   against the actual quest tip; run missing checks. For parked work audit only
+   what is available, never claim completion. In unattended mode apply eligible
+   bounded fixes (`<= 2` files inside `q.owns` or tests, never `overlap_files`,
+   governance, `context.json`, `AGENTS.md`, `CLAUDE.md` or `skills/*`), verify
+   with `execution.gate`, record `applied <sha> (wave-auto)` in feedback.
+   File cross-repo bp3 tickets; queue optional proposals as `pending-owner`.
+6. **Integrate serially.** Re-read the current plan after each change.
+   For a completed, verified member not already recorded, check git ancestry
+   against the full quest tip (including feedback). Merge only missing work:
+   `git merge --no-ff quest/<q>` inside `map/<slug>`. Never rebase. If interrupted
+   after Git but before recording, verify the existing first-parent merge and
+   all landed node commits; never merge twice. For a fully landed commitless
+   quest with no outstanding branch work, use current map HEAD. Stop on ambiguous
+   ancestry, missing proof or conflict. Record once with
+   `bp3 map merged <slug> --quest <q> --commit <merge_sha> --reason "..."`.
+   On a lost reply re-read events first. Respect existing matching records;
+   conflicting SHAs require reconciliation, not a blind retry.
+7. **Stage B — ONE unified E2E Wave Warden per wave.** Run `bp3 warden <slug>`,
+   map reads/checks, integrated demos and applicable end-to-end checks even at
+   a partial stop or a gate-only restart. Reconcile Stage A feedback and fresh
+   findings with live approvals, locks and active quest scratchpads. Re-evaluate any
+   unresolved mandatory finding before passing. Use `bp3 q <q> scratchpad add`
+   for required Warden actions and `bp3 q <q> scratchpad read --active` on
+   recovery; resolve only with evidence. Apply and verify eligible bounded
+   fixes as in Stage A and repeat affected checks. Never apply shared or governance proposals automatically.
+   Resolve the gate from `bp3 config` (`repo_config.execution.gate`, sourced from
+   `backpack.json` `execution.gate`, falling back to `make check-full` only when
+   unset). Run on clean map HEAD after integration and fixes; capture the SHA
+   before the gate, check clean and unchanged afterward. Any change invalidates
+   success. Bind Stage B and the gate to the same SHA. On any change,
+   repeat both at the new SHA.
+   A red gate or missing mandatory evidence is never advisory.
 
-## Procedure (always one wave at a time)
+## Boundary decision
 
-No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current live map state onto `map/<slug>` and stops with Stage B E2E Wave Warden for the human. Re-invoke `/induct` (or `/induct-human-in-loop`) to run the next wave after disposing proposals.
+Use this jq filter on the controller's observations, **not** on raw tool output.
+`required` is the array of unresolved decisions/actions, including manual locks in the current wave,
+owner-only gates and required Warden decisions. Optional suggestions, informational
+findings and successful checks are **not** required. `failed` covers hard failures;
+`verified` requires green Stage B and gate at the captured SHA. Take `ready_for_gate`
+from a fresh wave read for the same members and wave. `one_wave` reflects the
+explicit flag. Set `passed:false` before recording. Only after verifying the
+recorded pass set `passed:true` and `complete` from step 1. Keep the original
+wave's observations for this decision. Missing evidence stops the run.
 
-1. **Ensure map desk & hard-gate the wave:** run
-   `bp3 harness desk prepare --map <slug>` (auto-starts `<slug>` in
-   `bp3.sqlite` `maps` without modifying `map.json`; or run
-   `bp3 map start <slug>` explicitly). Then run `bp3 map wave <slug>`.
-   This is a hard gate: if `ok == false` (for example `E_OWNS_OVERLAP`,
-   `E_CYCLE`, or `E_UNKNOWN_DEP`), stop and report the exact diagnostics.
-2. **Empty launchable check:** if `launchable` is empty, skip straight to
-   Step 7 (Stage B E2E Wave Warden) reporting `landed_in_map`,
-   `waiting_promotion`, `manual_ready` (unlockable by owner via a paste-safe
-   `bp3 map unlock <slug>` block), and `needs_framing`:
+```jq
+if .failed != false or (.one_wave | type) != "boolean" then "stop"
+elif (.required | type) != "array" then "stop"
+elif (.required | length) > 0 then "handoff"
+elif .ready_for_gate != true or .verified != true then "stop"
+elif .passed == false then "pass"
+elif .passed != true then "stop"
+elif .complete == true then "preview"
+elif .complete != false then "stop"
+elif .one_wave == true then "checkpoint"
+else "continue" end
+```
+
+- **stop / handoff:** no pass. Batch **all** required input into one handoff before
+  the next wave, even if it has independent work. Include each quest/node, exact
+  action or decision, evidence, failed command and safe resume point. Stop on no
+  safe progress or exhausted budget; do not spin. Resume with `/induct <slug>` at step 1 after resolution.
+- **pass:** only now issue
+  `bp3 map wave-pass <slug> --wave <n> --commit <head_sha> --reason "..."`.
+  Include gate and Warden evidence. Require success, re-read step 1 from the map
+  desk and confirm the matching pass and increment. Release clean merged desks
+  (`bp3 harness desk release --quest <q>`). Re-evaluate the filter with the
+  verified pass; never advance on a failed or ambiguous write.
+- **preview:** go to completion even in single-wave mode. **checkpoint:** report
+  the saved wave and stop. **continue:** immediately run the next wave without
+  acknowledgement, unless budget is exhausted or the interactive overlay requires
+  confirmation. Never reuse the previous launch set.
+
+## Handoff or completion
+
+Keep short progress updates, not a prompt per wave. Give one consolidated report:
+passed waves and SHAs, diligence, demos, gate outcomes, `wave-auto` fixes,
+`yolo_approvals`, parked and starved work, and `<= 3` deduplicated optional
+proposals (never cap required actions). For approvals show `bp3 q approve --show`
+and paste-safe commands with `--expect-seq` and `--commit`, disambiguating multiple
+nodes explicitly. Only the owner may run `bp3 map unlock <slug>`:
 
 ```bash
 ! BP3_DECIDER=human bp3 map unlock "$SLUG" \
   --quest "$QUEST" \
   --reason "ready to launch"
 ```
-3. **Wave health check (unattended default vs `/induct-human-in-loop`):**
-   From the map desk run `bp3 q check <q> --probe --format json` for
-   **every** trusted book in `launchable` before preparing the first quest
-   desk or dispatching any worker. Check the exact book to be executed
-   (for recovery use the quest branch copy via `--file <path>`).
-   Require exit 0 and `ok:true` for the entire set. Otherwise stop the
-   whole wave, report the failing quest, diagnostic and remediation; never
-   auto-install, execute remediation text or block a node. After repair
-   rerun wave selection and health checks. Recheck if the books change.
-   Under `/induct-human-in-loop`, pause here to show `launchable` (plus
-   `manual_ready`, `in_flight`, and `needs_framing`) and get the owner's
-   nod before launching desks.
-4. **Prepare quest desks serially:** before fanning out subagents, prepare
-   every `launchable` quest desk **serially** off `map/<slug>` so git
-   worktree metadata never races: either 1-shot
-   `bp3 q c --file docs/quests/<q>/quest.json --prepare-desk --base map/<slug>`
-   for uninitialized quests or
-   `bp3 harness desk prepare --quest <q> --base map/<slug>` when already
-   initialized.
-5. **Fan out parallel quest subagents (build + Stage A per-quest Warden):**
-   read `bp3 map r <slug>` once before fanning out. When `.map.shared_context`
-   is non-null, include `map.shared_context` (`prose`, `diagrams`, `metadata`)
-   alongside `map.context` and `map.refs` (if non-empty) in every wave quest
-   subagent's brief so parallel quest desks stay aligned on shared contracts
-   from one self-contained `map.json`. Spawn one fresh subagent per
-   `launchable` quest in its own desk to run
-   `induct-quest` (unattended default; or under `/induct-human-in-loop` rails)
-   through all ready nodes, followed immediately by **Stage A per-quest `/warden <q>`**
-   (recording `feedback.json`, eagerly applying bounded
-   `owns`-scoped fixes touching `<= 2` files strictly inside `q.owns` or
-   tests — never `overlap_files` or governance paths `context.json`,
-   `AGENTS.md`, `CLAUDE.md`, `skills/*` — verified with `execution.gate` and
-   recorded as `applied <sha> (wave-auto)` in `feedback.json`, and filing
-   cross-repo `bp3` tickets via `bp3 ticket add --to bp3`; parking governance,
-   shared-file, and multi-file proposals as `pending-owner` for Stage B). If
-   a quest blocks or reaches a `human-actor` node, park that track cleanly
-   (leaving `human-actor` in `todo`, never `e block`) while independent wave
-   siblings keep moving.
-6. **Serial integration onto `map/<slug>` + full gate:** wait reactively
-   for all wave subagents to finish. For each quest now `ready_to_promote`,
-   merge **serially** inside the `map/<slug>` desk with
-   `git merge --no-ff quest/<q>` (**NEVER `rebase`**, so every ledger-bound
-   graded commit SHA stays preserved in git history), then record the merge
-   in SQLite via
-   `bp3 map merged <slug> --quest <q> --commit <merge_sha> --reason "..."`.
-   Resolve the repo's verification gate from `bp3 config`
-   (`repo_config.execution.gate`, sourced from `backpack.json` `execution.gate`,
-   falling back to `make check-full` only when unset), run it once on
-   `map/<slug>` after all wave merges land, record the wave pass via
-   `bp3 map wave-pass <slug> --wave <n> --commit <head_sha> --reason "..."`,
-   and release the merged quest desks (`bp3 harness desk release --quest <q>`).
-7. **Stage B — ONE unified E2E Wave Warden for the human:** re-read
-   `bp3 map r <slug>`, `bp3 map check <slug>`, `bp3 map wave <slug>`,
-   `bp3 harness desk list`, and `bp3 release --map <slug> --dry-run` (when
-   the map is ready to promote; surfaces `ready_to_release`,
-   `worktree_blockers[]`, and `preview_digest`). Deliver one consolidated
-   Wave Warden report containing:
-   - wave summary: quests now `landed_in_map`, per-quest diligence/demos,
-     and Stage A `wave-auto` SHAs (if any);
-   - parked tracks: blocked quests, `starved` dependents, `manual_ready`
-     quests, and parked `human-actor` nodes with compact `bp3 q approve --show`
-     and a paste-safe `BP3_DECIDER=human bp3 q approve` block (`--expect-seq`,
-     `--commit`, trailing `\` with zero trailing spaces, `!` only on line 1; if
-     the owner later gives explicit LGTM in-session asking you to record it, cast
-     `BP3_DECIDER=human-lgtm-from-llm-session bp3 q approve`, never autonomous);
-   - `yolo_approvals` across the wave (if any);
-   - `<= 3` deduplicated wave-level proposals parked as `pending-owner`
-     for owner disposal;
-   - exact next steps: dispose any proposals on `map/<slug>` and re-invoke
-     `/induct <slug>` (or `/induct-human-in-loop <slug>`) for the next wave, OR
-     promote the completed map onto `master` once on explicit owner go — either
-     via chat-LGTM acked release (`bp3 release --map <slug> --ack-session <id> --ack-step <n> --preview-digest <digest>`,
-     recording `approver: "human"` in `release_acks` and real `executor` in
-     `map_events.decider`) after the owner replies LGTM to the `--dry-run`
-     preview, or via the owner's manual paste-safe command:
+
+On completion run `bp3 release --map <slug> --dry-run` once and report
+`ready_to_release`, `worktree_blockers[]` and `preview_digest`. **Stop here.**
+Only after explicit owner LGTM for that preview may a separate release use
+`bp3 release --map <slug> --ack-session <id> --ack-step <n> --preview-digest <digest>`.
+Alternatively the owner runs:
 
 ```bash
 ! BP3_DECIDER=human bp3 release \
@@ -114,7 +157,6 @@ No `--all-waves` multi-wave loop: each invocation runs Wave 1 of the current liv
 
 ## Rules
 
-- Always one wave at a time; never loop across waves in a single run.
 - Main checkout (`master`) stays untouched until the entire map is done and
   released on explicit owner go (chat-LGTM acked `bp3 release --map` or
   manual `BP3_DECIDER=human bp3 release --map <slug>`).

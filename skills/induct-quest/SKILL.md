@@ -7,7 +7,7 @@ description: "Run one bp3 quest unattended by default inside the current session
 
 Use when routed from `/induct <quest> [budget]` or invoked directly (`/induct-quest <quest> [budget]`) to run one bp3 quest **unattended under no-human rails by default**. One quest. One output: the Check-in report (`node_fin`, parked nodes, `yolo_approvals`, eager follow-ups applied, owed decisions), with every step done in this session except the grade judgment.
 
-Use `induct-quest-yolo` to run one quest this way with no human present (legacy alias — unattended no-human rails are now default here; use `induct-human-in-loop` for interactive confirmation pauses), `induct-map` to run one wave of a quest map, `warden` once the quest reaches `goal_fin` to run the diligence gate and post-quest audit, and `using-bp3` for one hand-cast edge.
+Use `induct-quest-yolo` to run one quest this way with no human present (legacy alias — unattended no-human rails are now default here; use `induct-human-in-loop` for interactive confirmation pauses), `induct-map` to run remaining waves of a quest map, `warden` once the quest reaches `goal_fin` to run the diligence gate and post-quest audit, and `using-bp3` for one hand-cast edge.
 
 Scope: active in git repos with `backpack.json` at root (or when explicitly invoked to bootstrap via `bp3 init-repo`); stay dormant in non-bp3 repos.
 
@@ -94,7 +94,11 @@ Scope: active in git repos with `backpack.json` at root (or when explicitly invo
        `E_DOC_ONLY_NODE`), and close with
        `e handoff --commit <sha> --outcome hit|missed|inconclusive --reason "..."`
        (auto-lands; convention: follow with a `human-gate` node);
-     - `human-gate`: by default (no-human rails), make the decision and cast
+     - `human-gate`: as a map worker, park any decision requiring the owner
+       in `todo` and return the exact request to the map controller for its
+       batched handoff. Never use unattended approval for a required decision.
+       For delegated decisions and standalone quests, by default (no-human
+       rails), make the decision and cast
        `BP3_DECIDER=human-approved-llm-yolo bp3 q <quest> approve <node> --reason "..."`
        (short alias for `n <node> e approve`; never `BP3_DECIDER=human`, and never pass
        `human-approved-llm-yolo` to `human-actor`, `bp3 release`, `resume`, or `delete`),
@@ -170,7 +174,11 @@ bp3 q approve --show
 4. Loop until no node is ready and no grader is running, or the optional
    stated budget (in grades or wall minutes) is spent; run
    `bp3 q <quest> metrics scrape` ONCE at quest completion
-   (before `warden`). When all nodes reach `node_fin` (`goal_fin`),
+   (before `warden`). As a map worker, use the controller's Stage A rules
+   instead of the standalone closing steps below: run diligence, demo, audit
+   and feedback once, limit fixes to its scope, and return results and waits
+   to the controller. Never seek a per-quest release or preview on a map.
+   For a standalone quest, when all nodes reach `node_fin` (`goal_fin`),
    automatically run `/warden` prep (Ticket #33) AND **eagerly apply
    concrete, verified, `owns`-scoped follow-ups and proposals (Ticket #63)**:
    diligence gate, Landing IIUC + `bp3 release <quest> --dry-run`
