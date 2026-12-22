@@ -150,6 +150,17 @@ rc=0
 out=$(review indirect n indirect-node e handoff --commit "$(git -C "$fx" rev-parse HEAD)" --prepare-grades --reason test) || rc=$?
 expect "indirect recipe" 1 "$rc"
 jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
+printf "check-full:\n\t\$(MAKE) -f checks.mk check-full\n" > "$fx/Makefile"
+printf 'check-full:\n\ttest -s app.txt\n' > "$fx/checks.mk"
+git -C "$fx" commit -qam 'recursive Make'
+review c recursive >/dev/null
+review recursive c recursive-node >/dev/null
+printf 'check-full:\n\ttrue\n' > "$fx/checks.mk"
+git -C "$fx" commit -qam 'replace delegated recipe'
+rc=0
+out=$(review recursive n recursive-node e handoff --commit "$(git -C "$fx" rev-parse HEAD)" --prepare-grades --reason test) || rc=$?
+expect "recursive recipe" 1 "$rc"
+jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
 printf '%s\n' '{"version":1,"repo":"receipt-fx","lifecycle":"alpha","execution":{"gate":"sh scripts/check"}}' > "$fx/backpack.json"
 printf 'test -s app.txt\n' > "$fx/scripts/check"
 git -C "$fx" rm -q Makefile checks.mk

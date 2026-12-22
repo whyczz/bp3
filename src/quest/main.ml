@@ -685,9 +685,12 @@ module Review = struct
   let indirect_make bytes =
     String.split_on_char '\n' bytes |> List.exists (fun line ->
       let line = String.trim line in
-      List.exists (fun prefix -> String.starts_with ~prefix line)
-        ["include"; "-include"; "sinclude"; "load"; "-load"] ||
-      Tx.contains line "$(eval" || Tx.contains line "${eval")
+      let directive = Str.string_match
+        (Str.regexp "^[-s]?include[ \t]+\\|^-?load[ \t]+") line 0 in
+      let words = Str.split (Str.regexp "[^a-zA-Z0-9_]+") line in
+      not (String.starts_with ~prefix:"#" line) &&
+      (directive || List.exists (fun word ->
+        List.mem (String.lowercase_ascii word) ["make";"gmake";"bmake";"eval"]) words))
 
   let producers (r:review) command =
     let* required = producer_paths r command in
