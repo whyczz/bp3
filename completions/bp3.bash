@@ -266,7 +266,7 @@ _bp3_candidates() {
       elif [ "${words[0]}" = 'db' ] && [ "${words[1]:-}" = 'backup' ]; then printf '%s\n' --to --keep -h --help | _bp3_filter "$cur"
       elif { [ "${words[0]}" = 'harness' ] && { [ "${words[1]:-}" = 'desk' ] || [ "${words[1]:-}" = 'd' ]; } && [ "${words[2]:-}" = 'list' ]; } || { [ "${words[0]}" = 'worktree' ] && [ "${words[1]:-}" = 'list' ]; }; then
         printf '%s\n' --quest --all --format -h --help | _bp3_filter "$cur"
-      elif [ "${words[0]}" = 'q' ] && [ "${words[1]:-}" = 'check' ]; then printf '%s\n' --file --chapter --format -h --help | _bp3_filter "$cur"
+      elif [ "${words[0]}" = 'q' ] && [ "${words[1]:-}" = 'check' ]; then printf '%s\n' --file --chapter --probe --format -h --help | _bp3_filter "$cur"
       elif [ "${words[0]}" = 'q' ] && [ "${words[1]:-}" = 'approve' ]; then printf '%s\n' --show --expect-seq --commit --reason --format -h --help | _bp3_filter "$cur"
       elif [ "$in_sp" -eq 1 ]; then _bp3_words "$_bp3_sp_flags" | _bp3_filter "$cur"
       elif [ "$in_brief" -eq 1 ]; then _bp3_words "$_bp3_brief_flags" | _bp3_filter "$cur"
@@ -430,7 +430,7 @@ _bp3_candidates() {
     if [ "${#a[@]}" -eq 1 ]; then
       _bp3_quests | _bp3_filter "$cur"
     else
-      printf '%s\n' --file --chapter --format -h --help | _bp3_filter "$cur"
+      printf '%s\n' --file --chapter --probe --format -h --help | _bp3_filter "$cur"
     fi
     return 0
   fi

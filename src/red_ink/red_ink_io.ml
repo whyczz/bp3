@@ -218,6 +218,7 @@ type check_file_result = {
   cfr_digest : string;
   cfr_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   cfr_findings : Chapter.finding list;
+  cfr_prerequisites : Quest_spec.prerequisite list;
 }
 
 let resolve_quest_file_path ~root ~quest file_opt =
@@ -354,6 +355,7 @@ let validate_quest_file ~root ~quest ~file_opt ~chapter_opt : (check_file_result
     cfr_digest = digest;
     cfr_lifecycle = lifecycle;
     cfr_findings = findings;
+    cfr_prerequisites = spec.prerequisites;
   }
 
 let validate_quest_copy ~root ~rel_copy ~orig_rel : (unit, cli_err) result =

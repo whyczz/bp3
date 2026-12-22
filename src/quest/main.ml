@@ -1787,8 +1787,9 @@ let do_skills = function
       prerr_endline usage_text;
       2
 
-let help_q_check = "bp3 q check - run deterministic Chapter checks on a quest's quest.json (read-only):\n\
-  bp3 q check <quest> [--file <path>] [--chapter shape|scope|contract|design|decisions|red_chair|nodes] [--format json|table]\n\
+let help_q_check = "bp3 q check - validate a Quest Book (static unless --probe):\n\
+  bp3 q check <quest> [--file <path>] [--probe | --chapter shape|scope|contract|design|decisions|red_chair|nodes] [--format json|table]\n\
+  --probe checks declared prerequisites after validation (trusted books and tools only, 5s per CLI).\n\
   --file validates an explicit quest JSON file (e.g. quest.red-ink.json) instead of docs/quests/<quest>/quest.json.\n\
   --chapter filters quest.json#chapters.<id> (every check maps 1:1 to a chapter key).\n\
   Exits 0 when 0 critical/major findings exist (minor findings are advisory); exits 1 on blocking findings.\n\
@@ -1798,6 +1799,7 @@ type q_check_opts = {
   qc_file : string option;
   qc_chapter : Chapter.chapter_id option;
   qc_fmt : string;
+  qc_probe : bool;
 }
 
 let parse_q_check_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args : (q_check_opts, cli_err) result =
@@ -1807,45 +1809,49 @@ let parse_q_check_flags ?(stdout_is_tty = Db.stdout_is_tty ()) args : (q_check_o
     | None ->
         cli_usage ("unknown --chapter: " ^ v
                    ^ " (expected shape|scope|contract|design|decisions|red_chair|nodes)") in
-  let rec loop file_opt ch_opt fmt_opt args =
+  let rec loop probe file_opt ch_opt fmt_opt args =
     match Db.split_opt_value "--format" args with
     | Some (Error msg) -> cli_usage msg
     | Some (Ok (v, rest)) ->
         if fmt_opt <> None then cli_usage "duplicate flag --format"
-        else loop file_opt ch_opt (Some v) rest
+        else loop probe file_opt ch_opt (Some v) rest
     | None -> (
         match args with
+        | "--probe" :: rest ->
+            if probe then cli_usage "duplicate flag --probe"
+            else loop true file_opt ch_opt fmt_opt rest
+        | [] when probe && ch_opt <> None -> cli_usage "--probe requires a full check without --chapter"
         | [] ->
             (match Db.resolve_format ~allowed:[ "json"; "table" ] ~stdout_is_tty fmt_opt with
-             | Ok fmt -> Ok { qc_file = file_opt; qc_chapter = ch_opt; qc_fmt = fmt }
+             | Ok fmt -> Ok { qc_file = file_opt; qc_chapter = ch_opt; qc_fmt = fmt; qc_probe = probe }
              | Error msg -> cli_usage msg)
         | "--file" :: v :: rest ->
             if file_opt <> None then cli_usage "duplicate flag --file"
-            else loop (Some v) ch_opt fmt_opt rest
+            else loop probe (Some v) ch_opt fmt_opt rest
         | "--chapter" :: v :: rest ->
             if ch_opt <> None then cli_usage "duplicate flag --chapter"
             else
               (match parse_chapter v with
-               | Ok cid -> loop file_opt (Some cid) fmt_opt rest
+               | Ok cid -> loop probe file_opt (Some cid) fmt_opt rest
                | Error _ as e -> e)
         | [ ("--file" | "--chapter") as f ] ->
             cli_usage (f ^ " needs a value")
         | s :: rest when String.starts_with ~prefix:"--file=" s ->
             let v = String.sub s 7 (String.length s - 7) in
             if file_opt <> None then cli_usage "duplicate flag --file"
-            else loop (Some v) ch_opt fmt_opt rest
+            else loop probe (Some v) ch_opt fmt_opt rest
         | s :: rest when String.starts_with ~prefix:"--chapter=" s ->
             let v = String.sub s 10 (String.length s - 10) in
             if ch_opt <> None then cli_usage "duplicate flag --chapter"
             else
               (match parse_chapter v with
-               | Ok cid -> loop file_opt (Some cid) fmt_opt rest
+               | Ok cid -> loop probe file_opt (Some cid) fmt_opt rest
                | Error _ as e -> e)
         | f :: _ when String.length f > 0 && f.[0] = '-' ->
             cli_usage ("unknown flag in bp3 q check: " ^ f)
         | stray :: _ ->
             cli_usage ("stray positional in bp3 q check: " ^ stray)) in
-  loop None None None args
+  loop false None None None args
 
 let do_q_check argv =
   match argv with
@@ -1866,20 +1872,24 @@ let do_q_check argv =
                  ~file_opt:opts.qc_file
                  ~chapter_opt:opts.qc_chapter in
              Ok (opts, res)) in
+        let findings =
+          if opts.qc_probe && not (Chapter.has_blocking res.cfr_findings) then
+            res.cfr_findings @ Prerequisite_io.check ~path:(Sys.getenv_opt "PATH") res.cfr_prerequisites
+          else res.cfr_findings in
         if opts.qc_fmt = "table" then
           print_string
             (Chapter.render_table
                ~file:res.cfr_file ~digest:res.cfr_digest
                ~quest ~chapter_opt:opts.qc_chapter ~lifecycle:res.cfr_lifecycle
-               res.cfr_findings)
+               findings)
         else
           print_endline
             (Yojson.Safe.to_string
                (Chapter.render_json
                   ~file:res.cfr_file ~digest:res.cfr_digest
                   ~quest ~chapter_opt:opts.qc_chapter ~lifecycle:res.cfr_lifecycle
-                  res.cfr_findings));
-        if Chapter.has_blocking res.cfr_findings then 1 else 0
+                  findings));
+        if Chapter.has_blocking findings then 1 else 0
       end
 
 let run_q argv =

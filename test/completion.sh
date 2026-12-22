@@ -89,7 +89,7 @@ has "$out" --show; has "$out" --expect-seq; has "$out" --commit; has "$out" --re
 out=$(_bp3_candidates q check "")
 has "$out" toy-drive; has "$out" demo
 out=$(_bp3_candidates q check toy-drive "")
-has "$out" --chapter; has "$out" --format
+has "$out" --chapter; has "$out" --probe; has "$out" --format
 out=$(_bp3_candidates q check toy-drive --chapter "")
 for ch in shape scope contract design decisions red_chair nodes; do has "$out" "$ch"; done
 out=$(_bp3_candidates q toy-drive u parser-fix grade "--r")

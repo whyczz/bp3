@@ -155,6 +155,9 @@ type chapters = {
   ch_red_chair : red_chair_chapter option;
 }
 
+type prerequisite_probe = Tool_list | Tool_health of string
+type prerequisite = { probe : prerequisite_probe; remediation : string }
+
 type t = {
   version : int;
   quest : string;
@@ -169,6 +172,7 @@ type t = {
   blast_radius : blast_radius option;
   depends_on : string list;
   closes_tickets : int list;
+  prerequisites : prerequisite list;
   chapters : chapters;
 }
 
@@ -625,6 +629,31 @@ let decode_chapters : chapters Json_decode.t =
     | None -> Error [ "chapters must be an object containing chapters.nodes" ]
     | Some _ -> Error [ "chapters must be a JSON object" ]
 
+(* Only these read operations can be requested by a book. Never pass through argv. *)
+let decode_prerequisites : prerequisite list Json_decode.t =
+  let open Json_decode in
+  let item idx =
+    let scope = Printf.sprintf "prerequisites[%d]" idx in
+    let decode_probe = function
+      | `List [ `String "bp3"; `String "tool"; `String "list"; `String "--format"; `String "json" ] ->
+          Ok Tool_list
+      | `List [ `String name; `String "health" ] when Store.valid_slug name ->
+          Ok (Tool_health name)
+      | _ -> Error [ scope ^ ".argv must be bp3 tool list --format json or <registered-tool> health" ] in
+    strict_object ~scope ~allowed:[ "argv"; "remediation" ]
+      (let+ probe = field ~scope "argv" decode_probe
+       and+ remediation =
+         with_check (String.for_all (fun c -> Char.code c >= 32 && c <> '\127'))
+           (fun _ -> scope ^ ".remediation must be a single line")
+           (req_non_empty_string ~scope "remediation") in
+       { probe; remediation }) in
+  fun root ->
+    match assoc_opt "prerequisites" root with
+    | None -> Ok []
+    | Some (`List xs) when List.length xs > 8 ->
+        Error [ "prerequisites accepts at most 8 checks" ]
+    | Some j -> list_items ~field:"prerequisites" item j
+
 let decode_spec : t Json_decode.t =
   let open Json_decode in
   let decode_version j =
@@ -687,10 +716,12 @@ let decode_spec : t Json_decode.t =
        and+ depends_on = decode_quest_deps
        and+ closes_tickets =
          opt_field_default "closes_tickets" [] (pos_unique_ints ~field:"closes_tickets")
+       and+ prerequisites = decode_prerequisites
+       and+ () = check_no_dup_keys ~scope:""
        and+ () = check_no_top_nodes
        and+ chapters = decode_chapters in
        { version; quest; status; date; title; tldr; goal_type; bump; home_repo;
-         lifecycle; blast_radius; depends_on; closes_tickets; chapters }) root
+         lifecycle; blast_radius; depends_on; closes_tickets; prerequisites; chapters }) root
   | _ -> Error [ "quest.json root must be a JSON object" ]
 
 let nodes spec = spec.chapters.ch_nodes
@@ -920,6 +951,7 @@ let json_diff_violations ~quest ~self_node ~node_state_of ~before_json ~after_js
                && b.home_repo = a.home_repo && b.lifecycle = a.lifecycle
                && b.blast_radius = a.blast_radius && b.depends_on = a.depends_on
                && b.closes_tickets = a.closes_tickets
+               && b.prerequisites = a.prerequisites
                && chapters_without_nodes b.chapters = chapters_without_nodes a.chapters in
              if not header_same then Error [ qpath ]
              else

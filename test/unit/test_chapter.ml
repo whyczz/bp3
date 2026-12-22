@@ -113,6 +113,7 @@ let mk_quest ?(status = Some "proposed") ?(title = "Demo") ?(tldr = "Summary") ?
     blast_radius;
     depends_on = [];
     closes_tickets = [];
+    prerequisites = [];
     chapters = ch;
   }
 

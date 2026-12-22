@@ -180,6 +180,21 @@ let build_child_env_kv ~overrides ~unset_keys =
   let merged_overrides = List.map (fun (k, v) -> k ^ "=" ^ v) overrides in
   Array.of_list (merged_overrides @ inherited)
 
+(* EOF need not mean exit: a child can close stdout before it hangs. *)
+let rec wait_until_exit ~deadline pid =
+  match Unix.waitpid [ Unix.WNOHANG ] pid with
+  | 0, _ ->
+      let remaining = deadline -. Unix.gettimeofday () in
+      if remaining <= 0. then (
+        kill_best_effort pid;
+        ignore (waitpid_eintr pid);
+        None)
+      else (
+        Unix.sleepf (min 0.005 remaining);
+        wait_until_exit ~deadline pid)
+  | _, status -> Some status
+  | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait_until_exit ~deadline pid
+
 let run_argv_timeout
     ?cwd
     ?(overrides = [])
@@ -343,11 +358,12 @@ let run_argv_timeout
                    ignore (waitpid_eintr pid);
                    `Io_err m
                | `Eof ->
-                   (match waitpid_eintr pid with
-                    | Unix.WEXITED code ->
+                   (match wait_until_exit ~deadline pid with
+                    | None -> `Timeout
+                    | Some (Unix.WEXITED code) ->
                         `Ok (code, Buffer.contents out_buf, Buffer.contents err_buf)
-                    | Unix.WSIGNALED s -> `Signaled s
-                    | Unix.WSTOPPED s -> `Stopped s))
+                    | Some (Unix.WSIGNALED s) -> `Signaled s
+                    | Some (Unix.WSTOPPED s) -> `Stopped s))
 
 let git args = "git" :: "-C" :: !root_ref :: args
 let git_out ?env ?input args = run_capture ?env ?input (git args)

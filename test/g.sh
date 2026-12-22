@@ -1133,6 +1133,76 @@ echo "$tbl" | grep -q "FAIL" || fail "q check table missing FAIL: $tbl"
 jq '.chapters.red_chair.findings[0].disposition = "settled" | .chapters.red_chair.open_questions = [] | .chapters.red_chair.context_citations = []' docs/quests/ch-demo/quest.json > "$work/ch.tmp" && mv "$work/ch.tmp" docs/quests/ch-demo/quest.json
 out=$(q check ch-demo --format json) || fail "q check clean failed: $out"
 echo "$out" | jq -e '.ok == true and .counts.critical == 0 and .counts.major == 0' >/dev/null || fail "q check clean json: $out"
+# #72: live checks are opt-in and apply to the same validated bytes as --file.
+(
+  book=docs/quests/ch-demo/quest.json
+  fixture="$work/probe.json"
+  mkdir -p "$work/probes" relative
+  export MARKER="$work/probed"
+  cat > "$work/probes/bp3" <<'SH'
+#!/bin/sh
+[ "$*" = 'tool list --format json' ] || exit 9
+echo called >> "$MARKER"
+case "$MODE" in
+  ok) echo '{"ok":true,"tools":[]}' ;;
+  old) echo PRIVATE >&2; echo PRIVATE; exit 2 ;;
+  noisy) exec head -c 1100000 /dev/zero ;;
+  hang) exec sleep 12 >&- ;;
+esac
+SH
+  printf '#!/bin/sh\ntouch "%s"\nexit 77\n' "$work/wrong-path" > relative/bp3
+  chmod +x "$work/probes/bp3" relative/bp3
+  export MODE=old PATH="relative:$work/probes:$PATH"
+  jq '.prerequisites=[{argv:["bp3","tool","list","--format","json"],remediation:"Upgrade bp3"}]' "$book" > "$fixture"
+  probe() { q check ch-demo --file "$fixture" "$@"; }
+  static=$(probe --format json)
+  q check ch-demo --probe >/dev/null
+  for flags in "--probe --probe" "--probe --chapter shape"; do
+    read -r -a args <<< "$flags"
+    rc=0; probe "${args[@]}" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 2 ] || fail "probe flags: $flags"
+  done
+  for bad in '.prerequisites[0].argv=["sh","-c","exit 0"]' '.prerequisites[0].extra=true' \
+             '.prerequisites[0].remediation=" "' '.prerequisites=null' '.prerequisites = [.prerequisites[0] | limit(9; repeat(.))]' \
+             '.chapters.nodes[0].tldr=""'; do
+    jq "$bad" "$fixture" > "$work/bad.json"
+    if q check ch-demo --file "$work/bad.json" --probe >/dev/null 2>&1; then fail "accepted $bad"; fi
+  done
+  [ ! -e "$MARKER" ] || fail "static, invalid or undeclared probe ran"
+  rc=0; out=$(probe --probe --format json 2>&1) || rc=$?
+  [ "$rc" -eq 1 ] && [[ $out != *PRIVATE* ]] || fail "unsupported CLI: $out"
+  echo "$out" | jq -e --arg digest "$(echo "$static" | jq -r .digest)" '
+    .digest == $digest and .ok == false and any(.findings[];
+    .rule_id=="prerequisite.failed" and (.message|contains("Upgrade bp3")))' >/dev/null || fail "$out"
+  rc=0; out=$(probe --probe --format table) || rc=$?
+  [[ $rc == 1 && $out == *"exit 2"* && $out == *"Upgrade bp3"* ]] || fail "$out"
+  MODE=ok probe --probe | jq -e '.ok' >/dev/null || fail "healthy probe failed"
+  [ ! -e "$work/wrong-path" ] || fail "relative PATH used"
+  rc=0; out=$(MODE=noisy probe --probe) || rc=$?
+  [[ $rc == 1 && $out == *"exceeded"* ]] || fail "noisy: $out"
+  rc=0; out=$(MODE=hang probe --probe) || rc=$?
+  [[ $rc == 1 && $out == *prerequisite.timeout* ]] || fail "closed stdout: $out"
+  rc=0; out=$(PATH=/usr/bin:/bin probe --probe) || rc=$?
+  [[ $rc == 1 && $out == *prerequisite.missing* ]] || fail "missing: $out"
+  tool="$work/probe-tool"
+  git init -q -b master "$tool"
+  mkdir -p "$tool/bin"
+  echo '{"version":1,"repo":"probe-tool","lifecycle":"alpha","domain":"llm-tool"}' > "$tool/backpack.json"
+  "$work/repo/g-bin" repo add "$tool" --name probe-tool >/dev/null
+  cat > "$tool/bin/probe-tool" <<'SH'
+#!/bin/sh
+[ "$*" = health ] || exit 8
+printf '{"ok":true,"status":200,"data":{"binary":"probe-tool","version":"1","status":"%s"}}\n' "$MODE"
+SH
+  chmod +x "$tool/bin/probe-tool"
+  jq '.prerequisites=[{argv:["probe-tool","health"],remediation:"Start provider"}]' "$book" > "$fixture"
+  rc=0; out=$(MODE=unhealthy probe --probe) || rc=$?
+  [[ $rc == 1 && $out == *prerequisite.failed* ]] || fail "unhealthy: $out"
+  MODE=healthy probe --probe | jq -e '.ok' >/dev/null || fail "healthy tool failed"
+  if q r ch-demo >/dev/null 2>&1; then fail "check initialized quest"; fi
+  rm relative/bp3
+  rmdir relative
+)
 # enforce.1: q check --help documents quest.json#chapters.<id>, and q c --file strictly rejects top-level nodes[]
 q check --help | grep -qF "quest.json#chapters.<id>" || fail "q check --help missing quest.json#chapters.<id>"
 cat > "$work/legacy-top-nodes.json" <<'JSON'
