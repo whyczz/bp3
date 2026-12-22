@@ -693,13 +693,15 @@ module Review = struct
     let directive = Str.regexp "^\\([-s]?include\\|-?load\\)\\([ \t]\\|$\\)" in
     let supported raw =
       let line = String.trim raw in
+      String.for_all (fun c -> c = '\t' || c >= ' ') raw &&
       not (Str.string_match directive line 0) &&
       not (String.ends_with ~suffix:"\\" line) &&
       (line = "" || String.starts_with ~prefix:"#" line ||
        Str.string_match target line 0 ||
        (direct line && (String.starts_with ~prefix:"\t" raw ||
                         Str.string_match assignment line 0))) in
-    not (List.for_all supported (String.split_on_char '\n' bytes))
+    let lines = Str.global_replace (Str.regexp_string "\r\n") "\n" bytes in
+    not (List.for_all supported (String.split_on_char '\n' lines))
 
   let producers (r:review) command =
     let* required = producer_paths r command in

@@ -161,8 +161,10 @@ rc=0
 out=$(review recursive n recursive-node e handoff --commit "$(git -C "$fx" rev-parse HEAD)" --prepare-grades --reason test) || rc=$?
 expect "recursive recipe" 1 "$rc"
 jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
-for mode in continued delegated tabbed; do
-  if [ "$mode" = tabbed ]; then
+for mode in continued delegated tabbed optional; do
+  if [ "$mode" = optional ]; then
+    printf '\t-include\fchecks.mk\r\n' > "$fx/Makefile"
+  elif [ "$mode" = tabbed ]; then
     printf '\tinclude checks.mk\n' > "$fx/Makefile"
   elif [ "$mode" = continued ]; then
     printf '%s\n' "include\\" '  checks.mk' > "$fx/Makefile"
