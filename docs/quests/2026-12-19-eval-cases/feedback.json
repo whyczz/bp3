@@ -1,0 +1,56 @@
+{
+  "quest": "2026-12-19-eval-cases",
+  "stage": "A",
+  "map": "2026-12-19-bp3-owns-shared-evals-lib",
+  "wave": 1,
+  "human_post_land_feedback": [],
+  "diligence": {
+    "design": "Settled: no working copy or open questions. Owner signoff 2026-12-20 at 23223750, local library only.",
+    "case.1": {
+      "commit": "87edaa62a54ffd296a39c7162dcc68c8887cd17e",
+      "grade": "cycle 1: correctness ship, craft ship",
+      "observed": "Two domains passed. Pending skipped differences; reviewed calls preserved all reasons in order. dune build @install and a fresh prefix exposed only bp3.evals. Separate ocamlc rejected wrong_answer (int)."
+    },
+    "case.2": {
+      "commit": "44b8d28b09bfe96aa48aa2ec7a0858c4ccd1e376",
+      "grade": "cycle 1: correctness ship, craft ship",
+      "observed": "5/5 tests passed: case/revision/run priority, zero callbacks on errors and missing answer, two on reviewed pairs, all directions and stable results, replay and withdrawal stamps. Separate ocamlc rejected swapped_ids (case_id)."
+    },
+    "gates": "Both nodes passed make check and make check-full. Both detached receipts exited 0: 40/40, red-first red (ocaml). Four verbatim briefs, zero partial grades or grader follow-ups.",
+    "demo": "demo/demo.sh and demo/demo.cast: scratch install and linked OCaml replay; Pending, Pass, Fail Tags, Error Same_run, Ok Improved. Exit 0."
+  },
+  "warden": {
+    "sessions_scanned": 5,
+    "counts": {"by_layer": {"git": 1, "session": 0}, "by_rule": {"multi_active_quest": 1}, "total": 1},
+    "grade_rule_ids": {},
+    "planned_gates": [],
+    "scratchpad_gotchas": []
+  },
+  "findings": [
+    {
+      "rule_id": "multi_active_quest",
+      "severity": "major",
+      "classification": "TP",
+      "evidence_ref": "repo:docs/quests",
+      "observed": "8 active quests (2 independent units)",
+      "assessment": "Repo-wide, not a scorer defect. bp3 map list confirms both shared evals and engineering-blueprints are active. No other track was changed."
+    }
+  ],
+  "human_involvement": "human-log: one launch instruction, no mid-run steering or approval (tx:faa57d72-0b14-46ce-a4c8-2c1c8750557a:5).",
+  "proposals": [
+    {
+      "rank": 1,
+      "evidence_ref": "repo:docs/quests",
+      "target": "Stage B coordination across the two active maps",
+      "proposal": "Confirm the intended integration order before advancing independent maps. Retain the concurrency warning; no lifecycle changes from this desk.",
+      "disposition": "pending-owner"
+    },
+    {
+      "rank": 2,
+      "evidence_ref": "tx:faa57d72-0b14-46ce-a4c8-2c1c8750557a:38,42,46,52",
+      "target": "extensions/bp3/test/review.test.ts:531 and test/agy-statusline.sh:350",
+      "proposal": "Reproduce fixture timing under parallel load and capture startup and cache-scan timing before changing waits. Two early full runs failed pi-ext (Neovim timeout), alongside agy-statusline then skills. agy-statusline and pi-ext passed serially; the unchanged full gate and both cold receipts passed. Root cause unconfirmed.",
+      "disposition": "pending-owner"
+    }
+  ]
+}

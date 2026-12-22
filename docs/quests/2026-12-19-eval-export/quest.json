@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-19-eval-export",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-19",
   "title": "Export reviewed training examples",
   "tldr": "Produce supervised examples and preference pairs only from explicitly authorized, current evidence.",
@@ -13,8 +13,7 @@
         "mode": "full",
         "summary": "bp3 473e7489, alpha. An encoder must never run on denied evidence, including duplicates. Byte limits apply to emitted JSON, not input length.",
         "files_read": [
-          "test/unit/dune",
-          "context.json",
+          "test/unit/dune", "context.json",
           "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
           "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md"
         ],
@@ -61,9 +60,7 @@
     },
     "design": {
       "layout": [
-        "evals/export.ml",
-        "evals/export.mli",
-        "test/unit/eval_export/**"
+        "evals/export.ml", "evals/export.mli", "test/unit/eval_export/**"
       ],
       "summary": "Separate typed projections with one eligibility check. Only the optional serializer knows JSON. No review dependency.",
       "data_models": [
@@ -149,8 +146,7 @@
           ],
           "done_when": "No unauthorized call occurs. Replay and regrade invalidate previously usable grants.",
           "trace": [
-            "evals/export.ml and .mli, test/unit/eval_export",
-            "export.1"
+            "evals/export.ml and .mli, test/unit/eval_export", "export.1"
           ]
         }
       },
@@ -161,9 +157,7 @@
         "tldr": "Serialize model targets as deterministic supervised examples or explicit preference pairs.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-export-1-filter-authorized-runs"
-        ],
+        "depends_on": [ "node-export-1-filter-authorized-runs" ],
         "intent": "Serialize typed rows only. Bound actual encoded output including escaping and LF; no placeholder decoding or implicit stdout. Keep serializer independent of selection.",
         "output": "evals/export.ml and .mli, test/unit/eval_export",
         "acceptance": {
@@ -178,8 +172,7 @@
           ],
           "done_when": "Only promised keys and exact bytes in row order. Malformed or oversized input yields a typed error and no partial string.",
           "trace": [
-            "evals/export.ml and .mli, test/unit/eval_export",
-            "export.2"
+            "evals/export.ml and .mli, test/unit/eval_export", "export.2"
           ]
         }
       }
@@ -259,8 +252,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.craft",
-        "context.json#chapters.rules",
+        "context.json#chapters.craft", "context.json#chapters.rules",
         "context.json#chapters.terms"
       ]
     }

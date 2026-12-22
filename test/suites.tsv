@@ -16,6 +16,7 @@
 #   serial    1 when the suite writes the real repo tree; serial rows never overlap.
 #   paths     globs that select the suite for a changed file (red-ink R3').
 # The OCaml unit tests run through `dune test` (make check), not as a row.
+eval-consumer	slow	dune exec test/eval_consumer/probe.exe	60	1	Real Dune install and external compiler processes	evals/*,dune-project,test/eval_consumer/*,test/suites.tsv
 skills	fixture	./test/skills.sh	60	1	-	skills/*,.pi/skills/*,.agents/skills/*,.claude/skills/*,bin/bp3,test/skills.sh
 g	fixture	./test/g.sh	150	0	-	src/*,bin/bp3,test/g.sh
 ready	fixture	./test/ready.sh	60	0	-	src/*,bin/bp3,test/ready.sh

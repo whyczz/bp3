@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "quest": "2026-12-19-eval-consumer",
+  "stage": "A",
+  "map": "2026-12-19-bp3-owns-shared-evals-lib",
+  "wave": 3,
+  "human_post_land_feedback": [],
+  "diligence": {
+    "design": "Unchanged Quest Book, no open questions or review copies. q check --probe: 0 critical, major or minor.",
+    "result": "goal_fin; both code nodes shipped in cycle 1. No parked nodes or approvals.",
+    "nodes": [
+      {
+        "node": "node-proof-1-link-external-consumer",
+        "commit": "f53a96fd2a85927772d639f604d77c4ad46c441e",
+        "grade": "correctness ship; craft ship",
+        "receipt": "exit 0; make check-full 41/41; red-first green (test-only)",
+        "observed": "make check and eval-consumer passed (0.8s, 60s budget). evals/evals.mli selects the suite. Wrong public_name and extra installed unit failed in scratch. Without prefix: Library bp3.evals not found. With prefix: only four expected interfaces, compiler used <prefix>/lib/bp3/evals. Helper, wrong answer, private batch update and invalid encoder rejected. Pending -> confirmed Sft (1 write) -> 1 row -> new run at same revision (stale, 0 further encodes)."
+      },
+      {
+        "node": "node-proof-2-verify-cap-routing",
+        "commit": "fcce84517c61a4c40d40bdc46f43f67addfeed30",
+        "grade": "correctness ship; craft ship",
+        "receipt": "exit 0; make check-full 41/41; red-first red (eval-consumer)",
+        "observed": "make check and eval-consumer passed. Routine excluded parity. --cap matched all eight verdicts and ordered reasons in evals/README.md at 220495857581abad01d70d8b537d02ed20e7af3a (OCaml 5.3.0, Dune 3.25.0). Malformed arguments exited 2. Missing path, wrong repo and withheld blob exited 1 at source. Dirty files and a conflicting replacement in a disposable clone left results unchanged. Mutants failed at ignored-tags and combined. No Cap deployment, inference, database access or global installation."
+      }
+    ],
+    "demo": "demo/demo.sh in scratch with and without CAP_CHECKOUT: missing source refused, routine recovered, explicit pinned parity passed. demo/demo.cast recorded the parity run (exit 0)."
+  },
+  "warden": {
+    "sessions_scanned": 5,
+    "human_turns_count": 2,
+    "counts": {
+      "by_layer": {"git": 2, "session": 0},
+      "by_rule": {"multi_active_quest": 1, "post_land_bugfix": 1},
+      "total": 2
+    },
+    "grade_rule_ids": {},
+    "planned_gates": [],
+    "scratchpad_gotchas": []
+  },
+  "findings": [
+    {
+      "rule_id": "multi_active_quest", "severity": "major", "classification": "TP",
+      "evidence_ref": "repo:docs/quests",
+      "assessment": "11 active quests across two independent maps (shared evals and engineering-blueprints). Repository coordination signal, not a consumer failure."
+    },
+    {
+      "rule_id": "post_land_bugfix", "severity": "major", "classification": "TP",
+      "evidence_ref": "git:fb070a2",
+      "assessment": "After goal_fin the reviewed minor follow-up replaced two diagnostic checks (+2/-2). Non-expanding test edits count under the current rule. No product change or escaped runtime bug."
+    }
+  ],
+  "human_involvement": "human-log: two inputs across two sessions (parent landing intent and bounded Wave 3 dispatch). No mid-node intervention or release authorization here.",
+  "metrics": {
+    "handoffs_measured": 2, "grades_measured": 2, "partial_grades": 0,
+    "brief_verbatim": 4, "brief_edited": 0,
+    "author_wall_s": 667, "author_active_s": 656.232,
+    "grade_wall_s": 393.15, "grade_tool_s": 206.359
+  },
+  "wave_auto": [
+    {
+      "target": "test/eval_consumer/probe.ml",
+      "evidence": "ledger:node-proof-1-link-external-consumer:c1",
+      "change": "Match qualified types, not words that also occur in fixture names.",
+      "verification": "Inspected ocamlc -i diagnostics; explicit parity 8/8 and make check-full 41/41.",
+      "disposition": "applied fb070a29defcb74d7e9b421fd023818ea9d0891b (wave-auto)"
+    }
+  ],
+  "proposals": [
+    {
+      "rank": 1,
+      "target": "src/warden/warden.ml and test/warden.sh",
+      "evidence": ["git:fb070a2", "ledger:node-proof-1-link-external-consumer:c1"],
+      "change": "Show test-only paths and line counts in post_land_bugfix summaries so Stage B can distinguish reviewed assertion changes from production fixes. Test an equal-line replacement; retain the conservative severity.",
+      "disposition": "pending-owner"
+    }
+  ]
+}

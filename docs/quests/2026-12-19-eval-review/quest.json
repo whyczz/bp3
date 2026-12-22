@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-19-eval-review",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-19",
   "title": "Review cases in the host application",
   "tldr": "Reuse one terminal review loop without taking ownership of the host’s editor, predictions or storage.",
@@ -13,9 +13,7 @@
         "mode": "full",
         "summary": "bp3 473e7489, alpha. A key-only transition cannot handle a stale write. Keep completions in the same reducer and terminal acquisition in one scope.",
         "files_read": [
-          "test/unit/dune",
-          "test/suites.tsv",
-          "context.json",
+          "test/unit/dune", "test/suites.tsv", "context.json",
           "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
           "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md"
         ],
@@ -61,9 +59,7 @@
     },
     "design": {
       "layout": [
-        "evals/review.ml",
-        "evals/review.mli",
-        "test/unit/eval_review/**"
+        "evals/review.ml", "evals/review.mli", "test/unit/eval_review/**"
       ],
       "summary": "Bp3.Review is an OCaml state machine with a thin terminal driver. The app supplies functions in a typed record. It keeps the database, model, domain choices, custom editor and status translation.",
       "data_models": [
@@ -101,11 +97,8 @@
           "title": "Narrow terminal, 40 columns",
           "format": "ascii",
           "lines": [
-            "c1/r1  pending",
-            "Did three sets",
-            "predicted: plan",
-            "draft: lift",
-            "[e] edit  [s] skip  [?] keys"
+            "c1/r1  pending", "Did three sets", "predicted: plan",
+            "draft: lift", "[e] edit  [s] skip  [?] keys"
           ]
         },
         {
@@ -120,8 +113,7 @@
           "title": "Grant confirmation, 40 columns",
           "format": "ascii",
           "lines": [
-            "c1/r1  rev 3   save + Dpo",
-            "prompt: Did three sets",
+            "c1/r1  rev 3   save + Dpo", "prompt: Did three sets",
             "preferred: lift   rejected: plan",
             "[y] approve   [Enter] cancel"
           ]
@@ -181,8 +173,7 @@
           ],
           "done_when": "Only one writer wins. Replaying retains the key and invalidates permission. Cancel and stale input cannot mutate state.",
           "trace": [
-            "evals/review.ml and .mli, test/unit/eval_review",
-            "review.1"
+            "evals/review.ml and .mli, test/unit/eval_review", "review.1"
           ]
         }
       },
@@ -193,9 +184,7 @@
         "tldr": "Render native choices and safely return terminal control to the application.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-review-1-guard-review-effects"
-        ],
+        "depends_on": [ "node-review-1-guard-review-effects" ],
         "intent": "Supply a terminal-independent driver and an injected, scoped terminal binding. Include an OCaml Unix binding in the test harness, not the public library. Keep typed editor keys and domain rendering separate. Show shortcuts and help on both layouts.",
         "output": "evals/review.ml and .mli, test/unit/eval_review",
         "acceptance": {
@@ -209,8 +198,7 @@
           ],
           "done_when": "No private screen reaches stdout. The same transition code runs for two domains, no generic JSON editor or package CLI.",
           "trace": [
-            "evals/review.ml and .mli, test/unit/eval_review",
-            "review.2"
+            "evals/review.ml and .mli, test/unit/eval_review", "review.2"
           ]
         }
       }
@@ -300,8 +288,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.craft",
-        "context.json#chapters.rules",
+        "context.json#chapters.craft", "context.json#chapters.rules",
         "context.json#chapters.terms"
       ]
     }

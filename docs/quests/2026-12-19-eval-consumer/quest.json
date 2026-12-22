@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-19-eval-consumer",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-19",
   "title": "Prove the installed library with Cap",
   "tldr": "Compile a separate consumer against the installed package and check routing semantics against real Cap source.",
@@ -13,12 +13,8 @@
         "mode": "full",
         "summary": "bp3 473e7489, alpha. test/unit/dune excludes processes. test/suites.tsv explicitly places real process trees in slow. A local build alone cannot prove an installed package.",
         "files_read": [
-          "test/suites.tsv",
-          "scripts/red-first",
-          "src/quest/run_suites.ml",
-          "dune-project",
-          "test/unit/dune",
-          "context.json",
+          "test/suites.tsv", "scripts/red-first", "src/quest/run_suites.ml",
+          "dune-project", "test/unit/dune", "context.json",
           "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
           "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md",
           "scripts/run-suites"
@@ -71,9 +67,7 @@
     },
     "design": {
       "layout": [
-        "evals/README.md",
-        "test/eval_consumer/**",
-        "test/suites.tsv"
+        "evals/README.md", "test/eval_consumer/**", "test/suites.tsv"
       ],
       "summary": "Only Consumer changes suite registration. One offline OCaml probe and compiled example. Routine slow suite needs no sibling repository; proof.2 also requires pinned parity. Direct argv and temporary roots only.",
       "data_models": [
@@ -142,8 +136,7 @@
           "objective": "Compile a fresh caller using only the installed public library and its declared dependencies.",
           "prove_by": [
             "make check (builds the suite runner before use)",
-            "./scripts/run-suites --only eval-consumer",
-            "make check-full",
+            "./scripts/run-suites --only eval-consumer", "make check-full",
             "Check scripts/check-changed.sh --list evals/evals.mli selects eval-consumer. Break public_name only in a throwaway copy: the slow suite must fail. Verify a clean install exposes no private bp3 libraries.",
             "Clean negative consumer must fail specifically with Library \"bp3.evals\" not found. If ambient packages interfere, fail the proof, not a false success. Verify the positive build resolves inside the intended prefix.",
             "Build the guide caller using only the installed public interfaces. In a separate negative fixture, reference a real implementation helper omitted from its .mli. Require an unbound value diagnostic naming that helper, not a missing package or unrelated error.",
@@ -151,10 +144,7 @@
             "Trace one synthetic domain through all three installed modules: pending → scripted grade and explicit Sft grant → one row → new run at unchanged revision → old grant rejected. Assert no stale-row encoder call and a single host write per confirmed decision."
           ],
           "done_when": "Independent project links and exercises all three modules; no bp3_quest dependency. Missing intended prefix fails closed.",
-          "trace": [
-            "test/eval_consumer + test/suites.tsv",
-            "proof.1"
-          ]
+          "trace": [ "test/eval_consumer + test/suites.tsv", "proof.1" ]
         }
       },
       {
@@ -164,9 +154,7 @@
         "tldr": "Prove compatibility with pinned Cap code and write the short OCaml adoption guide.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-proof-1-link-external-consumer"
-        ],
+        "depends_on": [ "node-proof-1-link-external-consumer" ],
         "intent": "Extract classifier.ml, eval.ml and store.ml into the temporary project. Exercise synthetic predictions and corrected answers, no DB. Reuse the compiled example from proof.1 and add only pinned Cap parity here. Document following Cap work including signed surfaces, storage and exact prompt capture.",
         "output": "test/eval_consumer + evals/README.md",
         "acceptance": {
@@ -182,10 +170,7 @@
             "Assert [] runs routine only. Empty, missing and repeated --cap or extra positional input must exit 2. Missing local objects fail at the source stage with exit 1. Require parity outcomes separately from routine success."
           ],
           "done_when": "A pinned-source transcript and compiled documentation example exist. A missing checkout blocks this proof, not ordinary CI. No claim that cap evals has shipped.",
-          "trace": [
-            "test/eval_consumer + evals/README.md",
-            "proof.2"
-          ]
+          "trace": [ "test/eval_consumer + evals/README.md", "proof.2" ]
         }
       }
     ],
@@ -264,8 +249,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.craft",
-        "context.json#chapters.rules",
+        "context.json#chapters.craft", "context.json#chapters.rules",
         "context.json#chapters.terms"
       ]
     }

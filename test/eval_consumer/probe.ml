@@ -1,0 +1,120 @@
+open Sandbox
+
+let fixtures = "test/eval_consumer"
+
+let versions ~env root =
+  let* compiler = run ~env root ["ocamlc"; "-version"] in
+  let* dune_version = run ~env root ["dune"; "--version"] in
+  Printf.printf "ocaml=%s dune=%s\n" (String.trim compiler) (String.trim dune_version);
+  Ok ()
+
+let rec interfaces dir =
+  Sys.readdir dir |> Array.to_list |> List.concat_map (fun file ->
+    let path = dir / file in
+    if Sys.is_directory path then interfaces path
+    else if Filename.check_suffix file ".cmi" then [path] else [])
+
+let install ~env root =
+  let producer = root / "producer" and prefix = root / "prefix" in
+  Unix.mkdir producer 0o700;
+  copy "dune-project" (producer / "dune-project");
+  copy "evals" (producer / "evals");
+  let* _ = dune ~env producer "build" ["@install"] in
+  let* _ = dune ~env producer "install" ["--prefix"; prefix; "bp3"] in
+  let lib = prefix / "lib" in
+  let package = lib / "bp3" in
+  let public = package / "evals" in
+  let expected = ["bp3"; "bp3__Evals"; "bp3__Export"; "bp3__Review"]
+    |> List.map (fun name -> public / (name ^ ".cmi")) in
+  let libraries = read (package / "dune-package") |> String.split_on_char '\n'
+    |> List.filter (String.starts_with ~prefix:" (name ") in
+  if libraries <> [" (name bp3.evals)"] || List.sort String.compare (interfaces lib) <> expected
+     || Unix.realpath public <> public
+  then Error "expected only bp3.evals and its four installed interfaces"
+  else Ok (lib, public)
+
+(* Compile the guide's actual Dune stanza, not a copy of the instructions. *)
+let guide_block language =
+  let fence = Str.regexp_string ("```" ^ language ^ "\n") in
+  match Str.split fence (read "evals/README.md") with
+  | [_; body] ->
+      (match Str.search_forward (Str.regexp_string "\n```") body 0 with
+       | len -> String.sub body 0 len ^ "\n"
+       | exception Not_found -> failwith "unterminated guide example")
+  | _ -> failwith ("expected one " ^ language ^ " block in evals/README.md")
+
+let consumer dir =
+  Unix.mkdir dir 0o700;
+  write (dir / "dune-project") "(lang dune 3.0)\n";
+  write (dir / "dune") (guide_block "dune");
+  copy (fixtures / "example.ml") (dir / "example.ml")
+
+let reject name expected = function
+  | Error msg when List.for_all (contains msg) expected ->
+      Printf.printf "%s: rejected\n" name;
+      Ok ()
+  | Error msg -> Error (name ^ ": unexpected diagnostic: " ^ msg)
+  | Ok _ -> Error (name ^ ": unexpectedly accepted")
+
+let without_prefix ~env dir =
+  consumer dir;
+  dune ~env dir "build" ["example.exe"]
+  |> reject "without-prefix" ["Library \"bp3.evals\" not found"]
+
+let positive ~env dir public =
+  consumer dir;
+  let* log = dune ~capture:`Stderr ~env dir "build" ["--display"; "verbose"; "example.exe"] in
+  let commands = String.split_on_char '\n' log in
+  let compiled line =
+    contains line "-impl example.ml" &&
+    (contains line ("-I " ^ public ^ " ") || contains line ("-I '" ^ public ^ "' "))
+  in
+  if not (List.exists compiled commands) then Error "compiler did not use the private install"
+  else (
+    Printf.printf "library=%s\n" public;
+    let* output = run ~env dir ["./_build/default/example.exe"] in
+    print_string output;
+    Ok ())
+
+let negatives ~env dir public =
+  let check name expected =
+    let file = name ^ ".ml" in
+    copy (fixtures / "negative" / file) (dir / file);
+    run ~env dir ["ocamlc"; "-color"; "never"; "-I"; public; "-i"; file]
+    |> reject name (file :: expected)
+  in
+  let* () = check "helper" ["Unbound value"; "Bp3.Evals.verdict_of_differences"] in
+  let* () = check "answer" ["Numbers.prediction"; "expected of type"; "Numbers.answer"] in
+  let* () = check "batch" ["private type"; "Bp3.Export.batch"] in
+  check "encoder" ["Not_granted"; "encoder_error"]
+
+type mode = Routine | Parity of string
+
+let proof mode root =
+  let env = environment root in
+  let* () = stage "tools" (fun () -> versions ~env root) in
+  let* lib, public = stage "install" (fun () -> install ~env root) in
+  let* () = stage "isolation" (fun () -> without_prefix ~env (root / "negative")) in
+  let env = ("OCAMLPATH=" ^ lib) :: env and dir = root / "positive" in
+  let* () = stage "example" (fun () -> positive ~env dir public) in
+  let* () = stage "interfaces" (fun () -> negatives ~env dir public) in
+  match mode with
+  | Routine -> Ok ()
+  | Parity checkout ->
+      let* () = stage "source" (fun () -> Cap_source.extract ~env ~checkout dir) in
+      stage "parity" (fun () ->
+        let* output = Cap_source.parity ~env dir in
+        print_string output;
+        if output = guide_block "text" then Ok ()
+        else Error "outcomes differ from the guide transcript")
+
+let () =
+  let mode = match Array.to_list Sys.argv with
+    | [_] -> Routine
+    | [_; "--cap"; path] when path <> "" && path <> "--cap" -> Parity path
+    | _ -> prerr_endline "usage: probe [--cap PATH]"; exit 2
+  in
+  print_endline (match mode with Routine -> "mode=routine" | Parity _ -> "mode=parity");
+  match stage "proof" (fun () -> with_root (proof mode)) with
+  | Ok () -> ()
+  | Error msg -> prerr_endline msg; exit 1

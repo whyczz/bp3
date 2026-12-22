@@ -3,12 +3,11 @@
   "id": "2026-12-19-bp3-owns-shared-evals-lib",
   "title": "Shared evals as a native OCaml library",
   "tldr": "Link bp3.evals into an app without inheriting the quest engine, another database or a CLI.",
-  "status": "proposed",
+  "status": "landed",
   "context": "Native OCaml first. In the bp3 checkout, evals/ is the library; consumers link bp3.evals. First host: Cap. Consumer adoption stays in its own repo and needs its own authorization.",
   "refs": [
     "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md",
-    "dune-project",
-    "context.json"
+    "dune-project", "context.json"
   ],
   "shared_context": {
     "prose": "Start with the map README. Write each public .mli first, then a caller and tests, then the .ml. Keep domain state and effects in the app. No user data in tests.",
@@ -18,10 +17,8 @@
         "format": "ascii",
         "lines": [
           "Host: domain types + existing storage + CLI",
-          "                 |  links bp3.evals",
-          "                 v",
-          "        Bp3.Review    Bp3.Export",
-          "                 \\    /",
+          "                 |  links bp3.evals", "                 v",
+          "        Bp3.Review    Bp3.Export", "                 \\    /",
           "                Bp3.Evals",
           "No calls back into bp3. No shared database."
         ]
@@ -54,10 +51,7 @@
       "summary": "Give every host the same typed scoring and comparison rules while keeping domain judgments local.",
       "depends_on": [],
       "owns": [
-        "dune-project",
-        "evals/dune",
-        "evals/evals.ml",
-        "evals/evals.mli",
+        "dune-project", "evals/dune", "evals/evals.ml", "evals/evals.mli",
         "test/unit/eval_cases/**"
       ],
       "manual": false
@@ -67,13 +61,9 @@
       "label": "2.1",
       "track": "features",
       "summary": "Produce supervised examples and preference pairs only from explicitly authorized, current evidence.",
-      "depends_on": [
-        "2026-12-19-eval-cases"
-      ],
+      "depends_on": [ "2026-12-19-eval-cases" ],
       "owns": [
-        "evals/export.ml",
-        "evals/export.mli",
-        "test/unit/eval_export/**"
+        "evals/export.ml", "evals/export.mli", "test/unit/eval_export/**"
       ],
       "manual": false
     },
@@ -82,13 +72,9 @@
       "label": "2.2",
       "track": "features",
       "summary": "Reuse one terminal review loop without taking ownership of the host’s editor, predictions or storage.",
-      "depends_on": [
-        "2026-12-19-eval-cases"
-      ],
+      "depends_on": [ "2026-12-19-eval-cases" ],
       "owns": [
-        "evals/review.ml",
-        "evals/review.mli",
-        "test/unit/eval_review/**"
+        "evals/review.ml", "evals/review.mli", "test/unit/eval_review/**"
       ],
       "manual": false
     },
@@ -97,14 +83,9 @@
       "label": "3.1",
       "track": "proof",
       "summary": "Compile a separate consumer against the installed package and check routing semantics against real Cap source.",
-      "depends_on": [
-        "2026-12-19-eval-export",
-        "2026-12-19-eval-review"
-      ],
+      "depends_on": [ "2026-12-19-eval-export", "2026-12-19-eval-review" ],
       "owns": [
-        "evals/README.md",
-        "test/eval_consumer/**",
-        "test/suites.tsv"
+        "evals/README.md", "test/eval_consumer/**", "test/suites.tsv"
       ],
       "manual": false
     }
@@ -127,17 +108,11 @@
         "mode": "full",
         "summary": "bp3 8fb687fc, alpha, no domains/tools. Cap 2204958 src/{classifier,eval,store,terminal,eval_tui,cli}.ml and test/{classify,mail_eval,tui}.sh: one key per case, replay adds runs, deliveries reference runs. The prior proposed producer contract in esc3 is an optional edge format. Direct Dune installation and typed scoring tested with real Cap sources; see the map README. A consumer inside the same Dune workspace would not prove installation.",
         "files_read": [
-          "backpack.json",
-          "context.json",
-          "dune-project",
-          "Makefile",
-          "scripts/check-constraints",
-          "scripts/red-first",
-          "src/quest/dune",
+          "backpack.json", "context.json", "dune-project", "Makefile",
+          "scripts/check-constraints", "scripts/red-first", "src/quest/dune",
           "src/db/db.ml",
           "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md",
-          "test/unit/dune",
-          "test/suites.tsv"
+          "test/unit/dune", "test/suites.tsv"
         ],
         "sota_refs": [
           {
@@ -266,8 +241,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.craft",
-        "context.json#chapters.rules",
+        "context.json#chapters.craft", "context.json#chapters.rules",
         "context.json#chapters.terms"
       ]
     }

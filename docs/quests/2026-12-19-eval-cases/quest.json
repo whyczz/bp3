@@ -1,7 +1,7 @@
 {
   "version": 1,
   "quest": "2026-12-19-eval-cases",
-  "status": "proposed",
+  "status": "landed",
   "date": "2026-12-19",
   "title": "Publish the typed scoring interface",
   "tldr": "Give every host the same typed scoring and comparison rules while keeping domain judgments local.",
@@ -13,9 +13,7 @@
         "mode": "full",
         "summary": "bp3 473e7489, alpha. A scorer needs one key, not two stored verdicts. Keep the domain callback singular; host owns time and identity.",
         "files_read": [
-          "scripts/check-constraints",
-          "dune-project",
-          "test/unit/dune",
+          "scripts/check-constraints", "dune-project", "test/unit/dune",
           "context.json",
           "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/map.json",
           "docs/maps/2026-12-19-bp3-owns-shared-evals-lib/README.md"
@@ -62,10 +60,7 @@
     },
     "design": {
       "layout": [
-        "dune-project",
-        "evals/dune",
-        "evals/evals.ml",
-        "evals/evals.mli",
+        "dune-project", "evals/dune", "evals/evals.ml", "evals/evals.mli",
         "test/unit/eval_cases/**"
       ],
       "summary": "Reference implementation starts with an explicit .mli. Use short documented variants and records, no PPX, registries, first-class module packing or generated glue.",
@@ -144,8 +139,7 @@
         "acceptance": {
           "objective": "Publish a tiny functor that exposes domain-specific verdicts through an installed Dune library.",
           "prove_by": [
-            "dune build @install",
-            "dune runtest test/unit/eval_cases",
+            "dune build @install", "dune runtest test/unit/eval_cases",
             "In a subshell use PRIVATE_PREFIX=$(mktemp -d) || exit 1 before dune install --prefix \"$PRIVATE_PREFIX\" bp3. Inspect installed package metadata, not build artifacts; clean only that prefix on exit. Compile-negative fixtures run separately from process-free unit tests.",
             "make check; make check-full",
             "Document when score calls differences. Test that None returns Pending without calling it and that a reviewed mismatch preserves every reason in order."
@@ -164,9 +158,7 @@
         "tldr": "Compare two predictions on one reviewed case and expose typed identities for downstream modules.",
         "kind": "code",
         "lane": "standard",
-        "depends_on": [
-          "node-case-1-install-typed-scorer"
-        ],
+        "depends_on": [ "node-case-1-install-typed-scorer" ],
         "intent": "Add stamp, observation, grant and comparison. Document all public constructors and demonstrate a replay in OCaml. Store no answers or verdicts here.",
         "output": "evals/evals.ml and .mli, test/unit/eval_cases",
         "acceptance": {
@@ -180,8 +172,7 @@
           ],
           "done_when": "A valid replay can improve or regress. Changing the review revision changes stamp_of but not the immutable run; another case, revision or self-pair never yields improvement.",
           "trace": [
-            "evals/evals.ml and .mli, test/unit/eval_cases",
-            "case.2"
+            "evals/evals.ml and .mli, test/unit/eval_cases", "case.2"
           ]
         }
       }
@@ -251,8 +242,7 @@
       ],
       "open_questions": [],
       "context_citations": [
-        "context.json#chapters.craft",
-        "context.json#chapters.rules",
+        "context.json#chapters.craft", "context.json#chapters.rules",
         "context.json#chapters.terms"
       ]
     }

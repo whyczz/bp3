@@ -1,0 +1,4 @@
+(test
+ (name test_eval_export)
+ (libraries bp3.evals ounit2 yojson)
+ (action (run %{test} -runner sequential)))
