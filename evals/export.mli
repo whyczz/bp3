@@ -49,3 +49,19 @@ val project_dpo :
   ('p, 'a) candidate list -> (dpo batch, projection_error) result
 (** Direct preference optimization also skips byte-identical chosen and
     rejected targets after encoding. *)
+
+type serialization_error =
+  | Invalid_text  (** Malformed UTF-8 in an example. *)
+  | Too_large  (** More than 67,108,864 encoded bytes, including every LF. *)
+
+(** Both serializers return compact UTF-8 JSON lines in batch order, without
+    counts or I/O. Each object ends in LF; an empty batch yields [""].
+    Quote and backslash are escaped, U+0000 through U+001F use lowercase
+    six-byte escapes, and other scalars (including slash) stay literal.
+    The first error in wire order rejects the whole batch: validate each
+    scalar before counting its escaped bytes. *)
+val sft_jsonl : sft batch -> (string, serialization_error) result
+(** Keys in order: [prompt], [completion]. *)
+
+val dpo_jsonl : dpo batch -> (string, serialization_error) result
+(** Keys in order: [prompt], [chosen], [rejected]. *)
