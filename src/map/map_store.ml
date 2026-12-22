@@ -124,13 +124,15 @@ let list_active_maps ~root =
         [ Sqlite3.Data.INT (Int64.of_int repo_id) ]
       |> List.map row_of_sql)
 
+let list_events_in db ~repo_id ~slug =
+  Db.query_rows db
+    "SELECT id, ts, edge, wave, quest, commit_sha, decider, reason \
+     FROM map_events WHERE repo_id = ? AND map_slug = ? ORDER BY id ASC;"
+    [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT slug ]
+  |> List.map event_of_sql
+
 let list_events ~root slug =
-  with_repo_read_r ~root ~default:[] (fun db repo_id ->
-      Db.query_rows db
-        "SELECT id, ts, edge, wave, quest, commit_sha, decider, reason \
-         FROM map_events WHERE repo_id = ? AND map_slug = ? ORDER BY id ASC;"
-        [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT slug ]
-      |> List.map event_of_sql)
+  with_repo_read_r ~root ~default:[] (fun db repo_id -> list_events_in db ~repo_id ~slug)
 
 let illegal_map_edge_r ~slug ~status ~edge =
   cli_error Names.e_illegal_edge
@@ -215,17 +217,39 @@ let unlock_quest ~root ~slug ~quest ~decider ~reason : (map_row, cli_err) result
         ~wave:r.mr_current_wave ~quest ~decider ~reason ();
       Ok r)
 
-let record_merged ~root ~slug ~quest ~commit_sha ~decider ~reason : (map_row, cli_err) result =
+(* Serialize compare-and-append. A retry after losing the reply is a read,
+   not another edge, even when the map has since advanced. *)
+let checkpoint ~root ~slug ~edge ~quest ~wave ~commit_sha ~events ~verify append =
   with_repo_write_r ~root (fun db repo_id ->
-      let* r = require_active_in db ~repo_id ~slug ~edge:"merged" in
-      append_event_in db ~repo_id ~slug ~edge:"quest_merged"
-        ~wave:r.mr_current_wave ~quest ~commit_sha ~decider ~reason ();
-      Ok r)
+      let* r = require_active_in db ~repo_id ~slug ~edge in
+      let current = list_events_in db ~repo_id ~slug in
+      let same_key (e : Quest_map.map_event) =
+        e.me_edge = edge && e.me_quest = quest
+        && (quest <> None || e.me_wave = Some wave) in
+      let stale () =
+        cli_error Names.e_stale_world
+          (`Assoc [ ("map", json_str slug); ("current_wave", `Int r.mr_current_wave) ])
+          "Checkpoint changed or conflicts with recorded history; re-read map r and map wave." 1 in
+      match List.find_opt same_key (List.rev current) with
+      | Some e when e.me_commit_sha = Some commit_sha ->
+          Ok (r, Option.value e.me_wave ~default:wave, true)
+      | Some _ -> stale ()
+      | None when wave <> r.mr_current_wave || current <> events -> stale ()
+      | None ->
+          let* () = verify r.mr_branch in
+          Ok (append db repo_id r, wave, false))
 
-let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason : (map_row, cli_err) result =
-  with_repo_write_r ~root (fun db repo_id ->
-      let* r = require_active_in db ~repo_id ~slug ~edge:"wave-pass" in
-      let next_wave = max r.mr_current_wave (wave + 1) in
+let record_merged ~root ~slug ~quest ~wave ~commit_sha ~decider ~reason ~events ~verify =
+  checkpoint ~root ~slug ~edge:"quest_merged" ~quest:(Some quest) ~wave ~commit_sha
+    ~events ~verify (fun db repo_id r ->
+      append_event_in db ~repo_id ~slug ~edge:"quest_merged"
+        ~wave ~quest ~commit_sha ~decider ~reason ();
+      r)
+
+let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason ~events ~verify =
+  checkpoint ~root ~slug ~edge:"wave_pass" ~quest:None ~wave ~commit_sha
+    ~events ~verify (fun db repo_id r ->
+      let next_wave = wave + 1 in
       Db.exec_params db
         "UPDATE maps SET current_wave = ? WHERE repo_id = ? AND slug = ?;"
         [
@@ -235,7 +259,7 @@ let record_wave_pass ~root ~slug ~wave ~commit_sha ~decider ~reason : (map_row, 
         ];
       append_event_in db ~repo_id ~slug ~edge:"wave_pass"
         ~wave ~commit_sha ~decider ~reason ();
-      Ok { r with mr_current_wave = next_wave })
+      { r with mr_current_wave = next_wave })
 
 let cancel_map ~root ~slug ~decider ~reason : (map_row, cli_err) result =
   with_repo_write_r ~root (fun db repo_id ->

@@ -197,6 +197,9 @@ type wave_plan_result = {
   wp_map_branch : string option;
   wp_effective_lifecycle : (Backpack.lifecycle * Quest_spec.lifecycle_source) option;
   wp_wave : int;
+  wp_members : string list;
+  wp_unrecorded : string list;
+  wp_ready_for_gate : bool;
   wp_launchable : wave_launch_item list;
   wp_manual_ready : wave_launch_item list;
   wp_in_flight : string list;
@@ -1200,12 +1203,60 @@ let check spec facts =
                        [ ("key", `String k) ])
                 else None) moved_keys in
         rc_errs @ dup_meta_warns in
-  let all = track_errs @ dep_diags @ cycle_errs @ icebox_diags @ wave_diags @ lifecycle_errs @ merge_drift_warns @ chapter_diags in
+  let pass_drift =
+    if facts.lf_runtime_status <> Some Map_active then []
+    else List.filter_map (fun (wave, sha) ->
+      if List.assoc_opt sha facts.lf_merge_verified = Some false then
+        Some (mk_err Names.e_stale_world "Passed wave commit missing from integration history."
+                [ "wave", `Int wave; "commit", `String sha ])
+      else None) ev.ev_passed_waves in
+  let all = pass_drift @ track_errs @ dep_diags @ cycle_errs @ icebox_diags @ wave_diags @ lifecycle_errs @ merge_drift_warns @ chapter_diags in
   let errors = List.filter (fun d -> d.d_level = Err) all in
   let warnings = List.filter (fun d -> d.d_level = Warn) all in
   { ck_ok = (errors = []); ck_errors = errors; ck_warnings = warnings; ck_waves = ev.ev_waves }
 
-(* ---------- Wave 1 launch planner ---------- *)
+(* A verified Git merge changes DAG readiness immediately, but its successors
+   must wait for the integration gate. Reconstruct the unpassed layer even
+   between git merge and the corresponding quest_merged event. *)
+let wave_frontier ev facts =
+  let recorded wave slug =
+    List.exists (fun e ->
+      e.me_edge = "quest_merged" && e.me_quest = Some slug
+      && (match e.me_wave with Some w -> wave w | None -> false)
+      && (match e.me_commit_sha with
+          | Some sha -> List.assoc_opt sha facts.lf_merge_verified = Some true
+          | None -> false)) ev.ev_map_events in
+  let active = facts.lf_runtime_status = Some Map_active in
+  let passed slug =
+    not active || recorded (fun w -> List.mem_assoc w ev.ev_passed_waves) slug in
+  let completed =
+    ev.ev_landed @ List.filter passed ev.ev_landed_in_map
+    @ List.filter_map (fun (slug, st) ->
+        if is_ext_dep_satisfied st then Some slug else None) facts.lf_external_states in
+  let layer done_ =
+    ev.ev_quests |> List.filter_map (fun lq ->
+      let q = lq.lq_spec in
+      if not (List.mem q.q_slug done_)
+         && lq.lq_status <> Icebox && lq.lq_status <> Canceled
+         && List.for_all (fun d -> List.mem d done_) q.q_depends_on
+      then Some q.q_slug else None)
+    |> List.sort String.compare in
+  let members = layer completed in
+  let integrated q = List.mem q ev.ev_landed_in_map in
+  let recorded_now = recorded (( = ) ev.ev_current_wave) in
+  let unrecorded = List.filter (fun q -> integrated q && not (recorded_now q)) members in
+  let ready =
+    active && members <> [] && unrecorded = []
+    && List.for_all (fun q ->
+         integrated q && List.assoc_opt q facts.lf_quest_states = Some Landed_in_map) members
+    && List.for_all (fun e ->
+         e.me_wave <> Some ev.ev_current_wave
+         || not (List.mem e.me_edge [ "quest_started"; "quest_merged" ])
+         || (match e.me_quest with Some q -> List.mem q members | None -> false)) ev.ev_map_events
+    && List.for_all (fun lq ->
+         not (List.mem lq.lq_spec.q_slug members) || not lq.lq_spec.q_manual
+         || List.mem lq.lq_spec.q_slug ev.ev_unlocked_quests) ev.ev_quests in
+  members, layer (members @ completed), unrecorded, ready
 
 let desk_cmd_for ~map_branch slug =
   match map_branch with
@@ -1222,6 +1273,7 @@ let wave_plan spec facts =
       wp_map_branch = ev.ev_map_branch;
       wp_effective_lifecycle = ev.ev_effective_lifecycle;
       wp_wave = ev.ev_current_wave;
+      wp_members = []; wp_unrecorded = []; wp_ready_for_gate = false;
       wp_launchable = [];
       wp_manual_ready = [];
       wp_in_flight = ev.ev_in_flight;
@@ -1234,8 +1286,7 @@ let wave_plan spec facts =
     }
   else
     let by_slug = List.map (fun lq -> (lq.lq_spec.q_slug, lq)) ev.ev_quests in
-    let w1 = match ev.ev_waves with w :: _ -> w | [] -> [] in
-    let w2 = match ev.ev_waves with _ :: w :: _ -> w | [] -> [] | [_] -> [] in
+    let w1, w2, unrecorded, ready = wave_frontier ev facts in
     let is_unlocked slug = List.mem slug ev.ev_unlocked_quests in
     let mk_item lq =
       {
@@ -1257,30 +1308,12 @@ let wave_plan spec facts =
     let manual_ready =
       List.filter_map (fun s ->
         match List.assoc_opt s by_slug with
-        | Some lq when lq.lq_status = Proposed && lq.lq_spec.q_manual && not (is_unlocked s) ->
+        | Some lq when lq.lq_spec.q_manual && not (is_unlocked s) ->
             Some (mk_item lq)
         | _ -> None)
         w1 in
-    let satisfied_set =
-      List.filter_map (fun lq ->
-        if is_dep_satisfied lq.lq_status then Some lq.lq_spec.q_slug else None) ev.ev_quests
-      @ List.filter_map (fun (slug, res) ->
-          if is_ext_dep_satisfied res then Some slug else None) facts.lf_external_states in
-    let w1_blocked =
-      List.filter_map (fun lq ->
-        if lq.lq_status = Blocked
-           && List.for_all (fun d -> List.mem d satisfied_set) lq.lq_spec.q_depends_on
-        then Some lq.lq_spec.q_slug
-        else None)
-        ev.ev_quests in
-    let w1_in_flight =
-      List.sort_uniq String.compare
-        (w1_blocked @
-         List.filter (fun s ->
-           match List.assoc_opt s by_slug with
-           | Some lq -> (match lq.lq_status with Active | Blocked | Ready_to_promote -> true | _ -> false)
-           | None -> false)
-           w1) in
+    let in_wave s = List.mem s w1 in
+    let w1_in_flight = List.filter in_wave ev.ev_in_flight |> List.sort String.compare in
     let needs_framing =
       List.filter (fun s ->
         match List.assoc_opt s by_slug with
@@ -1293,11 +1326,14 @@ let wave_plan spec facts =
       wp_map_branch = ev.ev_map_branch;
       wp_effective_lifecycle = ev.ev_effective_lifecycle;
       wp_wave = ev.ev_current_wave;
+      wp_members = w1;
+      wp_unrecorded = unrecorded;
+      wp_ready_for_gate = ready;
       wp_launchable = launchable;
       wp_manual_ready = manual_ready;
       wp_in_flight = w1_in_flight;
       wp_needs_framing = needs_framing;
-      wp_waiting_promotion = ev.ev_ready_to_promote;
+      wp_waiting_promotion = List.filter in_wave ev.ev_ready_to_promote;
       wp_landed_in_map = ev.ev_landed_in_map;
       wp_next_wave_preview = w2;
       wp_errors = [];
@@ -1511,6 +1547,9 @@ let wave_plan_json ?source ?graph_digest wp =
   ] @ extra @ [
     ("map_branch", opt_str_json wp.wp_map_branch);
     ("wave", `Int wp.wp_wave);
+    ("members", `List (List.map (fun s -> `String s) wp.wp_members));
+    ("unrecorded", `List (List.map (fun s -> `String s) wp.wp_unrecorded));
+    ("ready_for_gate", `Bool wp.wp_ready_for_gate);
   ] @ eff_lc_fields wp.wp_effective_lifecycle @ [
     ("launchable", `List (List.map wave_item_json wp.wp_launchable));
     ("manual_ready", `List (List.map wave_item_json wp.wp_manual_ready));
@@ -1719,8 +1758,11 @@ let render_table_wave wp =
     let rows = List.map (fun d -> [ d.d_code; d.d_message ]) wp.wp_errors in
     Buffer.add_string b (Db.format_table [ "code"; "message" ] rows)
   end else begin
+    Printf.bprintf b "members: %s; ready_for_gate: %b\n"
+      (String.concat ", " wp.wp_members) wp.wp_ready_for_gate;
     let rows =
-      List.map (fun it -> [ "launchable"; it.wl_track; it.wl_slug; it.wl_desk_cmd ]) wp.wp_launchable
+      List.map (fun s -> [ "unrecorded"; "-"; s; "verify and record integration" ]) wp.wp_unrecorded
+      @ List.map (fun it -> [ "launchable"; it.wl_track; it.wl_slug; it.wl_desk_cmd ]) wp.wp_launchable
       @ List.map (fun it -> [ "manual_ready"; it.wl_track; it.wl_slug; "(owner-run)" ]) wp.wp_manual_ready
       @ List.map (fun s -> [ "in_flight"; "-"; s; "-" ]) wp.wp_in_flight
       @ List.map (fun s -> [ "needs_framing"; "-"; s; "frame with /quest" ]) wp.wp_needs_framing

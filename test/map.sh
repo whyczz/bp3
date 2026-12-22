@@ -172,25 +172,61 @@ Q1_SHA=$(git -C "$QDESK" rev-parse HEAD)
 # All nodes landed, not merged into map/demo yet -> ready_to_promote (holds q3!)
 bp3_cmd map r demo | jq -e '.ready_to_promote == ["q1"] and (.landed_in_map == []) and (.ready | index("q3") == null)' >/dev/null || fail "q1 ready_to_promote holds q3"
 
-# Recording unmerged SHA via `bp3 map merged` triggers W_MAP_MERGE_DRIFT and stays ready_to_promote!
-bp3_cmd map merged demo --quest q1 --commit "$Q1_SHA" --reason "premature record" | jq -e '.ok == true and .event == "quest_merged"' >/dev/null || fail "map merged drift setup"
-bp3_cmd map check demo | jq -e 'any(.warnings[]; .code == "W_MAP_MERGE_DRIFT" and .facts.quest == "q1")' >/dev/null || fail "missing W_MAP_MERGE_DRIFT for unmerged sha"
-bp3_cmd map r demo | jq -e '.ready_to_promote == ["q1"] and (.landed_in_map == [])' >/dev/null || fail "unmerged sha must stay ready_to_promote"
-
-# Merge quest/q1 into map/demo and record real merge SHA + wave-pass -> q1 flips to landed_in_map, W_MAP_MERGE_DRIFT clears, wave advances to 2!
+# Writes must prove integration; neither a quest tip outside the map nor
+# an unrelated ancestor of the map contains the required evidence.
+refuse_checkpoint() {
+  local code=$1 result rc=0
+  shift
+  result=$(bp3_cmd map "$@" 2>&1) || rc=$?
+  [ "$rc" = 1 ] || fail "rc=$rc: $result"
+  jq -e --arg code "$code" '.error.code==$code' <<< "$result" >/dev/null || fail "$*: $result"
+}
+base=$(git -C "$MDESK" rev-parse HEAD)
+refuse_checkpoint E_NOT_READY merged demo --quest q1 --commit "$Q1_SHA" --reason premature
 git -C "$MDESK" merge --no-ff -qm "merge q1" quest/q1
 M1_SHA=$(git -C "$MDESK" rev-parse HEAD)
-bp3_cmd map merged demo --quest q1 --commit "$M1_SHA" --reason "merged q1" | jq -e '.ok == true and .event == "quest_merged"' >/dev/null || fail "map merged real"
-bp3_cmd map wave-pass demo --wave 1 --commit "$M1_SHA" --reason "wave 1 warden green" | jq -e '.ok == true and .event == "wave_pass" and .wave == 1 and .next_wave == 2' >/dev/null || fail "map wave-pass"
-bp3_cmd map check demo | jq -e 'all(.warnings[]; .code != "W_MAP_MERGE_DRIFT")' >/dev/null || fail "W_MAP_MERGE_DRIFT did not clear after real merge"
-bp3_cmd map r demo | jq -e '.landed_in_map == ["q1"] and .map.current_wave == 2' >/dev/null || fail "q1 landed_in_map + wave 2"
+refuse_checkpoint E_NOT_READY merged demo --quest q1 --commit "$base" --reason unrelated
+bp3_cmd map wave demo | jq -e '.unrecorded==["q1"] and (.ready_for_gate|not)' >/dev/null || fail "unrecorded merge"
+bp3_cmd map merged demo --quest q1 --commit "$M1_SHA" --reason "merged q1" | jq -e '.ok and (.idempotent|not)' >/dev/null || fail "map merged real"
+# Drift a real recorded merge in this disposable fixture, then restore it.
+git -C "$MDESK" reset -q --hard "$base"
+bp3_cmd map check demo | jq -e 'any(.warnings[]; .code == "W_MAP_MERGE_DRIFT" and .facts.quest == "q1")' >/dev/null || fail "missing W_MAP_MERGE_DRIFT"
+bp3_cmd map r demo | jq -e '.ready_to_promote == ["q1"] and (.landed_in_map == [])' >/dev/null || fail "drifted merge"
+git -C "$MDESK" reset -q --hard "$M1_SHA"
+bp3_cmd map check demo | jq -e 'all(.warnings[]; .code != "W_MAP_MERGE_DRIFT")' >/dev/null || fail "drift did not clear"
+refuse_checkpoint E_NOT_READY wave-pass demo --wave 1 --commit "$M1_SHA" --reason partial
+bp3_cmd map r demo | jq -e '.landed_in_map==["q1"] and .map.current_wave==1 and .passed_waves==[]' >/dev/null || fail "partial pass advanced"
 
-# Commit-less human-actor quest q-human approved via BP3_DECIDER=human -> immediately landed_in_map, unlocking q3!
-bp3_cmd q c q-human >/dev/null
-bp3_cmd q q-human c av1 --kind human-actor >/dev/null
-BP3_DECIDER=human bp3_cmd q q-human n av1 e approve --reason "ran AV" >/dev/null
-bp3_cmd map r demo | jq -e '(.landed_in_map | sort) == ["q-human","q1"] and (.ready | index("q3") != null)' >/dev/null || fail "q-human landed_in_map unlocks q3"
-bp3_cmd map wave demo | jq -e '.ok == true and (.launchable[] | select(.slug=="q3") | .desk_cmd == "bp3 harness desk prepare --quest q3 --base map/demo")' >/dev/null || fail "wave desk_cmd includes --base map/demo"
+# The ready DAG layer changes before the barrier; never launch q3 early.
+for member in q-human q-manual q2 q-planned; do
+  bp3_cmd q c "$member" >/dev/null
+  bp3_cmd q "$member" c av1 --kind human-actor >/dev/null
+  refuse_checkpoint E_NOT_READY wave-pass demo --wave 1 --commit "$M1_SHA" --reason pending
+  BP3_DECIDER=human bp3_cmd q "$member" n av1 e approve --reason "fixture action" >/dev/null
+  if [ "$member" = q-human ]; then
+    bp3_cmd map r demo | jq -e '(.landed_in_map | sort)==["q-human","q1"] and (.ready | index("q3") != null)' >/dev/null || fail "DAG readiness"
+  fi
+  bp3_cmd map wave demo | jq -e '([.launchable[].slug] | index("q3")) == null' >/dev/null || fail "successor before pass"
+  bp3_cmd map merged demo --quest "$member" --commit "$M1_SHA" --reason commitless >/dev/null
+done
+bp3_cmd map wave demo | jq -e '.ready_for_gate and .launchable==[] and .unrecorded==[]' >/dev/null || fail "gate-only recovery"
+touch "$MDESK/unverified"
+refuse_checkpoint E_DIRTY_TREE wave-pass demo --wave 1 --commit "$M1_SHA" --reason dirty
+git -C "$MDESK" add unverified && git -C "$MDESK" commit -qm "warden fix"
+head=$(git -C "$MDESK" rev-parse HEAD)
+refuse_checkpoint E_STALE_WORLD wave-pass demo --wave 1 --commit "$M1_SHA" --reason moved
+refuse_checkpoint E_STALE_WORLD wave-pass demo --wave 2 --commit "$head" --reason skipped
+bp3_cmd map wave-pass demo --wave 1 --commit "$head" --reason "wave 1 warden green" | jq -e '.ok and .wave==1 and .next_wave==2' >/dev/null || fail "map wave-pass"
+refuse_checkpoint E_STALE_WORLD wave-pass demo --wave 1 --commit "$M1_SHA" --reason conflicting
+bp3_cmd map wave demo | jq -e '.wave==2 and .members==["q3"] and .launchable[0].desk_cmd=="bp3 harness desk prepare --quest q3 --base map/demo"' >/dev/null || fail "next wave after checkpoint"
+
+# Rewind only the verified checkpoint, keeping all quest merges reachable.
+git -C "$MDESK" reset -q --hard "$M1_SHA"
+refuse_checkpoint E_STALE_WORLD wave-pass demo --wave 1 --commit "$head" --reason rewind
+rc=0; out=$(bp3_cmd map wave demo) || rc=$?
+[ "$rc" = 1 ] || fail "drifted pass still launchable"
+jq -e '.launchable==[] and any(.errors[]; .code=="E_STALE_WORLD")' <<< "$out" >/dev/null || fail "missing pass drift: $out"
+git -C "$MDESK" reset -q --hard "$head"
 
 # 9. Diagrams: ascii, mermaid, json (no shared_context -> empty shared_diagrams)
 bp3_cmd map diagram demo --format ascii | grep -q "map demo diagram" || fail "diagram ascii"

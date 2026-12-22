@@ -430,7 +430,7 @@ let collect_facts_with_r ~fast ~artifact_ref ~root ~spec ~map_branch : (Quest_ma
     | Some br ->
         map_events
         |> List.filter_map (fun (e : Quest_map.map_event) ->
-             if e.me_edge = "quest_merged" then e.me_commit_sha else None)
+             if e.me_edge = "quest_merged" || e.me_edge = "wave_pass" then e.me_commit_sha else None)
         |> List.sort_uniq String.compare
         |> List.map (fun sha -> (sha, is_ancestor sha br)) in
   {
@@ -479,11 +479,11 @@ let help_map =
   bp3 map r|read [<slug>] [--branch <ref> | --file <path>] [--format json|table] [--fast]  live rollup + waves (auto-picks sole SQLite active map)\n\
   bp3 map diagram [<slug>] [--branch <ref> | --file <path>] [--format ascii|mermaid|json]  generated DAG diagram\n\
   bp3 map check [<slug>] [--branch <ref> | --file <path>] [--format json|table]     validate acyclicity, refs, merge drift, and same-wave owns overlaps\n\
-  bp3 map wave [<slug>] [--branch <ref> | --file <path>] [--format json|table]      hard-gated wave launch plan\n\
+  bp3 map wave [<slug>] [--branch <ref> | --file <path>] [--format json|table]      current members, unrecorded integrations and ready_for_gate\n\
   bp3 map start <slug> [--branch <ref>]                                             activate map in bp3.sqlite (idempotent; keeps map.json read-only)\n\
   bp3 map unlock <slug> --quest <q> --reason \"...\"                                  unlock a manual quest (requires BP3_DECIDER=human)\n\
   bp3 map merged <slug> --quest <q> --commit <sha> --reason \"...\"                   record quest merge commit on map/<slug>\n\
-  bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"                 record Stage B Wave Warden pass and advance wave\n\
+  bp3 map wave-pass <slug> --wave <N> --commit <sha> --reason \"...\"                 pass a complete wave at clean verified map HEAD (exact retries are no-ops)\n\
   bp3 map cancel <slug> --reason \"...\"                                              cancel active map in bp3.sqlite (BP3_DECIDER=human if any quest blocked)\n\
   bp3 map -h | --help\n\n\
 Exit codes:\n\
@@ -783,6 +783,56 @@ let do_unlock_r args : (int, cli_err) result =
   Render.print_verdict ~fmt:"json" payload;
   0
 
+(* Always validate writes against the committed integration book, even
+   when the caller is in the main checkout. *)
+let checkpoint_plan ~root ~slug =
+  let* branch = resolve_map_branch_r ~root ~slug None in
+  match branch with
+  | None -> cli_not_found "map branch" slug
+  | Some branch ->
+      let* tip = resolve_commit_r ("refs/heads/" ^ branch) in
+      let* lm, facts, _, checks =
+        load_and_evaluate_r ~root ~fast:false ~slug_opt:(Some slug) ~source:(Ref tip) in
+      if List.exists (fun d -> d.Quest_map.d_code = Names.e_stale_world) checks.ck_errors then
+        cli_error Names.e_stale_world (`Assoc [ "branch", json_str branch ])
+          "Previously passed commit missing from map history. Reconcile before continuing." 1
+      else Ok (tip, facts.lf_map_events, Quest_map.wave_plan lm.lm_spec facts)
+
+(* Do not reuse the tip cache across the transaction boundary. *)
+let check_tip ~branch ~tip =
+  match git_out [ "rev-parse"; "--verify"; "refs/heads/" ^ branch ] with
+  | sha, 0 when sha = tip -> Ok ()
+  | _ -> cli_error Names.e_stale_world (`Assoc [ "branch", json_str branch ])
+           "Integration branch moved. Re-read the wave and rerun verification." 1
+
+let check_integration ~quest ~commit_sha ~tip =
+  let invalid () =
+    cli_error Names.e_not_ready
+      (`Assoc [ "quest", json_str quest; "commit", json_str commit_sha ])
+      "Require a landed quest and all its commits in the recorded integration on the map branch." 1 in
+  match read_quest_ledger quest with
+  | Some l when l.ls_rollup = "landed" && is_ancestor commit_sha tip ->
+      (match l.ls_landed_commits with
+       | [] when commit_sha = tip -> Ok ()
+       | [] -> invalid ()
+       | commits when List.for_all (fun sha -> is_ancestor sha commit_sha) commits -> Ok ()
+       | _ -> invalid ())
+  | _ -> invalid ()
+
+let check_gate_head ~branch ~tip ~commit_sha =
+  let facts = `Assoc [ "branch", json_str branch; "commit", json_str commit_sha ] in
+  let* () =
+    if commit_sha <> tip then
+      cli_error Names.e_stale_world facts "Pass must name the verified map branch HEAD." 1
+    else
+      match Worktree.worktrees_holding_branch branch with
+      | [ path ] ->
+          (match Worktree.git_in path [ "status"; "--porcelain" ] with
+           | "", 0 -> Ok ()
+           | _ -> cli_error Names.e_dirty_tree facts "Clean the map desk and rerun the gate." 1)
+      | _ -> cli_error Names.e_not_ready facts "Require one checked-out integration desk." 1 in
+  check_tip ~branch ~tip
+
 let do_merged_r args : (int, cli_err) result =
   let* fl = parse_write_flags ~cmd:"merged" ~allowed:[ "--quest"; "--commit"; "--reason" ] args in
   let* slug = require_opt ~msg:"bp3 map merged requires <slug>" fl.wf_slug in
@@ -790,17 +840,26 @@ let do_merged_r args : (int, cli_err) result =
   let* raw_commit = require_opt ~msg:"bp3 map merged requires --commit <sha>" fl.wf_commit in
   let* reason = require_non_empty_reason_r ~cmd:"merged" fl.wf_reason in
   let root = current_root () in
-  let* lm = load_map_by_slug_r ~root slug in
-  let* () = require_quest_in_map_r lm quest in
   let* commit_sha = resolve_commit_r raw_commit in
-  let+ row =
-    Map_store.record_merged ~root ~slug ~quest ~commit_sha ~decider:(current_decider ()) ~reason in
+  let* tip, events, plan = checkpoint_plan ~root ~slug in
+  let proof = check_integration ~quest ~commit_sha ~tip in
+  let verify branch =
+    let* () = proof in
+    if not (List.mem quest plan.wp_unrecorded)
+       || List.exists (fun it -> it.Quest_map.wl_slug = quest) plan.wp_manual_ready then
+      cli_error Names.e_not_ready (`Assoc [ "quest", json_str quest ])
+        "Only an unlocked, integrated member of the current wave can be recorded." 1
+    else check_tip ~branch ~tip in
+  let+ row, wave, idempotent =
+    Map_store.record_merged ~root ~slug ~quest ~wave:plan.wp_wave ~commit_sha
+      ~events ~verify ~decider:(current_decider ()) ~reason in
   let payload = `Assoc [
     ("ok", `Bool true);
     ("map", json_str row.mr_slug);
     ("status", json_str (Quest_map.map_status_to_string row.mr_status));
     ("event", json_str "quest_merged");
-    ("wave", `Int row.mr_current_wave);
+    ("idempotent", `Bool idempotent);
+    ("wave", `Int wave);
     ("quest", json_str quest);
     ("commit", json_str commit_sha);
   ] in
@@ -814,15 +873,23 @@ let do_wave_pass_r args : (int, cli_err) result =
   let* raw_commit = require_opt ~msg:"bp3 map wave-pass requires --commit <sha>" fl.wf_commit in
   let* reason = require_non_empty_reason_r ~cmd:"wave-pass" fl.wf_reason in
   let root = current_root () in
-  let* _ = load_map_by_slug_r ~root slug in
   let* commit_sha = resolve_commit_r raw_commit in
-  let+ row =
-    Map_store.record_wave_pass ~root ~slug ~wave ~commit_sha ~decider:(current_decider ()) ~reason in
+  let* tip, events, plan = checkpoint_plan ~root ~slug in
+  let verify branch =
+    if not plan.wp_ready_for_gate || plan.wp_wave <> wave then
+      cli_error Names.e_not_ready
+        (`Assoc [ "wave", `Int wave; "members", `List (List.map json_str plan.wp_members) ])
+        "No complete recorded wave. Re-read map wave and finish all members before passing." 1
+    else check_gate_head ~branch ~tip ~commit_sha in
+  let+ row, _, idempotent =
+    Map_store.record_wave_pass ~root ~slug ~wave ~commit_sha ~events ~verify
+      ~decider:(current_decider ()) ~reason in
   let payload = `Assoc [
     ("ok", `Bool true);
     ("map", json_str row.mr_slug);
     ("status", json_str (Quest_map.map_status_to_string row.mr_status));
     ("event", json_str "wave_pass");
+    ("idempotent", `Bool idempotent);
     ("wave", `Int wave);
     ("next_wave", `Int row.mr_current_wave);
     ("commit", json_str commit_sha);

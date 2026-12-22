@@ -257,10 +257,17 @@ git -C "$map_desk" merge --no-ff -qm "merge q1-auto into map/demo-map" quest/q1-
 q1_merge_sha=$(git -C "$map_desk" rev-parse HEAD)
 out_rel_q1=$(bp_in "$fake_bp3" harness desk release --quest q1-auto)
 assert jq -e '.ok == true and .released == true' <<< "$out_rel_q1" >/dev/null
+# Restart after git merge, then again after recording: neither admits wave 2.
+bp_in "$map_desk" map wave | jq -e '.members==["q1-auto"] and .unrecorded==["q1-auto"] and .manual_ready==[]' >/dev/null
 out_m1=$(bp_in "$fake_bp3" map merged demo-map --quest q1-auto --commit "$q1_merge_sha" --reason "merged q1-auto")
 assert jq -e '.ok == true and .event == "quest_merged"' <<< "$out_m1" >/dev/null
+bp_in "$map_desk" map wave | jq -e '.ready_for_gate and .manual_ready==[] and .wave==1' >/dev/null
 out_wp1=$(bp_in "$fake_bp3" map wave-pass demo-map --wave 1 --commit "$q1_merge_sha" --reason "wave 1 warden green")
 assert jq -e '.ok == true and .event == "wave_pass" and .wave == 1' <<< "$out_wp1" >/dev/null
+
+bp_in "$map_desk" map merged demo-map --quest q1-auto --commit "$q1_merge_sha" --reason retry | jq -e '.idempotent and .wave==1' >/dev/null
+bp_in "$map_desk" map wave-pass demo-map --wave 1 --commit "$q1_merge_sha" --reason retry | jq -e '.idempotent and .next_wave==2' >/dev/null
+bp_in "$map_desk" map r demo-map | jq -e '[.map_events[] | select(.edge=="quest_merged" or .edge=="wave_pass") | .edge]==["quest_merged","wave_pass"]' >/dev/null
 
 # ---------- 4. Wave 2: human-gated manual unlock + cross-repo desk list --all + 0-fork statusline ----------
 out_w2_locked=$(bp_in "$fake_bp3" map wave demo-map)
@@ -319,6 +326,9 @@ q2_merge_sha=$(git -C "$map_desk" rev-parse HEAD)
 bp_in "$fake_bp3" harness desk release --quest q2-manual >/dev/null
 bp_in "$fake_bp3" map merged demo-map --quest q2-manual --commit "$q2_merge_sha" --reason "merged q2-manual" >/dev/null
 bp_in "$fake_bp3" map wave-pass demo-map --wave 2 --commit "$q2_merge_sha" --reason "wave 2 warden green" >/dev/null
+
+bp_in "$map_desk" map wave demo-map | jq -e '.members==[] and (.ready_for_gate|not) and .wave==3' >/dev/null
+bp_in "$map_desk" release --map demo-map --dry-run --no-gh | jq -e '.ready_to_release and .dry_run' >/dev/null
 
 # ---------- 5. Pre-release read-only blueprint invariant & full map promotion ----------
 assert jq -e '.status == "proposed"' "$fake_bp3/docs/maps/demo-map/map.json" >/dev/null
