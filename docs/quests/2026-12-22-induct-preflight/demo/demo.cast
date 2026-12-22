@@ -1,0 +1,10 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1797905517,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.053, "o", "$ bp3 q check demo --format json  # static\r\n"]
+[0.015, "o", "\u001b[0;39mtrue\u001b[0m\r\n"]
+[0.001, "o", "$ bp3 q check demo --probe  # installed CLI lacks tool list\r\n"]
+[0.042, "o", "bp3 tool list --format json: exit 2. Upgrade bp3.\r\n"]
+[0.001, "o", "$ bp3 q r demo  # no quest started\r\n"]
+[0.011, "o", "E_NOT_FOUND\r\n"]
+[0.000, "o", "$ bp3 q check demo --probe  # same book, working bp3 on sandbox PATH\r\n"]
+[0.021, "o", "\u001b[0;39mtrue\u001b[0m\r\n"]
+[0.008, "x", "0"]
