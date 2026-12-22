@@ -642,4 +642,39 @@ hdesk release --map propmap >/dev/null
 # Clean up fixture branches
 git branch -d map/activemap map/propmap quest/termmap quest/canmap >/dev/null
 
+# Deferred preparation: failed desk acquisition spends a number, not a revision.
+mkdir -p plans
+cp "$root/plans/default.yaml" plans/
+printf '%s\n' '{"version":1,"repo":"desk-fx","lifecycle":"alpha","execution":{"gate":"./gate"}}' > backpack.json
+printf '%s\n' '#!/bin/sh' 'test -f a.txt' > gate
+chmod +x gate
+git add plans/default.yaml backpack.json gate
+git commit -qm 'commit approved review policy'
+review() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 q "$@"; }
+review c retryq >/dev/null
+review retryq c node-retry >/dev/null
+echo next >> a.txt
+git commit -qam candidate
+candidate=$(git rev-parse HEAD)
+retry() { review retryq n node-retry "$@"; }
+retry e handoff --commit "$candidate" --reason ready >/dev/null
+retry r | jq -e '.preparation.next_attempt == 1 and (.revisions|length)==1' >/dev/null
+hdesk prepare foreign node-retry --run grade-node-retry-c1-a1 --commit "$candidate" >/dev/null
+if out=$(retry prepare-grades --attempt 1); then fail "adopted foreign run"; fi
+jq -e '.error.code=="E_WORKTREE" and .error.facts.next_attempt==2' <<<"$out" >/dev/null
+if retry prepare-grades --attempt 1 >/dev/null; then fail "reused reservation"; fi
+retry r | jq -e '.preparation.status=="reserved" and .preparation.next_attempt==2' >/dev/null
+brief_dir="$repo_dir/briefs/retryq/node-retry"
+mkdir -p "$brief_dir"
+touch "$brief_dir/c1-a2-correctness.md"
+if retry prepare-grades --attempt 2 >/dev/null; then fail "overwrote pre-existing brief"; fi
+retry r | jq -e '.preparation.next_attempt==3' >/dev/null
+prep=$(retry prepare-grades --attempt 3)
+dir=$(jq -r .grade_prep.binding.directory <<<"$prep")
+if retry prepare-grades --attempt 4 >/dev/null; then fail "lost dispatch history"; fi
+retry r | jq -e '.preparation.next_attempt==4' >/dev/null
+jq '.grade_prep.binding | {binding:.id,launches:[.roles[] | {role,model,brief_digest,child_id:("child-"+.role)}]}' <<<"$prep" > "$dir/dispatch.json"
+retry prepare-grades --attempt 4 | jq -e '.grade_prep.binding.previous | index("child-correctness")!=null' >/dev/null
+retry r | jq -e '.preparation.status=="prepared" and .preparation.next_attempt==5 and (.revisions|length)==1' >/dev/null
+
 echo "worktree tests: ok"

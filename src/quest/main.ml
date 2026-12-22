@@ -442,6 +442,249 @@ let do_brief quest node tail =
             ("role", json_str (Backpack.grade_role_to_string role));
             ("brief", json_str rendered) ] @ out_fields)
 
+module Review = struct
+  open Syntax.Result_syntax
+  open Grade_evidence.Basis
+
+  let events quest node =
+    with_repo_read ~default:[] (fun db repo_id ->
+      Store_db.read_node_events_in db ~repo_id ~quest ~node:(canon_node_id node))
+
+  let latest edge events =
+    List.rev events |> List.find_map (fun (ev:Store_db.ledger_event) ->
+      if fold_edge ev.ev_edge = edge then Some (Store_db.event_to_json ev) else None)
+
+  let read revision path =
+    let open Code_lookup_io in
+    let env = Unix.environment () and run = run_git and root = current_root () in
+    let result =
+      let* entry = git ~env ~run ~cwd:root ~path ["ls-tree";"-z";revision;"--";path] in
+      if entry = "" then Ok None else
+      let+ blob = read_blob ~env ~run ~root ~commit:revision path in Some blob in
+    Result.map_error (fun _ -> ["unreadable: " ^ path]) result
+
+  let executable () = Unix.realpath Sys.executable_name
+
+  let approved_revision ~quest history =
+    List.rev history |> List.find_map (fun ev ->
+          get_opt (Store_db.event_to_json ev) "review_revision")
+        |> function Some revision -> Some revision
+           | None -> read_quest_create_commit ~root:(current_root ()) ~quest
+
+  let mechanical_from cycle history =
+    match List.rev history |> List.find_opt (fun (ev:Store_db.ledger_event) ->
+      List.mem ev.ev_edge ["grade";"resume";"block"]) with
+    | Some ev when ev.ev_edge = "grade" && ev.ev_to_st = "todo" &&
+                   ev.ev_verdict = Some "needs_fix" && ev.ev_cycle = cycle ->
+        let j = Store_db.event_to_json ev in
+        if get_opt j "fix_class" = Some "mechanical" && Util.member "evidence" j <> `Null
+        then Some (cycle-1) else None
+    | _ -> None
+
+  let resolve_review (row:Store_db.node_row) (s:Store.node_state) ~commit history =
+    let quest = row.n_quest and node = row.n_node in
+    let* revision = require "missing creation commit" (approved_revision ~quest history) in
+    let* () = if is_ancestor revision commit then Ok () else park "unrelated basis" in
+    let creation = with_repo_read ~default:None (fun db repo_id ->
+      latest "create" (Store_db.read_quest_events_in db ~repo_id ~quest)) in
+    let* creation = require "creation" creation in
+    let* declaration_digest =
+      if List.exists (fun ev -> get_opt (Store_db.event_to_json ev) "review_revision" <> None) history then
+        let+ book = read revision (quest_json_path quest) in Option.map Blueprint.sha256 (bytes book)
+      else match get_opt creation "spec_file", get_opt creation "spec_sha256" with
+        | Some _, None -> park "missing declaration"
+        | _, digest -> Ok digest in
+    let* artifact = read_file_r (executable ()) |> Result.map_error (fun _ -> ["missing binary"]) in
+    resolve ~read {repo=current_main_root ();quest;node;commit;cycle=s.cycle;revision;
+      quest_type=Util.get_str creation "goal_type" "default"; node_type=s.node_type;
+      kind=s.node_kind; lane=row.n_lane; declaration_digest;
+      mechanical_from=mechanical_from s.cycle history; executable_digest=Blueprint.sha256 artifact}
+
+  let checks (r:review) =
+    List.map (fun (o:Workload.obligation) ->
+      let q,c,k = o.key in
+      `Assoc ["quest",json_str q; "component",json_str c; "check",json_str k;
+              "definition_digest",json_str o.definition_digest]) r.required
+
+  let strings xs = `List (List.map json_str xs)
+  let basis (r:review) =
+    let q = r.request in
+    `Assoc ["repo",json_str q.repo; "revision",json_str q.revision;
+      "executable_sha256",json_str q.executable_digest; "executable",json_str (executable ());
+      "contract_digest",json_str r.contract_digest; "gate",json_str r.gate;
+      "lane",json_str r.review_lane; "differences",strings r.differences;
+      "roles",`Assoc (List.map (fun (role,tier) ->
+        Backpack.grade_role_to_string role,json_str (Backpack.model_tier_to_string tier)) r.roles);
+      "acceptance",strings r.acceptance; "required",`List (checks r);
+      "baseline",(if r.required = [] then `Null else json_str q.revision)]
+
+  let untrusted details =
+    cli_error Names.e_human_required
+      (`Assoc ["reason",json_str "untrusted_policy"; "details",strings details])
+      "Block for human review; resume with an independently approved basis." 1
+
+  let trust = function Ok x -> Ok x | Error errors -> untrusted errors
+
+  let approved row s history =
+    let* commit = match s.bound with Some c -> Ok c | None -> untrusted ["no handoff"] in
+    let* policy = resolve_review row s ~commit history
+      |> trust in
+    match policy, latest "handoff" history with
+    | Review (knobs,r), Some h when Util.member "review_basis" h = basis r -> Ok (knobs,r)
+    | _ -> untrusted ["missing or changed basis"]
+
+  let status history =
+    let state = review_state history in
+    let tag, binding = match state.preparation with
+      | Idle -> "idle",`Null | Reserved _ -> "reserved",`Null | Prepared (_,b) -> "prepared",b in
+    let policy = match latest "handoff" history with
+      | Some j -> Util.member "review_basis" j | None -> `Null in
+    `Assoc ["status",json_str tag; "next_attempt",`Int state.next_attempt;
+            "binding",binding; "basis",policy]
+
+  let node_verdict ?include_changes ?tldr ?history quest node s deps timing =
+    match Render.node_verdict ?include_changes ?tldr ?history quest node s deps timing with
+    | `Assoc fs -> `Assoc (("preparation",status (events quest node))::fs)
+    | other -> other
+
+  let regular path =
+    try (Unix.lstat path).st_kind = Unix.S_REG
+    with Unix.Unix_error _ -> false
+
+  let artifact binding name =
+    let dir = Util.get_str binding "directory" "" in
+    let path = Filename.concat dir name in
+    try
+      if Filename.basename name = name && Unix.realpath dir = dir && regular path then
+        read_file_r path |> Result.map_error (fun _ -> ["missing " ^ name])
+      else Error ["invalid " ^ name]
+    with Unix.Unix_error _ | End_of_file -> Error ["missing " ^ name]
+
+  let dispatch binding =
+    let open Grade_evidence in
+    let decoder =
+      let open Json_decode in
+      let item = strict_object ~scope:"launch" ~allowed:["role";"model";"brief_digest";"child_id"]
+        (let+ specialist = role and+ model = exact "model" and+ digest = exact "brief_digest"
+         and+ child = exact "child_id" in {specialist;model;digest;child}) in
+      strict_object ~scope:"dispatch" ~allowed:["binding";"launches"]
+        (let+ id = exact "binding" and+ launches = field "launches"
+          (list_items ~field:"launches" (fun _ -> item)) in id,launches) in
+    let* raw = artifact binding "dispatch.json" in
+    let* id, launches = Json_decode.run_string decoder raw in
+    let roles = match Util.member "roles" binding with `List xs -> xs | _ -> [] in
+    let matches d = List.exists (fun role ->
+      get_opt role "role" = Some (Backpack.grade_role_to_string d.specialist) &&
+      get_opt role "model" = Some d.model && get_opt role "brief_digest" = Some d.digest) roles in
+    let children = List.filter_map (fun d -> if d.child = "not-launched" then None else Some d.child) launches in
+    if Some id <> get_opt binding "id" || List.length launches <> List.length roles ||
+       duplicate (List.map (fun d -> d.specialist) launches) || duplicate children ||
+       not (List.for_all matches launches) then Error ["inconsistent dispatch"]
+    else Ok (launches,children)
+
+  let previous state =
+    match state.bindings with
+    | binding::_ when Util.get_int binding "cycle" 0 = state.review_cycle ->
+        let* _,children = dispatch binding
+          |> trust in
+        let ids = match Util.member "previous" binding with
+          | `List xs -> List.filter_map (function `String s -> Some s | _ -> None) xs
+          | _ -> [] in
+        if Grade_evidence.duplicate (ids @ children) then untrusted ["reused child"]
+        else Ok (ids @ children)
+    | _ -> Ok []
+
+  let append row id attempt step =
+    let* row = with_repo_write_r (fun db repo_id ->
+      if repo_id <> row.Store_db.n_repo_id then untrusted ["wrong repo"]
+      else append_attempt_in db ~row ~id ~attempt step) in
+    bump_statusline ~quest:row.n_quest ~seq:row.n_seq;
+    Ok row
+
+  let render (r:review) ~desk ~attempt ~gate_command =
+    let q = r.request in
+    let inputs = Brief.inputs ~quest:q.quest ~node:q.node ~cycle:q.cycle ~commit:q.commit ~upto:None in
+    let* book = read q.revision (quest_json_path q.quest) in
+    let* context = read q.revision Layout.repo_context_file in
+    let inputs = {inputs with quest_json=bytes book; context_json=bytes context; gate=Some r.gate} in
+    let prepared = {Brief.basis_commit=q.revision; trusted_bp3=executable ();
+      mandatory=r.acceptance @ List.map Yojson.Safe.to_string (checks r); gate_command} in
+    let role (role,tier) =
+      let name = Backpack.grade_role_to_string role in
+      let brief_path = Layout.brief_file_path (Worktree.repo_desks_dir ()) q.quest q.node q.cycle attempt name in
+      let rendered = Brief.render ~prepared ~role ~desk inputs in
+      let digest,stub = Brief.prompt_stub_of_rendered ~role ~desk ~brief_path ~rendered inputs in
+      let fields = ["role",json_str name; "model",json_str (Backpack.model_tier_to_string tier);
+        "brief_path",json_str brief_path; "brief_digest",json_str digest;
+        "sha256",json_str (Blueprint.sha256 rendered)] in
+      brief_path,rendered,fields,stub in
+    Ok (List.map role r.roles)
+
+  let publish row id attempt (r:review) previous =
+    let q = r.request in
+    let run_id = grade_run_id ~node:q.node ~cycle:q.cycle ~attempt in
+    let* record,identity = Worktree.fresh_grade ~quest:q.quest ~node:q.node ~run_id ~commit:q.commit in
+    let desk = record.Worktree.r_path in
+    let gate_command = if r.gate = "make check-full" && Sys.file_exists (Filename.concat desk "scripts/receipt")
+      then "./scripts/receipt" else r.gate in
+    let* rendered = render r ~desk ~attempt ~gate_command
+      |> trust in
+    let root = Filename.dirname (Layout.brief_file_path (Worktree.repo_desks_dir ())
+      q.quest q.node q.cycle attempt "correctness") in
+    Util.mkdir_p root;
+    let directory = Filename.concat (Unix.realpath root) run_id in
+    Unix.mkdir directory 0o700;
+    List.iter (fun (path,content,_,_) ->
+      let oc = open_out_gen [Open_wronly;Open_creat;Open_excl;Open_binary] 0o600 path in
+      Fun.protect ~finally:(fun () -> close_out_noerr oc)
+        (fun () -> output_string oc content; flush oc)) rendered;
+    let fields = ["quest",json_str q.quest; "node",json_str q.node; "commit",json_str q.commit;
+      "cycle",`Int q.cycle; "attempt",`Int attempt; "run_id",json_str run_id; "desk",json_str desk;
+      "identity",identity; "directory",json_str directory; "previous",strings previous;
+      "basis",basis r; "gate_command",json_str gate_command;
+      "roles",`List (List.map (fun (_,_,fields,_) -> `Assoc fields) rendered)] in
+    let digest = Blueprint.sha256 (Yojson.Safe.to_string (`Assoc fields)) in
+    let binding = `Assoc (("id",json_str digest)::fields) in
+    let* _ = append row id attempt (Prepare binding) in
+    Ok (`Assoc ["run_id",json_str run_id; "desk",json_str desk; "lane",json_str r.review_lane;
+      "binding",binding; "required",`List (checks r);
+      "roles",`List (List.map (fun (_,_,fields,stub) ->
+        `Assoc (("prompt_stub",json_str stub)::fields)) rendered)])
+
+  let prepare ~quest ~node ~attempt ~id ~expect_seq =
+    let* row,s,_ = match fold_node quest node with
+      | Some (row,s,_) when s.st = "handed_off" -> Ok (row,s,())
+      | Some (_,s,_) -> illegal_for s.node_kind s.st "prepare-grades"
+      | None -> cli_not_found "node" node in
+    let history = events quest node in
+    let* () = match expect_seq with
+      | Some seq when seq <> row.n_seq ->
+          Store_db.stale_world_err ~quest ~node ~expected_seq:seq ~actual_seq:row.n_seq
+      | _ -> Ok () in
+    let* _,r = approved row s history in
+    let* previous = previous (review_state history) in
+    let* reserved = append row id attempt Reserve in
+    publish reserved id attempt r previous
+
+  let run ~quest ~node ~attempt ~id ~expect_seq =
+    let result =
+      try prepare ~quest ~node ~attempt ~id ~expect_seq
+      with
+      | Sys_error message | Unix.Unix_error (_,_,message) ->
+          cli_error Names.e_io (`Assoc ["detail",json_str message]) "Cannot publish grade." 1
+      | Verdict (code,j) -> cli_error_of_db_error code j in
+    match result with
+    | Ok prep -> prep
+    | Error ce ->
+        let state = review_state (events quest node) in
+        let fields = match ce.ce_facts with `Assoc fs -> fs | _ -> [] in
+        err ce.ce_code (`Assoc (["handoff_committed",`Bool (expect_seq <> None);
+          "next_attempt",`Int state.next_attempt] @ fields))
+          (ce.ce_guidance ^ " Re-read the node; never repeat a committed handoff.") ce.ce_exit
+end
+
+let node_verdict = Review.node_verdict
+
 let node_explicit_lane_at_commit ~quest ~node ~commit =
   match git_show commit (quest_json_path quest) with
   | None -> (None, None)
@@ -457,7 +700,7 @@ let node_explicit_lane_at_commit ~quest ~node ~commit =
 
 let prepare_grades_after_handoff ~quest ~node ~commit ~cycle ~attempt ~prev_was_mechanical =
   let open Syntax.Result_syntax in
-  let run_id = Printf.sprintf "grade-%s-c%d-a%d" node cycle attempt in
+  let run_id = grade_run_id ~node ~cycle ~attempt in
   let* prep = Worktree.do_prepare quest node run_id (Some commit) None in
   let desk = Util.get_str prep "path" "" in
   let prev_mechanical = cycle >= 2 && prev_was_mechanical in
@@ -667,7 +910,7 @@ let do_update quest node edge fl id =
   (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
   let (nrow, s, node_text) = (match fold_node quest node with Some v -> v | None -> not_found "node" node) in
   let (_, qt, deps) = (match fold_quest quest with Some (_, _, a, b, _) -> ((), a, b) | None -> not_found "quest" quest) in
-  let knobs = effective_knobs ~quest_type:qt ~node_type:s.node_type in
+  let legacy_knobs () = effective_knobs ~quest_type:qt ~node_type:s.node_type in
   let expect_seq = nrow.Store_db.n_seq in
   let finish ?(extra_warnings = []) ns event =
     ignore (append_node_event ~quest ~node ~expect_seq ~next_state:ns.st ~next_cycle:ns.cycle
@@ -833,7 +1076,15 @@ let do_update quest node edge fl id =
              | Some sid -> [("session_id", json_str sid)]
              | None -> [])
         | None -> [] in
+      let history = Review.events quest node in
+      let policy = if s.node_kind = Code then Review.resolve_review nrow s ~commit:full history
+        else Ok (Grade_evidence.Basis.Skip (legacy_knobs ())) in
+      let knobs, basis = match policy with
+        | Ok (Review (k,r)) -> k,Review.basis r
+        | Ok (Skip k) -> k,`Null
+        | Error errors -> legacy_knobs (),`Assoc ["untrusted_policy",Review.strings errors] in
       let handoff_extra =
+        ["review_basis",basis] @
         (match outcome_opt with Some o -> [("outcome", json_str o)] | None -> [])
         @ handoff_session_extra in
       let handoff_res_extra = if s.node_kind = Explore then [("explore", explore_json ns_base)] else [] in
@@ -868,22 +1119,17 @@ let do_update quest node edge fl id =
         if not fl.prepare_grades then base_json
         else
           let attempt = Option.value fl.attempt ~default:1 in
-          let prev_was_mechanical =
-            Metrics.prev_grade_mechanical ~edges:(Metrics.edges_of_text node_text) ~cycle:ns.cycle in
-          (match prepare_grades_after_handoff ~quest ~node ~commit:full ~cycle:ns.cycle
-                   ~attempt ~prev_was_mechanical with
-           | Ok prep ->
-               (match base_json with
-                | `Assoc fs -> `Assoc (fs @ [ ("grade_prep", prep) ])
-                | other -> other)
-           | Error ce ->
-               let facts =
-                 match ce.ce_facts with
-                 | `Assoc fs -> `Assoc (("handoff_committed", `Bool true) :: fs)
-                 | other -> `Assoc [ ("handoff_committed", `Bool true); ("detail", other) ] in
-               err ce.ce_code facts
-                 (ce.ce_guidance ^ " Note: handoff was already committed; prepare the grade desk manually instead of retrying handoff.")
-                 ce.ce_exit)
+          (* Migration bridge for bare mechanical grades; removed at cutover. *)
+          let bare_mechanical = Metrics.prev_grade_mechanical
+            ~edges:(Metrics.edges_of_text node_text) ~cycle:ns.cycle &&
+            Review.mechanical_from ns.cycle history = None in
+          let prep = if bare_mechanical then
+              unwrap_cli_result (prepare_grades_after_handoff ~quest ~node ~commit:full
+                ~cycle:ns.cycle ~attempt ~prev_was_mechanical:true)
+            else Review.run ~quest ~node ~attempt ~id ~expect_seq:(Some (expect_seq+1)) in
+          match base_json with
+          | `Assoc fs -> `Assoc (fs @ ["grade_prep",prep])
+          | other -> other
       end
   | "iterate" ->
       if s.node_kind <> Explore || s.st <> "todo" then illegal_for s.node_kind s.st edge;
@@ -963,6 +1209,7 @@ let do_update quest node edge fl id =
         ~extra:([("decider", json_str decider_str)] @ commit_extra)
         ~result_extra:([("decider", json_str decider_str)] @ commit_extra) ()
   | "grade" ->
+      let knobs = legacy_knobs () in
       if s.st <> "handed_off" then illegal_for s.node_kind s.st edge;
       let v = (match fl.verdict with Some v -> v | None -> usage "--verdict is required") in
       if v <> "ship" && v <> "needs_fix" then usage ("invalid verdict for " ^ edge ^ ": " ^ v);
@@ -1080,7 +1327,8 @@ let do_update quest node edge fl id =
       let ns = { s with st = "todo"; cycle = ncyc; bound = None; has_bound = false;
                  grade_ok = false; verify_ok = false } in
       let event = mk_event ~edge ~from:s.st ~to_:"todo" ~cycle:ncyc
-        ~commit:resume_commit ~verdict:None ~reason ~id () in
+        ~commit:resume_commit ~verdict:None ~reason ~id
+        ~extra:(match resume_commit with Some c -> ["review_revision",json_str c] | None -> []) () in
       let base = finish ns event in
       (match resume_commit, base with
        | Some c, `Assoc fs -> `Assoc (fs @ [ ("resume_commit", json_str c) ])
@@ -1178,6 +1426,7 @@ let help_q = "bp3 q - quest/node state. Doors:\n\
   bp3 q <quest> c|r|u|d ...    node door for one quest\n\
   bp3 q <quest> n <node> r     read one node (canonical nested address)\n\
   bp3 q <quest> n <node> e <edge> [flags]   take one node's edge (canonical nested address)\n\
+  bp3 q <quest> n <node> prepare-grades --attempt N   reserve a fresh review of a handed-off commit\n\
   bp3 q <quest> n <node> " ^ Names.verb_brief ^ " [" ^ Names.flag_desk ^ " <path>] [" ^ Names.flag_role ^ " correctness|craft|red-chair]   the grader's cold brief for a handed_off node, rendered from the bound commit\n\
   bp3 q <quest> diagram ...    generated quest diagram from the live rollup (mvp.4)\n\
   bp3 q <quest> metrics r|scrape   what each grade and author cycle cost (metric-collectors)\n\
@@ -2018,6 +2267,16 @@ let run_q argv =
            print_verdict ~fmt ~skip_version_check:fl.fast
              (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
                 quest node s (deps_of_text text) (timing_of_text text)); 0)
+  | _ :: "n" :: _ :: "prepare-grades" :: [h] when is_help h ->
+      print_endline "Prepare or replace a handed-off review. Example: bp3 q demo n node-a prepare-grades --attempt 2"; 0
+  | quest :: "n" :: node :: "prepare-grades" :: tail ->
+      check_slug quest; check_slug node;
+      let attempt = match tail with
+        | ["--attempt"; raw] -> (match int_of_string_opt raw with
+            | Some n when n > 0 -> n | _ -> usage "positive attempt required")
+        | _ -> usage "prepare-grades --attempt N" in
+      let prep = Review.run ~quest ~node ~attempt ~id ~expect_seq:None in
+      print_verdict ~fmt:"json" (`Assoc ["ok",`Bool true;"grade_prep",prep]); 0
   | quest :: "n" :: node :: v :: tail when v = Names.verb_brief ->
       print_verdict ~fmt:"json" (do_brief quest node tail); 0
   | quest :: "n" :: node :: "e" :: edge :: tail ->

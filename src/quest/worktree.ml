@@ -584,6 +584,33 @@ let do_prepare quest node run_id commit path_override =
             | Some existing -> prepare_verdict existing true
             | None -> prepare_verdict r false)
 
+let grade_identity ~quest ~node ~run_id ~commit =
+  let refuse () = cli_error Names.e_worktree (`Assoc ["run_id",json_str run_id])
+    "Expected a clean, detached grade desk owned by this review." 1 in
+  let* expected = derive_path quest node run_id in
+  match load_record run_id with
+  | Some r when r.r_quest = quest && r.r_node = node && r.r_path = expected &&
+                r.r_detached && r.r_ref = commit ->
+      let* i = inspect_info r.r_path in
+      let status,rc = git_in r.r_path ["status";"--porcelain";"--untracked-files=all"] in
+      let common,code = git_in r.r_path ["rev-parse";"--path-format=absolute";"--git-common-dir"] in
+      if i.idirty || not i.idetached || i.iref <> commit || rc <> 0 || status <> "" ||
+         code <> 0 || Some (canon common) <> Option.map canon (git_common_dir ()) then refuse ()
+      else
+        let st = Unix.lstat (Filename.concat r.r_path ".git") in
+        if st.st_kind <> Unix.S_REG then refuse () else
+        Ok (r,`Assoc ["created",`Int r.r_created; "device",`Int st.st_dev;
+          "inode",`Int st.st_ino; "change",`Float st.st_ctime])
+  | _ -> refuse ()
+
+let fresh_grade ~quest ~node ~run_id ~commit =
+  let refuse () = cli_error Names.e_worktree (`Assoc ["run_id",json_str run_id])
+    "Run already exists; never adopt a raw or foreign grade desk." 1 in
+  if load_record run_id <> None then refuse () else
+  let* prep = do_prepare quest node run_id (Some commit) None in
+  if Util.member "existing" prep = `Bool true then refuse ()
+  else grade_identity ~quest ~node ~run_id ~commit
+
 (* Node 8: one worktree per quest for a whole induct.
    Record key is quest-<quest>; node field is "(quest)". *)
 let quest_run_id quest = "quest-" ^ quest
