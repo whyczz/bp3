@@ -92,7 +92,7 @@ fixture_main() (
   set -eu -o pipefail
   root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
   bin="$root/_build/default/src/quest/main.exe"
-  w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
+  w=$(mktemp -d); trap 'if [ -n "${w:-}" ] && [ -d "$w" ]; then find "$w" -delete; fi' EXIT
   export BP3_DB="$w/fx.sqlite" BP3_DESKS_DIR="$w/desks" BP3_ROOT="$w/repo" BP3_HARNESS=pi BP3_MODEL=fixture HOME="$w"
   mkdir -p "$w/repo/plans"
   cd "$w/repo"; cp "$root/plans/default.yaml" plans/
