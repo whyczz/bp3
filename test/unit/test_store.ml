@@ -885,13 +885,14 @@ let case_review_reservations _ =
       ~next_state:"handed_off" ~next_cycle:1 ~next_last_commit:"abc"
       ~event:(mk_ev ~from_st:"todo" ~to_st:"handed_off" ~commit_sha:"abc" "handoff") ()) in
     let before = history () in
-    let append row attempt = Store.append_attempt_in db ~id:(Store.identity ()) ~row ~attempt in
+    let append row attempt = Store.append_attempt_in db ~id:(fixed_id None) ~row ~attempt in
     let binding attempt = `Assoc ["quest",`String quest; "node",`String node; "cycle",`Int 1;
       "attempt",`Int attempt; "commit",`String "abc";
       "run_id",`String (Store.grade_run_id ~node ~cycle:1 ~attempt)] in
     stale (append handoff 2 Reserve);
     let r1 = ok (append handoff 1 Reserve) in
     stale (append handoff 1 Reserve);
+    stale (append handoff 2 Reserve);
     let p1 = ok (append r1 1 (Prepare (binding 1))) in
     let r2 = ok (append p1 2 Reserve) in
     assert_equal (Store.Reserved 2) (Store.review_state (events ())).preparation;
