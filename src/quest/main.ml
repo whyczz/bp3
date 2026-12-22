@@ -50,12 +50,13 @@ let with_warnings ?(extra = []) id is_write fields =
   | [] -> `Assoc fields
   | ws -> `Assoc (fields @ [("warnings", `List (List.map json_str ws))])
 
-let illegal_for kind state edge =
-  err Names.e_illegal_edge
+let illegal_result kind state edge =
+  cli_error Names.e_illegal_edge
     (`Assoc [("state", json_str state); ("edge", json_str edge);
              ("legal_edges", `List (List.map json_str (legal_edges_for kind state)))])
     "Pick a legal edge from legal_edges for the current state." 1
 
+let illegal_for kind state edge = unwrap_cli_result (illegal_result kind state edge)
 let illegal state edge = illegal_for Code state edge
 
 (* ---------- operations ---------- *)
@@ -457,11 +458,10 @@ module Review = struct
   let read revision path =
     let open Code_lookup_io in
     let env = Unix.environment () and run = run_git and root = current_root () in
-    let result =
-      let* entry = git ~env ~run ~cwd:root ~path ["ls-tree";"-z";revision;"--";path] in
-      if entry = "" then Ok None else
-      let+ blob = read_blob ~env ~run ~root ~commit:revision path in Some blob in
-    Result.map_error (fun _ -> ["unreadable: " ^ path]) result
+    match read_blob ~env ~run ~root ~commit:revision ~quest:path path with
+    | Ok blob -> Ok (Some blob)
+    | Error e when e.ce_code = Names.e_not_found -> Ok None
+    | Error _ -> Error ["unreadable: " ^ path]
 
   let executable () = Unix.realpath Sys.executable_name
 
@@ -490,13 +490,32 @@ module Review = struct
     let* creation = require "creation" creation in
     let* declaration_digest =
       if List.exists (fun ev -> get_opt (Store_db.event_to_json ev) "review_revision" <> None) history then
-        let+ book = read revision (quest_json_path quest) in Option.map Blueprint.sha256 (bytes book)
+        let* book = read revision (quest_json_path quest) in
+        (match get_opt creation "spec_file", bytes book with
+         | Some _, None -> park "resume dropped declaration"
+         | _, raw -> Ok (Option.map Blueprint.sha256 raw))
       else match get_opt creation "spec_file", get_opt creation "spec_sha256" with
         | Some _, None -> park "missing declaration"
         | _, digest -> Ok digest in
+    (* Avoid hashing the executable on inspection-only hosts. Reuse the
+       exact approved blobs in the resolver, never re-read the working copy. *)
+    let quest_type = Util.get_str creation "goal_type" "default" in
+    let path = plan_path ~quest_type ~node_type:s.node_type in
+    let* plan = read revision path in
+    let* raw = require path (bytes plan) in
+    let* knobs = approved_knobs raw in
+    let* manifest = if not knobs.grade_required then Ok None else
+      let* manifest = read revision Layout.manifest_file in
+      let* raw = require Layout.manifest_file (bytes manifest) in
+      let* cfg = Backpack.parse raw |> Result.map_error (fun e -> [e]) in
+      let+ _ = require "gate" cfg.execution_gate in manifest in
+    let read rev p =
+      if rev = revision && p = path then Ok plan
+      else if rev = revision && p = Layout.manifest_file then Ok manifest
+      else read rev p in
     let* artifact = read_file_r (executable ()) |> Result.map_error (fun _ -> ["missing binary"]) in
     resolve ~read {repo=current_main_root ();quest;node;commit;cycle=s.cycle;revision;
-      quest_type=Util.get_str creation "goal_type" "default"; node_type=s.node_type;
+      quest_type; node_type=s.node_type;
       kind=s.node_kind; lane=row.n_lane; declaration_digest;
       mechanical_from=mechanical_from s.cycle history; executable_digest=Blueprint.sha256 artifact}
 
@@ -507,9 +526,14 @@ module Review = struct
               "definition_digest",json_str o.definition_digest]) r.required
 
   let strings xs = `List (List.map json_str xs)
-  let basis (r:review) =
+  let gate_command (r:review) =
+    if r.gate <> "make check-full" then Ok r.gate else
+    let+ receipt = read r.request.revision "scripts/receipt" in
+    match receipt with Some _ -> "./scripts/receipt" | None -> r.gate
+
+  let basis (r:review) gate_command =
     let q = r.request in
-    `Assoc ["repo",json_str q.repo; "revision",json_str q.revision;
+    `Assoc ["gate_command",json_str gate_command; "repo",json_str q.repo; "revision",json_str q.revision;
       "executable_sha256",json_str q.executable_digest; "executable",json_str (executable ());
       "contract_digest",json_str r.contract_digest; "gate",json_str r.gate;
       "lane",json_str r.review_lane; "differences",strings r.differences;
@@ -530,7 +554,10 @@ module Review = struct
     let* policy = resolve_review row s ~commit history
       |> trust in
     match policy, latest "handoff" history with
-    | Review (knobs,r), Some h when Util.member "review_basis" h = basis r -> Ok (knobs,r)
+    | Review (knobs,r), Some h ->
+        let* command = gate_command r |> trust in
+        if Util.member "review_basis" h = basis r command then Ok (knobs,r,command)
+        else untrusted ["changed basis"]
     | _ -> untrusted ["missing or changed basis"]
 
   let status history =
@@ -542,9 +569,14 @@ module Review = struct
     `Assoc ["status",json_str tag; "next_attempt",`Int state.next_attempt;
             "binding",binding; "basis",policy]
 
-  let node_verdict ?include_changes ?tldr ?history quest node s deps timing =
-    match Render.node_verdict ?include_changes ?tldr ?history quest node s deps timing with
-    | `Assoc fs -> `Assoc (("preparation",status (events quest node))::fs)
+  let node_verdict ~include_changes ~events quest node =
+    if events = [] then not_found "node" node;
+    let text = Store_db.events_to_ledger_text events in
+    let s,_,deps = fold_ledger text in
+    let tldr = node_tldr_opt ~quest ~node in
+    match Render.node_verdict ~include_changes ?tldr ~history:(history_of_text text)
+            quest node s deps (timing_of_text text) with
+    | `Assoc fs -> `Assoc (("preparation",status events)::fs)
     | other -> other
 
   let regular path =
@@ -583,16 +615,15 @@ module Review = struct
     else Ok (launches,children)
 
   let previous state =
-    match state.bindings with
-    | binding::_ when Util.get_int binding "cycle" 0 = state.review_cycle ->
-        let* _,children = dispatch binding
-          |> trust in
-        let ids = match Util.member "previous" binding with
-          | `List xs -> List.filter_map (function `String s -> Some s | _ -> None) xs
-          | _ -> [] in
+    let collect acc binding =
+      let* ids = acc in
+      if Util.get_int binding "cycle" 0 <> state.review_cycle then Ok ids
+      else if Util.member "previous" binding <> strings ids then untrusted ["changed dispatch history"]
+      else
+        let* _,children = dispatch binding |> trust in
         if Grade_evidence.duplicate (ids @ children) then untrusted ["reused child"]
-        else Ok (ids @ children)
-    | _ -> Ok []
+        else Ok (ids @ children) in
+    List.fold_left collect (Ok []) (List.rev state.bindings)
 
   let append row id attempt step =
     let* row = with_repo_write_r (fun db repo_id ->
@@ -620,13 +651,12 @@ module Review = struct
       brief_path,rendered,fields,stub in
     Ok (List.map role r.roles)
 
-  let publish row id attempt (r:review) previous =
+  let publish row id attempt (r:review) previous gate_command =
     let q = r.request in
     let run_id = grade_run_id ~node:q.node ~cycle:q.cycle ~attempt in
     let* record,identity = Worktree.fresh_grade ~quest:q.quest ~node:q.node ~run_id ~commit:q.commit in
     let desk = record.Worktree.r_path in
-    let gate_command = if r.gate = "make check-full" && Sys.file_exists (Filename.concat desk "scripts/receipt")
-      then "./scripts/receipt" else r.gate in
+
     let* rendered = render r ~desk ~attempt ~gate_command
       |> trust in
     let root = Filename.dirname (Layout.brief_file_path (Worktree.repo_desks_dir ())
@@ -641,7 +671,7 @@ module Review = struct
     let fields = ["quest",json_str q.quest; "node",json_str q.node; "commit",json_str q.commit;
       "cycle",`Int q.cycle; "attempt",`Int attempt; "run_id",json_str run_id; "desk",json_str desk;
       "identity",identity; "directory",json_str directory; "previous",strings previous;
-      "basis",basis r; "gate_command",json_str gate_command;
+      "basis",basis r gate_command; "gate_command",json_str gate_command;
       "roles",`List (List.map (fun (_,_,fields,_) -> `Assoc fields) rendered)] in
     let digest = Blueprint.sha256 (Yojson.Safe.to_string (`Assoc fields)) in
     let binding = `Assoc (("id",json_str digest)::fields) in
@@ -652,19 +682,19 @@ module Review = struct
         `Assoc (("prompt_stub",json_str stub)::fields)) rendered)])
 
   let prepare ~quest ~node ~attempt ~id ~expect_seq =
-    let* row,s,_ = match fold_node quest node with
-      | Some (row,s,_) when s.st = "handed_off" -> Ok (row,s,())
-      | Some (_,s,_) -> illegal_for s.node_kind s.st "prepare-grades"
+    let* row,s = match fold_node quest node with
+      | Some (row,s,_) when s.st = "handed_off" -> Ok (row,s)
+      | Some (_,s,_) -> illegal_result s.node_kind s.st "prepare-grades"
       | None -> cli_not_found "node" node in
     let history = events quest node in
     let* () = match expect_seq with
       | Some seq when seq <> row.n_seq ->
           Store_db.stale_world_err ~quest ~node ~expected_seq:seq ~actual_seq:row.n_seq
       | _ -> Ok () in
-    let* _,r = approved row s history in
+    let* _,r,command = approved row s history in
     let* previous = previous (review_state history) in
     let* reserved = append row id attempt Reserve in
-    publish reserved id attempt r previous
+    publish reserved id attempt r previous command
 
   let run ~quest ~node ~attempt ~id ~expect_seq =
     let result =
@@ -676,9 +706,10 @@ module Review = struct
     match result with
     | Ok prep -> prep
     | Error ce ->
-        let state = review_state (events quest node) in
+        let history = events quest node in
+        let state = review_state history in
         let fields = match ce.ce_facts with `Assoc fs -> fs | _ -> [] in
-        err ce.ce_code (`Assoc (["handoff_committed",`Bool (expect_seq <> None);
+        err ce.ce_code (`Assoc (["handoff_committed",`Bool (latest "handoff" history <> None);
           "next_attempt",`Int state.next_attempt] @ fields))
           (ce.ce_guidance ^ " Re-read the node; never repeat a committed handoff.") ce.ce_exit
 end
@@ -1080,7 +1111,10 @@ let do_update quest node edge fl id =
       let policy = if s.node_kind = Code then Review.resolve_review nrow s ~commit:full history
         else Ok (Grade_evidence.Basis.Skip (legacy_knobs ())) in
       let knobs, basis = match policy with
-        | Ok (Review (k,r)) -> k,Review.basis r
+        | Ok (Review (k,r)) ->
+            (match Review.gate_command r with
+             | Ok command -> k,Review.basis r command
+             | Error errors -> k,`Assoc ["untrusted_policy",Review.strings errors])
         | Ok (Skip k) -> k,`Null
         | Error errors -> legacy_knobs (),`Assoc ["untrusted_policy",Review.strings errors] in
       let handoff_extra =
@@ -2260,13 +2294,8 @@ let run_q argv =
         resolve_q_fmt ~default_tty:"table" ~default_pipe:"json"
           ~allowed:[ "json"; "table"; "tree" ] fl in
       (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
-      (match fold_node quest node with
-       | None -> not_found "node" node
-       | Some (_, s, text) ->
-           let tldr = node_tldr_opt ~quest ~node in
-           print_verdict ~fmt ~skip_version_check:fl.fast
-             (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
-                quest node s (deps_of_text text) (timing_of_text text)); 0)
+      print_verdict ~fmt ~skip_version_check:fl.fast
+        (node_verdict ~include_changes:(not fl.fast) ~events:(Review.events quest node) quest node); 0
   | _ :: "n" :: _ :: "prepare-grades" :: [h] when is_help h ->
       print_endline "Prepare or replace a handed-off review. Example: bp3 q demo n node-a prepare-grades --attempt 2"; 0
   | quest :: "n" :: node :: "prepare-grades" :: tail ->
@@ -2288,12 +2317,7 @@ let run_q argv =
   | quest :: "n" :: node :: [] ->
       let fmt = if Db.stdout_is_tty () then "table" else "json" in
       (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
-      (match fold_node quest node with
-       | None -> not_found "node" node
-       | Some (_, s, text) ->
-           let tldr = node_tldr_opt ~quest ~node in
-           print_verdict ~fmt
-             (node_verdict ?tldr ~history:(history_of_text text) quest node s (deps_of_text text) (timing_of_text text)); 0)
+      print_verdict ~fmt (node_verdict ~include_changes:true ~events:(Review.events quest node) quest node); 0
   | quest :: verb_raw :: rest when is_verb verb_raw ->
       let verb = normalize_verb verb_raw in
       (match verb, rest with
@@ -2317,13 +2341,8 @@ let run_q argv =
                     (match view with `Assoc fs -> fs | _ -> []) @ repo_config_warnings ())); 0
             | [e] ->
                 (match fold_quest quest with None -> not_found "quest" quest | Some _ -> ());
-                (match fold_node quest e with
-                 | None -> not_found "node" e
-                 | Some (_, s, text) ->
-                     let tldr = node_tldr_opt ~quest ~node:e in
-                     print_verdict ~fmt ~skip_version_check:fl.fast
-                       (node_verdict ~include_changes:(not fl.fast) ?tldr ~history:(history_of_text text)
-                          quest e s (deps_of_text text) (timing_of_text text)); 0)
+                print_verdict ~fmt ~skip_version_check:fl.fast
+                  (node_verdict ~include_changes:(not fl.fast) ~events:(Review.events quest e) quest e); 0
             | _ -> usage "node read takes at most one node")
        | "u", node :: edge :: tail ->
            let (pos, fl) = split_flags tail in

@@ -661,20 +661,42 @@ retry e handoff --commit "$candidate" --reason ready >/dev/null
 retry r | jq -e '.preparation.next_attempt == 1 and (.revisions|length)==1' >/dev/null
 hdesk prepare foreign node-retry --run grade-node-retry-c1-a1 --commit "$candidate" >/dev/null
 if out=$(retry prepare-grades --attempt 1); then fail "adopted foreign run"; fi
-jq -e '.error.code=="E_WORKTREE" and .error.facts.next_attempt==2' <<<"$out" >/dev/null
+jq -e '.error.code=="E_WORKTREE" and .error.facts.handoff_committed and .error.facts.next_attempt==2' <<<"$out" >/dev/null
 if retry prepare-grades --attempt 1 >/dev/null; then fail "reused reservation"; fi
 retry r | jq -e '.preparation.status=="reserved" and .preparation.next_attempt==2' >/dev/null
 brief_dir="$repo_dir/briefs/retryq/node-retry"
 mkdir -p "$brief_dir"
 touch "$brief_dir/c1-a2-correctness.md"
-if retry prepare-grades --attempt 2 >/dev/null; then fail "overwrote pre-existing brief"; fi
+if out=$(retry prepare-grades --attempt 2); then fail "overwrote pre-existing brief"; fi
+jq -e '.error.facts.handoff_committed and .error.facts.next_attempt==3' <<<"$out" >/dev/null
 retry r | jq -e '.preparation.next_attempt==3' >/dev/null
 prep=$(retry prepare-grades --attempt 3)
 dir=$(jq -r .grade_prep.binding.directory <<<"$prep")
 if retry prepare-grades --attempt 4 >/dev/null; then fail "lost dispatch history"; fi
 retry r | jq -e '.preparation.next_attempt==4' >/dev/null
 jq '.grade_prep.binding | {binding:.id,launches:[.roles[] | {role,model,brief_digest,child_id:("child-"+.role)}]}' <<<"$prep" > "$dir/dispatch.json"
-retry prepare-grades --attempt 4 | jq -e '.grade_prep.binding.previous | index("child-correctness")!=null' >/dev/null
+prep4=$(retry prepare-grades --attempt 4)
+echo "$prep4" | jq -e '.grade_prep.binding.previous | index("child-correctness")!=null' >/dev/null
 retry r | jq -e '.preparation.status=="prepared" and .preparation.next_attempt==5 and (.revisions|length)==1' >/dev/null
+
+dir4=$(jq -r .grade_prep.binding.directory <<<"$prep4")
+jq '.grade_prep.binding | {binding:.id,launches:[.roles[] | {role,model,brief_digest,child_id:"not-launched"}]}' <<<"$prep4" > "$dir4/dispatch.json"
+rm "$dir/dispatch.json"
+if out=$(retry prepare-grades --attempt 5); then fail "forgot oldest launch"; fi
+jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==5' <<<"$out" >/dev/null
+
+# A scratch owner rebind cannot silently turn a Book node into an ad hoc node.
+mkdir -p docs/quests/rebind
+printf '%s\n' '{"version":1,"quest":"rebind","status":"proposed","date":"2026-12-18","title":"Rebind","tldr":"Preserve review.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-book-1-keep","title":"Keep","tldr":"Keep gate.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./gate"],"done_when":"d"}}]}}' > docs/quests/rebind/quest.json
+git add docs/quests/rebind/quest.json
+git commit -qm 'declare node'
+review c --file docs/quests/rebind/quest.json >/dev/null
+book() { review rebind n node-book-1-keep e "$@"; }
+book block --reason test >/dev/null
+BP3_DECIDER=human book resume --commit "$candidate" --reason fixture >/dev/null
+echo change >> a.txt
+git commit -qam 'change'
+if out=$(book handoff --commit "$(git rev-parse HEAD)" --prepare-grades --reason test); then fail "lost declaration"; fi
+jq -e '.error.code=="E_HUMAN_REQUIRED" and .error.facts.next_attempt==1' <<<"$out" >/dev/null
 
 echo "worktree tests: ok"
