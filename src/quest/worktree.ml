@@ -510,9 +510,11 @@ let save_record_r r : (bool, cli_err) result =
 let with_desk_lock f =
   let acquire () =
     try
-      let dir = match git_common_dir () with
-        | Some path -> Store_db.statusline_cache_dir ~git_common_dir:path
-        | None -> repo_desks_dir () in
+      let* common = match git_common_dir () with
+        | Some path -> Ok (Unix.realpath path)
+        | None -> cli_error Names.e_worktree (`Assoc [])
+            "Cannot resolve the common Git directory for the desk lock." 1 in
+      let dir = Store_db.statusline_cache_dir ~git_common_dir:common in
       Util.mkdir_p dir;
       let fd = Unix.openfile (Filename.concat dir "desks.lock")
         [Unix.O_RDWR;Unix.O_CREAT;Unix.O_CLOEXEC] 0o600 in
