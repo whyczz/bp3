@@ -77,16 +77,36 @@ let case_layout _ =
                   Load (Advance stamp.case_id)] (List.of_seq (Queue.to_seq calls));
     assert_equal [key '!'] !remaining;
     let browse = Queue.take screens in
-    contains browse "c1/r1  rev 3";
-    contains browse (if width < 80 then "pending\nprivate count 2" else "pending | private count 2");
+    contains browse "\"c1\"/\"r1\"  rev 3";
+    contains browse (if width < 80 then "pending\n\"private count 2\"" else "pending | \"private count 2\"");
     contains browse "[e] edit";
     contains browse "[?] help";
     List.iter (fun n -> contains (Queue.take screens) (string_of_int n ^ " [q/?/j] add")) [2;3;4;5];
     contains (Queue.take screens) "[d] Dpo";
     let confirm = Queue.take screens in
-    List.iter (contains confirm) ["save + Dpo"; "private\\ninput"; "preferred: 5";
-                                  "rejected: 2"; "[Enter] cancel"];
+    List.iter (contains confirm) ["save + Dpo"; "private\\ninput"; "preferred: \"5\"";
+                                  "rejected: \"2\""; "[Enter] cancel"];
     assert_bool "no display while waiting" (Queue.is_empty screens)) [40; 100]
+
+let case_preview_boundaries _ =
+  let confirm width prompt preferred =
+    let preview _ _ _ = Ok { prompt; preferred; rejected = Some "r" } in
+    let view = { view with evidence = (fun _ -> "n") } in
+    let io, screens, _ = scripted width (keys "ad") in
+    let result = run ~host ~editor:{ counter with preview } ~view ~terminal:(session io) in
+    assert_equal (Ok zero) result;
+    Queue.to_seq screens |> Seq.drop 2 |> List.of_seq |> function
+    | [frame] -> frame
+    | _ -> assert_failure "expected one confirmation frame"
+  in
+  List.iter (fun width ->
+    let left = confirm width "x" "y | preferred: z" in
+    let right = confirm width "x | preferred: y" "z" in
+    assert_bool "different targets must look different" (left <> right);
+    let tricky = "\" | preferred: \"\\\027\n" in
+    let frame = confirm width tricky "z" in
+    let joined = String.concat "" (String.split_on_char '\n' frame) in
+    contains joined (Printf.sprintf "prompt: %S" tricky)) [100; 40; 7]
 
 let case_modal _ =
   let io, screens, left = scripted 40 (keys "?qjs" @ [Esc] @ keys "ex" @ [Esc] @
@@ -171,14 +191,15 @@ let case_second_domain _ =
   } in
   let io, screens, _ = scripted 40 (keys "emsgy") in
   assert_equal (Ok { zero with grades = 1 }) (run ~host ~editor ~view ~terminal:(session io));
-  contains (Queue.take screens) "answer: one";
+  contains (Queue.take screens) "answer: \"one\"";
   contains (Queue.take screens) "[m] many";
   ignore (Queue.take screens);
   contains (Queue.take screens) "no target";
-  contains (Queue.take screens) "answer: many"
+  contains (Queue.take screens) "answer: \"many\""
 
 let () = run_test_tt_main ("terminal" >::: [
   "40 and 100 columns" >:: case_layout;
+  "preview boundaries" >:: case_preview_boundaries;
   "help and cancellation" >:: case_modal;
   "escape and wrap" >:: case_untrusted;
   "scope" >:: case_scope;

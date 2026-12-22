@@ -95,9 +95,10 @@ type ('p, 'a, 'd) view = {
     the host's native choices and keys in [draft]. No terminal formatting. *)
 
 val render : columns:int -> view:('p, 'a, 'd) view -> ('p, 'a, 'd) state -> string
-(** Plain text for the private display only. Quote host bytes using
-    [String.escaped], stack fields below 80 columns and wrap without dropping
-    evidence. Nonpositive widths mean one column. Empty outside Ready. *)
+(** Plain text for the private display only. Delimit each host value as an
+    escaped OCaml string literal, so even embedded labels and separators
+    cannot change field boundaries. Stack below 80 columns and wrap without
+    dropping evidence. Nonpositive widths mean one column. Empty outside Ready. *)
 
 type io = {
   columns : unit -> int;

@@ -192,19 +192,22 @@ let shortcuts item = function
   | Grant _ -> ["[Enter/g] grade only"; "[s] Sft  [d] Dpo  [Esc] cancel"]
   | Confirm _ -> ["[y] approve  [Enter] cancel"; "[n/Esc] cancel"]
 
+(* Host text may itself contain layout separators and field labels. *)
+let quoted value = Printf.sprintf "%S" value
+
 let staged view screen =
-  let answer a = "answer: " ^ String.escaped (view.answer a) in
+  let answer a = "answer: " ^ quoted (view.answer a) in
   match screen with
   | Browse -> []
-  | Edit d -> ["draft: " ^ String.escaped (view.draft d)]
+  | Edit d -> ["draft: " ^ quoted (view.draft d)]
   | Grant a -> ["choose permission"; answer a]
   | Confirm Withdraw -> ["withdraw permission"]
   | Confirm (Save (a, None)) -> ["grade only (clear permission)"; answer a]
   | Confirm (Save (a, Some (format, p))) ->
       ["save + " ^ format_name format; answer a;
-       "prompt: " ^ String.escaped p.prompt;
-       "preferred: " ^ String.escaped p.preferred] @
-      (match p.rejected with None -> [] | Some r -> ["rejected: " ^ String.escaped r])
+       "prompt: " ^ quoted p.prompt;
+       "preferred: " ^ quoted p.preferred] @
+      (match p.rejected with None -> [] | Some r -> ["rejected: " ^ quoted r])
 
 let fields view state item screen =
   let controls = shortcuts item screen in
@@ -215,12 +218,12 @@ let fields view state item screen =
     let o = item.observation in
     let Case_id id = o.run.case_id and Run_id run = o.run.run_id and Revision rev = o.revision in
     let status = match o.answer with None -> "pending" | Some _ -> "reviewed" in
-    let title = Printf.sprintf "%s/%s  rev %d  %s" (String.escaped id) (String.escaped run) rev status in
-    [title; String.escaped (view.evidence o)] @
-    (match o.answer with None -> [] | Some a -> ["current answer: " ^ String.escaped (view.answer a)]) @
+    let title = Printf.sprintf "%S/%S  rev %d  %s" id run rev status in
+    [title; quoted (view.evidence o)] @
+    (match o.answer with None -> [] | Some a -> ["current answer: " ^ quoted (view.answer a)]) @
     (match current_grant item with None -> [] | Some f -> ["permission: " ^ format_name f]) @
     staged view screen @
-    (match state.warning with None -> [] | Some w -> ["warning: " ^ String.escaped w]) @
+    (match state.warning with None -> [] | Some w -> ["warning: " ^ quoted w]) @
     controls @ (match screen with Edit _ -> [] | _ -> ["[?] help  [q] quit"])
 
 (* Never split a field just to pack it beside another one. After escaping,
