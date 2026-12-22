@@ -33,10 +33,20 @@ let install ~env root =
   then Error "expected only bp3.evals and its four installed interfaces"
   else Ok (lib, public)
 
+(* Compile the guide's actual Dune stanza, not a copy of the instructions. *)
+let guide_block language =
+  let fence = Str.regexp_string ("```" ^ language ^ "\n") in
+  match Str.split fence (read "evals/README.md") with
+  | [_; body] ->
+      (match Str.search_forward (Str.regexp_string "\n```") body 0 with
+       | len -> String.sub body 0 len ^ "\n"
+       | exception Not_found -> failwith "unterminated guide example")
+  | _ -> failwith ("expected one " ^ language ^ " block in evals/README.md")
+
 let consumer dir =
   Unix.mkdir dir 0o700;
   write (dir / "dune-project") "(lang dune 3.0)\n";
-  write (dir / "dune") "(executable (name example) (modules example) (libraries bp3.evals))\n";
+  write (dir / "dune") (guide_block "dune");
   copy (fixtures / "example.ml") (dir / "example.ml")
 
 let reject name expected = function
@@ -78,18 +88,33 @@ let negatives ~env dir public =
   let* () = check "batch" ["private type"; "batch"] in
   check "encoder" ["Not_granted"; "encoder_error"]
 
-let proof root =
+type mode = Routine | Parity of string
+
+let proof mode root =
   let env = environment root in
   let* () = stage "tools" (fun () -> versions ~env root) in
   let* lib, public = stage "install" (fun () -> install ~env root) in
   let* () = stage "isolation" (fun () -> without_prefix ~env (root / "negative")) in
   let env = ("OCAMLPATH=" ^ lib) :: env and dir = root / "positive" in
   let* () = stage "example" (fun () -> positive ~env dir public) in
-  stage "interfaces" (fun () -> negatives ~env dir public)
+  let* () = stage "interfaces" (fun () -> negatives ~env dir public) in
+  match mode with
+  | Routine -> Ok ()
+  | Parity checkout ->
+      let* () = stage "source" (fun () -> Cap_source.extract ~env ~checkout dir) in
+      stage "parity" (fun () ->
+        let* output = Cap_source.parity ~env dir in
+        print_string output;
+        if output = guide_block "text" then Ok ()
+        else Error "outcomes differ from the guide transcript")
 
 let () =
-  if Array.length Sys.argv <> 1 then (prerr_endline "usage: probe"; exit 2);
-  print_endline "mode=routine";
-  match stage "proof" (fun () -> with_root proof) with
+  let mode = match Array.to_list Sys.argv with
+    | [_] -> Routine
+    | [_; "--cap"; path] when path <> "" && path <> "--cap" -> Parity path
+    | _ -> prerr_endline "usage: probe [--cap PATH]"; exit 2
+  in
+  print_endline (match mode with Routine -> "mode=routine" | Parity _ -> "mode=parity");
+  match stage "proof" (fun () -> with_root (proof mode)) with
   | Ok () -> ()
   | Error msg -> prerr_endline msg; exit 1

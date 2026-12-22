@@ -1,4 +1,4 @@
 (executable
  (name probe)
- (modules probe sandbox)
+ (modules probe sandbox cap_source)
  (libraries unix str))
