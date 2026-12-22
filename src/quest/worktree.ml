@@ -504,7 +504,27 @@ let save_record_r r : (bool, cli_err) result =
   | Sqlite3.Error m ->
       cli_error Names.e_db_error (`Assoc [ ("detail", json_str m) ]) ("SQLite error: " ^ m) 1
 
-let delete_record run_id =
+(* Filesystem mutations are outside SQLite. Use one stable per-repository
+   advisory lock from the last live identity check through the optional
+   cleanup. Closing the descriptor releases it even after interruption. *)
+let with_desk_lock f =
+  let acquire () =
+    try
+      let dir = match git_common_dir () with
+        | Some path -> Store_db.statusline_cache_dir ~git_common_dir:path
+        | None -> repo_desks_dir () in
+      Util.mkdir_p dir;
+      let fd = Unix.openfile (Filename.concat dir "desks.lock")
+        [Unix.O_RDWR;Unix.O_CREAT;Unix.O_CLOEXEC] 0o600 in
+      (try Unix.lockf fd Unix.F_LOCK 0; Ok fd
+       with Unix.Unix_error (code,fn,arg) -> Unix.close fd; raise (Unix.Unix_error (code,fn,arg)))
+    with Unix.Unix_error _ | Sys_error _ ->
+      cli_error Names.e_worktree (`Assoc []) "Cannot coordinate desk changes." 1 in
+  let* fd = acquire () in
+  Fun.protect ~finally:(fun () -> Unix.close fd) f
+
+let delete_record r =
+  let run_id = r.r_run in
   let db_path = Db.resolve_path () in
   if db_path = ":memory:" || Sys.file_exists db_path then
     (try
@@ -515,8 +535,12 @@ let delete_record run_id =
            | Some repo_id ->
                Db.with_tx_immediate db (fun db ->
                    Db.exec_params db
-                     "DELETE FROM desks WHERE repo_id = ? AND run_id = ?;"
-                     [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id ]))
+                     "DELETE FROM desks WHERE repo_id=? AND run_id=? AND coalesce(quest,'')=? AND coalesce(node,'')=? AND path=? AND ref_name=? AND detached=? AND created_ts=?"
+                     [ Sqlite3.Data.INT (Int64.of_int repo_id); Sqlite3.Data.TEXT run_id;
+                       Sqlite3.Data.TEXT r.r_quest; Sqlite3.Data.TEXT r.r_node;
+                       Sqlite3.Data.TEXT r.r_path; Sqlite3.Data.TEXT r.r_ref;
+                       Sqlite3.Data.INT (if r.r_detached then 1L else 0L);
+                       Sqlite3.Data.INT (Int64.of_int r.r_created) ]))
      with Db.Error _ | Sqlite3.Error _ | Sys_error _ -> ());
   List.iter (fun d ->
     try Unix.unlink (Filename.concat d (run_id ^ ".json")) with Unix.Unix_error _ -> ())
@@ -688,7 +712,7 @@ let release_record r force =
   if Sys.file_exists p then
     match do_remove r.r_path force with
     | Ok _ ->
-        delete_record r.r_run;
+        delete_record r;
         Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
                      ("removed", `Bool true)] @ record_json r))
     | Error ce when ce.ce_code = Names.e_worktree && not (Sys.file_exists p) ->
@@ -696,7 +720,7 @@ let release_record r force =
            failed pruning .git/worktrees/<name> (e.g. read-only sandbox).
            Delete the SQLite desk row and prune empty parents so no ghost
            desk leaks, and report metadata_pending honestly. *)
-        delete_record r.r_run;
+        delete_record r;
         ignore (prune_desk_empty_parents r.r_path);
         Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
                      ("removed", `Bool true); ("metadata_pending", `Bool true);
@@ -705,7 +729,7 @@ let release_record r force =
                     @ record_json r))
     | Error ce -> Error ce
   else begin
-    delete_record r.r_run;
+    delete_record r;
     ignore (prune_git_worktrees ~mr:(main_root ()));
     ignore (prune_desk_empty_parents r.r_path);
     Ok (`Assoc ([("ok", `Bool true); ("released", `Bool true);
@@ -773,7 +797,7 @@ let cleanup_records ~records ~branch ~target ~source_tip ~dry_run =
       | Release.Release_desk ->
           if state = Release.Desk_missing then begin
             if not dry_run then
-              (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path)
+              (try delete_record r; ignore (prune_desk_empty_parents r.r_path)
                with Sys_error _ | Unix.Unix_error _ -> ());
             { acc with
               c_saw_missing = true;
@@ -812,9 +836,13 @@ let cleanup_records ~records ~branch ~target ~source_tip ~dry_run =
 
 (* Post-release quest cleanup (clean.1). *)
 let cleanup_quest ~quest ~target ~source_tip ~dry_run =
-  let records =
-    load_records () |> List.filter (fun r -> r.r_quest = quest) in
-  cleanup_records ~records ~branch:(Layout.work_branch quest) ~target ~source_tip ~dry_run
+  let cleanup () =
+    let records = load_records () |> List.filter (fun r -> r.r_quest = quest) in
+    cleanup_records ~records ~branch:(Layout.work_branch quest) ~target ~source_tip ~dry_run in
+  if dry_run then cleanup () else
+    match with_desk_lock (fun () -> Ok (cleanup ())) with
+    | Ok result -> result
+    | Error _ -> [],[],false,["W_DESK_CLEANUP_FAILED"]
 
 (* Post-release map cleanup (map.3). *)
 let cleanup_map ~slug ~target ~source_tip ~dry_run =
@@ -1431,7 +1459,7 @@ let do_prune ~dry_run =
       let ap = abs_path r.r_path in
       if not (Sys.file_exists ap) then begin
         if not dry_run then
-          (try delete_record r.r_run; ignore (prune_desk_empty_parents r.r_path)
+          (try delete_record r; ignore (prune_desk_empty_parents r.r_path)
            with Sys_error _ | Unix.Unix_error _ -> ());
         mark_released acc r ap
       end else
@@ -1605,7 +1633,14 @@ let run_result = function
   | verb :: _ -> cli_usage ("unknown worktree verb: " ^ verb)
   | [] -> cli_usage "worktree needs a verb: derive, create, inspect, remove, prepare, check, exit, release, land, list, or prune"
 
-let run args = unwrap_cli_result (run_result args)
+let run args =
+  let result = match args with
+    | ("create"|"remove"|"prepare"|"exit"|"release")::_ ->
+        with_desk_lock (fun () -> run_result args)
+    | v::rest when v = Names.verb_prune && not (List.mem "--dry-run" rest) ->
+        with_desk_lock (fun () -> run_result args)
+    | _ -> run_result args in
+  unwrap_cli_result result
 
 let run_list rest =
   let (quest_filter, all_repos, fmt) = unwrap_cli_result (parse_list_flags rest) in

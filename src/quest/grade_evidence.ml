@@ -226,7 +226,20 @@ module Basis = struct
                        contract_digest=fingerprint r files;differences}))
 end
 
+let workload_json (report:Workload_evidence.report) =
+  let open Workload_evidence in
+  let number = function Count i -> `Int i | Measure x -> `Float x in
+  let sample (s:sample) = `Assoc ["repeat",`Int s.repeat;"baseline",number s.baseline;
+    "candidate",number s.candidate;"compared",number s.compared] in
+  let check (c:check_result) =
+    let q,k,id = c.key in
+    `Assoc ["quest",`String q;"component",`String k;"check",`String id;
+      "samples",`List (List.map sample c.samples);
+      "breaches",`List (List.map (fun i -> `Int i) c.breaches)] in
+  `List (List.map check report.results)
+
 type decision = {
+  workload_report:Workload_evidence.report;
   outcome:string; verification:string; rules:string list; all_mechanical:bool;
 }
 type refusal = Owner_class of string list | Invalid_proof of string list
@@ -277,7 +290,7 @@ let aggregate ~support_errors ~(policy:Basis.rule_policy) ~roles ~acceptance ~ch
     Error (if owner then Owner_class diagnostics else Invalid_proof diagnostics)
   else
     let passed = gate_passed && List.for_all snd checks && Workload_evidence.satisfied report in
-    Ok { outcome=(if passed && blockers=[] then "ship" else "needs_fix");
+    Ok { workload_report=report; outcome=(if passed && blockers=[] then "ship" else "needs_fix");
          verification=(if passed then "pass" else "fail");
          rules=List.map (fun f -> f.rule) findings |> List.sort_uniq String.compare;
          all_mechanical=passed && blockers<>[] && List.for_all (fun f -> f.mechanical) blockers }

@@ -896,6 +896,10 @@ let case_consume_grade _ =
     Db.exec_params db
       "INSERT INTO desks(repo_id,run_id,kind,quest,node,path,ref_name,detached,created_ts) VALUES (?,?,'grade','grade','n','/grade','abc',1,12)"
       [Sqlite3.Data.INT (Int64.of_int repo_id);Sqlite3.Data.TEXT run];
+    Db.exec_sql db "UPDATE desks SET created_ts=13";
+    assert_bool "replacement registration" (Result.is_error (cast row));
+    assert_equal before (events ());
+    Db.exec_sql db "UPDATE desks SET created_ts=12";
     Db.exec_sql db "CREATE TEMP TRIGGER abort_grade BEFORE UPDATE ON nodes BEGIN SELECT RAISE(ABORT,'rollback before update'); END";
     (try ignore (cast row); assert_failure "write did not abort" with Db.Error _ -> ());
     Db.exec_sql db "DROP TRIGGER abort_grade";
@@ -1320,6 +1324,13 @@ let grade_decision _ =
       ~acceptance:["a"] ~checks:["a",true] ~gate_passed:true ~required:(warm::required)
       ~expected ~workload:(Some combined) [ship]);
   let both = Result.get_ok (decide ~required:(warm::required) ~workload:combined ship) in
+  let persisted = workload_json both.workload_report |> Yojson.Safe.to_string |> Yojson.Safe.from_string in
+  let result name = Yojson.Safe.Util.to_list persisted |> List.find (fun row ->
+    Util.get_str row "check" "" = name) in
+  assert_equal (`List []) (Util.member "breaches" (result "warm_scan"));
+  assert_equal (`List [`Int 1;`Int 2]) (Util.member "breaches" (result "scan"));
+  let first = List.hd (Yojson.Safe.Util.to_list (Util.member "samples" (result "scan"))) in
+  assert_equal (`Int 101) (Util.member "candidate" first);
   assert_equal ~msg:"warm pass cannot mask cold breach" ("needs_fix","fail")
     (both.outcome,both.verification);
   assert_equal (Error (Owner_class ["q1/queue/scan: noisy";"q1/queue/scan: breach"]))
