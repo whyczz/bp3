@@ -1,0 +1,13 @@
+{"version":3,"term":{"cols":80,"rows":24},"timestamp":1798043621,"command":"./demo.sh","env":{"SHELL":"/bin/zsh"}}
+[0.026, "o", "+ dune build --display quiet src/quest/main.exe\r\n"]
+[8.329, "o", "+ bp3 taste list --format json\r\n"]
+[0.137, "o", "\u001b[1;39m{\u001b[0m\u001b[1;34m\"ok\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[0;39mtrue\u001b[0m\u001b[1;39m,\u001b[0m\u001b[1;34m\"providers\"\u001b[0m\u001b[1;39m:\u001b[0m\u001b[1;39m[]\u001b[0m\u001b[1;39m}\u001b[0m\r\n"]
+[0.001, "o", "+ bp3 taste compare cap.topics   # missing registration\r\n"]
+[0.016, "o", "\u001b[0;32m\"E_NOT_FOUND\"\u001b[0m\r\n"]
+[0.001, "o", "+ ./test/taste_router.sh   # register and bind two temporary installations; retry\r\n"]
+[1.561, "o", "PASS discovery: exact names, rejected declarations and bindings, zero launches\r\n"]
+[0.775, "o", "PASS native parity: two hosts; flags=2 running/stale; total=10 improved=3 regressed=1\r\n"]
+[6.957, "o", "PASS wire: strict v1, bounded streams, sanitized errors, partial timeout, all unavailable, cancellation\r\n"]
+[1.004, "o", "PASS terminal: pipe-in/out refused, cancel/EOF zero launches, both foreground hosts, error, interrupt and orphan restored\r\n"]
+[0.008, "o", "PASS proposed handoffs: bp3 -> Cap -> Dewey / esc3 (+taxonomy)\r\n"]
+[0.024, "x", "0"]
