@@ -1,0 +1,396 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-release-freshness-and-progress",
+  "status": "proposed",
+  "date": "2026-12-22",
+  "title": "Enforce tool release version freshness and stream piped release heartbeats",
+  "tldr": "Fail local tool releases when built health/schema versions lag the intended release tag, and stream opt-in stderr phase heartbeats on piped bp3 release runs.",
+  "bump": "minor",
+  "lifecycle": "alpha",
+  "closes_tickets": [ 151, 153 ],
+  "chapters": {
+    "shape": {
+      "problem": "Two release-path gaps surfaced across dogfood repos: (1) On cap v0.2.0 deployment 19 (#151), local_tool rollout ran with built:false, linked an existing stale v0.1.0 binary, generated five stale v0.1.0 skills, and passed 4/4 checks even though VERSION, tag, and master were v0.2.0 because Tool_io.check_one never verified discovery versions against the intended release and up_one_tool mutated symlinks/skills before checking. (2) On osx-layouts 2026-12-17-ergo-wm-modifier (#153), piped Pi releases ran silent for nearly three minutes during make check-full because mk_progress gates strictly on Unix.isatty stderr and verify_merged_tree blocks in run_capture_merged, causing operators to cancel healthy releases.",
+      "goal": "Guarantee local tool deployments never link or generate skills from a stale binary whose health/schema versions disagree with each other or with the intended release, and give piped hosts like Pi an opt-in bp3 release --progress flag with flushed stderr phase updates and periodic elapsed heartbeats while keeping stdout single-JSON and #138 defaults silent.",
+      "demo": [
+        "$ BP3_DECIDER=human bp3 release --commit HEAD --bump minor --no-gh  # on tool repo with stale v0.1.0 binary & no fresh build -> exit 1 E_DEPLOY_FAILED (local_tagged:true, deploy_status:\"failed\"), zero stale skills written",
+        "$ BP3_DECIDER=human bp3 release --commit HEAD --bump minor --no-gh  # with tool.build rebuilding v0.2.0 binary -> builds first, verifies health=0.2.0 & schema=0.2.0 == v0.2.0, swaps symlinks & installs v0.2.0 skills, exit 0",
+        "$ BP3_DECIDER=human bp3 release <quest> --progress 2>err.log 1>out.json  # piped non-TTY: err.log streams flushed phase updates + 'bp3 release: verify: make check-full still running, elapsed 15s', stops cleanly on exit; out.json is one parseable JSON verdict",
+        "$ bp3 release <quest> --dry-run --progress 2>err.log  # 0 bytes on stderr"
+      ],
+      "success_picture": [
+        "Local tool release fails closed before mutating global symlinks or generating skills whenever health.data.version or schema.data.version disagrees with the intended release version or with each other.",
+        "When tool.build is declared, build executes before probe/check, symlink swap, and skill generation so installed skills reflect the newly built release.",
+        "Piped bp3 release --progress streams concise flushed stderr phase ticks and periodic elapsed heartbeats during long verification commands without leaking child output, secrets, or corrupting stdout JSON.",
+        "Default non-TTY bp3 release remains silent, TTY progress works unchanged, and --dry-run stays silent even with --progress."
+      ],
+      "preflight_research": {
+        "mode": "full",
+        "summary": "Entry passes audited release_io.ml, map_release_io.ml, gitx.ml, tool.ml, tool_io.ml, registry.ml, registry_io.ml, completions, test/unit/test_registry.ml, and test/registry.sh / test/release-door.sh. Gitx.run_argv_timeout already owns a Unix.select + WNOHANG loop (zero OCaml threads needed); Tool.validate_health_data already decodes version via Json_decode before discarding it; up_one_tool currently mutates symlinks and skills before running Tool_io.check_one and ignores opts.uo_ref; both test/registry.sh and test/unit/test_registry.ml currently stub mismatched health (0.1.0) and schema (1) versions.",
+        "files_read": [
+          "src/quest/gitx.ml",
+          "src/quest/release.ml",
+          "src/quest/release_io.ml",
+          "src/map/map_release_io.ml",
+          "src/tool/tool.ml",
+          "src/tool/tool_io.ml",
+          "src/registry/registry.ml",
+          "src/registry/registry_io.ml",
+          "test/registry.sh",
+          "test/unit/test_registry.ml",
+          "test/release-door.sh",
+          "completions/_bp3",
+          "completions/bp3.bash"
+        ],
+        "sota_refs": [
+          {
+            "source": "https://clig.dev/",
+            "takeaway": "Keep primary machine output on stdout and flush newline-delimited progress on stderr for non-TTY streams rather than TTY animations."
+          },
+          {
+            "source": "https://docs.docker.com/reference/cli/docker/buildx/build/",
+            "takeaway": "Pair TTY auto-detection with an explicit opt-in progress flag so piped CI/agent harnesses receive flushed stderr phase lines without corrupting machine payloads."
+          },
+          {
+            "source": "https://goreleaser.com/customization/verify",
+            "takeaway": "Verify the built/resolved artifact directly post-build instead of trusting earlier exit codes."
+          },
+          {
+            "source": "https://docs.brew.sh/Formula-Cookbook#add-a-test-to-the-formula",
+            "takeaway": "Execute the target binary and assert its self-reported version equals the intended release version using exact normalized equality."
+          },
+          {
+            "source": "https://slsa.dev/spec/v1.0/verifying-artifacts",
+            "takeaway": "Prevent stale-artifact reuse by proving the deployed artifact matches the intended release identity before publishing/installing downstream assets."
+          }
+        ],
+        "constraints_challenged": [
+          "Challenged up_one_tool mutating symlinks and generating skills before check_one: reordering to build -> check (with version parity) -> symlink -> install skills prevents stale artifacts from landing on disk on failure.",
+          "Challenged presence-only health/schema version checks: both health.data.version and schema.data.version must match each other and the normalized intended release version when present.",
+          "Challenged blocking run_capture_merged in verify_merged_tree: generalizing Gitx.run_argv_timeout into a heartbeat-capable Unix.select loop avoids threads/SIGALRM and deletes dead run_capture_merged.",
+          "Kept tool.build explicit (no implicit Makefile guessing or bypass flags) and kept --progress out of Release.preview_scope so --dry-run digests match acked --progress invocations."
+        ]
+      }
+    },
+    "scope": {
+      "in": [
+        "Pure health_doc decoder (with validate_health_data delegating to it) plus Tool.normalize_version and Tool.versions_equal in src/tool/tool.ml",
+        "Optional ~expected_version per-probe parity enforcement across health and schema checks in Tool_io.check_one (keeping check_one -> Tool.check_report and run_install signatures unchanged)",
+        "Reorder Registry_io.up_one_tool to build -> verify executable + check_one (with intended release version) -> atomic symlink -> skill install",
+        "Intended-release version resolution in Registry_io.up_one_tool (opts.uo_ref -> semver v* git exact tag at HEAD -> root VERSION file), prefer opts.uo_ref in deployments.ref_tag, and include --build (when tool.build is declared) + --ref <tag> in run_on_release local_tool retry command",
+        "Generalize Gitx.run_argv_timeout into Gitx.run_argv_select with optional ?timeout_s and ?heartbeat:(float * (float -> unit)) using Clock.now, Unix.select, and extended wait_until_exit",
+        "Add bp3 release --progress flag across quest, commit, --map, and --publish-only; delete dead Release_io.run_capture_merged; keep --dry-run silent even with --progress and exclude --progress from Release.preview_scope",
+        "Update help_release with a Pi example, shell completions (_bp3, bp3.bash), unit tests (including test_registry.ml stub parity), and stale-binary + slow-verify piped fixtures"
+      ],
+      "out": [
+        "New top-level CLI doors, OCaml threads library, SIGALRM signal timers, or new backpack.json/kv_config keys",
+        "Implicit Makefile sniffing or auto-build on standalone bp3 registry up (without --build) or bp3 tool install",
+        "Premature schema_doc caching between check_one and run_install",
+        "Forwarding raw child stdout/stderr logs or secrets during --progress",
+        "Changes to #138 default silent non-TTY behavior, exit codes, approval semantics, or preview_digest calculation"
+      ]
+    },
+    "contract": {
+      "inputs": [
+        "bp3 release (<quest> | --map <slug> | --commit <sha> | --publish-only) [--progress] (boolean flag; duplicate rejected with E_USAGE; ignored/silent under --dry-run)",
+        "BP3_RELEASE_HEARTBEAT_S optional CLI-boundary float override in [0.1, 300.0] defaulting to 15.0 seconds, passed explicitly as ?heartbeat_s into mk_progress",
+        "Tool discovery probes (<bin> health and <bin> schema) plus intended release ref/version from opts.uo_ref (e.g. v0.2.0 from run_on_release or --ref), else exact semver v* git tag at HEAD, else root VERSION file"
+      ],
+      "outputs": [
+        "Tool_io.check_one ?expected_version preserves fixed 4-item check_report [binary; health; schema; context]; checks each successfully decoded probe independently against expected_version (so a failing sibling probe never hides version lag on the surviving probe) and cross-checks health.version == schema.version when both decode",
+        "Registry_io.up_one_tool fails with status=\"failed\", exit_code=1, and E_DEPLOY_FAILED on bp3 release (local_tagged:true) BEFORE mutating symlinks or generating/installing skills when build or version-freshness check fails; records opts.uo_ref as deployments.ref_tag when supplied",
+        "bp3 release --progress writes concise flushed single-line phase ticks ('bp3 release: verify: ...', 'bp3 release: cas: ...', 'bp3 release: publish: ...', 'bp3 release: deploy: ...') and periodic elapsed heartbeats ('bp3 release: verify: <verify_label> still running, elapsed <N>s' where <verify_label> is 'make check-full', 'make lint', or 'custom' — never raw BP3_RELEASE_VERIFY_CMD) to stderr even when piped; stops immediately on child completion or failure",
+        "bp3 release stdout remains one parseable JSON verdict (or --format table when requested); non-TTY without --progress and --dry-run (with or without --progress) emit 0 bytes to stderr"
+      ],
+      "error_codes": [
+        "E_USAGE (exit 2): duplicate --progress flag",
+        "E_DEPLOY_FAILED (exit 1): post-tag local_tool deploy failed due to build failure or stale/mismatched health/schema discovery version (local_tagged:true, retry_commands[] includes --ref <tag> and --build when tool.build is declared)",
+        "E_BUILD_FAILED (detail in failed up_result, exit 1): tool.build command failed before linking or skill installation",
+        "E_VERIFY_FAILED (exit 1): merged-tree verification gate failed; heartbeat stops before JSON error verdict is emitted on stdout"
+      ]
+    },
+    "design": {
+      "summary": "Un-complect both paths at their owning boundaries: (1) make Tool_io.check_one own per-probe discovery-version parity (independent expected_version checks on health and schema plus health.version == schema.version cross-check) using pure Tool.parse_health_doc and Tool.versions_equal, and gate Registry_io.up_one_tool so symlinks and skill generation only execute after build and check pass; (2) generalize Gitx.run_argv_timeout into a single-threaded Unix.select + WNOHANG runner supporting optional timeout and Clock.now-driven heartbeat ticks (extending wait_until_exit in place), and route Release_io.verify_merged_tree through it with ~cap_mode:`Unbounded under an explicit --progress stderr gate shared across quest, commit, --map, and --publish-only.",
+      "data_models": [
+        "Tool.health_doc = { hd_status : string; hd_version : string; hd_binary : string }",
+        "Release_io.progress = { pr_emit : string -> unit; pr_heartbeat_s : float option }  (* Some s only when progress is enabled and heartbeat_s is supplied *)",
+        "Release_io.opts adds `progress : bool` (excluded from Release.preview_scope so --dry-run and --progress share identical preview_digest)"
+      ],
+      "state_machine": [
+        "up_one_tool: validate_pi_ext -> plan_links (fail-fast on protected targets) -> [optional tool.build] -> verify_executable -> [optional Tool_io.check_one ?expected_version] -> atomic_symlink -> Tool_io.run_install (skills) -> record_deployment(ok). Any build or check failure records failed deployment and exits BEFORE symlink/skill mutation.",
+        "run_argv_select: spawn(cloexec pipes) -> select_loop(advance overdue heartbeats past Clock.now; wait = clamp_nonneg(min(timeout_rem, next_hb_rem)); drain ready fds; distinguish timeout only when deadline=Some dl && Clock.now >= dl) -> wait_until_exit(WNOHANG + same heartbeat/deadline check) -> return outcome."
+      ],
+      "functions": [
+        "Tool.parse_health_doc : Yojson.Safe.t -> (health_doc, string) result  (* validate_health_data delegates to parse_health_doc *)",
+        "Tool.normalize_version : string -> string  (* trims and strips single leading 'v' before ASCII digit *)",
+        "Tool.versions_equal : string -> string -> bool  (* exact equality on normalized versions *)",
+        "Tool_io.check_one : ?expected_version:string -> loaded_tool -> Tool.check_report",
+        "Registry_io.resolve_expected_version : root:string -> ref_tag:string option -> string option",
+        "Gitx.run_argv_select : ?cwd:string -> ?overrides:(string * string) list -> ?unset_keys:string list -> stderr_mode:timeout_stderr_mode -> cap_mode:timeout_cap_mode -> ?timeout_s:float -> ?heartbeat:(float * (float -> unit)) -> string list -> timeout_outcome",
+        "Release_io.mk_progress : dry_run:bool -> force:bool -> ?heartbeat_s:float -> unit -> progress"
+      ],
+      "layout": [
+        "src/tool/tool.ml: pure health_doc decoder, validate_health_data wrapper, normalize_version, versions_equal",
+        "src/tool/tool_io.ml: check_one ?expected_version with independent per-probe checks + cross-probe parity",
+        "src/registry/registry_io.ml: semver-filtered exact tag helper, resolve_expected_version, reordered up_one_tool (build -> check -> link -> skills) using opts.uo_ref for ref_tag, run_on_release retry hint with --build and --ref",
+        "src/quest/gitx.ml: run_argv_select + in-place wait_until_exit with Clock.now-driven heartbeat ticks; run_argv_timeout as thin wrapper",
+        "src/quest/release_io.ml & src/map/map_release_io.ml: --progress parsing, help_release Pi example, mk_progress across all 3 call sites (release_io:1090,1327 and map_release_io:151), verify_merged_tree via run_argv_select (~cap_mode:`Unbounded, safe verify_label), delete run_capture_merged",
+        "completions/_bp3, completions/bp3.bash: add --progress to release flag lists"
+      ],
+      "names": [
+        "Tool.parse_health_doc: mirrors Tool.parse_schema_doc",
+        "Tool.normalize_version / Tool.versions_equal: canonical v-prefix normalization for exact version comparison",
+        "Gitx.run_argv_select: single Unix.select + WNOHANG subprocess runner supporting optional timeout and heartbeat",
+        "--progress: opt-in boolean flag on bp3 release (matches ticket #153 and keeps #138 silent default)"
+      ],
+      "concepts": [
+        "Build-then-verify-then-publish: never write global symlinks or generated skills from an unverified or version-stale binary.",
+        "Three-point version parity: intended release (tag or VERSION), health.data.version, and schema.data.version must agree exactly.",
+        "Single-threaded select heartbeat: multiplex pipe draining and elapsed wall-clock heartbeats on Unix.select using Clock.now with non-negative select timeouts and explicit deadline checks so zero threads/signals exist and heartbeats stop deterministically before stdout verdict emission."
+      ],
+      "pseudocode": [
+        "def up_one_tool(entry, opts):",
+        "    if opts.build and entry.tool.build: run_build(entry)  # fail -> record failed, stop",
+        "    assert is_executable(canon_bin)",
+        "    ref_tag = opts.ref or git_exact_semver_tag_at(entry.root, head_sha)",
+        "    expected_ver = resolve_expected_version(entry.root, ref_tag)",
+        "    if not opts.no_check:",
+        "        report = check_one(lt, expected_version=expected_ver)",
+        "        if not report.ok: record_failed(report, ref_tag); return failed  # zero link/skill mutation",
+        "    apply_atomic_symlinks(planned)",
+        "    install_skills(lt)",
+        "    record_ok(ref_tag)",
+        "",
+        "def run_argv_select(argv, stderr_mode, cap_mode, timeout_s=None, heartbeat=None):",
+        "    start = Clock.now()",
+        "    deadline = start + timeout_s if timeout_s is not None else None",
+        "    hb = (iv, emit) if heartbeat and iv > 0.0 else None",
+        "    next_hb = start + iv if hb else None",
+        "    def tick_hb():",
+        "        nonlocal next_hb",
+        "        if hb and Clock.now() >= next_hb:",
+        "            now = Clock.now(); emit(now - start)",
+        "            while next_hb <= now: next_hb += iv  # avoid catch-up burst",
+        "    while pipes_open:",
+        "        tick_hb()",
+        "        if deadline and Clock.now() >= deadline: return TimedOut",
+        "        wait = min_some([deadline - now, next_hb - now])  # clamp max(0.0, ...); -1.0 if both None",
+        "        ready = unix_select(fds, wait)",
+        "        if ready: drain_nonblocking(ready)",
+        "    return wait_until_exit(pid, deadline, tick_hb)"
+      ],
+      "diagrams": [
+        {
+          "title": "Local tool rollout order (#151)",
+          "format": "ascii",
+          "lines": [
+            "bp3 release (tag v0.2.0) -> run_on_release(uo_ref=Some v0.2.0, uo_build=has_build)",
+            "  1. tool.build (if declared)        -- fail -> record failed, stop",
+            "  2. check_one(expected='0.2.0')     -- health.ver == expected && schema.ver == expected && health == schema",
+            "                                        mismatch -> record failed, 0 link/skill writes",
+            "  3. atomic_symlink + install skills -- uses fresh verified binary",
+            "  4. record deployment ok (ref_tag=Some v0.2.0)"
+          ]
+        },
+        {
+          "title": "Piped release progress & heartbeat (#153)",
+          "format": "ascii",
+          "lines": [
+            "bp3 release <q> --progress (non-TTY pipe)",
+            "  stdout: [silent until end] ----------------------------> {single JSON verdict}",
+            "  stderr: 'verify: running full (drift=code)...'",
+            "          'verify: make check-full still running, elapsed 15s'",
+            "          'cas: updating master and tagging vX.Y.Z...'",
+            "          'deploy: ...'  (0 bytes on --dry-run or non-TTY without --progress)"
+          ]
+        }
+      ],
+      "alternatives_considered": [
+        {
+          "option": "Use OCaml Thread or SIGALRM timer for release heartbeats",
+          "why_rejected": "threads is not in context.json#chapters.rules signed OCaml libs, and SIGALRM risks re-entrant stderr writes or post-exit heartbeat races; Unix.select already exists in Gitx."
+        },
+        {
+          "option": "Add a 5th 'version' check_item or --skip-version-check escape hatch",
+          "why_rejected": "Preserving Tool.fixed_check_names=[binary;health;schema;context] keeps existing callers intact, and failing health/schema directly on version mismatch gives immediate root-cause clarity without weakening release safety."
+        },
+        {
+          "option": "Cache schema_doc from check_one into run_install",
+          "why_rejected": "run_install only probes schema in the fallback branch when neither skill nor skills_dir is set; changing check_one/run_install signatures for one caller complects conformance checking with skill installation."
+        },
+        {
+          "option": "Infer a default Makefile build command when tool.build is omitted",
+          "why_rejected": "Violates craft.explicit-over-implicit; version parity catches stale binaries deterministically whether build was omitted or failed to update the binary."
+        }
+      ],
+      "failure_modes": [
+        {
+          "scenario": "Tool repo omits tool.build (built:false) or tool.build exits 0 without updating the binary",
+          "mitigation": "check_one compares health.data.version and schema.data.version independently against expected_version (and against each other) BEFORE linking or skill generation, failing closed with E_DEPLOY_FAILED and zero stale skill writes."
+        },
+        {
+          "scenario": "Unix.select negative timeout or false Timed_out on heartbeat wake when timeout_s=None",
+          "mitigation": "Advance next_hb past Clock.now() (guarding interval > 0.0) before clamping select timeout to max 0.0, and map empty select ready list to Timed_out strictly when deadline=Some dl && Clock.now() >= dl."
+        },
+        {
+          "scenario": "Child process closes stdout/stderr early then lingers before exiting during verify_merged_tree",
+          "mitigation": "wait_until_exit continues ticking heartbeats via WNOHANG polling and stops emitting immediately upon waitpid completion."
+        },
+        {
+          "scenario": "Non-semver git tag on HEAD (e.g. 'latest') when running standalone bp3 registry up",
+          "mitigation": "Filter exact tags at HEAD via v* / Release.parse_semver_tag so non-version tags do not false-fail valid semver tools."
+        },
+        {
+          "scenario": "Existing stubs in test/registry.sh and test/unit/test_registry.ml mock health=0.1.0 and schema=1 while cutting v0.0.1",
+          "mitigation": "Update stub_llm_tool_script in test/unit/test_registry.ml and mk_tool_stub/be_dir in test/registry.sh so health and schema versions agree with the release, and add a dedicated stale-binary regression."
+        }
+      ]
+    },
+    "decisions": [
+      {
+        "topic": "Combine tickets #151 and #153 into one release hardening quest",
+        "before": "Two separate release_io.ml tickets in the open queue",
+        "after": "One two-node quest with disjoint file ownership (tool.1 for #151, progress.1 for #153) closing both tickets together.",
+        "owner_words": "lgtm 2 quests, we par 139",
+        "date": "2026-12-22"
+      }
+    ],
+    "red_chair": {
+      "findings": [
+        {
+          "id": "constraints-signoff",
+          "rule_id": "constraints-signoff",
+          "claim": "Zero new languages, libraries, or top-level CLI surfaces.",
+          "evidence": "context.json#chapters.rules",
+          "resolution": "Stays within signed OCaml stdlib/unix/yojson and existing bp3 release, bp3 registry, and bp3 tool doors; no OCaml threads library added.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "common-sense",
+          "rule_id": "common-sense",
+          "claim": "Release pipelines verify built artifact version identity before publishing downstream assets and emit flushed non-TTY progress lines on stderr.",
+          "evidence": "clig.dev, Docker Buildx --progress, Homebrew formula test, SLSA v1.0",
+          "resolution": "Check health/schema version parity before symlinking or installing skills; stream concise stderr heartbeats on --progress.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "simplifier.reorder-up-one-tool",
+          "rule_id": "simplifier.simplify",
+          "claim": "up_one_tool mutated symlinks and skills before check_one.",
+          "evidence": "src/registry/registry_io.ml:780-818",
+          "resolution": "Reordered up_one_tool to build -> check_one (with expected_version) -> atomic_symlink -> run_install.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "simplifier.drop-schema-caching",
+          "rule_id": "simplifier.cut",
+          "claim": "Exit simplifier: drop premature schema_doc option caching between check_one and run_install.",
+          "evidence": "src/tool/tool_io.ml:268,377-379; src/tool/tool_cli.ml:144",
+          "resolution": "Kept check_one : ?expected_version:string -> loaded_tool -> Tool.check_report and run_install signatures unchanged.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "simplifier.per-probe-versions-and-progress-option",
+          "rule_id": "simplifier.simplify",
+          "claim": "Exit simplifier + red-chair: replace aggregate check_version_parity with per-probe Tool.versions_equal, collapse pr_enabled+pr_heartbeat_s into float option, and extend wait_until_exit in place.",
+          "evidence": "src/tool/tool_io.ml:268-302; src/quest/release_io.ml:185-189,1090; src/quest/gitx.ml:184-196",
+          "resolution": "Each probe validates independently against expected_version before cross-checking health==schema; Release_io.progress uses pr_heartbeat_s : float option; wait_until_exit extended in place; validate_health_data delegates to parse_health_doc.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.select-heartbeat-traps",
+          "rule_id": "red-chair.select-heartbeat-traps",
+          "claim": "Exit red-chair: guard negative Unix.select timeouts, catch-up bursts, and false Timed_out on empty select ready list when timeout_s=None.",
+          "evidence": "src/quest/gitx.ml:184-196,325-337",
+          "resolution": "Advance next_hb past Clock.now() (guarding interval > 0.0) before clamping select wait >= 0.0, return Timed_out only when deadline=Some dl && Clock.now() >= dl, and run the same heartbeat tick in wait_until_exit.",
+          "layer": "llm",
+          "severity": "major",
+          "disposition": "settled"
+        },
+        {
+          "id": "red-chair.registry-stub-tag-and-heartbeat-label",
+          "rule_id": "red-chair.exact-tag-and-retry-ref",
+          "claim": "Exit red-chair: update test_registry.ml stub parity, filter exact git tags to semver v*, record opts.uo_ref in ref_tag, add --ref/--build to retry_commands, and pin safe verify_label + Unbounded cap.",
+          "evidence": "test/unit/test_registry.ml:290-306; src/registry/registry_io.ml:155-161,744,1187; src/quest/release_io.ml:748-756,1090,1327; src/map/map_release_io.ml:151",
+          "resolution": "Incorporated all five fixes into contract, design, and node acceptance criteria.",
+          "layer": "llm",
+          "severity": "minor",
+          "disposition": "settled"
+        }
+      ],
+      "open_questions": [],
+      "context_citations": [
+        "context.json#chapters.rules",
+        "context.json#chapters.craft"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "node-tool-1-verify-release-version-freshness",
+        "node": "tool.1",
+        "title": "verify-release-version-freshness",
+        "tldr": "Build before skill install and fail local tool deploy when health/schema versions lag the intended release.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Add Tool.parse_health_doc (with validate_health_data delegating to it), Tool.normalize_version, and Tool.versions_equal in src/tool/tool.ml; enforce independent per-probe ?expected_version checks plus health==schema cross-check in Tool_io.check_one without changing run_install; reorder Registry_io.up_one_tool so build and check run before symlink/skill mutation; resolve intended release version from uo_ref -> semver v* git exact tag -> VERSION, record opts.uo_ref in deployments.ref_tag, include --build (when declared) and --ref <tag> in run_on_release retry hints; update stub parity in test/unit/test_registry.ml and test/registry.sh and add stale-binary vs rebuilt release regressions.",
+        "output": "src/tool/tool.ml, src/tool/tool_io.ml, src/registry/registry_io.ml, test/unit/test_tool.ml, test/unit/test_registry.ml, test/registry.sh",
+        "acceptance": {
+          "objective": "Fail local tool deployment before mutating symlinks or skills when discovery versions disagree with the intended release or with each other, and pass cleanly once rebuilt.",
+          "prove_by": [
+            "Unit tests in test_tool.ml and test_registry.ml proving v-prefix normalization, independent per-probe version failure even when sibling probe fails JSON/exit check, health!=schema rejection, non-semver HEAD tag filtering, and zero skill/symlink mutation on version mismatch.",
+            "Fixture regression in test/registry.sh reproducing cap #151: v0.2.0 VERSION/tag with stale v0.1.0 binary (built:false) fails bp3 release with E_DEPLOY_FAILED (local_tagged:true, retry_commands includes --ref v0.2.0) without writing v0.1.0 skills; rebuilding via tool.build produces v0.2.0 binary, passes 4/4 checks, and installs v0.2.0 skills.",
+            "make check && make check-full"
+          ],
+          "done_when": "Stale tool binary releases fail closed on version mismatch before installing skills, rebuilt tool releases pass 4/4 checks with matching versioned skills, and make check-full passes.",
+          "trace": [
+            "src/tool/tool.ml",
+            "src/tool/tool_io.ml",
+            "src/registry/registry_io.ml",
+            "test/unit/test_registry.ml",
+            "test/registry.sh",
+            "#151"
+          ]
+        }
+      },
+      {
+        "id": "node-progress-1-stream-piped-release-heartbeats",
+        "node": "progress.1",
+        "title": "stream-piped-release-heartbeats",
+        "tldr": "Add opt-in bp3 release --progress for flushed non-TTY stderr phase ticks and periodic elapsed heartbeats.",
+        "kind": "code",
+        "lane": "standard",
+        "depends_on": [],
+        "intent": "Generalize Gitx.run_argv_timeout into Gitx.run_argv_select (and extend wait_until_exit in place) supporting optional ?timeout_s and ?heartbeat:(float * (float -> unit)) via Unix.select + WNOHANG + Clock.now with non-negative select wait clamping, catch-up-free heartbeat advance, and deadline-only timeout detection; wire --progress across Release_io (quest, commit, publish-only) and Map_release_io using pr_heartbeat_s : float option while keeping --progress out of preview_scope; delete Release_io.run_capture_merged; emit periodic elapsed heartbeats during verify_merged_tree with ~cap_mode:`Unbounded and safe labels ('make check-full', 'make lint', 'custom') without forwarding child output; document --progress with a Pi example in help_release and completions; prove live piped observability before child exit.",
+        "output": "src/quest/gitx.ml, src/quest/release_io.ml, src/map/map_release_io.ml, completions/_bp3, completions/bp3.bash, test/unit/test_release.ml, test/release-door.sh",
+        "acceptance": {
+          "objective": "Stream concise flushed stderr phase updates and periodic elapsed heartbeats on piped bp3 release --progress without affecting stdout JSON, #138 non-TTY defaults, or --dry-run silence.",
+          "prove_by": [
+            "Unit tests in test_release.ml covering --progress arg parsing (including duplicate rejection), preview_digest invariance with/without --progress, and deterministic run_argv_select heartbeat firing with timeout_s=None, wait_until_exit ticks, and immediate stop on completion and failure.",
+            "Disposable release fixture in test/release-door.sh with a slow verification command and piped stdout/stderr asserting phase update and elapsed heartbeat are observed in stderr BEFORE the child finishes, stop on completion and failure, raw child output is never leaked, stdout is one parseable JSON verdict, default non-TTY emits 0 bytes on stderr, TTY progress still works, and --dry-run --progress emits 0 bytes on stderr.",
+            "bp3 release --help documents --progress with a Pi example and completions pass test/completion.sh.",
+            "make check && make check-full"
+          ],
+          "done_when": "Piped bp3 release --progress emits live flushed phase updates and elapsed heartbeats before verification exits, stops cleanly on exit/failure, preserves #138 defaults and --dry-run silence, and make check-full passes.",
+          "trace": [
+            "src/quest/gitx.ml",
+            "src/quest/release_io.ml",
+            "src/map/map_release_io.ml",
+            "test/release-door.sh",
+            "#153"
+          ]
+        }
+      }
+    ]
+  }
+}
