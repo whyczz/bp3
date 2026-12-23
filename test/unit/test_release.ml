@@ -529,6 +529,7 @@ let sample_scope = {
   ps_no_gh = false;
   ps_no_deploy = false;
   ps_remote = "origin";
+  ps_skip_verify = false;
 }
 
 let case_preview_digest_changes_on_any_scope_drift _ =
@@ -547,6 +548,7 @@ let case_preview_digest_changes_on_any_scope_drift _ =
     ("no_gh", { sample_scope with ps_no_gh = true });
     ("no_deploy", { sample_scope with ps_no_deploy = true });
     ("remote", { sample_scope with ps_remote = "upstream" });
+    ("skip_verify", { sample_scope with ps_skip_verify = true });
   ] in
   List.iter (fun (label, mutated) ->
     let d = Release.preview_digest_of_scope mutated in
@@ -827,11 +829,40 @@ let case_progress_flag_and_select_heartbeats _ =
        assert_bool "wait_until_exit fired heartbeat after pipe EOF" (List.length !eof_ticks >= 1)
    | _ -> assert_failure "expected `Ok 0 after early EOF")
 
+let case_skip_verify_flag_and_notes _ =
+  (* --skip-verify requires non-empty --reason and rejects duplicates / --publish-only *)
+  (match Release_io.parse_args [ "q1"; "--skip-verify" ] with
+   | Error e ->
+       assert_equal Names.e_usage e.ce_code;
+       assert_bool "mentions --reason" (contains_sub e.ce_guidance "--reason")
+   | Ok _ -> assert_failure "expected --skip-verify without --reason to fail");
+  (match Release_io.parse_args [ "q1"; "--skip-verify"; "--reason"; "   " ] with
+   | Error e -> assert_equal Names.e_usage e.ce_code
+   | Ok _ -> assert_failure "expected blank --reason to fail");
+  (match Release_io.parse_args [ "q1"; "--skip-verify"; "--publish-only"; "--reason"; "x" ] with
+   | Error e -> assert_equal Names.e_usage e.ce_code
+   | Ok _ -> assert_failure "expected --skip-verify + --publish-only to fail");
+  (match Release_io.parse_args [ "q1"; "--skip-verify"; "--skip-verify"; "--reason"; "x" ] with
+   | Error e -> assert_equal Names.e_usage e.ce_code
+   | Ok _ -> assert_failure "expected duplicate --skip-verify to fail");
+  (match Release_io.parse_args [ "q1"; "--skip-verify"; "--reason"; "host load 171 timeout"; "--dry-run" ] with
+   | Ok o ->
+       assert_bool "skip_verify enabled" o.skip_verify;
+       assert_bool "dry_run enabled" o.dry_run;
+       assert_equal (Some "host load 171 timeout") o.reason
+   | Error e -> assert_failure ("unexpected parse error: " ^ e.ce_guidance));
+  assert_bool "help mentions --skip-verify" (contains_sub Release_io.help_release "--skip-verify");
+  let base_notes = { Release.tag = "v0.66.0"; title = "v0.66.0"; body = "# v0.66.0\n" } in
+  let ov = Release.append_skip_verify_note ~reason:"host load 171" base_notes in
+  assert_bool "appends override heading" (contains_sub ov.Release.body "## Verification override");
+  assert_bool "appends override reason" (contains_sub ov.Release.body "host load 171")
+
 let () =
   run_test_tt_main
     ("release" >::: [
        "case_parse_bump_accepts_four_levels_and_rejects_others" >:: case_parse_bump_accepts_four_levels_and_rejects_others;
        "case_progress_flag_and_select_heartbeats" >:: case_progress_flag_and_select_heartbeats;
+       "case_skip_verify_flag_and_notes" >:: case_skip_verify_flag_and_notes;
        "case_render_breaking_changes_section_quest_and_map" >:: case_render_breaking_changes_section_quest_and_map;
        "case_parse_semver_tag_is_strict" >:: case_parse_semver_tag_is_strict;
        "case_latest_semver_tag_uses_numeric_order_and_ignores_noise" >:: case_latest_semver_tag_uses_numeric_order_and_ignores_noise;

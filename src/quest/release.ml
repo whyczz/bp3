@@ -468,6 +468,7 @@ type preview_scope = {
   ps_no_gh : bool;
   ps_no_deploy : bool;
   ps_remote : string;
+  ps_skip_verify : bool;
 }
 
 type ack_proof = {
@@ -481,7 +482,7 @@ type ack_proof = {
 type release_auth = Manual_human | Chat_ack of ack_proof
 
 let preview_scope_to_json (s : preview_scope) =
-  `Assoc [
+  `Assoc ([
     ("repo", `String s.ps_repo);
     ("mode", `String s.ps_mode);
     ("target_id", `String s.ps_target_id);
@@ -492,7 +493,14 @@ let preview_scope_to_json (s : preview_scope) =
     ("no_gh", `Bool s.ps_no_gh);
     ("no_deploy", `Bool s.ps_no_deploy);
     ("remote", `String s.ps_remote);
-  ]
+  ] @ (if s.ps_skip_verify then [ ("skip_verify", `Bool true) ] else []))
+
+let append_skip_verify_note ~reason (notes : release_notes) =
+  let r = String.trim reason in
+  let suffix =
+    Printf.sprintf "\n## Verification override\n- Merged-tree verification skipped (--skip-verify): %s\n"
+      (if r = "" then "owner override" else r) in
+  { notes with body = notes.body ^ suffix }
 
 let preview_digest_of_scope (s : preview_scope) =
   let canonical = Yojson.Safe.to_string (preview_scope_to_json s) in

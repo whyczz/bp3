@@ -22,6 +22,7 @@ type opts = {
   dry_run : bool;
   publish_only : bool;
   progress : bool;
+  skip_verify : bool;
   ack_session : string option;
   ack_step : int option;
   preview_digest : string option;
@@ -31,11 +32,11 @@ type opts = {
 
 let help_release =
   "bp3 release - atomic CAS quest/map promotion and semver release (GitHub Release or annotated git tag):\n\
-  \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--progress] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
-  \  bp3 release --map <slug> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--progress] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
-  \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--progress] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
+  \  bp3 release <quest> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--progress] [--skip-verify] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
+  \  bp3 release --map <slug> [--bump major|minor|patch|none] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--progress] [--skip-verify] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
+  \  bp3 release --commit <sha> [--bump patch|minor|major] [--target <branch>] [--remote <name>] [--reason <text>] [--ff-only] [--no-gh] [--no-deploy] [--dry-run] [--progress] [--skip-verify] [--ack-session <id> --ack-step <n> --preview-digest <hex>] [--format json|table]\n\
   \  bp3 release (<quest> | --tag <vX.Y.Z>) --publish-only [--target <branch>] [--remote <name>] [--progress] [--format json|table]\n\
-  Requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest) for real releases (--dry-run is read-only; --publish-only requires BP3_DECIDER=human). --no-install is an alias for --no-deploy. Pass --progress on piped non-TTY hosts (such as Pi) to stream concise flushed stderr phase updates and periodic verification heartbeats while keeping stdout single-JSON (--dry-run stays silent even with --progress).\n\
+  Requires BP3_DECIDER=human or verified chat-LGTM flags (--ack-session, --ack-step, --preview-digest) for real releases (--dry-run is read-only; --publish-only requires BP3_DECIDER=human). --skip-verify is an owner-gated override requiring non-empty --reason (and a matching --skip-verify --dry-run preview digest for chat-LGTM) that skips merged-tree make verification and records verified_merged=skipped in JSON and release notes. --no-install is an alias for --no-deploy. Pass --progress on piped non-TTY hosts (such as Pi) to stream concise flushed stderr phase updates and periodic verification heartbeats while keeping stdout single-JSON (--dry-run stays silent even with --progress).\n\
   Example: BP3_DECIDER=human bp3 release 2026-11-23-quest-promote-release\n\
   Pi example: BP3_DECIDER=human bp3 release 2026-11-23-quest-promote-release --progress\n"
 
@@ -44,7 +45,7 @@ let parse_args args : (opts, cli_err) result =
     quest = None; map = None; commit = None; bump = None; target = None;
     remote = "origin"; reason = None; tag = None;
     no_gh = false; no_install = false; ff_only = false;
-    dry_run = false; publish_only = false; progress = false;
+    dry_run = false; publish_only = false; progress = false; skip_verify = false;
     ack_session = None; ack_step = None; preview_digest = None;
     fmt = "json"; help = false;
   } in
@@ -121,6 +122,9 @@ let parse_args args : (opts, cli_err) result =
         | "--progress" :: rest ->
             if acc.progress then cli_usage "duplicate flag --progress"
             else loop seen_remote fmt_opt { acc with progress = true } rest
+        | "--skip-verify" :: rest ->
+            if acc.skip_verify then cli_usage "duplicate flag --skip-verify"
+            else loop seen_remote fmt_opt { acc with skip_verify = true } rest
         | ("--map" | "--commit" | "--bump" | "--target" | "--remote" | "--reason"
           | "--tag" | "--ack-session" | "--ack-step" | "--preview-digest") :: [] ->
             cli_usage "flag needs a value"
@@ -142,6 +146,10 @@ let parse_args args : (opts, cli_err) result =
       cli_usage "--dry-run cannot be combined with --ack-session/--ack-step/--preview-digest"
     else if any_ack && not all_ack then
       cli_usage "--ack-session, --ack-step, and --preview-digest must all be passed together"
+    else if parsed.skip_verify && parsed.publish_only then
+      cli_usage "--skip-verify cannot be combined with --publish-only"
+    else if parsed.skip_verify && Option.value (Option.map String.trim parsed.reason) ~default:"" = "" then
+      cli_usage "--skip-verify requires non-empty --reason explaining why merge verification is bypassed"
     else Ok parsed
 
 (* Capture both stdout and stderr without going through a shell. *)
@@ -844,7 +852,7 @@ let verify_merged_tree ~merged_tree ~parents ~drift ~attempt ~(progress : progre
               "Merged tree failed verification gate; target branch untouched.")
 
 let prepare_merge_and_verify ~quest ~target ~source_label ~source_tip ~target_tip
-    ~ff_only ~dry_run ~attempt ~progress =
+    ~ff_only ~dry_run ~skip_verify ~attempt ~progress =
   if is_ancestor target_tip source_tip then
     Ok ("fast_forward", Release.None_drift, source_tip, [ source_tip ], "none")
   else
@@ -878,8 +886,13 @@ let prepare_merge_and_verify ~quest ~target ~source_label ~source_tip ~target_ti
               Release.classify_drift ~quest ~repo_mode:(repo_mode ()) ~blob_pair drifted
           | Error () -> Release.Code in
         let* verified =
-          if dry_run then Ok "none"
-          else
+          if dry_run then Ok (if skip_verify then "skipped" else "none")
+          else if skip_verify then begin
+            progress.pr_emit
+              (Printf.sprintf "verify: skipped (--skip-verify, drift=%s)"
+                 (Release.drift_kind_to_string d));
+            Ok "skipped"
+          end else
             verify_merged_tree ~merged_tree ~parents:[ target_tip; source_tip ]
               ~drift:d ~attempt ~progress in
         Ok ("merge", d, merged_tree, [ target_tip; source_tip ], verified)
@@ -921,9 +934,10 @@ let sync_clean_worktrees wts =
   ) wts
 
 let append_quest_promote_line ~quest ~from_st ~commit ~tag ~bump_str ~target
-    ~release_kind ~reason ~id ~auth =
+    ~release_kind ~reason ~skip_verify ~id ~auth =
   let auth_extra =
     [ ("approver", json_str "human"); ("executor", executor_json id) ]
+    @ (if skip_verify then [ ("skip_verify", `Bool true) ] else [])
     @ (match auth with Release.Manual_human -> [] | Release.Chat_ack ap -> [ ("ack", ack_json ap) ]) in
   let event =
     Store.mk_event ~edge:"promote" ~from:from_st ~to_:"landed" ~cycle:1
@@ -1408,6 +1422,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
         ps_no_gh = opts.no_gh;
         ps_no_deploy = opts.no_install;
         ps_remote = opts.remote;
+        ps_skip_verify = opts.skip_verify;
       } in
       let preview_digest = Release.preview_digest_of_scope scope in
       let* () =
@@ -1420,23 +1435,29 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
       let* (strategy, drift, base_tree, parents, verified_merged) =
         prepare_merge_and_verify ~quest:opts.quest ~target ~source_label
           ~source_tip ~target_tip ~ff_only:opts.ff_only ~dry_run:opts.dry_run
-          ~attempt ~progress in
+          ~skip_verify:opts.skip_verify ~attempt ~progress in
 
       let commits = commits_since prev_tag source_tip in
       let breaking, clamped = Release.breaking_flags ~declared_bump ~bump ~clamp_warn in
       let notes =
-        match opts.quest, meta_opt with
-        | Some q, Some meta ->
-            let quest_path =
-              Option.value quest_path_opt ~default:(Store.quest_json_path q) in
-            Release.render_what_changed_for ~breaking ~clamped ~quest_path ~quest:q
-              ~tag:(Option.value tag_opt ~default:q) ~prev_tag ~meta
-              ~nodes:node_summaries ~commit_subjects:commits ()
-        | _ ->
-            Release.render_commit_what_changed ~sha:source_tip
-              ~subject:(commit_subject source_tip) ~body:(commit_body source_tip)
-              ~tag:(Option.value tag_opt ~default:(Release.short_sha source_tip))
-              ~prev_tag ~commit_subjects:commits in
+        let base_notes =
+          match opts.quest, meta_opt with
+          | Some q, Some meta ->
+              let quest_path =
+                Option.value quest_path_opt ~default:(Store.quest_json_path q) in
+              Release.render_what_changed_for ~breaking ~clamped ~quest_path ~quest:q
+                ~tag:(Option.value tag_opt ~default:q) ~prev_tag ~meta
+                ~nodes:node_summaries ~commit_subjects:commits ()
+          | _ ->
+              Release.render_commit_what_changed ~sha:source_tip
+                ~subject:(commit_subject source_tip) ~body:(commit_body source_tip)
+                ~tag:(Option.value tag_opt ~default:(Release.short_sha source_tip))
+                ~prev_tag ~commit_subjects:commits in
+        if opts.skip_verify && verified_merged = "skipped" then
+          Release.append_skip_verify_note ~reason:(Option.value opts.reason ~default:"") base_notes
+        else base_notes in
+      let skip_verify_fields =
+        if opts.skip_verify then [ ("skip_verify", `Bool true) ] else [] in
 
       let kept_desk_json (run_id, path, reason) =
         `Assoc [ ("run_id", json_str run_id); ("path", json_str path);
@@ -1492,7 +1513,8 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
           ("preview_digest", json_str preview_digest);
           ("dry_run", `Bool true);
           ("notes", json_str notes.Release.body);
-        ] @ ticket_fields
+        ] @ skip_verify_fields
+          @ ticket_fields
           @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
         emit_verdict ~fmt:opts.fmt v;
         Ok 0
@@ -1567,7 +1589,7 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
                     | _ -> "release " ^ q in
                   (match append_quest_promote_line ~quest:q ~from_st:qs_from_st ~commit:new_tip
                            ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
-                           ~release_kind ~reason ~id ~auth with
+                           ~release_kind ~reason ~skip_verify:opts.skip_verify ~id ~auth with
                    | Ok () -> Ok ()
                    | Error e ->
                        Error { e with
@@ -1632,7 +1654,8 @@ let run_result ?on_map ?on_release_deploy argv id : (int, cli_err) result =
               ] @ auth_verdict_fields ~id auth @ [
                 ("dry_run", `Bool false);
                 ("notes", json_str notes.Release.body);
-              ] @ ticket_fields
+              ] @ skip_verify_fields
+                @ ticket_fields
                 @ cleanup_fields ~extra_warnings:(clamp_warnings @ ticket_warnings) released_desks kept_desks branch_deleted warnings) in
               emit_verdict ~fmt:opts.fmt v;
               Ok 0

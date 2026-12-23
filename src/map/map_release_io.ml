@@ -187,6 +187,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
       ps_no_gh = opts.no_gh;
       ps_no_deploy = opts.no_install;
       ps_remote = opts.remote;
+      ps_skip_verify = opts.skip_verify;
     } in
     let preview_digest = Release.preview_digest_of_scope scope in
     let* () =
@@ -201,16 +202,22 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
     let* (strategy, drift, base_tree, parents, verified_merged) =
       Release_io.prepare_merge_and_verify ~quest:None ~target ~source_label:map_branch
         ~source_tip ~target_tip ~ff_only:opts.ff_only ~dry_run:opts.dry_run
-        ~attempt ~progress in
+        ~skip_verify:opts.skip_verify ~attempt ~progress in
 
     let commits = Release_io.commits_since prev_tag source_tip in
     let breaking, clamped = Release.breaking_flags ~declared_bump ~bump ~clamp_warn in
     let notes =
-      Release.render_map_what_changed ~breaking ~clamped
-        ~map_id:slug ~map_title:lm.lm_spec.title ~map_tldr:lm.lm_spec.tldr
-        ~map_path:lm.lm_path
-        ~tag:(Option.value tag_opt ~default:slug) ~prev_tag
-        ~promoted:promoted_summaries ~commit_subjects:commits () in
+      let base_notes =
+        Release.render_map_what_changed ~breaking ~clamped
+          ~map_id:slug ~map_title:lm.lm_spec.title ~map_tldr:lm.lm_spec.tldr
+          ~map_path:lm.lm_path
+          ~tag:(Option.value tag_opt ~default:slug) ~prev_tag
+          ~promoted:promoted_summaries ~commit_subjects:commits () in
+      if opts.skip_verify && verified_merged = "skipped" then
+        Release.append_skip_verify_note ~reason:(Option.value opts.reason ~default:"") base_notes
+      else base_notes in
+    let skip_verify_fields =
+      if opts.skip_verify then [ ("skip_verify", `Bool true) ] else [] in
 
     (* Read each promoted quest's quest.json at base_tree once per try_release pass
        for both pre-CAS closes_tickets validation/rollup and status rewriting. *)
@@ -285,7 +292,8 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
         ("preview_digest", json_str preview_digest);
         ("dry_run", `Bool true);
         ("notes", json_str notes.Release.body);
-      ] @ ticket_fields
+      ] @ skip_verify_fields
+        @ ticket_fields
         @ cleanup_fields ~extra_warnings released_desks kept_desks branch_deleted warnings) in
       Release_io.emit_verdict ~fmt:opts.fmt v;
       Ok 0
@@ -362,7 +370,7 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
               | Some (_, qs, _, _, qtext) when Release_io.quest_promoted_info qtext = None ->
                   Release_io.append_quest_promote_line ~quest:q ~from_st:qs.st ~commit:new_tip
                     ~tag:tag_opt ~bump_str:(Release.bump_to_string bump) ~target
-                    ~release_kind ~reason ~id ~auth
+                    ~release_kind ~reason ~skip_verify:opts.skip_verify ~id ~auth
               | _ -> Ok ()) promoted in
           let decider = Store.decider_to_string id.decider in
           let* () =
@@ -419,7 +427,8 @@ let run ?on_release_deploy (opts : Release_io.opts) id : (int, cli_err) result =
             ] @ Release_io.auth_verdict_fields ~id auth @ [
               ("dry_run", `Bool false);
               ("notes", json_str notes.Release.body);
-            ] @ ticket_fields
+            ] @ skip_verify_fields
+              @ ticket_fields
               @ cleanup_fields ~extra_warnings:(clamp_warnings @ ticket_warnings) released_desks kept_desks branch_deleted warnings) in
             Release_io.emit_verdict ~fmt:opts.fmt v;
             Ok 0
