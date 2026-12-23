@@ -26,17 +26,76 @@ let list fmt providers =
                           "tastes", `List (List.map json_str (names p))] in
       print_json ["providers", `List (List.map row providers)]
 
-let route ~home repos fmt = function
+let status_row (name, result) =
+  let details = match result with
+    | Ok data -> ["available", `Bool true; "data", data]
+    | Error e -> ["available", `Bool false; "error", `Assoc ["code", json_str e.ce_code]] in
+  `Assoc (("repo", json_str name) :: details)
+
+let cell data key =
+  match Json_decode.assoc_opt key data with
+  | Some (`String s) -> s
+  | Some (`Int n) -> string_of_int n
+  | _ -> "-"
+
+let show_status fmt rows =
+  let keys = Taste_router_wire.status_keys @ ["authorization";"execution";"freshness"] in
+  let table_row (name, result) =
+    match result with
+    | Error e -> name :: ("unavailable:" ^ e.ce_code) :: List.map (fun _ -> "-") keys
+    | Ok data ->
+        let counts = Option.value ~default:`Null (Json_decode.assoc_opt "counts" data) in
+        name :: "items" :: List.map (fun k ->
+          cell (if List.mem k Taste_router_wire.status_keys then counts else data) k) keys in
+  match fmt with
+  | "list" -> print_string (Db.format_list (List.map fst rows))
+  | "table" -> print_string (Db.format_table ("repo" :: "unit" :: keys) (List.map table_row rows))
+  | _ -> print_json ["providers", `List (List.map status_row rows)]
+
+let show_compare fmt name data =
+  match fmt, data with
+  | "table", `Assoc fields ->
+      let keys = List.map fst fields in
+      print_string (Db.format_table ("repo" :: keys) [name :: List.map (cell data) keys])
+  | _ -> print_json ["repo", json_str name; "data", data]
+
+let aggregate ~canceled ~invoke fmt providers =
+  let rec gather acc = function
+    | _ when canceled () -> Taste_router_wire.failure Names.e_provider_failed
+    | [] -> Ok (List.rev acc)
+    | p :: rest ->
+        let result = invoke ~canceled p Taste_router_wire.Counts in
+        gather ((p.repo.name,result) :: acc) rest in
+  let* rows = gather [] providers in
+  if rows <> [] && List.for_all (fun (_,r) -> Result.is_error r) rows then
+    cli_error Names.e_provider_failed (`Assoc ["providers", `List (List.map status_row rows)])
+      "All Taste providers unavailable." 1
+  else Ok (show_status fmt rows)
+
+let route ~home repos fmt cmd =
+  let verify p () = Taste_router_binding.verify ~home repos p in
+  let invoke ~canceled p query =
+    Taste_router_process.invoke ~canceled ~verify:(verify p) query in
+  match cmd with
   | List ->
       let+ rows = providers repos in list fmt rows
   | All ->
       let* rows = providers repos in
-      if rows = [] then Ok (list fmt []) else
-      cli_error Names.e_provider_failed (`Assoc []) "No status available." 1
+      Taste_router_process.with_cancellation (fun canceled -> aggregate ~canceled ~invoke fmt rows)
   | Target (name, request) ->
-      let* provider = resolve repos name request in
-      let* _ = Taste_router_binding.verify ~home repos provider in
-      cli_error Names.e_provider_failed (`Assoc []) "Provider execution unavailable." 1
+      let* p = resolve repos name request in
+      match request with
+      | Status ->
+          let+ data = Taste_router_process.with_cancellation (fun canceled ->
+            invoke ~canceled p Taste_router_wire.Counts) in
+          show_status fmt [name, Ok data]
+      | Compare local ->
+          let+ data = Taste_router_process.with_cancellation (fun canceled ->
+            invoke ~canceled p (Taste_router_wire.Comparison local)) in
+          show_compare fmt name data
+      | Review _ ->
+          let* _ = verify p () in
+          Taste_router_wire.failure Names.e_provider_failed
 
 let run args =
   if List.exists Cli.is_help args then (print_string help; 0)

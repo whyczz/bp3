@@ -29,6 +29,7 @@ declare_host() {
   manifest "$1" '"taste:provider","taste:offers:topics"'
 }
 taste list | jq -e '.providers==[]' >/dev/null
+taste status | jq -e '.providers==[]' >/dev/null
 [[ ! -e $BP3_DB ]] || fail "created registry"
 for name in cap cap-test; do
   git init -q "$name"
@@ -74,8 +75,6 @@ done
 declare_host cap
 approve_fixtures
 cp "$file" good
-# A valid binding reaches the execution boundary, not an authority refusal.
-refuse 1 E_PROVIDER_FAILED status cap
 taste list | jq -e '[.providers[].tastes[]]|sort==["cap-test.topics","cap.topics"]' >/dev/null
 for filter in '.bindings+=.bindings' '.version=2' '.bindings[0].canonical_root="/wrong"' \
   '.bindings[0].identity.size+=1' '.bindings[0].executable="cap"' 'del(.bindings[0].identity.ctime)'; do
@@ -106,3 +105,115 @@ cp good "$file"
 refuse 2 E_UNBOUND_PROVIDER status cap
 [[ ! -e $HOME/launches ]] || fail "discovery or rejection launched a provider"
 echo "PASS discovery: exact names, rejected declarations and bindings, zero launches"
+
+cat >"$HOME/counts" <<'JSON'
+{"version":1,"ok":true,"data":{"unit":"items","counts":{"flags":2,"samples":3,"routine":7,"confirmed":5,"pending":4,"gaps":1},"authorization":"enabled","execution":"running","freshness":"stale"}}
+JSON
+cat >"$HOME/report" <<'JSON'
+{"version":1,"ok":true,"data":{"taste":"topics","version":3,"dataset":"held-out","baseline":"rules","candidate":"local-v1","total":10,"excluded":1,"pending":1,"abstained":1,"improved":3,"regressed":1,"still_passing":2,"still_failing":1}}
+JSON
+cat >host <<'SH'
+#!/bin/sh
+set -eu
+name=${0##*/}
+echo "$name $*" >>"$HOME/launches"
+echo PRIVATE >&2
+case "$*" in
+  "taste status --format json") golden=counts ;;
+  "taste compare topics --format json") golden=report ;;
+  *) exit 77 ;;
+esac
+case $(cat "$HOME/$name.mode") in
+  good) cat "$HOME/$golden" ;;
+  bad) cat "$HOME/bad" ;;
+  failed) exit 17 ;;
+  signal) kill -TERM $$ ;;
+  conflict) cat "$HOME/$golden"; exit 1 ;;
+  refusal) cat "$HOME/bad"; exit 1 ;;
+  oversized) printf '%1048577s' ' '; exit 17 ;;
+  noisy) printf '%65537s' ' ' >&2; cat "$HOME/$golden" ;;
+  slow) echo $$ >"$HOME/slow"; exec sleep 30 ;;
+esac
+SH
+for name in cap cap-test; do
+  cp host "$HOME/bin/$name"
+  chmod 700 "$HOME/bin/$name"
+  echo good >"$HOME/$name.mode"
+done
+approve_fixtures
+taste list --format list >/dev/null
+[[ ! -e $HOME/launches ]] || fail "bound list launched a provider"
+for name in cap cap-test; do
+  "$HOME/bin/$name" taste compare topics --format json >native 2>/dev/null
+  : >"$HOME/launches"
+  taste compare "$name.topics" >out 2>err
+  jq -e --slurpfile native native --arg name "$name" \
+    '.ok and .repo==$name and .data==$native[0].data' out >/dev/null
+  [[ $(<"$HOME/launches") == "$name taste compare topics --format json" ]] || fail "wrong host"
+  [[ ! -s err ]] || fail "provider diagnostics escaped"
+  taste status "$name" | jq -e --slurpfile native "$HOME/counts" \
+    '.providers|length==1 and .[0].data==$native[0].data' >/dev/null
+done
+echo "PASS native parity: two hosts; flags=2 running/stale; total=10 improved=3 regressed=1"
+
+echo bad >"$HOME/cap.mode"
+for bad in PRIVATE '{"version":1' '{"version":1,"version":2,"ok":true}' \
+  "$(cat "$HOME/report") {}" "$(sed 's/"ok":/ok:/' "$HOME/report")" \
+  "$(sed 's/"total":10/"total":10,"total":10/' "$HOME/report")"; do
+  echo "$bad" >"$HOME/bad"
+  refuse 1 E_INVALID_RESPONSE compare cap.topics
+done
+for filter in '.data.total=11' '.data.taste="other"' '.data.raw="PRIVATE"' '.data.version=-1' \
+  '.data.candidate="private text"' '.data.baseline=("x"*129)' '.data.pending=2147483648' \
+  '.data.excluded=1.5' '.extra="PRIVATE"' 'del(.data.abstained)'; do
+  jq "$filter" "$HOME/report" >"$HOME/bad"
+  refuse 1 E_INVALID_RESPONSE compare cap.topics
+done
+for filter in '.data.counts.routine=-1' '.data.counts.extra=0' '.data.authorization=" enabled"' \
+  '.data.unit="cases"' '.data.taste="topics"' 'del(.data.counts.flags)'; do
+  jq "$filter" "$HOME/counts" >"$HOME/bad"
+  refuse 1 E_INVALID_RESPONSE status cap
+done
+jq '.version=2' "$HOME/report" >"$HOME/bad"
+refuse 1 E_PROTOCOL_VERSION compare cap.topics
+echo '{"version":1,"ok":false,"error":{"code":"E_NO_TEST_CASES"}}' >"$HOME/bad"
+refuse 1 E_INVALID_RESPONSE compare cap.topics
+echo refusal >"$HOME/cap.mode"
+refuse 1 E_NO_TEST_CASES compare cap.topics
+for code in PRIVATE E_UNKNOWN_TASTE; do
+  printf '{"version":1,"ok":false,"error":{"code":"%s"}}\n' "$code" >"$HOME/bad"
+  refuse 1 E_INVALID_RESPONSE status cap
+done
+for mode in oversized noisy conflict; do
+  echo "$mode" >"$HOME/cap.mode"
+  refuse 1 E_INVALID_RESPONSE status cap
+done
+for mode in signal failed; do
+  echo "$mode" >"$HOME/cap.mode"
+  refuse 1 E_PROVIDER_FAILED status cap
+done
+echo failed >"$HOME/cap-test.mode"
+refuse 1 E_PROVIDER_FAILED status cap-test
+refuse 1 E_PROVIDER_FAILED status
+jq -e '.error.facts.providers | length==2 and all(.available==false and (has("data")|not))' out >/dev/null
+echo good >"$HOME/cap-test.mode"
+echo slow >"$HOME/cap.mode"
+taste status >out 2>err
+jq -e '.ok and (.providers|length)==2 and
+  any(.providers[]; .repo=="cap" and .available==false and .error.code=="E_TIMEOUT" and (has("data")|not)) and
+  any(.providers[]; .repo=="cap-test" and .available and .data.counts.flags==2)' out >/dev/null
+[[ ! -s err ]] || fail "timeout leaked stderr"
+! kill -0 "$(<"$HOME/slow")" 2>/dev/null || fail "timed out child survived"
+rm "$HOME/slow"
+"$bin" taste status cap >out 2>err &
+router=$!
+for ((i=0;i<200;i++)); do [[ -s $HOME/slow ]] && break; sleep 0.02; done
+[[ -s $HOME/slow ]] || fail "no child to cancel"
+kill -TERM "$router"
+rc=0
+wait "$router" || rc=$?
+[[ $rc == 1 ]] || fail "canceled exit $rc"
+jq -e '.error.code=="E_PROVIDER_FAILED"' out >/dev/null
+! kill -0 "$(<"$HOME/slow")" 2>/dev/null || fail "canceled child survived"
+echo good >"$HOME/cap.mode"
+echo "PASS wire: strict v1, bounded streams, sanitized errors, partial timeout, all unavailable, cancellation"
