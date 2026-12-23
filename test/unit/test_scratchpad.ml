@@ -110,9 +110,15 @@ let case_filters_json_parse_and_renderers _ =
   assert_bool "non-object rejected" (Result.is_error (Scratchpad.parse_add_json "[1,2]"))
 
 let init_temp_git_repo dir =
-  Unix.mkdir dir 0o755;
-  let rc = Sys.command (Printf.sprintf "git -C %s init -q -b master" (Filename.quote dir)) in
-  if rc <> 0 then failwith ("git init failed in " ^ dir)
+  let mkdir_if_missing p =
+    if not (Sys.file_exists p) then Unix.mkdir p 0o755 in
+  mkdir_if_missing dir;
+  let git_dir = Filename.concat dir ".git" in
+  mkdir_if_missing git_dir;
+  mkdir_if_missing (Filename.concat git_dir "objects");
+  let oc = open_out_bin (Filename.concat git_dir "HEAD") in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
+      output_string oc "ref: refs/heads/master\n")
 
 let case_scratchpad_io_sqlite_lifecycle_and_slug_guard _ =
   let base = Filename.concat (Filename.get_temp_dir_name ())

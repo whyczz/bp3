@@ -19,7 +19,7 @@
 eval-consumer	slow	dune exec test/eval_consumer/probe.exe	60	1	Real Dune install and external compiler processes	evals/*,dune-project,test/eval_consumer/*,test/suites.tsv
 skills	fixture	./test/skills.sh	60	1	-	skills/*,.pi/skills/*,.agents/skills/*,.claude/skills/*,bin/bp3,test/skills.sh
 pitch	fixture	./test/pitch.sh	60	0	-	skills/pitch/SKILL.md,test/pitch.sh
-g	fixture	./test/g.sh	150	0	-	src/*,bin/bp3,test/g.sh
+g	fixture	./test/g.sh	60	0	-	src/*,bin/bp3,test/g.sh
 ready	fixture	./test/ready.sh	60	0	-	src/*,bin/bp3,test/ready.sh
 diagram	fixture	./test/diagram.sh	60	0	-	src/*,bin/bp3,test/diagram.sh
 blocked	fixture	./test/blocked.sh	60	0	-	src/*,bin/bp3,test/blocked.sh
@@ -46,7 +46,7 @@ release-sync	fixture	./test/release-sync.sh	60	0	-	src/*,bin/bp3,scripts/install
 repo	fixture	./test/repo.sh	60	0	-	src/repo/*,src/db/*,bin/bp3,test/repo.sh
 db-backup	fixture	./test/db-backup.sh	60	0	-	src/db/*,bin/bp3,test/db-backup.sh
 ticket	fixture	./test/ticket.sh	60	0	-	src/ticket/*,src/repo/*,src/db/*,bin/bp3,test/ticket.sh
-map	fixture	./test/map.sh	120	0	-	src/map/*,src/cli/bp3_cli.ml,src/quest/main.ml,src/quest/worktree.ml,src/quest/layout.ml,src/quest/release.ml,src/quest/release_io.ml,bin/bp3,test/map.sh
+map	fixture	./test/map.sh	60	0	-	src/map/*,src/cli/bp3_cli.ml,src/quest/main.ml,src/quest/worktree.ml,src/quest/layout.ml,src/quest/release.ml,src/quest/release_io.ml,bin/bp3,test/map.sh
 scratchpad	fixture	./test/scratchpad.sh	60	0	-	src/*,bin/bp3,test/scratchpad.sh
 migrate-md	fixture	./test/migrate-md.sh	60	0	-	src/quest/migrate_md.ml,src/quest/migrate_md_cli.ml,scripts/migrate-md-to-json,test/migrate-md.sh
 sqlite-engine-e2e	fixture	./test/sqlite-engine-e2e.sh	60	0	-	src/*,bin/bp3,scripts/agy-statusline,test/sqlite-engine-e2e.sh

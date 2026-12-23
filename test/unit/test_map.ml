@@ -1215,9 +1215,271 @@ let case_reconcile_stacked_status_and_commitless_human_quests _ =
        ~map_branch:None ~target_branch:(Some "master")
        ~rollup:"active" ~landed_commits:[ "c1" ] ~promoted:false ~fm_status:(Some "proposed"))
 
+(* ---------- Migrated test/map.sh CLI/SQLite matrices via Bp3_cli (0 forks) ---------- *)
+
+let rec mkdir_p p =
+  if p = "" || p = "/" || p = "." || (try Sys.is_directory p with Sys_error _ -> false) then ()
+  else begin
+    mkdir_p (Filename.dirname p);
+    try Unix.mkdir p 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let rec rm_rf p =
+  if not (Sys.file_exists p) then ()
+  else
+    let is_d = try (Unix.lstat p).Unix.st_kind = Unix.S_DIR with Unix.Unix_error _ -> false in
+    if is_d then begin
+      (try Array.iter (fun n -> rm_rf (Filename.concat p n)) (Sys.readdir p) with Sys_error _ -> ());
+      (try Unix.rmdir p with Unix.Unix_error _ -> ())
+    end else
+      (try Unix.unlink p with Unix.Unix_error _ -> ())
+
+let write_file p s =
+  mkdir_p (Filename.dirname p);
+  let oc = open_out_bin p in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc s)
+
+let with_tmp_dir prefix f =
+  let d = Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) (Random.int 1_000_000)) in
+  mkdir_p d;
+  Fun.protect ~finally:(fun () -> rm_rf d) (fun () -> f d)
+
+let mk_stub_repo dir =
+  mkdir_p (Filename.concat dir ".git/objects");
+  write_file (Filename.concat dir ".git/HEAD") "ref: refs/heads/master\n";
+  write_file (Filename.concat dir "plans/default.yaml")
+    "goal_type: default\nmax_cycles: 1\ngrade:\n  required: true\nland: auto\n"
+
+let mk_quest_json ?(status = "proposed") ?(bump = "minor") slug =
+  Printf.sprintf
+    {|{"version":1,"quest":"%s","status":"%s","date":"2026-11-30","title":"%s","tldr":"t","bump":"%s","chapters":{"nodes":[{"id":"n1","title":"n1","kind":"direct","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["true"],"done_when":"d"}}]}}|}
+    slug status slug bump
+
+let err_code s =
+  Yojson.Safe.Util.(Yojson.Safe.from_string s |> member "error" |> member "code" |> to_string)
+
+let case_bp3_cli_map_fsm_and_check_matrix _ =
+  with_tmp_dir "bp3-map-unit" (fun work ->
+      let repo = Filename.concat work "repo" in
+      let db = Filename.concat work "bp3.sqlite" in
+      mk_stub_repo repo;
+      write_file (Filename.concat repo "backpack.json") {|{"version":1,"repo":"map-fx","lifecycle":"alpha"}|};
+      write_file (Filename.concat repo "docs/quests/q-ext/quest.json") (mk_quest_json ~status:"landed" "q-ext");
+      List.iter (fun q -> write_file (Filename.concat repo (Printf.sprintf "docs/quests/%s/quest.json" q)) (mk_quest_json q))
+        [ "q1"; "q2"; "q-manual"; "q-human"; "q3" ];
+      write_file (Filename.concat repo "docs/icebox/2026-11-30-ice.json")
+        {|{"version":1,"slug":"2026-11-30-ice","status":"frozen","date":"2026-11-30","promoted":null,"title":"ice"}|};
+      let demo_map = {|{
+        "version": 1, "id": "demo", "title": "Demo Map",
+        "tldr": "Two waves plus manual, human-actor, planned, and icebox.",
+        "context": "CLI FSM matrix.", "status": "proposed", "overlap_files": ["README.md"],
+        "tracks": [{"id": "core", "title": "Track 0"}, {"id": "ops", "title": "Track 1"}],
+        "quests": [
+          {"slug": "q1", "label": "0.1", "track": "core", "summary": "Core", "depends_on": ["q-ext"], "owns": ["src/core/**", "README.md"]},
+          {"slug": "q2", "label": "1.1", "track": "ops", "summary": "Ops", "depends_on": [], "owns": ["src/ops/**", "README.md"]},
+          {"slug": "q-manual", "label": "1.0", "track": "ops", "manual": true, "summary": "HW", "depends_on": [], "owns": ["MINI.md"]},
+          {"slug": "q-human", "label": "1.2", "track": "ops", "summary": "AV", "depends_on": [], "owns": ["AV.md"]},
+          {"slug": "q-planned", "label": "1.3", "track": "ops", "summary": "Future", "depends_on": [], "owns": ["src/future/**"]},
+          {"slug": "q3", "label": "0.2", "track": "core", "summary": "Follow", "depends_on": ["q1", "q-human"], "owns": ["src/app/**"]},
+          {"slug": "q-ice", "label": "2.0", "track": "ops", "summary": "Ice", "depends_on": ["q3"], "owns": [], "icebox": ["docs/icebox/2026-11-30-ice.json"], "trigger": "disk > 10GB"}
+        ]
+      }|} in
+      write_file (Filename.concat repo "docs/maps/demo/map.json") demo_map;
+      let run ?(extra = []) argv =
+        Bp3_cli.run_captured ~cwd:repo ~env:(extra @ [ ("BP3_ROOT", repo); ("BP3_DB", db) ]) argv in
+      (* Before start: zero-arg map r refuses E_NOT_FOUND *)
+      let r0 = run [ "map"; "r" ] in
+      assert_equal 2 r0.exit_code;
+      assert_equal ~printer:Fun.id "E_NOT_FOUND" (err_code r0.stdout);
+      (* map start activates in SQLite, idempotent, leaves map.json proposed *)
+      let rs1 = run [ "map"; "start"; "demo" ] in
+      assert_equal 0 rs1.exit_code;
+      let j1 = Yojson.Safe.from_string rs1.stdout in
+      assert_equal "active" Yojson.Safe.Util.(j1 |> member "status" |> to_string);
+      assert_equal false Yojson.Safe.Util.(j1 |> member "idempotent" |> to_bool);
+      let rs2 = run [ "map"; "start"; "demo" ] in
+      assert_equal 0 rs2.exit_code;
+      assert_equal true Yojson.Safe.Util.(Yojson.Safe.from_string rs2.stdout |> member "idempotent" |> to_bool);
+      (* list / ls / r / read / table / diagram *)
+      assert_equal 0 (run [ "map"; "list" ]).exit_code;
+      assert_equal 0 (run [ "map"; "ls" ]).exit_code;
+      assert_bool "list table" (contains_sub ~sub:"demo" (run [ "map"; "list"; "--format"; "table" ]).stdout);
+      let rr = run [ "map"; "r" ] in
+      assert_equal 0 rr.exit_code;
+      let jrr = Yojson.Safe.from_string rr.stdout in
+      assert_equal `Null Yojson.Safe.Util.(jrr |> member "map" |> member "shared_context");
+      assert_equal 0 (run [ "map"; "read" ]).exit_code;
+      assert_bool "r table" (contains_sub ~sub:"q1" (run [ "map"; "r"; "--format"; "table" ]).stdout);
+      assert_bool "diagram ascii" (contains_sub ~sub:"map demo diagram" (run [ "map"; "diagram"; "demo"; "--format"; "ascii" ]).stdout);
+      assert_bool "diagram mermaid" (contains_sub ~sub:"graph LR" (run [ "map"; "diagram"; "demo"; "--format"; "mermaid" ]).stdout);
+      let rdj = run [ "map"; "diagram"; "demo"; "--format"; "json" ] in
+      assert_equal 0 rdj.exit_code;
+      assert_equal [] Yojson.Safe.Util.(Yojson.Safe.from_string rdj.stdout |> member "shared_diagrams" |> to_list);
+      (* check & wave + unlock human guard *)
+      assert_equal 0 (run [ "map"; "check" ]).exit_code;
+      let rw = run [ "map"; "wave" ] in
+      assert_equal 0 rw.exit_code;
+      let jw = Yojson.Safe.from_string rw.stdout in
+      let slugs k = Yojson.Safe.Util.(jw |> member k |> to_list |> List.map (fun x -> x |> member "slug" |> to_string)) in
+      assert_equal [ "q-human"; "q1"; "q2" ] (slugs "launchable");
+      assert_equal [ "q-manual" ] (slugs "manual_ready");
+      let ru_bad = run [ "map"; "unlock"; "demo"; "--quest"; "q-manual"; "--reason"; "ready" ] in
+      assert_equal 1 ru_bad.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code ru_bad.stdout);
+      let ru_ok = run ~extra:[ ("BP3_DECIDER", "human") ] [ "map"; "unlock"; "demo"; "--quest"; "q-manual"; "--reason"; "hw up" ] in
+      assert_equal 0 ru_ok.exit_code;
+      let jw2 = Yojson.Safe.from_string (run [ "map"; "wave"; "demo" ]).stdout in
+      assert_equal [] Yojson.Safe.Util.(jw2 |> member "manual_ready" |> to_list);
+      (* Ambiguous active maps -> E_AMBIGUOUS_MAP; cancel is terminal *)
+      write_file (Filename.concat repo "docs/maps/demo2/map.json")
+        (Str.global_replace (Str.regexp_string "\"id\": \"demo\"") "\"id\": \"demo2\"" demo_map);
+      assert_equal 0 (run [ "map"; "start"; "demo2" ]).exit_code;
+      let ramb = run [ "map"; "r" ] in
+      assert_equal 2 ramb.exit_code;
+      assert_equal ~printer:Fun.id "E_AMBIGUOUS_MAP" (err_code ramb.stdout);
+      assert_equal 0 (run [ "map"; "r"; "demo" ]).exit_code;
+      assert_equal 0 (run [ "map"; "cancel"; "demo2"; "--reason"; "drop" ]).exit_code;
+      let rres = run [ "map"; "start"; "demo2" ] in
+      assert_equal 1 rres.exit_code;
+      assert_equal ~printer:Fun.id "E_ILLEGAL_EDGE" (err_code rres.stdout);
+      rm_rf (Filename.concat repo "docs/maps/demo2");
+      (* --partial removed (E_USAGE exit 2); release --map without human -> E_HUMAN_REQUIRED *)
+      let rpart = run ~extra:[ ("BP3_DECIDER", "human") ] [ "release"; "--map"; "demo"; "--partial"; "--no-gh" ] in
+      assert_equal 2 rpart.exit_code;
+      assert_equal ~printer:Fun.id "E_USAGE" (err_code rpart.stdout);
+      let rnoh = run [ "release"; "--map"; "demo"; "--no-gh" ] in
+      assert_equal 1 rnoh.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code rnoh.stdout);
+      (* Same-wave owns overlap outside overlap_files -> E_OWNS_OVERLAP on check & wave *)
+      write_file (Filename.concat repo "docs/maps/demo/map.json")
+        (Str.global_replace (Str.regexp_string "\"src/ops/**\"") "\"src/ops/**\", \"src/core/types.ml\"" demo_map);
+      let rov_c = run [ "map"; "check"; "demo" ] in
+      assert_equal 1 rov_c.exit_code;
+      assert_bool "check overlap" (contains_sub ~sub:"E_OWNS_OVERLAP" rov_c.stdout);
+      let rov_w = run [ "map"; "wave"; "demo" ] in
+      assert_equal 1 rov_w.exit_code;
+      assert_bool "wave overlap" (contains_sub ~sub:"E_OWNS_OVERLAP" rov_w.stdout);
+      write_file (Filename.concat repo "docs/maps/demo/map.json") demo_map;
+      (* Blocked quest starves downstream & guards map cancel with E_HUMAN_REQUIRED *)
+      assert_equal 0 (run [ "q"; "c"; "--file"; "docs/quests/q1/quest.json" ]).exit_code;
+      assert_equal 0 (run [ "q"; "q1"; "n"; "n1"; "e"; "block"; "--reason"; "wait" ]).exit_code;
+      let rcan_blk = run [ "map"; "cancel"; "demo"; "--reason"; "abort" ] in
+      assert_equal 1 rcan_blk.exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (err_code rcan_blk.stdout);
+      assert_equal 0 (run ~extra:[ ("BP3_DECIDER", "human") ] [ "q"; "q1"; "n"; "n1"; "e"; "resume"; "--reason"; "go" ]).exit_code;
+      (* W_ICEBOX_PROMOTED + --fast parity + --fast refusal on non-reads *)
+      write_file (Filename.concat repo "docs/icebox/2026-11-30-ice.json")
+        {|{"version":1,"slug":"2026-11-30-ice","status":"promoted","date":"2026-11-30","promoted":"docs/quests/q-ice/quest.json","title":"ice"}|};
+      assert_bool "W_ICEBOX_PROMOTED" (contains_sub ~sub:"W_ICEBOX_PROMOTED" (run [ "map"; "check"; "demo" ]).stdout);
+      let rfast = run [ "map"; "r"; "demo"; "--fast" ] in
+      assert_equal 0 rfast.exit_code;
+      assert_equal [] Yojson.Safe.Util.(Yojson.Safe.from_string rfast.stdout |> member "warnings" |> to_list);
+      assert_equal (run [ "map"; "r"; "demo"; "--format"; "table" ]).stdout
+        (run [ "map"; "r"; "demo"; "--format"; "table"; "--fast" ]).stdout;
+      List.iter (fun args ->
+          let r = run ("map" :: args) in
+          assert_equal 2 r.exit_code;
+          assert_equal ~printer:Fun.id "E_USAGE" (err_code r.stdout))
+        [ [ "r"; "demo"; "--fast"; "--fast" ]; [ "check"; "demo"; "--fast" ];
+          [ "wave"; "demo"; "--fast" ]; [ "diagram"; "demo"; "--fast" ]; [ "list"; "--fast" ] ];
+      (* --file check with reordered keys matches canonical graph_digest + refusals *)
+      let copy_path = "docs/maps/demo/map.red-ink.json" in
+      write_file (Filename.concat repo copy_path) demo_map;
+      let ck_co = Yojson.Safe.from_string (run [ "map"; "check"; "demo" ]).stdout in
+      let ck_fi = Yojson.Safe.from_string (run [ "map"; "check"; "demo"; "--file"; copy_path ]).stdout in
+      let dig j = Yojson.Safe.Util.(j |> member "graph_digest" |> to_string) in
+      assert_equal ~printer:Fun.id (dig ck_co) (dig ck_fi);
+      assert_equal 0 (run [ "map"; "check"; "--file"; copy_path ]).exit_code;
+      assert_equal 2 (run [ "map"; "check"; "demo"; "--branch"; "master"; "--file"; copy_path ]).exit_code;
+      assert_equal 1 (run [ "map"; "check"; "wrong-slug"; "--file"; copy_path ]).exit_code;
+      assert_equal 2 (run [ "map"; "check"; "demo"; "--file"; "docs/maps/demo/missing.json" ]).exit_code)
+
+let case_bp3_cli_map_shared_context_lifecycle_and_xrepo _ =
+  with_tmp_dir "bp3-map-sc-unit" (fun work ->
+      let db = Filename.concat work "bp3.sqlite" in
+      (* 1. Lifecycle override + blast_radius enforcement in prod repo *)
+      let lcrepo = Filename.concat work "lc" in
+      mk_stub_repo lcrepo;
+      write_file (Filename.concat lcrepo "backpack.json") {|{"version":1,"repo":"lc-fx","lifecycle":"prod"}|};
+      write_file (Filename.concat lcrepo "docs/quests/lq1/quest.json") (mk_quest_json "lq1");
+      write_file (Filename.concat lcrepo "docs/maps/lc-alpha/map.json")
+        {|{"version":1,"id":"lc-alpha","title":"A","tldr":"t","context":"c","status":"proposed","lifecycle":"alpha","tracks":[{"id":"c","title":"C"}],"quests":[{"slug":"lq1","track":"c","summary":"s"}]}|};
+      write_file (Filename.concat lcrepo "docs/maps/lc-beta/map.json")
+        {|{"version":1,"id":"lc-beta","title":"B","tldr":"t","context":"c","status":"proposed","lifecycle":"beta","tracks":[{"id":"c","title":"C"}],"quests":[{"slug":"lq1","track":"c","summary":"s"}]}|};
+      let run_lc argv = Bp3_cli.run_captured ~cwd:lcrepo ~env:[ ("BP3_ROOT", lcrepo); ("BP3_DB", db) ] argv in
+      let r_la = run_lc [ "map"; "r"; "lc-alpha" ] in
+      assert_equal 0 r_la.exit_code;
+      assert_equal "alpha" Yojson.Safe.Util.(Yojson.Safe.from_string r_la.stdout |> member "effective_lifecycle" |> to_string);
+      assert_equal "map" Yojson.Safe.Util.(Yojson.Safe.from_string r_la.stdout |> member "lifecycle_source" |> to_string);
+      assert_bool "diagram lifecycle tag" (contains_sub ~sub:"lifecycle:alpha(map)" (run_lc [ "map"; "diagram"; "lc-alpha"; "--format"; "ascii" ]).stdout);
+      assert_equal 0 (run_lc [ "map"; "check"; "lc-alpha" ]).exit_code;
+      let r_lb = run_lc [ "map"; "check"; "lc-beta" ] in
+      assert_equal 1 r_lb.exit_code;
+      assert_bool "lc-beta requires blast_radius" (contains_sub ~sub:"E_INVALID_SPEC" r_lb.stdout);
+      (* 2. shared_context valid renderers + invalid shape refusals *)
+      let sc_base = {|{
+        "version":1,"id":"sc-demo","title":"SC","tldr":"t","context":"c","status":"proposed","lifecycle":"alpha",
+        "shared_context":{"prose":"OSI layers.","diagrams":[{"title":"Stack","format":"ascii","lines":["L3","  L2","L1"]}],"metadata":{"lifecycle":"alpha","pipelines":[{"a":1},{"b":2}]}},
+        "tracks":[{"id":"c","title":"C"}],"quests":[{"slug":"lq1","track":"c","summary":"s","owns":["src/**"]}]
+      }|} in
+      write_file (Filename.concat lcrepo "docs/maps/sc-demo/map.json") sc_base;
+      assert_equal 0 (run_lc [ "map"; "check"; "sc-demo" ]).exit_code;
+      let sc_tbl = (run_lc [ "map"; "r"; "sc-demo"; "--format"; "table" ]).stdout in
+      assert_bool "table prose" (contains_sub ~sub:"OSI layers." sc_tbl);
+      assert_bool "table metadata" (contains_sub ~sub:"pipelines: [2 items]" sc_tbl);
+      let sc_mmd = (run_lc [ "map"; "diagram"; "sc-demo"; "--format"; "mermaid" ]).stdout in
+      assert_bool "mermaid comment" (contains_sub ~sub:"%% shared_diagram [ascii]: Stack" sc_mmd);
+      assert_bool "mermaid no raw ascii" (not (contains_sub ~sub:"L3" sc_mmd));
+      List.iter (fun bad ->
+          let s = Printf.sprintf {|{"version":1,"id":"sc-bad","title":"SC","tldr":"t","context":"c","status":"proposed","shared_context":%s,"tracks":[{"id":"c","title":"C"}],"quests":[]}|} bad in
+          write_file (Filename.concat lcrepo "docs/maps/sc-bad/map.json") s;
+          let r = run_lc [ "map"; "check"; "sc-bad" ] in
+          assert_equal 1 r.exit_code;
+          assert_equal ~printer:Fun.id "E_INVALID_SPEC" (err_code r.stdout))
+        [ {|{"diagram":[]}|};
+          {|{"diagrams":[{"title":"Bad","format":"svg","lines":["a"]}]}|};
+          {|{"diagrams":[{"title":"Bad","format":"ascii","lines":["   "]}]}|};
+          {|{"metadata":["not-an-object"]}|} ];
+      (* 3. Cross-repo <repo>:<slug> resolution *)
+      let sib = Filename.concat work "sib-margin" in
+      mk_stub_repo sib;
+      write_file (Filename.concat sib "docs/quests/sib-canvas/quest.json") (mk_quest_json ~status:"proposed" "sib-canvas");
+      write_file (Filename.concat sib "docs/quests/sib-landed/quest.json") (mk_quest_json ~status:"landed" "sib-landed");
+      write_file (Filename.concat sib "docs/maps/sib-map-landed/map.json")
+        {|{"version":1,"id":"sib-map-landed","title":"M","tldr":"t","context":"c","status":"landed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"sq1","track":"t","summary":"s","owns":["a"]}]}|};
+      write_file (Filename.concat sib "docs/quests/sib-ambig/quest.json") (mk_quest_json "sib-ambig");
+      write_file (Filename.concat sib "docs/maps/sib-ambig/map.json")
+        {|{"version":1,"id":"sib-ambig","title":"A","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"sq1","track":"t","summary":"s","owns":["a"]}]}|};
+      let xrepo = Filename.concat work "xrepo" in
+      mk_stub_repo xrepo;
+      write_file (Filename.concat xrepo "backpack.json") {|{"version":1,"repo":"xrepo","lifecycle":"alpha","execution":{"gate":"true"}}|};
+      List.iter (fun q -> write_file (Filename.concat xrepo (Printf.sprintf "docs/quests/%s/quest.json" q)) (mk_quest_json q))
+        [ "xq-ready"; "xq-wait"; "xq-mapdep" ];
+      write_file (Filename.concat xrepo "docs/maps/xrepo-demo/map.json")
+        {|{"version":1,"id":"xrepo-demo","title":"X","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"xq-ready","track":"t","summary":"a","depends_on":["sib-margin:sib-landed"],"owns":["src/a/**"]},{"slug":"xq-mapdep","track":"t","summary":"b","depends_on":["sib-margin:sib-map-landed"],"owns":["src/b/**"]},{"slug":"xq-wait","track":"t","summary":"c","depends_on":["sib-margin:sib-canvas"],"owns":["src/c/**"]}]}|};
+      write_file (Filename.concat xrepo "docs/maps/xrepo-err/map.json")
+        {|{"version":1,"id":"xrepo-err","title":"E","tldr":"t","context":"c","status":"proposed","tracks":[{"id":"t","title":"T"}],"quests":[{"slug":"xq-ready","track":"t","summary":"a","depends_on":["ghost-repo:foo"],"owns":["src/a/**"]},{"slug":"xq-wait","track":"t","summary":"b","depends_on":["sib-margin:sib-ambig"],"owns":["src/b/**"]}]}|};
+      let run_x argv = Bp3_cli.run_captured ~cwd:xrepo ~env:[ ("BP3_ROOT", xrepo); ("BP3_DB", db) ] argv in
+      assert_equal 0 (run_x [ "repo"; "add"; sib; "--name"; "sib-margin" ]).exit_code;
+      let xck = run_x [ "map"; "check"; "xrepo-demo" ] in
+      assert_equal 0 xck.exit_code;
+      assert_bool "W_EXTERNAL_UNLANDED" (contains_sub ~sub:"W_EXTERNAL_UNLANDED" xck.stdout);
+      let xerr = run_x [ "map"; "check"; "xrepo-err" ] in
+      assert_equal 1 xerr.exit_code;
+      assert_bool "E_MISSING_REPO" (contains_sub ~sub:"E_MISSING_REPO" xerr.stdout);
+      assert_bool "E_AMBIGUOUS_DEP" (contains_sub ~sub:"E_AMBIGUOUS_DEP" xerr.stdout);
+      (* Land sib-canvas -> xq-wait unlocks! *)
+      write_file (Filename.concat sib "docs/quests/sib-canvas/quest.json") (mk_quest_json ~status:"landed" "sib-canvas");
+      let xwv = Yojson.Safe.from_string (run_x [ "map"; "wave"; "xrepo-demo" ]).stdout in
+      let ls = Yojson.Safe.Util.(xwv |> member "launchable" |> to_list |> List.map (fun x -> x |> member "slug" |> to_string)) in
+      assert_equal [ "xq-mapdep"; "xq-ready"; "xq-wait" ] (List.sort String.compare ls))
+
 let suite =
   "quest_map" >::: [
     "case_reconcile_stacked_status_and_commitless_human_quests" >:: case_reconcile_stacked_status_and_commitless_human_quests;
+    "case_bp3_cli_map_fsm_and_check_matrix" >:: case_bp3_cli_map_fsm_and_check_matrix;
+    "case_bp3_cli_map_shared_context_lifecycle_and_xrepo" >:: case_bp3_cli_map_shared_context_lifecycle_and_xrepo;
     "case_graph_digest_canonical_and_renderers" >:: case_graph_digest_canonical_and_renderers;
     "case_cross_repo_check_and_wave_diagnostics" >:: case_cross_repo_check_and_wave_diagnostics;
     "case_cross_repo_dep_parse_and_mermaid" >:: case_cross_repo_dep_parse_and_mermaid;

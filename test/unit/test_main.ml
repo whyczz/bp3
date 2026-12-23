@@ -299,6 +299,298 @@ let case_bp3_cli_run_captured_in_process _ =
   assert_equal ~printer:Fun.id orig_root (Gitx.current_root ());
   assert_bool "env restored" (Db.getenv_opt "BP3_DECIDER" <> Some "test-boom")
 
+(* ---------- Migrated test/g.sh CLI/SQLite/FSM matrices via Bp3_cli (0 forks) ---------- *)
+
+let rec g_mkdir_p p =
+  if p = "" || p = "/" || p = "." || (try Sys.is_directory p with Sys_error _ -> false) then ()
+  else begin
+    g_mkdir_p (Filename.dirname p);
+    try Unix.mkdir p 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let rec g_rm_rf p =
+  if not (Sys.file_exists p) then ()
+  else
+    let is_d = try (Unix.lstat p).Unix.st_kind = Unix.S_DIR with Unix.Unix_error _ -> false in
+    if is_d then begin
+      (try Array.iter (fun n -> g_rm_rf (Filename.concat p n)) (Sys.readdir p) with Sys_error _ -> ());
+      (try Unix.rmdir p with Unix.Unix_error _ -> ())
+    end else
+      (try Unix.unlink p with Unix.Unix_error _ -> ())
+
+let g_write p s =
+  g_mkdir_p (Filename.dirname p);
+  let oc = open_out_bin p in
+  Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () -> output_string oc s)
+
+let g_with_tmp prefix f =
+  let d = Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) (Random.int 1_000_000)) in
+  g_mkdir_p d;
+  Fun.protect ~finally:(fun () -> g_rm_rf d) (fun () -> f d)
+
+let g_mk_stub_repo ?(self = false) dir =
+  g_mkdir_p (Filename.concat dir ".git/objects");
+  g_write (Filename.concat dir ".git/HEAD") "ref: refs/heads/master\n";
+  g_write (Filename.concat dir "plans/default.yaml")
+    "goal_type: default\nmax_cycles: 1\ngrade:\n  required: true\nland: auto\n";
+  g_write (Filename.concat dir "plans/direct.yaml")
+    "goal_type: direct\nmax_cycles: 1\ngrade:\n  required: false\nland: auto\n";
+  if self then begin
+    g_mkdir_p (Filename.concat dir "src/quest");
+    g_write (Filename.concat dir "src/quest/main.ml") "(* stub *)\n";
+    g_write (Filename.concat dir "bin/bp3") "#!/bin/sh\n"
+  end
+
+let g_err_code s =
+  Yojson.Safe.Util.(Yojson.Safe.from_string s |> member "error" |> member "code" |> to_string)
+
+let g_exec_sql db_path sql =
+  let db = Sqlite3.db_open db_path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db)) (fun () ->
+      match Sqlite3.exec db sql with
+      | Sqlite3.Rc.OK -> ()
+      | rc -> assert_failure ("sqlite exec failed: " ^ Sqlite3.Rc.to_string rc ^ " for " ^ sql))
+
+let case_bp3_cli_g_crud_identity_compat_kinds_and_explore _ =
+  g_with_tmp "bp3-g-unit1" (fun work ->
+      let repo = Filename.concat work "repo" in
+      let db = Filename.concat work "bp3.sqlite" in
+      g_mk_stub_repo repo;
+      let run ?(extra = []) argv =
+        Bp3_cli.run_captured ~cwd:repo
+          ~env:(extra @ [ ("BP3_ROOT", repo); ("BP3_DB", db); ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model") ])
+          argv in
+      (* CRUD & aliases + W_NO_REPO_CONFIG before backpack.json *)
+      let r1 = run [ "q"; "c"; "demo" ] in
+      assert_equal 0 r1.exit_code;
+      assert_equal "proposed" Yojson.Safe.Util.(Yojson.Safe.from_string r1.stdout |> member "state" |> to_string);
+      assert_equal 0 (run [ "q"; "create"; "demo2" ]).exit_code;
+      let r_all = run [ "q"; "r" ] in
+      assert_equal 0 r_all.exit_code;
+      assert_bool "W_NO_REPO_CONFIG when backpack.json absent" (Util.contains_sub r_all.stdout "W_NO_REPO_CONFIG");
+      g_write (Filename.concat repo "backpack.json") {|{"version":1,"repo":"g-fx","lifecycle":"alpha","execution":{"gate":"true"}}|};
+      assert_bool "W_NO_REPO_CONFIG clears with backpack.json" (not (Util.contains_sub (run [ "q"; "r" ]).stdout "W_NO_REPO_CONFIG"));
+      assert_equal 0 (run [ "q"; "demo"; "c"; "parser-fix" ]).exit_code;
+      assert_equal 0 (run [ "q"; "demo"; "create"; "parser-fix2" ]).exit_code;
+      assert_equal 0 (run [ "q"; "demo"; "r"; "parser-fix" ]).exit_code;
+      assert_equal 0 (run [ "q"; "demo"; "read"; "parser-fix" ]).exit_code;
+      assert_equal 0 (run [ "q"; "demo"; "n"; "parser-fix"; "r" ]).exit_code;
+      assert_equal 0 (run [ "q"; "demo"; "n"; "parser-fix" ]).exit_code;
+      (* Retired doors refuse E_USAGE / non-zero *)
+      assert_bool "retired g door" ((run [ "g"; "demo"; "r"; "parser-fix" ]).exit_code <> 0);
+      assert_bool "retired quest door" ((run [ "quest"; "demo"; "r"; "parser-fix" ]).exit_code <> 0);
+      List.iter (fun args ->
+          let r = run args in
+          assert_equal 2 r.exit_code;
+          assert_equal ~printer:Fun.id "E_USAGE" (g_err_code r.stdout))
+        [ [ "n"; "r" ]; [ "e"; "handoff"; "--commit"; "HEAD"; "--reason"; "x" ];
+          [ "harness"; "supervisor"; "demo" ] ];
+      (* Strict argv + illegal edge *)
+      List.iter (fun args ->
+          let r = run args in
+          assert_equal 2 r.exit_code;
+          assert_equal ~printer:Fun.id "E_USAGE" (g_err_code r.stdout))
+        [ [ "q"; "demo"; "u"; "parser-fix"; "handoff"; "--commit"; "abc"; "--reason"; "x"; "--reason"; "y" ];
+          [ "q"; "demo"; "u"; "parser-fix"; "handoff"; "--commit"; "abc"; "--reason"; "x"; "--bogus"; "y" ];
+          [ "q"; "demo"; "u"; "parser-fix"; "handoff"; "extra"; "--commit"; "abc"; "--reason"; "x" ];
+          [ "q"; "demo"; "u"; "parser-fix"; "verify"; "--verdict"; "pass"; "--reason"; "retired" ];
+          [ "q"; "demo"; "c"; "brief" ];
+          [ "q"; "c"; "approve" ];
+          [ "q"; "demo"; "c"; "approve" ] ];
+      let r_ill = run [ "q"; "demo"; "u"; "parser-fix"; "land"; "--reason"; "early" ] in
+      assert_equal 1 r_ill.exit_code;
+      assert_equal ~printer:Fun.id "E_ILLEGAL_EDGE" (g_err_code r_ill.stdout);
+      (* Identity + BP3_RUN_ID *)
+      let r_id = run ~extra:[ ("BP3_HARNESS", ""); ("BP3_MODEL", "") ] [ "q"; "demo"; "c"; "id-node" ] in
+      assert_equal 0 r_id.exit_code;
+      assert_bool "W_IDENTITY_UNKNOWN" (Util.contains_sub r_id.stdout "W_IDENTITY_UNKNOWN");
+      let r_bad_h = run ~extra:[ ("BP3_HARNESS", "bogus") ] [ "q"; "demo"; "r"; "parser-fix" ] in
+      assert_equal 2 r_bad_h.exit_code;
+      assert_equal ~printer:Fun.id "E_IDENTITY" (g_err_code r_bad_h.stdout);
+      List.iter (fun h ->
+          assert_equal 0 (run ~extra:[ ("BP3_HARNESS", h) ] [ "q"; "demo"; "r"; "parser-fix" ]).exit_code)
+        [ "agy"; "claude"; "pi" ];
+      let r_rid = run ~extra:[ ("BP3_RUN_ID", "run-42") ] [ "q"; "c"; "runq" ] in
+      assert_equal 0 r_rid.exit_code;
+      assert_equal "run-42" Yojson.Safe.Util.(Yojson.Safe.from_string r_rid.stdout |> member "run_id" |> to_string);
+      let r_norid = run ~extra:[ ("BP3_RUN_ID", "") ] [ "q"; "runq"; "c"; "rid-unset" ] in
+      assert_equal `Null Yojson.Safe.Util.(Yojson.Safe.from_string r_norid.stdout |> member "run_id");
+      (* Delete spellings + quest cancel in SQLite *)
+      assert_equal 0 (run [ "q"; "demo"; "c"; "scratch-n" ]).exit_code;
+      assert_equal "deleted" Yojson.Safe.Util.(Yojson.Safe.from_string (run [ "q"; "demo"; "d"; "scratch-n"; "--reason"; "drop" ]).stdout |> member "state" |> to_string);
+      assert_equal 0 (run [ "q"; "d"; "demo2"; "--reason"; "superseded" ]).exit_code;
+      assert_equal ~printer:Fun.id "E_ILLEGAL_EDGE" (g_err_code (run [ "q"; "d"; "demo2"; "--reason"; "again" ]).stdout);
+      (* Compat frozen pre-rename ledger rows fold cleanly; old verbs refuse E_USAGE *)
+      assert_equal 0 (run [ "q"; "demo"; "c"; "compat-node" ]).exit_code;
+      g_exec_sql db
+        "INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+         SELECT repo_id,'demo','compat-node',2,'2026-01-01T00:00:00Z','submit','todo','submitted',1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',NULL,'frozen','t','t','agent','0.2.0','',NULL,'{}' FROM nodes WHERE quest='demo' AND node='compat-node';
+         INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+         SELECT repo_id,'demo','compat-node',3,'2026-01-01T00:01:00Z','review','submitted','submitted',1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','ship','frozen','t','t','agent','0.2.0','',NULL,'{}' FROM nodes WHERE quest='demo' AND node='compat-node';
+         INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+         SELECT repo_id,'demo','compat-node',4,'2026-01-01T00:02:00Z','check','submitted','approved',1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','pass','frozen','t','t','agent','0.2.0','',NULL,'{}' FROM nodes WHERE quest='demo' AND node='compat-node';
+         UPDATE nodes SET seq=4 WHERE quest='demo' AND node='compat-node';";
+      assert_equal "approved" Yojson.Safe.Util.(Yojson.Safe.from_string (run [ "q"; "demo"; "r"; "compat-node" ]).stdout |> member "state" |> to_string);
+      List.iter (fun old ->
+          let r = run [ "q"; "demo"; "u"; "compat-node"; old; "--reason"; "old" ] in
+          assert_equal 2 r.exit_code;
+          assert_equal ~printer:Fun.id "E_USAGE" (g_err_code r.stdout))
+        [ "submit"; "review"; "check" ];
+      (* Node kinds + human-gate / human-actor / explore / decider scoping *)
+      assert_equal 0 (run [ "q"; "c"; "kinds-demo" ]).exit_code;
+      assert_equal 2 (run [ "q"; "kinds-demo"; "c"; "kbad"; "--kind"; "bogus" ]).exit_code;
+      assert_equal 0 (run [ "q"; "kinds-demo"; "c"; "kg1"; "--kind"; "human-gate" ]).exit_code;
+      assert_equal 0 (run [ "q"; "kinds-demo"; "c"; "kg2"; "--kind"; "human-gate" ]).exit_code;
+      assert_equal 0 (run [ "q"; "kinds-demo"; "c"; "ka1"; "--kind"; "human-actor" ]).exit_code;
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (g_err_code (run [ "q"; "kinds-demo"; "n"; "kg1"; "e"; "approve"; "--reason"; "no" ]).stdout);
+      assert_equal 0 (run ~extra:[ ("BP3_DECIDER", "human") ] [ "q"; "kinds-demo"; "n"; "kg1"; "e"; "approve"; "--reason"; "pick B" ]).exit_code;
+      assert_equal 0 (run ~extra:[ ("BP3_DECIDER", "human-approved-llm-yolo") ] [ "q"; "kinds-demo"; "n"; "kg2"; "e"; "approve"; "--reason"; "reversible" ]).exit_code;
+      assert_bool "yolo_approvals" (Util.contains_sub (run [ "q"; "r"; "kinds-demo" ]).stdout "human-approved-llm-yolo");
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED" (g_err_code (run ~extra:[ ("BP3_DECIDER", "human-approved-llm-yolo") ] [ "q"; "kinds-demo"; "n"; "ka1"; "e"; "approve"; "--reason"; "yolo" ]).stdout);
+      assert_equal 0 (run ~extra:[ ("BP3_DECIDER", "human-lgtm-from-llm-session") ] [ "q"; "kinds-demo"; "n"; "ka1"; "e"; "approve"; "--reason"; "owner ok" ]).exit_code;
+      assert_bool "distinct lgtm decider" (Util.contains_sub (run [ "q"; "kinds-demo"; "n"; "ka1"; "r" ]).stdout "human-lgtm-from-llm-session");
+      (* Blocked resume & delete reject yolo and human-lgtm-from-llm-session *)
+      assert_equal 0 (run [ "q"; "kinds-demo"; "c"; "kblk" ]).exit_code;
+      assert_equal 0 (run [ "q"; "kinds-demo"; "n"; "kblk"; "e"; "block"; "--reason"; "stuck" ]).exit_code;
+      List.iter (fun dec ->
+          assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED"
+            (g_err_code (run ~extra:[ ("BP3_DECIDER", dec) ] [ "q"; "kinds-demo"; "n"; "kblk"; "e"; "resume"; "--reason"; "try" ]).stdout))
+        [ "human-approved-llm-yolo"; "human-lgtm-from-llm-session" ];
+      assert_equal ~printer:Fun.id "E_HUMAN_REQUIRED"
+        (g_err_code (run ~extra:[ ("BP3_DECIDER", "human-lgtm-from-llm-session") ] [ "q"; "kinds-demo"; "d"; "kblk"; "--reason"; "try" ]).stdout);
+      (* Explore iterate & E_EXPLORE_BOUND *)
+      assert_equal 2 (run [ "q"; "kinds-demo"; "c"; "ex-bad"; "--kind"; "explore" ]).exit_code;
+      assert_equal 2 (run [ "q"; "kinds-demo"; "c"; "ex-bad2"; "--kind"; "explore"; "--target"; "x"; "--max-iterations"; "0" ]).exit_code;
+      assert_equal 0 (run [ "q"; "kinds-demo"; "c"; "ex1"; "--kind"; "explore"; "--target"; "fast"; "--max-iterations"; "2" ]).exit_code;
+      assert_equal ~printer:Fun.id "E_ILLEGAL_EDGE" (g_err_code (run [ "q"; "demo"; "n"; "parser-fix"; "e"; "iterate"; "--note"; "bad" ]).stdout);
+      assert_equal 0 (run [ "q"; "kinds-demo"; "n"; "ex1"; "e"; "iterate"; "--note"; "r1" ]).exit_code;
+      assert_equal 0 (run [ "q"; "kinds-demo"; "n"; "ex1"; "e"; "iterate"; "--note"; "r2" ]).exit_code;
+      assert_equal ~printer:Fun.id "E_EXPLORE_BOUND" (g_err_code (run [ "q"; "kinds-demo"; "n"; "ex1"; "e"; "iterate"; "--note"; "r3" ]).stdout))
+
+let case_bp3_cli_g_check_approve_icebox_version_fast_and_formats _ =
+  g_with_tmp "bp3-g-unit2" (fun work ->
+      let repo = Filename.concat work "repo" in
+      let db = Filename.concat work "bp3.sqlite" in
+      g_mk_stub_repo ~self:true repo;
+      g_write (Filename.concat repo "backpack.json") {|{"version":1,"repo":"g-fx","lifecycle":"alpha","execution":{"gate":"true"}}|};
+      let run ?(extra = []) ?(cwd = repo) argv =
+        Bp3_cli.run_captured ~cwd
+          ~env:(extra @ [ ("BP3_ROOT", repo); ("BP3_DB", db); ("BP3_HARNESS", "muse-code"); ("BP3_MODEL", "test-model") ])
+          argv in
+      (* Atomic q c --file: cycle, mismatched slug, top-level nodes[], --scaffold, duplicate E_EXISTS *)
+      let bad_cycle = Filename.concat work "bad-cycle.json" in
+      g_write bad_cycle {|{"version":1,"quest":"bad-q","title":"Bad","tldr":"c","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"1","depends_on":["n2"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"n2","title":"2","depends_on":["n1"],"intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+      assert_equal ~printer:Fun.id "E_INVALID_SPEC" (g_err_code (run [ "q"; "c"; "bad-q"; "--file"; bad_cycle ]).stdout);
+      assert_equal ~printer:Fun.id "E_NOT_FOUND" (g_err_code (run [ "q"; "r"; "bad-q" ]).stdout);
+      let top_nodes = Filename.concat work "top-nodes.json" in
+      g_write top_nodes {|{"version":1,"quest":"leg","title":"L","tldr":"t","bump":"patch","lifecycle":"alpha","nodes":[{"id":"n1","title":"N1","intent":"i","output":"o","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}|} ;
+      assert_equal ~printer:Fun.id "E_INVALID_SPEC" (g_err_code (run [ "q"; "c"; "--file"; top_nodes ]).stdout);
+      let good_spec = Filename.concat repo "docs/quests/qc-demo/quest.json" in
+      g_write good_spec {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"QC","tldr":"Valid quest book.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"Validate canonical quest check.","kind":"human-actor","lane":"micro","intent":"Run check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}|} ;
+      assert_equal 2 (run [ "q"; "c"; "--file"; good_spec; "--scaffold" ]).exit_code;
+      assert_equal ~printer:Fun.id "E_INVALID_SPEC" (g_err_code (run [ "q"; "c"; "wrong-slug"; "--file"; good_spec ]).stdout);
+      assert_equal 0 (run [ "q"; "c"; "--file"; good_spec ]).exit_code;
+      assert_equal ~printer:Fun.id "E_EXISTS" (g_err_code (run [ "q"; "c"; "--file"; good_spec ]).stdout);
+      (* q check --file, digest, embedded_owner_signoff, rich-web-ui wireframe, cross-repo deps *)
+      let broken_copy = Filename.concat repo "docs/quests/qc-demo/quest.red-ink.json" in
+      g_write broken_copy {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"QC","tldr":"Broken.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro test"}},"nodes":[{"id":"node-qc-1-check","node":"qc.1","title":"qc-check","tldr":"","kind":"code","lane":"micro","intent":"Run check.","output":"src/a.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}|} ;
+      assert_equal 2 (run [ "q"; "check"; "qc-demo"; "--file"; "/nonexistent/quest.json" ]).exit_code;
+      assert_equal 2 (run [ "q"; "check"; "qc-demo"; "--file"; work ]).exit_code;
+      assert_equal 2 (run [ "q"; "check"; "qc-demo"; "--commit"; "abc" ]).exit_code;
+      assert_equal 2 (run [ "q"; "check"; "qc-demo"; "--file"; good_spec; "--file"; broken_copy ]).exit_code;
+      let r_canon = run [ "q"; "check"; "qc-demo"; "--format"; "json" ] in
+      assert_equal 0 r_canon.exit_code;
+      let r_copy = run [ "q"; "check"; "qc-demo"; "--file"; broken_copy; "--format"; "json" ] in
+      assert_equal 1 r_copy.exit_code;
+      assert_bool "missing_node_tldr" (Util.contains_sub r_copy.stdout "chapter.missing_node_tldr");
+      assert_bool "distinct digest"
+        (Yojson.Safe.Util.(Yojson.Safe.from_string r_canon.stdout |> member "digest")
+         <> Yojson.Safe.Util.(Yojson.Safe.from_string r_copy.stdout |> member "digest"));
+      let signoff_copy = Filename.concat work "signoff.json" in
+      g_write signoff_copy {|{"version":1,"quest":"qc-demo","status":"proposed","date":"2026-12-18","title":"SO","tldr":"Signoff.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"preflight_research":{"mode":"waived","reason":"micro"}},"nodes":[{"id":"node-s-1","node":"s.1","title":"s-cap","tldr":"Capture after signoff.","kind":"code","lane":"micro","intent":"Before s.1, require owner agreement on retention.","output":"src/s.ml","acceptance":{"objective":"ok","prove_by":["make check"],"done_when":"green"}}]}}|} ;
+      let r_so = run [ "q"; "check"; "qc-demo"; "--file"; signoff_copy; "--format"; "json" ] in
+      assert_equal 0 r_so.exit_code;
+      assert_bool "embedded_owner_signoff" (Util.contains_sub r_so.stdout "chapter.embedded_owner_signoff");
+      (* Compact bp3 q approve: 1 pending -> --show, --expect-seq drift E_STALE_WORLD, 2 pending E_CONFLICT, human-lgtm-from-llm-session *)
+      let r_show = run [ "q"; "approve"; "--show" ] in
+      assert_equal 0 r_show.exit_code;
+      assert_equal "node-qc-1-check" Yojson.Safe.Util.(Yojson.Safe.from_string r_show.stdout |> member "node" |> to_string);
+      assert_bool "approve --show table" (Util.contains_sub (run [ "q"; "approve"; "--show"; "--format"; "table" ]).stdout "node-qc-1-check");
+      assert_equal 2 (run [ "q"; "r"; "--show" ]).exit_code;
+      assert_equal 2 (run [ "q"; "qc-demo"; "n"; "node-qc-1-check"; "e"; "block"; "--expect-seq"; "1"; "--reason"; "bad" ]).exit_code;
+      assert_equal ~printer:Fun.id "E_STALE_WORLD"
+        (g_err_code (run ~extra:[ ("BP3_DECIDER", "human") ] [ "q"; "approve"; "--expect-seq"; "99"; "--reason"; "stale" ]).stdout);
+      assert_equal 0 (run [ "q"; "qc-demo"; "c"; "g-two"; "--kind"; "human-gate" ]).exit_code;
+      let r_conf = run [ "q"; "approve"; "--show" ] in
+      assert_equal 1 r_conf.exit_code;
+      assert_equal ~printer:Fun.id "E_CONFLICT" (g_err_code r_conf.stdout);
+      assert_equal 0 (run ~extra:[ ("BP3_DECIDER", "human-lgtm-from-llm-session") ]
+        [ "q"; "approve"; "qc-demo"; "node-qc-1-check"; "--expect-seq"; "1"; "--reason"; "chat lgtm" ]).exit_code;
+      assert_equal 0 (run ~extra:[ ("BP3_DECIDER", "human-lgtm-from-llm-session") ]
+        [ "q"; "approve"; "--expect-seq"; "1"; "--reason"; "auto sole pending" ]).exit_code;
+      assert_equal 2 (run [ "q"; "approve"; "--show" ]).exit_code;
+      (* Icebox read/search/slug/table/list/refusal *)
+      g_write (Filename.concat repo "docs/icebox/2026-01-01-alpha.json")
+        {|{"version":1,"slug":"2026-01-01-alpha","date":"2026-01-01","status":"frozen","promoted":null,"title":"Alpha","context":"Mentions tables."}|};
+      g_write (Filename.concat repo "docs/icebox/2026-01-02-broken.json") "{broken tables\n";
+      assert_equal 2 Yojson.Safe.Util.(Yojson.Safe.from_string (run [ "q"; "icebox"; "r" ]).stdout |> member "entries" |> to_list |> List.length);
+      assert_equal 1 Yojson.Safe.Util.(Yojson.Safe.from_string (run [ "q"; "icebox"; "r"; "alpha"; "TABLE" ]).stdout |> member "entries" |> to_list |> List.length);
+      assert_bool "icebox table" (Util.contains_sub (run [ "q"; "icebox"; "r"; "--format"; "table" ]).stdout "2026-01-01-alpha");
+      assert_bool "icebox list" (Util.contains_sub (run [ "q"; "icebox"; "r"; "--format=list" ]).stdout "2026-01-01-alpha");
+      assert_equal 2 (run [ "q"; "icebox"; "r"; "2026-01-01-alpha"; "--format"; "list" ]).exit_code;
+      assert_equal 2 (run [ "q"; "icebox"; "c"; "nope" ]).exit_code;
+      (* --format=list / table / tree / dup refusal across doors *)
+      assert_bool "q r --format=list" (Util.contains_sub (run [ "q"; "r"; "--format=list" ]).stdout "qc-demo");
+      assert_bool "q r table" (Util.contains_sub (run [ "q"; "r"; "qc-demo"; "--format"; "table" ]).stdout "node-qc-1-check");
+      assert_bool "q r tree" (Util.contains_sub (run [ "q"; "r"; "qc-demo"; "--format"; "tree" ]).stdout "node-qc-1-check");
+      assert_bool "pass list" (Util.contains_sub (run [ "pass"; "list"; "--format=list" ]).stdout "entry:codebase-spirit");
+      List.iter (fun args ->
+          let r = run args in
+          assert_equal 2 r.exit_code;
+          assert_equal ~printer:Fun.id "E_USAGE" (g_err_code r.stdout))
+        [ [ "q"; "r"; "qc-demo"; "--format"; "list" ];
+          [ "q"; "r"; "--format=json"; "--format"; "table" ];
+          [ "harness"; "desk"; "list"; "--format=json"; "--format"; "table" ];
+          [ "pass"; "list"; "--format=json"; "--format"; "list" ] ];
+      (* Version guard (99.0.0 -> E_VERSION_AHEAD on all write forms; reads warn; --fast skips warning) *)
+      g_exec_sql db
+        "INSERT INTO ledger_events(repo_id,quest,node,seq,ts,edge,from_st,to_st,cycle,commit_sha,verdict,reason,harness,model,decider,bp3_version,run_id,checkpoint,extra_json)
+         SELECT repo_id,'qc-demo','g-two',9,'2026-01-01T00:00:00Z','note','todo','todo',1,NULL,NULL,'v99','t','t','agent','99.0.0','',NULL,'{}' FROM nodes WHERE quest='qc-demo' AND node='g-two';";
+      List.iter (fun args ->
+          let r = run args in
+          assert_equal 1 r.exit_code;
+          assert_equal ~printer:Fun.id "E_VERSION_AHEAD" (g_err_code r.stdout))
+        [ [ "q"; "c"; "vf-new" ]; [ "q"; "qc-demo"; "c"; "vf-n" ];
+          [ "q"; "qc-demo"; "n"; "g-two"; "e"; "block"; "--reason"; "x" ];
+          [ "q"; "qc-demo"; "dep"; "g-two"; "--depends-on"; ""; "--reason"; "x" ];
+          [ "q"; "qc-demo"; "d"; "g-two"; "--reason"; "x" ] ];
+      assert_bool "read warns W_VERSION_AHEAD" (Util.contains_sub (run [ "q"; "r"; "qc-demo" ]).stdout "W_VERSION_AHEAD");
+      assert_bool "--fast skips W_VERSION_AHEAD" (not (Util.contains_sub (run [ "q"; "r"; "qc-demo"; "--fast" ]).stdout "W_VERSION_AHEAD"));
+      assert_bool "icebox --fast skips W_VERSION_AHEAD" (not (Util.contains_sub (run [ "q"; "icebox"; "r"; "--fast" ]).stdout "W_VERSION_AHEAD"));
+      List.iter (fun args ->
+          let r = run args in
+          assert_equal 2 r.exit_code;
+          assert_equal ~printer:Fun.id "E_USAGE" (g_err_code r.stdout))
+        [ [ "q"; "c"; "fast-bad"; "--fast" ]; [ "q"; "d"; "qc-demo"; "--reason"; "x"; "--fast" ];
+          [ "q"; "qc-demo"; "c"; "fn"; "--fast" ]; [ "q"; "qc-demo"; "approve"; "g-two"; "--reason"; "x"; "--fast" ] ];
+      (* Help at every door including outside a git repo *)
+      let nogit = Filename.concat work "nogit" in
+      g_mkdir_p nogit;
+      List.iter (fun args -> assert_equal 0 (run ~cwd:nogit ~extra:[ ("BP3_ROOT", "") ] args).exit_code)
+        [ [ "q"; "-h" ]; [ "q"; "--help" ]; [ "q"; "c"; "-h" ]; [ "q"; "no-such"; "-h" ];
+          [ "q"; "demo"; "u"; "-h" ]; [ "q"; "icebox"; "-h" ]; [ "q"; "approve"; "-h" ];
+          [ "q"; "check"; "--help" ] ];
+      (* rich-web-ui missing wireframe check *)
+      let ui_repo = Filename.concat work "ui-repo" in
+      g_mk_stub_repo ui_repo;
+      g_write (Filename.concat ui_repo "backpack.json") {|{"version":1,"repo":"ui-repo","lifecycle":"alpha","domain":"rich-web-ui","execution":{"gate":"true"}}|};
+      g_write (Filename.concat ui_repo "docs/quests/ui-miss/quest.json")
+        {|{"version":1,"quest":"ui-miss","status":"proposed","title":"UI","tldr":"Missing.","bump":"minor","chapters":{"shape":{"problem":"p","goal":"g","demo":["d"],"success_picture":["s"],"preflight_research":{"mode":"waived","reason":"t"}},"scope":{"in":["a"],"out":["b"]},"contract":{"inputs":["i"],"outputs":["o"],"error_codes":["400"]},"design":{"summary":"s","layout":["web/"],"names":["pane"],"concepts":["vp"],"alternatives_considered":[{"option":"a","why_rejected":"b"}],"failure_modes":[{"scenario":"o","mitigation":"m"}],"diagrams":[]},"nodes":[{"id":"node-ui-1","title":"Ui","tldr":"Build pane.","kind":"code","lane":"standard","intent":"i","output":"web/App.svelte","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}|} ;
+      let r_ui = Bp3_cli.run_captured ~cwd:ui_repo ~env:[ ("BP3_ROOT", ui_repo); ("BP3_DB", db) ] [ "q"; "check"; "ui-miss"; "--chapter"; "design"; "--format"; "json" ] in
+      assert_equal 1 r_ui.exit_code;
+      assert_bool "missing_ui_wireframe" (Util.contains_sub r_ui.stdout "domain.missing_ui_wireframe"))
+
 let () =
   run_test_tt_main
     ("main" >::: [
@@ -318,4 +610,6 @@ let () =
        "case_reject_approve_flags_refuses_show_and_expect_seq" >:: case_reject_approve_flags_refuses_show_and_expect_seq;
        "case_select_pending_approval_handles_zero_one_and_many" >:: case_select_pending_approval_handles_zero_one_and_many;
        "case_bp3_cli_run_captured_in_process" >:: case_bp3_cli_run_captured_in_process;
+       "case_bp3_cli_g_crud_identity_compat_kinds_and_explore" >:: case_bp3_cli_g_crud_identity_compat_kinds_and_explore;
+       "case_bp3_cli_g_check_approve_icebox_version_fast_and_formats" >:: case_bp3_cli_g_check_approve_icebox_version_fast_and_formats;
      ])
