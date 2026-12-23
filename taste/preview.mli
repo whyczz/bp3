@@ -25,6 +25,8 @@ type change =
   | Match_shape of string
   | Match_vocabulary of vocabulary
 
+type error = Invalid_draft of Descriptor.error | Invalid_sample_utf8
+
 type outcome =
   | Ready of { definition : t; simulated : string }
   | Blocked of { definition : t; change : change; simulated : string option }
@@ -32,7 +34,8 @@ type outcome =
 (** Check a draft against one compiled projection/review pair. No lookup
     or callbacks. A missing event can still have a simulated illustration;
     incompatible types cannot. The illustration is transient JSON and never
-    contains the expected answer. Neither outcome grants capture. *)
+    contains the expected answer. Invalid UTF-8 in displayed text fails
+    separately from an invalid draft. Neither outcome grants capture. *)
 val check :
   draft:t ->
   bindings:('i, 'c, 'p, 'a) bindings ->

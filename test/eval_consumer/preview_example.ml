@@ -62,6 +62,8 @@ let coach_preview draft =
     vocabulary = coach.vocabulary
   } in
   let sample = { input = "walked"; context = None; proposal = "rest"; expected = None } in
+  assert (check ~draft ~bindings ~sample:{ sample with proposal = "\255" }
+          = Error Invalid_sample_utf8);
   match check ~draft ~bindings ~sample with
   | Ok (Blocked { definition; change = Add_event "advice_requested"; simulated = Some s }) ->
       let bindings = { bindings with events = ["day_read"; "advice_requested"] } in

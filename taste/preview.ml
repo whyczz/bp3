@@ -25,6 +25,8 @@ type change =
   | Match_shape of string
   | Match_vocabulary of vocabulary
 
+type error = Invalid_draft of Descriptor.error | Invalid_sample_utf8
+
 type outcome =
   | Ready of { definition : t; simulated : string }
   | Blocked of { definition : t; change : change; simulated : string option }
@@ -58,7 +60,7 @@ let mismatch (draft : t) b =
 
 let check ~draft ~bindings ~sample =
   let ( let* ) = Result.bind in
-  let* _ = encode draft in
+  let* _ = Result.map_error (fun e -> Invalid_draft e) (encode draft) in
   match mismatch draft bindings with
   | Some change -> Ok (Blocked { definition = draft; change; simulated = None })
   | None ->
@@ -67,7 +69,8 @@ let check ~draft ~bindings ~sample =
         "context", render bindings.context sample.context;
         "proposal", render bindings.proposal sample.proposal
       ]) in
-      if List.mem draft.event bindings.events then
+      if not (String.is_valid_utf_8 simulated) then Error Invalid_sample_utf8
+      else if List.mem draft.event bindings.events then
         Ok (Ready { definition = draft; simulated })
       else
         Ok (Blocked { definition = draft; change = Add_event draft.event;

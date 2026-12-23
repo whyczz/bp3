@@ -38,6 +38,18 @@ let hook _ =
   assert_equal raw again;
   assert_bool "illustrations must use the supplied input" (a <> b)
 
+let sample_encoding _ =
+  let draft = { draft with input = Shape (List Text) } in
+  let bindings = { bindings with input = List Text } in
+  let bad = { sample with input = ["ok"; "\255"] } in
+  let good = { sample with input = ["ok"]; expected = Some "\255" } in
+  List.iter (fun events ->
+    let bindings = { bindings with events } in
+    assert_equal (Error Invalid_sample_utf8) (check ~draft ~bindings ~sample:bad);
+    assert_equal (check ~draft ~bindings ~sample:{ good with expected = None })
+      (check ~draft ~bindings ~sample:good))
+    [[]; [draft.event]]
+
 let refusals _ =
   let blocked draft change =
     assert_equal (Ok (Blocked { definition = draft; change; simulated = None }))
@@ -52,7 +64,9 @@ let refusals _ =
   let vocabulary = { draft.vocabulary with version = 2 } in
   blocked { draft with vocabulary } (Match_vocabulary vocabulary);
   match check ~draft:{ draft with event = ""; version = 0 } ~bindings ~sample with
-  | Error (Invalid_descriptor [_; _]) -> ()
+  | Error (Invalid_draft (Invalid_descriptor [_; _])) -> ()
   | _ -> assert_failure "validate before looking for a hook"
 
-let () = run_test_tt_main ("preview" >::: ["hook" >:: hook; "refusals" >:: refusals])
+let () = run_test_tt_main ("preview" >::: [
+  "hook" >:: hook; "refusals" >:: refusals; "encoding" >:: sample_encoding
+])

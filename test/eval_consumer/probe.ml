@@ -105,6 +105,7 @@ let preview ~env dir =
       let* restarted = invoke [cap; coach] in
       if first <> restarted then Error "definitions changed across restart"
       else (
+        print_endline "invalid preview UTF-8: rejected";
         print_endline "simulated cap.topics: M -> lifts, unknown; Ready";
         print_endline "simulated esc3.coach: Blocked(advice_requested) -> add hook -> Ready";
         print_endline "restart: identical definitions; no preview files";
