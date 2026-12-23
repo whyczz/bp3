@@ -757,7 +757,7 @@ let case_render_breaking_changes_section_quest_and_map _ =
     (contains_sub m_major.Release.body want_unclamped)
 
 let case_progress_flag_and_select_heartbeats _ =
-  (* 1. --progress parsing, duplicate rejection, and preview_digest invariance *)
+  (* 1. --progress parsing, duplicate rejection, and help/mk_progress gating *)
   (match Release_io.parse_args [ "q1"; "--progress" ] with
    | Ok o ->
        assert_bool "progress enabled" o.progress;

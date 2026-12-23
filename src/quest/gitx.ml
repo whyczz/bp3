@@ -182,9 +182,9 @@ let build_child_env_kv ~overrides ~unset_keys =
 
 (* EOF need not mean exit: a child can close stdout before it hangs. *)
 let rec wait_until_exit ~deadline ~tick_hb pid =
-  tick_hb ();
   match Unix.waitpid [ Unix.WNOHANG ] pid with
   | 0, _ ->
+      tick_hb ();
       (match deadline with
        | Some dl ->
            let remaining = dl -. Clock.now () in

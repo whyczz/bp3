@@ -268,7 +268,10 @@ let probe_decode ~name ~args ~decode (lt : loaded_tool) =
                       None))))
 
 let check_one ?expected_version (lt : loaded_tool) : Tool.check_report =
-  let expected_norm = Option.map Tool.normalize_version expected_version in
+  let expected_norm =
+    Option.bind expected_version (fun raw ->
+      let n = Tool.normalize_version raw in
+      if n = "" then None else Some n) in
   let binary_item =
     match lt.lt_bin_resolved with
     | Some p -> { Tool.ci_name = "binary"; ci_ok = true; ci_status = None; ci_detail = p }

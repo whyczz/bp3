@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "quest": "2026-12-22-release-freshness-and-progress",
+  "date": "2026-12-22",
+  "human_feedback": [],
+  "warden_summary": {
+    "sessions_scanned": 5,
+    "human_turns_count": 0,
+    "counts": {
+      "by_layer": { "git": 1, "session": 1 },
+      "by_rule": { "multi_active_quest": 1, "context_bloat": 1 },
+      "total": 2
+    },
+    "grade_rule_ids": {
+      "craft.applicative-json-decode": 1,
+      "craft.challenge-stale-constraints": 2,
+      "craft.explicit-exception-matching": 2,
+      "craft.explicit-over-implicit": 2,
+      "craft.familiar-mental-models": 2,
+      "craft.pipeline-over-imperative-loop": 2,
+      "craft.railway-result-pipelines": 2,
+      "craft.simple-made-easy-density": 2,
+      "craft.small-cohesive-units": 2
+    },
+    "findings": [
+      {
+        "rule_id": "multi_active_quest",
+        "severity": "major",
+        "classification": "FP",
+        "evidence_ref": "repo:docs/quests",
+        "note": "Expected concurrent active maps (bp3-taste, engineering-blueprints) running in separate worktrees."
+      },
+      {
+        "rule_id": "context_bloat",
+        "severity": "minor",
+        "classification": "TP",
+        "evidence_ref": "tx:/Users/whycz/.gemini/antigravity-cli/brain/7a598221-6ab6-47a8-927d-82c95ed5660b/.system_generated/logs/transcript.jsonl#step:243",
+        "note": "Chained two full /quest Pass Sandwiches plus /induct in one session (455k tok vs 400k advisory threshold)."
+      }
+    ]
+  },
+  "human_involvement_patterns": [
+    "Zero mid-node human_steer across both nodes; both progress.1 and tool.1 shipped on cycle 1 with 100% brief_verbatim (4/4 specialist roles, 2/2 author windows)."
+  ],
+  "proposals": [
+    {
+      "id": "p1-minor-grader-followups",
+      "roi": "high",
+      "evidence_refs": [
+        "src/quest/gitx.ml:184",
+        "src/tool/tool_io.ml:270",
+        "test/unit/test_tool.ml:279",
+        "test/unit/test_release.ml:760"
+      ],
+      "summary": "Apply all 3 minor grader follow-ups: move tick_hb() inside wait_until_exit alive branch, filter blank expected_version in Tool_io.check_one, replace Sys.command rm -rf in test_tool.ml with pure OCaml rm_rf, and clarify test_release.ml comment.",
+      "disposition": "applied"
+    }
+  ]
+}

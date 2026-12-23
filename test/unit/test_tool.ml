@@ -265,6 +265,16 @@ let law_teach_skill_marker_disjoint_from_skills_notice =
        Tool.has_tool_generated_marker rendered
        && not (Skills.has_generated_notice rendered))
 
+let rec rm_rf path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+  | st ->
+      (match st.Unix.st_kind with
+       | Unix.S_DIR ->
+           Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
+           Unix.rmdir path
+       | _ -> Unix.unlink path)
+
 let case_version_normalization_and_check_one_parity _ =
   assert_equal "0.2.0" (Tool.normalize_version "v0.2.0");
   assert_equal "0.2.0" (Tool.normalize_version " 0.2.0 ");
@@ -276,7 +286,7 @@ let case_version_normalization_and_check_one_parity _ =
   let tmp = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "bp3-tool-ver-%d" (Unix.getpid ())) in
   Util.mkdir_p (Filename.concat tmp "bin");
   Fun.protect
-    ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote tmp)))
+    ~finally:(fun () -> rm_rf tmp)
     (fun () ->
       let write_script body =
         let p = Filename.concat tmp "bin/fx" in
