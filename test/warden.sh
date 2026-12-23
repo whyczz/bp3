@@ -6,8 +6,13 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=/dev/null
+source "$root/test/grade-evidence.sh"
+# Each group uses its own DB, repo and clock. Run all groups and join every
+# child so a failed assertion cannot be masked by another group's success.
+warden_setup() {
 work=$(mktemp -d "${TMPDIR:-/tmp}/bp3-warden-tests.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+trap 'if [ -n "${work:-}" ] && [ -d "$work" ]; then find "$work" -delete; fi' EXIT
 
 mkdir -p "$work/repo/bin" "$work/repo/plans" "$work/home" "$work/empty" "$work/agy"
 export BP3_DESKS_DIR="$work/desks"
@@ -19,6 +24,7 @@ cd "$work/repo"
 git init -q -b master
 git config user.email t@t.t
 git config user.name t
+fixture_policy warden-fx
 echo base > a.txt
 printf '.bp3/\ng-bin\n' > .gitignore
 git add .
@@ -26,8 +32,10 @@ git commit -qm base
 
 export BP3_HARNESS=agy BP3_MODEL=gemini-3-pro HOME="$work/home"
 export BP3_Q_BIN="$work/repo/g-bin"
-export BP3_DB="${BP3_DB:-$work/bp3.sqlite}"
+unset PI_SESSION_ID
+export BP3_DB="$work/bp3.sqlite"
 bp() { BP3_Q_BIN="$work/repo/g-bin" ./bin/bp3 "$@"; }
+fixture_q() { bp q "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 checks=0
 assert() { "$@" || fail "$*"; checks=$((checks + 1)); }
@@ -35,30 +43,38 @@ expect_eq() {
   checks=$((checks + 1))
   [ "$2" = "$3" ] || fail "$1: want '$2', got '$3'"
 }
+iso_of() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+}
 
+audit_sessions() {
+warden_setup
 # Create two active quests so multi_active_quest fires.
 mkdir -p docs/quests/2026-11-23-q1 docs/quests/2026-11-23-q2
 printf '{"version":1,"quest":"2026-11-23-q1","status":"active","title":"q1","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q1/quest.json
 printf '{"version":1,"quest":"2026-11-23-q2","status":"active","title":"q2","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-23-q2/quest.json
+bp q c 2026-11-23-q1 --type default >/dev/null
 git add docs/quests
 git commit -qm "docs: seed active quests"
 
-bp q c 2026-11-23-q1 --type default >/dev/null
+# The intentionally empty audit book is not a declarative node contract.
 bp q 2026-11-23-q1 c na >/dev/null
 bp q 2026-11-23-q1 c nb >/dev/null
 bp q c 2026-11-23-q2 --type default >/dev/null
 
-# Cycle 1 of na: bounce on [minor]-only -> minor_only_bounce
+# A misleading minor-only reason triggers the audit; the proof contains a major blocker.
 echo c1 >> a.txt && git add a.txt && git commit -qm "na c1"
 sha1=$(git rev-parse HEAD)
 bp q 2026-11-23-q1 n na e handoff --commit "$sha1" --reason "c1" >/dev/null
-bp q 2026-11-23-q1 n na e grade --verdict needs_fix --reason "[minor] rename local variable" >/dev/null
+fixture_grade fixture_q 2026-11-23-q1 n na e grade --verdict needs_fix --reason "[minor] rename local variable" >/dev/null
+fixture_q 2026-11-23-q1 n na r | jq -e '
+  .grades[0].reason=="[minor] rename local variable" and
+  any(.evidence[0].proof.results[].answer.findings[]; .severity=="major")' >/dev/null
 
 # Cycle 2 of na: bounce on vacuous test -> vacuous_test_bounce
 echo c2 >> a.txt && git add a.txt && git commit -qm "na c2"
 sha2=$(git rev-parse HEAD)
 bp q 2026-11-23-q1 n na e handoff --commit "$sha2" --reason "c2" >/dev/null
-bp q 2026-11-23-q1 n na e grade --verdict needs_fix --reason "[major] test stays green under mutation" >/dev/null
+fixture_grade fixture_q 2026-11-23-q1 n na e grade --verdict needs_fix --reason "[major] test stays green under mutation" >/dev/null
 
 # Cycle 3 of na: author window with planted Layer-2 anomalies (tool_retry_loop,
 # full_gate_in_author, context_bloat >500k agy, mid-node human_steer).
@@ -104,14 +120,14 @@ mkdir -p "$grade_dir"
 } > "$grade_dir/transcript.jsonl"
 
 # Leave a grade-* desk open on na after landing -> desk_leak
-bp harness desk prepare 2026-11-23-q1 na --run grade-na-c3-a1 --commit "$sha3" >/dev/null
-bp q 2026-11-23-q1 n na e grade --verdict ship --reason "clean" >/dev/null
+bp harness desk prepare 2026-11-23-q1 na --run grade-na-c3-a9 --commit "$sha3" >/dev/null
+fixture_grade fixture_q 2026-11-23-q1 n na e grade --verdict ship --reason "clean" >/dev/null
 
 # Node nb: landed with zero metrics -> coverage_gap
 echo nb1 >> a.txt && git add a.txt && git commit -qm "nb c1"
 sha_nb=$(git rev-parse HEAD)
 bp q 2026-11-23-q1 n nb e handoff --commit "$sha_nb" --reason "nb" >/dev/null
-bp q 2026-11-23-q1 n nb e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-11-23-q1 n nb e grade --verdict ship --reason "clean" >/dev/null
 
 # Scrape metrics so na has grade + author samples (grade_inversion) and nb has 0 (coverage_gap).
 bp q 2026-11-23-q1 metrics scrape --claude-dir "$work/empty" --pi-dir "$work/empty" --agy-dir "$work/agy" >/dev/null
@@ -126,6 +142,7 @@ assert jq -e 'all(.findings[]; .rule != "post_land_bugfix")' <<< "$out_demo_only
 # Plant a non-status post-land bugfix commit after final node_fin -> post_land_bugfix
 echo hotfix >> a.txt && git add a.txt && git commit -qm "fix: post-land bugfix"
 
+mv backpack.json "$work/approved-manifest"
 # Snapshot git refs & status to assert 100% read-only execution.
 refs_before=$(git show-ref)
 status_before=$(git status --porcelain)
@@ -203,27 +220,29 @@ assert grep -qF "bp3 warden" <<< "$help_out"
 assert grep -qF -- "--no-sessions" <<< "$help_out"
 
 # 8. manifest.2: adding backpack.json clears missing_repo_config & W_NO_REPO_CONFIG and honors warden.grade_wall_s
+mv "$work/approved-manifest" backpack.json
 git add docs/quests && git commit -qm "docs: frame q3 and q1 feedback"
 bp q 2026-11-23-q3 c nslow >/dev/null
 echo slow1 >> a.txt && git add a.txt && git commit -qm "nslow c1"
 sha_ns=$(git rev-parse HEAD)
 bp q 2026-11-23-q3 n nslow e handoff --commit "$sha_ns" --reason "nslow" >/dev/null
-bp q 2026-11-23-q3 n nslow e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-11-23-q3 n nslow e grade --verdict ship --reason "clean" >/dev/null
 # Plant a 450s grade.wall_s sample on nslow in SQLite so we test the threshold without sleeping 450s
 sqlite3 "$BP3_DB" "
   INSERT INTO metrics(repo_id,quest,node,ts,metric,value_json,unit,cycle,run_id,harness,model)
   SELECT repo_id,'2026-11-23-q3','nslow','2026-11-25T10:07:30Z','grade.wall_s','450.0','s',1,'agy:c1','grade-transcripts','gemini-3-pro'
   FROM nodes WHERE quest='2026-11-23-q3' AND node='nslow';
 "
+mv backpack.json "$work/approved-manifest"
 # Without backpack.json (default 300s): 450s grade wall fires cycle_outlier
 out_def=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslow")' <<< "$out_def" >/dev/null
 # With backpack.json grade_wall_s = 600: clears missing_repo_config, W_NO_REPO_CONFIG, and 450s cycle_outlier
-printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha","warden":{"grade_wall_s":600}}\n' > backpack.json
+printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha","execution":{"gate":"./fixture-gate"},"warden":{"grade_wall_s":600}}\n' > backpack.json
 out_cfg=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e '(has("warnings") | not) and all(.findings[]; .rule != "missing_repo_config" and .rule != "cycle_outlier")' <<< "$out_cfg" >/dev/null
 # With grade_wall_s = 400: 450s grade wall fires cycle_outlier with > 400s threshold
-printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha","warden":{"grade_wall_s":400}}\n' > backpack.json
+printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha","execution":{"gate":"./fixture-gate"},"warden":{"grade_wall_s":400}}\n' > backpack.json
 out_400=$(bp warden 2026-11-23-q3 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslow" and .threshold == "> 400s grade wall")' <<< "$out_400" >/dev/null
 
@@ -350,13 +369,14 @@ assert jq -e '(.interactions | length) == 1 and .interactions[0].human_said == "
 # 13. Shared multi-quest session cap starvation + ledger window + --after-step pagination (Ticket #14)
 mkdir -p docs/quests/2026-11-29-qmulti
 printf '{"version":1,"quest":"2026-11-29-qmulti","status":"landed","date":"2026-11-29","title":"qmulti","tldr":"t","bump":"patch","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-29-qmulti/quest.json
-git add -A && git commit -qm "qmulti quest frame"
 bp q c 2026-11-29-qmulti --type default >/dev/null
+git add -A && git commit -qm "qmulti quest frame"
+# Register the imperative quest before committing its audit-only book.
 bp q 2026-11-29-qmulti c nm --target "nm" >/dev/null
 echo nm1 >> a.txt && git add a.txt && git commit -qm "qmulti nm"
 sha_nm=$(git rev-parse HEAD)
 bp q 2026-11-29-qmulti n nm e handoff --commit "$sha_nm" --reason "nm" >/dev/null
-bp q 2026-11-29-qmulti n nm e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-11-29-qmulti n nm e grade --verdict ship --reason "clean" >/dev/null
 sqlite3 "$BP3_DB" "UPDATE quests SET status='landed' WHERE slug='2026-11-29-qmulti';"
 now_iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 now_epoch=$(date -u +%s)
@@ -500,7 +520,7 @@ cat > docs/quests/2026-12-02-jfollow/quest.json <<'EOF'
       "open_questions": [{"question": "Left open?", "owner": "owner"}]
     },
     "nodes": [
-      {"id": "node-j1", "title": "J1", "kind": "code", "intent": "i", "output": "a.txt", "acceptance": {"objective": "o", "prove_by": ["p"], "done_when": "d"}}
+      {"id": "node-j1", "title": "J1", "kind": "code", "intent": "i", "output": "a.txt", "acceptance": {"objective": "o", "prove_by": ["./fixture-gate"], "done_when": "d"}}
     ]
   }
 }
@@ -510,7 +530,7 @@ bp q c 2026-12-02-jfollow --file docs/quests/2026-12-02-jfollow/quest.json >/dev
 echo j1 >> a.txt && git add a.txt && git commit -qm "feat: j1"
 sha_j1=$(git rev-parse HEAD)
 bp q 2026-12-02-jfollow n node-j1 e handoff --commit "$sha_j1" --reason "j1" >/dev/null
-bp q 2026-12-02-jfollow n node-j1 e grade --verdict ship --rule-ids constraints-signoff --reason "ok" >/dev/null
+fixture_grade fixture_q 2026-12-02-jfollow n node-j1 e grade --verdict ship --rule-ids constraints-signoff --reason "ok" >/dev/null
 # Post-land log.json + feedback.json + status-only quest.json flip -> 0 post_land_bugfix!
 printf '{"entries":[]}\n' > docs/quests/2026-12-02-jfollow/log.json
 printf '{"rule_ids":["constraints-signoff"],"findings":[{"rule_id":"cycle_outlier"}]}\n' > docs/quests/2026-12-02-jfollow/feedback.json
@@ -536,15 +556,16 @@ git checkout -q master
 # genuinely slow grade.active_s fires cycle_outlier with "grade active" wording.
 mkdir -p docs/quests/2026-11-29-qact
 printf '{"version":1,"quest":"2026-11-29-qact","status":"landed","title":"qact","tldr":"t","bump":"minor","chapters":{"nodes":[]}}\n' > docs/quests/2026-11-29-qact/quest.json
-git add docs/quests/2026-11-29-qact/quest.json && git commit -qm "docs: frame qact"
 bp q c 2026-11-29-qact --type default >/dev/null
+git add docs/quests/2026-11-29-qact/quest.json && git commit -qm "docs: frame qact"
+# Register the imperative quest before committing its audit-only book.
 bp q 2026-11-29-qact c nstall >/dev/null
 bp q 2026-11-29-qact c nslowact >/dev/null
 echo qa1 >> a.txt && git add a.txt && git commit -qm "qact work"
 sha_qa=$(git rev-parse HEAD)
 for nd in nstall nslowact; do
   bp q 2026-11-29-qact n "$nd" e handoff --commit "$sha_qa" --reason "$nd" >/dev/null
-  bp q 2026-11-29-qact n "$nd" e grade --verdict ship --reason "clean" >/dev/null
+  fixture_grade fixture_q 2026-11-29-qact n "$nd" e grade --verdict ship --reason "clean" >/dev/null
 done
 plant_metric() { # $1 node $2 metric $3 val $4 run $5 model $6 ts $7 source
   sqlite3 "$BP3_DB" "
@@ -565,6 +586,11 @@ out_qact=$(bp warden 2026-11-29-qact --no-sessions)
 assert jq -e 'all(.findings[]; .node != "nstall")' <<< "$out_qact" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "cycle_outlier" and .node == "nslowact" and .observed == "420s grade active" and .threshold == "> 400s grade active")' <<< "$out_qact" >/dev/null
 
+printf 'warden group: ok (%s assertions)\n' "$checks"
+}
+
+audit_planning() {
+warden_setup
 # 18. Ticket #36: AGY TOOL_RESULT / draft-desk human-log --phase red-ink + Layer 1 & Layer 2 red-ink detectors
 mkdir -p docs/quests/2026-12-06-qri
 cat > docs/quests/2026-12-06-qri/quest.json <<'EOF'
@@ -664,7 +690,7 @@ assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity 
 rm -f docs/quests/2026-12-06-qri/quest.red-ink.json
 mkdir -p docs/quests/2026-12-04-qalpha docs/quests/2026-12-05-qbeta
 cat > docs/quests/2026-12-04-qalpha/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-04-qalpha","status":"proposed","date":"2026-12-04","title":"Alpha","tldr":"Alpha quest.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-a-1","title":"A1","tldr":"Land alpha code change cleanly.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-04-qalpha","status":"proposed","date":"2026-12-04","title":"Alpha","tldr":"Alpha quest.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-a-1","title":"A1","tldr":"Land alpha code change cleanly.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 cat > docs/quests/2026-12-05-qbeta/quest.json <<'EOF'
 {"version":1,"quest":"2026-12-05-qbeta","status":"proposed","date":"2026-12-05","title":"Beta","tldr":"Beta quest.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-b-1","title":"B1","tldr":"Land beta code change cleanly.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
@@ -677,7 +703,7 @@ t_q1_ri=$((t_base - 600))
 t_q1_ind=$((t_base))
 t_q2_ri=$((t_base + 300))
 t_q1_fin=$((t_base + 600))
-iso_of() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+
 # Start red-ink on qalpha earlier, then induct & land qalpha
 BP3_SESSION_ID=conv-c48968f5 bp red-ink start --quest 2026-12-04-qalpha >/dev/null
 BP3_SESSION_ID=conv-c48968f5 bp red-ink tick 2026-12-04-qalpha >/dev/null
@@ -692,8 +718,9 @@ bp q c 2026-12-04-qalpha --file docs/quests/2026-12-04-qalpha/quest.json >/dev/n
 echo qalpha >> a.txt && git add a.txt && git commit -qm "feat: qalpha"
 sha_qa2=$(git rev-parse HEAD)
 bp q 2026-12-04-qalpha n node-a-1 e handoff --commit "$sha_qa2" --reason "a1" >/dev/null
-bp q 2026-12-04-qalpha n node-a-1 e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-04-qalpha n node-a-1 e grade --verdict ship --reason "clean" >/dev/null
 # Record quest_sessions for qalpha spanning induct AND later fin (after qbeta red-ink!)
+repo_id=$(sqlite3 "$BP3_DB" "SELECT repo_id FROM repos LIMIT 1;")
 sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES
   ($repo_id, '2026-12-04-qalpha', 'conv-c48968f5', 'agy', '$(iso_of $t_q1_ind)', '$(iso_of $t_q1_fin)', '[{\"phase\":\"induct\",\"ts\":$t_q1_ind},{\"phase\":\"fin\",\"ts\":$t_q1_fin}]'),
   ($repo_id, '2026-12-05-qbeta', 'conv-c48968f5', 'agy', '$(iso_of $t_q2_ri)', '$(iso_of $((t_q2_ri + 60)))', '[{\"phase\":\"red-ink\",\"ts\":$t_q2_ri}]');"
@@ -733,7 +760,7 @@ assert jq -e '.ok == true and ([.interactions[].step] == [764, 770, 852])' <<< "
 # while commits strictly after goal_fin emit post_land_bugfix (Major) — including tab-bearing subjects.
 mkdir -p docs/quests/2026-12-07-qgatefix
 cat > docs/quests/2026-12-07-qgatefix/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-07-qgatefix","status":"proposed","date":"2026-12-07","title":"GateFix","tldr":"Human gate dogfood fix split.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-gf-1","title":"GF1","tldr":"Land primary implementation node.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"node-gf-2","title":"GF2","tldr":"Owner live dogfood approval gate.","kind":"human-gate","lane":"micro","depends_on":["node-gf-1"],"intent":"i","output":"approval","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-07-qgatefix","status":"proposed","date":"2026-12-07","title":"GateFix","tldr":"Human gate dogfood fix split.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-gf-1","title":"GF1","tldr":"Land primary implementation node.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}},{"id":"node-gf-2","title":"GF2","tldr":"Owner live dogfood approval gate.","kind":"human-gate","lane":"micro","depends_on":["node-gf-1"],"intent":"i","output":"approval","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 git add docs/quests/2026-12-07-qgatefix/quest.json && git commit -qm "docs: frame qgatefix"
 bp q c 2026-12-07-qgatefix --file docs/quests/2026-12-07-qgatefix/quest.json >/dev/null
@@ -741,7 +768,7 @@ git checkout -qb quest/2026-12-07-qgatefix
 echo gf1 >> a.txt && git add a.txt && git commit -qm "feat: gf1 code"
 sha_gf1=$(git rev-parse HEAD)
 bp q 2026-12-07-qgatefix n node-gf-1 e handoff --commit "$sha_gf1" --reason "gf1" >/dev/null
-bp q 2026-12-07-qgatefix n node-gf-1 e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-07-qgatefix n node-gf-1 e grade --verdict ship --reason "clean" >/dev/null
 # Live dogfood commit (with tab in subject!) authored while node-gf-2 human-gate is still open
 echo gf_dogfood >> a.txt && git add a.txt && git commit -qm "$(printf 'fix: dogfood\ttweak during acct.7')"
 BP3_DECIDER=human bp q 2026-12-07-qgatefix n node-gf-2 e approve --reason "live dogfood ok" >/dev/null
@@ -797,10 +824,10 @@ assert jq -e '.ok == true and (has("warnings") | not)' <<< "$out_u_enoent" >/dev
 
 # 22. Tickets #40 & #38: 3-role grade.roles scrape + --no-sessions Layer-1 parity + 500k agy cap
 # Remove explicit warden.grade_wall_s so role-scaled default (450s for 3 roles) applies.
-printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha"}\n' > backpack.json
+printf '{"version":1,"repo":"warden-fx","lifecycle":"alpha","execution":{"gate":"./fixture-gate"}}\n' > backpack.json
 mkdir -p docs/quests/2026-12-10-qolap
 cat > docs/quests/2026-12-10-qolap/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-10-qolap","status":"proposed","date":"2026-12-10","title":"Olap3Role","tldr":"Verify 3-role Pro panel threshold scaling and 500k agy cap.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-olap-5","title":"Olap5","tldr":"Three-role grade node clearing 360s active and 3.43x tokens.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-10-qolap","status":"proposed","date":"2026-12-10","title":"Olap3Role","tldr":"Verify 3-role Pro panel threshold scaling and 500k agy cap.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-olap-5","title":"Olap5","tldr":"Three-role grade node clearing 360s active and 3.43x tokens.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 git add backpack.json docs/quests/2026-12-10-qproposed/quest.json docs/quests/2026-12-10-qolap/quest.json && git commit -qm "docs: frame qolap"
 bp q c 2026-12-10-qolap --file docs/quests/2026-12-10-qolap/quest.json >/dev/null
@@ -808,7 +835,7 @@ echo olap5 >> a.txt && git add a.txt && git commit -qm "feat: node-olap-5"
 sha_o5=$(git rev-parse HEAD)
 short_o5=${sha_o5:0:7}
 bp q 2026-12-10-qolap n node-olap-5 e handoff --commit "$sha_o5" --reason "olap5" >/dev/null
-bp q 2026-12-10-qolap n node-olap-5 e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-10-qolap n node-olap-5 e grade --verdict ship --reason "clean" >/dev/null
 sqlite3 "$BP3_DB" "
   UPDATE ledger_events SET ts='2026-12-10T10:00:00Z' WHERE quest='2026-12-10-qolap' AND node='node-olap-5' AND edge='create';
   UPDATE ledger_events SET ts='2026-12-10T10:05:00Z' WHERE quest='2026-12-10-qolap' AND node='node-olap-5' AND edge='handoff';
@@ -1040,7 +1067,7 @@ if grep -q 'SecretTokenValue999' <<< "$out_sec_tbl"; then fail "table leaked dis
 # while unrecorded post-land commits still emit Major post_land_bugfix.
 mkdir -p docs/quests/2026-12-12-qwaveauto
 cat > docs/quests/2026-12-12-qwaveauto/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-12-qwaveauto","status":"proposed","date":"2026-12-12","title":"WaveAuto","tldr":"Verify feedback.json wave-auto SHA exemption.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-wa-1","title":"WA1","tldr":"Land primary node for wave-auto test.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-12-qwaveauto","status":"proposed","date":"2026-12-12","title":"WaveAuto","tldr":"Verify feedback.json wave-auto SHA exemption.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"node-wa-1","title":"WA1","tldr":"Land primary node for wave-auto test.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 git add docs/quests/2026-12-12-qwaveauto/quest.json && git commit -qm "docs: frame qwaveauto"
 bp q c 2026-12-12-qwaveauto --file docs/quests/2026-12-12-qwaveauto/quest.json >/dev/null
@@ -1048,7 +1075,7 @@ git checkout -qb quest/2026-12-12-qwaveauto
 echo wa1 >> a.txt && git add a.txt && git commit -qm "feat: wa1 node"
 sha_wa1=$(git rev-parse HEAD)
 bp q 2026-12-12-qwaveauto n node-wa-1 e handoff --commit "$sha_wa1" --reason "wa1" >/dev/null
-bp q 2026-12-12-qwaveauto n node-wa-1 e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-12-qwaveauto n node-wa-1 e grade --verdict ship --reason "clean" >/dev/null
 echo wa_fix >> a.txt && git add a.txt && git commit -qm "fix(warden): bounded wave-auto minor"
 sha_wa_fix=$(git rev-parse --short=7 HEAD)
 cat > docs/quests/2026-12-12-qwaveauto/feedback.json <<EOF
@@ -1102,19 +1129,24 @@ assert jq -e '.ok == true and .sessions == [] and (.interactions | length) == 0'
 out_w_cold=$(bp warden --session cold-grade-1 --dir "$work/empty" --pi-dir "$pi_sub" --agy-dir "$work/empty")
 assert jq -e '.ok == true and .human_turns_count == 0' <<< "$out_w_cold" >/dev/null
 
+printf 'warden group: ok (%s assertions)\n' "$checks"
+}
+
+audit_commits() {
+warden_setup
 # 23. Ticket #90: strictly additive post-land test-only commit reports Minor post_land_test_coverage
 # (0 post_land_bugfix), while weakened test line (d > 0) or mixed prod+test reports Major post_land_bugfix.
 git checkout -q -b quest/2026-12-13-qtestcov
 mkdir -p docs/quests/2026-12-13-qtestcov test
 cat > docs/quests/2026-12-13-qtestcov/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-13-qtestcov","status":"proposed","date":"2026-12-13","title":"TestCov","tldr":"Test coverage split.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-tc-1","title":"TC1","tldr":"Land base code.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-13-qtestcov","status":"proposed","date":"2026-12-13","title":"TestCov","tldr":"Test coverage split.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-tc-1","title":"TC1","tldr":"Land base code.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 git add docs/quests/2026-12-13-qtestcov/quest.json && git commit -qm "docs: frame qtestcov"
 bp q c 2026-12-13-qtestcov --file docs/quests/2026-12-13-qtestcov/quest.json >/dev/null
 echo tc_base >> a.txt && git add a.txt && git commit -qm "feat: tc base"
 sha_tc1=$(git rev-parse HEAD)
 bp q 2026-12-13-qtestcov n node-tc-1 e handoff --commit "$sha_tc1" --reason "tc1" >/dev/null
-bp q 2026-12-13-qtestcov n node-tc-1 e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-13-qtestcov n node-tc-1 e grade --verdict ship --reason "clean" >/dev/null
 # 23a. Strictly additive test-only commit (+3 -0 across test/ + *.test.mjs) -> Minor post_land_test_coverage, 0 post_land_bugfix
 printf 'line1\nline2\n' > test/test_materials.ml
 printf 'export const ok = true;\n' > extension.test.mjs
@@ -1142,7 +1174,7 @@ git checkout -q master
 git checkout -q -b quest/2026-12-13-qtest101
 mkdir -p docs/quests/2026-12-13-qtest101 test
 cat > docs/quests/2026-12-13-qtest101/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-13-qtest101","status":"proposed","date":"2026-12-13","title":"TestStrengthen101","tldr":"Assertion strengthening split.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-t101-1","title":"T101","tldr":"Land base code.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-13-qtest101","status":"proposed","date":"2026-12-13","title":"TestStrengthen101","tldr":"Assertion strengthening split.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-t101-1","title":"T101","tldr":"Land base code.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 printf 'let check () =\n  let expected = [\n    "--topic";\n  ] in\n  assert_equal 2 (List.length expected)\n' > test/test_101.ml
 printf 'test("base", () => { assert.equal(1, 1); });\n' > extension_101.test.mjs
@@ -1151,7 +1183,7 @@ bp q c 2026-12-13-qtest101 --file docs/quests/2026-12-13-qtest101/quest.json >/d
 echo t101_base >> a.txt && git add a.txt && git commit -qm "feat: t101 base"
 sha_t101=$(git rev-parse HEAD)
 bp q 2026-12-13-qtest101 n node-t101-1 e handoff --commit "$sha_t101" --reason "t101" >/dev/null
-bp q 2026-12-13-qtest101 n node-t101-1 e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-13-qtest101 n node-t101-1 e grade --verdict ship --reason "clean" >/dev/null
 # Commit 1: +4/-1 literal expectation expansion (book-eater 46ef5a2 shape) -> Minor post_land_test_coverage
 printf 'let check () =\n  let expected = [\n    (if true then\n       "be --json sessions search Jacobian --topic ml/karpathy"\n     else\n       "be --json quiz due --topic ml/karpathy");\n  ] in\n  assert_equal 2 (List.length expected)\n' > test/test_101.ml
 git add test/test_101.ml && git commit -qm "test(skills): require exact read examples"
@@ -1197,26 +1229,26 @@ rm -f docs/quests/2026-12-13-qphase/quest.red-ink.json
 # 25. Ticket #94: vacuous_test_bounce scans FINDINGS sections, ignoring passing mutant receipts in CHECKED
 mkdir -p docs/quests/2026-12-13-qvacuous
 cat > docs/quests/2026-12-13-qvacuous/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-13-qvacuous","status":"proposed","date":"2026-12-13","title":"VacuousScope","tldr":"Findings-scoped vacuous bounce fixture.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-v-fp","title":"VFP","tldr":"False-positive CHECKED mutant receipt.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"node-v-tp","title":"VTP","tldr":"True-positive FINDINGS vacuous test.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-13-qvacuous","status":"proposed","date":"2026-12-13","title":"VacuousScope","tldr":"Findings-scoped vacuous bounce fixture.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-v-fp","title":"VFP","tldr":"False-positive CHECKED mutant receipt.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}},{"id":"node-v-tp","title":"VTP","tldr":"True-positive FINDINGS vacuous test.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 git add docs/quests/2026-12-13-qvacuous/quest.json && git commit -qm "docs: frame qvacuous"
 bp q c 2026-12-13-qvacuous --file docs/quests/2026-12-13-qvacuous/quest.json >/dev/null
 echo vfp1 >> a.txt && git add a.txt && git commit -qm "vfp c1"
 sha_vfp=$(git rev-parse HEAD)
 bp q 2026-12-13-qvacuous n node-v-fp e handoff --commit "$sha_vfp" --reason "vfp c1" >/dev/null
-bp q 2026-12-13-qvacuous n node-v-fp e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] stale desk fingerprints\n2. [major] inventory cardinality assertion\nCHECKED: All five Parquet mutant families passed.')" >/dev/null
+fixture_grade fixture_q 2026-12-13-qvacuous n node-v-fp e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] stale desk fingerprints\n2. [major] inventory cardinality assertion\nCHECKED: All five Parquet mutant families passed.')" >/dev/null
 echo vfp2 >> a.txt && git add a.txt && git commit -qm "vfp c2"
 sha_vfp2=$(git rev-parse HEAD)
 bp q 2026-12-13-qvacuous n node-v-fp e handoff --commit "$sha_vfp2" --reason "vfp c2" >/dev/null
-bp q 2026-12-13-qvacuous n node-v-fp e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-13-qvacuous n node-v-fp e grade --verdict ship --reason "clean" >/dev/null
 echo vtp1 >> a.txt && git add a.txt && git commit -qm "vtp c1"
 sha_vtp=$(git rev-parse HEAD)
 bp q 2026-12-13-qvacuous n node-v-tp e handoff --commit "$sha_vtp" --reason "vtp c1" >/dev/null
-bp q 2026-12-13-qvacuous n node-v-tp e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] terminal-cli test stays green under mutant deletion\nCHECKED: build ok')" >/dev/null
+fixture_grade fixture_q 2026-12-13-qvacuous n node-v-tp e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] terminal-cli test stays green under mutant deletion\nCHECKED: build ok')" >/dev/null
 echo vtp2 >> a.txt && git add a.txt && git commit -qm "vtp c2"
 sha_vtp2=$(git rev-parse HEAD)
 bp q 2026-12-13-qvacuous n node-v-tp e handoff --commit "$sha_vtp2" --reason "vtp c2" >/dev/null
-bp q 2026-12-13-qvacuous n node-v-tp e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-13-qvacuous n node-v-tp e grade --verdict ship --reason "clean" >/dev/null
 out_vac=$(bp warden 2026-12-13-qvacuous --no-sessions)
 assert jq -e 'all(.findings[]; (.rule != "vacuous_test_bounce") or (.node != "node-v-fp"))' <<< "$out_vac" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "vacuous_test_bounce" and .severity == "major" and .node == "node-v-tp" and .evidence_ref == "ledger:node-v-tp:c1")' <<< "$out_vac" >/dev/null
@@ -1224,26 +1256,26 @@ assert jq -e 'any(.findings[]; .rule == "vacuous_test_bounce" and .severity == "
 # 25b. Ticket #98: fixture-blocked mutant suite must NOT fire vacuous_test_bounce; survived mutant MUST fire
 mkdir -p docs/quests/2026-12-13-qmutant98
 cat > docs/quests/2026-12-13-qmutant98/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-13-qmutant98","status":"proposed","date":"2026-12-13","title":"MutantBlockedVsSurvived","tldr":"Paired fixture-blocked vs survived mutant fixture.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-m-blocked","title":"MBlocked","tldr":"Mutant suite blocked by stale fixture.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"node-m-survived","title":"MSurvived","tldr":"Mutant survived weak assertion.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-13-qmutant98","status":"proposed","date":"2026-12-13","title":"MutantBlockedVsSurvived","tldr":"Paired fixture-blocked vs survived mutant fixture.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","success_picture":["s"]},"scope":{"in":["i"],"out":["o"]},"nodes":[{"id":"node-m-blocked","title":"MBlocked","tldr":"Mutant suite blocked by stale fixture.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}},{"id":"node-m-survived","title":"MSurvived","tldr":"Mutant survived weak assertion.","kind":"code","lane":"micro","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 git add docs/quests/2026-12-13-qmutant98/quest.json && git commit -qm "docs: frame qmutant98"
 bp q c 2026-12-13-qmutant98 --file docs/quests/2026-12-13-qmutant98/quest.json >/dev/null
 echo mb1 >> a.txt && git add a.txt && git commit -qm "mb c1"
 sha_mb1=$(git rev-parse HEAD)
 bp q 2026-12-13-qmutant98 n node-m-blocked e handoff --commit "$sha_mb1" --reason "mb c1" >/dev/null
-bp q 2026-12-13-qmutant98 n node-m-blocked e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] old fixtures preventing the existing frontier mutant tests from running; mutant suite could not start.\nCHECKED: lint ok')" >/dev/null
+fixture_grade fixture_q 2026-12-13-qmutant98 n node-m-blocked e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] old fixtures preventing the existing frontier mutant tests from running; mutant suite could not start.\nCHECKED: lint ok')" >/dev/null
 echo mb2 >> a.txt && git add a.txt && git commit -qm "mb c2"
 sha_mb2=$(git rev-parse HEAD)
 bp q 2026-12-13-qmutant98 n node-m-blocked e handoff --commit "$sha_mb2" --reason "mb c2" >/dev/null
-bp q 2026-12-13-qmutant98 n node-m-blocked e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-13-qmutant98 n node-m-blocked e grade --verdict ship --reason "clean" >/dev/null
 echo ms1 >> a.txt && git add a.txt && git commit -qm "ms c1"
 sha_ms1=$(git rev-parse HEAD)
 bp q 2026-12-13-qmutant98 n node-m-survived e handoff --commit "$sha_ms1" --reason "ms c1" >/dev/null
-bp q 2026-12-13-qmutant98 n node-m-survived e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] frontier mutant survived because test did not assert output values.\nCHECKED: build ok')" >/dev/null
+fixture_grade fixture_q 2026-12-13-qmutant98 n node-m-survived e grade --verdict needs_fix --reason "$(printf 'VERDICT: needs_fix\nFINDINGS:\n1. [major] frontier mutant survived because test did not assert output values.\nCHECKED: build ok')" >/dev/null
 echo ms2 >> a.txt && git add a.txt && git commit -qm "ms c2"
 sha_ms2=$(git rev-parse HEAD)
 bp q 2026-12-13-qmutant98 n node-m-survived e handoff --commit "$sha_ms2" --reason "ms c2" >/dev/null
-bp q 2026-12-13-qmutant98 n node-m-survived e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-13-qmutant98 n node-m-survived e grade --verdict ship --reason "clean" >/dev/null
 out_m98=$(bp warden 2026-12-13-qmutant98 --no-sessions)
 assert jq -e 'all(.findings[]; (.rule != "vacuous_test_bounce") or (.node != "node-m-blocked"))' <<< "$out_m98" >/dev/null
 assert jq -e 'any(.findings[]; .rule == "vacuous_test_bounce" and .severity == "major" and .node == "node-m-survived" and .evidence_ref == "ledger:node-m-survived:c1")' <<< "$out_m98" >/dev/null
@@ -1328,7 +1360,7 @@ echo t100 > t100.txt && git add t100.txt && git commit -qm "t100 n1"
 sha_t100=$(git rev-parse HEAD)
 t100_ho=$(date -u +%Y-%m-%dT%H:%M:%S)
 t100_receipt=$(bp q 2026-12-13-q-t100 n n1 e handoff --commit "$sha_t100" --reason "t100")
-bp q 2026-12-13-q-t100 n n1 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q 2026-12-13-q-t100 n n1 e grade --verdict ship --reason "ok" >/dev/null
 t100_receipt_esc=$(jq -Rs . <<< "$t100_receipt")
 # Plant noisy registration-time "induct" phase BEFORE "red-ink" in quest_sessions
 reg_epoch=$(date -u +%s)
@@ -1370,7 +1402,7 @@ echo t100c > t100c.txt && git add t100c.txt && git commit -qm "t100c n1"
 sha_t100c=$(git rev-parse HEAD)
 t100c_ho=$(date -u +%Y-%m-%dT%H:%M:%S)
 t100c_receipt=$(bp q 2026-12-13-q-t100-clean n n1 e handoff --commit "$sha_t100c" --reason "t100c")
-bp q 2026-12-13-q-t100-clean n n1 e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q 2026-12-13-q-t100-clean n n1 e grade --verdict ship --reason "ok" >/dev/null
 t100c_receipt_esc=$(jq -Rs . <<< "$t100c_receipt")
 cat > "$pi_t100_clean/2026-12-13T11-00-00-000Z_pi-t100-clean.jsonl" <<EOF
 {"type":"session","id":"pi-t100-clean","timestamp":"${t100c_plan}.000Z","cwd":"$work/repo"}
@@ -1446,10 +1478,15 @@ out_st_two=$(stbp warden q-4-1 --no-sessions)
 assert jq -e 'any(.findings[]; .rule == "multi_active_quest")' <<< "$out_st_two" >/dev/null
 stbp harness desk release --quest q-3-1 >/dev/null
 
+printf 'warden group: ok (%s assertions)\n' "$checks"
+}
+
+audit_cycles() {
+warden_setup
 # 28. Ticket #105: Model-aware context_bloat / compact_advisory thresholds
 mkdir -p docs/quests/2026-12-18-qmctx
 cat > docs/quests/2026-12-18-qmctx/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-18-qmctx","status":"proposed","date":"2026-12-18","title":"ModelCtx","tldr":"Verify model-aware context limits.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-18-qmctx","status":"proposed","date":"2026-12-18","title":"ModelCtx","tldr":"Verify model-aware context limits.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 git add docs/quests/2026-12-18-qmctx/quest.json && git commit -qm "docs: frame qmctx"
 bp q c 2026-12-18-qmctx --file docs/quests/2026-12-18-qmctx/quest.json >/dev/null
@@ -1457,7 +1494,7 @@ echo mctx >> a.txt && git add a.txt && git commit -qm "feat: qmctx n1"
 sha_mc=$(git rev-parse HEAD)
 short_mc=${sha_mc:0:7}
 bp q 2026-12-18-qmctx n n1 e handoff --commit "$sha_mc" --reason "mctx" >/dev/null
-bp q 2026-12-18-qmctx n n1 e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-18-qmctx n n1 e grade --verdict ship --reason "clean" >/dev/null
 sqlite3 "$BP3_DB" "
   UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='2026-12-18-qmctx' AND node='n1' AND edge='create';
   UPDATE ledger_events SET ts='2026-12-18T10:05:00Z' WHERE quest='2026-12-18-qmctx' AND node='n1' AND edge='handoff';
@@ -1491,21 +1528,21 @@ assert jq -e 'any(.findings[]; .rule == "compact_advisory" and (.threshold | con
 # 29. Tickets #117 & #133: paired grade_inversion + blocked-only cycle separation & timing.blocked_s
 mkdir -p docs/quests/2026-12-18-qcycles
 cat > docs/quests/2026-12-18-qcycles/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-18-qcycles","status":"proposed","date":"2026-12-18","title":"CyclesCal","tldr":"Verify paired grade_inversion and blocked-cycle separation.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"nblk","title":"BlockedNode","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"ninv","title":"PartialInv","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-18-qcycles","status":"proposed","date":"2026-12-18","title":"CyclesCal","tldr":"Verify paired grade_inversion and blocked-cycle separation.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"nblk","title":"BlockedNode","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}},{"id":"ninv","title":"PartialInv","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 git add docs/quests/2026-12-18-qcycles/quest.json && git commit -qm "docs: frame qcycles"
 bp q c 2026-12-18-qcycles --file docs/quests/2026-12-18-qcycles/quest.json >/dev/null
 echo blk1 >> a.txt && git add a.txt && git commit -qm "feat: nblk c1"
 sha_b1=$(git rev-parse HEAD)
 bp q 2026-12-18-qcycles n nblk e handoff --commit "$sha_b1" --reason "c1" >/dev/null
-bp q 2026-12-18-qcycles n nblk e grade --verdict needs_fix --reason "[major] fix edge" >/dev/null
+fixture_grade fixture_q 2026-12-18-qcycles n nblk e grade --verdict needs_fix --reason "[major] fix edge" >/dev/null
 bp q 2026-12-18-qcycles n nblk e block --reason "owner pause" >/dev/null
 BP3_DECIDER=human bp q 2026-12-18-qcycles n nblk e resume --reason "owner resumed" >/dev/null
 # Simulate cycle bump on resume (as when blocked while bound) and exact 11884s blocked dwell
 echo blk2 >> a.txt && git add a.txt && git commit -qm "feat: nblk c2"
 sha_b2=$(git rev-parse HEAD)
 bp q 2026-12-18-qcycles n nblk e handoff --commit "$sha_b2" --reason "c2" >/dev/null
-bp q 2026-12-18-qcycles n nblk e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-18-qcycles n nblk e grade --verdict ship --reason "clean" >/dev/null
 sqlite3 "$BP3_DB" "
   UPDATE ledger_events SET ts='2026-12-18T10:00:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='create';
   UPDATE ledger_events SET ts='2026-12-18T10:05:00Z' WHERE quest='2026-12-18-qcycles' AND node='nblk' AND edge='handoff' AND commit_sha='$sha_b1';
@@ -1519,7 +1556,7 @@ sqlite3 "$BP3_DB" "
 echo inv1 >> a.txt && git add a.txt && git commit -qm "feat: ninv c1"
 sha_i1=$(git rev-parse HEAD)
 bp q 2026-12-18-qcycles n ninv e handoff --commit "$sha_i1" --reason "i1" >/dev/null
-bp q 2026-12-18-qcycles n ninv e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q 2026-12-18-qcycles n ninv e grade --verdict ship --reason "ok" >/dev/null
 repo_id_qc=$(sqlite3 "$BP3_DB" "SELECT repo_id FROM repos LIMIT 1;")
 sqlite3 "$BP3_DB" "
   INSERT INTO metrics (repo_id, quest, node, ts, metric, value_json, unit, cycle, run_id, harness, model) VALUES
@@ -1540,7 +1577,7 @@ assert jq -e 'any(.findings[]; .rule == "human_steer" and .node == "nblk") and a
 # 30. Tickets #111 & #112: comment-only OCaml prod + tests and OCaml fixture replacements
 mkdir -p docs/quests/2026-12-18-qdiff src test
 cat > docs/quests/2026-12-18-qdiff/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-18-qdiff","status":"proposed","date":"2026-12-18","title":"DiffCal","tldr":"Verify OCaml comment and fixture coverage classification.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"src/evidence.ml","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-18-qdiff","status":"proposed","date":"2026-12-18","title":"DiffCal","tldr":"Verify OCaml comment and fixture coverage classification.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"n1","title":"N1","tldr":"t","kind":"code","lane":"standard","intent":"i","output":"src/evidence.ml","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 cat > src/evidence.ml <<'EOF'
 let fold (f : 'a -> 'b -> 'a) acc xs = List.fold_left f acc xs (* old *)
@@ -1559,7 +1596,7 @@ echo "let v = 1" >> src/evidence.ml
 git add src/evidence.ml && git commit -qm "feat: qdiff n1"
 sha_d1=$(git rev-parse HEAD)
 bp q 2026-12-18-qdiff n n1 e handoff --commit "$sha_d1" --reason "d1" >/dev/null
-bp q 2026-12-18-qdiff n n1 e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-18-qdiff n n1 e grade --verdict ship --reason "clean" >/dev/null
 
 # Commit 1 (#111): comment-only edit in src/evidence.ml (with 'a signature) + new probe in test/test_tree_cli.ml -> Minor post_land_test_coverage
 cat > src/evidence.ml <<'EOF'
@@ -1619,7 +1656,7 @@ git checkout -q master
 # 31. Ticket #115: Red Ink session joins across released draft desk + compaction (plus negative unrelated-session LGTM)
 mkdir -p docs/quests/2026-12-18-qri-compact docs/quests/2026-12-18-qri-unrel
 cat > docs/quests/2026-12-18-qri-compact/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-18-qri-compact","status":"proposed","date":"2026-12-18","title":"RedInkCompact","tldr":"Verify Red Ink session join across compaction and draft release.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r","-> ok:true"],"success_picture":["s"],"preflight_research":{"mode":"full","summary":"s","files_read":["a.txt"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["i"],"out":["o"]},"design":{"layout":["a.txt"],"names":["ri.1"],"concepts":["c"],"alternatives_considered":[{"option":"x","why_rejected":"y"}]},"nodes":[{"id":"node-ri-1-compact","node":"ri.1","title":"compact-red-ink-join","tldr":"Land compact red-ink node cleanly.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-18-qri-compact","status":"proposed","date":"2026-12-18","title":"RedInkCompact","tldr":"Verify Red Ink session join across compaction and draft release.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r","-> ok:true"],"success_picture":["s"],"preflight_research":{"mode":"full","summary":"s","files_read":["a.txt"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["i"],"out":["o"]},"design":{"layout":["a.txt"],"names":["ri.1"],"concepts":["c"],"alternatives_considered":[{"option":"x","why_rejected":"y"}]},"nodes":[{"id":"node-ri-1-compact","node":"ri.1","title":"compact-red-ink-join","tldr":"Land compact red-ink node cleanly.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 cat > docs/quests/2026-12-18-qri-unrel/quest.json <<'EOF'
 {"version":1,"quest":"2026-12-18-qri-unrel","status":"proposed","date":"2026-12-18","title":"RedInkUnrel","tldr":"Verify unrelated session LGTM stays unverified.","bump":"patch","lifecycle":"alpha","chapters":{"shape":{"problem":"p","goal":"g","demo":["$ bp3 q r","-> ok:true"],"success_picture":["s"],"preflight_research":{"mode":"full","summary":"s","files_read":["a.txt"],"sota_refs":[{"source":"https://example.com","takeaway":"t"}]}},"scope":{"in":["i"],"out":["o"]},"design":{"layout":["a.txt"],"names":["ri.1"],"concepts":["c"],"alternatives_considered":[{"option":"x","why_rejected":"y"}]},"nodes":[{"id":"node-ri-1-unrel","node":"ri.1","title":"unrel-red-ink-check","tldr":"Land unrel red-ink node cleanly.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
@@ -1653,7 +1690,8 @@ bp q c 2026-12-18-qri-compact --file docs/quests/2026-12-18-qri-compact/quest.js
 echo qrc >> a.txt && git add a.txt && git commit -qm "feat: qri-compact n1"
 sha_rc1=$(git rev-parse HEAD)
 bp q 2026-12-18-qri-compact n node-ri-1-compact e handoff --commit "$sha_rc1" --reason "rc1" >/dev/null
-bp q 2026-12-18-qri-compact n node-ri-1-compact e grade --verdict ship --reason "clean" >/dev/null
+fixture_grade fixture_q 2026-12-18-qri-compact n node-ri-1-compact e grade --verdict ship --reason "clean" >/dev/null
+repo_id=$(sqlite3 "$BP3_DB" "SELECT repo_id FROM repos LIMIT 1;")
 sqlite3 "$BP3_DB" "INSERT INTO quest_sessions (repo_id, quest, session_id, harness, first_seen_at, last_seen_at, phases_json) VALUES ($repo_id, '2026-12-18-qri-compact', 'conv-induct-s3', 'agy', '$(iso_of "$t_rc_now")', '$(iso_of "$t_rc_now")', '[{\"phase\":\"induct\",\"ts\":$t_rc_now}]');"
 
 rc_agy="$work/rc-agy"
@@ -1706,26 +1744,26 @@ assert jq -e 'any(.findings[]; .rule == "red_ink_lgtm_unverified" and .severity 
 # 32. Tickets #108 & #113: Warden flags partial 1/2 coverage_gap naming craft; 0 findings on mechanical_delta c2 and legacy grade.*-only
 mkdir -p docs/quests/2026-12-18-qcov
 cat > docs/quests/2026-12-18-qcov/quest.json <<'EOF'
-{"version":1,"quest":"2026-12-18-qcov","status":"proposed","date":"2026-12-18","title":"CovRoles","tldr":"Verify partial coverage_gap and mechanical_delta c2.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"npart","title":"Part","tldr":"Partial 1/2 cycle.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"nmech","title":"Mech","tldr":"Mechanical c2 cycle.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}},{"id":"nleg","title":"Leg","tldr":"Legacy 2-role grade.*-only cycle.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["p"],"done_when":"d"}}]}}
+{"version":1,"quest":"2026-12-18-qcov","status":"proposed","date":"2026-12-18","title":"CovRoles","tldr":"Verify partial coverage_gap and mechanical_delta c2.","bump":"patch","lifecycle":"alpha","chapters":{"nodes":[{"id":"npart","title":"Part","tldr":"Partial 1/2 cycle.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}},{"id":"nmech","title":"Mech","tldr":"Mechanical c2 cycle.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}},{"id":"nleg","title":"Leg","tldr":"Legacy 2-role grade.*-only cycle.","kind":"code","lane":"standard","intent":"i","output":"a.txt","acceptance":{"objective":"o","prove_by":["./fixture-gate"],"done_when":"d"}}]}}
 EOF
 git add docs/quests/2026-12-18-qcov/quest.json && git commit -qm "docs: frame qcov"
 bp q c 2026-12-18-qcov --file docs/quests/2026-12-18-qcov/quest.json >/dev/null
 echo cov1 >> a.txt && git add a.txt && git commit -qm "feat: qcov npart"
 sha_cp=$(git rev-parse HEAD)
 bp q 2026-12-18-qcov n npart e handoff --commit "$sha_cp" --reason "c1" >/dev/null
-bp q 2026-12-18-qcov n npart e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q 2026-12-18-qcov n npart e grade --verdict ship --reason "ok" >/dev/null
 echo cov2 >> a.txt && git add a.txt && git commit -qm "feat: qcov nmech c1"
 sha_cm1=$(git rev-parse HEAD)
 bp q 2026-12-18-qcov n nmech e handoff --commit "$sha_cm1" --reason "c1" >/dev/null
-bp q 2026-12-18-qcov n nmech e grade --verdict needs_fix --mechanical --reason "mech fix" >/dev/null
+fixture_grade fixture_q 2026-12-18-qcov n nmech e grade --verdict needs_fix --mechanical --reason "mech fix" >/dev/null
 echo cov3 >> a.txt && git add a.txt && git commit -qm "feat: qcov nmech c2"
 sha_cm2=$(git rev-parse HEAD)
 bp q 2026-12-18-qcov n nmech e handoff --commit "$sha_cm2" --reason "c2" >/dev/null
-bp q 2026-12-18-qcov n nmech e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q 2026-12-18-qcov n nmech e grade --verdict ship --reason "ok" >/dev/null
 echo cov4 >> a.txt && git add a.txt && git commit -qm "feat: qcov nleg"
 sha_cl=$(git rev-parse HEAD)
 bp q 2026-12-18-qcov n nleg e handoff --commit "$sha_cl" --reason "c1" >/dev/null
-bp q 2026-12-18-qcov n nleg e grade --verdict ship --reason "ok" >/dev/null
+fixture_grade fixture_q 2026-12-18-qcov n nleg e grade --verdict ship --reason "ok" >/dev/null
 repo_id_cov=$(sqlite3 "$BP3_DB" "SELECT repo_id FROM repos LIMIT 1;")
 sqlite3 "$BP3_DB" "
   INSERT INTO metrics (repo_id, quest, node, ts, metric, value_json, unit, cycle, run_id, harness, model) VALUES
@@ -1766,3 +1804,15 @@ for bad_w in \
 done
 
 printf 'warden tests: ok (%s assertions)\n' "$checks"
+}
+
+audit_sessions & audit_sessions_pid=$!
+audit_planning & audit_planning_pid=$!
+audit_commits & audit_commits_pid=$!
+audit_cycles & audit_cycles_pid=$!
+status=0
+wait "$audit_sessions_pid" || status=1
+wait "$audit_planning_pid" || status=1
+wait "$audit_commits_pid" || status=1
+wait "$audit_cycles_pid" || status=1
+exit "$status"
