@@ -65,18 +65,16 @@ let realpath_or p =
   try Unix.realpath p
   with Unix.Unix_error _ -> p
 
+let decode_json_opt dec txt =
+  match Yojson.Safe.from_string txt with
+  | exception Yojson.Json_error _ -> None
+  | j -> (match dec j with Ok v -> Some v | Error _ -> None)
+
 let read_project_name ~root ~common_dir =
+  let repo_dec =
+    Json_decode.(object_ ~scope:"backpack.json" (field "repo" (non_empty_string ~field:"repo"))) in
   let from_backpack =
-    match read_file_opt (Filename.concat root Layout.manifest_file) with
-    | None -> None
-    | Some txt ->
-        (match Yojson.Safe.from_string txt with
-         | exception Yojson.Json_error _ -> None
-         | `Assoc fs ->
-             (match List.assoc_opt "repo" fs with
-              | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
-              | _ -> None)
-         | _ -> None) in
+    Option.bind (read_file_opt (Filename.concat root Layout.manifest_file)) (decode_json_opt repo_dec) in
   match from_backpack with
   | Some name -> name
   | None ->
@@ -87,16 +85,9 @@ let read_project_name ~root ~common_dir =
       else Filename.basename root
 
 let json_root_status path =
-  match read_file_opt path with
-  | None -> None
-  | Some txt ->
-      (match Yojson.Safe.from_string txt with
-       | exception Yojson.Json_error _ -> None
-       | `Assoc fs ->
-           (match List.assoc_opt "status" fs with
-            | Some (`String s) -> Some s
-            | _ -> None)
-       | _ -> None)
+  let st_dec =
+    Json_decode.(object_ ~scope:"book" (field "status" (non_empty_string ~field:"status"))) in
+  Option.bind (read_file_opt path) (decode_json_opt st_dec)
 
 let quest_root_status ~root slug =
   json_root_status (Filename.concat root (Filename.concat Layout.quests_root (Filename.concat slug Layout.quest_json_file)))
@@ -267,6 +258,32 @@ let read_quest_rollup_in db ~repo_id ~parent_map quest_slug =
         qrd_json;
       }
 
+type desk_row = {
+  dr_run_id : string;
+  dr_kind : string;
+  dr_quest : string;
+  dr_node : string;
+  dr_path : string;
+  dr_ref : string;
+  dr_detached : bool;
+}
+
+let desk_row_is_draft d =
+  String.starts_with ~prefix:"draft-" d.dr_run_id
+  || String.starts_with ~prefix:"draft/" d.dr_ref
+  || d.dr_node = "(draft)"
+
+let desk_row_to_json d =
+  `Assoc [
+    ("run_id", `String d.dr_run_id);
+    ("kind", `String d.dr_kind);
+    ("quest", `String d.dr_quest);
+    ("node", `String d.dr_node);
+    ("path", `String d.dr_path);
+    ("ref", `String d.dr_ref);
+    ("detached", `Bool d.dr_detached);
+  ]
+
 let read_desks_in db ~repo_id =
   let rows =
     Db.query_rows db
@@ -274,22 +291,15 @@ let read_desks_in db ~repo_id =
        WHERE repo_id = ? ORDER BY created_ts ASC, run_id ASC;"
       [ Sqlite3.Data.INT (Int64.of_int repo_id) ] in
   List.map (fun r ->
-    let run_id = Db.data_to_str r.(0) in
-    let kind = Db.data_to_str r.(1) in
-    let quest = Db.data_to_str r.(2) in
-    let node = Db.data_to_str r.(3) in
-    let path = Db.data_to_str r.(4) in
-    let ref_name = Db.data_to_str r.(5) in
-    let detached = Db.data_to_int r.(6) <> 0 in
-    `Assoc [
-      ("run_id", `String run_id);
-      ("kind", `String kind);
-      ("quest", `String quest);
-      ("node", `String node);
-      ("path", `String path);
-      ("ref", `String ref_name);
-      ("detached", `Bool detached);
-    ]) rows
+    {
+      dr_run_id = Db.data_to_str r.(0);
+      dr_kind = Db.data_to_str r.(1);
+      dr_quest = Db.data_to_str r.(2);
+      dr_node = Db.data_to_str r.(3);
+      dr_path = Db.data_to_str r.(4);
+      dr_ref = Db.data_to_str r.(5);
+      dr_detached = Db.data_to_int r.(6) <> 0;
+    }) rows
 
 type red_ink_live = {
   ril_kind : string;
@@ -300,8 +310,32 @@ type red_ink_live = {
   ril_json : Yojson.Safe.t;
 }
 
+let eval_red_ink_breaker ~turns ~pivots ~oscillations =
+  if turns >= 8 || pivots >= 2 || oscillations >= 2 then "pause_and_reflect"
+  else if turns >= 5 then "warn"
+  else "clear"
+
+let tick_is_pivot payload_s =
+  let dec =
+    let open Json_decode in
+    object_ ~scope:"tick"
+      (let+ b = opt_field_default "is_pivot" false (bool ~field:"is_pivot")
+       and+ note = opt_field "pivot_note" (non_empty_string ~field:"pivot_note")
+       and+ piv = opt_field "pivot" (non_empty_string ~field:"pivot") in
+       b || note <> None || piv <> None) in
+  match decode_json_opt dec payload_s with
+  | Some v -> v
+  | None ->
+      (* Fallback when individual optional fields have non-string/null shapes *)
+      (match Yojson.Safe.from_string payload_s with
+       | exception Yojson.Json_error _ -> false
+       | j ->
+           (match Json_decode.assoc_opt "is_pivot" j with
+            | Some (`Bool true) -> true
+            | _ -> false))
+
 let fold_red_ink_session ~target_kind ~target_slug rows =
-  let rec loop slice turns pivots breaker finished canceled = function
+  let rec loop slice turns pivots oscillations breaker finished canceled = function
     | [] ->
         if finished || canceled then None
         else
@@ -326,27 +360,37 @@ let fold_red_ink_session ~target_kind ~target_slug rows =
           }
     | (kind, ev_slice, payload_s) :: rest ->
         (match kind with
-         | "start" -> loop ev_slice 0 0 "clear" false false rest
+         | "start" -> loop ev_slice 0 0 0 "clear" false false rest
          | "tick" ->
              let turns' = turns + 1 in
-             let has_pivot =
-               match Yojson.Safe.from_string payload_s with
-               | exception Yojson.Json_error _ -> false
-               | `Assoc fs ->
-                   (match List.assoc_opt "pivot" fs with
-                    | Some (`String s) -> String.trim s <> ""
-                    | _ -> false)
-               | _ -> false in
-             let pivots' = if has_pivot then pivots + 1 else pivots in
-             let breaker' =
-               if turns' >= 8 || pivots' >= 2 then "pause_and_reflect" else breaker in
-             loop slice turns' pivots' breaker' false false rest
-         | "advance" | "back" | "resume" ->
-             loop ev_slice 0 0 "clear" false false rest
-         | "finish" -> loop "settled" turns pivots breaker true false rest
-         | "cancel" -> loop slice turns pivots breaker false true rest
-         | _ -> loop slice turns pivots breaker finished canceled rest) in
-  loop "shape" 0 0 "clear" false false rows
+             let pivots' = if tick_is_pivot payload_s then pivots + 1 else pivots in
+             let breaker' = eval_red_ink_breaker ~turns:turns' ~pivots:pivots' ~oscillations in
+             loop slice turns' pivots' oscillations breaker' false false rest
+         | "advance" ->
+             loop ev_slice 0 0 oscillations "clear" false false rest
+         | "back" ->
+             let oscillations' = oscillations + 1 in
+             let breaker' = eval_red_ink_breaker ~turns:0 ~pivots:0 ~oscillations:oscillations' in
+             loop ev_slice 0 0 oscillations' breaker' false false rest
+         | "resume" ->
+             loop slice 0 0 0 "clear" false false rest
+         | "finish" -> loop "settled" turns pivots oscillations breaker true false rest
+         | "cancel" -> loop slice turns pivots oscillations breaker false true rest
+         | _ -> loop slice turns pivots oscillations breaker finished canceled rest) in
+  loop "shape" 0 0 0 "clear" false false rows
+
+let group_red_ink_rows rows =
+  let add_group groups k ev =
+    let rec update = function
+      | [] -> [ (k, [ ev ]) ]
+      | (k', evs) :: rest when k' = k -> (k', ev :: evs) :: rest
+      | hd :: rest -> hd :: update rest in
+    update groups in
+  List.fold_left (fun acc r ->
+    let k = (Db.data_to_str r.(0), Db.data_to_str r.(1)) in
+    let ev = (Db.data_to_str r.(2), Db.data_to_str r.(3), Db.data_to_str r.(4)) in
+    add_group acc k ev) [] rows
+  |> List.map (fun (k, evs) -> (k, List.rev evs))
 
 let read_red_ink_in db ~repo_id ?target_slug () =
   let rows =
@@ -361,22 +405,14 @@ let read_red_ink_in db ~repo_id ?target_slug () =
           "SELECT target_kind, target_slug, kind, slice, payload_json FROM red_ink_events \
            WHERE repo_id = ? ORDER BY id ASC;"
           [ Sqlite3.Data.INT (Int64.of_int repo_id) ] in
-  (* Group by (target_kind, target_slug) preserving order *)
-  let tbl = Hashtbl.create 8 in
-  let order = ref [] in
-  List.iter (fun r ->
-    let k = (Db.data_to_str r.(0), Db.data_to_str r.(1)) in
-    let ev = (Db.data_to_str r.(2), Db.data_to_str r.(3), Db.data_to_str r.(4)) in
-    if not (Hashtbl.mem tbl k) then order := k :: !order;
-    let prev = Option.value (Hashtbl.find_opt tbl k) ~default:[] in
-    Hashtbl.replace tbl k (prev @ [ ev ])) rows;
   let open_sessions =
-    List.filter_map (fun ((tk, ts) as k) ->
-      let evs = Option.value (Hashtbl.find_opt tbl k) ~default:[] in
-      fold_red_ink_session ~target_kind:tk ~target_slug:ts evs) !order in
-  match open_sessions with
-  | s :: _ -> Some s
-  | [] -> None
+    group_red_ink_rows rows
+    |> List.filter_map (fun ((tk, ts), evs) ->
+         fold_red_ink_session ~target_kind:tk ~target_slug:ts evs) in
+  match target_slug, open_sessions with
+  | Some _, s :: _ -> Some s
+  | None, [ s ] -> Some s
+  | _, _ -> None
 
 (* Zero-fork map evaluation from map.json + SQLite (quests, nodes, maps, map_events) + Git_discover *)
 type map_eval_result = {
@@ -385,58 +421,61 @@ type map_eval_result = {
   mer_json : Yojson.Safe.t;
 }
 
+type map_doc = {
+  md_status : string;
+  md_quests : (string * string list * bool) list;
+}
+
+let map_quest_decoder _idx j =
+  let open Json_decode in
+  object_ ~scope:"map.quest"
+    (let+ slug = req_non_empty_string "slug"
+     and+ deps = opt_field_default "depends_on" [] (string_list ~field:"depends_on" ~allow_empty:true)
+     and+ ib = opt_field_default "icebox" [] (string_list ~field:"icebox" ~allow_empty:true) in
+     (slug, deps, ib <> [])) j
+
+let map_doc_decoder : map_doc Json_decode.t =
+  let open Json_decode in
+  object_ ~scope:"map.json"
+    (let+ md_status = opt_field_default "status" "proposed" (non_empty_string ~field:"status")
+     and+ md_quests = opt_field_default "quests" [] (list_items ~field:"quests" map_quest_decoder) in
+     { md_status; md_quests })
+
 let read_map_eval_in db_opt ~repo_id_opt ~root ~git_info slug =
   let mpath = Filename.concat root (Filename.concat Layout.maps_dir (Filename.concat slug "map.json")) in
-  match read_file_opt mpath with
+  match Option.bind (read_file_opt mpath) (decode_json_opt map_doc_decoder) with
   | None -> None
-  | Some txt ->
-      (match Yojson.Safe.from_string txt with
-       | exception Yojson.Json_error _ -> None
-       | `Assoc fs ->
-           let disk_status =
-             match List.assoc_opt "status" fs with
-             | Some (`String s) -> s
-             | _ -> "proposed" in
-           let (db_status_opt, db_wave) =
-             match db_opt, repo_id_opt with
-             | Some db, Some rid ->
-                 (match Db.query_rows db
-                    "SELECT status, current_wave FROM maps WHERE repo_id = ? AND slug = ?;"
-                    [ Sqlite3.Data.INT (Int64.of_int rid); Sqlite3.Data.TEXT slug ] with
-                  | r :: _ -> (Some (Db.data_to_str r.(0)), max 1 (Db.data_to_int r.(1)))
-                  | [] -> (None, 1))
-             | _ -> (None, 1) in
-           let eff_status =
-             if disk_status = "landed" || disk_status = "canceled" then disk_status
-             else Option.value db_status_opt ~default:disk_status in
-           let map_tip =
-             Git_discover.resolve_ref git_info ("refs/heads/map/" ^ slug) in
-           let merged_quests =
-             match db_opt, repo_id_opt with
-             | Some db, Some rid ->
-                 Db.query_rows db
-                   "SELECT quest FROM map_events WHERE repo_id = ? AND map_slug = ? AND edge = 'quest_merged' AND quest IS NOT NULL;"
-                   [ Sqlite3.Data.INT (Int64.of_int rid); Sqlite3.Data.TEXT slug ]
-                 |> List.map (fun r -> Db.data_to_str r.(0))
-             | _ -> [] in
-           let raw_quests =
-             match List.assoc_opt "quests" fs with
-             | Some (`List qs) -> qs
-             | _ -> [] in
-           let parsed_quests =
-             List.filter_map (function
-               | `Assoc qf ->
-                   let qslug = match List.assoc_opt "slug" qf with Some (`String s) -> s | _ -> "" in
-                   if qslug = "" then None
-                   else
-                     let deps = match List.assoc_opt "depends_on" qf with
-                       | Some (`List ds) -> List.filter_map (function `String s -> Some s | _ -> None) ds
-                       | _ -> [] in
-                     let has_icebox = match List.assoc_opt "icebox" qf with
-                       | Some (`List (_ :: _)) -> true
-                       | _ -> false in
-                     Some (qslug, deps, has_icebox)
-               | _ -> None) raw_quests in
+  | Some doc ->
+      let disk_status = doc.md_status in
+      let (db_status_opt, db_wave, db_branch_opt) =
+        match db_opt, repo_id_opt with
+        | Some db, Some rid ->
+            (match Db.query_rows db
+               "SELECT status, current_wave, map_branch FROM maps WHERE repo_id = ? AND slug = ?;"
+               [ Sqlite3.Data.INT (Int64.of_int rid); Sqlite3.Data.TEXT slug ] with
+             | r :: _ ->
+                 let mb = String.trim (Db.data_to_str r.(2)) in
+                 (Some (Db.data_to_str r.(0)), max 1 (Db.data_to_int r.(1)), if mb = "" then None else Some mb)
+             | [] -> (None, 1, None))
+        | _ -> (None, 1, None) in
+      let eff_status =
+        if disk_status = "landed" || disk_status = "canceled" then disk_status
+        else Option.value db_status_opt ~default:disk_status in
+      let map_ref =
+        match db_branch_opt with
+        | Some mb when String.starts_with ~prefix:"refs/" mb -> mb
+        | Some mb -> "refs/heads/" ^ mb
+        | None -> "refs/heads/map/" ^ slug in
+      let map_tip = Git_discover.resolve_ref git_info map_ref in
+      let merged_quests =
+        match db_opt, repo_id_opt with
+        | Some db, Some rid ->
+            Db.query_rows db
+              "SELECT quest FROM map_events WHERE repo_id = ? AND map_slug = ? AND edge = 'quest_merged' AND quest IS NOT NULL;"
+              [ Sqlite3.Data.INT (Int64.of_int rid); Sqlite3.Data.TEXT slug ]
+            |> List.map (fun r -> Db.data_to_str r.(0))
+        | _ -> [] in
+      let parsed_quests = doc.md_quests in
            let classify_quest qslug has_icebox =
              match quest_root_status ~root qslug with
              | Some "canceled" -> "canceled"
@@ -514,7 +553,6 @@ let read_map_eval_in db_opt ~repo_id_opt ~root ~git_info slug =
                ("wave", `Int db_wave);
              ] in
            Some { mer_summary = summary; mer_wave = db_wave; mer_json = json }
-       | _ -> None)
 
 let find_sole_active_map_in db ~repo_id =
   let rows =
@@ -548,25 +586,15 @@ let collect_json_snapshot ~cwd =
           else root in
         let (desks, quest_json, map_json, red_ink_json) =
           match with_readonly_repo ~common_dir ~root (fun db repo_id ->
-            let desks = read_desks_in db ~repo_id in
+            let desk_rows = read_desks_in db ~repo_id in
+            let desks = List.map desk_row_to_json desk_rows in
             (* Resolve active quest matching Pi's resolveActiveQuestDesk:
                1. exact non-draft desk containing cwd_abs
                2. else first non-draft desk when cwd_abs is inside main_root *)
             let desk_info =
-              List.filter_map (function
-                | `Assoc fs ->
-                    let run_id = match List.assoc_opt "run_id" fs with Some (`String s) -> s | _ -> "" in
-                    let quest = match List.assoc_opt "quest" fs with Some (`String s) -> s | _ -> "" in
-                    let node = match List.assoc_opt "node" fs with Some (`String s) -> s | _ -> "" in
-                    let path = match List.assoc_opt "path" fs with Some (`String s) -> s | _ -> "" in
-                    let ref_s = match List.assoc_opt "ref" fs with Some (`String s) -> s | _ -> "" in
-                    let is_draft =
-                      String.starts_with ~prefix:"draft-" run_id
-                      || String.starts_with ~prefix:"draft/" ref_s
-                      || node = "(draft)" in
-                    if path = "" || quest = "" then None
-                    else Some (quest, realpath_or path, is_draft)
-                | _ -> None) desks in
+              List.filter_map (fun d ->
+                if d.dr_path = "" || d.dr_quest = "" then None
+                else Some (d.dr_quest, realpath_or d.dr_path, desk_row_is_draft d)) desk_rows in
             let is_inside ~target ~dir =
               target = dir || String.starts_with ~prefix:(dir ^ "/") target in
             let exact_desk =
@@ -685,19 +713,16 @@ let collect_and_render_ansi ~cwd_override ~no_color ~stdin_raw =
                    | None -> None
                    | Some sr ->
                        if sr.sr_mode = "red-ink" then
-                         if sr.sr_target_kind = "map" && sr.sr_map <> None
-                            && verify_red_ink_copy ~root ~desk:sr.sr_desk ~red_ink_path:sr.sr_red_ink_path then
-                           Some (`Red_ink ("map", Option.get sr.sr_map))
-                         else if sr.sr_quest <> None
-                            && verify_red_ink_copy ~root ~desk:sr.sr_desk ~red_ink_path:sr.sr_red_ink_path then
-                           Some (`Red_ink ("quest", Option.get sr.sr_quest))
-                         else None
-                       else if (sr.sr_target_kind = "map" || sr.sr_mode = "map") && sr.sr_map <> None then
-                         Some (`Map (Option.get sr.sr_map))
+                         match sr.sr_target_kind, sr.sr_map, sr.sr_quest with
+                         | "map", Some m, _ when verify_red_ink_copy ~root ~desk:sr.sr_desk ~red_ink_path:sr.sr_red_ink_path ->
+                             Some (`Red_ink ("map", m))
+                         | _, _, Some q when verify_red_ink_copy ~root ~desk:sr.sr_desk ~red_ink_path:sr.sr_red_ink_path ->
+                             Some (`Red_ink ("quest", q))
+                         | _ -> None
+                       else if sr.sr_target_kind = "map" || sr.sr_mode = "map" then
+                         Option.map (fun m -> `Map m) sr.sr_map
                        else
-                         (match sr.sr_quest with
-                          | Some q -> Some (`Quest (q, sr.sr_map))
-                          | None -> None)) in
+                         Option.map (fun q -> `Quest (q, sr.sr_map)) sr.sr_quest) in
             let chosen = match from_session with Some _ as c -> c | None -> branch_target () in
             match chosen with
             | None -> (`Idle, 0)

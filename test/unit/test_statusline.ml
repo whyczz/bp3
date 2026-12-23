@@ -378,6 +378,36 @@ let case_json_snapshot_for_pi _ =
        p1 |> member "red_ink" |> member "current_slice" |> to_string,
        p1 |> member "red_ink" |> member "turns_in_slice" |> to_int,
        p1 |> member "red_ink" |> member "breaker_state" |> to_string);
+    (* 5 ticks -> warn; 2 pivots -> pause_and_reflect + ANSI PAUSE badge; resume -> clear; 2x back -> pause_and_reflect *)
+    for _ = 2 to 5 do
+      ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "tick"; "q-live" ])
+    done;
+    let p_warn = Yojson.Safe.from_string (Bp3_cli.run_captured ~cwd:repo ~env [ "harness"; "statusline"; "--format"; "json" ]).stdout in
+    assert_equal (5, "warn")
+      (p_warn |> member "red_ink" |> member "turns_in_slice" |> to_int,
+       p_warn |> member "red_ink" |> member "breaker_state" |> to_string);
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "finish"; "q-live"; "--cancel" ]);
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "start"; "--quest"; "q-live" ]);
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "tick"; "q-live"; "--pivot"; "pivot 1" ]);
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "tick"; "q-live"; "--pivot"; "pivot 2" ]);
+    let p_piv = Yojson.Safe.from_string (Bp3_cli.run_captured ~cwd:repo ~env [ "harness"; "statusline"; "--format"; "json" ]).stdout in
+    assert_equal (2, "pause_and_reflect")
+      (p_piv |> member "red_ink" |> member "turns_in_slice" |> to_int,
+       p_piv |> member "red_ink" |> member "breaker_state" |> to_string);
+    let ansi_piv = (Bp3_cli.run_captured ~cwd:repo ~env:(("NO_COLOR", "1") :: ("BP3_STATUSLINE_WIDTH", "0") :: env)
+      ~stdin:(Printf.sprintf {|{"cwd":"%s"}|} repo) [ "harness"; "statusline" ]).stdout in
+    assert_bool ("pivot PAUSE badge: " ^ ansi_piv) (Util.contains_sub ansi_piv "[red-ink shape t2 PAUSE]");
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "resume"; "q-live"; "--diagnosis"; "ok"; "--owner-quote"; "continue" ]);
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "advance"; "q-live"; "--owner-quote"; "lgtm shape" ]);
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "back"; "q-live"; "--to"; "shape"; "--reason"; "osc1" ]);
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "advance"; "q-live"; "--owner-quote"; "lgtm shape 2" ]);
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "back"; "q-live"; "--to"; "shape"; "--reason"; "osc2" ]);
+    let p_osc = Yojson.Safe.from_string (Bp3_cli.run_captured ~cwd:repo ~env [ "harness"; "statusline"; "--format"; "json" ]).stdout in
+    assert_equal "pause_and_reflect" (p_osc |> member "red_ink" |> member "breaker_state" |> to_string);
+    (* Multiple concurrent open red-ink sessions -> red_ink: null matching bp3 red-ink status E_CONFLICT *)
+    ignore (Bp3_cli.run_captured ~cwd:repo ~env [ "red-ink"; "start"; "--map"; "m-live"; "--map-only" ]);
+    let p_multi = Yojson.Safe.from_string (Bp3_cli.run_captured ~cwd:repo ~env [ "harness"; "statusline"; "--format"; "json" ]).stdout in
+    assert_equal `Null (p_multi |> member "red_ink");
     (* Outside git repo returns ok:false, exit 0 *)
     let nogit = Filename.concat base "nogit" in
     Db.mkdir_p nogit;

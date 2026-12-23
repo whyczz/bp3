@@ -1467,7 +1467,6 @@ let do_harness = function
   | h :: _ when is_help h -> print_string help_harness; 0
   | ("desk" | "d") :: (h :: _) when is_help h -> print_string help_harness; 0
   | ("desk" | "d") :: rest -> run_worktree_cmd rest
-  | "statusline" :: rest -> Statusline_io.run rest
   | sub :: _ ->
       usage ("bp3 harness supports only: statusline | desk <derive|create|inspect|remove|prepare|check|exit|release|land|list> (unknown subcommand: " ^ sub ^ ")")
 

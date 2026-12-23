@@ -267,21 +267,19 @@ let safe_rel_path p =
     let segs = String.split_on_char '/' p in
     not (List.exists (fun seg -> seg = "..") segs)
 
-(* ---------- JSON parsers (fail-open) ---------- *)
+(* ---------- JSON parsers (fail-open via Json_decode) ---------- *)
 
 let empty_payload = {
   cwd = None; sid = None; transcript_path = None; ctx = None; terminal_width = None;
 }
 
-let assoc_member key = function
-  | `Assoc fs -> List.assoc_opt key fs
-  | _ -> None
+let decode_opt dec j =
+  match dec j with Ok v -> Some v | Error _ -> None
 
-let non_empty_str = function
-  | Some (`String s) ->
-      let s = String.trim s in
-      if s = "" then None else Some s
-  | _ -> None
+let non_empty_field name j =
+  match Json_decode.assoc_opt name j with
+  | Some v -> decode_opt (Json_decode.non_empty_string ~field:name) v
+  | None -> None
 
 let number_opt = function
   | Some (`Int i) -> Some (float_of_int i)
@@ -299,34 +297,30 @@ let parse_stdin_payload raw =
     | `Assoc _ as j ->
         let cwd =
           let ws_dir =
-            match assoc_member "workspace" j with
-            | Some (`Assoc _ as ws) -> non_empty_str (assoc_member "current_dir" ws)
+            match Json_decode.assoc_opt "workspace" j with
+            | Some (`Assoc _ as ws) -> non_empty_field "current_dir" ws
             | _ -> None in
           match ws_dir with
           | Some _ as d -> d
-          | None -> non_empty_str (assoc_member "cwd" j) in
+          | None -> non_empty_field "cwd" j in
         let sid =
-          let first_some xs = List.find_map (fun x -> x) xs in
-          first_some [
-            non_empty_str (assoc_member "session_id" j);
-            non_empty_str (assoc_member "conversation_id" j);
-            non_empty_str (assoc_member "conversationId" j);
-          ] in
-        let transcript_path = non_empty_str (assoc_member "transcript_path" j) in
+          List.find_map (fun k -> non_empty_field k j)
+            [ "session_id"; "conversation_id"; "conversationId" ] in
+        let transcript_path = non_empty_field "transcript_path" j in
         let ctx =
-          match assoc_member "context_window" j with
+          match Json_decode.assoc_opt "context_window" j with
           | Some (`Assoc _ as cw) ->
-              let pct_f = number_opt (assoc_member "used_percentage" cw) in
+              let pct_f = number_opt (Json_decode.assoc_opt "used_percentage" cw) in
               let size =
-                match number_opt (assoc_member "context_window_size" cw) with
+                match number_opt (Json_decode.assoc_opt "context_window_size" cw) with
                 | Some f -> max 0 (floor_int f)
                 | None -> 0 in
               let in_tok =
-                match number_opt (assoc_member "total_input_tokens" cw) with
+                match number_opt (Json_decode.assoc_opt "total_input_tokens" cw) with
                 | Some f -> max 0 (floor_int f)
                 | None -> 0 in
               let out_tok =
-                match number_opt (assoc_member "total_output_tokens" cw) with
+                match number_opt (Json_decode.assoc_opt "total_output_tokens" cw) with
                 | Some f -> max 0 (floor_int f)
                 | None -> 0 in
               (match pct_f with
@@ -346,15 +340,15 @@ let parse_stdin_payload raw =
           | _ -> None in
         let terminal_width =
           let term_w =
-            match assoc_member "terminal" j with
-            | Some (`Assoc _ as t) -> number_opt (assoc_member "width" t)
+            match Json_decode.assoc_opt "terminal" j with
+            | Some (`Assoc _ as t) -> number_opt (Json_decode.assoc_opt "width" t)
             | _ -> None in
           let w_opt =
-            List.find_map (fun x -> x) [
-              number_opt (assoc_member "terminal_width" j);
+            List.find_map Fun.id [
+              number_opt (Json_decode.assoc_opt "terminal_width" j);
               term_w;
-              number_opt (assoc_member "columns" j);
-              number_opt (assoc_member "width" j);
+              number_opt (Json_decode.assoc_opt "columns" j);
+              number_opt (Json_decode.assoc_opt "width" j);
             ] in
           match w_opt with
           | Some f when floor_int f > 0 -> Some (floor_int f)
@@ -362,18 +356,23 @@ let parse_stdin_payload raw =
         { cwd; sid; transcript_path; ctx; terminal_width }
     | _ -> empty_payload
 
+let session_record_decoder : session_record Json_decode.t =
+  let open Json_decode in
+  let opt_non_empty name =
+    fun j -> Ok (non_empty_field name j) in
+  object_ ~scope:"session_to_statusline"
+    (let+ sr_target_kind = map (Option.value ~default:"") (opt_non_empty "target_kind")
+     and+ sr_quest = opt_non_empty "quest"
+     and+ sr_map = opt_non_empty "map"
+     and+ sr_mode = map (Option.value ~default:"") (opt_non_empty "mode")
+     and+ sr_desk = opt_non_empty "desk"
+     and+ sr_red_ink_path = opt_non_empty "red_ink_path" in
+     { sr_target_kind; sr_quest; sr_map; sr_mode; sr_desk; sr_red_ink_path })
+
 let parse_session_record raw =
   match Yojson.Safe.from_string raw with
   | exception Yojson.Json_error _ -> None
-  | `Assoc _ as j ->
-      let sr_target_kind = Option.value (non_empty_str (assoc_member "target_kind" j)) ~default:"" in
-      let sr_mode = Option.value (non_empty_str (assoc_member "mode" j)) ~default:"" in
-      let sr_quest = non_empty_str (assoc_member "quest" j) in
-      let sr_map = non_empty_str (assoc_member "map" j) in
-      let sr_desk = non_empty_str (assoc_member "desk" j) in
-      let sr_red_ink_path = non_empty_str (assoc_member "red_ink_path" j) in
-      Some { sr_target_kind; sr_quest; sr_map; sr_mode; sr_desk; sr_red_ink_path }
-  | _ -> None
+  | j -> decode_opt session_record_decoder j
 
 (* ---------- ANSI rendering (exact parity with scripts/agy-statusline) ---------- *)
 
@@ -501,10 +500,9 @@ let render_map_fallback ~pfx ~pfx_sp ~max_cols ~p ~ctx_opt slug =
       | Some c -> (" | " ^ c.ctx_short_plain, Printf.sprintf " %s|%s %s" p.dim p.rst c.ctx_short_ansi)
       | None -> ("", "") in
     let avail = max_cols - pfx_sp_len - utf8_len cp in
-    let (cp, cs, avail) =
-      if avail < 6 && cp <> "" then ("", "", max_cols - pfx_sp_len)
-      else (cp, cs, avail) in
-    let _ = cp in
+    let (cs, avail) =
+      if avail < 6 && cp <> "" then ("", max_cols - pfx_sp_len)
+      else (cs, avail) in
     if avail >= 2 then
       Printf.sprintf "%s%s%s %s%s" p.cyn pfx p.rst (trunc_plain short_lbl avail) cs
     else
@@ -723,27 +721,36 @@ let render_quest_live ~pfx ~pfx_sp ~max_cols ~now_epoch ~p ~warn_plain ~warn_ans
 let render_ansi (inp : render_input) =
   let p = palette_of ~no_color:inp.no_color in
   let ctx_opt = render_ctx p inp.ctx in
+  let bp3_env () =
+    let pfx = if inp.project_name = "" then "bp3:" else Printf.sprintf "bp3(%s):" inp.project_name in
+    let pfx_sp = pfx ^ " " in
+    let (warn_plain, warn_ansi) =
+      if inp.active_quest_count > 1 then
+        let wp = Printf.sprintf "WARN: %d active quests" inp.active_quest_count in
+        (wp, Printf.sprintf " %s|%s %s%s%s" p.dim p.rst p.red wp p.rst)
+      else ("", "") in
+    (pfx, pfx_sp, warn_plain, warn_ansi) in
   match inp.mode with
   | Non_bp3 ->
       (match ctx_opt with Some c -> c.ctx_ansi | None -> "")
-  | _ ->
-      let pfx = if inp.project_name = "" then "bp3:" else Printf.sprintf "bp3(%s):" inp.project_name in
-      let pfx_sp = pfx ^ " " in
-      let (warn_plain, warn_ansi) =
-        if inp.active_quest_count > 1 then
-          let wp = Printf.sprintf "WARN: %d active quests" inp.active_quest_count in
-          (wp, Printf.sprintf " %s|%s %s%s%s" p.dim p.rst p.red wp p.rst)
-        else ("", "") in
-      match inp.mode with
-      | Non_bp3 -> ""
-      | Idle -> render_idle ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~ctx_opt
-      | Red_ink ri -> render_red_ink ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~warn_plain ~warn_ansi ~ctx_opt ri
-      | Map_fallback slug -> render_map_fallback ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~ctx_opt slug
-      | Map_live ms -> render_map_live ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~ctx_opt ms
-      | Quest_fallback { qf_slug; qf_parent_map } ->
-          render_quest_fallback ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~warn_plain ~warn_ansi ~ctx_opt ~slug:qf_slug ~parent_map:qf_parent_map
-      | Quest_live qs ->
-          render_quest_live ~pfx ~pfx_sp ~max_cols:inp.max_cols ~now_epoch:inp.now_epoch ~p ~warn_plain ~warn_ansi ~ctx_opt qs
+  | Idle ->
+      let (pfx, pfx_sp, _, _) = bp3_env () in
+      render_idle ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~ctx_opt
+  | Red_ink ri ->
+      let (pfx, pfx_sp, warn_plain, warn_ansi) = bp3_env () in
+      render_red_ink ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~warn_plain ~warn_ansi ~ctx_opt ri
+  | Map_fallback slug ->
+      let (pfx, pfx_sp, _, _) = bp3_env () in
+      render_map_fallback ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~ctx_opt slug
+  | Map_live ms ->
+      let (pfx, pfx_sp, _, _) = bp3_env () in
+      render_map_live ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~ctx_opt ms
+  | Quest_fallback { qf_slug; qf_parent_map } ->
+      let (pfx, pfx_sp, warn_plain, warn_ansi) = bp3_env () in
+      render_quest_fallback ~pfx ~pfx_sp ~max_cols:inp.max_cols ~p ~warn_plain ~warn_ansi ~ctx_opt ~slug:qf_slug ~parent_map:qf_parent_map
+  | Quest_live qs ->
+      let (pfx, pfx_sp, warn_plain, warn_ansi) = bp3_env () in
+      render_quest_live ~pfx ~pfx_sp ~max_cols:inp.max_cols ~now_epoch:inp.now_epoch ~p ~warn_plain ~warn_ansi ~ctx_opt qs
 
 (* ---------- JSON snapshot serializer (Pi single-call contract) ---------- *)
 
